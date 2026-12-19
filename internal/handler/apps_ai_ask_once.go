@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/summarize"
@@ -17,11 +18,11 @@ import (
 // "成功但有副作用"的结果，比失败更难查。
 func askOnce(ctx context.Context, prompt string) (string, error) {
 	if service.ConfigSummaryModelMissingFor(model.SummaryTaskAppAsk) {
-		return "", service.ErrSummaryModelNotConfigured
+		return "", livenotes.ErrSummaryModelNotConfigured
 	}
 	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAppAsk))
 	if summarizer == nil {
-		return "", service.ErrSummaryModelNotConfigured
+		return "", livenotes.ErrSummaryModelNotConfigured
 	}
 	answer, err := summarize.AskAboutContext(ctx, summarizer, appAskSystemPrompt, "", prompt, appAskMaxTokens)
 	if err != nil {
@@ -36,11 +37,11 @@ func askOnce(ctx context.Context, prompt string) (string, error) {
 // 流式在“用哪个模型、系统提示词、输出上限”上各写一份。
 func askOnceStream(ctx context.Context, prompt string, onDelta func(string) error) (string, bool, string, error) {
 	if service.ConfigSummaryModelMissingFor(model.SummaryTaskAppAsk) {
-		return "", false, "", service.ErrSummaryModelNotConfigured
+		return "", false, "", livenotes.ErrSummaryModelNotConfigured
 	}
 	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAppAsk))
 	if summarizer == nil {
-		return "", false, "", service.ErrSummaryModelNotConfigured
+		return "", false, "", livenotes.ErrSummaryModelNotConfigured
 	}
 	answer, truncated, finishReason, err := summarize.AskAboutContextStream(
 		ctx, summarizer, appAskSystemPrompt, "", prompt, appAskMaxTokens, onDelta,

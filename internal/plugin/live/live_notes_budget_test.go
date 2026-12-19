@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -53,11 +53,11 @@ func TestLiveNoteChainBudget_CoversEveryStep(t *testing.T) {
 
 func TestArtifactStepTimeout_OnlyRecognitionScales(t *testing.T) {
 	long := int64(3 * 60 * 60 * 1000)
-	assert.Equal(t, 90*time.Minute, artifactStepTimeout(service.ArtifactTranscript, long))
-	assert.Equal(t, liveNoteModelTimeout, artifactStepTimeout(service.ArtifactRevised, long))
-	assert.Equal(t, liveNoteModelTimeout, artifactStepTimeout(service.ArtifactMinutes, long))
+	assert.Equal(t, 90*time.Minute, artifactStepTimeout(livenotes.ArtifactTranscript, long))
+	assert.Equal(t, liveNoteModelTimeout, artifactStepTimeout(livenotes.ArtifactRevised, long))
+	assert.Equal(t, liveNoteModelTimeout, artifactStepTimeout(livenotes.ArtifactMinutes, long))
 	// An unknown length is still covered.
-	assert.Equal(t, 30*time.Minute, artifactStepTimeout(service.ArtifactTranscript, 0))
+	assert.Equal(t, 30*time.Minute, artifactStepTimeout(livenotes.ArtifactTranscript, 0))
 }
 
 // The chain sizes its budget from the total audio, not the longest channel:
@@ -65,7 +65,7 @@ func TestArtifactStepTimeout_OnlyRecognitionScales(t *testing.T) {
 // the recognition work.
 func TestArtifactChain_AudioBudgetSumsEveryChannel(t *testing.T) {
 	token, pid, project := chainFixture(t)
-	require.NoError(t, service.RecordLiveNoteAudioChannels(token, []service.LiveNoteAudioChannel{
+	require.NoError(t, livenotes.RecordLiveNoteAudioChannels(token, []livenotes.LiveNoteAudioChannel{
 		{Channel: "mic", File: "mic.webm", BaseAt: 1_700_000_000_000, DurationMS: 3 * 60 * 60 * 1000},
 		{Channel: "system", File: "system.webm", BaseAt: 1_700_000_000_000, DurationMS: 40 * 60 * 1000},
 	}))
@@ -74,7 +74,7 @@ func TestArtifactChain_AudioBudgetSumsEveryChannel(t *testing.T) {
 	chain.prepare()
 
 	assert.Equal(t, int64(3*60*60*1000+40*60*1000), chain.audioMS)
-	assert.Equal(t, 110*time.Minute, artifactStepTimeout(service.ArtifactTranscript, chain.audioMS))
+	assert.Equal(t, 110*time.Minute, artifactStepTimeout(livenotes.ArtifactTranscript, chain.audioMS))
 }
 
 // Without merged audio the length is unknown; the budget must fall back to the
@@ -86,7 +86,7 @@ func TestArtifactChain_AudioBudgetIsZeroWithoutChannels(t *testing.T) {
 	chain.prepare()
 
 	assert.Zero(t, chain.audioMS)
-	assert.Equal(t, 30*time.Minute, artifactStepTimeout(service.ArtifactTranscript, chain.audioMS))
+	assert.Equal(t, 30*time.Minute, artifactStepTimeout(livenotes.ArtifactTranscript, chain.audioMS))
 }
 
 // The import's conversion budget is what actually bounds a dropped three-hour
@@ -97,7 +97,7 @@ func TestRunLiveNoteImport_ConversionBudgetScalesWithSource(t *testing.T) {
 	pid := cacheProjectID(t, project)
 	startedAt := int64(1_700_000_000_000)
 	token := "importbudget00000000000000000001"
-	paths, err := service.EnsureMeetingDir(token, pid, project, "导入", startedAt)
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "导入", startedAt)
 	require.NoError(t, err)
 
 	// ffprobe answers "three hours" for the duration query; every other probe

@@ -10,9 +10,9 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/agentstore"
+	dbmig "clawbench/internal/db"
 	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -991,7 +991,7 @@ func TestLegacyPromptMigration_EndToEnd(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	require.NoError(t, service.MigrateLegacyAgentPrompts())
+	require.NoError(t, dbmig.MigrateLegacyAgentPrompts())
 	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	// The legacy column is gone.
@@ -1009,7 +1009,7 @@ func TestLegacyPromptMigration_EndToEnd(t *testing.T) {
 	assert.NotContains(t, got, "OLD XML FORMAT", "the stale copy must be gone")
 
 	// Idempotent: running again changes nothing.
-	require.NoError(t, service.MigrateLegacyAgentPrompts())
+	require.NoError(t, dbmig.MigrateLegacyAgentPrompts())
 	var columnsAfter int
 	require.NoError(t, db.QueryRow(
 		"SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='system_prompt'",
@@ -1054,7 +1054,7 @@ func TestLegacyPromptMigration_DiscardsOldSchemePrompts(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	require.NoError(t, service.MigrateLegacyAgentPrompts())
+	require.NoError(t, dbmig.MigrateLegacyAgentPrompts())
 
 	var custom string
 	require.NoError(t, db.QueryRow(
@@ -1066,7 +1066,7 @@ func TestLegacyPromptMigration_DiscardsOldSchemePrompts(t *testing.T) {
 	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "pi2", Name: "Pi2", Backend: "pi", CustomSystemPrompt: "keep me",
 	}))
-	require.NoError(t, service.MigrateLegacyAgentPrompts())
+	require.NoError(t, dbmig.MigrateLegacyAgentPrompts())
 	require.NoError(t, db.QueryRow(
 		"SELECT custom_system_prompt FROM agents WHERE id='pi2'",
 	).Scan(&custom))
@@ -1100,7 +1100,7 @@ func TestLegacyAgentCapabilityColumnMigration(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	require.NoError(t, service.MigrateLegacyAgentCapabilityColumns())
+	require.NoError(t, dbmig.MigrateLegacyAgentCapabilityColumns())
 
 	// All six dead columns are gone.
 	for _, col := range legacyCols {
@@ -1124,7 +1124,7 @@ func TestLegacyAgentCapabilityColumnMigration(t *testing.T) {
 	assert.Equal(t, "Claude", name)
 
 	// Idempotent: running again on an already-migrated database is a no-op.
-	require.NoError(t, service.MigrateLegacyAgentCapabilityColumns())
+	require.NoError(t, dbmig.MigrateLegacyAgentCapabilityColumns())
 	for _, col := range legacyCols {
 		var exists int
 		require.NoError(t, db.QueryRow(

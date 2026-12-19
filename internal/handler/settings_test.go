@@ -22,6 +22,7 @@ import (
 
 	plugforge "clawbench/internal/plugin/forge"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -674,7 +675,7 @@ func TestServeConfig_Patch_UserNicknameCollidesWithAgent(t *testing.T) {
 	cfg := model.Config{}
 	cfg.User.Nickname = "User"
 	model.ConfigInstance = cfg
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{ID: "claude", Name: "老板", Backend: "claude"}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "claude", Name: "老板", Backend: "claude"}))
 
 	body := `{"user":{"nickname":"老板"}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))

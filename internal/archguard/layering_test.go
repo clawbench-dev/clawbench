@@ -74,10 +74,8 @@ var pluginSharedPackages = []string{
 var handlerStoreAllowlist = map[string]string{
 	"internal/handler/agent.go":          "agent table reads for the settings/agent list endpoints",
 	"internal/handler/agent_install.go":  "install discovery reads agent state directly",
-	"internal/handler/project.go":        "project registry is a store-level concept",
 	"internal/handler/session_resume.go": "resume reads the last session row",
 	"internal/handler/session_sync.go":   "sync compares client and server rows",
-	"internal/handler/skills.go":         "skill markdown rows",
 }
 
 // pluginAllowlist freezes the handful of cross-plugin imports that existed

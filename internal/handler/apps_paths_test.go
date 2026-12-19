@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"clawbench/internal/apphost"
+	"clawbench/internal/dbschema"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
@@ -406,7 +407,7 @@ func TestServeAppNotify_StoresAndDeduplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
-	if _, err := db.Exec(service.NotificationsDDL); err != nil {
+	if _, err := db.Exec(dbschema.NotificationsDDL); err != nil {
 		t.Fatalf("notifications ddl: %v", err)
 	}
 	cleanup := store.SetDBForTest(db, db)
@@ -578,7 +579,7 @@ func TestServeAppInvoke_NotifyAndChatInject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
-	if _, err := db.Exec(service.NotificationsDDL); err != nil {
+	if _, err := db.Exec(dbschema.NotificationsDDL); err != nil {
 		t.Fatalf("notifications ddl: %v", err)
 	}
 	cleanup := store.SetDBForTest(db, db)

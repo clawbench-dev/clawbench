@@ -5,7 +5,8 @@ import (
 	"net/http"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/dbschema"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -16,14 +17,14 @@ func setupMailHandlerEnv(t *testing.T) func() {
 	t.Helper()
 	_, teardown := setupTestEnv(t)
 	// setupTestEnv builds a minimal schema; the mail tables are ours.
-	_, err := store.WriteExec(service.MailDDL)
+	_, err := store.WriteExec(dbschema.MailDDL)
 	require.NoError(t, err)
 	return teardown
 }
 
-func seedMailAccount(t *testing.T) service.MailAccount {
+func seedMailAccount(t *testing.T) mailstore.MailAccount {
 	t.Helper()
-	acc, err := service.CreateMailAccount(service.MailAccount{
+	acc, err := mailstore.CreateMailAccount(mailstore.MailAccount{
 		Name: "工作", Email: "me@example.com", Username: "me@example.com",
 		Password: "top-secret", IMAPHost: "imap.example.com", IMAPPort: 993,
 		IMAPSecurity: "tls", SMTPHost: "smtp.example.com", SMTPPort: 465,
@@ -46,7 +47,7 @@ func TestServeMailAccounts_NeverLeaksPassword(t *testing.T) {
 	assert.Contains(t, body, `"hasPassword":true`)
 
 	var resp struct {
-		Accounts []service.MailAccount `json:"accounts"`
+		Accounts []mailstore.MailAccount `json:"accounts"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.Len(t, resp.Accounts, 1)
@@ -72,7 +73,7 @@ func TestServeMailAccounts_CreateFillsDefaults(t *testing.T) {
 	assertStatus(t, w, http.StatusOK)
 
 	var resp struct {
-		Account service.MailAccount `json:"account"`
+		Account mailstore.MailAccount `json:"account"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "me@example.com", resp.Account.Username, "username defaults to the address")

@@ -7,6 +7,7 @@ import (
 	"clawbench/internal/askquestion"
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 // group_inject.go builds the incremental context a group member sees before it
@@ -364,7 +365,7 @@ func participantHeader(roster []ParticipantInfo) string {
 // loading it whole made the cost of one member turn proportional to the entire
 // conversation.
 func groupInjectionTextWithRoster(groupID, selfMemberRowID string, cursor int64, names map[string]string, members []GroupMember, instruction, bcc string) (string, error) {
-	msgs, err := GetMessagesBySessionIDRawAfter(groupID, cursor)
+	msgs, err := store.GetMessagesBySessionIDRawAfter(groupID, cursor)
 	if err != nil {
 		return "", fmt.Errorf("load group timeline: %w", err)
 	}

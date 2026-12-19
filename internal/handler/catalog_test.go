@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -146,7 +147,7 @@ func TestAgents_ExposeCatalogModelsBeforeACPReport(t *testing.T) {
 		ID: "acp-catalog-agent", Name: "ACP Agent", Backend: "claude",
 		Transport: "acp-stdio", AcpCommand: "claude-code-acp", ProviderID: &provider.ID,
 	}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), agent))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), agent))
 	model.ReplaceAgents(map[string]*model.Agent{agent.ID: agent}, []*model.Agent{agent})
 
 	rec := doProviderRequest(t, ServeAgents, http.MethodGet, "/api/agents", nil)
@@ -183,7 +184,7 @@ func TestAgents_ExposeStaticCatalogWhenACPReportsNone(t *testing.T) {
 			{ID: "kimi-k2-0711-chat", Name: "Kimi K2"},
 		},
 	}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), agent))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), agent))
 	model.ReplaceAgents(map[string]*model.Agent{agent.ID: agent}, []*model.Agent{agent})
 
 	rec := doProviderRequest(t, ServeAgents, http.MethodGet, "/api/agents", nil)
@@ -218,7 +219,7 @@ func TestAgents_ACPModelsWinOverCatalog(t *testing.T) {
 		ID: "acp-confirmed-agent", Name: "Confirmed", Backend: "claude",
 		Transport: "acp-stdio", AcpCommand: "claude-code-acp", ProviderID: &provider.ID,
 	}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), agent))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), agent))
 	model.ReplaceAgents(map[string]*model.Agent{agent.ID: agent}, []*model.Agent{agent})
 
 	// The ACP runtime has reported a list: it is authoritative, and the

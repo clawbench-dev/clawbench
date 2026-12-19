@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 
@@ -80,20 +81,20 @@ func withBtwAgent(t *testing.T, baseURL string) {
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
-	prevAgent, hadAgent := model.Agents[service.BuiltinAgentID]
+	prevAgent, hadAgent := model.Agents[builtintask.BuiltinAgentID]
 	prevMap := model.Agents
 	if model.Agents == nil {
 		model.Agents = map[string]*model.Agent{}
 	}
 	pid := providerID
-	model.Agents[service.BuiltinAgentID] = &model.Agent{
-		ID: service.BuiltinAgentID, Name: "ClawBench Agent",
+	model.Agents[builtintask.BuiltinAgentID] = &model.Agent{
+		ID: builtintask.BuiltinAgentID, Name: "ClawBench Agent",
 		Backend: "builtin", BuiltinBackend: true,
 		ProviderID: &pid, PreferredModel: "btw-model",
 	}
 	t.Cleanup(func() {
 		if hadAgent {
-			prevMap[service.BuiltinAgentID] = prevAgent
+			prevMap[builtintask.BuiltinAgentID] = prevAgent
 			model.Agents = prevMap
 			return
 		}
@@ -119,12 +120,12 @@ func TestServeBtwQuestion_NoBuiltinAgentStillRecords(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	prevAgent, hadAgent := model.Agents[service.BuiltinAgentID]
+	prevAgent, hadAgent := model.Agents[builtintask.BuiltinAgentID]
 	prevMap := model.Agents
 	model.Agents = map[string]*model.Agent{}
 	t.Cleanup(func() {
 		if hadAgent {
-			prevMap[service.BuiltinAgentID] = prevAgent
+			prevMap[builtintask.BuiltinAgentID] = prevAgent
 		}
 		model.Agents = prevMap
 	})

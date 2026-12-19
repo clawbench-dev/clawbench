@@ -24,7 +24,7 @@ func ResolveAgentID(sessionID, requested string) string {
 		return requested
 	}
 	if sessionID != "" {
-		if id := GetSessionAgentID(sessionID); id != "" {
+		if id := store.GetSessionAgentID(sessionID); id != "" {
 			return id
 		}
 	}

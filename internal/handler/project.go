@@ -17,7 +17,6 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
 	"clawbench/internal/service"
-	"clawbench/internal/store"
 )
 
 // ServeConversationProjects handles GET /api/conversation-projects — every
@@ -178,7 +177,7 @@ func renameProjectRegistryEntry(w http.ResponseWriter, r *http.Request) {
 
 	// Reject the sentinel before path validation: it is not a real project, and
 	// reporting 403 for an arbitrary target path would mask the intended 400.
-	if id == store.GlobalScopeProjectID {
+	if id == service.GlobalScopeProjectID {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ProjectRenameForbidden")
 		return
 	}
@@ -220,7 +219,7 @@ func renameProjectRegistryEntry(w http.ResponseWriter, r *http.Request) {
 	// Follow the open project. Normalize both sides because the cookie can carry
 	// a non-canonical spelling from older sessions.
 	if cur := middleware.GetProjectFromCookie(r); cur != "" &&
-		store.NormalizeProjectPath(cur) == store.NormalizeProjectPath(oldPath) {
+		service.NormalizeProjectPath(cur) == service.NormalizeProjectPath(oldPath) {
 		setAppCookie(w, "clawbench_project", url.QueryEscape(newPath), 7*24*3600)
 	}
 
@@ -245,7 +244,7 @@ func deleteProjectRegistryEntry(w http.ResponseWriter, r *http.Request) {
 	// The global-scope sentinel is not a real project, but GetProjectDetail
 	// below reports it as "not found" — which would mask the intended 400.
 	// Reject it explicitly so the caller gets the documented status.
-	if id == store.GlobalScopeProjectID {
+	if id == service.GlobalScopeProjectID {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ProjectDeleteForbidden")
 		return
 	}
@@ -263,7 +262,7 @@ func deleteProjectRegistryEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cur := middleware.GetProjectFromCookie(r); cur != "" &&
-		store.NormalizeProjectPath(cur) == store.NormalizeProjectPath(detail.Path) {
+		service.NormalizeProjectPath(cur) == service.NormalizeProjectPath(detail.Path) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "CannotDeleteCurrentProject")
 		return
 	}

@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
@@ -72,7 +73,7 @@ func TestMaybeCleanupTaskExecutions_DisabledDoesNothing(t *testing.T) {
 // touched.
 func TestEmitTaskEvent_NotificationToggles(t *testing.T) {
 	setupSchedulerExecDB(t)
-	_, err := store.WriteExec(NotificationsDDL)
+	_, err := store.WriteExec(dbschema.NotificationsDDL)
 	require.NoError(t, err)
 
 	origPolicy := model.FeaturePolicy

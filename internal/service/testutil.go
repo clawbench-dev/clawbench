@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/store"
 )
 
@@ -20,21 +21,21 @@ func InitInMemoryDB() (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 
-	if _, err := db.ExecContext(context.Background(), AgentDDL); err != nil {
+	if _, err := db.ExecContext(context.Background(), dbschema.AgentDDL); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 
 	// Model providers: agent PATCH validates the binding and the delete guard
 	// counts references, so the table must exist in the shared fixture.
-	if _, err := db.ExecContext(context.Background(), ProvidersDDL); err != nil {
+	if _, err := db.ExecContext(context.Background(), dbschema.ProvidersDDL); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 
 	// Relay configuration: the live-share handler reads it on every create, so
 	// the fixture has to have it or every meeting test fails on a missing table.
-	if _, err := db.ExecContext(context.Background(), LiveSFUDDL); err != nil {
+	if _, err := db.ExecContext(context.Background(), dbschema.LiveSFUDDL); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

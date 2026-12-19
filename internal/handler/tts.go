@@ -19,9 +19,11 @@ import (
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/push/common"
+	"clawbench/internal/quickaccess"
 	"clawbench/internal/service"
 	"clawbench/internal/speech"
 	"clawbench/internal/summarize"
+	"clawbench/internal/ttsjob"
 )
 
 const (
@@ -177,7 +179,7 @@ func ttsProviderCacheIdentity(p speech.SpeechProvider) string {
 // It unifies the streaming and non-streaming code paths.
 func ttsRunJob(
 	ctx context.Context,
-	job *service.TTSJob,
+	job *ttsjob.TTSJob,
 	cacheKey string,
 	projectPath, relAudioPath, absAudioPath string,
 	req ttsGenerateRequest,
@@ -188,8 +190,8 @@ func ttsRunJob(
 	synthesizeFunc ttsSynthesizeFunc,
 ) {
 	go func() {
-		defer service.UnregisterTTSJob(cacheKey)
-		defer service.CloseTTSJobDone(cacheKey)
+		defer ttsjob.UnregisterTTSJob(cacheKey)
+		defer ttsjob.CloseTTSJobDone(cacheKey)
 		defer job.Cancel()
 
 		// Phase 1: Summarize
@@ -205,7 +207,7 @@ func ttsRunJob(
 		}
 
 		// Phase 2: Synthesize
-		service.SendTTSEvent(cacheKey, service.TTSEvent{Type: "phase", Phase: "synthesizing", Streaming: isStreaming})
+		ttsjob.SendTTSEvent(cacheKey, ttsjob.TTSEvent{Type: "phase", Phase: "synthesizing", Streaming: isStreaming})
 
 		synthesizeCtx, synthesizeCancel := context.WithTimeout(ctx, ttsSynthesizeTimeout)
 		err := synthesizeFunc(synthesizeCtx, ttsSynthText(speakerPrefix, summary), absAudioPath, req.Language)
@@ -235,7 +237,7 @@ func ttsRunJob(
 				logMsg = "tts stream synthesize failed, discarding partial audio"
 			}
 			slog.Error(logMsg, slog.String("error", err.Error()), slog.String("cache_key", cacheKey), slog.String("path", relAudioPath))
-			service.SendTTSEvent(cacheKey, service.TTSEvent{
+			ttsjob.SendTTSEvent(cacheKey, ttsjob.TTSEvent{
 				Type: "result", SynthesizeFailed: true, SynthesizeError: errSynthesizeFailed, Summary: summary, Streaming: isStreaming,
 			})
 			return
@@ -246,8 +248,8 @@ func ttsRunJob(
 			logMsg = "tts stream generate completed"
 		}
 		slog.Info(logMsg, slog.String("cache_key", cacheKey), slog.String("path", relAudioPath))
-		service.EvictTTSCache(projectPath, model.TTSMaxCacheFiles)
-		service.SendTTSEvent(cacheKey, service.TTSEvent{
+		ttsjob.EvictTTSCache(projectPath, model.TTSMaxCacheFiles)
+		ttsjob.SendTTSEvent(cacheKey, ttsjob.TTSEvent{
 			Type: "result", AudioPath: relAudioPath, Summary: summary, Streaming: isStreaming,
 		})
 	}()
@@ -345,7 +347,7 @@ func TTSGenerate(w http.ResponseWriter, r *http.Request) {
 		// Try DB for cached summary
 		var summary string
 		if req.MessageID > 0 {
-			summary, _ = service.GetTTSSummaryByMessageID(req.MessageID)
+			summary, _ = quickaccess.GetTTSSummaryByMessageID(req.MessageID)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"cached":    true,
@@ -366,7 +368,7 @@ func TTSGenerate(w http.ResponseWriter, r *http.Request) {
 
 	if isStreaming {
 		ctx, cancel := context.WithCancel(context.Background())
-		job := service.RegisterStreamingTTSJob(cacheKey, cancel)
+		job := ttsjob.RegisterStreamingTTSJob(cacheKey, cancel)
 		ttsRunJob(
 			ctx, job, cacheKey, projectPath, relAudioPath, absAudioPath,
 			req, curSummarizer, errSummarizeFailed, errSynthesizeFailed, speakerPrefix, true,
@@ -377,7 +379,7 @@ func TTSGenerate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"jobId": cacheKey, "streaming": true})
 	} else {
 		ctx, cancel := context.WithCancel(context.Background())
-		job := service.RegisterTTSJob(cacheKey, cancel)
+		job := ttsjob.RegisterTTSJob(cacheKey, cancel)
 		ttsRunJob(
 			ctx, job, cacheKey, projectPath, relAudioPath, absAudioPath,
 			req, curSummarizer, errSummarizeFailed, errSynthesizeFailed, speakerPrefix, false,
@@ -506,7 +508,7 @@ func ttsSummarize(ctx context.Context, curSummarizer summarize.Summarizer, cache
 		if cleaned == "" {
 			// 这一段全是标记（代码/表格/公式），清理后什么都不剩：不合成一段空音频，
 			// 也不报错——按「失败」走同一条 result 事件，前端跳过这一段继续下一段。
-			service.SendTTSEvent(cacheKey, service.TTSEvent{
+			ttsjob.SendTTSEvent(cacheKey, ttsjob.TTSEvent{
 				Type:             "result",
 				SynthesizeFailed: true,
 				SynthesizeError:  errSummarizeFailed,
@@ -517,10 +519,10 @@ func ttsSummarize(ctx context.Context, curSummarizer summarize.Summarizer, cache
 		return cleaned, true
 	}
 	summary, err := ttsComputeSummary(ctx, curSummarizer, text, language, messageID, func() {
-		service.SendTTSEvent(cacheKey, service.TTSEvent{Type: "phase", Phase: "summarizing", Streaming: streaming})
+		ttsjob.SendTTSEvent(cacheKey, ttsjob.TTSEvent{Type: "phase", Phase: "summarizing", Streaming: streaming})
 	})
 	if err != nil {
-		service.SendTTSEvent(cacheKey, service.TTSEvent{
+		ttsjob.SendTTSEvent(cacheKey, ttsjob.TTSEvent{
 			Type:             "result",
 			SynthesizeFailed: true,
 			SynthesizeError:  errSummarizeFailed,
@@ -542,7 +544,7 @@ func ttsSummarize(ctx context.Context, curSummarizer summarize.Summarizer, cache
 // long answer: the listener cannot tell a fragment from a complete reading.
 func ttsComputeSummary(ctx context.Context, curSummarizer summarize.Summarizer, text, language string, messageID int64, onStart func()) (string, error) {
 	if messageID > 0 {
-		if cachedSummary, found := service.GetTTSSummaryByMessageID(messageID); found && cachedSummary != "" {
+		if cachedSummary, found := quickaccess.GetTTSSummaryByMessageID(messageID); found && cachedSummary != "" {
 			slog.Info(
 				"tts summary cache hit, skipping summarization",
 				slog.Int64("message_id", messageID),
@@ -584,7 +586,7 @@ func ttsComputeSummary(ctx context.Context, curSummarizer summarize.Summarizer, 
 	// forever, so every later read would replay the long version instead of
 	// retrying the model.
 	if messageID > 0 && !degraded {
-		if err := service.SaveTTSSummaryByMessageID(messageID, summary); err != nil {
+		if err := quickaccess.SaveTTSSummaryByMessageID(messageID, summary); err != nil {
 			slog.Warn(
 				"tts failed to cache summary to DB",
 				slog.String("error", err.Error()),
@@ -675,7 +677,7 @@ func TTSStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job, ok := service.GetTTSJob(jobID)
+	job, ok := ttsjob.GetTTSJob(jobID)
 	if !ok {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "JobNotFound")
 		return
@@ -725,14 +727,14 @@ liveStream:
 				"tts sse client disconnected, cancelling job",
 				slog.String("job_id", jobID),
 			)
-			service.CancelTTSJob(jobID)
+			ttsjob.CancelTTSJob(jobID)
 			return
 		}
 	}
 }
 
 // writeTTSSSE writes a single TTS event as a typed SSE message and flushes.
-func writeTTSSSE(w http.ResponseWriter, event service.TTSEvent, canFlush bool, flusher http.Flusher) {
+func writeTTSSSE(w http.ResponseWriter, event ttsjob.TTSEvent, canFlush bool, flusher http.Flusher) {
 	data, _ := json.Marshal(event)
 	_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Type, data)
 	if canFlush {

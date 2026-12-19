@@ -3,8 +3,8 @@ package live
 import (
 	"testing"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/voiceprint"
 
 	"github.com/stretchr/testify/assert"
@@ -298,7 +298,7 @@ func TestAnalyzeClusters_MergedPairRepresentativeFollowsSortedPairs(t *testing.T
 		{Start: 6, End: 9, Speaker: 2},
 	}}
 
-	wantNames := map[int]string{2: service.LiveNotesSelfSpeaker()}
+	wantNames := map[int]string{2: livenotes.LiveNotesSelfSpeaker()}
 	// One mergeable pair, no chain: clusters 0 and 1 are the only pair the walk
 	// merges. 0 comes first in the sorted walk, so its group absorbs 1 and the
 	// shared label is 0. A version that took (1, 0) — map order, or an explicit

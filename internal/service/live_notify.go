@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/store"
 	"clawbench/internal/ws"
 )
@@ -64,7 +65,7 @@ func EmitMeetingEvent(token, projectPath, eventType, meetingTitle, viewerID, vie
 	}
 	title := strings.TrimSpace(meetingTitle)
 	if title == "" {
-		title = liveNoteT("MeetingUntitled")
+		title = livenotes.LiveNoteT("MeetingUntitled")
 	}
 
 	eventID := ws.GenerateEventID()
@@ -129,30 +130,30 @@ func meetingEventMessage(eventID, token, projectPath, eventType, title, body, vi
 func meetingEventBody(eventType, viewerName string) string {
 	name := strings.TrimSpace(viewerName)
 	if name == "" {
-		name = liveNoteT("MeetingEventSomeone")
+		name = livenotes.LiveNoteT("MeetingEventSomeone")
 	}
 	// i18nNameKey is the shared `{{.Name}}` placeholder every "who did it"
 	// sentence takes (same convention the group system messages use).
 	data := map[string]any{i18nNameKey: name}
 	switch eventType {
 	case MeetingEventControlRequest:
-		return liveNoteT("MeetingEventControlRequest", data)
+		return livenotes.LiveNoteT("MeetingEventControlRequest", data)
 	case MeetingEventViewerJoined:
-		return liveNoteT("MeetingEventViewerJoined", data)
+		return livenotes.LiveNoteT("MeetingEventViewerJoined", data)
 	case MeetingEventScreenShare:
-		return liveNoteT("MeetingEventScreenShare", data)
+		return livenotes.LiveNoteT("MeetingEventScreenShare", data)
 	case MeetingEventMinutesReady:
-		return liveNoteT("MeetingEventMinutesReady")
+		return livenotes.LiveNoteT("MeetingEventMinutesReady")
 	case MeetingEventMinutesFailed:
-		return liveNoteT("MeetingEventMinutesFailed")
+		return livenotes.LiveNoteT("MeetingEventMinutesFailed")
 	case MeetingEventRevisedReady:
-		return liveNoteT("MeetingEventRevisedReady")
+		return livenotes.LiveNoteT("MeetingEventRevisedReady")
 	case MeetingEventRevisedFailed:
-		return liveNoteT("MeetingEventRevisedFailed")
+		return livenotes.LiveNoteT("MeetingEventRevisedFailed")
 	case MeetingEventTranscriptReady:
-		return liveNoteT("MeetingEventTranscriptReady")
+		return livenotes.LiveNoteT("MeetingEventTranscriptReady")
 	case MeetingEventTranscriptFailed:
-		return liveNoteT("MeetingEventTranscriptFailed")
+		return livenotes.LiveNoteT("MeetingEventTranscriptFailed")
 	default:
 		return ""
 	}

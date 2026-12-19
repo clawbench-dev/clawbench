@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/store"
 )
 
@@ -86,7 +87,7 @@ func setupTestDBForRecommend(t *testing.T) (*sql.DB, func()) {
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
-	_, _ = db.Exec(BtwQuestionsDDL)
+	_, _ = db.Exec(dbschema.BtwQuestionsDDL)
 
 	cleanup := store.SetDBForTest(db, db)
 	teardown := func() {

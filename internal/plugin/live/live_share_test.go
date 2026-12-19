@@ -19,9 +19,11 @@ import (
 
 	"clawbench/internal/textutil"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 
 	"github.com/coder/websocket"
@@ -158,7 +160,7 @@ func TestLiveShareCreate_TitleFallsBackToTheStartTime(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	room := LiveRegistry.Get(resp.Token)
 	require.NotNil(t, room)
-	assert.True(t, service.IsPlaceholderMeetingTitle(room.Title()), "got %q", room.Title())
+	assert.True(t, livenotes.IsPlaceholderMeetingTitle(room.Title()), "got %q", room.Title())
 	assert.NotEqual(t, "myproj", room.Title())
 }
 
@@ -422,7 +424,7 @@ func TestLiveShareCreateBody_UnnamedMeetingGetsADate(t *testing.T) {
 
 	// The project's own name used to stand in here, which made every meeting in
 	// a project carry the identical title ("clawbench").
-	assert.True(t, service.IsPlaceholderMeetingTitle(opts.title), "got %q", opts.title)
+	assert.True(t, livenotes.IsPlaceholderMeetingTitle(opts.title), "got %q", opts.title)
 	assert.NotEqual(t, "ClawBench", opts.title)
 }
 
@@ -432,7 +434,7 @@ func TestLiveShareCreateBody_KeepsTheTitleTheUserTyped(t *testing.T) {
 	opts := liveShareCreateBody(rec)
 
 	assert.Equal(t, "发版评审", opts.title)
-	assert.False(t, service.IsPlaceholderMeetingTitle(opts.title))
+	assert.False(t, livenotes.IsPlaceholderMeetingTitle(opts.title))
 }
 
 // The two audience switches start closed unless the client asks for them: an
@@ -1615,12 +1617,12 @@ func TestStartLiveShareReaper_ClosesMeetingsLeftOpenByThePreviousRun(t *testing.
 	setupLiveNotesDB(t)
 	pid, err := store.ProjectIDForPath("/proj/a")
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote("orphan", pid, "崩溃的会", time.Now().Add(-time.Hour).UnixMilli()))
+	require.NoError(t, livenotes.StartLiveNote("orphan", pid, "崩溃的会", time.Now().Add(-time.Hour).UnixMilli()))
 
 	stop := StartLiveShareReaper()
 	defer stop()
 
-	note, exists, err := service.GetLiveNote("orphan")
+	note, exists, err := livenotes.GetLiveNote("orphan")
 	require.NoError(t, err)
 	require.True(t, exists)
 	assert.NotZero(t, note.EndedAt, "a record orphaned by a crash must be closed at startup")
@@ -1781,7 +1783,7 @@ func closePublisherAndWait(t *testing.T, pub *websocket.Conn, token string) {
 	require.Eventually(t, func() bool { return LiveRegistry.Get(token) == nil },
 		3*time.Second, 10*time.Millisecond, "publisher teardown never ended the share")
 	require.Eventually(t, func() bool {
-		note, ok, err := service.GetLiveNote(token)
+		note, ok, err := livenotes.GetLiveNote(token)
 		return err == nil && ok && note.EndedAt > 0
 	}, 3*time.Second, 10*time.Millisecond, "publisher teardown never closed the meeting record")
 }
@@ -1841,7 +1843,7 @@ func TestLiveWS_PublisherReconnectKeepsTheMeetingAlive(t *testing.T) {
 	require.NotNil(t, room, "the room must survive the reconnect")
 	require.NotNil(t, room.Publisher(), "the reconnected socket must own the room again")
 
-	note, ok, err := service.GetLiveNote(token)
+	note, ok, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Zero(t, note.EndedAt, "the meeting record must still be open")
@@ -1864,7 +1866,7 @@ func TestLiveWS_PublisherNeverReturnsEndsTheMeeting(t *testing.T) {
 	require.Eventually(t, func() bool { return LiveRegistry.Get(token) == nil },
 		3*time.Second, 10*time.Millisecond, "the room was never reaped after the grace window")
 	require.Eventually(t, func() bool {
-		note, ok, err := service.GetLiveNote(token)
+		note, ok, err := livenotes.GetLiveNote(token)
 		return err == nil && ok && note.EndedAt > 0
 	}, 3*time.Second, 10*time.Millisecond, "the meeting record was never closed")
 }
@@ -2521,27 +2523,27 @@ func TestFinalizeLiveNotes_ArchivesChatAndFiles(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 	// A record whose start time was never recorded: the archive still needs a
 	// timestamp, so "now" is the fallback.
 	_, err := store.WriteExec(`UPDATE live_notes SET started_at = 0 WHERE token = ?`, token)
 	require.NoError(t, err)
-	require.NoError(t, service.RecordLiveNoteFiles(context.Background(), token, pid, []service.LiveNoteFile{
+	require.NoError(t, livenotes.RecordLiveNoteFiles(context.Background(), token, pid, []livenotes.LiveNoteFile{
 		{Path: "/proj/a/main.go", OpenedAt: 1_700_000_050_000},
 	}))
-	_, err = service.AppendLiveNoteChat(token, pid, service.LiveNoteChatMessage{
+	_, err = livenotes.AppendLiveNoteChat(token, pid, livenotes.LiveNoteChatMessage{
 		ClientID: "m1", Speaker: "我", Text: "开始吧",
 	})
 	require.NoError(t, err)
 
 	finalizeLiveNotes(token, pid, project)
 
-	dirName, err := service.MeetingDirName(token)
+	dirName, err := livenotes.MeetingDirName(token)
 	require.NoError(t, err)
 	require.NotEmpty(t, dirName)
-	dir := service.MeetingDirPath(project, dirName)
+	dir := livenotes.MeetingDirPath(project, dirName)
 	assert.FileExists(t, filepath.Join(dir, "chat.md"))
-	assert.FileExists(t, filepath.Join(dir, service.LiveNoteFileManifestName))
+	assert.FileExists(t, filepath.Join(dir, livenotes.LiveNoteFileManifestName))
 }
 
 // A failing file listing loses the index, not the chat: the two archives are
@@ -2554,8 +2556,8 @@ func TestFinalizeLiveNotes_SurvivesFileListingFailure(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	_, err := service.AppendLiveNoteChat(token, pid, service.LiveNoteChatMessage{
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	_, err := livenotes.AppendLiveNoteChat(token, pid, livenotes.LiveNoteChatMessage{
 		ClientID: "m1", Speaker: "我", Text: "开始吧",
 	})
 	require.NoError(t, err)
@@ -2564,10 +2566,10 @@ func TestFinalizeLiveNotes_SurvivesFileListingFailure(t *testing.T) {
 
 	finalizeLiveNotes(token, pid, project)
 
-	dirName, err := service.MeetingDirName(token)
+	dirName, err := livenotes.MeetingDirName(token)
 	require.NoError(t, err)
 	require.NotEmpty(t, dirName)
-	assert.FileExists(t, filepath.Join(service.MeetingDirPath(project, dirName), "chat.md"))
+	assert.FileExists(t, filepath.Join(livenotes.MeetingDirPath(project, dirName), "chat.md"))
 }
 
 // An unusable project directory must not panic the teardown: the meeting is
@@ -2580,8 +2582,8 @@ func TestFinalizeLiveNotes_UnusableFolderIsSkipped(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	_, err := service.AppendLiveNoteChat(token, pid, service.LiveNoteChatMessage{
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	_, err := livenotes.AppendLiveNoteChat(token, pid, livenotes.LiveNoteChatMessage{
 		ClientID: "m1", Speaker: "我", Text: "开始吧",
 	})
 	require.NoError(t, err)
@@ -2591,7 +2593,7 @@ func TestFinalizeLiveNotes_UnusableFolderIsSkipped(t *testing.T) {
 	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o644))
 	finalizeLiveNotes(token, pid, blocker)
 
-	note, ok, err := service.GetLiveNote(token)
+	note, ok, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Empty(t, note.DirName, "no folder was created, and none is recorded")
@@ -2649,13 +2651,13 @@ func TestFinalizeLiveNotes_UnwritableFolderIsOnlyAWarning(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
-	require.NoError(t, service.RecordLiveNoteFiles(context.Background(), token, pid, []service.LiveNoteFile{
+	require.NoError(t, livenotes.RecordLiveNoteFiles(context.Background(), token, pid, []livenotes.LiveNoteFile{
 		{Path: filepath.Join(project, "main.go"), OpenedAt: 1_700_000_050_000},
 	}))
-	_, err = service.AppendLiveNoteChat(token, pid, service.LiveNoteChatMessage{
+	_, err = livenotes.AppendLiveNoteChat(token, pid, livenotes.LiveNoteChatMessage{
 		ClientID: "m1", Speaker: "我", Text: "开始吧",
 	})
 	require.NoError(t, err)
@@ -2664,7 +2666,7 @@ func TestFinalizeLiveNotes_UnwritableFolderIsOnlyAWarning(t *testing.T) {
 	finalizeLiveNotes(token, pid, project)
 
 	assert.NoFileExists(t, filepath.Join(paths.Dir, "chat.md"))
-	assert.NoFileExists(t, filepath.Join(paths.Dir, service.LiveNoteFileManifestName))
+	assert.NoFileExists(t, filepath.Join(paths.Dir, livenotes.LiveNoteFileManifestName))
 }
 
 // The startup sweep is best-effort: a database that cannot be written must not
@@ -2839,7 +2841,7 @@ func TestStartLiveMeetingRecord_AppliesPendingDiarizeAndSecurity(t *testing.T) {
 	pendingShareSecurity.Store(token, pendingShareSecurityValue{
 		passwordHash: "hashed-pass",
 		expiresSet:   true,
-		expiresAt:    service.ShareExpiryForDays(3),
+		expiresAt:    sharestore.ShareExpiryForDays(3),
 	})
 	t.Cleanup(func() { pendingShareSecurity.Delete(token) })
 
@@ -2847,7 +2849,7 @@ func TestStartLiveMeetingRecord_AppliesPendingDiarizeAndSecurity(t *testing.T) {
 	require.Positive(t, pid)
 
 	// 会议记录行已建出来。
-	_, exists, err := service.GetLiveNote(token)
+	_, exists, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, exists, "会议记录行必须已建出")
 
@@ -2856,7 +2858,7 @@ func TestStartLiveMeetingRecord_AppliesPendingDiarizeAndSecurity(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT diarize_enabled FROM live_notes WHERE token = ?`, token).Scan(&diarize))
 	assert.Equal(t, 1, diarize)
 
-	hash, found, err := service.GetLiveNoteSharePasswordHash(token)
+	hash, found, err := sharestore.GetLiveNoteSharePasswordHash(token)
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "hashed-pass", hash)
@@ -2881,7 +2883,7 @@ func TestStartLiveMeetingRecord_NoPendingSettings(t *testing.T) {
 	pid := startLiveMeetingRecord(room.Token(), project, room)
 	require.Positive(t, pid)
 
-	hash, _, err := service.GetLiveNoteSharePasswordHash(room.Token())
+	hash, _, err := sharestore.GetLiveNoteSharePasswordHash(room.Token())
 	require.NoError(t, err)
 	assert.Empty(t, hash, "没设密码时哈希为空")
 }

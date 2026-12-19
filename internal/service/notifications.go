@@ -450,12 +450,12 @@ func RecordSessionNotification(eventID, sessionID, status string, data *ws.Sessi
 	sessionID = ResolveGroupTimelineID(sessionID)
 
 	projectID := int64(0)
-	if path := GetSessionProjectPath(sessionID); path != "" {
+	if path := store.GetSessionProjectPath(sessionID); path != "" {
 		if id, err := store.ProjectIDForPath(path); err == nil {
 			projectID = id
 		}
 	}
-	title, err := GetSessionTitle(sessionID)
+	title, err := store.GetSessionTitle(sessionID)
 	if err != nil {
 		title = ""
 	}
@@ -467,7 +467,7 @@ func RecordSessionNotification(eventID, sessionID, status string, data *ws.Sessi
 		Body:      notificationEventBody(data),
 		ProjectID: projectID,
 		SubjectID: sessionID,
-		AgentID:   GetSessionAgentID(sessionID),
+		AgentID:   store.GetSessionAgentID(sessionID),
 	}
 	StoreNotification(rec)
 }

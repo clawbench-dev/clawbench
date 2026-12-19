@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/service"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,7 +77,7 @@ func TestServeSessionReset_PreservesMappingAndClosesConn(t *testing.T) {
 	// reset recycles the agent process but keeps the mapping so the next
 	// prompt resumes the same agent session (context preserved).
 	require.NoError(t, service.UpdateExternalSessionID(sessionID, "ext-session-123"))
-	assert.Equal(t, "ext-session-123", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "ext-session-123", store.GetExternalSessionID(sessionID))
 
 	// Inject a fake ACP connection into the pool
 	mgr := ai.GetACPConnManager()
@@ -93,7 +94,7 @@ func TestServeSessionReset_PreservesMappingAndClosesConn(t *testing.T) {
 	assertOK(t, w)
 
 	// external_session_id must be preserved so ResumeSession can re-attach
-	assert.Equal(t, "ext-session-123", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "ext-session-123", store.GetExternalSessionID(sessionID))
 
 	// ACP connection should be closed (runs in goroutine, wait briefly)
 	assert.Eventually(t, func() bool { return mgr.GetConn(sessionID) == nil },
@@ -116,5 +117,5 @@ func TestServeSessionReset_NoConnIsStillOK(t *testing.T) {
 	assertOK(t, w)
 
 	// Mapping preserved even with no connection in the pool
-	assert.Equal(t, "ext-session-456", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "ext-session-456", store.GetExternalSessionID(sessionID))
 }

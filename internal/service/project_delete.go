@@ -128,7 +128,7 @@ func DeleteProjectData(id int64) error {
 		// back with it.
 		ai.GetAgentCapabilityRegistry().Forget(agentID)
 	}
-	if err := LoadAgentsIntoMemory(); err != nil {
+	if err := agentstore.LoadAgentsIntoMemory(); err != nil {
 		slog.Warn("failed to reload agents after project delete",
 			slog.Int64("project_id", id), slog.String("err", err.Error()))
 	}

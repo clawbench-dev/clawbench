@@ -11,7 +11,7 @@ import (
 
 	"clawbench/internal/handler"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/ssh"
 
 	"github.com/stretchr/testify/require"
@@ -90,15 +90,15 @@ func TestShouldCreateProxyRegistry_DefaultTransportCreatesRegistry(t *testing.T)
 // load-bearing (a failed creation, a future refactor, a test double), so the
 // handlers' behavior under nil is pinned independently of how the nil arose.
 func TestProxyRegistryGate_NilRegistryYields503(t *testing.T) {
-	origProxy := service.ProxyService
-	service.ProxyService = nil
-	t.Cleanup(func() { service.ProxyService = origProxy })
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = nil
+	t.Cleanup(func() { portregistry.ProxyService = origProxy })
 
 	// No config can ask for "no registry" any more.
 	require.True(t, shouldCreateProxyRegistry(model.Config{
 		PortForward: model.PortForwardConfig{Transport: model.TransportSSH},
 	}), "the gate is unconditional")
-	require.Nil(t, service.ProxyService, "no registry exists (manually nil'd)")
+	require.Nil(t, portregistry.ProxyService, "no registry exists (manually nil'd)")
 
 	for _, tc := range []struct {
 		name    string
@@ -124,20 +124,20 @@ func TestProxyRegistryGate_NilRegistryYields503(t *testing.T) {
 // for a server that somehow has no registry, and the whitelist application must
 // not be skipped when the registry is created here.
 func TestHotReloadSSH_CreatesRegistryWhenTransportSwitchesToH2(t *testing.T) {
-	origProxy := service.ProxyService
+	origProxy := portregistry.ProxyService
 	origSSH := handler.GetSSHServer()
-	service.ProxyService = nil
+	portregistry.ProxyService = nil
 	handler.SetSSHServer(nil)
 	t.Cleanup(func() {
-		if service.ProxyService != nil && service.ProxyService != origProxy {
-			service.ProxyService.Stop()
+		if portregistry.ProxyService != nil && portregistry.ProxyService != origProxy {
+			portregistry.ProxyService.Stop()
 		}
-		service.ProxyService = origProxy
+		portregistry.ProxyService = origProxy
 		handler.SetSSHServer(origSSH)
 	})
 
 	// Precondition: a server with no registry.
-	require.Nil(t, service.ProxyService)
+	require.Nil(t, portregistry.ProxyService)
 
 	hotReloadSSH(model.Config{
 		PortForward: model.PortForwardConfig{
@@ -146,13 +146,13 @@ func TestHotReloadSSH_CreatesRegistryWhenTransportSwitchesToH2(t *testing.T) {
 		},
 	}, 20000)
 
-	require.NotNil(t, service.ProxyService,
+	require.NotNil(t, portregistry.ProxyService,
 		"a hot-reload with no registry must create one so the h2 handlers stop returning 503")
 
 	// The configured whitelist must be applied, not NewProxyRegistry's fallback.
-	require.True(t, service.ProxyService.IsPortAllowed(3500),
+	require.True(t, portregistry.ProxyService.IsPortAllowed(3500),
 		"the configured allowed_ports must be applied to the freshly created registry")
-	require.False(t, service.ProxyService.IsPortAllowed(8080),
+	require.False(t, portregistry.ProxyService.IsPortAllowed(8080),
 		"the 1024-65535 fallback must not survive the hot-reload")
 }
 
@@ -161,15 +161,15 @@ func TestHotReloadSSH_CreatesRegistryWhenTransportSwitchesToH2(t *testing.T) {
 // (`enabled:false, transport:ssh`) now creates a registry like every other one,
 // because the transport is pinned to "both".
 func TestHotReloadSSH_CreatesRegistryForFormerDisabledCell(t *testing.T) {
-	origProxy := service.ProxyService
+	origProxy := portregistry.ProxyService
 	origSSH := handler.GetSSHServer()
-	service.ProxyService = nil
+	portregistry.ProxyService = nil
 	handler.SetSSHServer(nil)
 	t.Cleanup(func() {
-		if service.ProxyService != nil && service.ProxyService != origProxy {
-			service.ProxyService.Stop()
+		if portregistry.ProxyService != nil && portregistry.ProxyService != origProxy {
+			portregistry.ProxyService.Stop()
 		}
-		service.ProxyService = origProxy
+		portregistry.ProxyService = origProxy
 		handler.SetSSHServer(origSSH)
 	})
 
@@ -177,7 +177,7 @@ func TestHotReloadSSH_CreatesRegistryForFormerDisabledCell(t *testing.T) {
 		PortForward: model.PortForwardConfig{Transport: model.TransportSSH},
 	}, 20000)
 
-	require.NotNil(t, service.ProxyService,
+	require.NotNil(t, portregistry.ProxyService,
 		"the former disabled cell now creates a registry — the transport is pinned to both")
 }
 
@@ -214,7 +214,7 @@ func TestReservedPortsFor_AppliedToRegistry(t *testing.T) {
 	const mainPort = 20000
 
 	t.Run("SSH disabled reserves mainPort only", func(t *testing.T) {
-		r := service.NewProxyRegistry(mainPort)
+		r := portregistry.NewProxyRegistry(mainPort)
 		defer r.Stop()
 
 		r.SetReservedPorts(reservedPortsFor(mainPort, 0)...)
@@ -225,7 +225,7 @@ func TestReservedPortsFor_AppliedToRegistry(t *testing.T) {
 	})
 
 	t.Run("SSH enabled reserves mainPort and sshPort", func(t *testing.T) {
-		r := service.NewProxyRegistry(mainPort)
+		r := portregistry.NewProxyRegistry(mainPort)
 		defer r.Stop()
 
 		r.SetReservedPorts(reservedPortsFor(mainPort, 20001)...)

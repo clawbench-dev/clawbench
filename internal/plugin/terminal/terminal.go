@@ -12,7 +12,7 @@ import (
 	"clawbench/internal/httpx"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/quickaccess"
 	"clawbench/internal/terminal"
 )
 
@@ -33,7 +33,7 @@ var (
 func SetTerminalManager(m *terminal.Manager) {
 	if m != nil {
 		m.SetCommandRecorder(func(projectPath, command string) {
-			if _, err := service.RecordTerminalCommand(command, projectPath); err != nil {
+			if _, err := terminal.RecordTerminalCommand(command, projectPath); err != nil {
 				slog.Warn("terminal: failed to record command", slog.String("error", err.Error()))
 			}
 		})
@@ -200,14 +200,14 @@ func ServeQuickCommands(w http.ResponseWriter, r *http.Request) { //nolint:gocyc
 	switch r.Method {
 	case http.MethodGet:
 		projectPath := middleware.GetProjectFromCookie(r)
-		cmds, err := service.GetQuickCommands(projectPath)
+		cmds, err := quickaccess.GetQuickCommands(projectPath)
 		if err != nil {
 			slog.Error("failed to get quick commands", slog.String("error", err.Error()))
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
 		}
 		if cmds == nil {
-			cmds = []service.QuickCommand{}
+			cmds = []quickaccess.QuickCommand{}
 		}
 		httpx.WriteJSON(w, http.StatusOK, cmds)
 
@@ -240,7 +240,7 @@ func ServeQuickCommands(w http.ResponseWriter, r *http.Request) { //nolint:gocyc
 				return
 			}
 		}
-		id, err := service.AddQuickCommand(req.Label, req.Command, req.Hidden, req.AutoExecute, projectPath)
+		id, err := quickaccess.AddQuickCommand(req.Label, req.Command, req.Hidden, req.AutoExecute, projectPath)
 		if err != nil {
 			slog.Error("failed to add quick command", slog.String("error", err.Error()))
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -265,7 +265,7 @@ func ServeQuickCommands(w http.ResponseWriter, r *http.Request) { //nolint:gocyc
 				httpx.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 				return
 			}
-			if err := service.ReorderQuickCommands(req.IDs); err != nil {
+			if err := quickaccess.ReorderQuickCommands(req.IDs); err != nil {
 				slog.Error("failed to reorder quick commands", slog.String("error", err.Error()))
 				httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 				return
@@ -326,7 +326,7 @@ func ServeQuickCommandByID(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if err := service.UpdateQuickCommand(id, req.Label, req.Command, req.Hidden, req.AutoExecute, projectPath); err != nil {
+		if err := quickaccess.UpdateQuickCommand(id, req.Label, req.Command, req.Hidden, req.AutoExecute, projectPath); err != nil {
 			slog.Error("failed to update quick command", slog.String("error", err.Error()))
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
@@ -334,7 +334,7 @@ func ServeQuickCommandByID(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 
 	case http.MethodDelete:
-		if err := service.DeleteQuickCommand(id); err != nil {
+		if err := quickaccess.DeleteQuickCommand(id); err != nil {
 			slog.Error("failed to delete quick command", slog.String("error", err.Error()))
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
@@ -359,7 +359,7 @@ func ServeTerminalHistory(w http.ResponseWriter, r *http.Request) {
 				limit = n
 			}
 		}
-		items, err := service.ListTerminalCommands(
+		items, err := terminal.ListTerminalCommands(
 			middleware.GetProjectFromCookie(r), r.URL.Query().Get("q"), limit)
 		if err != nil {
 			slog.Error("failed to list terminal history", slog.String("error", err.Error()))
@@ -367,12 +367,12 @@ func ServeTerminalHistory(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if items == nil {
-			items = []service.TerminalCommand{}
+			items = []terminal.TerminalCommand{}
 		}
 		httpx.WriteJSON(w, http.StatusOK, items)
 
 	case http.MethodDelete:
-		if err := service.ClearTerminalHistory(); err != nil {
+		if err := terminal.ClearTerminalHistory(); err != nil {
 			slog.Error("failed to clear terminal history", slog.String("error", err.Error()))
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
@@ -396,7 +396,7 @@ func ServeTerminalHistoryByID(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 			return
 		}
-		added, err := service.SyncTerminalHistory(terminal.ReadShellHistory())
+		added, err := terminal.SyncTerminalHistory(terminal.ReadShellHistory())
 		if err != nil {
 			slog.Error("failed to sync terminal history", slog.String("error", err.Error()))
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -415,7 +415,7 @@ func ServeTerminalHistoryByID(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 		return
 	}
-	if err := service.DeleteTerminalCommand(id); err != nil {
+	if err := terminal.DeleteTerminalCommand(id); err != nil {
 		slog.Error("failed to delete terminal command", slog.String("error", err.Error()))
 		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
@@ -432,14 +432,14 @@ func ServeKeyConfig(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidType")
 			return
 		}
-		items, err := service.GetKeyConfig(typeFilter)
+		items, err := quickaccess.GetKeyConfig(typeFilter)
 		if err != nil {
 			slog.Error("failed to get key config", "error", err)
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
 		}
 		if items == nil {
-			items = []service.KeyConfigItem{}
+			items = []quickaccess.KeyConfigItem{}
 		}
 		httpx.WriteJSON(w, http.StatusOK, items)
 
@@ -455,7 +455,7 @@ func ServeKeyConfig(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidType")
 			return
 		}
-		if err := service.ReplaceKeyConfig(req.Type, req.Items); err != nil {
+		if err := quickaccess.ReplaceKeyConfig(req.Type, req.Items); err != nil {
 			slog.Error("failed to replace key config", "error", err)
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return

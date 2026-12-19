@@ -137,7 +137,7 @@ func TestGroupOrchestrator_SequentialRouting(t *testing.T) {
 	// B must have seen A's same-round speech: the sequential-round invariant.
 	// Assert it directly by capturing each member's injected prompt (the old
 	// comment claimed this but only checked timeline ordering).
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	aIdx, bIdx := -1, -1
 	for i, m := range msgs {
 		if m.AgentID == mA {
@@ -965,7 +965,7 @@ func TestGroupMemberTurn_FailureWarningIsAttributed(t *testing.T) {
 		t.Fatal("failTurn must report the error")
 	}
 
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	found := false
 	for _, m := range msgs {
 		if m.Role != "assistant" || m.AgentID != mA {
@@ -1395,7 +1395,7 @@ func TestGroupOrchestrator_UserTargetStopsRound(t *testing.T) {
 		}
 	}
 	// A system line announces it is the user's turn.
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("load timeline: %v", err)
 	}

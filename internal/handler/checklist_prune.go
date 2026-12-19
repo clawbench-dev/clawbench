@@ -5,9 +5,9 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/kb"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/skill"
 )
 
@@ -63,16 +63,16 @@ func pruneStaleChecklists() {
 //
 // 顺序无关。每一项都单独兜住自己的错误：一类清理失败不该让另外两类跳过。
 func pruneAllChecklists() {
-	if _, err := service.PruneKBCollections(kb.CollectionExists); err != nil {
+	if _, err := agentstore.PruneKBCollections(kb.CollectionExists); err != nil {
 		slog.Warn("prune: knowledge-base checklists", "err", err)
 	}
-	if _, err := service.PruneMCPServers(model.MCPServerExists); err != nil {
+	if _, err := agentstore.PruneMCPServers(model.MCPServerExists); err != nil {
 		slog.Warn("prune: MCP checklists", "err", err)
 	}
 	// 技能的存在判据要扫描结果（全局 + 各项目），并且要求注册表已经扫过。
 	// 判据拿不到就跳过这一轮，绝不拿空集合去清。
 	if exists := skillExistsInAnySource(); exists != nil {
-		if _, err := service.PruneSkillNames(exists); err != nil {
+		if _, err := agentstore.PruneSkillNames(exists); err != nil {
 			slog.Warn("prune: skill checklists", "err", err)
 		}
 	}

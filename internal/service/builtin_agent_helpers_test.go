@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
 )
 
@@ -30,8 +31,8 @@ func withBuiltinAgent(t *testing.T, baseURL string, policy model.ToolPolicy) {
 	})
 
 	pid := int64(1)
-	model.Agents[BuiltinAgentID] = &model.Agent{
-		ID:             BuiltinAgentID,
+	model.Agents[builtintask.BuiltinAgentID] = &model.Agent{
+		ID:             builtintask.BuiltinAgentID,
 		Name:           "ClawBench Agent",
 		Backend:        "builtin",
 		ProviderID:     &pid,

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -44,18 +44,18 @@ func TestRerenderTranscriptAfterSplit(t *testing.T) {
 	assert.Contains(t, string(body), `<v 张三 2>`, "the split labels must reach the file: %s", body)
 	assert.Contains(t, string(body), "另一个人接话")
 
-	states, err := service.ArtifactStatesForToken(token)
+	states, err := livenotes.ArtifactStatesForToken(token)
 	require.NoError(t, err)
-	first := states[service.ArtifactTranscript].ContentAt
+	first := states[livenotes.ArtifactTranscript].ContentAt
 	assert.NotZero(t, first, "content_at is what tells an open tab to re-read the file")
 
 	// A second pass over identical rows writes nothing and, crucially, does not
 	// advance content_at — an unchanged file must not mark the proofread
 	// transcript and the minutes stale.
 	require.NoError(t, rerenderTranscriptAfterSplit(token, dir))
-	states, err = service.ArtifactStatesForToken(token)
+	states, err = livenotes.ArtifactStatesForToken(token)
 	require.NoError(t, err)
-	assert.Equal(t, first, states[service.ArtifactTranscript].ContentAt)
+	assert.Equal(t, first, states[livenotes.ArtifactTranscript].ContentAt)
 }
 
 // An empty transcript is a failure the caller reports, not a write of an empty
@@ -65,7 +65,7 @@ func TestRerenderTranscriptAfterSplit_Empty(t *testing.T) {
 	dir := t.TempDir()
 	err := rerenderTranscriptAfterSplit("tok-render-empty", dir)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, service.ErrLiveNotesEmpty)
+	assert.ErrorIs(t, err, livenotes.ErrLiveNotesEmpty)
 	_, statErr := os.Stat(filepath.Join(dir, "transcript.vtt"))
 	assert.True(t, os.IsNotExist(statErr), "no file may be written for an empty transcript")
 }
@@ -76,7 +76,7 @@ func TestRerenderTranscriptAfterSplit_Empty(t *testing.T) {
 func TestWaitForNoArtifactJob_GivesUp(t *testing.T) {
 	setupLiveNotesDB(t)
 	const token = "tok-render-busy"
-	_, err := service.ClaimArtifactJob(token, []service.ArtifactKind{service.ArtifactTranscript}, 0)
+	_, err := livenotes.ClaimArtifactJob(token, []livenotes.ArtifactKind{livenotes.ArtifactTranscript}, 0)
 	require.NoError(t, err)
 
 	assert.False(t, waitForNoArtifactJob(token, 0))

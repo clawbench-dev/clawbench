@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/ssh"
 	"clawbench/internal/summarize"
 
@@ -446,13 +446,13 @@ func TestTestDingTalk_AuthError(t *testing.T) {
 
 func TestTestPortForward_NoServer(t *testing.T) {
 	origSSH := sshServerRef
-	origRegistry := service.ProxyService
+	origRegistry := portregistry.ProxyService
 	sshServerRef = nil
 	// Both wires must be gone for "not available": an h2-only install has no
 	// SSH listener but still forwards ports, so clearing the SSH ref alone is
 	// no longer enough to reach the failure branch.
-	service.ProxyService = nil
-	defer func() { sshServerRef = origSSH; service.ProxyService = origRegistry }()
+	portregistry.ProxyService = nil
+	defer func() { sshServerRef = origSSH; portregistry.ProxyService = origRegistry }()
 
 	result := testPortForward(context.Background(), map[string]any{})
 	assert.False(t, result.Success)
@@ -757,12 +757,12 @@ func TestTestTTS_AlibabaProbeSynthesizes(t *testing.T) {
 
 func TestTestPortForward_ServerNotListening(t *testing.T) {
 	origSSH := sshServerRef
-	origRegistry := service.ProxyService
+	origRegistry := portregistry.ProxyService
 	// Set sshServerRef to nil (no server running). The registry must go too —
 	// with it present the h2 branch reports success (see the h2-only case).
 	sshServerRef = nil
-	service.ProxyService = nil
-	defer func() { sshServerRef = origSSH; service.ProxyService = origRegistry }()
+	portregistry.ProxyService = nil
+	defer func() { sshServerRef = origSSH; portregistry.ProxyService = origRegistry }()
 
 	result := testPortForward(context.Background(), map[string]any{})
 	assert.False(t, result.Success)
@@ -773,10 +773,10 @@ func TestTestPortForward_H2Only(t *testing.T) {
 	// false, so no SSH listener) forwards ports perfectly well, and the test
 	// endpoint used to report it as broken because it only ever looked at SSH.
 	origSSH := sshServerRef
-	origRegistry := service.ProxyService
+	origRegistry := portregistry.ProxyService
 	sshServerRef = nil
-	service.ProxyService = &service.ProxyRegistry{}
-	defer func() { sshServerRef = origSSH; service.ProxyService = origRegistry }()
+	portregistry.ProxyService = &portregistry.Registry{}
+	defer func() { sshServerRef = origSSH; portregistry.ProxyService = origRegistry }()
 
 	result := testPortForward(context.Background(), map[string]any{})
 	assert.True(t, result.Success)
@@ -787,15 +787,15 @@ func TestTestPortForward_SshWinsWhenBothAvailable(t *testing.T) {
 	// With an SSH listener up, the message stays the SSH one: it is the more
 	// specific answer, and the pre-h2 behavior for SSH installs is unchanged.
 	origSSH := sshServerRef
-	origRegistry := service.ProxyService
+	origRegistry := portregistry.ProxyService
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close()
 
 	port := ln.Addr().(*net.TCPAddr).Port
 	sshServerRef = ssh.NewServer(model.PortForwardConfig{Port: port}, 20000, "test-password", nil)
-	service.ProxyService = &service.ProxyRegistry{}
-	defer func() { sshServerRef = origSSH; service.ProxyService = origRegistry }()
+	portregistry.ProxyService = &portregistry.Registry{}
+	defer func() { sshServerRef = origSSH; portregistry.ProxyService = origRegistry }()
 
 	result := testPortForward(context.Background(), map[string]any{})
 	assert.True(t, result.Success)

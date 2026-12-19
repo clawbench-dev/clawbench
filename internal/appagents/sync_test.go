@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
@@ -45,7 +46,7 @@ func setupSyncEnv(t *testing.T) (*apphost.Registry, string) {
 		PreferredModel: "glm-5",
 		ToolPolicy:     model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}, MaxRounds: 7},
 	}
-	require.NoError(t, service.SaveAgent(db, def))
+	require.NoError(t, agentstore.SaveAgent(db, def))
 	model.ReplaceAgents(map[string]*model.Agent{def.ID: def}, []*model.Agent{def})
 	model.SetDefaultAgentID(def.ID)
 

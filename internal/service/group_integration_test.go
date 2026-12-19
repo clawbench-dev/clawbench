@@ -212,7 +212,7 @@ func TestGroupTurn_PersistsUserAttachments(t *testing.T) {
 	files := []model.FileEntry{{Path: "/tmp/report.pdf"}}
 	_ = runGroupTurnForTest(t, o, project, "看看这个", files)
 
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	found := false
 	for _, m := range msgs {
 		if m.Role == "user" {

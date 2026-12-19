@@ -17,7 +17,6 @@ import (
 	"clawbench/internal/filewatch"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
@@ -132,9 +131,9 @@ func TestFileWatchWS_MissingProjectCookie(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	err := service.InitFileWatcher()
+	err := filewatch.InitFileWatcher()
 	require.NoError(t, err)
-	defer service.StopFileWatcher()
+	defer filewatch.StopFileWatcher()
 
 	// A missing project cookie must be rejected before the upgrade.
 	req := newRequest(t, http.MethodGet, "/api/file/watch/ws?dir=", nil)
@@ -162,9 +161,9 @@ func TestFileWatchWS_PathTraversal(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	err := service.InitFileWatcher()
+	err := filewatch.InitFileWatcher()
 	require.NoError(t, err)
-	defer service.StopFileWatcher()
+	defer filewatch.StopFileWatcher()
 
 	// Traversal is validated before the upgrade, so it stays an HTTP 403.
 	req := newRequest(t, http.MethodGet, "/api/file/watch/ws?dir=../../../etc", nil)
@@ -178,9 +177,9 @@ func TestFileWatchWS_AcceptErrorOnPlainRecorder(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	err := service.InitFileWatcher()
+	err := filewatch.InitFileWatcher()
 	require.NoError(t, err)
-	defer service.StopFileWatcher()
+	defer filewatch.StopFileWatcher()
 
 	// httptest.NewRecorder cannot be hijacked, so Accept fails and the handler
 	// must return without panicking.
@@ -197,8 +196,8 @@ func TestFileWatchWS_ConnectedFrame(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	conn := dialFileWatchWS(t, server.URL, env.ProjectDir, "?dir=")
 	defer conn.CloseNow()
@@ -217,8 +216,8 @@ func TestFileWatchWS_EmptyDirResolvesToProjectRoot(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	conn := dialFileWatchWS(t, server.URL, env.ProjectDir, "?dir=")
 	defer conn.CloseNow()
@@ -234,8 +233,8 @@ func TestFileWatchWS_DirChangeEvent(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	conn := dialFileWatchWS(t, server.URL, env.ProjectDir, "?dir=.")
 	defer conn.CloseNow()
@@ -257,8 +256,8 @@ func TestFileWatchWS_FileChangeEvent(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	testFile := filepath.Join(env.ProjectDir, "watchme.txt")
 	require.NoError(t, os.WriteFile(testFile, []byte("initial"), 0o644))
@@ -283,8 +282,8 @@ func TestFileWatchWS_FileRemoveEvent(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	testFile := filepath.Join(env.ProjectDir, "deleteme.txt")
 	require.NoError(t, os.WriteFile(testFile, []byte("bye"), 0o644))
@@ -309,8 +308,8 @@ func TestFileWatchWS_WatchMessageUpdatesPaths(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	testFile := filepath.Join(env.ProjectDir, "retarget.txt")
 	require.NoError(t, os.WriteFile(testFile, []byte("v1"), 0o644))
@@ -358,8 +357,8 @@ func TestFileWatchWS_WatchMessageTraversalRejected(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	conn := dialFileWatchWS(t, server.URL, env.ProjectDir, "?dir=.")
 	defer conn.CloseNow()
@@ -389,8 +388,8 @@ func TestFileWatchWS_InvalidJSONIgnored(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	conn := dialFileWatchWS(t, server.URL, env.ProjectDir, "?dir=.")
 	defer conn.CloseNow()
@@ -413,8 +412,8 @@ func TestFileWatchWS_PingAndPongKeepsConnectionUsable(t *testing.T) {
 	watchPingInterval = 50 * time.Millisecond
 	defer func() { watchPingInterval = origInterval }()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	conn := dialFileWatchWS(t, server.URL, env.ProjectDir, "?dir=.")
 	defer conn.CloseNow()
@@ -436,8 +435,8 @@ func TestFileWatchWS_ConcurrentWritesNoRace(t *testing.T) {
 	watchPingInterval = 20 * time.Millisecond
 	defer func() { watchPingInterval = origInterval }()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	conn := dialFileWatchWS(t, server.URL, env.ProjectDir, "?dir=.")
 	defer conn.CloseNow()
@@ -468,8 +467,8 @@ func TestFileWatchWS_ClientDisconnectRunsTeardown(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	handlerReturned := make(chan struct{})
 	mux := http.NewServeMux()
@@ -498,7 +497,7 @@ func TestFileWatchWS_StopWatcherClosesChannel(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	require.NoError(t, service.InitFileWatcher())
+	require.NoError(t, filewatch.InitFileWatcher())
 
 	handlerReturned := make(chan struct{})
 	mux := http.NewServeMux()
@@ -515,7 +514,7 @@ func TestFileWatchWS_StopWatcherClosesChannel(t *testing.T) {
 
 	// Shutting the watcher down closes the push channel; the handler must exit
 	// cleanly (and its deferred UnregisterClient must not double-close).
-	service.StopFileWatcher()
+	filewatch.StopFileWatcher()
 
 	select {
 	case <-handlerReturned:
@@ -528,8 +527,8 @@ func TestFileWatchWS_ConnectionLimit(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	// Occupy the full allowance.
 	conns := make([]*websocket.Conn, 0, maxWatchClients)
@@ -631,8 +630,8 @@ func TestFileWatchWS_MediaFilesReportChanges(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	assetsDir := filepath.Join(env.ProjectDir, "assets")
 	require.NoError(t, os.MkdirAll(assetsDir, 0o755))
@@ -671,8 +670,8 @@ func TestFileWatchWS_MediaPathTraversalDroppedNotFatal(t *testing.T) {
 	env, server, cleanup := setupFileWatchWSTest(t)
 	defer cleanup()
 
-	require.NoError(t, service.InitFileWatcher())
-	defer service.StopFileWatcher()
+	require.NoError(t, filewatch.InitFileWatcher())
+	defer filewatch.StopFileWatcher()
 
 	watched := filepath.Join(env.ProjectDir, "watched.txt")
 	require.NoError(t, os.WriteFile(watched, []byte("v1"), 0o644))

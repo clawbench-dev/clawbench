@@ -35,12 +35,14 @@ import (
 	"clawbench/internal/cfgwrite"
 	"clawbench/internal/cli"
 	"clawbench/internal/confirm"
+	"clawbench/internal/filewatch"
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
 	"clawbench/internal/kb"
 	"clawbench/internal/liveturn"
 	"clawbench/internal/mcp"
 	"clawbench/internal/mcpserver"
+	"clawbench/internal/metricspusher"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
@@ -50,6 +52,7 @@ import (
 	pluglive "clawbench/internal/plugin/live"
 	plugstats "clawbench/internal/plugin/stats"
 	"clawbench/internal/plugins"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/push/common"
 	"clawbench/internal/push/dingtalk"
 	"clawbench/internal/push/feishu"
@@ -64,6 +67,8 @@ import (
 	"clawbench/internal/startup"
 	"clawbench/internal/stt"
 	"clawbench/internal/summarize"
+	"clawbench/internal/upgrade"
+	"clawbench/internal/uploadcleanup"
 	"clawbench/internal/version"
 	"clawbench/internal/wallpaper"
 	"clawbench/internal/ws"
@@ -209,7 +214,7 @@ func agentForPush(agentID string) *model.Agent {
 	if agentID == "" {
 		return nil
 	}
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	if err != nil {
 		return nil
 	}
@@ -977,7 +982,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// touched by npm, so this record stays valid. Best-effort: a failure only
 	// degrades the upgrade path, which is why startup continues.
 	if exe, exeErr := os.Executable(); exeErr == nil {
-		if writeErr := service.WriteSelfPath(exe); writeErr != nil {
+		if writeErr := upgrade.WriteSelfPath(exe); writeErr != nil {
 			slog.Warn("failed to record self-path", "error", writeErr)
 		}
 	} else {
@@ -1314,7 +1319,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	ai.CleanupOrphans()
 
 	// Inject external session ID getter for ResumeSession recovery
-	ai.SetExternalSessionIDGetter(service.GetExternalSessionID)
+	ai.SetExternalSessionIDGetter(store.GetExternalSessionID)
 
 	// Inject the clearer for the same column: when the agent answers that it no
 	// longer has a session (e.g. an in-memory session lost with the backend
@@ -1386,11 +1391,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	}
 	defer kb.Shutdown()
 	defer service.StopSessionCleanupWorker()
-	defer service.StopUploadCleanupWorker()
+	defer uploadcleanup.StopUploadCleanupWorker()
 	defer service.StopUsageMeterWorker()
 	defer service.StopQueueReaper()
-	defer service.StopBingWallpaperWorker()
-	defer service.StopMetricsPusher()
+	defer wallpaper.StopBingWallpaperWorker()
+	defer metricspusher.StopMetricsPusher()
 	// A pending in-app QR sign-in owns a child process; stop it with the server
 	// so it does not outlive the state that describes it.
 	defer service.ShutdownAgentQRLogins()
@@ -1566,7 +1571,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Start upload retention cleanup. Off by default: it deletes files, so it
 	// only runs when the user opted in. Even then it never touches a file a
 	// message still references.
-	service.StartUploadCleanupWorker(cfg)
+	uploadcleanup.StartUploadCleanupWorker(cfg)
 
 	// Start the usage-meter worker. Its tick is a no-op while no quota is
 	// configured; it exists so a rule that is already past its baseline at
@@ -1613,7 +1618,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// shouldCreateProxyRegistry, which now always answers true.
 	var sshServerRef *ssh.Server
 	if shouldCreateProxyRegistry(cfg) {
-		proxyService := service.NewProxyRegistry(port)
+		proxyService := portregistry.NewProxyRegistry(port)
 		// Always apply config — empty AllowedPorts means "allow all ports"
 		proxyService.SetAllowedPorts(cfg.PortForward.AllowedPorts)
 
@@ -1627,7 +1632,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 		proxyService.SetReservedPorts(reservedPortsFor(port, sshPort)...)
 		installPortReclaimedHook(proxyService)
-		service.ProxyService = proxyService
+		portregistry.ProxyService = proxyService
 		defer proxyService.Stop()
 	}
 
@@ -1704,7 +1709,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// the forwards ride the always-on main HTTP server instead, so nothing
 	// listens on 20001 at all (see ApplyDefaults / shouldListenSSH).
 	if shouldListenSSH(cfg) {
-		sshServerRef = ssh.NewServer(cfg.PortForward, port, cfg.Password, service.ProxyService)
+		sshServerRef = ssh.NewServer(cfg.PortForward, port, cfg.Password, portregistry.ProxyService)
 		startSSHServer(sshServerRef)
 		defer func() { sshServerRef.Close() }()
 	}
@@ -1820,13 +1825,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// one of the maxLiveRooms slots forever.
 	pluglive.StartLiveShareReaper()
 
-	if err := service.InitFileWatcher(); err != nil {
+	if err := filewatch.InitFileWatcher(); err != nil {
 		slog.Warn(
 			"file watcher not available, auto-refresh disabled",
 			slog.String("err", err.Error()),
 		)
 	} else {
-		defer service.StopFileWatcher()
+		defer filewatch.StopFileWatcher()
 	}
 
 	// Initialize WS event manager
@@ -1919,7 +1924,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 
 	// Push system-resource metrics over WS while (and only while) a client
 	// declares interest. Started after ws.InitManager so GetManager is non-nil.
-	service.StartMetricsPusher()
+	metricspusher.StartMetricsPusher()
 
 	// MCP 危险动作的确认通道：退出时让等待中的确认立刻返回「服务端正在退出」，
 	// 而不是让 MCP 进程干等到 2 分钟超时。
@@ -1963,16 +1968,16 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Wire up the upgrade service functions
 	// upgradeShutdownFunc: just graceful shutdown, no sentinel.
 	// The upgrade-replace subprocess handles restarting after replacing the binary.
-	service.SetUpgradeShutdownFunc(selfSignalInterrupt)
-	service.SetUpgradeIsSupervised(handler.IsRunningUnderSupervisor)
+	upgrade.SetUpgradeShutdownFunc(selfSignalInterrupt)
+	upgrade.SetUpgradeIsSupervised(handler.IsRunningUnderSupervisor)
 
 	// upgradeRestartFunc: restart without replacing the binary. Used by the
 	// version short-circuit when the wanted binary is already on disk.
 	// Reuses the config-restart path (supervisor-aware sentinel).
-	service.SetUpgradeRestartFunc(makeRestartFunc(selfSignalInterrupt))
+	upgrade.SetUpgradeRestartFunc(makeRestartFunc(selfSignalInterrupt))
 
 	// Clean up stale temp directories from previous upgrade attempts
-	service.CleanStaleUpgradeTempDirs()
+	upgrade.CleanStaleUpgradeTempDirs()
 
 	// Wire up the hot-reload reconfigure function for config PATCH.
 	// Called by applyHotReloadGlobals() after each successful patch.
@@ -1981,9 +1986,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Wire up the Bing wallpaper worker: the handler persists fetch outcomes
 	// (it owns the config mutex + YAML writer) and can request an immediate
 	// fetch when the user hits "sync now".
-	service.SetPersistBingStateFn(handler.PersistBingWallpaperState)
-	handler.SetTriggerBingSyncFunc(service.TriggerBingSync)
-	service.StartBingWallpaperWorker()
+	wallpaper.SetPersistBingStateFn(handler.PersistBingWallpaperState)
+	handler.SetTriggerBingSyncFunc(wallpaper.TriggerBingSync)
+	wallpaper.StartBingWallpaperWorker()
 
 	// Usage meter notification state lives in config.yaml, which the handler
 	// owns (configMutex + atomic YAML write); the service only computes.
@@ -2500,7 +2505,7 @@ func hotReloadReconfigure(port int) {
 	service.ReconfigureSessionCleanup(cfg)
 
 	// --- Upload cleanup: apply a changed retention policy without a restart ---
-	service.ReconfigureUploadCleanup(cfg)
+	uploadcleanup.ReconfigureUploadCleanup(cfg)
 
 	// --- Usage meter: recreate the worker so a changed rule is evaluated now ---
 	// The worker itself is unconditional (its tick no-ops when no quota is set);
@@ -2893,7 +2898,7 @@ func newTTSSummarizer(cfg model.Config) summarize.Summarizer {
 // Best-effort: the manager may not exist yet (the registry is created before
 // ws.InitManager), and a client that misses the event still converges on its
 // next /api/proxy/ports read.
-func installPortReclaimedHook(reg *service.ProxyRegistry) {
+func installPortReclaimedHook(reg *portregistry.Registry) {
 	if reg == nil {
 		return
 	}
@@ -2921,10 +2926,10 @@ func installPortReclaimedHook(reg *service.ProxyRegistry) {
 // (internal/handler/tunnel_control.go tunnelGuard). mainPort stays reserved
 // unconditionally. SetReservedPorts drops p <= 0, so 0 is safe to pass.
 func reserveSSHPorts(mainPort, sshPort int) {
-	if service.ProxyService == nil {
+	if portregistry.ProxyService == nil {
 		return
 	}
-	service.ProxyService.SetReservedPorts(reservedPortsFor(mainPort, sshPort)...)
+	portregistry.ProxyService.SetReservedPorts(reservedPortsFor(mainPort, sshPort)...)
 }
 
 // startSSHServer publishes and starts an already-created SSH tunnel server.
@@ -2987,9 +2992,9 @@ func hotReloadSSH(cfg model.Config, port int) {
 	// predicate (shouldCreateProxyRegistry), which is now unconditionally true;
 	// this guard is kept as a cheap nil check so the h2 handlers can never see
 	// a nil registry after a hot-reload.
-	if service.ProxyService == nil && shouldCreateProxyRegistry(cfg) {
-		service.ProxyService = service.NewProxyRegistry(port)
-		installPortReclaimedHook(service.ProxyService)
+	if portregistry.ProxyService == nil && shouldCreateProxyRegistry(cfg) {
+		portregistry.ProxyService = portregistry.NewProxyRegistry(port)
+		installPortReclaimedHook(portregistry.ProxyService)
 		slog.Info("hot-reload: proxy registry created (transport now needs it)")
 	}
 	// The allowed-port whitelist is shared by both transports, so it is
@@ -2997,8 +3002,8 @@ func hotReloadSSH(cfg model.Config, port int) {
 	// below. (Creating the registry above without applying it would leave
 	// NewProxyRegistry's 1024-65535 fallback in force instead of the configured
 	// range.)
-	if service.ProxyService != nil {
-		service.ProxyService.SetAllowedPorts(cfg.PortForward.AllowedPorts)
+	if portregistry.ProxyService != nil {
+		portregistry.ProxyService.SetAllowedPorts(cfg.PortForward.AllowedPorts)
 	}
 
 	// The transport decides whether an SSH listener should exist at all. It is
@@ -3026,7 +3031,7 @@ func hotReloadSSH(cfg model.Config, port int) {
 		// SSH was disabled (or its listener failed to bind) — start it. The
 		// registry already exists (created above if missing); do not create
 		// another.
-		startSSHServer(ssh.NewServer(cfg.PortForward, port, cfg.Password, service.ProxyService))
+		startSSHServer(ssh.NewServer(cfg.PortForward, port, cfg.Password, portregistry.ProxyService))
 		slog.Info("hot-reload: SSH tunnel enabled")
 		return
 	}
@@ -3034,7 +3039,7 @@ func hotReloadSSH(cfg model.Config, port int) {
 	if sshRef.Port() != newPort {
 		// Port changed — close old server, start new one.
 		sshRef.Close()
-		startSSHServer(ssh.NewServer(cfg.PortForward, port, cfg.Password, service.ProxyService))
+		startSSHServer(ssh.NewServer(cfg.PortForward, port, cfg.Password, portregistry.ProxyService))
 		slog.Info("hot-reload: SSH tunnel restarted on new port", slog.Int("port", newPort))
 		return
 	}

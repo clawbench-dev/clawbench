@@ -11,6 +11,7 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/grouprouting"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/summarize"
 	"clawbench/internal/ws"
@@ -189,7 +190,7 @@ func IsNoUserMessagesError(err error) bool {
 func GenerateSessionTitleFromMessages(ctx context.Context, sessionID, extraText string) (string, error) {
 	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAutoRename))
 	if summarizer == nil {
-		return "", ErrSummaryModelNotConfigured
+		return "", livenotes.ErrSummaryModelNotConfigured
 	}
 	userMessages := CollectSessionUserMessages(sessionID, extraText)
 	if len(userMessages) == 0 {
@@ -317,7 +318,7 @@ func BroadcastSessionTitleUpdate(sessionID, title string) {
 		Data: ws.SessionTitleUpdateData{
 			SessionID:   sessionID,
 			Title:       title,
-			ProjectPath: GetSessionProjectPath(sessionID),
+			ProjectPath: store.GetSessionProjectPath(sessionID),
 		},
 	})
 }

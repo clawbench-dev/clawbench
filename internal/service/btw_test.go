@@ -12,6 +12,8 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/builtintask"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 
 	"github.com/stretchr/testify/assert"
@@ -159,8 +161,8 @@ func TestAnswerBtwQuestion_AgentWithoutProvider(t *testing.T) {
 	_, cleanup := setupRecommendTest(t)
 	defer cleanup()
 	withAgentMap(t)
-	model.Agents[BuiltinAgentID] = &model.Agent{
-		ID: BuiltinAgentID, Name: "Btw No Provider", Backend: builtinAgentBackendID,
+	model.Agents[builtintask.BuiltinAgentID] = &model.Agent{
+		ID: builtintask.BuiltinAgentID, Name: "Btw No Provider", Backend: builtintask.BuiltinAgentID,
 	}
 
 	_, err := AnswerBtwQuestion(context.Background(), "sess-noprovider", "why?")
@@ -417,7 +419,7 @@ func TestAnswerBtwQuestion_ModelFailure(t *testing.T) {
 		t.Fatal("expected error on model failure")
 	}
 	assert.False(t, errors.Is(err, ErrBtwEmptyQuestion))
-	assert.False(t, errors.Is(err, ErrSummaryModelNotConfigured))
+	assert.False(t, errors.Is(err, livenotes.ErrSummaryModelNotConfigured))
 }
 
 // BuildBtwContext must reuse the fork compressor: oversized assistant entries

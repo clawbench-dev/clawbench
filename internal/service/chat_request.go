@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 // ChatRequestOption refines BuildChatRequest without changing its long
@@ -143,7 +144,7 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	var resolvedExtID string
 	if resume {
 		extStart := time.Now()
-		resolvedExtID = GetExternalSessionID(sessionID)
+		resolvedExtID = store.GetExternalSessionID(sessionID)
 		slog.Info("acp perf: buildChatRequest.GetExternalSessionID", "session_id", sessionID, "ext_id", resolvedExtID, "elapsed", time.Since(extStart))
 	}
 

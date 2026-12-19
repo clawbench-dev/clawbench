@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/ws"
 )
 
@@ -250,7 +250,7 @@ func clearACPInitialized(agentID string) {
 	if agentID == "" {
 		return
 	}
-	if err := service.ClearAgentACPInitialized(agentID); err != nil {
+	if err := agentstore.ClearAgentACPInitialized(agentID); err != nil {
 		slog.Warn("failed to clear acp_initialized", "agent", agentID, "error", err)
 	}
 	model.UpdateAgent(agentID, func(a *model.Agent) {
@@ -295,7 +295,7 @@ func markACPInitialized(agentID string) {
 	delete(autoProbeLastError, agentID)
 	autoProbeMu.Unlock()
 
-	if err := service.MarkAgentACPInitialized(agentID); err != nil {
+	if err := agentstore.MarkAgentACPInitialized(agentID); err != nil {
 		slog.Warn("failed to record acp_initialized", "agent", agentID, "error", err)
 	}
 	// The API answers from memory, not from a per-request DB read.

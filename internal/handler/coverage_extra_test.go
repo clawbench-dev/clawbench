@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -34,7 +35,7 @@ func TestProvidersAPI_EmptyingModelsNamesTheBoundAgents(t *testing.T) {
 		BaseURL: "https://api.example.com/v1", APIKey: "k", Models: []string{"m1"},
 	})
 	require.NoError(t, err)
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "pi-agent", Name: "Pi Agent", Backend: "pi", ProviderID: &p.ID,
 	}))
 	t.Cleanup(func() { model.ReplaceAgents(map[string]*model.Agent{}, nil) })

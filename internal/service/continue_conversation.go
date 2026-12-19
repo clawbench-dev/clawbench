@@ -597,7 +597,7 @@ func canForkOnBackend(req ForkRequest, target string, sourceIsGroup bool, cutBef
 	if !ai.ForkProbeSettled(sourceAgentID) || !ai.GetAgentCapabilityRegistry().GetForkSession(sourceAgentID) {
 		return false
 	}
-	return GetExternalSessionID(req.SourceSessionID) != ""
+	return store.GetExternalSessionID(req.SourceSessionID) != ""
 }
 
 // forkAtEnd reports whether the cut point is the end of the source timeline.

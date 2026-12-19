@@ -1052,7 +1052,7 @@ func emitTaskEvent(taskID, status, executionID, sessionID, projectPath, taskName
 				data.ResponsePreviewPlain = truncatePreview(summarize.StripMarkdown(responsePreviewRaw))
 			}
 			data.LastUserMessage, data.LastUserHasFiles = GetLastUserMessageMeta(context.Background(), sessionID)
-			data.AgentID = GetSessionAgentID(sessionID)
+			data.AgentID = store.GetSessionAgentID(sessionID)
 		}
 	}
 	// For running tasks, include task name as session title

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/terminal"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,16 +17,16 @@ func TestServeTerminalHistory_NonNumericLimitFallsBackToTheDefault(t *testing.T)
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	_, err := service.RecordTerminalCommand("git status", "")
+	_, err := terminal.RecordTerminalCommand("git status", "")
 	require.NoError(t, err)
-	_, err = service.RecordTerminalCommand("ls -la", "")
+	_, err = terminal.RecordTerminalCommand("ls -la", "")
 	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodGet, "/api/terminal/history?limit=many", nil)
 	w := callHandler(ServeTerminalHistory, req)
 	assertOK(t, w)
 
-	var items []service.TerminalCommand
+	var items []terminal.TerminalCommand
 	decodeRespJSON(t, w.Body, &items)
 	assert.Len(t, items, 2, "an unparsable limit must not truncate or fail the list")
 
@@ -59,9 +59,9 @@ func TestServeTerminalHistoryByID_DeleteRejectsOtherMethods(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	_, err := service.RecordTerminalCommand("git status", "")
+	_, err := terminal.RecordTerminalCommand("git status", "")
 	require.NoError(t, err)
-	items, err := service.ListTerminalCommands("", "", 10)
+	items, err := terminal.ListTerminalCommands("", "", 10)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 
@@ -69,7 +69,7 @@ func TestServeTerminalHistoryByID_DeleteRejectsOtherMethods(t *testing.T) {
 	w := callHandler(ServeTerminalHistoryByID, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 
-	items, err = service.ListTerminalCommands("", "", 10)
+	items, err = terminal.ListTerminalCommands("", "", 10)
 	require.NoError(t, err)
 	assert.Len(t, items, 1, "a refused method must not delete the entry")
 }

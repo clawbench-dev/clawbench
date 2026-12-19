@@ -8,6 +8,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/forge"
 	"clawbench/internal/service"
 
@@ -26,7 +27,7 @@ func setupTestDBForProjectForges(t *testing.T) {
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
 
-	_, err = db.Exec(service.ProjectForgesDDL)
+	_, err = db.Exec(dbschema.ProjectForgesDDL)
 	require.NoError(t, err)
 	// project_meta was folded into the projects registry (its one live column is
 	// forge_bind_opt_out there now), so the fixture needs the registry instead.
@@ -665,7 +666,7 @@ func TestClearAllProjectForges_ErrorsArePropagated(t *testing.T) {
 		db.SetMaxOpenConns(1)
 		// Bindings exist but the UPDATE target does not: the delete succeeds,
 		// the opt-out write fails, and the transaction must be rolled back.
-		_, err = db.Exec(service.ProjectForgesDDL)
+		_, err = db.Exec(dbschema.ProjectForgesDDL)
 		require.NoError(t, err)
 		_, err = db.Exec(`INSERT INTO project_forges (project_id, platform, host, owner, repo) VALUES (1,'github','github.com','a','b')`)
 		require.NoError(t, err)
@@ -691,7 +692,7 @@ func TestClearAllProjectForges_ErrorsArePropagated(t *testing.T) {
 func TestClearAllProjectForges_ClosedDB(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	require.NoError(t, err)
-	_, err = db.Exec(service.ProjectForgesDDL)
+	_, err = db.Exec(dbschema.ProjectForgesDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(store.ProjectsDDL)
 	require.NoError(t, err)

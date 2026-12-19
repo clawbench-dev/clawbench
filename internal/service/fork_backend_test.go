@@ -85,7 +85,7 @@ func TestForkSession_BackendFork(t *testing.T) {
 	// that has nothing to do with the fork.
 	assert.Equal(t, store.NormalizeProjectPath("/project"), gotCwd,
 		"the fork must run in the source project directory")
-	assert.Equal(t, "acp-forked", service.GetExternalSessionID(newID),
+	assert.Equal(t, "acp-forked", store.GetExternalSessionID(newID),
 		"the new session must resume the agent-side fork")
 	assert.True(t, service.IsBackendForkPending(newID),
 		"the first turn must carry the text fallback")
@@ -110,7 +110,7 @@ func TestForkSession_BackendForkFallsBackOnError(t *testing.T) {
 	newID, err := service.ForkSession(sessID, "/project", "[Fork] Original", 0, "")
 	require.NoError(t, err, "a failed backend fork must never fail the user's fork")
 	assert.Equal(t, 1, *calls)
-	assert.Empty(t, service.GetExternalSessionID(newID),
+	assert.Empty(t, store.GetExternalSessionID(newID),
 		"the fallback session starts with no agent-side session")
 	assert.False(t, service.IsBackendForkPending(newID))
 
@@ -140,7 +140,7 @@ func TestForkSession_BackendForkOnlyAtEnd(t *testing.T) {
 	newID, err := service.ForkSession(sessID, "/project", "[Fork] mid", msgs[0].ID, "")
 	require.NoError(t, err)
 	assert.Equal(t, 0, *calls, "session/fork has no cutoff; a mid-timeline fork must replay text")
-	assert.Empty(t, service.GetExternalSessionID(newID))
+	assert.Empty(t, store.GetExternalSessionID(newID))
 }
 
 func TestForkSession_BackendForkRequiresIdleSession(t *testing.T) {
@@ -159,7 +159,7 @@ func TestForkSession_BackendForkRequiresIdleSession(t *testing.T) {
 	newID, err := service.ForkSession(sessID, "/project", "[Fork] Original", 0, "")
 	require.NoError(t, err)
 	assert.Equal(t, 0, *calls, "forking a running turn is undefined")
-	assert.Empty(t, service.GetExternalSessionID(newID))
+	assert.Empty(t, store.GetExternalSessionID(newID))
 }
 
 func TestForkSession_BackendForkRequiresConfirmedCapability(t *testing.T) {
@@ -175,7 +175,7 @@ func TestForkSession_BackendForkRequiresConfirmedCapability(t *testing.T) {
 	newID, err := service.ForkSession(sessID, "/project", "[Fork] Original", 0, "")
 	require.NoError(t, err)
 	assert.Equal(t, 0, *calls)
-	assert.Empty(t, service.GetExternalSessionID(newID))
+	assert.Empty(t, store.GetExternalSessionID(newID))
 }
 
 func TestForkSession_BackendForkRequiresSameAgent(t *testing.T) {
@@ -191,5 +191,5 @@ func TestForkSession_BackendForkRequiresSameAgent(t *testing.T) {
 	newID, err := service.ForkSession(sessID, "/project", "[Fork] Original", 0, otherAgent)
 	require.NoError(t, err)
 	assert.Equal(t, 0, *calls, "a different agent has no session to fork")
-	assert.Empty(t, service.GetExternalSessionID(newID))
+	assert.Empty(t, store.GetExternalSessionID(newID))
 }

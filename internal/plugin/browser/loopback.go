@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/ws"
 )
 
@@ -138,10 +138,10 @@ var errNoProxyRegistry = errors.New("端口映射服务不可用")
 // 映射面板里点过它。登记成 auto，空闲 30 分钟就被回收（见 portregistry 的
 // ReapIdleAutoPorts）；用户之后在面板里手动加同一条会把它升成 manual。
 func defaultPortMapper(port int, host, name, protocol, direction string) (int, error) {
-	if service.ProxyService == nil {
+	if portregistry.ProxyService == nil {
 		return 0, errNoProxyRegistry
 	}
-	return service.ProxyService.RegisterPortWithSource(port, host, name, protocol, direction, model.PortSourceAuto)
+	return portregistry.ProxyService.RegisterPortWithSource(port, host, name, protocol, direction, model.PortSourceAuto)
 }
 
 // hostOf 从 `127.0.0.1:53702` 这样的地址里剥出 host；剥不出返回空串。

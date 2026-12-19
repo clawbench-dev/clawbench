@@ -163,7 +163,7 @@ func SendMessageToSessionFromWeChat(sessionID, message string, files []model.Fil
 // Push backends need ProjectPath to place a downloaded IM attachment in the
 // session's own .clawbench/uploads/ directory.
 func GetSessionInfoForPush(sessionID string) (DingTalkSessionInfo, error) {
-	info := GetSessionFullInfo(sessionID)
+	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
 		return DingTalkSessionInfo{}, fmt.Errorf("session %s not found", sessionID)
 	}
@@ -184,7 +184,7 @@ func GetSessionInfoForPush(sessionID string) (DingTalkSessionInfo, error) {
 // An empty message with files is valid: a bare file sent from IM carries no
 // text, and the execution engine injects the attachment path into the prompt.
 func sendMessageToSessionFromPush(sessionID, message string, files []model.FileEntry) error {
-	info := GetSessionFullInfo(sessionID)
+	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
 		return fmt.Errorf("session %s not found", sessionID)
 	}
@@ -666,7 +666,7 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 // naming it after one caller invited exactly the gap where /api/ai/queue ran a
 // host-only single-agent turn for a group (review B3).
 func EnqueueGroupMessage(sessionID, message string, files []model.FileEntry, queueID string) (started bool, err error) {
-	info := GetSessionFullInfo(sessionID)
+	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
 		return false, fmt.Errorf("session %s not found", sessionID)
 	}

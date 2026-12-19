@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/ws"
 
 	"github.com/stretchr/testify/assert"
@@ -336,11 +336,11 @@ func TestServeExec_NavigatePortRefusedIsConflict(t *testing.T) {
 func TestPrepareNavigate_WithRealPortRegistry(t *testing.T) {
 	withBroker(t)
 
-	orig := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	orig := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	t.Cleanup(func() {
-		service.ProxyService.Stop()
-		service.ProxyService = orig
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = orig
 	})
 
 	// 挑一个当前没人用的端口：注册表会优先按目标端口分配，被占用才换。
@@ -375,7 +375,7 @@ func TestPrepareNavigate_WithRealPortRegistry(t *testing.T) {
 
 	// 注册表里确实多了一条 forward 映射，且指回原来的端口。
 	found := false
-	for _, p := range service.ProxyService.ListPorts() {
+	for _, p := range portregistry.ProxyService.ListPorts() {
 		if p.Port == port && p.Direction == "forward" && p.LocalPort == localPort {
 			found = true
 		}
@@ -384,7 +384,7 @@ func TestPrepareNavigate_WithRealPortRegistry(t *testing.T) {
 
 	// 这条映射是 AI 替用户补的，不是用户在面板里点的：必须登记成 auto，
 	// 空闲 30 分钟后才回收得掉（见 portregistry.ReapIdleAutoPorts）。
-	for _, p := range service.ProxyService.ListPorts() {
+	for _, p := range portregistry.ProxyService.ListPorts() {
 		if p.Port == port {
 			assert.Equal(t, model.PortSourceAuto, p.Source, "浏览器补的映射必须标记为自动创建")
 		}

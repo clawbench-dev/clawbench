@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"clawbench/internal/service"
+	"clawbench/internal/sharestore"
 )
 
 // ShareDisableEffect revokes every issued share link when sharing is switched
@@ -16,7 +16,7 @@ import (
 //
 // Same warning semantics as ForgeDisableEffect: the switch already took effect.
 func ShareDisableEffect() []string {
-	res, err := service.RevokeAllShares()
+	res, err := sharestore.RevokeAllShares()
 	if err != nil {
 		slog.Error("share: revoke all links after disable failed", "err", err)
 		return []string{fmt.Sprintf("share disabled, but revoking existing links failed: %v", err)}

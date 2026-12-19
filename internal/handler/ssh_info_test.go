@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/ssh"
 
 	"github.com/stretchr/testify/assert"
@@ -40,17 +40,17 @@ func TestServeSSHInfoFull_Disabled(t *testing.T) {
 
 func TestServeSSHInfoFull_Enabled(t *testing.T) {
 	// Set up a ProxyService with a registered port
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	defer func() {
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 	}()
-	_, _ = service.ProxyService.RegisterPort(5173, "", "Vite Dev", "http", "")
-	_, _ = service.ProxyService.RegisterPort(8080, "", "API", "http", "")
+	_, _ = portregistry.ProxyService.RegisterPort(5173, "", "Vite Dev", "http", "")
+	_, _ = portregistry.ProxyService.RegisterPort(8080, "", "API", "http", "")
 
 	// Create and set an SSH server reference
-	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", portregistry.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -122,25 +122,25 @@ func TestServeSSHInfoFull_NonLocalhostTarget_UsesReverseProxyRoute(t *testing.T)
 	// When a non-localhost target has a reverse proxy, the SSH -L command should
 	// route through the reverse proxy (127.0.0.1:{localPort}) instead of directly
 	// to the remote host, so that the Host header is rewritten correctly.
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	defer func() {
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 	}()
 
 	// Register a localhost port (direct connection)
-	_, _ = service.ProxyService.RegisterPort(5173, "", "Vite Dev", "http", "")
+	_, _ = portregistry.ProxyService.RegisterPort(5173, "", "Vite Dev", "http", "")
 	// Register a non-localhost port (routed through reverse proxy)
-	localPort, _ := service.ProxyService.RegisterPort(8080, "192.168.100.1", "Remote Router", "http", "")
+	localPort, _ := portregistry.ProxyService.RegisterPort(8080, "192.168.100.1", "Remote Router", "http", "")
 
 	// Check if reverse proxy started successfully — it may fail on some platforms
 	// (e.g., Windows CI where the port might be in use by another service)
-	if !service.ProxyService.HasReverseProxy(localPort) {
+	if !portregistry.ProxyService.HasReverseProxy(localPort) {
 		t.Skip("reverse proxy did not start (port likely in use), skipping reverse proxy assertions")
 	}
 
-	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", portregistry.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -194,14 +194,14 @@ func TestServeSSHInfoFull_MethodNotAllowed(t *testing.T) {
 
 func TestServeSSHInfoFull_AutoPort(t *testing.T) {
 	// Test that port 0 auto-assigns to mainPort+1
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	defer func() {
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 	}()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Port: 0}, 30000, "test", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 0}, 30000, "test", portregistry.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -225,14 +225,14 @@ func TestServeSSHInfoFull_AutoPort(t *testing.T) {
 
 func TestServeSSHInfoFull_HostFromHeader(t *testing.T) {
 	// Test that host is correctly extracted from various Host header formats
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	defer func() {
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 	}()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", portregistry.ProxyService)
 	origSSH := sshServerRef
 	sshServerRef = srv
 	defer func() { sshServerRef = origSSH }()
@@ -267,14 +267,14 @@ func TestServeSSHInfoFull_HostFromHeader(t *testing.T) {
 
 func TestServeSSHInfoFull_EmptyPortList(t *testing.T) {
 	// When no ports are registered, command should be empty
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	defer func() {
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 	}()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", portregistry.ProxyService)
 	origSSH := sshServerRef
 	sshServerRef = srv
 	defer func() { sshServerRef = origSSH }()
@@ -314,14 +314,14 @@ func TestServeSSHInfoFull_ConnectionStats_Disabled(t *testing.T) {
 
 func TestServeSSHInfoFull_ConnectionStats_Enabled(t *testing.T) {
 	// When SSH is enabled but no clients connected, connectionStats should reflect that
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	defer func() {
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 	}()
 
-	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", portregistry.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -396,9 +396,9 @@ func TestSetSSHServer_GetSSHServer(t *testing.T) {
 // --- ServeSSHInfo with nil ProxyService ---
 
 func TestServeSSHInfoFull_NilProxyService(t *testing.T) {
-	origProxy := service.ProxyService
-	service.ProxyService = nil
-	defer func() { service.ProxyService = origProxy }()
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = nil
+	defer func() { portregistry.ProxyService = origProxy }()
 
 	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test", nil)
 	if err := srv.InitHostKey(); err != nil {
@@ -434,15 +434,15 @@ func TestServeSSHInfoFull_NilProxyService(t *testing.T) {
 // cookie. It must expose ONLY that, because anything else is reachable by
 // anonymous callers.
 func TestServeSSHInfo_MinimalPayloadOnly(t *testing.T) {
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	defer func() {
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 	}()
-	_, _ = service.ProxyService.RegisterPort(5173, "internal-db", "DB", "http", "")
+	_, _ = portregistry.ProxyService.RegisterPort(5173, "internal-db", "DB", "http", "")
 
-	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", portregistry.ProxyService)
 	if err := srv.InitHostKey(); err != nil {
 		t.Fatalf("failed to init host key: %v", err)
 	}
@@ -543,18 +543,18 @@ func TestServeSSHInfo_MethodNotAllowed(t *testing.T) {
 }
 
 func TestServeSSHInfoFull_IncludesReverseCommand(t *testing.T) {
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	defer func() {
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 	}()
 
 	// A reverse mapping: expose the client's port 3000 on the server's 9000.
-	serverPort, err := service.ProxyService.RegisterPort(3000, "", "local svc", "http", model.DirectionReverse)
+	serverPort, err := portregistry.ProxyService.RegisterPort(3000, "", "local svc", "http", model.DirectionReverse)
 	require.NoError(t, err)
 
-	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", portregistry.ProxyService)
 	require.NoError(t, srv.InitHostKey())
 	origSSH := sshServerRef
 	sshServerRef = srv
@@ -578,19 +578,19 @@ func TestServeSSHInfoFull_IncludesReverseCommand(t *testing.T) {
 }
 
 func TestServeSSHInfoFull_MixedDirectionsRenderBothFlags(t *testing.T) {
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0)
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	defer func() {
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 	}()
 
-	fwdPort, err := service.ProxyService.RegisterPort(5173, "", "vite", "http", model.DirectionForward)
+	fwdPort, err := portregistry.ProxyService.RegisterPort(5173, "", "vite", "http", model.DirectionForward)
 	require.NoError(t, err)
-	revPort, err := service.ProxyService.RegisterPort(3000, "", "local svc", "http", model.DirectionReverse)
+	revPort, err := portregistry.ProxyService.RegisterPort(3000, "", "local svc", "http", model.DirectionReverse)
 	require.NoError(t, err)
 
-	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", service.ProxyService)
+	srv := ssh.NewServer(model.PortForwardConfig{Port: 20001}, 20000, "test-password", portregistry.ProxyService)
 	require.NoError(t, srv.InitHostKey())
 	origSSH := sshServerRef
 	sshServerRef = srv

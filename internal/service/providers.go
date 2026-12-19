@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/dbutil"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
@@ -387,7 +388,7 @@ func DeleteProvider(id int64, detachAgents bool) error {
 		// config file / private config dir still carrying this provider's
 		// endpoint and key must follow. Reconcile is the same path an explicit
 		// unbind takes, so a leftover plaintext key is removed too.
-		if err := LoadAgentsIntoMemory(); err != nil {
+		if err := agentstore.LoadAgentsIntoMemory(); err != nil {
 			slog.Warn("agent cache reload after provider detach failed", "error", err)
 		}
 		if err := ReconcileProviderConfigs(); err != nil {

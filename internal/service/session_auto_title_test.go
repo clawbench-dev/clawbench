@@ -12,6 +12,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/ws"
 
@@ -289,7 +290,7 @@ func TestGenerateSessionTitleFromMessages_NoModelConfigured(t *testing.T) {
 
 	model.ConfigInstance = model.Config{} // no helper_model base_url
 	_, err := GenerateSessionTitleFromMessages(context.Background(), "sess-nomodel", "")
-	assert.ErrorIs(t, err, ErrSummaryModelNotConfigured)
+	assert.ErrorIs(t, err, livenotes.ErrSummaryModelNotConfigured)
 }
 
 func TestGenerateSessionTitleFromMessages_NoUserMessages(t *testing.T) {
@@ -593,7 +594,7 @@ func TestCollectSessionUserMessages_SkipsNonUserAndEmptyText(t *testing.T) {
 // outcome from a real model failure via errors.Is.
 func TestIsNoUserMessagesError(t *testing.T) {
 	assert.True(t, IsNoUserMessagesError(ErrNoUserMessages))
-	assert.False(t, IsNoUserMessagesError(ErrSummaryModelNotConfigured))
+	assert.False(t, IsNoUserMessagesError(livenotes.ErrSummaryModelNotConfigured))
 	assert.False(t, IsNoUserMessagesError(nil))
 }
 

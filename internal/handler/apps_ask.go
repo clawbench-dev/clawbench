@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"clawbench/internal/apphost"
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 )
 
 // 应用 → 平台的一次性问答。
@@ -80,7 +80,7 @@ func ServeAppAsk(w http.ResponseWriter, r *http.Request) {
 // "服务器错误"——用户无从判断该改配置还是重试。
 func writeAskError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, service.ErrSummaryModelNotConfigured):
+	case errors.Is(err, livenotes.ErrSummaryModelNotConfigured):
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SummaryModelNotConfigured")
 	case errors.Is(err, context.DeadlineExceeded):
 		writeJSON(w, http.StatusGatewayTimeout, map[string]string{

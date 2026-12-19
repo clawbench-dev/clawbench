@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"clawbench/internal/i18n"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/mailwork"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
@@ -58,15 +60,15 @@ type MailEventContext struct {
 // RenderMailEventContext renders the block prepended to the task prompt.
 func RenderMailEventContext(mc MailEventContext) string {
 	var b strings.Builder
-	b.WriteString("## " + backgroundText("MailContextHeader") + "\n")
-	writeCtxLine(&b, backgroundText("MailContextAccount"), mc.AccountName)
-	writeCtxLine(&b, backgroundText("MailContextFolder"), mc.Folder)
-	writeCtxLine(&b, backgroundText("MailContextFrom"), mc.From)
-	writeCtxLine(&b, backgroundText("MailContextTo"), mc.To)
-	writeCtxLine(&b, backgroundText("MailContextSubject"), mc.Subject)
-	writeCtxLine(&b, backgroundText("MailContextDate"), mc.Date)
+	b.WriteString("## " + i18n.BackgroundText("MailContextHeader") + "\n")
+	writeCtxLine(&b, i18n.BackgroundText("MailContextAccount"), mc.AccountName)
+	writeCtxLine(&b, i18n.BackgroundText("MailContextFolder"), mc.Folder)
+	writeCtxLine(&b, i18n.BackgroundText("MailContextFrom"), mc.From)
+	writeCtxLine(&b, i18n.BackgroundText("MailContextTo"), mc.To)
+	writeCtxLine(&b, i18n.BackgroundText("MailContextSubject"), mc.Subject)
+	writeCtxLine(&b, i18n.BackgroundText("MailContextDate"), mc.Date)
 	if body := strings.TrimSpace(mc.Body); body != "" {
-		b.WriteString("- " + backgroundText("MailContextBody") + ":\n")
+		b.WriteString("- " + i18n.BackgroundText("MailContextBody") + ":\n")
 		for _, line := range strings.Split(body, "\n") {
 			b.WriteString("  > " + line + "\n")
 		}
@@ -106,7 +108,7 @@ func validateEmailTask(task *model.ScheduledTask) error {
 	if task.MailAccountID <= 0 {
 		return errors.New("email trigger requires a mailbox account")
 	}
-	if _, err := GetMailAccount(task.MailAccountID); err != nil {
+	if _, err := mailstore.GetMailAccount(task.MailAccountID); err != nil {
 		return fmt.Errorf("mailbox account not found: %w", err)
 	}
 	return nil
@@ -128,7 +130,7 @@ var mailTaskFire = func(taskID int64, mc MailEventContext) bool {
 // It is called from the sync path but runs on its own goroutine: a body gate
 // may need an IMAP fetch, and an AI turn takes minutes — neither belongs on the
 // connection that is trying to finish a folder sync.
-func FireMailTaskTriggers(accountID int64, folderPath string, messages []MailMessage) {
+func FireMailTaskTriggers(accountID int64, folderPath string, messages []mailstore.MailMessage) {
 	if len(messages) == 0 {
 		return
 	}
@@ -160,7 +162,7 @@ func waitMailTriggersIdle(timeout time.Duration) bool {
 	return pendingMailTriggerEvals.Load() == 0
 }
 
-func evaluateMailTaskTriggers(accountID int64, folderPath string, messages []MailMessage) {
+func evaluateMailTaskTriggers(accountID int64, folderPath string, messages []mailstore.MailMessage) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("mail task trigger panicked", "panic", r)
@@ -173,13 +175,13 @@ func evaluateMailTaskTriggers(accountID int64, folderPath string, messages []Mai
 		return
 	}
 
-	acc, err := GetMailAccount(accountID)
+	acc, err := mailstore.GetMailAccount(accountID)
 	if err != nil {
 		slog.Warn("mail task trigger: account missing", "account", accountID, "error", err)
 		return
 	}
 	folderName := folderPath
-	if folder, ferr := GetMailFolderByPath(accountID, folderPath); ferr == nil && folder.Name != "" {
+	if folder, ferr := mailstore.GetMailFolderByPath(accountID, folderPath); ferr == nil && folder.Name != "" {
 		folderName = folder.Name
 	}
 
@@ -197,7 +199,7 @@ func evaluateMailTaskTriggers(accountID int64, folderPath string, messages []Mai
 	}
 }
 
-func fireForTask(task model.ScheduledTask, acc MailAccount, folderName, folderPath string, messages []MailMessage) {
+func fireForTask(task model.ScheduledTask, acc mailstore.MailAccount, folderName, folderPath string, messages []mailstore.MailMessage) {
 	fired := 0
 	// Newest first: if the cap is hit, the messages the user is most likely to
 	// care about are the ones that ran.
@@ -255,7 +257,7 @@ func fireForTask(task model.ScheduledTask, acc MailAccount, folderName, folderPa
 // mailMatchesTask applies the gates. Every configured condition must match
 // (AND); an empty condition is not a constraint, so a task with no conditions
 // fires for every new message in its folder.
-func mailMatchesTask(task model.ScheduledTask, msg MailMessage, body string) bool {
+func mailMatchesTask(task model.ScheduledTask, msg mailstore.MailMessage, body string) bool {
 	if task.MailHasAttachment && !msg.HasAttachments {
 		return false
 	}
@@ -279,7 +281,7 @@ func containsFold(haystack, needle string) bool {
 	return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
 }
 
-func formatMailSender(msg MailMessage) string {
+func formatMailSender(msg mailstore.MailMessage) string {
 	if msg.FromName == "" {
 		return msg.FromAddr
 	}
@@ -289,7 +291,7 @@ func formatMailSender(msg MailMessage) string {
 	return msg.FromName + " <" + msg.FromAddr + ">"
 }
 
-func joinMailAddrs(addrs []MailAddr) string {
+func joinMailAddrs(addrs []mailstore.MailAddr) string {
 	parts := make([]string, 0, len(addrs))
 	for _, a := range addrs {
 		if a.Addr != "" {
@@ -309,7 +311,7 @@ func formatMailTime(unix int64) string {
 // mailGateBody returns the text handed to the prompt: the decoded body when we
 // have it, otherwise the list snippet. It is truncated so a 2 MB newsletter
 // does not blow up the prompt.
-func mailGateBody(msg MailMessage, body string) string {
+func mailGateBody(msg mailstore.MailMessage, body string) string {
 	const maxRunes = 4000
 	text := body
 	if strings.TrimSpace(text) == "" {
@@ -317,7 +319,7 @@ func mailGateBody(msg MailMessage, body string) string {
 	}
 	r := []rune(strings.TrimSpace(text))
 	if len(r) > maxRunes {
-		return string(r[:maxRunes]) + "\n" + backgroundText("MailContextTruncated")
+		return string(r[:maxRunes]) + "\n" + i18n.BackgroundText("MailContextTruncated")
 	}
 	return string(r)
 }
@@ -325,9 +327,9 @@ func mailGateBody(msg MailMessage, body string) string {
 // loadMailBodyForGate returns the decoded text body, fetching it when the cache
 // only holds headers. A failure yields "" and the message is skipped rather
 // than firing on an unverifiable match.
-func loadMailBodyForGate(msg MailMessage) string {
+func loadMailBodyForGate(msg mailstore.MailMessage) string {
 	if msg.BodyFetched {
-		text, _, _, err := GetMailMessageBody(msg.ID)
+		text, _, _, err := mailstore.GetMailMessageBody(msg.ID)
 		if err != nil {
 			return ""
 		}
@@ -339,7 +341,7 @@ func loadMailBodyForGate(msg MailMessage) string {
 		slog.Debug("mail task trigger: body fetch failed", "message", msg.ID, "error", err)
 		return ""
 	}
-	text, _, _, err := GetMailMessageBody(msg.ID)
+	text, _, _, err := mailstore.GetMailMessageBody(msg.ID)
 	if err != nil {
 		return ""
 	}

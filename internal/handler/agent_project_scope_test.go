@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/model"
 	plugtasks "clawbench/internal/plugin/tasks"
 	"clawbench/internal/service"
@@ -134,7 +135,7 @@ func TestAgentDelete_TakeoverTargetRespectsProjectScope(t *testing.T) {
 
 	// A global agent project B can see: this must become the takeover target.
 	helper := &model.Agent{ID: "global-helper", Name: "GlobalHelper", Backend: "claude"}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), helper))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), helper))
 	model.AddAgent(helper)
 
 	_, err = store.UnsafeDBForTest().Exec(

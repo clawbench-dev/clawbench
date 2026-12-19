@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/db"
+	dbmig "clawbench/internal/db"
 
 	"clawbench/internal/store"
 
 	"clawbench/internal/model"
+	"clawbench/internal/quickaccess"
 	_ "modernc.org/sqlite"
 
 	"github.com/stretchr/testify/assert"
@@ -1039,7 +1040,7 @@ func TestDropChatSummariesTable(t *testing.T) {
 	if _, err := sqlDB.Exec(`CREATE TABLE summaries (id INTEGER PRIMARY KEY, summary TEXT)`); err != nil {
 		t.Fatalf("create legacy summaries table: %v", err)
 	}
-	if !db.DropChatSummariesTableForTest() {
+	if !dbmig.DropChatSummariesTableForTest() {
 		t.Fatal("dropChatSummariesTable returned false")
 	}
 	columns := getTableColumns(t, sqlDB, "summaries")
@@ -1882,7 +1883,7 @@ func TestGetTTSSummary_NotFound(t *testing.T) {
 	_, teardown := setupTestDBForTTS(t)
 	defer teardown()
 
-	summary, found := GetTTSSummaryByMessageID(9999)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(9999)
 	assert.Equal(t, "", summary)
 	assert.False(t, found)
 }
@@ -1891,10 +1892,10 @@ func TestGetTTSSummary_Found(t *testing.T) {
 	_, teardown := setupTestDBForTTS(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(1, "hello world")
+	err := quickaccess.SaveTTSSummaryByMessageID(1, "hello world")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(1)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(1)
 	assert.Equal(t, "hello world", summary)
 	assert.True(t, found)
 }
@@ -1903,10 +1904,10 @@ func TestGetTTSSummary_FailedEntry(t *testing.T) {
 	_, teardown := setupTestDBForTTS(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(2, "raw text")
+	err := quickaccess.SaveTTSSummaryByMessageID(2, "raw text")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(2)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(2)
 	assert.Equal(t, "raw text", summary)
 	assert.True(t, found)
 }
@@ -1915,13 +1916,13 @@ func TestSaveTTSSummary_Upsert(t *testing.T) {
 	_, teardown := setupTestDBForTTS(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(3, "version 1")
+	err := quickaccess.SaveTTSSummaryByMessageID(3, "version 1")
 	assert.NoError(t, err)
 
-	err = SaveTTSSummaryByMessageID(3, "version 2")
+	err = quickaccess.SaveTTSSummaryByMessageID(3, "version 2")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(3)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(3)
 	assert.True(t, found)
 	assert.Equal(t, "version 2", summary)
 }
@@ -1932,7 +1933,7 @@ func TestGetChatQuickSend_Empty(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	items, err := GetChatQuickSend("")
+	items, err := quickaccess.GetChatQuickSend("")
 	assert.NoError(t, err)
 	assert.Nil(t, items)
 }
@@ -1941,11 +1942,11 @@ func TestAddChatQuickSend_Single(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	id, err := AddChatQuickSend("▶️ 继续", "继续", "")
+	id, err := quickaccess.AddChatQuickSend("▶️ 继续", "继续", "")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), id)
 
-	items, err := GetChatQuickSend("")
+	items, err := quickaccess.GetChatQuickSend("")
 	assert.NoError(t, err)
 	assert.Len(t, items, 1)
 	assert.Equal(t, int64(1), items[0].ID)
@@ -1958,15 +1959,15 @@ func TestAddChatQuickSend_MultipleAutoIncrement(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	id1, _ := AddChatQuickSend("继续", "继续", "")
-	id2, _ := AddChatQuickSend("提交", "提交", "")
-	id3, _ := AddChatQuickSend("调试", "调试", "")
+	id1, _ := quickaccess.AddChatQuickSend("继续", "继续", "")
+	id2, _ := quickaccess.AddChatQuickSend("提交", "提交", "")
+	id3, _ := quickaccess.AddChatQuickSend("调试", "调试", "")
 
 	assert.Equal(t, int64(1), id1)
 	assert.Equal(t, int64(2), id2)
 	assert.Equal(t, int64(3), id3)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 3)
 	// sort_order auto-increments
 	assert.Equal(t, 0, items[0].SortOrder)
@@ -1978,12 +1979,12 @@ func TestUpdateChatQuickSend(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "")
+	quickaccess.AddChatQuickSend("继续", "继续", "")
 
-	err := UpdateChatQuickSend(1, "▶️ 继续", "请继续", "")
+	err := quickaccess.UpdateChatQuickSend(1, "▶️ 继续", "请继续", "")
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 1)
 	assert.Equal(t, "▶️ 继续", items[0].Label)
 	assert.Equal(t, "请继续", items[0].Command)
@@ -1993,7 +1994,7 @@ func TestUpdateChatQuickSend_Nonexistent(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	err := UpdateChatQuickSend(999, "x", "y", "")
+	err := quickaccess.UpdateChatQuickSend(999, "x", "y", "")
 	assert.NoError(t, err)
 }
 
@@ -2001,13 +2002,13 @@ func TestDeleteChatQuickSend(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "")
-	AddChatQuickSend("提交", "提交", "")
+	quickaccess.AddChatQuickSend("继续", "继续", "")
+	quickaccess.AddChatQuickSend("提交", "提交", "")
 
-	err := DeleteChatQuickSend(1)
+	err := quickaccess.DeleteChatQuickSend(1)
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 1)
 	assert.Equal(t, "提交", items[0].Label)
 }
@@ -2016,7 +2017,7 @@ func TestDeleteChatQuickSend_Nonexistent(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	err := DeleteChatQuickSend(999)
+	err := quickaccess.DeleteChatQuickSend(999)
 	assert.NoError(t, err)
 }
 
@@ -2024,15 +2025,15 @@ func TestReorderChatQuickSend(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "") // id=1, sort_order=0
-	AddChatQuickSend("提交", "提交", "") // id=2, sort_order=1
-	AddChatQuickSend("调试", "调试", "") // id=3, sort_order=2
+	quickaccess.AddChatQuickSend("继续", "继续", "") // id=1, sort_order=0
+	quickaccess.AddChatQuickSend("提交", "提交", "") // id=2, sort_order=1
+	quickaccess.AddChatQuickSend("调试", "调试", "") // id=3, sort_order=2
 
 	// Reverse order: 3, 2, 1
-	err := ReorderChatQuickSend([]int64{3, 2, 1})
+	err := quickaccess.ReorderChatQuickSend([]int64{3, 2, 1})
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 3)
 	assert.Equal(t, "调试", items[0].Label)
 	assert.Equal(t, 0, items[0].SortOrder)
@@ -2046,12 +2047,12 @@ func TestReorderChatQuickSend_EmptyIDs(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "")
+	quickaccess.AddChatQuickSend("继续", "继续", "")
 
-	err := ReorderChatQuickSend([]int64{})
+	err := quickaccess.ReorderChatQuickSend([]int64{})
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 1)
 }
 
@@ -2059,15 +2060,15 @@ func TestReorderChatQuickSend_PartialIDs(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "") // id=1
-	AddChatQuickSend("提交", "提交", "") // id=2
-	AddChatQuickSend("调试", "调试", "") // id=3
+	quickaccess.AddChatQuickSend("继续", "继续", "") // id=1
+	quickaccess.AddChatQuickSend("提交", "提交", "") // id=2
+	quickaccess.AddChatQuickSend("调试", "调试", "") // id=3
 
 	// Only reorder the first two
-	err := ReorderChatQuickSend([]int64{2, 1})
+	err := quickaccess.ReorderChatQuickSend([]int64{2, 1})
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 3)
 	// 提交(2)→sort=0, 继续(1)→sort=1, 调试(3) still has sort=2 from original
 	assert.Equal(t, "提交", items[0].Label)
@@ -2079,14 +2080,14 @@ func TestGetChatQuickSend_OrderedBySortOrder(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("A", "a", "") // sort=0
-	AddChatQuickSend("B", "b", "") // sort=1
-	AddChatQuickSend("C", "c", "") // sort=2
+	quickaccess.AddChatQuickSend("A", "a", "") // sort=0
+	quickaccess.AddChatQuickSend("B", "b", "") // sort=1
+	quickaccess.AddChatQuickSend("C", "c", "") // sort=2
 
 	// Reorder to C, A, B
-	ReorderChatQuickSend([]int64{3, 1, 2})
+	quickaccess.ReorderChatQuickSend([]int64{3, 1, 2})
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Equal(t, "C", items[0].Label)
 	assert.Equal(t, "A", items[1].Label)
 	assert.Equal(t, "B", items[2].Label)
@@ -2099,19 +2100,19 @@ func TestGetChatQuickSend_ProjectScope(t *testing.T) {
 	defer teardown()
 
 	// Global item + two project-scoped items
-	_, _ = AddChatQuickSend("全局", "global cmd", "")
-	_, _ = AddChatQuickSend("项目A", "a cmd", "/proj/a")
-	_, _ = AddChatQuickSend("项目B", "b cmd", "/proj/b")
+	_, _ = quickaccess.AddChatQuickSend("全局", "global cmd", "")
+	_, _ = quickaccess.AddChatQuickSend("项目A", "a cmd", "/proj/a")
+	_, _ = quickaccess.AddChatQuickSend("项目B", "b cmd", "/proj/b")
 
 	// Global context returns only global items
-	global, err := GetChatQuickSend("")
+	global, err := quickaccess.GetChatQuickSend("")
 	assert.NoError(t, err)
 	assert.Len(t, global, 1)
 	assert.Equal(t, "全局", global[0].Label)
 	assert.False(t, global[0].ProjectOnly)
 
 	// Project A sees global + its own, but not project B's
-	projA, err := GetChatQuickSend("/proj/a")
+	projA, err := quickaccess.GetChatQuickSend("/proj/a")
 	assert.NoError(t, err)
 	assert.Len(t, projA, 2)
 	labels := []string{projA[0].Label, projA[1].Label}
@@ -2129,22 +2130,22 @@ func TestUpdateChatQuickSend_ScopeChange(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	id, err := AddChatQuickSend("全局", "g", "")
+	id, err := quickaccess.AddChatQuickSend("全局", "g", "")
 	assert.NoError(t, err)
 
 	// Move to project scope
-	assert.NoError(t, UpdateChatQuickSend(id, "项目", "p", "/proj/x"))
+	assert.NoError(t, quickaccess.UpdateChatQuickSend(id, "项目", "p", "/proj/x"))
 
-	global, _ := GetChatQuickSend("")
+	global, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, global, 0)
 
-	proj, _ := GetChatQuickSend("/proj/x")
+	proj, _ := quickaccess.GetChatQuickSend("/proj/x")
 	assert.Len(t, proj, 1)
 	assert.True(t, proj[0].ProjectOnly)
 
 	// Move back to global
-	assert.NoError(t, UpdateChatQuickSend(id, "全局", "g", ""))
-	global2, _ := GetChatQuickSend("")
+	assert.NoError(t, quickaccess.UpdateChatQuickSend(id, "全局", "g", ""))
+	global2, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, global2, 1)
 	assert.False(t, global2[0].ProjectOnly)
 }
@@ -2647,7 +2648,7 @@ func TestGetTTSSummaryByMessageID_NotFound(t *testing.T) {
 	teardown := setupTestDBForNewTTSSummaries(t)
 	defer teardown()
 
-	summary, found := GetTTSSummaryByMessageID(42)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(42)
 	assert.Equal(t, "", summary)
 	assert.False(t, found)
 }
@@ -2656,10 +2657,10 @@ func TestSaveTTSSummaryByMessageID_AndGet(t *testing.T) {
 	teardown := setupTestDBForNewTTSSummaries(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(123, "TTS summary for message 123")
+	err := quickaccess.SaveTTSSummaryByMessageID(123, "TTS summary for message 123")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(123)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(123)
 	assert.Equal(t, "TTS summary for message 123", summary)
 	assert.True(t, found)
 }
@@ -2668,13 +2669,13 @@ func TestSaveTTSSummaryByMessageID_Upsert(t *testing.T) {
 	teardown := setupTestDBForNewTTSSummaries(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(456, "version 1")
+	err := quickaccess.SaveTTSSummaryByMessageID(456, "version 1")
 	assert.NoError(t, err)
 
-	err = SaveTTSSummaryByMessageID(456, "version 2")
+	err = quickaccess.SaveTTSSummaryByMessageID(456, "version 2")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(456)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(456)
 	assert.Equal(t, "version 2", summary)
 	assert.True(t, found)
 }
@@ -2718,9 +2719,9 @@ func TestInitDB_TTSSummariesMigrationFromOldSchema(t *testing.T) {
 	assert.NotContains(t, columns, "cache_key", "tts_summaries should NOT have cache_key column after migration")
 
 	// Verify the new API works
-	err = SaveTTSSummaryByMessageID(100, "post-migration summary")
+	err = quickaccess.SaveTTSSummaryByMessageID(100, "post-migration summary")
 	assert.NoError(t, err)
-	summary, found := GetTTSSummaryByMessageID(100)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(100)
 	assert.True(t, found)
 	assert.Equal(t, "post-migration summary", summary)
 
@@ -3238,7 +3239,7 @@ func TestGetQuickCommands_Empty(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Nil(t, cmds)
 }
@@ -3247,11 +3248,11 @@ func TestAddQuickCommand(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	id, err := AddQuickCommand("▶️ Run", "go test ./...", false, true, "")
+	id, err := quickaccess.AddQuickCommand("▶️ Run", "go test ./...", false, true, "")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), id)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 1)
 	assert.Equal(t, "▶️ Run", cmds[0].Label)
@@ -3264,11 +3265,11 @@ func TestAddQuickCommand_Hidden(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	id, err := AddQuickCommand("Secret", "secret-cmd", true, false, "")
+	id, err := quickaccess.AddQuickCommand("Secret", "secret-cmd", true, false, "")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), id)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 1)
 	// Note: The Hidden field may not be correctly stored due to arg ordering
@@ -3281,14 +3282,14 @@ func TestAddQuickCommand_AutoExecuteClearsPrevious(t *testing.T) {
 	defer teardown()
 
 	// Add first auto_execute command
-	_, err := AddQuickCommand("Run 1", "cmd1", false, true, "")
+	_, err := quickaccess.AddQuickCommand("Run 1", "cmd1", false, true, "")
 	assert.NoError(t, err)
 
 	// Add second auto_execute command — should clear the first
-	_, err = AddQuickCommand("Run 2", "cmd2", false, true, "")
+	_, err = quickaccess.AddQuickCommand("Run 2", "cmd2", false, true, "")
 	assert.NoError(t, err)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 2)
 
@@ -3312,21 +3313,21 @@ func TestAutoExecute_InsertClearsOthers(t *testing.T) {
 	defer teardown()
 
 	// Insert task A with auto_execute=true
-	idA, err := AddQuickCommand("Command A", "cmd-a", false, true, "")
+	idA, err := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
 	assert.NoError(t, err)
 	assert.True(t, idA > 0)
 
 	// Verify A has auto_execute=true
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	assert.Len(t, cmds, 1)
 	assert.True(t, cmds[0].AutoExecute, "first command should have auto_execute=true after insert")
 
 	// Insert task B with auto_execute=true — should clear A's auto_execute
-	idB, err := AddQuickCommand("Command B", "cmd-b", false, true, "")
+	idB, err := quickaccess.AddQuickCommand("Command B", "cmd-b", false, true, "")
 	assert.NoError(t, err)
 	assert.True(t, idB > 0)
 
-	cmds, _ = GetQuickCommands("")
+	cmds, _ = quickaccess.GetQuickCommands("")
 	assert.Len(t, cmds, 2)
 
 	// Find A and B by ID and verify only B has auto_execute=true
@@ -3347,15 +3348,15 @@ func TestAutoExecute_UpdateClearsOthers(t *testing.T) {
 	defer teardown()
 
 	// Insert task A with auto_execute=true
-	idA, err := AddQuickCommand("Command A", "cmd-a", false, true, "")
+	idA, err := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
 	assert.NoError(t, err)
 
 	// Insert task B with auto_execute=false
-	idB, err := AddQuickCommand("Command B", "cmd-b", false, false, "")
+	idB, err := quickaccess.AddQuickCommand("Command B", "cmd-b", false, false, "")
 	assert.NoError(t, err)
 
 	// Verify A has auto_execute=true
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	for _, c := range cmds {
 		if c.ID == idA {
 			assert.True(t, c.AutoExecute, "command A should have auto_execute=true")
@@ -3363,10 +3364,10 @@ func TestAutoExecute_UpdateClearsOthers(t *testing.T) {
 	}
 
 	// Update B to auto_execute=true — should clear A's auto_execute
-	err = UpdateQuickCommand(idB, "Command B", "cmd-b", false, true, "")
+	err = quickaccess.UpdateQuickCommand(idB, "Command B", "cmd-b", false, true, "")
 	assert.NoError(t, err)
 
-	cmds, _ = GetQuickCommands("")
+	cmds, _ = quickaccess.GetQuickCommands("")
 	for _, c := range cmds {
 		if c.ID == idA {
 			assert.False(t, c.AutoExecute, "command A should have auto_execute=false after B is updated to auto_execute=true")
@@ -3384,14 +3385,14 @@ func TestAutoExecute_InsertFalseDoesNotClear(t *testing.T) {
 	defer teardown()
 
 	// Insert task A with auto_execute=true
-	idA, err := AddQuickCommand("Command A", "cmd-a", false, true, "")
+	idA, err := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
 	assert.NoError(t, err)
 
 	// Insert task B with auto_execute=false — should NOT clear A's auto_execute
-	_, err = AddQuickCommand("Command B", "cmd-b", false, false, "")
+	_, err = quickaccess.AddQuickCommand("Command B", "cmd-b", false, false, "")
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	assert.Len(t, cmds, 2)
 
 	for _, c := range cmds {
@@ -3408,15 +3409,15 @@ func TestAutoExecute_UpdateFalseDoesNotClear(t *testing.T) {
 	defer teardown()
 
 	// Insert A with auto_execute=true and B with auto_execute=true (clears A)
-	idA, _ := AddQuickCommand("Command A", "cmd-a", false, true, "")
-	idB, _ := AddQuickCommand("Command B", "cmd-b", false, true, "")
+	idA, _ := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
+	idB, _ := quickaccess.AddQuickCommand("Command B", "cmd-b", false, true, "")
 
 	// Now B has auto_execute=true, A has auto_execute=false
 	// Update B to auto_execute=false — should NOT affect A
-	err := UpdateQuickCommand(idB, "Command B", "cmd-b-updated", false, false, "")
+	err := quickaccess.UpdateQuickCommand(idB, "Command B", "cmd-b-updated", false, false, "")
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	for _, c := range cmds {
 		if c.ID == idA {
 			assert.False(t, c.AutoExecute, "command A should still have auto_execute=false")
@@ -3434,14 +3435,14 @@ func TestAutoExecute_UpdateSelfTrueNoOp(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	idA, _ := AddQuickCommand("Command A", "cmd-a", false, true, "")
-	AddQuickCommand("Command B", "cmd-b", false, false, "")
+	idA, _ := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
+	quickaccess.AddQuickCommand("Command B", "cmd-b", false, false, "")
 
 	// Update A (already auto_execute=true) to auto_execute=true again
-	err := UpdateQuickCommand(idA, "Command A Updated", "cmd-a-upd", false, true, "")
+	err := quickaccess.UpdateQuickCommand(idA, "Command A Updated", "cmd-a-upd", false, true, "")
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	autoExecCount := 0
 	for _, c := range cmds {
 		if c.AutoExecute {
@@ -3461,15 +3462,15 @@ func TestAutoExecute_ReorderValidIDs(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	id1, _ := AddQuickCommand("A", "a", false, false, "") // sort_order=0
-	id2, _ := AddQuickCommand("B", "b", false, false, "") // sort_order=1
-	id3, _ := AddQuickCommand("C", "c", false, false, "") // sort_order=2
+	id1, _ := quickaccess.AddQuickCommand("A", "a", false, false, "") // sort_order=0
+	id2, _ := quickaccess.AddQuickCommand("B", "b", false, false, "") // sort_order=1
+	id3, _ := quickaccess.AddQuickCommand("C", "c", false, false, "") // sort_order=2
 
 	// Reverse order
-	err := ReorderQuickCommands([]int64{id3, id2, id1})
+	err := quickaccess.ReorderQuickCommands([]int64{id3, id2, id1})
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	assert.Equal(t, "C", cmds[0].Label)
 	assert.Equal(t, 0, cmds[0].SortOrder)
 	assert.Equal(t, "B", cmds[1].Label)
@@ -3484,12 +3485,12 @@ func TestAutoExecute_ReorderEmptyIDs(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("A", "a", false, true, "")
+	quickaccess.AddQuickCommand("A", "a", false, true, "")
 
-	err := ReorderQuickCommands([]int64{})
+	err := quickaccess.ReorderQuickCommands([]int64{})
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	assert.Len(t, cmds, 1)
 	assert.True(t, cmds[0].AutoExecute, "auto_execute should be preserved after empty reorder")
 }
@@ -3498,12 +3499,12 @@ func TestUpdateQuickCommand(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("Old Label", "old cmd", false, false, "")
+	quickaccess.AddQuickCommand("Old Label", "old cmd", false, false, "")
 
-	err := UpdateQuickCommand(1, "New Label", "new cmd", true, true, "")
+	err := quickaccess.UpdateQuickCommand(1, "New Label", "new cmd", true, true, "")
 	assert.NoError(t, err)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 1)
 	assert.Equal(t, "New Label", cmds[0].Label)
@@ -3516,7 +3517,7 @@ func TestUpdateQuickCommand_Nonexistent(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	err := UpdateQuickCommand(999, "x", "y", false, false, "")
+	err := quickaccess.UpdateQuickCommand(999, "x", "y", false, false, "")
 	assert.NoError(t, err)
 }
 
@@ -3524,13 +3525,13 @@ func TestDeleteQuickCommand(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("A", "a", false, false, "")
-	AddQuickCommand("B", "b", false, false, "")
+	quickaccess.AddQuickCommand("A", "a", false, false, "")
+	quickaccess.AddQuickCommand("B", "b", false, false, "")
 
-	err := DeleteQuickCommand(1)
+	err := quickaccess.DeleteQuickCommand(1)
 	assert.NoError(t, err)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 1)
 	assert.Equal(t, "B", cmds[0].Label)
@@ -3540,7 +3541,7 @@ func TestDeleteQuickCommand_Nonexistent(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	err := DeleteQuickCommand(999)
+	err := quickaccess.DeleteQuickCommand(999)
 	assert.NoError(t, err)
 }
 
@@ -3548,14 +3549,14 @@ func TestReorderQuickCommands(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("A", "a", false, false, "") // id=1, sort=0
-	AddQuickCommand("B", "b", false, false, "") // id=2, sort=1
-	AddQuickCommand("C", "c", false, false, "") // id=3, sort=2
+	quickaccess.AddQuickCommand("A", "a", false, false, "") // id=1, sort=0
+	quickaccess.AddQuickCommand("B", "b", false, false, "") // id=2, sort=1
+	quickaccess.AddQuickCommand("C", "c", false, false, "") // id=3, sort=2
 
-	err := ReorderQuickCommands([]int64{3, 2, 1})
+	err := quickaccess.ReorderQuickCommands([]int64{3, 2, 1})
 	assert.NoError(t, err)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 3)
 	assert.Equal(t, "C", cmds[0].Label)
@@ -3570,7 +3571,7 @@ func TestReorderChatQuickSend_EmptyList(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	err := ReorderChatQuickSend([]int64{})
+	err := quickaccess.ReorderChatQuickSend([]int64{})
 	assert.NoError(t, err)
 }
 
@@ -3580,17 +3581,17 @@ func TestGetQuickCommands_ProjectScope(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	_, _ = AddQuickCommand("全局", "global", false, false, "")
-	_, _ = AddQuickCommand("项目A", "a", false, false, "/proj/a")
-	_, _ = AddQuickCommand("项目B", "b", false, false, "/proj/b")
+	_, _ = quickaccess.AddQuickCommand("全局", "global", false, false, "")
+	_, _ = quickaccess.AddQuickCommand("项目A", "a", false, false, "/proj/a")
+	_, _ = quickaccess.AddQuickCommand("项目B", "b", false, false, "/proj/b")
 
-	global, err := GetQuickCommands("")
+	global, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, global, 1)
 	assert.Equal(t, "全局", global[0].Label)
 	assert.False(t, global[0].ProjectOnly)
 
-	projA, err := GetQuickCommands("/proj/a")
+	projA, err := quickaccess.GetQuickCommands("/proj/a")
 	assert.NoError(t, err)
 	assert.Len(t, projA, 2)
 	for _, c := range projA {
@@ -3606,15 +3607,15 @@ func TestQuickCommand_AutoExecutePerProject(t *testing.T) {
 	defer teardown()
 
 	// One auto-execute command per scope (global, /proj/a, /proj/b) can coexist.
-	_, err := AddQuickCommand("全局自动", "g", false, true, "")
+	_, err := quickaccess.AddQuickCommand("全局自动", "g", false, true, "")
 	assert.NoError(t, err)
-	_, err = AddQuickCommand("A自动", "a", false, true, "/proj/a")
+	_, err = quickaccess.AddQuickCommand("A自动", "a", false, true, "/proj/a")
 	assert.NoError(t, err)
-	_, err = AddQuickCommand("B自动", "b", false, true, "/proj/b")
+	_, err = quickaccess.AddQuickCommand("B自动", "b", false, true, "/proj/b")
 	assert.NoError(t, err)
 
 	// Global scope has exactly one auto-execute (the global one).
-	global, _ := GetQuickCommands("")
+	global, _ := quickaccess.GetQuickCommands("")
 	globalAuto := 0
 	for _, c := range global {
 		if c.AutoExecute {
@@ -3625,7 +3626,7 @@ func TestQuickCommand_AutoExecutePerProject(t *testing.T) {
 
 	// Each project's own rows have exactly one auto-execute.
 	for _, proj := range []string{store.NormalizeProjectPath("/proj/a"), store.NormalizeProjectPath("/proj/b")} {
-		cmds, _ := GetQuickCommands(proj)
+		cmds, _ := quickaccess.GetQuickCommands(proj)
 		scopedAuto := 0
 		for _, c := range cmds {
 			if c.ProjectPath == proj && c.AutoExecute {
@@ -3641,10 +3642,10 @@ func TestQuickCommand_AutoExecuteScopedClear(t *testing.T) {
 	defer teardown()
 
 	// Two auto-execute commands in the same project: the newer one wins.
-	_, _ = AddQuickCommand("A", "a", false, true, "/proj/a")
-	id2, _ := AddQuickCommand("B", "b", false, true, "/proj/a")
+	_, _ = quickaccess.AddQuickCommand("A", "a", false, true, "/proj/a")
+	id2, _ := quickaccess.AddQuickCommand("B", "b", false, true, "/proj/a")
 
-	cmds, _ := GetQuickCommands("/proj/a")
+	cmds, _ := quickaccess.GetQuickCommands("/proj/a")
 	for _, c := range cmds {
 		if c.ID == id2 {
 			assert.True(t, c.AutoExecute)
@@ -3654,8 +3655,8 @@ func TestQuickCommand_AutoExecuteScopedClear(t *testing.T) {
 	}
 
 	// Adding a global auto-execute must NOT clear project A's auto-execute.
-	_, _ = AddQuickCommand("全局", "g", false, true, "")
-	projACmds, _ := GetQuickCommands("/proj/a")
+	_, _ = quickaccess.AddQuickCommand("全局", "g", false, true, "")
+	projACmds, _ := quickaccess.GetQuickCommands("/proj/a")
 	scopedAuto := 0
 	for _, c := range projACmds {
 		if c.ProjectPath == store.NormalizeProjectPath("/proj/a") && c.AutoExecute {
@@ -3671,9 +3672,9 @@ func TestReorderQuickCommands_EmptyIDs(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("A", "a", false, false, "")
+	quickaccess.AddQuickCommand("A", "a", false, false, "")
 
-	err := ReorderQuickCommands([]int64{})
+	err := quickaccess.ReorderQuickCommands([]int64{})
 	assert.NoError(t, err)
 }
 
@@ -3797,7 +3798,7 @@ func TestReorderQuickCommands_DBNotInitialized(t *testing.T) {
 	cleanup := store.SetDBForTest(closedDB, closedDB)
 	defer cleanup()
 
-	err = ReorderQuickCommands([]int64{1, 2})
+	err = quickaccess.ReorderQuickCommands([]int64{1, 2})
 	assert.Error(t, err, "reorder should fail when DB is closed")
 }
 
@@ -3904,7 +3905,7 @@ func TestMigrateToolCallsFromContent_ExtractsToolCalls(t *testing.T) {
 	msgID, _ := res.LastInsertId()
 
 	// Run migration
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	// Verify chat_tool_calls row was created
 	var count int
@@ -3974,7 +3975,7 @@ func TestMigrateToolCallsFromContent_MultipleToolUseBlocks(t *testing.T) {
 	assert.NoError(t, err)
 	msgID, _ := res.LastInsertId()
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	// Should have 3 tool call records
 	var count int
@@ -4018,8 +4019,8 @@ func TestMigrateToolCallsFromContent_Idempotent(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Run migration twice
-	db.MigrateToolCallsFromContent()
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	// Should still have exactly 1 tool call record (not duplicated)
 	var count int
@@ -4046,7 +4047,7 @@ func TestMigrateToolCallsFromContent_SkipsSlimFormat(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	// Should not create any tool call records (content is already slim)
 	var count int
@@ -4069,7 +4070,7 @@ func TestMigrateToolCallsFromContent_SkipsUserMessages(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	var count int
 	store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4095,7 +4096,7 @@ func TestMigrateToolCallsFromContent_SkipsStreamingMessages(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	var count int
 	store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4117,7 +4118,7 @@ func TestMigrateToolCallsFromContent_NoToolUseBlocks(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	var count int
 	store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4146,7 +4147,7 @@ func TestMigrateToolCallsFromContent_MoreThanOneBatch(t *testing.T) {
 		assert.NoError(t, err)
 	}
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	var count int
 	err = store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4383,7 +4384,7 @@ func TestReorderChatQuickSend_DBNotInitialized(t *testing.T) {
 	cleanup := store.SetDBForTest(closedDB, closedDB)
 	defer cleanup()
 
-	err = ReorderChatQuickSend([]int64{1, 2})
+	err = quickaccess.ReorderChatQuickSend([]int64{1, 2})
 	assert.Error(t, err, "reorder should fail when DB is closed")
 }
 
@@ -4584,7 +4585,7 @@ func TestGetQuickSendCommands(t *testing.T) {
 	_, err = store.UnsafeDBForTest().Exec("INSERT INTO chat_quick_send (label, command, sort_order) VALUES ('提交', '提交', 1)")
 	assert.NoError(t, err)
 
-	commands := GetQuickSendCommands()
+	commands := quickaccess.GetQuickSendCommands()
 	assert.Len(t, commands, 2)
 	assert.Equal(t, "继续", commands[0])
 	assert.Equal(t, "提交", commands[1])
@@ -4594,7 +4595,7 @@ func TestGetQuickSendCommands_Empty(t *testing.T) {
 	teardown := setupTestDBForClusters(t)
 	defer teardown()
 
-	commands := GetQuickSendCommands()
+	commands := quickaccess.GetQuickSendCommands()
 	assert.Nil(t, commands)
 }
 

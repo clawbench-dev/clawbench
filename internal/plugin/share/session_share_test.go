@@ -9,6 +9,7 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/service"
+	"clawbench/internal/sharestore"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -530,7 +531,7 @@ func TestSessionShareList_IsProjectScoped(t *testing.T) {
 	assert.Empty(t, listSessionSharesViaAPI(t, env), "another project's share must not be listed")
 
 	// ...but the owning project does see it.
-	shares, err := service.ListSessionShares(otherProject)
+	shares, err := sharestore.ListSessionShares(otherProject)
 	require.NoError(t, err)
 	require.Len(t, shares, 1)
 	assert.Equal(t, sessionID, shares[0].SessionID)
@@ -576,7 +577,7 @@ func TestSessionShareList_RevokeByToken(t *testing.T) {
 	assert.Empty(t, listSessionSharesViaAPI(t, env))
 
 	// The link itself must stop resolving.
-	_, ok, err := service.GetSessionShareByToken(token)
+	_, ok, err := sharestore.GetSessionShareByToken(token)
 	require.NoError(t, err)
 	assert.False(t, ok, "the revoked token must no longer resolve")
 }
@@ -605,7 +606,7 @@ func TestSessionShareList_RevokeAllIsProjectScoped(t *testing.T) {
 	assert.Empty(t, listSessionSharesViaAPI(t, env), "this project must be cleared")
 
 	// The other project keeps its share.
-	shares, err := service.ListSessionShares(otherProject)
+	shares, err := sharestore.ListSessionShares(otherProject)
 	require.NoError(t, err)
 	assert.Len(t, shares, 1, "clear-all must not touch another project")
 }
@@ -633,7 +634,7 @@ func TestSessionShareList_RevokeUnknownOrForeignTokenIs404(t *testing.T) {
 	}
 
 	// The foreign share must survive both attempts.
-	shares, err := service.ListSessionShares(otherProject)
+	shares, err := sharestore.ListSessionShares(otherProject)
 	require.NoError(t, err)
 	assert.Len(t, shares, 1, "a foreign project's share must not be revoked")
 }

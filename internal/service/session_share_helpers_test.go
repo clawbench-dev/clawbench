@@ -8,6 +8,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 
 	"github.com/stretchr/testify/assert"
@@ -97,8 +98,8 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(think_id, message_id, seq)
 		)`,
-		SessionSharesDDL,
-		ShareViewsDDL,
+		dbschema.SessionSharesDDL,
+		dbschema.ShareViewsDDL,
 	} {
 		_, err = db.Exec(ddl)
 		require.NoError(t, err)

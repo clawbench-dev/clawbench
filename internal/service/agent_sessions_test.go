@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
 
@@ -173,7 +174,7 @@ func TestListAgentSessions_ArchiveAsymmetry(t *testing.T) {
 
 	// The header number and the list length must agree — that is the whole
 	// reason the list is cross-project and archive-inclusive.
-	usage, err := service.GetAgentUsage("a")
+	usage, err := agentstore.GetAgentUsage("a")
 	require.NoError(t, err)
 	assert.Equal(t, usage.Sessions, page.Total)
 	assert.Equal(t, usage.Sessions, len(page.Sessions))
@@ -272,7 +273,7 @@ func TestListAgentSessions_DanglingGroupStillListed(t *testing.T) {
 	page, err := service.ListAgentSessions("a", 0, "", "")
 	require.NoError(t, err)
 
-	usage, err := service.GetAgentUsage("a")
+	usage, err := agentstore.GetAgentUsage("a")
 	require.NoError(t, err)
 
 	assert.Equal(t, usage.Sessions, page.Total, "header count and list total must agree")

@@ -1990,15 +1990,15 @@ func TestUpdateAndClearExternalSessionID(t *testing.T) {
 	require.NoError(t, err)
 
 	// Initially empty
-	assert.Equal(t, "", GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 
 	// Update
 	UpdateExternalSessionID(sessionID, "ext-123")
-	assert.Equal(t, "ext-123", GetExternalSessionID(sessionID))
+	assert.Equal(t, "ext-123", store.GetExternalSessionID(sessionID))
 
 	// Clear
 	ClearExternalSessionID(sessionID)
-	assert.Equal(t, "", GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 }
 
 // ============================================================================

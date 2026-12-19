@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 
@@ -31,7 +32,7 @@ func installTestAgent(t *testing.T, agent *model.Agent) {
 // session are reset. The agent row must still exist after the call.
 func TestSwitchAgentBackend_InPlace(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(service.AgentDDL)
+	_, err := db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO projects (id, path) VALUES (1, '/tmp/switch')`)
 	require.NoError(t, err)
@@ -106,7 +107,7 @@ func TestSwitchAgentBackend_InPlace(t *testing.T) {
 
 func TestSwitchAgentBackend_RequiresCommandForCustomACP(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(service.AgentDDL)
+	_, err := db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 
 	agent := &model.Agent{ID: "a", Name: "A", Backend: "claude", AcpCommand: "claude --acp"}
@@ -124,7 +125,7 @@ func TestSwitchAgentBackend_RequiresCommandForCustomACP(t *testing.T) {
 // switches.
 func TestSwitchAgentBackend_InputValidation(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(service.AgentDDL)
+	_, err := db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 
 	agent := &model.Agent{ID: "a", Name: "A", Backend: "claude", AcpCommand: "claude --acp"}
@@ -158,7 +159,7 @@ func TestSwitchAgentBackend_InputValidation(t *testing.T) {
 // model list). For custom ACP the command is part of "same".
 func TestSwitchAgentBackend_SameBackendIsNoOp(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(service.AgentDDL)
+	_, err := db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO agents (id, name, backend, acp_command, models, preferred_model)
 		VALUES ('a', 'A', 'claude', '', '[{"id":"sonnet","name":"Sonnet","default":true}]', 'sonnet')`)
@@ -201,7 +202,7 @@ func TestSwitchAgentBackend_SameBackendIsNoOp(t *testing.T) {
 // of the backend-derived fields were recomputed by hand.
 func TestSwitchAgentBackend_RedrivesModelSourceAndBackendFields(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(service.AgentDDL)
+	_, err := db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO agents (id, name, backend, acp_command)
 		VALUES ('a', 'A', 'claude', 'claude --acp')`)
@@ -234,7 +235,7 @@ func TestSwitchAgentBackend_RedrivesModelSourceAndBackendFields(t *testing.T) {
 // the new backend's first handshake must not be skipped as "already refreshed".
 func TestSwitchAgentBackend_ForgetsTheOldBackendsCapabilityRecord(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(service.AgentDDL)
+	_, err := db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO agents (id, name, backend, acp_command)
 		VALUES ('a', 'A', 'claude', 'claude --acp')`)

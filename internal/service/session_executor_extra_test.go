@@ -449,7 +449,7 @@ func TestDrainRemainingEvents_SessionCaptureEvent(t *testing.T) {
 	executor.drainRemainingEvents(ch)
 
 	// Verify external session ID was persisted
-	extID := GetExternalSessionID(sid)
+	extID := store.GetExternalSessionID(sid)
 	assert.Equal(t, "ext-drain-captured", extID)
 }
 
@@ -479,7 +479,7 @@ func TestDrainRemainingEvents_MetadataWithSessionID(t *testing.T) {
 	executor.drainRemainingEvents(ch)
 
 	// Verify external session ID from metadata was persisted
-	extID := GetExternalSessionID(sid)
+	extID := store.GetExternalSessionID(sid)
 	assert.Equal(t, "ext-drain-meta", extID)
 }
 
@@ -894,13 +894,13 @@ func TestSessionExecutor_CaptureExternalSessionID_AlreadySet(t *testing.T) {
 
 	// First capture
 	executor.captureExternalSessionID("ext-first")
-	extID := GetExternalSessionID(sid)
+	extID := store.GetExternalSessionID(sid)
 	assert.Equal(t, "ext-first", extID)
 
 	// Second capture with different ID — should NOT overwrite
 	// (existingExtID != e.cfg.SessionID, so it should be kept)
 	executor.captureExternalSessionID("ext-second")
-	extID = GetExternalSessionID(sid)
+	extID = store.GetExternalSessionID(sid)
 	assert.Equal(t, "ext-first", extID, "should not overwrite existing external session ID")
 }
 

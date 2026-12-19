@@ -13,6 +13,7 @@ import (
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/usagestats"
 	"clawbench/internal/ws"
 )
 
@@ -746,7 +747,7 @@ func usageMeterAxisStart(cycle usageMeterCycle, keys []string, now time.Time) (s
 	if t, err := time.ParseInLocation("2006-01-02", firstKey, time.Local); err == nil {
 		start = t
 	}
-	if earliest := now.AddDate(0, 0, -maxRangeDays); start.Before(earliest) {
+	if earliest := now.AddDate(0, 0, -usagestats.MaxRangeDays); start.Before(earliest) {
 		start = earliest
 		firstKey = start.Format("2006-01-02")
 	}

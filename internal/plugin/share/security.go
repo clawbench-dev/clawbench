@@ -10,9 +10,10 @@ import (
 	"time"
 
 	"clawbench/internal/httpx"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 )
 
@@ -87,7 +88,7 @@ func clientIP(r *http.Request) string {
 // resolve to any live/public share.
 func resolveTokenPasswordHash(token string) (hash string, ok bool, err error) {
 	if liveRoomExists(token) {
-		h, found, hashErr := service.GetLiveNoteSharePasswordHash(token)
+		h, found, hashErr := sharestore.GetLiveNoteSharePasswordHash(token)
 		if hashErr != nil {
 			return "", false, hashErr
 		}
@@ -99,18 +100,18 @@ func resolveTokenPasswordHash(token string) (hash string, ok bool, err error) {
 	if !model.ShareEnabled {
 		return "", false, nil
 	}
-	if _, exists, noteErr := service.PublicMeetingByTokenShared(token); noteErr != nil {
+	if _, exists, noteErr := livenotes.PublicMeetingByTokenShared(token); noteErr != nil {
 		return "", false, noteErr
 	} else if exists {
-		h, _, hashErr := service.GetLiveNoteSharePasswordHash(token)
+		h, _, hashErr := sharestore.GetLiveNoteSharePasswordHash(token)
 		return h, true, hashErr
 	}
-	if s, exists, sessErr := service.GetSessionShareByToken(token); sessErr != nil {
+	if s, exists, sessErr := sharestore.GetSessionShareByToken(token); sessErr != nil {
 		return "", false, sessErr
 	} else if exists {
 		return s.PasswordHash, true, nil
 	}
-	if h, exists, fileErr := service.GetFileSharePasswordHash(token); fileErr != nil {
+	if h, exists, fileErr := sharestore.GetFileSharePasswordHash(token); fileErr != nil {
 		return "", false, fileErr
 	} else if exists {
 		return h, true, nil
@@ -176,11 +177,11 @@ func serveShareUnlock(w http.ResponseWriter, r *http.Request, token string) {
 func normalizeShareKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "file", "dir":
-		return service.ShareKindFile
+		return sharestore.ShareKindFile
 	case "session":
-		return service.ShareKindSession
+		return sharestore.ShareKindSession
 	case "meeting", "live":
-		return service.ShareKindMeeting
+		return sharestore.ShareKindMeeting
 	}
 	return ""
 }
@@ -189,18 +190,18 @@ func normalizeShareKind(kind string) string {
 // request cookie. Unknown and foreign tokens are indistinguishable.
 func shareOwnedByProject(kind, token, projectPath string) (bool, error) {
 	switch kind {
-	case service.ShareKindFile:
-		owner, found, err := service.GetFileShareProjectByToken(token)
+	case sharestore.ShareKindFile:
+		owner, found, err := sharestore.GetFileShareProjectByToken(token)
 		return found && owner == projectPath, err
-	case service.ShareKindSession:
-		owner, found, err := service.GetSessionShareProjectByToken(token)
+	case sharestore.ShareKindSession:
+		owner, found, err := sharestore.GetSessionShareProjectByToken(token)
 		return found && owner == projectPath, err
-	case service.ShareKindMeeting:
+	case sharestore.ShareKindMeeting:
 		projectID, err := store.ProjectIDForPath(projectPath)
 		if err != nil {
 			return false, err
 		}
-		pid, found, err := service.LiveNoteProjectID(token)
+		pid, found, err := livenotes.LiveNoteProjectID(token)
 		return found && pid == projectID, err
 	}
 	return false, nil
@@ -253,14 +254,14 @@ func ServeShareSettings(w http.ResponseWriter, r *http.Request) {
 	expiresSet := false
 	var expiresAt any
 	if body.TTLDays != nil {
-		if !service.ValidShareTTLDays(*body.TTLDays) {
+		if !sharestore.ValidShareTTLDays(*body.TTLDays) {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 			return
 		}
 		expiresSet = true
-		expiresAt = service.ShareExpiryForDays(*body.TTLDays)
+		expiresAt = sharestore.ShareExpiryForDays(*body.TTLDays)
 	}
-	found, err := service.UpdateShareSecurity(kind, body.Token, passwordHash, expiresSet, expiresAt)
+	found, err := sharestore.UpdateShareSecurity(kind, body.Token, passwordHash, expiresSet, expiresAt)
 	if err != nil {
 		slog.Error("share: update settings failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -323,7 +324,7 @@ func ServeShareViews(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
 		return
 	}
-	views, err := service.ListShareViews(kind, token)
+	views, err := sharestore.ListShareViews(kind, token)
 	if err != nil {
 		slog.Error("share: list views failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -344,7 +345,7 @@ func metaLocked(w http.ResponseWriter, r *http.Request, token, hash string) bool
 
 // recordShareView logs a visit without failing the response on a write error.
 func recordShareView(r *http.Request, kind, token string) {
-	if err := service.RecordShareView(kind, token, clientIP(r), r.UserAgent()); err != nil {
+	if err := sharestore.RecordShareView(kind, token, clientIP(r), r.UserAgent()); err != nil {
 		slog.Warn("share: record view failed", "err", err)
 	}
 }
@@ -367,16 +368,16 @@ func buildCreateSecurity(password *string, ttlDays *int, existingFound bool, exi
 		hash = ""
 	}
 	if ttlDays != nil {
-		if !service.ValidShareTTLDays(*ttlDays) {
+		if !sharestore.ValidShareTTLDays(*ttlDays) {
 			return "", nil, false, false
 		}
-		expiresAt = service.ShareExpiryForDays(*ttlDays)
+		expiresAt = sharestore.ShareExpiryForDays(*ttlDays)
 	} else if existingFound {
 		if existingExpires != "" {
 			expiresAt = existingExpires
 		}
 	} else {
-		expiresAt = service.ShareExpiryForDays(model.ConfigInstance.Share.LinkTTLDays)
+		expiresAt = sharestore.ShareExpiryForDays(model.ConfigInstance.Share.LinkTTLDays)
 	}
 	return hash, expiresAt, false, true
 }

@@ -9,6 +9,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/forge"
 	"clawbench/internal/service"
 
@@ -26,7 +27,7 @@ func setupTestDBForForgeSync(t *testing.T) *sql.DB {
 
 	// ProjectsDDL first: project_forges is keyed by project_id, and the service
 	// functions under test resolve paths through the registry.
-	for _, ddl := range []string{store.ProjectsDDL, service.ProjectForgesDDL, service.ForgeItemsDDL, service.ForgeSyncStateDDL, service.ForgeEventDDL, service.ForgePipelineRunsDDL} {
+	for _, ddl := range []string{store.ProjectsDDL, dbschema.ProjectForgesDDL, dbschema.ForgeItemsDDL, dbschema.ForgeSyncStateDDL, dbschema.ForgeEventDDL, dbschema.ForgePipelineRunsDDL} {
 		_, err := db.Exec(ddl)
 		require.NoError(t, err)
 	}

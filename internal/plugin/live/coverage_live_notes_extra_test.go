@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -36,7 +36,7 @@ func TestServeLiveNotesClear_MixedListReportsExactCounts(t *testing.T) {
 		"0123456789abcdef0123456789abcde3",
 	}
 	for i, token := range deletable {
-		require.NoError(t, service.StartLiveNote(token, pid, "已结束", 1_700_000_000_000+int64(i)))
+		require.NoError(t, livenotes.StartLiveNote(token, pid, "已结束", 1_700_000_000_000+int64(i)))
 	}
 
 	// One still being published (the room exists), one whose minutes job is
@@ -44,16 +44,16 @@ func TestServeLiveNotesClear_MixedListReportsExactCounts(t *testing.T) {
 	liveRoom, err := LiveRegistry.Create(projPath(project), "进行中")
 	require.NoError(t, err)
 	t.Cleanup(func() { LiveRegistry.Delete(liveRoom.Token()) })
-	require.NoError(t, service.StartLiveNote(liveRoom.Token(), pid, "进行中", 1_700_000_100_000))
+	require.NoError(t, livenotes.StartLiveNote(liveRoom.Token(), pid, "进行中", 1_700_000_100_000))
 
 	generating := "0123456789abcdef0123456789abcde4"
-	require.NoError(t, service.StartLiveNote(generating, pid, "写纪要中", 1_700_000_200_000))
+	require.NoError(t, livenotes.StartLiveNote(generating, pid, "写纪要中", 1_700_000_200_000))
 	// A FRESH running job: job_at is recent, so it is not yet stale.
 	now := time.Now().UnixMilli()
 	_, err = db.Exec(
 		`INSERT INTO live_notes_artifacts (token, kind, job_status, job_at, started_at)
 		 VALUES (?, ?, ?, ?, ?)`,
-		generating, service.ArtifactMinutes, service.ArtifactJobRunning, now, now)
+		generating, livenotes.ArtifactMinutes, livenotes.ArtifactJobRunning, now, now)
 	require.NoError(t, err)
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions/all", project)
@@ -71,12 +71,12 @@ func TestServeLiveNotesClear_MixedListReportsExactCounts(t *testing.T) {
 	assert.Equal(t, 2, body.Skipped, "the live one and the generating one are both reported")
 
 	for _, token := range deletable {
-		_, exists, getErr := service.GetLiveNote(token)
+		_, exists, getErr := livenotes.GetLiveNote(token)
 		require.NoError(t, getErr)
 		assert.False(t, exists, "a deletable meeting must be gone")
 	}
 	for _, token := range []string{liveRoom.Token(), generating} {
-		_, exists, getErr := service.GetLiveNote(token)
+		_, exists, getErr := livenotes.GetLiveNote(token)
 		require.NoError(t, getErr)
 		assert.True(t, exists, "%s was reported skipped, so it must still exist", token)
 	}
@@ -94,12 +94,12 @@ func TestServeLiveNotesDelete_RefusesWhileArtifactsAreGenerating(t *testing.T) {
 	require.NoError(t, err)
 
 	token := "0123456789abcdef0123456789abcde5"
-	require.NoError(t, service.StartLiveNote(token, pid, "写纪要中", 1_700_000_200_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "写纪要中", 1_700_000_200_000))
 	now := time.Now().UnixMilli()
 	_, err = db.Exec(
 		`INSERT INTO live_notes_artifacts (token, kind, job_status, job_at, started_at)
 		 VALUES (?, ?, ?, ?, ?)`,
-		token, service.ArtifactMinutes, service.ArtifactJobQueued, now, now)
+		token, livenotes.ArtifactMinutes, livenotes.ArtifactJobQueued, now, now)
 	require.NoError(t, err)
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions?token="+token, project)
@@ -109,20 +109,20 @@ func TestServeLiveNotesDelete_RefusesWhileArtifactsAreGenerating(t *testing.T) {
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "LiveNotesGenerating")
 
-	_, exists, err := service.GetLiveNote(token)
+	_, exists, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	assert.True(t, exists, "the refused delete must leave the record in place")
 
 	// Once the job is no longer active (stale), the same delete succeeds — the
 	// guard must never make a row permanently undeletable.
-	_, err = db.Exec(`UPDATE live_notes_artifacts SET job_status = ? WHERE token = ?`, service.ArtifactJobFailed, token)
+	_, err = db.Exec(`UPDATE live_notes_artifacts SET job_status = ? WHERE token = ?`, livenotes.ArtifactJobFailed, token)
 	require.NoError(t, err)
 	req = liveNotesProjectRequest(t, "/api/live-share/notes/sessions?token="+token, project)
 	req.Method = http.MethodDelete
 	rec = httptest.NewRecorder()
 	ServeLiveNotesSessions(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	_, exists, err = service.GetLiveNote(token)
+	_, exists, err = livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	assert.False(t, exists)
 }
@@ -140,7 +140,7 @@ func TestServeLiveNotesDelete_RefusesAStillLiveMeeting(t *testing.T) {
 	room, err := LiveRegistry.Create(projPath(project), "进行中")
 	require.NoError(t, err)
 	t.Cleanup(func() { LiveRegistry.Delete(room.Token()) })
-	require.NoError(t, service.StartLiveNote(room.Token(), pid, "进行中", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(room.Token(), pid, "进行中", 1_700_000_000_000))
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions?token="+room.Token(), project)
 	req.Method = http.MethodDelete
@@ -149,7 +149,7 @@ func TestServeLiveNotesDelete_RefusesAStillLiveMeeting(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "LiveNotesMeetingLive")
 
-	_, exists, err := service.GetLiveNote(room.Token())
+	_, exists, err := livenotes.GetLiveNote(room.Token())
 	require.NoError(t, err)
 	assert.True(t, exists)
 }
@@ -166,7 +166,7 @@ func TestServeLiveNotesRename_ValidatesAndReturnsTheRecord(t *testing.T) {
 	require.NoError(t, err)
 
 	token := "0123456789abcdef0123456789abcde6"
-	require.NoError(t, service.StartLiveNote(token, pid, "占位名", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "占位名", 1_700_000_000_000))
 
 	for _, title := range []string{"", "   ", strings.Repeat("长", liveNoteTitleMaxRunes+1)} {
 		req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions?token="+token, project)
@@ -195,7 +195,7 @@ func TestServeLiveNotesRename_ValidatesAndReturnsTheRecord(t *testing.T) {
 	assert.Equal(t, "产品评审", body.Session.Title)
 
 	// The trimmed title must be persisted, not just echoed back.
-	note, exists, getErr := service.GetLiveNote(token)
+	note, exists, getErr := livenotes.GetLiveNote(token)
 	require.NoError(t, getErr)
 	require.True(t, exists)
 	assert.Equal(t, "产品评审", note.Title)
@@ -212,7 +212,7 @@ func TestServeLiveNotesArtifact_NoFolderIsNotFound(t *testing.T) {
 	require.NoError(t, err)
 
 	token := "0123456789abcdef0123456789abcde7"
-	require.NoError(t, service.StartLiveNote(token, pid, "没录到东西", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "没录到东西", 1_700_000_000_000))
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions/artifact?token="+token, project)
 	rec := httptest.NewRecorder()
@@ -232,7 +232,7 @@ func TestServeLiveNotesShots_OffsetsClampWithoutATranscript(t *testing.T) {
 	require.NoError(t, err)
 
 	token := "0123456789abcdef0123456789abcde8"
-	require.NoError(t, service.StartLiveNote(token, pid, "看图", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "看图", 1_700_000_000_000))
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/shots?token="+token, project)
 	rec := httptest.NewRecorder()

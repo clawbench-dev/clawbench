@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
+	"clawbench/internal/mailwork"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
 
@@ -20,20 +22,20 @@ import (
 // seedMailMessage inserts one cached message and returns its row. Seeding goes
 // through the service layer rather than the IMAP client: these tests are about
 // the HTTP surface, and the sync path has its own tests.
-func seedMailMessage(t *testing.T, accountID int64) (service.MailFolder, service.MailMessage) {
+func seedMailMessage(t *testing.T, accountID int64) (mailstore.MailFolder, mailstore.MailMessage) {
 	t.Helper()
-	folderID, err := service.UpsertMailFolder(service.MailFolder{
+	folderID, err := mailstore.UpsertMailFolder(mailstore.MailFolder{
 		AccountID: accountID, Path: "INBOX", Name: "INBOX", Delimiter: "/",
 		SpecialUse: "inbox", Unread: 1, Total: 1,
 	})
 	require.NoError(t, err)
-	folder, err := service.GetMailFolder(folderID)
+	folder, err := mailstore.GetMailFolder(folderID)
 	require.NoError(t, err)
 
-	rows, err := service.UpsertMailMessages([]service.MailMessage{{
+	rows, err := mailstore.UpsertMailMessages([]mailstore.MailMessage{{
 		AccountID: accountID, FolderID: folderID, UID: 1, MessageID: "m1@example.com",
 		Subject: "周报", FromName: "Boss", FromAddr: "boss@example.com",
-		To:     []service.MailAddr{{Name: "Me", Addr: "me@example.com"}},
+		To:     []mailstore.MailAddr{{Name: "Me", Addr: "me@example.com"}},
 		SentAt: 1700000000, Size: 42, Snippet: "摘要",
 	}})
 	require.NoError(t, err)
@@ -103,7 +105,7 @@ func TestServeMailAccountSubRoutes_UpdateAndDelete(t *testing.T) {
 		}))
 	assertStatus(t, w, http.StatusOK)
 	var resp struct {
-		Account service.MailAccount `json:"account"`
+		Account mailstore.MailAccount `json:"account"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "new@example.com", resp.Account.Email)
@@ -111,7 +113,7 @@ func TestServeMailAccountSubRoutes_UpdateAndDelete(t *testing.T) {
 
 	w = callHandler(ServeMailAccountSubRoutes, newRequest(t, http.MethodDelete, "/api/mail/accounts/1", nil))
 	assertStatus(t, w, http.StatusOK)
-	if _, err := service.GetMailAccount(acc.ID); err == nil {
+	if _, err := mailstore.GetMailAccount(acc.ID); err == nil {
 		t.Fatal("the account should be gone")
 	}
 }
@@ -198,7 +200,7 @@ func TestServeMailMessageSubRoutes_DetailFlagsAndReply(t *testing.T) {
 	defer teardown()
 	acc := seedMailAccount(t)
 	_, msg := seedMailMessage(t, acc.ID)
-	require.NoError(t, service.SaveMailMessageBody(msg.ID, "正文", "<p>正文</p>", "正文"))
+	require.NoError(t, mailstore.SaveMailMessageBody(msg.ID, "正文", "<p>正文</p>", "正文"))
 
 	w := callHandler(ServeMailMessageSubRoutes,
 		newRequest(t, http.MethodGet, "/api/mail/messages/1", nil))
@@ -215,7 +217,7 @@ func TestServeMailMessageSubRoutes_DetailFlagsAndReply(t *testing.T) {
 	w = callHandler(ServeMailMessageSubRoutes,
 		newRequest(t, http.MethodPost, "/api/mail/messages/1/flags", map[string]any{"seen": true}))
 	assert.NotEqual(t, http.StatusOK, w.Code)
-	after, err := service.GetMailMessage(msg.ID)
+	after, err := mailstore.GetMailMessage(msg.ID)
 	require.NoError(t, err)
 	assert.False(t, after.Seen)
 }
@@ -243,11 +245,11 @@ func TestServeMailAttachment_ServesFileAndChecksOwnership(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "note.txt")
 	require.NoError(t, os.WriteFile(path, []byte("attached bytes"), 0o644))
-	require.NoError(t, service.SaveMailAttachments(msg.ID, []service.MailAttachment{{
+	require.NoError(t, mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
 		MessageID: msg.ID, Filename: "note.txt", ContentType: "text/plain",
 		Size: int64(len("attached bytes")), LocalPath: path,
 	}}))
-	atts, err := service.ListMailAttachments(msg.ID)
+	atts, err := mailstore.ListMailAttachments(msg.ID)
 	require.NoError(t, err)
 	require.Len(t, atts, 1)
 
@@ -269,13 +271,13 @@ func TestServeMailUnread_ReturnsTotals(t *testing.T) {
 	folder, _ := seedMailMessage(t, acc.ID)
 	// The folder counter is what the badge reads, and it is maintained by the
 	// sync/flag paths rather than by the upsert.
-	require.NoError(t, service.AdjustMailFolderUnread(folder.ID, 1))
+	require.NoError(t, mailstore.AdjustMailFolderUnread(folder.ID, 1))
 
 	w := callHandler(ServeMailUnread, newRequest(t, http.MethodGet, "/api/mail/unread", nil))
 	assertStatus(t, w, http.StatusOK)
 	var resp struct {
-		Total    int                         `json:"total"`
-		Accounts []service.MailUnreadSummary `json:"accounts"`
+		Total    int                           `json:"total"`
+		Accounts []mailstore.MailUnreadSummary `json:"accounts"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, 1, resp.Total)
@@ -315,7 +317,7 @@ func TestServeMailDrafts_CreateListPatchDelete(t *testing.T) {
 	}))
 	assertStatus(t, w, http.StatusOK)
 	var created struct {
-		Draft service.MailDraft `json:"draft"`
+		Draft mailstore.MailDraft `json:"draft"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
 	assert.Equal(t, "草稿", created.Draft.Subject)
@@ -331,7 +333,7 @@ func TestServeMailDrafts_CreateListPatchDelete(t *testing.T) {
 
 	w = callHandler(ServeMailDraftSubRoutes, newRequest(t, http.MethodDelete, "/api/mail/drafts/1", nil))
 	assertStatus(t, w, http.StatusOK)
-	drafts, err := service.ListMailDrafts(1)
+	drafts, err := mailstore.ListMailDrafts(1)
 	require.NoError(t, err)
 	assert.Empty(t, drafts)
 }
@@ -359,7 +361,7 @@ func TestServeMailDrafts_RequiresAccount(t *testing.T) {
 }
 
 func TestRewriteCidURLs(t *testing.T) {
-	atts := []service.MailAttachment{
+	atts := []mailstore.MailAttachment{
 		{ID: 5, ContentID: "<logo@example.com>"},
 		{ID: 6, ContentID: ""},
 	}
@@ -383,14 +385,14 @@ func TestWriteMailErrorMapping(t *testing.T) {
 		want int
 		key  string
 	}{
-		{"account not found", service.ErrMailAccountNotFound, http.StatusNotFound, ""},
-		{"message not found", service.ErrMailMessageNotFound, http.StatusNotFound, ""},
-		{"folder not found", service.ErrMailFolderNotFound, http.StatusNotFound, ""},
-		{"draft not found", service.ErrMailDraftNotFound, http.StatusNotFound, ""},
-		{"attachment not found", service.ErrMailAttachmentNotFound, http.StatusNotFound, ""},
-		{"invalid account", service.ErrMailAccountInvalid, http.StatusBadRequest, ""},
-		{"sync busy", service.ErrMailSyncBusy, http.StatusConflict, ""},
-		{"no recipients", service.ErrMailNoRecipients, http.StatusBadRequest, ""},
+		{"account not found", mailstore.ErrMailAccountNotFound, http.StatusNotFound, ""},
+		{"message not found", mailstore.ErrMailMessageNotFound, http.StatusNotFound, ""},
+		{"folder not found", mailstore.ErrMailFolderNotFound, http.StatusNotFound, ""},
+		{"draft not found", mailstore.ErrMailDraftNotFound, http.StatusNotFound, ""},
+		{"attachment not found", mailstore.ErrMailAttachmentNotFound, http.StatusNotFound, ""},
+		{"invalid account", mailwork.ErrMailAccountInvalid, http.StatusBadRequest, ""},
+		{"sync busy", mailwork.ErrMailSyncBusy, http.StatusConflict, ""},
+		{"no recipients", mailwork.ErrMailNoRecipients, http.StatusBadRequest, ""},
 		{"auth", &mail.Error{Kind: mail.KindAuth, Err: errors.New("bad password")}, http.StatusBadRequest, ""},
 		{"connect", &mail.Error{Kind: mail.KindConnect, Err: errors.New("refused")}, http.StatusBadGateway, ""},
 		{"tls", &mail.Error{Kind: mail.KindTLS, Err: errors.New("cert")}, http.StatusBadGateway, ""},
@@ -483,7 +485,7 @@ func TestServeMailMessageDeleteNeedsServer(t *testing.T) {
 		newRequest(t, http.MethodPost, "/api/mail/messages/1/delete", map[string]any{"permanent": true}))
 	assert.NotEqual(t, http.StatusOK, w.Code)
 	// The local row survives a failed delete.
-	if _, err := service.GetMailMessage(msg.ID); err != nil {
+	if _, err := mailstore.GetMailMessage(msg.ID); err != nil {
 		t.Fatal("a failed delete must not drop the cached row")
 	}
 
@@ -511,7 +513,7 @@ func TestServeMailAttachment_FileGoneIsReported(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gone.txt")
 	require.NoError(t, os.WriteFile(path, []byte("x"), 0o644))
-	require.NoError(t, service.SaveMailAttachments(msg.ID, []service.MailAttachment{{
+	require.NoError(t, mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
 		MessageID: msg.ID, Filename: "gone.txt", ContentType: "", Size: 0, LocalPath: path,
 	}}))
 	// The cached file disappears between listing and download.
@@ -533,7 +535,7 @@ func TestServeMailAttachment_SetsHeaders(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "报告.pdf")
 	require.NoError(t, os.WriteFile(path, []byte("pdf"), 0o644))
-	require.NoError(t, service.SaveMailAttachments(msg.ID, []service.MailAttachment{{
+	require.NoError(t, mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
 		MessageID: msg.ID, Filename: "报告.pdf", ContentType: "", Size: 3, LocalPath: path,
 	}}))
 

@@ -112,7 +112,7 @@ func stopMemberRunner(t *testing.T, project, groupID, stoppedMemberID string) (g
 
 func assertMemberSpoke(t *testing.T, groupID, memberID string) {
 	t.Helper()
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("read group messages: %v", err)
 	}

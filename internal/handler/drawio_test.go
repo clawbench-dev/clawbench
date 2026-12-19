@@ -12,17 +12,17 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/drawio"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestServeDrawioStatus_ReportsIdle(t *testing.T) {
-	defer func() { drawioGetStatus = service.GetDrawioStatus }()
-	drawioGetStatus = func() service.DrawioStatus {
-		return service.DrawioStatus{Version: "v1", State: "idle"}
+	defer func() { drawioGetStatus = drawio.GetDrawioStatus }()
+	drawioGetStatus = func() drawio.DrawioStatus {
+		return drawio.DrawioStatus{Version: "v1", State: "idle"}
 	}
 
 	req := newRequest(t, http.MethodGet, "/api/drawio/status", nil)
@@ -37,9 +37,9 @@ func TestServeDrawioStatus_ReportsIdle(t *testing.T) {
 }
 
 func TestServeDrawioStatus_ReportsBasePathWhenInstalled(t *testing.T) {
-	defer func() { drawioGetStatus = service.GetDrawioStatus }()
-	drawioGetStatus = func() service.DrawioStatus {
-		return service.DrawioStatus{Installed: true, State: "ready", BasePath: "/vendor/drawio/v1/"}
+	defer func() { drawioGetStatus = drawio.GetDrawioStatus }()
+	drawioGetStatus = func() drawio.DrawioStatus {
+		return drawio.DrawioStatus{Installed: true, State: "ready", BasePath: "/vendor/drawio/v1/"}
 	}
 
 	req := newRequest(t, http.MethodGet, "/api/drawio/status", nil)
@@ -57,15 +57,15 @@ func TestServeDrawioStatus_ReportsBasePathWhenInstalled(t *testing.T) {
 
 func TestServeDrawioInstall_AlreadyInstalledSkipsTheDownload(t *testing.T) {
 	defer func() {
-		drawioIsReady = service.DrawioReady
-		drawioStartInstall = service.StartDrawioInstall
-		drawioGetStatus = service.GetDrawioStatus
+		drawioIsReady = drawio.DrawioReady
+		drawioStartInstall = drawio.StartDrawioInstall
+		drawioGetStatus = drawio.GetDrawioStatus
 	}()
 	drawioIsReady = func() bool { return true }
 	started := false
 	drawioStartInstall = func() error { started = true; return nil }
-	drawioGetStatus = func() service.DrawioStatus {
-		return service.DrawioStatus{Installed: true, State: "ready"}
+	drawioGetStatus = func() drawio.DrawioStatus {
+		return drawio.DrawioStatus{Installed: true, State: "ready"}
 	}
 
 	req := newRequest(t, http.MethodPost, "/api/drawio/install", nil)
@@ -78,14 +78,14 @@ func TestServeDrawioInstall_AlreadyInstalledSkipsTheDownload(t *testing.T) {
 
 func TestServeDrawioInstall_ConflictWhenAlreadyRunning(t *testing.T) {
 	defer func() {
-		drawioIsReady = service.DrawioReady
-		drawioStartInstall = service.StartDrawioInstall
-		drawioGetStatus = service.GetDrawioStatus
+		drawioIsReady = drawio.DrawioReady
+		drawioStartInstall = drawio.StartDrawioInstall
+		drawioGetStatus = drawio.GetDrawioStatus
 	}()
 	drawioIsReady = func() bool { return false }
 	drawioStartInstall = func() error { return assert.AnError }
-	drawioGetStatus = func() service.DrawioStatus {
-		return service.DrawioStatus{State: "downloading", Downloaded: 10, Total: 100}
+	drawioGetStatus = func() drawio.DrawioStatus {
+		return drawio.DrawioStatus{State: "downloading", Downloaded: 10, Total: 100}
 	}
 
 	req := newRequest(t, http.MethodPost, "/api/drawio/install", nil)
@@ -105,13 +105,13 @@ func TestServeDrawioAsset_ServesInstalledEditor(t *testing.T) {
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
 
-	dir := service.DrawioInstallDir()
+	dir := drawio.DrawioInstallDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "js"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>editor</html>"), 0o644))
 
 	// The directory URL is what the iframe loads; http.FileServer serves
 	// index.html for it (a path ending in /index.html would redirect instead).
-	req := newRequest(t, http.MethodGet, service.DrawioBasePath(), nil)
+	req := newRequest(t, http.MethodGet, drawio.DrawioBasePath(), nil)
 	w := callHandler(ServeDrawioAsset, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -126,7 +126,7 @@ func TestServeDrawioAsset_NotFoundWhenNotInstalled(t *testing.T) {
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
 
-	req := newRequest(t, http.MethodGet, service.DrawioBasePath()+"index.html", nil)
+	req := newRequest(t, http.MethodGet, drawio.DrawioBasePath()+"index.html", nil)
 	w := callHandler(ServeDrawioAsset, req)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -137,7 +137,7 @@ func TestServeDrawioAsset_RefusesPathsOutsideThePinnedVersion(t *testing.T) {
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
 
-	dir := service.DrawioInstallDir()
+	dir := drawio.DrawioInstallDir()
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte("x"), 0o644))
 
@@ -197,17 +197,17 @@ func multipartUpload(t *testing.T, field, name string, content []byte) *http.Req
 }
 
 func TestServeDrawioUpload_InstallsTheProvidedArchive(t *testing.T) {
-	defer func() { drawioInstallFrom = service.InstallDrawioFromReader }()
+	defer func() { drawioInstallFrom = drawio.InstallDrawioFromReader }()
 	var gotSize int64
 	drawioInstallFrom = func(r io.Reader, total int64) error {
 		gotSize = total
 		_, err := io.ReadAll(r)
 		return err
 	}
-	drawioGetStatus = func() service.DrawioStatus {
-		return service.DrawioStatus{Installed: true, State: "ready"}
+	drawioGetStatus = func() drawio.DrawioStatus {
+		return drawio.DrawioStatus{Installed: true, State: "ready"}
 	}
-	defer func() { drawioGetStatus = service.GetDrawioStatus }()
+	defer func() { drawioGetStatus = drawio.GetDrawioStatus }()
 
 	w := callHandler(ServeDrawioUpload, multipartUpload(t, "file", "draw.war", []byte("archive-bytes")))
 
@@ -225,7 +225,7 @@ func TestServeDrawioUpload_RejectsAMissingFile(t *testing.T) {
 }
 
 func TestServeDrawioUpload_ReportsARejectedArchive(t *testing.T) {
-	defer func() { drawioInstallFrom = service.InstallDrawioFromReader }()
+	defer func() { drawioInstallFrom = drawio.InstallDrawioFromReader }()
 	drawioInstallFrom = func(io.Reader, int64) error {
 		return errors.New("checksum mismatch: got aa, want bb")
 	}
@@ -239,12 +239,12 @@ func TestServeDrawioUpload_ReportsARejectedArchive(t *testing.T) {
 }
 
 func TestServeDrawioUpload_ConflictWhileAnInstallRuns(t *testing.T) {
-	defer func() { drawioInstallFrom = service.InstallDrawioFromReader }()
-	drawioInstallFrom = func(io.Reader, int64) error { return service.ErrDrawioInstallBusy }
-	drawioGetStatus = func() service.DrawioStatus {
-		return service.DrawioStatus{State: "downloading"}
+	defer func() { drawioInstallFrom = drawio.InstallDrawioFromReader }()
+	drawioInstallFrom = func(io.Reader, int64) error { return drawio.ErrDrawioInstallBusy }
+	drawioGetStatus = func() drawio.DrawioStatus {
+		return drawio.DrawioStatus{State: "downloading"}
 	}
-	defer func() { drawioGetStatus = service.GetDrawioStatus }()
+	defer func() { drawioGetStatus = drawio.GetDrawioStatus }()
 
 	w := callHandler(ServeDrawioUpload, multipartUpload(t, "file", "draw.war", []byte("x")))
 

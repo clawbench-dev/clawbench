@@ -5,6 +5,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/forge"
 	"clawbench/internal/model"
 	"clawbench/internal/ws"
@@ -55,7 +56,7 @@ func notificationWriteTestDB(t *testing.T) func() {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL DEFAULT ''
 		);
-	` + NotificationsDDL)
+	` + dbschema.NotificationsDDL)
 	require.NoError(t, err)
 
 	cleanup := store.SetDBForTest(db, db)

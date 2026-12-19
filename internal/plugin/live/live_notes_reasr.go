@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 )
 
 // reasrSource is one channel file to recognize again, with the speaker label
@@ -30,18 +30,18 @@ type reasrSource struct {
 // next attempt renders instead of paying for the recognition again.
 func (c *artifactChain) buildTranscriptASR(ctx context.Context) error {
 	if !c.onDisk {
-		return fmt.Errorf("%w: meeting folder unavailable", service.ErrLiveNoteAudioMissing)
+		return fmt.Errorf("%w: meeting folder unavailable", livenotes.ErrLiveNoteAudioMissing)
 	}
 	// The merge is idempotent and also fills the audio-origin metadata. prepare
 	// already ran it, but this step is also reachable from a chain started
 	// before the folder existed.
-	merged, mergeErr := service.MergeLiveNoteAudio(c.paths)
+	merged, mergeErr := livenotes.MergeLiveNoteAudio(c.paths)
 	if mergeErr != nil {
-		return fmt.Errorf("%w: merge audio: %w", service.ErrLiveNoteAudioMissing, mergeErr)
+		return fmt.Errorf("%w: merge audio: %w", livenotes.ErrLiveNoteAudioMissing, mergeErr)
 	}
 	recordMergedAudioChannels(c.token, merged)
 
-	channels, err := service.ListLiveNoteAudioChannels(c.token)
+	channels, err := livenotes.ListLiveNoteAudioChannels(c.token)
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func (c *artifactChain) buildTranscriptASR(ctx context.Context) error {
 		return err
 	}
 	if len(jobs) == 0 {
-		return service.ErrLiveNotesEmpty
+		return livenotes.ErrLiveNotesEmpty
 	}
 
 	texts, err := c.transcribeChunks(ctx, jobs)
@@ -64,9 +64,9 @@ func (c *artifactChain) buildTranscriptASR(ctx context.Context) error {
 
 	newSegments := collectASRSegments(jobs, texts)
 	if len(newSegments) == 0 {
-		return service.ErrLiveNotesEmpty
+		return livenotes.ErrLiveNotesEmpty
 	}
-	if err := service.ReplaceLiveNoteSegments(c.token, c.projectID, newSegments); err != nil {
+	if err := livenotes.ReplaceLiveNoteSegments(c.token, c.projectID, newSegments); err != nil {
 		return err
 	}
 	c.refreshSegments()
@@ -76,7 +76,7 @@ func (c *artifactChain) buildTranscriptASR(ctx context.Context) error {
 // asrChunkJob is one slice of one channel file, ready to be transcribed.
 type asrChunkJob struct {
 	source reasrSource
-	chunk  service.LiveNoteAudioChunk
+	chunk  livenotes.LiveNoteAudioChunk
 }
 
 // buildASRJobs splits every source file into 20-second containers. Splitting is
@@ -84,9 +84,9 @@ type asrChunkJob struct {
 func buildASRJobs(sources []reasrSource) ([]asrChunkJob, error) {
 	jobs := make([]asrChunkJob, 0, 64)
 	for _, src := range sources {
-		chunks, err := service.SplitLiveNoteAudio(src.Path, service.LiveNoteAudioWindowMS)
+		chunks, err := livenotes.SplitLiveNoteAudio(src.Path, livenotes.LiveNoteAudioWindowMS)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", service.ErrLiveNoteAudioMissing, src.Channel, err)
+			return nil, fmt.Errorf("%w: %s: %w", livenotes.ErrLiveNoteAudioMissing, src.Channel, err)
 		}
 		for _, chunk := range chunks {
 			jobs = append(jobs, asrChunkJob{source: src, chunk: chunk})
@@ -129,8 +129,8 @@ func (c *artifactChain) transcribeChunks(ctx context.Context, jobs []asrChunkJob
 				}
 				texts[idx] = text
 				n := int(done.Add(1))
-				if hbErr := service.HeartbeatArtifact(
-					c.token, service.ArtifactTranscript, fmt.Sprintf("%d/%d", n, total), 0,
+				if hbErr := livenotes.HeartbeatArtifact(
+					c.token, livenotes.ArtifactTranscript, fmt.Sprintf("%d/%d", n, total), 0,
 				); hbErr != nil {
 					slog.Warn("live notes: asr heartbeat failed", "err", hbErr)
 				}
@@ -150,7 +150,7 @@ feed:
 	wg.Wait()
 
 	if firstErr != nil {
-		return nil, fmt.Errorf("%w: %w", service.ErrLiveNoteSTT, firstErr)
+		return nil, fmt.Errorf("%w: %w", livenotes.ErrLiveNoteSTT, firstErr)
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -159,14 +159,14 @@ feed:
 }
 
 // collectASRSegments turns per-chunk text into rows, dropping silence.
-func collectASRSegments(jobs []asrChunkJob, texts []string) []service.LiveNoteSegment {
-	out := make([]service.LiveNoteSegment, 0, len(jobs))
+func collectASRSegments(jobs []asrChunkJob, texts []string) []livenotes.LiveNoteSegment {
+	out := make([]livenotes.LiveNoteSegment, 0, len(jobs))
 	for i, job := range jobs {
 		text := strings.TrimSpace(texts[i])
 		if text == "" {
 			continue
 		}
-		out = append(out, service.LiveNoteSegment{
+		out = append(out, livenotes.LiveNoteSegment{
 			Channel:    job.source.Channel,
 			Speaker:    job.source.Speaker,
 			StartedAt:  job.source.BaseAt + job.chunk.OffsetMS,
@@ -182,18 +182,18 @@ func collectASRSegments(jobs []asrChunkJob, texts []string) []service.LiveNoteSe
 // artifact. A failure here keeps pending_asr_at, which is what makes the retry
 // cheap.
 func (c *artifactChain) renderTranscriptAfterASR() error {
-	raw := service.BuildLiveNotesTranscript(c.segments)
+	raw := livenotes.BuildLiveNotesTranscript(c.segments)
 	if strings.TrimSpace(raw) == "" {
-		return service.ErrLiveNotesEmpty
+		return livenotes.ErrLiveNotesEmpty
 	}
 	c.raw = raw
 	changed := true
 	if c.onDisk {
-		body := service.BuildLiveNotesVTT(c.segments, c.files, c.screens)
+		body := livenotes.BuildLiveNotesVTT(c.segments, c.files, c.screens)
 		if old, err := os.ReadFile(c.paths.Transcript); err == nil && string(old) == body {
 			changed = false
 		}
-		if _, err := service.WriteLiveNotesRawTranscript(c.paths, c.segments, c.files, c.screens); err != nil {
+		if _, err := livenotes.WriteLiveNotesRawTranscript(c.paths, c.segments, c.files, c.screens); err != nil {
 			return fmt.Errorf("write transcript: %w", err)
 		}
 	}
@@ -201,7 +201,7 @@ func (c *artifactChain) renderTranscriptAfterASR() error {
 	if changed && c.onDisk {
 		contentAt = time.Now().UnixMilli()
 	}
-	return service.SetArtifactSucceeded(c.token, service.ArtifactTranscript, contentAt, 0)
+	return livenotes.SetArtifactSucceeded(c.token, livenotes.ArtifactTranscript, contentAt, 0)
 }
 
 // reasrSources decides which files to recognize and who is speaking in each.
@@ -210,8 +210,8 @@ func (c *artifactChain) renderTranscriptAfterASR() error {
 // channel was folded into meeting.webm by the merge. A channel that produced
 // transcript text but has no file is an error: silently dropping that speaker
 // would make the new transcript worse than the old one.
-func (c *artifactChain) reasrSources(metadata []service.LiveNoteAudioChannel) ([]reasrSource, error) {
-	metaByChannel := make(map[string]service.LiveNoteAudioChannel, len(metadata))
+func (c *artifactChain) reasrSources(metadata []livenotes.LiveNoteAudioChannel) ([]reasrSource, error) {
+	metaByChannel := make(map[string]livenotes.LiveNoteAudioChannel, len(metadata))
 	for _, ch := range metadata {
 		metaByChannel[ch.Channel] = ch
 	}
@@ -223,7 +223,7 @@ func (c *artifactChain) reasrSources(metadata []service.LiveNoteAudioChannel) ([
 
 	entries, err := os.ReadDir(c.paths.Audio)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", service.ErrLiveNoteAudioMissing, err)
+		return nil, fmt.Errorf("%w: %w", livenotes.ErrLiveNoteAudioMissing, err)
 	}
 	perChannel := make([]reasrSource, 0, len(entries))
 	haveChannel := make(map[string]bool, len(entries))
@@ -232,11 +232,11 @@ func (c *artifactChain) reasrSources(metadata []service.LiveNoteAudioChannel) ([
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".webm") {
 			continue
 		}
-		slug, ok := service.LiveNoteAudioFileChannelSlug(entry.Name())
+		slug, ok := livenotes.LiveNoteAudioFileChannelSlug(entry.Name())
 		if !ok {
 			continue
 		}
-		if slug == service.LiveNoteMixChannel {
+		if slug == livenotes.LiveNoteMixChannel {
 			haveMix = true
 			continue
 		}
@@ -251,14 +251,14 @@ func (c *artifactChain) reasrSources(metadata []service.LiveNoteAudioChannel) ([
 				continue
 			}
 			if !haveChannel[channel] {
-				return nil, fmt.Errorf("%w: channel %s has no recording", service.ErrLiveNoteAudioMissing, channel)
+				return nil, fmt.Errorf("%w: channel %s has no recording", livenotes.ErrLiveNoteAudioMissing, channel)
 			}
 		}
 		return perChannel, nil
 	}
 
 	if !haveMix {
-		return nil, fmt.Errorf("%w: no channel files", service.ErrLiveNoteAudioMissing)
+		return nil, fmt.Errorf("%w: no channel files", livenotes.ErrLiveNoteAudioMissing)
 	}
 	return []reasrSource{c.mixSource(metaByChannel, meetingStart)}, nil
 }
@@ -266,7 +266,7 @@ func (c *artifactChain) reasrSources(metadata []service.LiveNoteAudioChannel) ([
 // meetingStart is the meeting's wall-clock start, used as the last-resort audio
 // origin when neither the merge metadata nor the old segments know it.
 func (c *artifactChain) meetingStart() (int64, error) {
-	note, ok, err := service.GetLiveNote(c.token)
+	note, ok, err := livenotes.GetLiveNote(c.token)
 	if err != nil {
 		return 0, err
 	}
@@ -281,10 +281,10 @@ func (c *artifactChain) meetingStart() (int64, error) {
 func (c *artifactChain) perChannelSource(
 	fileName, slug string,
 	segmentChannels []string,
-	meta map[string]service.LiveNoteAudioChannel,
+	meta map[string]livenotes.LiveNoteAudioChannel,
 	meetingStart int64,
 ) reasrSource {
-	channel := service.LiveNoteAudioChannelForSlug(slug, segmentChannels)
+	channel := livenotes.LiveNoteAudioChannelForSlug(slug, segmentChannels)
 	if channel == "" {
 		channel = slug
 	}
@@ -309,8 +309,8 @@ func (c *artifactChain) perChannelSource(
 
 // mixSource is the solo-meeting fallback: the only channel was folded into
 // meeting.webm, so the speaker label comes from the old transcript as a whole.
-func (c *artifactChain) mixSource(meta map[string]service.LiveNoteAudioChannel, meetingStart int64) reasrSource {
-	base := meta[service.LiveNoteMixChannel].BaseAt
+func (c *artifactChain) mixSource(meta map[string]livenotes.LiveNoteAudioChannel, meetingStart int64) reasrSource {
+	base := meta[livenotes.LiveNoteMixChannel].BaseAt
 	if base <= 0 {
 		base = liveNoteEarliestStart(c.segments)
 	}
@@ -319,18 +319,18 @@ func (c *artifactChain) mixSource(meta map[string]service.LiveNoteAudioChannel, 
 	}
 	speaker := liveNoteTopSpeaker(c.segments, "")
 	if speaker == "" {
-		speaker = service.LiveNoteUnknownSpeaker()
+		speaker = livenotes.LiveNoteUnknownSpeaker()
 	}
 	return reasrSource{
-		Channel: service.LiveNoteMixChannel,
+		Channel: livenotes.LiveNoteMixChannel,
 		Speaker: speaker,
 		BaseAt:  base,
-		Path:    filepath.Join(c.paths.Audio, service.LiveNoteMeetingAudioFile),
+		Path:    filepath.Join(c.paths.Audio, livenotes.LiveNoteMeetingAudioFile),
 	}
 }
 
 // liveNoteSegmentChannels returns the distinct channels the old transcript used.
-func liveNoteSegmentChannels(segments []service.LiveNoteSegment) []string {
+func liveNoteSegmentChannels(segments []livenotes.LiveNoteSegment) []string {
 	seen := make(map[string]bool, 4)
 	out := make([]string, 0, 4)
 	for _, seg := range segments {
@@ -345,7 +345,7 @@ func liveNoteSegmentChannels(segments []service.LiveNoteSegment) []string {
 
 // liveNoteChannelBase is the absolute time of a channel's first transcribed
 // segment. Used when the audio-origin metadata is missing (old meetings).
-func liveNoteChannelBase(segments []service.LiveNoteSegment, channel string) int64 {
+func liveNoteChannelBase(segments []livenotes.LiveNoteSegment, channel string) int64 {
 	var base int64
 	for _, seg := range segments {
 		if seg.Channel != channel || seg.StartedAt <= 0 {
@@ -358,7 +358,7 @@ func liveNoteChannelBase(segments []service.LiveNoteSegment, channel string) int
 	return base
 }
 
-func liveNoteEarliestStart(segments []service.LiveNoteSegment) int64 {
+func liveNoteEarliestStart(segments []livenotes.LiveNoteSegment) int64 {
 	var earliest int64
 	for _, seg := range segments {
 		if seg.StartedAt <= 0 {
@@ -373,7 +373,7 @@ func liveNoteEarliestStart(segments []service.LiveNoteSegment) int64 {
 
 // liveNoteTopSpeaker returns the most frequent non-empty speaker label for a
 // channel ("" = across all channels). Ties go to the most recent one.
-func liveNoteTopSpeaker(segments []service.LiveNoteSegment, channel string) string {
+func liveNoteTopSpeaker(segments []livenotes.LiveNoteSegment, channel string) string {
 	counts := make(map[string]int, 4)
 	latest := make(map[string]int64, 4)
 	for _, seg := range segments {
@@ -400,30 +400,30 @@ func liveNoteTopSpeaker(segments []service.LiveNoteSegment, channel string) stri
 
 // recordMergedAudioChannels persists the origins the merge just computed,
 // mapping the file-name slug back to the channel the transcript used.
-func recordMergedAudioChannels(token string, merged service.LiveNoteAudioMerge) {
+func recordMergedAudioChannels(token string, merged livenotes.LiveNoteAudioMerge) {
 	if len(merged.Origins) == 0 {
 		return
 	}
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	if err != nil {
 		slog.Warn("live notes: list segments for audio metadata failed", "err", err)
 		segments = nil
 	}
 	channels := liveNoteSegmentChannels(segments)
-	out := make([]service.LiveNoteAudioChannel, 0, len(merged.Origins))
+	out := make([]livenotes.LiveNoteAudioChannel, 0, len(merged.Origins))
 	for slug, base := range merged.Origins {
-		channel := service.LiveNoteAudioChannelForSlug(slug, channels)
+		channel := livenotes.LiveNoteAudioChannelForSlug(slug, channels)
 		if channel == "" {
 			channel = slug
 		}
-		out = append(out, service.LiveNoteAudioChannel{
+		out = append(out, livenotes.LiveNoteAudioChannel{
 			Channel:    channel,
 			File:       merged.Files[slug],
 			BaseAt:     base,
 			DurationMS: merged.Durations[slug],
 		})
 	}
-	if err := service.RecordLiveNoteAudioChannels(token, out); err != nil {
+	if err := livenotes.RecordLiveNoteAudioChannels(token, out); err != nil {
 		slog.Warn("live notes: record audio channels failed", "err", err)
 	}
 }

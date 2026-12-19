@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/stt"
 
 	"github.com/stretchr/testify/assert"
@@ -104,29 +104,29 @@ func withCountingSTT(t *testing.T, stub *countingSTT) {
 	t.Cleanup(func() { stt.SetCurrent(previous) })
 }
 
-func reasrFixture(t *testing.T) (token string, pid int64, project string, paths service.LiveNotesPaths) {
+func reasrFixture(t *testing.T) (token string, pid int64, project string, paths livenotes.LiveNotesPaths) {
 	t.Helper()
 	setupLiveNotesDB(t)
 	resetLiveRegistry(t)
 	project = t.TempDir()
 	pid = cacheProjectID(t, project)
 	token = "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	require.NoError(t, service.EndLiveNote(token, 1_700_000_600_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.EndLiveNote(token, 1_700_000_600_000))
 	var err error
-	paths, err = service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	paths, err = livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	return token, pid, project, paths
 }
 
-func writeTestAudio(t *testing.T, paths service.LiveNotesPaths, name string, timecodes ...uint64) {
+func writeTestAudio(t *testing.T, paths livenotes.LiveNotesPaths, name string, timecodes ...uint64) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(filepath.Join(paths.Audio, name), testWebM(timecodes...), 0o644))
 }
 
 func seedOldSegment(t *testing.T, token string, pid int64, channel, speaker string, at int64, text string) {
 	t.Helper()
-	_, err := service.AppendLiveNoteSegment(context.Background(), token, pid, service.LiveNoteSegment{
+	_, err := livenotes.AppendLiveNoteSegment(context.Background(), token, pid, livenotes.LiveNoteSegment{
 		Channel: channel, Speaker: speaker, StartedAt: at, DurationMS: 1_000, Text: text,
 	})
 	require.NoError(t, err)
@@ -139,18 +139,18 @@ func TestBuildTranscriptASR_ReplacesSegmentsAndRenders(t *testing.T) {
 	base := int64(1_700_000_000_000)
 	seedOldSegment(t, token, pid, "mic", "我", base, "旧内容")
 	writeTestAudio(t, paths, "mic.webm", 0, 25_000)
-	require.NoError(t, service.RecordLiveNoteAudioChannels(token, []service.LiveNoteAudioChannel{
+	require.NoError(t, livenotes.RecordLiveNoteAudioChannels(token, []livenotes.LiveNoteAudioChannel{
 		{Channel: "mic", File: "mic.webm", BaseAt: base, DurationMS: 30_000},
 	}))
 	stub := &countingSTT{text: "重新识别"}
 	withCountingSTT(t, stub)
 
-	runArtifactChain(token, pid, project, "周会", []service.RegenStep{
-		{Kind: service.ArtifactTranscript, Mode: service.RegenModeASR, Reason: service.RegenReasonTarget},
+	runArtifactChain(token, pid, project, "周会", []livenotes.RegenStep{
+		{Kind: livenotes.ArtifactTranscript, Mode: livenotes.RegenModeASR, Reason: livenotes.RegenReasonTarget},
 	}, true)
 
 	assert.Equal(t, 2, stub.Calls(), "two 20s windows must be recognized separately")
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	require.NoError(t, err)
 	require.Len(t, segments, 2)
 	assert.Equal(t, "mic", segments[0].Channel)
@@ -159,11 +159,11 @@ func TestBuildTranscriptASR_ReplacesSegmentsAndRenders(t *testing.T) {
 	assert.Equal(t, base+25_000, segments[1].StartedAt)
 	assert.Equal(t, "重新识别", segments[0].Text)
 
-	states, err := service.ArtifactStatesForToken(token)
+	states, err := livenotes.ArtifactStatesForToken(token)
 	require.NoError(t, err)
-	assert.Equal(t, service.ArtifactJobIdle, states[service.ArtifactTranscript].JobStatus)
-	assert.Greater(t, states[service.ArtifactTranscript].ContentAt, int64(0))
-	assert.Zero(t, states[service.ArtifactTranscript].PendingASRAt)
+	assert.Equal(t, livenotes.ArtifactJobIdle, states[livenotes.ArtifactTranscript].JobStatus)
+	assert.Greater(t, states[livenotes.ArtifactTranscript].ContentAt, int64(0))
+	assert.Zero(t, states[livenotes.ArtifactTranscript].PendingASRAt)
 
 	body, err := os.ReadFile(paths.Transcript)
 	require.NoError(t, err)
@@ -175,25 +175,25 @@ func TestBuildTranscriptASR_FailureKeepsOldSegments(t *testing.T) {
 	base := int64(1_700_000_000_000)
 	seedOldSegment(t, token, pid, "mic", "我", base, "旧内容")
 	writeTestAudio(t, paths, "mic.webm", 0, 25_000)
-	require.NoError(t, service.RecordLiveNoteAudioChannels(token, []service.LiveNoteAudioChannel{
+	require.NoError(t, livenotes.RecordLiveNoteAudioChannels(token, []livenotes.LiveNoteAudioChannel{
 		{Channel: "mic", File: "mic.webm", BaseAt: base, DurationMS: 30_000},
 	}))
 	stub := &countingSTT{err: assert.AnError}
 	withCountingSTT(t, stub)
 
-	runArtifactChain(token, pid, project, "周会", []service.RegenStep{
-		{Kind: service.ArtifactTranscript, Mode: service.RegenModeASR, Reason: service.RegenReasonTarget},
+	runArtifactChain(token, pid, project, "周会", []livenotes.RegenStep{
+		{Kind: livenotes.ArtifactTranscript, Mode: livenotes.RegenModeASR, Reason: livenotes.RegenReasonTarget},
 	}, true)
 
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	require.NoError(t, err)
 	require.Len(t, segments, 1)
 	assert.Equal(t, "旧内容", segments[0].Text, "a failed recognition must not touch the old rows")
 
-	states, err := service.ArtifactStatesForToken(token)
+	states, err := livenotes.ArtifactStatesForToken(token)
 	require.NoError(t, err)
-	assert.Equal(t, service.ArtifactJobFailed, states[service.ArtifactTranscript].JobStatus)
-	assert.Equal(t, service.ArtifactErrSTT, states[service.ArtifactTranscript].ErrorCode)
+	assert.Equal(t, livenotes.ArtifactJobFailed, states[livenotes.ArtifactTranscript].JobStatus)
+	assert.Equal(t, livenotes.ArtifactErrSTT, states[livenotes.ArtifactTranscript].ErrorCode)
 
 	_, statErr := os.Stat(paths.Transcript)
 	assert.True(t, os.IsNotExist(statErr), "no VTT is written when recognition fails")
@@ -203,18 +203,18 @@ func TestBuildTranscriptASR_MixOnlyUsesTheMix(t *testing.T) {
 	token, pid, project, paths := reasrFixture(t)
 	base := int64(1_700_000_000_000)
 	seedOldSegment(t, token, pid, "mic", "我", base, "旧内容")
-	writeTestAudio(t, paths, service.LiveNoteMeetingAudioFile, 0, 25_000)
+	writeTestAudio(t, paths, livenotes.LiveNoteMeetingAudioFile, 0, 25_000)
 	stub := &countingSTT{text: "混音识别"}
 	withCountingSTT(t, stub)
 
-	runArtifactChain(token, pid, project, "周会", []service.RegenStep{
-		{Kind: service.ArtifactTranscript, Mode: service.RegenModeASR, Reason: service.RegenReasonTarget},
+	runArtifactChain(token, pid, project, "周会", []livenotes.RegenStep{
+		{Kind: livenotes.ArtifactTranscript, Mode: livenotes.RegenModeASR, Reason: livenotes.RegenReasonTarget},
 	}, true)
 
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	require.NoError(t, err)
 	require.Len(t, segments, 2)
-	assert.Equal(t, service.LiveNoteMixChannel, segments[0].Channel)
+	assert.Equal(t, livenotes.LiveNoteMixChannel, segments[0].Channel)
 	assert.Equal(t, "我", segments[0].Speaker, "the solo speaker label is copied from the old transcript")
 	assert.Equal(t, base, segments[0].StartedAt)
 }
@@ -223,8 +223,8 @@ func TestRegenAudioState_MixedOnlyIsNotIncomplete(t *testing.T) {
 	token, pid, _, paths := reasrFixture(t)
 	base := int64(1_700_000_000_000)
 	seedOldSegment(t, token, pid, "mic", "我", base, "旧内容")
-	writeTestAudio(t, paths, service.LiveNoteMeetingAudioFile, 0)
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	writeTestAudio(t, paths, livenotes.LiveNoteMeetingAudioFile, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	require.NoError(t, err)
 
 	incomplete, mixedOnly, baseKnown, err := regenAudioState(token, paths.Dir, true, segments)
@@ -240,7 +240,7 @@ func TestRegenAudioState_PerChannelHoleIsIncomplete(t *testing.T) {
 	seedOldSegment(t, token, pid, "mic", "我", base, "一")
 	seedOldSegment(t, token, pid, "viewer:v1", "观众 1", base+1_000, "二")
 	writeTestAudio(t, paths, "mic.webm", 0)
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	require.NoError(t, err)
 
 	incomplete, mixedOnly, _, err := regenAudioState(token, paths.Dir, true, segments)
@@ -255,7 +255,7 @@ func TestRegenAudioState_SegmentFilesStillCarryTheirOrigin(t *testing.T) {
 	seedOldSegment(t, token, pid, "mic", "我", base, "一")
 	require.NoError(t, os.WriteFile(
 		filepath.Join(paths.Audio, "1700000000000-mic.webm"), testWebM(0), 0o644))
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	require.NoError(t, err)
 
 	incomplete, mixedOnly, baseKnown, err := regenAudioState(token, paths.Dir, true, segments)

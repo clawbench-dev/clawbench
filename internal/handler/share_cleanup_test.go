@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	plugshare "clawbench/internal/plugin/share"
-	"clawbench/internal/service"
+	"clawbench/internal/sharestore"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,7 +20,7 @@ import (
 // shareExistsByToken reports whether the share record is still present.
 func shareExistsByToken(t *testing.T, token string) bool {
 	t.Helper()
-	_, _, _, ok, err := service.GetFileShareByToken(token)
+	_, _, _, ok, err := sharestore.GetFileShareByToken(token)
 	require.NoError(t, err)
 	return ok
 }

@@ -9,7 +9,7 @@ import (
 
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/quickaccess"
 )
 
 // ServeChatQuickSend handles GET (list) and POST (create) for chat quick-send items,
@@ -18,14 +18,14 @@ func ServeChatQuickSend(w http.ResponseWriter, r *http.Request) { //nolint:gocyc
 	switch r.Method {
 	case http.MethodGet:
 		projectPath := middleware.GetProjectFromCookie(r)
-		items, err := service.GetChatQuickSend(projectPath)
+		items, err := quickaccess.GetChatQuickSend(projectPath)
 		if err != nil {
 			slog.Error("failed to get chat quick-send items", slog.String("error", err.Error()))
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
 		}
 		if items == nil {
-			items = []service.ChatQuickSendItem{}
+			items = []quickaccess.ChatQuickSendItem{}
 		}
 		writeJSON(w, http.StatusOK, items)
 
@@ -56,7 +56,7 @@ func ServeChatQuickSend(w http.ResponseWriter, r *http.Request) { //nolint:gocyc
 				return
 			}
 		}
-		id, err := service.AddChatQuickSend(req.Label, req.Command, projectPath)
+		id, err := quickaccess.AddChatQuickSend(req.Label, req.Command, projectPath)
 		if err != nil {
 			slog.Error("failed to add chat quick-send item", slog.String("error", err.Error()))
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -80,7 +80,7 @@ func ServeChatQuickSend(w http.ResponseWriter, r *http.Request) { //nolint:gocyc
 				writeJSON(w, http.StatusOK, map[string]any{"success": true})
 				return
 			}
-			if err := service.ReorderChatQuickSend(req.IDs); err != nil {
+			if err := quickaccess.ReorderChatQuickSend(req.IDs); err != nil {
 				slog.Error("failed to reorder chat quick-send items", slog.String("error", err.Error()))
 				writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 				return
@@ -139,7 +139,7 @@ func ServeChatQuickSendByID(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if err := service.UpdateChatQuickSend(id, req.Label, req.Command, projectPath); err != nil {
+		if err := quickaccess.UpdateChatQuickSend(id, req.Label, req.Command, projectPath); err != nil {
 			slog.Error("failed to update chat quick-send item", slog.String("error", err.Error()))
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
@@ -147,7 +147,7 @@ func ServeChatQuickSendByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"success": true})
 
 	case http.MethodDelete:
-		if err := service.DeleteChatQuickSend(id); err != nil {
+		if err := quickaccess.DeleteChatQuickSend(id); err != nil {
 			slog.Error("failed to delete chat quick-send item", slog.String("error", err.Error()))
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return

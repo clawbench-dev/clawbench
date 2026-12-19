@@ -18,6 +18,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	_ "clawbench/internal/ai/backends/claude"
 	_ "clawbench/internal/ai/backends/codebuddy"
@@ -85,8 +86,8 @@ func setupAgentTestEnv(t *testing.T) func() {
 		ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh"},
 	}
 
-	require.NoError(t, service.SaveAgent(db, codebuddyAgent))
-	require.NoError(t, service.SaveAgent(db, claudeAgent))
+	require.NoError(t, agentstore.SaveAgent(db, codebuddyAgent))
+	require.NoError(t, agentstore.SaveAgent(db, claudeAgent))
 
 	// Register model sources for test backends (CanDiscoverModels checks the registry).
 	// These override the real backend registrations for the duration of the test
@@ -1311,7 +1312,7 @@ func TestServeAgentRefreshModels_CLINotFoundSpecificError(t *testing.T) {
 		Models:  []model.AgentModel{{ID: "m1", Name: "M1", Default: true}},
 	}
 	model.AgentList = append(model.AgentList, model.Agents["fake-cli"])
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), model.Agents["fake-cli"]))
+	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), model.Agents["fake-cli"]))
 
 	// Override discovery to return nil — will hit the "no models" path
 	origDiscover := model.DiscoverWithDetail
@@ -1337,7 +1338,7 @@ func TestAgentPatch_NoThinkingEffortLevels(t *testing.T) {
 		Models:  []model.AgentModel{{ID: "m1", Name: "Model 1", Default: true}},
 	}
 	model.AgentList = append(model.AgentList, model.Agents["nolevels"])
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), model.Agents["nolevels"]))
+	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), model.Agents["nolevels"]))
 
 	body := map[string]any{
 		"id":                        "nolevels",
@@ -1404,7 +1405,7 @@ func TestServeAgentsGet_ACPStateFromPoolCache(t *testing.T) {
 	}
 	model.Agents["acp-agent"] = acpAgent
 	model.AgentList = append(model.AgentList, acpAgent)
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), acpAgent))
+	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), acpAgent))
 
 	// Populate agent-level capabilities in the registry
 	ai.GetAgentCapabilityRegistry().UpdateModes("acp-agent", []ai.ModeDef{{ID: "code", Name: "Code"}, {ID: "ask", Name: "Ask"}})
@@ -1685,7 +1686,7 @@ func TestServeAgentsGet_PrefetchACPStateForUncachedAgent(t *testing.T) {
 	}
 	model.Agents["acp-prefetch"] = acpAgent
 	model.AgentList = append(model.AgentList, acpAgent)
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), acpAgent))
+	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), acpAgent))
 
 	// Ensure the AcpCommand is registered in BackendRegistry so prefetch is triggered
 	spec := model.FindSpecByBackend("acp-prefetch")
@@ -1796,7 +1797,7 @@ func TestServeAgentsGet_ACPModelListIsResolvedIntoModels(t *testing.T) {
 	}
 	model.Agents["acp-ml-override"] = acpAgent
 	model.AgentList = append(model.AgentList, acpAgent)
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), acpAgent))
+	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), acpAgent))
 
 	// Inject agent-level models in the registry (as if ACP had reported them).
 	// "cli-model" is deliberately absent: the ACP runtime says it cannot run it.
@@ -2734,7 +2735,7 @@ func TestAgentCreate_CustomACPPersistsAndPublishes(t *testing.T) {
 	require.NotEmpty(t, created.ID)
 
 	// Persisted, not just in memory: the row survives a reload.
-	persisted, err := service.LoadAgentsFromDB()
+	persisted, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	var found *model.Agent
 	for _, a := range persisted {
@@ -2769,7 +2770,7 @@ func TestAgentCreate_EmptyCommandRejected(t *testing.T) {
 		assert.Equal(t, "InvalidAcpCommand", resp.MsgKey)
 	}
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Len(t, agents, 2, "no rejected create may be persisted")
 }
@@ -2820,7 +2821,7 @@ func TestAgentPatch_AcpCommandTakesEffectOnCustomAgent(t *testing.T) {
 		Transport:  "acp-stdio",
 		AcpCommand: "old acp",
 	}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), custom))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), custom))
 	model.AddAgent(custom)
 	t.Cleanup(func() { model.DeleteAgent("custom-patch") })
 
@@ -2864,7 +2865,7 @@ func TestAgentPatch_BuiltinAcpCommandIsRefused(t *testing.T) {
 	assert.Equal(t, "AcpCommandManagedByDiscovery", resp.MsgKey)
 
 	// Nothing may have been written.
-	persisted, err := service.LoadAgentsFromDB()
+	persisted, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	for _, a := range persisted {
 		if a.ID == "codebuddy" {
@@ -2885,7 +2886,7 @@ func TestAgentPatch_CannotClearCommandOnCustomAgent(t *testing.T) {
 		Transport:  "acp-stdio",
 		AcpCommand: "thing acp",
 	}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), custom))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), custom))
 	model.AddAgent(custom)
 	t.Cleanup(func() { model.DeleteAgent("custom-clear") })
 
@@ -2941,7 +2942,7 @@ func TestAgentDuplicate_NameTakenReturnsConflict(t *testing.T) {
 	assert.Equal(t, "AgentNameTaken", resp.MsgKey)
 
 	// The colliding copy must not have been inserted.
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Len(t, agents, 2, "the rejected copy must not be persisted")
 }
@@ -2962,7 +2963,7 @@ func TestAgentPatch_RenameCollisionReturnsConflict(t *testing.T) {
 	assert.Equal(t, "AgentNameTaken", resp.MsgKey)
 
 	// The original name is untouched.
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	for _, a := range agents {
 		if a.ID == "claude" {
@@ -3141,7 +3142,7 @@ func registerProbeTestAgent(t *testing.T, id string) *model.Agent {
 	agent := &model.Agent{
 		ID: id, Name: id, Backend: "claude", AcpCommand: "claude --acp",
 	}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), agent))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), agent))
 
 	// The map and the ordered list are replaced together, exactly like the real
 	// loader does, so GetAgent/UpdateAgent find the record afterwards.

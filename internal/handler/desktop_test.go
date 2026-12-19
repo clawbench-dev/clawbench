@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/upgrade"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,8 +17,8 @@ func TestServeDesktopLatest(t *testing.T) {
 	orig := fetchDesktopLatest
 	defer func() { fetchDesktopLatest = orig }()
 
-	fetchDesktopLatest = func() (*service.DesktopLatestResult, error) {
-		return &service.DesktopLatestResult{
+	fetchDesktopLatest = func() (*upgrade.DesktopLatestResult, error) {
+		return &upgrade.DesktopLatestResult{
 			Version:       "v0.98.0",
 			ClientVersion: "v0.97.0",
 			Protocol:      3,
@@ -34,7 +34,7 @@ func TestServeDesktopLatest(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	rawBody := rec.Body.Bytes()
-	var body service.DesktopLatestResult
+	var body upgrade.DesktopLatestResult
 	require.NoError(t, json.Unmarshal(rawBody, &body))
 	assert.Equal(t, "v0.98.0", body.Version)
 	assert.Equal(t, "v0.98.0", body.Tag)
@@ -63,8 +63,8 @@ func TestServeDesktopLatest_DevBuildReturnsEmptyDownloads(t *testing.T) {
 	orig := fetchDesktopLatest
 	defer func() { fetchDesktopLatest = orig }()
 
-	fetchDesktopLatest = func() (*service.DesktopLatestResult, error) {
-		return &service.DesktopLatestResult{
+	fetchDesktopLatest = func() (*upgrade.DesktopLatestResult, error) {
+		return &upgrade.DesktopLatestResult{
 			Version:   "dev",
 			Tag:       "",
 			Downloads: map[string][]string{},
@@ -76,7 +76,7 @@ func TestServeDesktopLatest_DevBuildReturnsEmptyDownloads(t *testing.T) {
 	ServeDesktopLatest(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	var body service.DesktopLatestResult
+	var body upgrade.DesktopLatestResult
 	require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
 	assert.Equal(t, "dev", body.Version)
 	assert.Empty(t, body.Downloads)
@@ -87,7 +87,7 @@ func TestServeDesktopLatest_FetchError(t *testing.T) {
 	orig := fetchDesktopLatest
 	defer func() { fetchDesktopLatest = orig }()
 
-	fetchDesktopLatest = func() (*service.DesktopLatestResult, error) {
+	fetchDesktopLatest = func() (*upgrade.DesktopLatestResult, error) {
 		return nil, fmt.Errorf("network error")
 	}
 

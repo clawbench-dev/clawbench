@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/quickaccess"
 	"clawbench/internal/store"
 )
 
@@ -142,7 +143,7 @@ func parseBlocksForTest(t *testing.T, content string) []model.ContentBlock {
 // TestQuickCommandDetails_OmitsLabel verifies only the command body is injected
 // (no "label: " prefix), so the recommendation recommends the actual command.
 func TestQuickCommandDetails_OmitsLabel(t *testing.T) {
-	items := []ChatQuickSendItem{
+	items := []quickaccess.ChatQuickSendItem{
 		{Label: "生成测试", Command: "run tests"},
 		{Label: "", Command: "  run lint  "},
 		{Label: "空命令", Command: "   "},

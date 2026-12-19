@@ -9,7 +9,8 @@ import (
 
 	"clawbench/internal/plugin/live"
 
-	"clawbench/internal/service"
+	"clawbench/internal/dbschema"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -66,8 +67,8 @@ func TestServeShareLiveNotes_RecordIs404UntilShared(t *testing.T) {
 	pid, err := store.ProjectIDForPath(env.ProjectDir)
 	require.NoError(t, err)
 	const token = "11223344556677889900aabbccddeeff"
-	require.NoError(t, service.StartLiveNote(token, pid, "内部复盘", 1_700_000_000_000))
-	require.NoError(t, service.EndLiveNote(token, 1_700_000_060_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "内部复盘", 1_700_000_000_000))
+	require.NoError(t, livenotes.EndLiveNote(token, 1_700_000_060_000))
 
 	// Room gone, switch untouched (off).
 	w := httptest.NewRecorder()
@@ -81,7 +82,7 @@ func TestServeShareLiveNotes_RecordIs404UntilShared(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 
 	// After the owner publishes it, both resolve.
-	require.NoError(t, service.SetMeetingShareEnabled(pid, token, true))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(pid, token, true))
 	w = httptest.NewRecorder()
 	live.ServeShareLiveNotes(w, httptest.NewRequest(http.MethodGet, "/api/share/x/notes", http.NoBody), token)
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -98,11 +99,11 @@ func TestShareMeta_RecordOutlivesRoom(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	// serveShareMeta falls through to the session and file share lookups, which
 	// need their tables to exist.
-	_, err := db.Exec(service.SessionSharesDDL)
+	_, err := db.Exec(dbschema.SessionSharesDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(service.ShareViewsDDL)
+	_, err = db.Exec(dbschema.ShareViewsDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(service.FileSharesDDL)
+	_, err = db.Exec(dbschema.FileSharesDDL)
 	require.NoError(t, err)
 	resetLiveRegistry(t)
 
@@ -110,9 +111,9 @@ func TestShareMeta_RecordOutlivesRoom(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	const token = "aaaabbbbccccddddeeeeffff00001111"
-	require.NoError(t, service.StartLiveNote(token, pid, "发版评审", 1_700_000_000_000))
-	require.NoError(t, service.EndLiveNote(token, 1_700_000_060_000))
-	require.NoError(t, service.SetMeetingShareEnabled(pid, token, true))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "发版评审", 1_700_000_000_000))
+	require.NoError(t, livenotes.EndLiveNote(token, 1_700_000_060_000))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(pid, token, true))
 
 	w := httptest.NewRecorder()
 	serveShareMeta(w, newRequest(t, http.MethodGet, "/api/share/"+token+"/meta", nil), token)
@@ -139,7 +140,7 @@ func TestServeSharePublic_RoutesNotesSubpath(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: 1_000, Text: "你好",
 	})
 	require.NoError(t, err)

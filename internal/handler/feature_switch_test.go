@@ -16,6 +16,7 @@ import (
 	plugshare "clawbench/internal/plugin/share"
 	"clawbench/internal/plugins"
 	"clawbench/internal/service"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -372,7 +373,7 @@ func TestShareDownloadSwitchForbidsDownload(t *testing.T) {
 
 	createTestFile(t, env.ProjectDir, "notes.md", "# hi\n")
 	absPath := filepath.Join(env.ProjectDir, "notes.md")
-	token, _, err := service.UpsertFileShare(absPath, "notes.md", env.ProjectDir, env.ProjectDir)
+	token, _, err := sharestore.UpsertFileShare(absPath, "notes.md", env.ProjectDir, env.ProjectDir)
 	require.NoError(t, err)
 
 	model.FeaturePolicy.ShareAllowDownload = false

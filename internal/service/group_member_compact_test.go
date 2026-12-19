@@ -115,7 +115,7 @@ func TestCompactGroupMember_HappyPath(t *testing.T) {
 	assert.Equal(t, "/compact", be.gotReq.Prompt, "compaction must send the slash command as the prompt")
 
 	// State events are persisted onto the member row…
-	assert.Equal(t, "external-1", GetExternalSessionID(memberID))
+	assert.Equal(t, "external-1", store.GetExternalSessionID(memberID))
 	// …and the compacted flag is set unconditionally (several agents never
 	// announce compaction on the wire).
 	var compacted int
@@ -198,20 +198,20 @@ func TestConsumeCompactEvent(t *testing.T) {
 		require.NoError(t, consumeCompactEvent(memberID, ai.StreamEvent{
 			Type: "session_capture", Content: "ext-A",
 		}))
-		assert.Equal(t, "ext-A", GetExternalSessionID(memberID))
+		assert.Equal(t, "ext-A", store.GetExternalSessionID(memberID))
 
 		// A second capture must NOT overwrite: the id identifies the agent
 		// session the compaction ran on.
 		require.NoError(t, consumeCompactEvent(memberID, ai.StreamEvent{
 			Type: "session_capture", Content: "ext-B",
 		}))
-		assert.Equal(t, "ext-A", GetExternalSessionID(memberID))
+		assert.Equal(t, "ext-A", store.GetExternalSessionID(memberID))
 	})
 
 	t.Run("empty session_capture is ignored", func(t *testing.T) {
 		require.NoError(t, UpdateExternalSessionID(memberID, ""))
 		require.NoError(t, consumeCompactEvent(memberID, ai.StreamEvent{Type: "session_capture"}))
-		assert.Empty(t, GetExternalSessionID(memberID))
+		assert.Empty(t, store.GetExternalSessionID(memberID))
 	})
 
 	t.Run("compact_detected marks the session compacted", func(t *testing.T) {

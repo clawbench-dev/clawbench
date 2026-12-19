@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"clawbench/internal/httpx"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
 )
 
@@ -27,7 +27,7 @@ func ServeLiveShareNotesRegeneratePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := r.URL.Query().Get("token")
-	target := service.ArtifactKind(r.URL.Query().Get("target"))
+	target := livenotes.ArtifactKind(r.URL.Query().Get("target"))
 	projectPath, projectID, ok := regenPreamble(w, r, token, target)
 	if !ok {
 		return
@@ -44,12 +44,12 @@ func ServeLiveShareNotesRegeneratePlan(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, service.PlanRegeneration(target, downstream, state))
+	httpx.WriteJSON(w, http.StatusOK, livenotes.PlanRegeneration(target, downstream, state))
 }
 
 // regenPreamble validates what every regeneration request needs: project scope,
 // token ownership and a known target. It writes the failure response itself.
-func regenPreamble(w http.ResponseWriter, r *http.Request, token string, target service.ArtifactKind) (projectPath string, projectID int64, ok bool) {
+func regenPreamble(w http.ResponseWriter, r *http.Request, token string, target livenotes.ArtifactKind) (projectPath string, projectID int64, ok bool) {
 	projectPath, projectID, ok = liveNotesProject(w, r)
 	if !ok {
 		return "", 0, false
@@ -76,9 +76,9 @@ func ServeLiveShareNotesRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Token             string               `json:"token"`
-		Target            service.ArtifactKind `json:"target"`
-		IncludeDownstream bool                 `json:"includeDownstream"`
+		Token             string                 `json:"token"`
+		Target            livenotes.ArtifactKind `json:"target"`
+		IncludeDownstream bool                   `json:"includeDownstream"`
 	}
 	if !httpx.DecodeJSON(w, r, &body) {
 		return
@@ -88,7 +88,7 @@ func ServeLiveShareNotesRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record, exists, err := service.GetMeetingRecord(projectPath, projectID, body.Token)
+	record, exists, err := livenotes.GetMeetingRecord(projectPath, projectID, body.Token)
 	if err != nil {
 		slog.Error("live notes: regenerate record failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -115,7 +115,7 @@ func ServeLiveShareNotesRegenerate(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	plan := service.PlanRegeneration(body.Target, body.IncludeDownstream, state)
+	plan := livenotes.PlanRegeneration(body.Target, body.IncludeDownstream, state)
 	if plan.Blocked != nil {
 		httpx.WriteJSON(w, http.StatusConflict, map[string]any{
 			strReqError: plan.Blocked.Message,
@@ -125,7 +125,7 @@ func ServeLiveShareNotesRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	claimed, claimErr := service.ClaimArtifactJob(body.Token, artifactPlanKinds(plan.Steps), 0)
+	claimed, claimErr := livenotes.ClaimArtifactJob(body.Token, artifactPlanKinds(plan.Steps), 0)
 	if claimErr != nil {
 		slog.Error("live notes: claim regeneration failed", "err", claimErr)
 		model.WriteError(w, model.Internal(claimErr))
@@ -133,7 +133,7 @@ func ServeLiveShareNotesRegenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	if claimed {
 		slog.Info("live notes: regeneration accepted",
-			"token", body.Token, "plan", service.FormatPlanKinds(plan.Steps))
+			"token", body.Token, "plan", livenotes.FormatPlanKinds(plan.Steps))
 		go runArtifactChain(body.Token, projectID, projectPath, record.Title, plan.Steps, true)
 	}
 
@@ -143,7 +143,7 @@ func ServeLiveShareNotesRegenerate(w http.ResponseWriter, r *http.Request) {
 // writeRegeneratedRecord answers with the record as it looks right after the
 // claim, so the caller can render "generating" without a second request.
 func writeRegeneratedRecord(w http.ResponseWriter, r *http.Request, projectPath string, projectID int64, token string) {
-	updated, exists, err := service.GetMeetingRecord(projectPath, projectID, token)
+	updated, exists, err := livenotes.GetMeetingRecord(projectPath, projectID, token)
 	if err != nil {
 		slog.Error("live notes: regenerate reload failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -188,39 +188,39 @@ func ServeLiveShareNotesRegenerateCancel(w http.ResponseWriter, r *http.Request)
 
 // regenStateFor assembles the pure PlanRegeneration input from the record, the
 // stored text and the artifact states.
-func regenStateFor(projectPath string, projectID int64, token string) (service.RegenState, bool, error) {
-	record, exists, err := service.GetMeetingRecord(projectPath, projectID, token)
+func regenStateFor(projectPath string, projectID int64, token string) (livenotes.RegenState, bool, error) {
+	record, exists, err := livenotes.GetMeetingRecord(projectPath, projectID, token)
 	if err != nil || !exists {
-		return service.RegenState{}, exists, err
+		return livenotes.RegenState{}, exists, err
 	}
-	note, ok, err := service.GetLiveNote(token)
+	note, ok, err := livenotes.GetLiveNote(token)
 	if err != nil {
-		return service.RegenState{}, false, err
+		return livenotes.RegenState{}, false, err
 	}
 	if !ok {
-		return service.RegenState{}, false, nil
+		return livenotes.RegenState{}, false, nil
 	}
-	states, err := service.ArtifactStatesForToken(token)
+	states, err := livenotes.ArtifactStatesForToken(token)
 	if err != nil {
-		return service.RegenState{}, false, err
+		return livenotes.RegenState{}, false, err
 	}
-	state := service.RegenState{
+	state := livenotes.RegenState{
 		HasSegments:          record.HasSegments,
 		HasAudio:             record.HasAudio,
 		TranscriptHasContent: record.HasTranscript,
-		TranscriptPendingASR: states[service.ArtifactTranscript].PendingASRAt > 0,
+		TranscriptPendingASR: states[livenotes.ArtifactTranscript].PendingASRAt > 0,
 		RevisedHasContent:    strings.TrimSpace(note.Revised) != "",
-		RevisedStale:         record.Artifacts[service.ArtifactRevised].Stale,
+		RevisedStale:         record.Artifacts[livenotes.ArtifactRevised].Stale,
 		MinutesHasContent:    strings.TrimSpace(note.Minutes) != "",
-		MinutesStale:         record.Artifacts[service.ArtifactMinutes].Stale,
+		MinutesStale:         record.Artifacts[livenotes.ArtifactMinutes].Stale,
 	}
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	if err != nil {
-		return service.RegenState{}, false, err
+		return livenotes.RegenState{}, false, err
 	}
 	incomplete, mixedOnly, baseKnown, err := regenAudioState(token, record.DirPath, record.HasAudio, segments)
 	if err != nil {
-		return service.RegenState{}, false, err
+		return livenotes.RegenState{}, false, err
 	}
 	state.AudioIncomplete = incomplete
 	state.MixedOnly = mixedOnly
@@ -234,14 +234,14 @@ func regenStateFor(projectPath string, projectID int64, token string) (service.R
 // The directory is the source of truth for "is there a file"; the metadata only
 // supplies origins. That is what lets an old meeting (merged before the metadata
 // existed) still be re-recognized, with an explicit estimate warning.
-func regenAudioState(token, dirPath string, hasAudio bool, segments []service.LiveNoteSegment) (incomplete, mixedOnly, baseKnown bool, err error) {
+func regenAudioState(token, dirPath string, hasAudio bool, segments []livenotes.LiveNoteSegment) (incomplete, mixedOnly, baseKnown bool, err error) {
 	if !hasAudio {
 		return false, false, true, nil
 	}
 	if dirPath == "" {
 		return true, false, false, nil
 	}
-	channels, err := service.ListLiveNoteAudioChannels(token)
+	channels, err := livenotes.ListLiveNoteAudioChannels(token)
 	if err != nil {
 		return false, false, false, err
 	}
@@ -268,23 +268,23 @@ func scanRegenAudio(dirPath string, segmentChannels []string) regenAudioFiles {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".webm") {
 			continue
 		}
-		if !service.LiveNoteAudioFileIsSegment(entry.Name()) {
+		if !livenotes.LiveNoteAudioFileIsSegment(entry.Name()) {
 			out.merged = true
 		}
-		slug, ok := service.LiveNoteAudioFileChannelSlug(entry.Name())
+		slug, ok := livenotes.LiveNoteAudioFileChannelSlug(entry.Name())
 		if !ok {
 			continue
 		}
-		channel := service.LiveNoteAudioChannelForSlug(slug, segmentChannels)
+		channel := livenotes.LiveNoteAudioChannelForSlug(slug, segmentChannels)
 		if channel == "" {
 			channel = slug
 		}
 		out.have[channel] = true
-		if channel != service.LiveNoteMixChannel {
+		if channel != livenotes.LiveNoteMixChannel {
 			nonMix = true
 		}
 	}
-	out.mixedOnly = !nonMix && out.have[service.LiveNoteMixChannel]
+	out.mixedOnly = !nonMix && out.have[livenotes.LiveNoteMixChannel]
 	return out
 }
 
@@ -294,7 +294,7 @@ func scanRegenAudio(dirPath string, segmentChannels []string) regenAudioFiles {
 func (f regenAudioFiles) missingChannel(segmentChannels []string) bool {
 	nonMix := false
 	for channel := range f.have {
-		if channel != service.LiveNoteMixChannel {
+		if channel != livenotes.LiveNoteMixChannel {
 			nonMix = true
 			break
 		}
@@ -311,7 +311,7 @@ func (f regenAudioFiles) missingChannel(segmentChannels []string) bool {
 }
 
 // regenAudioBaseKnown reports whether every file's absolute origin is recorded.
-func regenAudioBaseKnown(channels []service.LiveNoteAudioChannel, mergedFile bool) bool {
+func regenAudioBaseKnown(channels []livenotes.LiveNoteAudioChannel, mergedFile bool) bool {
 	if len(channels) == 0 {
 		// No metadata: merged files have lost their origin; unmerged segment
 		// files still carry it in their names and the next merge will record it.

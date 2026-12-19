@@ -15,7 +15,7 @@ import (
 
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/tunnel"
 
 	"github.com/stretchr/testify/assert"
@@ -35,8 +35,8 @@ func setupTunnelControlTest(t *testing.T) (string, func()) {
 	env, teardown := setupTestEnv(t)
 	_ = env
 
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0) // default allowed_ports = 1024-65535
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0) // default allowed_ports = 1024-65535
 
 	origPort := model.ServerPort
 	model.ServerPort = 20000
@@ -65,8 +65,8 @@ func setupTunnelControlTest(t *testing.T) (string, func()) {
 		// 20-minute package timeout instead of a fast, readable failure.
 		server.CloseClientConnections()
 		server.Close()
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 		teardown()
 	}
 	return server.URL, cleanup
@@ -174,10 +174,10 @@ func freeLoopbackPort(t *testing.T) int {
 // isActive reports whether the registry has an Active reverse entry bound to
 // serverPort. Mirrors internal/ssh/server_test.go's RegistryActiveLifecycle.
 func isActive(serverPort int) bool {
-	if service.ProxyService == nil {
+	if portregistry.ProxyService == nil {
 		return false
 	}
-	for _, p := range service.ProxyService.ListPorts() {
+	for _, p := range portregistry.ProxyService.ListPorts() {
 		if p.LocalPort == serverPort {
 			return p.Active
 		}
@@ -222,9 +222,9 @@ func TestTunnelControl_NilProxyServiceIsUnavailable(t *testing.T) {
 	base, cleanup := setupTunnelControlTest(t)
 	defer cleanup()
 
-	orig := service.ProxyService
-	service.ProxyService = nil
-	defer func() { service.ProxyService = orig }()
+	orig := portregistry.ProxyService
+	portregistry.ProxyService = nil
+	defer func() { portregistry.ProxyService = orig }()
 
 	req, err := http.NewRequest(http.MethodPost, base+"/api/tunnel/control", bytes.NewReader(nil))
 	require.NoError(t, err)
@@ -296,7 +296,7 @@ func TestTunnelControl_RejectsPortOutsideAllowedRange(t *testing.T) {
 	base, cleanup := setupTunnelControlTest(t)
 	defer cleanup()
 
-	service.ProxyService.SetAllowedPorts("3000-4000")
+	portregistry.ProxyService.SetAllowedPorts("3000-4000")
 
 	pw, rd, resp := openControlStream(t, h2cTunnelClient(), base)
 	defer resp.Body.Close()
@@ -319,9 +319,9 @@ func TestTunnelControl_BindZeroGetsOSAssignedPort(t *testing.T) {
 	defer func() { _ = pw.Close() }()
 
 	actual := mustBind(t, pw, rd, 0)
-	assert.True(t, service.ProxyService.IsPortAllowed(actual),
+	assert.True(t, portregistry.ProxyService.IsPortAllowed(actual),
 		"the OS-assigned port %d must satisfy the whitelist", actual)
-	assert.False(t, service.ProxyService.IsPortReserved(actual))
+	assert.False(t, portregistry.ProxyService.IsPortReserved(actual))
 	assert.NotEqual(t, 20000, actual)
 	assert.NotEqual(t, 20001, actual)
 
@@ -340,7 +340,7 @@ func TestTunnelControl_BindZeroRejectedWhenOSPortIsOutsideRange(t *testing.T) {
 	base, cleanup := setupTunnelControlTest(t)
 	defer cleanup()
 
-	service.ProxyService.SetAllowedPorts("3000-4000")
+	portregistry.ProxyService.SetAllowedPorts("3000-4000")
 
 	pw, rd, resp := openControlStream(t, h2cTunnelClient(), base)
 	defer resp.Body.Close()
@@ -561,7 +561,7 @@ func TestTunnelControl_RegistryActiveLifecycle(t *testing.T) {
 	defer cleanup()
 
 	port := freeLoopbackPort(t)
-	allocated, err := service.ProxyService.RegisterPort(port, "", "local svc", "http", model.DirectionReverse)
+	allocated, err := portregistry.ProxyService.RegisterPort(port, "", "local svc", "http", model.DirectionReverse)
 	require.NoError(t, err)
 	require.Equal(t, port, allocated, "the free port should be allocated as the server port")
 	require.False(t, isActive(allocated), "a reverse mapping starts inactive")
@@ -1244,7 +1244,7 @@ func TestTunnelGuard_ReservesMainPortPlusOneNotCustomSSHPort(t *testing.T) {
 	assert.NoError(t, g.ReverseBindDenied(customSSHPort),
 		"a custom SSH port is outside the guard's hardcoded knowledge")
 
-	service.ProxyService.SetReservedPorts(customSSHPort)
+	portregistry.ProxyService.SetReservedPorts(customSSHPort)
 	g = tunnelGuard()
 	assert.ErrorIs(t, g.ReverseBindDenied(customSSHPort), tunnel.ErrBindReservedOrTaken,
 		"the registry's reserved set is what protects a custom SSH port")
@@ -1508,7 +1508,7 @@ func TestControlSession_CloseDuringBindLeavesNoActiveFlag(t *testing.T) {
 	// bind will request the exact free port the registry allocated, so the
 	// mapping's server-side port is the one under test.
 	port := freeLoopbackPort(t)
-	allocated, err := service.ProxyService.RegisterPort(port, "", "race", "http", model.DirectionReverse)
+	allocated, err := portregistry.ProxyService.RegisterPort(port, "", "race", "http", model.DirectionReverse)
 	require.NoError(t, err)
 	require.Equal(t, port, allocated, "the free port must be allocated as-is")
 	require.False(t, isActive(allocated), "a reverse mapping starts inactive")
@@ -1579,7 +1579,7 @@ func TestTunnelStream_ClaimIgnoresHostAndPort(t *testing.T) {
 	// A live, whitelisted target: if host/port were consulted, the server would
 	// dial it and answer 200, never the claim branch's 403.
 	echoPort := startTunnelEchoServer(t)
-	require.True(t, service.ProxyService.IsPortAllowed(echoPort),
+	require.True(t, portregistry.ProxyService.IsPortAllowed(echoPort),
 		"the stray port must be forwardable, otherwise this test proves nothing")
 
 	t.Run("bad token with a dialable target is refused by the claim branch", func(t *testing.T) {

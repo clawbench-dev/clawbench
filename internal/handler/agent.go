@@ -23,6 +23,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/avatar"
 	"clawbench/internal/middleware"
@@ -157,7 +158,7 @@ func serveAgentsReorder(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"success": true})
 		return
 	}
-	if err := service.ReorderAgents(req.IDs); err != nil {
+	if err := agentstore.ReorderAgents(req.IDs); err != nil {
 		slog.Error("failed to reorder agents", "error", err)
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
@@ -214,7 +215,7 @@ func ServeAgents(w http.ResponseWriter, r *http.Request) {
 // register an unknown project); an unknown project simply sees the globals,
 // which is the same as before the agent existed.
 func visibleAgentsInProject(agents []*model.Agent, projectPath string) []*model.Agent {
-	projectID, projectKnown, pidErr := store.ProjectIDByPath(projectPath)
+	projectID, projectKnown, pidErr := service.ProjectIDByPath(projectPath)
 	if pidErr != nil {
 		projectKnown = false
 	}
@@ -641,7 +642,7 @@ func serveAgentsGet(w http.ResponseWriter, r *http.Request) {
 		// writes to.
 		DefaultModelConfigOptions map[string]string `json:"defaultModelConfigOptions,omitempty"`
 	}
-	usageByAgent, usageErr := service.GetAllAgentUsage()
+	usageByAgent, usageErr := agentstore.GetAllAgentUsage()
 	if usageErr != nil {
 		// Counts are advisory (they gate a button, and deletion re-checks
 		// server-side); a failed count must not break the whole list.
@@ -706,16 +707,16 @@ func serveAgentsCreate(w http.ResponseWriter, r *http.Request, name, acpCommand 
 	configMutex.Lock()
 	defer configMutex.Unlock()
 
-	created, err := service.CreateCustomACPAgent(name, acpCommand)
+	created, err := agentstore.CreateCustomACPAgent(name, acpCommand)
 	if err != nil {
 		slog.Error("failed to create custom acp agent", "name", name, "error", err)
 		switch {
-		case errors.Is(err, service.ErrAgentNameReserved):
+		case errors.Is(err, agentstore.ErrAgentNameReserved):
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameReserved")
-		case errors.Is(err, service.ErrAgentNameTaken):
+		case errors.Is(err, agentstore.ErrAgentNameTaken):
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameTaken")
-		case errors.Is(err, service.ErrAcpCommandRequired),
-			errors.Is(err, service.ErrAcpCommandTooLong):
+		case errors.Is(err, agentstore.ErrAcpCommandRequired),
+			errors.Is(err, agentstore.ErrAcpCommandTooLong):
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
 		default:
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -743,14 +744,14 @@ func serveAgentsDuplicate(w http.ResponseWriter, r *http.Request, sourceID, name
 	configMutex.Lock()
 	defer configMutex.Unlock()
 
-	clone, err := service.DuplicateAgent(sourceID, name)
+	clone, err := agentstore.DuplicateAgent(sourceID, name)
 	if err != nil {
 		slog.Error("failed to duplicate agent", "source", sourceID, "error", err)
-		if errors.Is(err, service.ErrAgentNameReserved) {
+		if errors.Is(err, agentstore.ErrAgentNameReserved) {
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameReserved")
 			return
 		}
-		if errors.Is(err, service.ErrAgentNameTaken) {
+		if errors.Is(err, agentstore.ErrAgentNameTaken) {
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameTaken")
 			return
 		}
@@ -1066,7 +1067,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	// command and spawn a replacement.
 	closeACPConns := false
 
-	ap := service.AgentPatch{}
+	ap := agentstore.AgentPatch{}
 
 	// Validate and apply preferred_mode
 	if v, exists := patch["preferred_mode"]; exists {
@@ -1183,7 +1184,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		// One model's entry only: the read-modify-write runs in its own
 		// transaction, so another model's picks (or a concurrent session's) are
 		// never overwritten.
-		ap.ConfigOptionsForModel = &service.ConfigOptionsModelPatch{ModelID: defaultModelID, Picks: picks}
+		ap.ConfigOptionsForModel = &agentstore.ConfigOptionsModelPatch{ModelID: defaultModelID, Picks: picks}
 	}
 
 	// Validate and apply acp_command. This is what makes a user-defined ACP
@@ -1207,7 +1208,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		}
 		acpCommand, _ := v.(string)
 		acpCommand = strings.TrimSpace(acpCommand)
-		if len(acpCommand) > service.MaxAcpCommandBytes {
+		if len(acpCommand) > agentstore.MaxAcpCommandBytes {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
 			return
 		}
@@ -1493,7 +1494,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			// Write path: registering an unknown project is intentional (see
 			// projectIDArg) — scoping must work even if the project has no row
 			// yet, and the read side resolves the id back through the registry.
-			projectID, pidErr := store.ProjectIDForPath(projectPath)
+			projectID, pidErr := service.ProjectIDForPath(projectPath)
 			if pidErr != nil {
 				writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 				return
@@ -1619,12 +1620,12 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	}
 
 	// Persist to database
-	if err := service.PatchAgentFields(agentID, ap); err != nil {
-		if errors.Is(err, service.ErrAgentNameReserved) {
+	if err := agentstore.PatchAgentFields(agentID, ap); err != nil {
+		if errors.Is(err, agentstore.ErrAgentNameReserved) {
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameReserved")
 			return
 		}
-		if errors.Is(err, service.ErrAgentNameTaken) {
+		if errors.Is(err, agentstore.ErrAgentNameTaken) {
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameTaken")
 			return
 		}
@@ -1896,7 +1897,7 @@ func ServeAgentRefreshModels(w http.ResponseWriter, r *http.Request) {
 	agent = updated
 
 	// Update database
-	if err := service.SaveAgent(store.WriteDB(), agent); err != nil {
+	if err := agentstore.SaveAgent(store.WriteDB(), agent); err != nil {
 		slog.Warn("failed to persist model refresh to DB", "agent", agentID, "error", err)
 	}
 

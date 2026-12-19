@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -256,7 +256,7 @@ func TestAskOnce_SceneOnlyAppAskIsConfigured(t *testing.T) {
 		},
 	}
 	_, err = askOnce(context.Background(), "what is this")
-	assert.ErrorIs(t, err, service.ErrSummaryModelNotConfigured)
+	assert.ErrorIs(t, err, livenotes.ErrSummaryModelNotConfigured)
 }
 
 // 「全部用同一个」的控制键 tasks_cleared 不能被写进 config.yaml。

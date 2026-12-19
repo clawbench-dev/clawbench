@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"clawbench/internal/mailstore"
-	"clawbench/internal/service"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,7 +55,7 @@ func TestServeMailMessageTranslate_MethodAndValidation(t *testing.T) {
 	// A successful request needs a model; the missing-body answer above proves
 	// the body is read before the provider is touched, so a body plus no model
 	// must surface the "configure a model" message instead of a generic error.
-	require.NoError(t, service.SaveMailMessageBody(msg.ID, "正文", "<p>正文</p>", "正文"))
+	require.NoError(t, mailstore.SaveMailMessageBody(msg.ID, "正文", "<p>正文</p>", "正文"))
 	w = callHandler(ServeMailMessageSubRoutes,
 		newRequest(t, http.MethodPost, "/api/mail/messages/1/translate", map[string]any{"targetLang": "en"}))
 	assertStatus(t, w, http.StatusBadRequest)

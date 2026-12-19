@@ -92,7 +92,7 @@ func TestRunGroupTurnDrain_DoesNotDuplicateUserMessage(t *testing.T) {
 	}
 	_ = RunGroupTurnDrain(context.Background(), groupID, msgID, QueuedRow{Content: "只此一条"}, runner)
 
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	userCount := 0
 	for _, m := range msgs {
 		if m.Role == "user" {
@@ -377,7 +377,7 @@ func TestRunGroupDrainLoop_InterruptRunsQueuedMessageNext(t *testing.T) {
 	}
 	RunGroupDrainLoop(runCtx, groupID, project, firstID, "开始", nil)
 
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	delivered := false
 	for _, m := range msgs {
 		if m.Role == "user" && m.Content == "queued next" {
@@ -489,7 +489,7 @@ func TestRunGroupDrainLoop_RunsRealOrchestration(t *testing.T) {
 	RunGroupDrainLoop(context.Background(), groupID, project, firstID, "开始", nil)
 
 	// The REAL orchestrator must have routed to A and persisted A's speech.
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	aSpoke := false
 	for _, m := range msgs {
 		if m.AgentID == mA && strings.Contains(m.Content, "A 的观点") {
@@ -582,7 +582,7 @@ func TestGroupTurn_ClawbenchCommandInjectsFirstHostPromptOnly(t *testing.T) {
 	}
 
 	// The timeline content stays clean (the user's literal text, no template).
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	for _, m := range msgs {
 		if strings.Contains(m.Content, tmpl) {
 			t.Fatalf("the command template must not enter the timeline: %q", m.Content)

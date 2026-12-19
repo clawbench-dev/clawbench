@@ -77,7 +77,7 @@ func buildBuiltinHistoryWithBudget(sessionID string, beforeMessageID int64, summ
 	if sessionID == "" {
 		return nil
 	}
-	messages, err := GetMessagesBySessionIDRaw(sessionID)
+	messages, err := store.GetMessagesBySessionIDRaw(sessionID)
 	if err != nil || len(messages) == 0 {
 		return nil
 	}
@@ -217,7 +217,7 @@ func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, su
 // count uses the same rule as the replay itself, so the two cannot disagree
 // about what "a turn" is.
 func countReplayableTurns(sessionID string, anchorID int64) int {
-	messages, err := GetMessagesBySessionIDRaw(sessionID)
+	messages, err := store.GetMessagesBySessionIDRaw(sessionID)
 	if err != nil || len(messages) == 0 {
 		return 0
 	}

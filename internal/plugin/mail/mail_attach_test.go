@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/mailwork"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,11 +27,11 @@ func setupMailAttachEnv(t *testing.T) *testEnv {
 	return env
 }
 
-func decodeStagedAttachments(t *testing.T, body []byte) []service.MailStagedAttachment {
+func decodeStagedAttachments(t *testing.T, body []byte) []mailwork.MailStagedAttachment {
 	t.Helper()
 	var resp struct {
-		OK          bool                           `json:"ok"`
-		Attachments []service.MailStagedAttachment `json:"attachments"`
+		OK          bool                            `json:"ok"`
+		Attachments []mailwork.MailStagedAttachment `json:"attachments"`
 	}
 	require.NoError(t, json.Unmarshal(body, &resp))
 	assert.True(t, resp.OK)
@@ -122,7 +122,7 @@ func TestServeMailAttachments_OversizedFileIsRejected(t *testing.T) {
 	path := filepath.Join(env.ProjectDir, "big.bin")
 	f, err := os.Create(path)
 	require.NoError(t, err)
-	require.NoError(t, f.Truncate(service.MailMaxAttachmentBytes()+1))
+	require.NoError(t, f.Truncate(mailwork.MailMaxAttachmentBytes()+1))
 	require.NoError(t, f.Close())
 
 	req := withProjectCookie(newRequest(t, http.MethodPost, "/api/mail/attachments",

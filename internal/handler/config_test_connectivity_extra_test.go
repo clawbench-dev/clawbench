@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/ssh"
 )
 
@@ -601,15 +601,15 @@ func TestTestAnthropicAPI_AcceptsEmptyBody(t *testing.T) {
 // must be "not listening on port N" rather than an SSH success.
 func TestTestPortForward_ServerPortClosed(t *testing.T) {
 	origSSH := sshServerRef
-	origRegistry := service.ProxyService
+	origRegistry := portregistry.ProxyService
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
 
 	sshServerRef = ssh.NewServer(model.PortForwardConfig{Port: port}, 20000, "pw", nil)
-	service.ProxyService = nil
-	defer func() { sshServerRef = origSSH; service.ProxyService = origRegistry }()
+	portregistry.ProxyService = nil
+	defer func() { sshServerRef = origSSH; portregistry.ProxyService = origRegistry }()
 
 	res := testPortForward(context.Background(), map[string]any{})
 	assert.False(t, res.Success)

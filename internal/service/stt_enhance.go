@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/projectdoc"
 	"clawbench/internal/stt"
@@ -647,8 +648,8 @@ func STTDocTerms(doc string) []string {
 	}
 	add := func(term string) { addTerm(term, false) }
 
-	for _, m := range liveNoteBacktickSpan.FindAllStringSubmatch(doc, -1) {
-		if liveNoteLooksLikeTerm(m[1]) {
+	for _, m := range livenotes.LiveNoteBacktickSpan.FindAllStringSubmatch(doc, -1) {
+		if livenotes.LiveNoteLooksLikeTerm(m[1]) {
 			add(m[1])
 		}
 	}
@@ -670,8 +671,8 @@ func STTDocTerms(doc string) []string {
 		// English name and the Chinese noun is part of the name.
 		addTerm(m[1], true)
 	}
-	for _, token := range liveNoteDocIdentifier.FindAllString(doc, -1) {
-		if liveNoteIsTermLike(token) {
+	for _, token := range livenotes.LiveNoteDocIdentifier.FindAllString(doc, -1) {
+		if livenotes.LiveNoteIsTermLike(token) {
 			add(token)
 		}
 	}

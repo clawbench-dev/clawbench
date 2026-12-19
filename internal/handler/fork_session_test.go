@@ -46,7 +46,7 @@ func TestServeForkSession_NormalFlow(t *testing.T) {
 
 	// Verify forked session title has 🔀 prefix
 	newSessID := result["sessionId"].(string)
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	require.NoError(t, err)
 	assert.Contains(t, title, "🔀")
 }
@@ -345,7 +345,7 @@ func TestServeForkSession_WithBeforeMessageID(t *testing.T) {
 	assert.Equal(t, "Answer 1", msgs[1].Content)
 
 	// Title should be based on the source session title (auto-set from first message)
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	require.NoError(t, err)
 	assert.Contains(t, title, "🔀")
 	assert.Contains(t, title, "First")
@@ -374,7 +374,7 @@ func TestServeForkSession_BeforeMessageID_LongContentTruncated(t *testing.T) {
 	assert.True(t, result["ok"].(bool))
 
 	newSessID := result["sessionId"].(string)
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	require.NoError(t, err)
 	// Title should contain truncated content (50 runes + "...")
 	assert.Contains(t, title, "...")
@@ -453,7 +453,7 @@ func TestServeForkSession_BeforeMessageID_AssistantMessage(t *testing.T) {
 
 	// Title should use preceding user message content, not assistant content
 	newSessID := result["sessionId"].(string)
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	require.NoError(t, err)
 	assert.Contains(t, title, "Hello")
 }
@@ -508,7 +508,7 @@ func TestServeForkSession_GroupSourceProducesBackground(t *testing.T) {
 	assert.Equal(t, service.ForkTargetChat, resp.TargetKind)
 
 	assert.Contains(t, service.GetForkContext(resp.SessionID), "群里的发言")
-	msgs, err := service.GetMessagesBySessionIDRaw(resp.SessionID)
+	msgs, err := store.GetMessagesBySessionIDRaw(resp.SessionID)
 	require.NoError(t, err)
 	// Exactly one row: the injection notice. No source rows were copied.
 	require.Len(t, msgs, 1)
@@ -546,7 +546,7 @@ func TestServeForkSession_GroupTarget(t *testing.T) {
 	assert.Equal(t, "group", service.GetSessionType(resp.SessionID))
 	assert.Contains(t, service.GetForkContext(resp.SessionID), "源会话里的提问")
 
-	msgs, err := service.GetMessagesBySessionIDRaw(resp.SessionID)
+	msgs, err := store.GetMessagesBySessionIDRaw(resp.SessionID)
 	require.NoError(t, err)
 	require.Len(t, msgs, 1, "only the injection notice")
 	assert.Equal(t, "system", msgs[0].Role)

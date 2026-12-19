@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/push/common"
 	"clawbench/internal/store"
@@ -48,13 +49,13 @@ func GetLastAssistantReply(sessionID string) (string, bool, error) {
 	if !store.ReadDBReady() {
 		// A nil read handle would panic inside the query; report it as
 		// "unavailable" instead. Mirrors FindSessionsByPrefix's guard.
-		return "", false, fmt.Errorf("%s", backgroundText("PushSessionUnavailable"))
+		return "", false, fmt.Errorf("%s", i18n.BackgroundText("PushSessionUnavailable"))
 	}
 	contents, err := GetAssistantRawContents(sessionID)
 	if err != nil {
 		slog.Warn("push: read assistant replies failed",
 			"session_id", sessionID, "error", err)
-		return "", false, fmt.Errorf("%s", backgroundText("PushSessionUnavailable"))
+		return "", false, fmt.Errorf("%s", i18n.BackgroundText("PushSessionUnavailable"))
 	}
 	for _, raw := range contents {
 		var content struct {
@@ -117,14 +118,14 @@ func StopAndClearSession(sessionID string) (wasRunning bool, cleared int, err er
 	queueIDs, listErr := GetQueuedQueueIDs(sessionID)
 	if listErr != nil {
 		slog.Warn("push: list queued messages failed", "session_id", sessionID, "error", listErr)
-		return wasRunning, 0, fmt.Errorf("%s", backgroundText("PushStopFailed"))
+		return wasRunning, 0, fmt.Errorf("%s", i18n.BackgroundText("PushStopFailed"))
 	}
 
 	CancelSession(sessionID)
 
 	if err := ClearQueuedMessagesAndNotify(sessionID); err != nil {
 		slog.Warn("push: clear queued messages failed", "session_id", sessionID, "error", err)
-		return wasRunning, 0, fmt.Errorf("%s", backgroundText("PushStopFailed"))
+		return wasRunning, 0, fmt.Errorf("%s", i18n.BackgroundText("PushStopFailed"))
 	}
 	cleared = len(queueIDs)
 
@@ -194,15 +195,15 @@ func CreatePushSession(projectPath string) (sessionID, title string, err error) 
 	// of refusing. The contract is "the path must already be a registered
 	// project", so reject it before the lookup can answer "yes".
 	if projectPath == "" {
-		return "", "", fmt.Errorf("%s", backgroundText("PushNewProjectNotFound"))
+		return "", "", fmt.Errorf("%s", i18n.BackgroundText("PushNewProjectNotFound"))
 	}
 	projectID, ok, err := store.ProjectIDByPath(projectPath)
 	if err != nil {
 		slog.Warn("push: resolve project failed", "path", projectPath, "error", err)
-		return "", "", fmt.Errorf("%s", backgroundText("PushNewProjectNotFound"))
+		return "", "", fmt.Errorf("%s", i18n.BackgroundText("PushNewProjectNotFound"))
 	}
 	if !ok {
-		return "", "", fmt.Errorf("%s", backgroundText("PushNewProjectNotFound"))
+		return "", "", fmt.Errorf("%s", i18n.BackgroundText("PushNewProjectNotFound"))
 	}
 
 	// The per-project cap is enforced on every other create entry point
@@ -210,23 +211,23 @@ func CreatePushSession(projectPath string) (sessionID, title string, err error) 
 	// here, a repeated "/new 1" from IM is the only unbounded create path.
 	if model.SessionMaxCount > 0 {
 		if n, cerr := GetSessionCount(projectPath); cerr == nil && n >= model.SessionMaxCount {
-			return "", "", fmt.Errorf("%s", backgroundText("SessionLimitReached",
+			return "", "", fmt.Errorf("%s", i18n.BackgroundText("SessionLimitReached",
 				map[string]any{"MaxCount": model.SessionMaxCount}))
 		}
 	}
 
 	agentID := defaultAgentForProject(projectID)
 	if agentID == "" {
-		return "", "", fmt.Errorf("%s", backgroundText("PushNewNoAgent"))
+		return "", "", fmt.Errorf("%s", i18n.BackgroundText("PushNewNoAgent"))
 	}
 	agent := model.GetAgent(agentID)
 	if agent == nil {
-		return "", "", fmt.Errorf("%s", backgroundText("PushNewNoAgent"))
+		return "", "", fmt.Errorf("%s", i18n.BackgroundText("PushNewNoAgent"))
 	}
 
-	baseTitle := backgroundText("NewSession")
+	baseTitle := i18n.BackgroundText("NewSession")
 	if n, numErr := NextSessionNumber(projectPath, baseTitle); numErr == nil {
-		title = backgroundText("NewSessionN", map[string]any{"N": n})
+		title = i18n.BackgroundText("NewSessionN", map[string]any{"N": n})
 	} else {
 		title = baseTitle
 	}
@@ -234,7 +235,7 @@ func CreatePushSession(projectPath string) (sessionID, title string, err error) 
 	sessionID, err = CreateSession(projectPath, agent.Backend, title, agentID, "", "default", "chat")
 	if err != nil {
 		slog.Warn("push: create session failed", "path", projectPath, "error", err)
-		return "", "", fmt.Errorf("%s", backgroundText("PushNewCreateFailed"))
+		return "", "", fmt.Errorf("%s", i18n.BackgroundText("PushNewCreateFailed"))
 	}
 
 	// Every other create entry point answers an HTTP request from the client

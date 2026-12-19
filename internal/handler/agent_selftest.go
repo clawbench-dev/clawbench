@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"strings"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 )
 
 // AgentSelfTestCheck is one assertion in the agent integration self-test.
@@ -315,7 +315,7 @@ func checkSystemPrompt(run *selfTestRun, agent *model.Agent) {
 // checkUsage is informational: it tells the user whether the agent under test
 // has real conversations behind it.
 func checkUsage(run *selfTestRun, agent *model.Agent) {
-	usage, err := service.GetAgentUsage(agent.ID)
+	usage, err := agentstore.GetAgentUsage(agent.ID)
 	if err != nil {
 		return
 	}

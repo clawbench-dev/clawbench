@@ -52,7 +52,7 @@ func enableCruise(t *testing.T, groupID string) {
 // countSystemLine returns how many timeline rows carry the given system text.
 func countSystemLine(t *testing.T, groupID, text string) int {
 	t.Helper()
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("GetMessagesBySessionIDRaw: %v", err)
 	}

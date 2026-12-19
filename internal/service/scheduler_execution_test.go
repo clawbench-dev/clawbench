@@ -450,7 +450,7 @@ func TestScheduler_ExternalSessionID_SessionCapture(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify default: external_session_id == sessionID (the placeholder)
-	extID := GetExternalSessionID(sessionID)
+	extID := store.GetExternalSessionID(sessionID)
 	assert.Equal(t, sessionID, extID, "default external_session_id should equal sessionID (placeholder)")
 
 	// Simulate session_capture event — CLI assigns a real session ID
@@ -459,7 +459,7 @@ func TestScheduler_ExternalSessionID_SessionCapture(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify the real session ID was persisted
-	extID = GetExternalSessionID(sessionID)
+	extID = store.GetExternalSessionID(sessionID)
 	assert.Equal(t, cliSessionID, extID, "external_session_id should be updated to CLI-assigned ID")
 }
 
@@ -476,13 +476,13 @@ func TestScheduler_ExternalSessionID_MetadataFallback(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Default: placeholder
-	assert.Equal(t, sessionID, GetExternalSessionID(sessionID))
+	assert.Equal(t, sessionID, store.GetExternalSessionID(sessionID))
 
 	// Simulate metadata.SessionID fallback — should only update if still placeholder
 	metadataSessionID := "thread_xyz789"
 	err = UpdateExternalSessionID(sessionID, metadataSessionID)
 	assert.NoError(t, err)
-	assert.Equal(t, metadataSessionID, GetExternalSessionID(sessionID))
+	assert.Equal(t, metadataSessionID, store.GetExternalSessionID(sessionID))
 
 	// session_capture arriving AFTER metadata should NOT overwrite (preserve first-captured)
 	err = UpdateExternalSessionID(sessionID, "ses_later_id")
@@ -490,7 +490,7 @@ func TestScheduler_ExternalSessionID_MetadataFallback(t *testing.T) {
 	// In the scheduler event loop, the condition `existingExtID == "" || existingExtID == sessionID`
 	// prevents overwriting. The DB update here is unconditional (no condition in SQL),
 	// but the event loop code guards it. Verify the guard logic:
-	currentExtID := GetExternalSessionID(sessionID)
+	currentExtID := store.GetExternalSessionID(sessionID)
 	assert.Equal(t, "ses_later_id", currentExtID, "DB update is unconditional; the guard is in the event loop code")
 }
 
@@ -622,7 +622,7 @@ func TestScheduler_ExternalSessionID_ContinueInheritance(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify external_session_id was persisted correctly
-	assert.Equal(t, cliSessionID, GetExternalSessionID(sourceID))
+	assert.Equal(t, cliSessionID, store.GetExternalSessionID(sourceID))
 
 	// Simulate what ContinueFromExecution does: copy external_session_id to new session
 	continuedID := "continued-session-1"
@@ -633,6 +633,6 @@ func TestScheduler_ExternalSessionID_ContinueInheritance(t *testing.T) {
 	assert.NoError(t, err)
 
 	// The continued session should inherit the CLI session ID, not the ClawBench UUID placeholder
-	assert.Equal(t, cliSessionID, GetExternalSessionID(continuedID),
+	assert.Equal(t, cliSessionID, store.GetExternalSessionID(continuedID),
 		"continued session should inherit CLI-assigned external_session_id for --resume to work")
 }

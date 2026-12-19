@@ -44,7 +44,6 @@ internal/service/group_member_request.go
 internal/service/group_member_turn.go
 internal/service/group_name_pool.go
 internal/service/group_prompt.go
-internal/service/i18n_background.go
 internal/service/im_notify.go
 internal/service/intbool.go
 internal/service/live_notify.go
@@ -65,7 +64,6 @@ internal/service/project_rename.go
 internal/service/provider_config.go
 internal/service/provider_config_dir.go
 internal/service/providers.go
-internal/service/proxy_forwarders.go
 internal/service/queue_store.go
 internal/service/recent_project_activity.go
 internal/service/recent_project_groups.go
@@ -94,7 +92,6 @@ internal/service/thinking.go
 internal/service/thinking_blank_migrate.go
 internal/service/thinking_migrate.go
 internal/service/tool_calls.go
-internal/service/upgrade_forwarders.go
 internal/service/usage_meter.go
 internal/service/usage_meter_worker.go
 internal/service/user_identity_prompt.go

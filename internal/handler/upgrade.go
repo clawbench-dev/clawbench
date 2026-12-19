@@ -7,7 +7,7 @@ import (
 	"net/http"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/upgrade"
 	"clawbench/internal/version"
 )
 
@@ -16,22 +16,22 @@ const upgradeStatusStarted = "started"
 
 // Package-level function variables for testability.
 var (
-	upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
-	upgradeIsInProgress        = service.IsUpgradeInProgress
-	upgradePerformUpgrade      = service.PerformUpgrade
-	upgradeGetUpgradeState     = service.GetUpgradeState
+	upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
+	upgradeIsInProgress        = upgrade.IsUpgradeInProgress
+	upgradePerformUpgrade      = upgrade.PerformUpgrade
+	upgradeGetUpgradeState     = upgrade.GetUpgradeState
 	upgradeCompareVersions     = version.CompareVersions
 	upgradeIsDevBuild          = version.IsDevBuild
 	upgradeIsVersionedBuild    = version.IsVersionedBuild
-	upgradeCheckInstallDirWrit = service.CheckInstallDirWritable
-	upgradeIsDocker            = service.IsDocker
-	upgradeReadSkippedVersion  = service.ReadSkippedUpgradeVersion
-	upgradeWriteSkippedVersion = service.WriteSkippedUpgradeVersion
+	upgradeCheckInstallDirWrit = upgrade.CheckInstallDirWritable
+	upgradeIsDocker            = upgrade.IsDocker
+	upgradeReadSkippedVersion  = upgrade.ReadSkippedUpgradeVersion
+	upgradeWriteSkippedVersion = upgrade.WriteSkippedUpgradeVersion
 	// The integrated package is the only thing an integrated install may
 	// upgrade with; see IntegratedDesktopDownloads for why the thin package and
 	// the payload are not options there.
-	upgradeIntegratedDownloads = service.IntegratedDesktopDownloads
-	upgradeIntegratedChecksums = service.IntegratedDesktopChecksums
+	upgradeIntegratedDownloads = upgrade.IntegratedDesktopDownloads
+	upgradeIntegratedChecksums = upgrade.IntegratedDesktopChecksums
 )
 
 // managedRefusal answers 403 and reports whether the request was refused.
@@ -159,7 +159,7 @@ func ServeUpgradeSkip(w http.ResponseWriter, r *http.Request) {
 		// An unusable version is the caller's mistake; anything else means the
 		// record could not be written (missing/unwritable data directory), which
 		// the client treats as "not remembered" and keeps its local copy.
-		if errors.Is(err, service.ErrSkippedVersionInvalid) {
+		if errors.Is(err, upgrade.ErrSkippedVersionInvalid) {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 			return
 		}

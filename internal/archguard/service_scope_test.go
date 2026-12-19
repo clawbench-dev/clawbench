@@ -71,16 +71,13 @@ var serviceImporterAllowlist = map[string]string{
 	"internal/handler":              "HTTP layer calls service for every session operation",
 	"internal/appagents":            "per-project agent helpers read session rows through service",
 	"internal/forgepoll":            "polls forge repos and notifies through service",
-	"internal/plugin/browser":       "browser tools open sessions via service",
 	"internal/plugin/forge":         "forge events are recorded through service",
 	"internal/plugin/live":          "live-notes endpoints talk to the meeting runtime in service",
-	"internal/plugin/mail":          "mail endpoints use the mail sync/worker in service",
 	"internal/plugin/notifications": "notification feed reads service state",
 	"internal/plugin/selfimprove":   "self-improve tasks are scheduled through service",
 	"internal/plugin/share":         "share links resolve session data through service",
 	"internal/plugin/stats":         "usage stats are read through service",
 	"internal/plugin/tasks":         "scheduled tasks are managed through service",
-	"internal/plugin/terminal":      "terminal command history is stored through service",
 }
 
 // serviceFileListPath is the golden list of internal/service files that do not

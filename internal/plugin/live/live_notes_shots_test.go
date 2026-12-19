@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
 
@@ -46,7 +46,7 @@ func createShotMeeting(t *testing.T, project string) string {
 	require.NoError(t, err)
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(room.Token(), projectID, "发版评审", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(room.Token(), projectID, "发版评审", 1_700_000_000_000))
 	return room.Token()
 }
 
@@ -76,7 +76,7 @@ func TestServeLiveShareNoteShot_RejectsNonImage(t *testing.T) {
 	}, []byte("hello, not an image")))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	shots, err := service.ListLiveNoteShots(token)
+	shots, err := livenotes.ListLiveNoteShots(token)
 	require.NoError(t, err)
 	assert.Empty(t, shots)
 }
@@ -101,7 +101,7 @@ func TestServeLiveShareNoteShot_StoresRowAndFile(t *testing.T) {
 	}, tinyPNG))
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var resp service.LiveNoteShot
+	var resp livenotes.LiveNoteShot
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Greater(t, resp.ID, int64(0))
 	assert.Equal(t, started+5000, resp.At)
@@ -109,15 +109,15 @@ func TestServeLiveShareNoteShot_StoresRowAndFile(t *testing.T) {
 	assert.Contains(t, resp.FileName, "shots/")
 	assert.Equal(t, int64(len(tinyPNG)), resp.Bytes)
 
-	dirName, err := service.MeetingDirName(token)
+	dirName, err := livenotes.MeetingDirName(token)
 	require.NoError(t, err)
 	require.NotEmpty(t, dirName)
-	body, err := os.ReadFile(filepath.Join(service.MeetingDirPath(project, dirName), resp.FileName))
+	body, err := os.ReadFile(filepath.Join(livenotes.MeetingDirPath(project, dirName), resp.FileName))
 	require.NoError(t, err)
 	assert.Equal(t, tinyPNG, body)
 
 	// The record list reports the frame without a second query.
-	record, ok, err := service.GetMeetingRecord(project, mustProjectID(t, project), token)
+	record, ok, err := livenotes.GetMeetingRecord(project, mustProjectID(t, project), token)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, 1, record.ShotCount)
@@ -139,7 +139,7 @@ func TestServeLiveShareNoteShot_ClampsAtIntoMeeting(t *testing.T) {
 	}, tinyPNG))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	shots, err := service.ListLiveNoteShots(token)
+	shots, err := livenotes.ListLiveNoteShots(token)
 	require.NoError(t, err)
 	require.Len(t, shots, 1)
 	assert.Equal(t, started, shots[0].At)
@@ -155,11 +155,11 @@ func TestServeLiveNotesShots_ComputesOffsets(t *testing.T) {
 	base := int64(1_700_000_000_000)
 	token := createShotMeeting(t, project)
 
-	_, err := service.AppendLiveNoteSegment(t.Context(), token, mustProjectID(t, project), service.LiveNoteSegment{
+	_, err := livenotes.AppendLiveNoteSegment(t.Context(), token, mustProjectID(t, project), livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: base + 2000, DurationMS: 1000, Text: "开始",
 	})
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteShot(t.Context(), token, mustProjectID(t, project), service.LiveNoteShot{
+	_, err = livenotes.AppendLiveNoteShot(t.Context(), token, mustProjectID(t, project), livenotes.LiveNoteShot{
 		At: base + 7000, Reason: "manual", FileName: "shots/x.webp",
 	}, "c1", "h")
 	require.NoError(t, err)
@@ -171,7 +171,7 @@ func TestServeLiveNotesShots_ComputesOffsets(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var resp struct {
-		Shots []service.LiveNoteShot `json:"shots"`
+		Shots []livenotes.LiveNoteShot `json:"shots"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.Len(t, resp.Shots, 1)
@@ -188,7 +188,7 @@ func TestServeLiveNotesShots_FallsBackToMeetingStart(t *testing.T) {
 	base := int64(1_700_000_000_000)
 	token := createShotMeeting(t, project)
 
-	_, err := service.AppendLiveNoteShot(t.Context(), token, mustProjectID(t, project), service.LiveNoteShot{
+	_, err := livenotes.AppendLiveNoteShot(t.Context(), token, mustProjectID(t, project), livenotes.LiveNoteShot{
 		At: base + 3000, Reason: "manual", FileName: "shots/x.webp",
 	}, "c1", "h")
 	require.NoError(t, err)
@@ -200,7 +200,7 @@ func TestServeLiveNotesShots_FallsBackToMeetingStart(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var resp struct {
-		Shots []service.LiveNoteShot `json:"shots"`
+		Shots []livenotes.LiveNoteShot `json:"shots"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.Len(t, resp.Shots, 1)
@@ -220,7 +220,7 @@ func TestServeLiveNoteShotDelete_RemovesRowAndFile(t *testing.T) {
 		"token": token, "clientShotId": "c1", "at": strconv.FormatInt(base, 10), "reason": "manual",
 	}, tinyPNG))
 	require.Equal(t, http.StatusOK, upload.Code, upload.Body.String())
-	var created service.LiveNoteShot
+	var created livenotes.LiveNoteShot
 	require.NoError(t, json.Unmarshal(upload.Body.Bytes(), &created))
 
 	del := httptest.NewRecorder()
@@ -230,13 +230,13 @@ func TestServeLiveNoteShotDelete_RemovesRowAndFile(t *testing.T) {
 	ServeLiveShareNoteShot(del, req)
 	require.Equal(t, http.StatusOK, del.Code, del.Body.String())
 
-	shots, err := service.ListLiveNoteShots(token)
+	shots, err := livenotes.ListLiveNoteShots(token)
 	require.NoError(t, err)
 	assert.Empty(t, shots)
 
-	dirName, err := service.MeetingDirName(token)
+	dirName, err := livenotes.MeetingDirName(token)
 	require.NoError(t, err)
-	assert.NoFileExists(t, filepath.Join(service.MeetingDirPath(project, dirName), created.FileName))
+	assert.NoFileExists(t, filepath.Join(livenotes.MeetingDirPath(project, dirName), created.FileName))
 
 	// Second delete: the row is gone, so the answer is the record endpoints'
 	// "not found" rather than a silent success.

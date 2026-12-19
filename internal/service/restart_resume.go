@@ -261,7 +261,7 @@ func ResumeInterruptedSession(sessionID string) error {
 	if sessionID == "" || !store.DBReady() {
 		return nil
 	}
-	info := GetSessionFullInfo(sessionID)
+	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
 		// Deleted or archived since the restart — nothing to resume against.
 		return nil

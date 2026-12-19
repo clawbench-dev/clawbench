@@ -300,7 +300,7 @@ func ResolveSessionShareSelection(sessionID string, messageIDs []int64) ([]int64
 func BuildSessionSharePayload(sessionID string, messageIDs []int64, createdAt time.Time) (string, int, error) {
 	// Archived sessions must still resolve: archiving keeps every message, and a
 	// share deliberately outlives it.
-	info := GetSessionFullInfoAny(sessionID)
+	info := store.GetSessionFullInfoAny(sessionID)
 	if info == nil {
 		return "", 0, ErrSessionShareSessionGone
 	}

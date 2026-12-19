@@ -7,9 +7,9 @@ import (
 	"net/url"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -298,7 +298,7 @@ func TestAgentSelfTest_RoutedThroughSubRoutes(t *testing.T) {
 func TestServeAgentSelfTest_DeletedAgentIs404(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	require.NoError(t, service.DeleteAgent("claude"))
+	require.NoError(t, agentstore.DeleteAgent("claude"))
 	model.DeleteAgent("claude")
 
 	req := newRequest(t, http.MethodPost, "/api/agents/claude/self-test", nil)
@@ -348,7 +348,7 @@ func TestServeAgentSelfTestDeep_RefusesOnStaticFailure(t *testing.T) {
 
 	// An agent whose command does not exist: the static check fails on the
 	// executable probe, so no turn may be attempted.
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "deep-broken", Name: "Deep Broken",
 		Backend:    model.CustomACPBackend,
 		AcpCommand: "not-installed-anywhere-deep --stdio",

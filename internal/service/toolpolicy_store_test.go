@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +28,7 @@ func TestSaveAgent_PersistsToolPolicy(t *testing.T) {
 			BashTimeoutSec: 33,
 		},
 	}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	var raw string
 	require.NoError(t, db.QueryRow("SELECT tool_policy FROM agents WHERE id = ?", "builtin").Scan(&raw))
@@ -52,10 +52,10 @@ func TestSaveAgent_UpdatesToolPolicyOnConflict(t *testing.T) {
 		ID: "builtin", Name: "ClawBench Agent", Backend: "builtin",
 		ToolPolicy: model.ToolPolicy{Allow: []string{model.CapFSRead}},
 	}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	agent.ToolPolicy = model.ToolPolicy{Allow: []string{model.CapExec}}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	var raw string
 	require.NoError(t, db.QueryRow("SELECT tool_policy FROM agents WHERE id = ?", "builtin").Scan(&raw))
@@ -73,10 +73,10 @@ func TestSaveAgent_PersistsMCPPolicyOnConflict(t *testing.T) {
 		ID: "a1", Name: "A1", Backend: "claude",
 		MCPServers: model.MCPServerPolicy{Picked: []string{"x"}, Unpicked: []string{"y"}},
 	}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	agent.MCPServers = model.MCPServerPolicy{Unpicked: []string{"x", "y"}}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	var raw string
 	require.NoError(t, db.QueryRow("SELECT mcp_servers FROM agents WHERE id = ?", "a1").Scan(&raw))
@@ -94,9 +94,9 @@ func TestLoadAgentsFromDB_ReadsToolPolicy(t *testing.T) {
 		ID: "builtin", Name: "ClawBench Agent", Backend: "builtin",
 		ToolPolicy: model.ToolPolicy{Allow: []string{model.CapFSWrite}, MaxRounds: 5},
 	}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 
@@ -114,7 +114,7 @@ func TestLoadAgentsFromDB_UnreadableToolPolicyGrantsNothing(t *testing.T) {
 		VALUES ('broken', 'Broken', 'builtin', 'not json')`)
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Empty(t, agents[0].ToolPolicy.Allow,
@@ -126,12 +126,12 @@ func TestPatchAgentFields_UpdatesToolPolicy(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
 	agent := &model.Agent{ID: "builtin", Name: "ClawBench Agent", Backend: "builtin"}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	policy := model.ToolPolicy{Allow: []string{model.CapFSRead}}
-	require.NoError(t, service.PatchAgentFields("builtin", service.AgentPatch{ToolPolicy: &policy}))
+	require.NoError(t, agentstore.PatchAgentFields("builtin", agentstore.AgentPatch{ToolPolicy: &policy}))
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, []string{model.CapFSRead}, agents[0].ToolPolicy.Allow)
@@ -143,13 +143,13 @@ func TestPatchAgentFields_RejectsInvalidBudget(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
 	agent := &model.Agent{ID: "builtin", Name: "ClawBench Agent", Backend: "builtin"}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	bad := model.ToolPolicy{MaxRounds: -1}
-	err := service.PatchAgentFields("builtin", service.AgentPatch{ToolPolicy: &bad})
+	err := agentstore.PatchAgentFields("builtin", agentstore.AgentPatch{ToolPolicy: &bad})
 	require.Error(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Empty(t, agents[0].ToolPolicy.Allow)
 }

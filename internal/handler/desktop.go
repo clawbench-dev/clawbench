@@ -5,11 +5,11 @@ import (
 	"log/slog"
 	"net/http"
 
-	"clawbench/internal/service"
+	"clawbench/internal/upgrade"
 )
 
 // fetchDesktopLatest is injectable for tests.
-var fetchDesktopLatest = service.FetchDesktopLatest
+var fetchDesktopLatest = upgrade.FetchDesktopLatest
 
 // ServeDesktopLatest returns the latest desktop app version and per-platform
 // download URLs. Public endpoint — no auth required.

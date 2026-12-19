@@ -19,9 +19,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
 
@@ -480,7 +480,7 @@ func TestShareProjectNameForMeeting(t *testing.T) {
 
 	projectID, err := store.ProjectIDForPath(env.ProjectDir)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote("tok-name-meet", projectID, "会议", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote("tok-name-meet", projectID, "会议", 1_700_000_000_000))
 
 	model.FeaturePolicy.ShareShowProjectName = true
 	assert.Equal(t, filepath.Base(env.ProjectDir), shareProjectNameForMeeting("tok-name-meet"))

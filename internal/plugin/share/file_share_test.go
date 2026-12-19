@@ -21,6 +21,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 	"clawbench/internal/service"
+	"clawbench/internal/sharestore"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -141,7 +142,7 @@ func TestShareCreate_DirectoryRootIsTheDirectory(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	token := createShareViaAPI(t, env, dir)
 
-	_, _, root, ok, err := service.GetFileShareByToken(token)
+	_, _, root, ok, err := sharestore.GetFileShareByToken(token)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, dir, root)
@@ -656,7 +657,7 @@ func TestShareList_RevokeByToken(t *testing.T) {
 	w := callHandler(ServeShareList, req)
 	assertOK(t, w)
 
-	_, _, _, ok, err := service.GetFileShareByToken(token)
+	_, _, _, ok, err := sharestore.GetFileShareByToken(token)
 	require.NoError(t, err)
 	assert.False(t, ok, "share must be revoked")
 }
@@ -1031,11 +1032,11 @@ func TestShareList_DeleteAllIsProjectScoped(t *testing.T) {
 	assertOK(t, w)
 
 	// A's link is gone; B's must still work.
-	_, _, _, ok, err := service.GetFileShareByToken(myToken)
+	_, _, _, ok, err := sharestore.GetFileShareByToken(myToken)
 	require.NoError(t, err)
 	assert.False(t, ok, "the active project's share must be revoked")
 
-	_, _, _, ok, err = service.GetFileShareByToken(otherToken)
+	_, _, _, ok, err = sharestore.GetFileShareByToken(otherToken)
 	require.NoError(t, err)
 	assert.True(t, ok, "another project's share must survive the clear")
 }
@@ -1063,7 +1064,7 @@ func TestShareList_RevokeByTokenRejectsForeignProject(t *testing.T) {
 	assertStatus(t, w, http.StatusNotFound)
 
 	// The share must be untouched.
-	_, _, _, ok, err := service.GetFileShareByToken(otherToken)
+	_, _, _, ok, err := sharestore.GetFileShareByToken(otherToken)
 	require.NoError(t, err)
 	assert.True(t, ok, "a foreign project's share must not be revoked")
 }

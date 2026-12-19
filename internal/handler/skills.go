@@ -12,8 +12,8 @@ import (
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
+	"clawbench/internal/service"
 	"clawbench/internal/skill"
-	"clawbench/internal/store"
 )
 
 // skills.go exposes the cross-agent skill discovery state and a manual sync
@@ -278,7 +278,7 @@ func ServeSkillsRefresh(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		id, err := store.ProjectIDForPath(projectPath)
+		id, err := service.ProjectIDForPath(projectPath)
 		if err != nil || id <= 0 {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 			return
@@ -390,10 +390,10 @@ func skillReposPatch(repos []model.SkillRepo) []any {
 // callers then fall back to the global view rather than failing the request.
 // It is read-only on purpose (ProjectIDByPath): a GET must not create rows.
 func projectIDForPath(projectPath string) (int64, bool) {
-	if projectPath == "" || !store.ReadDBReady() {
+	if projectPath == "" || !service.ReadDBReady() {
 		return 0, false
 	}
-	id, known, err := store.ProjectIDByPath(projectPath)
+	id, known, err := service.ProjectIDByPath(projectPath)
 	if err != nil || !known || id <= 0 {
 		return 0, false
 	}
@@ -442,7 +442,7 @@ func ServeSkillsProjectRepos(w http.ResponseWriter, r *http.Request) {
 	}
 	// Registering on demand is deliberate: this is a write, and an
 	// unregistered path would otherwise make the feature silently unusable.
-	projectID, err := store.ProjectIDForPath(projectPath)
+	projectID, err := service.ProjectIDForPath(projectPath)
 	if err != nil || projectID <= 0 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return
@@ -514,7 +514,7 @@ func ServeSkillsProjectDirs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	projectID, err := store.ProjectIDForPath(projectPath)
+	projectID, err := service.ProjectIDForPath(projectPath)
 	if err != nil || projectID <= 0 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return

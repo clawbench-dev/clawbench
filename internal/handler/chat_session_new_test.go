@@ -605,7 +605,7 @@ func TestServeAISessionUpdate_Title(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertOK(t, w)
 
-	got, err := service.GetSessionTitle(sessionID)
+	got, err := store.GetSessionTitle(sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, "My Custom Session Name", got)
 }
@@ -626,11 +626,11 @@ func TestServeAISessionUpdate_WhitespaceTitleIgnored(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertOK(t, w)
 
-	got, err := service.GetSessionTitle(sessionID)
+	got, err := store.GetSessionTitle(sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, "Original Title", got, "whitespace-only title must be ignored")
 
-	renamed, err := service.GetSessionTitleRenamed(sessionID)
+	renamed, err := store.GetSessionTitleRenamed(sessionID)
 	require.NoError(t, err)
 	assert.False(t, renamed, "whitespace-only title must not latch title_renamed")
 }
@@ -650,7 +650,7 @@ func TestServeAISessionUpdate_TitleMarksRenamed(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertOK(t, w)
 
-	renamed, err := service.GetSessionTitleRenamed(sessionID)
+	renamed, err := store.GetSessionTitleRenamed(sessionID)
 	require.NoError(t, err)
 	assert.True(t, renamed, "manual rename must mark the title custom")
 
@@ -658,7 +658,7 @@ func TestServeAISessionUpdate_TitleMarksRenamed(t *testing.T) {
 	_, err = service.AddChatMessage(env.ProjectDir, "claude", sessionID, "user", "this is a long first message", nil, false, "NewSession")
 	require.NoError(t, err)
 
-	got, err := service.GetSessionTitle(sessionID)
+	got, err := store.GetSessionTitle(sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, "User Chosen Name", got)
 }
@@ -689,18 +689,18 @@ func TestServeAISessionUpdate_TitleViaBodySessionID(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertOK(t, w)
 
-	gotTarget, err := service.GetSessionTitle(target)
+	gotTarget, err := store.GetSessionTitle(target)
 	require.NoError(t, err)
 	assert.Equal(t, "Renamed Target", gotTarget, "body sessionId must win over the cookie")
 
-	gotOther, err := service.GetSessionTitle(other)
+	gotOther, err := store.GetSessionTitle(other)
 	require.NoError(t, err)
 	assert.Equal(t, "New Session 2", gotOther, "the cookie's session must be untouched")
 
 	// And the target's first message must not overwrite the rename.
 	_, err = service.AddChatMessage(env.ProjectDir, "claude", target, "user", "first message", nil, false, "NewSession")
 	require.NoError(t, err)
-	gotTarget, err = service.GetSessionTitle(target)
+	gotTarget, err = store.GetSessionTitle(target)
 	require.NoError(t, err)
 	assert.Equal(t, "Renamed Target", gotTarget)
 }

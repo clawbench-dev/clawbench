@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"clawbench/internal/middleware"
-	"clawbench/internal/service"
+	"clawbench/internal/ttsjob"
 
 	"github.com/coder/websocket"
 )
@@ -76,7 +76,7 @@ func TTSAudioWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check if job exists
-	job, ok := service.GetTTSJob(jobID)
+	job, ok := ttsjob.GetTTSJob(jobID)
 	if !ok {
 		handleTTSWSCompletedJob(conn, jobID, projectPath)
 		return
@@ -93,7 +93,7 @@ func TTSAudioWS(w http.ResponseWriter, r *http.Request) {
 		for {
 			_, _, err := conn.Read(ctx)
 			if err != nil {
-				service.CancelTTSJob(jobID)
+				ttsjob.CancelTTSJob(jobID)
 				cancel()
 				return
 			}
@@ -155,7 +155,7 @@ func handleTTSWSCompletedJob(conn *websocket.Conn, jobID, projectPath string) {
 //	phase event  → {"type":"phase","phase":"..."}
 //	result error → {"type":"error","message":"..."}
 //	result ok    → {"type":"done","audioPath":"...","summary":"..."}
-func ttsWSForwardEvents(job *service.TTSJob, conn *websocket.Conn, writeMu *sync.Mutex, cancel context.CancelFunc) {
+func ttsWSForwardEvents(job *ttsjob.TTSJob, conn *websocket.Conn, writeMu *sync.Mutex, cancel context.CancelFunc) {
 	for event := range job.StreamCh {
 		wsEvent := ttsWSEventFromTTSEvent(event)
 		writeMu.Lock()
@@ -169,7 +169,7 @@ func ttsWSForwardEvents(job *service.TTSJob, conn *websocket.Conn, writeMu *sync
 }
 
 // ttsWSEventFromTTSEvent converts an internal TTSEvent to a WS protocol message.
-func ttsWSEventFromTTSEvent(event service.TTSEvent) any {
+func ttsWSEventFromTTSEvent(event ttsjob.TTSEvent) any {
 	if event.Type == ttsWSResult {
 		if event.SynthesizeFailed {
 			return map[string]any{

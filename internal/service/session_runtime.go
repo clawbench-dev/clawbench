@@ -21,6 +21,7 @@ import (
 	"clawbench/internal/projectdoc"
 	"clawbench/internal/push"
 	"clawbench/internal/push/common"
+	"clawbench/internal/quickaccess"
 	"clawbench/internal/summarize"
 	"clawbench/internal/ws"
 )
@@ -154,7 +155,7 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 	}
 
 	// Include session title and project path for push notifications
-	if title, err := GetSessionTitle(sessionID); err == nil && title != "" {
+	if title, err := store.GetSessionTitle(sessionID); err == nil && title != "" {
 		data.SessionTitle = title
 	}
 
@@ -172,7 +173,7 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 		// Include the last user message so clients can show it alongside the reply
 		data.LastUserMessage, data.LastUserHasFiles = GetLastUserMessageMeta(context.Background(), sessionID)
 		// Include the agent so clients can render the backend icon
-		data.AgentID = GetSessionAgentID(sessionID)
+		data.AgentID = store.GetSessionAgentID(sessionID)
 	}
 
 	// Include toolName and toolInput for permission_pending events
@@ -183,7 +184,7 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 		}
 	}
 
-	data.ProjectPath = GetSessionProjectPath(sessionID)
+	data.ProjectPath = store.GetSessionProjectPath(sessionID)
 	return data
 }
 
@@ -327,11 +328,11 @@ func EmitTurnAnsweredNotification(sessionID string) {
 // push to DingTalk/Feishu (deleting the pending event when the push lands, so
 // the Android replay does not notify the same answer twice).
 func pushSessionTerminal(sessionID, status string) {
-	title, err := GetSessionTitle(sessionID)
+	title, err := store.GetSessionTitle(sessionID)
 	if err != nil {
 		title = ""
 	}
-	projectPath := GetSessionProjectPath(sessionID)
+	projectPath := store.GetSessionProjectPath(sessionID)
 	var responsePreviewRaw string
 	var messageID int64
 	if status == statusCompleted {
@@ -1100,7 +1101,7 @@ func triggerPostTurnRecommendation(ctx context.Context, sessionID string) {
 	if !store.ReadDBReady() {
 		return
 	}
-	messages, err := GetMessagesBySessionIDRaw(sessionID)
+	messages, err := store.GetMessagesBySessionIDRaw(sessionID)
 	if err != nil || len(messages) == 0 {
 		return
 	}
@@ -1113,7 +1114,7 @@ func triggerPostTurnRecommendation(ctx context.Context, sessionID string) {
 	if lastAssistant == nil {
 		return
 	}
-	projectPath := GetSessionProjectPath(sessionID)
+	projectPath := store.GetSessionProjectPath(sessionID)
 	if blocks, err := rawAssistantBlocks(ctx, lastAssistant.ID, lastAssistant.Content); err == nil && len(blocks) > 0 {
 		// The session's ctx is cancelled as soon as the handler goroutine
 		// returns; the recommendation legitimately outlives the reply stream, so
@@ -1378,7 +1379,7 @@ func askQuestionText(blocks []model.ContentBlock) string {
 // quickCommandList returns the quick-send command bodies available for a
 // project, so the recommendation can suggest the actual command to run.
 func quickCommandList(projectPath string) []string {
-	items, err := GetChatQuickSend(projectPath)
+	items, err := quickaccess.GetChatQuickSend(projectPath)
 	if err != nil {
 		slog.Debug("chat recommendation: failed to load quick commands", slog.String("project", projectPath), slog.String("err", err.Error()))
 		return nil
@@ -1389,7 +1390,7 @@ func quickCommandList(projectPath string) []string {
 // quickCommandDetails extracts just the command body from each item, omitting
 // the label, so the recommendation recommends the command itself rather than
 // its title.
-func quickCommandDetails(items []ChatQuickSendItem) []string {
+func quickCommandDetails(items []quickaccess.ChatQuickSendItem) []string {
 	commands := make([]string, 0, len(items))
 	for _, it := range items {
 		if cmd := strings.TrimSpace(it.Command); cmd != "" {
@@ -1410,7 +1411,7 @@ func quickCommandDetails(items []ChatQuickSendItem) []string {
 // from both the WS handler and the HTTP endpoint.
 func RespondPermission(sessionID, toolCallID, optionID string, cancelled bool) error {
 	// Resolve ClawBench session ID → ACP session ID via agent ID
-	agentID := GetSessionAgentID(sessionID)
+	agentID := store.GetSessionAgentID(sessionID)
 	if agentID == "" {
 		return fmt.Errorf("session not found: %s", sessionID)
 	}

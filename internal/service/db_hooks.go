@@ -5,6 +5,7 @@ import (
 
 	"clawbench/internal/db"
 	"clawbench/internal/mailwork"
+	"clawbench/internal/sharestore"
 )
 
 // The schema layer (internal/db) applies the data migrations that only touch
@@ -20,7 +21,7 @@ func installDBHooks() {
 	mailwork.SetInboxNotifyHook(notifyNewInboxMail)
 	mailwork.SetMailTriggerHook(FireMailTaskTriggers)
 	db.SetMigrationHooks(db.MigrationHooks{
-		SessionShares:       migrateSessionSharesToIDOnly,
+		SessionShares:       sharestore.MigrateSessionSharesToIDOnly,
 		NotificationSubjs:   migrateNotificationSubjects,
 		BlankThinking:       MigrateBlankThinkingBlocks,
 		ChatPreviews:        MigrateChatMessagePreviews,

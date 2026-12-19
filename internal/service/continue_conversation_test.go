@@ -76,7 +76,7 @@ func TestContinueFromExecution_NormalFlow(t *testing.T) {
 	assert.Equal(t, "chat", sessionType)
 
 	// New session should have the task name with [MM-DD HH:MM] prefix as title
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Contains(t, title, "Daily Code Review")
 	assert.Regexp(t, `^⏰ \[\d{2}-\d{2} \d{2}:\d{2}\] Daily Code Review$`, title)
@@ -97,7 +97,7 @@ func TestContinueFromExecution_NormalFlow(t *testing.T) {
 	assert.Equal(t, sessID, *sourceSessID)
 
 	// External session ID should be inherited from source session
-	assert.Equal(t, "ext-session-123", service.GetExternalSessionID(newSessID))
+	assert.Equal(t, "ext-session-123", store.GetExternalSessionID(newSessID))
 
 	// Messages should be copied
 	msgs, err := service.GetChatHistory("/project", "claude", newSessID)
@@ -305,7 +305,7 @@ func TestContinueFromExecution_FieldInheritance(t *testing.T) {
 
 	// External session ID should be inherited from source session
 	// (source session's external_session_id is empty — not yet captured)
-	assert.Equal(t, "", service.GetExternalSessionID(newSessID))
+	assert.Equal(t, "", store.GetExternalSessionID(newSessID))
 }
 
 // ---------- ContinueFromExecution: original session unaffected ----------
@@ -382,14 +382,14 @@ func TestContinueFromExecution_FirstMessageRenamesSession(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Until the branch says what it is for, it carries the run identifier.
-	titleBefore, err := service.GetSessionTitle(newSessID)
+	titleBefore, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Regexp(t, `^⏰ \[\d{2}-\d{2} \d{2}:\d{2}\] Daily Review$`, titleBefore)
 
 	_, err = service.AddChatMessage("/project", "claude", newSessID, "user", "follow up question", nil, false, "Daily Review")
 	assert.NoError(t, err)
 
-	titleAfter, err := service.GetSessionTitle(newSessID)
+	titleAfter, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "follow up question", titleAfter,
 		"the first message after the continuation should name the session")
@@ -412,7 +412,7 @@ func TestContinueFromExecution_OnlyFirstMessageRenames(t *testing.T) {
 	_, err = service.AddChatMessage("/project", "claude", newSessID, "user", "later question", nil, false, "Daily Review")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "first question", title, "a later message must not re-title the session")
 }
@@ -434,7 +434,7 @@ func TestContinueFromExecution_ManualRenameSurvivesFirstMessage(t *testing.T) {
 	_, err = service.AddChatMessage("/project", "claude", newSessID, "user", "this must not become the title", nil, false, "Daily Review")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "我的跟进", title, "a manual rename must survive the first message")
 }
@@ -668,7 +668,7 @@ func TestContinueFromExecution_EmptyExternalSessionID(t *testing.T) {
 	assert.NotEmpty(t, newSessID)
 
 	// Continued session should have empty external_session_id (inherited from source)
-	extID := service.GetExternalSessionID(newSessID)
+	extID := store.GetExternalSessionID(newSessID)
 	assert.Equal(t, "", extID, "continued session should inherit empty external_session_id")
 }
 
@@ -750,7 +750,7 @@ func TestContinueFromExecution_ArchivedSourceReadsExternalSessionID(t *testing.T
 	// Continue should still be able to read external_session_id from the archived source
 	newSessID, _, err := service.ContinueFromExecution(execID, "/project")
 	assert.NoError(t, err)
-	assert.Equal(t, "opencode-sess-xyz", service.GetExternalSessionID(newSessID),
+	assert.Equal(t, "opencode-sess-xyz", store.GetExternalSessionID(newSessID),
 		"continued session should inherit external_session_id from archived source")
 }
 
@@ -775,7 +775,7 @@ func TestContinueFromExecution_TitleFormatWithExplicitTimestamp(t *testing.T) {
 	newSessID, _, err := service.ContinueFromExecution(execID, "/project")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "⏰ [03-15 08:30] Daily Review", title)
 }
@@ -927,7 +927,7 @@ func TestForkSession_GroupToChat_UsesBackgroundNotCopiedRows(t *testing.T) {
 	require.NoError(t, err, "a group session must be forkable")
 
 	// No rows copied.
-	msgs, err := service.GetMessagesBySessionIDRaw(newID)
+	msgs, err := store.GetMessagesBySessionIDRaw(newID)
 	require.NoError(t, err)
 	assert.Empty(t, msgs, "group fork must not copy message rows")
 
@@ -961,7 +961,7 @@ func TestForkSession_ChatToChat_StillCopiesMessages(t *testing.T) {
 	newID, err := service.ForkSession(sid, project, "forked", 0, "")
 	require.NoError(t, err)
 
-	msgs, err := service.GetMessagesBySessionIDRaw(newID)
+	msgs, err := store.GetMessagesBySessionIDRaw(newID)
 	require.NoError(t, err)
 	assert.Len(t, msgs, 2, "chat fork keeps copying rows")
 	assert.Equal(t, "", service.GetForkContext(newID), "copied rows need no background")
@@ -993,7 +993,7 @@ func TestForkSessionTo_GroupTarget(t *testing.T) {
 	assert.Equal(t, "group", service.GetSessionType(groupID))
 	assert.Contains(t, service.GetForkContext(groupID), "背景里的提问")
 
-	msgs, err := service.GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	require.NoError(t, err)
 	assert.Empty(t, msgs, "the new group starts empty; history is background only")
 

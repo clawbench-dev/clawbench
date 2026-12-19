@@ -272,7 +272,7 @@ func NewGroupOrchestrator(groupID string) *GroupOrchestrator {
 // GetSessionProjectPathAnyPath is a small helper so the orchestrator can resolve
 // the project path (empty if the session is gone).
 func GetSessionProjectPathAnyPath(sessionID string) string {
-	p, _ := GetSessionProjectPathAny(sessionID)
+	p, _ := store.GetSessionProjectPathAny(sessionID)
 	return p
 }
 
@@ -1857,7 +1857,7 @@ func (o *GroupOrchestrator) countGoalSatisfied(active []GroupMember, floor int64
 // anything written at or before floor, so a per-round reader is not fooled by an
 // earlier round's output.
 func (o *GroupOrchestrator) memberOutputAfter(groupID, memberID string, floor int64) string {
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		return ""
 	}
@@ -2278,7 +2278,7 @@ func (o *GroupOrchestrator) freeMemberPromptFromRoster(members []GroupMember, na
 // decision / @-mentions. There is no separate host variant: the host is just a
 // member row.
 func (o *GroupOrchestrator) lastMemberOutput(groupID, memberID string) string {
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		return ""
 	}
@@ -2306,7 +2306,7 @@ func (o *GroupOrchestrator) lastMemberOutput(groupID, memberID string) string {
 // never on an injected prompt, so a member merely QUOTING the tag in prose
 // cannot trigger it for another speaker.
 func memberAskedQuestion(groupID, memberID string) bool {
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		return false
 	}
@@ -2391,7 +2391,7 @@ func (o *GroupOrchestrator) buildMemberTurnSpec(ctx context.Context, groupID str
 	backend := groupBackend(turn.MemberRowID)
 	req := BuildChatRequest(turn.Prompt, turn.MemberRowID, project, backend, agentID, "", "", "", resolveFileDir(project), false)
 	// Fix the chat_history-derived resume signals for a member row.
-	applyMemberResumeOverrides(&req, GetExternalSessionID(turn.MemberRowID), resolveIsACP(agentID))
+	applyMemberResumeOverrides(&req, store.GetExternalSessionID(turn.MemberRowID), resolveIsACP(agentID))
 	return TurnSpec{
 		Ctx:               ctx,
 		Mode:              ModeInteractive,
@@ -2453,7 +2453,7 @@ var emitGroupMemberFinalize = func(groupID string, msgID int64) {
 // --- small helpers ---
 
 func groupBackend(sessionID string) string {
-	if info := GetSessionFullInfo(sessionID); info != nil {
+	if info := store.GetSessionFullInfo(sessionID); info != nil {
 		return info.Backend
 	}
 	return ""
@@ -2816,7 +2816,7 @@ func RunGroupDrainLoop(runCtx context.Context, groupID, projectPath string, firs
 	RunDrainLoop(DrainConfig{
 		SessionID:   groupID,
 		ProjectPath: projectPath,
-		BackendName: GetSessionBackend(groupID),
+		BackendName: store.GetSessionBackend(groupID),
 		ExecuteRunWithMessage: func(msgID int64, row QueuedRow) DrainResult {
 			return runGroupTurnDrainFn(runCtx, groupID, msgID, row, nil)
 		},

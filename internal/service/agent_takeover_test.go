@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 
@@ -18,7 +19,7 @@ import (
 func setupTakeoverDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db := setupDB(t)
-	_, err := db.Exec(service.AgentDDL)
+	_, err := db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO projects (id, path) VALUES (1, '/tmp/takeover')`)
 	require.NoError(t, err)

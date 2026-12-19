@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -27,8 +27,8 @@ func TestServeLiveNotesShare_RefusesToPublishWhileSharingIsOff(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	require.NoError(t, service.SetMeetingShareEnabled(pid, token, true))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(pid, token, true))
 
 	model.ShareEnabled = false
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions/share?token="+token, project)
@@ -39,7 +39,7 @@ func TestServeLiveNotesShare_RefusesToPublishWhileSharingIsOff(t *testing.T) {
 	ServeLiveNotesShare(rec, req)
 	assert.Equal(t, http.StatusConflict, rec.Code)
 
-	enabled, err := service.MeetingShareEnabled(token)
+	enabled, err := livenotes.MeetingShareEnabled(token)
 	require.NoError(t, err)
 	assert.True(t, enabled, "a refused request must not change the flag")
 
@@ -53,7 +53,7 @@ func TestServeLiveNotesShare_RefusesToPublishWhileSharingIsOff(t *testing.T) {
 	rec = httptest.NewRecorder()
 	ServeLiveNotesShare(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	enabled, err = service.MeetingShareEnabled(token)
+	enabled, err = livenotes.MeetingShareEnabled(token)
 	require.NoError(t, err)
 	assert.False(t, enabled)
 }
@@ -68,7 +68,7 @@ func TestServeLiveNotesShare_RefusesWhenMeetingsAreExcluded(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 
 	model.ShareEnabled = true
 	model.FeaturePolicy.ShareAllowMeetings = false
@@ -81,7 +81,7 @@ func TestServeLiveNotesShare_RefusesWhenMeetingsAreExcluded(t *testing.T) {
 	ServeLiveNotesShare(rec, req)
 	assert.Equal(t, http.StatusConflict, rec.Code)
 
-	enabled, err := service.MeetingShareEnabled(token)
+	enabled, err := livenotes.MeetingShareEnabled(token)
 	require.NoError(t, err)
 	assert.False(t, enabled)
 
@@ -130,7 +130,7 @@ func TestServeLiveNotesClear_IsScopedToTheProject(t *testing.T) {
 	pid, err := store.ProjectIDForPath(owner)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions/all", other)
 	req.Method = http.MethodDelete
@@ -138,7 +138,7 @@ func TestServeLiveNotesClear_IsScopedToTheProject(t *testing.T) {
 	ServeLiveNotesClear(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	_, exists, err := service.GetLiveNote(token)
+	_, exists, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	assert.True(t, exists, "another project's clear-all must not touch this record")
 }

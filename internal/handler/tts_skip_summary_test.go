@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 	"clawbench/internal/summarize"
+	"clawbench/internal/ttsjob"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -124,7 +124,7 @@ func waitForTTSJob(t *testing.T, text string) {
 	t.Helper()
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	if job, ok := service.GetTTSJob(cacheKey); ok {
+	if job, ok := ttsjob.GetTTSJob(cacheKey); ok {
 		select {
 		case <-job.Done:
 		case <-time.After(5 * time.Second):

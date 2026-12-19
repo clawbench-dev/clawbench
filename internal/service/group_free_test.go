@@ -287,7 +287,7 @@ func TestFreeLoop_SpeechCapStopsRelay(t *testing.T) {
 
 	// A one-time system line announces the cap.
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "GroupDiscussionLimitReached")
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	found := 0
 	for _, m := range msgs {
 		if m.Role == "system" && strings.Contains(ExtractPlainText(m.Content), want) {
@@ -320,7 +320,7 @@ func TestFreeLoop_MemberMentionsUserStops(t *testing.T) {
 		t.Fatalf("only A must speak before the user is named, order=%v", *order)
 	}
 	// A system line announcing the user's turn must be written.
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "GroupYourTurn")
 	found := false
 	for _, m := range msgs {
@@ -376,7 +376,7 @@ func TestFreeLoop_UnknownMentionNotifies(t *testing.T) {
 	if len(*order) != 1 {
 		t.Fatalf("an unknown mention must not queue anyone, order=%v", *order)
 	}
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	found := false
 	for _, m := range msgs {
 		if m.Role == "system" && strings.Contains(ExtractPlainText(m.Content), "Ghost") {
@@ -1278,7 +1278,7 @@ func TestFreeLoop_DuplicateInstancesGetDistinctOwnNames(t *testing.T) {
 func countUserTurnLines(t *testing.T, groupID string) int {
 	t.Helper()
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "GroupYourTurn")
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("GetMessagesBySessionIDRaw: %v", err)
 	}

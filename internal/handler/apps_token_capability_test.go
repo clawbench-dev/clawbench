@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
@@ -26,7 +27,7 @@ func TestServeAppNotify_TokenWithoutCapabilityIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
-	if _, err := db.Exec(service.NotificationsDDL); err != nil {
+	if _, err := db.Exec(dbschema.NotificationsDDL); err != nil {
 		t.Fatalf("notifications ddl: %v", err)
 	}
 	cleanup := store.SetDBForTest(db, db)
@@ -53,7 +54,7 @@ func TestServeAppNotify_TokenWithCapabilityIsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
-	if _, err := db.Exec(service.NotificationsDDL); err != nil {
+	if _, err := db.Exec(dbschema.NotificationsDDL); err != nil {
 		t.Fatalf("notifications ddl: %v", err)
 	}
 	cleanup := store.SetDBForTest(db, db)

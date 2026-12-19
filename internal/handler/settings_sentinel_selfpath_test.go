@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/upgrade"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,7 +41,7 @@ func TestLaunchSentinel_RecordsLiveBinaryPath(t *testing.T) {
 	live := filepath.Join(dir, "live", "clawbench")
 	require.NoError(t, os.MkdirAll(filepath.Dir(live), 0o755))
 	require.NoError(t, os.WriteFile(live, []byte("binary"), 0o755))
-	require.NoError(t, service.WriteSelfPath(live))
+	require.NoError(t, upgrade.WriteSelfPath(live))
 
 	cmd, err := LaunchSentinelProcess()
 	if err != nil {

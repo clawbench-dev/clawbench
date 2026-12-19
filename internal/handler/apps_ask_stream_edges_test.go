@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 )
 
 // The stream writer's guards are what keep a closed or not-yet-started stream
@@ -75,7 +75,7 @@ func TestAppAskErrorStatus(t *testing.T) {
 		err  error
 		want int
 	}{
-		{service.ErrSummaryModelNotConfigured, http.StatusBadRequest},
+		{livenotes.ErrSummaryModelNotConfigured, http.StatusBadRequest},
 		{context.DeadlineExceeded, http.StatusGatewayTimeout},
 		{errors.New("boom"), http.StatusBadGateway},
 	}
@@ -100,7 +100,7 @@ func TestAskOnceStream_WithoutSummaryModel(t *testing.T) {
 	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
 	_, _, _, err := askOnceStream(context.Background(), "hi", nil)
-	if !errors.Is(err, service.ErrSummaryModelNotConfigured) {
+	if !errors.Is(err, livenotes.ErrSummaryModelNotConfigured) {
 		t.Fatalf("err = %v, want ErrSummaryModelNotConfigured", err)
 	}
 }

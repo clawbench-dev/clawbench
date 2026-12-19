@@ -6,7 +6,7 @@ import (
 	"strconv"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 )
 
 // ServeProxyPorts returns the list of registered forwarded ports with health status.
@@ -17,7 +17,7 @@ func ServeProxyPorts(w http.ResponseWriter, r *http.Request) {
 	if !requireProxyRegistry(w, r) {
 		return
 	}
-	ports := service.ProxyService.ListPorts()
+	ports := portregistry.ProxyService.ListPorts()
 	writeJSON(w, http.StatusOK, map[string]any{"ports": ports})
 }
 
@@ -31,7 +31,7 @@ func ServeProxyPorts(w http.ResponseWriter, r *http.Request) {
 // panic (the panic would be a 500 recovered by middleware, not a crash, but
 // "port forwarding unavailable" is the honest answer).
 func requireProxyRegistry(w http.ResponseWriter, r *http.Request) bool {
-	if service.ProxyService == nil {
+	if portregistry.ProxyService == nil {
 		writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "PortForwardUnavailable")
 		return false
 	}
@@ -80,7 +80,7 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	localPort, err := service.ProxyService.RegisterPortWithSource(req.Port, req.Host, req.Name, req.Protocol, req.Direction, req.Source)
+	localPort, err := portregistry.ProxyService.RegisterPortWithSource(req.Port, req.Host, req.Name, req.Protocol, req.Direction, req.Source)
 	if err != nil {
 		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
 		return
@@ -111,7 +111,7 @@ func updatePort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := service.ProxyService.UpdatePort(req.LocalPort, req.Port, req.Host, req.Name, req.Protocol, req.Direction); err != nil {
+	if err := portregistry.ProxyService.UpdatePort(req.LocalPort, req.Port, req.Host, req.Name, req.Protocol, req.Direction); err != nil {
 		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
 		return
 	}
@@ -131,7 +131,7 @@ func unregisterPortByQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := service.ProxyService.UnregisterPort(port); err != nil {
+	if err := portregistry.ProxyService.UnregisterPort(port); err != nil {
 		writeLocalizedError(w, r, model.NotFound(err, "FileNotFoundShort"))
 		return
 	}
@@ -159,7 +159,7 @@ func ServeProxySetPortEnabled(w http.ResponseWriter, r *http.Request) {
 	if !requireProxyRegistry(w, r) {
 		return
 	}
-	if err := service.ProxyService.SetPortEnabled(req.LocalPort, req.Enabled); err != nil {
+	if err := portregistry.ProxyService.SetPortEnabled(req.LocalPort, req.Enabled); err != nil {
 		writeLocalizedError(w, r, model.NotFound(err, "FileNotFoundShort"))
 		return
 	}
@@ -196,13 +196,13 @@ func ServeProxyRebind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := service.ProxyService.RebindPort(req.LocalPort, req.NewLocalPort)
+	err := portregistry.ProxyService.RebindPort(req.LocalPort, req.NewLocalPort)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]any{jsonKeyStatus: "ok", "localPort": req.NewLocalPort})
-	case errors.Is(err, service.ErrRebindPortNotFound):
+	case errors.Is(err, portregistry.ErrRebindPortNotFound):
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
-	case errors.Is(err, service.ErrRebindTargetTaken):
+	case errors.Is(err, portregistry.ErrRebindTargetTaken):
 		// Distinct status so the client can retry with a different port rather
 		// than treating it as a permanent failure.
 		writeLocalizedErrorf(w, r, http.StatusConflict, "PortAlreadyRegistered")
@@ -219,6 +219,6 @@ func ServeProxyDetect(w http.ResponseWriter, r *http.Request) {
 	if !requireProxyRegistry(w, r) {
 		return
 	}
-	ports := service.ProxyService.DetectListeningPorts()
+	ports := portregistry.ProxyService.DetectListeningPorts()
 	writeJSON(w, http.StatusOK, map[string]any{"ports": ports})
 }

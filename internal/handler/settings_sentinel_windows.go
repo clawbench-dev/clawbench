@@ -9,14 +9,14 @@ import (
 	"os/exec"
 
 	"clawbench/internal/platform"
-	"clawbench/internal/service"
+	"clawbench/internal/upgrade"
 )
 
 func launchSentinel() (*exec.Cmd, error) {
 	// See settings_sentinel_unix.go: ResolveRestartBinary falls back to the
 	// command on PATH when the recorded path was deleted by a package manager
 	// reinstall, which is the only surviving route in that case.
-	exe, err := service.ResolveRestartBinary()
+	exe, err := upgrade.ResolveRestartBinary()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get executable path: %w", err)
 	}

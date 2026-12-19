@@ -34,7 +34,7 @@ func TestForkSession_NormalFlow(t *testing.T) {
 	assert.NotEqual(t, sessID, newSessID)
 
 	// New session title should match the title passed from handler
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "[Fork] Hello AI", title)
 
@@ -115,7 +115,7 @@ func TestForkSession_NoExternalSessionID(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Forked session should NOT inherit external_session_id
-	extID := service.GetExternalSessionID(newSessID)
+	extID := store.GetExternalSessionID(newSessID)
 	assert.NotEqual(t, "ext-cli-session-123", extID)
 }
 
@@ -785,14 +785,14 @@ func TestForkSession_FirstMessageAfterForkRenamesSession(t *testing.T) {
 	assert.NoError(t, err)
 
 	// The fork inherits the source title until the branch says what it is for.
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "🔀 梳理日志上报链路", title)
 
 	_, err = service.AddChatMessage("/project", "claude", newSessID, "user", "改成看采样和聚合", nil, false, "")
 	assert.NoError(t, err)
 
-	title, err = service.GetSessionTitle(newSessID)
+	title, err = store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "改成看采样和聚合", title,
 		"the first message after the fork point should name the branch")
@@ -817,7 +817,7 @@ func TestForkSession_OnlyFirstMessageAfterForkRenames(t *testing.T) {
 	_, err = service.AddChatMessage("/project", "claude", newSessID, "user", "a later question", nil, false, "")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "branch question", title, "a later message must not re-title the fork")
 }
@@ -840,7 +840,7 @@ func TestForkSession_ManualRenameSurvivesFirstMessage(t *testing.T) {
 	_, err = service.AddChatMessage("/project", "claude", newSessID, "user", "this must not become the title", nil, false, "")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(newSessID)
+	title, err := store.GetSessionTitle(newSessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "我的分支", title, "a manual rename must survive the fork's first message")
 }

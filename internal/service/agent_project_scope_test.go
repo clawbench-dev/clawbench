@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
@@ -104,12 +105,12 @@ func TestSaveAndLoadAgent_ProjectScopeRoundTrip(t *testing.T) {
 
 	pid := int64(42)
 	scoped := &model.Agent{ID: "scoped-agent", Name: "Scoped", Backend: "claude", ProjectID: &pid}
-	require.NoError(t, SaveAgent(store.WriteDB(), scoped))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), scoped))
 
 	global := &model.Agent{ID: "global-agent", Name: "Global", Backend: "claude"}
-	require.NoError(t, SaveAgent(store.WriteDB(), global))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), global))
 
-	agents, err := LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 
 	byID := map[string]*model.Agent{}
@@ -130,10 +131,10 @@ func TestSaveAndLoadAgent_ProjectScopeRoundTrip(t *testing.T) {
 func TestPatchAgentFields_ProjectScope(t *testing.T) {
 	setupGroupDB(t)
 
-	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "A1", Backend: "claude"}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "A1", Backend: "claude"}))
 
 	pid := int64(7)
-	require.NoError(t, PatchAgentFields("a1", AgentPatch{ProjectID: &pid}))
+	require.NoError(t, agentstore.PatchAgentFields("a1", agentstore.AgentPatch{ProjectID: &pid}))
 
 	var got sql.NullInt64
 	require.NoError(t, store.ReadDB().QueryRow("SELECT project_id FROM agents WHERE id = 'a1'").Scan(&got))
@@ -141,7 +142,7 @@ func TestPatchAgentFields_ProjectScope(t *testing.T) {
 	assert.Equal(t, int64(7), got.Int64)
 
 	// Clearing must set NULL, not 0.
-	require.NoError(t, PatchAgentFields("a1", AgentPatch{ClearProjectID: true}))
+	require.NoError(t, agentstore.PatchAgentFields("a1", agentstore.AgentPatch{ClearProjectID: true}))
 	require.NoError(t, store.ReadDB().QueryRow("SELECT project_id FROM agents WHERE id = 'a1'").Scan(&got))
 	assert.False(t, got.Valid, "ClearProjectID must reset project_id to NULL")
 }
@@ -153,10 +154,10 @@ func TestDuplicateAgent_PreservesProjectScope(t *testing.T) {
 	setupGroupDB(t)
 
 	pid := int64(9)
-	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "src", Name: "Src", Backend: "claude", ProjectID: &pid}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "src", Name: "Src", Backend: "claude", ProjectID: &pid}))
 	require.NoError(t, model.LoadAgentsIntoMemoryFromDB(store.ReadDB()))
 
-	clone, err := DuplicateAgent("src", "Src Copy")
+	clone, err := agentstore.DuplicateAgent("src", "Src Copy")
 	require.NoError(t, err)
 	require.NotNil(t, clone.ProjectID)
 	assert.Equal(t, int64(9), *clone.ProjectID, "duplicate must inherit the project scope")

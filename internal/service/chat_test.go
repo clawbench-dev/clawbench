@@ -15,6 +15,8 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/ai"
+	dbmig "clawbench/internal/db"
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/ws"
@@ -256,7 +258,7 @@ CREATE TABLE IF NOT EXISTS session_tag_links (
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	UNIQUE(session_id, tag_id)
 );
-` + service.BtwQuestionsDDL
+` + dbschema.BtwQuestionsDDL
 
 // setupDB creates an in-memory SQLite database with the required schema,
 // sets service.DB, and returns a cleanup function.
@@ -406,7 +408,7 @@ func TestAddChatMessage_AutoTitle(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "This is my question about Go testing", nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "This is my question about Go testing", title)
 }
@@ -420,7 +422,7 @@ func TestAddChatMessage_AutoTitleSkippedWhenUserRenamed(t *testing.T) {
 
 	// User renames the session before sending anything.
 	require.NoError(t, service.SetSessionTitleLocked(sid, "My Custom Name"))
-	renamed, err := service.GetSessionTitleRenamed(sid)
+	renamed, err := store.GetSessionTitleRenamed(sid)
 	require.NoError(t, err)
 	assert.True(t, renamed)
 
@@ -428,7 +430,7 @@ func TestAddChatMessage_AutoTitleSkippedWhenUserRenamed(t *testing.T) {
 	_, err = service.AddChatMessage("/project", "claude", sid, "user", "This should not become the title", nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "My Custom Name", title)
 }
@@ -441,14 +443,14 @@ func TestCreateSessionWithLockedTitle_SurvivesFirstMessage(t *testing.T) {
 	sid, err := service.CreateSessionWithLockedTitle("/project", "claude", "Chosen At Creation", "", "", "default", "chat")
 	require.NoError(t, err)
 
-	renamed, err := service.GetSessionTitleRenamed(sid)
+	renamed, err := store.GetSessionTitleRenamed(sid)
 	require.NoError(t, err)
 	assert.True(t, renamed, "locked-title creation must set title_renamed")
 
 	_, err = service.AddChatMessage("/project", "claude", sid, "user", "some first message", nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "Chosen At Creation", title)
 }
@@ -461,14 +463,14 @@ func TestCreateSession_DoesNotLockGeneratedTitle(t *testing.T) {
 	sid, err := service.CreateSession("/project", "claude", "NewSession 1", "", "", "default", "chat")
 	require.NoError(t, err)
 
-	renamed, err := service.GetSessionTitleRenamed(sid)
+	renamed, err := store.GetSessionTitleRenamed(sid)
 	require.NoError(t, err)
 	assert.False(t, renamed)
 
 	_, err = service.AddChatMessage("/project", "claude", sid, "user", "auto title wins", nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "auto title wins", title)
 }
@@ -485,7 +487,7 @@ func TestAddChatMessage_AutoTitleSkippedForScheduledSession(t *testing.T) {
 	_, err = service.AddChatMessage("/project", "claude", sid, "user", "review the code please", nil, false, "Daily Code Review")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "⏰ Daily Code Review", title)
 }
@@ -500,11 +502,11 @@ func TestAddChatMessage_AutoTitleStillAppliesForChatSession(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "normal chat title", nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "normal chat title", title)
 
-	renamed, err := service.GetSessionTitleRenamed(sid)
+	renamed, err := store.GetSessionTitleRenamed(sid)
 	assert.NoError(t, err)
 	assert.False(t, renamed, "auto-titled sessions must not be marked as renamed")
 }
@@ -516,14 +518,14 @@ func TestAutoTitleAppliesToPlaceholderSource(t *testing.T) {
 	setupDB(t)
 
 	sid := helperCreateSession(t, "/project", "claude", "New Session")
-	renamed, err := service.GetSessionTitleRenamed(sid)
+	renamed, err := store.GetSessionTitleRenamed(sid)
 	require.NoError(t, err)
 	assert.False(t, renamed)
 
 	// Because it is only a placeholder, the first message may auto-title it.
 	_, err = service.AddChatMessage("/project", "claude", sid, "user", "overwrites placeholder", nil, false, "NewSession")
 	assert.NoError(t, err)
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "overwrites placeholder", title)
 }
@@ -537,7 +539,7 @@ func TestAddChatMessage_AutoTitleTruncated(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", longContent, nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, 53, utf8.RuneCountInString(title)) // 50 runes + "..."
 	runes := []rune(title)
@@ -556,7 +558,7 @@ func TestAddChatMessage_AutoTitleOnlyFirstUserMessage(t *testing.T) {
 	_, err = service.AddChatMessage("/project", "claude", sid, "user", "Second message", nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "First message", title) // Title unchanged after second message
 }
@@ -569,7 +571,7 @@ func TestAddChatMessage_AutoTitleEmptyContentWithFiles(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "", []model.FileEntry{{Path: "file1.txt"}}, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "file1.txt", title)
 }
@@ -582,7 +584,7 @@ func TestAddChatMessage_AutoTitleEmptyContentNoFiles(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "", nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "NewSession", title)
 }
@@ -595,7 +597,7 @@ func TestAddChatMessage_AutoTitleFromFiles_SingleFile(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "", []model.FileEntry{{Path: "/src/main.go"}}, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "main.go", title)
 }
@@ -608,7 +610,7 @@ func TestAddChatMessage_AutoTitleFromFiles_MultipleFiles(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "", []model.FileEntry{{Path: "photo.jpg"}, {Path: "document.pdf"}}, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "photo.jpg, document.pdf", title)
 }
@@ -623,7 +625,7 @@ func TestAddChatMessage_AutoTitleFromFiles_LongNamesTruncated(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "", []model.FileEntry{{Path: longName1}, {Path: longName2}}, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	// Title should be truncated to 50 runes + "..."
 	assert.Equal(t, string([]rune(longName1 + ", " + longName2)[:50])+"...", title)
@@ -637,7 +639,7 @@ func TestAddChatMessage_AutoTitleFromFiles_WithPathStripsToBasename(t *testing.T
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "", []model.FileEntry{{Path: "/home/user/project/.clawbench/uploads/image.png"}}, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "image.png", title)
 }
@@ -650,7 +652,7 @@ func TestAddChatMessage_AutoTitleFromFiles_TextTakesPrecedence(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "My question", []model.FileEntry{{Path: "/src/main.go"}}, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "My question", title)
 }
@@ -704,7 +706,7 @@ func TestAddChatMessage_AutoTitleBlockFormat(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", content, nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "退出 plan", title)
 }
@@ -747,7 +749,7 @@ func TestAddChatMessage_AssistantDoesNotAutoTitle(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "assistant", "AI response", nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "Original Title", title) // Assistant messages don't change title
 }
@@ -794,7 +796,7 @@ func TestArchiveSession(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Session should be invisible via user-facing APIs
-	_, err = service.GetSessionTitle(sid)
+	_, err = store.GetSessionTitle(sid)
 	assert.Error(t, err) // archived sessions filtered by archived=0
 
 	// Messages are still physically present (no message-level archival,
@@ -839,7 +841,7 @@ func TestArchiveSession_GetSessionBackendHidden(t *testing.T) {
 	assert.NoError(t, err)
 
 	// GetSessionBackend should return empty for archived sessions
-	backend := service.GetSessionBackend(sid)
+	backend := store.GetSessionBackend(sid)
 	assert.Equal(t, "", backend)
 }
 
@@ -853,7 +855,7 @@ func TestArchiveSession_GetSessionAgentIDHidden(t *testing.T) {
 	assert.NoError(t, err)
 
 	// GetSessionAgentID should return empty for archived sessions
-	assert.Equal(t, "", service.GetSessionAgentID(sid))
+	assert.Equal(t, "", store.GetSessionAgentID(sid))
 }
 
 func TestArchiveSession_DoesNotAffectOtherSessions(t *testing.T) {
@@ -869,7 +871,7 @@ func TestArchiveSession_DoesNotAffectOtherSessions(t *testing.T) {
 	assert.NoError(t, err)
 
 	// sid2 should still be fully functional
-	title, err := service.GetSessionTitle(sid2)
+	title, err := store.GetSessionTitle(sid2)
 	assert.NoError(t, err)
 	assert.Equal(t, "msg2", title) // auto-titled from first message
 
@@ -1061,14 +1063,14 @@ func TestGetSessionBackend(t *testing.T) {
 	setupDB(t)
 
 	sid := helperCreateSession(t, "/project", "codebuddy", "Test")
-	backend := service.GetSessionBackend(sid)
+	backend := store.GetSessionBackend(sid)
 	assert.Equal(t, "codebuddy", backend)
 }
 
 func TestGetSessionBackend_NonExistent(t *testing.T) {
 	setupDB(t)
 
-	backend := service.GetSessionBackend("non-existent-id")
+	backend := store.GetSessionBackend("non-existent-id")
 	assert.Equal(t, "", backend)
 }
 
@@ -1219,7 +1221,7 @@ func TestGetSessionTitle(t *testing.T) {
 
 	sid := helperCreateSession(t, "/project", "claude", "My Title")
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "My Title", title)
 }
@@ -1227,7 +1229,7 @@ func TestGetSessionTitle(t *testing.T) {
 func TestGetSessionTitle_NonExistent(t *testing.T) {
 	setupDB(t)
 
-	_, err := service.GetSessionTitle("non-existent")
+	_, err := store.GetSessionTitle("non-existent")
 	assert.Error(t, err)
 }
 
@@ -1263,7 +1265,7 @@ func TestAddChatMessage_AutoTitleExactly50Runes(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", content, nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, content, title) // No "..." appended
 }
@@ -1278,7 +1280,7 @@ func TestAddChatMessage_AutoTitle51Runes(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", content, nil, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, strings.Repeat("x", 50)+"...", title)
 }
@@ -1411,7 +1413,7 @@ func TestAddChatMessage_AutoTitleWithFilePathAndContent(t *testing.T) {
 	_, err := service.AddChatMessage("/project", "claude", sid, "user", "Hello world", []model.FileEntry{{Path: "/some/file.go"}, {Path: "file.go"}}, false, "NewSession")
 	assert.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "Hello world", title)
 }
@@ -2152,18 +2154,18 @@ func TestGetSessionAgentID(t *testing.T) {
 	// Create session with agent ID
 	sid, err := service.CreateSession("/project", "claude", "Test", "my-agent", "gpt-4", "user", "chat")
 	assert.NoError(t, err)
-	assert.Equal(t, "my-agent", service.GetSessionAgentID(sid))
+	assert.Equal(t, "my-agent", store.GetSessionAgentID(sid))
 }
 
 func TestGetSessionAgentID_NonExistent(t *testing.T) {
 	setupDB(t)
-	assert.Equal(t, "", service.GetSessionAgentID("non-existent"))
+	assert.Equal(t, "", store.GetSessionAgentID("non-existent"))
 }
 
 func TestGetSessionAgentID_EmptyAgent(t *testing.T) {
 	setupDB(t)
 	sid := helperCreateSession(t, "/project", "claude", "No Agent")
-	assert.Equal(t, "", service.GetSessionAgentID(sid))
+	assert.Equal(t, "", store.GetSessionAgentID(sid))
 }
 
 // ---------- GetAndClearCancelReason ----------
@@ -2241,7 +2243,7 @@ func TestUpdateAndGetExternalSessionID(t *testing.T) {
 	sid := helperCreateSession(t, "/project", "opencode", "Test")
 
 	// Initially empty (populated later by session_capture)
-	assert.Equal(t, "", service.GetExternalSessionID(sid))
+	assert.Equal(t, "", store.GetExternalSessionID(sid))
 
 	// Set external ID
 	err := service.UpdateExternalSessionID(sid, "ext-session-123")
@@ -2250,14 +2252,14 @@ func TestUpdateAndGetExternalSessionID(t *testing.T) {
 	// Get external ID (retry: dbRead may lag behind dbWrite under concurrent test load)
 	var got string
 	assert.Eventually(t, func() bool {
-		got = service.GetExternalSessionID(sid)
+		got = store.GetExternalSessionID(sid)
 		return got == "ext-session-123"
 	}, 2*time.Second, 10*time.Millisecond, "expected ext-session-123, got %q", got)
 }
 
 func TestGetExternalSessionID_NonExistent(t *testing.T) {
 	setupDB(t)
-	assert.Equal(t, "", service.GetExternalSessionID("non-existent"))
+	assert.Equal(t, "", store.GetExternalSessionID("non-existent"))
 }
 
 // ---------- GetExpiredDeletedSessions ----------
@@ -2424,7 +2426,7 @@ func TestPurgeDeletedData_DoesNotPurgeActiveSession(t *testing.T) {
 	assert.Equal(t, int64(0), messagesPurged)
 
 	// Session should still exist (wasn't deleted)
-	title, err := service.GetSessionTitle(sid)
+	title, err := store.GetSessionTitle(sid)
 	assert.NoError(t, err)
 	assert.Equal(t, "msg", title)
 }
@@ -3614,11 +3616,11 @@ func TestGetSessionsPaged_CursorMatchesUpdatedAtOrderWhenEnabled(t *testing.T) {
 func TestGetSessionTitlesBatch_Empty(t *testing.T) {
 	setupDB(t)
 
-	titles, err := service.GetSessionTitlesBatch(nil)
+	titles, err := store.GetSessionTitlesBatch(nil)
 	assert.NoError(t, err)
 	assert.Empty(t, titles)
 
-	titles, err = service.GetSessionTitlesBatch([]string{})
+	titles, err = store.GetSessionTitlesBatch([]string{})
 	assert.NoError(t, err)
 	assert.Empty(t, titles)
 }
@@ -3628,7 +3630,7 @@ func TestGetSessionTitlesBatch_SingleSession(t *testing.T) {
 
 	sid := helperCreateSession(t, "/project", "claude", "My Title")
 
-	titles, err := service.GetSessionTitlesBatch([]string{sid})
+	titles, err := store.GetSessionTitlesBatch([]string{sid})
 	assert.NoError(t, err)
 	assert.Equal(t, "My Title", titles[sid])
 }
@@ -3639,7 +3641,7 @@ func TestGetSessionTitlesBatch_MultipleSessions(t *testing.T) {
 	sid1 := helperCreateSession(t, "/project", "claude", "Title 1")
 	sid2 := helperCreateSession(t, "/project", "codebuddy", "Title 2")
 
-	titles, err := service.GetSessionTitlesBatch([]string{sid1, sid2})
+	titles, err := store.GetSessionTitlesBatch([]string{sid1, sid2})
 	assert.NoError(t, err)
 	assert.Equal(t, "Title 1", titles[sid1])
 	assert.Equal(t, "Title 2", titles[sid2])
@@ -3653,7 +3655,7 @@ func TestGetSessionTitlesBatch_ExcludesEmptyTitles(t *testing.T) {
 	_, err := store.UnsafeDBForTest().Exec("UPDATE chat_sessions SET title = '' WHERE id = ?", sid)
 	assert.NoError(t, err)
 
-	titles, err := service.GetSessionTitlesBatch([]string{sid})
+	titles, err := store.GetSessionTitlesBatch([]string{sid})
 	assert.NoError(t, err)
 	_, ok := titles[sid]
 	assert.False(t, ok, "empty title should not be included")
@@ -3665,7 +3667,7 @@ func TestGetSessionTitlesBatch_ExcludesDeletedSessions(t *testing.T) {
 	sid := helperCreateSession(t, "/project", "claude", "To Delete")
 	_ = service.ArchiveSession("/project", "claude", sid)
 
-	titles, err := service.GetSessionTitlesBatch([]string{sid})
+	titles, err := store.GetSessionTitlesBatch([]string{sid})
 	assert.NoError(t, err)
 	_, ok := titles[sid]
 	assert.False(t, ok, "archived session should not appear in batch titles")
@@ -3674,7 +3676,7 @@ func TestGetSessionTitlesBatch_ExcludesDeletedSessions(t *testing.T) {
 func TestGetSessionTitlesBatch_NonExistentID(t *testing.T) {
 	setupDB(t)
 
-	titles, err := service.GetSessionTitlesBatch([]string{"non-existent-id"})
+	titles, err := store.GetSessionTitlesBatch([]string{"non-existent-id"})
 	assert.NoError(t, err)
 	_, ok := titles["non-existent-id"]
 	assert.False(t, ok, "non-existent ID should not appear in titles")
@@ -3689,7 +3691,7 @@ func TestGetSessionTitlesBatchIncludeArchived_IncludesArchivedSessions(t *testin
 	_ = service.ArchiveSession("/project", "claude", sid)
 
 	// Regular batch excludes archived sessions
-	titles, err := service.GetSessionTitlesBatch([]string{sid})
+	titles, err := store.GetSessionTitlesBatch([]string{sid})
 	assert.NoError(t, err)
 	_, ok := titles[sid]
 	assert.False(t, ok, "GetSessionTitlesBatch should exclude archived sessions")
@@ -3731,7 +3733,7 @@ func TestGetSessionFullInfo(t *testing.T) {
 	sid, err := service.CreateSession("/my/project", "claude", "Full Info Test", "my-agent", "gpt-4o", "user", "chat")
 	assert.NoError(t, err)
 
-	info := service.GetSessionFullInfo(sid)
+	info := store.GetSessionFullInfo(sid)
 	assert.NotNil(t, info)
 	assert.Equal(t, "claude", info.Backend)
 	assert.Equal(t, store.NormalizeProjectPath("/my/project"), info.ProjectPath)
@@ -3743,7 +3745,7 @@ func TestGetSessionFullInfo(t *testing.T) {
 func TestGetSessionFullInfo_NotFound(t *testing.T) {
 	_ = setupDB(t)
 
-	info := service.GetSessionFullInfo("nonexistent")
+	info := store.GetSessionFullInfo("nonexistent")
 	assert.Nil(t, info)
 }
 
@@ -3753,7 +3755,7 @@ func TestGetSessionFullInfo_Deleted(t *testing.T) {
 	sid, _ := service.CreateSession("/project", "claude", "Deleted", "claude", "", "default", "chat")
 	service.ArchiveSession("/project", "claude", sid)
 
-	info := service.GetSessionFullInfo(sid)
+	info := store.GetSessionFullInfo(sid)
 	assert.Nil(t, info)
 }
 
@@ -3927,7 +3929,7 @@ func TestMigrateMetadataFromContent_BackfillsFullColumns(t *testing.T) {
 	msgID, err := service.AddChatMessage("/project", "codebuddy", sid, "assistant", content, nil, false, "")
 	assert.NoError(t, err)
 
-	service.MigrateMetadataFromContent()
+	dbmig.MigrateMetadataFromContent()
 
 	var cacheHit, cacheMiss, cacheCreation int
 	var credit float64
@@ -4454,7 +4456,7 @@ func TestCreateSession_ExternalSessionIDEmpty(t *testing.T) {
 			assert.NoError(t, err)
 			assert.NotEmpty(t, sid)
 
-			extID := service.GetExternalSessionID(sid)
+			extID := store.GetExternalSessionID(sid)
 			assert.Equal(t, "", extID, "external_session_id should be empty for backend %s", backend)
 		})
 	}
@@ -4548,7 +4550,7 @@ func TestRestoreDeletedSession_PreservesChatHistory(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify restored session can be found by GetSessionBackend
-	backend := service.GetSessionBackend(sid)
+	backend := store.GetSessionBackend(sid)
 	assert.Equal(t, "claude", backend, "restored session should be visible via GetSessionBackend")
 
 	// Verify chat history is fully intact
@@ -4874,7 +4876,7 @@ func TestStreamingPrimitivesByID_ConcurrentStreamsOnOneTimeline(t *testing.T) {
 	wg.Wait()
 
 	// Each row must carry its OWN content, and both must be finalized.
-	msgs, err := service.GetMessagesBySessionIDRaw(sid)
+	msgs, err := store.GetMessagesBySessionIDRaw(sid)
 	assert.NoError(t, err)
 	byID := map[int64]string{}
 	streamingByID := map[int64]bool{}
@@ -4905,7 +4907,7 @@ func TestFinalizeStreamingMessageByID_NotStreamingIsNoop(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, int64(0), got, "finalizing a non-streaming row must be a no-op")
 
-	msgs, err := service.GetMessagesBySessionIDRaw(sid)
+	msgs, err := store.GetMessagesBySessionIDRaw(sid)
 	assert.NoError(t, err)
 	for _, m := range msgs {
 		if m.ID == id {
@@ -5107,14 +5109,14 @@ func TestGetSessionProjectPath(t *testing.T) {
 
 	sid := helperCreateSession(t, "/my/project", "claude", "Test")
 
-	path := service.GetSessionProjectPath(sid)
+	path := store.GetSessionProjectPath(sid)
 	assert.Equal(t, store.NormalizeProjectPath("/my/project"), path)
 }
 
 func TestGetSessionProjectPath_NonExistent(t *testing.T) {
 	setupDB(t)
 
-	path := service.GetSessionProjectPath("non-existent")
+	path := store.GetSessionProjectPath("non-existent")
 	assert.Equal(t, "", path)
 }
 
@@ -5124,7 +5126,7 @@ func TestGetSessionProjectPath_Archived(t *testing.T) {
 	sid := helperCreateSession(t, "/my/project", "claude", "Test")
 	_ = service.ArchiveSession("/my/project", "claude", sid)
 
-	path := service.GetSessionProjectPath(sid)
+	path := store.GetSessionProjectPath(sid)
 	assert.Equal(t, "", path, "archived session should return empty project path")
 }
 

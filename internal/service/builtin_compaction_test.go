@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
 )
 
@@ -150,7 +151,7 @@ func TestBuiltinTurn_RecordsCumulativeUsage(t *testing.T) {
 
 	backend := newBuiltinBackendForTest()
 	ch, err := backend.ExecuteStream(context.Background(), ai.ChatRequest{
-		AgentID: BuiltinAgentID,
+		AgentID: builtintask.BuiltinAgentID,
 		Prompt:  "read a.txt",
 		WorkDir: root,
 	})

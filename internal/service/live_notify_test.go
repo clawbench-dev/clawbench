@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 	"clawbench/internal/ws"
@@ -23,7 +24,7 @@ func meetingNotifyTestDB(t *testing.T) func() {
 			project_id INTEGER NOT NULL DEFAULT 0,
 			title TEXT NOT NULL DEFAULT ''
 		);
-	` + NotificationsDDL)
+	` + dbschema.NotificationsDDL)
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	store.SeedTestProjectsForTest(t)

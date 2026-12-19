@@ -57,7 +57,7 @@ func TestServeAISessionUpdate_MoveKeepsHistory(t *testing.T) {
 	assertOK(t, w)
 
 	// The conversation is now listed under the target project…
-	assert.Equal(t, store.NormalizeProjectPath(target), store.NormalizeProjectPath(service.GetSessionProjectPath(sessionID)))
+	assert.Equal(t, store.NormalizeProjectPath(target), store.NormalizeProjectPath(store.GetSessionProjectPath(sessionID)))
 	// …with its messages, and the message rows moved with it (otherwise the
 	// history query, which filters on both ids, would render it empty).
 	var msgProjectID int64
@@ -92,7 +92,7 @@ func TestServeAISessionUpdate_MoveRejectsUnregisteredProject(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertStatus(t, w, http.StatusUnprocessableEntity)
 
-	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(service.GetSessionProjectPath(sessionID)))
+	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(store.GetSessionProjectPath(sessionID)))
 }
 
 func TestServeAISessionUpdate_MoveRejectsRegisteredProjectWhoseDirectoryVanished(t *testing.T) {
@@ -114,7 +114,7 @@ func TestServeAISessionUpdate_MoveRejectsRegisteredProjectWhoseDirectoryVanished
 	w := callHandler(ServeAISessionUpdate, req)
 	assertStatus(t, w, http.StatusUnprocessableEntity)
 
-	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(service.GetSessionProjectPath(sessionID)))
+	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(store.GetSessionProjectPath(sessionID)))
 }
 
 func TestServeAISessionUpdate_MoveGroupMovesEveryMemberRow(t *testing.T) {
@@ -180,7 +180,7 @@ func TestServeAISessionUpdate_MoveGroupRefusesUnavailableMembers(t *testing.T) {
 	assert.Equal(t, "MoveMembersUnavailable", resp.MsgKey)
 	assert.Equal(t, []any{"Alice"}, resp.Detail["members"])
 
-	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(service.GetSessionProjectPath(groupID)))
+	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(store.GetSessionProjectPath(groupID)))
 }
 
 func TestServeAISessionUpdate_MoveRefusesTaskExecution(t *testing.T) {
@@ -202,7 +202,7 @@ func TestServeAISessionUpdate_MoveRefusesTaskExecution(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "MoveNotAllowed", resp["msgKey"])
 
-	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(service.GetSessionProjectPath(sessionID)))
+	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(store.GetSessionProjectPath(sessionID)))
 }
 
 // memberIDs lists the member row ids (the host row is included).
@@ -227,7 +227,7 @@ func TestServeAISessionUpdate_MoveSameProjectIsNoOp(t *testing.T) {
 	req = withProjectCookie(req, env.ProjectDir)
 	w := callHandler(ServeAISessionUpdate, req)
 	assertOK(t, w)
-	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(service.GetSessionProjectPath(sessionID)))
+	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(store.GetSessionProjectPath(sessionID)))
 }
 
 func TestServeAISessionUpdate_MoveRefusesWhileMessageStreaming(t *testing.T) {
@@ -253,7 +253,7 @@ func TestServeAISessionUpdate_MoveRefusesWhileMessageStreaming(t *testing.T) {
 	assertStatus(t, w, http.StatusConflict)
 
 	// Nothing moved: the half-written reply must keep its old attribution.
-	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(service.GetSessionProjectPath(sessionID)))
+	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(store.GetSessionProjectPath(sessionID)))
 	var msgProjectID int64
 	require.NoError(t, env.DB().QueryRow(
 		"SELECT project_id FROM chat_history WHERE session_id = ?", sessionID,
@@ -277,7 +277,7 @@ func TestServeAISessionUpdate_MoveRejectsEmptyPath(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertStatus(t, w, http.StatusUnprocessableEntity)
 
-	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(service.GetSessionProjectPath(sessionID)))
+	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(store.GetSessionProjectPath(sessionID)))
 }
 
 // Anything that is not one of the three known move errors is a genuine write
@@ -315,7 +315,7 @@ func TestServeAISessionUpdate_MoveRejectsRegisteredProjectOutsideRootPaths(t *te
 	assertStatus(t, w, http.StatusUnprocessableEntity)
 	assertErrorMsgKey(t, w, "MoveTargetInvalid")
 
-	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(service.GetSessionProjectPath(sessionID)))
+	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(store.GetSessionProjectPath(sessionID)))
 }
 
 func TestServeAISessionUpdate_MoveRunningChatReportsSessionRunning(t *testing.T) {
@@ -425,7 +425,7 @@ func TestServeAISessionUpdate_MoveRefusesProjectScopedChatAgent(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "Claude Scoped", resp.Detail["Agent"])
 
-	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(service.GetSessionProjectPath(sessionID)))
+	assert.Equal(t, store.NormalizeProjectPath(env.ProjectDir), store.NormalizeProjectPath(store.GetSessionProjectPath(sessionID)))
 }
 
 // stubSessionRunning forces IsSessionRunning to report true for one session

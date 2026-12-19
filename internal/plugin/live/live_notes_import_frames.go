@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"clawbench/internal/filex"
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 )
 
 const (
@@ -81,7 +81,7 @@ func extractImportFrames(ctx context.Context, video, dir string, limit int) ([]i
 		filepath.Join(dir, "frame-%04d.jpg"),
 	)
 	if runErr != nil {
-		return nil, fmt.Errorf("%w: %s", service.ErrLiveNoteImport, lastLogLine(string(stderr), runErr))
+		return nil, fmt.Errorf("%w: %s", livenotes.ErrLiveNoteImport, lastLogLine(string(stderr), runErr))
 	}
 
 	times := parseSceneTimes(string(cmdOut))
@@ -97,7 +97,7 @@ func extractImportFrames(ctx context.Context, video, dir string, limit int) ([]i
 	// and prints one line per frame it passes through. A mismatch means the
 	// filter chain changed shape, and guessing would attach wrong timestamps.
 	if len(times) != len(files) {
-		return nil, fmt.Errorf("%w: %d frames but %d timestamps", service.ErrLiveNoteImport, len(files), len(times))
+		return nil, fmt.Errorf("%w: %d frames but %d timestamps", livenotes.ErrLiveNoteImport, len(files), len(times))
 	}
 	picked := pickSceneFrames(times, limit)
 	out := make([]importFrame, 0, len(picked))
@@ -197,7 +197,7 @@ func saveImportFrames(
 	ctx context.Context,
 	token string,
 	projectID int64,
-	paths service.LiveNotesPaths,
+	paths livenotes.LiveNotesPaths,
 	startedAt int64,
 	frames []importFrame,
 ) {
@@ -208,16 +208,16 @@ func saveImportFrames(
 			continue
 		}
 		at := startedAt + frame.OffsetMS
-		name, err := service.SaveLiveNoteShot(paths, at, service.LiveNoteShotReasonChange, "jpg", data)
+		name, err := livenotes.SaveLiveNoteShot(paths, at, livenotes.LiveNoteShotReasonChange, "jpg", data)
 		if err != nil {
 			slog.Warn("live notes: save extracted frame failed", "err", err)
 			continue
 		}
 		width, height := imageSize(data)
 		sum := sha256.Sum256(data)
-		_, err = service.AppendLiveNoteShot(ctx, token, projectID, service.LiveNoteShot{
+		_, err = livenotes.AppendLiveNoteShot(ctx, token, projectID, livenotes.LiveNoteShot{
 			At:       at,
-			Reason:   service.LiveNoteShotReasonChange,
+			Reason:   livenotes.LiveNoteShotReasonChange,
 			FileName: name,
 			Width:    width,
 			Height:   height,
@@ -225,7 +225,7 @@ func saveImportFrames(
 		}, fmt.Sprintf("import-%d", i), hex.EncodeToString(sum[:8]))
 		if err != nil {
 			slog.Warn("live notes: record extracted frame failed", "err", err)
-			_ = service.DeleteLiveNoteShotFile(paths, name)
+			_ = livenotes.DeleteLiveNoteShotFile(paths, name)
 		}
 	}
 }
@@ -324,7 +324,7 @@ func extractAndSaveFrames(
 	parent context.Context,
 	token string,
 	projectID int64,
-	paths service.LiveNotesPaths,
+	paths livenotes.LiveNotesPaths,
 	startedAt int64,
 	video string,
 ) {

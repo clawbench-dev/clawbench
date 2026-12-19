@@ -16,7 +16,7 @@ import (
 	mailcore "clawbench/internal/mail"
 	"clawbench/internal/mailstore"
 	"clawbench/internal/mailtrans"
-	"clawbench/internal/service"
+	"clawbench/internal/mailwork"
 )
 
 // JSON keys reused across the mail endpoints. The generic ones already exist in
@@ -55,13 +55,13 @@ func ServeMailPresets(w http.ResponseWriter, r *http.Request) {
 func ServeMailAccounts(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		accounts, err := service.ListMailAccounts()
+		accounts, err := mailstore.ListMailAccounts()
 		if err != nil {
 			writeMailError(w, r, err)
 			return
 		}
 		if accounts == nil {
-			accounts = []service.MailAccount{}
+			accounts = []mailstore.MailAccount{}
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{jsonMailAccounts: accounts})
 	case http.MethodPost:
@@ -74,7 +74,7 @@ func ServeMailAccounts(w http.ResponseWriter, r *http.Request) {
 			writeMailError(w, r, err)
 			return
 		}
-		created, err := service.CreateMailAccount(acc)
+		created, err := mailstore.CreateMailAccount(acc)
 		if err != nil {
 			writeMailError(w, r, err)
 			return
@@ -108,7 +108,7 @@ func ServeMailAccountSubRoutes(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		acc, err := service.GetMailAccount(id)
+		acc, err := mailstore.GetMailAccount(id)
 		if err != nil {
 			writeMailError(w, r, err)
 			return
@@ -129,18 +129,18 @@ func ServeMailAccountSubRoutes(w http.ResponseWriter, r *http.Request) {
 			writeMailError(w, r, err)
 			return
 		}
-		updated, err := service.UpdateMailAccount(acc)
+		updated, err := mailstore.UpdateMailAccount(acc)
 		if err != nil {
 			writeMailError(w, r, err)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{jsonMailAccount: updated})
 	case http.MethodDelete:
-		if err := service.DeleteMailAccount(id); err != nil {
+		if err := mailstore.DeleteMailAccount(id); err != nil {
 			writeMailError(w, r, err)
 			return
 		}
-		service.DeleteMailAccountAttachmentFiles(id)
+		mailwork.DeleteMailAccountAttachmentFiles(id)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:
 		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
@@ -163,12 +163,12 @@ type mailAccountRequest struct {
 	SortOrder    int    `json:"sortOrder"`
 }
 
-func (r mailAccountRequest) toAccount() service.MailAccount {
+func (r mailAccountRequest) toAccount() mailstore.MailAccount {
 	enabled := true
 	if r.Enabled != nil {
 		enabled = *r.Enabled
 	}
-	acc := service.MailAccount{
+	acc := mailstore.MailAccount{
 		Name:         strings.TrimSpace(r.Name),
 		Email:        strings.TrimSpace(r.Email),
 		Username:     strings.TrimSpace(r.Username),
@@ -204,12 +204,12 @@ func (r mailAccountRequest) toAccount() service.MailAccount {
 	return acc
 }
 
-func validateMailAccount(a service.MailAccount) error {
+func validateMailAccount(a mailstore.MailAccount) error {
 	if a.Email == "" || !strings.Contains(a.Email, "@") {
-		return service.ErrMailAccountInvalid
+		return mailwork.ErrMailAccountInvalid
 	}
 	if a.IMAPHost == "" || a.SMTPHost == "" {
-		return service.ErrMailAccountInvalid
+		return mailwork.ErrMailAccountInvalid
 	}
 	return nil
 }
@@ -218,7 +218,7 @@ func serveMailAccountTest(w http.ResponseWriter, r *http.Request, id int64) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	if err := service.TestMailAccount(r.Context(), id); err != nil {
+	if err := mailwork.TestMailAccount(r.Context(), id); err != nil {
 		writeMailError(w, r, err)
 		return
 	}
@@ -229,7 +229,7 @@ func serveMailAccountSync(w http.ResponseWriter, r *http.Request, id int64) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	result, err := service.SyncMailAccount(r.Context(), id)
+	result, err := mailwork.SyncMailAccount(r.Context(), id)
 	if err != nil {
 		writeMailError(w, r, err)
 		return
@@ -249,13 +249,13 @@ func ServeMailFolders(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
 	}
-	folders, err := service.ListMailFolders(accountID)
+	folders, err := mailstore.ListMailFolders(accountID)
 	if err != nil {
 		writeMailError(w, r, err)
 		return
 	}
 	if folders == nil {
-		folders = []service.MailFolder{}
+		folders = []mailstore.MailFolder{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"folders": folders})
 }
@@ -275,7 +275,7 @@ func ServeMailMessages(w http.ResponseWriter, r *http.Request) {
 	beforeAt, _ := strconv.ParseInt(q.Get("beforeAt"), 10, 64)
 	beforeID, _ := strconv.ParseInt(q.Get("beforeId"), 10, 64)
 
-	msgs, err := service.ListMailMessages(service.MailMessageFilter{
+	msgs, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{
 		FolderID: folderID,
 		Limit:    limit,
 		BeforeAt: beforeAt,
@@ -287,11 +287,11 @@ func ServeMailMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if msgs == nil {
-		msgs = []service.MailMessage{}
+		msgs = []mailstore.MailMessage{}
 	}
-	cached, _ := service.MailFolderCachedCount(folderID)
+	cached, _ := mailstore.MailFolderCachedCount(folderID)
 	hasMore := false
-	if folder, ferr := service.GetMailFolder(folderID); ferr == nil {
+	if folder, ferr := mailstore.GetMailFolder(folderID); ferr == nil {
 		hasMore = cached < folder.Total
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{strMessages: msgs, jsonHasMore: hasMore})
@@ -311,24 +311,24 @@ func ServeMailFolderSubRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sub == "read-all" {
-		if rerr := service.MarkMailFolderRead(r.Context(), id); rerr != nil {
+		if rerr := mailwork.MarkMailFolderRead(r.Context(), id); rerr != nil {
 			writeMailError(w, r, rerr)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
-	msgs, err := service.FetchOlderMailMessages(r.Context(), id)
+	msgs, err := mailwork.FetchOlderMailMessages(r.Context(), id)
 	if err != nil {
 		writeMailError(w, r, err)
 		return
 	}
 	if msgs == nil {
-		msgs = []service.MailMessage{}
+		msgs = []mailstore.MailMessage{}
 	}
-	cached, _ := service.MailFolderCachedCount(id)
+	cached, _ := mailstore.MailFolderCachedCount(id)
 	hasMore := false
-	if folder, ferr := service.GetMailFolder(id); ferr == nil {
+	if folder, ferr := mailstore.GetMailFolder(id); ferr == nil {
 		hasMore = cached < folder.Total
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{strMessages: msgs, jsonHasMore: hasMore})
@@ -374,7 +374,7 @@ func serveMailMessageDetail(w http.ResponseWriter, r *http.Request, id int64) {
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	detail, err := service.GetMailMessageDetail(r.Context(), id, true)
+	detail, err := mailwork.GetMailMessageDetail(r.Context(), id, true)
 	if err != nil {
 		writeMailError(w, r, err)
 		return
@@ -388,7 +388,7 @@ var cidRe = regexp.MustCompile(`(?i)cid:([^"'\s)<>]+)`)
 // rewriteCidURLs points inline images at the attachment endpoint. Doing it on
 // the server keeps the browser from ever seeing a cid: URL it cannot resolve,
 // and the mapping stays next to the attachment ids.
-func rewriteCidURLs(htmlBody string, messageID int64, atts []service.MailAttachment) string {
+func rewriteCidURLs(htmlBody string, messageID int64, atts []mailstore.MailAttachment) string {
 	if htmlBody == "" || !strings.Contains(strings.ToLower(htmlBody), "cid:") {
 		return htmlBody
 	}
@@ -411,11 +411,11 @@ func serveMailMessageFlags(w http.ResponseWriter, r *http.Request, id int64) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	var patch service.MailFlagPatch
+	var patch mailwork.MailFlagPatch
 	if !httpx.DecodeJSON(w, r, &patch) {
 		return
 	}
-	msg, err := service.SetMailMessageFlags(r.Context(), id, patch)
+	msg, err := mailwork.SetMailMessageFlags(r.Context(), id, patch)
 	if err != nil {
 		writeMailError(w, r, err)
 		return
@@ -433,7 +433,7 @@ func serveMailMessageMove(w http.ResponseWriter, r *http.Request, id int64) {
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
-	if err := service.MoveMailMessage(r.Context(), id, req.FolderID); err != nil {
+	if err := mailwork.MoveMailMessage(r.Context(), id, req.FolderID); err != nil {
 		writeMailError(w, r, err)
 		return
 	}
@@ -448,7 +448,7 @@ func serveMailMessageDelete(w http.ResponseWriter, r *http.Request, id int64) {
 		Permanent bool `json:"permanent"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	if err := service.DeleteMailMessage(r.Context(), id, req.Permanent); err != nil {
+	if err := mailwork.DeleteMailMessage(r.Context(), id, req.Permanent); err != nil {
 		writeMailError(w, r, err)
 		return
 	}
@@ -459,7 +459,7 @@ func serveMailReplyContext(w http.ResponseWriter, r *http.Request, id int64) {
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	ctx, err := service.BuildMailReplyContext(id, r.URL.Query().Get("mode"))
+	ctx, err := mailwork.BuildMailReplyContext(id, r.URL.Query().Get("mode"))
 	if err != nil {
 		writeMailError(w, r, err)
 		return
@@ -530,7 +530,7 @@ func serveMailAttachment(w http.ResponseWriter, r *http.Request, messageID, attI
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	att, path, err := service.OpenMailAttachment(r.Context(), attID)
+	att, path, err := mailwork.OpenMailAttachment(r.Context(), attID)
 	if err != nil {
 		writeMailError(w, r, err)
 		return
@@ -566,13 +566,13 @@ func ServeMailUnread(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	accounts, total, err := service.MailUnreadTotals()
+	accounts, total, err := mailstore.MailUnreadTotals()
 	if err != nil {
 		writeMailError(w, r, err)
 		return
 	}
 	if accounts == nil {
-		accounts = []service.MailUnreadSummary{}
+		accounts = []mailstore.MailUnreadSummary{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{jsonMailAccounts: accounts, jsonTotal: total})
 }
@@ -582,11 +582,11 @@ func ServeMailSend(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	var req service.MailSendRequest
+	var req mailwork.MailSendRequest
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
-	if err := service.SendMail(r.Context(), req); err != nil {
+	if err := mailwork.SendMail(r.Context(), req); err != nil {
 		writeMailError(w, r, err)
 		return
 	}
@@ -602,22 +602,22 @@ func ServeMailDrafts(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 			return
 		}
-		drafts, err := service.ListMailDrafts(accountID)
+		drafts, err := mailstore.ListMailDrafts(accountID)
 		if err != nil {
 			writeMailError(w, r, err)
 			return
 		}
 		if drafts == nil {
-			drafts = []service.MailDraft{}
+			drafts = []mailstore.MailDraft{}
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"drafts": drafts})
 	case http.MethodPost:
-		var d service.MailDraft
+		var d mailstore.MailDraft
 		if !httpx.DecodeJSON(w, r, &d) {
 			return
 		}
 		d.ID = 0
-		saved, err := service.SaveMailDraft(d)
+		saved, err := mailstore.SaveMailDraft(d)
 		if err != nil {
 			writeMailError(w, r, err)
 			return
@@ -637,19 +637,19 @@ func ServeMailDraftSubRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodPatch, http.MethodPut:
-		var d service.MailDraft
+		var d mailstore.MailDraft
 		if !httpx.DecodeJSON(w, r, &d) {
 			return
 		}
 		d.ID = id
-		saved, err := service.SaveMailDraft(d)
+		saved, err := mailstore.SaveMailDraft(d)
 		if err != nil {
 			writeMailError(w, r, err)
 			return
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"draft": saved})
 	case http.MethodDelete:
-		if err := service.DeleteMailDraft(id); err != nil {
+		if err := mailstore.DeleteMailDraft(id); err != nil {
 			writeMailError(w, r, err)
 			return
 		}
@@ -665,23 +665,23 @@ func ServeMailDraftSubRoutes(w http.ResponseWriter, r *http.Request) {
 // can say "wrong password" instead of dumping an IMAP protocol line.
 func writeMailError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, service.ErrMailAccountNotFound),
-		errors.Is(err, service.ErrMailMessageNotFound),
-		errors.Is(err, service.ErrMailFolderNotFound),
-		errors.Is(err, service.ErrMailDraftNotFound),
-		errors.Is(err, service.ErrMailAttachmentNotFound):
+	case errors.Is(err, mailstore.ErrMailAccountNotFound),
+		errors.Is(err, mailstore.ErrMailMessageNotFound),
+		errors.Is(err, mailstore.ErrMailFolderNotFound),
+		errors.Is(err, mailstore.ErrMailDraftNotFound),
+		errors.Is(err, mailstore.ErrMailAttachmentNotFound):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
-	case errors.Is(err, service.ErrMailAccountInvalid):
+	case errors.Is(err, mailwork.ErrMailAccountInvalid):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MailAccountInvalid")
-	case errors.Is(err, service.ErrMailSyncBusy):
+	case errors.Is(err, mailwork.ErrMailSyncBusy):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "MailSyncBusy")
-	case errors.Is(err, service.ErrMailNoRecipients):
+	case errors.Is(err, mailwork.ErrMailNoRecipients):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MailNoRecipients")
-	case errors.Is(err, service.ErrMailAttachmentMissing):
+	case errors.Is(err, mailwork.ErrMailAttachmentMissing):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
-	case errors.Is(err, service.ErrMailAttachmentTooLarge):
+	case errors.Is(err, mailwork.ErrMailAttachmentTooLarge):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MailAttachmentTooLarge",
-			map[string]any{"MaxMB": service.MailMaxAttachmentBytes() / (1024 * 1024)})
+			map[string]any{"MaxMB": mailwork.MailMaxAttachmentBytes() / (1024 * 1024)})
 	default:
 		if writeMailTranslateError(w, r, err) {
 			return

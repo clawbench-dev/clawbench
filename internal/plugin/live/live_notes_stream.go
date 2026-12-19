@@ -13,7 +13,7 @@ import (
 	"clawbench/internal/textutil"
 
 	"clawbench/internal/httpx"
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/sharecore"
 	"clawbench/internal/stt"
 	"clawbench/internal/ws"
@@ -462,14 +462,14 @@ func (n *notesStreamRelay) storeLine(ctx context.Context, text string, startedAt
 		return
 	}
 
-	seg := service.LiveNoteSegment{
+	seg := livenotes.LiveNoteSegment{
 		Channel:    n.channel,
 		Speaker:    n.speaker,
 		StartedAt:  startedAt.UnixMilli(),
 		DurationMS: capInt64(duration, liveNoteSegmentMaxDurationMS),
 		Text:       textutil.TruncateRunes(text, liveNoteTextMaxRunes, "…"),
 	}
-	id, err := service.AppendLiveNoteSegment(ctx, n.token, n.projectID, seg)
+	id, err := livenotes.AppendLiveNoteSegment(ctx, n.token, n.projectID, seg)
 	if err != nil {
 		slog.Error("live notes stream: append failed", "err", err)
 		return

@@ -1016,7 +1016,7 @@ func TestSessionExecutor_CaptureExternalSessionID(t *testing.T) {
 	executor.captureExternalSessionID("ext-123")
 
 	// Verify it was persisted
-	extID := GetExternalSessionID(sid)
+	extID := store.GetExternalSessionID(sid)
 	if extID != "ext-123" {
 		t.Fatalf("expected external_session_id='ext-123', got %q", extID)
 	}
@@ -1596,7 +1596,7 @@ func TestSessionExecutor_RunWithChannel_SessionCapture(t *testing.T) {
 	}
 
 	// Verify external session ID was persisted
-	extID := GetExternalSessionID(sid)
+	extID := store.GetExternalSessionID(sid)
 	if extID != "ext-captured-456" {
 		t.Fatalf("expected external_session_id='ext-captured-456', got %q", extID)
 	}
@@ -1639,7 +1639,7 @@ func TestSessionExecutor_RunWithChannel_SessionCaptureFromMetadata(t *testing.T)
 	}
 
 	// Verify external session ID from metadata was persisted
-	extID := GetExternalSessionID(sid)
+	extID := store.GetExternalSessionID(sid)
 	if extID != "ext-from-meta-789" {
 		t.Fatalf("expected external_session_id='ext-from-meta-789', got %q", extID)
 	}

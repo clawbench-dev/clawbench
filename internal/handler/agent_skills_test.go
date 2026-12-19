@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/skill"
 	"clawbench/internal/store"
 
@@ -51,9 +51,9 @@ func setupAgentSkillEnv(t *testing.T) {
 	// Persist them like production agents and publish from the DB, so the PATCH
 	// path is exercised end to end (a handler that only mutates the in-memory
 	// copy would otherwise look correct).
-	require.NoError(t, service.SaveAgent(store.WriteDB(), me))
-	require.NoError(t, service.SaveAgent(store.WriteDB(), them))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), me))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), them))
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	writeHandlerSkill(t, own, "builtin-one")
 	writeHandlerSkill(t, other, "theirs")
@@ -170,7 +170,7 @@ func TestServeAgentSkills_PatchNormalizesWhitelist(t *testing.T) {
 	// The value must survive a DB round-trip, not just the in-memory publish:
 	// agentstore and model.refresh are two separate loaders, and missing either
 	// one is silent.
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 	stored := model.GetAgent("me")
 	require.NotNil(t, stored)
 	assert.Equal(t, []string{"theirs", "user-skill"}, stored.SkillAllow)
@@ -290,7 +290,7 @@ func TestServeAgentSkills_PatchUnpickedPersistsAndStopsInjection(t *testing.T) {
 
 	// The value must survive a DB round-trip: agentstore and model.refresh are
 	// two separate loaders, and missing either one is silent.
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 	stored := model.GetAgent("me")
 	require.NotNil(t, stored)
 	assert.Equal(t, []string{"user-skill"}, stored.SkillUnpicked)

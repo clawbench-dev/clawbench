@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -150,8 +150,8 @@ func TestServeLiveNotesImport_CreatesRecordAndReportsFailure(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp struct {
-		Token   string                `json:"token"`
-		Session service.MeetingRecord `json:"session"`
+		Token   string                  `json:"token"`
+		Session livenotes.MeetingRecord `json:"session"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.Len(t, resp.Token, 32)
@@ -163,16 +163,16 @@ func TestServeLiveNotesImport_CreatesRecordAndReportsFailure(t *testing.T) {
 
 	// The conversion runs detached; wait for it to settle on the record.
 	require.Eventually(t, func() bool {
-		states, err := service.ArtifactStatesForToken(resp.Token)
-		return err == nil && states[service.ArtifactTranscript].JobStatus == service.ArtifactJobFailed
+		states, err := livenotes.ArtifactStatesForToken(resp.Token)
+		return err == nil && states[livenotes.ArtifactTranscript].JobStatus == livenotes.ArtifactJobFailed
 	}, 5*time.Second, 20*time.Millisecond)
-	states, err := service.ArtifactStatesForToken(resp.Token)
+	states, err := livenotes.ArtifactStatesForToken(resp.Token)
 	require.NoError(t, err)
-	assert.Equal(t, service.ArtifactErrImport, states[service.ArtifactTranscript].ErrorCode)
+	assert.Equal(t, livenotes.ArtifactErrImport, states[livenotes.ArtifactTranscript].ErrorCode)
 
 	// A failed import must still be closed: an open record reads as 进行中 and
 	// the footer would offer to join it.
-	record, ok, err := service.GetMeetingRecord(project, pid, resp.Token)
+	record, ok, err := livenotes.GetMeetingRecord(project, pid, resp.Token)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Greater(t, record.EndedAt, int64(0))
@@ -185,7 +185,7 @@ func TestRunLiveNoteImport_TranscribesConvertedRecording(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	startedAt := int64(1_700_000_000_000)
-	paths, err := service.EnsureMeetingDir("importtoken0000000000000000000001", pid, project, "导入", startedAt)
+	paths, err := livenotes.EnsureMeetingDir("importtoken0000000000000000000001", pid, project, "导入", startedAt)
 	require.NoError(t, err)
 
 	stubTranscode(t, func(_ context.Context, _ string, dst string) (int64, error) {
@@ -200,16 +200,16 @@ func TestRunLiveNoteImport_TranscribesConvertedRecording(t *testing.T) {
 	runLiveNoteImport(
 		"importtoken0000000000000000000001", pid, project, "导入", startedAt, paths,
 		src, "",
-		[]service.RegenStep{{
-			Kind: service.ArtifactTranscript, Mode: service.RegenModeASR, Reason: service.RegenReasonTarget,
+		[]livenotes.RegenStep{{
+			Kind: livenotes.ArtifactTranscript, Mode: livenotes.RegenModeASR, Reason: livenotes.RegenReasonTarget,
 		}},
 	)
 
 	assert.Equal(t, 2, stub.Calls(), "a 30s recording is two 20s windows")
-	segments, err := service.ListLiveNoteSegments("importtoken0000000000000000000001", 0)
+	segments, err := livenotes.ListLiveNoteSegments("importtoken0000000000000000000001", 0)
 	require.NoError(t, err)
 	require.Len(t, segments, 2)
-	assert.Equal(t, service.LiveNoteMixChannel, segments[0].Channel)
+	assert.Equal(t, livenotes.LiveNoteMixChannel, segments[0].Channel)
 	assert.Equal(t, startedAt, segments[0].StartedAt)
 	assert.Equal(t, startedAt+25_000, segments[1].StartedAt)
 	assert.Equal(t, "导入后的转写", segments[0].Text)
@@ -223,7 +223,7 @@ func TestRunLiveNoteImport_TranscribesConvertedRecording(t *testing.T) {
 
 	// The finish line is stamped by the handler (a dropped file is never a live
 	// meeting); this pipeline only owns the artifacts.
-	_, _, err = service.GetLiveNote("importtoken0000000000000000000001")
+	_, _, err = livenotes.GetLiveNote("importtoken0000000000000000000001")
 	require.NoError(t, err)
 }
 
@@ -234,15 +234,15 @@ func TestLiveNoteImportPlan_FollowsTheProofreadSetting(t *testing.T) {
 	model.ConfigInstance.Meeting.Proofread = true
 	plan := liveNoteImportPlan()
 	require.Len(t, plan, 3)
-	assert.Equal(t, service.ArtifactTranscript, plan[0].Kind)
-	assert.Equal(t, service.RegenModeASR, plan[0].Mode, "an import has no segments to render")
-	assert.Equal(t, service.ArtifactRevised, plan[1].Kind)
-	assert.Equal(t, service.ArtifactMinutes, plan[2].Kind)
+	assert.Equal(t, livenotes.ArtifactTranscript, plan[0].Kind)
+	assert.Equal(t, livenotes.RegenModeASR, plan[0].Mode, "an import has no segments to render")
+	assert.Equal(t, livenotes.ArtifactRevised, plan[1].Kind)
+	assert.Equal(t, livenotes.ArtifactMinutes, plan[2].Kind)
 
 	model.ConfigInstance.Meeting.Proofread = false
 	plan = liveNoteImportPlan()
 	require.Len(t, plan, 2)
-	assert.Equal(t, service.ArtifactMinutes, plan[1].Kind)
+	assert.Equal(t, livenotes.ArtifactMinutes, plan[1].Kind)
 }
 
 func TestLiveNoteImportTitle(t *testing.T) {
@@ -282,7 +282,7 @@ func TestFFmpegTranscode_ProducesSplittableWebM(t *testing.T) {
 	require.NoError(t, err)
 	assert.InDelta(t, 6000, duration, 500)
 
-	chunks, err := service.SplitLiveNoteAudio(dst, 2_000)
+	chunks, err := livenotes.SplitLiveNoteAudio(dst, 2_000)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(chunks), 2)
 	assert.NotEmpty(t, chunks[0].WebM)
@@ -452,13 +452,13 @@ func TestServeLiveNotesImport_KeepsTheRecording(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp struct {
-		Token   string                `json:"token"`
-		Session service.MeetingRecord `json:"session"`
+		Token   string                  `json:"token"`
+		Session livenotes.MeetingRecord `json:"session"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.NotEmpty(t, resp.Session.Dir)
 
-	dir := service.MeetingDirPath(project, resp.Session.Dir)
+	dir := livenotes.MeetingDirPath(project, resp.Session.Dir)
 	kept, err := os.ReadFile(filepath.Join(dir, "访谈 原片.mp4"))
 	require.NoError(t, err, "the dropped file must be inside the meeting folder")
 	assert.Equal(t, payload, kept)
@@ -477,8 +477,8 @@ func TestServeLiveNotesImport_KeepsTheRecording(t *testing.T) {
 	// SetArtifactFailed after teardown and panic on the nil write handle,
 	// killing the whole test binary.
 	require.Eventually(t, func() bool {
-		states, err := service.ArtifactStatesForToken(resp.Token)
-		return err == nil && states[service.ArtifactTranscript].JobStatus == service.ArtifactJobFailed
+		states, err := livenotes.ArtifactStatesForToken(resp.Token)
+		return err == nil && states[livenotes.ArtifactTranscript].JobStatus == livenotes.ArtifactJobFailed
 	}, 5*time.Second, 20*time.Millisecond)
 }
 
@@ -493,7 +493,7 @@ func TestRunLiveNoteImport_CapturesKeyFrames(t *testing.T) {
 	pid := cacheProjectID(t, project)
 	startedAt := int64(1_700_000_000_000)
 	token := "importtoken0000000000000000000002"
-	paths, err := service.EnsureMeetingDir(token, pid, project, "录屏", startedAt)
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "录屏", startedAt)
 	require.NoError(t, err)
 
 	video := filepath.Join(paths.Dir, "screen.mp4")
@@ -511,14 +511,14 @@ func TestRunLiveNoteImport_CapturesKeyFrames(t *testing.T) {
 	withCountingSTT(t, stub)
 
 	runLiveNoteImport(token, pid, project, "录屏", startedAt, paths, video, "",
-		[]service.RegenStep{{
-			Kind: service.ArtifactTranscript, Mode: service.RegenModeASR, Reason: service.RegenReasonTarget,
+		[]livenotes.RegenStep{{
+			Kind: livenotes.ArtifactTranscript, Mode: livenotes.RegenModeASR, Reason: livenotes.RegenReasonTarget,
 		}})
 
-	shots, err := service.ListLiveNoteShots(token)
+	shots, err := livenotes.ListLiveNoteShots(token)
 	require.NoError(t, err)
 	require.Len(t, shots, 2, "the opening frame plus the hard cut")
-	assert.Equal(t, service.LiveNoteShotReasonChange, shots[0].Reason)
+	assert.Equal(t, livenotes.LiveNoteShotReasonChange, shots[0].Reason)
 	assert.Equal(t, startedAt, shots[0].At)
 	assert.InDelta(t, startedAt+16_000, shots[1].At, 500)
 	assert.Greater(t, shots[0].Width, 0)

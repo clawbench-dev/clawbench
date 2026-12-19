@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/store"
 	"clawbench/internal/ws"
 )
 
@@ -352,7 +353,7 @@ func emitBackgroundTurnTerminal(timeline string, result RunResult) {
 // non-blocking, so the frames are dropped rather than blocking the agent.
 func resolveBackgroundTurnTarget(sessionID string) (backgroundTurnTarget, bool) {
 	projectPath := GetSessionProjectPathAnyPath(sessionID)
-	backend := GetSessionBackend(sessionID)
+	backend := store.GetSessionBackend(sessionID)
 	if projectPath == "" || backend == "" {
 		slog.Info("background turn: session unavailable, dropping agent-initiated turn",
 			"session", sessionID, "backend", backend)

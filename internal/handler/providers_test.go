@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -85,7 +86,7 @@ func TestProvidersAPI_ListCarriesAgentNames(t *testing.T) {
 		Name: "Named", Protocol: model.ProviderProtocolAnthropic, APIKey: "sk-hidden",
 	})
 	require.NoError(t, err)
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "a1", Name: "Writer", Backend: "claude", ProviderID: &p.ID,
 	}))
 
@@ -137,7 +138,7 @@ func TestProvidersAPI_DeleteInUseConflicts(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{Name: "InUse", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "a1", Name: "A1", Backend: "claude", ProviderID: &p.ID,
 	}))
 
@@ -154,7 +155,7 @@ func TestProvidersAPI_DeleteDetachesReferencedAgents(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{Name: "Detach", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "a1", Name: "A1", Backend: "claude", ProviderID: &p.ID,
 	}))
 
@@ -1190,7 +1191,7 @@ func TestProvidersAPI_ProtocolConflictNamesAgents(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{Name: "P", Protocol: model.ProviderProtocolAnthropic, APIKey: "k"})
 	require.NoError(t, err)
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "claude-a", Name: "Claude Agent", Backend: "claude", ProviderID: &p.ID,
 	}))
 

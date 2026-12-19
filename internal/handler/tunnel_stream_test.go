@@ -16,7 +16,7 @@ import (
 
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/tunnel"
 
 	"github.com/stretchr/testify/assert"
@@ -40,8 +40,8 @@ func setupTunnelTest(t *testing.T) (string, func()) {
 	env, teardown := setupTestEnv(t)
 	_ = env
 
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0) // default allowed_ports = 1024-65535
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0) // default allowed_ports = 1024-65535
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/tunnel/stream", middleware.Auth(TunnelStream))
@@ -54,8 +54,8 @@ func setupTunnelTest(t *testing.T) (string, func()) {
 
 	cleanup := func() {
 		server.Close()
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 		teardown()
 	}
 	return server.URL, cleanup
@@ -182,9 +182,9 @@ func TestTunnelStream_NilProxyServiceIsUnavailable(t *testing.T) {
 	url, cleanup := setupTunnelTest(t)
 	defer cleanup()
 
-	orig := service.ProxyService
-	service.ProxyService = nil
-	defer func() { service.ProxyService = orig }()
+	orig := portregistry.ProxyService
+	portregistry.ProxyService = nil
+	defer func() { portregistry.ProxyService = orig }()
 
 	req, err := http.NewRequest(http.MethodPost, streamURL(url, "127.0.0.1", 8080), bytes.NewReader(nil))
 	require.NoError(t, err)
@@ -200,7 +200,7 @@ func TestTunnelStream_DisallowedPortIsForbidden(t *testing.T) {
 	url, cleanup := setupTunnelTest(t)
 	defer cleanup()
 
-	service.ProxyService.SetAllowedPorts("3000-4000")
+	portregistry.ProxyService.SetAllowedPorts("3000-4000")
 
 	req, err := http.NewRequest(http.MethodPost, streamURL(url, "127.0.0.1", 9999), bytes.NewReader(nil))
 	require.NoError(t, err)
@@ -792,7 +792,7 @@ func TestTunnelStream_RegisteredPortWorks(t *testing.T) {
 	defer cleanup()
 
 	echoPort := startTunnelEchoServer(t)
-	_, err := service.ProxyService.RegisterPort(echoPort, "", "echo", "http", "")
+	_, err := portregistry.ProxyService.RegisterPort(echoPort, "", "echo", "http", "")
 	require.NoError(t, err)
 
 	pw, resp := openTunnelStream(t, http.DefaultClient, streamURL(url, "127.0.0.1", echoPort))
@@ -821,7 +821,7 @@ func TestTunnelStream_RecordsConnectionActivityForIdleReaper(t *testing.T) {
 	defer cleanup()
 
 	echoPort := startTunnelEchoServer(t)
-	_, err := service.ProxyService.RegisterPortWithSource(echoPort, "", "浏览器页签", "http", model.DirectionForward, model.PortSourceAuto)
+	_, err := portregistry.ProxyService.RegisterPortWithSource(echoPort, "", "浏览器页签", "http", model.DirectionForward, model.PortSourceAuto)
 	require.NoError(t, err)
 
 	pw, resp := openTunnelStream(t, http.DefaultClient, streamURL(url, "127.0.0.1", echoPort))
@@ -830,7 +830,7 @@ func TestTunnelStream_RecordsConnectionActivityForIdleReaper(t *testing.T) {
 
 	// Far past the idle window while the stream is open: it is usage, so the
 	// mapping must survive.
-	assert.Empty(t, service.ProxyService.ReapIdleAutoPorts(time.Now().Add(time.Hour)),
+	assert.Empty(t, portregistry.ProxyService.ReapIdleAutoPorts(time.Now().Add(time.Hour)),
 		"an open h2 stream must count as usage — the mapping must not be reclaimed")
 
 	_ = pw.Close()
@@ -839,6 +839,6 @@ func TestTunnelStream_RecordsConnectionActivityForIdleReaper(t *testing.T) {
 	// Once the stream is gone the clock restarts, so the same far-future `now`
 	// reaps it.
 	require.Eventually(t, func() bool {
-		return len(service.ProxyService.ReapIdleAutoPorts(time.Now().Add(time.Hour))) == 1
+		return len(portregistry.ProxyService.ReapIdleAutoPorts(time.Now().Add(time.Hour))) == 1
 	}, 5*time.Second, 20*time.Millisecond, "after the stream closed the mapping must become reclaimable")
 }

@@ -1353,7 +1353,7 @@ func TestSystemEvent_InjectedIntoMemberContext(t *testing.T) {
 		t.Fatalf("AddGroupMember: %v", err)
 	}
 
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("GetMessagesBySessionIDRaw: %v", err)
 	}
@@ -1561,7 +1561,7 @@ func TestChangeGroupHost_MovesTheDisableGuard(t *testing.T) {
 // systemMessages returns the group timeline's role='system' rows in id order.
 func systemMessages(t *testing.T, groupID string) []model.ChatMessage {
 	t.Helper()
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("GetMessagesBySessionIDRaw: %v", err)
 	}
@@ -2395,7 +2395,7 @@ func TestCompactionSystemRows(t *testing.T) {
 	writeCompactionSystemMessage(project, groupID, "Host", hostMemberID, "GroupMemberCompactionDone",
 		map[string]any{"Before": usagePercentLabel(before), "After": usagePercentLabel(after)})
 
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	require.NoError(t, err)
 	var systemRows []string
 	for _, m := range msgs {

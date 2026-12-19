@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
 
@@ -27,26 +28,26 @@ func TestDeleteProjectData_ClearsRegenerationState(t *testing.T) {
 	require.NoError(t, os.MkdirAll(project, 0o755))
 	id := store.ProjectIDForTest(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, id, "周会", 1_700_000_000_000))
-	_, err := service.ClaimArtifactJob(token, []service.ArtifactKind{service.ArtifactMinutes}, time.Now().UnixMilli())
+	require.NoError(t, livenotes.StartLiveNote(token, id, "周会", 1_700_000_000_000))
+	_, err := livenotes.ClaimArtifactJob(token, []livenotes.ArtifactKind{livenotes.ArtifactMinutes}, time.Now().UnixMilli())
 	require.NoError(t, err)
-	require.NoError(t, service.RecordLiveNoteAudioChannels(token, []service.LiveNoteAudioChannel{
+	require.NoError(t, livenotes.RecordLiveNoteAudioChannels(token, []livenotes.LiveNoteAudioChannel{
 		{Channel: "mic", File: "mic.webm", BaseAt: 1_700_000_000_000},
 	}))
 
 	require.NoError(t, service.DeleteProjectData(id))
 
-	_, exists, err := service.GetLiveNote(token)
+	_, exists, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	assert.False(t, exists)
 
-	channels, err := service.ListLiveNoteAudioChannels(token)
+	channels, err := livenotes.ListLiveNoteAudioChannels(token)
 	require.NoError(t, err)
 	assert.Empty(t, channels)
 
-	states, err := service.ArtifactStatesForToken(token)
+	states, err := livenotes.ArtifactStatesForToken(token)
 	require.NoError(t, err)
-	for _, kind := range service.ArtifactKinds {
-		assert.Equal(t, service.ArtifactJobIdle, states[kind].JobStatus, kind)
+	for _, kind := range livenotes.ArtifactKinds {
+		assert.Equal(t, livenotes.ArtifactJobIdle, states[kind].JobStatus, kind)
 	}
 }

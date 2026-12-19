@@ -37,10 +37,10 @@ import (
 	"clawbench/internal/textutil"
 
 	"clawbench/internal/httpx"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
-	"clawbench/internal/service"
 )
 
 const (
@@ -153,19 +153,19 @@ func ServeLiveNotesImport(w http.ResponseWriter, r *http.Request) {
 	// EnsureMeetingDir both creates the folder and writes the row, so a failure
 	// here leaves nothing behind to clean up. The title is set afterwards
 	// because the folder name is derived from it at creation time.
-	paths, err := service.EnsureMeetingDir(token, projectID, projectPath, title, startedAt)
+	paths, err := livenotes.EnsureMeetingDir(token, projectID, projectPath, title, startedAt)
 	if err != nil {
 		_ = os.Remove(upload.filePath)
 		slog.Error("live notes: import folder failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	if err := service.SetMeetingTitle(projectID, token, title); err != nil {
+	if err := livenotes.SetMeetingTitle(projectID, token, title); err != nil {
 		slog.Warn("live notes: import title failed", "err", err)
 	}
 	// An import is never a live meeting: it is closed the moment it exists, so
 	// the list can never offer to "join" it while it transcodes.
-	_ = service.EndLiveNote(token, endedAt)
+	_ = livenotes.EndLiveNote(token, endedAt)
 
 	// The recording itself stays with the meeting: the user dragged a file in,
 	// and the converted audio is a derivative. Only the scratch copy is deleted
@@ -178,7 +178,7 @@ func ServeLiveNotesImport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	plan := liveNoteImportPlan()
-	claimed, claimErr := service.ClaimArtifactJob(token, artifactPlanKinds(plan), 0)
+	claimed, claimErr := livenotes.ClaimArtifactJob(token, artifactPlanKinds(plan), 0)
 	if claimErr != nil {
 		cleanupImportFile(cleanupPath)
 		slog.Error("live notes: import claim failed", "err", claimErr)
@@ -193,7 +193,7 @@ func ServeLiveNotesImport(w http.ResponseWriter, r *http.Request) {
 		cleanupImportFile(cleanupPath)
 	}
 
-	record, _, recErr := service.GetMeetingRecord(projectPath, projectID, token)
+	record, _, recErr := livenotes.GetMeetingRecord(projectPath, projectID, token)
 	if recErr != nil {
 		slog.Warn("live notes: import record read failed", "err", recErr)
 	}
@@ -349,18 +349,18 @@ func liveNoteImportSpan(endedAt, durationMS int64) (int64, int64) {
 // liveNoteImportPlan is the initial job for an imported file: there are no
 // segments yet, so the transcript step has to run recognition (the recorded
 // path renders segments the client already uploaded).
-func liveNoteImportPlan() []service.RegenStep {
-	transcript := service.RegenStep{
-		Kind: service.ArtifactTranscript, Mode: service.RegenModeASR, Reason: service.RegenReasonTarget,
+func liveNoteImportPlan() []livenotes.RegenStep {
+	transcript := livenotes.RegenStep{
+		Kind: livenotes.ArtifactTranscript, Mode: livenotes.RegenModeASR, Reason: livenotes.RegenReasonTarget,
 	}
-	minutes := service.RegenStep{
-		Kind: service.ArtifactMinutes, Mode: service.RegenModeModel, Reason: service.RegenReasonTarget,
+	minutes := livenotes.RegenStep{
+		Kind: livenotes.ArtifactMinutes, Mode: livenotes.RegenModeModel, Reason: livenotes.RegenReasonTarget,
 	}
 	if !model.ConfigInstance.Meeting.Proofread {
-		return []service.RegenStep{transcript, minutes}
+		return []livenotes.RegenStep{transcript, minutes}
 	}
-	return []service.RegenStep{transcript, {
-		Kind: service.ArtifactRevised, Mode: service.RegenModeModel, Reason: service.RegenReasonDownstream,
+	return []livenotes.RegenStep{transcript, {
+		Kind: livenotes.ArtifactRevised, Mode: livenotes.RegenModeModel, Reason: livenotes.RegenReasonDownstream,
 	}, minutes}
 }
 
@@ -373,9 +373,9 @@ func runLiveNoteImport(
 	projectID int64,
 	projectPath, title string,
 	startedAt int64,
-	paths service.LiveNotesPaths,
+	paths livenotes.LiveNotesPaths,
 	source, cleanupPath string,
-	plan []service.RegenStep,
+	plan []livenotes.RegenStep,
 ) {
 	defer cleanupImportFile(cleanupPath)
 
@@ -390,7 +390,7 @@ func runLiveNoteImport(
 	ctx, cancel := context.WithTimeout(context.Background(), liveNoteDurationBudget(sourceDurationMS))
 	defer cancel()
 
-	dst := filepath.Join(paths.Audio, service.LiveNoteMeetingAudioFile)
+	dst := filepath.Join(paths.Audio, livenotes.LiveNoteMeetingAudioFile)
 	stopBeat := heartbeatImport(token)
 	durationMS, err := transcodeToWebM(ctx, source, dst)
 	stopBeat()
@@ -398,9 +398,9 @@ func runLiveNoteImport(
 		failLiveNoteImport(token, err)
 		return
 	}
-	_ = service.RecordLiveNoteAudioChannels(token, []service.LiveNoteAudioChannel{{
-		Channel:    service.LiveNoteMixChannel,
-		File:       service.LiveNoteMeetingAudioFile,
+	_ = livenotes.RecordLiveNoteAudioChannels(token, []livenotes.LiveNoteAudioChannel{{
+		Channel:    livenotes.LiveNoteMixChannel,
+		File:       livenotes.LiveNoteMeetingAudioFile,
 		BaseAt:     startedAt,
 		DurationMS: durationMS,
 	}})
@@ -434,7 +434,7 @@ func heartbeatImport(token string) func() {
 			case <-done:
 				return
 			case <-ticker.C:
-				if err := service.HeartbeatArtifact(token, service.ArtifactTranscript, "", 0); err != nil {
+				if err := livenotes.HeartbeatArtifact(token, livenotes.ArtifactTranscript, "", 0); err != nil {
 					slog.Warn("live notes: import heartbeat failed", "err", err)
 				}
 			}
@@ -447,11 +447,11 @@ func heartbeatImport(token string) func() {
 // which is the step the import owns until the chain takes over.
 func failLiveNoteImport(token string, cause error) {
 	slog.Warn("live notes: import failed", "token", token, "err", cause)
-	if err := service.SetArtifactFailed(token, service.ArtifactTranscript,
-		service.ArtifactErrImport, cause.Error(), 0); err != nil {
+	if err := livenotes.SetArtifactFailed(token, livenotes.ArtifactTranscript,
+		livenotes.ArtifactErrImport, cause.Error(), 0); err != nil {
 		slog.Error("live notes: record import failure failed", "err", err)
 	}
-	if err := service.ResetQueuedArtifacts(token, 0); err != nil {
+	if err := livenotes.ResetQueuedArtifacts(token, 0); err != nil {
 		slog.Warn("live notes: reset import queue failed", "err", err)
 	}
 }
@@ -478,7 +478,7 @@ func ffmpegTranscode(ctx context.Context, src, dst string) (int64, error) {
 		// Wrapped in the pipeline's own sentinel: the artifact row classifies by
 		// error identity, and "ffmpeg vanished between the preflight and the job"
 		// must still read as an import failure, not as an I/O error.
-		return 0, fmt.Errorf("%w: %w", service.ErrLiveNoteImport, ErrLiveNoteImportUnavailable)
+		return 0, fmt.Errorf("%w: %w", livenotes.ErrLiveNoteImport, ErrLiveNoteImportUnavailable)
 	}
 	// -vn drops a video track; a file with no audio stream fails here, which is
 	// the honest answer ("there is nothing to transcribe").
@@ -490,7 +490,7 @@ func ffmpegTranscode(ctx context.Context, src, dst string) (int64, error) {
 		"-f", "webm", dst,
 	)
 	if runErr != nil {
-		return 0, fmt.Errorf("%w: %s", service.ErrLiveNoteImport, lastLogLine(string(stderr), runErr))
+		return 0, fmt.Errorf("%w: %s", livenotes.ErrLiveNoteImport, lastLogLine(string(stderr), runErr))
 	}
 	if duration := probeDurationMS(ctx, dst); duration > 0 {
 		return duration, nil

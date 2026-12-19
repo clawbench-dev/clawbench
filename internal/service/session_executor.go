@@ -1192,7 +1192,7 @@ func (e *SessionExecutor) buildResult(receivedTerminal bool, wallStart time.Time
 	// GenMs is the denominator for output speed; Finalize turns it into
 	// TokensPerSecond once late usage frames have been drained.
 	e.responseMetadata.GenMs = int(e.genMs)
-	if extID := GetExternalSessionID(e.cfg.SessionID); extID != "" {
+	if extID := store.GetExternalSessionID(e.cfg.SessionID); extID != "" {
 		e.responseMetadata.SessionID = extID
 	}
 
@@ -1255,7 +1255,7 @@ func (e *SessionExecutor) captureExternalSessionID(externalID string) {
 	if externalID == "" {
 		return
 	}
-	existingExtID := GetExternalSessionID(e.cfg.SessionID)
+	existingExtID := store.GetExternalSessionID(e.cfg.SessionID)
 	if existingExtID == "" {
 		if err := UpdateExternalSessionID(e.cfg.SessionID, externalID); err != nil {
 			slog.Error("failed to save external session ID",
@@ -1950,7 +1950,7 @@ func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
 		meta.Model = sessionModel
 	}
 
-	if extID := GetExternalSessionID(e.cfg.SessionID); extID != "" {
+	if extID := store.GetExternalSessionID(e.cfg.SessionID); extID != "" {
 		meta.SessionID = extID
 	}
 }

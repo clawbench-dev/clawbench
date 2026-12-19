@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
@@ -118,7 +119,7 @@ func TestDeleteProviderRefusedWhileReferenced(t *testing.T) {
 	p, err := service.CreateProvider(model.Provider{Name: "InUse", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
 
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "a1", Name: "Agent One", Backend: "claude", ProviderID: &p.ID,
 	}))
 
@@ -134,7 +135,7 @@ func TestDeleteProviderRefusedWhileReferenced(t *testing.T) {
 	assert.Equal(t, []string{"Agent One"}, names)
 
 	// Unbinding makes it deletable again.
-	require.NoError(t, service.PatchAgentFields("a1", service.AgentPatch{ClearProviderID: true}))
+	require.NoError(t, agentstore.PatchAgentFields("a1", agentstore.AgentPatch{ClearProviderID: true}))
 	require.NoError(t, service.DeleteProvider(p.ID, false))
 }
 
@@ -146,10 +147,10 @@ func TestDeleteProviderDetachesAgentsWhenAsked(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{Name: "Detach", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "a1", Name: "Agent One", Backend: "claude", ProviderID: &p.ID,
 	}))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	require.NoError(t, service.DeleteProvider(p.ID, true))
 
@@ -170,7 +171,7 @@ func TestUpdateProviderProtocolRejectsIncompatibleAgents(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{Name: "Proto", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "claude-agent", Name: "Claude Agent", Backend: "claude", ProviderID: &p.ID,
 	}))
 
@@ -183,7 +184,7 @@ func TestUpdateProviderProtocolRejectsIncompatibleAgents(t *testing.T) {
 	// A protocol both sides support goes through.
 	agentP, err := service.CreateProvider(model.Provider{Name: "Proto2", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "opencode-agent", Name: "OpenCode Agent", Backend: "opencode", ProviderID: &agentP.ID,
 	}))
 	_, err = service.UpdateProvider(agentP.ID, service.ProviderPatch{Protocol: &openai})
@@ -195,19 +196,19 @@ func TestAgentProviderIDSurvivesReload(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{Name: "Reload", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "reload-agent", Name: "Reload Agent", Backend: "claude", ProviderID: &p.ID,
 	}))
 
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 	loaded := model.GetAgent("reload-agent")
 	require.NotNil(t, loaded)
 	require.NotNil(t, loaded.ProviderID, "provider_id must survive the live reload path")
 	assert.Equal(t, p.ID, *loaded.ProviderID)
 
 	// Clearing writes NULL, not 0 (0 would be a dangling reference).
-	require.NoError(t, service.PatchAgentFields("reload-agent", service.AgentPatch{ClearProviderID: true}))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.PatchAgentFields("reload-agent", agentstore.AgentPatch{ClearProviderID: true}))
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 	loaded = model.GetAgent("reload-agent")
 	require.NotNil(t, loaded)
 	assert.Nil(t, loaded.ProviderID)
@@ -221,8 +222,8 @@ func TestProviderBindingConflictOnlyForSameBackend(t *testing.T) {
 	p2, err := service.CreateProvider(model.Provider{Name: "P2", Protocol: model.ProviderProtocolOpenAI})
 	require.NoError(t, err)
 
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{ID: "c1", Name: "Codex One", Backend: "codex", ProviderID: &p1.ID}))
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{ID: "o1", Name: "OpenCode One", Backend: "opencode", ProviderID: &p1.ID}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "c1", Name: "Codex One", Backend: "codex", ProviderID: &p1.ID}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "o1", Name: "OpenCode One", Backend: "opencode", ProviderID: &p1.ID}))
 
 	names, err := service.ProviderBindingConflict("codex", "c2", p2.ID)
 	require.NoError(t, err)
@@ -539,11 +540,11 @@ func TestProviderUsageCountsAndAgentNamesAll(t *testing.T) {
 	unused, err := service.CreateProvider(model.Provider{Name: "Unused", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
 
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "Zeta", Backend: "claude", ProviderID: &p1.ID}))
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{ID: "a2", Name: "Alpha", Backend: "claude", ProviderID: &p1.ID}))
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{ID: "a3", Name: "Solo", Backend: "claude", ProviderID: &p2.ID}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "Zeta", Backend: "claude", ProviderID: &p1.ID}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "a2", Name: "Alpha", Backend: "claude", ProviderID: &p1.ID}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "a3", Name: "Solo", Backend: "claude", ProviderID: &p2.ID}))
 	// Unbound agents must not appear anywhere in the aggregates.
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{ID: "a4", Name: "Free", Backend: "claude"}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "a4", Name: "Free", Backend: "claude"}))
 
 	counts, err := service.ProviderUsageCounts()
 	require.NoError(t, err)

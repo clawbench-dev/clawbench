@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/require"
@@ -53,7 +53,7 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	t.Helper()
 	env, teardown := handlertest.Setup(t)
 
-	_, err := store.WriteExec(service.TerminalHistoryDDL)
+	_, err := store.WriteExec(dbschema.TerminalHistoryDDL)
 	require.NoError(t, err)
 	_, err = store.WriteExec(terminalExtraDDL)
 	require.NoError(t, err)

@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
 
 	"github.com/stretchr/testify/assert"
@@ -93,14 +94,14 @@ func TestSelfImproveModelOverride_UsesProviderDefaultModel(t *testing.T) {
 // 配在辅助模型页、却因为内置智能体没绑提供商而跑不起来。
 func TestBuiltinAgentForModel_ScopedOverrideNeedsNoAgentBinding(t *testing.T) {
 	withAgentMap(t)
-	model.Agents[BuiltinAgentID] = &model.Agent{ID: BuiltinAgentID, Name: "ClawBench Agent", Backend: builtinAgentBackendID}
+	model.Agents[builtintask.BuiltinAgentID] = &model.Agent{ID: builtintask.BuiltinAgentID, Name: "ClawBench Agent", Backend: builtintask.BuiltinAgentID}
 
-	agent, err := builtinAgentForModel("p7:cheap-model")
+	agent, err := builtintask.BuiltinAgentForModel("p7:cheap-model")
 	require.NoError(t, err, "a provider-scoped override names its own provider")
-	assert.Equal(t, BuiltinAgentID, agent.ID)
+	assert.Equal(t, builtintask.BuiltinAgentID, agent.ID)
 
 	// Without an override the agent's own binding is still required.
-	_, err = builtinAgentForModel("")
+	_, err = builtintask.BuiltinAgentForModel("")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "模型提供商")
 }

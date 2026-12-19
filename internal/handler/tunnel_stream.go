@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/tunnel"
 )
 
@@ -56,7 +56,7 @@ func TunnelStream(w http.ResponseWriter, r *http.Request) {
 	// Nil guard, mirroring internal/handler/ssh_info.go:117. Without a
 	// registry there is no whitelist to enforce, so every stream must be
 	// refused rather than silently allowed.
-	if service.ProxyService == nil {
+	if portregistry.ProxyService == nil {
 		writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "PortForwardUnavailable")
 		return
 	}
@@ -86,7 +86,7 @@ func TunnelStream(w http.ResponseWriter, r *http.Request) {
 	// Only the whitelist is consulted — no IsPortRegistered, no
 	// IsNonLocalhostTarget, no reverse proxy. This is the SSH forward path's
 	// semantics (internal/ssh/server.go:738).
-	guard := tunnel.PortGuard{IsAllowed: service.ProxyService.IsPortAllowed}
+	guard := tunnel.PortGuard{IsAllowed: portregistry.ProxyService.IsPortAllowed}
 	if !guard.ForwardAllowed(target.Port) {
 		slog.Debug("tunnel: port not allowed", slog.Int("port", target.Port))
 		writeLocalizedErrorf(w, r, http.StatusForbidden, "AccessDenied")
@@ -115,7 +115,7 @@ func TunnelStream(w http.ResponseWriter, r *http.Request) {
 	// Record the connection against the mapping it belongs to: this is what
 	// keeps an auto-created mapping alive while it is being used, and starts
 	// its idle clock when the last connection closes (see ReapIdleAutoPorts).
-	endConn := service.ProxyService.BeginForwardConnection(target.Host, target.Port)
+	endConn := portregistry.ProxyService.BeginForwardConnection(target.Host, target.Port)
 	defer endConn()
 
 	// Release the target when the client goes away, so the response pump

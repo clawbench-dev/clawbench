@@ -17,9 +17,11 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/quickaccess"
 	"clawbench/internal/service"
 	"clawbench/internal/speech"
 	"clawbench/internal/summarize"
+	"clawbench/internal/ttsjob"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -202,7 +204,7 @@ func TestTTSGenerate_Success(t *testing.T) {
 	// Wait for the background goroutine to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -240,7 +242,7 @@ func TestTTSGenerate_SummarizeFailure(t *testing.T) {
 	// Wait for the background goroutine to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -257,7 +259,7 @@ func TestTTSGenerate_SummarizeFailure(t *testing.T) {
 	// The raw text is not a summary: caching it would pin a transient model
 	// failure to this message, so every later read would replay the long
 	// version instead of retrying the model.
-	_, cached := service.GetTTSSummaryByMessageID(777)
+	_, cached := quickaccess.GetTTSSummaryByMessageID(777)
 	assert.False(t, cached, "a degraded fallback must not be stored as the message summary")
 }
 
@@ -285,7 +287,7 @@ func TestTTSGenerate_SynthesizeFailure(t *testing.T) {
 	// Wait for job to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -302,7 +304,7 @@ func TestTTSGenerate_SynthesizeFailure(t *testing.T) {
 // would otherwise race the background goroutine).
 func waitTTSJobDone(t *testing.T, cacheKey string) {
 	t.Helper()
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if !ok {
 		return
 	}
@@ -474,7 +476,7 @@ func TestTTSGenerate_StreamingSuccess(t *testing.T) {
 	// Wait for the background goroutine to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -510,7 +512,7 @@ func TestTTSGenerate_StreamingSummarizeFailure(t *testing.T) {
 	// Wait for the background goroutine to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -553,7 +555,7 @@ func TestTTSGenerate_StreamingSynthesizeFailure(t *testing.T) {
 	// Wait for job to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -805,7 +807,7 @@ func TestTTSGenerate_LanguageDefaultToZh(t *testing.T) {
 	// Wait for job to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	if job, ok := service.GetTTSJob(cacheKey); ok {
+	if job, ok := ttsjob.GetTTSJob(cacheKey); ok {
 		select {
 		case <-job.Done:
 		case <-time.After(5 * time.Second):
@@ -836,7 +838,7 @@ func TestTTSGenerate_LanguageEn(t *testing.T) {
 	// Wait for job to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	if job, ok := service.GetTTSJob(cacheKey); ok {
+	if job, ok := ttsjob.GetTTSJob(cacheKey); ok {
 		select {
 		case <-job.Done:
 		case <-time.After(5 * time.Second):
@@ -865,7 +867,7 @@ func TestTTSGenerate_LanguageJa(t *testing.T) {
 	// Wait for job to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	if job, ok := service.GetTTSJob(cacheKey); ok {
+	if job, ok := ttsjob.GetTTSJob(cacheKey); ok {
 		select {
 		case <-job.Done:
 		case <-time.After(5 * time.Second):
@@ -901,7 +903,7 @@ func TestTTSStream_Success(t *testing.T) {
 	// Wait for the summarizing phase to be sent (ensures the goroutine is running)
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if !ok {
 		t.Fatal("TTS job not found after TTSGenerate returned")
 	}
@@ -1027,7 +1029,7 @@ func TestTTSGenerate_WithMessageID_CachedAudio(t *testing.T) {
 	// Wait for TTS job to complete so audio is cached and SaveTTSSummaryByMessageID is called
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -1037,7 +1039,7 @@ func TestTTSGenerate_WithMessageID_CachedAudio(t *testing.T) {
 	}
 
 	// Verify the summary was saved by the goroutine (covers SaveTTSSummaryByMessageID)
-	savedSummary, found := service.GetTTSSummaryByMessageID(100)
+	savedSummary, found := quickaccess.GetTTSSummaryByMessageID(100)
 	assert.True(t, found, "TTS summary should be saved for message ID 100")
 	assert.Equal(t, "核心总结", savedSummary)
 
@@ -1062,7 +1064,7 @@ func TestTTSGenerate_WithMessageID_SummaryCacheHit(t *testing.T) {
 	defer teardown()
 
 	// Pre-save a TTS summary for message ID 200
-	err := service.SaveTTSSummaryByMessageID(200, "预设的TTS总结")
+	err := quickaccess.SaveTTSSummaryByMessageID(200, "预设的TTS总结")
 	assert.NoError(t, err)
 
 	text := "这是一段较长的AI回复内容，需要被总结为语音。包含了详细的分析和代码示例，需要提取核心要点。"
@@ -1076,7 +1078,7 @@ func TestTTSGenerate_WithMessageID_SummaryCacheHit(t *testing.T) {
 	// Wait for TTS job to complete
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -1112,7 +1114,7 @@ func TestTTSGenerate_WithZeroMessageID_SkipsMessageIDLookup(t *testing.T) {
 	// Wait for completion
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -1145,7 +1147,7 @@ func TestTTSGenerate_SaveTTSSummaryByMessageID_DBError(t *testing.T) {
 	// Wait for the TTS job to complete (should still succeed despite DB error)
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -1287,7 +1289,7 @@ func TestTTSGenerate_WithMessageID_UsesConclusionNotFullText(t *testing.T) {
 	conclusionText := "The answer is 42."
 	hash := sha256.Sum256([]byte(conclusionText))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	if job, ok := service.GetTTSJob(cacheKey); ok {
+	if job, ok := ttsjob.GetTTSJob(cacheKey); ok {
 		select {
 		case <-job.Done:
 		case <-time.After(5 * time.Second):
@@ -1380,7 +1382,7 @@ func TestTTSGenerate_SpeakerName_PrefixSpokenNotSummarized(t *testing.T) {
 	// Speaker name is folded into the cache key.
 	hash := sha256.Sum256([]byte("张三\x00" + text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -1414,7 +1416,7 @@ func TestTTSGenerate_NoSpeakerName_NoPrefixLegacyCacheKey(t *testing.T) {
 
 	hash := sha256.Sum256([]byte(text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:
@@ -1454,7 +1456,7 @@ func TestTTSGenerate_SpeakerName_EnglishPrefix(t *testing.T) {
 
 	hash := sha256.Sum256([]byte("Alice\x00" + text))
 	cacheKey := hex.EncodeToString(hash[:])[:summarize.CacheKeyHexLen]
-	job, ok := service.GetTTSJob(cacheKey)
+	job, ok := ttsjob.GetTTSJob(cacheKey)
 	if ok {
 		select {
 		case <-job.Done:

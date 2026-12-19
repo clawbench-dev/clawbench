@@ -332,7 +332,7 @@ func ServeSessionResume(w http.ResponseWriter, r *http.Request) {
 	// The row stores a project id; resolve the caller's project to compare.
 	// Both sides go through the registry so a renamed directory cannot make a
 	// session look like it belongs to another project.
-	callerProjectID, idErr := store.ProjectIDForPath(projectPath)
+	callerProjectID, idErr := service.ProjectIDForPath(projectPath)
 	if idErr != nil {
 		model.WriteError(w, model.Internal(idErr))
 		return

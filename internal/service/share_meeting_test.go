@@ -5,8 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/dbschema"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/sharecore"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -29,48 +32,48 @@ func TestUpdateShareSecurity_FileSessionMeeting(t *testing.T) {
 	_, err := db.Exec(`INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('sess-sec', 0, 'claude', 'T')`)
 	require.NoError(t, err)
 
-	fileToken, _, err := UpsertFileShareWithSecurity("/tmp/f.md", "f.md", "/tmp", "/tmp", "", nil)
+	fileToken, _, err := sharestore.UpsertFileShareWithSecurity("/tmp/f.md", "f.md", "/tmp", "/tmp", "", nil)
 	require.NoError(t, err)
-	sessToken, _, err := UpsertSessionShareWithSecurity("sess-sec", []int64{1}, "", nil)
+	sessToken, _, err := sharestore.UpsertSessionShareWithSecurity("sess-sec", []int64{1}, "", nil)
 	require.NoError(t, err)
-	require.NoError(t, StartLiveNote("tok-sec-meet", 1, "M", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote("tok-sec-meet", 1, "M", 1_700_000_000_000))
 
 	hash, err := sharecore.HashPassword("pass-1234")
 	require.NoError(t, err)
 
 	// File
-	found, err := UpdateShareSecurity(ShareKindFile, fileToken, &hash, true, ShareExpiryForDays(5))
+	found, err := sharestore.UpdateShareSecurity(sharestore.ShareKindFile, fileToken, &hash, true, sharestore.ShareExpiryForDays(5))
 	require.NoError(t, err)
 	assert.True(t, found)
-	gotHash, ok, err := GetFileSharePasswordHash(fileToken)
+	gotHash, ok, err := sharestore.GetFileSharePasswordHash(fileToken)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, hash, gotHash)
-	fileShares, err := ListFileShares("/tmp")
+	fileShares, err := sharestore.ListFileShares("/tmp")
 	require.NoError(t, err)
 	require.Len(t, fileShares, 1)
 	assert.True(t, fileShares[0].HasPassword)
 	assert.NotEmpty(t, fileShares[0].ExpiresAt)
 
 	// Session
-	found, err = UpdateShareSecurity(ShareKindSession, sessToken, &hash, true, nil)
+	found, err = sharestore.UpdateShareSecurity(sharestore.ShareKindSession, sessToken, &hash, true, nil)
 	require.NoError(t, err)
 	assert.True(t, found)
-	shares, err := ListSessionShares("")
+	shares, err := sharestore.ListSessionShares("")
 	require.NoError(t, err)
 	require.Len(t, shares, 1)
 	assert.True(t, shares[0].HasPassword)
 	assert.Empty(t, shares[0].ExpiresAt, "nil expiry means permanent")
 
 	// Meeting
-	found, err = UpdateShareSecurity(ShareKindMeeting, "tok-sec-meet", &hash, true, ShareExpiryForDays(2))
+	found, err = sharestore.UpdateShareSecurity(sharestore.ShareKindMeeting, "tok-sec-meet", &hash, true, sharestore.ShareExpiryForDays(2))
 	require.NoError(t, err)
 	assert.True(t, found)
-	meetHash, ok, err := GetLiveNoteSharePasswordHash("tok-sec-meet")
+	meetHash, ok, err := sharestore.GetLiveNoteSharePasswordHash("tok-sec-meet")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, hash, meetHash)
-	records, err := ListMeetingRecords("/tmp", 1, 10)
+	records, err := livenotes.ListMeetingRecords("/tmp", 1, 10)
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	assert.True(t, records[0].ShareHasPassword)
@@ -78,16 +81,16 @@ func TestUpdateShareSecurity_FileSessionMeeting(t *testing.T) {
 
 	// Clearing the password and expiry
 	empty := ""
-	found, err = UpdateShareSecurity(ShareKindFile, fileToken, &empty, true, nil)
+	found, err = sharestore.UpdateShareSecurity(sharestore.ShareKindFile, fileToken, &empty, true, nil)
 	require.NoError(t, err)
 	assert.True(t, found)
-	gotHash, ok, err = GetFileSharePasswordHash(fileToken)
+	gotHash, ok, err = sharestore.GetFileSharePasswordHash(fileToken)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Empty(t, gotHash)
 
 	// Unknown token
-	found, err = UpdateShareSecurity(ShareKindFile, "nope", &hash, false, nil)
+	found, err = sharestore.UpdateShareSecurity(sharestore.ShareKindFile, "nope", &hash, false, nil)
 	require.NoError(t, err)
 	assert.False(t, found)
 
@@ -103,21 +106,21 @@ func TestMeetingShare_ExplicitExpirySurvivesPublishToggle(t *testing.T) {
 	t.Cleanup(func() { model.ConfigInstance = orig })
 	model.ConfigInstance.Share.LinkTTLDays = 30
 
-	require.NoError(t, StartLiveNote("tok-explicit", 1, "M", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote("tok-explicit", 1, "M", 1_700_000_000_000))
 	// Owner explicitly sets 5 days while unpublished.
-	found, err := UpdateShareSecurity(ShareKindMeeting, "tok-explicit", nil, true, ShareExpiryForDays(5))
+	found, err := sharestore.UpdateShareSecurity(sharestore.ShareKindMeeting, "tok-explicit", nil, true, sharestore.ShareExpiryForDays(5))
 	require.NoError(t, err)
 	assert.True(t, found)
 
-	require.NoError(t, SetMeetingShareEnabled(1, "tok-explicit", true))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(1, "tok-explicit", true))
 	var expires string
 	require.NoError(t, db.QueryRow(`SELECT share_expires_at FROM live_notes WHERE token = 'tok-explicit'`).Scan(&expires))
 	explicit := time.Now().UTC().AddDate(0, 0, 5).Format("2006-01-02")
 	assert.Equal(t, explicit, expires[:10], "publishing must not overwrite an explicit expiry with the 30-day default")
 
 	// Unpublish + republish still keeps the explicit expiry.
-	require.NoError(t, SetMeetingShareEnabled(1, "tok-explicit", false))
-	require.NoError(t, SetMeetingShareEnabled(1, "tok-explicit", true))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(1, "tok-explicit", false))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(1, "tok-explicit", true))
 	require.NoError(t, db.QueryRow(`SELECT share_expires_at FROM live_notes WHERE token = 'tok-explicit'`).Scan(&expires))
 	assert.Equal(t, explicit, expires[:10])
 }
@@ -129,22 +132,22 @@ func TestMeetingShare_ExpiresAfterTTL(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	withShareTTL(t, 1)
 
-	require.NoError(t, StartLiveNote("tok-ttl", 1, "Meeting", 1_700_000_000_000))
-	require.NoError(t, SetMeetingShareEnabled(1, "tok-ttl", true))
+	require.NoError(t, livenotes.StartLiveNote("tok-ttl", 1, "Meeting", 1_700_000_000_000))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(1, "tok-ttl", true))
 
-	enabled, err := MeetingShareEnabled("tok-ttl")
+	enabled, err := livenotes.MeetingShareEnabled("tok-ttl")
 	require.NoError(t, err)
 	assert.True(t, enabled)
 
 	_, err = db.Exec(`UPDATE live_notes SET share_expires_at = datetime('now', '-1 hour') WHERE token = 'tok-ttl'`)
 	require.NoError(t, err)
-	enabled, err = MeetingShareEnabled("tok-ttl")
+	enabled, err = livenotes.MeetingShareEnabled("tok-ttl")
 	require.NoError(t, err)
 	assert.False(t, enabled, "an expired publication must read as not shared")
 
 	// Re-publishing starts a new window.
-	require.NoError(t, SetMeetingShareEnabled(1, "tok-ttl", true))
-	enabled, err = MeetingShareEnabled("tok-ttl")
+	require.NoError(t, livenotes.SetMeetingShareEnabled(1, "tok-ttl", true))
+	enabled, err = livenotes.MeetingShareEnabled("tok-ttl")
 	require.NoError(t, err)
 	assert.True(t, enabled, "re-enabling must mint a fresh deadline")
 }
@@ -161,7 +164,7 @@ func setupShareTTLDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
 
-	for _, ddl := range []string{store.ProjectsDDL, FileSharesDDL, SessionSharesDDL, LiveNotesDDL, ShareViewsDDL} {
+	for _, ddl := range []string{store.ProjectsDDL, dbschema.FileSharesDDL, dbschema.SessionSharesDDL, dbschema.LiveNotesDDL, dbschema.ShareViewsDDL} {
 		_, err = db.Exec(ddl)
 		require.NoError(t, err)
 	}

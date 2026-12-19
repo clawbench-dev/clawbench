@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/ssh"
 )
 
@@ -143,8 +143,8 @@ func ServeSSHInfoFull(w http.ResponseWriter, r *http.Request) {
 	// Reverse mappings use -R: the server binds the port and hands connections
 	// back to the client, which dials the target on its own machine.
 	var forwardArgs []string
-	if service.ProxyService != nil {
-		ports := service.ProxyService.ListPorts()
+	if portregistry.ProxyService != nil {
+		ports := portregistry.ProxyService.ListPorts()
 		for _, p := range ports {
 			if p.IsReverse() {
 				targetHost := p.Host
@@ -154,7 +154,7 @@ func ServeSSHInfoFull(w http.ResponseWriter, r *http.Request) {
 				forwardArgs = append(forwardArgs, fmt.Sprintf("-R %d:%s:%d", p.LocalPort, targetHost, p.Port))
 				continue
 			}
-			if service.ProxyService.HasReverseProxy(p.LocalPort) {
+			if portregistry.ProxyService.HasReverseProxy(p.LocalPort) {
 				forwardArgs = append(forwardArgs, fmt.Sprintf("-L %d:127.0.0.1:%d", p.LocalPort, p.LocalPort))
 			} else {
 				targetHost := p.Host

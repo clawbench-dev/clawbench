@@ -18,8 +18,8 @@ import (
 
 	"clawbench/internal/mcp"
 	"clawbench/internal/model"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/rag"
-	"clawbench/internal/service"
 	"clawbench/internal/speech"
 	"clawbench/internal/stt"
 	"clawbench/internal/summarize"
@@ -832,7 +832,7 @@ func testPortForward(ctx context.Context, _ map[string]any) ConnectivityTestResu
 	}
 
 	// No SSH listener. Fall back to the h2 wire, which needs only the registry.
-	if service.ProxyService != nil {
+	if portregistry.ProxyService != nil {
 		return ConnectivityTestResult{
 			Success: true,
 			Message: fmt.Sprintf("Port forwarding is available over HTTP/2 on port %d", model.ServerPort),

@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -192,7 +192,7 @@ func TestFFmpegTranscode_ReportsMissingBinary(t *testing.T) {
 
 	_, err := ffmpegTranscode(context.Background(), "src", "dst")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, service.ErrLiveNoteImport)
+	assert.ErrorIs(t, err, livenotes.ErrLiveNoteImport)
 	assert.ErrorIs(t, err, ErrLiveNoteImportUnavailable,
 		"the artifact row classifies by identity; a vanished ffmpeg is still an import failure")
 }
@@ -207,7 +207,7 @@ func TestFFmpegTranscode_WrapsRunnerFailure(t *testing.T) {
 
 	_, err := ffmpegTranscode(context.Background(), "src", "dst")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, service.ErrLiveNoteImport)
+	assert.ErrorIs(t, err, livenotes.ErrLiveNoteImport)
 }
 
 func TestLastLogLine(t *testing.T) {
@@ -220,8 +220,8 @@ func TestLastLogLine(t *testing.T) {
 // The SPA points at the import UI for this code; "model" would send the user to
 // the summary-provider settings instead.
 func TestArtifactErrorCode_MapsImport(t *testing.T) {
-	err := errors.Join(service.ErrLiveNoteImport, errors.New("Invalid data found"))
-	assert.Equal(t, service.ArtifactErrImport, artifactErrorCode(service.ArtifactTranscript, err))
+	err := errors.Join(livenotes.ErrLiveNoteImport, errors.New("Invalid data found"))
+	assert.Equal(t, livenotes.ArtifactErrImport, artifactErrorCode(livenotes.ArtifactTranscript, err))
 }
 
 // ── Key frames ─────────────────────────────────────────────────────────────
@@ -268,7 +268,7 @@ func TestPickSceneFrames_SingleSlot(t *testing.T) {
 // One unreadable image must not cost the rest of the frames.
 func TestSaveImportFrames_SkipsUnreadableFile(t *testing.T) {
 	saveImportFrames(context.Background(), "token", 1,
-		service.LiveNotesPaths{Dir: t.TempDir()}, 1_700_000_000_000,
+		livenotes.LiveNotesPaths{Dir: t.TempDir()}, 1_700_000_000_000,
 		[]importFrame{{OffsetMS: 0, Path: filepath.Join(t.TempDir(), "missing.jpg")}})
 }
 
@@ -280,7 +280,7 @@ func TestSaveImportFrames_ReportsWriteFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(frame, realPNG(t, 2, 2), 0o644))
 
 	saveImportFrames(context.Background(), "token", 1,
-		service.LiveNotesPaths{Dir: blocker, Shots: filepath.Join(blocker, "shots")},
+		livenotes.LiveNotesPaths{Dir: blocker, Shots: filepath.Join(blocker, "shots")},
 		1_700_000_000_000, []importFrame{{OffsetMS: 0, Path: frame}})
 }
 
@@ -295,7 +295,7 @@ func TestSaveImportFrames_ReportsAppendFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(frame, realPNG(t, 2, 2), 0o644))
 
 	saveImportFrames(context.Background(), "token", 1,
-		service.LiveNotesPaths{Dir: dir, Shots: filepath.Join(dir, "shots")},
+		livenotes.LiveNotesPaths{Dir: dir, Shots: filepath.Join(dir, "shots")},
 		1_700_000_000_000, []importFrame{{OffsetMS: 0, Path: frame}})
 
 	entries, err := os.ReadDir(filepath.Join(dir, "shots"))
@@ -315,7 +315,7 @@ func TestSaveImportFrames_RecordsFrames(t *testing.T) {
 	pid := cacheProjectID(t, project)
 	startedAt := int64(1_700_000_000_000)
 	token := "importtoken0000000000000000000003"
-	paths, err := service.EnsureMeetingDir(token, pid, project, "帧", startedAt)
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "帧", startedAt)
 	require.NoError(t, err)
 
 	dir := t.TempDir()
@@ -329,14 +329,14 @@ func TestSaveImportFrames_RecordsFrames(t *testing.T) {
 		{OffsetMS: 5_000, Path: second},
 	})
 
-	shots, err := service.ListLiveNoteShots(token)
+	shots, err := livenotes.ListLiveNoteShots(token)
 	require.NoError(t, err)
 	require.Len(t, shots, 2)
 	assert.Equal(t, startedAt, shots[0].At)
 	assert.Equal(t, startedAt+5_000, shots[1].At)
 	assert.Equal(t, 4, shots[0].Width)
 	assert.Equal(t, 2, shots[0].Height)
-	assert.Equal(t, service.LiveNoteShotReasonChange, shots[0].Reason)
+	assert.Equal(t, livenotes.LiveNoteShotReasonChange, shots[0].Reason)
 	assert.FileExists(t, filepath.Join(paths.Dir, shots[0].FileName))
 }
 
@@ -488,7 +488,7 @@ func TestExtractImportFrames_ReportsDecoderFailure(t *testing.T) {
 
 	_, err := extractImportFrames(context.Background(), "video.mp4", t.TempDir(), 10)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, service.ErrLiveNoteImport)
+	assert.ErrorIs(t, err, livenotes.ErrLiveNoteImport)
 	assert.Contains(t, err.Error(), "Invalid data found")
 }
 
@@ -549,7 +549,7 @@ func TestExtractAndSaveFrames_NoFrames(t *testing.T) {
 	})
 
 	extractAndSaveFrames(context.Background(), "token", 1,
-		service.LiveNotesPaths{Dir: t.TempDir()}, 1_700_000_000_000, "video.mp4")
+		livenotes.LiveNotesPaths{Dir: t.TempDir()}, 1_700_000_000_000, "video.mp4")
 }
 
 func TestImageSize(t *testing.T) {
@@ -598,5 +598,5 @@ func TestTruncateFileName_KeepsExtension(t *testing.T) {
 func TestExtractAndSaveFrames_WithoutFFmpeg(t *testing.T) {
 	stubLookPath(t, func(string) (string, error) { return "", errors.New("not found") })
 	extractAndSaveFrames(context.Background(), "token", 1,
-		service.LiveNotesPaths{Dir: t.TempDir()}, 1_700_000_000_000, "video.mp4")
+		livenotes.LiveNotesPaths{Dir: t.TempDir()}, 1_700_000_000_000, "video.mp4")
 }

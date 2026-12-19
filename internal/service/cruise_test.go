@@ -10,6 +10,7 @@ import (
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 	"clawbench/internal/summarize"
 
 	"github.com/stretchr/testify/assert"
@@ -112,7 +113,7 @@ func TestCruiseRunner_PreviousConfirmSatisfiedStops(t *testing.T) {
 	assert.Equal(t, 0, calls, "no further turn after a satisfied confirmation")
 
 	// The "task confirmed complete" line must be written.
-	msgs, err := GetMessagesBySessionIDRaw(sid)
+	msgs, err := store.GetMessagesBySessionIDRaw(sid)
 	require.NoError(t, err)
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "CruiseSatisfied", map[string]any{"Rounds": 1})
 	found := false
@@ -180,7 +181,7 @@ func TestCruiseRunner_CapStops(t *testing.T) {
 	assert.False(t, ok, "the round cap must stop the loop")
 	assert.Equal(t, 0, calls)
 
-	msgs, err := GetMessagesBySessionIDRaw(sid)
+	msgs, err := store.GetMessagesBySessionIDRaw(sid)
 	require.NoError(t, err)
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "CruiseMaxRounds")
 	found := false
@@ -222,7 +223,7 @@ func TestCruiseRunner_WritesConfirmingLineAndRunsTurn(t *testing.T) {
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, int64(42), finalized, "the previous turn's bubble must be finalized")
 
-	msgs, err := GetMessagesBySessionIDRaw(sid)
+	msgs, err := store.GetMessagesBySessionIDRaw(sid)
 	require.NoError(t, err)
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "CruiseConfirming")
 	n := 0
