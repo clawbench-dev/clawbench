@@ -300,9 +300,6 @@ func TestEvictTTSCache_DeletesOldest(t *testing.T) {
 		require.NoError(t, os.Chtimes(name, mtime, mtime))
 	}
 
-	// Also create a companion summary for the oldest file
-	require.NoError(t, os.WriteFile(filepath.Join(ttsDir, "audio-0.mp3.summary.txt"), []byte("summary"), 0o644))
-
 	// Evict down to 3 files (should delete 2 oldest)
 	EvictTTSCache(dir, 3)
 
@@ -319,8 +316,6 @@ func TestEvictTTSCache_DeletesOldest(t *testing.T) {
 	// Oldest files should be deleted
 	_, err = os.Stat(filepath.Join(ttsDir, "audio-0.mp3"))
 	assert.True(t, os.IsNotExist(err), "audio-0.mp3 should be deleted")
-	_, err = os.Stat(filepath.Join(ttsDir, "audio-0.mp3.summary.txt"))
-	assert.True(t, os.IsNotExist(err), "companion summary should be deleted")
 }
 
 func TestEvictTTSCache_NoEvictionWhenUnderLimit(t *testing.T) {

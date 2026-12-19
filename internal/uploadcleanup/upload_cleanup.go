@@ -417,13 +417,12 @@ func collectUploadRefs(query string, args []any, refs map[string]struct{}) error
 
 // attachmentPathsFromColumn pulls paths out of one `files` column value.
 //
-// The column has two historical shapes: a JSON array of FileEntry objects
-// (current) and a JSON array of bare strings (legacy). file_shares rows hold a
+// The column holds a JSON array of FileEntry objects. file_shares rows hold a
 // single bare path instead of JSON, so a value that does not parse as JSON is
 // treated as one path. Returning nothing for unparseable input is safe in the
 // only direction that matters here — it would mean "not referenced", so the
 // caller must not treat an empty result as authoritative for a malformed row;
-// that is why the JSON branch is attempted first and bare strings are still
+// that is why the JSON branch is attempted first and bare paths are still
 // accepted.
 func attachmentPathsFromColumn(raw string) []string {
 	raw = strings.TrimSpace(raw)
@@ -448,11 +447,6 @@ func attachmentPathsFromColumn(raw string) []string {
 			paths = append(paths, e.Path)
 		}
 		return paths
-	}
-
-	var bare []string
-	if err := json.Unmarshal([]byte(raw), &bare); err == nil {
-		return bare
 	}
 
 	// Not JSON at all — a single path (file_shares.path).

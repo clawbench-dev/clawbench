@@ -8,12 +8,13 @@
 //
 // On-disk layout under <DataDir>/theme:
 //
-//	background.png          legacy single-file wallpaper (no prefix → theme root)
 //	local/local-<nano>-<hex>.<ext>
 //	bing/bing-<yyyymmdd>.jpg
 //
 // The file-name prefix selects the subdirectory, so a bare name is all the
 // caller needs to store in config while still resolving to a contained path.
+// An unprefixed name is not a managed wallpaper and resolves to nothing (the
+// old theme-root single-file layout is no longer read).
 //
 //nolint:goconst // file extensions are clearer as literals at each switch case
 package wallpaper
@@ -136,8 +137,8 @@ func BingDir() string {
 }
 
 // dirForName selects the directory a bare wallpaper file name lives in based on
-// its prefix. Unprefixed names resolve to the theme root, which is where the
-// gallery/Bing subdirectories live.
+// its prefix. Only the local and Bing galleries exist; an unprefixed name
+// (the removed single-file layout) resolves to no directory.
 func dirForName(name string) string {
 	switch {
 	case strings.HasPrefix(name, bingPrefix):
@@ -145,7 +146,7 @@ func dirForName(name string) string {
 	case strings.HasPrefix(name, localPrefix):
 		return LocalDir()
 	default:
-		return ThemeDir()
+		return ""
 	}
 }
 
@@ -446,8 +447,7 @@ type BingState struct {
 // between writing the file and recording it in config (or a crash in that
 // window) leaves such orphans behind, and nothing else ever reclaims them.
 //
-// Only the local gallery is swept: the legacy theme root may hold files the
-// config still points at, and the Bing cache prunes itself.
+// Only the local gallery is swept: the Bing cache prunes itself.
 func ReconcileLocalGallery(known []string) []string {
 	dir := LocalDir()
 	if dir == "" {

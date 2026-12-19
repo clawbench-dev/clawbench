@@ -54,23 +54,6 @@ func TestLoadEnabledNewToolIsOnByDefault(t *testing.T) {
 	}
 }
 
-// 旧版（启用名单）文件一次性换成新格式，且**不保留旧勾选**：
-// 旧格式分不清「用户关了它」和「它是之后才加的」，照换算只会把新工具锁死。
-func TestLoadEnabledLegacyEnabledFileMigratesToAllOn(t *testing.T) {
-	dir := withDataDir(t)
-	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"enabled":["list_tasks"]}`), 0o600))
-
-	enabled, err := LoadEnabled(dir)
-	require.NoError(t, err)
-	for _, name := range toolNames() {
-		require.True(t, enabled[name], "旧格式迁移后 %s 应启用", name)
-	}
-	data, readErr := os.ReadFile(ToolsPath(dir))
-	require.NoError(t, readErr)
-	require.Contains(t, string(data), `"disabled": []`, "迁移后应改写为新格式")
-	require.NotContains(t, string(data), `"enabled"`)
-}
-
 func TestLoadEnabledIgnoresUnknownNames(t *testing.T) {
 	dir := withDataDir(t)
 	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"disabled":["list_tasks","tool_that_no_longer_exists"]}`), 0o600))

@@ -70,7 +70,7 @@ type Provider struct {
 	Name     string `json:"name"`
 	Protocol string `json:"protocol"`
 	// Kind separates a user-configured service from the backend's own token.
-	// Empty on legacy rows is normalized to "custom".
+	// Empty is allowed and means the same as "custom".
 	Kind     string `json:"kind,omitempty"`
 	BaseURL  string `json:"baseUrl"`
 	APIKey   string `json:"-"`

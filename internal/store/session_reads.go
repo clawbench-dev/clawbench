@@ -246,17 +246,11 @@ func ScanChatMessageRows(rows *sql.Rows, sessionID string) ([]model.ChatMessage,
 	return messages, nil
 }
 
-// UnmarshalFilesJSON decodes a chat_history.files column, accepting both the
-// current FileEntry array and the legacy bare-path array.
+// UnmarshalFilesJSON decodes a chat_history.files column (a FileEntry array).
 func UnmarshalFilesJSON(raw string) []model.FileEntry {
 	var entries []model.FileEntry
 	if err := json.Unmarshal([]byte(raw), &entries); err == nil {
 		return entries
-	}
-	// Fallback: old []string format
-	var paths []string
-	if err := json.Unmarshal([]byte(raw), &paths); err == nil {
-		return model.FileEntriesFromPaths(paths)
 	}
 	return nil
 }

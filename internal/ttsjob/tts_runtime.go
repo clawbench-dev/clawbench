@@ -141,7 +141,7 @@ type cachedTTSFile struct {
 
 // EvictTTSCache removes the oldest cached TTS audio files when the total
 // count exceeds the configured limit. It also cleans up the corresponding
-// .summary.txt companion files and tts_summaries DB rows.
+// tts_summaries DB rows.
 //
 // Call this after successfully generating a new TTS audio file.
 // maxFiles <= 0 means unlimited (no eviction).
@@ -157,9 +157,7 @@ func EvictTTSCache(projectPath string, maxFiles int) {
 		return // directory may not exist yet
 	}
 
-	// Collect audio files only (.mp3, .wav, .pcm), skip .summary.txt and other
-	// files. .pcm is legacy: the endpoint that produced it is gone, but old
-	// caches on disk still need to age out instead of growing without bound.
+	// Collect audio files only (.mp3, .wav), skip other files.
 	var files []cachedTTSFile
 	for _, e := range entries {
 		if e.IsDir() {
@@ -167,7 +165,7 @@ func EvictTTSCache(projectPath string, maxFiles int) {
 		}
 		name := e.Name()
 		ext := filepath.Ext(name)
-		if ext != ".mp3" && ext != ".wav" && ext != ".pcm" {
+		if ext != ".mp3" && ext != ".wav" {
 			continue
 		}
 		info, err := e.Info()
@@ -193,12 +191,7 @@ func EvictTTSCache(projectPath string, maxFiles int) {
 	deleteCount := len(files) - maxFiles
 	for i := range deleteCount {
 		absPath := filepath.Join(ttsDir, files[i].name)
-		if err := os.Remove(absPath); err != nil {
-			continue
-		}
-
-		// Remove companion .summary.txt if it exists (legacy file-based cache)
-		_ = os.Remove(absPath + ".summary.txt")
+		_ = os.Remove(absPath)
 	}
 
 	if deleteCount > 0 {

@@ -139,11 +139,6 @@ func TestAttachmentPathsFromColumn(t *testing.T) {
 		assert.Equal(t, []string{".clawbench/uploads/a.png", "src/b.go"}, got)
 	})
 
-	t.Run("legacy bare strings", func(t *testing.T) {
-		got := attachmentPathsFromColumn(`[".clawbench/uploads/a.png"]`)
-		assert.Equal(t, []string{".clawbench/uploads/a.png"}, got)
-	})
-
 	t.Run("single bare path from file_shares", func(t *testing.T) {
 		got := attachmentPathsFromColumn("/p/.clawbench/uploads/a.png")
 		assert.Equal(t, []string{"/p/.clawbench/uploads/a.png"}, got)
@@ -357,18 +352,6 @@ func TestReferencedUploadsForProject_IgnoresOtherProjects(t *testing.T) {
 	refs, err := referencedUploadsForProject(1, "/p")
 	require.NoError(t, err)
 	assert.Empty(t, refs, "a sibling project's attachment must not protect a same-named file here")
-}
-
-func TestReferencedUploadsForProject_HandlesLegacyStringArray(t *testing.T) {
-	db := setupReferencedUploadsDB(t)
-	// Pre-migration rows stored a bare array of paths.
-	_, err := db.Exec(`INSERT INTO chat_history (project_id, files) VALUES
-		(1, '[".clawbench/uploads/legacy.png"]')`)
-	require.NoError(t, err)
-
-	refs, err := referencedUploadsForProject(1, "/p")
-	require.NoError(t, err)
-	assert.Contains(t, refs, "legacy.png")
 }
 
 // A path stored with backslashes (a project directory shared between a Windows

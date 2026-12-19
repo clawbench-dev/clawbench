@@ -127,19 +127,6 @@ func (f FileEntry) IsQuote() bool { return f.Kind == "quote" }
 // all, so treating one as a file would send "" into path validation.
 func (f FileEntry) IsItem() bool { return f.Kind == "item" }
 
-// FileEntriesFromPaths creates []FileEntry from plain paths with isDir=false.
-// Used for backward-compatible construction when isDir is unknown.
-func FileEntriesFromPaths(paths []string) []FileEntry {
-	if len(paths) == 0 {
-		return nil
-	}
-	entries := make([]FileEntry, len(paths))
-	for i, p := range paths {
-		entries[i] = FileEntry{Path: p}
-	}
-	return entries
-}
-
 // FileEntryIdentity returns the dedupe identity of an attachment entry,
 // mirroring the frontend's entryKey (web/src/utils/fileAttachmentUtils.ts).
 //
@@ -230,39 +217,6 @@ type ChatMessage struct {
 	// reply is finalized; it is NOT a stored reading summary (that feature was
 	// removed).
 	Preview string `json:"preview,omitempty"`
-}
-
-// UnmarshalJSON implements custom deserialization for ChatMessage.
-// Handles backward compatibility: old-format files column stored as
-// ["path1","path2"] (array of strings) is automatically migrated to
-// the new format [{"path":"path1","isDir":false}].
-func (m *ChatMessage) UnmarshalJSON(data []byte) error {
-	type Alias ChatMessage
-	aux := &struct {
-		Files json.RawMessage `json:"files,omitempty"`
-		*Alias
-	}{
-		Alias: (*Alias)(m),
-	}
-	if err := json.Unmarshal(data, aux); err != nil {
-		return err
-	}
-	if len(aux.Files) == 0 {
-		return nil
-	}
-	// Try new format: []FileEntry
-	var entries []FileEntry
-	if err := json.Unmarshal(aux.Files, &entries); err == nil {
-		m.Files = entries
-		return nil
-	}
-	// Fallback: old format []string
-	var paths []string
-	if err := json.Unmarshal(aux.Files, &paths); err != nil {
-		return err
-	}
-	m.Files = FileEntriesFromPaths(paths)
-	return nil
 }
 
 // ChatSession represents a chat session

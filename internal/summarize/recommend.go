@@ -186,9 +186,8 @@ func AskAboutContextStream(ctx context.Context, s Summarizer, systemPrompt, cont
 }
 
 // NewAISummarizer builds an LLM summarizer from the shared HelperModelConfig.
-// Returns nil when no provider is bound (or the legacy endpoint is empty). The
-// format comes from the provider's protocol; a legacy config with no format is
-// auto-detected from the URL.
+// Returns nil when no provider is bound. The format comes from the provider's
+// protocol.
 func NewAISummarizer(cfg model.HelperModelConfig) Summarizer {
 	baseURL, key, format, ok := cfg.SummaryEndpoint()
 	if !ok {

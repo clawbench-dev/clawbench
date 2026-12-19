@@ -465,17 +465,11 @@ func GetAssistantRawContentsWithIDs(sessionID string) ([]AssistantRawContent, er
 	return contents, nil
 }
 
-// unmarshalFilesJSON deserializes a files JSON column value, supporting both
-// old format ["path1","path2"] and new format [{"path":"...","isDir":true/false}].
+// unmarshalFilesJSON deserializes a files JSON column value ([{"path":"...","isDir":true/false}]).
 func unmarshalFilesJSON(raw string) []model.FileEntry {
 	var entries []model.FileEntry
 	if err := json.Unmarshal([]byte(raw), &entries); err == nil {
 		return entries
-	}
-	// Fallback: old []string format
-	var paths []string
-	if err := json.Unmarshal([]byte(raw), &paths); err == nil {
-		return model.FileEntriesFromPaths(paths)
 	}
 	return nil
 }
