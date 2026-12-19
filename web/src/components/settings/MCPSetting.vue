@@ -79,38 +79,56 @@
               ? t('settings.items.marketUpdateAvailable', { version: updateOf(srv.name) })
               : t('settings.items.marketUpdateAvailableNoVersion') }}
           </span>
-          <!-- Only the server that a market source installed can be updated;
-               the ledger is what knows where it came from. -->
-          <button
-            v-if="updateOf(srv.name)"
-            class="fbtn mcp-update-btn"
-            :disabled="updatingName !== null"
-            data-mcp-update-action
-            @click="updateServer(srv)"
-          >
-            <component :is="updatingName === srv.name ? LoaderCircle : CircleArrowUp" :size="14" :class="{ 'mcp-spin': updatingName === srv.name }" />
-            {{ updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate') }}
-          </button>
-          <button class="fbtn" data-mcp-edit @click="openEdit(srv)">
-            <Pencil :size="14" />
-            {{ t('settings.items.mcpEdit') }}
-          </button>
-          <!-- Test runs the real MCP handshake (initialize + tools/list), which
-               is the only check that distinguishes a working server from one
-               that merely starts. Saving a definition does not prove it works. -->
-          <button
-            class="fbtn mcp-test-btn"
-            :disabled="testingName !== null"
-            :title="t('settings.items.mcpTestHint')"
-            @click="testServer(srv)"
-          >
-            <component :is="testingName === srv.name ? LoaderCircle : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
-            {{ testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest') }}
-          </button>
-          <button class="fbtn" @click="removeServer(srv)">
-            <Trash2 :size="14" />
-            {{ t('settings.items.mcpRemove') }}
-          </button>
+          <!-- 行里的动作按钮一律纯图标（.fbtn-icon）：名称、传输方式、版本徽章
+               已经把这一行说满了，再挂几个带字的药丸在窄屏上必然溢出。含义由
+               title / aria-label 承载。整组放进 .mcp-row-actions：挤不下时整组
+               一起折到下一行，而不是拆散成一排散按钮。 -->
+          <div class="mcp-row-actions">
+            <!-- Only the server that a market source installed can be updated;
+                 the ledger is what knows where it came from. -->
+            <button
+              v-if="updateOf(srv.name)"
+              class="fbtn fbtn-icon mcp-update-btn"
+              :disabled="updatingName !== null"
+              :title="updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate')"
+              :aria-label="updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate')"
+              data-mcp-update-action
+              @click="updateServer(srv)"
+            >
+              <component :is="updatingName === srv.name ? LoaderCircle : CircleArrowUp" :size="14" :class="{ 'mcp-spin': updatingName === srv.name }" />
+            </button>
+            <button
+              class="fbtn fbtn-icon"
+              :title="t('settings.items.mcpEdit')"
+              :aria-label="t('settings.items.mcpEdit')"
+              data-mcp-edit
+              @click="openEdit(srv)"
+            >
+              <Pencil :size="14" />
+            </button>
+            <!-- Test runs the real MCP handshake (initialize + tools/list), which
+                 is the only check that distinguishes a working server from one
+                 that merely starts. Saving a definition does not prove it works. -->
+            <button
+              class="fbtn fbtn-icon mcp-test-btn"
+              :disabled="testingName !== null"
+              :title="testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTestHint')"
+              :aria-label="testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest')"
+              data-mcp-test
+              @click="testServer(srv)"
+            >
+              <component :is="testingName === srv.name ? LoaderCircle : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
+            </button>
+            <button
+              class="fbtn fbtn-icon fbtn-danger"
+              :title="t('settings.items.mcpRemove')"
+              :aria-label="t('settings.items.mcpRemove')"
+              data-mcp-remove
+              @click="removeServer(srv)"
+            >
+              <Trash2 :size="14" />
+            </button>
+          </div>
         </div>
         <div class="mcp-summary">{{ describe(srv) }}</div>
         <div
@@ -658,10 +676,17 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: var(--space-4);
+  /* 名字 + 传输方式 + 版本徽章 + 几个动作按钮，窄屏（手机、分屏）挤不下：
+     折行而不是把按钮挤出卡片。药丸自带 flex-shrink: 0，所以折行是唯一出路。 */
+  flex-wrap: wrap;
 }
 .mcp-name {
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
+  /* A market-installed name can be long and has no break opportunity inside it;
+     without this it would push the row wider than the card. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .mcp-transport {
   font-size: var(--font-size-sm);
@@ -671,12 +696,22 @@ onMounted(() => {
   padding: 0 var(--space-2);
 }
 .mcp-row-head .fbtn {
-  /* The first button after the name/transport takes the slack, so the action
-   * pair sits flush right. */
+  /* The built-in row has a single action button as a direct child; it takes the
+   * slack so the button sits flush right. The user rows put their buttons in
+   * .mcp-row-actions, which carries the auto margin itself. */
   margin-left: auto;
 }
-/* The second button in the pair must not re-apply the auto margin. */
-.mcp-row-head .fbtn + .fbtn {
+/* All the row's actions as one unit, flush right, wrapping as a group when the
+ * row is too narrow for name + transport + badge + buttons. */
+.mcp-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.mcp-row-actions .fbtn {
+  /* Inside the group the auto margin is the group's job, not each button's. */
   margin-left: 0;
 }
 /* 「内置」小徽章：accent 淡底，小字，不抢服务名。 */
