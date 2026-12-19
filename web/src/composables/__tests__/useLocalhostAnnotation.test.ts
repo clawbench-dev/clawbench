@@ -5,7 +5,8 @@ import { ref } from 'vue'
 const mockIsAppMode = ref(false)
 const mockSshInfo = ref<any>(null)
 const mockTransportAllowsH2 = ref(false)
-const mockEnsurePortRegistered = vi.fn().mockResolvedValue(3000)
+const mockPorts = ref<Array<{ port: number; localPort: number; host?: string; direction?: string; enabled?: boolean }>>([])
+const mockLoadPorts = vi.fn().mockResolvedValue(undefined)
 const mockOpenPort = vi.fn()
 const mockToastShow = vi.fn()
 const mockHostTunnel = vi.hoisted(() => ({ supported: true }))
@@ -25,7 +26,8 @@ vi.mock('@/composables/usePortForward', () => ({
     // separately so a failed request is not read as "SSH is off").
     sshInfoResolved: { value: true },
     transportAllowsH2: mockTransportAllowsH2,
-    ensurePortRegistered: mockEnsurePortRegistered,
+    ports: mockPorts,
+    loadPorts: mockLoadPorts,
     openPort: mockOpenPort,
   }),
 }))
@@ -333,7 +335,11 @@ describe('useLocalhostAnnotation', () => {
       mockIsAppMode.value = true
       mockSshInfo.value = { enabled: true }
       mockTransportAllowsH2.value = false
-      mockEnsurePortRegistered.mockReset().mockResolvedValue(3000)
+      mockPorts.value = [
+        { port: 3000, localPort: 3000, host: '', direction: 'forward', enabled: true },
+        { port: 5173, localPort: 3000, host: '', direction: 'forward', enabled: true },
+      ]
+      mockLoadPorts.mockReset().mockResolvedValue(undefined)
       mockOpenPort.mockReset()
       mockToastShow.mockReset()
       const handler = useLocalhostUrlClickHandler()
@@ -370,9 +376,8 @@ describe('useLocalhostAnnotation', () => {
       expect(event.stopPropagation).toHaveBeenCalled()
       // openLocalhostUrl is fire-and-forget, wait for it
       await vi.waitFor(() => {
-        expect(mockEnsurePortRegistered).toHaveBeenCalledWith(3000, 'http')
+        expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, undefined)
       })
-      expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, undefined)
     })
 
     it('blocks an old localhost anchor when the host disables tunnels without opening the device loopback', async () => {
@@ -384,7 +389,6 @@ describe('useLocalhostAnnotation', () => {
       try {
         expect(handleLocalhostUrlClick(createClickEvent(anchor))).toBe(true)
         await vi.waitFor(() => { expect(mockToastShow).toHaveBeenCalled() })
-        expect(mockEnsurePortRegistered).not.toHaveBeenCalled()
         expect(mockOpenPort).not.toHaveBeenCalled()
         expect(openSpy).not.toHaveBeenCalled()
       } finally {
@@ -401,9 +405,8 @@ describe('useLocalhostAnnotation', () => {
       const event = createClickEvent(btn)
       handleLocalhostUrlClick(event)
       await vi.waitFor(() => {
-        expect(mockEnsurePortRegistered).toHaveBeenCalledWith(3000, 'http')
+        expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, '/api/status')
       })
-      expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, '/api/status')
     })
 
     it('ignores icon button with invalid port', () => {
@@ -416,7 +419,7 @@ describe('useLocalhostAnnotation', () => {
       expect(result).toBe(true)
       expect(event.preventDefault).toHaveBeenCalled()
       // Should not call openLocalhostUrl with port <= 0
-      expect(mockEnsurePortRegistered).not.toHaveBeenCalled()
+      expect(mockOpenPort).not.toHaveBeenCalled()
     })
 
     // The text of a localhost URL is a SPAN now (no <a href>), so the click
@@ -435,11 +438,10 @@ describe('useLocalhostAnnotation', () => {
       expect(result).toBe(true)
       expect(event.preventDefault).toHaveBeenCalled()
       expect(event.stopPropagation).toHaveBeenCalled()
-      await vi.waitFor(() => {
-        expect(mockEnsurePortRegistered).toHaveBeenCalledWith(5173, 'http')
-      })
       // openPort receives the LOCAL forwarded port (the mock maps 5173 -> 3000).
-      expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, '/dashboard')
+      await vi.waitFor(() => {
+        expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, '/dashboard')
+      })
       document.body.removeChild(span)
     })
 
@@ -450,7 +452,7 @@ describe('useLocalhostAnnotation', () => {
       span.setAttribute('data-href', 'https://example.com/x')
       const event = createClickEvent(span)
       expect(handleLocalhostUrlClick(event)).toBe(false)
-      expect(mockEnsurePortRegistered).not.toHaveBeenCalled()
+      expect(mockOpenPort).not.toHaveBeenCalled()
     })
 
     it('handles click on <a> tag with localhost href', async () => {
@@ -461,9 +463,6 @@ describe('useLocalhostAnnotation', () => {
       const result = handleLocalhostUrlClick(event)
       expect(result).toBe(true)
       expect(event.preventDefault).toHaveBeenCalled()
-      await vi.waitFor(() => {
-        expect(mockEnsurePortRegistered).toHaveBeenCalledWith(5173, 'http')
-      })
     })
 
     it('handles click on <a> tag with localhost href and path', async () => {
@@ -473,9 +472,8 @@ describe('useLocalhostAnnotation', () => {
       const event = createClickEvent(anchor)
       handleLocalhostUrlClick(event)
       await vi.waitFor(() => {
-        expect(mockEnsurePortRegistered).toHaveBeenCalledWith(5173, 'http')
+        expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, '/dashboard')
       })
-      expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, '/dashboard')
     })
 
     it('falls back to window.open when SSH disabled (anchor click)', async () => {
@@ -517,7 +515,7 @@ describe('useLocalhostAnnotation', () => {
       const event = createClickEvent(anchor)
       handleLocalhostUrlClick(event)
       await vi.waitFor(() => {
-        expect(mockEnsurePortRegistered).toHaveBeenCalledWith(5173, 'http')
+        expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, undefined)
       })
       expect(openSpy).not.toHaveBeenCalled()
       expect(mockToastShow).not.toHaveBeenCalledWith('chat.localhost.sshDisabled', { icon: 'info', type: 'info' })
@@ -544,9 +542,16 @@ describe('useLocalhostAnnotation', () => {
       const btn = document.createElement('button')
       const result = await openLocalhostUrl(btn, 3000, 'http')
       expect(result).toBe(true)
-      expect(mockEnsurePortRegistered).toHaveBeenCalledWith(3000, 'http')
       expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, undefined)
       expect(btn.classList.contains('loading')).toBe(false)
+    })
+
+    it('openLocalhostUrl opens the original port when no mapping exists (no auto registration)', async () => {
+      mockPorts.value = []
+      const btn = document.createElement('button')
+      const result = await openLocalhostUrl(btn, 9999, 'http')
+      expect(result).toBe(true)
+      expect(mockOpenPort).toHaveBeenCalledWith(9999, 'http', undefined, undefined)
     })
 
     it('openLocalhostUrl passes path to openPort', async () => {
@@ -572,13 +577,12 @@ describe('useLocalhostAnnotation', () => {
       const btn = document.createElement('button')
       const result = await openLocalhostUrl(btn, 3000, 'http')
       expect(result).toBe(true)
-      expect(mockEnsurePortRegistered).toHaveBeenCalledWith(3000, 'http')
       expect(mockOpenPort).toHaveBeenCalledWith(3000, 'http', undefined, undefined)
       expect(mockToastShow).not.toHaveBeenCalledWith('chat.localhost.sshDisabled', { icon: 'info', type: 'info' })
     })
 
     it('openLocalhostUrl shows error toast on failure', async () => {
-      mockEnsurePortRegistered.mockRejectedValue(new Error('fail'))
+      mockLoadPorts.mockRejectedValueOnce(new Error('fail'))
       const btn = document.createElement('button')
       const result = await openLocalhostUrl(btn, 3000, 'http')
       expect(result).toBe(true)
@@ -588,7 +592,7 @@ describe('useLocalhostAnnotation', () => {
 
     it('openLocalhostUrl prevents double-click while opening', async () => {
       let resolveOpen: () => void
-      mockEnsurePortRegistered.mockReturnValue(new Promise<void>(r => { resolveOpen = r }))
+      mockLoadPorts.mockReturnValue(new Promise<void>(r => { resolveOpen = r }))
       const btn = document.createElement('button')
       // First call — starts opening
       const p1 = openLocalhostUrl(btn, 3000, 'http')

@@ -356,8 +356,7 @@ func (b *Broker) State() (owner string) {
 // HasLiveOwner 报告「此刻有设备在认领浏览器，而且它连着」。
 //
 // Exec 也会做同一组检查，但那里的检查发生在命令排队之后。需要「先问一句」
-// 的调用方（`browser_navigate` 会在转发前先建一条端口映射）要提前知道答案：
-// 没人开着页签时建的那条映射会留在注册表里，而用户从来没要过它。
+// 的调用方要提前知道答案：没人开着页签时不该做只有命令发出去才有意义的事。
 func (b *Broker) HasLiveOwner() bool {
 	owner := b.State()
 	if owner == "" {
@@ -367,8 +366,7 @@ func (b *Broker) HasLiveOwner() bool {
 }
 
 // EnsureOwner 是 ensureOwner 的导出形式：需要「先确认有人能执行」的调用方
-// （serveExec 要先改写本机地址、建端口映射）可以提前调它。已经有人认领时
-// 立刻返回 nil。
+// （serveExec 要先确保页签开着）可以提前调它。已经有人认领时立刻返回 nil。
 func (b *Broker) EnsureOwner(ctx context.Context) error {
 	return b.ensureOwner(ctx)
 }

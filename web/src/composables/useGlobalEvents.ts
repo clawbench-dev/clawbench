@@ -94,9 +94,6 @@ export interface ServerEvent {
         eventType?: string
         projectId?: number
         projectPath?: string
-        // port_mapping_reclaimed body: local ports of the auto mappings the
-        // idle reaper just removed.
-        localPorts?: number[]
     }
 }
 
@@ -621,15 +618,6 @@ function connect(opts?: { resumed?: boolean }) {
                 // open is the one that vanished, leaves it.
                 if (msg.event === 'session_removed') {
                     window.dispatchEvent(new CustomEvent('clawbench-session-removed', { detail: msg.data }))
-                }
-
-                // The server's idle reaper reclaimed auto-created port mappings
-                // (idle 30 minutes). Dispatched as a window event so
-                // usePortForward drops this device's local listeners and refreshes.
-                // Replayed events are included: a client that was offline still
-                // holds listeners the registry no longer knows about.
-                if (msg.event === 'port_mapping_reclaimed') {
-                    window.dispatchEvent(new CustomEvent('clawbench-port-mapping-reclaimed', { detail: msg.data }))
                 }
 
                 // Forge (GitHub/GitLab) change events: re-derive the unread

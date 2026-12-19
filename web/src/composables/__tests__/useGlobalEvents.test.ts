@@ -448,38 +448,6 @@ describe('useGlobalEvents', () => {
         })
     })
 
-    describe('port mapping reclaimed', () => {
-        it('re-emits the server event as a window event for usePortForward', () => {
-            const seen: unknown[] = []
-            const listener = (e: Event) => seen.push((e as CustomEvent).detail)
-            window.addEventListener('clawbench-port-mapping-reclaimed', listener)
-            const ws = connectAndGetWs()
-
-            ws.receive({
-                type: 'event', id: nextId(), event: 'port_mapping_reclaimed',
-                data: { localPorts: [3000, 5173] },
-            })
-
-            window.removeEventListener('clawbench-port-mapping-reclaimed', listener)
-            expect(seen).toEqual([{ localPorts: [3000, 5173] }])
-        })
-
-        it('re-emits replayed events too — a client offline during the reap still holds listeners', () => {
-            const seen: unknown[] = []
-            const listener = (e: Event) => seen.push((e as CustomEvent).detail)
-            window.addEventListener('clawbench-port-mapping-reclaimed', listener)
-            const ws = connectAndGetWs()
-
-            ws.receive({
-                type: 'event', id: nextId(), event: 'port_mapping_reclaimed', replayed: true,
-                data: { localPorts: [3000] },
-            })
-
-            window.removeEventListener('clawbench-port-mapping-reclaimed', listener)
-            expect(seen).toEqual([{ localPorts: [3000] }])
-        })
-    })
-
     describe('malformed messages', () => {
         it('should ignore non-JSON messages', () => {
             const handler = vi.fn()

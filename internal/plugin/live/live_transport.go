@@ -19,12 +19,8 @@ import (
 var liveTransportMu sync.Mutex
 
 // isLoopbackHost reports whether host names only the local machine, so a
-// relay bound there is unreachable from other participants.
-//
-// Mirrors the rule in internal/plugin/browser/loopback.go (RFC 6761: `localhost`
-// and every `*.localhost` name resolve to loopback). It cannot be imported from
-// there — plugins may not import each other — so the rules live in both places;
-// keep them in step.
+// relay bound there is unreachable from other participants. RFC 6761:
+// `localhost` and every `*.localhost` name resolve to loopback.
 func isLoopbackHost(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
 	// A Host header may carry the port and IPv6 brackets; strip both so the

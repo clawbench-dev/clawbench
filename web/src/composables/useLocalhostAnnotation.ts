@@ -287,7 +287,7 @@ export function annotateLocalhostUrlsIn(doc: Document): boolean {
  *   opens via SSH tunnel + WebView instead. Returns true if the event was handled.
  *
  * - openLocalhostUrl(element, port, protocol): low-level async function that
- *   ensures a port is registered for forwarding and opens it in the WebView.
+ *   opens the URL in the WebView (reusing an already-registered mapping).
  *
  * Usage in a component:
  *   const { handleLocalhostUrlClick } = useLocalhostUrlClickHandler()
@@ -296,14 +296,15 @@ export function annotateLocalhostUrlsIn(doc: Document): boolean {
  */
 export function useLocalhostUrlClickHandler() {
     const { isAppMode } = useAppMode()
-    const { ensurePortRegistered, openPort, sshInfo, sshInfoResolved, transportAllowsH2 } = usePortForward()
+    const { ports, loadPorts, openPort, sshInfo, sshInfoResolved, transportAllowsH2 } = usePortForward()
     const toast = useToast()
 
     // Module-level guard to prevent double-clicks
     const urlOpening = ref(false)
 
     /**
-     * Open a localhost URL: ensure port forwarding is set up, then open in WebView.
+     * Open a localhost URL in the WebView, reusing an existing manual port mapping
+     * for the same port when one is registered (no mapping is created automatically).
      * Returns false if SSH is disabled (caller may choose to fall through to default navigation).
      */
     async function openLocalhostUrl(element: Element, port: number, protocol: string, path?: string): Promise<boolean> {
@@ -322,7 +323,14 @@ export function useLocalhostUrlClickHandler() {
         element.classList.add('loading')
 
         try {
-            const localPort = await ensurePortRegistered(port, protocol)
+            // 不自动创建端口映射：先在已登记的映射里找同目标端口的那条，
+            // 找到就用它在本机的监听端口；找不到就按原端口打开（映射要用户
+            // 在端口映射面板里手动创建）。加载列表失败也不打断打开。
+            await loadPorts(true)
+            const existing = ports.value.find(
+                p => p.port === port && (p.host || '') === '' && p.direction !== 'reverse',
+            )
+            const localPort = existing ? existing.localPort : port
             openPort(localPort, protocol, undefined, path)
         } catch (e) {
             appLog.e('LocalhostUrl', 'openLocalhostUrl failed: port=' + port + ', err=' + (e instanceof Error ? e.message : String(e)))

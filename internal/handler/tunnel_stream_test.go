@@ -807,38 +807,3 @@ func TestTunnelStream_RegisteredPortWorks(t *testing.T) {
 	assert.Equal(t, "registered", string(buf))
 	_ = pw.Close()
 }
-
-// TestTunnelStream_RecordsConnectionActivityForIdleReaper pins the h2 data
-// plane's half of the idle contract: an open stream must count as usage, so an
-// auto-created mapping is never reclaimed while a page is still talking through
-// it.
-//
-// Same shape as the SSH counterpart: keep the default 30-minute window and ask
-// the reaper with a far-future `now`, rather than shrinking the window and
-// racing the registry's own 5-second background reaper.
-func TestTunnelStream_RecordsConnectionActivityForIdleReaper(t *testing.T) {
-	url, cleanup := setupTunnelTest(t)
-	defer cleanup()
-
-	echoPort := startTunnelEchoServer(t)
-	_, err := portregistry.ProxyService.RegisterPortWithSource(echoPort, "", "浏览器页签", "http", model.DirectionForward, model.PortSourceAuto)
-	require.NoError(t, err)
-
-	pw, resp := openTunnelStream(t, http.DefaultClient, streamURL(url, "127.0.0.1", echoPort))
-	defer resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	// Far past the idle window while the stream is open: it is usage, so the
-	// mapping must survive.
-	assert.Empty(t, portregistry.ProxyService.ReapIdleAutoPorts(time.Now().Add(time.Hour)),
-		"an open h2 stream must count as usage — the mapping must not be reclaimed")
-
-	_ = pw.Close()
-	_ = resp.Body.Close()
-
-	// Once the stream is gone the clock restarts, so the same far-future `now`
-	// reaps it.
-	require.Eventually(t, func() bool {
-		return len(portregistry.ProxyService.ReapIdleAutoPorts(time.Now().Add(time.Hour))) == 1
-	}, 5*time.Second, 20*time.Millisecond, "after the stream closed the mapping must become reclaimable")
-}

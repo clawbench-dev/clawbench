@@ -200,36 +200,6 @@ function guestIdOf(webview: WebviewElement): number {
   }
 }
 
-/**
- * 打开 `http://localhost:<端口>` 之前，先确保这台机器上真的有人在听那个端口。
- *
- * 服务端会把「服务端本机地址」改写成客户端本地端口（见
- * internal/plugin/browser/loopback.go），但映射记录只是注册表里的一行——
- * 客户端本地那个监听要由原生桥建。没有这一步，浏览器打开就是「拒绝连接」。
- *
- * 只在地址确实是本机地址时做；失败不打断导航（浏览器自己会报出更准确的原因）。
- */
-async function ensureLocalPortFor(url: string): Promise<void> {
-  let port: number
-  try {
-    const u = new URL(url)
-    if (u.hostname !== 'localhost' && u.hostname !== '127.0.0.1' && u.hostname !== '[::1]') return
-    port = Number(u.port)
-  } catch {
-    return
-  }
-  if (!port) return
-  try {
-    const { usePortForward } = await import('@/composables/usePortForward')
-    const { ensureLocalListener, loadPorts } = usePortForward()
-    // 列表可能还没加载过（服务端刚登记的那条不在里面），先拉一次。
-    await loadPorts(true)
-    await ensureLocalListener(port)
-  } catch (err) {
-    appLog.w(TAG, `ensureLocalPortFor(${port}) failed`, err)
-  }
-}
-
 /** 让面板组件登记它渲染的那个 `<webview>`。 */
 export function registerWebview(el: WebviewElement | null): void {
   currentWebview = el
@@ -515,7 +485,6 @@ async function runAndroidTabCommand(
       if (url && !/^https?:\/\//i.test(url)) {
         return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
       }
-      if (url) await ensureLocalPortFor(url)
       const tabId = String(bridge.browserNewTab?.(url) ?? '')
       if (!tabId) return { ok: false, text: '', error: '新开标签失败（安卓上要先打开浏览器页面）' }
       return { ok: true, text: `已新开标签 ${tabId}`, error: '' }
@@ -591,7 +560,6 @@ async function runTabCommand(
       if (url && !/^https?:\/\//i.test(url)) {
         return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
       }
-      if (url) await ensureLocalPortFor(url)
       const res = tabBridge.open(url || undefined)
       if (!res.ok) return { ok: false, text: '', error: res.error || '新开标签失败' }
       const webview = await waitForWebview(500)
@@ -651,7 +619,6 @@ async function runCommand(
         if (!/^https?:\/\//i.test(url)) {
           return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
         }
-        await ensureLocalPortFor(url)
         await webview.loadURL(url)
         await settle(webview)
         await ensureErrorCollector(webview)
@@ -824,7 +791,6 @@ async function runDesktopSwitch(
       if (!/^https?:\/\//i.test(url)) {
         return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
       }
-      await ensureLocalPortFor(url)
       const r = await runViaDriver(webview, { kind: 'navigate', url })
       if (!r.ok) return r
       await settle(webview)

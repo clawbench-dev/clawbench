@@ -112,9 +112,9 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 			"The browser runs in the user's client; if no client has the Browser tab open the server asks a " +
 			"connected client to open it automatically (so the user sees the page). It only fails when no " +
 			"client is connected at all. Only http and https are allowed. " +
-			"A 127.0.0.1 / localhost URL is treated as a service on the SERVER: when the browser tab runs on " +
-			"another machine the server registers a port mapping and opens the client's local port instead " +
-			"(a port that cannot be mapped is refused with the reason).",
+			"The URL is opened as-is in the client: 127.0.0.1 / localhost refers to the user's own machine, " +
+			"so a service that only listens on the server is not reachable this way until the user adds a " +
+			"port mapping for it in the port mapping panel (there is no automatic mapping).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserNavigateArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "navigate", map[string]any{"url": args.URL})
 		if err != nil {

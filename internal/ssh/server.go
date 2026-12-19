@@ -926,12 +926,6 @@ func (s *Server) handleDirectTCPIP(newChannel gossh.NewChannel) {
 	}
 	defer func() { _ = backend.Close() }()
 
-	// Record the connection against the mapping it belongs to: this is what
-	// keeps an auto-created mapping alive while it is being used, and starts
-	// its idle clock when the last connection closes (see ReapIdleAutoPorts).
-	endConn := s.portReg.BeginForwardConnection(targetHost, targetPort)
-	defer endConn()
-
 	slog.Debug(
 		"ssh: forwarding connection",
 		slog.String("target", targetAddr),

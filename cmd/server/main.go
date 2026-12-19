@@ -1654,7 +1654,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			sshPort = port + 1
 		}
 		proxyService.SetReservedPorts(reservedPortsFor(port, sshPort)...)
-		installPortReclaimedHook(proxyService)
 		portregistry.ProxyService = proxyService
 		defer proxyService.Stop()
 	}
@@ -2914,31 +2913,6 @@ func newTTSSummarizer(cfg model.Config) summarize.Summarizer {
 	}
 }
 
-// installPortReclaimedHook tells every connected client which local ports the
-// idle reaper just reclaimed, so it can drop the local listeners it bound for
-// them and refresh the list instead of waiting for the next poll.
-//
-// Best-effort: the manager may not exist yet (the registry is created before
-// ws.InitManager), and a client that misses the event still converges on its
-// next /api/proxy/ports read.
-func installPortReclaimedHook(reg *portregistry.Registry) {
-	if reg == nil {
-		return
-	}
-	reg.SetPortsReclaimedHook(func(localPorts []int) {
-		mgr := ws.GetManager()
-		if mgr == nil {
-			return
-		}
-		mgr.BroadcastEvent(ws.ServerMessage{
-			Type:  ws.MessageTypeEvent,
-			ID:    ws.GenerateEventID(),
-			Event: "port_mapping_reclaimed",
-			Data:  map[string]any{"localPorts": localPorts},
-		})
-	})
-}
-
 // reserveSSHPorts marks ClawBench's own HTTP port as unbindable by reverse port
 // mappings, plus the SSH port when SSH is enabled. Called on every
 // (re)configuration so a changed SSH port is protected too.
@@ -3017,7 +2991,6 @@ func hotReloadSSH(cfg model.Config, port int) {
 	// a nil registry after a hot-reload.
 	if portregistry.ProxyService == nil && shouldCreateProxyRegistry(cfg) {
 		portregistry.ProxyService = portregistry.NewProxyRegistry(port)
-		installPortReclaimedHook(portregistry.ProxyService)
 		slog.Info("hot-reload: proxy registry created (transport now needs it)")
 	}
 	// The allowed-port whitelist is shared by both transports, so it is

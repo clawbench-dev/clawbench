@@ -898,7 +898,6 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 | name | TEXT | NOT NULL | `''` | 端口名称 |
 | protocol | TEXT | NOT NULL | `'http'` | 协议 |
 | direction | TEXT | NOT NULL | `'forward'` | forward（`ssh -L`）/ reverse（`ssh -R`）。老行一律 forward |
-| source | TEXT | NOT NULL | `'manual'` | manual（用户创建，常驻）/ auto（自动补建，空闲 30 分钟回收）。老行一律 manual |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | enabled | INTEGER | NOT NULL | `1` | 是否启用 |
 

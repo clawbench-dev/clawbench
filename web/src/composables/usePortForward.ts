@@ -4,8 +4,7 @@ import { useAppMode } from './useAppMode.ts'
 import { gt } from '@/composables/useLocale'
 import { useToast } from '@/composables/useToast.ts'
 import { tunnelStatusFromPorts as tunnelStatusFromPortsUtil, buildPortUrl, isReversePort } from '@/utils/portForwardUtils.ts'
-import type { PortDirection, PortSource } from '@/utils/portForwardUtils.ts'
-import { parseLoopbackTarget, rewriteUrlToLocalPort, pageIsLoopbackOrigin } from '@/utils/loopbackUrl.ts'
+import type { PortDirection } from '@/utils/portForwardUtils.ts'
 import { transportLabelKey } from '@/utils/tunnelTransport.ts'
 import { store } from '@/stores/app'
 import { useSettingsConfig } from './useSettingsConfig'
@@ -22,9 +21,6 @@ interface ForwardedPort {
   name: string
   protocol: string
   direction?: PortDirection
-  /** 'manual' (user-created, stays until deleted) or 'auto' (created on the
-   *  user's behalf, reclaimed after 30 minutes idle). Absent = manual. */
-  source?: PortSource
   active: boolean
   enabled: boolean
 }
@@ -222,26 +218,6 @@ function ensurePortReboundListener() {
   }) as EventListener)
 }
 
-// Server-side idle reaper reclaimed one or more auto-created mappings (they sat
-// idle for 30 minutes). The registry entry is gone, but the local listener this
-// device bound for it is not — so drop it and refresh instead of waiting for the
-// next poll. The server broadcasts `port_mapping_reclaimed`; useGlobalEvents
-// re-emits it as this window event.
-let onPortsReclaimed: ((localPorts: number[]) => void) | null = null
-let portReclaimedListenerInitialized = false
-
-function ensurePortReclaimedListener() {
-  if (portReclaimedListenerInitialized) return
-  portReclaimedListenerInitialized = true
-
-  window.addEventListener('clawbench-port-mapping-reclaimed', ((e: CustomEvent) => {
-    const localPorts = (e.detail as { localPorts?: unknown } | null)?.localPorts
-    if (onPortsReclaimed && Array.isArray(localPorts)) {
-      onPortsReclaimed(localPorts.filter((p): p is number => typeof p === 'number'))
-    }
-  }) as EventListener)
-}
-
 /** Returns true if any enabled port has an active backend. */
 function hasActivePorts(): boolean {
   return effectivePorts().some(p => p.enabled && p.active)
@@ -303,22 +279,6 @@ watch(ports, () => {
  */
 function tunnelStatusFromPorts(_hasPorts: boolean): 'ok' | 'degraded' {
   return tunnelStatusFromPortsUtil(effectivePorts())
-}
-
-/**
- * 服务端与客户端是不是同一台机器——页面本身就是从回环地址加载的时候。
- *
- * 与服务端那条路同一条判断：`internal/plugin/browser/loopback.go` 的
- * `sameMachine` 看 WS 订阅时记下的远端地址，这里看页面自己的 origin。同机时
- * 地址栏里的 127.0.0.1 对两边是同一个东西，建映射不但多余，还会让原生桥去
- * 绑一个已经被真实服务占着的本地端口。
- */
-function serverIsOnThisMachine(): boolean {
-  try {
-    return pageIsLoopbackOrigin(window.location)
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -401,23 +361,6 @@ export function usePortForward() {
         }
         loadPorts(true)
       })()
-    }
-  }
-
-  // Auto mappings reclaimed by the server's idle reaper: release this device's
-  // local listeners for them and refresh the list.
-  //
-  // The listener is installed here rather than only in registerPort: an auto
-  // mapping can arrive from the DB at startup (a previous run's), with no
-  // registerPort call in this session at all — and that listener is exactly
-  // what cleans up after it is reclaimed.
-  if (!onPortsReclaimed) {
-    ensurePortReclaimedListener()
-    onPortsReclaimed = (localPorts: number[]) => {
-      for (const lp of localPorts) {
-        removeNativeForward(lp)
-      }
-      void loadPorts(true)
     }
   }
 
@@ -726,8 +669,8 @@ export function usePortForward() {
     toast.show(gt('portForward.portUnreachable'), { icon: 'blocked', type: 'error' })
   }
 
-  async function registerPort(port: number, name?: string, protocol?: string, host?: string, direction?: PortDirection, source?: PortSource): Promise<number> {
-    const result = await apiPost<{ localPort: number }>('/api/proxy/ports', { port, host: host || '', name: name || '', protocol: protocol || 'http', direction: direction || 'forward', source: source || 'manual' })
+  async function registerPort(port: number, name?: string, protocol?: string, host?: string, direction?: PortDirection): Promise<number> {
+    const result = await apiPost<{ localPort: number }>('/api/proxy/ports', { port, host: host || '', name: name || '', protocol: protocol || 'http', direction: direction || 'forward' })
     // PRIVILEGED PORT POLICY: localPort may differ from port when the target port is
     // privileged (< 1024) — the backend remaps it to >= 1024 for Android/non-root.
     // Do NOT change this to assume localPort === port.
@@ -740,7 +683,6 @@ export function usePortForward() {
     // no-op and the port gets stuck yellow forever.
     ensurePortForwardListener()
     ensurePortReboundListener()
-    ensurePortReclaimedListener()
     connectingPorts.value.add(localPort)
     connectingPorts.value = new Set(connectingPorts.value)
     // Register with the native layer: pass localPort, targetPort, host.
@@ -1559,103 +1501,6 @@ export function usePortForward() {
     }
   }
 
-  /**
-   * Make sure a mapping the SERVER created has a local listener on this device.
-   *
-   * 服务端能自己登记一条端口映射（`browser_navigate` 打开服务端本机地址时
-   * 会这么做），但客户端本地那个监听端口只能由前端调原生桥来建——注册表里
-   * 有记录不等于这台机器上有人在听。没有这一步，地址被改写成
-   * `localhost:<端口>` 之后浏览器打开就是「拒绝连接」，跟没改写一样。
-   *
-   * 只建「当前没在听」的：先问原生桥这个端口通不通（一次桥调用，比盲建便宜，
-   * 也避免把用户手工建的监听覆盖掉）。`syncToNative()` 是同一件事的整表版本
-   * （启动、回前台时跑），这里只针对一条，因为它是在一条 AI 命令的执行路径
-   * 上——不能把整张端口表重新绑一遍。
-   *
-   * 不抛错：建不起来时浏览器那边会自己报「拒绝连接」，那是更准确的失败原因。
-   */
-  async function ensureLocalListener(localPort: number): Promise<boolean> {
-    if (!isAppMode.value) return false
-    const native = getNative()
-    if (!native) return false
-    if (typeof native.testPortReachable === 'function') {
-      try {
-        if ((await native.testPortReachable(localPort)) === true) return true
-      } catch {
-        // 探测失败就继续往下建：建不起来时浏览器会报出真实原因。
-      }
-    }
-    const mapping = ports.value.find(p => p.localPort === localPort && !isReversePort(p))
-    if (!mapping) return false
-    const bound = await addNativeForward(mapping.localPort, mapping.port, mapping.host || '', mapping.direction)
-    return bound !== null
-  }
-
-  /**
-   * Ensure a port is registered for forwarding, registering it if needed.
-   * Returns the localPort that was assigned (may differ from target port).
-   * Idempotent: if already registered with the same (port, host), returns existing localPort.
-   * If the existing port is currently disabled, it is re-enabled so the caller
-   * (e.g. the localhost URL click handler) can actually open it.
-   * Used by localhost URL click handler to auto-setup port forwarding.
-   *
-   * A mapping registered here is AUTO: the user clicked a link, not "add this
-   * port for good", so it is reclaimed after 30 minutes idle. If they later add
-   * the same port from the panel, the server promotes the entry to manual.
-   */
-  async function ensurePortRegistered(port: number, protocol: string, host?: string): Promise<number> {
-    // Only forward mappings can satisfy a localhost URL click: a reverse entry
-    // with a matching client-side port exposes it on the SERVER, not here.
-    const existing = ports.value.find(p => p.port === port && p.host === (host || '') && !isReversePort(p))
-    if (existing) {
-      if (!existing.enabled) {
-        await setPortEnabled(existing.localPort, true)
-      }
-      return existing.localPort
-    }
-    return registerPort(port, '', protocol, host, 'forward', 'auto')
-  }
-
-  /**
-   * 浏览器地址栏里输入本机地址（`127.0.0.1:3000` / `localhost:5173`）时，把
-   * 要打开的地址变成客户端能访问的那个本地地址。
-   *
-   * 服务端只在 `browser_navigate`（AI 调工具）那条路上建映射并改写地址（见
-   * internal/plugin/browser/loopback.go）；用户在**自己的地址栏**里敲的地址
-   * 不经过那条路，所以这里补同样的两件事：登记一条 auto 映射（空闲 30 分钟
-   * 后回收），再把地址改写到客户端本地监听的那个端口。
-   *
-   * 四条边界，与服务端那条路一致：
-   *   - **不是本机地址**（或没写端口）：原样返回，什么都不做；
-   *   - **两端不在同一台机器上才需要**（页面本身就是从回环地址加载的，说明
-   *     服务端与客户端在同一台机器上，地址栏里的 127.0.0.1 就是那一台，不建
-   *     映射——服务端那条路用 WS 订阅时记下的远端地址判同一件事）；
-   *   - **宿主没有隧道能力**（老壳）：映射建了也没人监听，原样打开；
-   *   - **建不起来不打断导航**：原样打开，让浏览器把真实的失败报出来。
-   *
-   * 返回的就是该打开的那个地址。
-   */
-  async function ensureBrowserLoopbackUrl(raw: string): Promise<string> {
-    if (!isAppMode.value) return raw
-    const target = parseLoopbackTarget(raw)
-    if (!target) return raw
-    if (serverIsOnThisMachine()) return raw
-    // 原生宿主没有隧道能力（老壳）：映射建了也没人监听，原样打开。
-    if (getNative()?.getCapabilities?.().tunnel === false) return raw
-    try {
-      // 列表可能还没加载过（服务端刚登记的那条不在里面），先拉一次。
-      await loadPorts(true)
-      const localPort = await ensurePortRegistered(target.port, target.protocol)
-      const rewritten = rewriteUrlToLocalPort(raw, localPort)
-      // 注册表里有记录不等于这台机器上有人在听：让原生桥把本地监听建起来。
-      await ensureLocalListener(localPort)
-      return rewritten
-    } catch (e) {
-      appLog.w(TAG, `ensureBrowserLoopbackUrl(${raw}) failed`, e)
-      return raw
-    }
-  }
-
   return {
     ports,
     detectedPorts,
@@ -1699,8 +1544,5 @@ export function usePortForward() {
     openPortWithCheck,
     openInExternalBrowser,
     reconnectPort,
-    ensurePortRegistered,
-    ensureLocalListener,
-    ensureBrowserLoopbackUrl,
   }
 }

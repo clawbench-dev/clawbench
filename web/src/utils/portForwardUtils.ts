@@ -6,13 +6,6 @@
 /** Port forwarding direction. `forward` = ssh -L (server → local), `reverse` = ssh -R (local → server). */
 export type PortDirection = 'forward' | 'reverse'
 
-/**
- * Who created the mapping. `manual` mappings stay until the user deletes them;
- * `auto` ones (created when AI opens a server-local URL in the browser, or when
- * a localhost link in chat is clicked) are reclaimed after 30 minutes idle.
- */
-export type PortSource = 'manual' | 'auto'
-
 export interface ForwardedPort {
   port: number
   localPort: number
@@ -21,8 +14,6 @@ export interface ForwardedPort {
   protocol: string
   /** Omitted by older backends; treat as 'forward'. */
   direction?: PortDirection
-  /** Omitted by older backends; treat as 'manual'. */
-  source?: PortSource
   active: boolean
   enabled: boolean
 }
@@ -30,11 +21,6 @@ export interface ForwardedPort {
 /** True when the port is an ssh -R mapping (local service exposed to the server). */
 export function isReversePort(p: ForwardedPort): boolean {
   return p.direction === 'reverse'
-}
-
-/** True when the mapping was created automatically and can be reclaimed when idle. */
-export function isAutoPort(p: ForwardedPort): boolean {
-  return p.source === 'auto'
 }
 
 /**
