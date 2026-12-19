@@ -3,8 +3,11 @@
   安卓端浏览器页面（独立 Activity），界面照 Chrome 移动版（用户给的截图）。
 
   结构（自上而下）：
-    顶部工具条：首页 / 地址栏（只显示域名）/ 「+」 / AI 状态 / 标签数 / 更多
-      ↑ 没有后退、前进、刷新按钮（返回键退历史，刷新在菜单里）
+    顶部 Tab 页签条：每个标签 = 站点图标 + 标题（放不下省略），选中的那张底色是
+      页面色、上圆角、带关闭 ×；放不下横向滚动；末尾钉一个「+」新建标签
+    顶部工具条：首页 / 后退 / 前进 / 刷新 / 地址栏（只显示域名，里面嵌收藏星标）/
+      AI 状态 / 标签数 / 更多
+      （标签数点开标签切换器；「+」在页签条上，不在工具条上）
     → 加载进度（2dp）→ 查找条（按需）→ 网页区
         ├ 新标签页（搜索框 + 常用站点 + 「继续使用此标签页」）
         ├ 加载失败页 / 隧道等待
@@ -27,6 +30,50 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
+        <!-- ── 顶部 Tab 页签条（永远显示，不按屏宽隐藏） ──
+             参照桌面端的标签条 + 用户给的参考图：每个标签是「站点图标 + 标题（放不下
+             省略）」，选中的那张底色换成页面色、上圆角、带关闭 ×（只有它带）；
+             放不下就整条横向滚（滚动条藏起来）；末尾的「+」钉在滚动区外面，
+             标签再多也点得到。 -->
+        <LinearLayout
+            android:id="@+id/topTabStrip"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:orientation="horizontal"
+            android:gravity="bottom"
+            android:background="@color/browser_toolbar_bg">
+
+            <HorizontalScrollView
+                android:id="@+id/topTabScroll"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:fillViewport="true"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/topTabRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:orientation="horizontal"
+                    android:gravity="bottom" />
+            </HorizontalScrollView>
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btnStripNewTab"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginStart="2dp"
+                android:layout_marginEnd="4dp"
+                android:src="@drawable/ic_browser_add"
+                android:background="@drawable/bg_toolbar_btn"
+                android:contentDescription="@string/browser_new_tab"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                app:tint="@color/browser_icon_tint" />
+        </LinearLayout>
+
         <!-- ── 顶部工具条 ── -->
         <LinearLayout
             android:id="@+id/browserToolbar"
@@ -36,7 +83,7 @@
             android:gravity="center_vertical"
             android:paddingStart="3dp"
             android:paddingEnd="3dp"
-            android:background="@color/browser_toolbar_bg">
+            android:background="@color/browser_background">
 
             <!-- 首页：回新标签页 -->
             <androidx.appcompat.widget.AppCompatImageButton
@@ -50,37 +97,90 @@
                 android:scaleType="fitCenter"
                 app:tint="@color/browser_icon_tint" />
 
-            <!-- 地址栏：只显示域名，点一下展开搜索页（新标签页时整条隐藏） -->
-            <TextView
-                android:id="@+id/urlBar"
+            <!-- 后退 / 前进 / 刷新（参考图里工具条上就有这三颗；没有历史时前两颗置灰） -->
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btnBack"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:src="@drawable/ic_browser_back"
+                android:background="@drawable/bg_toolbar_btn"
+                android:contentDescription="@string/browser_page_back"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                app:tint="@color/browser_icon_tint" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btnForward"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:src="@drawable/ic_browser_forward"
+                android:background="@drawable/bg_toolbar_btn"
+                android:contentDescription="@string/browser_forward"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                app:tint="@color/browser_icon_tint" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btnReload"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:src="@drawable/ic_browser_refresh"
+                android:background="@drawable/bg_toolbar_btn"
+                android:contentDescription="@string/browser_refresh"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                app:tint="@color/browser_icon_tint" />
+
+            <!-- 地址栏胶囊：放大镜 + 域名（点一下展开搜索页）+ 收藏星标（已收藏实心、未收藏空心）。
+                 胶囊的底在外框 urlBarBox 上（四颗输入框同一套写法：底在外框、文字在框里）。 -->
+            <LinearLayout
+                android:id="@+id/urlBarBox"
                 android:layout_width="0dp"
                 android:layout_height="34dp"
                 android:layout_weight="1"
                 android:layout_marginStart="2dp"
                 android:layout_marginEnd="2dp"
-                android:background="@drawable/bg_url_bar"
+                android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:textColor="@color/browser_url_text"
-                android:textColorHint="@color/browser_url_hint_color"
-                android:textSize="13sp" />
+                android:paddingStart="10dp"
+                android:paddingEnd="2dp"
+                android:background="@drawable/bg_url_bar">
 
-            <!-- 「+」新建标签（新标签页上隐藏：那一页自己会开新标签） -->
-            <androidx.appcompat.widget.AppCompatImageButton
-                android:id="@+id/btnNewTab"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:src="@drawable/ic_browser_add"
-                android:background="@drawable/bg_toolbar_btn"
-                android:contentDescription="@string/browser_new_tab"
-                android:padding="8dp"
-                android:scaleType="fitCenter"
-                app:tint="@color/browser_icon_tint" />
+                <ImageView
+                    android:id="@+id/addrSearchIcon"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:layout_marginEnd="6dp"
+                    android:src="@drawable/ic_browser_find"
+                    android:scaleType="fitCenter"
+                    android:contentDescription="@null"
+                    app:tint="@color/browser_icon_tint" />
 
-            <!-- 弹性占位：新标签页上地址栏与「+」都收起来了，靠它把标签数和菜单
+                <TextView
+                    android:id="@+id/urlBar"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:singleLine="true"
+                    android:ellipsize="end"
+                    android:textColor="@color/browser_url_text"
+                    android:textColorHint="@color/browser_url_hint_color"
+                    android:textSize="13sp" />
+
+                <androidx.appcompat.widget.AppCompatImageButton
+                    android:id="@+id/btnUrlStar"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:src="@drawable/ic_browser_star"
+                    android:background="@drawable/bg_toolbar_btn"
+                    android:contentDescription="@string/browser_bookmark_add"
+                    android:padding="6dp"
+                    android:scaleType="fitCenter"
+                    app:tint="@color/browser_icon_tint" />
+            </LinearLayout>
+
+            <!-- 弹性占位：新标签页上地址栏整条收起来了，靠它把标签数和菜单
                  顶到最右（不留它，剩下的按钮会全挤在左边）。 -->
             <View
                 android:id="@+id/toolbarSpacer"
@@ -1010,6 +1110,21 @@
             android:drawablePadding="9dp"
             android:background="@drawable/bg_toolbar_btn"
             android:text="@string/browser_recent_closed"
+            android:textColor="@color/browser_url_text"
+            android:textSize="14sp" />
+
+        <!-- 标签切换器（带缩略图的卡片网格）——除了「标签数」方框，菜单里也留一个入口 -->
+        <TextView
+            android:id="@+id/miSwitcher"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:gravity="center_vertical"
+            android:paddingStart="13dp"
+            android:paddingEnd="13dp"
+            android:drawableStart="@drawable/ic_browser_tabs"
+            android:drawablePadding="9dp"
+            android:background="@drawable/bg_toolbar_btn"
+            android:text="@string/browser_tabs"
             android:textColor="@color/browser_url_text"
             android:textSize="14sp" />
 

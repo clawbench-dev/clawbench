@@ -186,23 +186,35 @@ public class BrowserActivityChromeMobileTest {
     }
 
     @Test
-    public void theToolbarHasHomeAddressNewTabTabCountAndMore() throws Exception {
+    public void theToolbarHasHomeBackForwardReloadAddressStarTabsAndMore() throws Exception {
         String xml = layoutSource();
         assertTrue("首页（回新标签页）", xml.contains("android:id=\"@+id/btnHome\""));
+        assertTrue("后退", xml.contains("android:id=\"@+id/btnBack\""));
+        assertTrue("前进", xml.contains("android:id=\"@+id/btnForward\""));
+        assertTrue("刷新", xml.contains("android:id=\"@+id/btnReload\""));
         assertTrue("地址栏（只显示域名，点开才是搜索页）", xml.contains("android:id=\"@+id/urlBar\""));
-        assertTrue("「+」新建标签", xml.contains("android:id=\"@+id/btnNewTab\""));
+        assertTrue("地址栏里的收藏星标", xml.contains("android:id=\"@+id/btnUrlStar\""));
         assertTrue("标签数那个方框数字", xml.contains("android:id=\"@+id/btnTabs\""));
         assertTrue("更多（右上角菜单）", xml.contains("android:id=\"@+id/btnMore\""));
         assertTrue("加载中那个「停止」", xml.contains("android:id=\"@+id/btnStop\""));
+        assertFalse("「+」不在工具条上（搬到顶部页签条上了）",
+                xml.contains("android:id=\"@+id/btnNewTab\""));
     }
 
     @Test
-    public void theToolbarHasNoBackForwardOrReloadButtons() throws Exception {
-        // 截图里工具条上没有这三个：返回键 / 菜单里的「后退」退历史，刷新在菜单里。
-        String xml = layoutSource();
-        assertFalse("工具条上没有后退按钮", xml.contains("android:id=\"@+id/btnGoBack\""));
-        assertFalse("工具条上没有前进按钮", xml.contains("android:id=\"@+id/btnGoForward\""));
-        assertFalse("工具条上没有刷新按钮", xml.contains("android:id=\"@+id/btnRefresh\""));
+    public void backForwardAndReloadAreBoundToTheActiveTab() throws Exception {
+        // 参考图里工具条上就有这三颗（以前没有，只能走返回键和菜单）。
+        String body = methodBody(activitySource(), "private void setupTopBar()");
+        for (String id : new String[]{"btnBack", "btnForward", "btnReload"}) {
+            int at = body.indexOf("R.id." + id);
+            assertTrue(id + " 要在 setupTopBar 里绑点击", at >= 0);
+            assertTrue(id + " 后面要跟着 setOnClickListener",
+                    body.indexOf("setOnClickListener", at) > at);
+        }
+        assertTrue("后退问 canGoBack 再 goBack", body.contains("canGoBack()") && body.contains("goBack()"));
+        assertTrue("前进问 canGoForward 再 goForward",
+                body.contains("canGoForward()") && body.contains("goForward()"));
+        assertTrue("刷新走 reload", body.contains(".reload()"));
     }
 
     // ── 往回退不再由「从边上划一下」决定 ───────────────────────────────────
@@ -286,8 +298,8 @@ public class BrowserActivityChromeMobileTest {
         assertTrue(src.contains("urlBar.setOnClickListener("));
         // 只显示域名（Chrome 那样不显示 https:// 和长路径）。
         assertTrue(src.contains("urlBar.setText(blank ? \"\" : shortHost(tab.url))"));
-        // 新标签页上地址栏整条收起来。
-        assertTrue(src.contains("urlBar.setVisibility(blank ? View.GONE : View.VISIBLE)"));
+        // 新标签页上地址栏（连里面那颗星标）整条收起来。
+        assertTrue(src.contains("urlBarBox.setVisibility(blank ? View.GONE : View.VISIBLE)"));
     }
 
     @Test
@@ -454,7 +466,8 @@ public class BrowserActivityChromeMobileTest {
                 "ic_browser_find_down", "ic_browser_find_up", "ic_browser_forward",
                 "ic_browser_history", "ic_browser_home", "ic_browser_log", "ic_browser_more",
                 "ic_browser_refresh", "ic_browser_share", "ic_browser_edit", "ic_browser_star",
-                "ic_browser_star_filled", "ic_browser_globe", "ic_copy", "ic_select_all",
+                "ic_browser_star_filled", "ic_browser_tabs", "ic_browser_globe", "ic_copy",
+                "ic_select_all",
         };
         for (String name : icons) {
             String xml = read("app/src/main/res/drawable/" + name + ".xml");
@@ -622,6 +635,102 @@ public class BrowserActivityChromeMobileTest {
         assertFalse("不再写死两列（每行第二个）", src.contains("j < 2"));
         assertTrue("屏宽变了要按新列数重画",
                 src.contains("tabGridColumns() != tabGridRenderedCols"));
+    }
+
+    // ── 顶部 Tab 页签条（参考图第一行） ──────────────────────────────────
+
+    @Test
+    public void theTopTabStripIsAlwaysOnTopWithTabsAndAnAddButton() throws Exception {
+        String xml = layoutSource();
+        String src = activitySource();
+        assertTrue("顶部页签条", xml.contains("android:id=\"@+id/topTabStrip\""));
+        assertTrue("横向滚动容器", xml.contains("android:id=\"@+id/topTabScroll\""));
+        assertTrue("页签排这一行", xml.contains("android:id=\"@+id/topTabRow\""));
+        assertTrue("末尾钉一个「+」", xml.contains("android:id=\"@+id/btnStripNewTab\""));
+        int stripAt = xml.indexOf("android:id=\"@+id/topTabStrip\"");
+        int toolbarAt = xml.indexOf("android:id=\"@+id/browserToolbar\"");
+        assertTrue("页签条在工具条上面（第一行）", stripAt > 0 && stripAt < toolbarAt);
+        String stripTag = xml.substring(xml.lastIndexOf('<', stripAt), xml.indexOf('>', stripAt));
+        assertFalse("页签条常显，不再按屏宽藏起来", stripTag.contains("visibility=\"gone\""));
+        assertTrue("有重画页签条的方法", src.contains("private void renderTopTabs()"));
+        assertTrue("切标签 / 开标签 / 换标题都要重画页签条",
+                methodBody(src, "private void applyStateToChrome()").contains("renderTopTabs()"));
+        String topBar = methodBody(src, "private void setupTopBar()");
+        assertTrue("「+」的点击绑在页签条那颗上",
+                topBar.contains("btnStripNewTab") && topBar.contains("openTab(\"\")"));
+    }
+
+    @Test
+    public void theActiveTabIsDrawnInThePageColourAndCarriesTheCloseButton() throws Exception {
+        String xml = layoutSource();
+        String src = activitySource();
+        int stripAt = xml.indexOf("android:id=\"@+id/topTabStrip\"");
+        String stripTag = xml.substring(xml.lastIndexOf('<', stripAt), xml.indexOf('>', stripAt));
+        assertTrue("页签条底色是面板色（bg-secondary）",
+                stripTag.contains("@color/browser_toolbar_bg"));
+        int toolbarAt = xml.indexOf("android:id=\"@+id/browserToolbar\"");
+        String toolbarTag = xml.substring(
+                xml.lastIndexOf('<', toolbarAt), xml.indexOf('>', toolbarAt));
+        assertTrue("工具条底色是页面色（bg-primary），与网页区同色",
+                toolbarTag.contains("@color/browser_background"));
+        String bg = methodBody(src, "private GradientDrawable tabStripBackground(");
+        assertTrue("选中的那张用页面底色", bg.contains("active ? p.bgPrimary : Color.TRANSPARENT"));
+        assertTrue("上圆角、下沿不留圆角（和下面工具条连成一片）",
+                bg.contains("new float[]{r, r, r, r, 0, 0, 0, 0}"));
+        String render = methodBody(src, "private void renderTopTabs()");
+        assertTrue("只有选中的那张带关闭叉（参考图就是这样）",
+                render.contains("if (active)") && render.contains("R.drawable.ic_browser_close"));
+        assertTrue("加载中在标题后面转个小圈",
+                render.contains("if (t.loading)") && render.contains("ProgressBar"));
+        assertTrue("站点图标拿不到就画地球", render.contains("R.drawable.ic_browser_globe"));
+        assertTrue("选中的那张得滚进可见区", render.contains("smoothScrollTo("));
+    }
+
+    // ── 地址栏里的收藏星标 + 菜单里的标签切换器入口 ────────────────────────
+
+    @Test
+    public void theBookmarkStarSitsInsideTheAddressBarAndShowsItsState() throws Exception {
+        String xml = layoutSource();
+        String src = activitySource();
+        int boxAt = xml.indexOf("android:id=\"@+id/urlBarBox\"");
+        int barAt = xml.indexOf("android:id=\"@+id/urlBar\"");
+        int starAt = xml.indexOf("android:id=\"@+id/btnUrlStar\"");
+        assertTrue("地址栏外框", boxAt > 0);
+        assertTrue("星标在地址栏外框里、排在网址后面", boxAt < barAt && barAt < starAt);
+        String topBar = methodBody(src, "private void setupTopBar()");
+        int starBind = topBar.indexOf("R.id.btnUrlStar");
+        assertTrue("点星标只切收藏（不展开搜索页）",
+                starBind >= 0 && topBar.indexOf("toggleBookmarkForCurrent()", starBind) > starBind);
+        String star = methodBody(src, "private void updateStarIcon()");
+        assertTrue("已收藏实心、未收藏空心",
+                star.contains("ic_browser_star_filled") && star.contains("ic_browser_star"));
+        assertTrue("地址栏里那颗要跟着刷", star.contains("R.id.btnUrlStar"));
+        assertTrue("菜单里那颗也一起刷", star.contains("R.id.btnQuickStar"));
+    }
+
+    @Test
+    public void theTabSwitcherAlsoHasAMenuEntry() throws Exception {
+        String xml = layoutSource();
+        String src = activitySource();
+        assertTrue("菜单里要有「标签页」这一项", xml.contains("android:id=\"@+id/miSwitcher\""));
+        assertTrue("它的图标也是 lucide 那颗", xml.contains("@drawable/ic_browser_tabs"));
+        String overlays = methodBody(src, "private void setupOverlays()");
+        int at = overlays.indexOf("R.id.miSwitcher");
+        assertTrue("点了要打开标签切换器",
+                at >= 0 && overlays.indexOf("showTabSwitcher()", at) > at);
+        assertTrue("「标签数」那个方框还保留（两处都能进）",
+                xml.contains("android:id=\"@+id/btnTabs\""));
+    }
+
+    @Test
+    public void theThemeColoursFollowTheTwoRowLayout() throws Exception {
+        String theme = methodBody(activitySource(), "private void applyThemeColors()");
+        assertTrue("页签条划到面板底", theme.contains("int[] surfaces = {R.id.topTabStrip"));
+        assertTrue("工具条划到页面底", theme.contains("R.id.browserToolbar, R.id.newTabPage"));
+        assertTrue("地址栏胶囊的底刷在外框上", theme.contains("urlBarBox.setBackground(fieldBackground(p))"));
+        assertTrue("新按钮一起 tint",
+                theme.contains("R.id.btnUrlStar") && theme.contains("R.id.btnStripNewTab")
+                        && theme.contains("R.id.btnBack"));
     }
 
     // ── 搜索页的按钮要真的点得动 ─────────────────────────────────────────
