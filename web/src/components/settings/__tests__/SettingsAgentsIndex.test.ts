@@ -432,9 +432,48 @@ describe('SettingsAgentsIndex', () => {
     const wrapper = mountIndex()
     const cards = wrapper.findAll('.settings-card__body')
     expect(cards.length).toBeGreaterThan(0)
-    expect(cards[0].find('[data-action="agent-create"]').exists()).toBe(true)
-    expect(cards[0].find('[data-action="agent-rescan"]').exists()).toBe(true)
     expect(wrapper.find('.settings-card__body .settings-agents-index__row').exists()).toBe(true)
+    // The two actions are no longer rows inside a card: they are the page's
+    // bottom action row, one pill each.
+    expect(cards[0].find('[data-action="agent-create"]').exists()).toBe(false)
+    expect(cards[0].find('[data-action="agent-rescan"]').exists()).toBe(false)
+    const actions = wrapper.find('.settings-agents-index__actions')
+    expect(actions.exists()).toBe(true)
+    expect(actions.find('[data-action="agent-create"]').exists()).toBe(true)
+    expect(actions.find('[data-action="agent-rescan"]').exists()).toBe(true)
+    // Both are the shared pill, not a hand-made row.
+    expect(actions.findAll('button.fbtn')).toHaveLength(2)
+  })
+
+  // The action row sits AFTER everything else on the page: actions at the
+  // bottom is what every other settings page does.
+  it('puts the action row after the last card', () => {
+    mockAgents.value = [
+      { id: 'agent-1', name: 'CodeBuddy', backend: 'codebuddy', specialty: '', sortOrder: 0 },
+    ]
+    const wrapper = mountIndex()
+    const html = wrapper.html()
+    expect(html.indexOf('settings-agents-index__actions'))
+      .toBeGreaterThan(html.lastIndexOf('settings-card'))
+  })
+
+  it('disables the rescan button while scanning', async () => {
+    let resolveRescan: () => void
+    mockRescanAgents.mockReturnValueOnce(new Promise<void>(r => { resolveRescan = r }))
+    const wrapper = mountIndex()
+
+    const vm = wrapper.vm as any
+    const rescanPromise = vm.$.setupState.handleRescan()
+    await wrapper.vm.$nextTick()
+
+    const btn = wrapper.find('[data-action="agent-rescan"]')
+    expect(btn.attributes('disabled')).toBeDefined()
+    expect(btn.classes()).toContain('refresh-spin--active')
+
+    resolveRescan!()
+    await rescanPromise
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-action="agent-rescan"]').attributes('disabled')).toBeUndefined()
   })
 
   it('onDragEnd persists the local order via reorderAgents', async () => {

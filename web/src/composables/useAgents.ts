@@ -39,10 +39,11 @@ export interface ToolPolicy {
   restrictToWorkDir?: boolean
 }
 
-/** Capability identifiers, mirroring model.CapFSRead / CapFSWrite / CapExec. */
-export const CAP_FS_READ = 'fs.read'
-export const CAP_FS_WRITE = 'fs.write'
-export const CAP_EXEC = 'exec'
+// The capability identifiers live with the rest of the per-agent capability
+// facts (utils/agentCapabilities), so the grant editor, its summary row and
+// the settings page read one copy. Re-exported here because this module is
+// where the tool-policy type is declared.
+export { CAP_EXEC, CAP_FS_READ, CAP_FS_WRITE } from '@/utils/agentCapabilities'
 
 
 // ───────────────────────────────────────────────────────────

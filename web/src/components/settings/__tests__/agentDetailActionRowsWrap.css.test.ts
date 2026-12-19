@@ -50,32 +50,35 @@ function ruleFor(css: string, selector: string): string | null {
 }
 
 const detail = styleBlock(readWebFile('src/components/settings/SettingsAgentDetail.vue'))
+const about = styleBlock(readWebFile('src/components/settings/AgentAboutDrawer.vue'))
 
-const ROWS = [
-  'settings-agent-detail__actions',
-  'settings-agent-detail__selftest-actions',
+/** [file's style block, row selector] — the self-test row moved into the
+ *  "about this agent" sheet, and its wrapping rule moved with it. */
+const ROWS: Array<[css: string, selector: string]> = [
+  [detail, '.settings-agent-detail__actions'],
+  [about, '.agent-about__selftest-actions'],
 ]
 
-const BUTTONS = [
-  'settings-agent-detail__action-btn',
-  'settings-agent-detail__delete-btn',
-  'settings-agent-detail__selftest-btn',
+const BUTTONS: Array<[css: string, selector: string]> = [
+  [detail, '.settings-agent-detail__action-btn'],
+  [detail, '.settings-agent-detail__delete-btn'],
+  [about, '.agent-about__selftest-btn'],
 ]
 
 describe('agent detail action rows', () => {
-  it.each(ROWS)('.%s wraps its pills', (cls) => {
-    const decls = ruleFor(detail, `.${cls}`)
-    expect(decls, `.${cls} rule must exist`).not.toBeNull()
-    expect(decls, `.${cls} must allow wrapping`).toMatch(/flex-wrap:\s*wrap/)
+  it.each(ROWS)('%#: the row wraps its pills', (css, selector) => {
+    const decls = ruleFor(css, selector)
+    expect(decls, `${selector} rule must exist`).not.toBeNull()
+    expect(decls, `${selector} must allow wrapping`).toMatch(/flex-wrap:\s*wrap/)
   })
 
-  it.each(BUTTONS)('.%s keeps its natural width', (cls) => {
+  it.each(BUTTONS)('%#: the button keeps its natural width', (css, selector) => {
     // `flex: 1` (= 1 1 0%) both stretches every label to the same width and
     // never wraps (wrapping is decided from the basis). Settings action rows
     // are content-sized pills, like the app detail page's start/stop/delete row.
-    const decls = ruleFor(detail, `.${cls}`)
-    expect(decls, `.${cls} rule must exist`).not.toBeNull()
-    expect(decls, `.${cls} must not stretch`).toMatch(/flex:\s*0 0 auto/)
-    expect(decls, `.${cls} must not fall back to flex: 1`).not.toMatch(/flex:\s*1\s*;/)
+    const decls = ruleFor(css, selector)
+    expect(decls, `${selector} rule must exist`).not.toBeNull()
+    expect(decls, `${selector} must not stretch`).toMatch(/flex:\s*0 0 auto/)
+    expect(decls, `${selector} must not fall back to flex: 1`).not.toMatch(/flex:\s*1\s*;/)
   })
 })

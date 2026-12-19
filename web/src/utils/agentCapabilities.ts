@@ -9,6 +9,40 @@
 
 export const BUILTIN_MCP_NAME = 'clawbench'
 
+/** Capability identifiers, mirroring model.CapFSRead / CapFSWrite / CapExec. */
+export const CAP_FS_READ = 'fs.read'
+export const CAP_FS_WRITE = 'fs.write'
+export const CAP_EXEC = 'exec'
+
+export interface ToolPolicyLike {
+  allow?: string[]
+}
+
+/**
+ * The tool capabilities actually granted, with the closure the server applies.
+ *
+ * Mirrored here (rather than only on the server) because three separate places
+ * ask the same question: the grant editor's tick boxes, its "N granted" footer
+ * and the settings page's summary row. Two of them saying "write" while the
+ * third says "read" was possible before this lived in one function.
+ */
+export function grantedToolCaps(policy: ToolPolicyLike | null | undefined): string[] {
+  const have = new Set(policy?.allow ?? [])
+  if (have.has(CAP_EXEC)) {
+    have.add(CAP_FS_WRITE)
+    have.add(CAP_FS_READ)
+  }
+  if (have.has(CAP_FS_WRITE)) have.add(CAP_FS_READ)
+  return [CAP_FS_READ, CAP_FS_WRITE, CAP_EXEC].filter((c) => have.has(c))
+}
+
+/** i18n key of each tool capability's label (in grant order). */
+export const TOOL_CAP_LABEL_KEYS: Record<string, string> = {
+  [CAP_FS_READ]: 'settings.items.toolPolicyRead',
+  [CAP_FS_WRITE]: 'settings.items.toolPolicyWrite',
+  [CAP_EXEC]: 'settings.items.toolPolicyExec',
+}
+
 export interface McpServerRow {
   name: string
   transport: string

@@ -148,6 +148,7 @@ import { AlertCircle, AlertTriangle } from 'lucide-vue-next'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { CAP_EXEC, CAP_FS_READ, CAP_FS_WRITE } from '@/composables/useAgents'
 import type { ToolPolicy } from '@/composables/useAgents'
+import { grantedToolCaps } from '@/utils/agentCapabilities'
 import { appLog } from '@/utils/appLog'
 
 /** Only the fields this section reads; the settings page passes its agent record. */
@@ -172,16 +173,7 @@ const saving = ref(false)
  * checkbox must become checked and locked in the same frame, not after a
  * network round-trip during which it would still look unticked.
  */
-const granted = computed<string[]>(() => {
-  const allow = props.agent?.toolPolicy?.allow ?? []
-  const have = new Set(allow)
-  if (have.has(CAP_EXEC)) {
-    have.add(CAP_FS_WRITE)
-    have.add(CAP_FS_READ)
-  }
-  if (have.has(CAP_FS_WRITE)) have.add(CAP_FS_READ)
-  return [CAP_FS_READ, CAP_FS_WRITE, CAP_EXEC].filter((c) => have.has(c))
-})
+const granted = computed<string[]>(() => grantedToolCaps(props.agent?.toolPolicy))
 
 const capabilityRows = computed(() => [
   {

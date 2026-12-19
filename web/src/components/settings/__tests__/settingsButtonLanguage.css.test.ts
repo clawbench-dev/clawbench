@@ -72,7 +72,12 @@ const source = (name: string) => readWebFile(`${SETTINGS_DIR}/${name}`)
 /** Body action rows and the component that owns each one. */
 const ACTION_ROWS: Array<[file: string, selector: string]> = [
   ['SettingsAgentDetail.vue', '.settings-agent-detail__actions'],
-  ['SettingsAgentDetail.vue', '.settings-agent-detail__selftest-actions'],
+  // The agent list's add / rescan pills sit at the bottom of the page, the same
+  // row every other settings page ends with.
+  ['SettingsAgentsIndex.vue', '.settings-agents-index__actions'],
+  // The self-test row moved into the "about this agent" sheet; the wrapping
+  // rule moved with it.
+  ['AgentAboutDrawer.vue', '.agent-about__selftest-actions'],
   ['AppCenterSetting.vue', '.ac-actions'],
   ['AppDetailSetting.vue', '.acd-actions'],
   ['KbSetting.vue', '.kb-actions'],

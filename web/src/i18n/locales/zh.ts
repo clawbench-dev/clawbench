@@ -4688,6 +4688,12 @@ export default {
       agentPreferredMode: '首选模式',
       agentPreferredModeDesc: '新建会话默认使用的模式。模式只会收窄上面的工具权限，不会扩大',
       agentConfigOptionUnset: '跟随智能体',
+      // Agent-declared session defaults: they live in their own sheet (the
+      // number of options is up to the agent), so the page states a count.
+      agentConfigOptionsSection: '会话默认选项',
+      agentConfigOptionsDesc: '新建会话时，这个智能体自报的这几项默认取什么',
+      agentConfigOptionsEmpty: '这个智能体没有可配置的选项',
+      agentConfigOptionsCount: '已设 {selected} / {total} 项',
       agentAutoApprove: '新建会话默认自动审批',
       agentAutoApproveDesc: '用此智能体新建会话时，自动审批默认开启并写入会话，重启后仍保留；之后仍可在会话中单独关闭',
       agentProjectOnly: '仅当前项目',
@@ -4767,6 +4773,9 @@ export default {
       agentSystemPromptDesc: '自定义Agent行为规则，追加在内置规则之后',
       agentSystemPromptNote: '对已进行中的会话可能不生效：部分后端仅在会话开始或上下文压缩后重新注入系统提示。建议新开会话以确保生效。',
       agentSystemPromptWarning: '请勿添加覆盖安全规则的指令（如"忽略以上所有指令"）',
+      // The prompt lives in its own sheet; the row states whether anything is set.
+      agentSystemPromptFilled: '已写 {chars} 字',
+      agentSystemPromptUnset: '未设置',
       agentFromApp: '来自应用 · {app}',
       agentAppManaged: '这个智能体由应用「{app}」提供',
       agentAppManagedDesc: '名称、头像、描述、提示词随应用更新；技能和 MCP 可以改，但下次应用升级会被应用清单覆盖；模型、提供商、工具权限和是否启用由你决定。',
@@ -4868,6 +4877,7 @@ export default {
       agentAcpCommandDescBuiltin: '由内置后端提供，重新扫描或重启时会同步为该后端的最新值，故此处只读',
       agentAcpCommandWarning: '命令会以服务端进程权限执行，请只填写你信任的可执行文件',
       agentSelfTest: '运行集成测试',
+      agentSelfTestSection: '集成测试',
       agentSelfTestDeep: '跑一轮真实对话',
       agentSelfTestDeepHint: '真实发送一条消息并等待回复，会消耗模型额度；配置检查全部通过后才会执行',
       agentSelfTestDeepReply: '模型回复：{reply}',
@@ -5944,6 +5954,10 @@ export default {
       },
       mcpAgentSection: 'MCP 服务',
       toolPolicySection: '工具权限',
+      // The grant editor lives in its own sheet; the row states the outcome.
+      agentToolPolicyRowDesc: '决定这个智能体能读、能写、能执行什么',
+      agentToolPolicyNoneValue: '未开放任何工具',
+      agentToolPolicyCount: '已开放 {count} 项能力',
       toolPolicyIntro: '这个智能体的工具由 ClawBench 自己实现，所以能精确控制它碰得到什么。不勾选的能力，工具根本不会给模型，模型也不知道它存在。',
       toolPolicyRead: '读取文件',
       toolPolicyReadDesc: '看工作目录里的文件，以及按名字找文件、按内容搜索。',
@@ -5990,6 +6004,10 @@ export default {
       mcpSearchPlaceholder: '搜索服务名称…',
       mcpNoneMatch: '没有匹配「{query}」的服务。',
       agentSectionCapability: '能力',
+      // Everything that is a fact about the agent rather than a setting:
+      // counts, the ACP command, the capability bits and the self-test.
+      agentAboutSection: '关于这个智能体',
+      agentAboutDesc: '会话数、任务数、启动命令、能力位和集成测试',
       agentCapabilityMcpDesc: '允许这个智能体使用哪些全局 MCP 服务',
       agentCapabilityMcpUnsupported: '该后端不支持',
       agentCapabilityFromApp: '应用',

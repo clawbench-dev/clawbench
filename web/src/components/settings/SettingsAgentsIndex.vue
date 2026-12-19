@@ -1,22 +1,6 @@
 <template>
   <div class="settings-agents-index">
     <SettingsSearchFilter v-if="searchActive" :query="searchQuery!" @clear="$emit('clearSearch')" />
-    <!-- The actions get their own card: "add something" is a different job
-         from managing what is already installed. -->
-    <SettingsCard>
-      <!-- Create a custom ACP agent (issue #557). Sits above the rescan row so
-           the two "add something" actions read together: rescan discovers
-           installed CLIs, this one adds a tool that has no built-in backend. -->
-      <div class="settings-agents-index__action-row" data-action="agent-create" @click="openCreate">
-        <span class="settings-agents-index__action-label">{{ t('settings.items.agentCreateAcp') }}</span>
-        <Plus :size="14" class="settings-agents-index__action-icon" />
-      </div>
-      <!-- Rescan row -->
-      <div class="settings-agents-index__action-row refresh-spin" data-action="agent-rescan" :class="{ 'settings-agents-index__action-row--disabled': rescanning, 'refresh-spin--active': rescanning }" @click="handleRescan">
-        <span class="settings-agents-index__action-label">{{ rescanning ? t('settings.items.agentRescanning') : t('settings.items.agentRescan') }}</span>
-        <RefreshCw :size="14" class="settings-agents-index__action-icon" />
-      </div>
-    </SettingsCard>
 
     <SettingsCard :title="installedTitle">
       <VueDraggable
@@ -84,6 +68,35 @@
         {{ t('settings.items.agentInstallNone') }}
       </div>
     </SettingsCard>
+
+    <!-- Page actions, as one row of pills at the bottom — the same action row
+         every other settings page ends with (the agent detail page's copy /
+         reinstall / disable / delete row is the reference). They used to be two
+         full-width rows in their own card at the top, which read as list items
+         rather than as actions. Rescan discovers installed CLIs; "add" creates a
+         tool that has no built-in backend (issue #557). -->
+    <div class="settings-agents-index__actions">
+      <button
+        class="fbtn settings-agents-index__action-btn"
+        type="button"
+        data-action="agent-rescan"
+        :class="{ 'refresh-spin--active': rescanning }"
+        :disabled="rescanning"
+        @click="handleRescan"
+      >
+        <RefreshCw :size="14" class="settings-agents-index__action-icon" />
+        <span>{{ rescanning ? t('settings.items.agentRescanning') : t('settings.items.agentRescan') }}</span>
+      </button>
+      <button
+        class="fbtn settings-agents-index__action-btn"
+        type="button"
+        data-action="agent-create"
+        @click="openCreate"
+      >
+        <Plus :size="14" class="settings-agents-index__action-icon" />
+        <span>{{ t('settings.items.agentCreateAcp') }}</span>
+      </button>
+    </div>
 
     <CreateAcpAgentDialog
       :open="createOpen"
@@ -292,16 +305,9 @@ async function handleRescan() {
   min-height: 100%;
 }
 
-/* The trailing gap after the last card is redundant page padding (same rule as
-   SettingsIndex). */
-.settings-agents-index > :deep(.settings-card:last-child) {
-  margin-bottom: 0;
-}
-
 /* Rows are transparent like every other in-card settings row: the card body
    owns the surface, so hover has to mix against --bg-secondary (a
    --bg-secondary hover would vanish into the card). */
-.settings-agents-index__action-row,
 .settings-agents-index__row {
   display: flex;
   align-items: center;
@@ -314,9 +320,7 @@ async function handleRescan() {
   position: relative;
 }
 
-/* Action rows carry no leading glyph, so their divider starts at the row's own
-   text inset; agent rows start after the drag handle + avatar. */
-.settings-agents-index__action-row:not(:last-child)::after,
+/* Agent rows start after the drag handle + avatar. */
 .settings-agents-index__row:not(:last-child)::after {
   content: '';
   position: absolute;
@@ -326,41 +330,39 @@ async function handleRescan() {
   background: var(--border-color);
 }
 
-.settings-agents-index__action-row:not(:last-child)::after {
-  left: calc(16 * var(--dp));
-}
-
 .settings-agents-index__row:not(:last-child)::after {
   /* Inset to the text start: row padding + drag handle + row gap + icon + gap. */
   left: calc(var(--space-7) + var(--icon-size-md) + var(--space-6) + var(--icon-size-md) + var(--space-6));
 }
 
 @media (hover: hover) {
-  .settings-agents-index__action-row:hover,
   .settings-agents-index__row:hover {
     background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
   }
 }
 
-.settings-agents-index__action-row:active,
 .settings-agents-index__row:active {
   background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
 }
 
-.settings-agents-index__action-label {
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
+/* Page action row: content-sized pills, left-aligned, wrapping (design-guide
+   §按钮). A phone cannot fit both labels on one line, and `flex: 1` would both
+   stretch them and stop the row from wrapping at all. */
+.settings-agents-index__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.settings-agents-index__action-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 .settings-agents-index__action-icon {
-  color: var(--text-muted);
   flex-shrink: 0;
-}
-
-.settings-agents-index__action-row--disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-  pointer-events: none;
 }
 
 .settings-agents-index__drag-handle {
