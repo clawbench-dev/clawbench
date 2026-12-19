@@ -168,7 +168,9 @@ clawbench-source code/          # 上游参考源码，忽略
 
 同步读取与异步动作不可随意互换。`isNativeApp()`、语言等启动判断依赖同步结果；其他部分由前端 `await` 包装兼容。鸿蒙代理若只能异步提供某些结果，应在可信页面启动前准备同步快照，或显式修改调用契约。
 
-远程工作台提供同步宿主 / 外观快照和异步消息端口，使用 `ClawBenchHarmony` 名称，仅适配后的前端读取。原生层不向远程页面提供已保存密码：`getPassword()` 返回空字符串，登录在原生层完成，网页使用 ArkWeb Cookie。凭据过期后的重新认证完整流程仍需继续验收。
+远程工作台通过 `ClawBenchHarmony` 提供同步宿主 / 外观快照和异步消息端口。原生层不向远程页面提供已保存密码，`getPassword()` 返回空字符串，登录在原生层完成，网页使用 ArkWeb Cookie。凭据过期后的重新认证完整流程仍需继续验收。
+
+上游 `v0.156.0` 浏览器插件直接检查 `window.ClawBenchNative`。0.2.17 在可信顶层工作台缺少该名称时注册只读兼容对象，仅提供 `isNativeApp`、`isDesktopApp`、`getHostPlatform` 和 `browserShow`。共享前端的 `getNative()` 仍优先读取完整的 `ClawBenchHarmony`。子框架、文件预览、浏览器标签页和端口沙箱均不注入这两个工作台对象。
 
 0.2.3 补齐共享接口要求的 `setSSHPassword(password): Promise<void>`。真实 bootstrap 发出 RPC，原生在校验当前文档和连接后立即更新会话内隧道密码并注册日志脱敏，再按调用时捕获的服务器地址串行保存安全凭据。已接收的写入不会因页面关闭而丢弃，也不会改写新服务器；保存、删除和后续登录共用写入队列，重新打开登录页先等待在途写入完成。存储失败通过错误应答和用户提示报告，不退回已失效的旧隧道密码。现有网页调用可能不等待 Promise，因此 bootstrap 另行观察拒绝并发出 `clawbench-native-error`，同时保留调用方 `await` 时的失败语义。
 

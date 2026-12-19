@@ -302,6 +302,17 @@
     browserStates.clear();
     port?.close();
   }, { once: true });
-  // Only a frontend with explicit HarmonyOS support reads this name.
   Object.defineProperty(window, 'ClawBenchHarmony', { value: bridge, configurable: false });
+  // The v0.156.0 browser plugin checks this name directly, even though the
+  // panel itself uses getNative(). Keep server management on the real bridge.
+  if (!('ClawBenchNative' in window)) {
+    Object.defineProperty(window, 'ClawBenchNative', {
+      value: Object.freeze({
+        isNativeApp: bridge.isNativeApp,
+        isDesktopApp: bridge.isDesktopApp,
+        getHostPlatform: bridge.getHostPlatform,
+        browserShow: bridge.browserShow
+      })
+    });
+  }
 })();
