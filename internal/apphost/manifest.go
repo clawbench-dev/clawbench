@@ -145,20 +145,9 @@ type Manifest struct {
 	// 聊天里再加载这个应用的模块来渲染。卡片长什么样、点了做什么都在应用里，
 	// 平台只负责"哪张卡、什么数据、能做什么"。
 	//
-	// JSON 里写成 `"cards": [...]`。**旧的单张写法 `"card": {...}` 仍然接受**，
-	// 读进来当成只有一张——已有应用不用改，也不该因为一次结构升级就装不上了。
+	// JSON 里写成 `"cards": [...]`（只有这一种写法；旧的 `"card"` 单张写法
+	// 已删除，带上它会被当成未知字段拒绝）。
 	Cards []Card `json:"cards,omitempty"`
-
-	// LegacyCard 承接旧的单张写法 `"card": {...}`。
-	//
-	// 必须是导出字段：encoding/json 看不见非导出字段，写成小写会让旧清单直接
-	// 撞上 DisallowUnknownFields（现象是"以前能装的应用现在装不上"）。
-	// 代码一律用 Cards，这个字段只在读 JSON 的那一瞬间有意义。
-	LegacyCard *Card `json:"card,omitempty"`
-
-	// conflictLegacyAndCards 记下"两种写法同时出现"。放在结构体里是因为
-	// normalizeCards 没法把错误返回给调用方，而校验顺序又不能提前。
-	conflictLegacyAndCards bool
 
 	// Outbound 声明这个应用能访问的外部服务，键是服务名。
 	//
@@ -336,12 +325,6 @@ func (m *Manifest) Validate() error {
 
 	if err := m.validateKindFields(); err != nil {
 		return err
-	}
-
-	// 旧写法先并进新字段，之后所有判断只看 Cards。
-	m.normalizeCards()
-	if m.conflictLegacyAndCards {
-		return fmt.Errorf(`declare either "cards" or the legacy "card", not both`)
 	}
 
 	if m.Hidden && len(m.Cards) == 0 {
@@ -844,23 +827,6 @@ func validateHTTPURL(field, raw string) error {
 	return nil
 }
 
-// normalizeCards 把旧的单张 `card` 并进 `cards`，并清空旧字段。
-//
-// 两边都写是错的：那说明作者以为自己在加一张，实际得到两张或者一张被忽略。
-// 与其猜，不如让它当场失败。
-func (m *Manifest) normalizeCards() {
-	if m.LegacyCard != nil && len(m.Cards) > 0 {
-		// 标记出来，由 Validate 统一报错（这里没法把错误返回给调用方）。
-		// **不清空 LegacyCard**：清掉之后 Validate 就再也看不出冲突了。
-		m.conflictLegacyAndCards = true
-		return
-	}
-	if m.LegacyCard != nil {
-		m.Cards = []Card{*m.LegacyCard}
-	}
-	m.LegacyCard = nil
-}
-
 func (m *Manifest) validateCards() error {
 	for i := range m.Cards {
 		c := &m.Cards[i]
@@ -966,9 +932,6 @@ func validateCardReadPath(path string) error {
 // CardSpec returns this app's card declaration in the form the card registry
 // consumes.
 func (m *Manifest) CardSpecs() []cardkit.Spec {
-	// 旧单张写法要在这里也并一次，而不是只在 Validate 里：注册表、卡片列表
-	// 这些读路径拿到的是同一个 *Manifest，它们的调用方不一定刚走过校验。
-	m.normalizeCards()
 	if len(m.Cards) == 0 {
 		return nil
 	}

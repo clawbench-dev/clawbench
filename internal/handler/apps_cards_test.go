@@ -24,12 +24,12 @@ func withCardRegistry(t *testing.T) {
 	manifest := `{
 		"id":"task-card","name":"Task card","kind":"frontend",
 		"capabilities":["card.read"],
-		"card":{
+		"cards":[{
 			"tag":"scheduled-task","title":"Task","fallback":"Task #{{id}}",
 			"attributes":[{"name":"id","required":true,"type":"number"}],
 			"prompt":"emit <scheduled-task id=\"1\" />","promptScope":"command:cb-task",
 			"dataSource":"task"
-		}
+		}]
 	}`
 	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
@@ -132,12 +132,12 @@ func TestServeAppCardsIncludesHostedReadPath(t *testing.T) {
 	}
 	manifest := `{
 		"id":"todo-app","name":"Todo","kind":"hosted","command":["true"],"healthPath":"/healthz",
-		"card":{
+		"cards":[{
 			"tag":"todo","title":"Todo","fallback":"Todo #{{id}}",
 			"attributes":[{"name":"id","required":true,"type":"number"}],
 			"readPath":"/api/todos/{{id}}",
 			"prompt":"emit <todo id=\"1\" />","promptScope":"command:cb-todo"
-		}
+		}]
 	}`
 	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)

@@ -416,26 +416,8 @@ func TestManifestCardErrorNamesTheIndex(t *testing.T) {
 	}
 }
 
-// 旧的单张写法必须继续能装：升级平台不该让已经装好的应用装不回去。
-func TestManifestAcceptsLegacySingleCard(t *testing.T) {
-	raw := `{"id":"old","name":"旧写法","kind":"frontend",
-		"card":{"tag":"old-card","title":"旧","prompt":"p","promptScope":"always"}}`
-	var m Manifest
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
-		t.Fatalf("旧的 card 写法被当成未知字段: %v", err)
-	}
-	if err := m.Validate(); err != nil {
-		t.Fatalf("旧写法校验失败: %v", err)
-	}
-	if len(m.Cards) != 1 || m.Cards[0].Tag != "old-card" {
-		t.Fatalf("旧写法没有并进 Cards: %+v", m.Cards)
-	}
-	if m.LegacyCard != nil {
-		t.Error("并进 Cards 之后必须清掉 LegacyCard，否则后续读取会看到两份")
-	}
-}
+// 卡片清单只能用 `"cards": [...]` 声明；旧的单张 `"card"` 写法已删除
+// （清单解析带 DisallowUnknownFields，带上它会被当成未知字段拒绝）。
 
 // 预览样例是给详情页直接渲染的，写错不会有人当场发现——安装时就挡住。
 func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
@@ -504,22 +486,16 @@ func TestManifestDecodesCardDemo(t *testing.T) {
 }
 
 // 两种写法同时出现是错：作者以为自己多加了一张，实际是不确定的合并。
-func TestManifestRejectsCardAndCardsTogether(t *testing.T) {
-	raw := `{"id":"both","name":"两种都写","kind":"frontend",
-		"cards":[{"tag":"new-card","title":"新","prompt":"p","promptScope":"always"}],
+// 旧的单张 `card` 写法已删除：清单解析带 DisallowUnknownFields，带上它直接
+// 报未知字段，不再并进 Cards。
+func TestManifestRejectsLegacySingleCard(t *testing.T) {
+	raw := `{"id":"old","name":"旧写法","kind":"frontend",
 		"card":{"tag":"old-card","title":"旧","prompt":"p","promptScope":"always"}}`
 	var m Manifest
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
-		t.Fatal(err)
-	}
-	err := m.Validate()
-	if err == nil {
-		t.Fatal("同时写 card 和 cards 应当被拒绝")
-	}
-	if !strings.Contains(err.Error(), "not both") {
-		t.Fatalf("报错没说清冲突: %v", err)
+	if err := dec.Decode(&m); err == nil {
+		t.Fatal("旧的单张 card 写法应被当成未知字段拒绝")
 	}
 }
 

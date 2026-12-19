@@ -254,7 +254,7 @@ func TestCardSpecsCarryAVersionFromTheEntryFile(t *testing.T) {
 	staged, err := reg.StageArchive(writeZip(t, map[string]string{
 		ManifestFileName: `{"id":"hello","name":"Hello","kind":"hosted","entry":"index.html",
 			"command":["true"],
-			"card":{"tag":"hello-card","title":"Hello","prompt":"show todos","promptScope":"always","readPath":"/api/todos/{{id}}"}}`,
+			"cards":[{"tag":"hello-card","title":"Hello","prompt":"show todos","promptScope":"always","readPath":"/api/todos/{{id}}"}]}`,
 		"index.html": "x",
 		"card.js":    "export default {}",
 	}))
