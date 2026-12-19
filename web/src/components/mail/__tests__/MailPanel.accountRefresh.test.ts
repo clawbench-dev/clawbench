@@ -94,6 +94,10 @@ describe('MailPanel account refresh on activation', () => {
     const wrapper = mountPanel()
     await flushPromises()
     expect(wrapper.find('[data-action="mail-empty-settings"]').exists()).toBe(true)
+    // The empty state still has its header row (glyph + tab title): on a phone
+    // this is the tab's only section identity.
+    expect(wrapper.find('.mail-empty-header').exists()).toBe(true)
+    expect(wrapper.find('.mail-empty-header .panel-header-icon').exists()).toBe(true)
   })
 
   it('picks up a mailbox added in Settings when the tab becomes active again', async () => {

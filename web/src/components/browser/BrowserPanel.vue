@@ -4,72 +4,80 @@
     <div class="browser-chrome">
       <!-- 标签条恒显示：关掉只剩一个标签时条一消失，看起来就像「两个标签都
            没了」。空白标签的标题用「新标签页」，不能跟加号按钮的提示语同词，
-           否则点一次加号会看到两个一模一样的「新建标签」。 -->
-      <div class="browser-tabs browser-header" role="tablist">
-        <button
-          v-for="tab in filteredTabs"
-          :key="tab.id"
-          type="button"
-          role="tab"
-          class="browser-tab"
-          :class="{ 'browser-tab--active': tab.id === activeTabId }"
-          :aria-selected="tab.id === activeTabId"
-          :title="tab.url || t('browser.blankTabTitle')"
-          :data-tab-id="tab.id"
-          @click="selectTab(tab.id)"
-        >
-          <!-- 网页图标（favicon）：跟正经浏览器一样，标题前面一个小小的站点
-               图标。还没有图标时用个地球兜底，不占位也不留白。 -->
-          <img
-            v-if="tab.favicon"
-            class="browser-tab-icon"
-            :src="tab.favicon"
-            alt=""
-            aria-hidden="true"
-            @error="onFaviconError(tab.id)"
-          />
-          <Globe v-else :size="12" class="browser-tab-icon browser-tab-icon--fallback" aria-hidden="true" />
-          <span class="browser-tab-title">{{ tab.title || tab.url || t('browser.blankTabTitle') }}</span>
-          <!-- 正在加载的小圈：标签多了以后只有当前标签能看见网页，转圈让
-               别的标签也在说「我在加载」。 -->
-          <Loader2 v-if="tab.loading" :size="12" class="browser-tab-loading" aria-hidden="true" />
-          <!-- 关闭按钮在触屏上必须一直看得见：手机上没法悬停，靠 :hover 显出来
-               的按钮等于没有。桌面上仍然悬停/选中才出现（省地方）。
+           否则点一次加号会看到两个一模一样的「新建标签」。
 
-               只用一个标签时也留着：关掉它就是关掉当前这一页、回到刚打开的
-               空白状态（关完会自动补一个新的空白标签），跟普通浏览器的最后一个
-               标签一样——按钮突然消失才是反直觉。 -->
-          <span
-            class="browser-tab-close"
-            role="button"
-            :aria-label="t('browser.closeTab')"
-            data-action="close-tab"
-            @click.stop="closeTab(tab.id)"
-          >×</span>
-        </button>
-        <button
-          class="browser-tab-add"
-          type="button"
-          :title="t('browser.newTab')"
-          :aria-label="t('browser.newTab')"
-          data-action="new-tab"
-          @click="newTab()"
-        >
-          <Plus :size="14" />
-        </button>
-        <!-- 搜索标签页：标签一多时按标题或网址筛。跟「+」一样放在标签条末尾，
-             打开后输入框出现在工具条下方（与页内查找同一条样式），标签条实时筛。 -->
-        <button
-          class="browser-tab-add"
-          :class="{ 'is-on': tabSearchOpen }"
-          type="button"
-          :title="t('browser.tabSearchPlaceholder')"
-          :aria-label="t('browser.tabSearchPlaceholder')"
-          data-action="tab-search"
-          @click="toggleTabSearch"
-        >
-          <Search :size="14" />
-        </button>
+           这一行是面板页头（browser-header），共享页头规则给高度 / 底色 / 分隔线 /
+           左右内边距。最左是页签图标（Globe），然后是横向滚动的标签条；图标放在
+           滚动区外面，标签再多也不会被滚走。宽屏下这个图标由面板上方的页签栏
+           显示，这里的会被全局规则隐藏（见 components.css 的 panel-header-icon）。 -->
+      <div class="browser-header">
+        <span class="panel-header-icon" aria-hidden="true"><Globe :size="16" /></span>
+        <div class="browser-tabs" role="tablist">
+          <button
+            v-for="tab in filteredTabs"
+            :key="tab.id"
+            type="button"
+            role="tab"
+            class="browser-tab"
+            :class="{ 'browser-tab--active': tab.id === activeTabId }"
+            :aria-selected="tab.id === activeTabId"
+            :title="tab.url || t('browser.blankTabTitle')"
+            :data-tab-id="tab.id"
+            @click="selectTab(tab.id)"
+          >
+            <!-- 网页图标（favicon）：跟正经浏览器一样，标题前面一个小小的站点
+                 图标。还没有图标时用个地球兜底，不占位也不留白。 -->
+            <img
+              v-if="tab.favicon"
+              class="browser-tab-icon"
+              :src="tab.favicon"
+              alt=""
+              aria-hidden="true"
+              @error="onFaviconError(tab.id)"
+            />
+            <Globe v-else :size="12" class="browser-tab-icon browser-tab-icon--fallback" aria-hidden="true" />
+            <span class="browser-tab-title">{{ tab.title || tab.url || t('browser.blankTabTitle') }}</span>
+            <!-- 正在加载的小圈：标签多了以后只有当前标签能看见网页，转圈让
+                 别的标签也在说「我在加载」。 -->
+            <Loader2 v-if="tab.loading" :size="12" class="browser-tab-loading" aria-hidden="true" />
+            <!-- 关闭按钮在触屏上必须一直看得见：手机上没法悬停，靠 :hover 显出来
+                 的按钮等于没有。桌面上仍然悬停/选中才出现（省地方）。
+
+                 只用一个标签时也留着：关掉它就是关掉当前这一页、回到刚打开的
+                 空白状态（关完会自动补一个新的空白标签），跟普通浏览器的最后一个
+                 标签一样——按钮突然消失才是反直觉。 -->
+            <span
+              class="browser-tab-close"
+              role="button"
+              :aria-label="t('browser.closeTab')"
+              data-action="close-tab"
+              @click.stop="closeTab(tab.id)"
+            >×</span>
+          </button>
+          <button
+            class="browser-tab-add"
+            type="button"
+            :title="t('browser.newTab')"
+            :aria-label="t('browser.newTab')"
+            data-action="new-tab"
+            @click="newTab()"
+          >
+            <Plus :size="14" />
+          </button>
+          <!-- 搜索标签页：标签一多时按标题或网址筛。跟「+」一样放在标签条末尾，
+               打开后输入框出现在工具条下方（与页内查找同一条样式），标签条实时筛。 -->
+          <button
+            class="browser-tab-add"
+            :class="{ 'is-on': tabSearchOpen }"
+            type="button"
+            :title="t('browser.tabSearchPlaceholder')"
+            :aria-label="t('browser.tabSearchPlaceholder')"
+            data-action="tab-search"
+            @click="toggleTabSearch"
+          >
+            <Search :size="14" />
+          </button>
+        </div>
       </div>
 
       <!-- 工具条：后退 / 前进 / 刷新 / 地址栏 / 收藏 / 更多 -->
@@ -1472,19 +1480,27 @@ watch(tabs, () => saveTabs(), { deep: true })
 }
 
 /* ── 标签条（页头那一行） ───────────────────────────────────────────────
-   这一行就是面板的页头：共享规则（css/components.css 的 .col-left .tab-panel
-   规则）给它统一的高度、底色与左右内边距，宽屏下还会在右侧给窗口控制按钮
-   留出位置。以前它不在那份名单里，标签一多就铺到最右边、被最小化/最大化
-   按钮压住。
+   这一行就是面板的页头（`.browser-header`）：共享规则（css/components.css 的
+   .col-left .tab-panel 规则）给它统一的高度、底色、左右内边距与分隔线；最左的
+   页签图标在共享页头规则之外，由全局 `.panel-header-icon` 样式负责几何（窄屏才
+   显示，宽屏由面板上方的页签栏显示同一个图标）。
 
-   标签是**固定宽度**、不按内容伸缩的：一行放不下就横向滚动。早先写的是
-   `flex: 0 1 auto` + `min-width: 0`，一行挤不下时所有标签一起被压缩，而
-   压缩按内容长度来——标题长的被挤成一条缝，刚打开的「新标签页」反而几乎
-   不缩，看起来就是「中间几个特别窄、最右边还挺宽」。 */
+   下面是可滚动的标签条：标签是**固定宽度**、不按内容伸缩的，一行放不下就横向
+   滚动。早先写的是 `flex: 0 1 auto` + `min-width: 0`，一行挤不下时所有标签一起
+   被压缩，而压缩按内容长度来——标题长的被挤成一条缝，刚打开的「新标签页」反而
+   几乎不缩，看起来就是「中间几个特别窄、最右边还挺宽」。 */
+.browser-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 .browser-tabs {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;

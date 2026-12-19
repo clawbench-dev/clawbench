@@ -10,7 +10,7 @@
   >
     <div class="kb-header">
       <div class="kb-title-line">
-        <BookOpen :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><BookOpen :size="16" /></span>
         <span class="kb-title">{{ t('nav.knowledgeBase') }}</span>
         <span v-if="collections.length" class="kb-count">{{ t('kb.count', { count: collections.length }) }}</span>
       </div>

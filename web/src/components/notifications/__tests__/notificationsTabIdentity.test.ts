@@ -65,7 +65,11 @@ describe('notifications tab reads as a log, not an alert channel', () => {
     // Each panel header owns its section glyph (the shared head no longer
     // draws one), and the empty state still shows an empty inbox, not a muted
     // bell.
-    expect(panel).toMatch(/<Inbox[^>]*class="panel-header-icon"/)
+    // The glyph sits inside the panel's circular identity tile
+    // (`.panel-header-icon` wrapper, see components.css).
+    expect(panel).toMatch(
+      /class="panel-header-icon"[^>]*>\s*<Inbox\b/,
+    )
     expect(panel).toMatch(/:icon="Inbox"/)
     expect(panel).not.toMatch(/<Bell\b/)
     expect(panel).not.toMatch(/<BellOff\b/)

@@ -8,7 +8,7 @@
            and it runs through the same unsaved-changes guard. -->
       <SettingsBreadcrumb v-if="navStack.length > 0" :crumbs="breadcrumbs" @navigate="handleCrumbNavigate" />
       <template v-else>
-        <Settings :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><Settings :size="16" /></span>
         <span class="settings-page__title">{{ t('nav.settings') }}</span>
         <span v-if="serverVersion" class="settings-page__version">{{ serverVersion }}</span>
       </template>

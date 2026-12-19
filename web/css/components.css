@@ -1946,16 +1946,16 @@
     background: var(--panel-page-bg);
 }
 
-/* ==========================================================================
-   One header row for every left panel
+/* One header row for every left panel
 
-   The two window controls (App.vue's .panel-head) are overlaid on the panel's
-   OWN header row, so there is a single row rather than a title bar stacked on
-   a toolbar. Each header reserves the right end with padding so the controls
-   never cover its content, and an ActionBar inside it folds against the
-   reduced width on its own.
+   Every tab's header row gets its height, horizontal inset, surface and
+   divider from the rule below, in BOTH layouts. The two window controls are
+   NOT overlaid on it any more: they live in the left panel's own title bar
+   (App.vue's `PanelTitleBar`), a narrower row above the panel. So a header
+   owns its whole row — nothing has to reserve a corner, and a drill-down page
+   that replaces the header cannot misalign the controls.
 
-   The section icon is NOT part of the shared overlay: every header owns its
+   The section icon is NOT part of the title bar: every header owns its own
    leading glyph (`.panel-header-icon`) in its own template, because the right
    glyph differs per section (and drill-down pages may deliberately have none).
    The horizontal inset comes from one token (`--panel-header-pad-x`) applied
@@ -1963,16 +1963,15 @@
    reserved gutter.
 
    This list is every header row a panel can show, drill-down pages included —
-   a missing one lets its right-side buttons slide under the controls.
+   a missing one loses the shared height / surface / divider, so the header
+   height changes between pages and layouts.
    ========================================================================== */
-/* Horizontal inset and header surface in BOTH layouts. The narrow
-   single-column layout has no `.col-left--chrome`, so the wide-screen rule
-   below cannot own these: without the inset, tab bars that start with
-   `padding: 0` (terminal, stats) put their content flush against the panel
-   edge; without the background, each panel's own header rule decided the
-   colour (`--bg-primary`, or nothing at all over the page surface), so the
-   same page's header changed colour between narrow and wide. One surface
-   everywhere: the wide-screen value. */
+/* Horizontal inset, row height, surface and divider in BOTH layouts. Without
+   the inset, tab bars that start with `padding: 0` (terminal, stats) put their
+   content flush against the panel edge; without the background, each panel's
+   own header rule decided the colour (`--bg-primary` or nothing at all over
+   the page surface), so the same page's header changed colour between narrow
+   and wide. One surface everywhere. */
 .col-left .tab-panel :is(
     .dir-toolbar,
     .file-header-bar,
@@ -1990,6 +1989,7 @@
     .meeting-header,
     .live-panel__header,
     .mail-bar,
+    .mail-empty-header,
     .mail-reader__head,
     .mail-compose__head,
     .stats-tab-bar,
@@ -1997,12 +1997,12 @@
     .terminal-empty-header,
     .browser-header
 ) {
-    /* ONE row height for every panel header, in BOTH layouts. This used to be
-       declared by the wide-screen chrome rule only, so narrow screens fell back
-       to each panel's own value (file toolbar 32, stats / mail tab bar 34,
-       terminal tab bar 28, mail reader / composer ~28): opening a drill-down
-       page visibly changed the header height, and the mail reader was shorter
-       than the list toolbar it was opened from. */
+    /* ONE row height for every panel header, in BOTH layouts. It used to be
+       declared wide-screen only, so narrow screens fell back to each panel's
+       own value (file toolbar 32, stats / mail tab bar 34, terminal tab bar
+       28, mail reader / composer ~28): opening a drill-down page visibly
+       changed the header height, and the mail reader was shorter than the list
+       toolbar it was opened from. */
     height: var(--header-height);
     /* The row owns its height, so vertical padding would be added on top of it
        (the mail wrapper rendered 26 + 2 × 4 = 34dp that way). */
@@ -2010,91 +2010,64 @@
     padding-bottom: 0;
     padding-left: var(--panel-header-pad-x);
     padding-right: var(--panel-header-pad-x);
-    /* Same surface as the wide-screen chrome rule below. Panels that painted
-       `--bg-primary` (kb, forge, tasks, proxy, settings, share) or nothing
-       (mail, meeting, file toolbar) used to read as a different bar on narrow
-       screens; the header is one surface in both layouts. */
+    /* ONE surface everywhere. Panels that painted `--bg-primary` (kb, forge,
+       tasks, proxy, settings, share) or nothing (mail, meeting, file toolbar)
+       used to read as a different bar on narrow screens. */
     background: var(--bg-secondary);
     /* Same divider too — terminal / stats painted their own mix of the text
-       colour, which was overridden on wide screens anyway. */
+       colour. */
     border-bottom: 1px solid var(--border-color);
     flex-shrink: 0;
 }
 
-/* Wide-screen chrome: the two window controls are overlaid on whatever header
-   the current view draws. They sit flush against the panel edge (they are
-   window chrome, not header content), so the only thing left to do here is the
-   reservation — exactly their width plus the gap before them. Height, surface
-   and divider are owned by the shared rule above, so narrow and wide cannot
-   drift apart. */
-.col-left--chrome .tab-panel :is(
-    .dir-toolbar,
-    .file-header-bar,
-    .view-empty-header,
-    .settings-page__header,
-    .share-header,
-    .kb-header,
-    .forge-header,
-    /* The issue/PR + pipeline drill-down: it draws its OWN icon buttons at the
-       right (quote, open in browser), so it must reserve the controls' width
-       like every other header row. Without this the buttons rendered UNDER the
-       translucent cluster — the minimise glyph showed through as a stray dash
-       next to the chat bubble, and the cluster's tint covered the quote
-       button's right half. */
-    .forge-detail-header,
-    .list-header,
-    .detail-header,
-    .form-header,
-    .exec-detail-header,
-    .drilldown-header,
-    .proxy-header,
-    .meeting-header,
-    .live-panel__header,
-    .mail-bar,
-    .mail-reader__head,
-    .mail-compose__head,
-    .stats-tab-bar,
-    .terminal-tab-bar,
-    .terminal-empty-header,
-    .browser-header
-) {
-    /* Two 26px control cells (flush with the edge) + the gap before them. */
-    padding-right: calc(52 * var(--dp) + var(--space-2));
-}
-
-/* ── When a header must NOT reserve the controls' corner ──
-
-   The reservation above is unconditional per HEADER CLASS, because the
-   overlay is absolutely positioned over the panel's right edge and knows
-   nothing about what a panel draws there. That assumption breaks the moment a
-   panel splits itself into columns (git history's files | diff): only the
-   LAST column's header sits under the cluster. Reserving on the earlier one
-   leaves a strip of bare header in the middle of the panel where the eye
-   expects buttons flush against the divider (reported twice, both times with
-   a screenshot).
-
-   A panel that splits itself must therefore give the reservation back on the
-   columns that are not at the right edge — and only while those columns
-   actually exist, because the same header is also the full-bleed header when
-   the second column is hidden (nothing picked yet, or a narrow panel) and
-   there the cluster DOES sit over it.
-
-   The reliable place to decide that is the panel's own container query (the
-   one that decides the split) — not view state and not a media query: the
-   left dock's width is independent of the window's, and selecting a file
-   changes the columns without changing the view. See
-   GitHistoryContent.vue's `@container git-history-detail` block for the
-   worked example: the override lives inside the same query that creates the
-   second column, and reuses `--panel-header-pad-x` (the inset the header
-   already had before the reservation) so the row looks exactly like a narrow
-   one. */
-
 /* Section glyph rendered by each panel header itself. Geometry is shared so
    the icon lands on the same optical line whichever header draws it; colour
-   stays muted like the old shared overlay so the header's title remains the
-   primary content. */
+   stays muted so the header's title remains the primary content.
+
+   It repeats the tab's own tile from the panel title bar (`PanelTitleBar`,
+   26dp, wide screens only) — so on wide screens it is HIDDEN, and on narrow
+   screens (no title bar) it is the only section mark the header has. One rule
+   for every tab, instead of each panel choosing whether to draw it: a header
+   that forgets the glyph is still fine on wide screens, and the guard in
+   `web/src/__tests__/panelSectionGlyph.test.ts` keeps every tab's glyph in
+   place for narrow screens.
+
+   `.host-app-heading-icon` is the hosted app's picture icon — the same
+   duplicate of the title bar's image, hidden by the same rule. */
 .panel-header-icon {
     flex: 0 0 auto;
     align-self: center;
-    color: var(--text-muted);
+    /* ONE circular accent tile for every tab's own mark: the circle is a real
+       wrapper box (span), and the glyph inside is a plain 16dp <svg> — one step
+       larger than the ordinary 14dp row icons, so the tab's identity reads as
+       a badge and never as "just another toolbar button" next to it.
+
+       Why a wrapper instead of padding on the <svg> (this was the bug): an
+       <svg> with `padding` keeps its viewBox scale and its clipping box tied to
+       whatever the engine calls the content box — some mobile WebViews round
+       that to whole pixels and clip the outermost stroke of the glyph (a
+       folder's corner shaved off inside an otherwise roomy circle). A wrapper
+       means the glyph has NO padding, NO border-box arithmetic and no overflow
+       of its own: it is drawn at exactly 16dp and cannot be clipped. */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(26 * var(--dp));
+    height: calc(26 * var(--dp));
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+    color: var(--accent-color);
+}
+
+/* The glyph inside the tile: always 16dp, never scaled by `:size` (the svg's
+   width/height ATTRIBUTES are only a fallback for the first paint). */
+.panel-header-icon > svg {
+    flex: none;
+    width: calc(16 * var(--dp));
+    height: calc(16 * var(--dp));
+}
+
+.main-content.wide-screen .col-left .tab-panel .panel-header-icon,
+.main-content.wide-screen .col-left .tab-panel .host-app-heading-icon {
+    display: none;
 }

@@ -99,27 +99,16 @@ describe('the toolbar reads as two groups, not four islands', () => {
     )
   })
 
-  it('keeps the wide-screen window controls from covering the buttons', () => {
-    // The controls are an overlay (App.vue `.panel-head`), so the header has to
-    // reserve their corner itself; there is no flow to push against.
+  it('owns its whole row: nothing is reserved for the window controls', () => {
+    // The controls used to be an overlay on the header row, so the bar had to
+    // keep their corner free with a chrome-scoped `padding-right`. They now
+    // live in the left panel's own title bar (`PanelTitleBar`), a row above the
+    // panel, so the bar is free to reach both edges — and the reservation must
+    // not come back (it would leave a bare strip at the right of the row).
     const scoped = stripComments(commitList)
-    const m = scoped.match(
-      /:global\(\.col-left--chrome\)\s+\.git-actions\s*\{([^}]*)\}/,
-    )
-    expect(m, 'the chrome-scoped reservation must exist').not.toBeNull()
-    expect(m![1], 'reservation must cover the two control cells').toMatch(
-      /padding-right:\s*calc\(53 \* var\(--dp\) \+ var\(--space-2\)\)/,
-    )
-  })
-
-  it('reserves nothing when there are no window controls', () => {
-    // Narrow / single-column layouts never get `.col-left--chrome`, and the
-    // reservation must not leak into them: it would shift the buttons away
-    // from an edge that is free.
+    expect(scoped).not.toMatch(/col-left--chrome/)
     const decls = baseRule(commitList, 'git-actions')!
-    expect(decls, 'the unscoped rule must not reserve the corner').toMatch(
-      /padding-right:\s*0/,
-    )
+    expect(decls, 'the bar must not reserve the corner').toMatch(/padding-right:\s*0/)
   })
 })
 

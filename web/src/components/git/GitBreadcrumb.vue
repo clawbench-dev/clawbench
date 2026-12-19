@@ -8,7 +8,7 @@
       :class="{ current: currentView === 'commits' }"
       @click="currentView !== 'commits' && $emit('navigate', 'commits')"
     >
-      <GitBranch :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><GitBranch :size="16" /></span>
       <span>{{ mode === 'file' ? t('git.breadcrumb.fileHistory') : t('git.history.projectHistory') }}</span>
     </span>
 

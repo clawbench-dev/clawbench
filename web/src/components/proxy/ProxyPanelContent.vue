@@ -6,7 +6,7 @@
          a More menu. -->
     <ActionBar class="proxy-header" mode="menu" size="header" v-tip>
       <div class="proxy-header-leading">
-        <PortForwardIcon :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><PortForwardIcon :size="16" /></span>
         <span class="proxy-header-title">{{ t('nav.portForward') }}</span>
       </div>
       <RefreshButton

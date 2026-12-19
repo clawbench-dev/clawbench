@@ -1,7 +1,7 @@
 <template>
   <div class="mail-compose">
     <div class="mail-compose__head">
-      <Mail :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><Mail :size="16" /></span>
       <button class="mail-icon-btn" type="button" :title="t('mail.compose.back')" @click="close">
         <ArrowLeft />
       </button>

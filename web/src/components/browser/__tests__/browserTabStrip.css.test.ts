@@ -37,18 +37,34 @@ function ruleBody(cssText: string, selector: string): string | null {
   return m ? m[1] : null
 }
 
-describe('the browser tab strip reserves the window controls', () => {
-  it('marks the strip as a panel header', () => {
-    expect(panel).toContain('class="browser-tabs browser-header"')
+describe('the browser header row', () => {
+  it('is a panel header row holding the section glyph and the tab strip', () => {
+    // 页头（browser-header）承载共享几何；页签图标在滚动区外面，标签再多也
+    // 不会被滚走（窄屏时这是浏览器页签唯一的图标来源）。
+    expect(panel).toContain('class="browser-header"')
+    expect(panel).toContain('class="browser-tabs" role="tablist"')
+    expect(panel).toMatch(
+      /class="browser-header"[\s\S]{0,400}class="panel-header-icon"/,
+    )
   })
 
-  it('is listed in both shared header rules (inset + controls reservation)', () => {
-    // 两条规则：一条给高度/底色/左右内边距（两种布局都要），一条在宽屏下
-    // 给右上角的窗口控制按钮留位置。少一条就会有一边漏。
+  it('is listed in the shared header rule, and nothing reserves a corner for the controls', () => {
+    // 共享规则给高度 / 底色 / 左右内边距（两种布局都要）。窗口控制已经搬到
+    // 左栏自己的页签栏（`PanelTitleBar`，在面板上面单独一行），所以页头不再
+    // 需要留角落 —— 留了反而在标签条右端空出一条。
     const all = css.match(/\.col-left \.tab-panel :is\(([\s\S]*?)\)\s*\{/g) ?? []
-    const chrome = css.match(/\.col-left--chrome \.tab-panel :is\(([\s\S]*?)\)\s*\{/g) ?? []
-    expect(all.some((m) => m.includes('.browser-header')), 'shared inset rule').toBe(true)
-    expect(chrome.some((m) => m.includes('.browser-header')), 'controls reservation rule').toBe(true)
+    expect(all.some((m) => m.includes('.browser-header')), 'shared header rule').toBe(true)
+    expect(css).not.toMatch(/\.col-left--chrome/)
+  })
+
+  it('lets the tab strip take the room the glyph leaves', () => {
+    const header = ruleBody(styleBlock(panel), '.browser-header')
+    expect(header, '.browser-header rule must exist').not.toBeNull()
+    expect(header).toMatch(/display:\s*flex/)
+    const strip = ruleBody(styleBlock(panel), '.browser-tabs')
+    expect(strip, '.browser-tabs rule must exist').not.toBeNull()
+    expect(strip).toMatch(/flex:\s*1/)
+    expect(strip).toMatch(/min-width:\s*0/)
   })
 })
 

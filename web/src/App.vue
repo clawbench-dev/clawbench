@@ -138,17 +138,19 @@
             @collapse="onSplitCollapse"
           >
             <template #left>
-              <div class="col-left" :class="{ 'col-left--chrome': isWideScreen }" v-show="isWideScreen || activeTab !== 'chat'" @pointerdown="onLeftPanePointerDown" @focusin="setActivePane('left')">
-                <!-- Shared head cells over the panel's own header row: the two
-                     window controls on the right. The middle is whatever header
-                     the current view renders — including drill-down pages — so
-                     there is ONE row, not two, and the controls cannot be
-                     covered. The section icon is NOT drawn here: each header
-                     owns its own leading glyph (see .panel-header-icon).
-                     Wide screens only. -->
-                <div v-if="isWideScreen" class="panel-head">
-                  <PanelWindowControls />
-                </div>
+              <div class="col-left" v-show="isWideScreen || activeTab !== 'chat'" @pointerdown="onLeftPanePointerDown" @focusin="setActivePane('left')">
+                <!-- 页签栏（宽屏才有）：当前页签的图标 + 名称居中 + 最小化 / 最大化。
+                     它是一条独立的窄行（26dp，比下面的页头矮一截），所以页签自己的
+                     页头（高度 36dp 的那条）完整拥有自己那一行，不再需要往右让出
+                     窗口控制的位置，也不会因为页头换了高度就错位。 -->
+                <PanelTitleBar
+                  :title="panelTitleBar.title"
+                  :icon="panelTitleBar.icon"
+                  :image="panelTitleBar.image"
+                />
+                <!-- TabPanel 是 absolute inset:0，贴着这一块走 —— 页签栏之下、
+                     面板内容之上。 -->
+                <div class="col-left-body">
                 <!-- File Manager Tab (directory browsing only) -->
                 <TabPanel tabId="browse" :activeTab="leftPanelActive" :noHeader="true">
                   <div class="browse-panel">
@@ -227,7 +229,7 @@
                            empty state's title floated with no baseline and no
                            bottom border. -->
                       <div class="view-empty-header">
-                        <FileText :size="14" class="panel-header-icon" />
+                        <span class="panel-header-icon" aria-hidden="true"><FileText :size="16" /></span>
                         <div class="view-empty-tabs" role="tablist">
                           <button
                             type="button"
@@ -378,6 +380,7 @@
                     @runtime-changed="loadHostApps"
                   />
                 </TabPanel>
+                </div>
               </div>
             </template>
 
@@ -847,7 +850,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, provide, nextTick, type CSSProperties } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, provide, nextTick, type CSSProperties, type Component } from 'vue'
 import { appLog, setLogCaptureEnabled, stopFlushTimer } from '@/utils/appLog'
 import { jankMark } from '@/utils/jankMonitor'
 import { setAuthRedirectEnabled } from '@/utils/authExpiry'
@@ -864,11 +867,11 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
+import { Boxes, MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
-import PanelWindowControls from './components/common/PanelWindowControls.vue'
+import PanelTitleBar from './components/common/PanelTitleBar.vue'
 import EmptyState from './components/common/EmptyState.vue'
 import FileOverlay from './components/file/FileOverlay.vue'
 import InertPathPicker from './components/file/InertPathPicker.vue'
@@ -1056,6 +1059,7 @@ import {
   isDockPluginAvailable,
   isExternalDockSurface,
   resolveDockBadge,
+  resolveDockIcon,
   resolveDockTitle,
   runDockOnClick,
   shouldLeaveUnavailableDockTab,
@@ -1429,6 +1433,27 @@ const dockLifecycle = useDockLifecycle()
 
 const chatActive = computed(() => (isWideScreen.value ? 'chat' : activeTab.value))
 const leftPanelActive = computed(() => (isWideScreen.value ? leftTab.value : activeTab.value))
+
+/**
+ * 左栏顶部那条页签栏（`PanelTitleBar`）要显示的内容：当前页签的图标与名称。
+ *
+ * 插件页签与左栏按钮同源 —— 图标先看有没有运行期覆盖态，标题先看运行期标题
+ * 再看清单里的 titleKey；运行期应用用它清单里的应用名与图片图标，和左栏按钮
+ * 以及它自己的面板头一致。所以同一个页签在三个地方不会显示成三个名字。
+ */
+const panelTitleBar = computed<{ title: string; icon?: Component; image?: string }>(() => {
+  const tab = leftTab.value
+  const app = hostAppByTabId(tab)
+  if (app) {
+    // 应用没配图片图标时退回 Boxes —— 和它自己面板头里的兜底是同一个字形，
+    // 否则宽屏下标题栏是空的（面板头里的那副本已被全局规则隐藏）。
+    return { title: app.name, image: app.icon || undefined, icon: app.icon ? undefined : Boxes }
+  }
+  return {
+    title: dockTabTitle(tab),
+    icon: resolveDockIcon(tab) ?? dockTabIcon(tab) ?? FolderOpen,
+  }
+})
 const panelIsActive = (tabId: string) =>
   isWideScreen.value ? leftTab.value === tabId : activeTab.value === tabId
 
@@ -5776,12 +5801,11 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-/* The empty state's own header row. It carries the row geometry itself: the
-   wide-screen chrome rule in components.css is scoped to `.col-left--chrome`,
-   which only exists on wide screens — narrow screens render the same panel
-   without it, and a header that leaned on that rule sat flush against the panel
-   edge with no surface or divider. The horizontal inset comes from the shared
-   `--panel-header-pad-x` token rule. */
+/* The empty state's own header row carries the same geometry as the shared
+   panel-header rule in components.css (height, surface, divider; the horizontal
+   inset comes from the shared `--panel-header-pad-x` token rule). It keeps its
+   own copy so the empty state's title cannot float with no baseline and no
+   bottom border if that shared list ever changes. */
 .view-empty-header {
   display: flex;
   align-items: center;
@@ -5987,32 +6011,22 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* Fallback window controls: a panel whose current state has no header (empty
-   file viewer, non-repo history, no mail account) still needs the three
-   buttons. Sits at the panel's top-right in the same 36px band a header would
-   occupy; components.css hides it as soon as the ACTIVE panel renders its own
-   cluster. */
-/* The shared head cell sits ON the panel's own header row (no second row).
-   It is an overlay so it survives drill-down pages, which replace the header
-   content but keep the same row. Pointer events pass through the empty middle;
-   only the controls take clicks (PanelWindowControls sets its own
-   `pointer-events: auto`). */
-.panel-head {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 5;
-    height: var(--header-height);
-    pointer-events: none;
-    user-select: none;
-}
-
 /* Wide-screen split panes — positioned ancestors for the absolute TabPanels */
 .col-left,
 .col-right {
     position: relative;
     height: 100%;
+}
+/* 左栏是「页签栏（宽屏）+ 面板内容」两行：页签栏 flex:none，下面这一块吃掉剩下
+   的高度并当 TabPanel 的定位祖先。窄屏没有页签栏，这一块照旧占满整栏。 */
+.col-left {
+    display: flex;
+    flex-direction: column;
+}
+.col-left-body {
+    position: relative;
+    flex: 1;
+    min-height: 0;
 }
 .col-right {
     display: flex;

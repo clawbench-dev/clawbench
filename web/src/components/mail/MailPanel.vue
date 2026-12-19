@@ -1,5 +1,13 @@
 <template>
   <div ref="rootEl" class="mail-panel">
+    <!-- 没有工具栏可显示时（首次加载 / 还没配邮箱）仍然有页头行：窄屏时这一行是
+         这个页签唯一的图标与名字来源；宽屏由面板上方的页签栏显示同一个图标与名字，
+         页头里的图标会被全局规则隐藏（见 css/components.css 的 panel-header-icon）。 -->
+    <div v-if="initialLoading || accounts.length === 0" class="mail-empty-header">
+      <span class="panel-header-icon" aria-hidden="true"><Mail :size="16" /></span>
+      <span class="mail-empty-title">{{ t('nav.mail') }}</span>
+    </div>
+
     <div v-if="initialLoading" class="mail-panel__loading">
       <PanelSkeleton variant="list" />
     </div>
@@ -461,6 +469,22 @@ async function onSent(): Promise<void> {
 </script>
 
 <style scoped>
+/* 首次加载 / 还没配邮箱时的页头行：共享面板页头规则（css/components.css）
+   给高度、底色、分隔线与左右内边距，这里只管这一行的排布。 */
+.mail-empty-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--header-height);
+  flex-shrink: 0;
+}
+
+.mail-empty-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+}
+
 .mail-panel__loading {
   padding: var(--space-2, 4px);
 }

@@ -207,6 +207,15 @@
        wider inset on one of them reads as "that header is too roomy". ── */
     --panel-header-pad-x: var(--space-4);
 
+    /* ── Left panel's own title bar (wide screens only): one narrow row above
+       the panel's header, holding the tab's glyph, its name centred, and the
+       two window controls. Deliberately SHORTER than `--header-height`: it is
+       window chrome ("which panel is this"), not part of the page, so it must
+       never read as the panel's toolbar. Because it is a row of its own, the
+       panel headers below no longer reserve a corner for anything. 28dp so the
+       26dp tab icon tile sits inside it with a hair of air top and bottom. ── */
+    --panel-title-bar-height: calc(28 * var(--dp));
+
     /* ── The page surface behind EVERY left-panel tab. It is one token so
        switching tabs never changes the page colour: panels either paint their
        own root with it or stay transparent and let `.col-left .tab-panel`

@@ -2,17 +2,25 @@ import { describe, expect, it } from 'vitest'
 import { readWebFile } from '@/testUtils/readWebFile'
 
 /**
- * Guard: the left column draws ONE header row.
+ * Guard: the panel's window controls have a row of their own.
  *
- * The two window controls are overlaid on the panel's own header (App.vue's
- * `.panel-head`), and every header row reserves the right end with padding.
- * There is no second title bar and no per-panel copy of the controls — either
- * one reintroduces the two-row look, and a per-panel copy is what drill-down
- * pages used to cover up.
+ * They used to be overlaid on the panel's OWN header row (App.vue's
+ * `.panel-head` over `.col-left`), which meant every header had to reserve a
+ * 52dp corner with `padding-right` and remember to do so — and any header that
+ * changed height or forgot the reservation rendered under the translucent
+ * cluster. They now live in the left panel's own title bar (`PanelTitleBar`):
+ * one narrow row above the panel holding the tab's glyph, its centred name and
+ * the two controls. The panel's header below owns its whole row and reserves
+ * nothing.
  *
- * The section icon is deliberately NOT in the shared overlay: each header
- * owns its own leading glyph (`.panel-header-icon`) so drill-down pages can
- * choose a different mark or none at all.
+ * What this pins:
+ *   - the bar is rendered once, by App.vue, above the panel body, wide-screen
+ *     only — and no panel view renders its own copy of the controls;
+ *   - the bar is SHORTER than `--header-height` (it is window chrome, not the
+ *     page's toolbar);
+ *   - the controls sit in the bar's flow (no absolute positioning), so nothing
+ *     can be drawn over or under them;
+ *   - the header-row reservation rule is gone and must not come back.
  *
  * Source-level assertions because mounting App.vue means mounting the app; the
  * invariants here are structural.
@@ -33,13 +41,12 @@ const HEADERS = [
   '.meeting-header',
   '.live-panel__header',
   '.mail-bar',
+  '.mail-empty-header',
   '.mail-reader__head',
   '.mail-compose__head',
   '.stats-tab-bar',
   '.terminal-tab-bar',
   '.terminal-empty-header',
-  // The browser tab's strip is its panel header: it must reserve the controls'
-  // corner too, or a row of tabs slides under the minimise / maximise buttons.
   '.browser-header',
 ]
 
@@ -81,41 +88,89 @@ function headerRule(sfc: string, cls: string): string {
   return m ? m[1] : ''
 }
 
+describe('the window controls have a title bar of their own', () => {
+  const APP = readWebFile('src/App.vue')
+  const BAR = readWebFile('src/components/common/PanelTitleBar.vue')
+
+  it('renders the bar once, above the panel body', () => {
+    expect(APP).toContain('<PanelTitleBar')
+    // The bar is a row of the panel column, and the panels live in the body
+    // below it — not under an absolutely positioned overlay.
+    const barAt = APP.indexOf('<PanelTitleBar')
+    const bodyAt = APP.indexOf('class="col-left-body"')
+    expect(barAt, 'App.vue must render the title bar').toBeGreaterThan(-1)
+    expect(bodyAt, 'the panels must sit in .col-left-body').toBeGreaterThan(barAt)
+    // The old overlay is gone: one row, no shared head cell on the header.
+    expect(APP).not.toContain('class="panel-head"')
+    expect(APP).not.toContain('<PanelWindowControls')
+    // The panels' positioning ancestor is the body, so they start below the
+    // bar instead of under it.
+    expect(headerRule(APP, 'col-left-body')).toMatch(/position:\s*relative/)
+    expect(headerRule(APP, 'col-left-body')).toMatch(/flex:\s*1/)
+  })
+
+  it('puts the tab glyph, centred name and controls in one wide-screen row', () => {
+    expect(BAR).toContain('v-if="isWideScreen"')
+    expect(BAR).toContain('class="panel-title-bar__icon"')
+    expect(BAR).toContain('class="panel-title-bar__title"')
+    expect(BAR).toContain('<PanelWindowControls />')
+    const rule = headerRule(BAR, 'panel-title-bar')
+    // Three grid columns with the name in the middle, the two side tracks equal
+    // so the name stays optically centred.
+    expect(rule).toMatch(/display:\s*grid/)
+    expect(rule).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*auto\)\s+minmax\(0,\s*1fr\)/)
+    expect(rule).toMatch(/height:\s*var\(--panel-title-bar-height\)/)
+  })
+
+  it('is shorter than a panel header', () => {
+    // The bar is window chrome ("which panel is this"), not the page's
+    // toolbar: it must read as a thinner strip above the 36dp header.
+    const vars = readWebFile('css/variables.css')
+    const bar = vars.match(/--panel-title-bar-height:\s*calc\((\d+)\s*\*\s*var\(--dp\)\)/)
+    const header = vars.match(/--header-height:\s*calc\((\d+)\s*\*\s*var\(--dp\)\)/)
+    expect(bar, '--panel-title-bar-height must be a --dp multiple').not.toBeNull()
+    expect(header, '--header-height must be a --dp multiple').not.toBeNull()
+    // 28dp: the 26dp icon tile must sit inside the bar with a hair of air.
+    expect(Number(bar![1])).toBe(28)
+    expect(Number(bar![1])).toBeLessThan(Number(header![1]))
+  })
+})
+
+describe('no panel header reserves a corner for the controls', () => {
+  const css = readWebFile('css/components.css')
+
+  it('has no wide-screen reservation rule', () => {
+    // The overlay is gone, so the rule that padded every header's right end by
+    // two control cells is gone with it. Bringing it back would leave a bare
+    // strip at the right of every header (and imply an overlay on top of it).
+    expect(css).not.toMatch(/\.col-left--chrome/)
+    expect(css).not.toMatch(/padding-right:\s*calc\(52 \* var\(--dp\)/)
+  })
+
+  it('keeps the window controls in flow inside the title bar', () => {
+    // Absolutely positioning them was what made every header reserve a corner.
+    const controls = readWebFile('src/components/common/PanelWindowControls.vue')
+    const rule = controls.match(/\.panel-window-controls\s*\{([\s\S]*?)\}/)
+    expect(rule, '.panel-window-controls rule must exist').not.toBeNull()
+    expect(rule![1]).not.toMatch(/position:\s*absolute/)
+    expect(rule![1]).toMatch(/justify-self:\s*end/)
+    // No tinted block behind them any more either: they sit on the bar's own
+    // surface like any other button in a row.
+    expect(rule![1]).not.toMatch(/background:/)
+  })
+
+  it('makes each control a small cell sized for the short bar', () => {
+    const controls = readWebFile('src/components/common/PanelWindowControls.vue')
+    const button = controls.match(/\.panel-control\s*\{[^}]*width:\s*calc\((\d+)\s*\*\s*var\(--dp\)\)/)
+    expect(button, 'the button width must be expressed in design px').not.toBeNull()
+    expect(Number(button![1])).toBe(20)
+    const decls = headerRule(controls, 'panel-control')
+    expect(decls).toMatch(/height:\s*calc\(var\(--panel-title-bar-height\)/)
+  })
+})
+
 describe('one panel header row', () => {
   const APP = readWebFile('src/App.vue')
-
-  it('overlays only the window controls on the header row', () => {
-    expect(APP).toContain('class="panel-head"')
-    expect(APP).toContain('<PanelWindowControls />')
-    expect(APP).toMatch(/<div v-if="isWideScreen" class="panel-head">/)
-    // The shared head must not carry a section icon — each header defines its
-    // own, and a second copy would show two glyphs in the same row.
-    expect(APP).not.toContain('wideDockTabIcon(leftTab)')
-    expect(APP).not.toContain('panel-head-icon')
-    // It must not push the panels down — that would be a second row again.
-    expect(APP).not.toMatch(/\.col-left--chrome > \.tab-panel\s*\{[^}]*top:/)
-  })
-
-  it('reserves the right end of every header row for the controls', () => {
-    const css = readWebFile('css/components.css')
-    const rule = css.match(/\.col-left--chrome \.tab-panel :is\(([\s\S]*?)\)\s*\{([\s\S]*?)\}/)
-    expect(rule, 'the reservation rule must exist').not.toBeNull()
-    for (const cls of HEADERS) {
-      expect(rule![1], `${cls} must reserve its right end`).toContain(cls)
-    }
-    // The left inset is owned by the shared token rule below, not by the
-    // wide-screen chrome rule.
-    expect(rule![2]).not.toMatch(/padding-left:/)
-    expect(rule![2]).toMatch(
-      /padding-right:\s*calc\(52 \* var\(--dp\) \+ var\(--space-2\)\)/,
-    )
-    // Height, surface and divider moved to the both-layouts rule: keeping them
-    // here made them wide-screen only, so narrow screens fell back to each
-    // panel's own value and a drill-down page changed the header height.
-    expect(rule![2]).not.toMatch(/height:/)
-    expect(rule![2]).not.toMatch(/background:/)
-    expect(rule![2]).not.toMatch(/border-bottom:/)
-  })
 
   it('uses one horizontal inset token for every header in both layouts', () => {
     const css = readWebFile('css/components.css')
@@ -151,12 +206,10 @@ describe('one panel header row', () => {
     )
   })
 
-  it('paints every header with the wide-screen surface in both layouts', () => {
-    // The chrome rule is wide-screen only, so on narrow screens each panel's
-    // own header rule used to decide the colour: `--bg-primary` for kb/forge/
-    // tasks/proxy/settings/share, nothing at all for mail/meeting/file. The
-    // same page therefore had a different header colour depending on layout.
-    // The shared (both-layouts) rule owns it now, with the wide-screen value.
+  it('paints every header with the same surface in both layouts', () => {
+    // Each panel's own header rule used to decide the colour on narrow screens
+    // (`--bg-primary` for kb/forge/tasks/proxy/settings/share, nothing at all
+    // for mail/meeting/file). One surface everywhere now.
     const css = readWebFile('css/components.css')
     const rule = css.match(/\.col-left \.tab-panel :is\(([\s\S]*?)\)\s*\{([\s\S]*?)\}/)
     expect(rule, 'the shared header rule must exist').not.toBeNull()
@@ -166,25 +219,11 @@ describe('one panel header row', () => {
     expect(rule![2]).toMatch(/background:\s*var\(--bg-secondary\)/)
   })
 
-  it('keeps the window controls flush with the panel edge', () => {
-    // The cluster is window chrome, not header content: a right inset leaves a
-    // strip of header background outside the buttons, which reads as a gap
-    // that should not be there. The header's reservation must therefore be
-    // exactly the two cells plus the gap before them (asserted above).
-    const controls = readWebFile('src/components/common/PanelWindowControls.vue')
-    const rule = controls.match(/\.panel-window-controls\s*\{([\s\S]*?)\}/)
-    expect(rule, '.panel-window-controls rule must exist').not.toBeNull()
-    expect(rule![1]).toMatch(/right:\s*0;/)
-    expect(rule![1]).not.toMatch(/right:\s*var\(--panel-header-pad-x\)/)
-  })
-
   it('keeps the empty-state header row in narrow mode too', () => {
-    // The wide-screen chrome rule is scoped to `.col-left--chrome`, which only
-    // exists on wide screens. The empty state has no toolbar of its own, so it
-    // must carry the row geometry itself — otherwise narrow screens render its
-    // title flush against the panel edge with no surface and no divider. Its
-    // left inset comes from the shared token rule, not from this block.
-    expect(APP).toContain("'col-left--chrome': isWideScreen")
+    // The empty state has no toolbar of its own, so it must carry the row
+    // geometry itself — otherwise narrow screens render its title flush against
+    // the panel edge with no surface and no divider. Its left inset comes from
+    // the shared token rule, not from this block.
     const rule = APP.match(/\.view-empty-header\s*\{([\s\S]*?)\}/)
     expect(rule, '.view-empty-header rule must exist').not.toBeNull()
     expect(rule![1]).toMatch(/height:\s*var\(--header-height\)/)
@@ -198,44 +237,22 @@ describe('one panel header row', () => {
     expect(icon, '.panel-header-icon rule must exist').not.toBeNull()
     expect(icon![1]).toMatch(/flex:\s*0 0 auto/)
     expect(icon![1]).toMatch(/align-self:\s*center/)
-    expect(icon![1]).toMatch(/color:\s*var\(--text-muted\)/)
-  })
-
-  it('renders the section glyph inside each panel header, not in the shared head', () => {
-    // Every panel's primary header owns its leading glyph. The list mirrors
-    // the dock tab registry: a new tab without an icon here renders a bare
-    // header with no section identity.
-    for (const file of [
-      'src/App.vue', // file view's empty-state header
-      'src/components/file/FileManagerContent.vue',
-      'src/components/file/FileHeader.vue',
-      'src/components/settings/SettingsPage.vue',
-      'src/components/settings/SettingsBreadcrumb.vue',
-      'src/components/share/ShareCenterPanel.vue',
-      'src/components/kb/KnowledgePanel.vue',
-      'src/components/forge/ForgePanelContent.vue',
-      'src/components/task/TaskBreadcrumb.vue',
-      'src/components/git/GitBreadcrumb.vue',
-      'src/components/notifications/NotificationsPanelContent.vue',
-      'src/components/dock/HostAppFrame.vue',
-      'src/components/proxy/ProxyPanelContent.vue',
-      'src/components/live/MeetingList.vue',
-      'src/components/live/MeetingCreate.vue',
-      'src/components/live/MeetingJoin.vue',
-      'src/components/live/MeetingDetail.vue',
-      'src/components/live/MeetingStage.vue',
-      'src/components/mail/MailFolderBar.vue',
-      'src/components/mail/MailReader.vue',
-      'src/components/mail/MailCompose.vue',
-      'src/components/stats/StatsTabHost.vue',
-      'src/components/terminal/TerminalPanelContent.vue',
-      'src/components/forge/ForgeDetail.vue',
-      'src/components/forge/ForgePipelineDetail.vue',
-    ]) {
-      expect(readWebFile(file), `${file} must own its section glyph`).toContain(
-        'class="panel-header-icon"',
-      )
-    }
+    // One circular accent tile for the tab's own mark: a 26dp wrapper with a
+    // plain 16dp glyph inside (one step larger than the ordinary 14dp row
+    // icons, so it reads as an identity badge, not another toolbar button).
+    expect(icon![1]).toMatch(/display:\s*flex/)
+    expect(icon![1]).toMatch(/align-items:\s*center/)
+    expect(icon![1]).toMatch(/justify-content:\s*center/)
+    expect(icon![1]).toMatch(/width:\s*calc\(26 \* var\(--dp\)\)/)
+    expect(icon![1]).toMatch(/height:\s*calc\(26 \* var\(--dp\)\)/)
+    expect(icon![1]).toMatch(/border-radius:\s*50%/)
+    expect(icon![1]).toMatch(
+      /background:\s*color-mix\(in srgb,\s*var\(--accent-color\) 14%,\s*transparent\)/,
+    )
+    expect(icon![1]).toMatch(/color:\s*var\(--accent-color\)/)
+    // No padding on the tile — padding on an <svg> is what clipped glyphs on
+    // some mobile WebViews; the glyph is sized on its own rule instead.
+    expect(icon![1], 'the tile must not size the glyph via padding').not.toMatch(/padding:/)
   })
 
   it('is not duplicated inside any panel view', () => {
@@ -288,12 +305,5 @@ describe('one panel header row', () => {
         /height:\s*(calc\(|\d)/,
       )
     }
-  })
-
-  it('reserves exactly two button-widths for the controls', () => {
-    const component = readWebFile('src/components/common/PanelWindowControls.vue')
-    const button = component.match(/\.panel-control\s*\{[^}]*width:\s*calc\((\d+)\s*\*\s*var\(--dp\)\)/)
-    expect(button, 'the button width must be expressed in design px').not.toBeNull()
-    expect(Number(button![1]) * 2).toBe(52)
   })
 })

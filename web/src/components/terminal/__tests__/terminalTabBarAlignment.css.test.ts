@@ -7,8 +7,9 @@ import { join } from 'node:path'
  *
  * The bar's height no longer comes from this component: the shared panel
  * header rule in components.css forces `.terminal-tab-bar` to
- * `--header-height` (36dp) in BOTH layouts so the window-controls overlay
- * lines up with every other panel header. The bar still lays its children out
+ * `--header-height` (36dp) in BOTH layouts, the same row height as every other
+ * panel header (the window controls live in the panel's own title bar, a row
+ * above). The bar still lays its children out
  * with `align-items: stretch`, and a flex item that keeps a definite cross
  * size is aligned at the START of a taller line — so the buttons' old
  * `height: calc(28 * var(--dp))` left them pinned to the top, ~4dp above the

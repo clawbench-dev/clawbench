@@ -2,56 +2,62 @@ import { test, expect } from '../fixtures'
 import type { Page } from '@playwright/test'
 
 /**
- * Guard: the left panel's window controls must not be drawn over panel content.
+ * Guard: the left panel's window controls live in a title bar of their own.
  *
- * In the wide layout App.vue overlays two window controls (minimise /
- * maximise) on whatever header the current view draws — that is how one row
- * serves both the app chrome and a drill-down page's own header. The cluster is
- * a fixed 52dp strip at the panel's right edge, translucent and z-indexed above
- * the panel, so every header row has to reserve that width with
- * `padding-right` — and every new header has to be added to that list by hand.
- * The forge issue/PR (and pipeline) drill-down missed it: its own quote /
- * open-in-browser buttons rendered UNDER the cluster, so the minimise glyph (a
- * single line) showed through next to the chat bubble and the cluster's tint
- * cut the button in half. The user reported it as "buttons overlapping".
+ * They used to be overlaid on whatever header the current view drew — a
+ * translucent 52dp strip pinned to the panel's right edge — so every header
+ * row had to reserve that width with `padding-right`, and any header that
+ * forgot (or sized itself differently) had its own buttons painted over, or
+ * the cluster sat at a height that no longer matched the page.
  *
- * HOW THIS CATCHES IT. Two cheaper probes were tried against a build with the
- * fix removed and both PASSED, i.e. neither can see the defect:
+ * They now sit in `PanelTitleBar`: a narrow row above the panel body holding
+ * the tab's glyph, its centred name and the two controls. Because it is a row
+ * of its own (not an overlay) the panel's header below owns its whole width and
+ * cannot be covered — whatever the page, drill-down pages included.
  *
- *  - hit-testing (`elementsFromPoint`): the cluster is a real element on top,
- *    so the point always resolves to the cluster, fixed or broken;
- *  - pixel diffing: the cluster's tint is translucent, so the header's own
- *    surface shows through it either way and the colours barely move.
- *
- * What is unambiguous is geometry — see `contentInControls()` below.
+ * HOW THIS CATCHES IT. Geometry, not hit-testing or pixels: an overlay always
+ * resolves `elementsFromPoint` to itself whether the fix is present or not, and
+ * a translucent tint barely moves the pixels. What is unambiguous is that
+ * (a) the bar ends at or above the panel body's top edge, (b) both controls sit
+ * inside the bar's box, and (c) no interactive control in the panel body
+ * intersects the controls' box.
  */
 
 const CONTROLS = '.panel-window-controls'
-const PANEL_HEAD = '.panel-head'
+const TITLE_BAR = '.panel-title-bar'
 
-/**
- * Panel content drawn underneath the window-control cluster.
- *
- * The cluster is a fixed 52dp strip pinned to the panel's right edge and
- * z-index'ed above the panel, so any control of the panel's own that ends up
- * inside that strip is (partly) painted over.
- *
- * A control counts as covered only when a SIDE of its box lies inside the strip
- * — both corners of that side — so a button that merely ends at the strip's
- * left edge does not trip it.
- *
- * Two cheaper detectors were tried against a build with the fix removed and
- * both PASSED, i.e. neither can see this defect, which is why this is geometry:
- * hit-testing always resolves to the cluster (it is a real element on top), and
- * pixel comparison is defeated by the cluster's translucency (the header's own
- * surface shows through it either way).
- */
-async function contentInControls(page: Page): Promise<string[]> {
+interface TitleBarGeometry {
+  barHeight: number
+  headerHeight: number
+  barBottom: number
+  bodyTop: number
+  controlsInside: boolean
+  controlsWidth: number
+  visibleHeaderGlyphs: number
+  overlapping: string[]
+}
+
+async function titleBarGeometry(page: Page): Promise<TitleBarGeometry | null> {
   return page.evaluate(() => {
-    const cluster = document.querySelector('.panel-window-controls')
-    if (!cluster) return []
-    const c = cluster.getBoundingClientRect()
-    const coveredSides = (r: DOMRect): string[] => {
+    const bar = document.querySelector('.panel-title-bar')
+    const controls = document.querySelector('.panel-window-controls')
+    const body = document.querySelector('.col-left-body')
+    if (!bar || !controls || !body) return null
+
+    // Resolve `--header-height` in the page's own units (it scales with the UI
+    // scale), so the comparison holds at every scale.
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;visibility:hidden;height:var(--header-height)'
+    document.body.appendChild(probe)
+    const headerHeight = probe.getBoundingClientRect().height
+    probe.remove()
+
+    const b = bar.getBoundingClientRect()
+    const c = controls.getBoundingClientRect()
+    const bodyBox = body.getBoundingClientRect()
+
+    const overlapping: string[] = []
+    const controlsIn = (r: DOMRect) => {
       const inside = (x: number, y: number) => x > c.left && x < c.right && y > c.top && y < c.bottom
       const sides: string[] = []
       if (inside(r.right, r.top) && inside(r.right, r.bottom)) sides.push('right')
@@ -60,50 +66,81 @@ async function contentInControls(page: Page): Promise<string[]> {
       if (inside(r.left, r.bottom) && inside(r.right, r.bottom)) sides.push('bottom')
       return sides
     }
-    const out: string[] = []
-    for (const el of Array.from(document.querySelectorAll('.col-left .tab-panel *'))) {
-      if (el.closest('.panel-head')) continue
-      const control = el.closest('button, a, input, select, textarea')
-      if (!control || !control.closest('.col-left .tab-panel')) continue
-      const r = control.getBoundingClientRect()
+    for (const el of Array.from(
+      document.querySelectorAll('.col-left .tab-panel button, .col-left .tab-panel a, .col-left .tab-panel input, .col-left .tab-panel select, .col-left .tab-panel textarea'),
+    )) {
+      const r = el.getBoundingClientRect()
       if (r.width === 0 || r.height === 0) continue
-      const sides = coveredSides(r)
+      const sides = controlsIn(r)
       if (sides.length === 0) continue
+      const control = el as HTMLElement
       const label = (control.getAttribute('title') || control.getAttribute('aria-label') || control.textContent || '')
         .trim()
         .slice(0, 24)
-      out.push(
-        `${control.tagName.toLowerCase()}.${control.className} [${label}] ${sides.join('+')} side inside controls ` +
-          `(control.right=${Math.round(r.right)}, controls.left=${Math.round(c.left)})`,
+      overlapping.push(
+        `${control.tagName.toLowerCase()}.${control.className} [${label}] ${sides.join('+')} side inside controls`,
       )
     }
-    return Array.from(new Set(out))
+
+    // The header row repeats the tab's glyph? On wide screens the title bar
+    // above already carries it, so the copy inside the active panel must be
+    // hidden by the global rule (`css/components.css`).
+    const active = document.querySelector('.col-left .tab-panel-active')
+    const visibleHeaderGlyphs = active
+      ? Array.from(active.querySelectorAll('.panel-header-icon, .host-app-heading-icon')).filter((el) => {
+          const cs = getComputedStyle(el)
+          const r = el.getBoundingClientRect()
+          return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0
+        }).length
+      : 0
+
+    return {
+      barHeight: b.height,
+      headerHeight,
+      barBottom: b.bottom,
+      bodyTop: bodyBox.top,
+      controlsInside:
+        c.top >= b.top - 0.5 && c.bottom <= b.bottom + 0.5 && c.left >= b.left - 0.5 && c.right <= b.right + 0.5,
+      controlsWidth: c.width,
+      visibleHeaderGlyphs,
+      overlapping: Array.from(new Set(overlapping)),
+    }
   })
 }
 
-async function expectChromeClear(page: Page, where: string): Promise<void> {
-  await expectClusterVisible(page, where)
-  const covered = await contentInControls(page)
-  expect(covered, `${where}: 这些内容伸进了面板窗口按钮所占的位置，说明被盖住了`).toEqual([])
-}
-
 /**
- * Enter the wide two-column layout with the left pane expanded.
+ * The title bar must exist, own its row, and not overlap the panel below.
  *
- * Left-pane collapsed state is persisted, so a fresh context starts collapsed
- * (the default) and every assertion here would run against a pane that does not
- * exist. Clicking a dock tab that is NOT the active one expands the pane
- * explicitly (`handleWideDockTabClick`), so the first `openDockTab` call does
- * it — but the guard must not silently measure nothing, hence the explicit
- * wait for a non-zero cluster below.
+ * Runs the same three assertions on every screen the spec opens, so a page
+ * that replaces the header (a drill-down) cannot regress differently from the
+ * list it was opened from.
  */
-async function expectClusterVisible(page: Page, where: string): Promise<void> {
+async function expectTitleBarOwnRow(page: Page, where: string): Promise<void> {
   await expect
-    .poll(async () => {
-      const box = await page.locator(CONTROLS).boundingBox()
-      return box ? box.width : 0
-    }, { message: `${where}: the cluster never appeared`, timeout: 10000 })
+    .poll(
+      async () => {
+        const g = await titleBarGeometry(page)
+        return g ? g.controlsWidth : 0
+      },
+      { message: `${where}: the title bar never rendered its controls`, timeout: 10000 },
+    )
     .toBeGreaterThan(0)
+
+  const g = (await titleBarGeometry(page))!
+  expect(g.controlsInside, `${where}: 两个窗口控制必须位于页签栏里面`).toBe(true)
+  expect(
+    g.overlapping,
+    `${where}: 面板内容里这些控件伸进了窗口控制的位置（页签栏应当独占一行，不再盖在页面上）`,
+  ).toEqual([])
+  expect(
+    g.barBottom,
+    `${where}: 页签栏的下边必须在面板内容区之上（它是一条独立的行，不是浮层）`,
+  ).toBeLessThanOrEqual(g.bodyTop + 1)
+  expect(g.barHeight, `${where}: 页签栏要比面板页头矮一截`).toBeLessThan(g.headerHeight)
+  expect(
+    g.visibleHeaderGlyphs,
+    `${where}: 宽屏下页签栏已经显示了页签图标，面板头里的副本必须隐藏（否则同一个图标出现两次）`,
+  ).toBe(0)
 }
 
 async function openDockTab(page: Page, tab: string): Promise<void> {
@@ -120,7 +157,7 @@ async function openDockTab(page: Page, tab: string): Promise<void> {
   await page.waitForTimeout(400)
 }
 
-test.describe('panel window controls never cover panel content', () => {
+test.describe('the panel title bar is a row of its own', () => {
   test('every dock tab', async ({ page }) => {
     await expect(page.locator('.dock-btn[data-tab="browse"]').filter({ visible: true }).first()).toBeVisible({
       timeout: 15000,
@@ -137,9 +174,34 @@ test.describe('panel window controls never cover panel content', () => {
       // `openDockTab` must have EXPANDED the pane (a click on a non-active tab
       // expands explicitly). If it did not, the guard below would measure
       // nothing and pass vacuously — fail loudly instead.
-      await expectClusterVisible(page, `页签 ${tab}`)
-      await expectChromeClear(page, `页签 ${tab}`)
+      await expectTitleBarOwnRow(page, `页签 ${tab}`)
     }
+  })
+
+  test('the bar carries the active tab name and its controls', async ({ page }) => {
+    await openDockTab(page, 'browse')
+    const bar = page.locator(TITLE_BAR)
+    await expect(bar).toBeVisible({ timeout: 10000 })
+    await expect(page.locator(CONTROLS)).toBeVisible()
+    const text = await page.locator('.panel-title-bar__title').innerText()
+    expect(text.trim().length, 'the bar must name the tab the user is on').toBeGreaterThan(0)
+  })
+
+  test('narrow layout shows the header glyph instead of the title bar', async ({ page }) => {
+    // 手机的窄屏布局没有页签栏（`PanelTitleBar` 只在宽屏渲染），所以页签图标
+    // 必须由面板头自己显示 —— 这是那个页签在窄屏上唯一的身份标记。
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(page.locator('.main-content')).not.toHaveClass(/wide-screen/)
+    const button = page.locator('.bottom-dock-wrapper .dock-btn[data-tab="browse"]').filter({ visible: true }).first()
+    await expect(button).toBeVisible({ timeout: 15000 })
+    await button.click()
+    await page.waitForTimeout(500)
+
+    await expect(page.locator('.panel-title-bar')).toHaveCount(0)
+    const glyph = page.locator('.col-left .tab-panel-active .panel-header-icon').filter({ visible: true }).first()
+    await expect(glyph).toBeVisible({ timeout: 10000 })
+    const display = await glyph.evaluate((el) => getComputedStyle(el).display)
+    expect(display, '窄屏下面板头里的页签图标必须显示出来').not.toBe('none')
   })
 
   test('forge issue/PR drill-down header', async ({ page }) => {
@@ -186,16 +248,23 @@ test.describe('panel window controls never cover panel content', () => {
       )
     })
     await expect(page.locator('.forge-detail-header')).toBeVisible({ timeout: 10000 })
-    await expectChromeClear(page, 'GitLab 下钻页')
+    await expectTitleBarOwnRow(page, 'GitLab 下钻页')
   })
 
   test('git commit drill-down header', async ({ page }) => {
     await openDockTab(page, 'history')
-    const row = page.locator('.drilldown-item').filter({ visible: true }).first()
+    // Pick a real commit, not the working-tree pseudo row: on a checkout with
+    // uncommitted changes that row comes first (it renders no `.git-commit-sha`)
+    // and clicking it opens the file list instead of a commit detail — the
+    // detail header then never renders and the test failed for a reason that
+    // has nothing to do with what it guards.
+    const row = page.locator('.drilldown-item:has(.git-commit-sha)').filter({ visible: true }).first()
     await expect(row).toBeVisible({ timeout: 15000 })
     await row.click()
-    // The commit detail replaces the list header with `.drilldown-header`.
-    await expect(page.locator('.drilldown-header')).toBeVisible({ timeout: 10000 })
-    await expectChromeClear(page, 'Git 提交详情')
+    // The commit detail replaces the commit-list header with the files pane's
+    // `.drilldown-header` (the diff pane's own one stays in the DOM but hidden
+    // until a file is picked, so a bare class locator matches two elements).
+    await expect(page.locator('.ghs-files .drilldown-header')).toBeVisible({ timeout: 10000 })
+    await expectTitleBarOwnRow(page, 'Git 提交详情')
   })
 })

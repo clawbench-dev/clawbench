@@ -8,7 +8,7 @@
          show nothing at all). The tab bar takes over as the header as soon as a
          session exists — never both, so the one-row rule still holds. -->
     <div v-if="platformUnsupported || tabs.length === 0" class="terminal-empty-header">
-      <TerminalIcon :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><TerminalIcon :size="16" /></span>
       <span class="terminal-empty-title">{{ t('terminal.title') }}</span>
     </div>
 
@@ -38,7 +38,7 @@
     <template v-else>
     <!-- Tab bar (replaces old header) -->
     <div class="terminal-tab-bar" @mousedown="onBarMouseDown">
-      <TerminalIcon :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><TerminalIcon :size="16" /></span>
       <div class="terminal-tab-list">
         <div
           v-for="tab in tabs"

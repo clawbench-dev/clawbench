@@ -6,7 +6,7 @@
          title on the left, an end-aligned ActionBar on the right. -->
     <div class="list-header">
       <div class="si-breadcrumb">
-        <Lightbulb :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><Lightbulb :size="16" /></span>
         <span>{{ t('nav.selfImprove') }}</span>
       </div>
       <!-- The bar takes the room the breadcrumb leaves and pushes its button to

@@ -5,7 +5,7 @@
          come back to, so its state has to be visible from the tab, not only
          inside a dialog that has been closed. -->
     <div class="live-panel__header">
-      <component :is="MEETING_ICON" :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><component :is="MEETING_ICON" :size="16" /></span>
       <!-- Leaving the stage for the record list is NAVIGATION, not an exit:
            the room lives in useLiveShare, so the meeting keeps running and its
            record (the live row) leads straight back. The hardware back gesture

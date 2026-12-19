@@ -26,7 +26,7 @@
           alt=""
           aria-hidden="true"
         />
-        <Boxes v-else :size="14" class="panel-header-icon" aria-hidden="true" />
+        <span v-else class="panel-header-icon" aria-hidden="true"><Boxes :size="16" /></span>
         <span class="host-app-heading-name" :title="app.name">{{ app.name }}</span>
       </div>
     </ActionBar>
@@ -919,15 +919,20 @@ defineExpose({
   color: var(--text-primary);
 }
 
-/* 应用自带图标是图片：和左栏按钮同一个 16dp 方块。图片比同尺寸的字形看起来
-   小一圈，所以比 14dp 的 lucide 大一号（应用中心列表 32dp / 26dp 是同一个
-   比例）。 */
+/* 应用自带图标是图片：和所有页签的页头标识同一枚圆形淡底徽章——26dp 圆底、
+   16dp 图片（比同页其它 14dp 的工具图标大一圈），和 `panel-header-icon` 的
+   几何一致。 */
 .host-app-heading-icon {
   flex: 0 0 auto;
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
+  /* Same circular accent tile as every other tab's header glyph
+     (`panel-header-icon`): 26dp tile, 16dp picture inside. */
+  box-sizing: border-box;
+  width: calc(26 * var(--dp));
+  height: calc(26 * var(--dp));
+  padding: calc(5 * var(--dp));
   object-fit: contain;
-  border-radius: var(--radius-sm);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
 
 .host-app-heading-name {

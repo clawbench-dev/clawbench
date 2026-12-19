@@ -5,7 +5,7 @@
       <!-- Top toolbar. Shows the browse toolbar, or the multi-select toolbar
            while multi-select is active (the resident search bar sits below). -->
       <div ref="dirToolbarRef" class="dir-toolbar">
-        <FolderOpen :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><FolderOpen :size="16" /></span>
         <!-- Multi-select toolbar — replaces the browse toolbar while
              multi-select is active, reusing the exact top-toolbar chrome so the
              header never changes height. -->

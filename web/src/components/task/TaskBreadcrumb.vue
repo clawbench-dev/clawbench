@@ -8,7 +8,7 @@
       :class="{ current: isList, clickable: !isList }"
       @click="!isList && navigate('list')"
     >
-      <Clock :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><Clock :size="16" /></span>
       <span>{{ t('nav.tasks') }}</span>
     </span>
 

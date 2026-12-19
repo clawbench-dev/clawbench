@@ -7,7 +7,7 @@
          activation, so switching preserves scroll positions and only the
          visible pane ever covers the body area. -->
     <div class="stats-tab-bar">
-      <BarChart3 :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><BarChart3 :size="16" /></span>
       <!-- Horizontally scrollable strip. The three labels keep their natural
            width; a narrow panel scrolls them sideways instead of letting the
            row overflow its box (which painted the last tab on top of the
