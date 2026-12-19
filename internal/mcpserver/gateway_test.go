@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"testing"
 
 	"clawbench/internal/model"
@@ -42,6 +43,40 @@ func TestGatewaySendsTokenAndProjectCookie(t *testing.T) {
 	}
 	require.NoError(t, gw.Get(context.Background(), "/api/health", &out))
 	require.Equal(t, "yes", out.OK)
+}
+
+// TestGatewayUsesProjectCookieNameFromTokenFile 钉住「cookie 名以令牌文件为准」。
+//
+// MCP 子进程只拿到 --data-dir，不知道主进程跑在哪个端口；主进程在非默认
+// 端口时 cookie 名带 cb<port>_ 前缀，子进程自己推算（ProjectCookieName）
+// 会推成裸名，主进程就把请求当成「没选项目」一律 403。令牌文件里的
+// project_cookie 就是为此存在的，必须真的被用上。
+func TestGatewayUsesProjectCookieNameFromTokenFile(t *testing.T) {
+	const scopedName = "cb21999_clawbench_project"
+
+	dir := t.TempDir()
+	token, err := GenerateToken()
+	require.NoError(t, err)
+
+	var gotCookieName string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(scopedName)
+		require.NoError(t, err, "必须用令牌文件里记的项目 cookie 名")
+		gotCookieName = c.Name
+		_ = json.NewEncoder(w).Encode(map[string]string{"ok": "yes"})
+	}))
+	t.Cleanup(srv.Close)
+
+	// 手写令牌文件：WriteTokenFile 会按当前进程端口推算名字，这里要的是
+	// 「主进程端口与子进程不同」的形状。
+	data, err := json.Marshal(TokenFile{Token: token, BaseURL: srv.URL, ProjectCookie: scopedName})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(TokenPath(dir), data, 0o600))
+
+	gw := NewGateway(srv.URL, dir, "")
+	require.NotEmpty(t, gw.Project(), "测试进程的工作目录应当非空")
+	require.NoError(t, gw.Get(context.Background(), "/api/health", nil))
+	require.Equal(t, scopedName, gotCookieName)
 }
 
 func TestGatewayRereadsTokenPerRequest(t *testing.T) {

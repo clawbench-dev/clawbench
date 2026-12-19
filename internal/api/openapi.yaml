@@ -11315,21 +11315,34 @@ paths:
         "200":
           description: 完整消息
 
-  /api/rag/session:
-    get:
+  /api/rag/session-export:
+    post:
       tags: [RAG]
-      summary: 取会话全部消息
-      operationId: ragSession
-      parameters:
-        - name: id
-          in: query
-          required: true
-          description: 会话 ID。
-          schema:
-            type: string
+      summary: 导出会话全文到文本文件
+      description: |
+        把一个会话的正文与每条工具调用的完整输入输出写成一个纯文本文件，
+        落到当前项目的 `.clawbench/exports/<session_id>.txt`，返回文件路径。
+        文件头自带一段 `# FORMAT:` 图例（消息头 `[message_id=<id>] <n>/<total>  <speaker>  <时间>`、
+        工具块 `---- tool: <名字>  (<done|unfinished> <状态> · <毫秒> · id=<调用 id>) ----` 后跟
+        `INPUT:` / `OUTPUT:`、附件 `FILES:`）。
+        不导出思考过程；每条消息的头里带 message_id（与搜索返回的是同一个号）。
+        归档会话也可以导出。项目范围由项目 Cookie 决定：只有本机 AI 令牌
+        可以省略 Cookie。
+      operationId: ragSessionExport
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                session_id:
+                  type: string
+                  description: 会话 ID（必填）。
+              required: [session_id]
       responses:
         "200":
-          description: 会话消息
+          description: 导出结果（path / message_count / byte_size）
 
   /api/rag/status:
     get:

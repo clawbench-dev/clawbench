@@ -262,10 +262,11 @@ func (g *Gateway) Delete(ctx context.Context, path string, out any) error {
 func (g *Gateway) do(ctx context.Context, method, path string, body, out any) error {
 	// 每次请求前重读令牌文件：主进程重启会换令牌，MCP 进程是常驻的，
 	// 不重读就得跟着重启。读本地小文件的成本可以忽略。
-	token, err := ReadToken(g.dataDir)
+	tf, err := ReadTokenFile(g.dataDir)
 	if err != nil {
 		return fmt.Errorf("读取 MCP 令牌失败（主进程可能未启动）：%w", err)
 	}
+	token := tf.Token
 
 	endpoint := g.baseURL + path
 	var reqBody io.Reader
@@ -294,7 +295,16 @@ func (g *Gateway) do(ctx context.Context, method, path string, body, out any) er
 	}
 	if g.project != "" {
 		// 与浏览器一致：项目 cookie 的值经过 URL 编码。
-		req.AddCookie(&http.Cookie{Name: ProjectCookieName(), Value: url.QueryEscape(g.project)})
+		//
+		// 名字取令牌文件里记下的那个：主进程跑在非默认端口时 cookie 名带
+		// cb<port>_ 前缀，而 MCP 子进程只拿到 --data-dir、并不知道端口，
+		// 自己按 ProjectCookieName() 推算会推成裸名，主进程读不到项目就
+		// 一律 403 NoProjectSelected。令牌文件没有这个字段时才退回推算。
+		name := tf.ProjectCookie
+		if name == "" {
+			name = ProjectCookieName()
+		}
+		req.AddCookie(&http.Cookie{Name: name, Value: url.QueryEscape(g.project)})
 	}
 
 	resp, err := g.client.Do(req)

@@ -20,6 +20,13 @@ func GetSessionFullInfo(sessionID string) *SessionInfo {
 	return store.GetSessionFullInfo(sessionID)
 }
 
+// GetSessionFullInfoAny is GetSessionFullInfo without the archived filter.
+// Used by the session export, which must still work for an archived session
+// (archiving keeps every message, and search still returns those sessions).
+func GetSessionFullInfoAny(sessionID string) *SessionInfo {
+	return store.GetSessionFullInfoAny(sessionID)
+}
+
 // GetSessionBackend returns the backend of a session, or "" if not found or
 // archived.
 func GetSessionBackend(sessionID string) string {

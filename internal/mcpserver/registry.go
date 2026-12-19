@@ -185,7 +185,8 @@ func Groups() []string {
 // 名字必须与 tools_*.go 里 AddTool 的 Name 一致；两者由测试钉住
 // （缺一条元数据或多一条不存在的工具都会红），所以新增工具的人必须在这里补一行。
 //
-// 只读：list_* / get_* / search_* / query_usage。
+// 只读：list_* / get_* / search_* / query_usage，以及 export_session（只往
+// .clawbench/exports/ 写一个自动清理的文本文件，不改任何用户数据、不弹确认框）。
 // 危险：删除类 + 改配置。危险的工具即便被勾选启用，执行时仍由
 // internal/confirm 强制弹窗——开关只决定「暴不暴露」，不放宽这一步。
 var toolMetas = map[string]toolMeta{
@@ -193,7 +194,7 @@ var toolMetas = map[string]toolMeta{
 	"search_conversations":  {Label: "搜索历史对话", Group: GroupSearch, ReadOnly: true},
 	"list_projects":         {Label: "列出项目", Group: GroupSearch, ReadOnly: true},
 	"get_message":           {Label: "读取历史消息", Group: GroupSearch, ReadOnly: true},
-	"get_session":           {Label: "读取历史会话", Group: GroupSearch, ReadOnly: true},
+	"export_session":        {Label: "导出历史会话", Group: GroupSearch, ReadOnly: true},
 	"search_sessions":       {Label: "按会话搜索对话", Group: GroupSearch, ReadOnly: true},
 	"search_knowledge_base": {Label: "搜索知识库", Group: GroupSearch, ReadOnly: true},
 	"list_kb_collections":   {Label: "列出知识库合集", Group: GroupSearch, ReadOnly: true},

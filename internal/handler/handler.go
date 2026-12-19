@@ -615,7 +615,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/rag/search", ServeRAGSearch)
 	register("/api/rag/message", ServeRAGMessage)
 	register("/api/rag/message-index-status", ServeRAGMessageIndexStatus)
-	register("/api/rag/session", ServeRAGSession)
+	register("/api/rag/session-export", ServeRAGSessionExport)
 	register("/api/rag/status", ServeRAGStatus)
 	register("/api/rag/rebuild", ServeRAGRebuild)
 	register("/api/rag/rebuild/status", ServeRAGRebuildStatus)
