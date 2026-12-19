@@ -2,7 +2,9 @@
 // colour sample so a blank image cannot be mistaken for a working capture.
 if (n.browserShow) {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const state = id => JSON.parse(n.browserState(id));
+  const states = new Map();
+  window.addEventListener('browser_state', ({ detail }) => states.set(detail.tabId, detail));
+  const state = id => states.get(id) || {};
   const until = async predicate => {
     for (let i = 0; i < 80; i++) {
       if (predicate()) return;
@@ -20,7 +22,8 @@ if (n.browserShow) {
   });
   const first = 'tab-1';
   const second = 'tab-2';
-  act('Tabs', async () => {
+  async function exerciseTabs() {
+    states.clear();
     scrollTo(0, 0);
     localStorage.setItem('workbench-marker', 'host');
     document.cookie = 'browser-share-marker=host; Path=/; SameSite=Lax';
@@ -58,13 +61,21 @@ if (n.browserShow) {
     n.browserGoForward(first);
     await until(() => state(first).url?.endsWith('?next') && !state(first).loading);
     record('history', state(first).title);
+  }
+  act('Tabs', async () => {
+    try {
+      await exerciseTabs();
+    } finally {
+      n.browserHide();
+      delete window.__clawbenchBrowserResult;
+    }
   });
   act('Close tabs', () => {
     n.browserCloseTab(first);
     n.browserCloseTab(second);
     n.browserHide();
   });
-  act('Sandbox', () => n.openInSandbox(17584, 'http', '', '/guest?sandbox'));
+  act('Sandbox', () => n.openInSandbox(17584, 'http', '', '/guest?sandbox', 'fixture-browser-session'));
   act('Host storage', () => record('host-storage', {
     cookie: document.cookie.includes('browser-share-marker=host'),
     local: localStorage.getItem('workbench-marker')

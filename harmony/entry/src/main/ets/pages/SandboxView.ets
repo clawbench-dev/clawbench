@@ -177,10 +177,24 @@ export struct SandboxView {
   }
 
   @Builder
-  tool(icon: Resource, label: string, action: () => void) {
+  tool(icon: Resource, label: string, action: () => void, tint: string = '#D5C4A1',
+    enabled: boolean = true, size: number = 36) {
     Button({ type: ButtonType.Normal }) {
-      SymbolGlyph(icon).fontSize(21).fontColor(['#D5C4A1'])
-    }.width(36).height(36).backgroundColor(Color.Transparent).accessibilityText(label).onClick(action)
+      SymbolGlyph(icon).fontSize(size === 28 ? 18 : 21).fontColor([tint])
+    }.width(size).height(size).backgroundColor(Color.Transparent).accessibilityText(label)
+      .enabled(enabled).opacity(enabled ? 1 : 0.35).onClick(action)
+  }
+
+  @Builder
+  filterTab(label: string, value: string, tint: string) {
+    Button(label, { type: ButtonType.Normal }).layoutWeight(1).height(32).fontSize(13)
+      .fontColor(tint).backgroundColor(Color.Transparent).borderRadius(0)
+      .border({ width: { bottom: this.filter === value ? 2 : 0 }, color: '#FE8019' })
+      .onClick(() => {
+        this.filter = value;
+        this.selected = [];
+        this.refreshLogs();
+      })
   }
 
   @Builder
@@ -212,14 +226,20 @@ export struct SandboxView {
   @Builder
   consoleSheet() {
     Column() {
-      Row() {
-        Text(this.english ? 'Console log' : '控制台日志').layoutWeight(1).fontWeight(FontWeight.Bold)
+      Row({ space: 4 }) {
+        Text(this.english ? 'Console log' : '控制台日志').layoutWeight(1).fontSize(15)
+          .fontColor('#EBDBB2').fontWeight(FontWeight.Bold)
+        this.tool($r('sys.symbol.checkmark'), this.english ? 'Select all' : '全选', () => {
+          this.selected = this.selected.length === this.entries.length ? [] :
+            this.entries.map((entry: BrowserLogEntry) => entry.id);
+        }, '#FE8019', !this.picking && this.entries.length > 0, 28)
         this.tool($r('sys.symbol.trash'), this.english ? 'Clear' : '清空', () => {
           this.logs.clear();
           this.refreshLogs();
-        })
-        this.tool($r('sys.symbol.xmark'), this.english ? 'Close' : '关闭', () => { this.consoleOpen = false; })
-      }.width('100%')
+        }, '#D5C4A1', !this.picking, 28)
+        this.tool($r('sys.symbol.xmark'), this.english ? 'Close' : '关闭', () => { this.consoleOpen = false; },
+          '#D5C4A1', true, 28)
+      }.width('100%').height(36).padding({ left: 12, right: 8 })
       if (this.picking) {
         List() {
           ForEach(this.sessions, (item: BrowserLogSession) => {
@@ -238,48 +258,57 @@ export struct SandboxView {
         }
       } else {
         Row() {
-          Select([{ value: this.english ? 'All' : '全部' }, { value: 'Error' }, { value: 'Warn' }, { value: 'Log' }])
-            .selected(['', 'E', 'W', 'D'].indexOf(this.filter)).layoutWeight(1)
-            .value(this.filter === 'E' ? 'Error' : this.filter === 'W' ? 'Warn' :
-              this.filter === 'D' ? 'Log' : this.english ? 'All' : '全部')
-            .onSelect((index) => { this.filter = ['', 'E', 'W', 'D'][index]; this.selected = []; this.refreshLogs(); })
-          this.tool($r('sys.symbol.checkmark'), this.english ? 'Select all' : '全选', () => {
-            this.selected = this.selected.length === this.entries.length ? [] :
-              this.entries.map((entry: BrowserLogEntry) => entry.id);
-          })
-        }.width('100%')
-        List() {
+          this.filterTab(this.english ? 'All' : '全部', '', '#EBDBB2')
+          this.filterTab(this.english ? 'Error' : '错误', 'E', '#FB4934')
+          this.filterTab(this.english ? 'Warn' : '警告', 'W', '#FABD2F')
+          this.filterTab(this.english ? 'Log' : '日志', 'D', '#D5C4A1')
+        }.width('100%').height(32)
+        if (this.entries.length === 0) {
+          Text(this.english ? 'No logs' : '暂无日志').fontSize(14).fontColor('#7C6F64')
+            .layoutWeight(1).width('100%').textAlign(TextAlign.Center)
+        } else {
+          List() {
           ForEach(this.entries, (entry: BrowserLogEntry) => {
             ListItem() {
               Row({ space: 4 }) {
-                Checkbox().select(this.selected.includes(entry.id)).onChange((checked) => {
+                Checkbox().width(20).height(20).selectedColor('#FE8019')
+                  .select(this.selected.includes(entry.id)).onChange((checked) => {
                   this.selected = checked ? this.selected.concat(entry.id) :
                     this.selected.filter((id: number) => id !== entry.id);
                 })
                 Text(`[${entry.time}] ${entry.level} ${entry.text}`).layoutWeight(1)
                   .fontFamily('monospace').fontSize(12).copyOption(CopyOptions.LocalDevice)
-                  .fontColor(entry.level === 'E' ? '#F36969' : entry.level === 'W' ? '#EABD68' : '#EBDBB2')
-              }.width('100%').padding({ top: 8, bottom: 8 })
+                  .fontColor(entry.level === 'E' ? '#FB4934' : entry.level === 'W' ? '#FABD2F' : '#D5C4A1')
+              }.width('100%').padding({ top: 4, bottom: 4, left: 8, right: 8 })
             }
           }, (entry: BrowserLogEntry) => String(entry.id))
-        }.layoutWeight(1).width('100%')
+          }.layoutWeight(1).width('100%')
+        }
+        Divider().color('#3C3836').strokeWidth(1)
         Row({ space: 4 }) {
-          TextInput({ text: this.description, placeholder: this.english ? 'Description' : '问题描述' })
-            .layoutWeight(1).maxLength(2000).onChange((value) => { this.description = value; })
+          TextArea({ text: this.description, placeholder: this.english ? 'Description' : '问题描述' })
+            .layoutWeight(1).height(48).maxLength(2000).fontSize(14).fontColor('#EBDBB2')
+            .backgroundColor('#282828').borderRadius(4).padding(8)
+            .onChange((value) => { this.description = value; })
+          if (this.description) {
+            this.tool($r('sys.symbol.xmark'), this.english ? 'Clear description' : '清空描述',
+              () => { this.description = ''; }, '#D5C4A1', true, 28)
+          }
           this.tool($r('sys.symbol.paperplane'), this.english ? 'Send to session' : '发送到会话', () => {
             void this.chooseSession();
-          })
-        }.width('100%')
+          }, '#FE8019', !this.busy && this.entries.length > 0)
+        }.width('100%').padding({ left: 8, right: 8, top: 4, bottom: 6 })
       }
-    }.padding(12).width('100%').height('100%')
+    }.width('100%').height('100%').backgroundColor('#1D2021')
   }
 
   build() {
     Column() {
-      Row({ space: 4 }) {
+      Row() {
         this.tool($r('sys.symbol.house'), this.english ? 'Home' : '返回工作台', () => this.leave(false))
         TextInput({ text: this.address }).layoutWeight(1).height(30).padding({ left: 8, right: 8 })
           .backgroundColor('#282828').fontColor('#EBDBB2').fontFamily('monospace').fontSize(12)
+          .margin({ left: 4, right: 4 })
           .border({ width: 1, color: '#3C3836', radius: 4 }).selectAll(true).enterKeyType(EnterKeyType.Go)
           .onChange((value) => { this.address = value; }).onSubmit(() => this.navigate(this.address.trim()))
         this.tool($r('sys.symbol.arrow_clockwise'), this.english ? 'Refresh' : '刷新', () => this.controller.refresh())
@@ -289,11 +318,12 @@ export struct SandboxView {
           .bindMenu(this.menu)
       }.width('100%').height(44).padding({ left: 4, right: 4 })
       if (this.progress < 100) {
-        Progress({ value: this.progress, total: 100 }).width('100%').height(2).color('#D5C4A1')
+        Progress({ value: this.progress, total: 100 }).width('100%').height(2).color('#FE8019')
       }
       if (this.finding) {
         Row({ space: 4 }) {
           TextInput({ placeholder: this.english ? 'Find in page' : '页内查找' }).layoutWeight(1).height(30)
+            .backgroundColor('#282828').fontColor('#EBDBB2').borderRadius(4).padding({ left: 8, right: 8 })
             .fontSize(13).defaultFocus(true).enterKeyType(EnterKeyType.Search)
             .onChange((value) => {
               if (value) this.controller.searchAllAsync(value);

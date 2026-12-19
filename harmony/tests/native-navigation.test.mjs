@@ -71,7 +71,10 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
   const { Navigation, ConnectionFailure } = runInNewContext(code, {
     isTrustedAppUrl, parseServerAddress, APP_VERSION, isLocalLoginPage, portBrowserUrl, Error,
     NativeFailure, nativeMessage, formatNativeError, loopbackUrl,
-    SandboxSession: class { constructor(url) { this.url = url; } },
+    SandboxSession: class {
+      constructor(url) { this.url = url; }
+      open(url) { this.url = url; }
+    },
     BrowserSessionApi: class {},
     KeyCode: { KEYCODE_ENTER: 2054, KEYCODE_NUMPAD_ENTER: 2119 }, KeyType: { Down: 0, Up: 1 },
     clearServerCookies() {}, clearTimeout() {},
@@ -768,15 +771,42 @@ test('a cancelled or failed tunnel cannot open an external browser', async () =>
   }
 });
 
+test('mapped remote targets always use the local listener and reuse the sandbox for a new session', async () => {
+  const { instance } = host();
+  const opened = [];
+  instance.tunnels = { hasForwardedPort: port => port === 3100, prepareForwardedPort: async () => 3101 };
+  instance.openExternal = async url => { opened.push(url); };
+  const args = ['3100', '"https"', '"preview.example"', '"/a?b=1#test"', '"one"'];
+  await instance.invokeBridge({ method: 'openInSandbox', args });
+  const first = instance.sandbox;
+  assert.equal(first.url, 'https://127.0.0.1:3101/a?b=1#test');
+  assert.equal(first.sessionId, 'one');
+  instance.sandboxVisible = false;
+  args[3] = '"/two"';
+  args[4] = '"two"';
+  await instance.invokeBridge({ method: 'openInSandbox', args });
+  assert.equal(instance.sandbox, first);
+  assert.equal(instance.sandboxVisible, true);
+  assert.equal(first.url, 'https://127.0.0.1:3101/two');
+  assert.equal(first.sessionId, 'two');
+  assert.deepEqual(opened, []);
+  await instance.invokeBridge({ method: 'openInBrowser', args });
+  assert.deepEqual(opened, ['https://127.0.0.1:3101/two']);
+});
+
 test('a non-loopback port browser does not start a local tunnel', async () => {
   const h = host();
   const opened = [];
-  h.instance.tunnels = { prepareForwardedPort: () => { throw new Error('Unexpected tunnel'); } };
+  h.instance.tunnels = { hasForwardedPort: () => false, prepareForwardedPort: () => { throw new Error('Unexpected tunnel'); } };
   h.instance.openExternal = async url => { opened.push(url); };
   await h.instance.invokeBridge({
     method: 'openInBrowser', args: ['8443', '"https"', '"preview.example"', '"/"']
   });
-  assert.deepEqual(opened, ['https://preview.example:8443/']);
+  await h.instance.invokeBridge({
+    method: 'openInSandbox', args: ['8443', '"https"', '"preview.example"', '"/"']
+  });
+  assert.deepEqual(opened, ['https://preview.example:8443/', 'https://preview.example:8443/']);
+  assert.equal(h.instance.sandbox, undefined);
 });
 
 test('switching from A to B keeps B selected through failed authentication and a local retry', async () => {

@@ -1,6 +1,6 @@
 # HarmonyOS 客户端（实验性）
 
-基于 ArkTS / ArkUI Stage 和 ArkWeb，复用安卓本地登录页及服务端 Vue 工作台。当前开发版 `0.2.15 / 215`，对齐上游 `v0.156.0`，客户端协议 `1`，沿用包名 `com.clawbench.harmony`，保留手机、平板和 `2in1` 的可安装范围。搭配支持鸿蒙选区翻译的共享前端时，可从系统选区菜单打开译文面板。Frozen 或进程结束后不保证通知送达，Android 原生浏览器标签页尚未适配。鸿蒙客户端仍为实验性支持。
+基于 ArkTS / ArkUI Stage 和 ArkWeb，复用安卓本地登录页及服务端 Vue 工作台。当前开发版 `0.2.16 / 216`，对齐上游 `v0.156.0`，客户端协议 `1`，沿用包名 `com.clawbench.harmony`，保留手机、平板和 `2in1` 的可安装范围。搭配本版共享前端时，可从底栏打开内置浏览器、从端口映射打开沙箱，也可从系统选区菜单打开译文面板。Frozen 或进程结束后不保证通知送达。鸿蒙客户端仍为实验性支持。
 
 0.2.6 为 ArkWeb 注册 `WebDownloadDelegate`，网页下载、原生认证流式下载与 Blob 保存统一使用系统 `Download/com.clawbench.harmony/`，重名自动增加序号，避免文件仅落入 Web 私有缓存。网页导航保留已开始的 Web 下载，应用页面销毁时取消未完成任务。2026-11-07 用户确认新的选择界面及原生下载桥已完成真机验证。
 
@@ -20,7 +20,7 @@
 ./scripts/build-harmonyos.ps1 -DevEcoRoot $env:DEVECO_ROOT
 ```
 
-也可以用 DevEco Studio 打开 `harmony/`。原始产物在 `harmony/entry/build/default/outputs/default/`，构建脚本直接导出根目录 `bulid-hap/ClawBench-0.2.15-unsigned.hap`，默认未签名。实际构建结果见维护记录。签名配置由开发者在本地提供。构建脚本兼容 Windows PowerShell 5.1，以进程退出码判断构建结果。
+也可以用 DevEco Studio 打开 `harmony/`。原始产物在 `harmony/entry/build/default/outputs/default/`，构建脚本直接导出根目录 `bulid-hap/ClawBench-0.2.16-unsigned.hap`，默认未签名。实际构建结果见维护记录。签名配置由开发者在本地提供。构建脚本兼容 Windows PowerShell 5.1，以进程退出码判断构建结果。
 
 原生 CMake 构建包含 arm64-v8a / x86_64，首次构建需联网获取固定版本及 SHA-256 的 libssh2、mbedTLS、nghttp2 等公开依赖和 CA 数据。SSH 使用 libssh2 + mbedTLS，HTTP2 使用 nghttp2；TLS 校验主机名与受信 CA，SSH 首次连接或主机密钥变化需确认。不能通过跳过证书 / 主机身份检查解决连接失败。
 

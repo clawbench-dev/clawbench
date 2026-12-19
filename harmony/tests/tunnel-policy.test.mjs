@@ -488,6 +488,16 @@ test('a previous server fallback persistence failure cannot remove the next serv
   assert.equal(app.commands.some(c => c.method === 'remove'), false);
 });
 
+test('browser routing recognizes cold forward mappings only for the current server', () => {
+  const { policy } = fixture({ mappings: [
+    tunnelMapping(3000, 80, 'preview.example', 'forward'), tunnelMapping(3001, 81, '', 'reverse')
+  ] });
+  assert.equal(policy.hasForwardedPort(3000), true);
+  assert.equal(policy.hasForwardedPort(3001), false);
+  policy.setServer('https://two.example', { transport: 'h2', mappings: [] });
+  assert.equal(policy.hasForwardedPort(3000), false);
+});
+
 test('browser preparation connects a cold saved forward and awaits a successful native probe', async () => {
   const probe = deferred();
   const probing = deferred();

@@ -885,7 +885,9 @@ struct Index {
       case 'openInSandbox': {
         let port = numericArg(0);
         let host = arg(2).toLowerCase();
-        const forwarded = ['', 'localhost', '127.0.0.1', '[::1]', '::1', '0.0.0.0'].includes(host);
+        // The port panel passes the remote target host even when the local listener was rebound.
+        const forwarded = ['', 'localhost', '127.0.0.1', '[::1]', '::1', '0.0.0.0'].includes(host) ||
+          this.tunnels?.hasForwardedPort(port);
         if (forwarded) {
           host = '127.0.0.1';
         }

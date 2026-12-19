@@ -37,7 +37,7 @@ const page = `<!doctype html><html><meta name="viewport" content="width=device-w
 <body style="font:16px sans-serif;background:white;color:#111;padding:12px">
 <h2>Tunnel fixture</h2><div id="buttons"></div><pre id="out" style="white-space:pre-wrap"></pre>
 <script>
-const n=window.ClawBenchHarmony; n.rendererReady(); n.dismissSplash();
+const n=window.ClawBenchHarmony || window.ClawBenchNative; n.rendererReady?.(); n.dismissSplash?.();
 function record(kind,value){out.textContent+=JSON.stringify({kind,value})+'\n';fetch('/result',{method:'POST',body:JSON.stringify({kind,value})});}
 function act(name,run){let b=document.createElement('button');b.textContent=name;b.style='padding:12px;margin:4px;font-size:16px';
 b.onclick=()=>Promise.resolve().then(run).catch(e=>record(name,{error:e.message}));buttons.append(b);}
@@ -53,7 +53,7 @@ act('Browser forward',async()=>record('browser-forward',await n.addForwardedPort
 act('Open port',async()=>record('open-port',await n.openInBrowser(17584,'http','127.0.0.1','/browser-proof')));
 act('Forget all',async()=>record('forget',await n.forgetForwardedPorts()));
 act('Servers',()=>n.showServerDialog());
-record('capabilities',n.getCapabilities());
+record('capabilities',n.getCapabilities?.() || {});
 </script><script src="/browser.js"></script></body></html>`
 
 var results []json.RawMessage
@@ -315,7 +315,7 @@ const shared = !cookieIsolated && localStorage.getItem('workbench-marker') === '
 document.body.append(' Cookie isolated: ' + cookieIsolated + ' Shared storage: ' + shared + ' No bridge: ' + noBridge);
 console.log('Guest loaded');
 function report(value) { fetch('/result',{method:'POST',body:JSON.stringify(value)}); }
-function storage() { report({kind:'sandbox-storage', cookie:document.cookie, local:localStorage.getItem('sandbox-marker'), ua:navigator.userAgent}); }
+function storage() { report({kind:'sandbox-storage', cookie:document.cookie.split('; ').includes('sandbox-marker=kept'), local:localStorage.getItem('sandbox-marker'), ua:navigator.userAgent}); }
 for (const [name, action] of [
   ['Write sandbox data', () => {document.cookie='sandbox-marker=kept; Path=/'; localStorage.setItem('sandbox-marker','kept'); storage();}],
   ['Read sandbox data', storage],
