@@ -657,13 +657,6 @@ public class BrowserActivity extends AppCompatActivity {
         applyThemeColors();
         registerThemeReceiver();
 
-        // 与主界面来回切不要过渡动画（安卓 14 起走 Activity 自己那一对接口）。
-        if (android.os.Build.VERSION.SDK_INT
-                >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0);
-            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
-        }
-
         // 从 Intent 里的地址开第一个标签
         int port = getIntent().getIntExtra("port", 0);
         String protocol = getIntent().getStringExtra("protocol");
