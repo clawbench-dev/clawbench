@@ -16,6 +16,7 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/quickaccess"
+	"clawbench/internal/testfixtures"
 	_ "modernc.org/sqlite"
 
 	"github.com/stretchr/testify/assert"
@@ -320,7 +321,7 @@ func TestSchema_SessionTypeColumnExists(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "session_type", "chat_sessions should have session_type column")
 }
 
@@ -350,7 +351,7 @@ func TestSchema_RetiredColumnsAreDropped(t *testing.T) {
 		"live_notes":    {"dir_path"},
 	}
 	for table, cols := range want {
-		got := getTableColumns(t, store.UnsafeDBForTest(), table)
+		got := testfixtures.TableColumns(t, store.UnsafeDBForTest(), table)
 		for _, col := range cols {
 			assert.NotContains(t, got, col, "%s.%s must be dropped", table, col)
 		}
@@ -392,7 +393,7 @@ func TestSchema_TitleRenamedCarriedIntoTitleSource(t *testing.T) {
 		"SELECT title_source FROM chat_sessions WHERE id = 'renamed'",
 	).Scan(&source))
 	assert.Equal(t, "custom", source)
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.NotContains(t, columns, "title_renamed")
 }
 
@@ -413,7 +414,7 @@ func TestSchema_TitleSourceColumnExists(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "title_source", "chat_sessions should have title_source column")
 }
 
@@ -514,7 +515,7 @@ func TestSchema_AwaitingUserAtMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "awaiting_user_at",
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "awaiting_user_at",
 		"the migration must re-add the column to a pre-existing database")
 
 	var isNull int
@@ -581,7 +582,7 @@ func TestSchema_DisabledColumnAndMemberConversion(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "disabled",
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "disabled",
 		"the migration must re-add the column to a pre-existing database")
 
 	var archived, disabled int
@@ -645,7 +646,7 @@ func TestSchema_SortOrderMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "sort_order")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "sort_order")
 
 	// Every migrated row is left at the default 0, so the unpinned rows fall
 	// back to newest-first while the pinned row leads the pinned block.
@@ -697,7 +698,7 @@ func TestSchema_TitleSourceMigration_Idempotent(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "title_source")
 }
 
@@ -738,7 +739,7 @@ func TestSchema_CompletedAtMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_history"), "completed_at")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history"), "completed_at")
 
 	// The legacy row must keep the old semantics: completed_at is NULL, so the
 	// unread query falls back to created_at and the reply reads as unread.
@@ -796,7 +797,7 @@ func TestSchema_InjectedColumnMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_history"), "injected")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history"), "injected")
 
 	// A legacy row must read back as injected=0 (a normal message).
 	msgs, err := GetMessagesBySessionID("legacy-inj")
@@ -825,7 +826,7 @@ func TestSchema_CompletedAtMigration_Idempotent(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.True(t, columns["completed_at"], "completed_at must survive repeated migrations")
 }
 
@@ -867,7 +868,7 @@ func TestSchema_PushSubscribersLastSessionID(t *testing.T) {
 	defer store.Close()
 
 	for _, tbl := range tables {
-		cols := getTableColumns(t, store.UnsafeDBForTest(), tbl)
+		cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), tbl)
 		assert.Contains(t, cols, "last_session_id",
 			"%s must regain last_session_id (the sticky push target)", tbl)
 	}
@@ -896,7 +897,7 @@ func TestSchema_PushSubscribersLastSessionID_Idempotent(t *testing.T) {
 	defer store.Close()
 
 	for _, tbl := range []string{"dingtalk_subscribers", "feishu_subscribers", "wechat_subscribers"} {
-		cols := getTableColumns(t, store.UnsafeDBForTest(), tbl)
+		cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), tbl)
 		assert.True(t, cols["last_session_id"],
 			"%s.last_session_id must survive repeated migrations", tbl)
 	}
@@ -933,7 +934,7 @@ func TestSchema_WeChatSubscribersContextToken(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	cols := getTableColumns(t, store.UnsafeDBForTest(), "wechat_subscribers")
+	cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "wechat_subscribers")
 	assert.True(t, cols["context_token"],
 		"wechat_subscribers must regain context_token (outbound push needs it after a restart)")
 
@@ -962,7 +963,7 @@ func TestSchema_TaskExecutionsColumns(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "task_executions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "task_executions")
 	assert.Contains(t, columns, "session_id", "task_executions should have session_id column")
 	assert.Contains(t, columns, "status", "task_executions should have status column")
 	assert.NotContains(t, columns, "content", "task_executions should NOT have content column")
@@ -989,26 +990,6 @@ func TestSchema_NewIndexes(t *testing.T) {
 }
 
 // getTableColumns returns a set of column names for the given table.
-func getTableColumns(t *testing.T, db *sql.DB, table string) map[string]bool {
-	t.Helper()
-	rows, err := db.Query("PRAGMA table_info('" + table + "')")
-	assert.NoError(t, err)
-	defer rows.Close()
-
-	cols := make(map[string]bool)
-	for rows.Next() {
-		var cid int
-		var name, typ string
-		var notNull int
-		var dfltVal sql.NullString
-		var pk int
-		assert.NoError(t, rows.Scan(&cid, &name, &typ, &notNull, &dfltVal, &pk))
-		cols[name] = true
-	}
-	assert.NoError(t, rows.Err())
-	return cols
-}
-
 func TestSchema_SummariesTableIsGone(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
@@ -1024,7 +1005,7 @@ func TestSchema_SummariesTableIsGone(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "summaries")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "summaries")
 	assert.Empty(t, columns, "the reading-summary table must not exist (feature removed)")
 }
 
@@ -1043,7 +1024,7 @@ func TestDropChatSummariesTable(t *testing.T) {
 	if !dbmig.DropChatSummariesTableForTest() {
 		t.Fatal("dropChatSummariesTable returned false")
 	}
-	columns := getTableColumns(t, sqlDB, "summaries")
+	columns := testfixtures.TableColumns(t, sqlDB, "summaries")
 	assert.Empty(t, columns, "the legacy summaries table must be dropped")
 }
 
@@ -1062,7 +1043,7 @@ func TestSchema_TTSSummariesNewSchema(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
 	assert.Contains(t, columns, "message_id", "tts_summaries should have message_id column")
 	assert.Contains(t, columns, "tts_summary", "tts_summaries should have tts_summary column")
 	assert.NotContains(t, columns, "cache_key", "tts_summaries should NOT have cache_key column (old schema)")
@@ -1102,7 +1083,7 @@ func TestMigrateAddsExternalMessageID(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.Contains(t, columns, "external_message_id", "chat_history should have external_message_id column")
 }
 
@@ -1157,7 +1138,7 @@ func TestMigrateQueuedMessagesToOwnTable(t *testing.T) {
 		defer store.Close()
 
 		// The columns are gone from chat_history...
-		columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+		columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 		assert.NotContains(t, columns, "queue_id", "chat_history.queue_id must be dropped")
 		assert.NotContains(t, columns, "queued", "chat_history.queued must be dropped")
 
@@ -1202,13 +1183,13 @@ func TestMigrateQueuedMessagesToOwnTable(t *testing.T) {
 		require.NoError(t, InitDB())
 		defer store.Close()
 
-		columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+		columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 		assert.NotContains(t, columns, "queue_id", "new chat_history must not have queue_id")
 		assert.NotContains(t, columns, "queued", "new chat_history must not have queued")
 
 		// The dedicated table exists and enforces the (session_id, queue_id)
 		// identity key the queue API addresses rows by.
-		qColumns := getTableColumns(t, store.UnsafeDBForTest(), "queued_messages")
+		qColumns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "queued_messages")
 		assert.Contains(t, qColumns, "queue_id")
 		assert.Contains(t, qColumns, "session_id")
 	})
@@ -1229,7 +1210,7 @@ func TestMigrateQueuedMessagesToOwnTable(t *testing.T) {
 		require.NoError(t, InitDB())
 		defer store.Close()
 
-		columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+		columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 		assert.NotContains(t, columns, "queue_id")
 		assert.NotContains(t, columns, "queued")
 	})
@@ -1272,7 +1253,7 @@ func TestInitDB_UpgradesLegacyChatMetadata(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_metadata")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_metadata")
 	for _, col := range []string{"project_id", "backend", "agent_id", "clawbench_session_id"} {
 		assert.Contains(t, columns, col, "chat_metadata should have %s after upgrade", col)
 	}
@@ -2165,7 +2146,7 @@ func TestSchema_ForwardedPortsColumns(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
 	assert.Contains(t, columns, "local_port", "forwarded_ports should have local_port column")
 	assert.Contains(t, columns, "port", "forwarded_ports should have port column")
 	assert.Contains(t, columns, "host", "forwarded_ports should have host column")
@@ -2220,7 +2201,7 @@ func TestSchema_ForwardedPortsMigration_SourceColumn(t *testing.T) {
 	assert.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
 	assert.Contains(t, columns, "source", "source column should exist after migration")
 
 	var source string
@@ -2278,7 +2259,7 @@ func TestSchema_ForwardedPortsMigration_DirectionColumn(t *testing.T) {
 	defer store.Close()
 
 	// Step 3: Column added.
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
 	assert.Contains(t, columns, "direction", "direction column should exist after migration")
 
 	// Step 4: Existing rows preserved and defaulted to forward.
@@ -2314,7 +2295,7 @@ func TestSchema_ForwardedPortsMigration_HostColumn(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify host column exists after migration
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
 	assert.Contains(t, columns, "host", "host column should exist after migration")
 
 	store.Close()
@@ -2588,7 +2569,7 @@ func TestSchema_ForwardedPortsMigration_HostColumnFromOldSchema(t *testing.T) {
 	defer store.Close()
 
 	// Step 3: Verify host column was added
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
 	assert.Contains(t, columns, "host", "host column should exist after migration")
 	assert.Contains(t, columns, "local_port", "local_port column should exist after migration")
 
@@ -2714,7 +2695,7 @@ func TestInitDB_TTSSummariesMigrationFromOldSchema(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify new schema: should have message_id column, not cache_key
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
 	assert.Contains(t, columns, "message_id", "tts_summaries should have message_id column after migration")
 	assert.NotContains(t, columns, "cache_key", "tts_summaries should NOT have cache_key column after migration")
 
@@ -2744,7 +2725,7 @@ func TestInitDB_TTSSummariesFreshInstall(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify new schema: should have message_id column
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
 	assert.Contains(t, columns, "message_id", "tts_summaries should have message_id column on fresh install")
 	assert.Contains(t, columns, "tts_summary", "tts_summaries should have tts_summary column on fresh install")
 
@@ -2858,7 +2839,7 @@ func TestSchema_DropHistoryDeletedColumn_FromOldSchema(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify deleted column exists before migration
-	columns := getTableColumns(t, oldDB, "chat_history")
+	columns := testfixtures.TableColumns(t, oldDB, "chat_history")
 	assert.Contains(t, columns, "deleted", "deleted column should exist before migration")
 
 	oldDB.Close()
@@ -2869,7 +2850,7 @@ func TestSchema_DropHistoryDeletedColumn_FromOldSchema(t *testing.T) {
 	defer store.Close()
 
 	// Step 3: Verify deleted column is gone
-	columns = getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns = testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.NotContains(t, columns, "deleted", "deleted column should be dropped after migration")
 
 	// Step 4: Verify all message data is preserved
@@ -2904,7 +2885,7 @@ func TestSchema_DropHistoryDeletedColumn_Idempotent(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify deleted column does not exist
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.NotContains(t, columns, "deleted")
 
 	store.Close()
@@ -2914,7 +2895,7 @@ func TestSchema_DropHistoryDeletedColumn_Idempotent(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns = getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns = testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.NotContains(t, columns, "deleted", "deleted column should still not exist after second InitDB")
 }
 
@@ -3014,15 +2995,15 @@ func TestSchema_UpgradePreProjectScopeQuickCommands(t *testing.T) {
 	require.NoError(t, InitDB(true), "upgrade from an old database must not abort startup")
 	defer store.Close()
 
-	sessions := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	sessions := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, sessions, "archived", "archived must be added before createTables indexes it")
 	assert.Contains(t, sessions, "session_type", "session_type must be added before createTables indexes it")
 
-	execs := getTableColumns(t, store.UnsafeDBForTest(), "task_executions")
+	execs := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "task_executions")
 	assert.Contains(t, execs, "session_id", "session_id must be added before createTables indexes it")
 	assert.Contains(t, execs, "status", "status must be added before createTables indexes it")
 
-	quick := getTableColumns(t, store.UnsafeDBForTest(), "terminal_quick_commands")
+	quick := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "terminal_quick_commands")
 	assert.Contains(t, quick, "project_id", "project_id must be added before createTables indexes it")
 	assert.NotContains(t, quick, "project_path", "the legacy path column must be gone after conversion")
 }
@@ -3159,7 +3140,7 @@ func TestSchema_RenameSessionDeletedToArchived(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify deleted column exists before migration
-	columns := getTableColumns(t, oldDB, "chat_sessions")
+	columns := testfixtures.TableColumns(t, oldDB, "chat_sessions")
 	assert.Contains(t, columns, "deleted", "deleted column should exist before migration")
 	assert.NotContains(t, columns, "archived")
 
@@ -3171,7 +3152,7 @@ func TestSchema_RenameSessionDeletedToArchived(t *testing.T) {
 	defer store.Close()
 
 	// Step 3: Verify archived column exists and deleted is gone
-	columns = getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns = testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "archived", "archived column should exist after migration")
 	assert.NotContains(t, columns, "deleted", "deleted column should be renamed after migration")
 
@@ -3696,7 +3677,7 @@ func TestInitDB_CreatesAgentTables(t *testing.T) {
 	defer store.Close()
 
 	// Verify agents table was created by AgentDDL
-	tables := getTableColumns(t, store.UnsafeDBForTest(), "agents")
+	tables := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "agents")
 	assert.Contains(t, tables, "id", "agents table should exist with id column")
 	assert.Contains(t, tables, "name", "agents table should exist with name column")
 	assert.Contains(t, tables, "backend", "agents table should exist with backend column")
@@ -3764,7 +3745,7 @@ func TestSchema_AgentDisabledMigration_FromOldSchema(t *testing.T) {
 	assert.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "agents")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "agents")
 	assert.Contains(t, columns, "disabled", "disabled column should exist after migration")
 
 	// The pre-existing row must survive and default to enabled.
@@ -4617,7 +4598,7 @@ func TestSchema_ProjectForgesTableExists(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "project_forges")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "project_forges")
 	for _, col := range []string{"id", "project_id", "platform", "host", "owner", "repo", "source", "created_at", "updated_at"} {
 		assert.True(t, columns[col], "project_forges should have %s column", col)
 	}
@@ -4666,7 +4647,7 @@ func TestSchema_ForgeItemsCommentsBaselinedMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forge_items")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forge_items")
 	assert.Contains(t, columns, "comments_baselined",
 		"the migration must add comments_baselined to an existing database")
 
@@ -4742,7 +4723,7 @@ func TestSchema_ProjectForgesSchemeMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "project_forges")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "project_forges")
 	assert.Contains(t, columns, "scheme",
 		"the migration must add scheme to an existing database")
 
@@ -4779,7 +4760,7 @@ func TestSchema_ProjectForgesSchemeMigrationIsIdempotent(t *testing.T) {
 	require.NoError(t, os.MkdirAll(model.DataDir, 0o755))
 	for i := range 3 {
 		require.NoError(t, InitDB(), "InitDB must succeed on run %d", i+1)
-		columns := getTableColumns(t, store.UnsafeDBForTest(), "project_forges")
+		columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "project_forges")
 		assert.Contains(t, columns, "scheme")
 		store.Close()
 	}
@@ -4815,7 +4796,7 @@ func TestSchema_FileSharesRootColumnExists(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "file_shares")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "file_shares")
 	assert.Contains(t, columns, "root", "file_shares should have root column")
 }
 
@@ -4855,7 +4836,7 @@ func TestSchema_FileSharesRootMigration_AddsColumnToLegacyTable(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "file_shares")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "file_shares")
 	assert.Contains(t, columns, "root")
 
 	// The pre-existing row survives and reads back an empty root.
@@ -4912,7 +4893,7 @@ func TestSchema_ScriptColumnMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "scheduled_tasks")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "scheduled_tasks")
 	assert.Contains(t, columns, "script", "script column must be restored")
 	assert.Contains(t, columns, "script_timeout", "script_timeout column must be restored")
 
@@ -4935,7 +4916,7 @@ func TestSchema_ScriptColumnMigration(t *testing.T) {
 	).Scan(&colsBefore))
 	require.NoError(t, InitDB())
 	require.NoError(t, InitDB())
-	columns = getTableColumns(t, store.UnsafeDBForTest(), "scheduled_tasks")
+	columns = testfixtures.TableColumns(t, store.UnsafeDBForTest(), "scheduled_tasks")
 	assert.Contains(t, columns, "script")
 	assert.Contains(t, columns, "script_timeout")
 
@@ -5007,7 +4988,7 @@ func TestSchema_ForgeSyncStatePerTypeWatermarkMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forge_sync_state")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forge_sync_state")
 	assert.Contains(t, columns, "issue_watermark",
 		"the migration must rename the old watermark column")
 	assert.NotContains(t, columns, "watermark",
@@ -5102,7 +5083,7 @@ func TestSchema_UpgradeHalfConvertedProjectPath(t *testing.T) {
 	require.NoError(t, InitDB(true), "upgrade from a half-converted database must not abort startup")
 	defer store.Close()
 
-	meta := getTableColumns(t, store.UnsafeDBForTest(), "chat_metadata")
+	meta := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_metadata")
 	assert.Contains(t, meta, "project_id", "the id column must survive the conversion")
 	assert.NotContains(t, meta, "project_path", "the legacy path column must be dropped")
 
@@ -5143,7 +5124,7 @@ func TestSchema_ProviderDeploymentColumnMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "providers"), "deployment")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "providers"), "deployment")
 
 	providers, err := ListProviders()
 	require.NoError(t, err)
@@ -5238,7 +5219,7 @@ func TestSchema_QueuedMessageSortOrderMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "queued_messages"), "sort_order")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "queued_messages"), "sort_order")
 
 	msgs, err := GetQueuedMessages("s1")
 	require.NoError(t, err)

@@ -12,6 +12,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 	"clawbench/internal/summarize"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -73,7 +74,7 @@ func runCruiseLoop(t *testing.T, sessionID string, first DrainResult, rounds []D
 // TestCruiseRunner_DisabledStops verifies that with the switch OFF the runner
 // refuses to continue immediately.
 func TestCruiseRunner_DisabledStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-off"
 	sid := cruiseTestSession(t, project)
 
@@ -95,7 +96,7 @@ func TestCruiseRunner_DisabledStops(t *testing.T) {
 // CONFIRMATION round (attempt>1) declared the goal met, the runner stops and
 // writes the cruise-complete system line.
 func TestCruiseRunner_PreviousConfirmSatisfiedStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-satisfied"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))
@@ -129,7 +130,7 @@ func TestCruiseRunner_PreviousConfirmSatisfiedStops(t *testing.T) {
 // at the boundary: attempt==1 with prev.GoalSatisfied=true must NOT stop — the
 // runner runs a confirmation round instead.
 func TestCruiseRunner_UserTurnTagIgnoredEvenWhenSatisfied(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-usertag"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))
@@ -160,7 +161,7 @@ func TestCruiseRunner_UserTurnTagIgnoredEvenWhenSatisfied(t *testing.T) {
 // TestCruiseRunner_CapStops verifies the round budget: once GetGroupMaxSpeeches()
 // confirmation rounds have run, the runner stops and writes the cap line.
 func TestCruiseRunner_CapStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-cap"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))
@@ -197,7 +198,7 @@ func TestCruiseRunner_CapStops(t *testing.T) {
 // confirmation round: the "checking" line is written, the previous bubble is
 // finalized, and the confirmation turn runs.
 func TestCruiseRunner_WritesConfirmingLineAndRunsTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-confirm"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))
@@ -336,7 +337,7 @@ func TestCruiseLoop_UserTurnTagDoesNotEndOnFirstAttempt(t *testing.T) {
 // dequeue never clears it, so the loop reaching the retire re-check with the
 // mark still set is the production shape.
 func TestCruiseLoop_StaleWakeDoesNotRepeatSatisfiedLine(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-stale-wake"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))

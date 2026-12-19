@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ import (
 // (groupID, hostMemberID).
 func setupGroupForkDB(t *testing.T) (string, string) {
 	t.Helper()
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := t.TempDir()
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		require.NoError(t, err)
@@ -156,7 +157,7 @@ func TestRenderGroupForkContext_UserEntriesAreHighPriority(t *testing.T) {
 // ============================================================================
 
 func TestForkContext_SetGetClear(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := t.TempDir()
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		require.NoError(t, err)
@@ -180,7 +181,7 @@ func TestForkContext_SetGetClear(t *testing.T) {
 // An empty background is never stored: the handler keys the "history injected"
 // notice off GetForkContext, so an empty marker would produce a false claim.
 func TestForkContext_EmptyTextIsNotStored(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := t.TempDir()
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		require.NoError(t, err)
@@ -195,7 +196,7 @@ func TestForkContext_EmptyTextIsNotStored(t *testing.T) {
 // Clearing must not disturb the other context_state fields written by the
 // mode/usage/seen_cursor paths.
 func TestForkContext_ClearPreservesOtherState(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := t.TempDir()
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		require.NoError(t, err)

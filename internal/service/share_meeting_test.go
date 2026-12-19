@@ -1,16 +1,15 @@
 package service
 
 import (
-	"database/sql"
 	"testing"
 	"time"
 
-	"clawbench/internal/dbschema"
 	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/sharecore"
 	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,7 +22,7 @@ import (
 // internal/sharestore with the storage code.
 
 func TestUpdateShareSecurity_FileSessionMeeting(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 	orig := model.ConfigInstance
 	t.Cleanup(func() { model.ConfigInstance = orig })
@@ -100,7 +99,7 @@ func TestUpdateShareSecurity_FileSessionMeeting(t *testing.T) {
 }
 
 func TestMeetingShare_ExplicitExpirySurvivesPublishToggle(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 	orig := model.ConfigInstance
 	t.Cleanup(func() { model.ConfigInstance = orig })
@@ -128,9 +127,9 @@ func TestMeetingShare_ExplicitExpirySurvivesPublishToggle(t *testing.T) {
 // A meeting publication follows the same rule; re-enabling mints a fresh
 // deadline instead of inheriting the old one.
 func TestMeetingShare_ExpiresAfterTTL(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
-	withShareTTL(t, 1)
+	testfixtures.WithShareTTL(t, 1)
 
 	require.NoError(t, livenotes.StartLiveNote("tok-ttl", 1, "Meeting", 1_700_000_000_000))
 	require.NoError(t, livenotes.SetMeetingShareEnabled(1, "tok-ttl", true))
@@ -157,36 +156,3 @@ func TestMeetingShare_ExpiresAfterTTL(t *testing.T) {
 // The share-storage tests moved to internal/sharestore with their own fixture;
 // these are the minimal copies the meeting-share tests need, because they also
 // create the live_notes / chat_sessions tables.
-
-func setupShareTTLDB(t *testing.T) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
-	require.NoError(t, err)
-	db.SetMaxOpenConns(1)
-
-	for _, ddl := range []string{store.ProjectsDDL, dbschema.FileSharesDDL, dbschema.SessionSharesDDL, dbschema.LiveNotesDDL, dbschema.ShareViewsDDL} {
-		_, err = db.Exec(ddl)
-		require.NoError(t, err)
-	}
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS chat_sessions (
-		id TEXT PRIMARY KEY,
-		project_id INTEGER NOT NULL,
-		backend TEXT NOT NULL,
-		title TEXT NOT NULL,
-		agent_name TEXT NOT NULL DEFAULT '',
-		archived INTEGER NOT NULL DEFAULT 0,
-		deleted_at DATETIME
-	)`)
-	require.NoError(t, err)
-
-	cleanup := store.SetDBForTest(db, db)
-	t.Cleanup(cleanup)
-	return db
-}
-
-func withShareTTL(t *testing.T, days int) {
-	t.Helper()
-	orig := model.ConfigInstance
-	t.Cleanup(func() { model.ConfigInstance = orig })
-	model.ConfigInstance.Share.LinkTTLDays = days
-}

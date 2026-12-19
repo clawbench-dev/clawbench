@@ -5,6 +5,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // TestRespondPermission_GroupResolvesMemberConnection pins the group-chat
@@ -19,7 +20,7 @@ import (
 // Auto-approve never hit this: it reads the member row id directly from the
 // turn's ChatRequest, so its key already matched the connection.
 func TestRespondPermission_GroupResolvesMemberConnection(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/perm-group"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -76,7 +77,7 @@ func TestRespondPermission_GroupResolvesMemberConnection(t *testing.T) {
 // whose members hold no matching pending request must still report not-found so
 // the handler keeps returning 404.
 func TestRespondPermission_GroupWithoutPendingStillFails(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/perm-group-miss"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

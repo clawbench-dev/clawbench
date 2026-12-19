@@ -10,6 +10,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/push/dingtalk"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 	"clawbench/internal/ws"
 )
 
@@ -21,7 +22,7 @@ import (
 // The flag is claimed up front, exactly as the handler does, and must still be
 // set when the drain turn returns.
 func TestRunGroupTurnDrain_DoesNotTouchRunningFlag(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-drain"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -69,7 +70,7 @@ func TestRunGroupTurnDrain_DoesNotTouchRunningFlag(t *testing.T) {
 // The drain path must not persist or re-announce the user message — the drain
 // loop already did both when it materialized the row.
 func TestRunGroupTurnDrain_DoesNotDuplicateUserMessage(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-drain-nodup"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -114,7 +115,7 @@ func TestRunGroupTurnDrain_DoesNotDuplicateUserMessage(t *testing.T) {
 // recovered and leave a terminal state (running cleared, streaming row closed),
 // instead of propagating.
 func TestRecoverGroupDrainPanic_TerminalCleanup(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-panic"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -153,7 +154,7 @@ func TestRecoverGroupDrainPanic_TerminalCleanup(t *testing.T) {
 // streaming row closed) instead of unwinding the goroutine. Testing the helper
 // (recoverGroupDrainPanic) alone stays green if the call site is dropped.
 func TestRunGroupDrainLoop_InstallsPanicBarrier(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-panic-barrier"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -207,7 +208,7 @@ func TestRunGroupDrainLoop_NotifiesOncePerRun(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			setupGroupDB(t)
+			testfixtures.GroupDB(t)
 			project := "/tmp/gorch-push"
 			if _, err := store.ProjectIDForPath(project); err != nil {
 				t.Fatalf("ProjectIDForPath: %v", err)
@@ -270,7 +271,7 @@ func TestRunGroupDrainLoop_NotifiesOncePerRun(t *testing.T) {
 // This drives the real RunGroupTurnDrain and simulates the interrupt endpoint
 // acting while the host speaks, exactly as a click on the queued bubble does.
 func TestRunGroupTurnDrain_InterruptKeepsQueue(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-interrupt"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -329,7 +330,7 @@ func TestRunGroupTurnDrain_InterruptKeepsQueue(t *testing.T) {
 // translation the loop reports the member's generic "cancel" and the terminal
 // branch drops the queue — the exact opposite of "interrupt and send".
 func TestRunGroupDrainLoop_InterruptRunsQueuedMessageNext(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-interrupt-drain"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -453,7 +454,7 @@ func TestTranslateGroupCancelReason(t *testing.T) {
 // asserts that real orchestration happened: the scripted members' speech lands
 // on the group timeline and a summary exists.
 func TestRunGroupDrainLoop_RunsRealOrchestration(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-real-orch"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -507,7 +508,7 @@ func TestRunGroupDrainLoop_RunsRealOrchestration(t *testing.T) {
 // must never reach a member's prompt (the API contract is noise to them) and
 // never enter the timeline content (decision #79 revision / review B6).
 func TestGroupTurn_ClawbenchCommandInjectsFirstHostPromptOnly(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-cbcmd"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -593,7 +594,7 @@ func TestGroupTurn_ClawbenchCommandInjectsFirstHostPromptOnly(t *testing.T) {
 // A non-command message must not inject anything (the renderer returns it
 // unchanged).
 func TestGroupTurn_NonCommandDoesNotInject(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-cbnoop"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -635,7 +636,7 @@ func TestGroupTurn_NonCommandDoesNotInject(t *testing.T) {
 // A nil renderer (not wired, e.g. in a test binary) must not panic and must not
 // inject.
 func TestGroupTurn_NilRendererDoesNotPanic(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-cbnil"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -663,7 +664,7 @@ func TestGroupTurn_NilRendererDoesNotPanic(t *testing.T) {
 // A renderer error must not abort the turn: the command is skipped and the turn
 // runs normally (the user's literal text is still in the injected context).
 func TestGroupTurn_CommandRenderErrorSkipsInjection(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-cberr"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

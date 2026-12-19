@@ -4,15 +4,16 @@ import (
 	"database/sql"
 	"testing"
 
+	"clawbench/internal/testfixtures"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // A file link created under a TTL stops resolving once the deadline passes.
 func TestFileShare_ExpiresAfterTTL(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
-	withShareTTL(t, 1)
+	testfixtures.WithShareTTL(t, 1)
 
 	token, _, err := UpsertFileShare("/tmp/a.md", "a.md", "/tmp", "/tmp")
 	require.NoError(t, err)
@@ -37,9 +38,9 @@ func TestFileShare_ExpiresAfterTTL(t *testing.T) {
 
 // A session link follows the same rule.
 func TestSessionShare_ExpiresAfterTTL(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
-	withShareTTL(t, 1)
+	testfixtures.WithShareTTL(t, 1)
 
 	_, err := db.Exec(`INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('sess-ttl', 0, 'claude', 'T')`)
 	require.NoError(t, err)
@@ -59,9 +60,9 @@ func TestSessionShare_ExpiresAfterTTL(t *testing.T) {
 
 // 0 means permanent: no expiry column value is written.
 func TestShare_NoTTLWritesNullExpiry(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
-	withShareTTL(t, 0)
+	testfixtures.WithShareTTL(t, 0)
 
 	token, _, err := UpsertFileShare("/tmp/perm.md", "perm.md", "/tmp", "/tmp")
 	require.NoError(t, err)

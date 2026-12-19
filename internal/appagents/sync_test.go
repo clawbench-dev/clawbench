@@ -11,6 +11,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,7 +22,7 @@ import (
 func setupSyncEnv(t *testing.T) (*apphost.Registry, string) {
 	t.Helper()
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 

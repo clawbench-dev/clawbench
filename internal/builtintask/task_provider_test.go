@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/require"
 )
@@ -13,7 +14,7 @@ import (
 // here, and a nil provider would otherwise be dereferenced. Keeping the check
 // local means the function is safe to call on its own.
 func TestBuiltinAgentClient_RequiresAProvider(t *testing.T) {
-	withAgentMap(t)
+	testfixtures.WithAgentMap(t)
 
 	_, _, err := BuiltinAgentClient(&model.Agent{
 		ID:      BuiltinAgentID,

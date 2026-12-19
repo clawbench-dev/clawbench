@@ -9,6 +9,7 @@ import (
 	"clawbench/internal/agentstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,9 +18,9 @@ import (
 // TestInitDB_AddsAgentProjectIDColumn verifies the project_id column exists on a
 // freshly initialized database (AgentDDL path).
 func TestInitDB_AddsAgentProjectIDColumn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 
-	cols := getTableColumns(t, store.UnsafeDBForTest(), "agents")
+	cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "agents")
 	assert.Contains(t, cols, "project_id", "agents table should include the project_id column")
 }
 
@@ -84,7 +85,7 @@ func TestSchema_AgentProjectIDMigration_FromOldSchema(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	cols := getTableColumns(t, store.UnsafeDBForTest(), "agents")
+	cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "agents")
 	assert.Contains(t, cols, "project_id", "project_id column should exist after migration")
 
 	// The pre-existing row must survive and default to NULL (global).
@@ -101,7 +102,7 @@ func TestSchema_AgentProjectIDMigration_FromOldSchema(t *testing.T) {
 // agent's project_id survives a save/load cycle, and that a global agent stays
 // NULL.
 func TestSaveAndLoadAgent_ProjectScopeRoundTrip(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 
 	pid := int64(42)
 	scoped := &model.Agent{ID: "scoped-agent", Name: "Scoped", Backend: "claude", ProjectID: &pid}
@@ -129,7 +130,7 @@ func TestSaveAndLoadAgent_ProjectScopeRoundTrip(t *testing.T) {
 // TestPatchAgentFields_ProjectScope verifies PatchAgentFields can set and clear
 // the project scope: setting stores the id, ClearProjectID resets to NULL.
 func TestPatchAgentFields_ProjectScope(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "A1", Backend: "claude"}))
 
@@ -151,7 +152,7 @@ func TestPatchAgentFields_ProjectScope(t *testing.T) {
 // project-scoped agent produces another project-scoped agent (scope is copied),
 // while a global source stays global.
 func TestDuplicateAgent_PreservesProjectScope(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 
 	pid := int64(9)
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "src", Name: "Src", Backend: "claude", ProjectID: &pid}))

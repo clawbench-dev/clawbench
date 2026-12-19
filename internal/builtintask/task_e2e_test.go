@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 )
 
 // TestRunBuiltinAgentTask_CallsToolsEndToEnd pins the property the meeting
@@ -78,7 +79,7 @@ func TestRunBuiltinAgentTask_CallsToolsEndToEnd(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	got, err := RunBuiltinAgentTask(context.Background(), BuiltinAgentTask{
 		Prompt:       "写一份纪要",
@@ -122,7 +123,7 @@ func TestRunBuiltinAgentTask_ReadOnlyPolicyCannotWrite(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	if _, err := RunBuiltinAgentTask(context.Background(), BuiltinAgentTask{
 		Prompt:  "x",
@@ -166,7 +167,7 @@ func TestRunBuiltinAgentTask_BudgetStopIsAnError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	got, err := RunBuiltinAgentTask(context.Background(), BuiltinAgentTask{
 		Prompt:       "写一份纪要",
@@ -214,7 +215,7 @@ func TestRunBuiltinAgentTask_ContinuesTruncatedReply(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	got, err := RunBuiltinAgentTask(context.Background(), BuiltinAgentTask{
 		Prompt:       "写一份纪要",
@@ -245,7 +246,7 @@ func TestRunBuiltinAgentTask_TruncatedAnswerIsAnError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	got, err := RunBuiltinAgentTask(context.Background(), BuiltinAgentTask{
 		Prompt:       "写一份纪要",
@@ -265,31 +266,3 @@ func TestRunBuiltinAgentTask_TruncatedAnswerIsAnError(t *testing.T) {
 }
 
 // withBuiltinAgent installs a built-in agent bound to a test endpoint.
-func withBuiltinAgent(t *testing.T, baseURL string, policy model.ToolPolicy) {
-	t.Helper()
-	withAgentMap(t)
-
-	provider := &model.Provider{
-		ID: 1, Name: "test", Protocol: model.ProviderProtocolOpenAI,
-		BaseURL: baseURL, APIKey: "k", Models: []string{"test-model"}, DefaultModel: "test-model",
-	}
-	prevProvider := model.GetProvider(1)
-	model.ReplaceProviders([]*model.Provider{provider})
-	t.Cleanup(func() {
-		if prevProvider != nil {
-			model.ReplaceProviders([]*model.Provider{prevProvider})
-			return
-		}
-		model.ReplaceProviders(nil)
-	})
-
-	pid := int64(1)
-	model.Agents[BuiltinAgentID] = &model.Agent{
-		ID:             BuiltinAgentID,
-		Name:           "ClawBench Agent",
-		Backend:        BuiltinAgentID,
-		ProviderID:     &pid,
-		PreferredModel: "test-model",
-		ToolPolicy:     policy,
-	}
-}

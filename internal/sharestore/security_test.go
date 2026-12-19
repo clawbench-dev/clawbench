@@ -7,13 +7,14 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/sharecore"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestRecordShareView_DedupesSameIPAndKeepsOthers(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 
 	require.NoError(t, RecordShareView(ShareKindFile, "tok-views", "10.0.0.1", "UA-1"))
@@ -42,7 +43,7 @@ func TestRecordShareView_DedupesSameIPAndKeepsOthers(t *testing.T) {
 }
 
 func TestRecordShareView_PrunesExcessRows(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 
 	for i := range 205 {
@@ -103,7 +104,7 @@ func TestFormatShareTime(t *testing.T) {
 
 // 过期链接的密码哈希查不到（ok=false）：过期就不该再问密码。
 func TestGetSharePasswordHash_EmptyAndMissing(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 
 	_, ok, err := GetFileSharePasswordHash("")
@@ -130,7 +131,7 @@ func TestGetSharePasswordHash_EmptyAndMissing(t *testing.T) {
 
 // 重新生成链接时要能按路径 / 会话取回旧密码与过期时间；过期的取不到。
 func TestGetShareSecurityByPathAndSession(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 
 	_, _, ok, err := GetFileShareSecurityByPath("")
@@ -176,7 +177,7 @@ func TestGetShareSecurityByPathAndSession(t *testing.T) {
 
 // 访问记录：空 token 是空操作，超长 IP / UA 会被截断，过期行会被清掉。
 func TestRecordShareView_EmptyTokenAndTruncation(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 
 	require.NoError(t, RecordShareView(ShareKindFile, "", "1.2.3.4", "UA"), "空 token 不该写库")
@@ -196,7 +197,7 @@ func TestRecordShareView_EmptyTokenAndTruncation(t *testing.T) {
 
 // 超龄的访问记录在下次写入时被清掉。
 func TestRecordShareView_PrunesOldRows(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 
 	_, err := db.Exec(
@@ -212,7 +213,7 @@ func TestRecordShareView_PrunesOldRows(t *testing.T) {
 }
 
 func TestListShareViews_EmptyToken(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 	views, err := ListShareViews(ShareKindFile, "")
 	require.NoError(t, err)
@@ -220,7 +221,7 @@ func TestListShareViews_EmptyToken(t *testing.T) {
 }
 
 func TestShareViewSummaries_EmptyTokens(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 	out, err := ShareViewSummaries(ShareKindFile, nil)
 	require.NoError(t, err)
@@ -229,7 +230,7 @@ func TestShareViewSummaries_EmptyTokens(t *testing.T) {
 
 // 超过一批（500）的 token 要分批查询，结果合并后一个都不丢。
 func TestShareViewSummaries_ChunksMoreThan500(t *testing.T) {
-	db := setupShareTTLDB(t)
+	db := testfixtures.ShareTTLDB(t)
 	defer func() { _ = db.Close() }()
 
 	require.NoError(t, RecordShareView(ShareKindFile, "tok-first", "10.0.0.1", "UA"))

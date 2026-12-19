@@ -6,6 +6,7 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +36,7 @@ func TestSchema_AgentNameColumnExists(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "agent_name", "chat_sessions should have agent_name column")
 }
 
@@ -47,7 +48,7 @@ func TestSchema_AgentNameMigration_Idempotent(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "agent_name")
 }
 

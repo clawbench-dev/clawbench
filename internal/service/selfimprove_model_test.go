@@ -5,6 +5,7 @@ import (
 
 	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -93,7 +94,7 @@ func TestSelfImproveModelOverride_UsesProviderDefaultModel(t *testing.T) {
 // 场景指着自己的提供商，所以内置智能体没绑提供商时也能跑 —— 否则用户把模型
 // 配在辅助模型页、却因为内置智能体没绑提供商而跑不起来。
 func TestBuiltinAgentForModel_ScopedOverrideNeedsNoAgentBinding(t *testing.T) {
-	withAgentMap(t)
+	testfixtures.WithAgentMap(t)
 	model.Agents[builtintask.BuiltinAgentID] = &model.Agent{ID: builtintask.BuiltinAgentID, Name: "ClawBench Agent", Backend: builtintask.BuiltinAgentID}
 
 	agent, err := builtintask.BuiltinAgentForModel("p7:cheap-model")

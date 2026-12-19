@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 )
 
 // withAgentMap installs a fresh agent map for the duration of a test and
@@ -15,18 +16,6 @@ import (
 // The global map is nil in a bare test binary (nothing loaded agents), so
 // writing to it panics — the failure mode is "assignment to entry in nil map",
 // which reads like a product bug rather than a fixture gap.
-func withAgentMap(t *testing.T) {
-	t.Helper()
-	prevMap := model.Agents
-	prevList := model.AgentList
-	model.Agents = map[string]*model.Agent{}
-	model.AgentList = nil
-	t.Cleanup(func() {
-		model.Agents = prevMap
-		model.AgentList = prevList
-	})
-}
-
 // TestBuiltinAgentAvailable_ReportsWhyNot pins the three independent reasons the
 // built-in agent can be unusable.
 //
@@ -45,7 +34,7 @@ func TestBuiltinAgentAvailable_ReportsWhyNot(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			withAgentMap(t)
+			testfixtures.WithAgentMap(t)
 			if tc.agent == nil {
 				delete(model.Agents, builtintask.BuiltinAgentID)
 			} else {
@@ -69,7 +58,7 @@ func TestBuiltinAgentAvailable_ReportsWhyNot(t *testing.T) {
 // TestRunBuiltinAgentTask_FailsWithoutAgent pins that a background task reports
 // a clear reason instead of calling a nil endpoint.
 func TestRunBuiltinAgentTask_FailsWithoutAgent(t *testing.T) {
-	withAgentMap(t)
+	testfixtures.WithAgentMap(t)
 
 	_, err := builtintask.RunBuiltinAgentTask(context.Background(), builtintask.BuiltinAgentTask{Prompt: "x"})
 	if err == nil {
@@ -118,7 +107,7 @@ func TestAgentMinutesPolicy_HonoursRoundBudget(t *testing.T) {
 // than surfacing "the built-in agent is disabled" as the reason there are no
 // minutes.
 func TestAgentMinutesFallBackWhenUnavailable(t *testing.T) {
-	withAgentMap(t)
+	testfixtures.WithAgentMap(t)
 	prevCfg := model.ConfigInstance.Meeting.AgentMinutes
 	t.Cleanup(func() { model.ConfigInstance.Meeting.AgentMinutes = prevCfg })
 

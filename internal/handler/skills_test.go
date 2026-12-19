@@ -17,9 +17,9 @@ import (
 
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/skill"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // isolateSkillGlobals saves the process-global state the skill endpoints read
@@ -808,7 +808,7 @@ func TestServeSkills_ReportsShadowedAndSkipped(t *testing.T) {
 // scopes a project repo to a stable id.
 func setupSkillRepoDB(t *testing.T) {
 	t.Helper()
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(cleanup)

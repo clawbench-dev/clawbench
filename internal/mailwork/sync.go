@@ -30,8 +30,6 @@ const (
 	// Deliberately not configurable: it is an internal consistency window, and
 	// making it smaller would silently drop flag changes on older mail.
 	mailFlagRefreshWindow = 200
-	// mailDefaultBodyPrefetch is the fallback prefetch count.
-	mailDefaultBodyPrefetch = 10
 	// mailPrefetchMaxSize skips prefetching huge messages (usually a big
 	// attachment); they are parsed when opened instead.
 	mailPrefetchMaxSize = 300 * 1024

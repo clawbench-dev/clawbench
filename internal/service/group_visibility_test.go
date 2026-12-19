@@ -4,13 +4,14 @@ import (
 	"testing"
 
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // TestGroupVisibilityAcrossListSearchCount verifies decision #37: groups are
 // user-visible (appear in list/search/overview and count toward the session
 // limit) while hidden members are not.
 func TestGroupVisibilityAcrossListSearchCount(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouplist"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -55,7 +56,7 @@ func TestGroupVisibilityAcrossListSearchCount(t *testing.T) {
 // (GetRecentSessions / SearchSessionsByTitle), which the literal-literal grep
 // approach would have missed.
 func TestGroupAppearsInBrowseAndSearch(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/groupbrowse"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

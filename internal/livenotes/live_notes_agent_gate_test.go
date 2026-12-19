@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/require"
 )
@@ -31,7 +32,7 @@ func TestReviseLiveNotesTranscript_AgentModeEntryPoint(t *testing.T) {
 	t.Run("agent mode on with a project path goes through the agent", func(t *testing.T) {
 		withHelperModel(t, "") // the summary path would fail: only the agent can answer
 		rec := newEndpointRecorder(t, "clawbench => ClawBench")
-		withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+		testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 		reassertAgentMode(t, true) // after every fixture that replaces the config
 
 		out, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
@@ -49,7 +50,7 @@ func TestReviseLiveNotesTranscript_AgentModeEntryPoint(t *testing.T) {
 		// An agent that WOULD answer is installed: if the gate were missing, the
 		// call below would succeed through it.
 		rec := newEndpointRecorder(t, "clawbench => ClawBench")
-		withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+		testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 		reassertAgentMode(t, true)
 
 		_, err := ReviseLiveNotesTranscript(context.Background(), LiveNotesReviseInput{
@@ -67,7 +68,7 @@ func TestReviseLiveNotesTranscript_AgentModeEntryPoint(t *testing.T) {
 
 	t.Run("agent mode off never calls the agent endpoint", func(t *testing.T) {
 		rec := newEndpointRecorder(t, "x")
-		withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+		testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -100,7 +101,7 @@ func TestGenerateLiveNotesMinutes_AgentModeEntryPoint(t *testing.T) {
 	t.Run("agent mode on goes through the agent", func(t *testing.T) {
 		withHelperModel(t, "")
 		rec := newEndpointRecorder(t, "## 纪要\n由 agent 生成")
-		withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+		testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 		reassertAgentMode(t, true)
 
 		out, err := GenerateLiveNotesMinutesWithOptions(context.Background(), "周会", transcript, "", LiveNotesSpeaker{},
@@ -112,7 +113,7 @@ func TestGenerateLiveNotesMinutes_AgentModeEntryPoint(t *testing.T) {
 	t.Run("no working directory falls back to the summary path", func(t *testing.T) {
 		withHelperModel(t, "")
 		rec := newEndpointRecorder(t, "## 纪要")
-		withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+		testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 		reassertAgentMode(t, true)
 
 		_, err := GenerateLiveNotesMinutesWithOptions(context.Background(), "周会", transcript, "", LiveNotesSpeaker{},
@@ -127,7 +128,7 @@ func TestGenerateLiveNotesMinutes_AgentModeEntryPoint(t *testing.T) {
 
 	t.Run("agent mode off uses the summary path", func(t *testing.T) {
 		rec := newEndpointRecorder(t, "x")
-		withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+		testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

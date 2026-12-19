@@ -10,6 +10,7 @@ import (
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // ── Auto-cruise (design §15) ─────────────────────────────────────────────
@@ -71,7 +72,7 @@ func countSystemLine(t *testing.T, groupID, text string) int {
 // confirmation round. When the host confirms, the turn ends with the cruise
 // summary line (not "your turn").
 func TestCruiseHost_EndTagTriggersConfirmationAndHostConfirms(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-confirm"
 	groupID, hostID, byName := createHostGroup(t, project, "A", "B")
 	enableCruise(t, groupID)
@@ -124,7 +125,7 @@ func TestCruiseHost_EndTagTriggersConfirmationAndHostConfirms(t *testing.T) {
 // turn, the loop re-runs the host, and (host turns not counting toward the cap)
 // it would never stop. The @User must be treated as a confirmation trigger.
 func TestCruiseHost_UserMentionDoesNotSpin(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-usermen"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	enableCruise(t, groupID)
@@ -181,7 +182,7 @@ func TestCruiseHost_UserMentionDoesNotSpin(t *testing.T) {
 // would be written. (An end tag in the same reply would mask the rule, since it
 // triggers confirmation on its own.)
 func TestCruiseHost_UnsolicitedGoalSatisfiedTriggersConfirmation(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-goalwins"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	enableCruise(t, groupID)
@@ -226,7 +227,7 @@ func TestCruiseHost_UnsolicitedGoalSatisfiedTriggersConfirmation(t *testing.T) {
 // When the host does NOT confirm and instead routes on, the discussion
 // continues with the routed members (the "double intent" path).
 func TestCruiseHost_NotConfirmedKeepsRouting(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-continue"
 	groupID, hostID, byName := createHostGroup(t, project, "A", "B")
 	enableCruise(t, groupID)
@@ -272,7 +273,7 @@ func TestCruiseHost_NotConfirmedKeepsRouting(t *testing.T) {
 // A host that keeps emitting group-end without ever confirming must not spin:
 // each confirmation consumes budget and the cap eventually stops the turn.
 func TestCruiseHost_SilentHostBoundedByCap(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	setGroupMaxSpeechesForTest(t, 6)
 	project := "/tmp/cruise-host-cap"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
@@ -315,7 +316,7 @@ func TestCruiseHost_SilentHostBoundedByCap(t *testing.T) {
 // tolerated with a round-robin fallback (that tolerance is pinned separately by
 // TestGroupOrchestrator_AbortsAfterTwoParseFailures for the non-cruise case).
 func TestCruiseHost_UntaggedClosingProseTriggersConfirmation(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-untagged"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	enableCruise(t, groupID)
@@ -363,7 +364,7 @@ func TestCruiseHost_UntaggedClosingProseTriggersConfirmation(t *testing.T) {
 // #56). This is the other half of hostRouteFailure's branch — without it the
 // cruise fix could silently make non-cruise hosts spin.
 func TestCruiseOff_UntaggedProseStillAborts(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-off-untagged"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	// cruise NOT enabled.
@@ -403,7 +404,7 @@ func TestCruiseOff_UntaggedProseStillAborts(t *testing.T) {
 // never reached — the named member silently never spoke while the host asked the
 // user a question that cruise is supposed to make unnecessary.
 func TestCruiseHost_ProseQuestionAfterRouteStillDispatches(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-proseq"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	enableCruise(t, groupID)
@@ -455,7 +456,7 @@ func TestCruiseHost_ProseQuestionAfterRouteStillDispatches(t *testing.T) {
 // instead of leaving the turn to spin. This is the other half of the precedence
 // rule — dropping the question trigger entirely would hang the turn here.
 func TestCruiseHost_ProseQuestionWithoutRouteTriggersConfirmation(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-proseq-noroute"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	enableCruise(t, groupID)
@@ -493,7 +494,7 @@ func TestCruiseHost_ProseQuestionWithoutRouteTriggersConfirmation(t *testing.T) 
 // 问题". The card is persisted as the converted tool_use block, so memberAskedQuestion
 // detects it — the route must still win.
 func TestCruiseHost_AskQuestionCardAfterRouteStillDispatches(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-askcard"
 	groupID, hostID, byName := createHostGroup(t, project, "A", "B")
 	enableCruise(t, groupID)
@@ -613,7 +614,7 @@ func TestRouteHasDispatchableMembers(t *testing.T) {
 // so it is addressed to A (who will answer it) — not a hand-back. Without the
 // mention-strip step the turn would divert into a confirmation round.
 func TestCruiseHost_ProseQuestionIgnoresMemberQuestions(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-proseq-neg"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	enableCruise(t, groupID)
@@ -698,7 +699,7 @@ func TestHostAsksUserInProse(t *testing.T) {
 // speaking first does not make the question go away — the turn still ends with
 // the floor back at the user.
 func TestCruiseOff_HostQuestionHandsFloorBack(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-off-question"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	// cruise NOT enabled.
@@ -726,7 +727,7 @@ func TestCruiseOff_HostQuestionHandsFloorBack(t *testing.T) {
 
 // A non-cruise host group must behave exactly as before (regression guard).
 func TestCruiseHost_OffEndsDirectly(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-off"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	// cruise NOT enabled.
@@ -766,7 +767,7 @@ func TestCruiseHost_OffEndsDirectly(t *testing.T) {
 // Free-mode cruise: the relay draining triggers a broadcast confirmation round;
 // when ≥ half declare satisfied, the turn ends with the cruise summary.
 func TestCruiseFree_ConfirmationReachesHalf(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-free-half"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 	enableCruise(t, groupID)
@@ -797,7 +798,7 @@ func TestCruiseFree_ConfirmationReachesHalf(t *testing.T) {
 // Free-mode cruise with no votes keeps alternating discussion and confirmation
 // rounds until the cap stops it.
 func TestCruiseFree_NoVotesBoundedByCap(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	setGroupMaxSpeechesForTest(t, 8)
 	project := "/tmp/cruise-free-cap"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
@@ -836,7 +837,7 @@ func TestCruiseFree_NoVotesBoundedByCap(t *testing.T) {
 // Here A votes in the seed discussion, then A's confirmation turn FAILS and B
 // does not vote — with n=2 that is 0 valid votes, so the turn must not confirm.
 func TestCruiseFree_EarlierVoteDoesNotCount(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	setGroupMaxSpeechesForTest(t, 4)
 	project := "/tmp/cruise-free-reset"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
@@ -880,7 +881,7 @@ func TestCruiseFree_EarlierVoteDoesNotCount(t *testing.T) {
 
 // n=3 with 2 votes reaches ceil(3/2)=2 -> confirmed.
 func TestCruiseFree_ThreeMembersTwoVotesConfirms(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-free-three"
 	groupID, byName := createFreeGroup(t, project, "A", "B", "C")
 	enableCruise(t, groupID)
@@ -910,7 +911,7 @@ func TestCruiseFree_ThreeMembersTwoVotesConfirms(t *testing.T) {
 // confirmation round ([A,B,A,B]). A permutation-of-tail assertion passes in
 // BOTH cases, so it cannot fail for the defect it names.
 func TestCruiseFree_ConfirmRoundDiscardsMentions(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	setGroupMaxSpeechesForTest(t, 10)
 	project := "/tmp/cruise-free-discard"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
@@ -943,7 +944,7 @@ func TestCruiseFree_ConfirmRoundDiscardsMentions(t *testing.T) {
 
 // A non-cruise free group must behave exactly as before (regression guard).
 func TestCruiseFree_OffNaturalExhaustionAnnouncesUserTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-free-off"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 	// cruise NOT enabled.
@@ -970,7 +971,7 @@ func TestCruiseFree_OffNaturalExhaustionAnnouncesUserTurn(t *testing.T) {
 // floor back (cruise never returns to the human): the turn continues to the
 // confirmation round and ends confirmed.
 func TestCruiseFree_UserMentionDoesNotHandBack(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-free-usermen"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 	enableCruise(t, groupID)
@@ -1002,7 +1003,7 @@ func TestCruiseFree_UserMentionDoesNotHandBack(t *testing.T) {
 // cancelCruiseContext is a small guard that the free cruise loop honors
 // cancellation rather than looping forever.
 func TestCruiseFree_CancelStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-free-cancel"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 	enableCruise(t, groupID)
@@ -1037,7 +1038,7 @@ func TestCruiseFree_CancelStops(t *testing.T) {
 // live switch read (cruiseOn): with a start-of-turn snapshot, the end tag in
 // round 2 would end the turn directly and NO confirmation round would run.
 func TestCruiseHost_SwitchToggledMidTurnTakesEffect(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-host-live-toggle"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	// cruise starts OFF.
@@ -1096,7 +1097,7 @@ func TestCruiseHost_SwitchToggledMidTurnTakesEffect(t *testing.T) {
 // going (default cap: 100 member speeches). Host mode already re-read the
 // switch at every hand-back point — this pins the free-mode equivalent.
 func TestCruiseFree_SwitchToggledOffMidTurnStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	// High cap: without the fix the loop runs until this is exhausted, which is
 	// exactly the symptom. The test would also time out, so keep it bounded.
 	setGroupMaxSpeechesForTest(t, 100)
@@ -1159,7 +1160,7 @@ func TestCruiseFree_SwitchToggledOffMidTurnStops(t *testing.T) {
 // further round fails identically, so the cruise must stop instead of burning
 // the whole speech cap — and the turn must not be announced as "your turn".
 func TestCruiseFree_PermanentFailureStopsConfirmation(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	setGroupMaxSpeechesForTest(t, 20)
 	project := "/tmp/cruise-free-quota"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
@@ -1212,7 +1213,7 @@ func TestCruiseFree_PermanentFailureStopsConfirmation(t *testing.T) {
 // the same dead account, and the loop would otherwise spend the whole speech cap
 // on identical failures while the timeline filled with warning cards.
 func TestCruiseHost_PermanentConfirmFailureStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	setGroupMaxSpeechesForTest(t, 20)
 	project := "/tmp/cruise-host-quota"
 	groupID, hostID, byName := createHostGroup(t, project, "A")

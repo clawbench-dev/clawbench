@@ -5,13 +5,14 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // TestRespondElicitation_GroupResolvesMemberConnection mirrors the permission
 // path: the frontend only knows the GROUP session id, but the member row owns
 // the ACP connection that is blocked on the question.
 func TestRespondElicitation_GroupResolvesMemberConnection(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/elic-group"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -70,7 +71,7 @@ func TestRespondElicitation_GroupResolvesMemberConnection(t *testing.T) {
 }
 
 func TestRespondElicitation_GroupWithoutPendingFails(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/elic-group-empty"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

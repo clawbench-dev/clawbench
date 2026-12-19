@@ -12,6 +12,7 @@ import (
 	"clawbench/internal/dbschema"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // frontendApp 放一个纯前端应用（没有进程），可选入口页。
@@ -403,7 +404,7 @@ func TestAppIDFromPath(t *testing.T) {
 func TestServeAppNotify_StoresAndDeduplicates(t *testing.T) {
 	setupAppHost(t)
 	putApp(t, appHost.Registry, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["true"],"capabilities":["notify.write"]}`)
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
@@ -486,7 +487,7 @@ func TestServeAppTaskCreate_Success(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putTaskApp(t, reg, "app1", true)
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
@@ -575,7 +576,7 @@ func TestServeAppInvoke_NotifyAndChatInject(t *testing.T) {
 	_, reg := setupAppHost(t)
 	frontendApp(t, reg, `["notify.write","chat.inject"]`)
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}

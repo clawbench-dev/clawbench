@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 )
 
 // Model.ConfigInstance is a value, so a fixture that replaces it wholesale (the
@@ -65,7 +66,7 @@ func newEndpointRecorder(t *testing.T, answer string) *endpointRecorder {
 // final document is the agent's last answer.
 func TestGenerateLiveNotesMinutesWithAgent_ChunksAndAssembles(t *testing.T) {
 	rec := newEndpointRecorder(t, "## 纪要\n最终版本")
-	withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	// Three chunks' worth of transcript, with a recognizable tail.
 	chunk := strings.Repeat("讨论配置加载器的实现。", 2200) // one chunk each (~24k runes)
@@ -105,7 +106,7 @@ func TestGenerateLiveNotesMinutesWithAgent_ChunksAndAssembles(t *testing.T) {
 // failed on (which is what tells the user which part of a long meeting broke).
 func TestGenerateLiveNotesMinutesWithAgent_Errors(t *testing.T) {
 	rec := newEndpointRecorder(t, "x")
-	withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	if _, err := generateLiveNotesMinutesWithAgent(context.Background(), "t", "   ", "", LiveNotesSpeaker{}, LiveNotesMinutesOptions{}, t.TempDir()); err == nil {
 		t.Fatal("an empty transcript must not be sent to the model")
@@ -138,7 +139,7 @@ func TestGenerateLiveNotesMinutesWithAgent_Errors(t *testing.T) {
 // text back must not be able to change it.
 func TestReviseLiveNotesTranscriptWithAgent_AppliesPairs(t *testing.T) {
 	rec := newEndpointRecorder(t, "clawbench => ClawBench")
-	withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	in := LiveNotesReviseInput{
 		Title:    "周会",
@@ -184,7 +185,7 @@ func TestReviseLiveNotesTranscriptWithAgent_AppliesPairs(t *testing.T) {
 // nothing would report a successful proofread that changed nothing.
 func TestReviseLiveNotesTranscriptWithAgent_RejectsFormat(t *testing.T) {
 	rec := newEndpointRecorder(t, "我觉得这段转写整体还可以，建议再人工核对一下。")
-	withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	_, err := reviseLiveNotesTranscriptWithAgent(context.Background(), LiveNotesReviseInput{
 		Title:    "t",

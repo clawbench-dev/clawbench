@@ -12,6 +12,7 @@ import (
 	"clawbench/internal/mailstore"
 	"clawbench/internal/mailwork"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 )
 
 var errNoDial = errors.New("no dial")
@@ -164,7 +165,7 @@ func TestMailMatchesTaskGates(t *testing.T) {
 }
 
 func TestClaimAndReleaseMailTrigger(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 
 	claimed, err := claimMailTrigger(1, 2)
 	if err != nil {
@@ -193,20 +194,20 @@ func TestClaimAndReleaseMailTrigger(t *testing.T) {
 }
 
 func TestEvaluateMailTaskTriggersUnknownAccount(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	// The account disappeared between the sync and the goroutine: the pass must
 	// log and return rather than panic.
 	evaluateMailTaskTriggers(999, "INBOX", []mailstore.MailMessage{{ID: 1, Subject: "x"}})
 }
 
 func TestFireMailTaskTriggersWithNoMessages(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	// No messages means no goroutine and no work.
 	FireMailTaskTriggers(1, "INBOX", nil)
 }
 
 func TestValidateEmailTaskMissingAccount(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	task := &model.ScheduledTask{TriggerMode: "email", MailAccountID: 0}
 	if err := validateEmailTask(task); err == nil {
 		t.Fatal("an email task without an account must be rejected")
@@ -223,7 +224,7 @@ func TestValidateEmailTaskMissingAccount(t *testing.T) {
 }
 
 func TestLoadMailBodyForGateCachedAndMissing(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	msg.BodyFetched = true
@@ -247,7 +248,7 @@ func TestLoadMailBodyForGateCachedAndMissing(t *testing.T) {
 }
 
 func TestSetMailMessageFlagsFlaggedOnly(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	f := newFakeClient()
@@ -268,7 +269,7 @@ func TestSetMailMessageFlagsFlaggedOnly(t *testing.T) {
 }
 
 func TestSetMailMessageFlagsUnknownMessage(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	seen := true
 	if _, err := mailwork.SetMailMessageFlags(context.Background(), 999, mailwork.MailFlagPatch{Seen: &seen}); err == nil {
 		t.Fatal("expected not-found")
@@ -276,7 +277,7 @@ func TestSetMailMessageFlagsUnknownMessage(t *testing.T) {
 }
 
 func TestSetMailMessageFlagsDialFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	restore := mailwork.SetDialerForTest(func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial })
@@ -289,14 +290,14 @@ func TestSetMailMessageFlagsDialFailure(t *testing.T) {
 }
 
 func TestMarkMailFolderReadUnknownFolder(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	if err := mailwork.MarkMailFolderRead(context.Background(), 999); err == nil {
 		t.Fatal("expected not-found")
 	}
 }
 
 func TestMarkMailFolderReadDialFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, _ := seedOneMessage(t, acc.ID)
 	restore := mailwork.SetDialerForTest(func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial })
@@ -308,7 +309,7 @@ func TestMarkMailFolderReadDialFailure(t *testing.T) {
 }
 
 func TestDeleteMailMessageServerFailureKeepsRow(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	f := newFakeClient()
@@ -326,7 +327,7 @@ func TestDeleteMailMessageServerFailureKeepsRow(t *testing.T) {
 }
 
 func TestMoveMailMessageServerFailureKeepsRow(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	destID, err := mailstore.UpsertMailFolder(mailstore.MailFolder{AccountID: acc.ID, Path: "Archive", Name: "Archive", Delimiter: "/"})
@@ -347,7 +348,7 @@ func TestMoveMailMessageServerFailureKeepsRow(t *testing.T) {
 }
 
 func TestSendMailUnknownAccount(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	err := mailwork.SendMail(context.Background(), mailwork.MailSendRequest{
 		AccountID: 999, To: []string{"a@example.com"}, Text: "x",
 	})

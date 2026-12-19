@@ -22,6 +22,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 	"clawbench/internal/summarize"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -307,7 +308,7 @@ var artifactCJK = regexp.MustCompile(`[\x{3000}-\x{303f}\x{4e00}-\x{9fff}\x{ff00
 // and files.md has always followed the UI language. The chat archive, the
 // minutes and the proofread transcript used to be Chinese-only regardless.
 func TestMeetingArtifacts_FollowTheConfiguredLanguage(t *testing.T) {
-	withLanguage(t, "en")
+	testfixtures.WithLanguage(t, "en")
 	paths := LiveNotesPathsIn(filepath.Join(t.TempDir(), "2026-10-30-1430-weekly-abc123"))
 	started := time.Date(2026, 10, 30, 14, 30, 0, 0, time.Local)
 	require.NoError(t, os.MkdirAll(paths.Dir, 0o755))
@@ -352,7 +353,7 @@ func TestMeetingArtifacts_FollowTheConfiguredLanguage(t *testing.T) {
 // separator — otherwise an English meeting gets a transcript the merge cannot
 // place its events into.
 func TestMeetingTranscript_SeparatorFollowsTheLanguageAndStaysParseable(t *testing.T) {
-	withLanguage(t, "en")
+	testfixtures.WithLanguage(t, "en")
 	base := int64(1_700_000_000_000)
 
 	transcript := BuildLiveNotesTranscript([]LiveNoteSegment{
@@ -1800,7 +1801,7 @@ func TestLiveNotesTimelineBase_IgnoresUntimedSegments(t *testing.T) {
 }
 
 func TestLiveNoteDurationValue_Buckets(t *testing.T) {
-	withLanguage(t, "zh")
+	testfixtures.WithLanguage(t, "zh")
 
 	cases := []struct {
 		name string
@@ -1823,7 +1824,7 @@ func TestLiveNoteDurationValue_Buckets(t *testing.T) {
 // The stay suffix is only added when there is something to say: a two-second
 // visit must not render as an empty pair of brackets in the manifest.
 func TestLiveNoteDurationSuffix_WrapsOnlyRealDurations(t *testing.T) {
-	withLanguage(t, "zh")
+	testfixtures.WithLanguage(t, "zh")
 
 	assert.Empty(t, liveNoteDurationSuffix(500))
 	assert.Equal(t, "（8 分 25 秒）", liveNoteDurationSuffix(8*60_000+25_000))
@@ -1832,7 +1833,7 @@ func TestLiveNoteDurationSuffix_WrapsOnlyRealDurations(t *testing.T) {
 // A cue offset cannot be negative; a segment stamped before the origin can only
 // come from a clock that moved backwards, and the file must still be valid.
 func TestLiveNoteEventLines_ClampNegativeOffsets(t *testing.T) {
-	withLanguage(t, "zh")
+	testfixtures.WithLanguage(t, "zh")
 
 	assert.True(t, strings.HasPrefix(liveNoteFileLine(-500, "打开 a.md"), "[00:00] 文件："))
 	assert.True(t, strings.HasPrefix(liveNoteScreenLine(-1, "开始共享屏幕"), "[00:00] 屏幕："))

@@ -96,6 +96,8 @@ exempt_files = {
     "cmd/server/main.go",                    # package main: -coverprofile empty in certain modes
     "internal/forgepoll/poller.go",          # forge 轮询接线：Start 会拉起真实轮询器 goroutine 并读 IM 后端状态，单测里起不了
     "internal/handlertest/handlertest.go",   # 只被 _test.go 引用的测试夹具，本身没有可测逻辑
+    "internal/testfixtures/testfixtures.go", # 只被 _test.go 引用的测试夹具，本身没有可测逻辑
+    "internal/testfixtures/db.go",           # 同上
     "cmd/server/restart_unix.go",            # package main: signals own process, untestable without subprocess
     "internal/model/discovery.go",           # model discovery spawns CLI subprocesses and reads external files
     "internal/handler/chat.go",              # executeStreamRun ctx.Done needs mock AI backend + goroutine sync
@@ -108,7 +110,6 @@ exempt_files = {
     "internal/model/tls_generate.go",        # self-signed cert: the untested lines are stdlib/crypto failure returns (ecdsa.GenerateKey, rand.Int, x509.CreateCertificate, os.WriteFile) that need fault injection; the SAN assembly, DescribeTLSSANs and the happy path are covered
     "internal/db/schema_init.go",            # InitDB: file system + PRAGMA + DDL; reorder: tx error paths (moved from internal/service/database.go)
     "internal/db/projects_migrate.go",       # migrateProjectsToIDs: one-shot path→id schema conversion; the happy path is covered by the InitDB migration tests, but ~half the changed lines are tx/DDL error returns that need SQLite fault injection to reach
-    "internal/service/testutil.go",          # new file: InitInMemoryDB sql.Open error path
     "internal/service/chat.go",              # new diff: session model/paged history error paths
     "internal/service/continue_conversation.go", # new diff: restoreArchivedSession/continue error paths
     "internal/upgrade/upgrade.go",             # upgrade: performUpgrade kills own process, exec.Command for subprocess replacement

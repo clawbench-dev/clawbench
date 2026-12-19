@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"clawbench/internal/dbschema"
-	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 	"clawbench/internal/ws"
 
 	"github.com/stretchr/testify/assert"
@@ -34,17 +34,10 @@ func meetingNotifyTestDB(t *testing.T) func() {
 // withLanguage pins the configured UI language for one test. The wording of a
 // meeting notification is rendered from it (the minutes job has no request in
 // scope), so a test that asserts the sentence must control it.
-func withLanguage(t *testing.T, lang string) {
-	t.Helper()
-	prev := model.Language
-	model.Language = lang
-	t.Cleanup(func() { model.Language = prev })
-}
-
 func TestEmitMeetingEvent_LogsControlRequest(t *testing.T) {
 	cleanup := meetingNotifyTestDB(t)
 	defer cleanup()
-	withLanguage(t, "zh")
+	testfixtures.WithLanguage(t, "zh")
 
 	EmitMeetingEvent("tok-1", "/proj", MeetingEventControlRequest, "Weekly sync", "v3", "张三")
 
@@ -62,7 +55,7 @@ func TestEmitMeetingEvent_LogsControlRequest(t *testing.T) {
 func TestEmitMeetingEvent_LocalizesFromConfiguredLanguage(t *testing.T) {
 	cleanup := meetingNotifyTestDB(t)
 	defer cleanup()
-	withLanguage(t, "en")
+	testfixtures.WithLanguage(t, "en")
 
 	EmitMeetingEvent("tok-1", "/proj", MeetingEventViewerJoined, "Weekly sync", "v3", "Ada")
 
@@ -74,7 +67,7 @@ func TestEmitMeetingEvent_LocalizesFromConfiguredLanguage(t *testing.T) {
 func TestEmitMeetingEvent_MinutesEventsHaveNoActor(t *testing.T) {
 	cleanup := meetingNotifyTestDB(t)
 	defer cleanup()
-	withLanguage(t, "zh")
+	testfixtures.WithLanguage(t, "zh")
 
 	EmitMeetingEvent("tok-1", "/proj", MeetingEventMinutesReady, "Weekly sync", "", "")
 	EmitMeetingEvent("tok-2", "/proj", MeetingEventMinutesFailed, "Weekly sync", "", "")
@@ -144,7 +137,7 @@ func TestMeetingEventMessage_CarriesFacts(t *testing.T) {
 func TestEmitMeetingEvent_WithWSManagerStillLogsTheEvent(t *testing.T) {
 	cleanup := meetingNotifyTestDB(t)
 	defer cleanup()
-	withLanguage(t, "zh")
+	testfixtures.WithLanguage(t, "zh")
 
 	prev := ws.GetManager()
 	t.Cleanup(func() { ws.SetManagerForTest(prev) })

@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // group_integration_test.go holds end-to-end-ish orchestrator tests that run the
@@ -21,7 +22,7 @@ import (
 // only speaks once per round. This is the shape the "only the host ever speaks"
 // bug violated — the host routed to itself and no member ever ran.
 func TestGroupOrchestrator_MultiRoundClosedLoop(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-loop"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -81,7 +82,7 @@ func TestGroupOrchestrator_MultiRoundClosedLoop(t *testing.T) {
 // members: routing must not spin (the host cannot name anyone, including
 // itself), and the turn must terminate cleanly with exactly one terminal event.
 func TestGroupOrchestrator_HostOnlyGroupDoesNotLoop(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-solo"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -114,7 +115,7 @@ func TestGroupOrchestrator_HostOnlyGroupDoesNotLoop(t *testing.T) {
 // Without these the member's output would land on (or be attributed to) the
 // wrong session. No backend runs here — only the spec is assembled.
 func TestGroupOrchestrator_DefaultRunnerWiring(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-wire"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -161,7 +162,7 @@ func TestGroupOrchestrator_DefaultRunnerWiring(t *testing.T) {
 // Uses the real defaultRunner against a nonexistent backend so runTurn returns
 // fast without a live agent; the finalize emit still fires (msgID may be 0).
 func TestGroupOrchestrator_DefaultRunnerEmitsPerMemberFinalize(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-finalize"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -190,7 +191,7 @@ func TestGroupOrchestrator_DefaultRunnerEmitsPerMemberFinalize(t *testing.T) {
 // A group message with attachments must persist them on the user row (decision
 // #65) so the injection layer can render them; the content itself stays clean.
 func TestGroupTurn_PersistsUserAttachments(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-attach"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

@@ -12,6 +12,7 @@ import (
 	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // failingBatchClient fails exactly one method on top of a working fake, which
@@ -37,7 +38,7 @@ func (c *failingBatchClient) FetchHeaders(ctx context.Context, folder string, ui
 }
 
 func TestPrefetchSurvivesBatchFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -57,7 +58,7 @@ func TestPrefetchSurvivesBatchFailure(t *testing.T) {
 }
 
 func TestRefreshFolderFlagsPicksUpServerChanges(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -91,7 +92,7 @@ func TestRefreshFolderFlagsPicksUpServerChanges(t *testing.T) {
 }
 
 func TestRefreshFolderFlagsFailureIsReported(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -115,7 +116,7 @@ func TestRefreshFolderFlagsFailureIsReported(t *testing.T) {
 }
 
 func TestSyncRedialFailureStopsThePass(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 
 	broken := newFakeClient()
@@ -142,7 +143,7 @@ func TestSyncRedialFailureStopsThePass(t *testing.T) {
 }
 
 func TestFetchOlderDialFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, _ := seedOneMessage(t, acc.ID)
 	prev := mailDialer
@@ -155,14 +156,14 @@ func TestFetchOlderDialFailure(t *testing.T) {
 }
 
 func TestFetchOlderUnknownFolder(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	if _, err := FetchOlderMailMessages(context.Background(), 999); err == nil {
 		t.Fatal("expected not-found")
 	}
 }
 
 func TestMailWorkerLoopStartsAndStops(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -197,7 +198,7 @@ func TestMailWorkerLoopStartsAndStops(t *testing.T) {
 }
 
 func TestMailWorkerStopsDuringStartupDelay(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	w := &MailSyncWorker{
 		stopCh:   make(chan struct{}),
 		doneCh:   make(chan struct{}),
@@ -226,7 +227,7 @@ func TestMailWorkerTickSurvivesListFailure(t *testing.T) {
 }
 
 func TestMailWorkerTickStopsBetweenAccounts(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	newTestAccount(t)
 	// A closed stop channel means the loop returns before syncing anything.
 	w := &MailSyncWorker{stopCh: make(chan struct{}), doneCh: make(chan struct{})}
@@ -239,7 +240,7 @@ func TestMailWorkerTickStopsBetweenAccounts(t *testing.T) {
 // if it is ever called makes that observable — an assertion on LastSyncAt alone
 // would also pass for "synced and found nothing".
 func TestMailWorkerTickSkipsWhenDisabled(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	model.ConfigInstance.Mail.Enabled = false
 
@@ -274,7 +275,7 @@ func TestDeleteMailAccountAttachmentFilesOnBrokenDB(t *testing.T) {
 }
 
 func TestStoreMailBodyWarnsOnUnwritableAttachmentDir(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 
@@ -308,7 +309,7 @@ func TestStoreMailBodyWarnsOnUnwritableAttachmentDir(t *testing.T) {
 }
 
 func TestOpenMailAttachmentParseFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	f := newFakeClient()

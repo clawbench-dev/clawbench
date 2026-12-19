@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +29,7 @@ func seedForkBackground(t *testing.T, groupID, text string) {
 }
 
 func TestGroupForkBackground_AllFirstSpeakersReceiveIt(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-forkbg-all"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -81,7 +82,7 @@ func TestGroupForkBackground_AllFirstSpeakersReceiveIt(t *testing.T) {
 // Once a speaker has spoken successfully its cursor advances, so a later turn in
 // the SAME group must not re-inject the background.
 func TestGroupForkBackground_NotReinjectedAfterSuccess(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-forkbg-once"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -129,7 +130,7 @@ func TestGroupForkBackground_NotReinjectedAfterSuccess(t *testing.T) {
 // HOST turn falls back to a DIFFERENT member (hostFailureFallback), so a full
 // round never retries the same speaker and could not express this rule.
 func TestGroupForkBackground_SurvivesFailedFirstTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-forkbg-fail"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -190,7 +191,7 @@ func TestGroupForkBackground_SurvivesFailedFirstTurn(t *testing.T) {
 
 // An ordinary group (no fork) must not have a background injected at all.
 func TestGroupForkBackground_OrdinaryGroupHasNone(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-forkbg-none"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

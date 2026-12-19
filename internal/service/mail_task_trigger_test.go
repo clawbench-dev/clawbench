@@ -8,6 +8,7 @@ import (
 	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // setupMailTriggerDB reuses the mail fixture (which builds InitInMemoryDB plus
@@ -15,7 +16,7 @@ import (
 // columns.
 func setupMailTriggerDB(t *testing.T) {
 	t.Helper()
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 }
 
 // insertEmailTask seeds one active email-triggered task and returns its id.

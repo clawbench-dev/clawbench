@@ -16,6 +16,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -350,7 +351,7 @@ func TestArchiveSession_CountErrorFallsBackToSoftArchive(t *testing.T) {
 	// Force the read pool (used by GetFinalizedMessageCount) to fail. The write
 	// pool stays healthy, so ArchiveSession's UPDATE/HardDeleteSession would
 	// succeed if the empty-session branch were wrongly taken.
-	closedDB, err := service.InitInMemoryDB()
+	closedDB, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	_ = closedDB.Close()
 	cleanup := store.SetDBForTest(store.UnsafeDBForTest(), closedDB)
@@ -1030,7 +1031,7 @@ func TestNewUnnamedSessionTitle_DBFailureFallsBackToUnnumbered(t *testing.T) {
 	defer teardown()
 
 	// Force the read pool (used by NextSessionNumber) to fail.
-	closedDB, err := service.InitInMemoryDB()
+	closedDB, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	_ = closedDB.Close()
 	cleanup := store.SetDBForTest(store.UnsafeDBForTest(), closedDB)

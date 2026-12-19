@@ -11,11 +11,12 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 func setupProvidersDB(t *testing.T) {
 	t.Helper()
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	// Sandbox the data dir too. Provider bindings to a config-directory backend
 	// WRITE files under {DataDir}/providers/agents/, so a test that leaves

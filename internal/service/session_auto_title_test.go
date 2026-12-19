@@ -14,6 +14,7 @@ import (
 
 	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 	"clawbench/internal/ws"
 
 	"github.com/stretchr/testify/assert"
@@ -147,7 +148,7 @@ func TestCollectSessionUserMessages_DedupesTrailingExtraText(t *testing.T) {
 // session TITLE — which everyone who sees the session list reads. The note must
 // be stripped BEFORE it reaches the model, or the local-title strip is undone.
 func TestCollectSessionUserMessages_GroupStripsPrivateNote(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/collect-group"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -169,7 +170,7 @@ func TestCollectSessionUserMessages_GroupStripsPrivateNote(t *testing.T) {
 // The extraText (a queued, not-yet-persisted first message) goes through the
 // same strip — it is the one path the DB rows do not cover.
 func TestCollectSessionUserMessages_GroupStripsPrivateNoteInExtraText(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/collect-group-extra"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -364,7 +365,7 @@ func TestSetSessionTitleAutoIfNotCustom_NeverOverwritesCustom(t *testing.T) {
 // Those must never become the session title: a note addressed to one member
 // would be exposed to everyone who sees the session list.
 func TestSessionTitleSourceText_GroupStripsPrivateNote(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/autotitle-group"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -389,7 +390,7 @@ func TestSessionTitleSourceText_GroupStripsPrivateNote(t *testing.T) {
 // A single chat has no protocol, so a message that merely DISCUSSES the tag
 // syntax keeps its text verbatim.
 func TestSessionTitleSourceText_SingleChatKeepsText(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/autotitle-chat"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

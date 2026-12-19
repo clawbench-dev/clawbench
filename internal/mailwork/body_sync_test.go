@@ -12,19 +12,20 @@ import (
 	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // --- reader: every step of the fetch chain can fail on its own ---
 
 func TestGetMailMessageDetailUnknownMessage(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	if _, err := GetMailMessageDetail(context.Background(), 999, true); err == nil {
 		t.Fatal("expected not-found")
 	}
 }
 
 func TestFetchBodyFailsWhenFolderOrAccountIsGone(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	installFakeDialer(t, newFakeClient())
@@ -39,7 +40,7 @@ func TestFetchBodyFailsWhenFolderOrAccountIsGone(t *testing.T) {
 }
 
 func TestFetchBodyFailsWhenAccountIsGone(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	installFakeDialer(t, newFakeClient())
@@ -53,7 +54,7 @@ func TestFetchBodyFailsWhenAccountIsGone(t *testing.T) {
 }
 
 func TestFetchBodyDialFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	prev := mailDialer
@@ -68,7 +69,7 @@ func TestFetchBodyDialFailure(t *testing.T) {
 }
 
 func TestFetchBodyParseFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	f := newFakeClient()
@@ -81,7 +82,7 @@ func TestFetchBodyParseFailure(t *testing.T) {
 }
 
 func TestFetchBodySeenPushFailureAborts(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	f := newFakeClient()
@@ -98,7 +99,7 @@ func TestFetchBodySeenPushFailureAborts(t *testing.T) {
 }
 
 func TestOpenMailAttachmentDanglingFolderAndAccount(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	if err := mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
@@ -120,7 +121,7 @@ func TestOpenMailAttachmentDanglingFolderAndAccount(t *testing.T) {
 }
 
 func TestOpenMailAttachmentWithoutMatchingPart(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	// The message body no longer contains the attachment the row describes
@@ -145,7 +146,7 @@ func TestOpenMailAttachmentWithoutMatchingPart(t *testing.T) {
 }
 
 func TestOpenMailAttachmentRawFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	f := newFakeClient()
@@ -201,7 +202,7 @@ func TestWriteMailAttachmentFileReportsMkdirFailure(t *testing.T) {
 }
 
 func TestStoreMailBodyRecordsInlineWithoutWritingFiles(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	raw := []byte("From: a@example.com\r\nSubject: s\r\nMIME-Version: 1.0\r\n" +
@@ -226,7 +227,7 @@ func TestStoreMailBodyRecordsInlineWithoutWritingFiles(t *testing.T) {
 // --- store: cascade delete and upsert updates ---
 
 func TestDeleteMailAccountRemovesFoldersMessagesAndDrafts(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	if err := mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
@@ -254,7 +255,7 @@ func TestDeleteMailAccountRemovesFoldersMessagesAndDrafts(t *testing.T) {
 }
 
 func TestUpsertMailFolderUpdatesInPlace(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	first, err := mailstore.UpsertMailFolder(mailstore.MailFolder{AccountID: acc.ID, Path: "INBOX", Name: "INBOX", Delimiter: "/"})
 	if err != nil {
@@ -279,7 +280,7 @@ func TestUpsertMailFolderUpdatesInPlace(t *testing.T) {
 }
 
 func TestUpsertMailMessagesUpdatesExistingRow(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 
@@ -299,7 +300,7 @@ func TestUpsertMailMessagesUpdatesExistingRow(t *testing.T) {
 }
 
 func TestUpdateMailMessageFlagsByUID(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 
@@ -316,7 +317,7 @@ func TestUpdateMailMessageFlagsByUID(t *testing.T) {
 }
 
 func TestListMailAccountsOrdersBySortOrder(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	first, err := mailstore.CreateMailAccount(mailstore.MailAccount{
 		Name: "B", Email: "b@example.com", Username: "b@example.com",
 		IMAPHost: "imap", SMTPHost: "smtp", Enabled: true, SortOrder: 2,
@@ -342,7 +343,7 @@ func TestListMailAccountsOrdersBySortOrder(t *testing.T) {
 }
 
 func TestUpdateMailAccountKeepsPasswordWhenBlank(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 
 	acc.Name = "改名"
@@ -366,7 +367,7 @@ func TestUpdateMailAccountKeepsPasswordWhenBlank(t *testing.T) {
 // --- sync: a dead connection is retried once, then the pass continues ---
 
 func TestSyncReconnectsAfterDeadConnection(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 
 	broken := newFakeClient()

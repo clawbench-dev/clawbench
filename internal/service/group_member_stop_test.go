@@ -11,6 +11,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // --- per-member turn registry ------------------------------------------------
@@ -127,7 +128,7 @@ func assertMemberSpoke(t *testing.T, groupID, memberID string) {
 // A sequential group: stopping A must not stop B, and the turn must still count
 // as a clean discussion.
 func TestGroupStop_SequentialMemberStopKeepsRound(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-stop-seq"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -150,7 +151,7 @@ func TestGroupStop_SequentialMemberStopKeepsRound(t *testing.T) {
 // A parallel group: stopping one member must neither abort its sibling nor stop
 // the remaining batches.
 func TestGroupStop_ParallelMemberStopKeepsSiblings(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-stop-par"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -173,7 +174,7 @@ func TestGroupStop_ParallelMemberStopKeepsSiblings(t *testing.T) {
 // The stopped member's cursor must NOT advance: it consumed nothing, so the
 // context it missed is re-injected the next time it speaks (decision #69).
 func TestGroupStop_StoppedMemberCursorNotAdvanced(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-stop-cursor"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -194,7 +195,7 @@ func TestGroupStop_StoppedMemberCursorNotAdvanced(t *testing.T) {
 // so there is nothing left to continue. It must degrade to a whole-turn stop
 // instead of handing the drain loop an unknown cancel reason.
 func TestGroupStop_StoppingTheHostEndsTheTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-stop-host"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

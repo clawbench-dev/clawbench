@@ -14,6 +14,7 @@ import (
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/model"
 	"clawbench/internal/selfimprove"
+	"clawbench/internal/testfixtures"
 )
 
 // The learning pass has to be able to put the FIRST skill into an empty managed
@@ -59,7 +60,7 @@ func TestLearn_CreatesTheFirstManagedSkill(t *testing.T) {
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer srv.Close()
-	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}})
+	testfixtures.WithBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}})
 
 	createDir := selfimprove.ManagedScopeDir(selfimprove.ScopeProject, 1)
 	out, err := NewSelfImproveLearner().Learn(context.Background(), selfimprove.LearnSpec{
@@ -126,7 +127,7 @@ func TestLearn_CountsOnlySuccessfulWrites(t *testing.T) {
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer srv.Close()
-	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}})
+	testfixtures.WithBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}})
 
 	createDir := selfimprove.ManagedScopeDir(selfimprove.ScopeProject, 1)
 	out, err := NewSelfImproveLearner().Learn(context.Background(), selfimprove.LearnSpec{
@@ -186,7 +187,7 @@ func TestLearn_MaxSkillWritesCapsWrites(t *testing.T) {
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer srv.Close()
-	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}})
+	testfixtures.WithBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}})
 
 	createDir := selfimprove.ManagedScopeDir(selfimprove.ScopeProject, 1)
 	out, err := NewSelfImproveLearner().Learn(context.Background(), selfimprove.LearnSpec{

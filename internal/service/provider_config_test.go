@@ -13,6 +13,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 const codexFixture = `model = "deepseek-v4-flash"
@@ -874,7 +875,7 @@ func codexBlockOnly(t *testing.T, path string) string {
 // would let two same-backend agents end up on different providers, where the
 // config file can only honor one of them.
 func TestProviderBindingConflict_ReportsQueryFailure(t *testing.T) {
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(func() {

@@ -20,8 +20,8 @@ import (
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
-	"clawbench/internal/service"
 	"clawbench/internal/sharestore"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1091,7 +1091,7 @@ func TestShareList_RevokeByToken_OwnershipLookupError(t *testing.T) {
 	defer teardown()
 
 	// A read handle that is already closed makes GetFileShareProjectByToken fail.
-	closed, err := service.InitInMemoryDB()
+	closed, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	require.NoError(t, closed.Close())
 	cleanup := store.SetDBForTest(store.UnsafeDBForTest(), closed)
@@ -1115,7 +1115,7 @@ func TestShareList_RevokeByToken_DeleteError(t *testing.T) {
 
 	// Keep a healthy read handle (so the ownership lookup succeeds) but break
 	// the write handle so DeleteFileShareByToken fails.
-	closed, err := service.InitInMemoryDB()
+	closed, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	require.NoError(t, closed.Close())
 	cleanup := store.SetDBForTest(closed, store.UnsafeDBForTest())
@@ -1136,7 +1136,7 @@ func TestShareList_DeleteAll_Error(t *testing.T) {
 
 	createShareViaAPI(t, env, createShareTestFile(t, env, "docs/a.md", "x"))
 
-	closed, err := service.InitInMemoryDB()
+	closed, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	require.NoError(t, closed.Close())
 	cleanup := store.SetDBForTest(closed, store.UnsafeDBForTest())

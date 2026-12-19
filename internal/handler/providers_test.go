@@ -21,6 +21,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 func setupProvidersHandlerTest(t *testing.T) {
@@ -32,7 +33,7 @@ func setupProvidersHandlerTest(t *testing.T) {
 	model.DataDir = filepath.Join(home, ".clawbench")
 	t.Cleanup(func() { model.DataDir = origDataDir })
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(func() {

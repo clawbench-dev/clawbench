@@ -11,12 +11,13 @@ import (
 	"clawbench/internal/mail"
 	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 )
 
 // --- store primitives ---
 
 func TestMailStoreLookupsReportNotFound(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 
 	if _, err := mailstore.GetMailFolder(999); err == nil {
 		t.Error("mailstore.GetMailFolder should report not-found")
@@ -42,7 +43,7 @@ func TestMailStoreLookupsReportNotFound(t *testing.T) {
 }
 
 func TestUpdateMailFolderState(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	id, err := mailstore.UpsertMailFolder(mailstore.MailFolder{AccountID: acc.ID, Path: "INBOX", Name: "INBOX", Delimiter: "/"})
 	if err != nil {
@@ -66,7 +67,7 @@ func TestUpdateMailFolderState(t *testing.T) {
 }
 
 func TestUpsertMailMessagesEmptyIsANoop(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	rows, err := mailstore.UpsertMailMessages(nil)
 	if err != nil {
 		t.Fatalf("empty upsert: %v", err)
@@ -77,7 +78,7 @@ func TestUpsertMailMessagesEmptyIsANoop(t *testing.T) {
 }
 
 func TestMailBodyLookups(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 
@@ -101,7 +102,7 @@ func TestMailBodyLookups(t *testing.T) {
 }
 
 func TestMarkMailFolderReadLocally(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, _ := seedOneMessage(t, acc.ID)
 	if err := mailstore.AdjustMailFolderUnread(folder.ID, 5); err != nil {
@@ -121,7 +122,7 @@ func TestMarkMailFolderReadLocally(t *testing.T) {
 }
 
 func TestSaveMailDraftUpdatePath(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 
 	d, err := mailstore.SaveMailDraft(mailstore.MailDraft{AccountID: acc.ID, Subject: "草稿", To: "a@example.com"})
@@ -171,7 +172,7 @@ func TestMailAddrEncoding(t *testing.T) {
 // --- body / attachments ---
 
 func TestOpenMailAttachmentMissingMessage(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	if err := mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
@@ -262,7 +263,7 @@ func TestSanitizeMailFilenameStripsPathAndControlChars(t *testing.T) {
 // --- actions: error paths ---
 
 func TestSetMailMessageFlagsEmptyPatchIsNoop(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	f := newFakeClient()
@@ -281,7 +282,7 @@ func TestSetMailMessageFlagsEmptyPatchIsNoop(t *testing.T) {
 }
 
 func TestMoveAndDeleteUnknownMessage(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	if err := MoveMailMessage(context.Background(), 999, 1); err == nil {
 		t.Error("moving an unknown message should fail")
 	}
@@ -291,7 +292,7 @@ func TestMoveAndDeleteUnknownMessage(t *testing.T) {
 }
 
 func TestMoveMailMessageToUnknownFolder(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	installFakeDialer(t, newFakeClient())
@@ -305,7 +306,7 @@ func TestMoveMailMessageToUnknownFolder(t *testing.T) {
 }
 
 func TestFindSpecialFolderWithoutFolders(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	if _, ok := findSpecialFolder(acc.ID, mail.SpecialUseTrash); ok {
 		t.Fatal("an account with no folders has no Trash")
@@ -313,7 +314,7 @@ func TestFindSpecialFolderWithoutFolders(t *testing.T) {
 }
 
 func TestSendMailWithoutSentFolderStillSucceeds(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	prevSender := mailSender
 	mailSender = &captureSender{}

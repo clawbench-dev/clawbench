@@ -12,8 +12,8 @@ import (
 	"clawbench/internal/mail"
 	"clawbench/internal/mailstore"
 	"clawbench/internal/mailwork"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -580,7 +580,7 @@ func TestServeMail_DatabaseFailureIsReported(t *testing.T) {
 	seedMailAccount(t)
 	seedMailMessage(t, 1)
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 	restore := store.SetDBForTest(db, db)

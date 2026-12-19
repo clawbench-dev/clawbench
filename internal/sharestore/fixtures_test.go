@@ -5,54 +5,13 @@ import (
 	"testing"
 
 	"clawbench/internal/dbschema"
-	"clawbench/internal/model"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
 
-// setupShareTTLDB builds an in-memory database holding every table the share
-// store reads: the three share tables plus the project registry and the
-// session metadata the session-share reads JOIN against.
-func setupShareTTLDB(t *testing.T) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
-	require.NoError(t, err)
-	db.SetMaxOpenConns(1)
-
-	for _, ddl := range []string{
-		store.ProjectsDDL,
-		dbschema.FileSharesDDL,
-		dbschema.SessionSharesDDL,
-		dbschema.LiveNotesDDL,
-		dbschema.ShareViewsDDL,
-	} {
-		_, err = db.Exec(ddl)
-		require.NoError(t, err)
-	}
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS chat_sessions (
-		id TEXT PRIMARY KEY,
-		project_id INTEGER NOT NULL,
-		backend TEXT NOT NULL,
-		title TEXT NOT NULL,
-		agent_name TEXT NOT NULL DEFAULT '',
-		archived INTEGER NOT NULL DEFAULT 0,
-		deleted_at DATETIME
-	)`)
-	require.NoError(t, err)
-
-	cleanup := store.SetDBForTest(db, db)
-	t.Cleanup(cleanup)
-	return db
-}
-
-func withShareTTL(t *testing.T, days int) {
-	t.Helper()
-	orig := model.ConfigInstance
-	t.Cleanup(func() { model.ConfigInstance = orig })
-	model.ConfigInstance.Share.LinkTTLDays = days
-}
-
+// expireRow backdates one share row's expires_at so the "expired" reads can be
+// exercised without waiting.
 func expireRow(t *testing.T, table, keyCol, token string) {
 	t.Helper()
 	_, err := store.WriteExec(

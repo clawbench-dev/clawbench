@@ -9,6 +9,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,7 +52,7 @@ func withFakeCompactBackend(t *testing.T, be ai.AIBackend, err error) {
 // is the only transport compaction supports.
 func setupCompactableGroup(t *testing.T, project string) (groupID, memberID string) {
 	t.Helper()
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
 	}
@@ -162,7 +163,7 @@ func TestCompactGroupMember_BackendErrorSurfaces(t *testing.T) {
 // only place that decides what a compaction stream means, so each case is
 // asserted directly rather than through a full run.
 func TestConsumeCompactEvent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-compact-events"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -284,7 +285,7 @@ func TestConsumeCompactEvent(t *testing.T) {
 
 // TestCurrentMemberUsage covers both sources and the persist-on-read behavior.
 func TestCurrentMemberUsage(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-usage"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -332,7 +333,7 @@ func TestCompactGroupMember_RefusalIsNotSuccess(t *testing.T) {
 // member row's agent_id is authoritative (ResolveAgentID would fall back to the
 // DEFAULT agent for an empty id and compact the wrong context).
 func TestCompactGroupMember_UnknownAgentIsNotCompacted(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-compact-noagent"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -367,7 +368,7 @@ func TestGroupHasCompactingMember_EmptyGroup(t *testing.T) {
 
 // TestActiveMember_AgentIDRequired pins the "no agent binding" rejection.
 func TestActiveMember_AgentIDRequired(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-active-member"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -396,7 +397,7 @@ func TestActiveMember_AgentIDRequired(t *testing.T) {
 // than being reported as "member not found" (the handler maps the two to
 // different statuses).
 func TestActiveMember_ListErrorPropagates(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-active-member-err"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -439,7 +440,7 @@ func TestApplyMemberResumeOverrides_IsUsedByCompaction(t *testing.T) {
 // TestRunMemberCompact_UsesMemberAgent pins the agent id passed to the backend
 // factory: a member row's agent_id is the binding (not the backend name).
 func TestRunMemberCompact_UsesMemberAgent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-compact-agent"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

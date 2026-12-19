@@ -6,13 +6,14 @@ import (
 	dbmig "clawbench/internal/db"
 
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // MigrateGroupMemberDisabled converts the legacy "removed member" representation
 // (archived=1 on a group_member row) into the reversible disabled flag, and must
 // leave every other archived row alone.
 func TestMigrateGroupMemberDisabled(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-disabled-migration"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

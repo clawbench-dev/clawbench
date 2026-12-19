@@ -12,12 +12,13 @@ import (
 
 	"clawbench/internal/mail"
 	"clawbench/internal/mailstore"
+	"clawbench/internal/testfixtures"
 )
 
 // --- accounts: connectivity probe and cleanup ---
 
 func TestTestMailAccount(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 
 	f := newFakeClient()
@@ -82,14 +83,14 @@ func TestProbeFolder(t *testing.T) {
 }
 
 func TestTestMailAccountUnknownID(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	if err := TestMailAccount(context.Background(), 999); err == nil {
 		t.Fatal("expected not-found")
 	}
 }
 
 func TestTestMailAccountDialFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	prev := mailDialer
 	mailDialer = func(context.Context, mail.Account) (mail.Client, error) {
@@ -104,7 +105,7 @@ func TestTestMailAccountDialFailure(t *testing.T) {
 }
 
 func TestDeleteMailAccountAttachmentFilesRemovesDirs(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -131,14 +132,14 @@ func TestDeleteMailAccountAttachmentFilesRemovesDirs(t *testing.T) {
 // --- sync ---
 
 func TestSyncMailAccountUnknownAccount(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	if _, err := SyncMailAccount(context.Background(), 42); err == nil {
 		t.Fatal("expected not-found")
 	}
 }
 
 func TestSyncMailAccountDialFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	prev := mailDialer
 	mailDialer = func(context.Context, mail.Account) (mail.Client, error) {
@@ -160,7 +161,7 @@ func TestSyncMailAccountDialFailure(t *testing.T) {
 }
 
 func TestSyncMailAccountReportsBusy(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	mu := accountSyncLock(acc.ID)
 	mu.Lock()
@@ -173,7 +174,7 @@ func TestSyncMailAccountReportsBusy(t *testing.T) {
 }
 
 func TestSyncMailAccountFolderListFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	f.failOn = "list"
@@ -185,7 +186,7 @@ func TestSyncMailAccountFolderListFailure(t *testing.T) {
 }
 
 func TestFetchOlderMailMessages(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -233,7 +234,7 @@ func TestFetchOlderMailMessages(t *testing.T) {
 // as the estimate the window starts at the n*3 minimum, which on a sparse
 // mailbox needs six widening round trips and can still come up empty.
 func TestFetchOlderMailMessagesPassesUIDNextHint(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -272,7 +273,7 @@ func TestFetchOlderMailMessagesPassesUIDNextHint(t *testing.T) {
 }
 
 func TestFetchOlderMailMessagesEmptyCache(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -294,7 +295,7 @@ func TestFetchOlderMailMessagesEmptyCache(t *testing.T) {
 }
 
 func TestFetchOlderMailMessagesFetchFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -361,7 +362,7 @@ func TestHeaderToRowAndFirstMailAddr(t *testing.T) {
 // --- reader ---
 
 func TestGetMailMessageDetailFetchesBodyAndMarksSeen(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -401,7 +402,7 @@ func TestGetMailMessageDetailFetchesBodyAndMarksSeen(t *testing.T) {
 }
 
 func TestGetMailMessageDetailFetchFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -420,7 +421,7 @@ func TestGetMailMessageDetailFetchFailure(t *testing.T) {
 }
 
 func TestGetMailMessageDetailAlreadyCachedOnlyPushesFlag(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -451,7 +452,7 @@ func TestGetMailMessageDetailAlreadyCachedOnlyPushesFlag(t *testing.T) {
 }
 
 func TestOpenMailAttachmentMaterializesMissingFile(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -498,7 +499,7 @@ func TestOpenMailAttachmentMaterializesMissingFile(t *testing.T) {
 }
 
 func TestOpenMailAttachmentLocalPathIsReused(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -537,7 +538,7 @@ func TestOpenMailAttachmentLocalPathIsReused(t *testing.T) {
 }
 
 func TestOpenMailAttachmentUnknownID(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	if _, _, err := OpenMailAttachment(context.Background(), 123); err == nil {
 		t.Fatal("expected not-found")
 	}
@@ -546,7 +547,7 @@ func TestOpenMailAttachmentUnknownID(t *testing.T) {
 // --- flags / move / delete ---
 
 func TestSetMailMessageFlagsServerFailureKeepsLocalRow(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -572,7 +573,7 @@ func TestSetMailMessageFlagsServerFailureKeepsLocalRow(t *testing.T) {
 }
 
 func TestMoveMailMessageToAnotherFolder(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -600,7 +601,7 @@ func TestMoveMailMessageToAnotherFolder(t *testing.T) {
 }
 
 func TestMoveMailMessageToSameFolderIsNoop(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -620,7 +621,7 @@ func TestMoveMailMessageToSameFolderIsNoop(t *testing.T) {
 }
 
 func TestDeleteMailMessageMovesToTrashWhenAvailable(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -644,7 +645,7 @@ func TestDeleteMailMessageMovesToTrashWhenAvailable(t *testing.T) {
 }
 
 func TestDeleteMailMessagePermanentExpunges(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -668,7 +669,7 @@ func TestDeleteMailMessagePermanentExpunges(t *testing.T) {
 }
 
 func TestDeleteMailMessageWithoutTrashExpunges(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -690,7 +691,7 @@ func TestDeleteMailMessageWithoutTrashExpunges(t *testing.T) {
 // --- compose ---
 
 func TestSendMailCarriesAttachmentsAndDropsDraft(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -753,7 +754,7 @@ func TestSendMailCarriesAttachmentsAndDropsDraft(t *testing.T) {
 // A server that accepts APPEND but never answers it must not hold the send
 // open. The copy is best effort, so the response cannot wait for it.
 func TestSendMailReturnsWithoutWaitingForTheSentCopy(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "Sent", mail.SpecialUseSent)
@@ -811,7 +812,7 @@ func TestSendMailReturnsWithoutWaitingForTheSentCopy(t *testing.T) {
 // imapClient.expungeOne), so the cache has to drop it instead of re-adding it
 // on every sync.
 func TestSyncSkipsMessagesFlaggedDeleted(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -836,7 +837,7 @@ func TestSyncSkipsMessagesFlaggedDeleted(t *testing.T) {
 // The same applies after the fact: a message that gets flagged between two
 // syncs must leave the cache, otherwise it keeps showing up.
 func TestSyncDropsCachedMessageThatBecameDeleted(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -863,7 +864,7 @@ func TestSyncDropsCachedMessageThatBecameDeleted(t *testing.T) {
 // A batch fetched without BODYSTRUCTURE has no attachment flag. Decoding the
 // body is the other way to learn it, so the paperclip must come back.
 func TestBodyDecodeBackfillsHasAttachments(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -902,7 +903,7 @@ func TestBodyDecodeBackfillsHasAttachments(t *testing.T) {
 }
 
 func TestSendMailMissingAttachmentFails(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	prevSender := mailSender
 	mailSender = &captureSender{}
@@ -919,7 +920,7 @@ func TestSendMailMissingAttachmentFails(t *testing.T) {
 }
 
 func TestSendMailSenderFailurePropagates(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	prevSender := mailSender
 	mailSender = failingSender{}
@@ -934,7 +935,7 @@ func TestSendMailSenderFailurePropagates(t *testing.T) {
 }
 
 func TestBuildMailReplyContextModes(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -996,7 +997,7 @@ func TestBuildMailReplyContextModes(t *testing.T) {
 }
 
 func TestBuildMailReplyContextAlreadyPrefixed(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -1028,7 +1029,7 @@ func TestBuildMailReplyContextAlreadyPrefixed(t *testing.T) {
 }
 
 func TestBuildMailReplyContextUnknownMessage(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	if _, err := BuildMailReplyContext(99, "reply"); err == nil {
 		t.Fatal("expected not-found")
 	}
@@ -1052,7 +1053,7 @@ func TestCleanAddressesAndSplitReferences(t *testing.T) {
 }
 
 func TestMailStoreFolderHelpers(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -1085,7 +1086,7 @@ func TestMailStoreFolderHelpers(t *testing.T) {
 }
 
 func TestMailUnreadTotals(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -1108,7 +1109,7 @@ func TestMailUnreadTotals(t *testing.T) {
 }
 
 func TestMailDraftListFiltersByAccount(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	other, err := mailstore.CreateMailAccount(mailstore.MailAccount{
 		Name: "其他", Email: "other@example.com", Username: "other@example.com",
@@ -1143,7 +1144,7 @@ func TestMailDraftListFiltersByAccount(t *testing.T) {
 }
 
 func TestMarkMailFolderReadServerFailureKeepsLocal(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -1177,7 +1178,7 @@ func TestMarkMailFolderReadServerFailureKeepsLocal(t *testing.T) {
 // --- worker ---
 
 func TestMailSyncWorkerTicksEnabledAccountsOnly(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	enabled := newTestAccount(t)
 	disabled, err := mailstore.CreateMailAccount(mailstore.MailAccount{
 		Name: "停用", Email: "off@example.com", Username: "off@example.com",
@@ -1218,7 +1219,7 @@ func TestMailSyncWorkerTicksEnabledAccountsOnly(t *testing.T) {
 }
 
 func TestMailSyncWorkerStartStopIsIdempotent(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 
 	w := &MailSyncWorker{
 		stopCh:   make(chan struct{}),

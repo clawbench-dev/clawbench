@@ -11,6 +11,7 @@ import (
 	"clawbench/internal/mailstore"
 	"clawbench/internal/mailwork"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 )
 
 // appendInboxHeader adds one unseen message to the fake INBOX and keeps the
@@ -66,7 +67,7 @@ func waitForFires(t *testing.T, fired *firedList, want int) {
 // the first sync is history, a read-elsewhere message is not news, and a
 // non-inbox folder is not "new mail".
 func TestSyncMailAccount_NotifiesOnlyNewUnseenInboxMail(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -141,7 +142,7 @@ func TestSyncMailAccount_NotifiesOnlyNewUnseenInboxMail(t *testing.T) {
 // LastSeenUID at 0, so a "LastSeenUID == 0 means first sync" test would treat
 // the first message ever received as history and never announce it.
 func TestSyncMailAccount_NotifiesFirstMailInAnInitiallyEmptyInbox(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -242,7 +243,7 @@ func TestSyncMailAccount_UIDValidityResetDoesNotNotify(t *testing.T) {
 // mail.notify off the same new mail syncs and counts as unread, but produces
 // no notification and no push.
 func TestSyncMailAccount_MailNotifySwitchSilences(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	model.ConfigInstance.Mail.Notify = false
 	acc := newTestAccount(t)
 	f := newFakeClient()
@@ -333,7 +334,7 @@ func TestRenderMailNotification_TruncatesLongList(t *testing.T) {
 // delivered in the same second) must fall back to the higher row id instead of
 // whatever order the sync happened to return.
 func TestNotifyNewInboxMail_NewestTieBreaksOnID(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	origEnabled, origNotify := model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify
 	model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify = true, true
 	t.Cleanup(func() {
@@ -357,7 +358,7 @@ func TestNotifyNewInboxMail_NewestTieBreaksOnID(t *testing.T) {
 // A batch where every message was read elsewhere is not news: nothing may be
 // stored, and no title/body is rendered for it.
 func TestNotifyNewInboxMail_AllSeenIsNotNews(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	origEnabled, origNotify := model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify
 	model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify = true, true
 	t.Cleanup(func() {

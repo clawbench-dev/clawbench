@@ -6,6 +6,7 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ import (
 // it is mid-turn. Missing it would let a deletion rewrite the identity of a
 // member that is speaking right now.
 func TestAgentHasRunningSessions_SeesActiveGroupMember(t *testing.T) {
-	db, err := InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(func() {
@@ -171,7 +172,7 @@ func TestCanReuseNativeSession_NilAgents(t *testing.T) {
 // gone has no identity to copy. It must be skipped, not cleared and not turned
 // into an error.
 func TestRecomputeGroupIdentityTx_NoMembersLeft(t *testing.T) {
-	db, err := InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(func() {
@@ -201,7 +202,7 @@ func TestRecomputeGroupIdentityTx_NoMembersLeft(t *testing.T) {
 // to nobody and impossible to clean up. The fixture below accepts such a write,
 // so a missing guard would be caught as a stray row.
 func TestWriteTakeoverNotices_SkipsEmptySessionID(t *testing.T) {
-	db, err := InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(func() {

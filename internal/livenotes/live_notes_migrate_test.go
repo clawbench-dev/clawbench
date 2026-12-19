@@ -9,6 +9,7 @@ import (
 	"clawbench/internal/db"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,7 +86,7 @@ func TestSchema_LiveNotesMigration_FromOldSchema(t *testing.T) {
 	require.NoError(t, db.InitDB(), "an upgrade must not fail on the live_notes indexes")
 	defer store.Close()
 
-	cols := getTableColumns(t, store.UnsafeDBForTest(), "live_notes")
+	cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "live_notes")
 	assert.Contains(t, cols, "started_at")
 	assert.Contains(t, cols, "ended_at")
 	assert.Contains(t, cols, "dir_name")

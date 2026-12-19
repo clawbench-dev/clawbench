@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"clawbench/internal/dbschema"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // A backend app calls these routes with its own token, and the token must carry
@@ -23,7 +23,7 @@ func TestServeAppNotify_TokenWithoutCapabilityIsRefused(t *testing.T) {
 	_, reg := setupAppHost(t)
 	frontendApp(t, reg, `[]`) // no notify.write
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestServeAppNotify_TokenWithCapabilityIsAccepted(t *testing.T) {
 	_, reg := setupAppHost(t)
 	frontendApp(t, reg, `["notify.write"]`)
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}

@@ -4,11 +4,12 @@ import (
 	"testing"
 
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // InitDB 必须为 chat_sessions 加上 agent_avatar 列（幂等）。
 func TestInitDB_AddsAgentAvatarColumn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	var cnt int
 	if err := store.ReadDB().QueryRow(
 		"SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='agent_avatar'",
@@ -22,7 +23,7 @@ func TestInitDB_AddsAgentAvatarColumn(t *testing.T) {
 
 // 重复调用 InitDB 不报错（守卫式迁移）。
 func TestInitDB_AgentAvatarMigrationIdempotent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	if err := InitDB(); err != nil {
 		t.Fatalf("second InitDB: %v", err)
 	}
@@ -30,7 +31,7 @@ func TestInitDB_AgentAvatarMigrationIdempotent(t *testing.T) {
 
 // InitDB 必须给 agents 加上头像来源列（style/seed），供选择器重新打开。
 func TestInitDB_AddsAgentAvatarProvenanceColumns(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	for _, col := range []string{"avatar_style", "avatar_seed"} {
 		var cnt int
 		if err := store.ReadDB().QueryRow(

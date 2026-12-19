@@ -7,12 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/dbschema"
 	"clawbench/internal/mail"
 	"clawbench/internal/mailstore"
 	"clawbench/internal/mailwork"
-	"clawbench/internal/model"
-	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -25,33 +22,6 @@ import (
 //
 // Same reasoning as session_share_helpers_test.go: the copy is deliberate and
 // only carries what these tests reach for.
-
-func setupMailDB(t *testing.T) {
-	t.Helper()
-	db, err := InitInMemoryDB()
-	if err != nil {
-		t.Fatalf("init db: %v", err)
-	}
-	for _, ddl := range []string{dbschema.MailDDL, dbschema.MailTaskTriggerDDL, dbschema.NotificationsDDL} {
-		if _, err := db.Exec(ddl); err != nil {
-			t.Fatalf("ddl: %v", err)
-		}
-	}
-	cleanup := store.SetDBForTest(db, db)
-	prevDataDir := model.DataDir
-	model.DataDir = t.TempDir()
-	prevConfig := model.ConfigInstance
-	model.ConfigInstance.Mail.Enabled = true
-	model.ConfigInstance.Mail.Notify = true
-	model.ConfigInstance.Mail.SyncWindow = 100
-	model.ConfigInstance.Mail.BodyPrefetch = 10
-	t.Cleanup(func() {
-		cleanup()
-		_ = db.Close()
-		model.DataDir = prevDataDir
-		model.ConfigInstance = prevConfig
-	})
-}
 
 func newTestAccount(t *testing.T) mailstore.MailAccount {
 	t.Helper()

@@ -18,6 +18,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // setupAppHost 装配一个临时数据目录下的应用托管，测试结束自动清理。
@@ -821,7 +822,7 @@ func TestServeAppDelete_RemovesAppTasks(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "bye", `{"id":"bye","name":"Bye","kind":"frontend"}`)
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}

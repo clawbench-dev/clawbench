@@ -30,6 +30,7 @@ import (
 	"clawbench/internal/platform"
 	"clawbench/internal/platform/source"
 	"clawbench/internal/service"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,7 +60,7 @@ func setupAgentTestEnv(t *testing.T) func() {
 	origAgentList := model.AgentList
 
 	// Init in-memory SQLite
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 
@@ -1356,7 +1357,7 @@ func TestAgentPatch_PatchAgentDBError(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Create a closed DB that will return errors on Exec
-	closedDB, err := service.InitInMemoryDB()
+	closedDB, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	_ = closedDB.Close()
 

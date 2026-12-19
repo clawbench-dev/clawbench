@@ -8,6 +8,7 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // A proofread run chunks a long transcript and asks the agent once per chunk.
@@ -16,7 +17,7 @@ import (
 // revise failed" leaves them guessing.
 func TestReviseLiveNotesTranscriptWithAgent_NamesTheFailingChunk(t *testing.T) {
 	rec := newEndpointRecorder(t, "x")
-	withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	// Two chunks' worth of transcript, so the failure lands inside the loop
 	// rather than on the final assembly.
@@ -40,7 +41,7 @@ func TestReviseLiveNotesTranscriptWithAgent_NamesTheFailingChunk(t *testing.T) {
 func TestReviseLiveNotesTranscriptWithAgent_RejectsAnUnparseableChunk(t *testing.T) {
 	// A model that echoes the transcript back has no pairs to apply.
 	rec := newEndpointRecorder(t, "这是原文的复述，没有箭头。")
-	withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	_, err := reviseLiveNotesTranscriptWithAgent(context.Background(), LiveNotesReviseInput{
 		Segments: liveNoteSegmentsForAgent("讨论配置加载器的实现。"),
@@ -58,7 +59,7 @@ func TestReviseLiveNotesTranscriptWithAgent_RejectsAnUnparseableChunk(t *testing
 // proofread, and a round trip would only cost time.
 func TestReviseLiveNotesTranscriptWithAgent_EmptyTranscriptSkipsTheModel(t *testing.T) {
 	rec := newEndpointRecorder(t, "a => b")
-	withBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, rec.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	_, err := reviseLiveNotesTranscriptWithAgent(context.Background(), LiveNotesReviseInput{
 		Segments: nil,

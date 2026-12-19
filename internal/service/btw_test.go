@@ -15,6 +15,7 @@ import (
 	"clawbench/internal/builtintask"
 	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +29,7 @@ import (
 // stop covering the "no tools" contract.
 func withBtwAgent(t *testing.T, baseURL string) {
 	t.Helper()
-	withBuiltinAgent(t, baseURL, model.ToolPolicy{})
+	testfixtures.WithBuiltinAgent(t, baseURL, model.ToolPolicy{})
 }
 
 // sseAnswer is a one-round SSE reply in the OpenAI streaming format, which is
@@ -143,7 +144,7 @@ func TestAnswerBtwQuestion_EmptyQuestion(t *testing.T) {
 func TestAnswerBtwQuestion_ModelNotConfigured(t *testing.T) {
 	_, cleanup := setupRecommendTest(t)
 	defer cleanup()
-	withAgentMap(t)
+	testfixtures.WithAgentMap(t)
 
 	// No agent row at all: there is no endpoint to ask.
 	_, err := AnswerBtwQuestion(context.Background(), "sess", "why?")
@@ -160,7 +161,7 @@ func TestAnswerBtwQuestion_ModelNotConfigured(t *testing.T) {
 func TestAnswerBtwQuestion_AgentWithoutProvider(t *testing.T) {
 	_, cleanup := setupRecommendTest(t)
 	defer cleanup()
-	withAgentMap(t)
+	testfixtures.WithAgentMap(t)
 	model.Agents[builtintask.BuiltinAgentID] = &model.Agent{
 		ID: builtintask.BuiltinAgentID, Name: "Btw No Provider", Backend: builtintask.BuiltinAgentID,
 	}

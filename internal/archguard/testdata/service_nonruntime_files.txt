@@ -87,7 +87,6 @@ internal/service/task_cleanup.go
 internal/service/task_script.go
 internal/service/task_script_unix.go
 internal/service/task_script_windows.go
-internal/service/testutil.go
 internal/service/thinking.go
 internal/service/thinking_blank_migrate.go
 internal/service/thinking_migrate.go
