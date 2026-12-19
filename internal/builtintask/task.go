@@ -165,17 +165,19 @@ func runBuiltinAgentTask(ctx context.Context, task BuiltinAgentTask, onEvent fun
 		return "", agentcore.RunResult{}, err
 	}
 
-	client, modelID, err := builtinAgentClientForModel(agent, task.Model)
+	client, modelID, provider, err := builtinAgentClientForModel(agent, task.Model)
 	if err != nil {
 		return "", agentcore.RunResult{}, err
 	}
 
 	// A caller that sets no budget must not fall through to the provider's
 	// default: that default is often smaller than one reasoning round, and the
-	// endpoint then cuts the answer off. Same rule as the chat path.
+	// endpoint then cuts the answer off. Same rule as the chat path — and the
+	// number comes from the provider row being called, since the same model id
+	// is published with different limits by different providers.
 	maxOut := task.MaxOutputTokens
 	if maxOut <= 0 {
-		maxOut = model.OutputTokenBudget(modelID)
+		maxOut = model.OutputTokenBudgetForProvider(provider, modelID)
 	}
 
 	spec := agentcore.Spec{
@@ -239,7 +241,8 @@ func contextWindowFor(override int, modelID string) int {
 // would produce answers the user cannot account for ("why is this minutes
 // document written by a model I never chose?").
 func BuiltinAgentClient(agent *model.Agent) (llm.Client, string, error) {
-	return builtinAgentClientForModel(agent, "")
+	client, modelID, _, err := builtinAgentClientForModel(agent, "")
+	return client, modelID, err
 }
 
 // builtinAgentClientForModel is builtinAgentClient with an optional model
@@ -250,20 +253,23 @@ func BuiltinAgentClient(agent *model.Agent) (llm.Client, string, error) {
 // The override must name a model the bound provider serves — the same rule the
 // agent's own default follows — so a stale id is a clear error rather than a
 // request the endpoint refuses.
-func builtinAgentClientForModel(agent *model.Agent, modelOverride string) (llm.Client, string, error) {
+//
+// The resolved provider row is returned too: callers need it for values that
+// belong to the endpoint rather than to the model id (the output budget).
+func builtinAgentClientForModel(agent *model.Agent, modelOverride string) (llm.Client, string, *model.Provider, error) {
 	override := strings.TrimSpace(modelOverride)
 	// A scoped override names its own provider, so the agent's binding is not
 	// required: the run calls the provider the user picked for that task.
 	_, _, scoped := model.ParseProviderScopedModelID(override)
 	if !scoped && agent.Provider() == nil {
-		return nil, "", fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
+		return nil, "", nil, fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
 	}
 	modelID := agent.DefaultModelID()
 	if override != "" {
 		modelID = override
 	}
 	if modelID == "" {
-		return nil, "", fmt.Errorf("%s", serviceMessage("BuiltinNoModel"))
+		return nil, "", nil, fmt.Errorf("%s", serviceMessage("BuiltinNoModel"))
 	}
 	// A task has no per-request override, so its model is the agent's default —
 	// which may name another provider (the picker stores provider-scoped ids).
@@ -271,7 +277,7 @@ func builtinAgentClientForModel(agent *model.Agent, modelOverride string) (llm.C
 	// instead of asking the bound provider for a model it never served.
 	provider, bareModelID := agent.ResolveProviderForModel(modelID)
 	if provider == nil {
-		return nil, "", fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
+		return nil, "", nil, fmt.Errorf("%s", serviceMessage("BuiltinNoProvider"))
 	}
 	modelID = bareModelID
 	client, err := llm.New(llm.Config{
@@ -284,7 +290,7 @@ func builtinAgentClientForModel(agent *model.Agent, modelOverride string) (llm.C
 		PresetID:       provider.PresetID,
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
-	return client, modelID, nil
+	return client, modelID, provider, nil
 }

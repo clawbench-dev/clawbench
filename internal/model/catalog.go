@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -183,16 +184,21 @@ func CatalogModelsForPreset(presetID string) []AgentModel {
 	return out
 }
 
-// CatalogOutputLimitForModel returns the maximum output tokens the catalog
+// CatalogOutputLimitForModel returns the output-token limit the catalog
 // publishes for a model id, or 0 when the snapshot has no entry for it.
 //
-// The match is by model id alone, across every provider in the snapshot: the
-// caller may be a BYOK / custom endpoint whose provider has no catalog entry of
-// its own (a local proxy, say), yet the same model id carries the same limit
-// wherever it is served. When several providers disagree the largest limit
-// wins — callers use this as a CEILING for a request, and asking for less than
-// the model supports only costs quality, while asking for more is a hard API
-// error.
+// The match is by model id alone, across every provider in the snapshot, and
+// when several providers disagree the SMALLEST limit wins — the same rule
+// ModelContextWindow uses, for the same reason: the value is a ceiling for a
+// request, and an endpoint asked for more than it serves answers with a hard
+// 400. Taking the largest instead sent max_tokens=1048576 to opencode.ai
+// because one unrelated provider in the snapshot publishes that number for the
+// same model id; the endpoint serves 384000 and refused every turn with
+// "[400001] request parameters are malformed".
+//
+// This is the fallback for callers that do not know which provider ROW serves
+// the model. A caller that has the row uses CatalogOutputLimitForProvider,
+// which reads that endpoint's own number first.
 //
 // The value is a static published number, not a live capability probe: no
 // provider's /v1/models response carries it (they return id/name/created only,
@@ -203,15 +209,87 @@ func CatalogOutputLimitForModel(modelID string) int {
 	if cat == nil || modelID == "" {
 		return 0
 	}
+	bare := bareModelID(cat, modelID)
 	limit := 0
 	for _, p := range cat.Providers {
 		for _, m := range p.Models {
-			if m.ID == modelID && m.Output > limit {
+			if m.ID != bare || m.Output <= 0 {
+				continue
+			}
+			if limit == 0 || m.Output < limit {
 				limit = m.Output
 			}
 		}
 	}
 	return limit
+}
+
+// CatalogOutputLimitForProvider returns the output-token limit the catalog
+// publishes for modelID at one provider ROW, or 0 when it cannot name one for
+// that endpoint.
+//
+// The provider row is the authority. presetID is the models.dev provider id the
+// row was created from and names the catalog entry exactly; a hand-written row
+// has none, so the endpoint's host is matched instead (the path is written by
+// hand and differs from the catalog's). Several catalog providers can share a
+// host — opencode and opencode-go both live on opencode.ai — and their numbers
+// can disagree, so the SMALLEST limit among them is the only safe answer.
+//
+// Zero means "no provider-specific answer"; the caller falls back to
+// CatalogOutputLimitForModel.
+func CatalogOutputLimitForProvider(presetID, baseURL, modelID string) int {
+	cat := CatalogSnapshot()
+	if cat == nil || modelID == "" {
+		return 0
+	}
+	bare := bareModelID(cat, modelID)
+	if id := strings.ToLower(strings.TrimSpace(presetID)); id != "" {
+		if p, ok := cat.Providers[id]; ok {
+			if n := providerOutputLimit(p, bare); n > 0 {
+				return n
+			}
+		}
+	}
+	host := hostOf(baseURL)
+	if host == "" {
+		return 0
+	}
+	limit := 0
+	for _, p := range cat.Providers {
+		if hostOf(p.BaseURL) != host {
+			continue
+		}
+		n := providerOutputLimit(p, bare)
+		if n <= 0 {
+			continue
+		}
+		if limit == 0 || n < limit {
+			limit = n
+		}
+	}
+	return limit
+}
+
+// providerOutputLimit reads one model's published output limit out of one
+// catalog provider.
+func providerOutputLimit(p CatalogProvider, modelID string) int {
+	for _, m := range p.Models {
+		if m.ID == modelID {
+			return m.Output
+		}
+	}
+	return 0
+}
+
+// hostOf returns the lower-cased host of an endpoint URL, or "" when the value
+// is not a URL. Only the host is compared: a hand-written row's path differs
+// from the catalog's.
+func hostOf(baseURL string) string {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 // OutputTokenBudget is the max_tokens to request for one model call on modelID
@@ -234,9 +312,41 @@ func CatalogOutputLimitForModel(modelID string) int {
 // need it stops earlier.
 func OutputTokenBudget(modelID string) int {
 	if limit := CatalogOutputLimitForModel(modelID); limit > 0 {
-		return limit
+		return clampOutputToWindow(limit, modelID)
 	}
 	return DefaultOutputTokenBudget
+}
+
+// OutputTokenBudgetForProvider is OutputTokenBudget for a concrete provider
+// row: the number THAT endpoint publishes for the model, falling back to the
+// model-level minimum and finally to DefaultOutputTokenBudget.
+//
+// The distinction is not cosmetic. The same model id is published by dozens of
+// providers whose limits disagree (64000 … 1048576 for one id today), so a
+// lookup across all of them cannot produce a number any particular endpoint is
+// known to accept — only the provider row being called can.
+func OutputTokenBudgetForProvider(p *Provider, modelID string) int {
+	if p == nil {
+		return OutputTokenBudget(modelID)
+	}
+	limit := CatalogOutputLimitForProvider(p.PresetID, p.BaseURL, modelID)
+	if limit <= 0 {
+		return OutputTokenBudget(modelID)
+	}
+	return clampOutputToWindow(limit, modelID)
+}
+
+// clampOutputToWindow bounds an output budget by the model's context window.
+//
+// Some catalog entries publish an output limit EQUAL to the window (1048576 for
+// a 1048576 window today), which no endpoint accepts as max_tokens — the window
+// covers the input as well, so a request can never ask for more output than the
+// whole conversation may hold.
+func clampOutputToWindow(limit int, modelID string) int {
+	if window := ModelContextWindow(modelID); window > 0 && limit > window {
+		return window
+	}
+	return limit
 }
 
 // DefaultOutputTokenBudget is what a model with no catalog entry gets.

@@ -119,3 +119,77 @@ func TestModelTokenWindow_ResolvesPickerIds(t *testing.T) {
 	require.Zero(t, ModelTokenWindow("p6:never-heard-of"))
 	require.Zero(t, ModelTokenWindow(""))
 }
+
+// TestCatalogOutputLimitForProvider pins the query that read ONE provider row's
+// published output limit.
+//
+// The model id alone is not enough: dozens of providers publish the same id with
+// limits that disagree (64000 … 1048576 in today's snapshot), so the endpoint
+// being called is the only entry whose number it is known to accept. The preset
+// id names that entry exactly; a hand-written row has none, so its host is
+// matched (the path is written by hand), and when several providers share a host
+// the smallest limit wins.
+func TestCatalogOutputLimitForProvider(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "opencode-go", BaseURL: "https://opencode.ai/inference/go/openai/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 384000, Context: 1000000}}},
+		{ID: "opencode", BaseURL: "https://opencode.ai/inference/openai/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 300000, Context: 1000000}}},
+		{ID: "digitalocean", BaseURL: "https://inference.do-ai.run/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 1048576, Context: 1048576}}},
+	})
+
+	// A hand-written row with no preset id: the host decides, and both
+	// opencode entries live on it, so the smaller limit is the safe answer.
+	require.Equal(t, 300000,
+		CatalogOutputLimitForProvider("", "https://opencode.ai/zen/go", "deepseek"))
+
+	// A preset names its catalog entry exactly, even when others disagree.
+	require.Equal(t, 1048576,
+		CatalogOutputLimitForProvider("digitalocean", "https://inference.do-ai.run/v1", "deepseek"))
+	require.Equal(t, 384000,
+		CatalogOutputLimitForProvider("opencode-go", "https://opencode.ai/inference/go/openai/v1", "deepseek"))
+
+	// A host the catalog does not know and no preset: no provider-specific
+	// answer, and the caller falls back to the model-level minimum.
+	require.Zero(t, CatalogOutputLimitForProvider("", "http://127.0.0.1:18321/v1", "deepseek"))
+	require.Zero(t, CatalogOutputLimitForProvider("", "http://[::1", "deepseek"),
+		"a malformed base URL names no host, so no provider")
+	require.Zero(t, CatalogOutputLimitForProvider("", "", "deepseek"))
+	require.Zero(t, CatalogOutputLimitForProvider("opencode-go", "", "never-heard-of"))
+}
+
+// TestOutputTokenBudgetForProvider pins the fix for a turn that failed on every
+// attempt: the request carried max_tokens=1048576 because the lookup took the
+// LARGEST number published for the model id anywhere in the snapshot
+// (digitalocean 1048576), while opencode.ai — the endpoint really called —
+// serves 384000 and answered "[400001] request parameters are malformed".
+func TestOutputTokenBudgetForProvider(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "opencode-go", BaseURL: "https://opencode.ai/inference/go/openai/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 384000, Context: 1000000}}},
+		{ID: "digitalocean", BaseURL: "https://inference.do-ai.run/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 1048576, Context: 1048576}}},
+	})
+
+	opencode := &Provider{BaseURL: "https://opencode.ai/zen/go"}
+	require.Equal(t, 384000, OutputTokenBudgetForProvider(opencode, "deepseek"),
+		"the endpoint's own limit, not the largest published for the model id")
+
+	require.Equal(t, 384000, OutputTokenBudgetForProvider(nil, "deepseek"),
+		"no provider row falls back to the model-level minimum")
+
+	require.Equal(t, DefaultOutputTokenBudget,
+		OutputTokenBudgetForProvider(&Provider{BaseURL: "http://127.0.0.1:18321/v1"}, "never-heard-of"),
+		"an unknown model keeps the conservative fallback")
+
+	// A published limit larger than the model's window is clamped: the window
+	// covers input + output, so a request cannot ask for more output than the
+	// whole conversation may hold.
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "tiny", BaseURL: "https://tiny.example/v1",
+			Models: []CatalogModel{{ID: "m", Output: 999999, Context: 32000}}},
+	})
+	require.Equal(t, 32000,
+		OutputTokenBudgetForProvider(&Provider{PresetID: "tiny", BaseURL: "https://tiny.example/v1"}, "m"))
+}

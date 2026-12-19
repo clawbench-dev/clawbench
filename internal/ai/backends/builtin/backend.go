@@ -403,6 +403,16 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		return agentcore.Spec{}, err
 	}
 
+	// The output budget belongs to the ENDPOINT, not to the model id: the same
+	// id is published by dozens of providers whose limits disagree (64000 …
+	// 1048576), and only the endpoint we are calling knows its own number.
+	// Resolve the same id buildClient resolved so the two agree on the provider.
+	budgetModel := req.Model
+	if budgetModel == "" {
+		budgetModel = agent.DefaultModelID()
+	}
+	provider, _ := agent.ResolveProviderForModel(budgetModel)
+
 	// One pass builds the messages AND the parallel id list. An assistant turn
 	// with tool calls expands into two messages, so two independent loops would
 	// drift and make a compaction boundary cover the wrong stored turn.
@@ -479,10 +489,13 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// empty mode (background task, older client) leaves the grant as-is.
 		Policy:         policy,
 		ThinkingEffort: req.ThinkingEffort,
-		// A reply budget derived from the model, not the provider default: a
-		// reasoning model spends it on thinking first, and an unset max_tokens
-		// is where "the answer stops mid-sentence" came from.
-		MaxOutputTokens: model.OutputTokenBudget(modelID),
+		// A reply budget derived from the model's provider, not the provider
+		// default: a reasoning model spends it on thinking first, and an unset
+		// max_tokens is where "the answer stops mid-sentence" came from. The
+		// number comes from the provider row being called — a lookup across
+		// every provider once asked opencode.ai for 1048576 against its 384000
+		// limit and every turn failed with a 400.
+		MaxOutputTokens: model.OutputTokenBudgetForProvider(provider, modelID),
 		// The window comes from the model catalog. Zero means "unknown", which
 		// disables compaction rather than guessing: compacting a conversation
 		// that fits loses information for nothing.
