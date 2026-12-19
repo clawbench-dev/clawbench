@@ -123,7 +123,7 @@ func runMinutesJob(t *testing.T, title string) (project string, note livenotes.L
 
 	require.Eventually(t, func() bool {
 		n, ok, err := livenotes.GetLiveNote(room.Token())
-		return err == nil && ok && n.Status == livenotes.LiveNotesStatusReady
+		return err == nil && ok && strings.TrimSpace(n.Minutes) != ""
 	}, 10*time.Second, 20*time.Millisecond, "the background job must finish")
 
 	note, ok, err := livenotes.GetLiveNote(room.Token())
@@ -222,7 +222,7 @@ func TestMinutesJobKeepsARenameMadeWhileItRuns(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		n, ok, err := livenotes.GetLiveNote(room.Token())
-		return err == nil && ok && n.Status == livenotes.LiveNotesStatusReady
+		return err == nil && ok && strings.TrimSpace(n.Minutes) != ""
 	}, 10*time.Second, 20*time.Millisecond, "the background job must finish")
 
 	note, ok, err := livenotes.GetLiveNote(room.Token())

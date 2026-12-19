@@ -476,7 +476,9 @@ func cleanWebDAV(raw map[string]any) bool {
 		delete(dav, "username")
 		changed = true
 	}
-	if _, hasEnabled := dav["enabled"]; !hasEnabled && strings.TrimSpace(toString(dav["root"])) != "" {
+	// root 非空就算「配过目录」——与默认值函数历史上的判据一致（它比的就是
+	// 未裁剪的 Root == ""），不要在这里 TrimSpace：纯空白的 root 以前也算配过。
+	if _, hasEnabled := dav["enabled"]; !hasEnabled && toString(dav["root"]) != "" {
 		dav["enabled"] = false
 		changed = true
 	}

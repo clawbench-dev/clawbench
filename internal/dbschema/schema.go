@@ -124,13 +124,10 @@ CREATE TABLE IF NOT EXISTS live_notes (
 	token TEXT PRIMARY KEY,
 	project_id INTEGER NOT NULL DEFAULT 0,
 	title TEXT NOT NULL DEFAULT '',
-	status TEXT NOT NULL DEFAULT 'idle',
+	-- minutes / revised are the CONTENT; the job status and the error live in
+	-- live_notes_artifacts, one row per artifact.
 	minutes TEXT NOT NULL DEFAULT '',
-	error TEXT NOT NULL DEFAULT '',
-	file_path TEXT NOT NULL DEFAULT '',
 	revised TEXT NOT NULL DEFAULT '',
-	revise_status TEXT NOT NULL DEFAULT 'idle',
-	revise_error TEXT NOT NULL DEFAULT '',
 	started_at INTEGER NOT NULL DEFAULT 0,
 	ended_at INTEGER NOT NULL DEFAULT 0,
 	dir_name TEXT NOT NULL DEFAULT '',

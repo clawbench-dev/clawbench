@@ -16,9 +16,9 @@ type namedDataMigration struct {
 //
 // ⚠️ 名字一旦发布不得再改：改了等于让所有已升级的库重跑一次全表扫描。
 //
-// 不在这张表里的迁移：加列 / 建索引 / 删列等「形状」迁移由
-// pragma_table_info / sqlite_master 探针驱动（自愈，见 InitDB 与
-// retiredColumns），不记账。
+// 不在下面这张表里的迁移分两类，索引见本文件末尾的 shapeMigrations——它们
+// 由 pragma_table_info / sqlite_master 探针驱动（自愈，不记账），仍住在
+// schema_init.go 与各 migrate*.go 里。
 var dataMigrations = []namedDataMigration{
 	// 从 chat_history.content 里把内嵌的 metadata 抽进 chat_metadata。
 	{migMetadataFromContent, MigrateMetadataFromContent},
@@ -43,6 +43,13 @@ var dataMigrations = []namedDataMigration{
 	{migChatPreviews, MigrateChatMessagePreviews},
 	// 删掉已下线的阅读摘要表。
 	{migDropChatSummaries, dropChatSummariesTable},
+	// 把 files 列里残留的旧形状（裸路径字符串数组）改写成 FileEntry 数组。
+	// 读端已不再接受旧形状：不解码会让老消息的附件消失，上传清理还会把
+	// 仍被引用的文件当成孤儿删掉。
+	{migLegacyFilesColumn, MigrateLegacyFilesColumn},
+	// 把会议旧的状态列(status/error/revise_status/revise_error/file_path)回填进
+	// live_notes_artifacts。必须排在 dropRetiredColumns 之前——那一步会把这几列删掉。
+	{migLiveNoteArtifactSt, MigrateLiveNotesArtifactStates},
 	// 把任务的事件订阅从「裸写法」（opened）改成带种类的新写法
 	// （issue.opened / pr.opened）；"pr.pipeline_done" 改回裸键。
 	{migForgeEventKeys, MigrateForgeEventKeys},
@@ -62,4 +69,67 @@ func runDataMigrations() {
 	for _, m := range dataMigrations {
 		runOnce(m.name, m.run)
 	}
+}
+
+// shapeMigrations 是「按结构探针驱动」的那批迁移的索引——它们**不记账**：
+// 探针本身就是判据（列/索引在不在），半途中断下次启动会接着做完。列在这里
+// 是为了让「升级会对数据库做什么」在本文件里一处看全；真正的调用点在
+// InitDB（schema_init.go）里按固定顺序发生，顺序即契约。
+//
+// 新增一条形状迁移：写好函数、在 InitDB 里调用、并在下面补一行说明。
+var shapeMigrations = []struct {
+	fn     string // function name (in internal/db)
+	probe  string // what tells the migration it has already run
+	reason string // what it turns into what
+}{
+	{
+		fn:     "migrateProjectsToIDs",
+		probe:  "the project_path columns (SQLite needs its indexes dropped before a DROP COLUMN)",
+		reason: "projects move from path-keyed to integer-id-keyed: create rows, rewrite values in place, rebuild constrained tables",
+	},
+	{
+		fn:     "migrateSessionSharesToIDOnly",
+		probe:  "session_shares.payload column",
+		reason: "session shares stop freezing a JSON snapshot and store only the message id list (old rows discarded)",
+	},
+	{
+		fn:     "MigrateNotificationSubjects",
+		probe:  "notifications.subject_id column plus the five per-kind columns",
+		reason: "the five per-kind identity columns are folded into the single subject_id column and dropped",
+	},
+	{
+		fn:     "migrateChatMetadataLedger",
+		probe:  "chat_metadata's foreign key definition (table rebuilt without it)",
+		reason: "the usage ledger outlives chat_history and gains its attribution columns",
+	},
+	{
+		fn:     "migrateLegacyAgentPrompts",
+		probe:  "agents.system_prompt column",
+		reason: "drop the old composed prompt column (the prompt is composed at read time)",
+	},
+	{
+		fn:     "migrateLegacyAgentCapabilityColumns",
+		probe:  "the six dead ACP state columns on agents",
+		reason: "drop ACP state columns that are no longer read or written",
+	},
+	{
+		fn:     "migrateQueuedMessagesToOwnTable",
+		probe:  "chat_history.queue_id / queued columns",
+		reason: "queued messages move out of chat_history into queued_messages",
+	},
+	{
+		fn:     "migrateQuickProjectScope",
+		probe:  "terminal_quick_commands / chat_quick_send project_id columns",
+		reason: "quick commands and quick send gain a project scope column",
+	},
+	{
+		fn:     "migrateChatThinkingSeq",
+		probe:  "chat_thinking.seq column",
+		reason: "incremental thinking persistence: rebuild the table with a seq column (old rows become seq=0)",
+	},
+	{
+		fn:     "dropRetiredColumns",
+		probe:  "a pragma_table_info check per column in retiredColumns",
+		reason: "drop columns the DDL no longer declares (last step: earlier migrations may still touch them)",
+	},
 }

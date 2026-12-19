@@ -61,7 +61,7 @@ func TestRevokeAllShares_ReportsEveryKindIndependently(t *testing.T) {
 		require.NoError(t, err)
 	}
 	// A meeting that was never published must not be counted as revoked.
-	_, err := db.Exec(`INSERT INTO live_notes (token, project_id, title, status, share_enabled) VALUES ('unpublished', 1, 'M', 'ready', 0)`)
+	_, err := db.Exec(`INSERT INTO live_notes (token, project_id, title, share_enabled) VALUES ('unpublished', 1, 'M', 0)`)
 	require.NoError(t, err)
 
 	res, err := sharestore.RevokeAllShares()

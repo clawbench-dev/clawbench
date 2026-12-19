@@ -3,8 +3,9 @@
 // 每个转换都在启动时跑一次、当场改写磁盘，之后读数据的代码只认一种写法，
 // 业务代码里不再有「旧格式」分数支。启动时按固定顺序发生三处，main 只调这里：
 //
-//  1. RunFiles     数据目录确定之后、读 config.yaml 之前：旧目录布局搬移、
-//     主密钥文件（裸 32 字节 → JSON key set）归一
+//  1. RunFiles     数据目录确定、实例锁拿到之后、读 config.yaml 之前：旧目录
+//     布局搬移、主密钥文件（裸 32 字节 → JSON key set）归一、应用清单旧单张
+//     card 写法改写成 cards 数组
 //  2. CleanConfig  读到 config.yaml 之后：旧键搬迁与废弃键删除，规则在
 //     internal/cfgmigrate
 //  3. 数据库        service.InitDB：建表、列探针与具名数据迁移，规则在
@@ -14,28 +15,42 @@
 package bootmigrate
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"clawbench/internal/cfgmigrate"
 	"clawbench/internal/secretstore"
 )
 
+// appManifestFileName 是应用目录里清单的文件名（与 internal/apphost 的
+// ManifestFileName 一致；这里不 import 那个包，免得为两个字符串常量把它整
+// 棵依赖搬进来）。
+const appManifestFileName = "manifest.json"
+
 // RunFiles 执行文件级转换。moveLegacyLayout 为 false（用户显式 --data-dir）
 // 时不碰旧目录布局——那是老安装的默认路径，用户已经指定了别处。
-func RunFiles(binDir, dataDir string, moveLegacyLayout bool) {
+//
+// 只有「主密钥文件转不动」会返回错误：那意味着全部凭证都读不出来，带着它
+// 继续跑只会让每个凭证操作报一句看不出原因的解码错误。其余失败只记 warn，
+// 下次启动会再试。
+func RunFiles(binDir, dataDir string, moveLegacyLayout bool) error {
 	if moveLegacyLayout && binDir != "" && dataDir != "" {
 		migrateLegacyLayout(binDir, dataDir)
 	}
 	if dataDir == "" {
-		return
+		return nil
 	}
 	if err := secretstore.MigrateKeyFile(); err != nil {
-		slog.Warn("master key file could not be converted to the current format",
-			"err", err)
+		return fmt.Errorf("master key file could not be converted to the current format: %w", err)
 	}
+	migrateAppManifests(dataDir)
+	return nil
 }
 
 // CleanConfig 清洗一份解析出来的 config.yaml（旧键搬迁、废弃键删除），返回
@@ -111,6 +126,11 @@ func moveChildren(src, dst string) []string {
 
 // movePath renames src to dst, falling back to a copy when rename fails (the
 // binary and the home directory can sit on different filesystems).
+//
+// The copy lands under a temporary name next to dst and is renamed into place
+// only when it is complete: moveChildren skips anything already present at dst,
+// so a half-written copy left behind by a failed or interrupted copy would be
+// treated as "already migrated" forever.
 func movePath(src, dst string) error {
 	if err := os.Rename(src, dst); err == nil {
 		return nil
@@ -119,14 +139,24 @@ func movePath(src, dst string) error {
 	if err != nil {
 		return err
 	}
+	tmp := dst + ".migrating"
+	_ = os.RemoveAll(tmp)
+	var copyErr error
 	if info.IsDir() {
-		if err := copyDir(src, dst); err != nil {
-			return err
-		}
-		return os.RemoveAll(src)
+		copyErr = copyDir(src, tmp)
+	} else {
+		copyErr = copyFile(src, tmp, info.Mode().Perm())
 	}
-	if err := copyFile(src, dst, info.Mode().Perm()); err != nil {
+	if copyErr != nil {
+		_ = os.RemoveAll(tmp)
+		return copyErr
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.RemoveAll(tmp)
 		return err
+	}
+	if info.IsDir() {
+		return os.RemoveAll(src)
 	}
 	return os.Remove(src)
 }
@@ -174,6 +204,111 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	return out.Close()
+}
+
+// migrateAppManifests 把已安装应用清单里旧的单张写法 `"card": {...}` 改写成
+// 现在的 `"cards": [...]` 数组。
+//
+// 清单读取开着 DisallowUnknownFields，旧写法现在会当场解析失败——那些应用
+// 会直接进「坏了」列表，从应用列表里消失。所以这一步在启动时把磁盘上的清单
+// 改写成新写法，读端 afterwards 只认 cards。
+//
+// 同时写了 card 和 cards 的清单不动（本来就不合法，留给校验报错）；解析不了
+// 的也不动。
+func migrateAppManifests(dataDir string) {
+	appsDir := filepath.Join(dataDir, "apps")
+	entries, err := os.ReadDir(appsDir)
+	if err != nil {
+		return // no apps directory: nothing to convert
+	}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		path := filepath.Join(appsDir, e.Name(), appManifestFileName)
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			continue
+		}
+		next, changed, convErr := rewriteManifestCard(raw)
+		if convErr != nil {
+			slog.Warn("could not read an app manifest; leaving it untouched", "path", path, "err", convErr)
+			continue
+		}
+		if !changed {
+			continue
+		}
+		if err := writeFileAtomic(path, next, 0o644); err != nil {
+			slog.Warn("could not rewrite an app manifest to the cards array", "path", path, "err", err)
+			continue
+		}
+		slog.Info("app manifest converted from the single card spelling to the cards array", "path", path)
+	}
+}
+
+// errManifestNotObject marks a manifest that is not a JSON object at all.
+var errManifestNotObject = errors.New("manifest is not a JSON object")
+
+// rewriteManifestCard returns the rewritten manifest and whether it changed.
+//
+// The document is decoded into raw values so every other field round-trips
+// untouched; only the card spelling is moved.
+func rewriteManifestCard(raw []byte) ([]byte, bool, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		if !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
+			return nil, false, errManifestNotObject
+		}
+		return nil, false, err
+	}
+	card, hasCard := doc["card"]
+	if !hasCard {
+		return nil, false, nil
+	}
+	if _, hasCards := doc["cards"]; hasCards {
+		// Both spellings: invalid on purpose, validate rejects it. Leave as is.
+		return nil, false, nil
+	}
+	delete(doc, "card")
+	if strings.TrimSpace(string(card)) != "null" {
+		doc["cards"] = json.RawMessage("[" + strings.TrimSpace(string(card)) + "]")
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, false, err
+	}
+	return append(out, '\n'), true, nil
+}
+
+// writeFileAtomic writes data to a temporary file next to path and renames it
+// into place, so a crash never leaves a half-written file in the data
+// directory.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 // samePath reports whether two paths resolve to the same directory, following

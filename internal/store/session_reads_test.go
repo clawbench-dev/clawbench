@@ -183,17 +183,16 @@ func TestGetExternalSessionID(t *testing.T) {
 	assert.Equal(t, "", GetExternalSessionID("nope"))
 }
 
-// The files column has two historical shapes; both must decode, and a value
-// that is neither must yield nothing rather than a half-filled slice.
+// The files column is a FileEntry array. A value that does not decode into one
+// yields nothing rather than a half-filled slice — the pre-2026-07 bare string
+// array ("["/p/b.md"]") is converted at startup by the DB migration, so the
+// reader no longer accepts it.
 func TestUnmarshalFilesJSON(t *testing.T) {
 	entries := UnmarshalFilesJSON(`[{"path":"/p/a.md","name":"a.md"}]`)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "/p/a.md", entries[0].Path)
 
-	legacy := UnmarshalFilesJSON(`["/p/b.md"]`)
-	require.Len(t, legacy, 1)
-	assert.Equal(t, "/p/b.md", legacy[0].Path)
-
+	assert.Nil(t, UnmarshalFilesJSON(`["/p/b.md"]`), "the bare path array is migrated, not read")
 	assert.Nil(t, UnmarshalFilesJSON("not json"))
 }
 
@@ -205,7 +204,7 @@ func TestScanChatMessage_DecodesFlagsAndFiles(t *testing.T) {
 	_, err := UnsafeDBForTest().Exec(
 		`INSERT INTO chat_history (project_id, role, content, files, session_id, backend,
 		                           streaming, indexed, injected, source)
-		 VALUES (1, 'user', 'hi', '["/p/a.md"]', 's1', 'claude', 1, 1, 1, 'manual')`)
+		 VALUES (1, 'user', 'hi', '[{"path":"/p/a.md","isDir":false}]', 's1', 'claude', 1, 1, 1, 'manual')`)
 	require.NoError(t, err)
 
 	rows, err := ReadDB().Query("SELECT "+ChatMessageColumns+" FROM chat_history WHERE session_id = ?", "s1")

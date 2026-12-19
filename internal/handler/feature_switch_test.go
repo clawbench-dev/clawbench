@@ -193,7 +193,7 @@ func TestServeConfig_PatchShareSwitchRevokesLinks(t *testing.T) {
 	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(
-		`INSERT INTO live_notes (token, project_id, title, status, share_enabled) VALUES ('mtok', 1, 'M', 'ready', 1)`,
+		`INSERT INTO live_notes (token, project_id, title, share_enabled) VALUES ('mtok', 1, 'M', 1)`,
 	)
 	require.NoError(t, err)
 

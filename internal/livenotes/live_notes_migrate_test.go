@@ -156,7 +156,7 @@ func TestSchema_LiveNotesMigration_KeepsLiveRowsVisible(t *testing.T) {
 	// A share that exists but has no start time yet: the publisher is still
 	// negotiating.
 	_, err := store.WriteExec(
-		"INSERT INTO live_notes (token, project_id, status, started_at) VALUES ('live-share', 1, 'idle', 0)",
+		"INSERT INTO live_notes (token, project_id, started_at) VALUES ('live-share', 1, 0)",
 	)
 	require.NoError(t, err)
 

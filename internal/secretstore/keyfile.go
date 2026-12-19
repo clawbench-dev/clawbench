@@ -111,7 +111,9 @@ func readExistingKey(path string) (keySet, bool, error) {
 	tightenKeyPath(path, keyFileMode)
 	ks, err := parseKeySet(data)
 	if err != nil {
-		return keySet{}, false, err
+		// Name the file: without the path a caller reporting the error gives no
+		// hint about which file in the data directory is unusable.
+		return keySet{}, false, fmt.Errorf("%s: %w", path, err)
 	}
 	return ks, true, nil
 }

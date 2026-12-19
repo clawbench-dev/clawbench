@@ -1126,23 +1126,24 @@ func ServeLiveShareNoteScreen(w http.ResponseWriter, r *http.Request) {
 
 // liveNotesPayload turns a stored row into the publisher-facing payload.
 //
-// Artifacts are resolved here rather than stored as four columns: the folder is
-// the single fact, and the file names inside it are a convention.
+// Status, error and the file the minutes were written to are all DERIVED: the
+// artifact table is the one source of job state, and the file path is a
+// convention inside the meeting folder. Nothing here reads a status column.
 func liveNotesPayload(projectPath string, note livenotes.LiveNote) liveNotesMinutesPayload {
+	artifacts := liveNoteArtifactsOf(livenotes.MeetingDirPath(projectPath, note.DirName))
 	payload := liveNotesMinutesPayload{
-		Status:    note.Status,
+		Status:    livenotes.LiveNotesStatusIdle,
 		Markdown:  note.Minutes,
-		Error:     note.Error,
-		FilePath:  note.FilePath,
-		Revise:    liveNotesRevisePayload{Status: note.ReviseStatus, Error: note.ReviseError},
-		Artifacts: liveNoteArtifactsOf(livenotes.MeetingDirPath(projectPath, note.DirName)),
+		FilePath:  artifacts.Minutes,
+		Artifacts: artifacts,
+		Revise:    liveNotesRevisePayload{Status: livenotes.LiveNotesStatusIdle},
 	}
-	// The artifact table is the authority. The legacy columns above are the
-	// fallback for a store error, not a second opinion in the normal path: a
-	// chain that starts with the transcript would otherwise leave the dialog
-	// saying "idle" for the first two stages.
 	states, err := livenotes.ArtifactStatesForToken(note.Token)
 	if err != nil {
+		// A store error still leaves the content above; the phase falls back to
+		// "ready if there is text, idle otherwise".
+		payload.Status = contentPhase(note.Minutes)
+		payload.Revise.Status = contentPhase(note.Revised)
 		return payload
 	}
 	minutes := livenotes.NormalizeArtifactState(states[livenotes.ArtifactMinutes], 0)
@@ -1156,6 +1157,20 @@ func liveNotesPayload(projectPath string, note livenotes.LiveNote) liveNotesMinu
 	return payload
 }
 
+// liveNoteArtifactPhase derives the four job fields from the artifact table.
+func liveNoteArtifactPhase(note livenotes.LiveNote) (status, errMsg, revStatus, revErr string) {
+	status = contentPhase(note.Minutes)
+	revStatus = contentPhase(note.Revised)
+	states, err := livenotes.ArtifactStatesForToken(note.Token)
+	if err != nil {
+		return status, "", revStatus, ""
+	}
+	minutes := livenotes.NormalizeArtifactState(states[livenotes.ArtifactMinutes], 0)
+	revised := livenotes.NormalizeArtifactState(states[livenotes.ArtifactRevised], 0)
+	return artifactPhase(minutes, note.Minutes), minutes.Error,
+		artifactPhase(revised, note.Revised), revised.Error
+}
+
 // artifactPhase maps the two-axis artifact state onto the single phase the
 // live panel already understands.
 func artifactPhase(st livenotes.ArtifactState, content string) string {
@@ -1166,6 +1181,15 @@ func artifactPhase(st livenotes.ArtifactState, content string) string {
 		return livenotes.LiveNotesStatusFailed
 	}
 	if st.ContentAt > 0 || strings.TrimSpace(content) != "" {
+		return livenotes.LiveNotesStatusReady
+	}
+	return livenotes.LiveNotesStatusIdle
+}
+
+// contentPhase is the "no job state available" answer: text present reads as
+// ready, nothing reads as idle.
+func contentPhase(content string) string {
+	if strings.TrimSpace(content) != "" {
 		return livenotes.LiveNotesStatusReady
 	}
 	return livenotes.LiveNotesStatusIdle
@@ -1477,16 +1501,14 @@ func ServeLiveShareNotesMinutes(w http.ResponseWriter, r *http.Request) {
 }
 
 // liveNotesMinutesReady reports whether the post-meeting job already produced
-// the minutes or is already running them.
-//
-// The legacy projection is the cheap "already ready" check; the artifact table
-// is the authority for "is something running" (the claim below).
+// the minutes or is already running them. Both answers come from the artifact
+// table — the one place job state lives.
 func liveNotesMinutesReady(token string, note livenotes.LiveNote) (bool, error) {
-	running, err := livenotes.LiveNoteGenerationRunning(token, 0)
+	running, err := livenotes.ArtifactJobActive(token, 0)
 	if err != nil {
 		return false, err
 	}
-	return running || note.Status == livenotes.LiveNotesStatusReady, nil
+	return running || strings.TrimSpace(note.Minutes) != "", nil
 }
 
 // artifactPlanKinds lists the artifacts a plan touches, in dependency order.
@@ -1717,33 +1739,14 @@ func (c *artifactChain) runStep(ctx context.Context, step livenotes.RegenStep) e
 }
 
 func (c *artifactChain) markRunning(step livenotes.RegenStep) {
-	var err error
-	switch step.Kind {
-	case livenotes.ArtifactTranscript:
-		err = livenotes.SetArtifactRunning(c.token, step.Kind, "", 0)
-	case livenotes.ArtifactRevised:
-		err = livenotes.SetLiveNoteRevise(c.token, c.projectID, livenotes.LiveNotesStatusGenerating, "", "")
-	case livenotes.ArtifactMinutes:
-		err = livenotes.SetLiveNoteMinutes(c.token, c.projectID, c.title, livenotes.LiveNotesStatusGenerating, "", "", "")
-	}
-	if err != nil {
+	if err := livenotes.SetArtifactRunning(c.token, step.Kind, "", 0); err != nil {
 		slog.Warn("live notes: mark step running failed", "kind", step.Kind, "err", err)
 	}
 }
 
 func (c *artifactChain) markFailed(step livenotes.RegenStep, cause error) {
 	code := artifactErrorCode(step.Kind, cause)
-	msg := cause.Error()
-	var err error
-	switch step.Kind {
-	case livenotes.ArtifactTranscript:
-		err = livenotes.SetArtifactFailed(c.token, step.Kind, code, msg, 0)
-	case livenotes.ArtifactRevised:
-		err = livenotes.SetLiveNoteRevise(c.token, c.projectID, livenotes.LiveNotesStatusFailed, "", msg)
-	case livenotes.ArtifactMinutes:
-		err = livenotes.SetLiveNoteMinutes(c.token, c.projectID, c.title, livenotes.LiveNotesStatusFailed, "", msg, "")
-	}
-	if err != nil {
+	if err := livenotes.SetArtifactFailed(c.token, step.Kind, code, cause.Error(), 0); err != nil {
 		slog.Error("live notes: persist step failure failed", "kind", step.Kind, "err", err)
 	}
 }
@@ -1850,7 +1853,7 @@ func (c *artifactChain) buildRevised(ctx context.Context) error {
 		return err
 	}
 	c.revised = revised
-	if err := livenotes.SetLiveNoteRevise(c.token, c.projectID, livenotes.LiveNotesStatusReady, revised, ""); err != nil {
+	if err := livenotes.SetLiveNoteRevised(c.token, revised); err != nil {
 		slog.Error("live notes: persist proofread failed", "err", err)
 	}
 	if c.onDisk {
@@ -1951,12 +1954,11 @@ func (c *artifactChain) buildMinutes(ctx context.Context) error {
 	title := nameMeetingFromMinutes(ctx, liveNotesStoredTitle(c.token, c.title), minutes, livenotes.GenerateLiveNotesTitle)
 
 	// A failed write must not lose the minutes: they are still stored below, and
-	// the UI simply shows no file path.
-	filePath := ""
+	// the UI simply shows no file path (the payload derives it from the folder).
 	if c.onDisk {
-		filePath = writeLiveNotesMinutes(c.paths, title, startedAt, minutes)
+		_ = writeLiveNotesMinutes(c.paths, title, startedAt, minutes)
 	}
-	if err := livenotes.SetLiveNoteMinutes(c.token, c.projectID, title, livenotes.LiveNotesStatusReady, minutes, "", filePath); err != nil {
+	if err := livenotes.SetLiveNoteMinutes(c.token, c.projectID, title, minutes); err != nil {
 		slog.Error("live notes: persist minutes failed", "err", err)
 	}
 	c.title = title
@@ -2236,7 +2238,10 @@ func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 	if full {
 		chat = loadPublicLiveNoteChat(token)
 	}
-	revise := liveNotesRevisePayload{Status: note.ReviseStatus, Error: note.ReviseError}
+	// Job state comes from the artifact table, exactly like the publisher view
+	// (no folder probe here: a viewer gets no paths).
+	status, errMsg, revStatus, revErr := liveNoteArtifactPhase(note)
+	revise := liveNotesRevisePayload{Status: revStatus, Error: revErr}
 	if full {
 		revise.Text = note.Revised
 	}
@@ -2259,9 +2264,9 @@ func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 		Shots:     shots,
 		Chat:      chat,
 		Minutes: liveNotesMinutesPayload{
-			Status:   note.Status,
+			Status:   status,
 			Markdown: note.Minutes,
-			Error:    note.Error,
+			Error:    errMsg,
 			// FilePath and Artifacts deliberately omitted: viewers get the text,
 			// not paths into the publisher's project.
 			Revise: revise,

@@ -199,21 +199,24 @@ func TestLiveNote_ProjectScopedLookupAndMinutesUpsert(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, pid, gotPID)
 
-	require.NoError(t, SetLiveNoteMinutes("tok", pid, "标题", LiveNotesStatusGenerating, "", "", ""))
+	require.NoError(t, SetLiveNoteMinutes("tok", pid, "标题", ""))
 	note, ok, err := GetLiveNote("tok")
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, LiveNotesStatusGenerating, note.Status)
 	assert.Equal(t, "标题", note.Title)
+	assert.Empty(t, note.Minutes, "no minutes yet")
 
-	// Ready overwrites the status and stores the markdown.
-	require.NoError(t, SetLiveNoteMinutes("tok", pid, "", LiveNotesStatusReady, "## 概要", "", "/p/notes.md"))
+	// Storing the markdown advances the minutes artifact; an empty title must
+	// not clear the stored one.
+	require.NoError(t, SetLiveNoteMinutes("tok", pid, "", "## 概要"))
 	note, _, err = GetLiveNote("tok")
 	require.NoError(t, err)
-	assert.Equal(t, LiveNotesStatusReady, note.Status)
 	assert.Equal(t, "## 概要", note.Minutes)
 	assert.Equal(t, "标题", note.Title, "an empty title must not clear the stored one")
-	assert.Equal(t, "/p/notes.md", note.FilePath)
+	states, err := ArtifactStatesForToken("tok")
+	require.NoError(t, err)
+	assert.NotZero(t, states[ArtifactMinutes].ContentAt, "storing minutes must stamp content_at")
+	assert.Equal(t, ArtifactJobIdle, states[ArtifactMinutes].JobStatus)
 }
 
 func TestSplitRunes_PrefersLineBoundary(t *testing.T) {
@@ -440,7 +443,7 @@ func TestGetLiveNote_MissingShareIsNotAnError(t *testing.T) {
 	note, ok, err := GetLiveNote("nobody")
 	require.NoError(t, err)
 	assert.False(t, ok)
-	assert.Empty(t, note.Status)
+	assert.Empty(t, note.Title)
 
 	pid, exists, err := LiveNoteProjectID("nobody")
 	require.NoError(t, err)
@@ -1004,23 +1007,31 @@ func TestReviseLiveNotesTranscript_NoSummaryModel(t *testing.T) {
 	assert.ErrorIs(t, err, ErrSummaryModelNotConfigured)
 }
 
-func TestSetLiveNoteRevise_RoundTrips(t *testing.T) {
+func TestSetLiveNoteRevised_RoundTrips(t *testing.T) {
 	db := setupTestDBForLiveNotes(t)
 	defer func() { _ = db.Close() }()
 
-	require.NoError(t, SetLiveNoteRevise("tok", 3, LiveNotesStatusReady, "校对后的文字", ""))
+	require.NoError(t, SetLiveNoteRevised("tok", "校对后的文字"))
 	note, ok, err := GetLiveNote("tok")
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, LiveNotesStatusReady, note.ReviseStatus)
 	assert.Equal(t, "校对后的文字", note.Revised)
-	assert.Equal(t, "", note.ReviseError)
 
-	require.NoError(t, SetLiveNoteRevise("tok", 3, LiveNotesStatusFailed, "", "model down"))
+	states, err := ArtifactStatesForToken("tok")
+	require.NoError(t, err)
+	assert.NotZero(t, states[ArtifactRevised].ContentAt)
+	assert.Equal(t, ArtifactJobIdle, states[ArtifactRevised].JobStatus)
+
+	// A failed proofread never clears the text that is already there.
+	require.NoError(t, SetArtifactFailed("tok", ArtifactRevised, ArtifactErrModel, "model down", 0))
+	require.NoError(t, SetLiveNoteRevised("tok", ""))
 	note, _, err = GetLiveNote("tok")
 	require.NoError(t, err)
-	assert.Equal(t, LiveNotesStatusFailed, note.ReviseStatus)
-	assert.Equal(t, "model down", note.ReviseError)
+	assert.Equal(t, "校对后的文字", note.Revised)
+	states, err = ArtifactStatesForToken("tok")
+	require.NoError(t, err)
+	assert.Equal(t, ArtifactJobFailed, states[ArtifactRevised].JobStatus)
+	assert.Equal(t, "model down", states[ArtifactRevised].Error)
 }
 
 // ── Markdown output edge cases ─────────────────────────────────────────────
@@ -1379,85 +1390,26 @@ func TestCloseStaleLiveNotes_OnlyClosesOldOpenRecords(t *testing.T) {
 	assert.Zero(t, fresh.EndedAt)
 }
 
-// backdateLiveNote moves a row's last-write stamp. updated_at is the ONLY
-// evidence the generation reset has that a job died with its process.
-func backdateLiveNote(t *testing.T, token string, ago time.Duration) {
-	t.Helper()
-	_, err := store.WriteExec(`UPDATE live_notes SET updated_at = ? WHERE token = ?`,
-		time.Now().Add(-ago).UTC().Format(liveNoteSQLTimeLayout), token)
-	require.NoError(t, err)
-}
-
-// A generating row is written by a detached goroutine with a ten-minute budget.
-// If the process dies inside it, nothing ever writes a terminal status — the row
-// stays generating forever and the meeting can never be deleted. Age is the only
-// signal left, so it must flip to failed; a job that wrote a minute ago is still
-// plausibly alive.
-func TestResetStaleLiveNoteGeneration_OnlyFlipsAbandonedJobs(t *testing.T) {
-	db := setupTestDBForLiveNotes(t)
-	defer func() { _ = db.Close() }()
-	pid, err := store.ProjectIDForPath("/proj/a")
-	require.NoError(t, err)
-
-	require.NoError(t, SetLiveNoteMinutes("stale", pid, "", LiveNotesStatusGenerating, "", "", ""))
-	backdateLiveNote(t, "stale", 11*time.Minute)
-	// The proofread stage has its own status column and its own detached job.
-	require.NoError(t, SetLiveNoteRevise("stale-rev", pid, LiveNotesStatusGenerating, "", ""))
-	backdateLiveNote(t, "stale-rev", 11*time.Minute)
-	require.NoError(t, SetLiveNoteMinutes("fresh", pid, "", LiveNotesStatusGenerating, "", "", ""))
-	backdateLiveNote(t, "fresh", time.Minute)
-	require.NoError(t, SetLiveNoteMinutes("ready", pid, "", LiveNotesStatusReady, "m", "", ""))
-	backdateLiveNote(t, "ready", 11*time.Minute)
-
-	now := time.Now().UnixMilli()
-	n, err := ResetStaleLiveNoteGeneration(now)
-	require.NoError(t, err)
-	assert.Equal(t, 2, n, "the two abandoned jobs, and nothing else")
-
-	stale, _, err := GetLiveNote("stale")
-	require.NoError(t, err)
-	assert.Equal(t, LiveNotesStatusFailed, stale.Status)
-	assert.NotEmpty(t, stale.Error, "the row must say why it is failed")
-
-	rev, _, err := GetLiveNote("stale-rev")
-	require.NoError(t, err)
-	assert.Equal(t, LiveNotesStatusFailed, rev.ReviseStatus)
-	assert.NotEmpty(t, rev.ReviseError)
-
-	fresh, _, err := GetLiveNote("fresh")
-	require.NoError(t, err)
-	assert.Equal(t, LiveNotesStatusGenerating, fresh.Status, "a job that wrote a minute ago may still be running")
-	running, err := LiveNoteGenerationRunning("fresh", now)
-	require.NoError(t, err)
-	assert.True(t, running)
-	running, err = LiveNoteGenerationRunning("stale", now)
-	require.NoError(t, err)
-	assert.False(t, running, "an abandoned job must not block deleting its meeting")
-
-	ready, _, err := GetLiveNote("ready")
-	require.NoError(t, err)
-	assert.Equal(t, LiveNotesStatusReady, ready.Status, "a finished job must not be rewritten")
-	assert.Empty(t, ready.Error)
-}
-
-// The startup sweep is the path that actually runs after a crash: the reset has
-// to happen there, not only in a helper nobody calls.
+// The startup sweep is the path that actually runs after a crash: a job that
+// was running when the process died must not leave the meeting stuck in
+// "generating" (which blocks deleting it).
 func TestCloseOrphanedLiveNotes_ResetsAbandonedGeneration(t *testing.T) {
 	db := setupTestDBForLiveNotes(t)
 	defer func() { _ = db.Close() }()
 	pid, err := store.ProjectIDForPath("/proj/a")
 	require.NoError(t, err)
 	require.NoError(t, StartLiveNote("crashed", pid, "崩溃的会", time.Now().Add(-30*time.Minute).UnixMilli()))
-	require.NoError(t, SetLiveNoteMinutes("crashed", pid, "崩溃的会", LiveNotesStatusGenerating, "", "", ""))
-	backdateLiveNote(t, "crashed", 11*time.Minute)
+	_, err = ClaimArtifactJob("crashed", []ArtifactKind{ArtifactMinutes}, time.Now().Add(-11*time.Minute).UnixMilli())
+	require.NoError(t, err)
 
 	_, err = CloseOrphanedLiveNotes(time.Now().UnixMilli())
 	require.NoError(t, err)
 
-	note, _, err := GetLiveNote("crashed")
+	states, err := ArtifactStatesForToken("crashed")
 	require.NoError(t, err)
-	assert.Equal(t, LiveNotesStatusFailed, note.Status,
+	assert.Equal(t, ArtifactJobFailed, states[ArtifactMinutes].JobStatus,
 		"a restart must not leave the meeting stuck in generating")
+	assert.Equal(t, ArtifactErrInterrupted, states[ArtifactMinutes].ErrorCode)
 }
 
 // Same wiring on the hourly backstop: a row whose writer vanished while the
@@ -1468,17 +1420,17 @@ func TestCloseStaleLiveNotes_ResetsAbandonedGeneration(t *testing.T) {
 	pid, err := store.ProjectIDForPath("/proj/a")
 	require.NoError(t, err)
 	require.NoError(t, StartLiveNote("stuck", pid, "卡住的会", time.Now().Add(-30*time.Minute).UnixMilli()))
-	require.NoError(t, SetLiveNoteMinutes("stuck", pid, "卡住的会", LiveNotesStatusGenerating, "", "", ""))
-	backdateLiveNote(t, "stuck", 11*time.Minute)
+	_, err = ClaimArtifactJob("stuck", []ArtifactKind{ArtifactMinutes}, time.Now().Add(-11*time.Minute).UnixMilli())
+	require.NoError(t, err)
 
 	// The 12h close window does not reach this row — only the reset should.
 	closed, err := CloseStaleLiveNotes(time.Now().Add(-12 * time.Hour).UnixMilli())
 	require.NoError(t, err)
 	assert.Equal(t, 0, closed)
 
-	note, _, err := GetLiveNote("stuck")
+	states, err := ArtifactStatesForToken("stuck")
 	require.NoError(t, err)
-	assert.Equal(t, LiveNotesStatusFailed, note.Status)
+	assert.Equal(t, ArtifactJobFailed, states[ArtifactMinutes].JobStatus)
 }
 
 // A restart is the only caller: rooms live in memory, so every record still
@@ -2075,20 +2027,20 @@ func TestLiveNotes_StoreUnavailableReportsEveryOperation(t *testing.T) {
 			return EndLiveNote("tok", base)
 		}},
 		{"set minutes", "live notes: set minutes", func() error {
-			return SetLiveNoteMinutes("tok", 1, "标题", LiveNotesStatusReady, "纪要", "", "")
+			return SetLiveNoteMinutes("tok", 1, "标题", "纪要")
 		}},
 		{"set revise", "live notes: set revise", func() error {
-			return SetLiveNoteRevise("tok", 1, LiveNotesStatusReady, "校对稿", "")
+			return SetLiveNoteRevised("tok", "校对稿")
 		}},
-		{"reset stale generation", "live notes: reset stale generation", func() error {
-			_, err := ResetStaleLiveNoteGeneration(base)
+		{"reset stale artifacts", "live notes: reset stale artifacts", func() error {
+			_, err := ResetStaleArtifactJobs(base)
 			return err
 		}},
-		{"close stale meetings", "live notes: reset stale generation", func() error {
+		{"close stale meetings", "live notes: reset stale artifacts", func() error {
 			_, err := CloseStaleLiveNotes(base)
 			return err
 		}},
-		{"close orphaned meetings", "live notes: reset stale generation", func() error {
+		{"close orphaned meetings", "live notes: reset stale artifacts", func() error {
 			_, err := CloseOrphanedLiveNotes(base)
 			return err
 		}},
@@ -2128,8 +2080,8 @@ func TestLiveNotes_StoreUnavailableReportsEveryOperation(t *testing.T) {
 			_, err := MeetingDirName("tok")
 			return err
 		}},
-		{"generation running", "live notes: generation lookup", func() error {
-			_, err := LiveNoteGenerationRunning("tok", base)
+		{"artifact job active", "live notes: artifact job lookup", func() error {
+			_, err := ArtifactJobActive("tok", base)
 			return err
 		}},
 		{"list meetings", "live notes: list meetings", func() error {
@@ -2628,19 +2580,20 @@ func TestCloseOpenLiveNoteFiles_ZeroTimeUsesNow(t *testing.T) {
 	assert.GreaterOrEqual(t, files[0].ClosedAt, before)
 }
 
-func TestLiveNoteGeneration_ZeroTimeMeansNow(t *testing.T) {
+func TestArtifactJobActive_ZeroTimeMeansNow(t *testing.T) {
 	setupTestDBForLiveNotes(t)
-	require.NoError(t, SetLiveNoteMinutes("tok", 1, "", LiveNotesStatusGenerating, "", "", ""))
-
-	running, err := LiveNoteGenerationRunning("tok", 0)
+	_, err := ClaimArtifactJob("tok", []ArtifactKind{ArtifactMinutes}, 0)
 	require.NoError(t, err)
-	assert.True(t, running, "a job written just now is still running")
 
-	n, err := ResetStaleLiveNoteGeneration(0)
+	running, err := ArtifactJobActive("tok", 0)
+	require.NoError(t, err)
+	assert.True(t, running, "a job claimed just now is still running")
+
+	n, err := ResetStaleArtifactJobs(0)
 	require.NoError(t, err)
 	assert.Zero(t, n, "a fresh job is not abandoned")
 
-	running, err = LiveNoteGenerationRunning("", 0)
+	running, err = ArtifactJobActive("", 0)
 	require.NoError(t, err)
 	assert.False(t, running, "no token means no job to look for")
 

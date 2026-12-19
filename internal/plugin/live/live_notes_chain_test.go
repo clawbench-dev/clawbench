@@ -58,7 +58,6 @@ func TestRunArtifactChain_RecordsEveryArtifactState(t *testing.T) {
 	note, ok, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, livenotes.LiveNotesStatusReady, note.Status)
 	assert.Contains(t, note.Minutes, "## 概要")
 }
 

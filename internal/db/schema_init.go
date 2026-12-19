@@ -128,6 +128,8 @@ const (
 	migChatPreviews         = "2026-12-02_backfill_chat_message_previews"
 	migDropChatSummaries    = "2026-12-02_drop_chat_summaries"
 	migForgeEventKeys       = "2026-12-19_forge_event_kind_scoped_keys"
+	migLegacyFilesColumn    = "2026-12-19_normalize_legacy_files_column"
+	migLiveNoteArtifactSt   = "2026-12-19_backfill_live_notes_artifacts"
 )
 
 func ensureSchemaMigrationsTable() error {
@@ -1266,11 +1268,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	).Scan(&hadStartedAt)
 
 	for col, stmt := range map[string]string{
-		"file_path": "ALTER TABLE live_notes ADD COLUMN file_path TEXT NOT NULL DEFAULT ''",
-		"revised":   "ALTER TABLE live_notes ADD COLUMN revised TEXT NOT NULL DEFAULT ''",
-		// Matches the DDL default: an untouched share has never been proofread.
-		"revise_status": "ALTER TABLE live_notes ADD COLUMN revise_status TEXT NOT NULL DEFAULT 'idle'",
-		"revise_error":  "ALTER TABLE live_notes ADD COLUMN revise_error TEXT NOT NULL DEFAULT ''",
+		"revised": "ALTER TABLE live_notes ADD COLUMN revised TEXT NOT NULL DEFAULT ''",
 		// The meeting-record columns. INTEGER, not TEXT: these are epoch
 		// milliseconds and SQLite would happily store "0" as text, which then
 		// breaks every comparison against a bound integer.
@@ -1344,43 +1342,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create live_notes indexes: %w", err)
 	}
 
-	// Backfill the artifact state table from the legacy status columns.
-	//
-	// INSERT OR IGNORE, not an upsert: once a row exists the new writers are
-	// authoritative, and re-running this on every startup must not resurrect a
-	// status the new code has since advanced. `generating` becomes
-	// failed/interrupted because the process that owned that job is gone by the
-	// time this migration runs.
-	if _, err := store.WriteExec(`
-		INSERT OR IGNORE INTO live_notes_artifacts
-		  (token, kind, job_status, error_code, error, content_at, job_at, started_at)
-		SELECT token, 'minutes',
-		       CASE status WHEN 'generating' THEN 'failed' WHEN 'failed' THEN 'failed' ELSE 'idle' END,
-		       CASE status WHEN 'generating' THEN 'interrupted' WHEN 'failed' THEN 'unknown' ELSE '' END,
-		       CASE status WHEN 'generating' THEN 'interrupted: no progress for 10 minutes' ELSE error END,
-		       CASE WHEN minutes <> '' OR file_path <> ''
-		            THEN CAST(strftime('%s', updated_at) AS INTEGER) * 1000 ELSE 0 END,
-		       CAST(strftime('%s', updated_at) AS INTEGER) * 1000,
-		       0
-		  FROM live_notes
-		 WHERE status <> 'idle' OR minutes <> ''`); err != nil {
-		return fmt.Errorf("failed to backfill live_notes_artifacts (minutes): %w", err)
-	}
-	if _, err := store.WriteExec(`
-		INSERT OR IGNORE INTO live_notes_artifacts
-		  (token, kind, job_status, error_code, error, content_at, job_at, started_at)
-		SELECT token, 'revised',
-		       CASE revise_status WHEN 'generating' THEN 'failed' WHEN 'failed' THEN 'failed' ELSE 'idle' END,
-		       CASE revise_status WHEN 'generating' THEN 'interrupted' WHEN 'failed' THEN 'unknown' ELSE '' END,
-		       CASE revise_status WHEN 'generating' THEN 'interrupted: no progress for 10 minutes' ELSE revise_error END,
-		       CASE WHEN revised <> ''
-		            THEN CAST(strftime('%s', updated_at) AS INTEGER) * 1000 ELSE 0 END,
-		       CAST(strftime('%s', updated_at) AS INTEGER) * 1000,
-		       0
-		  FROM live_notes
-		 WHERE revise_status <> 'idle' OR revised <> ''`); err != nil {
-		return fmt.Errorf("failed to backfill live_notes_artifacts (revised): %w", err)
-	}
+	// 会议产物表的旧状态回填：登记在 data_migrations.go（MigrateLiveNotesArtifactStates）。
 
 	// Migrate: session shares no longer freeze a JSON snapshot. The DDL above is
 	// a no-op on an existing database, so the probe has to run AFTER it — the
@@ -1431,7 +1393,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// notifications.subject_id: the ONE subject identity column. The per-kind
 	// columns this replaced (session_id / task_id / forge_item_key /
 	// meeting_token / mail_message_id) are migrated into it and dropped here;
-	// see notification_subjects.go. The CREATE TABLE above is a no-op on an
+	// see notification_subjects_migrate.go. The CREATE TABLE above is a no-op on an
 	// existing database, which is why the column addition lives in the helper.
 	if err := MigrateNotificationSubjects(); err != nil {
 		return err
@@ -2820,6 +2782,16 @@ var retiredColumns = []retiredColumn{
 	// live_notes: the recorder writes dir_name; dir_path only ever appeared on
 	// old test rows and went stale as soon as a project was renamed.
 	{"live_notes", "dir_path"},
+	// live_notes: the pre-artifact job state. Every one of these is superseded
+	// by live_notes_artifacts (job_status / error / content_at); file_path was
+	// only where the minutes had been written, which the payload derives from
+	// the meeting folder instead. Their values are carried into the artifact
+	// table by MigrateLiveNotesArtifactStates before this pass drops them.
+	{"live_notes", "status"},
+	{"live_notes", "error"},
+	{"live_notes", "file_path"},
+	{"live_notes", "revise_status"},
+	{"live_notes", "revise_error"},
 	// voiceprint_settings: the global on/off switch is gone. Diarization is
 	// gated by the meeting's own toggle, so a second global switch had no
 	// reader left.

@@ -45,7 +45,7 @@ func TestRevokeAllShares_RevokesAllThreeKinds(t *testing.T) {
 	)
 	require.NoError(t, err)
 	_, err = db.Exec(
-		`INSERT INTO live_notes (token, project_id, title, status, share_enabled) VALUES ('mtoken', 1, 'Meeting', 'ready', 1)`,
+		`INSERT INTO live_notes (token, project_id, title, share_enabled) VALUES ('mtoken', 1, 'Meeting', 1)`,
 	)
 	require.NoError(t, err)
 

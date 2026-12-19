@@ -447,7 +447,7 @@ import { appLog } from '@/utils/appLog'
 import { useAgents } from '@/composables/useAgents'
 import { useTaskForm } from '@/composables/useTaskForm.ts'
 import { useForgeBinding } from '@/composables/useForgeBinding'
-import { FORGE_EVENT_TRANSITIONS, FORGE_REPO_TARGETED_TRANSITIONS, expandStoredEventTypes, offeredEventValues, eventKindLabel, eventTransitionLabel, transitionOfEventKey } from '@/utils/forgeEventLabels' 
+import { FORGE_EVENT_TRANSITIONS, FORGE_REPO_TARGETED_TRANSITIONS, splitEventTypes, offeredEventValues, eventKindLabel, eventTransitionLabel, transitionOfEventKey } from '@/utils/forgeEventLabels' 
 import { eventContextTemplateText, isRepoTargetedOnly } from '@/utils/forgeEventContextVars'
 import { gateScriptVarsFor } from '@/utils/gateScriptVars'
 import { humanizeCron } from '@/utils/format.ts'
@@ -670,13 +670,13 @@ const OFFERED_EVENT_VALUES = computed(() => offeredEventValues())
 // Keys with no checkbox (a retired or unknown subscription). They must survive
 // an edit untouched, or saving would drop something the user cannot even see.
 function unrepresentableEventKeys() {
-  return expandStoredEventTypes(form.value.eventTypes)
+  return splitEventTypes(form.value.eventTypes)
     .filter(k => !OFFERED_EVENT_VALUES.value.has(k))
 }
 
 // selectedEventTypes is a view over form.eventTypes (comma-separated).
 const selectedEventTypes = computed({
-  get: () => expandStoredEventTypes(form.value.eventTypes)
+  get: () => splitEventTypes(form.value.eventTypes)
     .filter(k => OFFERED_EVENT_VALUES.value.has(k)),
   set: (vals) => {
     // Re-append anything the UI cannot represent so it is never lost.

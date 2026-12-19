@@ -99,15 +99,14 @@ type LiveNoteSegment struct {
 }
 
 // LiveNote is the per-share minutes row.
+//
+// It carries identity, the meeting window and the two content columns
+// (minutes / revised). Job status and errors are NOT here: they live in
+// live_notes_artifacts, one row per artifact kind.
 type LiveNote struct {
 	Token   string `json:"token"`
 	Title   string `json:"title"`
-	Status  string `json:"status"`
 	Minutes string `json:"minutes"`
-	Error   string `json:"error"`
-	// FilePath is the Markdown file the minutes were written to, inside the
-	// project. Empty when the project directory was unavailable.
-	FilePath string `json:"filePath"`
 	// DirName is the meeting folder NAME inside the project's notes root (not a
 	// path: the project can be renamed or moved, the folder name cannot). Empty
 	// until the first artifact — audio, chat archive or minutes — is written.
@@ -118,11 +117,6 @@ type LiveNote struct {
 	EndedAt   int64 `json:"endedAt"`
 	// Revised is the proofread transcript the minutes were generated from.
 	Revised string `json:"revised"`
-	// ReviseStatus / ReviseError track the proofreading stage separately from
-	// the minutes: the minutes can succeed with a raw transcript when the
-	// proofreader is unavailable.
-	ReviseStatus string `json:"reviseStatus"`
-	ReviseError  string `json:"reviseError"`
 }
 
 // ensureLiveNoteRow makes sure the share has an owner row, so an event that
@@ -131,9 +125,9 @@ type LiveNote struct {
 func ensureLiveNoteRow(ctx context.Context, tx *sql.Tx, token string, projectID int64) error {
 	if _, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO live_notes (token, project_id, status, started_at) VALUES (?, ?, ?, ?)
+		`INSERT INTO live_notes (token, project_id, started_at) VALUES (?, ?, ?)
 		 ON CONFLICT(token) DO UPDATE SET updated_at = CURRENT_TIMESTAMP`,
-		token, projectID, LiveNotesStatusIdle, time.Now().UnixMilli(),
+		token, projectID, time.Now().UnixMilli(),
 	); err != nil {
 		return fmt.Errorf("live notes: ensure row: %w", err)
 	}
@@ -530,11 +524,9 @@ func GetLiveNote(token string) (LiveNote, bool, error) {
 	}
 	var n LiveNote
 	err := store.ReadDB().QueryRow(
-		`SELECT token, title, status, minutes, error, file_path, dir_name, revised,
-		        revise_status, revise_error, started_at, ended_at
+		`SELECT token, title, dir_name, minutes, revised, started_at, ended_at
 		   FROM live_notes WHERE token = ?`, token,
-	).Scan(&n.Token, &n.Title, &n.Status, &n.Minutes, &n.Error, &n.FilePath,
-		&n.DirName, &n.Revised, &n.ReviseStatus, &n.ReviseError, &n.StartedAt, &n.EndedAt)
+	).Scan(&n.Token, &n.Title, &n.DirName, &n.Minutes, &n.Revised, &n.StartedAt, &n.EndedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return LiveNote{}, false, nil
 	}
@@ -563,11 +555,9 @@ func PublicMeetingByToken(token string) (LiveNote, bool, error) {
 	var n LiveNote
 	var hidden int64
 	err := store.ReadDB().QueryRow(
-		`SELECT token, title, status, minutes, error, file_path, dir_name, revised,
-		        revise_status, revise_error, started_at, ended_at, hidden
+		`SELECT token, title, dir_name, minutes, revised, started_at, ended_at, hidden
 		   FROM live_notes WHERE token = ?`, token,
-	).Scan(&n.Token, &n.Title, &n.Status, &n.Minutes, &n.Error, &n.FilePath,
-		&n.DirName, &n.Revised, &n.ReviseStatus, &n.ReviseError, &n.StartedAt,
+	).Scan(&n.Token, &n.Title, &n.DirName, &n.Minutes, &n.Revised, &n.StartedAt,
 		&n.EndedAt, &hidden)
 	if errors.Is(err, sql.ErrNoRows) {
 		return LiveNote{}, false, nil
@@ -617,16 +607,16 @@ func LiveNoteProjectID(token string) (int64, bool, error) {
 	return id, true, nil
 }
 
-// SetLiveNoteMinutes records the minutes status/output for a share.
+// SetLiveNoteMinutes stores the generated minutes Markdown and, when non-empty,
+// the meeting title. It also settles the minutes artifact, stamping content_at
+// only when the text actually changed — a byte-identical rebuild must not make
+// the downstream look stale.
 //
-// The legacy status columns are a projection for the live panel (`/notes`); the
-// record list, detail and regeneration guard read live_notes_artifacts. Both
-// are written here so the two surfaces cannot disagree about what is running.
-//
-// Content is only replaced on `ready`: starting or failing a job must not wipe
-// the last good minutes, which is what made a failed regeneration lose the
-// only copy the user had.
-func SetLiveNoteMinutes(token string, projectID int64, title, status, minutes, errMsg, filePath string) error {
+// Content is only replaced when non-empty: starting or failing a job must not
+// wipe the last good minutes, which is what made a failed regeneration lose the
+// only copy the user had. The job status and its error live in
+// live_notes_artifacts and are written by SetArtifactRunning / SetArtifactFailed.
+func SetLiveNoteMinutes(token string, projectID int64, title, minutes string) error {
 	var existing string
 	err := store.ReadDB().QueryRow(`SELECT minutes FROM live_notes WHERE token = ?`, token).Scan(&existing)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -635,78 +625,62 @@ func SetLiveNoteMinutes(token string, projectID int64, title, status, minutes, e
 		// written either.
 		existing = ""
 	}
-	changed := status == LiveNotesStatusReady && existing != minutes
+	changed := minutes != "" && existing != minutes
 
 	nowMS := time.Now().UnixMilli()
 	if _, err := store.WriteExec(
-		`INSERT INTO live_notes (token, project_id, title, status, minutes, error, file_path, started_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		`INSERT INTO live_notes (token, project_id, title, minutes, started_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		 ON CONFLICT(token) DO UPDATE SET
-		   status = excluded.status,
-		   error = excluded.error,
-		   minutes = CASE WHEN excluded.status = ? THEN excluded.minutes ELSE live_notes.minutes END,
-		   file_path = CASE WHEN excluded.status = ? THEN excluded.file_path ELSE live_notes.file_path END,
+		   minutes = CASE WHEN excluded.minutes <> '' THEN excluded.minutes ELSE live_notes.minutes END,
 		   title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE live_notes.title END,
 		   updated_at = CURRENT_TIMESTAMP`,
-		token, projectID, title, status, minutes, errMsg, filePath, nowMS,
-		LiveNotesStatusReady, LiveNotesStatusReady,
+		token, projectID, title, minutes, nowMS,
 	); err != nil {
 		return fmt.Errorf("live notes: set minutes: %w", err)
 	}
-	return syncArtifactFromLegacy(token, ArtifactMinutes, status, errMsg, changed, nowMS)
+	if minutes == "" {
+		// Nothing was produced: leave the artifact's job state alone. A caller
+		// that only wanted to set the title must not settle a running job.
+		return nil
+	}
+	contentAt := int64(0)
+	if changed {
+		contentAt = nowMS
+	}
+	return SetArtifactSucceeded(token, ArtifactMinutes, contentAt, nowMS)
 }
 
-// SetLiveNoteRevise records the proofreading stage of a share's transcript.
-//
-// Kept separate from the minutes status on purpose: the two stages fail
-// independently, and a failed proofread must not hide a perfectly good summary
-// (which is then generated from the raw transcript).
-func SetLiveNoteRevise(token string, projectID int64, status, revised, errMsg string) error {
+// SetLiveNoteRevised stores the proofread transcript and settles the revised
+// artifact. Same contract as SetLiveNoteMinutes: only a non-empty, changed text
+// advances content_at, and a failure never clears the last good copy.
+func SetLiveNoteRevised(token string, revised string) error {
 	var existing string
 	err := store.ReadDB().QueryRow(`SELECT revised FROM live_notes WHERE token = ?`, token).Scan(&existing)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		existing = ""
 	}
-	changed := status == LiveNotesStatusReady && existing != revised
+	changed := revised != "" && existing != revised
 
 	nowMS := time.Now().UnixMilli()
 	if _, err := store.WriteExec(
-		`INSERT INTO live_notes (token, project_id, revise_status, revised, revise_error, started_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		`INSERT INTO live_notes (token, revised, started_at, updated_at)
+		 VALUES (?, ?, ?, CURRENT_TIMESTAMP)
 		 ON CONFLICT(token) DO UPDATE SET
-		   revise_status = excluded.revise_status,
-		   revise_error = excluded.revise_error,
-		   revised = CASE WHEN excluded.revise_status = ? THEN excluded.revised ELSE live_notes.revised END,
+		   revised = CASE WHEN excluded.revised <> '' THEN excluded.revised ELSE live_notes.revised END,
 		   updated_at = CURRENT_TIMESTAMP`,
-		token, projectID, status, revised, errMsg, nowMS, LiveNotesStatusReady,
+		token, revised, nowMS,
 	); err != nil {
 		return fmt.Errorf("live notes: set revise: %w", err)
 	}
-	return syncArtifactFromLegacy(token, ArtifactRevised, status, errMsg, changed, nowMS)
-}
-
-// syncArtifactFromLegacy mirrors one legacy status write onto the artifact
-// table. The artifact row is the authority for the record/detail; the legacy
-// columns exist only so the live panel and the pre-artifact tests keep working.
-func syncArtifactFromLegacy(token string, kind ArtifactKind, status, errMsg string, changed bool, nowMS int64) error {
-	switch status {
-	case LiveNotesStatusGenerating:
-		return SetArtifactRunning(token, kind, "", nowMS)
-	case LiveNotesStatusReady:
-		contentAt := int64(0)
-		if changed {
-			contentAt = nowMS
-		}
-		return SetArtifactSucceeded(token, kind, contentAt, nowMS)
-	case LiveNotesStatusFailed:
-		code := ArtifactErrModel
-		if strings.Contains(strings.ToLower(errMsg), "stt") || strings.Contains(strings.ToLower(errMsg), "transcri") {
-			code = ArtifactErrSTT
-		}
-		return SetArtifactFailed(token, kind, code, errMsg, nowMS)
-	default:
-		return nil
+	if revised == "" {
+		return nil // nothing produced: keep the artifact's job state as it is
 	}
+	contentAt := int64(0)
+	if changed {
+		contentAt = nowMS
+	}
+	return SetArtifactSucceeded(token, ArtifactRevised, contentAt, nowMS)
 }
 
 // ── Meeting record lifecycle ────────────────────────────────────────────────
@@ -730,10 +704,10 @@ func StartLiveNote(token string, projectID int64, title string, startedAtMS int6
 		startedAtMS = time.Now().UnixMilli()
 	}
 	_, err := store.WriteExec(
-		`INSERT INTO live_notes (token, project_id, title, started_at, status, updated_at)
-		 VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		`INSERT INTO live_notes (token, project_id, title, started_at, updated_at)
+		 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
 		 ON CONFLICT(token) DO NOTHING`,
-		token, projectID, title, startedAtMS, LiveNotesStatusIdle,
+		token, projectID, title, startedAtMS,
 	)
 	if err != nil {
 		return fmt.Errorf("live notes: start meeting: %w", err)
@@ -911,12 +885,7 @@ func CloseOrphanedLiveNotes(nowMS int64) (int, error) {
 		nowMS = time.Now().UnixMilli()
 	}
 	// Before stamping finish lines: that UPDATE bumps updated_at, which is the
-	// only evidence ResetStaleLiveNoteGeneration has for "this job is dead".
-	if _, err := ResetStaleLiveNoteGeneration(nowMS); err != nil {
-		return 0, err
-	}
-	// Same sweep for the artifact table (the authority for the record/detail).
-	// The legacy columns above only feed the live panel.
+	// only evidence ResetStaleArtifactJobs has for "this job is dead".
 	if _, err := ResetStaleArtifactJobs(nowMS); err != nil {
 		return 0, err
 	}
@@ -949,9 +918,6 @@ func CloseStaleLiveNotes(beforeMS int64) (int, error) {
 	}
 	// Same ordering reason as CloseOrphanedLiveNotes: the close below refreshes
 	// updated_at, which would hide a long-dead generating row from the reset.
-	if _, err := ResetStaleLiveNoteGeneration(time.Now().UnixMilli()); err != nil {
-		return 0, err
-	}
 	if _, err := ResetStaleArtifactJobs(time.Now().UnixMilli()); err != nil {
 		return 0, err
 	}
@@ -981,71 +947,6 @@ const liveNoteSQLTimeLayout = "2006-01-02 15:04:05"
 // guard must agree or the user sees an interrupted meeting the server refuses
 // to delete.
 const liveNotesGeneratingStaleMS = 10 * 60 * 1000
-
-// ResetStaleLiveNoteGeneration flips abandoned `generating` rows to `failed`
-// and reports how many it touched.
-//
-// A generating row is written by a detached goroutine with a ten-minute budget.
-// If the process dies inside that window (restart, SIGKILL, OOM) nothing ever
-// writes the terminal status again, so the row stays `generating` forever: the
-// list shows 「生成中断」 and the delete guard used to refuse with 409, making the
-// meeting — and its folder, transcript and chat — undeletable. There is no
-// in-memory job registry to consult (the job died with the process), so age is
-// the only signal available.
-//
-// updated_at is deliberately NOT refreshed: it is the evidence for this
-// decision, and the SPA keeps using it to date the interruption.
-func ResetStaleLiveNoteGeneration(nowMS int64) (int, error) {
-	if nowMS <= 0 {
-		nowMS = time.Now().UnixMilli()
-	}
-	cutoff := time.UnixMilli(nowMS - liveNotesGeneratingStaleMS).UTC().Format(liveNoteSQLTimeLayout)
-	res, err := store.WriteExec(
-		`UPDATE live_notes
-		    SET status = CASE WHEN status = ? THEN ? ELSE status END,
-		        error = CASE WHEN status = ? THEN ? ELSE error END,
-		        revise_status = CASE WHEN revise_status = ? THEN ? ELSE revise_status END,
-		        revise_error = CASE WHEN revise_status = ? THEN ? ELSE revise_error END
-		  WHERE updated_at < ? AND (status = ? OR revise_status = ?)`,
-		LiveNotesStatusGenerating, LiveNotesStatusFailed,
-		LiveNotesStatusGenerating, "interrupted: no progress for 10 minutes",
-		LiveNotesStatusGenerating, LiveNotesStatusFailed,
-		LiveNotesStatusGenerating, "interrupted: no progress for 10 minutes",
-		cutoff,
-		LiveNotesStatusGenerating, LiveNotesStatusGenerating,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("live notes: reset stale generation: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
-}
-
-// LiveNoteGenerationRunning reports whether a minutes or proofread job on this
-// meeting is still plausibly running.
-//
-// The same age threshold as ResetStaleLiveNoteGeneration, applied as a read:
-// the delete guard must not depend on the hourly sweep having run since the
-// crash, or a meeting stays undeletable for up to an hour after a restart.
-func LiveNoteGenerationRunning(token string, nowMS int64) (bool, error) {
-	if token == "" {
-		return false, nil
-	}
-	if nowMS <= 0 {
-		nowMS = time.Now().UnixMilli()
-	}
-	cutoff := time.UnixMilli(nowMS - liveNotesGeneratingStaleMS).UTC().Format(liveNoteSQLTimeLayout)
-	var n int
-	err := store.ReadDB().QueryRow(
-		`SELECT COUNT(*) FROM live_notes
-		  WHERE token = ? AND (status = ? OR revise_status = ?) AND updated_at >= ?`,
-		token, LiveNotesStatusGenerating, LiveNotesStatusGenerating, cutoff,
-	).Scan(&n)
-	if err != nil {
-		return false, fmt.Errorf("live notes: generation lookup: %w", err)
-	}
-	return n > 0, nil
-}
 
 // MeetingDirName returns the folder name recorded for a meeting, or "".
 func MeetingDirName(token string) (string, error) {

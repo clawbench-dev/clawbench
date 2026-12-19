@@ -970,10 +970,45 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		os.Exit(runGenerateCert())
 	}
 
-	// Start-up file conversions: legacy data-dir layout move and the master key
-	// file format. Must run before the config is read and before any credential
-	// is touched (see internal/bootmigrate).
-	bootmigrate.RunFiles(model.BinDir, model.DataDir, cliDataDir == "")
+	// One server per data directory. Acquired HERE — before the file
+	// conversions below and before the config is read — because those rewrite
+	// the data directory: a second instance that is about to be refused must
+	// not be doing that to the live one's directory. Two instances sharing one
+	// do not merely fight over the port — they corrupt each other: startup
+	// reads a streaming=1 row as proof that the previous process died mid-turn,
+	// so the second instance rewrites the first one's in-flight reply into
+	// "cancelled + server restarted" and starts a duplicate turn. The user then
+	// sees a finished bubble while the still-running turn keeps the stop button
+	// and the session-list animation alive. Refuse to start instead.
+	//
+	// The wait covers a RESTART: build.sh launches the new process as soon as
+	// the port is free, which happens before the outgoing process finishes
+	// draining, so the lock is briefly still held. A genuine second instance
+	// still fails, just after the window.
+	instanceLock, lockErr := platform.AcquireInstanceLock(model.DataDir, instanceLockWait)
+	if lockErr != nil {
+		if errors.Is(lockErr, platform.ErrDataDirInUse) {
+			slog.Error("refusing to start: another ClawBench instance is using this data directory",
+				slog.String("data_dir", model.DataDir),
+				slog.Duration("waited", instanceLockWait),
+				slog.String("hint", "stop the running instance, or start this one with a different --data-dir"))
+		} else {
+			slog.Error("refusing to start: cannot lock the data directory",
+				slog.String("data_dir", model.DataDir),
+				slog.String("err", lockErr.Error()))
+		}
+		os.Exit(1) //nolint:gocritic // nothing is open yet: no defer would run meaningfully
+	}
+	defer instanceLock.Release()
+
+	// Start-up file conversions: legacy data-dir layout move, master key file
+	// format, app manifest card spelling. Must run after the lock (they rewrite
+	// the data directory) and before the config is read (the legacy layout move
+	// is what puts an old config in the new place). See internal/bootmigrate.
+	if err := bootmigrate.RunFiles(model.BinDir, model.DataDir, cliDataDir == ""); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Record the running binary's path under the data directory.
 	//
@@ -1250,34 +1285,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			model.PersistCookieToken(model.CookieToken)
 		}
 	}
-
-	// One server per data directory. Two instances sharing one do not merely
-	// fight over the port — they corrupt each other: startup reads a
-	// streaming=1 row as proof that the previous process died mid-turn, so the
-	// second instance rewrites the first one's in-flight reply into
-	// "cancelled + server restarted" and starts a duplicate turn. The user then
-	// sees a finished bubble while the still-running turn keeps the stop button
-	// and the session-list animation alive. Refuse to start instead.
-	//
-	// The wait covers a RESTART: build.sh launches the new process as soon as
-	// the port is free, which happens before the outgoing process finishes
-	// draining, so the lock is briefly still held. A genuine second instance
-	// still fails, just after the window.
-	instanceLock, lockErr := platform.AcquireInstanceLock(model.DataDir, instanceLockWait)
-	if lockErr != nil {
-		if errors.Is(lockErr, platform.ErrDataDirInUse) {
-			slog.Error("refusing to start: another ClawBench instance is using this data directory",
-				slog.String("data_dir", model.DataDir),
-				slog.Duration("waited", instanceLockWait),
-				slog.String("hint", "stop the running instance, or start this one with a different --data-dir"))
-		} else {
-			slog.Error("refusing to start: cannot lock the data directory",
-				slog.String("data_dir", model.DataDir),
-				slog.String("err", lockErr.Error()))
-		}
-		os.Exit(1) //nolint:gocritic // nothing is open yet: no defer would run meaningfully
-	}
-	defer instanceLock.Release()
 
 	// 出厂自带技能：嵌在二进制里，启动时解到 {数据目录}/shipped-skills/（目录名
 	// 固定、不带版本号，版本写在目录里的 .version 文件）。

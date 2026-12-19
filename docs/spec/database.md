@@ -480,13 +480,8 @@ UNIQUE：`(session_id, tag_id)`
 | token | TEXT | PRIMARY KEY | — | 会议 token（房间在内存里，故无外键） |
 | project_id | INTEGER | NOT NULL | 0 | 发布端项目 |
 | title | TEXT | NOT NULL | `''` | 会议标题 |
-| status | TEXT | NOT NULL | `idle` | `idle` / `generating` / `ready` / `failed` |
-| minutes | TEXT | NOT NULL | `''` | 生成的 Markdown 纪要 |
-| error | TEXT | NOT NULL | `''` | 失败原因（仅 `failed`） |
-| file_path | TEXT | NOT NULL | `''` | 纪要 Markdown 在项目内的落盘路径 |
+| minutes | TEXT | NOT NULL | `''` | 生成的 Markdown 纪要（**内容**；任务状态在 `live_notes_artifacts`） |
 | revised | TEXT | NOT NULL | `''` | 校对版转写（结合项目上下文修正听写错误与专有名词） |
-| revise_status | TEXT | NOT NULL | `idle` | 校对阶段状态 |
-| revise_error | TEXT | NOT NULL | `''` | 校对失败原因 |
 | started_at | INTEGER | NOT NULL | 0 | 会议开始（Unix 毫秒，**服务端时钟**） |
 | ended_at | INTEGER | NOT NULL | 0 | 会议结束；0 表示还在进行 |
 | dir_name | TEXT | NOT NULL | `''` | 会议目录**名**（不是路径）；空表示还没有产物 |

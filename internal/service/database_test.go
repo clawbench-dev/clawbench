@@ -348,7 +348,7 @@ func TestSchema_RetiredColumnsAreDropped(t *testing.T) {
 		"agents":        {"icon", "command", "transport", "acp_available_thinking_efforts"},
 		"chat_sessions": {"transport", "title_renamed"},
 		"chat_metadata": {"transport"},
-		"live_notes":    {"dir_path"},
+		"live_notes":    {"dir_path", "status", "error", "file_path", "revise_status", "revise_error"},
 	}
 	for table, cols := range want {
 		got := testfixtures.TableColumns(t, store.UnsafeDBForTest(), table)
