@@ -177,6 +177,7 @@ func TestMCPIdentity_SearchDefaultsToTickedCollections(t *testing.T) {
 	}
 	assert.Contains(t, ids, allowed.ID, "勾上的库要能搜")
 }
+
 // 一个库都没勾（全部取消）→ 搜索返回空，而不是退化成搜全部。
 func TestMCPIdentity_AllUnpickedYieldsEmptySearch(t *testing.T) {
 	setupKBHandlerTest(t)
