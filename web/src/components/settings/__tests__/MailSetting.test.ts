@@ -54,12 +54,19 @@ vi.mock('@/composables/useMailUnread', () => ({ refreshMailUnread: vi.fn() }))
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
+const DrawerStub = {
+  name: 'BottomSheet',
+  props: ['open', 'title', 'auto'],
+  emits: ['close'],
+  template: '<div v-show="open" class="drawer-stub" :data-title="title"><slot /></div>',
+}
+
 function mountSetting() {
   return mount(MailSetting, {
     global: {
       plugins: [i18n],
       stubs: {
-        ModalDialog: { template: '<div class="modal-stub"><slot /></div>', props: ['open', 'title'] },
+        BottomSheet: DrawerStub,
         MailAccountForm: { template: '<div class="form-stub" />' },
       },
     },
@@ -141,5 +148,26 @@ describe('MailSetting', () => {
     await wrapper.find('[data-action="mail-add"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('.form-stub').exists()).toBe(true)
+    const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+    expect(drawer.props('open')).toBe(true)
+    expect(drawer.props('title')).toBe('Add mailbox')
+  })
+
+  it('opens an existing mailbox in the drawer and closes it again', async () => {
+    const wrapper = mountSetting()
+    await flushPromises()
+    await wrapper.find('.mail-row').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.form-stub').exists()).toBe(true)
+    const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+    expect(drawer.props('title')).toBe('Edit mailbox')
+    expect(wrapper.findAll('.mail-row')).toHaveLength(1)
+    drawer.vm.$emit('close')
+    await flushPromises()
+    expect(wrapper.find('.form-stub').exists()).toBe(false)
+    await wrapper.find('[data-action="mail-add"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.form-stub').exists()).toBe(true)
+    expect(drawer.props('title')).toBe('Add mailbox')
   })
 })

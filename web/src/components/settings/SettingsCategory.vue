@@ -11,10 +11,45 @@
       @navigate="(cid: string) => $emit('navigate', cid)"
     />
   </div>
-  <!-- Category-specific pages (agents, a plugin's own custom settings page, a
-       project's detail route) are looked up in a table in the script below
-       instead of a hand-written if-chain: a plugin contributes its page through
-       `settingsPage` in `plugin.ts`. -->
+  <!-- Detail routes keep the list page underneath and open the detail in a
+       drawer, so every list → detail interaction in Settings has the same
+       shape and closing the drawer returns to the list at the same spot. -->
+  <template v-else-if="detailOverlay">
+    <div v-if="detailOverlay.listInCard" class="settings-category">
+      <SettingsCard :title="t('settings.items.allProjectsSection')">
+        <component
+          :is="detailOverlay.listComponent"
+          v-bind="detailOverlay.listProps"
+          v-on="detailOverlay.listOn"
+        />
+      </SettingsCard>
+    </div>
+    <component
+      :is="detailOverlay.listComponent"
+      v-else
+      v-bind="detailOverlay.listProps"
+      v-on="detailOverlay.listOn"
+    />
+    <BottomSheet
+      :open="panelActive"
+      :title="detailOverlay.title"
+      :size="detailOverlay.size"
+      :auto="detailOverlay.auto"
+      :maximized="detailOverlay.maximized"
+      @close="$emit('dismiss')"
+    >
+      <component
+        :is="detailOverlay.detailComponent"
+        :key="categoryId"
+        v-bind="detailOverlay.detailProps"
+        v-on="detailOverlay.detailOn"
+      />
+    </BottomSheet>
+  </template>
+  <!-- Category-specific pages (a plugin's own custom settings page, etc.) are
+       looked up in a table in the script below instead of a hand-written
+       if-chain: a plugin contributes its page through `settingsPage` in
+       `plugin.ts`. -->
   <component
     :is="specialPage.component"
     v-else-if="specialPage"
@@ -140,6 +175,24 @@
     <!-- Upgrade dialog -->
     <UpgradeDialog ref="upgradeDialogRef" />
     </template>
+
+    <!-- TTS engine settings: a drill-down drawer from the TTS row instead of a
+         third-level page. Its panel config stays data-driven in settingsFieldMap. -->
+    <BottomSheet
+      v-if="ttsEnginePanel"
+      :open="ttsEngineOpen"
+      :title="t('settings.items.ttsEngine')"
+      auto
+      @close="ttsEngineOpen = false"
+    >
+      <div v-if="ttsEngineOpen" class="settings-drawer-panel">
+        <SettingsGroupPanel
+          :config="ttsEnginePanel"
+          :show-title="false"
+          @restart-needed="(fields) => $emit('restartNeeded', fields)"
+        />
+      </div>
+    </BottomSheet>
   </div>
 </template>
 
@@ -151,8 +204,10 @@ import SettingsGroupPanel from './SettingsGroupPanel.vue'
 import FeatureStatusRow from './FeatureStatusRow.vue'
 import SettingsCard from './SettingsCard.vue'
 import SettingsAboutBrand from './SettingsAboutBrand.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import SummaryModelPicker from './HelperModelPicker.vue'
 import ProjectDetailSetting from './ProjectDetailSetting.vue'
+import ProjectsSetting from './ProjectsSetting.vue'
 import UpgradeDialog from './UpgradeDialog.vue'
 import SettingsAgentsIndex from './SettingsAgentsIndex.vue'
 import SettingsAgentDetail from './SettingsAgentDetail.vue'
@@ -168,6 +223,8 @@ import { useSettingsConfig, getEffectiveUIScale, autoFitUIScale } from '@/compos
 import { apiPatch } from '@/utils/api'
 import { HELPER_MODEL_SCENES } from '@/utils/helperModelScenes'
 import { useAgents } from '@/composables/useAgents'
+import { useHostApps } from '@/composables/useHostApps'
+import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import { store } from '@/stores/app.ts'
@@ -207,6 +264,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   navigate: [categoryId: string]
+  // Close a detail drawer: pop the current level in SettingsPage.
+  dismiss: []
   // Return from a detail page (project:<id> / agents:<id>) to its list. Kept
   // separate from `navigate` because it is a stack POP, not a push.
   back: [categoryId: string]
@@ -256,13 +315,17 @@ const { t } = useI18n()
 const toast = useToast()
 const dialog = useDialog()
 const { localConfig, serverConfig, loadConfig, setLocalConfig, getServerValueWithDefault, setServerValue } = useSettingsConfig()
-const { loadAgents } = useAgents()
+const { loadAgents, getAgent } = useAgents()
+const { apps: hostApps, broken: brokenHostApps } = useHostApps()
+const { active: panelActive } = useTabPanelScope()
 const pwaInstall = usePwaInstall()
 // Host axis: which shell is running (see usePlatformDetect).
 const { isNativeApp, isAndroidApp } = usePlatformDetect()
 const desktopDownload = useDesktopDownload()
 const activeKey = ref<string | null>(null)
 const summaryPickerOpen = ref(false)
+const ttsEngineOpen = ref(false)
+const ttsEnginePanel = getSubPagePanel('tts:tts_engine') ?? null
 
 /** SettingsItem 认识的行类型。helperTask 行由上面的分支单独渲染，不走这个组件
  *  —— 类型上得把它窄化掉，否则 run-time 右侧会对不上。*/
@@ -339,7 +402,7 @@ onMounted(() => {
 
 // Load agents when chat or agents category is shown
 watch(() => props.categoryId, (id) => {
-  if (id === 'chat' || id === 'agents' || id.startsWith('agents:')) loadAgents(true)
+  if (id === 'chat' || id === 'agents' || id.startsWith('agents:') || id.startsWith('agentSessions:')) loadAgents(true)
 }, { immediate: true })
 
 // Re-scan the custom font directory every time the Appearance category opens
@@ -400,13 +463,115 @@ function resolveSummaryModelStatus(item: ItemSpec): 'configured' | 'unconfigured
 
 // ── Sub-page panel (data-driven) ──
 
+interface DetailOverlay {
+  listComponent: Component
+  listProps?: Record<string, unknown>
+  listOn?: Record<string, (...args: never[]) => void>
+  /** The list lives inside a SettingsCard on its own category page. */
+  listInCard?: boolean
+  detailComponent: Component
+  detailProps?: Record<string, unknown>
+  detailOn?: Record<string, (...args: never[]) => void>
+  title: string
+  size: 'narrow' | 'wide'
+  auto: boolean
+  maximized: boolean
+}
+
+/**
+ * Detail routes are drawn as a drawer above their list page. The route id
+ * stays the same as before so deep links still open the right item, but the
+ * user never leaves the list.
+ */
+const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null => {
+  const id = props.categoryId
+  const navigate = (cid: string) => emit('navigate', cid)
+  const listOn = {
+    navigate,
+    clearSearch: () => emit('clearSearch'),
+    searchEmpty: () => emit('searchEmpty'),
+  }
+
+  if (id.startsWith('agents:')) {
+    const agentId = id.slice('agents:'.length)
+    const agent = getAgent(agentId)
+    return {
+      listComponent: SettingsAgentsIndex,
+      listOn,
+      detailComponent: SettingsAgentDetail,
+      detailProps: { agentId },
+      detailOn: {
+        deleted: () => emit('deleted', 'agents'),
+        back: () => emit('dismiss'),
+        // v-on object keys are RUNTIME strings (no compiler normalization like
+        // @navigate-replace), so they must match the child's declared emit names.
+        navigateReplace: (cid: string) => emit('navigateReplace', cid),
+        openSessions: (aid: string) => emit('navigate', `agentSessions:${aid}`),
+        navigate,
+      },
+      title: agent?.name || t('settings.items.agentDetailTitle'),
+      size: 'narrow',
+      auto: true,
+      maximized: true,
+    }
+  }
+
+  if (id.startsWith('agentSessions:')) {
+    return {
+      listComponent: SettingsAgentsIndex,
+      listOn,
+      detailComponent: SettingsAgentSessions,
+      detailProps: { agentId: id.slice('agentSessions:'.length) },
+      title: t('settings.items.agentSessionsTitle'),
+      size: 'wide',
+      auto: true,
+      maximized: true,
+    }
+  }
+
+  if (id.startsWith('project:')) {
+    return {
+      listComponent: ProjectsSetting,
+      listOn,
+      listInCard: true,
+      detailComponent: ProjectDetailSetting,
+      detailProps: { projectId: Number(id.slice('project:'.length)) },
+      detailOn: { deleted: () => emit('deleted', 'project') },
+      title: t('settings.items.projectDetailTitle'),
+      size: 'narrow',
+      auto: true,
+      maximized: false,
+    }
+  }
+
+  if (id.startsWith('appcenter:')) {
+    const appId = id.slice('appcenter:'.length)
+    const app = hostApps.value.find(a => a.id === appId) ?? brokenHostApps.value.find(b => b.id === appId)
+    return {
+      listComponent: AppCenterSetting,
+      listOn: { open: (id: string) => emit('navigate', `appcenter:${id}`) },
+      detailComponent: AppDetailSetting,
+      detailProps: { appId },
+      detailOn: {
+        deleted: () => emit('deleted', 'appcenter'),
+        back: () => emit('dismiss'),
+        openAgent: (agentId: string) => emit('navigate', `agents:${agentId}`),
+      },
+      title: app?.name || t('settings.items.appDetailTitle'),
+      size: 'wide',
+      auto: true,
+      maximized: true,
+    }
+  }
+
+  return null
+})
+
 /**
  * Category-specific pages, resolved from the id.
  *
  * A table (not a template if-chain): adding a page means adding one entry here
- * or — for a plugin — declaring `settingsPage` in its `plugin.ts`. The
- * colon-prefixed routes (`agents:<id>`, `agentSessions:<id>`, `project:<id>`)
- * stay explicit because they are App-level routes, not plugin contributions.
+ * or — for a plugin — declaring `settingsPage` in its `plugin.ts`.
  */
 const specialPage = computed<SpecialSettingsPage | null>(() => {
   const id = props.categoryId
@@ -436,47 +601,6 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
       },
     } as SpecialSettingsPage
   }
-  if (id.startsWith('agents:')) {
-    return {
-      component: SettingsAgentDetail,
-      props: { agentId: id.slice(7) },
-      on: {
-        deleted: (() => emit('deleted', 'agents')),
-        back: (() => emit('back', 'agents')),
-        // v-on object keys are RUNTIME strings (no compiler normalization like
-        // @navigate-replace), so they must match the child's declared emit names.
-        navigateReplace: ((cid: string) => emit('navigateReplace', cid)),
-        openSessions: ((aid: string) => emit('navigate', `agentSessions:${aid}`)),
-        // The "no model configured" row leads to the model providers page.
-        navigate: ((cid: string) => emit('navigate', cid)),
-      },
-    } as SpecialSettingsPage
-  }
-  // "Conversations using this agent" (agentSessions:<id>). A dedicated route
-  // rather than a card on the detail page: the list is paged and spans
-  // projects, so it needs its own scroll surface. Like project:<id> it has no
-  // back button — the breadcrumb crumb is the way back. The prefix is NOT
-  // `agents:` on purpose: that prefix is parsed as `agents:<id>` everywhere
-  // (slice(7)), so a third segment would be read as part of the agent id.
-  if (id.startsWith('agentSessions:')) {
-    return {
-      component: SettingsAgentSessions,
-      props: { agentId: id.slice('agentSessions:'.length) },
-    } as SpecialSettingsPage
-  }
-  // The dock manager (功能编排) is rendered by its own branch in the template:
-  // it is the one custom page whose rows a settings search can point at, so it
-  // needs the search filter, which this table cannot express.
-  // Project detail route (project:<id>): a read-only stats page, not a
-  // batch-save panel. No back button — the breadcrumb is the way back — and on
-  // delete it emits `deleted` so the parent pops the entry instead of pushing.
-  if (id.startsWith('project:')) {
-    return {
-      component: ProjectDetailSetting,
-      props: { projectId: Number(id.slice(8)) },
-      on: { deleted: (() => emit('deleted', 'project')) },
-    } as SpecialSettingsPage
-  }
   // 应用中心（appcenter）。它虽然是插件贡献的页面，但**必须在这里显式列出来**：
   // PLUGIN_PAGES 那条路只能挂组件、挂不了监听器，而列表页要把"点开哪个应用"
   // 这个事件交回给本组件去压导航栈。走插件那条路的结果是点名字毫无反应。
@@ -484,21 +608,6 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
     return {
       component: AppCenterSetting,
       on: { open: ((appId: string) => emit('navigate', `appcenter:${appId}`)) },
-    } as SpecialSettingsPage
-  }
-  // 应用详情（appcenter:<id>）。和 agents:<id> 同一个形状：详情压在列表上面，
-  // 返回是 POP。删除后发 deleted，父级把这一层弹掉而不是再压一层列表。
-  // 前缀用 appcenter: 而不是 app:——后者已经是左栏页签 id 的命名空间
-  // （useHostApps.hostAppTabId），混用会让"当前打开的是哪个应用"有两种读法。
-  if (id.startsWith('appcenter:')) {
-    return {
-      component: AppDetailSetting,
-      props: { appId: id.slice('appcenter:'.length) },
-      on: {
-        deleted: (() => emit('deleted', 'appcenter')),
-        back: (() => emit('back', 'appcenter')),
-        openAgent: ((agentId: string) => emit('navigate', `agents:${agentId}`)),
-      },
     } as SpecialSettingsPage
   }
   const custom = PLUGIN_PAGES.get(id)
@@ -932,6 +1041,9 @@ function handleClick(item: ItemSpec) {
     const factor = autoFitUIScale()
     toast.show(t('settings.items.uiScaleAutoFitDone', { pct: Math.round(factor * 100) }), { icon: 'success', type: 'success', duration: 2500 })
   }
+  if (item.key === 'navigateTtsEngine') {
+    ttsEngineOpen.value = true
+  }
 }
 
 async function handleAddToHomeScreen() {
@@ -970,6 +1082,14 @@ function handleDiscard() {
   padding: var(--space-4);
   /* Shared page surface (see --panel-page-bg). */
   background: var(--panel-page-bg);
+}
+
+.settings-drawer-panel {
+  padding: var(--space-4);
+}
+
+.settings-drawer-panel :deep(.group-panel__card) {
+  margin-bottom: 0;
 }
 
 .settings-category__search-empty {

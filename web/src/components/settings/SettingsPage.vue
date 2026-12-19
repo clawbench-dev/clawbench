@@ -29,6 +29,7 @@
         @navigate="pushNav"
         @back="handleCategoryBack"
         @deleted="handleCategoryDeleted"
+        @dismiss="handleBack"
         @navigate-replace="replaceTopNav"
         @restart-needed="onRestartNeeded"
         @restart-requested="handleRestart"

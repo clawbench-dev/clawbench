@@ -1,8 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { ref, reactive, nextTick, type Component } from 'vue'
+import { ref, reactive, nextTick, defineComponent, computed, type Component } from 'vue'
 import { categoryItems, type ItemSpec } from '@/components/settings/settingsFieldMap'
+import { TAB_PANEL_SCOPE } from '@/composables/tabPanelScope'
 
 // Imported lazily (in beforeAll) rather than statically: the settings module
 // graph now reaches modules that call `useSettingsConfig()` at MODULE level
@@ -508,11 +509,27 @@ beforeAll(async () => {
  * `true` renders the stub WITHOUT invoking the loader, so the pages that are
  * not under test stay inert. A test that asserts on a body removes its stub.
  */
+const DrawerStub = defineComponent({
+  name: 'BottomSheet',
+  props: ['open', 'title', 'size', 'auto', 'maximized'],
+  emits: ['close'],
+  template: '<div v-if="open" class="drawer-stub" :data-title="title"><slot /></div>',
+})
+
+// Models the real BottomSheet's kept-alive slot after the first open, so a
+// closed drawer still exposes its content unless the caller guarded it.
+const PersistentDrawerStub = defineComponent({
+  name: 'BottomSheet',
+  props: ['open', 'title', 'size', 'auto', 'maximized'],
+  emits: ['close'],
+  template: '<div class="drawer-stub" :data-title="title"><slot /></div>',
+})
+
 const CARD_BODY_STUBS = {
   SettingsGroupPanel: true,
   IosInstallDrawer: true,
   UpgradeDialog: true,
-  BottomSheet: true,
+  BottomSheet: DrawerStub,
   ProviderIcon: true,
   PasswordChangeDialog: true,
   ProjectsSetting: true,
@@ -1243,6 +1260,7 @@ describe('SettingsCategory', () => {
         global: {
           plugins: [i18n],
           stubs: {
+            BottomSheet: DrawerStub,
             SettingsAgentsIndex: true,
             SettingsAgentDetail: { template: '<div data-test="agent-detail" @click="$emit(\'navigateReplace\', \'agents:copy\')"></div>' },
           },
@@ -1253,6 +1271,173 @@ describe('SettingsCategory', () => {
 
       expect(wrapper.emitted('navigateReplace')).toBeTruthy()
       expect(wrapper.emitted('navigateReplace')![0]).toEqual(['agents:copy'])
+    })
+
+    it('wraps agent detail in a drawer over the agent list', async () => {
+      mockLoadAgents.mockResolvedValue(undefined)
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'agents:codebuddy' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            BottomSheet: DrawerStub,
+            SettingsAgentsIndex: { template: '<div data-test="agents-list" />' },
+            SettingsAgentDetail: { props: ['agentId'], template: '<div data-test="agent-detail" />' },
+          },
+        },
+      })
+      await flushPromises()
+      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+      expect(wrapper.find('[data-test="agents-list"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="agent-detail"]').exists()).toBe(true)
+      expect(drawer.props('open')).toBe(true)
+      expect(drawer.props('title')).toBe('CodeBuddy')
+      expect(drawer.props('auto')).toBe(true)
+      expect(drawer.props('maximized')).toBe(true)
+
+      await drawer.vm.$emit('close')
+      expect(wrapper.emitted('dismiss')).toBeTruthy()
+    })
+
+    it('hides the detail drawer instead of popping its route when the tab goes inactive', async () => {
+      const active = ref(true)
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'agents:codebuddy' },
+        global: {
+          plugins: [i18n],
+          provide: {
+            [TAB_PANEL_SCOPE]: { tabId: 'settings', active: computed(() => active.value) },
+          },
+          stubs: {
+            BottomSheet: DrawerStub,
+            SettingsAgentsIndex: { template: '<div />' },
+            SettingsAgentDetail: { props: ['agentId'], template: '<div />' },
+          },
+        },
+      })
+      await flushPromises()
+      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+      expect(drawer.props('open')).toBe(true)
+
+      active.value = false
+      await nextTick()
+      expect(drawer.props('open')).toBe(false)
+      expect(wrapper.emitted('dismiss')).toBeFalsy()
+
+      active.value = true
+      await nextTick()
+      expect(drawer.props('open')).toBe(true)
+    })
+
+    it('wraps agent sessions in a wide drawer over the agent list', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'agentSessions:codebuddy' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            BottomSheet: DrawerStub,
+            SettingsAgentsIndex: { template: '<div data-test="agents-list" />' },
+            SettingsAgentSessions: { props: ['agentId'], template: '<div data-test="agent-sessions" />' },
+          },
+        },
+      })
+      await flushPromises()
+      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+      expect(wrapper.find('[data-test="agent-sessions"]').exists()).toBe(true)
+      expect(drawer.props('open')).toBe(true)
+      expect(drawer.props('size')).toBe('wide')
+      expect(drawer.props('auto')).toBe(true)
+      expect(drawer.props('maximized')).toBe(true)
+      await drawer.vm.$emit('close')
+      expect(wrapper.emitted('dismiss')).toBeTruthy()
+    })
+
+    it('wraps project detail in a drawer over the project list', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'project:42' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            BottomSheet: DrawerStub,
+            ProjectsSetting: { template: '<div data-test="projects-list" />' },
+            ProjectDetailSetting: { props: ['projectId'], template: '<div data-test="project-detail" />' },
+          },
+        },
+      })
+      await flushPromises()
+      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+      expect(wrapper.find('.settings-category').exists()).toBe(true)
+      expect(wrapper.find('[data-test="projects-list"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="project-detail"]').exists()).toBe(true)
+      expect(drawer.props('open')).toBe(true)
+      expect(drawer.props('auto')).toBe(true)
+      expect(drawer.props('title')).toBe('settings.items.projectDetailTitle')
+      await drawer.vm.$emit('close')
+      expect(wrapper.emitted('dismiss')).toBeTruthy()
+    })
+
+    it('wraps app detail in a wide drawer over the app list', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'appcenter:todo' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            BottomSheet: DrawerStub,
+            AppCenterSetting: { template: '<div data-test="apps-list" />' },
+            AppDetailSetting: { props: ['appId'], template: '<div data-test="app-detail" />' },
+          },
+        },
+      })
+      await flushPromises()
+      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+      expect(wrapper.find('[data-test="apps-list"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="app-detail"]').exists()).toBe(true)
+      expect(wrapper.find('.settings-category').exists()).toBe(false)
+      expect(drawer.props('open')).toBe(true)
+      expect(drawer.props('size')).toBe('wide')
+      expect(drawer.props('auto')).toBe(true)
+      expect(drawer.props('maximized')).toBe(true)
+      await drawer.vm.$emit('close')
+      expect(wrapper.emitted('dismiss')).toBeTruthy()
+    })
+  })
+
+  describe('tts engine drawer', () => {
+    it('opens the tts engine panel in a drawer from its row', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'tts' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            BottomSheet: PersistentDrawerStub,
+            SettingsGroupPanel: {
+              name: 'SettingsGroupPanel',
+              props: ['config', 'showTitle'],
+              emits: ['restart-needed'],
+              template: '<div class="tts-panel-stub" />',
+            },
+          },
+        },
+      })
+      await flushPromises()
+      expect(wrapper.find('.tts-panel-stub').exists()).toBe(false)
+      const row = wrapper.findAllComponents({ name: 'SettingsItem' }).find(i => i.props('label') === 'TTS引擎')
+      expect(row).toBeTruthy()
+      row!.vm.$emit('click')
+      await nextTick()
+      const drawer = wrapper.findAllComponents({ name: 'BottomSheet' }).find(d => d.props('title') === 'TTS引擎')!
+      expect(drawer).toBeTruthy()
+      expect(drawer.props('open')).toBe(true)
+      expect(drawer.props('title')).toBe('TTS引擎')
+      expect(wrapper.find('.tts-panel-stub').exists()).toBe(true)
+      expect(wrapper.emitted('navigate')).toBeFalsy()
+
+      wrapper.findComponent({ name: 'SettingsGroupPanel' }).vm.$emit('restart-needed', ['tts.engine'])
+      expect(wrapper.emitted('restartNeeded')![0]).toEqual([['tts.engine']])
+
+      drawer.vm.$emit('close')
+      await nextTick()
+      expect(wrapper.find('.tts-panel-stub').exists()).toBe(false)
     })
   })
 
@@ -1739,7 +1924,7 @@ describe('SettingsCategory search filter', () => {
           SettingsGroupPanel: true,
           IosInstallDrawer: true,
           UpgradeDialog: true,
-          BottomSheet: true,
+          BottomSheet: DrawerStub,
           ProviderIcon: true,
           PasswordChangeDialog: true,
           ProjectsSetting: true,

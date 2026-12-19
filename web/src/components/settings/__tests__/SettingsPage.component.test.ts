@@ -125,7 +125,7 @@ const SettingsIndexStub = defineComponent({
 const SettingsCategoryStub = defineComponent({
   name: 'SettingsCategory',
   props: { categoryId: { default: '' } },
-  emits: ['navigate', 'back', 'deleted', 'restart-needed', 'restart-requested'],
+  emits: ['navigate', 'back', 'deleted', 'dismiss', 'restart-needed', 'restart-requested'],
   setup() { return {} },
   template: `<div class="settings-category-stub" :data-cat="String(categoryId || '')" @click="$emit('navigate', 'agents:abc')" />`,
 })
@@ -201,6 +201,15 @@ describe('SettingsPage — mount', () => {
   it('renders SettingsCategory when navStack has entries', () => {
     const wrapper = mountPage({}, { navStack: ['general'], currentCategory: 'general' })
     expect(wrapper.find('.settings-category-stub').exists()).toBe(true)
+  })
+
+  it('pops the current level when a detail drawer is dismissed', async () => {
+    const wrapper = mountPage({}, { navStack: ['agents', 'agents:abc'], currentCategory: 'agents:abc' })
+    const category = wrapper.findComponent(SettingsCategoryStub)
+    category.vm.$emit('dismiss')
+    await flushPromises()
+    expect(popNav).toHaveBeenCalledTimes(1)
+    expect(mockNavStack.value).toEqual(['agents'])
   })
 })
 
