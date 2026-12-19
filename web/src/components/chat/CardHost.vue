@@ -6,30 +6,18 @@
     <div v-if="readOnly" class="card-host-plain">{{ fallbackText }}</div>
     <div v-else-if="specsReady && !spec" class="card-host-plain">{{ fallbackText }}</div>
 
-    <!-- Body only: the detail drawer's body. The shell that would surround the
-         body — icon, name, summary, status, duration — is the drawer's header,
-         drawn by the platform, so this host draws nothing but the module's own
-         content here. -->
-    <div v-else-if="bodyOnly" class="card-host-body card-host-body-only">
+    <!-- The module draws the WHOLE card — frame, header and body. The platform
+         contributes a mount point and the failure/loading text, nothing else:
+         a card module already ships its own border and title, so wrapping it
+         in a platform strip + card frame rendered the same card twice.
+
+         Both surfaces are the same mount: the message stream (an `inline`
+         card) and the detail drawer's body (an `expand` card, `bodyOnly`) —
+         the drawer's own header is that surface's shell, not ours. -->
+    <div v-else class="card-host" :class="{ 'card-host-body-only': bodyOnly }" :data-card-tag="action">
       <div v-if="failed" class="card-host-state">{{ fallbackText }}</div>
       <div v-else-if="!mounted" class="card-host-state">{{ t('chat.cards.loading') }}</div>
       <div ref="containerRef" class="card-host-mount"></div>
-    </div>
-
-    <!-- A card is always expanded: there is no fold control and no collapsed
-         state. Clicking the strip does nothing (it is a title bar, not a
-         button). -->
-    <div v-else class="tool-detail chat-inline-card card-host" data-category="card">
-    <div class="chat-card-strip">
-      <component :is="cardIcon" :size="12" class="tool-icon" />
-      <span class="tool-name">{{ title }}</span>
-    </div>
-
-    <div class="chat-card-body card-host-body">
-      <div v-if="failed" class="card-host-state">{{ fallbackText }}</div>
-      <div v-else-if="!mounted" class="card-host-state">{{ t('chat.cards.loading') }}</div>
-      <div ref="containerRef" class="card-host-mount"></div>
-      </div>
     </div>
   </div>
 </template>
@@ -43,9 +31,10 @@
  * directly. The trade-off is that a broken module can affect the page, so
  * every call into it is wrapped and a failure degrades to the stored text.
  *
- * Cards are ALWAYS expanded: the content is the point, and a collapsed row
- * reads like a tool call. There is no fold control — the body is mounted as
- * soon as the declaration (and, for a built-in card, its data) is available.
+ * Cards are ALWAYS expanded: the content is the point. There is no fold control
+ * and no shell of the platform's — the module draws the whole card, and this
+ * host only owns the mount point plus the fallback text a broken or missing
+ * module falls back to.
  */
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -54,7 +43,6 @@ import { isDarkTheme } from '@/utils/themeMeta'
 import { renderersEpoch, renderersLoaded, getCardSpec, loadRenderers } from '@/utils/renderers'
 import { invalidateCardDecisions } from '@/utils/cardDecisions'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
-import { cardIconFor } from '@/utils/icons'
 import { cardHasCapability, createCardCapabilities } from '@/utils/cardCapabilities'
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
 import { createAppTransport } from '@/utils/appTransport'
@@ -131,7 +119,6 @@ const isBuiltin = computed(() => !!builtinSpec.value && (!appSpec.value || appSp
 /** The declaration in force, whichever side it came from. */
 const spec = computed(() => (isBuiltin.value ? builtinSpec.value : appSpec.value))
 const title = computed(() => String(props.block.summary || '') || spec.value?.title || action.value)
-const cardIcon = computed(() => cardIconFor(spec.value?.icon))
 const cardId = computed(() => String(props.block.id || ''))
 const fallbackText = computed(() => String(props.block.text || action.value))
 
@@ -434,14 +421,6 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.card-host {
-  overflow: hidden;
-}
-
-.card-host-body {
-  min-height: 40px;
-}
-
 .card-host-state {
   padding: var(--space-3, 6px) 0;
   font-size: var(--font-size-sm, 0.875rem);

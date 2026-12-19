@@ -4,6 +4,10 @@
  * 和聊天同页运行，所以直接继承主题和字号。数据来自应用自己的后端：
  * ctx.host.readCard() 会走 manifest 里的 readPath，由平台代理到 todo-app。
  *
+ * **整张卡由这个模块自己画**：边框、底色、标题行、正文都是这里的样式，
+ * 平台只给一个挂载点（模块加载失败时它显示存下来的兜底文本）。所以这里
+ * 不画的话，聊天里就没有卡片的样子。
+ *
  * 互动：
  *   - 完成 / 重新打开：ctx.host.request() 改后端，再 ctx.host.act() 给模型回执；
  *   - 打开待办：ctx.host.open({ app: 'todo-app' }) 切到左栏应用页。
@@ -12,8 +16,8 @@
 const STYLE_ID = 'cb-todo-card-style'
 
 const CSS = `
-.todo-card { font: inherit; color: var(--text-primary, #1f2328); }
-.todo-card .tc-head { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-bottom: 1px solid var(--border-color, #e5e7eb); }
+.todo-card { font: inherit; color: var(--text-primary, #1f2328); margin: 8px 0; border: 1px solid color-mix(in srgb, var(--accent-color, #2563eb) 30%, var(--border-color, #e5e7eb)); border-radius: 8px; background: color-mix(in srgb, var(--accent-color, #2563eb) 6%, var(--bg-primary, #fff)); overflow: hidden; }
+.todo-card .tc-head { display: flex; align-items: center; gap: 8px; padding: 9px 11px; background: color-mix(in srgb, var(--accent-color, #2563eb) 12%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--accent-color, #2563eb) 15%, var(--border-color, #e5e7eb)); }
 .todo-card .tc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warning-color, #d97706); flex: none; }
 .todo-card .tc-dot.done { background: var(--success-color, #16a34a); }
 .todo-card .tc-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -33,9 +37,9 @@ const CSS = `
 .todo-card .tc-act:disabled { opacity: .55; cursor: default; }
 .todo-card .tc-out { margin: 0 11px 10px; padding: 8px 10px; background: var(--bg-secondary, #f9fafb); border: 1px solid var(--border-color, #e5e7eb); border-radius: 7px; color: var(--text-secondary, #6b7280); font-size: 12px; white-space: pre-wrap; max-height: 120px; overflow: auto; }
 .todo-card .tc-out a { color: var(--accent-color, #2563eb); }
-.todo-stats { font: inherit; color: var(--text-primary, #1f2328); }
-.todo-stats .ts-head { display: flex; align-items: center; gap: 8px; padding: 9px 11px; font-weight: 600; }
-.todo-stats .ts-bar { height: 8px; margin: 0 11px; border-radius: 999px; background: var(--bg-secondary, #f0f1f3); overflow: hidden; }
+.todo-stats { font: inherit; color: var(--text-primary, #1f2328); margin: 8px 0; border: 1px solid color-mix(in srgb, var(--accent-color, #2563eb) 30%, var(--border-color, #e5e7eb)); border-radius: 8px; background: color-mix(in srgb, var(--accent-color, #2563eb) 6%, var(--bg-primary, #fff)); overflow: hidden; padding-bottom: 2px; }
+.todo-stats .ts-head { display: flex; align-items: center; gap: 8px; padding: 9px 11px; font-weight: 600; background: color-mix(in srgb, var(--accent-color, #2563eb) 12%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--accent-color, #2563eb) 15%, var(--border-color, #e5e7eb)); }
+.todo-stats .ts-bar { height: 8px; margin: 10px 11px 0; border-radius: 999px; background: var(--bg-secondary, #f0f1f3); overflow: hidden; }
 .todo-stats .ts-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent-color, #2563eb); transition: width .2s ease; }
 .todo-stats .ts-line { padding: 7px 11px 10px; font-size: 12px; color: var(--text-secondary, #6b7280); }
 `

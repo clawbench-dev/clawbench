@@ -83,7 +83,7 @@ describe('CardHost', () => {
     const wrapper = mountCard()
     await flushPromises()
 
-    expect(wrapper.find('.chat-card-body').exists()).toBe(true)
+    expect(wrapper.find('.card-host-mount').exists()).toBe(true)
     expect(state.loaded).toEqual(['/api/apps/task-card/ui/card.js'])
     expect(state.module!.mount).toHaveBeenCalledTimes(1)
     const [el, ctx] = vi.mocked(state.module!.mount).mock.calls[0] as [HTMLElement, any]
@@ -93,23 +93,27 @@ describe('CardHost', () => {
     expect(ctx.card.brief).toBe('Task #42 created')
   })
 
-  it('has no collapse: the strip is a title bar, not a button', async () => {
+  it('adds no shell of its own: the module draws the whole card', async () => {
+    // A card module already ships its own border and title. Wrapping it in a
+    // platform strip + card frame drew the same card twice, so the host is a
+    // mount point and nothing else.
     const cleanup = vi.fn()
     state.module = { mount: vi.fn(() => cleanup) }
     const wrapper = mountCard()
     await flushPromises()
 
-    const strip = wrapper.find('.chat-card-strip')
-    // No fold control and no toggle semantics on the strip at all.
-    expect(strip.attributes('role')).toBeUndefined()
-    expect(strip.attributes('aria-expanded')).toBeUndefined()
+    expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
+    expect(wrapper.find('.chat-card-body').exists()).toBe(false)
     expect(wrapper.find('.card-host-chevron').exists()).toBe(false)
+    // No platform frame around the mount point either.
+    expect(wrapper.find('.card-host').classes()).not.toContain('chat-inline-card')
+    expect(wrapper.find('.card-host').classes()).not.toContain('tool-detail')
 
-    // Clicking it must not unmount the body or drop it from the DOM.
-    await strip.trigger('click')
+    // Clicking the host must not unmount the module or drop it from the DOM.
+    await wrapper.find('.card-host').trigger('click')
     await flushPromises()
     expect(cleanup).not.toHaveBeenCalled()
-    expect(wrapper.find('.chat-card-body').exists()).toBe(true)
+    expect(wrapper.find('.card-host-mount').exists()).toBe(true)
     expect(state.module!.mount).toHaveBeenCalledTimes(1)
   })
 
@@ -145,12 +149,13 @@ describe('CardHost', () => {
     wrapper.unmount()
   })
 
-  it('has no dismiss control and no fold control either', async () => {
+  it('has no dismiss control, no fold control and no platform strip', async () => {
     const wrapper = mountCard()
     await flushPromises()
     expect(wrapper.find('.card-host-dismiss').exists()).toBe(false)
     expect(wrapper.find('.card-host-chevron').exists()).toBe(false)
-    expect(wrapper.find('.chat-card-body').exists()).toBe(true)
+    expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
+    expect(wrapper.find('.card-host-mount').exists()).toBe(true)
   })
 
   it('reads a hosted card through its readPath', async () => {

@@ -1,7 +1,7 @@
 # 聊天渲染模块设计（卡片 + 工具调用 + MCP 收束成一个体系）
 
 日期：2026-12-19
-状态：设计稿 v8（**四步已全部实现并构建通过**）。演进：v3 把卡片、工具调用、MCP 工具收进一个渲染模块体系；v4 把卡片内容换成 **JSON 围栏块**（参考同级项目 `deepseek-harness` 的 `action-card`）、定下「应用不能绑内置工具」（只写成 `canDeclare` 一条策略）、定下清单维持 `cards[]` + `toolRenderers[]` 两段；v5 把内置任务卡（`<scheduled-task>`）也换成同一个 JSON 块、成为内置 `card:scheduled-task`，并**撤回**「前端隐藏有效围栏」（见「前端不隐藏围栏」）；v6 定下历史消息一律不管——不做迁移、不留旧标签解析、不做任何向后兼容（见「老消息：一律不管」）；v7 补上交付面：托管应用的**功能文档**（`docs/spec` + `hosted-apps-dev/docs` + `AGENTS.md` + 清单字段表）要同步改/新增，**示例应用 `todo-app`** 要跟着改（含两个新模块，一个 inline 一个 expand，把两种呈现方式都演示到）；**v8 定下两件**：`inline` 没有收起状态（卡片宿主原来的折叠删掉了）、「工具调用默认展开」那一档暂不做（见文末「本轮定下的」第 8、9 条）。
+状态：设计稿 v9（**四步已全部实现并构建通过**；v9 是卡片不再套平台外壳）。演进：v3 把卡片、工具调用、MCP 工具收进一个渲染模块体系；v4 把卡片内容换成 **JSON 围栏块**（参考同级项目 `deepseek-harness` 的 `action-card`）、定下「应用不能绑内置工具」（只写成 `canDeclare` 一条策略）、定下清单维持 `cards[]` + `toolRenderers[]` 两段；v5 把内置任务卡（`<scheduled-task>`）也换成同一个 JSON 块、成为内置 `card:scheduled-task`，并**撤回**「前端隐藏有效围栏」（见「前端不隐藏围栏」）；v6 定下历史消息一律不管——不做迁移、不留旧标签解析、不做任何向后兼容（见「老消息：一律不管」）；v7 补上交付面：托管应用的**功能文档**（`docs/spec` + `hosted-apps-dev/docs` + `AGENTS.md` + 清单字段表）要同步改/新增，**示例应用 `todo-app`** 要跟着改（含两个新模块，一个 inline 一个 expand，把两种呈现方式都演示到）；**v8 定下两件**：`inline` 没有收起状态（卡片宿主原来的折叠删掉了）、「工具调用默认展开」那一档暂不做（见文末「本轮定下的」第 8、9 条）。 **v9**：卡片（`card:*`）改由模块画整张卡，平台不再套标题条与外框（见「本轮定下的」第 10 条）。
 关联：`web/src/components/chat/CardHost.vue`、`web/src/components/chat/ContentBlocks.vue`、`web/src/components/chat/ToolDetailDrawer.vue`、`web/src/utils/renderToolDetail.ts`、`web/src/utils/icons.ts`、`web/src/utils/toolNames.ts`、`web/src/utils/chatBlocks.ts`、`web/src/utils/cardSpecs.ts`、`web/src/utils/cardModule.ts`、`web/src/composables/useToolDetailDrawer.ts`、`internal/cardkit/cardkit.go`、`internal/ai/block_helpers.go`、`internal/apphost/manifest.go`、`internal/handler/apps_cards.go`、`docs/spec/features/hosted-apps.md`
 参考：`../deepseek-harness` 的 `packages/interaction/action-cards/README.md`（Card rules）与 `src/fence.ts`（围栏扫描）。它的 `packages/client/ui-action-cards/README.md`（前端隐藏围栏）**不采用**，理由见「前端不隐藏围栏」。
 
@@ -22,7 +22,7 @@
 
 **三套里只有卡片是「可声明、可换模块」的**；工具调用换不了渲染，MCP 工具干脆没有渲染。而这三种东西在界面上是同一个位置上的同一种东西——一条模型干活的记录。所以收束的口径是：
 
-> **一套绑定 → 一个渲染模块 → 两种呈现方式。** 平台画外壳（图标、名字、摘要、状态、耗时），模块画正文。
+> **一套绑定 → 一个渲染模块 → 两种呈现方式。** 工具调用由平台画外壳（图标、名字、摘要、状态、耗时），模块画正文；**卡片整张由模块自己画，平台不套壳**（v9）。
 
 ## 统一模型
 
@@ -65,19 +65,21 @@ export interface RenderModule {
 
 | 呈现方式 | 消息流里看到什么 | 正文在哪 | 今天的对应物 |
 |---|---|---|---|
-| `inline`（内联） | 标题条 + 正文，直接跟在消息流里 | 那条下面，**总是摊开（没有收起状态）** | 卡片块、`AskUserQuestion` 卡、`PermissionApproval` 卡 |
+| `inline`（内联） | 整张卡 / 标题条 + 正文，直接跟在消息流里 | 那条下面，**总是摊开（没有收起状态）** | 卡片块（整张卡由模块画）、`AskUserQuestion` 卡、`PermissionApproval` 卡 |
 | `expand`（胶囊 + 展开） | 只有一行胶囊（图标 + 名字 + 摘要 + 状态 + 耗时） | 点开后在抽屉（`ToolDetailDrawer`）里 | 今天所有普通工具调用 |
 
 默认值按绑定类型给，写不写都能跑：`card:*` 默认 `inline`，`tool:*` 默认 `expand`。（`cards[]` 里想让它缩成胶囊也行：写 `"presentation": "expand"`。）
 
-**`inline` 没有收起状态**（v8 定下）：卡片宿主原来的「默认展开 + 点一下收起」那套折叠去掉了——卡片与内联工具卡一样，标题条 + 正文总是摊开，条头不再有箭头、也不是按钮。折叠即卸载那套「几十张卡不点开就不加载模块」的好处随之没了，代价是几十张卡就是几十个模块同时挂着（所以模块别在顶层做重活，`hosted-apps.md` 的「性能」那节按这个写了）。
+**`inline` 没有收起状态**（v8 定下）：卡片宿主原来的「默认展开 + 点一下收起」那套折叠去掉了——卡片与内联工具卡一样，总是摊开，条头不再有箭头、也不是按钮。折叠即卸载那套「几十张卡不点开就不加载模块」的好处随之没了，代价是几十张卡就是几十个模块同时挂着（所以模块别在顶层做重活，`hosted-apps.md` 的「性能」那节按这个写了）。
 
-**平台和模块的分工写死**：
+**卡片是例外：整张卡由模块画，平台不套壳**（v9 定下，改前卡片套了两层）。之前 `CardHost` 在模块外面还画了一层 `.tool-detail.chat-inline-card` 的标题条 + 边框，而卡片模块自己又画了边框和标题行 → 同一张卡画了两遍（截图里最明显的是内置 `scheduled-task` 卡：平台一条「定时任务」标题条 + 外框，里面 `TaskChatCard` 自己的 `.stask-header` + 边框）。现在 `CardHost` 只给一个裸挂载点（`card-host-mount`）+ 失败/加载的文字，不再有标题条、不再有外框；示例 `card.js` 与内置 `TaskChatCard.vue` 各自带自己的边框与标题行。
 
-- **平台画外壳**：图标、显示名、摘要、状态勾/叉/转圈、耗时、来源徽标、点击胶囊的交互。这样同一种状态在三种内容上长得一模一样，不会因为某个模块没画勾就少一个状态。
-- **模块只画正文**。`inline` 的正文画在标题条下面；`expand` 的正文画在抽屉里。
+**平台和模块的分工**：
 
-这条是为了不问「为什么这个工具的状态图标跟别的工具不一样」，也避免模块重新实现状态逻辑。模块抛错 / 没加载到 / 没导出 `mount`，外壳还在，正文退回今天的兜底（卡片的 `fallback` 文本、工具的 JSON 兜底）。
+- **工具调用**：**平台画外壳**（图标、显示名、摘要、状态勾/叉/转圈、耗时、来源徽标、点击胶囊的交互），**模块只画正文**。同一种状态在三种内容上长得一模一样，不会因为某个模块没画勾就少一个状态。
+- **卡片**：**模块画整张卡**（边框、底色、标题行、正文），平台只给挂载点。卡片模块本来就自带这些，再套一层就是两遍。
+
+工具那条是为了不问「为什么这个工具的状态图标跟别的工具不一样」，也避免模块重新实现状态逻辑（工具调用背后没有卡片记录，状态属于那次调用本身）。模块抛错 / 没加载到 / 没导出 `mount`：工具的外壳还在、正文退回 JSON 兜底；卡片在挂载点里显示块里存的 `text`（`fallback` 的渲染结果）。
 
 ### 模块拿到的上下文
 
@@ -324,7 +326,7 @@ v4 留作待定的那一条定了：**`<scheduled-task id="42" />` 换成同一�
 **一个宿主组件**：把 `CardHost.vue` 改成通用的 `RenderHost.vue`（名字可保留 `CardHost` 以减少改动，但它不再只认卡片）：
 
 - 拿到 `block` → 算 `binding`（卡片块 → `card:<tag>`；工具块 → `resolveToolBinding(name)`）→ 查注册表 → 得到 `{ presentation, module, source }`。
-- `inline`：标题条 + 正文，**总是摊开**（没有收起状态，没有折叠按钮；卡片宿主原来的 open/toggle/箭头已删）。
+- `inline`：**总是摊开**（没有收起状态，没有折叠按钮；卡片宿主原来的 open/toggle/箭头已删）。**卡片（`card:*`）在这里就是一个裸挂载点**——不套平台标题条、不套外框（v9）；内联工具仍是「平台标题条 + 模块正文」。
 - `expand`：一行胶囊；点击 → 打开 `ToolDetailDrawer`，抽屉体就是模块的挂载点。抽屉头（图标、名字、摘要、耗时、状态）仍由 `ToolDetailDrawer.vue` 的 `#header` 画，不改。
 - 模块加载走 `loadAppModule(url)`（`cardModule.ts`，URL 为缓存键、失败不缓存），内置模块已经在包里，同步拿到。
 - 数据/主题/语言/清单 `epoch` 变化 → 重挂。卸载必须调清理函数，且清理函数抛错不许破坏聊天（`CardHost.vue` 的 `unmountModule` 已经是这个写法）。
@@ -552,5 +554,6 @@ v4 留作待定的那一条定了：**`<scheduled-task id="42" />` 换成同一�
 7. **托管应用的功能文档要跟着改，示例应用 `todo-app` 要跟着改**（v7，见「托管应用文档与示例应用」）：新增 `hosted-apps-dev/docs/tool-renderers.md`、`cards.md` / `manifest.md` / `README.md` / `AGENTS.md` / `faq.md` 与 `docs/spec/features/hosted-apps.md` 逐处改；样例里换围栏写法 + 加两条 `toolRenderers` 与两个新模块（一个 inline、一个 expand）。**不新增任何能力**，所以四份文档的能力表一行不动。
 8. **`inline` 没有收起状态**（v8，已实现）：卡片宿主原来的「默认展开 + 点一下收起」删掉了——卡片与内联工具卡一样，标题条 + 正文总是摊开，条头没有箭头、也不是按钮。代价是几十张卡就是几十个模块同时挂着，文档里的「性能」那节已改成这个口径。
 9. **「工具调用默认展开」这一档暂不做**（v8，用户定的）：原本设想的是——某条工具调用声明成「默认展开」时正文直接摊在消息里，且**不参与「收起工具调用」的分组**，会把连续的工具调用组切成两段（`web/src/utils/toolCallGroups.ts` 的 `buildToolCallGroups` 按连续块扫描，只要那条不满足 `isTool` 就自然断开）。这套逻辑没写代码，只有这个口述；要做时的落点就是这一段。
+10. **卡片不套平台外壳**（v9，已实现）：`card:*` 的 `inline` 就是「模块画整张卡，平台只给挂载点 + 失败兜底文本」。`CardHost` 的 `.tool-detail.chat-inline-card` 标题条与外框、`ContentBlocks.vue` 里给 `.card-host` 的那些 accent/边框规则一律删掉；示例 `card.js` 的 `.todo-card` / `.todo-stats` 与内置 `TaskChatCard.vue` 自己带边框与标题行。**工具调用的内联卡（`tool:*`）不变**——平台标题条仍在，因为那条标题条本身就是「这一次工具调用」的行身份（名字 / 来源徽标 / 状态）。
 
 **还留着的小选择**（都不影响结构，实现时按注释里的理由取默认值即可）：围栏语言用 `cb-card`（备选 `clawbench-card`，改就是这一个常量 + 文档）。

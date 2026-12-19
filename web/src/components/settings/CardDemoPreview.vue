@@ -227,10 +227,10 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
 }
 
+/* No frame of the preview's own: a card module draws the whole card (border
+   included), so wrapping it here would draw the card twice — the same rule
+   the chat's CardHost follows. */
 .card-demo__mount {
-  border: 0.5px solid var(--border-color);
-  border-radius: var(--radius-md, 8px);
-  background: var(--bg-primary);
   overflow: hidden;
 }
 </style>

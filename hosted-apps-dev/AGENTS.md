@@ -269,8 +269,10 @@ await clawbench.request('GET', '/api/chat')       // ✗ 那是平台自己的�
   （`server` / `tools` / `entry` / `presentation`），**`server` 只能是你自己 `mcp[]`
   里的名字**；
 - 同一种内容有两种呈现方式，写在清单里：`expand` 是一行胶囊、点开在抽屉里看正文，
-  `inline` 是标题条 + 正文直接跟在消息里。**工具的缺省是 `expand`，卡片的缺省是 `inline`**。
-  平台画外壳（图标、名字、摘要、状态、耗时），模块只画正文；`inline` 总是摊开、没有收起状态；
+  `inline` 直接跟在消息里。**工具的缺省是 `expand`，卡片的缺省是 `inline`**。
+  **工具调用**由平台画外壳（图标、名字、摘要、状态、耗时），模块只画正文；
+  **卡片**是另一回事——**整张卡由模块自己画**（边框、标题行、正文），平台只给挂载点。
+  `inline` 总是摊开、没有收起状态；
 - 渲染模块用的是同一套 `capabilities` / `host`，**没有新能力可声明**。
 
 细节见 [`docs/cards.md`](docs/cards.md)，工具渲染见 [`docs/tool-renderers.md`](docs/tool-renderers.md)。
