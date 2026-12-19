@@ -87,6 +87,11 @@ export interface ClawBenchNative {
   browserDetach?(guestId: number): Promise<boolean>
   /** 页面上正等着的弹窗（没有则 null）。 */
   browserDialog?(guestId: number): Promise<{ type: string; message: string } | null>
+  /**
+   * 清除浏览数据：清掉浏览器分区的 Cookie / 本地存储 / 缓存（主进程做）。
+   * 可选：老壳没有它时前端只清本机的历史。
+   */
+  browserClearData?(): Promise<boolean>
   /** Whether this client can inject input at all. */
   remoteControlSupported?(): Promise<boolean> | boolean
   /**

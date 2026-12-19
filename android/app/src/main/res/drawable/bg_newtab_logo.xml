@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 新标签页顶部那个方形标记（四角圆角） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/browser_toolbar_bg" />
+    <corners android:radius="12dp" />
+</shape>

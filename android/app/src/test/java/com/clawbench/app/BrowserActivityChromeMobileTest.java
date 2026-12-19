@@ -1,0 +1,353 @@
+package com.clawbench.app;
+
+import org.junit.Test;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * 安卓端浏览器页面（Chrome 移动版布局）的接线守卫。
+ *
+ * 界面是原生 XML + Java 画的，跑不了 UI 测试（没有设备），所以这里按源码断言
+ * 钉住三件**漏了不会报错、只会「点了没反应」**的事：
+ *  - 网页里的下载链接要有人接（setDownloadListener）；
+ *  - 网页里的 {@code <input type="file">} 要有人接（onShowFileChooser）；
+ *  - 长按链接要能弹菜单（onCreateContextMenu + 那几项）。
+ *
+ * 布局里那几样东西（底部工具条、标签数、新标签页、菜单、历史记录）也在这里
+ * 对照着钉一遍——它们被删掉时不会编译失败。
+ */
+public class BrowserActivityChromeMobileTest {
+
+    private static String read(String rel) throws Exception {
+        File f = new File(rel);
+        if (!f.exists()) f = new File("../" + rel);
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] buf = new byte[(int) f.length()];
+            int n = in.read(buf);
+            return new String(buf, 0, n, StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String activitySource() throws Exception {
+        return read("app/src/main/java/com/clawbench/app/BrowserActivity.java");
+    }
+
+    private static String layoutSource() throws Exception {
+        return read("app/src/main/res/layout/activity_browser.xml");
+    }
+
+    // ── P0：网页里的下载 / 上传 / 长按 ─────────────────────────────────────
+
+    @Test
+    public void theWebViewHandlesDownloads() throws Exception {
+        String src = activitySource();
+        assertTrue("网页里的下载链接要有监听，否则点了没反应",
+                src.contains("setDownloadListener("));
+        assertTrue("下载交给系统下载管理器（带 Cookie）", src.contains("BrowserDownloads.enqueue("));
+    }
+
+    @Test
+    public void theWebViewHandlesFileUploads() throws Exception {
+        String src = activitySource();
+        assertTrue("网页里的 <input type=file> 要有回调，否则点上传没反应",
+                src.contains("onShowFileChooser("));
+        assertTrue("选完要交回给网页", src.contains("onActivityResult("));
+        assertTrue(src.contains("FileChooserParams.parseResult("));
+    }
+
+    @Test
+    public void longPressingALinkOffersCopyAndOpenInNewTab() throws Exception {
+        String src = activitySource();
+        assertTrue("长按链接要能弹菜单", src.contains("onCreateContextMenu("));
+        assertTrue("菜单里要有「复制链接」", src.contains("R.string.browser_link_copy"));
+        assertTrue("菜单里要有「在新标签打开」", src.contains("R.string.browser_link_new_tab"));
+        assertTrue("长按的命中结果要取到", src.contains("getHitTestResult()"));
+    }
+
+    @Test
+    public void longPressingAnImageOffersCopyAddress() throws Exception {
+        assertTrue(activitySource().contains("R.string.browser_image_copy"));
+    }
+
+    @Test
+    public void theWebViewIsRegisteredForTheContextMenu() throws Exception {
+        // showContextMenu() 只回调通过 registerForContextMenu 挂上的监听；
+        // 少了这一句 onCreateContextMenu 一次都不会被调到——菜单不出现，而长按
+        // 监听返回 true 还把 WebView 默认的选文字吞掉了。
+        assertTrue(activitySource().contains("registerForContextMenu(wv)"));
+    }
+
+    // ── P0：加载中能停 / 标签上限 / 桌面模式 ──────────────────────────────
+
+    @Test
+    public void loadingSwapsTheMoreButtonForStop() throws Exception {
+        // 加载中「更多」那个位置换成「停止」（Chrome 移动版就是这样）。
+        String src = activitySource();
+        assertTrue("加载中要能停（以前只有刷新）", src.contains("stopLoading()"));
+        assertTrue("加载中显示停止按钮", src.contains("btnStop.setVisibility("));
+        assertTrue(layoutSource().contains("android:id=\"@+id/btnStop\""));
+        assertTrue(layoutSource().contains("@string/browser_stop"));
+    }
+
+    @Test
+    public void theTabCountIsCapped() throws Exception {
+        String src = activitySource();
+        assertTrue("标签要有上限（与桌面端同一个数）", src.contains("MAX_TABS = 8"));
+        assertTrue("开标签时检查上限", src.contains("tabs.size() >= MAX_TABS"));
+    }
+
+    @Test
+    public void desktopModeAppliesToEveryTabAndIsRemembered() throws Exception {
+        String src = activitySource();
+        assertTrue("桌面模式要记进偏好（退出再进不能没了）", src.contains("KEY_DESKTOP_MODE"));
+        // 对所有标签生效，不是只改当前那个。
+        assertTrue(src.contains("for (Tab t : tabs.values())"));
+        assertTrue(src.contains("applyUserAgent("));
+    }
+
+    @Test
+    public void aFailedLoadShowsAPageWithRetryInsteadOfOnlyAToast() throws Exception {
+        String src = activitySource();
+        assertTrue(src.contains("loadErrorView"));
+        // 重试按钮的点击挂在 setupSheets 里（R.id.btnRetry）。
+        assertTrue(src.contains("R.id.btnRetry"));
+        assertTrue(layoutSource().contains("android:id=\"@+id/loadErrorView\""));
+        assertTrue(layoutSource().contains("android:id=\"@+id/btnRetry\""));
+    }
+
+    // ── P1：历史 / 新标签页 / 会话恢复 / 联想 ────────────────────────────
+
+    @Test
+    public void visitsAreRecordedIntoHistory() throws Exception {
+        String src = activitySource();
+        assertTrue("页面加载完要记进历史", src.contains("history.record("));
+        assertTrue("历史要持久化", src.contains("persistHistory()"));
+    }
+
+    @Test
+    public void historyPanelIsAListSheetWithClearAndPerEntryRemove() throws Exception {
+        String src = activitySource();
+        assertTrue(src.contains("showListSheet(SHEET_HISTORY)"));
+        assertTrue(src.contains("renderListSheet()"));
+        assertTrue(src.contains("R.id.btnSheetClear"));
+        assertTrue("每条历史要有删除按钮", src.contains("history.remove("));
+    }
+
+    @Test
+    public void theNewTabPageRendersSitesAndTheContinueCard() throws Exception {
+        String src = activitySource();
+        assertTrue(src.contains("renderNewTabPage()"));
+        assertTrue(src.contains("history.topSites()"));
+        assertTrue("「继续使用此标签页」取最近一条历史", src.contains("history.recent(1)"));
+        assertTrue(layoutSource().contains("android:id=\"@+id/newTabPage\""));
+        assertTrue(layoutSource().contains("android:id=\"@+id/newTabSearch\""));
+    }
+
+    @Test
+    public void tabsAreRestoredAfterARestart() throws Exception {
+        String src = activitySource();
+        assertTrue(src.contains("restoreTabs()"));
+        assertTrue(src.contains("persistTabs()"));
+        assertTrue(src.contains("KEY_SAVED_TABS"));
+        // 存/读走 BrowserTabs（那一段有单测：BrowserTabsTest）。
+        assertTrue(src.contains("BrowserTabs.serialize("));
+        assertTrue(src.contains("BrowserTabs.parse("));
+    }
+
+    @Test
+    public void theAddressBarOffersSuggestions() throws Exception {
+        String src = activitySource();
+        assertTrue(src.contains("history.suggest("));
+        assertTrue(src.contains("updateSuggestions("));
+        assertTrue(layoutSource().contains("android:id=\"@+id/suggestList\""));
+    }
+
+    @Test
+    public void theAddressBarNormalisesInputLikeTheDesktopOne() throws Exception {
+        String src = activitySource();
+        assertTrue("不像网址的输入要按搜索词走", src.contains("BrowserAddress.normalize("));
+    }
+
+    // ── 界面：Chrome 移动版（用户给的截图） ─────────────────────────────
+
+    @Test
+    public void theToolbarIsAtTheTopOfThePage() throws Exception {
+        String xml = layoutSource();
+        int toolbarIndex = xml.indexOf("android:id=\"@+id/browserToolbar\"");
+        int webIndex = xml.indexOf("android:id=\"@+id/webContainer\"");
+        assertTrue(toolbarIndex > 0);
+        assertTrue("网页区要在后面", webIndex > 0);
+        assertTrue("工具条在顶部（截图里就是顶部那一条）", toolbarIndex < webIndex);
+    }
+
+    @Test
+    public void theToolbarHasHomeAddressNewTabTabCountAndMore() throws Exception {
+        String xml = layoutSource();
+        assertTrue("首页（回新标签页）", xml.contains("android:id=\"@+id/btnHome\""));
+        assertTrue("地址栏（只显示域名，点开才是搜索页）", xml.contains("android:id=\"@+id/urlBar\""));
+        assertTrue("「+」新建标签", xml.contains("android:id=\"@+id/btnNewTab\""));
+        assertTrue("标签数那个方框数字", xml.contains("android:id=\"@+id/btnTabs\""));
+        assertTrue("更多（右上角菜单）", xml.contains("android:id=\"@+id/btnMore\""));
+        assertTrue("加载中那个「停止」", xml.contains("android:id=\"@+id/btnStop\""));
+    }
+
+    @Test
+    public void theToolbarHasNoBackForwardOrReloadButtons() throws Exception {
+        // 截图里工具条上没有这三个：返回键退历史（边缘滑动也行），刷新在菜单里。
+        String xml = layoutSource();
+        assertFalse("工具条上没有后退按钮", xml.contains("android:id=\"@+id/btnGoBack\""));
+        assertFalse("工具条上没有前进按钮", xml.contains("android:id=\"@+id/btnGoForward\""));
+        assertFalse("工具条上没有刷新按钮", xml.contains("android:id=\"@+id/btnRefresh\""));
+    }
+
+    @Test
+    public void theAddressBarLooksLikeChrome() throws Exception {
+        String src = activitySource();
+        String xml = layoutSource();
+        // 地址栏是 TextView（显示域名），不是输入框；点一下展开搜索页。
+        int barStart = xml.indexOf("android:id=\"@+id/urlBar\"");
+        assertTrue(barStart > 0);
+        int barTagStart = xml.lastIndexOf("<TextView", barStart);
+        assertTrue("地址栏是 TextView", barTagStart > 0 && barStart - barTagStart < 800);
+        assertTrue("点地址栏展开搜索页", src.contains("showAddressOverlay("));
+        assertTrue(src.contains("urlBar.setOnClickListener("));
+        // 只显示域名（Chrome 那样不显示 https:// 和长路径）。
+        assertTrue(src.contains("urlBar.setText(blank ? \"\" : shortHost(tab.url))"));
+        // 新标签页上地址栏整条收起来。
+        assertTrue(src.contains("urlBar.setVisibility(blank ? View.GONE : View.VISIBLE)"));
+    }
+
+    @Test
+    public void theAddressBarOpensASearchPageWithTheCurrentPageCardAndSites() throws Exception {
+        String xml = layoutSource();
+        assertTrue(xml.contains("android:id=\"@+id/addressOverlay\""));
+        assertTrue(xml.contains("android:id=\"@+id/overlayInput\""));
+        assertTrue("当前页卡片", xml.contains("android:id=\"@+id/overlayPageCard\""));
+        assertTrue("常用站点", xml.contains("android:id=\"@+id/overlaySites\""));
+        assertTrue("卡片上的分享按钮", xml.contains("android:id=\"@+id/btnOverlayShare\""));
+        assertTrue("卡片上的复制按钮", xml.contains("android:id=\"@+id/btnOverlayCopy\""));
+        assertTrue("卡片上的编辑按钮", xml.contains("android:id=\"@+id/btnOverlayEdit\""));
+        assertTrue(activitySource().contains("renderOverlayPageCard("));
+    }
+
+    @Test
+    public void thereIsNoOldTabStripOrRecentList() throws Exception {
+        String xml = layoutSource();
+        assertFalse(xml.contains("android:id=\"@+id/tabStrip\""));
+        assertFalse(xml.contains("android:id=\"@+id/tabRow\""));
+        assertFalse("新标签页的「最近访问」列表换成「继续使用此标签页」了",
+                xml.contains("android:id=\"@+id/newTabRecent\""));
+    }
+
+    @Test
+    public void theNewTabPageHasSearchSitesAndContinueCard() throws Exception {
+        String xml = layoutSource();
+        assertTrue(xml.contains("android:id=\"@+id/newTabPage\""));
+        assertTrue("搜索框", xml.contains("android:id=\"@+id/newTabSearch\""));
+        assertTrue("常用站点", xml.contains("android:id=\"@+id/newTabSites\""));
+        assertTrue("「继续使用此标签页」", xml.contains("android:id=\"@+id/newTabContinue\""));
+        assertTrue("查看更多", xml.contains("android:id=\"@+id/btnContinueMore\""));
+        assertTrue(activitySource().contains("renderNewTabPage()"));
+        assertTrue(activitySource().contains("history.topSites()"));
+    }
+
+    @Test
+    public void theTabSwitcherHasThumbnailsAndSearch() throws Exception {
+        String xml = layoutSource();
+        assertTrue(xml.contains("android:id=\"@+id/tabSwitcher\""));
+        assertTrue(xml.contains("android:id=\"@+id/tabCardGrid\""));
+        assertTrue("搜索标签页那个输入框", xml.contains("android:id=\"@+id/tabSearch\""));
+        assertTrue(xml.contains("android:id=\"@+id/tabSearchEmpty\""));
+        String src = activitySource();
+        assertTrue("卡片带缩略图", src.contains("tab.thumbnail"));
+        assertTrue("离开标签时抓一张缩略图", src.contains("captureThumbnail("));
+        assertTrue("搜索标签页按标题/网址筛", src.contains("filteredTabs("));
+        assertTrue("最后一张卡片是「打开新标签页」", src.contains("buildNewTabCard("));
+    }
+
+    @Test
+    public void theMenuPopsUpAtTheTopRightWithQuickActions() throws Exception {
+        String xml = layoutSource();
+        assertTrue(xml.contains("android:id=\"@+id/menuPopup\""));
+        assertTrue("右上角弹出（不是底部面板）", xml.contains("android:layout_gravity=\"top|end\""));
+        assertTrue("圆形快捷按钮那一排：后退", xml.contains("android:id=\"@+id/btnQuickBack\""));
+        assertTrue("前进", xml.contains("android:id=\"@+id/btnQuickForward\""));
+        assertTrue("收藏（星标）", xml.contains("android:id=\"@+id/btnQuickStar\""));
+        assertTrue("刷新", xml.contains("android:id=\"@+id/btnQuickReload\""));
+        assertFalse("旧的底部菜单面板不该还在", xml.contains("android:id=\"@+id/menuSheet\""));
+    }
+
+    @Test
+    public void theMenuOffersNewTabHistoryBookmarksRecentClosedFindClearLogDesktopAndClose() throws Exception {
+        String xml = layoutSource();
+        assertTrue(xml.contains("android:id=\"@+id/miNewTab\""));
+        assertTrue(xml.contains("android:id=\"@+id/miHistory\""));
+        assertTrue(xml.contains("android:id=\"@+id/miBookmarks\""));
+        assertTrue(xml.contains("android:id=\"@+id/miRecentClosed\""));
+        assertTrue(xml.contains("android:id=\"@+id/miFind\""));
+        assertTrue(xml.contains("android:id=\"@+id/miClear\""));
+        assertTrue(xml.contains("android:id=\"@+id/miDesktop\""));
+        assertTrue(xml.contains("android:id=\"@+id/miLog\""));
+        assertTrue(xml.contains("android:id=\"@+id/miClose\""));
+    }
+
+    @Test
+    public void historyBookmarksAndRecentlyClosedShareOneListSheet() throws Exception {
+        String xml = layoutSource();
+        assertTrue(xml.contains("android:id=\"@+id/listSheet\""));
+        assertTrue(xml.contains("android:id=\"@+id/sheetList\""));
+        assertTrue(xml.contains("android:id=\"@+id/sheetTitle\""));
+        assertTrue(xml.contains("android:id=\"@+id/sheetEmpty\""));
+        assertTrue(xml.contains("android:id=\"@+id/btnSheetClear\""));
+        assertTrue("遮罩", xml.contains("android:id=\"@+id/sheetScrim\""));
+        String src = activitySource();
+        assertTrue(src.contains("SHEET_HISTORY"));
+        assertTrue(src.contains("SHEET_BOOKMARKS"));
+        assertTrue(src.contains("SHEET_RECENT_CLOSED"));
+        assertFalse("旧的历史面板不该还在", xml.contains("android:id=\"@+id/historySheet\""));
+    }
+
+    @Test
+    public void theFindBarIsStillThere() throws Exception {
+        String xml = layoutSource();
+        assertTrue(xml.contains("android:id=\"@+id/findBar\""));
+        assertTrue(xml.contains("android:id=\"@+id/findInput\""));
+        assertTrue(xml.contains("android:id=\"@+id/btnFindNext\""));
+        assertTrue(xml.contains("android:id=\"@+id/btnFindPrev\""));
+        assertTrue(xml.contains("android:id=\"@+id/btnFindClose\""));
+    }
+
+    @Test
+    public void theOldPopupMenuResourceIsGone() throws Exception {
+        File f = new File("app/src/main/res/menu/browser_menu.xml");
+        if (!f.exists()) f = new File("../app/src/main/res/menu/browser_menu.xml");
+        assertFalse("旧的溢出菜单资源不该还在", f.exists());
+        assertFalse(activitySource().contains("R.menu.browser_menu"));
+    }
+
+    // ── 书签 / 最近打开的标签页（本轮新加的两个功能） ───────────────────
+
+    @Test
+    public void theStarTogglesABookmarkForTheCurrentPage() throws Exception {
+        String src = activitySource();
+        assertTrue(src.contains("toggleBookmarkForCurrent("));
+        assertTrue("存进偏好", src.contains("persistBookmarks("));
+        assertTrue("星标按「收藏了没有」换实心/空心",
+                src.contains("ic_browser_star_filled") && src.contains("ic_browser_star"));
+        assertTrue("菜单里有「书签」", src.contains("R.id.miBookmarks"));
+    }
+
+    @Test
+    public void closingATabPutsItInRecentlyClosed() throws Exception {
+        String src = activitySource();
+        assertTrue("关标签时记一条", src.contains("pushRecentlyClosed("));
+        assertTrue("持久化", src.contains("persistRecentClosed("));
+        assertTrue("菜单里有「最近打开的标签页」", src.contains("R.id.miRecentClosed"));
+        assertTrue("有封顶", src.contains("RECENT_CLOSED_MAX"));
+    }
+}

@@ -2,18 +2,32 @@ package com.clawbench.app;
 
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.ContextMenu;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
-import android.webkit.SslErrorHandler;
 import android.webkit.ConsoleMessage;
+import android.webkit.SslErrorHandler;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -21,11 +35,12 @@ import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -33,9 +48,17 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -46,17 +69,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 是把网页当原生视图盖在主界面上——盖在最上层的后果是页面里任何浮层都盖不住
  * 它。改成两个并列的页面之后，网页和界面互不覆盖，遮挡问题从根上消失。
  *
- * 界面完全照 {@code .clawbench/generated/browser_page_demo.html}：
- * 标签条 → 工具条（回到 ClawBench / 后退 / 前进 / 刷新 / 地址栏 / AI 状态 /
- * 查找 / 更多）→ 查找条 → 网页区；溢出菜单是控制台日志 / 桌面模式（带勾）/
- * 清除浏览数据 / 关闭。
+ * 界面照 Chrome 移动版（用户给的截图）：顶部一条工具条
+ * （首页 / 地址栏（只显示域名）/「+」/ AI 状态 / 标签数 / 更多），
+ * 没有后退、前进、刷新按钮（返回键退历史，刷新在菜单里）。往下是进度条、
+ * 查找条、网页区 / 新标签页 / 加载失败页。
+ * 浮层：地址栏搜索页（点地址栏展开）、标签切换器（带缩略图 + 搜索标签页）、
+ * 右上角弹出菜单、列表抽屉（历史记录 / 书签 / 最近打开的标签页共用）。
  *
  * 颜色不写死：{@link #applyThemeColors()} 按 Web 当前主题（{@link ThemePalette}）
  * 把这一页的每个控件刷一遍，Web 换主题这一页跟着换。
  *
  * 生命周期：
- * - 硬件返回键：先退网页历史，没有历史可退时回到主界面（不销毁这一页，用户
- *   回来还是原来那一个页面）。
+ * - 硬件返回键：先关浮层，再退网页历史，都没有时回到主界面（不销毁这一页）。
  * - 菜单里的「关闭」才是真的关掉这一页。
  * - 主界面再次打开同一个地址时复用这一页（singleTask + onNewIntent）。
  */
@@ -75,6 +99,27 @@ public class BrowserActivity extends AppCompatActivity {
      */
     static final String ACTION_THEME_CHANGED = "com.clawbench.app.ACTION_THEME_CHANGED";
 
+    /** 标签上限：与桌面端同一个数（开多了吃内存）。 */
+    private static final int MAX_TABS = 8;
+
+    /** 选文件（网页里的上传控件）的请求码。 */
+    private static final int REQUEST_FILE_CHOOSER = 4201;
+
+    /** 偏好文件名（与 ThemePalette / MainActivity 同一个）。 */
+    private static final String PREFS_NAME = ThemePalette.PREFS_NAME;
+    private static final String KEY_HISTORY = "browser_history";
+    private static final String KEY_SAVED_TABS = "browser_saved_tabs";
+    private static final String KEY_DESKTOP_MODE = "browser_desktop_mode";
+    private static final String KEY_BOOKMARKS = "browser_bookmarks";
+    private static final String KEY_RECENT_CLOSED = "browser_recent_closed";
+
+    /** 「最近打开的标签页」最多留几条。 */
+    private static final int RECENT_CLOSED_MAX = 20;
+
+    /** 桌面模式的 UA（菜单里勾上之后所有标签都用它）。 */
+    private static final String DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
+            + " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
     /**
      * 当前活着的那一页（没开着就是 null）。
      *
@@ -88,14 +133,53 @@ public class BrowserActivity extends AppCompatActivity {
         return currentPage;
     }
 
+    /**
+     * 浏览器页面此刻是不是在用户眼前（或者正在被打开）。
+     *
+     * `launching` 是给「主界面刚调 startActivity、这一页的 onResume 还没跑」那
+     * 一小段窗口用的：那会儿主界面已经走了 onPause，单看 `foreground` 会判成
+     * 「App 进后台了」，前端就把 WebSocket 断掉——服务端随即清掉浏览器认领，
+     * AI 的 browser_* 命令没人接（正是「切到浏览器页面就没反应」）。
+     */
+    private static volatile boolean foreground = false;
+    private static volatile boolean launching = false;
+
+    /** 主界面在 startActivity 之前调：接下来这一下 onPause 是被这一页盖住，不是进后台。 */
+    static void markLaunching() {
+        launching = true;
+    }
+
+    /**
+     * 主界面回到前台时清掉「正在打开」那个标记。
+     *
+     * 正常路径上这一页的 onResume 会清（见下）；清不掉只剩一种可能——那次
+     * startActivity 根本没打开这一页（异常 / 被系统拦了）。留着它会让
+     * `isAppInForeground` 永远为真，App 真退到后台也不断连。
+     */
+    static void clearLaunching() {
+        launching = false;
+    }
+
+    /** 这一页在用户眼前吗（含「正在被打开」那一瞬）。 */
+    static boolean isInForeground() {
+        return foreground || launching;
+    }
+
     /** 网页区里每个标签一个 WebView，全部摆在这个容器里（一次只显示一个）。 */
     private FrameLayout webContainer;
-    /** 标签条上那一行标签（动态加）。 */
-    private LinearLayout tabRow;
-    private EditText urlBar;
+    /** 顶部地址栏：只显示域名，点一下展开搜索页（不是输入框）。 */
+    private TextView urlBar;
     private ProgressBar progressBar;
     private ImageView aiBadge;
+    private TextView btnTabs;
+    private View btnNewTab;
+    private View btnMore;
+    private View btnStop;
     private BrowserLogBuffer logBuffer;
+    private BrowserHistory history;
+    private BrowserBookmarks bookmarks;
+    /** 最近关掉的标签（菜单 →「最近打开的标签页」），最新的在前。 */
+    private final List<BrowserTabs.Entry> recentlyClosed = new ArrayList<>();
     private String mobileUserAgent;
     private boolean desktopMode = false;
 
@@ -110,6 +194,65 @@ public class BrowserActivity extends AppCompatActivity {
 
     private View tunnelWaitingOverlay;
     private TextView tunnelWaitingText;
+
+    /** 新标签页（空白标签时盖住网页区）：搜索框 + 常用站点 + 「继续使用此标签页」。 */
+    private View newTabPage;
+    private LinearLayout newTabSites;
+    private EditText newTabSearch;
+    private View newTabContinue;
+    private TextView continueFav;
+    private TextView continueTitle;
+    private TextView continueUrl;
+
+    /** 地址栏搜索页（点顶部地址栏展开）：输入框 + 当前页卡片 + 常用站点 + 联想。 */
+    private View addressOverlay;
+    private EditText overlayInput;
+    private View overlayPageCard;
+    private LinearLayout overlaySites;
+    private TextView overlayPageFav;
+    private TextView overlayPageTitle;
+    private TextView overlayPageUrl;
+
+    /** 标签切换器浮层（带缩略图的卡片网格 + 搜索标签页）。 */
+    private View tabSwitcher;
+    private LinearLayout tabCardGrid;
+    private EditText tabSearch;
+    private TextView tabSearchEmpty;
+    /** 标签切换器里的搜索词（空 = 不过滤）。 */
+    private String tabFilter = "";
+
+    /** 右上角菜单、列表抽屉（历史/书签/最近关闭共用）、它们共用的遮罩。 */
+    private View menuPopup;
+    private View sheetScrim;
+    private View listSheet;
+    private TextView sheetTitle;
+    private TextView sheetEmpty;
+    private TextView btnSheetClear;
+    private ListView sheetList;
+    /** 列表抽屉现在显示的是哪一种（见 SHEET_* 常量）。 */
+    private int sheetMode = SHEET_HISTORY;
+
+    private static final int SHEET_HISTORY = 1;
+    private static final int SHEET_BOOKMARKS = 2;
+    private static final int SHEET_RECENT_CLOSED = 3;
+
+    /** 地址栏联想下拉（在搜索页里）。 */
+    private ListView suggestList;
+    private final List<BrowserHistory.Suggestion> suggestions = new ArrayList<>();
+
+    /** 加载失败页（取代以前一句 Toast）。 */
+    private View loadErrorView;
+    private TextView loadErrorText;
+    private TextView loadErrorUrl;
+
+    /** 页内查找条。 */
+    private View findBar;
+
+    /** 网页里选了文件时，等系统选完要交回去的回调。 */
+    private ValueCallback<Uri[]> pendingFileCallback;
+
+    /** 长按菜单里那一条的命中结果（网页里的链接 / 图片）。 */
+    private WebView.HitTestResult longPressHit;
 
     /** 隧道等待线程的互斥开关（同一时刻只该有一个在等）。 */
     private final AtomicBoolean tunnelWaitRunning = new AtomicBoolean(false);
@@ -152,6 +295,8 @@ public class BrowserActivity extends AppCompatActivity {
         String error = "";
         String findCount = "";
         String favicon = "";
+        /** 标签切换器里那张预览图（离开这个标签 / 打开切换器时抓一张）；null = 还没抓到。 */
+        Bitmap thumbnail;
         /** 这个标签的网页视图；空白标签还没有。 */
         WebView view;
 
@@ -183,19 +328,6 @@ public class BrowserActivity extends AppCompatActivity {
     }
 
     // ── 给主界面的桥接入口用（AI 的 browser_* 命令落到这一页）─────────────
-    //
-    // 主界面那边有 12 个 @JavascriptInterface 入口（browserLoad / browserEval /
-    // browserCapture …），它们以前作用在主界面自己盖的那块网页上。现在网页在
-    // 这一页里，所以那些入口把请求转给当前活着的那一页（见 MainActivity 里
-    // `currentBrowserPage()`）。
-    //
-    // **标签是这一页自己管的**（原生标签条）：前端那一套 `tab-1`、`tab-2`… 只是
-    // 它自己的簿记，和这里的 `t1`、`t2` 不是同一套。所以按 id 来的调用一律走
-    // {@link #resolveTab}：认得那个 id 就用它，认不得就落到当前标签上。
-    //
-    // 早先是「认不得就新建一个」——后果是 AI 的 browserLoad("tab-1", url) 建出
-    // 一个视图为 GONE 的新标签：模型说「已经打开了」，用户屏幕上还是旧页面，
-    // 标签条上还凭空多一个「新标签页」。
 
     /**
      * 按 id 找标签；找不到就落到当前标签上（没有就开一个空白标签）。
@@ -217,9 +349,6 @@ public class BrowserActivity extends AppCompatActivity {
      *
      * 只认这一页自己的标签（认得就切过去）；前端那一套 id 不认识就什么也不做。
      * 早先这里会「按前端的 id 新建标签」——那是把两套标签混在一起的源头。
-     *
-     * rectJson 已经不用了：网页视图摆在这一页自己的容器里，位置由布局决定。
-     * 参数留着是为了不改桥的签名（老版本前端还在传）。
      */
     void showTab(String tabId, String rectJson) {
         if (tabId == null || tabId.isEmpty()) return;
@@ -251,6 +380,7 @@ public class BrowserActivity extends AppCompatActivity {
             return;
         }
         Tab tab = resolveTab(tabId);
+        if (tab == null) return;
         tab.url = url;
         tab.error = "";
         loadNow(tab, url);
@@ -259,31 +389,31 @@ public class BrowserActivity extends AppCompatActivity {
     /** 刷新某个标签。 */
     void reloadTab(String tabId) {
         Tab t = resolveTab(tabId);
-        if (t.view != null) t.view.reload();
+        if (t != null && t.view != null) t.view.reload();
     }
 
     /** 停止加载某个标签。 */
     void stopTab(String tabId) {
         Tab t = resolveTab(tabId);
-        if (t.view != null) t.view.stopLoading();
+        if (t != null && t.view != null) t.view.stopLoading();
     }
 
     /** 某个标签后退。 */
     void goBackTab(String tabId) {
         Tab t = resolveTab(tabId);
-        if (t.view != null && t.view.canGoBack()) t.view.goBack();
+        if (t != null && t.view != null && t.view.canGoBack()) t.view.goBack();
     }
 
     /** 某个标签前进。 */
     void goForwardTab(String tabId) {
         Tab t = resolveTab(tabId);
-        if (t.view != null && t.view.canGoForward()) t.view.goForward();
+        if (t != null && t.view != null && t.view.canGoForward()) t.view.goForward();
     }
 
     /** 页内查找（结果写回标签状态）。 */
     void findInTab(String tabId, String query) {
         Tab t = resolveTab(tabId);
-        if (t.view == null) return;
+        if (t == null || t.view == null) return;
         if (query == null || query.isEmpty()) {
             t.view.clearMatches();
             t.findCount = "";
@@ -308,7 +438,7 @@ public class BrowserActivity extends AppCompatActivity {
     /** 在某个标签的网页里跑一段脚本；结果经 BrowserHost.dispatchBrowserResult 交回。 */
     void evalInTab(String tabId, String reqId, String code) {
         Tab t = resolveTab(tabId);
-        if (t.view == null) {
+        if (t == null || t.view == null) {
             dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notReady\"}");
             return;
         }
@@ -324,7 +454,7 @@ public class BrowserActivity extends AppCompatActivity {
     /** 截一张某个标签网页的图（JPEG base64）。 */
     void captureTab(String tabId, String reqId) {
         Tab t = resolveTab(tabId);
-        if (t.view == null) {
+        if (t == null || t.view == null) {
             dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notReady\"}");
             return;
         }
@@ -336,20 +466,18 @@ public class BrowserActivity extends AppCompatActivity {
                 dispatchBrowserResult(reqId, "{\"ok\":false,\"error\":\"notVisible\"}");
                 return;
             }
-            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
-                    w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);
             t.view.draw(canvas);
             int maxW = 1280;
             if (w > maxW) {
                 int nh = (int) Math.round(h * (maxW / (double) w));
-                android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(
-                        bmp, maxW, Math.max(1, nh), true);
+                Bitmap scaled = Bitmap.createScaledBitmap(bmp, maxW, Math.max(1, nh), true);
                 bmp.recycle();
                 bmp = scaled;
             }
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 60, out);
+            bmp.compress(Bitmap.CompressFormat.JPEG, 60, out);
             bmp.recycle();
             String b64 = android.util.Base64.encodeToString(
                     out.toByteArray(), android.util.Base64.NO_WRAP);
@@ -365,7 +493,8 @@ public class BrowserActivity extends AppCompatActivity {
     /** 某个标签当前状态的 JSON（前端对齐用）。 */
     String tabStateJson(String tabId) {
         Tab t = resolveTab(tabId);
-        org.json.JSONObject o = new org.json.JSONObject();
+        if (t == null) return "{}";
+        JSONObject o = new JSONObject();
         try {
             o.put("tabId", t.id);
             o.put("url", t.url == null ? "" : t.url);
@@ -389,10 +518,10 @@ public class BrowserActivity extends AppCompatActivity {
      * 命令得有一条不经过前端面板的路——这一页自己就是那份数据的主人。
      */
     String tabsJson() {
-        org.json.JSONArray arr = new org.json.JSONArray();
+        JSONArray arr = new JSONArray();
         for (Tab t : tabs.values()) {
             try {
-                org.json.JSONObject o = new org.json.JSONObject();
+                JSONObject o = new JSONObject();
                 o.put("id", t.id);
                 o.put("title", t.title == null ? "" : t.title);
                 o.put("url", t.url == null ? "" : t.url);
@@ -421,15 +550,10 @@ public class BrowserActivity extends AppCompatActivity {
     }
 
     // ── 状态与结果 ──────────────────────────────────────────────────────────
-    //
-    // 网页视图的管理（建视图、执行脚本、截图、状态 JSON）与主界面那一套
-    // {@link EmbeddedBrowser} 是两份实现——两个 Activity 不能共用一个视图容器。
-    // 这一页不 new EmbeddedBrowser（容器、标签、chrome 都是它自己的），所以它不
-    // 实现 {@link BrowserHost}：那个接口只有主界面用得上。
 
     /** 状态变了：刷到这一页自己的控件上（地址栏、前进后退能不能点）。 */
     void dispatchBrowserState(String stateJson) {
-        runOnUiThread(() -> applyStateToChrome());
+        runOnUiThread(this::applyStateToChrome);
     }
 
     /**
@@ -441,10 +565,6 @@ public class BrowserActivity extends AppCompatActivity {
      * await 上，服务端 60 秒后报超时，串行队列里后面的命令全堵住。
      */
     void dispatchBrowserResult(String reqId, String payloadJson) {
-        // 结果必须回灌主界面那个 WebView：前端 `androidBrowserBridge.ask()` 建了
-        // 一个 Promise 等它 resolve（window.__clawbenchBrowserResult），只有主界面
-        // 能 evaluateJavascript。这里只记日志的话，AI 的每条 browser_* 命令都会
-        // 卡死在 await 上，服务端 60 秒后报超时，串行队列里后面的命令全堵住。
         MainActivity main = MainActivity.instance;
         if (main != null) {
             main.dispatchBrowserResult(reqId, payloadJson);
@@ -462,21 +582,66 @@ public class BrowserActivity extends AppCompatActivity {
         setContentView(R.layout.activity_browser);
 
         webContainer = findViewById(R.id.webContainer);
-        tabRow = findViewById(R.id.tabRow);
         urlBar = findViewById(R.id.urlBar);
         progressBar = findViewById(R.id.progressBar);
         aiBadge = findViewById(R.id.aiBadge);
+        btnTabs = findViewById(R.id.btnTabs);
+        btnNewTab = findViewById(R.id.btnNewTab);
+        btnMore = findViewById(R.id.btnMore);
+        btnStop = findViewById(R.id.btnStop);
         tunnelWaitingOverlay = findViewById(R.id.tunnelWaitingOverlay);
         tunnelWaitingText = findViewById(R.id.tunnelWaitingText);
         swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
+        newTabPage = findViewById(R.id.newTabPage);
+        newTabSites = findViewById(R.id.newTabSites);
+        newTabSearch = findViewById(R.id.newTabSearch);
+        newTabContinue = findViewById(R.id.newTabContinue);
+        continueFav = findViewById(R.id.continueFav);
+        continueTitle = findViewById(R.id.continueTitle);
+        continueUrl = findViewById(R.id.continueUrl);
+        addressOverlay = findViewById(R.id.addressOverlay);
+        overlayInput = findViewById(R.id.overlayInput);
+        overlayPageCard = findViewById(R.id.overlayPageCard);
+        overlaySites = findViewById(R.id.overlaySites);
+        overlayPageFav = findViewById(R.id.overlayPageFav);
+        overlayPageTitle = findViewById(R.id.overlayPageTitle);
+        overlayPageUrl = findViewById(R.id.overlayPageUrl);
+        tabSwitcher = findViewById(R.id.tabSwitcher);
+        tabCardGrid = findViewById(R.id.tabCardGrid);
+        tabSearch = findViewById(R.id.tabSearch);
+        tabSearchEmpty = findViewById(R.id.tabSearchEmpty);
+        menuPopup = findViewById(R.id.menuPopup);
+        sheetScrim = findViewById(R.id.sheetScrim);
+        listSheet = findViewById(R.id.listSheet);
+        sheetTitle = findViewById(R.id.sheetTitle);
+        sheetEmpty = findViewById(R.id.sheetEmpty);
+        btnSheetClear = findViewById(R.id.btnSheetClear);
+        sheetList = findViewById(R.id.sheetList);
+        suggestList = findViewById(R.id.suggestList);
+        loadErrorView = findViewById(R.id.loadErrorView);
+        loadErrorText = findViewById(R.id.loadErrorText);
+        loadErrorUrl = findViewById(R.id.loadErrorUrl);
+        findBar = findViewById(R.id.findBar);
 
         logBuffer = new BrowserLogBuffer(500);
+        history = BrowserHistory.parse(prefs().getString(KEY_HISTORY, ""));
+        bookmarks = BrowserBookmarks.parse(prefs().getString(KEY_BOOKMARKS, ""));
+        desktopMode = prefs().getBoolean(KEY_DESKTOP_MODE, false);
+        // 最近关掉的标签（BrowserTabs 那套行列只要 url/title，这里用不上 active）。
+        for (BrowserTabs.Entry e : BrowserTabs.parse(
+                prefs().getString(KEY_RECENT_CLOSED, ""), RECENT_CLOSED_MAX)) {
+            recentlyClosed.add(e);
+        }
         currentPage = this;
         intentTheme = getIntent().getStringExtra(EXTRA_THEME);
-        setupToolbar();
+
+        setupTopBar();
         setupFindBar();
         setupSwipeRefresh();
         setupEdgeSwipe();
+        setupOverlays();
+        setupNewTabPage();
+        setupSuggestions();
         applyThemeColors();
         registerThemeReceiver();
 
@@ -492,7 +657,7 @@ public class BrowserActivity extends AppCompatActivity {
             // 记下「上一次要打开的地址」：onNewIntent 靠它判「同一个地址，别重复加载」。
             pendingUrl = initialUrl;
             openTab(initialUrl);
-        } else {
+        } else if (!restoreTabs()) {
             // 没有地址（比如用户从主界面底部导航点进来）：给一个空白标签。
             openTab("");
         }
@@ -537,12 +702,18 @@ public class BrowserActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        foreground = false;
+        launching = false;
         pauseWebView();
+        persistTabs();
+        persistHistory();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        foreground = true;
+        launching = false;
         resumeWebView();
         // 用户在别处换了主题再切回来：重新读一次当前主题，颜色跟着变。
         applyThemeColors();
@@ -550,11 +721,22 @@ public class BrowserActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        foreground = false;
+        launching = false;
         Thread t = tunnelWaitThread;
         if (t != null && t.isAlive()) {
             t.interrupt();
         }
         if (currentPage == this) currentPage = null;
+        // 选文件期间页面被销毁：网页那边还等这个回调，不回一次就永远等下去。
+        if (pendingFileCallback != null) {
+            try {
+                pendingFileCallback.onReceiveValue(null);
+            } catch (Exception ignored) {
+                // 页面已经在走了，交不回也没关系。
+            }
+            pendingFileCallback = null;
+        }
         if (themeReceiver != null) {
             try {
                 unregisterReceiver(themeReceiver);
@@ -572,14 +754,107 @@ public class BrowserActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    /** 硬件返回键：先退网页历史，没有历史可退时回到主界面。 */
+    /**
+     * 硬件返回键：先关浮层，再退网页历史，都没有时回到主界面。
+     */
     @Override
     public void onBackPressed() {
+        if (addressOverlay != null && addressOverlay.getVisibility() == View.VISIBLE) {
+            hideAddressOverlay();
+            return;
+        }
+        if (tabSwitcher != null && tabSwitcher.getVisibility() == View.VISIBLE) {
+            hideTabSwitcher();
+            return;
+        }
+        if (isSheetsVisible()) {
+            hideSheets();
+            return;
+        }
+        if (findBar != null && findBar.getVisibility() == View.VISIBLE) {
+            clearFind();
+            return;
+        }
         Tab tab = activeTab();
         if (tab != null && tab.view != null && tab.view.canGoBack()) {
             tab.view.goBack();
         } else {
             navigateBackToMain();
+        }
+    }
+
+    // ── 偏好（历史 / 会话恢复 / 桌面模式） ──────────────────────────────────
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    /** 把历史写回偏好（一条一行的文本，见 BrowserHistory.serialize）。 */
+    private void persistHistory() {
+        try {
+            prefs().edit().putString(KEY_HISTORY, history == null ? "" : history.serialize()).apply();
+        } catch (Exception e) {
+            AppLog.w(TAG, "persistHistory failed", e);
+        }
+    }
+
+    /** 把当前标签表写回偏好：下次打开这一页还能接着看（会话恢复）。 */
+    private void persistTabs() {
+        try {
+            List<BrowserTabs.Entry> entries = new ArrayList<>();
+            for (Tab t : tabs.values()) {
+                if (t.url == null || t.url.isEmpty()) continue;
+                // 当前标签用每条自己的标记（不写数组下标：下标在恢复时跳过某个
+                // 不合法网址之后会对不上号，当前标签就标错了）。
+                entries.add(new BrowserTabs.Entry(t.url, t.title, t.id.equals(activeTabId)));
+            }
+            prefs().edit()
+                    .putString(KEY_SAVED_TABS, BrowserTabs.serialize(entries, MAX_TABS))
+                    .apply();
+        } catch (Exception e) {
+            AppLog.w(TAG, "persistTabs failed", e);
+        }
+    }
+
+    /**
+     * 恢复上次的标签（会话恢复）。
+     *
+     * @return 恢复了没有（没恢复时调用方会开一个空白标签）
+     */
+    private boolean restoreTabs() {
+        try {
+            List<BrowserTabs.Entry> saved =
+                    BrowserTabs.parse(prefs().getString(KEY_SAVED_TABS, ""), MAX_TABS);
+            if (saved.isEmpty()) return false;
+            String activeId = "";
+            for (BrowserTabs.Entry e : saved) {
+                Tab tab = openTabInBackground(e.title);
+                tab.url = e.url;
+                if (e.active) activeId = tab.id;
+                loadRestored(tab, e.url);
+            }
+            if (tabs.isEmpty()) return false;
+            switchTab(activeId.isEmpty() ? tabs.keySet().iterator().next() : activeId);
+            return true;
+        } catch (Exception e) {
+            AppLog.w(TAG, "restoreTabs failed", e);
+            return false;
+        }
+    }
+
+    /**
+     * 恢复一个标签的网址：本机地址要等隧道，别的直接载入。
+     *
+     * 端口按这个标签自己的网址算，**不写共享字段 {@link #localPort}**——恢复会
+     * 连着恢复好几个标签，写共享字段的话互相覆盖（见 waitForTunnelAndLoad）。
+     */
+    private void loadRestored(Tab tab, String url) {
+        String host = BrowserHistory.hostOf(url);
+        if ("localhost".equals(host) || "127.0.0.1".equals(host)) {
+            Uri u = Uri.parse(url);
+            waitForTunnelAndLoad(tab, url, u.getPort());
+        } else {
+            loadNow(tab, url);
         }
     }
 
@@ -591,9 +866,15 @@ public class BrowserActivity extends AppCompatActivity {
      * @param url 网址；空串表示空白标签（用户自己敲地址）
      */
     Tab openTab(String url) {
-        tabSeq += 1;
-        Tab tab = new Tab("t" + tabSeq);
-        tabs.put(tab.id, tab);
+        if (tabs.size() >= MAX_TABS) {
+            AppLog.w(TAG, "openTab: tab limit reached (" + MAX_TABS + ")");
+            Toast.makeText(this, getString(R.string.browser_tab_limit, MAX_TABS),
+                    Toast.LENGTH_SHORT).show();
+            // 返回 null 而不是当前标签：调用方拿它当「新开的那个」，把当前标签的
+            // id 交回去会让 AI 以为真开了新标签（newTabFromAi 就是这么用的）。
+            return null;
+        }
+        Tab tab = openTabInBackground("");
         if (url != null && !url.isEmpty()) {
             tab.url = url;
             waitForTunnelAndLoad(tab, url);
@@ -602,20 +883,28 @@ public class BrowserActivity extends AppCompatActivity {
         return tab;
     }
 
+    /** 建一个标签（不切过去、不载入）——恢复会话与 openTab 共用。 */
+    private Tab openTabInBackground(String title) {
+        tabSeq += 1;
+        Tab tab = new Tab("t" + tabSeq);
+        tab.title = title == null ? "" : title;
+        tabs.put(tab.id, tab);
+        return tab;
+    }
+
     /** 切到一个标签：只显示它的网页，其余藏起来；地址栏/按钮跟着它走。 */
     private void switchTab(String tabId) {
         if (!tabs.containsKey(tabId)) return;
+        // 离开当前标签前抓一张它的缩略图（标签切换器里那张预览）。
+        Tab leaving = activeTab();
+        if (leaving != null && !leaving.id.equals(tabId)) captureThumbnail(leaving);
         activeTabId = tabId;
         for (Tab t : tabs.values()) {
             if (t.view != null) {
                 t.view.setVisibility(t.id.equals(tabId) ? View.VISIBLE : View.GONE);
             }
         }
-        Tab tab = tabs.get(tabId);
-        if (tab != null) {
-            urlBar.setText(tab.url == null ? "" : tab.url);
-        }
-        renderTabStrip();
+        hideTabSwitcher();
         applyStateToChrome();
     }
 
@@ -623,16 +912,32 @@ public class BrowserActivity extends AppCompatActivity {
     private void closeTab(String tabId) {
         Tab tab = tabs.remove(tabId);
         if (tab == null) return;
+        // 记住它：菜单里「最近打开的标签页」能把它重新打开。
+        pushRecentlyClosed(tab.url, tab.title);
         destroyTabView(tab);
         if (tabs.isEmpty()) {
+            activeTabId = "";
             openTab("");
             return;
         }
         if (tabId.equals(activeTabId)) {
             switchTab(tabs.keySet().iterator().next());
         } else {
-            renderTabStrip();
+            applyStateToChrome();
         }
+    }
+
+    /** 关掉全部标签（标签切换器上的「关闭全部」）：留一个空白标签。 */
+    private void closeAllTabs() {
+        List<Tab> all = new ArrayList<>(tabs.values());
+        tabs.clear();
+        for (Tab t : all) {
+            pushRecentlyClosed(t.url, t.title);
+            destroyTabView(t);
+        }
+        activeTabId = "";
+        hideTabSwitcher();
+        openTab("");
     }
 
     /** 把网页视图拆掉（先离开页面再 destroy，避免留下活着的文档）。 */
@@ -642,8 +947,8 @@ public class BrowserActivity extends AppCompatActivity {
         if (v == null) return;
         try {
             v.loadUrl("about:blank");
-            if (v.getParent() instanceof android.view.ViewGroup) {
-                ((android.view.ViewGroup) v.getParent()).removeView(v);
+            if (v.getParent() instanceof ViewGroup) {
+                ((ViewGroup) v.getParent()).removeView(v);
             }
             v.destroy();
         } catch (Exception e) {
@@ -651,61 +956,605 @@ public class BrowserActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * 按标签表重画标签条（完全照 demo：地球图标 + 标题 + 关闭，右边「+」）。
-     *
-     * 每次都整体重建：标签数很少（上限 8 个），重建比增量更新省心，也不会留
-     * 下过期的回调。
-     */
-    private void renderTabStrip() {
-        if (tabRow == null) return;
-        tabRow.removeAllViews();
-        ThemePalette p = currentPalette();
-        for (Tab tab : tabs.values()) {
-            boolean active = tab.id.equals(activeTabId);
+    // ── 顶部工具条 / 状态 ───────────────────────────────────────────────────
 
-            LinearLayout chip = new LinearLayout(this);
-            chip.setOrientation(LinearLayout.HORIZONTAL);
-            chip.setGravity(Gravity.CENTER_VERTICAL);
-            chip.setPadding(dp(8), 0, dp(6), 0);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(26));
-            clp.setMarginEnd(dp(4));
-            chip.setLayoutParams(clp);
-            chip.setBackground(chipBackground(active, p));
+    private void setupTopBar() {
+        // 首页：回新标签页（Chrome 那个房子）
+        findViewById(R.id.btnHome).setOnClickListener(v -> goHome());
 
-            ImageView icon = new ImageView(this);
-            icon.setImageResource(R.drawable.ic_browser_tab);
-            icon.setLayoutParams(new LinearLayout.LayoutParams(dp(13), dp(13)));
-            icon.setImageTintList(android.content.res.ColorStateList.valueOf(
-                    active ? p.accent : p.textHint));
-            chip.addView(icon);
+        // 地址栏：只显示域名，点一下展开搜索页（它本身不是输入框）
+        urlBar.setOnClickListener(v -> showAddressOverlay());
 
-            TextView title = new TextView(this);
-            title.setText(tabTitle(tab));
-            title.setSingleLine(true);
-            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            title.setTextSize(13);
-            title.setTextColor(active ? p.textPrimary : p.textSecondary);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            tlp.setMarginStart(dp(6));
-            title.setLayoutParams(tlp);
-            chip.addView(title);
+        // 「+」新建标签
+        if (btnNewTab != null) btnNewTab.setOnClickListener(v -> openTab(""));
 
-            TextView close = new TextView(this);
-            close.setText("×");
-            close.setTextSize(14);
-            close.setTextColor(p.textHint);
-            close.setGravity(Gravity.CENTER);
-            close.setLayoutParams(new LinearLayout.LayoutParams(dp(16), dp(16)));
-            close.setContentDescription(getString(R.string.browser_tab_close));
-            close.setOnClickListener(v -> closeTab(tab.id));
-            chip.addView(close);
+        // 标签数 → 标签切换器
+        btnTabs.setOnClickListener(v -> showTabSwitcher());
 
-            chip.setOnClickListener(v -> switchTab(tab.id));
-            tabRow.addView(chip);
+        // 更多 → 右上角菜单；加载中换成「停止」
+        if (btnMore != null) btnMore.setOnClickListener(v -> showMenuPopup());
+        if (btnStop != null) {
+            btnStop.setOnClickListener(v -> {
+                Tab t = activeTab();
+                if (t != null && t.view != null) {
+                    t.view.stopLoading();
+                    t.loading = false;
+                    applyStateToChrome();
+                }
+            });
         }
+    }
+
+    /** 首页：把当前标签退回「新标签页」（Chrome 那个房子按钮就是起始页）。 */
+    private void goHome() {
+        hideAddressOverlay();
+        Tab tab = activeTab();
+        if (tab == null) {
+            openTab("");
+            return;
+        }
+        if (tab.view != null) {
+            try {
+                tab.view.loadUrl("about:blank");
+            } catch (Exception e) {
+                AppLog.w(TAG, "goHome: loadUrl failed", e);
+            }
+        }
+        tab.url = "";
+        tab.title = "";
+        tab.error = "";
+        tab.favicon = "";
+        tab.loading = false;
+        tab.thumbnail = null;
+        applyStateToChrome();
+    }
+
+    /** 归一化之后的地址：本机地址等隧道，别的直接加载。 */
+    private void navigateToAddress(String input) {
+        if (input == null || input.isEmpty()) return;
+        try {
+            Uri uri = Uri.parse(input);
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) {
+                AppLog.w(TAG, "navigateToAddress: no host in " + input);
+                return;
+            }
+            Tab tab = activeTab();
+            if (tab == null) tab = openTab("");
+            if (tab == null) return;
+            if ("localhost".equals(host) || "127.0.0.1".equals(host)) {
+                int uriPort = uri.getPort();
+                if (uriPort > 0) localPort = uriPort;
+                tab.url = input;
+                waitForTunnelAndLoad(tab, input);
+            } else {
+                localPort = 0;
+                tab.url = input;
+                tab.error = "";
+                loadNow(tab, input);
+            }
+        } catch (Exception e) {
+            AppLog.w(TAG, "Invalid URL: " + input, e);
+        }
+    }
+
+    /** 地址栏 / 按钮 / 标签数 / 新标签页 / 错误页 跟着当前标签走。 */
+    private void applyStateToChrome() {
+        Tab tab = activeTab();
+        if (btnTabs != null) btnTabs.setText(String.valueOf(Math.max(1, tabs.size())));
+        if (tab == null) return;
+        boolean blank = tab.url == null || tab.url.isEmpty();
+
+        // 地址栏只显示域名（Chrome 那样，不显示 https:// 和长路径）；
+        // 新标签页上整条地址栏与「+」都收起来（那一页自己中间有搜索框）。
+        if (urlBar != null) {
+            urlBar.setText(blank ? "" : shortHost(tab.url));
+            urlBar.setVisibility(blank ? View.GONE : View.VISIBLE);
+        }
+        if (btnNewTab != null) btnNewTab.setVisibility(blank ? View.GONE : View.VISIBLE);
+
+        boolean canBack = tab.view != null && tab.view.canGoBack();
+        boolean canForward = tab.view != null && tab.view.canGoForward();
+        View quickBack = findViewById(R.id.btnQuickBack);
+        View quickForward = findViewById(R.id.btnQuickForward);
+        if (quickBack != null) quickBack.setEnabled(canBack);
+        if (quickForward != null) quickForward.setEnabled(canForward);
+
+        // 空白标签 → 新标签页；有网址 → 网页区。
+        if (newTabPage != null) newTabPage.setVisibility(blank ? View.VISIBLE : View.GONE);
+        if (webContainer != null) webContainer.setVisibility(blank ? View.INVISIBLE : View.VISIBLE);
+        if (swipeRefreshLayout != null) swipeRefreshLayout.setEnabled(!blank);
+        if (blank) renderNewTabPage();
+
+        // 加载失败页
+        boolean failed = !blank && tab.error != null && !tab.error.isEmpty();
+        if (loadErrorView != null) {
+            loadErrorView.setVisibility(failed ? View.VISIBLE : View.GONE);
+            if (failed) {
+                loadErrorText.setText(R.string.browser_load_failed);
+                loadErrorUrl.setText(tab.url);
+            }
+        }
+
+        // 加载中：「更多」换成「停止」（Chrome 移动版就是这样）
+        if (btnStop != null) btnStop.setVisibility(tab.loading ? View.VISIBLE : View.GONE);
+        if (btnMore != null) btnMore.setVisibility(tab.loading ? View.GONE : View.VISIBLE);
+
+        updateStarIcon();
+    }
+
+    /** 星标：收藏了就是实心 + 强调色（空心 = 没收藏）。 */
+    private void updateStarIcon() {
+        View star = findViewById(R.id.btnQuickStar);
+        if (!(star instanceof ImageView)) return;
+        Tab tab = activeTab();
+        boolean marked = tab != null && bookmarks != null && bookmarks.contains(tab.url);
+        ThemePalette p = currentPalette();
+        ((ImageView) star).setImageResource(
+                marked ? R.drawable.ic_browser_star_filled : R.drawable.ic_browser_star);
+        ((ImageView) star).setImageTintList(ColorStateList.valueOf(
+                marked ? p.accent : p.textSecondary));
+        star.setContentDescription(getString(
+                marked ? R.string.browser_bookmark_remove : R.string.browser_bookmark_add));
+    }
+
+    // ── 地址栏搜索页（点顶部地址栏展开） ────────────────────────────────────
+
+    /** 打开搜索页：预填当前网址（全选），下面摆当前页卡片 + 常用站点。 */
+    private void showAddressOverlay() {
+        if (addressOverlay == null) return;
+        hideSheets();
+        Tab tab = activeTab();
+        String url = tab == null || tab.url == null ? "" : tab.url;
+        addressOverlay.setVisibility(View.VISIBLE);
+        overlayInput.setText(url);
+        overlayInput.setSelection(overlayInput.getText().length());
+        renderOverlayContent("");
+        overlayInput.requestFocus();
+        showSoftKeyboard(overlayInput);
+    }
+
+    private void hideAddressOverlay() {
+        if (addressOverlay == null) return;
+        hideSuggestions();
+        addressOverlay.setVisibility(View.GONE);
+        overlayInput.clearFocus();
+        hideSoftKeyboard(overlayInput);
+    }
+
+    private boolean isAddressOverlayVisible() {
+        return addressOverlay != null && addressOverlay.getVisibility() == View.VISIBLE;
+    }
+
+    /**
+     * 搜索页里「输入为空」时的那两块：当前页卡片 + 常用站点。
+     * 输入非空时改成联想列表（见 updateSuggestions）。
+     */
+    private void renderOverlayContent(String input) {
+        boolean typing = input != null && !input.trim().isEmpty();
+        if (overlayPageCard != null) overlayPageCard.setVisibility(typing ? View.GONE : View.VISIBLE);
+        if (overlaySites != null) overlaySites.setVisibility(typing ? View.GONE : View.VISIBLE);
+        if (suggestList != null) suggestList.setVisibility(typing ? View.VISIBLE : View.GONE);
+        if (!typing) {
+            renderOverlayPageCard();
+            renderOverlaySites();
+        }
+    }
+
+    /** 搜索页上的当前页卡片：站点字块 + 标题 + 网址（三个小按钮：分享 / 复制 / 编辑）。 */
+    private void renderOverlayPageCard() {
+        if (overlayPageCard == null) return;
+        Tab tab = activeTab();
+        boolean has = tab != null && tab.url != null && !tab.url.isEmpty();
+        overlayPageCard.setVisibility(has ? View.VISIBLE : View.GONE);
+        if (!has) return;
+        ThemePalette p = currentPalette();
+        overlayPageFav.setText(letterOf(tab.title.isEmpty() ? tab.url : tab.title));
+        overlayPageFav.setBackground(roundBox(p.bgTertiary, 8));
+        overlayPageFav.setTextColor(p.textSecondary);
+        overlayPageTitle.setText(tab.title.isEmpty() ? tab.url : tab.title);
+        overlayPageTitle.setTextColor(p.textPrimary);
+        overlayPageUrl.setText(shortHost(tab.url));
+        overlayPageUrl.setTextColor(p.textHint);
+    }
+
+    /** 搜索页上的常用站点（与桌面端、新标签页同一套口径：按访问次数排）。 */
+    private void renderOverlaySites() {
+        if (overlaySites == null || history == null) return;
+        List<BrowserHistory.Site> sites = history.topSites();
+        List<BrowserHistory.Site> top4 = sites.size() > 4 ? sites.subList(0, 4) : sites;
+        overlaySites.removeAllViews();
+        overlaySites.setVisibility(top4.isEmpty() ? View.GONE : View.VISIBLE);
+        for (BrowserHistory.Site s : top4) {
+            overlaySites.addView(buildSiteItem(s, dp(44)));
+        }
+    }
+
+    /** 提交搜索页里的输入：归一化后导航，并收起搜索页。 */
+    private void submitOverlayInput() {
+        String input = overlayInput == null ? "" : overlayInput.getText().toString().trim();
+        if (input.isEmpty()) return;
+        hideAddressOverlay();
+        navigateToAddress(BrowserAddress.normalize(input));
+    }
+
+    private void showSoftKeyboard(View view) {
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(view, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        } catch (Exception ignored) {
+            // 输入法不可用不影响导航
+        }
+    }
+
+    private void hideSoftKeyboard(View view) {
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
+        } catch (Exception ignored) {
+            // 忽略
+        }
+    }
+
+    // ── 菜单 / 列表抽屉 / 标签切换器（浮层） ────────────────────────────────
+
+    private void setupOverlays() {
+        if (sheetScrim != null) sheetScrim.setOnClickListener(v -> hideSheets());
+
+        if (menuPopup != null) {
+            // 顶部圆形快捷按钮：后退 / 前进 / 收藏（星标）/ 刷新
+            findViewById(R.id.btnQuickBack).setOnClickListener(v -> {
+                hideSheets();
+                Tab t = activeTab();
+                if (t != null && t.view != null && t.view.canGoBack()) t.view.goBack();
+            });
+            findViewById(R.id.btnQuickForward).setOnClickListener(v -> {
+                hideSheets();
+                Tab t = activeTab();
+                if (t != null && t.view != null && t.view.canGoForward()) t.view.goForward();
+            });
+            findViewById(R.id.btnQuickStar).setOnClickListener(v -> {
+                toggleBookmarkForCurrent();
+                hideSheets();
+            });
+            findViewById(R.id.btnQuickReload).setOnClickListener(v -> {
+                hideSheets();
+                Tab t = activeTab();
+                if (t != null && t.view != null) t.view.reload();
+            });
+            findViewById(R.id.miNewTab).setOnClickListener(v -> {
+                hideSheets();
+                openTab("");
+            });
+            findViewById(R.id.miHistory).setOnClickListener(v -> {
+                hideSheets();
+                showListSheet(SHEET_HISTORY);
+            });
+            findViewById(R.id.miBookmarks).setOnClickListener(v -> {
+                hideSheets();
+                showListSheet(SHEET_BOOKMARKS);
+            });
+            findViewById(R.id.miRecentClosed).setOnClickListener(v -> {
+                hideSheets();
+                showListSheet(SHEET_RECENT_CLOSED);
+            });
+            findViewById(R.id.miFind).setOnClickListener(v -> {
+                hideSheets();
+                showFindBar();
+            });
+            findViewById(R.id.miClear).setOnClickListener(v -> {
+                hideSheets();
+                showClearDataDialog();
+            });
+            findViewById(R.id.miDesktop).setOnClickListener(v -> {
+                hideSheets();
+                toggleDesktopMode();
+            });
+            findViewById(R.id.miLog).setOnClickListener(v -> {
+                hideSheets();
+                showLogBottomSheet();
+            });
+            findViewById(R.id.miClose).setOnClickListener(v -> finish());
+        }
+
+        if (tabSwitcher != null) {
+            findViewById(R.id.btnTabsClose).setOnClickListener(v -> hideTabSwitcher());
+            findViewById(R.id.btnCloseAllTabs).setOnClickListener(v -> closeAllTabs());
+            if (tabSearch != null) {
+                tabSearch.addTextChangedListener(new android.text.TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+                    }
+
+                    @Override
+                    public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    }
+
+                    @Override
+                    public void afterTextChanged(android.text.Editable s) {
+                        tabFilter = s == null ? "" : s.toString().trim();
+                        renderTabSwitcher();
+                    }
+                });
+            }
+        }
+
+        if (listSheet != null) {
+            findViewById(R.id.btnSheetClose).setOnClickListener(v -> hideSheets());
+            if (btnSheetClear != null) {
+                btnSheetClear.setOnClickListener(v -> {
+                    if (sheetMode == SHEET_HISTORY) {
+                        history.clear();
+                        persistHistory();
+                    } else if (sheetMode == SHEET_RECENT_CLOSED) {
+                        recentlyClosed.clear();
+                        persistRecentClosed();
+                    } else if (sheetMode == SHEET_BOOKMARKS) {
+                        bookmarks.clear();
+                        persistBookmarks();
+                    }
+                    renderListSheet();
+                });
+            }
+        }
+
+        // 加载失败页的「重试」
+        View retry = findViewById(R.id.btnRetry);
+        if (retry != null) {
+            retry.setOnClickListener(v -> {
+                Tab t = activeTab();
+                if (t == null || t.url == null || t.url.isEmpty()) return;
+                t.error = "";
+                applyStateToChrome();
+                loadNow(t, t.url);
+            });
+        }
+    }
+
+    /** 打开右上角菜单（顶部一排圆形快捷按钮 + 分组菜单）。 */
+    private void showMenuPopup() {
+        hideAddressOverlay();
+        hideTabSwitcher();
+        if (sheetScrim != null) sheetScrim.setVisibility(View.VISIBLE);
+        if (menuPopup != null) menuPopup.setVisibility(View.VISIBLE);
+        if (listSheet != null) listSheet.setVisibility(View.GONE);
+        applyStateToChrome();
+    }
+
+    /** 打开列表抽屉（历史记录 / 书签 / 最近打开的标签页 共用同一个）。 */
+    private void showListSheet(int mode) {
+        sheetMode = mode;
+        if (sheetScrim != null) sheetScrim.setVisibility(View.VISIBLE);
+        if (menuPopup != null) menuPopup.setVisibility(View.GONE);
+        if (listSheet != null) listSheet.setVisibility(View.VISIBLE);
+        renderListSheet();
+    }
+
+    /** 收起菜单与列表抽屉。 */
+    private void hideSheets() {
+        if (sheetScrim != null) sheetScrim.setVisibility(View.GONE);
+        if (menuPopup != null) menuPopup.setVisibility(View.GONE);
+        if (listSheet != null) listSheet.setVisibility(View.GONE);
+    }
+
+    private boolean isSheetsVisible() {
+        return (menuPopup != null && menuPopup.getVisibility() == View.VISIBLE)
+                || (listSheet != null && listSheet.getVisibility() == View.VISIBLE);
+    }
+
+    /** 打开标签切换器（带缩略图的卡片网格 + 搜索标签页）。 */
+    private void showTabSwitcher() {
+        hideAddressOverlay();
+        hideSheets();
+        captureThumbnail(activeTab());
+        tabFilter = "";
+        if (tabSearch != null) tabSearch.setText("");
+        renderTabSwitcher();
+        if (tabSwitcher != null) tabSwitcher.setVisibility(View.VISIBLE);
+    }
+
+    private void hideTabSwitcher() {
+        if (tabSwitcher != null) tabSwitcher.setVisibility(View.GONE);
+        if (tabSearch != null) tabSearch.clearFocus();
+    }
+
+    /** 抓一张标签当前画面的缩略图（标签切换器里那张预览）。 */
+    private void captureThumbnail(Tab tab) {
+        if (tab == null || tab.view == null) return;
+        try {
+            int w = tab.view.getWidth();
+            int h = tab.view.getHeight();
+            if (w <= 0 || h <= 0) return;
+            int tw = Math.min(240, w);
+            int th = Math.max(1, Math.round(h * (tw / (float) w)));
+            Bitmap bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);
+            float scale = tw / (float) w;
+            canvas.scale(scale, scale);
+            tab.view.draw(canvas);
+            tab.thumbnail = bmp;
+        } catch (Exception e) {
+            AppLog.w(TAG, "captureThumbnail failed", e);
+        }
+    }
+
+    /** 按当前搜索词筛标签（标题或网址包含它）。 */
+    private List<Tab> filteredTabs() {
+        List<Tab> all = new ArrayList<>(tabs.values());
+        String q = tabFilter == null ? "" : tabFilter.toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) return all;
+        List<Tab> out = new ArrayList<>();
+        for (Tab t : all) {
+            String title = t.title == null ? "" : t.title.toLowerCase(Locale.ROOT);
+            String url = t.url == null ? "" : t.url.toLowerCase(Locale.ROOT);
+            if (title.contains(q) || url.contains(q)) out.add(t);
+        }
+        return out;
+    }
+
+    /** 重画标签切换器里的卡片（两列，带缩略图；最后一张是「打开新标签页」）。 */
+    private void renderTabSwitcher() {
+        if (tabCardGrid == null) return;
+        ThemePalette p = currentPalette();
+        tabCardGrid.removeAllViews();
+        List<Tab> list = filteredTabs();
+        boolean searching = tabFilter != null && !tabFilter.isEmpty();
+        if (tabSearchEmpty != null) {
+            tabSearchEmpty.setVisibility(searching && list.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        for (int i = 0; i < list.size(); i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            for (int j = 0; j < 2; j++) {
+                int idx = i + j;
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+                if (idx < list.size()) {
+                    row.addView(buildTabCard(list.get(idx), p), lp);
+                } else if (idx == list.size() && !searching) {
+                    row.addView(buildNewTabCard(p), lp);
+                } else {
+                    row.addView(new View(this), lp);
+                }
+            }
+            tabCardGrid.addView(row);
+        }
+        if (list.isEmpty() && !searching) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+            row.addView(buildNewTabCard(p), lp);
+            row.addView(new View(this), lp);
+            tabCardGrid.addView(row);
+        }
+    }
+
+    /** 一张标签卡片：上面是缩略图（没有就一块占位），下面是图标 + 标题 + ×。 */
+    private View buildTabCard(Tab tab, ThemePalette p) {
+        boolean active = tab.id.equals(activeTabId);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(cardBackground(active, p));
+        card.setPadding(dp(8), dp(8), dp(8), dp(8));
+
+        // 缩略图（16:10 左右的一块）；还没抓到 / 空白标签时用一块底板 + 首字母。
+        FrameLayout thumbWrap = new FrameLayout(this);
+        LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(110));
+        thumbWrap.setLayoutParams(thumbLp);
+        thumbWrap.setBackground(roundBox(p.bgTertiary, 8));
+        if (tab.thumbnail != null) {
+            ImageView thumb = new ImageView(this);
+            thumb.setImageBitmap(tab.thumbnail);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            thumbWrap.addView(thumb);
+        } else {
+            TextView mark = new TextView(this);
+            mark.setText(tabTopicLetter(tab));
+            mark.setTextSize(22);
+            mark.setTextColor(p.textHint);
+            mark.setGravity(Gravity.CENTER);
+            mark.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            thumbWrap.addView(mark);
+        }
+        card.addView(thumbWrap);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        headLp.topMargin = dp(8);
+        head.setLayoutParams(headLp);
+
+        TextView title = new TextView(this);
+        title.setText(tabTitle(tab));
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setTextSize(12);
+        title.setTextColor(active ? p.textPrimary : p.textSecondary);
+        title.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(title);
+
+        TextView close = new TextView(this);
+        close.setText("×");
+        close.setTextSize(14);
+        close.setTextColor(p.textHint);
+        close.setGravity(Gravity.CENTER);
+        close.setLayoutParams(new LinearLayout.LayoutParams(dp(20), dp(20)));
+        close.setContentDescription(getString(R.string.browser_tab_close));
+        close.setOnClickListener(v -> {
+            closeTab(tab.id);
+            renderTabSwitcher();
+        });
+        head.addView(close);
+        card.addView(head);
+
+        card.setOnClickListener(v -> switchTab(tab.id));
+        return card;
+    }
+
+    /** 卡片上的首字母：标题或网址的第一个字。 */
+    private String tabTopicLetter(Tab tab) {
+        String s = tab.title != null && !tab.title.isEmpty() ? tab.title : tab.url;
+        return letterOf(s == null ? "" : s);
+    }
+
+    /** 网格最后那张「打开新标签页」卡片。 */
+    private View buildNewTabCard(ThemePalette p) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setMinimumHeight(dp(150));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(10));
+        bg.setColor(p.bgSecondary);
+        bg.setStroke(dp(1), p.accent);
+        card.setBackground(bg);
+
+        TextView plus = new TextView(this);
+        plus.setText("＋");
+        plus.setTextSize(22);
+        plus.setTextColor(p.accent);
+        plus.setGravity(Gravity.CENTER);
+        card.addView(plus);
+
+        TextView label = new TextView(this);
+        label.setText(R.string.browser_new_tab_action);
+        label.setTextSize(12);
+        label.setTextColor(p.textPrimary);
+        label.setGravity(Gravity.CENTER);
+        card.addView(label);
+
+        card.setOnClickListener(v -> {
+            hideTabSwitcher();
+            openTab("");
+        });
+        return card;
+    }
+
+    /** 卡片的底：选中的用强调色描边，没选中的用面板底色。 */
+    private GradientDrawable cardBackground(boolean active, ThemePalette p) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadius(dp(10));
+        d.setColor(p.bgSecondary);
+        d.setStroke(dp(active ? 2 : 1), active ? p.accent : p.bgTertiary);
+        return d;
     }
 
     /** 标签上显示的文字：标题优先，没有就用网址，再没有就是「新标签页」。 */
@@ -715,14 +1564,458 @@ public class BrowserActivity extends AppCompatActivity {
         return getString(R.string.browser_tab_untitled);
     }
 
-    /** 标签底色：选中的用页面底色，没选中的透明（与 demo 同）。 */
-    private android.graphics.drawable.Drawable chipBackground(boolean active, ThemePalette p) {
-        android.graphics.drawable.GradientDrawable d =
-                new android.graphics.drawable.GradientDrawable();
-        d.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(6));
-        d.setColor(active ? p.bgPrimary : android.graphics.Color.TRANSPARENT);
+    // ── 书签（收藏本页那只星标） ────────────────────────────────────────────
+
+    /** 点星标：当前页收藏 / 取消收藏，给一句提示。 */
+    private void toggleBookmarkForCurrent() {
+        Tab tab = activeTab();
+        if (tab == null || tab.url == null || tab.url.isEmpty()) {
+            Toast.makeText(this, R.string.browser_bookmarks_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (bookmarks == null) bookmarks = new BrowserBookmarks();
+        boolean added = bookmarks.toggle(tab.url, tab.title, System.currentTimeMillis());
+        persistBookmarks();
+        updateStarIcon();
+        Toast.makeText(this, added ? R.string.browser_bookmark_added
+                : R.string.browser_bookmark_removed, Toast.LENGTH_SHORT).show();
+    }
+
+    private void persistBookmarks() {
+        try {
+            prefs().edit()
+                    .putString(KEY_BOOKMARKS, bookmarks == null ? "" : bookmarks.serialize())
+                    .apply();
+        } catch (Exception e) {
+            AppLog.w(TAG, "persistBookmarks failed", e);
+        }
+    }
+
+    /** 最近关掉的标签：关标签时记一条（最新的在前，封顶 20 条）。 */
+    private void pushRecentlyClosed(String url, String title) {
+        if (url == null || url.isEmpty() || !EmbeddedBrowser.isAllowedUrl(url)) return;
+        recentlyClosed.removeIf(e -> e.url.equals(url));
+        recentlyClosed.add(0, new BrowserTabs.Entry(url, title, false));
+        while (recentlyClosed.size() > RECENT_CLOSED_MAX) {
+            recentlyClosed.remove(recentlyClosed.size() - 1);
+        }
+        persistRecentClosed();
+    }
+
+    private void persistRecentClosed() {
+        try {
+            prefs().edit()
+                    .putString(KEY_RECENT_CLOSED,
+                            BrowserTabs.serialize(recentlyClosed, RECENT_CLOSED_MAX))
+                    .apply();
+        } catch (Exception e) {
+            AppLog.w(TAG, "persistRecentClosed failed", e);
+        }
+    }
+
+    // ── 列表抽屉（历史记录 / 书签 / 最近打开的标签页） ──────────────────────
+
+    /** 重画列表抽屉里那一列（三种模式共用同一套行）。 */
+    private void renderListSheet() {
+        if (sheetList == null) return;
+        ThemePalette p = currentPalette();
+        List<SheetRow> rows = new ArrayList<>();
+        if (sheetMode == SHEET_HISTORY) {
+            if (sheetTitle != null) sheetTitle.setText(R.string.browser_history);
+            for (BrowserHistory.Entry e : history.all()) {
+                rows.add(new SheetRow(e.url, e.title, formatHistoryTime(e.visitedAt), false, true));
+            }
+            if (sheetEmpty != null) sheetEmpty.setText(R.string.browser_history_empty);
+        } else if (sheetMode == SHEET_BOOKMARKS) {
+            if (sheetTitle != null) sheetTitle.setText(R.string.browser_bookmarks);
+            for (BrowserBookmarks.Entry e : bookmarks.all()) {
+                rows.add(new SheetRow(e.url, e.title, "", true, false));
+            }
+            if (sheetEmpty != null) sheetEmpty.setText(R.string.browser_bookmarks_empty);
+        } else {
+            if (sheetTitle != null) sheetTitle.setText(R.string.browser_recent_closed);
+            for (BrowserTabs.Entry e : recentlyClosed) {
+                rows.add(new SheetRow(e.url, e.title, "", false, false));
+            }
+            if (sheetEmpty != null) sheetEmpty.setText(R.string.browser_recent_closed_empty);
+        }
+        boolean empty = rows.isEmpty();
+        if (sheetEmpty != null) {
+            sheetEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
+            sheetEmpty.setTextColor(p.textHint);
+        }
+        if (sheetTitle != null) sheetTitle.setTextColor(p.textPrimary);
+        if (btnSheetClear != null) {
+            btnSheetClear.setVisibility(empty ? View.GONE : View.VISIBLE);
+            btnSheetClear.setTextColor(p.textSecondary);
+        }
+        sheetList.setVisibility(empty ? View.GONE : View.VISIBLE);
+        sheetList.setAdapter(new BaseAdapter() {
+            @Override
+            public int getCount() {
+                return rows.size();
+            }
+
+            @Override
+            public Object getItem(int position) {
+                return rows.get(position);
+            }
+
+            @Override
+            public long getItemId(int position) {
+                return position;
+            }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                SheetRow row = rows.get(position);
+                LinearLayout root = new LinearLayout(BrowserActivity.this);
+                root.setOrientation(LinearLayout.HORIZONTAL);
+                root.setGravity(Gravity.CENTER_VERTICAL);
+                root.setPadding(dp(8), dp(9), dp(8), dp(9));
+
+                if (row.time != null && !row.time.isEmpty()) {
+                    TextView time = new TextView(BrowserActivity.this);
+                    time.setText(row.time);
+                    time.setTextSize(11);
+                    time.setTextColor(p.textHint);
+                    time.setLayoutParams(new LinearLayout.LayoutParams(dp(52),
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                    root.addView(time);
+                }
+
+                TextView fav = new TextView(BrowserActivity.this);
+                fav.setText(letterOf(row.title.isEmpty() ? row.url : row.title));
+                fav.setTextSize(11);
+                fav.setTextColor(p.textHint);
+                fav.setGravity(Gravity.CENTER);
+                fav.setBackground(roundBox(p.bgTertiary, 7));
+                fav.setLayoutParams(new LinearLayout.LayoutParams(dp(24), dp(24)));
+                root.addView(fav);
+
+                LinearLayout main = new LinearLayout(BrowserActivity.this);
+                main.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                mlp.setMarginStart(dp(10));
+                main.setLayoutParams(mlp);
+
+                TextView title = new TextView(BrowserActivity.this);
+                title.setText(row.title.isEmpty() ? row.url : row.title);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                title.setTextSize(13);
+                title.setTextColor(p.textPrimary);
+                main.addView(title);
+
+                TextView url = new TextView(BrowserActivity.this);
+                url.setText(row.url);
+                url.setSingleLine(true);
+                url.setEllipsize(TextUtils.TruncateAt.END);
+                url.setTextSize(11);
+                url.setTextColor(p.textHint);
+                main.addView(url);
+                root.addView(main);
+
+                if (row.removable) {
+                    TextView del = new TextView(BrowserActivity.this);
+                    del.setText("×");
+                    del.setTextSize(14);
+                    del.setTextColor(p.textHint);
+                    del.setGravity(Gravity.CENTER);
+                    del.setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(26)));
+                    del.setOnClickListener(v -> {
+                        if (sheetMode == SHEET_HISTORY) {
+                            history.remove(row.url);
+                            persistHistory();
+                        } else if (sheetMode == SHEET_BOOKMARKS) {
+                            bookmarks.remove(row.url);
+                            persistBookmarks();
+                            updateStarIcon();
+                        } else {
+                            recentlyClosed.removeIf(e -> e.url.equals(row.url));
+                            persistRecentClosed();
+                        }
+                        renderListSheet();
+                    });
+                    root.addView(del);
+                }
+
+                root.setOnClickListener(v -> {
+                    boolean fromClosed = sheetMode == SHEET_RECENT_CLOSED;
+                    hideSheets();
+                    if (fromClosed) {
+                        // 「最近打开的标签页」点了就是重新打开它（新开一个标签）。
+                        if (tabs.size() >= MAX_TABS) {
+                            Toast.makeText(BrowserActivity.this,
+                                    getString(R.string.browser_tab_limit, MAX_TABS),
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        recentlyClosed.removeIf(e -> e.url.equals(row.url));
+                        persistRecentClosed();
+                        Tab tab = openTabInBackground("");
+                        tab.url = row.url;
+                        switchTab(tab.id);
+                        navigateToAddress(row.url);
+                    } else {
+                        navigateToAddress(row.url);
+                    }
+                });
+                return root;
+            }
+        });
+    }
+
+    /** 列表抽屉里的一行。 */
+    private static final class SheetRow {
+        final String url;
+        final String title;
+        final String time;
+        final boolean removable;
+        /** 这一行点了是「打开网址」还是「重新打开这个标签」（后者从最近关闭里移走）。 */
+        final boolean reopenTab;
+
+        SheetRow(String url, String title, String time, boolean removable, boolean reopenTab) {
+            this.url = url == null ? "" : url;
+            this.title = title == null ? "" : title;
+            this.time = time == null ? "" : time;
+            this.removable = removable;
+            this.reopenTab = reopenTab;
+        }
+    }
+
+    /** 历史里的时间：今天只给时分，别的给月-日。 */
+    private String formatHistoryTime(long ts) {
+        java.util.Calendar then = java.util.Calendar.getInstance();
+        then.setTimeInMillis(ts);
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        boolean sameDay = then.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR)
+                && then.get(java.util.Calendar.DAY_OF_YEAR) == now.get(java.util.Calendar.DAY_OF_YEAR);
+        SimpleDateFormat fmt = new SimpleDateFormat(
+                sameDay ? "HH:mm" : "MM-dd", Locale.ROOT);
+        return fmt.format(new Date(ts));
+    }
+
+    // ── 新标签页 ────────────────────────────────────────────────────────────
+
+    private void setupNewTabPage() {
+        if (newTabSearch == null) return;
+        newTabSearch.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                String input = newTabSearch.getText().toString().trim();
+                if (!input.isEmpty()) {
+                    newTabSearch.setText("");
+                    navigateToAddress(BrowserAddress.normalize(input));
+                }
+                return true;
+            }
+            return false;
+        });
+        View more = findViewById(R.id.btnContinueMore);
+        if (more != null) more.setOnClickListener(v -> showListSheet(SHEET_HISTORY));
+    }
+
+    /** 重画新标签页：常用站点（按访问次数）+ 「继续使用此标签页」。 */
+    private void renderNewTabPage() {
+        if (newTabPage == null || history == null) return;
+        ThemePalette p = currentPalette();
+
+        List<BrowserHistory.Site> sites = history.topSites();
+        List<BrowserHistory.Site> top4 = sites.size() > 4 ? sites.subList(0, 4) : sites;
+        if (newTabSites != null) {
+            newTabSites.removeAllViews();
+            newTabSites.setVisibility(top4.isEmpty() ? View.GONE : View.VISIBLE);
+            for (BrowserHistory.Site s : top4) {
+                newTabSites.addView(buildSiteItem(s, dp(48)));
+            }
+        }
+
+        // 「继续使用此标签页」：最近访问的那一页（没有就不显示这一块）。
+        List<BrowserHistory.Entry> recent = history.recent(1);
+        if (newTabContinue != null) {
+            boolean has = !recent.isEmpty();
+            newTabContinue.setVisibility(has ? View.VISIBLE : View.GONE);
+            if (has) {
+                BrowserHistory.Entry e = recent.get(0);
+                continueFav.setText(letterOf(e.title.isEmpty() ? e.url : e.title));
+                continueFav.setBackground(roundBox(p.bgSecondary, 10));
+                continueFav.setTextColor(p.textPrimary);
+                continueTitle.setText(e.title.isEmpty() ? e.url : e.title);
+                continueTitle.setTextColor(p.textPrimary);
+                continueUrl.setText(shortHost(e.url));
+                continueUrl.setTextColor(p.textHint);
+                View card = findViewById(R.id.newTabContinueCard);
+                if (card != null) card.setOnClickListener(v -> navigateToAddress(e.url));
+            }
+        }
+    }
+
+    /** 一个常用站点（圆形字块 + 下面一行名字）——新标签页与搜索页共用。 */
+    private View buildSiteItem(BrowserHistory.Site s, int boxPx) {
+        ThemePalette p = currentPalette();
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        item.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView box = new TextView(this);
+        box.setText(letterOf(s.title.isEmpty() ? s.url : s.title));
+        box.setTextSize(15);
+        box.setTypeface(Typeface.DEFAULT_BOLD);
+        box.setTextColor(p.textSecondary);
+        box.setGravity(Gravity.CENTER);
+        box.setBackground(roundBox(p.bgTertiary, 999));
+        box.setLayoutParams(new LinearLayout.LayoutParams(boxPx, boxPx));
+        item.addView(box);
+
+        TextView name = new TextView(this);
+        name.setText(s.title.isEmpty() ? s.url : s.title);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setTextSize(11);
+        name.setTextColor(p.textSecondary);
+        name.setGravity(Gravity.CENTER);
+        name.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        item.addView(name);
+
+        item.setOnClickListener(v -> navigateToAddress(s.url));
+        return item;
+    }
+
+    /** 常用站点 / 最近访问上那个方块里的字：标题或网址的第一个字符（大写）。 */
+    private String letterOf(String s) {
+        if (s == null || s.isEmpty()) return "?";
+        String t = s.trim();
+        return t.substring(0, 1).toUpperCase(Locale.ROOT);
+    }
+
+    /** 网址的 host[:port]（地址栏与新标签页上那行小字）。 */
+    private String shortHost(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String host = u.getHost();
+            if (host == null || host.isEmpty()) return url == null ? "" : url;
+            int port = u.getPort();
+            return port > 0 ? host + ":" + port : host;
+        } catch (Exception e) {
+            return url == null ? "" : url;
+        }
+    }
+
+    /** 圆角方块底（站点图标位、卡片底）。 */
+    private GradientDrawable roundBox(int color, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadius(dp(radiusDp));
+        d.setColor(color);
         return d;
+    }
+
+    /** 圆形的底（菜单顶部那排快捷按钮）。 */
+    private GradientDrawable circleBox(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        return d;
+    }
+
+    // ── 地址栏搜索页里的联想 ────────────────────────────────────────────────
+
+    private void setupSuggestions() {
+        if (overlayInput == null || suggestList == null) return;
+        overlayInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                if (!isAddressOverlayVisible()) return;
+                String text = s == null ? "" : s.toString();
+                renderOverlayContent(text);
+                updateSuggestions(text);
+            }
+        });
+        overlayInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                submitOverlayInput();
+                return true;
+            }
+            return false;
+        });
+        suggestList.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= suggestions.size()) return;
+            BrowserHistory.Suggestion s = suggestions.get(position);
+            String target = s.search ? BrowserAddress.searchUrlFor(s.url) : s.url;
+            hideAddressOverlay();
+            navigateToAddress(target);
+        });
+    }
+
+    /** 按当前输入刷新联想列表（历史命中 + 一条搜索）。 */
+    private void updateSuggestions(String input) {
+        suggestions.clear();
+        suggestions.addAll(history.suggest(input));
+        if (suggestions.isEmpty()) {
+            hideSuggestions();
+            return;
+        }
+        ThemePalette p = currentPalette();
+        suggestList.setAdapter(new BaseAdapter() {
+            @Override
+            public int getCount() {
+                return suggestions.size();
+            }
+
+            @Override
+            public Object getItem(int position) {
+                return suggestions.get(position);
+            }
+
+            @Override
+            public long getItemId(int position) {
+                return position;
+            }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                BrowserHistory.Suggestion s = suggestions.get(position);
+                LinearLayout row = new LinearLayout(BrowserActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(16), dp(10), dp(16), dp(10));
+
+                TextView title = new TextView(BrowserActivity.this);
+                title.setText(s.search ? getString(R.string.browser_suggest_search, s.title) : s.title);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                title.setTextSize(13);
+                title.setTextColor(p.textPrimary);
+                title.setLayoutParams(new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                row.addView(title);
+
+                TextView kind = new TextView(BrowserActivity.this);
+                kind.setText(s.search ? R.string.browser_suggest_kind_search
+                        : R.string.browser_suggest_kind_history);
+                kind.setTextSize(11);
+                kind.setTextColor(p.textHint);
+                row.addView(kind);
+                return row;
+            }
+        });
+        suggestList.setVisibility(View.VISIBLE);
+    }
+
+    private void hideSuggestions() {
+        if (suggestList != null) suggestList.setVisibility(View.GONE);
     }
 
     // ── 网页视图 ────────────────────────────────────────────────────────────
@@ -733,7 +2026,7 @@ public class BrowserActivity extends AppCompatActivity {
         if (webContainer == null || isFinishing() || isDestroyed()) return null;
 
         WebView wv = new WebView(this);
-        wv.setBackgroundColor(android.graphics.Color.WHITE);
+        wv.setBackgroundColor(Color.WHITE);
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -748,23 +2041,150 @@ public class BrowserActivity extends AppCompatActivity {
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         String ua = s.getUserAgentString();
         mobileUserAgent = ua + " ClawBench-Browser/1.0";
-        s.setUserAgentString(mobileUserAgent);
+        applyUserAgent(s);
         wv.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
 
         // 日志与错误：与旧页面同一套（BrowserJavascriptInterface + 控制台日志）
         wv.addJavascriptInterface(new BrowserJavascriptInterface(logBuffer), "BrowserNative");
         wv.setWebViewClient(new PageClient(tab));
         wv.setWebChromeClient(new PageChromeClient(tab));
+        // 下载：点网页里的下载链接交给系统下载管理器（以前没有监听，点了没反应）。
+        wv.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            boolean ok = BrowserDownloads.enqueue(this, url, userAgent,
+                    contentDisposition, mimetype, contentLength);
+            Toast.makeText(this, ok ? R.string.download_started : R.string.download_failed,
+                    Toast.LENGTH_SHORT).show();
+        });
+        // 长按链接 / 图片：由 onCreateContextMenu 装我们自己的几项（见下）。
+        //
+        // **registerForContextMenu 不能少**：showContextMenu() 只会回调通过
+        // registerForContextMenu 挂上的那个 OnCreateContextMenuListener，没注册
+        // 的话 onCreateContextMenu 一次都不会被调到——菜单不出现，而 return true
+        // 还把 WebView 默认的长按（选文字）吞掉了，比不处理更糟。
+        registerForContextMenu(wv);
+        wv.setOnLongClickListener(v -> {
+            WebView.HitTestResult hit = ((WebView) v).getHitTestResult();
+            if (hit == null) return false;
+            int type = hit.getType();
+            boolean isLink = type == WebView.HitTestResult.SRC_ANCHOR_TYPE
+                    || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE;
+            boolean isImage = type == WebView.HitTestResult.IMAGE_TYPE
+                    || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE;
+            if (!isLink && !isImage) return false;
+            longPressHit = hit;
+            ((WebView) v).showContextMenu();
+            return true;
+        });
 
         wv.setLayoutParams(new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         wv.setVisibility(tab.id.equals(activeTabId) ? View.VISIBLE : View.GONE);
         webContainer.addView(wv);
         tab.view = wv;
         return wv;
     }
 
-    /** 这一页的 WebViewClient：只认 localhost，别的一律交给系统浏览器。 */
+    /** 桌面模式：换 UA 并按电脑网页渲染（对所有标签生效，且记进偏好）。 */
+    private void applyUserAgent(WebSettings s) {
+        if (desktopMode) {
+            s.setUserAgentString(DESKTOP_UA);
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(false);
+        } else {
+            s.setUserAgentString(mobileUserAgent);
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+        }
+    }
+
+    /**
+     * 长按菜单：网页里的链接给「复制链接 / 在新标签打开」，图片给「复制图片地址」。
+     *
+     * WebView 的长按在链接上不会自己弹任何菜单（Chromium 没有默认的 context
+     * menu），所以以前长按链接什么都不发生。这里用 Activity 的
+     * onCreateContextMenu 接住它——WebView 把 {@link WebView.HitTestResult}
+     * 当作 ContextMenuInfo 传过来。
+     */
+    @Override
+    public void onCreateContextMenu(ContextMenu menu, View v, ContextMenu.ContextMenuInfo menuInfo) {
+        if (!(v instanceof WebView)) {
+            super.onCreateContextMenu(menu, v, menuInfo);
+            return;
+        }
+        WebView.HitTestResult hit = longPressHit != null ? longPressHit : ((WebView) v).getHitTestResult();
+        if (hit == null) return;
+        int type = hit.getType();
+        String extra = hit.getExtra() == null ? "" : hit.getExtra();
+        if (type == WebView.HitTestResult.SRC_ANCHOR_TYPE
+                || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+            if (EmbeddedBrowser.isAllowedUrl(extra)) {
+                menu.add(0, MENU_LINK_COPY, 0, R.string.browser_link_copy);
+                menu.add(0, MENU_LINK_NEW_TAB, 1, R.string.browser_link_new_tab);
+            }
+        }
+        if (type == WebView.HitTestResult.IMAGE_TYPE
+                || type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+            if (!extra.isEmpty()) menu.add(0, MENU_IMAGE_COPY, 2, R.string.browser_image_copy);
+        }
+    }
+
+    @Override
+    public boolean onContextItemSelected(MenuItem item) {
+        WebView.HitTestResult hit = longPressHit;
+        longPressHit = null;
+        if (hit == null) return super.onContextItemSelected(item);
+        String extra = hit.getExtra() == null ? "" : hit.getExtra();
+        switch (item.getItemId()) {
+            case MENU_LINK_COPY:
+                copyToClipboard(getString(R.string.browser_link_copied), extra);
+                return true;
+            case MENU_LINK_NEW_TAB: {
+                if (!EmbeddedBrowser.isAllowedUrl(extra)) return true;
+                if (tabs.size() >= MAX_TABS) {
+                    Toast.makeText(this, getString(R.string.browser_tab_limit, MAX_TABS),
+                            Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                Tab tab = openTabInBackground("");
+                tab.url = extra;
+                switchTab(tab.id);
+                navigateToAddress(extra);
+                return true;
+            }
+            case MENU_IMAGE_COPY:
+                copyToClipboard(getString(R.string.browser_link_copied), extra);
+                return true;
+            default:
+                return super.onContextItemSelected(item);
+        }
+    }
+
+    private static final int MENU_LINK_COPY = 1;
+    private static final int MENU_LINK_NEW_TAB = 2;
+    private static final int MENU_IMAGE_COPY = 3;
+
+    private void copyToClipboard(String toast, String text) {
+        if (text == null || text.isEmpty()) return;
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("link", text));
+        Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
+    }
+
+    /** 网页里点了「选文件」：起系统选择器，结果在 onActivityResult 里交回去。 */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_FILE_CHOOSER) {
+            if (pendingFileCallback != null) {
+                Uri[] result = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+                pendingFileCallback.onReceiveValue(result);
+                pendingFileCallback = null;
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    /** 这一页的 WebViewClient：http/https 一律在本页打开，别的交给系统。 */
     private class PageClient extends WebViewClient {
         private final Tab tab;
 
@@ -773,25 +2193,30 @@ public class BrowserActivity extends AppCompatActivity {
         }
 
         @Override
-        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
             super.onPageStarted(view, url, favicon);
             tab.loading = true;
-            if (url != null) tab.url = url;
+            // about:blank 是「首页」按钮清页面的产物：不算一个网址，否则新标签页
+            // 会被判成「有网页」而露出来。
+            if (url != null && !"about:blank".equals(url)) tab.url = url;
             tab.error = "";
             view.evaluateJavascript(JSErrorInjector.buildScript("BrowserNative"), null);
             if (tab.id.equals(activeTabId)) applyStateToChrome();
-            renderTabStrip();
         }
 
         @Override
         public void onPageFinished(WebView view, String url) {
             tab.loading = false;
-            if (url != null) tab.url = url;
+            if (url != null && !"about:blank".equals(url)) tab.url = url;
             String title = view.getTitle();
             if (title != null) tab.title = title;
-            swipeRefreshLayout.setRefreshing(false);
+            if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
+            // 记进历史（同一网址只留最近一次）。
+            if (url != null && EmbeddedBrowser.isAllowedUrl(url) && history != null) {
+                history.record(url, tab.title, System.currentTimeMillis());
+                persistHistory();
+            }
             if (tab.id.equals(activeTabId)) applyStateToChrome();
-            renderTabStrip();
         }
 
         @Override
@@ -837,19 +2262,17 @@ public class BrowserActivity extends AppCompatActivity {
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             super.onReceivedError(view, request, error);
-            swipeRefreshLayout.setRefreshing(false);
+            if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
             if (request != null && request.isForMainFrame()) {
                 tab.loading = false;
                 tab.error = "loadFailed";
                 AppLog.w(TAG, "page load failed: " + request.getUrl());
                 if (tab.id.equals(activeTabId)) applyStateToChrome();
-                Toast.makeText(BrowserActivity.this, R.string.error_connection_failed,
-                        Toast.LENGTH_SHORT).show();
             }
         }
     }
 
-    /** 这一页的 WebChromeClient：进度条、标题、图标、控制台日志。 */
+    /** 这一页的 WebChromeClient：进度条、标题、图标、控制台日志、选文件。 */
     private class PageChromeClient extends WebChromeClient {
         private final Tab tab;
 
@@ -884,6 +2307,7 @@ public class BrowserActivity extends AppCompatActivity {
         @Override
         public void onProgressChanged(WebView view, int newProgress) {
             if (!tab.id.equals(activeTabId)) return;
+            if (progressBar == null) return;
             if (newProgress < 100) {
                 progressBar.setVisibility(View.VISIBLE);
                 progressBar.setProgress(newProgress);
@@ -895,171 +2319,70 @@ public class BrowserActivity extends AppCompatActivity {
         @Override
         public void onReceivedTitle(WebView view, String title) {
             if (title != null) tab.title = title;
-            renderTabStrip();
+            if (tab.id.equals(activeTabId)) applyStateToChrome();
         }
 
         @Override
-        public void onReceivedIcon(WebView view, android.graphics.Bitmap icon) {
+        public void onReceivedIcon(WebView view, Bitmap icon) {
             if (icon == null) return;
             try {
                 java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                icon.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+                icon.compress(Bitmap.CompressFormat.PNG, 100, out);
                 tab.favicon = "data:image/png;base64," + android.util.Base64.encodeToString(
                         out.toByteArray(), android.util.Base64.NO_WRAP);
             } catch (Exception e) {
                 AppLog.w(TAG, "onReceivedIcon failed", e);
             }
         }
-    }
 
-    // ── 工具条 ──────────────────────────────────────────────────────────────
-
-    private void setupToolbar() {
-        // 回到 ClawBench（这一页唯一的出口）
-        findViewById(R.id.btnHome).setOnClickListener(v -> navigateBackToMain());
-
-        // 后退 / 前进
-        findViewById(R.id.btnGoBack).setOnClickListener(v -> {
-            Tab t = activeTab();
-            if (t != null && t.view != null) {
-                if (t.view.canGoBack()) t.view.goBack();
-                else Toast.makeText(this, R.string.browser_no_history, Toast.LENGTH_SHORT).show();
+        /**
+         * 网页里的 {@code <input type="file">}：以前没有这个回调，点上传按钮
+         * 什么都不会发生。起系统文件选择器，结果在 onActivityResult 交回去。
+         */
+        @Override
+        public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> callback,
+                                         FileChooserParams params) {
+            if (pendingFileCallback != null) {
+                pendingFileCallback.onReceiveValue(null);
             }
-        });
-        findViewById(R.id.btnGoForward).setOnClickListener(v -> {
-            Tab t = activeTab();
-            if (t != null && t.view != null) {
-                if (t.view.canGoForward()) t.view.goForward();
-                else Toast.makeText(this, R.string.browser_no_history, Toast.LENGTH_SHORT).show();
+            pendingFileCallback = callback;
+            Intent picker;
+            try {
+                picker = params.createIntent();
+            } catch (Exception e) {
+                picker = new Intent(Intent.ACTION_GET_CONTENT);
+                picker.addCategory(Intent.CATEGORY_OPENABLE);
+                picker.setType("*/*");
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
             }
-        });
-
-        // 刷新
-        findViewById(R.id.btnRefresh).setOnClickListener(v -> {
-            Tab t = activeTab();
-            if (t != null && t.view != null) t.view.reload();
-        });
-
-        // 新建标签
-        findViewById(R.id.btnAddTab).setOnClickListener(v -> openTab(""));
-
-        // 页内查找
-        findViewById(R.id.btnFind).setOnClickListener(v -> showFindBar());
-
-        // 溢出菜单
-        findViewById(R.id.btnMore).setOnClickListener(v -> showOverflowMenu());
-
-        // 地址栏：回车导航
-        urlBar.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
-                navigateToUrl();
-                return true;
+            try {
+                startActivityForResult(picker, REQUEST_FILE_CHOOSER);
+            } catch (Exception e) {
+                AppLog.w(TAG, "no file picker available", e);
+                pendingFileCallback.onReceiveValue(null);
+                pendingFileCallback = null;
+                return false;
             }
-            return false;
-        });
-    }
-
-    /**
-     * 地址栏回车：在当前标签里打开这个网址。
-     *
-     * 这一页就是用户的浏览器，所以**不再按 host 分流**——以前只认 localhost /
-     * 127.0.0.1，别的地址交给系统浏览器，于是「输个网址回车」会跳到手机自带
-     * 浏览器。只有本机地址才需要等隧道（打开端口时隧道可能还没起来）。
-     */
-    private void navigateToUrl() {
-        String input = urlBar.getText().toString().trim();
-        if (input.isEmpty()) return;
-        if (!input.startsWith("http://") && !input.startsWith("https://")) {
-            input = "http://" + input;
+            return true;
         }
-        try {
-            Uri uri = Uri.parse(input);
-            String host = uri.getHost();
-            if (host == null || host.isEmpty()) {
-                AppLog.w(TAG, "navigateToUrl: no host in " + input);
-                return;
-            }
-            Tab tab = activeTab();
-            if (tab == null) tab = openTab("");
-            if ("localhost".equals(host) || "127.0.0.1".equals(host)) {
-                int uriPort = uri.getPort();
-                if (uriPort > 0) localPort = uriPort;
-                tab.url = input;
-                waitForTunnelAndLoad(tab, input);
-            } else {
-                // 外部站点：不用等隧道，直接加载。
-                localPort = 0;
-                tab.url = input;
-                tab.error = "";
-                loadNow(tab, input);
-            }
-        } catch (Exception e) {
-            AppLog.w(TAG, "Invalid URL: " + input, e);
-        }
-        urlBar.clearFocus();
-    }
-
-    /** 地址栏/按钮状态跟着当前标签走。 */
-    private void applyStateToChrome() {
-        Tab tab = activeTab();
-        if (tab == null) return;
-        if (tab.url != null && !tab.url.isEmpty()) urlBar.setText(tab.url);
-        boolean canBack = tab.view != null && tab.view.canGoBack();
-        boolean canForward = tab.view != null && tab.view.canGoForward();
-        View back = findViewById(R.id.btnGoBack);
-        View fwd = findViewById(R.id.btnGoForward);
-        if (back != null) back.setEnabled(canBack);
-        if (fwd != null) fwd.setEnabled(canForward);
-    }
-
-    /** 溢出菜单：完全照 demo（日志 / 桌面模式 / 清除数据 / 关闭）。 */
-    private void showOverflowMenu() {
-        android.widget.PopupMenu popup =
-                new android.widget.PopupMenu(this, findViewById(R.id.btnMore));
-        popup.getMenuInflater().inflate(R.menu.browser_menu, popup.getMenu());
-        try {
-            java.lang.reflect.Field field = popup.getClass().getDeclaredField("mPopup");
-            field.setAccessible(true);
-            Object helper = field.get(popup);
-            Class<?> helperClass = Class.forName(helper.getClass().getName());
-            java.lang.reflect.Method forceShowIcon =
-                    helperClass.getMethod("setForceShowIcon", boolean.class);
-            forceShowIcon.invoke(helper, true);
-        } catch (Exception e) {
-            AppLog.w(TAG, "failed to force show menu icons", e);
-        }
-        popup.getMenu().findItem(R.id.action_desktop_mode).setChecked(desktopMode);
-        popup.setOnMenuItemClickListener(item -> {
-            int id = item.getItemId();
-            if (id == R.id.action_log) {
-                showLogBottomSheet();
-                return true;
-            } else if (id == R.id.action_desktop_mode) {
-                toggleDesktopMode();
-                return true;
-            } else if (id == R.id.action_clear_data) {
-                showClearDataDialog();
-                return true;
-            } else if (id == R.id.action_close) {
-                finish();
-                return true;
-            }
-            return false;
-        });
-        popup.show();
     }
 
     // ── 页内查找 ────────────────────────────────────────────────────────────
 
     private void showFindBar() {
-        findViewById(R.id.findBar).setVisibility(View.VISIBLE);
+        if (findBar == null) return;
+        findBar.setVisibility(View.VISIBLE);
         EditText findInput = findViewById(R.id.findInput);
         findInput.setText("");
         findInput.requestFocus();
-        findViewById(R.id.findResultCount).setVisibility(View.GONE);
+        View count = findViewById(R.id.findResultCount);
+        if (count != null) count.setVisibility(View.GONE);
     }
 
     private void setupFindBar() {
+        if (findBar == null) return;
         EditText findInput = findViewById(R.id.findInput);
         findInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -1086,6 +2409,7 @@ public class BrowserActivity extends AppCompatActivity {
         t.view.setFindListener((active, total, done) -> {
             if (!done) return;
             TextView countView = findViewById(R.id.findResultCount);
+            if (countView == null) return;
             if (total > 0) {
                 countView.setText(getString(R.string.browser_find_count,
                         String.valueOf(active + 1), String.valueOf(total)));
@@ -1100,13 +2424,15 @@ public class BrowserActivity extends AppCompatActivity {
     private void clearFind() {
         Tab t = activeTab();
         if (t != null && t.view != null) t.view.clearMatches();
-        findViewById(R.id.findBar).setVisibility(View.GONE);
-        findViewById(R.id.findResultCount).setVisibility(View.GONE);
+        if (findBar != null) findBar.setVisibility(View.GONE);
+        View count = findViewById(R.id.findResultCount);
+        if (count != null) count.setVisibility(View.GONE);
     }
 
     // ── 下拉刷新 / 边缘滑动 ─────────────────────────────────────────────────
 
     private void setupSwipeRefresh() {
+        if (swipeRefreshLayout == null) return;
         swipeRefreshLayout.setOnRefreshListener(() -> {
             Tab t = activeTab();
             if (t != null && t.view != null) t.view.reload();
@@ -1148,37 +2474,43 @@ public class BrowserActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (ev.getAction() == MotionEvent.ACTION_DOWN) {
-            float x = ev.getX();
-            if (x < edgeSwipeZonePx
-                    || x > (getResources().getDisplayMetrics().widthPixels - edgeSwipeZonePx)) {
+        if (edgeSwipeDetector != null) {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                float x = ev.getX();
+                if (x < edgeSwipeZonePx
+                        || x > (getResources().getDisplayMetrics().widthPixels - edgeSwipeZonePx)) {
+                    edgeSwipeDetector.onTouchEvent(ev);
+                }
+            } else {
                 edgeSwipeDetector.onTouchEvent(ev);
             }
-        } else {
-            edgeSwipeDetector.onTouchEvent(ev);
         }
         return super.dispatchTouchEvent(ev);
     }
 
     // ── 桌面模式 / 清除数据 / 日志 ──────────────────────────────────────────
 
-    /** 桌面模式：换 UA 按电脑网页渲染（放菜单里，带勾选）。 */
+    /**
+     * 桌面模式：换 UA 按电脑网页渲染（菜单里带勾）。
+     *
+     * 以前只改当前标签，新开的标签、切过去的标签还是手机版，而且不记进偏好
+     * （退出再进就没了）。现在对所有标签生效并持久化。
+     */
     private void toggleDesktopMode() {
         desktopMode = !desktopMode;
-        Tab tab = activeTab();
-        if (tab == null || tab.view == null) return;
-        WebSettings settings = tab.view.getSettings();
-        if (desktopMode) {
-            settings.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
-                    + " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
-            settings.setUseWideViewPort(true);
-            settings.setLoadWithOverviewMode(false);
-        } else {
-            settings.setUserAgentString(mobileUserAgent);
-            settings.setUseWideViewPort(true);
-            settings.setLoadWithOverviewMode(true);
+        try {
+            prefs().edit().putBoolean(KEY_DESKTOP_MODE, desktopMode).apply();
+        } catch (Exception e) {
+            AppLog.w(TAG, "persist desktop mode failed", e);
         }
-        tab.view.reload();
+        for (Tab t : tabs.values()) {
+            if (t.view == null) continue;
+            applyUserAgent(t.view.getSettings());
+            t.view.reload();
+        }
+        Toast.makeText(this,
+                desktopMode ? R.string.browser_desktop_mode_on : R.string.browser_desktop_mode_off,
+                Toast.LENGTH_SHORT).show();
     }
 
     private void showLogBottomSheet() {
@@ -1225,6 +2557,10 @@ public class BrowserActivity extends AppCompatActivity {
             t.view.clearCache(true);
             t.view.clearHistory();
         }
+        if (history != null) {
+            history.clear();
+            persistHistory();
+        }
         Toast.makeText(this, R.string.browser_clear_done, Toast.LENGTH_SHORT).show();
         if (t != null && t.view != null && t.view.getUrl() != null) {
             t.view.reload();
@@ -1248,8 +2584,7 @@ public class BrowserActivity extends AppCompatActivity {
 
     /** 主界面连的那个服务端的 origin（它自己的 Cookie 与站点存储不能清）。 */
     private String ownServerOrigin() {
-        android.content.SharedPreferences sp =
-                getSharedPreferences(ThemePalette.PREFS_NAME, android.content.Context.MODE_PRIVATE);
+        SharedPreferences sp = getSharedPreferences(ThemePalette.PREFS_NAME, Context.MODE_PRIVATE);
         return originOf(sp.getString("server_url", ""));
     }
 
@@ -1273,19 +2608,36 @@ public class BrowserActivity extends AppCompatActivity {
     /**
      * 等 SSH 隧道就绪再加载（打开端口时隧道可能还没起来）。
      * 等待期间盖一块提示；超时后点一下重试。
+     *
+     * 用当前地址栏那条的端口（{@link #localPort}）——地址栏回车与 AI 的导航走
+     * 这一条。
      */
     private void waitForTunnelAndLoad(Tab tab, String url) {
-        if (localPort <= 0) {
+        waitForTunnelAndLoad(tab, url, localPort);
+    }
+
+    /**
+     * 等某一条端口就绪再加载。
+     *
+     * **端口必须作为参数传进来，不能在线程里读共享字段 {@link #localPort}**：
+     * 恢复会话时会连着恢复好几个标签，每个标签的端口都不一样，读共享字段的
+     * 话先起的那个线程会去探测后写的那个端口（A 等 3000、B 等 4000，A 的线程
+     * 去探 4000——B 通了 A 就以为自己也通了）。
+     */
+    private void waitForTunnelAndLoad(Tab tab, String url, int port) {
+        if (port <= 0) {
             loadNow(tab, url);
             return;
         }
         Thread prev = tunnelWaitThread;
         if (prev != null && prev.isAlive()) prev.interrupt();
 
-        tunnelWaitingOverlay.setVisibility(View.VISIBLE);
-        tunnelWaitingText.setText(R.string.browser_tunnel_waiting);
-        tunnelWaitingOverlay.setOnClickListener(null);
-        tunnelWaitingOverlay.setClickable(false);
+        if (tunnelWaitingOverlay != null) {
+            tunnelWaitingOverlay.setVisibility(View.VISIBLE);
+            tunnelWaitingText.setText(R.string.browser_tunnel_waiting);
+            tunnelWaitingOverlay.setOnClickListener(null);
+            tunnelWaitingOverlay.setClickable(false);
+        }
 
         tunnelWaitRunning.set(true);
         Thread t = new Thread(() -> {
@@ -1293,7 +2645,7 @@ public class BrowserActivity extends AppCompatActivity {
             try {
                 while (elapsed < MAX_TUNNEL_WAIT_MS) {
                     if (Thread.interrupted()) return;
-                    if (testLocalPort(localPort)) {
+                    if (testLocalPort(port)) {
                         AppLog.i(TAG, "tunnel ready after " + elapsed + "ms, loading " + url);
                         runOnUiThread(() -> loadNow(tab, url));
                         return;
@@ -1301,10 +2653,11 @@ public class BrowserActivity extends AppCompatActivity {
                     Thread.sleep(TUNNEL_POLL_INTERVAL_MS);
                     elapsed += TUNNEL_POLL_INTERVAL_MS;
                 }
-                AppLog.w(TAG, "tunnel wait timed out for port " + localPort);
+                AppLog.w(TAG, "tunnel wait timed out for port " + port);
                 runOnUiThread(() -> {
                     tunnelWaitingText.setText(R.string.browser_tunnel_failed);
-                    tunnelWaitingOverlay.setOnClickListener(v -> waitForTunnelAndLoad(tab, url));
+                    tunnelWaitingOverlay.setOnClickListener(
+                            v -> waitForTunnelAndLoad(tab, url, port));
                     tunnelWaitingOverlay.setClickable(true);
                 });
             } catch (InterruptedException e) {
@@ -1319,12 +2672,12 @@ public class BrowserActivity extends AppCompatActivity {
 
     /** 隧道好了：收起提示、显示网页区、载入网址。 */
     private void loadNow(Tab tab, String url) {
-        tunnelWaitingOverlay.setVisibility(View.GONE);
+        if (tunnelWaitingOverlay != null) tunnelWaitingOverlay.setVisibility(View.GONE);
         WebView v = ensureView(tab);
         if (v == null) return;
         tab.url = url;
         tab.error = "";
-        urlBar.setText(url);
+        if (tab.id.equals(activeTabId)) applyStateToChrome();
         v.loadUrl(url);
     }
 
@@ -1399,7 +2752,7 @@ public class BrowserActivity extends AppCompatActivity {
     private void registerThemeReceiver() {
         themeReceiver = new android.content.BroadcastReceiver() {
             @Override
-            public void onReceive(android.content.Context context, Intent intent) {
+            public void onReceive(Context context, Intent intent) {
                 String theme = intent != null ? intent.getStringExtra(EXTRA_THEME) : null;
                 if (theme == null || theme.isEmpty()) return;
                 intentTheme = theme;
@@ -1412,7 +2765,7 @@ public class BrowserActivity extends AppCompatActivity {
         // 发的是同包内广播（setPackage 限定本应用）。API 33+ 必须显式声明可见性；
         // 这里用 NOT_EXPORTED 就够——广播只在同一应用内发，外部应用收不到也发不进来。
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(themeReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED);
+            registerReceiver(themeReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             registerReceiver(themeReceiver, filter);
         }
@@ -1426,100 +2779,175 @@ public class BrowserActivity extends AppCompatActivity {
      * 同一份（表是从 web/css/variables.css 抄的，36 个主题都有）。
      *
      * 布局里的 @color/browser_* 是 gruvbox-dark 那一套死值，所以颜色全部在
-     * 代码里按主题重新刷一遍。页面打开时调一次，回前台时再调一次——用户在
-     * 主界面换了主题再切回来，这里跟着变。
+     * 代码里按主题重新刷一遍。
      */
     private void applyThemeColors() {
         ThemePalette p = currentPalette();
 
-        // 页面与工具条。布局根节点自己带着 @color/browser_background（写死的
-        // gruvbox-dark），只刷 android.R.id.content 会被它盖住，所以拿根节点刷。
         View content = findViewById(android.R.id.content);
-        View root = (content instanceof android.view.ViewGroup
-                && ((android.view.ViewGroup) content).getChildCount() > 0)
-                ? ((android.view.ViewGroup) content).getChildAt(0)
+        View root = (content instanceof ViewGroup && ((ViewGroup) content).getChildCount() > 0)
+                ? ((ViewGroup) content).getChildAt(0)
                 : content;
         if (root != null) root.setBackgroundColor(p.bgPrimary);
-        // 窗口底也刷一遍：切换动画期间露出的那块不然还是写死的深色。
         getWindow().getDecorView().setBackgroundColor(p.bgPrimary);
 
-        View toolbar = findViewById(R.id.browserToolbar);
-        if (toolbar != null) toolbar.setBackgroundColor(p.bgSecondary);
-        View tabStrip = findViewById(R.id.tabStrip);
-        if (tabStrip != null) tabStrip.setBackgroundColor(p.bgSecondary);
-        View findBar = findViewById(R.id.findBar);
-        if (findBar != null) findBar.setBackgroundColor(p.bgSecondary);
+        // 面板底（bg-secondary）：顶部工具条、查找条、右上角菜单、列表抽屉。
+        int[] surfaces = {R.id.browserToolbar, R.id.findBar, R.id.menuPopup, R.id.listSheet};
+        for (int id : surfaces) {
+            View v = findViewById(id);
+            if (v != null) v.setBackgroundColor(p.bgSecondary);
+        }
+        // 页面底（bg-primary）：新标签页、地址栏搜索页、标签切换器、加载失败页、
+        // 联想列表——它们盖的是整块网页区，不是一条面板。
+        int[] pageSurfaces = {R.id.newTabPage, R.id.addressOverlay, R.id.tabSwitcher,
+                R.id.loadErrorView, R.id.suggestList};
+        for (int id : pageSurfaces) {
+            View v = findViewById(id);
+            if (v != null) v.setBackgroundColor(p.bgPrimary);
+        }
+        // 菜单是圆角卡片、列表抽屉是上圆角面板——重刷时保留形状。
+        View menuView = findViewById(R.id.menuPopup);
+        if (menuView != null) menuView.setBackground(menuPopupBackground(p));
+        View sheetView = findViewById(R.id.listSheet);
+        if (sheetView != null) sheetView.setBackground(sheetBackground(p));
 
-        // 地址栏 / 查找框：底与文字。原来的 bg_url_bar 是「bg-primary 填充 +
-        // bg-tertiary 描边」，所以这里按同一套在代码里重建，不能只
-        // setBackgroundColor（那样描边就没了）。
         if (urlBar != null) {
             urlBar.setTextColor(p.textPrimary);
-            urlBar.setHintTextColor(p.textHint);
             urlBar.setBackground(fieldBackground(p));
         }
-        EditText findInput = findViewById(R.id.findInput);
-        if (findInput != null) {
-            findInput.setTextColor(p.textPrimary);
-            findInput.setHintTextColor(p.textHint);
-            findInput.setBackground(fieldBackground(p));
+        int[] fields = {R.id.findInput, R.id.newTabSearch, R.id.tabSearch, R.id.overlayInput};
+        for (int id : fields) {
+            View v = findViewById(id);
+            if (v instanceof EditText) {
+                ((EditText) v).setTextColor(p.textPrimary);
+                ((EditText) v).setHintTextColor(p.textHint);
+                v.setBackground(fieldBackground(p));
+            }
         }
+        if (loadErrorUrl != null) loadErrorUrl.setTextColor(p.textHint);
+        if (loadErrorText != null) loadErrorText.setTextColor(p.textPrimary);
+        if (sheetEmpty != null) sheetEmpty.setTextColor(p.textHint);
+        if (sheetTitle != null) sheetTitle.setTextColor(p.textPrimary);
+        if (btnSheetClear != null) btnSheetClear.setTextColor(p.textSecondary);
 
         // 图标按钮：同一个 tint
-        int[] iconBtns = {R.id.btnGoBack, R.id.btnGoForward, R.id.btnRefresh,
-                R.id.btnFind, R.id.btnMore, R.id.btnAddTab,
-                R.id.btnFindPrev, R.id.btnFindNext, R.id.btnFindClose};
+        int[] iconBtns = {R.id.btnHome, R.id.btnNewTab, R.id.btnMore, R.id.btnStop,
+                R.id.btnOverlayBack, R.id.btnOverlayShare, R.id.btnOverlayCopy,
+                R.id.btnOverlayEdit, R.id.btnFindPrev, R.id.btnFindNext, R.id.btnFindClose,
+                R.id.btnSheetClose, R.id.btnQuickBack, R.id.btnQuickForward,
+                R.id.btnQuickReload};
         for (int id : iconBtns) {
             View v = findViewById(id);
             if (v instanceof ImageView) {
-                ((ImageView) v).setImageTintList(
-                        android.content.res.ColorStateList.valueOf(p.textSecondary));
+                ((ImageView) v).setImageTintList(ColorStateList.valueOf(p.textSecondary));
             }
         }
-        // 「回到 ClawBench」与 AI 状态灯用强调色（这一页唯一出口 + AI 在动）
-        View home = findViewById(R.id.btnHome);
-        if (home instanceof ImageView) {
-            ((ImageView) home).setImageTintList(
-                    android.content.res.ColorStateList.valueOf(p.accent));
+        // 菜单顶部那排圆形快捷按钮的底（星标自己那一下由 updateStarIcon 刷）
+        int[] quickBtns = {R.id.btnQuickBack, R.id.btnQuickForward, R.id.btnQuickStar,
+                R.id.btnQuickReload};
+        for (int id : quickBtns) {
+            View v = findViewById(id);
+            if (v != null) v.setBackground(circleBox(p.bgTertiary));
         }
-        if (aiBadge != null) {
-            aiBadge.setImageTintList(android.content.res.ColorStateList.valueOf(p.accent));
+        if (aiBadge != null) aiBadge.setImageTintList(ColorStateList.valueOf(p.accent));
+        if (btnTabs != null) {
+            btnTabs.setTextColor(p.textSecondary);
+            btnTabs.setBackground(tabCountBackground(p));
         }
 
-        // 查找结果计数
+        // 菜单里的文字项
+        int[] menuItems = {R.id.miNewTab, R.id.miHistory, R.id.miBookmarks, R.id.miRecentClosed,
+                R.id.miFind, R.id.miDesktop, R.id.miLog, R.id.miClear};
+        for (int id : menuItems) {
+            View v = findViewById(id);
+            if (v instanceof TextView) {
+                ((TextView) v).setTextColor(p.textPrimary);
+                android.graphics.drawable.Drawable[] cd = ((TextView) v).getCompoundDrawables();
+                for (android.graphics.drawable.Drawable d : cd) {
+                    if (d != null) d.setTint(p.textSecondary);
+                }
+            }
+        }
+        View close = findViewById(R.id.miClose);
+        if (close instanceof TextView) ((TextView) close).setTextColor(p.error);
+
         TextView count = findViewById(R.id.findResultCount);
         if (count != null) count.setTextColor(p.textHint);
-
-        // 隧道等待提示
-        if (tunnelWaitingText != null) tunnelWaitingText.setTextColor(p.textHint);
-        if (tunnelWaitingOverlay != null) tunnelWaitingOverlay.setBackgroundColor(p.bgPrimary);
-
-        // 进度条：加载进度用主题强调色
-        if (progressBar != null
-                && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
-            progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(p.accent));
+        View retry = findViewById(R.id.btnRetry);
+        if (retry != null) {
+            retry.setBackground(fieldBackground(p));
+            ((TextView) retry).setTextColor(p.textPrimary);
+        }
+        if (newTabPage != null) {
+            View logo = findViewById(R.id.newTabLogo);
+            if (logo instanceof TextView) {
+                ((TextView) logo).setTextColor(p.accent);
+                logo.setBackground(roundBox(p.bgTertiary, 14));
+            }
+            View continueCard = findViewById(R.id.newTabContinueCard);
+            if (continueCard != null) continueCard.setBackground(roundBox(p.bgSecondary, 10));
+            renderNewTabPage();
         }
 
-        // 下拉刷新的颜色
+        if (tunnelWaitingText != null) tunnelWaitingText.setTextColor(p.textHint);
+        if (tunnelWaitingOverlay != null) tunnelWaitingOverlay.setBackgroundColor(p.bgPrimary);
+        if (progressBar != null
+                && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
+            progressBar.setProgressTintList(ColorStateList.valueOf(p.accent));
+        }
         if (swipeRefreshLayout != null) {
             swipeRefreshLayout.setProgressBackgroundColorSchemeColor(p.bgSecondary);
             swipeRefreshLayout.setColorSchemeColors(p.accent);
         }
 
-        // 标签条上的标签（它们每次重建都读主题，这里重画一次让已开着的跟着变）
-        renderTabStrip();
+        // 浮层里的内容每次都是动态建的（读主题），这里重画一次让已开着的跟着变
+        if (tabSwitcher != null && tabSwitcher.getVisibility() == View.VISIBLE) renderTabSwitcher();
+        if (listSheet != null && listSheet.getVisibility() == View.VISIBLE) renderListSheet();
+        if (isAddressOverlayVisible()) {
+            renderOverlayPageCard();
+            renderOverlaySites();
+        }
+        applyStateToChrome();
 
-        // 状态栏 / 导航栏：与主界面同一套
         getWindow().setStatusBarColor(p.bgSecondary);
         getWindow().setNavigationBarColor(p.bgPrimary);
         applySystemBarIconTone(p);
     }
 
-    /** 输入框底：主题 bg-primary 填充 + bg-tertiary 描边（原来写死在 bg_url_bar 里）。 */
+    /** 右上角菜单的底：圆角卡片 + 细描边（与 bg_menu_popup 同一个形状）。 */
+    private android.graphics.drawable.Drawable menuPopupBackground(ThemePalette p) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadius(dp(14));
+        d.setColor(p.bgSecondary);
+        d.setStroke(dp(1), p.bgTertiary);
+        return d;
+    }
+
+    /** 底部面板的底：上圆角 + 面板色。 */
+    private android.graphics.drawable.Drawable sheetBackground(ThemePalette p) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        float r = dp(14);
+        d.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        d.setColor(p.bgSecondary);
+        return d;
+    }
+
+    /** 标签数按钮的底：方框描边（Chrome 移动版那个数字角标）。 */
+    private android.graphics.drawable.Drawable tabCountBackground(ThemePalette p) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadius(dp(8));
+        d.setColor(Color.TRANSPARENT);
+        d.setStroke(dp(2), p.textSecondary);
+        return d;
+    }
+
+    /** 输入框底：主题 bg-primary 填充 + bg-tertiary 描边。 */
     private android.graphics.drawable.Drawable fieldBackground(ThemePalette p) {
-        android.graphics.drawable.GradientDrawable d =
-                new android.graphics.drawable.GradientDrawable();
-        d.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
         // 圆角胶囊：与 demo 的地址栏一致（border-radius 999px）
         d.setCornerRadius(dp(999));
         d.setColor(p.bgPrimary);

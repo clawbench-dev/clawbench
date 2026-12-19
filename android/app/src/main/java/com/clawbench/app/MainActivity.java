@@ -1183,50 +1183,12 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
     /**
      * Determine the download file name.
      * Priority: Content-Disposition header > URL path (without query params) > "download".
+     *
+     * 解析与清洗只有一份：{@link BrowserDownloads#fileNameFrom}（浏览器页面那条
+     * 路也用它）。这里只是转发——两份实现迟早会漂移（一边清了 `..` 另一边没清）。
      */
     private String getDownloadFileName(String url, String contentDisposition) {
-        // 1. Try Content-Disposition header (sent by server with attachment; filename="...")
-        if (contentDisposition != null && !contentDisposition.isEmpty()) {
-            // Parse filename*= (RFC 5987) first, then filename=
-            String name = parseContentDispositionFilename(contentDisposition);
-            if (name != null && !name.isEmpty()) return name;
-        }
-        // 2. Fallback: extract from URL path, stripping query parameters
-        String decoded = Uri.decode(url);
-        // Remove query string and fragment
-        int queryIdx = decoded.indexOf('?');
-        if (queryIdx >= 0) decoded = decoded.substring(0, queryIdx);
-        int fragmentIdx = decoded.indexOf('#');
-        if (fragmentIdx >= 0) decoded = decoded.substring(0, fragmentIdx);
-        int lastSlash = decoded.lastIndexOf('/');
-        if (lastSlash >= 0 && lastSlash < decoded.length() - 1) {
-            return decoded.substring(lastSlash + 1);
-        }
-        return "download";
-    }
-
-    /**
-     * Parse filename from Content-Disposition header.
-     * Supports: filename="..." and filename*=UTF-8''... (RFC 5987)
-     */
-    private String parseContentDispositionFilename(String contentDisposition) {
-        // Try filename*= (RFC 5987 encoded) first
-        java.util.regex.Matcher extMatcher = java.util.regex.Pattern.compile(
-                "filename\\*\\s*=\\s*(?:UTF-8|utf-8)''(.+?)(?:\\s*;|$)")
-                .matcher(contentDisposition);
-        if (extMatcher.find()) {
-            try {
-                return java.net.URLDecoder.decode(extMatcher.group(1), "UTF-8");
-            } catch (Exception ignored) {}
-        }
-        // Then try filename="..."
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
-                "filename\\s*=\\s*\"?([^\";]+)\"?")
-                .matcher(contentDisposition);
-        if (matcher.find()) {
-            return matcher.group(1).trim();
-        }
-        return null;
+        return BrowserDownloads.fileNameFrom(url, contentDisposition);
     }
 
     /** How long an APK download may take before we give up waiting. */
