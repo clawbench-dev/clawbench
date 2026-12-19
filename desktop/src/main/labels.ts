@@ -441,3 +441,34 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
     hotkeyInvalid: 'This shortcut cannot be used. Choose another.',
   }
 }
+
+/**
+ * Labels for the cross-application dictation pill.
+ *
+ * The pill is a standalone document rendered outside the web page (and over
+ * another application's window), so its strings come from here like the
+ * annotation overlay's toolbar does.
+ */
+export interface CrossAppVoiceLabels {
+  /** Recording in progress. */
+  recording: string
+  /** Recognition running after the user stopped the take. */
+  transcribing: string
+  /** Hint under the status while recording. */
+  stopHint: string
+}
+
+export function crossAppVoiceLabels(locale: string): CrossAppVoiceLabels {
+  if (normalizeNativeLanguage(locale) === 'zh') {
+    return {
+      recording: '正在听写',
+      transcribing: '识别中…',
+      stopHint: '再按一次结束',
+    }
+  }
+  return {
+    recording: 'Dictating',
+    transcribing: 'Transcribing…',
+    stopHint: 'Press again to finish',
+  }
+}

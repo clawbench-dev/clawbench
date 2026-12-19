@@ -968,6 +968,11 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         // Recorded, not typed: click the row and press the combination. The
         // stored value is still `Ctrl+M`-style text, so old configs keep working.
         { labelKey: 'settings.items.sttShortcutKey', descriptionKey: 'settings.items.sttShortcutKeyDesc', key: 'stt.shortcut_key', type: 'shortcut', source: 'server' },
+        // 全局听写（桌面端，Windows）：同一个快捷键在别的应用里也能用。
+        // A per-device switch (it depends on what THIS computer can do), which is
+        // why it is local rather than server config: the tablet and the browser
+        // have no way to type into another application's window.
+        { labelKey: 'settings.items.crossAppVoice', descriptionKey: 'settings.items.crossAppVoiceDesc', key: 'crossAppVoice', type: 'switch', source: 'local' },
 
         // Microphone processing. Shared with meetings (the echo/noise/gain trio
         // is applied when the device is opened, so a meeting audience hears the
@@ -1001,6 +1006,14 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
       requiredFields: ['stt.vllm.base_url', 'stt.vllm.model'],
       hasConnectivityTest: true,
       getTestCategories: (values) => [{ category: 'stt', values }],
+      // The recording shortcut is also the OS-level dictation key, so a change
+      // has to reach the desktop shell: it is the side that binds it globally.
+      afterSave(changedKeys, values) {
+        if (!changedKeys.includes('stt.shortcut_key')) return
+        try {
+          getNative()?.setCrossAppVoiceShortcut?.(String(values?.['stt.shortcut_key'] ?? ''))
+        } catch { /* not in app mode */ }
+      },
     }},
   ],
   // Fields live in `plugins/live/settings.ts` — see PLUGIN_SETTINGS below.

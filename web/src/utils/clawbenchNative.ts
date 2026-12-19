@@ -315,6 +315,33 @@ export interface ClawBenchNative {
     fallbackHotkey?: string
   }> | { hotkey: string; registered: boolean; enabled?: boolean; fallbackHotkey?: string }
   /**
+   * Desktop only (Windows): dictating into ANY application, not just this one.
+   *
+   * The shell registers the configured voice shortcut as an OS-level hotkey
+   * while another window has focus, and types the transcript into whatever
+   * window the user is in. Off leaves the in-app dictation untouched.
+   */
+  setCrossAppVoiceEnabled?(enabled: boolean): Promise<{ ok: boolean; error?: string; accelerator?: string }> | void
+  /** The configured voice shortcut, so the OS-level binding follows it. */
+  setCrossAppVoiceShortcut?(shortcut: string): Promise<{ ok: boolean; error?: string; accelerator?: string }> | void
+  getCrossAppVoiceState?(): Promise<{
+    enabled: boolean
+    shortcut: string
+    accelerator: string
+    supported: boolean
+  }> | { enabled: boolean; shortcut: string; accelerator: string; supported: boolean }
+  /** The finished transcript, typed into the focused window of another app. */
+  sendCrossAppVoiceText?(text: string): Promise<{ ok: boolean; error?: string }> | void
+  /** Report what a cross-app take is doing, so the pill can show it. */
+  setCrossAppVoicePhase?(phase: 'idle' | 'recording' | 'transcribing'): void
+  /**
+   * The OS-level voice hotkey was pressed. `start` begins a take, `stop` ends
+   * it — the global key is a toggle, because the OS reports only the press.
+   */
+  onVoiceHotkey?(cb: (detail: { phase: 'start' | 'stop' }) => void): () => void
+  /** The OS refused to bind the configured shortcut (taken by another program). */
+  onVoiceGlobalFailed?(cb: (detail: { accelerator: string }) => void): () => void
+  /**
    * Desktop only: a transparent, always-on-top window over the shared display,
    * so annotation is drawn on the real screen instead of a preview.
    *

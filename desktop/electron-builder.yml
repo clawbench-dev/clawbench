@@ -31,6 +31,11 @@ extraResources:
     to: screenshot.html
   - from: assets/pin.html
     to: pin.html
+  # Cross-application dictation pill. Loaded from process.resourcesPath by
+  # main/crossAppVoice.ts — same rule as floating.html: tsc only emits JS, so an
+  # .html under src/ would never reach dist/.
+  - from: assets/dictation.html
+    to: dictation.html
   # Remote-control helper (Go, pure syscall). Built by scripts/build-input-helper.mjs
   # before every package; present in all platforms' builds so the config stays
   # uniform, but only Windows actually injects input.

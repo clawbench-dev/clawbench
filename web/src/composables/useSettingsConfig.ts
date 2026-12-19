@@ -337,6 +337,36 @@ const legacyKeys: Record<string, {
       } catch { /* not in app mode */ }
     },
   },
+  /**
+   * 全局听写（桌面端，Windows）：在别的应用里按录音快捷键也能语音输入。
+   *
+   * The shell owns the OS-level key, so this row only writes. The refusal case
+   * (another program already owns the combination) is surfaced as a toast
+   * instead of silently leaving the switch on: the feature looks on but does
+   * nothing outside ClawBench, which is the one state a user cannot diagnose.
+   */
+  crossAppVoice: {
+    key: '',
+    format: 'raw',
+    sideEffect(value: boolean) {
+      try {
+        const pending = getNative()?.setCrossAppVoiceEnabled?.(!!value)
+        if (pending && typeof pending.then === 'function') {
+          void pending
+            .then((result) => {
+              if (!result || result.ok !== false) return
+              if (result.error === 'unsupported') {
+                useToast().show(
+                  i18n.global.t('settings.items.crossAppVoiceUnsupported'),
+                  { type: 'error', icon: 'warning' },
+                )
+              }
+            })
+            .catch(() => { /* older shell without the channel */ })
+        }
+      } catch { /* not in app mode */ }
+    },
+  },
   liveUpdate: {
     key: '',
     format: 'raw',
@@ -535,6 +565,13 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   // installed, and a tablet with a good Chinese voice should not change what a
   // desktop hears.
   systemSpeech: false,
+  /**
+   * 全局听写（桌面端，Windows）：在别的应用里按录音快捷键也能语音输入。
+   *
+   * Off by default: it takes over a key SYSTEM-WIDE, which is a bigger promise
+   * than an in-app shortcut and should be opted into rather than discovered.
+   */
+  crossAppVoice: false,
   showHidden: false,
   wordWrap: true,
   // Markdown tables start wrapped unless the user turned the default off
@@ -1365,6 +1402,26 @@ export function useSettingsConfig() {
     syncCloseActionToNative()
     // Adopt (or push) the screenshot hotkey the shell actually registered
     void syncScreenshotHotkeyToNative()
+    // Push the voice shortcut + the cross-app switch to the shell (Windows only
+    // feature; the shell answers 'unsupported' elsewhere and does nothing).
+    syncCrossAppVoiceToNative()
+  }
+
+  /**
+   * Mirror the cross-app dictation settings into the desktop shell.
+   *
+   * The shell owns the OS-level key, so it needs both the switch and the
+   * binding the user configured (`stt.shortcut_key`) — the two together decide
+   * whether anything is bound at all. Pushing on every config load keeps a
+   * shortcut changed here and a shortcut restored from another device in step.
+   */
+  function syncCrossAppVoiceToNative() {
+    const native = getNative()
+    if (typeof native?.setCrossAppVoiceEnabled !== 'function') return
+    try {
+      native.setCrossAppVoiceShortcut?.(String(getServerValue('stt.shortcut_key') ?? 'F9'))
+      void native.setCrossAppVoiceEnabled?.(!!localConfig.crossAppVoice)
+    } catch { /* not in app mode */ }
   }
 
   async function patchConfig(changes: Record<string, unknown>): Promise<{ needsRestart: boolean; changedColdFields: string[]; warnings: string[] }> {

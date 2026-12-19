@@ -1,8 +1,9 @@
-import { app, Menu, session } from 'electron'
+import { app, Menu, session, ipcMain } from 'electron'
 import { getStore, initStore } from './store'
 import { applySecureContextSwitch } from './secureContext'
 import { installDisplayMediaHandler, registerCaptureHandlers } from './capture'
 import { registerScreenshot, unregisterScreenshot } from './screenshot'
+import { registerCrossAppVoice, unregisterCrossAppVoice } from './crossAppVoice'
 import { stopRemoteControlHelper } from './remoteControl'
 import { createMainWindow, getMainWindow } from './window'
 import { registerBridge } from './bridge'
@@ -230,6 +231,10 @@ app.whenReady().then(async () => {
   // pinned pictures. Registered after the main window exists so the settings
   // row's IPC sender can be identified.
   registerScreenshot()
+  // Dictating into ANY application (Windows): the OS-level voice hotkey plus
+  // typing the transcript into the focused window. Registered next to the
+  // screenshot hotkey because both are global keys owned by the main process.
+  registerCrossAppVoice(ipcMain)
 
   // Permissions are in place, so the page can safely open the server the shell
   // actually started (and not the address a previous run left behind).
@@ -272,6 +277,8 @@ app.on('will-quit', () => {
   flushFloatingBounds()
   // Release the global screenshot hotkey and any picker/pin windows.
   unregisterScreenshot()
+  // Release the OS-level voice hotkey and the dictation pill.
+  unregisterCrossAppVoice()
   // The input helper is a child process; leaving it behind would keep a process
   // that can drive the desktop alive after the app is gone.
   stopRemoteControlHelper()

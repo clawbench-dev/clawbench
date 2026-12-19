@@ -61,6 +61,19 @@ ipcRenderer.on('clawbench-close-action-changed', (_e, detail: unknown) => {
   window.dispatchEvent(new CustomEvent('clawbench-close-action-changed', { detail }))
 })
 
+// The OS-level voice hotkey was pressed while another application had focus.
+// `phase` is 'start' or 'stop' — the global key is a toggle (see
+// main/crossAppVoice.ts), so the page drives the existing voice pipeline
+// between the two.
+ipcRenderer.on('clawbench-voice-hotkey', (_e, detail: unknown) => {
+  window.dispatchEvent(new CustomEvent('clawbench-voice-hotkey', { detail }))
+})
+
+// The OS refused to bind the configured shortcut (another program owns it).
+ipcRenderer.on('clawbench-voice-global-failed', (_e, detail: unknown) => {
+  window.dispatchEvent(new CustomEvent('clawbench-voice-global-failed', { detail }))
+})
+
 contextBridge.exposeInMainWorld('ClawBenchNative', {
   // sync
   isNativeApp: () => true,
@@ -137,6 +150,38 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
       enabled: boolean
       fallbackHotkey?: string
     }>,
+  // ── Cross-application voice dictation (Windows) ──────────────────────────
+  // The shell owns the OS-level hotkey and the typing into other windows; the
+  // page only reports its settings and hands over the finished transcript.
+  setCrossAppVoiceEnabled: (enabled: boolean) =>
+    ipcRenderer.invoke('native:cross-app-voice-enabled-set', enabled) as Promise<{
+      ok: boolean
+      error?: string
+      accelerator?: string
+    }>,
+  setCrossAppVoiceShortcut: (shortcut: string) =>
+    ipcRenderer.invoke('native:cross-app-voice-shortcut-set', shortcut) as Promise<{
+      ok: boolean
+      error?: string
+      accelerator?: string
+    }>,
+  getCrossAppVoiceState: () =>
+    ipcRenderer.invoke('native:cross-app-voice-state-get') as Promise<{
+      enabled: boolean
+      shortcut: string
+      accelerator: string
+      supported: boolean
+    }>,
+  sendCrossAppVoiceText: (text: string) =>
+    ipcRenderer.invoke('native:cross-app-voice-text', text) as Promise<{
+      ok: boolean
+      error?: string
+    }>,
+  // What a cross-app take is doing, so the pill over the other window can show
+  // it (recording / transcribing / idle).
+  setCrossAppVoicePhase: (phase: string) => {
+    ipcRenderer.send('native:cross-app-voice-phase', phase)
+  },
   /**
    * Arm or release the global screenshot hotkey. Off leaves the manual
    * 立即截图 action working; it only stops the app from owning the key.

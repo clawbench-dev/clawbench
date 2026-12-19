@@ -1565,6 +1565,8 @@ export default {
       discard: '丢弃',
       discarded: '已丢弃这段听写',
       holdToTalk: '按住说话',
+      globalShortcutTaken: '全局听写快捷键 {key} 被其他程序占用，别的应用里按不了；可以在「设置 → 语音识别」换一个',
+      crossAppNotConfigured: '还没有配置语音识别引擎，全局听写暂时用不了',
     },
     archive: {
       confirm: '删除当前会话，或归档到会话搜索列表？',
@@ -5438,6 +5440,9 @@ export default {
       sttFinalRecheckDesc: '录音结束后把整段音频再识别一遍，用它的结果替换过程中的分段文本，最终文字更连贯；代价是整段音频被识别两次，所以默认关闭',
       sttShortcutKey: '录音快捷键',
       sttShortcutKeyDesc: '点一下后直接按下想要的组合键，默认 F9',
+      crossAppVoice: '在其他应用里也能语音输入',
+      crossAppVoiceDesc: '打开后，在任意程序里按上面的录音快捷键就能说话：按一下开始，再按一下结束，识别出的文字直接打进那个程序的光标处（仅 Windows 桌面客户端生效）',
+      crossAppVoiceUnsupported: '这个平台不支持把文字打进其他应用，全局听写暂时用不了',
       sttShortcutPress: '按下快捷键…',
       sttMicHeader: '麦克风处理',
       sttMicEchoCancel: '回声消除',

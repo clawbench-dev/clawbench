@@ -1550,6 +1550,8 @@ export default {
       discard: 'Discard',
       discarded: 'Dictation discarded',
       holdToTalk: 'Hold to talk',
+      globalShortcutTaken: 'The global dictation shortcut {key} is taken by another program, so it will not work in other apps. Choose another one under Settings → Speech recognition',
+      crossAppNotConfigured: 'No speech recognition engine is configured, so cross-app dictation is unavailable',
     },
     archive: {
       confirm: 'Delete the current conversation, or archive it to session search?',
@@ -5426,6 +5428,9 @@ export default {
       sttFinalRecheckDesc: 'Re-transcribe the entire recording once it ends and replace the chunk-by-chunk text with that result for a more coherent final answer; the cost is a second pass over the whole clip, so it is off by default',
       sttShortcutKey: 'Recording shortcut',
       sttShortcutKeyDesc: 'Click, then press the combination you want (F9 by default)',
+      crossAppVoice: 'Dictate into other applications',
+      crossAppVoiceDesc: 'When on, the recording shortcut above works in any program: press once to start, again to finish, and the text is typed at the caret of whatever app you are in (Windows desktop client only)',
+      crossAppVoiceUnsupported: 'This platform cannot type into other applications, so cross-app dictation is unavailable',
       sttShortcutPress: 'Press the shortcut…',
       sttMicHeader: 'Microphone processing',
       sttMicEchoCancel: 'Echo cancellation',
