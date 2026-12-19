@@ -25,13 +25,14 @@ func TestDefaultWebDAV_EnabledButNotSharing(t *testing.T) {
 	assert.Equal(t, model.DefaultWebDAVHide, cfg.WebDAV.Hide)
 }
 
-// 已经配过目录、却没写过 enabled 的老配置保持关闭：升级不能把一个本来没开的
-// 共享悄悄打开。
-func TestDefaultWebDAV_ConfiguredRootStaysOffWithoutSwitch(t *testing.T) {
+// 「配过目录却没写 enabled」的老配置由启动清洗补写 enabled: false（规则在
+// internal/cfgmigrate 的 cleanWebDAV，测试也在那边）。默认值函数这边只剩
+// 普通一条：没写过就开。
+func TestDefaultWebDAV_MissingSwitchDefaultsOn(t *testing.T) {
 	cfg := model.Config{WebDAV: model.WebDAVConfig{Root: "/srv/share"}}
 	defaultWebDAV(&cfg, func(key string) bool { return key == "webdav.root" })
 
-	assert.False(t, cfg.WebDAV.Enabled, "a configured-but-never-enabled share must stay off")
+	assert.True(t, cfg.WebDAV.Enabled, "an absent enabled key defaults to on")
 	assert.Equal(t, "/srv/share", cfg.WebDAV.Root)
 }
 

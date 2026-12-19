@@ -1,4 +1,4 @@
-config_version: 3
+config_version: 4
 app_idle_stop_minutes
 appearance.bing.copyright
 appearance.bing.file

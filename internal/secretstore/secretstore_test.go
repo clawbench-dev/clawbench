@@ -42,12 +42,6 @@ func keyFileFor(dataDir string) string {
 	return filepath.Join(dataDir, "secret.key")
 }
 
-// externalKeyFileFor is the sibling "<dataDir>-keys/secret.key" location a
-// build briefly used; only tests that simulate that on-disk state need it.
-func externalKeyFileFor(dataDir string) string {
-	return filepath.Join(dataDir+"-keys", "secret.key")
-}
-
 // readKeySetFile parses the key file at path (the same parser production uses).
 func readKeySetFile(t *testing.T, path string) keySet {
 	t.Helper()
@@ -232,70 +226,59 @@ func TestKeyIsInsideDataDir(t *testing.T) {
 
 	_, err := os.Stat(keyFileFor(model.DataDir))
 	require.NoError(t, err, "the key lives in the data directory")
-	_, err = os.Stat(externalKeyFileFor(model.DataDir))
-	assert.True(t, os.IsNotExist(err), "nothing is written to a sibling directory")
+	_, err = os.Stat(model.DataDir + "-keys")
+	assert.True(t, os.IsNotExist(err), "nothing is written outside the data directory")
 }
 
-// A key left in the sibling "<dataDir>-keys" directory (by the build that kept
-// it outside) is adopted into the data directory with the same key material:
-// nothing is regenerated, so stored credentials keep decrypting.
-func TestExternalKeyIsAdoptedBackIntoDataDir(t *testing.T) {
+// 老版本把主密钥写成裸 32 字节。启动时 MigrateKeyFile 把它就地改成 JSON key
+// set，密钥材料不变，已存密文照常解密；此后读取端只认 JSON 形状。
+func TestMigrateKeyFileConvertsRawKey(t *testing.T) {
 	setup(t)
-	external := externalKeyFileFor(model.DataDir)
-	require.NoError(t, os.MkdirAll(filepath.Dir(external), 0o700))
-	externalKey := make([]byte, 32)
-	for i := range externalKey {
-		externalKey[i] = byte(0x40 + i)
+	rawKey := make([]byte, 32)
+	for i := range rawKey {
+		rawKey[i] = byte(0x40 + i)
 	}
-	require.NoError(t, os.WriteFile(external, externalKey, 0o600))
+	require.NoError(t, os.WriteFile(keyFileFor(model.DataDir), rawKey, 0o600))
 
-	require.NoError(t, Put("API_KEY", "x", "value-123456"))
+	// 迁移前：裸密钥不再被读取端接受。
+	require.Error(t, Put("API_KEY", "x", "value-123456"))
 
-	// The same key now lives inside the data directory ...
+	require.NoError(t, MigrateKeyFile())
+
 	ks := readKeySetFile(t, keyFileFor(model.DataDir))
 	active, err := ks.active()
 	require.NoError(t, err)
-	assert.Equal(t, externalKey, active)
-	// ... and the outside copy and its directory are gone.
-	_, err = os.Stat(external)
-	assert.True(t, os.IsNotExist(err), "the external key file must be removed")
-	_, err = os.Stat(filepath.Dir(external))
-	assert.True(t, os.IsNotExist(err), "the empty external key directory must be removed")
-	vals, err := ResolveAll()
-	require.NoError(t, err)
-	assert.Equal(t, "value-123456", vals["API_KEY"])
-}
+	assert.Equal(t, rawKey, active, "key material must be unchanged")
 
-func TestEmptyExternalKeyIsReplaced(t *testing.T) {
-	setup(t)
-	external := externalKeyFileFor(model.DataDir)
-	require.NoError(t, os.MkdirAll(filepath.Dir(external), 0o700))
-	require.NoError(t, os.WriteFile(external, nil, 0o600))
-
+	// 同一把密钥现在能正常写读凭证。
 	require.NoError(t, Put("API_KEY", "x", "value-123456"))
-
-	_, err := os.Stat(filepath.Dir(external))
-	assert.True(t, os.IsNotExist(err), "the empty external file is not kept")
-	_, err = os.Stat(keyFileFor(model.DataDir))
-	require.NoError(t, err)
 	vals, err := ResolveAll()
 	require.NoError(t, err)
 	assert.Equal(t, "value-123456", vals["API_KEY"])
 }
 
-func TestInvalidExternalKeyIsKeptAndRejected(t *testing.T) {
+func TestMigrateKeyFileIsIdempotent(t *testing.T) {
 	setup(t)
-	external := externalKeyFileFor(model.DataDir)
-	require.NoError(t, os.MkdirAll(filepath.Dir(external), 0o700))
-	require.NoError(t, os.WriteFile(external, []byte("short"), 0o600))
+	require.NoError(t, Put("API_KEY", "x", "value-123456"))
+	before, err := os.ReadFile(keyFileFor(model.DataDir))
+	require.NoError(t, err)
 
-	err := Put("API_KEY", "x", "value-123456")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "32 bytes")
-	// The unreadable file is left where it is: deleting it would destroy the
-	// only copy of a key someone might still need.
-	_, statErr := os.Stat(external)
-	assert.NoError(t, statErr)
+	require.NoError(t, MigrateKeyFile())
+
+	after, err := os.ReadFile(keyFileFor(model.DataDir))
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "an already-migrated key file must not be rewritten")
+
+	vals, err := ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, "value-123456", vals["API_KEY"])
+}
+
+func TestMigrateKeyFileWithoutFileIsNoop(t *testing.T) {
+	setup(t)
+	require.NoError(t, MigrateKeyFile())
+	_, err := os.Stat(keyFileFor(model.DataDir))
+	assert.True(t, os.IsNotExist(err), "no key file means nothing to convert")
 }
 
 func TestNoDataDir(t *testing.T) {
@@ -310,7 +293,7 @@ func TestInvalidKeyFileRejected(t *testing.T) {
 	require.NoError(t, os.WriteFile(keyFileFor(model.DataDir), []byte("short"), 0o600))
 	err := Put("API_KEY", "x", "value-123456")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "32 bytes")
+	assert.Contains(t, err.Error(), "not a JSON key set")
 }
 
 func TestTruncatedCiphertextRejected(t *testing.T) {
@@ -425,11 +408,11 @@ func TestLooseKeyFilePermissionsAreTightened(t *testing.T) {
 	}
 	setup(t)
 	keyFile := keyFileFor(model.DataDir)
-	raw := make([]byte, 32)
-	for i := range raw {
-		raw[i] = byte(i + 1)
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
 	}
-	require.NoError(t, os.WriteFile(keyFile, raw, 0o644))
+	require.NoError(t, os.WriteFile(keyFile, []byte(`{"active":"`+encodeKey(key)+`"}`), 0o644))
 
 	_, err := ResolveAll()
 	require.NoError(t, err)

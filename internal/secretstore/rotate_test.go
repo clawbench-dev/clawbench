@@ -198,55 +198,15 @@ func TestConcurrentFirstUseCreatesOneKey(t *testing.T) {
 	assert.Len(t, entries, 1, "no temp files left behind: %s", entries[0].Name())
 }
 
-// The same race on the adoption path: several first uses find the key in the
-// sibling directory and only one of them may move it back.
-func TestConcurrentExternalKeyAdoption(t *testing.T) {
-	setup(t)
-	external := externalKeyFileFor(model.DataDir)
-	require.NoError(t, os.MkdirAll(filepath.Dir(external), 0o700))
-	externalKey := make([]byte, 32)
-	for i := range externalKey {
-		externalKey[i] = byte(0x40 + i)
-	}
-	require.NoError(t, os.WriteFile(external, externalKey, 0o600))
-
-	const n = 8
-	var wg sync.WaitGroup
-	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, err := ResolveAll(); err != nil {
-				errs <- err
-			}
-		}()
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Errorf("concurrent adoption failed: %v", err)
-	}
-
-	ks := readKeySetFile(t, keyFileFor(model.DataDir))
-	active, err := ks.active()
-	require.NoError(t, err)
-	assert.Equal(t, externalKey, active, "the external key is the one adopted")
-	_, err = os.Stat(external)
-	assert.True(t, os.IsNotExist(err))
-}
-
-func TestParseKeySetAcceptsRawLegacyKey(t *testing.T) {
+// 读取端只认 JSON key set：旧的裸 32 字节密钥由 MigrateKeyFile 在启动时改写，
+// 这里钉住「迁移前拒绝、迁移后可读」这条边界。
+func TestParseKeySetRejectsRawKey(t *testing.T) {
 	raw := make([]byte, 32)
 	for i := range raw {
 		raw[i] = byte(i + 1)
 	}
-	ks, err := parseKeySet(raw)
-	require.NoError(t, err)
-	active, err := ks.active()
-	require.NoError(t, err)
-	assert.Equal(t, raw, active)
-	assert.Empty(t, ks.Retired)
+	_, err := parseKeySet(raw)
+	require.Error(t, err)
 }
 
 func TestParseKeySetRejectsBadKeys(t *testing.T) {

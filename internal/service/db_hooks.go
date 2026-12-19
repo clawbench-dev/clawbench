@@ -5,13 +5,11 @@ import (
 
 	"clawbench/internal/db"
 	"clawbench/internal/mailwork"
-	"clawbench/internal/sharestore"
 )
 
-// The schema layer (internal/db) applies the data migrations that only touch
-// SQL. The ones below need helpers the service package owns — thinking block
-// slimming, the tool-call upsert, the metadata ledger writer — so db calls them
-// through hooks instead of importing service (which would be a cycle).
+// The schema layer (internal/db) applies every data migration itself; the two
+// hooks left below are write helpers (the metadata ledger writer and the
+// tool-call upsert) the migrations call back into, not migrations of their own.
 func installDBHooks() {
 	db.SetStartupRecovery(runStartupRecovery)
 	// The mail sync worker lives in internal/mailwork and must not import
@@ -21,12 +19,7 @@ func installDBHooks() {
 	mailwork.SetInboxNotifyHook(notifyNewInboxMail)
 	mailwork.SetMailTriggerHook(FireMailTaskTriggers)
 	db.SetMigrationHooks(db.MigrationHooks{
-		SessionShares:       sharestore.MigrateSessionSharesToIDOnly,
-		NotificationSubjs:   migrateNotificationSubjects,
-		BlankThinking:       MigrateBlankThinkingBlocks,
-		ChatPreviews:        MigrateChatMessagePreviews,
-		ThinkingFromContent: MigrateThinkingFromContent,
-		SaveMetadata:        SaveMetadata,
+		SaveMetadata: SaveMetadata,
 		UpsertToolCall: func(messageID int64, sessionID, toolID, name string, input []byte, output, status, summary string, done bool, durationMs int) error {
 			return UpsertToolCall(messageID, sessionID, toolID, name, json.RawMessage(input), output, status, summary, done, durationMs)
 		},

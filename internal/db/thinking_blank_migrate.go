@@ -1,4 +1,4 @@
-package service
+package db
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"clawbench/internal/chatcontent"
 	"clawbench/internal/store"
 )
 
@@ -176,7 +177,7 @@ func cleanBlankThinkingForRow(msgID int64, sessionID, content string) error {
 		// would keep the migration from ever being marked applied.
 		return nil //nolint:nilerr // an unparseable row is out of scope, not a failure
 	}
-	blocksRaw, ok := wrapper[contentKeyBlocks].([]any)
+	blocksRaw, ok := wrapper[chatcontent.BlocksKey].([]any)
 	if !ok || len(blocksRaw) == 0 {
 		return nil
 	}
@@ -205,7 +206,7 @@ func cleanBlankThinkingForRow(msgID int64, sessionID, content string) error {
 
 	updated := content
 	if blocksChanged {
-		wrapper[contentKeyBlocks] = kept
+		wrapper[chatcontent.BlocksKey] = kept
 		marshaled, marshalErr := json.Marshal(wrapper)
 		if marshalErr != nil {
 			return marshalErr
@@ -245,7 +246,7 @@ func isBlankThinkingBlock(
 	rowExists func(thinkID string) (bool, error),
 ) (bool, error) {
 	block, ok := raw.(map[string]any)
-	if !ok || block[contentKeyType] != blockTypeThinking {
+	if !ok || block[chatcontent.TypeKey] != chatcontent.ThinkingType {
 		return false, nil
 	}
 	thinkID, _ := block["think_id"].(string)

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dbmig "clawbench/internal/db"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 )
@@ -108,7 +109,7 @@ func TestMigrateChatMessagePreviewsBackfillsAssistantRows(t *testing.T) {
 		(1, 's1', 'assistant', 'plain answer', '', 'claude')`)
 	require.NoError(t, err)
 
-	if !service.MigrateChatMessagePreviews() {
+	if !dbmig.MigrateChatMessagePreviews() {
 		t.Fatal("the backfill must report success")
 	}
 
@@ -125,5 +126,5 @@ func TestMigrateChatMessagePreviewsBackfillsAssistantRows(t *testing.T) {
 	assert.Equal(t, []string{"assistant:conclusion", "user:", "assistant:plain answer"}, previews)
 
 	// Idempotent: a second pass finds nothing to fill and still succeeds.
-	assert.True(t, service.MigrateChatMessagePreviews())
+	assert.True(t, dbmig.MigrateChatMessagePreviews())
 }

@@ -17,6 +17,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/askquestion"
+	"clawbench/internal/chatcontent"
 	"clawbench/internal/model"
 	"clawbench/internal/projectdoc"
 	"clawbench/internal/push"
@@ -1148,15 +1149,10 @@ func rawAssistantBlocks(ctx context.Context, messageID int64, viewContent string
 	return parseMessageBlocks(content)
 }
 
-// parseMessageBlocks unmarshals message content into its ContentBlock array.
+// parseMessageBlocks unmarshals message content into its ContentBlock array
+// (see chatcontent.ParseBlocks).
 func parseMessageBlocks(content string) ([]model.ContentBlock, error) {
-	var parsed struct {
-		Blocks []model.ContentBlock `json:"blocks"`
-	}
-	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
-		return nil, err
-	}
-	return parsed.Blocks, nil
+	return chatcontent.ParseBlocks(content)
 }
 
 // triggerChatRecommendation generates a next-step recommendation (推荐回复) after

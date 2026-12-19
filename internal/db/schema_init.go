@@ -44,26 +44,21 @@ var doStartupRecovery StartupRecovery
 // SetStartupRecovery installs the recovery hook. Passing nil disables it.
 func SetStartupRecovery(fn StartupRecovery) { doStartupRecovery = fn }
 
-// MigrationHooks carries the data migrations that cannot live in this package:
-// they read or write message content through helpers the service package owns
-// (thinking block slimming, tool-call upserts, the metadata ledger writer) or
-// depend on runtime config. The service package installs them from an init
-// function; a nil hook means the migration is skipped and recorded as done,
-// which is the correct outcome for the CLI subcommands that never had it.
+// MigrationHooks carries the two WRITE HELPERS the data migrations call back
+// into: writing the metadata ledger row and upserting a tool call live in the
+// service package (db cannot import service — that would be a cycle). They are
+// not migrations themselves; every migration body lives in this package (see
+// data_migrations.go for the ordered list). The service package installs the
+// hooks from an init function; InitDB refuses to run when one is missing.
 type MigrationHooks struct {
-	SessionShares       func() error
-	NotificationSubjs   func() error
-	BlankThinking       func() bool
-	ChatPreviews        func() bool
-	ThinkingFromContent func() bool
-	SaveMetadata        func(messageID int64, meta *ai.Metadata) error
-	UpsertToolCall      func(messageID int64, sessionID, toolID, name string, input []byte, output, status, summary string, done bool, durationMs int) error
+	SaveMetadata   func(messageID int64, meta *ai.Metadata) error
+	UpsertToolCall func(messageID int64, sessionID, toolID, name string, input []byte, output, status, summary string, done bool, durationMs int) error
 }
 
 var migrationHooks MigrationHooks
 
-// SetMigrationHooks installs the service-owned migrations. Called once from the
-// service package's init.
+// SetMigrationHooks installs the two write helpers the migrations call back into.
+// Called once from the service package's init.
 func SetMigrationHooks(h MigrationHooks) { migrationHooks = h }
 
 // missingMigrationHooks names the hooks that were not installed. InitDB refuses
@@ -72,21 +67,6 @@ func SetMigrationHooks(h MigrationHooks) { migrationHooks = h }
 // startup looked healthy.
 func missingMigrationHooks() []string {
 	var missing []string
-	if migrationHooks.SessionShares == nil {
-		missing = append(missing, "SessionShares")
-	}
-	if migrationHooks.NotificationSubjs == nil {
-		missing = append(missing, "NotificationSubjs")
-	}
-	if migrationHooks.BlankThinking == nil {
-		missing = append(missing, "BlankThinking")
-	}
-	if migrationHooks.ChatPreviews == nil {
-		missing = append(missing, "ChatPreviews")
-	}
-	if migrationHooks.ThinkingFromContent == nil {
-		missing = append(missing, "ThinkingFromContent")
-	}
 	if migrationHooks.SaveMetadata == nil {
 		missing = append(missing, "SaveMetadata")
 	}
@@ -102,51 +82,11 @@ func missingMigrationHooks() []string {
 // converting anything.
 func InstallNoopMigrationHooksForTest() {
 	SetMigrationHooks(MigrationHooks{
-		SessionShares:       func() error { return nil },
-		NotificationSubjs:   func() error { return nil },
-		BlankThinking:       func() bool { return true },
-		ChatPreviews:        func() bool { return true },
-		ThinkingFromContent: func() bool { return true },
-		SaveMetadata:        func(int64, *ai.Metadata) error { return nil },
+		SaveMetadata: func(int64, *ai.Metadata) error { return nil },
 		UpsertToolCall: func(int64, string, string, string, []byte, string, string, string, bool, int) error {
 			return nil
 		},
 	})
-}
-
-func runSessionSharesMigration() error {
-	if migrationHooks.SessionShares == nil {
-		return nil
-	}
-	return migrationHooks.SessionShares()
-}
-
-func runNotificationSubjectsMigration() error {
-	if migrationHooks.NotificationSubjs == nil {
-		return nil
-	}
-	return migrationHooks.NotificationSubjs()
-}
-
-func runBlankThinkingMigration() bool {
-	if migrationHooks.BlankThinking == nil {
-		return true
-	}
-	return migrationHooks.BlankThinking()
-}
-
-func runThinkingFromContentMigration() bool {
-	if migrationHooks.ThinkingFromContent == nil {
-		return true
-	}
-	return migrationHooks.ThinkingFromContent()
-}
-
-func runChatPreviewsMigration() bool {
-	if migrationHooks.ChatPreviews == nil {
-		return true
-	}
-	return migrationHooks.ChatPreviews()
 }
 
 func saveMetadata(messageID int64, meta *ai.Metadata) error {
@@ -187,22 +127,8 @@ const (
 	migTaskExecMessageID    = "2026-11-29_backfill_task_execution_message_id"
 	migChatPreviews         = "2026-12-02_backfill_chat_message_previews"
 	migDropChatSummaries    = "2026-12-02_drop_chat_summaries"
+	migForgeEventKeys       = "2026-12-19_forge_event_kind_scoped_keys"
 )
-
-// dataMigrationNames 是上表的名字集合，供测试遍历。
-var dataMigrationNames = []string{
-	migMetadataFromContent,
-	migToolCallsFromContent,
-	migThinkingFromContent,
-	migEffortPickFlag,
-	migUsageLedgerHeal,
-	migLedgerWallClock,
-	migGroupMemberDisabled,
-	migBlankThinking,
-	migTaskExecMessageID,
-	migChatPreviews,
-	migDropChatSummaries,
-}
 
 func ensureSchemaMigrationsTable() error {
 	_, err := store.WriteExec(schemaMigrationsDDL)
@@ -1470,7 +1396,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			"SELECT COUNT(*) FROM pragma_table_info('session_shares') WHERE name='payload'",
 		).Scan(&hasPayload)
 		if hasPayload > 0 {
-			if err := runSessionSharesMigration(); err != nil {
+			if err := migrateSessionSharesToIDOnly(); err != nil {
 				return fmt.Errorf("failed to migrate session_shares to id-only: %w", err)
 			}
 		}
@@ -1507,7 +1433,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// meeting_token / mail_message_id) are migrated into it and dropped here;
 	// see notification_subjects.go. The CREATE TABLE above is a no-op on an
 	// existing database, which is why the column addition lives in the helper.
-	if err := runNotificationSubjectsMigration(); err != nil {
+	if err := MigrateNotificationSubjects(); err != nil {
 		return err
 	}
 	// Model providers (endpoint + credential shared by agents). Defined in
@@ -2835,76 +2761,14 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: extract metadata from chat_history.content into chat_metadata table.
-	// This is a one-time migration for existing data; new messages are saved
-	// to chat_metadata automatically via saveMetadata().
-	runOnce(migMetadataFromContent, MigrateMetadataFromContent)
-
-	// Migrate: extract tool_use input/output from chat_history.content into
-	// chat_tool_calls table and rewrite content to slim format (no input/output).
-	runOnce(migToolCallsFromContent, MigrateToolCallsFromContent)
-
-	// Migrate: rebuild chat_thinking with a seq column for incremental streaming
-	// persistence (existing single rows become seq=0). Must run BEFORE
-	// MigrateThinkingFromContent, whose inserts must match the new constraint.
+	// 结构重建类步骤（每次启动探针自查，不记账）：给 chat_thinking 补 seq 列。
+	// 必须在数据迁移里「抽思考文本」那条之前跑完，它的插入要满足新约束。
 	if err := migrateChatThinkingSeq(); err != nil {
 		return fmt.Errorf("failed to migrate chat_thinking schema: %w", err)
 	}
 
-	// Migrate: extract thinking text from chat_history.content into chat_thinking
-	// and rewrite content to slim format (think_id instead of text).
-	runOnce(migThinkingFromContent, runThinkingFromContentMigration)
-
-	// Migrate: mark already-persisted effort values as user picks. Before the
-	// per-model memory (issue #552) the same context_state slot received both
-	// explicit picks and the agent's own reported default; without this, every
-	// pre-upgrade session would be treated as "no choice" and revert to the
-	// agent's low default.
-	runOnce(migEffortPickFlag, MigrateLegacyThinkingEffortPicks)
-
-	// Migrate: heal already-written usage-ledger rows (cumulative cost, missing
-	// total_tokens, empty model, Claude/Codex cache split, group-speaker
-	// attribution, re-stamped created_at). Runs after every other migration so
-	// rows it backfills (e.g. from chat_history.content) are healed too.
-	runOnce(migUsageLedgerHeal, MigrateUsageLedger)
-
-	// Migrate: backfill the AI runtime column of already-written ledger rows
-	// (exact value from the message's embedded metadata, else derived from the
-	// message's own start/finish stamps). Runs after the healing migration so it
-	// sees the repaired created_at values — a re-stamped row would otherwise
-	// derive a runtime of hours.
-	runOnce(migLedgerWallClock, MigrateLedgerWallClock)
-
-	// Migrate: archived group MEMBER rows (the old "removed from the group"
-	// representation) become disabled rows. Runs last so it sees rows created by any
-	// earlier migration.
-	runOnce(migGroupMemberDisabled, MigrateGroupMemberDisabled)
-
-	// Migrate: drop thinking blocks whose whole content is whitespace, together
-	// with their chat_thinking rows. Models emit lone space tokens between
-	// reasoning runs; a space that landed right after a tool call used to open a
-	// block of its own, rendering as an expandable 「深度思考」chip with nothing
-	// inside. The writer is fixed, but finalized messages are never re-saved, so
-	// the existing ones must be cleaned here.
-	runOnce(migBlankThinking, runBlankThinkingMigration)
-
-	// Migrate: pin already-written task executions to the reply they produced.
-	// The history query used to fall back to "the session's newest assistant
-	// message" for unpinned rows; that guess is gone, so every row that can be
-	// resolved without guessing must be resolved here or its history entry shows
-	// nothing. Runs last: it reads the final shape of chat_history.
-	runOnce(migTaskExecMessageID, MigrateTaskExecutionMessageIDs)
-
-	// Migrate: fill chat_history.preview for assistant rows written before the
-	// column existed, so the conversation index can read the stored line
-	// instead of parsing every message body on every open.
-	runOnce(migChatPreviews, runChatPreviewsMigration)
-
-	// Migrate: drop the reading-summary table. The feature was removed: the UI
-	// always renders full text and read-aloud condenses from the message blocks
-	// with its own cache (tts_summaries). Rows are derived data, so dropping the
-	// table loses nothing that cannot be recomputed.
-	runOnce(migDropChatSummaries, dropChatSummariesTable)
+	// 全部按名字记账的数据转换迁移：名单与先后顺序统一写在 data_migrations.go。
+	runDataMigrations()
 
 	// Migrate: drop columns nothing reads or writes any more. Runs last: every
 	// earlier migration (and the title_source backfill) may still touch them.

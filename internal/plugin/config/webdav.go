@@ -202,13 +202,12 @@ func applyWebDAV(cfg *model.Config, patch map[string]any) {
 // WebDAV 的默认值：开关开、只读、隐藏清单用内置那份。
 //
 // enabled 必须用 present 判断：bool 零值是 false，而这里的期望是 true，所以
-// "没写过"必须显式置开；"用户显式关掉"（写 false）则保留。
-//
-// 唯一的例外是"已经配过目录、却没写过 enabled"的老配置：那种安装保持关闭。
-// 升级时把一个本来没开的共享悄悄打开，是这一项唯一不能接受的默认值变化。
+// "没写过"必须显式置开；"用户显式关掉"（写 false）则保留。老版本里「配过目录
+// 却没写 enabled」的那种配置在启动清洗时已被补写成 enabled: false（见
+// internal/cfgmigrate 的 cleanWebDAV），这里不需要再分辨。
 func defaultWebDAV(cfg *model.Config, present func(string) bool) {
 	if !present("webdav.enabled") {
-		cfg.WebDAV.Enabled = cfg.WebDAV.Root == ""
+		cfg.WebDAV.Enabled = true
 	}
 	// 隐藏清单只在完全没写过时才填内置值：用户显式写 `hide: []` 的意思是
 	// "我什么都想看见"，用 len==0 判断会把它覆盖回默认值。

@@ -26,7 +26,10 @@ import (
 // summarize 的旧端点键、skills.enabled、appearance 的旧壁纸键、rag.enabled。
 // 版本 3：删除 kb 的自动注入键（auto_inject / inject_top_n / inject_max_chars /
 // inject_min_similarity）——知识库改由智能体经 MCP 自行检索，框架不再注入。
-const ConfigVersion = 3
+// 版本 4：给「配了 webdav.root 却没写过 enabled」的老配置补写 enabled: false。
+// 那次升级把 webdav 的默认开关改成了开，若不在清洗时钉住，升级会把一个本来
+// 没开的共享悄悄打开。
+const ConfigVersion = 4
 
 // ConfigVersionKey 是 config.yaml 顶层的版本键。
 const ConfigVersionKey = "config_version"
@@ -457,17 +460,27 @@ func cleanTTS(raw map[string]any) bool {
 	return changed
 }
 
-// cleanWebDAV 删掉固定用户名（现在由常量提供）。
+// cleanWebDAV 删掉固定用户名（现在由常量提供），并给「配过目录却没写 enabled」
+// 的老配置补一条 enabled: false。
+//
+// 后一条是升级兼容：webdav 的默认开关是开，而老版本里只写 root 意味着没开共享。
+// 不在清洗时钉住，升级就会把一个本来没开的共享悄悄打开（等于把目录暴露到网络上），
+// 而读配置的代码只认一种写法——一条显式的 enabled: false 之后无需任何分支。
 func cleanWebDAV(raw map[string]any) bool {
 	dav := section(raw, "webdav")
 	if dav == nil {
 		return false
 	}
+	changed := false
 	if _, ok := dav["username"]; ok {
 		delete(dav, "username")
-		return true
+		changed = true
 	}
-	return false
+	if _, hasEnabled := dav["enabled"]; !hasEnabled && strings.TrimSpace(toString(dav["root"])) != "" {
+		dav["enabled"] = false
+		changed = true
+	}
+	return changed
 }
 
 // cleanPush: dingtalk.enabled / feishu.enabled 推导进 push_mode，然后删掉。

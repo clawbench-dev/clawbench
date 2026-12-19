@@ -3,7 +3,7 @@ package service
 import (
 	"strings"
 
-	"clawbench/internal/grouprouting"
+	"clawbench/internal/chatcontent"
 	"clawbench/internal/model"
 	"clawbench/internal/summarize"
 )
@@ -76,18 +76,9 @@ func trailingAnswerText(blocks []model.ContentBlock) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// applyProtocolPolicy strips protocol tags according to the session kind. This
-// is the single place the policy lives; every extractor above routes through it.
+// applyProtocolPolicy strips protocol tags according to the session kind. It
+// delegates to chatcontent so the runtime and the start-up migration share one
+// definition.
 func applyProtocolPolicy(isGroup bool, text string) string {
-	if isGroup {
-		return grouprouting.StripProtocolTags(text)
-	}
-	// Single chat: strip ONLY the auto-cruise completion signal. A single chat is
-	// not parsed for mention tags (doing so re-opened regression 58879, where a
-	// reply DISCUSSING the syntax was truncated), but the self-closing,
-	// content-free <clawbench-goal-satisfied/> is emitted by single-chat cruise
-	// and must not reach the summary / preview / TTS / RAG text. The frontend
-	// strips it for the bubble; this is the backend boundary for every text that
-	// leaves the device.
-	return grouprouting.StripGoalSatisfied(text)
+	return chatcontent.ApplyProtocolPolicy(isGroup, text)
 }

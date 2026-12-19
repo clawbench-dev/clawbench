@@ -1,10 +1,11 @@
-package service
+package db
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
 
+	"clawbench/internal/chatcontent"
 	"clawbench/internal/store"
 )
 
@@ -134,7 +135,7 @@ func MigrateThinkingFromContent() bool {
 // Runs atomically in a transaction: on any failure the content is left full so
 // no thinking text is dropped.
 func migrateThinkingForRow(msgID int64, sessionID, content string) error {
-	slimContent, records, err := slimThinkingInContent(content)
+	slimContent, records, err := chatcontent.SlimThinking(content)
 	if err != nil {
 		return fmt.Errorf("slim thinking: %w", err)
 	}

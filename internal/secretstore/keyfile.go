@@ -16,12 +16,10 @@ import (
 )
 
 // The credential master key lives inside the data directory as
-// {DataDir}/secret.key (mode 0600, first use generates it).
-//
-// It was briefly kept outside, in a sibling "<dataDir>-keys" directory. A key
-// found there is adopted back on first use: the file is rewritten at the data
-// directory location and the sibling file and directory are removed. The key
-// material itself is unchanged, so existing ciphertexts keep decrypting.
+// {DataDir}/secret.key (mode 0600, first use generates it) and holds a JSON
+// key set (see keySet). A key file written by an older build (a raw 32-byte
+// key) is converted in place once at startup by MigrateKeyFile, so the reader
+// only ever sees the JSON shape.
 //
 // The protection boundary of this file is the data directory's own mode:
 // startup tightens it to 0700 (internal/permguard), so other accounts on the
@@ -33,9 +31,6 @@ const (
 	keySize = 32
 	// keyFileName is the master key file inside the data directory.
 	keyFileName = "secret.key"
-	// externalKeyDirSuffix names the sibling directory a build briefly used for
-	// the key; only read once to adopt the key back.
-	externalKeyDirSuffix = "-keys"
 
 	// keyFileMode is the only acceptable mode for the key file: owner-only.
 	keyFileMode os.FileMode = 0o600
@@ -50,7 +45,7 @@ const (
 // then commit ciphertext nothing can open any more.
 var keyMu sync.RWMutex
 
-// keyInitMu serializes the first-use creation / adoption of the key.
+// keyInitMu serializes the first-use creation of the key.
 //
 // Reading an existing key is lock-free (keyMu's read lock is enough), but the
 // create path must happen once. Two concurrent first uses — a chat turn and a
@@ -76,36 +71,6 @@ func keyFilePath() (string, error) {
 		return "", ErrNoDataDir
 	}
 	return filepath.Join(filepath.Clean(model.DataDir), keyFileName), nil
-}
-
-// externalKeyDir is the sibling "<dataDir>-keys" directory the key was kept in
-// for a while. It is only consulted to adopt the key back.
-func externalKeyDir() (string, error) {
-	if model.DataDir == "" {
-		return "", ErrNoDataDir
-	}
-	return filepath.Clean(model.DataDir) + externalKeyDirSuffix, nil
-}
-
-// removeExternalKey deletes a key left in the sibling directory: rewrite it at
-// the data directory location first, then clear the stale copy and the now
-// empty directory so only one master key exists on disk.
-func removeExternalKey() {
-	dir, err := externalKeyDir()
-	if err != nil {
-		return
-	}
-	path := filepath.Join(dir, keyFileName)
-	if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
-		slog.Warn("stale master key outside the data directory could not be removed",
-			"path", path, "err", rmErr)
-		return
-	}
-	// Only succeeds when the directory is empty — a sibling directory holding
-	// anything else is not ours to delete.
-	if rmErr := os.Remove(dir); rmErr != nil && !os.IsNotExist(rmErr) {
-		slog.Warn("empty master key directory could not be removed", "path", dir, "err", rmErr)
-	}
 }
 
 // tightenKeyPath sets path's mode when it is looser than want and warns about
@@ -151,8 +116,45 @@ func readExistingKey(path string) (keySet, bool, error) {
 	return ks, true, nil
 }
 
-// loadKeySet reads the master key material, creating a key on first use and
-// adopting a key left in the sibling "<dataDir>-keys" directory once.
+// MigrateKeyFile converts a master key file written by an older build — a raw
+// 32-byte key — into the JSON key set this package reads. The key material is
+// unchanged, so existing ciphertexts keep decrypting.
+//
+// Idempotent and called once at startup: a file that already holds a key set
+// (or no file at all) is left alone. The reader no longer accepts the raw
+// shape, which is why this must run before any credential is touched.
+func MigrateKeyFile() error {
+	path, err := keyFilePath()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	key := data
+	if len(data) != keySize {
+		// A raw key is judged the same way the old reader judged it: untrimmed
+		// first (any of its 32 bytes may be whitespace), then trimmed.
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) != keySize {
+			return nil // already a JSON key set (or unreadable: the reader reports it)
+		}
+		key = trimmed
+	}
+	keyMu.Lock()
+	defer keyMu.Unlock()
+	if err := writeKeySet(path, keySet{Active: encodeKey(key)}); err != nil {
+		return fmt.Errorf("rewrite master key file: %w", err)
+	}
+	slog.Info("master key file converted to the key set format", "path", path)
+	return nil
+}
+
+// loadKeySet reads the master key material, creating a key on first use.
 //
 // Callers must hold keyMu (read or write).
 func loadKeySet() (keySet, error) {
@@ -164,49 +166,18 @@ func loadKeySet() (keySet, error) {
 	if ks, ok, err := readExistingKey(path); err != nil {
 		return keySet{}, err
 	} else if ok {
-		removeExternalKey()
 		return ks, nil
 	}
 
-	// No usable key yet. keyInitMu makes exactly one caller create or adopt
-	// it; everybody else re-reads what that caller wrote.
+	// No usable key yet. keyInitMu makes exactly one caller create it;
+	// everybody else re-reads what that caller wrote.
 	keyInitMu.Lock()
 	defer keyInitMu.Unlock()
 
 	if ks, ok, err := readExistingKey(path); err != nil {
 		return keySet{}, err
 	} else if ok {
-		removeExternalKey()
 		return ks, nil
-	}
-
-	// Adopt the sibling-directory key if there is one, so a data directory
-	// whose key was moved out keeps opening its stored credentials.
-	dir, err := externalKeyDir()
-	if err != nil {
-		return keySet{}, err
-	}
-	external := filepath.Join(dir, keyFileName)
-	if raw, xErr := os.ReadFile(external); xErr == nil {
-		if len(bytes.TrimSpace(raw)) > 0 {
-			ks, pErr := parseKeySet(raw)
-			if pErr != nil {
-				// Left in place on purpose: deleting an unreadable key would
-				// destroy the only copy.
-				return keySet{}, pErr
-			}
-			if wErr := writeKeySet(path, ks); wErr != nil {
-				return keySet{}, wErr
-			}
-			removeExternalKey()
-			slog.Info("credential master key moved back into the data directory",
-				"from", external, "to", path)
-			return ks, nil
-		}
-		// Empty file: incomplete, nothing to keep.
-		removeExternalKey()
-	} else if !os.IsNotExist(xErr) {
-		return keySet{}, xErr
 	}
 
 	key, err := newKeyBytes()
@@ -217,24 +188,16 @@ func loadKeySet() (keySet, error) {
 	if err := writeKeySet(path, ks); err != nil {
 		return keySet{}, err
 	}
-	removeExternalKey()
 	return ks, nil
 }
 
-// parseKeySet reads a key file. Two shapes are accepted: the JSON key set this
-// package writes, and a raw 32-byte key left by an older build. A raw key is
-// tested before trimming — any of its 32 bytes may be whitespace.
+// parseKeySet reads a key file: a JSON key set, the only shape this build
+// writes or reads (a raw 32-byte key is rewritten at startup by MigrateKeyFile).
 func parseKeySet(data []byte) (keySet, error) {
-	if len(data) == keySize {
-		return keySet{Active: encodeKey(data)}, nil
-	}
 	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == keySize {
-		return keySet{Active: encodeKey(trimmed)}, nil
-	}
 	var ks keySet
 	if err := json.Unmarshal(trimmed, &ks); err != nil {
-		return keySet{}, fmt.Errorf("master key must be 32 bytes of raw key or a JSON key set (got %d bytes): %w",
+		return keySet{}, fmt.Errorf("master key file is not a JSON key set (got %d bytes): %w",
 			len(trimmed), err)
 	}
 	if _, err := ks.active(); err != nil {

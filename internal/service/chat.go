@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"clawbench/internal/chatcontent"
 	"clawbench/internal/dbschema"
 
 	"clawbench/internal/store"
@@ -260,15 +260,9 @@ func GetConversationIndex(sessionID string) ([]model.ChatMessage, error) {
 }
 
 // truncateIndexText caps text at maxRunes, appending an ellipsis when anything
-// was cut. Operates on runes so multi-byte characters are never split.
+// was cut (see chatcontent.TruncateRunes).
 func truncateIndexText(text string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	if utf8.RuneCountInString(text) <= maxRunes {
-		return text
-	}
-	return string([]rune(text)[:maxRunes]) + "…"
+	return chatcontent.TruncateRunes(text, maxRunes)
 }
 
 // GetMessageContent returns the plain text content of a message by its ID,
@@ -486,183 +480,17 @@ func unmarshalFilesJSON(raw string) []model.FileEntry {
 	return nil
 }
 
-// ExtractPlainText extracts plain text from message content, handling every
-// storage format the system has produced. Content is stored in several shapes
-// depending on the source (normal chat vs ACP session sync/replay) and on
-// historical bugs that embedded raw JSON into text fields, so this function
-// must not assume a single format.
-//
-// Recognized shapes:
-//   - Plain text (e.g. "hello world") → returned unchanged.
-//   - Block-format JSON ({"blocks":[{"type":"text","text":"..."}]}) → text of
-//     all text blocks joined with "\n\n". The frontend extractPlainText joins
-//     with a space for single-line previews — both valid for their contexts.
-//   - Nested dirty data: a text block whose text field is itself a JSON string
-//     (e.g. an ACP notification JSON or a content array serialized into text).
-//     Recursively unwraps until real text is found.
-//   - Bare content-array JSON ([{"type":"text","text":"..."}]).
-//   - ACP notification wrapper ({"content":{"text":"hi","type":"text"},...,
-//     "sessionUpdate":"user_message_chunk"}).
-//
-// Returns the original content unchanged for plain text or unrecognized JSON;
-// returns "" for recognized wrappers (blocks/array/ACP notification) that
-// carry no extractable text, so callers can distinguish "no content" from
-// "not a wrapper" — matching the frontend extractPlainText semantics.
-func ExtractPlainText(content string) string {
-	if content == "" {
-		return content
-	}
-	trimmed := strings.TrimSpace(content)
-	if trimmed == "" {
-		return content
-	}
-	// Fast path: not JSON at all → plain text.
-	if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
-		return content
-	}
-
-	var raw any
-	if json.Unmarshal([]byte(trimmed), &raw) != nil {
-		return content
-	}
-	text := extractTextFromValue(raw, 0)
-	if strings.TrimSpace(text) != "" {
-		return text
-	}
-	if isKnownContentWrapper(raw) {
-		return ""
-	}
-	return content
-}
-
-// isKnownContentWrapper reports whether the decoded JSON is a content wrapper
-// owned by this system: a blocks array, a bare content array, an ACP
-// notification, or a standalone content block.
-func isKnownContentWrapper(v any) bool {
-	switch val := v.(type) {
-	case []any:
-		return true
-	case map[string]any:
-		_, hasBlocks := val["blocks"]
-		_, hasSessionUpdate := val["sessionUpdate"]
-		_, hasText := val["text"]
-		return hasBlocks || hasSessionUpdate || hasText
-	default:
-		return false
-	}
-}
-
-// maxUnwrapDepth caps recursive unwrapping of nested JSON serializations.
-// Real dirty data is ≤2–3 levels deep; the cap degrades pathologically nested
-// JSON gracefully instead of recursing unboundedly.
-const maxUnwrapDepth = 8
-
 // jsonNull is the string form of the JSON null literal. Columns holding a JSON
 // blob written by json.Marshal of a nil slice render as "null"; callers compare
 // against this constant to treat that as an absent/empty value.
 const jsonNull = "null"
 
-// extractTextFromValue recursively walks decoded JSON and pulls out the first
-// meaningful text it can find, unwrapping known wrapper shapes:
-//
-//   - a JSON object with a "blocks" array (block-format content);
-//   - a JSON object with "content" + "sessionUpdate" (an ACP notification that
-//     was accidentally stored as text — historical dirty data);
-//   - a JSON object with a "text" key (content-block text, possibly itself a
-//     nested JSON string);
-//   - a JSON array whose elements are text blocks / strings.
-//
-// This mirrors the block semantics of the rest of the system: only "text"
-// content is meaningful for user-facing plain text; thinking/tool_use blocks
-// are skipped.
-//
-//nolint:gocognit // recursive JSON unwrap enumerates wrapper shapes by design
-func extractTextFromValue(v any, depth int) string {
-	if depth > maxUnwrapDepth {
-		return ""
-	}
-	switch val := v.(type) {
-	case string:
-		// A string may itself be an embedded JSON serialization (historical
-		// dirty data). Unwrap it (propagating depth so the cap actually caps);
-		// otherwise return as-is.
-		trimmed := strings.TrimSpace(val)
-		if trimmed != "" && (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) {
-			var inner any
-			if json.Unmarshal([]byte(trimmed), &inner) == nil {
-				if nested := extractTextFromValue(inner, depth+1); strings.TrimSpace(nested) != "" {
-					return nested
-				}
-			}
-		}
-		return val
-	case map[string]any:
-		// 1. {"blocks":[...]} — standard block content.
-		if blocks, ok := val["blocks"]; ok {
-			if arr, isArr := blocks.([]any); isArr {
-				return joinExtractedTexts(extractTextsFromArray(arr, depth))
-			}
-		}
-		// 2. ACP notification wrapper: {"content":{"text":"hi","type":"text"},...}.
-		//    Historical bug stored the whole ACP notification JSON as text.
-		if _, isAcp := val["sessionUpdate"]; isAcp {
-			if contentVal, ok := val[contentKeyContent]; ok {
-				if s := extractTextFromValue(contentVal, depth+1); s != "" {
-					return s
-				}
-			}
-		}
-		// 3. {"text":"..."} — a content block serialized by itself, or a text
-		//    field inside a wrapper that wasn't matched above.
-		if textVal, ok := val["text"]; ok {
-			if s := extractTextFromValue(textVal, depth+1); s != "" {
-				return s
-			}
-		}
-		// 4. {"type":"text","text":"..."} maps already handled by #3; other
-		//    object shapes (e.g. metadata) yield nothing.
-		return ""
-	case []any:
-		return joinExtractedTexts(extractTextsFromArray(val, depth))
-	default:
-		return ""
-	}
-}
-
-// extractTextsFromArray extracts text from each element of a JSON array,
-// honoring the same "text only" semantics as block rendering. Each element may
-// be a content block ({"type":"text","text":"..."}), a plain string, or a
-// nested wrapper.
-func extractTextsFromArray(arr []any, depth int) []string {
-	var texts []string
-	for _, el := range arr {
-		switch elem := el.(type) {
-		case map[string]any:
-			typ, _ := elem["type"].(string)
-			if typ != "" && typ != "text" {
-				// thinking/tool_use/warning blocks don't carry user text.
-				continue
-			}
-			if s := extractTextFromValue(elem, depth+1); s != "" {
-				texts = append(texts, s)
-			}
-		case string:
-			if s := extractTextFromValue(elem, depth+1); s != "" {
-				texts = append(texts, s)
-			}
-		default:
-			if s := extractTextFromValue(el, depth+1); s != "" {
-				texts = append(texts, s)
-			}
-		}
-	}
-	return texts
-}
-
-// joinExtractedTexts joins multiple extracted texts with the same separator the
-// rest of the system uses for multi-block content.
-func joinExtractedTexts(texts []string) string {
-	return strings.Join(texts, "\n\n")
+// ExtractPlainText extracts plain text from message content in any storage
+// shape (plain text, block JSON, bare array, ACP wrapper, nested dirty JSON).
+// The implementation lives in internal/chatcontent so the start-up data
+// migration and the runtime derive text the same way.
+func ExtractPlainText(content string) string {
+	return chatcontent.ExtractPlainText(content)
 }
 
 // AddChatMessage adds a message to the chat history for a given project path,

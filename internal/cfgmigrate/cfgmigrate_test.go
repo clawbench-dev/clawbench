@@ -318,6 +318,29 @@ func TestCleanWebDAV(t *testing.T) {
 	dav := raw["webdav"].(map[string]any)
 	assert.NotContains(t, dav, "username")
 	assert.Equal(t, "/srv", dav["root"])
+	// 配了目录却没写 enabled 的老配置：补 enabled: false，升级不会把共享
+	// 悄悄打开。读配置的代码因此只需要看 enabled 一个字段。
+	assert.Equal(t, false, dav["enabled"])
+}
+
+func TestCleanWebDAV_PinsOldShareOff(t *testing.T) {
+	t.Run("root without enabled becomes an explicit off", func(t *testing.T) {
+		raw := map[string]any{"webdav": map[string]any{"root": "/srv"}}
+		assert.True(t, cleanWebDAV(raw))
+		assert.Equal(t, false, raw["webdav"].(map[string]any)["enabled"])
+	})
+
+	t.Run("an explicit enabled is never touched", func(t *testing.T) {
+		raw := map[string]any{"webdav": map[string]any{"root": "/srv", "enabled": true}}
+		assert.False(t, cleanWebDAV(raw))
+		assert.Equal(t, true, raw["webdav"].(map[string]any)["enabled"])
+	})
+
+	t.Run("no root means no pin", func(t *testing.T) {
+		raw := map[string]any{"webdav": map[string]any{}}
+		assert.False(t, cleanWebDAV(raw))
+		assert.NotContains(t, raw["webdav"].(map[string]any), "enabled")
+	})
 }
 
 func TestCleanPush(t *testing.T) {

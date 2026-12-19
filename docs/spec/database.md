@@ -1123,6 +1123,8 @@ UNIQUE：`(type, key_id)`
 
 按名字记账，保证数据转换类迁移只跑一次。**名字一旦发布不得再改**——改了等于让所有已升级的库重跑一次全表扫描。
 
+每条具名迁移的名字、函数与先后顺序唯一登记在 `internal/db/data_migrations.go` 的 `dataMigrations`；启动时的全部向后兼容转换（旧目录布局搬移、主密钥文件格式、config.yaml 清洗、数据库迁移）由 `internal/bootmigrate` 这一个入口按固定顺序触发。
+
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | name | TEXT | PRIMARY KEY | — | 迁移名（含日期，便于阅读） |

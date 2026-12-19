@@ -419,18 +419,19 @@ func TestAnyTaskSubscribesPipeline(t *testing.T) {
 		"an active pipeline subscriber must enable CI polling")
 }
 
-// TestAnyTaskSubscribesPipeline_KindScopedSpellingIsNotEnough: a pipeline is a
-// repository-level event, so the PR-scoped spelling (accepted for backward
-// compatibility) must NOT turn CI polling on — it can never match.
-func TestAnyTaskSubscribesPipeline_KindScopedSpellingIsNotEnough(t *testing.T) {
+// TestAnyTaskSubscribesPipeline_KindScopedSpellingIsRejected: a pipeline is a
+// repository-level event, so the PR-scoped spelling can never match. It was
+// accepted while the event was retired and is now rewritten to the bare form by
+// the startup migration, so a new subscription spelling it is rejected outright.
+func TestAnyTaskSubscribesPipeline_KindScopedSpellingIsRejected(t *testing.T) {
 	setupSchedulerDB(t)
 	sched := service.NewScheduler()
 
-	require.NoError(t, sched.AddTask(&model.ScheduledTask{
+	err := sched.AddTask(&model.ScheduledTask{
 		ProjectPath: "/proj", Name: "t", Status: "active",
 		TriggerMode: "event", EventTypes: "pr.pipeline_done",
-	}))
-
+	})
+	require.Error(t, err, "the retired PR-scoped spelling must be rejected")
 	assert.False(t, service.AnyTaskSubscribesPipelineForTest(),
-		"the legacy PR-scoped spelling is not offered and must not enable polling")
+		"a rejected task cannot enable CI polling")
 }

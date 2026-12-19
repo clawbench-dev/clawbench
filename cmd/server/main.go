@@ -31,6 +31,7 @@ import (
 	"clawbench/internal/agentstore"
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
+	"clawbench/internal/bootmigrate"
 	"clawbench/internal/cfgmigrate"
 	"clawbench/internal/cfgwrite"
 	"clawbench/internal/cli"
@@ -969,10 +970,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		os.Exit(runGenerateCert())
 	}
 
-	// Warn about legacy BinDir layout if detected
-	if cliDataDir == "" {
-		startup.CheckLegacyLayout(model.BinDir, model.DataDir)
-	}
+	// Start-up file conversions: legacy data-dir layout move and the master key
+	// file format. Must run before the config is read and before any credential
+	// is touched (see internal/bootmigrate).
+	bootmigrate.RunFiles(model.BinDir, model.DataDir, cliDataDir == "")
 
 	// Record the running binary's path under the data directory.
 	//
@@ -1019,7 +1020,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// config_version; a failure only logs — the server still starts with
 		// whatever the typed unmarshal produced below.
 		if !cfgmigrate.IsClean(rawConfigMap) {
-			if cfgmigrate.Clean(rawConfigMap) {
+			if bootmigrate.CleanConfig(rawConfigMap) {
 				if werr := cfgwrite.WriteRaw(rawConfigMap); werr != nil {
 					slog.Warn("config cleanup could not be written back; old keys stay on disk",
 						"path", configPath, "err", werr)

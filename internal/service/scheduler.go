@@ -836,10 +836,9 @@ func (s *Scheduler) UpdateTask(task *model.ScheduledTask) error {
 //
 // An event is identified by BOTH the item kind and the transition, so "a new
 // issue" and "a new PR" are distinct triggers. Keys are "<kind>.<transition>",
-// e.g. "issue.opened", "pr.merged".
-//
-// A bare legacy key ("opened") is still accepted and matches EITHER kind, so
-// tasks stored before the split keep working without a migration.
+// e.g. "issue.opened", "pr.merged". Tasks stored before the split carried the
+// bare transition ("opened"); those are rewritten once by the startup DB
+// migration MigrateForgeEventKeys, so the matcher only knows this vocabulary.
 const (
 	forgeEventKindIssue = "issue"
 	forgeEventKindPR    = "pr"
@@ -863,40 +862,21 @@ var forgeEventTransitions = map[string][]string{
 // key (e.g. "pipeline_done") and matched only against the bare key.
 var forgeRepoTargetedTransitions = []string{"pipeline_done"}
 
-// forgeRetiredEventTypes are accepted but no longer offered.
-//
-// Empty today: pipeline_done was the last retired type and is now a real,
-// derivable event. The mechanism is kept because a future event type may need
-// to be withdrawn without invalidating tasks that already store it.
-var forgeRetiredEventTypes = []string{}
-
 // forgeEventKey builds the canonical kind-scoped subscription key.
 func forgeEventKey(kind, transition string) string { return kind + "." + transition }
 
 // validForgeEventTypes is the set of event types an event task may subscribe to:
-// every kind-scoped key, the bare legacy keys, and the repository-targeted
-// events.
+// every kind-scoped key, plus the repository-targeted events (bare by design —
+// a pipeline run belongs to no issue or PR).
 var validForgeEventTypes = func() map[string]bool {
 	out := make(map[string]bool)
 	for kind, transitions := range forgeEventTransitions {
 		for _, tr := range transitions {
 			out[forgeEventKey(kind, tr)] = true
-			// The bare form is the pre-split spelling; it stays valid so an
-			// existing task is not rejected on its next edit.
-			out[tr] = true
 		}
 	}
 	for _, tr := range forgeRepoTargetedTransitions {
 		out[tr] = true
-		// "pr.pipeline_done" was accepted while the event was retired, so a task
-		// that stored that spelling must keep validating — the editor offers no
-		// checkbox for it, and rejecting on save would strand the user with a
-		// task they cannot fix from the UI. It is NOT offered.
-		out[forgeEventKey(forgeEventKindPR, tr)] = true
-	}
-	for _, tr := range forgeRetiredEventTypes {
-		out[tr] = true
-		out[forgeEventKey(forgeEventKindPR, tr)] = true
 	}
 	return out
 }()

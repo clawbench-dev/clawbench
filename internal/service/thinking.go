@@ -3,11 +3,11 @@ package service
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"clawbench/internal/chatcontent"
 	"clawbench/internal/store"
 
 	"clawbench/internal/model"
@@ -366,82 +366,23 @@ func GetThinkingBySessionAll(sessionID string) ([]ThinkingRecord, error) {
 	return readThinkingRows(rows)
 }
 
-// slimThinkingInContent parses content JSON, extracts thinking block text into
-// ThinkingRecord entries, and rewrites the content with slim thinking blocks
-// ({type:"thinking", think_id, done} — text removed).
-//
-// think_id handling:
-//   - Block without think_id: a fresh ID is generated and the text extracted.
-//   - Block with think_id (already slimmed, or pre-assigned by the periodic
-//     flush in SessionExecutor): the ID is reused and any text still present is
-//     extracted so the final text (after MergeConsecutiveThinkingBlocks
-//     concatenation) overwrites the periodic-flush rows.
-//
-// Thinking blocks without text are slimmed too (think_id assigned, no record);
-// if nothing changed, returns content unchanged with empty records.
+// slimThinkingInContent extracts thinking block text out of content JSON and
+// rewrites the content to the slim shape, returning the extracted records.
+// The parsing lives in internal/chatcontent so the start-up migration and this
+// path slim a message the same way.
 func slimThinkingInContent(content string) (string, []ThinkingRecord, error) {
-	var wrapper map[string]any
-	if err := json.Unmarshal([]byte(content), &wrapper); err != nil {
-		return content, nil, fmt.Errorf("slimThinkingInContent: unmarshal: %w", err)
-	}
-	blocksRaw, ok := wrapper[contentKeyBlocks].([]any)
-	if !ok {
-		return content, nil, nil
-	}
-	var records []ThinkingRecord
-	changed := false
-	for i := range blocksRaw {
-		block, ok := blocksRaw[i].(map[string]any)
-		if !ok || block[contentKeyType] != blockTypeThinking {
-			continue
-		}
-		text, _ := block["text"].(string)
-		thinkID, hasID := block["think_id"].(string)
-		if !hasID || thinkID == "" {
-			thinkID = generateThinkingID()
-			block["think_id"] = thinkID
-			changed = true
-		}
-		delete(block, "text")
-		// Extract text whenever present — even for a pre-existing think_id — so
-		// the final (possibly merged) text overwrites periodic-flush rows.
-		if text != "" {
-			records = append(records, ThinkingRecord{ThinkID: thinkID, Text: text})
-			changed = true
-		}
-		// A slim marker must never claim to be in-progress. The frontend renders
-		// `{think_id, done:false}` with no text as a perpetual spinner ("输出中")
-		// that never emits anything — the text was just moved to chat_thinking,
-		// so nothing will ever arrive to finish it. Every caller of this function
-		// is a terminal path (Finalize, orphan cleanup, the forced shutdown
-		// flush, and the steer split's "before" half), where no thinking block
-		// can still be running, so the flag is both safe and truthful here.
-		// Leaving it false is what produced ~181k stale `done:false` markers in
-		// production, each of which rendered as a headless spinner once the
-		// frontend adopted the DB row on a session switch.
-		if done, _ := block["done"].(bool); !done {
-			block["done"] = true
-			changed = true
-		}
-		// The in_progress flag is a STREAMING-ROW-only signal (see
-		// ContentBlock.InProgress): it tells the frontend "this block still has
-		// deltas coming, lazy-load the prefix instead of showing a finished
-		// chip". On a terminal path the block is over by definition, so the flag
-		// must be cleared — leaving it set would make a finalized reply look
-		// like it is still streaming.
-		if inProgress, _ := block["in_progress"].(bool); inProgress {
-			delete(block, "in_progress")
-			changed = true
-		}
-	}
-	if !changed {
-		return content, nil, nil
-	}
-	slim, err := json.Marshal(wrapper)
+	slim, texts, err := chatcontent.SlimThinking(content)
 	if err != nil {
-		return content, nil, fmt.Errorf("slimThinkingInContent: marshal: %w", err)
+		return content, nil, fmt.Errorf("slimThinkingInContent: %w", err)
 	}
-	return string(slim), records, nil
+	if len(texts) == 0 {
+		return slim, nil, nil
+	}
+	records := make([]ThinkingRecord, 0, len(texts))
+	for _, t := range texts {
+		records = append(records, ThinkingRecord{ThinkID: t.ThinkID, Text: t.Text})
+	}
+	return slim, records, nil
 }
 
 // persistThinkingToDB slims thinking text out of the DB content into chat_thinking.
