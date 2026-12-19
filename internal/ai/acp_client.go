@@ -304,6 +304,11 @@ func (c *ClawBenchACPClient) GetAndClearLoadSessionBuf() []acp.SessionNotificati
 	buf := c.loadSessionBuf
 	c.loadSessionBuf = nil
 	c.loadSessionBufMu.Unlock()
+	if merge := newToolOutputMerger(c.connRef); merge != nil {
+		for i := range buf {
+			buf[i].Update = merge(buf[i].Update)
+		}
+	}
 	return buf
 }
 
