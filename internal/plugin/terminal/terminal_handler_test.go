@@ -32,6 +32,7 @@ func TestTerminalStatusRouteRequiresAuth(t *testing.T) {
 	})
 
 	model.SessionToken = "test-token"
+	model.CookieToken = "test-token"
 	SetTerminalManager(nil)
 
 	mux := http.NewServeMux()

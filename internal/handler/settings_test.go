@@ -174,6 +174,7 @@ func TestServeConfig_Get_Unauthorized(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = "test-token"
+	model.CookieToken = "test-token"
 
 	req := newRequest(t, http.MethodGet, "/api/config", nil)
 	w := callHandler(middleware.Auth(ServeConfig), req)
@@ -2428,6 +2429,7 @@ func TestServeConfigPassword_WithAutoPasswordFile(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -2492,6 +2494,7 @@ func TestServeConfigPassword_RemoteAddrNoPort(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash

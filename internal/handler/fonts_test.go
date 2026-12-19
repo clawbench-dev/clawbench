@@ -83,6 +83,7 @@ func TestServeFontsList_Unauthorized(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = "test-token"
+	model.CookieToken = "test-token"
 	req := httptest.NewRequest(http.MethodGet, "/api/fonts/list", http.NoBody)
 	w := callHandlerWithAuth(ServeFontsList, req)
 
@@ -153,6 +154,7 @@ func TestServeFontFile_Unauthorized(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = "test-token"
+	model.CookieToken = "test-token"
 	req := httptest.NewRequest(http.MethodGet, "/api/fonts/file?name=x.ttf", http.NoBody)
 	w := callHandlerWithAuth(ServeFontFile, req)
 

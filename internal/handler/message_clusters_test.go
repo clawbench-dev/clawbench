@@ -388,6 +388,7 @@ func TestMessageClustersRouteRequiresAuth(t *testing.T) {
 	t.Cleanup(func() { model.SessionToken = origToken })
 
 	model.SessionToken = "test-token"
+	model.CookieToken = "test-token"
 
 	mux := http.NewServeMux()
 	RegisterRoutes(mux)
