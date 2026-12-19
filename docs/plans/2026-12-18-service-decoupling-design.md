@@ -441,3 +441,71 @@ handler 改成调 service，8 个文件从白名单里删掉：
 
 批次 1~5 全部完成。剩下的是文档里「不搬的部分」列出的几块（session/chat/group、
 forge、session_runtime），以及更早提过的前端 `App.vue` 拆分。
+
+---
+
+## 收尾：新包覆盖率、死代码、共用测试夹具（2026-12-19）
+
+三件收尾工作，每件都不动生产行为。
+
+### 1. 两个新包的包内测试
+
+Go 的覆盖率按包统计，跨包测试不进 profile。`sharestore` / `builtintask` 的测试留在
+`internal/service` 和 `internal/livenotes`，所以两个包自己量出来不到 80%：
+
+| 包 | 改前 | 改后 | 新覆盖的函数 |
+|---|---|---|---|
+| `internal/sharestore` | 74.8% | 86.4% | `UpdateShareSecurity`、`MigrateSessionSharesToIDOnly` |
+| `internal/builtintask` | 72.6% | 87.1% | `BuiltinAgentAvailableErr`、`BuiltinAgentAvailable`、`RunBuiltinAgentTaskStats` |
+
+新增 `internal/sharestore/security_update_test.go`（`UpdateShareSecurity` 的 file /
+session / meeting 三种 kind、空 token、未知 token、未知 kind）、
+`internal/sharestore/session_shares_migrate_test.go`（重建表：列没了、行丢了、
+索引回来了、唯一约束还生效）、`internal/builtintask/task_available_test.go`
+（三种不可用原因、provider 限定 model 跳过绑定校验、stats 入口的计数与事件、
+`contextWindowFor` 的覆盖与回落，外加一条 `BuiltinAgentID` 常量漂移测试）。
+
+### 2. 删掉 7 个没人调的委托函数
+
+`internal/service/session_reads_aliases.go` 里的 16 个导出里有 7 个全仓零调用
+（`GetSessionFullInfoAny`、`GetExternalSessionID`、`GetSessionTitleRenamed`、
+`GetSessionTitlesBatch`、`GetMessagesBySessionIDRaw`、`...IncludingStreaming`、
+`...After`）——上一轮把调用方都改成直接引 `internal/store` 之后就没人用了。
+删完剩 9 个（`SessionInfo` 类型 + 7 个 handler 真在用的查询）。文件从 95 行降到 60 行。
+
+### 3. 新建 `internal/testfixtures`，合并 8 个重复夹具
+
+拆包之后，每个包的测试文件里都抄了一份同样的夹具：
+
+| 夹具 | 原份数 | 现处 |
+|---|---|---|
+| `withAgentMap` | 3 | `testfixtures.WithAgentMap` |
+| `withBuiltinAgent` | 4（3 份同义，handler 那份签名不同留下） | `testfixtures.WithBuiltinAgent` |
+| `withLanguage` / `resolveCanon` / `getTableColumns` | 各 2 | `testfixtures.WithLanguage` / `ResolveCanon` / `TableColumns` |
+| `setupShareTTLDB` / `withShareTTL` | 各 2 | `testfixtures.ShareTTLDB` / `WithShareTTL` |
+| `setupGroupDB` | 2 | `testfixtures.GroupDB`（livenotes 留 4 行包装：它要先装 noop 迁移钩子） |
+| `setupMailDB` | 2 | `testfixtures.MailDB` |
+| `InitInMemoryDB` | 1，但在 `internal/service/testutil.go` 里（service 的生产文件装着只给测试用的函数） | `testfixtures.InMemoryDB`，`testutil.go` 删除 |
+
+新包 355 行（`testfixtures.go` 230 + `db.go` 125），只被 `_test.go` 引用，已按
+`handlertest` 的先例加进 `scripts/check-go-coverage.sh` 的豁免清单。
+
+三处有意的例外：
+
+- `internal/builtintask` 有自己的 `BuiltinAgentID` 常量（`builtintask` 的测试要用
+  `testfixtures`，反向 import 会成环），`testfixtures.BuiltinAgentID` 镜像它，
+  并在 `internal/builtintask` 补了一条漂移测试钉住两者相等。
+- `handler` 的 `withBuiltinAgent` 是另一个夹具（签名不同，验的是模型列表），没动。
+- `mailwork` 的 `mailDefaultBodyPrefetch` 常量随夹具一起失去唯一引用，删掉。
+
+**没有合并的**：`fakeMailClient`（service 与 mailwork 各一份，约 200 行）——它的
+字段名是包内的（`f.headers` / `f.raw` … 149 处访问），搬出去要改所有调用点，
+留作 follow-up。
+
+**验证**：`go build ./...`、`go vet ./...` 全过；`go test` 通过 `internal/service`
+（210s）、`internal/handler`（158s）、`internal/livenotes`、`internal/mailwork`、
+`internal/sharestore`、`internal/builtintask`、`internal/archguard`、`internal/plugin/...`、
+`cmd/...`、`internal/appagents`；`golangci-lint` 在改动包上 0 issue。
+
+**统计**：`internal/service` 107 个生产文件 / 46982 行，冻结名单 85 行。新增
+`internal/testfixtures`（2 个文件 / 355 行）。
