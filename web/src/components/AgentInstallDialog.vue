@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div ref="overlayRef" tabindex="-1" class="install-overlay" @click.self="handleOverlayClick" @keydown.escape="handleEscape">
+    <div v-if="panelActive" ref="overlayRef" tabindex="-1" class="install-overlay" @click.self="handleOverlayClick" @keydown.escape="handleEscape">
       <div class="install-box">
         <div class="install-title">
           <span class="install-title-icon"><PackagePlus :size="16" /></span>
@@ -79,12 +79,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PackagePlus } from 'lucide-vue-next'
 import CopyButton from '@/components/common/CopyButton.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { useAgentInstall, type AgentInstallResponse } from '@/composables/useAgentInstall'
 import '@/assets/modal-footer-btn.css'
 
@@ -103,7 +104,14 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const overlayRef = ref<HTMLDivElement | null>(null)
+const { active: panelActive } = useTabPanelScope()
 let unregisterBack: (() => void) | null = null
+
+// Teleported overlays survive TabPanel's v-show; hide immediately and tell the
+// owning settings page to clear its open state when its tab goes inactive.
+watch(panelActive, (active) => {
+  if (!active) emit('close')
+}, { flush: 'post', immediate: true })
 
 const { installing, error, result, run } = useAgentInstall()
 
@@ -142,10 +150,12 @@ async function startInstall() {
 
 onMounted(() => {
   // Focus the overlay so Escape key works immediately (same as BottomSheet/ModalDialog).
-  nextTick(() => overlayRef.value?.focus())
+  if (panelActive.value) nextTick(() => overlayRef.value?.focus())
   unregisterBack = registerBackHandler({
     id: 'agent-install-dialog',
-    canGoBack: () => true,
+    // Once the owning tab is inactive the dialog is hidden; a handler that
+    // still returned true would swallow the back key on the new tab.
+    canGoBack: () => panelActive.value,
     goBack: () => emit('close'),
     priority: PRIORITY_OVERLAY,
   })

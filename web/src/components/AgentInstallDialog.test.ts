@@ -1,7 +1,9 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
+import TabPanel from '@/components/common/TabPanel.vue'
 
 const mockRegisterBackHandler = vi.fn((_: unknown) => vi.fn())
 const mockInstallBackend = vi.fn()
@@ -101,7 +103,11 @@ beforeEach(() => {
   })
 })
 
+let scopedWrapper: VueWrapper<any> | null = null
+
 afterEach(() => {
+  scopedWrapper?.unmount()
+  scopedWrapper = null
   document.body.innerHTML = ''
   vi.clearAllMocks()
   vi.useRealTimers()
@@ -342,6 +348,96 @@ describe('AgentInstallDialog', () => {
       await flushPromises()
 
       expect(writeText).toHaveBeenCalledWith('npm install -g @anthropic-ai/claude-code')
+    })
+  })
+
+  describe('tab panel scope', () => {
+    it('hides and closes when its owning tab goes inactive', async () => {
+      const activeTab = ref('settings')
+      const open = ref(true)
+      const Host = defineComponent({
+        setup() {
+          return { activeTab, open }
+        },
+        render() {
+          return h(TabPanel, { tabId: 'settings', activeTab: activeTab.value }, () => open.value
+            ? h(AgentInstallDialog, {
+                backendId: 'claude',
+                backendName: 'Claude Code',
+                installCmd: 'npm install -g @anthropic-ai/claude-code',
+                onClose: () => { open.value = false },
+              })
+            : null)
+        },
+      })
+      scopedWrapper = mount(Host, { global: { plugins: [i18n] }, attachTo: document.body })
+      await nextTick()
+      expect(document.querySelector('.install-overlay')).toBeTruthy()
+
+      activeTab.value = 'chat'
+      await nextTick()
+      await nextTick()
+      expect(open.value).toBe(false)
+      expect(document.querySelector('.install-overlay')).toBeNull()
+    })
+
+    it('emits close immediately when mounted inside an inactive tab', async () => {
+      const activeTab = ref('settings')
+      const mounted = ref(false)
+      const closed = vi.fn()
+      const Host = defineComponent({
+        setup() {
+          return { activeTab, mounted }
+        },
+        render() {
+          return h(TabPanel, { tabId: 'settings', activeTab: activeTab.value }, () => mounted.value
+            ? [h(AgentInstallDialog, {
+                backendId: 'claude',
+                backendName: 'Claude Code',
+                installCmd: 'npm install -g @anthropic-ai/claude-code',
+                onClose: closed,
+              })]
+            : [])
+        },
+      })
+      scopedWrapper = mount(Host, { global: { plugins: [i18n] }, attachTo: document.body })
+      await nextTick()
+      activeTab.value = 'chat'
+      await nextTick()
+      mounted.value = true
+      await nextTick()
+      await nextTick()
+      expect(closed).toHaveBeenCalledTimes(1)
+      expect(document.querySelector('.install-overlay')).toBeNull()
+    })
+
+    it('declines the back handler while its owning tab is inactive', async () => {
+      const activeTab = ref('settings')
+      const Host = defineComponent({
+        setup() {
+          return { activeTab }
+        },
+        render() {
+          return h(TabPanel, { tabId: 'settings', activeTab: activeTab.value }, () => [
+            h(AgentInstallDialog, {
+              backendId: 'claude',
+              backendName: 'Claude Code',
+              installCmd: 'npm install -g @anthropic-ai/claude-code',
+              onClose: () => {},
+            }),
+          ])
+        },
+      })
+      scopedWrapper = mount(Host, { global: { plugins: [i18n] }, attachTo: document.body })
+      await nextTick()
+      const handler = mockRegisterBackHandler.mock.calls.at(-1)![0] as { canGoBack: () => boolean }
+      expect(handler.canGoBack()).toBe(true)
+
+      activeTab.value = 'chat'
+      await nextTick()
+      await nextTick()
+      expect(document.querySelector('.install-overlay')).toBeNull()
+      expect(handler.canGoBack()).toBe(false)
     })
   })
 

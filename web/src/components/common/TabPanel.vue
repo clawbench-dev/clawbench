@@ -23,7 +23,8 @@
 </template>
 
 <script setup>
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed, provide } from 'vue'
+import { TAB_PANEL_SCOPE } from '@/composables/tabPanelScope'
 
 const props = defineProps({
   tabId: {
@@ -42,6 +43,9 @@ const props = defineProps({
 })
 
 const isActive = computed(() => props.activeTab === props.tabId)
+// Teleported overlays (BottomSheet / ModalDialog) inject this scope and
+// auto-close when the panel is hidden with v-show. See composables/tabPanelScope.ts.
+provide(TAB_PANEL_SCOPE, { tabId: props.tabId, active: isActive })
 const everOpened = ref(false)
 
 watch(isActive, (val) => {

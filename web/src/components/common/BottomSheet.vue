@@ -2,7 +2,7 @@
   <Teleport to="body">
     <div
       v-if="everOpened"
-      v-show="open || leaving"
+      v-show="sheetOpen || leaving"
       ref="overlayRef"
       class="bs-overlay"
       :class="[{ 'bs-leaving': leaving, 'bs-instant': instant, 'bs-transparent-overlay': transparentOverlay, 'bs-overlay-fullscreen': fullscreen, 'bs-overlay-wide-auto': isWideScreen }, $attrs.class]"
@@ -72,6 +72,7 @@ import { X } from 'lucide-vue-next'
 import i18n from '@/i18n'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { getWideScreenState } from '@/composables/useWideScreenLayout'
+import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { nextDrawerId, pushDrawer, removeDrawer, drawerZOffset } from '@/utils/drawerStack'
 import '@/assets/modal-card.css'
 import '@/assets/modal-footer-btn.css'
@@ -126,6 +127,10 @@ const closeLabel = computed(() => i18n.global.t('common.close'))
 // Wide-screen detection mirrors useWideScreenLayout (physical-width aware, so
 // high-DPR tablets in landscape are constrained even when CSS width < 1024px).
 const { isWideScreen } = getWideScreenState()
+const { active: panelActive } = useTabPanelScope()
+// A teleported sheet must never stay visible once its owning tab panel is
+// hidden by v-show. Gating here makes every drawer tab-safe by construction.
+const sheetOpen = computed(() => props.open && panelActive.value)
 
 const leaving = ref(false)
 const everOpened = ref(false)
@@ -146,7 +151,14 @@ let unregisterBack = null
 /** This drawer's z-index offset within the overlay band. */
 const openOrder = drawerZOffset(instanceSeq)
 
-watch(() => props.open, (val) => {
+// When the owning panel goes inactive while the sheet is still open, close its
+// state so it does not pop back up when the user returns to that tab. Post-flush
+// so useTabDrawer(autoRestore: true) callers have already lowered props.open.
+watch([() => props.open, panelActive], ([open, active]) => {
+  if (open && !active && !props.closeGuard) emit('close')
+}, { flush: 'post', immediate: true })
+
+watch(sheetOpen, (val) => {
   clearTimeout(leaveTimer)
   if (val) {
     everOpened.value = true
@@ -184,7 +196,7 @@ watch(() => props.closeGuard, (guard) => {
   if (guard && unregisterBack) {
     unregisterBack()
     unregisterBack = null
-  } else if (!guard && props.open && !unregisterBack) {
+  } else if (!guard && sheetOpen.value && !unregisterBack) {
     registerDrawerBackHandler()
   }
 })
@@ -194,7 +206,7 @@ function registerDrawerBackHandler() {
   const priority = PRIORITY_OVERLAY + instanceSeq * 0.001
   unregisterBack = registerBackHandler({
     id,
-    canGoBack: () => props.open && !leaving.value,
+    canGoBack: () => sheetOpen.value && !leaving.value,
     goBack: () => {
       // Drill-down drawers may customize the back gesture to emit an event
       // (e.g. "back") that returns to the parent drawer instead of closing.

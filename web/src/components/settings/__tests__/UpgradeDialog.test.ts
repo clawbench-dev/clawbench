@@ -1,8 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount, VueWrapper } from '@vue/test-utils'
-import { nextTick, ref, reactive } from 'vue'
+import { defineComponent, h, nextTick, ref, reactive } from 'vue'
 import { createI18n } from 'vue-i18n'
 import UpgradeDialog from '@/components/settings/UpgradeDialog.vue'
+import TabPanel from '@/components/common/TabPanel.vue'
 
 const i18n = createI18n({
   legacy: false,
@@ -126,6 +127,7 @@ let wrapper: VueWrapper | null = null
 let host: HTMLDivElement | null = null
 
 afterEach(() => {
+  vi.useRealTimers()
   if (wrapper) {
     wrapper.unmount()
     wrapper = null
@@ -778,6 +780,75 @@ describe('UpgradeDialog', () => {
       ;(wrapper!.vm as any).show()
       await nextTick()
       expect($('.ug-cancel')!.textContent).toBe('取消')
+    })
+  })
+
+  describe('tab panel scope', () => {
+    it('hides and closes when its owning tab panel goes inactive', async () => {
+      vi.useFakeTimers()
+      const activeTab = ref('settings')
+      const Host = defineComponent({
+        setup() {
+          return { activeTab }
+        },
+        render() {
+          return h(TabPanel, { tabId: 'settings', activeTab: activeTab.value }, () => [
+            h(UpgradeDialog),
+          ])
+        },
+      })
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      wrapper = mount(Host, {
+        attachTo: host,
+        global: { plugins: [i18n] },
+      })
+      ;(wrapper.findComponent(UpgradeDialog).vm as any).show()
+      await nextTick()
+      expect($('.ug-overlay')).toBeTruthy()
+
+      activeTab.value = 'chat'
+      await nextTick()
+      vi.advanceTimersByTime(300)
+      await nextTick()
+      expect($('.ug-overlay')).toBeFalsy()
+
+      activeTab.value = 'settings'
+      await nextTick()
+      await nextTick()
+      expect($('.ug-overlay')).toBeFalsy()
+    })
+
+    it('does not appear when show() is called while its owning tab is inactive', async () => {
+      const activeTab = ref('settings')
+      const Host = defineComponent({
+        setup() {
+          return { activeTab }
+        },
+        render() {
+          return h(TabPanel, { tabId: 'settings', activeTab: activeTab.value }, () => [
+            h(UpgradeDialog),
+          ])
+        },
+      })
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      wrapper = mount(Host, {
+        attachTo: host,
+        global: { plugins: [i18n] },
+      })
+      await nextTick()
+      activeTab.value = 'chat'
+      await nextTick()
+      ;(wrapper.findComponent(UpgradeDialog).vm as any).show()
+      await nextTick()
+      await nextTick()
+      expect($('.ug-overlay')).toBeFalsy()
+
+      activeTab.value = 'settings'
+      await nextTick()
+      await nextTick()
+      expect($('.ug-overlay')).toBeFalsy()
     })
   })
 })

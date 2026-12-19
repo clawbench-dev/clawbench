@@ -181,6 +181,13 @@
 
                 <!-- File View Tab (opened file preview) -->
                 <TabPanel tabId="view" :activeTab="leftPanelActive" :noHeader="true">
+                  <!-- Lives inside the view tab scope so leaving the tab hides
+                       and closes the teleported dialog (TabPanel scope). -->
+                  <ShareLinkDialog
+                    :open="shareLinkOpen"
+                    :file="currentFile"
+                    @close="shareLinkOpen = false"
+                  />
                   <div class="view-panel">
                     <FileOverlay
                       v-if="fileNav.overlayOpen.value"
@@ -581,12 +588,6 @@
         @close="projectDialogOpen = false"
       />
 
-      <ShareLinkDialog
-        :open="shareLinkOpen"
-        :file="currentFile"
-        @close="shareLinkOpen = false"
-      />
-
       <FileDetailsDrawer
         :file="currentFile"
         :open="detailsDrawer.effectiveOpen.value && fileNav.overlayOpen.value"
@@ -965,6 +966,7 @@ import { installInertPathClick } from './utils/inertPathClick'
 import { useLocalhostUrlClickHandler } from './composables/useLocalhostAnnotation'
 import { installExternalLinkClick } from './utils/externalLinkClick'
 import { closeInertPathPicker } from './composables/useInertPathPicker'
+import { closeCommitDetailPopover } from './composables/useCommitDetailPopover'
 import { openFilePath } from './composables/useFilePathAnnotation'
 import { parseLineRanges, flattenLineNumbers } from './utils/lineRanges.ts'
 import { refreshCurrentFile } from './composables/useFileRefresh.ts'
@@ -1880,7 +1882,9 @@ function switchTab(tab: string, force = false) {
     // restore a tab programmatically on cold start / project switch, where
     // expanding would override a column the user had hidden.
     setLeftCollapsed(false)
+    const previous = leftTab.value
     switchLeftTab(tab)
+    if (leftTab.value !== previous) dismissRootTransientOverlays()
     return
   }
   // Directory jumps must still run the browse activation side effects even
@@ -1890,12 +1894,12 @@ function switchTab(tab: string, force = false) {
   activeTab.value = tab
   // Auto-close all drawers not belonging to the new tab
   onTabSwitch(tab)
-  // The inert-path picker is deliberately NOT tab-scoped (an inert chip can be
-  // clicked in any tab, so gating it on one tab id would hide the panel
-  // elsewhere). Closing it on every tab switch is the replacement for that
-  // scoping: a picker left open would otherwise float over the new panel, since
-  // BottomSheet teleports to <body>.
-  closeInertPathPicker()
+  // Root-level transient overlays (session picker, translate sheet, inert-path
+  // picker, commit detail card) are outside any TabPanel's provide scope, so
+  // they must be dismissed explicitly on a real tab switch. Called here and in
+  // the wide branch below, NOT from a watcher on `currentPanelTab`: layout
+  // transitions also change that computed and must not close user overlays.
+  dismissRootTransientOverlays()
   // Plugin-specific "load on open" work lives in each plugin.ts. `enter` is
   // idempotent and owes the previous tab its `onLeave`, so the two call sites
   // (this one and the wide layout's side effects) cannot double-run or skip it.
@@ -3075,6 +3079,21 @@ const { pickerOpen: sessionPickerOpen } = usePendingTarget()
 // draft still being composed). The picker uses it to drop the "add and open"
 // arrow, which has no meaning when nothing is being delivered.
 const pickerIntent = usePickerIntent()
+
+// Root-level transient overlays are outside any TabPanel's provide scope, so
+// real tab switches dismiss them explicitly (called from `switchTab`, for both
+// the narrow `activeTab` branch and the wide `leftTab` branch). Keep this out
+// of a `currentPanelTab` watcher: layout transitions (narrow↔wide) change that
+// computed without the user leaving the surface they were on. Root prompts that
+// intentionally span tabs (project dialog, upgrade prompt, meeting stage) are
+// deliberately not in this list. QuoteQuestionBar is also left alone: it is
+// pinned while composing a comment and closes itself on outside pointerdown.
+function dismissRootTransientOverlays() {
+  cancelTarget()
+  quoteQuestion.nativeTranslateText.value = ''
+  closeInertPathPicker()
+  closeCommitDetailPopover()
+}
 const sessionDrawerRef = ref<InstanceType<typeof SessionDrawer> | null>(null)
 const sessionSidebarRef = ref<InstanceType<typeof SessionSidebar> | null>(null)
 const chatPanelContentRef = ref<InstanceType<typeof ChatPanelContent> | null>(null)

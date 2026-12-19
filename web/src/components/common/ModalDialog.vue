@@ -2,7 +2,7 @@
   <Teleport to="body">
     <div
       v-if="everOpened"
-      v-show="open || leaving"
+      v-show="dialogOpen || leaving"
       ref="overlayRef"
       class="modal-overlay"
       :class="{ 'modal-leaving': leaving }"
@@ -56,6 +56,7 @@ import { X } from 'lucide-vue-next'
 import i18n from '@/i18n'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { pushEscapeLayer } from '@/utils/escapeStack'
+import { useTabPanelScope } from '@/composables/tabPanelScope'
 import '@/assets/modal-card.css'
 import '@/assets/modal-footer-btn.css'
 
@@ -84,6 +85,11 @@ const emit = defineEmits(['close'])
 
 const closeLabel = computed(() => i18n.global.t('common.close'))
 
+const { active: panelActive } = useTabPanelScope()
+// Teleported dialog inside a v-show tab panel: hide/close when the panel is
+// inactive, same contract as BottomSheet.
+const dialogOpen = computed(() => props.open && panelActive.value)
+
 const leaving = ref(false)
 const everOpened = ref(false)
 const overlayRef = ref(null)
@@ -107,7 +113,7 @@ function registerBack() {
   if (unregisterBack) return
   unregisterBack = registerBackHandler({
     id: 'modal-dialog',
-    canGoBack: () => props.open && !leaving.value,
+    canGoBack: () => dialogOpen.value && !leaving.value,
     goBack: () => handleClose(),
     priority: BACK_PRIORITY,
   })
@@ -136,7 +142,11 @@ function releaseEscapeLayer() {
   releaseEscape = null
 }
 
-watch(() => props.open, (val) => {
+watch([() => props.open, panelActive], ([open, active]) => {
+  if (open && !active) emit('close')
+}, { flush: 'post', immediate: true })
+
+watch(dialogOpen, (val) => {
   clearTimeout(leaveTimer)
   if (val) {
     everOpened.value = true
