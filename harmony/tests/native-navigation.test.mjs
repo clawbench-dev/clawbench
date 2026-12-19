@@ -56,7 +56,7 @@ function localRequest(url, password = 'fixture-password') {
   return request(url, { kind: 'plain', value: password });
 }
 
-function host({ local = false, passwordWait, snapshotWait, connections = new Map() } = {}) {
+function host({ local = false, passwordWait, snapshotWait, connections = new Map(), now = Date.now } = {}) {
   const passwordCalls = [];
   const networkCalls = [];
   const saved = [];
@@ -70,6 +70,7 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
   let nextUuid = 0;
   const { Navigation, ConnectionFailure } = runInNewContext(code, {
     isTrustedAppUrl, parseServerAddress, APP_VERSION, isLocalLoginPage, portBrowserUrl, Error,
+    Date: { now },
     NativeFailure, nativeMessage, formatNativeError, loopbackUrl,
     SandboxSession: class {
       constructor(url) { this.url = url; }
@@ -87,7 +88,7 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
   });
   const instance = new Navigation();
   Object.assign(instance, {
-    connectionId: 1, documentId: 1, loginEpoch: 1,
+    connectionId: 1, documentId: 1, loginEpoch: 1, lastUnhandledBack: 0,
     showWeb: !local, activeUrl: 'https://current.example', activePassword: '',
     foreground: true, ports: [], loginPorts: [], pendingLoginError: '', pendingLoginCode: '',
     browser: { back: () => false, foreground() {} },
@@ -668,40 +669,119 @@ test('both current native entry points still complete the real connection flow',
   assert.equal(local.replies.length, 0);
 });
 
-test('a late back-key result or failure cannot navigate a newer document', async () => {
+function watchBackOutcome(instance) {
+  const actions = [];
+  instance.showConnection = () => { actions.push('login'); };
+  instance.context = () => ({ async terminateSelf() { actions.push('exit'); } });
+  instance.getUIContext = () => ({
+    getPromptAction: () => ({ showToast: ({ message }) => actions.push(message) })
+  });
+  return actions;
+}
+
+function workbenchBack(instance, listener) {
+  const window = new EventTarget();
+  // A stale value must not count as confirmation when the current page does not respond.
+  window.__clawbenchBackHandled = false;
+  if (listener) window.addEventListener('clawbench-back-press', () => listener(window));
+  instance.controller.runJavaScript = async script => String(runInNewContext(script, { window, CustomEvent }));
+}
+
+async function pressBack(instance) {
+  assert.equal(instance.onBackPress(), true);
+  await tick();
+  assert.equal(instance.backInFlight, false);
+}
+
+test('the workbench hint and exit confirmation take exactly two presses without visiting login', async () => {
+  const { instance } = host();
+  const actions = watchBackOutcome(instance);
+  let handled = true;
+  workbenchBack(instance, window => {
+    window.__clawbenchBackHandled = handled;
+    handled = false;
+  });
+  await pressBack(instance);
+  assert.deepEqual(actions, []);
+  await pressBack(instance);
+  assert.deepEqual(actions, ['exit']);
+  assert.equal(instance.showWeb, true);
+});
+
+test('a late back-key result or failure cannot exit after the page or foreground changes', async () => {
   for (const fail of [false, true]) {
     for (const invalidate of [
       instance => { instance.connectionId++; },
       instance => { instance.documentId++; },
       instance => { instance.loginEpoch++; },
-      instance => { instance.showWeb = false; }
+      instance => { instance.showWeb = false; },
+      instance => { instance.foreground = false; }
     ]) {
       const h = host();
       const back = deferred();
       h.instance.controller.runJavaScript = () => back.promise;
-      let navigations = 0;
-      h.instance.showConnection = () => { navigations++; };
-      h.instance.lastBack = Date.now();
+      const actions = watchBackOutcome(h.instance);
+      h.instance.lastUnhandledBack = Date.now();
       assert.equal(h.instance.onBackPress(), true);
       invalidate(h.instance);
       if (fail) back.reject(new Error('Old controller disposed'));
       else back.resolve('false');
       await tick();
-      assert.equal(navigations, 0);
+      assert.deepEqual(actions, []);
       assert.equal(h.instance.backInFlight, false);
     }
   }
 });
 
-test('a current failed back-key dispatch still returns to the server list', async () => {
-  const h = host();
-  h.instance.controller.runJavaScript = async () => { throw new Error('Renderer unavailable'); };
-  let navigations = 0;
-  h.instance.showConnection = () => { navigations++; };
-  assert.equal(h.instance.onBackPress(), true);
-  await tick();
-  assert.equal(navigations, 1);
-  assert.equal(h.instance.backInFlight, false);
+test('a missing workbench listener or a failed dispatch falls back to native double-back exit', async () => {
+  for (const fail of [false, true]) {
+    const { instance } = host();
+    const hint = nativeMessage('back_again_to_exit', 'en');
+    const actions = watchBackOutcome(instance);
+    if (fail) {
+      instance.controller.runJavaScript = async () => { throw new Error('Renderer unavailable'); };
+    } else {
+      workbenchBack(instance);
+    }
+    await pressBack(instance);
+    assert.deepEqual(actions, [hint]);
+    await pressBack(instance);
+    assert.deepEqual(actions, [hint, 'exit']);
+  }
+});
+
+test('native exit confirmation expires and is cleared when the workbench handles Back', async () => {
+  let time = 10000;
+  const { instance } = host({ now: () => time });
+  const hint = nativeMessage('back_again_to_exit', 'en');
+  const actions = watchBackOutcome(instance);
+  workbenchBack(instance);
+  await pressBack(instance);
+  time += 2000;
+  await pressBack(instance);
+  assert.deepEqual(actions, [hint, hint]);
+  workbenchBack(instance, window => { window.__clawbenchBackHandled = true; });
+  await pressBack(instance);
+  workbenchBack(instance);
+  await pressBack(instance);
+  assert.deepEqual(actions, [hint, hint, hint]);
+});
+
+test('the server list still closes its own dialogs and exits when at its root', async () => {
+  const { instance } = host({ local: true });
+  const actions = watchBackOutcome(instance);
+  instance.loginReady = true;
+  let dialogOpen = true;
+  instance.loginController.runJavaScript = async script => {
+    assert.equal(script, 'window.__clawbenchLoginBack()');
+    if (!dialogOpen) return 'false';
+    dialogOpen = false;
+    return 'true';
+  };
+  await pressBack(instance);
+  assert.deepEqual(actions, []);
+  await pressBack(instance);
+  assert.deepEqual(actions, ['exit']);
 });
 
 test('system back goes to the sandbox, then the visible tab, then the workbench', async () => {

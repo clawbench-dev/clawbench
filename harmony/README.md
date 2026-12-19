@@ -1,6 +1,8 @@
 # HarmonyOS 客户端（实验性）
 
-基于 ArkTS / ArkUI Stage 和 ArkWeb，复用安卓本地登录页及服务端 Vue 工作台。当前开发版 `0.2.17 / 217`，对齐上游 `v0.156.0`，客户端协议 `1`，沿用包名 `com.clawbench.harmony`，保留手机、平板和 `2in1` 的可安装范围。可从底栏打开内置浏览器、从端口映射打开沙箱，也可从系统选区菜单打开译文面板。Frozen 或进程结束后不保证通知送达。鸿蒙客户端仍为实验性支持。
+基于 ArkTS / ArkUI Stage 和 ArkWeb，复用安卓本地登录页及服务端 Vue 工作台。当前开发版 `0.2.18 / 218`，对齐上游 `v0.156.0`，客户端协议 `1`，沿用包名 `com.clawbench.harmony`，保留手机、平板和 `2in1` 的可安装范围。可从底栏打开内置浏览器、从端口映射打开沙箱，也可从系统选区菜单打开译文面板。Frozen 或进程结束后不保证通知送达。鸿蒙客户端仍为实验性支持。
+
+0.2.18 修复工作台根页面的系统返回手势：首次提示，2 秒内再次返回直接退出应用回到桌面，不再跳到登录页。弹窗、浏览器历史和沙箱仍优先处理各自的返回操作。只需升级 HAP，无需更新服务端。
 
 0.2.17 修复了上游 `v0.156.0` 原版工作台将浏览器入口显示为不可用的问题。升级 HAP 后即可识别内置浏览器，无需更新服务端前端。入口仍受服务端 `browser.enabled` 和用户的功能编排设置控制。
 
@@ -22,7 +24,7 @@
 ./scripts/build-harmonyos.ps1 -DevEcoRoot $env:DEVECO_ROOT
 ```
 
-也可以用 DevEco Studio 打开 `harmony/`。原始产物在 `harmony/entry/build/default/outputs/default/`，构建脚本直接导出根目录 `bulid-hap/ClawBench-0.2.17-unsigned.hap`，默认未签名。实际构建结果见维护记录。签名配置由开发者在本地提供。构建脚本兼容 Windows PowerShell 5.1，以进程退出码判断构建结果。
+也可以用 DevEco Studio 打开 `harmony/`。原始产物在 `harmony/entry/build/default/outputs/default/`，构建脚本直接导出根目录 `bulid-hap/ClawBench-0.2.18-unsigned.hap`，默认未签名。实际构建结果见维护记录。签名配置由开发者在本地提供。构建脚本兼容 Windows PowerShell 5.1，以进程退出码判断构建结果。
 
 原生 CMake 构建包含 arm64-v8a / x86_64，首次构建需联网获取固定版本及 SHA-256 的 libssh2、mbedTLS、nghttp2 等公开依赖和 CA 数据。SSH 使用 libssh2 + mbedTLS，HTTP2 使用 nghttp2；TLS 校验主机名与受信 CA，SSH 首次连接或主机密钥变化需确认。不能通过跳过证书 / 主机身份检查解决连接失败。
 

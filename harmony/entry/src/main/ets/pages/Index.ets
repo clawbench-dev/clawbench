@@ -71,7 +71,7 @@ struct Index {
   private ignoreSavedCredentials: boolean = false;
   private credentialQueue: Promise<void> = Promise.resolve();
   private backInFlight: boolean = false;
-  private lastBack: number = 0;
+  private lastUnhandledBack: number = 0;
   private mainWindow?: window.Window;
   private updateWindowInsets = (): void => this.updateSafeInsets();
   private files?: FileTransferService;
@@ -223,6 +223,7 @@ struct Index {
   }
 
   private disposePageServices(): void {
+    this.lastUnhandledBack = 0;
     this.browser.dispose();
     this.sandboxVisible = false;
     this.sandbox = undefined;
@@ -1156,7 +1157,10 @@ struct Index {
 
   private foregroundChanged(): void {
     this.browser.foreground(this.foreground);
-    if (!this.foreground && this.cameraVisible) this.finishPhotoCapture();
+    if (!this.foreground) {
+      this.lastUnhandledBack = 0;
+      if (this.cameraVisible) this.finishPhotoCapture();
+    }
     this.notifications.setForeground(this.foreground);
     this.tunnels?.setForeground(this.foreground);
     if (this.foreground) {
@@ -1187,14 +1191,19 @@ struct Index {
 
   onBackPress(): boolean {
     if (this.cameraVisible) {
+      this.lastUnhandledBack = 0;
       this.finishPhotoCapture();
       return true;
     }
     if (this.sandboxVisible) {
+      this.lastUnhandledBack = 0;
       this.sandbox?.back();
       return true;
     }
-    if (this.browser.back()) return true;
+    if (this.browser.back()) {
+      this.lastUnhandledBack = 0;
+      return true;
+    }
     if (!this.showWeb && this.connecting) {
       this.showConnection(nativeMessage('cancelled', this.store.language));
       return true;
@@ -1205,37 +1214,51 @@ struct Index {
     if (this.backInFlight) {
       return true;
     }
+    void this.dispatchBackPress();
+    return true;
+  }
+
+  private async dispatchBackPress(): Promise<void> {
     this.backInFlight = true;
     const generation = this.connectionId;
     const document = this.documentId;
     const loginEpoch = this.loginEpoch;
     const controller = this.showWeb ? this.controller : this.loginController;
     const wasWeb = this.showWeb;
-    const current = (): boolean => generation === this.connectionId && document === this.documentId &&
+    const current = (): boolean => this.foreground && generation === this.connectionId && document === this.documentId &&
       loginEpoch === this.loginEpoch && wasWeb === this.showWeb;
+    // An explicit false confirms the web app's exit prompt; null means no listener answered.
     const script = wasWeb ? `(() => {
-      window.__clawbenchBackHandled = false;
+      window.__clawbenchBackHandled = null;
       window.dispatchEvent(new CustomEvent('clawbench-back-press'));
-      return window.__clawbenchBackHandled === true;
+      return window.__clawbenchBackHandled;
     })()` : 'window.__clawbenchLoginBack()';
-    controller.runJavaScript(script).then((result: string) => {
-      if (!current() || result === 'true') {
+    try {
+      let result: string = '';
+      try {
+        result = await controller.runJavaScript(script);
+      } catch (_) {
+        if (!wasWeb) return;
+      }
+      if (!current()) return;
+      if (result === 'true') {
+        this.lastUnhandledBack = 0;
         return;
       }
-      if (!wasWeb) {
-        this.context().terminateSelf();
-      } else if (Date.now() - this.lastBack < 2000) {
-        this.showConnection();
+      const now = Date.now();
+      if (!wasWeb || result === 'false' || now - this.lastUnhandledBack < 2000) {
+        this.lastUnhandledBack = 0;
+        await this.context().terminateSelf();
       } else {
-        this.lastBack = Date.now();
-        this.getUIContext().getPromptAction().showToast({ message: nativeMessage('back_again', this.store.language) });
+        this.lastUnhandledBack = now;
+        this.getUIContext().getPromptAction().showToast({
+          message: nativeMessage('back_again_to_exit', this.store.language)
+        });
       }
-    }).catch(() => {
-      if (current()) {
-        this.showConnection();
-      }
-    }).finally(() => this.backInFlight = false);
-    return true;
+    } catch (_) {
+    } finally {
+      this.backInFlight = false;
+    }
   }
 
   build() {
