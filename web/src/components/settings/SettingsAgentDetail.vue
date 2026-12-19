@@ -297,7 +297,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted, type Component } from 'vue'
-import { AlertTriangle, AppWindow, ArrowLeft, Ban, BookOpen, ChevronRight, Copy, Cpu, FileText, Info, KeyRound, PackagePlus, Play, Plug, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, UserX } from 'lucide-vue-next'
+import { AlertTriangle, AppWindow, ArrowLeft, Ban, BookOpen, ChevronRight, Copy, Cpu, PackagePlus, Play, Plug, ShieldCheck, Sparkles, Trash2, UserX } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsItem from './SettingsItem.vue'
 import { CUSTOM_OPTION_VALUE } from './settingsFieldMap'
@@ -733,7 +733,6 @@ const items = computed<AgentItem[]>(() => {
     label: t('settings.items.agentSystemPrompt'),
     description: t('settings.items.agentSystemPromptDesc'),
     type: 'nav',
-    icon: FileText,
     value: a.customSystemPrompt
       ? t('settings.items.agentSystemPromptFilled', { chars: a.customSystemPrompt.length })
       : t('settings.items.agentSystemPromptUnset'),
@@ -888,7 +887,6 @@ const items = computed<AgentItem[]>(() => {
       description: modelSourceDescription(a),
       type: 'nav',
       action: 'agent-model-source',
-      icon: KeyRound,
       value: modelSourceLabel(a),
     })
   }
@@ -898,9 +896,9 @@ const items = computed<AgentItem[]>(() => {
     result.push({
       key: 'preferred_thinking_effort',
       label: t('settings.items.agentPreferredThinkingEffort'),
-      // The built-in agent's levels are translated by our own client, and a
-      // model that cannot reason rejects the parameter instead of ignoring it.
-      description: a.builtinBackend ? t('settings.items.agentPreferredThinkingEffortDesc') : undefined,
+      // Shown for EVERY agent: the consequence (a model that cannot reason
+      // errors out rather than ignoring the level) is not built-in-specific.
+      description: t('settings.items.agentPreferredThinkingEffortDesc'),
       type: 'select',
       // 档位名而不是 agent 自己的英文名（xhigh / Extra high），与抽屉、
       // 底部信息条用同一份规则；认不出档位的照旧显示原名。
@@ -918,7 +916,9 @@ const items = computed<AgentItem[]>(() => {
     result.push({
       key: 'preferred_mode',
       label: t('settings.items.agentPreferredMode'),
-      description: a.builtinBackend ? t('settings.items.agentPreferredModeDesc') : undefined,
+      // Shown for EVERY agent: "a mode only narrows the tool grant" is true of
+      // ACP agents' own modes too, and it is the part users get wrong.
+      description: t('settings.items.agentPreferredModeDesc'),
       type: 'select',
       // 档位名而不是 agent 自己的英文名（Accept Edits / Bypass permissions），
       // 与抽屉、输入栏小标签用同一份规则；认不出档位的照旧显示原名。
@@ -944,7 +944,6 @@ const items = computed<AgentItem[]>(() => {
       description: t('settings.items.agentConfigOptionsDesc'),
       type: 'nav',
       action: 'agent-config-options',
-      icon: SlidersHorizontal,
       // Only the user's remembered pick counts. The value the agent reported is
       // NOT a default we should display as selected: it is whatever the last
       // session happened to run, and saving it silently would pin the agent's
@@ -1012,16 +1011,18 @@ const items = computed<AgentItem[]>(() => {
     })
   }
 
-  // Everything that is a FACT about this agent rather than a setting: usage
-  // counts, the ACP command, the capability snapshot and the self-test. Its own
-  // sheet, so none of it takes room on a page that is for editing.
+  // -- About section: everything that is a FACT about this agent rather than a
+  // setting (usage counts, the ACP command, the capability snapshot and the
+  // self-test). Its own card — it is not a capability — and its own sheet, so
+  // none of it takes room on a page that is for editing.
+  result.push({ key: 'header-about', label: t('settings.items.agentSectionAbout'), type: 'header' })
+
   result.push({
     key: 'about',
     label: t('settings.items.agentAboutSection'),
     description: t('settings.items.agentAboutDesc'),
     type: 'nav',
     action: 'agent-about',
-    icon: Info,
     value: t('settings.items.agentCapabilitiesView'),
   })
 

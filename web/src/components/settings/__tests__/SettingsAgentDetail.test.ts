@@ -63,7 +63,9 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentModelsGroupProvider': 'Model provider',
         'settings.items.agentModelsGroupAgent': 'Agent defaults',
         'settings.items.agentPreferredThinkingEffort': 'Thinking Effort',
+        'settings.items.agentPreferredThinkingEffortDesc': 'Only models that support reasoning honor this',
         'settings.items.agentPreferredMode': 'Preferred Mode',
+        'settings.items.agentPreferredModeDesc': 'Mode new sessions start in',
         'settings.items.agentAutoApprove': 'Auto-Approve by Default',
         'settings.items.agentAutoApproveDesc': 'New sessions use this',
         'settings.items.agentProjectOnly': 'Only This Project',
@@ -93,6 +95,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.toolPolicyRead': 'Read files',
         'settings.items.toolPolicyWrite': 'Write files',
         'settings.items.agentSectionInfo': 'Info',
+        'settings.items.agentSectionAbout': 'About',
         'settings.items.agentSectionBackend': 'AI backend',
         'settings.items.agentBackendChange': 'Change',
         'settings.items.agentBackendSyncing': 'Fetching models and modes from the new backend',
@@ -547,12 +550,76 @@ describe('SettingsAgentDetail', () => {
       expect(headers).not.toContain('Advanced')
     })
 
-    it('keeps exactly three cards: Identity → AI backend → Capabilities', () => {
-      // The page is a short list of states with sheets behind it; a fourth card
-      // here is the start of the drift this refactor removed.
+    it('keeps exactly four cards: Identity → AI backend → Capabilities → About', () => {
+      // The page is a short list of states with sheets behind it; the About card
+      // is its own group (facts about the agent are not a capability).
       const wrapper = mountDetail()
       const headers = wrapper.findAll('.settings-card__header').map(h => h.text())
-      expect(headers).toEqual(['Identity', 'AI backend', 'Capabilities'])
+      expect(headers).toEqual(['Identity', 'AI backend', 'Capabilities', 'About'])
+    })
+
+    it('puts the about row in its own card, not in the capability one', () => {
+      const wrapper = mountDetail()
+      const aboutCard = wrapper.findAll('.settings-card')
+        .find(card => card.find('.settings-card__header').text() === 'About')
+      expect(aboutCard, 'About card must exist').toBeTruthy()
+      const row = aboutCard!.find('[data-action="agent-about"]')
+      expect(row.exists()).toBe(true)
+      // The label still names the thing; the card title is the short word.
+      expect(row.text()).toContain('About this agent')
+      expect(row.text()).toContain('Counts, launch command, capability bits and the self-test')
+      expect(row.text()).toContain('View')
+
+      const capCard = wrapper.findAll('.settings-card')
+        .find(card => card.find('.settings-card__header').text() === 'Capabilities')
+      expect(capCard!.find('[data-action="agent-about"]').exists()).toBe(false)
+    })
+
+    // The icon tile is the capability group's own mark: the four capability
+    // rows share it, every other row on the page is a plain settings row.
+    it('shows the icon tile on capability rows only', () => {
+      mockAvailableModes.value = [{ id: 'acceptEdits', name: 'Accept Edits' }]
+      const wrapper = mountDetail({
+        thinkingEffortLevels: ['low', 'high'],
+        acpCommand: 'claude --acp',
+      })
+      const capCard = wrapper.findAll('.settings-card')
+        .find(card => card.find('.settings-card__header').text() === 'Capabilities')!
+      const capRows = capCard.findAll('.settings-agent-detail__nav-row')
+      expect(capRows.length).toBeGreaterThan(0)
+      for (const row of capRows) {
+        expect(row.find('.settings-agent-detail__cap-icon').exists(),
+          `capability row ${row.attributes('data-action')} must keep its icon tile`).toBe(true)
+      }
+
+      // Rows outside the capability card (system prompt, model source, about)
+      // start flush with the page's other settings rows.
+      const outside = wrapper.findAll('.settings-agent-detail__nav-row')
+        .filter(row => !capCard.element.contains(row.element))
+      expect(outside.length).toBeGreaterThan(0)
+      for (const row of outside) {
+        expect(row.find('.settings-agent-detail__cap-icon').exists(),
+          `row ${row.attributes('data-action')} must not have an icon tile`).toBe(false)
+      }
+    })
+
+    // The consequence an effort level carries ("a model that cannot reason
+    // errors out rather than ignoring it") and the "a mode only narrows the tool
+    // grant" rule both apply to every backend, not just the built-in one.
+    it('explains thinking effort and preferred mode for every agent', () => {
+      mockAvailableModes.value = [{ id: 'acceptEdits', name: 'Accept Edits' }]
+      const wrapper = mountDetail({
+        thinkingEffortLevels: ['low', 'high'],
+        builtinBackend: false,
+      })
+      const items = wrapper.findAllComponents({ name: 'SettingsItem' })
+      const effort = items.find(it => it.props('label') === 'Thinking Effort')
+      expect(effort, 'Thinking Effort row must exist').toBeTruthy()
+      expect(effort!.props('description')).toBe('Only models that support reasoning honor this')
+
+      const mode = items.find(it => it.props('label') === 'Preferred Mode')
+      expect(mode, 'Preferred Mode row must exist').toBeTruthy()
+      expect(mode!.props('description')).toBe('Mode new sessions start in')
     })
   })
 
