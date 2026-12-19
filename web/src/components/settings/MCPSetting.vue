@@ -1,12 +1,7 @@
 <template>
   <!-- Global MCP server list. One definition shared by every ACP agent; which
-       agents may use it is a per-agent policy, configured on the agent page.
-       CLI transport is unaffected: it has no mcpServers parameter and reads its
-       own config file, so the hint below says so. -->
+       agents may use it is a per-agent policy, configured on the agent page. -->
   <div class="mcp-setting">
-    <div class="mcp-hint">{{ t('settings.items.mcpDesc') }}</div>
-    <div class="mcp-hint mcp-hint--agent-id">{{ t('settings.items.mcpAgentIdPlaceholderHint') }}</div>
-
     <!-- Which markets are connected, and the door into them. The manual form
          below stays: the market only fills the same fields for you. -->
     <MarketSection
@@ -96,6 +91,10 @@
             <component :is="updatingName === srv.name ? LoaderCircle : CircleArrowUp" :size="14" :class="{ 'mcp-spin': updatingName === srv.name }" />
             {{ updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate') }}
           </button>
+          <button class="fbtn" data-mcp-edit @click="openEdit(srv)">
+            <Pencil :size="14" />
+            {{ t('settings.items.mcpEdit') }}
+          </button>
           <!-- Test runs the real MCP handshake (initialize + tools/list), which
                is the only check that distinguishes a working server from one
                that merely starts. Saving a definition does not prove it works. -->
@@ -138,8 +137,8 @@
       @close="addDrawer.close()"
     >
       <template #header>
-        <Plus :size="16" class="bs-header-icon" />
-        <span class="bs-header-title">{{ t('settings.items.mcpAdd') }}</span>
+        <component :is="editingName ? Pencil : Plus" :size="16" class="bs-header-icon" />
+        <span class="bs-header-title">{{ editingName ? t('settings.items.mcpEdit') : t('settings.items.mcpAdd') }}</span>
       </template>
 
       <div class="mcp-add">
@@ -181,7 +180,7 @@
       <template #footer>
         <button class="fbtn" @click="addDrawer.close()">{{ t('common.cancel') }}</button>
         <button class="fbtn fbtn-primary" :disabled="!canAdd || saving" @click="addServer">
-          {{ t('settings.items.mcpAdd') }}
+          {{ editingName ? t('settings.items.mcpSave') : t('settings.items.mcpAdd') }}
         </button>
       </template>
     </BottomSheet>
@@ -206,7 +205,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
+import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Pencil, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useTabDrawer } from '@/composables/useTabDrawer'
@@ -300,9 +299,50 @@ const draft = reactive({
  */
 const addDrawer = useTabDrawer('settings', { autoRestore: false })
 
+/**
+ * 正在改的服务名；null 表示抽屉是「添加」表单。
+ *
+ * 编辑和新增共用同一个抽屉/表单：字段完全一样，差别只是打开时先填上原值、
+ * 保存时把原条目就地替换掉。
+ */
+const editingName = ref<string | null>(null)
+
+/** 抽屉关掉后回到「添加」状态，下次点添加不会带着上次编辑的名字。 */
+function resetDraft() {
+  editingName.value = null
+  draft.name = ''
+  draft.transport = 'stdio'
+  draft.command = ''
+  draft.args = ''
+  draft.url = ''
+  draft.env = ''
+  draft.headers = ''
+}
+
 function openAdd() {
   error.value = ''
+  resetDraft()
   addDrawer.open()
+}
+
+function openEdit(srv: McpServer) {
+  error.value = ''
+  resetDraft()
+  editingName.value = srv.name
+  draft.name = srv.name
+  draft.transport = srv.transport
+  draft.command = srv.command ?? ''
+  draft.args = (srv.args ?? []).join(' ')
+  draft.url = srv.url ?? ''
+  draft.env = kvLines(srv.env)
+  draft.headers = kvLines(srv.headers)
+  addDrawer.open()
+}
+
+/** kvLines 把环境变量 / 请求头还原成表单里的「每行一个 K=V」。 */
+function kvLines(map: Record<string, string> | undefined): string {
+  if (!map) return ''
+  return Object.entries(map).map(([k, v]) => `${k}=${v}`).join('\n')
 }
 
 /** parseKV reads "K=V" lines into a map. Blank lines and lines without "=" are
@@ -365,16 +405,15 @@ async function addServer() {
     if (headers) srv.headers = headers
   }
 
-  await save([...servers.value, srv])
+  // 改名时按打开抽屉时记下的那个名字定位：列表里换掉原条目、位置不动。
+  const next = editingName.value === null
+    ? [...servers.value, srv]
+    : servers.value.map((s) => (s.name === editingName.value ? srv : s))
+  await save(next)
   if (!error.value) {
-    draft.name = ''
-    draft.command = ''
-    draft.args = ''
-    draft.url = ''
-    draft.env = ''
-    draft.headers = ''
-    // 成功了就收起来：用户回到列表，看见新加的那一行。失败则留在抽屉里，
+    // 成功了就收起来：用户回到列表，看见新加/改好的那一行。失败则留在抽屉里，
     // 错误就显示在表单下方（服务端会点名是哪一个字段）。
+    resetDraft()
     addDrawer.close()
   }
 }

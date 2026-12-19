@@ -67,7 +67,6 @@ const i18n = createI18n({
       common: { cancel: '取消', close: '关闭' },
       settings: {
         items: {
-          mcpDesc: '全局 MCP 服务',
           mcpEmpty: '还没有配置',
           mcpName: '名称',
           mcpCommand: '命令',
@@ -76,6 +75,8 @@ const i18n = createI18n({
           mcpUrl: '地址',
           mcpHeaders: '请求头',
           mcpAdd: '添加服务',
+          mcpEdit: '修改',
+          mcpSave: '保存修改',
           mcpImport: '从 JSON 导入',
           mcpImportTitle: '从 JSON 导入 MCP 服务',
           mcpImportHint: '粘贴配置',
@@ -319,6 +320,91 @@ describe('MCPSetting', () => {
     await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="命令"]').setValue('node')
     expect(addSubmit(wrapper).attributes('disabled')).toBeDefined()
+  })
+
+  // 每一行都要能改：先前只有「测试」「删除」，改一个参数只能删掉重配一遍。
+  it('offers an edit button on every configured server', () => {
+    const wrapper = mountSetting([
+      { name: 'a', transport: 'stdio', command: 'node' },
+      { name: 'b', transport: 'http', url: 'https://x/mcp' },
+    ])
+    for (const row of wrapper.findAll('.mcp-row')) {
+      expect(row.find('[data-mcp-edit]').exists(), 'each row needs an edit button').toBe(true)
+    }
+  })
+
+  it('opens the form prefilled and replaces the edited entry in place', async () => {
+    const wrapper = mountSetting([
+      { name: 'alpha', transport: 'stdio', command: 'node', args: ['a.js'], env: { KEY: 'v1' } },
+      { name: 'beta', transport: 'stdio', command: 'node' },
+    ])
+    await wrapper.findAll('.mcp-row')[0].find('[data-mcp-edit]').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    // 表单带出原值（环境变量还原成「每行一个 K=V」），标题和提交按钮是「修改」。
+    expect((wrapper.find('input[placeholder="名称"]').element as HTMLInputElement).value).toBe('alpha')
+    expect((wrapper.find('input[placeholder="命令"]').element as HTMLInputElement).value).toBe('node')
+    expect((wrapper.find('input[placeholder="参数"]').element as HTMLInputElement).value).toBe('a.js')
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('KEY=v1')
+    expect(wrapper.text()).toContain('保存修改')
+
+    await wrapper.find('input[placeholder="参数"]').setValue('b.js --flag')
+    await wrapper.find('textarea').setValue('KEY=v2\nOTHER=v3')
+    const saveBtn = wrapper.findAll('button').filter((b) => b.text().includes('保存修改')).pop()
+    await saveBtn!.trigger('click')
+    await flushPromises()
+
+    // 位置不变，其余服务原样带上（接口是整体替换）。
+    expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
+      {
+        name: 'alpha',
+        transport: 'stdio',
+        command: 'node',
+        args: ['b.js', '--flag'],
+        env: { KEY: 'v2', OTHER: 'v3' },
+      },
+      { name: 'beta', transport: 'stdio', command: 'node' },
+    ])
+  })
+
+  it('edits an http server keeping its headers, and can rename it', async () => {
+    const wrapper = mountSetting([
+      { name: 'remote', transport: 'http', url: 'https://x/mcp', headers: { Authorization: 'Bearer t' } },
+    ])
+    await wrapper.findAll('.mcp-row')[0].find('[data-mcp-edit]').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect((wrapper.find('input[placeholder="地址"]').element as HTMLInputElement).value).toBe('https://x/mcp')
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('Authorization=Bearer t')
+
+    await wrapper.find('input[placeholder="名称"]').setValue('renamed')
+    const saveBtn = wrapper.findAll('button').filter((b) => b.text().includes('保存修改')).pop()
+    await saveBtn!.trigger('click')
+    await flushPromises()
+
+    // 改名是替换原条目，不是再加一条。
+    expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
+      {
+        name: 'renamed',
+        transport: 'http',
+        url: 'https://x/mcp',
+        headers: { Authorization: 'Bearer t' },
+      },
+    ])
+  })
+
+  it('keeps the edited draft open when the save is rejected', async () => {
+    mockSetServerValue.mockRejectedValueOnce(new Error('mcp.servers[0].url must start with http'))
+    const wrapper = mountSetting([{ name: 'remote', transport: 'http', url: 'https://x/mcp' }])
+    await wrapper.findAll('.mcp-row')[0].find('[data-mcp-edit]').trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.find('input[placeholder="地址"]').setValue('ftp://x/mcp')
+    const saveBtn = wrapper.findAll('button').filter((b) => b.text().includes('保存修改')).pop()
+    await saveBtn!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('must start with http')
+    expect((wrapper.find('input[placeholder="地址"]').element as HTMLInputElement).value).toBe('ftp://x/mcp')
   })
 
   // Import path: the pasted list is merged into the stored one and saved in a

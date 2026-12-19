@@ -505,7 +505,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   mcp: [
     // Global MCP server list. The card body is MCPSetting; this entry only
     // opens the section.
-    { type: 'item', spec: { labelKey: 'settings.items.mcpSection', descriptionKey: 'settings.items.mcpDesc', key: 'mcpServers', type: 'info', source: 'server', sectionHeader: 'settings.items.mcpSection', cardBody: { load: () => import('./MCPSetting.vue'), descriptionKey: 'settings.items.mcpDesc' } } },
+    { type: 'item', spec: { labelKey: 'settings.items.mcpSection', key: 'mcpServers', type: 'info', source: 'server', sectionHeader: 'settings.items.mcpSection', cardBody: { load: () => import('./MCPSetting.vue') } } },
   ],
   // Fields live in `plugins/mail/settings.ts` — see PLUGIN_SETTINGS below.
   mail: [],
