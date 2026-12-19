@@ -11,7 +11,7 @@ const bootstrapUrl = [
 ].find(existsSync);
 assert.ok(bootstrapUrl, 'the shipped HarmonyOS bootstrap must exist');
 const code = readFileSync(bootstrapUrl, 'utf8');
-function createPage({ origin = 'https://example.com', path = '/', subframe = false } = {}) {
+function createPage({ origin = 'https://example.com', path = '/', subframe = false, native } = {}) {
   const events = new Map();
   const dispatched = [];
   const timers = new Map();
@@ -22,6 +22,7 @@ function createPage({ origin = 'https://example.com', path = '/', subframe = fal
     dispatchEvent(event) { dispatched.push(event); }
   };
   window.top = subframe ? {} : window;
+  if (native) window.ClawBenchNative = native;
   runInNewContext(code.replace('__HARMONY_CONFIG__', JSON.stringify({
     origin: 'https://example.com', channel: 'random-channel', language: 'zh', theme: 'gruvbox-dark', version: '0.1.2'
   })), {
@@ -68,7 +69,9 @@ test('system mail RPC keeps its encoded draft and reports unavailable handlers t
 
 test('bootstrap exposes no bridge to subframes, external sites or file previews', () => {
   for (const options of [{ subframe: true }, { origin: 'https://evil.example' }, { path: '/api/fs/raw/untrusted.html' }]) {
-    assert.equal(createPage(options).window.ClawBenchHarmony, undefined);
+    const { window } = createPage(options);
+    assert.equal(window.ClawBenchHarmony, undefined);
+    assert.equal(window.ClawBenchNative, undefined);
   }
 });
 
@@ -88,9 +91,34 @@ test('external app and browser failures notify the workbench exactly once and st
   }
 });
 
+test('the legacy browser probe finds the native view without gaining server management', () => {
+  const page = createPage();
+  const { port, messages } = connectPort(page);
+  const native = page.window.ClawBenchNative;
+  assert.equal(native.isNativeApp(), true);
+  assert.equal(native.isDesktopApp(), false);
+  assert.equal(native.getHostPlatform(), 'harmonyos');
+  assert.ok(Object.isFrozen(native));
+  assert.deepEqual(Object.getOwnPropertyNames(native).sort(), ['browserShow', 'getHostPlatform', 'isDesktopApp', 'isNativeApp']);
+  const rect = JSON.stringify({ x: 0, y: 80, w: 320, h: 480, dpr: 2 });
+  native.browserShow('tab-1', rect);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].method, 'browserShow');
+  assert.deepEqual(messages[0].args.map(arg => JSON.parse(arg)), ['tab-1', rect]);
+  port.onmessage({ data: JSON.stringify({ id: messages[0].id, result: 'null' }) });
+  assert.equal(page.timers.size, 0);
+});
+
+test('the legacy browser probe leaves an existing native host intact', () => {
+  const existing = Object.freeze({ isNativeApp: () => false });
+  const { window } = createPage({ native: existing });
+  assert.equal(window.ClawBenchNative, existing);
+  assert.equal(window.ClawBenchHarmony.getHostPlatform(), 'harmonyos');
+});
+
 test('HarmonyOS has its own name; saved passwords never enter the facade', async () => {
   const { window } = createPage();
-  assert.equal(window.ClawBenchNative, undefined);
+  assert.equal(window.ClawBenchNative.getPassword, undefined);
   assert.equal(window.ClawBenchHarmony.getHostPlatform(), 'harmonyos');
   assert.equal(await window.ClawBenchHarmony.getPassword(), '');
   assert.equal(window.ClawBenchHarmony.getCapabilities().tunnel, true);

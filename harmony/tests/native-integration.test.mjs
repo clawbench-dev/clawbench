@@ -45,7 +45,7 @@ function createPage(channel = 'first-document') {
     origin: 'https://example.com', channel, language: 'en', theme: 'dark', version: 'fixture'
   })), context);
   const page = {
-    bridge: window.ClawBenchHarmony, events, timers,
+    bridge: window.ClawBenchHarmony, window, events, timers,
     close() { window.dispatchEvent({ type: 'pagehide' }); },
     connect(port, offeredChannel = channel) {
       window.dispatchEvent({ type: 'message', data: '__clawbench_harmony_port__:' + offeredChannel, ports: [port] });
@@ -132,6 +132,23 @@ test('message port events have an allowlist and ignore malformed messages withou
   port.receive({ event: 'clawbench-share-imported',
     detail: { paths: ['.clawbench/share-in/report.txt'], projectPath: '/fixture', failed: 0 } });
   assert.equal(page.events.at(-1).type, 'clawbench-share-imported');
+  page.close();
+});
+
+test('selection translation is advertised after the workbench installs its action handler', async () => {
+  const page = createPage();
+  const port = createPort();
+  const actions = [];
+  page.window.__clawbenchSelectionAction = action => actions.push(action);
+  page.bridge.enableSelectionTranslation();
+  page.connect(port);
+  const [request] = port.messages;
+  assert.equal(request.method, 'enableSelectionTranslation');
+  assert.equal(request.args.length, 0);
+  port.receive({ id: request.id, result: 'null' });
+  port.receive({ event: 'clawbench-selection-action', detail: { action: 'translate' } });
+  assert.deepEqual(actions, ['translate']);
+  await tick();
   page.close();
 });
 

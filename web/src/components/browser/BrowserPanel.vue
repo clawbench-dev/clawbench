@@ -373,7 +373,7 @@ function ensureAndroidView(tabId: string): AndroidBrowserTabView {
     if (state.title) current.title = state.title
     if (state.favicon !== undefined) current.favicon = state.favicon
     current.loading = state.loading
-    if (state.findCount !== undefined) {
+    if (tabId === activeTabId.value && state.findCount !== undefined) {
       if (state.findCount === '') findCount.value = ''
       else if (state.findCount === '0') findCount.value = t('browser.findNoResult')
       else {
@@ -456,6 +456,7 @@ function closeTab(tabId: string): void {
 
 /** 切到一个标签：地址栏与工具条状态跟着它走，AI 的命令也作用在它上面。 */
 function selectTab(tabId: string): void {
+  if (nativeBrowser && tabId !== activeTabId.value) findCount.value = ''
   activeTabId.value = tabId
   const tab = tabs.value.find((t) => t.id === tabId)
   address.value = tab?.url || ''
@@ -606,8 +607,7 @@ function reload(): void {
  * 页内查找：Ctrl+F 打开条子，回车/Shift+回车在匹配之间跳。
  *
  * 桌面端的 `<webview>` 自带 `findInPage` / `stopFindInPage`（返回请求号，
- * 结果经 `found-in-page` 事件回来）；安卓的原生视图没有查找接口，所以安卓上
- * 这个条子会给出「搜不到」的提示而不是假装成功。
+ * 结果经 `found-in-page` 事件回来）。移动端通过 `browser_state` 接收查找计数。
  */
 function openFind(): void {
   findOpen.value = true
@@ -637,7 +637,7 @@ function findNext(backwards = false): void {
   if (nativeBrowser) {
     const av = androidViews.get(activeTabId.value)
     if (!av) return
-    av.findInPage(query)
+    av.findInPage(query, backwards)
     return
   }
   const view = activeWebview() as (WebviewElement & {

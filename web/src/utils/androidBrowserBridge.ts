@@ -19,13 +19,14 @@ import { getNative, isDesktopApp as detectDesktopApp } from '@/utils/clawbenchNa
 
 /** 原生桥里与浏览器有关的那几个方法（安卓的 `AndroidNative`）。 */
 interface AndroidBrowserBridge {
+  getHostPlatform?(): string
   browserShow?(tabId: string, rectJson: string): void
   browserHide?(): void
   browserCloseTab?(tabId: string): void
   browserLoad?(tabId: string, url: string): void
   browserReload?(tabId: string): void
   browserStop?(tabId: string): void
-  browserFind?(tabId: string, query: string): void
+  browserFind?(tabId: string, query: string, backwards?: boolean): void
   browserGoBack?(tabId: string): void
   browserGoForward?(tabId: string): void
   browserState?(tabId: string): string
@@ -150,7 +151,7 @@ export interface AndroidBrowserTabView {
   /** 关掉（释放原生 WebView）。 */
   close(): void
   /** 页内查找（结果从 state 的 findCount 回来）。 */
-  findInPage(query: string): void
+  findInPage(query: string, backwards?: boolean): void
   /** 读一次当前状态（原生可能还没来得及推事件）。 */
   readState(): AndroidBrowserState | null
 }
@@ -249,8 +250,10 @@ export function createAndroidBrowserView(tabId: string): AndroidBrowserTabView {
     show(rect) {
       bridge?.browserShow?.(tabId, JSON.stringify(rect))
     },
-    findInPage(query) {
-      bridge?.browserFind?.(tabId, query)
+    findInPage(query, backwards = false) {
+      // Android's JavascriptInterface requires exactly two arguments.
+      if (bridge?.getHostPlatform?.() === 'harmonyos') bridge.browserFind?.(tabId, query, backwards)
+      else bridge?.browserFind?.(tabId, query)
     },
     close() {
       window.removeEventListener('browser_state', onEvent)

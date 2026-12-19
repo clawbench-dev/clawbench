@@ -2018,9 +2018,8 @@ describe('usePortForward', () => {
             mockApiPut.mockResolvedValue({ status: 'ok' })
 
             const { usePortForward } = await import('@/composables/usePortForward')
-            const { ensurePortRegistered, loadPorts } = usePortForward()
-
-            await loadPorts()
+            // The first tap can arrive before the port panel has loaded.
+            const { ensurePortRegistered } = usePortForward()
 
             const result = await ensurePortRegistered(3000, 'http')
 
@@ -2081,6 +2080,42 @@ describe('usePortForward', () => {
             const result2 = await ensurePortRegistered(3000, 'http')
             expect(result2).toBe(3000)
         })
+    })
+
+    it('awaits the actual local bind before opening an already registered link', async () => {
+        mockIsAppMode.value = true
+        mockApiGet.mockResolvedValue({ ports: [{ port: 8080, localPort: 8100, host: '', enabled: true }] })
+        const add = vi.fn().mockResolvedValueOnce({ ok: true, port: 8101 }).mockResolvedValueOnce(false)
+        ;(window as any).ClawBenchNative = { addForwardedPort: add }
+        const { loadPorts, ensurePortRegistered } = (await import('@/composables/usePortForward')).usePortForward()
+        await loadPorts()
+        expect(await ensurePortRegistered(8080, 'http')).toBe(8101)
+        expect(add).toHaveBeenCalledWith(8100, 8080, '')
+        await expect(ensurePortRegistered(8080, 'http')).rejects.toThrow('binding failed')
+    })
+
+    it('removes obsolete targets and directions before binding and clears the last disabled listener', async () => {
+        mockIsAppMode.value = true
+        const row = { port: 8081, localPort: 8100, host: '', enabled: true }
+        mockApiGet.mockImplementation(async () => ({ ports: [row] }))
+        const calls: string[] = []
+        const saved = [{ port: 8100, targetPort: 8080, host: '127.0.0.1', direction: 'forward' },
+            { port: 8100, targetPort: 8081, host: '', direction: 'reverse' }]
+        ;(window as any).ClawBenchNative = {
+            getForwardedPorts: async () => JSON.stringify(saved),
+            removeForwardedPort: async () => { await Promise.resolve(); calls.push('remove') },
+            removeReverseForwardedPort: async () => { calls.push('remove reverse') },
+            addForwardedPort: async () => { calls.push('bind'); return true },
+            stopBackgroundService: async () => { calls.push('stop') },
+        }
+        const { syncToNative } = (await import('@/composables/usePortForward')).usePortForward()
+        await syncToNative()
+        expect(calls).toEqual(['remove', 'remove reverse', 'bind'])
+        saved.splice(1)
+        row.enabled = false
+        calls.length = 0
+        await syncToNative()
+        expect(calls).toEqual(['remove', 'stop'])
     })
 
     describe('syncToNative', () => {
