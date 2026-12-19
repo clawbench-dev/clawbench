@@ -714,6 +714,39 @@
                     android:textSize="14sp" />
             </LinearLayout>
         </FrameLayout>
+
+        <!-- 底部 Footer：一键回主应用（ClawBench）。
+             没有它时想回主界面只能按返回键一路退网页历史、退完才能回，或者先回
+             到最初的新标签页再退；现在随时点它都能直接回。 -->
+        <FrameLayout
+            android:id="@+id/browserFooter"
+            android:layout_width="match_parent"
+            android:layout_height="50dp"
+            android:background="@color/browser_toolbar_bg">
+
+            <View
+                android:id="@+id/footerDivider"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_gravity="top"
+                android:background="@color/browser_divider" />
+
+            <TextView
+                android:id="@+id/btnBackToApp"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:drawableStart="@drawable/ic_browser_back"
+                android:drawablePadding="7dp"
+                android:drawableTint="@color/browser_icon_tint"
+                android:background="@drawable/bg_url_bar"
+                android:text="@string/browser_back_to_app"
+                android:textColor="@color/browser_url_text"
+                android:textSize="13sp" />
+        </FrameLayout>
     </LinearLayout>
 
     <!-- ── 浮层：标签切换器（带缩略图的卡片网格 + 搜索标签页） ── -->

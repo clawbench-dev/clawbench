@@ -540,6 +540,30 @@ public class BrowserActivityChromeMobileTest {
         return m.find() ? Integer.parseInt(m.group(1)) : Integer.MAX_VALUE;
     }
 
+    // ── 底部 Footer：一键回主应用 ──────────────────────────────────────────
+
+    @Test
+    public void theFooterHasAButtonBackToTheMainApp() throws Exception {
+        String xml = layoutSource();
+        String src = activitySource();
+        assertTrue("底部要有 Footer（browserFooter）", xml.contains("android:id=\"@+id/browserFooter\""));
+        assertTrue("Footer 里要有返回主应用的按钮（btnBackToApp）",
+                xml.contains("android:id=\"@+id/btnBackToApp\""));
+        int webAt = xml.indexOf("android:id=\"@+id/webContainer\"");
+        int footerAt = xml.indexOf("android:id=\"@+id/browserFooter\"");
+        assertTrue("Footer 要排在网页区下面（底部，不是顶部）", webAt > 0 && footerAt > webAt);
+        String setupBody = methodBody(src, "private void setupTopBar()");
+        assertTrue("点击要绑在 Footer 的按钮上", setupBody.contains("findViewById(R.id.btnBackToApp)")
+                && setupBody.contains(".setOnClickListener(v -> navigateBackToMain())"));
+        assertTrue("用现成的胶囊底与 lucide 返回箭头",
+                xml.contains("@drawable/bg_url_bar") && xml.contains("@drawable/ic_browser_back"));
+        assertTrue("文案走浏览器返回主应用那条", xml.contains("@string/browser_back_to_app"));
+        assertTrue(read("app/src/main/res/values-zh/strings.xml").contains("返回主应用"));
+        assertTrue(read("app/src/main/res/values/strings.xml").contains("Back to app"));
+        assertTrue("颜色跟着主题走（bg-secondary 面板底 / 图标与文字随主题）",
+                src.contains("R.id.browserFooter") && src.contains("R.id.btnBackToApp"));
+    }
+
     // ── 工具条右对齐 / 新标签页那个大图标 ─────────────────────────────────
 
     @Test

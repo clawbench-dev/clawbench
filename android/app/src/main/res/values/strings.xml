@@ -7,6 +7,7 @@
     <string name="download_description">ClawBench file download</string>
     <!-- Browser sandbox -->
     <string name="browser_back">Back to main</string>
+    <string name="browser_back_to_app">Back to app</string>
     <string name="browser_refresh">Refresh</string>
     <string name="browser_page_back">Back</string>
     <string name="browser_no_history">No more history</string>

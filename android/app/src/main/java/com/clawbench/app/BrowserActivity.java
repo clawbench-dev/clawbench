@@ -997,6 +997,10 @@ public class BrowserActivity extends AppCompatActivity {
                 }
             });
         }
+
+        // 底部 Footer：一键回主应用（不用按返回键一路退网页历史）
+        View backToApp = findViewById(R.id.btnBackToApp);
+        if (backToApp != null) backToApp.setOnClickListener(v -> navigateBackToMain());
     }
 
     /** 首页：把当前标签退回「新标签页」（Chrome 那个房子按钮就是起始页）。 */
@@ -3067,8 +3071,9 @@ public class BrowserActivity extends AppCompatActivity {
         if (root != null) root.setBackgroundColor(p.bgPrimary);
         getWindow().getDecorView().setBackgroundColor(p.bgPrimary);
 
-        // 面板底（bg-secondary）：顶部工具条、查找条、右上角菜单、列表抽屉。
-        int[] surfaces = {R.id.browserToolbar, R.id.findBar, R.id.menuPopup, R.id.listSheet};
+        // 面板底（bg-secondary）：顶部工具条、查找条、右上角菜单、列表抽屉、底部 Footer。
+        int[] surfaces = {R.id.browserToolbar, R.id.findBar, R.id.menuPopup, R.id.listSheet,
+                R.id.browserFooter};
         for (int id : surfaces) {
             View v = findViewById(id);
             if (v != null) v.setBackgroundColor(p.bgSecondary);
@@ -3086,6 +3091,19 @@ public class BrowserActivity extends AppCompatActivity {
         if (menuView != null) menuView.setBackground(menuPopupBackground(p));
         View sheetView = findViewById(R.id.listSheet);
         if (sheetView != null) sheetView.setBackground(sheetBackground(p));
+
+        // 底部 Footer 的分隔线与「返回主应用」按钮（与输入框同一套胶囊底）。
+        View footerDivider = findViewById(R.id.footerDivider);
+        if (footerDivider != null) footerDivider.setBackgroundColor(p.bgTertiary);
+        View backToApp = findViewById(R.id.btnBackToApp);
+        if (backToApp instanceof TextView) {
+            ((TextView) backToApp).setTextColor(p.textPrimary);
+            backToApp.setBackground(fieldBackground(p));
+            for (android.graphics.drawable.Drawable d
+                    : ((TextView) backToApp).getCompoundDrawables()) {
+                if (d != null) d.setTint(p.textSecondary);
+            }
+        }
 
         if (urlBar != null) {
             urlBar.setTextColor(p.textPrimary);
