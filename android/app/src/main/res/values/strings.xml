@@ -25,6 +25,7 @@
     <!-- Browser sandbox - new features -->
     <string name="browser_forward">Forward</string>
     <string name="browser_desktop_mode">Desktop mode</string>
+    <string name="browser_mobile_mode">Mobile mode</string>
     <string name="browser_find_in_page">Find</string>
     <string name="browser_console_log">Log</string>
     <string name="browser_more">More</string>

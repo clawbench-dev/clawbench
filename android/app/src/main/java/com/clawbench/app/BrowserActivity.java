@@ -1043,6 +1043,10 @@ public class BrowserActivity extends AppCompatActivity {
             Tab tab = activeTab();
             if (tab == null) tab = openTab("");
             if (tab == null) return;
+            // 地址栏搜索页发起的跳转：离开输入模式。以前点常用站点那条漏了这一步
+            // （页面在下面打开了，搜索页还盖着它）；放在这里当成「一导航就收」的
+            // 唯一出口。校验不过（空 / 没 host）上面已 return，留着让用户接着改。
+            if (isAddressOverlayVisible()) hideAddressOverlay();
             if ("localhost".equals(host) || "127.0.0.1".equals(host)) {
                 int uriPort = uri.getPort();
                 if (uriPort > 0) localPort = uriPort;
@@ -1301,15 +1305,14 @@ public class BrowserActivity extends AppCompatActivity {
         overlaySites.removeAllViews();
         overlaySites.setVisibility(top4.isEmpty() ? View.GONE : View.VISIBLE);
         for (BrowserHistory.Site s : top4) {
-            overlaySites.addView(buildSiteItem(s, dp(36)));
+            overlaySites.addView(buildSiteItem(s, dp(40)));
         }
     }
 
-    /** 提交搜索页里的输入：归一化后导航，并收起搜索页。 */
+    /** 提交搜索页里的输入：归一化后导航（导航自己会把搜索页收起）。 */
     private void submitOverlayInput() {
         String input = overlayInput == null ? "" : overlayInput.getText().toString().trim();
         if (input.isEmpty()) return;
-        hideAddressOverlay();
         navigateToAddress(BrowserAddress.normalize(input));
     }
 
@@ -1389,6 +1392,7 @@ public class BrowserActivity extends AppCompatActivity {
                 hideSheets();
                 toggleDesktopMode();
             });
+            updateDesktopModeMenuItem();
             findViewById(R.id.miLog).setOnClickListener(v -> {
                 hideSheets();
                 showLogBottomSheet();
@@ -1584,7 +1588,7 @@ public class BrowserActivity extends AppCompatActivity {
                 int idx = i + j;
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                lp.setMargins(dp(5), dp(5), dp(5), dp(5));
                 if (idx < cards.size()) row.addView(cards.get(idx), lp);
                 else row.addView(new View(this), lp);
             }
@@ -1598,12 +1602,12 @@ public class BrowserActivity extends AppCompatActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBackground(active, p));
-        card.setPadding(dp(6), dp(6), dp(6), dp(6));
+        card.setPadding(dp(7), dp(7), dp(7), dp(7));
 
         // 缩略图；还没抓到 / 空白标签时：有站点图标就画图标，没有用首字母。
         FrameLayout thumbWrap = new FrameLayout(this);
         LinearLayout.LayoutParams thumbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(86));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(104));
         thumbWrap.setLayoutParams(thumbLp);
         thumbWrap.setBackground(roundBox(p.bgTertiary, 8));
         Bitmap siteIcon = decodeFavicon(tab.favicon);
@@ -1618,12 +1622,12 @@ public class BrowserActivity extends AppCompatActivity {
             ImageView mark = new ImageView(this);
             mark.setImageBitmap(siteIcon);
             mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER);
+            FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER);
             thumbWrap.addView(mark, mlp);
         } else {
             TextView mark = new TextView(this);
             mark.setText(tabTopicLetter(tab));
-            mark.setTextSize(18);
+            mark.setTextSize(21);
             mark.setTextColor(p.textHint);
             mark.setGravity(Gravity.CENTER);
             mark.setLayoutParams(new FrameLayout.LayoutParams(
@@ -1637,7 +1641,7 @@ public class BrowserActivity extends AppCompatActivity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        headLp.topMargin = dp(6);
+        headLp.topMargin = dp(7);
         head.setLayoutParams(headLp);
 
         // 有缩略图的卡片：标题前补一个小站点图标（没有缩略图时上面那块里已经画了）。
@@ -1654,7 +1658,7 @@ public class BrowserActivity extends AppCompatActivity {
         title.setText(tabTitle(tab));
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setTextSize(11);
+        title.setTextSize(12);
         title.setTextColor(active ? p.textPrimary : p.textSecondary);
         title.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1662,10 +1666,10 @@ public class BrowserActivity extends AppCompatActivity {
 
         TextView close = new TextView(this);
         close.setText("×");
-        close.setTextSize(13);
+        close.setTextSize(14);
         close.setTextColor(p.textHint);
         close.setGravity(Gravity.CENTER);
-        close.setLayoutParams(new LinearLayout.LayoutParams(dp(18), dp(18)));
+        close.setLayoutParams(new LinearLayout.LayoutParams(dp(19), dp(19)));
         close.setContentDescription(getString(R.string.browser_tab_close));
         close.setOnClickListener(v -> {
             closeTab(tab.id);
@@ -1689,24 +1693,24 @@ public class BrowserActivity extends AppCompatActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
-        card.setMinimumHeight(dp(120));
+        card.setMinimumHeight(dp(142));
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(8));
+        bg.setCornerRadius(dp(9));
         bg.setColor(p.bgSecondary);
         bg.setStroke(dp(1), p.accent);
         card.setBackground(bg);
 
         TextView plus = new TextView(this);
         plus.setText("＋");
-        plus.setTextSize(18);
+        plus.setTextSize(21);
         plus.setTextColor(p.accent);
         plus.setGravity(Gravity.CENTER);
         card.addView(plus);
 
         TextView label = new TextView(this);
         label.setText(R.string.browser_new_tab_action);
-        label.setTextSize(11);
+        label.setTextSize(12);
         label.setTextColor(p.textPrimary);
         label.setGravity(Gravity.CENTER);
         card.addView(label);
@@ -1722,7 +1726,7 @@ public class BrowserActivity extends AppCompatActivity {
     private GradientDrawable cardBackground(boolean active, ThemePalette p) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(8));
+        d.setCornerRadius(dp(9));
         d.setColor(p.bgSecondary);
         d.setStroke(dp(active ? 2 : 1), active ? p.accent : p.bgTertiary);
         return d;
@@ -1845,33 +1849,33 @@ public class BrowserActivity extends AppCompatActivity {
                 LinearLayout root = new LinearLayout(BrowserActivity.this);
                 root.setOrientation(LinearLayout.HORIZONTAL);
                 root.setGravity(Gravity.CENTER_VERTICAL);
-                root.setPadding(dp(8), dp(6), dp(8), dp(6));
+                root.setPadding(dp(8), dp(8), dp(8), dp(8));
 
                 if (row.time != null && !row.time.isEmpty()) {
                     TextView time = new TextView(BrowserActivity.this);
                     time.setText(row.time);
                     time.setTextSize(11);
                     time.setTextColor(p.textHint);
-                    time.setLayoutParams(new LinearLayout.LayoutParams(dp(44),
+                    time.setLayoutParams(new LinearLayout.LayoutParams(dp(50),
                             ViewGroup.LayoutParams.WRAP_CONTENT));
                     root.addView(time);
                 }
 
                 root.addView(buildFaviconSlot(row.favicon,
-                        row.title.isEmpty() ? row.url : row.title, dp(22), 6, 10));
+                        row.title.isEmpty() ? row.url : row.title, dp(23), 6, 11));
 
                 LinearLayout main = new LinearLayout(BrowserActivity.this);
                 main.setOrientation(LinearLayout.VERTICAL);
                 LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                mlp.setMarginStart(dp(8));
+                mlp.setMarginStart(dp(9));
                 main.setLayoutParams(mlp);
 
                 TextView title = new TextView(BrowserActivity.this);
                 title.setText(row.title.isEmpty() ? row.url : row.title);
                 title.setSingleLine(true);
                 title.setEllipsize(TextUtils.TruncateAt.END);
-                title.setTextSize(12);
+                title.setTextSize(13);
                 title.setTextColor(p.textPrimary);
                 main.addView(title);
 
@@ -1887,10 +1891,10 @@ public class BrowserActivity extends AppCompatActivity {
                 if (row.removable) {
                     TextView del = new TextView(BrowserActivity.this);
                     del.setText("×");
-                    del.setTextSize(13);
+                    del.setTextSize(14);
                     del.setTextColor(p.textHint);
                     del.setGravity(Gravity.CENTER);
-                    del.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
+                    del.setLayoutParams(new LinearLayout.LayoutParams(dp(25), dp(25)));
                     del.setOnClickListener(v -> {
                         if (sheetMode == SHEET_HISTORY) {
                             history.remove(row.url);
@@ -1998,7 +2002,7 @@ public class BrowserActivity extends AppCompatActivity {
             newTabSites.removeAllViews();
             newTabSites.setVisibility(top4.isEmpty() ? View.GONE : View.VISIBLE);
             for (BrowserHistory.Site s : top4) {
-                newTabSites.addView(buildSiteItem(s, dp(40)));
+                newTabSites.addView(buildSiteItem(s, dp(44)));
             }
         }
 
@@ -2194,7 +2198,6 @@ public class BrowserActivity extends AppCompatActivity {
             if (position < 0 || position >= suggestions.size()) return;
             BrowserHistory.Suggestion s = suggestions.get(position);
             String target = s.search ? BrowserAddress.searchUrlFor(s.url) : s.url;
-            hideAddressOverlay();
             navigateToAddress(target);
         });
     }
@@ -2230,13 +2233,13 @@ public class BrowserActivity extends AppCompatActivity {
                 LinearLayout row = new LinearLayout(BrowserActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(12), dp(8), dp(12), dp(8));
+                row.setPadding(dp(15), dp(9), dp(15), dp(9));
 
                 TextView title = new TextView(BrowserActivity.this);
                 title.setText(s.search ? getString(R.string.browser_suggest_search, s.title) : s.title);
                 title.setSingleLine(true);
                 title.setEllipsize(TextUtils.TruncateAt.END);
-                title.setTextSize(12);
+                title.setTextSize(13);
                 title.setTextColor(p.textPrimary);
                 title.setLayoutParams(new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -2771,9 +2774,26 @@ public class BrowserActivity extends AppCompatActivity {
             applyUserAgent(t.view.getSettings());
             t.view.reload();
         }
+        updateDesktopModeMenuItem();
         Toast.makeText(this,
                 desktopMode ? R.string.browser_desktop_mode_on : R.string.browser_desktop_mode_off,
                 Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * 桌面模式那一项的文案跟着当前模式走。
+     *
+     * 以前这一项的文字写死在布局里（永远「桌面模式」），切到桌面模式后菜单里
+     * 还是写「桌面模式」——看不出点它会切回移动端。现在：移动端时显示「桌面模式」
+     * （点了切到桌面模式），桌面模式时显示「移动端模式」（点了切回来）。
+     */
+    private void updateDesktopModeMenuItem() {
+        View item = findViewById(R.id.miDesktop);
+        if (item instanceof TextView) {
+            ((TextView) item).setText(desktopMode
+                    ? R.string.browser_mobile_mode
+                    : R.string.browser_desktop_mode);
+        }
     }
 
     private void showLogBottomSheet() {
@@ -3209,9 +3229,9 @@ public class BrowserActivity extends AppCompatActivity {
     private android.graphics.drawable.Drawable tabCountBackground(ThemePalette p) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(6));
+        d.setCornerRadius(dp(7));
         d.setColor(Color.TRANSPARENT);
-        d.setStroke(dp(1), p.textSecondary);
+        d.setStroke(dp(2), p.textSecondary);
         return d;
     }
 

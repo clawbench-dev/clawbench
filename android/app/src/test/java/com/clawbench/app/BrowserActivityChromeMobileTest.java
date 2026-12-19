@@ -474,17 +474,58 @@ public class BrowserActivityChromeMobileTest {
 
     @Test
     public void theChromeIsCompactLikeTheMainApp() throws Exception {
+        // 尺寸记两档：最初的一版（52 / 38 / 36 / 256 / 42）太松，收紧一档到
+        // 44 / 32 / 30 / 228 / 34 又太紧凑（用户：还是太紧凑太小）。现在回到
+        // 原来的大小但比原来小一点：50 / 36 / 34 / 244 / 38 —— 上限钉在这儿，
+        // 既不许再涨回原来那套，也不许再收回到太小的那一档。
         String xml = layoutSource();
-        assertTrue("工具条这一行不能比 44dp 还高（原来是 52dp）",
-                topLevelDp(xml, "browserToolbar", "layout_height") <= 44);
-        assertTrue("工具条上的按钮不能比 32dp 还大（原来是 38dp）",
-                topLevelDp(xml, "btnHome", "layout_width") <= 32);
-        assertTrue("地址栏不能比 30dp 还高（原来是 36dp）",
-                topLevelDp(xml, "urlBar", "layout_height") <= 30);
-        assertTrue("右上角菜单的宽度不能比 228dp 还宽（原来是 256dp）",
-                topLevelDp(xml, "menuPopup", "layout_width") <= 228);
-        assertTrue("菜单里每一项不能比 34dp 还高（原来是 42dp）",
-                topLevelDp(xml, "miHistory", "layout_height") <= 34);
+        assertTrue("工具条这一行不能比 50dp 还高（原来是 52dp，收紧时 44dp）",
+                topLevelDp(xml, "browserToolbar", "layout_height") <= 50);
+        assertTrue("工具条上的按钮不能比 36dp 还大（原来是 38dp，收紧时 32dp）",
+                topLevelDp(xml, "btnHome", "layout_width") <= 36);
+        assertTrue("地址栏不能比 34dp 还高（原来是 36dp，收紧时 30dp）",
+                topLevelDp(xml, "urlBar", "layout_height") <= 34);
+        assertTrue("右上角菜单的宽度不能比 244dp 还宽（原来是 256dp，收紧时 228dp）",
+                topLevelDp(xml, "menuPopup", "layout_width") <= 244);
+        assertTrue("菜单里每一项不能比 38dp 还高（原来是 42dp，收紧时 34dp）",
+                topLevelDp(xml, "miHistory", "layout_height") <= 38);
+    }
+
+    @Test
+    public void theAddressInputModeClosesOnceANavigationStarts() throws Exception {
+        // 点开地址栏是「地址输入模式」；选常用站点（最近浏览）以前只调了
+        // navigateToAddress，没把搜索页收起来——网页在下面打开了，搜索页还盖着。
+        String src = activitySource();
+        String body = methodBody(src, "private void navigateToAddress(");
+        assertTrue("navigateToAddress 要收起地址输入页", body.contains("hideAddressOverlay()"));
+        int hostCheck = body.indexOf("host == null");
+        int hideAt = body.indexOf("hideAddressOverlay()");
+        assertTrue("先校验再收起：空输入 / 没 host 时不该收（用户还要接着改）",
+                hostCheck >= 0 && hideAt > hostCheck);
+        // 常用站点那条路径就走 navigateToAddress（不再各点各自补一句）。
+        String siteBody = methodBody(src, "private View buildSiteItem(");
+        assertTrue("常用站点点了走 navigateToAddress",
+                siteBody.contains("navigateToAddress(s.url)"));
+    }
+
+    @Test
+    public void theDesktopModeMenuItemSwitchesItsLabel() throws Exception {
+        String src = activitySource();
+        assertTrue("桌面模式那一项的文案要跟着模式变（移动端 / 桌面模式）",
+                src.contains("updateDesktopModeMenuItem()"));
+        String body = methodBody(src, "private void updateDesktopModeMenuItem(");
+        assertTrue("要有 updateDesktopModeMenuItem", !body.isEmpty());
+        assertTrue("移到桌面模式时显示「移动端模式」", body.contains("browser_mobile_mode"));
+        assertTrue("回到移动端时显示「桌面模式」", body.contains("browser_desktop_mode"));
+        assertTrue("切换完要刷一次", methodBody(src, "private void toggleDesktopMode(")
+                .contains("updateDesktopModeMenuItem()"));
+        assertTrue("开页时也要按存下来的模式刷一次（setupOverlays 里）",
+                methodBody(src, "private void setupOverlays(").contains("updateDesktopModeMenuItem()"));
+        // 两种文案都得有，不然切换时一边是空。
+        String zh = read("app/src/main/res/values-zh/strings.xml");
+        assertTrue(zh.contains("browser_mobile_mode"));
+        String en = read("app/src/main/res/values/strings.xml");
+        assertTrue(en.contains("browser_mobile_mode"));
     }
 
     /** 读某个控件开标签上的一个 dp 尺寸（拿不到返回一个很大的数，让断言红）。 */

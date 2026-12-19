@@ -25,6 +25,7 @@
     <!-- Browser sandbox - new features -->
     <string name="browser_forward">前进</string>
     <string name="browser_desktop_mode">桌面模式</string>
+    <string name="browser_mobile_mode">移动端模式</string>
     <string name="browser_find_in_page">查找</string>
     <string name="browser_console_log">日志</string>
     <string name="browser_more">更多</string>
