@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { isTrustedAppUrl, parseServerAddress } from '../entry/src/main/ets/models/ServerAddress.ts';
 import { APP_VERSION, isLocalLoginPage } from '../entry/src/main/ets/models/AppInfo.ts';
 import { portBrowserUrl } from '../entry/src/main/ets/models/NativeActions.ts';
+import { loopbackUrl } from '../entry/src/main/ets/models/BrowserPolicy.ts';
 import { NativeFailure, nativeMessage, formatNativeError } from '../entry/src/main/ets/models/NativeMessages.ts';
 
 const source = readFileSync(new URL(
@@ -69,7 +70,9 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
   let nextUuid = 0;
   const { Navigation, ConnectionFailure } = runInNewContext(code, {
     isTrustedAppUrl, parseServerAddress, APP_VERSION, isLocalLoginPage, portBrowserUrl, Error,
-    NativeFailure, nativeMessage, formatNativeError,
+    NativeFailure, nativeMessage, formatNativeError, loopbackUrl,
+    SandboxSession: class { constructor(url) { this.url = url; } },
+    BrowserSessionApi: class {},
     KeyCode: { KEYCODE_ENTER: 2054, KEYCODE_NUMPAD_ENTER: 2119 }, KeyType: { Down: 0, Up: 1 },
     clearServerCookies() {}, clearTimeout() {},
     util: {
@@ -84,6 +87,7 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
     connectionId: 1, documentId: 1, loginEpoch: 1,
     showWeb: !local, activeUrl: 'https://current.example', activePassword: '',
     foreground: true, ports: [], loginPorts: [], pendingLoginError: '', pendingLoginCode: '',
+    browser: { back: () => false, foreground() {} },
     ignoreSavedCredentials: false, loginTargetUrl: '', credentialQueue: Promise.resolve(),
     loginInitialization: { configuration: '' },
     controller: { getUrl: () => remoteUrl || instance.activeUrl + '/' },
@@ -697,6 +701,22 @@ test('a current failed back-key dispatch still returns to the server list', asyn
   assert.equal(h.instance.backInFlight, false);
 });
 
+test('system back goes to the sandbox, then the visible tab, then the workbench', async () => {
+  const { instance } = host();
+  const calls = [];
+  instance.sandbox = { back: () => calls.push('sandbox') };
+  instance.sandboxVisible = true;
+  instance.browser.back = () => { calls.push('tab'); return true; };
+  instance.controller.runJavaScript = async () => { calls.push('workbench'); return 'true'; };
+  assert.equal(instance.onBackPress(), true);
+  instance.sandboxVisible = false;
+  assert.equal(instance.onBackPress(), true);
+  instance.browser.back = () => false;
+  assert.equal(instance.onBackPress(), true);
+  await tick();
+  assert.deepEqual(calls, ['sandbox', 'tab', 'workbench']);
+});
+
 test('port browsers wait for native readiness and use the restored local port', async () => {
   for (const method of ['openInBrowser', 'openInSandbox']) {
     const h = host();
@@ -713,7 +733,15 @@ test('port browsers wait for native readiness and use the restored local port', 
     assert.equal(opened.length, 0);
     ready.resolve(3001);
     await operation;
-    assert.deepEqual(opened, ['http://127.0.0.1:3001/example?value=1']);
+    const url = 'http://127.0.0.1:3001/example?value=1';
+    if (method === 'openInSandbox') {
+      assert.deepEqual(opened, []);
+      assert.equal(h.instance.sandbox.url, url);
+      assert.equal(h.instance.sandboxVisible, true);
+    } else {
+      assert.deepEqual(opened, [url]);
+      assert.equal(h.instance.sandbox, undefined);
+    }
   }
 });
 
@@ -736,6 +764,7 @@ test('a cancelled or failed tunnel cannot open an external browser', async () =>
     }
     await rejected;
     assert.equal(opened, false);
+    assert.equal(h.instance.sandbox, undefined);
   }
 });
 

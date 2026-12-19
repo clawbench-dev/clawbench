@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.clawbench.harmony",
     "vendor": "ClawBench HarmonyOS Maintainers",
-    "versionCode": 215,
-    "versionName": "0.2.15",
+    "versionCode": 216,
+    "versionName": "0.2.16",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

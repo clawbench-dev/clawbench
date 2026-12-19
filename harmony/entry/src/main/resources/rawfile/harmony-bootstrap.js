@@ -89,11 +89,13 @@
   let nextId = 0;
   const pending = new Map();
   const queue = new Map();
+  // The mobile panel reads browserState synchronously when switching tabs.
+  const browserStates = new Map();
   const nativeEvents = new Set(['clawbench-download-progress', 'clawbench-native-notification-status',
     'clawbench-open-session', 'clawbench-open-task', 'clawbench-open-forge',
     'clawbench-open-usage-meter', 'clawbench-open-meeting', 'clawbench-open-mail', 'clawbench-native-error',
     'clawbench-selection-action', 'clawbench-volume-key', 'clawbench-share-imported',
-    'clawbench-port-rebound']);
+    'clawbench-port-rebound', 'browser_state']);
   function invoke(method, ...args) {
     return new Promise((resolve, reject) => {
       if (closed || pending.size >= 64) {
@@ -133,7 +135,12 @@
       if (response.event) {
         if (!nativeEvents.has(response.event) || !response.detail ||
             typeof response.detail !== 'object' || Array.isArray(response.detail)) return;
-        if (response.event === 'clawbench-selection-action') {
+        if (response.event === 'browser_state') {
+          const id = response.detail.tabId;
+          if (!browserStates.has(id)) return;
+          browserStates.set(id, JSON.stringify(response.detail));
+          window.dispatchEvent(new CustomEvent(response.event, { detail: response.detail }));
+        } else if (response.event === 'clawbench-selection-action') {
           window.__clawbenchSelectionAction?.(response.detail.action);
         } else if (response.event === 'clawbench-volume-key') {
           window.__onVolumeKey?.(response.detail.direction);
@@ -156,6 +163,12 @@
     queue.forEach(message => port.postMessage(message));
     queue.clear();
   });
+  function browserResult(method, tabId, reqId, ...args) {
+    const finish = result => {
+      if (!closed) window.__clawbenchBrowserResult?.(reqId, result);
+    };
+    void invoke(method, tabId, ...args).then(finish, error => finish({ ok: false, error: error.message }));
+  }
   const bridge = {
     isNativeApp: () => true,
     isDesktopApp: () => false,
@@ -191,6 +204,17 @@
       void invoke('setAppearance', config.language, config.theme).catch(() => {});
     },
     getAppVersion: async () => config.version,
+    browserLoad: (tabId, url) => {
+      if (!browserStates.has(tabId)) browserStates.set(tabId, '{}');
+      fire('browserLoad', tabId, url);
+    },
+    browserCloseTab: tabId => {
+      browserStates.delete(tabId);
+      fire('browserCloseTab', tabId);
+    },
+    browserState: tabId => browserStates.get(tabId) || '{}',
+    browserEval: (tabId, reqId, code) => browserResult('browserEval', tabId, reqId, code),
+    browserCapture: (tabId, reqId) => browserResult('browserCapture', tabId, reqId),
     // Authentication remains in the native host; remote pages never receive saved passwords.
     getPassword: async () => '',
     setSSHPassword: password => {
@@ -238,6 +262,10 @@
     openSession: sessionId => fire('openSession', sessionId),
     dismissEventNotification: (taskId, sessionId) => fire('dismissEventNotification', taskId, sessionId)
   };
+  for (const method of ['browserShow', 'browserHide', 'browserGoBack', 'browserGoForward',
+    'browserReload', 'browserStop', 'browserFind']) {
+    bridge[method] = (...args) => fire(method, ...args);
+  }
   for (const method of ['getServerList', 'getSavedServerConfig', 'getServerUrl',
     'saveServer', 'saveServerNamed', 'removeServer', 'connectToServer',
     'setKeepScreenOn', 'reloadApp', 'getPendingNavigation',
@@ -271,6 +299,7 @@
     }
     pending.clear();
     queue.clear();
+    browserStates.clear();
     port?.close();
   }, { once: true });
   // Only a frontend with explicit HarmonyOS support reads this name.

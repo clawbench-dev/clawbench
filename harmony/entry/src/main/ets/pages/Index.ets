@@ -1,4 +1,8 @@
 import { PhotoCaptureView } from './PhotoCaptureView';
+import { SandboxView, SandboxSession } from './SandboxView';
+import { BrowserSessionApi } from '../services/BrowserSessionApi';
+import { BrowserTab, EmbeddedBrowser } from '../services/EmbeddedBrowser';
+import { BrowserFrame, hiddenFrame, browserUrl, loopbackUrl } from '../models/BrowserPolicy';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
 import { util } from '@kit.ArkTS';
@@ -92,6 +96,14 @@ struct Index {
   private shareImport?: ShareImportService;
   private shareDialog: boolean = false;
   private tunnels?: TunnelService;
+  @State private browserTabs: BrowserTab[] = [];
+  @State private browserFrame: BrowserFrame = hiddenFrame();
+  private browser: EmbeddedBrowser = new EmbeddedBrowser(
+    (tabs) => this.browserTabs = tabs, (frame) => this.browserFrame = frame,
+    (state) => this.emitNativeEvent('browser_state', state),
+    (key, scale) => this.getUIContext().getComponentSnapshot().get(key, { scale }));
+  @State private sandboxVisible: boolean = false;
+  @State private sandbox: SandboxSession | undefined = undefined;
 
   aboutToAppear(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
@@ -211,6 +223,9 @@ struct Index {
   }
 
   private disposePageServices(): void {
+    this.browser.dispose();
+    this.sandboxVisible = false;
+    this.sandbox = undefined;
     if (this.cameraVisible) this.finishPhotoCapture();
     this.documentId++;
     this.rendererReady = false;
@@ -731,6 +746,21 @@ struct Index {
     const current = (): boolean => document === this.documentId && this.showWeb &&
       isTrustedAppUrl(this.controller.getUrl(), this.activeUrl);
     switch (request.method) {
+      case 'browserLoad':
+      case 'browserShow':
+      case 'browserHide':
+      case 'browserCloseTab':
+      case 'browserGoBack':
+      case 'browserGoForward':
+      case 'browserReload':
+      case 'browserStop':
+      case 'browserFind':
+      case 'browserEval':
+      case 'browserCapture':
+        if (request.method === 'browserCapture' && (!this.foreground || this.sandboxVisible || this.cameraVisible)) {
+          return '{"ok":false,"error":"notVisible"}';
+        }
+        return this.browser.invoke(request.method, arg(0), arg(1), request.args[2] === 'true');
       case 'getServerList':
         return JSON.stringify(JSON.stringify(this.store.servers));
       case 'getServerUrl':
@@ -869,8 +899,18 @@ struct Index {
         if (!current() || !this.foreground) {
           throw new Error('Page changed before opening the browser');
         }
-        // The OS browser has independent cookies/storage and never receives this application's bridge.
-        await this.openExternal(portBrowserUrl(port, arg(1), host, arg(3)));
+        const url = portBrowserUrl(port, arg(1), host, arg(3));
+        if (request.method === 'openInSandbox' && loopbackUrl(url)) {
+          if (this.sandbox) this.sandbox.open(url);
+          else this.sandbox = new SandboxSession(url);
+          this.sandbox.sessionId = arg(4);
+          this.sandbox.api = new BrowserSessionApi(this.activeUrl, current);
+          this.sandbox.sent = (id: string) =>
+            this.emitNativeEvent('clawbench-open-session', JSON.stringify({ sessionId: id }));
+          this.sandboxVisible = true;
+        } else {
+          await this.openExternal(url);
+        }
         break;
       }
       case 'downloadFileWithProgress':
@@ -1113,6 +1153,7 @@ struct Index {
   }
 
   private foregroundChanged(): void {
+    this.browser.foreground(this.foreground);
     if (!this.foreground && this.cameraVisible) this.finishPhotoCapture();
     this.notifications.setForeground(this.foreground);
     this.tunnels?.setForeground(this.foreground);
@@ -1147,6 +1188,11 @@ struct Index {
       this.finishPhotoCapture();
       return true;
     }
+    if (this.sandboxVisible) {
+      this.sandbox?.back();
+      return true;
+    }
+    if (this.browser.back()) return true;
     if (!this.showWeb && this.connecting) {
       this.showConnection(nativeMessage('cancelled', this.store.language));
       return true;
@@ -1290,6 +1336,65 @@ struct Index {
               }
             })
             .width('100%').height('100%')
+          ForEach(this.browserTabs, (tab: BrowserTab) => {
+            Web({ src: tab.initialUrl, controller: tab.controller, renderMode: RenderMode.SYNC_RENDER })
+              .id(tab.key)
+              .javaScriptAccess(true).domStorageAccess(true).fileAccess(false).mixedMode(MixedMode.All).zoomAccess(true)
+              .multiWindowAccess(false).allowWindowOpenMethod(false)
+              .onControllerAttached(() => { tab.attached = true; })
+              .onLoadIntercept((event) => {
+                if (!event || !event.data.isMainFrame() || browserUrl(event.data.getRequestUrl())) return false;
+                this.browser.failed(tab, 'schemeNotAllowed');
+                return true;
+              })
+              .onPageBegin((event) => {
+                if (event) this.browser.started(tab, event.url);
+              })
+              .onNavigationEntryCommitted((event) => {
+                if (event.isMainFrame && browserUrl(event.url)) {
+                  tab.url = event.url;
+                  this.browser.publish(tab);
+                }
+              })
+              .onPageEnd((event) => {
+                if (event && browserUrl(event.url)) tab.url = event.url;
+                tab.loading = false;
+                this.browser.publish(tab);
+              })
+              .onTitleReceive((event) => {
+                tab.title = event?.title.slice(0, 512) || '';
+                this.browser.publish(tab);
+              })
+              .onFaviconReceived((event) => {
+                if (event) void this.browser.icon(tab, event.favicon);
+              })
+              .onSearchResultReceive((event) => {
+                if (!event?.isDoneCounting || !tab.query) return;
+                tab.findCount = event.numberOfMatches > 0 ?
+                  `${event.activeMatchOrdinal + 1}/${event.numberOfMatches}` : '0';
+                this.browser.publish(tab);
+              })
+              .onErrorReceive((event) => {
+                if (event?.request.isMainFrame()) this.browser.failed(tab, 'loadFailed');
+              })
+              .onPermissionRequest((event) => event?.request.deny())
+              .width(this.browserFrame.id ? this.getUIContext().px2vp(this.browserFrame.w) : '100%')
+              .height(this.browserFrame.id ? this.getUIContext().px2vp(this.browserFrame.h) : '100%')
+              .position({ x: `${this.browserFrame.x}px`, y: `${this.browserFrame.y}px` })
+              .visibility(this.browserFrame.id === tab.id ? Visibility.Visible : Visibility.Hidden)
+          }, (tab: BrowserTab) => tab.key)
+          if (this.sandbox) {
+            SandboxView({
+              session: this.sandbox,
+              active: this.foreground && this.sandboxVisible,
+              english: this.store.language === 'en',
+              external: (url: string) => this.openExternal(url),
+              leave: (close: boolean) => {
+                this.sandboxVisible = false;
+                if (close) this.sandbox?.close();
+              }
+            }).visibility(this.sandboxVisible ? Visibility.Visible : Visibility.Hidden)
+          }
           if (this.cameraVisible) {
             PhotoCaptureView({ english: this.store.language === 'en', finish: (jpeg?: ArrayBuffer) => this.finishPhotoCapture(jpeg) })
           }

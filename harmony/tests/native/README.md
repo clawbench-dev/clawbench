@@ -93,6 +93,31 @@ bridge. The browser should show `Tunnel browser proof` while the app is
 in the background. `/results` records UI actions and the browser request;
 it does not expose a command-execution endpoint.
 
+## Embedded Browser
+
+The same loopback fixture also serves browser acceptance pages. Install the
+current HAP, sign in to the fixture, and choose **Tabs**. The fixture records
+capture dimensions and colour pixels, script results, shared Cookie / same-origin
+LocalStorage, find counts, retained input, and back / forward history at `/results`.
+Two tabs must share the workbench's default profile and must not expose its bridge.
+
+Return to the server list with Back after exhausting the tab history, reconnect,
+choose **H2**, **Browser forward**, then **Sandbox**. The sandbox uses the same
+host through a different port. Cookies ignore port boundaries, so absence of
+the workbench session cookie tests actual profile isolation. LocalStorage alone
+across different ports would not establish isolation.
+
+Use **Write sandbox data** and **Read sandbox data** to verify reopening, desktop
+UA, and data clearing. Clearing must remove sandbox cookies and LocalStorage,
+while **Host storage** retains the workbench marker. **JS error** produces a warning
+and an uncaught exception for console filtering and selection. The fixture's
+session picker and chat endpoint retain the log message in memory only. They
+do not call an agent or alter any real session.
+
+The privacy profile persists only during the current workbench lifecycle.
+Do not report process-restart persistence, Android pixel parity, self-signed HTTPS,
+or physical-device acceptance from these checks.
+
 ## Half-Close Boundary
 
 The fixture echo server appends `|eof|` after reading TCP EOF. To verify
