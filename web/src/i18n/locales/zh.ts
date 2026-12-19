@@ -5984,7 +5984,6 @@ export default {
       mcpAgentSlowStart: '首次对话可能拿不到工具（该智能体异步挂载 MCP），再发一次即可',
       mcpAgentDrawerDesc: '选择这个智能体可以使用的连接器；你自己配的在「设置 → 连接器」里维护，应用自带的服务随应用清单走',
       mcpAgentAppDrawerDesc: '选择这个智能体可以使用的服务；应用带来的服务随应用更新',
-      mcpAgentLegacyModeHint: '这个智能体用的是旧版「全部启用 / 全部禁用 / 只选这几个」设置，保存一次后会换成勾选清单。',
       mcpAgentAppOverwriteHint: '改完下次应用升级或刷新应用列表会被清单覆盖',
       capFilterAll: '全部',
       capFilterBuiltin: 'ClawBench 自带',

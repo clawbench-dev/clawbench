@@ -51,7 +51,6 @@ const i18n = createI18n({
           mcpBuiltIn: '内置',
           mcpAgentDrawerDesc: '选择服务',
           mcpAgentAppDrawerDesc: '由应用提供',
-          mcpAgentLegacyModeHint: '旧版设置',
           mcpAgentAppOverwriteHint: '改完下次应用升级会被清单覆盖',
           mcpAgentCount: '已启用 {enabled} / {total} 个服务',
           mcpAgentSearchPlaceholder: '搜索服务名称…',
@@ -165,40 +164,6 @@ describe('AgentMCPDrawer', () => {
   it('re-enables a previously unpicked built-in server', async () => {
     const wrapper = mountDrawer(
       { id: 'agent-1', backend: 'claude', mcpServers: { picked: ['x'], unpicked: ['clawbench'] } },
-      [{ name: 'x', transport: 'stdio' }],
-    )
-    const rows = wrapper.findAll('.cap-row')
-    const builtinBox = rows[rows.length - 1].find('input[type="checkbox"]')
-    expect((builtinBox.element as HTMLInputElement).checked).toBe(false)
-
-    await builtinBox.setValue(true)
-    expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
-      picked: ['clawbench', 'x'],
-      unpicked: [],
-    })
-  })
-
-  it('converts a legacy "only selected" row before changing it', async () => {
-    // 老数据 mode=selected names=['a']：只有 a 和内置服务开着。改任意一项时必须
-    // 先把当前状态换算成两份名单，否则保存后其余服务会被按默认勾上。
-    const wrapper = mountDrawer(
-      { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'selected', names: ['a'] } },
-      [{ name: 'a', transport: 'stdio' }, { name: 'b', transport: 'stdio' }],
-    )
-    expect(wrapper.text()).toContain('旧版设置')
-    // a / b / clawbench
-    expect((boxes(wrapper)[1].element as HTMLInputElement).checked).toBe(false)
-
-    await boxes(wrapper)[1].setValue(true)
-    expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
-      picked: ['a', 'b', 'clawbench'],
-      unpicked: [],
-    })
-  })
-
-  it('converts a legacy builtinDisabled flag when toggling the built-in row', async () => {
-    const wrapper = mountDrawer(
-      { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'all', builtinDisabled: true } },
       [{ name: 'x', transport: 'stdio' }],
     )
     const rows = wrapper.findAll('.cap-row')

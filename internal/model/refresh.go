@@ -479,9 +479,8 @@ func saveAgentToDB(db dbutil.Writer, agent *Agent) error {
 		disabled = 1
 	}
 	// Store the checklist (picked / unpicked) only: a brand-new agent has no
-	// explicit choices, which means "按默认表全部勾上". ToChecklist (not
-	// Normalized) so a legacy row's mode fields are expanded, never dropped.
-	mcpServersJSON, err := json.Marshal(agent.MCPServers.ToChecklist())
+	// explicit choices, which means "按默认表全部勾上".
+	mcpServersJSON, err := json.Marshal(agent.MCPServers.Normalized())
 	if err != nil {
 		return err
 	}

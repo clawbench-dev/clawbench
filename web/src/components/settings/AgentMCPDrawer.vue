@@ -38,9 +38,6 @@
       <div v-else-if="isAppAgent" class="mcp-drawer__banner">
         {{ t('settings.items.agentAppManaged', { app: appName }) }}
       </div>
-      <div v-else-if="isLegacy" class="mcp-drawer__banner">
-        {{ t('settings.items.mcpAgentLegacyModeHint') }}
-      </div>
 
       <div v-if="isAppAgent" class="mcp-drawer__hint">
         {{ t('settings.items.mcpAgentAppOverwriteHint') }}
@@ -90,7 +87,6 @@ import { useHostApps } from '@/composables/useHostApps'
 import { useCapabilityFilter, type CapabilityKind } from '@/composables/useCapabilityFilter'
 import {
   enabledMcpCount,
-  isLegacyChecklist,
   isMcpServerEnabled,
   isMcpTransportSupported,
   mcpServersWithApps,
@@ -117,7 +113,6 @@ const saving = ref(false)
 type McpChecklistPayload = { picked: string[]; unpicked: string[] }
 
 const isAppAgent = computed(() => !!props.agent?.sourceApp)
-const isLegacy = computed(() => isLegacyChecklist(props.agent?.mcpServers))
 
 const appName = computed(() => {
   const id = props.agent?.sourceApp
@@ -226,21 +221,6 @@ async function save(payload: McpChecklistPayload) {
 function buildChecklist(mutate: (on: (name: string) => boolean, set: (name: string, on: boolean) => void) => void) {
   const picked = new Set(props.agent?.mcpServers?.picked ?? [])
   const unpicked = new Set(props.agent?.mcpServers?.unpicked ?? [])
-  // 老格式（mode / names）没有 picked/unpicked：先把「现在开着的」换算成两份
-  // 名单再改，否则一保存就把「只选这几个」里其余服务全按默认勾上了。
-  if (isLegacy.value) {
-    for (const s of servers.value) {
-      if (isMcpServerEnabled(props.agent, s.name)) picked.add(s.name)
-      else unpicked.add(s.name)
-    }
-    // names 里可能留着已经不在候选列表里的服务（被删过、或属于看不到的应用）。
-    // 它们不在上面那一轮里，保存时不能静默丢掉——后端的换算会保留它们。
-    for (const n of props.agent?.mcpServers?.names ?? []) {
-      if (picked.has(n) || unpicked.has(n)) continue
-      if (isMcpServerEnabled(props.agent, n)) picked.add(n)
-      else unpicked.add(n)
-    }
-  }
   const on = (name: string) => isMcpServerEnabled(props.agent, name)
   const set = (name: string, value: boolean) => {
     if (value) {

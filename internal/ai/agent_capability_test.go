@@ -1037,14 +1037,14 @@ func TestRegistry_MCPCapabilitiesSupplementedByBackendSpec(t *testing.T) {
 			Name:       "Spec HTTP MCP Agent",
 			Backend:    backendName,
 			Transport:  "acp-stdio",
-			MCPServers: model.MCPServerPolicy{Mode: model.MCPPolicyAll},
+			MCPServers: model.MCPServerPolicy{},
 		},
 		plainAgentID: {
 			ID:         plainAgentID,
 			Name:       "Plain MCP Agent",
 			Backend:    plainBackend,
 			Transport:  "acp-stdio",
-			MCPServers: model.MCPServerPolicy{Mode: model.MCPPolicyAll},
+			MCPServers: model.MCPServerPolicy{},
 		},
 	}
 	t.Cleanup(func() { model.Agents = prevAgents })

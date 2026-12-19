@@ -115,24 +115,6 @@ func RegisterAppMCPServers(fn func() []MCPServer) {
 	appServerProvider = fn
 }
 
-// MCPPolicyMode is the LEGACY per-agent MCP policy shape.
-//
-// 方案（docs/plans/2026-12-17-agent-capability-checklist-design.md）之后，勾选
-// 状态改由 MCPServerPolicy.Picked / Unpicked 表达，三种模式不再参与判断；这里
-// 保留常量只是为了让老数据的换算函数（LegacyMode）读得懂旧字段。
-//
-// Deprecated: 新代码不要再用 Mode。
-type MCPPolicyMode string
-
-const (
-	// MCPPolicyAll enables every server in the global list.
-	MCPPolicyAll MCPPolicyMode = "all"
-	// MCPPolicyNone disables MCP entirely for the agent.
-	MCPPolicyNone MCPPolicyMode = "none"
-	// MCPPolicySelected enables only the servers named in Names.
-	MCPPolicySelected MCPPolicyMode = "selected"
-)
-
 // MCPServerPolicy is an agent's MCP checklist: which servers this agent gets.
 //
 // 判断一个服务勾没勾（见 ServerPicked）：
@@ -141,94 +123,17 @@ const (
 //   - 两边都不在 → 按默认表：ClawBench 内置服务、应用自带的服务、用户自己配的
 //     全局服务默认勾上（新加的服务不用写任何智能体记录就自动勾上）；扫描发现
 //     的那一类 MCP 没有，所以全部默认勾。
-//
-// 老数据（Mode / Names）不迁移：读取时由 LegacyMode() 换算成上述语义。
 type MCPServerPolicy struct {
 	// Picked / Unpicked 是用户显式勾上 / 显式取消的服务名。
 	Picked   []string `json:"picked,omitempty"`
 	Unpicked []string `json:"unpicked,omitempty"`
-
-	// Mode / Names / BuiltinDisabled 是旧格式字段，只在读取老数据时用于换算，
-	// 保存时一律写空（见 Normalized）。
-	Mode            MCPPolicyMode `json:"mode,omitempty"`
-	Names           []string      `json:"names,omitempty"`
-	BuiltinDisabled bool          `json:"builtinDisabled,omitempty"`
 }
 
-// Normalized returns the policy with the legacy fields dropped: after one save
-// the row carries only the checklist (Picked / Unpicked).
-//
-// ⚠️ 只用于「刚收到、只有新字段」的入参（PATCH 请求体、新行）。要从一条**老格式**
-// 的行换算成新格式再落库，必须用 ToChecklist——否则老字段会被直接扔掉，
-// mode=none 的智能体一次无关保存就变成「全勾」。
+// Normalized trims, drops empties and dedupes both lists.
 func (p MCPServerPolicy) Normalized() MCPServerPolicy {
 	return MCPServerPolicy{
 		Picked:   normalizeNames(p.Picked),
 		Unpicked: normalizeNames(p.Unpicked),
-	}
-}
-
-// hasLegacyFields reports whether this policy was written before the checklist
-// shape existed (mode / names / builtinDisabled present).
-func (p MCPServerPolicy) hasLegacyFields() bool {
-	return p.Mode != "" || len(p.Names) > 0 || p.BuiltinDisabled
-}
-
-// ToChecklist converts a policy to the checklist shape, expanding the legacy
-// mode fields into explicit Picked / Unpicked entries against the servers known
-// right now (global list + app-provided + built-in).
-//
-// 这是「老数据不迁移、下次保存写成新格式」里的那一步换算：读的时候按
-// ServerPicked 换算，写的时候必须把换算结果存下来，而不是把老字段丢掉。
-// 换算是逐名字用 ServerPicked 算出来的，所以读写只有一套规则。
-//
-// 边界（与设计文档一致）：老行里「全部禁用」的智能体换算后会把**当前已知**的
-// 服务全列进 Unpicked；以后新加的服务不在名单里，仍按默认表自动勾上。
-func (p MCPServerPolicy) ToChecklist() MCPServerPolicy {
-	if !p.hasLegacyFields() {
-		return p.Normalized()
-	}
-	names := make([]string, 0, len(p.Names)+4)
-	seen := make(map[string]bool)
-	add := func(n string) {
-		if n == "" || seen[n] {
-			return
-		}
-		seen[n] = true
-		names = append(names, n)
-	}
-	for _, s := range MCPServersSnapshot() {
-		add(s.Name)
-	}
-	for _, s := range appServerProvider() {
-		add(s.Name)
-	}
-	add(BuiltinMCPServerName)
-	for _, n := range p.Names {
-		add(n)
-	}
-	out := MCPServerPolicy{}
-	for _, n := range names {
-		if ServerPicked(p, n) {
-			out.Picked = append(out.Picked, n)
-		} else {
-			out.Unpicked = append(out.Unpicked, n)
-		}
-	}
-	sort.Strings(out.Picked)
-	sort.Strings(out.Unpicked)
-	return out.Normalized()
-}
-
-// LegacyMode returns the old mode field as stored, for the reader that has to
-// convert a pre-checklist row. Empty means "the row predates the column" and is
-// read as all (the same default the old Normalized used).
-func (p MCPServerPolicy) LegacyMode() MCPPolicyMode {
-	switch p.Mode {
-	case MCPPolicyNone, MCPPolicySelected:
-		return p.Mode
-	default:
-		return MCPPolicyAll
 	}
 }
 
@@ -255,33 +160,14 @@ func normalizeNames(in []string) []string {
 // 规则（与计划文档的默认勾选表一致）：
 //  1. 显式勾上 → 勾；
 //  2. 显式取消 → 不勾；
-//  3. 两边都没写 → 老数据按旧模式换算（all = 勾、none = 不勾、selected = 看
-//     Names 里有没有它）；新数据（没有任何旧字段）一律默认勾——ClawBench 内置
-//     服务、应用自带的服务、用户配的全局服务都属于「主动加的」，新加的自动勾上。
+//  3. 两边都没写 → 默认勾——ClawBench 内置服务、应用自带的服务、用户配的全局
+//     服务都属于「主动加的」，新加的自动勾上。
 func ServerPicked(policy MCPServerPolicy, name string) bool {
 	if containsName(policy.Picked, name) {
 		return true
 	}
 	if containsName(policy.Unpicked, name) {
 		return false
-	}
-	// 旧格式：只有真的读到过旧字段时才按它换算。新行（三个旧字段全空）走默认勾。
-	if policy.hasLegacyFields() {
-		switch policy.LegacyMode() {
-		case MCPPolicyNone:
-			return false
-		case MCPPolicySelected:
-			// 内置服务在旧语义里由 BuiltinDisabled 单独控制，不看 names。
-			if name == BuiltinMCPServerName {
-				return !policy.BuiltinDisabled
-			}
-			return containsName(policy.Names, name)
-		}
-		// all：内置服务看 BuiltinDisabled，其余全勾。
-		if name == BuiltinMCPServerName && policy.BuiltinDisabled {
-			return false
-		}
-		return true
 	}
 	return true
 }

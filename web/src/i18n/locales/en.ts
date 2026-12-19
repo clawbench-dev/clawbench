@@ -5967,7 +5967,6 @@ export default {
       mcpAgentSlowStart: 'The first turn may not see the tools (this agent attaches MCP asynchronously) — send again',
       mcpAgentDrawerDesc: 'Choose which services this agent may use; the ones you configure live in Settings → MCP, app-provided ones come from the app manifest',
       mcpAgentAppDrawerDesc: 'Choose which services this agent may use; app-provided services follow the app',
-      mcpAgentLegacyModeHint: 'This agent still uses the old "All / None / Only selected" setting; saving once switches it to the checklist.',
       mcpAgentAppOverwriteHint: 'Changes will be overwritten by the manifest on the next app upgrade or app-list refresh',
       capFilterAll: 'All',
       capFilterBuiltin: 'ClawBench built-in',

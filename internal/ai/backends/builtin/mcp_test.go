@@ -60,10 +60,10 @@ func TestBuiltinBackendSupportsMCP(t *testing.T) {
 	assert.True(t, model.BackendSupportsMCP(BackendID))
 }
 
-// TestAttachMCP_PolicyNoneAttachesNothing pins the switch the settings page
-// writes: mode=none must not even resolve servers.
-func TestAttachMCP_PolicyNoneAttachesNothing(t *testing.T) {
-	id := withMCP(t, model.MCPServerPolicy{Mode: model.MCPPolicyNone}, model.MCPServer{
+// TestAttachMCP_UnpickedServerAttachesNothing pins the switch the settings
+// page writes: a server in `unpicked` must not even resolve.
+func TestAttachMCP_UnpickedServerAttachesNothing(t *testing.T) {
+	id := withMCP(t, model.MCPServerPolicy{Unpicked: []string{"bad"}}, model.MCPServer{
 		Name: "bad", Transport: model.MCPTransportStdio, Command: "clawbench-no-such-mcp-binary",
 	})
 
@@ -76,7 +76,7 @@ func TestAttachMCP_PolicyNoneAttachesNothing(t *testing.T) {
 // TestAttachMCP_FailureBecomesANote: a server that cannot start must not fail
 // the turn; the model is told why the capability is missing.
 func TestAttachMCP_FailureBecomesANote(t *testing.T) {
-	id := withMCP(t, model.MCPServerPolicy{Mode: model.MCPPolicyAll}, model.MCPServer{
+	id := withMCP(t, model.MCPServerPolicy{}, model.MCPServer{
 		Name: "missing", Transport: model.MCPTransportStdio, Command: "clawbench-no-such-mcp-binary",
 	})
 
@@ -94,7 +94,7 @@ func TestAttachMCP_FailureBecomesANote(t *testing.T) {
 // not implement legacy sse, so it must never be attempted (and never reported
 // as a failure either — it is filtered, not broken).
 func TestAttachMCP_DropsSSEBeforeDialing(t *testing.T) {
-	id := withMCP(t, model.MCPServerPolicy{Mode: model.MCPPolicyAll}, model.MCPServer{
+	id := withMCP(t, model.MCPServerPolicy{}, model.MCPServer{
 		Name: "legacy", Transport: model.MCPTransportSSE, URL: "http://127.0.0.1:1/sse",
 	})
 
@@ -104,10 +104,10 @@ func TestAttachMCP_DropsSSEBeforeDialing(t *testing.T) {
 	assert.Nil(t, release)
 }
 
-// TestAttachMCP_SelectedPolicyHonoursNames pins that the agent's checklist is
-// the actual grant, not a UI hint.
-func TestAttachMCP_SelectedPolicyHonoursNames(t *testing.T) {
-	id := withMCP(t, model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"other"}}, model.MCPServer{
+// TestAttachMCP_UnpickedPolicyHonoursTheChecklist pins that the agent's
+// checklist is the actual grant, not a UI hint.
+func TestAttachMCP_UnpickedPolicyHonoursTheChecklist(t *testing.T) {
+	id := withMCP(t, model.MCPServerPolicy{Unpicked: []string{"missing"}}, model.MCPServer{
 		Name: "missing", Transport: model.MCPTransportStdio, Command: "clawbench-no-such-mcp-binary",
 	})
 
@@ -167,7 +167,7 @@ func TestExecuteStream_CallsAnMCPTool(t *testing.T) {
 	model.PublishMCPSnapshot(model.MCPConfig{Servers: []model.MCPServer{{
 		Name: "fake", Transport: model.MCPTransportHTTP, URL: mcpSrv.URL,
 	}}})
-	model.UpdateAgent(agentID, func(a *model.Agent) { a.MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyAll} })
+	model.UpdateAgent(agentID, func(a *model.Agent) { a.MCPServers = model.MCPServerPolicy{} })
 	t.Cleanup(func() { model.PublishMCPSnapshot(model.MCPConfig{}) })
 
 	ch, err := NewForTest().ExecuteStream(context.Background(), ai.ChatRequest{

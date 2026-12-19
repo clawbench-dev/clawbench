@@ -56,10 +56,6 @@ export interface McpServerRow {
 export interface McpChecklist {
   picked?: string[]
   unpicked?: string[]
-  /** 旧格式字段，只用来读老数据（换算规则见 ServerPicked）。 */
-  mode?: string
-  names?: string[]
-  builtinDisabled?: boolean
 }
 
 export interface McpPolicyAgent {
@@ -78,29 +74,12 @@ export interface McpPolicyAgent {
  *   2. 显式取消 → 不勾；
  *   3. 两边都没写 → 默认勾（ClawBench 内置、应用自带、你主动加的全局服务都算
  *      「主动加的」，新加的自动勾上）。
- *
- * 旧数据（mode / names / builtinDisabled）按原语义换算：all = 全勾、none = 全不勾、
- * selected = 只勾 names 里的。
  */
 export function isMcpServerEnabled(agent: McpPolicyAgent | null | undefined, name: string): boolean {
   const c = agent?.mcpServers
   if ((c?.picked ?? []).includes(name)) return true
   if ((c?.unpicked ?? []).includes(name)) return false
-  if (isLegacyChecklist(c)) {
-    const mode = c?.mode === 'none' || c?.mode === 'selected' ? c.mode : 'all'
-    if (mode === 'none') return false
-    // 内置服务在旧语义里由 builtinDisabled 单独控制，不看 mode / names。
-    if (name === BUILTIN_MCP_NAME) return c?.builtinDisabled !== true
-    if (mode === 'selected') return (c?.names ?? []).includes(name)
-    return true
-  }
   return true
-}
-
-/** 这一行是否还带着旧格式字段（换算用）。新数据三个字段都是空的。 */
-export function isLegacyChecklist(c: McpChecklist | null | undefined): boolean {
-  if (!c) return false
-  return Boolean(c.mode) || (c.names?.length ?? 0) > 0 || c.builtinDisabled === true
 }
 
 /**

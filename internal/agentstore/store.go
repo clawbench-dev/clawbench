@@ -368,11 +368,8 @@ func (f AppAgentFields) Matches(a *model.Agent) bool {
 	if !sameStrings(a.SkillUnpicked, f.SkillUnpicked) {
 		return false
 	}
-	// ToChecklist on BOTH sides: a legacy row (mode=selected …) must not compare
-	// equal to an empty checklist, or the sync would skip the write and leave the
-	// old policy in place forever.
-	if !sameStrings(a.MCPServers.ToChecklist().Picked, f.MCPServers.ToChecklist().Picked) ||
-		!sameStrings(a.MCPServers.ToChecklist().Unpicked, f.MCPServers.ToChecklist().Unpicked) {
+	if !sameStrings(a.MCPServers.Normalized().Picked, f.MCPServers.Normalized().Picked) ||
+		!sameStrings(a.MCPServers.Normalized().Unpicked, f.MCPServers.Normalized().Unpicked) {
 		return false
 	}
 	// Only the three allow bits are app-owned. Budgets and the work-dir
@@ -913,12 +910,8 @@ func plainStringAgentFields(patch AgentPatch) []agentStringField {
 }
 
 // encodeMCPPolicy renders a per-agent MCP checklist for storage.
-//
-// ToChecklist (not Normalized): a legacy row's mode fields are EXPANDED into
-// the checklist before they are dropped, otherwise one unrelated save would
-// turn a mode=none agent into "everything on".
 func encodeMCPPolicy(policy model.MCPServerPolicy) (string, error) {
-	encoded, err := json.Marshal(policy.ToChecklist())
+	encoded, err := json.Marshal(policy.Normalized())
 	if err != nil {
 		return "", fmt.Errorf("encode mcp policy: %w", err)
 	}

@@ -61,7 +61,7 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			disabled INTEGER NOT NULL DEFAULT 0,
 			project_id INTEGER DEFAULT NULL,
 			provider_id INTEGER DEFAULT NULL,
-			mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',
+			mcp_servers TEXT NOT NULL DEFAULT '{}',
 			tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',
 			skill_allow TEXT NOT NULL DEFAULT '[]',
 			skill_unpicked TEXT NOT NULL DEFAULT '[]',

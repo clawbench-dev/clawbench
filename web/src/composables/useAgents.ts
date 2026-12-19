@@ -179,15 +179,11 @@ export interface AgentRecord {
    */
   kbCollections?: { picked?: number[]; unpicked?: number[] }
   /**
-   * Per-agent MCP checklist: picked / unpicked names. Legacy rows may still
-   * carry mode / names / builtinDisabled; the server converts them on read.
+   * Per-agent MCP checklist: picked / unpicked names.
    */
   mcpServers?: {
     picked?: string[]
     unpicked?: string[]
-    mode?: string
-    names?: string[]
-    builtinDisabled?: boolean
   }
   /**
    * Do not inject the project's AGENTS.md / CLAUDE.md into this agent's system

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   BUILTIN_MCP_NAME,
   enabledMcpCount,
-  isLegacyChecklist,
   isMcpServerEnabled,
   isMcpTransportSupported,
   mcpServerRows,
@@ -16,7 +15,6 @@ describe('agentCapabilities', () => {
     expect(isMcpServerEnabled(undefined, 'x')).toBe(true)
     expect(isMcpServerEnabled({ mcpServers: {} }, 'x')).toBe(true)
     expect(isMcpServerEnabled({ mcpServers: {} }, BUILTIN_MCP_NAME)).toBe(true)
-    expect(isLegacyChecklist({})).toBe(false)
   })
 
   it('appends the built-in server once, and lets a user server win', () => {
@@ -38,26 +36,8 @@ describe('agentCapabilities', () => {
     expect(enabledMcpCount(agent, servers)).toBe(1)
   })
 
-  it('converts legacy mode rows on read', () => {
-    const servers = mcpServerRows([{ name: 'x', transport: 'stdio' }])
-    expect(isLegacyChecklist({ mode: 'all' })).toBe(true)
-    expect(enabledMcpCount({ mcpServers: { mode: 'all' } }, servers)).toBe(2)
-    expect(enabledMcpCount({ mcpServers: { mode: 'none' } }, servers)).toBe(0)
-    // 内置 clawbench 默认开着，所以「只选 x」实际是 2 个服务
-    expect(enabledMcpCount({ mcpServers: { mode: 'selected', names: ['x'] } }, servers)).toBe(2)
-    expect(isMcpServerEnabled({ mcpServers: { mode: 'selected', names: ['x'] } }, 'x')).toBe(true)
-    expect(isMcpServerEnabled({ mcpServers: { mode: 'selected', names: ['x'] } }, 'y')).toBe(false)
-  })
-
   it('keeps the built-in server on by default and off only when the user turns it off', () => {
-    expect(isMcpServerEnabled({ mcpServers: { mode: 'all' } }, BUILTIN_MCP_NAME)).toBe(true)
-    expect(
-      isMcpServerEnabled({ mcpServers: { mode: 'all', builtinDisabled: true } }, BUILTIN_MCP_NAME),
-    ).toBe(false)
-    expect(
-      isMcpServerEnabled({ mcpServers: { mode: 'selected', names: [] } }, BUILTIN_MCP_NAME),
-    ).toBe(true)
-    expect(isMcpServerEnabled({ mcpServers: { mode: 'none' } }, BUILTIN_MCP_NAME)).toBe(false)
+    expect(isMcpServerEnabled({ mcpServers: {} }, BUILTIN_MCP_NAME)).toBe(true)
     expect(
       isMcpServerEnabled({ mcpServers: { unpicked: [BUILTIN_MCP_NAME] } }, BUILTIN_MCP_NAME),
     ).toBe(false)
@@ -67,7 +47,7 @@ describe('agentCapabilities', () => {
     // The app manifest only seeds the checklist; the agent follows the same
     // default table (built-in on, explicit unpicked off).
     expect(
-      isMcpServerEnabled({ sourceApp: 'todo-app', mcpServers: { mode: 'selected', names: ['todo'] } }, BUILTIN_MCP_NAME),
+      isMcpServerEnabled({ sourceApp: 'todo-app', mcpServers: { picked: ['todo'] } }, BUILTIN_MCP_NAME),
     ).toBe(true)
     expect(
       isMcpServerEnabled({ sourceApp: 'todo-app', mcpServers: { picked: ['todo'], unpicked: ['todo-api'] } }, 'todo-api'),

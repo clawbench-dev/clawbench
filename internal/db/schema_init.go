@@ -2567,14 +2567,13 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// may use ({"mode":"all"|"none"|"selected","names":[...]}); the server
 	// definitions live in config.yaml so API keys stay in one place.
 	//
-	// Default is "all": the global list is empty on a fresh install, so "all"
-	// is a no-op until the user adds a server, and then every agent picks it up
-	// without the user ticking each one. An empty mode would be read as "none"
-	// and silently strip MCP, which is why the default spells out the mode.
+	// Default is the empty checklist: an empty row follows the default table
+	// (built-in, app-provided and user-configured servers on), so a fresh
+	// install picks up every server the user adds without ticking each agent.
 	var hasAgentMCPServers int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='mcp_servers'").Scan(&hasAgentMCPServers)
 	if hasAgentMCPServers == 0 {
-		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}'`); err != nil {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN mcp_servers TEXT NOT NULL DEFAULT '{}'`); err != nil {
 			return fmt.Errorf("failed to add mcp_servers column to agents: %w", err)
 		}
 	}

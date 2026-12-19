@@ -539,7 +539,7 @@ CREATE TABLE IF NOT EXISTS agents (
 	disabled INTEGER NOT NULL DEFAULT 0,
 	project_id INTEGER DEFAULT NULL,  -- NULL = global; value = project-only (see model.Agent.ProjectID)
 	provider_id INTEGER DEFAULT NULL,  -- NULL = use the CLI's own config; value = row in providers
-	mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',  -- per-agent MCP policy (see model.MCPServerPolicy)
+	mcp_servers TEXT NOT NULL DEFAULT '{}',  -- per-agent MCP checklist: picked / unpicked names (see model.MCPServerPolicy)
 	tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',  -- tool grant for the built-in backend (see model.ToolPolicy); empty = no tools
 	skill_allow TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user ticked (canonical)
 	skill_unpicked TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user unticked

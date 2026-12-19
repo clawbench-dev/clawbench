@@ -263,73 +263,6 @@ func mergeSecretMap(incoming, prev map[string]string) map[string]string {
 type mcpPolicy struct {
 	Picked   []string `json:"picked,omitempty" jsonschema:"显式勾上的服务名；名字须在全局列表里存在"`
 	Unpicked []string `json:"unpicked,omitempty" jsonschema:"显式取消的服务名"`
-
-	// 旧格式字段：只在读到老数据时用于换算（与主进程 ServerPicked 同一套规则），
-	// 写回时一律不带（见 toChecklist）。
-	Mode            string   `json:"mode,omitempty"`
-	Names           []string `json:"names,omitempty"`
-	BuiltinDisabled bool     `json:"builtinDisabled,omitempty"`
-}
-
-// hasLegacyFields reports whether this row predates the checklist shape.
-func (p mcpPolicy) hasLegacyFields() bool {
-	return p.Mode != "" || len(p.Names) > 0 || p.BuiltinDisabled
-}
-
-// toChecklist expands the legacy mode fields into explicit picked / unpicked
-// entries, using the same rule as the main process (model.ServerPicked).
-//
-// known 是这个智能体此刻可能拿到的服务名（全局列表 + 它所属应用带来的 +
-// 内置 clawbench）：换算需要知道「当时有哪些服务」才能把 mode=selected /
-// mode=none 展开成名单。
-func (p mcpPolicy) toChecklist(known []string) mcpPolicy {
-	if !p.hasLegacyFields() {
-		return normalizePolicy(p)
-	}
-	picked, unpicked := make([]string, 0, len(known)), make([]string, 0, len(known))
-	names := append([]string{}, known...)
-	names = append(names, p.Names...)
-	seen := make(map[string]bool, len(names))
-	for _, n := range names {
-		if n == "" || seen[n] {
-			continue
-		}
-		seen[n] = true
-		if legacyPicked(p, n) {
-			picked = append(picked, n)
-		} else {
-			unpicked = append(unpicked, n)
-		}
-	}
-	return mcpPolicy{Picked: picked, Unpicked: unpicked}
-}
-
-// legacyPicked is the old ServerPicked rule: all = on (built-in per
-// builtinDisabled), none = off, selected = only the names listed.
-func legacyPicked(p mcpPolicy, name string) bool {
-	mode := p.Mode
-	if mode != "none" && mode != "selected" {
-		mode = "all"
-	}
-	switch mode {
-	case "none":
-		return false
-	case "selected":
-		if name == BuiltinServerName {
-			return !p.BuiltinDisabled
-		}
-		for _, n := range p.Names {
-			if n == name {
-				return true
-			}
-		}
-		return false
-	default:
-		if name == BuiltinServerName && p.BuiltinDisabled {
-			return false
-		}
-		return true
-	}
 }
 
 // getAgentMCPPolicyArgs 是 get_agent_mcp_policy 的参数。
@@ -384,11 +317,9 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		if args.Policy == nil {
 			return nil, nil, fmt.Errorf("缺少 policy：需要 {picked: [...], unpicked: [...]}")
 		}
-		// 旧形状（mode / names / builtinDisabled）已删除：模型若照老习惯传，会
-		// 被静默当成「什么都没写 = 全勾」，方向反了（用户刚取消的会被重新打开）。
-		if args.Policy.hasLegacyFields() {
-			return nil, nil, fmt.Errorf("policy 只用 picked / unpicked 两份名单（mode / names / builtinDisabled 已删除）；先 get_agent_mcp_policy 读当前清单再改")
-		}
+		// 参数 schema 只声明了 picked / unpicked（SDK 生成的 schema 是
+		// additionalProperties: false），照老习惯传 mode / names 会在校验阶段
+		// 就被拒，不会被静默当成「什么都没写 = 全勾」。
 		normalized := normalizePolicy(*args.Policy)
 
 		// 先核对智能体存在，否则主进程的 404 文本对模型不够直观。
@@ -552,13 +483,7 @@ func cleanNameList(in []string) []string {
 // agents 的老应用，与主进程的归属规则一致）。它们跟全局服务一样是「主动加
 // 的」，默认勾上，只有出现在 unpicked 里才排除。
 func buildAgentMCPPolicyResult(agent agentRecord, globalNames, appNames []string) agentMCPPolicyResult {
-	// agent.MCPServers 是主进程的原样 JSON：老格式（mode / names /
-	// builtinDisabled）要先按同一套规则换算成清单，否则老行的 allowed_servers
-	// 会与主进程实际给的相反（mode=none 的老智能体这里会报「全都可用」）。
-	known := append([]string{}, globalNames...)
-	known = append(known, appNames...)
-	known = append(known, BuiltinServerName)
-	policy := agent.MCPServers.toChecklist(known)
+	policy := normalizePolicy(agent.MCPServers)
 	support := "supported"
 	// 进程内智能体（backend=builtin）没有 mcpServers 参数，策略对它不生效。
 	if agent.Backend == "builtin" {
