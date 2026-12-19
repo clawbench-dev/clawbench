@@ -198,11 +198,79 @@ public class BrowserActivityChromeMobileTest {
 
     @Test
     public void theToolbarHasNoBackForwardOrReloadButtons() throws Exception {
-        // 截图里工具条上没有这三个：返回键退历史（边缘滑动也行），刷新在菜单里。
+        // 截图里工具条上没有这三个：返回键 / 菜单里的「后退」退历史，刷新在菜单里。
         String xml = layoutSource();
         assertFalse("工具条上没有后退按钮", xml.contains("android:id=\"@+id/btnGoBack\""));
         assertFalse("工具条上没有前进按钮", xml.contains("android:id=\"@+id/btnGoForward\""));
         assertFalse("工具条上没有刷新按钮", xml.contains("android:id=\"@+id/btnRefresh\""));
+    }
+
+    // ── 往回退不再由「从边上划一下」决定 ───────────────────────────────────
+
+    @Test
+    public void thePageNoLongerTreatsASwipeAsBackByItself() throws Exception {
+        // 以前自己写了一个比系统还宽的返回手势（屏宽 15% 起手、横向位移过 80dp
+        // 就 goBack），还在 dispatchTouchEvent 里把每个触摸事件都喂给它——手指从
+        // 边缘起手顺着往下滚，横向分量压过纵向就被判成返回，一滑就退页。
+        String src = activitySource();
+        assertFalse("自绘的边缘滑动返回要整段删掉", src.contains("edgeSwipeDetector"));
+        assertFalse(src.contains("setupEdgeSwipe"));
+        assertFalse("不再自己判 fling", src.contains("onFling("));
+        assertFalse("不再抢整页的触摸事件", src.contains("public boolean dispatchTouchEvent("));
+        assertFalse("不再有那条 80dp 的最小位移", src.contains("MIN_SWIPE_DP"));
+    }
+
+    @Test
+    public void theWebAreaAsksTheSystemNotToTakeTheEdgeBackGesture() throws Exception {
+        String src = activitySource();
+        assertTrue("网页区两缘要报给系统（setSystemGestureExclusionRects）",
+                src.contains("setSystemGestureExclusionRects("));
+        assertTrue("左右两缘各一条窄带",
+                src.contains("new android.graphics.Rect(0, 0, band, h)")
+                        && src.contains("new android.graphics.Rect(w - band, 0, w, h)"));
+        assertTrue("onCreate 里要接上", src.contains("setupGestureExclusion();"));
+        assertTrue("新标签页也算网页区（那一页没网页视图，返回同样会退页）",
+                src.contains("excludeEdgeBackGesture(newTabPage)"));
+        assertTrue("安卓 10 才有这个接口（minSdk 24），要判版本",
+                src.contains("VERSION_CODES.Q"));
+    }
+
+    // ── 输入框里那个「一键清空」的圆叉 ────────────────────────────────────
+
+    @Test
+    public void everyTextInputHasAClearButton() throws Exception {
+        String xml = layoutSource();
+        String src = activitySource();
+        String[][] triples = {
+                {"overlayInputBox", "overlayInput", "btnOverlayClear"},
+                {"newTabSearchBox", "newTabSearch", "btnNewTabSearchClear"},
+                {"tabSearchBox", "tabSearch", "btnTabSearchClear"},
+                {"findInputBox", "findInput", "btnFindClear"},
+        };
+        for (String[] triple : triples) {
+            String box = triple[0];
+            String input = triple[1];
+            String btn = triple[2];
+            assertTrue(box + " 那个外框要有", xml.contains("android:id=\"@+id/" + box + "\""));
+            assertTrue(input + " 要有清空按钮", xml.contains("android:id=\"@+id/" + btn + "\""));
+            int boxAt = xml.indexOf("android:id=\"@+id/" + box + "\"");
+            int inputAt = xml.indexOf("android:id=\"@+id/" + input + "\"");
+            int btnAt = xml.indexOf("android:id=\"@+id/" + btn + "\"");
+            assertTrue(btn + " 要在外框里、排在输入框后面（叉在框内部右侧）",
+                    boxAt > 0 && inputAt > boxAt && btnAt > inputAt);
+            assertTrue(input + " 的清空按钮要接上",
+                    src.contains("findViewById(R.id." + input + "), findViewById(R.id." + btn + ")"));
+        }
+        assertTrue("清空按钮用 lucide 的 circle-x", xml.contains("@drawable/ic_browser_clear_circle"));
+        // 点一下清空、焦点留在框里（键盘不该收）。
+        String body = methodBody(src, "private void bindClearButton(");
+        assertTrue("要有 bindClearButton", !body.isEmpty());
+        assertTrue("点一下清空", body.contains("input.setText(\"\");"));
+        assertTrue("焦点留在框里", body.contains("input.requestFocus();"));
+        assertTrue("有字才出现、没字藏起来",
+                body.contains("s != null && s.length() > 0 ? View.VISIBLE : View.GONE"));
+        assertTrue("装上的那一刻也要按当前内容定显隐",
+                body.contains("clearBtn.setVisibility(input.getText().length() > 0"));
     }
 
     @Test
@@ -381,6 +449,7 @@ public class BrowserActivityChromeMobileTest {
     public void browserChromeIconsComeFromLucide() throws Exception {
         String[] icons = {
                 "ic_browser_add", "ic_browser_ai", "ic_browser_back", "ic_browser_clear",
+                "ic_browser_clear_circle",
                 "ic_browser_close", "ic_browser_desktop", "ic_browser_find",
                 "ic_browser_find_down", "ic_browser_find_up", "ic_browser_forward",
                 "ic_browser_history", "ic_browser_home", "ic_browser_log", "ic_browser_more",
@@ -464,6 +533,30 @@ public class BrowserActivityChromeMobileTest {
                 tag.contains("@drawable/ic_browser_globe"));
         assertFalse("不再有那个「C」", tag.contains("android:text=\"C\""));
         assertTrue(activitySource().contains("R.id.newTabLogo"));
+    }
+
+    @Test
+    public void pullToRefreshOnlyFiresWhenThePageIsAtTheTop() throws Exception {
+        // 控件默认拿直接子视图（网页容器那个 FrameLayout）去问「还能再往上滚吗」——
+        // 它永远滚不动，答案恒是「不能」，于是网页滚到哪一段往下拉都刷新。
+        String src = activitySource();
+        assertTrue("要自己回答「网页能不能再往上滚」",
+                src.contains("setOnChildScrollUpCallback("));
+        assertTrue("答案取自当前标签的网页视图",
+                src.contains("wv.getScrollY() > 0 || wv.canScrollVertically(-1)"));
+        assertTrue("刷新动作还在", src.contains("setOnRefreshListener("));
+    }
+
+    @Test
+    public void theTabGridAddsColumnsOnWideScreens() throws Exception {
+        String src = activitySource();
+        assertTrue("列数按宽度算", src.contains("private int tabGridColumns()"));
+        assertTrue("每张卡片至少 150dp 宽", src.contains("TAB_CARD_MIN_WIDTH_DP = 150"));
+        assertTrue("手机上仍至少两列", src.contains("Math.max(2, cols)"));
+        assertFalse("不再写死两列（切行）", src.contains("i += 2"));
+        assertFalse("不再写死两列（每行第二个）", src.contains("j < 2"));
+        assertTrue("屏宽变了要按新列数重画",
+                src.contains("tabGridColumns() != tabGridRenderedCols"));
     }
 
     // ── 搜索页的按钮要真的点得动 ─────────────────────────────────────────

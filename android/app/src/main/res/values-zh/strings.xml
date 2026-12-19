@@ -55,6 +55,7 @@
     <string name="browser_exit">回到 ClawBench</string>
     <string name="browser_home">首页</string>
     <string name="browser_search_hint">搜索或输入网址</string>
+    <string name="browser_clear_input">清空输入</string>
     <string name="browser_newtab_continue">继续使用此标签页</string>
     <string name="browser_newtab_continue_more">查看更多</string>
     <string name="browser_share">分享</string>

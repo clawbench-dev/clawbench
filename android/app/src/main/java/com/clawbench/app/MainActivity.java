@@ -507,6 +507,14 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
 
+        // 主界面 ↔ 浏览器页面之间不要过渡动画。主题里那条（Animation.ClawBench.NoTransition）
+        // 是通用项；安卓 14 起 Activity 自己还有一对明确的接口，这里也设成 0
+        // （0 = 不加动画），免得系统按默认那套「新页从右边滑进来」播。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0);
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+        }
+
         instance = this;
 
         // Check if launched from notification

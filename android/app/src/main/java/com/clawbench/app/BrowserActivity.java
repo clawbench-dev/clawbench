@@ -18,10 +18,8 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.LruCache;
 import android.view.ContextMenu;
-import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MenuItem;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -231,6 +229,12 @@ public class BrowserActivity extends AppCompatActivity {
     private TextView tabSearchEmpty;
     /** 标签切换器里的搜索词（空 = 不过滤）。 */
     private String tabFilter = "";
+    /** 上次画标签网格时用的列数（屏宽变了要重画，见 setupOverlays 里的布局回调）。 */
+    private int tabGridRenderedCols = 0;
+    /** 标签网格最多排几列（再宽也不无限加：标签上限 8 个 + 一张「新标签页」）。 */
+    private static final int MAX_TAB_GRID_COLUMNS = 8;
+    /** 一张标签卡片至少要有这么宽，列数按它从可用宽度算出来。 */
+    private static final int TAB_CARD_MIN_WIDTH_DP = 150;
 
     /** 右上角菜单、列表抽屉（历史/书签/最近关闭共用）、它们共用的遮罩。 */
     private View menuPopup;
@@ -278,15 +282,6 @@ public class BrowserActivity extends AppCompatActivity {
 
     /** 本地端口（等隧道时轮询它）。 */
     private int localPort = 0;
-
-    /** 边缘滑动的判定宽度（屏宽的 15%）。 */
-    private int edgeSwipeZonePx;
-
-    /** 触发边缘滑动的最小距离。 */
-    private static final int MIN_SWIPE_DP = 80;
-
-    /** 边缘滑动的手势识别器。 */
-    private GestureDetector edgeSwipeDetector;
 
     /** 下拉刷新。 */
     private SwipeRefreshLayout swipeRefreshLayout;
@@ -654,12 +649,20 @@ public class BrowserActivity extends AppCompatActivity {
         setupAddressOverlay();
         setupFindBar();
         setupSwipeRefresh();
-        setupEdgeSwipe();
+        setupGestureExclusion();
+        setupClearButtons();
         setupOverlays();
         setupNewTabPage();
         setupSuggestions();
         applyThemeColors();
         registerThemeReceiver();
+
+        // 与主界面来回切不要过渡动画（安卓 14 起走 Activity 自己那一对接口）。
+        if (android.os.Build.VERSION.SDK_INT
+                >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0);
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+        }
 
         // 从 Intent 里的地址开第一个标签
         int port = getIntent().getIntExtra("port", 0);
@@ -1120,6 +1123,46 @@ public class BrowserActivity extends AppCompatActivity {
                 marked ? R.string.browser_bookmark_remove : R.string.browser_bookmark_add));
     }
 
+    // ── 输入框里那个「一键清空」的圆叉 ──────────────────────────────────────
+
+    /**
+     * 四个输入框都装上一键清空：地址栏搜索页、新标签页搜索、标签搜索、页内查找。
+     *
+     * 叉在输入框**内部右侧**（布局里是紧挨输入框的那颗 ImageButton，图形是
+     * lucide 的 circle-x），**有字才出现**——空框只剩一行提示词时不该有个叉摆着。
+     * 点一下清空、焦点留在框里：用户多半是要接着打别的字，键盘不该跟着收起来。
+     */
+    private void setupClearButtons() {
+        bindClearButton(findViewById(R.id.overlayInput), findViewById(R.id.btnOverlayClear));
+        bindClearButton(findViewById(R.id.newTabSearch), findViewById(R.id.btnNewTabSearchClear));
+        bindClearButton(findViewById(R.id.tabSearch), findViewById(R.id.btnTabSearchClear));
+        bindClearButton(findViewById(R.id.findInput), findViewById(R.id.btnFindClear));
+    }
+
+    /** 给一个输入框接上清空按钮（显隐跟着框里的字走）。 */
+    private void bindClearButton(EditText input, View clearBtn) {
+        if (input == null || clearBtn == null) return;
+        clearBtn.setOnClickListener(v -> {
+            input.setText("");
+            input.requestFocus();
+        });
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                clearBtn.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+            }
+        });
+        clearBtn.setVisibility(input.getText().length() > 0 ? View.VISIBLE : View.GONE);
+    }
+
     // ── 地址栏搜索页（点顶部地址栏展开） ────────────────────────────────────
 
     /** 打开搜索页：预填当前网址（全选），下面摆当前页卡片 + 常用站点。 */
@@ -1356,6 +1399,16 @@ public class BrowserActivity extends AppCompatActivity {
         if (tabSwitcher != null) {
             findViewById(R.id.btnTabsClose).setOnClickListener(v -> hideTabSwitcher());
             findViewById(R.id.btnCloseAllTabs).setOnClickListener(v -> closeAllTabs());
+            // 屏宽变了（横竖屏切换、分屏拖分隔条）：列数跟着变，要重画一遍。
+            // 只在「算出来的列数和上次画的不一样」时才重画——否则会和布局互相
+            // 触发，绕不完。
+            if (tabCardGrid != null) {
+                tabCardGrid.addOnLayoutChangeListener(
+                        (v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+                            if (tabSwitcher.getVisibility() != View.VISIBLE) return;
+                            if (tabGridColumns() != tabGridRenderedCols) renderTabSwitcher();
+                        });
+            }
             if (tabSearch != null) {
                 tabSearch.addTextChangedListener(new android.text.TextWatcher() {
                     @Override
@@ -1488,7 +1541,23 @@ public class BrowserActivity extends AppCompatActivity {
         return out;
     }
 
-    /** 重画标签切换器里的卡片（两列，带缩略图；最后一张是「打开新标签页」）。 */
+    /**
+     * 标签网格排几列：按「一张卡片至少 150dp 宽」从可用宽度算。
+     *
+     * 以前写死两列，手机上正好（每张 ~160dp），可平板 / 横屏一宽，两列的卡片
+     * 就跟着被拉得很大（用户的原话是「平板就很大」）。现在列数跟着宽度走：
+     * 手机还是 2 列，宽屏按能放下几张就排几列。
+     */
+    private int tabGridColumns() {
+        int width = tabCardGrid != null ? tabCardGrid.getWidth() : 0;
+        // 还没量到宽度时（比如切换器第一次打开）先用屏宽顶一下，
+        // 布局那次回调会用真实宽度重算（见 setupOverlays 的布局监听）。
+        if (width <= 0) width = getResources().getDisplayMetrics().widthPixels;
+        int cols = width / dp(TAB_CARD_MIN_WIDTH_DP);
+        return Math.min(MAX_TAB_GRID_COLUMNS, Math.max(2, cols));
+    }
+
+    /** 重画标签切换器里的卡片（列数跟着宽度走，带缩略图；最后一张是「打开新标签页」）。 */
     private void renderTabSwitcher() {
         if (tabCardGrid == null) return;
         ThemePalette p = currentPalette();
@@ -1498,34 +1567,27 @@ public class BrowserActivity extends AppCompatActivity {
         if (tabSearchEmpty != null) {
             tabSearchEmpty.setVisibility(searching && list.isEmpty() ? View.VISIBLE : View.GONE);
         }
-        for (int i = 0; i < list.size(); i += 2) {
+        int cols = tabGridColumns();
+        tabGridRenderedCols = cols;
+
+        // 卡片先排成一串，再按列数切行；搜索时不放「打开新标签页」那张。
+        List<View> cards = new ArrayList<>();
+        for (Tab t : list) cards.add(buildTabCard(t, p));
+        if (!searching) cards.add(buildNewTabCard(p));
+
+        for (int i = 0; i < cards.size(); i += cols) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            for (int j = 0; j < 2; j++) {
+            for (int j = 0; j < cols; j++) {
                 int idx = i + j;
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
                 lp.setMargins(dp(4), dp(4), dp(4), dp(4));
-                if (idx < list.size()) {
-                    row.addView(buildTabCard(list.get(idx), p), lp);
-                } else if (idx == list.size() && !searching) {
-                    row.addView(buildNewTabCard(p), lp);
-                } else {
-                    row.addView(new View(this), lp);
-                }
+                if (idx < cards.size()) row.addView(cards.get(idx), lp);
+                else row.addView(new View(this), lp);
             }
-            tabCardGrid.addView(row);
-        }
-        if (list.isEmpty() && !searching) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
-            row.addView(buildNewTabCard(p), lp);
-            row.addView(new View(this), lp);
             tabCardGrid.addView(row);
         }
     }
@@ -2619,10 +2681,26 @@ public class BrowserActivity extends AppCompatActivity {
         if (count != null) count.setVisibility(View.GONE);
     }
 
-    // ── 下拉刷新 / 边缘滑动 ─────────────────────────────────────────────────
+    // ── 下拉刷新 / 系统返回手势排除 ──────────────────────────────────────────
 
+    /**
+     * 下拉刷新，只在网页真的停在最顶上时才认。
+     *
+     * 以前这里只挂了刷新动作，没告诉 SwipeRefreshLayout「网页能不能再往上滚」。
+     * 控件默认拿它的直接子视图（网页容器那个 FrameLayout）去问
+     * {@code canScrollVertically(-1)}——一个 FrameLayout 永远滚不动，答案恒是
+     * 「不能往上滚」，于是**不管网页在哪一段，只要手指往下拉就会被当成下拉刷新**：
+     * 用户的原话是「每次下拉基本上都会触发刷新」。真相在网页视图里，所以这里
+     * 自己回答：当前标签的 WebView 滚下去过（偏移 > 0）就不许刷新。
+     */
     private void setupSwipeRefresh() {
         if (swipeRefreshLayout == null) return;
+        swipeRefreshLayout.setOnChildScrollUpCallback((parent, child) -> {
+            Tab t = activeTab();
+            WebView wv = t == null ? null : t.view;
+            if (wv == null) return false;
+            return wv.getScrollY() > 0 || wv.canScrollVertically(-1);
+        });
         swipeRefreshLayout.setOnRefreshListener(() -> {
             Tab t = activeTab();
             if (t != null && t.view != null) t.view.reload();
@@ -2630,52 +2708,47 @@ public class BrowserActivity extends AppCompatActivity {
         });
     }
 
-    private void setupEdgeSwipe() {
-        float density = getResources().getDisplayMetrics().density;
-        edgeSwipeZonePx = (int) (getResources().getDisplayMetrics().widthPixels * 0.15);
-        int minSwipePx = (int) (MIN_SWIPE_DP * density);
-
-        edgeSwipeDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override
-            public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
-                if (e1 == null || e2 == null) return false;
-                float startX = e1.getX();
-                float dx = e2.getX() - e1.getX();
-                float dy = Math.abs(e2.getY() - e1.getY());
-                if (Math.abs(dx) < minSwipePx || Math.abs(dx) < dy * 1.5f) return false;
-                Tab t = activeTab();
-                if (t == null || t.view == null) return false;
-                if (startX < edgeSwipeZonePx && dx > 0) {
-                    if (t.view.canGoBack()) {
-                        t.view.goBack();
-                        return true;
-                    }
-                } else if (startX > (getResources().getDisplayMetrics().widthPixels - edgeSwipeZonePx)
-                        && dx < 0) {
-                    if (t.view.canGoForward()) {
-                        t.view.goForward();
-                        return true;
-                    }
-                }
-                return false;
-            }
-        });
+    /**
+     * 网页区左右两缘别抢系统的「返回」手势。
+     *
+     * 安卓 10 起从屏幕左右边缘往里划就被系统当成返回（落到 onBackPressed →
+     * 网页能退就退一页）。可网页里横向滑一下（看表格、滑图片、左右翻页）是常事，
+     * 手指起在边上就会被判成返回——用户的原话是「往下滑滚动经常变成返回上一页」。
+     *
+     * 以前这里自己写了一个**比系统还宽一倍多**的返回手势（屏宽 15% 起手、横向
+     * 位移过 80dp 就 goBack），两套叠在一起，几乎一碰边就退页。现在把自绘那套整段
+     * 删掉，只留下向系统申请的那一条窄带（{@link View#setSystemGestureExclusionRects}）：
+     * 网页区两缘不再触发系统返回，要返回走菜单里的「后退」或硬件返回键。
+     *
+     * 系统每侧只认 200dp 的高度（超出的它自己裁掉），所以那一带以外仍是系统返回——
+     * 这是系统定的，应用改不了。
+     */
+    private void setupGestureExclusion() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return;
+        excludeEdgeBackGesture(swipeRefreshLayout);
+        excludeEdgeBackGesture(newTabPage);
     }
 
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (edgeSwipeDetector != null) {
-            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
-                float x = ev.getX();
-                if (x < edgeSwipeZonePx
-                        || x > (getResources().getDisplayMetrics().widthPixels - edgeSwipeZonePx)) {
-                    edgeSwipeDetector.onTouchEvent(ev);
-                }
-            } else {
-                edgeSwipeDetector.onTouchEvent(ev);
-            }
+    /** 把 {@code v} 的左右两缘各报一条窄带给系统（见 {@link #setupGestureExclusion}）。 */
+    private void excludeEdgeBackGesture(View v) {
+        if (v == null || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            return;
         }
-        return super.dispatchTouchEvent(ev);
+        v.addOnLayoutChangeListener(
+                (view, l, t, r, b, oldL, oldT, oldR, oldB) -> applyEdgeExclusion(view));
+        applyEdgeExclusion(v);
+    }
+
+    /** 按当前尺寸算左右两条窄带报上去（还没量好就先不报，布局完那次回调会再来）。 */
+    private void applyEdgeExclusion(View v) {
+        int w = v.getWidth();
+        int h = v.getHeight();
+        if (w <= 0 || h <= 0) return;
+        int band = dp(24);
+        List<android.graphics.Rect> rects = new ArrayList<>();
+        rects.add(new android.graphics.Rect(0, 0, band, h));
+        rects.add(new android.graphics.Rect(w - band, 0, w, h));
+        v.setSystemGestureExclusionRects(rects);
     }
 
     // ── 桌面模式 / 清除数据 / 日志 ──────────────────────────────────────────
@@ -3005,13 +3078,20 @@ public class BrowserActivity extends AppCompatActivity {
             urlBar.setTextColor(p.textPrimary);
             urlBar.setBackground(fieldBackground(p));
         }
+        // 输入框的底挪到了外框上（框里还要放那个清空叉，叉得一起被底包住），
+        // 所以底色刷外框、文字色刷输入框自己。
+        int[] fieldBoxes = {R.id.findInputBox, R.id.newTabSearchBox, R.id.tabSearchBox,
+                R.id.overlayInputBox};
+        for (int id : fieldBoxes) {
+            View v = findViewById(id);
+            if (v != null) v.setBackground(fieldBackground(p));
+        }
         int[] fields = {R.id.findInput, R.id.newTabSearch, R.id.tabSearch, R.id.overlayInput};
         for (int id : fields) {
             View v = findViewById(id);
             if (v instanceof EditText) {
                 ((EditText) v).setTextColor(p.textPrimary);
                 ((EditText) v).setHintTextColor(p.textHint);
-                v.setBackground(fieldBackground(p));
             }
         }
         if (loadErrorUrl != null) loadErrorUrl.setTextColor(p.textHint);
@@ -3025,7 +3105,8 @@ public class BrowserActivity extends AppCompatActivity {
                 R.id.btnOverlayBack, R.id.btnOverlayShare, R.id.btnOverlayCopy,
                 R.id.btnOverlayEdit, R.id.btnFindPrev, R.id.btnFindNext, R.id.btnFindClose,
                 R.id.btnSheetClose, R.id.btnQuickBack, R.id.btnQuickForward,
-                R.id.btnQuickReload};
+                R.id.btnQuickReload, R.id.btnOverlayClear, R.id.btnNewTabSearchClear,
+                R.id.btnTabSearchClear, R.id.btnFindClear};
         for (int id : iconBtns) {
             View v = findViewById(id);
             if (v instanceof ImageView) {

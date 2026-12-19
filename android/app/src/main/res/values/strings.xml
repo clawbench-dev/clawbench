@@ -55,6 +55,7 @@
     <string name="browser_exit">Back to ClawBench</string>
     <string name="browser_home">Home</string>
     <string name="browser_search_hint">Search or type URL</string>
+    <string name="browser_clear_input">Clear input</string>
     <string name="browser_newtab_continue">Continue where you left off</string>
     <string name="browser_newtab_continue_more">See more</string>
     <string name="browser_share">Share</string>

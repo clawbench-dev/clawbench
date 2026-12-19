@@ -167,21 +167,45 @@
             android:background="@color/browser_toolbar_bg"
             android:visibility="gone">
 
-            <EditText
-                android:id="@+id/findInput"
+            <!-- 页内查找：外框是胶囊底，右侧内嵌一键清空的圆叉。 -->
+            <LinearLayout
+                android:id="@+id/findInputBox"
                 android:layout_width="0dp"
                 android:layout_height="26dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_url_bar"
-                android:hint="@string/browser_find_hint"
-                android:imeOptions="actionSearch"
-                android:inputType="text"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:singleLine="true"
-                android:textColor="@color/browser_url_text"
-                android:textColorHint="@color/browser_url_hint_color"
-                android:textSize="12sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/findInput"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:hint="@string/browser_find_hint"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="4dp"
+                    android:singleLine="true"
+                    android:textColor="@color/browser_url_text"
+                    android:textColorHint="@color/browser_url_hint_color"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatImageButton
+                    android:id="@+id/btnFindClear"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginEnd="2dp"
+                    android:src="@drawable/ic_browser_clear_circle"
+                    android:background="@drawable/bg_toolbar_btn"
+                    android:contentDescription="@string/browser_clear_input"
+                    android:padding="3dp"
+                    android:scaleType="fitCenter"
+                    android:visibility="gone"
+                    app:tint="@color/browser_icon_tint" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/findResultCount"
@@ -276,22 +300,46 @@
                         android:src="@drawable/ic_browser_globe"
                         app:tint="@color/browser_accent_blue" />
 
-                    <EditText
-                        android:id="@+id/newTabSearch"
+                    <!-- 新标签页的搜索框：外框是胶囊底，右侧内嵌一键清空的圆叉。 -->
+                    <LinearLayout
+                        android:id="@+id/newTabSearchBox"
                         android:layout_width="match_parent"
                         android:layout_height="36dp"
                         android:background="@drawable/bg_url_bar"
-                        android:hint="@string/browser_search_hint"
-                        android:imeOptions="actionGo"
-                        android:inputType="textUri"
-                        android:drawableStart="@drawable/ic_browser_find"
-                        android:drawablePadding="6dp"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
-                        android:singleLine="true"
-                        android:textColor="@color/browser_url_text"
-                        android:textColorHint="@color/browser_url_hint_color"
-                        android:textSize="13sp" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <EditText
+                            android:id="@+id/newTabSearch"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@null"
+                            android:hint="@string/browser_search_hint"
+                            android:imeOptions="actionGo"
+                            android:inputType="textUri"
+                            android:drawableStart="@drawable/ic_browser_find"
+                            android:drawablePadding="6dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="4dp"
+                            android:singleLine="true"
+                            android:textColor="@color/browser_url_text"
+                            android:textColorHint="@color/browser_url_hint_color"
+                            android:textSize="13sp" />
+
+                        <androidx.appcompat.widget.AppCompatImageButton
+                            android:id="@+id/btnNewTabSearchClear"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="4dp"
+                            android:src="@drawable/ic_browser_clear_circle"
+                            android:background="@drawable/bg_toolbar_btn"
+                            android:contentDescription="@string/browser_clear_input"
+                            android:padding="5dp"
+                            android:scaleType="fitCenter"
+                            android:visibility="gone"
+                            app:tint="@color/browser_icon_tint" />
+                    </LinearLayout>
 
                     <!-- 常用站点（按访问次数排） -->
                     <LinearLayout
@@ -430,21 +478,46 @@
                         android:scaleType="fitCenter"
                         app:tint="@color/browser_icon_tint" />
 
-                    <EditText
-                        android:id="@+id/overlayInput"
+                    <!-- 地址输入：外面这层是那个胶囊底，里面右侧放一键清空的圆叉。
+                         叉要在框「内部」，所以底色和外框是同一个控件。 -->
+                    <LinearLayout
+                        android:id="@+id/overlayInputBox"
                         android:layout_width="0dp"
                         android:layout_height="32dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_url_bar"
-                        android:hint="@string/browser_search_hint"
-                        android:imeOptions="actionGo"
-                        android:inputType="textUri"
-                        android:paddingStart="12dp"
-                        android:paddingEnd="12dp"
-                        android:singleLine="true"
-                        android:textColor="@color/browser_url_text"
-                        android:textColorHint="@color/browser_url_hint_color"
-                        android:textSize="13sp" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <EditText
+                            android:id="@+id/overlayInput"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@null"
+                            android:hint="@string/browser_search_hint"
+                            android:imeOptions="actionGo"
+                            android:inputType="textUri"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="4dp"
+                            android:singleLine="true"
+                            android:textColor="@color/browser_url_text"
+                            android:textColorHint="@color/browser_url_hint_color"
+                            android:textSize="13sp" />
+
+                        <androidx.appcompat.widget.AppCompatImageButton
+                            android:id="@+id/btnOverlayClear"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="3dp"
+                            android:src="@drawable/ic_browser_clear_circle"
+                            android:background="@drawable/bg_toolbar_btn"
+                            android:contentDescription="@string/browser_clear_input"
+                            android:padding="5dp"
+                            android:scaleType="fitCenter"
+                            android:visibility="gone"
+                            app:tint="@color/browser_icon_tint" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- 当前页卡片（输入为空时显示） -->
@@ -695,24 +768,47 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- 搜索标签页 -->
-        <EditText
-            android:id="@+id/tabSearch"
+        <!-- 搜索标签页：外框是胶囊底，右侧内嵌一键清空的圆叉。 -->
+        <LinearLayout
+            android:id="@+id/tabSearchBox"
             android:layout_width="match_parent"
             android:layout_height="30dp"
             android:layout_marginStart="10dp"
             android:layout_marginEnd="10dp"
             android:layout_marginBottom="6dp"
             android:background="@drawable/bg_url_bar"
-            android:hint="@string/browser_tab_search_hint"
-            android:inputType="text"
-            android:imeOptions="actionDone"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:singleLine="true"
-            android:textColor="@color/browser_url_text"
-            android:textColorHint="@color/browser_url_hint_color"
-            android:textSize="12sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/tabSearch"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@null"
+                android:hint="@string/browser_tab_search_hint"
+                android:inputType="text"
+                android:imeOptions="actionDone"
+                android:paddingStart="10dp"
+                android:paddingEnd="4dp"
+                android:singleLine="true"
+                android:textColor="@color/browser_url_text"
+                android:textColorHint="@color/browser_url_hint_color"
+                android:textSize="12sp" />
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/btnTabSearchClear"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginEnd="3dp"
+                android:src="@drawable/ic_browser_clear_circle"
+                android:background="@drawable/bg_toolbar_btn"
+                android:contentDescription="@string/browser_clear_input"
+                android:padding="4dp"
+                android:scaleType="fitCenter"
+                android:visibility="gone"
+                app:tint="@color/browser_icon_tint" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/tabSearchEmpty"
