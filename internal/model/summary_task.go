@@ -43,7 +43,7 @@ const (
 	// 模型就够了，所以它跟其它小模型干的活一样在这里配；没配就跟随通用辅助模型。
 	//
 	// 它曾经是 self_improve 自己的两个字段（provider_id + model），那两个是同一
-	// 件事的两半：都写着「留空 = 摘要模型」，却要分两行选。
+	// 件事的两半：都写着「留空 = 通用辅助模型」，却要分两行选。
 	SummaryTaskSelfImprove SummaryTask = "self_improve"
 )
 

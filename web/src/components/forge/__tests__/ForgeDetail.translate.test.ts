@@ -232,14 +232,14 @@ describe('ForgeDetail translation', () => {
 
   it('shows the server message when translation fails', async () => {
     mockDetail.item.value = item({ body: 'Hello body' })
-    apiPost.mockRejectedValue(new Error('还没有配置摘要模型'))
+    apiPost.mockRejectedValue(new Error('还没有配置通用辅助模型'))
 
     const w = mountDetail()
     await nextTick()
     await w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
     await nextTick()
 
-    expect(toastShow).toHaveBeenCalledWith('还没有配置摘要模型', { type: 'error', icon: 'warning' })
+    expect(toastShow).toHaveBeenCalledWith('还没有配置通用辅助模型', { type: 'error', icon: 'warning' })
     expect(w.find('.forge-translate-bar').exists()).toBe(false)
   })
 })

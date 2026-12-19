@@ -206,10 +206,10 @@ func testSummarizeVoice(ctx context.Context, values map[string]any) Connectivity
 	// gateways that do not contain "anthropic" in the host.
 	p := model.GetProvider(providerID)
 	if p == nil || p.BaseURL == "" {
-		return ConnectivityTestResult{Success: false, Message: "AI summary provider is required"}
+		return ConnectivityTestResult{Success: false, Message: "The general helper model provider is required"}
 	}
 	if p.Protocol != model.ProviderProtocolAnthropic && p.Protocol != model.ProviderProtocolOpenAI {
-		return ConnectivityTestResult{Success: false, Message: fmt.Sprintf("Provider %q uses the %s protocol, which the summary model does not support", p.Name, p.Protocol)}
+		return ConnectivityTestResult{Success: false, Message: fmt.Sprintf("Provider %q uses the %s protocol, which the general helper model does not support", p.Name, p.Protocol)}
 	}
 	format := model.ProviderProtocolOpenAI
 	if p.Protocol == model.ProviderProtocolAnthropic {

@@ -28,7 +28,7 @@ import (
 //
 // btw 的语义是"就当前这场会话再问一句"：它读会话上下文、结果挂在那场会话下面、
 // 要写 btw_questions 表。这里恰恰相反——不带上下文、不落任何表。两者只是都调
-// 同一个摘要模型，不是同一件事，所以没有复用 AnswerBtwQuestion。
+// 同一个通用辅助模型，不是同一件事，所以没有复用 AnswerBtwQuestion。
 
 const (
 	// appAskMaxPrompt 是单次提问的字符上限。设限的理由不是省钱，而是让"我传了

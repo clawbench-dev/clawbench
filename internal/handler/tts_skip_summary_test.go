@@ -18,7 +18,7 @@ import (
 )
 
 // 「输出过程中朗读」模式：回复还在流式输出，前端按句切段送过来，每段都带着
-// skipSummary。服务端必须**不调摘要模型**，只用非 AI 清理（StripMarkdown）——
+// skipSummary。服务端必须**不调通用辅助模型**，只用非 AI 清理（StripMarkdown）——
 // 否则等一次模型摘要就把「边输出边读」的意义抵消掉了。
 func TestTTSGenerate_SkipSummary_DoesNotCallSummarizer(t *testing.T) {
 	mockProvider := &mockSpeechProvider{}
@@ -39,7 +39,7 @@ func TestTTSGenerate_SkipSummary_DoesNotCallSummarizer(t *testing.T) {
 
 	waitForTTSJob(t, text)
 
-	assert.False(t, mockSum.called, "skipSummary 下绝不能调用摘要模型")
+	assert.False(t, mockSum.called, "skipSummary 下绝不能调用通用辅助模型")
 	assert.True(t, mockProvider.synthesizeCalled)
 	assert.Equal(t, text, mockProvider.lastSynthText, "念的应该是清理后的原文，不是摘要")
 }
@@ -95,7 +95,7 @@ func TestTTSGenerate_SkipSummary_AllMarkupReportsFailure(t *testing.T) {
 }
 
 // skipSummary 是「不摘要」，不是「不清理」：SummarizeOnly（手机系统朗读）那条
-// 路径不受影响，仍走摘要模型 —— 两条开关语义不同，不能互相串。
+// 路径不受影响，仍走通用辅助模型 —— 两条开关语义不同，不能互相串。
 func TestTTSGenerate_SkipSummary_DoesNotAffectSummarizeOnly(t *testing.T) {
 	mockProvider := &mockSpeechProvider{}
 	mockSum := &mockSummarizer{result: "手机要念的摘要"}

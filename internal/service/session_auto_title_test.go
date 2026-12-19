@@ -516,7 +516,7 @@ func TestScheduleAutoRename_DisabledIsNoop(t *testing.T) {
 
 // The fallback contract the user asked about: with the toggle ON but the shared
 // helper_model model unconfigured, the local title must survive untouched. This
-// is the exact "AI 摘要模型未配置" case — it must degrade to the local title, not
+// is the exact "通用辅助模型未配置" case — it must degrade to the local title, not
 // blank the session or error out. ScheduleAutoRename gates on AutoRenameEnabled
 // (which folds in the model check) so it returns before spawning anything.
 func TestScheduleAutoRename_UnconfiguredModelKeepsLocalTitle(t *testing.T) {

@@ -286,7 +286,7 @@ const i18n = createI18n({
           summarizeBackend: '摘要方式',
           summarizeSimple: '简单',
           summarizeApi: 'API',
-          summarizeModel: '摘要模型',
+          summarizeModel: '通用辅助模型',
           apiHeader: 'API',
           apiBaseUrl: 'API地址',
           apiKey: 'API密钥',
@@ -452,7 +452,7 @@ const i18n = createI18n({
           aboutActionsSection: '操作',
           securitySection: '安全',
           debugSection: '调试',
-          summaryModelRow: '摘要模型',
+          summaryModelRow: '通用辅助模型',
           helperSceneNextStep: '下一步建议',
           helperSceneNextStepDesc: '回复完成后给出下一步可以做什么',
           helperSceneAutoRename: '会话标题',
@@ -748,7 +748,7 @@ describe('SettingsCategory', () => {
 
   // ─── Shared AI-summary-model status ─────────────────────
   describe('AI summary model status', () => {
-    /** 场景行：每个场景一个 label（不再是三行共用一个「摘要模型」）。*/
+    /** 场景行：每个场景一个 label（不再是三行共用一个「通用辅助模型」）。*/
     const SCENE_LABELS = ['下一步建议', '会话标题', '语音朗读摘要']
 
     function jumpRows(wrapper: ReturnType<typeof mountCategory>) {

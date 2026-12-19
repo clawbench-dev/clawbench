@@ -3657,7 +3657,7 @@ paths:
       tags: [Chat]
       summary: 翻译一段文字
       description: |
-        用「摘要模型」把传入的文字翻译成 `targetLang`，用于议题/合并请求正文与
+        用「通用辅助模型」把传入的文字翻译成 `targetLang`，用于议题/合并请求正文与
         评论。Markdown 结构原样保留，代码、路径、链接和编号不翻。结果按文字内容
         哈希缓存，同一段文字同一种语言只翻译一次；`refresh=true` 强制重翻。
       operationId: translateText
@@ -3682,9 +3682,9 @@ paths:
         "200":
           description: 译文（targetLang / text / model / createdAt）
         "400":
-          description: 语言不支持、没有配置摘要模型、内容为空或过长
+          description: 语言不支持、没有配置通用辅助模型、内容为空或过长
         "502":
-          description: 摘要模型调用失败
+          description: 通用辅助模型调用失败
 
   /api/ai/translate/langs:
     get:
@@ -3730,7 +3730,7 @@ paths:
         "200":
           description: 等长译文数组（translations）
         "400":
-          description: 语言不支持、没有配置摘要模型、内容为空或片段过多
+          description: 语言不支持、没有配置通用辅助模型、内容为空或片段过多
 
   /api/ai/translate/html-preview:
     get:
@@ -3758,7 +3758,7 @@ paths:
         "200":
           description: 翻译后的 HTML 文档
         "400":
-          description: 路径无效、文件过大、语言不支持或没有配置摘要模型
+          description: 路径无效、文件过大、语言不支持或没有配置通用辅助模型
 
   /api/ai/permission/respond:
     post:
@@ -4511,7 +4511,7 @@ paths:
         总结成一个候选标题并返回，
         供重命名对话框回填。**不会写库** —— 用户确认后仍由 `PATCH /api/ai/session/update` 保存，
         因此自动生成的标题与手动输入一样是用户的显式选择。
-        未配置摘要模型、会话没有用户消息、或模型调用失败时返回错误，不做降级。
+        未配置通用辅助模型、会话没有用户消息、或模型调用失败时返回错误，不做降级。
       operationId: sessionGenerateTitle
       parameters:
         - name: session_id
@@ -4530,7 +4530,7 @@ paths:
                   title:
                     type: string
         "400":
-          description: 缺少 session_id、未配置摘要模型，或没有可总结的用户消息
+          description: 缺少 session_id、未配置通用辅助模型，或没有可总结的用户消息
         "404":
           description: 会话不存在或不属于当前项目
 
@@ -4797,11 +4797,11 @@ paths:
       tags: [Sessions]
       summary: 旁路问答（/btw）
       description: >-
-        用会话历史（复用分叉压缩）向 AI 摘要模型提一个旁路问题并落库，返回存储后的记录。
+        用会话历史（复用分叉压缩）向通用辅助模型提一个旁路问题并落库，返回存储后的记录。
         不经过当前会话的 agent。记录锚定在提问时最后一条消息之后（anchorMessageId），
         供聊天区渲染锚点。模型失败也会落库（record.error 非空）并返回 200，因为用户确实
-        问过这个问题、锚点仍须出现；只有无法产生记录的情况（会话不存在/空问题/未配置摘要
-        模型）才返回 4xx。sessionId 缺省时回退到查询参数 / 会话 Cookie。
+        问过这个问题、锚点仍须出现；只有无法产生记录的情况（会话不存在/空问题/
+        未配置通用辅助模型）才返回 4xx。sessionId 缺省时回退到查询参数 / 会话 Cookie。
       operationId: sessionBtw
       requestBody:
         required: true
@@ -6878,7 +6878,7 @@ paths:
                   type: string
                   description: |
                     会议标题。省略时用会议开始时间（`MM-DD HH:mm`）占位，
-                    纪要生成后由摘要模型据此改写；用户填写的标题不会被覆盖。
+                    纪要生成后由通用辅助模型据此改写；用户填写的标题不会被覆盖。
                     与其他字段一样只是**初始值**：房间已在运行时（有发布端或观众）
                     本次的 title 被忽略，正在进行的会议不会被另一台设备改名。
                 notes:
@@ -9891,7 +9891,7 @@ paths:
       description: |
         返回 `{fetchedAt, source, stale, providers:[{id,name,protocol,modelCount}]}`。
         目录来自 models.dev 快照，仅用于「ACP 尚未上报模型」时的默认模型配置与
-        摘要模型选择；ACP 上报的模型始终优先。
+        通用辅助模型选择；ACP 上报的模型始终优先。
       operationId: catalogStatus
       responses:
         "200":
@@ -10029,7 +10029,7 @@ paths:
           description: |
             名称冲突（`ProviderNameTaken`）；协议与已绑定智能体冲突
             （`ProviderProtocolConflict`，`detail.Agents` 列出这些智能体）；
-            摘要模型正在使用而端点被清空（`ProviderUsedBySummary`）；或把
+            通用辅助模型正在使用而端点被清空（`ProviderUsedBySummary`）；或把
             模型清单清空（且没有 `defaultModel`）而仍有改用配置文件的智能体
             绑定它（`ProviderModelsRequired`，`detail.Agents` 列出这些智能体 —
             这些后端按清单里的模型 id 解析，清单为空会让它们下一轮直接报错）。
@@ -10040,7 +10040,7 @@ paths:
         默认仍被智能体引用时拒绝删除（`409` + `ProviderInUse`）。
         `detachAgents=1` 表示用户在确认框里看过这些智能体并同意解除引用：
         绑定在同一事务里清空（`provider_id = NULL`，智能体回落到自己的默认配置），
-        随后删除提供商。摘要模型仍在使用时一律拒绝（`ProviderUsedBySummary`）。
+        随后删除提供商。通用辅助模型仍在使用时一律拒绝（`ProviderUsedBySummary`）。
       operationId: providersDelete
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -10057,7 +10057,7 @@ paths:
         "404":
           description: 不存在（`ProviderNotFound`）
         "409":
-          description: 仍被引用（`ProviderInUse`）或被摘要模型使用（`ProviderUsedBySummary`）
+          description: 仍被引用（`ProviderInUse`）或被通用辅助模型使用（`ProviderUsedBySummary`）
 
   /api/providers/{id}/models:
     get:
@@ -10507,7 +10507,7 @@ paths:
       summary: 当前项目的识别增强内容
       description: |
         返回当前项目自动提取的热词和上下文——就是实际会发给识别引擎的内容。
-        设置页用它做预览；会等待摘要模型（首次可能几秒），同时把结果写进缓存，
+        设置页用它做预览；会等待通用辅助模型（首次可能几秒），同时把结果写进缓存，
         因此下一次开麦是即时的。
       operationId: sttEnhancementPreview
       responses:
@@ -10536,7 +10536,7 @@ paths:
     post:
       tags: [STT]
       summary: 重新生成当前项目的识别增强内容
-      description: 丢掉缓存后重新提取并调用摘要模型，返回与 GET 相同的结果。
+      description: 丢掉缓存后重新提取并调用通用辅助模型，返回与 GET 相同的结果。
       operationId: sttEnhancementRefresh
       responses:
         "200":
@@ -13795,7 +13795,7 @@ paths:
       tags: [Mail]
       summary: 翻译邮件正文
       description: |
-        用「摘要模型」把正文翻译成 `targetLang`。结果按（邮件, 目标语言）缓存，
+        用「通用辅助模型」把正文翻译成 `targetLang`。结果按（邮件, 目标语言）缓存，
         同一语言再次请求直接返回缓存；`refresh=true` 强制重新翻译。
         HTML 邮件按原有排版翻译：只替换文字，图片、链接、表格留在原位，结果在
         `bodyHtml`；片段对不齐时整封退回纯文本，此时 `bodyHtml` 为空、`body`
@@ -13820,9 +13820,9 @@ paths:
         "200":
           description: 译文（messageId / targetLang / body / bodyHtml / model / createdAt）
         "400":
-          description: 语言不支持、没有配置摘要模型、正文为空或邮件过长
+          description: 语言不支持、没有配置通用辅助模型、正文为空或邮件过长
         "502":
-          description: 摘要模型调用失败（网络、鉴权或模型返回空内容）
+          description: 通用辅助模型调用失败（网络、鉴权或模型返回空内容）
 
   /api/mail/messages/{id}/attachments/{attachmentId}:
     get:

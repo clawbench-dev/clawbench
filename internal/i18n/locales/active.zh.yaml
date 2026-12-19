@@ -94,7 +94,7 @@ ProjectHasRunningSessions: 该项目有正在运行的会话，请先停止后�
 ProjectRenameHasRunningSessions: 该项目有正在运行的会话，请先停止后再修改路径
 CannotDeleteCurrentProject: 无法删除当前正在使用的项目
 ShareNotFound: 分享未找到
-SummaryModelNotConfigured: 尚未配置辅助模型
+SummaryModelNotConfigured: 尚未配置通用辅助模型
 BtwQuestionRequired: /btw 后面需要跟随一个问题
 BtwFailed: 回答旁路问题失败
 NoUserMessagesToSummarize: 没有可总结的用户消息
@@ -192,7 +192,7 @@ CannotScopeDefaultAgent: 默认智能体不能仅限当前项目
 ProviderNotFound: 模型提供商未找到
 ProviderNameTaken: 已存在同名模型提供商
 ProviderInUse: 该模型提供商仍被智能体引用，请先解除引用
-ProviderUsedBySummary: 该模型提供商正被 AI 摘要使用，请先在「AI 摘要」里改选其他提供商
+ProviderUsedBySummary: 该模型提供商正被通用辅助模型使用，请先在「辅助模型」里改选其他提供商
 ProviderInvalid: 模型提供商配置无效：{{.Reason}}
 ProviderUnsupported: 智能体 {{.Backend}} 不支持 {{.Protocol}} 协议的模型提供商
 ProviderProtocolConflict: 以下智能体不支持该协议：{{.Agents}}
@@ -646,12 +646,12 @@ MailAttachmentTooLarge: 单个附件不能超过 {{.MaxMB}} MB
 MailUnsupportedAddress: 邮箱地址里 @ 前面那部分含中文等非 ASCII 字符，当前邮件服务器不支持这种地址，这封邮件发不出去
 MailSyncBusy: 这个邮箱正在同步中
 MailTranslateBadLang: 不支持翻译成这个语言
-MailTranslateNoModel: 还没有配置辅助模型，请先到「设置」里配置
+MailTranslateNoModel: 还没有配置通用辅助模型，请先到「设置」里配置
 MailTranslateNoBody: 这封邮件没有可翻译的正文
 MailTranslateTooLong: 这封邮件太大，超出翻译上限
 MailTranslateFailed: 翻译失败，请稍后重试
 TranslateBadLang: 不支持翻译成这个语言
-TranslateNoModel: 还没有配置辅助模型，请先到「设置」里配置
+TranslateNoModel: 还没有配置通用辅助模型，请先到「设置」里配置
 TranslateEmptyText: 没有可翻译的内容
 TranslateTooLong: 内容太大，超出翻译上限
 TranslateFailed: 翻译失败，请稍后重试

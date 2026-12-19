@@ -132,7 +132,7 @@ func TestGenerateLiveNotesMinutes_AgentModeEntryPoint(t *testing.T) {
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"## 纪要\n由摘要模型生成"}}]}`)
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"## 纪要\n由通用辅助模型生成"}}]}`)
 		}))
 		defer srv.Close()
 		withHelperModel(t, srv.URL)
@@ -141,7 +141,7 @@ func TestGenerateLiveNotesMinutes_AgentModeEntryPoint(t *testing.T) {
 		out, err := GenerateLiveNotesMinutesWithOptions(context.Background(), "周会", transcript, "", LiveNotesSpeaker{},
 			LiveNotesMinutesOptions{WorkDir: t.TempDir()})
 		require.NoError(t, err)
-		require.True(t, strings.Contains(out, "由摘要模型生成"), out)
+		require.True(t, strings.Contains(out, "由通用辅助模型生成"), out)
 		select {
 		case <-rec.bodies:
 			t.Fatal("agent mode is off: the agent endpoint must not be used")
