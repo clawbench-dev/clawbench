@@ -9,6 +9,16 @@ test('normalizes identity and default ports for per-server credentials', () => {
   assert.notEqual(parseServerAddress('https://example.com:20000').url, parseServerAddress('https://example.com:20001').url);
 });
 
+test('maps IPv4-embedded IPv6 literals to the same origin as ArkWeb', () => {
+  for (const host of ['::ffff:192.0.2.1', '0:0:0:0:0:ffff:192.0.2.1', '2001:db8::192.0.2.1']) {
+    const url = 'http://[' + host + ']:8080';
+    assert.equal(parseServerAddress(url).origin, new URL(url).origin);
+  }
+  for (const host of ['::ffff:999.0.2.1', ':::192.0.2.1', '::ffff:01.2.3.4', '1:2:192.0.2.1']) {
+    assert.throws(() => parseServerAddress('http://[' + host + ']:8080'));
+  }
+});
+
 test('rejects credentials, ambiguous paths and invalid ports', () => {
   for (const address of ['', 'https://', 'file:///test', 'https://user:pass@example.com',
     'https://example.com/project', 'https://example.com?password=secret',

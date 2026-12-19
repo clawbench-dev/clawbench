@@ -233,6 +233,7 @@
         }));
       });
     },
+    enableSelectionTranslation: () => fire('enableSelectionTranslation'),
     showSelectionMenu: (...args) => fire('showSelectionMenu', ...args),
     openSession: sessionId => fire('openSession', sessionId),
     dismissEventNotification: (taskId, sessionId) => fire('dismissEventNotification', taskId, sessionId)

@@ -1,4 +1,5 @@
-import { common } from '@kit.AbilityKit';
+import { PhotoCaptureView } from './PhotoCaptureView';
+import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
 import { util } from '@kit.ArkTS';
 import { window, KeyboardAvoidMode } from '@kit.ArkUI';
@@ -78,6 +79,8 @@ struct Index {
   private clipboard?: ClipboardService;
   private media?: MediaPermissionService;
   private capture?: ScreenCaptureService;
+  @State private cameraVisible: boolean = false;
+  private photoResult?: (jpeg?: ArrayBuffer) => void;
   private filePicker?: FilePickerService;
   private nativeReady: boolean = false;
   private rendererReady: boolean = false;
@@ -133,7 +136,7 @@ struct Index {
       await this.store.init(this.context());
       this.clipboard = new ClipboardService(this.context());
       this.media = new MediaPermissionService(this.context());
-      this.filePicker = new FilePickerService(this.context());
+      this.filePicker = new FilePickerService(this.context(), (current) => this.openPhotoCapture(current));
       this.shareImport = ShareImportService.get(this.context());
       this.shareImport.onChange(() => this.handleShareImport());
       this.capture = new ScreenCaptureService(async (origin: string): Promise<boolean> => {
@@ -186,10 +189,33 @@ struct Index {
     }
   }
 
+  private async openPhotoCapture(current: () => boolean): Promise<ArrayBuffer | undefined> {
+    const permissions = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(this.context(), ['ohos.permission.CAMERA']);
+    if (!current() || !this.foreground) return undefined;
+    if (permissions.authResults[0] !== abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
+      this.getUIContext().getPromptAction().showToast({ message: this.store.language === 'en' ?
+        'Camera permission is required to take a photo' : '拍照需要相机权限' });
+      return undefined;
+    }
+    return new Promise<ArrayBuffer | undefined>((resolve) => {
+      this.photoResult = resolve;
+      this.cameraVisible = true;
+    });
+  }
+
+  private finishPhotoCapture(jpeg?: ArrayBuffer): void {
+    this.cameraVisible = false;
+    const resolve = this.photoResult;
+    this.photoResult = undefined;
+    resolve?.(jpeg);
+  }
+
   private disposePageServices(): void {
+    if (this.cameraVisible) this.finishPhotoCapture();
     this.documentId++;
     this.rendererReady = false;
     this.volumeKeyMode = false;
+    this.selectionTranslationEnabled = false;
     this.files?.dispose();
     this.files = undefined;
     this.logger?.dispose();
@@ -420,21 +446,23 @@ struct Index {
         return;
       }
       await this.store.setActive(address);
-      const raw = await this.context().resourceManager.getRawFileContent('harmony-bootstrap.js');
-      const systemBars = await this.context().resourceManager.getRawFileContent('system-bars.js');
-      const selectionMenu = await this.context().resourceManager.getRawFileContent('selection-menu.js');
-      const chatKeyboard = await this.context().resourceManager.getRawFileContent('chat-keyboard.js');
+      const resources = this.context().resourceManager;
+      const scripts = await Promise.all([
+        resources.getRawFileContent('harmony-bootstrap.js'),
+        resources.getRawFileContent('system-bars.js'),
+        resources.getRawFileContent('selection-menu.js'),
+        resources.getRawFileContent('chat-keyboard.js')
+      ]);
       if (id !== this.connectionId) {
         return;
       }
       this.channelId = util.generateRandomUUID(true);
-      this.bootstrapScript = new util.TextDecoder().decodeWithStream(raw).replace('__HARMONY_CONFIG__',
+      this.bootstrapScript = new util.TextDecoder().decodeWithStream(scripts[0]).replace('__HARMONY_CONFIG__',
         JSON.stringify({
           origin: address, channel: this.channelId, language: this.store.language,
           theme: this.store.theme, version: APP_VERSION
-        })) + '\n' + new util.TextDecoder().decodeWithStream(systemBars) +
-        '\n' + new util.TextDecoder().decodeWithStream(selectionMenu) +
-        '\n' + new util.TextDecoder().decodeWithStream(chatKeyboard);
+        })) + '\n' + scripts.slice(1).map((script: Uint8Array) =>
+          new util.TextDecoder().decodeWithStream(script)).join('\n');
       this.activeUrl = address;
       this.loginTargetUrl = address;
       this.activePassword = password;
@@ -874,6 +902,9 @@ struct Index {
       case 'writeClipboardText':
         await this.clipboard!.write(arg(0));
         break;
+      case 'enableSelectionTranslation':
+        this.selectionTranslationEnabled = true;
+        return 'null';
       case 'showSelectionMenu':
         await this.showSelectionMenu(selectionText(arg(0)), current);
         break;
@@ -1012,6 +1043,8 @@ struct Index {
     }
   }
 
+  private selectionTranslationEnabled: boolean = false;
+
   private async showSelectionMenu(text: string, isCurrent: () => boolean): Promise<void> {
     const en = this.store.language === 'en';
     try {
@@ -1080,6 +1113,7 @@ struct Index {
   }
 
   private foregroundChanged(): void {
+    if (!this.foreground && this.cameraVisible) this.finishPhotoCapture();
     this.notifications.setForeground(this.foreground);
     this.tunnels?.setForeground(this.foreground);
     if (this.foreground) {
@@ -1109,6 +1143,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.cameraVisible) {
+      this.finishPhotoCapture();
+      return true;
+    }
     if (!this.showWeb && this.connecting) {
       this.showConnection(nativeMessage('cancelled', this.store.language));
       return true;
@@ -1227,13 +1265,21 @@ struct Index {
             .editMenuOptions({
               onCreateMenu: (items: TextMenuItem[]): TextMenuItem[] => {
                 const en = this.store.language === 'en';
-                return items.concat([
+                const actions: TextMenuItem[] = [
                   { id: TextMenuItemId.of('clawbench-quote'), content: en ? 'Quote' : '引用' },
                   { id: TextMenuItemId.of('clawbench-comment'), content: en ? 'Discuss' : '讨论' },
                   { id: TextMenuItemId.of('clawbench-search-file'), content: en ? 'Find file' : '搜索文件' }
-                ]);
+                ];
+                if (this.selectionTranslationEnabled) {
+                  actions.push({ id: TextMenuItemId.of('clawbench-translate'), content: en ? 'Translate' : '翻译' });
+                }
+                return items.concat(actions);
               },
               onMenuItemClick: (item: TextMenuItem): boolean => {
+                if (this.selectionTranslationEnabled && item.id.equals(TextMenuItemId.of('clawbench-translate'))) {
+                  this.emitNativeEvent('clawbench-selection-action', JSON.stringify({ action: 'translate' }));
+                  return true;
+                }
                 for (const action of ['quote', 'comment', 'search-file']) {
                   if (item.id.equals(TextMenuItemId.of('clawbench-' + action))) {
                     this.emitNativeEvent('clawbench-selection-action', JSON.stringify({ action }));
@@ -1244,6 +1290,9 @@ struct Index {
               }
             })
             .width('100%').height('100%')
+          if (this.cameraVisible) {
+            PhotoCaptureView({ english: this.store.language === 'en', finish: (jpeg?: ArrayBuffer) => this.finishPhotoCapture(jpeg) })
+          }
           if (!this.pageReady) {
             Column({ space: 16 }) {
               LoadingProgress().width(32).height(32).color('#8DA9E8')

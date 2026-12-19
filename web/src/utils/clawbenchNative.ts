@@ -200,6 +200,7 @@ export interface ClawBenchNative {
    *
    * Optional so an older APK (no bridge method) degrades to the in-page copy.
    */
+  enableSelectionTranslation?(): void
   showSelectionMenu?(
     text: string,
     left: number, top: number, right: number, bottom: number,
