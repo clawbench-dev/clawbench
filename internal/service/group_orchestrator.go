@@ -335,9 +335,16 @@ func RunGroupTurnDrain(ctx context.Context, groupID string, msgID int64, row Que
 	// for the NEXT turn to misread as its own outcome. A `defer` would let that
 	// ordering be silently destroyed by a later refactor.
 	turnCtx, turnCancel := context.WithCancel(ctx)
-	RegisterSessionTurnCancel(groupID, turnCancel)
+	groupTurnID := RegisterSessionTurnCancel(groupID, turnCancel)
 
 	res := o.runLoop(turnCtx, groupID)
+	// Every card the members opened during this group turn carries the GROUP
+	// turn's owner token (the producers register on the group timeline), so the
+	// group turn is what closes them — a member's own turn cleanup only matches
+	// its own id and leaves siblings' cards alone (see run_turn.go
+	// cancelTurnCards). Closed before the unregister so the owner is still the
+	// one on record if anything reads it.
+	cancelTurnCards(groupTurnID)
 	UnregisterSessionTurnCancel(groupID)
 
 	// Translate the group-level cancel reason into the result the drain loop

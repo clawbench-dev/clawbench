@@ -32,6 +32,7 @@ import (
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
 	"clawbench/internal/bootmigrate"
+	"clawbench/internal/cardreq"
 	"clawbench/internal/cfgmigrate"
 	"clawbench/internal/cfgwrite"
 	"clawbench/internal/cli"
@@ -1953,6 +1954,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		_, ok := service.GetSessionProjectPathAny(sessionID)
 		return ok
 	})
+	// 卡片登记时记下「开它的那一回合」：回合收尾只按这个归属收自己的卡，
+	// 并行群聊里成员的卡不会被兄弟成员收走，回合结束后才到的权限请求（后台
+	// 任务）没有归属、留给用户答（见 internal/cardreq 与 service.cancelTurnCards）。
+	cardreq.SetOwnerLookup(service.CurrentTurnOwner)
 	confirm.SetRunningSessionsLookup(service.RunningSessionsForConfirm)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)

@@ -4,7 +4,7 @@
 //
 // The registry owns the pending state and the first-write-wins claim: Open
 // registers a card with an outcome channel (and an optional deadline), Settle
-// answers it once, and a timer or a session cancellation closes it as expired /
+// answers it once, and a timer or the owning turn's end closes it as expired /
 // cancelled. Every state transition fires the registry's event handler (the
 // service layer persists the settlement and broadcasts card_update) and sends
 // exactly one Outcome to the waiting caller.
@@ -86,7 +86,7 @@ type OpenRequest struct {
 	Data    map[string]any
 	Channel string
 	// ExpiresAt is the deadline; zero means no timer (the card lives until it
-	// is answered or its session is cancelled).
+	// is answered, its owning turn ends, or its caller gives up).
 	ExpiresAt time.Time
 }
 
@@ -98,6 +98,44 @@ type entry struct {
 	// card id cannot serve as an order (it is random hex or a tool call id),
 	// and the UI shows the oldest waiting card first.
 	seq uint64
+	// owner identifies the turn that opened this card, resolved at Open time by
+	// the injected lookup (see SetOwnerLookup). A card opened while no turn is
+	// running has no owner and is never closed by a turn's cleanup — a
+	// permission request that arrives AFTER its turn ended belongs to a
+	// background task the agent is still running, so the user must still be
+	// able to answer it.
+	owner string
+}
+
+// ownerLookupMu guards ownerLookup. It is a package-level hook rather than a
+// Registry field because every producer opens on Default(), and the lookup is
+// installed once at startup by the service layer (this package must not import
+// internal/service — the dependency runs the other way).
+var (
+	ownerLookupMu sync.RWMutex
+	ownerLookup   func(sessionID string) string
+)
+
+// SetOwnerLookup installs the query that tells the registry which turn (if any)
+// is running on a session right now: the returned string is an opaque owner
+// token, compared only for equality by CancelByOwner. Returning "" means "no
+// turn owns a card opened now". Passing nil clears the hook (tests).
+func SetOwnerLookup(fn func(sessionID string) string) {
+	ownerLookupMu.Lock()
+	ownerLookup = fn
+	ownerLookupMu.Unlock()
+}
+
+// resolveOwner reads the injected hook under its own lock, so a test can swap
+// it without racing a concurrent Open. A missing hook means "nobody owns it".
+func resolveOwner(sessionID string) string {
+	ownerLookupMu.RLock()
+	fn := ownerLookup
+	ownerLookupMu.RUnlock()
+	if fn == nil {
+		return ""
+	}
+	return fn(sessionID)
 }
 
 // Registry tracks pending answerable cards.
@@ -196,6 +234,10 @@ func (r *Registry) Open(req OpenRequest) (string, <-chan Outcome, error) {
 	}
 	e.seq = r.nextSeq
 	r.nextSeq++
+	// Resolved under the registry lock together with the insert, so the owner
+	// is the turn that was running when the card was actually registered —
+	// not one that started or ended around the call.
+	e.owner = resolveOwner(req.SessionID)
 	r.entries[k] = e
 	if !req.ExpiresAt.IsZero() {
 		delay := req.ExpiresAt.Sub(r.now())
@@ -269,26 +311,29 @@ func (r *Registry) Cancel(sessionID, cardID string) bool {
 	return r.settleKey(key(sessionID, cardID), StateCancelled, nil)
 }
 
-// CancelBySession cancels every pending card of a session (the turn ended or
-// was cancelled). It returns how many cards were closed.
-func (r *Registry) CancelBySession(sessionID string) int {
-	return r.CancelBySessionSince(sessionID, 0)
-}
-
-// CancelBySessionSince cancels the session's pending cards that were registered
-// at or after sequence number seq, returning how many were closed. seq 0 means
-// "every card of this session", which is what CancelBySession asks for.
+// CancelByOwner closes every pending card opened by the given turn owner
+// (that turn just ended) and returns how many were closed.
 //
-// The lower bound is what lets one piece of work clean up only after itself.
-// Take the number with Seq() when the work starts and hand it back when the
-// work ends: one group chat runs several members' turns in parallel on the SAME
-// timeline session, and a card a sibling member opened before this turn began
-// belongs to that sibling, not to us.
-func (r *Registry) CancelBySessionSince(sessionID string, seq uint64) int {
+// Cleanup is by ownership, not by session: a group chat runs several members'
+// turns in parallel on one timeline session, so killing "every card of the
+// session registered after my start" also killed a sibling's card (its requester
+// still alive, waiting for the user). Only the turn that opened a card closes
+// it.
+//
+// An empty owner means "no turn was running when this card was registered" and
+// does NOTHING: a permission request that arrives after its turn ended belongs
+// to a background task the agent is still running (see internal/service
+// run_turn.go cancelTurnCards), and the user must still be able to answer it.
+// Those cards end the ordinary ways: answered, expired, or cancelled when the
+// connection (and with it the waiting caller) goes away.
+func (r *Registry) CancelByOwner(owner string) int {
+	if owner == "" {
+		return 0
+	}
 	r.mu.Lock()
 	keys := make([]string, 0)
 	for k, e := range r.entries {
-		if e.card.SessionID == sessionID && e.seq >= seq {
+		if e.owner == owner {
 			keys = append(keys, k)
 		}
 	}
@@ -300,16 +345,6 @@ func (r *Registry) CancelBySessionSince(sessionID string, seq uint64) int {
 		}
 	}
 	return n
-}
-
-// Seq returns the registry's current sequence number: the value the next opened
-// card will be given. Callers that own a bounded piece of work (one turn) read
-// it when the work starts and pass it to CancelBySessionSince when the work
-// ends, so the cleanup closes only the cards that work could have opened.
-func (r *Registry) Seq() uint64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.nextSeq
 }
 
 // Close cancels every pending card and refuses new opens (server shutdown).
@@ -359,18 +394,6 @@ func (r *Registry) PendingBySession(sessionID string) []PendingCard {
 		out = append(out, e.card)
 	}
 	return out
-}
-
-// HasPending reports whether a session has any pending answerable card.
-func (r *Registry) HasPending(sessionID string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, e := range r.entries {
-		if e.card.SessionID == sessionID {
-			return true
-		}
-	}
-	return false
 }
 
 // PendingSessionIDs returns the set of sessions with a pending card (the

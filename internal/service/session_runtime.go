@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -831,6 +832,29 @@ func CurrentTurnID(sessionID string) (uint64, bool) {
 		return 0, false
 	}
 	return r.turn.id, true
+}
+
+// TurnOwnerID renders a turn id as the opaque owner token that cards record
+// (internal/cardreq.SetOwnerLookup / CancelByOwner). Zero means "no turn" and
+// has no token.
+func TurnOwnerID(turnID uint64) string {
+	if turnID == 0 {
+		return ""
+	}
+	return strconv.FormatUint(turnID, 10)
+}
+
+// CurrentTurnOwner returns the owner token of the turn running right now on
+// sessionID, or "" when no turn is registered there. This is the lookup the
+// card registry calls at Open time (injected at startup): a card is stamped
+// with the turn that was running when it was registered, and only that turn's
+// cleanup closes it.
+func CurrentTurnOwner(sessionID string) string {
+	id, ok := CurrentTurnID(sessionID)
+	if !ok {
+		return ""
+	}
+	return TurnOwnerID(id)
 }
 
 // InterruptSessionTurnIfCurrent stops the turn identified by expectedTurnID,

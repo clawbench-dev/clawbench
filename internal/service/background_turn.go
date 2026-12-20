@@ -127,6 +127,13 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Advertise this adopted turn so the cards it opens are stamped with its
+	// owner (internal/cardreq's owner lookup → CurrentTurnOwner). claimID is
+	// the id the producers register on: the group id for a group member's
+	// background turn, the session itself otherwise. defer covers every early
+	// return below; the normal path clears it explicitly as the turn ends.
+	turnID := RegisterSessionTurnCancel(claimID, cancel)
+	defer UnregisterSessionTurnCancel(claimID)
 	// Mirror the interactive terminal path: retire the runner without emitting
 	// its "completed" here, because the terminal block below emits it only when
 	// this turn wins the once-per-run push guard. retire is idempotent so the
@@ -200,11 +207,12 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 	})
 	result := executor.RunWithChannel(replayFirstBackgroundEvent(ctx, first, events))
 	result = executor.Finalize(result, nil)
-	// This turn is over too. An adopted turn claims the session (the group
-	// timeline for a member) for its whole life and has not released it yet, so
-	// no other turn can be opening a card here: close every card the session has
-	// pending (seq 0), including one registered just before the claim was taken.
-	cancelTurnCards(sessionID, 0)
+	// This turn is over too. Close the cards IT opened (by owner, not by a
+	// blanket sweep of the session — see cancelTurnCards: a permission card
+	// that arrives after a turn ended belongs to a background task that is
+	// still running and must stay answerable).
+	cancelTurnCards(turnID)
+	UnregisterSessionTurnCancel(claimID)
 
 	// Retire BEFORE the terminal event, mirroring the interactive path
 	// (handler/chat.go markDoneAndSendFinal): a client that reloads on the

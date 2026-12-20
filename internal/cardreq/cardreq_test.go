@@ -44,8 +44,8 @@ func TestOpenSettleDeliversOutcomeAndFiresEvent(t *testing.T) {
 	if got := r.PendingBySession("s1"); len(got) != 1 || got[0].CardID != cardID {
 		t.Fatalf("PendingBySession = %+v", got)
 	}
-	if !r.HasPending("s1") || r.HasPending("s2") {
-		t.Fatalf("HasPending wrong: s1=%v s2=%v", r.HasPending("s1"), r.HasPending("s2"))
+	if ids := r.PendingSessionIDs(); len(ids) != 1 || !ids["s1"] {
+		t.Fatalf("PendingSessionIDs = %+v", ids)
 	}
 
 	answers := []model.CardAnswer{{ID: "decision", Selected: []string{"allow"}}}
@@ -123,31 +123,140 @@ func TestExpiryClosesTheCard(t *testing.T) {
 	}
 }
 
-func TestCancelBySessionOnlyTouchesThatSession(t *testing.T) {
+func TestCancelByOwnerOnlyTouchesThatOwner(t *testing.T) {
 	r := NewRegistry()
 	events := collectEvents(r)
+	t.Cleanup(func() { SetOwnerLookup(nil) })
 
-	c1, ch1, _ := r.Open(OpenRequest{SessionID: "s1", Tag: "confirm"})
-	c2, ch2, _ := r.Open(OpenRequest{SessionID: "s2", Tag: "confirm"})
-	_ = c1
-	_ = c2
-
-	if n := r.CancelBySession("s1"); n != 1 {
-		t.Fatalf("CancelBySession = %d, want 1", n)
+	// 同一会话、两个回合：A 的卡与 B 的卡都挂在 s1 上。
+	SetOwnerLookup(func(string) string { return "turn-A" })
+	_, chA, err := r.Open(OpenRequest{SessionID: "s1", CardID: "a1", Tag: "confirm"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if out := <-ch1; out.State != StateCancelled {
-		t.Fatalf("s1 outcome = %+v", out)
+	_, chA2, err := r.Open(OpenRequest{SessionID: "s1", CardID: "a2", Tag: "confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetOwnerLookup(func(string) string { return "turn-B" })
+	_, chB, err := r.Open(OpenRequest{SessionID: "s1", CardID: "b1", Tag: "confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if n := r.CancelByOwner("turn-A"); n != 2 {
+		t.Fatalf("CancelByOwner(turn-A) = %d, want 2", n)
+	}
+	for _, ch := range []<-chan Outcome{chA, chA2} {
+		select {
+		case out := <-ch:
+			if out.State != StateCancelled {
+				t.Fatalf("turn-A outcome = %+v, want cancelled", out)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("turn-A's card sent no outcome")
+		}
 	}
 	select {
-	case out := <-ch2:
-		t.Fatalf("s2 waiter should still be open, got %+v", out)
+	case out := <-chB:
+		t.Fatalf("another turn's card must survive, got %+v", out)
 	default:
 	}
-	if len(*events) != 1 || (*events)[0].State != StateCancelled {
+	if _, ok := r.Pending("s1", "b1"); !ok {
+		t.Fatal("turn-B's card is gone")
+	}
+	if len(*events) != 2 || (*events)[0].State != StateCancelled {
 		t.Fatalf("events = %+v", *events)
 	}
-	if r.HasPending("s1") || !r.HasPending("s2") {
-		t.Fatalf("HasPending wrong after cancel")
+}
+
+// 没有回合在跑的卡（owner 为空）不属于任何回合：后台任务晚到的权限请求就是这种，
+// 它必须留下来让用户还能答。
+func TestCancelByOwnerNeverTouchesUnownedCards(t *testing.T) {
+	r := NewRegistry()
+	SetOwnerLookup(nil) // 没有钩子 = 没有回合在跑
+
+	_, chOwned, err := r.Open(OpenRequest{SessionID: "s1", CardID: "owned", Tag: "confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 换一个来回的钩子，制造一张无主的迟到卡。
+	SetOwnerLookup(func(string) string { return "turn-X" })
+	t.Cleanup(func() { SetOwnerLookup(nil) })
+	_, chLate, err := r.Open(OpenRequest{SessionID: "s1", CardID: "late", Tag: "confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetOwnerLookup(nil)
+
+	// 空 owner 的清理是空操作，绝不能当成「清所有无主的」。
+	if n := r.CancelByOwner(""); n != 0 {
+		t.Fatalf("CancelByOwner(\"\") = %d, want 0", n)
+	}
+	if r.Count() != 2 {
+		t.Fatalf("Count = %d, want 2 (nothing cancelled)", r.Count())
+	}
+
+	// 只有拿着自己 token 的回合才能收走自己的卡。
+	if n := r.CancelByOwner("turn-X"); n != 1 {
+		t.Fatalf("CancelByOwner(turn-X) = %d, want 1", n)
+	}
+	select {
+	case out := <-chLate:
+		if out.State != StateCancelled {
+			t.Fatalf("late outcome = %+v", out)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the owned card sent no outcome")
+	}
+	select {
+	case out := <-chOwned:
+		t.Fatalf("an unowned card must not be cancelled by any owner, got %+v", out)
+	default:
+	}
+	if _, ok := r.Pending("s1", "owned"); !ok {
+		t.Fatal("the unowned card is gone")
+	}
+}
+
+// 登记时用「卡片自己的会话 id」问一次当前回合，答案落在 entry 上；没有钩子时
+// owner 为空且 Open 照常工作。
+func TestOpenRecordsOwnerFromLookup(t *testing.T) {
+	r := NewRegistry()
+	// 没有钩子：owner 为空，Open 正常。
+	SetOwnerLookup(nil)
+	_, _, err := r.Open(OpenRequest{SessionID: "s0", CardID: "c0", Tag: "confirm"})
+	if err != nil {
+		t.Fatalf("Open without a hook: %v", err)
+	}
+	if got := r.entries[key("s0", "c0")].owner; got != "" {
+		t.Fatalf("owner without a hook = %q, want empty", got)
+	}
+
+	var asked []string
+	SetOwnerLookup(func(sessionID string) string {
+		asked = append(asked, sessionID)
+		if sessionID == "grp" {
+			return "group-turn-7"
+		}
+		return ""
+	})
+	t.Cleanup(func() { SetOwnerLookup(nil) })
+
+	if _, _, err := r.Open(OpenRequest{SessionID: "grp", CardID: "c1", Tag: "confirm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.Open(OpenRequest{SessionID: "solo", CardID: "c2", Tag: "confirm"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.entries[key("grp", "c1")].owner; got != "group-turn-7" {
+		t.Fatalf("owner = %q, want group-turn-7", got)
+	}
+	if got := r.entries[key("solo", "c2")].owner; got != "" {
+		t.Fatalf("owner for a session with no running turn = %q, want empty", got)
+	}
+	if len(asked) != 2 || asked[0] != "grp" || asked[1] != "solo" {
+		t.Fatalf("lookup was asked for %v, want [grp solo] (the card's own session id)", asked)
 	}
 }
 
@@ -246,50 +355,37 @@ func TestPendingBySessionOrdersByRegistrationNotCardID(t *testing.T) {
 	}
 }
 
-// CancelBySessionSince 只收掉窗口内登记的卡：turns 并行跑在同一条时间线上时，
-// 别人在我开始之前登记的卡不是我的。
-func TestCancelBySessionSinceLeavesEarlierCards(t *testing.T) {
+// 并行群聊：同一条群时间线上，成员 B 在成员 A 的回合开始之后才登记的卡带的是
+// B 自己的 owner（群回合之外的另一回合），A 结束时的清理不能碰它 —— 这是旧的
+// 「seq >= floor」窗口做不到的（B 的卡落在 A 的窗口里）。
+func TestCancelByOwnerSparesSiblingTurnsCardOnSameSession(t *testing.T) {
 	r := NewRegistry()
-	_, earlierCh, err := r.Open(OpenRequest{SessionID: "s1", CardID: "earlier", Tag: "confirm"})
+	t.Cleanup(func() { SetOwnerLookup(nil) })
+
+	SetOwnerLookup(func(string) string { return "turn-A" })
+	_, aCh, err := r.Open(OpenRequest{SessionID: "grp", CardID: "a-card", Tag: "confirm"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	floor := r.Seq()
-	_, ownCh, err := r.Open(OpenRequest{SessionID: "s1", CardID: "own", Tag: "confirm"})
+	SetOwnerLookup(func(string) string { return "turn-B" })
+	_, bCh, err := r.Open(OpenRequest{SessionID: "grp", CardID: "b-card", Tag: "confirm"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if n := r.CancelBySessionSince("s1", floor); n != 1 {
-		t.Fatalf("CancelBySessionSince = %d, want 1", n)
+	if n := r.CancelByOwner("turn-A"); n != 1 {
+		t.Fatalf("CancelByOwner(turn-A) = %d, want 1", n)
+	}
+	if out := <-aCh; out.State != StateCancelled {
+		t.Fatalf("A's card outcome = %+v", out)
 	}
 	select {
-	case out := <-ownCh:
-		if out.State != StateCancelled {
-			t.Fatalf("own outcome = %+v, want cancelled", out)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("this window's card sent no outcome")
-	}
-	select {
-	case out := <-earlierCh:
-		t.Fatalf("a card registered before the window must survive, got %+v", out)
+	case out := <-bCh:
+		t.Fatalf("a sibling turn's card registered later must survive, got %+v", out)
 	default:
 	}
-	if _, ok := r.Pending("s1", "earlier"); !ok {
-		t.Fatal("the earlier card is gone")
-	}
-	if _, ok := r.Pending("s1", "own"); ok {
-		t.Fatal("the card in the window is still pending")
-	}
-
-	// seq 0 = 该会话的全部卡（CancelBySession 的老语义）。
-	_, _, _ = r.Open(OpenRequest{SessionID: "s1", CardID: "later", Tag: "confirm"})
-	if n := r.CancelBySessionSince("s1", 0); n != 2 {
-		t.Fatalf("CancelBySessionSince(s1, 0) = %d, want 2", n)
-	}
-	if r.HasPending("s1") {
-		t.Fatal("seq 0 must close every card of the session")
+	if _, ok := r.Pending("grp", "b-card"); !ok {
+		t.Fatal("the sibling's card is gone")
 	}
 }
 
