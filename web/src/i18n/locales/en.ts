@@ -4,6 +4,21 @@ export default {
   feature: {
     disabled: 'This feature is off. Open Feature Layout to turn it on.',
   },
+  picker: {
+    start: 'Start date',
+    end: 'End date',
+    date: 'Date',
+    time: 'Time',
+    previous: 'Previous month',
+    next: 'Next month',
+    clear: 'Clear',
+    am: 'AM',
+    pm: 'PM',
+    period: 'Period',
+    hour: 'Hour',
+    minute: 'Minute',
+    second: 'Second',
+  },
   common: {
     loading: 'Loading...',
     cancel: 'Cancel',

@@ -104,6 +104,33 @@ describe('ScheduleSendPopover', () => {
     wrapper.unmount()
   })
 
+  it('keeps the parent popover open while choosing a local date and time', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-28T09:00:00'))
+    const { wrapper } = mountPopover({ mode: 'absolute', absolute: '2026-11-28T12:20' })
+    try {
+      await nextTick()
+      absoluteInput().click()
+      await nextTick()
+      el('[data-date="2026-11-29"]').click()
+      el('.picker-actions button:last-child').click()
+      await nextTick()
+      const minutes = document.querySelectorAll('.u362-col')[2]
+      minutes.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, cancelable: true }))
+      await nextTick()
+      el('.picker-actions:last-child button:last-child').click()
+      await nextTick()
+      expect(absoluteInput().value).toBe('2026-11-29T12:21')
+      expect(wrapper.emitted('confirm')).toBeUndefined()
+      expect(wrapper.emitted('update:show')).toBeUndefined()
+      confirmBtn().click()
+      expect(wrapper.emitted('confirm')?.[0]?.[0]).toBe(new Date('2026-11-29T12:21').toISOString())
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('refuses a zero or empty amount', async () => {
     const { wrapper } = mountPopover()
     await wrapper.vm.$nextTick()
