@@ -1670,6 +1670,33 @@ public class FloatingStatusControllerTest {
     }
 
     @Test
+    public void handleEvent_cardResolved_clearsPendingCountInstantly() throws Exception {
+        // card_resolved is the status the server sends when a waiting card is
+        // answered / expires. It must clear the pending-approval marker while
+        // the session keeps counting as running (it is still mid-turn).
+        FloatingStatusController controller = new FloatingStatusController(
+                RuntimeEnvironment.getApplication());
+        ShadowSettings.setCanDrawOverlays(true);
+        controller.setAppForeground(false);
+
+        controller.handleEvent("session_update", sessionEvent("card_pending", "s1"));
+        ShadowLooper.runUiThreadTasks();
+        List<String> pendingTexts = collectAllTexts(capsuleOf(controller));
+        assertTrue("card_pending must count as pending, got: " + pendingTexts,
+                pendingTexts.contains("待审批 1"));
+
+        controller.handleEvent("session_update", sessionEvent("card_resolved", "s1"));
+        ShadowLooper.runUiThreadTasks();
+
+        List<String> texts = collectAllTexts(capsuleOf(controller));
+        assertFalse("card_resolved must clear the pending count, got: " + texts,
+                texts.contains("待审批 1"));
+        assertTrue("the session is still running after the card is resolved, got: " + texts,
+                texts.contains("执行中 1"));
+        controller.destroy();
+    }
+
+    @Test
     public void handleEvent_completed_rendersUpdatedCountsInstantly() throws Exception {
         // A terminal event must drop the finished session from the capsule's
         // running/pending counts immediately (before any overview returns).

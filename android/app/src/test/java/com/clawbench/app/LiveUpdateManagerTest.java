@@ -316,8 +316,8 @@ public class LiveUpdateManagerTest {
 
         // card_pending
         manager.onEvent("session_update", "card_pending", "s1");
-        // permission_resolved
-        manager.onEvent("session_update", "permission_resolved", "s1");
+        // card_resolved
+        manager.onEvent("session_update", "card_resolved", "s1");
         // completed
         manager.onEvent("session_update", "completed", "s1");
         // cancelled
@@ -326,6 +326,26 @@ public class LiveUpdateManagerTest {
         manager.onEvent("session_update", "failed", "s1");
 
         org.robolectric.shadows.ShadowLooper.idleMainLooper();
+    }
+
+    @Test
+    public void onEvent_cardResolved_clearsPendingCountButKeepsRunning() throws Exception {
+        // card_resolved is what the server sends when a waiting card is answered
+        // or expires: the pending-approval marker must clear, the session itself
+        // is still running.
+        Context context = RuntimeEnvironment.getApplication();
+        LiveUpdateManager manager = new LiveUpdateManager(context);
+
+        manager.onEvent("session_update", "card_pending", "s1");
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertEquals(1, manager.getPendingCount());
+
+        manager.onEvent("session_update", "card_resolved", "s1");
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertEquals(0, manager.getPendingCount());
+        assertEquals(1, manager.getRunningCount());
+
+        manager.destroy();
     }
 
     @Test

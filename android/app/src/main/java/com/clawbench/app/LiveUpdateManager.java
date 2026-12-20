@@ -170,7 +170,7 @@ public class LiveUpdateManager {
         } else if (terminal) {
             runningSessions.remove(sessionId);
             pendingSessions.remove(sessionId);
-        } else if ("permission_resolved".equals(status)) {
+        } else if ("card_resolved".equals(status)) {
             pendingSessions.remove(sessionId);
         }
         // Event-driven path can only update running/pending; unread stays as

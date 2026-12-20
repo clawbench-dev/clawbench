@@ -156,7 +156,7 @@ export function nativeEventDecision(event: NativeEvent, state: EventState,
     notify: notifiable && !duplicate && !foreground && !freshBacklog &&
       (approval || (event.replayed !== true && event.suppress_notification !== true)),
     dismiss: (kind === 'session_update' || kind === 'task_update') &&
-      (status === 'read' || status === 'permission_resolved' ||
+      (status === 'read' || status === 'card_resolved' ||
         (event.suppress_notification === true && !approval)),
     advance: advancesNativeCursor(event) && validEventId(event.id),
     duplicate

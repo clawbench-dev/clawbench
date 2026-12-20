@@ -32,6 +32,27 @@ export interface PendingCard {
 
 const cardsBySession = reactive(new Map<string, PendingCard[]>())
 
+/**
+ * 每个会话的单调版本号：每发起一次刷新、每次本地变更（结清一张卡 / 丢弃 /
+ * 清空 / 作答成功）都 +1。
+ *
+ * 刷新发出时记下当时的版本，回来时版本已经变了，说明中间发生过更晚的刷新或者
+ * 本地变更 —— 这份快照已经过期，必须丢掉。否则晚回来的旧快照会把刚结清的卡又
+ * 放回列表，弹层里刚答完的卡会闪回来。
+ */
+const sessionRevision = new Map<string, number>()
+
+function revisionOf(sessionId: string): number {
+  return sessionRevision.get(sessionId) || 0
+}
+
+/** 记一次本地变更（或发起一次新刷新）并返回新版本号。 */
+function bumpRevision(sessionId: string): number {
+  const next = revisionOf(sessionId) + 1
+  sessionRevision.set(sessionId, next)
+  return next
+}
+
 /** 一个会话的待答卡片（按出现顺序）。 */
 export function pendingCardsOf(sessionId: string): PendingCard[] {
   if (!sessionId) return []
@@ -41,16 +62,20 @@ export function pendingCardsOf(sessionId: string): PendingCard[] {
 /** 重新拉一个会话的待答卡片快照。 */
 export async function refreshPendingCards(sessionId: string): Promise<void> {
   if (!sessionId) return
+  // 每发一次请求就占一个新版本号：顺带作废掉还在飞的更早那次刷新。
+  const revision = bumpRevision(sessionId)
   try {
     const resp = await fetch(`/api/cards/pending?session_id=${encodeURIComponent(sessionId)}`, {
       credentials: 'same-origin',
     })
-    if (!resp.ok) {
-      cardsBySession.set(sessionId, [])
+    const body = resp.ok ? await resp.json() : null
+    const cards = resp.ok && Array.isArray(body?.cards) ? (body.cards as PendingCard[]) : []
+    if (revisionOf(sessionId) !== revision) {
+      // 等待响应期间本地有变更（卡被结清 / 丢弃 / 清空 / 又发起了一次刷新）：
+      // 丢弃这份过期快照，不要写进 map。
+      appLog.d('CardPending', `discarded stale refresh for ${sessionId}`)
       return
     }
-    const body = await resp.json()
-    const cards = Array.isArray(body?.cards) ? (body.cards as PendingCard[]) : []
     cardsBySession.set(sessionId, cards)
   } catch (err) {
     appLog.w('CardPending', `refresh failed: ${err}`)
@@ -59,14 +84,20 @@ export async function refreshPendingCards(sessionId: string): Promise<void> {
 
 /** 删掉本地的某张待答卡片（它已经结算 / 过期 / 取消）。 */
 export function dropPendingCard(sessionId: string, cardId: string): void {
+  if (!sessionId || !cardId) return
+  // 本地快照里还没有这张卡（列表没拉过、或者还在拉）时也要作废在飞的刷新：
+  // 否则那份旧快照回来会把它放回列表。
+  bumpRevision(sessionId)
   const list = cardsBySession.get(sessionId)
-  if (!list || !cardId) return
+  if (!list) return
   cardsBySession.set(sessionId, list.filter((c) => c.cardId !== cardId))
 }
 
 /** 丢掉一个会话的本地快照（切会话时用）。 */
 export function clearPendingCards(sessionId: string): void {
-  if (sessionId) cardsBySession.delete(sessionId)
+  if (!sessionId) return
+  bumpRevision(sessionId)
+  cardsBySession.delete(sessionId)
 }
 
 /**
@@ -91,6 +122,8 @@ export async function answerPendingCard(
     err.status = resp.status
     throw err
   }
+  // 答成功了：这张卡已经结清，在飞的刷新（那会儿还看得到它）回来时不能作数。
+  bumpRevision(sessionId)
 }
 
 /**
@@ -120,9 +153,15 @@ export async function respondSecretCard(cardId: string, save: boolean, value = '
     err.status = resp.status
     throw err
   }
+  // 凭证卡答成功了：它已经结清。这个接口按卡片 id 结，拿不到 sessionId，所以
+  // 把本地快照里还留着这张卡的会话都记一次变更（调用方随后还会 drop 一次）。
+  for (const [sid, list] of cardsBySession) {
+    if (list.some((c) => c.cardId === cardId)) bumpRevision(sid)
+  }
 }
 
 /** 测试用：清空全部快照。 */
 export function resetCardPendingForTesting(): void {
   cardsBySession.clear()
+  sessionRevision.clear()
 }

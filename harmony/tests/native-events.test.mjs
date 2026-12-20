@@ -50,7 +50,7 @@ test('fresh history, replay, foreground and duplicates do not raise notification
 
 test('read, resolved approvals and suppressed completed subjects retract native notifications', () => {
   for (const value of [event('session_update', 'read'), event('task_update', 'read'),
-    event('session_update', 'permission_resolved'), { ...event(), suppress_notification: true }]) {
+    event('session_update', 'card_resolved'), { ...event(), suppress_notification: true }]) {
     assert.equal(model.nativeEventDecision(value, initial(), false).dismiss, true);
   }
   assert.equal(model.nativeEventDecision(event('session_update', 'read'), initial(), false).notify, false);

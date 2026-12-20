@@ -238,7 +238,7 @@ func TestPushSessionEvent_PermissionPending(t *testing.T) {
 	SetManager(mgr)
 	defer SetManager(nil)
 
-	PushSessionEvent("s1", "permission_pending", "Title", "Preview", "/path", "Bash", "")
+	PushSessionEvent("s1", "card_pending", "Title", "Preview", "/path", "Bash", "")
 }
 
 func TestPushTaskEvent_Failed(t *testing.T) {

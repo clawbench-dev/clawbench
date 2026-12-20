@@ -1601,7 +1601,7 @@ describe('useGlobalEvents', () => {
 
             const ws = connectAndGetWs()
             ws.receive({ type: 'event', id: nextId(), event: 'session_update', data: { status: 'running' } })
-            ws.receive({ type: 'event', id: nextId(), event: 'session_update', data: { status: 'permission_resolved' } })
+            ws.receive({ type: 'event', id: nextId(), event: 'session_update', data: { status: 'card_resolved' } })
 
             expect(mockShowBrowserNotification).not.toHaveBeenCalled()
         })

@@ -1381,7 +1381,7 @@ describe('onSessionEvent', () => {
     expect(messages.value[0].cancelled).toBeUndefined()
   })
 
-  it('does NOT trigger safety net for permission_pending status', () => {
+  it('does NOT trigger safety net for card_pending status', () => {
     const loading = ref(true)
     const onDisconnectStream = vi.fn()
     const options = {
@@ -1404,9 +1404,9 @@ describe('onSessionEvent', () => {
     lastSessionOptions = options
     const session = useChatSession(options)
 
-    session.onSessionEvent({ session_id: 'current-s1', status: 'permission_pending' })
+    session.onSessionEvent({ session_id: 'current-s1', status: 'card_pending' })
 
-    // permission_pending should NOT trigger the safety net
+    // card_pending should NOT trigger the safety net
     expect(loading.value).toBe(true)
     expect(onDisconnectStream).not.toHaveBeenCalled()
   })

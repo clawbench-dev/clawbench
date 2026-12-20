@@ -125,7 +125,7 @@ export function countRunning(overview: unknown): number {
   return sessionsOf(overview).filter((s) => flag(s, 'running') && !flag(s, 'pendingApproval')).length
 }
 
-/** Awaiting approval (permission_pending). */
+/** Awaiting the user (a card is waiting: the `card_pending` session status). */
 export function countPending(overview: unknown): number {
   return sessionsOf(overview).filter((s) => flag(s, 'pendingApproval')).length
 }

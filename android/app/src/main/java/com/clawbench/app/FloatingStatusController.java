@@ -269,7 +269,7 @@ public class FloatingStatusController {
                 } else if (isTerminalStatus(status)) {
                     changed = runningSessions.remove(id);
                     changed |= pendingSessions.remove(id);
-                } else if ("permission_resolved".equals(status)) {
+                } else if ("card_resolved".equals(status)) {
                     // The session is still running, so it must NOT be removed
                     // from runningSessions here.
                     changed = pendingSessions.remove(id);
