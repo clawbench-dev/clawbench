@@ -1040,6 +1040,7 @@ export default {
     overlayReconnecting: '连接断开，正在重连…',
   },
   chat: {
+    webCitation: '网页来源',
     schedule: {
       title: '定时发送',
       buttonHint: '选一个时间，到点自动发出这条消息',

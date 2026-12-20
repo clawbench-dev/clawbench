@@ -1,6 +1,10 @@
 package codex
 
 import (
+	"encoding/json"
+
+	acp "github.com/coder/acp-go-sdk"
+
 	"clawbench/internal/ai"
 	"clawbench/internal/ai/backends"
 	"clawbench/internal/ai/backends/claude"
@@ -39,9 +43,12 @@ func init() {
 		// extension (_session/steering). It emits no echo boundary, so the
 		// injection MERGES into the running reply (no split).
 		Behavior: &ai.ACPBehavior{
-			ParseToolCall:       ParseACPToolCall,
-			ParseToolCallUpdate: ParseACPToolCallUpdate,
-			NewToolOutputMerger: newToolOutputMerger,
+			// With ACP v1 AIR enabled, codex-acp 2.16.1 omits command output
+			// in both live turns and replay unless the client requests deltas.
+			ClientCapabilitiesMeta: acp.Meta{"terminal_output_delta": json.RawMessage(`true`)},
+			ParseToolCall:          ParseACPToolCall,
+			ParseToolCallUpdate:    ParseACPToolCallUpdate,
+			NewToolOutputMerger:    newToolOutputMerger,
 			// codex-acp shares claude's _meta.quota shape (same bridge stack).
 			ExtractMeta: claude.ExtractMeta,
 		},

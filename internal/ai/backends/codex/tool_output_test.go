@@ -10,8 +10,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/ai/backends"
 	"clawbench/internal/model"
 )
+
+func TestCodexAdvertisesTerminalOutputDelta(t *testing.T) {
+	behavior := backends.LookupACPBehavior("codex")
+	require.NotNil(t, behavior)
+	require.JSONEq(t, `true`, string(behavior.ClientCapabilitiesMeta["terminal_output_delta"]))
+}
 
 func wireUpdate(t *testing.T, wire string) acp.SessionUpdate {
 	t.Helper()
