@@ -71,6 +71,32 @@ func TestLoadEnabledBrokenFileFailsLoud(t *testing.T) {
 	require.Error(t, err, "损坏的配置文件必须报错，不能静默回落默认值")
 }
 
+// EnabledSnapshot 回答「这个工具此刻能用吗」，因此**不能顺手建文件**：
+// 创建 mcp-tools.json 是工具服务启动时的事，读一眼开关的调用方（提示词拼装）
+// 不该改数据目录。
+func TestEnabledSnapshotDoesNotCreateFile(t *testing.T) {
+	dir := withDataDir(t)
+
+	enabled, err := EnabledSnapshot(dir)
+	require.NoError(t, err)
+	require.True(t, enabled["export_session"], "文件不存在按全部启用算")
+	_, statErr := os.Stat(ToolsPath(dir))
+	require.ErrorIs(t, statErr, os.ErrNotExist, "只读开关不该把默认文件写出来")
+}
+
+func TestEnabledSnapshotReadsDisabledList(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"disabled":["export_session"]}`), 0o600))
+
+	enabled, err := EnabledSnapshot(dir)
+	require.NoError(t, err)
+	require.False(t, enabled["export_session"])
+	require.True(t, enabled["query_usage"])
+
+	_, err = EnabledSnapshot("")
+	require.Error(t, err, "空数据目录必须报错")
+}
+
 func TestSaveEnabledIgnoresUnknown(t *testing.T) {
 	dir := withDataDir(t)
 	require.NoError(t, SaveEnabled(dir, []string{"list_tasks", "bogus"}))

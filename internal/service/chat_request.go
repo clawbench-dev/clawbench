@@ -324,6 +324,17 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 			budget = 0
 		}
 		req.History = buildBuiltinHistoryWithBudget(sessionID, reqOpts.currentMessageID, prior, budget)
+		// A summary stands in for the turns it folded, but those turns are
+		// still in the database — say so, and say which session to export
+		// when the model needs a verbatim detail the summary lost. Skipped on
+		// a /compact turn: no model round runs there, and leaving the prompt
+		// untouched also keeps it a slash command for the helpers below
+		// (EnsureUserIdentityInPrompt checks the leading "/").
+		if !req.ForceCompact {
+			if pointer := builtinRecoveryPointer(sessionID, prior, agentID); pointer != "" {
+				req.Prompt = pointer + "\n\n" + req.Prompt
+			}
+		}
 	}
 
 	// The identity section rides the system prompt; on a resumed turn (which

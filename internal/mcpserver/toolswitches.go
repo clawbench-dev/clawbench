@@ -42,18 +42,40 @@ func LoadEnabled(dataDir string) (map[string]bool, error) {
 		return nil, fmt.Errorf("读取 MCP 工具开关失败: 数据目录为空")
 	}
 	path := ToolsPath(dataDir)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("读取 MCP 工具开关 %s 失败: %w", path, err)
-		}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		cfg := toolSwitchFile{Disabled: []string{}}
 		if err := writeToolsConfig(path, cfg); err != nil {
 			return nil, err
 		}
 		return enabledFromDisabled(nil), nil
 	}
+	return EnabledSnapshot(dataDir)
+}
 
+// EnabledSnapshot reads the tool switches WITHOUT creating the file.
+//
+// Same answers as LoadEnabled for an existing file, and the same "everything
+// enabled" answer for a missing one — the only difference is that a missing
+// file is not written. Creating mcp-tools.json belongs to the server that owns
+// the switches (LoadEnabled, at start); a caller that only wants to know
+// whether one tool is available right now — prompt assembly — must not mutate
+// the data directory as a side effect of building a request.
+//
+// A read or parse failure is reported rather than defaulted: the caller has to
+// be able to be conservative ("the tool may not exist") instead of being told
+// "yes" by a broken disk.
+func EnabledSnapshot(dataDir string) (map[string]bool, error) {
+	if dataDir == "" {
+		return nil, fmt.Errorf("读取 MCP 工具开关失败: 数据目录为空")
+	}
+	path := ToolsPath(dataDir)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("读取 MCP 工具开关 %s 失败: %w", path, err)
+		}
+		return enabledFromDisabled(nil), nil
+	}
 	var cfg toolSwitchFile
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("解析 MCP 工具开关 %s 失败（文件可能损坏，请修复或删除后重启）: %w", path, err)
