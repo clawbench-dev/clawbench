@@ -1825,7 +1825,7 @@ public class BrowserActivity extends AppCompatActivity {
         card.setBackground(bg);
 
         TextView plus = new TextView(this);
-        plus.setText("＋");
+        plus.setText(R.string.browser_new_tab_plus);
         plus.setTextSize(21);
         plus.setTextColor(p.accent);
         plus.setGravity(Gravity.CENTER);

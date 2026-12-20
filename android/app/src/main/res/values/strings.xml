@@ -77,6 +77,7 @@
     <string name="browser_close_all_tabs">Close all</string>
     <string name="browser_done">Done</string>
     <string name="browser_new_tab_action">Open new tab</string>
+    <string name="browser_new_tab_plus">+</string>
     <string name="browser_menu">Menu</string>
     <string name="browser_history">History</string>
     <string name="browser_history_clear">Clear</string>
