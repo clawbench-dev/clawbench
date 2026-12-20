@@ -62,6 +62,8 @@ npm test                                # Vitest
 
 两侧由共享语料 `testdata/parity_corpus.json` 双向固化，有测试钉住。
 
+**浏览器双端特性清单**（桌面端 `web/src/components/browser/BrowserPanel.vue` ↔ 安卓端 `BrowserActivity.java` + `activity_browser.xml`）：**加浏览器功能两端都要做，并登记进 `testdata/browser-parity.json`**。清单是单一事实来源，`browserParity.test.ts`（Vitest）与 `BrowserParityTest.java`（JUnit）各钉一遍：标为 `both` 的特性两端都必须有入口（缺一端即红），两端的菜单项与菜单顶部快捷操作必须全部登记，只在单端有的要写进 `desktopOnly` / `androidOnly` 并说明理由。
+
 **前端**：`web/src/`，无 Vue Router，基于抽屉的单页布局，单一 `reactive()` store。**同一时刻只允许一个标签页跑应用**（`useSingleTab.ts` 选举，第二标签页只显示阻塞屏）——服务端按 `client_id` 键控 WS 订阅槽，两标签页会互顶 socket（实测 17 分钟 1402 次重连）。合入口径、平台判定（HOST / INPUT / VIEWPORT 三条正交轴，**没有 `isPC`**）见 [`docs/spec/client/frontend-architecture.md`](docs/spec/client/frontend-architecture.md)。
 
 **界面缩放只有根字号一个机制**（`utils/uiScale.ts` 写 `--ui-scale`，几何尺寸用 `--dp` 表达）。CSS `zoom` 与 Electron `setZoomFactor` **都已废弃**——不缩放布局视口，会让 `100vw`/`dvh`/媒体查询全部失真。**改样式前必读 [`docs/spec/client/design-guide.md`](docs/spec/client/design-guide.md)**。

@@ -125,6 +125,16 @@
             @blur="addressFocused = false"
             @keydown.enter="navigateFromAddress"
           />
+          <button
+            v-if="address"
+            class="browser-address-clear"
+            type="button"
+            :title="t('browser.clearInput')"
+            :aria-label="t('browser.clearInput')"
+            data-action="address-clear"
+            @mousedown.prevent
+            @click="clearAddress"
+          ><CircleX :size="14" /></button>
           <!-- 地址栏联想：输入时掉下来历史命中（最后一条永远是「搜索」）。 -->
           <div
             v-if="addressFocused && addressSuggestions.length > 0"
@@ -187,6 +197,7 @@
           <MoreVertical :size="14" />
         </button>
       </div>
+      <div v-if="loading" class="browser-progress" data-role="browser-progress" aria-hidden="true"></div>
       <!-- 搜索标签页：跟页内查找同一条样式（都在工具条下面，不挤标签条）。 -->
       <div v-if="tabSearchOpen" class="browser-find browser-tabsearch" data-role="browser-tab-search">
         <Search :size="14" class="browser-find-icon" aria-hidden="true" />
@@ -199,6 +210,14 @@
           data-role="browser-tab-search-input"
           @keydown.escape="closeTabSearch"
         />
+        <button
+          v-if="tabFilter"
+          class="browser-tool-btn"
+          type="button"
+          :title="t('browser.clearInput')"
+          data-action="tab-search-clear"
+          @click="clearTabFilter"
+        ><CircleX :size="14" /></button>
         <span v-if="filteredTabs.length === 0" class="browser-find-count">
           {{ t('browser.tabSearchEmpty') }}
         </span>
@@ -225,6 +244,14 @@
           @keydown.enter.prevent="findNext(($event as KeyboardEvent).shiftKey)"
           @keydown.escape="closeFind"
         />
+        <button
+          v-if="findQuery"
+          class="browser-tool-btn"
+          type="button"
+          :title="t('browser.clearInput')"
+          data-action="find-clear"
+          @click="clearFindQuery"
+        ><CircleX :size="14" /></button>
         <span v-if="findCount" class="browser-find-count">{{ findCount }}</span>
         <button class="browser-tool-btn" :title="t('browser.findPrev')" data-action="find-prev" @click="findNext(true)">
           <ArrowLeft :size="14" />
@@ -240,6 +267,12 @@
       <!-- 更多菜单（从工具条那个 ⋮ 掉下来）。放在页头容器里，定位直接跟着
            页头走——查找条展开时菜单跟着下移，不会被它压住。 -->
       <div v-if="menuOpen" class="browser-menu" data-role="browser-menu">
+        <div class="browser-menu-quick" role="group" :aria-label="t('browser.quickActions')">
+          <button class="browser-quick-btn" type="button" :disabled="!canGoBack" :title="t('browser.back')" data-action="quick-back" @click="quickGoBack"><ArrowLeft :size="15" /></button>
+          <button class="browser-quick-btn" type="button" :disabled="!canGoForward" :title="t('browser.forward')" data-action="quick-forward" @click="quickGoForward"><ArrowRight :size="15" /></button>
+          <button class="browser-quick-btn" type="button" :disabled="!activeTab()?.url" :title="starred ? t('browser.bookmarkRemove') : t('browser.bookmarkAdd')" data-action="quick-star" @click="quickToggleStar"><Star :size="15" :fill="starred ? 'currentColor' : 'none'" /></button>
+          <button class="browser-quick-btn" type="button" :title="t('browser.reload')" data-action="quick-reload" @click="quickReload"><RotateCw :size="15" /></button>
+        </div>
         <button class="browser-menu-item" type="button" data-action="menu-new-tab" @click="newTabFromMenu">
           <Plus :size="14" /><span>{{ t('browser.newTab') }}</span>
         </button>
@@ -251,6 +284,12 @@
         </button>
         <button class="browser-menu-item" type="button" data-action="menu-closed" @click="openList('closed')">
           <History :size="14" /><span>{{ t('browser.recentClosed') }}</span>
+        </button>
+        <button class="browser-menu-item" type="button" data-action="menu-tabs" @click="openTabSwitcher">
+          <Globe :size="14" /><span>{{ t('browser.tabs') }}</span>
+        </button>
+        <button v-if="activeTab()?.url" class="browser-menu-item" type="button" data-action="menu-copy-link" @click="copyCurrentLink">
+          <Copy :size="14" /><span>{{ t('browser.copyLink') }}</span>
         </button>
         <button class="browser-menu-item" type="button" data-action="menu-find" @click="openFindFromMenu">
           <Search :size="14" /><span>{{ t('browser.findPlaceholder') }}</span>
@@ -301,16 +340,69 @@
            只用来量「网页区有多大、在哪儿」。 -->
       <div v-else class="browser-native-slot" data-role="browser-native-slot"></div>
 
-      <!-- 空状态：当前标签还没打开任何网页时，页面上居中放一块跟其他页签一样
-           的空状态，而不是一片没有解释的空白。盖在 <webview> 上面：它是个
-           透明叠层，页面一加载就撤掉（`tabHasPage`）。 -->
-      <EmptyState
-        v-if="showEmptyState"
-        class="browser-empty"
-        :icon="Globe"
-        :title="t('browser.empty.title')"
-        :desc="t('browser.empty.desc')"
-      />
+      <!-- 空白标签页：保留桌面端原有顶部标签条和工具条，只在网页区域提供搜索与常用站点。 -->
+      <div v-if="showEmptyState" class="browser-newtab" data-role="browser-newtab">
+        <div class="browser-newtab-logo"><Globe :size="24" /></div>
+        <div class="browser-newtab-searchbox">
+          <Search :size="15" aria-hidden="true" />
+          <input
+            v-model="newTabQuery"
+            type="text"
+            spellcheck="false"
+            :placeholder="t('browser.searchHint')"
+            data-role="browser-newtab-search"
+            @keydown.enter="openFromNewTab"
+          />
+          <button
+            v-if="newTabQuery"
+            class="browser-input-clear"
+            type="button"
+            :title="t('browser.clearInput')"
+            :aria-label="t('browser.clearInput')"
+            data-action="newtab-clear"
+            @click="clearNewTabQuery"
+          ><CircleX :size="14" /></button>
+        </div>
+        <div v-if="topSites().length" class="browser-newtab-sites" data-role="browser-newtab-sites">
+          <button
+            v-for="site in topSites().slice(0, 8)"
+            :key="site.url"
+            class="browser-newtab-site"
+            type="button"
+            :title="site.title"
+            data-action="newtab-site"
+            @click="openNewTabUrl(site.url)"
+          >
+            <span class="browser-newtab-fav">
+              <img v-if="site.favicon" :src="site.favicon" alt="" aria-hidden="true" />
+              <template v-else>{{ letterOf(site.title || site.url) }}</template>
+            </span>
+            <span class="browser-newtab-site-name">{{ site.title }}</span>
+          </button>
+        </div>
+        <div v-if="recent()[0]" class="browser-newtab-continue-head">
+          <span class="browser-newtab-continue-title">{{ t('browser.newTabContinue') }}</span>
+          <button class="browser-newtab-more" type="button" data-action="newtab-history" @click="openList('history')">
+            {{ t('browser.seeMore') }}
+          </button>
+        </div>
+        <button
+          v-if="recent()[0]"
+          class="browser-newtab-continue"
+          type="button"
+          data-action="newtab-continue"
+          @click="openNewTabUrl(recent()[0].url)"
+        >
+          <span class="browser-newtab-continue-fav">
+            <img v-if="recent()[0].favicon" :src="recent()[0].favicon" alt="" aria-hidden="true" />
+            <template v-else>{{ letterOf(recent()[0].title || recent()[0].url) }}</template>
+          </span>
+          <span class="browser-newtab-row-main">
+            <span class="browser-newtab-row-title">{{ recent()[0].title || recent()[0].url }}</span>
+            <span class="browser-newtab-row-url">{{ recent()[0].url }}</span>
+          </span>
+        </button>
+      </div>
 
       <!-- 加载失败：页面上给一句话，而不是让用户对着空白页猜。 -->
       <div v-if="activeTabError" class="browser-load-error" role="alert" data-role="browser-load-error">
@@ -319,6 +411,50 @@
         <span class="browser-load-error-url">{{ activeTab()?.url }}</span>
         <button class="browser-load-error-retry" type="button" data-action="retry" @click="retryActive">
           {{ t('browser.retry') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- 标签切换器：功能与安卓一致，沿用桌面原有顶部标签条，不改变工具条布局。 -->
+    <div v-if="tabSwitcherOpen" class="browser-switcher" data-role="browser-tab-switcher">
+      <div class="browser-switcher-head">
+        <span class="browser-switcher-title">{{ t('browser.tabs') }}（{{ tabs.length }}）</span>
+        <button class="browser-switcher-act" type="button" data-action="close-all-tabs" @click="closeAllTabs">
+          {{ t('browser.closeAllTabs') }}
+        </button>
+        <button class="browser-switcher-act" type="button" data-action="tabs-close" @click="closeTabSwitcher">
+          {{ t('browser.done') }}
+        </button>
+      </div>
+      <div class="browser-find browser-switcher-searchbox">
+        <Search :size="14" class="browser-find-icon" aria-hidden="true" />
+        <input v-model="tabFilter" class="browser-find-input" :placeholder="t('browser.tabSearchPlaceholder')" data-role="browser-switcher-search" />
+        <button v-if="tabFilter" class="browser-tool-btn" type="button" :title="t('browser.clearInput')" data-action="switcher-clear" @click="tabFilter = ''">
+          <CircleX :size="14" />
+        </button>
+      </div>
+      <div class="browser-switcher-grid">
+        <div
+          v-for="tab in filteredTabs"
+          :key="tab.id"
+          class="browser-switcher-card"
+          :class="{ 'browser-switcher-card--active': tab.id === activeTabId }"
+          data-action="switcher-card"
+          :data-tab-id="tab.id"
+          @click="selectTab(tab.id)"
+        >
+          <div class="browser-switcher-thumb">
+            <img v-if="tab.thumb" :src="tab.thumb" alt="" aria-hidden="true" />
+            <img v-else-if="tab.favicon" :src="tab.favicon" alt="" aria-hidden="true" />
+            <span v-else>{{ letterOf(tab.title || tab.url) }}</span>
+          </div>
+          <div class="browser-switcher-card-head">
+            <span class="browser-switcher-card-title">{{ tab.title || tab.url || t('browser.blankTabTitle') }}</span>
+            <button class="browser-switcher-card-close" type="button" :title="t('browser.closeTab')" data-action="switcher-close" @click.stop="closeTab(tab.id)">×</button>
+          </div>
+        </div>
+        <button v-if="!tabFilter.trim()" class="browser-switcher-card browser-switcher-card--new" type="button" data-action="switcher-new-tab" @click="newTabAndCloseSwitcher">
+          <span class="browser-switcher-new-plus">＋</span><span>{{ t('browser.newTabAction') }}</span>
         </button>
       </div>
     </div>
@@ -387,6 +523,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Bot,
+  CircleX,
+  Copy,
   Globe,
   History,
   Loader2,
@@ -398,7 +536,6 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next'
-import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { useDialog } from '@/composables/useDialog'
@@ -471,7 +608,7 @@ const { busy, lastError, claimed } = useBrowserPanel()
 const { onEvent } = useGlobalEvents()
 const toast = useToast()
 const dialog = useDialog()
-const { history, bookmarks, closedTabs } = useBrowserChrome()
+const { history, recent, topSites, bookmarks, closedTabs } = useBrowserChrome()
 
 const address = ref('')
 const canGoBack = ref(false)
@@ -484,6 +621,11 @@ const loading = computed(() => activeTab()?.loading === true)
 const findOpen = ref(false)
 const findQuery = ref('')
 const findCount = ref('')
+
+/** 空白标签页的搜索框。 */
+const newTabQuery = ref('')
+/** 标签切换器。 */
+const tabSwitcherOpen = ref(false)
 
 /** 地址栏联想（输入时掉下来那一串）。 */
 const addressFocused = ref(false)
@@ -537,6 +679,8 @@ interface BrowserTab {
   loading: boolean
   /** 网页图标（favicon 的 URL）；空 = 还没有，用地球兜底。 */
   favicon: string
+  /** 标签切换器缩略图。 */
+  thumb: string
 }
 
 const MAX_TABS = 8
@@ -669,7 +813,7 @@ function newTab(url = ''): void {
     toast.show(t('browser.tabLimit', { max: MAX_TABS }), { icon: 'warning', type: 'info', duration: 2000 })
     return
   }
-  const tab: BrowserTab = { id: nextTabId(), src: url || 'about:blank', url, title: '', error: '', loading: false, favicon: '' }
+  const tab: BrowserTab = { id: nextTabId(), src: url || 'about:blank', url, title: '', error: '', loading: false, favicon: '', thumb: '' }
   tabs.value.push(tab)
   if (nativeBrowser) ensureAndroidView(tab.id)
   selectTab(tab.id)
@@ -785,7 +929,11 @@ function closeTab(tabId: string): void {
 
 /** 切到一个标签：地址栏与工具条状态跟着它走，AI 的命令也作用在它上面。 */
 function selectTab(tabId: string): void {
+  const leaving = activeTabId.value
+  if (leaving && leaving !== tabId) void captureThumb(leaving)
   activeTabId.value = tabId
+  tabSwitcherOpen.value = false
+  tabFilter.value = ''
   const tab = tabs.value.find((t) => t.id === tabId)
   address.value = tab?.url || ''
   if (nativeBrowser) {
@@ -803,6 +951,50 @@ function selectTab(tabId: string): void {
   registerWebview(view)
   canGoBack.value = !!view?.canGoBack?.()
   canGoForward.value = !!view?.canGoForward?.()
+}
+
+/** 标签切换器里的当前页预览；截图失败时仍可退回站点图标/首字母。 */
+async function captureThumb(tabId: string): Promise<void> {
+  if (nativeBrowser) return
+  const view = webviews.get(tabId)
+  if (!view || typeof view.capturePage !== 'function') return
+  try {
+    const image = await view.capturePage()
+    const dataUrl = image?.toDataURL?.({ quality: 40 })
+    const tab = tabs.value.find((item) => item.id === tabId)
+    if (dataUrl && tab) tab.thumb = dataUrl
+  } catch (err) {
+    appLog.d(TAG, 'captureThumb failed', err)
+  }
+}
+
+function openTabSwitcher(): void {
+  closeMenu()
+  tabFilter.value = ''
+  void captureThumb(activeTabId.value)
+  tabSwitcherOpen.value = true
+}
+
+function closeTabSwitcher(): void {
+  tabSwitcherOpen.value = false
+  tabFilter.value = ''
+}
+
+function closeAllTabs(): void {
+  const ids = tabs.value.map((tab) => tab.id)
+  for (const tab of tabs.value) pushRecentlyClosed(tab.url, tab.title, Date.now(), tab.favicon)
+  for (const id of ids) detachTabWebview(id)
+  for (const view of androidViews.values()) view.close()
+  androidViews.clear()
+  tabs.value = []
+  activeTabId.value = ''
+  closeTabSwitcher()
+  newTab()
+}
+
+function newTabAndCloseSwitcher(): void {
+  closeTabSwitcher()
+  newTab()
 }
 
 /** 给一个标签的 <webview> 绑导航事件（地址栏 / 前进后退 / 标题 / 失败）。 */
@@ -904,11 +1096,37 @@ const aiStateLabel = computed(() => (busy.value ? t('browser.aiWorking') : ''))
  * 地址原样打开，不自动建端口映射（本机地址指向用户这台机器；要访问长在
  * 服务端机器上的服务，由用户在端口映射面板手动创建映射后再打开）。
  */
+function clearAddress(): void {
+  address.value = ''
+  addressFocused.value = true
+  void nextTick(() => viewHostRef.value?.parentElement?.querySelector<HTMLInputElement>('[data-role="browser-address"]')?.focus())
+}
+
 function navigateFromAddress(): void {
   const url = normalizeAddressInput(address.value)
   if (!url) return
   address.value = url
   navigateTo(url)
+}
+
+function openFromNewTab(): void {
+  const url = normalizeAddressInput(newTabQuery.value)
+  if (!url) return
+  newTabQuery.value = ''
+  address.value = url
+  navigateTo(url)
+}
+
+function openNewTabUrl(url: string): void {
+  if (!url) return
+  newTabQuery.value = ''
+  address.value = url
+  navigateTo(url)
+}
+
+function clearNewTabQuery(): void {
+  newTabQuery.value = ''
+  void nextTick(() => viewHostRef.value?.querySelector<HTMLInputElement>('[data-role="browser-newtab-search"]')?.focus())
 }
 
 /** 真的把当前标签导航到 `url`。 */
@@ -921,6 +1139,7 @@ function navigateTo(url: string): void {
     tab.error = ''
     tab.loading = true
     tab.favicon = ''
+    tab.thumb = ''
   }
   const view = activeWebview()
   if (view && typeof view.loadURL === 'function') {
@@ -974,6 +1193,12 @@ function closeFind(): void {
   }
   const view = activeWebview() as (WebviewElement & { stopFindInPage?: (action: string) => void }) | null
   if (typeof view?.stopFindInPage === 'function') view.stopFindInPage('clearSelection')
+}
+
+function clearFindQuery(): void {
+  findQuery.value = ''
+  findCount.value = ''
+  void nextTick(() => viewHostRef.value?.parentElement?.querySelector<HTMLInputElement>('[data-role="browser-find-input"]')?.focus())
 }
 
 function findNext(backwards = false): void {
@@ -1055,6 +1280,11 @@ function onPanelKeydown(e: KeyboardEvent): void {
       closeFind()
       return
     }
+    if (tabSwitcherOpen.value) {
+      e.preventDefault()
+      closeTabSwitcher()
+      return
+    }
     if (menuOpen.value) {
       e.preventDefault()
       closeMenu()
@@ -1134,6 +1364,38 @@ function closeList(): void {
 function newTabFromMenu(): void {
   closeMenu()
   newTab()
+}
+
+function quickGoBack(): void {
+  closeMenu()
+  goBack()
+}
+
+function quickGoForward(): void {
+  closeMenu()
+  goForward()
+}
+
+function quickToggleStar(): void {
+  closeMenu()
+  toggleStar()
+}
+
+function quickReload(): void {
+  closeMenu()
+  reload()
+}
+
+async function copyCurrentLink(): Promise<void> {
+  const url = activeTab()?.url
+  closeMenu()
+  if (!url) return
+  try {
+    await navigator.clipboard?.writeText(url)
+    toast.show(t('browser.linkCopied'), { icon: 'copy', type: 'success', duration: 1200 })
+  } catch (err) {
+    appLog.d(TAG, 'copy link failed', err)
+  }
 }
 
 function openFindFromMenu(): void {
@@ -1237,6 +1499,11 @@ function toggleTabSearch(): void {
   })
 }
 
+function clearTabFilter(): void {
+  tabFilter.value = ''
+  void nextTick(() => viewHostRef.value?.parentElement?.querySelector<HTMLInputElement>('[data-role="browser-tab-search-input"]')?.focus())
+}
+
 function closeTabSearch(): void {
   tabSearchOpen.value = false
   tabFilter.value = ''
@@ -1314,6 +1581,7 @@ onMounted(() => {
         error: '',
         loading: true,
         favicon: '',
+        thumb: '',
       }
       tabs.value.push(tab)
       if (nativeBrowser) ensureAndroidView(tab.id)
@@ -1415,6 +1683,7 @@ function openParkedUrl(): void {
     tab.error = ''
     tab.loading = true
     tab.favicon = ''
+    tab.thumb = ''
     address.value = url
   }
   const view = activeWebview() as (WebviewElement & { loadURL?: (u: string) => Promise<void> }) | null
@@ -1666,6 +1935,25 @@ watch(tabs, () => saveTabs(), { deep: true })
   color: var(--accent-color);
 }
 
+/* 加载时显示细进度提示，不改变桌面工具条的原有排列。 */
+.browser-progress {
+  height: calc(2 * var(--dp));
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
+}
+.browser-progress::after {
+  content: '';
+  display: block;
+  width: 35%;
+  height: 100%;
+  background: var(--accent-color);
+  animation: browser-progress-slide 1.2s ease-in-out infinite;
+}
+@keyframes browser-progress-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(310%); }
+}
+
 /* ── 工具条（第二行） ───────────────────────────────────────────────────
    后退 / 前进 / 刷新 与地址栏、暂停同一行。按钮尺寸与共享的 ActionBar
    header 行一致（28dp 方形），形状/颜色也走同一套 token，只是这行里有一个
@@ -1727,7 +2015,7 @@ watch(tabs, () => saveTabs(), { deep: true })
   flex: 1 1 auto;
   min-width: 0;
   height: calc(28 * var(--dp));
-  padding: 0 var(--space-4);
+  padding: 0 calc(30 * var(--dp)) 0 var(--space-4);
   font-size: var(--font-size-md);
   color: var(--text-primary);
   background: var(--bg-tertiary);
@@ -1747,6 +2035,20 @@ watch(tabs, () => saveTabs(), { deep: true })
 }
 
 /* 地址栏联想：历史命中 + 一条「搜索」。 */
+.browser-address-clear {
+  position: absolute;
+  top: 50%;
+  right: var(--space-2);
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  padding: var(--space-1);
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
 .browser-suggest {
   position: absolute;
   top: calc(100% + 4px);
@@ -1917,13 +2219,173 @@ watch(tabs, () => saveTabs(), { deep: true })
   visibility: hidden;
 }
 
-/* 空状态盖在网页区上（它是透明叠层，不拦点击——空白标签也没有可点的）。
-   EmptyState 自带 `flex: 1` 与居中，这里只负责定位。 */
-.browser-empty {
+/* 空白标签页：搜索、常用站点和继续浏览最近页面。 */
+.browser-newtab {
   position: absolute;
   inset: 0;
-  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(32 * var(--dp)) var(--space-6) var(--space-4);
+  overflow-y: auto;
+  background: var(--panel-page-bg);
 }
+
+.browser-newtab > * {
+  width: 100%;
+  max-width: calc(460 * var(--dp));
+  flex-shrink: 0;
+}
+
+.browser-newtab-logo {
+  width: calc(44 * var(--dp));
+  height: calc(44 * var(--dp));
+  margin: 0 auto var(--space-5);
+  display: grid;
+  place-items: center;
+  color: var(--accent-color);
+  background: var(--bg-tertiary);
+  border-radius: calc(12 * var(--dp));
+}
+
+.browser-newtab-searchbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: calc(38 * var(--dp));
+  padding: 0 var(--space-3);
+  color: var(--text-muted);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+}
+
+.browser-newtab-searchbox input {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.browser-input-clear {
+  display: grid;
+  place-items: center;
+  padding: var(--space-1);
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.browser-newtab-sites {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-2);
+  margin-top: var(--space-6);
+}
+
+.browser-newtab-site {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.browser-newtab-fav, .browser-newtab-continue-fav {
+  width: calc(40 * var(--dp));
+  height: calc(40 * var(--dp));
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-full);
+}
+
+.browser-newtab-fav img, .browser-newtab-continue-fav img {
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
+  object-fit: contain;
+}
+
+.browser-newtab-site-name, .browser-newtab-row-title, .browser-newtab-row-url {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.browser-newtab-continue-head, .browser-newtab-continue {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.browser-newtab-continue-title { flex: 1; color: var(--text-primary); font-size: var(--font-size-sm); }
+.browser-newtab-more { color: var(--accent-color); background: none; border: 0; cursor: pointer; }
+.browser-newtab-continue {
+  width: 100%;
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  text-align: left;
+  background: var(--bg-secondary);
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.browser-newtab-continue-fav { flex: 0 0 auto; border-radius: var(--radius-sm); }
+.browser-newtab-row-main { min-width: 0; display: flex; flex-direction: column; }
+.browser-newtab-row-title { font-size: var(--font-size-sm); color: var(--text-primary); }
+.browser-newtab-row-url { color: var(--text-muted); }
+
+.browser-switcher {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
+  background: var(--panel-page-bg);
+}
+.browser-switcher-head { display: flex; align-items: center; gap: var(--space-3); }
+.browser-switcher-title { flex: 1; color: var(--text-primary); font-weight: var(--font-weight-medium); }
+.browser-switcher-act { color: var(--accent-color); background: none; border: 0; cursor: pointer; }
+.browser-switcher-searchbox { flex: 0 0 auto; margin: var(--space-3) 0; }
+.browser-switcher-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(150 * var(--dp)), 1fr));
+  align-content: start;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow: auto;
+}
+.browser-switcher-card {
+  min-width: 0;
+  padding: var(--space-2);
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.browser-switcher-card--active { border-color: var(--accent-color); }
+.browser-switcher-thumb { height: calc(86 * var(--dp)); display: grid; place-items: center; overflow: hidden; background: var(--bg-tertiary); border-radius: var(--radius-sm); }
+.browser-switcher-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.browser-switcher-card-head { display: flex; align-items: center; gap: var(--space-2); padding-top: var(--space-2); }
+.browser-switcher-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-xs); }
+.browser-switcher-card-close { color: var(--text-secondary); background: none; border: 0; cursor: pointer; }
+.browser-switcher-card--new { min-height: calc(120 * var(--dp)); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--space-2); }
+.browser-switcher-new-plus { font-size: var(--font-size-xl); color: var(--accent-color); }
 
 /* 加载失败：盖在网页区上（失败时页面是 Chromium 的错误页/上一页残影，不该
    让用户对着它猜）。 */
@@ -1984,6 +2446,26 @@ watch(tabs, () => saveTabs(), { deep: true })
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
 }
+
+.browser-menu-quick {
+  display: flex;
+  justify-content: space-around;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-bottom: 1px solid var(--border-color);
+}
+.browser-quick-btn {
+  width: calc(30 * var(--dp));
+  height: calc(30 * var(--dp));
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border: 0;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+.browser-quick-btn:disabled { opacity: 0.4; cursor: default; }
 
 .browser-menu-sep {
   height: 1px;

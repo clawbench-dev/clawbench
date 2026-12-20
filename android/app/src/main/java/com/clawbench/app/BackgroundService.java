@@ -3362,6 +3362,30 @@ public class BackgroundService extends Service {
     }
 
     /**
+     * 这个本机端口有没有正向映射（浏览器打开本机地址时，靠它决定要不要等隧道）。
+     *
+     * 服务在跑就以它手里的实时表为准；服务没在跑（进程刚起、还没被唤醒）就看
+     * 落盘的清单——映射是用户手动建的，不该因为服务暂时没起来就被当成不存在，
+     * 否则浏览器会把映射端口当成普通端口直接打开，页面只会连接失败。
+     */
+    public static boolean hasForwardedPort(Context context, int port) {
+        if (port <= 0) return false;
+        BackgroundService svc = instance;
+        if (svc != null) return svc.forwardedPorts.containsKey(port);
+        Set<String> saved = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getStringSet(KEY_FORWARDED_PORTS, null);
+        if (saved == null) return false;
+        for (String entry : saved) {
+            try {
+                if (Integer.parseInt(entry.split(":", 3)[0]) == port) return true;
+            } catch (RuntimeException ignored) {
+                // 坏条目跳过，和 restoreForwardedPorts 一个态度。
+            }
+        }
+        return false;
+    }
+
+    /**
      * Initialize the trust-all SSL context for self-signed HTTPS servers.
      * Called once from MainActivity.onCreate().
      */

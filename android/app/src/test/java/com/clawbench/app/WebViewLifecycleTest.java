@@ -470,7 +470,7 @@ public class WebViewLifecycleTest {
 
         invokeMethod(browserActivity, "onNewIntent", android.content.Intent.class, intent);
 
-        assertEquals(8080, getField(browserActivity.getClass(), "localPort").getInt(browserActivity));
+        // 端口只在这一次的网址里（等隧道时也从网址里取，见 BrowserTunnelGateTest）。
         assertEquals("http://localhost:8080/", lastOpenedUrl());
     }
 
@@ -487,7 +487,6 @@ public class WebViewLifecycleTest {
 
         invokeMethod(browserActivity, "onNewIntent", android.content.Intent.class, intent);
 
-        assertEquals(9090, getField(browserActivity.getClass(), "localPort").getInt(browserActivity));
         assertEquals("https://localhost:9090/", lastOpenedUrl());
     }
 
@@ -504,7 +503,6 @@ public class WebViewLifecycleTest {
 
         invokeMethod(browserActivity, "onNewIntent", android.content.Intent.class, intent);
 
-        assertEquals(8080, getField(browserActivity.getClass(), "localPort").getInt(browserActivity));
         assertEquals("http://localhost:8080/dashboard", lastOpenedUrl());
     }
 

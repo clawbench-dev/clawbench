@@ -86,6 +86,17 @@ const i18n = createI18n({
         findNoResult: 'No results',
         findUnsupported: 'Find in page is not available on Android yet',
         searchHint: 'Search or type URL',
+        copyLink: 'Copy link',
+        linkCopied: 'Link copied',
+        edit: 'Edit',
+        clearInput: 'Clear input',
+        newTabContinue: 'Continue where you left off',
+        seeMore: 'See more',
+        tabs: 'Tabs',
+        quickActions: 'Quick actions',
+        reload: 'Reload',
+        closeAllTabs: 'Close all',
+        newTabAction: 'Open new tab',
         menu: 'Menu',
         bookmarks: 'Bookmarks',
         bookmarkAdd: 'Bookmark this page',
@@ -300,6 +311,7 @@ describe('loading state', () => {
     await input.trigger('keydown.enter')
     await nextTick()
     expect(wrapper.find('.browser-tab-loading').exists()).toBe(true)
+    expect(wrapper.find('[data-role="browser-progress"]').exists()).toBe(true)
     expect(wrapper.find('[data-action="stop"]').exists()).toBe(true)
     expect(wrapper.find('[data-action="reload"]').exists()).toBe(false)
   })
@@ -315,6 +327,7 @@ describe('loading state', () => {
     view.dispatchEvent(new Event('did-stop-loading'))
     await nextTick()
     expect(wrapper.find('.browser-tab-loading').exists()).toBe(false)
+    expect(wrapper.find('[data-role="browser-progress"]').exists()).toBe(false)
     expect(wrapper.find('[data-action="reload"]').exists()).toBe(true)
   })
 })
@@ -394,19 +407,50 @@ describe('page icons', () => {
   })
 })
 
-describe('the empty state', () => {
-  it('stands in for a tab that has not opened a page yet', async () => {
+describe('the desktop new-tab page', () => {
+  it('shows a search box for a blank tab', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    expect(wrapper.find('.empty-state').exists()).toBe(true)
-    expect(wrapper.find('.empty-state').text()).toContain('No page open yet')
+    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(true)
+    expect(wrapper.find('[data-role="browser-newtab-search"]').exists()).toBe(true)
+  })
+
+  it('opens a normalized address from the new-tab search box', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-newtab-search"]')
+    await input.setValue('example.com')
+    await input.trigger('keydown.enter')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://example.com')
+    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(false)
+  })
+
+  it('shows common sites and can continue the most recently visited page', async () => {
+    recordVisit('https://alpha.test/', 'Alpha', 20, 'https://alpha.test/icon.png')
+    const wrapper = mountPanel()
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-newtab-sites"]').text()).toContain('Alpha')
+    await wrapper.find('[data-action="newtab-continue"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://alpha.test/')
+  })
+
+  it('clears the address input and keeps the input ready for typing', async () => {
+    const wrapper = mountPanel()
+    await nextTick()
+    const input = wrapper.find('[data-role="browser-address"]')
+    await input.setValue('https://alpha.test/')
+    await wrapper.find('[data-action="address-clear"]').trigger('click')
+    await nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('')
   })
 
   it('disappears once the tab has a page', async () => {
     parkBrowserUrl('http://localhost:3000/')
     const wrapper = mountPanel()
     await nextTick()
-    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(false)
   })
 })
 
@@ -420,7 +464,7 @@ describe('the address bar', () => {
     await nextTick()
     expect((input.element as HTMLInputElement).value).toBe('https://example.com')
     expect(wrapper.find('[data-role="browser-webview"]').attributes('src')).toBe('https://example.com')
-    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(false)
   })
 
   it('searches when the input is not a URL', async () => {
@@ -571,7 +615,7 @@ describe('multiple tabs', () => {
     await closeBtn.trigger('click')
     await nextTick()
     expect(wrapper.findAll('.browser-tab')).toHaveLength(1)
-    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(true)
     expect((wrapper.find('[data-role="browser-address"]').element as HTMLInputElement).value).toBe('')
   })
 
@@ -845,6 +889,55 @@ describe('the more menu', () => {
     expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
   })
 
+  it('opens the tab switcher from the menu, filters tabs, and closes one tab', async () => {
+    const wrapper = await mountPanelWithPage()
+    await wrapper.find('[data-action="new-tab"]').trigger('click')
+    await nextTick()
+    await wrapper.find('[data-role="browser-webview"][data-tab-id="tab-2"]').trigger('page-title-updated')
+    await nextTick()
+    await openMenu(wrapper)
+    await wrapper.find('[data-action="menu-tabs"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-tab-switcher"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-action="switcher-card"]')).toHaveLength(2)
+    const search = wrapper.find('[data-role="browser-switcher-search"]')
+    await search.setValue('start.test')
+    await nextTick()
+    expect(wrapper.findAll('[data-action="switcher-card"]')).toHaveLength(1)
+    await wrapper.find('[data-action="switcher-clear"]').trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('[data-action="switcher-card"]')).toHaveLength(2)
+    await wrapper.findAll('[data-action="switcher-close"]')[0].trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(1)
+  })
+
+  it('closes all tabs from the switcher and leaves one blank tab', async () => {
+    const wrapper = await mountPanelWithPage()
+    await wrapper.find('[data-action="new-tab"]').trigger('click')
+    await nextTick()
+    await openMenu(wrapper)
+    await wrapper.find('[data-action="menu-tabs"]').trigger('click')
+    await nextTick()
+    await wrapper.find('[data-action="close-all-tabs"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-role="browser-tab-switcher"]').exists()).toBe(false)
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(1)
+    expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(true)
+  })
+
+  it('exposes quick navigation and bookmark actions in the menu', async () => {
+    const wrapper = await mountPanelWithPage()
+    await openMenu(wrapper)
+    expect(wrapper.find('[data-action="quick-back"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="quick-forward"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="quick-reload"]').exists()).toBe(true)
+    await wrapper.find('[data-action="quick-star"]').trigger('click')
+    await nextTick()
+    expect(useBrowserChrome().bookmarks.value.some((entry) => entry.url === 'https://start.test/')).toBe(true)
+    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
+  })
+
   it('opens the find bar from the menu', async () => {
     const wrapper = await mountPanelWithPage()
     await openMenu(wrapper)
@@ -947,6 +1040,9 @@ describe('search tabs', () => {
     await nextTick()
     expect(wrapper.findAll('.browser-tab')).toHaveLength(0)
     expect(wrapper.find('[data-role="browser-tab-search"]').text()).toContain('No matching tabs')
+    await wrapper.find('[data-action="tab-search-clear"]').trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.browser-tab')).toHaveLength(2)
 
     await box.trigger('keydown.escape')
     await nextTick()

@@ -286,9 +286,6 @@ public class BrowserActivity extends AppCompatActivity {
     private static final int TUNNEL_CONNECT_TIMEOUT_MS = 300;
     private String pendingUrl = null;
 
-    /** 本地端口（等隧道时轮询它）。 */
-    private int localPort = 0;
-
     /** 下拉刷新。 */
     private SwipeRefreshLayout swipeRefreshLayout;
 
@@ -671,7 +668,6 @@ public class BrowserActivity extends AppCompatActivity {
         String protocol = getIntent().getStringExtra("protocol");
         String host = getIntent().getStringExtra("host");
         String path = getIntent().getStringExtra("path");
-        localPort = port;
         if (port > 0 && protocol != null) {
             String urlPath = (path != null && !path.isEmpty()) ? path : "/";
             String initialUrl = protocol + "://localhost:" + port + urlPath;
@@ -705,7 +701,6 @@ public class BrowserActivity extends AppCompatActivity {
 
         String urlPath = (path != null && !path.isEmpty()) ? path : "/";
         String newUrl = protocol + "://localhost:" + port + urlPath;
-        localPort = port;
 
         // 同一个地址且当前标签就是它：不重复加载（用户只是切回来）。
         // 比较的是「上一次要打开的那个地址」而不是 tab.url——后者会被重定向
@@ -866,19 +861,10 @@ public class BrowserActivity extends AppCompatActivity {
     }
 
     /**
-     * 恢复一个标签的网址：本机地址要等隧道，别的直接载入。
-     *
-     * 端口按这个标签自己的网址算，**不写共享字段 {@link #localPort}**——恢复会
-     * 连着恢复好几个标签，写共享字段的话互相覆盖（见 waitForTunnelAndLoad）。
+     * 恢复一个标签的网址：与地址栏回车同一条规则（只有端口有映射才等隧道）。
      */
     private void loadRestored(Tab tab, String url) {
-        String host = BrowserHistory.hostOf(url);
-        if ("localhost".equals(host) || "127.0.0.1".equals(host)) {
-            Uri u = Uri.parse(url);
-            waitForTunnelAndLoad(tab, url, u.getPort());
-        } else {
-            loadNow(tab, url);
-        }
+        loadOrWaitForTunnel(tab, url);
     }
 
     // ── 标签管理 ────────────────────────────────────────────────────────────
@@ -900,7 +886,7 @@ public class BrowserActivity extends AppCompatActivity {
         Tab tab = openTabInBackground("");
         if (url != null && !url.isEmpty()) {
             tab.url = url;
-            waitForTunnelAndLoad(tab, url);
+            loadOrWaitForTunnel(tab, url);
         }
         switchTab(tab.id);
         return tab;
@@ -1053,7 +1039,7 @@ public class BrowserActivity extends AppCompatActivity {
         applyStateToChrome();
     }
 
-    /** 归一化之后的地址：本机地址等隧道，别的直接加载。 */
+    /** 归一化之后的地址：本机端口有映射才等隧道，其余直接加载。 */
     private void navigateToAddress(String input) {
         if (input == null || input.isEmpty()) return;
         try {
@@ -1070,17 +1056,8 @@ public class BrowserActivity extends AppCompatActivity {
             // （页面在下面打开了，搜索页还盖着它）；放在这里当成「一导航就收」的
             // 唯一出口。校验不过（空 / 没 host）上面已 return，留着让用户接着改。
             if (isAddressOverlayVisible()) hideAddressOverlay();
-            if ("localhost".equals(host) || "127.0.0.1".equals(host)) {
-                int uriPort = uri.getPort();
-                if (uriPort > 0) localPort = uriPort;
-                tab.url = input;
-                waitForTunnelAndLoad(tab, input);
-            } else {
-                localPort = 0;
-                tab.url = input;
-                tab.error = "";
-                loadNow(tab, input);
-            }
+            tab.url = input;
+            loadOrWaitForTunnel(tab, input);
         } catch (Exception e) {
             AppLog.w(TAG, "Invalid URL: " + input, e);
         }
@@ -3036,23 +3013,45 @@ public class BrowserActivity extends AppCompatActivity {
     // ── 隧道等待 ────────────────────────────────────────────────────────────
 
     /**
-     * 等 SSH 隧道就绪再加载（打开端口时隧道可能还没起来）。
-     * 等待期间盖一块提示；超时后点一下重试。
+     * 本机地址（localhost / 127.0.0.1）里写的那个端口；不是本机地址或没写端口
+     * 就是 0。
      *
-     * 用当前地址栏那条的端口（{@link #localPort}）——地址栏回车与 AI 的导航走
-     * 这一条。
+     * 端口只从这一次要打开的网址里取：以前它存在一个共享字段里，输入不带端口
+     * 的 `http://localhost/` 时会沿用上一个本机地址的端口，等的是一个跟当前
+     * 地址毫无关系的端口。
      */
-    private void waitForTunnelAndLoad(Tab tab, String url) {
-        waitForTunnelAndLoad(tab, url, localPort);
+    static int loopbackPortOf(String url) {
+        if (url == null || url.isEmpty()) return 0;
+        try {
+            Uri u = Uri.parse(url);
+            String host = u.getHost();
+            if (!"localhost".equals(host) && !"127.0.0.1".equals(host)) return 0;
+            return Math.max(u.getPort(), 0);
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     /**
-     * 等某一条端口就绪再加载。
+     * 打开一个网址：只有「本机地址 + 这个端口有映射」才等隧道，其余直接加载。
      *
-     * **端口必须作为参数传进来，不能在线程里读共享字段 {@link #localPort}**：
-     * 恢复会话时会连着恢复好几个标签，每个标签的端口都不一样，读共享字段的
-     * 话先起的那个线程会去探测后写的那个端口（A 等 3000、B 等 4000，A 的线程
-     * 去探 4000——B 通了 A 就以为自己也通了）。
+     * 自动建映射早就删掉了，映射只由用户手动创建——所以「等隧道」的判据必须
+     * 是端口在映射表里，而不是「地址是不是 localhost」。没建映射的本机端口，
+     * 本机就是没人监听，等 30 秒再报「隧道连接失败」只会把普通的连不上说成
+     * 隧道问题，还拖住用户半分钟。
+     */
+    private void loadOrWaitForTunnel(Tab tab, String url) {
+        int port = loopbackPortOf(url);
+        if (port > 0 && BackgroundService.hasForwardedPort(this, port)) {
+            waitForTunnelAndLoad(tab, url, port);
+        } else {
+            loadNow(tab, url);
+        }
+    }
+
+    /**
+     * 等某一条端口就绪再加载（映射已经建了、但隧道可能还没起来）。
+     * 等待期间盖一块提示；超时后点一下重试。
      */
     private void waitForTunnelAndLoad(Tab tab, String url, int port) {
         if (port <= 0) {

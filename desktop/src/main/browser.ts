@@ -65,7 +65,7 @@ export function installBrowserPartitionRules(): void {
   ipcMain.handle('native:browser-clear-data', async () => {
     try {
       await ses.clearStorageData({
-        storages: ['cookies', 'localstorage', 'indexdb', 'websql', 'cachestorage', 'serviceworkers'],
+        storages: ['cookies', 'localstorage', 'indexdb', 'cachestorage', 'serviceworkers'],
       })
       await ses.clearCache()
       await ses.clearAuthCache()
