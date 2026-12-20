@@ -131,7 +131,12 @@ const (
 	migLegacyFilesColumn    = "2026-12-19_normalize_legacy_files_column"
 	migLiveNoteArtifactSt   = "2026-12-19_backfill_live_notes_artifacts"
 	migCardSettlements      = "2026-12-20_card_settlements"
-	migInteractiveToolCards = "2026-12-20_interactive_tool_cards"
+	// 名字里的日期是「这一版逻辑」的日期，不是功能上线的日期：上一版
+	// （2026-12-20_interactive_tool_cards）只看块里的 input，对已被
+	// migToolCallsFromContent 瘦身的老库整批放弃，而记账是「跑过一次就不再
+	// 跑」。换名让那些库重跑一遍；本迁移幂等（扫的是块里的工具名，转完就没
+	// 了），重跑安全。
+	migInteractiveToolCards = "2026-12-21_interactive_tool_cards"
 )
 
 func ensureSchemaMigrationsTable() error {

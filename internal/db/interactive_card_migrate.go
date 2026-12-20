@@ -25,6 +25,17 @@ import (
 // Only the blocks change: every other key of the row (metadata, warnings, the
 // ordering of the surrounding text blocks) is written back as stored.
 //
+// Two shapes of old row are converted, because which migration reached the
+// database first decides where the block's payload lives:
+//
+//   - the block still carries its own `input` (a database that has not run
+//     MigrateToolCallsFromContent yet), and
+//   - the block was already slimmed: `input` (and `output`) moved into
+//     chat_tool_calls, keyed by (message_id, tool_id = the block's id). Those
+//     are filled back in from the table before converting, and the row is
+//     dropped afterwards — the block is a card now, so the row would be an
+//     orphan in the tool-detail table.
+//
 // Idempotent: the scan keys on the two tool names, which a converted row no
 // longer contains. Ledger-gated (see data_migrations.go).
 func MigrateInteractiveToolCards() bool {
@@ -61,11 +72,17 @@ func MigrateInteractiveToolCards() bool {
 	}
 
 	for _, c := range todo {
-		rewritten, changed := rewriteInteractiveCardBlocks(c.content)
+		toolCalls, err := loadLegacyToolCalls(c.id)
+		if err != nil {
+			slog.Error("interactive card migration: tool call lookup failed",
+				slog.Int64("message_id", c.id), slog.String("err", err.Error()))
+			return false
+		}
+		rewritten, convertedIDs, changed := rewriteInteractiveCardBlocks(c.content, toolCalls)
 		if !changed {
 			continue
 		}
-		if _, err := store.WriteExec(`UPDATE chat_history SET content = ? WHERE id = ?`, rewritten, c.id); err != nil {
+		if err := writeInteractiveCardRow(c.id, rewritten, convertedIDs); err != nil {
 			slog.Error("interactive card migration: write failed",
 				slog.Int64("message_id", c.id), slog.String("err", err.Error()))
 			return false
@@ -74,22 +91,81 @@ func MigrateInteractiveToolCards() bool {
 	return true
 }
 
+// legacyToolCall is what a slimmed tool_use block left in chat_tool_calls: the
+// payload that used to sit in the block.
+type legacyToolCall struct {
+	input  json.RawMessage
+	output string
+}
+
+// loadLegacyToolCalls reads one message's chat_tool_calls rows keyed by
+// tool_id, which is the same string its tool_use block carries as its id (both
+// the extraction migration and the live writer store the block's id there).
+func loadLegacyToolCalls(messageID int64) (map[string]legacyToolCall, error) {
+	rows, err := store.ReadDB().Query(
+		`SELECT tool_id, input, output FROM chat_tool_calls WHERE message_id = ?`, messageID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	byID := map[string]legacyToolCall{}
+	for rows.Next() {
+		var toolID, input, output string
+		if err := rows.Scan(&toolID, &input, &output); err != nil {
+			return nil, err
+		}
+		byID[toolID] = legacyToolCall{input: json.RawMessage(input), output: output}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return byID, nil
+}
+
+// writeInteractiveCardRow stores the rewritten content and drops the
+// chat_tool_calls rows of the blocks that became cards, in one transaction: a
+// half-applied row would either keep an orphan tool call, or lose the payload
+// of a block that was never converted.
+func writeInteractiveCardRow(messageID int64, content string, convertedToolIDs []string) error {
+	ctx := context.Background()
+	tx, err := store.WriteBegin()
+	if err != nil {
+		return err
+	}
+	defer store.WriteUnlock()
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE chat_history SET content = ? WHERE id = ?`, content, messageID); err != nil {
+		return err
+	}
+	for _, toolID := range convertedToolIDs {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM chat_tool_calls WHERE message_id = ? AND tool_id = ?`, messageID, toolID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // rewriteInteractiveCardBlocks turns the retired tool blocks of one row into
-// card blocks. It reports false when nothing in the row changed.
-func rewriteInteractiveCardBlocks(content string) (string, bool) {
+// card blocks. toolCalls is the message's chat_tool_calls rows by tool id; a
+// block without its own input takes it back from there. It returns the new
+// content, the ids of the blocks that were converted (their chat_tool_calls row
+// is no longer needed), and whether anything changed.
+func rewriteInteractiveCardBlocks(content string, toolCalls map[string]legacyToolCall) (string, []string, bool) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(content), &doc); err != nil {
-		return content, false
+		return content, nil, false
 	}
 	rawBlocks, ok := doc["blocks"]
 	if !ok {
-		return content, false
+		return content, nil, false
 	}
 	var blocks []map[string]json.RawMessage
 	if err := json.Unmarshal(rawBlocks, &blocks); err != nil {
-		return content, false
+		return content, nil, false
 	}
 	changed := false
+	var converted []string
 	for i, b := range blocks {
 		var typ, name string
 		_ = json.Unmarshal(b["type"], &typ)
@@ -97,32 +173,53 @@ func rewriteInteractiveCardBlocks(content string) (string, bool) {
 			continue
 		}
 		_ = json.Unmarshal(b["name"], &name)
-		switch name {
-		case "AskUserQuestion":
-			if card, ok := askCardFromToolBlock(b); ok {
-				blocks[i] = card
-				changed = true
+		if name != "AskUserQuestion" && name != "PermissionApproval" {
+			continue
+		}
+		var toolID string
+		_ = json.Unmarshal(b["id"], &toolID)
+
+		payload := b
+		if len(b["input"]) == 0 && toolID != "" {
+			if tc, ok := toolCalls[toolID]; ok {
+				payload = map[string]json.RawMessage{}
+				for k, v := range b {
+					payload[k] = v
+				}
+				payload["input"] = tc.input
+				if strings.TrimSpace(tc.output) != "" {
+					payload["output"] = mustJSON(tc.output)
+				}
 			}
-		case "PermissionApproval":
-			if card, ok := confirmCardFromToolBlock(b); ok {
-				blocks[i] = card
-				changed = true
-			}
+		}
+		var card map[string]json.RawMessage
+		if name == "AskUserQuestion" {
+			card, ok = askCardFromToolBlock(payload)
+		} else {
+			card, ok = confirmCardFromToolBlock(payload)
+		}
+		if !ok {
+			continue
+		}
+		blocks[i] = card
+		changed = true
+		if toolID != "" {
+			converted = append(converted, toolID)
 		}
 	}
 	if !changed {
-		return content, false
+		return content, nil, false
 	}
 	newBlocks, err := json.Marshal(blocks)
 	if err != nil {
-		return content, false
+		return content, nil, false
 	}
 	doc["blocks"] = newBlocks
 	out, err := json.Marshal(doc)
 	if err != nil {
-		return content, false
+		return content, nil, false
 	}
-	return string(out), true
+	return string(out), converted, true
 }
 
 // askCardFromToolBlock converts an AskUserQuestion block into an `ask` card

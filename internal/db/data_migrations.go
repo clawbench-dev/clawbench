@@ -22,6 +22,12 @@ type namedDataMigration struct {
 var dataMigrations = []namedDataMigration{
 	// 从 chat_history.content 里把内嵌的 metadata 抽进 chat_metadata。
 	{migMetadataFromContent, MigrateMetadataFromContent},
+	// 老消息里的 AskUserQuestion / PermissionApproval 假工具块改写成 ask / confirm
+	// 卡片块。**必须排在 migToolCallsFromContent 之前**：那条会把 tool_use 的
+	// input 抽进 chat_tool_calls 并把块瘦身，瘦身后的块在本迁移眼里已经没有
+	// 载荷了。虽然本迁移两种形状都吃得下（块上没 input 时回查 chat_tool_calls），
+	// 但先转换能让那两块从源头就不进工具明细表，也就不用再删一遍。
+	{migInteractiveToolCards, MigrateInteractiveToolCards},
 	// 从 chat_history.content 里把 tool_use 的 input/output 抽进 chat_tool_calls。
 	{migToolCallsFromContent, MigrateToolCallsFromContent},
 	// 从 chat_history.content 里把思考文本抽进 chat_thinking 并瘦身 content。
@@ -56,10 +62,6 @@ var dataMigrations = []namedDataMigration{
 	// 把 card_decisions 的旧动作行搬进 card_settlements（kind='action'），删旧表。
 	// 排在最后：它只碰卡片的表，与其他迁移无依赖。
 	{migCardSettlements, MigrateCardSettlements},
-	// 老消息里的 AskUserQuestion / PermissionApproval 假工具块改写成 ask / confirm
-	// 卡片块。排在上面几条之后：它读的是 chat_history 的最终形状（tool_use 已瘦身、
-	// input 已搬进 chat_tool_calls 之前就写进 content 的那一份仍在块里）。
-	{migInteractiveToolCards, MigrateInteractiveToolCards},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

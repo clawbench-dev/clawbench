@@ -399,8 +399,11 @@ func TestBuildCruiseHostAddendum(t *testing.T) {
 	if !strings.Contains(p, "不要向用户提问") {
 		t.Fatalf("host addendum must forbid asking the user: %q", p)
 	}
-	if !strings.Contains(p, "<clawbench-ask-question>") {
-		t.Fatalf("host addendum must name the ask-question card as forbidden: %q", p)
+	if !strings.Contains(p, "ask 卡片块") {
+		t.Fatalf("host addendum must name the ask card block as forbidden: %q", p)
+	}
+	if strings.Contains(p, "<clawbench-ask-question>") {
+		t.Fatalf("host addendum still names the retired ask tag: %q", p)
 	}
 }
 
