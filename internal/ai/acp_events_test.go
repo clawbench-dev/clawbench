@@ -2088,6 +2088,10 @@ func TestEnrichModelList_ConnectionWithoutAgent(t *testing.T) {
 // agent's own discovery alone made a bound provider's models disappear from the
 // chat model drawer — and could retire the session's model — even though the
 // settings page listed them (issue #651).
+//
+// The bound provider's list is the WHOLE list: ids the agent announced but the
+// endpoint does not serve are dropped, so the drawer cannot offer a model every
+// turn would fail on.
 func TestEnrichModelList_IncludesProviderModels(t *testing.T) {
 	const agentID = "enrich-provider-agent"
 	pid := int64(651)
@@ -2120,9 +2124,8 @@ func TestEnrichModelList_IncludesProviderModels(t *testing.T) {
 	for _, m := range got.ResolvedModels {
 		ids = append(ids, m.ID)
 	}
-	assert.Contains(t, ids, "clawbench-openai/glm-5.3-flash",
-		"the provider's model must reach the chat drawer, not only the settings page")
-	assert.Contains(t, ids, "openai/gpt-6", "the ACP-reported model must stay")
+	assert.Equal(t, []string{"clawbench-openai/glm-5.3-flash"}, ids,
+		"the provider's models are the whole list; the ACP-reported id it does not serve goes")
 }
 
 // A bound provider supplies models even when the agent's CLI discovery produced
@@ -2158,7 +2161,7 @@ func TestEnrichModelList_ProviderModelsWithoutCLIList(t *testing.T) {
 // The built-in agent's list already spans every provider it can run, and each
 // entry names its provider. Enrichment must ship it unchanged: the client writes
 // ResolvedModels straight onto the agent, so rebuilding the list from
-// MergeProviderModels (bare ids, no provider) dropped every provider heading the
+// ApplyProviderModels (bare ids, no provider) dropped every provider heading the
 // moment a session opened — the list looked flat in the drawer even though
 // GET /api/agents carried the groups (issue #753).
 func TestEnrichModelList_BuiltinKeepsProviderScopedEntries(t *testing.T) {

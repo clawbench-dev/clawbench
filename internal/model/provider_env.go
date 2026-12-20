@@ -1367,64 +1367,70 @@ func selectableProvider(backendID string, spec ProviderEnvSpec, p *Provider) boo
 	return ProviderAuthModeError(backendID, p.Protocol, p.AuthMode) == nil
 }
 
-// MergeProviderModels prepends this agent's provider models to a resolved list,
-// dropping duplicates.
+// ApplyProviderModels makes the bound provider's curated list THE model list of
+// the agent, replacing whatever the agent's own discovery reported.
 //
-// Every channel that ships a model list must go through this: the provider's
-// models are what the user configured the agent to run, so a list built only
-// from the agent's own discovery makes the binding invisible (issue #651). It
-// lives here, on the model, because both the HTTP handlers and the ACP event
-// enrichment build the same list and must not each re-implement the rule.
+// The curated list is what the endpoint serves; the agent's own list is what
+// the CLI believes it can run (a skeleton catalog, an ACP handshake). Keeping
+// both put ids into the picker the endpoint cannot answer for: codex announced
+// a stale local catalog while the picker offered the gateway's models, the
+// chosen id was skipped as "not offered by the agent", and every turn went out
+// with the wrong model (`modelNotFound`). A provider with no curated list
+// leaves the resolved list alone — the binding then only supplies an endpoint
+// and the CLI still knows its own models.
 //
-// The merged list keeps exactly ONE default. `resolved` has already been
-// normalised (ResolveModels picks the session's current model), and the provider
-// entries carry their own Default flag — leaving both set would give the picker
-// two "default" rows and let a frontend `find(m => m.default)` fallback move a
-// session off the model it is actually running.
-func (a *Agent) MergeProviderModels(resolved []AgentModel) []AgentModel {
+// Every channel that ships a model list must go through this: GET /api/agents,
+// the manual model refresh, and the ACP event enrichment the chat drawer reads
+// (issue #651). It lives here, on the model, because both the HTTP handlers and
+// the ACP event enrichment build the same list and must not each re-implement
+// the rule.
+//
+// The result keeps exactly ONE default: the resolved list's pick when the
+// provider offers that exact id, else the provider's own default. `resolved`
+// has already been normalised (ResolveModels picks the session's current
+// model), and the provider entries carry their own Default flag — leaving both
+// set would give the picker two "default" rows and let a frontend
+// `find(m => m.default)` fallback move a session off the model it is actually
+// running.
+func (a *Agent) ApplyProviderModels(resolved []AgentModel) []AgentModel {
 	pm := a.ProviderPickerModels()
 	if len(pm) == 0 {
 		return resolved
 	}
-	seen := make(map[string]struct{}, len(pm)+len(resolved))
-	merged := make([]AgentModel, 0, len(pm)+len(resolved))
+	preferred := ""
+	for _, m := range resolved {
+		if m.Default {
+			preferred = m.ID
+			break
+		}
+	}
+	seen := make(map[string]struct{}, len(pm))
+	out := make([]AgentModel, 0, len(pm))
 	for _, m := range pm {
 		if _, ok := seen[m.ID]; ok {
 			continue
 		}
 		seen[m.ID] = struct{}{}
-		merged = append(merged, m)
+		out = append(out, m)
 	}
-	for _, m := range resolved {
-		if _, ok := seen[m.ID]; ok {
-			continue
-		}
-		seen[m.ID] = struct{}{}
-		merged = append(merged, m)
-	}
-	// Exactly one default. The resolved list's pick wins (it is the session's
-	// current model, or the agent's own default); the provider's flag is only a
-	// fallback for a resolved list that brought none. Scanning `merged` instead
-	// would find the provider entry first, since it is prepended.
 	defaultID := ""
-	for _, m := range resolved {
-		if m.Default {
-			defaultID = m.ID
-			break
-		}
-	}
-	if defaultID == "" {
-		for _, m := range merged {
+	if _, ok := seen[preferred]; ok {
+		defaultID = preferred
+	} else {
+		for _, m := range out {
 			if m.Default {
 				defaultID = m.ID
 				break
 			}
 		}
 	}
-	for i := range merged {
-		merged[i].Default = merged[i].ID == defaultID
+	if defaultID == "" {
+		defaultID = out[0].ID
 	}
-	return merged
+	for i := range out {
+		out[i].Default = out[i].ID == defaultID
+	}
+	return out
 }
 
 // ProviderSecretEnvName is the variable a config file references when the

@@ -509,10 +509,11 @@ func resolveAgentModelLists(agents []*model.Agent, states map[string]*acpState,
 			continue
 		}
 
-		// A bound provider's models are ADDED to the resolved list, not replaced
-		// by it — see model.Agent.MergeProviderModels. The provider entries stay
-		// flagged in ProviderModels so the picker can group them by source.
-		resolved = a.MergeProviderModels(resolved)
+		// A bound provider's curated models ARE the list — see
+		// model.Agent.ApplyProviderModels: the endpoint decides what can run, and
+		// the ids the CLI announced are not on its menu. The provider entries
+		// stay flagged in ProviderModels so the picker can group them by source.
+		resolved = a.ApplyProviderModels(resolved)
 
 		// Publish the resolved list as Models.
 		//
@@ -2041,11 +2042,11 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	if resolved == nil {
 		resolved = []model.AgentModel{}
 	}
-	// Same rule as GET /api/agents: the provider's curated models are part of
-	// the selectable set, not something the agent's own report may erase. A
-	// manual refresh used to drop them, so the binding's models vanished from
-	// the picker until the next full page load (issue #651).
-	resolved = current.MergeProviderModels(resolved)
+	// Same rule as GET /api/agents: the provider's curated models ARE the list,
+	// not something the agent's own report may erase. A manual refresh used to
+	// drop them, so the binding's models vanished from the picker until the next
+	// full page load (issue #651).
+	resolved = current.ApplyProviderModels(resolved)
 
 	// Mode/thinking/command lists ride along so the client does not need a second
 	// round trip. Built from the probe's result rather than read back from the
@@ -2146,19 +2147,19 @@ func resolveRefreshedModels(agent *model.Agent, discovered []model.AgentModel) [
 		// The discovered list must not be presented as runnable over ACP, but a
 		// bound provider's models are configured, not guessed — they stay
 		// (issue #651).
-		return agent.MergeProviderModels(nil)
+		return agent.ApplyProviderModels(nil)
 	}
-	// A bound provider's models are part of the selectable set on this path too,
-	// for the same reason as GET /api/agents (issue #651): the client writes the
+	// A bound provider's models are the selectable set on this path too, for the
+	// same reason as GET /api/agents (issue #651): the client writes the
 	// response straight onto the agent, so omitting them here would drop the
 	// binding's models on every manual refresh.
 	if ml == nil {
-		return agent.MergeProviderModels(discovered)
+		return agent.ApplyProviderModels(discovered)
 	}
 	if r := model.ResolveModels(discovered, ml.Models, ml.CurrentModelID); len(r) > 0 {
-		return agent.MergeProviderModels(r)
+		return agent.ApplyProviderModels(r)
 	}
-	return agent.MergeProviderModels(discovered)
+	return agent.ApplyProviderModels(discovered)
 }
 
 // modelListStateForAgent returns the cached ACP model state for an agent, or nil

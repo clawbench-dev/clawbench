@@ -84,10 +84,10 @@ func TestProviderPickerModels_UnboundOrUncurated(t *testing.T) {
 	}
 }
 
-// The merged list keeps the provider's order, drops duplicates from the
-// resolved list and still falls back to the provider's default when the
-// resolved list brought none of its own.
-func TestMergeProviderModels_DedupesAndFallsBackToProviderDefault(t *testing.T) {
+// The provider's own order wins, ids the provider does not offer are dropped,
+// and the provider's default is the fallback when the resolved list brought no
+// pick of its own.
+func TestApplyProviderModels_KeepsProviderOrderAndDefault(t *testing.T) {
 	pid := int64(9002)
 	ReplaceProviders([]*Provider{{
 		ID: 9002, Name: "GW", Protocol: ProviderProtocolOpenAI,
@@ -96,12 +96,12 @@ func TestMergeProviderModels_DedupesAndFallsBackToProviderDefault(t *testing.T) 
 	t.Cleanup(func() { ReplaceProviders(nil) })
 
 	agent := &Agent{Backend: "opencode", ProviderID: &pid}
-	merged := agent.MergeProviderModels([]AgentModel{
+	merged := agent.ApplyProviderModels([]AgentModel{
 		{ID: "clawbench-openai/m1", Name: "m1 (resolved)"},
 		{ID: "other", Name: "other"},
 	})
 
-	wantIDs := []string{"clawbench-openai/m1", "clawbench-openai/m2", "other"}
+	wantIDs := []string{"clawbench-openai/m1", "clawbench-openai/m2"}
 	if len(merged) != len(wantIDs) {
 		t.Fatalf("merged = %v, want %v", merged, wantIDs)
 	}
@@ -125,10 +125,10 @@ func TestMergeProviderModels_DedupesAndFallsBackToProviderDefault(t *testing.T) 
 	}
 }
 
-func TestMergeProviderModels_WithoutProviderModelsIsIdentity(t *testing.T) {
+func TestApplyProviderModels_WithoutProviderModelsIsIdentity(t *testing.T) {
 	agent := &Agent{Backend: "opencode"}
 	resolved := []AgentModel{{ID: "a", Name: "a"}}
-	merged := agent.MergeProviderModels(resolved)
+	merged := agent.ApplyProviderModels(resolved)
 	if len(merged) != 1 || merged[0].ID != "a" {
 		t.Fatalf("merged = %v, want the resolved list unchanged", merged)
 	}

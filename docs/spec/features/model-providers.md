@@ -11,7 +11,11 @@
 配置文件 / 私有配置目录随后由 `ReconcileProviderConfigs` 还原，明文密钥不留在磁盘上。
 不带该参数的 DELETE 仍返回 `409 ProviderInUse`；辅助模型（`helper_model.provider_id`）和任一场景自己绑定的提供商（`helper_model.tasks.<scene>.provider_id`）的引用都不自动解除。
 
-**模型列表不切换**：提供商只替换端点与密钥，可选模型仍由该智能体后端的自身发现决定。
+**模型列表以提供商清单为准**：绑定了提供商且它填了模型清单时，这个智能体的可选模型就是那份清单（`model.Agent.ApplyProviderModels`）——
+智能体自己上报的列表（CLI 发现、ACP 握手）全部让位，因为清单才是端点真正服务的那几个；把两边并起来会让界面上出现端点跑不了的 id
+（codex 就是踩在这上面：界面显示网关的 `gpt-6.1-sol`，codex 自报的是旧目录里的 `deepseek-v4-flash`，
+ClawBench 判定「智能体没提供过这个模型」遂不切换，每轮发出去的都是上游报 `modelNotFound` 的那个 id）。
+清单为空时仍退回原来的发现逻辑（只注入端点与密钥）。
 
 ## 数据模型
 
@@ -83,10 +87,12 @@
 
 ## ACP 连接复用门
 
-环境变量在 exec 时固定，因此编辑提供商或重新绑定必须重建进程。`ACPConn` 记录 `providerVersion`（`model.ProviderEnvVersion` = sha256(name/protocol/baseURL/apiKey/authMode)），`ensureAliveWithSession` 每轮比对：
+环境变量与配置文件在 exec 时固定，因此编辑提供商或重新绑定必须重建进程。`ACPConn` 记录 `providerVersion`（`model.ProviderEnvVersion` = sha256(name/protocol/baseURL/apiKey/authMode/wireApi/backend/deployment + 声明进配置的模型清单)），`ensureAliveWithSession` 每轮比对：
 
 - 一致 → 复用
 - 不一致 → 本轮开始前重连（与 MCP 的 `mcpVersion` 同款，不打断运行中的回合）
+
+模型清单与默认模型进指纹的两种后端：走「配置内容」的（opencode，见 `InlineConfigEnv`）与走配置文件的（codex，`model` 与生成的模型目录都写在文件里，进程只在启动时读），所以改清单/默认模型也会重连；其余后端加这两项没有意义，故不加。
 
 三条建立会话的路径（recover / new / SyncLoadSession）都要记录新版本，否则下一轮会无谓重连。
 
@@ -95,6 +101,17 @@
 Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达。
 
 - 写入 `~/.codex/config.toml`：托管块（`# >>> clawbench provider >>>` … `# <<<`）+ 顶层 `model_provider = "clawbench"`。
+- 提供商有模型清单时**再钉两个顶层键**，都记录原值、解绑时还原（判断「还是不是我们写的」：`model` 比对话上一次写入的值，
+  `model_catalog_json` 比路径是不是我们自己的文件）：
+  - `model` = 提供商的默认模型。不钉它，codex 会沿用文件里上一次留下的模型（旧网关的 `deepseek-v4-flash`），
+    这就是「界面选的是 A、发出去的是 B」的来源。
+  - `model_catalog_json` = `{data-dir}/providers/codex-models.json`。**codex 只认目录里的模型**：不在目录里的 id
+    仍会发给端点，但不会出现在 `model/list`（→ codex-acp 报给我们的 ACP 模型列表里），于是「用户选中的模型」被判成带外钉住、
+    不切换。生成的目录以 `codex debug models --bundled`（codex-acp 自己也用这个接口）为底：
+    提供商的模型标 `visibility = "list"`，其余条目留档但标 `none`（内部 slug 如审核模型仍要能解析），
+    codex 不认识的模型从默认条目复制（`base_instructions` 必须留，缺字段的目录会被 codex 整份丢弃、退回内置 8 个模型）。
+  - CLI 目录读不到时只钉 `model`、不写 `model_catalog_json`（绑定不失败），`model_catalog_json` 保持用户自己的值。
+  - 解绑时删掉生成的目录文件。
 - `env_key = "CLAWBENCH_PROVIDER_API_KEY"`，**密钥不落盘**。
 - 修改前备份 `<file>.clawbench-bak-<ts>`（保留 3 份），状态写入 `{data-dir}/providers/config-state.json`（原始顶层值）。
 - 首次绑定需要 `confirm_config_write: true`（否则 409 `ProviderConfigConsentRequired`），前端弹确认框。
@@ -159,10 +176,11 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 
 - 提供商编辑页可「选择模型」：从实测 `/models` 拉取，失败用权威目录兜底，也可手填；保存后即为该端点的模型集合
 - **清单不遮挡实测列表**：`GET /api/providers/{id}/models` 恒返回端点实测（或目录兜底）的 `models`，另用 `curated` 单独返回已保存清单。否则选择过一次并保存后，再打开选择器就只剩已选项，无法继续添加（实测缺陷）
-- 绑定该提供商的智能体直接继承这份清单（ACP 未上报模型时也适用），模型下拉不会再出现端点跑不了的 id
+- 绑定该提供商的智能体**以这份清单作为自己的模型列表**（`ApplyProviderModels`：`GET /api/agents`、手动刷新模型、
+  对话抽屉的 `model_list_update` / `resolvedModels` 三条通道同一条规则）；ACP 上报的旧模型被这份清单取代，不再并进来。
+  清单为空时退回原来的发现逻辑
 - 默认模型：`preferred_model` 在清单内 → 用它；否则用 `default_model`；再否则用清单第一个
 - **绑定不清除后端原生模型**：`preferred_model` 若属于该智能体自己发现的模型（如 opencode 的 `opencode/<model>`，出现在 `agents.models` 里），按原值跑、不加提供商前缀。加了前缀等于让注入的端点收到一个它从没提供过的模型名，上游直接 400；而 1:1 聊天用的是会话已存的模型，所以同一智能体只在「走默认兜底」的路径上翻车——群聊成员行、调度任务就是这两条（issue #651 群聊复现）。只有既不在提供商清单、也不在智能体自报列表里的 id 才是「自定义…」，才需要加前缀并声明进配置内容
-- **ACP 上报后仍以 ACP 为准**；清单为空时退回原来的发现逻辑
 - **手动设的默认模型不在当前列表里时，胶囊上要标出来**：企业目录与 BYOK 可能比 CLI 实际能跑的窄（也可能相反），所以显式选的默认模型**保留不动**——用户设它是有理由的。但无声显示它等于宣称"这个模型现在还能用"：提供商标真的下线了这个模型、与 BYOK 后续才配好的模型，在界面上长得一模一样。于是模型胶囊挂一个橙色警告图标和说明，选择本身不变。判据：**空列表不算**（还没发现出来），裸名与 `pN:` 前缀视为同一个模型
 - 辅助模型从「提供商 → 模型」里选：清单非空的提供商只列清单内模型（校验同样只放行清单内）；清单为空的提供商按 `GET /api/providers/{id}/models` 解析（实测 → 目录兜底）后列出，解析不到时退化为手填模型 id —— 只按清单过滤会把「新建但没编目」的提供商整个藏掉，表现为「明明配了提供商却提示没有可用的提供商」
 

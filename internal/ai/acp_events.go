@@ -1555,12 +1555,12 @@ func EnrichModelListWith(agent *model.Agent, modelList *ModelListState) *ModelLi
 		enriched.ResolvedModels = model.WithPrices(modelList.Models)
 		return &enriched
 	}
-	// The provider's models ride along on the resolved list. This state is what
+	// A bound provider's curated list IS the list. This state is what
 	// GET /api/ai/chat and WS model_list_update ship, and the client writes
 	// `resolvedModels` straight onto the agent — building it from the agent's own
 	// discovery alone made a bound provider's models disappear from the chat
 	// model drawer and could retire the session's model (issue #651).
-	enriched.ResolvedModels = model.WithPrices(agent.MergeProviderModels(
+	enriched.ResolvedModels = model.WithPrices(agent.ApplyProviderModels(
 		model.ResolveModels(agent.Models, modelList.Models, modelList.CurrentModelID),
 	))
 	return &enriched

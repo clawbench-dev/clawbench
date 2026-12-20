@@ -1797,12 +1797,13 @@ func TestAgents_ProviderModelsAreNamespacedForOpenCode(t *testing.T) {
 	assert.True(t, body.Agents[0].Models[0].Default)
 }
 
-// A bound provider's models must survive an ACP model report. The ACP list is
-// authoritative for what the agent advertises, but a provider endpoint is
-// user-chosen: its models are exactly what the user configured the agent to
-// run, so replacing the list with the agent's own report made the binding
-// unusable (issue #651, "provider models never appear in the picker").
-func TestAgents_ProviderModelsSurviveACPReport(t *testing.T) {
+// A bound provider's models ARE the agent's model list. The ACP report used to
+// be merged in beside them, which left ids in the picker that the endpoint does
+// not serve — the exact shape of the codex failure where the picker offered the
+// gateway's model while codex announced a stale catalog's and every turn left
+// with a model the endpoint answered `modelNotFound` for. The provider's subset
+// stays identifiable so the picker can group by source.
+func TestAgents_ProviderModelsReplaceACPReport(t *testing.T) {
 	setupProvidersHandlerTest(t)
 
 	provider, err := service.CreateProvider(model.Provider{
@@ -1838,8 +1839,8 @@ func TestAgents_ProviderModelsSurviveACPReport(t *testing.T) {
 	for _, m := range body.Agents[0].Models {
 		ids = append(ids, m.ID)
 	}
-	assert.Contains(t, ids, "clawbench-openai/glm-5.3-flash", "the provider model must be selectable")
-	assert.Contains(t, ids, "openai/gpt-6", "the ACP-reported model must stay")
+	assert.Equal(t, []string{"clawbench-openai/glm-5.3-flash"}, ids,
+		"the provider's list is the whole list; the ACP-reported id it does not serve goes")
 
 	// The picker groups by source, so the provider subset must be identifiable.
 	require.Len(t, body.Agents[0].ProviderModels, 1)
