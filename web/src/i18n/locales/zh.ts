@@ -1774,10 +1774,10 @@ export default {
       resetSessionBlocked: '会话正在同步模型列表，请稍后再试',
       detailsUnavailable: '详情暂不可用',
       detailsLoadFailed: '加载失败',
-      subagentGroup: '子智能体',
+      subagentGroup: '子任务',
       subagentSteps: '{count} 步',
-      subagentExpand: '展开子智能体输出',
-      subagentCollapse: '收起子智能体输出',
+      subagentExpand: '展开子任务输出',
+      subagentCollapse: '收起子任务输出',
       // 极简模式：把一段连续的工具调用与思考折成一行。折叠态显示「已完成 N 步」，
       // 运行中则直接是正在执行的那一步（工具名 + 摘要，或「深度思考」），
       // 右侧带「第 N 步」与进度圈
@@ -3825,7 +3825,7 @@ export default {
       websearch: '联网搜索',
       webfetch: '抓取网页',
       agent: '智能体',
-      task: '子智能体',
+      task: '子任务',
       skill: '调用技能',
       askUserQuestion: '提问',
       enterPlanMode: '进入计划模式',
@@ -3854,7 +3854,7 @@ export default {
       permissionApproval: '权限请求',
       multiEdit: '批量编辑',
       git: 'Git 操作',
-      wait: '等待子智能体',
+      wait: '等待子任务',
     },
     write: {
       badge: '写入',
@@ -5986,8 +5986,8 @@ export default {
       toolPolicyMaxRoundsDesc: '一次提问最多让模型思考并调用工具几轮。留空 = 不限制，一直干到任务做完或你点停止。',
       toolPolicyMaxToolCalls: '每轮最多工具调用',
       toolPolicyMaxToolCallsDesc: '一次提问最多执行多少次工具调用。留空 = 不限制。',
-      toolPolicyMaxSubagents: '每轮最多子智能体',
-      toolPolicyMaxSubagentsDesc: '一次提问最多派几个子智能体干活。留空 = 不限制。',
+      toolPolicyMaxSubagents: '每轮最多子任务',
+      toolPolicyMaxSubagentsDesc: '一次提问最多派几个子任务干活。留空 = 不限制。',
       toolPolicyUnlimited: '不限',
       mcpAgentUnsupported: '该智能体不支持 MCP，配置不会生效',
       mcpAgentTransportUnsupported: '该智能体不支持 {transport} 型，这一项不会生效',
