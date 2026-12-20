@@ -1053,7 +1053,7 @@ paths:
         "404":
           description: 会话不属于当前项目，或卡片不在这个会话里
         "409":
-          description: 卡片已结算、已过期或已取消（正文按状态给出 already settled / has expired / has been cancelled / is no longer open）
+          description: 卡片已结算、已过期、已取消或不再等待作答。正文可能是 `card is already settled` / `card has expired` / `card has been cancelled`（块上自带终结状态的老卡）、`card is no longer open`（登记表里已经没有了、结算表有行，或结算时被别人抢先），或 `card already settled`（并发作答，结算行已被另一次插入抢到）
 
   /api/apps/_self:
     post:

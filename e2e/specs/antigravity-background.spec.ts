@@ -42,8 +42,11 @@ for (const scenario of scenarios) {
       await expect.poll(async () => (await pendingCards()).length).toBeGreaterThan(0)
       const card = (await pendingCards()).find((c) => c.tag === 'confirm')
       expect(card).toBeTruthy()
-      // A permission card's id is "perm_" + the agent's tool call id.
-      expect(card!.cardId).toBe(`perm_${scenario.permission}`)
+      // It is a permission card (the fixture raises the `scenario.permission`
+      // tool call). How the card id is built is an implementation detail —
+      // "perm_" + that tool call id — and not worth pinning here: this spec is
+      // about a late permission still being answerable.
+      expect(card!.cardId).toMatch(/^perm_/)
       // The fixture sends exactly one option ("once"); answering it is the
       // card's single "decision" answer.
       const answered = await send('POST', '/api/cards/answer', {

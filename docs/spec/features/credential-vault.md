@@ -60,7 +60,7 @@ flowchart LR
 - **登记**：`internal/secretrequest.Broker` 往 `cardreq` 登记一张 `tag=secret`、`channel=waiter` 的卡片（标题「需要填写凭证」，副标题是模型给的 `reason`，数据 `{name, description, reason}`，2 分钟过期）。登记表只认这张卡属于哪个会话，凭证名与用途留在 broker 自己那份记录里。
 - **归属**：会话按 请求头 `X-ClawBench-Session-ID` > 该智能体唯一在跑的会话 > 主进程唯一在跑的会话 归，与需确认卡用的是同一个函数（`confirm.ResolveSession`）。归不到就**不猜、不弹卡**，返回 409 让模型改口请用户去 设置 › 凭证 手动添加；内置智能体走的工具参数在 `tools.Env.SessionID`，没有会话时同样拒绝。
 - **作答**：界面仍 `POST /api/secrets/request/respond`（`{id, save, value}`）。值只在这条路径上落地——`Respond` → `secretstore.Create`；写库失败（非法值、名字已存在）时卡片继续等待着，用户能改。成功后交给 `cardreq` 的答案只有不含值的令牌（`decision=saved` / `decision=declined`），所以 `card_settlements`、`card_update` 广播、`card_pending` 事件、日志与模型上下文里都不会出现凭证值。
-- **收场**：超时、回合结束（`CancelBySession`）、调用方取消与服务退出都由 `cardreq` 的状态机收口，卡片离开登记表，弹层据此收起。没有活跃 WS 连接时直接拒绝，不占着一张卡干等两分钟。
+- **收场**：超时、回合结束（`cardreq.CancelByOwner`，按开卡的那一回合清）、调用方取消与服务退出都由 `cardreq` 的状态机收口，卡片离开登记表，弹层据此收起。没有活跃 WS 连接时直接拒绝，不占着一张卡干等两分钟。
 
 同一个回合里刚保存的凭证马上就能被 `secret_run` / `secret_http` 用上，它的值也随即进入脱敏范围。
 

@@ -11,6 +11,10 @@
 
 ## 今天的问题
 
+> 关于 `文件:行`：本稿写于实现之前，**没写明「现在是 …」的行号一律是写稿时（基线 `af637e4ba`）的位置**。本分支落地后卡片相关实现大改，不少被引用的函数与文件已经删掉或改写（`ConvertAskQuestionBlocks`、`PermissionApproval` 假工具块、`internal/service/card_decisions.go`、`cardIDMessageRE`、`isInteractiveToolName` 白名单、`chatRenderers/question` 家族……），点过去看不到原来的代码是预期。要核对现状按符号名 grep。
+
+下表就是改造前的样子：
+
 | | 提问卡 | 权限请求卡 | MCP 工具确认 |
 |---|---|---|---|
 | 怎么产生 | 系统提示教模型写 `<clawbench-ask-question>` 标签 → 定稿时 `ConvertAskQuestionBlocks`（`internal/ai/block_helpers.go:130`）合成一个 `tool_use`（名字 `AskUserQuestion`） | ACP 客户端在权限回调里凭空发一个 `tool_use`（名字 `PermissionApproval`，`internal/ai/acp_client.go:886`） | `confirm.Guard` 中间件拦下回调请求 → 广播 WS `mcp_tool_confirm`（`internal/confirm/broker.go:27`） |
@@ -84,7 +88,11 @@ open ─────────────► settled   ────► expire
 ```
 
 - **先答者胜**：结算是一次原子认领（登记表里 `Settle` 成功才算数），第二次提交 409（`already_settled`），不重复触发。
-- 过期由登记表的计时器触发；回合结束/用户取消由 `CancelBySession` 收场（等待者收到取消结果）。
+- 过期由登记表的计时器触发；**回合结束由 `CancelByOwner(owner)` 收场**（等待者收到取消结果）：卡片在
+  `Open` 时记下「开它的那一回合」（`cardreq.SetOwnerLookup` 注入的回调查当前回合 id，见
+  `internal/service/session_runtime.go` 的 `CurrentTurnID`），回合收尾时只取消**自己的**卡——
+  并行群聊里先结束的成员不会误杀兄弟成员正在等的卡，而**回合结束后才到的卡（无 owner，例如后台任务
+  的权限请求）不会被任何回合收掉**，按作答 / 自行过期 / ACP 连接死亡收场。
 - 每次状态迁移：写结算表 + 发 `card_update` WS 事件（`{session_id, card_id, state, answers}`）+ 更新会话「有待处理卡」标记。
 
 ## 内置卡声明
@@ -152,7 +160,7 @@ open ─────────────► settled   ────► expire
 ### `secret`（凭证卡）
 
 - 声明（`internal/cardkit/cardkit.go:273`）：`tag: "secret"`、`authored: platform`（模型写 `cb-card` 写 `secret` 不认，理由同 `confirm`——不能让模型伪造一张「平台要你的密码」）、`presentation: dialog`、图标 `key`、标题「需要填写凭证」、兜底文案「需要你填写凭证」。**`answerable` 故意是 `false`**（原因见下「作答入口」）。
-- 数据是三个非空字符串，未声明的键一律拒绝（`validateSecretPayload`，`internal/cardkit/interactive.go:278`）：
+- 数据三个字段：`name` 与 `reason` **必填非空**，`description` **可选**（不写或写空串都收，落进凭证库就是一个空用途，不算错——与 `internal/secrettools/secrettools.go:643` 的 `requestTool` 只强制 `name`+`reason` 一致）；未声明的键一律拒绝（`validateSecretPayload`，现在是 `internal/cardkit/interactive.go:282`）：
 
 ```jsonc
 { "card": "secret", "data": { "name": "OPENAI_API_KEY", "description": "调用模型用的 OpenAI 凭证", "reason": "下一步要调用 OpenAI 接口" } }
@@ -220,8 +228,11 @@ UNIQUE(session_id, card_id)
 
 - `Open(req)`：分配 `card_id`（`card-req-<uuid>`）、登记等待者、起过期计时器、通知「新卡出现」。
 - `Settle(cardID, answers)`：原子认领；写 `card_settlements`；发 `card_update`；调用等待者的回调（按 `channel`）。
-- `Expire(cardID)` / `CancelBySession(sessionID)`：结算为 `expired` / `cancelled`，唤醒等待者告知取消。
-- `PendingBySession(sessionID)`：给会话列表「盾牌」用；`HasPending()` 给在线判断用。
+- `Expire(cardID)` / `CancelByOwner(owner)`：结算为 `expired` / `cancelled`，唤醒等待者告知取消。
+  owner 是登记卡片时正在跑的回合（`OpenRequest` 之外由 `SetOwnerLookup` 钩子补上，`cardreq` 不认识
+  `internal/service`）；owner 为空的卡不归任何回合，`CancelByOwner("")` 什么也不做。
+- `PendingBySession(sessionID)`：给会话列表「盾牌」用，按登记序（`entry.seq`）返回——弹层显示「最早等的
+  那张」。`Pending(sessionID, cardID)` 给作答入口用。
 - 依赖方向：`cardreq` 只依赖 `model` / `ws`（发事件）与一个注册进来的「把卡插进正在跑的回合」钩子；`confirm` / `ai` / `service` / `handler` 都能引它，不引 `service`（沿用 `internal/archguard` 的约束）。
 
 ## 呈现与前端
@@ -279,14 +290,14 @@ ctx.host.answer(answers: CardAnswer[]): Promise<void>   // POST /api/cards/answe
 ### ① 模型写的提问卡（非阻塞，`inline`）
 
 - 模型在正文里写 `cb-card` 围栏，`card: "ask"`（格式说明来自 `cardkit` 生成的示例）。
-- 定稿时 `ConvertCardBlocks`（`internal/ai/block_helpers.go:207`）照现路径转成 `card` block：`Name: "ask"`、`Input` 校验后的数据、`Text` 兜底、`Done: true`、`Channel: "message"`（声明缺省）、`State: ""`（非阻塞，不参与状态机）。
+- 定稿时 `ConvertCardBlocks`（现在是 `internal/ai/block_helpers.go:120`）照现路径转成 `card` block：`Name: "ask"`、`Input` 校验后的数据、`Text` 兜底、`Done: true`、`Channel: "message"`（声明缺省）、`State: ""`（非阻塞，不参与状态机）。
 - `ConvertAskQuestionBlocks`（`:130`）与 `internal/askquestion` 包删除；`<clawbench-ask-question>` 不再被识别（老消息按既有「老消息一律不管」口径：七转旧标签留在文字里）。
 - 系统提示：`commonRulesTemplate`（`internal/model/agent.go:911`）里那一整段标签教学换成一小段——「要给用户选项/确认时，写一个 `cb-card` 围栏，`card` 为 `ask`（示例由 `cardkit` 生成）；不要把卡片当工具调用」；外部智能体的 `acpAskToolGuardTemplate` 保留「不要调 AskUserQuestion」的警告，但把「用标签」改成「写 `ask` 卡片块」。
 
 ### ② ACP 权限 → `confirm`（`dialog` + `waiter`）
 
-- `internal/ai/acp_client.go:846` 处不再发 `PermissionApproval` 的 `tool_use`，改发一个 **`card` 流事件**（`StreamEvent{Type:"card", Card:&block}`）：块 = `confirm` 卡，`presentation: dialog`、`channel: waiter`、无 `expires_at`（随回合取消失效）。
-- 在 `cardreq` 登记等待者，回调里调 ACP 的 `RequestPermissionResponse`：拿到 `selected[0]` → 用对应 ACP OptionId 应答；卡片被取消/回合结束 → `cancelled` outcome。
+- `RequestPermission`（现在是 `internal/ai/acp_client.go:765`）不再发 `PermissionApproval` 的 `tool_use`，也**不发 `card` 流事件、不往消息历史里写 `card` 块**：它只在 `cardreq` 登记一张等待者卡（`cardreq.Open`，现在是 `internal/ai/acp_client.go:867`，卡 id 是 `perm_<toolCallID>`）——`confirm`、`presentation: dialog`、`channel: waiter`、无 `expires_at`（随回合取消失效）。前端弹层从 `GET /api/cards/pending` 的快照看到它。`card` 流事件只有 ③ 的 ACP 表单提问一条来源（`internal/ai/acp_elicitation.go:169`）。
+- 等待者回调里调 ACP 的 `RequestPermissionResponse`：拿到 `selected[0]` → 用对应 ACP OptionId 应答；卡片被取消/回合结束 → `cancelled` outcome。
 - `service.RespondPermission`、`GetPendingApprovalSessionIDs` 的权限计数改为从 `cardreq` 取（`pendingPermission` map 删掉）。
 - 自动批准：`autoApprove` 分支仍在 ACP 侧直接应答，不产生卡（或者产生一张已结清的记录卡？**不做**，与今天一样不留卡）。
 
@@ -326,7 +337,7 @@ POST /api/cards/answer
 - 结算：`cardreq.Settle`（waiter 卡）/ 直接写结算表（`inline` 提问卡没有占位等待者，要能对**历史里的提问卡**作答——找块、校验、插入结算行，然后按 `message` 通道发消息）。
   - 已结算 → 409；已过期/已取消 → 409（带状态）；卡片不存在 → 404。
 - 成功后返回 `{ok: true, state: "settled"}`，并发 `card_update`。
-- **删除的旧端点**：`/api/ai/permission/respond`、`/api/ai/elicitation/respond`、`/api/mcp/confirm`（`internal/api/openapi.yaml` 同步删旧加新：`:908`、`:948`、`:1848`、`:3778`、`:3804`）。
+- **删除的旧端点**：`/api/ai/permission/respond`、`/api/ai/elicitation/respond`、`/api/mcp/confirm`。`internal/api/openapi.yaml` 同步删旧加新：三个新卡片端点是 `/api/cards/act`（`:908`）、`/api/cards/pending`（`:948`）、`/api/cards/answer`（`:993`）；写稿时记的 `:1848`、`:3778`、`:3804` 是那三个被删端点当时的位置，删掉后行号已失效。
 
 ### `message` 通道：服务端组装用户消息
 
@@ -344,7 +355,7 @@ POST /api/cards/answer
 - **`message` 通道**：答完会话里多一条用户消息（空闲开新一轮；忙时入队），内容与旧 `submitAskView` 的文本逐字一致（拿旧测试的期望文本做黄金）。
 - **确认卡**（用 `cmd/acp-mock` 的权限模式 + 一条走 `confirm.Guard` 的 MCP 调用）：卡出现在所属会话面板的弹层里、不在流里；允许/拒绝/过期/关掉重开；会话盾牌亮/灭；IM 只发提示不含回复命令。
 - **归属**：三种来源各一条；归不到时 409 拒绝、不弹卡也**不写结算记录**（响应文本带原因，模型据此重试）；内置智能体走头、外部 CLI 走 `--session-id`（mock）。
-- **通知**：`card_pending` / `card_resolved` 事件、浮条、系统通知、通知中心芯片、`pending_events` 的 `expires_at`。
+- **通知**：`card_pending` / `card_resolved` 事件、浮条、系统通知、通知中心芯片、`pending_events` 的 `card_pending` 行按固定 7 天 TTL 过期（`pendingEventCardPendingTTL`，不看卡片的 `expires_at`，见上文「通知（按已定口径）」）。
 - **迁移**：老消息里的 `AskUserQuestion` / `PermissionApproval` 假工具块启动时转成 `ask` / `confirm` 卡（见下）；转完再跑一遍幂等。
 - **守卫**：`renderGolden` 里 question/permission 的黄金条目随家族删除；`archguard` 确认新包依赖方向；`openapi` 漂移测试。
 - **E2E**：提问卡作答（内联、答完变只读、历史可回看）；确认卡（弹层、拒答、过期、不在当前会话时的浮条跳转）；分享页卡片只读兜底含结果。
@@ -374,7 +385,7 @@ POST /api/cards/answer
 
 **第 3 期：需确认卡（ACP）**
 - 内置 `confirm` + `ConfirmCard.vue` + `CardDialogOverlay.vue`（会话面板内弹层，不在流里）；ACP 权限、ACP elicitation 两个生产者的替换；`PermissionApproval` / `AskUserQuestion` 假工具块删除。
-- 验收：ACP 权限卡在所属会话面板弹出、允许/拒答/取消/回合结束；elicitation 变 `dialog` 的 `ask` 卡；流里结清后留一行记录。
+- 验收：ACP 权限卡在所属会话面板弹出、允许/拒答/取消/回合结束；elicitation 变 `dialog` 的 `ask` 卡、结清后在流里留一行记录（**只有带 `card` 块的卡走得到这一步**：模型写的 `ask` 卡与 elicitation 的 `ask` 卡；权限卡从头到尾没有块，结清只留 `card_settlements` 一行，见「三种呈现方式」）。
 
 **第 4 期：MCP 确认 + 通知 + 归属**
 - `confirm.Broker` 改用 `cardreq`；会话归属（头 / `--session-id` / 唯一在跑 / 归不到就 409）；`card_pending` 事件体系、会话盾牌、浮条、系统通知、通知中心、IM 提示；删 `mcp_tool_confirm` 前端链。
@@ -422,7 +433,7 @@ POST /api/cards/answer
 1. **`model.SlimBlocks` 显式精简 + `isInteractiveToolName` 白名单**（`internal/model/chat.go:462`）：卡片搬走后不再有 `AskUserQuestion` / `PermissionApproval` 两个「交互工具」例外——`card` 块本来就不走精简（只有 `tool_use` 才精简），`input` 随块全量持久化与随 `final_blocks` 下发。清理项：删白名单、改 `ai/interface.go` 的 `final_blocks` 注释、改 `session_share_payload.go:611` 与 `sessionexport/export.go:265` 里「交互工具内联 input」的说明。迁移顺序必须先转块再上这套，避免旧数据在中间态丢失 `input`。
 2. **新增属性校验入口 `cardkit.ValidateAttrValue` + `Min/Max`**（`internal/cardkit/cardkit.go`）：`AttrJSON` 加进去时要同时被 `validateAttrBounds`（只许 number 带 min/max，json 带 min/max 是声明错误）、`parseAttrValue`（返回值交回 `validateData`）与 `apphost.validateDemoValue`（共用同一个实现）覆盖到；不要再写第 3 份校验。
 3. **`FormatExample` 已有「示例必须合法」的约束**（`exampleNumber` 只处理 number；有测试钉住每个声明的示例都能被 `Extract` 接受）：`AttrJSON` 的示例生成要落在这条约束里——`ask` / `confirm` 的示例由各自内置校验器产出，不能被自己的校验拒掉。
-4. **卡片被拒现在会打日志**（`ConvertCardBlocks` 对每个 `Parsed=false` 打 `card block rejected; kept as text`，`internal/ai/block_helpers.go:243`）：新增 `authored: platform` 之后，模型写 `card: "confirm"` 会在每轮打一条 warn，读起来像故障。给 `cardkit` 补一个 `ReasonPlatformOnly` 之类的明确原因码，日志文案区分「模型不能写这张卡」与「模型写错了」。
+4. **卡片被拒现在会打日志**（`ConvertCardBlocks` 对每个 `Parsed=false` 打 `card block rejected; kept as text`，现在是 `internal/ai/block_helpers.go:152`）：新增 `authored: platform` 之后，模型写 `card: "confirm"` 会在每轮打一条 warn，读起来像故障。给 `cardkit` 补一个 `ReasonPlatformOnly` 之类的明确原因码，日志文案区分「模型不能写这张卡」与「模型写错了」。
 5. **工具明细加载器 `useToolCallDetail`**（`web/src/composables/useToolCallDetail.ts`，新文件）：`ContentBlocks.vue:740` 的 `needsToolDetail` 仍按名字豁免这两个工具、`toolRenderItem` 用 `hasInput`+`askKey`、`resolvedToolData` 把明细叠到块上——卡片改为 `card` 块后这些名字分支全删（卡片不走这个加载器：它的 `input` 内联在块上）。同时确认 `dialog` 弹层的待确认卡长在正在流式的那条消息里：那条消息的块是实时块（流式帧 `tool_use` 精简，但 `card` 块不在精简范围），`input` 一定带全，不需要等加载器。
 6. **前端渲染契约已统一成 `mount`/`mountOutput` + 族声明外壳元数据**（`3d2901882`）：`question` 家族的 DOM 状态机已在 `web/src/chatRenderers/question/state.ts`（796 行）、`permission` 的点击处理器在 `permission/action.ts`；`renderToolDetail.ts` 已瘦到 282 行只剩重导。删除清单按现状更新（见「删掉的前端专用件」）。内置 `ask` / `confirm` 走 `CardHost` 的卡片模块契约（`mount(el, ctx)` + `ctx.capabilities/host` + 新增的 `ctx.host.answer`），不复用 `ToolRenderHost` 的 `ToolRenderCtx`——所以 `askKey` / `hasInput` 这两个字段随删。
 7. **历史回放（`internal/service/builtin_history.go`）**：今天的内置智能体历史是靠 `chat_tool_calls` 里的 `AskUserQuestion` 行 `cardAsText` 重建标签文本；卡片改为 `card` 块后，`assistantSegments` 要认 `card` 块——`ask` 卡按 `cb-card` 围栏原样回放（模型才知道自己问过），`confirm` 卡按一行文字回放（「等待确认：<title>，结果：已允许/已拒绝/已过期/已取消」），否则模型的历史里「问过一次」凭空消失、会重复问。
@@ -432,7 +443,7 @@ POST /api/cards/answer
    - `internal/handler/tts.go` 的 `common.AskQuestionSpoken` 与 `internal/push/common/askquestion.go`：现在解析 `tool_use` 块与文本标签，改为读 `card` 块（`ask` 的 `questions`、`confirm` 的 `title/detail`），不再需要任何标签解析。
    - `internal/summarize/strip_markdown.go`、`task.go` 的「终态是 `AskUserQuestion` 工具调用」假设：改为「终态是一张 `ask` 卡」（卡片在前、说明在后，取前面的文字作结论的既有规则不变）。
    - `internal/ai/acp_elicitation.go` 的 `pendingElicitations` 计数器与 `isStalled` 的豁免、`service/session_runtime.go:1408/1487` 的 `RespondPermission` / `RespondElicitation`、`ai/acp_pool.go` 的 `GetPendingApprovalSessionIDs`：全部改由 `cardreq` 的待答登记表回答（盾牌也要算上确认卡），`service.Respond*` 与两个旧端点删掉。
-9. **卡片 ID 归属校验要按块查**：`internal/service/card_decisions.go:153` 的 `cardIDMessageRE` 只认 `card-<msgID>-<idx>`，新卡的 id（`card-req-<uuid>`，或迁移来的 `card-<msgID>-<idx>`）都需通过「按 id 找到该会话消息里的这块卡」这一层校验（`handler/cards.go:61` 的 `CardBelongsToSession` 现对不匹配正则的 id 直接放行）。新端点 `/api/cards/answer` 要沿用并收紧：卡必须真的在这个会话的块里，否则 404。
+9. **卡片 ID 归属校验要按块查**：写稿时 `internal/service/card_decisions.go:153` 的 `cardIDMessageRE` 只认 `card-<msgID>-<idx>`、对不匹配的 id 直接放行（那个文件与正则已随本分支整份删掉）。现在这一层是 `internal/cardsettle/cardsettle.go:256` 的 `FindCardBlock`（`CardBelongsToSession` 就在 `:290`），按 id 去该会话的消息块里找；`/api/cards/answer` 对**块里的卡**走这一支，`cardreq` 里仍挂着的待答卡（确认卡 / 凭证卡 / 阻塞提问）不查块、认登记表，两支都不命中才 404（`internal/handler/cards.go:173-201`）。
 10. **`card_settlements` 与 `card_decisions`：不做兼容，旧行一次性搬迁、死代码删掉**。
     - `/api/cards/decisions`（`internal/handler/cards.go:76`）**没有前端消费者**——`web/src/utils/cardDecisions.ts` 是个 15 行的空壳（`cache` 从不填充、也从不读取），唯一调用它的只有 `invalidateCardDecisions`；该端点只有 handler 测试在调。所以连同 openapi 条目与这个前端文件一起删，不保留响应形状。
     - 旧 `card_decisions` 表的行按既有口径做**启动时一次性转换**进 `card_settlements`（`kind='action'`，字段照搬），旧表删——这是数据搬迁，不是读路径兼容。
