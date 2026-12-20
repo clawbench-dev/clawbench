@@ -554,7 +554,7 @@ const speakBtnRef = ref(null)
 const isForking = computed(() => props.forkingMessageId != null && String(props.forkingMessageId) === String(props.msg?.id))
 
 // Extract text content from message blocks for TTS.
-// Uses extractSpeakableText to include AskUserQuestion blocks.
+// Uses extractSpeakableText to include ask card blocks.
 const msgText = computed(() => {
   if (props.msg?.role !== 'assistant') return ''
   return extractSpeakableText(props.msg?.blocks || [])

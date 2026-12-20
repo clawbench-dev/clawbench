@@ -58,13 +58,13 @@ describe('pickUnspokenReply', () => {
     expect(pickUnspokenReply(messages, new Set())).toBeNull()
   })
 
-  it('reads the question card out of an AskUserQuestion reply', () => {
+  it('reads the questions out of an ask card block', () => {
     const messages = [{
       role: 'assistant',
       id: 9,
       blocks: [{
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: { questions: [{ question: '继续吗', options: [{ label: '好' }, { label: '算了' }] }] },
       }],
     }]

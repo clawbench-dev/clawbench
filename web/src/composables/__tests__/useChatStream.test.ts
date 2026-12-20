@@ -3756,50 +3756,7 @@ describe('useChatStream', () => {
       vi.useRealTimers()
     })
 
-    it('closes a native AskUserQuestion card after the fallback (no tool_result ever arrives)', () => {
-      // The answer to an ask card comes back as a chat message, so the call
-      // itself is never completed — without this fallback its card spins for
-      // the rest of the turn.
-      vi.useFakeTimers()
-      const options = createOptions()
-      const { connectStream } = useChatStream(options)
-      connectStream('test-session-1')
 
-      simulateWsEvent('tool_use', {
-        id: 'ask_1',
-        name: 'AskUserQuestion',
-        input: { questions: [{ question: 'Pick one', options: [{ label: 'A' }] }] },
-        done: false,
-      })
-      vi.advanceTimersByTime(31000)
-
-      const block = blockOf(options, 'ask_1')
-      expect(block?.done).toBe(true)
-      // Closed without a result — never a success.
-      expect(block?.status).toBe('interrupted')
-      vi.useRealTimers()
-    })
-
-    it('leaves an unanswered elicitation block alone past the fallback', () => {
-      // A live elicitation blocks the agent on the RPC: `done` only arrives once
-      // the user answers. Closing it flipped the card read-only and dropped every
-      // option click (issue #676).
-      vi.useFakeTimers()
-      const options = createOptions()
-      const { connectStream } = useChatStream(options)
-      connectStream('test-session-1')
-
-      simulateWsEvent('tool_use', {
-        id: 'elic_1',
-        name: 'AskUserQuestion',
-        input: { elicitationId: 'elic_1', questions: [{ question: 'Pick one', options: [{ label: 'A' }] }] },
-        done: false,
-      })
-      vi.advanceTimersByTime(31000)
-
-      expect(blockOf(options, 'elic_1')?.done, 'the card must stay answerable while the agent waits').toBe(false)
-      vi.useRealTimers()
-    })
   })
 
   describe('queue events (queue_drain / queue_cancel)', () => {
@@ -4432,20 +4389,20 @@ describe('final_blocks handover', () => {
     simulateWsEvent('stream_start', { message_id: 42 }, 'test-session-1', 42)
     simulateWsEvent(
       'content',
-      { content: '先说结论。\n<clawbench-ask-question>x</clawbench-ask-question>\n后面还有正文。' },
+      { content: '先说结论。\n中间还有一段正文。\n后面还有正文。' },
       'test-session-1',
       42,
     )
 
     const blocks = [
       { type: 'text', text: '先说结论。' },
-      { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', input: { questions: [] }, done: true },
+      { type: 'card', name: 'ask', id: 'card-1', input: { questions: [] }, done: true },
       { type: 'text', text: '后面还有正文。' },
     ]
     simulateWsEvent('final_blocks', { blocks }, 'test-session-1', 42)
 
     const msg = options.messages.value.find((m: any) => m.id === 42)!
-    expect(msg.blocks.map((b: any) => b.type)).toEqual(['text', 'tool_use', 'text'])
+    expect(msg.blocks.map((b: any) => b.type)).toEqual(['text', 'card', 'text'])
     expect(msg.blocks[0].text).toBe('先说结论。')
     expect(msg._blocksFinal).toBe(true)
     // Still streaming until the terminal event arrives; the content is already

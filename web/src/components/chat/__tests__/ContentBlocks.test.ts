@@ -6,7 +6,6 @@ import ContentBlocks from '@/components/chat/ContentBlocks.vue'
 import { apiGet } from '@/utils/api'
 import { store } from '@/stores/app.ts'
 import { localConfig } from '@/composables/useSettingsConfig'
-import { updateAskSubmitState, handleToolAction, restoreAskStatesInContainer, handleAskSupplementaryInput } from '@/utils/renderToolDetail.ts'
 import { registerRenderDecls, resolveToolDecl } from '@/utils/renderModule'
 import { invalidateRenderers } from '@/utils/renderers'
 
@@ -14,25 +13,7 @@ import { invalidateRenderers } from '@/utils/renderers'
 
 vi.mock('@/utils/renderToolDetail.ts', () => ({
   handleToolAction: vi.fn().mockReturnValue(false),
-  shouldAutoExpandTool: (name: string) => name === 'AskUserQuestion' || name === 'PermissionApproval',
-  updateAskSubmitState: vi.fn(),
-  // Answer-state plumbing: the component calls these from its input handler and
-  // its update hook. Default to "not an ask-card event" so the handler falls
-  // through to updateAskSubmitState, which the tests below assert on.
-  restoreAskStatesInContainer: vi.fn(),
-  handleAskSupplementaryInput: vi.fn().mockReturnValue(false),
-  classifyAskQuestionsInput: (input: any) => {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return 'empty'
-    const questions = input.questions
-    if (Array.isArray(questions)) {
-      if (questions.length === 0) return 'empty'
-      const renderable = questions.some((q: any) =>
-        (q && typeof q.question === 'string' && q.question.trim() !== '') || (Array.isArray(q?.options) && q.options.length > 0),
-      )
-      return renderable ? 'valid' : 'malformed'
-    }
-    return (Object.prototype.hasOwnProperty.call(input, 'questions') || Object.keys(input).length > 0) ? 'malformed' : 'empty'
-  },
+  shouldAutoExpandTool: () => false,
 }))
 
 vi.mock('@/utils/icons', () => ({
@@ -40,8 +21,6 @@ vi.mock('@/utils/icons', () => ({
     const map: Record<string, { icon: any; category: string }> = {
       Read: { icon: 'EyeIcon', category: 'file' },
       Bash: { icon: 'TerminalIcon', category: 'bash' },
-      AskUserQuestion: { icon: 'AskIcon', category: 'ask' },
-      PermissionApproval: { icon: 'ShieldIcon', category: 'permission' },
     }
     return map[name] || { icon: 'WrenchIcon', category: 'fallback' }
   },
@@ -121,15 +100,6 @@ vi.mock('@/utils/contentBlocks.ts', async (importOriginal) => ({
   },
   statusClass: (task: any) => `status-${task.status}`,
   statusLabel: (task: any, t: any) => task.status,
-  askQuestionSummary: (input: any) => input?.question || '',
-  extractAskQuestions: (input: any) => {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return []
-    const questions = input.questions
-    if (!Array.isArray(questions)) return []
-    return questions.filter((q: any) =>
-      (q && typeof q.question === 'string' && q.question.trim() !== '') || (Array.isArray(q?.options) && q.options.length > 0),
-    )
-  },
   blockKey: (msgId: any, bi: number) => `${msgId}:${bi}`,
   blockTaskKey: (msgId: any, bi: number) => `${msgId}-${bi}`,
   // extractSlashCommand / extractSkillCommand come from the real module via the
@@ -177,6 +147,15 @@ const i18n = createI18n({
           clawbench: 'ClawBench error',
           network: 'Network error',
         },
+      },
+      cards: {
+        dismiss: '忽略',
+        loading: '卡片加载中…',
+        fromApp: '来自应用 {app}',
+        rendererSource: '此渲染由应用 {app} 提供',
+        outcomeAnswered: '已回答',
+        outcomeExpired: '已过期',
+        outcomeCancelled: '已取消',
       },
     },
     tool: {
@@ -435,63 +414,9 @@ describe('ContentBlocks', () => {
       expect(detail.duration_ms).toBe(6784)
     })
 
-    it('emits toggle-tool on click for AskUserQuestion', async () => {
-      const wrapper = mountBlocks({
-        blocks: [{ type: 'tool_use', name: 'AskUserQuestion', done: true, status: 'success', id: 'tool-2', input: {} }],
-      })
 
-      await wrapper.find('.chat-card-strip').trigger('click')
 
-      expect(wrapper.emitted('toggle-tool')).toBeTruthy()
-    })
 
-    it('renders auto-expand detail for AskUserQuestion as a unified inline card', () => {
-      const wrapper = mountBlocks({
-        blocks: [{ type: 'tool_use', name: 'AskUserQuestion', done: true, status: 'success', id: 'tool-2', input: { question: 'Test?' } }],
-      })
-      // AskUserQuestion renders as ONE card (header strip + body), not a detached pill bar + box
-      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
-      expect(wrapper.find('.chat-card-strip').exists()).toBe(true)
-      expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
-    })
-
-    it('shows pending spinner on an unanswered PermissionApproval card and a green check when done', async () => {
-      const pending = mountBlocks({
-        blocks: [{
-          type: 'tool_use', name: 'PermissionApproval', done: false, status: '', id: 'perm-p',
-          input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
-        }],
-      })
-      expect(pending.find('.tool-spinner').exists()).toBe(true)
-      expect(pending.find('.tool-check').exists()).toBe(false)
-
-      const done = mountBlocks({
-        blocks: [{
-          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'success', id: 'perm-d',
-          input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
-        }],
-      })
-      expect(done.find('.tool-spinner').exists()).toBe(false)
-      expect(done.find('.tool-check').exists()).toBe(true)
-    })
-
-    it('opens the detail drawer when an approved permission pill is clicked', async () => {
-      const wrapper = mountBlocks({
-        blocks: [{
-          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'success', id: 'perm-ok',
-          output: 'Approved',
-          input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
-        }],
-      })
-      await nextTick()
-      await wrapper.find('.chat-tool-call').trigger('click')
-      // An approved permission is not an interactive card any more, so the
-      // click opens the drawer instead of the (no-op) inline toggle.
-      expect(wrapper.emitted('toggle-tool')).toBeFalsy()
-      const events = wrapper.emitted('show-tool-detail')
-      expect(events).toBeTruthy()
-      expect((events!.at(-1)![0] as any).tool_id).toBe('perm-ok')
-    })
 
     it('sets data-category on tool call', () => {
       const wrapper = mountBlocks({
@@ -500,32 +425,7 @@ describe('ContentBlocks', () => {
       expect(wrapper.find('.chat-tool-call').attributes('data-category')).toBe('file')
     })
 
-    it('suppresses pending spinner for malformed AskUserQuestion input (done=false shows check, not endless spinner)', () => {
-      // A leftover/malformed AskUserQuestion call (no valid questions array) can
-      // never be answered — treat it as done so the user does not see an endless
-      // spinner over an empty card (regression: msg 44577).
-      const wrapper = mountBlocks({
-        blocks: [{ type: 'tool_use', name: 'AskUserQuestion', done: false, status: '', id: 'ask-bad', input: { ask: '<item>broken</tool>' } }],
-      })
-      expect(wrapper.find('.chat-inline-card').exists()).toBe(true)
-      expect(wrapper.find('.tool-spinner').exists()).toBe(false)
-      expect(wrapper.find('.tool-check').exists()).toBe(true)
-    })
 
-    it('keeps pending spinner while a valid AskUserQuestion is waiting for a user answer', () => {
-      const wrapper = mountBlocks({
-        blocks: [{
-          type: 'tool_use',
-          name: 'AskUserQuestion',
-          done: false,
-          status: '',
-          id: 'ask-good',
-          input: { questions: [{ header: 'Choose', options: [{ label: 'A' }] }] },
-        }],
-      })
-      expect(wrapper.find('.tool-spinner').exists()).toBe(true)
-      expect(wrapper.find('.tool-check').exists()).toBe(false)
-    })
   })
 
   // ── Thinking blocks ──
@@ -1475,243 +1375,8 @@ describe('ContentBlocks', () => {
 })
 
 
-describe('handleToolDetailInput', () => {
-  beforeEach(() => {
-    vi.mocked(updateAskSubmitState).mockClear()
-  })
 
-  it('calls updateAskSubmitState when input event target is inside .ask-question-view', async () => {
-    const wrapper = mountBlocks({
-      blocks: [{
-        type: 'tool_use',
-        name: 'AskUserQuestion',
-        id: 'tu-1',
-        input: { questions: [{ header: 'Approach', options: [{ label: 'A' }, { label: 'B' }] }] },
-        done: true,
-        status: 'success',
-      }],
-      formatToolInput: () => '<div class="ask-question-view"><div class="ask-question-item"><div class="ask-question-option selected">A</div></div></div>',
-    })
-    await nextTick()
 
-    const toolDetail = wrapper.find('.tool-detail')
-    expect(toolDetail.exists()).toBe(true)
-
-    // Dispatch a native input event from within .ask-question-view
-    const askView = toolDetail.element.querySelector('.ask-question-view')
-    expect(askView).toBeTruthy()
-    const inputEl = document.createElement('input')
-    inputEl.className = 'ask-supplementary-input'
-    askView!.appendChild(inputEl)
-    inputEl.dispatchEvent(new Event('input', { bubbles: true }))
-    await nextTick()
-
-    expect(updateAskSubmitState).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not call updateAskSubmitState when no .ask-question-view ancestor', async () => {
-    const wrapper = mountBlocks({
-      blocks: [{
-        type: 'tool_use',
-        name: 'PermissionApproval',
-        id: 'tu-2',
-        input: { toolName: 'Bash', options: [{ label: 'Allow' }] },
-        done: true,
-        status: 'success',
-      }],
-    })
-    await nextTick()
-
-    const toolDetail = wrapper.find('.tool-detail')
-    if (toolDetail.exists()) {
-      const inputEl = document.createElement('input')
-      toolDetail.element.appendChild(inputEl)
-      inputEl.dispatchEvent(new Event('input', { bubbles: true }))
-      await nextTick()
-      expect(updateAskSubmitState).not.toHaveBeenCalled()
-    }
-  })
-})
-
-describe('AskUserQuestion card interactive dispatch', () => {
-  beforeEach(() => {
-    vi.mocked(handleToolAction).mockClear()
-    vi.mocked(handleToolAction).mockReturnValue(false)
-  })
-
-  it('dispatches option clicks to the action handler for a tool_use AskUserQuestion card (data-tool-name on the @click element)', async () => {
-    const wrapper = mountBlocks({
-      blocks: [{
-        type: 'tool_use',
-        name: 'AskUserQuestion',
-        id: 'ask-1',
-        input: { questions: [{ header: 'Approach', options: [{ label: 'A' }, { label: 'B' }] }] },
-        done: true,
-        status: 'success',
-      }],
-      formatToolInput: () => '<div class="ask-question-view"><div class="ask-question-item"><div class="ask-question-option" data-label="A">A</div></div></div>',
-    })
-    await nextTick()
-
-    const option = wrapper.find('.ask-question-option')
-    expect(option.exists()).toBe(true)
-    await option.trigger('click')
-
-    expect(handleToolAction).toHaveBeenCalled()
-    const [name, event] = handleToolAction.mock.calls[0]
-    expect(name).toBe('AskUserQuestion')
-    expect((event.target as HTMLElement).classList.contains('ask-question-option')).toBe(true)
-  })
-
-})
-
-describe('ContentBlocks — multiple ask cards merged into one', () => {
-  // Mimic the real renderAskUserQuestion shape closely enough to catch the bugs
-  // that matter: valid input renders one .ask-question-item per question, a
-  // malformed input renders the invalid-format notice, and empty renders the
-  // neutral placeholder. Echoing only `questions` would hide a destroyed notice.
-  const echoFormat = vi.fn((input: any) => {
-    const questions = input?.questions
-    if (!Array.isArray(questions) || questions.length === 0) {
-      if (input && typeof input === 'object' && Object.keys(input).length > 0) {
-        return '<div class="ask-question-view ask-invalid"><div class="ask-question-empty">invalid format</div></div>'
-      }
-      return '<div class="ask-question-view"><div class="ask-question-empty">no questions</div></div>'
-    }
-    const items = questions.map((q: any) => `<div class="ask-question-item"><span class="ask-question-text">${q.question}</span></div>`).join('')
-    return `<div class="ask-question-view">${items}<button class="ask-question-submit" disabled>Submit</button></div>`
-  })
-
-  it('renders ONE merged card (not one per call) when a message has multiple AskUserQuestion calls', () => {
-    const wrapper = mountBlocks({
-      blocks: [
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', done: true, input: { questions: [{ question: 'Q1', options: [{ label: 'A' }] }] } },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-2', done: true, input: { questions: [{ question: 'Q2', options: [{ label: 'B' }] }] } },
-      ],
-      formatToolInput: echoFormat,
-    })
-    // Only the first card survives (anchor); the second is absorbed.
-    expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(1)
-    // The single card body carries BOTH questions so one submit answers all.
-    const items = wrapper.findAll('.ask-question-item')
-    expect(items).toHaveLength(2)
-    expect(wrapper.html()).toContain('Q1')
-    expect(wrapper.html()).toContain('Q2')
-  })
-
-  it('does NOT merge when the message has a single AskUserQuestion card', () => {
-    const wrapper = mountBlocks({
-      blocks: [
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', done: true, input: { questions: [{ question: 'OnlyQ', options: [{ label: 'A' }] }] } },
-      ],
-      formatToolInput: echoFormat,
-    })
-    expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(1)
-    expect(wrapper.findAll('.ask-question-item')).toHaveLength(1)
-  })
-
-  it('renders one card per answerable ask block plus the malformed card notice, and never duplicates the merged body', () => {
-    // Two valid asks + one malformed ask. The malformed block must NOT be handed
-    // the merged questions — it keeps its own invalid-format notice. The merged
-    // card is the only card carrying the two questions, and it is the only
-    // submit-capable card.
-    const wrapper = mountBlocks({
-      blocks: [
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', done: true, input: { questions: [{ question: 'ValidQ1', options: [{ label: 'A' }] }] } },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-2', done: true, input: { questions: [{ question: 'ValidQ2', options: [{ label: 'B' }] }] } },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-bad', done: true, input: { ask: '<item>broken</tool>' } },
-      ],
-      formatToolInput: echoFormat,
-    })
-    // The malformed card still renders (its own invalid notice), so 2 cards total.
-    expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(2)
-    // Exactly ONE card holds the merged questions (2 items); the malformed one has none.
-    const mergedViews = wrapper.findAll('.ask-question-view').filter(v => v.findAll('.ask-question-item').length > 0)
-    expect(mergedViews).toHaveLength(1)
-    expect(mergedViews[0].findAll('.ask-question-item')).toHaveLength(2)
-    // The malformed card's notice survives.
-    expect(wrapper.html()).toContain('invalid format')
-    // Only the merged card has a submit button (no duplicate send surface).
-    expect(wrapper.findAll('.ask-question-submit')).toHaveLength(1)
-  })
-
-  it('does not merge when the only other ask call is malformed (single valid card stays standalone)', () => {
-    // A malformed (unanswerable) call must not count as a second card.
-    const wrapper = mountBlocks({
-      blocks: [
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-good', done: true, input: { questions: [{ question: 'ValidQ', options: [{ label: 'A' }] }] } },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-bad', done: true, input: { ask: '<item>broken</tool>' } },
-      ],
-      formatToolInput: echoFormat,
-    })
-    // Valid card is NOT merged (single question), malformed card keeps its notice.
-    const mergedViews = wrapper.findAll('.ask-question-view').filter(v => v.findAll('.ask-question-item').length > 0)
-    expect(mergedViews).toHaveLength(1)
-    expect(mergedViews[0].findAll('.ask-question-item')).toHaveLength(1)
-    expect(wrapper.html()).toContain('ValidQ')
-    expect(wrapper.html()).toContain('invalid format')
-  })
-
-  it('keeps a still-loading ask block pending instead of duplicating the merged body', () => {
-    // A third ask still streaming (done=false, empty input) must not be handed
-    // the merged questions; it keeps its own pending spinner.
-    const wrapper = mountBlocks({
-      blocks: [
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', done: true, input: { questions: [{ question: 'ValidQ1', options: [{ label: 'A' }] }] } },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-2', done: true, input: { questions: [{ question: 'ValidQ2', options: [{ label: 'B' }] }] } },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-pending', done: false, input: {} },
-      ],
-      formatToolInput: echoFormat,
-    })
-    const mergedViews = wrapper.findAll('.ask-question-view').filter(v => v.findAll('.ask-question-item').length > 0)
-    expect(mergedViews).toHaveLength(1)
-    expect(mergedViews[0].findAll('.ask-question-item')).toHaveLength(2)
-    // The still-loading card shows a spinner and no green check of its own.
-    const cards = wrapper.findAll('.tool-detail.chat-inline-card')
-    const pendingCard = cards.find(c => c.find('.tool-spinner').exists())
-    expect(pendingCard).toBeTruthy()
-    expect(pendingCard!.find('.tool-check').exists()).toBe(false)
-  })
-
-  it('does not merge a top-level ask card with a sub-agent ask card (group boundary)', () => {
-    // A sub-agent's question renders nested under its Agent group; the main
-    // agent's card must stay a standalone single card.
-    const wrapper = mountBlocks({
-      blocks: [
-        { type: 'tool_use', name: 'Agent', id: 'call_p', done: true, input: {} },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-sub', done: true, parent_tool_call_id: 'call_p', input: { questions: [{ question: 'SubQ', options: [{ label: 'S' }] }] } },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-main', done: true, input: { questions: [{ question: 'MainQ', options: [{ label: 'M' }] }] } },
-      ],
-      formatToolInput: echoFormat,
-    })
-    // The sub-agent's card is skipped from the flat stream (child block), so the
-    // main agent renders exactly one standalone card with its own single question.
-    const mainCard = wrapper.findAll('.tool-detail.chat-inline-card')
-    expect(mainCard).toHaveLength(1)
-    expect(mainCard[0].html()).toContain('MainQ')
-    expect(mainCard[0].html()).not.toContain('SubQ')
-  })
-
-  it('merges a sub-agent’s own multiple ask cards within its nested instance', () => {
-    // Complementary to the boundary test: inside a sub-agent group, its own two
-    // ask cards merge into one — the nested instance performs its own merge.
-    const wrapper = mountBlocks({
-      blocks: [
-        { type: 'tool_use', name: 'Agent', id: 'call_p', done: true, input: {} },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'sub-1', done: true, parent_tool_call_id: 'call_p', input: { questions: [{ question: 'SubQ1', options: [{ label: 'A' }] }] } },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'sub-2', done: true, parent_tool_call_id: 'call_p', input: { questions: [{ question: 'SubQ2', options: [{ label: 'B' }] }] } },
-      ],
-      expandedTools: { 'subagent-call_p': true },
-      formatToolInput: echoFormat,
-    })
-    const group = wrapper.find('.subagent-group')
-    expect(group.exists()).toBe(true)
-    // One merged card inside the group, carrying both sub-agent questions.
-    const mergedViews = group.findAll('.ask-question-view').filter(v => v.findAll('.ask-question-item').length > 0)
-    expect(mergedViews).toHaveLength(1)
-    expect(mergedViews[0].findAll('.ask-question-item')).toHaveLength(2)
-  })
-})
 
 describe('ContentBlocks — sub-agent grouping', () => {
   it('merges the group into the Agent pill (one row, not two stacked bars)', () => {
@@ -2382,199 +2047,8 @@ describe('ContentBlocks — Agent card member titles', () => {
   })
 })
 
-// ── Ask-card identity (data-ask-key) ──
-//
-// Every ask card must carry an askKey. Without it the card body — rendered
-// through v-html — has no identity, so restoreAskStateFromStore cannot find the
-// user's stored answer and the card comes back blank after a re-render. These
-// tests pin the key at each of the four render sites; dropping the askKey from
-// any one of them makes exactly one of these tests fail.
-describe('AskUserQuestion card identity', () => {
-  it('passes a tool-scoped askKey for a single tool_use card', async () => {
-    const formatToolInput = vi.fn(() => '<div class="ask-question-view"></div>')
-    mountBlocks({
-      sessionId: 'sess-1',
-      blocks: [{
-        type: 'tool_use',
-        name: 'AskUserQuestion',
-        id: 'ask-abc',
-        input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] },
-        done: true,
-        status: 'success',
-      }],
-      formatToolInput,
-    })
-    await nextTick()
 
-    expect(formatToolInput).toHaveBeenCalledWith(
-      expect.objectContaining({ questions: expect.any(Array) }),
-      'AskUserQuestion',
-      expect.objectContaining({ askKey: 'sess-1|tool:ask-abc' }),
-    )
-  })
 
-  it('keys the merged card by message, not by the anchor block', async () => {
-    // Two answerable ask blocks in one message merge into a single card whose
-    // question set spans both. Keying it by the anchor's tool id would make the
-    // stored answer depend on which block happened to render first.
-    const formatToolInput = vi.fn(() => '<div class="ask-question-view"></div>')
-    mountBlocks({
-      sessionId: 'sess-1',
-      blocks: [
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', input: { questions: [{ header: 'Q1', options: [{ label: 'A' }] }] }, done: true, status: 'success' },
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-2', input: { questions: [{ header: 'Q2', options: [{ label: 'B' }] }] }, done: true, status: 'success' },
-      ],
-      formatToolInput,
-    })
-    await nextTick()
-
-    const keys = formatToolInput.mock.calls
-      .map((c: any[]) => (c[2] as any)?.askKey)
-      .filter(Boolean)
-    expect(keys).toContain('sess-1|msg:msg-1')
-  })
-
-  it('falls back to a positional key when a tool block carries no id', async () => {
-    // Slim blocks loaded before their input is fetched have no id yet. The card
-    // must still be keyed (and stay keyed consistently) rather than lose its
-    // identity entirely.
-    const formatToolInput = vi.fn(() => '<div class="ask-question-view"></div>')
-    mountBlocks({
-      sessionId: 'sess-1',
-      blocks: [{ type: 'tool_use', name: 'AskUserQuestion', input: {}, done: true, status: 'success' }],
-      formatToolInput,
-    })
-    await nextTick()
-
-    const keys = formatToolInput.mock.calls
-      .map((c: any[]) => (c[2] as any)?.askKey)
-      .filter(Boolean)
-    expect(keys.length).toBeGreaterThan(0)
-    expect(keys[0]).toMatch(/^sess-1\|tool:/)
-  })
-})
-
-// ── Ask-card restore hook ──
-//
-// The v-html body is rebuilt whenever the rendered string changes (a loadHistory
-// reload after switching tabs/backgrounding, a merged-card flip, a list
-// remount), which discards the user's selection/note/submitted flag. The
-// component re-applies the stored answer on every update. These tests pin that
-// the hook runs and that it is wired to the component's own root, so the fix
-// cannot be silently removed.
-describe('AskUserQuestion restore hook', () => {
-  it('re-applies stored answers after the component updates', async () => {
-    const restoreSpy = vi.mocked(restoreAskStatesInContainer)
-    restoreSpy.mockClear()
-
-    const wrapper = mountBlocks({
-      blocks: [{
-        type: 'tool_use',
-        name: 'AskUserQuestion',
-        id: 'ask-1',
-        input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] },
-        done: true,
-        status: 'success',
-      }],
-    })
-    await nextTick()
-
-    // A re-render — exactly what a reload/remount causes.
-    await wrapper.setProps({ msgIndex: 3 })
-    await nextTick()
-
-    expect(restoreSpy).toHaveBeenCalled()
-  })
-
-  it('passes the component root so the hook can find the cards it owns', async () => {
-    const restoreSpy = vi.mocked(restoreAskStatesInContainer)
-    restoreSpy.mockClear()
-
-    const wrapper = mountBlocks({
-      blocks: [{ type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] }, done: true, status: 'success' }],
-    })
-    await nextTick()
-    await wrapper.setProps({ msgIndex: 5 })
-    await nextTick()
-
-    expect(restoreSpy).toHaveBeenCalled()
-    const arg = restoreSpy.mock.calls[restoreSpy.mock.calls.length - 1][0] as HTMLElement
-    // The root carries .content-blocks — a wrong element would leave the cards
-    // outside the searched subtree and restore nothing.
-    expect(arg?.classList?.contains('content-blocks')).toBe(true)
-  })
-
-  it('routes supplementary input through the ask handler before the fallback', async () => {
-    const suppSpy = vi.mocked(handleAskSupplementaryInput)
-    suppSpy.mockClear()
-    suppSpy.mockReturnValue(true)
-    const submitSpy = vi.mocked(updateAskSubmitState)
-    submitSpy.mockClear()
-
-    const wrapper = mountBlocks({
-      blocks: [{ type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] }, done: true, status: 'success' }],
-      formatToolInput: () => '<div class="ask-question-view"><input class="ask-supplementary-input" /></div>',
-    })
-    await nextTick()
-
-    const inputEl = wrapper.element.querySelector('.ask-supplementary-input') as HTMLInputElement
-    inputEl.dispatchEvent(new Event('input', { bubbles: true }))
-    await nextTick()
-
-    // The ask handler persists the note; the generic fallback must not also run.
-    expect(suppSpy).toHaveBeenCalled()
-    expect(submitSpy).not.toHaveBeenCalled()
-
-    suppSpy.mockReturnValue(false)
-  })
-})
-
-// ── Restore on MOUNT, not just on update ──
-//
-// ChatMessageList binds :key="listKey" (sessionId|msgs.length|first|last), so a
-// new message arriving — e.g. a reply that lands while the app is backgrounded —
-// remounts the entire list. Every ContentBlocks instance is then MOUNTED FRESH,
-// and onUpdated does NOT fire on initial mount. An AskUserQuestion card carries
-// its input inline (interactive tool), so nothing triggers a later update
-// either: relying on onUpdated alone left the restored answer unapplied.
-//
-// Found by end-to-end testing against a real browser — the update-only unit
-// tests below all passed while the user-visible bug remained.
-describe('AskUserQuestion restore on mount', () => {
-  it('applies stored answers to a freshly mounted card (list remount path)', async () => {
-    const restoreSpy = vi.mocked(restoreAskStatesInContainer)
-    restoreSpy.mockClear()
-
-    mountBlocks({
-      blocks: [{
-        type: 'tool_use',
-        name: 'AskUserQuestion',
-        id: 'ask-1',
-        input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] },
-        done: true,
-        status: 'success',
-      }],
-    })
-    await nextTick()
-
-    // A fresh mount must restore too — this is the path a list remount takes.
-    expect(restoreSpy).toHaveBeenCalled()
-  })
-
-  it('passes the component root on the mount path as well', async () => {
-    const restoreSpy = vi.mocked(restoreAskStatesInContainer)
-    restoreSpy.mockClear()
-
-    const wrapper = mountBlocks({
-      blocks: [{ type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] }, done: true, status: 'success' }],
-    })
-    await nextTick()
-
-    expect(restoreSpy).toHaveBeenCalled()
-    const arg = restoreSpy.mock.calls[restoreSpy.mock.calls.length - 1][0] as HTMLElement
-    expect(arg?.classList?.contains('content-blocks')).toBe(true)
-  })
-})
 
 // ── Streaming render cost: child-block skip + incremental HTML cache ──
 //
@@ -2881,15 +2355,6 @@ describe('static block cache scope', () => {
 //
 // The card must therefore be derivable from the block itself, not from a side
 // table that another path can clear.
-// ── The same card in two shapes must not be listed twice ──
-//
-// Finalize converts a `<clawbench-ask-question>` text block into an
-// AskUserQuestion tool block, but the LIVE bubble keeps the original text (the
-// converted blocks are never re-sent over the WS stream). The post-done
-// loadHistory merges the DB row into that live bubble, so for one render the
-// message holds BOTH shapes — and the merged ask card listed every question
-// twice until the next rebuild replaced the bubble with the DB row ("有时候会
-// 重复，但会自己恢复").
 // ── Path verification survives a cache hit ──
 //
 // `data-path-type` is applied ONLY by verifyFilePaths mutating the live DOM —
@@ -3936,37 +3401,7 @@ describe('compact tool calls', () => {
     expect(wrapper.find('.chat-tool-group-strip .tool-summary').text()).toBe('Bash · npm test')
   })
 
-  it('never folds an interactive card or an Agent card with a sub-agent group', async () => {
-    const ask = {
-      type: 'tool_use', name: 'AskUserQuestion', id: 'ask1', done: true,
-      input: { questions: [{ question: 'Pick one', options: [{ label: 'A' }] }] },
-    }
-    const wrapper = mountBlocks({
-      blocks: [tool('Read', 't1'), tool('Bash', 't2'), ask],
-    })
-    await nextTick()
-    // The two plain tools fold; the ask card renders on its own.
-    expect(wrapper.find('[data-tool-group]').attributes('data-tool-count')).toBe('2')
-    expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
-  })
 
-  it('folds an approved permission request into the run, like any other tool call', async () => {
-    // An approved (or auto-approved) request is settled work. It must join the
-    // compact run; only a request still waiting for an answer stays out as a
-    // standalone card.
-    const approved = {
-      type: 'tool_use', name: 'PermissionApproval', id: 'perm1', done: true, status: 'success',
-      output: 'Approved', summary: 'npm test',
-      input: { toolName: 'Bash', toolInput: '{"command":"npm test"}', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
-    }
-    const wrapper = mountBlocks({
-      toolCallSummary: (b: any) => b?.summary || '',
-      blocks: [tool('Read', 't1'), approved],
-    })
-    await nextTick()
-    expect(wrapper.find('[data-tool-group]').attributes('data-tool-count')).toBe('2')
-    expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
-  })
 
 })
 
@@ -4053,22 +3488,29 @@ describe('ContentBlocks — 内置任务卡的 card 块', () => {
 //   tool:* 缺省 expand（一行胶囊 → 抽屉），card:* 缺省 inline（标题条 + 正文）。
 // 设计文档：「呈现方式（presentation）：由声明决定，不由模块决定」。
 describe('ContentBlocks — 呈现方式由声明决定', () => {
-  it('声明写 inline 的工具走内联卡（AskUserQuestion）', () => {
+  it('声明写 inline 的工具走内联卡', () => {
+    // 平台自己那张提问卡（AskUserQuestion）已经不在了，这里用一个应用声明的
+    // 内联渲染器来验证这条通用规则。
+    registerRenderDecls([{
+      bindings: ['tool:AcmeInline'],
+      presentation: 'inline',
+      mount: (el: HTMLElement) => { el.innerHTML = '<div class="acme-body">hi</div>' },
+    }])
     const wrapper = mountBlocks({
-      blocks: [{ type: 'tool_use', name: 'AskUserQuestion', done: true, status: 'success', id: 'ask-1', input: { questions: [{ question: 'Q' }] } }],
+      blocks: [{ type: 'tool_use', name: 'AcmeInline', done: true, status: 'success', id: 'inl-1', input: { q: 'Q' } }],
     })
     expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
     expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
   })
 
   it('把那条声明的 presentation 换成 expand，它就不再走内联卡分支', () => {
-    const original = resolveToolDecl('AskUserQuestion')
+    const original = resolveToolDecl('AcmeInline')
     expect(original?.presentation).toBe('inline')
     // 同一个绑定、同一个渲染函数，只把呈现方式换成 expand：外形就换了。
     registerRenderDecls([{ ...original!, presentation: 'expand' }])
     try {
       const wrapper = mountBlocks({
-        blocks: [{ type: 'tool_use', name: 'AskUserQuestion', done: true, status: 'success', id: 'ask-2', input: {} }],
+        blocks: [{ type: 'tool_use', name: 'AcmeInline', done: true, status: 'success', id: 'inl-2', input: {} }],
       })
       expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
       expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
@@ -4076,6 +3518,63 @@ describe('ContentBlocks — 呈现方式由声明决定', () => {
     } finally {
       registerRenderDecls([original!])
     }
+  })
+
+  it('内联卡点标题条发出 toggle-tool，而不是打开抽屉', async () => {
+    registerRenderDecls([{
+      bindings: ['tool:AcmeInline'],
+      presentation: 'inline',
+      mount: (el: HTMLElement) => { el.innerHTML = '<div class="acme-body">hi</div>' },
+    }])
+    const wrapper = mountBlocks({
+      blocks: [{ type: 'tool_use', name: 'AcmeInline', done: true, status: 'success', id: 'inl-3', input: {} }],
+    })
+    await wrapper.find('.chat-card-strip').trigger('click')
+    expect(wrapper.emitted('toggle-tool')).toBeTruthy()
+  })
+})
+
+// ── 弹层卡（dialog 呈现）──
+//
+// 阻塞式确认 / 阻塞式提问（ACP 表单）在等待期间由所属会话的弹层呈现，消息流里
+// 不画；结清（结算 / 过期 / 取消）之后，流里留一行记录，点开是只读的卡片。
+describe('ContentBlocks — dialog 呈现的卡片块', () => {
+  const askCard = (state?: string) => ({
+    type: 'card',
+    id: 'elic_1',
+    name: 'ask',
+    presentation: 'dialog',
+    channel: 'waiter',
+    text: '等待你的回答',
+    input: { questions: [{ id: 'q0', question: '部署方式？', options: [{ label: 'Docker' }] }] },
+    ...(state ? { state } : {}),
+  })
+
+  it('还在等待时消息流里什么都不画（弹层负责）', () => {
+    const wrapper = mountBlocks({ blocks: [askCard()] })
+    expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
+    expect(wrapper.find('.card-host').exists()).toBe(false)
+  })
+
+  it('结清后在流里留一行记录并写出结果', () => {
+    const wrapper = mountBlocks({ blocks: [askCard('settled')] })
+    const pill = wrapper.find('.chat-tool-call')
+    expect(pill.exists()).toBe(true)
+    expect(pill.attributes('data-card-tag')).toBe('ask')
+    expect(pill.find('.tool-summary').text()).toBe('已回答')
+  })
+
+  it('过期与取消各有各的结果文案', () => {
+    expect(mountBlocks({ blocks: [askCard('expired')] }).find('.tool-summary').text()).toBe('已过期')
+    expect(mountBlocks({ blocks: [askCard('cancelled')] }).find('.tool-summary').text()).toBe('已取消')
+  })
+
+  it('点这一行把卡片交给抽屉（只读地看回问题与答案）', async () => {
+    const wrapper = mountBlocks({ blocks: [askCard('settled')], sessionId: 'sess-1' })
+    await wrapper.find('.chat-tool-call').trigger('click')
+    const detail = wrapper.emitted('show-tool-detail')![0][0] as any
+    expect(detail.card.block.id).toBe('elic_1')
+    expect(detail.card.sessionId).toBe('sess-1')
   })
 })
 

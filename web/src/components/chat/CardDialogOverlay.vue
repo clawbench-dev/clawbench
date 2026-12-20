@@ -7,7 +7,9 @@
     @close="dismiss"
   >
     <div v-if="card" class="card-dialog">
-      <ConfirmCard :card="card" :on-answer="submit" />
+      <ConfirmCard v-if="card.tag === 'confirm'" :card="card" :on-answer="submit" />
+      <!-- 阻塞式提问（ACP 表单）：同一张 ask 卡，只是不画在消息流里，弹在这里。 -->
+      <AskCard v-else :questions="askQuestions" :state="''" :on-answer="submit" />
     </div>
     <template #footer>
       <button type="button" class="fbtn card-dialog__later" @click="dismiss">{{ t('cardConfirm.later') }}</button>
@@ -42,6 +44,7 @@ import { useI18n } from 'vue-i18n'
 import { ShieldAlert } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import ConfirmCard from '@/components/chat/ConfirmCard.vue'
+import AskCard, { type AskQuestion } from '@/components/chat/AskCard.vue'
 import {
   answerPendingCard,
   dropPendingCard,
@@ -57,13 +60,22 @@ const props = defineProps<{ sessionId: string }>()
 
 const { t } = useI18n()
 
-/** 能在这个弹层里作答的卡片类型（提问卡的 dialog 呈现留给 ACP 阻塞提问）。 */
-const ANSWERABLE_TAGS = new Set(['confirm'])
+/**
+ * 能在这个弹层里作答的卡片类型：`confirm`（需确认的工具调用 / ACP 权限请求）
+ * 与 `ask`（阻塞式 ACP 表单提问）。模型写的 ask 卡是 inline 呈现，不走这里。
+ */
+const ANSWERABLE_TAGS = new Set(['confirm', 'ask'])
 
 const cards = computed<PendingCard[]>(() =>
   pendingCardsOf(props.sessionId).filter((c) => ANSWERABLE_TAGS.has(c.tag)),
 )
 const card = computed<PendingCard | null>(() => cards.value[0] ?? null)
+/** ask 卡的问题列表（数据的形状就是 ask 卡的 questions）。 */
+const askQuestions = computed<AskQuestion[]>(() => {
+  const raw = card.value?.data?.questions
+  if (!Array.isArray(raw)) return []
+  return (raw as AskQuestion[]).filter((q) => !!q && typeof q.id === 'string' && q.id !== '')
+})
 /** 本地收起弹层（不代答）；换会话或换卡自动恢复。 */
 const dismissed = ref(false)
 const open = computed(() => !!card.value && !dismissed.value)

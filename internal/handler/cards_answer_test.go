@@ -110,6 +110,53 @@ func TestServeCardAnswerConfirmDoesNotSendMessage(t *testing.T) {
 	assert.Empty(t, queued, "a waiter card must not send a chat message")
 }
 
+// An `ask` card can be registered on the waiter channel too (a blocking ACP
+// form elicitation): its declaration says channel "message", but the instance
+// is a waiter card, so answering it must WAKE the caller — not also send the
+// text as a user message. The channel is read from the instance, not the spec.
+func TestServeCardAnswerWaiterAskCardAwakesCallerOnly(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "T", "", "", "default", "chat")
+	require.NoError(t, err)
+	service.TrySetSessionRunning(sessionID)
+	t.Cleanup(func() { service.SetSessionRunning(sessionID, false) })
+	cardreq.Default().ResetForTest()
+	t.Cleanup(cardreq.Default().ResetForTest)
+
+	askData := map[string]any{"questions": []any{map[string]any{
+		"id": "q0", "question": "部署方式", "multiSelect": false,
+		"options": []any{map[string]any{"label": "Docker"}, map[string]any{"label": "二进制"}},
+	}}}
+	cardID, outcome, err := cardreq.Default().Open(cardreq.OpenRequest{
+		SessionID: sessionID, CardID: "elic_1", Tag: "ask",
+		Title: "部署方式", Data: askData, Channel: "waiter",
+	})
+	require.NoError(t, err)
+
+	resp := postCardAnswer(t, env.ProjectDir, map[string]any{
+		"sessionId": sessionID,
+		"cardId":    cardID,
+		"answers":   []map[string]any{{"id": "q0", "selected": []string{"Docker"}}},
+	})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	// The waiter receives the answer...
+	select {
+	case res := <-outcome:
+		assert.Equal(t, cardreq.StateSettled, res.State)
+		require.Len(t, res.Answers, 1)
+		assert.Equal(t, []string{"Docker"}, res.Answers[0].Selected)
+	default:
+		t.Fatal("the waiter must be woken by the answer")
+	}
+	// ...and no user message is sent (it would queue behind the blocked turn).
+	queued, err := service.GetQueuedMessages(sessionID)
+	require.NoError(t, err)
+	assert.Empty(t, queued, "a waiter ask card must not send a chat message")
+}
+
 func TestServeCardAnswerRejectsBadBatches(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()

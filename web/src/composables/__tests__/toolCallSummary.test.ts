@@ -23,44 +23,6 @@ describe('toolCallSummary', () => {
     expect(toolCallSummary({} as any)).toBe('')
   })
 
-  // ── AskUserQuestion ──
-  it('shows question header for AskUserQuestion', () => {
-    expect(toolCallSummary({
-      name: 'AskUserQuestion',
-      input: { questions: [{ header: 'Choose approach', question: 'Which one?' }] },
-    })).toBe('Choose approach')
-  })
-
-  it('shows question text when header is missing', () => {
-    expect(toolCallSummary({
-      name: 'AskUserQuestion',
-      input: { questions: [{ question: 'Which approach to use?' }] },
-    })).toBe('Which approach to use?')
-  })
-
-  it('shows full question text without truncation', () => {
-    const longQuestion = 'A'.repeat(70)
-    const result = toolCallSummary({
-      name: 'AskUserQuestion',
-      input: { questions: [{ question: longQuestion }] },
-    })
-    expect(result).toBe(longQuestion)
-  })
-
-  it('AskUserQuestion with empty questions array returns empty', () => {
-    expect(toolCallSummary({
-      name: 'AskUserQuestion',
-      input: { questions: [] },
-    })).toBe('')
-  })
-
-  it('AskUserQuestion is case-insensitive', () => {
-    expect(toolCallSummary({
-      name: 'askuserquestion',
-      input: { questions: [{ header: 'Pick' }] },
-    })).toBe('Pick')
-  })
-
   // ── Description priority ──
   it('prefers description over file_path', () => {
     expect(toolCallSummary({
@@ -288,17 +250,7 @@ describe('toolCallSummary', () => {
 // 覆盖顺序 (design 「覆盖顺序」): the declaration's `summary` rule runs BEFORE
 // the backend's pre-extracted `block.summary`; the generic chain stays last.
 describe('toolCallSummary — declared summary outranks block.summary', () => {
-  it('AskUserQuestion / PermissionApproval / TaskUpdate use their declared rule', () => {
-    expect(toolCallSummary({
-      name: 'AskUserQuestion',
-      summary: 'backend summary',
-      input: { questions: [{ header: 'Pick one' }] },
-    })).toBe('Pick one')
-    expect(toolCallSummary({
-      name: 'PermissionApproval',
-      summary: 'backend summary',
-      input: { toolName: 'Bash', toolInput: '{"command":"npm test"}' },
-    })).toBe('npm test')
+  it('TaskUpdate uses its declared rule', () => {
     expect(toolCallSummary({
       name: 'TaskUpdate',
       summary: 'backend summary',

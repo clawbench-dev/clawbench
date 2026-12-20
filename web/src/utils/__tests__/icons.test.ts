@@ -6,12 +6,12 @@ describe('TOOL_ICONS', () => {
   it('has an entry for every known tool name', () => {
     const expectedTools = [
       'Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'WebSearch', 'WebFetch',
-      'Agent', 'Task', 'Skill', 'AskUserQuestion', 'TaskCreate', 'TaskUpdate',
+      'Agent', 'Task', 'Skill', 'TaskCreate', 'TaskUpdate',
       'TaskList', 'TaskGet', 'TaskStop', 'TaskOutput', 'EnterPlanMode', 'ExitPlanMode',
       'LS', 'PowerShell', 'SendMessage', 'NotebookEdit', 'TodoWrite', 'LSP',
       'ImageGen', 'EnterWorktree', 'LeaveWorktree', 'ComputerUse', 'TeamCreate',
       'TeamDelete', 'WeChatReply', 'WeComReply', 'save_memory', 'DeepThink',
-      'StructuredOutput', 'SkillManage', 'Monitor', 'PermissionApproval',
+      'StructuredOutput', 'SkillManage', 'Monitor',
       'MultiEdit', 'TodoRead', 'Git',
     ]
     for (const name of expectedTools) {

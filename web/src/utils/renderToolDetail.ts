@@ -7,8 +7,7 @@
 // registry + directory discovery: utils/renderModule.ts) and only DISPATCHED
 // here, so every module/component/test that imports from this file keeps working
 // unchanged. What stays: the tool_use renderer table, the JSON fallback, the
-// annotation pass, and the re-exports of the ask-card API (its DOM state machine
-// lives with the question declaration in chatRenderers/question/state.ts).
+// annotation pass.
 
 import { gt } from '@/composables/useLocale'
 import { COPY_ICON_SVG, copyWithFlash } from '@/utils/copyButton.ts'
@@ -25,7 +24,6 @@ import {
   PERMISSION_OK_ICON_SVG,
   PERMISSION_DENY_ICON_SVG,
   type ToolInput,
-  classifyAskQuestionsInput,
   renderJsonFallback,
   renderSmartOutput,
   annotateAndCollectHtml,
@@ -57,12 +55,6 @@ export { verifyToolOutputAnnotations } from '@/utils/toolRenderKit.ts'
 // Exported for reuse by ToolDetailDrawer.vue (avoid duplicating SVG constants)
 export { COPY_ICON_SVG, WRAP_ICON_SVG, PERMISSION_OK_ICON_SVG, PERMISSION_DENY_ICON_SVG }
 
-// The ask-question input classifier and its result kind are needed by the
-// AskUserQuestion declaration too, so the implementation lives in the kit and is
-// re-exported here under the same names.
-export type { AskQuestionInputKind } from '@/utils/toolRenderKit.ts'
-export { classifyAskQuestionsInput }
-
 // ────────────────────────────────────────────────────────────
 // Tool registries (renderer + action handler + auto-expand)
 // ────────────────────────────────────────────────────────────
@@ -85,9 +77,8 @@ export type ToolActionHandler = (
   event: Event,
   /**
    * Forward an event to the host component. `payload` is the event's primary
-   * value; `detail` carries an optional secondary value — currently the ask
-   * card key an answer came from, so a failed send can revert its submitted
-   * flag (see revertAskSubmission).
+   * value; `detail` carries an optional secondary value (a renderer that has
+   * more than one thing to report for one click).
    */
   emit: (type: string, payload?: unknown, detail?: unknown) => void
 ) => boolean
@@ -264,19 +255,3 @@ for (const decl of renderDecls()) {
     if (decl.onAction) registerToolActionHandler(toolName, decl.onAction)
   }
 }
-
-// ── Ask-card API (lives with the question declaration) ──
-//
-// The DOM state machine and click handler moved to
-// chatRenderers/question/state.ts; re-exported here under the same names so
-// every existing importer and test keeps working. The click handler reaches the
-// action registry through the loop above (`onAction` on the declaration).
-export {
-  hasRenderableAskQuestions,
-  restoreAskStateFromStore,
-  restoreAskStatesInContainer,
-  revertAskSubmission,
-  updateAskSubmitState,
-  handleAskSubmitShortcut,
-  handleAskSupplementaryInput,
-} from '@/chatRenderers/question/state.ts'

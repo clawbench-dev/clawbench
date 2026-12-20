@@ -29,15 +29,6 @@ export interface ToolBlockCtx {
   done?: boolean
   status?: string
   output?: string
-  /**
-   * Stable identity of the ask card this input belongs to, written into the
-   * rendered markup as `data-ask-key`. The card body is rendered through
-   * `v-html`, so without a key there is no way to associate a freshly-rebuilt
-   * card with the answer state the user already entered (see
-   * askQuestionState.ts). Callers that render an AskUserQuestion card must
-   * supply it; other tools ignore it.
-   */
-  askKey?: string
 }
 
 /**
@@ -149,14 +140,6 @@ export interface ToolRenderItem {
   summary: string
   /** The tool's input object (empty object when it has none yet). */
   data: Record<string, unknown>
-  /**
-   * Whether `data` is a real input object (false for a slim/skeleton block
-   * that has not loaded its input yet). The built-in string adapter uses this
-   * to keep the JSON fallback for a missing input.
-   */
-  hasInput?: boolean
-  /** Identity for the ask-card answer-state store (written as `data-ask-key`). */
-  askKey?: string
   /**
    * The tool's result text. MAY ARRIVE LATE: the detail drawer fetches it after
    * opening, so the host remounts the module the moment it lands. Read it as

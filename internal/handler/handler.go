@@ -506,7 +506,6 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/group/settings", ServeGroupSettings)
 	register("/api/ai/chat/tool-call", ServeToolCallDetail)
 	register("/api/ai/chat/thinking", ServeThinkingDetail)
-	register("/api/ai/elicitation/respond", ServeElicitationRespond)
 	register("/api/upload/file", UploadFile)
 	register("/api/upload/check", UploadCheck)
 	register("/api/upload/recent", UploadRecent)

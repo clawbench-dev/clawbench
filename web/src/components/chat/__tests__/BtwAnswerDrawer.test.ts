@@ -138,13 +138,11 @@ describe('BtwAnswerDrawer', () => {
     mountDrawer({
       expandedTools: { toolA: true },
       blockTasks: { taskA: 1 },
-      blockAskQuestions: { askA: 1 },
       staticBlockCache: { cacheA: 1 },
     })
     const last = captured.props[captured.props.length - 1]
     expect(last.expandedTools).toEqual({ toolA: true })
     expect(last.blockTasks).toEqual({ taskA: 1 })
-    expect(last.blockAskQuestions).toEqual({ askA: 1 })
     expect(last.staticBlockCache).toEqual({ cacheA: 1 })
   })
 

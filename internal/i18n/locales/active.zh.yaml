@@ -732,6 +732,8 @@ CardConfirmDeny: 拒绝
 CardPermissionRequestTitle: 权限请求
 CardDialogPendingChip: "有 {count} 张卡片等待确认"
 CardDialogClose: 稍后处理
+# 阻塞式提问（ACP 表单）：没有标题时的弹层 / 通知标题
+CardAskDialogTitle: 提问
 
 # 卡片兜底文案（只读卡片 / 模块缺失时显示的文字）
 CardAskFallback: 等待你的回答

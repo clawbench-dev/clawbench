@@ -1719,6 +1719,10 @@ export default {
       // the platform's own renderers show neither.
       fromApp: 'From app {app}',
       rendererSource: 'This rendering is provided by {app}',
+      // The one-line outcome a closed dialog card leaves in the stream.
+      outcomeAnswered: 'Answered',
+      outcomeExpired: 'Expired',
+      outcomeCancelled: 'Cancelled',
     },
     contentBlocks: {
       stopped: 'Speech stopped',
@@ -3907,21 +3911,9 @@ export default {
       to: 'To',
     },
     askUser: {
-      noQuestions: '(No questions)',
-      invalidFormat: '(Malformed question data — cannot display the questions)',
       submit: 'Submit',
       submitted: 'Submitted',
-      submitHint: 'Submit ({key})',
-      name: 'Ask Question',
-      supplementary: 'Additional info',
       supplementaryPlaceholder: 'Optional, add extra details…',
-      answerPrefix: 'Answer: ',
-      answerJoin: ', ',
-      supplementaryPrefix: 'Additional: ',
-      questionFallback: 'Question',
-      recommend: 'Recommend',
-      recommended: 'Recommended',
-      recommendAsk: 'Which one do you recommend?',
       expired: 'This question has expired (the agent has moved on) — your selection was not sent',
       cancelled: 'Cancelled',
       answerFailed: 'Could not submit — please try again',
@@ -3929,14 +3921,6 @@ export default {
       recommendationFilled: 'Filled',
       recommendationExpand: 'Expand',
       recommendationCollapse: 'Collapse',
-    },
-    permission: {
-      title: 'Permission Request',
-      file: 'File',
-      command: 'Command',
-      approved: 'Approved',
-      denied: 'Denied',
-      autoApproved: 'Auto-Approved',
     },
   },
   agents: {

@@ -185,6 +185,17 @@ func TestValidateAskAnswers(t *testing.T) {
 		t.Fatalf("normalised = %+v", out)
 	}
 
+	// A note beside a single-select choice is a supplementary remark, not a
+	// second option: the ACP form's "<key>_custom" companion field works this
+	// way, and the answer message prints it as 补充：…
+	if _, err := ValidateAnswers(spec, data, []Answer{
+		{ID: "color", Selected: []string{"红"}, Custom: "偏暖一点"},
+		{ID: "sides"},
+		{ID: "note"},
+	}); err != nil {
+		t.Fatalf("a note beside a single choice must be accepted: %v", err)
+	}
+
 	// Skipped question (empty selection, no custom) is a legitimate answer.
 	if _, err := ValidateAnswers(spec, data, []Answer{
 		{ID: "color"}, {ID: "sides"}, {ID: "note"},
@@ -201,7 +212,6 @@ func TestValidateAskAnswers(t *testing.T) {
 		{"unknown id", []Answer{{ID: "color"}, {ID: "sides"}, {ID: "note"}, {ID: "extra"}}},
 		{"unknown option", []Answer{{ID: "color", Selected: []string{"绿"}}, {ID: "sides"}, {ID: "note"}}},
 		{"two on single-select", []Answer{{ID: "color", Selected: []string{"红", "蓝"}}, {ID: "sides"}, {ID: "note"}}},
-		{"custom plus selection on single-select", []Answer{{ID: "color", Selected: []string{"红"}, Custom: "x"}, {ID: "sides"}, {ID: "note"}}},
 		{"selection on a free-text question", []Answer{{ID: "color"}, {ID: "sides"}, {ID: "note", Selected: []string{"x"}}}},
 	}
 	for _, c := range bad {

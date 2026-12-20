@@ -31,7 +31,6 @@ import type {
 } from '@/utils/renderModuleTypes.ts'
 import { localhostOpenButtonHtml, parseLocalhostUrl } from '@/composables/useLocalhostAnnotation.ts'
 import { useAppMode } from '@/composables/useAppMode.ts'
-import { isMacDesktopUA } from '@/composables/usePlatformDetect.ts'
 import { gt } from '@/composables/useLocale'
 import { store } from '@/stores/app.ts'
 import { renderMarkdown } from '@/composables/useMarkdownRenderer.ts'
@@ -187,91 +186,6 @@ export function encodeImagePath(path: string): string {
 export function imagePreviewSrc(path: string): string {
   if (isThumbExtension(path)) return buildThumbUrl(encodeImagePath(path.replace(/\\/g, '/')), THUMB_DEFAULT_WIDTH)
   return localImageSrc(path)
-}
-
-/**
- * The shortcut hint shown in the free space left of the Submit button:
- * "Submit (Ctrl+Enter)" — the ACTION and the keys, not just the keys.
- *
- * The keys alone ("Ctrl+Enter") left the reader to infer what they do; the
- * action word is what makes the hint self-explanatory.
- *
- * Spelled out in words rather than as chord glyphs (⌃↵ / ⌘↵): the glyphs are
- * abstract — ⌃ and ⌘ are unlabeled shapes, and "↵" reads as "return line" as
- * easily as "submit". The words match the labels the shortcut help dialog
- * already uses, so the two surfaces agree.
- *
- * Both halves are localized (`tool.askUser.submitHint` renders as
- * "Submit ({key})" in English and as the equivalent Chinese sentence in zh),
- * so the hint follows the UI language like every other string on the card —
- * a hardcoded English "Submit" would sit next to a localized button label.
- *
- * Read from the shared platform axis rather than re-deriving "is this a Mac"
- * here: a local copy of that judgement is exactly what drifted when four
- * `isAndroidApp` copies existed. A plain string read (not a reactive one) is
- * enough — this renderer produces HTML strings and never re-runs on a platform
- * change mid-session.
- */
-export function askSubmitChord(): string {
-  return isMacDesktopUA ? 'Cmd+Enter' : 'Ctrl+Enter'
-}
-
-/** The full hint text: action word + keys, localized. */
-export function askSubmitHint(): string {
-  return gt('tool.askUser.submitHint', { key: askSubmitChord() })
-}
-
-/**
- * Whether a question can accept a free-text note of its own.
- *
- * An ordinary card sends the note as part of a chat message, so every question
- * gets a box. A LIVE elicitation has to put the note into the agent's
- * JSON-schema form instead: only a question with an "other" companion field
- * (`customKey`) or a free-text question (no options) has somewhere to put it.
- * A multiple-choice field without one would reject the text as an invalid
- * option, so it gets no box at all (see submitElicitation for the same rule).
- */
-export function noteDeliverableFor(q: Record<string, unknown>, live: boolean): boolean {
-  if (!live) return true
-  if (!str(q.key)) return false
-  const options = Array.isArray(q.options) ? q.options : []
-  return !!str(q.customKey) || options.length === 0
-}
-
-/**
- * Classification of an AskUserQuestion tool input.
- *  - 'valid':     carries at least one renderable question (question text or
- *                 non-empty options), so the card is genuinely answerable.
- *  - 'malformed': carries input content but no renderable question — the model
- *                 emitted e.g. a leftover <clawbench-ask-question> XML fragment or a
- *                 junk questions array. Such a call can never be answered.
- *  - 'empty':     no input / no questions at all (slim block awaiting lazy
- *                 load, or a skeleton block whose input has not been written).
- */
-export type AskQuestionInputKind = 'valid' | 'malformed' | 'empty'
-
-export function classifyAskQuestionsInput(input: unknown): AskQuestionInputKind {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return 'empty'
-  const questions = (input as ToolInput).questions
-  if (Array.isArray(questions)) {
-    if (questions.length === 0) return 'empty'
-    // Schema-valid container — but entries can still be junk ({}, no question
-    // text and no options). Only genuinely renderable entries count; a non-empty
-    // array where none is renderable is a malformed (unanswerable) question.
-    const renderable = questions.some(q => {
-      if (!q || typeof q !== 'object') return false
-      const hasQuestion = typeof (q as ToolInput).question === 'string' && String((q as ToolInput).question).trim() !== ''
-      const opts = (q as ToolInput).options
-      const hasOptions = Array.isArray(opts) && opts.length > 0
-      return hasQuestion || hasOptions
-    })
-    return renderable ? 'valid' : 'malformed'
-  }
-  // No usable questions array. If the input carries other raw content (e.g. an
-  // ask XML fragment) or a wrongly-typed questions field it is schema-violating;
-  // otherwise it is simply empty.
-  const hasQuestionsProp = Object.prototype.hasOwnProperty.call(input, 'questions')
-  return hasQuestionsProp || Object.keys(input).length > 0 ? 'malformed' : 'empty'
 }
 
 // ────────────────────────────────────────────────────────────
@@ -522,13 +436,12 @@ export function mountHtmlInput(render: ToolInputHtmlRenderer): ToolInputMount {
   const mount = ((el: HTMLElement, ctx: ToolRenderCtx) => {
     clearInputAnnotations()
     const data = ctx.item.data
-    const html = ctx.item.hasInput === false || !data || typeof data !== 'object'
+    const html = !data || typeof data !== 'object'
       ? renderJsonFallback(data)
       : render(data, {
           done: ctx.item.done,
           status: ctx.item.status,
           output: ctx.item.output,
-          askKey: ctx.item.askKey,
         })
     el.innerHTML = annotateAndCollectHtml(html, 'input')
   }) as ToolInputMount

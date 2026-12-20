@@ -102,7 +102,8 @@ for (const [, cat, body] of contentBlocks.matchAll(
   if (value) darkAccent[cat] = value
 }
 
-const CATEGORIES = ['file', 'bash', 'search', 'task', 'plan', 'agent', 'skill', 'ask', 'permission', 'thinking']
+// 'ask' 与 'permission' 两个分类随旧工具卡片一起删了（提问 / 确认都是 card 块）。
+const CATEGORIES = ['file', 'bash', 'search', 'task', 'plan', 'agent', 'skill', 'thinking']
 
 describe('ContentBlocks — tool name keeps its hue and stays readable', () => {
   it('paints the name with the category-derived ink, never the raw accent', () => {

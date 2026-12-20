@@ -301,6 +301,23 @@ func TestStreamEventToPayload_Content(t *testing.T) {
 	assert.Equal(t, "hello", m["content"])
 }
 
+// A platform-planted card block rides the wire as its own JSON: the client
+// appends it to the owning message, and the same shape is what the history row
+// stores.
+func TestStreamEventToPayload_Card(t *testing.T) {
+	block := &model.ContentBlock{
+		Type: "card", ID: "elic_1", Name: "ask", Done: true,
+		Input:            map[string]any{"questions": []any{}},
+		CardPresentation: "dialog",
+		CardChannel:      "waiter",
+	}
+	payload := StreamEventToPayload(ai.StreamEvent{Type: "card", Card: block})
+	got, ok := payload.(*model.ContentBlock)
+	assert.True(t, ok, "the card block itself is the payload")
+	assert.Equal(t, "elic_1", got.ID)
+	assert.Equal(t, "dialog", got.CardPresentation)
+}
+
 func TestStreamEventToPayload_Thinking(t *testing.T) {
 	payload := StreamEventToPayload(ai.StreamEvent{Type: "thinking", Content: "thought"})
 	m, ok := payload.(map[string]string)
@@ -414,8 +431,9 @@ func TestStreamEventToPayload_FinalBlocksIsSlim(t *testing.T) {
 		Blocks: []model.ContentBlock{
 			{Type: "tool_use", Name: "Read", ID: "t1", Done: true, Status: "success",
 				Input: map[string]any{"file_path": "/a.go"}, Output: "very long output"},
-			{Type: "tool_use", Name: "AskUserQuestion", ID: "ask-1", Done: true,
-				Input: map[string]any{"questions": []any{}}},
+			{Type: "card", ID: "elic-1", Name: "ask", Done: true,
+				Input:            map[string]any{"questions": []any{}},
+				CardPresentation: "dialog", CardChannel: "waiter"},
 			{Type: "thinking", Text: "reasoning", ThinkID: "th_x", Done: true},
 		},
 	})
@@ -438,8 +456,9 @@ func TestStreamEventToPayload_FinalBlocksIsSlim(t *testing.T) {
 	assert.Equal(t, true, body.Blocks[0]["done"])
 
 	if _, ok := body.Blocks[1]["input"]; !ok {
-		t.Error("an interactive tool keeps its input inline")
+		t.Error("a card block keeps its payload inline")
 	}
+	assert.Equal(t, "dialog", body.Blocks[1]["presentation"], "a card block rides in full")
 	assert.Equal(t, "reasoning", body.Blocks[2]["text"], "thinking text rides along in full")
 }
 

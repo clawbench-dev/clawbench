@@ -44,7 +44,6 @@ vi.mock('vue', async () => {
 })
 
 import { useSessionManager } from '@/composables/useSessionManager'
-import { getAskState, patchAskState, askCardKey, _resetAskStatesForTesting } from '@/utils/askQuestionState.ts'
 import { chatMessageReducer } from '@/utils/chatStreamUtils'
 import { addQueued, getQueue, resetQueuesForTest } from '@/composables/useMessageQueue.ts'
 
@@ -81,7 +80,6 @@ describe('useSessionManager', () => {
         mockCurrentModelId.value = ''
         mockRunningSessions.value = new Set()
         mockCancelChat.mockResolvedValue(undefined)
-        _resetAskStatesForTesting()
         resetQueuesForTest()
     })
 
@@ -439,22 +437,6 @@ describe('useSessionManager', () => {
             fetchSpy.mockRestore()
         })
 
-        it('sweeps the archived session\'s ask-card answers', async () => {
-            const opts = createMockOptions()
-            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response)
-            const mgr = useSessionManager(opts)
-            const deleteDraft = vi.fn()
-
-            patchAskState(askCardKey('session-1', 'tool', 'tu-1'), { supplementary: { '0': 'gone soon' } })
-            patchAskState(askCardKey('session-2', 'tool', 'tu-2'), { supplementary: { '0': 'keep me' } })
-
-            await mgr.archiveCurrentSession(deleteDraft)
-
-            expect(getAskState(askCardKey('session-1', 'tool', 'tu-1'))).toBeUndefined()
-            expect(getAskState(askCardKey('session-2', 'tool', 'tu-2'))?.supplementary['0']).toBe('keep me')
-
-            fetchSpy.mockRestore()
-        })
     })
 
     // ── enqueueMessage ──
@@ -1100,20 +1082,6 @@ describe('useSessionManager', () => {
             fetchSpy.mockRestore()
         })
 
-        it('sweeps the destroyed session\'s ask-card answers', async () => {
-            const opts = createMockOptions()
-            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response)
-            const mgr = useSessionManager(opts)
-            const deleteDraft = vi.fn()
-
-            patchAskState(askCardKey('session-1', 'tool', 'tu-1'), { supplementary: { '0': 'gone soon' } })
-
-            await mgr.destroyCurrentSession(deleteDraft)
-
-            expect(getAskState(askCardKey('session-1', 'tool', 'tu-1'))).toBeUndefined()
-
-            fetchSpy.mockRestore()
-        })
     })
 
     // ── continueFromExecution ──

@@ -17,7 +17,7 @@
         <CheckCircle2 v-else :size="14" color="#22c55e" class="tool-detail-status" />
       </div>
     </template>
-    <div class="tool-detail-body" ref="bodyRef" @click="handleBodyClick" @input="handleBodyInput" @keydown="handleBodyKeydown" @mousedown="onTableMouseDown" @touchstart.passive="onTableTouchStart">
+    <div class="tool-detail-body" @click="handleBodyClick" @mousedown="onTableMouseDown" @touchstart.passive="onTableTouchStart">
       <!-- 来源可见：正文由某个应用的模块画时，先说明是谁的渲染。
            内置工具的渲染是平台自带的，不显示这一行。 -->
       <div v-if="show && appRender" class="tool-render-source" data-tool-render-source>
@@ -99,7 +99,7 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUpdated, nextTick, inject, watch } from 'vue'
+import { computed, ref, onMounted, inject, watch } from 'vue'
 import { CheckCircle2, CircleSlash, XCircle } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -110,7 +110,7 @@ import { cardIconFor, getToolIcon, toolDisplayName } from '@/utils/icons'
 import { formatDuration } from '@/utils/format.ts'
 import { loadRenderers, renderersEpoch, renderersLoaded, resolveToolRender } from '@/utils/renderers'
 import { isShareMode } from '@/share/shareMode'
-import { handleToolAction, handleToolContentHeaderClick, COPY_ICON_SVG, WRAP_ICON_SVG, updateAskSubmitState, restoreAskStatesInContainer, handleAskSupplementaryInput, handleAskSubmitShortcut } from '@/utils/renderToolDetail.ts'
+import { handleToolAction, handleToolContentHeaderClick, COPY_ICON_SVG, WRAP_ICON_SVG } from '@/utils/renderToolDetail.ts'
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
 import { store } from '@/stores/app.ts'
 import { useTableRowExpand } from '@/composables/useTableRowExpand.ts'
@@ -131,12 +131,11 @@ const props = defineProps({
   // Set when the body is a card module rather than rendered HTML: a card block
   // whose declaration says `expand` opens here (see useToolDetailDrawer).
   activeCard: { type: Object, default: null },
-  // What a tool renderer needs to build `ctx.item`: the input object, the raw
-  // output text, the ask-card key (the drawer only holds the rendered HTML too).
+  // What a tool renderer needs to build `ctx.item`: the input object and the raw
+  // output text (the drawer only holds the rendered HTML too).
   toolInput: { type: Object, default: () => ({}) },
   toolOutput: { type: String, default: '' },
   toolCallId: { type: String, default: '' },
-  toolAskKey: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close', 'file-open', 'send-message', 'task-card-click', 'open-app'])
@@ -230,8 +229,6 @@ const toolRenderItem = computed(() => ({
   title: displayName.value,
   summary: props.toolSummary,
   data: props.toolInput || {},
-  hasInput: hasToolInput.value,
-  askKey: props.toolAskKey,
   // Lazy: the drawer fetches the result after opening, so this starts empty and
   // the host remounts the module once it lands.
   output: props.toolOutput,
@@ -290,35 +287,6 @@ async function handleBodyClick(event) {
   }
   event.stopPropagation()
 }
-
-function handleBodyInput(event) {
-  // Typing in the supplementary field also persists the note, so it survives a
-  // re-render (the field itself is part of the v-html body).
-  if (handleAskSupplementaryInput(event)) return
-  const askView = event.target.closest('.ask-question-view')
-  if (askView) updateAskSubmitState(askView)
-}
-
-/**
- * Ctrl/Cmd+Enter submits the ask card the keystroke happened in. Scoped to the
- * card (not "the open drawer") so it stays correct when the chat list shows the
- * same card behind the sheet.
- */
-function handleBodyKeydown(event) {
-  handleAskSubmitShortcut(event, emit)
-}
-
-// The ask-card body is rebuilt from an HTML string whenever toolInputHtml
-// changes, which discards the user's selection / note / submitted flag. Re-apply
-// the stored answer after every update — and on mount too, since the drawer is
-// mounted fresh each time it is opened (onUpdated does not fire on initial
-// mount). The helper returns immediately when the body holds no keyed card.
-const bodyRef = ref(null)
-function restoreAskStates() {
-  if (bodyRef.value) restoreAskStatesInContainer(bodyRef.value)
-}
-onMounted(() => nextTick(restoreAskStates))
-onUpdated(restoreAskStates)
 
 </script>
 

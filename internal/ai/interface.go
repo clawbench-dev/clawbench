@@ -766,7 +766,7 @@ type UsageState struct {
 
 // StreamEvent represents a single event in the streaming output
 type StreamEvent struct {
-	Type    string // "content", "thinking", "metadata", "done", "error", "tool_use", "tool_result", "queue_drain", "queue_inject", "queue_cancel", "queue_added", "session_capture", "mode_update", "config_update", "config_options_update", "commands_update", "thinking_effort_update", "plan_update", "model_list_update", "usage_update", "user_message", "system_message", "stream_start", "replay_done", "content_reset"
+	Type    string // "content", "thinking", "metadata", "done", "error", "tool_use", "tool_result", "card", "queue_drain", "queue_inject", "queue_cancel", "queue_added", "session_capture", "mode_update", "config_update", "config_options_update", "commands_update", "thinking_effort_update", "plan_update", "model_list_update", "usage_update", "user_message", "system_message", "stream_start", "replay_done", "content_reset"
 	Content string // Incremental text (Type=content, Type=thinking) or captured session ID (Type=session_capture)
 	// ThinkID is the stable identity of a thinking block, set on Type=thinking
 	// from the moment the block opens (see AccumulateBlock, which mints it and
@@ -796,10 +796,16 @@ type StreamEvent struct {
 	Backend string
 	// LoginQR is true when that backend also declares an in-app QR sign-in
 	// (BackendSpec.QRLoginCmd). Only set together with LoginCmd.
-	LoginQR        bool
-	Meta           *Metadata              // Metadata (Type=metadata)
-	Error          string                 // Error message (Type=error)
-	Tool           *ToolCall              // Tool call info (Type=tool_use, Type=tool_result)
+	LoginQR bool
+	Meta    *Metadata // Metadata (Type=metadata)
+	Error   string    // Error message (Type=error)
+	Tool    *ToolCall // Tool call info (Type=tool_use, Type=tool_result)
+	// Card is set on a "card" event: a card block the platform planted mid-turn
+	// (the dialog ask card a blocking ACP form elicitation becomes). The
+	// executor appends it to the message's blocks (AccumulateBlock) so it is
+	// persisted with the turn and replayed from history, and rides the wire as
+	// its own JSON so a live client renders it without a reload.
+	Card           *model.ContentBlock
 	QueueEvent     *QueueEventData        // Queue data (Type=queue_drain, queue_inject, queue_cancel)
 	Mode           *ModeState             // Mode state (Type=mode_update)
 	Config         *ConfigOptionState     // Config option state (Type=config_update)

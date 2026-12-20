@@ -10,6 +10,10 @@ import (
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/stretchr/testify/require"
+
+	"clawbench/internal/cardreq"
+	"clawbench/internal/model"
 )
 
 // elicitationFormSchema builds the shape OpenCode sends for its question tool:
@@ -77,6 +81,33 @@ func mustElicitationSchema(t *testing.T, v any) acp.ElicitationSchema {
 	return schema
 }
 
+// newElicitationTestClient 造一个带会话路由与 clawbench 会话的连接，并清空进程
+// 级卡片登记表（提问卡就登记在那里）。
+func newElicitationTestClient(sid string) (*ClawBenchACPClient, chan StreamEvent) {
+	cardreq.Default().ResetForTest()
+	c := NewClawBenchACPClient()
+	c.connRef = &ACPConn{clawbenchSID: sid}
+	ch := make(chan StreamEvent, 16)
+	c.RegisterSession("acp-sess-1", ch)
+	return c, ch
+}
+
+// waitElicitationCard 等这张提问卡在登记表里出现（CreateElicitation 在另一个
+// goroutine 里），返回它。
+func waitElicitationCard(t *testing.T, sessionID string) cardreq.PendingCard {
+	t.Helper()
+	var card cardreq.PendingCard
+	require.Eventually(t, func() bool {
+		cards := cardreq.Default().PendingBySession(sessionID)
+		if len(cards) != 1 {
+			return false
+		}
+		card = cards[0]
+		return true
+	}, time.Second, time.Millisecond, "the elicitation must register an ask card")
+	return card
+}
+
 func TestBuildElicitationQuestions_OrderAndCustomFolding(t *testing.T) {
 	// q10 must sort after q9, not between q1 and q2 — the agent keys answers by
 	// property name, so a shuffled card would hand the wrong answer to a
@@ -141,10 +172,151 @@ func TestBuildElicitationQuestions_SkipsUnrepresentableFields(t *testing.T) {
 	}
 }
 
-func TestCreateElicitation_EmitsCardAndReturnsAnswer(t *testing.T) {
-	client := NewClawBenchACPClient()
-	ch := make(chan StreamEvent, 8)
-	client.RegisterSession("acp-sess-1", ch)
+// 提问卡按 ask 卡的形状给出：题 id 就是 schema 属性名、选项 label 是给人看的文字
+// 并附一份 label→value 对照表（值才是 agent 认的 const）。
+func TestElicitationAskPayload_NamesQuestionsByProperty(t *testing.T) {
+	qs := buildElicitationQuestions(elicitationFormSchema())
+	payload, labels := elicitationAskPayload(qs)
+
+	questions, _ := payload["questions"].([]any)
+	if len(questions) != 2 {
+		t.Fatalf("payload questions = %+v, want 2", questions)
+	}
+	q0 := questions[0].(map[string]any)
+	if q0["id"] != "q0" {
+		t.Fatalf("question id = %v, want the property name q0", q0["id"])
+	}
+	if q0["question"] != "你想怎么部署？" || q0["header"] != "部署方式" {
+		t.Fatalf("question text/header lost: %+v", q0)
+	}
+	opts := q0["options"].([]any)
+	if len(opts) != 2 || opts[0].(map[string]any)["label"] != "Docker" {
+		t.Fatalf("options = %+v", opts)
+	}
+	if opts[0].(map[string]any)["description"] != "容器部署" {
+		t.Fatalf("option description lost: %+v", opts[0])
+	}
+	if labels["q0"]["Docker"] != "docker" || labels["q0"]["二进制"] != "binary" {
+		t.Fatalf("label→value table = %+v", labels["q0"])
+	}
+	q1 := questions[1].(map[string]any)
+	if q1["multiSelect"] != true {
+		t.Fatalf("q1 must stay multi-select: %+v", q1)
+	}
+
+	// 选项 label 撞名时要用 value（或序号）区分开：ask 卡要求一题内 label 唯一。
+	dupLabel := buildElicitationQuestions(mustElicitationSchema(t, map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"q": map[string]any{
+				"type":  "string",
+				"title": "Q",
+				"oneOf": []any{
+					map[string]any{"const": "a", "title": "Same"},
+					map[string]any{"const": "b", "title": "Same"},
+				},
+			},
+		},
+	}))
+	p2, l2 := elicitationAskPayload(dupLabel)
+	o := p2["questions"].([]any)[0].(map[string]any)["options"].([]any)
+	seen := map[string]bool{}
+	for _, item := range o {
+		label := item.(map[string]any)["label"].(string)
+		if seen[label] {
+			t.Fatalf("duplicate label %q in %+v", label, o)
+		}
+		seen[label] = true
+	}
+	if l2["q"]["Same"] != "a" || l2["q"]["b"] != "b" {
+		t.Fatalf("labels = %+v", l2["q"])
+	}
+}
+
+// 一题只有标题没有题干时，标题就是题面（ask 卡要求 question 非空）。
+func TestElicitationAskPayload_TitleOnlyQuestion(t *testing.T) {
+	qs := buildElicitationQuestions(mustElicitationSchema(t, map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"mode": map[string]any{
+				"type":  "string",
+				"title": "方式",
+				"enum":  []any{"a", "b"},
+			},
+		},
+	}))
+	payload, _ := elicitationAskPayload(qs)
+	q := payload["questions"].([]any)[0].(map[string]any)
+	if q["question"] != "方式" {
+		t.Fatalf("question = %v, want the title as the question text", q["question"])
+	}
+	if _, ok := q["header"]; ok {
+		t.Fatalf("header must not repeat the question text: %+v", q)
+	}
+}
+
+// 答题 -> agent 的 {属性: 值}：选中项映射回 schema 的 const，补充文字落进
+// 伴生字段，自由文本题（没有选项）由补充文字直接作答。
+func TestElicitationContentFromAnswers(t *testing.T) {
+	qs := buildElicitationQuestions(elicitationFormSchema())
+	_, labels := elicitationAskPayload(qs)
+	pp := &pendingElicitation{Questions: qs, Labels: labels}
+
+	content := elicitationContentFromAnswers(pp, []model.CardAnswer{
+		{ID: "q0", Selected: []string{"Docker"}, Custom: "用 compose"},
+		{ID: "q1", Selected: []string{"日志", "指标"}},
+	})
+	if content["q0"] != "docker" {
+		t.Fatalf("q0 = %v, want docker (the chosen option's value)", content["q0"])
+	}
+	if content["q0_custom"] != "用 compose" {
+		t.Fatalf("q0_custom = %v, want the note", content["q0_custom"])
+	}
+	values, ok := content["q1"].([]string)
+	if !ok || len(values) != 2 || values[0] != "logs" || values[1] != "metrics" {
+		t.Fatalf("q1 = %v, want [logs metrics]", content["q1"])
+	}
+
+	// 自由文本题：没有选项，补充文字就是答案本身。
+	free := buildElicitationQuestions(mustElicitationSchema(t, map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"name": map[string]any{"type": "string", "title": "你的名字"}},
+	}))
+	freePayload, freeLabels := elicitationAskPayload(free)
+	_ = freePayload
+	freeContent := elicitationContentFromAnswers(
+		&pendingElicitation{Questions: free, Labels: freeLabels},
+		[]model.CardAnswer{{ID: "name", Custom: "小明"}},
+	)
+	if freeContent["name"] != "小明" {
+		t.Fatalf("free text answer = %v", freeContent)
+	}
+
+	// 一道多选配置题补充文字但没有伴生字段：agent 会拒收这段文字，丢弃而不是
+	// 让整个答案变成错误；没选的题也不出现在 content 里（agent 报「未作答」）。
+	noCompanion := buildElicitationQuestions(mustElicitationSchema(t, map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"mode": map[string]any{
+				"type":  "string",
+				"title": "方式",
+				"oneOf": []any{map[string]any{"const": "a", "title": "A"}},
+			},
+		},
+	}))
+	_, nl := elicitationAskPayload(noCompanion)
+	got := elicitationContentFromAnswers(
+		&pendingElicitation{Questions: noCompanion, Labels: nl},
+		[]model.CardAnswer{{ID: "mode", Custom: "随便写点"}},
+	)
+	if len(got) != 0 {
+		t.Fatalf("content = %v, want nothing sent for a multiple-choice field with free text", got)
+	}
+}
+
+func TestCreateElicitation_OpensAskCardAndReturnsAnswer(t *testing.T) {
+	client, ch := newElicitationTestClient("sid-ask")
+	defer cardreq.Default().ResetForTest()
 
 	type result struct {
 		resp acp.CreateElicitationResponse
@@ -159,41 +331,50 @@ func TestCreateElicitation_EmitsCardAndReturnsAnswer(t *testing.T) {
 		done <- result{resp: resp, err: err}
 	}()
 
-	var card StreamEvent
+	var ev StreamEvent
 	select {
-	case card = <-ch:
+	case ev = <-ch:
 	case <-time.After(2 * time.Second):
-		t.Fatal("no tool_use event emitted for the elicitation")
+		t.Fatal("no card event emitted for the elicitation")
 	}
-	if card.Type != "tool_use" || card.Tool == nil {
-		t.Fatalf("event = %+v, want tool_use", card)
+	if ev.Type != "card" || ev.Card == nil {
+		t.Fatalf("event = %+v, want a card block", ev)
 	}
-	if card.Tool.Name != "AskUserQuestion" {
-		t.Fatalf("tool name = %q, want AskUserQuestion (the card renderer keys off it)", card.Tool.Name)
+	card := ev.Card
+	if card.Name != "ask" || card.Type != "card" {
+		t.Fatalf("block = %+v, want an ask card", card)
 	}
-	if card.Tool.Done {
-		t.Fatal("card must start pending")
+	if card.CardPresentation != "dialog" || card.CardChannel != "waiter" {
+		t.Fatalf("card presentation/channel = %q/%q, want dialog/waiter", card.CardPresentation, card.CardChannel)
 	}
-
-	var payload struct {
-		Questions     []elicitationQuestion `json:"questions"`
-		ElicitationID string                `json:"elicitationId"`
+	if card.ID == "" {
+		t.Fatal("card block must carry its id (the answer addresses it)")
 	}
-	if err := json.Unmarshal([]byte(card.Tool.Input), &payload); err != nil {
-		t.Fatalf("card input is not JSON: %v", err)
-	}
-	if payload.ElicitationID == "" || payload.ElicitationID != card.Tool.ID {
-		t.Fatalf("elicitation id %q must match block id %q", payload.ElicitationID, card.Tool.ID)
-	}
-	if len(payload.Questions) != 2 {
-		t.Fatalf("questions = %+v, want 2", payload.Questions)
+	if !card.Done {
+		t.Fatal("a dialog record block is done from the start")
 	}
 
-	if !client.HasPendingElicitation(card.Tool.ID) {
-		t.Fatal("request must be registered before the card is shown")
+	// The wait itself lives in cardreq: the card is registered on the session
+	// that asked, as an answerable ask card with a 30-minute backstop.
+	pending := waitElicitationCard(t, "sid-ask")
+	if pending.CardID != card.ID || pending.Tag != "ask" || pending.Channel != "waiter" {
+		t.Fatalf("pending card = %+v, want the ask card on the waiter channel", pending)
 	}
-	if !client.RespondElicitation(card.Tool.ID, map[string]any{"q0": "binary", "q1": []string{"logs"}}) {
-		t.Fatal("RespondElicitation reported no pending request")
+	if pending.Title != "部署方式" {
+		t.Fatalf("pending title = %q, want the first question's heading", pending.Title)
+	}
+	if pending.Detail != "Please answer" {
+		t.Fatalf("pending detail = %q, want the agent's message", pending.Detail)
+	}
+	if pending.ExpiresAt.IsZero() {
+		t.Fatal("the card must expire (30-minute backstop)")
+	}
+
+	if err := cardreq.Default().Settle("sid-ask", card.ID, []model.CardAnswer{
+		{ID: "q0", Selected: []string{"二进制"}},
+		{ID: "q1", Selected: []string{"日志"}},
+	}); err != nil {
+		t.Fatalf("Settle: %v", err)
 	}
 
 	select {
@@ -207,25 +388,17 @@ func TestCreateElicitation_EmitsCardAndReturnsAnswer(t *testing.T) {
 		if got := r.resp.Accept.Content["q0"].String; got == nil || string(*got) != "binary" {
 			t.Fatalf("q0 answer = %v, want binary", got)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("elicitation did not unblock after the answer")
-	}
-
-	// The card must be closed out, otherwise the UI keeps spinning forever.
-	select {
-	case ev := <-ch:
-		if ev.Type != "tool_result" || ev.Tool == nil || !ev.Tool.Done || ev.Tool.ID != card.Tool.ID {
-			t.Fatalf("event = %+v, want a done tool_result for %s", ev, card.Tool.ID)
+		if got := r.resp.Accept.Content["q1"].StringArray; got == nil || len(*got) != 1 || (*got)[0] != "logs" {
+			t.Fatalf("q1 answer = %v, want [logs]", got)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("no tool_result emitted after the answer")
+		t.Fatal("elicitation did not unblock after the answer")
 	}
 }
 
 func TestCreateElicitation_AnswersUnansweredWhenNothingRenderable(t *testing.T) {
-	client := NewClawBenchACPClient()
-	ch := make(chan StreamEvent, 4)
-	client.RegisterSession("acp-sess-1", ch)
+	client, ch := newElicitationTestClient("sid-none")
+	defer cardreq.Default().ResetForTest()
 
 	resp, err := client.CreateElicitation(context.Background(), newElicitationFormRequest(
 		mustElicitationSchema(t, map[string]any{
@@ -251,12 +424,36 @@ func TestCreateElicitation_AnswersUnansweredWhenNothingRenderable(t *testing.T) 
 		t.Fatalf("no card should be emitted, got %+v", ev)
 	default:
 	}
+	if cardreq.Default().Count() != 0 {
+		t.Fatal("no card may be registered for an unrenderable form")
+	}
 }
 
-func TestCreateElicitation_CancelsWithTurn(t *testing.T) {
+// 连接说不出属于哪个会话（没有 ClawBench 会话）：没有地方弹这张卡，按「没问成」放行。
+func TestCreateElicitation_NoSessionAnswersUnanswered(t *testing.T) {
+	cardreq.Default().ResetForTest()
+	defer cardreq.Default().ResetForTest()
 	client := NewClawBenchACPClient()
 	ch := make(chan StreamEvent, 4)
 	client.RegisterSession("acp-sess-1", ch)
+
+	resp, err := client.CreateElicitation(context.Background(), newElicitationFormRequest(elicitationFormSchema()))
+	if err != nil {
+		t.Fatalf("CreateElicitation: %v", err)
+	}
+	if resp.Accept == nil || len(resp.Accept.Content) != 0 {
+		t.Fatalf("response = %+v, want accept with empty content", resp)
+	}
+	select {
+	case ev := <-ch:
+		t.Fatalf("no card should be emitted without a session, got %+v", ev)
+	default:
+	}
+}
+
+func TestCreateElicitation_CancelsWithTurn(t *testing.T) {
+	client, ch := newElicitationTestClient("sid-ctx")
+	defer cardreq.Default().ResetForTest()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan acp.CreateElicitationResponse, 1)
@@ -266,10 +463,11 @@ func TestCreateElicitation_CancelsWithTurn(t *testing.T) {
 	}()
 
 	select {
-	case <-ch: // the card
+	case <-ch: // the card block
 	case <-time.After(2 * time.Second):
 		t.Fatal("no card emitted")
 	}
+	waitElicitationCard(t, "sid-ctx")
 	cancel()
 
 	select {
@@ -280,13 +478,8 @@ func TestCreateElicitation_CancelsWithTurn(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("elicitation stayed blocked after the turn was cancelled")
 	}
-}
-
-func TestRespondElicitation_UnknownIDIsFalse(t *testing.T) {
-	client := NewClawBenchACPClient()
-	if client.RespondElicitation("elic_missing", map[string]any{"q0": "x"}) {
-		t.Fatal("RespondElicitation must report false for an unknown id")
-	}
+	require.Eventually(t, func() bool { return cardreq.Default().Count() == 0 },
+		time.Second, time.Millisecond, "the card must be closed when the turn is cancelled")
 }
 
 // A question waiting on the user produces no model progress, so without this
@@ -314,9 +507,8 @@ func TestSDKDispatchesElicitationCreateToClient(t *testing.T) {
 	agentToClientR, agentToClientW := io.Pipe()
 	clientToAgentR, clientToAgentW := io.Pipe()
 
-	client := NewClawBenchACPClient()
-	ch := make(chan StreamEvent, 8)
-	client.RegisterSession("acp-sess-1", ch)
+	client, ch := newElicitationTestClient("sid-sdk")
+	defer cardreq.Default().ResetForTest()
 
 	conn := acp.NewClientSideConnection(client, clientToAgentW, agentToClientR)
 	conn.SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -330,24 +522,21 @@ func TestSDKDispatchesElicitationCreateToClient(t *testing.T) {
 		_, _ = io.WriteString(agentToClientW, request+"\n")
 	}()
 
-	var card StreamEvent
+	var ev StreamEvent
 	select {
-	case card = <-ch:
+	case ev = <-ch:
 	case <-time.After(2 * time.Second):
 		t.Fatal("SDK never delivered the elicitation to the client (method not dispatched)")
 	}
-	if card.Tool == nil || card.Tool.Name != "AskUserQuestion" {
-		t.Fatalf("event = %+v, want the ask card", card)
+	if ev.Type != "card" || ev.Card == nil || ev.Card.Name != "ask" {
+		t.Fatalf("event = %+v, want the ask card", ev)
 	}
-
-	var payload struct {
-		ElicitationID string `json:"elicitationId"`
-	}
-	if err := json.Unmarshal([]byte(card.Tool.Input), &payload); err != nil {
-		t.Fatalf("card input is not JSON: %v", err)
-	}
-	if !client.RespondElicitation(payload.ElicitationID, map[string]any{"q0": "binary"}) {
-		t.Fatal("no pending elicitation for the card id")
+	cardID := ev.Card.ID
+	waitElicitationCard(t, "sid-sdk")
+	if err := cardreq.Default().Settle("sid-sdk", cardID, []model.CardAnswer{
+		{ID: "q0", Selected: []string{"二进制"}},
+	}); err != nil {
+		t.Fatalf("Settle: %v", err)
 	}
 
 	respCh := make(chan string, 1)
@@ -383,7 +572,7 @@ func TestSDKDispatchesElicitationCreateToClient(t *testing.T) {
 
 func TestBuildElicitationQuestions_FreeTextOnlyWhenAlone(t *testing.T) {
 	freeText := map[string]any{"type": "string", "title": "你的名字", "description": "请输入"}
-	// Alone: the card's single note box is the answer.
+	// Alone: the question is kept (the card's note box is the answer).
 	got := buildElicitationQuestions(mustElicitationSchema(t, map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"name": freeText},
@@ -391,8 +580,8 @@ func TestBuildElicitationQuestions_FreeTextOnlyWhenAlone(t *testing.T) {
 	if len(got) != 1 || got[0].Key != "name" {
 		t.Fatalf("questions = %+v, want the sole free-text question kept", got)
 	}
-	// Alongside a question with options: the one note box cannot be attributed,
-	// so the free-text question must not render an unanswerable box.
+	// Alongside a question with options: the free-text question must not
+	// render an unanswerable box.
 	got = buildElicitationQuestions(mustElicitationSchema(t, map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -411,11 +600,11 @@ func TestBuildElicitationQuestions_FreeTextOnlyWhenAlone(t *testing.T) {
 
 // A turn that ends (or a session that is unregistered) while a question is up
 // must not leave the handler blocked: that would keep pendingElicitations > 0
-// and silently disable the stall watchdog for the connection's whole life.
+// and silently disable the stall watchdog for the connection's whole life. The
+// ask card closes with the turn so no panel keeps showing a dead question.
 func TestUnregisterSession_CancelsPendingElicitation(t *testing.T) {
-	client := NewClawBenchACPClient()
-	ch := make(chan StreamEvent, 8)
-	client.RegisterSession("acp-sess-1", ch)
+	client, ch := newElicitationTestClient("sid-unreg")
+	defer cardreq.Default().ResetForTest()
 
 	done := make(chan acp.CreateElicitationResponse, 1)
 	go func() {
@@ -428,6 +617,7 @@ func TestUnregisterSession_CancelsPendingElicitation(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no card emitted")
 	}
+	waitElicitationCard(t, "sid-unreg")
 	client.UnregisterSession("acp-sess-1")
 
 	select {
@@ -441,41 +631,35 @@ func TestUnregisterSession_CancelsPendingElicitation(t *testing.T) {
 	if len(client.pendingElicitations) != 0 {
 		t.Fatalf("pendingElicitations = %d, want 0", len(client.pendingElicitations))
 	}
+	require.Eventually(t, func() bool { return cardreq.Default().Count() == 0 },
+		time.Second, time.Millisecond, "the ask card must be closed with the session")
 }
 
-// TestElicitationContent_JSONDecodedMultiSelect pins the wire shape the HTTP
-// handler actually produces: encoding/json decodes a multi-select answer as
-// []any, not []string. Before the v0.20 typed response, the untyped map passed
-// it straight through; the typed conversion must accept []any or the field is
-// silently dropped and the agent reports the question as unanswered.
-func TestElicitationContent_JSONDecodedMultiSelect(t *testing.T) {
-	var content map[string]any
-	if err := json.Unmarshal([]byte(`{"q0":["logs","metrics"],"q1":"binary"}`), &content); err != nil {
-		t.Fatal(err)
-	}
+// 过期（30 分钟兜底）：按「未作答」放行，agent 会把这一题报成未回答。
+func TestCreateElicitation_ExpiredAnswersUnanswered(t *testing.T) {
+	client, ch := newElicitationTestClient("sid-exp")
+	defer cardreq.Default().ResetForTest()
 
-	got := elicitationContent(content)
-	b, err := json.Marshal(got)
-	if err != nil {
-		t.Fatal(err)
+	done := make(chan acp.CreateElicitationResponse, 1)
+	go func() {
+		resp, _ := client.CreateElicitation(context.Background(), newElicitationFormRequest(elicitationFormSchema()))
+		done <- resp
+	}()
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no card emitted")
 	}
-	const want = `{"q0":["logs","metrics"],"q1":"binary"}`
-	if string(b) != want {
-		t.Fatalf("elicitationContent = %s, want %s", b, want)
-	}
-}
+	card := waitElicitationCard(t, "sid-exp")
+	// Expire it the way the registry's timer does.
+	require.True(t, cardreq.Default().ExpireForTest("sid-exp", card.CardID), "the card must expire")
 
-// A multi-select answer whose elements are not strings cannot be expressed by
-// the protocol's string-array value; the non-string elements are dropped rather
-// than turning into an empty value that fails to encode.
-func TestElicitationContent_NonStringArrayElements(t *testing.T) {
-	got := elicitationContent(map[string]any{"q0": []any{"logs", 1, true}})
-	b, err := json.Marshal(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const want = `{"q0":["logs"]}`
-	if string(b) != want {
-		t.Fatalf("elicitationContent = %s, want %s", b, want)
+	select {
+	case resp := <-done:
+		if resp.Accept == nil || len(resp.Accept.Content) != 0 {
+			t.Fatalf("response = %+v, want accept with empty content", resp)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("an expired elicitation must not keep blocking")
 	}
 }

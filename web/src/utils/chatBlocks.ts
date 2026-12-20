@@ -145,8 +145,8 @@ export function parseAssistantContent(content: string, opts?: ParseAssistantCont
  * Shows full content — no artificial truncation.
  */
 export function toolCallSummary(block: ToolSummaryBlock): string {
-  // 1. The declaration's own rule (AskUserQuestion / PermissionApproval /
-  //    TaskUpdate state what they need from the input).
+  // 1. The declaration's own rule (a card module or an app renderer states what
+  //    it needs from the input; e.g. TaskUpdate builds "#id · status").
   const declared = block?.name ? resolveToolShellMeta(block.name)?.summary?.(block) : undefined
   if (declared) return declared
   // 2. Prefer pre-extracted summary from slim SSE/DB (avoids reading input)

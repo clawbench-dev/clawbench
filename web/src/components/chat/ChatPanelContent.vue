@@ -364,7 +364,6 @@
     :toolInput="toolDetailOverlay.input"
     :toolOutput="toolDetailOverlay.output"
     :toolCallId="toolDetailOverlay.toolCallId"
-    :toolAskKey="toolDetailOverlay.askKey"
     :activeCard="toolDetailOverlay.card"
     @close="closeToolDetailOverlay()"
     @file-open="handleFileOpenInOverlay"
@@ -481,7 +480,7 @@ import BusyBar from '@/components/common/BusyBar.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
-import { formatToolOutput, revertAskSubmission } from '@/utils/renderToolDetail.ts'
+import { formatToolOutput } from '@/utils/renderToolDetail.ts'
 import { useChatStream } from '@/composables/useChatStream.ts'
 import { useChatSession, loadSessionsOnce } from '@/composables/useChatSession.ts'
 import { useSessionIdentity, getSessionId, reconcileModelSelection } from '@/composables/useSessionIdentity.ts'
@@ -3216,16 +3215,10 @@ async function sendMessageNow(text, filePaths, files) {
     return true
 }
 
-/** Handle a tool-triggered message send (e.g. AskUserQuestion answer).
- *  If the AI stream is still running, enqueues the message for delivery after stream ends.
- *
- *  `cardKey` identifies the ask card the answer came from. Submitting an answer
- *  persists a `submitted` flag so the card still reads as answered after a
- *  reload; when the send does NOT go through that flag must be undone, or the
- *  user would be stuck with a card they can no longer answer. */
-async function handleToolSendMessage(text, cardKey) {
+/** Handle a tool-triggered message send (a tool renderer's action emits one).
+ *  If the AI stream is still running, enqueues the message for delivery after stream ends. */
+async function handleToolSendMessage(text) {
     if (!text) return
-    let delivered = true
     if (loading.value) {
       // Shared with the normal input path: push an optimistic queue entry and
       // enqueue it. The backend's self-heal handles the session-ended race.
@@ -3241,14 +3234,10 @@ async function handleToolSendMessage(text, cardKey) {
         })
       } catch {
         /* failure already surfaced by enqueueMessage */
-        delivered = false
       }
     } else {
-      delivered = await sendMessage(text)
+      await sendMessage(text)
     }
-    // The answer never reached the backend — make the card answerable again,
-    // keeping the selection and note so retrying is one tap.
-    if (!delivered && cardKey) revertAskSubmission(cardKey)
 }
 
 function scrollBottom(force = false) {

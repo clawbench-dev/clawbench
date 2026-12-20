@@ -478,15 +478,6 @@ type slimToolBlock struct {
 	MemberColor string `json:"member_color,omitempty"`
 }
 
-// isInteractiveToolName reports whether a tool name is a card whose input must
-// ride inline in the content itself: an AskUserQuestion block (a blocking ACP
-// form elicitation) is answered by the user and never gets a chat_tool_calls
-// row, so its arguments live in the block. Model questions and approval
-// requests are `card` blocks now and do not go through this exception at all.
-func isInteractiveToolName(name string) bool {
-	return strings.ToLower(name) == "askuserquestion"
-}
-
 // SlimBlocks is the ONE producer of the slim ("stored") shape of content blocks.
 //
 // ContentBlock marshals itself in FULL — nothing is stripped behind the
@@ -497,12 +488,12 @@ func isInteractiveToolName(name string) bool {
 // and any field added later would quietly fall into the same trap. Whoever
 // wants the stored shape now has to say so, by calling this.
 //
-// Only non-interactive tool_use blocks differ from the full shape: input and
-// output move to chat_tool_calls, so they are excluded here. An interactive
-// block (AskUserQuestion, a blocking ACP form) keeps its input inline — the
-// card needs it immediately and that call never gets a chat_tool_calls row.
-// Every other block type is returned as-is: thinking text, card payloads and
-// text/warning/error blocks persist and frame in full.
+// Only tool_use blocks differ from the full shape: input and output move to
+// chat_tool_calls, so they are excluded here. Every other block type is
+// returned as-is: thinking text, card payloads (both the model's questions and
+// the platform's blocking confirmations/questions) and text/warning/error
+// blocks persist and frame in full — a card needs its payload immediately and
+// never gets a chat_tool_calls row.
 //
 // Used by every chat_history write (executor flushes, Finalize, ACP replay,
 // the legacy migration) AND by the final_blocks WS payload, so the stored row
@@ -510,7 +501,7 @@ func isInteractiveToolName(name string) bool {
 func SlimBlocks(blocks []ContentBlock) []any {
 	out := make([]any, 0, len(blocks))
 	for _, b := range blocks {
-		if b.Type == "tool_use" && !isInteractiveToolName(b.Name) {
+		if b.Type == "tool_use" {
 			out = append(out, slimToolBlock{
 				Type:             b.Type,
 				Name:             b.Name,

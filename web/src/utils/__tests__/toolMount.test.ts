@@ -67,11 +67,11 @@ describe('built-in mount adapters', () => {
   })
 
   it('uses the smart-output fallback for a declaration with no output renderer', () => {
-    const resolved = resolveToolRender('AskUserQuestion')
+    const resolved = resolveToolRender('TodoWrite')
     expect(resolved?.mountOutput).toBeTypeOf('function')
     const el = captureEl()
-    const expected = formatToolOutput('plain text result', 'AskUserQuestion', { input: {} })
-    resolved!.mountOutput!(el, ctxFor('AskUserQuestion', {}, 'plain text result'))
+    const expected = formatToolOutput('plain text result', 'TodoWrite', { input: {} })
+    resolved!.mountOutput!(el, ctxFor('TodoWrite', {}, 'plain text result'))
     expect(el.html).toBe(expected)
   })
 

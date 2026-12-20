@@ -51,7 +51,6 @@ const BUILTIN_TOOLS = [
   'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TaskStop', 'TaskOutput',
   'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree', 'LeaveWorktree',
   'Skill', 'SkillManage', 'save_memory', 'DeepThink', 'LSP', 'ImageGen',
-  'AskUserQuestion', 'PermissionApproval',
   'Monitor', 'TodoWrite', 'TodoRead', 'StructuredOutput', 'WeChatReply', 'WeComReply',
   'ViewImage',
 ] as const
@@ -62,7 +61,7 @@ interface GoldenCase {
   tool: string | undefined
   /** input cases: the tool input; output cases: forwarded as ToolOutputCtx.input. */
   input?: unknown
-  blockCtx?: { done?: boolean; status?: string; output?: string; askKey?: string }
+  blockCtx?: { done?: boolean; status?: string; output?: string }
   output?: string
   annotate?: boolean
   appMode?: boolean
@@ -302,90 +301,6 @@ addOutput('DeepThink:task-wrapper', 'DeepThink', '<task id="1">\nplain result\n<
 addOutput('LSP:output', 'LSP', 'src/app.ts:1:1')
 addOutput('save_memory:smart-text', 'save_memory', 'saved')
 addOutput('ImageGen:smart-text', 'ImageGen', 'generated')
-
-// ── question ──
-addInput('AskUserQuestion:single', 'AskUserQuestion', {
-  questions: [{
-    header: 'Mode',
-    question: 'Which mode?',
-    multiSelect: false,
-    options: [{ label: 'Fast', description: 'quick' }, { label: 'Slow' }],
-  }],
-})
-addInput('AskUserQuestion:multi-keys', 'AskUserQuestion', {
-  questions: [{
-    header: 'H <b>',
-    question: 'Q & "quoted"?',
-    multiSelect: true,
-    key: 'field1',
-    customKey: 'field1_other',
-    options: [{ label: 'A', value: 'a' }, { label: 'B', value: 'b' }],
-  }],
-}, { askKey: 'session-1|call-2' })
-addInput('AskUserQuestion:malformed-junk', 'AskUserQuestion', { questions: [{}] })
-addInput('AskUserQuestion:malformed-fragment', 'AskUserQuestion', { junk: '<clawbench-ask-question>' })
-addInput('AskUserQuestion:malformed-questions-str', 'AskUserQuestion', { questions: 'nope' })
-addInput('AskUserQuestion:empty', 'AskUserQuestion', {})
-addInput('AskUserQuestion:empty-array', 'AskUserQuestion', { questions: [] })
-addInput('AskUserQuestion:answered-elicitation', 'AskUserQuestion', {
-  elicitationId: 'e-1',
-  questions: [{ key: 'field1', question: 'Pick', options: [{ label: 'A', value: 'a' }] }],
-}, { done: true, status: 'success' })
-addInput('AskUserQuestion:live-elicitation', 'AskUserQuestion', {
-  elicitationId: 'e-2',
-  questions: [{
-    key: 'field1',
-    customKey: 'field1_other',
-    question: 'Pick',
-    multiSelect: true,
-    options: [{ label: 'A', value: 'a' }],
-  }, { key: 'free', question: 'Anything else?' }],
-}, { done: false })
-addInput('AskUserQuestion:expired-elicitation', 'AskUserQuestion', {
-  elicitationId: 'e-3',
-  questions: [{ key: 'field1', question: 'Pick', options: [{ label: 'A', value: 'a' }] }],
-}, { done: true, status: 'error' })
-addOutput('AskUserQuestion:smart-text', 'AskUserQuestion', 'answered')
-
-// ── permission ──
-addInput('PermissionApproval:options', 'PermissionApproval', {
-  toolName: 'Bash',
-  toolInput: '{"command":"rm -rf /tmp/x"}',
-  options: [
-    { name: 'Allow once', kind: 'allow_once', optionId: 'o1' },
-    { name: 'Always allow', kind: 'allow_always', optionId: 'o2' },
-    { name: 'Deny', kind: 'reject_once', optionId: 'o3' },
-  ],
-  teamMember: { name: 'Alice', color: '#ff0000' },
-})
-addInput('PermissionApproval:responded-ok', 'PermissionApproval', {
-  toolName: 'Write',
-  toolInput: '{"file_path":"src/a.ts"}',
-  options: [{ name: 'Allow', kind: 'allow_once', optionId: 'o1' }],
-}, { done: true, status: 'success', output: 'approved' })
-addInput('PermissionApproval:responded-denied', 'PermissionApproval', {
-  toolName: 'Write',
-  toolInput: '{"path":"src/a.ts"}',
-}, { done: true, status: 'error', output: 'denied' })
-addInput('PermissionApproval:auto-approved', 'PermissionApproval', {
-  toolName: 'Read',
-  toolInput: '{"file_path":"a.ts"}',
-  autoApproved: true,
-})
-addInput('PermissionApproval:non-json-input', 'PermissionApproval', {
-  toolName: 'Weird <tool>',
-  toolInput: 'not json '.repeat(40),
-})
-addInput('PermissionApproval:team-member-no-color', 'PermissionApproval', {
-  toolName: '',
-  teamMember: { name: 'Bob' },
-})
-addInput('PermissionApproval:done-without-output', 'PermissionApproval', {
-  toolName: 'Bash',
-  options: [{ name: 'Allow', kind: 'allow_once', optionId: 'o1' }],
-}, { done: true })
-addInput('PermissionApproval:empty', 'PermissionApproval', {})
-addOutput('PermissionApproval:smart-text', 'PermissionApproval', 'approved')
 
 // ── misc ──
 addInput('Monitor:full', 'Monitor', { command: 'tail -f app.log', target: 'app.log' })

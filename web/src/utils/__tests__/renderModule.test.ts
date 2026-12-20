@@ -36,7 +36,6 @@ const BUILTIN_TOOL_NAMES = [
   'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TaskStop', 'TaskOutput',
   'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree', 'LeaveWorktree',
   'Skill', 'SkillManage', 'save_memory', 'DeepThink', 'LSP', 'ImageGen',
-  'AskUserQuestion', 'PermissionApproval',
   'Monitor', 'TodoWrite', 'TodoRead', 'StructuredOutput', 'WeChatReply', 'WeComReply',
   'ViewImage',
 ]
@@ -136,14 +135,10 @@ describe('bareToolNameOfBinding', () => {
 })
 
 describe('auto-expand', () => {
-  it('is declared by exactly the two inline cards', () => {
-    expect(shouldAutoExpandTool('AskUserQuestion')).toBe(true)
-    expect(shouldAutoExpandTool('PermissionApproval')).toBe(true)
-    expect(isAutoExpandTool('askuserquestion')).toBe(true)
-  })
-
-  it('is false for ordinary tools and unknown names', () => {
-    for (const name of ['Bash', 'Edit', 'Grep', 'NoSuchTool', 'constructor']) {
+  // No platform declaration auto-expands any more: the question card and the
+  // confirmation card are `card` blocks, not tool calls.
+  it('is false for every built-in tool and unknown names', () => {
+    for (const name of ['Bash', 'Edit', 'Grep', 'AskUserQuestion', 'PermissionApproval', 'NoSuchTool', 'constructor']) {
       expect(shouldAutoExpandTool(name), `${name} must not auto-expand`).toBe(false)
     }
   })
@@ -156,10 +151,11 @@ describe('presentationOf', () => {
     expect(defaultPresentation('tool:Bash')).toBe('expand')
   })
 
-  it('声明写了的按声明来（两个内联卡是 inline）', () => {
-    expect(presentationOf('tool:AskUserQuestion')).toBe('inline')
-    expect(presentationOf('tool:PermissionApproval')).toBe('inline')
-    // Every other built-in tool leaves the presentation unset → its kind's default.
+  it('内置工具都不声明呈现方式，走绑定类型的缺省值', () => {
+    // The platform's own two interactive cards are `card` blocks now, so no
+    // built-in tool declaration overrides the default presentation.
+    expect(presentationOf('tool:AskUserQuestion')).toBe('expand')
+    expect(presentationOf('tool:PermissionApproval')).toBe('expand')
     expect(presentationOf('tool:Edit')).toBe('expand')
     expect(presentationOf('tool:Bash')).toBe('expand')
   })

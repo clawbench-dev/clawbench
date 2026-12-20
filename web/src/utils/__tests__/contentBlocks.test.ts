@@ -6,8 +6,6 @@ import {
   getErrorSourceLabel,
   statusClass,
   statusLabel,
-  askQuestionSummary,
-  extractAskQuestions,
   blockKey,
   blockTaskKey,
   extractSlashCommand,
@@ -296,73 +294,6 @@ describe('statusLabel', () => {
   // the raw status is returned rather than an unexplained "(0 runs)".
   it('returns raw status for unknown', () => {
     expect(statusLabel({ status: 'error', runCount: 0, runningCount: 0 }, t)).toBe('error')
-  })
-})
-
-// ── askQuestionSummary ──
-describe('askQuestionSummary', () => {
-  it('returns empty string for null input', () => {
-    expect(askQuestionSummary(null)).toBe('')
-  })
-  it('returns empty string for undefined input', () => {
-    expect(askQuestionSummary(undefined)).toBe('')
-  })
-  it('returns empty string for input without questions', () => {
-    expect(askQuestionSummary({ questions: [] })).toBe('')
-  })
-  it('returns header when available', () => {
-    expect(askQuestionSummary({ questions: [{ header: 'Approach', question: 'Which approach?' }] })).toBe('Approach')
-  })
-  it('returns question when no header', () => {
-    expect(askQuestionSummary({ questions: [{ question: 'Which approach?' }] })).toBe('Which approach?')
-  })
-  it('returns empty string when header and question are empty', () => {
-    expect(askQuestionSummary({ questions: [{}] })).toBe('')
-  })
-  it('uses first question only', () => {
-    expect(askQuestionSummary({ questions: [{ header: 'First' }, { header: 'Second' }] })).toBe('First')
-  })
-})
-
-// ── extractAskQuestions ──
-describe('extractAskQuestions', () => {
-  it('returns renderable questions from an AskUserQuestion input', () => {
-    const out = extractAskQuestions({ questions: [{ question: 'Q', options: ['A'] }] })
-    expect(out).toHaveLength(1)
-    expect(out[0].question).toBe('Q')
-  })
-
-  it('keeps an entry with options but no question text', () => {
-    const out = extractAskQuestions({ questions: [{ options: ['A'] }] })
-    expect(out).toHaveLength(1)
-  })
-
-  it('keeps an entry with question text but no options', () => {
-    const out = extractAskQuestions({ questions: [{ question: 'Q' }] })
-    expect(out).toHaveLength(1)
-  })
-
-  it('drops junk entries (no question text, no options)', () => {
-    expect(extractAskQuestions({ questions: [{}] })).toHaveLength(0)
-    expect(extractAskQuestions({ questions: [{ question: '   ' }] })).toHaveLength(0)
-    expect(extractAskQuestions({ questions: [{ options: [] }] })).toHaveLength(0)
-  })
-
-  it('returns only the renderable entries from a mixed array', () => {
-    const out = extractAskQuestions({ questions: [{ question: 'Q1' }, {}, { options: ['A'] }] })
-    expect(out).toHaveLength(2)
-    expect(out[0].question).toBe('Q1')
-  })
-
-  it('returns empty array for non-objects, arrays, and missing/wrongly-typed questions', () => {
-    expect(extractAskQuestions(undefined)).toEqual([])
-    expect(extractAskQuestions(null)).toEqual([])
-    expect(extractAskQuestions('nope')).toEqual([])
-    expect(extractAskQuestions([{ question: 'Q' }])).toEqual([])
-    expect(extractAskQuestions({})).toEqual([])
-    expect(extractAskQuestions({ questions: 'nope' })).toEqual([])
-    expect(extractAskQuestions({ questions: [] })).toEqual([])
-    expect(extractAskQuestions({ ask: '<item>broken</tool>' })).toEqual([])
   })
 })
 

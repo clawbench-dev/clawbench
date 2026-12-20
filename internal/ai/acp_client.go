@@ -39,8 +39,9 @@ type ClawBenchACPClient struct {
 	trackFiniteCommands bool                   // enabled by the native Antigravity handshake
 	commands            []acp.AvailableCommand // cached from available_commands_update
 	// pendingElicitations tracks blocking `elicitation/create` requests (see
-	// acp_elicitation.go). Keyed by the card block id, which is unique per
-	// request and is what the frontend posts back.
+	// acp_elicitation.go). Keyed by the ask card id ("elic_…"), which is the
+	// card's id in cardreq — the registry owns the wait and the answer comes in
+	// through the ordinary answer endpoint.
 	pendingElicitations map[string]*pendingElicitation
 	// activeSessionID is the ACP session id of the turn currently streaming on
 	// this connection. Elicitation requests carry no session id in the typed SDK
@@ -257,7 +258,7 @@ func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
 	// ended. Leaving it blocked would keep the handler alive and
 	// pendingElicitations > 0 — which disables the stall watchdog for the rest
 	// of the connection's life.
-	c.cancelElicitationsLocked(acpSessionID)
+	closedCards := c.cancelElicitationsLocked(acpSessionID)
 
 	// Flush and remove debouncer
 	if deb, ok := c.debouncers[acpSessionID]; ok {
@@ -265,6 +266,12 @@ func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
 		delete(c.debouncers, acpSessionID)
 	}
 	c.mu.Unlock()
+
+	// Close the ask cards outside the lock: cancelling writes a settlement row
+	// and broadcasts a WS event, neither of which belongs under c.mu.
+	for _, ref := range closedCards {
+		cardreq.Default().Cancel(ref.sessionID, ref.cardID)
+	}
 }
 
 // GetCommands returns the cached available commands from the last session/new.

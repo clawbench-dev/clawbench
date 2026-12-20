@@ -3,7 +3,6 @@ import { useI18n } from 'vue-i18n'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { ensureToolCallDetail, getToolCallDetail, type ToolCallDetail } from '@/composables/useToolCallDetail.ts'
 import { formatToolOutput, verifyToolOutputAnnotations } from '@/utils/renderToolDetail.ts'
-import { askCardKey } from '@/utils/askQuestionState.ts'
 import { appLog } from '@/utils/appLog'
 
 const TAG = 'ToolDetailDrawer'
@@ -77,8 +76,6 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     summary: '' as string,
     inputHtml: '' as string,
     outputHtml: '' as string,
-    /** Ask-card key for the drawer body (same key the chat list uses). */
-    askKey: '' as string,
     // The tool call as a render module sees it (`ctx.item`): the input object
     // and the raw result text, which the string path only has as HTML. An app
     // module draws from these; both may arrive late (the detail fetch).
@@ -98,22 +95,6 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
   // Tracks which tool block is being shown for reactive updates
   const activeToolOverlay = ref<{ msgId: string; blockIdx: number } | null>(null)
 
-  /**
-   * Ask-card identity for the answer-state store.
-   *
-   * Must match the key ContentBlocks.vue builds for the same card, so an answer
-   * typed in the drawer and one typed in the list are the same answer rather
-   * than two divergent copies. Uses the tool call id (the backend's
-   * `ask-<uuid>`, persisted to chat_tool_calls), which is stable across reloads.
-   *
-   * Callers MUST pass `sessionId`. Omitting it silently keys every card under
-   * the 'no-session' fallback, which the chat list (which has the real session)
-   * will never match — the two views would then hold separate answers.
-   */
-  function askKeyForToolBlock(block: ToolBlock | null | undefined): string {
-    const id = block?.id ?? block?.tool_id
-    return askCardKey(sessionId?.() || '', 'tool', String(id ?? 'unknown'))
-  }
   // Fetch-in-flight guard: prevents concurrent fetchToolCallDetail calls from polling timer
   let _fetchInFlight = false
   // If user clicks retry while a fetch is in flight, flag to re-fetch after current one completes
@@ -199,7 +180,6 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     // detail fetch. Its title comes from the declaration (which the chat side
     // resolved for the pill), and it is always a finished, successful row.
     const card = block.card || null
-    const askKey = card ? '' : askKeyForToolBlock(block)
     // A different tool (or the same one reopened) starts with a clean slate:
     // whatever the shared loader already holds for it must be paintable again.
     lastAppliedEntry = undefined
@@ -211,9 +191,8 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
         ? ''
         : block.display_name || (block.input as Record<string, unknown>)?.subagent_type as string || (block.input as Record<string, unknown>)?.agent as string || '',
       summary: block.summary || (card ? '' : toolCallSummary(block)),
-      inputHtml: card ? '' : (hasInput ? formatToolInput(block.input!, block.name || '', { done: block.done, status: block.status, output: block.output, askKey }) : ''),
+      inputHtml: card ? '' : (hasInput ? formatToolInput(block.input!, block.name || '', { done: block.done, status: block.status, output: block.output }) : ''),
       outputHtml: card ? '' : (hasOutput ? formatToolOutput(block.output as string, block.name || '', { annotate: !!block.done, input: block.input }) : ''),
-      askKey,
       status: block.status || '',
       done: !!block.done,
       duration: block.duration_ms || 0,
@@ -281,7 +260,6 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     if (entry.durationMs !== undefined && entry.durationMs > 0) d.duration = entry.durationMs
 
     const name = block?.name || d.name || entry.name || ''
-    const askKey = block ? askKeyForToolBlock(block) : d.askKey
     const { formatToolInput } = chatRender
 
     if (entry.state === 'missing' || entry.state === 'failed') {
@@ -291,7 +269,7 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     } else if (entry.state === 'ready') {
       if (entry.input) {
         d.input = entry.input
-        d.inputHtml = formatToolInput(entry.input, name, { done: d.done, status: d.status, output: entry.output, askKey })
+        d.inputHtml = formatToolInput(entry.input, name, { done: d.done, status: d.status, output: entry.output })
       } else {
         d.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsUnavailable'))
       }

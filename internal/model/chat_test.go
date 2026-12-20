@@ -106,18 +106,21 @@ func TestSlimBlocksKeySetIsPinned(t *testing.T) {
 	}
 }
 
-// An interactive tool block keeps its input inline in the slim shape (its card
-// renders straight from the block and it never gets a chat_tool_calls row);
-// every other block type is passed through unchanged, thinking text and card
-// payloads included.
-func TestSlimBlocksKeepsInteractiveInputAndNonToolBlocks(t *testing.T) {
-	ask := ContentBlock{Type: "tool_use", Name: "AskUserQuestion", ID: "ask-1", Done: true, Input: map[string]any{"questions": []any{}}}
-	answer := ContentBlock{Type: "tool_use", Name: "PermissionApproval", ID: "perm-1", Done: true, Input: map[string]any{"tool_name": "Bash"}}
+// Every tool_use block is slimmed (its input/output live in chat_tool_calls);
+// every other block type is passed through unchanged — thinking text and card
+// payloads included (a card renders straight from the block and never gets a
+// chat_tool_calls row).
+func TestSlimBlocksKeepsCardPayloadAndNonToolBlocks(t *testing.T) {
+	askPrompt := ContentBlock{Type: "tool_use", Name: "AskUserQuestion", ID: "ask-1", Done: true, Input: map[string]any{"questions": []any{}}}
+	askCard := ContentBlock{
+		Type: "card", ID: "elic_1", Name: "ask", Done: true,
+		Input: map[string]any{"questions": []any{}}, CardPresentation: "dialog", CardChannel: "waiter",
+	}
 	thinking := ContentBlock{Type: "thinking", Text: "reasoning", ThinkID: "th_x", Done: true}
 	card := ContentBlock{Type: "card", ID: "card-1", Name: "todo", Input: map[string]any{"id": 1}, Text: "待办 #1", Done: true}
 	textBlock := ContentBlock{Type: "text", Text: "hello"}
 
-	data, err := json.Marshal(SlimBlocks([]ContentBlock{ask, answer, thinking, card, textBlock}))
+	data, err := json.Marshal(SlimBlocks([]ContentBlock{askPrompt, askCard, thinking, card, textBlock}))
 	if err != nil {
 		t.Fatalf("marshal failed: %v", err)
 	}
@@ -128,11 +131,14 @@ func TestSlimBlocksKeepsInteractiveInputAndNonToolBlocks(t *testing.T) {
 	if len(list) != 5 {
 		t.Fatalf("slim list length = %d, want 5", len(list))
 	}
-	if _, ok := list[0]["input"]; !ok {
-		t.Error("AskUserQuestion must keep its input inline in the slim shape")
+	if _, ok := list[0]["input"]; ok {
+		t.Error("a tool_use block is slimmed: its input lives in chat_tool_calls")
 	}
-	if _, ok := list[1]["input"]; ok {
-		t.Error("PermissionApproval is gone: its block must be slimmed like any other tool call")
+	if list[1]["presentation"] != "dialog" || list[1]["channel"] != "waiter" {
+		t.Errorf("the planted card's presentation/channel must survive: %v", list[1])
+	}
+	if _, ok := list[1]["input"]; !ok {
+		t.Error("a card block's payload must survive SlimBlocks untouched")
 	}
 	if list[2]["text"] != "reasoning" || list[2]["think_id"] != "th_x" {
 		t.Errorf("thinking block changed: %v", list[2])

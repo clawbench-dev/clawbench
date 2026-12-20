@@ -22,7 +22,6 @@ import {
   isInFlightSend,
   resetInFlightSendsForTest,
   isSubagentToolName,
-  isElicitationRequest,
 } from '@/utils/chatStreamUtils.ts'
 
 describe('isSubagentToolName', () => {
@@ -41,20 +40,6 @@ describe('isSubagentToolName', () => {
   })
 })
 
-describe('isElicitationRequest', () => {
-  it('recognizes a live elicitation by its id on the tool input', () => {
-    expect(isElicitationRequest({ elicitationId: 'elic_1794481619248565000_4', questions: [] })).toBe(true)
-  })
-
-  it('rejects a plain ask card (no pending request behind it)', () => {
-    expect(isElicitationRequest({ questions: [{ question: 'Pick one' }] })).toBe(false)
-    expect(isElicitationRequest({ elicitationId: '' })).toBe(false)
-    expect(isElicitationRequest({ elicitationId: 42 })).toBe(false)
-    expect(isElicitationRequest({})).toBe(false)
-    expect(isElicitationRequest(undefined)).toBe(false)
-    expect(isElicitationRequest(null)).toBe(false)
-  })
-})
 
 describe('isFileModifyingTool', () => {
   it('accepts Write and Edit in any casing', () => {
@@ -4293,5 +4278,29 @@ describe('final_blocks handover', () => {
     expect(text).not.toContain('旧快照里的一段话。')
     // The flag only describes the rebuild that consumed it.
     expect(reply._blocksFinal).toBeUndefined()
+  })
+})
+
+describe('ws_card reducer', () => {
+  const state = (): any[] => [{
+    role: 'assistant', id: 7, content: '', streaming: true,
+    blocks: [{ type: 'text', text: 'hi' }],
+  }]
+
+  it('appends a planted card block to the streaming message', () => {
+    const block = { type: 'card', id: 'elic_1', name: 'ask', presentation: 'dialog' }
+    const out = chatMessageReducer(state(), { type: 'ws_card', messageId: 7, block } as any)
+    expect(out[0].blocks.map((b: any) => b.type)).toEqual(['text', 'card'])
+    expect(out[0].blocks[1].id).toBe('elic_1')
+  })
+
+  it('replaces the block with the same id instead of adding a second copy', () => {
+    const first = { type: 'card', id: 'elic_1', name: 'ask', text: 'a' }
+    const second = { type: 'card', id: 'elic_1', name: 'ask', text: 'b' }
+    let st = chatMessageReducer(state(), { type: 'ws_card', messageId: 7, block: first } as any)
+    st = chatMessageReducer(st, { type: 'ws_card', messageId: 7, block: second } as any)
+    const cards = st[0].blocks.filter((b: any) => b.type === 'card')
+    expect(cards).toHaveLength(1)
+    expect(cards[0].text).toBe('b')
   })
 })

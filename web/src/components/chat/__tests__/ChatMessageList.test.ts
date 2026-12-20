@@ -810,7 +810,7 @@ describe('ChatMessageList — scroll FAB is fully opaque', () => {
 // ── send-message forwards the ask-card key ──
 //
 // An AskUserQuestion answer carries the card's key so a FAILED send can revert
-// the submitted flag and leave the card answerable (see revertAskSubmission).
+// the submitted flag and leave the card answerable.
 // The key travels through every layer between the card and ChatPanelContent —
 // dropping it at any hop silently strands a failed answer with no way to retry.
 describe('ChatMessageList — ask-card key forwarding', () => {

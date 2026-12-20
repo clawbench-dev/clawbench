@@ -759,6 +759,8 @@ CardConfirmDeny: Deny
 CardPermissionRequestTitle: Permission request
 CardDialogPendingChip: "{count} cards waiting for you"
 CardDialogClose: Later
+# Blocking form question (ACP): the dialog / notification title when none is given
+CardAskDialogTitle: Question
 
 # Card outcome (read-only fallback text on a shared page)
 CardOutcomeAnswered: Answered

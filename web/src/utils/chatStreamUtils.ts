@@ -362,35 +362,6 @@ export function isSubagentToolName(name?: string): boolean {
 }
 
 /**
- * Whether a tool name denotes the native AskUserQuestion card.
- *
- * It is the ONE tool that never receives a tool_result: the answer travels back
- * as a chat message, so the agent never reports completion for the call itself
- * and its block stays `done: false` for the rest of the turn. Every other tool
- * either reports a result or is closed by the turn's terminal path — silence
- * from those is NOT evidence that they stopped (see useChatStream's tool_use
- * handler), which is why only this one gets a fallback.
- */
-export function isAskQuestionTool(name?: string): boolean {
-  return (name || '').toLowerCase() === 'askuserquestion'
-}
-
-/**
- * Whether a tool block is a live ACP elicitation (`elicitation/create`).
- *
- * Such a block renders as the AskUserQuestion card and the agent BLOCKS on the
- * RPC until the user answers it. Its `done` therefore means "answered / expired",
- * never "the tool went silent" — so the generic 30s tool watchdog must leave it
- * alone. Marking it done flipped the card to its read-only form, every option
- * click was dropped, and the agent sat blocked until the server's 30-minute
- * timeout (issue #676).
- */
-export function isElicitationRequest(input?: unknown): boolean {
-  const id = (input as { elicitationId?: unknown } | null | undefined)?.elicitationId
-  return typeof id === 'string' && id !== ''
-}
-
-/**
  * A single created/modified file along with the Write/Edit tool call IDs that
  * produced it. toolIds let the drill-down view fetch the diff content on
  * demand from the tool-call API (blocks in loaded/summary view are slim and
@@ -762,6 +733,9 @@ export type ChatMessageAction =
   | { type: 'ws_content_reset'; messageId?: number }
   | { type: 'ws_tool_use'; messageId?: number; data: ToolUseEventData }
   | { type: 'ws_tool_result'; messageId?: number; data: ToolUseEventData }
+  // A card block the platform planted mid-turn (the dialog ask card a blocking
+  // ACP form becomes): appended to the owning message by id.
+  | { type: 'ws_card'; messageId?: number; block: ContentBlock }
   | { type: 'ws_metadata'; messageId?: number; metadata: Record<string, unknown> }
   | { type: 'ws_warning'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; loginHint?: string; backend?: string; loginQR?: boolean }
   // ── DB rebuild (loadHistory) ──
@@ -2307,6 +2281,15 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
         block.done = true
         if (data.duration_ms !== undefined) block.duration_ms = data.duration_ms
       }
+      return state
+    }
+    case 'ws_card': {
+      const sm = resolveStreamingMsg(state, action.messageId)
+      if (!sm) return state
+      const blocks = sm.blocks!
+      const existing = blocks.find((b) => b.type === 'card' && b.id === action.block.id)
+      if (existing) Object.assign(existing, action.block)
+      else blocks.push({ ...action.block })
       return state
     }
     case 'ws_metadata': {

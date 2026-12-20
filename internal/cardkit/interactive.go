@@ -13,9 +13,10 @@ import (
 // Answer is one item of a card's answer batch.
 //
 // Selected carries the chosen option labels for an ask card and the chosen
-// option ids for a confirm card. Custom is optional free text (ask only); it
-// replaces the selection on a single-select question and complements it on a
-// multi-select one. Empty Selected with no Custom means the user skipped that
+// option ids for a confirm card. Custom is optional free text (ask only): on a
+// question with options it is a supplementary remark beside the choice (or the
+// answer itself when nothing is selected), and on a free-text question it is
+// the answer. Empty Selected with no Custom means the user skipped that
 // question — "continue without it, do not ask again, and do not treat the skip
 // as permission".
 type Answer struct {
@@ -325,14 +326,13 @@ func validateAskAnswers(data map[string]any, answers []Answer) ([]Answer, error)
 		if len(labels) == 0 && len(sel) > 0 {
 			return nil, fmt.Errorf("question %q offers no options", id)
 		}
-		if !multi {
-			if len(sel) > 1 {
-				return nil, fmt.Errorf("question %q is single-select", id)
-			}
-			if len(sel) > 0 && custom != "" {
-				return nil, fmt.Errorf("question %q mixes a selection with free text", id)
-			}
+		if !multi && len(sel) > 1 {
+			return nil, fmt.Errorf("question %q is single-select", id)
 		}
+		// A single-select answer may carry a note beside the choice: the note is
+		// a supplementary remark ("补充：…" in the answer message), not a third
+		// option. A blocking ACP form needs exactly this — its "<key>_custom"
+		// companion field collects text typed next to a chosen option.
 		out = append(out, Answer{ID: id, Selected: append([]string(nil), sel...), Custom: custom})
 	}
 	if len(byID) != 0 {

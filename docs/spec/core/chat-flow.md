@@ -88,23 +88,26 @@ ACP 后端的工具调用可能需要用户审批（如执行 shell 命令、写
 sequenceDiagram
     participant Agent as ACP Agent
     participant Client as ACP 客户端
+    participant 登记 as cardreq（ask 卡，dialog）
     participant ws as StreamHub
     participant 前端
-    participant API as POST /api/ai/elicitation/respond
+    participant API as POST /api/cards/answer
 
     Agent->>Client: elicitation/create（JSON Schema 表单）
-    Client->>Client: 转成提问卡，挂起本轮（上限 30 分钟）
-    Client->>ws: tool_use（带 elicitationId）
-    ws->>前端: 卡片出现在对话里
-    前端->>API: 提交选择
-    API->>Client: 交回该次请求
-    Client-->>Agent: RPC 结果（用户的选择）
-    Client->>ws: tool_result（卡片收起）
+    Client->>Client: 转成 ask 卡（问题 id = schema 属性名）
+    Client->>登记: Open（tag=ask、channel=waiter、30 分钟过期）
+    Client->>ws: card 事件（presentation=dialog 的卡片块）
+    ws->>前端: 卡片块进消息，弹层在所属会话弹出
+    前端->>API: 提交选择（answers）
+    API->>登记: Settle → 唤醒 waiter
+    登记-->>Client: 结果（settled / expired / cancelled）
+    Client-->>Agent: RPC 结果（{属性: 值}）
+    登记->>ws: card_update → 弹层收起，流里留一行记录
 ```
 
-有些智能体（OpenCode）不用权限请求、也不用 `<clawbench-ask-question>` 标签，而是通过 `elicitation/create` 让用户回答问题，并**阻塞在这个 RPC 上**直到拿到答案。因此它不能走"提交后作为一条用户消息发回去"的常规路径——那会排在正在阻塞的这一轮后面，永远轮不到。正确做法是把表单渲染成对话里那张**普通的提问卡**，用户的答案直接作为 RPC 结果交回智能体；卡片只声明 `form` 模式，URL 形式的提问直接拒绝。卡片表达不了的字段（数字、布尔、多问题表单里的自由文本）留空，智能体会按"未作答"转述给模型，这是降级而不是报错。
+有些智能体（OpenCode）不用权限请求，而是通过 `elicitation/create` 让用户回答问题，并**阻塞在这个 RPC 上**直到拿到答案。因此它不能走"提交后作为一条用户消息发回去"的常规路径——那会排在正在阻塞的这一轮后面，永远轮不到。现在的做法与需确认卡完全一致：转成平台的 **`ask` 卡**（问题 id 就是 schema 属性名，选项 label 给用户看，另存一张 label→const 的对照表用来把答案转回属性值），以 **`dialog` 呈现**登记进 `cardreq`（`waiter` 通道、30 分钟过期），同时以 `card` 事件把卡片块写进本轮消息——等待期间由所属会话的弹层呈现，结清后由 `card_update` 收起弹层、消息流里留一行记录。答案经 `POST /api/cards/answer` 交回，服务端把选中的 label 映射回 schema 的 `const` 作为 RPC 结果返回；`<key>_custom` 伴生字段的补充文字落在该属性上，自由文本题（没有选项）由补充文字直接作答。
 
-等待用户是合法的，所以停摆看门狗对挂起中的提问不生效；但没有上限会让无人值守的回合（定时任务、用户离开）永久卡住，故设 30 分钟超时，超时或回合被取消时以"未作答 / 取消"收场，绝不伪造一个答案。群聊里提问可能挂在任一成员连接上，提交时按成员连接反查持有者。
+卡片只声明 `form` 模式，URL 形式的提问直接拒绝。卡片表达不了的字段（数字、布尔、多问题表单里的自由文本）留空，智能体会按"未作答"转述给模型，这是降级而不是报错。没有活着的流或归不到 ClawBench 会话时也按"未作答"放行（没有地方弹这张卡），不猜。等待用户是合法的，所以停摆看门狗对挂起中的提问不生效；但没有上限会让无人值守的回合（定时任务、用户离开）永久卡住，故设 30 分钟超时，超时或回合被取消时以"未作答 / 取消"收场，绝不伪造一个答案。**没有 `/api/ai/elicitation/respond` 这个端点**：阻塞式提问和确认卡走同一个作答入口。
 
 ### 子智能体内容分组链路
 
@@ -164,8 +167,8 @@ sequenceDiagram
 - **消息详情弹窗**：点击助手消息可查看元数据弹窗，展示消息的后端原生会话 ID（`external_session_id` 注入 response metadata）、时间、token、以及该轮由服务端实测的**输出速率**（message metadata 的 `tokensPerSecond`/`genMs`，与上下文面板同一口径；测不到时整行不出现），帮助用户理解消息来源与消耗。弹窗字段与上下文面板对齐——从 `chat_metadata` 读取缓存的 _meta 扩展信息（缓存命中/额度/追踪标识等）
 - **ACP 模式切换**：ACP 后端支持多种工作模式（如 code、ask、architect），用户可在聊天中切换，切换即时生效并持久化。不同模式适合不同任务，用户按需选择。**「模式会悄悄掉回 Always Ask」是四条缺口叠加**：①`POST /api/ai/chat` 不落库 mode——model 有独立列会被写，mode 只活在 `context_state` 里，而 PATCH 是客户端 best-effort，于是只有第一轮用显式 override 跑了用户选的 mode，巡航确认轮 / 队列 drain / 后续消息都从 `context_state` 继承旧值；②前端把 PATCH 失败吞成 null，芯片已乐观改了、DB 却没写，重启或空闲连接被回收后就显示成 agent 默认；③新连接不预填 mode，`reapplyConfigAfterResume` 对空值直接 return，ResumeSession 后 agent 保持自己的默认；④**agent 级能力注册表里存了会话级的「当前值」**——`ConfigOptionState.currentValueId` 被放进按 agent 共享的 registry，并在每次回合开始 / 订阅时以 `config_update` 下发，前端采纳后芯片跳到**另一个会话**的模式；`config_update` 不落库，所以表现为「切走再切回又恢复」。**不变量：registry 只存可选项（options），任何 current 值只能来自会话连接或 DB**——per-session 下发统一走 `ACPConn.SessionConfigState()`，前端 `config_update` 只更新可用列表（当前值只认 `mode_update` / `thinking_effort_update`）；另外会话建立 / 恢复期间（`establishingSession`）agent 自报的默认模式只更新会话缓存、不向前端广播，建立完成后再由 `EmitSessionStateEvents` 发真相。四处任一都足以让模式掉回去，因此必须同时修（模式属于会话级持久状态，不是当次请求绑定）
 - **ACP 权限审批**：ACP 后端请求工具调用审批时，系统推送通知提醒用户，避免因未审批而阻塞执行
-- **ACP 表单提问（elicitation）**：部分智能体（OpenCode）把"问用户"实现成阻塞式 RPC `elicitation/create` 而不是普通提问标签。宿主声明 `form` 能力后，这类请求渲染成与提问卡完全相同的界面，答案经 `POST /api/ai/elicitation/respond` 直接作为 RPC 结果交回——**不走聊天消息**，因为被阻塞的正是当前这一轮，发消息只会排在自己后面。不声明能力时智能体会走自己的兜底（模型自行编一个答案，issue #633），声明了却无人应答则 30 分钟后按"未作答"放行。详见上方「ACP 表单提问」流程图
-- **ask-question 解析容错契约**：`<clawbench-ask-question>` 载荷的解析收敛到单一实现——Go 侧 `internal/askquestion`，前端 `web/src/utils/askQuestion.ts`（互为镜像，由 `internal/askquestion/testdata/parity_corpus.json` 双向固化）。此前有五份独立实现且判据不一致，最严重的后果是**静默丢内容**：检测用宽松正则、解析用严格 DOMParser，两者分歧时调用方仍无条件剥离标签，于是问题既不成卡也不留文本，直接从对话里消失。现在的契约是：**检测即解析**（`isValidAskContent` 定义为「能解析出至少一个 item」）；**不可解析时剥离标签、把标签内文字交给 Markdown 渲染**（`Match.Parsed=false` 时 `Match.Fallback` 承载去壳后的正文），因此失败只会退化成正常排版的文字，既不丢内容也不露出原始标记。**标签内部是原生 Markdown**：一标签一问题，`**加粗**` 独立成行作标题，其余非列表行是问题正文，`- 选项` 为单选、`- [ ] 选项` 为多选，选项可用 ` — `/` – ` 接描述（模板现在**要求**每个选项都带描述——只有标题的选项很少足以支撑知情选择；多选示例也从逗号内联文本改为 Markdown 列表项，问题组与补充文字用空行分隔成独立段落）。**只接受这一种载荷**：旧的 XML 子元素格式（`<item>`/`<option>`/`<label>` 等）与标签内 JSON 均已不再解析，会退化成可见文字。**解析对模型实际写法高度容错**：列表符号接受 `-`/`*`/`+`/`－`、`1.`/`1)`/`1、`/`一、`，允许破折号后无空格（`-甲`）与全角空格缩进；复选框接受 `[ ]`/`[x]`/`［ ］`/`【 】`；标题接受 `**粗**`/`__粗__`/`# ~ ######`；所有放宽都配反向守卫（`-5`、`---`、`1.5`、`**粗**` 不会被误判成列表），误判即回落到 Markdown 渲染。同时：一个文本块内的**所有**标签都转换（实测 27% 的文本块含 2 个以上，旧实现只转最后一个、其余泄漏为原始 XML），并**合并为一张卡**；区间定界只认标准闭合标签 `</clawbench-ask-question>`，且不会把载荷自身文字里对该标签的提及误判为兄弟标签（围栏代码块、缩进示例、行内提及、引用块都已覆盖）。标记为列表项却解析不出选项时**整体判为解析失败**而非丢弃该项——否则该项会同时从卡片和可见文字里消失。旧标签名 `<ask-question>`（改名前的调用）**不再转卡片**，而是降级为可读 Markdown：标题变加粗行、正文变段落、每个 `<option>` 变列表项（`label — description`），而仅供解析器使用的 `<multi-select>` 字段被丢弃。此前它是静默损坏的：外层标签被剥离后内层文本交给 Markdown 渲染，DOMPurify 删掉未知 XML 元素却保留其文本节点，于是 `false` 这类字段值裸露给用户、且 label 与 description 因失去分隔符而粘连。实测生产库 431 个旧格式载荷中，旧行为在 68.5% 泄露 `false`/`true`、在 62.0% 丢失分隔符；降级渲染后 100% 可读且无字段泄露。TTS/推荐提示词同走该解析器，不可解析时只剥离标签、不朗读原始标记。可选补充见下方「交互式提问卡」——每个问题一张卡，选项可单选或多选，带可选的自由文本补充栏（多行 `textarea`：随内容自适应长高，6 行封顶后框内滚动；Enter 换行、提交仍走按钮）、"推荐"按钮（反向询问 AI 建议选哪个）和"提交"按钮。用户提交后，所选标签（加补充文本）作为一条普通用户消息发回，AI 继续对话。单选模式下再次点击已选中的选项即取消选中，误触可撤销而不被迫改选其他项；提交按钮在未作答时保持禁用，作答后启用。把"AI 提问—用户选择"从纯文本往返变成结构化交互，显著降低移动端打字成本。**用户已填的答案由独立的模块级存储承载**：卡片正文是 `v-html` 注入的 HTML 字符串，任何渲染字符串变化（前后台切换触发的强制重载、列表重挂载、合并卡分支翻转、`block.input` 异步回填、抽屉重赋值）都会整体替换子树，DOM 里的输入随之丢失——因此补充信息、选项勾选、已提交状态三项都写入按卡片身份（`data-ask-key`）索引的模块级存储，在挂载与更新时回填。存储必须是模块级而非组件级（组件级 Map 会随子树重建被回收），提交后不删条目（删了重载会恢复成未答），发送失败必须回滚持久化的已提交标志（否则失败的发送永久卡在已提交、无法重试）
+- **ACP 表单提问（elicitation）**：部分智能体（OpenCode）把"问用户"实现成阻塞式 RPC `elicitation/create`。宿主声明 `form` 能力后，这类请求转成 `ask` 卡（`dialog` 呈现、`waiter` 通道）登记进 `cardreq`：弹层在所属会话弹出，答案经 `POST /api/cards/answer` 交回、服务端换算成 `{属性: 值}` 作为 RPC 结果。**不走聊天消息**——被阻塞的正是当前这一轮，发消息只会排在自己后面。不声明能力时智能体会走自己的兜底（模型自行编一个答案，issue #633），声明了却无人应答则 30 分钟后按"未作答"放行。详见上方「ACP 表单提问」流程图
+- **提问卡（ask 卡）**：模型写 `cb-card` 的 `ask` 卡片块（`internal/cardkit` 的 `ask` 声明 + `web/src/components/chat/AskCard.vue` + `web/src/utils/builtinCards.ts` 的内置声明），不再是"文本标签转换成的假工具块"——`<clawbench-ask-question>` 标签与 `internal/askquestion` / `web/src/utils/askQuestion.ts` 这一对镜像实现已整套删除，历史消息里的旧标签由启动迁移 `MigrateInteractiveToolCards` 转成 `card` 块，迁移不到的老消息里只剩普通文字。卡片正文是 Vue 组件而不是 `v-html` 字符串，所以没有"DOM 状态随重渲染丢失"的问题：答案正文由服务端按 `cardtext.AnswerMessage` 组装，`POST /api/cards/answer` 结算后按通道 `message` 发回一条用户消息；卡片块在库里**不带 state**，结算表 `card_settlements` 是权威，历史响应由 `cardsettle.AnnotateCardStates` 回填、实时由 `card_update` 事件下发。
 - **气泡内的用量尾巴**：助手气泡右下角一行小字显示这一轮的真实消耗——token（输入/输出）与**一个**金额单位。按后端计费口径二选一：有积分就显示金币图标 + 积分，没有积分但有美元花费就显示 `$0.42`（不带金币图标，两个单位并排只会让人以为能相加）。两者都为 0 或都没有时金额段整段不渲染（不留空位、不写 0），token 段独立判断。亚分金额保留 4 位（`<$0.0001` 另标），直接两位小数会把真实花费显示成 `$0.00`。它随回复一起阅读，因此留在气泡里；耗时与时间、操作按钮仍在气泡外
 - **消息元信息区在气泡外**：耗时/时间/操作按钮等元信息渲染为气泡的**兄弟节点**而非子节点，落在面板底色上——此前它在气泡内部，会被背景、圆角与 `overflow:hidden` 包裹。用户消息同样有元信息区（友好相对时间 + 复制 + 查看详情），助手独有操作（朗读/分叉/回溯）不进入用户行；排队中的消息不显示元信息。行级内缩只作用于气泡本身，元信息行右边缘与助手消息对齐
 - **ACP 计划模式**：ACP 后端在执行前展示计划（步骤列表），用户可以跟踪进度。让用户理解 AI 将要做什么，而非只能看到结果

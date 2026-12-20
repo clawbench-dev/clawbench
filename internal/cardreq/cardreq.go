@@ -351,6 +351,13 @@ func (r *Registry) Count() int {
 	return len(r.entries)
 }
 
+// ExpireForTest closes a pending card as expired, the way its own timer does.
+// Test-only: the real backstop (2 minutes for a confirmation, 30 for a form
+// question) is not something a test can wait for.
+func (r *Registry) ExpireForTest(sessionID, cardID string) bool {
+	return r.settleKey(key(sessionID, cardID), StateExpired, nil)
+}
+
 // ResetForTest drops every pending entry without firing events. Test-only.
 func (r *Registry) ResetForTest() {
 	r.mu.Lock()

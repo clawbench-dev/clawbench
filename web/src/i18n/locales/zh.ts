@@ -1736,6 +1736,10 @@ export default {
       // 抽屉正文上方写一行「此渲染由应用 X 提供」；内置渲染是平台自带的，不加。
       fromApp: '来自应用 {app}',
       rendererSource: '此渲染由应用 {app} 提供',
+      // 弹层卡（确认 / 提问）结清后在消息流里留下的那一行结果。
+      outcomeAnswered: '已回答',
+      outcomeExpired: '已过期',
+      outcomeCancelled: '已取消',
     },
     contentBlocks: {
       scheduledTaskCreated: '任务已创建',
@@ -3912,21 +3916,9 @@ export default {
       to: '发送给',
     },
     askUser: {
-      noQuestions: '（无问题）',
-      invalidFormat: '（提问数据格式异常，无法展示问题）',
       submit: '提交',
       submitted: '已提交',
-      submitHint: '提交（{key}）',
-      name: '提问',
-      supplementary: '补充信息',
       supplementaryPlaceholder: '可选，添加额外补充说明…',
-      answerPrefix: '答：',
-      answerJoin: '、',
-      supplementaryPrefix: '补充：',
-      questionFallback: '问题',
-      recommend: '推荐',
-      recommended: '已推荐',
-      recommendAsk: '你推荐怎么选？',
       expired: '这个问题已失效（智能体已继续），你的选择没有发送',
       cancelled: '已取消',
       answerFailed: '提交失败，请重试',
@@ -3934,14 +3926,6 @@ export default {
       recommendationFilled: '已填入',
       recommendationExpand: '展开',
       recommendationCollapse: '收起',
-    },
-    permission: {
-      title: '权限请求',
-      file: '文件',
-      command: '命令',
-      approved: '已批准',
-      denied: '已拒绝',
-      autoApproved: '已自动批准',
     },
   },
   agents: {

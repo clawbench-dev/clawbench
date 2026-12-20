@@ -34,8 +34,8 @@ export { extractSpeakableText }
 
 /**
  * Extract speakable text from chat message blocks.
- * Includes both text blocks and AskUserQuestion tool_use blocks
- * (structured questions) so TTS can read the question and options.
+ * Includes both text blocks and `ask` card blocks (structured questions) so TTS
+ * can read the question and options.
  *
  * Implemented in `@/utils/speakableText` (a leaf module) and re-exported above
  * so text-only consumers do not pull in this file's module-level side effects.

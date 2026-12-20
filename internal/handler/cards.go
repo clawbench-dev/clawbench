@@ -163,16 +163,23 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 	var (
 		tag, title string
 		data       map[string]any
-		pending    bool
+		// channel is where the settled answer goes. It comes from the instance,
+		// not from the declaration: the platform plants an `ask` card with the
+		// waiter channel (a blocking ACP form) while a model-written ask card is
+		// answered by a user message — same declaration, different channel.
+		channel string
+		pending bool
 	)
 	if card, ok := cardreq.Default().Pending(body.SessionID, body.CardID); ok {
 		tag, title, data, pending = card.Tag, card.Title, card.Data, true
+		channel = card.Channel
 	} else if block, ok := cardsettle.FindCardBlock(body.SessionID, body.CardID); ok {
 		tag, data = block.Name, block.Input
 		title = block.Summary
 		if title == "" {
 			title = block.Text
 		}
+		channel = block.CardChannel
 	} else if _, ok := cardsettle.GetCardSettlement(body.SessionID, body.CardID); ok {
 		// The card is gone from the pending registry and has a settlement on
 		// file: it was already answered, expired or cancelled.
@@ -194,6 +201,9 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settled := modelAnswers(answers)
+	if channel == "" {
+		channel = spec.Channel
+	}
 
 	if pending {
 		if err := cardreq.Default().Settle(body.SessionID, body.CardID, settled); err != nil {
@@ -204,7 +214,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{strReqError: "card is no longer open"})
 			return
 		}
-		deliverCardAnswerMessage(body.SessionID, spec, data, settled)
+		deliverCardAnswerMessage(body.SessionID, channel, data, settled)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": cardreq.StateSettled})
 		return
 	}
@@ -219,7 +229,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cardsettle.BroadcastCardUpdate(body.SessionID, body.CardID, tag, title, "settled", settled)
-	deliverCardAnswerMessage(body.SessionID, spec, data, settled)
+	deliverCardAnswerMessage(body.SessionID, channel, data, settled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": "settled"})
 }
 
@@ -227,9 +237,10 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 // that channel is "message": the answer becomes a user message the model
 // answers next turn (the wording is assembled server-side so every client —
 // browser, IM, mobile — behaves identically). Other channels (waiter, record)
-// deliver nothing here.
-func deliverCardAnswerMessage(sessionID string, spec cardkit.Spec, data map[string]any, answers []model.CardAnswer) {
-	if spec.Channel != cardkit.ChannelMessage || len(answers) == 0 {
+// deliver nothing here: a waiter card wakes the caller that is blocked on it
+// (an ACP form request, a tool confirmation), and a record card is only logged.
+func deliverCardAnswerMessage(sessionID, channel string, data map[string]any, answers []model.CardAnswer) {
+	if channel != cardkit.ChannelMessage || len(answers) == 0 {
 		return
 	}
 	msg := cardtext.AnswerMessage(cardtext.QuestionsFromData(data), answers)

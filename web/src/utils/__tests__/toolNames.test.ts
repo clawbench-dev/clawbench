@@ -45,7 +45,8 @@ describe('tool name localization', () => {
         })
       }
     }
-    expect(checked).toBeGreaterThanOrEqual(45)
+    // 两个交互式卡片（提问 / 权限）不再是内置工具声明，故数量从 45 降到 43。
+    expect(checked).toBeGreaterThanOrEqual(43)
     for (const name of Object.keys(TOOL_ICONS)) {
       expect(TOOL_NAME_KEYS[name.toLowerCase()], `${name} has no localized name`).toBeTruthy()
     }

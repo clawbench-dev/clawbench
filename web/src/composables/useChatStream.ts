@@ -10,10 +10,9 @@ import { updateACPModelList, applyResolvedModelList } from './useAgents'
 import { updatePlanEntries } from './usePlanProgress'
 import type { ToastIconKey } from './useToast'
 import { updateTeamState } from './useTeamState'
-import { isFileModifyingTool, forceCleanupStreamingState as _forceCleanupStreamingState, findStreamingMsg, resolveStreamingMsg, isAskQuestionTool, isElicitationRequest, closeToolAsInterrupted, messageText, nextClientSeq, untrackInFlightSend, type ChatMessage, type ChatMessageAction, type ContentBlock, type ContentEventData, type ThinkingEventData, type ToolUseEventData, type QueueEventData, type ErrorEventData } from '@/utils/chatStreamUtils.ts'
+import { isFileModifyingTool, forceCleanupStreamingState as _forceCleanupStreamingState, findStreamingMsg, resolveStreamingMsg, messageText, nextClientSeq, untrackInFlightSend, type ChatMessage, type ChatMessageAction, type ContentBlock, type ContentEventData, type ThinkingEventData, type ToolUseEventData, type QueueEventData, type ErrorEventData } from '@/utils/chatStreamUtils.ts'
 import type { FileEntry } from '@/utils/fileAttachmentUtils'
 import type { ChatStreamEventData } from '@/utils/chatStreamUtils.ts'
-import { ToolUseWatchdog } from '@/utils/toolUseWatchdog'
 import { markCancelRequested, reportCancelRoundTrip } from '@/utils/cancelRoundTrip'
 import { addQueued, removeQueued, removeQueuedMany, getQueue, setQueueOrder } from '@/composables/useMessageQueue.ts'
 import { clearThinkingCache } from '@/composables/useThinkingContent.ts'
@@ -150,19 +149,12 @@ export function useChatStream(options: UseChatStreamOptions) {
   } = options
 
   const renderScheduler = new StreamFrameScheduler()
-  // Fallback for a native AskUserQuestion card, which never receives a
-  // tool_result (the answer comes back as a chat message). Everything else
-  // reports a result or is closed by the turn's terminal path — see the
-  // tool_use handler.
-  const toolUseWatchdog = new ToolUseWatchdog()
   // Counter for assigning stable _key to thinking blocks during streaming
   let thinkingBlockCounter = 0
   // Whether the WS subscription to a session is live. Persistent: set on session
   // open, cleared on session switch/unmount, re-established on WS reconnect.
   let isSubscribed = false
   let subscribedSessionId: string | null = null
-
-  const ASK_CARD_FALLBACK_MS = 30000 // no answer event for 30s => stop the card's spinner
 
   // Set when a `stream_start` opens this turn's bubble BEFORE the sender's POST
   // resolves (the WS routinely beats the HTTP response). connectStream then has
@@ -504,7 +496,6 @@ export function useChatStream(options: UseChatStreamOptions) {
   }
 
   function clearToolUseTimeouts() {
-    toolUseWatchdog.clearAll()
   }
 
   /**
@@ -979,36 +970,15 @@ export function useChatStream(options: UseChatStreamOptions) {
         const blocksAfter = smAfter?.blocks || []
         const existing = blocksAfter.find((b) => b.type === 'tool_use' && b.id === data.id)
         if (data.done) {
-          toolUseWatchdog.clear(data.id!)
           maybeNotifyFileModified(data, existing, wasDone)
-        } else if (!data.done) {
-          // A native AskUserQuestion is the one tool whose `done` never arrives:
-          // the answer comes back as a chat message, so nothing closes the call
-          // itself and its card would spin for the rest of the turn. Close it
-          // after a grace period. A live ACP elicitation is exempt — the agent
-          // is BLOCKED on that RPC, so `done` only arrives once the user
-          // answers (issue #676).
-          //
-          // Every OTHER tool's silence is not a verdict. A Bash build / test run
-          // / typecheck routinely runs 1-3 minutes without emitting a progress
-          // frame; stamping "interrupted" at 30s showed 已中断 for the rest of
-          // the run and then flipped to success when the result landed (measured
-          // in client.log: 217 hits, every one a tool that finished fine after
-          // 55-180s). The terminal paths already close whatever is still open —
-          // forceCleanupStreamingState on the frontend, CloseUnfinishedTools on
-          // the backend — so a live tool keeps its spinner, exactly like a
-          // sub-agent, which has always been exempt for the same reason.
-          const block = existing || blocksAfter[blocksAfter.length - 1]
-          if (isAskQuestionTool(data.name) && !isElicitationRequest(block?.input)) {
-            toolUseWatchdog.start(data.id!, ASK_CARD_FALLBACK_MS, () => {
-              if (block && !block.done) {
-                appLog.w(TAG, `ask card ${data.id} still open after ${ASK_CARD_FALLBACK_MS}ms, closing it (a native AskUserQuestion never receives a tool_result)`)
-                closeToolAsInterrupted(block)
-                onRenderNeeded()
-              }
-            })
-          }
         }
+        // A tool's silence is not a verdict: a Bash build / test run / typecheck
+        // routinely runs 1-3 minutes without emitting a progress frame, and
+        // stamping "interrupted" at 30s showed 已中断 for the rest of the run
+        // (measured in client.log: 217 hits, every one a tool that finished fine
+        // after 55-180s). The terminal paths close whatever is still open —
+        // forceCleanupStreamingState on the frontend, CloseUnfinishedTools on the
+        // backend — so a live tool keeps its spinner while the turn runs.
         if (onToolUpdate && data.id) {
           onToolUpdate(data.id)
         }
@@ -1029,7 +999,6 @@ export function useChatStream(options: UseChatStreamOptions) {
         )
         const wasDone = !!existing?.done
         dispatch({ type: 'ws_tool_result', messageId: streamMsgId, data })
-        toolUseWatchdog.clear(data.id!)
         maybeNotifyFileModified(data, existing, wasDone)
         onRenderNeeded()
         if (onToolResult && data.id) {
@@ -1038,6 +1007,17 @@ export function useChatStream(options: UseChatStreamOptions) {
         if (isOpen.value) {
           onScrollBottom(false)
         }
+        break
+      }
+
+      case 'card': {
+        // A card block the platform planted mid-turn (the dialog ask card a
+        // blocking ACP form becomes). It is appended to the owning message so
+        // the question stays in the transcript once the turn is persisted.
+        if (sessionChanged()) return
+        if (!resolveStreamingMsg(messages.value, streamMsgId)) { bufferEvent(sessionId, 'card', payload, streamMsgId); noteDroppedEvent('card', 'buffered until placeholder'); return }
+        dispatch({ type: 'ws_card', messageId: streamMsgId, block: payload as unknown as ContentBlock })
+        onRenderNeeded()
         break
       }
 

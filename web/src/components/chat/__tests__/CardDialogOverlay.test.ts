@@ -26,6 +26,15 @@ const i18n = createI18n({
         later: '稍后处理',
         pendingChip: '有 {count} 张卡片等待确认',
       },
+      tool: {
+        askUser: {
+          submit: '提交',
+          submitted: '已提交',
+          expired: '已过期',
+          cancelled: '已取消',
+          supplementaryPlaceholder: '补充说明',
+        },
+      },
     },
   },
 })
@@ -60,6 +69,27 @@ function mockPending(cards: unknown[]) {
 
 function mountOverlay(sessionId: string) {
   return mount(CardDialogOverlay, { props: { sessionId }, global: { plugins: [i18n] } })
+}
+
+/** 阻塞式 ACP 表单：平台以 dialog 呈现登记的 ask 卡。 */
+function askCard(cardId: string) {
+  return {
+    cardId,
+    tag: 'ask',
+    title: '部署方式',
+    detail: 'Please answer',
+    data: {
+      questions: [{
+        id: 'q0',
+        header: '部署方式',
+        question: '你想怎么部署？',
+        multiSelect: false,
+        options: [{ label: 'Docker' }, { label: '二进制' }],
+      }],
+    },
+    channel: 'waiter',
+    expiresAt: Date.now() + 1800000,
+  }
 }
 
 describe('CardDialogOverlay', () => {
@@ -142,4 +172,25 @@ describe('CardDialogOverlay', () => {
     await nextTick()
     expect(w.find('.modal-stub').exists()).toBe(false)
   })
+  it('renders a blocking ACP question as the ask card and answers it by card id', async () => {
+    mockPending([askCard('elic_1')])
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.ask-card').exists()).toBe(true))
+    expect(w.text()).toContain('你想怎么部署？')
+
+    const docker = w.findAll('.ask-option').find((b) => b.text().includes('Docker'))!
+    await docker.trigger('click')
+    await w.find('.ask-submit').trigger('click')
+
+    await vi.waitFor(() => expect(w.find('.modal-stub').exists()).toBe(false))
+    const call = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .find((c: unknown[]) => c[0] === '/api/cards/answer')
+    expect(JSON.parse((call as unknown[])[1].body)).toEqual({
+      sessionId: 's1',
+      cardId: 'elic_1',
+      answers: [{ id: 'q0', selected: ['Docker'] }],
+    })
+    expect(pendingCardsOf('s1')).toEqual([])
+  })
+
 })
