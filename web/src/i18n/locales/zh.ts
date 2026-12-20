@@ -4,6 +4,21 @@ export default {
   feature: {
     disabled: '功能已关闭，去功能编排打开',
   },
+  picker: {
+    start: '起始日期',
+    end: '结束日期',
+    date: '日期',
+    time: '时间',
+    previous: '上个月',
+    next: '下个月',
+    clear: '清除',
+    am: '上午',
+    pm: '下午',
+    period: '时段',
+    hour: '小时',
+    minute: '分钟',
+    second: '秒',
+  },
   common: {
     loading: '加载中...',
     cancel: '取消',

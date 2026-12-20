@@ -173,9 +173,9 @@
         </button>
         <template v-if="searchState.timeRange === 'custom'">
           <span class="time-range-sep">·</span>
-          <input v-model="searchState.customFrom" type="date" class="time-date-input" @change="applyCustomRange" />
+          <DateTimeField v-model="searchState.customFrom" type="date" :label="t('picker.start')" class="time-date-input" @change="applyCustomRange" />
           <span class="time-range-sep">→</span>
-          <input v-model="searchState.customTo" type="date" class="time-date-input" @change="applyCustomRange" />
+          <DateTimeField v-model="searchState.customTo" type="date" :label="t('picker.end')" class="time-date-input" @change="applyCustomRange" />
         </template>
       </div>
 
@@ -294,6 +294,7 @@
 </template>
 
 <script setup lang="ts">
+import DateTimeField from '@/components/common/DateTimeField.vue'
 import { ref, computed, watch, nextTick, onBeforeUpdate, onBeforeUnmount, onUnmounted, type ComponentPublicInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search, ChevronLeft, ChevronDown, Check, User, Bot, RotateCcw, Import, MessageSquare, Trash2, Crown, AtSign, CornerDownRight } from 'lucide-vue-next'
@@ -835,7 +836,7 @@ defineExpose({ focusSearchInput })
   font-size: var(--font-size-xs);
 }
 
-.time-date-input {
+:deep(.time-date-input) {
   flex-shrink: 0;
   background: var(--bg-primary, #fff);
   color: var(--text-primary);
