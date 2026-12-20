@@ -144,7 +144,7 @@ async function choose(optionId: string): Promise<void> {
 }
 
 .confirm-card__chip--expired {
-  background: color-mix(in srgb, var(--color-danger, #dc2626) 14%, transparent);
+  background: color-mix(in srgb, var(--color-red, #dc2626) 14%, transparent);
 }
 
 .confirm-card__warn {
@@ -159,6 +159,6 @@ async function choose(optionId: string): Promise<void> {
 
 .confirm-card__error {
   font-size: var(--font-size-sm, 0.875rem);
-  color: var(--color-danger, #dc2626);
+  color: var(--color-red, #dc2626);
 }
 </style>

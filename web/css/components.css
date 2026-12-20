@@ -1355,8 +1355,8 @@
 /* ==========================================================================
    AskUserQuestion option indicator — a CSS-DRAWN control, never a glyph.
 
-   Used by the chat card (ContentBlocks) and the tool detail drawer
-   (ToolDetailDrawer) — hence GLOBAL, not scoped (design-guide red line 2).
+   Used by the ask card (AskCard.vue) — hence GLOBAL, not scoped (design-guide
+   red line 2).
 
    Why not a glyph: the indicator used to be a character (◯/● for radio,
    ☐/☑ for checkbox). A glyph's rendered size is a property of the FONT, so no
@@ -1369,9 +1369,9 @@
    construction, so the two states can never diverge.
 
    What lives here is shape + geometry + the selected-state drawing. Colour is
-   left to the call site (it differs: the card uses orange, the drawer uses
-   --accent-color) and is consumed through `currentColor` — so the existing
-   per-call-site `color` rules keep working unchanged.
+   left to the call site (the card uses its orange accent) and is consumed
+   through `currentColor` — so the per-call-site `color` rules keep working
+   unchanged.
 
    The outer box NEVER changes size between states: the radio grows an inner
    dot, the checkbox fills and shows a check. That is the whole point.
@@ -1414,14 +1414,14 @@
     transition: opacity var(--duration-base);
 }
 
-.ask-question-option.selected .ask-option-indicator--radio::after {
+.ask-option.selected .ask-option-indicator--radio::after {
     opacity: 1;
 }
 
 /* Multi-select, selected: fill the box and draw a check. The check colour is
    the page background so it reads as a knockout on the filled box, matching
    the accent-on-white checkbox already used in QuickCommandEditModal. */
-.ask-question-option.selected .ask-option-indicator--checkbox {
+.ask-option.selected .ask-option-indicator--checkbox {
     background: currentColor;
 }
 
@@ -1439,7 +1439,7 @@
     transition: opacity var(--duration-base);
 }
 
-.ask-question-option.selected .ask-option-indicator--checkbox::after {
+.ask-option.selected .ask-option-indicator--checkbox::after {
     opacity: 1;
 }
 

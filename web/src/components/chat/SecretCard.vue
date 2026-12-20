@@ -250,7 +250,7 @@ function decline(): Promise<void> {
 }
 
 .secret-card__field.is-invalid .secret-card__input {
-  border-color: var(--color-danger, #dc2626);
+  border-color: var(--color-red, #dc2626);
 }
 
 .secret-card__toggle {
@@ -285,12 +285,12 @@ function decline(): Promise<void> {
 }
 
 .secret-card__chip--expired {
-  background: color-mix(in srgb, var(--color-danger, #dc2626) 14%, transparent);
+  background: color-mix(in srgb, var(--color-red, #dc2626) 14%, transparent);
 }
 
 .secret-card__error {
   font-size: var(--font-size-sm, 0.875rem);
-  color: var(--color-danger, #dc2626);
+  color: var(--color-red, #dc2626);
 }
 
 .secret-card__actions {

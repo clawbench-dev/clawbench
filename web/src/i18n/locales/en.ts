@@ -3913,6 +3913,7 @@ export default {
     askUser: {
       submit: 'Submit',
       submitted: 'Submitted',
+      supplementary: 'Additional notes',
       supplementaryPlaceholder: 'Optional, add extra details…',
       expired: 'This question has expired (the agent has moved on) — your selection was not sent',
       cancelled: 'Cancelled',

@@ -1,54 +1,67 @@
 <template>
   <div class="ask-card" :class="{ 'is-settled': settled, 'is-closed': closedState }">
-    <div v-for="(q, qi) in questions" :key="q.id" class="ask-q">
-      <div v-if="q.header" class="ask-q-header">{{ q.header }}</div>
-      <div class="ask-q-text">{{ q.question }}</div>
-      <div v-if="q.options && q.options.length" class="ask-options">
-        <button
-          v-for="opt in q.options || []"
-          :key="opt.label"
-          type="button"
-          class="ask-option"
-          :class="{ selected: (selected[qi] || []).includes(opt.label) }"
-          :disabled="!answerable"
-          :aria-pressed="(selected[qi] || []).includes(opt.label)"
-          @click="toggle(qi, opt.label, q.multiSelect)"
-        >
-          <span class="ask-option-mark" />
-          <span class="ask-option-body">
-            <span class="ask-option-label">{{ opt.label }}</span>
-            <span v-if="opt.description" class="ask-option-desc">{{ opt.description }}</span>
-          </span>
-        </button>
-      </div>
-      <textarea
-        v-model="notes[qi]"
-        class="ask-note"
-        rows="1"
-        :disabled="!answerable"
-        :placeholder="t('tool.askUser.supplementaryPlaceholder')"
-      />
+    <!-- The header strip names the card and carries its outcome; the dialog
+         host hides it (`headless`) because its own title bar already does. -->
+    <div v-if="!headless" class="ask-head">
+      <MessageSquarePlus :size="14" class="ask-head-icon" />
+      <span class="ask-head-title">{{ t('tool.name.askUserQuestion') }}</span>
+      <CheckCircle2 v-if="settled" :size="14" class="ask-head-done" />
     </div>
 
-    <div class="ask-actions">
-      <span v-if="settled" class="ask-state">{{ t('tool.askUser.submitted') }}</span>
-      <span v-else-if="state === 'expired'" class="ask-state">{{ t('tool.askUser.expired') }}</span>
-      <span v-else-if="state === 'cancelled'" class="ask-state">{{ t('tool.askUser.cancelled') }}</span>
-      <button
-        v-else-if="readOnly"
-        type="button"
-        class="ask-submit fbtn fbtn-primary"
-        disabled
-      >{{ t('tool.askUser.submit') }}</button>
-      <button
-        v-else
-        type="button"
-        class="ask-submit fbtn fbtn-primary"
-        :disabled="!ready || submitting || !!error"
-        @click="submit"
-      >{{ t('tool.askUser.submit') }}</button>
+    <div class="ask-body">
+      <div v-for="(q, qi) in questions" :key="q.id" class="ask-q">
+        <div v-if="q.header" class="ask-q-header">{{ q.header }}</div>
+        <div class="ask-q-text">{{ q.question }}</div>
+        <div v-if="q.options && q.options.length" class="ask-options">
+          <button
+            v-for="opt in q.options || []"
+            :key="opt.label"
+            type="button"
+            class="ask-option"
+            :class="{ selected: (selected[qi] || []).includes(opt.label) }"
+            :disabled="!answerable"
+            :aria-pressed="(selected[qi] || []).includes(opt.label)"
+            @click="toggle(qi, opt.label, q.multiSelect)"
+          >
+            <!-- The indicator is a CSS-drawn box (shape/geometry live in
+                 web/css/components.css as .ask-option-indicator) — never a
+                 glyph, whose size depends on the font. Single-select draws a
+                 round radio, multi-select a square checkbox. -->
+            <span
+              class="ask-option-indicator"
+              :class="q.multiSelect ? 'ask-option-indicator--checkbox' : 'ask-option-indicator--radio'"
+            />
+            <span class="ask-option-body">
+              <span class="ask-option-label">{{ opt.label }}</span>
+              <span v-if="opt.description" class="ask-option-desc">{{ opt.description }}</span>
+            </span>
+          </button>
+        </div>
+        <label class="ask-note-field">
+          <span class="ask-note-label">{{ t('tool.askUser.supplementary') }}</span>
+          <textarea
+            v-model="notes[qi]"
+            class="ask-note"
+            rows="1"
+            :disabled="!answerable"
+            :placeholder="t('tool.askUser.supplementaryPlaceholder')"
+          />
+        </label>
+      </div>
+
+      <div v-if="settled || closedState" class="ask-actions">
+        <span class="ask-state">{{ stateText }}</span>
+      </div>
+      <div v-else class="ask-actions">
+        <button
+          type="button"
+          class="ask-submit fbtn fbtn-primary"
+          :disabled="readOnly || !ready || submitting || !!error"
+          @click="submit"
+        >{{ t('tool.askUser.submit') }}</button>
+      </div>
+      <div v-if="error" class="ask-error">{{ error }}</div>
     </div>
-    <div v-if="error" class="ask-error">{{ error }}</div>
   </div>
 </template>
 
@@ -61,9 +74,16 @@
  * card module; the answer goes through `onAnswer` (POST /api/cards/answer) and
  * the settled state comes back either from the broadcast `card_update` event or
  * from the block's own `state` / `answers` filled in by history assembly.
+ *
+ * Visual language follows the old AskUserQuestion card it replaced: an orange
+ * (`--color-orange`, the same "waiting for you" hue as the session row shield)
+ * framed card with a tinted title strip, an accented question header, radio /
+ * checkbox option rows and a labelled supplementary field.
  */
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { CheckCircle2, MessageSquarePlus } from 'lucide-vue-next'
+import '@/assets/modal-footer-btn.css'
 
 export interface AskQuestionOption {
   label: string
@@ -89,6 +109,8 @@ const props = defineProps<{
   state?: string
   answers?: AskAnswer[]
   readOnly?: boolean
+  /** The host already shows a title bar (the dialog overlay): drop our strip. */
+  headless?: boolean
   onAnswer?: (answers: AskAnswer[]) => Promise<void>
 }>()
 
@@ -126,6 +148,13 @@ const settled = computed(() =>
 const closedState = computed(() => props.state === 'expired' || props.state === 'cancelled')
 const answerable = computed(() => !props.readOnly && !settled.value && !closedState.value)
 
+/** The line the card ends on: answered, or why it was never answered. */
+const stateText = computed(() => {
+  if (settled.value) return t('tool.askUser.submitted')
+  if (props.state === 'expired') return t('tool.askUser.expired')
+  return t('tool.askUser.cancelled')
+})
+
 const selected = reactive<Record<number, string[]>>({})
 const notes = reactive<Record<number, string>>({})
 
@@ -151,7 +180,7 @@ function toggle(qi: number, label: string, multi: boolean | undefined): void {
 }
 
 async function submit(): Promise<void> {
-  if (!ready.value || submitting.value) return
+  if (!answerable.value || !ready.value || submitting.value) return
   const batch: AskAnswer[] = []
   questions.value.forEach((q, i) => {
     const sel = [...(selected[i] || [])]
@@ -180,130 +209,234 @@ async function submit(): Promise<void> {
 </script>
 
 <style scoped>
+/* ── Frame ──
+   Same corner treatment as the other inline chat card (.scheduled-task-card):
+   `--radius-sm`, accent-tinted border and background, `overflow: hidden` so the
+   header strip's tint follows the rounded corners. */
 .ask-card {
-  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.3));
-  border-radius: var(--radius-md, 10px);
-  background: var(--bg-secondary, transparent);
-  padding: var(--space-4, 12px);
+  /* Accent = the "waiting for you" orange (--color-orange, defined by all 36
+     themes), NOT the generic --accent-color: this card is a pending item, and
+     the session row shield / pending comet use the same hue. The text variant
+     mixes 12% of the body colour in so the 12px title stays readable on light
+     themes, where pure orange falls under 4.5:1. */
+  --ask-accent: var(--color-orange, #d9730d);
+  --ask-accent-text: color-mix(in srgb, var(--ask-accent) 88%, var(--text-primary, #1a1a1a));
+
   display: flex;
   flex-direction: column;
-  gap: var(--space-3, 10px);
+  min-width: 0;
+  margin: var(--space-4) 0;
+  border: 1px solid color-mix(in srgb, var(--ask-accent) 30%, var(--border-color, #dee2e6));
+  border-radius: var(--radius-sm, 6px);
+  background: color-mix(in srgb, var(--ask-accent) 5%, var(--bg-primary, #fff));
+  overflow: hidden;
+}
+
+/* Expired / cancelled: nothing is waiting any more, so the card drops the
+   accent and reads as a plain record. */
+.ask-card.is-closed {
+  --ask-accent: var(--text-muted, #999);
+}
+
+/* ── Header strip ── */
+.ask-head {
+  display: flex;
+  align-items: center;
+  gap: calc(5 * var(--dp));
+  padding: var(--space-2) var(--space-5);
+  background: color-mix(in srgb, var(--ask-accent) 12%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--ask-accent) 15%, var(--border-color, #dee2e6));
+  color: var(--ask-accent-text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.ask-head-icon {
+  flex-shrink: 0;
+  margin-right: var(--space-1);
+  color: color-mix(in srgb, var(--ask-accent) 80%, transparent);
+}
+
+.ask-head-done {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--color-green, #16a34a);
+}
+
+/* ── Body ── */
+.ask-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+  padding: var(--space-5) var(--space-6);
   min-width: 0;
 }
 
 .ask-q {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2, 6px);
+  gap: var(--space-3);
   min-width: 0;
 }
 
 .ask-q-header {
-  font-size: var(--font-size-xs, 0.75rem);
-  color: var(--text-secondary, inherit);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ask-accent-text);
 }
 
 .ask-q-text {
-  font-weight: 600;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary, inherit);
+  line-height: var(--line-height-normal);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+/* ── Options ── */
 .ask-options {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2, 6px);
+  gap: var(--space-2);
 }
 
 .ask-option {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-2, 8px);
+  gap: var(--space-4);
   width: 100%;
-  text-align: left;
-  padding: var(--space-2, 8px) var(--space-3, 10px);
-  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.3));
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-color, #dee2e6);
   border-radius: var(--radius-sm, 6px);
   background: var(--bg-primary, transparent);
   color: inherit;
+  text-align: left;
   cursor: pointer;
-  min-width: 0;
+  transition: background var(--duration-base), border-color var(--duration-base);
 }
 
-.ask-option:hover:not(:disabled) {
-  border-color: var(--accent-color, #3b82f6);
+@media (hover: hover) {
+  .ask-option:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ask-accent) 6%, var(--bg-secondary, transparent));
+    border-color: color-mix(in srgb, var(--ask-accent) 30%, var(--border-color, #dee2e6));
+  }
 }
 
+/* A settled / closed card can no longer be answered: the recorded pick keeps
+   full contrast, the options that were not picked fade back. */
 .ask-option:disabled {
   cursor: default;
-  opacity: 0.85;
+}
+
+.ask-option:disabled:not(.selected) {
+  opacity: var(--opacity-soft);
 }
 
 .ask-option.selected {
-  border-color: var(--accent-color, #3b82f6);
-  background: color-mix(in srgb, var(--accent-color, #3b82f6) 12%, transparent);
+  background: color-mix(in srgb, var(--ask-accent) 10%, var(--bg-secondary, transparent));
+  border-color: var(--ask-accent);
 }
 
-.ask-option-mark {
-  flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
-  margin-top: 3px;
-  border-radius: 50%;
-  border: 1.5px solid currentColor;
+/* Shape/geometry of the indicator is GLOBAL (web/css/components.css,
+   .ask-option-indicator): only colour is theirs, consumed via currentColor. */
+.ask-option-indicator {
+  color: var(--text-muted, #999);
 }
 
-.ask-option.selected .ask-option-mark {
-  background: var(--accent-color, #3b82f6);
-  border-color: var(--accent-color, #3b82f6);
+.ask-option.selected .ask-option-indicator {
+  color: var(--ask-accent);
 }
 
 .ask-option-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   min-width: 0;
+  flex: 1;
 }
 
 .ask-option-label {
-  font-weight: 500;
-}
-
-.ask-option-desc {
-  font-size: var(--font-size-sm, 0.875rem);
-  color: var(--text-secondary, inherit);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary, inherit);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.ask-note {
-  width: 100%;
-  resize: vertical;
-  min-height: 32px;
-  padding: var(--space-2, 6px) var(--space-3, 8px);
-  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.3));
-  border-radius: var(--radius-sm, 6px);
-  background: var(--bg-primary, transparent);
-  color: inherit;
-  font: inherit;
+.ask-option-desc {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary, inherit);
+  line-height: var(--line-height-snug);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
+/* ── Supplementary note ──
+   Wrapped in its own <label>, so the field is named by visible text rather
+   than by its placeholder alone. */
+.ask-note-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--dp));
+  min-width: 0;
+}
+
+.ask-note-label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary, inherit);
+}
+
+.ask-note {
+  /* Local copy of the vertical padding so the min-height below stays in sync
+     with it. */
+  --ask-note-pad-y: calc(5 * var(--dp));
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--ask-note-pad-y) var(--space-4);
+  border: 1px solid var(--border-color, #dee2e6);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-primary, transparent);
+  color: var(--text-primary, inherit);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  /* Integer line box, matching the other single-line controls: a unitless
+     ratio rounds differently per line in WebView. */
+  line-height: var(--input-line-height, 18px);
+  min-height: calc(var(--input-line-height, 18px) + var(--ask-note-pad-y) * 2);
+  outline: none;
+  resize: vertical;
+  transition: border-color var(--duration-base);
+}
+
+.ask-note::placeholder {
+  color: var(--text-muted, #999);
+  font-size: var(--font-size-xs);
+}
+
+.ask-note:focus {
+  border-color: var(--ask-accent);
+}
+
+/* ── Outcome / action row ── */
 .ask-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-2, 8px);
+  gap: var(--space-2);
 }
 
 .ask-state {
-  font-size: var(--font-size-sm, 0.875rem);
+  font-size: var(--font-size-sm);
   color: var(--text-secondary, inherit);
 }
 
+/* Pill geometry and colours come from .fbtn (imported above); nothing to
+   restate here. */
+
 .ask-error {
-  font-size: var(--font-size-sm, 0.875rem);
-  color: var(--color-danger, #dc2626);
+  font-size: var(--font-size-sm);
+  color: var(--color-red, #dc2626);
 }
 </style>

@@ -10,9 +10,13 @@ const i18n = createI18n({
   messages: {
     zh: {
       tool: {
+        name: {
+          askUserQuestion: '提问',
+        },
         askUser: {
           submit: '提交',
           submitted: '已提交',
+          supplementary: '补充说明',
           expired: '这个问题已失效',
           cancelled: '已取消',
           supplementaryPlaceholder: '可选，添加额外补充说明…',
@@ -125,6 +129,33 @@ describe('AskCard', () => {
     await w.find('.ask-submit').trigger('click')
     await new Promise((r) => setTimeout(r, 0))
     expect(w.text()).toContain('已提交')
+  })
+
+  it('draws a header strip with the card name and hides it in a titled dialog', () => {
+    const inline = mountCard({})
+    expect(inline.find('.ask-head').exists()).toBe(true)
+    expect(inline.find('.ask-head-title').text()).toBe('提问')
+    expect(inline.find('.ask-head-done').exists()).toBe(false)
+
+    const settled = mountCard({ state: 'settled', answers: [{ id: 'q1', selected: ['方案 A'] }] })
+    expect(settled.find('.ask-head-done').exists()).toBe(true)
+
+    const dialog = mountCard({ headless: true })
+    expect(dialog.find('.ask-head').exists()).toBe(false)
+    // The body is untouched: the questions are still there to answer.
+    expect(dialog.findAll('.ask-option')).toHaveLength(2)
+  })
+
+  it('marks a multi-select option with a checkbox indicator instead of a radio', () => {
+    const w = mountCard({
+      questions: [{ id: 'm', question: '要哪些？', multiSelect: true, options: [{ label: 'A' }] }],
+    })
+    const mark = w.find('.ask-option-indicator')
+    expect(mark.classes()).toContain('ask-option-indicator--checkbox')
+    expect(mark.classes()).not.toContain('ask-option-indicator--radio')
+
+    const single = mountCard({})
+    expect(single.find('.ask-option-indicator').classes()).toContain('ask-option-indicator--radio')
   })
 })
 

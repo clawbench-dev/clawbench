@@ -27,11 +27,15 @@ const i18n = createI18n({
         pendingChip: '有 {count} 张卡片等待处理',
       },
       tool: {
+        name: {
+          askUserQuestion: '提问',
+        },
         askUser: {
           submit: '提交',
           submitted: '已提交',
           expired: '已过期',
           cancelled: '已取消',
+          supplementary: '补充说明',
           supplementaryPlaceholder: '补充说明',
         },
       },

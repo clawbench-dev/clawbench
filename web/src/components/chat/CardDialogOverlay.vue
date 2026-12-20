@@ -10,8 +10,9 @@
       <ConfirmCard v-if="card.tag === CONFIRM_TAG" :card="card" :on-answer="submit" />
       <!-- 凭证卡：登记在 cardreq 里的 secret 卡，弹在调它的那个会话里。 -->
       <SecretCard v-else-if="card.tag === SECRET_TAG" :card="card" :on-answer="respondSecret" />
-      <!-- 阻塞式提问（ACP 表单）：同一张 ask 卡，只是不画在消息流里，弹在这里。 -->
-      <AskCard v-else :questions="askQuestions" :state="''" :on-answer="submit" />
+      <!-- 阻塞式提问（ACP 表单）：同一张 ask 卡，只是不画在消息流里，弹在这里。
+           弹层自己已经有标题栏，所以去掉卡片自带的标题条。 -->
+      <AskCard v-else :questions="askQuestions" :state="''" headless :on-answer="submit" />
     </div>
     <template #footer>
       <button type="button" class="fbtn card-dialog__later" @click="dismiss">{{ t('cardConfirm.later') }}</button>

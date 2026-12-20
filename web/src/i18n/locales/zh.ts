@@ -3918,6 +3918,7 @@ export default {
     askUser: {
       submit: '提交',
       submitted: '已提交',
+      supplementary: '补充说明',
       supplementaryPlaceholder: '可选，添加额外补充说明…',
       expired: '这个问题已失效（智能体已继续），你的选择没有发送',
       cancelled: '已取消',
