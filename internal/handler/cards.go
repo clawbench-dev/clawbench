@@ -174,6 +174,17 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 		tag, title, data, pending = card.Tag, card.Title, card.Data, true
 		channel = card.Channel
 	} else if block, ok := cardsettle.FindCardBlock(body.SessionID, body.CardID); ok {
+		// A card block can carry a terminal state with no settlement row: the
+		// startup migration rewrites the old AskUserQuestion / PermissionApproval
+		// tool blocks into ask / confirm cards with state "settled" (or
+		// "cancelled") and writes no card_settlements row. Only a block that is
+		// still open (no state, or "open") may be answered — anything else
+		// already ended, and answering it would send a second user message and
+		// record a settlement the history never had.
+		if state := block.CardState; state != "" && state != cardStateOpen {
+			writeJSON(w, http.StatusConflict, map[string]string{strReqError: closedCardMessage(state)})
+			return
+		}
 		tag, data = block.Name, block.Input
 		title = block.Summary
 		if title == "" {
@@ -192,6 +203,15 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 
 	spec, ok := cardkit.Get(tag)
 	if !ok || !spec.Answerable {
+		if tag == cardkit.TagSecret {
+			// A credential card is answered by POST /api/secrets/request/respond.
+			// Settling it here would record "saved" while the value never
+			// reached the vault — say which road it takes instead.
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				strReqError: "secret card is answered through /api/secrets/request/respond",
+			})
+			return
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "card is not answerable"})
 		return
 	}
@@ -231,6 +251,26 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 	cardsettle.BroadcastCardUpdate(body.SessionID, body.CardID, tag, title, "settled", settled)
 	deliverCardAnswerMessage(body.SessionID, channel, data, settled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": "settled"})
+}
+
+// cardStateOpen is the one non-terminal state a card block may carry. A stored
+// block normally carries no state at all (card_settlements is the authority);
+// "open" is the explicit spelling of the same thing.
+const cardStateOpen = "open"
+
+// closedCardMessage says why a card block that already carries a terminal state
+// cannot be answered: the block's own state is the only record such a card has
+// (a migrated block has no settlement row), so the wording follows it.
+func closedCardMessage(state string) string {
+	switch state {
+	case cardreq.StateSettled:
+		return "card is already settled"
+	case cardreq.StateExpired:
+		return "card has expired"
+	case cardreq.StateCancelled:
+		return "card has been cancelled"
+	}
+	return "card is no longer open"
 }
 
 // deliverCardAnswerMessage hands a settled answer to the card's channel when

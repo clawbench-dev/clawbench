@@ -465,8 +465,8 @@ func TestAllIsSortedByTag(t *testing.T) {
 		minimal("alpha", "b"),
 	)
 	all := All()
-	if len(all) != 5 || all[0].Tag != "alpha" || all[1].Tag != "ask" || all[2].Tag != "confirm" ||
-		all[3].Tag != "scheduled-task" || all[4].Tag != "zeta" {
+	if len(all) != 6 || all[0].Tag != "alpha" || all[1].Tag != "ask" || all[2].Tag != "confirm" ||
+		all[3].Tag != "scheduled-task" || all[4].Tag != "secret" || all[5].Tag != "zeta" {
 		t.Fatalf("All() = %+v", all)
 	}
 }

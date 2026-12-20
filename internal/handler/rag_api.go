@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/cardsettle"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
@@ -328,6 +329,9 @@ func ServeRAGSessionExport(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedError(w, r, model.Internal(fmt.Errorf("load session messages: %w", err)))
 		return
 	}
+	// 存入的卡片块不带结果（card_settlements 才是权威），不回填的话导出的每张
+	// 卡都写着「等待中」、答案全丢：与聊天历史接口走同一条回填。
+	messages = cardsettle.AnnotateCardStates(sessionID, messages)
 	ids := make([]int64, 0, len(messages))
 	for i := range messages {
 		ids = append(ids, messages[i].ID)

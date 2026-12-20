@@ -951,8 +951,12 @@ paths:
       summary: 列出会话里仍在等待作答的卡片
       description: |
         返回这个会话当前等待用户作答的卡片（MCP 工具调用的需确认卡、ACP 权限
-        请求的确认卡）：卡片 id、类型、标题、详情、载荷与过期时间。聊天面板的
-        弹层读它——事件只告诉客户端「有卡片出现了」，内容与重载后的恢复都从这里取。
+        请求的确认卡、向用户索要凭证的 secret 卡）：卡片 id、类型、标题、详情、
+        载荷与过期时间，**按登记顺序排列（最早等待的在前）**。聊天面板的弹层读它
+        ——事件只告诉客户端「有卡片出现了」，内容与重载后的恢复都从这里取。
+
+        `tag=secret` 的凭证卡也在这里下发，但它**不**经 `/api/cards/answer` 作答
+        （值必须走 `/api/secrets/request/respond` 才落进凭证库）。
 
         已经结算、过期或取消的卡片不在列表里（它们记在 card_settlements 中）。
       operationId: cardsPending
@@ -997,8 +1001,12 @@ paths:
         卡片可以是仍在等待的阻塞卡（`cardreq` 登记表中的确认 / 权限 / 表单提问，
         其块可能还没落库），也可以是一条已落库消息里的提问卡。
 
-        返回 `409` 表示这张卡已经结算、过期或被取消；`404` 表示卡不在这个会话里；
-        `400` 表示答案与卡片声明对不上（缺题、选项不存在、确认卡不是恰好一个选项等）。
+        返回 `409` 表示这张卡已经结算、过期或被取消（含启动迁移出来的、块上自带
+        终结状态的老卡）；`404` 表示卡不在这个会话里；`400` 表示答案与卡片声明对
+        不上（缺题、选项不存在、确认卡不是恰好一个选项等）。
+
+        `tag=secret` 的凭证卡不走这个入口（`400`，正文指明应走
+        `/api/secrets/request/respond`）：在这里结清它等于「没保存值也报成功」。
       operationId: cardsAnswer
       requestBody:
         required: true
@@ -1027,7 +1035,7 @@ paths:
                         description: 选中的选项（提问卡是选项 label，确认卡是选项 id）；空数组且无 custom 表示跳过该题
                       custom:
                         type: string
-                        description: 自由填写的内容（仅提问卡；单选时替代选择，多选时补充）
+                        description: 自由填写的内容（仅提问卡；选一个或多个选项都能同时带，落成用户消息里的「补充：…」一栏，不替代所选选项；确认卡不接受自由文本）
       responses:
         "200":
           description: 已结算
@@ -1039,13 +1047,13 @@ paths:
                   ok: { type: boolean }
                   state: { type: string }
         "400":
-          description: 参数不完整、卡片不可作答或答案不合法
+          description: 参数不完整、卡片不可作答（凭证卡报这一条并指明走 /api/secrets/request/respond）或答案不合法
         "403":
           description: 没有选项目
         "404":
           description: 会话不属于当前项目，或卡片不在这个会话里
         "409":
-          description: 卡片已结算、已过期或已取消
+          description: 卡片已结算、已过期或已取消（正文按状态给出 already settled / has expired / has been cancelled / is no longer open）
 
   /api/apps/_self:
     post:

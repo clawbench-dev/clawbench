@@ -116,7 +116,10 @@ type Spec struct {
 	// (ReasonPlatformOnly) so a model cannot ask itself a question.
 	Authored string `json:"authored,omitempty"`
 	// Answerable marks a card that asks the user for an answer: its block stays
-	// open until it is settled, expired or cancelled.
+	// open until it is settled, expired or cancelled. It is also what gates the
+	// generic answer endpoint (POST /api/cards/answer): a card whose answer
+	// takes another road must leave this false. The credential card is the one
+	// such case — see TagSecret.
 	Answerable bool `json:"answerable,omitempty"`
 	// Channel is where an answer to the card goes: record (write the
 	// settlement only), message (turn the answer into a user message) or
@@ -160,6 +163,13 @@ const (
 	// ChannelWaiter wakes the pending request that is blocked on the answer.
 	ChannelWaiter = "waiter"
 )
+
+// TagSecret is the tag of the credential-request card: the platform plants it
+// when the model asks for a missing credential, and it is answered by
+// POST /api/secrets/request/respond (the value goes straight into the vault).
+// No other road may settle it, which is why the swap from "is the card
+// answerable" to "may this endpoint settle it" is spelled out here once.
+const TagSecret = "secret"
 
 var (
 	mu    sync.RWMutex
@@ -245,10 +255,38 @@ func buildBuiltinSpecs() map[string]Spec {
 	confirmCard.payloadValidate = validateConfirmPayload
 	confirmCard.payloadExample = `{"card":"confirm","data":{"title":"删除任务","detail":"任务「每日备份」每天 18:00","options":[{"id":"allow","label":"允许","kind":"allow_once"},{"id":"deny","label":"拒绝","kind":"reject_once"}]}}`
 
+	// The credential card: secretrequest plants it (dialog, as a masked input)
+	// when the model asks for a key nobody has saved yet. Platform-only for the
+	// same reason as the confirm card — a model must not be able to fake "the
+	// platform needs your password here".
+	//
+	// It is deliberately NOT Answerable. An answer batch through
+	// POST /api/cards/answer would settle the card with a token ("saved")
+	// while no value ever reached the vault: the user would be told the
+	// credential is stored when nothing is. The value has exactly one road —
+	// POST /api/secrets/request/respond -> secretstore.Create — so the card
+	// stays out of the answerable set and ServeCardAnswer turns it away by
+	// name. Because Answerable is false, the Channel/Answerable interlock in
+	// validate() also forbids declaring a channel here: the card instance's
+	// channel ("waiter", set by the broker in cardreq) belongs to the pending
+	// request, not to a declaration that takes no answer.
+	secretCard := Spec{
+		Tag:          TagSecret,
+		App:          BuiltinApp,
+		Title:        "需要填写凭证",
+		Fallback:     "需要你填写凭证",
+		Icon:         "key",
+		Presentation: "dialog",
+		Authored:     AuthoredPlatform,
+	}
+	secretCard.payloadValidate = validateSecretPayload
+	secretCard.payloadExample = `{"card":"secret","data":{"name":"OPENAI_API_KEY","description":"调用模型用的 OpenAI 凭证","reason":"下一步要调用 OpenAI 接口"}}`
+
 	return map[string]Spec{
 		scheduledTask.Tag: scheduledTask,
 		askCard.Tag:       askCard,
 		confirmCard.Tag:   confirmCard,
+		secretCard.Tag:    secretCard,
 	}
 }
 

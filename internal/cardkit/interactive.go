@@ -6,9 +6,11 @@ import (
 	"strings"
 )
 
-// The platform's two answerable cards: their strict payload checkers and the
+// The platform's interactive cards: their strict payload checkers and the
 // answer validation shared by every producer of an answer (the HTTP handler
-// and, later, the pending-card registry).
+// and, later, the pending-card registry). The credential card (`secret`) has a
+// payload but no answer batch — its answer is the vault write behind
+// /api/secrets/request/respond, not a list of choices.
 
 // Answer is one item of a card's answer batch.
 //
@@ -259,6 +261,50 @@ func validateConfirmPayload(data map[string]json.RawMessage) (map[string]any, st
 		options = append(options, o)
 	}
 	out["options"] = options
+	return out, ""
+}
+
+// validateSecretPayload is the credential card's strict payload checker.
+//
+// Shape: {"name": "OPENAI_API_KEY", "description": "...", "reason": "..."} —
+// the three fields secretrequest records when it asks for a missing credential
+// (name and description become the vault entry, reason is what the user reads
+// on the input card). Unknown keys are refused, like every other payload.
+//
+// name and reason are required exactly as the tool requires them
+// (secrettools' requestTool refuses a call without them); description stays
+// optional because a model is not asked for it and an empty value lands in the
+// vault as an empty purpose, not as an error.
+//
+// The card is platform-authored, so a fence naming it is refused before its
+// payload is read (ReasonPlatformOnly): this checker documents the shape and
+// pins it in tests rather than guarding a real model-written block.
+func validateSecretPayload(data map[string]json.RawMessage) (map[string]any, string) {
+	for k := range data {
+		if k != "name" && k != "description" && k != "reason" {
+			return nil, ReasonBadAttribute
+		}
+	}
+	out := make(map[string]any, 3)
+	for _, field := range []string{"name", "description", "reason"} {
+		raw, ok := data[field]
+		if !ok {
+			if field == "description" {
+				out[field] = ""
+				continue
+			}
+			return nil, ReasonMissingAttr
+		}
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, ReasonBadAttribute
+		}
+		v = strings.TrimSpace(v)
+		if v == "" && field != "description" {
+			return nil, ReasonMissingAttr
+		}
+		out[field] = v
+	}
 	return out, ""
 }
 

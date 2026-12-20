@@ -32,7 +32,7 @@ func parseExampleData(t *testing.T, spec Spec) map[string]any {
 // no prompt. (A platform-authored card is checked by its validator directly:
 // Extract refuses model fences for it by design.)
 func TestBuiltinExamplesAreValid(t *testing.T) {
-	for _, tag := range []string{"scheduled-task", "ask", "confirm"} {
+	for _, tag := range []string{"scheduled-task", "ask", "confirm", TagSecret} {
 		spec, ok := Get(tag)
 		if !ok {
 			t.Fatalf("built-in %q is not registered", tag)
@@ -105,6 +105,101 @@ func TestConfirmCardRefusedFromFence(t *testing.T) {
 	}
 	if ms[0].Reason != ReasonPlatformOnly {
 		t.Fatalf("reason = %q, want %q", ms[0].Reason, ReasonPlatformOnly)
+	}
+}
+
+// The credential card is platform-only too: a model must not be able to fake
+// "the platform needs your password here".
+func TestSecretCardRefusedFromFence(t *testing.T) {
+	payload := `{"card":"secret","data":{"name":"OPENAI_API_KEY","description":"OpenAI 凭证","reason":"要调用 OpenAI 接口"}}`
+	ms := Extract(block(payload))
+	if len(ms) != 1 || ms[0].Parsed {
+		t.Fatalf("a model-written secret card must be refused: %+v", ms)
+	}
+	if ms[0].Reason != ReasonPlatformOnly {
+		t.Fatalf("reason = %q, want %q", ms[0].Reason, ReasonPlatformOnly)
+	}
+}
+
+// The credential card is declared, platform-authored, shown as a dialog and —
+// the point of the whole entry — NOT answerable: POST /api/cards/answer must
+// not be able to settle it, or a credential would read as "saved" without a
+// value ever reaching the vault. The card's own answer road is
+// /api/secrets/request/respond.
+func TestSecretCardDeclaration(t *testing.T) {
+	spec, ok := Get(TagSecret)
+	if !ok {
+		t.Fatalf("the built-in %q card is not registered", TagSecret)
+	}
+	if spec.Authored != AuthoredPlatform {
+		t.Fatalf("authored = %q, want %q", spec.Authored, AuthoredPlatform)
+	}
+	if spec.Presentation != "dialog" {
+		t.Fatalf("presentation = %q, want dialog", spec.Presentation)
+	}
+	if spec.Answerable {
+		t.Fatal("a credential card must not be answerable: answering it here would report saved without a value")
+	}
+	if spec.Channel != "" {
+		t.Fatalf("channel = %q, want empty (a non-answerable card declares no channel)", spec.Channel)
+	}
+	if spec.App != BuiltinApp {
+		t.Fatalf("app = %q, want the %q sentinel", spec.App, BuiltinApp)
+	}
+	if spec.Prompt != "" {
+		t.Fatal("a platform card must not teach the model to write it")
+	}
+}
+
+func TestSecretPayloadDirect(t *testing.T) {
+	raw := map[string]json.RawMessage{
+		"name":        []byte(`"OPENAI_API_KEY"`),
+		"description": []byte(`"调用模型用的 OpenAI 凭证"`),
+		"reason":      []byte(`"下一步要调用 OpenAI 接口"`),
+	}
+	attrs, reason := validateSecretPayload(raw)
+	if reason != "" {
+		t.Fatalf("valid payload refused: %s", reason)
+	}
+	if attrs["name"] != "OPENAI_API_KEY" || attrs["reason"] != "下一步要调用 OpenAI 接口" {
+		t.Fatalf("attrs = %+v", attrs)
+	}
+
+	// description is optional: the tool only requires name + reason
+	// (secrettools' requestTool), so a payload without it must be accepted and
+	// land as an empty purpose rather than be refused.
+	noDesc, reason := validateSecretPayload(map[string]json.RawMessage{
+		"name":   []byte(`"OPENAI_API_KEY"`),
+		"reason": []byte(`"下一步要调用 OpenAI 接口"`),
+	})
+	if reason != "" {
+		t.Fatalf("payload without description refused: %s", reason)
+	}
+	if noDesc["description"] != "" {
+		t.Fatalf("description = %v, want empty", noDesc["description"])
+	}
+
+	bad := []struct {
+		name   string
+		raw    string
+		reason string
+	}{
+		{"missing name", `{"description":"d","reason":"r"}`, ReasonMissingAttr},
+		{"missing reason", `{"name":"N","description":"d"}`, ReasonMissingAttr},
+		{"blank reason", `{"name":"N","description":"d","reason":"  "}`, ReasonMissingAttr},
+		{"name not a string", `{"name":1,"description":"d","reason":"r"}`, ReasonBadAttribute},
+		{"unknown key", `{"name":"N","description":"d","reason":"r","value":"x"}`, ReasonBadAttribute},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(c.raw), &obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, reason := validateSecretPayload(obj); reason != c.reason {
+				t.Fatalf("reason = %q, want %q", reason, c.reason)
+			}
+		})
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/cardsettle"
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
 	"clawbench/internal/service"
@@ -338,6 +339,40 @@ func TestServeRAGSessionExport_LocalhostCrossProject(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.FileExists(t, result.Path)
+}
+
+// 导出的对话里已答的卡片要显示答案：存进库的卡片块不带结果（card_settlements
+// 才是权威），导出前不回填的话每张卡都写着「等待中」、答案全丢。
+func TestServeRAGSessionExport_CardsShowRecordedAnswers(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, err := service.CreateSession(env.ProjectDir, "claude", "导出卡片", "", "", "default", "chat")
+	require.NoError(t, err)
+	// The block is stored exactly as a real turn stores it: no state, no answers.
+	_, err = service.AddChatMessage(env.ProjectDir, "claude", sid, "assistant",
+		`{"blocks":[{"type":"card","id":"card-ask-9","name":"ask","channel":"message",`+
+			`"input":{"questions":[{"id":"q1","header":"方案选择","question":"选哪个","multiSelect":false,`+
+			`"options":[{"label":"方案 A"},{"label":"方案 B"}]}]},"text":"等待你的回答"}]}`,
+		nil, false, "")
+	require.NoError(t, err)
+	settled, err := cardsettle.SettleCardAnswer(sid, "card-ask-9", "ask", "提问",
+		[]model.CardAnswer{{ID: "q1", Selected: []string{"方案 B"}}}, "settled")
+	require.NoError(t, err)
+	require.True(t, settled)
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": sid})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	data, err := os.ReadFile(filepath.Join(env.ProjectDir, ".clawbench", "exports", sid+".txt"))
+	require.NoError(t, err)
+	text := string(data)
+	require.Contains(t, text, "card: ask")
+	require.Contains(t, text, "方案选择")
+	require.Contains(t, text, "A: 方案 B", "导出的卡片必须带用户答了什么")
+	require.NotContains(t, text, "等待中", "已答的卡片不该还写着等待中")
 }
 
 func TestPruneSessionExports_KeepsNewest(t *testing.T) {

@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"io"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/cardkit"
 	"clawbench/internal/cardreq"
 	"clawbench/internal/cardsettle"
 	"clawbench/internal/model"
@@ -277,6 +279,117 @@ func TestServeCardAnswerSettlesAPendingWaiterCard(t *testing.T) {
 		"answers":   []map[string]any{{"id": "decision", "selected": []string{"deny"}}},
 	})
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
+}
+
+// A card block that already carries a terminal state cannot be answered. The
+// startup migration rewrites the old AskUserQuestion tool blocks into ask cards
+// with state "settled" and writes no card_settlements row; without this check
+// such a card is found by its block, settled again, and sends a second user
+// message.
+func TestServeCardAnswerRefusesSettledBlockWithoutSettlement(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "T", "", "", "default", "chat")
+	require.NoError(t, err)
+	service.TrySetSessionRunning(sessionID)
+	t.Cleanup(func() { service.SetSessionRunning(sessionID, false) })
+	seedCardMessageWith(t, env.ProjectDir, sessionID,
+		`{"blocks":[{"type":"card","id":"card-migrated-1","name":"ask","state":"settled","channel":"message",`+
+			`"input":{"questions":[{"id":"q1","question":"选哪个","multiSelect":false,"options":[{"label":"A"},{"label":"B"}]}]},`+
+			`"text":"等待你的回答"}]}`)
+
+	// No settlement row on file: the block's own state is the only record.
+	_, hasRow := cardsettle.GetCardSettlement(sessionID, "card-migrated-1")
+	require.False(t, hasRow, "the fixture must not carry a settlement row")
+
+	before, err := service.GetMessagesBySessionID(sessionID)
+	require.NoError(t, err)
+	userMessagesBefore := countUserMessages(before)
+
+	resp := postCardAnswer(t, env.ProjectDir, map[string]any{
+		"sessionId": sessionID,
+		"cardId":    "card-migrated-1",
+		"answers":   []map[string]any{{"id": "q1", "selected": []string{"A"}}},
+	})
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+
+	if _, ok := cardsettle.GetCardSettlement(sessionID, "card-migrated-1"); ok {
+		t.Fatal("a settled card block was settled a second time")
+	}
+	after, err := service.GetMessagesBySessionID(sessionID)
+	require.NoError(t, err)
+	assert.Equal(t, userMessagesBefore, countUserMessages(after), "no user message may be sent for a settled card")
+	queued, err := service.GetQueuedMessages(sessionID)
+	require.NoError(t, err)
+	assert.Empty(t, queued)
+}
+
+// countUserMessages is how many user turns a session carries (the card answer
+// message would show up here, or in the queue while the session is busy).
+func countUserMessages(msgs []model.ChatMessage) int {
+	n := 0
+	for _, m := range msgs {
+		if m.Role == "user" {
+			n++
+		}
+	}
+	return n
+}
+
+// A credential card sits in the pending registry like any other waiter card,
+// but it must NOT be answerable here: its value only lands through
+// POST /api/secrets/request/respond, so settling it through the generic
+// endpoint would report "saved" with nothing in the vault.
+func TestServeCardAnswerRefusesSecretCard(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "T", "", "", "default", "chat")
+	require.NoError(t, err)
+	service.TrySetSessionRunning(sessionID)
+	t.Cleanup(func() { service.SetSessionRunning(sessionID, false) })
+	cardreq.Default().ResetForTest()
+	t.Cleanup(cardreq.Default().ResetForTest)
+
+	cardID, outcome, err := cardreq.Default().Open(cardreq.OpenRequest{
+		SessionID: sessionID, CardID: "card-secret-1", Tag: cardkit.TagSecret,
+		Title: "需要填写凭证",
+		Data: map[string]any{
+			"name":        "OPENAI_API_KEY",
+			"description": "调用模型用的 OpenAI 凭证",
+			"reason":      "下一步要调用 OpenAI 接口",
+		},
+		Channel: cardreqStateWaiter,
+	})
+	require.NoError(t, err)
+
+	resp := postCardAnswer(t, env.ProjectDir, map[string]any{
+		"sessionId": sessionID,
+		"cardId":    cardID,
+		"answers":   []map[string]any{{"id": "decision", "selected": []string{"saved"}}},
+	})
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	payload, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(payload), "/api/secrets/request/respond",
+		"the 400 must say where a credential card is answered")
+
+	// The card is still waiting, and nothing was recorded or sent.
+	if _, still := cardreq.Default().Pending(sessionID, cardID); !still {
+		t.Fatal("a secret card must stay pending: only /api/secrets/request/respond may settle it")
+	}
+	select {
+	case out := <-outcome:
+		t.Fatalf("the waiting credential request was woken by the generic answer endpoint: %+v", out)
+	default:
+	}
+	if _, ok := cardsettle.GetCardSettlement(sessionID, cardID); ok {
+		t.Fatal("the generic answer endpoint wrote a settlement for a secret card")
+	}
+	queued, err := service.GetQueuedMessages(sessionID)
+	require.NoError(t, err)
+	assert.Empty(t, queued)
 }
 
 // cardreqStateWaiter is the channel value the registry stores for a blocking
