@@ -194,6 +194,56 @@ func TestCompacted_KeptHistoryIsNotClaimedAsCovered(t *testing.T) {
 	}
 }
 
+// TestCompacted_PriorSummaryStillNamesTheBoundary pins the shape that made every
+// turn of a long session compact again, forever.
+//
+// Once a summary exists it leads the conversation as a synthetic message. The
+// boundary used to be read by comparing positions against the front of
+// r.messages, so that leading summary shifted history by one, the first
+// comparison failed, and the compaction reported "no boundary" — the caller then
+// stored a summary covering nothing, the next turn replayed the ENTIRE
+// transcript, overflowed, and compacted again. Each turn paid a summarizer call
+// and the context never actually shrank between turns.
+func TestCompacted_PriorSummaryStillNamesTheBoundary(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("done")},
+		summaryReplies: []string{"older stuff"},
+	}
+	history := manyTurns(6, 2000)
+	history = append(
+		history,
+		llm.TextMessage(llm.RoleUser, strings.Repeat("r", 300)),
+		llm.TextMessage(llm.RoleAssistant, strings.Repeat("s", 300)),
+	)
+	ids := historyIDs(len(history))
+
+	events := collectCompacted(t, Spec{
+		Client:            client,
+		Prompt:            "and now?",
+		PriorSummary:      "summary of the turns before this history",
+		History:           history,
+		HistoryMessageIDs: ids,
+		WorkDir:           t.TempDir(),
+		Policy:            model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow:     8000,
+		Summarize:         withSummary(client),
+	})
+	if len(events) == 0 {
+		t.Fatal("the overflowing history must be compacted")
+	}
+	ev := events[0]
+	if ev.CompactedThroughHistory < 0 {
+		t.Fatalf("a prior summary must not cost the boundary, got %d", ev.CompactedThroughHistory)
+	}
+	if ev.CompactedThroughHistory >= len(history) {
+		t.Fatalf("boundary index %d is outside the %d-message history", ev.CompactedThroughHistory, len(history))
+	}
+	if want := ids[ev.CompactedThroughHistory]; ev.CompactedThroughMessageID != want {
+		t.Fatalf("boundary id = %d, want the id of history message %d (%d)",
+			ev.CompactedThroughMessageID, ev.CompactedThroughHistory, want)
+	}
+}
+
 func TestCompacted_SecondPassKeepsItsOwnBoundary(t *testing.T) {
 	root := t.TempDir()
 	big := strings.Repeat("y", 40000)

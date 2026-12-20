@@ -1793,7 +1793,7 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	// conversation is rewritten: the kept tail is assembled from copies below, so
 	// after the rewrite the replayed messages are no longer identifiable by
 	// position.
-	through, throughID := r.historyBoundary(historySnapshot, folded)
+	through, throughID := r.historyBoundary(historySnapshot, recent, folded)
 
 	// The new summary replaces the old one. In the tool-results-only path the
 	// old summary sits at the front of `recent` as well, and leaving it there
@@ -1846,17 +1846,12 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 // inside history, or — for the tool-results-only path — history is a prefix of
 // the conversation). Whatever history is not in that run was folded, so the
 // boundary is "history messages still present in the conversation after the
-// summary", counted by identity. history must be the snapshot taken before
-// compactOnce touched r.messages.
-func (r *runner) historyBoundary(history []llm.Message, toolResultsOnly bool) (int, int64) {
-	kept := r.keptHistoryCount(history)
-	if kept < len(history) {
-		// Part of the replayed history is gone, so the summary stands for it. The
-		// last one folded is the message right before the first one kept.
-		idx := kept - 1
-		return idx, r.historyIDAt(idx)
+// summary", counted by identity. history is the snapshot taken before compactOnce
+// touched r.messages, and kept is the tail that survives verbatim (recent).
+func (r *runner) historyBoundary(history, kept []llm.Message, toolResultsOnly bool) (int, int64) {
+	if len(history) == 0 {
+		return -1, 0
 	}
-	// Every replayed turn is still in the conversation.
 	if toolResultsOnly {
 		// A fold inside one stored turn cannot be expressed as a turn boundary:
 		// every message of that turn carries the SAME id, so claiming coverage
@@ -1865,8 +1860,45 @@ func (r *runner) historyBoundary(history []llm.Message, toolResultsOnly bool) (i
 		// summary call but never drops content.
 		return -1, 0
 	}
-	// The whole history was folded into the summary.
-	return len(history) - 1, r.historyIDAt(len(history) - 1)
+	// Read the boundary off the KEPT tail, not off the front of r.messages: at
+	// this point the conversation still holds every replayed message (the rewrite
+	// happens after this call), so presence in r.messages says nothing about what
+	// was folded. Only the surviving tail separates a folded turn from a kept one.
+	//
+	// Comparing POSITIONS against the front of r.messages instead (r.messages[i]
+	// vs history[i]) was wrong whenever a prior summary led the conversation: that
+	// synthetic message shifts the history by one, so the very first comparison
+	// failed, the boundary came out as "nothing was folded", the caller stored a
+	// summary with no boundary, and the next turn replayed the entire transcript
+	// and compacted it again. Every turn then paid a summarizer call, and the
+	// summary could never shrink the conversation.
+	folded := len(history)
+	for i := range kept {
+		if idx := messageIndex(history, &kept[i]); idx >= 0 {
+			folded = idx
+			break
+		}
+	}
+	if folded == 0 {
+		// Every replayed turn is still in the kept tail: the summary describes
+		// none of them, so claiming any as covered would drop content.
+		return -1, 0
+	}
+	idx := folded - 1
+	return idx, r.historyIDAt(idx)
+}
+
+// messageIndex returns the position of m in history by IDENTITY, or -1.
+//
+// Identity rather than equality: two turns can carry the same text, and only the
+// element itself says whether compaction kept it.
+func messageIndex(history []llm.Message, m *llm.Message) int {
+	for i := range history {
+		if &history[i] == m {
+			return i
+		}
+	}
+	return -1
 }
 
 // historyPrefix returns the messages at the front of the conversation that this
@@ -1893,25 +1925,6 @@ func (r *runner) historyPrefix() []llm.Message {
 		return nil
 	}
 	return r.messages[base : base+n]
-}
-
-// keptHistoryCount counts the replayed turns still present at the FRONT of the
-// conversation.
-//
-// A prefix is the only possibility: everything compaction keeps is a suffix of
-// the old conversation, so the kept tail either starts with history messages or
-// starts after all of them. Anything else means a rewrite happened in between,
-// and then nothing about the history is claimable — which is the safe answer,
-// because a wrong boundary drops content.
-func (r *runner) keptHistoryCount(history []llm.Message) int {
-	kept := 0
-	for kept < len(history) && kept < len(r.messages) {
-		if &r.messages[kept] != &history[kept] {
-			break
-		}
-		kept++
-	}
-	return kept
 }
 
 // historyIDAt returns the caller-supplied id of history message i, or 0.
