@@ -12,8 +12,7 @@
  *   - FREE mode: any member @s the member(s) it wants to hand the floor to.
  *
  * Kept in sync with the Go implementation by
- * `internal/grouprouting/testdata/parity_corpus.json` (the same convention
- * `web/src/utils/askQuestion.ts` uses with `internal/askquestion`).
+ * `internal/grouprouting/testdata/parity_corpus.json`.
  *
  * Contract (mirrors the Go side): detect-then-parse; an unparseable tag is
  * NEVER stripped — the caller keeps the original text visible.

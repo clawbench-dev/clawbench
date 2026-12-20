@@ -1140,7 +1140,7 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 // done=false in the table even though the row is now settled — and the detail
 // drawer, the only reader of that table, would spin forever on it. The same
 // pass persists the blocks that only exist after conversion
-// (ConvertAskQuestionBlocks mints ask-* blocks the event loop never saw).
+// (ConvertCardBlocks mints card-N-M blocks the event loop never saw).
 func (e *SessionExecutor) persistToolCalls(blocks []model.ContentBlock) {
 	if e.cfg.StreamingMessageID <= 0 || e.timelineSID() == "" {
 		return
@@ -1730,7 +1730,7 @@ func (e *SessionExecutor) resetForSplitLocked(newMessageID int64) {
 // finalized assistant message. Caller holds e.mu.
 func (e *SessionExecutor) buildSplitContentLocked() string {
 	blocks := e.postProcessBlocks(e.blocks, true)
-	// Mirror Finalize: ConvertAskQuestionBlocks creates ask-* tool blocks that
+	// Mirror Finalize: ConvertCardBlocks creates card blocks that
 	// the normal upsert path never saw, and CloseUnfinishedTools closed the tools
 	// this half will never see a result for — persist the whole set against the
 	// "before" row, or the completed half renders a question as plain text after
