@@ -3923,6 +3923,8 @@ export default {
       recommended: 'Recommended',
       recommendAsk: 'Which one do you recommend?',
       expired: 'This question has expired (the agent has moved on) — your selection was not sent',
+      cancelled: 'Cancelled',
+      answerFailed: 'Could not submit — please try again',
       recommendationFill: 'Fill',
       recommendationFilled: 'Filled',
       recommendationExpand: 'Expand',

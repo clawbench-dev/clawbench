@@ -16,7 +16,7 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/ai"
-	"clawbench/internal/askquestion"
+	"clawbench/internal/cardtext"
 	"clawbench/internal/chatcontent"
 	"clawbench/internal/model"
 	"clawbench/internal/projectdoc"
@@ -1329,32 +1329,17 @@ func assistantConclusionFromBlocks(sessionID string, blocks []model.ContentBlock
 	return conclusion
 }
 
-// askQuestionText renders any AskUserQuestion cards in the assistant blocks as
-// plain text so the recommendation prompt can reference the options. Covers
-// both the <clawbench-ask-question> tag form (parsed out of text blocks) and the
-// converted AskUserQuestion tool_use form. Sub-agent blocks are skipped: their
-// cards are not the main agent's question.
+// askQuestionText renders the ask cards in the assistant blocks as plain text so
+// the recommendation prompt can reference the options. Sub-agent blocks are
+// skipped: their cards are not the main agent's question.
 func askQuestionText(blocks []model.ContentBlock) string {
-	var items []askquestion.Item
-	for _, b := range blocks {
-		if b.ParentToolCallID != "" {
-			continue
-		}
-		switch b.Type {
-		case eventTypeToolUse:
-			if strings.EqualFold(b.Name, "AskUserQuestion") {
-				items = append(items, askquestion.NormalizeInput(b.Input)...)
-			}
-		case contentKeyText:
-			items = append(items, askquestion.AllItems(askquestion.Extract(b.Text))...)
-		}
-	}
-	if len(items) == 0 {
+	qs := cardtext.AskQuestions(blocks)
+	if len(qs) == 0 {
 		return ""
 	}
 	var out strings.Builder
 	out.WriteString("\n[AI asks the user to choose]\n")
-	for _, q := range items {
+	for _, q := range qs {
 		if q.Question != "" {
 			out.WriteString("Question: " + q.Question + "\n")
 		}

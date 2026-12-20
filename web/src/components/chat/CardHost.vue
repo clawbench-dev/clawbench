@@ -46,6 +46,7 @@ import { cardHasCapability, createCardCapabilities } from '@/utils/cardCapabilit
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
 import { createAppTransport } from '@/utils/appTransport'
 import { builtinCardFor, type BuiltinCardContext, type BuiltinTaskEntry } from '@/utils/builtinCards'
+import { cardLiveStateOf } from '@/utils/cardLiveState'
 
 interface CardBlock {
   id?: string
@@ -53,6 +54,12 @@ interface CardBlock {
   input?: Record<string, unknown>
   text?: string
   summary?: string
+  /** Answerable cards: "" while open, else settled / expired / cancelled. */
+  state?: string
+  /** Answerable cards: the recorded answer batch (history assembly). */
+  answers?: Array<{ id: string; selected: string[]; custom?: string }>
+  /** Answerable cards: where an answer goes (message / waiter / record). */
+  channel?: string
   [key: string]: unknown
 }
 
@@ -121,6 +128,15 @@ const title = computed(() => String(props.block.summary || '') || spec.value?.ti
 const cardId = computed(() => String(props.block.id || ''))
 const fallbackText = computed(() => String(props.block.text || action.value))
 
+/**
+ * What the card knows about its outcome: a live `card_update` event wins over
+ * the state history assembly filled into the block (both describe the same
+ * settlement row; the live one simply arrived later).
+ */
+const liveCard = computed(() => cardLiveStateOf(cardId.value))
+const cardState = computed(() => liveCard.value?.state || String(props.block.state || ''))
+const cardAnswers = computed(() => liveCard.value?.answers || props.block.answers || [])
+
 const themeId = ref<string>(
   typeof document === 'undefined' ? 'light' : document.documentElement.dataset.theme || 'light',
 )
@@ -148,9 +164,39 @@ function buildBuiltinContext(): BuiltinCardContext {
     select: (taskId: number) => {
       if (Number.isFinite(taskId)) emit('task-card-click', taskId)
     },
+    state: cardState.value,
+    answers: cardAnswers.value,
+    channel: String(props.block.channel || ''),
+    readOnly: !!props.readOnly,
+    answer: answerCard,
     // Lend our app context: a component tree mounted with `render()` gets an
     // empty one, so `useI18n()` inside the card would throw.
     appContext: hostInstance?.appContext,
+  }
+}
+
+/**
+ * Submit an answer batch for this card. The server validates the batch against
+ * the declaration and settles it once (first write wins); the `card_update`
+ * broadcast then turns every open view read-only. A 409 propagates with its
+ * status so the card module can say "already settled".
+ */
+async function answerCard(answers: Array<{ id: string; selected: string[]; custom?: string }>): Promise<void> {
+  if (props.readOnly || !props.sessionId || !cardId.value) throw new Error('card is not answerable here')
+  const resp = await fetch('/api/cards/answer', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Locale': locale.value },
+    body: JSON.stringify({
+      sessionId: props.sessionId,
+      cardId: cardId.value,
+      answers,
+    }),
+  })
+  if (!resp.ok) {
+    const err = new Error(`HTTP ${resp.status}`) as Error & { status?: number }
+    err.status = resp.status
+    throw err
   }
 }
 
@@ -165,6 +211,8 @@ function buildContext(): CardContext {
       title: title.value,
       brief: fallbackText.value,
       details,
+      state: cardState.value,
+      answers: cardAnswers.value,
     },
     theme: themeBase.value,
     locale: locale.value,
@@ -196,6 +244,7 @@ function buildContext(): CardContext {
         }
       },
       act: act,
+      answer: answerCard,
       // 卡片改了应用的数据（完成一条待办等）：告诉同一个应用的其它视图
       // （左栏页面）重新取数。数据在应用后端，平台只转发"变了"这件事。
       dataChanged: () => {
@@ -385,6 +434,14 @@ watch(() => props.taskEntry, () => {
   unmountModule()
   void nextTick(() => void mountModule())
 }, { deep: true })
+
+// An answerable card's outcome changing (a live card_update, or the block's
+// state arriving) redraws a built-in card read-only.
+watch([cardState, cardAnswers], () => {
+  if (!isBuiltin.value || !spec.value) return
+  unmountModule()
+  void nextTick(() => void mountModule())
+})
 
 onMounted(() => {
   window.addEventListener('clawbench-theme-change', onThemeChange)

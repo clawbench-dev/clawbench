@@ -154,7 +154,6 @@
                 :session-id="props.sessionId"
                 :expanded-tools="props.expandedTools"
                 :block-tasks="props.blockTasks"
-                :block-ask-questions="props.blockAskQuestions"
                 :streaming="props.streaming"
                 :started-at="props.startedAt"
                 :cancelled="props.cancelled"
@@ -230,7 +229,6 @@
               :session-id="props.sessionId"
               :expanded-tools="props.expandedTools"
               :block-tasks="props.blockTasks"
-              :block-ask-questions="props.blockAskQuestions"
               :streaming="props.streaming"
               :started-at="props.startedAt"
               :cancelled="props.cancelled"
@@ -445,7 +443,6 @@
                 :session-id="props.sessionId"
                 :expanded-tools="props.expandedTools"
                 :block-tasks="props.blockTasks"
-                :block-ask-questions="props.blockAskQuestions"
                 :streaming="props.streaming"
                 :started-at="props.startedAt"
                 :cancelled="props.cancelled"
@@ -528,30 +525,6 @@
            `<scheduled-task id="42" />` tags left in stored messages get no
            special treatment: they stay plain text (and the sanitizer strips the
            unknown tag), see the plan's 「老消息：一律不管」. -->
-      <!-- Ask question card (from <clawbench-ask-question> tag in text) — must come before generic text block.
-           The card renders whenever the block's own text parses into questions,
-           so it does not depend on the blockAskQuestions side table (which
-           loadHistory clears and a static-cache hit never refills). -->
-      <template v-else-if="block.type === 'text' && (textAskQuestions(bi, block).length > 0 || detectAskQuestionInText(block))">
-        <!-- Surrounding text (with ask-question tag stripped) -->
-        <div v-if="getBlockHtml(bi, block)" v-html="getBlockHtml(bi, block)"></div>
-        <template v-if="textAskQuestions(bi, block).length > 0 && !isSuppressedAskCard(bi)">
-          <div class="tool-detail chat-inline-card done" data-category="ask" data-tool-name="AskUserQuestion" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
-            <div class="chat-card-strip" @click.stop="$emit('toggle-tool', key(bi))">
-              <component :is="getToolIcon('AskUserQuestion').icon" :size="12" class="tool-icon" />
-              <span class="tool-name">{{ t('tool.askUser.name') }}</span>
-              <span class="tool-summary">{{ askQuestionSummary({ questions: textAskQuestions(bi, block) }) }}</span>
-              <CheckCircle2 :size="14" color="#f59e0b" class="tool-warn" />
-            </div>
-            <div class="chat-card-body">
-              <!-- Merged card: one body holding every question in the message. -->
-              <div v-if="isMergedAskAnchor(bi)" v-html="formatToolInput({ questions: mergedAskQuestions }, 'AskUserQuestion', { askKey: mergedAskKey(bi) })"></div>
-              <div v-else v-html="formatToolInput({ questions: textAskQuestions(bi, block) }, 'AskUserQuestion', { askKey: askKeyForTextBlock(bi) })"></div>
-            </div>
-          </div>
-        </template>
-      </template>
-
       <!-- Text block with slash command badge (agent /command).
            USER MESSAGES ONLY: the badge means "this is what the user sent as a
            command". An assistant reply starting with "/tmp 已 100% 满…" (a
@@ -595,8 +568,6 @@ import { useI18n } from 'vue-i18n'
 import i18n from '@/i18n'
 import { handleToolAction, updateAskSubmitState, classifyAskQuestionsInput, restoreAskStatesInContainer, handleAskSupplementaryInput, handleAskSubmitShortcut } from '@/utils/renderToolDetail.ts'
 import { askCardKey } from '@/utils/askQuestionState.ts'
-import { detectAskQuestion } from '@/utils/streamPerf.ts'
-import { askItemsToInputMap } from '@/utils/askQuestion.ts'
 import { cardIconFor, getToolIcon, toolDisplayName } from '@/utils/icons'
 import { loadRenderers, renderersEpoch, renderersLoaded, resolveCardDecl, resolveToolRender } from '@/utils/renderers'
 import type { ToolRenderCtx } from '@/utils/renderModuleTypes'
@@ -634,7 +605,6 @@ import {
   isSevereWarning,
   getWarningText as getWarningTextUtil,
   getErrorSourceLabel,
-  askQuestionSummary as askQuestionSummaryUtil,
   extractAskQuestions,
   blockKey,
   blockTaskKey as blockTaskKeyUtil,
@@ -795,7 +765,6 @@ const RESETABLE_REASONS = new Set(['empty', 'agent_no_run', 'agent_init_timeout'
 function isResetableReason(reason: string | undefined): boolean {
   return !!reason && RESETABLE_REASONS.has(reason)
 }
-function askQuestionSummary(input: any) { return askQuestionSummaryUtil(input) }
 
 // A card's declaration decides how it appears (`inline` body vs. `expand` pill)
 // and what its shell says (icon, title). That list is runtime data — installing
@@ -1189,7 +1158,6 @@ const props = defineProps({
   sessionId: { type: String, default: '' },
   expandedTools: { type: Object as () => Record<string, any>, default: () => ({}) },
   blockTasks: { type: Object as () => Record<string, any>, default: () => ({}) },
-  blockAskQuestions: { type: Object as () => Record<string, any>, default: () => ({}) },
   streaming: { type: Boolean, default: false },
   startedAt: { type: String, default: '' },
   cancelled: { type: Boolean, default: false },
@@ -1320,7 +1288,7 @@ function key(bi: number) {
   return blockKey(props.msgId, absIdx(bi))
 }
 
-// Key for blockTasks/blockAskQuestions lookup — prefix format used in useChatRender.ts
+// Key for blockTasks lookup — prefix format used in useChatRender.ts
 function blockTaskKey(bi: number) {
   return blockTaskKeyUtil(props.msgId, absIdx(bi))
 }
@@ -1337,104 +1305,6 @@ function cardTaskEntry(bi: number): Record<string, any> | null {
   return props.blockTasks[`${blockTaskKey(bi)}-0`] || null
 }
 
-// Quick check if block text contains the tag — used in v-else-if condition
-// to enter the clawbench-ask-question branch (which triggers renderTextBlock to fill blockAskQuestions).
-// The actual card UI is gated by the parsed questions being non-empty, so false
-// positives from this simple check are harmless — they just trigger a
-// renderTextBlock call that won't produce a card for non-question content.
-function detectAskQuestionInText(block: any) {
-  return block.text && block.text.includes('<clawbench-ask-question')
-}
-
-/**
- * Questions a TEXT block carries, parsed from the block's own text.
- *
- * `blockAskQuestions` (the shared side table in useChatRender) is filled by
- * renderTextBlock and is therefore only populated when the full pipeline ran
- * for this block. Two things break that:
- *
- *  - `syncSessionState` deletes every entry on each loadHistory — which the
- *    terminal `done` handler triggers immediately after a turn.
- *  - A `StaticBlockCache` hit returns the rendered HTML BEFORE renderTextBlock
- *    runs, so the table is never refilled for that block.
- *
- * A LIVE finalized bubble keeps the raw `<clawbench-ask-question>` tag in its
- * text: the backend only converts the tag into an AskUserQuestion tool block at
- * Finalize, and the converted blocks are never re-sent over the WS stream. (A
- * row loaded from the DB is already converted, which is why switching sessions
- * "fixed" the missing card — that path renders a tool block and needs no side
- * table.) So after the post-done loadHistory the live bubble had a tag, no side
- * table entry and a warm HTML cache: no card at all, until a session switch
- * replaced the live object with the converted DB row.
- *
- * Parsing from the text makes the card a function of the block itself, so no
- * side table can invalidate it. Memoized by text (a message can re-render
- * hundreds of times while streaming) and skipped while streaming, where a
- * half-written payload must not surface a card.
- */
-const textAskCache = new Map<string, Array<Record<string, unknown>>>()
-const TEXT_ASK_CACHE_MAX = 200
-function parseAskQuestionsFromText(text: unknown): Array<Record<string, unknown>> {
-  if (props.streaming) return []
-  if (typeof text !== 'string' || !text.includes('<clawbench-ask-question')) return []
-  const cached = textAskCache.get(text)
-  if (cached) return cached
-  const result = detectAskQuestion(text)
-  const questions = result.items.length > 0
-    ? extractAskQuestions(askItemsToInputMap(result.items))
-    : []
-  if (textAskCache.size >= TEXT_ASK_CACHE_MAX) textAskCache.clear()
-  textAskCache.set(text, questions)
-  return questions
-}
-
-/** Identity of one question, used to recognise the SAME card in two shapes. */
-function askQuestionSignature(q: Record<string, unknown>): string {
-  const options = Array.isArray(q.options)
-    ? (q.options as Array<Record<string, unknown>>).map(o => String(o?.label ?? '')).join('\u0001')
-    : ''
-  return `${q.header ?? ''}\u0000${q.question ?? ''}\u0000${options}`
-}
-
-/** Signatures of every question carried by a CONVERTED AskUserQuestion tool
- *  block in this message (the persisted shape the backend produces at
- *  Finalize). */
-const convertedAskSignatures = computed(() => {
-  const out = new Set<string>()
-  for (const b of props.blocks || []) {
-    if (b?.type !== 'tool_use' || !isAskQuestion(b.name || '')) continue
-    for (const q of extractAskQuestions(b.input)) out.add(askQuestionSignature(q))
-  }
-  return out
-})
-
-/**
- * Questions a TEXT block renders as a card, from either source: the shared
- * side table (when the full pipeline has run for this block) or the block's own
- * text. Template-facing — a single call site keeps the two sources in sync.
- *
- * Questions already present in a converted AskUserQuestion tool block of the
- * same message are dropped. Finalize converts a `<clawbench-ask-question>` text
- * block into that tool block, but the live bubble keeps the ORIGINAL text (the
- * converted blocks are never re-sent over the WS stream) — and `mergeStreamBlocks`
- * then appends the DB's tool block next to it. Both shapes describe the same
- * card, so the merged card listed every question twice until the next
- * loadHistory replaced the live bubble with the DB row. Filtering here keeps the
- * card a function of the blocks alone, so no reload is needed to dedupe.
- */
-function textAskQuestions(bi: number, block: any): Array<Record<string, unknown>> {
-  const parsed = props.blockAskQuestions[blockTaskKey(bi)]
-  let questions: Array<Record<string, unknown>> = []
-  if (parsed && Array.isArray(parsed.questions)) {
-    questions = extractAskQuestions(parsed)
-  }
-  if (questions.length === 0) questions = parseAskQuestionsFromText(block?.text)
-  if (questions.length === 0) return questions
-  const converted = convertedAskSignatures.value
-  if (converted.size === 0) return questions
-  return questions.filter(q => !converted.has(askQuestionSignature(q)))
-}
-
 // ── Multi ask-card merging ──
 // One assistant message can carry several question cards (e.g. two
 // AskUserQuestion tool calls, or a tool call plus a text <clawbench-ask-question> tag).
@@ -1445,24 +1315,19 @@ function textAskQuestions(bi: number, block: any): Array<Record<string, unknown>
 // selects all answers and submits once. A message with a single ask card is
 // untouched.
 
-/** Renderable questions contributed by one block (empty when it has no ask card). */
-function askQuestionsOfBlock(bi: number, block: any): Array<Record<string, unknown>> {
+/** Renderable questions contributed by one block (empty when it has no ask card).
+ *  Only the legacy tool-block form (ACP elicitation) is merged here; the model's
+ *  ask card is a `card` block rendered by CardHost. */
+function askQuestionsOfBlock(_bi: number, block: any): Array<Record<string, unknown>> {
   if (block?.type === 'tool_use' && isAskQuestion(block.name || '')) {
     return extractAskQuestions(block.input)
-  }
-  if (block?.type === 'text') {
-    return textAskQuestions(bi, block)
   }
   return []
 }
 
-/** True when this block's ask card is actually rendered by the template branch
- *  chain. A text block always renders its own ask card now: the branch that used
- *  to claim a whole text block for a task card is gone (task cards are `card`
- *  blocks rendered by CardHost). AskUserQuestion tool blocks always render. */
+/** True when this block renders an ask card through the tool-render path. */
 function rendersAskCard(_bi: number, block: any): boolean {
-  if (block?.type === 'tool_use') return isAskQuestion(block.name || '')
-  return block?.type === 'text'
+  return block?.type === 'tool_use' && isAskQuestion(block.name || '')
 }
 
 /** Local indices of blocks contributing renderable questions in THIS flat
@@ -1571,19 +1436,15 @@ const backgroundTaskLabelByCallId = computed(() => backgroundTaskLabels(rootBloc
 // every re-render.
 //
 // The key must survive a reload. Tool cards use `block.id` — the backend's
-// `ask-<uuid>`, persisted to chat_tool_calls — which is stable. Text-mode
-// cards have no such id before the backend converts them at Finalize, so they
-// are keyed by position and, by design, do not carry answers across that
-// conversion (a re-answer of the converted card is a fresh card).
+// `ask-<uuid>`, persisted to chat_tool_calls — which is stable. (The model's
+// ask card is a `card` block drawn by CardHost; its state lives in the
+// settlement table, not in this DOM state store.)
 function askKeyForBlock(bi: number, block: any): string {
   return askCardKey(props.sessionId, 'tool', String(block?.id || `idx-${absIdx(bi)}`))
 }
 function mergedAskKey(bi: number): string {
   // One merged card per message, anchored at its first contributing block.
   return askCardKey(props.sessionId, 'msg', String(props.msgId || absIdx(bi)))
-}
-function askKeyForTextBlock(bi: number): string {
-  return askCardKey(props.sessionId, 'text', String(blockTaskKey(bi)))
 }
 
 // ── Sub-agent grouping (recursive) ──

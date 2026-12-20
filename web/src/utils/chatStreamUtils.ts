@@ -13,7 +13,6 @@
 import type { FileEntry } from '@/utils/fileAttachmentUtils'
 import { extractPlainText } from '@/utils/userMsgIndexUtils'
 import { TOOL_STATUS_INTERRUPTED } from '@/utils/toolStatus'
-import { extractAskMatches, stripAskMatches } from '@/utils/askQuestion'
 
 /** A content block within a chat message (text, thinking, tool_use, error, warning). */
 export interface ContentBlock {
@@ -844,10 +843,7 @@ function joinTextBlocks(blocks: ContentBlock[]): string {
  * text is still what gets rendered and what the seam trim operates on.
  */
 function comparableReplyText(text: string): string {
-  const stripped = text.includes('<clawbench-ask-question')
-    ? stripAskMatches(text, extractAskMatches(text))
-    : text
-  return stripped.replace(/\s+/g, '')
+  return text.replace(/\s+/g, '')
 }
 
 /**

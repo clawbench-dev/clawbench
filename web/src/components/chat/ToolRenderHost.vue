@@ -105,6 +105,10 @@ function act(): Promise<void> {
   return Promise.reject(new Error('act is not available to a tool renderer'))
 }
 
+function answer(): Promise<void> {
+  return Promise.reject(new Error('answer is not available to a tool renderer'))
+}
+
 function buildContext(): ToolRenderCtx {
   return {
     source: props.render.source,
@@ -134,6 +138,7 @@ function buildContext(): ToolRenderCtx {
         }
       },
       act,
+      answer,
       // Same relay the card host uses: the app's other views refetch when this
       // module changed its data, and this module refetches when they did.
       dataChanged: () => {

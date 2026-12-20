@@ -11,11 +11,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
-	"clawbench/internal/askquestion"
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/push/common"
@@ -631,13 +631,11 @@ func ttsExtractConclusion(messageID int64) string {
 	// raw markup would be spoken before the readable version appended below.
 	// Stripping keeps an unparseable span's inner text, so nothing the parser
 	// could not read silently disappears from the audio.
-	conclusion := stripSpokenAskQuestionTags(service.AssistantConclusion(msg.SessionID, blocks))
+	conclusion := stripLegacyAskQuestionTags(service.AssistantConclusion(msg.SessionID, blocks))
 
-	// Append the question card (questions + options) so TTS reads them out.
-	// Parsing and wording both live in push/common: a hand-written reader here
-	// understood only the tool-block shape and missed every card that reached
-	// the text as a <clawbench-ask-question> tag — the form the system prompt
-	// actually asks the model to write.
+	// Append the ask card (questions + options) so TTS reads them out. Reading
+	// and wording both live in push/common (backed by internal/cardtext): the
+	// card is a `card` block with name "ask".
 	if spoken := common.AskQuestionSpoken(blocks); spoken != "" {
 		if conclusion != "" {
 			return conclusion + "\n" + spoken
@@ -648,13 +646,16 @@ func ttsExtractConclusion(messageID int64) string {
 	return conclusion
 }
 
-// stripSpokenAskQuestionTags removes parsed <clawbench-ask-question> spans from
-// text that is about to be read aloud.
-func stripSpokenAskQuestionTags(text string) string {
+// legacyAskQuestionSpanRE matches a retired <clawbench-ask-question> span that
+// old messages still carry as text. It is NOT read as a card any more — this
+// only keeps the raw tag from being spoken aloud; the inner text stays.
+var legacyAskQuestionSpanRE = regexp.MustCompile(`(?s)<clawbench-ask-question\b[^>]*>(.*?)</clawbench-ask-question\s*>`)
+
+func stripLegacyAskQuestionTags(text string) string {
 	if !strings.Contains(text, "<clawbench-ask-question") {
 		return text
 	}
-	return askquestion.Strip(text, askquestion.Extract(text))
+	return legacyAskQuestionSpanRE.ReplaceAllString(text, "$1")
 }
 
 // TTSStream handles GET /api/tts/stream/{jobId}.

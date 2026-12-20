@@ -331,3 +331,83 @@ func OnCardEvent(ev cardreq.Event) {
 func init() {
 	cardreq.Default().SetEventHandler(OnCardEvent)
 }
+
+// AnnotateCardStates fills each answerable card block's state and recorded
+// answer from card_settlements, for a history response.
+//
+// The stored block never carries the outcome: the settlement table is the
+// authority (an answer is recorded once and the block is not rewritten). This
+// patches the JSON the API returns, touching ONLY card blocks that carry an id
+// with a settlement row, and leaves every other byte of the other blocks as
+// stored (a full ContentBlock round-trip would re-emit keys the stored slim
+// shape omits).
+func AnnotateCardStates(sessionID string, messages []model.ChatMessage) []model.ChatMessage {
+	if sessionID == "" || len(messages) == 0 || !store.ReadDBReady() {
+		return messages
+	}
+	settlements, err := GetCardSettlements(sessionID)
+	if err != nil || len(settlements) == 0 {
+		return messages
+	}
+	for i := range messages {
+		if !strings.Contains(messages[i].Content, `"type":"card"`) {
+			continue
+		}
+		if patched, changed := annotateCardContent(messages[i].Content, settlements); changed {
+			messages[i].Content = patched
+		}
+	}
+	return messages
+}
+
+// annotateCardContent returns the content with the card blocks' state/answers
+// filled in past.
+func annotateCardContent(content string, settlements map[string]CardSettlement) (string, bool) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(content), &doc); err != nil {
+		return content, false
+	}
+	rawBlocks, ok := doc["blocks"]
+	if !ok {
+		return content, false
+	}
+	var blocks []map[string]json.RawMessage
+	if err := json.Unmarshal(rawBlocks, &blocks); err != nil {
+		return content, false
+	}
+	changed := false
+	for _, b := range blocks {
+		var typ, id string
+		_ = json.Unmarshal(b["type"], &typ)
+		if typ != "card" {
+			continue
+		}
+		_ = json.Unmarshal(b["id"], &id)
+		s, ok := settlements[id]
+		if id == "" || !ok {
+			continue
+		}
+		state, _ := json.Marshal(s.State)
+		b["state"] = state
+		if len(s.Answers) > 0 {
+			answers, err := json.Marshal(s.Answers)
+			if err == nil {
+				b["answers"] = answers
+			}
+		}
+		changed = true
+	}
+	if !changed {
+		return content, false
+	}
+	newBlocks, err := json.Marshal(blocks)
+	if err != nil {
+		return content, false
+	}
+	doc["blocks"] = newBlocks
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return content, false
+	}
+	return string(out), true
+}

@@ -3,18 +3,17 @@ package common
 import (
 	"strings"
 
-	"clawbench/internal/askquestion"
+	"clawbench/internal/cardtext"
 	"clawbench/internal/model"
 )
 
 // AskQuestionMarkdown renders question cards as the Markdown bullet list the IM
 // push drops into the chat.
 //
-// Why this exists: a question card is a `<clawbench-ask-question>` tag (or the
-// converted AskUserQuestion tool block) that the UI draws as buttons. IM has no
-// such card, so before this renderer the tag reached the chat as raw XML, or
-// vanished together with the tag — either way the user was told "Action
-// requires approval" style notifications with no question and no options.
+// Why this exists: a question card is a `card` block (name "ask") that the UI
+// draws as buttons. IM has no such card, so without this renderer the user
+// would be told "Action requires approval" style notifications with no question
+// and no options.
 //
 // The shape matches the permission detail beside it ("**Label**: value"), so a
 // notification reads the same whether the AI is asking for an approval or for a
@@ -52,8 +51,8 @@ func askQuestionBody(blocks []model.ContentBlock, markup bool) string {
 // writeAskQuestionItem renders one question: its text, then one line per option.
 //
 // The option description is included only when it says something the label does
-// not (see askquestion.writeOptions for the same rule) — "A — A" reads as a bug.
-func writeAskQuestionItem(b *strings.Builder, it askquestion.Item) {
+// not (see cardtext.PlainText for the same rule) — "A — A" reads as a bug.
+func writeAskQuestionItem(b *strings.Builder, it cardtext.Question) {
 	question := it.Question
 	if question == "" {
 		question = it.Header
@@ -80,7 +79,7 @@ func writeAskQuestionItem(b *strings.Builder, it askquestion.Item) {
 //
 // Separate from AskQuestionMarkdown on purpose: a list is read with the eyes, a
 // comma-joined sentence is read with the ears. The wording also comes from
-// askquestion.PlainText, the one shape the recommendation prompt already uses,
+// cardtext.PlainText, the one shape the recommendation prompt already uses,
 // so what the user hears matches what the assistant is told it asked.
 //
 // Returns "" when the blocks carry no card.
@@ -89,28 +88,14 @@ func AskQuestionSpoken(blocks []model.ContentBlock) string {
 	if len(items) == 0 {
 		return ""
 	}
-	return askquestion.PlainText(items)
+	return cardtext.PlainText(items)
 }
 
-// askQuestionItems collects the cards from an assistant message's blocks.
+// askQuestionItems collects the ask cards from an assistant message's blocks.
 //
-// Sub-agent blocks are skipped: their cards are not the main agent's question,
-// and surfacing one would put the user in front of a choice the agent never
-// asked them (see ConvertCardBlocks for the same rule).
-func askQuestionItems(blocks []model.ContentBlock) []askquestion.Item {
-	var items []askquestion.Item
-	for _, b := range blocks {
-		if b.ParentToolCallID != "" {
-			continue
-		}
-		switch b.Type {
-		case "tool_use":
-			if strings.EqualFold(b.Name, "AskUserQuestion") {
-				items = append(items, askquestion.NormalizeInput(b.Input)...)
-			}
-		case "text":
-			items = append(items, askquestion.AllItems(askquestion.Extract(b.Text))...)
-		}
-	}
-	return items
+// Sub-agent blocks are skipped (cardtext.AskQuestions does it): their cards are
+// not the main agent's question, and surfacing one would put the user in front
+// of a choice the agent never asked them.
+func askQuestionItems(blocks []model.ContentBlock) []cardtext.Question {
+	return cardtext.AskQuestions(blocks)
 }

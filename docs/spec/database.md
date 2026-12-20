@@ -781,23 +781,31 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 
 索引：`idx_pending_created(created_at)`、`idx_pending_event_id UNIQUE(event_id)`、`idx_pending_expires(expires_at)`
 
-### card_decisions（卡片动作）
+### card_settlements（卡片结算）
 
-用户对一张聊天卡片做过什么。同一张卡只保留最新一条；`notified_at` 为空表示还没随下一轮请求告诉模型。
+用户对一张卡片的交互结果，两类共表（按 `kind` 区分）：
+
+- `kind='answer'`：可作答卡片（提问 `ask` / 需确认 `confirm`）的结构化答案，**先写者胜**（`INSERT OR IGNORE`）；`state` 记 `settled` / `expired` / `cancelled`，`answers` 是答案批次 JSON。
+- `kind='action'`：内容卡片的动作（`verb` = `dismiss` / `complete` / `reopen`），同一张卡只保留最新一条；`data` 是动作附加数据。
+
+`notified_at` 为空表示还没随下一轮请求告诉模型。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
 | session_id | TEXT | NOT NULL | — | 所属会话 |
 | card_id | TEXT | NOT NULL | — | 卡片块 id |
-| action | TEXT | NOT NULL | — | 卡片类型（如 `scheduled-task`） |
+| tag | TEXT | NOT NULL | `''` | 卡片类型（如 `ask`、`confirm`、`scheduled-task`） |
+| kind | TEXT | NOT NULL | — | `answer` / `action` |
+| state | TEXT | NOT NULL | `'settled'` | `settled` / `expired` / `cancelled` |
+| verb | TEXT | NOT NULL | `''` | action 行动词（`dismiss` / `complete` / `reopen`）；answer 行为 `answer` |
+| answers | TEXT | NOT NULL | `''` | 答案批次 JSON（`[{id, selected, custom}]`） |
 | title | TEXT | NOT NULL | `''` | 卡片标题，回执里用 |
-| phase | TEXT | NOT NULL | — | 当前阶段（目前只有 `dismissed`） |
 | data | TEXT | NOT NULL | `''` | 动作附加数据 JSON |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | notified_at | DATETIME | | — | 已随请求投递的时间；空=待投递 |
 
-索引：`idx_card_decision_card UNIQUE(session_id, card_id)`、`idx_card_decision_pending(session_id, notified_at)`
+索引：`idx_card_settlement_card UNIQUE(session_id, card_id)`、`idx_card_settlement_pending(session_id, notified_at)`
 
 ### dingtalk_subscribers（钉钉订阅者）
 

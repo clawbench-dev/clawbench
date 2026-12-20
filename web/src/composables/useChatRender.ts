@@ -6,15 +6,12 @@ import { useCommitHashAnnotation } from '@/composables/useCommitHashAnnotation.t
 import { clearThinkingCache } from '@/composables/useThinkingContent.ts'
 import { store } from '@/stores/app.ts'
 import { apiGet } from '@/utils/api'
-import { appLog } from '@/utils/appLog.ts'
 import { jankMark, recordSlowOp } from '@/utils/jankMonitor.ts'
 import { createTaskBlockStore } from '@/utils/taskBlockStore.ts'
 import { isShareMode } from '@/share/shareMode'
 import { renderMentionChips } from '@/utils/groupRouting.ts'
 import { languageVersion } from '@/utils/highlight'
 import {
-  detectAskQuestion,
-  stripAskQuestionTag,
   taskChanged,
   StaticBlockCache,
 } from '@/utils/streamPerf.ts'
@@ -56,7 +53,6 @@ export function useChatRender(options: {
   type RenderMessage = { id?: string | number; role?: string; blocks?: Array<{ type?: string; text?: string } & Record<string, unknown>>; streaming?: boolean; [key: string]: unknown }
 
   const blockTasks: Record<string, unknown> = reactive({})
-  const blockAskQuestions: Record<string, unknown> = reactive({})
   const expandedTools = ref({}) as Ref<Record<string, boolean>>
   let lastRenderedCount = 0
 
@@ -301,7 +297,7 @@ export function useChatRender(options: {
    *   for instant display. Ask-question detection still runs.
    *   The cache upgrade mechanism will later re-render with full enhancements.
    */
-  function renderTextBlock(text: string, msgId: string, blockIdx: number, streaming = false, deferEnhancements = false) {
+  function renderTextBlock(text: string, _msgId: string, _blockIdx: number, streaming = false, deferEnhancements = false) {
     // A text block persisted with empty content has no `text` key at all
     // (ContentBlock.Text is `omitempty` in Go), so callers can hand us
     // undefined. Normalize at the single funnel: renderMentionChips and
@@ -329,28 +325,10 @@ export function useChatRender(options: {
 
     // ── Post-streaming: full pipeline ──
 
-    // Task cards are their own `card` blocks — nothing to pull out of the text
-    // (see extractScheduledTasks below, which reads those blocks).
-
-    // Detect clawbench-ask-question tags
-    const askResult = detectAskQuestion(text)
-
-    if (askResult.matches.length > 0) {
-      const askKey = `${msgId}-${blockIdx}`
-      if (askResult.items.length > 0) {
-        blockAskQuestions[askKey] = { questions: askResult.items }
-      } else {
-        // A previously-parsed block whose payload now fails must not keep a
-        // stale card alongside the degraded text.
-        delete blockAskQuestions[askKey]
-        appLog.w('AskQuestion', `payload unparseable, rendering as markdown: ${askResult.reasons.join(',')}`)
-      }
-      // Parsed spans are removed (the card renders them); unparsed spans are
-      // replaced by their inner text, so a malformed payload degrades to
-      // readable Markdown instead of exposing raw tags. Nothing is discarded.
-      const cleanText = stripAskQuestionTag(text, askResult)
-      return cleanText ? renderMarkdown(cleanText, { skipEnhancements: deferEnhancements }) : ''
-    }
+    // Task cards and ask cards are their own `card` blocks — nothing to pull
+    // out of the text (see extractScheduledTasks below, which reads those
+    // blocks; `cb-card` fences are rendered as ordinary code blocks while
+    // streaming and replaced by CardHost once the turn finalizes).
 
     return text ? renderMarkdown(text, { skipEnhancements: deferEnhancements }) : ''
   }
@@ -429,7 +407,6 @@ export function useChatRender(options: {
 
   return {
     blockTasks,
-    blockAskQuestions,
     expandedTools,
     renderMarkdown,
     renderTextBlock,

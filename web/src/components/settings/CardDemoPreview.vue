@@ -113,6 +113,7 @@ function buildContext(): CardContext {
       isVisible: () => true,
       onVisible: () => () => {},
       act: async () => {},
+      answer: async () => {},
       dataChanged: () => {},
       onDataChange: () => () => {},
       onTheme: (fn) => {

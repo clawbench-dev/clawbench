@@ -1381,7 +1381,7 @@ func TestFreeLoop_MemberAskUserQuestionHandsBack(t *testing.T) {
 	project := "/tmp/free-ask"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
-	// A's output carries an AskUserQuestion tool block AND @s B in the SAME
+	// A's output carries an ask card block AND @s B in the SAME
 	// output. Without the AskUserQuestion hand-back, B WOULD be queued by the
 	// @ and speak — so this pins that the question wins over the mention.
 	var order []string
@@ -1418,12 +1418,15 @@ func TestFreeLoop_MemberAskUserQuestionHandsBack(t *testing.T) {
 }
 
 // askQuestionBlocks builds a persisted assistant content JSON carrying an
-// AskUserQuestion tool_use block (the converted form the Finalize path writes)
+// ask card block (the converted form Finalize writes)
 // plus a text block, so memberAskedQuestion can detect the question.
 func askQuestionBlocks(text string) string {
 	b, _ := json.Marshal(map[string]any{"blocks": []any{
 		map[string]any{"type": "text", "text": text},
-		map[string]any{"type": "tool_use", "name": "AskUserQuestion", "id": "ask-test-1", "done": true},
+		map[string]any{
+			"type": "card", "id": "card-test-1", "name": "ask", "done": true,
+			"input": map[string]any{"questions": []any{map[string]any{"id": "q1", "question": "选哪个？"}}},
+		},
 	}})
 	return string(b)
 }

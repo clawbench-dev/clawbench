@@ -723,3 +723,9 @@ ReservedSecretName: 这是系统环境变量名，不能用作凭证名
 InvalidSecretValue: 凭证值不能为空，也不能包含空字符
 SecretNameExists: 这个凭证名已经存在
 SecretNotFound: 这个凭证不存在
+
+# 提问卡作答（服务端组装用户消息）
+AskAnswerPrefix: "答："
+AskAnswerJoin: "、"
+AskSupplementaryPrefix: "补充："
+AskQuestionFallback: "问题"

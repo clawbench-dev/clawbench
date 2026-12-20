@@ -173,7 +173,6 @@ export interface UseChatSessionOptions {
   loading: Ref<boolean>
   inputDisabled: Ref<boolean>
   blockTasks: Record<string, unknown>
-  blockAskQuestions: Record<string, unknown>
   expandedTools: Ref<Record<string, boolean>>
   /** Parses an assistant row's content JSON into blocks. `liveStreaming` marks a
    *  row belonging to a turn that is still running, whose `done` flags are
@@ -211,7 +210,6 @@ export function useChatSession(options: UseChatSessionOptions) {
     loading,
     inputDisabled,
     blockTasks,
-    blockAskQuestions,
     expandedTools,
     onParseAssistantContent,
     onExtractScheduledTasks,
@@ -338,7 +336,6 @@ export function useChatSession(options: UseChatSessionOptions) {
     if (!sameCore) {
       expandedTools.value = {}
     }
-    Object.keys(blockAskQuestions).forEach(k => delete blockAskQuestions[k])
     const parsed = parseMessages(rawMsgs, onParseAssistantContent, isRunning)
 
     // Merge DB rows into the current array via the reducer (single write
@@ -1175,9 +1172,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     // message array must also clear "how far back we loaded". While null,
     // hasMore is false and loadMore cannot fire against the empty window.
     oldestLoadedId.value = null
-    // Clear stale blockAskQuestions from previous session
     Object.keys(blockTasks).forEach(k => delete blockTasks[k])
-    Object.keys(blockAskQuestions).forEach(k => delete blockAskQuestions[k])
     // Reset the previous agent's model list to the ACP-reported view: an ACP
     // agent's discovered list is a guess the backend withholds until the agent
     // reports its own models. Must run BEFORE clearing currentAgentId so the
@@ -1331,7 +1326,6 @@ export function useChatSession(options: UseChatSessionOptions) {
     lastMessageSnapshot = ''
     expandedTools.value = {}
     Object.keys(blockTasks).forEach(k => delete blockTasks[k])
-    Object.keys(blockAskQuestions).forEach(k => delete blockAskQuestions[k])
     clearSessionIdentity()
     // Bump loadHistorySeq to invalidate any in-flight loadHistory (e.g.
     // polling) so its recovery path cannot re-populate stale messages while

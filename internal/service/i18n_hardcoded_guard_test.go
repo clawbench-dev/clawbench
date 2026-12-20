@@ -64,6 +64,11 @@ var allowedCJKFiles = map[string]string{
 	// IME (＠, ０-９) before routing. They are matched and rewritten, never shown.
 	"internal/push/common/pick.go": "full-width ＠ and digits normalized from IME input (matched, not displayed)",
 
+	// 内置卡片的规格（标题 / 兜底文案 / 给模型看的提示词片段）。与 internal/mcpserver
+	// 的工具描述同类：提示词面向模型，标题与兜底文案是平台内置卡的固定文字，
+	// 本地化是后续独立一件事。
+	"internal/cardkit/cardkit.go": "built-in card specs: model-facing prompts + built-in card titles/fallbacks (same class as internal/mcpserver copy)",
+
 	// AI-facing system/role prompts. The models are told to reply in the
 	// user's language; the instruction text itself is authored in Chinese and
 	// is not rendered to any user.
@@ -122,7 +127,6 @@ var allowedCJKFiles = map[string]string{
 	// output; the literals are matched, not displayed.
 	"internal/grouprouting/grouprouting.go":      "group routing mention target delimiters (CJK comma and dunhao)",
 	"internal/service/group_orchestrator.go":     "group routing mention target alias matching (CJK fullwidth parens and disabled suffix)",
-	"internal/askquestion/markdown.go":           "ordered-list marker regex (CJK numerals)",
 	"internal/ai/backends/deepseek/discovery.go": "model-list output parser (（默认：/ 的模型)",
 	"internal/rag/chunker.go":                    "sentence-boundary detector (。！？) for chunking",
 	"internal/speech/edge_tts.go":                "TTS segmentation: sentence/segment boundary punctuation (。！？；…，) is matched, never rendered",
@@ -446,7 +450,6 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 	// Frontend files whose CJK is legitimate. Each entry states why.
 	allow := map[string]string{
 		// Frontend mirrors of backend parser regexes / probes.
-		"utils/askQuestion.ts":  "ordered-list marker regex (mirrors internal/askquestion)",
 		"utils/groupRouting.ts": "mention-tag parser (mirrors internal/grouprouting)",
 		// Not copy: these are PATTERNS matched against an agent CLI's own error
 		// prose to decide whether the failure means "sign in". The Chinese
@@ -522,6 +525,10 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// 的结果与报错（快照、找不到元素、标签到上限…），与 internal/mcpserver
 		// 的工具描述同一受众。界面自己的文案（标签条、工具条、空状态）走
 		// i18n 的 browser.* 键，不在这里。
+		// 内置卡片的声明镜像（与 internal/cardkit 的 builtinSpecs 同值）：标题与
+		// 兜底文案是服务端规格里的固定文字，不是这里新写的界面文案。
+		"utils/builtinCards.ts": "built-in card spec mirror of internal/cardkit's builtin table (server-authored titles/fallbacks)",
+
 		"components/browser/BrowserPanel.vue": "browser tool results/errors fed to the model (same audience as internal/mcpserver)",
 		"composables/useBrowserPanel.ts":      "browser tool results/errors fed to the model (same audience as internal/mcpserver)",
 		"utils/browserScripts.ts":             "injected page-script results/errors fed to the model (same audience as internal/mcpserver)",

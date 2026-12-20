@@ -4316,42 +4316,6 @@ describe('loadHistory', () => {
     expect(loading.value).toBe(false)
   })
 
-  it('clears blockAskQuestions before updating', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({
-        sessionId: 'current-s1',
-        messages: [],
-        total: 0,
-        running: false,
-      }),
-    })
-
-    const blockAskQuestions: Record<string, any> = { key1: 'val1', key2: 'val2' }
-    const options = {
-      currentSessionId: ref('current-s1'),
-      messages: ref([]),
-      dispatch: (action: any) => { options.messages.value = chatMessageReducer(options.messages.value, action) },
-      loading: ref(false),
-      inputDisabled: ref(false),
-      blockTasks: {},
-      blockAskQuestions,
-      expandedTools: ref({}),
-      onParseAssistantContent: vi.fn(),
-      onExtractScheduledTasks: vi.fn(),
-      onRenderUpdate: vi.fn(),
-      onScrollBottom: vi.fn(),
-      onConnectStream: vi.fn(),
-        onDisconnectStream: vi.fn(),
-      onOpen: vi.fn(),
-    }
-    lastSessionOptions = options
-    const session = useChatSession(options)
-    await session.loadHistory(true, false, false)
-
-    expect(Object.keys(blockAskQuestions).length).toBe(0)
-  })
-
   it('error path: shows toast, resets switching', async () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('Network failure'))
 
@@ -4805,7 +4769,7 @@ describe('createSession', () => {
     expect(mockIdentity.currentAgentId).toBe('agent3')
   })
 
-  it('clears blockTasks and blockAskQuestions', async () => {
+  it('clears blockTasks', async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
@@ -4836,7 +4800,6 @@ describe('createSession', () => {
       })
 
     const blockTasks: Record<string, any> = { t1: 'a', t2: 'b' }
-    const blockAskQuestions: Record<string, any> = { q1: 'x', q2: 'y' }
     const options = {
       currentSessionId: ref('old'),
       messages: ref([]),
@@ -4844,7 +4807,6 @@ describe('createSession', () => {
       loading: ref(false),
       inputDisabled: ref(false),
       blockTasks,
-      blockAskQuestions,
       expandedTools: ref({}),
       onParseAssistantContent: vi.fn(),
       onExtractScheduledTasks: vi.fn(),
@@ -4859,7 +4821,6 @@ describe('createSession', () => {
     await session.createSession()
 
     expect(Object.keys(blockTasks).length).toBe(0)
-    expect(Object.keys(blockAskQuestions).length).toBe(0)
   })
 
   it('delegates to switchSession which disconnects stream', async () => {

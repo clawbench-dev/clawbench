@@ -142,6 +142,36 @@ func scanDingTalkSessionInfos(rows *sql.Rows) []DingTalkSessionInfo {
 	return results
 }
 
+// EnqueueCardAnswerMessage delivers an answer to the model's ask card (the
+// card's "message" channel): the answer becomes an ordinary user message
+// through the same send entry a typed message uses, so it starts a turn when
+// the session is idle and queues when one is running. A group session goes
+// through its orchestrator, exactly like POST /api/ai/queue.
+//
+// The wording is assembled by internal/cardtext from the card's questions and
+// the validated answer batch.
+func EnqueueCardAnswerMessage(sessionID, content string) error {
+	if strings.TrimSpace(content) == "" || sessionID == "" {
+		return nil
+	}
+	info := store.GetSessionFullInfo(sessionID)
+	if info == nil {
+		return fmt.Errorf("session %s not found", sessionID)
+	}
+	if IsGroupSession(sessionID) {
+		_, err := EnqueueGroupMessage(sessionID, content, nil, "")
+		return err
+	}
+	_, _, err := EnqueueAndMaybeStart(EnqueueStartConfig{
+		SessionID:   sessionID,
+		ProjectPath: info.ProjectPath,
+		BackendName: info.Backend,
+		AgentID:     ResolveAgentID(sessionID, ""),
+		Message:     content,
+	})
+	return err
+}
+
 // SendMessageToSessionFromDingTalk sends a message to a non-running session from DingTalk.
 func SendMessageToSessionFromDingTalk(sessionID, message string, files []model.FileEntry) error {
 	return sendMessageToSessionFromPush(sessionID, message, files)

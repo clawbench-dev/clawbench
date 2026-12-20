@@ -14,10 +14,14 @@
 
 import { h, render as renderVNode, type AppContext } from 'vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
+import AskCard from '@/components/chat/AskCard.vue'
 import type { CardSpec } from '@/utils/renderers'
 
 /** The tag of the scheduled-task card, bound as `card:scheduled-task`. */
 export const SCHEDULED_TASK_TAG = 'scheduled-task'
+
+/** The tag of the ask card (a question the model put to the user). */
+export const ASK_TAG = 'ask'
 
 /**
  * How a declaration appears in the message stream (design: 「呈现方式」).
@@ -57,6 +61,21 @@ export interface BuiltinCardContext {
   getAgentAvatar: (agentId: string) => string
   /** The reader clicked the card: the host jumps to the task page. */
   select: (taskId: number) => void
+  /**
+   * Answerable cards (ask): the outcome already recorded for this block.
+   * `state` is "" while open; history assembly fills `settled`/`expired`/
+   * `cancelled` and the recorded `answers`.
+   */
+  state?: string
+  answers?: Array<{ id: string; selected: string[]; custom?: string }>
+  channel?: string
+  readOnly?: boolean
+  /**
+   * Submit an answer batch for this card (POST /api/cards/answer). Resolves when
+   * the server accepted it; rejects with `status` on failure (409 = already
+   * settled / expired).
+   */
+  answer?: (answers: Array<{ id: string; selected: string[]; custom?: string }>) => Promise<void>
   /**
    * The host component's app context. A component rendered by `render()` gets
    * an empty one, and `useI18n()` inside it would then throw (there is no app
@@ -107,6 +126,46 @@ const BUILTIN_CARDS = new Map<string, BuiltinCardSpec>([
           getAgentName: ctx.getAgentName,
           getAgentAvatar: ctx.getAgentAvatar,
           onSelect: () => ctx.select(Number(ctx.taskEntry.taskId ?? ctx.data.id)),
+        })
+        if (ctx.appContext) vnode.appContext = ctx.appContext
+        renderVNode(vnode, el)
+        return () => renderVNode(null, el)
+      },
+    },
+  ],
+  [
+    ASK_TAG,
+    {
+      tag: ASK_TAG,
+      app: 'builtin',
+      title: '提问',
+      fallback: '等待你的回答',
+      icon: 'ask',
+      attributes: [],
+      presentation: 'inline',
+      // `AskCard.vue` draws the whole card; this is only the component → mount
+      // adapter (same shape the task card uses).
+      mount(el, ctx) {
+        const raw = Array.isArray(ctx.data.questions) ? ctx.data.questions : []
+        const questions = (raw as Array<Record<string, unknown>>).map((q, i) => ({
+          id: typeof q.id === 'string' && q.id ? q.id : `q${i + 1}`,
+          header: typeof q.header === 'string' ? q.header : '',
+          question: String(q.question || ''),
+          multiSelect: q.multiSelect === true,
+          options: Array.isArray(q.options)
+            ? (q.options as Array<Record<string, unknown>>).map((o) => ({
+                label: String(o.label || ''),
+                description: typeof o.description === 'string' ? o.description : '',
+              })).filter((o) => o.label !== '')
+            : [],
+        }))
+        const vnode = h(AskCard, {
+          questions,
+          state: ctx.state || '',
+          answers: ctx.answers || [],
+          readOnly: !!ctx.readOnly,
+          onAnswer: (answers: Array<{ id: string; selected: string[]; custom?: string }>) =>
+            ctx.answer ? ctx.answer(answers) : Promise.reject(new Error('answer not available')),
         })
         if (ctx.appContext) vnode.appContext = ctx.appContext
         renderVNode(vnode, el)

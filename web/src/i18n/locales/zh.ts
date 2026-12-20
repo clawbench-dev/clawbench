@@ -3928,6 +3928,8 @@ export default {
       recommended: '已推荐',
       recommendAsk: '你推荐怎么选？',
       expired: '这个问题已失效（智能体已继续），你的选择没有发送',
+      cancelled: '已取消',
+      answerFailed: '提交失败，请重试',
       recommendationFill: '填入',
       recommendationFilled: '已填入',
       recommendationExpand: '展开',

@@ -78,7 +78,6 @@
         :sessionId="sessionId"
         :expandedTools="expandedTools"
         :blockTasks="blockTasks"
-        :blockAskQuestions="blockAskQuestions"
         :streaming="msg.streaming"
         :startedAt="msg.createdAt"
         :cancelled="msg.cancelled"
@@ -395,7 +394,6 @@ const props = defineProps({
   index: Number,
   expandedTools: Object,
   blockTasks: Object,
-  blockAskQuestions: Object,
   agents: Array,
   staticBlockCache: Object,
   active: { type: Boolean, default: true },

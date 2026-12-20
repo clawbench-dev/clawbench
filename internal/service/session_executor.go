@@ -1097,7 +1097,7 @@ func (e *SessionExecutor) refreshCardIDPrefix() {
 }
 
 // postProcessBlocks applies finalize post-processing on blocks:
-// clawbench-ask-question conversion, rejected-tool removal, thinking-block merging,
+// declared-card conversion, rejected-tool removal, thinking-block merging,
 // terminal thinking completion, and terminal tool completion.
 // Shared by buildResult and Finalize to prevent divergence.
 // NOTE: persistToolCalls must be called separately after Finalize
@@ -1113,13 +1113,6 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 	// usable answer, so its tags must not become cards the user can act on.
 	if allowCards {
 		blocks = ai.ConvertCardBlocks(blocks, e.cardIDPrefix)
-	}
-
-	// Ask-question detection (interactive mode only)
-	if e.cfg.Mode == ModeInteractive {
-		if ai.StringsContainsAnyBlock(blocks, "<clawbench-ask-question") {
-			blocks = ai.ConvertAskQuestionBlocks(blocks)
-		}
 	}
 
 	// Common block post-processing (idempotent, cheap)

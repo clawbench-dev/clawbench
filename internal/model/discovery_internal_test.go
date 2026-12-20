@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"clawbench/internal/cardkit"
 )
 
 // --- canDiscoverModels internal tests ---
@@ -56,18 +58,36 @@ func TestBuildCommonPrompt_ReturnsContent(t *testing.T) {
 	assert.NotContains(t, result, "Media File Handling")
 }
 
-// The ask-question rules must tell the model where the description separator
-// goes relative to a bold option title. Without it the model bolds the whole
-// "label — gloss" phrase and then adds " — explanation", and the parser used to
-// split on the inner dash, truncating the label to "**A" (message 52484).
-func TestBuildCommonPrompt_AskOptionSeparatorRule(t *testing.T) {
+// The ask-card rules must teach the cb-card form (the shape cardkit reads),
+// carry the cardkit-generated example, and never mention the retired tag.
+func TestBuildCommonPrompt_AskCardRules(t *testing.T) {
 	result := BuildCommonPrompt()
-	assert.Contains(t, result, "never inside it, so the whole bold phrase stays the title")
-	assert.Contains(t, result, "inside the bold run is part of the title")
+	for _, want := range []string{
+		"ask",
+		"cb-card",
+		`"card":"ask"`,
+		"questions",
+		"multiSelect",
+		"NOT a tool call",
+		"skipped",
+	} {
+		assert.Contains(t, result, want)
+	}
+	assert.NotContains(t, result, "<clawbench-ask-question>", "the retired tag must not be taught")
 	// The «» placeholders are an internal encoding; leaking one into the
 	// rendered prompt would reach the model verbatim.
 	assert.NotContains(t, result, "«")
 	assert.NotContains(t, result, "»")
+
+	// The example in the prompt must be a block the platform actually accepts.
+	matches := cardkit.Extract(result)
+	found := false
+	for _, m := range matches {
+		if m.Tag == "ask" && m.Parsed {
+			found = true
+		}
+	}
+	assert.Truef(t, found, "the prompt's ask card example does not parse through cardkit:\n%s", result)
 }
 
 func TestBuildMediaPrompt_ReturnsContent(t *testing.T) {

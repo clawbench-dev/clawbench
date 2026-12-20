@@ -9,6 +9,7 @@ import (
 
 	"clawbench/internal/cardreq"
 	"clawbench/internal/cardsettle"
+	"clawbench/internal/model"
 	"clawbench/internal/service"
 )
 
@@ -27,6 +28,14 @@ func TestServeCardAnswerSettlesAnAskCard(t *testing.T) {
 
 	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "T", "", "", "default", "chat")
 	require.NoError(t, err)
+	// Pin the server language so the assembled answer reads the zh wording.
+	prevLang := model.Language
+	model.Language = "zh"
+	t.Cleanup(func() { model.Language = prevLang })
+	// Mark the session busy so the answer message queues instead of starting a
+	// real turn (a live model call has no place in a handler test).
+	service.TrySetSessionRunning(sessionID)
+	t.Cleanup(func() { service.SetSessionRunning(sessionID, false) })
 	seedCardMessageWith(t, env.ProjectDir, sessionID, askCardContent)
 
 	body := map[string]any{
@@ -56,6 +65,49 @@ func TestServeCardAnswerSettlesAnAskCard(t *testing.T) {
 	got, ok := cardsettle.GetCardSettlement(sessionID, "card-ask-1")
 	require.True(t, ok)
 	assert.Equal(t, []string{"A"}, got.Answers[0].Selected)
+
+	// The answer went out as a user message through the ordinary send entry:
+	// with the session busy it is queued, and the text is the assembled wording.
+	queued, err := service.GetQueuedMessages(sessionID)
+	require.NoError(t, err)
+	require.Len(t, queued, 1, "the answer must be sent as a user message")
+	assert.Contains(t, queued[0].Text, "选哪个")
+	assert.Contains(t, queued[0].Text, "答：A")
+}
+
+// A confirm card's channel is "waiter": answering it must not send a chat
+// message (the waiting caller is the consumer).
+func TestServeCardAnswerConfirmDoesNotSendMessage(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "T", "", "", "default", "chat")
+	require.NoError(t, err)
+	cardreq.Default().ResetForTest()
+	t.Cleanup(cardreq.Default().ResetForTest)
+	confirmData := map[string]any{
+		"title": "删除任务",
+		"options": []any{
+			map[string]any{"id": "allow", "label": "允许"},
+			map[string]any{"id": "deny", "label": "拒绝"},
+		},
+	}
+	cardID, _, err := cardreq.Default().Open(cardreq.OpenRequest{
+		SessionID: sessionID, CardID: "card-req-c1", Tag: "confirm",
+		Title: "删除任务", Data: confirmData, Channel: cardreqStateWaiter,
+	})
+	require.NoError(t, err)
+
+	resp := postCardAnswer(t, env.ProjectDir, map[string]any{
+		"sessionId": sessionID,
+		"cardId":    cardID,
+		"answers":   []map[string]any{{"id": "decision", "selected": []string{"allow"}}},
+	})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	queued, err := service.GetQueuedMessages(sessionID)
+	require.NoError(t, err)
+	assert.Empty(t, queued, "a waiter card must not send a chat message")
 }
 
 func TestServeCardAnswerRejectsBadBatches(t *testing.T) {

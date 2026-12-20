@@ -1196,12 +1196,12 @@ func TestTTSExtractConclusion_NoToolUse_ReturnsLongestText(t *testing.T) {
 	assert.Equal(t, "This is the main answer with much more detail and explanation about the fix.", conclusion)
 }
 
-func TestTTSExtractConclusion_WithAskUserQuestion(t *testing.T) {
+func TestTTSExtractConclusion_WithAskCard(t *testing.T) {
 	_, teardown := setupTTSTest(t, &mockSpeechProvider{}, &mockSummarizer{})
 	defer teardown()
 
-	// Message: text(conclusion) → AskUserQuestion
-	content := `{"blocks":[{"type":"text","text":"The fix is done."},{"type":"tool_use","name":"AskUserQuestion","id":"2","input":{"questions":[{"question":"Which approach?","header":"Approach","options":[{"label":"Option A","description":"Fast"},{"label":"Option B","description":"Safe"}]}]}}]}`
+	// Message: text(conclusion) → ask card
+	content := `{"blocks":[{"type":"text","text":"The fix is done."},{"type":"card","id":"card-1-1","name":"ask","text":"等待你的回答","done":true,"input":{"questions":[{"id":"q1","question":"Which approach?","header":"Approach","options":[{"label":"Option A","description":"Fast"},{"label":"Option B","description":"Safe"}]}]}}]}`
 	result, err := store.UnsafeDBForTest().Exec(
 		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES ('/test', 'assistant', ?, 'sess-tts-3', 'claude', 0)",
 		content,
@@ -1216,12 +1216,12 @@ func TestTTSExtractConclusion_WithAskUserQuestion(t *testing.T) {
 	assert.Contains(t, conclusion, "Option B — Safe")
 }
 
-func TestTTSExtractConclusion_OnlyAskUserQuestion(t *testing.T) {
+func TestTTSExtractConclusion_OnlyAskCard(t *testing.T) {
 	_, teardown := setupTTSTest(t, &mockSpeechProvider{}, &mockSummarizer{})
 	defer teardown()
 
-	// Message with only AskUserQuestion (no text blocks)
-	content := `{"blocks":[{"type":"tool_use","name":"AskUserQuestion","id":"3","input":{"questions":[{"question":"Proceed?","options":["Yes","No"]}]}}]}`
+	// Message with only an ask card (no text blocks)
+	content := `{"blocks":[{"type":"card","id":"card-1-1","name":"ask","text":"等待你的回答","done":true,"input":{"questions":[{"id":"q1","question":"Proceed?","options":[{"label":"Yes"},{"label":"No"}]}]}}]}`
 	result, err := store.UnsafeDBForTest().Exec(
 		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES ('/test', 'assistant', ?, 'sess-tts-4', 'claude', 0)",
 		content,
@@ -1471,11 +1471,13 @@ func TestTTSGenerate_SpeakerName_EnglishPrefix(t *testing.T) {
 // A card written as a <clawbench-ask-question> tag must be read aloud too. The
 // hand-written reader this replaced understood only the tool-block shape, so
 // every card in the form the system prompt actually asks for was silent.
-func TestTTSExtractConclusion_AskUserQuestionTagForm(t *testing.T) {
+// A retired <clawbench-ask-question> tag left in an old message is NOT read as a
+// card any more: it stays plain text (and the tag itself is stripped as markup).
+func TestTTSExtractConclusion_LegacyTagIsNotACard(t *testing.T) {
 	_, teardown := setupTTSTest(t, &mockSpeechProvider{}, &mockSummarizer{})
 	defer teardown()
 
-	content := `{"blocks":[{"type":"text","text":"\u003cclawbench-ask-question\u003e\n**Approach**\nWhich approach?\n- Option A — Fast\n- Option B — Safe\n\u003c/clawbench-ask-question\u003e"}]}`
+	content := `{"blocks":[{"type":"text","text":"\u003cclawbench-ask-question\u003e\n**Approach**\nWhich approach?\n- Option A — Fast\n\u003c/clawbench-ask-question\u003e"}]}`
 	result, err := store.UnsafeDBForTest().Exec(
 		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES ('/test', 'assistant', ?, 'sess-tts-tag', 'claude', 0)",
 		content,
@@ -1484,10 +1486,9 @@ func TestTTSExtractConclusion_AskUserQuestionTagForm(t *testing.T) {
 	msgID, _ := result.LastInsertId()
 
 	conclusion := ttsExtractConclusion(msgID)
+	// The retired tag is not read as a card, and its markup is never spoken.
+	assert.NotContains(t, conclusion, "clawbench-ask-question")
 	assert.Contains(t, conclusion, "Which approach?")
-	assert.Contains(t, conclusion, "Option A — Fast")
-	assert.Contains(t, conclusion, "Option B — Safe")
-	assert.NotContains(t, conclusion, "clawbench-ask-question", "raw tag must never be spoken")
 }
 
 // A sub-agent's card is not the main agent's question and must not be read out.
@@ -1495,7 +1496,7 @@ func TestTTSExtractConclusion_SkipsSubAgentCard(t *testing.T) {
 	_, teardown := setupTTSTest(t, &mockSpeechProvider{}, &mockSummarizer{})
 	defer teardown()
 
-	content := `{"blocks":[{"type":"text","text":"Here is the answer."},{"type":"tool_use","name":"AskUserQuestion","parent_tool_call_id":"call-1","input":{"questions":[{"question":"Sub question?","options":["X"]}]}}]}`
+	content := `{"blocks":[{"type":"text","text":"Here is the answer."},{"type":"card","id":"card-1-1","name":"ask","parent_tool_call_id":"call-1","input":{"questions":[{"id":"q1","question":"Sub question?","options":[{"label":"X"}]}]}}]}`
 	result, err := store.UnsafeDBForTest().Exec(
 		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES ('/test', 'assistant', ?, 'sess-tts-sub', 'claude', 0)",
 		content,

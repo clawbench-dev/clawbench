@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"clawbench/internal/askquestion"
+	"clawbench/internal/cardtext"
 )
 
 const maxSummaryLen = 200
@@ -229,13 +229,20 @@ var summaryPriorityFields = []summaryField{
 // The input is normalized first so a malformed shape (flat question+options, an
 // items wrapper) still yields a usable summary instead of an empty strip.
 func extractAskUserQuestionSummary(input map[string]any) string {
-	for _, item := range askquestion.NormalizeInput(input) {
-		if item.Header != "" {
-			return truncateStr(item.Header)
+	for _, q := range cardtext.QuestionsFromData(input) {
+		if q.Header != "" {
+			return truncateStr(q.Header)
 		}
-		if item.Question != "" {
-			return truncateStr(item.Question)
+		if q.Question != "" {
+			return truncateStr(q.Question)
 		}
+	}
+	// Tolerate a flat single-question payload too (some backends' tool shape).
+	if v, _ := input["header"].(string); v != "" {
+		return truncateStr(v)
+	}
+	if v, _ := input["question"].(string); v != "" {
+		return truncateStr(v)
 	}
 	return ""
 }

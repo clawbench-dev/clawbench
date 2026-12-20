@@ -1706,36 +1706,6 @@ describe('AskUserQuestion card interactive dispatch', () => {
     expect((event.target as HTMLElement).classList.contains('ask-question-option')).toBe(true)
   })
 
-  it('dispatches option clicks for a text-mode <ask-question> card (body inside unified card still routes through the outer handler)', async () => {
-    // The text-mode ask card renders the body inside .chat-card-body. Option
-    // clicks must bubble to the outer .tool-detail (which carries both @click
-    // and data-tool-name) — regression guard for the card unification.
-    const wrapper = mountBlocks({
-      blocks: [{
-        type: 'text',
-        text: 'Some text <ask-question><item><question>Continue?</question><option><label>Yes</label></option></item></ask-question>',
-      }],
-      // blockAskQuestions is keyed `${msgId}-${blockIdx}` (blockTaskKey)
-      blockAskQuestions: {
-        'msg-1-0': { questions: [{ header: '', multiSelect: false, question: 'Continue?', options: [{ label: 'Yes' }] }] },
-      },
-      formatToolInput: () => '<div class="ask-question-view"><div class="ask-question-item"><div class="ask-question-option" data-label="Yes">Yes</div></div></div>',
-    })
-    await nextTick()
-    await flushPromises()
-
-    const outer = wrapper.find('.tool-detail.chat-inline-card')
-    expect(outer.exists()).toBe(true)
-    // Outer must expose the tool name to handleToolDetailClick dispatch
-    expect(outer.attributes('data-tool-name')).toBe('AskUserQuestion')
-
-    const option = wrapper.find('.ask-question-option')
-    expect(option.exists()).toBe(true)
-    await option.trigger('click')
-
-    expect(handleToolAction).toHaveBeenCalled()
-    expect(handleToolAction.mock.calls[0][0]).toBe('AskUserQuestion')
-  })
 })
 
 describe('ContentBlocks — multiple ask cards merged into one', () => {
@@ -1781,24 +1751,6 @@ describe('ContentBlocks — multiple ask cards merged into one', () => {
     })
     expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(1)
     expect(wrapper.findAll('.ask-question-item')).toHaveLength(1)
-  })
-
-  it('merges a tool_use ask card with a text-mode <ask-question> card', () => {
-    const wrapper = mountBlocks({
-      blocks: [
-        { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', done: true, input: { questions: [{ question: 'ToolQ', options: [{ label: 'A' }] }] } },
-        { type: 'text', text: 'lead-in <ask-question><item><question>TextQ</question><option><label>B</label></option></item></ask-question>' },
-      ],
-      blockAskQuestions: {
-        'msg-1-1': { questions: [{ question: 'TextQ', options: [{ label: 'B' }] }] },
-      },
-      formatToolInput: echoFormat,
-    })
-    // One merged card only.
-    expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(1)
-    expect(wrapper.findAll('.ask-question-item')).toHaveLength(2)
-    expect(wrapper.html()).toContain('ToolQ')
-    expect(wrapper.html()).toContain('TextQ')
   })
 
   it('renders one card per answerable ask block plus the malformed card notice, and never duplicates the merged body', () => {
@@ -2625,25 +2577,6 @@ describe('AskUserQuestion card identity', () => {
     expect(keys).toContain('sess-1|msg:msg-1')
   })
 
-  it('passes a text-scoped askKey for a text-mode <ask-question> card', async () => {
-    const formatToolInput = vi.fn(() => '<div class="ask-question-view"></div>')
-    mountBlocks({
-      sessionId: 'sess-1',
-      blocks: [{ type: 'text', text: 'hi <ask-question><item><question>Go?</question></item></ask-question>' }],
-      blockAskQuestions: {
-        'msg-1-0': { questions: [{ header: '', multiSelect: false, question: 'Go?', options: [{ label: 'Yes' }] }] },
-      },
-      formatToolInput,
-    })
-    await nextTick()
-
-    const keys = formatToolInput.mock.calls
-      .map((c: any[]) => (c[2] as any)?.askKey)
-      .filter(Boolean)
-    expect(keys).toContain('sess-1|text:msg-1-0')
-  })
-
-
   it('falls back to a positional key when a tool block carries no id', async () => {
     // Slim blocks loaded before their input is fetched have no id yet. The card
     // must still be keyed (and stay keyed consistently) rather than lose its
@@ -3091,81 +3024,6 @@ describe('static block cache scope', () => {
 //
 // The card must therefore be derivable from the block itself, not from a side
 // table that another path can clear.
-describe('text-mode ask card after the side table is cleared', () => {
-  const TAG_TEXT = '前言\n<clawbench-ask-question>\n**Approach**\nWhich?\n- A — Fast\n- B — Safe\n</clawbench-ask-question>'
-
-  it('renders the card when blockAskQuestions is empty but the text carries a tag', async () => {
-    // A real pipeline for the ask text (so the cached HTML is the tag-stripped
-    // body), and an empty side table — the state loadHistory leaves behind.
-    const renderTextBlock = vi.fn((text: string) =>
-      text.includes('<clawbench-ask-question') ? '<p>前言</p>' : `<p>${text}</p>`)
-    mountBlocks({
-      blocks: [{ type: 'text', text: TAG_TEXT }],
-      blockAskQuestions: {},
-      renderTextBlock,
-      formatToolInput: () => '<div class="ask-question-view"><div class="ask-question-item"></div></div>',
-    })
-    await nextTick()
-    await flushPromises()
-
-    expect(wrapper_card_count()).toBe(1)
-  })
-
-  it('still renders the card when the HTML comes from a warm static cache', async () => {
-    const { StaticBlockCache } = await import('@/utils/streamPerf.ts')
-    const { blockWrapVersion } = await import('@/utils/blockWrapPref.ts')
-    const cache = markRaw(new StaticBlockCache())
-    // Warm the cache exactly as the previous render did: same msgId, same
-    // index, same text, same scope. The scope is the component's
-    // `cacheScope` — project root, locale AND the wrap-preference version
-    // (a toggle changes the wrapper classes, so it must invalidate the entry).
-    cache.set('msg-1', 0, TAG_TEXT, '<p>前言</p>', false,
-      `${store.state.projectRoot}\u0000en\u0000${blockWrapVersion.value}`)
-
-    mountBlocks({
-      blocks: [{ type: 'text', text: TAG_TEXT }],
-      blockAskQuestions: {},
-      staticBlockCache: cache,
-      // Only the block itself must come from the cache. The empty summary slot
-      // (template line 10) also calls this with '' — not the subject here.
-      renderTextBlock: (text: string) => {
-        if (text === '') return ''
-        throw new Error('cache hit must not re-render')
-      },
-      formatToolInput: () => '<div class="ask-question-view"><div class="ask-question-item"></div></div>',
-    })
-    await nextTick()
-    await flushPromises()
-
-    expect(wrapper_card_count()).toBe(1)
-  })
-
-  it('does not surface a card mid-stream (payload may still be half written)', async () => {
-    // The streaming render path is pure markdown by design: the tag stays
-    // visible as text until the turn settles, and the backend converts it at
-    // Finalize. Rendering a card from a partial payload would show a card whose
-    // questions change underneath the user.
-    mountBlocks({
-      blocks: [{ type: 'text', text: TAG_TEXT }],
-      blockAskQuestions: {},
-      streaming: true,
-      active: true,
-      renderTextBlock: () => '',
-      formatToolInput: () => '<div class="ask-question-view"></div>',
-    })
-    await nextTick()
-    await flushPromises()
-
-    expect(wrapper_card_count()).toBe(0)
-  })
-
-  function wrapper_card_count(): number {
-    // The card is the unified inline card carrying the ask tool name.
-    return mountedWrappers.filter((w) => w.exists())
-      .reduce((n, w) => n + w.findAll('.tool-detail.chat-inline-card[data-tool-name="AskUserQuestion"]').length, 0)
-  }
-})
-
 // ── The same card in two shapes must not be listed twice ──
 //
 // Finalize converts a `<clawbench-ask-question>` text block into an
@@ -3175,53 +3033,6 @@ describe('text-mode ask card after the side table is cleared', () => {
 // message holds BOTH shapes — and the merged ask card listed every question
 // twice until the next rebuild replaced the bubble with the DB row ("有时候会
 // 重复，但会自己恢复").
-describe('ask card duplicated across the raw-text and converted-tool shapes', () => {
-  const TAG_TEXT = '<clawbench-ask-question>\n**Approach**\nWhich one?\n- A — Fast\n- B — Safe\n</clawbench-ask-question>'
-  const CONVERTED_INPUT = {
-    questions: [{
-      header: 'Approach',
-      multiSelect: false,
-      question: 'Which one?',
-      options: [{ label: 'A', description: 'Fast' }, { label: 'B', description: 'Safe' }],
-    }],
-  }
-
-  function itemCount(blocks: Array<Record<string, unknown>>) {
-    const wrapper = mountBlocks({
-      blocks,
-      blockAskQuestions: {},
-      renderTextBlock: () => '',
-      formatToolInput: (input: any) => {
-        const qs = Array.isArray(input?.questions) ? input.questions : []
-        return `<div class="ask-question-view">${qs.map((q: any) => `<div class="ask-question-item">${q.question}</div>`).join('')}</div>`
-      },
-    })
-    return wrapper.findAll('.ask-question-item').length
-  }
-
-  it('lists each question once when the text block still carries the tag', () => {
-    // The live-bubble shape right after Finalize: raw tag + converted tool block.
-    expect(itemCount([
-      { type: 'text', text: TAG_TEXT },
-      { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', done: true, input: CONVERTED_INPUT },
-    ])).toBe(1)
-  })
-
-  it('keeps a genuinely different question carried by the text block', () => {
-    // Only an IDENTICAL question is deduped — a text block holding a second,
-    // distinct question must still contribute it to the merged card.
-    const other = TAG_TEXT.replace('Which one?', 'And also this?')
-    expect(itemCount([
-      { type: 'text', text: other },
-      { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', done: true, input: CONVERTED_INPUT },
-    ])).toBe(2)
-  })
-
-  it('leaves a lone text-mode card untouched (no converted tool block)', () => {
-    expect(itemCount([{ type: 'text', text: TAG_TEXT }])).toBe(1)
-  })
-})
-
 // ── Path verification survives a cache hit ──
 //
 // `data-path-type` is applied ONLY by verifyFilePaths mutating the live DOM —

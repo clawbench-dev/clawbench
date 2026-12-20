@@ -972,6 +972,7 @@ import { parseLineRanges, flattenLineNumbers } from './utils/lineRanges.ts'
 import { refreshCurrentFile } from './composables/useFileRefresh.ts'
 import { flashElement } from './utils/domFlash'
 import { useGlobalEvents, plainPreview, type ServerEvent, type ForgeEventIdentity } from './composables/useGlobalEvents'
+import { applyCardUpdate } from '@/utils/cardLiveState'
 import { installAndroidBrowserChannel } from './composables/useBrowserPanel'
 import { eventKindLabel, unreadReasonLabel } from './utils/forgeEventLabels'
 
@@ -2658,6 +2659,11 @@ function openAndroidBrowserPage(): void {
         // 老壳没有这个方法：忽略。
     }
 }
+
+const removeCardUpdateHandler = onEvent((event, data) => {
+    if (event !== 'card_update') return
+    applyCardUpdate(data)
+})
 
 const removeDataChangedHandler = onEvent((event, data) => {
     if (event !== 'data_changed') return
@@ -5765,6 +5771,7 @@ onUnmounted(() => {
     stopAndroidBrowserChannel?.()
     stopAndroidBrowserChannel = null
     removeDataChangedHandler()
+    removeCardUpdateHandler()
     removeMcpConfirmHandler()
     removeSecretRequestHandler()
     removeCompletionHandler()

@@ -10,7 +10,7 @@ import (
 	"clawbench/internal/agentcore"
 	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/ai"
-	"clawbench/internal/askquestion"
+	"clawbench/internal/cardtext"
 	"clawbench/internal/mcpserver"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
@@ -368,6 +368,15 @@ func assistantSegments(content string, calls map[string]ai.HistoryToolCall, card
 			if t := strings.TrimSpace(b.Text); t != "" {
 				addText(t)
 			}
+		case "card":
+			// An ask card replays as the cb-card fence it was written as, at the
+			// point the model asked it: a prose paraphrase reads as a second,
+			// conflicting example and got imitated.
+			if b.Name == "ask" {
+				if note := cardtext.FenceBlock(cardtext.QuestionsFromData(b.Input)); note != "" {
+					addText(note)
+				}
+			}
 		case eventTypeToolUse:
 			if note, isCard := cards[b.ID]; isCard {
 				// A card is not a callable tool here (see builtinToolCalls); it
@@ -397,50 +406,18 @@ func isCardToolName(name string) bool {
 	return strings.EqualFold(name, "AskUserQuestion") || strings.EqualFold(name, "PermissionApproval")
 }
 
-// cardAsText renders a stored question card as the <clawbench-ask-question>
-// block the model is told to emit.
-//
-// PermissionApproval carries another tool's request rather than a question, so
-// it degrades to nothing: the surrounding prose already says what was approved.
-//
-// A card whose stored fields do not describe a question (no options at all)
-// cannot be expressed as a tag — the parser only accepts a payload that carries
-// a list — so it falls back to a plain line rather than emitting a block the
-// model could never legally produce.
+// cardAsText renders a stored legacy question card (an AskUserQuestion row in
+// chat_tool_calls, from before the ask card replaced it) as the cb-card fence
+// the prompt teaches, so the model's history shows the question it asked in the
+// shape it now writes. PermissionApproval carries another tool's request rather
+// than a question, so it degrades to nothing: the surrounding prose already
+// says what was approved.
 func cardAsText(input []byte) string {
 	var payload map[string]any
 	if err := json.Unmarshal(input, &payload); err != nil {
 		return ""
 	}
-	items := askquestion.NormalizeInput(payload)
-	if len(items) == 0 {
-		return ""
-	}
-	renderable := true
-	for _, it := range items {
-		if len(it.Options) == 0 {
-			renderable = false
-			break
-		}
-	}
-	if renderable {
-		return askquestion.Markdown(items)
-	}
-	lines := make([]string, 0, len(items))
-	for _, it := range items {
-		text := strings.TrimSpace(it.Question)
-		if h := strings.TrimSpace(it.Header); h != "" {
-			if text == "" || text == h {
-				text = h
-			} else {
-				text = h + ": " + text
-			}
-		}
-		if text != "" {
-			lines = append(lines, text)
-		}
-	}
-	return strings.Join(lines, "\n")
+	return cardtext.FenceBlock(cardtext.QuestionsFromData(payload))
 }
 
 // childToolCallIDs collects the ids of tool calls that belong to a sub-agent,

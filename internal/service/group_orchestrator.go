@@ -2320,7 +2320,7 @@ func memberAskedQuestion(groupID, memberID string) bool {
 			return false
 		}
 		for _, b := range blocks {
-			if b.Type == eventTypeToolUse && strings.EqualFold(b.Name, "AskUserQuestion") {
+			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" {
 				return true
 			}
 			if b.Type == contentKeyText && strings.Contains(b.Text, "<clawbench-ask-question") {

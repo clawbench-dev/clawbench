@@ -12,7 +12,6 @@
       :messages="renderedMessages"
       :expandedTools="render.expandedTools.value"
       :blockTasks="render.blockTasks"
-      :blockAskQuestions="render.blockAskQuestions"
       :staticBlockCache="render.staticBlockCache"
       :agents="agentsList"
       :currentAgent="currentAgent"
@@ -419,7 +418,6 @@
     :records="btwDrawerRecords"
     :expanded-tools="render.expandedTools"
     :block-tasks="render.blockTasks"
-    :block-ask-questions="render.blockAskQuestions"
     :static-block-cache="render.staticBlockCache"
   />
 
@@ -1379,7 +1377,6 @@ const session = useChatSession({
   loading,
   inputDisabled,
   blockTasks: render.blockTasks,
-  blockAskQuestions: render.blockAskQuestions,
   expandedTools: render.expandedTools,
   onParseAssistantContent: (content, opts) => render.parseAssistantContent(content, opts),
   onExtractScheduledTasks: (msgs) => render.extractScheduledTasks(msgs),

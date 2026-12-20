@@ -743,49 +743,51 @@ func TestSessionExecutor_Run_ReceivedTerminalOnError(t *testing.T) {
 
 // --- Finalize tests ---
 
-func TestSessionExecutor_Finalize_AskQuestionConversion_Interactive(t *testing.T) {
-	// Interactive mode should detect <clawbench-ask-question> tags and convert them
+func TestSessionExecutor_Finalize_ConvertsAskCardBlocks(t *testing.T) {
+	// An ask card fence the model wrote becomes a card block at Finalize, with
+	// the channel its declaration names (message) and its data intact.
 	events := []ai.StreamEvent{
-		{Type: "content", Content: `<clawbench-ask-question>
-**H**
-Q?
-- A — D
-</clawbench-ask-question>`},
+		{Type: "content", Content: "```cb-card\n{\"card\":\"ask\",\"data\":{\"questions\":[{\"id\":\"q1\",\"question\":\"Q?\",\"options\":[{\"label\":\"A\",\"description\":\"D\"}]}]}}\n```"},
 		{Type: "done"},
 	}
 	result := runExecutorWithEventsFinalize(t, events, ModeInteractive)
 
-	// Should have a tool_use block for AskUserQuestion
 	found := false
 	for _, b := range result.Blocks {
-		if b.Type == "tool_use" && b.Name == "AskUserQuestion" {
+		if b.Type == "card" && b.Name == "ask" {
 			found = true
-			break
+			if b.CardChannel != "message" {
+				t.Fatalf("ask card channel = %q, want message", b.CardChannel)
+			}
+			if len(b.Input) == 0 {
+				t.Fatal("ask card block must carry its questions")
+			}
+		}
+		if b.Type == "text" && strings.Contains(b.Text, "cb-card") {
+			t.Fatalf("raw fence left in a text block: %q", b.Text)
 		}
 	}
 	if !found {
-		t.Fatal("expected AskUserQuestion tool_use block in interactive mode")
+		t.Fatal("expected an ask card block after Finalize")
 	}
 }
 
-func TestSessionExecutor_Finalize_NoAskQuestionConversion_Scheduled(t *testing.T) {
-	// Scheduled mode should NOT convert <clawbench-ask-question> tags
+func TestSessionExecutor_Finalize_AskCardConverted_Scheduled(t *testing.T) {
+	// Cards are not mode-gated: the same fence converts in a scheduled run
+	// (the old tag conversion was interactive-only because it produced a fake
+	// tool call; a card block is just content).
 	events := []ai.StreamEvent{
-		{Type: "content", Content: `<clawbench-ask-question>
-**H**
-Q?
-- A — D
-</clawbench-ask-question>`},
+		{Type: "content", Content: "```cb-card\n{\"card\":\"ask\",\"data\":{\"questions\":[{\"id\":\"q1\",\"question\":\"Q?\",\"options\":[{\"label\":\"A\"}]}]}}\n```"},
 		{Type: "done"},
 	}
 	result := runExecutorWithEventsFinalize(t, events, ModeScheduled)
 
-	// Should keep the raw text block — no conversion
 	for _, b := range result.Blocks {
-		if b.Type == "tool_use" && b.Name == "AskUserQuestion" {
-			t.Fatal("expected NO AskUserQuestion conversion in scheduled mode")
+		if b.Type == "card" && b.Name == "ask" {
+			return
 		}
 	}
+	t.Fatal("expected the ask card block in scheduled mode too")
 }
 
 func TestSessionExecutor_Finalize_RejectedToolBlocks(t *testing.T) {
@@ -1697,96 +1699,6 @@ func TestSessionExecutor_BuildResult_EmptyResult(t *testing.T) {
 	}
 }
 
-func TestSessionExecutor_BuildResult_AskUserQuestionToolCallPersisted(t *testing.T) {
-	setupExecutorDB(t)
-	model.Agents = map[string]*model.Agent{
-		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
-	}
-	defer func() { model.Agents = nil }()
-
-	sid := setupExecutorSession(t, "test-agent")
-	// Get the streaming message ID (created by setupExecutorSession)
-	streamingMsgID := GetStreamingMessageID(sid)
-	if streamingMsgID == 0 {
-		t.Fatal("expected non-zero streaming message ID from setup")
-	}
-
-	ctx := context.Background()
-	cfg := RunConfig{
-		Mode:               ModeInteractive,
-		ProjectPath:        "/test",
-		BackendName:        "test",
-		SessionID:          sid,
-		AgentID:            "test-agent",
-		ChatRequest:        ai.ChatRequest{Prompt: "hello"},
-		StreamingMessageID: streamingMsgID,
-	}
-
-	// Emit content with <clawbench-ask-question> tag — ConvertAskQuestionBlocks will
-	// create a tool_use block with ID prefix "ask-"
-	events := []ai.StreamEvent{
-		{Type: "content", Content: `<clawbench-ask-question>
-Which approach?
-- A
-- B
-</clawbench-ask-question>`},
-		{Type: "done"},
-	}
-	ch := make(chan ai.StreamEvent, len(events))
-	for _, e := range events {
-		ch <- e
-	}
-	close(ch)
-
-	executor := NewSessionExecutor(ctx, cfg)
-	result := executor.RunWithChannel(ch)
-
-	// Finalize: this is where persistToolCalls runs, assigning the
-	// definitive IDs that get written to chat_tool_calls.
-	finalized := executor.Finalize(result, nil)
-	msgID := finalized.MsgID
-	if msgID == 0 {
-		t.Fatal("expected non-zero message ID after Finalize")
-	}
-
-	// Find the AskUserQuestion block from the finalized result (not buildResult).
-	// buildResult and Finalize each run postProcessBlocks independently,
-	// which calls ConvertAskQuestionBlocks and generates different UUIDs.
-	// Only the Finalize IDs are persisted to chat_tool_calls.
-	var askBlock *model.ContentBlock
-	for i := range finalized.Blocks {
-		if finalized.Blocks[i].Name == "AskUserQuestion" {
-			askBlock = &finalized.Blocks[i]
-			break
-		}
-	}
-	require.NotNil(t, askBlock, "expected AskUserQuestion block in finalized result")
-	if !strings.HasPrefix(askBlock.ID, "ask-") {
-		t.Fatalf("expected AskUserQuestion block ID to start with 'ask-', got %q", askBlock.ID)
-	}
-	if len(askBlock.Input) == 0 {
-		t.Fatal("expected AskUserQuestion block to have input")
-	}
-
-	rec, err := GetToolCall(askBlock.ID, msgID)
-	if err != nil {
-		t.Fatalf("GetToolCall failed: %v", err)
-	}
-	require.NotNil(t, rec, "expected tool call record in chat_tool_calls for converted AskUserQuestion block")
-	if rec.Name != "AskUserQuestion" {
-		t.Errorf("expected tool call name=AskUserQuestion, got %q", rec.Name)
-	}
-	// Verify the input JSON contains questions
-	var toolInput map[string]any
-	if err := json.Unmarshal(rec.Input, &toolInput); err != nil {
-		t.Fatalf("failed to parse tool call input JSON: %v", err)
-	}
-	questions, ok := toolInput["questions"].([]any)
-	if !ok || len(questions) == 0 {
-		t.Errorf("expected questions array in tool call input, got %v", toolInput)
-	}
-}
-
 // A cancelled turn leaves its in-flight tool without a tool_result. The
 // streaming flush already wrote that tool's chat_tool_calls row with done=false,
 // and the transcript renders the settled block as done (a turn that is over
@@ -1889,98 +1801,6 @@ func TestSessionExecutor_PersistToolCalls_ClosesRowWrittenWhileRunning(t *testin
 	require.NoError(t, err)
 	require.NotNil(t, rec)
 	require.True(t, rec.Done, "the terminal pass must re-write rows the mid-stream flush left open")
-}
-
-func TestSessionExecutor_BuildResult_AskUserQuestionContentJSONIncludesInput(t *testing.T) {
-	// Verify that the content JSON persisted to chat_history includes input
-	// for AskUserQuestion blocks (not slim-serialized away).
-	setupExecutorDB(t)
-	model.Agents = map[string]*model.Agent{
-		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
-	}
-	defer func() { model.Agents = nil }()
-
-	sid := setupExecutorSession(t, "test-agent")
-	streamingMsgID := GetStreamingMessageID(sid)
-	if streamingMsgID == 0 {
-		t.Fatal("expected non-zero streaming message ID from setup")
-	}
-
-	ctx := context.Background()
-	cfg := RunConfig{
-		Mode:               ModeInteractive,
-		ProjectPath:        "/test",
-		BackendName:        "test",
-		SessionID:          sid,
-		AgentID:            "test-agent",
-		ChatRequest:        ai.ChatRequest{Prompt: "hello"},
-		StreamingMessageID: streamingMsgID,
-	}
-
-	events := []ai.StreamEvent{
-		{Type: "content", Content: `<clawbench-ask-question>
-Pick one
-- X
-</clawbench-ask-question>`},
-		{Type: "done"},
-	}
-	ch := make(chan ai.StreamEvent, len(events))
-	for _, e := range events {
-		ch <- e
-	}
-	close(ch)
-
-	executor := NewSessionExecutor(ctx, cfg)
-	result := executor.RunWithChannel(ch)
-	finalized := executor.Finalize(result, nil)
-
-	// Read the persisted content from DB
-	msgID := finalized.MsgID
-	if msgID == 0 {
-		t.Fatal("expected non-zero message ID after Finalize")
-	}
-	var content string
-	err := store.ReadDB().QueryRow("SELECT content FROM chat_history WHERE id = ?", msgID).Scan(&content)
-	if err != nil {
-		t.Fatalf("failed to read content from DB: %v", err)
-	}
-
-	// Parse the content JSON and find the AskUserQuestion block
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
-		t.Fatalf("failed to parse content JSON: %v", err)
-	}
-	blocks, ok := parsed["blocks"].([]any)
-	if !ok || len(blocks) == 0 {
-		t.Fatal("expected blocks array in content JSON")
-	}
-
-	// Find the AskUserQuestion block
-	var askBlock map[string]any
-	for _, b := range blocks {
-		bm, _ := b.(map[string]any)
-		if bm["name"] == "AskUserQuestion" {
-			askBlock = bm
-			break
-		}
-	}
-	if askBlock == nil {
-		t.Fatal("expected AskUserQuestion block in content JSON")
-	}
-
-	// Verify input is present (not stripped by slim serialization)
-	input, ok := askBlock["input"]
-	if !ok {
-		t.Fatal("AskUserQuestion block missing 'input' field — was slim-serialized")
-	}
-	inputMap, ok := input.(map[string]any)
-	if !ok {
-		t.Fatalf("expected input to be a map, got %T", input)
-	}
-	questions, ok := inputMap["questions"].([]any)
-	if !ok || len(questions) == 0 {
-		t.Errorf("expected questions array in input, got %v", inputMap)
-	}
 }
 
 func TestSessionExecutor_Finalize_TransportFromACP(t *testing.T) {
@@ -2167,22 +1987,20 @@ func TestSessionExecutor_Finalize_SaveMetadataError(t *testing.T) {
 	}
 }
 
-func TestSessionExecutor_Finalize_ConvertAskQuestionBlocks(t *testing.T) {
-	// Regression test: Finalize must apply ConvertAskQuestionBlocks on e.blocks
-	// before writing to DB. Previously, buildResult applied the conversion on a
-	// local copy but Finalize used the original e.blocks, so DB stored
-	// unconverted <clawbench-ask-question> text blocks instead of tool_use blocks.
+func TestSessionExecutor_Finalize_AskCardPersistedWithInput(t *testing.T) {
+	// The ask card's data must survive into chat_history.content in full (a
+	// card block is not slimmed), and it is a card — not a chat_tool_calls row.
 	setupExecutorDB(t)
-	agentID := "askq-test-agent"
 	model.Agents = map[string]*model.Agent{
-		agentID: {ID: agentID, Name: "Test", Backend: "test"},
+		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
 	}
 	defer func() { model.Agents = nil }()
 
-	sid := setupExecutorSession(t, agentID)
-
-	// Set StreamingMessageID before creating executor so UpsertToolCall path is exercised
-	streamingMsgID := setupStreamingMessage(t, sid)
+	sid := setupExecutorSession(t, "test-agent")
+	streamingMsgID := GetStreamingMessageID(sid)
+	if streamingMsgID == 0 {
+		t.Fatal("expected non-zero streaming message ID from setup")
+	}
 
 	ctx := context.Background()
 	cfg := RunConfig{
@@ -2190,59 +2008,69 @@ func TestSessionExecutor_Finalize_ConvertAskQuestionBlocks(t *testing.T) {
 		ProjectPath:        "/test",
 		BackendName:        "test",
 		SessionID:          sid,
-		AgentID:            agentID,
+		AgentID:            "test-agent",
 		ChatRequest:        ai.ChatRequest{Prompt: "hello"},
 		StreamingMessageID: streamingMsgID,
 	}
+
+	events := []ai.StreamEvent{
+		{Type: "content", Content: "先问一句。\n```cb-card\n{\"card\":\"ask\",\"data\":{\"questions\":[{\"id\":\"q1\",\"question\":\"Pick one\",\"options\":[{\"label\":\"X\"}]}]}}\n```"},
+		{Type: "done"},
+	}
+	ch := make(chan ai.StreamEvent, len(events))
+	for _, e := range events {
+		ch <- e
+	}
+	close(ch)
+
 	executor := NewSessionExecutor(ctx, cfg)
-
-	// Simulate accumulated blocks containing <clawbench-ask-question> text
-	executor.blocks = []model.ContentBlock{
-		{Type: "text", Text: `<clawbench-ask-question>
-**Choice**
-Which one?
-- A — First
-</clawbench-ask-question>`},
-	}
-
-	result := RunResult{
-		ReceivedTerminal: true,
-		Blocks:           executor.blocks, // buildResult would have converted this
-		Metadata:         &ai.Metadata{},
-	}
-
+	result := executor.RunWithChannel(ch)
 	finalized := executor.Finalize(result, nil)
+	msgID := finalized.MsgID
+	if msgID == 0 {
+		t.Fatal("expected non-zero message ID after Finalize")
+	}
 
-	// Verify: finalized blocks should contain a tool_use AskUserQuestion block,
-	// not the original text block with <clawbench-ask-question> tags.
-	foundAskTool := false
-	for _, b := range finalized.Blocks {
-		if b.Type == "tool_use" && b.Name == "AskUserQuestion" {
-			foundAskTool = true
-			if len(b.Input) == 0 {
-				t.Fatal("AskUserQuestion tool_use block should have input")
-			}
+	var content string
+	if err := store.ReadDB().QueryRow("SELECT content FROM chat_history WHERE id = ?", msgID).Scan(&content); err != nil {
+		t.Fatalf("failed to read content from DB: %v", err)
+	}
+	var parsed struct {
+		Blocks []map[string]any `json:"blocks"`
+	}
+	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
+		t.Fatalf("failed to parse content JSON: %v", err)
+	}
+	var askBlock map[string]any
+	for _, b := range parsed.Blocks {
+		if b["type"] == "card" && b["name"] == "ask" {
+			askBlock = b
 			break
 		}
-		if b.Type == "text" && strings.Contains(b.Text, "<clawbench-ask-question") {
-			t.Fatal("text block should not contain <clawbench-ask-question> after Finalize — conversion should have run")
-		}
 	}
-	if !foundAskTool {
-		t.Fatal("expected a tool_use AskUserQuestion block in finalized result, but none found")
+	if askBlock == nil {
+		t.Fatalf("expected an ask card block in content JSON: %s", content)
 	}
-
-	// Verify: DB content should also have the converted block
-	var content string
-	err := store.ReadDB().QueryRow("SELECT content FROM chat_history WHERE id = ?", finalized.MsgID).Scan(&content)
-	if err != nil {
-		t.Fatalf("failed to read finalized message from DB: %v", err)
+	if askBlock["channel"] != "message" {
+		t.Fatalf("ask card channel = %v, want message", askBlock["channel"])
 	}
-	if strings.Contains(content, "<clawbench-ask-question") {
-		t.Fatal("DB content should not contain <clawbench-ask-question> — ConvertAskQuestionBlocks should have been applied")
+	input, ok := askBlock["input"].(map[string]any)
+	if !ok {
+		t.Fatalf("ask card block missing input: %v", askBlock)
 	}
-	if !strings.Contains(content, "AskUserQuestion") {
-		t.Fatal("DB content should contain AskUserQuestion tool_use block")
+	questions, ok := input["questions"].([]any)
+	if !ok || len(questions) == 0 {
+		t.Errorf("expected questions array in input, got %v", input)
+	}
+	// A card is not a tool call: no chat_tool_calls row for it.
+	var n int
+	if err := store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM chat_tool_calls WHERE message_id = ? AND name = 'AskUserQuestion'", msgID,
+	).Scan(&n); err != nil {
+		t.Fatalf("count tool calls: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("an ask card must not be persisted as a tool call, got %d rows", n)
 	}
 }
 

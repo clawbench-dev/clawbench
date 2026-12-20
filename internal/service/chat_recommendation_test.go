@@ -243,12 +243,13 @@ func TestAskQuestionText_RendersOptions(t *testing.T) {
 	// options with a description get "(desc)" appended.
 	blocks := []model.ContentBlock{
 		{
-			Type: "tool_use",
-			Name: "AskUserQuestion",
+			Type: "card",
+			Name: "ask",
 			ID:   "t1",
 			Input: map[string]any{
 				"questions": []any{
 					map[string]any{
+						"id":       "q1",
 						"question": "Pick one",
 						"options": []any{
 							map[string]any{"label": ""},

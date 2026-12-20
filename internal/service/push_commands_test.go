@@ -1082,8 +1082,8 @@ func TestGetLastAssistantReply_AsksWithCardAndNoProse(t *testing.T) {
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
 		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
-		`{"blocks":[{"type":"tool_use","name":"AskUserQuestion","input":{"questions":[
-		   {"question":"Ship it?","options":[{"label":"Yes"},{"label":"No"}]}]}}]}`)
+		`{"blocks":[{"type":"card","id":"card-1-1","name":"ask","text":"等待你的回答","done":true,"input":{"questions":[
+		   {"id":"q1","question":"Ship it?","options":[{"label":"Yes"},{"label":"No"}]}]}}]}`)
 
 	text, ok, err := GetLastAssistantReply(sid)
 	if err != nil || !ok {
@@ -1099,9 +1099,10 @@ func TestGetLastAssistantReply_AsksWithCardAndNoProse(t *testing.T) {
 	}
 }
 
-// The tag form is what the system prompt actually asks the model to write. A
-// reader that only understood the tool-block form missed every one of these.
-func TestGetLastAssistantReply_AsksWithTagForm(t *testing.T) {
+// A retired <clawbench-ask-question> tag left in an old message is ordinary
+// text now — it is NOT read as a card any more — while the reply text itself
+// still reaches /show.
+func TestGetLastAssistantReply_LegacyTagIsPlainText(t *testing.T) {
 	teardown := setupTestDBForPushCommands(t)
 	defer teardown()
 
@@ -1119,13 +1120,14 @@ func TestGetLastAssistantReply_AsksWithTagForm(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
+	// The reply text survives; no card is appended for a retired tag.
 	for _, want := range []string{"Which approach?", "Option A — fast", "Option B"} {
 		if !strings.Contains(text, want) {
-			t.Errorf("card content %q missing from /show:\n%s", want, text)
+			t.Errorf("reply content %q missing from /show:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "clawbench-ask-question") {
-		t.Errorf("raw tag leaked into /show:\n%s", text)
+	if strings.Contains(text, "需要你选择") {
+		t.Errorf("a retired tag must not be rendered as an ask card:\n%s", text)
 	}
 }
 
@@ -1142,8 +1144,8 @@ func TestGetLastAssistantReply_KeepsProseAndCard(t *testing.T) {
 
 	content := `{"blocks":[
 	  {"type":"text","text":"I read the code and found two options."},
-	  {"type":"tool_use","name":"AskUserQuestion","input":{"questions":[
-	     {"question":"Which one?","options":[{"label":"Refactor"},{"label":"Patch"}]}]}}
+	  {"type":"card","id":"card-1-1","name":"ask","text":"等待你的回答","done":true,"input":{"questions":[
+	     {"id":"q1","question":"Which one?","options":[{"label":"Refactor"},{"label":"Patch"}]}]}}
 	]}`
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)

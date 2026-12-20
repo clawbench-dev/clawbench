@@ -432,7 +432,7 @@ POST /api/cards/answer
 | 期 | 内容 | 状态 |
 |---|---|---|
 | 1 | 卡片地基：`attr json` / `authored`·`answerable`·`channel` / 内置 `ask`·`confirm` 声明与校验器 / 块字段 / `card_settlements` 表与搬迁 / `cardreq` 登记表 / `POST /api/cards/answer` + `card_update` | 已完成：结算存储落在新包 `internal/cardsettle`（service 只留运行时的 import），旧 `card_decisions` 行于启动迁移搬入新表并删表；`/api/cards/decisions` 与前端的 `cardDecisions.ts` 已删 |
-| 2 | 提问卡并入：`ask` 卡模块、提示词替换、`message` 通道、删旧标签链 | 待开始 |
+| 2 | 提问卡并入：`ask` 卡模块、提示词替换、`message` 通道、删旧标签链 | 已完成：内置 `ask` 卡（`AskCard.vue` + `builtinCards`），提示词换成 cb-card ask 教学（示例由 `cardkit.FormatExample` 生成），`POST /api/cards/answer` 结算后服务端组装用户消息走普通发送入口（`cardtext.AnswerMessage` + `service.EnqueueCardAnswerMessage`），历史响应由 `cardsettle.AnnotateCardStates` 回填 state/answers，`card_update` 事件驱动前端只读；`internal/askquestion`、`ConvertAskQuestionBlocks`、`utils/askQuestion.ts` 与文本标签渲染链已删（ACP elicitation 的 `AskUserQuestion` 工具块仍留到第 3 期替换） |
 | 3 | 需确认卡（ACP）：`confirm` 卡模块、`dialog` 弹层、ACP 权限与 elicitation 替换 | 待开始 |
 | 4 | MCP 确认 + 通知 + 归属 | 待开始 |
 | 5 | 外围清理与文档 | 待开始 |

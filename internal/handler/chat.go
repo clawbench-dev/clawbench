@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"clawbench/internal/cardsettle"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -221,6 +222,11 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 
 		totalCount := 0
 		messages, totalCount, err := service.GetChatHistoryPaged(projectPath, sessionBackend, sessionID, limit, beforeID)
+		if err == nil {
+			// Answerable card blocks carry no state in storage; the settlement
+			// table is the authority. Fill it into the response.
+			messages = cardsettle.AnnotateCardStates(sessionID, messages)
+		}
 		// Use cached session info from earlier lookup, or fetch if not yet available
 		// (e.g. when session was found via GetLatestSessionID or newly created).
 		// This avoids an extra DB query for the common case of switching to an existing session.

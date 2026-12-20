@@ -194,7 +194,7 @@ func TestRunTurn_ForwardsBackendErrorAsLiveWarning(t *testing.T) {
 // against the DB row by comparing text, which could prepend a second copy of
 // the whole reply — the "text before the card repeats after it" report.
 func TestRunTurn_EmitsFinalBlocksAfterFinalize(t *testing.T) {
-	const card = "<clawbench-ask-question>\n**确认**\n继续吗？\n- 继续\n</clawbench-ask-question>"
+	const card = "```cb-card\n{\"card\":\"ask\",\"data\":{\"questions\":[{\"id\":\"q1\",\"question\":\"继续吗？\",\"options\":[{\"label\":\"继续\"}]}]}}\n```"
 	_, sessionID := setupRunTurnTest(t, []ai.StreamEvent{
 		{Type: "content", Content: "先说结论。\n" + card + "\n后面还有正文。"},
 		{Type: "done"},
@@ -260,15 +260,15 @@ func TestRunTurn_EmitsFinalBlocksAfterFinalize(t *testing.T) {
 		switch b.Type {
 		case "text":
 			text.WriteString(b.Text)
-		case "tool_use":
-			if b.Name == "AskUserQuestion" {
+		case "card":
+			if b.Name == "ask" {
 				sawAsk = true
 			}
 		}
 	}
-	assert.True(t, sawAsk, "the card must be a converted tool block, not raw text")
-	assert.NotContains(t, text.String(), "clawbench-ask-question",
-		"the raw span must not survive into the handed-over text")
+	assert.True(t, sawAsk, "the ask card must be a card block, not raw text")
+	assert.NotContains(t, text.String(), "cb-card",
+		"the raw fence must not survive into the handed-over text")
 	assert.Contains(t, text.String(), "先说结论")
 	assert.Contains(t, text.String(), "后面还有正文")
 	assert.Equal(t, 1, strings.Count(text.String(), "先说结论"),

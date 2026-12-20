@@ -55,7 +55,6 @@
         :index="0"
         :expandedTools="expandedTools"
         :blockTasks="{}"
-        :blockAskQuestions="{}"
         hideSessionActions
         :read-only="true"
         @toggle-tool="toggleTool"

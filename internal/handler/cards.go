@@ -7,6 +7,7 @@ import (
 	"clawbench/internal/cardkit"
 	"clawbench/internal/cardreq"
 	"clawbench/internal/cardsettle"
+	"clawbench/internal/cardtext"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 )
@@ -159,6 +160,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{strReqError: "card is no longer open"})
 			return
 		}
+		deliverCardAnswerMessage(body.SessionID, spec, data, settled)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": cardreq.StateSettled})
 		return
 	}
@@ -173,7 +175,28 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cardsettle.BroadcastCardUpdate(body.SessionID, body.CardID, tag, title, "settled", settled)
+	deliverCardAnswerMessage(body.SessionID, spec, data, settled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": "settled"})
+}
+
+// deliverCardAnswerMessage hands a settled answer to the card's channel when
+// that channel is "message": the answer becomes a user message the model
+// answers next turn (the wording is assembled server-side so every client —
+// browser, IM, mobile — behaves identically). Other channels (waiter, record)
+// deliver nothing here.
+func deliverCardAnswerMessage(sessionID string, spec cardkit.Spec, data map[string]any, answers []model.CardAnswer) {
+	if spec.Channel != cardkit.ChannelMessage || len(answers) == 0 {
+		return
+	}
+	msg := cardtext.AnswerMessage(cardtext.QuestionsFromData(data), answers)
+	if msg == "" {
+		return
+	}
+	if err := service.EnqueueCardAnswerMessage(sessionID, msg); err != nil {
+		slog.Warn("card answer: failed to send the answer message",
+			slog.String("session_id", sessionID),
+			slog.String("err", err.Error()))
+	}
 }
 
 // kitAnswers converts the wire answers to cardkit's answer type.

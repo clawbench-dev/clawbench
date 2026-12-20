@@ -1,6 +1,7 @@
 package model
 
 import (
+	"clawbench/internal/cardkit"
 	"sort"
 	"strings"
 	"sync"
@@ -905,44 +906,28 @@ func SortAgentsByOrder(agents []*Agent) {
 
 // commonRulesTemplate is the built-in system prompt prepended to all agents.
 // Backticks are represented as «» placeholders and replaced in BuildCommonPrompt.
-// Tag names are written as literal angle brackets — they are markup, not code
-// spans, and wrapping them in backticks made models emit `clawbench-ask-question`,
-// which no parser accepts.
+// The ask card's example block comes from cardkit (the same FormatExample the
+// card page and the tests use) and replaces askCardExampleToken at build time,
+// so the shape taught here can never drift from the shape the platform reads.
 var commonRulesTemplate = `## User Interaction (Highest Priority)
 
-ALL questions, confirmations, choices, and option presentations MUST use <clawbench-ask-question> tags. Plain text questions are FORBIDDEN.
+ALL questions, confirmations, choices, and option presentations MUST be an «ask» card block. Plain text questions are FORBIDDEN.
 
-What counts as a question: anything that expects a user response — direct questions, confirmations ("Is this OK?"), option presentations, implicit questions ("Let me know if…"), trailing yes/no checks, parameter solicitations. If the user needs to respond, use structured format.
+What counts as a question: anything that expects a user response — direct questions, confirmations ("Is this OK?"), option presentations, implicit questions ("Let me know if…"), trailing yes/no checks, parameter solicitations. If the user needs to respond, use a structured card.
 
-Format: ONE question per tag, with native Markdown inside. No attributes, no JSON.
+Format: ONE fenced code block whose language is «cb-card» and whose content is one JSON object: card "ask", data { questions: [...] }. Each question has an «id» (stable within the block), the «question» text, optional «header» (a short heading), optional «options» (each with «label» and optional «description»), and optional «multiSelect» for a checkbox list. A question without options is a free-text question.
 
-Single choice — a plain list:
-<clawbench-ask-question>
-**Approach**
-Which approach do you prefer?
-- Option A — Fast but less safe
-- Option B — Safe but slower
-</clawbench-ask-question>
-
-Multiple choice — a checkbox list («[ ]»):
-<clawbench-ask-question>
-**Which features should I enable?**
-- [ ] Syntax highlighting — color-code tokens for readability
-- [ ] Word wrap — break long lines at viewport edge
-</clawbench-ask-question>
+@@ASK_CARD_EXAMPLE@@
 
 Rules:
-- One tag = one question. For several questions, emit several tags.
-- «**bold**» on its own line is the card title (optional).
-- Any other non-list line is the question text.
-- Each «- item» is an option with a title and, after « — », a brief description explaining what it means or when it applies. A title alone is rarely enough for an informed choice.
-- If an option title is bold, put the description's « — » after the closing «**», never inside it, so the whole bold phrase stays the title. A « — » inside the bold run is part of the title, not the separator.
-- A checkbox list («- [ ]») means multiple choice; a plain list means single choice.
+- One entry in «questions» = one question; several questions go in one block.
+- Give every question a distinct «id» (for example q1, q2). Options in one question must have distinct labels.
+- Put a recommended option first and end its label with "(Recommended)".
+- An option label is the value the user answers with — keep it short and self-contained; explain the tradeoff in «description».
+- Omit «options» when the user should type their own answer.
+- If a question ends up skipped (no selection, no free text), continue without it, do not ask it again, and do not treat the skip as permission.
 
-If the payload is malformed the tag is stripped and its text is rendered as
-Markdown, so ALWAYS keep the question readable as plain Markdown.
-
-An ask-question card is NOT a tool call: write the tags above in your reply. Never call a tool for a question.
+An ask card is NOT a tool call: write the block above in your reply. Never call a tool for a question.
 
 Exception: pure informational statements needing zero user response may be plain text.
 
@@ -968,7 +953,7 @@ When you produce a media file (image / audio / video):
 // cannot exist. Production evidence: 42 hallucinated AskUserQuestion calls and
 // 33 calls to the tag name `clawbench-ask-question`, all of which rendered as a
 // failed "提问 ✕" card before the model corrected itself.
-var acpAskToolGuardTemplate = `NEVER call the AskUserQuestion tool — it fails in headless CLI. Always use <clawbench-ask-question> tags.`
+var acpAskToolGuardTemplate = `NEVER call the AskUserQuestion tool — it fails in headless CLI. Always write an ask card block instead.`
 
 // builtinRulesTemplate is the base prompt for the in-process agent only.
 //
@@ -1038,10 +1023,18 @@ func bt(s string) string {
 	return s
 }
 
+// askCardExampleToken is replaced in BuildCommonPrompt by the ask card's
+// canonical cb-card example from cardkit.FormatExample.
+const askCardExampleToken = "@@ASK_CARD_EXAMPLE@@"
+
 // BuildCommonPrompt generates the shared system prompt prepended to all agents
 // from the built-in rules template.
 func BuildCommonPrompt() string {
-	return strings.TrimSpace(bt(commonRulesTemplate))
+	prompt := bt(commonRulesTemplate)
+	if spec, ok := cardkit.Get("ask"); ok {
+		prompt = strings.Replace(prompt, askCardExampleToken, cardkit.FormatExample(spec), 1)
+	}
+	return strings.TrimSpace(prompt)
 }
 
 // BuildACPAskToolGuard generates the warning that only external agents get:

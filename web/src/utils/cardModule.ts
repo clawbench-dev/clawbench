@@ -32,6 +32,10 @@ export interface CardContext {
     title: string
     brief: string
     details: Record<string, unknown>
+    /** Answerable cards: "" while open, else settled / expired / cancelled. */
+    state?: string
+    /** Answerable cards: the recorded answer batch, when settled. */
+    answers?: Array<{ id: string; selected: string[]; custom?: string }>
   }
   theme: 'dark' | 'light'
   locale: string
@@ -54,6 +58,11 @@ export interface CardContext {
     onVisible: (fn: (visible: boolean) => void) => () => void
     /** Record a user action on this card (currently "dismiss"). */
     act: (verb: string, payload?: Record<string, unknown>) => Promise<void>
+    /**
+     * Answer an answerable card (ask). Validated and settled server-side
+     * (first write wins); the settled state arrives through card_update.
+     */
+    answer: (answers: Array<{ id: string; selected: string[]; custom?: string }>) => Promise<void>
     /**
      * Tell the platform this card just changed the app's data, so the app's own
      * left-dock page refetches. Call it after a successful mutation; the data
@@ -94,7 +103,7 @@ export interface WelcomeContext {
   locale: string
   uiScale: number
   capabilities: CardCapabilities
-  host: Omit<CardContext['host'], 'readCard' | 'act'> & {
+  host: Omit<CardContext['host'], 'readCard' | 'act' | 'answer'> & {
     /**
      * Put text (and optional project-relative attachment paths) into the chat
      * input. It does NOT send: the user can edit and confirm.

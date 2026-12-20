@@ -685,9 +685,13 @@ func TestComposeSystemPrompt_AskToolNameOnlyForExternalAgents(t *testing.T) {
 	builtinPrompt := ComposeSystemPrompt("", true)
 	assert.NotContains(t, builtinPrompt, "AskUserQuestion",
 		"naming the tool in the in-process prompt is what made the model call it")
-	assert.Contains(t, builtinPrompt, "An ask-question card is NOT a tool call")
-	assert.Contains(t, builtinPrompt, "<clawbench-ask-question>",
-		"the tag is still the only correct way to ask")
+	assert.Contains(t, builtinPrompt, "An ask card is NOT a tool call")
+	assert.Contains(t, builtinPrompt, `"card":"ask"`,
+		"the ask card block is the only correct way to ask")
+	assert.NotContains(t, builtinPrompt, "<clawbench-ask-question>",
+		"the retired tag must not be taught")
+	assert.NotContains(t, builtinPrompt, "cb-card\n{\"card\":\"confirm\"",
+		"the platform-only confirm card must not be taught")
 
 	externalPrompt := ComposeSystemPrompt("", false)
 	assert.Contains(t, externalPrompt, "NEVER call the AskUserQuestion tool",

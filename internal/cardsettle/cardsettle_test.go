@@ -2,6 +2,7 @@ package cardsettle
 
 import (
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -184,5 +185,57 @@ func TestOnCardEventPersistsAnExpiredCard(t *testing.T) {
 	got, ok := GetCardSettlement("s1", "card-req-9")
 	if !ok || got.State != "expired" || got.Tag != "confirm" {
 		t.Fatalf("settlement = %+v, %v", got, ok)
+	}
+}
+
+func TestAnnotateCardStatesPatchesOnlySettledCards(t *testing.T) {
+	setupCardSettleDB(t)
+	if _, err := SettleCardAnswer("s1", "card-ask-1", "ask", "选个方案",
+		[]model.CardAnswer{{ID: "q1", Selected: []string{"A"}}}, "settled"); err != nil {
+		t.Fatal(err)
+	}
+
+	content := `{"blocks":[` +
+		`{"type":"text","text":"前言"},` +
+		`{"type":"card","id":"card-ask-1","name":"ask","input":{"questions":[]},"text":"等待你的回答"},` +
+		`{"type":"card","id":"card-ask-2","name":"ask","input":{"questions":[]},"text":"还没答"},` +
+		`{"type":"tool_use","name":"Read","id":"t1"}` +
+		`],"metadata":{"model":"m"}}`
+	msgs := []model.ChatMessage{{ID: 1, Content: content}}
+	out := AnnotateCardStates("s1", msgs)
+
+	var doc struct {
+		Blocks []map[string]any `json:"blocks"`
+		Meta   map[string]any   `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(out[0].Content), &doc); err != nil {
+		t.Fatalf("annotated content is not JSON: %v", err)
+	}
+	if doc.Meta["model"] != "m" {
+		t.Fatalf("metadata lost: %+v", doc.Meta)
+	}
+	byID := map[string]map[string]any{}
+	for _, b := range doc.Blocks {
+		if id, _ := b["id"].(string); id != "" {
+			byID[id] = b
+		}
+	}
+	if byID["card-ask-1"]["state"] != "settled" {
+		t.Fatalf("settled card state = %v", byID["card-ask-1"]["state"])
+	}
+	answers, _ := byID["card-ask-1"]["answers"].([]any)
+	if len(answers) != 1 {
+		t.Fatalf("answers = %v", byID["card-ask-1"]["answers"])
+	}
+	if _, has := byID["card-ask-2"]["state"]; has {
+		t.Fatalf("an unanswered card must not get a state: %v", byID["card-ask-2"])
+	}
+	if _, has := byID["t1"]["input"]; has {
+		t.Fatalf("a non-card block must not be rewritten: %+v", byID["t1"])
+	}
+
+	other := []model.ChatMessage{{ID: 1, Content: content}}
+	if got := AnnotateCardStates("s2", other); got[0].Content != content {
+		t.Fatalf("an unrelated session's content was changed")
 	}
 }

@@ -3,111 +3,21 @@
  *
  * Core design: During streaming, renderTextBlock only does pure markdown
  * rendering (marked + DOMPurify + table-wrap). All structured detection
- * (KaTeX, Mermaid, ask-question, file path annotation) is deferred to after
+ * (KaTeX, Mermaid, file path annotation) is deferred to after
  * streaming ends.
  *
  * This module provides the pure functions used in the post-streaming
  * full pipeline:
  *
- * - ask-question detection (delegates to the canonical askQuestion module)
  * - task semantic comparison (for blockTasks watcher)
  * - static block cache (for non-streaming re-renders)
  *
  * Scheduled tasks used to have a tag regex here; the card format replaced it
  * and the tag is no longer recognised anywhere (design: 「老消息：一律不管」).
  *
- * The ask-question functions are thin adapters over `@/utils/askQuestion.ts`,
- * which is the single implementation shared with the Go backend
- * (`internal/askquestion`). They are kept here so existing call sites and
- * tests keep working, but they no longer hold any parsing logic of their own —
- * that divergence was the source of the silent content-loss defect.
+ * Ask cards are `card` blocks now (internal/cardkit "ask"); there is no text
+ * markup to detect here.
  */
-
-import {
-  extractAskMatches,
-  parseItems,
-  stripAskMatches,
-  hasParsedMatches,
-  allMatchItems,
-  unparsedReasons,
-  type AskItem,
-  type AskMatch,
-} from '@/utils/askQuestion.ts'
-
-// ────────────────────────────────────────────────────────────
-// ask-question detection (delegates to @/utils/askQuestion.ts)
-// ────────────────────────────────────────────────────────────
-
-/**
- * Validate that <clawbench-ask-question> content looks like a real structured payload.
- *
- * Now defined as "the payload actually parses", which is what makes detection
- * and parsing impossible to disagree. The previous implementation did literal
- * substring checks (`includes('<question>')`), so it accepted payloads the
- * strict parser then rejected — and the caller stripped the tag anyway,
- * deleting the question.
- */
-export function isValidAskContent(raw: string): boolean {
-  return parseAskItems(raw).length > 0
-}
-
-/** The canonical item shape (re-exported for callers that only need the type). */
-export type { AskItem }
-
-/** Parsed items for a payload — the single parse entry point. */
-function parseAskItems(raw: string): AskItem[] {
-  // Callers pass either a bare payload or a wrapped <clawbench-ask-question> block.
-  // The canonical module handles both, so try the wrapped form first (which
-  // also applies the code-context and span-bounding rules) and fall back to
-  // treating the whole string as the payload.
-  const fromMatches = allMatchItems(extractAskMatches(raw))
-  if (fromMatches.length > 0) return fromMatches
-  return parseItems(raw)
-}
-
-export interface AskQuestionResult {
-  /** True when at least one tag parsed into items. */
-  found: boolean
-  /** Items from every parsed tag, in document order. */
-  items: AskItem[]
-  /**
-   * Every located span, including unparseable ones. Callers must pass this to
-   * stripAskQuestionTag so unparseable spans are retained rather than deleted.
-   */
-  matches: AskMatch[]
-  /** Reason codes for spans that failed to parse (for logging). */
-  reasons: string[]
-}
-
-/**
- * Detect <clawbench-ask-question> tags in text.
- * Skips tags that appear inside fenced code blocks or inline backticks, and
- * returns every tag rather than only the last one.
- * Only called post-streaming.
- */
-export function detectAskQuestion(text: string): AskQuestionResult {
-  const matches = extractAskMatches(text)
-  return {
-    found: hasParsedMatches(matches),
-    items: allMatchItems(matches),
-    matches,
-    reasons: unparsedReasons(matches),
-  }
-}
-
-/**
- * Replace every located <clawbench-ask-question> span with what should be shown in its
- * place.
- *
- * Parsed spans are removed (the card renders them). Unparseable spans are
- * replaced by their inner text, so a malformed payload degrades to readable
- * Markdown rather than exposing raw tags. Nothing is discarded either way —
- * `result.matches` carries the parse outcome and the fallback text.
- */
-export function stripAskQuestionTag(text: string, result: AskQuestionResult): string {
-  if (result.matches.length === 0) return text
-  return stripAskMatches(text, result.matches).trim()
-}
 
 // ────────────────────────────────────────────────────────────
 // Task semantic comparison (for blockTasks watcher)

@@ -3413,10 +3413,10 @@ func TestLatestAskQuestionBody_RendersCardPerChannel(t *testing.T) {
 	db := setupPushNotificationTest(t, "session-askq-push")
 	content := map[string]any{"blocks": []model.ContentBlock{
 		{Type: "text", Text: "先确认一下："},
-		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+		{Type: "card", Name: "ask", ID: "card-1-1", Text: "等待你的回答", Input: map[string]any{
 			"questions": []any{map[string]any{
-				"question": "用哪个方案？",
-				"options":  []any{"方案 A", "方案 B"},
+				"id": "q1", "question": "用哪个方案？",
+				"options": []any{map[string]any{"label": "方案 A"}, map[string]any{"label": "方案 B"}},
 			}},
 		}},
 	}}
@@ -3454,18 +3454,16 @@ func TestLatestAskQuestionBody_NoCard(t *testing.T) {
 	assert.Equal(t, "", latestTurnAskQuestionBody("session-askq-none"))
 }
 
-// The defect this guards: the AI answers a question with a card and NO prose.
-// The preview walk yields "" for that row and skips to the PREVIOUS turn, so a
-// message-id-keyed lookup would return that older turn's card (or none) and the
-// notification body would be empty — which is what the user saw.
+// A turn whose only content is an ask card and no prose must still produce the
+// question body for the notification (the card IS the reply).
 func TestLatestAskQuestionBody_TurnWithNoProse(t *testing.T) {
 	db := setupPushNotificationTest(t, "session-askq-noprose")
 
 	questionOnly, _ := json.Marshal(map[string]any{"blocks": []model.ContentBlock{
-		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+		{Type: "card", Name: "ask", ID: "card-1-1", Text: "等待你的回答", Input: map[string]any{
 			"questions": []any{map[string]any{
-				"question": "现在问的是哪个？",
-				"options":  []any{"新的", "旧的"},
+				"id": "q1", "question": "现在问的是哪个？",
+				"options": []any{map[string]any{"label": "新的"}, map[string]any{"label": "旧的"}},
 			}},
 		}},
 	}})
@@ -3478,9 +3476,11 @@ func TestLatestAskQuestionBody_TurnWithNoProse(t *testing.T) {
 	insertTestMessage(t, db, "session-askq-noprose", "user", "第二个问题")
 	insertTestMessage(t, db, "session-askq-noprose", "assistant", string(questionOnly))
 
-	// The preview walk skips the card-only row and reports the OLDER turn.
+	// A card block carries its fallback text, so the preview walk now finds
+	// SOMETHING for the card-only row (it used to skip it) — the older turn is
+	// no longer reported as the newest preview.
 	preview, reportedID := getSessionResponsePreviewRawWithMessageID("session-askq-noprose")
-	assert.Equal(t, "上一条回复的文字", preview, "preview still walks past a prose-less row")
+	assert.Equal(t, "等待你的回答", preview, "the card block's fallback text is the row's preview")
 	assert.NotZero(t, reportedID)
 
 	// The card body must describe THIS turn regardless of what the walk found.
@@ -3507,10 +3507,10 @@ func TestBuildSessionEventData_CardOnlyTurnHasBody(t *testing.T) {
 	db := setupPushNotificationTest(t, "session-wire-card")
 
 	content := map[string]any{"blocks": []model.ContentBlock{
-		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+		{Type: "card", Name: "ask", ID: "card-1-1", Text: "等待你的回答", Input: map[string]any{
 			"questions": []any{map[string]any{
-				"question": "你听歌更偏哪一类？",
-				"options":  []any{"流行情歌", "摇滚或说唱"},
+				"id": "q1", "question": "你听歌更偏哪一类？",
+				"options": []any{map[string]any{"label": "流行情歌"}, map[string]any{"label": "摇滚或说唱"}},
 			}},
 		}},
 	}}
@@ -3534,10 +3534,10 @@ func TestPushSessionTerminal_CardOnlyTurnHasBody(t *testing.T) {
 	db := setupPushNotificationTest(t, "session-wire-terminal")
 
 	content := map[string]any{"blocks": []model.ContentBlock{
-		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+		{Type: "card", Name: "ask", ID: "card-1-1", Text: "等待你的回答", Input: map[string]any{
 			"questions": []any{map[string]any{
-				"question": "选哪个方案？",
-				"options":  []any{"方案 A", "方案 B"},
+				"id": "q1", "question": "选哪个方案？",
+				"options": []any{map[string]any{"label": "方案 A"}, map[string]any{"label": "方案 B"}},
 			}},
 		}},
 	}}
