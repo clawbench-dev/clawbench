@@ -1,7 +1,7 @@
 # 交互并入卡片体系设计（提问卡 + 需确认卡）
 
 日期：2026-12-20
-状态：设计稿 v3（已对照 12-20 后续两笔提交补齐，见文末「对照后续提交」）；实施中，进度见文末「实施记录」
+状态：设计稿 v3（已对照 12-20 后续两笔提交补齐，见文末「对照后续提交」）；五期均已实施，见文末「实施记录」
 关联：`docs/plans/2026-12-19-tool-render-plugin-design.md`（卡片与工具渲染的统一渲染模块）、`docs/plans/2026-09-19-ask-question-native-markdown-design.md`（将被本设计取代）
 参考：同级项目 `../deepseek-harness` 的 `packages/interaction/user-questions`（答案形状、skipped 语义、pending/迟到回复、子智能体不许问）
 
@@ -45,9 +45,11 @@
 |---|---|---|
 | `inline` | 内联在消息流里，总是摊开 | 提问卡、定时任务卡、应用卡片 |
 | `expand` | 一行胶囊，点开在抽屉 | 卡片声明也能选（现有） |
-| **`dialog`（新增）** | **不在消息流里；由所属会话的聊天面板画成弹出层**（一次显示最早的一张未结卡，其它排队；带遮罩、可由平台画关闭） | 需确认卡、阻塞式提问（ACP elicitation） |
+| **`dialog`（新增）** | **不在消息流里；由所属会话的聊天面板画成弹出层**（一次显示最早的一张未结卡，其它排队；带遮罩、可由平台画关闭） | 需确认卡、阻塞式提问（ACP elicitation）、凭证卡（`secret`） |
 
-`dialog` 卡在**结清后**于消息流里留一行紧凑记录（复用 `expand` 的胶囊形状）：图标 + 标题 + 结果（「已允许」「已拒绝」「已回答」「已过期」「已取消」），点开能看到当时的标题/详情/问答。这样「AI 问过什么、我怎么答的」永远查得到。同时把结算结果写进块的 `text` 兜底文案（分享页 / 模块缺失时也能读出结果）。
+`dialog` 卡在**结清后**于消息流里留一行紧凑记录（复用 `expand` 的胶囊形状）：图标 + 标题 + 结果（「已允许」「已拒绝」「已回答」「已过期」「已取消」），点开能看到当时的标题/详情/问答。同时把结算结果写进块的 `text` 兜底文案（分享页 / 模块缺失时也能读出结果）。
+
+**这条只对真的有 `card` 块的卡成立。** 块只有两个来源：模型写的 `cb-card` 围栏（`internal/ai/block_helpers.go:173`）与 ACP 表单提问的 `card` 流事件（`internal/ai/acp_elicitation.go:169`）。**需确认卡与凭证卡是平台在 `cardreq` 里登记出来的，从头到尾不产生 `card` 块**，所以它们结清后在消息流里没有那一行记录——状态只留在 `card_settlements` 表里。设计早期承诺的「AI 问过什么、我怎么答的永远查得到」，目前只对 `ask` 卡（模型写的 inline 卡 + elicitation 的 dialog 卡）成立。
 
 `presentation` 由声明给默认，**实例可覆盖**：同一个 `ask` 卡，模型写在正文里是 `inline`，平台植入的阻塞表单是 `dialog`。
 
@@ -87,7 +89,7 @@ open ─────────────► settled   ────► expire
 
 ## 内置卡声明
 
-全部进 `internal/cardkit` 的 `builtinSpecs`（`app: "builtin"`），与 `scheduled-task` 并列；前端 `builtinCards.ts` 放对应的内置模块表。
+全部进 `internal/cardkit` 的 `builtinSpecs`（`app: "builtin"`），与 `scheduled-task` 并列：`scheduled-task`、`ask`、`confirm`、`secret`（`internal/cardkit/cardkit.go:202`）。前端那边**只有两张进内置模块表 `web/src/utils/builtinCards.ts`**——`scheduled-task` 与 `ask`，它们的 `card` 块是 `inline` 呈现、由 `CardHost` 挂组件；`confirm` 与 `secret` 不在这张表里，它们是 `dialog` 呈现，由 `CardDialogOverlay.vue` 直接挂 `ConfirmCard.vue` / `SecretCard.vue`（见「`dialog` 呈现：会话内弹出层」）。
 
 ### `ask`（提问卡）
 
@@ -146,6 +148,20 @@ open ─────────────► settled   ────► expire
   - **ACP 权限**：`toolName`/`toolInput` 写进 `detail`（复用 `permissionDetail` 的排版），ACP 的 `PermissionOption.OptionId` 当 `id`、`name` 当 `label`、`kind` 原样；
   - **MCP 工具确认**：`title`/`detail` 来自 `confirm.Rule.Title` 与 `Describe`，选项固定 `allow`/`deny`（`allow_once`/`reject_once`）。
 - 命名中性：内部标识符 `confirm` / `needsConfirm`，**不再出现「dangerous / 危险」**（规则表 `dangerousRules` → `confirmRules`，`registry.toolMetas` 的 `Dangerous` → `NeedsConfirm`，`/api/mcp/tools` 字段同步改，设置页徽标「危险」→「需确认」，文档同改）。
+
+### `secret`（凭证卡）
+
+- 声明（`internal/cardkit/cardkit.go:273`）：`tag: "secret"`、`authored: platform`（模型写 `cb-card` 写 `secret` 不认，理由同 `confirm`——不能让模型伪造一张「平台要你的密码」）、`presentation: dialog`、图标 `key`、标题「需要填写凭证」、兜底文案「需要你填写凭证」。**`answerable` 故意是 `false`**（原因见下「作答入口」）。
+- 数据是三个非空字符串，未声明的键一律拒绝（`validateSecretPayload`，`internal/cardkit/interactive.go:278`）：
+
+```jsonc
+{ "card": "secret", "data": { "name": "OPENAI_API_KEY", "description": "调用模型用的 OpenAI 凭证", "reason": "下一步要调用 OpenAI 接口" } }
+```
+
+- 生产者是 `internal/secretrequest`（`secret_request` MCP 工具）：登记进 `cardreq` 时 `tag=secret`、`channel=waiter`、`expires_at = now + 2 分钟`（`Timeout`），标题由 i18n 给出、`detail` 取 `reason`（`internal/secretrequest/broker.go:164`）。**它和确认卡一样没有 `card` 块**，弹层从 `GET /api/cards/pending` 的快照里看到它。
+- 弹层里画的是 `SecretCard.vue`：打码输入框（`type=password` + 眼睛按钮）、凭证名 / 用途 / 请求理由三行、倒计时；倒计时归零只让按钮失效，真正的过期以服务端 `card_update` 为准。
+- **作答走 `POST /api/secrets/request/respond`（`{id, save, value}`），不是 `/api/cards/answer`**：值只经 `secretstore.Create` 落地（`internal/handler/secret_actions.go:153`）；交给 `cardreq` 的答案只有一个不含值的令牌（`decision=saved` / `declined`，`internal/secretrequest/broker.go:233`），所以值不会出现在 `card_settlements`、`card_update` 广播、`card_pending` 事件、日志或模型上下文里。通用答题入口必须把它挡在门外：`ServeCardAnswer` 因 `Spec.Answerable == false` 直接回 400 并点名让它去 `/api/secrets/request/respond`（`internal/handler/cards.go:206`）——放它进来就会把卡结清成「已保存」，而值根本没进凭证库。
+- 会话归属与确认卡同一套（下节那三条来源）：归不到就 409 拒绝、不弹卡（`internal/handler/secret_actions.go:90`）。
 
 ## cardkit 改动（后端）
 
@@ -231,14 +247,14 @@ ctx.host.answer(answers: CardAnswer[]): Promise<void>   // POST /api/cards/answe
 ### `dialog` 呈现：会话内弹出层
 
 - 新增 `web/src/components/chat/CardDialogOverlay.vue`，挂在聊天面板层（`ChatPanelContent.vue` 里，不在 `ContentBlocks.vue` 里）：
-  - 从**当前会话的全部块**里筛 `type==='card' && presentation==='dialog' && state==='open'`（包含正在流式的那条消息的实时块——待确认卡就长在那条里），按出现顺序取最前一张显示，其余排队；
-  - 平台画弹层外壳（遮罩、弹窗框、一次性只显示一张、Esc 关闭 = 取消？**不**——Esc/关闭不代答，见下），**卡片模块画正文**（标题、详情、选项按钮、倒计时）；
-  - 到期由服务端把状态改成 `expired`，`card_update` 到了弹层自动收起，消息流里那一行变「已过期」。
-  - **关闭弹层不等于拒绝**：`waiter` 卡关掉只是这一屏收起（会话列表盾牌还在、点会话可以再打开——类似 deepseek-harness 的「关闭只是隐藏」，问题还可答）。要结束只有作废（超时/取消）或作答。
+  - 待答卡片**不从会话内容里筛**，读的是 `cardreq` 登记表的快照：`GET /api/cards/pending?session_id=`（`internal/handler/cards.go:88`）返回该会话还挂着的卡（`cardId` / `tag` / `title` / `detail` / `channel` / `expiresAt` / `data`），前端存进 `web/src/composables/useCardPending.ts` 的按会话快照。事件只说「有变化」——`card_pending` / `card_resolved` 触发重拉（`useChatSession.ts:1589`），`card_update` 把那张卡从快照里拿掉（`App.vue` 的 `card_update` 监听）。这样页面刷新、中途切会话都还能看到正在等的那张卡，也不依赖事件的到达顺序或补发。弹层只认 `confirm` / `ask` / `secret` 三种 tag，按登记顺序取最前一张显示，其余排队；
+  - 平台画弹层外壳（共享的 `ModalDialog`，一次只弹一张，底部「稍后」按钮 = 收起），**卡片模块画正文**（`ConfirmCard.vue` / `SecretCard.vue` / `AskCard.vue` 的正文部分，含标题、详情、选项按钮、倒计时）；
+  - 到期由服务端把卡结清成 `expired`，`card_update` 到了把它从快照里拿掉，弹层自动收起或切到下一张。
+  - **关闭弹层不等于拒绝**：关掉只是本地收起这一屏（面板右下角留一枚「N 张待处理」胶囊，点一下再打开；换会话或换卡自动恢复），会话列表盾牌仍在。要结束只有作废（超时/取消）或作答。
 - `ContentBlocks.vue` 的 `card` 分支：
   - `inline` → `CardHost` 照旧（提问卡就是这一支）；
   - `expand` → 胶囊 + 抽屉照旧；
-  - `dialog` → `open` 时在流里不画（`v-if` 为空），结清后画一行胶囊（图标 + 标题 + 结果标签），点开抽屉看详情与答案（只读）。
+  - `dialog` → `open` 时在流里不画，结清后画一行胶囊（图标 + 标题 + 结果标签），点开抽屉看详情与答案（只读）。**这一支只有带 `card` 块的卡走得到**：模型写的 `ask` 卡与 ACP elicitation 的 `ask` 卡有块；确认卡与凭证卡只在 `cardreq` 里登记、没有块，因此它们在流里永远不会出现这一行（见「三种呈现方式」）。
 
 ### 删掉的前端专用件
 
@@ -255,7 +271,7 @@ ctx.host.answer(answers: CardAnswer[]): Promise<void>   // POST /api/cards/answe
 - 应用内浮条（`App.vue` 的 `handleCompletionEvent`）：同现有 `permission_pending` 分支；`body` 换成卡片标题（`card_title`）。
 - 系统/桌面通知（`useGlobalEvents.ts` 的 `showEventBrowserNotification`）：同一分支，标题「需要你处理」，正文卡片标题。
 - 通知中心：`session` 类加事件 `card_pending`（芯片「需要你确认」、盾牌图标、warning 色调），点击跳会话——沿用现有 `RUN_*` 表。
-- 断线补发（`pending_events`）：`card_pending` 行沿用不按「已读」压掉的规则（现在 `permission_pending` 的 7 天豁免），但**过期时间取卡片的 `expires_at`**（确认卡 2 分钟）——补发一条早作废的卡没有意义。结清时删对应待处理行。
+- 断线补发（`pending_events`）：`card_pending` 行沿用不按「已读」压掉的规则，但**过期时间不用卡片的 `expires_at`，而是固定 7 天 TTL**（`pendingEventCardPendingTTL`，`internal/service/pending_events.go:48`）——卡片本身 2 分钟就作废，补发一条早已失效的卡看着没意义，但客户端重放后是照 `card_pending` 去重拉 `GET /api/cards/pending` 的（见上文「会话内弹出层」），落到已失效的卡就是空列表，无害；反过来，事件必须活得比普通完成事件久，离线客户端才学得到「曾经有张卡在等你」。结清时删对应待处理行。
 - IM 推送：**只发一条提示**（不能作答）：标题「需要你确认」，正文写会话名 + 卡片标题/详情，末尾一句「请到 ClawBench 应用里确认」；不带回复命令（现有 `permission_pending` 的推送里有 `/reply` 引导，这条去掉）。
 
 ## 生产者接线
@@ -284,10 +300,9 @@ ctx.host.answer(answers: CardAnswer[]): Promise<void>   // POST /api/cards/answe
 
 - `internal/confirm` 保留规则表与 `Guard`（闸在中间件，删不掉也绕不过），但 `Broker.Request` 改为：
   - 取会话归属（见下节）；构造 `confirm` 卡数据（`title` = `Rule.Title`，`detail` = `Describe`，`options` = 允许/拒绝）；
-  - 在 `cardreq` 登记等待者（`expires_at = now+2min`，保留 `confirm.Timeout`）；
-  - 把卡插进该会话正在跑的回合（`cardreq` 的 live 钩子 → `service`：往当前 turn 的块列表追加 `card` 块并发 `card` 流事件，前端即时在聊天面板弹层里出现；落库随该消息一起走）。
+  - 在 `cardreq` 登记等待者（`expires_at = now+2min`，保留 `confirm.Timeout`）。**卡不进消息历史**：确认卡没有 `card` 块，`cardreq` 只登记待答状态并触发通知（open 钩子挂的是 `EmitCardPending`，`internal/service/card_notifications.go:40`），前端弹层靠 `GET /api/cards/pending` 拉到它——原来那套「往正在跑的回合里追加 `card` 块、前端从块里筛」没有做，也不需要：弹层不读块。
   - 用户答「允许」→ 等待者返回 nil（请求放行）；拒绝/过期/取消 → 返回对应错误（403 / 409 同今天）。
-- 无会话归属时**退回旧的全局事件**（见下节），不静默放行也不静默拒绝。
+- 归不到会话就 **409 拒绝**（见下节），不弹卡、不猜。这一步不用「退回旧的全局事件」：全局事件已被删（`mcp_tool_confirm` 那条链整个拿掉）。
 - 删除 `mcp_tool_confirm` 事件、`/api/mcp/confirm`、前端队列与弹窗。
 
 ## 会话归属（MCP 确认必经）
@@ -296,8 +311,8 @@ ctx.host.answer(answers: CardAnswer[]): Promise<void>   // POST /api/cards/answe
 
 1. **网关请求头**（内置智能体）：内置智能体的工具调用本来就带 `clawbench_session_id`（`internal/agentcore/mcptools/tool.go:234` 的隐藏参数），`mcpserver` 的中间件已把它摘进 context（`internal/mcpserver/callerctx.go:44`）。让 `Gateway.do()` 在发回调请求时，只要 context 里有调用方会话，就加一个 `X-ClawBench-Session-ID` 头；`confirm.Guard` 从请求头读。**只信令牌校验通过后的头**（与 `X-ClawBench-Agent-ID` 同一个信任级别）。
 2. **子进程启动参数**（外部 CLI）：`mcpServersForSession()`（`internal/ai/acp_mcp_inject.go:25`）给内置服务补 `--session-id`；`BuiltinServer(agentID)` 的 args（`internal/mcpserver/builtin.go:97`）带上它，`Gateway` 回调时作为同一个头发出。**动手前先实测**主流 CLI 是否按 session 各自拉起 MCP 子进程（复用一个进程的话这个参数只对第一个会话对）；不对的 CLI 落第 3 条。
-3. **唯一在跑**：以上都没有时，若该 `agent_id` 当前只有一个在跑的会话，就归给它；多个在跑则放弃归属。
-4. 归不到 → **全局兜底**：`card_pending` 事件带 `session_id: ""`，前端用原来那种全局弹窗（`CardDialogOverlay` 在会话外无处可挂时降级到全局层）显示，**不写结算记录**（无会话可记），并打一条警告日志。
+3. **唯一在跑**：以上都没有时，若该 `agent_id` 当前只有一个在跑的会话，就归给它；请求没带 `agent_id` 时退一步看整个主进程——也只有恰好一个在跑的会话时才算（`internal/confirm/attribution.go:53`）。多个在跑则放弃归属。
+4. 归不到 → **409 拒绝，不猜**（`internal/confirm/middleware.go:59`）：不弹卡、不放行，直接回 409（`statusNotConfirmed`，`internal/confirm/middleware.go:19`），把原因文本 `ErrUnattributed`（「无法确定这次操作属于哪个会话，已取消；请重试」，`internal/confirm/broker.go:39`）交给模型，另打一条带原因的 warn 日志。**为什么是 fail closed 而不是全局兜底**：会话归因猜错就是一张确认卡弹进了别人的会话（`internal/confirm/attribution.go:21`），比不弹更糟；而 409 + 原因文本让模型知道「没确认成、可以重试」，既不会静默放行（那等于闸没了），也不会让它误以为自己没权限。凭证请求（`secret_request`）走同一条归因与拒绝口径（`internal/handler/secret_actions.go:90`）。
 
 ## 回答入口：`POST /api/cards/answer`
 
@@ -307,7 +322,7 @@ POST /api/cards/answer
 ```
 
 - 鉴权：浏览器登录态（与 `/api/cards/act` 同）；校验会话属于当前项目（同 `ServeCardAct`）。
-- 校验：按卡片 `name`（`ask` / `confirm`）跑对应校验器；`confirm` 必须恰好选一个选项。
+- 校验：按卡片 `name`（`ask` / `confirm`）跑对应校验器；`confirm` 必须恰好选一个选项。**凭证卡（`secret`）不接受这个入口**：它的声明故意是 `answerable: false`，这里回 400 并点名让它去 `POST /api/secrets/request/respond`（见「`secret`（凭证卡）」）。
 - 结算：`cardreq.Settle`（waiter 卡）/ 直接写结算表（`inline` 提问卡没有占位等待者，要能对**历史里的提问卡**作答——找块、校验、插入结算行，然后按 `message` 通道发消息）。
   - 已结算 → 409；已过期/已取消 → 409（带状态）；卡片不存在 → 404。
 - 成功后返回 `{ok: true, state: "settled"}`，并发 `card_update`。
@@ -328,7 +343,7 @@ POST /api/cards/answer
 - **历史回填**：答过的卡读历史带 `state`/`answers`；答案不写回块内容（断言库里的块原文没变，只有侧表有行）。
 - **`message` 通道**：答完会话里多一条用户消息（空闲开新一轮；忙时入队），内容与旧 `submitAskView` 的文本逐字一致（拿旧测试的期望文本做黄金）。
 - **确认卡**（用 `cmd/acp-mock` 的权限模式 + 一条走 `confirm.Guard` 的 MCP 调用）：卡出现在所属会话面板的弹层里、不在流里；允许/拒绝/过期/关掉重开；会话盾牌亮/灭；IM 只发提示不含回复命令。
-- **归属**：三种来源各一条；归不到时走全局兜底且不落记录；内置智能体走头、外部 CLI 走 `--session-id`（mock）。
+- **归属**：三种来源各一条；归不到时 409 拒绝、不弹卡也**不写结算记录**（响应文本带原因，模型据此重试）；内置智能体走头、外部 CLI 走 `--session-id`（mock）。
 - **通知**：`card_pending` / `card_resolved` 事件、浮条、系统通知、通知中心芯片、`pending_events` 的 `expires_at`。
 - **迁移**：老消息里的 `AskUserQuestion` / `PermissionApproval` 假工具块启动时转成 `ask` / `confirm` 卡（见下）；转完再跑一遍幂等。
 - **守卫**：`renderGolden` 里 question/permission 的黄金条目随家族删除；`archguard` 确认新包依赖方向；`openapi` 漂移测试。
@@ -362,11 +377,11 @@ POST /api/cards/answer
 - 验收：ACP 权限卡在所属会话面板弹出、允许/拒答/取消/回合结束；elicitation 变 `dialog` 的 `ask` 卡；流里结清后留一行记录。
 
 **第 4 期：MCP 确认 + 通知 + 归属**
-- `confirm.Broker` 改用 `cardreq`；live 回合插卡钩子；会话归属（头 / `--session-id` / 唯一在跑 / 全局兜底）；`card_pending` 事件体系、会话盾牌、浮条、系统通知、通知中心、IM 提示；删 `mcp_tool_confirm` 前端链。
+- `confirm.Broker` 改用 `cardreq`；会话归属（头 / `--session-id` / 唯一在跑 / 归不到就 409）；`card_pending` 事件体系、会话盾牌、浮条、系统通知、通知中心、IM 提示；删 `mcp_tool_confirm` 前端链。
 - 验收：见上「测试」的确认卡与通知条目。
 
 **第 5 期：外围与清理**
-- `push/common` 的提问与权限渲染改读卡块；`summarize/strip_markdown.go`、`handler/tts.go`、群聊的 `AskUserQuestion` 探测（`group_orchestrator.go` 等）、`builtin_history.go` 的卡片重建、`sessionexport`/`session_share_payload` 的 interactive-tools 特例，全部改读 `card` 块或删除（细节见文末「对照后续提交」）。
+- `push/common` 的提问与权限渲染改读卡块；`summarize/strip_markdown.go`、`handler/tts.go`、群聊的提问探测（`group_orchestrator.go` 的 `memberAskedQuestion`，原来探的是 `AskUserQuestion` 工具块）、`builtin_history.go` 的卡片重建、`sessionexport`/`session_share_payload` 的 interactive-tools 特例，全部改读 `card` 块或删除（细节见文末「对照后续提交」）。
 - `model.SlimBlocks` 的 `isInteractiveToolName`（`internal/model/chat.go:462`）与 `ai/interface.go` 里 `final_blocks` 的注释：卡片不再是 `tool_use`，这个白名单删掉。
 - 命名中性化（`Dangerous` → `NeedsConfirm`、规则表改名、文档）；启动迁移；`docs/spec` 同步（`README.md`、`core/chat-flow.md`、`core/ai-backend.md`、`features/hosted-apps.md`、`features/mcp.md`、`features/push-notifications.md`、`features/completion-popup.md`、`client/design-guide.md` 的盾牌条目）。
 
@@ -374,20 +389,22 @@ POST /api/cards/answer
 
 | 风险 | 为什么危险 | 怎么防 |
 |---|---|---|
-| 外部 CLI 不按会话拉 MCP 子进程 | `--session-id` 传给后续会话是错的会话 → 确认卡弹在别的会话里 | 第 4 期先实测；只认「子进程启动时会话」或「唯一在跑」；拿不准就全局兜底，不猜 |
+| 外部 CLI 不按会话拉 MCP 子进程 | `--session-id` 传给后续会话是错的会话 → 确认卡弹在别的会话里 | 第 4 期先实测；只认「子进程启动时会话」或「唯一在跑」；拿不准就 409 拒绝，不猜 |
 | 旧数据里的假工具块变 JSON 兜底 | 历史里的提问/权限卡变成一坨 JSON | 启动迁移转成 `ask`/`confirm` 卡（已列转换清单） |
 | `message` 通道搬到服务端后文案漂移 | 模型读到的答案文字变了，历史对话「看着不一样」 | 黄金测试钉住旧 `submitAskView` 的文本逐字一致 |
 | dialog 弹层被当成「关掉 = 拒绝」 | 用户关一下弹层就把操作取消了 | 关闭只收起（盾牌还在、可重开）；结束只有作答/过期/取消三条路；文档写清 |
 | 模型写 `confirm` 卡片自问自答 | 绕过确认闸 | `authored: platform`：围栏里的 `confirm` 不认，原文保留 |
-| 回合中途插卡与流式落库打架 | 块被写两次/丢失 | 插卡走 executor 的 `e.mu` 并复用流事件转发（跟 `tool_use` 同一路），落库只在既有 flush/finalize |
+| 回合中途插卡与流式落库打架 | 块被写两次/丢失 | 没有往回合里插卡这回事：确认卡与凭证卡只在 `cardreq` 里登记、不进消息历史（弹层读 `GET /api/cards/pending`），不存在与流式落库抢同一份块的问题 |
 | `card_pending` 改名漏一处 | 通知/盾牌一边亮一边不亮 | 改名清单列全（`ws/protocol.go`、`notifications.go`、`pending_events.go`、`chat_session.go`、`useGlobalEvents`、`useChatSession`、`notificationKinds`、i18n）；`permission_pending` 的旧待处理行启动清掉 |
-| 确认卡无会话归属时静默失败 | 用户不知道 AI 在等他 → 2 分钟后被拒 | 全局兜底 + 警告日志；不静默放行 |
+| 确认卡无会话归属时静默失败 | 用户不知道 AI 在等他 → 2 分钟后被拒 | 归不到就 409 + 原因文本交给模型（`ErrUnattributed`），不静默放行、也不猜一个会话把卡弹到别人那儿；warn 日志记下为什么归不到 |
+| 确认卡与凭证卡结清后在消息流里没有那一行记录 | 设计早期承诺「AI 问过什么、我怎么答的永远查得到」只对 `ask` 卡成立（见「三种呈现方式」） | 接受：这两张卡没有 `card` 块，状态只留 `card_settlements` 表；要回看只能查表 / 查共享快照里的卡片结果，本轮不做补写块 |
 
 ## 不做的事
 
 - **不给应用清单加 `answerable` / `authored`**：本轮只有内置 `ask` / `confirm`；应用卡片仍只能做展示 + 动作（dismiss/complete）。将来要开放，是给 `cards[]` 加字段 + 复用同一套 `cardreq`，结构上已就位。
 - **不让模型写 `confirm`**（`authored: platform`）；**不让 IM 作答**（IM 只有提示）。
-- ~~**不把 `secret_request`（凭证弹窗）并进来**~~ **后续已并入**：凭证请求现在是 `cardreq` 里一张 `secret` 卡（`dialog` 呈现 + `waiter` 通道，2 分钟过期），只弹在所属会话的弹层里并走通知；值仍只经 `/api/secrets/request/respond` 直达凭证库，结清记录里不含值。
+- ~~**不把 `secret_request`（凭证弹窗）并进来**~~ **后续已并入**：凭证请求现在是 `cardreq` 里一张 `secret` 卡（`dialog` 呈现 + `waiter` 通道，2 分钟过期），只弹在所属会话的弹层里并走通知；值仍只经 `/api/secrets/request/respond` 直达凭证库，结清记录里不含值。细节见「`secret`（凭证卡）」。
+- **不给确认卡 / 凭证卡补写消息历史里的记录**：它们没有 `card` 块，结清后消息流里没有那一行（见「三种呈现方式」与风险表）。
 - **不迁移旧标签** `<clawbench-ask-question>`：按「老消息一律不管」，留在正文里当文字（连同旧 `askQuestion.ts` 镜像一起删）。
 - **不改 `scheduled-task` 的生成方式**（继续走 `cb-card` + `ConvertCardBlocks`），它只是共用 `card` 块与状态字段（无状态）。
 - 不做「确认卡转成普通对话消息让模型自己判断」——`waiter` 通道的答案只回给等待者。
@@ -435,4 +452,4 @@ POST /api/cards/answer
 | 2 | 提问卡并入：`ask` 卡模块、提示词替换、`message` 通道、删旧标签链 | 已完成：内置 `ask` 卡（`AskCard.vue` + `builtinCards`），提示词换成 cb-card ask 教学（示例由 `cardkit.FormatExample` 生成），`POST /api/cards/answer` 结算后服务端组装用户消息走普通发送入口（`cardtext.AnswerMessage` + `service.EnqueueCardAnswerMessage`），历史响应由 `cardsettle.AnnotateCardStates` 回填 state/answers，`card_update` 事件驱动前端只读；`internal/askquestion`、`ConvertAskQuestionBlocks`、`utils/askQuestion.ts` 与文本标签渲染链已删（ACP elicitation 的 `AskUserQuestion` 工具块仍留到第 3 期替换） |
 | 3 | 需确认卡（ACP）：`confirm` 卡模块、`dialog` 弹层、ACP 权限与 elicitation 替换 | 已完成：ACP 权限请求已改为 `confirm` 卡（`cardreq` 登记 + `waiter` 通道 + 群会话时间线映射 `ai.SetTimelineSessionResolver`；自动批准不发卡；agent 没给拒绝项时补一个拒绝出口）；`cardreq` 增加 `Detail`、`AddOpenHandler`、多事件处理器与单卡 `Cancel`；`service.RespondPermission`、`/api/ai/permission/respond`、WS `permission_respond`、`GetPendingApprovalSessionIDs` 与前端 `chatRenderers/permission` 家族、`PermissionApproval` 相关分支已删。**elicitation 收尾**：ACP 表单提问转成 `ask` 卡（`dialog` 呈现 + `waiter` 通道 + 30 分钟过期）登记进 `cardreq`，用 `card` 流事件把卡片块写进本轮消息（`internal/ai`→`ws`→前端 `ws_card` reducer），答案经 `/api/cards/answer` 结算后换算回 `{属性: 值}` 作为 RPC 结果；`/api/ai/elicitation/respond`（handler + service + openapi）、`web/src/chatRenderers/question` 家族、`web/src/utils/askQuestionState.ts`、`AskUserQuestion` 内联渲染与 `data-ask-key` 全部删除，`SlimBlocks` 的 `AskUserQuestion` 例外一并去掉 |
 | 4 | MCP 确认 + 通知 + 归属 | 已完成：`confirm.Broker` 改用 `cardreq`（`confirm` 卡、`dialog` 呈现、`waiter` 通道、2 分钟过期），`confirm.Guard` 按 请求头 `X-ClawBench-Session-ID` > 该智能体唯一在跑的会话 > 主进程唯一在跑的会话 归到会话，归不到就 409 拒绝；网关发会话头（内置智能体走工具参数、外部 CLI 走 `ResolveMCPServersForSession` 的 `--session-id`）；`mcp_tool_confirm` 事件、`/api/mcp/confirm`、前端 `useMcpConfirm` / `McpToolConfirmDialog` 全删；新增 `GET /api/cards/pending` 与前端 `useCardPending` / `ConfirmCard.vue` / `CardDialogOverlay.vue`（会话面板内弹层，关闭不代答、留胶囊可重开）；通知改 `card_pending` / `card_resolved`（App.vue 浮条 + 系统通知 + 通知中心 + 会话盾牌 `cardreq.PendingSessionIDs` + 断线补发，结清时删对应 pending 行）；IM 推送只发提示（卡片标题 + 详情 + 「请到 ClawBench 应用里确认」），不带回复命令 |
-| 5 | 外围清理与文档 | 已完成：命名中性化（`Dangerous` → `NeedsConfirm`、`/api/mcp/tools.needsConfirm`、`dangerousRules` → `confirmRules`、设置页徽标「需确认」）、`docs/spec` 与 `docs/user-guide` 同步、`internal/api/openapi.yaml` 增删、Android / 鸿蒙客户端的 `card_pending` 与 `card_title` 对齐。另有：启动迁移 `MigrateInteractiveToolCards` 把老消息里的 `AskUserQuestion` / `PermissionApproval` 假工具块转成 `ask` / `confirm` 卡片块；`sessionexport` 认 `card` 块（问+答 / 事项+结果）；分享快照内联卡片结果并把只读兜底文案换成结果；`SlimBlocks` 的交互工具白名单只留 `AskUserQuestion`。`/api/ai/elicitation/respond` 已随 elicitation 改造删除（openapi 计数同步为 372 路径 / 470 操作） |
+| 5 | 外围清理与文档 | 已完成：命名中性化（`Dangerous` → `NeedsConfirm`、`/api/mcp/tools.needsConfirm`、`dangerousRules` → `confirmRules`、设置页徽标「需确认」）、`docs/spec` 与 `docs/user-guide` 同步、`internal/api/openapi.yaml` 增删、Android / 鸿蒙客户端的 `card_pending` 与 `card_title` 对齐。另有：启动迁移 `MigrateInteractiveToolCards` 把老消息里的 `AskUserQuestion` / `PermissionApproval` 假工具块转成 `ask` / `confirm` 卡片块；`sessionexport` 认 `card` 块（问+答 / 事项+结果）；分享快照内联卡片结果并把只读兜底文案换成结果；`SlimBlocks` 里那条交互工具白名单**整条删掉**了——现在只有 `tool_use` 走精简（`input`/`output` 交给 `chat_tool_calls`），`card` 块不精简、全量落库与下发（`internal/model/chat.go:501`）。`/api/ai/elicitation/respond` 已随 elicitation 改造删除（openapi 计数同步为 372 路径 / 470 操作） |

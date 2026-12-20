@@ -64,23 +64,24 @@ AI 后端产出的事件经 WebSocket StreamHub 推送给已订阅该 session �
 ```mermaid
 sequenceDiagram
     participant ACP后端
-    participant SessionExecutor
+    participant 登记 as cardreq 登记表
     participant ws.Manager
     participant 前端
 
-    ACP后端->>SessionExecutor: PermissionRequest(toolCall)
-    SessionExecutor->>ws.Manager: card_pending 事件
-    ws.Manager->>前端: WS 推送（含工具名称）
+    ACP后端->>登记: Open（confirm 卡、waiter 通道、2 分钟过期）
+    登记->>ws.Manager: card_pending 事件（会话 + 卡片标题）
+    ws.Manager->>前端: WS 推送
     alt 前端在线
-        前端->>前端: 显示审批界面
-        前端->>SessionExecutor: POST /api/ai/permission/respond
-        SessionExecutor->>ACP后端: RespondPermission(approve/reject)
+        前端->>登记: GET /api/cards/pending?session_id=…（拉待答快照）
+        前端->>前端: 所属会话的弹层显示确认卡
+        前端->>登记: POST /api/cards/answer（选中选项的 id）
+        登记-->>ACP后端: 唤醒等待者（选中的 PermissionOptionId）
     else 前端离线
         ws.Manager->>ws.Manager: 缓冲事件，等待重连
     end
 ```
 
-ACP 后端的工具调用可能需要用户审批（如执行 shell 命令、写入文件）。这类请求与 MCP 工具调用的确认走同一套：在 `cardreq` 登记一张 `confirm` 卡（`waiter` 通道），通过 WebSocket 推送 `card_pending` 事件；前端在该会话的聊天面板里弹出确认卡，答完调 `POST /api/cards/answer`，`cardreq` 唤醒等待中的 ACP 回调。卡片随所属回合取消（连接死亡的清理路径不变）。
+ACP 后端的工具调用可能需要用户审批（如执行 shell 命令、写入文件）。这类请求与 MCP 工具调用的确认走同一套：在 `cardreq` 登记一张 `confirm` 卡（`waiter` 通道），通过 WebSocket 推送 `card_pending` 事件；前端在该会话的聊天面板里弹出确认卡（读 `GET /api/cards/pending` 的快照，卡不进消息历史），答完调 `POST /api/cards/answer`，`cardreq` 唤醒等待中的 ACP 回调。卡片随所属回合取消（连接死亡的清理路径不变）。
 
 ### ACP 表单提问（elicitation）
 
@@ -168,7 +169,8 @@ sequenceDiagram
 - **ACP 模式切换**：ACP 后端支持多种工作模式（如 code、ask、architect），用户可在聊天中切换，切换即时生效并持久化。不同模式适合不同任务，用户按需选择。**「模式会悄悄掉回 Always Ask」是四条缺口叠加**：①`POST /api/ai/chat` 不落库 mode——model 有独立列会被写，mode 只活在 `context_state` 里，而 PATCH 是客户端 best-effort，于是只有第一轮用显式 override 跑了用户选的 mode，巡航确认轮 / 队列 drain / 后续消息都从 `context_state` 继承旧值；②前端把 PATCH 失败吞成 null，芯片已乐观改了、DB 却没写，重启或空闲连接被回收后就显示成 agent 默认；③新连接不预填 mode，`reapplyConfigAfterResume` 对空值直接 return，ResumeSession 后 agent 保持自己的默认；④**agent 级能力注册表里存了会话级的「当前值」**——`ConfigOptionState.currentValueId` 被放进按 agent 共享的 registry，并在每次回合开始 / 订阅时以 `config_update` 下发，前端采纳后芯片跳到**另一个会话**的模式；`config_update` 不落库，所以表现为「切走再切回又恢复」。**不变量：registry 只存可选项（options），任何 current 值只能来自会话连接或 DB**——per-session 下发统一走 `ACPConn.SessionConfigState()`，前端 `config_update` 只更新可用列表（当前值只认 `mode_update` / `thinking_effort_update`）；另外会话建立 / 恢复期间（`establishingSession`）agent 自报的默认模式只更新会话缓存、不向前端广播，建立完成后再由 `EmitSessionStateEvents` 发真相。四处任一都足以让模式掉回去，因此必须同时修（模式属于会话级持久状态，不是当次请求绑定）
 - **ACP 权限审批**：ACP 后端请求工具调用审批时，系统推送通知提醒用户，避免因未审批而阻塞执行
 - **ACP 表单提问（elicitation）**：部分智能体（OpenCode）把"问用户"实现成阻塞式 RPC `elicitation/create`。宿主声明 `form` 能力后，这类请求转成 `ask` 卡（`dialog` 呈现、`waiter` 通道）登记进 `cardreq`：弹层在所属会话弹出，答案经 `POST /api/cards/answer` 交回、服务端换算成 `{属性: 值}` 作为 RPC 结果。**不走聊天消息**——被阻塞的正是当前这一轮，发消息只会排在自己后面。不声明能力时智能体会走自己的兜底（模型自行编一个答案，issue #633），声明了却无人应答则 30 分钟后按"未作答"放行。详见上方「ACP 表单提问」流程图
-- **提问卡（ask 卡）**：模型写 `cb-card` 的 `ask` 卡片块（`internal/cardkit` 的 `ask` 声明 + `web/src/components/chat/AskCard.vue` + `web/src/utils/builtinCards.ts` 的内置声明），不再是"文本标签转换成的假工具块"——`<clawbench-ask-question>` 标签与 `internal/askquestion` / `web/src/utils/askQuestion.ts` 这一对镜像实现已整套删除，历史消息里的旧标签由启动迁移 `MigrateInteractiveToolCards` 转成 `card` 块，迁移不到的老消息里只剩普通文字。卡片正文是 Vue 组件而不是 `v-html` 字符串，所以没有"DOM 状态随重渲染丢失"的问题：答案正文由服务端按 `cardtext.AnswerMessage` 组装，`POST /api/cards/answer` 结算后按通道 `message` 发回一条用户消息；卡片块在库里**不带 state**，结算表 `card_settlements` 是权威，历史响应由 `cardsettle.AnnotateCardStates` 回填、实时由 `card_update` 事件下发。
+- **提问卡（ask 卡）**：模型写 `cb-card` 的 `ask` 卡片块（`internal/cardkit` 的 `ask` 声明 + `web/src/components/chat/AskCard.vue` + `web/src/utils/builtinCards.ts` 的内置声明），不再是"文本标签转换成的假工具块"——`<clawbench-ask-question>` 标签与 `internal/askquestion` / `web/src/utils/askQuestion.ts` 这一对镜像实现已整套删除，历史消息里遗留的 `AskUserQuestion` / `PermissionApproval` 假工具块由启动迁移 `MigrateInteractiveToolCards` 转成 `card` 块，迁移不到的老消息里只剩普通文字（旧的文本标签不迁移，按「老消息一律不管」留在正文里）。卡片正文是 Vue 组件而不是 `v-html` 字符串，所以没有"DOM 状态随重渲染丢失"的问题：答案正文由服务端按 `cardtext.AnswerMessage` 组装，`POST /api/cards/answer` 结算后按通道 `message` 发回一条用户消息；卡片块在库里**不带 state**，结算表 `card_settlements` 是权威，历史响应由 `cardsettle.AnnotateCardStates` 回填、实时由 `card_update` 事件下发。
+- **需确认卡与凭证卡（`confirm` / `secret`，`dialog` 呈现）**：这两张卡**不产生 `card` 块、不进消息历史**——它们只在 `cardreq` 登记待答状态，前端弹层读 `GET /api/cards/pending?session_id=` 的快照（`card_pending` / `card_resolved` 只触发重拉，`card_update` 把已结清的卡从快照里拿掉；刷新页面或中途切会话仍能看到正在等的那张）。`confirm` 由 MCP 确认与 ACP 权限请求产出，答案经 `POST /api/cards/answer` 唤醒等待者；`secret`（向用户要凭证）由 `secret_request` 产出，作答走 `POST /api/secrets/request/respond`（值只经 `secretstore.Create` 落地），`POST /api/cards/answer` 会按名字把它挡回去。结清后消息流里没有那一行记录，状态只在 `card_settlements` 表里。详见 [凭证库](features/credential-vault.md) 与该设计稿「`secret`（凭证卡）」
 - **气泡内的用量尾巴**：助手气泡右下角一行小字显示这一轮的真实消耗——token（输入/输出）与**一个**金额单位。按后端计费口径二选一：有积分就显示金币图标 + 积分，没有积分但有美元花费就显示 `$0.42`（不带金币图标，两个单位并排只会让人以为能相加）。两者都为 0 或都没有时金额段整段不渲染（不留空位、不写 0），token 段独立判断。亚分金额保留 4 位（`<$0.0001` 另标），直接两位小数会把真实花费显示成 `$0.00`。它随回复一起阅读，因此留在气泡里；耗时与时间、操作按钮仍在气泡外
 - **消息元信息区在气泡外**：耗时/时间/操作按钮等元信息渲染为气泡的**兄弟节点**而非子节点，落在面板底色上——此前它在气泡内部，会被背景、圆角与 `overflow:hidden` 包裹。用户消息同样有元信息区（友好相对时间 + 复制 + 查看详情），助手独有操作（朗读/分叉/回溯）不进入用户行；排队中的消息不显示元信息。行级内缩只作用于气泡本身，元信息行右边缘与助手消息对齐
 - **ACP 计划模式**：ACP 后端在执行前展示计划（步骤列表），用户可以跟踪进度。让用户理解 AI 将要做什么，而非只能看到结果

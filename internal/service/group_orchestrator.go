@@ -49,9 +49,9 @@ type groupMemberResult struct {
 	// delivered, and the group turn reported a clean finish (auto-cruise kept
 	// running confirmation rounds against an account that cannot answer).
 	AbnormalReason string
-	// AskedQuestion is set when this turn's output carried an AskUserQuestion
-	// card (the converted tool_use form, or a raw <clawbench-ask-question> text
-	// block). A member asking the user a question is addressing the human, so
+	// AskedQuestion is set when this turn's output carried an ask card (the
+	// `card` block the model's cb-card fence became, or a legacy
+	// <clawbench-ask-question> text block). A member asking the user a question is addressing the human, so
 	// the relay stops and the floor returns to the user — exactly like an
 	// explicit @User hand-back. Only ever set on a clean turn.
 	AskedQuestion bool
@@ -2291,16 +2291,18 @@ func (o *GroupOrchestrator) lastMemberOutput(groupID, memberID string) string {
 }
 
 // memberAskedQuestion reports whether a member's most recent assistant speech
-// carried an AskUserQuestion card. A member asking the user a question is
-// addressing the human, so the group loop hands the floor back (see
-// groupMemberResult.AskedQuestion). Two persisted shapes count, because the
-// question may not have been converted yet:
+// carried an ask card. A member asking the user a question is addressing the
+// human, so the group loop hands the floor back (see
+// groupMemberResult.AskedQuestion). Two persisted shapes count:
 //
-//   - a tool_use block named AskUserQuestion — the CONVERTED form produced by
-//     postProcessBlocks on the Finalize path (the normal case);
-//   - a text block still carrying the raw <clawbench-ask-question> tag — the
-//     pre-conversion form, matched so a conversion gap cannot silently drop the
-//     hand-back.
+//   - a `card` block named `ask` — the model wrote a cb-card fence and
+//     ConvertCardBlocks turned it into a card (the normal case);
+//   - a text block still carrying the legacy <clawbench-ask-question> tag —
+//     retired and never converted, matched so an old row cannot silently drop
+//     the hand-back.
+//
+// A question from a sub-agent (ParentToolCallID set) is not the member asking
+// the user.
 //
 // The read is on the speaker's OWN persisted output (like lastMemberOutput),
 // never on an injected prompt, so a member merely QUOTING the tag in prose

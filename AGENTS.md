@@ -57,10 +57,9 @@ npm test                                # Vitest
 **应用托管**在 `internal/apphost/` + `internal/handler/apps*.go`，前端在 `useHostApps` / `HostAppFrame` / `plugins/appcenter`。应用是**运行期数据**（数据目录里的清单），不是插件；**页面由平台从应用目录发出、与主界面同页渲染（不再用 iframe）**，**切走不拆页面**（切回来还是原来那一份），所以多个应用会同时活着——每个应用一份自己的 `window` / `document` 替身（`web/src/utils/appScope.ts`），`clawbench` / `__clawbenchHostApp` / `__clawbenchAppId` 与整篇文档的查询各是各的；**别把 `props.active` 接回重挂逻辑**。样式注入前由平台加作用域（`web/src/utils/styleScope.ts`），脚本包函数作用域（重复挂载不冲突）。改页面协议只改 `sdk/js/client.js`，再跑 `./scripts/sync-app-sdk.sh` 生成平台内置副本（过期测试会红）。应用能力只有一个来源：`internal/apphost` 的能力表（`capabilities.go`），新增能力只改表和它的执行器，SDK 覆盖与文档对照都有测试。**只有前端一个 SDK（`sdk/js`）**：应用后端不再有 SDK，它就是一个普通 HTTP 服务，照 [`hosted-apps-dev/docs/backend-go.md`](hosted-apps-dev/docs/backend-go.md) 用标准库写；`hosted-apps-dev/todo-app` 是那份写法的可运行范本，`capabilities_sdk_test.go` 钉住 `sdk/go` 不许回来。规格见 [`docs/spec/features/hosted-apps.md`](docs/spec/features/hosted-apps.md)，开发教程（含示例、随 npm 包一起发）见 [`hosted-apps-dev/docs/`](hosted-apps-dev/docs/README.md)。
 
 **前后端镜像对**（改一侧必须同步另一侧，否则同一段文本前后端解析不一致）：
-- `internal/askquestion/` ↔ `web/src/utils/askQuestion.ts`
 - `internal/grouprouting/` ↔ `web/src/utils/groupRouting.ts`
 
-两侧由共享语料 `testdata/parity_corpus.json` 双向固化，有测试钉住。
+两侧由共享语料 `internal/grouprouting/testdata/parity_corpus.json` 双向固化，有测试钉住（`internal/grouprouting/parity_test.go` 与 `web/src/utils/__tests__/groupRoutingParity.test.ts`）。原有的 `internal/askquestion/` ↔ `web/src/utils/askQuestion.ts` 这对已删除（提问现在是 `card` 块）。
 
 **浏览器双端特性清单**（桌面端 `web/src/components/browser/BrowserPanel.vue` ↔ 安卓端 `BrowserActivity.java` + `activity_browser.xml`）：**加浏览器功能两端都要做，并登记进 `testdata/browser-parity.json`**。清单是单一事实来源，`browserParity.test.ts`（Vitest）与 `BrowserParityTest.java`（JUnit）各钉一遍：标为 `both` 的特性两端都必须有入口（缺一端即红），两端的菜单项与菜单顶部快捷操作必须全部登记，只在单端有的要写进 `desktopOnly` / `androidOnly` 并说明理由。
 

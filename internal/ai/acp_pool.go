@@ -1113,8 +1113,8 @@ type ACPConn struct {
 	alive    bool
 	// aliveNow mirrors alive as an atomic so lock-free readers (GetConnByAgentID)
 	// can check liveness without taking conn.mu, which a long establish may hold.
-	aliveNow atomic.Bool
-	startedAt       time.Time // when the agent process was spawned
+	aliveNow  atomic.Bool
+	startedAt time.Time // when the agent process was spawned
 
 	// lastSessionUpdate is the UnixNano timestamp of the most recent
 	// SessionUpdate event received from the agent, updated atomically (no
