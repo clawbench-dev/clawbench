@@ -11,7 +11,7 @@ import (
 func collectEvents(r *Registry) *[]Event {
 	var mu sync.Mutex
 	var evs []Event
-	r.SetEventHandler(func(ev Event) {
+	r.AddEventHandler(func(ev Event) {
 		mu.Lock()
 		evs = append(evs, ev)
 		mu.Unlock()

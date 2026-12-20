@@ -52,9 +52,10 @@ const responsePreviewMaxRunes = model.ResponsePreviewMaxRunes
 const previewAssistantContentLimit = 20
 
 // EmitSessionEvent broadcasts a session_update event to connected clients.
-// toolName and toolInput are optional and only used for "permission_pending" status.
-func EmitSessionEvent(sessionID, status string, hasNewMessages bool, toolNameAndInput ...string) {
-	emitSessionEvent(sessionID, status, hasNewMessages, true, true, toolNameAndInput...)
+// cardInfo is optional and only used for the card statuses (card_pending /
+// card_resolved): card id, title, detail.
+func EmitSessionEvent(sessionID, status string, hasNewMessages bool, cardInfo ...string) {
+	emitSessionEvent(sessionID, status, hasNewMessages, true, true, cardInfo...)
 }
 
 // EmitSessionEventWSOnly broadcasts a session_update event to connected clients
@@ -63,8 +64,8 @@ func EmitSessionEvent(sessionID, status string, hasNewMessages bool, toolNameAnd
 // EmitSessionPushNotification, but still needs the global WS broadcast so every
 // client (including ones that missed the stream-level "done" event) can clear the
 // session's running flag.
-func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool) {
-	emitSessionEvent(sessionID, status, hasNewMessages, false, true)
+func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool, cardInfo ...string) {
+	emitSessionEvent(sessionID, status, hasNewMessages, false, true, cardInfo...)
 }
 
 // emitSessionEvent is EmitSessionEvent with explicit push/broadcast control.
@@ -75,7 +76,7 @@ func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool) {
 // is true). CancelSession turns the broadcast OFF when it loses the terminal guard
 // (the goroutine already broadcast "completed"), so clients never see a stale
 // "cancelled" overwriting a terminal "completed".
-func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled bool, wsBroadcastEnabled bool, toolNameAndInput ...string) {
+func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled bool, wsBroadcastEnabled bool, cardInfo ...string) {
 	mgr := ws.GetManager()
 
 	// The notification record must happen even with no manager to broadcast to
@@ -94,7 +95,7 @@ func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled
 	// re-emitted terminal event is deduped by the notifications table's UNIQUE
 	// event_id (the same identity pending_events uses).
 	eventID := ws.GenerateEventID()
-	data := buildSessionEventData(sessionID, status, hasNewMessages, toolNameAndInput...)
+	data := buildSessionEventData(sessionID, status, hasNewMessages, cardInfo...)
 	responsePreviewRaw := data.ResponsePreview
 
 	// Notification-center log. Gated on pushEnabled only, so the WS-only echo
@@ -148,7 +149,7 @@ func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled
 // buildSessionEventData assembles the session_update payload shared by the
 // notification record and the WS broadcast. Extracted so the two cannot drift
 // and so the record can be built without a WS manager in scope.
-func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNameAndInput ...string) *ws.SessionUpdateData {
+func buildSessionEventData(sessionID, status string, hasNewMessages bool, cardInfo ...string) *ws.SessionUpdateData {
 	data := &ws.SessionUpdateData{
 		SessionID:      sessionID,
 		Status:         status,
@@ -177,11 +178,14 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 		data.AgentID = store.GetSessionAgentID(sessionID)
 	}
 
-	// Include toolName and toolInput for permission_pending events
-	if status == "permission_pending" && len(toolNameAndInput) > 0 {
-		data.ToolName = toolNameAndInput[0]
-		if len(toolNameAndInput) > 1 {
-			data.ToolInput = toolNameAndInput[1]
+	// The waiting card's identity and wording for the card statuses
+	if (status == ws.StatusCardPending || status == ws.StatusCardResolved) && len(cardInfo) > 0 {
+		data.CardID = cardInfo[0]
+		if len(cardInfo) > 1 {
+			data.CardTitle = cardInfo[1]
+		}
+		if len(cardInfo) > 2 {
+			data.CardDetail = cardInfo[2]
 		}
 	}
 
@@ -194,7 +198,7 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 // If the push succeeds, the pending event is removed to avoid a duplicate
 // Android notification when the app comes back online.
 func pushSessionEvent(sessionID, status string, msg ws.ServerMessage, data *ws.SessionUpdateData, responsePreviewRaw string) {
-	if push.SessionEvent(sessionID, status, data.SessionTitle, responsePreviewRaw, data.ProjectPath, data.ToolName, data.ToolInput) {
+	if push.SessionEvent(sessionID, status, data.SessionTitle, responsePreviewRaw, data.ProjectPath, data.CardTitle, data.CardDetail) {
 		_ = DeletePendingEvent(msg.ID)
 	}
 }
@@ -539,6 +543,24 @@ var IsSessionRunning = isRunnerRegistered
 
 // GetRunningSessionIDs returns all currently running session IDs in a single call.
 // This avoids N separate mutex acquisitions when checking running state for multiple sessions.
+// RunningSessionsForConfirm returns the sessions currently running a turn,
+// optionally filtered to one agent (agentID == "" means any). The needs-confirm
+// gate uses it to attribute an MCP request that carries no session id: one
+// candidate can be attributed, several cannot.
+func RunningSessionsForConfirm(agentID string) []string {
+	ids := GetRunningSessionIDs()
+	if agentID == "" {
+		return ids
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if store.GetSessionAgentID(id) == agentID {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func GetRunningSessionIDs() []string {
 	return runningRunnerIDs()
 }
@@ -1387,82 +1409,6 @@ func quickCommandDetails(items []quickaccess.ChatQuickSendItem) []string {
 // review, and internal/selfimprove cannot import internal/service (service
 // imports it). One shared reader keeps them from disagreeing.
 
-// RespondPermission delivers a user's approval/rejection response to a pending
-// ACP permission request. Extracted from the HTTP handler so it can be called
-// from both the WS handler and the HTTP endpoint.
-func RespondPermission(sessionID, toolCallID, optionID string, cancelled bool) error {
-	// Resolve ClawBench session ID → ACP session ID via agent ID
-	agentID := store.GetSessionAgentID(sessionID)
-	if agentID == "" {
-		return fmt.Errorf("session not found: %s", sessionID)
-	}
-
-	// The frontend sends the permissionBlockID (prefixed with "perm_") as
-	// toolCallId. Strip the prefix to recover the original ACP tool call ID
-	// used in PermissionKey.
-	toolCallID = stripPermissionBlockPrefix(toolCallID)
-
-	mgr := ai.GetACPConnManager()
-
-	// Group fallback: in a group the frontend only knows the GROUP session id
-	// (that is the timeline it is subscribed to and the id it echoes back), but
-	// every member runs on its own ACP connection keyed by the MEMBER ROW id.
-	// The group row itself never runs a turn, so there is no connection under
-	// the group id — probe the members for the one holding this tool call.
-	// Without this, a group approval finds nothing, returns not-found (HTTP
-	// 404), and the member's turn stays blocked on its pending permission until
-	// the stall watchdog or a user cancel.
-	if GetSessionType(sessionID) == groupSessionType {
-		if respondGroupPermission(mgr, sessionID, toolCallID, optionID, cancelled) {
-			slog.Info("permission respond: user responded to group member permission request",
-				"group_id", sessionID, "tool_call_id", toolCallID,
-				"option_id", optionID, "cancelled", cancelled)
-			return nil
-		}
-		slog.Warn("permission respond: no pending permission found",
-			"session_id", sessionID, "tool_call_id", toolCallID)
-		return fmt.Errorf("no pending permission found for session %s, tool %s", sessionID, toolCallID)
-	}
-
-	// Single-agent path: the session's own connection owns the request.
-	conn := mgr.GetConn(sessionID)
-	if conn == nil {
-		return fmt.Errorf("session not running: %s", sessionID)
-	}
-	client := conn.GetClient()
-	if client == nil {
-		return fmt.Errorf("session not running: %s", sessionID)
-	}
-
-	// We need the ACP session ID to construct the permission key.
-	acpSessionID := conn.AcpSID()
-	if acpSessionID == "" {
-		return fmt.Errorf("ACP session not found: %s", sessionID)
-	}
-
-	key := ai.PermissionKey(acpSessionID, toolCallID)
-
-	ok := client.RespondPermission(key, optionID, cancelled)
-	if !ok {
-		slog.Warn(
-			"permission respond: no pending permission found",
-			"session_id", sessionID,
-			"tool_call_id", toolCallID,
-		)
-		return fmt.Errorf("no pending permission found for session %s, tool %s", sessionID, toolCallID)
-	}
-
-	slog.Info(
-		"permission respond: user responded to permission request",
-		"session_id", sessionID,
-		"tool_call_id", toolCallID,
-		"option_id", optionID,
-		"cancelled", cancelled,
-	)
-
-	return nil
-}
-
 // RespondElicitation delivers the user's answer to a pending ACP form
 // elicitation (the blocking `elicitation/create` request an agent such as
 // OpenCode uses for its question tool — see ai.ClawBenchACPClient.
@@ -1475,7 +1421,7 @@ func RespondElicitation(sessionID, elicitationID string, content map[string]any)
 	}
 	mgr := ai.GetACPConnManager()
 
-	// Group fallback, same reasoning as RespondPermission: the frontend only
+	// Group fallback: the frontend only
 	// knows the GROUP session id, but the member row owns the connection.
 	if GetSessionType(sessionID) == groupSessionType {
 		if respondGroupElicitation(mgr, sessionID, elicitationID, content) {
@@ -1520,50 +1466,6 @@ func respondGroupElicitation(mgr *ai.ACPConnManager, groupID, elicitationID stri
 			continue
 		}
 		if client.RespondElicitation(elicitationID, content) {
-			return true
-		}
-	}
-	return false
-}
-
-// stripPermissionBlockPrefix removes the "perm_" prefix the ACP layer adds to
-// the PermissionApproval card's block id, recovering the ACP tool call id used
-// as part of PermissionKey.
-func stripPermissionBlockPrefix(toolCallID string) string {
-	const prefix = "perm_"
-	if strings.HasPrefix(toolCallID, prefix) {
-		return toolCallID[len(prefix):]
-	}
-	return toolCallID
-}
-
-// respondGroupPermission locates the member whose connection holds the pending
-// request and answers it. The tool call id is unique per turn, so at most one
-// member matches; every other member's connection is left untouched.
-func respondGroupPermission(mgr *ai.ACPConnManager, groupID, toolCallID, optionID string, cancelled bool) bool {
-	members, err := ListGroupMembers(groupID)
-	if err != nil {
-		return false
-	}
-	for _, m := range members {
-		conn := mgr.GetConn(m.ID)
-		if conn == nil {
-			continue
-		}
-		client := conn.GetClient()
-		if client == nil {
-			continue
-		}
-		acpSessionID := conn.AcpSID()
-		if acpSessionID == "" {
-			continue
-		}
-		key := ai.PermissionKey(acpSessionID, toolCallID)
-		// Only answer the connection that actually owns this tool call.
-		if !client.HasPendingPermission(key) {
-			continue
-		}
-		if client.RespondPermission(key, optionID, cancelled) {
 			return true
 		}
 	}

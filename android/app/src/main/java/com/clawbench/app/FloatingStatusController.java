@@ -174,7 +174,7 @@ public class FloatingStatusController {
      */
     public static boolean isActiveStatus(String eventType, String status) {
         if ("session_update".equals(eventType)) {
-            return "running".equals(status) || "permission_pending".equals(status);
+            return "running".equals(status) || "card_pending".equals(status);
         }
         if ("task_update".equals(eventType)) {
             return "running".equals(status);
@@ -263,7 +263,7 @@ public class FloatingStatusController {
                     // group (pending > running > unread), so it must not stay
                     // counted unread.
                     changed |= unreadSessions.remove(id);
-                    if ("permission_pending".equals(status)) {
+                    if ("card_pending".equals(status)) {
                         changed |= pendingSessions.add(id);
                     }
                 } else if (isTerminalStatus(status)) {

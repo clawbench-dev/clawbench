@@ -506,7 +506,7 @@ func TestResumeOneSafely_PanicDoesNotStopTheRest(t *testing.T) {
 	var mu sync.Mutex
 	var statuses []string
 	origEmitWS := emitTerminalWSOnly
-	emitTerminalWSOnly = func(_ string, status string, _ bool) {
+	emitTerminalWSOnly = func(_ string, status string, _ bool, _ ...string) {
 		mu.Lock()
 		statuses = append(statuses, status)
 		mu.Unlock()
@@ -1208,7 +1208,7 @@ func TestResumeInterruptedSession_SystemWriteFailureReleasesClaim(t *testing.T) 
 	var mu sync.Mutex
 	var statuses []string
 	origEmitWS := emitTerminalWSOnly
-	emitTerminalWSOnly = func(_ string, status string, _ bool) {
+	emitTerminalWSOnly = func(_ string, status string, _ bool, _ ...string) {
 		mu.Lock()
 		statuses = append(statuses, status)
 		mu.Unlock()

@@ -47,6 +47,7 @@ type Event struct {
 	CardID    string
 	Tag       string
 	Title     string
+	Detail    string
 	State     string // settled | expired | cancelled
 	Answers   []model.CardAnswer
 }
@@ -63,6 +64,10 @@ type PendingCard struct {
 	CardID    string
 	Tag       string
 	Title     string
+	// Detail is the one-line description shown under Title (a confirm card's
+	// "what exactly"), carried here so notifications do not have to dig it out
+	// of Data.
+	Detail    string
 	Data      map[string]any
 	Channel   string
 	ExpiresAt time.Time
@@ -75,6 +80,7 @@ type OpenRequest struct {
 	CardID string
 	Tag    string
 	Title  string
+	Detail string
 	// Data is the card's validated payload (used by the handler to check the
 	// answer batch against the declaration).
 	Data    map[string]any
@@ -95,7 +101,8 @@ type Registry struct {
 	mu      sync.Mutex
 	entries map[string]*entry
 	now     func() time.Time
-	onEvent func(Event)
+	onEvent []func(Event)
+	onOpen  []func(PendingCard)
 	closed  bool
 }
 
@@ -112,11 +119,28 @@ var defaultRegistry = NewRegistry()
 // Default returns the process-wide registry.
 func Default() *Registry { return defaultRegistry }
 
-// SetEventHandler installs the state-transition callback (set once by the
-// service package at init). Capture it per transition under the lock.
-func (r *Registry) SetEventHandler(fn func(Event)) {
+// AddEventHandler installs one state-transition callback (the settlement store
+// at init, the notification emitter at startup). Callbacks run in the order
+// they were added, each outside the lock, so a slow one cannot block another.
+func (r *Registry) AddEventHandler(fn func(Event)) {
+	if fn == nil {
+		return
+	}
 	r.mu.Lock()
-	r.onEvent = fn
+	r.onEvent = append(r.onEvent, fn)
+	r.mu.Unlock()
+}
+
+// AddOpenHandler installs a callback fired when a card starts waiting (the
+// notification emitter: the session row's shield and the popover both need to
+// know a card appeared). It runs after registration succeeds, so the card is
+// already answerable when the callback fires.
+func (r *Registry) AddOpenHandler(fn func(PendingCard)) {
+	if fn == nil {
+		return
+	}
+	r.mu.Lock()
+	r.onOpen = append(r.onOpen, fn)
 	r.mu.Unlock()
 }
 
@@ -147,6 +171,7 @@ func (r *Registry) Open(req OpenRequest) (string, <-chan Outcome, error) {
 			CardID:    cardID,
 			Tag:       req.Tag,
 			Title:     req.Title,
+			Detail:    req.Detail,
 			Data:      req.Data,
 			Channel:   req.Channel,
 			ExpiresAt: req.ExpiresAt,
@@ -172,7 +197,14 @@ func (r *Registry) Open(req OpenRequest) (string, <-chan Outcome, error) {
 			r.settleKey(k, StateExpired, nil)
 		})
 	}
+	card := e.card
+	var fns []func(PendingCard)
+	fns = append(fns, r.onOpen...)
 	r.mu.Unlock()
+
+	for _, fn := range fns {
+		fn(card)
+	}
 	return cardID, e.out, nil
 }
 
@@ -189,7 +221,8 @@ func (r *Registry) settleKey(k, state string, answers []model.CardAnswer) bool {
 	if e.timer != nil {
 		e.timer.Stop()
 	}
-	fn := r.onEvent
+	var fns []func(Event)
+	fns = append(fns, r.onEvent...)
 	r.mu.Unlock()
 
 	ev := Event{
@@ -197,10 +230,11 @@ func (r *Registry) settleKey(k, state string, answers []model.CardAnswer) bool {
 		CardID:    e.card.CardID,
 		Tag:       e.card.Tag,
 		Title:     e.card.Title,
+		Detail:    e.card.Detail,
 		State:     state,
 		Answers:   answers,
 	}
-	if fn != nil {
+	for _, fn := range fns {
 		fn(ev)
 	}
 	select {
@@ -218,6 +252,12 @@ func (r *Registry) Settle(sessionID, cardID string, answers []model.CardAnswer) 
 		return ErrUnknownCard
 	}
 	return nil
+}
+
+// Cancel closes one pending card as cancelled (the turn that owned it ended, or
+// the caller gave up). It reports whether this call claimed the card.
+func (r *Registry) Cancel(sessionID, cardID string) bool {
+	return r.settleKey(key(sessionID, cardID), StateCancelled, nil)
 }
 
 // CancelBySession cancels every pending card of a session (the turn ended or

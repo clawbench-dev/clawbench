@@ -9,7 +9,7 @@ import (
 
 	"clawbench/internal/store"
 
-	"clawbench/internal/ai"
+	"clawbench/internal/cardreq"
 	"clawbench/internal/service"
 
 	"github.com/stretchr/testify/assert"
@@ -52,18 +52,14 @@ func TestServeSessionsOverview_groupsAndFilters(t *testing.T) {
 	sessionB2, err := service.CreateSession(projectB, "claude", "B2", "claude", "", "default", "chat")
 	require.NoError(t, err)
 
-	mgr := ai.GetACPConnManager()
-	client := ai.NewClawBenchACPClient()
-	conn := &ai.ACPConn{}
-	conn.SetClientForTest(client)
-	conn.SetSessionMappingForTest(sessionB2, "acp-session-b2")
-	mgr.SetConnForTest(sessionB2, conn)
-	t.Cleanup(func() { mgr.CloseConn(sessionB2) })
-	key := ai.PermissionKey("acp-session-b2", "toolcall-b2")
-	client.RegisterPendingPermissionForTest(key, &ai.PendingPermissionForTest{
-		SessionID:  "acp-session-b2",
-		ToolCallID: "toolcall-b2",
+	// sessionB2 has a confirm card waiting (the card registry is the single
+	// source of the pending marker, whatever producer opened the card).
+	cardreq.Default().ResetForTest()
+	t.Cleanup(cardreq.Default().ResetForTest)
+	_, _, err = cardreq.Default().Open(cardreq.OpenRequest{
+		SessionID: sessionB2, Tag: "confirm", Title: "删除任务", Channel: "waiter",
 	})
+	require.NoError(t, err)
 
 	// Overview endpoint spans projects — no project cookie needed.
 	req := newRequest(t, http.MethodGet, "/api/ai/sessions/overview", nil)

@@ -159,7 +159,7 @@ public class LiveUpdateManager {
             return;
         }
         boolean active = FloatingStatusController.isActiveStatus(eventType, status);
-        boolean pending = "permission_pending".equals(status);
+        boolean pending = "card_pending".equals(status);
         boolean terminal = "completed".equals(status) || "cancelled".equals(status)
                 || "failed".equals(status);
         if (active) {

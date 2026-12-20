@@ -16,7 +16,7 @@ export type NotificationKind = 'session' | 'task' | 'forge' | 'usage' | 'meeting
 export interface NotificationItem {
     id: number
     kind: NotificationKind
-    /** completed / cancelled / permission_pending / failed / running / merged / … */
+    /** completed / cancelled / card_pending / failed / running / merged / … */
     eventType: string
     title: string
     body: string

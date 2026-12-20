@@ -253,8 +253,6 @@ func readClientMessages(mgr *Manager, conn *websocket.Conn, writeMu *sync.Mutex,
 			mgr.StreamHub().Unsubscribe(clientID, msg.SessionID)
 		case "cancel":
 			handleCancelViaWS(msg.SessionID, clientID)
-		case "permission_respond":
-			handlePermissionRespondViaWS(msg, clientID)
 		case "metrics_preference":
 			// The interval is clamped inside SetClientMetricsPreference, so a
 			// client cannot request an absurdly fast sampler. conn is passed for
@@ -297,23 +295,4 @@ func handleCancelViaWS(sessionID, clientID string) {
 		OnCancelSession(sessionID)
 	}
 	slog.Info("ws: session cancelled via WS", "session_id", sessionID, "client_id", clientID)
-}
-
-// handlePermissionRespondViaWS processes a permission_respond client message.
-func handlePermissionRespondViaWS(msg ClientMessage, clientID string) {
-	sessionID := msg.SessionID
-	toolCallID := msg.ToolCallID
-	if sessionID == "" || toolCallID == "" {
-		slog.Warn("ws: permission_respond with missing fields", "client_id", clientID, "session_id", sessionID, "tool_call_id", toolCallID)
-		return
-	}
-
-	if OnPermissionRespond != nil {
-		if err := OnPermissionRespond(sessionID, toolCallID, msg.OptionID, msg.Cancelled); err != nil {
-			slog.Warn("ws: permission_respond failed", "error", err, "client_id", clientID, "session_id", sessionID, "tool_call_id", toolCallID)
-			return
-		}
-	}
-
-	slog.Info("ws: permission responded via WS", "session_id", sessionID, "tool_call_id", toolCallID, "client_id", clientID)
 }

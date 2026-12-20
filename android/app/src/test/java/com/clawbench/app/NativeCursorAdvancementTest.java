@@ -111,8 +111,8 @@ public class NativeCursorAdvancementTest {
 
     @Test
     public void permissionPendingAdvancesCursor() throws Exception {
-        invokeOnMessage(sessionEvent("evt_perm", "permission_pending", false, false));
-        assertEquals("permission_pending is persisted and must advance the cursor",
+        invokeOnMessage(sessionEvent("evt_perm", "card_pending", false, false));
+        assertEquals("card_pending is persisted and must advance the cursor",
                 "evt_perm", readCursor());
     }
 

@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"clawbench/internal/cardreq"
 	"context"
 	"encoding/json"
 	"errors"
@@ -77,7 +78,7 @@ func ServeSessionsOverview(w http.ResponseWriter, r *http.Request) {
 	// that is what the client's lookup sees.
 	callerProject := middleware.GetProjectFromCookie(r)
 	groups, groupIDs, total := buildOverviewGroups(sessions, runningSet,
-		ai.GetACPConnManager().GetPendingApprovalSessionIDs(), callerProject)
+		cardreq.Default().PendingSessionIDs(), callerProject)
 	// A project whose directory is gone cannot be opened, so it has no place in
 	// this list: its sessions would be dead rows the user can only stare at.
 	// Dropping the card keeps the overview to projects that actually exist —
@@ -225,8 +226,10 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 	for _, id := range runningIDs {
 		runningSet[id] = true
 	}
-	// Batch-check pending approval state from ACP connection pool
-	pendingApprovalSet := ai.GetACPConnManager().GetPendingApprovalSessionIDs()
+	// Batch-check pending answerable cards (a confirm card waiting for the user):
+	// the card registry is the single source for every producer (MCP tool
+	// confirmations, ACP permission requests, future blocking questions).
+	pendingApprovalSet := cardreq.Default().PendingSessionIDs()
 	for i := range sessions {
 		sessions[i].Running = runningSet[sessions[i].ID]
 		sessions[i].PendingApproval = pendingApprovalSet[sessions[i].ID]

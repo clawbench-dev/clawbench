@@ -1896,7 +1896,7 @@ export default {
     push: {
       sessionCompleted: '会话已完成',
       sessionCancelled: '会话已取消',
-      actionRequired: '操作需批准',
+      actionRequired: '需要你确认',
       taskCompleted: '任务已完成',
       taskFailed: '任务失败',
       taskCancelled: '任务已取消',
@@ -2328,7 +2328,7 @@ export default {
     event: {
       sessionCompleted: '会话已完成',
       sessionCancelled: '会话已取消',
-      permissionPending: '待审批',
+      cardPending: '需要确认',
       taskRunning: '任务已开始',
       taskCompleted: '任务已完成',
       taskFailed: '任务失败',
@@ -5957,7 +5957,7 @@ export default {
       mcpToolsLoadFailed: '加载工具列表失败，请关闭后重试。',
       mcpToolsSaveFailed: '保存失败：{reason}',
       mcpToolsSelected: '已选 {count} 个工具',
-      mcpToolDanger: '危险',
+      mcpToolNeedsConfirm: '需确认',
       mcpToolGroup: {
         search: '检索与知识库',
         task: '任务',
@@ -7613,18 +7613,14 @@ export default {
     expired: '二维码已过期',
     retry: '重新获取',
   },
-  mcpConfirm: {
+  cardConfirm: {
     title: '需要你确认',
-    aboutToDelete: '即将删除',
-    aboutToSend: '即将发送',
-    aboutToChange: '即将修改',
-    aboutToRun: '即将执行',
     irreversible: '此操作不可撤销',
-    countdown: '{seconds} 秒后自动拒绝',
+    countdown: '{seconds} 秒后自动取消',
     expired: '已超时，操作已取消',
-    allow: '允许',
-    reject: '拒绝',
     notDelivered: '确认没送达，操作已取消',
+    later: '稍后处理',
+    pendingChip: '有 {count} 张卡片等待确认',
   },
   secretRequest: {
     title: '需要填写凭证',

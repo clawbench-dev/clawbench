@@ -890,6 +890,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// internal/mcpserver/builtin.go 的 builtinServerArgs）。空值 = 不带身份，
 	// 回调主进程时不发身份头，权限按「不是任何智能体」处理（与浏览器同）。
 	cliAgentID := ""
+	// cliSessionID 只在 --mcp-server 模式下有意义：这个 MCP 子进程是给哪个
+	// 会话用的（外部 CLI 一个会话一个进程）。空值 = 不知道会话，需确认卡会按
+	// 「归不到会话」拒绝，不猜。
+	cliSessionID := ""
 	// cliHost is "" when --host was not given, which must stay distinguishable
 	// from an explicit empty value: "" means "keep whatever config.yaml says"
 	// (0.0.0.0 by default), not "bind nowhere".
@@ -908,6 +912,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 		if arg == "--agent-id" && i+1 < len(os.Args[1:]) {
 			cliAgentID = os.Args[i+2]
+		}
+		if arg == "--session-id" && i+1 < len(os.Args[1:]) {
+			cliSessionID = os.Args[i+2]
 		}
 	}
 	// Managed mode: the desktop shell owns this process (it starts it, holds
@@ -944,7 +951,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 主进程抢同一个数据目录（一个数据目录只能跑一个服务）。
 	if hasFlag("--mcp-server") {
 		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-		if err := mcpserver.Run(context.Background(), model.DataDir, cliAgentID); err != nil {
+		if err := mcpserver.Run(context.Background(), model.DataDir, cliAgentID, cliSessionID); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
@@ -1369,23 +1376,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// whole point of the separate predicate (decision #73).
 	ai.GetACPConnManager().SetSessionRunningChecker(service.IsSessionRunningForSweep)
 
-	// Inject permission state change callback (emits WS event on approval state change).
-	//
-	// The id handed in is the ACP connection's clawbench session — for a group
-	// member that is the hidden MEMBER row (each member owns its own connection,
-	// decision #61). A member row has no title, is absent from the session list,
-	// and opening it shows an empty standalone agent chat, so any id leaving the
-	// backend toward the UI must be resolved to the group timeline first. This
-	// callback feeds the WS broadcast (browser/Android notification navigation),
-	// the pending-events buffer and the notification log, so resolving here fixes
-	// all three at once.
-	ai.SetPermissionStateChangeCallback(func(clawbenchSID string, pending bool, toolName string, toolInput string) {
-		status := "permission_resolved"
-		if pending {
-			status = "permission_pending"
-		}
-		service.EmitSessionEvent(service.ResolveGroupTimelineID(clawbenchSID), status, false, toolName, toolInput)
-	})
+	// ACP 权限请求的确认卡要落在用户在看的那个会话上：群聊成员的连接挂在隐藏的
+	// 成员行上，必须先把会话映射成群会话，弹层、结算记录与通知才都对着同一个 id。
+	ai.SetTimelineSessionResolver(service.ResolveGroupTimelineID)
 
 	// Inject the consumer for turns the AGENT starts on its own (CodeBuddy
 	// background_drain: a background task finished and the CLI opens a new turn
@@ -1910,7 +1903,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 	}
 	ws.OnCancelSession = service.CancelSession
-	ws.OnPermissionRespond = service.RespondPermission
 	// A page that goes away (reload, close, network drop) takes its browser
 	// claim with it. Without this the claim outlives the page: the server skips
 	// "wake a client and open the tab" and pushes the command to a page that
@@ -1952,6 +1944,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 而不是让 MCP 进程干等到 2 分钟超时。
 	defer confirm.Default().Close()
 	defer secretrequest.Default().Close()
+	// 确认卡要落在「它所属的那个会话」里：会话归属按 请求头 > 该智能体唯一在跑
+	// 的会话 > 主进程唯一在跑的会话 三条来源算，归不到就拒绝（见 confirm/attribution.go）。
+	confirm.SetSessionExists(func(sessionID string) bool {
+		_, ok := service.GetSessionProjectPathAny(sessionID)
+		return ok
+	})
+	confirm.SetRunningSessionsLookup(service.RunningSessionsForConfirm)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
 	// 改知识库是危险动作：弹窗要说出动的是哪个库、哪份文档，而不是只给路径。

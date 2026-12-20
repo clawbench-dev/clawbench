@@ -71,8 +71,8 @@
               />
               <span class="mcp-tools__label">{{ tool.label }}</span>
               <code class="mcp-tools__code">{{ tool.name }}</code>
-              <span v-if="tool.dangerous" class="mcp-tools__danger">
-                {{ t('settings.items.mcpToolDanger') }}
+              <span v-if="tool.needsConfirm" class="mcp-tools__danger">
+                {{ t('settings.items.mcpToolNeedsConfirm') }}
               </span>
             </label>
           </div>
@@ -189,7 +189,7 @@ function selectNone() {
 
 /** 只选只读：只看 readOnly，危险工具一律不选。 */
 function selectReadOnly() {
-    for (const tool of tools.value) draft[tool.name] = tool.readOnly && !tool.dangerous
+    for (const tool of tools.value) draft[tool.name] = tool.readOnly && !tool.needsConfirm
 }
 
 async function save() {

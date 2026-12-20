@@ -458,6 +458,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/project", ServeProjectSet)
 	register("/api/ai/chat", AIChat)
 	register("/api/cards/act", ServeCardAct)
+	register("/api/cards/pending", ServeCardPending)
 	register("/api/cards/answer", ServeCardAnswer)
 	register("/api/ai/chat/cancel", CancelChat)
 	register("/api/ai/chat/quote", UpdateChatQuoteNote)
@@ -505,7 +506,6 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/group/settings", ServeGroupSettings)
 	register("/api/ai/chat/tool-call", ServeToolCallDetail)
 	register("/api/ai/chat/thinking", ServeThinkingDetail)
-	register("/api/ai/permission/respond", ServePermissionRespond)
 	register("/api/ai/elicitation/respond", ServeElicitationRespond)
 	register("/api/upload/file", UploadFile)
 	register("/api/upload/check", UploadCheck)
@@ -588,7 +588,6 @@ func RegisterRoutes(mux *http.ServeMux) {
 
 	// MCP 工具的确认回答：人在界面上点按钮，走普通登录鉴权（不是 MCP 令牌）。
 	// 危险动作清单与卡点都在 internal/confirm。
-	register("/api/mcp/confirm", confirm.Handler)
 	// 工具级开关：浏览器勾选哪些 MCP 工具暴露给模型。走普通登录态。
 	register("/api/mcp/tools", mcpserver.ServeTools)
 	// Model providers: definitions + presets + connectivity probe.

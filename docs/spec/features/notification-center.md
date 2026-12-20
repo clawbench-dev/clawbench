@@ -12,7 +12,7 @@
 
 ```mermaid
 flowchart TD
-    A["会话事件<br/>completed / cancelled / permission_pending"] --> S["StoreNotification<br/>（独立门控）"]
+    A["会话事件<br/>completed / cancelled / card_pending"] --> S["StoreNotification<br/>（独立门控）"]
     B["任务事件<br/>running / completed / failed / cancelled"] --> S
     C["仓库事件<br/>opened / merged / commented / pipeline_done …"] --> S
     F["用量提醒<br/>over / full"] --> S
@@ -22,7 +22,7 @@ flowchart TD
     D --> E["保留策略：30 天 且 最多 500 条"]
 ```
 
-写入路径分别挂在会话终态（`pushSessionTerminal`，正常完成与排队逐条通知的共同出口）与会话状态事件（`emitSessionEvent`，覆盖 cancelled / permission_pending）、任务事件（`emitTaskEvent`）、仓库事件（`ForgeNotificationRecorder` sink，与现有 dispatcher / 任务触发并列注册）、用量提醒（`usage_meter`）、会议事件（`EmitMeetingEvent`，见 `docs/spec/features/live-share.md` 的「会议通知」）、新邮件（`notifyNewInboxMail`，见 `docs/spec/features/mail.md` 的「新邮件提醒」）。每处都以 `event_id` 作 `INSERT OR IGNORE` 去重键。
+写入路径分别挂在会话终态（`pushSessionTerminal`，正常完成与排队逐条通知的共同出口）与会话状态事件（`emitSessionEvent`，覆盖 cancelled / card_pending）、任务事件（`emitTaskEvent`）、仓库事件（`ForgeNotificationRecorder` sink，与现有 dispatcher / 任务触发并列注册）、用量提醒（`usage_meter`）、会议事件（`EmitMeetingEvent`，见 `docs/spec/features/live-share.md` 的「会议通知」）、新邮件（`notifyNewInboxMail`，见 `docs/spec/features/mail.md` 的「新邮件提醒」）。每处都以 `event_id` 作 `INSERT OR IGNORE` 去重键。
 
 ### 读取：单表查询 + 源存在性探测
 

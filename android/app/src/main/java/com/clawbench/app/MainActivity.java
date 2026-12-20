@@ -5676,7 +5676,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         /**
          * Sync the last seen event ID cursor from the WebView WS to
          * SharedPreferences. Called by the frontend when it receives a
-         * terminal-state event (completed/cancelled/failed/permission_pending)
+         * terminal-state event (completed/cancelled/failed/card_pending)
          * while the app is in the foreground. This prevents the native WS
          * fetchPendingEvents() from re-delivering already-seen events when
          * the app switches to background.

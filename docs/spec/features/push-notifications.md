@@ -63,7 +63,7 @@ flowchart TD
     C -->|否| D{desktopNotification 本地开关?}
     D -->|关| Z
     D -->|开| E{事件类型}
-    E -->|session_update completed/cancelled/permission_pending| F[会话标题 + 摘要/工具名]
+    E -->|session_update completed/cancelled/card_pending| F[会话标题 + 摘要 / 卡片标题]
     E -->|task_update running/completed/failed/cancelled| G[任务名 + 摘要]
     E -->|forge_event| H[owner/repo · 类型 #号 · 原因 + 条目标题]
     F --> I[提示音 800ms 合并窗口 + 系统通知]
@@ -85,17 +85,17 @@ flowchart TD
 
 ### 持久化策略
 
-- **只持久化终端状态事件**：`session_update`（completed/cancelled/permission_pending）、`task_update`（completed/failed/cancelled）
+- **只持久化终端状态事件**：`session_update`（completed/cancelled/card_pending）、`task_update`（completed/failed/cancelled）
 - **全局事件日志**：不按 client_id 分区，所有客户端共享同一个事件日志
 - **条件存储**：按**会话**判定——只有当「所有已连接客户端都订阅了该事件所属会话」时才跳过写入（`AllConnectedClientsSubscribe(sessionID)`），避免所有客户端都在看这个会话时的写放大。**不能用「是否存在断开的客户端」判定**：浏览器可能连着 WS、却没有该会话的订阅（重连换连接后重订阅尚未落地），此时事件实时投递被丢，若也不落库就永久丢失——客户端会只显示助手回复、没有用户提问，直到整页刷新重载历史。非会话级事件（如 `task_update`）保持无条件存储
 - **Write-ahead**：先存储后广播，确保事件日志无间隙
 - **客户端游标**：每个客户端维护 `last_seen_event_id` 游标（前端为会话级内存态，重启后置空；Android 端持久化到设备），收到终态事件时同步推进，重连时用 `after` 参数拉取游标之后的事件。前端只同步 Android 设备游标、不反向读取——避免后台推送重复投递用户在前台已看到的事件
-- **已读门控（suppress_notification）**：原生通知通道本身没有"已读"概念，也不理解服务端的重放标记，因此已读消息会被反复弹通知（issue #495）。服务端在 `GetPendingEvents` 按事件**主题**查已读状态，命中则给事件打 `suppress_notification`（字段缺省即通知，老客户端不受影响）。已读判据复用未读角标的语义：会话侧 `last_read_at` 非空且无更晚的 finalized 回复，任务侧查 `task_executions.read_at`；**`permission_pending` 豁免**——它是待处理的审批请求，不是已读回复。事件仍照常返回：客户端必须继续推进游标，否则下次拉取会永远重复返回它（游标推进与是否通知**彻底解耦**）。查询失败非致命，退回「通知」——绝不静默吞掉真完成
+- **已读门控（suppress_notification）**：原生通知通道本身没有"已读"概念，也不理解服务端的重放标记，因此已读消息会被反复弹通知（issue #495）。服务端在 `GetPendingEvents` 按事件**主题**查已读状态，命中则给事件打 `suppress_notification`（字段缺省即通知，老客户端不受影响）。已读判据复用未读角标的语义：会话侧 `last_read_at` 非空且无更晚的 finalized 回复，任务侧查 `task_executions.read_at`；**`card_pending` 豁免**——它是待处理的审批请求，不是已读回复。事件仍照常返回：客户端必须继续推进游标，否则下次拉取会永远重复返回它（游标推进与是否通知**彻底解耦**）。查询失败非致命，退回「通知」——绝不静默吞掉真完成
 - **已读后主动消除原生通知**：`suppress_notification` 只管"新事件要不要弹"，管不到"已经挂在通知栏上的旧通知"——Android/Electron 的事件通知原先只设 `setAutoCancel(true)`，仅在**点击通知本身**时消失。用户手动打开 App 读消息后，旧通知仍留在通知栏，再点会重复派发深链，导致会话/任务重复打开、重复加载（issue #529）。因此已读动作会**广播 WS-only 的 `read` 事件**：`MarkExecutionRead` / `MarkTaskExecutionsRead` 发 `task_update{status:"read"}`（对称于会话侧的 `UpdateLastRead` → `EmitSessionEventWSOnly`），客户端收到后撤销对应通知（Android 走 `EventNotificationIds` 统一 ID 公式 + `cancelEventNotification`；Electron 按 subject 键控保留句柄 + `native:dismiss-notification`）。`read` **刻意不进 `IsNotifiableEvent`**——否则"标记已读"本身会产生一条新通知，形成弹-读-再弹的循环
 - **游标推进必须与服务端持久化谓词逐条对齐**：客户端原先的 `advancesCursor` 谓词含 `task_update running`，而服务端 `IsNotifiableEvent` 只存 `completed/failed/cancelled`。游标指向服务端从未持久化的行时，`GetPendingEvents` 返回空列表（不回退全集），离线期间落地的完成事件将**永远无法恢复**。谓词不一致是隐蔽的——两端各自看都对，只有把二者逐条比对才会暴露
 - **TTL**：
   - 终端状态事件（completed/cancelled/failed）：24 小时
-  - 权限审批事件（permission_pending）：7 天（防止离线期间权限请求被清理导致 agent 死锁）
+  - 需确认卡事件（card_pending）：7 天，卡片结算 / 过期 / 取消时删掉对应行（避免补发一条早已结束的等待）
 - **容量上限**：最大 1000 条，超出丢弃最旧的
 
 ### 拉取流程

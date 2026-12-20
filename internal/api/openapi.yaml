@@ -945,6 +945,47 @@ paths:
         "404":
           description: 会话或卡片不属于当前项目
 
+  /api/cards/pending:
+    get:
+      tags: [Cards]
+      summary: 列出会话里仍在等待作答的卡片
+      description: |
+        返回这个会话当前等待用户作答的卡片（MCP 工具调用的需确认卡、ACP 权限
+        请求的确认卡）：卡片 id、类型、标题、详情、载荷与过期时间。聊天面板的
+        弹层读它——事件只告诉客户端「有卡片出现了」，内容与重载后的恢复都从这里取。
+
+        已经结算、过期或取消的卡片不在列表里（它们记在 card_settlements 中）。
+      operationId: cardsPending
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 等待中的卡片
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cards:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        cardId: { type: string }
+                        tag: { type: string }
+                        title: { type: string }
+                        detail: { type: string }
+                        channel: { type: string }
+                        expiresAt:
+                          type: integer
+                          description: 过期时间（毫秒时间戳），无过期时间时省略
+                        data: { type: object }
+        "400": { description: 缺少 session_id }
+        "404": { description: 会话不属于当前项目 }
+
   /api/cards/answer:
     post:
       tags: [Cards]
@@ -1884,47 +1925,6 @@ paths:
                 $ref: "#/components/schemas/MCPTools"
         "400": { description: 请求体不合法（缺少 enabled 字段等） }
         "500": { description: 读写开关文件失败 }
-  /api/mcp/confirm:
-    post:
-      tags: [MCP]
-      summary: 回答 MCP 危险动作的确认
-      description: |
-        用户在界面上点击「允许 / 拒绝」后调用，回答由 `mcp_tool_confirm`
-        WebSocket 事件推送过来的确认请求。
-
-        鉴权是普通登录态（与其它用户接口相同）：这个接口是人点按钮发起的，
-        不是工具进程发的，所以不接受 MCP 令牌。
-
-        返回 `404` 表示该确认不存在、已过期（2 分钟超时）或已被回答过——
-        重复点击不会让同一个危险动作执行两次。只是「确认请求」这一层，
-        真正执行仍由发起那个危险动作的 MCP 请求在放行后继续。
-      operationId: mcpConfirm
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [id, allow]
-              properties:
-                id:
-                  type: string
-                  description: 来自 mcp_tool_confirm 事件的 id
-                allow:
-                  type: boolean
-                  description: true 允许执行，false 拒绝
-      responses:
-        "200":
-          description: 已记录回答
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  ok: { type: boolean }
-        "400": { description: 请求体不合法 }
-        "404": { description: 确认不存在、已过期或已回答 }
-
   /api/config/password:
     post:
       tags: [Auth]
@@ -3813,32 +3813,6 @@ paths:
           description: 翻译后的 HTML 文档
         "400":
           description: 路径无效、文件过大、语言不支持或没有配置通用辅助模型
-
-  /api/ai/permission/respond:
-    post:
-      tags: [Chat]
-      summary: 回应权限审批
-      operationId: permissionRespond
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                sessionId:
-                  type: string
-                toolCallId:
-                  type: string
-                  description: ACP 工具调用 ID。
-                optionId:
-                  type: string
-                  description: 选中的权限选项；空字符串表示取消。
-                cancelled:
-                  type: boolean
-      responses:
-        "200":
-          description: 已回应
 
   /api/ai/elicitation/respond:
     post:
@@ -14860,14 +14834,14 @@ components:
           type: array
           items:
             type: object
-            required: [name, label, group, description, readOnly, dangerous, bytes, enabled]
+            required: [name, label, group, description, readOnly, needsConfirm, bytes, enabled]
             properties:
               name: { type: string }
               label: { type: string, description: 中文标签 }
               group: { type: string, description: "固定五类之一：检索与知识库 / 任务 / 智能体 / 配置 / 待办" }
               description: { type: string }
               readOnly: { type: boolean }
-              dangerous: { type: boolean, description: 执行前需要用户在界面确认 }
+              needsConfirm: { type: boolean, description: 执行前需要用户在界面确认 }
               bytes: { type: integer, description: 工具定义序列化后的字节数 }
               enabled: { type: boolean }
         enabledCount: { type: integer }

@@ -649,7 +649,6 @@
       />
 
       <!-- MCP 危险动作确认：只展示队首请求，答复后自动弹下一条 -->
-      <McpToolConfirmDialog />
 
       <!-- AI 索要缺失凭证：打码输入，值直接进凭证库 -->
       <SecretRequestDialog />
@@ -913,9 +912,7 @@ import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
 import TranslateSheet from './components/common/TranslateSheet.vue'
-import McpToolConfirmDialog from './components/McpToolConfirmDialog.vue'
 import SecretRequestDialog from './components/SecretRequestDialog.vue'
-import { parseConfirmRequest, useMcpConfirm } from './composables/useMcpConfirm'
 import { parseSecretRequest, useSecretRequest } from './composables/useSecretRequest'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
@@ -973,6 +970,7 @@ import { refreshCurrentFile } from './composables/useFileRefresh.ts'
 import { flashElement } from './utils/domFlash'
 import { useGlobalEvents, plainPreview, type ServerEvent, type ForgeEventIdentity } from './composables/useGlobalEvents'
 import { applyCardUpdate } from '@/utils/cardLiveState'
+import { dropPendingCard } from '@/composables/useCardPending'
 import { installAndroidBrowserChannel } from './composables/useBrowserPanel'
 import { eventKindLabel, unreadReasonLabel } from './utils/forgeEventLabels'
 
@@ -1002,7 +1000,6 @@ import {
 } from './composables/useProjectPanel.ts'
 import { openPendingSessionWhenReady, armPendingOpenSession, clearPendingOpenSession } from './composables/usePendingSessionOpen.ts'
 import { markSessionRead } from '@/utils/sessionRead.ts'
-import { localizedToolName } from '@/utils/toolNames'
 import { registerChatPanelVisibility, markVisibleSessionRead } from '@/composables/sessionReadGate.ts'
 import { setLayoutProjectRoot } from './utils/panelState'
 import { guardStartupWithSplash } from './composables/useStartupGuard.ts'
@@ -2610,16 +2607,7 @@ const removeTaskHandler = onEvent((event, data) => {
 //
 // 不按"AI 具体改了什么"分类：它可能直接打应用自己的接口、也可能用 shell 改
 // 文件，平台都看不到。给一个粗粒度的"这个项目可能变了"，页面自己决定重取
-// 什么。别的事件（running / permission_pending）不发，避免边流边刷。
-// MCP 危险动作确认：AI 要删除任务 / 智能体、发邮件、改配置等动作前，后端先推
-// 一条 mcp_tool_confirm，用户允许后才执行。重放事件也入队——那是本次会话里真实
-// 待答复的请求（没答复就没人执行），不能当历史忽略。去重由 useMcpConfirm 负责。
-const removeMcpConfirmHandler = onEvent((event, data) => {
-    if (event !== 'mcp_tool_confirm') return
-    const req = parseConfirmRequest(data)
-    if (req) useMcpConfirm().enqueue(req)
-})
-
+// 什么。别的事件（running / card_pending）不发，避免边流边刷。
 // AI 索要缺失凭证：后端推 secret_request，界面弹打码输入卡片。
 const removeSecretRequestHandler = onEvent((event, data) => {
     if (event !== 'secret_request') return
@@ -2663,6 +2651,11 @@ function openAndroidBrowserPage(): void {
 const removeCardUpdateHandler = onEvent((event, data) => {
     if (event !== 'card_update') return
     applyCardUpdate(data)
+    // 卡片结清了：把它从该会话的待答列表里拿掉（弹层据此收起）。
+    const payload = (data || {}) as Record<string, unknown>
+    if (typeof payload.session_id === 'string' && typeof payload.card_id === 'string') {
+        dropPendingCard(payload.session_id, payload.card_id)
+    }
 })
 
 const removeDataChangedHandler = onEvent((event, data) => {
@@ -2686,7 +2679,7 @@ useDataRefresh(['project'], () => {
 //
 // 事件覆盖与浏览器/桌面系统通知**完全对齐**（见 useGlobalEvents 的
 // showEventBrowserNotification），使同一事件在页面聚焦与失焦时都有一致的提醒：
-//   session_update  completed / cancelled / permission_pending
+//   session_update  completed / cancelled / card_pending
 //   task_update     running / completed / failed / cancelled
 //   forge_event     opened / closed / merged / reopened / commented / pipeline_done
 //   app_notification  托管应用写的一条通知（标题与正文由应用提供）
@@ -2700,7 +2693,7 @@ useDataRefresh(['project'], () => {
 const completionPopover = useCompletionPopover()
 
 /** 各事件类型允许弹通知的状态集合。不在集合内的一律忽略。 */
-const SESSION_NOTIFY_STATUSES = ['completed', 'cancelled', 'permission_pending']
+const SESSION_NOTIFY_STATUSES = ['completed', 'cancelled', 'card_pending']
 const TASK_NOTIFY_STATUSES = ['running', 'completed', 'failed', 'cancelled']
 
 /**
@@ -2712,7 +2705,7 @@ const TASK_NOTIFY_STATUSES = ['running', 'completed', 'failed', 'cancelled']
 const SESSION_STATUS_META: Record<string, { label: string; tone: 'success' | 'danger' | 'warning' | 'info' }> = {
     completed: { label: 'chat.push.sessionCompleted', tone: 'success' },
     cancelled: { label: 'chat.push.sessionCancelled', tone: 'warning' },
-    permission_pending: { label: 'chat.push.actionRequired', tone: 'info' },
+    card_pending: { label: 'chat.push.actionRequired', tone: 'info' },
 }
 const TASK_STATUS_META: Record<string, { label: string; tone: 'success' | 'danger' | 'warning' | 'info' }> = {
     running: { label: 'chat.push.taskStarted', tone: 'info' },
@@ -2856,10 +2849,9 @@ function handleCompletionEvent(event: string, data: ServerEventData, skipReplay 
     if (chatPanelVisible && sessionId === sessionIdentity.currentSessionId.value) return
 
     // 正文与系统通知用同一份纯文本：同一事件不该因为页面是否聚焦而读起来不同。
-    // permission_pending 的 response_preview 为空，用工具名代替（同系统通知）。
-    // 工具名要显示本地化标题：用户看到的是「执行命令」，不是线名 "Bash"。
-    const body = status === 'permission_pending'
-        ? localizedToolName(data.tool_name || '')
+    // card_pending 的 response_preview 为空，用卡片标题代替（同系统通知）。
+    const body = status === 'card_pending'
+        ? (data.card_title || '')
         : (plainPreview(data) || data.session_title || '')
     // 跨项目才显示项目信息：本项目不加（用户知道自己在哪）。它回答
     // "这事不在你正看的项目里"，是点击前的关键判断依据。
@@ -5772,7 +5764,6 @@ onUnmounted(() => {
     stopAndroidBrowserChannel = null
     removeDataChangedHandler()
     removeCardUpdateHandler()
-    removeMcpConfirmHandler()
     removeSecretRequestHandler()
     removeCompletionHandler()
     completionPopover.reset()

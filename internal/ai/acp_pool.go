@@ -1013,66 +1013,6 @@ func (m *ACPConnManager) CloseConnsByAgentID(agentID string) {
 	}
 }
 
-// GetPendingApprovalSessionIDs returns the set of ClawBench session IDs that
-// currently have a pending permission approval request.
-//
-// Snapshots the pool under m.mu and reads each connection only after m.mu is
-// released: the per-connection locks must never be taken while holding the
-// pool lock (issue #826).
-// A connection whose conn.mu (or client.mu) is busy is read through its
-// atomic pending-approval count instead of being skipped: skipping would report
-// a session with an approval waiting as having none, so the overview would hide
-// the "needs confirmation" marker for as long as the connection is busy.
-func (m *ACPConnManager) GetPendingApprovalSessionIDs() map[string]bool {
-	type entry struct {
-		sid  string
-		conn *ACPConn
-	}
-	m.mu.Lock()
-	snapshot := make([]entry, 0, len(m.conns))
-	for sid, conn := range m.conns {
-		if conn != nil {
-			snapshot = append(snapshot, entry{sid: sid, conn: conn})
-		}
-	}
-	m.mu.Unlock()
-
-	result := make(map[string]bool)
-	for _, e := range snapshot {
-		sid, conn := e.sid, e.conn
-		// client is set once per spawn and cleared when the connection is
-		// torn down; snapshot it under a non-blocking conn.mu, or fall back to
-		// the atomic pending count when the connection is busy. The client map
-		// is the authoritative source (one connection can serve a session list
-		// and a chat at once); the atomic count is the conservative answer for a
-		// connection whose conn.mu we cannot take right now.
-		var client *ClawBenchACPClient
-		var acpSID string
-		if conn.mu.TryLock() {
-			client = conn.client
-			acpSID = conn.acpSID
-			conn.mu.Unlock()
-		}
-		if client == nil {
-			if conn.pendingApproval.Load() > 0 {
-				result[sid] = true
-			}
-			continue
-		}
-		if client.mu.TryLock() {
-			for _, pp := range client.pendingPermission {
-				if pp.SessionID == acpSID {
-					result[sid] = true
-				}
-			}
-			client.mu.Unlock()
-		} else if conn.pendingApproval.Load() > 0 {
-			result[sid] = true
-		}
-	}
-	return result
-}
-
 // ---------------------------------------------------------------------------
 // ACPConn — one ACP stdio connection for one ClawBench session
 // ---------------------------------------------------------------------------
@@ -1174,11 +1114,6 @@ type ACPConn struct {
 	// aliveNow mirrors alive as an atomic so lock-free readers (GetConnByAgentID)
 	// can check liveness without taking conn.mu, which a long establish may hold.
 	aliveNow atomic.Bool
-	// pendingApproval is the number of permission requests currently waiting on
-	// this connection's client (mirrors len(client.pendingPermission)). Read
-	// lock-free by GetPendingApprovalSessionIDs so a busy conn.mu never hides a
-	// pending approval from the overview.
-	pendingApproval atomic.Int64
 	startedAt       time.Time // when the agent process was spawned
 
 	// lastSessionUpdate is the UnixNano timestamp of the most recent

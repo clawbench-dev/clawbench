@@ -1864,8 +1864,9 @@ func TestEmitSessionEvent_PermissionPendingWithToolName(t *testing.T) {
 	sub := mgr.Subscribe(nil, &writeMu, "test-client-pp", "")
 	_ = sub
 
-	// Call with permission_pending and toolName
-	EmitSessionEvent("session-pp-1", "permission_pending", true, "WriteTextFile", `{"command":"echo hello"}`)
+	// A card started waiting: the event names the card so the notification can
+	// say WHICH one (title + detail) and the shield knows its id.
+	EmitSessionEvent("session-pp-1", ws.StatusCardPending, true, "card-req-1", "删除任务", "任务「每日备份」")
 
 	buffered := sub.GetBufferedEvents()
 	if len(buffered) == 0 {
@@ -1875,10 +1876,11 @@ func TestEmitSessionEvent_PermissionPendingWithToolName(t *testing.T) {
 	if !ok {
 		t.Fatal("expected SessionUpdateData")
 	}
-	assert.Equal(t, "permission_pending", data.Status)
+	assert.Equal(t, ws.StatusCardPending, data.Status)
 	assert.Equal(t, "session-pp-1", data.SessionID)
-	assert.Equal(t, "WriteTextFile", data.ToolName)
-	assert.Equal(t, `{"command":"echo hello"}`, data.ToolInput)
+	assert.Equal(t, "card-req-1", data.CardID)
+	assert.Equal(t, "删除任务", data.CardTitle)
+	assert.Equal(t, "任务「每日备份」", data.CardDetail)
 	assert.Equal(t, store.NormalizeProjectPath("/home/user/project"), data.ProjectPath)
 }
 
@@ -2515,59 +2517,6 @@ func TestParseMessageBlocks_ValidBlocks(t *testing.T) {
 	assert.Equal(t, "Hello", blocks[0].Text)
 }
 
-// --- RespondPermission ---
-
-func TestRespondPermission_SessionNotFound(t *testing.T) {
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	// No session in DB — GetSessionAgentID returns ""
-	err := RespondPermission("nonexistent-session", "perm_tool-1", "allow", false)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "session not found")
-}
-
-func TestRespondPermission_SessionNotRunning(t *testing.T) {
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	// Create a session with an agent_id
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
-	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-1", store.NormalizeProjectPath("/test"))
-	require.NoError(t, err)
-
-	// No ACP connection — GetConn returns nil
-	err = RespondPermission("session-perm-1", "perm_tool-1", "allow", false)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "session not running")
-}
-
-func TestRespondPermission_PermPrefixStripped(t *testing.T) {
-	// Verify that the "perm_" prefix is correctly stripped from toolCallID.
-	// This tests the logic at lines 561-563 of session_runtime.go.
-	// We can't fully test RespondPermission without a real ACP connection,
-	// but we can verify the prefix stripping by checking the error message
-	// includes the stripped tool call ID.
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
-	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-prefix", store.NormalizeProjectPath("/test"))
-	require.NoError(t, err)
-
-	// ToolCallID with perm_ prefix — the function will fail at GetConn (no ACP conn)
-	// but the prefix stripping logic is exercised before that check.
-	// Since GetConn returns nil, we get "session not running" error.
-	err = RespondPermission("session-perm-prefix", "perm_tool-abc", "allow", false)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "session not running")
-}
-
 // --- EmitSessionEvent with cancelled status ---
 
 func TestEmitSessionEvent_CancelledWithSessionTitle(t *testing.T) {
@@ -3121,178 +3070,6 @@ func TestFinalizeOrphanedStreamingMessages_WriteError(t *testing.T) {
 	assert.NotPanics(t, func() {
 		finalizeOrphanedStreamingMessages(sessionID, "")
 	})
-}
-
-// --- RespondPermission: ACP connection paths (lines 548-585) ---
-
-func TestRespondPermission_NilClient(t *testing.T) {
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
-	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-nil-client", store.NormalizeProjectPath("/test"))
-	require.NoError(t, err)
-
-	mgr := ai.GetACPConnManager()
-	conn := ai.NewACPConnForTest(&model.Agent{ID: "codebuddy", Backend: "codebuddy"}, "session-perm-nil-client")
-	conn.SetAliveForTest()
-	conn.SetSessionMappingForTest("session-perm-nil-client", "acp-sid-1")
-	mgr.SetConnForTest("session-perm-nil-client", conn)
-	defer mgr.CloseConn("session-perm-nil-client")
-
-	err = RespondPermission("session-perm-nil-client", "perm_tool-1", "allow", false)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "session not running")
-}
-
-func TestRespondPermission_EmptyAcpSID(t *testing.T) {
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
-	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-no-acpsid", store.NormalizeProjectPath("/test"))
-	require.NoError(t, err)
-
-	acpClient := ai.NewClawBenchACPClient()
-	mgr := ai.GetACPConnManager()
-	conn := ai.NewACPConnForTest(&model.Agent{ID: "codebuddy", Backend: "codebuddy"}, "session-perm-no-acpsid")
-	conn.SetAliveForTest()
-	conn.SetSessionMappingForTest("session-perm-no-acpsid", "")
-	conn.SetClientForTest(acpClient)
-	mgr.SetConnForTest("session-perm-no-acpsid", conn)
-	defer mgr.CloseConn("session-perm-no-acpsid")
-
-	err = RespondPermission("session-perm-no-acpsid", "perm_tool-1", "allow", false)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "ACP session not found")
-}
-
-func TestRespondPermission_NoPendingPermission(t *testing.T) {
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
-	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-no-pending", store.NormalizeProjectPath("/test"))
-	require.NoError(t, err)
-
-	acpClient := ai.NewClawBenchACPClient()
-	mgr := ai.GetACPConnManager()
-	conn := ai.NewACPConnForTest(&model.Agent{ID: "codebuddy", Backend: "codebuddy"}, "session-perm-no-pending")
-	conn.SetAliveForTest()
-	conn.SetSessionMappingForTest("session-perm-no-pending", "acp-session-1")
-	conn.SetClientForTest(acpClient)
-	mgr.SetConnForTest("session-perm-no-pending", conn)
-	defer mgr.CloseConn("session-perm-no-pending")
-
-	err = RespondPermission("session-perm-no-pending", "perm_tool-1", "allow", false)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no pending permission found")
-}
-
-func TestRespondPermission_ShortToolCallID_NoPrefixStrip(t *testing.T) {
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
-	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-short-id", store.NormalizeProjectPath("/test"))
-	require.NoError(t, err)
-
-	acpClient := ai.NewClawBenchACPClient()
-	mgr := ai.GetACPConnManager()
-	conn := ai.NewACPConnForTest(&model.Agent{ID: "codebuddy", Backend: "codebuddy"}, "session-perm-short-id")
-	conn.SetAliveForTest()
-	conn.SetSessionMappingForTest("session-perm-short-id", "acp-session-2")
-	conn.SetClientForTest(acpClient)
-	mgr.SetConnForTest("session-perm-short-id", conn)
-	defer mgr.CloseConn("session-perm-short-id")
-
-	err = RespondPermission("session-perm-short-id", "abc", "allow", false)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no pending permission found")
-}
-
-func TestRespondPermission_PermPrefixStrippedThenNoPending(t *testing.T) {
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
-	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-strip", store.NormalizeProjectPath("/test"))
-	require.NoError(t, err)
-
-	acpClient := ai.NewClawBenchACPClient()
-	mgr := ai.GetACPConnManager()
-	conn := ai.NewACPConnForTest(&model.Agent{ID: "codebuddy", Backend: "codebuddy"}, "session-perm-strip")
-	conn.SetAliveForTest()
-	conn.SetSessionMappingForTest("session-perm-strip", "acp-session-3")
-	conn.SetClientForTest(acpClient)
-	mgr.SetConnForTest("session-perm-strip", conn)
-	defer mgr.CloseConn("session-perm-strip")
-
-	err = RespondPermission("session-perm-strip", "perm_tool-abc", "allow", false)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "tool-abc")
-}
-
-func TestRespondPermission_Success(t *testing.T) {
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
-	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-ok", store.NormalizeProjectPath("/test"))
-	require.NoError(t, err)
-
-	acpClient := ai.NewClawBenchACPClient()
-	mgr := ai.GetACPConnManager()
-	conn := ai.NewACPConnForTest(&model.Agent{ID: "codebuddy", Backend: "codebuddy"}, "session-perm-ok")
-	conn.SetAliveForTest()
-	conn.SetSessionMappingForTest("session-perm-ok", "acp-session-4")
-	conn.SetClientForTest(acpClient)
-	mgr.SetConnForTest("session-perm-ok", conn)
-	defer mgr.CloseConn("session-perm-ok")
-
-	key := ai.PermissionKey("acp-session-4", "tool-1")
-	acpClient.RegisterPendingPermissionForTest(key, &ai.PendingPermissionForTest{})
-
-	err = RespondPermission("session-perm-ok", "perm_tool-1", "allow-once", false)
-	assert.NoError(t, err)
-}
-
-func TestRespondPermission_Cancelled(t *testing.T) {
-	db := setupChatTestDB(t)
-	cleanup := store.SetDBForTest(db, db)
-	defer cleanup()
-
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_sessions (id TEXT PRIMARY KEY, project_id INTEGER, backend TEXT, title TEXT, agent_id TEXT DEFAULT '', external_session_id TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0, deleted_at DATETIME)")
-	require.NoError(t, err)
-	_, err = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'codebuddy', 'test', 'codebuddy')", "session-perm-cancel", store.NormalizeProjectPath("/test"))
-	require.NoError(t, err)
-
-	acpClient := ai.NewClawBenchACPClient()
-	mgr := ai.GetACPConnManager()
-	conn := ai.NewACPConnForTest(&model.Agent{ID: "codebuddy", Backend: "codebuddy"}, "session-perm-cancel")
-	conn.SetAliveForTest()
-	conn.SetSessionMappingForTest("session-perm-cancel", "acp-session-5")
-	conn.SetClientForTest(acpClient)
-	mgr.SetConnForTest("session-perm-cancel", conn)
-	defer mgr.CloseConn("session-perm-cancel")
-
-	key := ai.PermissionKey("acp-session-5", "tool-2")
-	acpClient.RegisterPendingPermissionForTest(key, &ai.PendingPermissionForTest{})
-
-	err = RespondPermission("session-perm-cancel", "perm_tool-2", "", true)
-	assert.NoError(t, err)
 }
 
 // --- EmitSessionEvent: Feishu push path (lines 95-97) ---

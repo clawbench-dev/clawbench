@@ -30,7 +30,7 @@ export interface NativeEventData {
   project_path?: string;
   response_preview_plain?: string;
   session_title?: string;
-  tool_name?: string;
+  card_title?: string;
   title?: string;
   body?: string;
   token?: string;
@@ -129,7 +129,7 @@ export function advancesNativeCursor(event: NativeEvent): boolean {
   const kind = event.event;
   const status = event.data?.status;
   if (kind === 'session_update') {
-    return status === 'completed' || status === 'cancelled' || status === 'permission_pending';
+    return status === 'completed' || status === 'cancelled' || status === 'card_pending';
   }
   if (kind === 'task_update') {
     return status === 'completed' || status === 'failed' || status === 'cancelled';
@@ -145,7 +145,7 @@ export function nativeEventDecision(event: NativeEvent, state: EventState,
   const message = terminalMessageKey(event);
   const duplicate = (validEventId(event.id) && state.recentIds.includes(event.id || '')) ||
     (message.length > 0 && (state.recentMessages || []).includes(message));
-  const approval = kind === 'session_update' && status === 'permission_pending';
+  const approval = kind === 'session_update' && status === 'card_pending';
   const notifiable = (kind === 'session_update' &&
     (status === 'completed' || status === 'cancelled' || approval)) ||
     (kind === 'task_update' && ['running', 'completed', 'failed', 'cancelled'].includes(status || '')) ||
@@ -323,9 +323,9 @@ export function notificationText(event: NativeEvent, language: string): Notifica
   let title = '';
   let body = boundedEventText(data.response_preview_plain, 700);
   if (event.event === 'session_update') {
-    if (data.status === 'permission_pending') {
+    if (data.status === 'card_pending') {
       title = en ? 'Approval required' : '\u64cd\u4f5c\u9700\u6279\u51c6';
-      body = boundedEventText(data.tool_name, 200);
+      body = boundedEventText(data.card_title, 200);
     } else if (data.status === 'cancelled') {
       title = en ? 'Session cancelled' : '\u4f1a\u8bdd\u5df2\u53d6\u6d88';
     } else {

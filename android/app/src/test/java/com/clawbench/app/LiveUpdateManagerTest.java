@@ -314,8 +314,8 @@ public class LiveUpdateManagerTest {
         Context context = RuntimeEnvironment.getApplication();
         LiveUpdateManager manager = new LiveUpdateManager(context);
 
-        // permission_pending
-        manager.onEvent("session_update", "permission_pending", "s1");
+        // card_pending
+        manager.onEvent("session_update", "card_pending", "s1");
         // permission_resolved
         manager.onEvent("session_update", "permission_resolved", "s1");
         // completed

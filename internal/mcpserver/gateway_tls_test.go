@@ -40,7 +40,7 @@ func TestGatewayTrustsSelfSignedHTTPS(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "mcp-gateway.json"),
 		[]byte(`{"token":"t","base_url":"`+srv.URL+`"}`), 0o600))
 
-	gw := NewGateway(srv.URL, dir, "")
+	gw := NewGateway(srv.URL, dir, "", "")
 	var out map[string]string
 	require.NoError(t, gw.Get(context.Background(), "/api/health", &out), "应信任自签证书")
 	require.Equal(t, "clawbench", out["app"])
@@ -57,7 +57,7 @@ func TestGatewayHTTPSWithoutTrustFails(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "mcp-gateway.json"),
 		[]byte(`{"token":"t","base_url":"`+srv.URL+`"}`), 0o600))
 
-	gw := NewGateway(srv.URL, dir, "")
+	gw := NewGateway(srv.URL, dir, "", "")
 	var out map[string]string
 	err := gw.Get(context.Background(), "/api/health", &out)
 	require.Error(t, err, "没有可信任证书时必须拒绝，不能 InsecureSkipVerify")
@@ -65,7 +65,7 @@ func TestGatewayHTTPSWithoutTrustFails(t *testing.T) {
 
 // TestNewGatewayTransportHTTPIsDefault：http 时不需要自定义 TLS。
 func TestGatewayHTTPTransportIsDefault(t *testing.T) {
-	gw := NewGateway("http://127.0.0.1:1", t.TempDir(), "")
+	gw := NewGateway("http://127.0.0.1:1", t.TempDir(), "", "")
 	require.NotNil(t, gw.client.Transport)
 }
 
@@ -100,7 +100,7 @@ func TestGatewayHTTPSDomainCertOnLoopback(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "mcp-gateway.json"),
 		[]byte(`{"token":"t","base_url":"`+baseURL+`"}`), 0o600))
 
-	gw := NewGateway(baseURL, dir, "")
+	gw := NewGateway(baseURL, dir, "", "")
 	var out map[string]string
 	require.NoError(t, gw.Get(context.Background(), "/api/health", &out),
 		"证书只写了域名时，回环地址也要能连通")
@@ -130,7 +130,7 @@ func TestGatewayHTTPSLoopbackStillVerifies(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(trustDir, "mcp-gateway.json"),
 		[]byte(`{"token":"t","base_url":"`+baseURL+`"}`), 0o600))
 
-	gw := NewGateway(baseURL, trustDir, "")
+	gw := NewGateway(baseURL, trustDir, "", "")
 	err = gw.Get(context.Background(), "/api/health", nil)
 	require.Error(t, err, "信任目录里没有这张证书时必须拒绝")
 }

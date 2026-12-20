@@ -7,6 +7,7 @@ import { onAppResume } from '@/composables/useAppForeground'
 import { useAppMode } from '@/composables/useAppMode'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { appLog } from '@/utils/appLog'
+import { refreshPendingCards } from '@/composables/useCardPending'
 import { beginHeavyOp, endHeavyOp, jankMark } from '@/utils/jankMonitor'
 import { reportCancelRoundTrip } from '@/utils/cancelRoundTrip'
 
@@ -1585,13 +1586,16 @@ export function useChatSession(options: UseChatSessionOptions) {
         // running event and would create it; this covers the gap.
         onEnsureStreamingPlaceholder?.()
       }
-    } else if (data.status === 'permission_pending' || data.status === 'permission_resolved') {
-      // Permission approval state changed — reload sessions to update dot indicators
+    } else if (data.status === 'card_pending' || data.status === 'card_resolved') {
+      // A card started or stopped waiting for this session: reload the session
+      // list (its pending shield) and, when it is the session on screen, the
+      // pending card snapshot the dialog overlay renders.
       if (permissionDebounce) clearTimeout(permissionDebounce)
       permissionDebounce = setTimeout(() => {
         permissionDebounce = null
         loadSessionsOnce()
       }, 300)
+      if (sid && sid === currentSessionId.value) void refreshPendingCards(sid)
     } else if (data.status === 'read') {
       // The session was marked read from another client. This is a pure unread
       // count refresh — it must NOT remove the session from runningSessions

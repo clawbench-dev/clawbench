@@ -360,7 +360,7 @@ func TestIsNotifiableEvent(t *testing.T) {
 	}{
 		{"session_update", &ws.SessionUpdateData{Status: "completed"}, true},
 		{"session_update", &ws.SessionUpdateData{Status: "cancelled"}, true},
-		{"session_update", &ws.SessionUpdateData{Status: "permission_pending"}, true},
+		{"session_update", &ws.SessionUpdateData{Status: "card_pending"}, true},
 		{"session_update", &ws.SessionUpdateData{Status: "running"}, false},
 		{"task_update", &ws.TaskUpdateData{Status: "completed"}, true},
 		{"task_update", &ws.TaskUpdateData{Status: "failed"}, true},
@@ -373,16 +373,16 @@ func TestIsNotifiableEvent(t *testing.T) {
 		{"task_update", nil, false},
 		{"unknown_event", &ws.SessionUpdateData{Status: "completed"}, false},
 		{"unknown_event", map[string]any{"status": "completed"}, false},
-		{"session_update", map[string]any{"status": 123}, false},                 // non-string status
-		{"session_update", map[string]any{}, false},                              // missing status key
-		{"task_update", map[string]any{"status": "completed"}, true},             // map with task_update
-		{"task_update", map[string]any{"status": "failed"}, true},                // task_update + failed via map
-		{"task_update", map[string]any{"status": "cancelled"}, true},             // task_update + cancelled via map
-		{"task_update", map[string]any{"status": "running"}, false},              // task_update + running via map
-		{"session_update", map[string]any{"status": "cancelled"}, true},          // session_update + cancelled via map
-		{"session_update", map[string]any{"status": "permission_pending"}, true}, // session_update + permission_pending via map
-		{"session_update", 42, false},                                            // non-matching type
-		{"session_update", "some_string", false},                                 // string type
+		{"session_update", map[string]any{"status": 123}, false},           // non-string status
+		{"session_update", map[string]any{}, false},                        // missing status key
+		{"task_update", map[string]any{"status": "completed"}, true},       // map with task_update
+		{"task_update", map[string]any{"status": "failed"}, true},          // task_update + failed via map
+		{"task_update", map[string]any{"status": "cancelled"}, true},       // task_update + cancelled via map
+		{"task_update", map[string]any{"status": "running"}, false},        // task_update + running via map
+		{"session_update", map[string]any{"status": "cancelled"}, true},    // session_update + cancelled via map
+		{"session_update", map[string]any{"status": "card_pending"}, true}, // session_update + card_pending via map
+		{"session_update", 42, false},                                      // non-matching type
+		{"session_update", "some_string", false},                           // string type
 		// App notifications carry no status; every one of them is notifiable.
 		{"app_notification", map[string]any{"title": "t"}, true},
 		{"app_notification", nil, true},
@@ -396,12 +396,12 @@ func TestIsNotifiableEvent(t *testing.T) {
 }
 
 func TestPendingEventExpiresAt(t *testing.T) {
-	// permission_pending should get 7-day TTL
-	ppExpiry := pendingEventExpiresAt("session_update", "permission_pending")
+	// card_pending gets the long TTL
+	ppExpiry := pendingEventExpiresAt("session_update", "card_pending")
 	ppTime, _ := time.Parse(time.RFC3339, ppExpiry)
 	ppDiff := time.Until(ppTime)
 	if ppDiff < 6*24*time.Hour || ppDiff > 8*24*time.Hour {
-		t.Fatalf("permission_pending expiry should be ~7 days, got %v", ppDiff)
+		t.Fatalf("card_pending expiry should be ~7 days, got %v", ppDiff)
 	}
 
 	// completed should get 24h TTL
@@ -420,7 +420,7 @@ func TestPendingEventExpiresAtNonPermPend(t *testing.T) {
 	diff := time.Until(tm)
 	assert.True(t, diff > 23*time.Hour && diff < 25*time.Hour, "task_update expiry should be ~24h, got %v", diff)
 
-	// session_update with non-permission_pending status gets 24h
+	// session_update with other statuses gets 24h
 	expiry = pendingEventExpiresAt("session_update", "cancelled")
 	tm, _ = time.Parse(time.RFC3339, expiry)
 	diff = time.Until(tm)
@@ -791,7 +791,7 @@ func TestStoreNotifiableEventWithMapData(t *testing.T) {
 	assert.Equal(t, 1, count)
 }
 
-func TestStoreNotifiableEventPermPendTTL(t *testing.T) {
+func TestStoreNotifiableEventCardPendingTTL(t *testing.T) {
 	db, teardown := setupTestDBForPendingEvents(t)
 	defer teardown()
 	cleanup := store.SetDBForTest(db, db)
@@ -805,7 +805,7 @@ func TestStoreNotifiableEventPermPendTTL(t *testing.T) {
 		Type:  "event",
 		ID:    "evt_perm_1",
 		Event: "session_update",
-		Data:  &ws.SessionUpdateData{Status: "permission_pending", SessionID: "sess_1"},
+		Data:  &ws.SessionUpdateData{Status: "card_pending", SessionID: "sess_1"},
 	}
 
 	StoreNotifiableEvent(msg)
@@ -815,10 +815,10 @@ func TestStoreNotifiableEventPermPendTTL(t *testing.T) {
 	tm, err := time.Parse(time.RFC3339, expiresAt)
 	require.NoError(t, err)
 	diff := time.Until(tm)
-	assert.True(t, diff > 6*24*time.Hour && diff < 8*24*time.Hour, "permission_pending expiry should be ~7 days, got %v", diff)
+	assert.True(t, diff > 6*24*time.Hour && diff < 8*24*time.Hour, "card_pending expiry should be ~7 days, got %v", diff)
 }
 
-func TestStoreNotifiableEventWithMapPermPend(t *testing.T) {
+func TestStoreNotifiableEventWithMapCardPending(t *testing.T) {
 	db, teardown := setupTestDBForPendingEvents(t)
 	defer teardown()
 	cleanup := store.SetDBForTest(db, db)
@@ -832,7 +832,7 @@ func TestStoreNotifiableEventWithMapPermPend(t *testing.T) {
 		Type:  "event",
 		ID:    "evt_map_perm",
 		Event: "session_update",
-		Data:  map[string]any{"status": "permission_pending", "session_id": "sess_1"},
+		Data:  map[string]any{"status": "card_pending", "session_id": "sess_1"},
 	}
 
 	StoreNotifiableEvent(msg)
@@ -842,7 +842,7 @@ func TestStoreNotifiableEventWithMapPermPend(t *testing.T) {
 	tm, err := time.Parse(time.RFC3339, expiresAt)
 	require.NoError(t, err)
 	diff := time.Until(tm)
-	assert.True(t, diff > 6*24*time.Hour && diff < 8*24*time.Hour, "map+permission_pending expiry should be ~7 days, got %v", diff)
+	assert.True(t, diff > 6*24*time.Hour && diff < 8*24*time.Hour, "map+card_pending expiry should be ~7 days, got %v", diff)
 }
 
 func TestStoreNotifiableEventUnknownDataType(t *testing.T) {
@@ -1236,26 +1236,26 @@ func TestGetPendingEvents_NeverReadSessionNotifies(t *testing.T) {
 	assert.False(t, events[0].SuppressNotification, "a never-read session must notify")
 }
 
-// TestGetPendingEvents_PermissionPendingNeverSuppressed: an approval request is
+// TestGetPendingEvents_CardPendingNeverSuppressed: a waiting card is
 // not a reply to read; it must keep notifying until answered.
-func TestGetPendingEvents_PermissionPendingNeverSuppressed(t *testing.T) {
+func TestGetPendingEvents_CardPendingNeverSuppressed(t *testing.T) {
 	db, teardown := setupReadGateDB(t)
 	defer teardown()
 	cleanup := store.SetDBForTest(db, db)
 	defer cleanup()
 
-	// Fully read session — but permission_pending is exempt from the gate.
+	// Fully read session — but card_pending is exempt from the gate.
 	_, err := db.Exec(`INSERT INTO chat_sessions (id, project_id, last_read_at) VALUES ('s_perm', 1, datetime('now'))`)
 	require.NoError(t, err)
 
 	expiresAt := time.Now().Add(7 * 24 * time.Hour).UTC().Format(time.RFC3339)
-	require.NoError(t, StorePendingEvent("evt_perm", "session_update", sessionEventPayload(t, "s_perm", "permission_pending"), expiresAt))
+	require.NoError(t, StorePendingEvent("evt_perm", "session_update", sessionEventPayload(t, "s_perm", "card_pending"), expiresAt))
 
 	events, err := GetPendingEvents("")
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	assert.False(t, events[0].SuppressNotification,
-		"permission_pending is an approval request, not a read reply — it must keep notifying")
+		"card_pending is a waiting card, not a read reply — it must keep notifying")
 }
 
 // TestGetPendingEvents_ReadExecutionSuppressed covers the task family, whose

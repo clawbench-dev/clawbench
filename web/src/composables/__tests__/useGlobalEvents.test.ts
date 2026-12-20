@@ -1423,7 +1423,7 @@ describe('useGlobalEvents', () => {
             expect(mockShowBrowserNotification).toHaveBeenCalledTimes(1)
         })
 
-        it('shows browser notification for permission_pending with the localized tool name', () => {
+        it('shows browser notification for card_pending with the card title', () => {
             vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
             vi.spyOn(document, 'hasFocus').mockReturnValue(false)
 
@@ -1432,15 +1432,14 @@ describe('useGlobalEvents', () => {
                 type: 'event',
                 id: nextId(),
                 event: 'session_update',
-                data: { session_id: 's3', status: 'permission_pending', tool_name: 'Bash' },
+                data: { session_id: 's3', status: 'card_pending', card_id: 'card-req-1', card_title: '删除任务' },
             })
 
             expect(mockShowBrowserNotification).toHaveBeenCalledTimes(1)
-            // i18n is mocked to echo the key, so this proves the body went
-            // through the name table instead of rendering the raw wire name.
+            // 正文是卡片的标题（通知要说清是哪一张卡在等人）。
             expect(mockShowBrowserNotification).toHaveBeenCalledWith(
                 'chat.push.actionRequired',
-                expect.objectContaining({ body: 'tool.name.bash' })
+                expect.objectContaining({ body: '删除任务' })
             )
         })
 
@@ -1537,7 +1536,7 @@ describe('useGlobalEvents', () => {
             )
         })
 
-        it('uses default i18n body for permission_pending without tool_name', () => {
+        it('uses default i18n body for card_pending without a card title', () => {
             vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
             vi.spyOn(document, 'hasFocus').mockReturnValue(false)
 
@@ -1546,11 +1545,11 @@ describe('useGlobalEvents', () => {
                 type: 'event',
                 id: nextId(),
                 event: 'session_update',
-                data: { session_id: 's3', status: 'permission_pending' },
+                data: { session_id: 's3', status: 'card_pending' },
             })
 
             expect(mockShowBrowserNotification).toHaveBeenCalledTimes(1)
-            // title = ActionRequired, body = ActionRequired (no tool_name)
+            // title = ActionRequired, body = ActionRequired (no card title)
             expect(mockShowBrowserNotification).toHaveBeenCalledWith(
                 'chat.push.actionRequired',
                 expect.objectContaining({ body: 'chat.push.actionRequired' })

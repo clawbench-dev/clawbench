@@ -5,8 +5,14 @@ import "clawbench/internal/model"
 // MessageTypeEvent is the type field for event messages sent from server to client.
 const MessageTypeEvent = "event"
 
-// StatusPermissionPending indicates a session is waiting for user approval.
-const StatusPermissionPending = "permission_pending"
+// StatusCardPending indicates a session has an answerable card waiting for the
+// user (a confirm card from an MCP tool call or an ACP permission request, a
+// blocking question). StatusCardResolved means the wait is over — answered,
+// expired or cancelled.
+const (
+	StatusCardPending  = "card_pending"
+	StatusCardResolved = "card_resolved"
+)
 
 // ServerMessage is a message sent from server to client.
 type ServerMessage struct {
@@ -23,11 +29,8 @@ type ServerMessage struct {
 
 // ClientMessage is a message sent from client to server.
 type ClientMessage struct {
-	Type       string `json:"type"`                   // "pong", "subscribe", "unsubscribe", "cancel", "permission_respond", "metrics_preference"
-	SessionID  string `json:"session_id,omitempty"`   // for subscribe/unsubscribe/cancel
-	ToolCallID string `json:"tool_call_id,omitempty"` // for permission_respond
-	OptionID   string `json:"option_id,omitempty"`    // for permission_respond
-	Cancelled  bool   `json:"cancelled,omitempty"`    // for permission_respond
+	Type      string `json:"type"`                 // "pong", "subscribe", "unsubscribe", "cancel", "metrics_preference"
+	SessionID string `json:"session_id,omitempty"` // for subscribe/unsubscribe/cancel
 
 	// System-resource push preference (type "metrics_preference"). Absent
 	// metrics_enabled means disabled, so the disable form is just
@@ -39,7 +42,7 @@ type ClientMessage struct {
 // SessionUpdateData is the data payload for "session_update" events.
 type SessionUpdateData struct {
 	SessionID            string `json:"session_id"`
-	Status               string `json:"status"` // "running", "completed", "cancelled", "permission_pending", "permission_resolved"
+	Status               string `json:"status"` // "running", "completed", "cancelled", "card_pending", "card_resolved"
 	HasNewMessages       bool   `json:"has_new_messages"`
 	ResponsePreview      string `json:"response_preview,omitempty"`       // preview of AI's final reply with Markdown (for DingTalk)
 	ResponsePreviewPlain string `json:"response_preview_plain,omitempty"` // Markdown-stripped preview (for Android/browser notifications)
@@ -48,8 +51,11 @@ type SessionUpdateData struct {
 	SessionTitle         string `json:"session_title,omitempty"`
 	AgentID              string `json:"agent_id,omitempty"` // agent that ran the session (completed only)
 	ProjectPath          string `json:"project_path,omitempty"`
-	ToolName             string `json:"tool_name,omitempty"`  // tool name requesting approval (permission_pending only)
-	ToolInput            string `json:"tool_input,omitempty"` // tool input JSON for approval details (permission_pending only)
+	// The waiting card (card_pending / card_resolved only): its id, the title
+	// the notification shows, and the one-line detail under it.
+	CardID     string `json:"card_id,omitempty"`
+	CardTitle  string `json:"card_title,omitempty"`
+	CardDetail string `json:"card_detail,omitempty"`
 	// MessageID is the chat_history id of the assistant message the
 	// ResponsePreview was taken from (completed only; 0 when none qualified).
 	// A notification click deep-links to this exact message rather than only

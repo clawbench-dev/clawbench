@@ -1876,7 +1876,7 @@ export default {
     push: {
       sessionCompleted: 'Session completed',
       sessionCancelled: 'Session cancelled',
-      actionRequired: 'Action requires approval',
+      actionRequired: 'Needs your confirmation',
       taskCompleted: 'Task completed',
       taskFailed: 'Task failed',
       taskCancelled: 'Task cancelled',
@@ -2311,7 +2311,7 @@ export default {
     event: {
       sessionCompleted: 'Session completed',
       sessionCancelled: 'Session cancelled',
-      permissionPending: 'Approval required',
+      cardPending: 'Confirmation needed',
       taskRunning: 'Task started',
       taskCompleted: 'Task completed',
       taskFailed: 'Task failed',
@@ -5943,7 +5943,7 @@ export default {
       mcpToolsLoadFailed: 'Failed to load the tool list. Close and try again.',
       mcpToolsSaveFailed: 'Save failed: {reason}',
       mcpToolsSelected: '{count} tools selected',
-      mcpToolDanger: 'Dangerous',
+      mcpToolNeedsConfirm: 'Needs confirmation',
       mcpToolGroup: {
         search: 'Search & knowledge',
         task: 'Tasks',
@@ -7604,18 +7604,14 @@ export default {
     expired: 'The QR code expired',
     retry: 'Get a new code',
   },
-  mcpConfirm: {
-    title: 'Confirm this action',
-    aboutToDelete: 'About to delete',
-    aboutToSend: 'About to send',
-    aboutToChange: 'About to change',
-    aboutToRun: 'About to run',
+  cardConfirm: {
+    title: 'Confirmation needed',
     irreversible: 'This cannot be undone',
-    countdown: 'Rejecting in {seconds}s',
+    countdown: 'Cancelled in {seconds}s',
     expired: 'Timed out — action cancelled',
-    allow: 'Allow',
-    reject: 'Reject',
-    notDelivered: 'The confirmation did not reach the server — the action was cancelled',
+    notDelivered: 'The answer did not reach the server — the action was cancelled',
+    later: 'Later',
+    pendingChip: '{count} card(s) waiting for you',
   },
   secretRequest: {
     title: 'Credential needed',

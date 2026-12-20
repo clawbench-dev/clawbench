@@ -19,14 +19,14 @@ func init() {
 
 // mcpToolView 是一个内置工具的开关状态。
 type mcpToolView struct {
-	Name        string `json:"name" jsonschema:"工具名"`
-	Label       string `json:"label" jsonschema:"中文标签"`
-	Group       string `json:"group" jsonschema:"分组：search / task / agent / config / todo"`
-	Description string `json:"description,omitempty" jsonschema:"工具说明"`
-	ReadOnly    bool   `json:"read_only" jsonschema:"是否只读"`
-	Dangerous   bool   `json:"dangerous" jsonschema:"执行前是否需要用户确认"`
-	Bytes       int    `json:"bytes" jsonschema:"工具定义占用的上下文字节数"`
-	Enabled     bool   `json:"enabled" jsonschema:"当前是否暴露给模型"`
+	Name         string `json:"name" jsonschema:"工具名"`
+	Label        string `json:"label" jsonschema:"中文标签"`
+	Group        string `json:"group" jsonschema:"分组：search / task / agent / config / todo"`
+	Description  string `json:"description,omitempty" jsonschema:"工具说明"`
+	ReadOnly     bool   `json:"read_only" jsonschema:"是否只读"`
+	NeedsConfirm bool   `json:"needs_confirm" jsonschema:"执行前是否需要用户确认"`
+	Bytes        int    `json:"bytes" jsonschema:"工具定义占用的上下文字节数"`
+	Enabled      bool   `json:"enabled" jsonschema:"当前是否暴露给模型"`
 }
 
 // MCPToolsResult 是 list_mcp_tools / update_mcp_tools 的返回值。
@@ -40,14 +40,14 @@ type MCPToolsResult struct {
 // mcpToolsWire 是 GET/PUT /api/mcp/tools 的响应。
 type mcpToolsWire struct {
 	Tools []struct {
-		Name        string `json:"name"`
-		Label       string `json:"label"`
-		Group       string `json:"group"`
-		Description string `json:"description"`
-		ReadOnly    bool   `json:"readOnly"`
-		Dangerous   bool   `json:"dangerous"`
-		Bytes       int    `json:"bytes"`
-		Enabled     bool   `json:"enabled"`
+		Name         string `json:"name"`
+		Label        string `json:"label"`
+		Group        string `json:"group"`
+		Description  string `json:"description"`
+		ReadOnly     bool   `json:"readOnly"`
+		NeedsConfirm bool   `json:"needsConfirm"`
+		Bytes        int    `json:"bytes"`
+		Enabled      bool   `json:"enabled"`
 	} `json:"tools"`
 	EnabledCount int `json:"enabledCount"`
 	TotalCount   int `json:"totalCount"`
@@ -68,7 +68,7 @@ func buildMCPToolsResult(w mcpToolsWire) MCPToolsResult {
 	for _, t := range w.Tools {
 		out.Tools = append(out.Tools, mcpToolView{
 			Name: t.Name, Label: t.Label, Group: t.Group, Description: t.Description,
-			ReadOnly: t.ReadOnly, Dangerous: t.Dangerous, Bytes: t.Bytes, Enabled: t.Enabled,
+			ReadOnly: t.ReadOnly, NeedsConfirm: t.NeedsConfirm, Bytes: t.Bytes, Enabled: t.Enabled,
 		})
 	}
 	return out
@@ -92,7 +92,7 @@ func toolsMCPTools(srv *mcp.Server, gw *Gateway) {
 		Name: "update_mcp_tools",
 		Description: "Replace the set of built-in tools exposed to the model (full replacement; tools not listed are " +
 			"turned off). Read list_mcp_tools first. Disabling a tool does not remove the user-confirmation gate from " +
-			"dangerous ones, and the change only applies to the NEXT conversation. " +
+			"the tools that need it, and the change only applies to the NEXT conversation. " +
 			"Requires UI confirmation (403 = declined, 409 = timed out/away; blocks up to ~2 min).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args UpdateMCPToolsArgs) (*mcp.CallToolResult, any, error) {
 		// nil 与空数组必须分开：缺字段是调用方写错，空数组才是「全部关闭」。

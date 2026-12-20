@@ -3880,7 +3880,7 @@ public class BackgroundService extends Service {
      *   session_update:
      *     completed:          title=会话已完成, alert=plainPreview || 会话已完成
      *     cancelled:          title=会话已取消, alert=plainPreview || 会话已取消
-     *     permission_pending: title=操作需批准, alert=toolName || 操作需批准
+     *     card_pending: title=需要你确认, alert=card_title || 需要你确认
      *   task_update:
      *     running:            title=任务已启动, alert=sessionTitle || 任务已启动
      *     completed:          title=任务已完成, alert=plainPreview || 任务已完成
@@ -3900,7 +3900,7 @@ public class BackgroundService extends Service {
             String executionId = data.optString("execution_id", "");
             String projectPath = data.optString("project_path", "");
             String sessionTitle = data.optString("session_title", "");
-            String toolName = data.optString("tool_name", "");
+            String cardTitle = data.optString("card_title", "");
 
             AppLog.i(TAG, "NativeWS: postEventNotification called, eventType=" + eventType + ", data=" + data.toString());
 
@@ -3918,9 +3918,9 @@ public class BackgroundService extends Service {
                 } else if ("cancelled".equals(status)) {
                     title = getString(R.string.push_session_cancelled);
                     alert = plain.isEmpty() ? getString(R.string.push_session_cancelled) : plain;
-                } else if ("permission_pending".equals(status)) {
+                } else if ("card_pending".equals(status)) {
                     title = getString(R.string.push_action_required);
-                    alert = toolName.isEmpty() ? getString(R.string.push_action_required) : toolName;
+                    alert = cardTitle.isEmpty() ? getString(R.string.push_action_required) : cardTitle;
                 } else {
                     AppLog.i(TAG, "NativeWS: postEventNotification - unhandled session status=" + status + ", skipping");
                     return;
@@ -4013,7 +4013,7 @@ public class BackgroundService extends Service {
                 long mailMessageId = data.optLong("mail_message_id", 0);
                 if (mailMessageId > 0) intent.putExtra("mail_message_id", mailMessageId);
             } else {
-                intent.putExtra("event_type", "permission_pending".equals(status) ? "permission_pending" : "session_update");
+                intent.putExtra("event_type", "card_pending".equals(status) ? "card_pending" : "session_update");
                 if (!sessionId.isEmpty()) intent.putExtra("session_id", sessionId);
             }
             if (!projectPath.isEmpty()) intent.putExtra("project_path", projectPath);
@@ -4330,7 +4330,7 @@ public class BackgroundService extends Service {
             String executionId = data.optString("execution_id", "");
             String projectPath = data.optString("project_path", "");
             String sessionTitle = data.optString("session_title", "");
-            String toolName = data.optString("tool_name", "");
+            String cardTitle = data.optString("card_title", "");
 
             // Sync the Live Updates status chip from the same event when the
             // service instance is alive (WS may be down — this is exactly the
@@ -4374,9 +4374,9 @@ public class BackgroundService extends Service {
                 } else if ("cancelled".equals(status)) {
                     title = context.getString(R.string.push_session_cancelled);
                     alert = plain.isEmpty() ? context.getString(R.string.push_session_cancelled) : plain;
-                } else if ("permission_pending".equals(status)) {
+                } else if ("card_pending".equals(status)) {
                     title = context.getString(R.string.push_action_required);
-                    alert = toolName.isEmpty() ? context.getString(R.string.push_action_required) : toolName;
+                    alert = cardTitle.isEmpty() ? context.getString(R.string.push_action_required) : cardTitle;
                 } else {
                     return;
                 }
@@ -4437,7 +4437,7 @@ public class BackgroundService extends Service {
                 long mailMessageId = data.optLong("mail_message_id", 0);
                 if (mailMessageId > 0) intent.putExtra("mail_message_id", mailMessageId);
             } else {
-                intent.putExtra("event_type", "permission_pending".equals(status) ? "permission_pending" : "session_update");
+                intent.putExtra("event_type", "card_pending".equals(status) ? "card_pending" : "session_update");
                 if (!sessionId.isEmpty()) intent.putExtra("session_id", sessionId);
             }
             if (!projectPath.isEmpty()) intent.putExtra("project_path", projectPath);

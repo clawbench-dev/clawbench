@@ -442,10 +442,14 @@
     @close="closeScheduledEdit"
     @save="handleScheduledEditSave"
   />
+
+  <!-- 需确认卡的弹出层：只弹在所属会话里（关闭不等于拒绝，卡片还在等）。 -->
+  <CardDialogOverlay v-if="identity.currentSessionId.value" :session-id="identity.currentSessionId.value" />
 </template>
 
 <script setup>
 import { ref, computed, watch, onUnmounted, onMounted, inject, provide, toRef, nextTick } from 'vue'
+import CardDialogOverlay from '@/components/chat/CardDialogOverlay.vue'
 import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
 import { looksLikeAgentAuthError } from '@/utils/agentAuthError'

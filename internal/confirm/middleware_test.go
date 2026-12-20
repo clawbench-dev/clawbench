@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/cardreq"
 	"clawbench/internal/middleware"
 
 	"github.com/stretchr/testify/require"
@@ -15,20 +16,31 @@ import (
 
 const testToken = "tok-confirm-test"
 
-// guardEnv 装好一个隔离的 broker 与已配置的 MCP 令牌，返回恢复函数。
+// guardEnv 装好一个隔离的 broker、已配置的 MCP 令牌和会话归属钩子，返回恢复函数。
+//
+// 归属钩子默认：请求头里的会话存在，且只有它以 s1 这个名字在跑 —— 跟生产里
+// 最常见的「外部 CLI 带着会话参数回调」一致。
 func guardEnv(t *testing.T, online bool) *Broker {
 	t.Helper()
 	orig := defaultBroker
-	b, _ := newTestBroker(online)
+	origExists := sessionExists
+	origRunning := runningSessions
+	b := newTestBroker(online)
 	defaultBroker = b
 	middleware.SetMCPToken(testToken)
+	sessionExists = func(id string) bool { return id == "s1" }
+	runningSessions = func(agentID string) []string { return []string{"s1"} }
 	t.Cleanup(func() {
 		defaultBroker = orig
+		sessionExists = origExists
+		runningSessions = origRunning
 		middleware.SetMCPToken("")
+		cardreq.Default().ResetForTest()
 	})
 	return b
 }
 
+// mcpReq 造一条 MCP 回调请求（带令牌、本机地址、会话头）。
 func mcpReq(method, path string, body []byte) *http.Request {
 	var r *http.Request
 	if body == nil {
@@ -38,6 +50,7 @@ func mcpReq(method, path string, body []byte) *http.Request {
 	}
 	r.RemoteAddr = "127.0.0.1:5555"
 	r.Header.Set(middleware.MCPTokenHeader, testToken)
+	r.Header.Set(middleware.SessionIDHeader, "s1")
 	return r
 }
 
@@ -51,13 +64,13 @@ func okHandler(called *bool) http.HandlerFunc {
 	}
 }
 
-func TestGuardNonDangerousPassesThrough(t *testing.T) {
+func TestGuardNonConfirmablePassesThrough(t *testing.T) {
 	guardEnv(t, true)
 	called := false
 	h := Guard(okHandler(&called))
 	rec := httptest.NewRecorder()
 	h(rec, mcpReq(http.MethodGet, "/api/tasks/1", nil))
-	require.True(t, called, "非危险请求必须直接放行")
+	require.True(t, called, "不在需确认清单里的请求必须直接放行")
 	require.Equal(t, http.StatusOK, rec.Code)
 }
 
@@ -73,7 +86,7 @@ func TestGuardBrowserRequestNotPrompted(t *testing.T) {
 }
 
 func TestGuardAllowedProceedsWithBody(t *testing.T) {
-	b := guardEnv(t, true)
+	guardEnv(t, true)
 	var gotBody map[string]any
 	h := Guard(func(w http.ResponseWriter, r *http.Request) {
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
@@ -82,8 +95,8 @@ func TestGuardAllowedProceedsWithBody(t *testing.T) {
 	body := []byte(`{"id":"agent-1"}`)
 
 	go func() {
-		id := waitOnePending(t, b)
-		require.NoError(t, b.ResolveByUser(id, true))
+		card := openPending(t, "s1")
+		require.NoError(t, answer("s1", card.CardID, optionAllow))
 	}()
 	rec := httptest.NewRecorder()
 	h(rec, mcpReq(http.MethodPatch, "/api/agents", body))
@@ -93,12 +106,12 @@ func TestGuardAllowedProceedsWithBody(t *testing.T) {
 }
 
 func TestGuardDeniedReturns403(t *testing.T) {
-	b := guardEnv(t, true)
+	guardEnv(t, true)
 	called := false
 	h := Guard(okHandler(&called))
 	go func() {
-		id := waitOnePending(t, b)
-		require.NoError(t, b.ResolveByUser(id, false))
+		card := openPending(t, "s1")
+		require.NoError(t, answer("s1", card.CardID, optionDeny))
 	}()
 	rec := httptest.NewRecorder()
 	h(rec, mcpReq(http.MethodDelete, "/api/tasks/9", nil))
@@ -122,43 +135,52 @@ func TestGuardOfflineReturns409(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "不在线")
 }
 
-// 真 WS 管理器：没有连接时兜底推送返回 false，按「不在线」处理——
-// 覆盖「判在线与推送之间客户端断开」那条竞态路径。
-func TestGuardPublishFailsWhenNoClients(t *testing.T) {
-	b := NewBroker() // 用真实的 hasClient / publish（依赖 ws.GetManager）
-	orig := defaultBroker
-	defaultBroker = b
-	middleware.SetMCPToken(testToken)
-	t.Cleanup(func() {
-		defaultBroker = orig
-		middleware.SetMCPToken("")
-	})
-
+// 归不到会话：不弹卡、不放行，409 并把原因给模型（它据此重试）。
+func TestGuardUnattributedSessionReturns409(t *testing.T) {
+	guardEnv(t, true)
+	sessionExists = func(string) bool { return false }
+	runningSessions = func(string) []string { return []string{"a", "b"} }
 	called := false
 	rec := httptest.NewRecorder()
 	Guard(okHandler(&called))(rec, mcpReq(http.MethodDelete, "/api/tasks/1", nil))
 	require.False(t, called)
 	require.Equal(t, http.StatusConflict, rec.Code)
-	require.Zero(t, b.Pending())
+	require.Contains(t, rec.Body.String(), "无法确定这次操作属于哪个会话")
+	require.Zero(t, cardreq.Default().Count(), "归不到会话不该留下任何待答卡片")
 }
 
-func TestGuardDetailDescribesMail(t *testing.T) {
-	b := guardEnv(t, true)
+// 请求头里的会话认不出来时，退回「只有它在跑」的那一个。
+func TestGuardFallsBackToSingleRunningSession(t *testing.T) {
+	guardEnv(t, true)
+	sessionExists = func(string) bool { return false }
+	runningSessions = func(string) []string { return []string{"s9"} }
 	h := Guard(okHandler(new(bool)))
 	go func() {
-		id := waitOnePending(t, b)
-		// 详情在请求那一刻就生成了：从 pending 的 event 里取。
-		b.mu.Lock()
-		ev := b.pending[id].event
-		b.mu.Unlock()
-		require.Equal(t, "发送邮件", ev.Title)
-		require.Contains(t, ev.Detail, "收件人：a@b.c")
-		require.Contains(t, ev.Detail, "主题：周报")
-		require.NoError(t, b.ResolveByUser(id, false))
+		card := openPending(t, "s9")
+		require.NoError(t, answer("s9", card.CardID, optionAllow))
+	}()
+	rec := httptest.NewRecorder()
+	h(rec, mcpReq(http.MethodDelete, "/api/tasks/1", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+}
+
+// 详情在请求那一刻就生成：标题来自规则，正文说清动的是谁。
+func TestGuardDetailDescribesMail(t *testing.T) {
+	guardEnv(t, true)
+	h := Guard(okHandler(new(bool)))
+	done := make(chan cardreq.PendingCard, 1)
+	go func() {
+		card := openPending(t, "s1")
+		done <- card
+		require.NoError(t, answer("s1", card.CardID, optionDeny))
 	}()
 	rec := httptest.NewRecorder()
 	h(rec, mcpReq(http.MethodPost, "/api/mail/send", []byte(`{"to":["a@b.c"],"subject":"周报"}`)))
 	require.Equal(t, http.StatusForbidden, rec.Code)
+	card := <-done
+	require.Equal(t, "发送邮件", card.Title)
+	require.Contains(t, card.Detail, "收件人：a@b.c")
+	require.Contains(t, card.Detail, "主题：周报")
 }
 
 // 令牌值错误：这是冒充者，必须直接 401，绝不能当成浏览器放行。
@@ -192,11 +214,11 @@ func TestGuardUnconfiguredTokenRejected(t *testing.T) {
 	called := false
 	rec := httptest.NewRecorder()
 	Guard(okHandler(&called))(rec, mcpReq(http.MethodDelete, "/api/tasks/1", nil))
-	require.False(t, called, "令牌没配好时不能放行危险动作")
+	require.False(t, called, "令牌没配好时不能放行需确认动作")
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
-// 再确认：真浏览器（不带令牌头）的危险动作照常放行，不弹确认。
+// 再确认：真浏览器（不带令牌头）的需确认动作照常放行，不弹确认。
 func TestGuardNoTokenIsBrowser(t *testing.T) {
 	guardEnv(t, true)
 	called := false

@@ -223,7 +223,9 @@ PushTaskCancelled: 任务已取消
 PushTaskStarted: 任务已启动
 PushSessionCompleted: 会话已完成
 PushSessionCancelled: 会话已取消
-PushActionRequired: 操作需批准
+PushActionRequired: 需要你确认
+PushLabelCard: 待确认
+PushOpenAppHint: 请到 ClawBench 应用里确认这张卡片
 # Webhook 渠道的「测试连通性」探针。接收方拿到的就是真实推送的同一种格式。
 PushWebhookTestTitle: Webhook 测试通知
 PushWebhookTestBody: 如果你收到这条消息，说明 Webhook 渠道配置正确。
@@ -723,6 +725,13 @@ ReservedSecretName: 这是系统环境变量名，不能用作凭证名
 InvalidSecretValue: 凭证值不能为空，也不能包含空字符
 SecretNameExists: 这个凭证名已经存在
 SecretNotFound: 这个凭证不存在
+
+# 需确认卡（MCP 工具调用 / ACP 权限请求前的确认）
+CardConfirmAllow: 允许
+CardConfirmDeny: 拒绝
+CardPermissionRequestTitle: 权限请求
+CardDialogPendingChip: "有 {count} 张卡片等待确认"
+CardDialogClose: 稍后处理
 
 # 提问卡作答（服务端组装用户消息）
 AskAnswerPrefix: "答："

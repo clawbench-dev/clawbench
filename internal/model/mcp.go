@@ -326,6 +326,43 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 	return withAgentPlaceholder(out, agentID)
 }
 
+// ResolveMCPServersForSession is ResolveMCPServers plus the conversation the
+// servers are being started for: the built-in tool service gets
+// `--session-id`, so a callback that has to name its session (the needs-confirm
+// gate) can. External CLIs get one MCP child per session, so the argument is
+// accurate for them; the built-in agent passes the session in each tool call
+// instead (and calls ResolveMCPServers directly).
+func ResolveMCPServersForSession(sessionID, agentID string, caps MCPCapabilities) []MCPServer {
+	servers := ResolveMCPServers(agentID, caps)
+	if sessionID == "" {
+		return servers
+	}
+	out := make([]MCPServer, 0, len(servers))
+	for _, s := range servers {
+		if s.Name == BuiltinMCPServerName && !hasArg(s.Args, sessionIDFlag) {
+			args := append([]string(nil), s.Args...)
+			args = append(args, sessionIDFlag, sessionID)
+			s.Args = args
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// sessionIDFlag is the built-in MCP service's session argument (see
+// internal/mcpserver/builtin.go builtinServerArgs and cmd/server main).
+const sessionIDFlag = "--session-id"
+
+// hasArg reports whether args already carries flag (or flag=value).
+func hasArg(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag || strings.HasPrefix(a, flag+"=") {
+			return true
+		}
+	}
+	return false
+}
+
 // AgentIDPlaceholder 是 MCP 服务参数 / 环境变量里的「智能体 id」占位符。
 //
 // 第三方服务是全局共享的一条定义（不是每个智能体一条），要让它们也知道

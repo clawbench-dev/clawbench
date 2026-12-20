@@ -406,7 +406,7 @@ func notificationEventBody(data *ws.SessionUpdateData) string {
 }
 
 // RecordSessionNotification logs a session terminal event (completed /
-// cancelled / permission_pending).
+// cancelled / card_pending).
 //
 // eventID is the emit site's own WS event id (the same one stored in
 // pending_events), NOT a freshly minted one: that is what makes the UNIQUE
@@ -429,8 +429,8 @@ func RecordSessionNotification(eventID, sessionID, status string, data *ws.Sessi
 
 	// A group MEMBER row is an internal connection binding (no title, hidden
 	// from the session list). Its ACP connection is keyed by the member id, so
-	// the permission_pending callback in cmd/server/main.go reaches this with a
-	// MEMBER id — and clicking such a row in the log opened an empty standalone
+	// the card registry reaches this with a MEMBER id — and clicking such a row
+	// in the log opened an empty standalone
 	// "Claude" chat instead of the group. Log the group timeline, which is what
 	// the user actually sees and can navigate to.
 	sessionID = ResolveGroupTimelineID(sessionID)
@@ -459,13 +459,13 @@ func RecordSessionNotification(eventID, sessionID, status string, data *ws.Sessi
 }
 
 // isNotifiableSessionStatus mirrors the set that raises a popup / system
-// notification: completed, cancelled, permission_pending. Kept as a local
+// notification: completed, cancelled, card_pending. Kept as a local
 // predicate (rather than reusing IsNotifiableEvent, which also matches
 // user_message chat-stream events and reads a different data shape) so the
 // notification log's coverage is stated in one place.
 func isNotifiableSessionStatus(status string) bool {
 	switch status {
-	case statusCompleted, statusCancelled, ws.StatusPermissionPending:
+	case statusCompleted, statusCancelled, ws.StatusCardPending:
 		return true
 	default:
 		return false

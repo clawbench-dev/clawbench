@@ -77,14 +77,15 @@ func TestWriteStickyTarget(t *testing.T) {
 
 // The Markdown and plain-text forms must agree on content and differ only in
 // markup: DingTalk and Feishu render the first, WeChat shows the second raw, and
-// one shared renderer is why the same permission reads the same everywhere.
-func TestPermissionDetail_MarkdownAndPlainAgreeOnContent(t *testing.T) {
-	const input = `{"command":"rm -rf build","file_path":"/srv/app/main.go"}`
+// one shared renderer is why the same waiting card reads the same everywhere.
+func TestCardPendingDetail_MarkdownAndPlainAgreeOnContent(t *testing.T) {
+	const title = "删除任务"
+	const detail = "任务「每日备份」每天 18:00"
 
-	md := PermissionDetailMarkdown("Bash", input)
-	plain := PermissionDetailText("Bash", input)
+	md := CardPendingDetailMarkdown(title, detail)
+	plain := CardPendingDetailText(title, detail)
 
-	for _, want := range []string{"Bash", "rm -rf build", "/srv/app/main.go"} {
+	for _, want := range []string{title, detail} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown missing %q:\n%s", want, md)
 		}
@@ -92,11 +93,11 @@ func TestPermissionDetail_MarkdownAndPlainAgreeOnContent(t *testing.T) {
 			t.Errorf("plain text missing %q:\n%s", want, plain)
 		}
 	}
-	if !strings.Contains(md, "`rm -rf build`") {
-		t.Errorf("markdown must fence the literal command:\n%s", md)
+	if !strings.Contains(md, "**") {
+		t.Errorf("markdown must carry its labels in bold:\n%s", md)
 	}
-	if strings.Contains(plain, "`") {
-		t.Errorf("plain text must carry no backticks:\n%s", plain)
+	if strings.Contains(plain, "**") || strings.Contains(plain, "`") {
+		t.Errorf("plain text must carry no markup:\n%s", plain)
 	}
 	if !strings.Contains(md, "\n\n") {
 		t.Errorf("markdown lines must be blank-line separated:\n%s", md)
@@ -106,68 +107,17 @@ func TestPermissionDetail_MarkdownAndPlainAgreeOnContent(t *testing.T) {
 	}
 }
 
-// The path falls back to "path" when "file_path" is absent: backends name it
-// differently, and showing no path at all would leave the approval unexplained.
-func TestPermissionDetail_PathFallback(t *testing.T) {
-	got := PermissionDetailText("Write", `{"path":"/tmp/x.txt"}`)
-	if !strings.Contains(got, "/tmp/x.txt") {
-		t.Fatalf("got %q, want the path shown", got)
-	}
-}
-
-// file_path wins over path when both are present: it is the field the approval
-// card app actually acts on.
-func TestPermissionDetail_FilePathWins(t *testing.T) {
-	got := PermissionDetailText("Write", `{"file_path":"/a/real.txt","path":"/a/other.txt"}`)
-	if !strings.Contains(got, "/a/real.txt") {
-		t.Fatalf("got %q, want file_path shown", got)
-	}
-	if strings.Contains(got, "/a/other.txt") {
-		t.Errorf("got %q, want the losing field omitted", got)
-	}
-}
-
-// Degenerate inputs must not produce a half-sentence or dump raw JSON into the
-// chat: no tool name and no input is empty output, and unreadable input still
-// leaves the tool name worth showing.
-func TestPermissionDetail_DegenerateInputs(t *testing.T) {
-	if got := PermissionDetailMarkdown("", ""); got != "" {
+// Degenerate inputs must not produce a half-sentence: empty stays empty, and a
+// title alone still renders.
+func TestCardPendingDetail_DegenerateInputs(t *testing.T) {
+	if got := CardPendingDetailMarkdown("", ""); got != "" {
 		t.Errorf("empty everything = %q, want empty", got)
 	}
-	if got := PermissionDetailText("", ""); got != "" {
+	if got := CardPendingDetailText("", ""); got != "" {
 		t.Errorf("empty everything = %q, want empty", got)
 	}
-
-	unreadable := PermissionDetailMarkdown("Bash", "{not json")
-	if !strings.Contains(unreadable, "Bash") {
-		t.Errorf("got %q, want the tool name kept", unreadable)
-	}
-	if strings.Contains(unreadable, "{not json") {
-		t.Errorf("got %q, raw JSON must not be echoed into the chat", unreadable)
-	}
-}
-
-// A tool with a name but an input carrying no command or path renders the name
-// only — no dangling labels.
-func TestPermissionDetail_NameOnlyWhenInputIsIrrelevant(t *testing.T) {
-	got := PermissionDetailText("TodoWrite", `{"todos":[]}`)
-	if !strings.Contains(got, "TodoWrite") {
-		t.Fatalf("got %q, want the tool name", got)
-	}
-	if strings.Contains(got, T("PushLabelCommand")) || strings.Contains(got, T("PushLabelFile")) {
-		t.Errorf("got %q, want no empty command/file labels", got)
-	}
-}
-
-// A non-string command (a number, a nested object) is skipped rather than
-// rendered as Go's default formatting.
-func TestPermissionDetail_NonStringValuesAreSkipped(t *testing.T) {
-	got := PermissionDetailText("Bash", `{"command":{"nested":true},"file_path":42}`)
-	if !strings.Contains(got, "Bash") {
-		t.Fatalf("got %q, want the tool name", got)
-	}
-	if strings.Contains(got, "nested") || strings.Contains(got, "42") {
-		t.Errorf("got %q, want non-string values skipped", got)
+	if got := CardPendingDetailText("删除任务", ""); !strings.Contains(got, "删除任务") {
+		t.Errorf("got %q, want the title kept", got)
 	}
 }
 

@@ -78,7 +78,7 @@ func TestKBWriteToolsAreRegistered(t *testing.T) {
 	}
 }
 
-// 这一组全是危险动作：元数据里必须标 Dangerous，且不能同时标只读。
+// 这一组全是需确认动作：元数据里必须标 NeedsConfirm，且不能同时标只读。
 func TestKBWriteToolsAreDangerous(t *testing.T) {
 	for _, name := range []string{
 		"create_kb_collection", "delete_kb_collection", "add_kb_document",
@@ -86,7 +86,7 @@ func TestKBWriteToolsAreDangerous(t *testing.T) {
 	} {
 		meta, ok := toolMetas[name]
 		require.True(t, ok, "%s 缺少元数据", name)
-		require.True(t, meta.Dangerous, "%s 应为危险操作", name)
+		require.True(t, meta.NeedsConfirm, "%s 应为需确认操作", name)
 		require.False(t, meta.ReadOnly, "%s 不应标为只读", name)
 	}
 }

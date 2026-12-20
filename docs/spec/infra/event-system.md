@@ -64,7 +64,7 @@ flowchart TD
 
 ### 功能清单
 
-- **WebSocket 事件通道**：`/api/ai/events/ws` 统一推送聊天流和系统事件。聊天流事件（`content`/`thinking`/`tool_use` 等 `ChatStreamData`）由 `StreamHub.EmitToSession` 推送；系统事件（`session_update`/`task_update`/`permission_pending`）由 `ws.Manager` 广播。信号事件（`replay_done`/`thinking_done`/`done`）使用空 payload。`session_update` 的 status 字段区分 running、completed、cancelled、permission_pending、permission_resolved 等状态
+- **WebSocket 事件通道**：`/api/ai/events/ws` 统一推送聊天流和系统事件。聊天流事件（`content`/`thinking`/`tool_use` 等 `ChatStreamData`）由 `StreamHub.EmitToSession` 推送；系统事件（`session_update`/`task_update`/`card_pending`）由 `ws.Manager` 广播。信号事件（`replay_done`/`thinking_done`/`done`）使用空 payload。`session_update` 的 status 字段区分 running、completed、cancelled、card_pending、card_resolved 等状态
 - **聚类进度推送**：`cluster_progress` 事件通过 `ws.Manager` 广播消息聚类计算的实时进度（阶段、百分比），前端 `MessageClustersDrawer` 展示进度条
 - **系统资源推送**：`system_resources` 事件由 `service.MetricsPusher` 按订阅需求推送。客户端用 `metrics_preference` 声明速率（前台 1000ms / 后台 5000ms / 关闭），服务端仅在存在订阅者时采样、按最快请求速率推送，无订阅者即停止。该事件**不走回放缓冲**（1Hz 遥测会挤掉聊天/任务事件），且发送队列满时丢弃而非断连
 - **断线缓冲与回放**：WS 断线后缓冲 10s 内的事件（最多 50 条），重连后自动回放。确保不丢失关键通知

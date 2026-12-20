@@ -330,18 +330,6 @@ export function isFileModifyingTool(name?: string | null): boolean {
 }
 
 /**
- * Whether a tool name denotes the PermissionApproval card (case-insensitive).
- *
- * The card is recognised by name in several places (this cleanup, the
- * accumulator's CloseUnfinishedTools); an exact comparison would treat a
- * lowercase report as an ordinary tool and paint a green check on a card that
- * was never approved.
- */
-export function isPermissionApprovalTool(name?: string | null): boolean {
-  return (name || '').toLowerCase() === 'permissionapproval'
-}
-
-/**
  * Close a tool block whose result this view will never see, marking it
  * `interrupted` instead of pretending it succeeded.
  *
@@ -351,13 +339,10 @@ export function isPermissionApprovalTool(name?: string | null): boolean {
  * watched finish is exactly what made the transcript claim 已完成 while the
  * detail drawer still said 执行中. A real tool_result arriving later overwrites
  * both fields, so stamping this optimistically is safe.
- *
- * PermissionApproval is exempt: its card reads `done` as "approved", and none of
- * these paths approved anything.
  */
 export function closeToolAsInterrupted<T extends object>(block: T): void {
   const b = block as T & { type?: string; name?: string; done?: boolean; status?: string; output?: string }
-  if (b.type !== 'tool_use' || isPermissionApprovalTool(b.name)) return
+  if (b.type !== 'tool_use') return
   b.done = true
   if (!b.status) b.status = TOOL_STATUS_INTERRUPTED
   if (isGarbageOutput(b.output)) b.output = ''
@@ -510,9 +495,7 @@ export function forceCleanupStreamingState(
     if (holdsCompleteTurn) streamingMsg._finalizedLocally = true
     else delete streamingMsg._finalizedLocally
     // Mark all unfinished tool_use blocks as interrupted so the spinner stops
-    // without claiming a success. Exception: PermissionApproval blocks require
-    // user interaction — marking them done without a real result makes the card
-    // appear "Approved" when it's actually stuck (no user response received).
+    // without claiming a success.
     if (streamingMsg.blocks) {
       for (const block of streamingMsg.blocks) {
         if (block.type === 'tool_use') closeToolAsInterrupted(block)
@@ -1272,8 +1255,19 @@ function syncThinkingDoneFromDb(dbBlocks: ContentBlock[], liveBlocks: ContentBlo
  * text stacked below" whenever a snapshot arrived while the placeholder held
  * little or no content.
  */
+/**
+ * 带稳定 id 的非文本块：工具调用（tool_use）与卡片（card）。
+ *
+ * 同一个块从「实时流」和「DB 快照」两侧看过来各有一份，合并时必须按 id 认成
+ * 同一个，否则卡片会被渲染两遍——模型写的提问卡就是 `card` 块（问一次、答一次
+ * 的那张），重复一份会让人以为问了两遍。
+ */
+function isIdentifiedBlock(b: ContentBlock): boolean {
+  return (b.type === 'tool_use' || b.type === 'card') && !!b.id
+}
+
 function mergeOrderedBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[], takeDbText: boolean): ContentBlock[] {
-  const liveToolIds = new Set(liveBlocks.filter((b) => b.type === 'tool_use' && b.id).map((b) => b.id))
+  const liveToolIds = new Set(liveBlocks.filter(isIdentifiedBlock).map((b) => b.id))
   const liveHasThinking = liveBlocks.some((b) => b.type === 'thinking')
   const spans = dbTextSpans(dbBlocks)
   const emittedText = new Set<number>()
@@ -1321,7 +1315,7 @@ function mergeOrderedBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[]
       if (takeDbText && !emittedText.has(i)) extras.push({ block: b, dbIndex: i })
       return
     }
-    if (b.type === 'tool_use' && b.id && liveToolIds.has(b.id)) return
+    if (isIdentifiedBlock(b) && liveToolIds.has(b.id)) return
     if (b.type === 'thinking' && liveHasThinking) return
     extras.push({ block: b, dbIndex: i })
   })
@@ -1422,7 +1416,7 @@ function mergeStreamBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[])
   // Case 3 — no overlap and the DB has no non-text history live lacks: the DB
   // flush is stale/unrelated. Do not merge.
   const dbLiveMissingTool = dbBlocks.some(
-    (b) => b.type === 'tool_use' && b.id && !liveBlocks.some((l) => l.type === 'tool_use' && l.id === b.id),
+    (b) => isIdentifiedBlock(b) && !liveBlocks.some((l) => l.type === b.type && l.id === b.id),
   )
   let overlap = 0
   if (dbText && liveText) {
@@ -1455,11 +1449,11 @@ function mergeStreamBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[])
   // mergeOrderedBlocks (cases 0/1) has always filtered on liveToolIds; this
   // path did not.
   const liveToolIDs = new Set(
-    liveBlocks.filter((b) => b.type === 'tool_use' && b.id).map((b) => b.id as string),
+    liveBlocks.filter(isIdentifiedBlock).map((b) => b.id as string),
   )
   const copy = dbBlocks
     .filter((b) => !(b.type === 'thinking' && b.think_id && liveThinkIDs.has(b.think_id as string)))
-    .filter((b) => !(b.type === 'tool_use' && b.id && liveToolIDs.has(b.id as string)))
+    .filter((b) => !(isIdentifiedBlock(b) && liveToolIDs.has(b.id as string)))
     .map((b) => ({ ...b }))
   if (overlap > 0) {
     let remaining = overlap
@@ -1980,8 +1974,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
       if (before) {
         delete before.streaming
         // Unfinished tool blocks belong to the completed half: close them as
-        // interrupted so their spinners stop without claiming success
-        // (PermissionApproval excluded — see forceCleanupStreamingState).
+        // interrupted so their spinners stop without claiming success.
         if (before.blocks) {
           for (const block of before.blocks) {
             if (block.type === 'tool_use') closeToolAsInterrupted(block)

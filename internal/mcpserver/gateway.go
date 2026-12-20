@@ -61,12 +61,16 @@ type Gateway struct {
 	// 回调主进程时不发身份头，主进程按「不是任何智能体」处理（只按项目归属
 	// 校验，与浏览器请求同一语义）。
 	agentID string
-	client  *http.Client
+	// sessionID 是「这个 MCP 子进程是给哪个会话用的」（启动参数 --session-id）。
+	// 外部 CLI 每个会话一个 ACP 连接，启动的内置服务进程因此只认这一个会话；
+	// 内置智能体的会话走每次调用的工具参数，入口里优先取它。
+	sessionID string
+	client    *http.Client
 }
 
 // NewGateway 创建回调客户端。project 为空时取 os.Getwd()——智能体启动
 // MCP 进程时把工作目录设成了当前项目。
-func NewGateway(baseURL, dataDir, agentID string) *Gateway {
+func NewGateway(baseURL, dataDir, agentID, sessionID string) *Gateway {
 	project, err := os.Getwd()
 	if err != nil {
 		// 拿不到工作目录只影响项目作用域，不该让整个服务起不来；
@@ -76,11 +80,12 @@ func NewGateway(baseURL, dataDir, agentID string) *Gateway {
 	}
 	jar, _ := cookiejar.New(nil)
 	return &Gateway{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		dataDir: dataDir,
-		project: project,
-		agentID: agentID,
-		client:  &http.Client{Timeout: gatewayTimeout, Jar: jar, Transport: newGatewayTransport(baseURL, dataDir)},
+		baseURL:   strings.TrimRight(baseURL, "/"),
+		dataDir:   dataDir,
+		project:   project,
+		agentID:   agentID,
+		sessionID: sessionID,
+		client:    &http.Client{Timeout: gatewayTimeout, Jar: jar, Transport: newGatewayTransport(baseURL, dataDir)},
 	}
 }
 
@@ -289,6 +294,17 @@ func (g *Gateway) do(ctx context.Context, method, path string, body, out any) er
 	// 进程收到不带身份头的请求时只按项目归属校验，与浏览器请求同一语义。
 	if g.agentID != "" {
 		req.Header.Set(middleware.AgentIDHeader, g.agentID)
+	}
+	// 会话头：主进程的需确认卡靠它把卡片放进正确的会话。每次调用的工具参数
+	// （内置智能体注入的 clawbench_session_id）优先——同一个进程池可能被多个
+	// 会话轮流使用；没有时用启动参数里的会话（外部 CLI 一个会话一个进程）。
+	// 两者都没有就不发，主进程按「归不到会话」处理（拒绝并说明，不静默放行）。
+	sessionID := callerFromContext(ctx).sessionID
+	if sessionID == "" {
+		sessionID = g.sessionID
+	}
+	if sessionID != "" {
+		req.Header.Set(middleware.SessionIDHeader, sessionID)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

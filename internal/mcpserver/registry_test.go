@@ -101,7 +101,7 @@ func TestCatalogShape(t *testing.T) {
 		"create_kb_collection", "delete_kb_collection", "add_kb_document", "delete_kb_document", "reindex_kb_collection",
 	} {
 		m := toolMetas[name]
-		require.True(t, m.Dangerous, "%s 应为危险操作", name)
+		require.True(t, m.NeedsConfirm, "%s 应为需确认操作", name)
 		require.False(t, m.ReadOnly, "%s 不应同时标为只读", name)
 	}
 

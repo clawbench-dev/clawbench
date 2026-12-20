@@ -236,17 +236,6 @@ describe('forceCleanupStreamingState', () => {
     expect(done.status, 'a real verdict is kept').toBe('success')
   })
 
-  it('leaves a pending PermissionApproval card pending', () => {
-    // Its card renders "approved" from done; a cancelled turn approved nothing.
-    const messages: any[] = [
-      { role: 'assistant', content: '', streaming: true, blocks: [
-        { type: 'tool_use', name: 'PermissionApproval', id: 'perm-1', done: false },
-      ] },
-    ]
-    forceCleanupStreamingState(messages, { onRenderNeeded: vi.fn() })
-    expect(messages[0].blocks[0].done).toBe(false)
-  })
-
   it('leaves an already-finished thinking block alone', () => {
     const messages: any[] = [
       { role: 'assistant', content: '', streaming: true, blocks: [
@@ -316,23 +305,6 @@ describe('forceCleanupStreamingState', () => {
     expect(messages[0].blocks[0].done).toBe(true)
     expect(messages[0].blocks[1].done).toBe(true)  // Was already done
     expect(messages[0].blocks[2]).toEqual({ type: 'text', text: 'hello' })  // Unchanged
-  })
-
-  it('does not mark PermissionApproval blocks as done (requires user interaction)', () => {
-    const messages = [
-      {
-        role: 'assistant',
-        content: '',
-        blocks: [
-          { type: 'tool_use', name: 'Read', id: '1', done: false },
-          { type: 'tool_use', name: 'PermissionApproval', id: 'perm_2', done: false },
-        ],
-        streaming: true,
-      },
-    ]
-    forceCleanupStreamingState(messages, { onRenderNeeded: vi.fn() })
-    expect(messages[0].blocks[0].done).toBe(true)  // Normal tool_use marked done
-    expect(messages[0].blocks[1].done).toBe(false)  // PermissionApproval stays false
   })
 
   it('calls onRenderNeeded with forceFull=true', () => {
@@ -533,23 +505,6 @@ describe('finalizeStreamingForDrain', () => {
     expect(messages[0].blocks[0].done).toBe(true)
     expect(messages[0].blocks[1].done).toBe(true) // already was done
     expect(messages[0].streaming).toBeUndefined()
-  })
-
-  it('does NOT mark PermissionApproval blocks as done (requires user interaction)', () => {
-    const messages: any[] = [
-      {
-        role: 'assistant',
-        content: '',
-        blocks: [
-          { type: 'tool_use', name: 'Read', id: '1', done: false },
-          { type: 'tool_use', name: 'PermissionApproval', id: 'perm_2', done: false },
-        ],
-        streaming: true,
-      },
-    ]
-    finalizeStreamingForDrain(messages)
-    expect(messages[0].blocks[0].done).toBe(true) // Normal tool finalized
-    expect(messages[0].blocks[1].done).toBe(false) // PermissionApproval left alone
   })
 
   it('clears garbage output from finalized tool_use blocks', () => {
@@ -1395,14 +1350,15 @@ describe('duplicate message root causes (regression)', () => {
   // "no overlap" branch prepended the whole DB copy, rendering the reply twice.
   // Reported as "the text before the card is repeated after the card, and it
   // goes away when you switch away and back".
-  const ASK_TAG = '\n\n<clawbench-ask-question>\n**Approach**\nWhich?\n- A — Fast\n- B — Safe\n</clawbench-ask-question>\n'
   const askBlock = (id: string) => ({
-    type: 'tool_use',
-    name: 'AskUserQuestion',
+    type: 'card',
+    name: 'ask',
     id,
     done: true,
+    text: '等待你的回答',
     input: {
       questions: [{
+        id: 'q1',
         header: 'Approach', multiSelect: false, question: 'Which?',
         options: [{ label: 'A' }, { label: 'B' }],
       }],
@@ -1422,46 +1378,38 @@ describe('duplicate message root causes (regression)', () => {
     return merged.find((m: any) => m.role === 'assistant' && m.id === 42)!
   }
 
-  it('rebuildFromDb does not duplicate the reply when an ask card sits mid-text', () => {
-    // Two cards: the first tag therefore lands in the MIDDLE of the joined text.
-    const liveText = '前半段。' + ASK_TAG + '后半段。' + ASK_TAG
+  it('rebuildFromDb does not duplicate a reply that carries ask cards mid-text', () => {
+    // The live bubble and the DB row describe the same reply: prose, an ask
+    // card, prose, another card. Neither the prose nor the cards may appear
+    // twice after the merge.
     const reply = mergedReply(
-      [{ type: 'text', text: '前半段。' + ASK_TAG }, { type: 'text', text: '后半段。' + ASK_TAG }],
       [
         { type: 'text', text: '前半段。' },
-        askBlock('ask-1'),
+        askBlock('card-1-1'),
         { type: 'text', text: '后半段。' },
-        askBlock('ask-2'),
+        askBlock('card-1-2'),
+      ],
+      [
+        { type: 'text', text: '前半段。' },
+        askBlock('card-1-1'),
+        { type: 'text', text: '后半段。' },
+        askBlock('card-1-2'),
       ],
     )
     const blocks = reply.blocks || []
-    expect(blocks.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('')).toBe(liveText)
-    expect(blocks.filter((b: any) => b.name === 'AskUserQuestion')).toHaveLength(2)
+    expect(blocks.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('')).toBe('前半段。后半段。')
+    expect(blocks.filter((b: any) => b.name === 'ask')).toHaveLength(2)
   })
 
   it('rebuildFromDb does not duplicate the reply when prose follows the ask card', () => {
-    const liveText = '先说结论。' + ASK_TAG + '另外，做完记得告诉我。'
     const reply = mergedReply(
-      [{ type: 'text', text: liveText }],
-      // Finalize stripped the tag, keeping the prose on both sides in one block.
-      [{ type: 'text', text: '先说结论。另外，做完记得告诉我。' }, askBlock('ask-1')],
-    )
-    const blocks = reply.blocks || []
-    expect(blocks.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('')).toBe(liveText)
-    expect(blocks.filter((b: any) => b.name === 'AskUserQuestion')).toHaveLength(1)
-  })
-
-  it('rebuildFromDb does not duplicate the reply over the whitespace a stripped tag leaves behind', () => {
-    // The DB text is TrimSpace'd per block, so the newlines that surrounded the
-    // tag are gone there but still present in the live text.
-    const reply = mergedReply(
-      [{ type: 'text', text: '\n\n先说结论。\n\n' + ASK_TAG + '\n\n' }],
-      [{ type: 'text', text: '先说结论。' }, askBlock('ask-1')],
+      [{ type: 'text', text: '先说结论。' }, askBlock('card-1-1'), { type: 'text', text: '另外，做完记得告诉我。' }],
+      [{ type: 'text', text: '先说结论。另外，做完记得告诉我。' }, askBlock('card-1-1')],
     )
     const blocks = reply.blocks || []
     expect(blocks.filter((b: any) => b.type === 'text').map((b: any) => b.text).join(''))
-      .toBe('\n\n先说结论。\n\n' + ASK_TAG + '\n\n')
-    expect(blocks.filter((b: any) => b.name === 'AskUserQuestion')).toHaveLength(1)
+      .toContain('另外，做完记得告诉我。')
+    expect(blocks.filter((b: any) => b.name === 'ask')).toHaveLength(1)
   })
 
   it('rebuildFromDb does not duplicate tool_use blocks when live already has them (continuous stream)', () => {
@@ -3803,14 +3751,12 @@ describe('ws_stream_split (mid-turn assistant split)', () => {
     const messages: any[] = [
       { role: 'assistant', id: 2, content: '', streaming: true, blocks: [
         { type: 'tool_use', name: 'Bash', id: 't1', done: false, output: '}' },
-        { type: 'tool_use', name: 'PermissionApproval', id: 'p1', done: false },
       ] },
     ]
     const next = chatMessageReducer(messages, { type: 'ws_stream_split', messageId: 5 })
     const before = next.find((m: any) => m.id === 2)!
     expect(before.blocks[0].done).toBe(true)
     expect(before.blocks[0].output).toBe('')          // garbage output cleared
-    expect(before.blocks[1].done).toBe(false)         // approval still needs the user
   })
 
   it('is idempotent — a replayed split does not push a second bubble', () => {

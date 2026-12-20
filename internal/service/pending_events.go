@@ -40,8 +40,12 @@ type PendingEvent struct {
 const (
 	// pendingEventTTL is the default TTL for terminal events (completed/cancelled/failed).
 	pendingEventTTL = 24 * time.Hour
-	// pendingEventPermPendTTL is the TTL for permission_pending events (7 days).
-	pendingEventPermPendTTL = 7 * 24 * time.Hour
+	// pendingEventCardPendingTTL is the TTL for card_pending events (7 days).
+	// The card itself expires (2 minutes for a confirm card); a stale replay is
+	// harmless because the client re-reads the pending list and finds nothing —
+	// but the event must outlive an ordinary completion for an offline client
+	// to still learn that a card once waited.
+	pendingEventCardPendingTTL = 7 * 24 * time.Hour
 	// pendingEventMaxRows is the maximum total rows in pending_events.
 	pendingEventMaxRows = 1000
 	// statusCancelled is the cancelled status string used across event types.
@@ -91,7 +95,7 @@ func IsNotifiableEvent(event string, data any) bool {
 	}
 	switch event {
 	case eventTypeSessionUpdate:
-		return status == statusCompleted || status == statusCancelled || status == "permission_pending"
+		return status == statusCompleted || status == statusCancelled || status == ws.StatusCardPending
 	case eventTypeTaskUpdate:
 		return status == statusCompleted || status == statusFailed || status == statusCancelled
 	default:
@@ -133,10 +137,10 @@ func notifiableStatus(data any) (status string, ok bool) {
 }
 
 // pendingEventExpiresAt returns the expires_at value for an event type.
-// permission_pending events get 7-day TTL; others get 24h.
+// card_pending events get the long TTL; others get 24h.
 func pendingEventExpiresAt(event, status string) string {
-	if event == eventTypeSessionUpdate && status == "permission_pending" {
-		return time.Now().Add(pendingEventPermPendTTL).UTC().Format(time.RFC3339)
+	if event == eventTypeSessionUpdate && status == ws.StatusCardPending {
+		return time.Now().Add(pendingEventCardPendingTTL).UTC().Format(time.RFC3339)
 	}
 	return time.Now().Add(pendingEventTTL).UTC().Format(time.RFC3339)
 }
@@ -251,10 +255,10 @@ func GetPendingEvents(afterEventID string) ([]PendingEvent, error) {
 // real completion. Over-notifying one stale event is the benign direction, and
 // it is also the pre-existing behavior — so this is not a regression.
 //
-// permission_pending is deliberately exempt: it is not a reply to read but an
-// approval request still blocking the session, and it must keep notifying until
-// the request is actually answered. (The event carries no resolved-marker, so
-// there is nothing to compare against; the 7-day TTL is the backstop.)
+// card_pending is deliberately exempt: it is not a reply to read but a card
+// still blocking the session, and it must keep notifying until the card is
+// actually answered. (Answering or expiring deletes the pending row — see
+// DeletePendingCardEvents — so the exemption cannot outlive the wait.)
 //
 // Failures are non-fatal: on a query error the event keeps its default
 // (notify) state. Wrongly notifying is the pre-existing behavior and is
@@ -303,7 +307,7 @@ type readGateSubject struct {
 // collectReadGateSubjects resolves each event's read-state subject and returns
 // the per-event subjects alongside the distinct ids to look up — so the read
 // state costs one query per table rather than one per event. Events that are
-// not gated (other event types, permission_pending, unparseable payloads) get a
+// not gated (other event types, card_pending, unparseable payloads) get a
 // zero subject and are skipped by the caller.
 func collectReadGateSubjects(events []PendingEvent) (subjects []readGateSubject, sessionIDs, executionIDs []string) {
 	subjects = make([]readGateSubject, len(events))
@@ -318,7 +322,7 @@ func collectReadGateSubjects(events []PendingEvent) (subjects []readGateSubject,
 			continue
 		}
 		sid, execID, status := pendingEventSubject(*ev)
-		if status == ws.StatusPermissionPending {
+		if status == ws.StatusCardPending {
 			continue
 		}
 

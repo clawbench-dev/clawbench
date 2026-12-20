@@ -26,9 +26,9 @@ func truncateForFeishu(text string) string {
 }
 
 // PushSessionEvent sends a Feishu push notification for a session event.
-// Only processes completed/cancelled/permission_pending statuses.
+// Only processes completed/cancelled/card_pending statuses.
 // Returns true if the notification was sent to at least one subscriber.
-func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, toolName, toolInput string) bool {
+func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, cardTitle, cardDetail string) bool {
 	if !IsStarted() || db == nil {
 		return false
 	}
@@ -50,15 +50,15 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 				preview,
 				common.ReplyHint(userID, sessionID, "PushReplyHintSend"))
 		})
-	case "permission_pending":
+	case "card_pending":
 		title = common.T("PushActionRequired")
-		detail := common.PermissionDetailMarkdown(toolName, toolInput)
+		detail := common.CardPendingDetailMarkdown(cardTitle, cardDetail)
 		return sendToAllSubscribers(title, func(userID string) string {
-			return fmt.Sprintf("%s\n\n%s\n\n%s\n\n---\n%s",
+			return fmt.Sprintf("%s\n\n%s\n\n%s\n\n%s",
 				common.LabelValue(common.T("PushLabelSession"), sessionTitle),
 				common.LabelValue(common.T("PushLabelProject"), projectPath),
 				detail,
-				common.ReplyHint(userID, sessionID, "PushReplyHintQueue"))
+				common.T("PushOpenAppHint"))
 		})
 	default:
 		return false

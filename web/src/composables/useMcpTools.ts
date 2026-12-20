@@ -17,7 +17,7 @@ export interface McpTool {
     group: McpToolGroup
     description: string
     readOnly: boolean
-    dangerous: boolean
+    needsConfirm: boolean
     bytes: number
     enabled: boolean
 }
@@ -51,7 +51,7 @@ export function normalizeTool(raw: Record<string, unknown>): McpTool | null {
         group,
         description: typeof raw.description === 'string' ? raw.description : '',
         readOnly: raw.readOnly === true,
-        dangerous: raw.dangerous === true,
+        needsConfirm: raw.needsConfirm === true,
         bytes: typeof raw.bytes === 'number' ? raw.bytes : 0,
         enabled: raw.enabled === true,
     }

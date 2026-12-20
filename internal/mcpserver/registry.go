@@ -159,10 +159,10 @@ func registerAll(srv *mcp.Server, gw *Gateway, enabled map[string]bool) {
 
 // toolMeta 是工具的静态元数据（代码内维护，与开关无关）。
 type toolMeta struct {
-	Label     string
-	Group     string
-	ReadOnly  bool
-	Dangerous bool
+	Label        string
+	Group        string
+	ReadOnly     bool
+	NeedsConfirm bool
 }
 
 // 分组键固定五类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
@@ -202,11 +202,11 @@ var toolMetas = map[string]toolMeta{
 	"query_usage":           {Label: "查询用量与花费", Group: GroupSearch, ReadOnly: true},
 
 	// 知识库写操作：改的是用户的资料，一律危险，执行前弹窗由 internal/confirm 强制。
-	"create_kb_collection":  {Label: "新建知识库", Group: GroupSearch, Dangerous: true},
-	"delete_kb_collection":  {Label: "删除知识库", Group: GroupSearch, Dangerous: true},
-	"add_kb_document":       {Label: "往知识库加文件", Group: GroupSearch, Dangerous: true},
-	"delete_kb_document":    {Label: "删除知识库文件", Group: GroupSearch, Dangerous: true},
-	"reindex_kb_collection": {Label: "重建知识库索引", Group: GroupSearch, Dangerous: true},
+	"create_kb_collection":  {Label: "新建知识库", Group: GroupSearch, NeedsConfirm: true},
+	"delete_kb_collection":  {Label: "删除知识库", Group: GroupSearch, NeedsConfirm: true},
+	"add_kb_document":       {Label: "往知识库加文件", Group: GroupSearch, NeedsConfirm: true},
+	"delete_kb_document":    {Label: "删除知识库文件", Group: GroupSearch, NeedsConfirm: true},
+	"reindex_kb_collection": {Label: "重建知识库索引", Group: GroupSearch, NeedsConfirm: true},
 
 	// 任务 + Forge
 	"list_tasks":           {Label: "列出定时任务", Group: GroupTask, ReadOnly: true},
@@ -215,17 +215,17 @@ var toolMetas = map[string]toolMeta{
 	"get_forge_binding":    {Label: "查看仓库绑定", Group: GroupTask, ReadOnly: true},
 	"create_task":          {Label: "新建定时任务", Group: GroupTask},
 	"update_task":          {Label: "修改定时任务", Group: GroupTask},
-	"delete_task":          {Label: "删除定时任务", Group: GroupTask, Dangerous: true},
+	"delete_task":          {Label: "删除定时任务", Group: GroupTask, NeedsConfirm: true},
 
 	// 智能体
 	"list_agents":          {Label: "列出智能体", Group: GroupAgent, ReadOnly: true},
 	"get_agent":            {Label: "查看智能体", Group: GroupAgent, ReadOnly: true},
 	"create_agent":         {Label: "新建智能体", Group: GroupAgent},
-	"update_agent":         {Label: "修改智能体设置", Group: GroupAgent, Dangerous: true},
-	"delete_agent":         {Label: "删除智能体", Group: GroupAgent, Dangerous: true},
+	"update_agent":         {Label: "修改智能体设置", Group: GroupAgent, NeedsConfirm: true},
+	"delete_agent":         {Label: "删除智能体", Group: GroupAgent, NeedsConfirm: true},
 	"self_test_agent":      {Label: "智能体自检", Group: GroupAgent},
 	"deep_self_test_agent": {Label: "智能体深度自检", Group: GroupAgent},
-	"set_default_agent":    {Label: "设置默认智能体", Group: GroupAgent, Dangerous: true},
+	"set_default_agent":    {Label: "设置默认智能体", Group: GroupAgent, NeedsConfirm: true},
 	"refresh_agent_models": {Label: "刷新智能体模型", Group: GroupAgent},
 
 	// 技能
@@ -237,19 +237,19 @@ var toolMetas = map[string]toolMeta{
 	// them by path. The built-in agent has skill_list/skill_read instead, which
 	// honor the whitelist. Settings > Skills and GET /api/skills stay as the
 	// human-facing listing.
-	"update_skill_dirs":  {Label: "修改技能目录", Group: GroupAgent, Dangerous: true},
-	"update_skill_repos": {Label: "修改技能仓库", Group: GroupAgent, Dangerous: true},
+	"update_skill_dirs":  {Label: "修改技能目录", Group: GroupAgent, NeedsConfirm: true},
+	"update_skill_repos": {Label: "修改技能仓库", Group: GroupAgent, NeedsConfirm: true},
 	"refresh_skills":     {Label: "同步或重扫技能", Group: GroupAgent},
 
 	// 配置
 	"list_mcp_servers":        {Label: "列出 MCP 服务", Group: GroupConfig, ReadOnly: true},
-	"update_mcp_servers":      {Label: "修改 MCP 服务列表", Group: GroupConfig, Dangerous: true},
+	"update_mcp_servers":      {Label: "修改 MCP 服务列表", Group: GroupConfig, NeedsConfirm: true},
 	"get_agent_mcp_policy":    {Label: "查看智能体的 MCP 策略", Group: GroupConfig, ReadOnly: true},
-	"update_agent_mcp_policy": {Label: "修改智能体的 MCP 策略", Group: GroupConfig, Dangerous: true},
+	"update_agent_mcp_policy": {Label: "修改智能体的 MCP 策略", Group: GroupConfig, NeedsConfirm: true},
 	"list_mcp_tools":          {Label: "列出内置工具开关", Group: GroupConfig, ReadOnly: true},
-	"update_mcp_tools":        {Label: "修改内置工具开关", Group: GroupConfig, Dangerous: true},
+	"update_mcp_tools":        {Label: "修改内置工具开关", Group: GroupConfig, NeedsConfirm: true},
 	"get_user_profile":        {Label: "查看身份与偏好", Group: GroupConfig, ReadOnly: true},
-	"update_user_profile":     {Label: "修改身份与偏好", Group: GroupConfig, Dangerous: true},
+	"update_user_profile":     {Label: "修改身份与偏好", Group: GroupConfig, NeedsConfirm: true},
 	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
 
 	// 记忆（自我提升）
@@ -258,8 +258,8 @@ var toolMetas = map[string]toolMeta{
 
 	// 凭证（给第三方 CLI 的 MCP 工具）
 	"secret_list":    {Label: "列出凭证（名称与用途）", Group: GroupConfig, ReadOnly: true},
-	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupConfig, Dangerous: true},
-	"secret_run":     {Label: "用凭证执行命令", Group: GroupConfig, Dangerous: true},
+	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupConfig, NeedsConfirm: true},
+	"secret_run":     {Label: "用凭证执行命令", Group: GroupConfig, NeedsConfirm: true},
 	"secret_request": {Label: "向用户索要凭证", Group: GroupConfig},
 
 	// 浏览器（驱动桌面客户端左栏的「浏览器」页签）
@@ -290,12 +290,12 @@ var toolMetas = map[string]toolMeta{
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。
 type ToolInfo struct {
-	Name        string `json:"name"`
-	Label       string `json:"label"`
-	Group       string `json:"group"`
-	Description string `json:"description"`
-	ReadOnly    bool   `json:"readOnly"`
-	Dangerous   bool   `json:"dangerous"`
+	Name         string `json:"name"`
+	Label        string `json:"label"`
+	Group        string `json:"group"`
+	Description  string `json:"description"`
+	ReadOnly     bool   `json:"readOnly"`
+	NeedsConfirm bool   `json:"needsConfirm"`
 	// Bytes 是这个工具定义（名称 + 描述 + 输入 schema）序列化后的字节数，
 	// 用于让用户直观看到「勾选它要占多少上下文」。
 	Bytes   int  `json:"bytes"`
@@ -304,13 +304,13 @@ type ToolInfo struct {
 
 // catalogEntry 是 Catalog 的原始数据：某个工具的全部静态信息（enabled 由调用方决定）。
 type catalogEntry struct {
-	Name        string
-	Label       string
-	Group       string
-	Description string
-	ReadOnly    bool
-	Dangerous   bool
-	Bytes       int
+	Name         string
+	Label        string
+	Group        string
+	Description  string
+	ReadOnly     bool
+	NeedsConfirm bool
+	Bytes        int
 }
 
 // 目录与默认启用集合在进程内只算一次。
@@ -351,13 +351,13 @@ func catalogEntries() []catalogEntry {
 			}
 			meta := toolMetas[name]
 			catalog = append(catalog, catalogEntry{
-				Name:        name,
-				Label:       meta.Label,
-				Group:       meta.Group,
-				Description: d.tool.Description,
-				ReadOnly:    meta.ReadOnly,
-				Dangerous:   meta.Dangerous,
-				Bytes:       toolDefBytes(d.tool),
+				Name:         name,
+				Label:        meta.Label,
+				Group:        meta.Group,
+				Description:  d.tool.Description,
+				ReadOnly:     meta.ReadOnly,
+				NeedsConfirm: meta.NeedsConfirm,
+				Bytes:        toolDefBytes(d.tool),
 			})
 		}
 		sort.SliceStable(catalog, func(i, j int) bool {
@@ -391,14 +391,14 @@ func Catalog(enabled map[string]bool) []ToolInfo {
 	out := make([]ToolInfo, 0, len(entries))
 	for _, e := range entries {
 		out = append(out, ToolInfo{
-			Name:        e.Name,
-			Label:       e.Label,
-			Group:       e.Group,
-			Description: e.Description,
-			ReadOnly:    e.ReadOnly,
-			Dangerous:   e.Dangerous,
-			Bytes:       e.Bytes,
-			Enabled:     enabled == nil || enabled[e.Name],
+			Name:         e.Name,
+			Label:        e.Label,
+			Group:        e.Group,
+			Description:  e.Description,
+			ReadOnly:     e.ReadOnly,
+			NeedsConfirm: e.NeedsConfirm,
+			Bytes:        e.Bytes,
+			Enabled:      enabled == nil || enabled[e.Name],
 		})
 	}
 	return out

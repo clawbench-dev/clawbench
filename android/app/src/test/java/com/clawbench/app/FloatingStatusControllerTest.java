@@ -48,7 +48,7 @@ public class FloatingStatusControllerTest {
 
     @Test
     public void isActiveStatus_sessionPermissionPending_true() {
-        assertTrue(FloatingStatusController.isActiveStatus("session_update", "permission_pending"));
+        assertTrue(FloatingStatusController.isActiveStatus("session_update", "card_pending"));
     }
 
     @Test
@@ -1656,11 +1656,11 @@ public class FloatingStatusControllerTest {
         ShadowSettings.setCanDrawOverlays(true);
         controller.setAppForeground(false);
 
-        controller.handleEvent("session_update", sessionEvent("permission_pending", "s1"));
+        controller.handleEvent("session_update", sessionEvent("card_pending", "s1"));
         ShadowLooper.runUiThreadTasks();
 
         FloatingStatusView capsule = capsuleOf(controller);
-        assertNotNull("permission_pending event must build the capsule", capsule);
+        assertNotNull("card_pending event must build the capsule", capsule);
         List<String> texts = collectAllTexts(capsule);
         assertTrue("capsule must show the pending count instantly, got: " + texts,
                 texts.contains("待审批 1"));
@@ -1732,7 +1732,7 @@ public class FloatingStatusControllerTest {
         ShadowSettings.setCanDrawOverlays(true);
         controller.setAppForeground(false);
         controller.handleEvent("session_update", sessionEvent("running", "s-running"));
-        controller.handleEvent("session_update", sessionEvent("permission_pending", "s-pending"));
+        controller.handleEvent("session_update", sessionEvent("card_pending", "s-pending"));
         ShadowLooper.runUiThreadTasks();
 
         List<String> texts = collectAllTexts(capsuleOf(controller));

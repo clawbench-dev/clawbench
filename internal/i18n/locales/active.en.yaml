@@ -222,7 +222,9 @@ PushTaskCancelled: Task cancelled
 PushTaskStarted: Task started
 PushSessionCompleted: Session completed
 PushSessionCancelled: Session cancelled
-PushActionRequired: Action requires approval
+PushActionRequired: Needs your confirmation
+PushLabelCard: Confirmation
+PushOpenAppHint: Open ClawBench to confirm this card
 # Probe used by the Webhook channel's connectivity test. The receiver gets the
 # same payload shape as a real notification.
 PushWebhookTestTitle: Webhook test notification
@@ -750,3 +752,10 @@ AskAnswerPrefix: "Answer: "
 AskAnswerJoin: ", "
 AskSupplementaryPrefix: "Additional: "
 AskQuestionFallback: "Question"
+
+# Confirm card (before an MCP tool call or an ACP permission request)
+CardConfirmAllow: Allow
+CardConfirmDeny: Deny
+CardPermissionRequestTitle: Permission request
+CardDialogPendingChip: "{count} cards waiting for you"
+CardDialogClose: Later

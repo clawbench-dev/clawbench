@@ -16,6 +16,13 @@ const MCPTokenHeader = "X-ClawBench-MCP-Token" //nolint:gosec // 这是请求头
 // （见 MCPAgentID）：单独认这个头等于让浏览器也能冒充任意智能体。
 const AgentIDHeader = "X-ClawBench-Agent-ID"
 
+// SessionIDHeader 是 MCP 子进程回调主进程时声称的「哪个会话在调用」。
+//
+// 需确认卡（internal/confirm）靠它把卡片放进正确的会话：外部 CLI 从内置服务
+// 的启动参数（--session-id）拿到，内置智能体从工具参数（clawbench_session_id）
+// 拿到。与 AgentIDHeader 同一信任级别——只在令牌校验通过时才算数。
+const SessionIDHeader = "X-ClawBench-Session-ID"
+
 // mcpToken 是当前生效的 MCP 令牌，由主进程启动时通过 SetMCPToken 写入。
 //
 // 用包级变量而不是注入到每个 handler：令牌只有一个来源（启动时写的令牌文件），
@@ -97,6 +104,21 @@ func MCPAgentID(r *http.Request) (string, bool) {
 		return "", false
 	}
 	id := r.Header.Get(AgentIDHeader)
+	if id == "" {
+		return "", false
+	}
+	return id, true
+}
+
+// MCPSessionID 返回这次 MCP 回调声称的会话 ID。
+//
+// 与 MCPAgentID 同一条规矩：令牌校验不通过时返回 false，调用方按「不知道是
+// 哪个会话」处理——绝不因为一个可伪造的头头把卡片放进别人的会话。
+func MCPSessionID(r *http.Request) (string, bool) {
+	if ClassifyMCPToken(r) != MCPAuthValid {
+		return "", false
+	}
+	id := r.Header.Get(SessionIDHeader)
 	if id == "" {
 		return "", false
 	}

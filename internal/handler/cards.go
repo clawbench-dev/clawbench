@@ -77,6 +77,50 @@ func ServeCardAct(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, speechTypePhase: phase})
 }
 
+// ServeCardPending lists the answerable cards of one session that are still
+// waiting for the user (a confirm card from an MCP tool call or an ACP
+// permission request, a blocking question). The chat panel's dialog overlay
+// reads it: an event tells the client a card appeared, this is what it renders
+// — so a page reload or a session switch mid-wait still shows the card.
+//
+// Only the in-flight request is listed; a card that was settled, expired or
+// cancelled is gone from the registry and lives in card_settlements instead.
+func ServeCardPending(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	sessionID := r.URL.Query().Get("session_id")
+	if sessionID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "session_id is required"})
+		return
+	}
+	projectPath, ok := requireProject(w, r)
+	if !ok {
+		return
+	}
+	if p, ok := service.GetSessionProjectPathAny(sessionID); !ok || p != projectPath {
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errSessionNotFound})
+		return
+	}
+	cards := cardreq.Default().PendingBySession(sessionID)
+	out := make([]map[string]any, 0, len(cards))
+	for _, c := range cards {
+		item := map[string]any{
+			"cardId":  c.CardID,
+			"tag":     c.Tag,
+			"title":   c.Title,
+			"detail":  c.Detail,
+			"data":    c.Data,
+			"channel": c.Channel,
+		}
+		if !c.ExpiresAt.IsZero() {
+			item["expiresAt"] = c.ExpiresAt.UnixMilli()
+		}
+		out = append(out, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cards": out})
+}
+
 // ServeCardAnswer answers an answerable card (ask / confirm).
 //
 // One endpoint for every answerable card: the answer batch is validated against

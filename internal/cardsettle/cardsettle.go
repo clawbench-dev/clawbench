@@ -329,7 +329,7 @@ func OnCardEvent(ev cardreq.Event) {
 }
 
 func init() {
-	cardreq.Default().SetEventHandler(OnCardEvent)
+	cardreq.Default().AddEventHandler(OnCardEvent)
 }
 
 // AnnotateCardStates fills each answerable card block's state and recorded

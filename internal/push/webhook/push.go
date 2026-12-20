@@ -88,7 +88,7 @@ func PushMessage(title, body string) bool {
 // PushSessionEvent renders and sends a session terminal event. The three IM
 // channels each lay the card out differently; here the body is plain text
 // because the receiver's rendering is unknown — the template decides the shape.
-func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, toolName, toolInput string) bool {
+func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, cardTitle, cardDetail string) bool {
 	var title, body string
 	switch status {
 	case "completed", "cancelled":
@@ -102,12 +102,13 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 			common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
 			truncatePreview(responsePreview),
 		)
-	case "permission_pending":
+	case "card_pending":
 		title = common.T("PushActionRequired")
 		body = joinLines(
 			common.LabelValuePlain(common.T("PushLabelSession"), sessionTitle),
 			common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
-			common.PermissionDetailText(toolName, toolInput),
+			common.CardPendingDetailText(cardTitle, cardDetail),
+			common.T("PushOpenAppHint"),
 		)
 	default:
 		return false

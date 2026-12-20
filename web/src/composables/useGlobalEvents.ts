@@ -14,7 +14,7 @@ import { forgeTargetItemKey } from '@/composables/useForge'
 import type { ForgeTarget } from '@/composables/useForgeNavigation'
 import { getNative } from '@/utils/clawbenchNative'
 import { appLog } from '@/utils/appLog'
-import { localizedToolName } from '@/utils/toolNames'
+
 import { storageGet, storageSet } from '@/utils/safeStorage'
 
 // Event types from server
@@ -45,7 +45,11 @@ export interface ServerEvent {
         // Lets a notification click scroll to that message, not just the
         // session bottom (terminal statuses only; absent when none qualified).
         message_id?: number
-        tool_name?: string
+        // The waiting card (card_pending / card_resolved): its id, the title
+        // the notification shows, and the one-line detail under it.
+        card_id?: string
+        card_title?: string
+        card_detail?: string
         project_path?: string
         // chat_stream events (e.g. user_message) carry a ChatStreamData body:
         // { session_id, event_type, payload }. These are optional and loose —
@@ -640,7 +644,7 @@ function connect(opts?: { resumed?: boolean }) {
 
                 // Browser notification: when page is not focused, show browser
                 // notification for terminal events (completed/cancelled/failed/
-                // permission_pending). Replayed events are caught-up history
+                // card_pending). Replayed events are caught-up history
                 // and never notify.
                 showEventBrowserNotification(msg.event!, msg.data, true)
 
@@ -658,7 +662,7 @@ function connect(opts?: { resumed?: boolean }) {
                 // Only update for terminal-state events that are persisted server-side
                 if (msg.id) {
                     const status = (msg.data as Record<string, unknown>)?.status as string | undefined
-                    const isTerminal = (msg.event === 'session_update' && (status === 'completed' || status === 'cancelled' || status === 'permission_pending'))
+                    const isTerminal = (msg.event === 'session_update' && (status === 'completed' || status === 'cancelled' || status === 'card_pending'))
                         || (msg.event === 'task_update' && (status === 'completed' || status === 'failed' || status === 'cancelled'))
                     if (isTerminal) {
                         lastSeenEventId = msg.id
@@ -966,7 +970,7 @@ function handleMeetingEvent(data: ServerEvent['data']): void {
  * session_update:
  *   completed:          title=SessionCompleted, alert=responsePreview || SessionCompleted
  *   cancelled:          title=SessionCancelled, alert=responsePreview || SessionCancelled
- *   permission_pending: title=ActionRequired,  alert=toolName || ActionRequired
+ *   card_pending:       title=ActionRequired,  alert=cardTitle || ActionRequired
  *
  * task_update:
  *   running:            title=TaskStarted,     alert=taskName
@@ -1021,12 +1025,7 @@ function showEventBrowserNotification(event: string, data: ServerEvent['data'], 
 
     if (event === 'session_update') {
         const status = data.status
-        if (status !== 'completed' && status !== 'cancelled' && status !== 'permission_pending') return
-
-        const toolName = data.tool_name || ''
-        // Same localized label as the chat card strip — the notification must
-        // not show a different (raw wire) name for the same tool.
-        const toolLabel = localizedToolName(toolName)
+        if (status !== 'completed' && status !== 'cancelled' && status !== 'card_pending') return
 
         // Default title/alert per status
         if (status === 'completed') {
@@ -1036,9 +1035,9 @@ function showEventBrowserNotification(event: string, data: ServerEvent['data'], 
             title = gt('chat.push.sessionCancelled')
             alert_ = plainPreview(data) || gt('chat.push.sessionCancelled')
         } else {
-            // permission_pending
+            // card_pending — a card is waiting for the user in that session
             title = gt('chat.push.actionRequired')
-            alert_ = toolLabel || gt('chat.push.actionRequired')
+            alert_ = data.card_title || gt('chat.push.actionRequired')
         }
 
         // Click: navigate to the session
@@ -1223,7 +1222,7 @@ export function useGlobalEvents() {
     // reconnecting a connection that the OS will just kill again.
     // In browser mode, keep WS alive on background so that browser
     // notifications can be shown for terminal events (completed/cancelled/
-    // permission_pending/failed). Desktop browsers keep WS alive in background.
+    // card_pending/failed). Desktop browsers keep WS alive in background.
     //
     // The Electron shell reports isNativeApp() === true (it is a native host),
     // but it must be treated like a desktop browser, NOT like Android: its

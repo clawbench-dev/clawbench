@@ -20,7 +20,11 @@ import (
 // agentID 是「这个子进程是给哪个智能体用的」，来自启动命令的 --agent-id。
 // 空值表示没有身份（测试里直接构造的进程、手跑的子进程），回调主进程时不发
 // 身份头，主进程按「不是任何智能体」处理。
-func Run(ctx context.Context, dataDir, agentID string) error {
+//
+// sessionID 是「这个子进程是给哪个会话用的」，来自启动命令的 --session-id
+// （外部 CLI 一个会话一个进程）。空值表示不知道会话：回调主进程时不发会话头，
+// 需要会话归属的操作（需确认卡）按「归不到」拒绝，不猜。
+func Run(ctx context.Context, dataDir, agentID, sessionID string) error {
 	tf, err := ReadTokenFile(dataDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -37,7 +41,7 @@ func Run(ctx context.Context, dataDir, agentID string) error {
 		return fmt.Errorf("读取 MCP 工具开关失败：%w", err)
 	}
 
-	gw := NewGateway(tf.BaseURL, dataDir, agentID)
+	gw := NewGateway(tf.BaseURL, dataDir, agentID, sessionID)
 
 	srv := newServer(&mcp.Implementation{
 		Name:    "clawbench",

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Rule 描述一类「执行前必须让用户点一下」的危险动作。
+// Rule 描述一类「执行前必须让用户点一下」的需确认动作。
 //
 // 判断只按 HTTP 方法与路径，不看请求体：弹不弹必须与「谁来调、调的是哪个
 // 工具」无关，否则换个调用方（网页、脚本、另一个工具）就绕过去了。
@@ -25,14 +25,14 @@ type Rule struct {
 	Describe func(*http.Request) string
 }
 
-// dangerousRules 是危险动作清单，**唯一事实源**。
+// confirmRules 是需确认动作清单，**唯一事实源**。
 //
 // 三类：删除、发邮件、改配置。新增类别的工具（如 delete_agent、delete_doc）
 // 都必须在这里加一条；只加工具不在这里登记，等于这个动作不弹窗就能执行。
 //
 // 与设计文档 docs/plans/2026-03-xx 的约定一致：建任务、改任务、归档邮件、
 // 切分支这类可逆动作不弹——弹多了人会麻，麻了就闭眼点。
-var dangerousRules = []Rule{
+var confirmRules = []Rule{
 	// —— 删除 ——
 	{Method: http.MethodDelete, Path: "/api/tasks/", Title: "删除任务"},
 	// 智能体没有按 id 的 DELETE：删除走 DELETE /api/agents，对象 id 在 JSON 请求体里。
@@ -85,7 +85,7 @@ var dangerousRules = []Rule{
 	{Method: http.MethodPatch, Path: "/api/agents/", Title: "修改智能体配置"},
 }
 
-// Match 判断 method + path 是否命中危险动作清单。
+// Match 判断 method + path 是否命中需确认动作清单。
 //
 // 返回命中的规则；未命中返回 false。
 func Match(method, reqPath string) (Rule, bool) {
@@ -95,7 +95,7 @@ func Match(method, reqPath string) (Rule, bool) {
 	if reqPath != "/" && strings.HasSuffix(reqPath, "/") {
 		cleaned += "/"
 	}
-	for _, rule := range dangerousRules {
+	for _, rule := range confirmRules {
 		if rule.Method != "*" && !strings.EqualFold(rule.Method, method) {
 			continue
 		}
@@ -118,8 +118,8 @@ func Match(method, reqPath string) (Rule, bool) {
 
 // Rules 返回清单副本，供测试与文档核对。
 func Rules() []Rule {
-	out := make([]Rule, len(dangerousRules))
-	copy(out, dangerousRules)
+	out := make([]Rule, len(confirmRules))
+	copy(out, confirmRules)
 	return out
 }
 

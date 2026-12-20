@@ -36,7 +36,7 @@ public final class NativeNotificationPolicy {
     public static boolean isNotifiableSessionStatus(String status) {
         return "completed".equals(status)
                 || "cancelled".equals(status)
-                || "permission_pending".equals(status);
+                || "card_pending".equals(status);
     }
 
     /** task_update statuses that are worth a notification. */
@@ -108,7 +108,7 @@ public final class NativeNotificationPolicy {
         if ("session_update".equals(eventType)) {
             return "completed".equals(status)
                     || "cancelled".equals(status)
-                    || "permission_pending".equals(status);
+                    || "card_pending".equals(status);
         }
         if ("task_update".equals(eventType)) {
             return "completed".equals(status)
@@ -143,7 +143,7 @@ public final class NativeNotificationPolicy {
     /**
      * Whether a live WS event should raise a notification.
      *
-     * permission_pending is never suppressible by the server's read/replay
+     * card_pending is never suppressible by the server's read/replay
      * flags. The server's read gate already exempts it (it is an approval
      * request, not a reply to read), so the flags should never be set for it —
      * but if that ever regressed, suppressing the prompt would block the
@@ -158,7 +158,7 @@ public final class NativeNotificationPolicy {
         if (!isNotifiableEvent(eventType, status)) {
             return false;
         }
-        if ("session_update".equals(eventType) && "permission_pending".equals(status)) {
+        if ("session_update".equals(eventType) && "card_pending".equals(status)) {
             return true;
         }
         if (replayed) {

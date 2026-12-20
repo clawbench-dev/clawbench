@@ -187,7 +187,7 @@ func TestRecordSessionNotification_OnTerminalPush(t *testing.T) {
 	assert.Equal(t, "s1", rows[0].SubjectID)
 }
 
-func TestRecordSessionNotification_PermissionPending(t *testing.T) {
+func TestRecordSessionNotification_CardPending(t *testing.T) {
 	cleanup := notificationWriteTestDB(t)
 	defer cleanup()
 
@@ -201,11 +201,11 @@ func TestRecordSessionNotification_PermissionPending(t *testing.T) {
 	ws.SetManagerForTest(mgr)
 	defer ws.SetManagerForTest(nil)
 
-	EmitSessionEvent("s2", "permission_pending", false, "write_file", `{}`)
+	EmitSessionEvent("s2", "card_pending", false, "write_file", `{}`)
 
 	rows := storedNotifications(t)
 	require.Len(t, rows, 1)
-	assert.Equal(t, ws.StatusPermissionPending, rows[0].EventType)
+	assert.Equal(t, ws.StatusCardPending, rows[0].EventType)
 }
 
 func TestRecordSessionNotification_WSOnlyDoesNotRecord(t *testing.T) {
@@ -375,12 +375,12 @@ func TestSessionRecordSurvivesNilManager(t *testing.T) {
 	ws.SetManagerForTest(nil)
 
 	require.NotPanics(t, func() {
-		EmitSessionEvent("s-nil", "permission_pending", false, "write_file", `{}`)
+		EmitSessionEvent("s-nil", "card_pending", false, "write_file", `{}`)
 	})
 
 	rows := storedNotifications(t)
 	require.Len(t, rows, 1, "recording must not depend on a WS manager")
-	assert.Equal(t, ws.StatusPermissionPending, rows[0].EventType)
+	assert.Equal(t, ws.StatusCardPending, rows[0].EventType)
 }
 
 // TestEmitSessionEvent_NoDBNoManagerDoesNotPanic guards the path that used to
@@ -411,7 +411,7 @@ func TestEmitSessionEvent_NoDBNoManagerDoesNotPanic(t *testing.T) {
 // the notification log pointing at a hidden group MEMBER row.
 //
 // A member's ACP connection is keyed by its MEMBER row id, so the
-// permission_pending callback (cmd/server/main.go) reaches the recorder with a
+// card registry reaches the recorder with a
 // member id. A member row has no title and is hidden from the session list, so
 // clicking such a row opened an empty standalone agent chat instead of the
 // group. The log must always name the group timeline.
@@ -433,7 +433,7 @@ func TestRecordSessionNotification_MemberRowLogsGroup(t *testing.T) {
 
 	ws.SetManagerForTest(nil)
 
-	EmitSessionEvent("mem-1", "permission_pending", false, "write_file", `{}`)
+	EmitSessionEvent("mem-1", "card_pending", false, "write_file", `{}`)
 
 	rows := storedNotifications(t)
 	require.Len(t, rows, 1)

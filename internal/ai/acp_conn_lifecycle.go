@@ -1520,7 +1520,6 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	c.acpSID = "" // cleared on respawn — will be set by ensureAliveWithSession
 	c.alive = true
 	c.aliveNow.Store(true)
-	c.pendingApproval.Store(0)
 	c.lastUsed = time.Now()
 	c.startedAt = time.Now()
 	c.cmdWaitOnce = sync.Once{}

@@ -18,13 +18,15 @@ import (
 	"clawbench/internal/service"
 	"clawbench/internal/testfixtures"
 
+	"clawbench/internal/cardreq"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // ── PendingApproval annotation on ServeSessions GET ────────────────────────
 
-func TestServeSessions_Get_AnnotatesPendingApprovalFromACP(t *testing.T) {
+func TestServeSessions_Get_AnnotatesPendingApprovalFromCardRegistry(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -34,21 +36,14 @@ func TestServeSessions_Get_AnnotatesPendingApprovalFromACP(t *testing.T) {
 	sessionB, err := service.CreateSession(env.ProjectDir, "claude", "B", "claude", "", "default", "chat")
 	require.NoError(t, err)
 
-	// Inject an ACP connection for sessionA with a pending permission entry.
-	mgr := ai.GetACPConnManager()
-	client := ai.NewClawBenchACPClient()
-	conn := &ai.ACPConn{}
-	conn.SetClientForTest(client)
-	conn.SetSessionMappingForTest(sessionA, "acp-session-a")
-	mgr.SetConnForTest(sessionA, conn)
-	t.Cleanup(func() { mgr.CloseConn(sessionA) })
-
-	// Register pending permission keyed on the ACP session ID
-	key := ai.PermissionKey("acp-session-a", "toolcall-x")
-	client.RegisterPendingPermissionForTest(key, &ai.PendingPermissionForTest{
-		SessionID:  "acp-session-a",
-		ToolCallID: "toolcall-x",
+	// A confirm card waiting on sessionA (the registry is the single source for
+	// every producer: MCP tool confirmations and ACP permission requests).
+	cardreq.Default().ResetForTest()
+	t.Cleanup(cardreq.Default().ResetForTest)
+	_, _, err = cardreq.Default().Open(cardreq.OpenRequest{
+		SessionID: sessionA, Tag: "confirm", Title: "删除任务", Channel: "waiter",
 	})
+	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodGet, "/api/ai/sessions", nil)
 	req = withProjectCookie(req, env.ProjectDir)

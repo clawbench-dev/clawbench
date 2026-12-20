@@ -321,7 +321,7 @@
         <template v-if="isSuppressedAskCard(bi)"></template>
         <!-- Inline-declared tools: unified interactive card (status strip + body
              in one box). Either a built-in declaration (AskUserQuestion /
-             PermissionApproval — drawn as HTML) or an app's `toolRenderers[]`
+             AskUserQuestion — drawn as HTML) or an app's `toolRenderers[]`
              entry that asked for `inline` (its body is the app's module). A
              permission request that has already been answered (approved or
              denied) drops to the normal pill below — it needs no buttons and
@@ -330,7 +330,7 @@
              `inline` is the DECLARATION's presentation, not a name list: the
              single resolution entry in utils/renderers.ts is the only place
              that says how a tool appears (design: 「呈现方式」「解析与优先级」). -->
-        <div v-else-if="isInlinePresentationTool(block.name) && !isPermissionResolved(block)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
+        <div v-else-if="isInlinePresentationTool(block.name)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
           <div class="chat-card-strip" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
             <component :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ unifiedCardTitle(block.name, block.input, block.display_name) }}</span>
@@ -363,7 +363,7 @@
           </div>
         </div>
         <template v-else>
-          <div :ref="(el) => setSubagentPillRef(subagentGroupKey(bi, block), el)" class="chat-tool-call chat-run-head" :class="{ done: block.done, 'chat-tool-call-group': hasSubagentGroup(block), 'chat-tool-call-group-open': hasSubagentGroup(block) && isSubagentGroupOpen(bi, block) }" :data-category="getToolIcon(block.name).category" :data-permission-result="permissionResult(block) || undefined" :style="memberPillStyle(block)" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
+          <div :ref="(el) => setSubagentPillRef(subagentGroupKey(bi, block), el)" class="chat-tool-call chat-run-head" :class="{ done: block.done, 'chat-tool-call-group': hasSubagentGroup(block), 'chat-tool-call-group-open': hasSubagentGroup(block) && isSubagentGroupOpen(bi, block) }" :data-category="getToolIcon(block.name).category" :style="memberPillStyle(block)" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
             <!-- A team member's card wears the team glyph, exactly like the
                  member fallback group header below. Two paths render the same
                  member, so they must look identical: before this, the card
@@ -378,7 +378,6 @@
             <span v-if="pillSummary(block)" class="tool-summary">{{ pillSummary(block) }}</span>
             <!-- Answered permission: an explicit allowed / rejected badge, so the
                  two read differently at a glance and without relying on hue. -->
-            <span v-if="permissionResultLabel(block)" class="permission-pill-result" :class="'is-' + permissionResult(block)">{{ permissionResultLabel(block) }}</span>
             <!-- Sub-agent: step count + expand/collapse toggle live IN the pill,
                  so the Agent call and its sub-agent work are one row instead of
                  two stacked bars showing the same name. -->
@@ -598,7 +597,7 @@ import { buildToolCallGroups, type ToolCallGroup } from '@/utils/toolCallGroups'
 import { isToolInterrupted } from '@/utils/toolStatus'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { recordSlowOp } from '@/utils/jankMonitor.ts'
-// Footer pill buttons (.fbtn) — the PermissionApproval card buttons share this
+// Footer pill buttons (.fbtn) — the ask card buttons share this
 // language, so the styles must be present wherever the chat surfaces render.
 import '@/assets/modal-footer-btn.css'
 import {
@@ -702,14 +701,14 @@ const inlineWasRunning = new Set<string>()
  * Whether this inline tool block still needs its detail record.
  *
  * Interactive platform cards keep their whole payload on the block by contract
- * (AskUserQuestion / PermissionApproval survive slim serialization with `input`
+ * (AskUserQuestion survives slim serialization with `input`
  * inline, and their outcome — "Approved" / "Cancelled" — is settled locally), so
  * they never need the record. Everything else does when the block carries no
  * input, which is exactly the slim shape.
  */
 function needsToolDetail(block: any): boolean {
   const name = String(block?.name || '')
-  if (isAskQuestion(name) || isPermissionApproval(name)) return false
+  if (isAskQuestion(name)) return false
   const input = block?.input
   return !(input && typeof input === 'object' && Object.keys(input).length > 0)
 }
@@ -848,62 +847,6 @@ function isLiveElicitationAsk(block: any) {
   return block?.type === 'tool_use' && isAskQuestion(block.name || '') && !!block?.input?.elicitationId
 }
 
-/** True when the tool is PermissionApproval (case-insensitive). */
-function isPermissionApproval(name: string) {
-  return (name || '').toLowerCase() === 'permissionapproval'
-}
-
-/**
- * Whether a PermissionApproval request has already been answered — approved,
- * auto-approved, or denied — so it can collapse into a normal tool pill and
- * fold into the compact tool run. Only a request still waiting for the user
- * keeps the standalone card with its buttons.
- *
- * `done` alone is not enough: cleanup/timeout marks a block done without a real
- * answer, and that must stay a card (it still shows its options). A real answer
- * always carries `output` ("Approved" / "Cancelled"), and auto-approve is the
- * other settled shape (no user answer will ever arrive).
- */
-function isPermissionResolved(block: any): boolean {
-  if (block?.type !== 'tool_use' || !isPermissionApproval(block.name || '')) return false
-  if (block.input?.autoApproved === true) return true
-  return !!(block.done && block.output)
-}
-
-/**
- * Whether a PermissionApproval was DENIED (the user rejected it).
- *
- * Denied requests collapse like approved ones, but they are not a tool
- * FAILURE: the command never ran because the user said no. They must be kept
- * out of the compact run's "N failed" count, or the row would claim a failure
- * that never happened.
- */
-function isDeniedPermission(block: any): boolean {
-  if (block?.type !== 'tool_use' || !isPermissionApproval(block.name || '')) return false
-  return !!(block.done && block.output && block.status === 'error')
-}
-
-/**
- * Result of an answered permission request, for the collapsed pill's badge:
- * `'approved'` (including auto-approved) or `'denied'`; `''` while it still
- * needs an answer (the card, not a pill, is shown then).
- */
-function permissionResult(block: any): 'approved' | 'denied' | '' {
-  if (!isPermissionResolved(block)) return ''
-  return isDeniedPermission(block) ? 'denied' : 'approved'
-}
-
-/** Localized badge text for a resolved permission, so an allowed request and a
- *  rejected one read differently even for someone who cannot use hue. */
-function permissionResultLabel(block: any): string {
-  const result = permissionResult(block)
-  if (result === 'denied') return t('tool.permission.denied')
-  if (result === 'approved') {
-    return block.input?.autoApproved === true ? t('tool.permission.autoApproved') : t('tool.permission.approved')
-  }
-  return ''
-}
-
 /**
  * The resolution in force for a tool call: an app's declared renderer, a
  * built-in declaration, or null. ONE entry point (design: 「解析与优先级」) —
@@ -926,7 +869,7 @@ function toolRenderFor(name: string) {
  * Asked of the resolution, never of a list of names: the declaration is the
  * only place that says how something appears (design: 「呈现方式」). A `tool:`
  * binding defaults to `expand`, so only a declaration that says `inline` lands
- * here — today AskUserQuestion and PermissionApproval, plus any app that
+ * here — today AskUserQuestion, plus any app that
  * declared `presentation: "inline"` for one of its own MCP tools.
  */
 function isInlinePresentationTool(name: string): boolean {
@@ -1044,7 +987,6 @@ function toolRenderItem(block: any, bi?: number) {
  *  card strip announces the request ("Permission Request") while the body
  *  details the requesting tool + target command/file. */
 function unifiedCardTitle(name: string, input: any, displayName?: string) {
-  if (isPermissionApproval(name)) return t('tool.permission.title')
   return toolDisplayName(name, input, displayName)
 }
 
@@ -1126,7 +1068,7 @@ function handleToolClick(block: any, blockKeyStr: string, blockIdx: number) {
   // answered permission pill is a normal tool pill now, so clicking it opens
   // the detail drawer instead (a pending request keeps the card and its no-op
   // toggle).
-  if (isInlinePresentationTool(block?.name || '') && !isPermissionResolved(block)) {
+  if (isInlinePresentationTool(block?.name || '')) {
     emit('toggle-tool', blockKeyStr)
     return
   }
@@ -1926,15 +1868,12 @@ function stableBlockKey(bi: number, block: any) {
 // into ONE row that reports the count; clicking it unfolds the run in place.
 //
 // What must never fold:
-//  * an UNANSWERED interactive card (AskUserQuestion / PermissionApproval) —
-//    the user has to answer it;
+//  * an UNANSWERED interactive card (AskUserQuestion) — the user has to
+//    answer it;
 //  * an Agent card hosting a sub-agent group — it already has its own fold and
 //    its step count is the only sign of what the sub-agent did;
 //  * anything the member fallback group replaced with its own header.
 //
-// A PermissionApproval that has already been answered (approved or denied) is
-// NOT in that list: it is settled work like any other tool call, so it folds
-// into the run. Only requests still waiting for an answer stay standalone.
 function isFoldableTool(block: any, bi: number): boolean {
   // A card is content the model wrote, not a tool call: never fold it into
   // the "N steps" run.
@@ -1943,7 +1882,7 @@ function isFoldableTool(block: any, bi: number): boolean {
   if (isChildBlock(block)) return false
   if (memberGroupNameOf(block)) return false
   if (isSuppressedAskCard(bi)) return false
-  if (isInlinePresentationTool(block.name) && !isPermissionResolved(block)) return false
+  if (isInlinePresentationTool(block.name)) return false
   if (hasSubagentGroup(block)) return false
   if (getToolIcon(block.name).category === 'agent') return false
   return true
@@ -1977,9 +1916,7 @@ const toolGroups = computed(() => {
     // instead of in the row on every streamed frame.
     displayName: (block) => toolDisplayName(block.name, block.input, block.display_name),
     summarize: (block) => cardSummary(block),
-    // A denied permission carries status 'error' but is not a failure — the
-    // user rejected it, the command never ran. Keep it out of "N failed".
-    isFailure: (block) => block?.status === 'error' && !isDeniedPermission(block),
+    isFailure: (block) => block?.status === 'error',
   })
 })
 
@@ -2379,7 +2316,6 @@ function handleToolDetailClick(event: Event) {
   const el = event.currentTarget as HTMLElement | null
   const toolName = el?.dataset?.toolName
   if (toolName && handleToolAction(toolName, event as any, emit as any)) {
-    if (isPermissionApproval(toolName)) settlePermissionFromClick(el, event)
     return
   }
   // Allow file-open buttons, file-path spans, commit-hash elements, and table rows to bubble
@@ -2388,33 +2324,6 @@ function handleToolDetailClick(event: Event) {
     return
   }
   event.stopPropagation()
-}
-
-/**
- * Settle the permission block the moment the user answers it, so the card
- * collapses into its pill immediately (approved → green badge, denied → red).
- *
- * The server's tool_result frame carries no `output` (toolResultPayload omits
- * it for every tool), so the live block would only ever learn `done = true` and
- * `isPermissionResolved` would stay false — the card would sit there until a
- * reload re-read the DB block, which DOES carry the output. The action handler
- * only paints the DOM, so the block itself has to be updated here.
- *
- * A failed POST leaves this optimistic state; that matches the existing
- * optimistic button text, and the next reload reconciles with the server.
- */
-function settlePermissionFromClick(cardEl: HTMLElement | null, event: Event) {
-  const btn = (event.target as HTMLElement | null)?.closest?.('.permission-btn') as HTMLElement | null
-  if (!btn) return
-  const id = cardEl?.dataset?.toolCallId
-  if (!id) return
-  const block = props.blocks.find((b) => b?.type === 'tool_use' && b.id === id)
-  if (!block) return
-  const kind = btn.dataset?.kind || ''
-  const denied = kind === 'reject_once' || kind === 'reject_always'
-  block.done = true
-  block.status = denied ? 'error' : 'success'
-  block.output = denied ? 'Cancelled' : 'Approved'
 }
 
 function handleToolDetailInput(event: Event) {
@@ -5026,108 +4935,6 @@ onUnmounted(() => {
   border-radius: var(--radius-xs);
   font-family: var(--font-mono);
   line-height: var(--line-height-normal);
-}
-
-/* ── PermissionApproval card (body inside the unified inline card) ── */
-.content-blocks .tool-detail .permission-approval-view {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.content-blocks .tool-detail .permission-team-member {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-secondary);
-  margin-bottom: var(--space-2);
-}
-
-.content-blocks .tool-detail .permission-team-member__dot {
-  width: calc(8 * var(--dp));
-  height: calc(8 * var(--dp));
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.content-blocks .tool-detail .permission-tool-name {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  letter-spacing: calc(0.2 * var(--dp));
-  text-transform: uppercase;
-}
-
-.content-blocks .tool-detail .permission-tool-detail {
-  display: flex;
-  flex-direction: column;
-  /* No gap: the label is a TAB sitting directly on top of the command box.
-     A gap here would detach it from the box's top border. */
-  gap: 0;
-  min-width: 0;
-}
-
-/* The label is a TAB, not a free-floating chip: it sits directly on top of the
-   command box, flush with its left edge, rounded on top and SQUARE on the
-   bottom. It deliberately has NO bottom border — the command box's own top
-   border is its bottom edge, so all four sides of the box stay intact and the
-   label's left border lines up with the box's as one continuous line.
-   The background must be an OPAQUE mix against the surface behind the label
-   (--bg-primary is the inline card's background) — `transparent` would let the
-   card show through and break the "attached" read. */
-.content-blocks .tool-detail .permission-detail-label {
-  align-self: flex-start;
-  font-size: var(--font-size-2xs);
-  padding: 1px var(--space-3);
-  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
-  /* Must match the command box's border exactly (same mix) so the two left
-     borders read as one line. */
-  border: 1px solid color-mix(in srgb, var(--tool-accent, #eab308) 14%, var(--border-color));
-  border-bottom: none;
-  background: color-mix(in srgb, var(--tool-accent, #eab308) 16%, var(--bg-primary));
-  color: #b45309;
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: calc(0.4 * var(--dp));
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .permission-detail-label {
-  background: color-mix(in srgb, #fbbf24 18%, var(--bg-primary));
-  color: #fbbf24;
-}
-
-.content-blocks .tool-detail .permission-tool-detail code {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-normal);
-  color: var(--text-primary);
-  background: var(--bg-tertiary);
-  border: 1px solid color-mix(in srgb, var(--tool-accent, #eab308) 14%, var(--border-color));
-  /* Sharp, hard corners — terminal-like command block. */
-  border-radius: 0;
-  padding: calc(5 * var(--dp)) var(--space-4);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-}
-
-.content-blocks .tool-detail .permission-options {
-  display: flex;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-/* Permission buttons reuse the shared footer pill colour language (.fbtn /
-   .fbtn-success / .fbtn-danger from modal-footer-btn.css) but drop the pill
-   shape for a plain rounded-rect (radius matches the ask-question option
-   blocks in the same card). Only the interaction-state keep-alive stays here. */
-.content-blocks .tool-detail .permission-options .permission-btn {
-  padding: 0 calc(14 * var(--dp));
-  border-radius: var(--radius-sm);
 }
 
 /* ── Integrated button group (opt-in via .permission-btn-group) ──
