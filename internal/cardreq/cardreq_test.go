@@ -212,3 +212,91 @@ func TestPendingSessionIDs(t *testing.T) {
 		t.Fatalf("PendingBySession(s1) = %d", got)
 	}
 }
+
+// 「先弹最早的那张卡」必须真的按登记先后：卡片 id 是随机十六进制（card-req-…）
+// 或工具调用 id（perm_…），按 id 排序等于随机排序，弹层会跳到另一张、把等得最久
+// 的那张藏起来。
+func TestPendingBySessionOrdersByRegistrationNotCardID(t *testing.T) {
+	r := NewRegistry()
+	// 登记顺序是 card-b, card-a, card-d —— 字典序最小的 card-a 在中间。
+	order := []string{"card-b", "card-a", "card-d"}
+	for _, id := range order {
+		if _, _, err := r.Open(OpenRequest{SessionID: "s1", CardID: id, Tag: "confirm"}); err != nil {
+			t.Fatalf("Open(%s): %v", id, err)
+		}
+	}
+
+	got := cardIDs(r.PendingBySession("s1"))
+	if len(got) != len(order) {
+		t.Fatalf("PendingBySession = %v, want %v", got, order)
+	}
+	for i, want := range order {
+		if got[i] != want {
+			t.Fatalf("PendingBySession = %v, want registration order %v", got, order)
+		}
+	}
+
+	// 最早的结清后，队头换成第二早的（顺序不随地图遍历变化）。
+	if err := r.Settle("s1", "card-b", nil); err != nil {
+		t.Fatalf("Settle: %v", err)
+	}
+	got = cardIDs(r.PendingBySession("s1"))
+	if len(got) != 2 || got[0] != "card-a" || got[1] != "card-d" {
+		t.Fatalf("PendingBySession after settle = %v, want [card-a card-d]", got)
+	}
+}
+
+// CancelBySessionSince 只收掉窗口内登记的卡：turns 并行跑在同一条时间线上时，
+// 别人在我开始之前登记的卡不是我的。
+func TestCancelBySessionSinceLeavesEarlierCards(t *testing.T) {
+	r := NewRegistry()
+	_, earlierCh, err := r.Open(OpenRequest{SessionID: "s1", CardID: "earlier", Tag: "confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor := r.Seq()
+	_, ownCh, err := r.Open(OpenRequest{SessionID: "s1", CardID: "own", Tag: "confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if n := r.CancelBySessionSince("s1", floor); n != 1 {
+		t.Fatalf("CancelBySessionSince = %d, want 1", n)
+	}
+	select {
+	case out := <-ownCh:
+		if out.State != StateCancelled {
+			t.Fatalf("own outcome = %+v, want cancelled", out)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("this window's card sent no outcome")
+	}
+	select {
+	case out := <-earlierCh:
+		t.Fatalf("a card registered before the window must survive, got %+v", out)
+	default:
+	}
+	if _, ok := r.Pending("s1", "earlier"); !ok {
+		t.Fatal("the earlier card is gone")
+	}
+	if _, ok := r.Pending("s1", "own"); ok {
+		t.Fatal("the card in the window is still pending")
+	}
+
+	// seq 0 = 该会话的全部卡（CancelBySession 的老语义）。
+	_, _, _ = r.Open(OpenRequest{SessionID: "s1", CardID: "later", Tag: "confirm"})
+	if n := r.CancelBySessionSince("s1", 0); n != 2 {
+		t.Fatalf("CancelBySessionSince(s1, 0) = %d, want 2", n)
+	}
+	if r.HasPending("s1") {
+		t.Fatal("seq 0 must close every card of the session")
+	}
+}
+
+func cardIDs(cards []PendingCard) []string {
+	out := make([]string, 0, len(cards))
+	for _, c := range cards {
+		out = append(out, c.CardID)
+	}
+	return out
+}

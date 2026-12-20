@@ -209,14 +209,24 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 // UnregisterSession removes the StreamEvent channel for an ACP session.
 // Must be called after the Prompt for this session completes.
 //
-// Pending permission requests are deliberately NOT cancelled here: a prompt
-// turn can end while a permission request is still pending (observed when the
-// agent ends its turn right after issuing session/request_permission — an ACP
-// protocol violation). Cancelling on unregister would make the frontend
-// approval card un-respondable ("no pending permission found"), stranding the
-// user. The permission is kept so the user can still approve/reject; it is
-// cleaned up automatically when the agent connection dies (RequestPermission's
-// ctx is the SDK inboundCtx, which is cancelled on connection shutdown).
+// A permission card that is still waiting for the user is NOT closed here, and
+// the reason is NOT the old one. This function used to leave it pending
+// deliberately, so the user could still approve/reject a request whose turn had
+// already ended. That reasoning is wrong: the turn ends because the Prompt RPC
+// returned, which means the agent has stopped waiting for the answer. An
+// approval given afterwards goes nowhere — the request it answers is gone — so
+// "still answerable" was never true. All it did was strand the card: the
+// session list's shield stayed lit, PendingSessionIDs kept reporting a wait
+// that could not end, and RequestPermission's goroutine stayed blocked on the
+// card's outcome channel for the life of the connection (the trigger is an
+// agent that ends its turn right after sending session/request_permission —
+// a protocol violation — or a turn the user cancelled).
+//
+// The card is closed where every other producer's card is closed: at the end of
+// the turn, by the service layer's turn wrap-up (internal/service/run_turn.go
+// cancelTurnCards → cardreq.CancelBySessionSince). One owner for "the turn is
+// over", independent of which producer opened the card — doing it per producer
+// here is exactly how the permission card slipped through.
 func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
 	// The pump is drained OUTSIDE the client lock: draining can wait for the
 	// consumer, and holding c.mu through that would block every other session's

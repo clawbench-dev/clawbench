@@ -200,6 +200,11 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 	})
 	result := executor.RunWithChannel(replayFirstBackgroundEvent(ctx, first, events))
 	result = executor.Finalize(result, nil)
+	// This turn is over too. An adopted turn claims the session (the group
+	// timeline for a member) for its whole life and has not released it yet, so
+	// no other turn can be opening a card here: close every card the session has
+	// pending (seq 0), including one registered just before the claim was taken.
+	cancelTurnCards(sessionID, 0)
 
 	// Retire BEFORE the terminal event, mirroring the interactive path
 	// (handler/chat.go markDoneAndSendFinal): a client that reloads on the

@@ -94,6 +94,10 @@ type entry struct {
 	card  PendingCard
 	out   chan Outcome
 	timer *time.Timer
+	// seq is the registration order, handed out under the registry lock. The
+	// card id cannot serve as an order (it is random hex or a tool call id),
+	// and the UI shows the oldest waiting card first.
+	seq uint64
 }
 
 // Registry tracks pending answerable cards.
@@ -103,6 +107,9 @@ type Registry struct {
 	now     func() time.Time
 	onEvent []func(Event)
 	onOpen  []func(PendingCard)
+	// nextSeq is the number the next opened card receives. Monotonic, never
+	// reused, and only ever read/written under mu.
+	nextSeq uint64
 	closed  bool
 }
 
@@ -187,6 +194,8 @@ func (r *Registry) Open(req OpenRequest) (string, <-chan Outcome, error) {
 		r.mu.Unlock()
 		return "", nil, ErrDuplicateCard
 	}
+	e.seq = r.nextSeq
+	r.nextSeq++
 	r.entries[k] = e
 	if !req.ExpiresAt.IsZero() {
 		delay := req.ExpiresAt.Sub(r.now())
@@ -263,10 +272,23 @@ func (r *Registry) Cancel(sessionID, cardID string) bool {
 // CancelBySession cancels every pending card of a session (the turn ended or
 // was cancelled). It returns how many cards were closed.
 func (r *Registry) CancelBySession(sessionID string) int {
+	return r.CancelBySessionSince(sessionID, 0)
+}
+
+// CancelBySessionSince cancels the session's pending cards that were registered
+// at or after sequence number seq, returning how many were closed. seq 0 means
+// "every card of this session", which is what CancelBySession asks for.
+//
+// The lower bound is what lets one piece of work clean up only after itself.
+// Take the number with Seq() when the work starts and hand it back when the
+// work ends: one group chat runs several members' turns in parallel on the SAME
+// timeline session, and a card a sibling member opened before this turn began
+// belongs to that sibling, not to us.
+func (r *Registry) CancelBySessionSince(sessionID string, seq uint64) int {
 	r.mu.Lock()
 	keys := make([]string, 0)
 	for k, e := range r.entries {
-		if e.card.SessionID == sessionID {
+		if e.card.SessionID == sessionID && e.seq >= seq {
 			keys = append(keys, k)
 		}
 	}
@@ -278,6 +300,16 @@ func (r *Registry) CancelBySession(sessionID string) int {
 		}
 	}
 	return n
+}
+
+// Seq returns the registry's current sequence number: the value the next opened
+// card will be given. Callers that own a bounded piece of work (one turn) read
+// it when the work starts and pass it to CancelBySessionSince when the work
+// ends, so the cleanup closes only the cards that work could have opened.
+func (r *Registry) Seq() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.nextSeq
 }
 
 // Close cancels every pending card and refuses new opens (server shutdown).
@@ -305,18 +337,27 @@ func (r *Registry) Pending(sessionID, cardID string) (PendingCard, bool) {
 	return e.card, true
 }
 
-// PendingBySession lists a session's pending cards, ordered by card id so the
-// caller gets a deterministic answer.
+// PendingBySession lists a session's pending cards, oldest waiting first.
+//
+// The order is registration order, not card id. The id is a random hex string
+// ("card-req-…") or a tool call id ("perm_…"), so sorting by it is effectively
+// a random order — and the chat panel's dialog overlay shows cards[0] as "the
+// card waiting now", which made the shown card jump around and could hide the
+// one that had been waiting longest.
 func (r *Registry) PendingBySession(sessionID string) []PendingCard {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]PendingCard, 0)
+	entries := make([]*entry, 0)
 	for _, e := range r.entries {
 		if e.card.SessionID == sessionID {
-			out = append(out, e.card)
+			entries = append(entries, e)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CardID < out[j].CardID })
+	sort.Slice(entries, func(i, j int) bool { return entries[i].seq < entries[j].seq })
+	out := make([]PendingCard, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.card)
+	}
 	return out
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/cardreq"
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/summarize"
 	"clawbench/internal/ws"
@@ -171,6 +172,10 @@ type activeTurn struct {
 	runResult  RunResult
 	spec       TurnSpec
 	earlyFails TurnResult
+	// cardSeqFloor is the card registry's sequence number when the turn
+	// started: cards registered at or after it are the ones this turn could
+	// have opened (see cancelTurnCards).
+	cardSeqFloor uint64
 }
 
 // started reports whether the turn got as far as running the event loop. A turn
@@ -285,7 +290,15 @@ func runTurnStart(spec TurnSpec) *activeTurn {
 	// classification reads turnCtx.Err() to tell a user cancel from a normal
 	// finish, so cancelling before that read would misreport every turn as
 	// cancelled. Callers release it via activeTurn.release().
-	at := &activeTurn{turnCtx: turnCtx, turnCancel: turnCancel, spec: spec}
+	//
+	// cardSeqFloor is taken before anything can run, because the cards this
+	// turn owns are exactly the ones registered after this point.
+	at := &activeTurn{
+		turnCtx:      turnCtx,
+		turnCancel:   turnCancel,
+		spec:         spec,
+		cardSeqFloor: cardreq.Default().Seq(),
+	}
 
 	agentID := ResolveAgentID(spec.SessionID, spec.AgentID)
 
@@ -415,6 +428,11 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 		finalizeCh = nil
 	}
 	at.runResult = at.executor.Finalize(at.runResult, finalizeCh)
+	// The turn is over on this session, and this is the one place where that
+	// becomes true for every runTurn caller (interactive, group member,
+	// scheduler, queue/push, selftest, voice). Close the cards it left waiting
+	// for an answer — see cancelTurnCards.
+	cancelTurnCards(at.spec.SessionID, at.cardSeqFloor)
 	emitDrainEvent(at.spec.effectiveTimelineSessionID(), ai.StreamEvent{Type: contentKeyMetadata, Meta: at.runResult.Metadata})
 	// Hand the client the row's FINAL content before the terminal event.
 	//
@@ -517,6 +535,50 @@ func (s TurnSpec) effectiveTimelineSessionID() string {
 		return s.TimelineSessionID
 	}
 	return s.SessionID
+}
+
+// cancelTurnCards closes the answerable cards a finished turn left waiting for
+// the user, and returns how many it closed.
+//
+// Why the turn owns this: a card's producer blocks on the user (an ACP
+// permission request, a blocking elicitation, an MCP tool confirmation), and
+// several of them register with NO deadline. Once the turn is over, the one
+// caller that could act on the answer is gone — the ACP Prompt RPC returned, the
+// agent gave up on the request — so the card can only linger: the session list
+// keeps its shield lit, PendingSessionIDs keeps reporting the session as
+// waiting, and the waiter goroutine stays blocked on a channel nothing will
+// write meaningfully to. Answering it later has no effect, so leaving it
+// answerable is not a kindness, it just hides that it is already dead. The
+// observed trigger is an agent that ends its turn right after sending
+// session/request_permission (an ACP protocol violation).
+//
+// sessionID is resolved with the SAME function the producers used when they
+// registered (internal/ai's resolveTimelineSession, wired at startup to
+// ResolveGroupTimelineID): in a group chat a member's card is registered on
+// the GROUP timeline, so cancelling the member row's own id would match
+// nothing.
+//
+// sinceSeq is the registry sequence number taken when the turn started, and
+// only cards registered at or after it are closed. That window exists for the
+// group timeline, which runs several members' turns in parallel: a sibling's
+// card that was already waiting when this turn began is not ours to kill. A
+// session nobody shares (an ordinary chat) has no sibling to protect, so every
+// pending card of it is swept — that also clears a card that slipped in after
+// the previous turn's cleanup ran (an ACP permission request dispatched a
+// moment after the prompt it belongs to had already returned), which would
+// otherwise never be cleaned by anybody.
+//
+// Call it synchronously as the turn ends, while nothing else can open a card
+// on the same session yet; a card the NEXT turn opens must not be swept up.
+func cancelTurnCards(sessionID string, sinceSeq uint64) int {
+	if sessionID == "" {
+		return 0
+	}
+	session := ResolveGroupTimelineID(sessionID)
+	if session == sessionID {
+		sinceSeq = 0
+	}
+	return cardreq.Default().CancelBySessionSince(session, sinceSeq)
 }
 
 // Turn-activity counters. TEST SEAM, not application state.
