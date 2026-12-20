@@ -30,6 +30,7 @@ const { mockGitFetch, mockNavigateToCommit, mockHandleDrillBackToCommits, mockRe
 // the right source. The helper's own event contract is covered in
 // useFilePathAnnotation.test.ts.
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
+  registerWorktreeCacheClearter: () => {},
   revealInFileManager: mockRevealInFileManager,
 }))
 

@@ -69,6 +69,7 @@ const toastShow = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: toastShow }) }))
 
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({
     verifyFilePaths: vi.fn(),
     openFilePath: vi.fn(),

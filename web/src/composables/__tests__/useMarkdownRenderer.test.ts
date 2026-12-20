@@ -84,6 +84,7 @@ vi.mock('@/utils/attachSvg', () => ({
 }))
 
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   annotateFilePaths: (html: string) => ({ html, detectedPaths: [] }),
   annotateFilePathsIn: () => [],
   useFilePathAnnotation: () => ({ verifyFilePaths: vi.fn(), openFilePath: vi.fn() }),

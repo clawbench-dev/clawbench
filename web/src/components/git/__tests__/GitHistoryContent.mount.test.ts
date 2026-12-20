@@ -32,6 +32,7 @@ const { mockLoadGitBranch, mockGitFetch, mockGitState, mockRevealInFileManager }
 // *which* helper it calls and with what source — the helper's own event
 // contract is covered in useFilePathAnnotation.test.ts.
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
+  registerWorktreeCacheClearter: () => {},
   revealInFileManager: mockRevealInFileManager,
 }))
 // gitFetch is what GitHistoryContent actually uses for its git API calls

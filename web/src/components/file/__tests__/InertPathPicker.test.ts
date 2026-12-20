@@ -16,6 +16,7 @@ vi.mock('@/utils/appLog', () => ({
 
 const mockOpenFilePath = vi.fn().mockResolvedValue(true)
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   openFilePath: (...args: unknown[]) => mockOpenFilePath(...args),
 }))
 

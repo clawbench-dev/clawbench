@@ -16,6 +16,7 @@ vi.mock('@/components/common/LoadingIndicator.vue', () => ({
 }))
 
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
+  registerWorktreeCacheClearter: () => {},
   openFilePath: vi.fn(),
 }))
 

@@ -63,6 +63,7 @@ vi.mock('@/composables/useTextSelection.ts', () => ({
   useTextSelectionActive: () => ({ active: ref(false) }),
 }))
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({ openFilePath: vi.fn(), readLineTargetFromEl: vi.fn() }),
 }))
 vi.mock('@/composables/useCodeBlockHeader.ts', () => ({

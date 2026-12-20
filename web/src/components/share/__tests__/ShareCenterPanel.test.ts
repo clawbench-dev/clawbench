@@ -34,7 +34,7 @@ vi.mock('@/composables/useDialog', () => ({ useDialog: () => ({ confirm: h.confi
 vi.mock('@/utils/clipboard', () => ({ copyText: (t: string, ok?: () => void) => { h.copyText(t); ok?.() } }))
 vi.mock('@/utils/externalLink', () => ({ openExternalUrl: (u: string) => h.openExternalUrl(u) }))
 vi.mock('@/utils/appLog', () => ({ appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() } }))
-vi.mock('@/composables/useFilePathAnnotation', () => ({ openFilePath: h.openFilePath }))
+vi.mock('@/composables/useFilePathAnnotation', () => ({ registerWorktreeCacheClearter: () => {}, openFilePath: h.openFilePath }))
 // Only the network call is stubbed: `directDownloadUrl` is pure and is the
 // thing under test in the direct-link case below.
 vi.mock('@/composables/useShareLinks', async (importOriginal) => ({

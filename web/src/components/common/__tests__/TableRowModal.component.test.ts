@@ -37,6 +37,7 @@ vi.mock('@/composables/useLocale', () => ({
 }))
 
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
+  registerWorktreeCacheClearter: () => {},
   openFilePath: mockOpenFilePath,
   readLineTargetFromEl: (el: Element) => {
     const startAttr = el.getAttribute('data-line-start')

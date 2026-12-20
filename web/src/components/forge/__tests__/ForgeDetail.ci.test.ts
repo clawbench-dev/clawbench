@@ -66,6 +66,7 @@ vi.mock('@/composables/useMarkdownRenderer', () => ({
   renderMarkdown: () => ({ html: '', detectedPaths: [], detectedSHAs: [] }),
 }))
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({
     verifyFilePaths: vi.fn(),
     openFilePath: vi.fn(),

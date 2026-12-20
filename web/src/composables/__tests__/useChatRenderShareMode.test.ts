@@ -30,6 +30,7 @@ vi.mock('@/composables/useMarkdownRenderer', () => ({
 }))
 
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({ verifyFilePaths: vi.fn() }),
 }))
 vi.mock('@/composables/useCommitHashAnnotation', () => ({

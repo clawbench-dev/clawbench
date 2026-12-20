@@ -20,6 +20,7 @@ vi.mock('@/composables/useDoubleClickCopy', () => ({
 }))
 
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({ openFilePath: vi.fn() }),
   openFilePath: vi.fn(),
 }))

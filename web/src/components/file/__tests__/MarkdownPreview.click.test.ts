@@ -39,6 +39,7 @@ vi.mock('@/composables/useQuoteQuestion.ts', () => ({
 }))
 
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({
     verifyFilePaths: vi.fn(),
     resolveRelativePath: vi.fn((href) => href),

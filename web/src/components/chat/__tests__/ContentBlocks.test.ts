@@ -69,6 +69,7 @@ const { mockVerifyFilePaths, mockVerifyCommitHashes, mockInvalidateNegativePathC
   mockInvalidateNegativePathCache: vi.fn(),
 }))
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({ verifyFilePaths: mockVerifyFilePaths }),
   verifyFilePaths: mockVerifyFilePaths,
   invalidateNegativePathCache: mockInvalidateNegativePathCache,
