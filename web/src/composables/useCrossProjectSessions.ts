@@ -55,7 +55,7 @@ export interface CrossProjectSession {
   /** Active-member preview for a group row (see model.GroupMemberPreview). */
   groupMembers?: GroupMemberPreview[]
   running: boolean
-  pendingApproval: boolean
+  pendingCard: boolean
   unreadCount: number
   updatedAt: string
 }
@@ -131,7 +131,7 @@ function toSession(raw: Record<string, unknown>): CrossProjectSession {
       ? (raw.groupMembers as GroupMemberPreview[])
       : undefined,
     running: !!raw.running,
-    pendingApproval: !!raw.pendingApproval,
+    pendingCard: !!raw.pendingCard,
     unreadCount: Number(raw.unreadCount ?? 0),
     updatedAt: String(raw.updatedAt ?? ''),
   }

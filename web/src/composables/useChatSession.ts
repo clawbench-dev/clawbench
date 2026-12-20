@@ -39,7 +39,7 @@ let _sessionsLoadPromise: Promise<void> | null = null
  * Signature of the per-session unread/pending badges from the last completed
  * load, used to decide whether `sessionListVersion` must be bumped.
  *
- * Rows render their own `unreadCount`/`pendingApproval`, so a change to either
+ * Rows render their own `unreadCount`/`pendingCard`, so a change to either
  * must refresh the list even when the aggregate unread count is unchanged
  * (one session read while another becomes unread). `null` means "no completed
  * load yet", which forces a bump on the first one.
@@ -106,9 +106,9 @@ export async function loadSessionsOnce(): Promise<void> {
       const res = await fetch('/api/ai/sessions')
       if (res.ok) {
         const data = await res.json()
-        const sessions: Array<{ running?: boolean; unreadCount?: number; pendingApproval?: boolean; id: string }> = data.sessions || []
+        const sessions: Array<{ running?: boolean; unreadCount?: number; pendingCard?: boolean; id: string }> = data.sessions || []
         const unreadCount = sessions.filter(s =>
-          (s.unreadCount! > 0 || s.pendingApproval) && s.id !== identity.currentSessionId.value
+          (s.unreadCount! > 0 || s.pendingCard) && s.id !== identity.currentSessionId.value
         ).length
         // Capture the previous values before writing, so we can tell whether
         // anything actually changed.
@@ -126,7 +126,7 @@ export async function loadSessionsOnce(): Promise<void> {
         // session marked read while another becomes unread. Comparing only the
         // total would leave those badges stale.
         const badgeSignature = sessions
-          .map(s => `${s.id}:${s.unreadCount || 0}:${s.pendingApproval ? 1 : 0}`)
+          .map(s => `${s.id}:${s.unreadCount || 0}:${s.pendingCard ? 1 : 0}`)
           .join(',')
         const badgesChanged = badgeSignature !== _lastBadgeSignature
         _lastBadgeSignature = badgeSignature

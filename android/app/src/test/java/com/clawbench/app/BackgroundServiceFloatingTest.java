@@ -497,7 +497,7 @@ public class BackgroundServiceFloatingTest {
     }
 
     private static final String OVERVIEW_BODY =
-            "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]}],\"total\":1}";
+            "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]}],\"total\":1}";
 
     @Test
     public void fetchOverviewSessions_hitsOverviewEndpoint_andPassesJsonToController() throws Exception {

@@ -32,7 +32,7 @@ type overviewSession struct {
 	Model             string                     `json:"model"`
 	SessionType       string                     `json:"sessionType,omitempty"`
 	Running           bool                       `json:"running"`
-	PendingApproval   bool                       `json:"pendingApproval"`
+	PendingCard       bool                       `json:"pendingCard"`
 	UnreadCount       int                        `json:"unreadCount"`
 	UpdatedAt         time.Time                  `json:"updatedAt"`
 	GroupMembers      []model.GroupMemberPreview `json:"groupMembers,omitempty"`
@@ -149,7 +149,7 @@ func buildOverviewGroups(sessions []model.ChatSession, runningSet, pendingSet ma
 			Model:             s.Model,
 			SessionType:       s.SessionType,
 			Running:           running,
-			PendingApproval:   pending,
+			PendingCard:       pending,
 			UnreadCount:       s.UnreadCount,
 			UpdatedAt:         s.UpdatedAt,
 		})
@@ -229,10 +229,10 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 	// Batch-check pending answerable cards (a confirm card waiting for the user):
 	// the card registry is the single source for every producer (MCP tool
 	// confirmations, ACP permission requests, future blocking questions).
-	pendingApprovalSet := cardreq.Default().PendingSessionIDs()
+	pendingCardSet := cardreq.Default().PendingSessionIDs()
 	for i := range sessions {
 		sessions[i].Running = runningSet[sessions[i].ID]
-		sessions[i].PendingApproval = pendingApprovalSet[sessions[i].ID]
+		sessions[i].PendingCard = pendingCardSet[sessions[i].ID]
 	}
 	attachSessionTags(sessions)
 	attachGroupMembers(sessions)

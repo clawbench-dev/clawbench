@@ -32,7 +32,7 @@ import static org.junit.Assert.assertTrue;
  * loop on the running dot) need a view, so they run under Robolectric.
  *
  * Grouping priority matches the panel's status dot (yellow pending > green
- * running): a session with both running and pendingApproval is counted as
+ * running): a session with both running and pendingCard is counted as
  * pending. Unread only counts sessions that are neither running nor pending.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -47,14 +47,14 @@ public class FloatingStatusViewTest {
     private static final String MIXED = "{"
             + "\"projects\":[{"
             + "\"name\":\"/projA\",\"sessions\":["
-            + "{\"id\":\"s-running\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0},"
-            + "{\"id\":\"s-pending\",\"running\":false,\"pendingApproval\":true,\"unreadCount\":0},"
-            + "{\"id\":\"s-both\",\"running\":true,\"pendingApproval\":true,\"unreadCount\":0},"
-            + "{\"id\":\"s-unread\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":3},"
-            + "{\"id\":\"s-idle\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":0}"
+            + "{\"id\":\"s-running\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0},"
+            + "{\"id\":\"s-pending\",\"running\":false,\"pendingCard\":true,\"unreadCount\":0},"
+            + "{\"id\":\"s-both\",\"running\":true,\"pendingCard\":true,\"unreadCount\":0},"
+            + "{\"id\":\"s-unread\",\"running\":false,\"pendingCard\":false,\"unreadCount\":3},"
+            + "{\"id\":\"s-idle\",\"running\":false,\"pendingCard\":false,\"unreadCount\":0}"
             + "]}]}";
 
-    // --- countRunning: running && !pendingApproval ---
+    // --- countRunning: running && !pendingCard ---
 
     @Test
     public void countRunning_onlyPureRunningSessions() throws Exception {
@@ -64,15 +64,15 @@ public class FloatingStatusViewTest {
     @Test
     public void countRunning_excludesPendingEvenWhenAlsoRunning() throws Exception {
         // s-both has running=true: without the pending-exclusion it would be
-        // counted as running; pendingApproval must win (yellow > green).
+        // counted as running; pendingCard must win (yellow > green).
         JSONObject overview = overview(
                 "{\"projects\":[{\"name\":\"/p\",\"sessions\":["
-                        + "{\"id\":\"a\",\"running\":true,\"pendingApproval\":true,\"unreadCount\":0}"
+                        + "{\"id\":\"a\",\"running\":true,\"pendingCard\":true,\"unreadCount\":0}"
                         + "]}]}");
         assertEquals(0, FloatingStatusView.countRunning(overview));
     }
 
-    // --- countPending: pendingApproval wins over running ---
+    // --- countPending: pendingCard wins over running ---
 
     @Test
     public void countPending_includesPendingOnlyAndBothFlagSessions() throws Exception {
@@ -92,9 +92,9 @@ public class FloatingStatusViewTest {
         // unread (groups must not overlap).
         JSONObject overview = overview(
                 "{\"projects\":[{\"name\":\"/p\",\"sessions\":["
-                        + "{\"id\":\"r\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":5},"
-                        + "{\"id\":\"p\",\"running\":false,\"pendingApproval\":true,\"unreadCount\":5},"
-                        + "{\"id\":\"u\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":2}"
+                        + "{\"id\":\"r\",\"running\":true,\"pendingCard\":false,\"unreadCount\":5},"
+                        + "{\"id\":\"p\",\"running\":false,\"pendingCard\":true,\"unreadCount\":5},"
+                        + "{\"id\":\"u\",\"running\":false,\"pendingCard\":false,\"unreadCount\":2}"
                         + "]}]}");
         assertEquals(1, FloatingStatusView.countUnread(overview));
     }
@@ -103,7 +103,7 @@ public class FloatingStatusViewTest {
     public void countUnread_zeroUnreadCount_notCounted() throws Exception {
         JSONObject overview = overview(
                 "{\"projects\":[{\"name\":\"/p\",\"sessions\":["
-                        + "{\"id\":\"a\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":0}"
+                        + "{\"id\":\"a\",\"running\":false,\"pendingCard\":false,\"unreadCount\":0}"
                         + "]}]}");
         assertEquals(0, FloatingStatusView.countUnread(overview));
     }
@@ -154,10 +154,10 @@ public class FloatingStatusViewTest {
         JSONObject overview = overview(
                 "{\"projects\":["
                         + "{\"name\":\"/p1\",\"sessions\":["
-                        + "{\"id\":\"a\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]},"
+                        + "{\"id\":\"a\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]},"
                         + "{\"name\":\"/p2\",\"sessions\":["
-                        + "{\"id\":\"b\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0},"
-                        + "{\"id\":\"c\",\"running\":false,\"pendingApproval\":true,\"unreadCount\":0}]}"
+                        + "{\"id\":\"b\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0},"
+                        + "{\"id\":\"c\",\"running\":false,\"pendingCard\":true,\"unreadCount\":0}]}"
                         + "]}");
         assertEquals(2, FloatingStatusView.countRunning(overview));
         assertEquals(1, FloatingStatusView.countPending(overview));
@@ -290,7 +290,7 @@ public class FloatingStatusViewTest {
 
         List<String> texts = collectTexts(capsule);
         assertFalse("zero counts must hide every stat label, got: " + texts,
-                texts.contains("执行中") || texts.contains("待审批") || texts.contains("未读"));
+                texts.contains("执行中") || texts.contains("等你处理") || texts.contains("未读"));
         capsule.stopBreathing();
     }
 

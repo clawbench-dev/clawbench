@@ -21,13 +21,13 @@
 export type SessionRowStatus = 'pending' | 'unread' | null
 
 export interface SessionStatusSource {
-  pendingApproval?: boolean
+  pendingCard?: boolean
   unreadCount?: number
 }
 
 export function rowStatus(session: SessionStatusSource | null | undefined): SessionRowStatus {
   if (!session) return null
-  if (session.pendingApproval) return 'pending'
+  if (session.pendingCard) return 'pending'
   if ((session.unreadCount ?? 0) > 0) return 'unread'
   return null
 }

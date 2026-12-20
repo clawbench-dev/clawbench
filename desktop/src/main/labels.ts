@@ -280,13 +280,13 @@ export interface FloatingCapsuleLabels {
  *
  * The three counter words follow Android's `floating_stat_running` /
  * `floating_stat_pending` / `floating_stat_unread` (Running / Pending / Unread,
- * 执行中 / 待审批 / 未读) so both platforms label the same thing the same way.
+ * 执行中 / 等你处理 / 未读) so both platforms label the same thing the same way.
  */
 export function floatingCapsuleLabels(locale: string): FloatingCapsuleLabels {
   if (normalizeNativeLanguage(locale) === 'zh') {
     return {
       running: '执行中',
-      pending: '待审批',
+      pending: '等你处理',
       unread: '未读',
       idle: '空闲',
       openMain: '打开主界面',

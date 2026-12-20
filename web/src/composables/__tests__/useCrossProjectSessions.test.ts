@@ -48,7 +48,7 @@ function overviewPayload(projects: Array<{ name: string; sessions: any[] }>) {
 }
 
 function session(id: string, updatedAt: string, extra: Record<string, unknown> = {}) {
-  return { id, title: `T-${id}`, running: false, pendingApproval: false, unreadCount: 0, updatedAt, ...extra }
+  return { id, title: `T-${id}`, running: false, pendingCard: false, unreadCount: 0, updatedAt, ...extra }
 }
 
 describe('useCrossProjectSessions', () => {

@@ -24,9 +24,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ── PendingApproval annotation on ServeSessions GET ────────────────────────
+// ── PendingCard annotation on ServeSessions GET ────────────────────────
 
-func TestServeSessions_Get_AnnotatesPendingApprovalFromCardRegistry(t *testing.T) {
+func TestServeSessions_Get_AnnotatesPendingCardFromCardRegistry(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -61,11 +61,11 @@ func TestServeSessions_Get_AnnotatesPendingApprovalFromCardRegistry(t *testing.T
 	for _, s := range result.Sessions {
 		byID[s.ID] = s
 	}
-	assert.True(t, byID[sessionA].PendingApproval, "sessionA should have PendingApproval=true")
-	assert.False(t, byID[sessionB].PendingApproval, "sessionB should have PendingApproval=false")
+	assert.True(t, byID[sessionA].PendingCard, "sessionA should have PendingCard=true")
+	assert.False(t, byID[sessionB].PendingCard, "sessionB should have PendingCard=false")
 }
 
-func TestServeSessions_Get_NoPendingApprovalsReturnsFalse(t *testing.T) {
+func TestServeSessions_Get_NoPendingCardsReturnsFalse(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -84,7 +84,7 @@ func TestServeSessions_Get_NoPendingApprovalsReturnsFalse(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Len(t, result.Sessions, 1)
 	assert.Equal(t, sessionID, result.Sessions[0].ID)
-	assert.False(t, result.Sessions[0].PendingApproval)
+	assert.False(t, result.Sessions[0].PendingCard)
 }
 
 // ── ArchiveSession: ACP connection close on ACP-transport sessions ──────────

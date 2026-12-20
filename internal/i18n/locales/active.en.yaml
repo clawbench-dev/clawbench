@@ -395,7 +395,6 @@ PushSetupNoPermission: This account or organization cannot create bots. Ask an o
 PushSetupOrgRestricted: This organization restricts creating apps/bots. Create or switch to another organization in the DingTalk mobile app first (creating one must be done by you — the program cannot do it), then scan again.
 PushSetupReasonHint: ' (DingTalk said: {{.Reason}})'
 NotFound: Not found
-PermissionNotFound: No pending permission request found
 ACPSessionNotFound: ACP session no longer exists on the agent side
 ForkPrefix: "🔀 "
 InvalidForkPoint: Invalid fork point — message not found, not a user or assistant message, or still streaming

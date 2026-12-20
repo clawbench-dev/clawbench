@@ -1835,7 +1835,7 @@ onUnmounted(() => {
 
 /* ── Status slot: the row's right-hand signal ──
    Replaces `.session-item-badge`, which painted ONE blue dot for both "unread"
-   and "pendingApproval" — so "there is a reply" and "it is blocked waiting for
+   and "pendingCard" — so "there is a reply" and "it is blocked waiting for
    your approval" were literally the same pixels. The two states are now
    separated by SHAPE and MOTION: pending is a shield glyph (approval/permission
    UI is unified on the shield — see icons.ts, the notification chip and the

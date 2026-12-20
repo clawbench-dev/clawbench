@@ -952,7 +952,7 @@ describe('SessionList', () => {
   // ── Status slot ──
   //
   // The row's right-hand signal. It used to be `.session-item-badge`, which
-  // painted the SAME blue dot for `unreadCount > 0` and `pendingApproval` —
+  // painted the SAME blue dot for `unreadCount > 0` and `pendingCard` —
   // so "there is a reply waiting" and "this session is blocked on your
   // approval" were indistinguishable. Each state is now its own class, and the
   // priority rule (pending > unread) is asserted directly.
@@ -970,10 +970,10 @@ describe('SessionList', () => {
       ok: true,
       json: () => Promise.resolve({
         sessions: [
-          { ...base.s1, id: 'run', title: 'Running', unreadCount: 0, pendingApproval: false },
-          { ...base.s1, id: 'pend', title: 'Pending', unreadCount: 0, pendingApproval: true },
-          { ...base.s1, id: 'unread', title: 'Unread', unreadCount: 2, pendingApproval: false },
-          { ...base.s1, id: 'idle', title: 'Idle', unreadCount: 0, pendingApproval: false },
+          { ...base.s1, id: 'run', title: 'Running', unreadCount: 0, pendingCard: false },
+          { ...base.s1, id: 'pend', title: 'Pending', unreadCount: 0, pendingCard: true },
+          { ...base.s1, id: 'unread', title: 'Unread', unreadCount: 2, pendingCard: false },
+          { ...base.s1, id: 'idle', title: 'Idle', unreadCount: 0, pendingCard: false },
         ],
         hasMore: false,
       }),
@@ -1015,8 +1015,8 @@ describe('SessionList', () => {
       ok: true,
       json: () => Promise.resolve({
         sessions: [
-          { ...base.s1, id: 'pend', title: 'Pending', unreadCount: 0, pendingApproval: true },
-          { ...base.s1, id: 'unread', title: 'Unread', unreadCount: 2, pendingApproval: false },
+          { ...base.s1, id: 'pend', title: 'Pending', unreadCount: 0, pendingCard: true },
+          { ...base.s1, id: 'unread', title: 'Unread', unreadCount: 2, pendingCard: false },
         ],
         hasMore: false,
       }),
@@ -1043,7 +1043,7 @@ describe('SessionList', () => {
     mockFetch.mockResolvedValue({
       ok: true,
       json: () => Promise.resolve({
-        sessions: [{ ...sessionsFixture().s1, id: 'both', unreadCount: 5, pendingApproval: true }],
+        sessions: [{ ...sessionsFixture().s1, id: 'both', unreadCount: 5, pendingCard: true }],
         hasMore: false,
       }),
     })
@@ -1071,8 +1071,8 @@ describe('SessionList', () => {
       ok: true,
       json: () => Promise.resolve({
         sessions: [
-          { ...sessionsFixture().s1, id: 'pend', pendingApproval: true },
-          { ...sessionsFixture().s1, id: 'run', pendingApproval: false },
+          { ...sessionsFixture().s1, id: 'pend', pendingCard: true },
+          { ...sessionsFixture().s1, id: 'run', pendingCard: false },
         ],
         hasMore: false,
       }),
@@ -1110,7 +1110,7 @@ describe('SessionList', () => {
       ok: true,
       json: () => Promise.resolve({
         sessions: [
-          { ...sessionsFixture().s1, id: 'pend', pendingApproval: true },
+          { ...sessionsFixture().s1, id: 'pend', pendingCard: true },
           { ...sessionsFixture().s1, id: 'unread', unreadCount: 1 },
         ],
         hasMore: false,
@@ -1726,8 +1726,8 @@ describe('SessionList', () => {
         displayPath: '~/proj/other',
         lastActiveAt: '2025-01-05',
         sessions: [
-          { id: 'o1', title: 'Other 1', backend: 'cli', agentId: 'agent-1', model: 'gpt-4', running: true, pendingApproval: false, unreadCount: 0, updatedAt: '2025-01-05' },
-          { id: 'o2', title: 'Other 2', backend: 'acp', agentId: 'agent-2', running: false, pendingApproval: false, unreadCount: 3, updatedAt: '2025-01-04' },
+          { id: 'o1', title: 'Other 1', backend: 'cli', agentId: 'agent-1', model: 'gpt-4', running: true, pendingCard: false, unreadCount: 0, updatedAt: '2025-01-05' },
+          { id: 'o2', title: 'Other 2', backend: 'acp', agentId: 'agent-2', running: false, pendingCard: false, unreadCount: 3, updatedAt: '2025-01-04' },
         ],
       }
     }
@@ -1837,9 +1837,9 @@ describe('SessionList', () => {
         displayName: 'other',
         displayPath: '~/proj/other',
         sessions: [
-          { id: 'p1', title: 'Pending', backend: 'acp', agentId: 'a', running: false, pendingApproval: true, unreadCount: 0, updatedAt: '2025-01-05' },
-          { id: 'u1', title: 'Unread', backend: 'acp', agentId: 'a', running: false, pendingApproval: false, unreadCount: 2, updatedAt: '2025-01-04' },
-          { id: 'r1', title: 'Running', backend: 'acp', agentId: 'a', running: true, pendingApproval: false, unreadCount: 0, updatedAt: '2025-01-03' },
+          { id: 'p1', title: 'Pending', backend: 'acp', agentId: 'a', running: false, pendingCard: true, unreadCount: 0, updatedAt: '2025-01-05' },
+          { id: 'u1', title: 'Unread', backend: 'acp', agentId: 'a', running: false, pendingCard: false, unreadCount: 2, updatedAt: '2025-01-04' },
+          { id: 'r1', title: 'Running', backend: 'acp', agentId: 'a', running: true, pendingCard: false, unreadCount: 0, updatedAt: '2025-01-03' },
         ],
       }]
       const wrapper = await mountList()
@@ -1905,8 +1905,8 @@ describe('SessionList', () => {
 
     // ── Expanding a card in place ────────────────────────────────────────
     const browseSessions = [
-      { id: 'b1', title: 'Old one', backend: 'cli', agentId: 'agent-1', model: 'gpt-4', running: false, pendingApproval: false, unreadCount: 0, updatedAt: '2024-12-01' },
-      { id: 'b2', title: 'Another', backend: 'acp', agentId: 'agent-2', running: false, pendingApproval: false, unreadCount: 1, updatedAt: '2024-11-01' },
+      { id: 'b1', title: 'Old one', backend: 'cli', agentId: 'agent-1', model: 'gpt-4', running: false, pendingCard: false, unreadCount: 0, updatedAt: '2024-12-01' },
+      { id: 'b2', title: 'Another', backend: 'acp', agentId: 'agent-2', running: false, pendingCard: false, unreadCount: 1, updatedAt: '2024-11-01' },
     ]
 
     it('expands the card in place and shows the project\'s full list', async () => {
@@ -1942,7 +1942,7 @@ describe('SessionList', () => {
       // placeholder makes the rows jump twice (placeholder, then content).
       const threeSessions = [
         ...browseSessions,
-        { id: 'b3', title: 'Third', backend: 'cli', agentId: 'agent-1', running: false, pendingApproval: false, unreadCount: 0, updatedAt: '2024-10-01' },
+        { id: 'b3', title: 'Third', backend: 'cli', agentId: 'agent-1', running: false, pendingCard: false, unreadCount: 0, updatedAt: '2024-10-01' },
       ]
       let release!: () => void
       const pending = new Promise<void>((resolve) => { release = resolve })
@@ -1999,7 +1999,7 @@ describe('SessionList', () => {
         name: '/proj/second',
         displayName: 'second',
         displayPath: '~/proj/second',
-        sessions: [{ id: 's1x', title: 'Second active', backend: 'cli', agentId: 'a', running: true, pendingApproval: false, unreadCount: 0, updatedAt: '2025-01-01' }],
+        sessions: [{ id: 's1x', title: 'Second active', backend: 'cli', agentId: 'a', running: true, pendingCard: false, unreadCount: 0, updatedAt: '2025-01-01' }],
       }
       mockCrossState.groups.value = [crossGroup(), second]
       const wrapper = await mountList()
@@ -2061,7 +2061,7 @@ describe('SessionList', () => {
         displayPath: '~/proj/other',
         lastActiveAt: '2025-01-05',
         sessions: [
-          { id: 'o1', title: 'Other 1', backend: 'cli', agentId: 'agent-1', running: true, pendingApproval: false, unreadCount: 0, updatedAt: '2025-01-05' },
+          { id: 'o1', title: 'Other 1', backend: 'cli', agentId: 'agent-1', running: true, pendingCard: false, unreadCount: 0, updatedAt: '2025-01-05' },
         ],
       }
     }
@@ -3208,7 +3208,7 @@ describe('SessionList', () => {
       routeFetch({ sessions: [sessionsFixture().s1], tags: [{ name: 'bug', scope: 'project', count: 1 }] })
       mockCrossState.groups.value = [{
         name: '/proj/other', displayName: 'other', displayPath: '~/proj/other',
-        sessions: [{ id: 'o1', title: 'Other', backend: 'cli', agentId: 'a', running: false, pendingApproval: false, unreadCount: 1, updatedAt: '2025-01-05' }],
+        sessions: [{ id: 'o1', title: 'Other', backend: 'cli', agentId: 'a', running: false, pendingCard: false, unreadCount: 1, updatedAt: '2025-01-05' }],
       }]
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()

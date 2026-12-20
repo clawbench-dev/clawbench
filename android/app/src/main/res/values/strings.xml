@@ -151,7 +151,7 @@
     <string name="notif_channel_live_update">Session status</string>
     <string name="notif_channel_live_update_desc">Ongoing session status shown on the lock screen and in the status bar</string>
     <string name="live_update_running">Running</string>
-    <string name="live_update_pending">Awaiting approval</string>
+    <string name="live_update_pending">Waiting for you</string>
     <string name="live_update_unread">Unread</string>
     <string name="live_update_joiner"> · </string>
     <string name="notif_ports_mapped">%1$d port mapping(s)</string>

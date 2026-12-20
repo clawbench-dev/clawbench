@@ -39,7 +39,7 @@ public class LiveUpdateManagerTest {
 
     private static String session(String id, boolean running, boolean pending, int unread) {
         return "{\"id\":\"" + id + "\",\"running\":" + running
-                + ",\"pendingApproval\":" + pending + ",\"unreadCount\":" + unread + "}";
+                + ",\"pendingCard\":" + pending + ",\"unreadCount\":" + unread + "}";
     }
 
     // =====================================================
@@ -88,13 +88,13 @@ public class LiveUpdateManagerTest {
     // =====================================================
 
     private static final String L_RUNNING = "执行中";
-    private static final String L_PENDING = "待审批";
+    private static final String L_PENDING = "等你处理";
     private static final String L_UNREAD = "未读";
     private static final String L_JOINER = " · ";
 
     @Test
     public void chipText_pendingFirst() {
-        assertEquals("🟡 待审批 1", LiveUpdateManager.chipText(2, 1, 3,
+        assertEquals("🟡 等你处理 1", LiveUpdateManager.chipText(2, 1, 3,
                 L_RUNNING, L_PENDING, L_UNREAD));
     }
 
@@ -146,7 +146,7 @@ public class LiveUpdateManagerTest {
     @Test
     public void cardSummary_omitsChipGroup_runningChip() {
         // Chip shows running → card shows pending + unread.
-        assertEquals("🟡 待审批 0 · 🔵 未读 0",
+        assertEquals("🟡 等你处理 0 · 🔵 未读 0",
                 LiveUpdateManager.cardSummary(1, 0, 0,
                         L_RUNNING, L_PENDING, L_UNREAD, L_JOINER));
     }
@@ -162,7 +162,7 @@ public class LiveUpdateManagerTest {
     @Test
     public void cardSummary_omitsChipGroup_unreadChip() {
         // Chip shows unread → card shows running + pending.
-        assertEquals("🟢 执行中 0 · 🟡 待审批 0",
+        assertEquals("🟢 执行中 0 · 🟡 等你处理 0",
                 LiveUpdateManager.cardSummary(0, 0, 5,
                         L_RUNNING, L_PENDING, L_UNREAD, L_JOINER));
     }
@@ -171,7 +171,7 @@ public class LiveUpdateManagerTest {
     public void cardSummary_allZeroCounts() {
         // Never rendered (the chip is removed first); with no chip group the
         // function still produces a deterministic three-group line.
-        assertEquals("🟢 执行中 0 · 🟡 待审批 0 · 🔵 未读 0",
+        assertEquals("🟢 执行中 0 · 🟡 等你处理 0 · 🔵 未读 0",
                 LiveUpdateManager.cardSummary(0, 0, 0,
                         L_RUNNING, L_PENDING, L_UNREAD, L_JOINER));
     }

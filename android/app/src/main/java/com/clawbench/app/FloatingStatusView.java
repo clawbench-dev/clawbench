@@ -64,7 +64,7 @@ public class FloatingStatusView extends android.widget.FrameLayout {
     }
 
     /**
-     * Count sessions currently running (running && !pendingApproval) in an
+     * Count sessions currently running (running && !pendingCard) in an
      * overview. Pending approval wins over running for a session that has both
      * flags (matches the panel's yellow > green status-dot priority), so the
      * three counts stay mutually exclusive. Pure: only org.json.
@@ -73,7 +73,7 @@ public class FloatingStatusView extends android.widget.FrameLayout {
         int count = 0;
         for (JSONObject s : sessions(overview)) {
             if (s != null && s.optBoolean("running", false)
-                    && !s.optBoolean("pendingApproval", false)) {
+                    && !s.optBoolean("pendingCard", false)) {
                 count++;
             }
         }
@@ -81,13 +81,13 @@ public class FloatingStatusView extends android.widget.FrameLayout {
     }
 
     /**
-     * Count sessions awaiting approval (pendingApproval) in an overview.
+     * Count sessions awaiting approval (pendingCard) in an overview.
      * Pending wins over running for both-flag sessions. Pure: only org.json.
      */
     public static int countPending(JSONObject overview) {
         int count = 0;
         for (JSONObject s : sessions(overview)) {
-            if (s != null && s.optBoolean("pendingApproval", false)) {
+            if (s != null && s.optBoolean("pendingCard", false)) {
                 count++;
             }
         }
@@ -102,7 +102,7 @@ public class FloatingStatusView extends android.widget.FrameLayout {
         int count = 0;
         for (JSONObject s : sessions(overview)) {
             if (s != null && !s.optBoolean("running", false)
-                    && !s.optBoolean("pendingApproval", false)
+                    && !s.optBoolean("pendingCard", false)
                     && s.optInt("unreadCount", 0) > 0) {
                 count++;
             }

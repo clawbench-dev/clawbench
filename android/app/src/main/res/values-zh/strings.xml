@@ -101,7 +101,7 @@
     <string name="press_again_to_exit">再按一次退出应用</string>
     <!-- Floating status window -->
     <string name="floating_stat_running">执行中 %1$d</string>
-    <string name="floating_stat_pending">待审批 %1$d</string>
+    <string name="floating_stat_pending">等你处理 %1$d</string>
     <string name="floating_stat_unread">未读 %1$d</string>
     <string name="session_untitled">(无标题)</string>
     <!-- Main activity: connection / login errors -->
@@ -151,7 +151,7 @@
     <string name="notif_channel_live_update">会话状态</string>
     <string name="notif_channel_live_update_desc">在锁屏和状态栏持续展示的会话进行状态</string>
     <string name="live_update_running">执行中</string>
-    <string name="live_update_pending">待审批</string>
+    <string name="live_update_pending">等你处理</string>
     <string name="live_update_unread">未读</string>
     <string name="live_update_joiner"> · </string>
     <string name="notif_ports_mapped">%1$d 个端口映射</string>

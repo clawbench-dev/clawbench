@@ -4087,7 +4087,7 @@ paths:
       tags: [Sessions]
       summary: 会话总览
       description: |
-        跨项目的活跃会话（running / 待审批 / 有未读），按项目分组。
+        跨项目的活跃会话（running / 等你处理（`pendingCard`） / 有未读），按项目分组。
 
         **为什么行上带 `agentName` / `agentAvatar`**：客户端平时用
         `GET /api/agents` 反查智能体名称与头像，但那个列表**按调用方的当前项目
@@ -4136,8 +4136,8 @@ paths:
         工作区**（聊天、文件、终端）的前提下先看一眼别的项目有什么。
 
         与 `/api/ai/sessions/overview` 的区别：那个只返回**活跃**会话
-        （running / 待审批 / 有未读），本端点返回**全部**未归档会话，因为用户
-        是主动来浏览的。行上的派生字段（`running` / `pendingApproval` /
+        （running / 等你处理 / 有未读），本端点返回**全部**未归档会话，因为用户
+        是主动来浏览的。行上的派生字段（`running` / `pendingCard` /
         `agentName` / `agentAvatar` / `tags` / `groupMembers`）与
         `GET /api/ai/sessions` 完全同源，由同一个装饰函数填充。
 

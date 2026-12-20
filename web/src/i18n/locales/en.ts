@@ -1897,7 +1897,7 @@ export default {
     configAgent: 'Agent settings',
     noSessions: 'No sessions',
     running: 'Running',
-    statusPending: 'Waiting for approval',
+    statusPending: 'A card is waiting for you',
     statusUnread: 'Unread reply',
     executing: 'Running',
     confirmArchive: 'Archive this session and all chat history? You can restore archived sessions via session search.',

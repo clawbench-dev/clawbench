@@ -1917,7 +1917,7 @@ export default {
     configAgent: '智能体配置',
     noSessions: '暂无会话',
     running: '运行中',
-    statusPending: '等待审批',
+    statusPending: '有卡片等你处理',
     statusUnread: '有未读回复',
     executing: '执行中',
     confirmArchive: '确定归档此会话及其所有聊天记录？归档后可通过会话搜索恢复。',

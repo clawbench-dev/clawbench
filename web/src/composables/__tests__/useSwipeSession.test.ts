@@ -362,7 +362,7 @@ describe('jumpToNextUnread', () => {
             id,
             title: `Session ${id}`,
             unreadCount: typeof unreadMap[id] === 'number' ? unreadMap[id] : 0,
-            pendingApproval: unreadMap[id] === 'pending',
+            pendingCard: unreadMap[id] === 'pending',
         }))
     }
 
@@ -388,7 +388,7 @@ describe('jumpToNextUnread', () => {
         expect(switchSession).toHaveBeenCalledWith('s1')
     })
 
-    it('treats pendingApproval as unread', async () => {
+    it('treats pendingCard as unread', async () => {
         fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
             ok: true,
             json: () => Promise.resolve({ sessions: makeSessions(['s1', 's2'], { s2: 'pending' }) }),

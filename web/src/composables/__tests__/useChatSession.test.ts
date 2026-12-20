@@ -2419,13 +2419,13 @@ describe('loadSessionsOnce', () => {
     expect(mockState.sessionListVersion).toBeGreaterThan(before)
   })
 
-  it('bumps when a session gains pendingApproval', async () => {
-    respondWith([{ id: 's1', pendingApproval: false }], 1)
+  it('bumps when a session gains pendingCard', async () => {
+    respondWith([{ id: 's1', pendingCard: false }], 1)
     const { loadSessionsOnce } = await import('@/composables/useChatSession')
     await loadSessionsOnce()
     const before = mockState.sessionListVersion
 
-    respondWith([{ id: 's1', pendingApproval: true }], 1)
+    respondWith([{ id: 's1', pendingCard: true }], 1)
     await loadSessionsOnce()
 
     expect(mockState.sessionListVersion).toBeGreaterThan(before)

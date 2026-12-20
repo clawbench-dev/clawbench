@@ -491,7 +491,7 @@ public class FloatingStatusController {
                 if (id.isEmpty()) {
                     continue;
                 }
-                if (s.optBoolean("pendingApproval", false)) {
+                if (s.optBoolean("pendingCard", false)) {
                     // Pending wins over running (yellow > green), matching the
                     // panel's status-dot priority and the capsule's mutual
                     // exclusion between the running and pending groups.
@@ -569,7 +569,7 @@ public class FloatingStatusController {
     /**
      * Compute the capsule's three stats from an overview JSON object:
      * {running, pending, unread}. The groups are mutually exclusive —
-     * pendingApproval wins over running for a session that has both flags
+     * pendingCard wins over running for a session that has both flags
      * (matching the panel's yellow > green status-dot priority), and unread
      * only counts sessions that are neither running nor pending. Pure: only
      * org.json, so unit-testable with plain JUnit.
