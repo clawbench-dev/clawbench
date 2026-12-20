@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { toolCallSummary } from '@/utils/chatBlocks.ts'
+// Loads the built-in declarations (they feed the leaf shell-metadata table the
+// summary rules are declared on). In the app, renderToolDetail/renderModule is
+// already evaluated along the chat render path.
+import '@/utils/renderModule'
 
 describe('toolCallSummary', () => {
   // ── Edge cases ──
@@ -278,5 +282,35 @@ describe('toolCallSummary', () => {
     expect(toolCallSummary({
       input: { zeta: 'last', alpha: 'first' },
     })).toBe('first')
+  })
+})
+
+// 覆盖顺序 (design 「覆盖顺序」): the declaration's `summary` rule runs BEFORE
+// the backend's pre-extracted `block.summary`; the generic chain stays last.
+describe('toolCallSummary — declared summary outranks block.summary', () => {
+  it('AskUserQuestion / PermissionApproval / TaskUpdate use their declared rule', () => {
+    expect(toolCallSummary({
+      name: 'AskUserQuestion',
+      summary: 'backend summary',
+      input: { questions: [{ header: 'Pick one' }] },
+    })).toBe('Pick one')
+    expect(toolCallSummary({
+      name: 'PermissionApproval',
+      summary: 'backend summary',
+      input: { toolName: 'Bash', toolInput: '{"command":"npm test"}' },
+    })).toBe('npm test')
+    expect(toolCallSummary({
+      name: 'TaskUpdate',
+      summary: 'backend summary',
+      input: { taskId: '7', status: 'in_progress' },
+    })).toBe('#7 · in_progress')
+  })
+
+  it('falls back to block.summary when the declaration has no summary rule', () => {
+    expect(toolCallSummary({
+      name: 'Bash',
+      summary: 'backend summary',
+      input: { command: 'ls' },
+    })).toBe('backend summary')
   })
 })

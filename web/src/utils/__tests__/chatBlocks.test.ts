@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+// Loads the built-in declarations: the tool-specific summary rules
+// (AskUserQuestion / PermissionApproval / TaskUpdate) are declared there and
+// reach toolCallSummary through the leaf shell-metadata table.
+import '@/utils/renderModule'
 import {
   parseAssistantContent,
   toolCallSummary,
@@ -26,6 +30,10 @@ vi.mock('@/i18n', () => ({
       }),
     },
   },
+  // Importing the render declarations transitively reaches useSettingsConfig,
+  // which imports these two from i18n.
+  STORAGE_KEY: 'clawbench-locale',
+  setLocaleCookie: vi.fn(),
 }))
 
 vi.mock('@/composables/useLocale', () => ({
@@ -617,20 +625,24 @@ describe('toolCallSummary', () => {
     expect(toolCallSummary({ name: 'TaskUpdate', input: { foo: 'bar' } })).toBe('bar')
   })
 
-  it('TaskUpdate with pre-extracted summary keeps the stored value (new-calls-only scope)', () => {
-    // DB rows written before the fix carry a random stored summary; block.summary
-    // must win so old messages are not re-derived. Same contract as Go's
-    // DB upsert (only fresh calls run ExtractSummary).
+  it('declared TaskUpdate summary outranks a stored block.summary (覆盖顺序)', () => {
+    // 覆盖顺序 (design 「覆盖顺序」): the declaration's summary rule runs BEFORE
+    // block.summary. Tools without a declared rule still keep the stored value.
     expect(toolCallSummary({
       name: 'TaskUpdate',
       summary: 'in_progress',
       input: { status: 'in_progress', taskId: '3' },
-    })).toBe('in_progress')
+    })).toBe('#3 · in_progress')
     expect(toolCallSummary({
       name: 'TaskUpdate',
       summary: '3',
       input: { status: 'in_progress', taskId: '3' },
-    })).toBe('3')
+    })).toBe('#3 · in_progress')
+    expect(toolCallSummary({
+      name: 'Bash',
+      summary: 'stored summary',
+      input: { command: 'ls' },
+    })).toBe('stored summary')
   })
 
   it('shows first value regardless of length', () => {

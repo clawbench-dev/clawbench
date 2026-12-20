@@ -9,7 +9,9 @@ import type { ToolInput } from '@/utils/toolRenderKit.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import { resolveFilePath, fileOpenButtonHtml } from '@/composables/useFilePathAnnotation.ts'
 import { store } from '@/stores/app.ts'
-import { str, MODE_SWITCH_ICON_SVG } from '@/utils/toolRenderKit.ts'
+import { mountHtmlInput, str, MODE_SWITCH_ICON_SVG } from '@/utils/toolRenderKit.ts'
+import { CheckCircle2, Compass, FolderSync } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render mode switch tools (EnterPlanMode/ExitPlanMode) as a simple badge view.
@@ -48,14 +50,36 @@ function renderWorktreeSwitch(input: ToolInput): string {
 
 const decls: RenderDecl[] = [
   {
-    bindings: ['tool:EnterPlanMode', 'tool:ExitPlanMode'],
+    bindings: ['tool:EnterPlanMode'],
     presentation: 'expand',
-    renderInput: renderModeSwitch,
+    icon: Compass,
+    category: 'plan',
+    title: () => localizedToolName('EnterPlanMode'),
+    mount: mountHtmlInput(renderModeSwitch),
   },
   {
-    bindings: ['tool:EnterWorktree', 'tool:LeaveWorktree'],
+    bindings: ['tool:ExitPlanMode'],
     presentation: 'expand',
-    renderInput: renderWorktreeSwitch,
+    icon: CheckCircle2,
+    category: 'plan',
+    title: () => localizedToolName('ExitPlanMode'),
+    mount: mountHtmlInput(renderModeSwitch),
+  },
+  {
+    bindings: ['tool:EnterWorktree'],
+    presentation: 'expand',
+    icon: FolderSync,
+    category: 'plan',
+    title: () => localizedToolName('EnterWorktree'),
+    mount: mountHtmlInput(renderWorktreeSwitch),
+  },
+  {
+    bindings: ['tool:LeaveWorktree'],
+    presentation: 'expand',
+    icon: FolderSync,
+    category: 'plan',
+    title: () => localizedToolName('LeaveWorktree'),
+    mount: mountHtmlInput(renderWorktreeSwitch),
   },
 ]
 

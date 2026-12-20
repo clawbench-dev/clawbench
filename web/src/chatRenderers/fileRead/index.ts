@@ -13,6 +13,8 @@ import { gt } from '@/composables/useLocale'
 import { store } from '@/stores/app.ts'
 import { ANNOTATION_SKIP_ATTR } from '@/utils/annotationScope.ts'
 import {
+  mountHtmlOutput,
+  mountHtmlInput,
   str,
   inputPath,
   lineNum,
@@ -21,6 +23,8 @@ import {
   renderCodeOutput,
   renderStatusOutput,
 } from '@/utils/toolRenderKit.ts'
+import { Eye, Folder, PenLine } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render Read tool input as a file preview view.
@@ -130,20 +134,29 @@ const decls: RenderDecl[] = [
   {
     bindings: ['tool:Read'],
     presentation: 'expand',
-    renderInput: renderReadPreview,
-    renderOutput: renderCodeOutput,
+    icon: Eye,
+    category: 'file',
+    title: () => localizedToolName('Read'),
+    mount: mountHtmlInput(renderReadPreview),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
   {
     bindings: ['tool:Write'],
     presentation: 'expand',
-    renderInput: renderWritePreview,
-    renderOutput: renderStatusOutput,
+    icon: PenLine,
+    category: 'file',
+    title: () => localizedToolName('Write'),
+    mount: mountHtmlInput(renderWritePreview),
+    mountOutput: mountHtmlOutput(renderStatusOutput),
   },
   {
     bindings: ['tool:LS'],
     presentation: 'expand',
-    renderInput: renderLSView,
-    renderOutput: renderCodeOutput,
+    icon: Folder,
+    category: 'file',
+    title: () => localizedToolName('LS'),
+    mount: mountHtmlInput(renderLSView),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
 ]
 

@@ -8,7 +8,9 @@ import type { ToolInput } from '@/utils/toolRenderKit.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import { gt } from '@/composables/useLocale'
 import { EXTERNAL_LINK_CLASS, isExternalHref } from '@/utils/externalLinkNode.ts'
-import { str, num, renderCodeOutput } from '@/utils/toolRenderKit.ts'
+import { mountHtmlOutput, mountHtmlInput, str, num, renderCodeOutput } from '@/utils/toolRenderKit.ts'
+import { Globe } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render WebSearch tool input as a search query view.
@@ -99,14 +101,20 @@ const decls: RenderDecl[] = [
   {
     bindings: ['tool:WebSearch'],
     presentation: 'expand',
-    renderInput: renderWebSearch,
-    renderOutput: renderCodeOutput,
+    icon: Globe,
+    category: 'search',
+    title: () => localizedToolName('WebSearch'),
+    mount: mountHtmlInput(renderWebSearch),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
   {
     bindings: ['tool:WebFetch'],
     presentation: 'expand',
-    renderInput: renderWebFetch,
-    renderOutput: renderCodeOutput,
+    icon: Globe,
+    category: 'search',
+    title: () => localizedToolName('WebFetch'),
+    mount: mountHtmlInput(renderWebFetch),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
 ]
 

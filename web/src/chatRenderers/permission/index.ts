@@ -1,26 +1,30 @@
-// permission family — the PermissionApproval card body.
+// permission family — the PermissionApproval card body + its click handler.
 //
-// Only the BODY is declared here. The click handler (POST
-// /api/ai/permission/respond, the double-response guard, the disabled-pill
-// look) stays in utils/renderToolDetail.ts: it matches `.permission-btn`,
-// `data-option-id` / `data-kind`, `.permission-approval-view`,
-// `.permission-responded` and `.permission-auto-approved` in this markup, so
-// those names are part of the contract. The rendered HTML is pinned byte for
-// byte by utils/__tests__/renderGolden.test.ts.
+// The click handler (POST /api/ai/permission/respond, the double-response
+// guard, the disabled-pill look) lives in ./action.ts and is attached to this
+// declaration as `onAction`; it matches `.permission-btn`, `data-option-id` /
+// `data-kind`, `.permission-approval-view`, `.permission-responded` and
+// `.permission-auto-approved` in this markup, so those names are part of the
+// contract. The rendered HTML is pinned byte for byte by
+// utils/__tests__/renderGolden.test.ts.
 //
 // Moved verbatim out of utils/renderToolDetail.ts.
 
-import type { RenderDecl, ToolBlockCtx } from '@/utils/renderModuleTypes.ts'
+import type { RenderDecl, ToolBlockCtx, ToolSummaryBlock } from '@/utils/renderModuleTypes.ts'
 import type { ToolInput } from '@/utils/toolRenderKit.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import { gt } from '@/composables/useLocale'
 import { teamMemberColorVar } from '@/utils/teamMemberColor.ts'
 import { localizedToolName } from '@/utils/toolNames.ts'
+import { tailPath } from '@/utils/path.ts'
+import { ShieldAlert } from 'lucide-vue-next'
 import {
+  mountHtmlInput,
   str,
   PERMISSION_OK_ICON_SVG,
   PERMISSION_DENY_ICON_SVG,
 } from '@/utils/toolRenderKit.ts'
+import { handlePermissionApprovalAction } from './action.ts'
 
 /**
  * Render PermissionApproval tool input as an interactive permission card.
@@ -131,12 +135,38 @@ function renderPermissionApproval(input: ToolInput, blockCtx?: ToolBlockCtx): st
   return html
 }
 
+/**
+ * PermissionApproval input wraps the underlying tool request:
+ * { toolName: 'Bash', toolInput: '{"command":"..."}', options: [...] }.
+ * Summarize to the requested command / file / tool so the card strip shows
+ * WHAT the agent wants to run instead of a junk fallback (permissionId etc).
+ */
+function permissionApprovalSummary(block: ToolSummaryBlock): string {
+  const input = block.input
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return ''
+  const raw = input.toolInput
+  if (typeof raw === 'string' && raw) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed.command === 'string' && parsed.command) return parsed.command
+      if (parsed && (typeof parsed.file_path === 'string' && parsed.file_path)) return tailPath(parsed.file_path)
+    } catch { /* non-JSON — fall through */ }
+  }
+  if (typeof input.toolName === 'string' && input.toolName) return input.toolName
+  return ''
+}
+
 const decls: RenderDecl[] = [
   {
     bindings: ['tool:PermissionApproval'],
     presentation: 'inline',
     autoExpand: true,
-    renderInput: renderPermissionApproval,
+    icon: ShieldAlert,
+    category: 'permission',
+    title: () => localizedToolName('PermissionApproval'),
+    summary: permissionApprovalSummary,
+    mount: mountHtmlInput(renderPermissionApproval),
+    onAction: handlePermissionApprovalAction,
   },
 ]
 

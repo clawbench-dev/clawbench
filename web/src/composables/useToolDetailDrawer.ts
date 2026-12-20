@@ -78,6 +78,8 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     summary: '' as string,
     inputHtml: '' as string,
     outputHtml: '' as string,
+    /** Ask-card key for the drawer body (same key the chat list uses). */
+    askKey: '' as string,
     // The tool call as a render module sees it (`ctx.item`): the input object
     // and the raw result text, which the string path only has as HTML. An app
     // module draws from these; both may arrive late (the detail fetch).
@@ -158,13 +160,20 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
   /** After HTML is assigned to toolDetailData, verify file path and commit hash annotations. */
   function _verifyAnnotations() {
     nextTick(() => {
-      // ToolDetailDrawer's BottomSheet is teleported to <body>, find it by its body class
+      // ToolDetailDrawer's BottomSheet is teleported to <body>, find it by its body class.
+      // A mounted ToolRenderHost verifies its own body right after mounting
+      // (and drains the adapter's accumulators), so only string-fallback nodes
+      // are verified here — doing both would drain before the host mounts.
       const body = document.querySelector('.tool-detail-body') as HTMLElement | null
       if (!body) return
-      const inputEl = body.querySelector(':scope > div:not(.tool-output-section)') as HTMLElement | null
-      const outputEl = body.querySelector('.tool-output-body') as HTMLElement | null
-      if (inputEl) verifyToolOutputAnnotations('input', inputEl)
-      if (outputEl) verifyToolOutputAnnotations('output', outputEl)
+      if (!body.querySelector('.tool-render-host[data-tool-render-part="input"]')) {
+        const inputEl = body.querySelector(':scope > div:not(.tool-output-section):not(.tool-render-source):not(.tool-render-host)') as HTMLElement | null
+        if (inputEl) verifyToolOutputAnnotations('input', inputEl)
+      }
+      const outputBody = body.querySelector('.tool-output-body') as HTMLElement | null
+      if (outputBody && !outputBody.querySelector('.tool-render-host')) {
+        verifyToolOutputAnnotations('output', outputBody)
+      }
     })
   }
 
@@ -191,6 +200,7 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     // detail fetch. Its title comes from the declaration (which the chat side
     // resolved for the pill), and it is always a finished, successful row.
     const card = block.card || null
+    const askKey = card ? '' : askKeyForToolBlock(block)
 
     drawer.open()
     toolDetailData.value = {
@@ -199,8 +209,9 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
         ? ''
         : block.display_name || (block.input as Record<string, unknown>)?.subagent_type as string || (block.input as Record<string, unknown>)?.agent as string || '',
       summary: block.summary || (card ? '' : toolCallSummary(block)),
-      inputHtml: card ? '' : (hasInput ? formatToolInput(block.input!, block.name || '', { done: block.done, status: block.status, output: block.output, askKey: askKeyForToolBlock(block) }) : ''),
+      inputHtml: card ? '' : (hasInput ? formatToolInput(block.input!, block.name || '', { done: block.done, status: block.status, output: block.output, askKey }) : ''),
       outputHtml: card ? '' : (hasOutput ? formatToolOutput(block.output as string, block.name || '', { annotate: !!block.done, input: block.input }) : ''),
+      askKey,
       status: block.status || '',
       done: !!block.done,
       duration: block.duration_ms || 0,

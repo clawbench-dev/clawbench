@@ -349,19 +349,19 @@
             <CheckCircle2 v-else :size="14" color="#22c55e" class="tool-check" />
           </div>
           <div class="chat-card-body">
-            <!-- Merged card: one body holding every question in the message. Only
-                 the anchor hosts it — a malformed/slim ask block keeps its own body
-                 (invalid-format notice / lazy input) instead of duplicating it. -->
-            <div v-if="isMergedAskAnchor(bi)" v-html="formatToolInput({ questions: mergedAskQuestions }, 'AskUserQuestion', { askKey: mergedAskKey(bi) })"></div>
-            <!-- An app's module draws the body; the shell above is the platform's. -->
+            <!-- Built-in declarations and app modules both mount through the
+                 one host. A merged ask card feeds its synthetic question list
+                 through the same path. Read-only share pages keep the string
+                 fallback (they mount no modules). -->
             <ToolRenderHost
-              v-else-if="appToolRender(block)"
-              :render="appToolRender(block)!"
-              :item="toolRenderItem(block)"
-              :fallback-html="formatToolInput(block.input, block.name, { done: block.done, status: block.status, output: block.output, askKey: askKeyForBlock(bi, block) })"
+              v-if="!readOnly && toolBodyRender(block)"
+              :key="toolBodyRender(block)!.binding"
+              :render="toolBodyRender(block)!"
+              :item="toolRenderItem(block, bi)"
+              :fallback-html="inlineToolFallbackHtml(block, bi)"
               @open-app="$emit('open-app', $event)"
             />
-            <div v-else v-html="formatToolInput(block.input, block.name, { done: block.done, status: block.status, output: block.output, askKey: askKeyForBlock(bi, block) })"></div>
+            <div v-else v-html="inlineToolFallbackHtml(block, bi)"></div>
           </div>
         </div>
         <template v-else>
@@ -599,6 +599,7 @@ import { detectAskQuestion } from '@/utils/streamPerf.ts'
 import { askItemsToInputMap } from '@/utils/askQuestion.ts'
 import { cardIconFor, getToolIcon, toolDisplayName } from '@/utils/icons'
 import { loadRenderers, renderersEpoch, renderersLoaded, resolveCardDecl, resolveToolRender } from '@/utils/renderers'
+import type { ToolRenderCtx } from '@/utils/renderModuleTypes'
 import { backgroundTaskLabels } from '@/utils/backgroundTaskLabels'
 import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
@@ -958,9 +959,8 @@ function isInlinePresentationTool(name: string): boolean {
 /**
  * The app-declared module that draws this tool call's body, or null.
  *
- * Null for a built-in declaration (its body stays the `formatToolInput` HTML
- * path, byte for byte) and for a share page, which mounts no modules: the
- * block keeps whatever the platform can draw on its own.
+ * Used only for the "from app" source badge / pill metadata now; actual body
+ * mounting goes through ToolRenderHost.
  */
 function appToolRender(block: any) {
   if (props.readOnly) return null
@@ -968,14 +968,70 @@ function appToolRender(block: any) {
   return resolved && resolved.source !== 'builtin' ? resolved : null
 }
 
+/**
+ * The declaration that draws this tool call's body, or null.
+ *
+ * App modules and platform built-in declarations resolve to a `mount`; the
+ * host mounts both. A host that injected a custom string formatter through
+ * the existing `formatToolInput` prop (tests / compatibility seam) gets that
+ * formatter wrapped as a mount instead. Read-only share pages never mount
+ * modules, so the template checks `readOnly` before calling this.
+ */
+function toolBodyRender(block: any) {
+  const resolved = toolRenderFor(String(block?.name || ''))
+  if (!resolved || typeof resolved.mount !== 'function') return null
+  if (resolved.source !== 'builtin') return resolved
+  const formatter = props.formatToolInput as { platformDeclarationFormatter?: boolean } | undefined
+  if (formatter?.platformDeclarationFormatter) return resolved
+  // Injected formatter seam: the string renderer already delegates to the
+  // declaration's `.html` builder in production and stays the single seam in
+  // hosts that replace it.
+  return {
+    ...resolved,
+    mount: (el: HTMLElement, ctx: ToolRenderCtx) => {
+      const input = ctx.item.hasInput === false ? undefined : ctx.item.data
+      el.innerHTML = props.formatToolInput(input, ctx.item.name, {
+        done: ctx.item.done,
+        status: ctx.item.status,
+        output: ctx.item.output,
+        askKey: ctx.item.askKey,
+      })
+    },
+  }
+}
+
+/** Fallback HTML for a tool card whose body cannot be mounted (share page / no declaration). */
+function inlineToolFallbackHtml(block: any, bi: number): string {
+  if (isMergedAskAnchor(bi)) {
+    return props.formatToolInput(
+      { questions: mergedAskQuestions.value },
+      'AskUserQuestion',
+      { askKey: mergedAskKey(bi) },
+    )
+  }
+  return props.formatToolInput(block.input, block.name, {
+    done: block.done,
+    status: block.status,
+    output: block.output,
+    askKey: askKeyForBlock(bi, block),
+  })
+}
+
 /** The tool call as a render module sees it (`ctx.item`). */
-function toolRenderItem(block: any) {
+function toolRenderItem(block: any, bi?: number) {
+  const merged = bi !== undefined && isMergedAskAnchor(bi)
+  const data = merged
+    ? { questions: mergedAskQuestions.value }
+    : ((block?.input || {}) as Record<string, unknown>)
+  const hasInput = merged || (!!block?.input && typeof block.input === 'object')
   return {
     kind: 'tool' as const,
     name: String(block?.name || ''),
     title: unifiedCardTitle(block?.name, block?.input, block?.display_name),
     summary: cardSummary(block),
-    data: (block?.input || {}) as Record<string, unknown>,
+    data,
+    hasInput,
+    askKey: bi !== undefined ? (merged ? mergedAskKey(bi) : askKeyForBlock(bi, block)) : undefined,
     output: block?.output != null ? String(block.output) : '',
     status: block?.status || '',
     done: !!block?.done,

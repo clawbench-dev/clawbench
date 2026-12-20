@@ -365,6 +365,7 @@
     :toolInput="toolDetailOverlay.input"
     :toolOutput="toolDetailOverlay.output"
     :toolCallId="toolDetailOverlay.toolCallId"
+    :toolAskKey="toolDetailOverlay.askKey"
     :activeCard="toolDetailOverlay.card"
     @close="closeToolDetailOverlay()"
     @file-open="handleFileOpenInOverlay"

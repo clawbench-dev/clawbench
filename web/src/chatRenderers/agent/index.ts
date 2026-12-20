@@ -11,10 +11,15 @@ import { renderMarkdown } from '@/composables/useMarkdownRenderer.ts'
 import { gt } from '@/composables/useLocale.ts'
 import { ANNOTATION_SKIP_ATTR } from '@/utils/annotationScope.ts'
 import {
+  mountHtmlOutput,
+  mountHtmlInput,
   str,
+  subagentTitle,
   collectInputAnnotations,
   renderMarkdownOutput,
 } from '@/utils/toolRenderKit.ts'
+import { Bot, Monitor, Send, Users, Wrench } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render Agent tool input as a sub-agent call view.
@@ -192,40 +197,92 @@ function renderTeamTool(input: ToolInput): string {
   return html
 }
 
+/**
+ * Display-name rule for the Agent-family delegation tools: the sub-agent type
+ * when the call names one, otherwise the tool's own localized label. Codex
+ * sub-agent lifecycle frames carry no subagent_type — their child name came
+ * from the backend's `display_name` (agentPath basename / activityKind), so
+ * the declared title reproduces it now that a declared title outranks
+ * `block.display_name` (design: 「覆盖顺序」).
+ */
+function agentTitle(input?: ToolInput): string {
+  const sub = subagentTitle(input)
+  if (sub) return sub
+  const activity = str(input?.activityKind)
+  if (activity) {
+    const agentPath = str(input?.agentPath)
+    const base = agentPath.split('/').filter(Boolean).pop()
+    return base || activity
+  }
+  return localizedToolName('Agent')
+}
+
+function taskTitle(input?: ToolInput): string {
+  return subagentTitle(input) || localizedToolName('Task')
+}
+
 const decls: RenderDecl[] = [
   {
     bindings: ['tool:Agent'],
     presentation: 'expand',
-    renderInput: renderAgentCall,
-    renderOutput: renderMarkdownOutput,
+    icon: Bot,
+    category: 'agent',
+    title: agentTitle,
+    mount: mountHtmlInput(renderAgentCall),
+    mountOutput: mountHtmlOutput(renderMarkdownOutput),
   },
   {
     // ACP's generic Task delegates the same way as Agent, but its result is not
     // a markdown report — no output renderer, so it keeps the smart fallback.
     bindings: ['tool:Task'],
     presentation: 'expand',
-    renderInput: renderAgentCall,
+    icon: Bot,
+    category: 'agent',
+    title: taskTitle,
+    mount: mountHtmlInput(renderAgentCall),
   },
   {
     bindings: ['tool:wait'],
     presentation: 'expand',
-    renderInput: renderWaitCall,
+    // Codex's collaboration wait has no icon of its own in the built-in table
+    // (see utils/toolNames.ts) — the generic wrench, same look it always had.
+    icon: Wrench,
+    category: 'fallback',
+    title: () => localizedToolName('wait'),
+    mount: mountHtmlInput(renderWaitCall),
   },
   {
     bindings: ['tool:SendMessage'],
     presentation: 'expand',
-    renderInput: renderSendMessage,
-    renderOutput: renderMarkdownOutput,
+    icon: Send,
+    category: 'agent',
+    title: () => localizedToolName('SendMessage'),
+    mount: mountHtmlInput(renderSendMessage),
+    mountOutput: mountHtmlOutput(renderMarkdownOutput),
   },
   {
     bindings: ['tool:ComputerUse'],
     presentation: 'expand',
-    renderInput: renderComputerUse,
+    icon: Monitor,
+    category: 'agent',
+    title: () => localizedToolName('ComputerUse'),
+    mount: mountHtmlInput(renderComputerUse),
   },
   {
-    bindings: ['tool:TeamCreate', 'tool:TeamDelete'],
+    bindings: ['tool:TeamCreate'],
     presentation: 'expand',
-    renderInput: renderTeamTool,
+    icon: Users,
+    category: 'agent',
+    title: () => localizedToolName('TeamCreate'),
+    mount: mountHtmlInput(renderTeamTool),
+  },
+  {
+    bindings: ['tool:TeamDelete'],
+    presentation: 'expand',
+    icon: Users,
+    category: 'agent',
+    title: () => localizedToolName('TeamDelete'),
+    mount: mountHtmlInput(renderTeamTool),
   },
 ]
 

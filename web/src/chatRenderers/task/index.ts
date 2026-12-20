@@ -4,10 +4,13 @@
 // Moved verbatim out of utils/renderToolDetail.ts; the emitted HTML is pinned
 // byte for byte by utils/__tests__/renderGolden.test.ts.
 
-import type { RenderDecl } from '@/utils/renderModuleTypes.ts'
+import type { RenderDecl, ToolSummaryBlock } from '@/utils/renderModuleTypes.ts'
 import type { ToolInput } from '@/utils/toolRenderKit.ts'
+import { mountHtmlInput } from '@/utils/toolRenderKit.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import { gt } from '@/composables/useLocale'
+import { CircleDot, FileText, ListChecks, Pencil, Plus, Target } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render a Task management tool input with a key-value summary.
@@ -58,18 +61,77 @@ function renderTaskTool(input: ToolInput): string {
   return html
 }
 
+/**
+ * Mirror the Go ExtractSummary TaskUpdate special case (internal/ai/tool_meta.go):
+ * TaskUpdate input is {status, taskId} with no subject/description, so derive a
+ * deterministic "#<taskId> · <status>" label. Optional subject/description
+ * overrides still win.
+ */
+function taskUpdateSummary(block: ToolSummaryBlock): string {
+  const input = block.input
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return ''
+  const subject = input.subject
+  const description = input.description
+  if (typeof subject === 'string' && subject) return subject
+  if (typeof description === 'string' && description) return description
+  const taskId = input.taskId
+  const status = input.status
+  if (typeof taskId === 'string' && taskId) {
+    if (typeof status === 'string' && status) return `#${taskId} · ${status}`
+    return `#${taskId}`
+  }
+  return ''
+}
+
 const decls: RenderDecl[] = [
   {
-    bindings: [
-      'tool:TaskCreate',
-      'tool:TaskUpdate',
-      'tool:TaskList',
-      'tool:TaskGet',
-      'tool:TaskStop',
-      'tool:TaskOutput',
-    ],
+    bindings: ['tool:TaskCreate'],
     presentation: 'expand',
-    renderInput: renderTaskTool,
+    icon: Plus,
+    category: 'task',
+    title: () => localizedToolName('TaskCreate'),
+    mount: mountHtmlInput(renderTaskTool),
+  },
+  {
+    bindings: ['tool:TaskUpdate'],
+    presentation: 'expand',
+    icon: Pencil,
+    category: 'task',
+    title: () => localizedToolName('TaskUpdate'),
+    summary: taskUpdateSummary,
+    mount: mountHtmlInput(renderTaskTool),
+  },
+  {
+    bindings: ['tool:TaskList'],
+    presentation: 'expand',
+    icon: ListChecks,
+    category: 'task',
+    title: () => localizedToolName('TaskList'),
+    mount: mountHtmlInput(renderTaskTool),
+  },
+  {
+    bindings: ['tool:TaskGet'],
+    presentation: 'expand',
+    icon: CircleDot,
+    category: 'task',
+    title: () => localizedToolName('TaskGet'),
+    mount: mountHtmlInput(renderTaskTool),
+  },
+  {
+    bindings: ['tool:TaskStop'],
+    presentation: 'expand',
+    icon: Target,
+    category: 'task',
+    title: () => localizedToolName('TaskStop'),
+    mount: mountHtmlInput(renderTaskTool),
+  },
+  {
+    bindings: ['tool:TaskOutput'],
+    presentation: 'expand',
+    icon: FileText,
+    category: 'task',
+    title: () => localizedToolName('TaskOutput'),
+    mount: mountHtmlInput(renderTaskTool),
   },
 ]
 

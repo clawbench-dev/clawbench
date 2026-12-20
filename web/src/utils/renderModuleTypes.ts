@@ -10,6 +10,7 @@
 // renderable and says how it appears (inline body vs. collapsed pill). The
 // platform draws the shell; the module only draws the body.
 
+import type { Component } from 'vue'
 import type { ToolInput } from '@/utils/toolRenderKit.ts'
 import type { CardCapabilities } from '@/utils/cardCapabilities.ts'
 import type { CardContext } from '@/utils/cardModule.ts'
@@ -18,7 +19,7 @@ import type { CardContext } from '@/utils/cardModule.ts'
 export type RenderPresentation = 'inline' | 'expand'
 
 /**
- * Extra block-level context handed to a declaration's `renderInput`.
+ * Extra block-level context handed to a declaration's HTML body builder.
  *
  * Declared here (not in utils/renderToolDetail.ts) because the family modules
  * need the shape without importing the aggregator; renderToolDetail re-exports
@@ -40,7 +41,7 @@ export interface ToolBlockCtx {
 }
 
 /**
- * Extra context handed to a declaration's `renderOutput`.
+ * Extra context handed to a declaration's HTML output builder.
  *
  * `input` exists because some results only make sense next to their request:
  * ViewImage's result is a (clipped) image payload whose preview has to be
@@ -49,6 +50,36 @@ export interface ToolBlockCtx {
 export interface ToolOutputCtx {
   input?: ToolInput
 }
+
+/** Draw a tool call's body into `el`; may return a cleanup function. */
+export interface ToolBodyMount {
+  (el: HTMLElement, ctx: ToolRenderCtx): void | (() => void)
+}
+
+export type ToolInputHtmlRenderer = (input: ToolInput, ctx?: ToolBlockCtx) => string
+export type ToolOutputHtmlRenderer = (output: string, ctx?: ToolOutputCtx) => string
+
+/**
+ * Built-in body mount carrying its original input string renderer.
+ *
+ * `formatToolInput` / `formatToolOutput` call `html` directly so their output
+ * stays byte-for-byte identical to the golden fixture — reading HTML back from
+ * the DOM would re-serialize attributes and change the bytes.
+ */
+export type ToolInputMount = ToolBodyMount & { html?: ToolInputHtmlRenderer }
+/** Built-in output mount carrying its original output string renderer. */
+export type ToolOutputMount = ToolBodyMount & { html?: ToolOutputHtmlRenderer }
+
+/** The block shape a declaration's `summary` rule receives. */
+export interface ToolSummaryBlock {
+  id?: string | number
+  input?: Record<string, unknown>
+  name?: string
+  summary?: string
+}
+
+/** Shell metadata slice of a declaration (design: 「覆盖顺序」). */
+export type ToolShellMeta = Pick<RenderDecl, 'icon' | 'category' | 'title' | 'summary'>
 
 /** What a declaration may render. */
 export interface RenderDecl {
@@ -63,25 +94,41 @@ export interface RenderDecl {
   presentation?: RenderPresentation
   /** Auto-expand the detail area on render (today: the two inline cards). */
   autoExpand?: boolean
-  /** Draw the BODY of the tool invocation (its input). */
-  renderInput?: (input: ToolInput, ctx?: ToolBlockCtx) => string
-  /** Draw the body of the tool RESULT. */
-  renderOutput?: (output: string, ctx?: ToolOutputCtx) => string
+  /**
+   * Draw the BODY of the tool invocation (its input) into `el`. Built-in
+   * declarations wrap their existing HTML string builder with an adapter;
+   * app modules implement this directly.
+   */
+  mount?: ToolInputMount
+  /** Draw the body of the tool RESULT into `el`. */
+  mountOutput?: ToolOutputMount
   /**
    * Handle a click inside the rendered body. Returns true when the event was
    * consumed. Same contract as `registerToolActionHandler`.
    */
   onAction?: (event: Event, emit: (type: string, payload?: unknown, detail?: unknown) => void) => boolean
   /**
-   * Shell metadata. DECLARED BUT NOT WIRED YET: the display name, summary and
-   * icon still come from `utils/toolNames.ts`, `utils/chatBlocks.ts` and
-   * `utils/icons.ts`; a later step of the plan resolves these first and falls
-   * back to those tables (design: 「覆盖顺序」).
+   * Shell metadata: what the platform draws around the module body (design:
+   * 「覆盖顺序」). Every built-in tool declaration carries them; the resolvers
+   * in utils/renderModule.ts, utils/icons.ts and utils/chatBlocks.ts consult
+   * these first and fall back to the shared tables / field chain.
    */
-  icon?: string
+  /** Lucide component shown in the pill / drawer header. */
+  icon?: Component
   category?: string
-  title?: string
-  summary?: string
+  /**
+   * Display name for this tool. Runs BEFORE `block.display_name`, the built-in
+   * name table and the raw wire name. Defaults for a plain tool are
+   * `() => localizedToolName(n)`; Agent-family tools supply their own
+   * subagent-type rule here.
+   */
+  title?: (input?: ToolInput) => string
+  /**
+   * Summary rule for this tool. Runs BEFORE `block.summary` and the generic
+   * field chain in utils/chatBlocks.ts. Only the tools with a name-specific
+   * rule declare it.
+   */
+  summary?: (block: ToolSummaryBlock) => string
 }
 
 // ── What a TOOL render module gets (design: 「模块拿到的上下文」) ──
@@ -102,6 +149,14 @@ export interface ToolRenderItem {
   summary: string
   /** The tool's input object (empty object when it has none yet). */
   data: Record<string, unknown>
+  /**
+   * Whether `data` is a real input object (false for a slim/skeleton block
+   * that has not loaded its input yet). The built-in string adapter uses this
+   * to keep the JSON fallback for a missing input.
+   */
+  hasInput?: boolean
+  /** Identity for the ask-card answer-state store (written as `data-ask-key`). */
+  askKey?: string
   /**
    * The tool's result text. MAY ARRIVE LATE: the detail drawer fetches it after
    * opening, so the host remounts the module the moment it lands. Read it as

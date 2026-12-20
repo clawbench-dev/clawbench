@@ -10,10 +10,14 @@ import { highlightCode } from '@/utils/globals.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import { gt } from '@/composables/useLocale'
 import {
+  mountHtmlOutput,
+  mountHtmlInput,
   str,
   renderCodeOutput,
   renderStatusOutput,
 } from '@/utils/toolRenderKit.ts'
+import { FileText, ListChecks, ListTodo, MessageSquare, Monitor } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render chat reply tools (WeChatReply/WeComReply) as a message card.
@@ -126,30 +130,53 @@ const decls: RenderDecl[] = [
   {
     bindings: ['tool:Monitor'],
     presentation: 'expand',
-    renderInput: renderMonitor,
-    renderOutput: renderCodeOutput,
+    icon: Monitor,
+    category: 'bash',
+    title: () => localizedToolName('Monitor'),
+    mount: mountHtmlInput(renderMonitor),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
   {
     bindings: ['tool:TodoWrite'],
     presentation: 'expand',
-    renderInput: renderTodoWrite,
-    renderOutput: renderStatusOutput,
+    icon: ListTodo,
+    category: 'task',
+    title: () => localizedToolName('TodoWrite'),
+    mount: mountHtmlInput(renderTodoWrite),
+    mountOutput: mountHtmlOutput(renderStatusOutput),
   },
   {
     bindings: ['tool:TodoRead'],
     presentation: 'expand',
-    renderInput: renderTodoRead,
-    renderOutput: renderCodeOutput,
+    icon: ListChecks,
+    category: 'task',
+    title: () => localizedToolName('TodoRead'),
+    mount: mountHtmlInput(renderTodoRead),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
   {
     bindings: ['tool:StructuredOutput'],
     presentation: 'expand',
-    renderInput: renderStructuredOutput,
+    icon: FileText,
+    category: 'file',
+    title: () => localizedToolName('StructuredOutput'),
+    mount: mountHtmlInput(renderStructuredOutput),
   },
   {
-    bindings: ['tool:WeChatReply', 'tool:WeComReply'],
+    bindings: ['tool:WeChatReply'],
     presentation: 'expand',
-    renderInput: renderChatReply,
+    icon: MessageSquare,
+    category: 'agent',
+    title: () => localizedToolName('WeChatReply'),
+    mount: mountHtmlInput(renderChatReply),
+  },
+  {
+    bindings: ['tool:WeComReply'],
+    presentation: 'expand',
+    icon: MessageSquare,
+    category: 'agent',
+    title: () => localizedToolName('WeComReply'),
+    mount: mountHtmlInput(renderChatReply),
   },
 ]
 

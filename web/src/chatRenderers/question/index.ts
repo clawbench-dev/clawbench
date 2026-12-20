@@ -1,10 +1,9 @@
-// question family — the AskUserQuestion card body.
+// question family — the AskUserQuestion card body + its click handler wiring.
 //
-// Only the BODY is declared here. The card's DOM state machine (selection,
-// supplementary note, submit / revert, restore from the answer store) and the
-// click/keyboard handlers stay in utils/renderToolDetail.ts — they are shared
-// by the chat list, the tool-detail drawer and the file-diff drawer, and they
-// find their targets in this markup by class name:
+// The card's DOM state machine (selection, supplementary note, submit / revert,
+// restore from the answer store) and the click handler live in ./state.ts; the
+// handler is attached to this declaration as `onAction`. They find their
+// targets in this markup by class name:
 //
 //   .ask-question-view[data-ask-key]  .ask-question-item[data-qi][data-multi]
 //   [data-key] [data-custom-key]  .ask-question-option[data-label][data-value]
@@ -18,23 +17,27 @@
 //
 // Moved verbatim out of utils/renderToolDetail.ts.
 
-import type { RenderDecl, ToolBlockCtx } from '@/utils/renderModuleTypes.ts'
+import type { RenderDecl, ToolBlockCtx, ToolSummaryBlock } from '@/utils/renderModuleTypes.ts'
 import type { ToolInput } from '@/utils/toolRenderKit.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import { gt } from '@/composables/useLocale'
 import { ANNOTATION_SKIP_ATTR } from '@/utils/annotationScope.ts'
+import { localizedToolName } from '@/utils/toolNames.ts'
+import { MessageSquarePlus } from 'lucide-vue-next'
 import {
+  mountHtmlInput,
   str,
   classifyAskQuestionsInput,
   askSubmitHint,
   noteDeliverableFor,
 } from '@/utils/toolRenderKit.ts'
+import { handleAskQuestionAction } from './state.ts'
 
 /**
  * Render AskUserQuestion tool input as an interactive question card.
  * Shows question header, question text, and selectable option buttons.
- * Clicking an option is handled by the AskUserQuestion action handler
- * registered at the bottom of utils/renderToolDetail.ts.
+ * Clicking an option is handled by the declaration's `onAction`
+ * (./state.ts handleAskQuestionAction, registered by renderToolDetail).
  */
 function renderAskUserQuestion(input: ToolInput, blockCtx?: ToolBlockCtx): string {
   const kind = classifyAskQuestionsInput(input)
@@ -183,6 +186,20 @@ function renderAskUserQuestion(input: ToolInput, blockCtx?: ToolBlockCtx): strin
   return html
 }
 
+/** Card-strip summary: the first question's header, else its text. */
+function askQuestionSummary(block: ToolSummaryBlock): string {
+  const input = block.input
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return ''
+  if (Array.isArray(input.questions) && input.questions.length > 0) {
+    const q = input.questions[0] as Record<string, unknown>
+    const header = (q.header || '') as string
+    const question = (q.question || '') as string
+    if (header) return header
+    return question
+  }
+  return ''
+}
+
 const decls: RenderDecl[] = [
   {
     // The card sits inline in the message stream and opens as soon as it is
@@ -190,7 +207,12 @@ const decls: RenderDecl[] = [
     bindings: ['tool:AskUserQuestion'],
     presentation: 'inline',
     autoExpand: true,
-    renderInput: renderAskUserQuestion,
+    icon: MessageSquarePlus,
+    category: 'ask',
+    title: () => localizedToolName('AskUserQuestion'),
+    summary: askQuestionSummary,
+    mount: mountHtmlInput(renderAskUserQuestion),
+    onAction: handleAskQuestionAction,
   },
 ]
 

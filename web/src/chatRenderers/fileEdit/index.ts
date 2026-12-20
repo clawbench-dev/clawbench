@@ -11,7 +11,9 @@ import { resolveFilePath, fileOpenButtonHtml } from '@/composables/useFilePathAn
 import { gt } from '@/composables/useLocale'
 import { store } from '@/stores/app.ts'
 import { ANNOTATION_SKIP_ATTR } from '@/utils/annotationScope.ts'
-import { inputPath, str, toolContentHeaderHtml, renderStatusOutput } from '@/utils/toolRenderKit.ts'
+import { mountHtmlOutput, mountHtmlInput, inputPath, str, toolContentHeaderHtml, renderStatusOutput } from '@/utils/toolRenderKit.ts'
+import { FilePenLine } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render Edit tool input as a diff view.
@@ -114,16 +116,31 @@ function renderNotebookEdit(input: ToolInput): string {
 
 const decls: RenderDecl[] = [
   {
-    bindings: ['tool:Edit', 'tool:MultiEdit'],
+    bindings: ['tool:Edit'],
     presentation: 'expand',
-    renderInput: renderEditDiff,
-    renderOutput: renderStatusOutput,
+    icon: FilePenLine,
+    category: 'file',
+    title: () => localizedToolName('Edit'),
+    mount: mountHtmlInput(renderEditDiff),
+    mountOutput: mountHtmlOutput(renderStatusOutput),
+  },
+  {
+    bindings: ['tool:MultiEdit'],
+    presentation: 'expand',
+    icon: FilePenLine,
+    category: 'file',
+    title: () => localizedToolName('MultiEdit'),
+    mount: mountHtmlInput(renderEditDiff),
+    mountOutput: mountHtmlOutput(renderStatusOutput),
   },
   {
     bindings: ['tool:NotebookEdit'],
     presentation: 'expand',
-    renderInput: renderNotebookEdit,
-    renderOutput: renderStatusOutput,
+    icon: FilePenLine,
+    category: 'file',
+    title: () => localizedToolName('NotebookEdit'),
+    mount: mountHtmlInput(renderNotebookEdit),
+    mountOutput: mountHtmlOutput(renderStatusOutput),
   },
 ]
 

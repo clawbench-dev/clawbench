@@ -11,12 +11,17 @@ import { store } from '@/stores/app.ts'
 import { renderMarkdown } from '@/composables/useMarkdownRenderer.ts'
 import { ANNOTATION_SKIP_ATTR } from '@/utils/annotationScope.ts'
 import {
+  mountHtmlOutput,
+  mountHtmlInput,
   str,
+  subagentTitle,
   collectInputAnnotations,
   collectOutputAnnotations,
   renderCodeOutput,
   renderMarkdownOutput,
 } from '@/utils/toolRenderKit.ts'
+import { Brain, Camera, Save, Sparkles } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render Skill tool input as a skill call view.
@@ -184,36 +189,56 @@ const decls: RenderDecl[] = [
   {
     bindings: ['tool:Skill'],
     presentation: 'expand',
-    renderInput: renderSkillCall,
-    renderOutput: renderMarkdownOutput,
+    icon: Sparkles,
+    category: 'skill',
+    title: () => localizedToolName('Skill'),
+    mount: mountHtmlInput(renderSkillCall),
+    mountOutput: mountHtmlOutput(renderMarkdownOutput),
   },
   {
     bindings: ['tool:SkillManage'],
     presentation: 'expand',
-    renderInput: renderSkillManage,
-    renderOutput: renderMarkdownOutput,
+    icon: Sparkles,
+    category: 'skill',
+    title: () => localizedToolName('SkillManage'),
+    mount: mountHtmlInput(renderSkillManage),
+    mountOutput: mountHtmlOutput(renderMarkdownOutput),
   },
   {
     bindings: ['tool:save_memory'],
     presentation: 'expand',
-    renderInput: renderSaveMemory,
+    icon: Save,
+    category: 'skill',
+    title: () => localizedToolName('save_memory'),
+    mount: mountHtmlInput(renderSaveMemory),
   },
   {
     bindings: ['tool:DeepThink'],
     presentation: 'expand',
-    renderInput: renderDeepThink,
-    renderOutput: renderDeepThinkOutput,
+    icon: Brain,
+    category: 'skill',
+    // The backend put the sub-agent type in `display_name` for DeepThink too;
+    // keep showing it now that the declared title outranks display_name.
+    title: (input) => subagentTitle(input) || localizedToolName('DeepThink'),
+    mount: mountHtmlInput(renderDeepThink),
+    mountOutput: mountHtmlOutput(renderDeepThinkOutput),
   },
   {
     bindings: ['tool:LSP'],
     presentation: 'expand',
-    renderInput: renderLSP,
-    renderOutput: renderCodeOutput,
+    icon: Sparkles,
+    category: 'skill',
+    title: () => localizedToolName('LSP'),
+    mount: mountHtmlInput(renderLSP),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
   {
     bindings: ['tool:ImageGen'],
     presentation: 'expand',
-    renderInput: renderImageGen,
+    icon: Camera,
+    category: 'skill',
+    title: () => localizedToolName('ImageGen'),
+    mount: mountHtmlInput(renderImageGen),
   },
 ]
 

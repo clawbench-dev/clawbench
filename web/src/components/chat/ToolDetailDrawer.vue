@@ -41,21 +41,25 @@
         @task-card-click="$emit('task-card-click', $event)"
         @open-app="$emit('open-app', $event)"
       />
-      <!-- A tool whose renderer an APP declared (`toolRenderers[]`): the body is
-           that app's module. Built-in tools keep the string-renderer path below,
-           untouched. -->
+      <!-- A tool body is drawn through the ONE host: a built-in declaration's
+           mount adapter and an app's `toolRenderers[]` module follow the same
+           path. The shell — icon, name, summary, duration, status — is the
+           header above, drawn by the platform. No declaration / no mount /
+           share mode / not-yet-fetched input keeps the string fallback. -->
       <ToolRenderHost
-        v-else-if="show && appRender"
-        :key="appRender.binding"
-        :render="appRender"
+        v-else-if="show && toolBodyRender"
+        :key="'input-' + toolBodyRender.binding"
+        :render="toolBodyRender"
         :item="toolRenderItem"
+        part="input"
         :fallback-html="toolInputHtml"
         @open-app="$emit('open-app', $event)"
       />
       <div v-else v-html="toolInputHtml"></div>
       <!-- Tool output section. An app module draws the whole body (it gets the
            output in `ctx.item.output`), so the platform's output section would
-           just duplicate it. -->
+           just duplicate it. A declared tool's result body also mounts through
+           the host (`mountOutput`), keeping the annotation flow intact. -->
       <div v-if="toolOutputHtml && !appRender" class="tool-output-section tool-content-wrap word-wrap">
         <div class="tool-output-header">
           <span class="tool-output-label">output</span>
@@ -69,7 +73,18 @@
             <button class="tool-content-wrap-btn is-wrapped" data-action="wrap" data-content-selector=".tool-output-body" type="button" :title="$t('toolDetailBlock.wrapOn')" :aria-label="$t('toolDetailBlock.wrapOn')" v-html="WRAP_ICON_SVG" />
           </span>
         </div>
-        <div class="tool-output-body" v-html="toolOutputHtml"></div>
+        <div class="tool-output-body">
+          <ToolRenderHost
+            v-if="toolOutputRender"
+            :key="'output-' + toolOutputRender.binding"
+            :render="toolOutputRender"
+            :item="toolRenderItem"
+            part="output"
+            :fallback-html="toolOutputHtml"
+            @open-app="$emit('open-app', $event)"
+          />
+          <div v-else v-html="toolOutputHtml"></div>
+        </div>
       </div>
     </div>
   </BottomSheet>
@@ -116,11 +131,12 @@ const props = defineProps({
   // Set when the body is a card module rather than rendered HTML: a card block
   // whose declaration says `expand` opens here (see useToolDetailDrawer).
   activeCard: { type: Object, default: null },
-  // What an app-declared tool renderer needs to build `ctx.item`: the input
-  // object and the raw output text (the drawer only holds the rendered HTML).
+  // What a tool renderer needs to build `ctx.item`: the input object, the raw
+  // output text, the ask-card key (the drawer only holds the rendered HTML too).
   toolInput: { type: Object, default: () => ({}) },
   toolOutput: { type: String, default: '' },
   toolCallId: { type: String, default: '' },
+  toolAskKey: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close', 'file-open', 'send-message', 'task-card-click', 'open-app'])
@@ -166,17 +182,45 @@ onMounted(() => {
 watch(renderersEpoch, reloadRendererDecls)
 
 /**
- * The module that draws this tool's body, or null.
+ * The resolution in force for this tool (built-in or app module), or null.
  *
- * Null for a built-in declaration — those keep the HTML path
- * (`formatToolInput` / `formatToolOutput`), unchanged — and on a share page,
- * which mounts no modules, exactly like the card host does.
+ * Share pages mount no modules at all, exactly like the card host: they keep
+ * the platform-rendered string fallback.
  */
-const appRender = computed(() => {
+const resolvedRender = computed(() => {
   void renderersTick.value
   if (isShareMode()) return null
-  const resolved = resolveToolRender(props.toolName)
+  return resolveToolRender(props.toolName)
+})
+
+/** The app-declared module, when the declaration comes from an app. */
+const appRender = computed(() => {
+  const resolved = resolvedRender.value
   return resolved && resolved.source !== 'builtin' ? resolved : null
+})
+
+const hasToolInput = computed(() => {
+  const input = props.toolInput
+  return !!input && typeof input === 'object' && Object.keys(input).length > 0
+})
+const hasToolOutput = computed(() => props.toolOutput !== '')
+
+/** The declaration whose body should mount, or null for the string fallback. */
+const toolBodyRender = computed(() => {
+  const resolved = resolvedRender.value
+  if (!resolved || typeof resolved.mount !== 'function') return null
+  // Built-in tools need real input before mounting (loading / empty states
+  // keep the platform string computed by useToolDetailDrawer); an app module
+  // keeps its previous behaviour of mounting even before the lazy fetch lands.
+  if (!appRender.value && !hasToolInput.value) return null
+  return resolved
+})
+
+const toolOutputRender = computed(() => {
+  const resolved = resolvedRender.value
+  if (!resolved || typeof resolved.mountOutput !== 'function') return null
+  if (!appRender.value && !hasToolOutput.value) return null
+  return resolved
 })
 
 /** The tool call as the module sees it (`ctx.item`). */
@@ -186,6 +230,8 @@ const toolRenderItem = computed(() => ({
   title: displayName.value,
   summary: props.toolSummary,
   data: props.toolInput || {},
+  hasInput: hasToolInput.value,
+  askKey: props.toolAskKey,
   // Lazy: the drawer fetches the result after opening, so this starts empty and
   // the host remounts the module once it lands.
   output: props.toolOutput,

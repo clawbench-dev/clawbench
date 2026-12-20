@@ -8,11 +8,15 @@ import type { ToolInput } from '@/utils/toolRenderKit.ts'
 import { highlightCode } from '@/utils/globals.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import {
+  mountHtmlOutput,
+  mountHtmlInput,
   str,
   num,
   toolContentHeaderHtml,
   renderTerminalOutput,
 } from '@/utils/toolRenderKit.ts'
+import { GitBranch, SquareTerminal, Terminal } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render Bash tool input as a terminal-style view.
@@ -91,16 +95,31 @@ function renderGit(input: ToolInput): string {
 
 const decls: RenderDecl[] = [
   {
-    bindings: ['tool:Bash', 'tool:PowerShell'],
+    bindings: ['tool:Bash'],
     presentation: 'expand',
-    renderInput: renderBashTerminal,
-    renderOutput: renderTerminalOutput,
+    icon: SquareTerminal,
+    category: 'bash',
+    title: () => localizedToolName('Bash'),
+    mount: mountHtmlInput(renderBashTerminal),
+    mountOutput: mountHtmlOutput(renderTerminalOutput),
+  },
+  {
+    bindings: ['tool:PowerShell'],
+    presentation: 'expand',
+    icon: Terminal,
+    category: 'bash',
+    title: () => localizedToolName('PowerShell'),
+    mount: mountHtmlInput(renderBashTerminal),
+    mountOutput: mountHtmlOutput(renderTerminalOutput),
   },
   {
     bindings: ['tool:Git'],
     presentation: 'expand',
-    renderInput: renderGit,
-    renderOutput: renderTerminalOutput,
+    icon: GitBranch,
+    category: 'bash',
+    title: () => localizedToolName('Git'),
+    mount: mountHtmlInput(renderGit),
+    mountOutput: mountHtmlOutput(renderTerminalOutput),
   },
 ]
 

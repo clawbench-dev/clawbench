@@ -11,7 +11,9 @@ import { resolveFilePath, fileOpenButtonHtml } from '@/composables/useFilePathAn
 import { gt } from '@/composables/useLocale'
 import { store } from '@/stores/app.ts'
 import { ANNOTATION_SKIP_ATTR } from '@/utils/annotationScope.ts'
-import { str, renderCodeOutput } from '@/utils/toolRenderKit.ts'
+import { mountHtmlOutput, mountHtmlInput, str, renderCodeOutput } from '@/utils/toolRenderKit.ts'
+import { Folder, Search } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
  * Render Grep tool input as a search view.
@@ -121,14 +123,20 @@ const decls: RenderDecl[] = [
   {
     bindings: ['tool:Grep'],
     presentation: 'expand',
-    renderInput: renderGrepSearch,
-    renderOutput: renderCodeOutput,
+    icon: Search,
+    category: 'search',
+    title: () => localizedToolName('Grep'),
+    mount: mountHtmlInput(renderGrepSearch),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
   {
     bindings: ['tool:Glob'],
     presentation: 'expand',
-    renderInput: renderGlobPattern,
-    renderOutput: renderCodeOutput,
+    icon: Folder,
+    category: 'search',
+    title: () => localizedToolName('Glob'),
+    mount: mountHtmlInput(renderGlobPattern),
+    mountOutput: mountHtmlOutput(renderCodeOutput),
   },
 ]
 

@@ -47,7 +47,7 @@ describe('ask-card submit shortcut wiring', () => {
   })
 
   it('the handler is scoped by the event target, not by focus or card order', () => {
-    const src = readWebFile('src/utils/renderToolDetail.ts')
+    const src = readWebFile('src/chatRenderers/question/state.ts')
     const start = src.indexOf('export function handleAskSubmitShortcut(')
     expect(start, 'handleAskSubmitShortcut must exist').toBeGreaterThan(-1)
     const end = src.indexOf('\n}\n', start)
@@ -66,9 +66,9 @@ describe('ask-card submit shortcut wiring', () => {
     // Two copies drift on the persistence step, and the card then comes back
     // answerable after a re-render (the bug the answer-state store exists to
     // prevent). Pin that the click handler delegates rather than re-implements.
-    const src = readWebFile('src/utils/renderToolDetail.ts')
-    const clickStart = src.indexOf("registerToolActionHandler('AskUserQuestion'")
-    const clickEnd = src.indexOf('\n})\n', clickStart)
+    const src = readWebFile('src/chatRenderers/question/state.ts')
+    const clickStart = src.indexOf('export function handleAskQuestionAction(')
+    const clickEnd = src.indexOf('\n}\n', clickStart)
     const clickBody = src.slice(clickStart, clickEnd)
     expect(clickBody, 'the Submit click must delegate to submitAskView').toContain('submitAskView(view, emit)')
     // Only ONE place may persist `submitted: true` for the submit path. That

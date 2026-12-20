@@ -1,5 +1,5 @@
 <template>
-  <div class="tool-render-host" :data-tool-render-binding="render.binding">
+  <div class="tool-render-host" :data-tool-render-binding="render.binding" :data-tool-render-part="part || 'input'">
     <!-- The module could not be loaded or threw: the body falls back to what
          the platform would have drawn anyway (the JSON fallback HTML the host
          passed in), never to an empty box. The shell around the body — and the
@@ -11,18 +11,21 @@
 
 <script setup lang="ts">
 /**
- * The body of a tool call whose renderer was declared by an app.
+ * The body of a tool call — the ONE mount path for built-in declarations and
+ * app-declared modules alike.
  *
- * Two places mount this and only this: the message stream (an `inline` card's
- * body) and the detail drawer (an `expand` call's body). What it draws is the
- * module's own content — the shell (icon, name, summary, status, duration, the
- * source badge) is the platform's, drawn by the caller, and the module is never
- * asked to draw a checkmark.
+ * Two places mount this: the message stream (an `inline` card's body) and the
+ * detail drawer (an `expand` call's input and output bodies). What it draws is
+ * the module's own content — the shell (icon, name, summary, status, duration,
+ * the source badge) is the platform's, drawn by the caller, and the module is
+ * never asked to draw a checkmark.
  *
- * A module failing is not a silent event: the mount point is emptied, the
- * fallback shows, and one `appLog.w` line names the binding and the error. The
- * module cache in `cardModule.ts` drops failed loads, so a fixed module works
- * on the next render without a page reload.
+ * Built-in declarations mount synchronously through their HTML string adapter;
+ * app modules load asynchronously through the shared loader. A module failing
+ * is not a silent event: the mount point is emptied, the fallback shows, and
+ * one `appLog.w` line names the binding and the error. The module cache in
+ * `cardModule.ts` drops failed loads, so a fixed module works on the next
+ * render without a page reload.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -32,6 +35,7 @@ import { cardHasCapability, createCardCapabilities } from '@/utils/cardCapabilit
 import { createAppTransport } from '@/utils/appTransport'
 import { appLog } from '@/utils/appLog'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
+import { verifyToolOutputAnnotations } from '@/utils/toolRenderKit.ts'
 import { useHostApps } from '@/composables/useHostApps'
 import type { ResolvedToolRenderer } from '@/utils/renderers'
 import type { ToolRenderCtx, ToolRenderItem } from '@/utils/renderModuleTypes'
@@ -45,6 +49,8 @@ const props = defineProps<{
   item: ToolRenderItem
   /** What to show when the module cannot draw: the tool's fallback HTML. */
   fallbackHtml?: string
+  /** Which half of a built-in tool's body this host mounts (design: output). */
+  part?: 'input' | 'output'
 }>()
 
 const emit = defineEmits<{ (e: 'open-app', appId: string): void }>()
@@ -152,22 +158,31 @@ function buildContext(): ToolRenderCtx {
 
 async function mountModule(): Promise<void> {
   const el = mountRef.value
-  const mount = props.render.mount
+  const mount = props.part === 'output' ? props.render.mountOutput : props.render.mount
   if (!el || typeof mount !== 'function') return
   const token = ++mountToken
   failed.value = false
   el.textContent = ''
   try {
-    const result = await mount(el, buildContext())
-    if (token !== mountToken) {
-      // Unmounted (or remounted) while the module was still loading: run the
-      // cleanup the module just handed back instead of leaking it.
-      if (typeof result === 'function') {
-        try { result() } catch { /* a failing cleanup must not break the chat */ }
+    const result = mount(el, buildContext())
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      const resolved = await (result as Promise<void | (() => void)>)
+      if (token !== mountToken) {
+        // Unmounted (or remounted) while the module was still loading: run the
+        // cleanup the module just handed back instead of leaking it.
+        if (typeof resolved === 'function') {
+          try { resolved() } catch { /* a failing cleanup must not break the chat */ }
+        }
+        return
       }
-      return
+      cleanup = resolved
+    } else {
+      cleanup = result as void | (() => void)
+      if (token !== mountToken) return
     }
-    cleanup = result
+    // The adapter has already collected what it annotated; verification runs
+    // once the nodes are actually in the DOM (same contract as the string path).
+    verifyToolOutputAnnotations(props.part === 'output' ? 'output' : 'input', el)
   } catch (err) {
     if (token !== mountToken) return
     // A module that threw halfway may have left nodes behind.
@@ -175,6 +190,12 @@ async function mountModule(): Promise<void> {
     failed.value = true
     // Silent failure is not allowed: name the declaration that broke.
     appLog.w(TAG, `tool renderer failed: binding=${props.render.binding} app=${props.render.app}`, err)
+    // The fallback HTML may carry annotations collected by the caller's
+    // formatToolInput / formatToolOutput call; verify once it is in the DOM.
+    void nextTick(() => {
+      const container = (el.closest('.tool-render-host') as HTMLElement | null) || el
+      verifyToolOutputAnnotations(props.part === 'output' ? 'output' : 'input', container)
+    })
   }
 }
 
@@ -219,10 +240,15 @@ watch(() => declaringApp.value?.capabilities, remount, { deep: true })
 // A different declaration taking over (another app installed, or this one
 // switched off) means a different module: remount from scratch.
 watch(() => props.render.binding, remount)
+// The same resolved entry can switch from input body to result body.
+watch(() => props.part, remount)
 
 onMounted(() => {
   window.addEventListener('clawbench-theme-change', onThemeChange)
-  void nextTick(() => void mountModule())
+  // Mount in the same lifecycle tick: built-in adapters are synchronous, so
+  // their body is already present for the first render's nextTick observers
+  // (ask-state restore, annotation verification).
+  void mountModule()
 })
 
 onBeforeUnmount(() => {

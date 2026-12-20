@@ -18,11 +18,16 @@ import { gt } from '@/composables/useLocale'
 import { store } from '@/stores/app.ts'
 import { ANNOTATION_SKIP_ATTR } from '@/utils/annotationScope.ts'
 import {
+  mountHtmlOutput,
+  mountHtmlInput,
   str,
   imagePreviewSrc,
   renderJsonFallback,
   renderStatusOutput,
 } from '@/utils/toolRenderKit.ts'
+// `Image` shadows the DOM constructor inside this module — alias it.
+import { Image as ImageIcon } from 'lucide-vue-next'
+import { localizedToolName } from '@/utils/toolNames.ts'
 
 /** ViewImage input keys that carry the image path, in priority order. */
 const VIEW_IMAGE_PATH_KEYS = ['image_path', 'file_path', 'path', 'imagePath']
@@ -163,8 +168,11 @@ const decls: RenderDecl[] = [
   {
     bindings: ['tool:ViewImage'],
     presentation: 'expand',
-    renderInput: renderViewImage,
-    renderOutput: renderViewImageOutput,
+    icon: ImageIcon,
+    category: 'file',
+    title: () => localizedToolName('ViewImage'),
+    mount: mountHtmlInput(renderViewImage),
+    mountOutput: mountHtmlOutput(renderViewImageOutput),
     onAction: (event, emit) => {
       const img = (event.target as HTMLElement).closest('.image-view-img') as HTMLElement | null
       if (!img) return false

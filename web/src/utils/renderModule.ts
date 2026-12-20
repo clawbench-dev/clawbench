@@ -11,7 +11,17 @@
 // discovered from here, so importing back would close a runtime cycle.
 
 import type { RenderDecl, RenderPresentation } from './renderModuleTypes.ts'
+import { registerToolShellMeta } from './toolShellMeta.ts'
 import { appLog } from '@/utils/appLog'
+
+/**
+ * The shell metadata of a built-in tool, resolved from its declaration only
+ * (implementation in the leaf module toolShellMeta.ts). Icons, display names
+ * and summaries all ask this first and fall back to their shared table / field
+ * chain when the name has no declaration (or the declaration left the field
+ * out).
+ */
+export { resolveToolShellMeta, type ToolShellMeta } from './toolShellMeta.ts'
 
 const TAG = 'renderModule'
 
@@ -86,6 +96,7 @@ export function registerRenderDecls(decls: readonly RenderDecl[]): void {
       if (!toolName) continue
       const key = toolName.toLowerCase()
       BY_TOOL_NAME.set(key, decl)
+      registerToolShellMeta(toolName, decl)
       if (decl.autoExpand) AUTO_EXPAND.add(key)
       else AUTO_EXPAND.delete(key)
     }

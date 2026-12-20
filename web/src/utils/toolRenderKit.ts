@@ -16,7 +16,19 @@
 import { highlightCode } from './globals.ts'
 import { escapeHtml } from './html.ts'
 import { buildThumbUrl, isThumbExtension, THUMB_DEFAULT_WIDTH } from '@/utils/chatRenderUtils.ts'
-import { resolveFilePath, fileOpenButtonHtml } from '@/composables/useFilePathAnnotation.ts'
+import {
+  resolveFilePath,
+  fileOpenButtonHtml,
+  verifyFilePaths,
+} from '@/composables/useFilePathAnnotation.ts'
+import { verifyCommitHashes } from '@/composables/useCommitHashAnnotation.ts'
+import type {
+  ToolInputHtmlRenderer,
+  ToolInputMount,
+  ToolOutputHtmlRenderer,
+  ToolOutputMount,
+  ToolRenderCtx,
+} from '@/utils/renderModuleTypes.ts'
 import { localhostOpenButtonHtml, parseLocalhostUrl } from '@/composables/useLocalhostAnnotation.ts'
 import { useAppMode } from '@/composables/useAppMode.ts'
 import { isMacDesktopUA } from '@/composables/usePlatformDetect.ts'
@@ -65,6 +77,19 @@ export function str(val: unknown, def = ''): string {
 /** Extract a number from unknown tool input value, defaulting to undefined */
 export function num(val: unknown): number | undefined {
   return typeof val === 'number' ? val : undefined
+}
+
+/**
+ * The sub-agent type an Agent-family / DeepThink call names in its input,
+ * PascalCased ("explore" → "Explore"), or '' when the input carries none.
+ * OpenCode 2.x names it in `agent` (v1/Claude use `subagent_type`), and some
+ * backends pass it in `mode`.
+ */
+export function subagentTitle(input?: ToolInput): string {
+  const raw = input?.subagent_type || input?.agent || input?.mode
+  if (!raw) return ''
+  const s = String(raw)
+  return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
 /**
@@ -299,6 +324,64 @@ export function drainOutputAnnotations(): { paths: string[]; shas: string[] } {
   return drained
 }
 
+/**
+ * Run the shared annotation pass over a renderer's HTML and accumulate what it
+ * found for the caller's later verification.
+ *
+ * Every renderer builds its own markup, and several of them contain paths,
+ * ports and commit ids that used to render as dead text. Doing it here — once,
+ * at the string entry points and inside the mount adapters — means a new tool
+ * renderer inherits the behaviour without remembering to wire it up.
+ *
+ * The annotation pass is injected from utils/annotateToolHtml.ts by the
+ * aggregator instead of imported here: loading the annotation pipeline pulls
+ * the worktree/file-path modules at module-init time, and hosts/tests that
+ * import the kit without loading the aggregator must not pay that side effect.
+ */
+type ToolHtmlAnnotator = (html: string) => {
+  html: string
+  detectedPaths: string[]
+  detectedSHAs: string[]
+}
+
+let toolHtmlAnnotator: ToolHtmlAnnotator | null = null
+
+/** Wire the shared annotation pass used by the string entry points and mounts. */
+export function registerToolHtmlAnnotator(fn: ToolHtmlAnnotator): void {
+  toolHtmlAnnotator = fn
+}
+
+export function annotateAndCollectHtml(html: string, scope: 'input' | 'output'): string {
+  if (!html || !toolHtmlAnnotator) return html
+  const { html: annotated, detectedPaths, detectedSHAs } = toolHtmlAnnotator(html)
+  if (scope === 'input') {
+    collectInputAnnotations(detectedPaths, detectedSHAs)
+  } else {
+    collectOutputAnnotations(detectedPaths, detectedSHAs)
+  }
+  return annotated
+}
+
+/**
+ * After tool input/output HTML is inserted into the DOM, call this to verify
+ * file path and commit hash annotations detected during rendering.
+ * @param scope 'input' or 'output' — which accumulator to drain
+ * @param containerEl the specific DOM element to scope verification to
+ */
+export function verifyToolOutputAnnotations(scope: 'input' | 'output', containerEl: HTMLElement): void {
+  const { paths, shas } = scope === 'input' ? drainInputAnnotations() : drainOutputAnnotations()
+  const uniquePaths = [...new Set(paths)]
+  const uniqueSHAs = [...new Set(shas)]
+  if (uniquePaths.length === 0 && uniqueSHAs.length === 0) return
+  // nextTick so the HTML is in the DOM before we query
+  import('vue').then(({ nextTick }) => {
+    nextTick(() => {
+      if (uniquePaths.length > 0) verifyFilePaths(uniquePaths, containerEl)
+      if (uniqueSHAs.length > 0) verifyCommitHashes(uniqueSHAs, containerEl)
+    })
+  })
+}
+
 // ────────────────────────────────────────────────────────────
 // Output helpers shared across tool families
 // ────────────────────────────────────────────────────────────
@@ -397,4 +480,74 @@ export function renderMarkdownOutput(output: string): string {
   const { html, detectedPaths, detectedSHAs } = renderMarkdown(output, { sanitize: true, wrapTables: false })
   collectOutputAnnotations(detectedPaths, detectedSHAs)
   return `<div class="agent-call-prompt">${html}</div>`
+}
+
+/**
+ * Try to parse output as JSON and pretty-print with syntax highlighting.
+ * If parsing fails, treat as plain text.
+ * Note: localhost URL annotation is skipped for highlighted JSON because hljs
+ * splits string values into <span> tokens, and regex-based annotation would
+ * produce invalid HTML by inserting tags mid-span.
+ */
+export function renderSmartOutput(output: string): string {
+  const trimmed = output.trim()
+  // Try JSON parse + pretty print with highlighting
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      const pretty = JSON.stringify(parsed, null, 2)
+      const highlighted = highlightCode(pretty, 'json')
+      return `<div class="tool-output-content"><pre>${highlighted}</pre></div>`
+    } catch {
+      // Not valid JSON, treat as plain text
+    }
+  }
+  return renderCodeOutput(output)
+}
+
+// ────────────────────────────────────────────────────────────
+// Mount adapters for the built-in HTML string renderers
+// ────────────────────────────────────────────────────────────
+//
+// The unified contract is `mount(el, ctx)`. Built-in families still build
+// their markup as an HTML string (pinned byte for byte by the golden fixture),
+// so this adapter writes that exact string into the mount point and runs the
+// shared annotation pass. The original function rides on `.html` for
+// `formatToolInput` / `formatToolOutput` and the other string consumers (share
+// page, diff drawer): reading the DOM back to recover a string would normalize
+// attributes and change the frozen bytes.
+
+/** Wrap a built-in input string renderer as a `mount(el, ctx)` body. */
+export function mountHtmlInput(render: ToolInputHtmlRenderer): ToolInputMount {
+  const mount = ((el: HTMLElement, ctx: ToolRenderCtx) => {
+    clearInputAnnotations()
+    const data = ctx.item.data
+    const html = ctx.item.hasInput === false || !data || typeof data !== 'object'
+      ? renderJsonFallback(data)
+      : render(data, {
+          done: ctx.item.done,
+          status: ctx.item.status,
+          output: ctx.item.output,
+          askKey: ctx.item.askKey,
+        })
+    el.innerHTML = annotateAndCollectHtml(html, 'input')
+  }) as ToolInputMount
+  mount.html = render
+  return mount
+}
+
+/** Wrap a built-in output string renderer as a `mountOutput(el, ctx)` body. */
+export function mountHtmlOutput(render: ToolOutputHtmlRenderer): ToolOutputMount {
+  const mount = ((el: HTMLElement, ctx: ToolRenderCtx) => {
+    const output = ctx.item.output || ''
+    if (!output) {
+      el.innerHTML = ''
+      return
+    }
+    clearOutputAnnotations()
+    const html = render(output, { input: ctx.item.data })
+    el.innerHTML = annotateAndCollectHtml(html, 'output')
+  }) as ToolOutputMount
+  mount.html = render
+  return mount
 }

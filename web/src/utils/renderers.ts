@@ -24,7 +24,13 @@ import { builtinCardFor } from '@/utils/builtinCards'
 import { loadAppModule } from '@/utils/cardModule'
 import { localConfig, setLocalConfig } from '@/composables/useSettingsConfig'
 import { parseToolName, presentationOf, resolveToolDecl } from '@/utils/renderModule'
-import type { RenderDecl, RenderPresentation, ToolRenderCtx } from '@/utils/renderModuleTypes'
+import type {
+  RenderDecl,
+  RenderPresentation,
+  ToolBodyMount,
+  ToolRenderCtx,
+} from '@/utils/renderModuleTypes'
+import { mountHtmlOutput, renderSmartOutput } from '@/utils/toolRenderKit'
 
 const TAG = 'renderers'
 
@@ -314,7 +320,9 @@ export function resolveToolRender(toolName: string): ResolvedToolRenderer | null
   return spec ? appToolRenderer(spec) : null
 }
 
-/** What a `tool_use` block resolves to: a built-in declaration or an app module. */
+/**
+ * What a `tool_use` block resolves to: a built-in declaration or an app module.
+ */
 export interface ResolvedToolRenderer {
   /** `'builtin'` or the declaring app's id. */
   source: string
@@ -323,19 +331,24 @@ export interface ResolvedToolRenderer {
   /** Every entry carries its binding, which is also the switch's key. */
   binding: string
   presentation: RenderPresentation
-  /**
-   * Built-in declaration: the string renderers that draw this tool today.
-   * App declarations have no such field — they draw with `mount`.
-   */
+  /** The built-in declaration behind this entry (absent for app modules). */
   decl?: RenderDecl
-  renderInput?: RenderDecl['renderInput']
-  renderOutput?: RenderDecl['renderOutput']
   /**
-   * App declaration: load the module (once, via the shared loader) and mount it
-   * into `el`. Resolves with the module's cleanup function; a load failure or a
-   * module without `mount` rejects, so the caller can show its fallback.
+   * Draw the tool call's BODY into `el`. Built-in declarations wrap their
+   * string renderer with the kit adapter and run synchronously; app modules
+   * load their JS module through the shared loader and may resolve with a
+   * cleanup function. A load failure or a module without `mount` rejects, so
+   * the host can show its fallback.
    */
-  mount?: (el: HTMLElement, ctx: ToolRenderCtx) => Promise<(() => void) | void>
+  mount?: (el: HTMLElement, ctx: ToolRenderCtx) => void | (() => void) | Promise<void | (() => void)>
+  /**
+   * Draw the tool RESULT body into `el` (the platform output section).
+   * Built-in declarations always have one: their declared `mountOutput`, or
+   * the shared smart-output builder when the declaration has none. App
+   * modules draw the whole body through `mount` (and read `ctx.item.output`),
+   * so they leave this unset.
+   */
+  mountOutput?: ToolBodyMount
 }
 
 function builtinToolRenderer(binding: string, decl: RenderDecl): ResolvedToolRenderer {
@@ -345,8 +358,8 @@ function builtinToolRenderer(binding: string, decl: RenderDecl): ResolvedToolRen
     binding,
     presentation: decl.presentation || presentationOf(binding),
     decl,
-    renderInput: decl.renderInput,
-    renderOutput: decl.renderOutput,
+    mount: decl.mount,
+    mountOutput: decl.mountOutput || mountHtmlOutput(renderSmartOutput),
   }
 }
 

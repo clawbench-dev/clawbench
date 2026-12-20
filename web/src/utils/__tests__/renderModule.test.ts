@@ -46,7 +46,7 @@ describe('render declarations are discovered from the family directories', () =>
     for (const name of BUILTIN_TOOL_NAMES) {
       const decl = resolveToolDecl(name)
       expect(decl, `${name} has no render declaration`).toBeDefined()
-      expect(typeof decl?.renderInput, `${name} declaration renders no input`).toBe('function')
+      expect(typeof decl?.mount, `${name} declaration renders no input`).toBe('function')
     }
   })
 

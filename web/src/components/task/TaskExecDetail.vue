@@ -119,6 +119,7 @@
       :toolInput="toolDetailOverlay.input"
       :toolOutput="toolDetailOverlay.output"
       :toolCallId="toolDetailOverlay.toolCallId"
+      :toolAskKey="toolDetailOverlay.askKey"
       @close="closeOverlay"
       @file-open="handleFileOpenInOverlay"
       @click="handleOverlayRetryClick"
