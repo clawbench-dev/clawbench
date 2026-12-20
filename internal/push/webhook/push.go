@@ -64,11 +64,11 @@ var retryBackoff = func(ctx context.Context, attempt int) bool {
 	}
 }
 
-// placeholder matches the values a notification exposes: title, body, project
-// name and project path. Anything else in double braces is left untouched: a
+// placeholder matches the values a notification exposes: title, body, SMS
+// summary, project name and project path. Anything else in double braces is left untouched: a
 // template may legitimately carry {{something}} for a downstream system, and
 // mangling it would be worse than leaving it alone.
-var placeholder = regexp.MustCompile(`\{\{\s*(title|body|project_name|project_path)\s*\}\}`)
+var placeholder = regexp.MustCompile(`\{\{\s*(title|body|sms_summary|project_name|project_path)\s*\}\}`)
 
 // RegisterClientChecker wires the "a UI is open" probe used for suppression.
 func RegisterClientChecker(c common.ConnectedClientChecker) { clientChecker = c }
@@ -82,7 +82,7 @@ func IsStarted() bool {
 // Project placeholders stay empty: only the session/task entry points know the
 // project, and this shape carries rendered text only.
 func PushMessage(title, body string) bool {
-	return send(title, body, "")
+	return send(title, body, "", completion{})
 }
 
 // PushSessionEvent renders and sends a session terminal event. The three IM
@@ -112,7 +112,7 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	default:
 		return false
 	}
-	return send(title, body, projectPath)
+	return send(title, body, projectPath, completion{status: status, name: sessionTitle, reply: responsePreview})
 }
 
 // PushTaskEvent renders and sends a scheduled-task run event.
@@ -135,7 +135,7 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 		common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
 		truncatePreview(responsePreview),
 	)
-	return send(title, body, projectPath)
+	return send(title, body, projectPath, completion{status: status, name: taskName, reply: responsePreview})
 }
 
 // send gates the notification and delivers it, retrying as configured.
@@ -143,7 +143,7 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 // Retry policy: network errors and 5xx are retried; a 4xx is a client-side
 // configuration problem (bad URL, rejected token) that will fail identically
 // on every attempt, so it stops immediately.
-func send(title, body, projectPath string) bool {
+func send(title, body, projectPath string, event completion) bool {
 	cfg := model.ConfigInstance.Webhook
 	if common.PushMode() != "webhook" {
 		slog.Info("webhook: push skipped", "reason", "push-mode", "mode", common.PushMode(), "title", title)
@@ -171,6 +171,14 @@ func send(title, body, projectPath string) bool {
 	attempts := cfg.RetryCount + 1
 	ctx, cancel := context.WithTimeout(context.Background(), sendBudget)
 	defer cancel()
+
+	// Do this after suppression and only once, even when delivery is retried.
+	if event.status == "completed" && usesSMSSummary(cfg) {
+		values["sms_summary"] = event.summary(ctx, title)
+		if clientChecker != nil && clientChecker.HasConnectedClients() {
+			return false
+		}
+	}
 
 	var lastErr error
 	for attempt := range attempts {
@@ -296,6 +304,7 @@ func webhookValues(title, body, projectPath string) map[string]string {
 	values := map[string]string{
 		"title":        title,
 		"body":         body,
+		"sms_summary":  body, // Keep approvals, failures and other events intact.
 		"project_name": "",
 		"project_path": projectPath,
 	}
@@ -439,6 +448,7 @@ func TestSend(ctx context.Context, cfg model.WebhookConfig) error {
 	return deliver(ctx, cfg, map[string]string{
 		"title":        common.T("PushWebhookTestTitle"),
 		"body":         common.T("PushWebhookTestBody"),
+		"sms_summary":  common.T("PushWebhookTestBody"),
 		"project_name": "my-app",
 		"project_path": "/home/me/my-app",
 	})
