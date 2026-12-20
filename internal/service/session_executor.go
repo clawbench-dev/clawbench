@@ -2207,9 +2207,10 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// Apply the same post-processing as buildResult.
 	// buildResult runs postProcessBlocks on a local copy of e.blocks,
 	// but Finalize uses e.blocks directly (for drained events) — so the
-	// conversion must be applied here too, otherwise DB stores the original
-	// unconverted blocks and the frontend renders clawbench-ask-question as plain text
-	// instead of an interactive card.
+	// conversion must be applied here too, otherwise the DB stores the original
+	// unconverted blocks (a `cb-card` fence still as plain text, no `card` block
+	// at all) and the frontend renders the fence as a code block instead of the
+	// card it declares.
 	donePost := ft.phase("post_process")
 	blocks = e.postProcessBlocks(blocks, result.CancelReason == "")
 

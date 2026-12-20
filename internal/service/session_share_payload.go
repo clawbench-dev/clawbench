@@ -618,10 +618,16 @@ func inlineShareBlock(
 // table is authoritative for input/output and for status, which the block may
 // not have received if the tool finished after the message was persisted.
 //
-// Blocks WITHOUT a side-table row keep whatever they already carry: the
-// interactive tools (AskUserQuestion / PermissionApproval) are stored with their
-// `input` inline (model.SlimBlocks keeps it) and never get a chat_tool_calls
-// row, so returning early on !found would drop the card's arguments entirely.
+// Blocks WITHOUT a side-table row keep whatever they already carry. Most
+// tool_use blocks do have a row (the streaming write path and
+// MigrateToolCallsFromContent both fill the table), but a block whose payload
+// never moved there — a database that has not run that migration yet still has
+// its `input` inline — has none, and clearing the block or stamping it from a
+// row that does not exist would drop the arguments it does have. (The old
+// interactive tools AskUserQuestion / PermissionApproval used to be the case
+// this was written for; they are card blocks now after the startup migration
+// in internal/db, so nothing needs the inline payload to be an interactive
+// tool's input.)
 func inlineToolUseBlock(
 	block map[string]any,
 	messageID int64,

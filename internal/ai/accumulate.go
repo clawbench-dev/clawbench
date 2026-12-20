@@ -486,14 +486,16 @@ const ToolStatusInterrupted = "interrupted"
 // may paint a green check for it. "interrupted" is a third verdict the list, the
 // detail drawer and the share page all render the same way.
 //
-// PermissionApproval is deliberately NOT closed: its card reads "approved" from
-// done, and a cancelled turn never approved anything. The frontend's own
-// cleanup paths (forceCleanupStreamingState, the stream_split reducer) make the
-// same exception, so the two sides agree.
+// No block is exempt. The old PermissionApproval exception (its card read
+// "approved" from done, so a cancelled turn had to leave it open) has no object
+// left: an ACP permission request is a confirm card in cardreq now and emits no
+// tool block at all (see acp_client.go RequestPermission), and the
+// PermissionApproval blocks still sitting in old rows are rewritten into card
+// blocks by the startup migration (internal/db MigrateInteractiveToolCards).
 func CloseUnfinishedTools(blocks []model.ContentBlock) {
 	for i := range blocks {
 		b := &blocks[i]
-		if b.Type != "tool_use" || b.Done || strings.EqualFold(b.Name, "PermissionApproval") {
+		if b.Type != "tool_use" || b.Done {
 			continue
 		}
 		b.Done = true
