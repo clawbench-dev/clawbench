@@ -40,6 +40,27 @@ public class NativeNotificationPolicyTest {
         assertFalse(NativeNotificationPolicy.isNotifiableSessionStatus(""));
     }
 
+    /**
+     * card_resolved is the approval card's counterpart to "read": a dismissal
+     * cue, never a notification. The server sends it WS-only
+     * (service.EmitCardResolved) when a card is answered/expired/cancelled, so
+     * it must not raise a notification of its own and must not move the cursor
+     * either — it is never written to pending_events, and advancing to an id the
+     * server cannot resolve leaves GetPendingEvents returning an empty list.
+     */
+    @Test
+    public void cardResolvedNeverNotifiesAndNeverAdvancesCursor() {
+        assertFalse("card_resolved must not raise a notification",
+                NativeNotificationPolicy.isNotifiableSessionStatus("card_resolved"));
+        assertFalse(NativeNotificationPolicy.isNotifiableEvent("session_update", "card_resolved"));
+        assertFalse(NativeNotificationPolicy.shouldNotifyLive(
+                "session_update", "card_resolved", false, false));
+        assertFalse(NativeNotificationPolicy.shouldNotifyFromBacklog(
+                "evt_123", "session_update", "card_resolved", false));
+        assertFalse("card_resolved is WS-only, so it must not move the cursor",
+                NativeNotificationPolicy.advancesCursor("session_update", "card_resolved"));
+    }
+
     @Test
     public void terminalTaskStatusesAreNotifiable() {
         assertTrue(NativeNotificationPolicy.isNotifiableTaskStatus("running"));

@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 
 import okhttp3.WebSocket;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.mockito.Mockito.mock;
@@ -62,6 +63,10 @@ public class EventNotificationDismissTest {
         setStaticField("isRunning", true);
         setStaticField("nativeWsNeeded", false);
         setStaticField("lastError", null);
+        // postEventNotification() is a no-op while the app is foreground. Pin it
+        // here: the sandbox keeps statics across test classes, so a class that
+        // left it true would silently turn the approval-prompt tests into no-ops.
+        MainActivity.isForeground = false;
     }
 
     @After
@@ -146,6 +151,69 @@ public class EventNotificationDismissTest {
 
         assertNotNull("a completion must not dismiss the notification (it was just posted)",
                 shadow().getNotification(id));
+    }
+
+    /**
+     * card_resolved is the dismissal cue for an approval card: the server sends
+     * it when the card is answered — possibly on another client — or times out,
+     * and only ever over the WS (EmitCardResolved is WS-only and drops the stored
+     * card_pending event). Without this the "action required" notification stays
+     * in the shade and tapping it re-dispatches the deep link.
+     *
+     * card_pending posts the prompt through the real WS path so the test proves
+     * the two halves share one notification id: the card_resolved cancel would
+     * silently miss if the post and the cancel disagreed.
+     */
+    @Test
+    public void cardResolvedCancelsTheApprovalNotification() throws Exception {
+        String sid = "s-card-1";
+        int id = EventNotificationIds.forSession(sid);
+
+        invokeOnMessage("{\"type\":\"event\",\"id\":\"evt-card-pending\",\"event\":\"session_update\","
+                + "\"data\":{\"session_id\":\"" + sid + "\",\"status\":\"card_pending\","
+                + "\"card_id\":\"c1\",\"card_title\":\"Run rm -rf build\"}}");
+        assertNotNull("precondition: card_pending must raise the approval notification",
+                shadow().getNotification(id));
+
+        invokeOnMessage("{\"type\":\"event\",\"id\":\"evt-card-resolved\",\"event\":\"session_update\","
+                + "\"data\":{\"session_id\":\"" + sid + "\",\"status\":\"card_resolved\","
+                + "\"card_id\":\"c1\"}}");
+
+        assertNull("a resolved card must take its approval notification out of the shade",
+                shadow().getNotification(id));
+    }
+
+    /**
+     * card_resolved only dismisses: it is not a notifiable status, so it must
+     * neither raise a notification of its own nor touch anyone else's.
+     */
+    @Test
+    public void cardResolvedNeverPostsANotification() throws Exception {
+        String sid = "s-card-2";
+        int id = EventNotificationIds.forSession(sid);
+        int before = shadow().size();
+
+        invokeOnMessage("{\"type\":\"event\",\"id\":\"evt-card-resolved-2\",\"event\":\"session_update\","
+                + "\"data\":{\"session_id\":\"" + sid + "\",\"status\":\"card_resolved\","
+                + "\"card_id\":\"c2\"}}");
+
+        assertNull("card_resolved must not raise a notification", shadow().getNotification(id));
+        assertEquals("card_resolved must leave the shade untouched", before, shadow().size());
+    }
+
+    /** Resolving one session's card must not dismiss another subject's notification. */
+    @Test
+    public void cardResolvedDoesNotCancelOtherSubjects() throws Exception {
+        String other = "s-card-other";
+        int otherId = EventNotificationIds.forSession(other);
+        postNotification(otherId);
+
+        invokeOnMessage("{\"type\":\"event\",\"id\":\"evt-card-resolved-3\",\"event\":\"session_update\","
+                + "\"data\":{\"session_id\":\"s-card-target\",\"status\":\"card_resolved\","
+                + "\"card_id\":\"c3\"}}");
+
+        assertNotNull("a different session's notification must survive a card_resolved",
+                shadow().getNotification(otherId));
     }
 
     /** The bridge method must cancel through the same formula. */

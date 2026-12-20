@@ -3789,7 +3789,17 @@ public class BackgroundService extends Service {
                 // Mirrors the session path's "read" status; the task path now
                 // emits the same status (emitTaskReadEvent). Never notifiable and
                 // never cursor-advancing (it is not persisted server-side).
-                if ("read".equals(status)
+                //
+                // "card_resolved" is the same kind of cue for an approval card:
+                // the server sends it (WS-only, EmitCardResolved) when the card is
+                // answered — possibly on another client — or times out, and drops
+                // the stored card_pending event. Not notifiable itself (see
+                // NativeNotificationPolicy.isNotifiableSessionStatus), so the
+                // notification it dismisses is the "需要你确认" one posted for
+                // card_pending. The cancel goes through the same subject id
+                // (EventNotificationIds.forEvent), i.e. the session band when no
+                // task_id is present, so a meeting/mail notification is untouched.
+                if (("read".equals(status) || "card_resolved".equals(status))
                         && ("session_update".equals(event) || "task_update".equals(event))) {
                     cancelEventNotification(BackgroundService.this, data.optString("task_id", ""),
                             data.optString("session_id", ""));

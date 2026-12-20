@@ -512,10 +512,6 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// are cheaper than a lookup with different behavior per environment.
 		"components/task/TaskFormPage.vue": "weekday label literals (array i18n messages break at build time)",
 		"utils/format.ts":                  "weekday label literals for the cron hint (same array-message trap)",
-		// Not copy: the dialog picks a friendlier label by matching Chinese verbs
-		// in the title the BACKEND supplies (删除 / 发送 / 修改). These are parser
-		// patterns against external data, never strings of our own.
-		"components/McpToolConfirmDialog.vue": "matches Chinese verbs in backend-supplied titles (parser, not UI copy)",
 		// Not copy: the regex recognizes and strips a model preamble that a
 		// translation run prepended ("将上述文本翻译成简体中文。"). It is matched
 		// against model output, never rendered.
