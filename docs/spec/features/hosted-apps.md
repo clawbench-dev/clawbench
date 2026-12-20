@@ -451,7 +451,7 @@ Use these receipts instead of the earlier card when describing progress.
 
 - 消息流里那条胶囊 / 内联卡的标题条上，工具名字后面跟一枚「来自应用 X」徽标（`chat.cards.fromApp`，`ContentBlocks.vue` 的 `tool-render-source-badge`）；
 - `expand` 的正文在抽屉里，抽屉正文最上面先有一行「此渲染由应用 X 提供」（`chat.cards.rendererSource`，`ToolDetailDrawer.vue` 的 `data-tool-render-source`）；
-- 内置渲染（`Bash`、`Edit`、`AskUserQuestion`… 与内置卡片 `card:scheduled-task`）是平台自带的，两处都不加。
+- 内置渲染（`Bash`、`Edit`、`Grep`… 与内置卡片 `card:scheduled-task`、`card:ask`）是平台自带的，两处都不加。
 
 ### 本地开关（关掉一条渲染）
 
