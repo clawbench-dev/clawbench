@@ -1,3 +1,8 @@
+// TODO(flaky): the first case runs the REAL markdown pipeline and takes ~4.2 s on an
+// idle machine, which is already at vitest's 5 s default test timeout — when the whole
+// suite runs in parallel the file exceeds it and all five cases fail, while the same
+// file passes alone. The cure is to cut the render work (or give this file its own
+// timeout budget deliberately), not to raise the global timeout.
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
