@@ -278,7 +278,7 @@ ctx.host.answer(answers: CardAnswer[]): Promise<void>   // POST /api/cards/answe
 ### 通知（按已定口径）
 
 - 事件：`session_update` 的 `permission_pending` / `permission_resolved` 改名 `card_pending` / `card_resolved`（中性、涵盖确认卡 + 阻塞提问）；数据里带 `card_id` / `card_title` / `card_detail`（不再带 `tool_name`/`tool_input` 两个权限专用字段）。
-- 会话列表盾牌：`chat_session.go` 的 `PendingApproval` → `PendingCards`（同一枚盾牌，同一 `sessionRowStatus` 的 `pending` 态），数据来源从 `GetPendingApprovalSessionIDs` 换成 `cardreq.PendingBySession`。`useChatSession.ts:1594` 收到 `card_pending`/`card_resolved` 后重拉列表。
+- 会话列表盾牌：`chat_session.go` 的 `PendingApproval` → `PendingCard`（JSON `pendingCard`；同一枚盾牌，同一 `sessionRowStatus` 的 `pending` 态；悬停文案 `session.statusPending` 也从「等待审批」改成「有卡片等你处理」），数据来源从 `GetPendingApprovalSessionIDs` 换成 `cardreq.PendingSessionIDs`。`useChatSession.ts:1594` 收到 `card_pending`/`card_resolved` 后重拉列表。
 - 应用内浮条（`App.vue` 的 `handleCompletionEvent`）：同现有 `permission_pending` 分支；`body` 换成卡片标题（`card_title`）。
 - 系统/桌面通知（`useGlobalEvents.ts` 的 `showEventBrowserNotification`）：同一分支，标题「需要你处理」，正文卡片标题。
 - 通知中心：`session` 类加事件 `card_pending`（芯片「需要你确认」、盾牌图标、warning 色调），点击跳会话——沿用现有 `RUN_*` 表。
