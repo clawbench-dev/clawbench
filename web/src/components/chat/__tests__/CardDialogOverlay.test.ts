@@ -70,7 +70,6 @@ function confirmCard(cardId: string, title = '删除任务') {
         { id: 'deny', label: '拒绝', kind: 'reject_once' },
       ],
     },
-    channel: 'waiter',
     expiresAt: Date.now() + 120000,
   }
 }
@@ -121,7 +120,6 @@ function askCard(cardId: string) {
         options: [{ label: 'Docker' }, { label: '二进制' }],
       }],
     },
-    channel: 'waiter',
     expiresAt: Date.now() + 1800000,
   }
 }
@@ -138,7 +136,6 @@ function secretCard(cardId: string) {
       description: '调用模型接口',
       reason: '要调用模型接口',
     },
-    channel: 'waiter',
     expiresAt: Date.now() + 120000,
   }
 }

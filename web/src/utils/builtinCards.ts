@@ -23,6 +23,12 @@ export const SCHEDULED_TASK_TAG = 'scheduled-task'
 /** The tag of the ask card (a question the model put to the user). */
 export const ASK_TAG = 'ask'
 
+/** The tag of the confirm card (a tool call / permission request awaiting a yes). */
+export const CONFIRM_TAG = 'confirm'
+
+/** The tag of the secret card (the model asking the user for a credential). */
+export const SECRET_TAG = 'secret'
+
 /**
  * How a declaration appears in the message stream (design: 「呈现方式」).
  *

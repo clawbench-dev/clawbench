@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   answerPendingCard,
-  clearPendingCards,
   dropPendingCard,
   pendingCardsOf,
   refreshPendingCards,
@@ -15,7 +14,6 @@ const CARD = {
   title: '删除任务',
   detail: '任务「每日备份」',
   data: { title: '删除任务', options: [{ id: 'allow', label: '允许' }] },
-  channel: 'waiter',
   expiresAt: Date.now() + 120000,
 }
 
@@ -91,24 +89,35 @@ describe('useCardPending', () => {
     expect(pendingCardsOf('s1')).toEqual([])
   })
 
-  it('drops one card locally and clears a session snapshot', async () => {
+  it('drops one card locally', async () => {
     mockFetch(200, { cards: [CARD, { ...CARD, cardId: 'card-req-2' }] })
     await refreshPendingCards('s1')
     dropPendingCard('s1', 'card-req-1')
     expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['card-req-2'])
-    clearPendingCards('s1')
-    expect(pendingCardsOf('s1')).toEqual([])
+  })
+
+  it('keeps the card that is still waiting when ANOTHER card of the session is dropped mid-refresh', async () => {
+    // 刚进会话（本地还没有快照）：首次刷新还在飞时，同一会话里另一张卡在手机上
+    // 被答掉了（card_update → dropPendingCard）。整份快照被丢掉的话，这张仍在等
+    // 的卡就既不在弹层里也不在胶囊上，直到下一次事件或重新切会话才回来。
+    const release = deferredFetch(200, { cards: [CARD] })
+    const inflight = refreshPendingCards('s1')
+    dropPendingCard('s1', 'card-other')
+    release()
+    await inflight
+    expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['card-req-1'])
   })
 
   it('discards a refresh response that was overtaken by dropPendingCard', async () => {
     // 刷新 A 还在飞，卡片先被别的路径结清（card_update → dropPendingCard），
-    // A 才带着旧清单回来 —— 它不能把已结清的卡放回列表。
+    // A 才带着旧清单回来 —— 结清的那张不能放回列表，同一份清单里还在等的另一
+    // 张必须收下。
     const release = deferredFetch(200, { cards: [CARD, { ...CARD, cardId: 'card-req-2' }] })
     const inflight = refreshPendingCards('s1')
     dropPendingCard('s1', 'card-req-1')
     release()
     await inflight
-    expect(pendingCardsOf('s1')).toEqual([])
+    expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['card-req-2'])
   })
 
   it('discards a refresh response that was overtaken by answering the card', async () => {
@@ -123,6 +132,37 @@ describe('useCardPending', () => {
     release()
     await inflight
     expect(pendingCardsOf('s1')).toEqual([])
+  })
+
+  it('keeps the session second card when the answered one is still in the snapshot that lands after', async () => {
+    mockFetch(200, { cards: [CARD, { ...CARD, cardId: 'card-req-2' }] })
+    await refreshPendingCards('s1')
+
+    // 作答前发出的快照晚回来，里面还带着刚答完的第一张：第一张不能再出现，
+    // 第二张不能跟着一起丢。
+    const release = deferredFetch(200, { cards: [CARD, { ...CARD, cardId: 'card-req-2' }] })
+    const inflight = refreshPendingCards('s1')
+    mockFetch(200, { ok: true, state: 'settled' })
+    await answerPendingCard('s1', 'card-req-1', [{ id: 'decision', selected: ['allow'] }])
+    dropPendingCard('s1', 'card-req-1')
+    release()
+    await inflight
+    expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['card-req-2'])
+  })
+
+  it('accepts the refresh that follows an answer and keeps the second card', async () => {
+    mockFetch(200, { cards: [CARD, { ...CARD, cardId: 'card-req-2' }] })
+    await refreshPendingCards('s1')
+
+    mockFetch(200, { ok: true, state: 'settled' })
+    await answerPendingCard('s1', 'card-req-1', [{ id: 'decision', selected: ['allow'] }])
+    dropPendingCard('s1', 'card-req-1')
+    expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['card-req-2'])
+
+    // 紧接着的刷新（服务端已经结清第一张）不被误丢，第二张卡还在等。
+    mockFetch(200, { cards: [{ ...CARD, cardId: 'card-req-2' }] })
+    await refreshPendingCards('s1')
+    expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['card-req-2'])
   })
 
   it('keeps only the newest refresh snapshot when two refreshes overlap', async () => {
@@ -143,7 +183,7 @@ describe('useCardPending', () => {
     mockFetch(200, { cards: [{ ...CARD, tag: 'secret' }] })
     await refreshPendingCards('s1')
 
-    // 旧快照还带着另外一张卡：如果它被采纳，列表就会多出 card-req-2。
+    // 旧快照还带着另外一张卡：刚答完的那张不能放回列表，另一张还在等，得收下。
     const release = deferredFetch(200, {
       cards: [{ ...CARD, tag: 'secret' }, { ...CARD, cardId: 'card-req-2', tag: 'secret' }],
     })
@@ -152,7 +192,7 @@ describe('useCardPending', () => {
     await respondSecretCard('card-req-1', true, 'hunter2')
     release()
     await inflight
-    expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['card-req-1'])
+    expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['card-req-2'])
   })
 
   it('posts the answer batch and surfaces the HTTP status on failure', async () => {

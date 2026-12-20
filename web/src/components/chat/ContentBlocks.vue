@@ -379,8 +379,6 @@
             <!-- 来源可见：这一行的正文由某个应用的模块画，标明出处（内置的不加）。 -->
             <span v-if="appToolRender(block)" class="tool-render-source-badge">{{ t('chat.cards.fromApp', { app: appToolRender(block)!.app }) }}</span>
             <span v-if="pillSummary(block)" class="tool-summary">{{ pillSummary(block) }}</span>
-            <!-- Answered permission: an explicit allowed / rejected badge, so the
-                 two read differently at a glance and without relying on hue. -->
             <!-- Sub-agent: step count + expand/collapse toggle live IN the pill,
                  so the Agent call and its sub-agent work are one row instead of
                  two stacked bars showing the same name. -->
@@ -1099,13 +1097,16 @@ const props = defineProps({
   // A nested instance that renders one compact tool run's members. Grouping is
   // disabled there — otherwise the run would fold itself again.
   disableToolGroups: { type: Boolean, default: false },
-  // Read-only rendering (public share page): interactive tool actions that POST
-  // back to the server (permission approval, ask-question submit, session reset,
-  // "continue" = sending a message) are suppressed — those hosts bind no
-  // `reset-session` / `send-message` listener, so rendering the button would give
-  // the reader a control that does nothing. Display-only affordances (expanding a
-  // tool, copying, opening the detail drawer, copying the login command) keep
-  // working.
+  // Read-only rendering (public share page): controls that POST back to the
+  // server are suppressed — session reset, "continue" (= sending a message), the
+  // login QR (it starts a login session on the server), the tool-detail action
+  // handlers, and the app/tool render modules (they mount only when not
+  // read-only, plus the expand cards and the tool-call detail fetch that feed
+  // them). Those hosts bind no `reset-session` / `send-message` listener and an
+  // anonymous viewer must not touch the server, so rendering the control would
+  // only give the reader something that does nothing. Display-only affordances
+  // (expanding a tool, copying, opening the detail drawer, copying the login
+  // command) keep working.
   readOnly: { type: Boolean, default: false },
   // Group-chat session: the reset-session button recycles ONE agent's connection,
   // which has no meaning on a multi-agent timeline (which member would it reset?).
@@ -3222,7 +3223,6 @@ onUnmounted(() => {
 .chat-tool-call[data-category="agent"]    { --tool-accent: #ec4899; --tool-ink-keep: 67%; }
 .chat-tool-call[data-category="skill"]    { --tool-accent: #06b6d4; --tool-ink-keep: 56%; }
 .chat-tool-call[data-category="ask"]      { --tool-accent: #f97316; --tool-ink-keep: 60%; }
-.chat-tool-call[data-category="permission"] { --tool-accent: #eab308; --tool-ink-keep: 51%; }
 /* Not a tool category: a folded run wears it while its thinking chip streams,
    so the row takes the deep-thinking chip's own purple. */
 .chat-tool-call[data-category="thinking"] { --tool-accent: #8b5cf6; --tool-ink-keep: 74%; }
@@ -3257,30 +3257,6 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* Answered permission pill: a small badge saying approved / denied. The two
-   outcomes must be distinguishable at a glance, so each wears its own theme
-   token (success / red) instead of the shared permission accent. */
-.chat-tool-call .permission-pill-result {
-  flex-shrink: 0;
-  padding: 0 calc(5 * var(--dp));
-  border-radius: var(--radius-full);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  line-height: 1.5;
-  white-space: nowrap;
-  border: 1px solid transparent;
-}
-.chat-tool-call .permission-pill-result.is-approved {
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 14%, transparent);
-  border-color: color-mix(in srgb, var(--color-success) 32%, transparent);
-}
-.chat-tool-call .permission-pill-result.is-denied {
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 14%, transparent);
-  border-color: color-mix(in srgb, var(--color-red) 32%, transparent);
 }
 
 /* ── 渲染来源徽标 ──
@@ -4122,8 +4098,6 @@ onUnmounted(() => {
 
 .content-blocks .tool-detail.chat-inline-card[data-category="ask"] { --tool-accent: #f97316; }
 :root[data-theme-base="dark"] .content-blocks .tool-detail.chat-inline-card[data-category="ask"] { --tool-accent: #fb923c; }
-.content-blocks .tool-detail.chat-inline-card[data-category="permission"] { --tool-accent: #eab308; }
-:root[data-theme-base="dark"] .content-blocks .tool-detail.chat-inline-card[data-category="permission"] { --tool-accent: #fbbf24; }
 
 /* ── Grep search view ── */
 .content-blocks .tool-detail .grep-search-view {
@@ -4459,156 +4433,4 @@ onUnmounted(() => {
   line-height: var(--line-height-normal);
 }
 
-/* ── Integrated button group (opt-in via .permission-btn-group) ──
-   The default .permission-options above stays as-is for any other caller; the
-   renderer adds .permission-btn-group for the permission card. One container
-   owns the frame and the outer radius; the cells own nothing, so the only lines
-   inside are the 1px dividers. The group hugs its labels (inline-flex, cells
-   sized to content) and only truncates once it would exceed the card.
-
-   MUST stay AFTER the base .permission-options .permission-btn rule above:
-   that rule sets padding + border-radius at the SAME specificity (0,4,0), so
-   only source order decides — placed earlier, the cells would silently keep a
-   6px radius and 14px padding and the group would not read as one control. */
-.content-blocks .tool-detail .permission-btn-group {
-  display: inline-flex;
-  /* Same trap as .permission-result: this is a child of the column-flex
-     .permission-approval-view, so without align-self it inherits
-     align-items: stretch, blockifies and spans the full card width — the
-     cells stay content-sized but the frame around them does not hug. */
-  align-self: flex-start;
-  /* Natural width: each cell sizes to its own label, so a short row of short
-     labels does not stretch across the whole card. `max-width: 100%` is the
-     ceiling — past it the cells shrink and truncate instead of overflowing. */
-  max-width: 100%;
-  gap: 0;
-  flex-wrap: nowrap;
-  overflow: hidden;
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--text-secondary) 40%, transparent);
-}
-
-/* Cells: no border, no radius, no background of their own — the container and
-   the .fbtn-* colour rules supply all three. */
-.content-blocks .tool-detail .permission-btn-group .permission-btn {
-  /* Size to the label, but allow shrinking (and therefore truncating) when the
-     row would exceed the container. `min-width: 0` is MANDATORY: a flex item
-     defaults to `min-width: auto`, which refuses to shrink below its content —
-     without it text-overflow never triggers and the group overflows the card. */
-  flex: 0 1 auto;
-  min-width: 0;
-  /* `display: block` (not inline-flex) + line-height is what lets
-     text-overflow: ellipsis actually apply to the label. */
-  display: block;
-  height: calc(24 * var(--dp));
-  line-height: calc(24 * var(--dp));
-  padding: 0 var(--space-5);
-  text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Smaller than the .fbtn default (--font-size-md): three labels share one
-     row here, so the row reads better a step down. */
-  font-size: var(--font-size-sm);
-  border: none;
-  border-radius: 0;
-}
-
-/* 1px divider drawn with box-shadow rather than border-left: a real border
-   would take layout space, so each cell's share of the row would differ by 1px
-   and the cells would no longer be visually even. */
-.content-blocks .tool-detail .permission-btn-group > * + * {
-  box-shadow: -1px 0 0 0 color-mix(in srgb, var(--text-secondary) 28%, transparent);
-}
-
-/* Buttons keep their normal shape; disabled buttons get the shared .fbtn
-   opacity treatment only (the JS no longer forces an extra inline opacity). */
-.content-blocks .tool-detail .permission-options .fbtn:disabled {
-  opacity: var(--opacity-muted);
-}
-
-/* After a user responds (before the SSE result re-renders the badge), the
-   picked button stays in the SAME soft-tint family as the idle interactive
-   button (baseline for alignment) — it only saturates its border, deepens its
-   tint and swaps to the Approved/Denied label. No solid fill / white text /
-   shape flip, so the picked state reads as the same button, not a different
-   one. opacity: 1 keeps it from being dimmed by the shared .fbtn:disabled
-   rule that fades the unselected siblings. */
-.content-blocks .tool-detail .permission-approval-view.permission-responded .permission-btn-allow {
-  background: color-mix(in srgb, #16a34a 28%, var(--bg-tertiary));
-  border-color: #16a34a;
-  color: #15803d;
-  opacity: 1;
-}
-
-.content-blocks .tool-detail .permission-approval-view.permission-responded .permission-btn-reject {
-  background: color-mix(in srgb, #ef4444 24%, var(--bg-tertiary));
-  border-color: #ef4444;
-  color: #b91c1c;
-  opacity: 1;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .permission-approval-view.permission-responded .permission-btn-allow {
-  background: color-mix(in srgb, #22c55e 30%, var(--bg-tertiary));
-  border-color: #22c55e;
-  color: #86efac;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .permission-approval-view.permission-responded .permission-btn-reject {
-  background: color-mix(in srgb, #f87171 26%, var(--bg-tertiary));
-  border-color: #f87171;
-  color: #fca5a5;
-}
-
-/* Settled-permission status chip. Sized to MATCH the option buttons above it —
-   same 30px height, same --font-size-md / --font-weight-medium as .fbtn — so the
-   settled state reads as the same control family rather than a small badge. */
-.content-blocks .tool-detail .permission-result {
-  /* This is a child of the column-flex .permission-approval-view. Without
-     align-self it inherits align-items: stretch, the chip blockifies and
-     stretches into a FULL-WIDTH bar (measured 600px of a 602px card) instead of
-     hugging its label. */
-  align-self: flex-start;
-  display: inline-flex;
-  /* The glyph and the label are two children, so they need an explicit gap. */
-  align-items: center;
-  gap: var(--space-4);
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-5);
-  border-radius: var(--radius-sm);
-  /* Same step down as the option cells above (they use --font-size-sm too), so
-     the settled chip and the buttons it replaced stay on one type scale. */
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  border: 1px solid transparent;
-}
-
-/* The icon must not shrink or the label would squash it. */
-.content-blocks .tool-detail .permission-result svg {
-  flex-shrink: 0;
-}
-
-.content-blocks .tool-detail .permission-result-approved {
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 12%, transparent);
-  border-color: color-mix(in srgb, var(--color-success) 35%, transparent);
-}
-
-.content-blocks .tool-detail .permission-result-denied {
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 12%, transparent);
-  border-color: color-mix(in srgb, var(--color-red) 35%, transparent);
-}
-
-/* Auto-approved renders IDENTICALLY to -approved. This reverses an earlier
-   deliberate choice (a neutral tint, so it would not read as a human decision):
-   the outcome is the same either way, and the distinct look read as a different
-   result rather than the same one. */
-.content-blocks .tool-detail .permission-result-auto-approved {
-  /* Same as -approved: the user asked for one consistent "allowed" look, and
-     the outcome is the same either way. */
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 12%, transparent);
-  border-color: color-mix(in srgb, var(--color-success) 35%, transparent);
-}
 </style>

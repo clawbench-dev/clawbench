@@ -7,9 +7,9 @@
     @close="dismiss"
   >
     <div v-if="card" class="card-dialog">
-      <ConfirmCard v-if="card.tag === 'confirm'" :card="card" :on-answer="submit" />
+      <ConfirmCard v-if="card.tag === CONFIRM_TAG" :card="card" :on-answer="submit" />
       <!-- 凭证卡：登记在 cardreq 里的 secret 卡，弹在调它的那个会话里。 -->
-      <SecretCard v-else-if="card.tag === 'secret'" :card="card" :on-answer="respondSecret" />
+      <SecretCard v-else-if="card.tag === SECRET_TAG" :card="card" :on-answer="respondSecret" />
       <!-- 阻塞式提问（ACP 表单）：同一张 ask 卡，只是不画在消息流里，弹在这里。 -->
       <AskCard v-else :questions="askQuestions" :state="''" :on-answer="submit" />
     </div>
@@ -57,6 +57,7 @@ import {
   type PendingCard,
 } from '@/composables/useCardPending'
 import { appLog } from '@/utils/appLog'
+import { ASK_TAG, CONFIRM_TAG, SECRET_TAG } from '@/utils/builtinCards'
 import { useToast } from '@/composables/useToast'
 import { gt } from '@/composables/useLocale'
 
@@ -69,7 +70,7 @@ const { t } = useI18n()
  * `ask`（阻塞式 ACP 表单提问）与 `secret`（向用户要凭证，作答走
  * /api/secrets/request/respond）。模型写的 ask 卡是 inline 呈现，不走这里。
  */
-const ANSWERABLE_TAGS = new Set(['confirm', 'ask', 'secret'])
+const ANSWERABLE_TAGS = new Set([CONFIRM_TAG, ASK_TAG, SECRET_TAG])
 
 const cards = computed<PendingCard[]>(() =>
   pendingCardsOf(props.sessionId).filter((c) => ANSWERABLE_TAGS.has(c.tag)),
@@ -77,7 +78,7 @@ const cards = computed<PendingCard[]>(() =>
 const card = computed<PendingCard | null>(() => cards.value[0] ?? null)
 /** 卡片没带标题时的兜底文案（凭证卡与需确认卡各用各的）。 */
 const fallbackTitle = computed(() =>
-  card.value?.tag === 'secret' ? t('secretRequest.title') : t('cardConfirm.title'),
+  card.value?.tag === SECRET_TAG ? t('secretRequest.title') : t('cardConfirm.title'),
 )
 /** ask 卡的问题列表（数据的形状就是 ask 卡的 questions）。 */
 const askQuestions = computed<AskQuestion[]>(() => {
