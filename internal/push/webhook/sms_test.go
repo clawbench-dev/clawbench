@@ -16,7 +16,7 @@ import (
 	"clawbench/internal/model"
 )
 
-const longReply = "已完成卸载与核验：\n- **示例应用** 已卸载，释放约 2 GiB。\n- 共享文件未改动。磁盘剩余 12 GiB。\n- 待办已标记完成。"
+var longReply = strings.Repeat("已完成卸载与核验：\n- **示例应用** 已卸载，释放约 2 GiB。\n- 共享文件未改动。磁盘剩余 12 GiB。\n- 待办已标记完成。\n", 6)
 
 func mockHelper(t *testing.T, handle http.HandlerFunc) {
 	t.Helper()
@@ -111,7 +111,7 @@ func TestSMSFallback(t *testing.T) {
 	}
 	check(context.Background()) // no model
 	mockHelper(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"`+strings.Repeat("超长", 40)+`"}}]}`)
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"`+strings.Repeat("超长", smsUnits)+`"}}]}`)
 	})
 	check(context.Background())
 	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
@@ -126,8 +126,31 @@ func TestSMSFallback(t *testing.T) {
 	}
 }
 
+func TestSMSCompletionThresholdIncludesName(t *testing.T) {
+	var calls atomic.Int32
+	summary := strings.Repeat("校验通过。", 43)
+	mockHelper(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"`+summary+`"}}]}`)
+	})
+	event := completion{name: "备份"}
+	for _, size := range []int{200, 201, 210, 250} {
+		event.reply = strings.Repeat("字", size-5) // name plus separator take five units
+		if got := event.summary(context.Background(), "done"); got != "备份 · "+event.reply || calls.Load() != 0 {
+			t.Fatalf("%d units should pass through, got %q, calls=%d", size, got, calls.Load())
+		}
+	}
+	event.reply = strings.Repeat("字", 246)
+	if got := event.summary(context.Background(), "done"); got != "备份 · "+summary || calls.Load() != 1 {
+		t.Fatalf("251 units should request one summary, got %q, calls=%d", got, calls.Load())
+	}
+}
+
 func TestSMSBudget(t *testing.T) {
-	for _, s := range []string{strings.Repeat("📩", 24), strings.Repeat("文", 48), strings.Repeat("📩", 25), strings.Repeat("字", 47) + "📩", strings.Repeat("字", 46) + "📩x"} {
+	for _, s := range []string{
+		strings.Repeat("📩", 125), strings.Repeat("文", 250), strings.Repeat("📩", 126),
+		strings.Repeat("字", 249) + "📩", strings.Repeat("字", 248) + "📩x",
+	} {
 		got := fitSMS(s, smsUnits)
 		if !utf8.ValidString(got) || len(utf16.Encode([]rune(got))) > smsUnits || (got == s) != (len(utf16.Encode([]rune(s))) <= smsUnits) {
 			t.Errorf("fitSMS(%q)=%q", s, got)

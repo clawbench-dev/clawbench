@@ -6367,7 +6367,7 @@ export default {
       webhookUrlExample: 'https://example.com/hook?title=…&body=…',
       webhookPhTitle: '通知标题（会话完成、任务失败等）',
       webhookPhBody: '通知正文（含会话名和回复预览）',
-      webhookPhSmsSummary: '会话或任务完成时的短信摘要（含短名称，最多 48 个 UTF-16 单位）。长回复会发给通用辅助模型，可能计费；不可用时本地截短。其他通知仍为原正文。',
+      webhookPhSmsSummary: '会话或任务完成时的短信摘要（目标约 200 字，含短名称最多 250 个 UTF-16 单位）。长回复会发给通用辅助模型，可能计费；不可用时本地截短。其他通知仍为原正文。',
       webhookPhProjectName: '项目名称（取项目路径的最后一段）',
       webhookPhProjectPath: '项目完整路径',
       webhookPreviewTitle: '会话已完成',
