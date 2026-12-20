@@ -175,14 +175,17 @@
         </div>
       </section>
 
-      <!-- ── Codex wire API (openai only) ───────────────────────────────── -->
-      <!-- Only codex reads this: its managed config block tells codex whether
-           the endpoint speaks the Responses API or plain chat/completions. A
-           gateway that serves only the latter 404s every turn when this says
-           "responses", with nothing in the UI pointing at the cause.
-           Codex only accepts the openai protocol (see model.providerEnvTable),
-           so for anthropic/gemini providers this control has no meaning at all
-           and used to look like a fourth, peer-level protocol choice. -->
+      <!-- ── Calling convention (openai only) ───────────────────────────── -->
+      <!-- The provider's wire setting. Two readers: codex's managed config
+           block (which tells codex whether the endpoint speaks the Responses
+           API or plain chat/completions) and the built-in agent's own model
+           client, which calls the same endpoint itself. A gateway that serves
+           only one of the two 404s every turn when this says the other, with
+           nothing in the UI pointing at the cause.
+           Only the openai protocol has this split (see
+           model.providerEnvTable), so for anthropic/gemini providers the
+           control has no meaning at all and used to look like a fourth,
+           peer-level protocol choice. -->
       <section v-if="draft.protocol === 'openai'" class="provider-section" data-section="wire">
         <h3 class="provider-section-title">{{ t('settings.items.providerWireSection') }}</h3>
         <div class="provider-field">
@@ -477,6 +480,7 @@ const modelsProbe = computed(() => ({
   baseUrl: draft.baseUrl.trim(),
   apiKey: draft.apiKey,
   authMode: draft.authMode,
+  wireApi: draft.wireApi,
 }))
 
 /** The chosen catalogue entry, for the trigger row (icon + name). */
@@ -490,9 +494,10 @@ const testingConn = ref(false)
 const connResult = ref<{ ok: boolean; message: string } | null>(null)
 
 /** A verdict belongs to the values that produced it; editing any of them makes
- *  it stale. Endpoint, key and protocol are the ones the probe actually uses. */
+ *  it stale. Endpoint, key, protocol and wire API are the ones the probe
+ *  actually uses. */
 watch(
-  () => [draft.protocol, draft.baseUrl, draft.apiKey, draft.authMode].join('\u0000'),
+  () => [draft.protocol, draft.baseUrl, draft.apiKey, draft.authMode, draft.wireApi].join('\u0000'),
   () => { connResult.value = null },
 )
 
@@ -510,6 +515,7 @@ async function testConnection() {
         baseUrl: draft.baseUrl.trim(),
         apiKey: draft.apiKey,
         authMode: draft.authMode,
+        wireApi: draft.wireApi,
       },
       // A generated token is slower than the default 10s budget.
       { timeoutMs: 45_000 },

@@ -131,6 +131,9 @@ func writePDFPageTextError(w http.ResponseWriter, r *http.Request, err error) {
 // visionTarget is one resolved endpoint + model that can read images.
 type visionTarget struct {
 	protocol string
+	// wireAPI is the provider's OpenAI wire setting ("responses" or "chat"),
+	// forwarded so a provider that serves only /v1/responses is called there.
+	wireAPI  string
 	baseURL  string
 	apiKey   string
 	authMode string
@@ -167,6 +170,7 @@ func resolveVisionTarget() (visionTarget, error) {
 			if p := cfg.SummaryProvider(); p != nil {
 				target.authMode = p.AuthMode
 				target.presetID = p.PresetID
+				target.wireAPI = p.WireAPI
 			}
 			return target, nil
 		}
@@ -185,6 +189,7 @@ func resolveVisionTarget() (visionTarget, error) {
 			if model.ModelSupportsVision(protocol, id) {
 				return visionTarget{
 					protocol: protocol,
+					wireAPI:  p.WireAPI,
 					baseURL:  p.BaseURL,
 					apiKey:   p.APIKey,
 					authMode: p.AuthMode,
@@ -230,6 +235,7 @@ func recognizePageText(ctx context.Context, data []byte, mediaType string) (stri
 	}
 	client, err := llm.New(llm.Config{
 		Protocol:       target.protocol,
+		WireAPI:        target.wireAPI,
 		BaseURL:        target.baseURL,
 		APIKey:         target.apiKey,
 		AuthMode:       target.authMode,

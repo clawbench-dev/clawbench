@@ -77,6 +77,9 @@ func withBtwAgent(t *testing.T, baseURL string) {
 	const providerID = int64(91)
 	model.ReplaceProviders([]*model.Provider{{
 		ID: providerID, Name: "btw-test", Protocol: model.ProviderProtocolOpenAI,
+		// The fake endpoint speaks chat completions; a provider that names no
+		// wire API is called on the Responses endpoint instead.
+		WireAPI: model.ProviderWireChat,
 		BaseURL: baseURL, APIKey: "k", Models: []string{"btw-model"}, DefaultModel: "btw-model",
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })

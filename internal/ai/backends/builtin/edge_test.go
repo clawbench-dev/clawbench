@@ -27,11 +27,16 @@ import (
 
 // withProvider installs one OpenAI-compatible provider for the duration of a
 // test and registers an agent bound to it.
+//
+// The wire API is chat on purpose: every fake endpoint in these tests speaks
+// /v1/chat/completions, and a provider that names no wire API defaults to the
+// Responses endpoint (which is what codex expects by default).
 func withProvider(t *testing.T, baseURL string) string {
 	t.Helper()
 	prev := model.GetProvider(70)
 	model.ReplaceProviders([]*model.Provider{{
 		ID: 70, Name: "edge-test", Protocol: model.ProviderProtocolOpenAI,
+		WireAPI: model.ProviderWireChat,
 		BaseURL: baseURL, APIKey: "k",
 		Models: []string{"edge-model"}, DefaultModel: "edge-model",
 	}})

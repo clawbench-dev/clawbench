@@ -49,10 +49,13 @@ func TestBuildClient_ScopedModelUsesItsOwnProvider(t *testing.T) {
 	model.ReplaceProviders([]*model.Provider{
 		{
 			ID: 1, Name: "Bound", Protocol: model.ProviderProtocolOpenAI,
+			// The fake endpoints speak chat completions; see withProvider.
+			WireAPI: model.ProviderWireChat,
 			BaseURL: boundSrv.URL, APIKey: "k1", Models: []string{"model-bound"},
 		},
 		{
 			ID: 2, Name: "Picked", Protocol: model.ProviderProtocolOpenAI,
+			WireAPI: model.ProviderWireChat,
 			BaseURL: pickedSrv.URL, APIKey: "k2", Models: []string{"model-picked"},
 		},
 	})
@@ -79,6 +82,7 @@ func TestBuildClient_PlainAndDanglingIDsFallBackToTheBinding(t *testing.T) {
 
 	model.ReplaceProviders([]*model.Provider{{
 		ID: 1, Name: "Bound", Protocol: model.ProviderProtocolOpenAI,
+		WireAPI: model.ProviderWireChat,
 		BaseURL: srv.URL, APIKey: "k1", Models: []string{"model-bound"},
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })

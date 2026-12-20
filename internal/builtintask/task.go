@@ -282,6 +282,7 @@ func builtinAgentClientForModel(agent *model.Agent, modelOverride string) (llm.C
 	modelID = bareModelID
 	client, err := llm.New(llm.Config{
 		Protocol:       provider.Protocol,
+		WireAPI:        provider.WireAPI,
 		BaseURL:        provider.BaseURL,
 		APIKey:         provider.APIKey,
 		AuthMode:       provider.AuthMode,

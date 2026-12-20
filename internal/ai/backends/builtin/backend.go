@@ -734,6 +734,11 @@ func buildClient(agent *model.Agent, modelOverride, sessionID string) (llm.Clien
 
 	client, err := llm.New(llm.Config{
 		Protocol: provider.Protocol,
+		// The provider's own wire setting decides which OpenAI endpoint this
+		// agent's model calls: a Codex-oriented gateway serves only
+		// /v1/responses, and posting to /v1/chat/completions there is a 404
+		// with nothing pointing at the cause.
+		WireAPI:  provider.WireAPI,
 		BaseURL:  provider.BaseURL,
 		APIKey:   provider.APIKey,
 		AuthMode: provider.AuthMode,

@@ -9974,20 +9974,22 @@ paths:
       tags: [Providers]
       summary: 探测提供商端点，或实测某个模型
       description: |
-        body：`{id, model?, protocol?, baseUrl?, apiKey?, authMode?}`。**只是诊断**，
+        body：`{id, model?, protocol?, baseUrl?, apiKey?, authMode?, wireApi?}`。**只是诊断**，
         不修改任何状态。
 
         - 不带 `model`：对提供商发起一次 `GET {baseUrl}/models`（必要时补 `/v1`），
           返回 `{ok, status, models?|error?}`。部分网关不暴露模型列表，失败不代表聊天不可用。
-        - 带 `model`：按该提供商的协议真实发送一次最小对话请求（openai →
-          `/chat/completions`，anthropic → `/messages`，gemini →
+        - 带 `model`：按该提供商的协议真实发送一次最小对话请求（openai → 按 `wireApi`
+          走 `/chat/completions` 或 `/v1/responses`，anthropic → `/messages`，gemini →
           `/v1beta/models/{model}:generateContent`），返回
           `{ok, model, status, latencyMs, reply?|error?}`。这是唯一能回答
           「这个模型在这套端点 + 密钥下能不能用」的方式：网关可能列出了却服务不了，
-          也可能服务得了却没列出。
+          也可能服务得了却没列出。`responses` 的探测请求带 `stream: true`（不少
+          Codex 网关只接受流式），答复从 SSE 的 `output_text` 增量里取；流里带回的
+          错误算失败。
 
-        `protocol`/`baseUrl`/`apiKey`/`authMode` 为可选的未保存值，用于编辑弹窗
-        「保存前先测」；为空时取已保存的配置。`protocol`/`authMode` 取值非法时返回 `400`。
+        `protocol`/`baseUrl`/`apiKey`/`authMode`/`wireApi` 为可选的未保存值，用于编辑弹窗
+        「保存前先测」；为空时取已保存的配置。`protocol`/`authMode`/`wireApi` 取值非法时返回 `400`。
       operationId: providersTest
       responses:
         "200":

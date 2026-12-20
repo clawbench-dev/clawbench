@@ -47,7 +47,7 @@ const i18n = createI18n({
   },
 })
 
-const probe = { protocol: 'openai', baseUrl: 'https://x/v1', apiKey: 'sk-draft', authMode: 'bearer' }
+const probe = { protocol: 'openai', baseUrl: 'https://x/v1', apiKey: 'sk-draft', authMode: 'bearer', wireApi: 'chat' }
 
 function mountPicker(props: Record<string, unknown> = {}) {
   return mount(ProviderModelsPicker, {
@@ -197,6 +197,7 @@ describe('ProviderModelsPicker', () => {
         baseUrl: 'https://x/v1',
         apiKey: 'sk-draft',
         authMode: 'bearer',
+        wireApi: 'chat',
       }),
       expect.objectContaining({ timeoutMs: 45_000 }),
     )

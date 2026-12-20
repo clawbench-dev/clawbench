@@ -65,6 +65,8 @@ func TestRunBuiltinAgentTask_OutputBudgetComesFromTheProviderRow(t *testing.T) {
 	prevProviders := model.ListProviders()
 	model.ReplaceProviders([]*model.Provider{{
 		ID: 1, Name: "called", Protocol: model.ProviderProtocolOpenAI,
+		// The fake endpoint speaks chat completions.
+		WireAPI: model.ProviderWireChat,
 		BaseURL: srv.URL, APIKey: "k", PresetID: "opencode-go",
 		Models: []string{"test-model"}, DefaultModel: "test-model",
 	}})

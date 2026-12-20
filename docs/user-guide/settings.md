@@ -450,7 +450,7 @@ ClawBench 会把所有来源的技能（含 `SKILL.md` 的目录）汇总起来�
 | 设置项 | 说明 |
 |---|---|
 | **名称 / 预设** | 从内置品牌预设挑一个（自动填好协议与地址），或自己起名手填 |
-| **协议** | `openai` / `anthropic` / `gemini`；决定环境变量怎么注入、探测走哪个端点。**Codex 只接受 openai 协议**，另有一个「调用方式」（Responses API / chat completions） |
+| **协议** | `openai` / `anthropic` / `gemini`；决定环境变量怎么注入、探测走哪个端点。**Codex 只接受 openai 协议**；openai 协议另有一个「接口方式」（Responses API / chat completions），Codex 与内置智能体都按它选端点 |
 | **自有服务账号** | 不在通用表单里，而是 CodeBuddy / Cursor / Command Code / Antigravity **各有一个页签**：只填该后端自己的账号 Token，不填端点、不选认证方式、不列模型。保存时记住这条凭据属于哪个后端，绑到别的后端会被拦下；CodeBuddy 还能选**服务版本**（公有云 / 中国版 / iOA 版 / 专享版 / 私有化部署），后两种要填企业域名 |
 | **Base URL / API Key** | 端点地址与密钥。**密钥只写不回显**：保存后再打开只显示掩码，留空表示不改 |
 | **模型清单** | 这个提供商下你打算用的模型 id（可从权威目录挑，也可手填）；另可指定默认模型 |

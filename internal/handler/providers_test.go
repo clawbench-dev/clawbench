@@ -649,6 +649,9 @@ func TestProvidersAPI_TestModelSendsChatRequest(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{
 		Name: "Chat", Protocol: model.ProviderProtocolOpenAI, BaseURL: srv.URL + "/v1", APIKey: "sk-chat",
+		// The fake endpoint speaks chat completions; a provider that names no
+		// wire API is probed on the Responses endpoint instead.
+		WireAPI: model.ProviderWireChat,
 	})
 	require.NoError(t, err)
 
@@ -660,6 +663,106 @@ func TestProvidersAPI_TestModelSendsChatRequest(t *testing.T) {
 	assert.Equal(t, "gpt-x", out.Model)
 	assert.Equal(t, http.StatusOK, out.Status)
 	assert.Equal(t, "ok", out.Reply)
+}
+
+// A provider set to the Responses API is probed on /v1/responses — and with
+// stream=true, because several Codex-oriented gateways accept only streaming
+// and answer a non-streamed request with a 400. Testing it on chat reported a
+// dead provider while every real turn worked.
+func TestProvidersAPI_TestModelUsesResponsesEndpoint(t *testing.T) {
+	setupProvidersHandlerTest(t)
+
+	var gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(
+			"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\n" +
+				"data: {\"type\":\"response.output_text.delta\",\"delta\":\"o\"}\n\n" +
+				"data: {\"type\":\"response.output_text.delta\",\"delta\":\"k\"}\n\n" +
+				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}\n\n"))
+	}))
+	defer srv.Close()
+
+	p, err := service.CreateProvider(model.Provider{
+		Name: "Responses", Protocol: model.ProviderProtocolOpenAI, BaseURL: srv.URL + "/v1", APIKey: "sk-r",
+		WireAPI: model.ProviderWireResponses,
+	})
+	require.NoError(t, err)
+
+	out := runModelTest(t, p.ID, map[string]any{"model": "gpt-x"})
+	assert.True(t, out.OK, out.Error)
+	assert.Equal(t, "/v1/responses", gotPath)
+	assert.Equal(t, "gpt-x", gotBody["model"])
+	assert.Equal(t, true, gotBody["stream"], "a Responses probe must ask for a stream: some gateways reject anything else")
+	assert.Equal(t, "ok", out.Reply, "the answer arrives as output_text deltas")
+	assert.Equal(t, http.StatusOK, out.Status)
+}
+
+// A 200 that carries a failed response is a failure: the HTTP status alone
+// would show a green tick over an error the user has to read.
+func TestProvidersAPI_TestModelResponsesStreamError(t *testing.T) {
+	setupProvidersHandlerTest(t)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"quota exhausted\"}}}\n\n"))
+	}))
+	defer srv.Close()
+
+	p, err := service.CreateProvider(model.Provider{
+		Name: "ResponsesBroken", Protocol: model.ProviderProtocolOpenAI, BaseURL: srv.URL + "/v1", APIKey: "k",
+		WireAPI: model.ProviderWireResponses,
+	})
+	require.NoError(t, err)
+
+	out := runModelTest(t, p.ID, map[string]any{"model": "gpt-x"})
+	assert.False(t, out.OK)
+	assert.Contains(t, out.Error, "quota exhausted")
+}
+
+// The wire API is part of what the dialog tests: switching it and hitting
+// "test connection" must probe the address on screen, not the saved one.
+func TestProvidersAPI_TestModelDraftWireAPIOverride(t *testing.T) {
+	setupProvidersHandlerTest(t)
+
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+
+	p, err := service.CreateProvider(model.Provider{
+		Name: "Switching", Protocol: model.ProviderProtocolOpenAI, BaseURL: srv.URL + "/v1", APIKey: "k",
+		WireAPI: model.ProviderWireResponses,
+	})
+	require.NoError(t, err)
+
+	out := runModelTest(t, p.ID, map[string]any{"model": "m", "wireApi": model.ProviderWireChat})
+	assert.True(t, out.OK, out.Error)
+	assert.Equal(t, "/v1/chat/completions", gotPath)
+
+	// The probe changes nothing.
+	saved, err := service.GetProvider(p.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ProviderWireResponses, saved.WireAPI)
+}
+
+func TestProvidersAPI_TestModelRejectsUnknownWireAPI(t *testing.T) {
+	setupProvidersHandlerTest(t)
+
+	p, err := service.CreateProvider(model.Provider{
+		Name: "Typo", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://gw.example/v1", APIKey: "k",
+	})
+	require.NoError(t, err)
+
+	rec := doProviderRequest(t, ServeProviderSubRoutes, http.MethodPost, "/api/providers/test",
+		map[string]any{"id": p.ID, "model": "m", "wireApi": "responsess"})
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "unknown wire api")
 }
 
 func TestProvidersAPI_TestModelReportsUpstreamError(t *testing.T) {
@@ -698,6 +801,7 @@ func TestProvidersAPI_TestModelUsesDraftOverrides(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{
 		Name: "Draft", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://saved.example/v1", APIKey: "sk-saved",
+		WireAPI: model.ProviderWireChat,
 	})
 	require.NoError(t, err)
 
@@ -879,6 +983,40 @@ func TestClipProbeText(t *testing.T) {
 	assert.Equal(t, "a b", clipProbeText("  a\n b  ", 10))
 	assert.Equal(t, "aaaa…", clipProbeText("aaaa bbbb", 4))
 	assert.Equal(t, "short", clipProbeText("short", 5))
+}
+
+// The Responses probe reads an SSE body (several gateways only answer a stream),
+// so every shape it can arrive in is pinned here.
+func TestProviderProbeReply_ResponsesStreamShapes(t *testing.T) {
+	completed := `data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}}` + "\n\n"
+
+	// Deltas AND the finished output on the closing object: the answer must not
+	// be repeated.
+	text, err := providerProbeReply([]byte(
+		`data: {"type":"response.output_text.delta","delta":"o"}` + "\n\n" +
+			`data: {"type":"response.output_text.delta","delta":"k"}` + "\n\n" + completed))
+	require.NoError(t, err)
+	assert.Equal(t, "ok", text)
+
+	// No deltas at all: the closing object is the only source.
+	text, err = providerProbeReply([]byte(completed))
+	require.NoError(t, err)
+	assert.Equal(t, "ok", text)
+
+	// A Responses object that ignored stream=true.
+	text, err = providerProbeReply([]byte(`{"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}`))
+	require.NoError(t, err)
+	assert.Equal(t, "ok", text)
+
+	// An error frame inside a 200 stream is a failure: the HTTP status alone
+	// would show a green tick.
+	_, err = providerProbeReply([]byte(`data: {"type":"error","message":"model not found"}` + "\n\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "model not found")
+
+	_, err = providerProbeReply([]byte(`data: {"type":"response.failed","response":{"status":"failed","error":{"message":"quota exhausted"}}}` + "\n\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "quota exhausted")
 }
 
 // A row that predates the auth-mode rule can still be in the database, and the

@@ -164,6 +164,10 @@ func WithBuiltinAgent(t *testing.T, baseURL string, policy model.ToolPolicy) {
 
 	provider := &model.Provider{
 		ID: 1, Name: "test", Protocol: model.ProviderProtocolOpenAI,
+		// The fake endpoint every caller wires up speaks chat completions. A
+		// provider that names no wire API defaults to the Responses endpoint,
+		// so the fixture has to say which one it is.
+		WireAPI: model.ProviderWireChat,
 		BaseURL: baseURL, APIKey: "k", Models: []string{"test-model"}, DefaultModel: "test-model",
 	}
 	prevProvider := model.GetProvider(1)

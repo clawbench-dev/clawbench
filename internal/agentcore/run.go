@@ -1471,7 +1471,11 @@ func (a *roundAccumulator) result(round int) roundOutput {
 		}
 	}
 	var thinking *llm.Thinking
-	if a.reasoning.Len() > 0 {
+	if a.reasoning.Len() > 0 || a.signature != "" {
+		// The signature alone is worth keeping: a Responses reasoning item whose
+		// summary came back empty (a model asked not to summarize) still has an
+		// encrypted payload, and without it the next round of a store=false turn
+		// cannot send the block back.
 		thinking = &llm.Thinking{Text: a.reasoning.String(), Signature: a.signature}
 	}
 	return roundOutput{calls: a.calls, texts: a.texts, thinking: thinking, truncated: a.truncated}
