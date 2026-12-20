@@ -746,6 +746,8 @@ ReservedSecretName: This is a system environment variable name and cannot be use
 InvalidSecretValue: The credential value cannot be empty or contain NUL characters
 SecretNameExists: A credential with this name already exists
 SecretNotFound: This credential does not exist
+# Credential request card (the masked input card secret_request shows in its own session)
+SecretRequestTitle: Credential needed
 
 # Ask card answers (server-assembled user message)
 AskAnswerPrefix: "Answer: "

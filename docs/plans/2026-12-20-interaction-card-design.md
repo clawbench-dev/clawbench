@@ -387,7 +387,7 @@ POST /api/cards/answer
 
 - **不给应用清单加 `answerable` / `authored`**：本轮只有内置 `ask` / `confirm`；应用卡片仍只能做展示 + 动作（dismiss/complete）。将来要开放，是给 `cards[]` 加字段 + 复用同一套 `cardreq`，结构上已就位。
 - **不让模型写 `confirm`**（`authored: platform`）；**不让 IM 作答**（IM 只有提示）。
-- **不把 `secret_request`（凭证弹窗）并进来**：它形状一样，可以将来走同一套 `dialog` + `waiter`，但本轮不动。
+- ~~**不把 `secret_request`（凭证弹窗）并进来**~~ **后续已并入**：凭证请求现在是 `cardreq` 里一张 `secret` 卡（`dialog` 呈现 + `waiter` 通道，2 分钟过期），只弹在所属会话的弹层里并走通知；值仍只经 `/api/secrets/request/respond` 直达凭证库，结清记录里不含值。
 - **不迁移旧标签** `<clawbench-ask-question>`：按「老消息一律不管」，留在正文里当文字（连同旧 `askQuestion.ts` 镜像一起删）。
 - **不改 `scheduled-task` 的生成方式**（继续走 `cb-card` + `ConvertCardBlocks`），它只是共用 `card` 块与状态字段（无状态）。
 - 不做「确认卡转成普通对话消息让模型自己判断」——`waiter` 通道的答案只回给等待者。

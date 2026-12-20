@@ -725,6 +725,8 @@ ReservedSecretName: 这是系统环境变量名，不能用作凭证名
 InvalidSecretValue: 凭证值不能为空，也不能包含空字符
 SecretNameExists: 这个凭证名已经存在
 SecretNotFound: 这个凭证不存在
+# 凭证请求卡（secret_request 弹在所属会话里的打码输入卡片）
+SecretRequestTitle: 需要填写凭证
 
 # 需确认卡（MCP 工具调用 / ACP 权限请求前的确认）
 CardConfirmAllow: 允许

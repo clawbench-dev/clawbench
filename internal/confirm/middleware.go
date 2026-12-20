@@ -55,7 +55,7 @@ func Guard(next http.HandlerFunc) http.HandlerFunc {
 			// 至少让用户知道动的是哪个路径，不能只有「某个操作」。
 			detail = r.Method + " " + r.URL.Path
 		}
-		sessionID, why := resolveSession(r)
+		sessionID, why := ResolveSession(r)
 		if sessionID == "" {
 			// 归不到会话就不弹卡、不放行：猜错会把确认弹进别人的会话里，
 			// 静默放行等于闸没了，静默拒绝不告诉模型等于让它反复重试。

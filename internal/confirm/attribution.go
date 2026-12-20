@@ -40,9 +40,13 @@ func SetRunningSessionsLookup(fn func(agentID string) []string) {
 	}
 }
 
-// resolveSession 决定这次 MCP 调用属于哪个会话。第二个返回值是给人看的原因
+// ResolveSession 决定这次 MCP 调用属于哪个会话。第二个返回值是给人看的原因
 // （日志里说明凭什么归到的，或为什么归不到）。
-func resolveSession(r *http.Request) (string, string) {
+//
+// 导出的原因：拿不到会话的 MCP 路径不止需确认这一处——凭证请求
+// （internal/handler/secret_actions.go）同样要把卡片放进「它所属的会话」，
+// 两条路必须用同一套归因规则，否则同一张卡在两次调用里会落到不同会话。
+func ResolveSession(r *http.Request) (string, string) {
 	if sid, ok := middleware.MCPSessionID(r); ok && sessionExists(sid) {
 		return sid, "header"
 	}

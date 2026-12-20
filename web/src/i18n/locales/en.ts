@@ -7609,9 +7609,9 @@ export default {
     save: 'Save',
     cancel: 'Decline',
     valueRequired: 'Enter a value',
-    countdown: 'Closing in {seconds}s',
-    expired: 'Timed out — closed',
-    saveFailed: 'Could not save: {error}',
+    countdown: 'Expires in {seconds}s',
+    expired: 'Timed out',
+    saveFailed: 'Could not save — try again',
     cancelFailed: 'The decline did not reach the server',
   },
 } as const

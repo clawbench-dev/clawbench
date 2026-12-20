@@ -1943,6 +1943,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// MCP 危险动作的确认通道：退出时让等待中的确认立刻返回「服务端正在退出」，
 	// 而不是让 MCP 进程干等到 2 分钟超时。
 	defer confirm.Default().Close()
+	// 凭证请求卡也登记在同一张表里（secretrequest 只取消自己开的那几张卡；
+	// 表的关闭由上面的 confirm.Broker.Close 负责，这里不重复关）。defer 是后进
+	// 先出，所以这个先跑：卡片按自己所属的会话取消，再关整张表。
 	defer secretrequest.Default().Close()
 	// 确认卡要落在「它所属的那个会话」里：会话归属按 请求头 > 该智能体唯一在跑
 	// 的会话 > 主进程唯一在跑的会话 三条来源算，归不到就拒绝（见 confirm/attribution.go）。

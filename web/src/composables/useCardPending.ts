@@ -2,7 +2,7 @@ import { reactive } from 'vue'
 import { appLog } from '@/utils/appLog'
 
 /**
- * 会话里「正在等用户作答」的卡片（需确认卡）。
+ * 会话里「正在等用户作答」的卡片（需确认卡、阻塞式提问、凭证卡）。
  *
  * 服务端把待答卡片登记在卡片登记表里，事件（session_update 的 card_pending /
  * card_resolved 与 card_update）只说明「有卡片出现了 / 结束了」；卡片的内容与
@@ -88,6 +88,35 @@ export async function answerPendingCard(
   })
   if (!resp.ok) {
     const err = new Error(`HTTP ${resp.status}`) as Error & { status?: number }
+    err.status = resp.status
+    throw err
+  }
+}
+
+/**
+ * 回答一张凭证卡（POST /api/secrets/request/respond）。
+ *
+ * 凭证卡不走 /api/cards/answer：值直接进凭证库，服务端按 id 结清那张卡。
+ * 404 表示卡片已经失效（超时或别处已答）——调用方据此把它从待答列表里拿掉；
+ * 400/409 是校验错误（卡片不关，用户改完再交），其它失败原样抛出。
+ */
+export async function respondSecretCard(cardId: string, save: boolean, value = ''): Promise<void> {
+  const resp = await fetch('/api/secrets/request/respond', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    // 拒绝时不带值：值只在保存时才离开输入框。
+    body: JSON.stringify(save ? { id: cardId, save: true, value } : { id: cardId, save: false }),
+  })
+  if (!resp.ok) {
+    let message = `HTTP ${resp.status}`
+    try {
+      const body = await resp.json()
+      if (body && typeof body.error === 'string' && body.error) message = body.error
+    } catch {
+      // 响应体不是 JSON：保留状态码文案。
+    }
+    const err = new Error(message) as Error & { status?: number }
     err.status = resp.status
     throw err
   }

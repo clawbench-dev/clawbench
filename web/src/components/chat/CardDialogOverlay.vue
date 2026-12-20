@@ -1,13 +1,15 @@
 <template>
   <ModalDialog
     :open="open"
-    :title="card?.title || t('cardConfirm.title')"
+    :title="card?.title || fallbackTitle"
     size="narrow"
     :z-index="2500"
     @close="dismiss"
   >
     <div v-if="card" class="card-dialog">
       <ConfirmCard v-if="card.tag === 'confirm'" :card="card" :on-answer="submit" />
+      <!-- 凭证卡：登记在 cardreq 里的 secret 卡，弹在调它的那个会话里。 -->
+      <SecretCard v-else-if="card.tag === 'secret'" :card="card" :on-answer="respondSecret" />
       <!-- 阻塞式提问（ACP 表单）：同一张 ask 卡，只是不画在消息流里，弹在这里。 -->
       <AskCard v-else :questions="askQuestions" :state="''" :on-answer="submit" />
     </div>
@@ -30,7 +32,7 @@
 
 <script setup lang="ts">
 /**
- * 需确认卡的弹出层：挂在**所属会话**的聊天面板里，不在消息流中。
+ * 需确认卡、阻塞式提问与凭证卡的弹出层：挂在**所属会话**的聊天面板里，不在消息流中。
  *
  * 待答卡片按会话分开（useCardPending）：用户在看别的会话时这里什么都不弹，由
  * 通知把人叫回来（会话列表盾牌、浮条、系统通知、通知中心）。一次只弹一张（最早
@@ -45,11 +47,13 @@ import { ShieldAlert } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import ConfirmCard from '@/components/chat/ConfirmCard.vue'
 import AskCard, { type AskQuestion } from '@/components/chat/AskCard.vue'
+import SecretCard from '@/components/chat/SecretCard.vue'
 import {
   answerPendingCard,
   dropPendingCard,
   pendingCardsOf,
   refreshPendingCards,
+  respondSecretCard,
   type PendingCard,
 } from '@/composables/useCardPending'
 import { appLog } from '@/utils/appLog'
@@ -61,15 +65,20 @@ const props = defineProps<{ sessionId: string }>()
 const { t } = useI18n()
 
 /**
- * 能在这个弹层里作答的卡片类型：`confirm`（需确认的工具调用 / ACP 权限请求）
- * 与 `ask`（阻塞式 ACP 表单提问）。模型写的 ask 卡是 inline 呈现，不走这里。
+ * 能在这个弹层里作答的卡片类型：`confirm`（需确认的工具调用 / ACP 权限请求）、
+ * `ask`（阻塞式 ACP 表单提问）与 `secret`（向用户要凭证，作答走
+ * /api/secrets/request/respond）。模型写的 ask 卡是 inline 呈现，不走这里。
  */
-const ANSWERABLE_TAGS = new Set(['confirm', 'ask'])
+const ANSWERABLE_TAGS = new Set(['confirm', 'ask', 'secret'])
 
 const cards = computed<PendingCard[]>(() =>
   pendingCardsOf(props.sessionId).filter((c) => ANSWERABLE_TAGS.has(c.tag)),
 )
 const card = computed<PendingCard | null>(() => cards.value[0] ?? null)
+/** 卡片没带标题时的兜底文案（凭证卡与需确认卡各用各的）。 */
+const fallbackTitle = computed(() =>
+  card.value?.tag === 'secret' ? t('secretRequest.title') : t('cardConfirm.title'),
+)
 /** ask 卡的问题列表（数据的形状就是 ask 卡的 questions）。 */
 const askQuestions = computed<AskQuestion[]>(() => {
   const raw = card.value?.data?.questions
@@ -108,6 +117,28 @@ async function submit(answers: Array<{ id: string; selected: string[]; custom?: 
     }
     appLog.w('CardDialog', `answer failed: ${err}`)
     useToast().show(gt('cardConfirm.notDelivered'), { type: 'error', icon: 'error', duration: 6000 })
+    throw err
+  }
+}
+
+/**
+ * 凭证卡的作答：走 /api/secrets/request/respond（值直接进凭证库，不进卡片结算）。
+ * 成功或 404（已超时 / 别处已答）都把卡片拿掉，弹层自动切到下一张；其它失败
+ * （400 校验、5xx）原样抛出，卡片不关、由卡片自己显示错误。
+ */
+async function respondSecret(save: boolean, value: string): Promise<void> {
+  const target = card.value
+  if (!target) return
+  try {
+    await respondSecretCard(target.cardId, save, value)
+    dropPendingCard(props.sessionId, target.cardId)
+  } catch (err) {
+    const status = (err as { status?: number })?.status
+    if (status === 404) {
+      dropPendingCard(props.sessionId, target.cardId)
+      return
+    }
+    appLog.w('CardDialog', `secret respond failed: status=${status ?? 'unknown'}`)
     throw err
   }
 }

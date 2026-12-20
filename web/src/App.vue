@@ -650,9 +650,6 @@
 
       <!-- MCP 危险动作确认：只展示队首请求，答复后自动弹下一条 -->
 
-      <!-- AI 索要缺失凭证：打码输入，值直接进凭证库 -->
-      <SecretRequestDialog />
-
       <!-- Session drawer — bound to chat tab, auto-closes when leaving chat -->
       <SessionDrawer
         ref="sessionDrawerRef"
@@ -912,8 +909,6 @@ import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
 import TranslateSheet from './components/common/TranslateSheet.vue'
-import SecretRequestDialog from './components/SecretRequestDialog.vue'
-import { parseSecretRequest, useSecretRequest } from './composables/useSecretRequest'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
@@ -2603,23 +2598,6 @@ const removeTaskHandler = onEvent((event, data) => {
     }
 })
 
-// 一轮 AI 结束（或托管应用报告自己的数据变了）：通知所有"按项目取数"的界面。
-//
-// 不按"AI 具体改了什么"分类：它可能直接打应用自己的接口、也可能用 shell 改
-// 文件，平台都看不到。给一个粗粒度的"这个项目可能变了"，页面自己决定重取
-// 什么。别的事件（running / card_pending）不发，避免边流边刷。
-// AI 索要缺失凭证：后端推 secret_request，界面弹打码输入卡片。
-const removeSecretRequestHandler = onEvent((event, data) => {
-    if (event !== 'secret_request') return
-    const d = (data || {}) as Record<string, unknown>
-    if (d.expired === true) {
-        useSecretRequest().close(typeof d.id === 'string' ? d.id : '')
-        return
-    }
-    const req = parseSecretRequest(data)
-    if (req) useSecretRequest().enqueue(req)
-})
-
 // AI 要动浏览器而当时没人开着浏览器页签：服务端会请一台在线的客户端把页签
 // 打开（browser_open_tab）。切到浏览器页签，面板挂载后自己会认领——用户不用
 // 先去点那个页签。
@@ -2658,6 +2636,11 @@ const removeCardUpdateHandler = onEvent((event, data) => {
     }
 })
 
+// 一轮 AI 结束（或托管应用报告自己的数据变了）：通知所有"按项目取数"的界面。
+//
+// 不按"AI 具体改了什么"分类：它可能直接打应用自己的接口、也可能用 shell 改
+// 文件，平台都看不到。给一个粗粒度的"这个项目可能变了"，页面自己决定重取
+// 什么。别的事件（running / card_pending）不发，避免边流边刷。
 const removeDataChangedHandler = onEvent((event, data) => {
     if (event !== 'data_changed') return
     const payload = (data || {}) as Record<string, unknown>
@@ -5764,7 +5747,6 @@ onUnmounted(() => {
     stopAndroidBrowserChannel = null
     removeDataChangedHandler()
     removeCardUpdateHandler()
-    removeSecretRequestHandler()
     removeCompletionHandler()
     completionPopover.reset()
     disposeAndroidBackPress()

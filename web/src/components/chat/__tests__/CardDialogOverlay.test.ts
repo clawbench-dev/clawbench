@@ -24,7 +24,7 @@ const i18n = createI18n({
         irreversible: '此操作不可撤销',
         notDelivered: '确认没送达，操作已取消',
         later: '稍后处理',
-        pendingChip: '有 {count} 张卡片等待确认',
+        pendingChip: '有 {count} 张卡片等待处理',
       },
       tool: {
         askUser: {
@@ -34,6 +34,23 @@ const i18n = createI18n({
           cancelled: '已取消',
           supplementaryPlaceholder: '补充说明',
         },
+      },
+      secretRequest: {
+        title: '需要填写凭证',
+        intro: 'AI 需要以下凭证才能继续。填写后直接保存，AI 看不到真实值。',
+        nameLabel: '凭证名',
+        purposeLabel: '用途',
+        reasonLabel: '为什么需要',
+        valueLabel: '值',
+        placeholder: '粘贴 API key、密码或 token',
+        toggle: '显示或隐藏输入内容',
+        save: '保存',
+        cancel: '拒绝',
+        valueRequired: '请填写值',
+        countdown: '{seconds} 秒后失效',
+        expired: '已超时',
+        saveFailed: '保存失败，请重试',
+        cancelFailed: '拒绝请求没有送达服务端',
       },
     },
   },
@@ -71,6 +88,23 @@ function mountOverlay(sessionId: string) {
   return mount(CardDialogOverlay, { props: { sessionId }, global: { plugins: [i18n] } })
 }
 
+/** 可控的 fetch：待答列表 + 凭证作答的响应。 */
+function mockFetchWith(opts: {
+  cards: unknown[]
+  respond?: { ok: boolean; status: number; body?: unknown }
+}) {
+  globalThis.fetch = vi.fn((url: string) => {
+    if (url.startsWith('/api/cards/pending')) {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ cards: opts.cards }) })
+    }
+    if (url === '/api/secrets/request/respond') {
+      const r = opts.respond ?? { ok: true, status: 200, body: { ok: true } }
+      return Promise.resolve({ ok: r.ok, status: r.status, json: () => Promise.resolve(r.body ?? {}) })
+    }
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, state: 'settled' }) })
+  }) as unknown as typeof fetch
+}
+
 /** 阻塞式 ACP 表单：平台以 dialog 呈现登记的 ask 卡。 */
 function askCard(cardId: string) {
   return {
@@ -89,6 +123,23 @@ function askCard(cardId: string) {
     },
     channel: 'waiter',
     expiresAt: Date.now() + 1800000,
+  }
+}
+
+/** 凭证卡：模型调 secret_request 时登记在 cardreq 里的 secret 卡。 */
+function secretCard(cardId: string) {
+  return {
+    cardId,
+    tag: 'secret',
+    title: '需要填写凭证',
+    detail: '要调用模型接口',
+    data: {
+      name: 'OPENAI_API_KEY',
+      description: '调用模型接口',
+      reason: '要调用模型接口',
+    },
+    channel: 'waiter',
+    expiresAt: Date.now() + 120000,
   }
 }
 
@@ -165,10 +216,11 @@ describe('CardDialogOverlay', () => {
     expect(w.find('.card-dialog-chip').exists()).toBe(false)
   })
 
-  it('ignores cards of other kinds (only confirm is answered in this popup)', async () => {
-    mockPending([{ ...confirmCard('card-req-9'), tag: 'ask' }])
+  it('ignores cards whose tag is not answerable in this popup', async () => {
+    mockPending([{ ...confirmCard('card-req-9'), tag: 'note' }])
     const w = mountOverlay('s1')
     await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
+    await nextTick()
     await nextTick()
     expect(w.find('.modal-stub').exists()).toBe(false)
   })
@@ -191,6 +243,86 @@ describe('CardDialogOverlay', () => {
       answers: [{ id: 'q0', selected: ['Docker'] }],
     })
     expect(pendingCardsOf('s1')).toEqual([])
+  })
+
+  it('renders a secret card inside the popup with its name and purpose', async () => {
+    mockFetchWith({ cards: [secretCard('sec-1')] })
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.secret-card').exists()).toBe(true))
+    expect(w.find('.modal-stub').exists()).toBe(true)
+    expect(w.find('.secret-card').text()).toContain('OPENAI_API_KEY')
+    expect(w.find('.secret-card').text()).toContain('调用模型接口')
+    expect(w.find('.secret-card__input').attributes('type')).toBe('password')
+
+    // 眼睛按钮：把输入内容显示出来，再切回去。
+    const toggle = w.find('.secret-card__toggle')
+    await toggle.trigger('click')
+    expect(w.find('.secret-card__input').attributes('type')).toBe('text')
+    await toggle.trigger('click')
+    expect(w.find('.secret-card__input').attributes('type')).toBe('password')
+  })
+
+  it('saving a secret posts to /api/secrets/request/respond and drops the card', async () => {
+    mockFetchWith({ cards: [secretCard('sec-1')] })
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.secret-card').exists()).toBe(true))
+
+    await w.find('.secret-card__input').setValue('sk-test-123')
+    await w.find('.secret-card__actions .fbtn-primary').trigger('click')
+
+    await vi.waitFor(() => expect(pendingCardsOf('s1')).toEqual([]))
+    await vi.waitFor(() => expect(w.find('.modal-stub').exists()).toBe(false))
+
+    const calls = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls
+    const call = calls.find((c: unknown[]) => c[0] === '/api/secrets/request/respond')
+    expect(call).toBeTruthy()
+    expect(JSON.parse((call as unknown[])[1].body)).toEqual({
+      id: 'sec-1',
+      save: true,
+      value: 'sk-test-123',
+    })
+    expect(calls.some((c: unknown[]) => c[0] === '/api/cards/answer')).toBe(false)
+  })
+
+  it('declining a secret card posts save:false and drops the card', async () => {
+    mockFetchWith({ cards: [secretCard('sec-1')] })
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.secret-card').exists()).toBe(true))
+
+    const decline = w.findAll('.secret-card__actions button').find((b) => b.text() === '拒绝')!
+    await decline.trigger('click')
+
+    await vi.waitFor(() => expect(pendingCardsOf('s1')).toEqual([]))
+    const calls = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls
+    const call = calls.find((c: unknown[]) => c[0] === '/api/secrets/request/respond')
+    expect(JSON.parse((call as unknown[])[1].body)).toEqual({ id: 'sec-1', save: false })
+  })
+
+  it('treats a 404 on a secret card as expired and drops it', async () => {
+    mockFetchWith({ cards: [secretCard('sec-1')], respond: { ok: false, status: 404, body: { error: 'not found' } } })
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.secret-card').exists()).toBe(true))
+
+    await w.find('.secret-card__input').setValue('sk-test-123')
+    await w.find('.secret-card__actions .fbtn-primary').trigger('click')
+
+    await vi.waitFor(() => expect(pendingCardsOf('s1')).toEqual([]))
+    await vi.waitFor(() => expect(w.find('.modal-stub').exists()).toBe(false))
+    expect(w.find('.card-dialog-chip').exists()).toBe(false)
+  })
+
+  it('keeps the secret card open and shows an error when the value is rejected', async () => {
+    mockFetchWith({ cards: [secretCard('sec-1')], respond: { ok: false, status: 400, body: { error: 'invalid value' } } })
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.secret-card').exists()).toBe(true))
+
+    await w.find('.secret-card__input').setValue('short')
+    await w.find('.secret-card__actions .fbtn-primary').trigger('click')
+
+    await vi.waitFor(() => expect(w.find('.secret-card__error').exists()).toBe(true))
+    expect(w.find('.secret-card__error').text()).toBe('保存失败，请重试')
+    expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['sec-1'])
+    expect(w.find('.modal-stub').exists()).toBe(true)
   })
 
 })

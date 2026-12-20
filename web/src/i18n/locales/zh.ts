@@ -7604,7 +7604,7 @@ export default {
     expired: '已超时，操作已取消',
     notDelivered: '确认没送达，操作已取消',
     later: '稍后处理',
-    pendingChip: '有 {count} 张卡片等待确认',
+    pendingChip: '有 {count} 张卡片等待处理',
   },
   secretRequest: {
     title: '需要填写凭证',
@@ -7618,9 +7618,9 @@ export default {
     save: '保存',
     cancel: '拒绝',
     valueRequired: '请填写值',
-    countdown: '{seconds} 秒后自动关闭',
-    expired: '已超时，已自动关闭',
-    saveFailed: '保存失败：{error}',
+    countdown: '{seconds} 秒后失效',
+    expired: '已超时',
+    saveFailed: '保存失败，请重试',
     cancelFailed: '拒绝请求没有送达服务端',
   },
 } as const

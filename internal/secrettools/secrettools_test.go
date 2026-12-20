@@ -59,13 +59,14 @@ func testTools(t *testing.T, values map[string]string) map[string]tools.Tool {
 type fakeRequester struct {
 	outcome secretrequest.Outcome
 	err     error
+	gotSid  string
 	gotName string
 	gotDesc string
 	gotWhy  string
 }
 
-func (f *fakeRequester) Request(_ context.Context, name, description, reason string) (secretrequest.Outcome, error) {
-	f.gotName, f.gotDesc, f.gotWhy = name, description, reason
+func (f *fakeRequester) Request(_ context.Context, sessionID, name, description, reason string) (secretrequest.Outcome, error) {
+	f.gotSid, f.gotName, f.gotDesc, f.gotWhy = sessionID, name, description, reason
 	return f.outcome, f.err
 }
 
@@ -241,10 +242,11 @@ func TestSecretRequestOutcomes(t *testing.T) {
 
 	t.Run("saved", func(t *testing.T) {
 		req := &fakeRequester{outcome: secretrequest.OutcomeSaved}
-		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context(), SessionID: "s1"}, args)
 		assert.False(t, res.IsError, res.Text)
 		assert.Contains(t, res.Text, "saved credential API_KEY")
 		assert.NotContains(t, res.Text, "value")
+		assert.Equal(t, "s1", req.gotSid, "卡片要弹在这次回合所在的会话里")
 		assert.Equal(t, "API_KEY", req.gotName)
 		assert.Equal(t, "Call API", req.gotDesc)
 		assert.Equal(t, "Need it", req.gotWhy)
@@ -269,6 +271,21 @@ func TestSecretRequestOutcomes(t *testing.T) {
 		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
 		assert.True(t, res.IsError)
 		assert.Contains(t, res.Text, "Cannot ask the user")
+	})
+
+	t.Run("unattributed", func(t *testing.T) {
+		req := &fakeRequester{err: secretrequest.ErrUnattributed}
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context()}, args)
+		assert.True(t, res.IsError)
+		assert.Contains(t, res.Text, "Cannot ask the user for credential API_KEY")
+		assert.Contains(t, res.Text, secretrequest.ErrUnattributed.Error())
+	})
+
+	t.Run("cancelled card", func(t *testing.T) {
+		req := &fakeRequester{err: secretrequest.ErrCancelled}
+		res := requestToolWith(req).Run(tools.Env{Ctx: t.Context(), SessionID: "s1"}, args)
+		assert.True(t, res.IsError)
+		assert.Contains(t, res.Text, "was cancelled")
 	})
 
 	t.Run("already exists", func(t *testing.T) {

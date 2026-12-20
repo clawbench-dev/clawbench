@@ -412,7 +412,10 @@ func TestNoNewHardcodedUserVisibleCJK(t *testing.T) {
 		// 与详情虽然给用户看，但和工具标签是同一件待定的事。它们的文案暂未
 		// 国际化，与 internal/ai/backends 的后端元数据同类，本地化作为独立
 		// 事项待定。这是有意的产品决策，不是遗漏。
-		if strings.HasPrefix(rel, "internal/mcpserver/") || strings.HasPrefix(rel, "internal/confirm/") {
+		// secretrequest 属于同一类：它是内置 MCP 服务那几个凭证工具的落地端，
+		// 返回值与错误文本给模型（以及工具结果卡片）看，不是界面文案。
+		if strings.HasPrefix(rel, "internal/mcpserver/") || strings.HasPrefix(rel, "internal/confirm/") ||
+			strings.HasPrefix(rel, "internal/secretrequest/") {
 			return nil
 		}
 		// 自我提升（技能与记忆整理）：整包免检，与 mcpserver / confirm 同类。
