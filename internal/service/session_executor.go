@@ -1860,7 +1860,11 @@ func (e *SessionExecutor) flushStreamingLocked(includeThinking bool) {
 		}
 		serializedBlocks = append(serializedBlocks, b)
 	}
-	contentMap := map[string]any{contentKeyBlocks: serializedBlocks}
+	// Stored (slim) shape: the executor accumulates full blocks for the live
+	// turn, but chat_history keeps tool input/output in chat_tool_calls. The
+	// slim conversion is explicit (model.SlimBlocks) — ContentBlock marshals
+	// itself in full, so nothing is dropped by accident.
+	contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(serializedBlocks)}
 	if e.responseMetadata != nil {
 		contentMap[contentKeyMetadata] = e.responseMetadata
 	}
@@ -1957,6 +1961,12 @@ func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
 
 // buildContentJSON serializes blocks and metadata into the DB content format,
 // handling empty-response warnings and cancellation markers.
+//
+// The returned content is the PERSISTED shape (model.SlimBlocks: tool input and
+// output live in chat_tool_calls); the returned blocks stay complete, because
+// the caller hands them to the WS terminal path / result. The two are different
+// on purpose — the slim conversion is spelled out here instead of hiding in a
+// MarshalJSON, so neither side can be changed by accident.
 func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result RunResult, meta *ai.Metadata) (string, []model.ContentBlock) {
 	// Interrupt: the user redirected the turn ("interrupt and send"), they did
 	// not abandon it. Persist whatever was produced WITHOUT the cancelled badge —
@@ -1974,7 +1984,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 				Reason: ai.ReasonEmpty,
 			})
 		}
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta}
 		blocksJSON, _ := json.Marshal(contentMap)
 		return string(blocksJSON), blocks
 	}
@@ -1982,7 +1992,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 	// User-initiated cancel: just mark cancelled, never add a warning block.
 	// The frontend renders a clean "cancelled" badge — no alarming warning needed.
 	if result.CancelReason == cancelReasonUser {
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta, statusCancelled: true}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta, statusCancelled: true}
 		blocksJSON, _ := json.Marshal(contentMap)
 		return string(blocksJSON), blocks
 	}
@@ -1992,7 +2002,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 	// badge — the user stopped one voice, not the discussion — and stamp
 	// `stopped` so the bubble says "已停止发言" instead of "已取消".
 	if result.CancelReason == cancelReasonMemberStop {
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta, contentKeyStopped: true}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta, contentKeyStopped: true}
 		blocksJSON, _ := json.Marshal(contentMap)
 		return string(blocksJSON), blocks
 	}
@@ -2006,7 +2016,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 			Text:   "Server restarted, AI response interrupted",
 			Reason: ai.ReasonRestart,
 		})
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta, statusCancelled: true}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta, statusCancelled: true}
 		blocksJSON, _ := json.Marshal(contentMap)
 		return string(blocksJSON), blocks
 	}
@@ -2023,7 +2033,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 			errMsg, reason = "AI returned no content", ai.ReasonEmpty
 		}
 		blocks = append(blocks, model.ContentBlock{Type: blockTypeWarning, Text: errMsg, Reason: reason})
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta}
 		if e.ctx.Err() == context.Canceled {
 			contentMap[statusCancelled] = true
 		}
@@ -2031,7 +2041,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 		return string(blocksJSON), blocks
 	}
 
-	contentMap := map[string]any{contentKeyBlocks: blocks, "metadata": meta}
+	contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), "metadata": meta}
 	if e.ctx.Err() == context.Canceled {
 		contentMap["cancelled"] = true
 	} else if e.ctx.Err() == context.DeadlineExceeded {
@@ -2048,7 +2058,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 			Reason: e.terminalReason,
 		})
 	}
-	contentMap[contentKeyBlocks] = blocks
+	contentMap[contentKeyBlocks] = model.SlimBlocks(blocks)
 	blocksJSON, _ := json.Marshal(contentMap)
 	return string(blocksJSON), blocks
 }

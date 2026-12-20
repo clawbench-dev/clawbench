@@ -35,10 +35,11 @@ func builtinTaskCardSpec() cardkit.Spec {
 	spec, ok := cardkit.Get(taskCardTag)
 	if !ok {
 		// 查不到只可能是内置表丢了这条卡。写死一份最小形状，好过给模型一个
-		// 空 tag 的示例。
+		// 空 tag 的示例。边界与内置表那条一致：任务 id 是正数（min: 1）。
+		minID := 1
 		return cardkit.Spec{
 			Tag:        taskCardTag,
-			Attributes: []cardkit.Attr{{Name: "id", Required: true, Type: cardkit.AttrNumber}},
+			Attributes: []cardkit.Attr{{Name: "id", Required: true, Type: cardkit.AttrNumber, Min: &minID}},
 		}
 	}
 	return spec

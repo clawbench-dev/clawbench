@@ -403,6 +403,46 @@ func TestStreamEventToPayload_Done(t *testing.T) {
 	assert.True(t, ok)
 }
 
+// The final_blocks frame hands the client the finished turn in the SLIM block
+// shape: a tool_use block carries identity/status only (its input/output live in
+// chat_tool_calls and are fetched by the tool-detail loader), so a turn with
+// dozens of large tool results cannot balloon the frame. Interactive blocks keep
+// their input inline, and thinking text is sent in full.
+func TestStreamEventToPayload_FinalBlocksIsSlim(t *testing.T) {
+	payload := StreamEventToPayload(ai.StreamEvent{
+		Type: "final_blocks",
+		Blocks: []model.ContentBlock{
+			{Type: "tool_use", Name: "Read", ID: "t1", Done: true, Status: "success",
+				Input: map[string]any{"file_path": "/a.go"}, Output: "very long output"},
+			{Type: "tool_use", Name: "AskUserQuestion", ID: "ask-1", Done: true,
+				Input: map[string]any{"questions": []any{}}},
+			{Type: "thinking", Text: "reasoning", ThinkID: "th_x", Done: true},
+		},
+	})
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+
+	var body struct {
+		Blocks []map[string]any `json:"blocks"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &body))
+	require.Len(t, body.Blocks, 3)
+
+	if _, ok := body.Blocks[0]["input"]; ok {
+		t.Error("final_blocks must not carry a tool call's input — it lives in chat_tool_calls")
+	}
+	if _, ok := body.Blocks[0]["output"]; ok {
+		t.Error("final_blocks must not carry a tool call's output — it lives in chat_tool_calls")
+	}
+	assert.Equal(t, "t1", body.Blocks[0]["id"], "the block must stay identifiable")
+	assert.Equal(t, true, body.Blocks[0]["done"])
+
+	if _, ok := body.Blocks[1]["input"]; !ok {
+		t.Error("an interactive tool keeps its input inline")
+	}
+	assert.Equal(t, "reasoning", body.Blocks[2]["text"], "thinking text rides along in full")
+}
+
 func TestStreamEventToPayload_ReplayDone(t *testing.T) {
 	payload := StreamEventToPayload(ai.StreamEvent{Type: "replay_done"})
 	m, ok := payload.(map[string]any)

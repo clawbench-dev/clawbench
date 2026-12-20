@@ -45,7 +45,7 @@
       "tag": "todo",
       "title": "待办",
       "fallback": "待办 #{{id}}",
-      "attributes": [{ "name": "id", "required": true, "type": "number" }],
+      "attributes": [{ "name": "id", "required": true, "type": "number", "min": 1 }],
       "entry": "card.js",
       "readPath": "/api/todos/{{id}}",
       "demo": {
@@ -66,8 +66,8 @@
       "title": "待办进度",
       "fallback": "待办进度：{{done}}/{{total}} 完成",
       "attributes": [
-        { "name": "total", "required": true, "type": "number" },
-        { "name": "done", "required": true, "type": "number" }
+        { "name": "total", "required": true, "type": "number", "min": 0 },
+        { "name": "done", "required": true, "type": "number", "min": 0 }
       ],
       "entry": "card.js",
       "demo": {

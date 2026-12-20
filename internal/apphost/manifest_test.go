@@ -435,6 +435,7 @@ func TestManifestCardErrorNamesTheIndex(t *testing.T) {
 
 // 预览样例是给详情页直接渲染的，写错不会有人当场发现——安装时就挡住。
 func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
+	minID := 1
 	base := func(demo *CardDemo) *Manifest {
 		return &Manifest{
 			ID:   "demo",
@@ -446,7 +447,7 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 				Prompt:      "p",
 				PromptScope: "always",
 				Attributes: []CardAttribute{
-					{Name: "id", Required: true, Type: "number"},
+					{Name: "id", Required: true, Type: "number", Min: &minID},
 					{Name: "note", Type: "string"},
 				},
 				Demo: demo,
@@ -465,9 +466,10 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 	}{
 		{"缺少必填属性", &CardDemo{Attributes: demoAttrs(`{"note":"x"}`)}, "id is required"},
 		{"多写了没声明的属性", &CardDemo{Attributes: demoAttrs(`{"id":1,"extra":"x"}`)}, "not a declared attribute"},
-		{"数字属性不是正整数", &CardDemo{Attributes: demoAttrs(`{"id":0}`)}, "positive integer"},
-		{"数字属性被写成字符串", &CardDemo{Attributes: demoAttrs(`{"id":"3"}`)}, "positive integer"},
-		{"数字属性被写成小数", &CardDemo{Attributes: demoAttrs(`{"id":1.5}`)}, "positive integer"},
+		// 值的判定与聊天载荷同一个实现：声明了 min: 1，0 就出界。
+		{"数字属性低于下界", &CardDemo{Attributes: demoAttrs(`{"id":0}`)}, "must be at least 1"},
+		{"数字属性被写成字符串", &CardDemo{Attributes: demoAttrs(`{"id":"3"}`)}, "must be an integer"},
+		{"数字属性被写成小数", &CardDemo{Attributes: demoAttrs(`{"id":1.5}`)}, "must be an integer"},
 		{"字符串属性被写成数字", &CardDemo{Attributes: demoAttrs(`{"id":1,"note":5}`)}, "must be a string"},
 	}
 	for _, tc := range cases {
@@ -475,6 +477,27 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want containing %q", tc.name, err, tc.want)
 		}
+	}
+}
+
+// 没声明边界时 number 是任意整数：0 不该被拒（计数就是 0 起步），边界只在
+// 声明了的时候生效。这正是早先「done: 0 被当成非法」那条 bug 的边界。
+func TestManifestCardDemoNumberWithoutBoundsAcceptsZero(t *testing.T) {
+	m := &Manifest{
+		ID:   "demo",
+		Name: "预览",
+		Kind: KindFrontend,
+		Cards: []Card{{
+			Tag:         "counter-card",
+			Title:       "计数",
+			Prompt:      "p",
+			PromptScope: "always",
+			Attributes:  []CardAttribute{{Name: "count", Required: true, Type: "number"}},
+			Demo:        &CardDemo{Attributes: demoAttrs(`{"count":0}`)},
+		}},
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("没有下界的 number 应当接受 0: %v", err)
 	}
 }
 

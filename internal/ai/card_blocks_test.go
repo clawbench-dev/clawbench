@@ -1,6 +1,9 @@
 package ai
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"clawbench/internal/cardkit"
@@ -147,5 +150,44 @@ func TestConvertCardBlocksIgnoresOldTagForm(t *testing.T) {
 	got := ConvertCardBlocks(in, "card-1")
 	if len(got) != 1 || got[0].Type != "text" || got[0].Text != in[0].Text {
 		t.Fatalf("an old tag became a card: %+v", got)
+	}
+}
+
+// A refused card block stays in the text as-is (the reader just sees a code
+// block), and the rejection is reported through the log with the tag and the
+// reason — otherwise a wrong card prompt or manifest has no visible cause
+// anywhere: the reader sees valid-looking JSON that "did nothing".
+func TestConvertCardBlocksLogsRejectedBlock(t *testing.T) {
+	withCardSpecs(t)
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	text := "xx\n" + cardFence(`{"card":"scheduled-task","data":{"id":"42"}}`) + "\nyy"
+	got := ConvertCardBlocks([]model.ContentBlock{{Type: "text", Text: text}}, "card-1")
+	if len(got) != 1 || got[0].Type != "text" || got[0].Text != text {
+		t.Fatalf("a refused block must stay in the text untouched: %+v", got)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "card block rejected") {
+		t.Fatalf("rejection must be logged, got %q", logged)
+	}
+	if !strings.Contains(logged, "tag=scheduled-task") || !strings.Contains(logged, "reason=bad_attribute") {
+		t.Fatalf("the log line must carry tag and reason, got %q", logged)
+	}
+}
+
+// A block that parses is NOT logged as rejected.
+func TestConvertCardBlocksDoesNotLogParsedBlock(t *testing.T) {
+	withCardSpecs(t)
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	ConvertCardBlocks([]model.ContentBlock{{Type: "text", Text: cardFence(`{"card":"scheduled-task","data":{"id":1}}`)}}, "card-1")
+	if strings.Contains(buf.String(), "card block rejected") {
+		t.Fatalf("a valid block must not be logged as rejected: %q", buf.String())
 	}
 }

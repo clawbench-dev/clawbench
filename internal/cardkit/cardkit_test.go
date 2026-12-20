@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// todoSpec is the shape the sample app declares: one required number.
+// todoSpec is the shape the sample app declares: one required number id
+// (bounded below by 1 — an id is positive, a count is not).
 func todoSpec() Spec {
 	return Spec{
 		Tag:      "todo",
@@ -13,7 +14,7 @@ func todoSpec() Spec {
 		Title:    "待办",
 		Fallback: "待办 #{{id}}",
 		Attributes: []Attr{
-			{Name: "id", Required: true, Type: AttrNumber},
+			{Name: "id", Required: true, Type: AttrNumber, Min: intPtr(1)},
 		},
 		Prompt:      "After creating a todo, emit a card block",
 		PromptScope: "command:cb-todo",
@@ -21,7 +22,8 @@ func todoSpec() Spec {
 }
 
 // statsSpec has two required numbers and one optional string, so the payload
-// rules have something to be wrong about.
+// rules have something to be wrong about. total/done are COUNTS: bound at 0,
+// never at 1 — "1 条待办、0 条完成" must be a valid card.
 func statsSpec() Spec {
 	return Spec{
 		Tag:      "todo-stats",
@@ -29,8 +31,8 @@ func statsSpec() Spec {
 		Title:    "待办进度",
 		Fallback: "待办进度：{{done}}/{{total}} 完成",
 		Attributes: []Attr{
-			{Name: "total", Required: true, Type: AttrNumber},
-			{Name: "done", Required: true, Type: AttrNumber},
+			{Name: "total", Required: true, Type: AttrNumber, Min: intPtr(0)},
+			{Name: "done", Required: true, Type: AttrNumber, Min: intPtr(0)},
 			{Name: "note", Type: AttrString},
 		},
 		Prompt:      "emit a card block when asked about progress",
@@ -70,6 +72,16 @@ func TestSetRejectsInvalidSpecs(t *testing.T) {
 		{"bad attr name", func() Spec { s := minimal("task", "a"); s.Attributes = []Attr{{Name: "1bad"}}; return s }(), "invalid"},
 		{"dup attr", func() Spec { s := minimal("task", "a"); s.Attributes = []Attr{{Name: "id"}, {Name: "id"}}; return s }(), "twice"},
 		{"bad type", func() Spec { s := minimal("task", "a"); s.Attributes = []Attr{{Name: "id", Type: "bool"}}; return s }(), "unknown type"},
+		{"min on a string attribute", func() Spec {
+			s := minimal("task", "a")
+			s.Attributes = []Attr{{Name: "note", Type: AttrString, Min: intPtr(0)}}
+			return s
+		}(), "only apply to number"},
+		{"min greater than max", func() Spec {
+			s := minimal("task", "a")
+			s.Attributes = []Attr{{Name: "count", Type: AttrNumber, Min: intPtr(5), Max: intPtr(2)}}
+			return s
+		}(), "greater than max"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -257,6 +269,86 @@ func TestExtractAcceptsEveryDeclaredType(t *testing.T) {
 	}
 	if ms[0].Text != "待办进度：5/8 完成" {
 		t.Fatalf("fallback = %q", ms[0].Text)
+	}
+}
+
+// Regression: a count can be 0. The sample app's progress card is exactly
+// `{"done":0,"total":1}` when nothing is finished yet — the old number rule
+// ("a positive integer") refused it, so the block stayed a code block in the
+// transcript. A count is bounded at 0, never at 1; only an id is positive.
+func TestExtractAcceptsZeroForACountAttribute(t *testing.T) {
+	withSpecs(t, statsSpec(), todoSpec())
+	ms := Extract(block(`{"card":"todo-stats","data":{"done":0,"total":1}}`))
+	if len(ms) != 1 || !ms[0].Parsed {
+		t.Fatalf("a zero count must be accepted, got %+v", ms)
+	}
+	if ms[0].Attrs["done"] != int64(0) || ms[0].Attrs["total"] != int64(1) {
+		t.Fatalf("attrs = %#v", ms[0].Attrs)
+	}
+	if ms[0].Text != "待办进度：0/1 完成" {
+		t.Fatalf("fallback = %q", ms[0].Text)
+	}
+	// A zero ID is still out of range: the id declares min: 1.
+	if got := Extract(block(`{"card":"todo","data":{"id":0}}`)); len(got) != 1 || got[0].Parsed {
+		t.Fatalf("an id of 0 must be refused (min: 1), got %+v", got)
+	}
+}
+
+// Bounds are enforced on both sides, and an unbounded number attribute takes
+// any integer (the type no longer implies "positive").
+func TestExtractEnforcesDeclaredBounds(t *testing.T) {
+	bounded := minimal("bounded", "a")
+	bounded.Attributes = []Attr{
+		{Name: "level", Required: true, Type: AttrNumber, Min: intPtr(1), Max: intPtr(3)},
+		{Name: "free", Type: AttrNumber},
+	}
+	withSpecs(t, bounded)
+
+	for _, ok := range []string{`{"card":"bounded","data":{"level":1}}`, `{"card":"bounded","data":{"level":3}}`} {
+		if ms := Extract(block(ok)); len(ms) != 1 || !ms[0].Parsed {
+			t.Fatalf("in-range payload refused: %s → %+v", ok, ms)
+		}
+	}
+	for _, bad := range []string{`{"card":"bounded","data":{"level":0}}`, `{"card":"bounded","data":{"level":4}}`} {
+		ms := Extract(block(bad))
+		if len(ms) != 1 || ms[0].Parsed || ms[0].Reason != ReasonBadAttribute {
+			t.Fatalf("out-of-range payload accepted: %s → %+v", bad, ms)
+		}
+	}
+	// Unbounded number: zero and negatives are both fine.
+	for _, free := range []string{`{"card":"bounded","data":{"level":1,"free":0}}`, `{"card":"bounded","data":{"level":1,"free":-7}}`} {
+		if ms := Extract(block(free)); len(ms) != 1 || !ms[0].Parsed {
+			t.Fatalf("unbounded number refused: %s → %+v", free, ms)
+		}
+	}
+}
+
+// ValidateAttrValue is the shared rule set (chat payload + manifest preview):
+// the message says what is wrong, and a blank value is the caller's decision.
+func TestValidateAttrValueMessages(t *testing.T) {
+	num := Attr{Name: "n", Type: AttrNumber, Min: intPtr(1), Max: intPtr(5)}
+	if err := ValidateAttrValue(num, []byte(`3`)); err != nil {
+		t.Fatalf("valid number rejected: %v", err)
+	}
+	for raw, want := range map[string]string{
+		`"3"`:  "must be an integer",
+		`1.5`:  "must be an integer",
+		`true`: "must be an integer",
+		`0`:    "must be at least 1",
+		`6`:    "must be at most 5",
+		`-2`:   "must be at least 1",
+	} {
+		err := ValidateAttrValue(num, []byte(raw))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ValidateAttrValue(%s) = %v, want %q", raw, err, want)
+		}
+	}
+	str := Attr{Name: "s", Type: AttrString}
+	if err := ValidateAttrValue(str, []byte(`5`)); err == nil || !strings.Contains(err.Error(), "must be a string") {
+		t.Errorf("number for a string attribute = %v, want must be a string", err)
+	}
+	if err := ValidateAttrValue(str, []byte(`"hi"`)); err != nil {
+		t.Errorf("valid string rejected: %v", err)
 	}
 }
 
@@ -500,6 +592,11 @@ func TestFormatExampleRoundTripsThroughExtract(t *testing.T) {
 		{Tag: "memo", App: "a", Title: "便签", Prompt: "p", PromptScope: "always",
 			Attributes: []Attr{{Name: "text", Required: true, Type: AttrString}}},
 		minimal("plain", "a"),
+		// Bounds must shape the example too: 1 is not a legal min: 3 value.
+		{Tag: "lower-bound", App: "a", Title: "下界", Prompt: "p", PromptScope: "always",
+			Attributes: []Attr{{Name: "n", Required: true, Type: AttrNumber, Min: intPtr(3)}}},
+		{Tag: "upper-bound", App: "a", Title: "上界", Prompt: "p", PromptScope: "always",
+			Attributes: []Attr{{Name: "n", Required: true, Type: AttrNumber, Max: intPtr(0)}}},
 	}
 	specs = append(specs, builtinSpecs["scheduled-task"])
 	// Only the specs this test sets are checked below; the built-in one is

@@ -613,7 +613,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import RollingText from '@/components/common/RollingText.vue'
 import { renderMarkdownHtml, renderMermaidInElement } from '@/composables/useMarkdownRenderer.ts'
 import { store } from '@/stores/app.ts'
-import { getShareToolCall } from '@/share/shareMode'
+import { ensureToolCallDetail, getToolCallDetail, toolCallDetailKey } from '@/composables/useToolCallDetail.ts'
 import { appLog } from '@/utils/appLog'
 import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { useThinkingContent } from '@/composables/useThinkingContent.ts'
@@ -715,63 +715,67 @@ const cacheScope = computed(() =>
   `${store.state.projectRoot}\u0000${i18nGlobalLocale()}\u0000${blockWrapVersion.value}`,
 )
 
-// Auto-expand tools (AskUserQuestion, PermissionApproval) need input to render inline.
-// In slim format, input is absent from DB-loaded content — fetch from API automatically.
-const fetchedAutoExpandBlocks = new Set<string>()
+// Inline-presented tools: the body is drawn by the tool call's renderer (a
+// built-in declaration such as AskUserQuestion / PermissionApproval, or an app's
+// `toolRenderers[]` module that asked for `inline`), and the module reads the
+// call's input/output from `ctx.item`. Content blocks in the browser are slim —
+// they carry identity/status only — so the detail comes from the ONE loader
+// (useToolCallDetail), which the platform asks for at the two moments that
+// matter: when the block appears without its input, and (forced) the moment it
+// turns done.
+//
+// Why the moment matters: asking only when a component happened to mount left
+// an inline tool card showing its "no output" empty state for the rest of the
+// turn, and the detail only appeared after the next message rebuilt the list.
+const inlineWasRunning = new Set<string>()
+/**
+ * Whether this inline tool block still needs its detail record.
+ *
+ * Interactive platform cards keep their whole payload on the block by contract
+ * (AskUserQuestion / PermissionApproval survive slim serialization with `input`
+ * inline, and their outcome — "Approved" / "Cancelled" — is settled locally), so
+ * they never need the record. Everything else does when the block carries no
+ * input, which is exactly the slim shape.
+ */
+function needsToolDetail(block: any): boolean {
+  const name = String(block?.name || '')
+  if (isAskQuestion(name) || isPermissionApproval(name)) return false
+  const input = block?.input
+  return !(input && typeof input === 'object' && Object.keys(input).length > 0)
+}
+function ensureInlineToolDetails(): void {
+  if (props.readOnly) return
+  const msgId = props.msgId
+  if (msgId === '' || msgId === undefined || msgId === null) return
+  for (const block of props.blocks) {
+    if (!block || block.type !== 'tool_use' || !block.id) continue
+    if (!isInlinePresentationTool(block.name || '')) continue
+    if (!needsToolDetail(block)) continue
+    const key = toolCallDetailKey(msgId, block.id)
+    if (!block.done) {
+      // Still running: a first load may return partial output; remember that so
+      // the completion below refreshes it instead of trusting the half copy.
+      inlineWasRunning.add(key)
+      void ensureToolCallDetail({ msgId, toolId: block.id, sessionId: props.sessionId })
+      continue
+    }
+    const stale = inlineWasRunning.delete(key)
+    void ensureToolCallDetail({ msgId, toolId: block.id, sessionId: props.sessionId, force: stale })
+  }
+}
 onMounted(() => {
   // The card declarations say how a card appears; without them an `expand`
   // card cannot even be recognised as one (its host is not mounted in the
   // pill case, so nothing else would fetch the list).
   if (!renderersLoaded()) loadRendererDecls()
-  for (let i = 0; i < props.blocks.length; i++) {
-    const block = props.blocks[i]
-    // Any tool declared `inline` needs its input to render: a built-in card
-    // (AskUserQuestion / PermissionApproval) draws it as HTML, an app's module
-    // draws it from `ctx.item.data`. Both are the same question — ask the
-    // resolution, not a list of names.
-    if (block.type === 'tool_use' && isInlinePresentationTool(block.name || '')) {
-      const hasInput = block.input && Object.keys(block.input).length > 0
-      if (!hasInput && block.id && props.msgId) {
-        const cacheKey = `${block.id}:${props.msgId}`
-        if (fetchedAutoExpandBlocks.has(cacheKey)) continue
-        fetchedAutoExpandBlocks.add(cacheKey)
-        fetchToolCallInputForAutoExpand(block, props.msgId)
-      }
-    }
-  }
+  ensureInlineToolDetails()
 })
 // Installing or removing an app changes the declarations: reload them so a card
 // that just became `expand` (or lost its module) re-renders in place.
-watch(renderersEpoch, () => loadRendererDecls())
-async function fetchToolCallInputForAutoExpand(block: any, msgId: string | number) {
-  // Session-share mode inlines tool input/output into the snapshot, so consult
-  // the provider before reaching for the authenticated detail endpoint.
-  const shared = getShareToolCall(msgId, block.id)
-  if (shared) {
-    if (shared.input && (!block.input || Object.keys(block.input).length === 0)) block.input = shared.input
-    if (shared.output && !block.output) block.output = shared.output
-    if (shared.status) block.status = shared.status
-    if (shared.done !== undefined) block.done = shared.done
-    return
-  }
-
-  try {
-    let url = `/api/ai/chat/tool-call?tool_id=${encodeURIComponent(block.id)}&message_id=${encodeURIComponent(msgId)}`
-    if (props.sessionId) url += `&session_id=${encodeURIComponent(props.sessionId)}`
-    const resp = await fetch(url)
-    if (!resp.ok) return
-    const data = await resp.json()
-    if (data.input) {
-      const input = typeof data.input === 'string' ? JSON.parse(data.input) : data.input
-      if (input && Object.keys(input).length > 0) {
-        block.input = input
-      }
-    }
-    if (data.output && !block.output) {
-      block.output = data.output
-    }
-  } catch { /* best effort */ }
-}
+watch(renderersEpoch, () => {
+  loadRendererDecls()
+  ensureInlineToolDetails()
+})
 
 // Re-export utility functions with i18n context bound
 function getWarningText(block: any) { return getWarningTextUtil(block, t) }
@@ -801,6 +805,10 @@ const renderersTick = ref(0)
 function loadRendererDecls(): void {
   void loadRenderers().then(() => {
     renderersTick.value++
+    // The declarations decide which tools are `inline` at all: until they land
+    // an app-declared inline tool is indistinguishable from a plain pill, so
+    // the detail trigger has to run again now that it knows.
+    ensureInlineToolDetails()
   })
 }
 
@@ -1000,6 +1008,28 @@ function toolBodyRender(block: any) {
   }
 }
 
+/**
+ * The tool call's data as the UI draws it: the cached detail (which holds the
+ * input/output the API knows) layered on whatever the block already carries
+ * (live stream frames, share snapshots, interactive cards whose input rides
+ * inline on the block). Blocks are slim, so the detail is usually the only
+ * source of `output` — reading it here is reactive: the entry landing
+ * re-renders and remounts the render module.
+ */
+function resolvedToolData(block: any) {
+  const detail = props.readOnly ? undefined : getToolCallDetail(props.msgId, String(block?.id ?? ''))
+  const blockInput = block?.input && typeof block.input === 'object' ? (block.input as Record<string, unknown>) : undefined
+  const blockOutput = block?.output != null ? String(block.output) : ''
+  const detailOutput = detail && detail.state === 'ready' ? detail.output : ''
+  return {
+    input: detail?.input ?? blockInput,
+    output: blockOutput || detailOutput,
+    status: block?.status || detail?.status || '',
+    done: !!block?.done || !!detail?.done,
+    durationMs: Number(block?.duration_ms || detail?.durationMs || 0),
+  }
+}
+
 /** Fallback HTML for a tool card whose body cannot be mounted (share page / no declaration). */
 function inlineToolFallbackHtml(block: any, bi: number): string {
   if (isMergedAskAnchor(bi)) {
@@ -1009,10 +1039,11 @@ function inlineToolFallbackHtml(block: any, bi: number): string {
       { askKey: mergedAskKey(bi) },
     )
   }
-  return props.formatToolInput(block.input, block.name, {
-    done: block.done,
-    status: block.status,
-    output: block.output,
+  const d = resolvedToolData(block)
+  return props.formatToolInput(d.input, block.name, {
+    done: d.done,
+    status: d.status,
+    output: d.output,
     askKey: askKeyForBlock(bi, block),
   })
 }
@@ -1020,22 +1051,23 @@ function inlineToolFallbackHtml(block: any, bi: number): string {
 /** The tool call as a render module sees it (`ctx.item`). */
 function toolRenderItem(block: any, bi?: number) {
   const merged = bi !== undefined && isMergedAskAnchor(bi)
+  const d = resolvedToolData(block)
   const data = merged
     ? { questions: mergedAskQuestions.value }
-    : ((block?.input || {}) as Record<string, unknown>)
-  const hasInput = merged || (!!block?.input && typeof block.input === 'object')
+    : ((d.input || {}) as Record<string, unknown>)
+  const hasInput = merged || !!d.input
   return {
     kind: 'tool' as const,
     name: String(block?.name || ''),
-    title: unifiedCardTitle(block?.name, block?.input, block?.display_name),
+    title: unifiedCardTitle(block?.name, d.input, block?.display_name),
     summary: cardSummary(block),
     data,
     hasInput,
     askKey: bi !== undefined ? (merged ? mergedAskKey(bi) : askKeyForBlock(bi, block)) : undefined,
-    output: block?.output != null ? String(block.output) : '',
-    status: block?.status || '',
-    done: !!block?.done,
-    durationMs: Number(block?.duration_ms || 0),
+    output: d.output,
+    status: d.status,
+    done: d.done,
+    durationMs: d.durationMs,
     toolCallId: String(block?.id ?? ''),
   }
 }
@@ -1207,6 +1239,15 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
+
+// A live tool turns done later (the component is already mounted, so onMounted
+// never fires again): re-run the inline-detail trigger whenever the set of
+// inline tool calls or their done state changes. Sits after defineProps because
+// the getter reads `props` immediately during setup.
+watch(
+  () => props.blocks.map((b) => (b?.type === 'tool_use' && b.id ? `${b.id}:${b.done ? 1 : 0}` : '')).join('|'),
+  () => ensureInlineToolDetails(),
+)
 
 /** Command badges are a user-message affordance only (see the `role` prop). */
 const isUserMessage = computed(() => props.role === 'user')

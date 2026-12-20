@@ -830,12 +830,16 @@ type StreamEvent struct {
 	QueueReordered            *QueueReorderedData // The queue's manual order changed (Type=queue_reordered)
 	StreamStart               *StreamStartData    // Stream start (Type=stream_start) — carries streaming message DB id
 	// Blocks is set on a "final_blocks" event: the turn's FINAL content, exactly
-	// what Finalize wrote to the row (thinking text included; only the persisted
-	// copy is slimmed). It is emitted after Finalize and before the terminal
-	// event, so a client can ADOPT the server's copy instead of reconciling its
-	// live text against the DB snapshot by string comparison — the reconciliation
-	// is what rendered a reply twice when the two shapes disagreed (ask-question
-	// spans live vs converted blocks in the DB). See runTurnFinalize.
+	// what Finalize wrote to the row — thinking text in full, tool_use blocks in
+	// the SLIM shape (model.SlimBlocks: name/status/done/summary, no
+	// input/output; those live in chat_tool_calls and reach the browser through
+	// the tool-detail loader). The frame builder in internal/ws applies
+	// SlimBlocks, so the row and the frame stay one shape. It is emitted after
+	// Finalize and before the terminal event, so a client can ADOPT the server's
+	// copy instead of reconciling its live text against the DB snapshot by
+	// string comparison — the reconciliation is what rendered a reply twice when
+	// the two shapes disagreed (ask-question spans live vs converted blocks in
+	// the DB). See runTurnFinalize.
 	Blocks []model.ContentBlock
 	// StreamFinish is set on a "stream_finalize" event: ONE producer turn has
 	// ended and its streaming bubble should be finalized, WITHOUT ending the

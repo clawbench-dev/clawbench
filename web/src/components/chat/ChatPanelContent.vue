@@ -534,6 +534,7 @@ import AgentSelectorDrawer from '@/components/common/AgentSelectorDrawer.vue'
 import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
 
 import { useToolDetailDrawer } from '@/composables/useToolDetailDrawer.ts'
+import { getToolCallDetail } from '@/composables/useToolCallDetail.ts'
 
 const { t } = useI18n()
 const TAG = 'ChatPanel'
@@ -2069,7 +2070,8 @@ const stream = useChatStream({
     if (activeToolOverlay.value) {
       const block = findToolBlock(activeToolOverlay.value)
       if (block && block.id === toolId) {
-        fetchToolCallDetail(block.id, activeToolOverlay.value.msgId, block)
+        // force: the cached copy was fetched while the tool was still running.
+        fetchToolCallDetail(block.id, activeToolOverlay.value.msgId, block, { force: true })
       }
     }
   },
@@ -2085,7 +2087,7 @@ const stream = useChatStream({
       if (!activeToolOverlay.value) return
       const currentBlock = findToolBlock(activeToolOverlay.value)
       if (currentBlock && currentBlock.id === toolId && !currentBlock.done) {
-        fetchToolCallDetail(toolId, activeToolOverlay.value.msgId, currentBlock)
+        fetchToolCallDetail(toolId, activeToolOverlay.value.msgId, currentBlock, { force: true })
       }
     }, 3000))
   },
@@ -2233,7 +2235,11 @@ watch(
     if (!activeToolOverlay.value) return null
     const block = findToolBlock(activeToolOverlay.value)
     if (!block) return null
-    return { output: block.output, done: block.done, status: block.status, input: block.input, name: block.name, summary: block.summary, display_name: block.display_name }
+    // Blocks are slim: the tool call's output comes from the shared detail
+    // loader when the block itself carries none.
+    const detail = getToolCallDetail(activeToolOverlay.value.msgId, String(block.id ?? ''))
+    const detailOutput = detail && detail.state === 'ready' ? detail.output : ''
+    return { output: block.output || detailOutput, done: block.done, status: block.status, input: block.input, name: block.name, summary: block.summary, display_name: block.display_name }
   },
   (data) => {
     if (data === null || !toolDetailIsOpen.value) return

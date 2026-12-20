@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -240,12 +241,22 @@ func TestRunTurn_EmitsFinalBlocksAfterFinalize(t *testing.T) {
 	assert.NotZero(t, frame.MessageID, "the frame must route to the finalized row")
 	payload, ok := frame.Payload.(map[string]any)
 	require.True(t, ok)
-	blocks, ok := payload["blocks"].([]model.ContentBlock)
-	require.True(t, ok, "payload must carry the finalized blocks, got %T", payload["blocks"])
+	// The payload is JSON-marshaled on the wire; parse what a client would
+	// receive, so this pins the shape that actually leaves the server.
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	var body struct {
+		Blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+			Name string `json:"name"`
+		} `json:"blocks"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &body))
 
 	var text strings.Builder
 	sawAsk := false
-	for _, b := range blocks {
+	for _, b := range body.Blocks {
 		switch b.Type {
 		case "text":
 			text.WriteString(b.Text)

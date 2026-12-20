@@ -333,15 +333,17 @@ func TestAccumulateBlock_TextFlushedBeforeToolUse(t *testing.T) {
 }
 
 func TestBlocksSerialization(t *testing.T) {
-	// Verify that blocks can be serialized to JSON and deserialized correctly
-	// Note: tool_use blocks serialize in slim format (no input/output)
+	// Verify that blocks survive the storage round-trip: DB rows hold the slim
+	// shape (model.SlimBlocks — no tool input/output, those live in
+	// chat_tool_calls). ContentBlock itself marshals in full; the slim form is
+	// explicit.
 	blocks := []model.ContentBlock{
 		{Type: "thinking", Text: "Analyzing..."},
 		{Type: "tool_use", Name: "Read", ID: "t1", Summary: "main.go", FilePath: "/src/main.go", Input: map[string]any{"file_path": "/src/main.go"}},
 		{Type: "text", Text: "Here is the result."},
 	}
 
-	data, err := json.Marshal(map[string]any{"blocks": blocks})
+	data, err := json.Marshal(map[string]any{"blocks": model.SlimBlocks(blocks)})
 	if err != nil {
 		t.Fatalf("failed to marshal: %v", err)
 	}
@@ -378,8 +380,8 @@ func TestBlocksSerialization(t *testing.T) {
 }
 
 func TestBlocksSerialization_RoundTrip(t *testing.T) {
-	// Verify blocks survive a full serialize → DB store → deserialize cycle
-	// Note: tool_use blocks serialize in slim format (no input/output)
+	// Verify blocks survive a full serialize → DB store → deserialize cycle in
+	// the slim (stored) shape.
 	original := []model.ContentBlock{
 		{Type: "thinking", Text: "Deep thought"},
 		{Type: "tool_use", Name: "Bash", ID: "toolu_1", Summary: "ls -la", Input: map[string]any{"command": "ls -la"}},
@@ -387,7 +389,7 @@ func TestBlocksSerialization_RoundTrip(t *testing.T) {
 	}
 
 	// Serialize (as handler does for DB storage)
-	data, _ := json.Marshal(map[string]any{"blocks": original})
+	data, _ := json.Marshal(map[string]any{"blocks": model.SlimBlocks(original)})
 	content := string(data)
 
 	// Deserialize (as frontend does when loading from DB)

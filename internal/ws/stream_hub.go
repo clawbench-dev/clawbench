@@ -402,7 +402,12 @@ func StreamEventToPayload(event ai.StreamEvent) any { //nolint:gocyclo // one br
 		// Emit would skip the frame and the client would fall back to
 		// reconciling live text against the DB snapshot (which can duplicate a
 		// reply — see mergeStreamBlocks).
-		return map[string]any{"blocks": event.Blocks}
+		//
+		// Tool blocks go out in the SLIM shape (model.SlimBlocks — the same shape
+		// the row holds): their input/output stay in chat_tool_calls and reach
+		// the browser through the tool-detail loader, so a turn with dozens of
+		// large tool results cannot balloon this frame. Thinking text is full.
+		return map[string]any{"blocks": model.SlimBlocks(event.Blocks)}
 	case "queue_drain":
 		return queueDrainPayload(event)
 	case "queue_inject":

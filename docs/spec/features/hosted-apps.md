@@ -249,7 +249,7 @@ event: error   data: {"error":"...","status":504}
     "tag": "todo",
     "title": "待办",
     "fallback": "待办 #{{id}}",
-    "attributes": [{ "name": "id", "required": true, "type": "number" }],
+    "attributes": [{ "name": "id", "required": true, "type": "number", "min": 1 }],
     "readPath": "/api/todos/{{id}}",
     "prompt": "创建待办后输出：\n```cb-card\n{\"card\":\"todo\",\"data\":{\"id\":1}}\n```",
     "promptScope": "command:cb-todo"
@@ -261,8 +261,9 @@ event: error   data: {"error":"...","status":504}
 （`card` 是清单里的 `tag`，`data` 是卡片数据，缺省 `{}`）。围栏规则照
 `deepseek-harness` 的 `fence.ts`：独占行首（前面最多 3 个空格或一个列表项标记）、
 引用块里与缩进 4 空格以上的不算、另一种围栏里面的不算、没关闭就算到文末、
-内容必须原样解析成一个对象。`data` 里多写 / 漏写 / 类型不对、或 `card` 没声明，
-**都不变成卡片**，围栏原文留在文本里（`internal/cardkit` 的 `Extract` 是唯一判定点）。
+内容必须原样解析成一个对象。`data` 里多写 / 漏写 / 类型不对 / 数字出界、或 `card` 没声明，
+**都不变成卡片**，围栏原文留在文本里（`internal/cardkit` 的 `Extract` 是唯一判定点）；
+卡在哪一项会在服务端日志打一条 `card block rejected`（`tag` + `reason`）。
 老消息里残留的旧标签写法（`&lt;todo id="3" /&gt;`、`&lt;scheduled-task id="42" /&gt;`）
 **一律不认**：`cardkit` 只认 `cb-card` 围栏，前端也不再有任何标签解析（见「旧消息」）。
 
@@ -292,7 +293,7 @@ event: error   data: {"error":"...","status":504}
 - `entry` 是相对应用目录的 `.js` 模块，默认 `card.js`；路径必须留在应用目录内（不许绝对路径、不许 `..` 跳出），安装时校验。**所有应用的页面和卡片都由 `/ui/` 提供**（2026-12-10 起页面统一由平台发，有没有后端都一样）；应用进程只提供 `/api/...` 接口。
 - `presentation` 决定这张卡片在消息流里的外形：`inline`（缺省，整张卡直接跟在消息里）或 `expand`（一行胶囊，点开才在抽屉里看正文）。见「工具渲染」里的「呈现方式」。
 - `icon` 是卡片头部的小图标，目前支持 `"clock"`；不写或写不认识的值都用通用卡片图标（`inline` 时卡片整张由模块画，这个图标只用在抽屉头与详情页预览上）。
-- `attributes` 是 `data` 的字段白名单：多写、漏写、类型不对，那个块都**不会**变成卡片，原文保留。**`data` 是 JSON 值**——声明成 `number` 的字段写数字（`{"id":3}`），类型只有 `string` 与 `number`（正整数）。
+- `attributes` 是 `data` 的字段白名单：多写、漏写、类型不对、数字出界，那个块都**不会**变成卡片，原文保留。**`data` 是 JSON 值**——声明成 `number` 的字段写数字（`{"id":3}`），类型只有 `string` 与 `number`（JSON 整数，不带小数、不能写成字符串）。`number` 不默认限制正负：**编号和计数是同一种整数，差别只在范围**，要限制就给属性加可选的 `min` / `max`（含端点，只对 `number` 有效；编号写 `"min": 1`，计数写 `"min": 0`，都不写即任意整数）。值的判定只有一份实现（`cardkit.ValidateAttrValue`）：聊天载荷与下面 `demo` 的校验都走它；`FormatExample` 生成的示例值保证落在声明的边界内。
 - `dataSource` 非空表示卡片只带 id，由平台按来源代读，必须同时声明 `card.read` 能力；只给纯前端应用用。
 - `demo` 是详情页预览样例：`attributes` 作为 `ctx.data`（**也是 JSON 值**，原样使用，不再按声明的 `type` 把字符串猜回数字），`data` 作为 `readCard()` 的返回值。写了就必须覆盖所有 `required` 字段、不能多写字段名；带 `readPath` / `dataSource` 的卡片建议写 `data`，否则预览只能停在模块的失败态。详情页把每张卡片用 demo 只读渲染一遍（挂载节点 `inert`，不请求后端），并显示 `cardkit.FormatExample(spec)` 生成的围栏示例（详情接口的 `example` 字段）。
 

@@ -52,7 +52,9 @@ func groupLoadSessionReplay(client *ai.ClawBenchACPClient) []replayMessage {
 				toolCalls = append(toolCalls, b)
 			}
 		}
-		contentMap := map[string]any{strBlocks: blocks}
+		// Stored (slim) shape: tool input/output go to chat_tool_calls, not the
+		// content row. Explicit because ContentBlock marshals itself in full.
+		contentMap := map[string]any{strBlocks: model.SlimBlocks(blocks)}
 		if currentRole == strAssistant {
 			contentMap["metadata"] = map[string]any{jsonTransport: transportACP}
 		}

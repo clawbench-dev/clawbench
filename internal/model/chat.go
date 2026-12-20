@@ -3,7 +3,6 @@ package model
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -432,43 +431,67 @@ func GenerateThinkingID() string {
 	return "th_" + hex.EncodeToString(b)
 }
 
-// MarshalJSON implements custom serialization for ContentBlock.
-// For tool_use blocks, only slim fields are serialized (no input/output),
-// which are stored separately in the chat_tool_calls table.
-// Exception: interactive tools (AskUserQuestion, PermissionApproval) include
-// input inline because they need it for immediate card rendering and their
-// input is not stored in chat_tool_calls when created by ConvertAskQuestionBlocks.
-// For other block types, standard serialization is used.
-func (b ContentBlock) MarshalJSON() ([]byte, error) {
-	if b.Type == "tool_use" {
-		nameLower := strings.ToLower(b.Name)
-		isInteractive := nameLower == "askuserquestion" || nameLower == "permissionapproval"
-		if isInteractive {
-			// Interactive tools: include input for immediate frontend rendering
-			type InteractiveBlock struct {
-				Type        string         `json:"type"`
-				Name        string         `json:"name,omitempty"`
-				ID          string         `json:"id,omitempty"`
-				Input       map[string]any `json:"input"`
-				Output      string         `json:"output,omitempty"`
-				Status      string         `json:"status,omitempty"`
-				Done        bool           `json:"done"`
-				Summary     string         `json:"summary,omitempty"`
-				DisplayName string         `json:"display_name,omitempty"`
-				FilePath    string         `json:"file_path,omitempty"`
-				DurationMs  int            `json:"duration_ms,omitempty"`
-				// ParentToolCallID must round-trip for sub-agent grouping on reload.
-				ParentToolCallID string `json:"parent_tool_call_id,omitempty"`
-				// Agent Team attribution must round-trip too.
-				MemberName  string `json:"member_name,omitempty"`
-				MemberColor string `json:"member_color,omitempty"`
-			}
-			return json.Marshal(InteractiveBlock{
+// slimToolBlock is the stored/framed shape of a non-interactive tool_use block:
+// its input and output live in chat_tool_calls, so they are absent here.
+//
+// The field set is deliberate and append-only: it is what the browser's block
+// reconciler and the DB migration detectors read (`content LIKE '%"input"%'`),
+// so a key that appears here by accident changes behaviour. A test pins the
+// exact key set (TestSlimBlocksShape).
+type slimToolBlock struct {
+	Type        string `json:"type"`
+	Name        string `json:"name,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Done        bool   `json:"done"`
+	Summary     string `json:"summary,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
+	FilePath    string `json:"file_path,omitempty"`
+	DurationMs  int    `json:"duration_ms,omitempty"`
+	// ParentToolCallID must round-trip for sub-agent grouping on reload.
+	ParentToolCallID string `json:"parent_tool_call_id,omitempty"`
+	// Agent Team attribution must round-trip too.
+	MemberName  string `json:"member_name,omitempty"`
+	MemberColor string `json:"member_color,omitempty"`
+}
+
+// isInteractiveToolName reports whether a tool name is one of the two cards
+// whose input must ride inline in the content itself: AskUserQuestion and
+// PermissionApproval are answered by the user and never get a chat_tool_calls
+// row, so their arguments live in the block.
+func isInteractiveToolName(name string) bool {
+	lower := strings.ToLower(name)
+	return lower == "askuserquestion" || lower == "permissionapproval"
+}
+
+// SlimBlocks is the ONE producer of the slim ("stored") shape of content blocks.
+//
+// ContentBlock marshals itself in FULL — nothing is stripped behind the
+// caller's back. That default is deliberate: an implicit slimming MarshalJSON
+// used to drop a tool_use block's input/output from EVERY json.Marshal of a
+// block list, including the final_blocks frame a client adopts as the finished
+// turn — a frame whose contract promised the full blocks silently lost them,
+// and any field added later would quietly fall into the same trap. Whoever
+// wants the stored shape now has to say so, by calling this.
+//
+// Only non-interactive tool_use blocks differ from the full shape: input and
+// output move to chat_tool_calls, so they are excluded here. Interactive blocks
+// (AskUserQuestion / PermissionApproval) keep their input inline — the card
+// needs it immediately and those calls never get a chat_tool_calls row. Every
+// other block type is returned as-is: thinking text, card payloads and
+// text/warning/error blocks persist and frame in full.
+//
+// Used by every chat_history write (executor flushes, Finalize, ACP replay,
+// the legacy migration) AND by the final_blocks WS payload, so the stored row
+// and the frame the browser adopts are the same shape by construction.
+func SlimBlocks(blocks []ContentBlock) []any {
+	out := make([]any, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Type == "tool_use" && !isInteractiveToolName(b.Name) {
+			out = append(out, slimToolBlock{
 				Type:             b.Type,
 				Name:             b.Name,
 				ID:               b.ID,
-				Input:            b.Input,
-				Output:           b.Output,
 				Status:           b.Status,
 				Done:             b.Done,
 				Summary:          b.Summary,
@@ -479,40 +502,9 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 				MemberName:       b.MemberName,
 				MemberColor:      b.MemberColor,
 			})
+			continue
 		}
-		// Slim serialization: type+name+id+status+done+summary+display_name+file_path
-		type SlimBlock struct {
-			Type        string `json:"type"`
-			Name        string `json:"name,omitempty"`
-			ID          string `json:"id,omitempty"`
-			Status      string `json:"status,omitempty"`
-			Done        bool   `json:"done"`
-			Summary     string `json:"summary,omitempty"`
-			DisplayName string `json:"display_name,omitempty"`
-			FilePath    string `json:"file_path,omitempty"`
-			DurationMs  int    `json:"duration_ms,omitempty"`
-			// ParentToolCallID must round-trip for sub-agent grouping on reload.
-			ParentToolCallID string `json:"parent_tool_call_id,omitempty"`
-			// Agent Team attribution must round-trip too.
-			MemberName  string `json:"member_name,omitempty"`
-			MemberColor string `json:"member_color,omitempty"`
-		}
-		return json.Marshal(SlimBlock{
-			Type:             b.Type,
-			Name:             b.Name,
-			ID:               b.ID,
-			Status:           b.Status,
-			Done:             b.Done,
-			Summary:          b.Summary,
-			DisplayName:      b.DisplayName,
-			FilePath:         b.FilePath,
-			DurationMs:       b.DurationMs,
-			ParentToolCallID: b.ParentToolCallID,
-			MemberName:       b.MemberName,
-			MemberColor:      b.MemberColor,
-		})
+		out = append(out, b)
 	}
-	// Standard serialization using Alias to avoid infinite recursion
-	type Alias ContentBlock
-	return json.Marshal(Alias(b))
+	return out
 }

@@ -238,6 +238,19 @@ func ConvertCardBlocks(blocks []model.ContentBlock, idPrefix string) []model.Con
 			continue
 		}
 		matches := cardkit.Extract(b.Text)
+		// A refused block stays in the text as-is (its raw fence is the only
+		// copy of what the model meant) — which means the reader just sees a
+		// code block. That is the right visible behaviour, but a silent one for
+		// whoever maintains the app: say which tag failed and why so the card
+		// prompt or the manifest (not the reader's patience) is what gets fixed.
+		for _, m := range matches {
+			if m.Parsed {
+				continue
+			}
+			slog.Warn("card block rejected; kept as text",
+				slog.String("tag", m.Tag),
+				slog.String("reason", m.Reason))
+		}
 		if !hasParsedCard(matches) {
 			out = append(out, b)
 			continue

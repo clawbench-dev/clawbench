@@ -603,7 +603,7 @@ watch(() => props.execDetail?.messageId, (newMsgId) => {
   if (toolDetailData.value.inputHtml && !toolDetailData.value.inputHtml.includes('tool-call-loading') && !toolDetailData.value.inputHtml.includes('tool-call-empty')) return
   // Retry with the correct messageId
   const block = findLiveToolBlock(activeToolOverlay.value || { msgId: '', blockIdx: 0 })
-  fetchToolCallDetail(ids.toolId, newMsgId, block || { name: toolDetailData.value.name })
+  fetchToolCallDetail(ids.toolId, newMsgId, block || { name: toolDetailData.value.name }, { force: true })
 })
 
 // Clear stale streamingMsg once DB content is available (DB is authoritative)

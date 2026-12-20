@@ -370,6 +370,21 @@ type CardAttribute struct {
 	Name     string `json:"name"`
 	Required bool   `json:"required,omitempty"`
 	Type     string `json:"type,omitempty"`
+	// Min / Max 是 number 属性的取值范围（含端点，可选；不写就是那一侧无限制）。
+	// number 本身就是「JSON 整数」：编号写 min: 1、计数写 min: 0，类型不再默认
+	// 要求正数——编号和计数是同一种整数，差别只在边界。
+	Min *int `json:"min,omitempty"`
+	Max *int `json:"max,omitempty"`
+}
+
+// toKit 把一条清单属性转成卡片注册表校验要的形状。type 省略按 string 走
+// （与 chat 载荷里 validateData 的 default 分支同一条规则）。
+func (a CardAttribute) toKit() cardkit.Attr {
+	typ := cardkit.AttrType(a.Type)
+	if typ == "" {
+		typ = cardkit.AttrString
+	}
+	return cardkit.Attr{Name: a.Name, Required: a.Required, Type: typ, Min: a.Min, Max: a.Max}
 }
 
 // 应用 id 允许的字符。刻意收窄到小写+数字+连字符：id 同时是目录名、
@@ -1087,8 +1102,9 @@ func (m *Manifest) validateCards() error {
 // 样例是给详情页直接渲染的，写错了不会有人当场发现：页面只是显示一个空卡片，
 // 作者会以为"卡片模块没加载"。在安装时校验，错误就能指到哪张卡、哪个属性。
 //
-// 样例属性现在是 JSON 值（与聊天里那份 data 同形），所以校验必须按声明的类型
-// 看实际类型：声明 number 却写了 "3" 是错的，跟聊天里同一条规则。
+// 值的判定不在这里另写一份：走 cardkit.ValidateAttrValue —— 与聊天载荷
+// 同一个实现（类型 + 声明的 min/max 边界）。这里负责的是「样例字段名对不对、
+// 必填项在不在」这层清单自己的规则。
 func validateCardDemo(c Card) error {
 	if c.Demo == nil {
 		return nil
@@ -1102,7 +1118,7 @@ func validateCardDemo(c Card) error {
 		if !ok {
 			return fmt.Errorf("demo.attributes.%s is not a declared attribute", name)
 		}
-		if err := validateDemoValue(name, attr.Type, value); err != nil {
+		if err := validateDemoValue(name, attr, value); err != nil {
 			return err
 		}
 	}
@@ -1117,23 +1133,12 @@ func validateCardDemo(c Card) error {
 	return nil
 }
 
-// validateDemoValue checks one preview value against the attribute's declared
-// type. The two types are the ones cardkit validates in a chat payload: a
-// number is a positive integer, a string is a JSON string.
-func validateDemoValue(name, typ string, value json.RawMessage) error {
-	if typ == "number" {
-		var n int64
-		// Decoding into int64 rejects every other JSON type: a string "3", a
-		// fraction 1.5 and null all fail here.
-		if err := json.Unmarshal(value, &n); err != nil || n <= 0 {
-			return fmt.Errorf("demo.attributes.%s must be a positive integer", name)
-		}
-		return nil
-	}
-	var s *string
-	// Decoding into *string rejects every other JSON type, null included.
-	if err := json.Unmarshal(value, &s); err != nil || s == nil {
-		return fmt.Errorf("demo.attributes.%s must be a string", name)
+// validateDemoValue checks one preview value against the declared attribute —
+// the same rule set a chat payload runs (cardkit.ValidateAttrValue): a number is
+// a JSON integer within its declared bounds, a string is a JSON string.
+func validateDemoValue(name string, attr CardAttribute, value json.RawMessage) error {
+	if err := cardkit.ValidateAttrValue(attr.toKit(), value); err != nil {
+		return fmt.Errorf("demo.attributes.%s %w", name, err)
 	}
 	return nil
 }
@@ -1200,11 +1205,7 @@ func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
 func (m *Manifest) cardSpecOf(c Card) cardkit.Spec {
 	attrs := make([]cardkit.Attr, 0, len(c.Attributes))
 	for _, a := range c.Attributes {
-		typ := cardkit.AttrType(a.Type)
-		if typ == "" {
-			typ = cardkit.AttrString
-		}
-		attrs = append(attrs, cardkit.Attr{Name: a.Name, Required: a.Required, Type: typ})
+		attrs = append(attrs, a.toKit())
 	}
 	return cardkit.Spec{
 		Tag:        c.Tag,

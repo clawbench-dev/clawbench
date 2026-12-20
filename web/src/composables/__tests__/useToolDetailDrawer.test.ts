@@ -18,6 +18,7 @@ vi.mock('vue-i18n', () => ({
 }))
 
 import { useToolDetailDrawer } from '../useToolDetailDrawer.ts'
+import { resetToolCallDetails } from '@/composables/useToolCallDetail'
 
 function createMockChatRender() {
   return {
@@ -26,10 +27,23 @@ function createMockChatRender() {
   }
 }
 
+/**
+ * Count only calls to the tool-detail endpoint. Rendering tool HTML also runs
+ * the worktree annotation, which calls fetch('/api/git/worktrees') in this
+ * environment — so counting every fetch call made these assertions depend on
+ * unrelated work.
+ */
+function toolCallFetchCount(spy: { mock: { calls: unknown[][] } }): number {
+  return spy.mock.calls.filter((c) => String(c[0]).startsWith('/api/ai/chat/tool-call')).length
+}
+
 describe('useToolDetailDrawer', () => {
   let drawer: ReturnType<typeof useToolDetailDrawer>
 
   beforeEach(() => {
+    // The tool-detail loader keeps a module-level cache; each test opens a
+    // fresh drawer on the same tool ids, so start from an empty cache.
+    resetToolCallDetails()
     drawer = useToolDetailDrawer({ chatRender: createMockChatRender() })
   })
 
@@ -41,7 +55,7 @@ describe('useToolDetailDrawer', () => {
 
       // First call starts the fetch
       const fetch1 = drawer.fetchToolCallDetail('tool1', 1, { name: 'Bash' })
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(toolCallFetchCount(fetchSpy)).toBe(1)
 
       // Second call should be blocked by the in-flight guard
       drawer.fetchToolCallDetail('tool1', 1, { name: 'Bash' })
@@ -201,7 +215,7 @@ describe('useToolDetailDrawer', () => {
 
       // Start a fetch manually
       const fetch1 = drawer.fetchToolCallDetail('tool1', 1, { name: 'Bash' })
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(toolCallFetchCount(fetchSpy)).toBe(1)
 
       // Set _fetchIds so handleOverlayRetryClick can find them
       drawer.toolDetailData.value._fetchIds = { toolId: 'tool1', msgId: 1 }
@@ -218,7 +232,7 @@ describe('useToolDetailDrawer', () => {
       drawer.handleOverlayRetryClick(retryClickEvent)
 
       // First fetch should still only have 1 call (retry deferred)
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(toolCallFetchCount(fetchSpy)).toBe(1)
 
       // Resolve the first fetch
       resolveFirst!(new Response(JSON.stringify({ input: { cmd: 'old' }, output: 'old', done: false, status: 'running' }), { status: 200 }))
@@ -228,7 +242,7 @@ describe('useToolDetailDrawer', () => {
       await nextTick()
 
       // The retry should have triggered a second fetch
-      expect(fetchSpy).toHaveBeenCalledTimes(2)
+      expect(toolCallFetchCount(fetchSpy)).toBe(2)
 
       fetchSpy.mockRestore()
     })
@@ -275,7 +289,7 @@ describe('useToolDetailDrawer', () => {
       // Pass block without input but with tool_id and msgId — should trigger fetch
       drawer.handleShowToolDetail({ name: 'Bash', tool_id: 'tool1', msgId: 1, blockIdx: 0 })
 
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(toolCallFetchCount(fetchSpy)).toBe(1)
       expect(drawer.toolDetailData.value._fetchIds).toEqual({ toolId: 'tool1', msgId: 1 })
 
       fetchSpy.mockRestore()

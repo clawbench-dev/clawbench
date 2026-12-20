@@ -7,14 +7,14 @@
 //
 // 两个必须知道的存取事实（改这个包之前先看）：
 //
-//  1. chat_history.content 里存的是**精简版**内容块：model.ContentBlock.MarshalJSON
-//     故意剥掉了 tool_use 的 input/output，只留名字、状态与摘要；真正的工具明细
-//     在 chat_tool_calls 表里。所以渲染时必须按 message_id + tool id 从调用方
-//     传入的 ToolCalls 补回来，否则导出的工具块是空壳。
-//  2. 内容块不能被反序列化成 model.ContentBlock 再序列化回去——那一步会把
-//     input/output 再剥一次（同一个坑 internal/service/session_share_payload.go
-//     顶部写过）。这里把块当 json.RawMessage 处理：认识的类型按字段渲染，
-//     不认识的类型原样抄进去，绝不静默丢块。
+//  1. chat_history.content 里存的是**精简版**内容块（model.SlimBlocks）：tool_use 的
+//     input/output 只留名字、状态与摘要；真正的工具明细在 chat_tool_calls 表里。
+//     所以渲染时必须按 message_id + tool id 从调用方传入的 ToolCalls 补回来，
+//     否则导出的工具块是空壳。
+//  2. 内容块不能被反序列化成 model.ContentBlock 再序列化回去——那一步会换成完整
+//     形状（ContentBlock 自己不再精简），和存储的原文对不上（同一个坑
+//     internal/service/session_share_payload.go 顶部写过）。这里把块当
+//     json.RawMessage 处理：认识的类型按字段渲染，不认识的类型原样抄进去，绝不静默丢块。
 package sessionexport
 
 import (

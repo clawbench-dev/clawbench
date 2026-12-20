@@ -30,6 +30,7 @@ package cardkit
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -44,7 +45,11 @@ type AttrType string
 const (
 	// AttrString is any non-empty string.
 	AttrString AttrType = "string"
-	// AttrNumber is a positive integer (ids, counts).
+	// AttrNumber is a JSON integer (no fraction, no string). It carries no
+	// implicit sign rule: an id and a count are both just integers, and the
+	// range each one allows is declared with Min/Max when it matters (an id
+	// writes min: 1, a count writes min: 0). A bare number with no bounds takes
+	// any integer.
 	AttrNumber AttrType = "number"
 )
 
@@ -53,6 +58,10 @@ type Attr struct {
 	Name     string   `json:"name"`
 	Required bool     `json:"required,omitempty"`
 	Type     AttrType `json:"type,omitempty"`
+	// Min / Max bound a number attribute's value (inclusive). Optional: unset
+	// means unbounded on that side. Only valid on Type == AttrNumber.
+	Min *int `json:"min,omitempty"`
+	Max *int `json:"max,omitempty"`
 }
 
 // Spec is one card type, derived from an app manifest.
@@ -140,7 +149,7 @@ func buildBuiltinSpecs() map[string]Spec {
 		Title:    "定时任务",
 		Fallback: "已创建定时任务 #{{id}}",
 		Attributes: []Attr{
-			{Name: "id", Required: true, Type: AttrNumber},
+			{Name: "id", Required: true, Type: AttrNumber, Min: intPtr(1)},
 		},
 		// The task reader in handler/apps_renderers.go answers card.read for this
 		// tag; the card only carries the id and the platform fetches details.
@@ -344,9 +353,34 @@ func (s Spec) validateAttributes() (map[string]bool, error) {
 		default:
 			return nil, fmt.Errorf("card %q: attribute %q has unknown type %q", s.Tag, a.Name, a.Type)
 		}
+		if err := validateAttrBounds(s, a); err != nil {
+			return nil, err
+		}
 	}
 	return seen, nil
 }
+
+// validateAttrBounds checks the declared Min/Max of one attribute: they apply
+// to numbers only (a bound on a string attribute is a manifest typo, and
+// silently ignoring it would tell the author their range works), and a range
+// that allows nothing is refused at declaration time rather than refusing every
+// payload at chat time.
+func validateAttrBounds(s Spec, a Attr) error {
+	if a.Min == nil && a.Max == nil {
+		return nil
+	}
+	if a.Type != AttrNumber {
+		return fmt.Errorf("card %q: attribute %q: min/max only apply to number attributes", s.Tag, a.Name)
+	}
+	if a.Min != nil && a.Max != nil && *a.Min > *a.Max {
+		return fmt.Errorf("card %q: attribute %q: min %d is greater than max %d", s.Tag, a.Name, *a.Min, *a.Max)
+	}
+	return nil
+}
+
+// intPtr is the tiny helper the built-in spec (and tests) use to declare a
+// bound without a named local.
+func intPtr(v int) *int { return &v }
 
 // validateReadPath checks the read-path template independently so the main
 // validation reads as one flat list of rules.
@@ -506,22 +540,50 @@ func validateData(spec Spec, data map[string]json.RawMessage) (map[string]any, s
 			}
 			continue
 		}
-		switch a.Type {
-		case AttrNumber:
-			n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
-			if err != nil || n <= 0 {
-				return nil, ReasonBadAttribute
-			}
-			out[a.Name] = n
-		default:
-			var s string
-			if err := json.Unmarshal(raw, &s); err != nil {
-				return nil, ReasonBadAttribute
-			}
-			out[a.Name] = s
+		v, err := parseAttrValue(a, raw)
+		if err != nil {
+			return nil, ReasonBadAttribute
 		}
+		out[a.Name] = v
 	}
 	return out, ""
+}
+
+// parseAttrValue parses and range-checks ONE present (non-blank) attribute
+// value. It is the single implementation of the attribute rules — the chat
+// payload (validateData) and the manifest's preview sample (ValidateAttrValue,
+// called by internal/apphost) both run through it, so the two can never
+// disagree about what a number or a string is.
+func parseAttrValue(a Attr, raw json.RawMessage) (any, error) {
+	if a.Type == AttrNumber {
+		// ParseInt accepts a plain integer literal only: a JSON string "3", a
+		// fraction 1.5, true and null are all refused right here.
+		n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+		if err != nil {
+			return nil, errors.New("must be an integer")
+		}
+		if a.Min != nil && n < int64(*a.Min) {
+			return nil, fmt.Errorf("must be at least %d", *a.Min)
+		}
+		if a.Max != nil && n > int64(*a.Max) {
+			return nil, fmt.Errorf("must be at most %d", *a.Max)
+		}
+		return n, nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, errors.New("must be a string")
+	}
+	return s, nil
+}
+
+// ValidateAttrValue reports whether raw is an acceptable value for the declared
+// attribute a (type and declared bounds). A blank value (absent / null / empty
+// string) is NOT judged here — whether blank counts as missing is the caller's
+// required/optional decision (see validateData's isBlank branch).
+func ValidateAttrValue(a Attr, raw json.RawMessage) error {
+	_, err := parseAttrValue(a, raw)
+	return err
 }
 
 // isBlank reports whether a JSON value carries no content: absent, null, or an
@@ -561,8 +623,10 @@ func FormatExample(spec Spec) string {
 			b.WriteByte(':')
 			if a.Type == AttrNumber {
 				// A number cannot carry a {{name}} placeholder: the example has
-				// to stay valid JSON.
-				b.WriteString("1")
+				// to stay valid JSON — and it has to satisfy the declared bounds,
+				// or the prompt would teach the model a block the platform then
+				// refuses.
+				b.WriteString(strconv.Itoa(exampleNumber(a)))
 			} else {
 				b.WriteString(jsonString("{{" + a.Name + "}}"))
 			}
@@ -570,6 +634,19 @@ func FormatExample(spec Spec) string {
 		b.WriteString("}}")
 	}
 	return "```" + FenceLanguage + "\n" + b.String() + "\n```"
+}
+
+// exampleNumber picks a value the declared bounds accept: 1 unless a bound
+// rules it out (min: 3 → 3, max: 0 → 0). See FormatExample.
+func exampleNumber(a Attr) int {
+	v := 1
+	if a.Min != nil && v < *a.Min {
+		v = *a.Min
+	}
+	if a.Max != nil && v > *a.Max {
+		v = *a.Max
+	}
+	return v
 }
 
 // jsonString quotes s as a JSON string. Marshalling a string cannot fail.

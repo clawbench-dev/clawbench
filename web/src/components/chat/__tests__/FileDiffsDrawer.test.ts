@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import FileDiffsDrawer from '@/components/chat/FileDiffsDrawer.vue'
 import { updateAskSubmitState } from '@/utils/renderToolDetail'
+import { resetToolCallDetails } from '@/composables/useToolCallDetail'
 
 vi.mock('@/components/common/BottomSheet.vue', () => ({
   default: { name: 'BottomSheet', template: '<div class="bottom-sheet-stub"><slot name="header"></slot><slot></slot></div>' },
@@ -88,6 +89,9 @@ function mountDrawer(props = {}) {
 describe('FileDiffsDrawer', () => {
   beforeEach(() => {
     formatToolInput.mockClear()
+    // The tool-detail loader caches by msgId:toolId; tests reuse ids 7/e1, so
+    // each one starts from an empty cache.
+    resetToolCallDetails()
   })
   afterEach(() => {
     vi.unstubAllGlobals()

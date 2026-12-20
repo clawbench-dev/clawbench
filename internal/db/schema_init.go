@@ -3821,9 +3821,10 @@ func migrateToolCallsForRow(msgID int64, sessionID, content string) error {
 		return nil
 	}
 
-	// Rewrite content: MarshalJSON on each block produces slim format for tool_use
+	// Rewrite content in the stored (slim) shape: tool_use blocks keep their
+	// identity/status/summary, input and output now live in chat_tool_calls.
 	newContentMap := map[string]any{
-		"blocks": contentMap.Blocks,
+		"blocks": model.SlimBlocks(contentMap.Blocks),
 	}
 	if contentMap.Meta != nil {
 		newContentMap["metadata"] = contentMap.Meta

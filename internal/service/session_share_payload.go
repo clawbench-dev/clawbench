@@ -21,12 +21,12 @@ import (
 // ids. Two consequences drive the design:
 //
 //  1. Full tool input/output and thinking text must be INLINED. chat_history.content
-//     stores tool_use blocks with input/output stripped (model.ContentBlock.
-//     MarshalJSON) and thinking blocks with only a think_id; the real payload
-//     lives in chat_tool_calls / chat_thinking. A naive re-marshal of
-//     model.ContentBlock would silently produce a page full of empty tool
-//     cards, so this file works on map[string]any and never round-trips through
-//     ContentBlock.
+//     stores the slim block shape (model.SlimBlocks): tool_use blocks without
+//     input/output, thinking blocks with only a think_id; the real payload
+//     lives in chat_tool_calls / chat_thinking. Round-tripping a block through
+//     model.ContentBlock and re-marshaling it in full would instead leak the
+//     storage-only form, so this file works on map[string]any and never
+//     round-trips through ContentBlock.
 //
 // Because the assembly is live, it must be DETERMINISTIC: two requests for an
 // unchanged conversation have to produce byte-identical output, or the ETag the
@@ -509,8 +509,8 @@ func loadThinkingByMessage(messageIDs []int64) (map[thinkingKey]string, error) {
 }
 
 // Works on map[string]any on purpose. Round-tripping through model.ContentBlock
-// would re-apply the slimming MarshalJSON and drop exactly the fields being
-// restored here.
+// would re-marshal blocks in the FULL shape (ContentBlock no longer slims
+// itself) and change the stored content it is supposed to pass through.
 //
 // Content is passed through VERBATIM otherwise — see the note on
 // BuildSessionSharePayload for why paths are no longer rewritten.
@@ -609,9 +609,8 @@ func inlineShareBlock(
 //
 // Blocks WITHOUT a side-table row keep whatever they already carry: the
 // interactive tools (AskUserQuestion / PermissionApproval) are stored with their
-// `input` inline (model.ContentBlock.MarshalJSON) and never get a
-// chat_tool_calls row, so returning early on !found would drop the card's
-// arguments entirely.
+// `input` inline (model.SlimBlocks keeps it) and never get a chat_tool_calls
+// row, so returning early on !found would drop the card's arguments entirely.
 func inlineToolUseBlock(
 	block map[string]any,
 	messageID int64,

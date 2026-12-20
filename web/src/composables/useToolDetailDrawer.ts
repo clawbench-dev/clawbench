@@ -1,11 +1,10 @@
 import { ref, computed, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTabDrawer } from '@/composables/useTabDrawer'
-import { shouldRetryToolFetch, resolveEffectiveMsgId, type ContentBlock } from '@/utils/chatStreamUtils.ts'
+import { ensureToolCallDetail, getToolCallDetail, type ToolCallDetail } from '@/composables/useToolCallDetail.ts'
 import { formatToolOutput, verifyToolOutputAnnotations } from '@/utils/renderToolDetail.ts'
 import { askCardKey } from '@/utils/askQuestionState.ts'
 import { appLog } from '@/utils/appLog'
-import { getShareToolCall } from '@/share/shareMode'
 
 const TAG = 'ToolDetailDrawer'
 
@@ -201,6 +200,9 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     // resolved for the pill), and it is always a finished, successful row.
     const card = block.card || null
     const askKey = card ? '' : askKeyForToolBlock(block)
+    // A different tool (or the same one reopened) starts with a clean slate:
+    // whatever the shared loader already holds for it must be paintable again.
+    lastAppliedEntry = undefined
 
     drawer.open()
     toolDetailData.value = {
@@ -251,93 +253,74 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     if (findLiveBlock && activeToolOverlay.value) {
       block = findLiveBlock(activeToolOverlay.value)
     }
-    fetchToolCallDetail(ids.toolId, ids.msgId, block || { name: toolDetailData.value.name })
+    fetchToolCallDetail(ids.toolId, ids.msgId, block || { name: toolDetailData.value.name }, { force: true })
   }
 
-  async function fetchToolCallDetail(toolId: string | number, msgId: string | number, block: ToolBlock, _retryCount = 0) {
+  /**
+   * The entry this drawer last painted. The shared loaders' watcher below only
+   * paints entries this drawer has not already applied — the drawer's own fetch
+   * applies its result directly, and painting the same entry twice would run the
+   * HTML formatters (and their side annotations) a second time.
+   */
+  let lastAppliedEntry: ToolCallDetail | undefined
+
+  /**
+   * Paint one detail entry into the drawer's render state. The loader
+   * (useToolCallDetail) owns where the data comes from; this owns only how it
+   * becomes HTML — plus the monotonic merge with the live block: `done` may
+   * only be raised (markDone) and a stale empty `status` never erases the
+   * verdict (applyStatus).
+   */
+  function applyToolDetailEntry(entry: ToolCallDetail | undefined, block?: ToolBlock | null) {
+    if (!entry) return
+    lastAppliedEntry = entry
+    const d = toolDetailData.value
+    if (entry.name && !d.name) d.name = entry.name
+    if (entry.done !== undefined) markDone(entry.done)
+    applyStatus(entry.status)
+    if (entry.durationMs !== undefined && entry.durationMs > 0) d.duration = entry.durationMs
+
+    const name = block?.name || d.name || entry.name || ''
+    const askKey = block ? askKeyForToolBlock(block) : d.askKey
+    const { formatToolInput } = chatRender
+
+    if (entry.state === 'missing' || entry.state === 'failed') {
+      // No usable record: say so where the body would be instead of leaving an
+      // eternal spinner. The empty state carries the retry button.
+      d.inputHtml = toolCallEmptyState(t(entry.state === 'failed' ? 'chat.contentBlocks.detailsLoadFailed' : 'chat.contentBlocks.detailsUnavailable'))
+    } else if (entry.state === 'ready') {
+      if (entry.input) {
+        d.input = entry.input
+        d.inputHtml = formatToolInput(entry.input, name, { done: d.done, status: d.status, output: entry.output, askKey })
+      } else {
+        d.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsUnavailable'))
+      }
+      if (entry.output) {
+        d.output = entry.output
+        // The record can land while the tool is still running (the drawer's
+        // running-tool poll), so annotation follows the merged done state.
+        d.outputHtml = formatToolOutput(entry.output, name, { annotate: d.done, input: entry.input })
+      }
+    }
+    _verifyAnnotations()
+  }
+
+  async function fetchToolCallDetail(toolId: string | number, msgId: string | number, block: ToolBlock, opts?: { force?: boolean }) {
     if (_fetchInFlight) return
     _fetchInFlight = true
     if (!toolDetailData.value.inputHtml) {
       toolDetailData.value.inputHtml = '<div class="tool-call-loading"><span class="li-spinner"></span></div>'
     }
     try {
-      // Session-share mode inlines the tool payload, so render straight from the
-      // snapshot instead of calling the authenticated detail endpoint.
-      const shared = getShareToolCall(msgId, String(toolId))
-      if (shared) {
-        const { formatToolInput } = chatRender
-        if (shared.input) {
-          toolDetailData.value.input = shared.input as Record<string, unknown>
-          toolDetailData.value.inputHtml = formatToolInput(shared.input as Record<string, unknown>, block.name || '', { done: shared.done ?? block.done, status: shared.status ?? block.status, output: shared.output || '', askKey: askKeyForToolBlock(block) })
-        } else {
-          toolDetailData.value.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsUnavailable'))
-        }
-        if (shared.output) {
-          toolDetailData.value.output = String(shared.output)
-          // Share snapshots carry a finished tool, so annotate unconditionally.
-          toolDetailData.value.outputHtml = formatToolOutput(shared.output, block.name || '', { input: shared.input as Record<string, unknown> | undefined })
-        }
-        if (shared.done !== undefined) markDone(shared.done)
-        applyStatus(shared.status)
-        if (shared.durationMs !== undefined && shared.durationMs > 0) toolDetailData.value.duration = shared.durationMs
-        _verifyAnnotations()
-        return
-      }
-
-      let url = `/api/ai/chat/tool-call?tool_id=${encodeURIComponent(toolId)}&message_id=${encodeURIComponent(msgId)}`
-      const sid = sessionId?.()
-      if (sid) url += `&session_id=${encodeURIComponent(sid)}`
-      const resp = await fetch(url)
-      if (!resp.ok) {
-        // Retry on 404 (tool call may not yet be persisted during streaming)
-        if (shouldRetryToolFetch(resp.status, _retryCount, drawer.isOpen.value)) {
-          _fetchInFlight = false
-          setTimeout(() => {
-            if (!drawer.isOpen.value) return
-            let liveBlock: ToolBlock | null = null
-            if (findLiveBlock && activeToolOverlay.value) {
-              liveBlock = findLiveBlock(activeToolOverlay.value)
-            }
-            const effectiveMsgId = resolveEffectiveMsgId(liveBlock as ContentBlock | undefined, activeToolOverlay.value?.msgId, msgId)
-            fetchToolCallDetail(toolId, effectiveMsgId, liveBlock || block, _retryCount + 1)
-          }, 800)
-          return
-        }
-        if (resp.status !== 404) {
-          toolDetailData.value.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsUnavailable'))
-        }
-        return
-      }
-      const data = await resp.json()
-      const { formatToolInput } = chatRender
-      // Parsed once: the output renderer needs the same input (ViewImage loads
-      // its preview from `image_path`).
-      const fetchedInput: Record<string, unknown> | undefined = data.input
-        ? (typeof data.input === 'string' ? JSON.parse(data.input) : data.input)
-        : undefined
-      if (fetchedInput) {
-        toolDetailData.value.input = fetchedInput
-        toolDetailData.value.inputHtml = formatToolInput(fetchedInput, block.name || data.name || '', { done: block.done, status: block.status, output: data.output || '', askKey: askKeyForToolBlock(block || data) })
-      } else {
-        toolDetailData.value.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsUnavailable'))
-      }
-      if (data.output) {
-        toolDetailData.value.output = String(data.output)
-        // This fetch also runs while the tool is still streaming (the drawer's
-        // 3 s poll), so annotation follows the same done-gate as the live path.
-        const finished = data.done !== undefined ? !!data.done : !!block.done
-        toolDetailData.value.outputHtml = formatToolOutput(data.output, block.name || data.name || '', { annotate: finished, input: fetchedInput })
-      }
-      // Verify file path and commit hash annotations after DOM update
-      _verifyAnnotations()
-      // Sync done/status from API response so the polling watcher can stop.
-      // `done` may only be raised (see markDone) — this response can be older
-      // than the live block it is being merged into.
-      if (data.done !== undefined) markDone(data.done)
-      applyStatus(data.status)
-      if (data.duration_ms !== undefined && data.duration_ms !== null && data.duration_ms > 0) {
-        toolDetailData.value.duration = data.duration_ms
-      }
+      // ONE loader for every caller: it dedupes, retries a 404 for a row the
+      // executor has not flushed yet, reads the share snapshot, and caches.
+      const entry = await ensureToolCallDetail({
+        msgId,
+        toolId: String(toolId),
+        sessionId: sessionId?.(),
+        force: opts?.force,
+      })
+      if (entry !== lastAppliedEntry) applyToolDetailEntry(entry, block)
     } catch (e) {
       appLog.w(TAG, 'Failed to fetch tool call detail:', e)
       toolDetailData.value.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsLoadFailed'))
@@ -352,11 +335,29 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
           if (findLiveBlock && activeToolOverlay.value) {
             block = findLiveBlock(activeToolOverlay.value)
           }
-          fetchToolCallDetail(toolId, msgId, block || { name: toolDetailData.value.name })
+          fetchToolCallDetail(toolId, msgId, block || { name: toolDetailData.value.name }, { force: true })
         }
       }
     }
   }
+
+  // Another consumer (the message stream's inline trigger) may load or refresh
+  // the same tool call while the drawer is open: follow the shared entry rather
+  // than keep showing the copy this drawer fetched earlier.
+  watch(
+    () => {
+      const ids = toolDetailData.value._fetchIds
+      if (!ids) return undefined
+      return getToolCallDetail(ids.msgId, String(ids.toolId))
+    },
+    (entry) => {
+      if (!entry || !drawer.isOpen.value) return
+      // Only entries this drawer has not painted yet: another consumer's fresher
+      // fetch, or a forced refresh landing after the drawer's own.
+      if (entry === lastAppliedEntry) return
+      applyToolDetailEntry(entry)
+    },
+  )
 
   function handleFileOpenInOverlay(payload: string | { path: string; lineStart?: number; lineEnd?: number; lineRanges?: string }) {
     const { path, lineStart, lineEnd, lineRanges } = typeof payload === 'string' ? { path: payload, lineStart: undefined, lineEnd: undefined, lineRanges: undefined } : payload

@@ -56,7 +56,7 @@ import { handleToolAction, handleToolContentHeaderClick, updateAskSubmitState } 
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
 import { useTableRowExpand } from '@/composables/useTableRowExpand.ts'
 import { readLineTargetFromEl } from '@/composables/useFilePathAnnotation.ts'
-import { getShareToolCall } from '@/share/shareMode'
+import { ensureToolCallDetail } from '@/composables/useToolCallDetail.ts'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -172,31 +172,24 @@ async function fetchDiff(item) {
     item.error = true
     return
   }
+  item.loading = true
+  item.error = false
   try {
-    // Session-share mode inlines the tool payload; render the diff from the
-    // snapshot without touching the authenticated detail endpoint.
-    const shared = getShareToolCall(props.msgId, String(item.toolId))
-    if (shared) {
-      if (shared.input) {
-        item.inputHtml = renderDiff(shared.input, item.name || props.toolName, shared.done !== false, shared.status || '', shared.output || '')
-        item.error = false
-      } else {
-        item.error = true
-      }
-      return
-    }
-
-    let url = `/api/ai/chat/tool-call?tool_id=${encodeURIComponent(item.toolId)}&message_id=${encodeURIComponent(props.msgId)}`
-    if (props.sessionId) url += `&session_id=${encodeURIComponent(props.sessionId)}`
-    const resp = await fetch(url)
-    if (!resp.ok) throw new Error('tool-call fetch failed')
-    const data = await resp.json()
-    let input
-    if (data.input) {
-      input = typeof data.input === 'string' ? JSON.parse(data.input) : data.input
-    }
-    if (input) {
-      item.inputHtml = renderDiff(input, data.name || item.name || props.toolName, data.done !== false, data.status || '', data.output || '')
+    // ONE loader: it serves the share snapshot in share mode and the
+    // authenticated detail endpoint otherwise (deduped, cached, 404-retried).
+    const detail = await ensureToolCallDetail({
+      msgId: props.msgId,
+      toolId: String(item.toolId),
+      sessionId: props.sessionId,
+    })
+    if (detail && detail.state === 'ready' && detail.input) {
+      item.inputHtml = renderDiff(
+        detail.input,
+        detail.name || item.name || props.toolName,
+        detail.done !== false,
+        detail.status || '',
+        detail.output || '',
+      )
       item.error = false
     } else {
       item.error = true
