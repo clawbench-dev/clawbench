@@ -1919,8 +1919,6 @@ export default {
     forkCount: '{n} fork(s)',
     forkGeneration: 'Gen {n}',
     forkGenerationTitle: 'Forked {n} generation(s) from the session above',
-    takeoverBadge: 'Taken over',
-    takeoverBadgeTip: 'Was served by "{name}", which has been deleted; the default agent now continues this session',
     confirmDestroyCurrent: 'Delete the current session? It will disappear from the list and search and cannot be recovered.',
     confirmDestroyCurrentRunning: 'The current session is running; deleting it will stop the run. Delete it? It cannot be recovered.',
   },

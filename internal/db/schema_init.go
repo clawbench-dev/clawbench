@@ -1859,9 +1859,8 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// directory — an unrelated transcript, silently.
 	//
 	// Empty means "never taken over". It stays set after the new agent captures
-	// its own session id, so the same flag that drives the turn branch also
-	// drives the "已接管" badge; the ext id alone decides whether the rebuild is
-	// still pending.
+	// its own session id; the ext id alone decides whether the rebuild is still
+	// pending.
 	var hasAgentTakeoverFrom int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='agent_takeover_from'").Scan(&hasAgentTakeoverFrom)
 	if hasAgentTakeoverFrom == 0 {

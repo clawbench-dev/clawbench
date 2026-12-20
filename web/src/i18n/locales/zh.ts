@@ -1939,8 +1939,6 @@ export default {
     forkCount: '{n} 个分叉',
     forkGeneration: '第 {n} 代',
     forkGenerationTitle: '自上一级会话分叉出的第 {n} 代',
-    takeoverBadge: '已接管',
-    takeoverBadgeTip: '原由「{name}」提供，该智能体已删除；本会话现由默认智能体继续',
     confirmDestroyCurrent: '删除当前会话？删除后它会从列表和搜索结果中消失，不能恢复。',
     confirmDestroyCurrentRunning: '当前会话正在运行中，删除将终止运行。确定删除？删除后不能恢复。',
   },
