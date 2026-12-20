@@ -131,6 +131,7 @@ const (
 	migLegacyFilesColumn    = "2026-12-19_normalize_legacy_files_column"
 	migLiveNoteArtifactSt   = "2026-12-19_backfill_live_notes_artifacts"
 	migCardSettlements      = "2026-12-20_card_settlements"
+	migInteractiveToolCards = "2026-12-20_interactive_tool_cards"
 )
 
 func ensureSchemaMigrationsTable() error {

@@ -478,13 +478,13 @@ type slimToolBlock struct {
 	MemberColor string `json:"member_color,omitempty"`
 }
 
-// isInteractiveToolName reports whether a tool name is one of the two cards
-// whose input must ride inline in the content itself: AskUserQuestion and
-// PermissionApproval are answered by the user and never get a chat_tool_calls
-// row, so their arguments live in the block.
+// isInteractiveToolName reports whether a tool name is a card whose input must
+// ride inline in the content itself: an AskUserQuestion block (a blocking ACP
+// form elicitation) is answered by the user and never gets a chat_tool_calls
+// row, so its arguments live in the block. Model questions and approval
+// requests are `card` blocks now and do not go through this exception at all.
 func isInteractiveToolName(name string) bool {
-	lower := strings.ToLower(name)
-	return lower == "askuserquestion" || lower == "permissionapproval"
+	return strings.ToLower(name) == "askuserquestion"
 }
 
 // SlimBlocks is the ONE producer of the slim ("stored") shape of content blocks.
@@ -498,10 +498,10 @@ func isInteractiveToolName(name string) bool {
 // wants the stored shape now has to say so, by calling this.
 //
 // Only non-interactive tool_use blocks differ from the full shape: input and
-// output move to chat_tool_calls, so they are excluded here. Interactive blocks
-// (AskUserQuestion / PermissionApproval) keep their input inline — the card
-// needs it immediately and those calls never get a chat_tool_calls row. Every
-// other block type is returned as-is: thinking text, card payloads and
+// output move to chat_tool_calls, so they are excluded here. An interactive
+// block (AskUserQuestion, a blocking ACP form) keeps its input inline — the
+// card needs it immediately and that call never gets a chat_tool_calls row.
+// Every other block type is returned as-is: thinking text, card payloads and
 // text/warning/error blocks persist and frame in full.
 //
 // Used by every chat_history write (executor flushes, Finalize, ACP replay,

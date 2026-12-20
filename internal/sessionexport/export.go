@@ -45,6 +45,8 @@ const formatLegend = `# FORMAT:
 #                                     arguments as JSON
 #   OUTPUT:                           label line; the following lines are the
 #                                     tool's result, verbatim
+#   ---- card: <tag>  (<outcome>) ----  a card block (ask / confirm): its
+#                                     questions or title, then the answer
 #   FILES: <path>, <path>            attachments listed on the line under the header
 #   <speaker> is the role (user | assistant | system); group chats add the member
 #   name as assistant(<name>). Thinking blocks are not exported.`
@@ -236,6 +238,8 @@ func renderBlock(b *strings.Builder, raw json.RawMessage, calls map[string]ToolC
 		return
 	case "tool_use":
 		renderToolUse(b, blk, calls)
+	case "card":
+		renderCard(b, blk)
 	case "text":
 		writeText(b, blk.Text)
 	default:
@@ -247,6 +251,131 @@ func renderBlock(b *strings.Builder, raw json.RawMessage, calls map[string]ToolC
 		b.WriteString(strings.TrimSpace(string(raw)))
 		b.WriteString("\n\n")
 	}
+}
+
+// renderCard 写一张卡片块：模型写的提问卡导出成「问 + 答」，需确认卡导出成
+// 「事项 + 结果」。卡片是会话内容的一部分（「我问过什么、他怎么答的」），
+// 导出成一行说明比原样抄一段 JSON 有用。
+func renderCard(b *strings.Builder, blk model.ContentBlock) {
+	tag := blk.Name
+	if tag == "" {
+		tag = "card"
+	}
+	fmt.Fprintf(b, "---- card: %s  (%s) ----\n", tag, cardOutcomeLabel(blk))
+	switch tag {
+	case "ask":
+		for _, q := range cardQuestions(blk.Input) {
+			heading := q.header
+			if heading == "" {
+				heading = q.question
+			}
+			if heading == "" {
+				heading = "（无题干）"
+			}
+			fmt.Fprintf(b, "Q: %s\n", heading)
+			if q.question != "" && q.question != heading {
+				fmt.Fprintf(b, "   %s\n", q.question)
+			}
+			for _, o := range q.options {
+				if o.description != "" {
+					fmt.Fprintf(b, "   - %s — %s\n", o.label, o.description)
+				} else {
+					fmt.Fprintf(b, "   - %s\n", o.label)
+				}
+			}
+		}
+		for _, a := range blk.CardAnswers {
+			line := "A: "
+			if len(a.Selected) > 0 {
+				line += strings.Join(a.Selected, ", ")
+			}
+			if a.Custom != "" {
+				if len(a.Selected) > 0 {
+					line += " (" + a.Custom + ")"
+				} else {
+					line += a.Custom
+				}
+			}
+			if strings.TrimSpace(a.ID) != "" {
+				fmt.Fprintf(b, "%s  [%s]\n", line, a.ID)
+			} else {
+				fmt.Fprintf(b, "%s\n", line)
+			}
+		}
+	case "confirm":
+		if title, _ := blk.Input["title"].(string); title != "" {
+			fmt.Fprintf(b, "%s\n", title)
+		}
+		if detail, _ := blk.Input["detail"].(string); detail != "" {
+			fmt.Fprintf(b, "%s\n", detail)
+		}
+		for _, a := range blk.CardAnswers {
+			if len(a.Selected) > 0 {
+				fmt.Fprintf(b, "→ %s\n", strings.Join(a.Selected, ", "))
+			}
+		}
+	default:
+		if blk.Text != "" {
+			fmt.Fprintf(b, "%s\n", blk.Text)
+		}
+	}
+	b.WriteString("\n")
+}
+
+// cardOutcomeLabel 是卡片结果的简短中文标注（分享与导出共用「已答 / 已过期 /
+// 已取消」三种说法，未答时为「等待中」）。
+func cardOutcomeLabel(blk model.ContentBlock) string {
+	switch blk.CardState {
+	case "settled":
+		return "已结算"
+	case "expired":
+		return "已过期"
+	case "cancelled":
+		return "已取消"
+	}
+	if len(blk.CardAnswers) > 0 {
+		return "已回答"
+	}
+	return "等待中"
+}
+
+// cardQuestion 是提问卡里导出需要的一题。
+type cardQuestion struct {
+	header   string
+	question string
+	options  []cardOption
+}
+
+type cardOption struct {
+	label       string
+	description string
+}
+
+// cardQuestions 读出提问卡的问题（卡片载荷是未类型化的 map，形状由 cardkit 保证）。
+func cardQuestions(input map[string]any) []cardQuestion {
+	raw, _ := input["questions"].([]any)
+	out := make([]cardQuestion, 0, len(raw))
+	for _, item := range raw {
+		q, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		cq := cardQuestion{}
+		cq.header, _ = q["header"].(string)
+		cq.question, _ = q["question"].(string)
+		opts, _ := q["options"].([]any)
+		for _, o := range opts {
+			om, ok := o.(map[string]any)
+			if !ok {
+				continue
+			}
+			label, _ := om["label"].(string)
+			desc, _ := om["description"].(string)
+			cq.options = append(cq.options, cardOption{label: label, description: desc})
+		}
+		out = append(out, cq)
+	}
+	return out
 }
 
 // writeText 写一段文本正文。

@@ -103,11 +103,11 @@ func TestRenderScheduledAndInjectedMarkers(t *testing.T) {
 func TestRenderKeepsUnknownBlockVerbatim(t *testing.T) {
 	msgs := []model.ChatMessage{{
 		ID: 3, Role: "assistant", CreatedAt: ts(),
-		Content: `{"blocks":[{"type":"card","payload":{"x":1}}]}`,
+		Content: `{"blocks":[{"type":"future_block","payload":{"x":1}}]}`,
 	}}
 	out := Render(msgs, Options{SessionID: "s"})
 
-	require.Contains(t, out, `{"type":"card","payload":{"x":1}}`)
+	require.Contains(t, out, `{"type":"future_block","payload":{"x":1}}`)
 }
 
 func TestRenderEmptySession(t *testing.T) {
@@ -115,4 +115,29 @@ func TestRenderEmptySession(t *testing.T) {
 
 	require.Contains(t, out, "# SESSION s")
 	require.Contains(t, out, "# MESSAGES: 0")
+}
+
+// 卡片块导出成人话：提问卡写「问 + 选项 + 答」，需确认卡写「事项 + 结果」。
+func TestRenderCardBlocksAsReadableText(t *testing.T) {
+	msgs := []model.ChatMessage{{
+		ID: 7, Role: "assistant", CreatedAt: ts(),
+		Content: `{"blocks":[` +
+			`{"type":"card","id":"card-1-1","name":"ask","text":"等待你的回答","done":true,"state":"settled",` +
+			`"input":{"questions":[{"id":"q1","header":"方案","question":"选哪个？","options":[{"label":"A","description":"快"},{"label":"B"}]}]},` +
+			`"answers":[{"id":"q1","selected":["A"],"custom":"要快"}]},` +
+			`{"type":"card","id":"perm_tc-1","name":"confirm","text":"需要你确认","done":true,"state":"settled","channel":"waiter",` +
+			`"input":{"title":"删除任务","detail":"任务「每日备份」","options":[{"id":"allow","label":"允许"}]},` +
+			`"answers":[{"id":"decision","selected":["allow"]}]}]}`,
+	}}
+	out := Render(msgs, Options{SessionID: "s"})
+
+	require.Contains(t, out, "---- card: ask  (已结算) ----")
+	require.Contains(t, out, "Q: 方案")
+	require.Contains(t, out, "   - A — 快")
+	require.Contains(t, out, "   - B")
+	require.Contains(t, out, "A: A (要快)  [q1]")
+	require.Contains(t, out, "---- card: confirm  (已结算) ----")
+	require.Contains(t, out, "删除任务")
+	require.Contains(t, out, "任务「每日备份」")
+	require.Contains(t, out, "→ allow")
 }

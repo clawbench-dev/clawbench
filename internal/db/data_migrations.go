@@ -56,6 +56,10 @@ var dataMigrations = []namedDataMigration{
 	// 把 card_decisions 的旧动作行搬进 card_settlements（kind='action'），删旧表。
 	// 排在最后：它只碰卡片的表，与其他迁移无依赖。
 	{migCardSettlements, MigrateCardSettlements},
+	// 老消息里的 AskUserQuestion / PermissionApproval 假工具块改写成 ask / confirm
+	// 卡片块。排在上面几条之后：它读的是 chat_history 的最终形状（tool_use 已瘦身、
+	// input 已搬进 chat_tool_calls 之前就写进 content 的那一份仍在块里）。
+	{migInteractiveToolCards, MigrateInteractiveToolCards},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

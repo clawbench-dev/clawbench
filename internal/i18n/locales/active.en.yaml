@@ -759,3 +759,12 @@ CardConfirmDeny: Deny
 CardPermissionRequestTitle: Permission request
 CardDialogPendingChip: "{count} cards waiting for you"
 CardDialogClose: Later
+
+# Card outcome (read-only fallback text on a shared page)
+CardOutcomeAnswered: Answered
+CardOutcomeExpired: Expired
+CardOutcomeCancelled: Cancelled
+
+# Card fallback text (shown when a card cannot be drawn)
+CardAskFallback: Waiting for your answer
+CardConfirmFallback: Needs your confirmation

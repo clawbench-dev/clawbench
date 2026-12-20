@@ -733,6 +733,15 @@ CardPermissionRequestTitle: 权限请求
 CardDialogPendingChip: "有 {count} 张卡片等待确认"
 CardDialogClose: 稍后处理
 
+# 卡片兜底文案（只读卡片 / 模块缺失时显示的文字）
+CardAskFallback: 等待你的回答
+CardConfirmFallback: 需要你确认
+
+# 卡片结果（分享页只读兜底文案用）
+CardOutcomeAnswered: 已回答
+CardOutcomeExpired: 已过期
+CardOutcomeCancelled: 已取消
+
 # 提问卡作答（服务端组装用户消息）
 AskAnswerPrefix: "答："
 AskAnswerJoin: "、"

@@ -8,6 +8,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/cardsettle"
 	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 
@@ -284,4 +285,53 @@ func TestSessionShareReads_ClosedDBSurfacesErrors(t *testing.T) {
 
 	_, err = loadThinkingByMessage([]int64{1})
 	require.Error(t, err)
+}
+
+// 分享页调不了要登录的接口：卡片的结果（已答 / 允许 / 过期…）必须随快照走，
+// 只读卡片渲染的就是块上的兜底文案，所以那一行也要换成结果。
+func TestApplyShareCardStatesFillsOutcomeAndFallbackText(t *testing.T) {
+	prevLang := model.Language
+	model.Language = "zh"
+	t.Cleanup(func() { model.Language = prevLang })
+
+	content := `{"blocks":[` +
+		`{"type":"card","id":"card-ask","name":"ask","text":"等待你的回答","input":{"questions":[{"id":"q1","question":"Q"}]}},` +
+		`{"type":"card","id":"perm_1","name":"confirm","text":"需要你确认","input":{"title":"删除任务","options":[{"id":"allow","label":"允许"},{"id":"deny","label":"拒绝"}]}},` +
+		`{"type":"card","id":"card-open","name":"ask","text":"等待你的回答","input":{"questions":[]}}]}`
+
+	settlements := map[string]cardsettle.CardSettlement{
+		"card-ask": {CardID: "card-ask", Tag: "ask", Kind: "answer", State: "settled",
+			Answers: []model.CardAnswer{{ID: "q1", Selected: []string{"A"}}}},
+		"perm_1": {CardID: "perm_1", Tag: "confirm", Kind: "answer", State: "settled",
+			Answers: []model.CardAnswer{{ID: "decision", Selected: []string{"allow"}}}},
+	}
+
+	out := applyShareCardStates(content, settlements)
+	var doc struct {
+		Blocks []map[string]any `json:"blocks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &doc))
+	require.Len(t, doc.Blocks, 3)
+
+	assert.Equal(t, "settled", doc.Blocks[0]["state"])
+	assert.Equal(t, "已回答", doc.Blocks[0]["text"], "a settled ask card reads as answered")
+	assert.NotNil(t, doc.Blocks[0]["answers"])
+
+	assert.Equal(t, "settled", doc.Blocks[1]["state"])
+	assert.Equal(t, "允许", doc.Blocks[1]["text"], "a confirmation shows the chosen option")
+
+	assert.Nil(t, doc.Blocks[2]["state"], "an unsettled card is left alone")
+	assert.Equal(t, "等待你的回答", doc.Blocks[2]["text"])
+
+	// 过期与取消各有说法。
+	out = applyShareCardStates(content, map[string]cardsettle.CardSettlement{
+		"card-ask": {CardID: "card-ask", State: "expired"},
+		"perm_1":   {CardID: "perm_1", State: "cancelled"},
+	})
+	require.NoError(t, json.Unmarshal([]byte(out), &doc))
+	assert.Equal(t, "已过期", doc.Blocks[0]["text"])
+	assert.Equal(t, "已取消", doc.Blocks[1]["text"])
+
+	// 没有任何卡片块的行原样返回（不会重新序列化）。
+	assert.Equal(t, `{"blocks":[{"type":"text","text":"hi"}]}`, applyShareCardStates(`{"blocks":[{"type":"text","text":"hi"}]}`, settlements))
 }

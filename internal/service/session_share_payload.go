@@ -10,7 +10,9 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/cardsettle"
 	"clawbench/internal/grouprouting"
+	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 )
 
@@ -336,6 +338,12 @@ func BuildSessionSharePayload(sessionID string, messageIDs []int64, createdAt ti
 	if err != nil {
 		return "", 0, err
 	}
+	// 卡片的结果记在 card_settlements（块本身不带状态），分享页又调不了要登录的
+	// 接口——所以「已答 / 已过期 / 已取消」必须随快照一起走。
+	settlements, settlementErr := cardsettle.GetCardSettlements(sessionID)
+	if settlementErr != nil {
+		settlements = nil
+	}
 	// The viewer has no other way to resolve a speaker's custom avatar (it cannot
 	// call /api/agents), so every identity carries it. resolveSessionSpeakersWithInfo
 	// is used instead of the exported wrapper because it must accept an ARCHIVED
@@ -380,6 +388,9 @@ func BuildSessionSharePayload(sessionID string, messageIDs []int64, createdAt ti
 	for i := range messages {
 		item := buildShareMessage(messages[i], toolCalls, thinking)
 		item.SkippedBefore = skipped[i]
+		if len(settlements) > 0 {
+			item.Content = applyShareCardStates(item.Content, settlements)
+		}
 		out.Messages = append(out.Messages, item)
 	}
 
@@ -643,6 +654,93 @@ func inlineToolUseBlock(
 	if rec.Summary != "" {
 		block["summary"] = rec.Summary
 	}
+}
+
+// applyShareCardStates fills the answerable card blocks of one shared message
+// with their recorded outcome.
+//
+// The outcome lives in card_settlements, not in the block: the authenticated
+// history response patches it in (cardsettle.AnnotateCardStates), and the share
+// viewer has no such call. Each settled card also gets a readable fallback text
+// — a read-only card renders exactly that text, so without it a shared question
+// or confirmation would read as if it were still waiting.
+func applyShareCardStates(content string, settlements map[string]cardsettle.CardSettlement) string {
+	if !strings.Contains(content, `"type":"card"`) {
+		return content
+	}
+	var wrapper map[string]any
+	if err := json.Unmarshal([]byte(content), &wrapper); err != nil {
+		return content
+	}
+	blocks, ok := wrapper["blocks"].([]any)
+	if !ok {
+		return content
+	}
+	changed := false
+	for _, b := range blocks {
+		block, ok := b.(map[string]any)
+		if !ok {
+			continue
+		}
+		if typ, _ := block["type"].(string); typ != "card" {
+			continue
+		}
+		id, _ := block["id"].(string)
+		s, found := settlements[id]
+		if id == "" || !found {
+			continue
+		}
+		block["state"] = s.State
+		if len(s.Answers) > 0 {
+			block["answers"] = s.Answers
+		}
+		if label := shareCardOutcomeText(block, s); label != "" {
+			block["text"] = label
+		}
+		changed = true
+	}
+	if !changed {
+		return content
+	}
+	out, err := json.Marshal(wrapper)
+	if err != nil {
+		return content
+	}
+	return string(out)
+}
+
+// shareCardOutcomeText is the one-line result a read-only card shows: the
+// chosen option's label for a confirmation, a generic word otherwise.
+func shareCardOutcomeText(block map[string]any, s cardsettle.CardSettlement) string {
+	loc := i18n.LocalizerForLocale(model.Language)
+	switch s.State {
+	case "expired":
+		return i18n.T(loc, "CardOutcomeExpired")
+	case "cancelled":
+		return i18n.T(loc, "CardOutcomeCancelled")
+	}
+	// 需确认卡的答案是不透明的选项 id，兜底文案要写回选项的文字（「允许」）；
+	// 提问卡的答案是用户看到的标签，整张卡一句话说「已回答」更清楚。
+	if s.Tag == "confirm" && len(s.Answers) > 0 && len(s.Answers[0].Selected) > 0 {
+		selected := s.Answers[0].Selected[0]
+		if data, ok := block["input"].(map[string]any); ok {
+			if opts, ok := data["options"].([]any); ok {
+				for _, o := range opts {
+					om, ok := o.(map[string]any)
+					if !ok {
+						continue
+					}
+					if id, _ := om["id"].(string); id == selected {
+						if label, _ := om["label"].(string); label != "" {
+							return label
+						}
+					}
+				}
+			}
+		}
+		return selected
+	}
+	return i18n.T(loc, "CardOutcomeAnswered")
 }
 
 // clipRunes returns at most n runes of s, rune-safe so multi-byte text is

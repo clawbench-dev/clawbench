@@ -69,6 +69,11 @@ var allowedCJKFiles = map[string]string{
 	// 本地化是后续独立一件事。
 	"internal/cardkit/cardkit.go": "built-in card specs: model-facing prompts + built-in card titles/fallbacks (same class as internal/mcpserver copy)",
 
+	// export_session 把会话渲染成一个纯文本文件交给 AI 去读（工具结果，与
+	// prompt 同受众）：`---- tool ----` / `---- card ----` 这些记号与「已回答」
+	// 之类的标注是给模型看的格式，不是界面文案。
+	"internal/sessionexport/export.go": "export_session output is a text file the AI reads (tool result, same audience as prompts)",
+
 	// AI-facing system/role prompts. The models are told to reply in the
 	// user's language; the instruction text itself is authored in Chinese and
 	// is not rendered to any user.

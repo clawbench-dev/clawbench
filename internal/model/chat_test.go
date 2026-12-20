@@ -106,9 +106,10 @@ func TestSlimBlocksKeySetIsPinned(t *testing.T) {
 	}
 }
 
-// Interactive tools keep their input inline in the slim shape (their card
-// renders straight from the block and they never get a chat_tool_calls row);
-// every other block type is passed through unchanged, thinking text included.
+// An interactive tool block keeps its input inline in the slim shape (its card
+// renders straight from the block and it never gets a chat_tool_calls row);
+// every other block type is passed through unchanged, thinking text and card
+// payloads included.
 func TestSlimBlocksKeepsInteractiveInputAndNonToolBlocks(t *testing.T) {
 	ask := ContentBlock{Type: "tool_use", Name: "AskUserQuestion", ID: "ask-1", Done: true, Input: map[string]any{"questions": []any{}}}
 	answer := ContentBlock{Type: "tool_use", Name: "PermissionApproval", ID: "perm-1", Done: true, Input: map[string]any{"tool_name": "Bash"}}
@@ -130,8 +131,8 @@ func TestSlimBlocksKeepsInteractiveInputAndNonToolBlocks(t *testing.T) {
 	if _, ok := list[0]["input"]; !ok {
 		t.Error("AskUserQuestion must keep its input inline in the slim shape")
 	}
-	if _, ok := list[1]["input"]; !ok {
-		t.Error("PermissionApproval must keep its input inline in the slim shape")
+	if _, ok := list[1]["input"]; ok {
+		t.Error("PermissionApproval is gone: its block must be slimmed like any other tool call")
 	}
 	if list[2]["text"] != "reasoning" || list[2]["think_id"] != "th_x" {
 		t.Errorf("thinking block changed: %v", list[2])
@@ -288,14 +289,19 @@ func TestContentBlockInteractiveToolMarshalWithInput(t *testing.T) {
 	}
 }
 
-func TestContentBlockPermissionApprovalMarshalWithInput(t *testing.T) {
-	// PermissionApproval blocks should serialize WITH input
+// A card block serializes its payload in full (the platform card carries the
+// questions / options the renderer draws from).
+func TestContentBlockCardMarshalWithInput(t *testing.T) {
 	block := ContentBlock{
-		Type:  "tool_use",
-		Name:  "PermissionApproval",
-		ID:    "perm-456",
-		Input: map[string]any{"tool_name": "Bash", "command": "rm -rf /tmp"},
-		Done:  true,
+		Type:        "card",
+		Name:        "confirm",
+		ID:          "card-1",
+		Input:       map[string]any{"title": "删除任务", "options": []any{}},
+		Text:        "需要你确认",
+		Done:        true,
+		CardState:   "settled",
+		CardChannel: "waiter",
+		CardAnswers: []CardAnswer{{ID: "decision", Selected: []string{"allow"}}},
 	}
 
 	data, err := json.Marshal(block)
@@ -307,10 +313,14 @@ func TestContentBlockPermissionApprovalMarshalWithInput(t *testing.T) {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
-
-	// Should include input
 	if _, ok := parsed["input"]; !ok {
-		t.Error("PermissionApproval should include input in serialization")
+		t.Error("a card block must serialize its input")
+	}
+	if parsed["state"] != "settled" || parsed["channel"] != "waiter" {
+		t.Errorf("card state/channel lost: %v", parsed)
+	}
+	if _, ok := parsed["answers"]; !ok {
+		t.Error("card answers must serialize")
 	}
 }
 
