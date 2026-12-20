@@ -4,6 +4,7 @@ import { formatToolInput } from '@/utils/renderToolDetail.ts'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
 import { useCommitHashAnnotation } from '@/composables/useCommitHashAnnotation.ts'
 import { clearThinkingCache } from '@/composables/useThinkingContent.ts'
+import { gt } from '@/composables/useLocale'
 import { store } from '@/stores/app.ts'
 import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog.ts'
@@ -264,7 +265,8 @@ export function useChatRender(options: {
    * After rendering, schedules nextTick verifyFilePaths/verifyCommitHashes if detected.
    */
   function renderMarkdown(text: string, { skipEnhancements = false, skipKatex }: { skipEnhancements?: boolean; skipKatex?: boolean } = {}): string {
-    const { html, detectedPaths, detectedSHAs } = baseRenderMarkdown(text, { skipEnhancements, skipKatex })
+    const webCitationLabel = text.includes('\uE200cite') ? gt('chat.webCitation') : undefined
+    const { html, detectedPaths, detectedSHAs } = baseRenderMarkdown(text, { skipEnhancements, skipKatex, webCitationLabel })
 
     // Schedule async verification for detected paths/commits
     if (detectedPaths.length > 0) {
@@ -325,7 +327,8 @@ export function useChatRender(options: {
 
     // ── Streaming: pure markdown only (no detections/verification) ──
     if (streaming) {
-      return renderMarkdownHtml(text, { skipEnhancements: true, skipKatex: true, unresolvedLocalImages: true })
+      const webCitationLabel = text.includes('\uE200cite') ? gt('chat.webCitation') : undefined
+      return renderMarkdownHtml(text, { skipEnhancements: true, skipKatex: true, unresolvedLocalImages: true, webCitationLabel })
     }
 
     // ── Post-streaming: full pipeline ──

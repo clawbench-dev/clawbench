@@ -1024,6 +1024,7 @@ export default {
     overlayReconnecting: 'Connection lost, reconnecting…',
   },
   chat: {
+    webCitation: 'Web source',
     schedule: {
       title: 'Schedule send',
       buttonHint: 'Pick a time — this message is sent automatically then',

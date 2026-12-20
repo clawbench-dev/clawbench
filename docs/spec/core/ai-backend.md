@@ -219,6 +219,7 @@ sequenceDiagram
 
 | 钩子 | 解决什么问题 | 谁在用 |
 |---|---|---|
+| `ClientCapabilitiesMeta` | 在 Initialize 声明适配器扩展。Codex 在启用 AIR 时需要 `terminal_output_delta: true` 才发送实时和回放的命令输出 | codex |
 | `ParseToolCall` / `ParseToolCallUpdate` | 私有工具帧形状 → `ToolCall` | claude 家族（qoder/qodercn 复用同一函数值）、codebuddy、opencode 家族、pi、openclaw |
 | `ExtractMeta` | 私有 `_meta` 里的 token / 缓存 / credit / trace | codebuddy、claude、codex |
 | `NewToolOutputMerger` | 按回合和调用 ID 在防抖前合并命令、读文件、搜索等工具的输出。历史同步使用独立实例。终态只带退出码时保留分段正文，有完整结果时优先采用完整结果。每次调用沿用 50 KiB 显示上限 | codex |

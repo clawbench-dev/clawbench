@@ -20,6 +20,9 @@ import acp "github.com/coder/acp-go-sdk"
 // ACPConn, StreamEvent); putting it in backends would force those types out
 // through a second layer for no benefit.
 type ACPBehavior struct {
+	// ClientCapabilitiesMeta advertises adapter-specific ACP client extensions.
+	ClientCapabilitiesMeta acp.Meta
+
 	// ParseToolCall maps an opening tool_call frame to a ToolCall.
 	ParseToolCall func(tc acp.SessionUpdateToolCall) *ToolCall
 

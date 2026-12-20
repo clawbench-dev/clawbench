@@ -10,6 +10,28 @@ const mockKatexRenderToString = vi.fn((math: string, opts: any) => {
 const mockDOMPurifySanitize = vi.fn((html: string) => html)
 const mermaidRender = vi.fn()
 
+describe('web citation fallback', () => {
+  const citation = '\uE200cite\uE202turn7search0\uE202turn8view1\uE201'
+
+  it('renders an opaque citation as text without replacing real links or code', () => {
+    const result = renderMarkdownHtml(
+      `Claim${citation}. <a href="https://example.com">Source page</a> <code>${citation}</code>`,
+      { skipEnhancements: true, webCitationLabel: 'Web source' },
+    )
+    const doc = new DOMParser().parseFromString(result, 'text/html')
+    expect(doc.body.textContent).toContain('Claim[Web source].')
+    expect(doc.querySelectorAll('a')).toHaveLength(1)
+    expect(doc.querySelector('a')?.getAttribute('href')).toBe('https://example.com')
+    expect(doc.querySelector('code')?.textContent).toBe(citation)
+  })
+
+  it('preserves literal markers in other Markdown surfaces and leaves incomplete markers alone', () => {
+    const partial = citation.slice(0, -1)
+    expect(renderMarkdownHtml(citation, { skipEnhancements: true })).toContain(citation)
+    expect(renderMarkdownHtml(partial, { skipEnhancements: true, webCitationLabel: 'Web source' })).toContain(partial)
+  })
+})
+
 vi.mock('@/utils/globals', () => ({
   marked: { parse: (...args: any[]) => mockMarkedParse(...args) },
   katex: { renderToString: (...args: any[]) => mockKatexRenderToString(...args) },

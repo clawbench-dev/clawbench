@@ -1,10 +1,45 @@
 package ai
 
 import (
+	"encoding/json"
 	"testing"
+
+	acp "github.com/coder/acp-go-sdk"
 
 	"clawbench/internal/model"
 )
+
+func TestInitializeAdvertisesBackendClientExtensions(t *testing.T) {
+	previous := LookupACPBehaviorFn
+	t.Cleanup(func() { LookupACPBehaviorFn = previous })
+	LookupACPBehaviorFn = func(backend string) *ACPBehavior {
+		if backend == "test-backend" {
+			return &ACPBehavior{ClientCapabilitiesMeta: acp.Meta{"test_extension": json.RawMessage(`true`)}}
+		}
+		return nil
+	}
+
+	req := buildInitializeRequest(&model.Agent{ID: "custom", Backend: "test-backend"})
+	var wire struct {
+		ClientCapabilities struct {
+			Meta acp.Meta `json:"_meta"`
+		} `json:"clientCapabilities"`
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if got := wire.ClientCapabilities.Meta; string(got["test_extension"]) != "true" || len(got["jetbrains"]) == 0 {
+		t.Fatalf("Initialize must advertise the backend extension and AIR, got %s", data)
+	}
+	other := buildInitializeRequest(&model.Agent{Backend: "other"})
+	if _, leaked := other.ClientCapabilities.Meta["test_extension"]; leaked {
+		t.Fatal("backend extension leaked into another backend's Initialize")
+	}
+}
 
 // ---------------------------------------------------------------------------
 // advertiseTerminalCapability — CodeBuddy background-task compatibility
