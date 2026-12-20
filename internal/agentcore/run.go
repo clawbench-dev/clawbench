@@ -487,11 +487,28 @@ type runner struct {
 	messages  []llm.Message
 	toolList  []tools.Tool
 	toolIndex map[string]tools.Tool
+	// subagentSlots holds the fan-out decision for the calls of the batch being
+	// executed, keyed by tool-call id: a positive value is the reserved ordinal
+	// (1-based), 0 is a refusal by the per-turn cap.
+	//
+	// The decision is made by the batch scheduler BEFORE any tool goroutine
+	// starts (reserveSubagentSlots), because a slot taken inside the goroutine
+	// is first-come-first-served and the loser would be whoever lost a
+	// scheduling race. Written only on the scheduler goroutine, read-only
+	// afterwards from the task goroutines — the goroutine start is the happens-
+	// before edge, so no lock is needed.
+	subagentSlots map[string]int
 	// skillReadMarks is the run's "which skills did skill_read open" set, shared
 	// by skill_read (which marks) and skill_write (which refuses an unmarked
 	// skill). One per run: a mark from another turn must not count.
 	skillReadMarks *tools.SkillReadMarks
-	usage          llm.Usage
+	// The run's own spend ledger. Written by this run's model rounds AND by
+	// every sub-agent it spawns, which reports from its own goroutine — so
+	// every write and read goes through addUsage / usageTotal under usageMu.
+	// A bare `+=` here lost one report's numbers whenever two parallel
+	// children finished at the same moment.
+	usageMu sync.Mutex
+	usage   llm.Usage
 	// measured is the prompt size the provider reported for the last model
 	// round, and measuredAt is how many messages r.messages held when that
 	// round was sent. Together they are the anchor the context size is computed
@@ -596,13 +613,6 @@ const emptyRoundNudge = "Your previous reply contained no message to the user an
 	"Continue the user's task now: either take the next step with a tool call, " +
 	"or, if the task is already finished, state the result in your reply."
 
-// roundsExhausted reports whether the per-turn round budget has been spent. A
-// budget of zero means unlimited.
-func (r *runner) roundsExhausted() bool {
-	limit := r.spec.Policy.Rounds()
-	return limit > 0 && r.spec.Budget.Rounds() >= limit
-}
-
 // toolCallsExhausted reports whether the per-turn tool-call budget has been
 // spent. A budget of zero means unlimited.
 func (r *runner) toolCallsExhausted() bool {
@@ -650,10 +660,10 @@ func (r *runner) run(ctx context.Context) {
 	r.compactIfNeeded(runCtx, system)
 
 	for {
-		if !r.beginRound(runCtx, system) {
+		round, ok := r.beginRound(runCtx, system)
+		if !ok {
 			return
 		}
-		round := r.spec.Budget.AddRound()
 
 		out, err := r.runModelRound(runCtx, system, true, round)
 		if err != nil {
@@ -836,8 +846,13 @@ func (r *runner) stopReason() string {
 	return ""
 }
 
-// beginRound decides whether the turn can run another model round. It reports
-// false when the turn ended here.
+// beginRound decides whether the turn can run another model round, and
+// RESERVES that round's number (1-based) in the same step.
+//
+// The reservation is atomic (TurnBudget.TakeRound) because parallel sub-agents
+// share one ledger: checking "is the cap spent?" and then counting the round
+// as two steps lets every child in flight pass the check, and the turn
+// overshoots MaxRounds by up to the number of concurrent children.
 //
 // It absorbs messages injected while the previous round was running — before
 // the next model request, the only point at which the turn can see them — and
@@ -847,17 +862,28 @@ func (r *runner) stopReason() string {
 // spent: the cap exists to stop runaway TOOL loops, and a human typing is not
 // one. `closed` keeps the hand-off round from running twice when a message
 // arrives during it.
-func (r *runner) beginRound(ctx context.Context, system string) bool {
+//
+// It reports ok=false when the turn ended here.
+func (r *runner) beginRound(ctx context.Context, system string) (int, bool) {
 	if ctx.Err() != nil {
 		r.finishCancelled()
-		return false
+		return 0, false
 	}
 	injected := r.absorbInjections()
-	if injected || r.closed || !r.roundsExhausted() {
-		return true
+	// Both of these rounds run ABOVE the cap on purpose, so they take a number
+	// without asking the budget.
+	if injected || r.closed {
+		return r.spec.Budget.AddRound(), true
+	}
+	if round, ok := r.spec.Budget.TakeRound(r.spec.Policy.Rounds()); ok {
+		return round, true
 	}
 	r.closed = true
-	return !r.finishWithClosing(ctx, StopMaxRounds, system)
+	if r.finishWithClosing(ctx, StopMaxRounds, system) {
+		return 0, false
+	}
+	// A message arrived during the hand-off round: it gets its own round.
+	return r.spec.Budget.AddRound(), true
 }
 
 // finishAfterAnswer handles a round that made no tool calls. It reports whether
@@ -947,6 +973,39 @@ func (r *runner) continueTruncated(out roundOutput) bool {
 		"round", r.spec.Budget.Rounds(), "continuation", r.truncations)
 	r.messages = append(r.messages, llm.TextMessage(llm.RoleUser, truncationNudge))
 	return true
+}
+
+// addUsage folds one spend report into the turn's ledger.
+//
+// The lock is what makes parallel sub-agents safe: each child reports its
+// total from its own goroutine, and with several in flight two reports can
+// land at the same instant. The identity fields (model that answered, request
+// id, finish reason) are "last named wins", same as before.
+func (r *runner) addUsage(u llm.Usage) {
+	r.usageMu.Lock()
+	defer r.usageMu.Unlock()
+	r.usage.InputTokens += u.InputTokens
+	r.usage.OutputTokens += u.OutputTokens
+	r.usage.CacheReadTokens += u.CacheReadTokens
+	r.usage.CacheWriteTokens += u.CacheWriteTokens
+	r.usage.CacheMissTokens += u.CacheMissTokens
+	r.usage.ThoughtTokens += u.ThoughtTokens
+	if u.ResponseModelID != "" {
+		r.usage.ResponseModelID = u.ResponseModelID
+	}
+	if u.RequestID != "" {
+		r.usage.RequestID = u.RequestID
+	}
+	if u.FinishReason != "" {
+		r.usage.FinishReason = u.FinishReason
+	}
+}
+
+// usageTotal returns a copy of the turn's spend ledger.
+func (r *runner) usageTotal() llm.Usage {
+	r.usageMu.Lock()
+	defer r.usageMu.Unlock()
+	return r.usage
 }
 
 // recordMeasured stores the provider's own count for the request it just
@@ -1367,25 +1426,11 @@ func (a *roundAccumulator) apply(ev llm.Event, r *runner) error {
 
 	case llm.KindUsage:
 		if ev.Usage != nil {
-			r.usage.InputTokens += ev.Usage.InputTokens
-			r.usage.OutputTokens += ev.Usage.OutputTokens
-			r.usage.CacheReadTokens += ev.Usage.CacheReadTokens
-			r.usage.CacheWriteTokens += ev.Usage.CacheWriteTokens
-			r.usage.CacheMissTokens += ev.Usage.CacheMissTokens
-			r.usage.ThoughtTokens += ev.Usage.ThoughtTokens
-			// Identity, not a counter: the LAST round that named a model wins.
-			// A gateway may route round 1 to one model and round 2 to another,
-			// and the message's "what answered" should be the one that wrote
-			// the reply the user reads.
-			if ev.Usage.ResponseModelID != "" {
-				r.usage.ResponseModelID = ev.Usage.ResponseModelID
-			}
-			if ev.Usage.RequestID != "" {
-				r.usage.RequestID = ev.Usage.RequestID
-			}
-			if ev.Usage.FinishReason != "" {
-				r.usage.FinishReason = ev.Usage.FinishReason
-			}
+			// The identity is not a counter: the LAST round that named a model
+			// wins. A gateway may route round 1 to one model and round 2 to
+			// another, and the message's "what answered" should be the one
+			// that wrote the reply the user reads.
+			r.addUsage(*ev.Usage)
 			// The provider's own count for THIS request: the anchor every later
 			// context-size number is computed from. Recorded before the turn's
 			// reply is appended, so the anchor indexes the messages the provider
@@ -2057,31 +2102,84 @@ func (r *runner) batchParallelSafe(calls []llm.ToolCall) bool {
 // keeps "waiting" from looking like "running".
 func (r *runner) announceQueuedCalls(calls []llm.ToolCall) {
 	for _, c := range calls {
-		r.emit(Event{
-			Kind:       EventToolArgs,
-			ToolCallID: c.ID,
-			ToolName:   c.Name,
-			ToolInput:  c.Arguments,
-			ToolQueued: true,
-		})
+		r.announceQueuedCall(c)
 	}
 }
 
-// runBatchConcurrently executes a batch of read-only calls at once.
+// announceQueuedCall is announceQueuedCalls for one call: a sub-agent that is
+// waiting for a concurrency slot is queued for the same reason, and its card
+// must look the same.
+func (r *runner) announceQueuedCall(c llm.ToolCall) {
+	r.emit(Event{
+		Kind:       EventToolArgs,
+		ToolCallID: c.ID,
+		ToolName:   c.Name,
+		ToolInput:  c.Arguments,
+		ToolQueued: true,
+	})
+}
+
+// runBatchConcurrently executes a batch of parallel-safe calls at once.
 //
 // Results keep the model's order — the next model round must see one result per
 // call, and the clients pair them by id but the conversation reads better in
 // request order. Each call emits its own events as it runs, so the UI shows the
 // calls finishing out of order, which is what actually happened.
+//
+// Sub-agent (`task`) calls are the one kind that is CAPPED (see
+// Policy.ParallelSubagents): each running child holds a model stream of its
+// own, so an unbounded fan-out meets the provider's rate limit head-on. The
+// calls past the cap wait their turn — announced as queued, exactly like the
+// calls of a sequential batch — and start as a slot frees. Nothing here is
+// refused: the per-turn COUNT cap (MaxSubagents) is what refuses.
 func (r *runner) runBatchConcurrently(env tools.Env, calls []llm.ToolCall) []*llm.ToolResult {
 	results := make([]*llm.ToolResult, len(calls))
 	var wg sync.WaitGroup
-	for i, c := range calls {
+	start := func(run func()) {
 		wg.Add(1)
-		go func(i int, c llm.ToolCall) {
+		go func() {
 			defer wg.Done()
-			results[i] = r.executeTool(env, c)
-		}(i, c)
+			run()
+		}()
+	}
+
+	// Everything that is not a sub-agent starts at once, as it always has.
+	var tasks []int
+	for i, c := range calls {
+		if c.Name == taskToolName {
+			tasks = append(tasks, i)
+			continue
+		}
+		start(func() { results[i] = r.executeToolSafely(env, c) })
+	}
+	if len(tasks) == 0 {
+		wg.Wait()
+		return results
+	}
+
+	// Which calls may become sub-agents — and which child ordinal each gets —
+	// is decided here, in the order the model wrote them, before a single task
+	// goroutine runs. See reserveSubagentSlots.
+	r.reserveSubagentSlots(calls, tasks)
+
+	// The calls beyond the cap are WAITING, not running: say so up front, so
+	// their cards show the brief instead of an empty spinner until a slot
+	// frees. The queued flag is cleared by the call's own args event, which
+	// executeTool emits the moment it really starts.
+	limit := r.spec.Policy.ParallelSubagents()
+	for _, i := range tasks[min(limit, len(tasks)):] {
+		r.announceQueuedCall(calls[i])
+	}
+	// A slot is taken before the goroutine starts, so the waiting ones stay
+	// parked in request order and never pile up as blocked goroutines.
+	slots := make(chan struct{}, limit)
+	for _, i := range tasks {
+		c := calls[i]
+		slots <- struct{}{}
+		start(func() {
+			defer func() { <-slots }()
+			results[i] = r.executeToolSafely(env, c)
+		})
 	}
 	wg.Wait()
 	return results
@@ -2091,6 +2189,26 @@ func (r *runner) runBatchConcurrently(env tools.Env, calls []llm.ToolCall) []*ll
 // budget is spent, so nothing further in this batch can run.
 func batchTerminated(results []*llm.ToolResult) bool {
 	return len(results) > 0 && results[len(results)-1].Terminate
+}
+
+// executeToolSafely runs one call of a CONCURRENT batch, turning a panic into
+// that call's error result instead of an outage.
+//
+// Run's own recover covers the goroutine that drives the loop; a batch's calls
+// run on goroutines of their own, and nothing recovers on those. This agent
+// lives inside the ClawBench process, so an unrecovered panic in a tool — and
+// `task` is now by far the largest body of code that runs there — would be an
+// outage for every other session and feature. The recovery mirrors
+// executeTool's result shape, and refuseTool's args+end pair closes the card.
+func (r *runner) executeToolSafely(env tools.Env, c llm.ToolCall) (res *llm.ToolResult) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			slog.Error("agentcore: panic in concurrent tool call",
+				"tool", c.Name, "call", c.ID, "panic", rec, "stack", string(debug.Stack()))
+			res = r.refuseTool(c, fmt.Sprintf("The tool %q crashed: %v", c.Name, rec))
+		}
+	}()
+	return r.executeTool(env, c)
 }
 
 // executeTool runs one call and reports it to the UI before and after.
@@ -2257,7 +2375,7 @@ func closingPrompt(reason string) string {
 		return "Your replies kept hitting the model's output limit before the tool calls were complete, " +
 			"so none of them ran this turn. Reply to the user in a few sentences: what you have actually " +
 			"completed, what is still missing, and how the work should be split into smaller steps " +
-			"(for example one sub-agent at a time). Do not claim anything you did not actually do."
+			"(shorter prompts, and no more than one tool call per reply). Do not claim anything you did not actually do."
 	}
 	limit := "step budget for this turn"
 	if reason == StopMaxToolCalls {
@@ -2359,7 +2477,7 @@ func (r *runner) finish(reason string, limit int) {
 		Truncated:     r.lastTruncated,
 		Rounds:        r.spec.Budget.Rounds(),
 		ToolCalls:     r.spec.Budget.ToolCalls(),
-		TotalUsage:    r.usage,
+		TotalUsage:    r.usageTotal(),
 		Summary:       r.summary,
 		ContextTokens: used,
 		WindowTokens:  window,

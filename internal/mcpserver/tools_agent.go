@@ -34,12 +34,15 @@ func init() {
 // ToolPolicyView 是内置智能体工具授权的可读形状（与 model.ToolPolicy 的
 // JSON 字段一致）。零值表示什么工具都不给。
 type ToolPolicyView struct {
-	Allow             []string `json:"allow"`
-	MaxRounds         int      `json:"maxRounds,omitempty"`
-	MaxToolCalls      int      `json:"maxToolCalls,omitempty"`
-	MaxSubagents      int      `json:"maxSubagents,omitempty"`
-	BashTimeoutSec    int      `json:"bashTimeoutSec,omitempty"`
-	RestrictToWorkDir bool     `json:"restrictToWorkDir,omitempty"`
+	Allow        []string `json:"allow"`
+	MaxRounds    int      `json:"maxRounds,omitempty"`
+	MaxToolCalls int      `json:"maxToolCalls,omitempty"`
+	MaxSubagents int      `json:"maxSubagents,omitempty"`
+	// MaxParallelSubagents 是同时跑几个子智能体（0 = 默认 4）；与
+	// MaxSubagents 不同：那个是总数上限（超了拒绝），这个是并发上限（超了排队）。
+	MaxParallelSubagents int  `json:"maxParallelSubagents,omitempty"`
+	BashTimeoutSec       int  `json:"bashTimeoutSec,omitempty"`
+	RestrictToWorkDir    bool `json:"restrictToWorkDir,omitempty"`
 }
 
 // agentRecord 是 GET /api/agents 里单个智能体的原始记录，只保留工具需要的字段。
@@ -347,12 +350,13 @@ func toolCreateAgent(srv *mcp.Server, gw *Gateway) {
 // 其余沿用当前值（主进程的 PATCH 是整份替换，合并必须在这里做，否则改一个
 // 字段会把预算和沙箱开关一起清零）。
 type ToolPolicyPatch struct {
-	Allow             *[]string `json:"allow,omitempty" jsonschema:"授予的能力：fs.read / fs.write / exec；exec 隐含另外两项"`
-	MaxRounds         *int      `json:"maxRounds,omitempty" jsonschema:"每回合最多几轮模型往返，0 = 不限"`
-	MaxToolCalls      *int      `json:"maxToolCalls,omitempty" jsonschema:"每回合最多几次工具调用，0 = 不限"`
-	MaxSubagents      *int      `json:"maxSubagents,omitempty" jsonschema:"每回合最多几个子智能体，0 = 不限"`
-	BashTimeoutSec    *int      `json:"bashTimeoutSec,omitempty" jsonschema:"单条命令超时（秒），0 = 默认"`
-	RestrictToWorkDir *bool     `json:"restrictToWorkDir,omitempty" jsonschema:"true = 文件工具只能在工作目录内"`
+	Allow                *[]string `json:"allow,omitempty" jsonschema:"授予的能力：fs.read / fs.write / exec；exec 隐含另外两项"`
+	MaxRounds            *int      `json:"maxRounds,omitempty" jsonschema:"每回合最多几轮模型往返，0 = 不限"`
+	MaxToolCalls         *int      `json:"maxToolCalls,omitempty" jsonschema:"每回合最多几次工具调用，0 = 不限"`
+	MaxSubagents         *int      `json:"maxSubagents,omitempty" jsonschema:"每回合最多几个子智能体，0 = 不限"`
+	MaxParallelSubagents *int      `json:"maxParallelSubagents,omitempty" jsonschema:"最多几个子智能体同时跑，超出的排队；0 = 默认 4"`
+	BashTimeoutSec       *int      `json:"bashTimeoutSec,omitempty" jsonschema:"单条命令超时（秒），0 = 默认"`
+	RestrictToWorkDir    *bool     `json:"restrictToWorkDir,omitempty" jsonschema:"true = 文件工具只能在工作目录内"`
 }
 
 // UpdateAgentArgs 是 update_agent 的参数。指针字段表示「是否修改」：
@@ -546,10 +550,12 @@ func mergeToolPolicy(cur ToolPolicyView, patch ToolPolicyPatch) (map[string]any,
 	maxRounds := pickInt(patch.MaxRounds, cur.MaxRounds)
 	maxToolCalls := pickInt(patch.MaxToolCalls, cur.MaxToolCalls)
 	maxSubagents := pickInt(patch.MaxSubagents, cur.MaxSubagents)
+	maxParallel := pickInt(patch.MaxParallelSubagents, cur.MaxParallelSubagents)
 	bashTimeoutSec := pickInt(patch.BashTimeoutSec, cur.BashTimeoutSec)
 	for name, v := range map[string]int{
 		"maxRounds": maxRounds, "maxToolCalls": maxToolCalls,
-		"maxSubagents": maxSubagents, "bashTimeoutSec": bashTimeoutSec,
+		"maxSubagents": maxSubagents, "maxParallelSubagents": maxParallel,
+		"bashTimeoutSec": bashTimeoutSec,
 	} {
 		if v < 0 {
 			return nil, fmt.Errorf("tool_policy.%s 不能为负数", name)
@@ -560,12 +566,13 @@ func mergeToolPolicy(cur ToolPolicyView, patch ToolPolicyPatch) (map[string]any,
 		restrict = *patch.RestrictToWorkDir
 	}
 	return map[string]any{
-		"allow":             allow,
-		"maxRounds":         maxRounds,
-		"maxToolCalls":      maxToolCalls,
-		"maxSubagents":      maxSubagents,
-		"bashTimeoutSec":    bashTimeoutSec,
-		"restrictToWorkDir": restrict,
+		"allow":                allow,
+		"maxRounds":            maxRounds,
+		"maxToolCalls":         maxToolCalls,
+		"maxSubagents":         maxSubagents,
+		"maxParallelSubagents": maxParallel,
+		"bashTimeoutSec":       bashTimeoutSec,
+		"restrictToWorkDir":    restrict,
 	}, nil
 }
 

@@ -39,6 +39,7 @@ You are a sub-agent. Another agent spawned you to complete ONE task.
 You have no user: do not ask questions and do not wait for confirmation.
 If something is ambiguous, state the assumption and proceed.
 You cannot delegate to another sub-agent.
+Other sub-agents may be working in the same repository at the same time: touch only what your task names, and do not undo or reformat anything outside it.
 When you finish, reply with a concise report: what you did, what you found (with file paths), and anything the parent must know. Do not restate the task.
 </role>`
 
@@ -54,6 +55,29 @@ type taskTool struct {
 // Name reports the tool identifier the model calls.
 func (t *taskTool) Name() string { return taskToolName }
 
+// ParallelSafe declares that a `task` call may run beside the other calls of
+// its batch.
+//
+// It is safe for the same reason a read is: the calls of ONE batch are what the
+// model declared independent by asking for them together. Whether the work
+// really is independent is the model's judgement — and it is the only one who
+// has it, since one sub-agent looks exactly like another from here. A child
+// that must NOT run beside another (a task told to edit the same files) is
+// requested in its own reply, after the previous report came back.
+//
+// What a mutation in the same batch still buys: any tool that writes files or
+// spawns a shell is NOT parallel-safe, so a batch that contains one of those
+// stays sequential no matter what the model asked for (see batchParallelSafe).
+// The parallel fan-out itself is capped by Policy.ParallelSubagents inside
+// runBatchConcurrently.
+//
+// What this DOES expose, and accepts: a read/glob/grep in the same batch runs
+// beside a child that may be writing files, so the parent's read can see a file
+// mid-write. Making a batch containing `task` sequential instead would serialize
+// the most common fan-out of all ("read this, delegate those two"), and the
+// model did put them in one reply — see the design doc's "接受的代价".
+func (t *taskTool) ParallelSafe() bool { return true }
+
 // Snippet is the one-line "what is this for" in the system prompt's tool list.
 func (t *taskTool) Snippet() string {
 	return "delegate a self-contained subtask to a fresh sub-agent and get its report"
@@ -65,6 +89,13 @@ func (t *taskTool) Guidelines() []string {
 		"Use task for independent work that would flood this conversation with intermediate output " +
 			"(broad searches, multi-file surveys). Do not use it for a single read or grep you can do in one call.",
 		"The sub-agent does not see this conversation. Put every fact it needs in the prompt.",
+		"You decide whether sub-agents run one at a time or side by side: " +
+			"tasks that do not depend on each other, and do not touch the same files, go in ONE reply as several " +
+			"task calls and they run at the same time. When the next task needs the previous report, or two tasks " +
+			"would edit the same files, send ONE task, wait for its report, then send the next.",
+		"When you send several tasks at once, give each one its own scope (different directories or modules) " +
+			"and say in its prompt what the others are working on, so they do not overwrite each other. " +
+			"Keep the prompts compact: a reply that hits the output limit runs NONE of its tool calls.",
 	}
 }
 
@@ -74,7 +105,9 @@ func (t *taskTool) Spec() tools.Spec {
 		Name: taskToolName,
 		Description: "Delegate one self-contained task to a fresh sub-agent. " +
 			"The sub-agent does not see this conversation, so the prompt must contain all the context it needs. " +
-			"It returns a report; its intermediate work is not added to this conversation.",
+			"It returns a report; its intermediate work is not added to this conversation. " +
+			"Independent tasks can be delegated in the SAME reply as several task calls and then run at the same time; " +
+			"send one task on its own when it depends on the previous report.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -110,7 +143,7 @@ func (t *taskTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 	}
 
 	limit := t.r.spec.Policy.Subagents()
-	ordinal, ok := t.r.spec.Budget.TakeSubagent(limit)
+	ordinal, ok := t.r.takeSubagentSlot(env.CallID)
 	if !ok {
 		return taskError(fmt.Sprintf("this turn has already used its %d sub-agents", limit))
 	}
@@ -137,6 +170,45 @@ func (t *taskTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 		report += "\n\n[The sub-agent ran out of budget before finishing; the report may be incomplete.]"
 	}
 	return tools.Result{Text: report, Display: args.Description}
+}
+
+// reserveSubagentSlots decides, in the order the model wrote the calls, which
+// calls of one concurrent batch may become sub-agents, and records each
+// decision on the runner by call id (see runner.subagentSlots).
+//
+// The reservation must happen HERE, on the scheduler goroutine, and not inside
+// each task goroutine when it starts: TakeSubagent is first-come-first-served,
+// so the call that wins would be whichever goroutine the runtime scheduled
+// first. With a per-turn cap of two and three requests, the FIRST request could
+// be the one refused while the other two run — and the granted ordinal is also
+// the child's prompt-cache key ("<parent>/sub-N"), so the same task could land
+// on a different key every time and lose its prefix cache.
+func (r *runner) reserveSubagentSlots(calls []llm.ToolCall, taskIdx []int) {
+	limit := r.spec.Policy.Subagents()
+	slots := make(map[string]int, len(taskIdx))
+	for _, i := range taskIdx {
+		ordinal := 0
+		if n, ok := r.spec.Budget.TakeSubagent(limit); ok {
+			ordinal = n
+		}
+		// A recorded 0 is a refusal: the call runs, finds its decision and
+		// returns the error result without asking the ledger again.
+		slots[calls[i].ID] = ordinal
+	}
+	r.subagentSlots = slots
+}
+
+// takeSubagentSlot returns the fan-out slot for callID.
+//
+// A concurrent batch carries a decision made in request order (see
+// reserveSubagentSlots). A call that is not from such a batch — a sequential
+// batch, a direct call from a test — takes its slot here, where only one
+// caller exists and order is not a question.
+func (r *runner) takeSubagentSlot(callID string) (int, bool) {
+	if ordinal, reserved := r.subagentSlots[callID]; reserved {
+		return ordinal, ordinal > 0
+	}
+	return r.spec.Budget.TakeSubagent(r.spec.Policy.Subagents())
 }
 
 // childSpec builds the run for one sub-agent.
@@ -216,13 +288,10 @@ func (t *taskTool) runChild(env tools.Env, child Spec) (string, string, error) {
 		}
 	}
 
-	// The child's spend belongs to the turn even when it failed.
-	t.r.usage.InputTokens += usage.InputTokens
-	t.r.usage.OutputTokens += usage.OutputTokens
-	t.r.usage.CacheReadTokens += usage.CacheReadTokens
-	t.r.usage.CacheWriteTokens += usage.CacheWriteTokens
-	t.r.usage.CacheMissTokens += usage.CacheMissTokens
-	t.r.usage.ThoughtTokens += usage.ThoughtTokens
+	// The child's spend belongs to the turn even when it failed. Under the
+	// parent's usage lock: several children report from their own goroutines
+	// at the same time, and a bare `+=` lost one report's numbers.
+	t.r.addUsage(usage)
 
 	// The child's terminal event was swallowed, so close its reasoning block
 	// explicitly; otherwise the UI keeps a spinner with no body.

@@ -29,12 +29,17 @@ var emitTimeout = 30 * time.Second
 // the block open — which the UI renders as a spinner with no body, and which
 // the periodic flush persists as in_progress, so a reload adopts it too.
 type translator struct {
-	reasoningOpen bool
-	// reasoningParent is the id of the task call whose sub-agent opened the
-	// current reasoning block ("" for top-level). The close event must carry
-	// the same id, or the accumulator marks another parent's block done and
-	// this one keeps spinning.
-	reasoningParent string
+	// reasoningOpen holds the parents whose reasoning block is currently open
+	// ("" for top-level, a task call id for a sub-agent). The close event must
+	// carry the same parent id, or the accumulator marks another parent's
+	// block done and this one keeps spinning.
+	//
+	// A SET, not one slot: parallel sub-agents reason interleaved, and keeping
+	// a single open parent meant every switch closed the other's block and
+	// reopened a fresh one — each child's thinking arrived as a string of
+	// fragments. Each block is now closed only by its own parent's transition
+	// (text / tool call / EventReasoningDone).
+	reasoningOpen map[string]bool
 	// locale is the UI language the budget notice is written in. Empty falls
 	// back to the product default rather than emitting a raw message id.
 	locale string
@@ -57,14 +62,10 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		})
 
 	case agentcore.EventReasoning:
-		// Reasoning from a DIFFERENT parent means the previous block was never
-		// closed (a backend that interleaves parents). Close it before opening
-		// this one so neither block is left spinning.
-		if t.reasoningOpen && t.reasoningParent != ev.ParentToolCallID {
-			t.closeReasoning(t.reasoningParent, &out)
+		if t.reasoningOpen == nil {
+			t.reasoningOpen = make(map[string]bool, 2)
 		}
-		t.reasoningOpen = true
-		t.reasoningParent = ev.ParentToolCallID
+		t.reasoningOpen[ev.ParentToolCallID] = true
 		out = append(out, ai.StreamEvent{
 			Type:             "thinking",
 			Content:          ev.Reasoning,
@@ -267,15 +268,14 @@ func (t *translator) closeReasoningBefore(ev agentcore.Event, out *[]ai.StreamEv
 }
 
 // closeReasoning closes the reasoning block belonging to parent, if one is
-// open. It is a no-op when the open block belongs to another parent: with
-// concurrent sub-agents, one agent's completion must not mark another's block
-// done.
+// open. It is a no-op when that parent has no open block: with parallel
+// sub-agents every parent keeps its own block, so one agent's completion must
+// not mark another's done — and must not chop the other's stream either.
 func (t *translator) closeReasoning(parent string, out *[]ai.StreamEvent) {
-	if !t.reasoningOpen || t.reasoningParent != parent {
+	if !t.reasoningOpen[parent] {
 		return
 	}
-	t.reasoningOpen = false
-	t.reasoningParent = ""
+	delete(t.reasoningOpen, parent)
 	*out = append(*out, ai.StreamEvent{Type: "thinking_done", ParentToolCallID: parent})
 }
 

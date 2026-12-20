@@ -5988,6 +5988,8 @@ export default {
       toolPolicyMaxToolCallsDesc: '一次提问最多执行多少次工具调用。留空 = 不限制。',
       toolPolicyMaxSubagents: '每轮最多子任务',
       toolPolicyMaxSubagentsDesc: '一次提问最多派几个子任务干活。留空 = 不限制。',
+      toolPolicyMaxParallelSubagents: '同时最多子任务',
+      toolPolicyMaxParallelSubagentsDesc: '一次提问里最多几个子任务同时干活，超出的排队等着。留空 = 默认 {n} 个。',
       toolPolicyUnlimited: '不限',
       mcpAgentUnsupported: '该智能体不支持 MCP，配置不会生效',
       mcpAgentTransportUnsupported: '该智能体不支持 {transport} 型，这一项不会生效',

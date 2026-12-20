@@ -89,6 +89,14 @@ type ToolPolicy struct {
 	// right number depends on the work: a survey of ten files may want ten,
 	// while a chat agent may want none.
 	MaxSubagents int `json:"maxSubagents,omitempty"`
+	// MaxParallelSubagents bounds how many sub-agents run AT THE SAME TIME in
+	// one turn (0 = DefaultParallelSubagents). It is a different question from
+	// MaxSubagents: that one counts how many a turn may spawn in total and
+	// REFUSES the rest, this one caps how many run side by side and QUEUES the
+	// rest. The two are set separately because the reason for each is
+	// different — the total is about cost, the concurrency is about the
+	// provider's rate limit (every running sub-agent holds a model stream).
+	MaxParallelSubagents int `json:"maxParallelSubagents,omitempty"`
 	// BashTimeoutSec bounds one shell command (0 = DefaultBashTimeoutSec).
 	BashTimeoutSec int `json:"bashTimeoutSec,omitempty"`
 	// RestrictToWorkDir confines the file tools to the working directory.
@@ -184,6 +192,18 @@ const (
 	DefaultBashTimeoutSec = 120
 	// MaxBashTimeoutSec caps the per-command timeout a policy may request.
 	MaxBashTimeoutSec = 3600
+	// DefaultParallelSubagents is how many sub-agents run at once when the
+	// policy leaves MaxParallelSubagents empty.
+	//
+	// NOT unlimited, unlike the other budgets: those are ceilings a runaway
+	// loop hits and a real task rarely reaches; this one is a capability knob
+	// where the failure mode is immediate and external — every sub-agent in
+	// flight is its own model stream, so an unbounded fan-out turns a normal
+	// provider into a wall of 429s (and a retry only covers a call that has
+	// forwarded nothing yet, so a mid-stream refusal just kills that child).
+	// Four is enough to make a survey visibly parallel without a burst the
+	// provider would trip over.
+	DefaultParallelSubagents = 4
 )
 
 // ConfinesToWorkDir reports whether file paths are limited to the working
@@ -219,11 +239,12 @@ func (p ToolPolicy) Normalized() ToolPolicy {
 	}
 
 	out := ToolPolicy{
-		Allow:          []string{},
-		MaxRounds:      p.MaxRounds,
-		MaxToolCalls:   p.MaxToolCalls,
-		MaxSubagents:   p.MaxSubagents,
-		BashTimeoutSec: p.BashTimeoutSec,
+		Allow:                []string{},
+		MaxRounds:            p.MaxRounds,
+		MaxToolCalls:         p.MaxToolCalls,
+		MaxSubagents:         p.MaxSubagents,
+		MaxParallelSubagents: p.MaxParallelSubagents,
+		BashTimeoutSec:       p.BashTimeoutSec,
 		// Carried over, not defaulted: Normalized runs on every save and every
 		// load, so dropping it here would silently reset the switch to "off"
 		// the first time a user touched any other field on this panel.
@@ -242,6 +263,9 @@ func (p ToolPolicy) Normalized() ToolPolicy {
 	}
 	if out.MaxSubagents < 0 {
 		out.MaxSubagents = 0
+	}
+	if out.MaxParallelSubagents < 0 {
+		out.MaxParallelSubagents = 0
 	}
 	if out.BashTimeoutSec < 0 {
 		out.BashTimeoutSec = 0
@@ -268,6 +292,7 @@ func (p ToolPolicy) Equal(other ToolPolicy) bool {
 	return a.MaxRounds == b.MaxRounds &&
 		a.MaxToolCalls == b.MaxToolCalls &&
 		a.MaxSubagents == b.MaxSubagents &&
+		a.MaxParallelSubagents == b.MaxParallelSubagents &&
 		a.BashTimeoutSec == b.BashTimeoutSec &&
 		a.RestrictToWorkDir == b.RestrictToWorkDir
 }
@@ -319,6 +344,18 @@ func (p ToolPolicy) Subagents() int {
 	return p.MaxSubagents
 }
 
+// ParallelSubagents returns the effective concurrency ceiling for sub-agents.
+//
+// Zero means the DEFAULT (DefaultParallelSubagents), NOT unlimited like
+// Rounds/ToolCalls/Subagents: an unbounded fan-out is a rate limit waiting to
+// happen (see the constant). A caller that wants more sets a number.
+func (p ToolPolicy) ParallelSubagents() int {
+	if p.MaxParallelSubagents > 0 {
+		return p.MaxParallelSubagents
+	}
+	return DefaultParallelSubagents
+}
+
 // CommandTimeout returns the effective per-command timeout.
 func (p ToolPolicy) CommandTimeout() int {
 	if p.BashTimeoutSec > 0 {
@@ -341,6 +378,9 @@ func ValidateToolPolicy(p ToolPolicy) error {
 	}
 	if p.MaxSubagents < 0 {
 		return fmt.Errorf("tool policy: maxSubagents must not be negative")
+	}
+	if p.MaxParallelSubagents < 0 {
+		return fmt.Errorf("tool policy: maxParallelSubagents must not be negative")
 	}
 	if p.BashTimeoutSec < 0 || p.BashTimeoutSec > MaxBashTimeoutSec {
 		return fmt.Errorf("tool policy: bashTimeoutSec must be between 0 and %d", MaxBashTimeoutSec)

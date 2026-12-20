@@ -25,6 +25,9 @@ export interface ToolPolicy {
   maxToolCalls?: number
   /** Sub-agent budget per turn (0 = unlimited). */
   maxSubagents?: number
+  /** Sub-agents running at the same time (0 = server default, 4). The rest
+   *  of a batch waits for a slot instead of being refused. */
+  maxParallelSubagents?: number
   /** Per-command timeout in seconds (0 = server default). */
   bashTimeoutSec?: number
   /**

@@ -91,6 +91,27 @@ func TestToolPolicy_BudgetDefaults(t *testing.T) {
 	assert.Equal(t, 9, p.CommandTimeout())
 }
 
+// TestToolPolicy_ParallelSubagentsDefaultsToFour pins the one budget whose
+// zero value is NOT unlimited: parallel sub-agents are capped by default
+// because each one holds a model stream of its own, and an unbounded fan-out
+// is a rate limit waiting to happen. An explicit number wins.
+func TestToolPolicy_ParallelSubagentsDefaultsToFour(t *testing.T) {
+	assert.Equal(t, DefaultParallelSubagents, ToolPolicy{}.ParallelSubagents())
+	assert.Equal(t, 4, DefaultParallelSubagents)
+	assert.Equal(t, 1, ToolPolicy{MaxParallelSubagents: 1}.ParallelSubagents())
+	assert.Equal(t, 9, ToolPolicy{MaxParallelSubagents: 9}.ParallelSubagents())
+	// A negative value normalizes to the default, not to "no limit".
+	assert.Equal(t, DefaultParallelSubagents, ToolPolicy{MaxParallelSubagents: -3}.Normalized().ParallelSubagents())
+}
+
+// TestToolPolicy_MaxParallelSubagentsIsCarriedAndClamped pins the field the
+// same way MaxSubagents is pinned: Normalized runs on every save and load, so
+// a field it forgets to copy would silently reset on the next edit.
+func TestToolPolicy_MaxParallelSubagentsIsCarriedAndClamped(t *testing.T) {
+	assert.Equal(t, 6, ToolPolicy{MaxParallelSubagents: 6}.Normalized().MaxParallelSubagents)
+	assert.Equal(t, 0, ToolPolicy{MaxParallelSubagents: -1}.Normalized().MaxParallelSubagents)
+}
+
 // TestToolPolicy_MaxSubagentsIsCarriedAndClamped pins the field that makes the
 // sub-agent fan-out a setting rather than a constant: Normalized runs on every
 // save and load, so a field it forgets to copy would silently reset to
@@ -116,6 +137,7 @@ func TestToolPolicy_ValidateRejectsNegativeBudgets(t *testing.T) {
 	assert.Error(t, ValidateToolPolicy(ToolPolicy{MaxRounds: -1}))
 	assert.Error(t, ValidateToolPolicy(ToolPolicy{MaxToolCalls: -1}))
 	assert.Error(t, ValidateToolPolicy(ToolPolicy{MaxSubagents: -1}))
+	assert.Error(t, ValidateToolPolicy(ToolPolicy{MaxParallelSubagents: -1}))
 	assert.Error(t, ValidateToolPolicy(ToolPolicy{BashTimeoutSec: MaxBashTimeoutSec + 1}))
 }
 
@@ -266,6 +288,7 @@ func TestToolPolicy_Equal(t *testing.T) {
 	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapFSRead}, MaxRounds: 3}), "different grant")
 	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3, MaxToolCalls: 1}), "different tool budget")
 	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3, MaxSubagents: 1}), "different subagent budget")
+	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3, MaxParallelSubagents: 2}), "different parallel subagent budget")
 	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3, BashTimeoutSec: 10}), "different bash timeout")
 	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3, RestrictToWorkDir: true}), "different work-dir switch")
 }

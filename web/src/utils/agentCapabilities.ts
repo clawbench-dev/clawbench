@@ -14,6 +14,17 @@ export const CAP_FS_READ = 'fs.read'
 export const CAP_FS_WRITE = 'fs.write'
 export const CAP_EXEC = 'exec'
 
+/**
+ * Sub-agents running at the same time when the agent's `maxParallelSubagents`
+ * is left empty. Mirrors `model.DefaultParallelSubagents` on the server.
+ *
+ * The settings field reads it for its placeholder AND its description, so the
+ * number the user is shown can only change in one place — the previous
+ * hard-coded "4" in the template would have kept promising 4 after the server
+ * default moved.
+ */
+export const DEFAULT_PARALLEL_SUBAGENTS = 4
+
 export interface ToolPolicyLike {
   allow?: string[]
 }

@@ -5973,6 +5973,8 @@ export default {
       toolPolicyMaxToolCallsDesc: 'How many tool calls one turn may run. Empty = unlimited.',
       toolPolicyMaxSubagents: 'Sub-agents per turn',
       toolPolicyMaxSubagentsDesc: 'How many sub-agents one turn may spawn. Empty = unlimited.',
+      toolPolicyMaxParallelSubagents: 'Sub-agents at once',
+      toolPolicyMaxParallelSubagentsDesc: 'How many sub-agents run at the same time in one turn; the rest wait their turn. Empty = {n}.',
       toolPolicyUnlimited: 'Unlimited',
       mcpAgentUnsupported: 'This agent does not support MCP; the configuration will not take effect',
       mcpAgentTransportUnsupported: 'This agent does not support {transport}; this entry will not take effect',

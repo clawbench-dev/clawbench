@@ -10,9 +10,9 @@ import "sync"
 // instead of binding. Rounds and tool calls are counted here, and the
 // sub-agent cap lives here too so a child cannot reset it.
 //
-// The mutex is for the future (parallel sub-agents). The current loop is
-// sequential, but a shared struct without one would be a trap the first time
-// someone adds concurrency.
+// The mutex is not a formality: parallel sub-agents call these from their own
+// goroutines against ONE shared ledger, so every read-modify-write here has to
+// be a single locked step.
 type TurnBudget struct {
 	mu        sync.Mutex
 	rounds    int
@@ -23,7 +23,33 @@ type TurnBudget struct {
 // NewTurnBudget creates an empty ledger.
 func NewTurnBudget() *TurnBudget { return &TurnBudget{} }
 
-// AddRound counts one model round and returns its 1-based ordinal.
+// TakeRound reserves one model round and returns its 1-based ordinal. It
+// reports false when the cap is reached (a limit of zero means unlimited).
+//
+// The check and the increment share one lock because parallel sub-agents call
+// this from their own goroutines against the same ledger: a separate "is the
+// cap spent?" read followed by AddRound lets every child in flight pass the
+// check and overshoot MaxRounds. Same reasoning as TakeToolCall.
+//
+// The ordinal is also the tool-call id prefix for gateways that omit ids (see
+// roundAccumulator.result), so sharing it keeps parent and child ids from
+// colliding.
+func (b *TurnBudget) TakeRound(limit int) (int, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if limit > 0 && b.rounds >= limit {
+		return 0, false
+	}
+	b.rounds++
+	return b.rounds, true
+}
+
+// AddRound counts one model round and returns its 1-based ordinal, ignoring
+// any cap.
+//
+// Only for the rounds that run ABOVE the cap by design: the hand-off round that
+// closes a budget-stopped turn, and the round that answers a message injected
+// mid-turn. Everything on the normal path reserves through TakeRound.
 //
 // The ordinal is also the tool-call id prefix for gateways that omit ids (see
 // roundAccumulator.result), so sharing it keeps parent and child ids from

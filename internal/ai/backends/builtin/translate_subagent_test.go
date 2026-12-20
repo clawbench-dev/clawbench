@@ -68,14 +68,31 @@ func TestTranslate_ReasoningDoneClosesOnlyItsParent(t *testing.T) {
 	}
 }
 
-// TestTranslate_NewParentClosesTheOldOne pins the interleaving case: a backend
-// that starts another parent's reasoning without closing the previous block
-// must not leave the first block spinning forever.
-func TestTranslate_NewParentClosesTheOldOne(t *testing.T) {
+// TestTranslate_NewParentKeepsBothBlocksOpen pins the parallel-sub-agent case:
+// two children reason interleaved, and each keeps its OWN open block. The old
+// single-slot state closed the other parent's block on every switch, so each
+// child's thinking arrived as a string of fragments.
+func TestTranslate_NewParentKeepsBothBlocksOpen(t *testing.T) {
 	tr := &translator{}
 	tr.translate(agentcore.Event{Kind: agentcore.EventReasoning, Reasoning: "p1", ParentToolCallID: "p1"})
 	got := tr.translate(agentcore.Event{Kind: agentcore.EventReasoning, Reasoning: "p2", ParentToolCallID: "p2"})
-	if len(got) != 2 || got[0].Type != "thinking_done" || got[0].ParentToolCallID != "p1" || got[1].Type != "thinking" {
-		t.Fatalf("expected p1's close then p2's thinking, got %+v", got)
+	if len(got) != 1 || got[0].Type != "thinking" || got[0].ParentToolCallID != "p2" {
+		t.Fatalf("p2's thinking must open without closing p1's block, got %+v", got)
+	}
+
+	// p1's next reasoning continues its own block (still open, so no new
+	// thinking_done either).
+	if got := tr.translate(agentcore.Event{Kind: agentcore.EventReasoning, Reasoning: "p1 again", ParentToolCallID: "p1"}); len(got) != 1 || got[0].Type != "thinking" {
+		t.Fatalf("p1's next reasoning must not emit a close, got %+v", got)
+	}
+
+	// p1 finishing closes only p1; p2's block stays open.
+	closed := tr.translate(agentcore.Event{Kind: agentcore.EventReasoningDone, ParentToolCallID: "p1"})
+	if len(closed) != 1 || closed[0].Type != "thinking_done" || closed[0].ParentToolCallID != "p1" {
+		t.Fatalf("expected a thinking_done for p1 only, got %+v", closed)
+	}
+	p2 := tr.translate(agentcore.Event{Kind: agentcore.EventText, Text: "p2 answer", ParentToolCallID: "p2"})
+	if len(p2) != 2 || p2[0].Type != "thinking_done" || p2[0].ParentToolCallID != "p2" || p2[1].Type != "content" {
+		t.Fatalf("p2's own text must close p2 first, got %+v", p2)
 	}
 }
