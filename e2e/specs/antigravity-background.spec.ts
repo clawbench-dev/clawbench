@@ -30,9 +30,26 @@ for (const scenario of scenarios) {
       expect(sessionId).toBeTruthy()
       const chat = `/api/ai/chat?session_id=${sessionId}`
       expect((await send('POST', chat, { agentId, message: 'Run the background command' })).ok).toBeTruthy()
-      await expect.poll(async () => (await send('POST', '/api/ai/permission/respond', {
-        sessionId, toolCallId: scenario.permission, optionId: 'once',
-      })).status).toBe(200)
+      // The late `session/request_permission` becomes a confirm card waiting on
+      // the session (internal/ai/acp_client.go → RequestPermission) — it is no
+      // longer answered through a dedicated endpoint. Poll until the card is
+      // there, then answer it the way the dialog does.
+      const pendingCards = async (): Promise<Array<{ cardId: string; tag: string }>> => {
+        const resp = await projectApiFetch(`/api/cards/pending?session_id=${sessionId}`)
+        const data = await resp.json()
+        return (data.cards || []) as Array<{ cardId: string; tag: string }>
+      }
+      await expect.poll(async () => (await pendingCards()).length).toBeGreaterThan(0)
+      const card = (await pendingCards()).find((c) => c.tag === 'confirm')
+      expect(card).toBeTruthy()
+      // A permission card's id is "perm_" + the agent's tool call id.
+      expect(card!.cardId).toBe(`perm_${scenario.permission}`)
+      // The fixture sends exactly one option ("once"); answering it is the
+      // card's single "decision" answer.
+      const answered = await send('POST', '/api/cards/answer', {
+        sessionId, cardId: card!.cardId, answers: [{ id: 'decision', selected: ['once'] }],
+      })
+      expect(answered.status).toBe(200)
       await expect.poll(async () => {
         const { messages } = await (await projectApiFetch(chat)).json()
         return messages.filter((m: { role: string }) => m.role === 'assistant')
