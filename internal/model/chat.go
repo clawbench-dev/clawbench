@@ -409,6 +409,29 @@ type ContentBlock struct {
 	// built-in agent, which runs batches sequentially; the card is painted as
 	// waiting, not as running. Cleared by the frame that starts the call.
 	Queued bool `json:"queued,omitempty"`
+	// CardPresentation overrides the presentation of the card's declaration
+	// (inline | expand | dialog). Only set on card blocks.
+	CardPresentation string `json:"presentation,omitempty"`
+	// CardState is the lifecycle of an answerable card block: "" (not
+	// applicable), "open", "settled", "expired" or "cancelled".
+	CardState string `json:"state,omitempty"`
+	// CardChannel says where an answer to the card goes: record | message |
+	// waiter. Only set on answerable card blocks.
+	CardChannel string `json:"channel,omitempty"`
+	// CardExpiresAt is an optional epoch-millisecond deadline for an open card.
+	CardExpiresAt int64 `json:"expires_at,omitempty"`
+	// CardAnswers is the recorded answer of an answerable card. It is never
+	// written into the stored block; history assembly fills it in from the
+	// card_settlements table.
+	CardAnswers []CardAnswer `json:"answers,omitempty"`
+}
+
+// CardAnswer is one item of a card's answer batch: the question id, the chosen
+// option labels (ask) or ids (confirm), and optional free text.
+type CardAnswer struct {
+	ID       string   `json:"id"`
+	Selected []string `json:"selected"`
+	Custom   string   `json:"custom,omitempty"`
 }
 
 // randRead is the entropy source for GenerateThinkingID, as a package-level

@@ -1,5 +1,7 @@
 package ws
 
+import "clawbench/internal/model"
+
 // MessageTypeEvent is the type field for event messages sent from server to client.
 const MessageTypeEvent = "event"
 
@@ -54,6 +56,18 @@ type SessionUpdateData struct {
 	// opening the session at its bottom — the preview walk skips messages with
 	// no text, so "the newest assistant row" is not always the one described.
 	MessageID int64 `json:"message_id,omitempty"`
+}
+
+// CardUpdateData is the data payload for "card_update" events: one answerable
+// card changed state (settled / expired / cancelled). Clients refresh the
+// block's state and, for a dialog card, open or close the overlay.
+type CardUpdateData struct {
+	SessionID string             `json:"session_id"`
+	CardID    string             `json:"card_id"`
+	Tag       string             `json:"tag,omitempty"`
+	Title     string             `json:"title,omitempty"`
+	State     string             `json:"state"` // settled | expired | cancelled
+	Answers   []model.CardAnswer `json:"answers,omitempty"`
 }
 
 // SessionTitleUpdateData is the data payload for "session_title_update" events.

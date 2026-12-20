@@ -19,7 +19,6 @@ internal/service/agent_switch_backend.go
 internal/service/agent_takeover.go
 internal/service/btw.go
 internal/service/builtin_history.go
-internal/service/card_decisions.go
 internal/service/chat_preview.go
 internal/service/chat_request.go
 internal/service/data_changed.go

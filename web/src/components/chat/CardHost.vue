@@ -41,7 +41,6 @@ import { useI18n } from 'vue-i18n'
 import { useUiScale } from '@/composables/useUiScale'
 import { isDarkTheme } from '@/utils/themeMeta'
 import { renderersEpoch, renderersLoaded, getCardSpec, loadRenderers } from '@/utils/renderers'
-import { invalidateCardDecisions } from '@/utils/cardDecisions'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { cardHasCapability, createCardCapabilities } from '@/utils/cardCapabilities'
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
@@ -237,7 +236,6 @@ async function act(verb: string, payload?: Record<string, unknown>): Promise<voi
     }),
   })
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-  invalidateCardDecisions(props.sessionId)
 }
 
 

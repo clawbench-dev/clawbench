@@ -1,0 +1,287 @@
+package cardkit
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// parseExample extracts the JSON object out of a FormatExample fence.
+func parseExampleData(t *testing.T, spec Spec) map[string]any {
+	t.Helper()
+	example := FormatExample(spec)
+	body := strings.TrimSuffix(strings.TrimPrefix(example, "```"+FenceLanguage+"\n"), "\n```")
+	if body == example {
+		t.Fatalf("example is not a %s fence: %q", FenceLanguage, example)
+	}
+	var obj struct {
+		Card string         `json:"card"`
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &obj); err != nil {
+		t.Fatalf("example body is not JSON: %v", err)
+	}
+	if obj.Card != spec.Tag {
+		t.Fatalf("example card = %q, want %q", obj.Card, spec.Tag)
+	}
+	return obj.Data
+}
+
+// Every built-in spec's FormatExample must be a block its OWN payload checker
+// accepts — a prompt teaching a shape the platform then refuses is worse than
+// no prompt. (A platform-authored card is checked by its validator directly:
+// Extract refuses model fences for it by design.)
+func TestBuiltinExamplesAreValid(t *testing.T) {
+	for _, tag := range []string{"scheduled-task", "ask", "confirm"} {
+		spec, ok := Get(tag)
+		if !ok {
+			t.Fatalf("built-in %q is not registered", tag)
+		}
+		data := parseExampleData(t, spec)
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			t.Fatal(err)
+		}
+		if _, reason := validateData(spec, obj); reason != "" {
+			t.Fatalf("%s: its own example did not validate: reason=%s", tag, reason)
+		}
+	}
+}
+
+func TestAskCardParsesFromFence(t *testing.T) {
+	payload := `{"card":"ask","data":{"questions":[{"header":"方案选择","question":"你选哪种？","options":[{"label":"A"},{"label":"B","description":"第二个"}]}]}}`
+	ms := Extract(block(payload))
+	if len(ms) != 1 || !ms[0].Parsed {
+		t.Fatalf("ask block was not parsed: %+v", ms)
+	}
+	if ms[0].Tag != "ask" || ms[0].Text != "等待你的回答" {
+		t.Fatalf("match = %+v", ms[0])
+	}
+	qs := answerMapSlice(ms[0].Attrs["questions"])
+	if len(qs) != 1 || qs[0]["id"] != "q1" || qs[0]["question"] != "你选哪种？" {
+		t.Fatalf("questions = %+v", qs)
+	}
+}
+
+func TestAskPayloadRejections(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+		reason  string
+	}{
+		{"missing questions", `{"card":"ask","data":{}}`, ReasonMissingAttr},
+		{"empty questions", `{"card":"ask","data":{"questions":[]}}`, ReasonBadAttribute},
+		{"unknown top key", `{"card":"ask","data":{"questions":[{"question":"Q"}],"extra":1}}`, ReasonBadAttribute},
+		{"missing question text", `{"card":"ask","data":{"questions":[{"header":"H"}]}}`, ReasonMissingAttr},
+		{"blank question text", `{"card":"ask","data":{"questions":[{"question":"  "}]}}`, ReasonMissingAttr},
+		{"unknown question key", `{"card":"ask","data":{"questions":[{"question":"Q","foo":1}]}}`, ReasonBadAttribute},
+		{"duplicate ids", `{"card":"ask","data":{"questions":[{"id":"a","question":"Q1"},{"id":"a","question":"Q2"}]}}`, ReasonBadAttribute},
+		{"option without label", `{"card":"ask","data":{"questions":[{"question":"Q","options":[{"description":"d"}]}]}}`, ReasonMissingAttr},
+		{"duplicate option label", `{"card":"ask","data":{"questions":[{"question":"Q","options":[{"label":"A"},{"label":"A"}]}]}}`, ReasonBadAttribute},
+		{"empty option list", `{"card":"ask","data":{"questions":[{"question":"Q","options":[]}]}}`, ReasonBadAttribute},
+		{"multiSelect not bool", `{"card":"ask","data":{"questions":[{"question":"Q","multiSelect":"yes"}]}}`, ReasonBadAttribute},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ms := Extract(block(c.payload))
+			if len(ms) != 1 || ms[0].Parsed || ms[0].Reason != c.reason {
+				t.Fatalf("Extract = %+v, want unparsed with reason %q", ms, c.reason)
+			}
+		})
+	}
+}
+
+// A confirm card is platform-only: a fence naming it is refused, so a model
+// cannot ask itself "may I proceed?" and then proceed.
+func TestConfirmCardRefusedFromFence(t *testing.T) {
+	payload := `{"card":"confirm","data":{"title":"删除任务","options":[{"id":"allow","label":"允许"},{"id":"deny","label":"拒绝"}]}}`
+	ms := Extract(block(payload))
+	if len(ms) != 1 || ms[0].Parsed {
+		t.Fatalf("a model-written confirm card must be refused: %+v", ms)
+	}
+	if ms[0].Reason != ReasonPlatformOnly {
+		t.Fatalf("reason = %q, want %q", ms[0].Reason, ReasonPlatformOnly)
+	}
+}
+
+func TestConfirmPayloadDirect(t *testing.T) {
+	raw := map[string]json.RawMessage{
+		"title":  []byte(`"删除任务"`),
+		"detail": []byte(`"任务「每日备份」"`),
+		"options": []byte(`[{"id":"allow","label":"允许","kind":"allow_once"},
+			{"id":"deny","label":"拒绝","kind":"reject_once"}]`),
+	}
+	attrs, reason := validateConfirmPayload(raw)
+	if reason != "" {
+		t.Fatalf("valid payload refused: %s", reason)
+	}
+	if attrs["title"] != "删除任务" {
+		t.Fatalf("attrs = %+v", attrs)
+	}
+	if got := answerMapSlice(attrs["options"]); len(got) != 2 || got[0]["id"] != "allow" {
+		t.Fatalf("options = %+v", attrs["options"])
+	}
+
+	bad := []struct {
+		name   string
+		raw    string
+		reason string
+	}{
+		{"missing title", `{"options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}`, ReasonMissingAttr},
+		{"one option", `{"title":"T","options":[{"id":"a","label":"A"}]}`, ReasonBadAttribute},
+		{"duplicate option id", `{"title":"T","options":[{"id":"a","label":"A"},{"id":"a","label":"B"}]}`, ReasonBadAttribute},
+		{"unknown kind", `{"title":"T","options":[{"id":"a","label":"A","kind":"maybe"},{"id":"b","label":"B"}]}`, ReasonBadAttribute},
+		{"unknown key", `{"title":"T","x":1,"options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}`, ReasonBadAttribute},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(c.raw), &obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, reason := validateConfirmPayload(obj); reason != c.reason {
+				t.Fatalf("reason = %q, want %q", reason, c.reason)
+			}
+		})
+	}
+}
+
+// askCardData builds the validated payload an ask block carries.
+func askCardData(t *testing.T) map[string]any {
+	t.Helper()
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{"questions":[
+		{"id":"color","question":"选颜色","options":[{"label":"红"},{"label":"蓝"}]},
+		{"id":"sides","question":"配菜（可多选）","multiSelect":true,"options":[{"label":"薯条"},{"label":"沙拉"}]},
+		{"id":"note","question":"还有什么要求？"}
+	]}`), &obj); err != nil {
+		t.Fatal(err)
+	}
+	attrs, reason := validateAskPayload(obj)
+	if reason != "" {
+		t.Fatalf("ask payload refused: %s", reason)
+	}
+	return attrs
+}
+
+func TestValidateAskAnswers(t *testing.T) {
+	spec, _ := Get("ask")
+	data := askCardData(t)
+
+	ok := []Answer{
+		{ID: "color", Selected: []string{"红"}},
+		{ID: "sides", Selected: []string{"薯条", "沙拉"}},
+		{ID: "note", Custom: "少放盐"},
+	}
+	out, err := ValidateAnswers(spec, data, ok)
+	if err != nil {
+		t.Fatalf("valid answers refused: %v", err)
+	}
+	if len(out) != 3 || out[0].ID != "color" || out[2].Custom != "少放盐" {
+		t.Fatalf("normalised = %+v", out)
+	}
+
+	// Skipped question (empty selection, no custom) is a legitimate answer.
+	if _, err := ValidateAnswers(spec, data, []Answer{
+		{ID: "color"}, {ID: "sides"}, {ID: "note"},
+	}); err != nil {
+		t.Fatalf("a skipped batch must be accepted: %v", err)
+	}
+
+	bad := []struct {
+		name string
+		in   []Answer
+	}{
+		{"missing one", []Answer{{ID: "color", Selected: []string{"红"}}, {ID: "sides"}}},
+		{"duplicate id", []Answer{{ID: "color"}, {ID: "color"}, {ID: "sides"}, {ID: "note"}}},
+		{"unknown id", []Answer{{ID: "color"}, {ID: "sides"}, {ID: "note"}, {ID: "extra"}}},
+		{"unknown option", []Answer{{ID: "color", Selected: []string{"绿"}}, {ID: "sides"}, {ID: "note"}}},
+		{"two on single-select", []Answer{{ID: "color", Selected: []string{"红", "蓝"}}, {ID: "sides"}, {ID: "note"}}},
+		{"custom plus selection on single-select", []Answer{{ID: "color", Selected: []string{"红"}, Custom: "x"}, {ID: "sides"}, {ID: "note"}}},
+		{"selection on a free-text question", []Answer{{ID: "color"}, {ID: "sides"}, {ID: "note", Selected: []string{"x"}}}},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := ValidateAnswers(spec, data, c.in); err == nil {
+				t.Fatalf("answers %+v were accepted", c.in)
+			}
+		})
+	}
+}
+
+func TestValidateConfirmAnswers(t *testing.T) {
+	spec, _ := Get("confirm")
+	data := map[string]any{"options": []any{
+		map[string]any{"id": "allow", "label": "允许"},
+		map[string]any{"id": "deny", "label": "拒绝"},
+	}}
+	out, err := ValidateAnswers(spec, data, []Answer{{ID: "decision", Selected: []string{"allow"}}})
+	if err != nil || len(out) != 1 || out[0].Selected[0] != "allow" {
+		t.Fatalf("valid confirm answer refused: %+v, %v", out, err)
+	}
+	bad := []struct {
+		name string
+		in   []Answer
+	}{
+		{"no answer", nil},
+		{"wrong id", []Answer{{ID: "other", Selected: []string{"allow"}}}},
+		{"two options", []Answer{{ID: "decision", Selected: []string{"allow", "deny"}}}},
+		{"no selection", []Answer{{ID: "decision"}}},
+		{"unknown option", []Answer{{ID: "decision", Selected: []string{"maybe"}}}},
+		{"free text", []Answer{{ID: "decision", Selected: []string{"allow"}, Custom: "x"}}},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := ValidateAnswers(spec, data, c.in); err == nil {
+				t.Fatalf("answers %+v were accepted", c.in)
+			}
+		})
+	}
+}
+
+func TestSpecAuthoredAndChannelRules(t *testing.T) {
+	base := func() Spec {
+		s := minimal("task", "a")
+		return s
+	}
+	cases := []struct {
+		name string
+		spec Spec
+		want string
+	}{
+		{"answerable without channel", func() Spec { s := base(); s.Answerable = true; return s }(), "must declare a channel"},
+		{"channel without answerable", func() Spec { s := base(); s.Channel = ChannelMessage; return s }(), "requires answerable"},
+		{"bad channel", func() Spec { s := base(); s.Answerable = true; s.Channel = "magic"; return s }(), "channel"},
+		{"bad authored", func() Spec { s := base(); s.Authored = "robot"; return s }(), "authored"},
+		{"dialog presentation accepted", func() Spec {
+			s := base()
+			s.Presentation = "dialog"
+			return s
+		}(), ""},
+		{"platform card needs no prompt", func() Spec {
+			s := base()
+			s.Authored = AuthoredPlatform
+			s.Prompt = ""
+			s.PromptScope = ""
+			return s
+		}(), ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := Validate(c.spec)
+			if c.want == "" {
+				if err != nil {
+					t.Fatalf("Validate = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("Validate = %v, want error containing %q", err, c.want)
+			}
+		})
+	}
+}

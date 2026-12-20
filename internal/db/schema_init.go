@@ -130,6 +130,7 @@ const (
 	migForgeEventKeys       = "2026-12-19_forge_event_kind_scoped_keys"
 	migLegacyFilesColumn    = "2026-12-19_normalize_legacy_files_column"
 	migLiveNoteArtifactSt   = "2026-12-19_backfill_live_notes_artifacts"
+	migCardSettlements      = "2026-12-20_card_settlements"
 )
 
 func ensureSchemaMigrationsTable() error {
@@ -1055,22 +1056,31 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 		CREATE INDEX IF NOT EXISTS idx_pending_created ON pending_events(created_at);
 
-		-- Card decisions: the latest action a user took on one card. The next
-		-- model request carries every undelivered decision as a status notice,
-		-- then marks it delivered.
-		CREATE TABLE IF NOT EXISTS card_decisions (
+		-- Card settlements: the outcome of a user's interaction with a card.
+		--   kind='answer'  — the structured answer to an answerable card
+		--                   (ask / confirm). First write wins; answers holds the
+		--                   JSON batch; state is settled / expired / cancelled.
+		--   kind='action'  — the latest action on a content card (dismiss /
+		--                   complete / reopen). verb is the action verb; later
+		--                   actions replace the row.
+		-- The next model request carries every undelivered row as a status
+		-- notice, then marks it delivered.
+		CREATE TABLE IF NOT EXISTS card_settlements (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,
 			card_id TEXT NOT NULL,
-			action TEXT NOT NULL,
+			tag TEXT NOT NULL DEFAULT '',
+			kind TEXT NOT NULL,
+			state TEXT NOT NULL DEFAULT 'settled',
+			verb TEXT NOT NULL DEFAULT '',
+			answers TEXT NOT NULL DEFAULT '',
 			title TEXT NOT NULL DEFAULT '',
-			phase TEXT NOT NULL,
 			data TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			notified_at DATETIME
 		);
-		CREATE UNIQUE INDEX IF NOT EXISTS idx_card_decision_card ON card_decisions(session_id, card_id);
-		CREATE INDEX IF NOT EXISTS idx_card_decision_pending ON card_decisions(session_id, notified_at);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_card_settlement_card ON card_settlements(session_id, card_id);
+		CREATE INDEX IF NOT EXISTS idx_card_settlement_pending ON card_settlements(session_id, notified_at);
 
 		-- DingTalk subscriber management (added 2026-07)
 		CREATE TABLE IF NOT EXISTS dingtalk_subscribers (

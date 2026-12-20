@@ -40,11 +40,6 @@ vi.mock('@/utils/cardModule', () => ({
   },
 }))
 
-vi.mock('@/utils/cardDecisions', () => ({
-  loadCardDecisions: () => Promise.resolve({}),
-  invalidateCardDecisions: vi.fn(),
-}))
-
 vi.mock('@/composables/useUiScale', () => ({
   useUiScale: () => ({ value: 1 }),
 }))

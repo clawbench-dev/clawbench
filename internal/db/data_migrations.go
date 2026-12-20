@@ -53,6 +53,9 @@ var dataMigrations = []namedDataMigration{
 	// 把任务的事件订阅从「裸写法」（opened）改成带种类的新写法
 	// （issue.opened / pr.opened）；"pr.pipeline_done" 改回裸键。
 	{migForgeEventKeys, MigrateForgeEventKeys},
+	// 把 card_decisions 的旧动作行搬进 card_settlements（kind='action'），删旧表。
+	// 排在最后：它只碰卡片的表，与其他迁移无依赖。
+	{migCardSettlements, MigrateCardSettlements},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

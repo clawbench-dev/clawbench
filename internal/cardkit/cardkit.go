@@ -51,6 +51,11 @@ const (
 	// writes min: 1, a count writes min: 0). A bare number with no bounds takes
 	// any integer.
 	AttrNumber AttrType = "number"
+	// AttrJSON is a structured JSON value (an object or an array). The generic
+	// rule only checks that it is present and valid JSON; the card's own
+	// built-in validator (Spec.payloadValidate) checks its inner shape. Used by
+	// the platform's answerable cards (ask questions, confirm options).
+	AttrJSON AttrType = "json"
 )
 
 // Attr declares one attribute a card tag must/may carry.
@@ -105,6 +110,19 @@ type Spec struct {
 	// Version changes when the module file changes, so the browser can bust its
 	// module cache instead of running yesterday's code.
 	Version string `json:"version,omitempty"`
+	// Authored says who may produce this card: AuthoredModel (the default) is
+	// a card the model writes as a cb-card fence; AuthoredPlatform is a card
+	// only the platform may plant, and a fence naming it is refused
+	// (ReasonPlatformOnly) so a model cannot ask itself a question.
+	Authored string `json:"authored,omitempty"`
+	// Answerable marks a card that asks the user for an answer: its block stays
+	// open until it is settled, expired or cancelled.
+	Answerable bool `json:"answerable,omitempty"`
+	// Channel is where an answer to the card goes: record (write the
+	// settlement only), message (turn the answer into a user message) or
+	// waiter (wake the pending request that is blocked on it). Required when
+	// Answerable is true.
+	Channel string `json:"channel,omitempty"`
 
 	// Prompt is the instruction fragment injected into the agent prompt.
 	// It is server-side only and never sent to the browser.
@@ -112,7 +130,36 @@ type Spec struct {
 	// PromptScope says where Prompt is injected: "always", or
 	// "command:<name>" for an on-demand command such as /cb-task.
 	PromptScope string `json:"-"`
+
+	// payloadValidate is a built-in tag's strict payload checker: for a card
+	// whose data is a nested JSON structure an attribute list cannot express
+	// (the ask questions / confirm options). Nil for ordinary declaration-driven
+	// cards, which go through validateData.
+	payloadValidate func(data map[string]json.RawMessage) (map[string]any, string)
+	// payloadExample is the built-in card's canonical example JSON object, used
+	// by FormatExample instead of synthesising one from the attribute list.
+	payloadExample string
 }
+
+// Values of Spec.Authored.
+const (
+	// AuthoredModel (the default) lets the model write this card as a cb-card
+	// fence.
+	AuthoredModel = "model"
+	// AuthoredPlatform marks a card only the platform may plant.
+	AuthoredPlatform = "platform"
+)
+
+// Values of Spec.Channel.
+const (
+	// ChannelRecord writes the settlement and nothing else; the model sees a
+	// receipt on its next turn.
+	ChannelRecord = "record"
+	// ChannelMessage also sends the answer as a user message.
+	ChannelMessage = "message"
+	// ChannelWaiter wakes the pending request that is blocked on the answer.
+	ChannelWaiter = "waiter"
+)
 
 var (
 	mu    sync.RWMutex
@@ -160,8 +207,48 @@ func buildBuiltinSpecs() map[string]Spec {
 		Presentation: "inline",
 	}
 	scheduledTask.Prompt = "输出定时任务卡片块（把 id 换成实际的任务 id）：\n" + FormatExample(scheduledTask)
+
+	// The model's question card: the whole "ask the user" interaction is a card
+	// the model writes, no longer a fake tool call. Its payload is checked by
+	// its own strict validator because the shape (questions[]) is nested JSON
+	// that the attribute table cannot express.
+	askCard := Spec{
+		Tag:          "ask",
+		App:          BuiltinApp,
+		Title:        "提问",
+		Fallback:     "等待你的回答",
+		Icon:         "ask",
+		Presentation: "inline",
+		Authored:     AuthoredModel,
+		Answerable:   true,
+		Channel:      ChannelMessage,
+		PromptScope:  "always",
+	}
+	askCard.payloadValidate = validateAskPayload
+	askCard.payloadExample = `{"card":"ask","data":{"questions":[{"id":"q1","header":"方案选择","question":"你更倾向哪种实现方式？","multiSelect":false,"options":[{"label":"方案 A","description":"快但不够安全"},{"label":"方案 B","description":"安全但慢"}]}]}}`
+	askCard.Prompt = "要给用户选项或确认时，在回答里写一张 ask 卡片块（questions 里每题给 id、question 与 label/description 的 options）：\n" + FormatExample(askCard)
+
+	// The platform's confirmation card (a blocking tool call, an ACP permission
+	// request): only the platform can plant it — a model writing a confirm fence
+	// is refused, otherwise it could ask itself "may I proceed?" and proceed.
+	confirmCard := Spec{
+		Tag:          "confirm",
+		App:          BuiltinApp,
+		Title:        "需确认",
+		Fallback:     "需要你确认",
+		Icon:         "confirm",
+		Presentation: "dialog",
+		Authored:     AuthoredPlatform,
+		Answerable:   true,
+		Channel:      ChannelWaiter,
+	}
+	confirmCard.payloadValidate = validateConfirmPayload
+	confirmCard.payloadExample = `{"card":"confirm","data":{"title":"删除任务","detail":"任务「每日备份」每天 18:00","options":[{"id":"allow","label":"允许","kind":"allow_once"},{"id":"deny","label":"拒绝","kind":"reject_once"}]}}`
+
 	return map[string]Spec{
 		scheduledTask.Tag: scheduledTask,
+		askCard.Tag:       askCard,
+		confirmCard.Tag:   confirmCard,
 	}
 }
 
@@ -308,9 +395,25 @@ func (s Spec) validate() error {
 		return fmt.Errorf("card %q: kind %q is invalid", s.Tag, s.Kind)
 	}
 	switch s.Presentation {
-	case "", "inline", "expand":
+	case "", "inline", "expand", "dialog":
 	default:
-		return fmt.Errorf("card %q: presentation %q is invalid (use \"inline\" or \"expand\")", s.Tag, s.Presentation)
+		return fmt.Errorf("card %q: presentation %q is invalid (use \"inline\", \"expand\" or \"dialog\")", s.Tag, s.Presentation)
+	}
+	switch s.Authored {
+	case "", AuthoredModel, AuthoredPlatform:
+	default:
+		return fmt.Errorf("card %q: authored %q is invalid (use \"model\" or \"platform\")", s.Tag, s.Authored)
+	}
+	switch s.Channel {
+	case "", ChannelRecord, ChannelMessage, ChannelWaiter:
+	default:
+		return fmt.Errorf("card %q: channel %q is invalid (use \"record\", \"message\" or \"waiter\")", s.Tag, s.Channel)
+	}
+	if s.Answerable && s.Channel == "" {
+		return fmt.Errorf("card %q: an answerable card must declare a channel", s.Tag)
+	}
+	if !s.Answerable && s.Channel != "" {
+		return fmt.Errorf("card %q: channel %q requires answerable", s.Tag, s.Channel)
 	}
 	return nil
 }
@@ -321,10 +424,16 @@ func (s Spec) validateRequired() error {
 	if strings.TrimSpace(s.App) == "" {
 		return fmt.Errorf("card %q: app is required", s.Tag)
 	}
-	if strings.TrimSpace(s.Prompt) == "" {
-		return fmt.Errorf("card %q: prompt is required", s.Tag)
-	}
-	if !validScope(s.PromptScope) {
+	// A platform-authored card needs no prompt: the model must never be taught
+	// to write it (a fence naming it is refused).
+	if s.effectiveAuthored() != AuthoredPlatform {
+		if strings.TrimSpace(s.Prompt) == "" {
+			return fmt.Errorf("card %q: prompt is required", s.Tag)
+		}
+		if !validScope(s.PromptScope) {
+			return fmt.Errorf("card %q: promptScope %q is invalid (use \"always\" or \"command:<name>\")", s.Tag, s.PromptScope)
+		}
+	} else if s.Prompt != "" && !validScope(s.PromptScope) {
 		return fmt.Errorf("card %q: promptScope %q is invalid (use \"always\" or \"command:<name>\")", s.Tag, s.PromptScope)
 	}
 	if strings.TrimSpace(s.Title) == "" && strings.TrimSpace(s.Fallback) == "" {
@@ -334,6 +443,14 @@ func (s Spec) validateRequired() error {
 		return fmt.Errorf("card %q: entry %q must be a .js module", s.Tag, entry)
 	}
 	return nil
+}
+
+// effectiveAuthored returns the authored value with the empty default applied.
+func (s Spec) effectiveAuthored() string {
+	if s.Authored == "" {
+		return AuthoredModel
+	}
+	return s.Authored
 }
 
 // validateAttributes checks the declared payload shape and returns the set of
@@ -349,7 +466,7 @@ func (s Spec) validateAttributes() (map[string]bool, error) {
 		}
 		seen[a.Name] = true
 		switch a.Type {
-		case "", AttrString, AttrNumber:
+		case "", AttrString, AttrNumber, AttrJSON:
 		default:
 			return nil, fmt.Errorf("card %q: attribute %q has unknown type %q", s.Tag, a.Name, a.Type)
 		}
@@ -428,6 +545,10 @@ type Match struct {
 const (
 	ReasonBadAttribute = "bad_attribute"
 	ReasonMissingAttr  = "missing_attribute"
+	// ReasonPlatformOnly means the block named a platform-authored card
+	// (Spec.Authored == platform): only the platform may plant one, so a fence
+	// the model wrote is refused and the raw text stays visible.
+	ReasonPlatformOnly = "platform_only"
 )
 
 // Extract finds every card block in text: a FenceLanguage fence whose content
@@ -505,6 +626,10 @@ func readCard(content string) (tag string, spec Spec, attrs map[string]any, reas
 	if !declared {
 		return tag, Spec{}, nil, ReasonBadAttribute
 	}
+	if spec.effectiveAuthored() == AuthoredPlatform {
+		// Only the platform may plant this card; a fence naming it is not a card.
+		return tag, spec, nil, ReasonPlatformOnly
+	}
 	data := map[string]json.RawMessage{}
 	if rawData, ok := obj["data"]; ok {
 		// data is optional and defaults to {} when absent; when present it has
@@ -518,8 +643,13 @@ func readCard(content string) (tag string, spec Spec, attrs map[string]any, reas
 }
 
 // validateData checks a card payload against the spec's declared attributes
-// and returns the values the card block carries.
+// and returns the values the card block carries. A built-in tag that declares a
+// payload validator (nested JSON structure) is handed to that validator
+// instead.
 func validateData(spec Spec, data map[string]json.RawMessage) (map[string]any, string) {
+	if spec.payloadValidate != nil {
+		return spec.payloadValidate(data)
+	}
 	declared := make(map[string]Attr, len(spec.Attributes))
 	for _, a := range spec.Attributes {
 		declared[a.Name] = a
@@ -555,6 +685,13 @@ func validateData(spec Spec, data map[string]json.RawMessage) (map[string]any, s
 // called by internal/apphost) both run through it, so the two can never
 // disagree about what a number or a string is.
 func parseAttrValue(a Attr, raw json.RawMessage) (any, error) {
+	if a.Type == AttrJSON {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("must be valid JSON")
+		}
+		return v, nil
+	}
 	if a.Type == AttrNumber {
 		// ParseInt accepts a plain integer literal only: a JSON string "3", a
 		// fraction 1.5, true and null are all refused right here.
@@ -608,6 +745,11 @@ func isBlank(raw json.RawMessage) bool {
 // The prompt fragments and the app detail page both use it, so the shape a
 // reader is shown is always one Extract accepts.
 func FormatExample(spec Spec) string {
+	// A built-in card with a nested payload carries its own canonical example:
+	// synthesising one from an attribute list cannot express the shape.
+	if spec.payloadExample != "" {
+		return "```" + FenceLanguage + "\n" + spec.payloadExample + "\n```"
+	}
 	var b strings.Builder
 	b.WriteString(`{"card":`)
 	b.WriteString(jsonString(spec.Tag))

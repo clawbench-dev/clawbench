@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/cardsettle"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -742,7 +743,7 @@ func prependCardNotices(prompt, sessionID string) string {
 	if ai.IsACPSlashCommand(prompt) {
 		return prompt
 	}
-	notice := TakeCardNotices(sessionID)
+	notice := cardsettle.TakeCardNotices(sessionID)
 	if notice == "" {
 		return prompt
 	}

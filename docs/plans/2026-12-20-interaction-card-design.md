@@ -431,7 +431,7 @@ POST /api/cards/answer
 
 | 期 | 内容 | 状态 |
 |---|---|---|
-| 1 | 卡片地基：`attr json` / `authored`·`answerable`·`channel` / 内置 `ask`·`confirm` 声明与校验器 / 块字段 / `card_settlements` 表与搬迁 / `cardreq` 登记表 / `POST /api/cards/answer` + `card_update` | 进行中 |
+| 1 | 卡片地基：`attr json` / `authored`·`answerable`·`channel` / 内置 `ask`·`confirm` 声明与校验器 / 块字段 / `card_settlements` 表与搬迁 / `cardreq` 登记表 / `POST /api/cards/answer` + `card_update` | 已完成：结算存储落在新包 `internal/cardsettle`（service 只留运行时的 import），旧 `card_decisions` 行于启动迁移搬入新表并删表；`/api/cards/decisions` 与前端的 `cardDecisions.ts` 已删 |
 | 2 | 提问卡并入：`ask` 卡模块、提示词替换、`message` 通道、删旧标签链 | 待开始 |
 | 3 | 需确认卡（ACP）：`confirm` 卡模块、`dialog` 弹层、ACP 权限与 elicitation 替换 | 待开始 |
 | 4 | MCP 确认 + 通知 + 归属 | 待开始 |

@@ -1,18 +1,23 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 
+	"clawbench/internal/cardkit"
+	"clawbench/internal/cardreq"
+	"clawbench/internal/cardsettle"
+	"clawbench/internal/model"
 	"clawbench/internal/service"
 )
 
 const errSessionNotFound = "session not found"
 
-// ServeCardAct records what the user did to a card.
+// ServeCardAct records what the user did to a content card.
 //
 // The frame always offers "dismiss"; a card module may also record "complete"
-// or "reopen" after it changes its own record. The decision is stored per
-// session and reported to the model on its next request.
+// or "reopen" after it changes its own record. The action is stored per session
+// and reported to the model on its next request.
 func ServeCardAct(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
@@ -58,42 +63,133 @@ func ServeCardAct(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errSessionNotFound})
 		return
 	}
-	if !service.CardBelongsToSession(body.SessionID, body.CardID) {
+	if !cardsettle.CardBelongsToSession(body.SessionID, body.CardID) {
 		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: "card not found"})
 		return
 	}
-	if err := service.RecordCardDecision(
-		body.SessionID, body.CardID, body.Action, body.Title, phase, body.Payload,
+	if err := cardsettle.RecordCardAction(
+		body.SessionID, body.CardID, body.Action, body.Title, verb, body.Payload,
 	); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: "cannot record card decision"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: "cannot record card action"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, speechTypePhase: phase})
 }
 
-// ServeCardDecisions returns every recorded card decision of a session, so a
-// reload can render dismissed cards as dismissed instead of live again.
-func ServeCardDecisions(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodGet) {
+// ServeCardAnswer answers an answerable card (ask / confirm).
+//
+// One endpoint for every answerable card: the answer batch is validated against
+// the card's declaration, settled exactly once (first write wins), and the
+// state change is broadcast as a card_update event. A card that is still
+// waiting on a caller (a blocking tool confirmation, an ACP permission or
+// elicitation) lives in the cardreq registry — its block may not be persisted
+// yet — and a settled answer wakes that waiter. A non-blocking card (the model's
+// ask card) is located in the session's persisted blocks and its settlement row
+// is written directly.
+//
+// Returns 404 when the card does not belong to the session, 400 when the batch
+// does not fit the card, 409 when the card was already settled / expired /
+// cancelled.
+func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
-	sessionID := r.URL.Query().Get("session_id")
-	if sessionID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "session_id is required"})
+	var body struct {
+		SessionID string             `json:"sessionId"`
+		CardID    string             `json:"cardId"`
+		Answers   []model.CardAnswer `json:"answers"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.SessionID == "" || body.CardID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "sessionId and cardId are required"})
 		return
 	}
 	projectPath, ok := requireProject(w, r)
 	if !ok {
 		return
 	}
-	if p, ok := service.GetSessionProjectPathAny(sessionID); !ok || p != projectPath {
+	if p, ok := service.GetSessionProjectPathAny(body.SessionID); !ok || p != projectPath {
 		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errSessionNotFound})
 		return
 	}
-	decisions, err := service.GetCardDecisions(sessionID)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: "cannot read card decisions"})
+
+	var (
+		tag, title string
+		data       map[string]any
+		pending    bool
+	)
+	if card, ok := cardreq.Default().Pending(body.SessionID, body.CardID); ok {
+		tag, title, data, pending = card.Tag, card.Title, card.Data, true
+	} else if block, ok := cardsettle.FindCardBlock(body.SessionID, body.CardID); ok {
+		tag, data = block.Name, block.Input
+		title = block.Summary
+		if title == "" {
+			title = block.Text
+		}
+	} else if _, ok := cardsettle.GetCardSettlement(body.SessionID, body.CardID); ok {
+		// The card is gone from the pending registry and has a settlement on
+		// file: it was already answered, expired or cancelled.
+		writeJSON(w, http.StatusConflict, map[string]string{strReqError: "card is no longer open"})
+		return
+	} else {
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: "card not found"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"decisions": decisions})
+
+	spec, ok := cardkit.Get(tag)
+	if !ok || !spec.Answerable {
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "card is not answerable"})
+		return
+	}
+	answers, err := cardkit.ValidateAnswers(spec, data, kitAnswers(body.Answers))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: err.Error()})
+		return
+	}
+	settled := modelAnswers(answers)
+
+	if pending {
+		if err := cardreq.Default().Settle(body.SessionID, body.CardID, settled); err != nil {
+			// The registry removed it: someone answered first, it expired, or
+			// its session was cancelled.
+			slog.Info("card answer: card is no longer open",
+				"session_id", body.SessionID, "card_id", body.CardID, "err", err.Error())
+			writeJSON(w, http.StatusConflict, map[string]string{strReqError: "card is no longer open"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": cardreq.StateSettled})
+		return
+	}
+
+	okInserted, err := cardsettle.SettleCardAnswer(body.SessionID, body.CardID, tag, title, settled, "settled")
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: "cannot record card answer"})
+		return
+	}
+	if !okInserted {
+		writeJSON(w, http.StatusConflict, map[string]string{strReqError: "card already settled"})
+		return
+	}
+	cardsettle.BroadcastCardUpdate(body.SessionID, body.CardID, tag, title, "settled", settled)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": "settled"})
+}
+
+// kitAnswers converts the wire answers to cardkit's answer type.
+func kitAnswers(in []model.CardAnswer) []cardkit.Answer {
+	out := make([]cardkit.Answer, 0, len(in))
+	for _, a := range in {
+		out = append(out, cardkit.Answer{ID: a.ID, Selected: a.Selected, Custom: a.Custom})
+	}
+	return out
+}
+
+// modelAnswers converts validated answers back to the stored model type.
+func modelAnswers(in []cardkit.Answer) []model.CardAnswer {
+	out := make([]model.CardAnswer, 0, len(in))
+	for _, a := range in {
+		out = append(out, model.CardAnswer{ID: a.ID, Selected: a.Selected, Custom: a.Custom})
+	}
+	return out
 }

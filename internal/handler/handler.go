@@ -458,7 +458,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/project", ServeProjectSet)
 	register("/api/ai/chat", AIChat)
 	register("/api/cards/act", ServeCardAct)
-	register("/api/cards/decisions", ServeCardDecisions)
+	register("/api/cards/answer", ServeCardAnswer)
 	register("/api/ai/chat/cancel", CancelChat)
 	register("/api/ai/chat/quote", UpdateChatQuoteNote)
 	register("/api/ai/chat/read", MarkChatRead)

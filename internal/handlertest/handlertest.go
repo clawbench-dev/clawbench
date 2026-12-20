@@ -383,6 +383,22 @@ const FullSchema = `
 		);
 		CREATE INDEX IF NOT EXISTS idx_tool_calls_message ON chat_tool_calls(message_id);
 		CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON chat_tool_calls(session_id, created_at DESC);
+		CREATE TABLE IF NOT EXISTS card_settlements (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			card_id TEXT NOT NULL,
+			tag TEXT NOT NULL DEFAULT '',
+			kind TEXT NOT NULL,
+			state TEXT NOT NULL DEFAULT 'settled',
+			verb TEXT NOT NULL DEFAULT '',
+			answers TEXT NOT NULL DEFAULT '',
+			title TEXT NOT NULL DEFAULT '',
+			data TEXT NOT NULL DEFAULT '',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			notified_at DATETIME
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_card_settlement_card ON card_settlements(session_id, card_id);
+		CREATE INDEX IF NOT EXISTS idx_card_settlement_pending ON card_settlements(session_id, notified_at);
 		CREATE TABLE IF NOT EXISTS chat_thinking (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			message_id INTEGER NOT NULL REFERENCES chat_history(id) ON DELETE CASCADE,

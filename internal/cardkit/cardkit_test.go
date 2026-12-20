@@ -452,8 +452,10 @@ func TestPromptsForScope(t *testing.T) {
 	if got := PromptsFor("command:cb-todo"); !strings.Contains(got, "card block") {
 		t.Fatalf("prompt = %q", got)
 	}
-	if got := PromptsFor("always"); got != "" {
-		t.Fatalf("unexpected always prompt: %q", got)
+	// The built-in ask card owns the "always" scope (its prompt teaches the ask
+	// block); an app's command-scoped prompt must not leak into it.
+	if got := PromptsFor("always"); strings.Contains(got, "emit a card block") {
+		t.Fatalf("an app's command prompt leaked into the always scope: %q", got)
 	}
 }
 
@@ -463,7 +465,8 @@ func TestAllIsSortedByTag(t *testing.T) {
 		minimal("alpha", "b"),
 	)
 	all := All()
-	if len(all) != 3 || all[0].Tag != "alpha" || all[1].Tag != "scheduled-task" || all[2].Tag != "zeta" {
+	if len(all) != 5 || all[0].Tag != "alpha" || all[1].Tag != "ask" || all[2].Tag != "confirm" ||
+		all[3].Tag != "scheduled-task" || all[4].Tag != "zeta" {
 		t.Fatalf("All() = %+v", all)
 	}
 }
@@ -550,7 +553,9 @@ func TestBuiltinSpecsPassValidate(t *testing.T) {
 		if spec.Tag != tag {
 			t.Fatalf("built-in table key %q holds a spec tagged %q", tag, spec.Tag)
 		}
-		if spec.Prompt == "" || spec.PromptScope == "" {
+		// A platform-authored card is never taught to the model, so it carries
+		// no prompt; a model-authored one must teach its block.
+		if spec.effectiveAuthored() != AuthoredPlatform && (spec.Prompt == "" || spec.PromptScope == "") {
 			t.Fatalf("built-in %q has no prompt to teach the block", tag)
 		}
 	}
@@ -598,10 +603,10 @@ func TestFormatExampleRoundTripsThroughExtract(t *testing.T) {
 		{Tag: "upper-bound", App: "a", Title: "上界", Prompt: "p", PromptScope: "always",
 			Attributes: []Attr{{Name: "n", Required: true, Type: AttrNumber, Max: intPtr(0)}}},
 	}
-	specs = append(specs, builtinSpecs["scheduled-task"])
-	// Only the specs this test sets are checked below; the built-in one is
+	specs = append(specs, builtinSpecs["scheduled-task"], builtinSpecs["ask"])
+	// Only the specs this test sets are checked below; the built-in ones are
 	// already in the registry either way.
-	if err := Set(specs[:len(specs)-1]); err != nil {
+	if err := Set(specs[:len(specs)-2]); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
 	t.Cleanup(ResetForTest)
