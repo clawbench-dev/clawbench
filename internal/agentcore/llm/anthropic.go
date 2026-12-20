@@ -156,14 +156,9 @@ type anStreamEvent struct {
 		// ID is the provider's response id and Model the model that actually
 		// answered — both ride message_start. They are what the message detail
 		// modal shows as the request id and the responding model.
-		ID    string `json:"id"`
-		Model string `json:"model"`
-		Usage *struct {
-			InputTokens              int `json:"input_tokens"`
-			OutputTokens             int `json:"output_tokens"`
-			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-		} `json:"usage"`
+		ID    string   `json:"id"`
+		Model string   `json:"model"`
+		Usage *anUsage `json:"usage"`
 	} `json:"message"`
 	// content_block_start
 	Index        int      `json:"index"`
@@ -180,13 +175,53 @@ type anStreamEvent struct {
 		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
 	// message_delta
-	Usage *struct {
-		OutputTokens int `json:"output_tokens"`
-	} `json:"usage"`
+	Usage *anUsage `json:"usage"`
 	Error *struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
 	} `json:"error"`
+}
+
+// anUsage is the token accounting block both message_start and message_delta
+// carry.
+//
+// The standard puts the prompt counters on message_start and repeats only
+// output_tokens on message_delta. Gateways exist that do the opposite: they
+// open with a message_start whose counters are all zero and report the real
+// numbers on message_delta (opencode's /zen/go gateway measured here: start
+// `{input_tokens:0, cache_read_input_tokens:0}` → delta `{input_tokens:192,
+// cache_read_input_tokens:3840}`). Reading message_start alone left every such
+// turn with input_tokens 0 — no context measurement, no cache-hit row.
+type anUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	// Reasoning tokens: the part of the output the model spent thinking. The
+	// Anthropic protocol has no such field, so a gateway that reports one
+	// follows the OpenAI convention (a breakdown of output_tokens, never an
+	// addition to it). Both spellings seen on the wire are accepted: a
+	// top-level reasoning_tokens and opencode's nested tokens.reasoning.
+	ReasoningTokens int `json:"reasoning_tokens"`
+	OpenCode        *struct {
+		Tokens struct {
+			Reasoning int `json:"reasoning"`
+		} `json:"tokens"`
+	} `json:"opencode"`
+}
+
+// thoughtTokens is the reasoning count this usage block reports, or 0.
+func (u *anUsage) thoughtTokens() int {
+	if u == nil {
+		return 0
+	}
+	if u.ReasoningTokens > 0 {
+		return u.ReasoningTokens
+	}
+	if u.OpenCode != nil {
+		return u.OpenCode.Tokens.Reasoning
+	}
+	return 0
 }
 
 func (c *anthropicClient) Stream(ctx context.Context, req Request) (<-chan Event, error) {
@@ -519,14 +554,17 @@ func (c *anthropicClient) userBlocks(parts []Part) ([]anBlock, error) {
 
 // anStreamState is one stream's running totals.
 type anStreamState struct {
-	// inputTokens arrives on message_start and is repeated on the usage event,
-	// because the API reports output tokens separately on message_delta.
-	inputTokens int
-	// cacheReadTokens / cacheWriteTokens are the prompt-cache split reported on
-	// message_start. This protocol excludes them from input_tokens, so they are
-	// carried separately rather than folded in.
+	// inputTokens / cacheReadTokens / cacheWriteTokens are the prompt counters.
+	// They arrive on message_start in the standard shape and on message_delta on
+	// gateways that open with zeroes; adoptUsage takes whichever event actually
+	// filled them. This protocol excludes the cache split from input_tokens, so
+	// the three are carried separately rather than folded in.
+	inputTokens      int
 	cacheReadTokens  int
 	cacheWriteTokens int
+	// thoughtTokens is the reasoning breakdown of output_tokens, when a gateway
+	// reports one (see anUsage).
+	thoughtTokens int
 	// Per-index accumulation of tool_use argument JSON. The API streams
 	// partial_json fragments that must be concatenated.
 	callID   map[int]string
@@ -629,16 +667,42 @@ func (st *anStreamState) handle(ctx context.Context, ch chan<- Event, ev anStrea
 }
 
 func (st *anStreamState) messageStart(ev anStreamEvent) {
-	if ev.Message != nil && ev.Message.Usage != nil {
-		st.inputTokens = ev.Message.Usage.InputTokens
-		st.cacheReadTokens = ev.Message.Usage.CacheReadInputTokens
-		st.cacheWriteTokens = ev.Message.Usage.CacheCreationInputTokens
-	}
 	if ev.Message != nil {
+		st.adoptUsage(ev.Message.Usage)
 		st.responseID = ev.Message.ID
 		st.responseModel = ev.Message.Model
 	}
 	st.sawAny = true
+}
+
+// adoptUsage records the counters a usage block actually filled in.
+//
+// A zero is "this event did not report that counter", never "the prompt was
+// empty": message_start on a gateway that reports at the end carries all
+// zeroes, and message_delta in the standard shape carries only output_tokens.
+// Assigning unconditionally therefore erased a good message_start figure the
+// moment a message_delta arrived without it, and taking only message_start
+// left the once-zeroed turn with nothing at all.
+//
+// A non-zero value always wins: whichever event reports a counter is its
+// authoritative report for this stream, and the LAST report is the most
+// complete one.
+func (st *anStreamState) adoptUsage(u *anUsage) {
+	if u == nil {
+		return
+	}
+	if u.InputTokens > 0 {
+		st.inputTokens = u.InputTokens
+	}
+	if u.CacheReadInputTokens > 0 {
+		st.cacheReadTokens = u.CacheReadInputTokens
+	}
+	if u.CacheCreationInputTokens > 0 {
+		st.cacheWriteTokens = u.CacheCreationInputTokens
+	}
+	if t := u.thoughtTokens(); t > 0 {
+		st.thoughtTokens = t
+	}
 }
 
 // contentBlockStart opens a content block. A tool_use block is announced
@@ -709,11 +773,13 @@ func (st *anStreamState) messageDelta(ctx context.Context, ch chan<- Event, ev a
 		st.stopReason = ev.Delta.StopReason
 	}
 	if ev.Usage != nil {
+		st.adoptUsage(ev.Usage)
 		emit(ctx, ch, Event{Kind: KindUsage, Usage: &Usage{
 			InputTokens:      st.inputTokens,
 			OutputTokens:     ev.Usage.OutputTokens,
 			CacheReadTokens:  st.cacheReadTokens,
 			CacheWriteTokens: st.cacheWriteTokens,
+			ThoughtTokens:    st.thoughtTokens,
 			// Anthropic's input_tokens excludes the cache counters, so the
 			// prompt is all three added up.
 			PromptTotal:     st.inputTokens + st.cacheReadTokens + st.cacheWriteTokens,
