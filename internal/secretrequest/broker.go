@@ -34,8 +34,9 @@ import (
 // transport before this expires.
 const Timeout = 2 * time.Minute
 
-// 凭证请求卡的 tag：弹层按它画打码输入框，作答走 /api/secrets/request/respond。
-const cardTag = "secret"
+// 凭证请求卡的 tag 由 cardkit 定义（TagSecret）：弹层按它画打码输入框，作答走
+// /api/secrets/request/respond。
+const cardTag = cardkit.TagSecret
 
 // 结清卡片时交回去的答案。不透明的令牌：只说明「保存了」还是「拒绝了」，
 // 永远不含凭证值（值进结算表就等于进了历史与模型上下文）。

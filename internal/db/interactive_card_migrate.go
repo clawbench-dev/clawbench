@@ -45,8 +45,9 @@ func MigrateInteractiveToolCards() bool {
 	ctx := context.Background()
 	rows, err := store.ReadDB().QueryContext(ctx,
 		`SELECT id, content FROM chat_history
-		  WHERE instr(content, '"name":"AskUserQuestion"') > 0
-		     OR instr(content, '"name":"PermissionApproval"') > 0`)
+		  WHERE role = 'assistant' AND streaming = 0
+		    AND (instr(content, '"name":"AskUserQuestion"') > 0
+		         OR instr(content, '"name":"PermissionApproval"') > 0)`)
 	if err != nil {
 		slog.Error("interactive card migration: scan failed", slog.String("err", err.Error()))
 		return false
@@ -72,13 +73,13 @@ func MigrateInteractiveToolCards() bool {
 	}
 
 	for _, c := range todo {
-		toolCalls, err := loadLegacyToolCalls(c.id)
-		if err != nil {
+		toolCalls := &legacyToolCallSource{messageID: c.id}
+		rewritten, convertedIDs, changed := rewriteInteractiveCardBlocks(c.content, toolCalls)
+		if toolCalls.err != nil {
 			slog.Error("interactive card migration: tool call lookup failed",
-				slog.Int64("message_id", c.id), slog.String("err", err.Error()))
+				slog.Int64("message_id", c.id), slog.String("err", toolCalls.err.Error()))
 			return false
 		}
-		rewritten, convertedIDs, changed := rewriteInteractiveCardBlocks(c.content, toolCalls)
 		if !changed {
 			continue
 		}
@@ -96,6 +97,36 @@ func MigrateInteractiveToolCards() bool {
 type legacyToolCall struct {
 	input  json.RawMessage
 	output string
+}
+
+// legacyToolCallSource reads one message's chat_tool_calls rows on first use.
+//
+// The read is lazy on purpose: only a block that has already been slimmed (its
+// own `input` is gone) needs the table, while a row still carrying its payload
+// inline — the common shape on a database that never ran the extraction
+// migration — would otherwise pay one query per candidate row.
+type legacyToolCallSource struct {
+	messageID int64
+	loaded    bool
+	byID      map[string]legacyToolCall
+	// err is the failure of that read. The caller checks it before writing
+	// anything back, so a failed lookup stops the migration instead of
+	// rewriting blocks whose payload it could not see.
+	err error
+}
+
+// get returns the tool call row for toolID, loading the message's rows the
+// first time anything asks for one.
+func (s *legacyToolCallSource) get(toolID string) (legacyToolCall, bool) {
+	if !s.loaded {
+		s.loaded = true
+		s.byID, s.err = loadLegacyToolCalls(s.messageID)
+	}
+	if s.err != nil {
+		return legacyToolCall{}, false
+	}
+	tc, ok := s.byID[toolID]
+	return tc, ok
 }
 
 // loadLegacyToolCalls reads one message's chat_tool_calls rows keyed by
@@ -147,11 +178,11 @@ func writeInteractiveCardRow(messageID int64, content string, convertedToolIDs [
 }
 
 // rewriteInteractiveCardBlocks turns the retired tool blocks of one row into
-// card blocks. toolCalls is the message's chat_tool_calls rows by tool id; a
-// block without its own input takes it back from there. It returns the new
-// content, the ids of the blocks that were converted (their chat_tool_calls row
-// is no longer needed), and whether anything changed.
-func rewriteInteractiveCardBlocks(content string, toolCalls map[string]legacyToolCall) (string, []string, bool) {
+// card blocks. toolCalls supplies the payload of a block that was already
+// slimmed (it reads chat_tool_calls only when such a block turns up). It returns
+// the new content, the ids of the blocks that were converted (their
+// chat_tool_calls row is no longer needed), and whether anything changed.
+func rewriteInteractiveCardBlocks(content string, toolCalls *legacyToolCallSource) (string, []string, bool) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(content), &doc); err != nil {
 		return content, nil, false
@@ -179,26 +210,18 @@ func rewriteInteractiveCardBlocks(content string, toolCalls map[string]legacyToo
 		var toolID string
 		_ = json.Unmarshal(b["id"], &toolID)
 
-		payload := b
-		if len(b["input"]) == 0 && toolID != "" {
-			if tc, ok := toolCalls[toolID]; ok {
-				payload = map[string]json.RawMessage{}
-				for k, v := range b {
-					payload[k] = v
-				}
-				payload["input"] = tc.input
-				if strings.TrimSpace(tc.output) != "" {
-					payload["output"] = mustJSON(tc.output)
-				}
+		payload := legacyCardPayload(b, toolID, toolCalls)
+		var card map[string]json.RawMessage
+		convertedOK := false
+		if payload != nil {
+			if name == "AskUserQuestion" {
+				card, convertedOK = askCardFromToolBlock(payload)
+			} else {
+				card, convertedOK = confirmCardFromToolBlock(payload)
 			}
 		}
-		var card map[string]json.RawMessage
-		if name == "AskUserQuestion" {
-			card, ok = askCardFromToolBlock(payload)
-		} else {
-			card, ok = confirmCardFromToolBlock(payload)
-		}
-		if !ok {
+		if !convertedOK {
+			warnUnconvertibleBlock(toolCalls.messageID, name, toolID, payload != nil)
 			continue
 		}
 		blocks[i] = card
@@ -220,6 +243,50 @@ func rewriteInteractiveCardBlocks(content string, toolCalls map[string]legacyToo
 		return content, nil, false
 	}
 	return string(out), converted, true
+}
+
+// legacyCardPayload returns the block to convert: the block itself when it
+// still carries its `input`, else the block with the payload filled back in
+// from chat_tool_calls. nil means neither source had it — the block cannot be
+// converted (and its chat_tool_calls row, if any, must be kept).
+func legacyCardPayload(b map[string]json.RawMessage, toolID string, toolCalls *legacyToolCallSource) map[string]json.RawMessage {
+	if len(b["input"]) > 0 {
+		return b
+	}
+	if toolID == "" {
+		return nil
+	}
+	tc, found := toolCalls.get(toolID)
+	if !found {
+		return nil
+	}
+	payload := map[string]json.RawMessage{}
+	for k, v := range b {
+		payload[k] = v
+	}
+	payload["input"] = tc.input
+	if strings.TrimSpace(tc.output) != "" {
+		payload["output"] = mustJSON(tc.output)
+	}
+	return payload
+}
+
+// warnUnconvertibleBlock reports a retired tool block that is being left
+// exactly as stored. Nothing rewrites it again — the ledger records this run
+// either way — so the row keeps a tool block the chat renderer draws as a plain
+// tool card; without this line there is no way to tell afterwards which row was
+// skipped and why. hasPayload=false is the "neither source had the payload"
+// case, the one that cannot be recovered from the database later.
+func warnUnconvertibleBlock(messageID int64, tool, toolID string, hasPayload bool) {
+	reason := "payload unusable"
+	if !hasPayload {
+		reason = "no payload: the block has no input and chat_tool_calls has no row for its id"
+	}
+	slog.Warn("interactive card migration: legacy tool block left unconverted",
+		slog.Int64("message_id", messageID),
+		slog.String("tool", tool),
+		slog.String("tool_id", toolID),
+		slog.String("reason", reason))
 }
 
 // askCardFromToolBlock converts an AskUserQuestion block into an `ask` card
@@ -351,6 +418,14 @@ func confirmCardFromToolBlock(b map[string]json.RawMessage) (map[string]json.Raw
 		card["state"] = mustJSON("settled")
 		// An answered request names the option that was chosen; the old block
 		// only kept a word, so the matching option id is the best record there is.
+		//
+		// The old approval block's output was only ever "Approved…" or
+		// "Cancelled…". Any other text recorded no decision, so the card is
+		// migrated as cancelled — an answered card whose chosen option nobody
+		// can name would read as a decision the user made. (Guessing from
+		// allowID/denyID is not an alternative: the first kind-less option
+		// counts as allow, so allowID is almost always set and the guess would
+		// turn every foreign text into an approval.)
 		switch {
 		case strings.HasPrefix(output, "Approved"):
 			if allowID != "" {
@@ -361,9 +436,7 @@ func confirmCardFromToolBlock(b map[string]json.RawMessage) (map[string]json.Raw
 				card["answers"] = mustJSON([]map[string]any{{"id": "decision", "selected": []string{denyID}}})
 			}
 		default:
-			if allowID == "" && denyID == "" {
-				card["state"] = mustJSON("cancelled")
-			}
+			card["state"] = mustJSON("cancelled")
 		}
 	} else {
 		card["state"] = mustJSON("cancelled")

@@ -4,9 +4,12 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
+	"strings"
 	"time"
 
 	"clawbench/internal/store"
@@ -851,6 +854,11 @@ func copySessionDetailTables(idMap map[int64]int64, sourceSessionID, newSessionI
 		}
 	}
 
+	// card_settlements: the answers given to the session's cards.
+	if err := copySessionCardSettlements(idMap, sourceSessionID, newSessionID); err != nil {
+		return err
+	}
+
 	// btw_questions: the /btw markers follow their conversation into the fork,
 	// re-anchored to the copied message they sat after. A marker whose anchor
 	// message was truncated away by the fork point is skipped, exactly like the
@@ -861,6 +869,134 @@ func copySessionDetailTables(idMap map[int64]int64, sourceSessionID, newSessionI
 	}
 
 	return nil
+}
+
+// blockTypeCard is the content type of a platform card block.
+const blockTypeCard = "card"
+
+// copySessionCardSettlements copies the source session's card settlements (the
+// answers the user gave to ask/confirm cards, and the actions on content cards)
+// into the fork/continued session.
+//
+// Without this the copied card blocks come back as "waiting": the stored block
+// never carries the outcome, card_settlements does — and it is keyed by
+// session_id, so the fork's copy of the block has nothing to match and
+// cardsettle.AnnotateCardStates leaves it unanswered. Same class of loss as the
+// export that dropped the answers.
+//
+// card_id is copied verbatim: the block ids inside the copied content are the
+// source's, so that is what annotations and back-fills match on.
+//
+// notified_at is deliberately cleared, not copied. The notice
+// (cardsettle.TakeCardNotices) is the only way a model learns an answer: the
+// stored block keeps only the question, and history replay renders the question
+// without its outcome. Delivery is tracked per session, and the fork starts a
+// fresh model conversation that has never been told — copying the source's
+// notified_at would mark these rows delivered in a session whose model never
+// saw them, leaving it with a question and no answer. NULL re-arms the receipt
+// for the fork's first turn.
+func copySessionCardSettlements(idMap map[int64]int64, sourceSessionID, newSessionID string) error {
+	if len(idMap) == 0 {
+		return nil
+	}
+	// Only settlements whose card is still in the branch are copied. Rows hang
+	// off the session by card_id, not off a message, so a row whose card block
+	// the fork point truncated away would still be a real row — and would arm a
+	// receipt for a card the branch does not contain.
+	kept, err := copiedCardIDs(idMap, sourceSessionID)
+	if err != nil {
+		return err
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	rows, err := store.ReadDB().Query(
+		`SELECT card_id, tag, kind, state, verb, answers, title, data FROM card_settlements WHERE session_id = ?`,
+		sourceSessionID,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to query source card settlements: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	type settleRow struct {
+		cardID, tag, kind, state, verb, answers, title, data string
+	}
+	var list []settleRow
+	for rows.Next() {
+		var r settleRow
+		if err := rows.Scan(&r.cardID, &r.tag, &r.kind, &r.state, &r.verb, &r.answers, &r.title, &r.data); err != nil {
+			return fmt.Errorf("failed to scan card settlement: %w", err)
+		}
+		list = append(list, r)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range list {
+		if !kept[r.cardID] {
+			continue
+		}
+		if _, err := store.WriteExec(
+			`INSERT OR IGNORE INTO card_settlements
+			   (session_id, card_id, tag, kind, state, verb, answers, title, data, notified_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+			newSessionID, r.cardID, r.tag, r.kind, r.state, r.verb, r.answers, r.title, r.data,
+		); err != nil {
+			return fmt.Errorf("failed to copy card settlement %s: %w", r.cardID, err)
+		}
+	}
+	return nil
+}
+
+// copiedCardIDs returns the ids of the card blocks that made it into the copied
+// messages, read from the source rows idMap maps. A card block without an id
+// cannot be settled (card_settlements is keyed by it) and is skipped.
+func copiedCardIDs(idMap map[int64]int64, sourceSessionID string) (map[string]bool, error) {
+	ids := make([]int64, 0, len(idMap))
+	for old := range idMap {
+		ids = append(ids, old)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	placeholders := make([]string, 0, len(ids))
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, sourceSessionID)
+	for _, id := range ids {
+		placeholders = append(placeholders, "?")
+		args = append(args, id)
+	}
+	rows, err := store.ReadDB().Query(
+		"SELECT content FROM chat_history WHERE session_id = ? AND id IN ("+strings.Join(placeholders, ",")+")",
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query copied messages: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]bool)
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			return nil, fmt.Errorf("failed to scan copied message: %w", err)
+		}
+		if !strings.Contains(content, `"type":"`+blockTypeCard+`"`) {
+			continue
+		}
+		var doc struct {
+			Blocks []struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			} `json:"blocks"`
+		}
+		if err := json.Unmarshal([]byte(content), &doc); err != nil {
+			continue
+		}
+		for _, b := range doc.Blocks {
+			if b.Type == blockTypeCard && b.ID != "" {
+				out[b.ID] = true
+			}
+		}
+	}
+	return out, rows.Err()
 }
 
 // copySessionBtwQuestions copies a session's /btw records into its fork,

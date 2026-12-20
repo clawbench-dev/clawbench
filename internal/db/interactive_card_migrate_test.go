@@ -1,8 +1,11 @@
 package db
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
+	"strconv"
 	"testing"
 
 	"clawbench/internal/model"
@@ -22,7 +25,8 @@ func setupInteractiveCardMigrationDB(t *testing.T) {
 	_, err = memDB.Exec(`
 		CREATE TABLE chat_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			session_id TEXT, role TEXT, content TEXT
+			session_id TEXT, role TEXT, content TEXT,
+			streaming INTEGER NOT NULL DEFAULT 0
 		);
 		CREATE TABLE chat_tool_calls (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -271,4 +275,119 @@ func TestMigrateInteractiveToolCardsKeepsUnconvertibleBlocks(t *testing.T) {
 	require.True(t, MigrateInteractiveToolCards())
 	assert.Equal(t, content, readMigratedContent(t, id))
 	assert.Equal(t, 1, countToolCalls(t, id), "an unconverted block keeps its tool call row")
+}
+
+// 迁移扫描跟同类的 MigrateToolCallsFromContent 用同一套条件：只有
+// assistant 的、已经落定的行。用户消息理论上不会是那种形状，但两条迁移的
+// 口径要一致。
+func TestMigrateInteractiveToolCardsOnlyScansAssistantRows(t *testing.T) {
+	setupInteractiveCardMigrationDB(t)
+	content := `{"blocks":[{"type":"tool_use","name":"AskUserQuestion","id":"ask-1","done":true,"input":{"questions":[{"question":"选哪个？","options":["A"]}]}}]}`
+
+	userRes, err := store.UnsafeDBForTest().Exec(
+		`INSERT INTO chat_history (session_id, role, content) VALUES ('s1','user',?)`, content)
+	require.NoError(t, err)
+	userID, _ := userRes.LastInsertId()
+
+	streamingRes, err := store.UnsafeDBForTest().Exec(
+		`INSERT INTO chat_history (session_id, role, content, streaming) VALUES ('s1','assistant',?,1)`, content)
+	require.NoError(t, err)
+	streamingID, _ := streamingRes.LastInsertId()
+
+	require.True(t, MigrateInteractiveToolCards())
+	assert.Equal(t, content, readMigratedContent(t, userID), "a user row is not a tool block row")
+	assert.Equal(t, content, readMigratedContent(t, streamingID), "a streaming row is still being written")
+}
+
+// chat_tool_calls 只在块真的被瘦身过（自己不带 input）时才查：先跑过的老库
+// 里块自带 input，逐行各查一次表是白花的 N+1。这里把那张表删掉——块自带
+// payload 的行照样能转，说明那次查询根本没发生。
+func TestMigrateInteractiveToolCardsOnlyReadsToolCallsForSlimmedBlocks(t *testing.T) {
+	setupInteractiveCardMigrationDB(t)
+	prevLang := model.Language
+	model.Language = "zh"
+	t.Cleanup(func() { model.Language = prevLang })
+
+	// No id on the block, so the write has nothing to delete from the table
+	// either — only the lookup would touch it.
+	content := `{"blocks":[{"type":"tool_use","name":"AskUserQuestion","done":true,` +
+		`"input":{"questions":[{"question":"选哪个？","options":["A"]}]}}]}`
+	res, err := store.UnsafeDBForTest().Exec(
+		`INSERT INTO chat_history (session_id, role, content) VALUES ('s1','assistant',?)`, content)
+	require.NoError(t, err)
+	id, _ := res.LastInsertId()
+
+	// No chat_tool_calls table at all: a lookup would fail the whole run.
+	_, err = store.UnsafeDBForTest().Exec(`DROP TABLE chat_tool_calls`)
+	require.NoError(t, err)
+
+	require.True(t, MigrateInteractiveToolCards())
+
+	var doc struct {
+		Blocks []map[string]any `json:"blocks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(readMigratedContent(t, id)), &doc))
+	require.Len(t, doc.Blocks, 1)
+	assert.Equal(t, "card", doc.Blocks[0]["type"])
+	assert.Equal(t, "ask", doc.Blocks[0]["name"])
+}
+
+// 改不成卡的老块留在库里就是一张普通工具卡，界面上看不出为什么；迁移只跑
+// 一次（ledger 记完就不再来），所以至少要留一行日志说清是哪条消息、哪个工具。
+func TestMigrateInteractiveToolCardsWarnsAboutUnconvertibleBlock(t *testing.T) {
+	setupInteractiveCardMigrationDB(t)
+
+	prev := slog.Default()
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	// 瘦身块，且 chat_tool_calls 里没有它的行：两种来源都拿不到 input。
+	content := `{"blocks":[{"type":"tool_use","name":"AskUserQuestion","id":"ask-orphan","done":true,"status":"success"}]}`
+	res, err := store.UnsafeDBForTest().Exec(
+		`INSERT INTO chat_history (session_id, role, content) VALUES ('s1','assistant',?)`, content)
+	require.NoError(t, err)
+	id, _ := res.LastInsertId()
+
+	require.True(t, MigrateInteractiveToolCards())
+	assert.Equal(t, content, readMigratedContent(t, id))
+
+	logged := buf.String()
+	assert.Contains(t, logged, "legacy tool block left unconverted")
+	assert.Contains(t, logged, "message_id="+strconv.FormatInt(id, 10))
+	assert.Contains(t, logged, "tool=AskUserQuestion")
+	assert.Contains(t, logged, "no payload")
+}
+
+// 老审批块的 output 只有 "Approved…" / "Cancelled…" 两种。别的文本没有记下
+// 任何决定，迁移成 cancelled —— 否则它会以「已作答但选了什么没人知道」的卡
+// 出现（allowID 因为「第一个没有 kind 的选项也算 allow」几乎总有值，不能靠它
+// 猜成通过）。
+func TestMigrateInteractiveToolCardsUnrecognisedApprovalOutputIsCancelled(t *testing.T) {
+	setupInteractiveCardMigrationDB(t)
+	prevLang := model.Language
+	model.Language = "zh"
+	t.Cleanup(func() { model.Language = prevLang })
+
+	content := `{"blocks":[{"type":"tool_use","name":"PermissionApproval","id":"perm-odd","done":true,"status":"success",` +
+		`"output":"No response from user","input":{"toolName":"Bash","toolInput":"{\"command\":\"ls\"}","options":[` +
+		`{"optionId":"allow-once","name":"Allow once","kind":"allow_once"},` +
+		`{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}]}`
+	res, err := store.UnsafeDBForTest().Exec(
+		`INSERT INTO chat_history (session_id, role, content) VALUES ('s1','assistant',?)`, content)
+	require.NoError(t, err)
+	id, _ := res.LastInsertId()
+
+	require.True(t, MigrateInteractiveToolCards())
+
+	var doc struct {
+		Blocks []map[string]any `json:"blocks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(readMigratedContent(t, id)), &doc))
+	require.Len(t, doc.Blocks, 1)
+	card := doc.Blocks[0]
+	assert.Equal(t, "confirm", card["name"])
+	assert.Equal(t, "cancelled", card["state"], "text that names no decision is not an approval")
+	_, hasAnswers := card["answers"]
+	assert.False(t, hasAnswers, "no option can be named as the chosen one")
 }
