@@ -296,7 +296,7 @@ ctx.host.answer(answers: CardAnswer[]): Promise<void>   // POST /api/cards/answe
 
 ### ② ACP 权限 → `confirm`（`dialog` + `waiter`）
 
-- `RequestPermission`（现在是 `internal/ai/acp_client.go:765`）不再发 `PermissionApproval` 的 `tool_use`，也**不发 `card` 流事件、不往消息历史里写 `card` 块**：它只在 `cardreq` 登记一张等待者卡（`cardreq.Open`，现在是 `internal/ai/acp_client.go:867`，卡 id 是 `perm_<toolCallID>`）——`confirm`、`presentation: dialog`、`channel: waiter`、无 `expires_at`（随回合取消失效）。前端弹层从 `GET /api/cards/pending` 的快照看到它。`card` 流事件只有 ③ 的 ACP 表单提问一条来源（`internal/ai/acp_elicitation.go:169`）。
+- `RequestPermission`（现在是 `internal/ai/acp_client.go:765`）不再发 `PermissionApproval` 的 `tool_use`，也**不发 `card` 流事件、不往消息历史里写 `card` 块**：它只在 `cardreq` 登记一张等待者卡（`cardreq.Open`，现在是 `internal/ai/acp_client.go:867`，卡 id 是 `perm_<成员 clawbench 会话的 8 位短哈希>_<toolCallID>`——带成员身份，因为 `toolCallID` 只在单个 agent 进程内唯一，而群聊时间线会话装着多个成员的连接，两个同后端成员都会发 `call_write_perm_1`、裸 `perm_<toolCallID>` 会撞键；见 `internal/ai/acp_permission_card.go` 的 `permissionCardID`）——`confirm`、`presentation: dialog`、`channel: waiter`、无 `expires_at`（随回合取消失效）。前端弹层从 `GET /api/cards/pending` 的快照看到它。`card` 流事件只有 ③ 的 ACP 表单提问一条来源（`internal/ai/acp_elicitation.go:169`）。
 - 等待者回调里调 ACP 的 `RequestPermissionResponse`：拿到 `selected[0]` → 用对应 ACP OptionId 应答；卡片被取消/回合结束 → `cancelled` outcome。
 - `service.RespondPermission`、`GetPendingApprovalSessionIDs` 的权限计数改为从 `cardreq` 取（`pendingPermission` map 删掉）。
 - 自动批准：`autoApprove` 分支仍在 ACP 侧直接应答，不产生卡（或者产生一张已结清的记录卡？**不做**，与今天一样不留卡）。
