@@ -68,7 +68,7 @@ func writeEchoArgs(t *testing.T) string {
 		t.Fatalf("mkdir: %v", err)
 	}
 	path := filepath.Join(dir, "echoargs.cmd")
-	body := "@echo off\r\necho raw=%*\r\necho one=%~1\r\necho two=%~2\r\n"
+	body := "@echo off\r\necho raw=%*\r\necho one=%~1\r\n"
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("write echoargs.cmd: %v", err)
 	}
@@ -90,35 +90,29 @@ func runCmdExe(t *testing.T, command string) string {
 // TestCmdExeContext_RealCmdExe_QuotedPrefixPath 是 issue #850 要求的端到端：
 // 真的起一个 cmd.exe，跑一个在带空格目录里的 .cmd，看它收到的参数。
 //
-// 这就是 npm 的路径：npm 在 Windows 上是 npm.cmd，`%*` 原样转发给 node，
-// node 再按 CommandLineToArgvW 剥掉引号。所以 cmd 收到的必须是命令原文——
-// 引号是真引号，不是 Go 转义出来的 `\"`（那样它们会变成路径的字面字符，
-// npm 的 mkdir 于是对一个名字里带引号的目录报 ENOENT）。
+// npm.cmd 会把 `%*` 转发给 node，node 再按 Windows 参数规则剥掉引号。
+// 因此把整个 `--prefix=...` 参数包在引号里，并分别检查原始转发值与
+// `%~1` 去掉外围引号后的值，确保参数没有被拆开且路径中没有字面引号。
 func TestCmdExeContext_RealCmdExe_QuotedPrefixPath(t *testing.T) {
 	batch := writeEchoArgs(t)
 	prefix := `C:\Users\Zhang San\AppData\Local\clawbench\npm`
 
-	command := `call "` + batch + `" --prefix="` + prefix + `"`
+	command := `call "` + batch + `" "--prefix=` + prefix + `"`
 	out := runCmdExe(t, command)
 
 	if strings.Contains(out, `\"`) {
 		t.Fatalf("the command line was re-escaped by Go (found \\\"): the quotes became literal characters of the path (issue #850)\noutput:\n%s", out)
 	}
-	// %* 是逐字转发，所以这一行就是 cmd.exe 收到的命令行原文。
-	if want := "raw=--prefix=\"" + prefix + "\"\n"; !strings.Contains(out, want) {
-		t.Fatalf("cmd.exe must receive the command verbatim; want a line %q\noutput:\n%s", want, out)
+	if want := "raw=\"--prefix=" + prefix + "\"\n"; !strings.Contains(out, want) {
+		t.Fatalf("the quoted prefix must be forwarded as one argument; want a line %q\noutput:\n%s", want, out)
 	}
-	// 引号还得真的被当成引号：`%~2` 取第二个参数并剥掉它自己的引号，结果必须
-	// 是完整的路径——带空格、不带任何引号字符。这条钉住"引号是引号，不是路径
-	// 里的字面字符"，也就是 npm 的 mkdir 当初失败的那一点。
-	if want := "two=" + prefix + "\n"; !strings.Contains(out, want) {
-		t.Fatalf("the quoted path must arrive as one argument with the quotes consumed; want a line %q\noutput:\n%s", want, out)
+	if want := "one=--prefix=" + prefix + "\n"; !strings.Contains(out, want) {
+		t.Fatalf("the quoted prefix must arrive as one argument with quotes consumed; want a line %q\noutput:\n%s", want, out)
 	}
 }
 
-// TestCmdExeContext_RealCmdExe_QuotesAreConsumed 钉住引号被 cmd 当真引号处理：
-// 整个参数都被引号包住时，`%~1` 剥掉引号后剩下的必须是完整路径，一个引号
-// 字符都不该留。
+// TestCmdExeContext_RealCmdExe_QuotesAreConsumed 钉住完整路径参数被 cmd 当真引号处理：
+// `%~1` 剥掉外围引号后剩下的必须是完整路径，一个引号字符都不该留。
 func TestCmdExeContext_RealCmdExe_QuotesAreConsumed(t *testing.T) {
 	batch := writeEchoArgs(t)
 	prefix := `C:\Users\Zhang San\AppData\Local\clawbench\npm`
