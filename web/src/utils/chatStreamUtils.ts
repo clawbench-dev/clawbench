@@ -781,23 +781,10 @@ function joinTextBlocks(blocks: ContentBlock[]): string {
 }
 
 /**
- * The text as Finalize leaves it, for containment comparisons only.
+ * Normalize whitespace for text containment comparisons.
  *
- * Finalize turns a `<clawbench-ask-question>` text block into an
- * AskUserQuestion tool block: the tag span is removed from the stored text and
- * the rest is TrimSpace'd. The live bubble keeps the RAW tag, so comparing the
- * two verbatim says "unrelated" whenever a tag sits anywhere but the very end of
- * the reply — a message with two ask cards puts the first tag in the middle of
- * the joined text. mergeStreamBlocks then found no overlap, fell through to the
- * "DB prefix is a genuine prefix" branch and PREPENDED the whole DB copy on top
- * of the live one: the reply rendered twice, which reads as "the text before the
- * card is repeated after it" (msg 76392).
- *
- * Strip the spans the same way the backend does (parsed span → gone, unparsed →
- * its inner text) and drop all whitespace, so both sides describe the same
- * reply: removing a span leaves the newlines that surrounded it behind on the
- * live side, while the DB's per-block TrimSpace has already eaten them. The raw
- * text is still what gets rendered and what the seam trim operates on.
+ * Text blocks may be trimmed independently when finalized or loaded, so
+ * whitespace is not a reliable signal when matching the same streamed reply.
  */
 function comparableReplyText(text: string): string {
   return text.replace(/\s+/g, '')
@@ -1353,10 +1340,8 @@ function mergeStreamBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[])
 
   const dbText = joinTextBlocks(dbBlocks)
   const liveText = joinTextBlocks(liveBlocks)
-  // Both cases below ask "does one text cover the other". Ask on the Finalize
-  // shape, not the raw one: the DB copy has its ask-question spans removed, so
-  // a raw comparison breaks at every tag and hands a same-reply pair to case 2
-  // (which prepends a second copy of the whole reply).
+  // Both cases below ask "does one text cover the other". Compare without
+  // whitespace so independently trimmed text blocks still match the same reply.
   const dbCmp = comparableReplyText(dbText)
   const liveCmp = comparableReplyText(liveText)
 
@@ -2060,10 +2045,8 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
     }
     case 'ws_final_blocks': {
       // The server has persisted this turn and is handing over the row's final
-      // content. Adopt it verbatim: the live copy and the DB row are the same
-      // reply in different shapes (the live one still carries raw
-      // <clawbench-ask-question> spans), and comparing those shapes by text is
-      // what used to render the reply twice.
+      // content. Adopt it verbatim: this is the authoritative finalized shape
+      // for the reply and its card/tool blocks.
       //
       // Resolve by id against ANY assistant message, not just a streaming one:
       // a group member's stream_finalize can land before this frame, and the

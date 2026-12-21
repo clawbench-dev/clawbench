@@ -285,16 +285,13 @@ export function useChatRender(options: {
    *
    * When streaming=true (during streaming):
    *   Only pure markdown rendering — no structured detection.
-   *   Tags like <clawbench-ask-question> remain as visible text.
    *   No KaTeX, no file path annotation, no path verification.
    *
    * When streaming=false (post-streaming / history load):
-   *   Full pipeline: ask-question detection, tag stripping, and enhanced
-   *   markdown rendering.
+   *   Enhanced markdown rendering.
    *
    * When deferEnhancements=true (history load fast path):
-   *   Same as streaming=false but markdown rendering uses skipEnhancements=true
-   *   for instant display. Ask-question detection still runs.
+   *   Markdown rendering uses skipEnhancements=true for instant display.
    *   The cache upgrade mechanism will later re-render with full enhancements.
    */
   function renderTextBlock(text: string, _msgId: string, _blockIdx: number, streaming = false, deferEnhancements = false) {

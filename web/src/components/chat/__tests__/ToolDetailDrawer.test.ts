@@ -41,7 +41,7 @@ function mountDrawer(props: Record<string, unknown> = {}, provideData: Record<st
     props: {
       show: true,
       toolName: 'AskUserQuestion',
-      toolInputHtml: '<div class="ask-question-view" data-ask-key="sess-1|tool:ask-1"><input class="ask-supplementary-input" /></div>',
+      toolInputHtml: '<div />',
       ...props,
     },
     global: {

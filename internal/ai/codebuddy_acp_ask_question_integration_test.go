@@ -13,26 +13,19 @@ import (
 )
 
 // ===========================================================================
-// ACP 交互式提问 — AskUserQuestion 工具可用性实证（CodeBuddy ACP）
+// ACP 提问工具可用性实证（CodeBuddy ACP）
 // ===========================================================================
 //
-// 背景：ClawBench 的提问卡片有两条来源：
-//   1. `<ask-question>` XML 出现在 agent 的文本输出里 → 由 service 层
-//      ConvertAskQuestionBlocks 转成 AskUserQuestion tool_use 卡片（交互模式的
-//      正常工作路径，web/src 也有对应解析）。
-//   2. 后端 agent 自己"调用 AskUserQuestion 工具"。
+// 背景：该集成测试记录 CodeBuddy ACP 对 AskUserQuestion 工具的实际支持情况，
+// 并验证旧 XML 文本能否原样通过 ACP。XML 检查只覆盖传输层，不代表平台会把它
+// 转成卡片；当前卡片约定是 cb-card 块。
 //
-// 这两条测试分别实证第 2 条在 ACP 下是否成立，以及第 1 条（XML 通道）在 ACP 下
-// 仍然成立：
 //   - TestCodebuddyACP_AskUserQuestionTool_NotAvailable：命令 CodeBuddy 用它的
-//     AskUserQuestion 工具提问。期望观测：ACP 模式暴露的工具列表里没有
-//     AskUserQuestion，agent 会明说没有该工具（而不是真的发起一次工具调用）。
-//     这是结论型测试 —— 它把 CodeBuddy 的真实回应 dump 出来，并断言"没有发出
-//     AskUserQuestion tool_use/工具调用"，这样将来 CodeBuddy 若在 ACP 下新增该
-//     工具，测试会立刻暴露变化（断言失败并打印实际输出）。
-//   - TestCodebuddyACP_AskQuestionXML_OverACP：正向对照组 —— 走 ClawBench 自己
-//     约定的 `<ask-question>` XML 通道，验证 XML 提问能原样流经 ACP（content 事件
-//     携带 XML），即"ACP 下提问没问题，只是不叫 AskUserQuestion 工具"。
+//     AskUserQuestion 工具提问。期望观测：ACP 模式暴露的工具列表里没有该工具，
+//     agent 会说明缺少工具，而不是发起工具调用。测试断言工具调用未出现在 ACP
+//     数据流中；如果 CodeBuddy 后续改变行为，断言会报告变化。
+//   - TestCodebuddyACP_AskQuestionXML_OverACP：传输层回归检查，要求旧 XML 文本
+//     原样出现在 ACP 内容事件中。它不验证旧 XML 能被解析或显示成卡片。
 //
 // 运行：
 //
@@ -124,13 +117,9 @@ func TestCodebuddyACP_AskUserQuestionTool_NotAvailable(t *testing.T) {
 	assert.NotEmpty(t, strings.TrimSpace(content), "expected an agent response")
 }
 
-// TestCodebuddyACP_AskQuestionXML_OverACP is the positive control for the
-// question path ClawBench actually relies on over ACP: the agent emits an
-// <ask-question> XML block as text content, which arrives intact in stream
-// content events and is later converted to an AskUserQuestion card by the
-// service layer (ConvertAskQuestionBlocks). This proves interactive questions
-// DO work over the ACP transport — just via the XML contract, not a native
-// AskUserQuestion tool call.
+// TestCodebuddyACP_AskQuestionXML_OverACP checks only whether legacy XML text
+// passes through the ACP content stream unchanged. It does not verify XML card
+// parsing or rendering; current cards use cb-card blocks.
 func TestCodebuddyACP_AskQuestionXML_OverACP(t *testing.T) {
 	requireCodebuddyACP(t)
 	backend, _, sessionID := setupCodebuddyAskQuestionEnv(t)
@@ -156,9 +145,9 @@ func TestCodebuddyACP_AskQuestionXML_OverACP(t *testing.T) {
 	content := concatACPContent(events)
 	t.Logf("agent reply text: %q", truncate(content, 800))
 
-	// The <ask-question> XML must survive the ACP transport as text content.
+	// Legacy XML text must survive the ACP transport unchanged.
 	require.Contains(t, content, "<ask-question>",
-		"agent should emit the <ask-question> XML block over ACP (ClawBench's question contract)")
+		"expected the agent's legacy XML text to pass through ACP")
 	require.Contains(t, content, "</ask-question>",
-		"agent should close the <ask-question> XML block over ACP")
+		"expected the closing legacy XML text to pass through ACP")
 }
