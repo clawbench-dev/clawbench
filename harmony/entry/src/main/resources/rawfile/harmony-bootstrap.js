@@ -108,7 +108,7 @@
       }, ['downloadBlob', 'shareFile', 'shareFiles', 'shareText', 'readClipboardText',
         'showSelectionMenu', 'setNativePushEnabled', 'reconnectTunnel', 'reconnectTunnelAsync',
         'addForwardedPort', 'addReverseForwardedPort', 'openExternalUrl', 'openInBrowser',
-        'openInSandbox'].includes(method) ? 300000 : 20000);
+        'openInSandbox', 'scanLanDevices'].includes(method) ? 300000 : 20000);
       pending.set(id, { resolve, reject, timer });
       const message = JSON.stringify({ id, method, args: args.map(arg => JSON.stringify(arg)) });
       if (port) port.postMessage(message);
@@ -177,6 +177,7 @@
       clipboard: true,
       systemBrowser: true,
       volumeKeys: true,
+      lanScan: true,
       backgroundDelivery: 'while-process-running'
     }),
     getLanguage: () => config.language,
@@ -246,7 +247,8 @@
     'getForwardedPorts', 'isTunnelConnected', 'testPortReachable', 'getTunnelError', 'getTunnelErrorType',
     'getTunnelTransport', 'getActiveTunnelTransport', 'getTunnelTransportH2Enabled',
     'setTunnelTransportH2Enabled', 'reconnectTunnel', 'reconnectTunnelAsync', 'addForwardedPort',
-    'addReverseForwardedPort', 'removeForwardedPort', 'removeReverseForwardedPort', 'forgetForwardedPorts']) {
+    'addReverseForwardedPort', 'removeForwardedPort', 'removeReverseForwardedPort', 'forgetForwardedPorts',
+    'listLanInterfaces', 'scanLanDevices']) {
     bridge[method] = (...args) => invoke(method, ...args);
   }
   // Report every external-app/browser failure once, including rejected links;

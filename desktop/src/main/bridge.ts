@@ -25,6 +25,7 @@ import {
 } from './window'
 import { downloadFileByPath, downloadFileByPathTo, downloadByUrl, downloadBlob, cancelDownload } from './download'
 import { installIntegratedUpdate } from './integratedUpdate'
+import { listLanInterfaces, scanLan } from './lanScan'
 import { setKeepScreenOnImpl } from './powersave'
 import { dispatchOpenSession, getPendingNavigationJson, showTerminalNotification, dismissTerminalNotification } from './notification'
 import type { NotificationNav } from '../shared/types'
@@ -296,6 +297,9 @@ export function registerBridge(): void {
   ipcMain.handle('native:add-reverse-forwarded-port', (_e, s: number, t: number, h: string) => addReverseForwardedPort(s, t, h))
   ipcMain.handle('native:remove-reverse-forwarded-port', (_e, s: number) => rmReverseFwd(s))
   ipcMain.handle('native:reconnect-tunnel', () => reconnectTunnel())
+  // 局域网扫描（端口映射面板）：列网卡与探测都在主进程——渲染进程发不出裸 TCP。
+  ipcMain.handle('native:list-lan-interfaces', () => listLanInterfaces())
+  ipcMain.handle('native:scan-lan', (_e, cidr: unknown) => scanLan(typeof cidr === 'string' ? cidr : ''))
   ipcMain.handle('native:get-pending-navigation', () => getPendingNavigationJson())
   // Settings → Security: drop every remembered self-signed certificate, so the
   // next connection asks again. Resolves with how many entries were removed.

@@ -346,6 +346,9 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   removeReverseForwardedPort: (s: number) => invoke('native:remove-reverse-forwarded-port', s),
   reconnectTunnel: () => invoke('native:reconnect-tunnel'),
   reconnectTunnelAsync: () => invoke('native:reconnect-tunnel'),
+  // 局域网扫描：列网卡（网段下拉）与扫一个网段。
+  listLanInterfaces: () => invoke('native:list-lan-interfaces'),
+  scanLanDevices: (cidr: string) => invoke('native:scan-lan', cidr),
   downloadFile: (path: string) => invoke('native:download-file', path),
   downloadFileWithProgress: (path: string, fileName: string, downloadId: number) =>
     invoke('native:download-file-with-progress', path, fileName, downloadId),

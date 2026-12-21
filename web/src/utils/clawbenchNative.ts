@@ -42,7 +42,40 @@ export interface NativeCapabilities {
   clipboard?: boolean
   systemBrowser?: boolean
   volumeKeys?: boolean
+  /**
+   * 这台宿主能做局域网扫描（桌面 / 安卓 / 鸿蒙能，网页不能）。
+   *
+   * 老壳没有这一位：调用方用 supportsLanScan() 兜底（有方法就算能）。
+   */
+  lanScan?: boolean
   backgroundDelivery?: 'while-process-running'
+}
+
+/** 一张可扫描的网卡（与服务端/桌面/安卓/鸿蒙同一份 JSON 字段）。 */
+export interface LanInterface {
+  name: string
+  ip: string
+  cidr: string
+  default: boolean
+}
+
+export interface LanScanPort {
+  port: number
+  /** http | https | other */
+  protocol: string
+}
+
+export interface LanScanDevice {
+  ip: string
+  ports: LanScanPort[]
+}
+
+export interface LanScanResult {
+  subnet: string
+  scanned: number
+  truncated: boolean
+  elapsed_ms: number
+  devices: LanScanDevice[]
 }
 
 /** Full bridge contract shared by Android and Electron. */
@@ -524,6 +557,21 @@ export interface ClawBenchNative {
   removeReverseForwardedPort?(serverPort: number): Promise<void>
   reconnectTunnel(): Promise<boolean>
   reconnectTunnelAsync(): Promise<void>
+  /**
+   * 局域网扫描：列本机可扫描的网卡（桌面 / 鸿蒙返回数组，安卓返回 JSON 字符串）。
+   * 选填——老壳没有它，调用方按「这台宿主不能扫」处理。
+   */
+  listLanInterfaces?(): Promise<LanInterface[] | string> | LanInterface[] | string
+  /**
+   * 局域网扫描：扫一个网段。桌面 / 鸿蒙是 Promise 形态（直接给出结果对象）。
+   * 选填，与 scanLanDevicesAsync 二选一。
+   */
+  scanLanDevices?(cidr: string): Promise<LanScanResult | string> | LanScanResult | string
+  /**
+   * 安卓的异步形态：立刻返回，扫完调 `window.__clawbenchLanScanResult(reqId, payload)`。
+   * 扫一次最多 15 秒，不能阻塞 JavaBridge 线程（与 reconnectTunnelAsync 同一理由）。
+   */
+  scanLanDevicesAsync?(cidr: string, reqId: string): void
   /** Download a project file (legacy, no progress). */
   downloadFile(path: string): Promise<void>
   /**
@@ -786,5 +834,173 @@ export function reconnectTunnel(): Promise<boolean> {
       return
     }
     resolve(false)
+  })
+}
+
+// ── 局域网扫描（端口映射面板的「局域网设备」段） ──────────────────────
+
+/** 等安卓扫完的上限：客户端自己最多扫 15 秒，回传再留点余量。 */
+const LAN_SCAN_TIMEOUT_MS = 25_000
+
+/** 扫完一次的结果全局回调名（安卓 / 鸿蒙的异步形态用）。 */
+const LAN_SCAN_CALLBACK_NAME = '__clawbenchLanScanResult'
+
+let lanScanSeq = 0
+const lanScanCallbacks = new Map<string, (payload: unknown) => void>()
+
+function nextLanScanID(): string {
+  const nonce = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `ls${nonce}-${++lanScanSeq}`
+}
+
+function dispatchLanScanResult(id: string, payload: unknown): void {
+  lanScanCallbacks.get(id)?.(payload)
+}
+
+function registerLanScanDispatcher(): void {
+  const w = window as unknown as Record<string, unknown>
+  if (typeof w[LAN_SCAN_CALLBACK_NAME] !== 'function') {
+    w[LAN_SCAN_CALLBACK_NAME] = dispatchLanScanResult
+  }
+}
+
+/**
+ * 这台宿主能不能做局域网扫描。
+ *
+ * 网页端不能（浏览器发不出裸 TCP、也读不到网卡），所以入口还在但置灰；
+ * 老壳没有 lanScan 能力位时，有方法就算能。
+ */
+export function supportsLanScan(): boolean {
+  const native = getNative()
+  if (!native) return false
+  const flag = native.getCapabilities?.().lanScan
+  if (flag !== undefined) return flag === true
+  return typeof native.scanLanDevices === 'function' || typeof native.scanLanDevicesAsync === 'function'
+}
+
+function normalizeInterfaces(raw: unknown): LanInterface[] {
+  let value = raw
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return []
+    }
+  }
+  // 安卓早期形态是 {"interfaces":[...]}；现在三端都直接给数组，两种都认。
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const wrapped = (value as { interfaces?: unknown }).interfaces
+    if (Array.isArray(wrapped)) value = wrapped
+  }
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is LanInterface =>
+    !!item && typeof item === 'object' && typeof (item as LanInterface).cidr === 'string')
+}
+
+/** 列本机可扫描的网卡；宿主不支持或读不到时返回空数组。 */
+export async function listLanInterfaces(): Promise<LanInterface[]> {
+  const native = getNative()
+  if (!native?.listLanInterfaces) return []
+  try {
+    return normalizeInterfaces(await native.listLanInterfaces())
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 把宿主交回的扫描结果解开。
+ *
+ * 安卓走 {"ok":true,"result":{...}} 信封（失败时 ok:false + error）；桌面与鸿蒙
+ * 直接给结果对象（失败时 Promise 自己 reject）。三种都认。
+ */
+function unwrapScanResult(payload: unknown): LanScanResult {
+  let value = payload
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      throw new Error('扫描结果格式不对')
+    }
+  }
+  if (!value || typeof value !== 'object') throw new Error('扫描结果格式不对')
+  const obj = value as { ok?: boolean; error?: string; result?: unknown }
+  if (obj.ok === false) throw new Error(obj.error || '扫描失败')
+  const inner = obj.ok === true && obj.result ? obj.result : obj
+  const result = inner as LanScanResult
+  if (!Array.isArray(result.devices)) throw new Error('扫描结果格式不对')
+  return result
+}
+
+/** 扫一个网段（空串 = 宿主自动选中的那张网卡）。 */
+export function scanLanDevices(cidr: string): Promise<LanScanResult> {
+  return new Promise<LanScanResult>((resolve, reject) => {
+    const native = getNative()
+    if (!native) {
+      reject(new Error('这台设备上不能扫描局域网'))
+      return
+    }
+    if (typeof native.scanLanDevices === 'function') {
+      let result: unknown
+      try {
+        result = native.scanLanDevices(cidr)
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)))
+        return
+      }
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        ;(result as Promise<unknown>)
+          .then((value) => {
+            try {
+              resolve(unwrapScanResult(value))
+            } catch (e) {
+              reject(e instanceof Error ? e : new Error(String(e)))
+            }
+          })
+          .catch((e) => reject(e instanceof Error ? e : new Error(String(e))))
+        return
+      }
+      try {
+        resolve(unwrapScanResult(result))
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)))
+      }
+      return
+    }
+    if (typeof native.scanLanDevicesAsync === 'function') {
+      const reqId = nextLanScanID()
+      let settled = false
+      registerLanScanDispatcher()
+      const done = (payload: unknown) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        lanScanCallbacks.delete(reqId)
+        try {
+          resolve(unwrapScanResult(payload))
+        } catch (e) {
+          reject(e instanceof Error ? e : new Error(String(e)))
+        }
+      }
+      lanScanCallbacks.set(reqId, done)
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        lanScanCallbacks.delete(reqId)
+        reject(new Error('扫描超时'))
+      }, LAN_SCAN_TIMEOUT_MS)
+      try {
+        native.scanLanDevicesAsync(cidr, reqId)
+      } catch (e) {
+        settled = true
+        clearTimeout(timer)
+        lanScanCallbacks.delete(reqId)
+        reject(e instanceof Error ? e : new Error(String(e)))
+      }
+      return
+    }
+    reject(new Error('这台设备上不能扫描局域网'))
   })
 }

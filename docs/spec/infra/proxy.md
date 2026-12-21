@@ -47,6 +47,36 @@ flowchart TD
 - **健康检查**：定期检查转发端口的可用性，不可用的端口自动标记。前端只展示可用的端口，避免用户点击后才发现服务不可达。**反向条目完全跳过拨号探测**：目标在客户端，且拨服务器自身监听端口恒为真，其 `active` 由 `SetReverseBound` 在 `tcpip-forward` 成功/释放时驱动
 - **端口自动检测**：`/api/proxy/detect` 端点扫描常用端口，发现可用的开发服务。用户不需要记住端口号。探测**并行**执行并有全局并发上限——端口多时串行探测会累加超时（单端口最坏 3s，111 个端口远超前端 10s 请求超时），请求被 abort 后 UI 静默渲染成"未检测到可转发的端口"，与"真的没有端口"完全无法区分。前端也必须捕获扫描错误并展示，不能让它变成静默的空结果
 - **CORS 代理**：`/api/openapi-proxy` 端点为 Swagger UI 的"Try it out"功能转发 API 请求，绕过浏览器 CORS 限制。仅转发 HTTP/HTTPS 请求，过滤 hop-by-hop 头部。生产环境可设置 `AllowLocalProxy=false` 阻止对私有 IP 的请求（防 SSRF），DNS 重绑定攻击在 TCP dial 阶段二次校验
+### 局域网设备扫描
+
+端口映射面板的扫描抽屉有两个分段：**服务器本机**（老的那条 `GET /api/proxy/detect`）与**局域网设备**（扫用户手上这台设备所在网段里的其他机器）。两者是独立的两件事，只是同在一个抽屉里。
+
+**只做 TCP 连接探测**：从网卡算出网段（`a.b.c.0/24`），对每个地址并发试一批常见端口（`internal/lanscan/ports.go` 的固定清单，四端共享语料 `internal/lanscan/testdata/ports_corpus.json` 钉住一致性），连上即认为那台设备开着这个服务；不在已知非 HTTP 表里的端口再做一次 TLS 握手分 http / https。不做 ping、不做 mDNS（要权限、覆盖面差）。总时长封顶 15 秒，到点返回部分结果并标 `truncated`；宽于 /24 的网段只打前 254 台。
+
+**谁去扫**（`internal/lanscan` + `POST /api/proxy/lan-scan` 的 `where`）：
+
+| `where` | 谁执行 | 路径 |
+|---|---|---|
+| `server`（默认） | 服务端自己（`lanscan.Scan`） | 同步返回 |
+| `client` | 一台在线客户端 | 推 WS 事件 `lan_scan_command` → 客户端扫 → `POST /api/proxy/lan-scan-result` 交回；形状与 `internal/plugin/browser` 一致，等待上限 30 秒 |
+
+为什么客户端代扫要绕一圈：服务端和客户端常常不在同一张网（手机在内网、服务端在公网），服务端看不到客户端的网卡。挑客户端时跳过 `native-bg-` 前缀的后台通知连接（那条连接不认识这个事件）。
+
+**只允许本机某张网卡的网段**（`lanscan.ValidateCIDR` / 三端各自再验一遍）：不接受手填任意网段——这个东西很容易被当成「扫别人内网」的工具。空白表示自动选中那张（私有地址且非虚拟网卡优先，虚拟网卡排后但仍在网段下拉里可改）。扫描结果只留在界面上：不落库、不缓存、不上报；只有用户点中某一条，那一条才进服务端映射表。
+
+**扫到的设备只能预填反向映射**：`forward` 的 `host` 由服务端拨号，客户端内网的设备填进正向会注册成功、永远不通。点「添加」预填 `direction=reverse` + `host=<该设备 IP>`，表单顶端写明「这条映射让服务端（及 AI）能访问这台设备，不是让本机浏览器点开它」。
+
+**四端各一份实现 + 一份共享语料**：
+
+| 端 | 实现 | 测试 |
+|---|---|---|
+| 服务端 | `internal/lanscan/` | `go test ./internal/lanscan/` |
+| 桌面 | `desktop/src/main/lanScan.ts`（主进程，渲染进程发不出裸 TCP） | `desktop/src/main/lanScan.test.ts` |
+| 安卓 | `LanScan.java`（JS 桥 `scanLanDevicesAsync` 走 `window.__clawbenchLanScanResult` 回调，扫一次最多 15 秒不能阻塞 JavaBridge 线程） | `LanScanTest.java` |
+| 鸿蒙 | `models/LanScanPolicy.ts`（纯逻辑）+ `services/LanScanService.ets`（网卡与拨号） | `harmony/tests/lan-scan.test.mjs` |
+
+已知端差异：鸿蒙端没有「对已连上的 socket 继续做 TLS 握手」的原语，除已知非 HTTP 端口外一律记 http（其余三端分 https）。AI 侧的 `scan_lan_devices` 工具走 `POST /api/proxy/lan-scan`，**每次都要用户确认**。
+
 ### 设计要点
 
 - **Host 重写是核心价值**：没有 Host 重写，通过 SSH 隧道访问虚拟主机后端（如 `admin.example.com`）会得到 404——浏览器发送的 Host 是 `localhost:port`，后端不认识这个 Host。反向代理将 Host 改回目标地址，问题迎刃而解

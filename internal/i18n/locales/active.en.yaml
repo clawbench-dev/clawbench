@@ -534,6 +534,9 @@ BrowserDisabled: the browser feature is disabled
 BrowserNoClient: no client is connected. Ask the user to open ClawBench in the desktop or Android client and try again
 BrowserTimeout: timed out waiting for the browser. The step may already have run — call browser_snapshot first to see the current page before retrying
 BrowserShuttingDown: the server is shutting down; the action was cancelled
+LanScanNoClient: no client is connected. Ask the user to open ClawBench in the desktop or Android client and try again
+LanScanTimeout: timed out waiting for the client to finish scanning. Try again, or scan directly from the client's own panel
+LanScanShuttingDown: the server is shutting down; the action was cancelled
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name

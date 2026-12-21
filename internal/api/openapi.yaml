@@ -12418,6 +12418,56 @@ paths:
         "200":
           description: 检测结果
 
+  /api/proxy/lan-scan:
+    post:
+      tags: [Proxy]
+      summary: 扫描局域网设备
+      operationId: proxyLanScan
+      description: |
+        请求体：`{where, cidr}`。
+        - `where=server`（默认）：服务端扫自己所在网段，同步返回；
+        - `where=client`：请一台在线客户端代扫它所在网段（服务端看不到客户端的网卡），
+          服务端推 WS 事件 `lan_scan_command`，客户端扫完 POST `/api/proxy/lan-scan-result` 交回。
+
+        `cidr` 必须是某张网卡的网段（空串 = 自动选中的那张）；不接受手填任意网段。
+
+        响应体：`{subnet, scanned, truncated, elapsed_ms, devices:[{ip, ports:[{port, protocol}]}]}`，
+        `protocol` 为 `http` / `https` / `other`；`truncated` 为 true 表示总时长到点或网段超过
+        254 台，结果不完整。
+      responses:
+        "200":
+          description: 扫描结果
+        "400":
+          description: 网段非法或不是本机网卡所在网段
+        "409":
+          description: 没有在线客户端 / 等客户端超时 / 客户端报错 / 服务端正在退出
+
+  /api/proxy/lan-scan-result:
+    post:
+      tags: [Proxy]
+      summary: 客户端交回局域网扫描结果
+      operationId: proxyLanScanResult
+      description: |
+        请求体：`{id, ok, result?, error?}`。客户端扫完自己 POST 回来（登录态）。
+        不存在的 id、已过期或已经交回过都是 404：重复提交不会执行两次。
+      responses:
+        "200":
+          description: 已交回
+        "400":
+          description: 请求体非法
+        "404":
+          description: 这次扫描请求不存在或已过期
+
+  /api/proxy/lan-interfaces:
+    get:
+      tags: [Proxy]
+      summary: 列出本机可扫描的网卡
+      operationId: proxyLanInterfaces
+      description: 返回 `{interfaces:[{name, ip, cidr, default}]}`，供扫描的网段下拉使用。
+      responses:
+        "200":
+          description: 网卡列表
+
   /api/openapi-proxy:
     get:
       tags: [Proxy]

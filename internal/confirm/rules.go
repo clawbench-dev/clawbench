@@ -46,6 +46,15 @@ var confirmRules = []Rule{
 	// —— 发邮件：往外部世界送东西，判断错收不回来 ——
 	{Method: http.MethodPost, Path: "/api/mail/send", Title: "发送邮件"},
 
+	// —— 端口映射 ——
+	//
+	// 新增 / 修改 / 启停是用户随时能再改回来的小事，不弹（弹多了人会麻）。
+	// 删除要弹：它抹掉的是用户自己起的名字、填的目标主机。
+	{Method: http.MethodDelete, Path: "/api/proxy/ports", Title: "删除端口映射"},
+	// 扫局域网也弹：这一下等于让 AI 去摸用户的内网（哪些设备开着哪些端口）。
+	// 卡片上写清扫哪个网段、由谁去扫（服务端自己还是某台在线客户端）。
+	{Method: http.MethodPost, Path: "/api/proxy/lan-scan", Title: "扫描局域网设备"},
+
 	// —— 改知识库：改的是用户的资料 ——
 	//
 	// 知识库接口只有 GET 是纯读。其余都算危险：建库、删库、加文件、删文件、

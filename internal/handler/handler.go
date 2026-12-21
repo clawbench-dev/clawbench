@@ -662,6 +662,12 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/proxy/ports/enabled", ServeProxySetPortEnabled)
 	register("/api/proxy/ports/rebind", ServeProxyRebind)
 	register("/api/proxy/detect", ServeProxyDetect)
+	// LAN device scan. `where=server` scans from the server itself (same network
+	// as the server); `where=client` asks an online client to scan the network
+	// the SERVER cannot see, which costs a WS round trip — see internal/lanscan.
+	register("/api/proxy/lan-scan", ServeProxyLanScan)
+	register("/api/proxy/lan-scan-result", ServeProxyLanScanResult)
+	register("/api/proxy/lan-interfaces", ServeProxyLanInterfaces)
 	// CORS proxy for Swagger UI "Try it out" — forwards API requests to avoid CORS issues
 	register("/api/openapi-proxy", proxy.ServeCORSProxy)
 

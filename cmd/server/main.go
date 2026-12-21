@@ -41,6 +41,7 @@ import (
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
 	"clawbench/internal/kb"
+	"clawbench/internal/lanscan"
 	"clawbench/internal/liveturn"
 	"clawbench/internal/mcp"
 	"clawbench/internal/mcpserver"
@@ -1995,6 +1996,19 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 		return enabled
 	})
+	// 删除一条端口映射是危险动作：弹窗要说出删的是哪条（名字 + 目标主机）。
+	// 查不到映射（并发删除）时弹窗退回 localPort，不影响拦截本身。
+	confirm.SetPortMappingLookup(func(localPort int) (model.ForwardedPort, bool) {
+		if portregistry.ProxyService == nil {
+			return model.ForwardedPort{}, false
+		}
+		for _, p := range portregistry.ProxyService.ListPorts() {
+			if p.LocalPort == localPort {
+				return p, true
+			}
+		}
+		return model.ForwardedPort{}, false
+	})
 
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
@@ -2269,6 +2283,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// before the replacement can start. The deferred Close still runs and
 		// is a no-op (closeOnce).
 		releaseSSHPortOnShutdown()
+		lanscan.Default().Close()
 		// Release the embedded meeting TCP relay listener as well: it is
 		// normally bound only while a meeting is in progress, but a restart
 		// while one is running must not leave the port held by the outgoing

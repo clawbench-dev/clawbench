@@ -172,12 +172,13 @@ const (
 	GroupTask    = "task"
 	GroupAgent   = "agent"
 	GroupConfig  = "config"
+	GroupProxy   = "proxy"
 	GroupBrowser = "browser"
 )
 
 // Groups 返回分组顺序。
 func Groups() []string {
-	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig, GroupBrowser}
+	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig, GroupProxy, GroupBrowser}
 }
 
 // toolMetas 是工具的静态分类表：中文标签、分组、是否只读、是否危险。
@@ -262,8 +263,20 @@ var toolMetas = map[string]toolMeta{
 	"secret_run":     {Label: "用凭证执行命令", Group: GroupConfig, NeedsConfirm: true},
 	"secret_request": {Label: "向用户索要凭证", Group: GroupConfig},
 
-	// 浏览器（驱动桌面客户端左栏的「浏览器」页签）
+	// 端口映射（读写设置里「端口映射」那张表）
 	//
+	// 只有 list 与 scan_server_ports 标只读。删除与扫局域网是危险动作，由
+	// internal/confirm 的规则清单强制弹窗（只拦带 MCP 令牌的调用）；新增 /
+	// 修改 / 启停不弹（可逆）。
+	"list_port_mappings":       {Label: "列出端口映射", Group: GroupProxy, ReadOnly: true},
+	"add_port_mapping":         {Label: "新增端口映射", Group: GroupProxy},
+	"update_port_mapping":      {Label: "修改端口映射", Group: GroupProxy},
+	"delete_port_mapping":      {Label: "删除端口映射", Group: GroupProxy, NeedsConfirm: true},
+	"set_port_mapping_enabled": {Label: "启用或停用端口映射", Group: GroupProxy},
+	"scan_server_ports":        {Label: "扫描服务端本机端口", Group: GroupProxy, ReadOnly: true},
+	"scan_lan_devices":         {Label: "扫描局域网设备", Group: GroupProxy, NeedsConfirm: true},
+
+	// 浏览器（驱动桌面客户端左栏的「浏览器」页签）
 	// 只有两个只读工具：snapshot 与 screenshot 不改页面。其余都会动页面
 	// （导航、点击、输入、按键、滚动、悬浮、下拉框、等、答弹窗），不标只读
 	// ——「只选只读」这个按钮的意义就在于让用户能只开那几个不会改东西的

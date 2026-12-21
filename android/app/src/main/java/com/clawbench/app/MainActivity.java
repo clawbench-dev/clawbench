@@ -5010,6 +5010,60 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         }
 
         /**
+         * 局域网扫描：列本机可扫描的网卡（网段下拉用）。
+         * 只在本地读网卡列表，不联网，可以同步返回。
+         * 返回 {"interfaces":[{name, ip, cidr, default}]}。
+         */
+        @JavascriptInterface
+        public String listLanInterfaces() {
+            return LanScan.listInterfacesJson();
+        }
+
+        /**
+         * 局域网扫描（异步）。
+         * 扫一次最多 15 秒，不能在 JavaBridge 线程上等——那会连累所有 JS 桥调用
+         * （与 testPortReachable 同一条理由）。扫完调
+         * `window.__clawbenchLanScanResult(reqId, payload)`，payload 是
+         * {"ok":true,"result":{...}} 或 {"ok":false,"error":"..."}。
+         */
+        @JavascriptInterface
+        public void scanLanDevicesAsync(String cidr, String reqId) {
+            final String id = reqId == null ? "" : reqId;
+            if (!LanScan.tryBeginScan()) {
+                postLanScanResult(id, LanScan.busyScanJson());
+                return;
+            }
+            final String target = cidr == null ? "" : cidr;
+            try {
+                new Thread(() -> {
+                    try {
+                        postLanScanResult(id, LanScan.scanJson(target));
+                    } finally {
+                        LanScan.finishScan();
+                    }
+                }, "lan-scan").start();
+            } catch (RuntimeException | Error e) {
+                LanScan.finishScan();
+                postLanScanResult(id, "{\"ok\":false,\"error\":\"scan failed\"}");
+            }
+        }
+
+        private void postLanScanResult(String id, String payload) {
+            activity.runOnUiThread(() -> {
+                try {
+                    android.webkit.WebView wv = activity.webView;
+                    if (wv != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                        wv.evaluateJavascript(
+                                "window.__clawbenchLanScanResult && window.__clawbenchLanScanResult("
+                                        + org.json.JSONObject.quote(id) + "," + payload + ")", null);
+                    }
+                } catch (Exception e) {
+                    AppLog.d(TAG, "scanLanDevicesAsync: callback failed", e);
+                }
+            });
+        }
+
+        /**
          * Get the saved password for the active server, for auto-login.
          * Returns empty string if no password is saved.
          */

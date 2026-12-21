@@ -52,6 +52,17 @@ var (
 	kbDocumentLookup   func(id int64) (string, bool)
 )
 
+// portMappingLookup 由 main 注入，按 localPort 查一条端口映射。
+// 与 taskLookup 同理：查不到只是描述不够好，绝不能挡住弹窗。
+var portMappingLookup func(localPort int) (model.ForwardedPort, bool)
+
+// SetPortMappingLookup 由 main 在启动时调用，注入端口映射查询。
+func SetPortMappingLookup(fn func(localPort int) (model.ForwardedPort, bool)) {
+	if fn != nil {
+		portMappingLookup = fn
+	}
+}
+
 // SetKBCollectionLookup 由 main 在启动时调用，注入知识库名称查询。
 func SetKBCollectionLookup(fn func(id int64) (string, bool)) {
 	kbCollectionLookup = fn
@@ -87,6 +98,14 @@ func Describe(rule Rule, r *http.Request) string {
 		parts = append(parts, describeConfig(r)...)
 	case strings.HasPrefix(r.URL.Path, "/api/kb/"):
 		parts = append(parts, describeKB(r)...)
+	case r.URL.Path == "/api/proxy/ports":
+		if d := describePortMapping(r); d != "" {
+			parts = append(parts, d)
+		}
+	case r.URL.Path == "/api/proxy/lan-scan":
+		if d := describeLanScan(r); d != "" {
+			parts = append(parts, d)
+		}
 	}
 	if rule.Describe != nil {
 		if extra := rule.Describe(r); extra != "" {
@@ -494,4 +513,63 @@ func parseInt64(s string) int64 {
 		v = v*10 + int64(c-'0')
 	}
 	return v
+}
+
+// describePortMapping 生成「删的是哪条映射」那段人话。
+//
+// 对象在查询串里（DELETE /api/proxy/ports?port=<localPort>）。查得到映射就
+// 带出名字与目标，查不到退回 localPort——查不到只是描述不够好，拦不拦是
+// 另一回事（与 taskLookup 同一条规矩）。
+func describePortMapping(r *http.Request) string {
+	lp, err := strconv.Atoi(r.URL.Query().Get("port"))
+	if err != nil || lp <= 0 {
+		return ""
+	}
+	if portMappingLookup == nil {
+		return "端口映射 #" + strconv.Itoa(lp)
+	}
+	p, ok := portMappingLookup(lp)
+	if !ok {
+		return "端口映射 #" + strconv.Itoa(lp)
+	}
+	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		name = "#" + strconv.Itoa(lp)
+	}
+	host := p.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	direction := "正向"
+	if p.IsReverse() {
+		direction = "反向"
+	}
+	return "端口映射「" + name + "」（" + direction + " " + host + ":" + strconv.Itoa(p.Port) + "）"
+}
+
+// describeLanScan 生成「扫的是哪个网段、由谁扫」。
+//
+// 扫局域网是读内网的动作，确认卡片上必须写清楚这两件事，否则用户只能闭眼点
+// 「允许」。
+func describeLanScan(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return ""
+	}
+	var body struct {
+		Where string `json:"where"`
+		CIDR  string `json:"cidr"`
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &body)
+	}
+	who := "服务端"
+	if body.Where == "client" {
+		who = "在线客户端"
+	}
+	cidr := strings.TrimSpace(body.CIDR)
+	if cidr == "" {
+		cidr = "它自己的网段"
+	}
+	return "扫描 " + cidr + "（由" + who + "执行）"
 }

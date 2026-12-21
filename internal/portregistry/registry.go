@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/lanscan"
 	"clawbench/internal/platform"
 	"clawbench/internal/store"
 
@@ -744,48 +745,12 @@ func (r *Registry) DetectListeningPorts() []DetectedPort {
 // Known non-HTTP ports (SSH, MySQL, Redis, etc.) are marked as "other"
 // since they cannot be forwarded through an HTTP proxy/browser.
 // probe is only consulted for ports that survive the known-service checks.
-func classifyPort(port int, processName string, probe tlsProbe) string { //nolint:gocyclo // multi-condition port classification
-	// Well-known non-HTTP ports
-	switch port {
-	case 22, 2222: // SSH
-		return "other"
-	case 25, 465, 587: // SMTP
-		return "other"
-	case 3306: // MySQL
-		return "other"
-	case 5432: // PostgreSQL
-		return "other"
-	case 6379: // Redis
-		return "other"
-	case 27017: // MongoDB
-		return "other"
-	case 21: // FTP
-		return "other"
-	}
-
-	// Check process name for known non-HTTP services
-	name := strings.ToLower(processName)
-	if strings.Contains(name, "ssh") || strings.Contains(name, "sshd") {
-		return "other"
-	}
-	if strings.Contains(name, "mysql") || strings.Contains(name, "mysqld") {
-		return "other"
-	}
-	if strings.Contains(name, "postgres") {
-		return "other"
-	}
-	if strings.Contains(name, "redis") {
-		return "other"
-	}
-	if strings.Contains(name, "mongod") {
-		return "other"
-	}
-
-	// Probe for TLS
-	if probe(port) {
-		return "https"
-	}
-	return "http"
+//
+// The table lives in internal/lanscan and is shared with the LAN scan: both
+// answer the same question ("does this port speak HTTP?") and a port known to
+// be non-HTTP must be treated the same way on both paths.
+func classifyPort(port int, processName string, probe tlsProbe) string {
+	return lanscan.Classify(port, processName, probe)
 }
 
 // detectTLS attempts a TLS handshake to determine if a port speaks HTTPS.

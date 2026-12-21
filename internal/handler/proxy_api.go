@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 
+	"clawbench/internal/lanscan"
 	"clawbench/internal/model"
 	"clawbench/internal/portregistry"
 )
@@ -217,4 +219,122 @@ func ServeProxyDetect(w http.ResponseWriter, r *http.Request) {
 	}
 	ports := portregistry.ProxyService.DetectListeningPorts()
 	writeJSON(w, http.StatusOK, map[string]any{"ports": ports})
+}
+
+// lanScanRequest 是 POST /api/proxy/lan-scan 的请求体。
+//
+// Where 决定谁去扫：
+//   - "server"（默认）：服务端扫它自己所在网段，同步返回结果；
+//   - "client"：服务端没有客户端那边的网卡，所以要请一台在线客户端代扫
+//     （推 WS 事件 → 客户端交回结果，见 internal/lanscan/broker.go）。
+type lanScanRequest struct {
+	Where string `json:"where"`
+	CIDR  string `json:"cidr"`
+}
+
+// ServeProxyLanScan 扫一个网段里的局域网设备。
+// POST /api/proxy/lan-scan
+//
+// 只扫本机某张网卡所在的网段（`cidr` 空串 = 自动选中的那张）：这个东西很容易
+// 被当成「扫别人内网」的工具，所以不接受手填任意网段。这道校验由
+// lanscan.ValidateCIDR 在服务端做一遍，客户端代扫时也各自再验一遍。
+func ServeProxyLanScan(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req lanScanRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	where := req.Where
+	if where == "" {
+		where = "server"
+	}
+	switch where {
+	case "server":
+		res, err := lanscan.Scan(r.Context(), req.CIDR)
+		if errors.Is(err, lanscan.ErrScanInProgress) {
+			writeLocalizedError(w, r, model.NewAppError(http.StatusConflict, err.Error(), err))
+			return
+		}
+		if err != nil {
+			writeLocalizedError(w, r, model.NewAppError(http.StatusBadRequest, err.Error(), err))
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	case "client":
+		res, err := lanscan.Default().Request(r.Context(), req.CIDR)
+		if err != nil {
+			writeLanScanError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	default:
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+	}
+}
+
+// writeLanScanError 把客户端代扫的失败映射成给调用方看的状态码与文本。
+//
+// 与 internal/plugin/browser 的 writeExecError 同一条理由：离线 / 超时都是
+// 409（「这次没做成，可以再试或换个做法」），不是 403——403 会被模型读成
+// 「我没权限」，于是它不再尝试，用户也看不到该做的那一步（打开客户端）。
+func writeLanScanError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, lanscan.ErrNoClient):
+		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanNoClient")
+	case errors.Is(err, lanscan.ErrTimeout):
+		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanTimeout")
+	case errors.Is(err, lanscan.ErrShuttingDown):
+		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanShuttingDown")
+	default:
+		// 客户端自己报的原因（比如「这台设备没有可扫描的网段」）：原样转达，
+		// 别吞掉——那是唯一能说明到底哪一步不对的信息。
+		writeLocalizedError(w, r, model.NewAppError(http.StatusConflict, err.Error(), err))
+	}
+}
+
+// ServeProxyLanScanResult 让客户端把扫完的结果交回来。
+// POST /api/proxy/lan-scan-result
+//
+// 登录态接口（与 /api/browser/result 同一套）：客户端扫完自己 POST 回来。
+// 不存在的 id、已过期、已经交回过，都是 404：重复提交不会让调用方收到两次。
+func ServeProxyLanScanResult(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxLanScanResultBody)
+	var res lanscan.ClientResult
+	if err := json.NewDecoder(r.Body).Decode(&res); err != nil {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+	if res.ID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+	if err := lanscan.Default().Resolve(res); err != nil {
+		writeLocalizedError(w, r, model.NotFound(err, err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// maxLanScanResultBody 是 /api/proxy/lan-scan-result 的请求体上限。
+//
+// 一次扫描最多 254 台设备 × 22 个端口，正常几十 KB；给 1MB 的余量是为了
+// 「网段里设备特别多」也能交回来，再大就是异常（或者有人往这里灌数据）。
+const maxLanScanResultBody = 1 << 20
+
+// ServeProxyLanInterfaces 列本机可扫描的网卡（网段下拉用）。
+// GET /api/proxy/lan-interfaces
+func ServeProxyLanInterfaces(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	ifaces := lanscan.Interfaces()
+	if ifaces == nil {
+		ifaces = []lanscan.Interface{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"interfaces": ifaces})
 }

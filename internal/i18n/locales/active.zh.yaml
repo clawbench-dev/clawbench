@@ -518,6 +518,9 @@ BrowserDisabled: 浏览器功能已关闭
 BrowserNoClient: 没有在线的客户端。请让用户在桌面客户端或安卓客户端里打开 ClawBench 后再试
 BrowserTimeout: 等待浏览器执行超时。这一步可能已经执行了，请先用 browser_snapshot 看一眼当前页面再决定要不要重试
 BrowserShuttingDown: 服务端正在退出，操作已取消
+LanScanNoClient: 没有在线的客户端。请让用户在桌面客户端或安卓客户端里打开 ClawBench 后再试
+LanScanTimeout: 等待客户端扫描超时。可以再试一次，或改在客户端界面上直接扫
+LanScanShuttingDown: 服务端正在退出，操作已取消
 PdfTransNeedVisionModel: 这一页是图片，需要配置一个能看图的模型。
 WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。
 WebDAVListingName: 名称

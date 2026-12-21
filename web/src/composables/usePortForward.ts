@@ -8,8 +8,14 @@ import type { PortDirection } from '@/utils/portForwardUtils.ts'
 import { transportLabelKey } from '@/utils/tunnelTransport.ts'
 import { store } from '@/stores/app'
 import { useSettingsConfig } from './useSettingsConfig'
-import { getNative, reconnectTunnel as nativeReconnectTunnel } from '@/utils/clawbenchNative'
-import type { ClawBenchNative } from '@/utils/clawbenchNative'
+import {
+  getNative,
+  reconnectTunnel as nativeReconnectTunnel,
+  listLanInterfaces as nativeListLanInterfaces,
+  scanLanDevices as nativeScanLanDevices,
+  supportsLanScan,
+} from '@/utils/clawbenchNative'
+import type { ClawBenchNative, LanInterface, LanScanDevice } from '@/utils/clawbenchNative'
 import { appLog } from '@/utils/appLog'
 
 const TAG = 'PortForward'
@@ -139,6 +145,56 @@ const scanning = ref(false)
 // request failures (a 10s timeout on a busy host was indistinguishable from a
 // genuinely empty port table).
 const scanError = ref('')
+
+/**
+ * 装上「服务端请这台客户端代扫局域网」的事件监听。
+ *
+ * 服务端看不到客户端这边的网卡（手机在内网、服务端在公网），所以 AI 的
+ * scan_lan_devices(where=client) 会在确认之后推一条 `lan_scan_command` 过来；
+ * 这台设备扫完用鉴权过的 /api/proxy/lan-scan-result 交回。返回卸载函数。
+ */
+export function installLanScanListener(
+  onEvent: (handler: (event: string, data: unknown) => void) => () => void,
+): () => void {
+  return onEvent((event, data) => {
+    if (event !== 'lan_scan_command') return
+    const cmd = data as { id?: string; cidr?: string } | null
+    if (!cmd?.id) return
+    void answerLanScanCommand(cmd.id, cmd.cidr || '')
+  })
+}
+
+/** 扫完把结果交回服务端。交不回去也不要紧：服务端到点会报超时。 */
+async function answerLanScanCommand(id: string, cidr: string): Promise<void> {
+  try {
+    const res = await nativeScanLanDevices(cidr)
+    await apiPost('/api/proxy/lan-scan-result', { id, ok: true, result: res })
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    appLog.w(TAG, 'lan scan command failed', message)
+    try {
+      await apiPost('/api/proxy/lan-scan-result', { id, ok: false, error: message })
+    } catch {
+      // 同上：交不回去就交给服务端的超时。
+    }
+  }
+}
+
+// ── 局域网扫描（扫描抽屉的「局域网设备」段） ──────────────────────────
+//
+// 与服务端那段「服务器本机」是两件事：这里扫的是**用户手上这台设备**所在
+// 网段里的其他机器（探测在桌面/安卓/鸿蒙的原生层做，网页端做不了）。
+// 结果只留在界面上：不落库、不上报；只有用户点某一条，那一条才进服务端的
+// 映射表（并且只能以反向映射进去——见 ProxyPanelContent 的预填）。
+const lanInterfaces = ref<LanInterface[]>([])
+// 选中的网段；空串 = 由宿主自己挑（通往服务器那张网卡，挑不到就退到第一张）。
+const lanSubnet = ref('')
+const lanDevices = ref<LanScanDevice[]>([])
+const lanScanning = ref(false)
+const lanHasScanned = ref(false)
+const lanScanError = ref('')
+// 结果不完整（总时长到点，或网段比 /24 宽只扫了前 254 台）。
+const lanScanTruncated = ref(false)
 
 // Port scans probe every listening port with a TLS handshake, so a host with
 // 100+ ports can take far longer than the 10s default API timeout. The backend
@@ -821,6 +877,51 @@ export function usePortForward() {
   /** Re-run a scan from within the drawer. */
   async function rescanPorts() {
     await detectPorts()
+  }
+
+  // ── 局域网扫描 ──────────────────────────────────────────────────────
+
+  /** 这台宿主能不能扫局域网（网页端不能：发不出裸 TCP、也读不到网卡）。 */
+  const lanScanSupported = computed(() => supportsLanScan())
+
+  /** 读一遍本机可扫描的网卡；没选过网段时跟宿主的自动选择对齐。 */
+  async function loadLanInterfaces() {
+    lanInterfaces.value = await nativeListLanInterfaces()
+    if (!lanSubnet.value) {
+      const def = lanInterfaces.value.find(i => i.default)
+      if (def) lanSubnet.value = def.cidr
+    }
+    // 选中的网段没了（换了 Wi-Fi）就跟回默认那张。
+    if (lanSubnet.value && !lanInterfaces.value.some(i => i.cidr === lanSubnet.value)) {
+      const def = lanInterfaces.value.find(i => i.default)
+      lanSubnet.value = def ? def.cidr : ''
+    }
+  }
+
+  /** 选中的网段（下拉）。空串表示让宿主自己挑。 */
+  function setLanSubnet(cidr: string) {
+    lanSubnet.value = cidr
+  }
+
+  /**
+   * 扫一遍局域网。失败只写 lanScanError，不抛出——调用方都是 @click，
+   * 抛出去就成了 unhandledrejection（与 detectPorts 同一条理由）。
+   */
+  async function scanLan() {
+    if (lanScanning.value) return
+    lanScanning.value = true
+    lanScanError.value = ''
+    try {
+      const res = await nativeScanLanDevices(lanSubnet.value)
+      lanDevices.value = res.devices || []
+      lanScanTruncated.value = res.truncated === true
+      lanHasScanned.value = true
+    } catch (e) {
+      lanDevices.value = []
+      lanScanError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      lanScanning.value = false
+    }
   }
 
   async function syncToNative() {
@@ -1523,6 +1624,17 @@ export function usePortForward() {
     hasScanned,
     scanning,
     scanError,
+    lanInterfaces,
+    lanSubnet,
+    lanDevices,
+    lanScanning,
+    lanHasScanned,
+    lanScanError,
+    lanScanTruncated,
+    lanScanSupported,
+    loadLanInterfaces,
+    setLanSubnet,
+    scanLan,
     loadPorts,
     registerPort,
     updatePort,

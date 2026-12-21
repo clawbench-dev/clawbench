@@ -942,7 +942,7 @@ import { useTerminalKeyboard } from './composables/useTerminalKeyboard.ts'
 import { useChatKeyboard } from './composables/useChatKeyboard.ts'
 import { useSoftKeyboard } from './composables/useSoftKeyboard.ts'
 import { useVisualViewportInset } from './composables/useVisualViewportInset.ts'
-import { usePortForward } from './composables/usePortForward.ts'
+import { usePortForward, installLanScanListener } from './composables/usePortForward.ts'
 import { useMeetingHistory } from './composables/useMeetingHistory.ts'
 import { useTerminalStatus } from './composables/useTerminalStatus.ts'
 import { useFileWatch } from './composables/useFileWatch.ts'
@@ -3582,6 +3582,9 @@ async function initializeApp() {
   if (isExternalDockSurface('browser')) {
     stopAndroidBrowserChannel = installAndroidBrowserChannel(onEvent, openAndroidBrowserPage)
   }
+  // AI 的 scan_lan_devices(where=client) 会推一条 lan_scan_command 过来：这台设备
+  // 扫自己所在网段，再用 /api/proxy/lan-scan-result 交回。只有能扫的宿主才接。
+  stopLanScanListener = installLanScanListener(onEvent)
   loadTasks()
   loadConfig()
   // Preload custom fonts (Settings → Appearance → 自定义字体目录) so terminals,
@@ -4096,6 +4099,9 @@ let uninstallPluginDeeplinks: (() => void) | null = null
  * 已经拆掉的那棵树上。
  */
 let stopAndroidBrowserChannel: (() => void) | null = null
+
+/** 局域网代扫命令的卸载句柄（见 initializeApp 的 installLanScanListener）。 */
+let stopLanScanListener: (() => void) | null = null
 
 const dockPanelHost: DockPanelHostContext = {
   get projectPath() { return store.state.projectRoot },
@@ -5745,6 +5751,8 @@ onUnmounted(() => {
     removeBrowserOpenTabHandler()
     stopAndroidBrowserChannel?.()
     stopAndroidBrowserChannel = null
+    stopLanScanListener?.()
+    stopLanScanListener = null
     removeDataChangedHandler()
     removeCardUpdateHandler()
     removeCompletionHandler()

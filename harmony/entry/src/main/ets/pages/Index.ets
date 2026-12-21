@@ -23,6 +23,7 @@ import { ScreenCaptureService } from '../services/ScreenCaptureService';
 import { FilePickerService } from '../services/FilePickerService';
 import { ShareImportService } from '../services/ShareImportService';
 import { TunnelService } from '../services/TunnelService';
+import { LanScanService } from '../services/LanScanService';
 
 interface BridgeRequest {
   id: number;
@@ -89,6 +90,7 @@ struct Index {
   private shareImport?: ShareImportService;
   private shareDialog: boolean = false;
   private tunnels?: TunnelService;
+  private lanScan: LanScanService = new LanScanService();
 
   aboutToAppear(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
@@ -933,6 +935,10 @@ struct Index {
       case 'forgetForwardedPorts':
         await this.tunnels!.forgetForwardedPorts();
         break;
+      case 'listLanInterfaces':
+        return JSON.stringify(await this.lanScan.listInterfaces());
+      case 'scanLanDevices':
+        return JSON.stringify(await this.lanScan.scan(arg(0)));
       case 'getPendingNavigation':
         return JSON.stringify(this.notifications.takePendingNavigation());
       case 'openSession':

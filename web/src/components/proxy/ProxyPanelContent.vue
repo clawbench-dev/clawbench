@@ -222,9 +222,37 @@
           <Search :size="16" class="bs-header-icon" />
           <span class="bs-header-title">{{ t('proxy.scanTitle') }}</span>
           <span class="port-scan-header-spacer"></span>
-          <RefreshButton :size="16" class="port-scan-rescan-icon" :loading="scanning" :disabled="scanning" :title="t('proxy.rescan')" @click.stop="rescanPorts" />
+          <RefreshButton
+            :size="16"
+            class="port-scan-rescan-icon"
+            :loading="scanning || lanScanning"
+            :disabled="scanning || lanScanning"
+            :title="scanSegment === 'lan' ? t('proxy.lanScanRescan') : t('proxy.rescan')"
+            @click.stop="rescanActive"
+          />
         </template>
         <div class="port-scan-content">
+          <!-- 两个分段：服务器本机（老的那条：/api/proxy/detect）与局域网设备
+               （扫用户手上这台设备所在网段，由原生层做，网页端做不了）。 -->
+          <div class="port-scan-segments">
+            <button
+              class="port-scan-segment"
+              :class="{ active: scanSegment === 'server' }"
+              data-action="scan-segment-server"
+              @click="switchScanSegment('server')"
+            >{{ t('proxy.scanTabServer') }}</button>
+            <button
+              class="port-scan-segment"
+              :class="{ active: scanSegment === 'lan' }"
+              :disabled="!lanScanSupported"
+              :title="lanScanSupported ? '' : t('proxy.lanScanUnsupported')"
+              data-action="scan-segment-lan"
+              @click="switchScanSegment('lan')"
+            >{{ t('proxy.scanTabLan') }}</button>
+          </div>
+
+          <!-- ── 服务器本机（老的一段） ── -->
+          <template v-if="scanSegment === 'server'">
           <!-- First scan of the drawer: preview the result rows rather than a
                lone ring. The in-progress label stays as the live region. -->
           <div v-if="scanning" class="port-scan-loading port-scan-loading--skeleton">
@@ -267,6 +295,72 @@
               <span>{{ t('proxy.scanNoResults') }}</span>
             </div>
           </template>
+          </template>
+
+          <!-- ── 局域网设备 ── -->
+          <template v-else>
+            <div v-if="!lanScanSupported" class="port-scan-empty port-scan-hint">
+              <Info class="empty-state__icon" />
+              <span>{{ t('proxy.lanScanUnsupported') }}</span>
+            </div>
+
+            <template v-else>
+              <div class="lan-scan-bar">
+                <label class="lan-scan-label">{{ t('proxy.lanInterfaceLabel') }}</label>
+                <select
+                  class="port-add-select lan-scan-select"
+                  :value="lanSubnet"
+                  @change="onLanSubnetChange"
+                >
+                  <option v-for="i in lanInterfaces" :key="i.cidr" :value="i.cidr">
+                    {{ i.name }} — {{ i.ip }} ({{ i.cidr }})
+                  </option>
+                </select>
+              </div>
+
+              <div v-if="lanScanning" class="port-scan-loading port-scan-loading--skeleton">
+                <PanelSkeleton variant="list" :rows="6" :meta="true" :label="t('proxy.lanScanScanning')" />
+              </div>
+
+              <template v-else>
+                <div v-if="lanDevices.length > 0" class="port-scan-results">
+                  <div class="port-scan-count">{{ t('proxy.lanScanDeviceCount', { count: lanDevices.length }) }}</div>
+                  <div v-if="lanScanTruncated" class="lan-scan-truncated">{{ t('proxy.lanScanTruncated') }}</div>
+                  <div v-for="dev in lanDevices" :key="dev.ip" class="lan-device">
+                    <div class="lan-device-ip">{{ dev.ip }}</div>
+                    <button
+                      v-for="p in dev.ports"
+                      :key="p.port"
+                      class="port-scan-item"
+                      :class="p.protocol"
+                      @click="openLanQuickAdd(dev.ip, p.port, p.protocol)"
+                    >
+                      <span class="port-scan-item-port">{{ p.port }}</span>
+                      <span class="port-scan-item-proto">{{ p.protocol }}</span>
+                      <span v-if="isLanPortMapped(dev.ip, p.port)" class="lan-mapped-tag">{{ t('proxy.lanMapped') }}</span>
+                      <Plus :size="14" class="port-scan-item-add" />
+                    </button>
+                  </div>
+                </div>
+
+                <div v-else-if="lanScanError" class="port-scan-empty port-scan-error">
+                  <CircleAlert class="empty-state__icon" />
+                  <span>{{ lanScanError }}</span>
+                  <button class="port-scan-retry" :disabled="lanScanning" @click="scanLan">{{ t('proxy.rescan') }}</button>
+                </div>
+
+                <div v-else-if="lanInterfaces.length === 0" class="port-scan-empty port-scan-hint">
+                  <Info class="empty-state__icon" />
+                  <span>{{ t('proxy.lanScanNoInterfaces') }}</span>
+                </div>
+
+                <div v-else class="port-scan-empty">
+                  <Search class="empty-state__icon" />
+                  <span>{{ t('proxy.lanScanNoDevices') }}</span>
+                </div>
+              </template>
+            </template>
+          </template>
         </div>
       </BottomSheet>
 
@@ -289,6 +383,9 @@
           </div>
           <div class="port-add-hint">
             {{ formDirection === 'reverse' ? t('proxy.directionReverseHint') : t('proxy.directionForwardHint') }}
+          </div>
+          <div v-if="formDirection === 'reverse' && formHost" class="port-add-hint" data-hint="reverse-host">
+            {{ t('proxy.reverseHostHint') }}
           </div>
           <div class="port-add-row">
             <label class="port-add-label">{{ t('proxy.protocolLabel') }}</label>
@@ -396,9 +493,27 @@ const togglingPorts = ref(new Set())
 
 const isEditMode = computed(() => editingLocalPort.value !== null)
 
+// 打开表单时要预填的值（局域网扫描点进来的那条）。用对象而不是直接写
+// formPort/formHost：showForm 的 watcher 会重置表单，预填必须在它里面做。
+const pendingPrefill = ref(null)
+
 // Reset form and auto-focus port input when modal opens
 watch(showForm, (val) => {
-  if (val && !isEditMode.value) {
+  if (!val) return
+  const prefill = pendingPrefill.value
+  if (prefill) {
+    pendingPrefill.value = null
+    formPort.value = String(prefill.port)
+    formHost.value = prefill.host
+    formProtocol.value = prefill.protocol === 'https' ? 'https' : 'http'
+    formDirection.value = prefill.direction
+    formName.value = ''
+    formError.value = ''
+    saving.value = false
+    nextTick(() => portInputRef.value?.focus())
+    return
+  }
+  if (!isEditMode.value) {
     formPort.value = ''
     formName.value = ''
     formHost.value = ''
@@ -410,7 +525,14 @@ watch(showForm, (val) => {
   }
 })
 
-const { ports, detectedPorts, loading, refreshing, sshInfo, tunnelStatus, tunnelChecking, tunnelError, tunnelErrorType, activeTransport, connectingPorts, localReachable, scanning, hasScanned, scanError, registerPort, updatePort, unregisterPort, unregisterAllPorts, setPortEnabled, detectPorts, rescanPorts, checkTunnelHealth, refreshPortForward, transportAnnotation, openPortWithCheck, openInExternalBrowser, reconnectPort } = usePortForward()
+const {
+  ports, detectedPorts, loading, refreshing, sshInfo, tunnelStatus, tunnelChecking, tunnelError, tunnelErrorType,
+  activeTransport, connectingPorts, localReachable, scanning, hasScanned, scanError,
+  registerPort, updatePort, unregisterPort, unregisterAllPorts, setPortEnabled, detectPorts, rescanPorts,
+  checkTunnelHealth, refreshPortForward, transportAnnotation, openPortWithCheck, openInExternalBrowser, reconnectPort,
+  lanInterfaces, lanSubnet, lanDevices, lanScanning, lanScanError, lanScanTruncated, lanScanSupported,
+  loadLanInterfaces, setLanSubnet, scanLan,
+} = usePortForward()
 // Host axis (see usePlatformDetect). `isNativeApp` is true for BOTH native
 // hosts; `isAndroidApp` excludes the Electron desktop shell.
 const { isNativeApp, isAndroidApp, isWebApp } = usePlatformDetect()
@@ -447,6 +569,60 @@ const hasEnabledPorts = computed(() => ports.value.some(p => p.enabled))
 
 // Scan drawer is bound to the proxy tab: it auto-hides when switching tabs.
 const scanDrawer = useTabDrawer('proxy')
+
+// 扫描抽屉的两个分段：'server'（服务端本机）/ 'lan'（局域网设备）。
+const scanSegment = ref('server')
+
+// 切到局域网段：第一次进入时读一遍网卡（网段下拉）并自动扫一次。
+function switchScanSegment(segment) {
+  if (segment === 'lan' && !lanScanSupported.value) return
+  scanSegment.value = segment
+  if (segment === 'lan') {
+    void startLanScan({ first: true })
+  }
+}
+
+/** 抽屉头部的重扫按钮：按当前分段分派。 */
+function rescanActive() {
+  if (scanSegment.value === 'lan') {
+    void startLanScan({ first: false })
+    return
+  }
+  void rescanPorts()
+}
+
+/** 开扫局域网：第一次要先读到网卡（网段下拉的选项）。 */
+async function startLanScan({ first }) {
+  if (lanScanning.value) return
+  if (first || lanInterfaces.value.length === 0) {
+    await loadLanInterfaces()
+  }
+  if (lanInterfaces.value.length === 0) return
+  await scanLan()
+}
+
+function onLanSubnetChange(event) {
+  setLanSubnet(event.target.value)
+}
+
+/** 这条「设备 IP + 端口」是不是已经在映射表里了（反向、同 host 同 port）。 */
+function isLanPortMapped(ip, port) {
+  return ports.value.some(p => (p.direction || 'forward') === 'reverse' && p.port === port && (p.host || '') === ip)
+}
+
+/**
+ * 点局域网里扫到的一条 → 预填**反向**映射。
+ *
+ * 只能预填反向：正向映射的 host 是服务端去拨号，客户端内网的设备填进去会
+ * 注册成功、永远不通，而界面还会说「添加成功」。
+ */
+function openLanQuickAdd(ip, port, protocol) {
+  editingLocalPort.value = null
+  pendingPrefill.value = { direction: 'reverse', host: ip, port, protocol }
+  formError.value = ''
+  saving.value = false
+  showForm.value = true
+}
 
 // Open the drawer; auto-run a scan the first time it is opened.
 function handleOpenScan() {
@@ -1214,6 +1390,93 @@ async function handleRetryTunnel() {
 .port-scan-retry:disabled {
   cursor: default;
   opacity: var(--opacity-hover);
+}
+
+/* 扫描抽屉的两个分段（服务器本机 / 局域网设备） */
+.port-scan-segments {
+  display: flex;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.port-scan-segment {
+  flex: 1;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-color, #e5e5e5);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary, #f8f9fa);
+  color: var(--text-secondary, #666);
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+  cursor: pointer;
+  transition: all var(--duration-base);
+}
+
+.port-scan-segment.active {
+  border-color: var(--accent-color, #0066cc);
+  color: var(--accent-color, #0066cc);
+  font-weight: var(--font-weight-semibold);
+}
+
+.port-scan-segment:disabled {
+  opacity: var(--opacity-muted);
+  cursor: not-allowed;
+}
+
+/* 局域网段：网段下拉 */
+.lan-scan-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+
+.lan-scan-label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary, #666);
+  flex-shrink: 0;
+}
+
+.lan-scan-select {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+/* 局域网段：按设备分组的端口 */
+.lan-device {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.lan-device-ip {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary, #1a1a1a);
+}
+
+.lan-mapped-tag {
+  font-size: var(--font-size-2xs);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  background: rgba(34, 197, 94, 0.14);
+  color: #15803d;
+  flex-shrink: 0;
+}
+
+.lan-scan-truncated {
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted, #999);
+  line-height: 1.4;
+}
+
+/* 说明性的空态（不是错误，也不是「没找到」） */
+.port-scan-hint {
+  opacity: 1;
+  text-align: center;
 }
 
 .port-add-content {
