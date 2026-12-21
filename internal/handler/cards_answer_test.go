@@ -3,7 +3,9 @@ package handler
 import (
 	"io"
 	"net/http"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -395,3 +397,148 @@ func TestServeCardAnswerRefusesSecretCard(t *testing.T) {
 // cardreqStateWaiter is the channel value the registry stores for a blocking
 // card; spelled out so the fixture does not depend on an unrelated constant.
 const cardreqStateWaiter = "waiter"
+
+func awaitCardAnswerStatus(t *testing.T, ch <-chan int) int {
+	t.Helper()
+	select {
+	case status := <-ch:
+		return status
+	case <-time.After(10 * time.Second):
+		t.Fatal("the in-flight answer never returned")
+		return 0
+	}
+}
+
+// 并发答一张待答的确认卡：第二个请求到达时，第一个的结算处理器还在跑（登记项已
+// 认领、card_settlements 还没有行）。它必须被说成「已结束」(409)，不能是
+// 「没有这张卡」(404) —— 那是把「刚好输掉竞争」误判成「卡不存在」。
+//
+// 为了停在这个「认领了、还没落库」的窗口里，本用例临时换掉登记表的事件处理器
+// （结算落库的那个在包初始化时就挂上了，若它先跑，行已经写进去了）。
+func TestServeCardAnswerConcurrentLoserGetsConflictNotNotFound(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "T", "", "", "default", "chat")
+	require.NoError(t, err)
+
+	cardreq.Default().ResetForTest()
+	t.Cleanup(cardreq.Default().ResetForTest)
+	cardID, _, err := cardreq.Default().Open(cardreq.OpenRequest{
+		SessionID: sessionID,
+		CardID:    "card-req-race",
+		Tag:       "confirm",
+		Title:     "删除任务",
+		Data: map[string]any{
+			"title": "删除任务",
+			"options": []any{
+				map[string]any{"id": "allow", "label": "允许"},
+				map[string]any{"id": "deny", "label": "拒绝"},
+			},
+		},
+		Channel: cardreqStateWaiter,
+	})
+	require.NoError(t, err)
+
+	entered := make(chan struct{}, 1)
+	releaseCh := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseCh) }) }
+	restoreHandlers := cardreq.Default().SetEventHandlersForTest([]func(cardreq.Event){
+		func(cardreq.Event) {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-releaseCh
+		},
+	})
+	t.Cleanup(func() {
+		release()
+		restoreHandlers()
+	})
+
+	firstStatus := make(chan int, 1)
+	go func() {
+		resp := postCardAnswer(t, env.ProjectDir, map[string]any{
+			"sessionId": sessionID,
+			"cardId":    cardID,
+			"answers":   []map[string]any{{"id": "decision", "selected": []string{"allow"}}},
+		})
+		firstStatus <- resp.StatusCode
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		release()
+		t.Fatal("the first answer never reached the settlement handler")
+	}
+
+	// The card is claimed: Pending is already false while the row is not yet
+	// committed — exactly the window the losing answer lands in.
+	_, stillPending := cardreq.Default().Pending(sessionID, cardID)
+	require.False(t, stillPending, "the card must be claimed while its settlement handlers run")
+	_, hasRow := cardsettle.GetCardSettlement(sessionID, cardID)
+	require.False(t, hasRow, "this fixture holds the card before its settlement row is committed")
+
+	resp := postCardAnswer(t, env.ProjectDir, map[string]any{
+		"sessionId": sessionID,
+		"cardId":    cardID,
+		"answers":   []map[string]any{{"id": "decision", "selected": []string{"deny"}}},
+	})
+	assert.Equal(t, http.StatusConflict, resp.StatusCode,
+		"a losing concurrent answer must get 409 (already settled), not 404 (card not found)")
+	payload, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(payload), "card is already settled")
+
+	release()
+	assert.Equal(t, http.StatusOK, awaitCardAnswerStatus(t, firstStatus))
+}
+
+// 已结算的提问卡再被作答时，先给「已结束」(409)，不要去校验这批答案 —— 否则对
+// 一张早已答过的卡只传了部分题目，会被说成「答案不合法」(400)。
+func TestServeCardAnswerAlreadySettledAskCardIsConflictBeforeValidation(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "T", "", "", "default", "chat")
+	require.NoError(t, err)
+	prevLang := model.Language
+	model.Language = "zh"
+	t.Cleanup(func() { model.Language = prevLang })
+	service.TrySetSessionRunning(sessionID)
+	t.Cleanup(func() { service.SetSessionRunning(sessionID, false) })
+
+	const twoQuestionCard = `{"blocks":[{"type":"card","id":"card-ask-2","name":"ask","input":{"questions":[` +
+		`{"id":"q1","question":"选哪个","multiSelect":false,"options":[{"label":"A"},{"label":"B"}]},` +
+		`{"id":"q2","question":"再选一个","multiSelect":false,"options":[{"label":"C"},{"label":"D"}]}]},"text":"等待你的回答"}]}`
+	seedCardMessageWith(t, env.ProjectDir, sessionID, twoQuestionCard)
+
+	full := postCardAnswer(t, env.ProjectDir, map[string]any{
+		"sessionId": sessionID,
+		"cardId":    "card-ask-2",
+		"answers": []map[string]any{
+			{"id": "q1", "selected": []string{"A"}},
+			{"id": "q2", "selected": []string{"C"}},
+		},
+	})
+	require.Equal(t, http.StatusOK, full.StatusCode)
+
+	// A partial batch against the answered card: the conflict wins over the
+	// batch-shape error.
+	partial := postCardAnswer(t, env.ProjectDir, map[string]any{
+		"sessionId": sessionID,
+		"cardId":    "card-ask-2",
+		"answers":   []map[string]any{{"id": "q1", "selected": []string{"B"}}},
+	})
+	assert.Equal(t, http.StatusConflict, partial.StatusCode)
+
+	got, ok := cardsettle.GetCardSettlement(sessionID, "card-ask-2")
+	require.True(t, ok)
+	require.Len(t, got.Answers, 2)
+	assert.Equal(t, []string{"A"}, got.Answers[0].Selected, "the first answer must stand")
+	queued, err := service.GetQueuedMessages(sessionID)
+	require.NoError(t, err)
+	assert.Len(t, queued, 1, "the refused submit must not send another user message")
+}

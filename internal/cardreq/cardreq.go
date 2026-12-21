@@ -105,6 +105,14 @@ type entry struct {
 	// background task the agent is still running, so the user must still be
 	// able to answer it.
 	owner string
+	// claimed marks a card whose outcome has been decided and whose event
+	// handlers are still running (they persist the settlement row). The entry
+	// stays in the table until they finish so a concurrent answer is told the
+	// card already ended (ClosedState → 409) instead of "no such card" (404):
+	// removing the entry first left a window where Pending() was already false
+	// while card_settlements had no row yet.
+	claimed     bool
+	closedState string
 }
 
 // ownerLookupMu guards ownerLookup. It is a package-level hook rather than a
@@ -259,16 +267,24 @@ func (r *Registry) Open(req OpenRequest) (string, <-chan Outcome, error) {
 	return cardID, e.out, nil
 }
 
-// settleKey removes the pending card and fires the transition. It reports
+// settleKey claims the pending card and fires the transition. It reports
 // whether this call claimed the card (first write wins).
+//
+// The entry is claimed under the lock but removed only AFTER the event
+// handlers return. Those handlers persist the settlement row
+// (card_settlements) and broadcast card_update; a concurrent answer arriving
+// in between has to be told the card already ended (409, via ClosedState) —
+// deleting first made it fall through to "card not found" (404), because
+// Pending() was already false and the row was not committed yet.
 func (r *Registry) settleKey(k, state string, answers []model.CardAnswer) bool {
 	r.mu.Lock()
 	e, ok := r.entries[k]
-	if !ok {
+	if !ok || e.claimed {
 		r.mu.Unlock()
 		return false
 	}
-	delete(r.entries, k)
+	e.claimed = true
+	e.closedState = state
 	if e.timer != nil {
 		e.timer.Stop()
 	}
@@ -288,6 +304,13 @@ func (r *Registry) settleKey(k, state string, answers []model.CardAnswer) bool {
 	for _, fn := range fns {
 		fn(ev)
 	}
+
+	r.mu.Lock()
+	if r.entries[k] == e {
+		delete(r.entries, k)
+	}
+	r.mu.Unlock()
+
 	select {
 	case e.out <- Outcome{State: state, Answers: answers}:
 	default:
@@ -366,10 +389,28 @@ func (r *Registry) Pending(sessionID, cardID string) (PendingCard, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.entries[key(sessionID, cardID)]
-	if !ok {
+	if !ok || e.claimed {
 		return PendingCard{}, false
 	}
 	return e.card, true
+}
+
+// ClosedState reports the terminal state of a card that Settle / Cancel /
+// expiry has just claimed: its event handlers are still running, so Pending()
+// is already false while the settlement row may not be committed yet.
+//
+// A caller that classifies "not pending" as "never existed" (404) must ask
+// this first: an answer that loses the race against the card's own close is a
+// conflict (409), not a missing card. Once the handlers finish the entry is
+// removed and the row in card_settlements is the record.
+func (r *Registry) ClosedState(sessionID, cardID string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.entries[key(sessionID, cardID)]
+	if !ok || !e.claimed {
+		return "", false
+	}
+	return e.closedState, true
 }
 
 // PendingBySession lists a session's pending cards, oldest waiting first.
@@ -384,7 +425,7 @@ func (r *Registry) PendingBySession(sessionID string) []PendingCard {
 	defer r.mu.Unlock()
 	entries := make([]*entry, 0)
 	for _, e := range r.entries {
-		if e.card.SessionID == sessionID {
+		if e.card.SessionID == sessionID && !e.claimed {
 			entries = append(entries, e)
 		}
 	}
@@ -403,16 +444,25 @@ func (r *Registry) PendingSessionIDs() map[string]bool {
 	defer r.mu.Unlock()
 	out := make(map[string]bool, len(r.entries))
 	for _, e := range r.entries {
-		out[e.card.SessionID] = true
+		if !e.claimed {
+			out[e.card.SessionID] = true
+		}
 	}
 	return out
 }
 
-// Count reports how many cards are pending (diagnostics and tests).
+// Count reports how many cards are pending (diagnostics and tests). A card
+// whose close is being delivered is no longer pending.
 func (r *Registry) Count() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.entries)
+	n := 0
+	for _, e := range r.entries {
+		if !e.claimed {
+			n++
+		}
+	}
+	return n
 }
 
 // ExpireForTest closes a pending card as expired, the way its own timer does.
@@ -420,6 +470,22 @@ func (r *Registry) Count() int {
 // question) is not something a test can wait for.
 func (r *Registry) ExpireForTest(sessionID, cardID string) bool {
 	return r.settleKey(key(sessionID, cardID), StateExpired, nil)
+}
+
+// SetEventHandlersForTest replaces the state-transition handlers and returns a
+// restore function. Test-only: the settlement store installs its handler at
+// package init, so a test that needs to hold a card in the "claimed but not
+// yet persisted" window has to run before it.
+func (r *Registry) SetEventHandlersForTest(fns []func(Event)) func() {
+	r.mu.Lock()
+	prev := r.onEvent
+	r.onEvent = append([]func(Event){}, fns...)
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		r.onEvent = prev
+		r.mu.Unlock()
+	}
 }
 
 // ResetForTest drops every pending entry without firing events. Test-only.

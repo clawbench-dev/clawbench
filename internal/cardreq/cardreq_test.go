@@ -396,3 +396,67 @@ func cardIDs(cards []PendingCard) []string {
 	}
 	return out
 }
+
+// 结算已经被认领、事件处理器还在落库的那一小段窗口里：这张卡已经不算 pending，
+// 但 ClosedState 必须还能说出它是怎么结束的 —— 否则并发到达的作答会查不到待答、
+// 也查不到结算行，被判成「没有这张卡」(404) 而不是「已结束」(409)。
+func TestCardIsReportedClosedWhileSettlementHandlersRun(t *testing.T) {
+	r := NewRegistry()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	r.AddEventHandler(func(Event) {
+		close(entered)
+		<-release
+	})
+	cardID, ch, err := r.Open(OpenRequest{SessionID: "s1", CardID: "c1", Tag: "confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Pending("s1", cardID); !ok {
+		t.Fatal("the card must be pending before anyone answers")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- r.Settle("s1", cardID, []model.CardAnswer{{ID: "decision", Selected: []string{"allow"}}})
+	}()
+	<-entered
+
+	if _, ok := r.Pending("s1", cardID); ok {
+		t.Fatal("a claimed card must not read as pending while its handlers run")
+	}
+	if got := r.PendingBySession("s1"); len(got) != 0 {
+		t.Fatalf("PendingBySession = %+v, want none", got)
+	}
+	if ids := r.PendingSessionIDs(); len(ids) != 0 {
+		t.Fatalf("PendingSessionIDs = %+v, want empty", ids)
+	}
+	if n := r.Count(); n != 0 {
+		t.Fatalf("Count = %d, want 0", n)
+	}
+	if state, ok := r.ClosedState("s1", cardID); !ok || state != StateSettled {
+		t.Fatalf("ClosedState = %q, %v; want %q, true", state, ok, StateSettled)
+	}
+	if err := r.Settle("s1", cardID, nil); err == nil {
+		t.Fatal("a second settle must lose even while the first one is still being delivered")
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("Settle: %v", err)
+	}
+	if _, ok := r.ClosedState("s1", cardID); ok {
+		t.Fatal("once the handlers finished, the settlement row is the record — not the registry")
+	}
+	if _, ok := r.Pending("s1", cardID); ok {
+		t.Fatal("the entry must be gone after its handlers finished")
+	}
+	select {
+	case out := <-ch:
+		if out.State != StateSettled {
+			t.Fatalf("outcome = %+v", out)
+		}
+	default:
+		t.Fatal("the waiter received no outcome")
+	}
+}

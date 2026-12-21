@@ -173,6 +173,12 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 	if card, ok := cardreq.Default().Pending(body.SessionID, body.CardID); ok {
 		tag, title, data, pending = card.Tag, card.Title, card.Data, true
 		channel = card.Channel
+	} else if state, ok := cardreq.Default().ClosedState(body.SessionID, body.CardID); ok {
+		// The registry has already claimed the card and its settlement
+		// handlers are still writing the row: this answer lost the race, and
+		// the card is closed. A conflict, not "card not found".
+		writeJSON(w, http.StatusConflict, map[string]string{strReqError: closedCardMessage(state)})
+		return
 	} else if block, ok := cardsettle.FindCardBlock(body.SessionID, body.CardID); ok {
 		// A card block can carry a terminal state with no settlement row: the
 		// startup migration rewrites the old AskUserQuestion / PermissionApproval
@@ -183,6 +189,15 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 		// record a settlement the history never had.
 		if state := block.CardState; state != "" && state != cardStateOpen {
 			writeJSON(w, http.StatusConflict, map[string]string{strReqError: closedCardMessage(state)})
+			return
+		}
+		// The stored block carries no state (card_settlements is the authority),
+		// so an already-answered model-written card is found here by its block.
+		// Report the conflict BEFORE validating the batch: a partial or
+		// differently shaped batch against an answered card must read as "card
+		// is already settled", not as an answer-validation error (400).
+		if s, ok := cardsettle.GetCardSettlement(body.SessionID, body.CardID); ok {
+			writeJSON(w, http.StatusConflict, map[string]string{strReqError: closedCardMessage(s.State)})
 			return
 		}
 		tag, data = block.Name, block.Input
