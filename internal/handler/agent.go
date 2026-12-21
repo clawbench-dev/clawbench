@@ -920,8 +920,19 @@ func serveAgentsDelete(w http.ResponseWriter, r *http.Request) {
 	// Forget runs BEFORE the agent leaves the map: it resolves the agent's
 	// harness through the roster, and an agent that is already gone would look
 	// like "no harness" and leave the harness's entry behind.
+	//
+	// The "already asked" flag on the harness row is cleared only when this was
+	// its LAST agent (the store decides that): a sibling still running there has
+	// been asked already, but a harness nobody runs on must not keep saying
+	// acp_initialized = 1 or the next agent created there is skipped by the
+	// automatic probe. The agent row is already deleted by now, so this goes by
+	// harness id.
+	harnessID := agent.HarnessID
 	resetAgentRuntimeState(req.ID)
 	model.DeleteAgent(req.ID)
+	if harnessID != "" && !harnessHasAnyAgent(harnessID) {
+		clearHarnessACPInitialized(harnessID)
+	}
 
 	slog.Info("agent deleted with takeover",
 		"agent", req.ID,
@@ -1040,7 +1051,19 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	}
 
 	configMutex.Lock()
-	defer configMutex.Unlock()
+	// NOT deferred: the ACP connections are closed AFTER this lock is released
+	// (closing waits for the old process to exit). `unlock` is called on every
+	// return path; the deferred call is a safety net for a future early return
+	// that forgets it (an unlock of an unlocked mutex is a no-op here only if
+	// we track it — so the deferred call checks the flag).
+	unlocked := false
+	unlock := func() {
+		if !unlocked {
+			unlocked = true
+			configMutex.Unlock()
+		}
+	}
+	defer unlock()
 
 	agent := model.GetAgent(agentID)
 	if agent == nil {
@@ -1076,6 +1099,10 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	// the new command is published, so no concurrent turn can observe the old
 	// command and spawn a replacement.
 	closeACPConns := false
+	// Which connections to close once the lock is released: a whole harness
+	// (every agent on it) or one agent (an agent with no harness).
+	closeConnsFor := ""
+	closeAgentConns := ""
 
 	ap := agentstore.AgentPatch{}
 
@@ -1763,16 +1790,21 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		//
 		// The command lives on the harness, so the reset covers the whole
 		// harness: every agent running on it loses the old program's answer.
+		// The connections themselves are closed AFTER the config lock is
+		// released (see closeConnsFor below): closing waits for the old process
+		// to exit, which is too long to hold that lock for.
 		if h := model.GetHarness(agent.HarnessID); h != nil {
 			resetHarnessRuntimeState(h.ID)
+			closeConnsFor = h.ID
 		} else {
-			ai.GetACPConnManager().CloseConnsByAgentID(agentID)
 			resetAgentRuntimeState(agentID)
 			if err := agentstore.ClearHarnessSnapshot(agentID); err != nil {
 				slog.Warn("failed to clear harness snapshot", "agent", agentID, "error", err)
 			}
+			closeConnsFor = ""
+			closeAgentConns = agentID
 		}
-		slog.Info("closed ACP connections", "agent", agentID, "reason", "acp command changed")
+		slog.Info("closing ACP connections", "agent", agentID, "reason", "acp command changed")
 	}
 
 	// A cleared binding must also undo the config-file edit — but only when no
@@ -1784,6 +1816,16 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 				slog.Warn("reconcile provider configs failed", "agent_id", agentID, "error", rerr)
 			}
 		}
+	}
+
+	// Everything the response needs is done; drop the lock before closing the
+	// old processes (close() waits for them to exit, up to 3s each).
+	unlock()
+	if closeConnsFor != "" {
+		closeHarnessConns(closeConnsFor)
+	}
+	if closeAgentConns != "" {
+		ai.GetACPConnManager().CloseConnsByAgentID(closeAgentConns)
 	}
 
 	writeJSON(w, http.StatusOK, updated)

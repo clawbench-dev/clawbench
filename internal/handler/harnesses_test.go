@@ -49,6 +49,12 @@ func TestHarnessesGet_ListsInstancesWithAgentCount(t *testing.T) {
 func TestHarnessesCreate(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
+	// Pin the CLI probe: whether this machine has `claude` installed must not
+	// decide what this test asserts (a CI runner has none).
+	origCLI := model.CheckCLIExistsErr
+	model.CheckCLIExistsErr = func(string) error { return nil }
+	t.Cleanup(func() { model.CheckCLIExistsErr = origCLI })
+
 	req := newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
 		"vendor": "claude",
 		"name":   "Claude (work)",

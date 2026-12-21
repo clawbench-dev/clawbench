@@ -1,6 +1,6 @@
 # 首次访问欢迎面板（WelcomeOverlay）
 
-当前首次访问界面是 `WelcomeOverlay`：它展示已安装后端及安装入口，不是分步设置向导。Agent 通过自动发现、一键安装或手动定义写入数据库 `agents` 表。
+当前首次访问界面是 `WelcomeOverlay`：它展示已安装的 Harness 及安装入口，不是分步设置向导。Harness 通过自动发现、一键安装或手动定义写入数据库 `harnesses` 表（扫描不再创建智能体；已扫到但没有智能体的 Harness，卡片上一点即建一个默认智能体）。
 
 ## 概述
 
@@ -22,11 +22,11 @@ sequenceDiagram
 
     F->>H: GET /api/backends
     H-->>F: 全部注册后端规格 (含 install_cmd)
-    F->>H: GET /api/agents
-    H->>DB: 查询 agents 表
-    DB-->>H: 已注册 Agent 列表
-    H-->>F: agents 列表
-    F->>F: 渲染后端列表<br/>已安装项高亮 + 安装入口
+    F->>H: GET /api/harnesses
+    H->>DB: 查询 harnesses 表
+    DB-->>H: Harness 实例列表（含 detected / agentCount / defaultAgentId）
+    H-->>F: harnesses 列表
+    F->>F: 渲染 Harness 卡片<br/>已扫描到的高亮 + 安装入口
     Note over F: 用户点 rescan
     F->>H: POST /api/harnesses/rescan
     H->>H: RefreshAgents
@@ -66,7 +66,7 @@ sequenceDiagram
 
 - **后端检测面板**：显示 `model.GetBackendRegistry()` 里的 26 个注册后端，每项标注：
   - 后端名称 + 描述
-  - 是否已检测到 CLI（来自 `agents` 表）
+  - 是否已检测到 CLI（来自 `harnesses` 表的 `detected`）
   - 安装命令（`BackendSpec.InstallCmd`，如 `"npm install -g @anthropic-ai/claude-code"`）
   - ACP 能力（`BackendSpec.AcpCommand` 是否为空；非空即走 ACP stdio）
 - **检测期间显示加载指示器**：`GET /api/backends` 未返回前，面板显示加载态而不是空白（否则用户看到的是一个空框，会以为面板坏了）。每项也带一个小的状态 spinner，直到该后端的检测结果落定
@@ -110,7 +110,8 @@ ACP 智能体的模型、思考档位、模式、斜杠命令都由它自己在�
   - `PiConfig` 类型（Agent 配置走 SQL `agents` 表）
   - `auth.json` / `models.json` 文件
   - 内嵌 Pi 二进制检测
-- **Agent 创建时机**：当前 Agent 创建有三种路径：
-  1. 自动发现：`model.RefreshAgents` 扫描 PATH 中的 CLI（启动时 + `rescan` 时）
-  2. 一键安装：`POST /api/backends/{id}/install` 执行内置安装命令后自动 rescan
-  3. 手动安装：用户自行在终端执行 `InstallCmd`，然后 `rescan` 触发发现
+- **Agent 创建时机**：扫描只建 Harness、不再创建智能体。当前 Agent 创建的路径是：
+  1. Harness 页（或欢迎面板）的「创建智能体」：`POST /api/agents {harness_id, name}`，全默认值
+  2. 创建智能体向导：选 Harness → 起名 → 高级项（`POST /api/agents` + 之后的 PATCH）
+  3. 内置的 ClawBench Agent：`spec.Builtin` 的厂商每次启动都确保有智能体行（`ensureBuiltinAgents`），三条后台路径按 id 找它
+  4. 安装厂商 CLI（`POST /api/backends/{id}/install`）只触发 `rescan`，扫出 Harness，不建智能体

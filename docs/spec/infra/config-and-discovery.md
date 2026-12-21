@@ -147,13 +147,13 @@ flowchart TD
 
 ### 设计要点
 
-- **Agent 存储以 DB 为主**：Agent 配置存储在数据库（`agents` 表），YAML 用于手动定义的特殊 Agent（如 E2E 测试使用的 acp-mock）。DB 优先；自动发现只更新基础设施字段（`acp_command`），用户自定义的 `name`、`command` 不被覆盖
-- **「谁拥有 `acp_command`」由 backend 是否有 spec 决定**：自动发现按 backend 重写该列，所以只有**在 `BackendRegistry` 里有条目**的 agent 才被它接管。用户自定义 ACP 智能体的 backend 是 `custom-acp`（注册表里刻意不存在），YAML 定义的 agent 同样没有 spec——这两类的命令由用户/文件持有，可编辑、永不被同步覆盖。这一条同时解释了为什么自定义 agent 不能借用内置 backend id（会被静默改回），以及为什么 `PATCH` 的守卫用 `FindSpecByBackend != nil` 而不是「backend 是不是 `custom-acp`」（YAML agent 也要可编辑）。前端把服务端算好的 `backendHasSpec` 直接用于渲染只读/可编辑，两侧不会给出不同答案
+- **Agent 存储以 DB 为主**：Agent 配置存储在数据库（`agents` 表），YAML 用于手动定义的特殊 Agent（如 E2E 测试使用的 acp-mock）。DB 优先；自动发现只更新 Harness 的基础设施字段（`acp_command`），用户自定义的 `name`、`command` 不被覆盖
+- **「谁拥有 `acp_command`」由 vendor 是否有 spec 决定**：自动发现按 vendor 重写该列（`harnesses.acp_command`），所以只有 **vendor 在 `BackendRegistry` 里有条目**的 Harness 才被它接管。用户自定义 ACP 的 vendor 是 `custom-acp`（注册表里刻意不存在），YAML 定义的 agent 同样没有 spec——这两类的命令由用户/文件持有，可编辑、永不被同步覆盖。这一条同时解释了为什么自定义 Harness 不能借用内置 vendor id（会被静默改回），以及为什么 `PATCH /api/harnesses` 的守卫用 `FindSpecByBackend(vendor) != nil` 而不是「vendor 是不是 `custom-acp`」（YAML agent 也要可编辑）。前端把服务端算好的 `backendHasSpec` 直接用于渲染只读/可编辑，两侧不会给出不同答案
 - **可见性规则只拦「新建」，不追溯历史**：项目作用域与禁用开关共用这一取向——两者都只影响**接下来要创建**的入口与设置列表，对已存在的会话/任务一律放行。这不是遗漏而是刻意取舍：若可见性变化追溯性地作废在跑的会话/任务，用户改一个开关就会打断正在执行的工作，且被隐藏的会话反而更难清理。代价是「全局时建的会话在智能体被限到别的项目后仍在本项目跑」，这是可接受的（用户能继续使用，也能主动清理）
 - **作用域判定在服务端兜底、前端只做过滤**：前端 `selectableAgents` 过滤是体验优化，真正的门在服务端三个新建入口（老客户端或竞态不能把项目级智能体塞进别的项目）。前端过滤用的是同一份可见性数据，因此两侧不会给出不同的候选集
 - **发现与重载的两条入口**：`RefreshAgents` 是同步路径，按固定顺序执行探测 CLI → 加载 YAML →（可选）发现模型 → 重载内存，顺序本身承载语义（例如必须先探测才能给新装的后端发现模型）。启动时传 `SkipDiscovery: true` 只跑同步那一半（约 0.1s），`StartModelDiscoveryAsync` 随后在后台补上模型探测、落库与加锁重载。`service.LoadAgentsIntoMemory` 委托给 `model.LoadAgentsIntoMemoryFromDB`，因此"加载并组装 prompt"只有一份实现
 - **默认项目持久化**：`recent_projects.is_default` 标记服务端默认项目（表按 `project_id` 记录，见「项目 id 化注册表」）。读取时依次回退到显式默认项目、最近访问项目、用户主目录和首个可用根路径，确保首次启动和旧数据均可用
-- **ACP 能力持久化**：Agent 的 ACP 相关属性（`acp_command`、可用模式、思考深度、命令、模型等）持久化在 `agents` 表中，重启后无需重新发现——这些信息在首次连接时从 ACP Initialize 握手中提取并缓存。`transport` 不再是持久字段，由 `acp_command` / `BuiltinBackend` 推导（`Agent.DeriveTransport()`）
+- **ACP 能力持久化**：Harness 的 ACP 相关属性（`acp_command`、可用模式、思考深度、命令、模型等）持久化在 `harnesses` 表中，重启后无需重新发现——这些信息在首次连接时从 ACP Initialize 握手中提取并缓存。`transport` 不再是持久字段，由 `acp_command` / `BuiltinBackend` 推导（`Agent.DeriveTransport()`）
 - **供应商模型注册**：模型列表通过各后端的 `RegisterModelSource()` 在 `init()` 注册，`model.DiscoverModels` 只走这张注册表（没有静态声明的已知模型字段）。运行时可通过 `POST /api/harnesses/rescan` 重新触发 PATH 扫描；模型数据不依赖 `<dataDir>/provider_models.json` 或生成脚本
 - **API 密钥与密码联动**：加密密钥由登录密码派生。`agent_api_keys` 表和 `crypto.go` 已移除，密码修改不再触发 API Key 加密轮换
 - **发现结果缓存**：`DiscoveryCache` 按后端缓存探测结果（含失败结果）5 分钟。探测要读配置文件或数 MB 的二进制，缓存让启动路径与手动刷新共用同一次工作。显式刷新会先失效缓存

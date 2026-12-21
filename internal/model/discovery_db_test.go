@@ -1394,3 +1394,37 @@ func TestRefreshAgents_RestoresADeletedBuiltinAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, GetAgent("builtin").Disabled, "a disabled built-in agent must stay disabled")
 }
+
+// The name-uniqueness rule reads the in-memory harness list, which is only
+// loaded at the end of a refresh — so the scan must load it FIRST. Without that
+// the check is a no-op on the startup path, which is the one that runs at every
+// boot.
+func TestRefreshAgents_AvoidsAnExistingHarnessNameAtStartup(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+	resetHarnessGlobals(t)
+
+	// A hand-added instance already carries the vendor's display name, and
+	// memory is EMPTY here (a cold start).
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, detected)
+		VALUES ('claude-manual', 'claude', 'Claude Code', 1)`)
+	require.NoError(t, err)
+
+	withBackendSpec(t, BackendSpec{
+		ID: "claude-scan", Backend: "claude-scan", DefaultCmd: "no-such-cli", Name: "Claude Code", NoCLI: true,
+	})
+	// A second vendor whose name does not collide, to prove the scan still works.
+	withBackendSpec(t, BackendSpec{
+		ID: "other-scan", Backend: "other-scan", DefaultCmd: "no-such-cli-2", Name: "Other", NoCLI: true,
+	})
+
+	_, err = RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+
+	names := map[string]int{}
+	for _, h := range GetHarnessList() {
+		names[h.Name]++
+	}
+	assert.Equal(t, 1, names["Claude Code"], "the scanned default must not duplicate a hand-added name")
+	assert.Equal(t, 1, names["Other"], "an unrelated vendor keeps its own name")
+}

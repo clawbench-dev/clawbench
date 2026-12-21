@@ -3505,3 +3505,44 @@ func TestGateUnconfirmed_ModelsSyncingIsTrueWhileProbeRuns(t *testing.T) {
 	assert.False(t, gateUnconfirmedACPModels(model.GetAgent(agent.ID)).ModelsSyncing,
 		"and it must clear once the probe returns, or the mask never lifts")
 }
+
+// A changed ACP command invalidates every running process of that agent: they
+// were spawned with the previous one. This is the PATCH /api/agents path (the
+// harness settings page has its own, and both must close the old process).
+func TestAgentPatch_AcpCommandChangeClosesTheRunningProcess(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	// A custom-ACP agent on its own harness: the normal shape since the split.
+	h := &model.Harness{
+		ID: "custom-h", Vendor: model.CustomACPBackend, Name: "Custom",
+		AcpCommand: "old acp", Detected: true,
+	}
+	require.NoError(t, model.SaveHarness(store.WriteDB(), h))
+	model.AddHarness(h)
+	t.Cleanup(func() { model.DeleteHarness(h.ID) })
+
+	custom := &model.Agent{
+		ID: "custom-conn", Name: "Custom Conn", HarnessID: h.ID,
+		AcpCommand: "old acp", Transport: "acp-stdio",
+	}
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), custom))
+	model.AddAgent(custom)
+	t.Cleanup(func() { model.DeleteAgent("custom-conn") })
+
+	// A live connection spawned with the OLD command.
+	mgr := ai.GetACPConnManager()
+	mgr.InjectAliveConnForTest("sid-old-cmd", &model.Agent{
+		ID: "custom-conn", Name: "Custom Conn", HarnessID: h.ID, AcpCommand: "old acp",
+	}, "acp-session", nil)
+	t.Cleanup(func() { mgr.CloseConn("sid-old-cmd") })
+	require.NotNil(t, mgr.GetConnByAgentID("custom-conn"), "precondition: a live connection exists")
+
+	body := map[string]any{"id": "custom-conn", "acp_command": "new acp --stdio"}
+	req := newRequest(t, http.MethodPatch, "/api/agents", body)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgents, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	assert.Nil(t, mgr.GetConn("sid-old-cmd"),
+		"the connection spawned with the old command must be closed")
+}

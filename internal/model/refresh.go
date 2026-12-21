@@ -108,6 +108,15 @@ func RefreshAgents(db dbutil.Writer, opts RefreshOptions) (*RefreshResult, error
 		DiscoveredModels: make(map[string][]AgentModel),
 	}
 
+	// Load the harness set FIRST: the scan (step 1) and the YAML loader (step 2)
+	// ask `UniqueHarnessName` whether a name is already taken, and that reads
+	// the in-memory list. Without this it is empty at startup (memory is only
+	// loaded at step 4), so the collision check would be a no-op on the one path
+	// that runs at every boot.
+	if err := LoadHarnessesIntoMemoryFromDB(db); err != nil {
+		return result, err
+	}
+
 	// Step 1: CLI detection and harness insertion. A scan records what AI is on
 	// this machine; it no longer creates agents for the vendors it finds (that
 	// is an explicit user action now).
@@ -250,9 +259,7 @@ func probeBackendPresence(registry []BackendSpec) []bool {
 		wg.Add(1)
 		go func(i int, spec BackendSpec) {
 			defer wg.Done()
-			presence[i] = spec.NoCLI ||
-				CheckCLIExists(spec.DefaultCmd) ||
-				(spec.AltCmd != "" && CheckCLIExists(spec.AltCmd))
+			presence[i] = VendorCLIPresent(spec)
 		}(i, spec)
 	}
 	wg.Wait()

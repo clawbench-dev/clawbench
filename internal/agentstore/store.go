@@ -621,13 +621,36 @@ func MarkAgentACPInitialized(id string) error {
 // command, a different backend): the flag says "we already asked THIS runtime",
 // and the next runtime has not been asked yet. Leaving it set made the
 // automatic probe skip an agent that had nothing to show.
+//
+// The flag lives on the HARNESS row (every agent on it shares one answer), so
+// the clear is SKIPPED while another agent still runs there: that sibling has
+// been asked already, and flipping the flag under it would send it through the
+// automatic probe again. The caller passes the agent being cleared; a sibling
+// is any other agent row pointing at the same harness.
 func ClearAgentACPInitialized(id string) error {
 	harnessID := harnessIDForAgent(id)
 	if harnessID == "" {
 		return nil
 	}
-	_, err := store.WriteExec("UPDATE harnesses SET acp_initialized = 0 WHERE id = ?", harnessID)
-	if err != nil {
+	if harnessHasOtherAgent(harnessID, id) {
+		return nil
+	}
+	return ClearHarnessACPInitializedByID(harnessID)
+}
+
+// ClearHarnessACPInitializedByID clears the "already asked" flag on one harness
+// row (and its in-memory copy), whoever runs on it.
+//
+// Used directly by the delete path: by the time an agent is gone its row no
+// longer resolves a harness, so the by-agent entry point cannot find it — and
+// when the deleted agent was the harness's LAST user the persisted flag must
+// still be cleared, or the next agent created there reads acp_initialized = 1
+// and the automatic probe skips it (leaving its pickers empty).
+func ClearHarnessACPInitializedByID(harnessID string) error {
+	if harnessID == "" {
+		return nil
+	}
+	if _, err := store.WriteExec("UPDATE harnesses SET acp_initialized = 0 WHERE id = ?", harnessID); err != nil {
 		return fmt.Errorf("clear harness acp_initialized: %w", err)
 	}
 	// The in-memory harness carries the same flag (the agent's copy is derived
@@ -636,6 +659,25 @@ func ClearAgentACPInitialized(id string) error {
 		h.ACPInitialized = false
 	})
 	return nil
+}
+
+// harnessHasOtherAgent reports whether any agent other than exceptID points at
+// this harness (by the live roster or the table, whichever knows).
+func harnessHasOtherAgent(harnessID, exceptID string) bool {
+	for _, a := range model.GetAgentList() {
+		if a != nil && a.ID != exceptID && a.HarnessID == harnessID {
+			return true
+		}
+	}
+	var count int
+	if err := store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM agents WHERE harness_id = ? AND id <> ?", harnessID, exceptID,
+	).Scan(&count); err != nil {
+		// An unreadable count must not silently wipe a flag a sibling depends
+		// on: answer "yes, someone else is there".
+		return true
+	}
+	return count > 0
 }
 
 // ClearHarnessSnapshot wipes the capability snapshot of the harness an agent

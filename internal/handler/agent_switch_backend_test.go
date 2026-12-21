@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -140,4 +141,69 @@ func TestAgentDelete_ForgetsTheCapabilityRecord(t *testing.T) {
 
 	assert.Nil(t, reg.GetModelListState("claude", ""),
 		"the deleted agent's recorded models must not come back with a re-created agent")
+}
+
+// The "already asked" flag lives on the harness row. When the LAST agent on a
+// harness is deleted the persisted flag must be cleared: a new agent created on
+// that harness later reads acp_initialized = 1 and the automatic probe skips
+// it, leaving its pickers empty until the first real turn.
+func TestAgentDelete_ClearsTheHarnessProbeFlagWhenItWasTheLastUser(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	model.DefaultAgentID = "codebuddy"
+
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+		ID: "solo", Vendor: "kimi", Name: "Solo", Detected: true, ACPInitialized: true,
+	}))
+	model.AddHarness(&model.Harness{ID: "solo", Vendor: "kimi", Name: "Solo", Detected: true, ACPInitialized: true})
+	t.Cleanup(func() { model.DeleteHarness("solo") })
+
+	solo := &model.Agent{ID: "solo-agent", Name: "Solo Agent", HarnessID: "solo", Backend: "kimi"}
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), solo))
+	model.AddAgent(solo)
+
+	body := map[string]any{"id": "solo-agent"}
+	req := newRequest(t, http.MethodDelete, "/api/agents", body)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgents, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var flag int
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT acp_initialized FROM harnesses WHERE id = 'solo'").Scan(&flag))
+	assert.Equal(t, 0, flag, "the harness must not keep claiming it was already probed")
+	h := model.GetHarness("solo")
+	require.NotNil(t, h)
+	assert.False(t, h.ACPInitialized, "and the in-memory copy must agree")
+}
+
+// A sibling still running on the harness has been asked already: deleting one
+// agent must not send the other through the automatic probe again.
+func TestAgentDelete_KeepsTheHarnessProbeFlagWhileASiblingRuns(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	model.DefaultAgentID = "codebuddy"
+
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+		ID: "shared", Vendor: "kimi", Name: "Shared", Detected: true, ACPInitialized: true,
+	}))
+	model.AddHarness(&model.Harness{ID: "shared", Vendor: "kimi", Name: "Shared", Detected: true, ACPInitialized: true})
+	t.Cleanup(func() { model.DeleteHarness("shared") })
+
+	gone := &model.Agent{ID: "gone-agent", Name: "Gone", HarnessID: "shared", Backend: "kimi"}
+	stays := &model.Agent{ID: "stays-agent", Name: "Stays", HarnessID: "shared", Backend: "kimi"}
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), gone))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), stays))
+	model.AddAgent(gone)
+	model.AddAgent(stays)
+	t.Cleanup(func() { model.DeleteAgent("stays-agent") })
+
+	body := map[string]any{"id": "gone-agent"}
+	req := newRequest(t, http.MethodDelete, "/api/agents", body)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgents, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var flag int
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT acp_initialized FROM harnesses WHERE id = 'shared'").Scan(&flag))
+	assert.Equal(t, 1, flag, "a sibling still runs there — it was already asked")
 }

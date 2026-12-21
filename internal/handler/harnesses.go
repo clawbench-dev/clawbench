@@ -206,9 +206,14 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 	// which made the wizard and the harness picker offer an instance that cannot
 	// run anything until the next scan corrected the flag. The user's own
 	// custom-ACP command is taken at face value (there is nothing to probe).
+	//
+	// Same predicate the scan uses (spec.NoCLI || default || alt): several
+	// vendors ship an alternate binary name that IS their supported install
+	// shape (qodercn, commandcode), and calling those undetected would disable
+	// the row in the UI.
 	detected := true
 	if spec != nil {
-		detected = spec.NoCLI || model.CheckCLIExistsErr(spec.DefaultCmd) == nil
+		detected = model.VendorCLIPresent(*spec)
 	}
 
 	configMutex.Lock()
