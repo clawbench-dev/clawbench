@@ -12,10 +12,11 @@ import { type Locator, type Page, expect } from '@playwright/test'
  *   .terminal-tab-title    — tab title text
  *   .terminal-tab-unread-dot — unread-output dot (NOT a connection indicator)
  *   .terminal-tab-menu-btn — three-dot menu button per tab
- *   .terminal-tab-add      — "+" button to create new tab
+ *   .terminal-tab-add      — "+" button to create new tab (the tab bar's only button)
  *   .terminal-viewport     — xterm containers area
  *   .terminal-container    — per-tab xterm container (v-show toggled)
- *   .terminal-toolbar      — virtual keyboard toolbar
+ *   .terminal-toolbar      — bottom toolbar: function buttons on BOTH layouts,
+ *                            plus the virtual-key strip on touch devices
  *   .terminal-error-overlay — error overlay (when connection fails)
  *
  * There is no per-tab connection status dot any more. Connection state is read
@@ -34,10 +35,10 @@ export class TerminalPage {
     this.panel = page.locator('.terminal-panel')
     this.tabBar = page.locator('.terminal-tab-bar')
     this.tabList = page.locator('.terminal-tab-list')
-    // `.terminal-tab-add` is a shared styling class reused by FOUR toolbar
-    // buttons (New Tab, Open current directory, Theme, Quick Commands), so a
-    // bare class selector is ambiguous. The buttons carry a stable
-    // `data-action` (see TerminalPanelContent.vue).
+    // The tab bar carries ONE button now (New Tab). The other three — open
+    // current directory, theme, quick commands — moved into the bottom
+    // toolbar's function group, which is visible on both layouts. They carry
+    // a stable `data-action` there.
     this.addBtn = page.locator('.terminal-tab-add[data-action="new-tab"]')
     this.viewport = page.locator('.terminal-viewport')
   }

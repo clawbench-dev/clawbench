@@ -69,34 +69,6 @@
       >
         <PlusIcon :size="14" />
       </button>
-      <template v-if="!isTouchPrimary">
-      <button
-        v-if="cwdProbeSupported === true"
-        class="terminal-tab-add"
-        data-action="open-current-dir"
-        @click="openCurrentDirInFileManager"
-        :title="t('terminal.openCurrentDir')"
-      >
-        <FolderOpenIcon :size="14" />
-      </button>
-      <button
-        class="terminal-tab-add"
-        data-action="theme"
-        @click="openThemeMenu"
-        :title="t('terminal.theme')"
-      >
-        <PaletteIcon :size="14" />
-      </button>
-      <button
-        class="terminal-tab-add"
-        data-action="quick-commands"
-        ref="cmdBtnTopRef"
-        @click="openCommands"
-        :title="t('terminal.quickCommands')"
-      >
-        <ZapIcon :size="14" />
-      </button>
-      </template>
     </div>
 
     <!-- Upload progress for files dropped onto the terminal (shared state with
@@ -164,11 +136,14 @@
       <DropOverlay :visible="terminalFileDrop.dropActive.value" :label="t('chat.attach.dropToUpload')" />
     </div>
 
-    <!-- Virtual key toolbar -->
-    <div class="terminal-toolbar" v-show="isTouchPrimary" @mousedown="onBarMouseDown">
-      <!-- Symbol bar (toggleable, above main toolbar) -->
+    <!-- Bottom toolbar. ONE row on both layouts: the function buttons are
+         always here (desktop has no other place for them any more — the tab
+         bar keeps only "+"), while the virtual-key strip is touch-only and
+         takes the left end of the same row. -->
+    <div class="terminal-toolbar" @mousedown="onBarMouseDown">
+      <!-- Symbol bar (toggleable, above main toolbar; touch only) -->
       <Transition name="symbol-bar">
-        <div v-if="showSymbolBar" class="symbol-bar">
+        <div v-if="isTouchPrimary && showSymbolBar" class="symbol-bar">
           <div class="scroll-wrapper" :class="{ 'scroll-fade-left': symbolBarScrollFade.left, 'scroll-fade-right': symbolBarScrollFade.right }">
             <div ref="symbolBarScrollRef" class="symbol-bar-scroll" @scroll="updateSymbolBarScrollFade">
               <button v-for="sym in selectedSymbols" :key="sym.id" class="toolbar-btn btn-symbol" @click="handleSymbolClick(sym.char!)">{{ sym.label }}</button>
@@ -179,47 +154,56 @@
 
       <!-- Main toolbar row -->
       <div class="main-toolbar-row">
-        <button class="toolbar-btn modifier gesture-toggle btn-func" :class="{ active: gestures.mode.value === 'gesture', 'mode-selection': gestures.mode.value === 'selection' }" @click="handleModeCycle" @contextmenu.prevent :title="t('terminal.modes')">
-          <EyeIcon v-if="gestures.mode.value === 'browse'" :size="14" />
-          <HandIcon v-else-if="gestures.mode.value === 'gesture'" :size="14" />
-          <TextCursorInputIcon v-else :size="14" />
-        </button>
-        <button class="toolbar-btn modifier gesture-toggle btn-func" :class="{ active: showSymbolBar }" @click="toggleSymbolBar()" @contextmenu.prevent :title="t('terminal.symbols')">
-          <OmegaIcon :size="14" />
-        </button>
-        <ActionBar ref="toolbarScrollRef" class="toolbar-scroll" mode="scroll" :gap="0" v-tip>
-          <button
-            v-for="def in visibleKeys"
-            :key="def.id"
-            class="toolbar-btn"
-            :class="toolbarBtnClass(def)"
-            @click="handleToolbarKeyClick(def)"
-            @contextmenu.prevent
-            :title="def.label"
-          >
-            <template v-if="def.id === 'shift_tab'"><span class="shift-tab-label">Shift</span><span class="shift-tab-label">Tab</span></template>
-            <template v-else>{{ def.label }}</template>
+        <!-- Touch-only: interaction mode + symbol bar toggle. On desktop there
+             are no virtual keys for either of them to govern. -->
+        <template v-if="isTouchPrimary">
+          <button class="toolbar-btn modifier gesture-toggle btn-func" :class="{ active: gestures.mode.value === 'gesture', 'mode-selection': gestures.mode.value === 'selection' }" @click="handleModeCycle" @contextmenu.prevent :title="t('terminal.modes')">
+            <EyeIcon v-if="gestures.mode.value === 'browse'" :size="14" />
+            <HandIcon v-else-if="gestures.mode.value === 'gesture'" :size="14" />
+            <TextCursorInputIcon v-else :size="14" />
           </button>
-          <!-- Quick commands / theme / settings buttons -->
+          <button class="toolbar-btn modifier gesture-toggle btn-func" :class="{ active: showSymbolBar }" @click="toggleSymbolBar()" @contextmenu.prevent :title="t('terminal.symbols')">
+            <OmegaIcon :size="14" />
+          </button>
+        </template>
+        <ActionBar ref="toolbarScrollRef" class="toolbar-scroll" mode="scroll" :gap="0" v-tip>
+          <!-- Virtual keys: touch only (desktop types on the real keyboard). -->
+          <template v-if="isTouchPrimary">
+            <button
+              v-for="def in visibleKeys"
+              :key="def.id"
+              class="toolbar-btn"
+              :class="toolbarBtnClass(def)"
+              @click="handleToolbarKeyClick(def)"
+              @contextmenu.prevent
+              :title="def.label"
+            >
+              <template v-if="def.id === 'shift_tab'"><span class="shift-tab-label">Shift</span><span class="shift-tab-label">Tab</span></template>
+              <template v-else>{{ def.label }}</template>
+            </button>
+          </template>
+          <!-- Function buttons: BOTH layouts (input / quick commands / open
+               current directory / theme / help). Key config is touch-only —
+               it edits the virtual-key strip, which desktop does not have. -->
           <div class="key-group btn-func-group">
-            <button ref="clipboardBtnRef" class="toolbar-btn btn-action btn-func" @click="openInput" :title="t('terminal.input')">
+            <button ref="clipboardBtnRef" class="toolbar-btn btn-action btn-func" data-action="input" @click="openInput" :title="t('terminal.input')">
               <PenLineIcon :size="14" />
             </button>
-            <button ref="cmdBtnRef" class="toolbar-btn btn-action btn-func" @click="openCommands" :title="t('terminal.quickCommands')">
+            <button ref="cmdBtnRef" class="toolbar-btn btn-action btn-func" data-action="quick-commands" @click="openCommands" :title="t('terminal.quickCommands')">
               <ZapIcon :size="14" />
             </button>
-            <button v-if="cwdProbeSupported === true" class="toolbar-btn btn-action btn-func" @click="openCurrentDirInFileManager" :title="t('terminal.openCurrentDir')">
+            <button v-if="cwdProbeSupported === true" class="toolbar-btn btn-action btn-func" data-action="open-current-dir" @click="openCurrentDirInFileManager" :title="t('terminal.openCurrentDir')">
               <FolderOpenIcon :size="14" />
             </button>
-            <button class="toolbar-btn btn-action btn-func" @click="openThemeMenu" :title="t('terminal.theme')">
+            <button class="toolbar-btn btn-action btn-func" data-action="theme" @click="openThemeMenu" :title="t('terminal.theme')">
               <PaletteIcon :size="14" />
             </button>
-            <!-- Settings button (always present) -->
-            <button class="toolbar-btn btn-action btn-func" @click="keyConfigDrawer.open()" :title="t('terminal.keyConfigTitle')">
+            <!-- Settings button (touch only: configures the virtual keys) -->
+            <button v-if="isTouchPrimary" class="toolbar-btn btn-action btn-func" data-action="key-config" @click="keyConfigDrawer.open()" :title="t('terminal.keyConfigTitle')">
               <KeyboardIcon :size="14" />
             </button>
             <!-- Help button -->
-            <button class="toolbar-btn btn-action btn-func" @click="helpDrawer.open()" :title="t('terminal.helpTitle')">
+            <button class="toolbar-btn btn-action btn-func" data-action="help" @click="helpDrawer.open()" :title="t('terminal.helpTitle')">
               <CircleHelpIcon :size="14" />
             </button>
           </div>
@@ -229,7 +213,7 @@
     </template>
 
     <!-- Quick commands popup -->
-    <PopupMenu v-model:show="showCommands" :target-element="isTouchPrimary ? cmdBtnRef : cmdBtnTopRef" :max-width="commandsMenuMaxWidth" :max-height="440" :menu-items-count="visibleCommands.length + 1">
+    <PopupMenu v-model:show="showCommands" :target-element="cmdBtnRef" :max-width="commandsMenuMaxWidth" :max-height="440" :menu-items-count="visibleCommands.length + 1">
       <div class="quick-send-title">{{ t('terminal.quickCommands') }}</div>
       <button v-for="cmd in visibleCommands" :key="cmd.id" class="quick-send-item" @click="executeCommand(cmd)">
         <span class="qs-label">{{ cmd.label }}</span>
@@ -480,7 +464,6 @@ const showCommands = ref(false)
 const { isWideScreen } = useWideScreenLayout()
 const commandsMenuMaxWidth = computed(() => (isWideScreen.value ? 420 : 260))
 const cmdBtnRef = ref<HTMLElement | null>(null)
-const cmdBtnTopRef = ref<HTMLElement | null>(null)
 const clipboardBtnRef = ref<HTMLElement | null>(null)
 const showSymbolBar = ref(false)
 const rebuildingTabId = ref<string | null>(null)

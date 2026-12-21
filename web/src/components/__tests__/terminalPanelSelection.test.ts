@@ -76,7 +76,7 @@ describe('TerminalPanel xterm selection defaults', () => {
     // Browse mode defers focus to stationary touchend on mobile, toolbar/tab bars
     // prevent focus loss on mobile mousedown, and buttons never pop the keyboard.
     expect(source).toContain('if (isTouchPrimary.value && !hasOverlayOpen()) focusTerminal()')
-    expect(source).toContain('<div class="terminal-toolbar" v-show="isTouchPrimary" @mousedown="onBarMouseDown">')
+    expect(source).toContain('<div class="terminal-toolbar" @mousedown="onBarMouseDown">')
     expect(source).toContain('<div class="terminal-tab-bar" @mousedown="onBarMouseDown">')
     expect(source).toContain('function focusTerminalOnDesktop()')
     expect(source).toContain('tabManager.switchTab(tabId, { focus: !isTouchPrimary.value })')
@@ -309,16 +309,16 @@ describe('TerminalPanel xterm selection defaults', () => {
     expect(source).toContain('@cancel="cancelDirUpload"')
   })
 
-  it('opens the shell current directory in the file manager from both toolbars', () => {
+  it('opens the shell current directory in the file manager from the bottom toolbar', () => {
     const source = readTerminalComponent('../terminal/TerminalPanelContent.vue')
 
-    // PC tab bar AND the mobile virtual-key toolbar each get the button, so the
-    // action is reachable on every form factor. Count the click bindings rather
-    // than matching a fixed attribute order — the surrounding markup gains
-    // hooks (e.g. data-action) over time and whitespace-based matching silently
-    // rots.
+    // ONE button, in the bottom toolbar, on both form factors: desktop has no
+    // virtual keys, and the tab bar keeps only "+". Count the click bindings
+    // rather than matching a fixed attribute order — the surrounding markup
+    // gains hooks (e.g. data-action) over time and whitespace-based matching
+    // silently rots.
     const clickBindings = source.match(/@click="openCurrentDirInFileManager"/g) ?? []
-    expect(clickBindings).toHaveLength(2)
+    expect(clickBindings).toHaveLength(1)
 
     // Reuses the shared directory-jump event rather than inventing a new emit,
     // and tags the source so Back returns to the terminal.
@@ -348,14 +348,14 @@ describe('TerminalPanel xterm selection defaults', () => {
     expect(source).toContain('tabManager.updateTabCwd(activeTab.value.id, live)')
   })
 
-  it('hides the open-directory buttons when the server cannot resolve a live cwd', () => {
+  it('hides the open-directory button when the server cannot resolve a live cwd', () => {
     const source = readTerminalComponent('../terminal/TerminalPanelContent.vue')
 
     // Strict `=== true` (not a truthy check): the ref starts as null while the
     // status request is in flight, and a truthy gate would flash the button on
     // macOS before it disappears.
     const gates = source.match(/v-if="cwdProbeSupported === true"/g) ?? []
-    expect(gates).toHaveLength(2)
+    expect(gates).toHaveLength(1)
 
     // Guard against an empty cwd (tab not connected yet): dispatching '' would
     // navigate the file manager to the project root by accident.
