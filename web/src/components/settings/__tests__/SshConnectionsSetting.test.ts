@@ -58,6 +58,12 @@ vi.mock('@/utils/api', () => ({
 const toastShow = vi.fn()
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: toastShow }) }))
 
+// Deleting asks through the shared confirm dialog (never window.confirm).
+const dialogConfirm = vi.fn(async () => true)
+vi.mock('@/composables/useDialog', () => ({
+  useDialog: () => ({ confirm: (...args: unknown[]) => dialogConfirm(...args) }),
+}))
+
 // Real locale keys the page renders (a stub locale would make t() return
 // the key, and an assertion on the text would test nothing).
 const en = {
@@ -205,14 +211,25 @@ describe('SshConnectionsSetting', () => {
 
   it('deletes a connection after confirmation', async () => {
     list = [{ id: 'c1', name: 'x', host: 'h', port: 22, username: 'u', auth: 'password', has_secret: true }]
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    dialogConfirm.mockClear()
+    dialogConfirm.mockResolvedValueOnce(true)
     const w = mountSetting()
     await flushPromises()
     await w.find('[data-action="sshconn-delete"]').trigger('click')
     await flushPromises()
-    expect(confirmSpy).toHaveBeenCalled()
+    expect(dialogConfirm).toHaveBeenCalled()
     expect(apiDelete).toHaveBeenCalledWith('/api/ssh-connections/c1')
-    confirmSpy.mockRestore()
+  })
+
+  it('does not delete when the confirmation is declined', async () => {
+    list = [{ id: 'c1', name: 'x', host: 'h', port: 22, username: 'u', auth: 'password', has_secret: true }]
+    dialogConfirm.mockClear()
+    dialogConfirm.mockResolvedValueOnce(false)
+    const w = mountSetting()
+    await flushPromises()
+    await w.find('[data-action="sshconn-delete"]').trigger('click')
+    await flushPromises()
+    expect(apiDelete).not.toHaveBeenCalled()
   })
 
   it('previews ~/.ssh/config entries and imports only the ticked ones', async () => {

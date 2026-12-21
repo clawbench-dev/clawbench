@@ -1,4 +1,3 @@
-//nolint:goconst // JSON response field names are domain strings, not config constants
 package terminal
 
 import (
@@ -22,6 +21,11 @@ type sshConnectionRequest struct {
 	Password     string `json:"password,omitempty"`
 	PrivateKey   string `json:"private_key,omitempty"`
 	IdentityFile string `json:"identity_file,omitempty"`
+	// ClearCredential drops the stored credential. Switching the auth kind
+	// without a new credential would otherwise reuse the old secret under the
+	// new interpretation (a PEM key used as a password, or vice versa), so the
+	// update path demands either a new credential or this flag.
+	ClearCredential bool `json:"clear_credential,omitempty"`
 }
 
 // credentialOf picks the field that belongs to the chosen auth kind. Sending
@@ -32,6 +36,31 @@ func (r sshConnectionRequest) credentialOf() string {
 		return r.PrivateKey
 	}
 	return r.Password
+}
+
+// fillFrom copies the current record into any field the request left out.
+// A partial PATCH (rename only) must not blank the rest of the record —
+// identity_file in particular: losing it leaves an imported connection with no
+// credential and no key path, i.e. one that can never connect again.
+func (r *sshConnectionRequest) fillFrom(current sshconn.Connection) {
+	if r.Name == "" {
+		r.Name = current.Name
+	}
+	if r.Host == "" {
+		r.Host = current.Host
+	}
+	if r.Port == 0 {
+		r.Port = current.Port
+	}
+	if r.Username == "" {
+		r.Username = current.Username
+	}
+	if r.Auth == "" {
+		r.Auth = current.Auth
+	}
+	if r.IdentityFile == "" {
+		r.IdentityFile = current.IdentityFile
+	}
 }
 
 // ServeSSHConnections handles GET (list) and POST (create) on /api/ssh-connections.
@@ -150,22 +179,17 @@ func serveSSHConnectionUpdate(w http.ResponseWriter, r *http.Request, id string)
 	}
 	// An omitted field keeps its current value: the form always sends the
 	// whole record, but a partial PATCH (rename only) must work too.
-	if req.Name == "" {
-		req.Name = current.Name
-	}
-	if req.Host == "" {
-		req.Host = current.Host
-	}
-	if req.Port == 0 {
-		req.Port = current.Port
-	}
-	if req.Username == "" {
-		req.Username = current.Username
-	}
-	if req.Auth == "" {
-		req.Auth = current.Auth
-	}
+	req.fillFrom(current)
 	if req.Auth != sshconn.AuthPassword && req.Auth != sshconn.AuthKey {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+	// A credential stored under one auth kind must never be reused under the
+	// other: a PEM key read as a password (or a password parsed as a key) is a
+	// silent wrong-credential, not a helpful fallback. Switching kinds requires
+	// a new credential, or an explicit clear.
+	cred := req.credentialOf()
+	if req.Auth != current.Auth && strings.TrimSpace(cred) == "" && !req.ClearCredential {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
 	}
@@ -173,7 +197,14 @@ func serveSSHConnectionUpdate(w http.ResponseWriter, r *http.Request, id string)
 		Name: req.Name, Host: req.Host, Port: req.Port, Username: req.Username,
 		Auth: req.Auth, IdentityFile: req.IdentityFile,
 	}
-	updated, err := sshconn.Update(id, c, req.credentialOf())
+	if req.ClearCredential && strings.TrimSpace(cred) == "" {
+		if clearErr := sshconn.ClearSecret(id); clearErr != nil {
+			slog.Error("ssh-connections: clear credential failed", slog.String("error", clearErr.Error()))
+			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+			return
+		}
+	}
+	updated, err := sshconn.Update(id, c, cred)
 	if errors.Is(err, sshconn.ErrInvalid) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
@@ -205,12 +236,12 @@ func serveSSHConnectionTest(w http.ResponseWriter, r *http.Request, id string) {
 	code, seen, err := testSSHTarget(target, r)
 	if err != nil {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"ok":                  false,
-			"errcode":             code,
-			"msgKey":              sshErrorMsgKey(code),
-			"error":               err.Error(),
-			"seen_host_key":       seen,
-			"recorded_host_key":   c.HostKey,
+			"ok":                false,
+			"errcode":           code,
+			"msgKey":            sshErrorMsgKey(code),
+			"error":             err.Error(),
+			"seen_host_key":     seen,
+			"recorded_host_key": c.HostKey,
 		})
 		return
 	}

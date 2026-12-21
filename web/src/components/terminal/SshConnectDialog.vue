@@ -22,7 +22,7 @@
           v-model="selectedId"
           class="form-input ssh-saved-select"
           data-role="saved"
-          :disabled="busy"
+          :disabled="busy || !!hostKeyMismatch"
         >
           <option value="">{{ t('terminal.sshSavedNone') }}</option>
           <option v-for="c in saved" :key="c.id" :value="c.id">{{ c.name }} ({{ c.username }}@{{ c.host }})</option>
@@ -277,6 +277,13 @@ watch(() => props.open, (isOpen) => {
   }
 }, { immediate: true })
 
+// Picking another connection invalidates a pending fingerprint confirmation:
+// the fingerprint that was shown belongs to the previous record, and the
+// "accept" button would otherwise confirm it against the newly chosen one.
+watch(selectedId, () => {
+  hostKeyMismatch.value = null
+})
+
 function close() {
   if (busy.value) return
   emit('close')
@@ -375,6 +382,12 @@ async function acceptNewHostKey() {
       hostKeyMismatch.value = {
         seen: res.seen_host_key || hostKeyMismatch.value.seen,
         recorded: res.recorded_host_key || hostKeyMismatch.value.recorded,
+      }
+      // A failure here may NOT be a fingerprint problem at all (the host could
+      // have gone away between the two attempts) — surface it, otherwise the
+      // user sees the same panel again and thinks the button is broken.
+      if (res.errcode && res.errcode !== 'ssh_host_key_changed') {
+        errorText.value = messageForCode(res.errcode)
       }
       return
     }

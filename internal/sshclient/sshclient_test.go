@@ -1,9 +1,11 @@
 package sshclient
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net"
@@ -16,7 +18,7 @@ import (
 )
 
 // testServer is a minimal SSH server: it accepts one password ("secret") or
-// the test key, honours pty-req / window-change / shell, and echoes whatever
+// the test key, honors pty-req / window-change / shell, and echoes whatever
 // it is sent. Enough to drive Dial/Read/Write/Resize/Wait without a real host.
 type testServer struct {
 	addr     string
@@ -30,14 +32,17 @@ type testServer struct {
 	fingerprint string
 }
 
-func newTestServer(t *testing.T, password string, clientKey gossh.PublicKey) *testServer {
+// testSSHPassword is the one password every stub server in this package accepts.
+const testSSHPassword = "secret"
+
+func newTestServer(t *testing.T, clientKey gossh.PublicKey) *testServer {
 	t.Helper()
 	hostKey := mustSigner(t)
 	fingerprint := gossh.FingerprintSHA256(hostKey.PublicKey())
 
 	cfg := &gossh.ServerConfig{
 		PasswordCallback: func(c gossh.ConnMetadata, pw []byte) (*gossh.Permissions, error) {
-			if string(pw) == password {
+			if string(pw) == testSSHPassword {
 				return nil, nil
 			}
 			return nil, errors.New("bad password")
@@ -45,7 +50,7 @@ func newTestServer(t *testing.T, password string, clientKey gossh.PublicKey) *te
 	}
 	if clientKey != nil {
 		cfg.PublicKeyCallback = func(c gossh.ConnMetadata, key gossh.PublicKey) (*gossh.Permissions, error) {
-			if string(key.Marshal()) == string(clientKey.Marshal()) {
+			if bytes.Equal(key.Marshal(), clientKey.Marshal()) {
 				return nil, nil
 			}
 			return nil, errors.New("unknown key")
@@ -166,7 +171,7 @@ func mustSigner(t *testing.T) gossh.Signer {
 // ---------- tests ----------
 
 func TestDial_PasswordAuth_ReadWrite(t *testing.T) {
-	srv := newTestServer(t, "secret", nil)
+	srv := newTestServer(t, nil)
 	host, port := srv.hostPort()
 
 	shell, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "secret", Cols: 120, Rows: 40})
@@ -197,7 +202,7 @@ func TestDial_PasswordAuth_ReadWrite(t *testing.T) {
 }
 
 func TestDial_InitialPTYSize(t *testing.T) {
-	srv := newTestServer(t, "secret", nil)
+	srv := newTestServer(t, nil)
 	host, port := srv.hostPort()
 
 	shell, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "secret", Cols: 132, Rows: 43})
@@ -222,7 +227,7 @@ func TestDial_InitialPTYSize(t *testing.T) {
 }
 
 func TestDial_WrongPasswordIsErrAuth(t *testing.T) {
-	srv := newTestServer(t, "secret", nil)
+	srv := newTestServer(t, nil)
 	host, port := srv.hostPort()
 
 	_, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "wrong"})
@@ -243,6 +248,34 @@ func TestDial_BadPrivateKeyIsErrKeyInvalid(t *testing.T) {
 	if !errors.Is(err, ErrKeyInvalid) {
 		t.Fatalf("want ErrKeyInvalid, got %v", err)
 	}
+}
+
+func TestDial_PrivateKeyAuthSucceeds(t *testing.T) {
+	// A real key auth: generate a client key, let the stub server accept only
+	// that key, and hand the PEM to Dial. (The clientKey parameter of
+	// newTestServer exists for exactly this case.)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate client key: %v", err)
+	}
+	signer, err := gossh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatalf("client signer: %v", err)
+	}
+	block, err := gossh.MarshalPrivateKey(key, "")
+	if err != nil {
+		t.Fatalf("marshal private key: %v", err)
+	}
+	pemText := string(pem.EncodeToMemory(block))
+
+	srv := newTestServer(t, signer.PublicKey())
+	host, port := srv.hostPort()
+
+	shell, err := Dial(Config{Host: host, Port: port, User: "dev", PrivateKey: pemText})
+	if err != nil {
+		t.Fatalf("Dial with a valid private key: %v", err)
+	}
+	shell.Close()
 }
 
 func TestDial_UnreachableIsErrUnreachable(t *testing.T) {
@@ -287,7 +320,7 @@ func TestDial_NonSSHPortIsErrHandshake(t *testing.T) {
 }
 
 func TestWait_ReturnsRemoteExitCode(t *testing.T) {
-	srv := newTestServer(t, "secret", nil)
+	srv := newTestServer(t, nil)
 	host, port := srv.hostPort()
 
 	shell, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "secret"})
@@ -319,13 +352,13 @@ func splitHostPort(t *testing.T, addr string) (string, int) {
 // ---------- TOFU ----------
 
 func TestTOFU_EmptyKnownAcceptsAndReportsTheSeenKey(t *testing.T) {
-	srv := newTestServer(t, "secret", nil)
+	srv := newTestServer(t, nil)
 	host, port := srv.hostPort()
 
 	var seen string
 	shell, err := Dial(Config{
 		Host: host, Port: port, User: "dev", Password: "secret",
-		HostKeyCallback: TOFU(""),            // first connect: nothing recorded yet
+		HostKeyCallback: TOFU(""), // first connect: nothing recorded yet
 		SeenHostKey:     func(fp string) { seen = fp },
 	})
 	if err != nil {
@@ -339,7 +372,7 @@ func TestTOFU_EmptyKnownAcceptsAndReportsTheSeenKey(t *testing.T) {
 }
 
 func TestTOFU_RecordedFingerprintMatchingAccepts(t *testing.T) {
-	srv := newTestServer(t, "secret", nil)
+	srv := newTestServer(t, nil)
 	host, port := srv.hostPort()
 
 	shell, err := Dial(Config{
@@ -349,11 +382,11 @@ func TestTOFU_RecordedFingerprintMatchingAccepts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dial with the recorded fingerprint: %v", err)
 	}
-	defer shell.Close()
+	shell.Close()
 }
 
 func TestTOFU_ChangedFingerprintIsRejected(t *testing.T) {
-	srv := newTestServer(t, "secret", nil)
+	srv := newTestServer(t, nil)
 	host, port := srv.hostPort()
 
 	var seen string
@@ -374,12 +407,12 @@ func TestTOFU_ChangedFingerprintIsRejected(t *testing.T) {
 
 func TestNilHostKeyCallbackStillAcceptsAnyKey(t *testing.T) {
 	// The "connect once, don't save" path keeps working: nil callback accepts.
-	srv := newTestServer(t, "secret", nil)
+	srv := newTestServer(t, nil)
 	host, port := srv.hostPort()
 
 	shell, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "secret"})
 	if err != nil {
 		t.Fatalf("Dial with nil HostKeyCallback: %v", err)
 	}
-	defer shell.Close()
+	shell.Close()
 }

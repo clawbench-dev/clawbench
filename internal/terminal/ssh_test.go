@@ -28,7 +28,10 @@ type sshTestServer struct {
 	lastSize [2]int // rows, cols
 }
 
-func newSSHTestServer(t *testing.T, password string) *sshTestServer {
+// testSSHPassword is the one password every stub server in this package accepts.
+const testSSHPassword = "secret"
+
+func newSSHTestServer(t *testing.T) *sshTestServer {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -40,7 +43,7 @@ func newSSHTestServer(t *testing.T, password string) *sshTestServer {
 	}
 	cfg := &gossh.ServerConfig{
 		PasswordCallback: func(_ gossh.ConnMetadata, pw []byte) (*gossh.Permissions, error) {
-			if string(pw) == password {
+			if string(pw) == testSSHPassword {
 				return nil, nil
 			}
 			return nil, errors.New("bad password")
@@ -155,7 +158,7 @@ func sshTestConfig() TerminalConfig {
 // ---------- NewSSHSession ----------
 
 func TestNewSSHSession_ReadWriteAndResize(t *testing.T) {
-	srv := newSSHTestServer(t, "secret")
+	srv := newSSHTestServer(t)
 	host, port := srv.hostPort(t)
 
 	session, err := NewSSHSession("/tmp", SSHTarget{Host: host, Port: port, User: "dev", Password: "secret"}, sshTestConfig(), 100, 30)
@@ -174,10 +177,7 @@ func TestNewSSHSession_ReadWriteAndResize(t *testing.T) {
 		t.Fatalf("HandleInput: %v", err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
-	for {
-		if strings.Contains(string(session.buffer.Replay()), "ping") {
-			break
-		}
+	for !strings.Contains(string(session.buffer.Replay()), "ping") {
 		if time.Now().After(deadline) {
 			t.Fatalf("echo never arrived; buffer=%q", string(session.buffer.Replay()))
 		}
@@ -200,7 +200,7 @@ func TestNewSSHSession_ReadWriteAndResize(t *testing.T) {
 }
 
 func TestNewSSHSession_ExitEndsSession(t *testing.T) {
-	srv := newSSHTestServer(t, "secret")
+	srv := newSSHTestServer(t)
 	host, port := srv.hostPort(t)
 
 	session, err := NewSSHSession("/tmp", SSHTarget{Host: host, Port: port, User: "dev", Password: "secret"}, sshTestConfig(), 80, 24)
@@ -223,7 +223,7 @@ func TestNewSSHSession_ExitEndsSession(t *testing.T) {
 }
 
 func TestNewSSHSession_AuthFailureIsClassified(t *testing.T) {
-	srv := newSSHTestServer(t, "secret")
+	srv := newSSHTestServer(t)
 	host, port := srv.hostPort(t)
 
 	_, err := NewSSHSession("/tmp", SSHTarget{Host: host, Port: port, User: "dev", Password: "wrong"}, sshTestConfig(), 80, 24)
@@ -260,7 +260,7 @@ func TestNewSSHSession_UnreachableIsClassified(t *testing.T) {
 // ---------- SSH sessions degrade the PTY-only probes ----------
 
 func TestSSHSession_HasNoLocalPTYProbes(t *testing.T) {
-	srv := newSSHTestServer(t, "secret")
+	srv := newSSHTestServer(t)
 	host, port := srv.hostPort(t)
 
 	session, err := NewSSHSession("/tmp", SSHTarget{Host: host, Port: port, User: "dev", Password: "secret"}, sshTestConfig(), 80, 24)
@@ -286,7 +286,7 @@ func TestSSHSession_HasNoLocalPTYProbes(t *testing.T) {
 // ---------- Manager.StartSSHSession ----------
 
 func TestManager_StartSSHSession_RegistersAndConnects(t *testing.T) {
-	srv := newSSHTestServer(t, "secret")
+	srv := newSSHTestServer(t)
 	host, port := srv.hostPort(t)
 
 	mgr := NewManager(model.TerminalConfig{
@@ -315,7 +315,7 @@ func TestManager_StartSSHSession_RegistersAndConnects(t *testing.T) {
 }
 
 func TestManager_StartSSHSession_ReportsErrorCode(t *testing.T) {
-	srv := newSSHTestServer(t, "secret")
+	srv := newSSHTestServer(t)
 	host, port := srv.hostPort(t)
 
 	mgr := NewManager(model.TerminalConfig{
@@ -333,7 +333,7 @@ func TestManager_StartSSHSession_ReportsErrorCode(t *testing.T) {
 }
 
 func TestManager_StartSSHSession_SessionLimit(t *testing.T) {
-	srv := newSSHTestServer(t, "secret")
+	srv := newSSHTestServer(t)
 	host, port := srv.hostPort(t)
 
 	mgr := NewManager(model.TerminalConfig{

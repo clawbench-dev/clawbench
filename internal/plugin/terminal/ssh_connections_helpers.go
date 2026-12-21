@@ -1,4 +1,3 @@
-//nolint:goconst // JSON response field names are domain strings, not config constants
 package terminal
 
 import (
@@ -98,10 +97,12 @@ func testSSHTarget(target terminal.SSHTarget, _ *http.Request) (errCode string, 
 }
 
 // probeHostKey reads the fingerprint the server presents now, accepting any key.
+// The error code comes from the dial classification (unreachable / auth / …),
+// so "accept the new fingerprint" reports the same reason a connect would.
 func probeHostKey(target terminal.SSHTarget, _ *http.Request) (errCode string, seen string, err error) {
-	fp, err := terminal.ProbeHostKey(target)
+	fp, code, err := terminal.ProbeHostKey(target)
 	if err != nil {
-		return "ssh_handshake_failed", fp, err
+		return code, fp, err
 	}
 	return "", fp, nil
 }

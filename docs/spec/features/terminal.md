@@ -75,6 +75,24 @@ sequenceDiagram
 - **终端帮助抽屉**：`TerminalHelpDrawer` 展示手势操作、快捷键和符号输入的完整说明，按分类组织（手势、快捷键、修饰键、符号），触摸设备仅显示手势相关条目。帮助入口嵌入终端工具栏，一键查看无需记忆
 - **拖拽文件上传到当前目录**：把系统文件管理器里的文件（含整个文件夹，保留嵌套结构与空目录）拖到终端面板上，即上传到 shell **当前所在目录**。复用文件管理器的上传逻辑与 UI（`useFileUpload` 的目录上传模式 + 共享的 `DropOverlay`/`UploadProgressBar` 组件），上传不会附加到聊天会话。同名文件走 `/api/upload/check` 预检后由用户选择覆盖或保留两者；**覆盖时保留目标文件的权限位**——`os.Create` 原地截断本身保住 rwx，但内核会在非特权写入时清掉 setuid/setgid，故上传前后显式 stat + chmod 还原（`existingFileMode`）。覆盖失败（内容没拷完）时不删除已存在的文件，只清理本次新建的半成品
 - **打开当前目录**：工具栏按钮，点击后在文件管理器中打开 shell 的**实时** cwd——反向于文件管理器的「在终端打开此目录」。复用既有的 `open-directory-from-context` 事件（与代码链接预览同一管道），`source: 'terminal'` 让返回栈能回到终端。按钮门控严格判 `cwdProbeSupported === true`（该 ref 初值为 null，真值判断会让按钮在 macOS 上闪一下再消失）；cwd 为空（会话尚未连接）时提示而非派发——派发空串会让文件管理器误开项目根
+- **SSH 标签（连任意机器）**：终端面板的「+」弹菜单（本地终端 / SSH 连接…）。服务端自己当 SSH 客户端
+  （`internal/sshclient`，用 `golang.org/x/crypto/ssh`），填主机/端口/用户名 + 密码或私钥就能连；
+  连上之后就是一个普通终端标签（`kind=ssh`），环形缓冲、断线回放、主题、手势、xterm 渲染全部复用。
+  凭据不进 URL：先 `POST /api/terminal/ssh/connect`（body 带凭据）→ 返回 `sessionId` → 前端再连
+  `/api/terminal/ws?session=<id>&kind=ssh`。**`kind=ssh` 且会话已不在时回 `ssh_session_ended` 并关闭，
+  绝不回落成服务端本机 shell**（前端也不自动重连、不显示重连按钮）。SSH 标签的两处降级：没有本地 PTY，
+  所以「打开当前目录」隐藏、拖放上传禁用（都靠本机 `/proc` 探测）；命令历史不记 SSH 的输入
+  （判断不了远端前台是不是 shell）。**只有登录用户能建/连**，不提供任何 MCP 工具（AI 不能拨任意地址）。
+- **SSH 连接保存与主机指纹 TOFU**：设置 → 功能 →「SSH 连接」一页管理（新建 / 编辑 / 测试 / 删除 /
+  从 `~/.ssh/config` 导入）；终端面板的 SSH 对话框顶部有「已保存的连接」下拉，选一条直接连。
+  记录在 `ssh_connections` 表（**安装实例全局、无 `project_id`**），凭据加密存 `secretstore`
+  （名字 `SSH_CONN_<ID>`），接口只写不回显，删连接一并删凭据。**主机指纹 TOFU**：首次连上记下指纹，
+  之后不一致就拒绝并返回 `ssh_host_key_changed` + 两个指纹（上次记下的 / 这次看到的），
+  用户确认（`accept_new_host_key` + `accept_host_key_fingerprint`，确认值必须等于服务端此刻呈现的）
+  后才改记录；**测试连接不记指纹**（测试不等于信任）。`~/.ssh/config` 导入只导 Host / HostName /
+  Port / User / IdentityFile（跳过 `Host *` 通配块、忽略 ProxyJump / ProxyCommand / 端口转发），
+  用户勾选后才导入，同名跳过不覆盖；`CLAWBENCH_SSH_CONFIG` 可覆盖配置文件路径。
+  `identity_file` 限定在服务端 `~/.ssh` 目录下（不能读任意路径）。
 
 ### 设计要点
 

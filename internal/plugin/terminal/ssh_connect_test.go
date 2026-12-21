@@ -31,7 +31,10 @@ type sshStubServer struct {
 	fingerprint string
 }
 
-func newSSHStubServer(t *testing.T, password string) *sshStubServer {
+// testSSHPassword is the one password every stub server in this package accepts.
+const testSSHPassword = "secret"
+
+func newSSHStubServer(t *testing.T) *sshStubServer {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -41,7 +44,7 @@ func newSSHStubServer(t *testing.T, password string) *sshStubServer {
 
 	cfg := &gossh.ServerConfig{
 		PasswordCallback: func(_ gossh.ConnMetadata, pw []byte) (*gossh.Permissions, error) {
-			if string(pw) == password {
+			if string(pw) == testSSHPassword {
 				return nil, nil
 			}
 			return nil, errors.New("bad password")
@@ -98,7 +101,7 @@ func (s *sshStubServer) host() string {
 }
 
 // withTerminalManager installs a manager for the duration of one test.
-func withTerminalManager(t *testing.T) *terminal.Manager {
+func withTerminalManager(t *testing.T) {
 	t.Helper()
 	orig := GetTerminalManager()
 	mgr := terminal.NewManager(model.TerminalConfig{
@@ -113,12 +116,11 @@ func withTerminalManager(t *testing.T) *terminal.Manager {
 		}
 		SetTerminalManager(orig)
 	})
-	return mgr
 }
 
 func TestServeSSHConnect_SuccessReturnsSessionID(t *testing.T) {
 	withTerminalManager(t)
-	srv := newSSHStubServer(t, "secret")
+	srv := newSSHStubServer(t)
 
 	req := newRequest(t, http.MethodPost, "/api/terminal/ssh/connect", map[string]any{
 		"host": srv.host(), "port": srv.port, "user": "dev", "auth": "password", "password": "secret",
@@ -141,7 +143,7 @@ func TestServeSSHConnect_SuccessReturnsSessionID(t *testing.T) {
 
 func TestServeSSHConnect_WrongPasswordReportsAuthFailed(t *testing.T) {
 	withTerminalManager(t)
-	srv := newSSHStubServer(t, "secret")
+	srv := newSSHStubServer(t)
 
 	req := newRequest(t, http.MethodPost, "/api/terminal/ssh/connect", map[string]any{
 		"host": srv.host(), "port": srv.port, "user": "dev", "auth": "password", "password": "wrong",

@@ -1596,6 +1596,10 @@ function openSshDialog() {
 async function onSshConnected(payload: { sessionId: string; title: string }) {
   showSshDialog.value = false
   if (!canCreateMore.value) {
+    // The server already dialed and registered this session; dropping it here
+    // would leave an orphan SSH shell nobody can reach (idle_timeout defaults
+    // to 0 = never). Close it explicitly before telling the user.
+    fetch(`/api/terminal/close?session=${encodeURIComponent(payload.sessionId)}`, { method: 'POST' }).catch(() => {})
     toast.show(t('terminal.tabLimitReached'), { icon: 'warning', type: 'error', duration: 2500 })
     return
   }

@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **64 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **65 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -1131,6 +1131,27 @@ UNIQUE：`(type, key_id)`
 |---|---|---|---|---|
 | name | TEXT | PRIMARY KEY | — | 迁移名（含日期，便于阅读） |
 | applied_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 应用时间 |
+
+### ssh_connections（已保存的 SSH 连接）
+
+Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_id`）：一处保存，切项目也都在，与设备/网络记录同一口径。凭据本体**不在这张表**——`secret_ref` 指向 `secrets` 表里的一条（AES-256-GCM 密文，名 `SSH_CONN_<ID>`），接口只写不回显；删连接时一并删凭据。`host_key` 是首次连上记下的主机指纹（TOFU，`ssh.SHA256` 形式），之后不一致就拒绝并要用户确认；空串 = 从未连过。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 随机 16 字节 hex |
+| name | TEXT | NOT NULL | — | 显示名，不要求唯一 |
+| host | TEXT | NOT NULL | — | 目标主机名或 IP |
+| port | INTEGER | NOT NULL | `22` | 目标端口 |
+| username | TEXT | NOT NULL | — | 登录用户名 |
+| auth | TEXT | NOT NULL | `'password'` | `password` / `key`（决定凭据怎么解释） |
+| secret_ref | TEXT | NOT NULL | `''` | `secrets.name`，空 = 没存凭据 |
+| identity_file | TEXT | NOT NULL | `''` | 服务端上的私钥文件路径（导入 `~/.ssh/config` 时带进来） |
+| host_key | TEXT | NOT NULL | `''` | TOFU 指纹（`SHA256:…`），空 = 从未连过 |
+| last_connected_at | DATETIME | | — | 最近一次连上的时间 |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
+
+索引 `idx_ssh_connections_name (name)`。详见[终端](features/terminal.md)与 `docs/plans/2026-12-21-ssh-terminal-anywhere-design.md`。
 
 ## 外键级联汇总
 

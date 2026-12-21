@@ -91,11 +91,11 @@ func classifySSHError(err error) string {
 // sshConfig builds the sshclient request from what the dialog submitted.
 func sshConfig(t SSHTarget) sshclient.Config {
 	cfg := sshclient.Config{
-		Host:       t.Host,
-		Port:       t.Port,
-		User:       t.User,
-		Password:   t.Password,
-		PrivateKey: t.PrivateKey,
+		Host:        t.Host,
+		Port:        t.Port,
+		User:        t.User,
+		Password:    t.Password,
+		PrivateKey:  t.PrivateKey,
 		SeenHostKey: t.SeenHostKey,
 	}
 	// Only a target that carries a recorded fingerprint (a saved connection)
@@ -130,7 +130,7 @@ func TestSSHTarget(target SSHTarget) (errCode string, seenHostKey string, err er
 // ProbeHostKey dials the target accepting any host key and returns the
 // fingerprint the server presents. Used only by the "accept the new key"
 // path, after the user has confirmed the mismatch.
-func ProbeHostKey(target SSHTarget) (fingerprint string, err error) {
+func ProbeHostKey(target SSHTarget) (fingerprint string, errCode string, err error) {
 	cfg := sshConfig(target)
 	cfg.Cols, cfg.Rows = 80, 24
 	// Bypass the TOFU check on purpose: this call is what reads the NEW key.
@@ -138,8 +138,10 @@ func ProbeHostKey(target SSHTarget) (fingerprint string, err error) {
 	cfg.SeenHostKey = func(fp string) { fingerprint = fp }
 	shell, dialErr := sshclient.Dial(cfg)
 	if dialErr != nil {
-		return fingerprint, dialErr
+		// Same classification as a real connect: an unreachable host must read
+		// "cannot reach" here too, not a generic handshake failure.
+		return fingerprint, classifySSHError(dialErr), dialErr
 	}
 	shell.Close()
-	return fingerprint, nil
+	return fingerprint, "", nil
 }

@@ -81,6 +81,21 @@
         </div>
         <div v-if="testResult[c.id]" class="sshconn-row-result" :class="{ 'sshconn-row-result--err': !testResult[c.id].ok }">
           {{ testResult[c.id].message }}
+          <!-- Host-key mismatch: show both fingerprints and let the user accept
+               the new one (the same confirmation the terminal dialog offers). -->
+          <template v-if="testResult[c.id].hostKeyMismatch">
+            <div class="sshconn-row-fp">{{ t('settings.items.sshConnHostKeyRecorded') }}: <code>{{ testResult[c.id].hostKeyMismatch!.recorded }}</code></div>
+            <div class="sshconn-row-fp">{{ t('settings.items.sshConnHostKeySeen') }}: <code>{{ testResult[c.id].hostKeyMismatch!.seen }}</code></div>
+            <button
+              type="button"
+              class="sshconn-btn sshconn-btn--danger"
+              data-action="sshconn-trust-host-key"
+              :disabled="trustingId === c.id"
+              @click="trustNewHostKey(c)"
+            >
+              {{ t('terminal.sshHostKeyAccept') }}
+            </button>
+          </template>
         </div>
       </li>
     </ul>
@@ -182,6 +197,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
@@ -213,6 +229,7 @@ interface ImportItem {
 
 const { t } = useI18n()
 const toast = useToast()
+const dialog = useDialog()
 
 const connections = ref<Connection[]>([])
 const loading = ref(true)
@@ -234,7 +251,13 @@ const draft = reactive({
 })
 
 const testingId = ref<string | null>(null)
-const testResult = reactive<Record<string, { ok: boolean; message: string }>>({})
+const deletingId = ref<string | null>(null)
+const testResult = reactive<Record<string, {
+  ok: boolean
+  message: string
+  hostKeyMismatch?: { seen: string; recorded: string }
+}>>({})
+const trustingId = ref<string | null>(null)
 
 const importOpen = ref(false)
 const importBusy = ref(false)
@@ -336,23 +359,30 @@ async function save() {
 }
 
 async function removeConnection(c: Connection) {
+  if (deletingId.value) return
   const ok = await confirmDelete(c)
   if (!ok) return
+  deletingId.value = c.id
   try {
     await apiDelete(`/api/ssh-connections/${c.id}`)
     await load()
     toast.show(t('settings.items.sshConnDeleted'), { icon: 'info', type: 'info' })
   } catch (e) {
     toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error' })
+  } finally {
+    deletingId.value = null
   }
 }
 
-// A tiny inline confirmation: the shared confirm dialog lives in the handler,
-// but for a list row an `ask`-free native confirm is enough here. It matches
-// the pattern used by the settings lists.
+// The shared confirm dialog (never window.confirm: it is not mobile friendly,
+// and docs/spec/client/frontend-architecture.md says so).
 function confirmDelete(c: Connection): Promise<boolean> {
-  if (typeof window === 'undefined') return Promise.resolve(false)
-  return Promise.resolve(window.confirm(t('settings.items.sshConnDeleteConfirm', { name: c.name })))
+  return dialog.confirm(t('settings.items.sshConnDeleteConfirm', { name: c.name }), {
+    title: t('settings.items.sshConnDeleteConfirmTitle'),
+    confirmText: t('common.delete'),
+    cancelText: t('common.cancel'),
+    dangerous: true,
+  })
 }
 
 async function testConnection(c: Connection) {
@@ -360,11 +390,22 @@ async function testConnection(c: Connection) {
   testingId.value = c.id
   try {
     // The server has its own endpoint that dials + authenticates and closes.
-    const res = await apiPost<{ ok: boolean; errcode?: string; error?: string; seen_host_key?: string }>(
+    const res = await apiPost<{ ok: boolean; errcode?: string; error?: string; seen_host_key?: string; recorded_host_key?: string }>(
       `/api/ssh-connections/${c.id}/test`, {},
     )
     if (res.ok) {
       testResult[c.id] = { ok: true, message: t('settings.items.sshConnTestOk') }
+    } else if (res.errcode === 'ssh_host_key_changed') {
+      // The server reports both fingerprints so the user can decide; the row
+      // then offers the "accept" button (POST .../trust-new-host-key).
+      testResult[c.id] = {
+        ok: false,
+        message: t('terminal.sshHostKeyChanged'),
+        hostKeyMismatch: {
+          seen: res.seen_host_key || '',
+          recorded: res.recorded_host_key || '',
+        },
+      }
     } else {
       testResult[c.id] = { ok: false, message: testMessage(res.errcode, res.error) }
     }
@@ -372,6 +413,25 @@ async function testConnection(c: Connection) {
     testResult[c.id] = { ok: false, message: e instanceof Error ? e.message : String(e) }
   } finally {
     testingId.value = null
+  }
+}
+
+// Accept the fingerprint the server presents now (the "确认无误" branch).
+// The request carries the fingerprint the user saw, so a stale confirmation
+// cannot overwrite a fingerprint recorded meanwhile.
+async function trustNewHostKey(c: Connection) {
+  if (trustingId.value) return
+  const mismatch = testResult[c.id]?.hostKeyMismatch
+  if (!mismatch?.seen) return
+  trustingId.value = c.id
+  try {
+    await apiPost(`/api/ssh-connections/${c.id}/trust-new-host-key`, { fingerprint: mismatch.seen })
+    await load()
+    testResult[c.id] = { ok: true, message: t('settings.items.sshConnHostKeyTrusted') }
+  } catch (e) {
+    testResult[c.id] = { ok: false, message: e instanceof Error ? e.message : String(e) }
+  } finally {
+    trustingId.value = null
   }
 }
 
@@ -410,6 +470,7 @@ function closeImport() {
 }
 
 async function confirmImport() {
+  if (importBusy.value) return
   const items = importItems.value.filter((_, i) => importPick.value[i])
   if (items.length === 0) return
   importBusy.value = true

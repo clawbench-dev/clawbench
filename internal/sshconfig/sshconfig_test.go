@@ -56,18 +56,32 @@ Host *
 
 Host realbox
   HostName 10.0.0.5
+
+Host ownport
+  HostName 10.0.0.6
   Port 22
 `
 	entries, _ := Parse(strings.NewReader(cfg))
-	if len(entries) != 1 {
+	if len(entries) != 2 {
 		t.Fatalf("expect the wildcard block to be skipped, got %+v", entries)
 	}
-	if entries[0].Host != "realbox" {
-		t.Errorf("wrong entry: %+v", entries[0])
+	if entries[0].Host != "realbox" || entries[1].Host != "ownport" {
+		t.Errorf("wrong entries: %+v", entries)
 	}
-	// The wildcard's user default does NOT leak in: the selector block is not
-	// the same block. (OpenSSH would apply `Host *` as a default; our import
-	// only reads per-block values.)
+	// The wildcard block's `User` is a GLOBAL default: OpenSSH applies it to
+	// every host that does not set its own, and so does the import (real
+	// ~/.ssh/config files almost always configure the user this way).
+	if entries[0].User != "defaultuser" {
+		t.Errorf("wildcard User default not applied: %+v", entries[0])
+	}
+	// Port from the wildcard applies when the block leaves it out...
+	if entries[0].Port != 2200 {
+		t.Errorf("wildcard Port default not applied: %+v", entries[0])
+	}
+	// ...but a block that sets its own wins.
+	if entries[1].Port != 22 {
+		t.Errorf("block's own Port must win over the wildcard: %+v", entries[1])
+	}
 }
 
 func TestParseMultipleAliasesInOneBlock(t *testing.T) {
@@ -131,25 +145,43 @@ IdentityFile="/home/bob/.ssh/id_rsa"
 func TestParseCommentsAndBlankLines(t *testing.T) {
 	cfg := `
 # a comment
-Host c   # trailing comment is NOT stripped (value would be "c # ...")
+Host c   # trailing comment is stripped by OpenSSH too
 
 Host clean
-  User u
+  User u   # and this trailing comment too
 `
 	entries, _ := Parse(strings.NewReader(cfg))
-	if len(entries) < 1 {
-		t.Fatal("no entries parsed")
+	if len(entries) != 2 {
+		t.Fatalf("want 2 entries, got %d: %+v", len(entries), entries)
 	}
-	// The Host with a trailing comment is parsed as-is (OpenSSH would too:
-	// `#` only starts a comment at the beginning of a line in a value).
-	found := false
+	// A trailing `#` starts a comment (OpenSSH's own parser agrees: `Host c
+	// # note` names `c`, and `User bob # note` sets bob). Leaving it in the
+	// value would import a pile of junk hosts named "#", "trailing", ...
+	if entries[0].Host != "c" {
+		t.Errorf("trailing comment leaked into Host: %q", entries[0].Host)
+	}
+	if entries[1].User != "u" {
+		t.Errorf("trailing comment leaked into User: %q", entries[1].User)
+	}
 	for _, e := range entries {
-		if e.Host == "clean" && e.User == "u" {
-			found = true
+		if strings.Contains(e.Host, "#") || strings.Contains(e.User, "#") {
+			t.Errorf("a comment leaked into a field: %+v", e)
 		}
 	}
-	if !found {
-		t.Errorf("the clean block is missing: %+v", entries)
+}
+
+func TestParseQuotedHashIsNotAComment(t *testing.T) {
+	// A `#` inside quotes is data, not a comment.
+	cfg := `
+Host q
+  User "bob#1"
+`
+	entries, _ := Parse(strings.NewReader(cfg))
+	if len(entries) != 1 {
+		t.Fatalf("want 1 entry, got %d", len(entries))
+	}
+	if entries[0].User != "bob#1" {
+		t.Errorf("quoted # was treated as a comment: %q", entries[0].User)
 	}
 }
 
