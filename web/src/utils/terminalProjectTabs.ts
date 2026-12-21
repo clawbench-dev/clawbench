@@ -32,6 +32,17 @@ export interface SavedTerminalTab {
   sessionId: string
   cwd: string
   title: string
+  /**
+   * "local" (a shell on the server) or "ssh" (a shell on another machine).
+   * Optional so a record written by an older build still validates: a missing
+   * kind means "local", which is what every tab was before SSH tabs existed.
+   */
+  kind?: 'local' | 'ssh'
+  /**
+   * For SSH tabs: the host/user the tab is connected to, so a restored tab can
+   * reattach to its session (with kind=ssh) instead of opening a local shell.
+   */
+  sshTarget?: string
 }
 
 export interface SavedTerminalTabs {
@@ -55,9 +66,14 @@ function storageKey(projectPath: string): string {
 function isSavedTab(value: unknown): value is SavedTerminalTab {
   if (!value || typeof value !== 'object') return false
   const tab = value as Record<string, unknown>
-  return typeof tab.sessionId === 'string'
-    && typeof tab.cwd === 'string'
-    && typeof tab.title === 'string'
+  if (typeof tab.sessionId !== 'string'
+    || typeof tab.cwd !== 'string'
+    || typeof tab.title !== 'string') return false
+  // kind/sshTarget are optional (older records have neither); when present they
+  // must be well-formed, or a malformed record would restore into a broken tab.
+  if (tab.kind !== undefined && tab.kind !== 'local' && tab.kind !== 'ssh') return false
+  if (tab.sshTarget !== undefined && typeof tab.sshTarget !== 'string') return false
+  return true
 }
 
 /**

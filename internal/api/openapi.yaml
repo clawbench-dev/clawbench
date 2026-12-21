@@ -10819,6 +10819,63 @@ paths:
           description: 这条命令不存在或已过期
 
   # ── Terminal ──────────────────────────────────────────────────────────────
+  /api/terminal/ssh/connect:
+    post:
+      tags: [Terminal]
+      summary: 打开一个 SSH 终端会话
+      description: |
+        用对话里填的主机、端口、用户名和密码（或私钥）拨一台机器，建好会话后返回
+        `sessionId`。凭据走请求体、不进 URL 与访问日志；前端随后用普通的
+        `/api/terminal/ws?session=<id>&kind=ssh` 去接这个会话。
+
+        这是「服务端替用户拨任意 host:port」的能力，所以**只允许登录用户**调用，
+        且不提供任何 MCP 工具（AI 不能拨任意地址，见设计文档 §8）。
+
+        拨号失败（密码错、连不上、私钥不可用、握手失败）是 200 + `ok:false` +
+        `errcode`，不是 4xx：请求本身合法，失败的是目标，对话框就地显示原因。
+      operationId: terminalSSHConnect
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, user, auth]
+              properties:
+                host:
+                  type: string
+                  description: 目标主机名或 IP
+                port:
+                  type: integer
+                  description: 目标端口，缺省 22
+                user:
+                  type: string
+                auth:
+                  type: string
+                  enum: [password, key]
+                password:
+                  type: string
+                  description: auth=password 时必填
+                private_key:
+                  type: string
+                  description: auth=key 时必填（PEM 文本）
+                cols:
+                  type: integer
+                  description: 初始 PTY 列数
+                rows:
+                  type: integer
+                  description: 初始 PTY 行数
+      responses:
+        "200":
+          description: |
+            `{ok: true, sessionId, kind: "ssh"}` 或 `{ok: false, errcode, msgKey, error}`；
+            errcode 取值 `ssh_unreachable` / `ssh_auth_failed` / `ssh_key_invalid` /
+            `ssh_handshake_failed` / `ssh_session_ended` / `ssh_session_failed` / `session_limit`。
+        "400":
+          description: 请求体不合法（缺主机、用户名或凭据）
+        "503":
+          description: 终端功能已关闭
+
   /api/terminal/ws:
     get:
       tags: [Terminal]
@@ -10828,12 +10885,28 @@ paths:
         查询参数 `cwd` 指定初始工作目录：相对路径按项目根解析，**绝对路径表示
         项目外目录**（文件管理器的"在此打开终端"支持项目外浏览），在配置的根
         路径下校验后直接使用。
+
+        查询参数 `kind=ssh` 用于**重连一个 SSH 标签**：会话已经不在了时返回
+        `errcode: ssh_session_ended` 并关闭，而不是回落成服务端本机 shell。
       operationId: terminalWS
       parameters:
         - name: cwd
           in: query
           schema:
             type: string
+        - name: session
+          in: query
+          description: 要接回的会话 id（断线重连 / SSH 标签接回）
+          schema:
+            type: string
+        - name: kind
+          in: query
+          description: |
+            `ssh` 表示这是 SSH 标签的重连：会话不存在时拒绝回落成本地 shell。
+            缺省为空，行为与以前一致。
+          schema:
+            type: string
+            enum: [local, ssh]
       responses:
         "101":
           description: Switching Protocols

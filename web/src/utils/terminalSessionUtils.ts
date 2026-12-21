@@ -10,6 +10,9 @@ export const NO_RECONNECT_CODES = new Set([
   'shell_start_failed',
   'session_limit',
   'platform_unsupported',
+  // An SSH session that is gone is gone: reconnecting would open a NEW remote
+  // login, not reattach — and the tab must show "ended" instead of retrying.
+  'ssh_session_ended',
 ])
 
 // Custom WebSocket close code: server kicked this client because a new one connected

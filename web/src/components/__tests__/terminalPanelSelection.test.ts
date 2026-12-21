@@ -354,7 +354,11 @@ describe('TerminalPanel xterm selection defaults', () => {
     // Strict `=== true` (not a truthy check): the ref starts as null while the
     // status request is in flight, and a truthy gate would flash the button on
     // macOS before it disappears.
-    const gates = source.match(/v-if="cwdProbeSupported === true"/g) ?? []
+    //
+    // The gate may carry a second condition after it (SSH tabs have no local
+    // PTY, so the button is hidden for them too); the strict server check must
+    // still be the FIRST half of the expression.
+    const gates = source.match(/v-if="cwdProbeSupported === true\b/g) ?? []
     expect(gates).toHaveLength(1)
 
     // Guard against an empty cwd (tab not connected yet): dispatching '' would

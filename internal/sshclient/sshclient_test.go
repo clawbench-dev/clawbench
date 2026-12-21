@@ -1,0 +1,313 @@
+package sshclient
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	gossh "golang.org/x/crypto/ssh"
+)
+
+// testServer is a minimal SSH server: it accepts one password ("secret") or
+// the test key, honours pty-req / window-change / shell, and echoes whatever
+// it is sent. Enough to drive Dial/Read/Write/Resize/Wait without a real host.
+type testServer struct {
+	addr     string
+	listener net.Listener
+	wg       sync.WaitGroup
+
+	mu       sync.Mutex
+	lastSize [2]int // rows, cols from the last window-change
+}
+
+func newTestServer(t *testing.T, password string, clientKey gossh.PublicKey) *testServer {
+	t.Helper()
+	hostKey := mustSigner(t)
+
+	cfg := &gossh.ServerConfig{
+		PasswordCallback: func(c gossh.ConnMetadata, pw []byte) (*gossh.Permissions, error) {
+			if string(pw) == password {
+				return nil, nil
+			}
+			return nil, errors.New("bad password")
+		},
+	}
+	if clientKey != nil {
+		cfg.PublicKeyCallback = func(c gossh.ConnMetadata, key gossh.PublicKey) (*gossh.Permissions, error) {
+			if string(key.Marshal()) == string(clientKey.Marshal()) {
+				return nil, nil
+			}
+			return nil, errors.New("unknown key")
+		}
+	}
+	cfg.AddHostKey(hostKey)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	s := &testServer{addr: ln.Addr().String(), listener: ln}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				defer conn.Close()
+				_, chans, reqs, err := gossh.NewServerConn(conn, cfg)
+				if err != nil {
+					return
+				}
+				go gossh.DiscardRequests(reqs)
+				for ch := range chans {
+					if ch.ChannelType() != "session" {
+						_ = ch.Reject(gossh.UnknownChannelType, "session only")
+						continue
+					}
+					channel, requests, err := ch.Accept()
+					if err != nil {
+						return
+					}
+					go s.serveSession(channel, requests)
+				}
+			}()
+		}
+	}()
+	t.Cleanup(func() { _ = ln.Close() })
+	return s
+}
+
+func (s *testServer) serveSession(ch gossh.Channel, requests <-chan *gossh.Request) {
+	defer ch.Close()
+	for req := range requests {
+		switch req.Type {
+		case "pty-req":
+			_ = req.Reply(true, nil)
+		case "window-change":
+			// The wire payload is (cols, rows, widthPx, heightPx) — note the
+			// order, which is where the client's (rows, cols) argument lands.
+			var payload struct{ Cols, Rows, W, H uint32 }
+			if len(req.Payload) == 16 {
+				_ = gossh.Unmarshal(req.Payload, &payload)
+				s.mu.Lock()
+				s.lastSize = [2]int{int(payload.Rows), int(payload.Cols)}
+				s.mu.Unlock()
+			}
+		case "shell":
+			_ = req.Reply(true, nil)
+			// Echo input back and exit when the client sends "exit".
+			go func() {
+				buf := make([]byte, 1024)
+				for {
+					n, err := ch.Read(buf)
+					if n > 0 {
+						_, _ = ch.Write(buf[:n])
+						if strings.Contains(string(buf[:n]), "exit") {
+							_, _ = ch.SendRequest("exit-status", false, gossh.Marshal(struct{ Status uint32 }{7}))
+							_ = ch.Close()
+							return
+						}
+					}
+					if err != nil {
+						return
+					}
+				}
+			}()
+		default:
+			_ = req.Reply(false, nil)
+		}
+	}
+}
+
+func (s *testServer) hostPort() (string, int) {
+	h, p, _ := net.SplitHostPort(s.addr)
+	port := 0
+	for _, c := range p {
+		port = port*10 + int(c-'0')
+	}
+	return h, port
+}
+
+func (s *testServer) size() [2]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastSize
+}
+
+func mustSigner(t *testing.T) gossh.Signer {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate host key: %v", err)
+	}
+	signer, err := gossh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatalf("signer: %v", err)
+	}
+	return signer
+}
+
+// ---------- tests ----------
+
+func TestDial_PasswordAuth_ReadWrite(t *testing.T) {
+	srv := newTestServer(t, "secret", nil)
+	host, port := srv.hostPort()
+
+	shell, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "secret", Cols: 120, Rows: 40})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer shell.Close()
+
+	if _, err := shell.Write([]byte("ping")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	buf := make([]byte, 4)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, err := io.ReadFull(shell, buf); err != nil {
+			t.Errorf("ReadFull: %v", err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for echoed bytes")
+	}
+	if string(buf) != "ping" {
+		t.Errorf("echoed %q, want %q", string(buf), "ping")
+	}
+}
+
+func TestDial_InitialPTYSize(t *testing.T) {
+	srv := newTestServer(t, "secret", nil)
+	host, port := srv.hostPort()
+
+	shell, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "secret", Cols: 132, Rows: 43})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer shell.Close()
+
+	if err := shell.Resize(90, 30); err != nil {
+		t.Fatalf("Resize: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if got := srv.size(); got == [2]int{30, 90} {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("window-change never arrived with rows=30 cols=90, got %v", srv.size())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestDial_WrongPasswordIsErrAuth(t *testing.T) {
+	srv := newTestServer(t, "secret", nil)
+	host, port := srv.hostPort()
+
+	_, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "wrong"})
+	if !errors.Is(err, ErrAuth) {
+		t.Fatalf("want ErrAuth, got %v", err)
+	}
+}
+
+func TestDial_NoCredentialsIsErrAuth(t *testing.T) {
+	_, err := Dial(Config{Host: "127.0.0.1", Port: 1, User: "dev"})
+	if !errors.Is(err, ErrAuth) {
+		t.Fatalf("want ErrAuth for a form with no password or key, got %v", err)
+	}
+}
+
+func TestDial_BadPrivateKeyIsErrKeyInvalid(t *testing.T) {
+	_, err := Dial(Config{Host: "127.0.0.1", Port: 1, User: "dev", PrivateKey: "not a key"})
+	if !errors.Is(err, ErrKeyInvalid) {
+		t.Fatalf("want ErrKeyInvalid, got %v", err)
+	}
+}
+
+func TestDial_UnreachableIsErrUnreachable(t *testing.T) {
+	// Grab a port and close it, so nothing is listening there.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	host, port := splitHostPort(t, addr)
+
+	_, err = Dial(Config{Host: host, Port: port, User: "dev", Password: "x", Timeout: 2 * time.Second})
+	if !errors.Is(err, ErrUnreachable) {
+		t.Fatalf("want ErrUnreachable, got %v", err)
+	}
+}
+
+func TestDial_NonSSHPortIsErrHandshake(t *testing.T) {
+	// A listener that accepts and immediately closes: the TCP connect works but
+	// no SSH banner arrives.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	host, port := splitHostPort(t, ln.Addr().String())
+
+	_, err = Dial(Config{Host: host, Port: port, User: "dev", Password: "x", Timeout: 3 * time.Second})
+	if !errors.Is(err, ErrHandshake) {
+		t.Fatalf("want ErrHandshake, got %v", err)
+	}
+}
+
+func TestWait_ReturnsRemoteExitCode(t *testing.T) {
+	srv := newTestServer(t, "secret", nil)
+	host, port := srv.hostPort()
+
+	shell, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "secret"})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer shell.Close()
+
+	// The test server exits with status 7 when it sees "exit".
+	go func() { _, _ = shell.Write([]byte("exit")) }()
+	if code := shell.Wait(); code != 7 {
+		t.Errorf("Wait() = %d, want 7", code)
+	}
+}
+
+func splitHostPort(t *testing.T, addr string) (string, int) {
+	t.Helper()
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("split %q: %v", addr, err)
+	}
+	port := 0
+	for _, c := range p {
+		port = port*10 + int(c-'0')
+	}
+	return h, port
+}

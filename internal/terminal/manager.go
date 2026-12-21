@@ -116,10 +116,77 @@ func closeSessions(sessions map[string]*Session) {
 	wg.Wait()
 }
 
+// StartSSHSession opens an SSH shell and registers it as a session. The dial
+// happens here so a failure is reported to the caller (the connect dialog)
+// before any tab exists. The caller then attaches with the ordinary
+// `/api/terminal/ws?session=<id>` path.
+//
+// The error code is one of the ErrCodeSSH* constants; the raw error is kept for
+// logging.
+func (m *Manager) StartSSHSession(projectPath string, target SSHTarget, cols, rows uint16) (sessionID string, errCode string, err error) {
+	m.mu.Lock()
+	if !m.cfg.Enabled {
+		m.mu.Unlock()
+		return "", ErrCodeSSHSessionFailed, fmt.Errorf("terminal disabled")
+	}
+	if !m.hasSessionSlotLocked() {
+		m.mu.Unlock()
+		return "", ErrCodeSessionLimit, fmt.Errorf("max sessions (%d) reached", m.maxSessions)
+	}
+	cfg := m.cfg
+	m.mu.Unlock()
+
+	session, dialErr := NewSSHSession(projectPath, target, cfg, cols, rows)
+	if dialErr != nil {
+		return "", classifySSHError(dialErr), dialErr
+	}
+
+	// Register under the same rules as a local session: the slot limit was
+	// checked above, and re-check under the lock in case another request took
+	// the last slot while this one was dialing.
+	m.mu.Lock()
+	if m.maxSessions > 0 && len(m.sessions) >= m.maxSessions {
+		m.evictDisconnectedSessions()
+		if len(m.sessions) >= m.maxSessions {
+			m.mu.Unlock()
+			session.Close()
+			return "", ErrCodeSessionLimit, fmt.Errorf("max sessions (%d) reached", m.maxSessions)
+		}
+	}
+	sid := session.ID()
+	session.onClose = func() {
+		m.mu.Lock()
+		delete(m.sessions, sid)
+		m.mu.Unlock()
+	}
+	m.sessions[sid] = session
+	m.mu.Unlock()
+
+	slog.Info(
+		"terminal: new SSH session created",
+		slog.String("session", sid),
+		slog.String("project", projectPath),
+		slog.String("host", target.Host),
+		slog.Int("port", target.Port),
+		slog.String("user", target.User),
+	)
+	return sid, "", nil
+}
+
 // HandleWebSocket handles a WebSocket connection request.
 // If sessionID is provided and the session still exists, the client reconnects
-// to that session. Otherwise, a new session is created.
+// to that session. Otherwise, a new session is created — unless kind says the
+// caller is reattaching to an SSH session that is gone, in which case it must
+// NOT silently fall back to a local shell.
 func (m *Manager) HandleWebSocket(w http.ResponseWriter, r *http.Request, projectPath, cwd, sessionID string, initialCols, initialRows uint16) error {
+	return m.HandleWebSocketKind(w, r, projectPath, cwd, sessionID, initialCols, initialRows, "")
+}
+
+// HandleWebSocketKind is HandleWebSocket with an explicit session kind. A
+// `kind=ssh` request whose session no longer exists is answered with an
+// ssh_session_ended error frame and closed: a tab that was showing a remote
+// shell must never quietly turn into a shell on the server instead.
+func (m *Manager) HandleWebSocketKind(w http.ResponseWriter, r *http.Request, projectPath, cwd, sessionID string, initialCols, initialRows uint16, kind string) error {
 	m.mu.Lock()
 
 	// Check if terminal is disabled
@@ -145,6 +212,27 @@ func (m *Manager) HandleWebSocket(w http.ResponseWriter, r *http.Request, projec
 				slog.String("requested_session", sessionID),
 			)
 		}
+	}
+
+	if session == nil && kind == KindSSH {
+		// An SSH session that is gone is GONE: reconnecting opens nothing, and
+		// falling through would start a local shell on the server.
+		m.mu.Unlock()
+		conn, wsErr := websocket.Accept(w, r, &websocket.AcceptOptions{
+			OriginPatterns: []string{
+				"http://" + r.Host,
+				"https://" + r.Host,
+				"http://localhost:*",
+				"https://localhost:*",
+				"http://127.0.0.1:*",
+				"https://127.0.0.1:*",
+			},
+		})
+		if wsErr == nil {
+			sendWSError(conn, ErrCodeSSHSessionEnded, "ssh session ended")
+			_ = conn.Close(websocket.StatusNormalClosure, ErrCodeSSHSessionEnded)
+		}
+		return nil
 	}
 
 	// Create new session if needed

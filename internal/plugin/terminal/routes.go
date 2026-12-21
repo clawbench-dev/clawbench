@@ -16,6 +16,7 @@ import "clawbench/internal/plugins"
 func MountTerminalRoutes(m plugins.Mount) {
 	// Terminal (interactive web terminal with PTY + WebSocket + xterm.js)
 	m.Auth("/api/terminal/ws", TerminalWebSocket)
+	m.Auth("/api/terminal/ssh/connect", ServeSSHConnect)
 	m.Auth("/api/terminal/status", TerminalStatus)
 	m.Auth("/api/terminal/close", TerminalClose)
 	m.Auth("/api/terminal/quick-commands", ServeQuickCommands)

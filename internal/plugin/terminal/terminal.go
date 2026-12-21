@@ -106,6 +106,10 @@ func TerminalWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	// Get optional session ID for reconnect
 	sessionID := r.URL.Query().Get("session")
+	// `kind=ssh` marks a tab that reattaches to an SSH session: if that
+	// session is gone, HandleWebSocketKind answers with an ssh_session_ended
+	// error instead of quietly starting a local shell on the server.
+	kind := r.URL.Query().Get("kind")
 
 	// Get optional initial terminal dimensions from frontend.
 	// When provided, the PTY starts at the correct size instead of the
@@ -123,7 +127,7 @@ func TerminalWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := mgr.HandleWebSocket(w, r, projectPath, cwd, sessionID, initialCols, initialRows); err != nil {
+	if err := mgr.HandleWebSocketKind(w, r, projectPath, cwd, sessionID, initialCols, initialRows, kind); err != nil {
 		slog.Error("terminal: websocket handler error", slog.String("error", err.Error()))
 		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "TerminalError")
 	}

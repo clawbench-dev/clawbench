@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,7 +15,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/creack/pty"
+
+	"clawbench/internal/sshclient"
 )
 
 // re-export killProcessGroupSig as killProcessGroup for use in session.go
@@ -24,14 +24,23 @@ func killProcessGroup(cmd *exec.Cmd, sig syscall.Signal) {
 	killProcessGroupSig(cmd, sig)
 }
 
-// Session represents a single PTY terminal session.
+// Session kinds. A tab is either a shell on this machine or an SSH session to
+// another one; the difference reaches the UI as the tab's icon and as the two
+// toolbar actions that only a local PTY can serve.
+const (
+	KindLocal = "local"
+	KindSSH   = "ssh"
+)
+
+// Session represents a single terminal session (a local PTY shell or an SSH
+// shell on another machine).
 type Session struct {
 	mu          sync.Mutex
 	id          string
 	projectPath string
+	kind        string
 	cwd         string
-	cmd         *exec.Cmd
-	ptmx        *os.File
+	be          backend
 	buffer      *RingBuffer
 	wsConn      *websocket.Conn
 	wsMu        sync.Mutex // protects wsConn writes
@@ -42,7 +51,7 @@ type Session struct {
 	running     bool
 	exitCode    int
 	closed      bool
-	onClose     func() // called by waitProcess after process exits (set by Manager)
+	onClose     func() // called by waitSession after the session ends (set by Manager)
 
 	// suppressOutput is set after Connect() sends the replay buffer to
 	// prevent the duplicate prompt caused by SIGWINCH after fit() triggers
@@ -65,24 +74,46 @@ func generateSessionID() string {
 // initialCols and initialRows set the PTY's starting terminal size; if either is 0,
 // startPTY falls back to 80x24.
 func NewSession(projectPath, cwd string, cfg TerminalConfig, initialCols, initialRows uint16) (*Session, error) {
-	idleTimeout, err := time.ParseDuration(cfg.IdleTimeout)
-	if err != nil || idleTimeout == 0 {
-		// 0 = never timeout; PTY lives until process exits or user explicitly closes.
-		// Empty string or invalid values also default to never timing out.
-		idleTimeout = 0
-	}
-
 	ptmx, cmd, err := startPTY(cwd, initialCols, initialRows)
 	if err != nil {
 		return nil, err
+	}
+	return newSession(projectPath, cwd, KindLocal, &localBackend{ptmx: ptmx, cmd: cmd}, cfg), nil
+}
+
+// NewSSHSession opens a shell on another machine and wraps it in a Session.
+// The dial happens here, so a failure (wrong password, unreachable host, bad
+// key) comes back as an error the caller can report before any tab exists.
+func NewSSHSession(projectPath string, target SSHTarget, cfg TerminalConfig, cols, rows uint16) (*Session, error) {
+	sshCfg := sshConfig(target)
+	sshCfg.Cols = int(cols)
+	sshCfg.Rows = int(rows)
+	shell, err := sshclient.Dial(sshCfg)
+	if err != nil {
+		return nil, err
+	}
+	// An SSH session has no local working directory: the tab keeps whatever
+	// title the caller gave it, and the two PTY-dependent toolbar actions
+	// degrade (see Session.Cwd / IsForegroundShell).
+	return newSession(projectPath, "", KindSSH, &sshBackend{shell: shell}, cfg), nil
+}
+
+// newSession builds the Session around an already-open backend and starts its
+// read loop and exit monitor.
+func newSession(projectPath, cwd, kind string, be backend, cfg TerminalConfig) *Session {
+	idleTimeout, err := time.ParseDuration(cfg.IdleTimeout)
+	if err != nil || idleTimeout == 0 {
+		// 0 = never timeout; the session lives until it exits or the user
+		// explicitly closes it. Empty string or invalid values mean the same.
+		idleTimeout = 0
 	}
 
 	s := &Session{
 		id:          generateSessionID(),
 		projectPath: projectPath,
+		kind:        kind,
 		cwd:         cwd,
-		cmd:         cmd,
-		ptmx:        ptmx,
+		be:          be,
 		buffer:      NewRingBuffer(cfg.BufferLines, cfg.MaxLineBytes, cfg.MaxBufferMB*1024*1024),
 		idleTimeout: idleTimeout,
 		done:        make(chan struct{}),
@@ -101,15 +132,15 @@ func NewSession(projectPath, cwd string, cfg TerminalConfig, initialCols, initia
 		})
 	}
 
-	// Start reading PTY output
+	// Start reading session output
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancelRead = cancel
-	go s.readPTY(ctx)
+	go s.readOutput(ctx)
 
-	// Monitor process exit
-	go s.waitProcess()
+	// Monitor session exit
+	go s.waitSession()
 
-	return s, nil
+	return s
 }
 
 // ID returns the unique session identifier.
@@ -117,13 +148,20 @@ func (s *Session) ID() string {
 	return s.id
 }
 
-// readPTY reads output from the PTY and broadcasts it to the WebSocket client
-// while writing to the ring buffer.
-func (s *Session) readPTY(ctx context.Context) {
+// Kind reports whether this is a local shell or an SSH session.
+func (s *Session) Kind() string {
 	s.mu.Lock()
-	ptmx := s.ptmx
+	defer s.mu.Unlock()
+	return s.kind
+}
+
+// readOutput reads output from the backend and broadcasts it to the WebSocket
+// client while writing to the ring buffer.
+func (s *Session) readOutput(ctx context.Context) {
+	s.mu.Lock()
+	be := s.be
 	s.mu.Unlock()
-	if ptmx == nil {
+	if be == nil {
 		return
 	}
 
@@ -135,7 +173,7 @@ func (s *Session) readPTY(ctx context.Context) {
 		default:
 		}
 
-		n, err := ptmx.Read(buf)
+		n, err := be.Read(buf)
 		if n > 0 {
 			data := buf[:n]
 
@@ -157,24 +195,23 @@ func (s *Session) readPTY(ctx context.Context) {
 		}
 		if err != nil {
 			if err != io.EOF {
-				slog.Debug("terminal: PTY read error", slog.String("error", err.Error()))
+				slog.Debug("terminal: read error", slog.String("error", err.Error()))
 			}
 			return
 		}
 	}
 }
 
-// waitProcess waits for the PTY process to exit and notifies the client.
-// This is the only place that calls cmd.Wait(); Close() signals the process and
-// waits on s.done to avoid racing or double-waiting on exec.Cmd.
-func (s *Session) waitProcess() {
-	err := s.cmd.Wait()
+// waitSession waits for the session to end and notifies the client.
+// This is the only place that reaps the session; Close() asks the backend to
+// terminate and waits on s.done to avoid racing or double-waiting.
+func (s *Session) waitSession() {
+	s.mu.Lock()
+	be := s.be
+	s.mu.Unlock()
 	exitCode := 0
-	if err != nil {
-		exitErr := &exec.ExitError{}
-		if errors.As(err, &exitErr) {
-			exitCode = exitErr.ExitCode()
-		}
+	if be != nil {
+		exitCode = be.Wait()
 	}
 
 	s.mu.Lock()
@@ -188,8 +225,6 @@ func (s *Session) waitProcess() {
 	if s.cancelRead != nil {
 		s.cancelRead()
 	}
-	ptmx := s.ptmx
-	s.ptmx = nil
 	onClose := s.onClose
 	s.mu.Unlock()
 
@@ -200,16 +235,17 @@ func (s *Session) waitProcess() {
 		})
 	}
 
-	if ptmx != nil {
-		_ = ptmx.Close()
+	if be != nil {
+		be.Close()
 	}
 	s.buffer.Reset()
 	close(s.done)
 
 	slog.Info(
-		"terminal: process exited",
+		"terminal: session ended",
 		slog.String("project", s.projectPath),
 		slog.String("session", s.id),
+		slog.String("kind", s.Kind()),
 		slog.Int("exit_code", exitCode),
 	)
 
@@ -306,31 +342,28 @@ func (s *Session) Disconnect(conn *websocket.Conn) {
 // HandleInput processes an input message from the WebSocket client.
 func (s *Session) HandleInput(data string) error {
 	s.mu.Lock()
-	ptmx := s.ptmx
+	be := s.be
 	s.mu.Unlock()
 
-	if ptmx == nil {
-		return fmt.Errorf("PTY not available")
+	if be == nil {
+		return fmt.Errorf("session not available")
 	}
 
-	_, err := ptmx.WriteString(data)
+	_, err := be.Write([]byte(data))
 	return err
 }
 
 // HandleResize processes a resize message from the WebSocket client.
 func (s *Session) HandleResize(cols, rows uint16) error {
 	s.mu.Lock()
-	ptmx := s.ptmx
+	be := s.be
 	s.mu.Unlock()
 
-	if ptmx == nil {
-		return fmt.Errorf("PTY not available")
+	if be == nil {
+		return fmt.Errorf("session not available")
 	}
 
-	return pty.Setsize(ptmx, &pty.Winsize{
-		Cols: cols,
-		Rows: rows,
-	})
+	return be.Resize(cols, rows)
 }
 
 // HandleReplayDone clears suppressOutput after the frontend confirms it has
@@ -344,7 +377,7 @@ func (s *Session) HandleReplayDone() {
 	s.mu.Unlock()
 }
 
-// Close terminates the PTY process, closes the WebSocket, and cleans up resources.
+// Close terminates the session, closes the WebSocket, and cleans up resources.
 func (s *Session) Close() {
 	s.mu.Lock()
 	if s.closed {
@@ -366,22 +399,22 @@ func (s *Session) Close() {
 	if s.cancelRead != nil {
 		s.cancelRead()
 	}
-	cmd := s.cmd
+	be := s.be
 	s.mu.Unlock()
 
-	if cmd != nil && cmd.Process != nil {
-		killProcessGroup(cmd, syscall.SIGTERM)
+	if be != nil {
+		be.Terminate()
 
 		select {
 		case <-s.done:
-			// Process exited cleanly; waitProcess performed process wait.
+			// Session ended cleanly; waitSession reaped it.
 		case <-time.After(3 * time.Second):
-			killProcessGroup(cmd, syscall.SIGKILL)
+			be.ForceTerminate()
 			select {
 			case <-s.done:
 			case <-time.After(1 * time.Second):
 				slog.Warn(
-					"terminal: process did not exit after SIGKILL",
+					"terminal: session did not end after force terminate",
 					slog.String("project", s.projectPath),
 					slog.String("session", s.id),
 				)
@@ -390,10 +423,6 @@ func (s *Session) Close() {
 	}
 
 	s.mu.Lock()
-	if s.ptmx != nil {
-		_ = s.ptmx.Close()
-		s.ptmx = nil
-	}
 	if s.wsConn != nil {
 		_ = s.wsConn.Close(websocket.StatusNormalClosure, "session closed")
 		s.wsConn = nil
@@ -451,18 +480,23 @@ func CwdProbeSupported() bool {
 // directory the session was launched in. When the platform probe is
 // unavailable or fails, it falls back to that launch directory.
 //
+// An SSH session has no local PTY, so there is nothing to probe and the answer
+// is the empty string — the tab keeps the title its caller gave it.
+//
 // The probe is an ioctl plus a readlink, so it is done OUTSIDE the lock — and
 // callers must never invoke this while already holding s.mu (e.g. from inside
 // Connect), which would deadlock.
 func (s *Session) Cwd() string {
 	s.mu.Lock()
-	ptmx := s.ptmx
+	be := s.be
 	fallback := s.cwd
 	s.mu.Unlock()
 
-	if ptmx != nil {
-		if dir, err := foregroundCwd(ptmx); err == nil && dir != "" {
-			return dir
+	if be != nil {
+		if ptmx := be.ptyFile(); ptmx != nil {
+			if dir, err := foregroundCwd(ptmx); err == nil && dir != "" {
+				return dir
+			}
 		}
 	}
 	return fallback
@@ -472,13 +506,20 @@ func (s *Session) Cwd() string {
 // is a shell. Used to decide whether a submitted line was typed at a prompt
 // (worth remembering) or consumed by vim/less/ssh (not worth remembering).
 //
+// An SSH session answers false: there is no local process to inspect, so a
+// line typed at the remote prompt is never recorded into this machine's
+// command history.
+//
 // The probe is an ioctl plus a file read, so it is done OUTSIDE the lock, like
 // Cwd.
 func (s *Session) IsForegroundShell() bool {
 	s.mu.Lock()
-	ptmx := s.ptmx
+	be := s.be
 	s.mu.Unlock()
-	return ForegroundIsShell(ptmx)
+	if be == nil {
+		return false
+	}
+	return ForegroundIsShell(be.ptyFile())
 }
 
 // HasClient reports whether the session currently has an active WebSocket client.
@@ -488,9 +529,31 @@ func (s *Session) HasClient() bool {
 	return !s.closed && s.wsConn != nil
 }
 
-// IsRunning reports whether the PTY process is still alive.
+// IsRunning reports whether the session is still alive.
 func (s *Session) IsRunning() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running && !s.closed
+}
+
+// localPTY returns the PTY of a local session, or nil for an SSH one. Test-only
+// seam: the production code goes through the backend.
+func (s *Session) localPTY() *os.File {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.be == nil {
+		return nil
+	}
+	return s.be.ptyFile()
+}
+
+// localCmd returns the shell process of a local session, or nil for an SSH one.
+// Test-only seam, like localPTY.
+func (s *Session) localCmd() *exec.Cmd {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if lb, ok := s.be.(*localBackend); ok {
+		return lb.cmd
+	}
+	return nil
 }

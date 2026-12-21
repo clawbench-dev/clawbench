@@ -79,6 +79,13 @@ AccessDenied: 访问被拒绝
 TerminalDisabled: 终端功能已关闭
 TerminalError: 终端错误
 TerminalCwdInvalid: 终端工作目录无效
+TerminalSSHUnreachable: 连不上那台机器（网络不通、端口没开或地址不对）
+TerminalSSHAuthFailed: 登录被拒绝：用户名或密码不对
+TerminalSSHKeyInvalid: 私钥无法使用：格式不对，或带了口令
+TerminalSSHHandshakeFailed: SSH 握手失败（对方可能不是 SSH 服务，或网络太慢）
+TerminalSSHSessionEnded: 这个 SSH 会话已经结束
+TerminalSSHSessionFailed: 无法创建 SSH 会话
+TerminalSSHSessionLimit: 终端会话数量已达上限
 Unauthorized: 未授权
 InvalidPath: 无效路径
 PathTraversal: 检测到路径穿越攻击

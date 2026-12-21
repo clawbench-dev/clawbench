@@ -48,7 +48,10 @@
           :data-session-id="tab.sessionId || ''"
           @click="handleTabClick(tab.id)"
         >
-          <span class="terminal-tab-title" :title="tab.cwd">{{ tab.title }}</span>
+          <span v-if="tab.kind === 'ssh'" class="terminal-tab-kind" :title="t('terminal.sshMenuLabel')">
+            <ArrowLeftRightIcon :size="11" />
+          </span>
+          <span class="terminal-tab-title" :title="tab.cwd || tab.sshTarget">{{ tab.title }}</span>
           <span
             v-if="tab.hasUnread && tab.id !== activeTabId"
             class="terminal-tab-unread-dot"
@@ -64,12 +67,46 @@
         data-action="new-tab"
         :class="{ disabled: !canCreateMore }"
         :disabled="!canCreateMore"
-        @click="handleCreateTab"
+        @click="openAddMenu($event)"
         :title="canCreateMore ? t('terminal.newTab') : t('terminal.tabLimitReached')"
       >
         <PlusIcon :size="14" />
       </button>
     </div>
+
+    <!-- New-tab menu: a local shell on the server, or an SSH connection to any
+         machine the server can reach. Anchored on the "+" button. -->
+    <PopupMenu
+      v-model:show="showAddMenu"
+      :target-element="addMenuTarget"
+      :max-width="220"
+      :menu-items-count="2"
+      anchor="right"
+    >
+      <button class="add-menu-item" data-action="new-local-tab" @click="handleCreateTab">
+        <TerminalIcon :size="14" class="add-menu-icon" />
+        <span class="add-menu-text">
+          <span>{{ t('terminal.localMenuLabel') }}</span>
+          <small>{{ t('terminal.localMenuHint') }}</small>
+        </span>
+      </button>
+      <button class="add-menu-item" data-action="new-ssh-tab" @click="openSshDialog">
+        <ArrowLeftRightIcon :size="14" class="add-menu-icon" />
+        <span class="add-menu-text">
+          <span>{{ t('terminal.sshMenuLabel') }}</span>
+          <small>{{ t('terminal.sshMenuHint') }}</small>
+        </span>
+      </button>
+    </PopupMenu>
+
+    <!-- SSH connect dialog (P1: connect only, nothing saved) -->
+    <SshConnectDialog
+      :open="showSshDialog"
+      :cols="activeTab?.xterm?.cols ?? 80"
+      :rows="activeTab?.xterm?.rows ?? 24"
+      @close="showSshDialog = false"
+      @connected="onSshConnected"
+    />
 
     <!-- Upload progress for files dropped onto the terminal (shared state with
          the file manager, which is never visible at the same time). Renders
@@ -192,9 +229,14 @@
             <button ref="cmdBtnRef" class="toolbar-btn btn-action btn-func" data-action="quick-commands" @click="openCommands" :title="t('terminal.quickCommands')">
               <ZapIcon :size="14" />
             </button>
-            <button v-if="cwdProbeSupported === true" class="toolbar-btn btn-action btn-func" data-action="open-current-dir" @click="openCurrentDirInFileManager" :title="t('terminal.openCurrentDir')">
-              <FolderOpenIcon :size="14" />
-            </button>
+            <!-- The live cwd is a LOCAL PTY property: an SSH tab has no local
+                 process to probe, so hide the button there too (the server-side
+                 cwdProbeSupported capability is global, not per-tab). -->
+            <template v-if="cwdProbeSupported === true && !isSshTab">
+              <button class="toolbar-btn btn-action btn-func" data-action="open-current-dir" @click="openCurrentDirInFileManager" :title="t('terminal.openCurrentDir')">
+                <FolderOpenIcon :size="14" />
+              </button>
+            </template>
             <button class="toolbar-btn btn-action btn-func" data-action="theme" @click="openThemeMenu" :title="t('terminal.theme')">
               <PaletteIcon :size="14" />
             </button>
@@ -324,6 +366,7 @@ import KeyConfigDrawer from '@/components/terminal/KeyConfigDrawer.vue'
 import TerminalInputDrawer from '@/components/terminal/TerminalInputDrawer.vue'
 import TerminalHelpDrawer from '@/components/terminal/TerminalHelpDrawer.vue'
 import TerminalTabMenu from '@/components/terminal/TerminalTabMenu.vue'
+import SshConnectDialog from '@/components/terminal/SshConnectDialog.vue'
 import { useTerminalTabs, type TerminalTab } from '@/composables/useTerminalTabs'
 import { readTerminalTabs, saveTerminalTabs } from '@/utils/terminalProjectTabs'
 import { detectDangerousCommand, type DangerKind } from '@/utils/dangerousCommand'
@@ -378,7 +421,7 @@ import {
   lightTheme,
 } from '@/utils/terminalThemes'
 
-import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon, Unplug as UnplugIcon, RefreshCw as RefreshCwIcon } from 'lucide-vue-next'
+import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon, Unplug as UnplugIcon, RefreshCw as RefreshCwIcon, ArrowLeftRight as ArrowLeftRightIcon } from 'lucide-vue-next'
 const props = defineProps<{
   requestedCwd?: string | null
   active?: boolean
@@ -502,6 +545,11 @@ const tabMenuTarget = ref<HTMLElement | null>(null)
 const tabMenuTabId = ref<string | null>(null)
 const tabMenuCwd = ref('')
 
+// New-tab menu + SSH connect dialog (SSH tabs, P1: connect only)
+const showAddMenu = ref(false)
+const addMenuTarget = ref<HTMLElement | null>(null)
+const showSshDialog = ref(false)
+
 // Symbol bar — config-driven
 const { selectedKeys, selectedSymbols, fetchConfig: fetchKeyConfig } = useKeyConfig()
 const keyConfigDrawer = useTabDrawer('terminal')
@@ -566,12 +614,16 @@ function handleModeCycle() {
 // cols/rows are sent as query params so the PTY starts at the correct size
 // instead of the default 80×24 — TUI apps (vim, claude, htop) then render
 // full-size from the start without waiting for fit()+resize.
-function getWsUrl(cwd?: string, cols?: number, rows?: number) {
+function getWsUrl(cwd?: string, cols?: number, rows?: number, kind?: 'local' | 'ssh') {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
   const params: string[] = []
   if (cwd) params.push(`cwd=${encodeURIComponent(cwd)}`)
   if (cols && cols > 0) params.push(`cols=${cols}`)
   if (rows && rows > 0) params.push(`rows=${rows}`)
+  // `kind=ssh` tells the server this tab is reattaching to an SSH session: if
+  // that session is gone, answer ssh_session_ended instead of starting a local
+  // shell on the server. Omitted for local tabs (unchanged behaviour).
+  if (kind === 'ssh') params.push('kind=ssh')
   const query = params.length ? `?${params.join('&')}` : ''
   return `${proto}//${location.host}/api/terminal/ws${query}`
 }
@@ -1002,6 +1054,12 @@ const tabManager = useTerminalTabs(getWsUrl, {
 
 const { tabs, activeTabId, activeTab } = tabManager
 
+// An SSH tab has no local PTY, so the two toolbar actions that read the local
+// process (open the shell's live cwd, drop-files-to-upload into it) do not
+// apply. The server-side cwdProbeSupported capability says nothing about this:
+// it is one value for the whole server, while kind is per tab.
+const isSshTab = computed(() => activeTab.value?.kind === 'ssh')
+
 /**
  * Record this project's tabs on every change that matters.
  *
@@ -1045,6 +1103,7 @@ const terminalFileDrop = useTerminalFileDrop({
 const terminalDropHandlers = computed(() => {
   if (cwdProbeSupported.value !== true) return {}
   if (props.platformUnsupported) return {}
+  if (isSshTab.value) return {}
   return {
     dragenter: terminalFileDrop.onDragEnter,
     dragover: terminalFileDrop.onDragOver,
@@ -1321,9 +1380,28 @@ function isTabCanReconnect(tab: TerminalTab): boolean {
   return canReconnectUtil(tab.session.errorCode as unknown as string)
 }
 
+// errcode → i18n key for SSH failures. Kept here (not in the pure util) because
+// the strings live in the locale files. The connect dialog keeps its own copy
+// for the pre-tab failures it shows inline.
+const SSH_ERROR_KEYS: Record<string, string> = {
+  ssh_unreachable: 'terminal.sshUnreachable',
+  ssh_auth_failed: 'terminal.sshAuthFailed',
+  ssh_key_invalid: 'terminal.sshKeyInvalid',
+  ssh_handshake_failed: 'terminal.sshHandshakeFailed',
+  ssh_session_ended: 'terminal.sshSessionEnded',
+  ssh_session_failed: 'terminal.sshSessionFailed',
+  session_limit: 'terminal.sshSessionLimit',
+}
+
 function getTabErrorMessage(tab: TerminalTab): string {
+  const code = tab.session.errorCode as unknown as string
+  // SSH failures arrive with a machine-readable code and an English Go error.
+  // The tab shows its own localized sentence for those (the connect dialog has
+  // the same mapping), falling back to the server text for anything unknown.
+  const sshKey = SSH_ERROR_KEYS[code]
+  if (sshKey) return t(sshKey)
   return errorDisplayMessageUtil(
-    tab.session.errorCode as unknown as string,
+    code,
     tab.session.errorMessage as unknown as string,
     t('terminal.websocketFailed'),
   )
@@ -1472,6 +1550,7 @@ function handleTabClick(tabId: string) {
 }
 
 function handleCreateTab() {
+  showAddMenu.value = false
   if (props.platformUnsupported) return
   if (!canCreateMore.value) return
   // Default new tab uses project root (empty cwd), not current directory
@@ -1491,6 +1570,53 @@ function handleCreateTab() {
       }).catch(() => { /* error shown via overlay */ })
     }
   })
+}
+
+// New-tab menu: anchored on the "+" button.
+function openAddMenu(event: Event) {
+  event.stopPropagation()
+  if (props.platformUnsupported) return
+  if (!canCreateMore.value) return
+  addMenuTarget.value = (event.currentTarget as HTMLElement)
+  showAddMenu.value = true
+}
+
+function openSshDialog() {
+  showAddMenu.value = false
+  showSshDialog.value = true
+}
+
+/**
+ * The server dialed the SSH host and gave us a session id; open a tab that
+ * attaches to it. The tab is an ordinary terminal tab from here on — it just
+ * carries kind=ssh so a reconnect to a dead session is refused by the server
+ * instead of opening a local shell, and so the two PTY-only toolbar actions
+ * are hidden for it.
+ */
+async function onSshConnected(payload: { sessionId: string; title: string }) {
+  showSshDialog.value = false
+  if (!canCreateMore.value) {
+    toast.show(t('terminal.tabLimitReached'), { icon: 'warning', type: 'error', duration: 2500 })
+    return
+  }
+  const tab = tabManager.createTab('', {
+    sessionId: payload.sessionId,
+    title: payload.title,
+    kind: 'ssh',
+    sshTarget: payload.title,
+  })
+  await nextTick()
+  const container = tabContainerRefs.get(tab.id)
+  if (container && !tab.container) {
+    mountTabToContainer(tab, container)
+  }
+  try { tab.fitAddon?.fit() } catch { /* ignore */ }
+  if ((tab.session.connectionState as unknown as string) === 'disconnected') {
+    tab.session.connect().then(() => {
+      tabManager.syncTabSessionId(tab.id)
+      focusTerminalOnDesktop()
+    }).catch(() => { /* error shown via overlay */ })
+  }
 }
 
 // Tab three-dot menu
@@ -1965,6 +2091,19 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+}
+
+/* SSH tabs carry a small icon so they are told apart from local shells at a
+   glance (the title is already user@host, but a long host can be clipped). */
+.terminal-tab-kind {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.terminal-tab.active .terminal-tab-kind {
+  color: var(--accent-color);
 }
 
 .terminal-tab.active .terminal-tab-title {
@@ -2454,4 +2593,25 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
 .theme-picker-status { padding: var(--space-5) var(--space-6); text-align: center; color: var(--text-muted); font-size: var(--font-size-sm); }
 .theme-picker-error { display: flex; flex-direction: column; gap: var(--space-4); align-items: center; }
 .theme-retry-btn { padding: var(--space-2) var(--space-6); border: 1px solid var(--border-color); border-radius: var(--radius-xs); background: transparent; color: var(--text-primary); cursor: pointer; font-size: var(--font-size-sm); }
+
+/* New-tab menu (unscoped: PopupMenu teleports to body). Two entries: a local
+   shell or an SSH connection; each carries a one-line hint. */
+.add-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+}
+.add-menu-item:hover { background: var(--bg-tertiary, rgba(0, 0, 0, 0.05)); }
+.add-menu-icon { flex-shrink: 0; margin-top: 2px; color: var(--text-muted); }
+.add-menu-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.add-menu-text small { color: var(--text-muted); font-size: var(--font-size-2xs); line-height: 1.4; }
 </style>

@@ -80,6 +80,13 @@ AccessDenied: Access denied
 TerminalDisabled: Terminal feature is disabled
 TerminalError: Terminal error
 TerminalCwdInvalid: Terminal working directory is invalid
+TerminalSSHUnreachable: Cannot reach the host (network down, port closed, or wrong address)
+TerminalSSHAuthFailed: Login rejected — wrong user name or password
+TerminalSSHKeyInvalid: The private key cannot be used (bad format or passphrase-protected)
+TerminalSSHHandshakeFailed: SSH handshake failed (not an SSH service, or the network is too slow)
+TerminalSSHSessionEnded: This SSH session has ended
+TerminalSSHSessionFailed: Could not create the SSH session
+TerminalSSHSessionLimit: Terminal session limit reached
 Unauthorized: unauthorized
 InvalidPath: invalid path
 PathTraversal: path traversal detected

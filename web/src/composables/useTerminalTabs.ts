@@ -15,6 +15,10 @@ export interface TerminalTab {
   sessionId: string
   cwd: string
   title: string
+  /** "local" (shell on the server) or "ssh" (shell on another machine). */
+  kind: 'local' | 'ssh'
+  /** For SSH tabs: `user@host` as shown in the title; empty for local tabs. */
+  sshTarget: string
   /** True when this tab received output while not being the active tab. */
   hasUnread: boolean
   session: ReturnType<typeof useTerminalSession>
@@ -41,7 +45,7 @@ function cwdToTitle(cwd: string): string {
 }
 
 export function useTerminalTabs(
-  getWsUrl: (cwd?: string, cols?: number, rows?: number) => string,
+  getWsUrl: (cwd?: string, cols?: number, rows?: number, kind?: 'local' | 'ssh') => string,
   opts: {
     fontSize: Ref<number>
     /** CSS font-family stack for xterm. Defaults to a JetBrains-centric stack. */
@@ -136,11 +140,23 @@ export function useTerminalTabs(
    * back. `seed.title` keeps the label the tab had (the cwd-derived fallback
    * would be the LAUNCH directory, which is not where the shell may be now).
    */
-  function createTab(cwd?: string, seed?: { sessionId?: string; title?: string }): TerminalTab {
+  function createTab(cwd?: string, seed?: {
+    sessionId?: string
+    title?: string
+    kind?: 'local' | 'ssh'
+    sshTarget?: string
+  }): TerminalTab {
     const id = generateTabId()
     const resolvedCwd = cwd || ''
+    const kind = seed?.kind === 'ssh' ? 'ssh' : 'local'
     const title = seed?.title || cwdToTitle(resolvedCwd)
-    const session = useTerminalSession(() => getWsUrl(resolvedCwd, term.cols, term.rows), opts.errorMessages)
+    // The WS URL carries kind=ssh for an SSH tab so a reconnect to a session
+    // that is GONE is refused by the server (ssh_session_ended) instead of
+    // starting a local shell in its place.
+    const session = useTerminalSession(
+      () => getWsUrl(resolvedCwd, term.cols, term.rows, kind),
+      opts.errorMessages,
+    )
     // Seed the id BEFORE anything can connect: `connect()` builds the WS URL
     // from it, so a late assignment would open a second shell instead.
     if (seed?.sessionId) session.sessionId.value = seed.sessionId
@@ -156,6 +172,8 @@ export function useTerminalTabs(
       sessionId: seed?.sessionId || '',
       cwd: resolvedCwd,
       title,
+      kind,
+      sshTarget: seed?.sshTarget || '',
       hasUnread: false,
       session,
       xterm: markRaw(term),
@@ -444,13 +462,20 @@ export function useTerminalTabs(
   function snapshotTabs(): SavedTerminalTabs {
     const index = tabs.value.findIndex((t) => t.id === activeTabId.value)
     return {
-      tabs: tabs.value.map((t) => ({
-        // `tab.session.sessionId` is the authoritative copy (the tab's own field
-        // is only synced at a few points); reactive() unwraps the Ref for us.
-        sessionId: (t.session.sessionId as unknown as string) || t.sessionId || '',
-        cwd: t.cwd,
-        title: t.title,
-      })),
+      tabs: tabs.value.map((t) => {
+        const base = {
+          // `tab.session.sessionId` is the authoritative copy (the tab's own
+          // field is only synced at a few points); reactive() unwraps the Ref
+          // for us.
+          sessionId: (t.session.sessionId as unknown as string) || t.sessionId || '',
+          cwd: t.cwd,
+          title: t.title,
+        }
+        // Only SSH tabs carry the extra fields: a local tab's record keeps the
+        // shape it has always had, so nothing else that reads it has to change.
+        if (t.kind !== 'ssh') return base
+        return { ...base, kind: 'ssh' as const, sshTarget: t.sshTarget || undefined }
+      }),
       activeIndex: index < 0 ? 0 : index,
     }
   }
@@ -492,7 +517,12 @@ export function useTerminalTabs(
   // empty state instead of starting a shell nobody asked for.
   if (opts.restore) {
     for (const saved of opts.restore.tabs) {
-      createTab(saved.cwd, { sessionId: saved.sessionId, title: saved.title })
+      createTab(saved.cwd, {
+        sessionId: saved.sessionId,
+        title: saved.title,
+        kind: saved.kind,
+        sshTarget: saved.sshTarget,
+      })
     }
     if (tabs.value.length > 0) {
       const idx = Math.min(Math.max(opts.restore.activeIndex, 0), tabs.value.length - 1)
