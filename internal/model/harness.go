@@ -455,9 +455,12 @@ func NewCustomHarnessID() string { return NewHarnessID(CustomACPBackend) }
 // and the default ACP command.
 func NewHarnessForSpec(spec BackendSpec) *Harness {
 	return &Harness{
-		ID:         spec.ID,
-		Vendor:     spec.Backend,
-		Name:       spec.Name,
+		ID:     spec.ID,
+		Vendor: spec.Backend,
+		// The vendor's display name, made unique: a user-created instance of the
+		// same vendor may already carry it (that row was added by hand before
+		// the scanner ever created the default one).
+		Name:       UniqueHarnessName(spec.Name, spec.ID),
 		Specialty:  spec.Specialty,
 		AcpCommand: spec.AcpCommand,
 	}

@@ -161,3 +161,31 @@ func TestAgentWithDanglingHarnessDoesNotPanic(t *testing.T) {
 	assert.Empty(t, a.Models)
 	assert.Empty(t, a.AcpCommand)
 }
+
+// The name rule lives here (not in the HTTP layer) because harnesses are also
+// created by the scanner, the YAML agent loader, a backend switch and a
+// custom-ACP agent. Every one of those must not mint a second "ACP".
+func TestHarnessNameRule(t *testing.T) {
+	resetHarnessGlobals(t)
+
+	AddHarness(&Harness{ID: "h1", Vendor: CustomACPBackend, Name: "ACP"})
+
+	assert.True(t, HarnessNameTaken("ACP", ""), "an existing name is taken")
+	assert.False(t, HarnessNameTaken("ACP", "h1"), "a harness may keep its own name")
+	assert.False(t, HarnessNameTaken("  ", ""), "an empty name is not a duplicate")
+	assert.True(t, HarnessNameTaken("ACP", "other"),
+		"only the excluded row is ignored — another id still collides")
+
+	assert.Equal(t, "ACP 2", UniqueHarnessName("ACP", ""),
+		"a collision is suffixed rather than creating a duplicate")
+	assert.Equal(t, "ACP", UniqueHarnessName("ACP", "h1"),
+		"a row keeping its own name is not suffixed")
+	assert.Equal(t, "Other", UniqueHarnessName("Other", ""))
+
+	// The scanner's default row goes through the same rule.
+	spec := BackendSpec{ID: "claude", Backend: "claude", Name: "Claude Code"}
+	AddHarness(&Harness{ID: "claude-manual", Vendor: "claude", Name: "Claude Code"})
+	h := NewHarnessForSpec(spec)
+	assert.Equal(t, "Claude Code 2", h.Name,
+		"the scanned default must not collide with a hand-added instance")
+}
