@@ -53,3 +53,26 @@ test('Index 在销毁时停掉设备通道', () => {
   assert.ok(index.includes('this.deviceChannel.stop();'));
   assert.ok(index.includes('private deviceChannel: DeviceChannelService = new DeviceChannelService();'));
 });
+
+test('凭据被撤销（401）后停止重连，不再每 3 秒空转', () => {
+  // The WS close/error carries no HTTP status; the channel probes the
+  // heartbeat endpoint with the same Bearer and stops on 401 (same as the
+  // desktop channel and Android's onFailure).
+  assert.ok(service.includes('credentialStillValid'));
+  assert.ok(service.includes('/api/connections/device/heartbeat'));
+  assert.ok(service.includes('return response.responseCode !== 401;'));
+  assert.ok(service.includes('this.probeAndReconnect(identity, generation);'));
+  assert.ok(service.includes('if (!valid) {'));
+  assert.ok(service.includes('this.stop();'));
+});
+
+test('删除当前激活服务器时停掉设备通道', () => {
+  assert.ok(index.includes('this.deviceChannel.stop();'));
+  assert.ok(index.includes('this.activeUrl === url'));
+});
+
+test('isConnected 用真实连接标志，不靠 socket 非空', () => {
+  assert.ok(service.includes('private connected: boolean = false;'));
+  assert.ok(service.includes('return this.connected && !this.stopped;'));
+  assert.ok(service.includes('this.connected = true;'));
+});

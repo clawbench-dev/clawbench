@@ -11,11 +11,21 @@
  */
 import { describe, expect, it } from 'vitest'
 
+/** Whether the `openssl` binary is available (the tests generate a throwaway
+ * self-signed cert with it; skip instead of failing on a machine without it). */
+function hasOpenssl(): boolean {
+  try {
+    require('node:child_process').execFileSync('openssl', ['version'], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
 describe('pinnedConnector', () => {
-  it('rejects a peer certificate whose fingerprint does not match', async () => {
+  it.skipIf(!hasOpenssl())('rejects a peer certificate whose fingerprint does not match', async () => {
     const { pinnedConnector } = await import('./deviceChannel')
     // Start a throwaway self-signed HTTPS server on an ephemeral port.
-    const tls = require('node:tls') as typeof import('node:tls')
     const https = require('node:https') as typeof import('node:https')
     const { execFileSync } = require('node:child_process') as typeof import('node:child_process')
     const { mkdtempSync, readFileSync } = require('node:fs') as typeof import('node:fs')
@@ -42,16 +52,23 @@ describe('pinnedConnector', () => {
       const dispatcher = new (require('undici') as { Agent: new (o: unknown) => unknown }).Agent({
         connect: pinnedConnector(wrongPin),
       })
-      await expect(
-        fetch(`https://127.0.0.1:${port}/`, { dispatcher } as RequestInit),
-      ).rejects.toThrow()
-      void tls
+      // Assert on the CAUSE: any failure (DNS, TLS setup) would make a bare
+      // rejects.toThrow() green — only the fingerprint message proves the pin
+      // is what refused the peer.
+      let message = ''
+      try {
+        await fetch(`https://127.0.0.1:${port}/`, { dispatcher } as RequestInit)
+      } catch (err) {
+        const cause = (err as { cause?: { message?: string } }).cause
+        message = `${(err as Error).message} ${cause?.message ?? ''}`
+      }
+      expect(message).toContain('fingerprint does not match')
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }, 30000)
 
-  it('accepts the peer when the pin matches its certificate', async () => {
+  it.skipIf(!hasOpenssl())('accepts the peer when the pin matches its certificate', async () => {
     const { pinnedConnector } = await import('./deviceChannel')
     const https = require('node:https') as typeof import('node:https')
     const { execFileSync } = require('node:child_process') as typeof import('node:child_process')

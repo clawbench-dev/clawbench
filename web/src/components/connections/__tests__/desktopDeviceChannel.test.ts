@@ -63,6 +63,17 @@ describe('desktop device channel', () => {
     expect(src).toContain("kind: 'native'")
   })
 
+  it('guards the async close probe with a generation so a restart cannot double-connect', () => {
+    // probeCredential resolves asynchronously; a restart() in between bumps the
+    // generation and the stale probe must do nothing (otherwise it schedules a
+    // second connect loop while a fresh socket is already open).
+    expect(src).toContain('let generation = 0')
+    expect(src).toContain('const gen = ++generation')
+    expect(src).toContain('if (stopped || gen !== generation) return')
+    // start() closes a still-open socket first (no two channels at once).
+    expect(src).toContain('const prev = socket')
+  })
+
   it('pins a remembered self-signed certificate instead of skipping verification', () => {
     // A self-signed server is reachable only when the user already accepted
     // that exact certificate: its remembered SHA-256 is pinned and a changed
