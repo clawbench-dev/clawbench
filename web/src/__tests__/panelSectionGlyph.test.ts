@@ -165,22 +165,21 @@ describe('panel section glyph: shown on narrow, hidden on wide', () => {
     expect(svgRule![1]).toMatch(/height:\s*calc\(16 \* var\(--dp\)\)/)
   })
 
-  it('wears the same circular accent tile in the title bar and in the header', () => {
-    // The glyph exists twice (wide title bar / narrow header) and must look
-    // the same in both: one recipe (22dp circle, accent 14% fill, 16dp glyph),
-    // no per-surface retuning.
+  it('uses a slightly smaller accent tile in the title bar', () => {
+    // The desktop title-bar mark is intentionally smaller than the panel header
+    // mark.
     const bar = readWebFile('src/components/common/PanelTitleBar.vue')
     const icon = bar.match(/\.panel-title-bar__icon\s*\{([\s\S]*?)\}/)
     expect(icon, '.panel-title-bar__icon rule must exist').not.toBeNull()
     expect(icon![1]).toMatch(/border-radius:\s*50%/)
-    expect(icon![1]).toMatch(/width:\s*calc\(26 \* var\(--dp\)\)/)
-    expect(icon![1]).toMatch(/height:\s*calc\(26 \* var\(--dp\)\)/)
+    expect(icon![1]).toMatch(/width:\s*calc\(24 \* var\(--dp\)\)/)
+    expect(icon![1]).toMatch(/height:\s*calc\(24 \* var\(--dp\)\)/)
     expect(icon![1]).toMatch(
       /background:\s*color-mix\(in srgb,\s*var\(--accent-color\) 14%,\s*transparent\)/,
     )
     expect(icon![1]).toMatch(/color:\s*var\(--accent-color\)/)
     expect(bar).toMatch(
-      /\.panel-title-bar__icon svg\s*\{[^}]*width:\s*calc\(16 \* var\(--dp\)\)/,
+      /\.panel-title-bar__icon svg\s*\{[^}]*width:\s*calc\(14 \* var\(--dp\)\)/,
     )
 
     // A hosted app's picture icon takes the same tile (padding included).

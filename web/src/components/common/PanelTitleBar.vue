@@ -70,26 +70,24 @@ const { isWideScreen } = getWideScreenState()
   display: flex;
   align-items: center;
   justify-content: center;
-  /* Same circular accent tile as the header's glyph (`panel-header-icon` in
-     css/components.css): the wide-screen title bar and the narrow-screen
-     header must read as the same tab mark. 26dp tile with a 16dp glyph. */
+  /* Slightly smaller than the panel-header mark. */
   box-sizing: border-box;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   border-radius: 50%;
   background: color-mix(in srgb, var(--accent-color) 14%, transparent);
   color: var(--accent-color);
 }
 
 .panel-title-bar__icon svg {
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
+  width: calc(14 * var(--dp));
+  height: calc(14 * var(--dp));
 }
 
-/* Hosted apps supply a picture: 16dp picture inside the same tile. */
+/* Hosted apps supply a picture inside the same tile. */
 .panel-title-bar__image {
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
+  width: calc(14 * var(--dp));
+  height: calc(14 * var(--dp));
   object-fit: contain;
   border-radius: 50%;
 }
