@@ -34,13 +34,29 @@ func (b *sshBackend) Close() { b.shell.Close() }
 
 func (b *sshBackend) ptyFile() *os.File { return nil }
 
-// SSHTarget is what the SSH connect dialog submits.
+// SSHTarget is what the SSH connect dialog submits (or what a saved
+// connection resolves to before dialing).
 type SSHTarget struct {
 	Host       string
 	Port       int
 	User       string
 	Password   string
 	PrivateKey string
+
+	// HostKey is the fingerprint recorded for this target on an earlier
+	// connect. Empty means "first connect, trust on first use". When set and
+	// the server presents a different key the dial fails with
+	// ErrCodeSSHHostKeyChanged.
+	HostKey string
+	// HostKeyIsKnown is set by the caller when this target came from a SAVED
+	// connection, so the TOFU callback runs even when HostKey is still empty
+	// (the first connect of a saved connection records the fingerprint; an
+	// unsaved one has nowhere to record it and keeps accepting any key).
+	HostKeyIsKnown bool
+	// SeenHostKey receives the fingerprint the server actually presented, so
+	// the caller can record it (first connect) or show it (mismatch). May be
+	// nil.
+	SeenHostKey func(fingerprint string)
 }
 
 // Error codes the frontend maps to its own copy. They are stable strings, not
@@ -51,6 +67,7 @@ const (
 	ErrCodeSSHAuthFailed    = "ssh_auth_failed"
 	ErrCodeSSHKeyInvalid    = "ssh_key_invalid"
 	ErrCodeSSHHandshake     = "ssh_handshake_failed"
+	ErrCodeSSHHostKeyChange = "ssh_host_key_changed"
 	ErrCodeSSHSessionEnded  = "ssh_session_ended"
 	ErrCodeSSHSessionFailed = "ssh_session_failed"
 )
@@ -64,6 +81,8 @@ func classifySSHError(err error) string {
 		return ErrCodeSSHAuthFailed
 	case errors.Is(err, sshclient.ErrKeyInvalid):
 		return ErrCodeSSHKeyInvalid
+	case errors.Is(err, sshclient.ErrHostKeyChanged):
+		return ErrCodeSSHHostKeyChange
 	default:
 		return ErrCodeSSHHandshake
 	}
@@ -71,11 +90,56 @@ func classifySSHError(err error) string {
 
 // sshConfig builds the sshclient request from what the dialog submitted.
 func sshConfig(t SSHTarget) sshclient.Config {
-	return sshclient.Config{
+	cfg := sshclient.Config{
 		Host:       t.Host,
 		Port:       t.Port,
 		User:       t.User,
 		Password:   t.Password,
 		PrivateKey: t.PrivateKey,
+		SeenHostKey: t.SeenHostKey,
 	}
+	// Only a target that carries a recorded fingerprint (a saved connection)
+	// gets the TOFU check. The "connect once" path has nowhere to record one,
+	// so it keeps accepting whatever the server presents.
+	if t.HostKey != "" || t.HostKeyIsKnown {
+		cfg.HostKeyCallback = sshclient.TOFU(t.HostKey)
+	}
+	return cfg
+}
+
+// TestSSHTarget dials the target (handshake + auth + a shell handshake) and
+// immediately closes it: no terminal session is created and the returned
+// fingerprint is not recorded anywhere (testing is not trusting).
+//
+// It returns the error code the UI understands ("" on success) and the
+// fingerprint the server presented, which the caller may show to the user.
+func TestSSHTarget(target SSHTarget) (errCode string, seenHostKey string, err error) {
+	cfg := sshConfig(target)
+	cfg.Cols, cfg.Rows = 80, 24
+	// Always report the fingerprint, so the caller can show "last seen" vs
+	// "seen now" for a mismatch.
+	cfg.SeenHostKey = func(fp string) { seenHostKey = fp }
+	shell, dialErr := sshclient.Dial(cfg)
+	if dialErr != nil {
+		return classifySSHError(dialErr), seenHostKey, dialErr
+	}
+	shell.Close()
+	return "", seenHostKey, nil
+}
+
+// ProbeHostKey dials the target accepting any host key and returns the
+// fingerprint the server presents. Used only by the "accept the new key"
+// path, after the user has confirmed the mismatch.
+func ProbeHostKey(target SSHTarget) (fingerprint string, err error) {
+	cfg := sshConfig(target)
+	cfg.Cols, cfg.Rows = 80, 24
+	// Bypass the TOFU check on purpose: this call is what reads the NEW key.
+	cfg.HostKeyCallback = nil
+	cfg.SeenHostKey = func(fp string) { fingerprint = fp }
+	shell, dialErr := sshclient.Dial(cfg)
+	if dialErr != nil {
+		return fingerprint, dialErr
+	}
+	shell.Close()
+	return fingerprint, nil
 }

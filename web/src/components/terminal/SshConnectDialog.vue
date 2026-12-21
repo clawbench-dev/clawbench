@@ -12,6 +12,24 @@
     </template>
 
     <div class="ssh-connect-form">
+      <!-- Saved connections (P2): pick one and the server reads its address and
+           credential itself. Leaving this on "connect another host" uses the
+           form below, exactly as in P1. -->
+      <div v-if="saved.length > 0" class="form-group">
+        <label class="form-label" for="ssh-saved">{{ t('terminal.sshSavedLabel') }}</label>
+        <select
+          id="ssh-saved"
+          v-model="selectedId"
+          class="form-input ssh-saved-select"
+          data-role="saved"
+          :disabled="busy"
+        >
+          <option value="">{{ t('terminal.sshSavedNone') }}</option>
+          <option v-for="c in saved" :key="c.id" :value="c.id">{{ c.name }} ({{ c.username }}@{{ c.host }})</option>
+        </select>
+      </div>
+
+      <template v-if="!selectedId">
       <div class="ssh-row">
         <div class="form-group ssh-grow">
           <label class="form-label" for="ssh-host">{{ t('terminal.sshHost') }}</label>
@@ -119,12 +137,30 @@
       </div>
 
       <div class="ssh-hint">{{ t('terminal.sshCredentialsHint') }}</div>
+      </template>
+
       <div v-if="errorText" class="form-error" role="alert" data-role="error">{{ errorText }}</div>
+      <!-- Host-key mismatch: show both fingerprints and let the user decide.
+           "Accept" re-sends the connect with the confirmed fingerprint. -->
+      <div v-if="hostKeyMismatch" class="ssh-hint ssh-hostkey-warn" data-role="host-key-warn">
+        <div>{{ t('terminal.sshHostKeyWarn') }}</div>
+        <div class="ssh-hostkey-fp">{{ t('terminal.sshHostKeyRecorded') }}: <code>{{ hostKeyMismatch.recorded }}</code></div>
+        <div class="ssh-hostkey-fp">{{ t('terminal.sshHostKeySeen') }}: <code>{{ hostKeyMismatch.seen }}</code></div>
+      </div>
     </div>
 
     <template #footer>
       <button class="fbtn" :disabled="busy" @click="close">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" data-action="ssh-connect" :disabled="busy" @click="submit">
+      <button
+        v-if="hostKeyMismatch"
+        class="fbtn fbtn-danger"
+        data-action="ssh-accept-host-key"
+        :disabled="busy"
+        @click="acceptNewHostKey"
+      >
+        {{ t('terminal.sshHostKeyAccept') }}
+      </button>
+      <button v-else class="fbtn fbtn-primary" data-action="ssh-connect" :disabled="busy" @click="submit">
         <LoadingIndicator v-if="busy" size="sm" inline />
         <span v-else>{{ t('terminal.sshConnect') }}</span>
       </button>
@@ -138,7 +174,7 @@ import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { ArrowLeftRight } from 'lucide-vue-next'
-import { apiPost } from '@/utils/api'
+import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import '@/assets/item-edit-form.css'
 
@@ -167,6 +203,34 @@ const form = reactive({
 
 const busy = ref(false)
 const errorText = ref('')
+
+interface SavedConnection {
+  id: string
+  name: string
+  host: string
+  port: number
+  username: string
+  auth: 'password' | 'key'
+  has_secret: boolean
+}
+
+const saved = ref<SavedConnection[]>([])
+/** When non-empty the server reads the address + credential from the record. */
+const selectedId = ref('')
+/** A ssh_host_key_changed answer: the two fingerprints to show and compare. */
+const hostKeyMismatch = ref<{ seen: string; recorded: string } | null>(null)
+
+async function loadSaved() {
+  try {
+    const res = await apiGet<{ items: SavedConnection[] }>('/api/ssh-connections')
+    saved.value = res.items ?? []
+  } catch (e) {
+    // No saved connections is not an error for this dialog: the form still
+    // works (the P1 ad-hoc path).
+    appLog.w('SshConnectDialog', 'loading saved connections failed', e)
+    saved.value = []
+  }
+}
 
 /** Map a server errcode to its localized sentence. */
 function messageForCode(code: string): string {
@@ -207,52 +271,117 @@ watch(() => props.open, (isOpen) => {
     form.privateKey = ''
     errorText.value = ''
     busy.value = false
+    selectedId.value = ''
+    hostKeyMismatch.value = null
+    void loadSaved()
   }
-})
+}, { immediate: true })
 
 function close() {
   if (busy.value) return
   emit('close')
 }
 
+interface ConnectResponse {
+  ok: boolean
+  sessionId?: string
+  errcode?: string
+  error?: string
+  /** Fingerprints reported on a host-key mismatch (or after a connect). */
+  seen_host_key?: string
+  recorded_host_key?: string
+}
+
+/** The tab title: the saved connection's name, or user@host for an ad-hoc one. */
+function titleForSubmit(): string {
+  if (selectedId.value) {
+    const c = saved.value.find((x) => x.id === selectedId.value)
+    if (c) return `${c.username}@${c.host}`
+  }
+  return `${form.user}@${form.host}`
+}
+
 async function submit() {
-  if (busy.value) return
-  const invalid = validate()
-  if (invalid) {
-    errorText.value = invalid
+  if (busy.value) {
     return
   }
+  // A saved connection needs no form fields.
+  if (!selectedId.value) {
+    const invalid = validate()
+    if (invalid) {
+      errorText.value = invalid
+      return
+    }
+  }
   errorText.value = ''
+  hostKeyMismatch.value = null
   busy.value = true
   try {
-    const body: Record<string, unknown> = {
-      host: form.host,
-      port: Number(form.port),
-      user: form.user,
-      auth: form.auth,
-      cols: props.cols && props.cols > 0 ? props.cols : undefined,
-      rows: props.rows && props.rows > 0 ? props.rows : undefined,
+    let body: Record<string, unknown>
+    if (selectedId.value) {
+      body = { connection_id: selectedId.value }
+    } else {
+      body = {
+        host: form.host,
+        port: Number(form.port),
+        user: form.user,
+        auth: form.auth,
+        cols: props.cols && props.cols > 0 ? props.cols : undefined,
+        rows: props.rows && props.rows > 0 ? props.rows : undefined,
+      }
+      if (form.auth === 'key') body.private_key = form.privateKey
+      else body.password = form.password
     }
-    if (form.auth === 'key') body.private_key = form.privateKey
-    else body.password = form.password
 
-    const res = await apiPost<{
-      ok: boolean
-      sessionId?: string
-      errcode?: string
-      error?: string
-    }>('/api/terminal/ssh/connect', body)
+    const res = await apiPost<ConnectResponse>('/api/terminal/ssh/connect', body)
 
     if (!res.ok || !res.sessionId) {
+      if (res.errcode === 'ssh_host_key_changed') {
+        // Show both fingerprints so the user can decide; the footer swaps to
+        // the "accept" button which re-sends with the confirmation.
+        hostKeyMismatch.value = {
+          seen: res.seen_host_key || '',
+          recorded: res.recorded_host_key || '',
+        }
+        errorText.value = ''
+        return
+      }
       errorText.value = messageForCode(res.errcode || '')
       return
     }
-    const title = `${form.user}@${form.host}`
-    emit('connected', { sessionId: res.sessionId, title })
+    emit('connected', { sessionId: res.sessionId, title: titleForSubmit() })
   } catch (e) {
     // A 4xx/5xx (bad body, not logged in, terminal disabled) rejects here.
     // The request-level message is already localized by the server.
     appLog.w('SshConnectDialog', 'ssh connect request failed', e)
+    errorText.value = e instanceof Error && e.message ? e.message : t('terminal.sshSessionFailed')
+  } finally {
+    busy.value = false
+  }
+}
+
+/** The user confirmed a changed host key: re-send naming the fingerprint. */
+async function acceptNewHostKey() {
+  if (busy.value || !hostKeyMismatch.value || !selectedId.value) return
+  busy.value = true
+  errorText.value = ''
+  try {
+    const res = await apiPost<ConnectResponse>('/api/terminal/ssh/connect', {
+      connection_id: selectedId.value,
+      accept_new_host_key: true,
+      accept_host_key_fingerprint: hostKeyMismatch.value.seen,
+    })
+    if (!res.ok || !res.sessionId) {
+      hostKeyMismatch.value = {
+        seen: res.seen_host_key || hostKeyMismatch.value.seen,
+        recorded: res.recorded_host_key || hostKeyMismatch.value.recorded,
+      }
+      return
+    }
+    hostKeyMismatch.value = null
+    emit('connected', { sessionId: res.sessionId, title: titleForSubmit() })
+  } catch (e) {
+    appLog.w('SshConnectDialog', 'accept new host key failed', e)
     errorText.value = e instanceof Error && e.message ? e.message : t('terminal.sshSessionFailed')
   } finally {
     busy.value = false

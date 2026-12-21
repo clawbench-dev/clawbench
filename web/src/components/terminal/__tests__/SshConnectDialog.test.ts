@@ -6,7 +6,11 @@ import { nextTick } from 'vue'
 // The dialog posts to /api/terminal/ssh/connect. Mock the api helper so each
 // test controls the server's answer without a network.
 const apiPostMock = vi.fn()
-vi.mock('@/utils/api', () => ({ apiPost: (...args: unknown[]) => apiPostMock(...args) }))
+const apiGetMock = vi.fn()
+vi.mock('@/utils/api', () => ({
+  apiPost: (...args: unknown[]) => apiPostMock(...args),
+  apiGet: (...args: unknown[]) => apiGetMock(...args),
+}))
 
 import SshConnectDialog from '@/components/terminal/SshConnectDialog.vue'
 
@@ -24,6 +28,12 @@ const zhTerminal: Record<string, string> = {
   sshPrivateKeyPlaceholder: '-----BEGIN OPENSSH PRIVATE KEY-----',
   sshCredentialsHint: '只用于这一次连接，不保存。',
   sshConnect: '连接',
+  sshSavedLabel: '已保存的连接',
+  sshSavedNone: '连到别的机器…',
+  sshHostKeyWarn: '这台机器的主机指纹变了，可能重装过系统，也可能有人冒充它。',
+  sshHostKeyRecorded: '上次记下的',
+  sshHostKeySeen: '这次看到的',
+  sshHostKeyAccept: '接受新指纹',
   sshMissingHost: '请填写主机地址（IP 或域名）',
   sshMissingUser: '请填写用户名',
   sshMissingPassword: '请填写密码',
@@ -53,6 +63,8 @@ beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)
   apiPostMock.mockReset()
+  apiGetMock.mockReset()
+  apiGetMock.mockResolvedValue({ items: [] })
 })
 
 afterEach(() => {
@@ -244,5 +256,126 @@ describe('SshConnectDialog', () => {
     resolvePost({ ok: true, sessionId: 's' })
     await nextTick()
     vi.advanceTimersByTime(500)
+  })
+})
+
+// ── P2: saved connections + host-key mismatch ────────────────────────────
+
+async function selectSaved(id: string) {
+  const sel = $('[data-role="saved"]') as HTMLSelectElement
+  sel.value = id
+  sel.dispatchEvent(new Event('change'))
+  await nextTick()
+}
+
+describe('SshConnectDialog — saved connections', () => {
+  it('offers saved connections and hides the manual form when one is picked', async () => {
+    apiGetMock.mockResolvedValue({
+      items: [{ id: 'c1', name: '开发机', host: '192.168.1.20', port: 22, username: 'dev', auth: 'password', has_secret: true }],
+    })
+    await mountDialog()
+    await nextTick()
+    await nextTick()
+
+    const sel = $('[data-role="saved"]') as HTMLSelectElement | null
+    expect(sel).not.toBeNull()
+    expect(sel!.textContent).toContain('开发机')
+
+    await selectSaved('c1')
+    // The manual form fields are gone while a saved connection is picked.
+    expect($('[data-role="host"]')).toBeNull()
+    expect($('[data-role="password"]')).toBeNull()
+  })
+
+  it('posts connection_id (not credentials) for a saved connection', async () => {
+    apiGetMock.mockResolvedValue({
+      items: [{ id: 'c1', name: '开发机', host: '192.168.1.20', port: 22, username: 'dev', auth: 'password', has_secret: true }],
+    })
+    apiPostMock.mockResolvedValue({ ok: true, sessionId: 'sess-saved' })
+    await mountDialog()
+    await nextTick()
+    await nextTick()
+    await selectSaved('c1')
+    await clickConnect()
+
+    expect(apiPostMock).toHaveBeenCalledTimes(1)
+    const body = apiPostMock.mock.calls[0][1] as Record<string, unknown>
+    expect(body).toEqual({ connection_id: 'c1' })
+    expect(body.password).toBeUndefined()
+
+    const emitted = wrapper!.emitted('connected') as Array<[{ sessionId: string; title: string }]>
+    expect(emitted?.[0]?.[0]).toEqual({ sessionId: 'sess-saved', title: 'dev@192.168.1.20' })
+  })
+
+  it('still connects manually when no saved connection is picked', async () => {
+    apiGetMock.mockResolvedValue({
+      items: [{ id: 'c1', name: '开发机', host: '192.168.1.20', port: 22, username: 'dev', auth: 'password', has_secret: true }],
+    })
+    apiPostMock.mockResolvedValue({ ok: true, sessionId: 'sess-adhoc' })
+    await mountDialog()
+    await nextTick()
+    await nextTick()
+
+    await setValue('[data-role="host"]', '10.0.0.5')
+    await setValue('[data-role="user"]', 'root')
+    await setValue('[data-role="password"]', 'pw')
+    await clickConnect()
+
+    const body = apiPostMock.mock.calls[0][1] as Record<string, unknown>
+    expect(body.host).toBe('10.0.0.5')
+    expect(body.connection_id).toBeUndefined()
+  })
+
+  it('shows both fingerprints and an accept button on ssh_host_key_changed', async () => {
+    apiGetMock.mockResolvedValue({
+      items: [{ id: 'c1', name: '开发机', host: 'h', port: 22, username: 'dev', auth: 'password', has_secret: true }],
+    })
+    apiPostMock.mockResolvedValue({
+      ok: false,
+      errcode: 'ssh_host_key_changed',
+      seen_host_key: 'SHA256:new',
+      recorded_host_key: 'SHA256:old',
+    })
+    await mountDialog()
+    await nextTick()
+    await nextTick()
+    await selectSaved('c1')
+    await clickConnect()
+
+    const warn = $('[data-role="host-key-warn"]')
+    expect(warn).not.toBeNull()
+    expect(warn!.textContent).toContain('SHA256:old')
+    expect(warn!.textContent).toContain('SHA256:new')
+    // The footer's primary action is now the accept button.
+    expect($('[data-action="ssh-accept-host-key"]')).not.toBeNull()
+    expect($('[data-action="ssh-connect"]')).toBeNull()
+  })
+
+  it('accepting the new fingerprint re-sends with the confirmed value', async () => {
+    apiGetMock.mockResolvedValue({
+      items: [{ id: 'c1', name: '开发机', host: 'h', port: 22, username: 'dev', auth: 'password', has_secret: true }],
+    })
+    apiPostMock
+      .mockResolvedValueOnce({ ok: false, errcode: 'ssh_host_key_changed', seen_host_key: 'SHA256:new', recorded_host_key: 'SHA256:old' })
+      .mockResolvedValueOnce({ ok: true, sessionId: 'sess-accepted' })
+
+    await mountDialog()
+    await nextTick()
+    await nextTick()
+    await selectSaved('c1')
+    await clickConnect()
+
+    ;($('[data-action="ssh-accept-host-key"]') as HTMLElement).click()
+    await nextTick()
+    await nextTick()
+
+    expect(apiPostMock).toHaveBeenCalledTimes(2)
+    const body = apiPostMock.mock.calls[1][1] as Record<string, unknown>
+    expect(body.connection_id).toBe('c1')
+    expect(body.accept_new_host_key).toBe(true)
+    expect(body.accept_host_key_fingerprint).toBe('SHA256:new')
+
+    const emitted = wrapper!.emitted('connected') as Array<[{ sessionId: string; title: string }]>
+    expect(emitted?.[0]?.[0].sessionId).toBe('sess-accepted')
   })
 })

@@ -57,9 +57,16 @@ type Config struct {
 	Timeout time.Duration
 
 	// HostKeyCallback verifies the server's host key. nil means "accept any
-	// key" — P1 has no place to store a fingerprint yet; P2 replaces this with
-	// a TOFU callback backed by ssh_connections.host_key.
+	// key" — still used by the "connect once, don't save" path. A saved
+	// connection passes a TOFU callback (see TOFU()).
 	HostKeyCallback gossh.HostKeyCallback
+
+	// SeenHostKey receives the fingerprint (ssh.FingerprintSHA256 form) of the
+	// host key the server presented, as soon as the handshake gets that far —
+	// including when verification then rejects it. Nil = not interested (the
+	// unsaved path). Written at most once from the handshake goroutine, so
+	// callers must read it after Dial returns.
+	SeenHostKey func(fingerprint string)
 }
 
 // defaultTimeout bounds a connect when Config.Timeout is zero. Long enough for
@@ -102,10 +109,20 @@ func Dial(cfg Config) (*Shell, error) {
 	}
 	hostKeyCallback := cfg.HostKeyCallback
 	if hostKeyCallback == nil {
-		// P1 placeholder: no fingerprint is stored yet, so any key is accepted.
-		// docs/plans/2026-12-21-ssh-terminal-anywhere-design.md §4.2 makes the
-		// TOFU check part of P2 — replace this, do not ship P1 alone.
-		hostKeyCallback = gossh.InsecureIgnoreHostKey() //nolint:gosec // P1 placeholder, see above
+		// The "connect once, don't save" path has nowhere to keep a
+		// fingerprint: accept whatever the server presents. Saved connections
+		// go through TOFU() below instead.
+		hostKeyCallback = gossh.InsecureIgnoreHostKey() //nolint:gosec // unsaved connect, see above
+	}
+	if cfg.SeenHostKey != nil {
+		// Wrap so the fingerprint is reported even when the callback rejects
+		// it: the UI needs "last seen / seen now" to explain a mismatch.
+		inner := hostKeyCallback
+		seen := cfg.SeenHostKey
+		hostKeyCallback = func(hostname string, remote net.Addr, key gossh.PublicKey) error {
+			seen(gossh.FingerprintSHA256(key))
+			return inner(hostname, remote, key)
+		}
 	}
 
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
@@ -194,6 +211,12 @@ func authMethods(cfg Config) ([]gossh.AuthMethod, error) {
 // reports to the user. x/crypto/ssh has no typed "auth failed" client error, so
 // the distinction is made on its message.
 func classifyHandshakeError(err error) error {
+	// A host-key mismatch is its own thing: the caller turns it into
+	// ssh_host_key_changed and asks the user to confirm, so it must not be
+	// flattened into a generic handshake failure.
+	if errors.Is(err, ErrHostKeyChanged) {
+		return fmt.Errorf("%w: %v", ErrHostKeyChanged, err)
+	}
 	if strings.Contains(err.Error(), "unable to authenticate") {
 		return fmt.Errorf("%w: %v", ErrAuth, err)
 	}
@@ -240,4 +263,31 @@ func (s *Shell) Close() {
 	}
 	_ = s.session.Close()
 	_ = s.client.Close()
+}
+
+// ErrHostKeyChanged is returned when the server's host key does not match the
+// fingerprint recorded for this connection. The caller turns it into the
+// ssh_host_key_changed error code and asks the user to confirm the new key.
+var ErrHostKeyChanged = errors.New("ssh: the host key does not match the recorded fingerprint")
+
+// TOFU returns the host-key callback for a saved connection (trust on first
+// use): the first connect records the key, later connects must match it.
+//
+// `known` is the fingerprint stored for the connection (empty = never
+// connected). When it is empty the callback accepts the key; the caller reads
+// the fingerprint from SeenHostKey and stores it after a successful connect.
+// When it is set and the server presents a different key the callback fails
+// with ErrHostKeyChanged — never a silent accept.
+func TOFU(known string) gossh.HostKeyCallback {
+	return func(_ string, _ net.Addr, key gossh.PublicKey) error {
+		if known == "" {
+			// First connect: accept and let the caller record it.
+			return nil
+		}
+		seen := gossh.FingerprintSHA256(key)
+		if seen != known {
+			return fmt.Errorf("%w: recorded %s, server presented %s", ErrHostKeyChanged, known, seen)
+		}
+		return nil
+	}
 }

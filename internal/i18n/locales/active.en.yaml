@@ -87,6 +87,7 @@ TerminalSSHHandshakeFailed: SSH handshake failed (not an SSH service, or the net
 TerminalSSHSessionEnded: This SSH session has ended
 TerminalSSHSessionFailed: Could not create the SSH session
 TerminalSSHSessionLimit: Terminal session limit reached
+TerminalSSHHostKeyChanged: This machine's host fingerprint has changed — please confirm
 Unauthorized: unauthorized
 InvalidPath: invalid path
 PathTraversal: path traversal detected

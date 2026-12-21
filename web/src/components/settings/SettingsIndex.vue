@@ -96,6 +96,7 @@ import {
   MonitorSmartphone,
   Sparkles,
   Wrench,
+  ArrowLeftRight,
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsCard from './SettingsCard.vue'
@@ -152,6 +153,7 @@ const CATEGORY_ICONS: Record<string, Component> = {
   rag: Brain,
   notification: Bell,
   usageMeter: Gauge,
+  sshConnections: ArrowLeftRight,
   client: MonitorSmartphone,
   tools: Wrench,
   debug: Bug,

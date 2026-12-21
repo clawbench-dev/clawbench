@@ -10840,11 +10840,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [host, user, auth]
               properties:
+                connection_id:
+                  type: string
+                  description: |
+                    已保存的 SSH 连接 id。给了它就由服务端从 ssh_connections 取地址与凭据，
+                    其余 host/port/user/auth/password/private_key 字段忽略。
                 host:
                   type: string
-                  description: 目标主机名或 IP
+                  description: 目标主机名或 IP（临时连接时必填）
                 port:
                   type: integer
                   description: 目标端口，缺省 22
@@ -10865,16 +10869,188 @@ paths:
                 rows:
                   type: integer
                   description: 初始 PTY 行数
+                accept_new_host_key:
+                  type: boolean
+                  description: |
+                    用户确认接受了变更后的主机指纹（配合 accept_host_key_fingerprint）。
+                    仅对已保存连接有意义：接受时把该指纹写回记录再继续连接。
+                accept_host_key_fingerprint:
+                  type: string
+                  description: 用户确认的那个指纹；必须等于服务端现在呈现的，否则拒绝
       responses:
         "200":
           description: |
-            `{ok: true, sessionId, kind: "ssh"}` 或 `{ok: false, errcode, msgKey, error}`；
+            `{ok: true, sessionId, kind: "ssh", connection_id?, host_key?}` 或
+            `{ok: false, errcode, msgKey, error, seen_host_key?, recorded_host_key?}`；
             errcode 取值 `ssh_unreachable` / `ssh_auth_failed` / `ssh_key_invalid` /
-            `ssh_handshake_failed` / `ssh_session_ended` / `ssh_session_failed` / `session_limit`。
+            `ssh_handshake_failed` / `ssh_host_key_changed` / `ssh_session_ended` /
+            `ssh_session_failed` / `session_limit`。
         "400":
           description: 请求体不合法（缺主机、用户名或凭据）
         "503":
           description: 终端功能已关闭
+
+  /api/ssh-connections:
+    get:
+      tags: [Terminal]
+      summary: 列出已保存的 SSH 连接
+      description: |
+        安装实例全局的记录（**没有项目作用域**）：一个保存好的 SSH 目标在任何项目都能用。
+        凭据只报 `has_secret`，不回显本体。
+      operationId: sshConnectionsList
+      responses:
+        "200":
+          description: "`{ items: [ {id, name, host, port, username, auth, has_secret, identity_file?, host_key?, last_connected_at?, created_at?} ] }`"
+    post:
+      tags: [Terminal]
+      summary: 新建一条已保存的 SSH 连接
+      description: |
+        凭据（`password` 或 `private_key`，取决于 `auth`）写进 secretstore 加密库，接口只写不回显；
+        也可以用 `identity_file` 指一个服务端上的私钥文件路径（导入 `~/.ssh/config` 时会带这个）。
+      operationId: sshConnectionsCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, host, username]
+              properties:
+                name: { type: string }
+                host: { type: string }
+                port: { type: integer, description: 缺省 22 }
+                username: { type: string }
+                auth: { type: string, enum: [password, key], description: 缺省 password }
+                password: { type: string }
+                private_key: { type: string }
+                identity_file: { type: string }
+      responses:
+        "201":
+          description: "`{ ok: true, connection }`"
+        "400":
+          description: 字段不合法（缺名称/主机/用户名，或既没有凭据也没有 identity_file）
+
+  /api/ssh-connections/{id}:
+    patch:
+      tags: [Terminal]
+      summary: 修改一条已保存的 SSH 连接
+      description: 省略的字段保持原值；给了凭据就替换旧的，不给就不动。
+      operationId: sshConnectionsUpdate
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: "`{ ok: true, connection }`"
+        "404":
+          description: 连接不存在
+    delete:
+      tags: [Terminal]
+      summary: 删除一条已保存的 SSH 连接（连同加密保存的凭据）
+      operationId: sshConnectionsDelete
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: "`{ ok: true }`"
+        "404":
+          description: 连接不存在
+
+  /api/ssh-connections/{id}/test:
+    post:
+      tags: [Terminal]
+      summary: 测试一条已保存的 SSH 连接
+      description: |
+        握手 + 认证 + 开一个 shell 再关掉：不建终端会话、不开标签，
+        也**不记录**主机指纹（测试不等于信任）。错误码与连接时相同。
+      operationId: sshConnectionsTest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: "`{ ok, errcode?, msgKey?, error?, seen_host_key?, recorded_host_key? }`"
+        "404":
+          description: 连接不存在
+
+  /api/ssh-connections/{id}/trust-new-host-key:
+    post:
+      tags: [Terminal]
+      summary: 接受变更后的主机指纹
+      description: |
+        用户在「主机指纹变了」的提示里确认之后调用：把服务端现在呈现的指纹写回记录。
+        请求体里的 `fingerprint` 必须等于服务端此刻呈现的，否则 409（避免一次过期确认盖掉别人的记录）。
+      operationId: sshConnectionsTrustNewHostKey
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fingerprint]
+              properties:
+                fingerprint: { type: string }
+      responses:
+        "200":
+          description: "`{ ok: true, host_key }`"
+        "409":
+          description: 服务端现在呈现的指纹与请求里确认的不一致
+
+  /api/ssh-connections/import-preview:
+    get:
+      tags: [Terminal]
+      summary: 预览服务端 ~/.ssh/config 里可导入的主机
+      description: |
+        读**服务端机器**上的 `~/.ssh/config`（可用环境变量 `CLAWBENCH_SSH_CONFIG` 覆盖路径），
+        只取 Host / HostName / Port / User / IdentityFile；`ProxyJump` / `ProxyCommand` /
+        `LocalForward` 等一律忽略。`Host *` 这类通配块跳过。不落库，只让用户勾选。
+      operationId: sshConnectionsImportPreview
+      responses:
+        "200":
+          description: "`{ items: [ {host, hostname, port, user, identity_file} ], path }`"
+
+  /api/ssh-connections/import:
+    post:
+      tags: [Terminal]
+      summary: 导入用户勾选的 ~/.ssh/config 条目
+      description: |
+        只导入勾选的条目，名字已被占用的跳过（不覆盖已有记录）。
+        带 `identity_file` 的记引用路径（连接时由服务端读该文件）；没有私钥路径的按
+        密码认证导入、凭据待补（可以之后在编辑表单里填）。
+      operationId: sshConnectionsImport
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      host: { type: string }
+                      hostname: { type: string }
+                      port: { type: integer }
+                      user: { type: string }
+                      identity_file: { type: string }
+      responses:
+        "200":
+          description: "`{ ok: true, imported, skipped }`"
 
   /api/terminal/ws:
     get:

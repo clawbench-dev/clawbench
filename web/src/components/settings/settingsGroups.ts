@@ -39,6 +39,9 @@ const DOCK_MODULE_CATEGORY_IDS = [
   'sessions',
   'rag',
   ...DOCK_SETTINGS_PAGES.filter((page) => page.group === 'dockModules').map((page) => page.categoryId),
+  // SSH 连接：紧跟在各插件设置页之后（终端插件在派生列表里），是终端配置的
+  // 配套一页 —— 不把它做成插件页是因为它不是独立功能（没有 dock 页签）。
+  'sshConnections',
   'notification',
   'usageMeter',
 ]

@@ -30,7 +30,7 @@ func Register(port int) {
 			mgr := GetTerminalManager()
 			return mgr != nil && mgr.IsPlatformSupported()
 		},
-		APIPrefixes:  []string{"/api/terminal/"},
+		APIPrefixes:  []string{"/api/terminal/", "/api/ssh-connections"},
 		MountRoutes:  MountTerminalRoutes,
 		ConfigFields: config.Fields("terminal"),
 		// 状态端点是只读能力探测，关闭时**必须**放行：前端靠它区分"功能关了"

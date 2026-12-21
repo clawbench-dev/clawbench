@@ -667,3 +667,32 @@ CREATE TABLE IF NOT EXISTS secrets (
 	updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 `
+
+// SSHConnectionsDDL stores saved SSH targets for the terminal's SSH tabs
+// (docs/plans/2026-12-21-ssh-terminal-anywhere-design.md §6).
+//
+// Installation-wide on purpose: there is no project_id. A saved connection is
+// reusable from any project, like device/network records — unlike
+// device_services, which are scoped to a project.
+//
+// Credentials are NOT stored here: secret_ref names an entry in the
+// secretstore vault (AES-GCM), the same treatment as model-provider keys.
+// host_key holds the TOFU fingerprint recorded on the first successful
+// connect; an empty value means "never connected, trust on first use".
+const SSHConnectionsDDL = `
+CREATE TABLE IF NOT EXISTS ssh_connections (
+	id                 TEXT PRIMARY KEY,
+	name               TEXT NOT NULL,
+	host               TEXT NOT NULL,
+	port               INTEGER NOT NULL DEFAULT 22,
+	username           TEXT NOT NULL,
+	auth               TEXT NOT NULL DEFAULT 'password',
+	secret_ref         TEXT NOT NULL DEFAULT '',
+	identity_file      TEXT NOT NULL DEFAULT '',
+	host_key           TEXT NOT NULL DEFAULT '',
+	last_connected_at  DATETIME,
+	created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_ssh_connections_name ON ssh_connections(name);
+`

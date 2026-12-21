@@ -57,6 +57,11 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	require.NoError(t, err)
 	_, err = store.WriteExec(terminalExtraDDL)
 	require.NoError(t, err)
+	// Saved SSH connections + the credential vault their secrets live in.
+	_, err = store.WriteExec(dbschema.SSHConnectionsDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(dbschema.SecretsDDL)
+	require.NoError(t, err)
 
 	return env, teardown
 }

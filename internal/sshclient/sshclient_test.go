@@ -25,11 +25,15 @@ type testServer struct {
 
 	mu       sync.Mutex
 	lastSize [2]int // rows, cols from the last window-change
+	// fingerprint is the SHA256 fingerprint of this server's host key, in the
+	// ssh.FingerprintSHA256 form the TOFU tests compare against.
+	fingerprint string
 }
 
 func newTestServer(t *testing.T, password string, clientKey gossh.PublicKey) *testServer {
 	t.Helper()
 	hostKey := mustSigner(t)
+	fingerprint := gossh.FingerprintSHA256(hostKey.PublicKey())
 
 	cfg := &gossh.ServerConfig{
 		PasswordCallback: func(c gossh.ConnMetadata, pw []byte) (*gossh.Permissions, error) {
@@ -53,7 +57,7 @@ func newTestServer(t *testing.T, password string, clientKey gossh.PublicKey) *te
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	s := &testServer{addr: ln.Addr().String(), listener: ln}
+	s := &testServer{addr: ln.Addr().String(), listener: ln, fingerprint: fingerprint}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -310,4 +314,72 @@ func splitHostPort(t *testing.T, addr string) (string, int) {
 		port = port*10 + int(c-'0')
 	}
 	return h, port
+}
+
+// ---------- TOFU ----------
+
+func TestTOFU_EmptyKnownAcceptsAndReportsTheSeenKey(t *testing.T) {
+	srv := newTestServer(t, "secret", nil)
+	host, port := srv.hostPort()
+
+	var seen string
+	shell, err := Dial(Config{
+		Host: host, Port: port, User: "dev", Password: "secret",
+		HostKeyCallback: TOFU(""),            // first connect: nothing recorded yet
+		SeenHostKey:     func(fp string) { seen = fp },
+	})
+	if err != nil {
+		t.Fatalf("Dial with a first-time TOFU callback: %v", err)
+	}
+	defer shell.Close()
+
+	if seen != srv.fingerprint {
+		t.Errorf("SeenHostKey reported %q, want %q", seen, srv.fingerprint)
+	}
+}
+
+func TestTOFU_RecordedFingerprintMatchingAccepts(t *testing.T) {
+	srv := newTestServer(t, "secret", nil)
+	host, port := srv.hostPort()
+
+	shell, err := Dial(Config{
+		Host: host, Port: port, User: "dev", Password: "secret",
+		HostKeyCallback: TOFU(srv.fingerprint),
+	})
+	if err != nil {
+		t.Fatalf("Dial with the recorded fingerprint: %v", err)
+	}
+	defer shell.Close()
+}
+
+func TestTOFU_ChangedFingerprintIsRejected(t *testing.T) {
+	srv := newTestServer(t, "secret", nil)
+	host, port := srv.hostPort()
+
+	var seen string
+	_, err := Dial(Config{
+		Host: host, Port: port, User: "dev", Password: "secret",
+		HostKeyCallback: TOFU("SHA256:somethingelse"),
+		SeenHostKey:     func(fp string) { seen = fp },
+	})
+	if !errors.Is(err, ErrHostKeyChanged) {
+		t.Fatalf("want ErrHostKeyChanged, got %v", err)
+	}
+	// The fingerprint is reported even on rejection — the UI shows both the
+	// recorded and the presented value to explain the mismatch.
+	if seen != srv.fingerprint {
+		t.Errorf("SeenHostKey on rejection = %q, want %q", seen, srv.fingerprint)
+	}
+}
+
+func TestNilHostKeyCallbackStillAcceptsAnyKey(t *testing.T) {
+	// The "connect once, don't save" path keeps working: nil callback accepts.
+	srv := newTestServer(t, "secret", nil)
+	host, port := srv.hostPort()
+
+	shell, err := Dial(Config{Host: host, Port: port, User: "dev", Password: "secret"})
+	if err != nil {
+		t.Fatalf("Dial with nil HostKeyCallback: %v", err)
+	}
+	defer shell.Close()
 }

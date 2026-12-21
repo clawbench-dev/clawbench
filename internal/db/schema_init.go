@@ -1606,6 +1606,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create secrets table: %w", err)
 	}
 
+	// Saved SSH connections for the terminal's SSH tabs (installation-wide, no
+	// project scope). Credentials live in the secretstore vault, not here.
+	if _, err := store.WriteExec(dbschema.SSHConnectionsDDL); err != nil {
+		return fmt.Errorf("failed to create ssh_connections table: %w", err)
+	}
+
 	// Schema migrations: add columns that may not exist in older databases.
 	// NOTE: Migration reads go through store.ReadDB(); the read pool is opened by
 	// store.Open before any migration runs, so reads here see the write pool's

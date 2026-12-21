@@ -26,6 +26,9 @@ import (
 type sshStubServer struct {
 	addr string
 	port int
+	// fingerprint is the SHA256 fingerprint of this stub's host key, in the
+	// ssh.FingerprintSHA256 form the TOFU tests record and compare.
+	fingerprint string
 }
 
 func newSSHStubServer(t *testing.T, password string) *sshStubServer {
@@ -34,6 +37,7 @@ func newSSHStubServer(t *testing.T, password string) *sshStubServer {
 	require.NoError(t, err)
 	signer, err := gossh.NewSignerFromKey(key)
 	require.NoError(t, err)
+	fingerprint := gossh.FingerprintSHA256(signer.PublicKey())
 
 	cfg := &gossh.ServerConfig{
 		PasswordCallback: func(_ gossh.ConnMetadata, pw []byte) (*gossh.Permissions, error) {
@@ -85,7 +89,7 @@ func newSSHStubServer(t *testing.T, password string) *sshStubServer {
 		port = port*10 + int(c-'0')
 	}
 	_ = h
-	return &sshStubServer{addr: ln.Addr().String(), port: port}
+	return &sshStubServer{addr: ln.Addr().String(), port: port, fingerprint: fingerprint}
 }
 
 func (s *sshStubServer) host() string {
