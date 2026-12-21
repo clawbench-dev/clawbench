@@ -319,12 +319,28 @@ func DeleteDeviceService(projectID int64, serviceID string) error {
 	return nil
 }
 
+// validTargetHost reports whether host is an acceptable registered target.
+//
+// Private LAN addresses ARE allowed — reaching a device inside a private
+// network is the whole point of a connector. What is refused is the address
+// class that turns "reach my service" into "reach the machine I am running on
+// or the cloud metadata endpoint":
+//
+//   - loopback (127.0.0.0/8, ::1): the device itself, or the server's own
+//     services if the device is the server host;
+//   - link-local (169.254.0.0/16, fe80::/10): includes the cloud metadata
+//     address 169.254.169.254;
+//   - unspecified (0.0.0.0, ::) and multicast;
+//   - the literal name "localhost" (and *.localhost) — the same thing by name.
+//
+// IPv4-mapped IPv6 (::ffff:127.0.0.1) is normalised by net.ParseIP's To4()
+// view before the checks, so it cannot be used to slip a loopback past them.
 func validTargetHost(host string) bool {
 	if host == "" || strings.ContainsAny(host, " /\\?#@") || strings.Contains(host, "\x00") {
 		return false
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		return !ip.IsUnspecified() && !ip.IsMulticast()
+		return targetIPAllowed(ip)
 	}
 	if strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
 		return false
@@ -333,6 +349,21 @@ func validTargetHost(host string) bool {
 		if !(r == '-' || r == '.' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
 			return false
 		}
+	}
+	lower := strings.ToLower(host)
+	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") {
+		return false
+	}
+	return true
+}
+
+// targetIPAllowed is the IP-level half of validTargetHost.
+func targetIPAllowed(ip net.IP) bool {
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	if ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return false
 	}
 	return true
 }
@@ -480,10 +511,13 @@ func RecordConnectionEvent(ev ConnectionEvent) error {
 	if !connectionEventActions[ev.Action] {
 		return ErrInvalid
 	}
-	detail := ev.Detail
-	if len(detail) > 500 {
-		detail = detail[:500]
+	// Truncate by runes, not bytes: a byte slice in the middle of a multi-byte
+	// character leaves invalid UTF-8 in the audit table (and the detail is
+	// usually Chinese, 3 bytes per character).
+	if runes := []rune(ev.Detail); len(runes) > 500 {
+		ev.Detail = string(runes[:500])
 	}
+	detail := ev.Detail
 	_, err := store.WriteExec(`INSERT INTO device_connection_events
 		(project_id, device_id, service_id, action, actor, ok, detail)
 		VALUES(?, ?, ?, ?, ?, ?, ?)`,
@@ -510,12 +544,17 @@ func ListConnectionEventsFor(projectID int64, deviceID string, limit int) ([]Con
 	if limit > 200 {
 		limit = 200
 	}
+	// A project sees its own rows plus the installation-wide ones (project_id=0).
+	// The filter is written WITHOUT the "? = 0 means no filter" shortcut: with
+	// projectID == 0 that shortcut matched every row, so a caller with a zero
+	// project id (a global-scope request) would have read every project's audit
+	// log. projectID 0 now means "installation-wide rows only".
 	rows, err := store.ReadDB().Query(`SELECT id, project_id, device_id, service_id, action, actor, ok,
 		COALESCE(detail, ''), created_at
 		FROM device_connection_events
-		WHERE (? = 0 OR project_id = ? OR project_id = 0)
+		WHERE (project_id = ? OR project_id = 0)
 		  AND (? = '' OR device_id = ?)
-		ORDER BY id DESC LIMIT ?`, projectID, projectID, deviceID, deviceID, limit)
+		ORDER BY id DESC LIMIT ?`, projectID, deviceID, deviceID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list connection events: %w", err)
 	}

@@ -33,7 +33,7 @@
 
 ## 指定设备的操作
 
-- `POST /api/connections/test`：需要 `device_id` + `service_id`，在**当前项目**校验服务属于该设备且已启用。设备在线时经它的通道派发 `probe`，响应里 `via: "device"`；设备离线时才退回服务端自己拨目标端口，响应 `via: "server"`。`error` 来自设备（例如「目标端口不可达」）。
+- `POST /api/connections/test`：需要 `device_id` + `service_id`，在**当前项目**校验服务属于该设备且已启用。探测**始终由该设备执行**（经它的通道派发 `probe`，响应里 `via: "device"`）；设备离线返回 **409**。**没有服务端自己拨号的后退**——那会把一个只要求登录、不弹确认的端点变成服务端的内网端口扫描器。`error` 来自设备（例如「目标端口不可达」）。
 - `POST /api/connections/scan`：只向**指定设备**派发 `scan`；设备不在线返回 409，设备不具备 `lan_scan` 能力返回 400。扫描进行中再次请求返回 409（`deviceaccess.ScanGate`：全局最多 1 轮、每设备最多 1 轮），不叠加第二轮 256 并发探测。设备端（连接器用 `lanscan.ValidateCIDR`，安卓用 `LanScan`，桌面用 `resolveScanCidr`）只扫本机网卡所在网段，越界网段被拒。结果只是候选，**不自动落库**，由用户点选后才登记为服务。
 - 列表/测试/扫描/流都不构成授权：每次请求都重新检查项目范围、设备存在、已登记服务与能力位（`/api/connections/test` 要 `tcp_probe`，`/api/connections/stream` 要 `tcp_stream`，`/api/connections/scan` 要 `lan_scan`；设备不具备所需能力返回 400 `ConnectionDeviceLacksCapability`）。配对时 `tcp_stream` 只发给连接器（当前唯一实现流帧的设备类型），原生客户端暂只发 `tcp_probe` + `lan_scan`。
 
@@ -63,7 +63,7 @@
 ## 审计
 
 - 被审计的动作：`probe`（`/api/connections/test`）、`scan`（`/api/connections/scan`）、`pair`（`/api/connections/pair`）、`revoke`（`DELETE /api/connections/devices`）、`connect` / `disconnect`（设备命令通道建立/关闭，即设备上线/下线）、`stream`（`/api/connections/stream` 通过设备打开到已登记服务的数据流）。动作是闭合集合，未知值直接拒绝而不是入库。
-- 每条记录含：动作、操作者（带 `X-ClawBench-MCP-Token` 的记为 `mcp`，浏览器点击记为 `user`，设备自助配对与通道上下线记为 `device`）、设备 ID、服务 ID（若有）、结果（`ok`）、一句详情（探测来源 `via=device|server`、扫描的 `subnet=…; devices=N`、配对的 `kind=…`、上下线的 `kind=…; generation=N` 等）与时间。**不记录任何凭据或连接内容**（测试钉住响应里不含一次性凭据）。
+- 每条记录含：动作、操作者（带 `X-ClawBench-MCP-Token` 的记为 `mcp`，浏览器点击记为 `user`，设备自助配对与通道上下线记为 `device`）、设备 ID、服务 ID（若有）、结果（`ok`）、一句详情（探测来源 `via=device`、扫描的 `subnet=…; devices=N`、配对的 `kind=…`、上下线的 `kind=…; generation=N` 等）与时间。**不记录任何凭据或连接内容**（测试钉住响应里不含一次性凭据）。
 - 读取：`GET /api/connections/events?limit=N[&device_id=…]`（当前项目行 + `project_id=0` 的安装实例级行，按时间倒序，`limit` 上限 200）。带 `device_id` 时只返回那台设备自己的记录（面板按设备看历史用）；空值等于不过滤。
 - 保留期：`deviceaccess.PruneConnectionEvents(retentionDays)` 删除超过窗口（默认 `ConnectionEventRetentionDays = 365` 天）的行；比较用 SQLite 自己的 `datetime()`，避免 `YYYY-MM-DDTHH:MM:SSZ`（RFC3339 文本）与 `YYYY-MM-DD HH:MM:SS` 混比时 `'T'` 排在 `' '` 之后一整天。服务器 60 秒的 housekeeping 循环每轮调 `deviceaccess.MaybePruneConnectionEvents()`（内部节流：6 小时最多一次）。
 - 写审计是尽力而为：写失败只记日志，不让被审计的动作失败。

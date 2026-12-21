@@ -58,17 +58,24 @@ func normalizePairingCode(code string) string {
 	return code
 }
 
-// Create issues a code formatted XXXX-XXXX.
+// Create issues a code formatted XXXX-XXXX-XXXX-XXXX (8 random bytes = 64
+// bits of entropy).
+//
+// The first release used 4 bytes (32 bits): /api/connections/pair is PUBLIC and
+// had no rate limit, so 4 bytes was brute-forceable inside the 10-minute window
+// — and guessing one grants a device credential that can probe the LAN and open
+// streams. 8 bytes puts the guess space out of reach while still being typed
+// by a human; normalizePairingCode accepts it with or without dashes/spaces.
 func (p *PairingStore) Create(networkID string) (string, time.Time, error) {
 	if networkID == "" {
 		return "", time.Time{}, ErrInvalid
 	}
-	var raw [4]byte
+	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", time.Time{}, err
 	}
 	normalized := strings.ToUpper(hex.EncodeToString(raw[:]))
-	code := normalized[:4] + "-" + normalized[4:]
+	code := normalized[:4] + "-" + normalized[4:8] + "-" + normalized[8:12] + "-" + normalized[12:16]
 	expires := p.now().Add(pairingTTL)
 	p.mu.Lock()
 	p.entries[normalized] = pairingEntry{networkID: networkID, expires: expires}

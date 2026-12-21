@@ -169,7 +169,7 @@ func toolsConnections(srv *mcp.Server, gw *Gateway) {
 
 	addTool(srv, &mcp.Tool{
 		Name:        "test_device_service",
-		Description: "Test TCP reachability of one registered SSH endpoint. Both device_id and service_id are required and rechecked in the current project. When that device has a live command channel the probe runs on the device itself (via=device); otherwise the server dials the stored endpoint (via=server). The reply says which one ran, and never claims the device performed a server-side probe. This does not execute remote commands.",
+		Description: "Test TCP reachability of one registered SSH endpoint. Both device_id and service_id are required and rechecked in the current project. The probe runs ON that device (via=device); an offline device is an error, never a server-side dial. This does not execute remote commands.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args testDeviceServiceArgs) (*mcp.CallToolResult, any, error) {
 		if args.DeviceID == "" || args.ServiceID == "" {
 			return nil, nil, fmt.Errorf("device_id 和 service_id 都必填")

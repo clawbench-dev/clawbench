@@ -286,7 +286,7 @@
 - **设备资源底座**：`device_networks` / `connection_devices` / `device_services`（服务按项目隔离）、稳定设备 ID、一次性 256-bit Bearer 凭据（仅存 SHA-256）、撤销 generation、心跳时间戳。在线状态以「存在已认证的命令通道」为准（心跳只记录最近联系）。
 - **指定设备命令通道**：`/api/connections/device/ws`（Bearer 认证）注册到 broker；命令只发给该设备当前连接代次，重连取代旧连接，旧代次无法回包；撤销设备时立即断开活动通道。
 - **一次性配对**：`/api/connections/pairing-codes`（登录态）签发 10 分钟单次码，`/api/connections/pair`（公开，凭码即凭证）换设备身份与凭据，码消费即作废。
-- **指定设备探测**：`POST /api/connections/test` 在设备在线时经该设备 WS 派发 `probe`，由设备自己拨目标端口；设备离线时才退回服务端探测并在响应里用 `via` 标明来源。
+- **指定设备探测**：`POST /api/connections/test` 经该设备 WS 派发 `probe`，由设备自己拨目标端口；设备离线返回 409（**不再退回服务端拨号**，见 review 修正）。
 - **指定设备扫描**：`POST /api/connections/scan` 只向指定设备派发 `scan`，设备用 `lanscan.ValidateCIDR` 校验网段是否属于本机网卡；不改派其他在线客户端。
 - **连接器程序（Linux x86_64）**：`cmd/connector`（`pair` / `run` / `status` / `unpair` / `fingerprint`），仅处理 `probe` 与 `scan` 两种命令，凭据存 `~/.clawbench-connector/config.json`（0600，可用 `CLAWBENCH_CONNECTOR_CONFIG` 改路径）；收到 401 或证书指纹不符立即停止重连并提示重新配对。
 - **自签名 HTTPS 指纹固定**：`GET /api/config/tls` 新增 `fingerprint`（叶证书 SHA-256，冒号大写）；`connector fingerprint --server https://…` 读取并打印，用户与设置页显示的指纹核对后用 `pair --fingerprint` 固定；之后 HTTP 与 WS 握手都按该指纹校验，不符返回 `errFingerprintMismatch` 并停止重连。未给指纹时按系统根证书正常校验（自签名会被拒绝，不静默信任）。
@@ -315,7 +315,7 @@
 - 鸿蒙：`node --test harmony/tests/lan-scan.test.mjs harmony/tests/device-channel.test.mjs`（静态守卫）；
 - 桌面：`npx vitest run desktop/src/main/i18nGuard.test.ts desktop/src/main/lanScan.test.ts`；
 - `git diff --check`；
-- **真实端到端**（临时数据目录 + 独立端口）：创建网络 → 生成一次性配对码 → 真实连接器 `pair` → `run` 建立通道（列表 `online=true`）→ 登记服务 → `test` 返回 `via: "device"` 且可达 → 关掉目标端口后返回 `reachable:false`（由设备上报）→ 越界网段扫描被连接器拒绝 → 连接器自身网段扫描返回候选 → 停连接器后设备离线、扫描 409、`test` 回退服务端并标 `via:"server"` → 撤销设备后通道立即断开、凭据被拒、连接器停止重试 → 下载页/发行清单/下载文件 SHA256 与磁盘一致。
+- **真实端到端**（临时数据目录 + 独立端口）：创建网络 → 生成一次性配对码 → 真实连接器 `pair` → `run` 建立通道（列表 `online=true`）→ 登记服务 → `test` 返回 `via: "device"` 且可达 → 关掉目标端口后返回 `reachable:false`（由设备上报）→ 越界网段扫描被连接器拒绝 → 连接器自身网段扫描返回候选 → 停连接器后设备离线、扫描 409、`test` 也 409（不再由服务端代拨） → 撤销设备后通道立即断开、凭据被拒、连接器停止重试 → 下载页/发行清单/下载文件 SHA256 与磁盘一致。
 
 尚未完成（不宣称 MVP 已交付）：
 

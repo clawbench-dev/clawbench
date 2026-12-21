@@ -86,12 +86,34 @@ func (s *streams) write(f streamFrame) error {
 	return s.send(f)
 }
 
+// maxConnectorStreams caps how many streams this connector will hold open at
+// once. The server already caps per-device streams (16); this is the device-side
+// backstop, so a misbehaving or hostile server cannot make the connector open
+// an unbounded number of sockets/goroutines.
+const maxConnectorStreams = 32
+
 // handleOpen dials the endpoint and starts the device → server pump.
 func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
 	if f.Host == "" || f.Port <= 0 || f.Port > 65535 {
 		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "invalid target"})
 		return
 	}
+	// Refuse when at the cap, and drop an existing stream with the same id first
+	// (a reused id would otherwise overwrite the map entry and leak its socket).
+	s.mu.Lock()
+	if prev, dup := s.open[f.StreamID]; dup {
+		delete(s.open, f.StreamID)
+		s.mu.Unlock()
+		prev.close()
+		s.mu.Lock()
+	}
+	if len(s.open) >= maxConnectorStreams {
+		s.mu.Unlock()
+		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "too many open streams"})
+		return
+	}
+	s.mu.Unlock()
+
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	raw, err := (&netDialer{}).DialContext(dctx, "tcp", net.JoinHostPort(f.Host, fmt.Sprintf("%d", f.Port)))
@@ -132,6 +154,11 @@ func (s *streams) pump(id string, cs *connStream) {
 }
 
 // handleData writes caller bytes to the dialed socket.
+//
+// The write is bounded by a deadline: this runs on the device's single
+// WebSocket read loop, so a target that stops reading must not freeze
+// probe/scan and every other stream on this connector. A timed-out write fails
+// the stream instead.
 func (s *streams) handleData(f streamFrame) {
 	s.mu.Lock()
 	cs := s.open[f.StreamID]
@@ -139,6 +166,7 @@ func (s *streams) handleData(f streamFrame) {
 	if cs == nil {
 		return
 	}
+	_ = cs.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if _, err := cs.conn.Write(f.Data); err != nil {
 		_ = s.write(streamFrame{Type: "stream_close", StreamID: f.StreamID})
 		s.drop(f.StreamID)

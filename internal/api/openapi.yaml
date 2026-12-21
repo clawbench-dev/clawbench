@@ -14866,8 +14866,8 @@ paths:
   /api/connections/test:
     post:
       tags: [Connections]
-      summary: 从服务端测试设备服务 TCP 连通性
-      description: 要求明确的 device_id 与当前项目内 service_id，服务端重查两者对应关系后，对已登记 SSH 端点做 3 秒 TCP connect。该测试从服务端发起，不声称由目标客户端设备执行。
+      summary: 由指定设备测试设备服务 TCP 连通性
+      description: 要求明确的 device_id 与当前项目内 service_id；服务端重查两者对应关系、设备未撤销与 tcp_probe 能力位后，经该设备的命令通道派发 probe，由设备自己对该已登记 SSH 端点做 3 秒 TCP connect（响应 via=device）。设备离线返回 409，不会退回服务端代拨（避免成为内网端口扫描器）。设备不具备 tcp_probe 返回 400 ConnectionDeviceLacksCapability。
       requestBody:
         required: true
         content:
@@ -14880,7 +14880,7 @@ paths:
                 service_id: { type: string }
       responses:
         "200":
-          description: TCP 连接结果
+          description: TCP 连接结果（via 恒为 device）
           content:
             application/json:
               schema:
@@ -14889,8 +14889,11 @@ paths:
                   device_id: { type: string }
                   service_id: { type: string }
                   reachable: { type: boolean }
+                  via: { type: string }
                   error: { type: string }
+        "400": { description: 设备不具备 tcp_probe 能力 }
         "404": { description: 服务不存在、不属于当前项目或未启用 }
+        "409": { description: 设备当前不在线 }
 
   /api/connections/pairing-codes:
     post:

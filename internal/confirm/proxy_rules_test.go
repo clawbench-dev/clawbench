@@ -26,6 +26,7 @@ func TestProxyConfirmRules(t *testing.T) {
 		{http.MethodDelete, "/api/proxy/ports", true, "删除端口映射"},
 		{http.MethodPost, "/api/proxy/lan-scan", true, "扫描局域网设备"},
 		{http.MethodPost, "/api/connections/services", true, "登记设备服务"},
+		{http.MethodPut, "/api/connections/services", true, "修改设备服务"},
 		{http.MethodDelete, "/api/connections/services", true, "删除设备服务"},
 		{http.MethodDelete, "/api/connections/devices", true, "撤销设备"},
 		{http.MethodPost, "/api/connections/scan", true, "扫描设备所在网络"},
@@ -33,7 +34,6 @@ func TestProxyConfirmRules(t *testing.T) {
 		{http.MethodGet, "/api/connections/networks", false, ""},
 		{http.MethodGet, "/api/connections/devices", false, ""},
 		{http.MethodGet, "/api/connections/services", false, ""},
-		{http.MethodPut, "/api/connections/services", false, ""},
 		{http.MethodPost, "/api/connections/test", false, ""},
 		// 新增 / 修改 / 启停映射不弹（可逆，改回来就行）。
 		{http.MethodPost, "/api/proxy/ports", false, ""},

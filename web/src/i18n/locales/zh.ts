@@ -3422,7 +3422,6 @@ export default {
     pairThisDevice: '配对并连接本机',
     pairCodeHelp: '点配对后，服务端会生成一次性短时码并由本机立即兑换，凭据只保存在本机主进程。',
     testedByDevice: '由该设备执行',
-    testedByServer: '由服务端执行（设备未连接）',
     reachable: 'TCP 可达',
     auditTitle: '最近操作',
     auditRefresh: '刷新操作记录',

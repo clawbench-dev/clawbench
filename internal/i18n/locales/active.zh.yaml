@@ -521,6 +521,10 @@ BrowserShuttingDown: 服务端正在退出，操作已取消
 LanScanNoClient: 没有在线的客户端。请让用户在桌面客户端或安卓客户端里打开 ClawBench 后再试
 LanScanTimeout: 等待客户端扫描超时。可以再试一次，或改在客户端界面上直接扫
 LanScanShuttingDown: 服务端正在退出，操作已取消
+LanScanNoInterface: "这台设备上没有可扫描的网卡"
+LanScanForeignSubnet: "这个网段不是执行设备网卡所在的网段"
+LanScanInvalidSubnet: "网段格式不对（要写成 192.168.1.0/24 这样）"
+LanScanOnlyIPv4: "只支持 IPv4 网段"
 ConnectionCredentialShownOnce: 此凭据只显示一次；请安全保存。
 ConnectionDeviceProbeFailed: 设备无法连接目标
 ConnectionProbeServerFailed: TCP 连接失败

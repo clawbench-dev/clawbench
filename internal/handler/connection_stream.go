@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -75,6 +76,10 @@ func ServeConnectionStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
+	// The caller's binary frames are relayed to the device as base64 JSON; a
+	// 32KiB caller chunk becomes ~43KB on the wire. Match the device channel's
+	// 1MiB cap so a normal chunk is never rejected as "message too big".
+	conn.SetReadLimit(1 << 20)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -141,6 +146,13 @@ func writeStreamErrorAndClose(conn *websocket.Conn, err error) {
 	default:
 		msg = err.Error()
 	}
-	_ = conn.Write(ctx, websocket.MessageText, []byte(`{"ok":false,"error":"`+msg+`"}`))
-	_ = conn.Close(websocket.StatusNormalClosure, msg)
+	payload, _ := json.Marshal(map[string]any{"ok": false, "error": msg})
+	_ = conn.Write(ctx, websocket.MessageText, payload)
+	// The close reason is capped at 123 bytes by the protocol; a longer one
+	// makes Close fail silently (and the peer then sees an abnormal close).
+	reason := msg
+	if len(reason) > 120 {
+		reason = reason[:120]
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, reason)
 }

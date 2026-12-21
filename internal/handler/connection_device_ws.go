@@ -81,6 +81,13 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
+	// coder/websocket caps a single read at 32KiB by default. A stream_data
+	// frame carries base64-encoded bytes (4/3 overhead), so a full 32KiB read
+	// on the device side arrives as ~43KB — over the default cap — and the
+	// library kills the WHOLE device channel with "message too big". Raise the
+	// limit to 1MiB (the same value the STT endpoints use) so a stream chunk
+	// can never take the command channel down with it.
+	conn.SetReadLimit(1 << 20)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -127,10 +134,10 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 		DeviceID: device.ID, Action: "connect", Actor: "device", OK: true,
 		Detail: fmt.Sprintf("kind=%s; generation=%d", device.Kind, device.Generation),
 	})
-	session := deviceaccess.DefaultBroker().Attach(device.ID, device.Generation, send)
-	// Stream frames (open/data/close) go over the same socket; installed right
-	// away so a stream opened the moment the device shows online has a sender.
-	session.SetStreamSender(streamSend)
+	// Stream frames (open/data/close) go over the same socket. The sender is
+	// handed to Attach so there is no window where the device reads as online
+	// but a stream still gets "device does not support streams".
+	session := deviceaccess.DefaultBroker().AttachWithStreamSender(device.ID, device.Generation, send, streamSend)
 	defer func() {
 		deviceaccess.DefaultBroker().Detach(session)
 		recordConnectionEvent(deviceaccess.ConnectionEvent{
@@ -187,9 +194,9 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 			case "stream_ready":
 				session.Resolve(deviceaccess.DeviceResult{ID: stream.StreamID, OK: stream.OK, Error: stream.Error})
 			case "stream_data":
-				deviceaccess.DefaultBroker().DeliverStreamData(stream.StreamID, stream.Data)
+				deviceaccess.DefaultBroker().DeliverStreamData(device.ID, stream.StreamID, stream.Data)
 			case "stream_close":
-				deviceaccess.DefaultBroker().CloseStreamFromDevice(stream.StreamID)
+				deviceaccess.DefaultBroker().CloseStreamFromDevice(device.ID, stream.StreamID)
 			}
 			continue
 		}

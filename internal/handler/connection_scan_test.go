@@ -1,18 +1,21 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"clawbench/internal/dbschema"
 	"clawbench/internal/deviceaccess"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,6 +84,7 @@ func TestConnectorDownloadPageIsPlainHTML(t *testing.T) {
 func TestConnectionPairConsumesCodeAndRejectsReuse(t *testing.T) {
 	cleanup := setupAgentTestEnv(t)
 	defer cleanup()
+	resetPairLimiterForTest()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
 	network, err := deviceaccess.CreateNetwork("Office")
@@ -118,6 +122,7 @@ func TestConnectionPairConsumesCodeAndRejectsReuse(t *testing.T) {
 func TestConnectionPairKeepsDeclaredKind(t *testing.T) {
 	cleanup := setupAgentTestEnv(t)
 	defer cleanup()
+	resetPairLimiterForTest()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
 	network, err := deviceaccess.CreateNetwork("Office")
@@ -284,6 +289,7 @@ func TestConnectorReleaseListsEveryPlatformThatHasAFile(t *testing.T) {
 func TestConnectionPairGrantsStreamOnlyToConnectors(t *testing.T) {
 	cleanup := setupAgentTestEnv(t)
 	defer cleanup()
+	resetPairLimiterForTest()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
 	network, err := deviceaccess.CreateNetwork("Office")
@@ -314,4 +320,50 @@ func TestConnectionPairGrantsStreamOnlyToConnectors(t *testing.T) {
 	require.NoError(t, json.Unmarshal(nativeResp.Body.Bytes(), &nativeOut))
 	assert.False(t, nativeOut.Device.HasCapability("tcp_stream"), "a native client has no stream frames yet")
 	assert.True(t, nativeOut.Device.HasCapability("lan_scan"))
+}
+
+// TestConnectionScanLocalizesDeviceError: the device reports scan errors in
+// neutral English (lanscan's own error text); the endpoint must not show that
+// raw to a Chinese user — it maps the known ones to the locale table.
+func TestConnectionScanLocalizesDeviceError(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	network, err := deviceaccess.CreateNetwork("Office")
+	require.NoError(t, err)
+	dev, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"lan_scan"})
+	require.NoError(t, err)
+	conn := dialDeviceWS(t, credential)
+	deadline := timeNowPlusSeconds(2)
+	for !deviceaccess.DefaultBroker().IsOnline(dev.ID) {
+		if timeNowAfter(deadline) {
+			t.Fatal("device session did not attach")
+		}
+		sleepMillis(5)
+	}
+	// Answer the scan with a foreign-subnet error (the connector's own wording).
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, data, rErr := conn.Read(ctx)
+		if rErr != nil {
+			return
+		}
+		var cmd struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(data, &cmd) != nil || cmd.ID == "" {
+			return
+		}
+		reply, _ := json.Marshal(map[string]any{
+			"id": cmd.ID, "ok": false,
+			"error": "subnet 10.9.9.0/24 is not one of this machine's interface subnets",
+		})
+		_ = conn.Write(ctx, websocket.MessageText, reply)
+	}()
+	res := callHandler(ServeConnectionScan, newRequest(t, http.MethodPost, "/api/connections/scan", map[string]any{"device_id": dev.ID}))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.NotContains(t, res.Body.String(), "is not one of this machine", "the raw English error must be localized")
+	waitDeviceGone(t, dev.ID, conn)
 }

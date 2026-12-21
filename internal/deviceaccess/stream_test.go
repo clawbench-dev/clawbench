@@ -43,13 +43,13 @@ func TestOpenStreamHandshakeAndData(t *testing.T) {
 	}
 	mu.Unlock()
 
-	if !b.DeliverStreamData(s.id, []byte("hello")) {
+	if !b.DeliverStreamData("dev-1", s.id, []byte("hello")) {
 		t.Fatal("deliver first chunk")
 	}
-	if !b.DeliverStreamData(s.id, []byte(" world")) {
+	if !b.DeliverStreamData("dev-1", s.id, []byte(" world")) {
 		t.Fatal("deliver second chunk")
 	}
-	b.CloseStreamFromDevice(s.id)
+	b.CloseStreamFromDevice("dev-1", s.id)
 
 	var got []byte
 	for {
@@ -206,8 +206,44 @@ func TestCloseStreamSendsCloseFrame(t *testing.T) {
 // is ignored, not an error.
 func TestStreamDataForUnknownIDIsDropped(t *testing.T) {
 	b := NewBroker()
-	if b.DeliverStreamData("ghost", []byte("x")) {
+	if b.DeliverStreamData("dev-1", "ghost", []byte("x")) {
 		t.Fatal("data for an unknown stream must be reported as undelivered")
 	}
-	b.CloseStreamFromDevice("ghost") // no panic
+	b.CloseStreamFromDevice("dev-1", "ghost") // no panic
+}
+
+// TestStreamIsBoundToItsOwningDevice: a stream belongs to the device that
+// opened it — another device cannot inject bytes into it or close it.
+func TestStreamIsBoundToItsOwningDevice(t *testing.T) {
+	b := NewBroker()
+	var mu sync.Mutex
+	session := b.Attach("dev-1", 1, func(DeviceCommand) bool { return true })
+	defer b.Detach(session)
+	session.SetStreamSender(func(f StreamFrame) bool {
+		if f.Kind == "open" {
+			mu.Lock()
+			go session.Resolve(DeviceResult{ID: f.StreamID, OK: true})
+			mu.Unlock()
+		}
+		return true
+	})
+	s, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{ServiceID: "s", Host: "10.0.0.2", Port: 22}, 2*time.Second)
+	if err != nil {
+		t.Fatalf("OpenStream: %v", err)
+	}
+	defer b.CloseStream(s.ID())
+
+	// The owner can deliver; a different device cannot.
+	if b.DeliverStreamData("dev-2", s.ID(), []byte("injected")) {
+		t.Fatal("another device must not deliver into dev-1's stream")
+	}
+	b.CloseStreamFromDevice("dev-2", s.ID())
+	select {
+	case <-s.Done():
+		t.Fatal("another device must not be able to close dev-1's stream")
+	default:
+	}
+	if !b.DeliverStreamData("dev-1", s.ID(), []byte("ok")) {
+		t.Fatal("the owning device must be able to deliver")
+	}
 }

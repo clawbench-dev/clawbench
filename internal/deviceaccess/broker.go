@@ -146,10 +146,22 @@ func SetDefaultBrokerForTest(b *Broker) func() {
 // for the same device is detached (its pending commands fail). The supplied
 // send function writes one command to that connection and reports delivery.
 func (b *Broker) Attach(deviceID string, generation int64, send func(DeviceCommand) bool) *liveSession {
+	return b.AttachWithStreamSender(deviceID, generation, send, nil)
+}
+
+// AttachWithStreamSender is Attach plus the stream-frame sender, installed
+// BEFORE the session becomes visible.
+//
+// Setting the sender after Attach left a window in which IsOnline was true but
+// the sender was still nil: a stream requested in that window failed with
+// ErrUnsupportedCommand ("device does not support streams") for a device that
+// does. Passing it here closes the window.
+func (b *Broker) AttachWithStreamSender(deviceID string, generation int64, send func(DeviceCommand) bool, streamSend StreamSender) *liveSession {
 	s := &liveSession{
 		deviceID:   deviceID,
 		generation: generation,
 		send:       send,
+		streamSend: streamSend,
 		pending:    map[string]chan DeviceResult{},
 		done:       make(chan struct{}),
 	}
@@ -159,26 +171,36 @@ func (b *Broker) Attach(deviceID string, generation int64, send func(DeviceComma
 	if prev, ok := b.sessions[deviceID]; ok {
 		prev.close()
 	}
+	// Drop the superseded connection's streams BEFORE publishing the new
+	// session: removing them after would race a stream opened on the new
+	// connection in the window between the unlock and removeDevice.
+	b.streams.removeDevice(deviceID)
 	b.sessions[deviceID] = s
 	b.mu.Unlock()
-	// A superseded connection's streams are dead too: the old session can no
-	// longer answer, so any stream it carried must end here.
-	b.streams.removeDevice(deviceID)
 	return s
 }
 
 // Detach removes s if it is still the current session for its device.
+//
+// The streams are dropped ONLY when s was the current session: a superseded
+// connection's handler runs this defer after the new session has already
+// attached, and removing by device ID there would kill the new session's
+// live streams.
 func (b *Broker) Detach(s *liveSession) {
 	if s == nil {
 		return
 	}
 	b.mu.Lock()
+	wasCurrent := false
 	if cur, ok := b.sessions[s.deviceID]; ok && cur == s {
 		delete(b.sessions, s.deviceID)
+		wasCurrent = true
 	}
 	b.mu.Unlock()
 	s.close()
-	b.streams.removeDevice(s.deviceID)
+	if wasCurrent {
+		b.streams.removeDevice(s.deviceID)
+	}
 }
 
 // Disconnect closes the live session for deviceID, if any. Used when a device

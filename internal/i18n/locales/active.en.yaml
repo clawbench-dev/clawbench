@@ -537,6 +537,10 @@ BrowserShuttingDown: the server is shutting down; the action was cancelled
 LanScanNoClient: no client is connected. Ask the user to open ClawBench in the desktop or Android client and try again
 LanScanTimeout: timed out waiting for the client to finish scanning. Try again, or scan directly from the client's own panel
 LanScanShuttingDown: the server is shutting down; the action was cancelled
+LanScanNoInterface: "The device has no scannable network interface"
+LanScanForeignSubnet: "That subnet is not one of the executing device's interface subnets"
+LanScanInvalidSubnet: "Invalid subnet (expected something like 192.168.1.0/24)"
+LanScanOnlyIPv4: "Only IPv4 subnets are supported"
 ConnectionCredentialShownOnce: This credential is shown only once; store it safely
 ConnectionDeviceProbeFailed: The device could not reach the target
 ConnectionProbeServerFailed: TCP connection failed

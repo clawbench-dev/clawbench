@@ -168,6 +168,12 @@ func (s *stream) finish() {
 
 // deliver hands bytes from the device to the reader. Returns false when the
 // stream is already finished (the caller should stop reading).
+//
+// It NEVER blocks: it runs on the device's single WebSocket read loop, and a
+// caller that stops reading (a slow browser) must not freeze probe/scan and
+// every other stream on that device. When the buffer is full the stream is
+// failed instead — the reader sees the end, the caller closes it, and the
+// device is told to drop its dialed socket.
 func (s *stream) deliver(b []byte) bool {
 	select {
 	case <-s.deviceClosed:
@@ -178,6 +184,10 @@ func (s *stream) deliver(b []byte) bool {
 	case s.fromDevice <- b:
 		return true
 	case <-s.deviceClosed:
+		return false
+	default:
+		// Buffer full: fail the stream rather than blocking the read loop.
+		s.finish()
 		return false
 	}
 }
@@ -281,12 +291,22 @@ func (b *Broker) OpenStream(ctx context.Context, deviceID string, cmd StreamComm
 		return nil, ErrDeviceOffline
 	}
 
+	// abandon forgets the stream and tells the device to drop its dialed socket.
+	// A timeout/cancel can happen AFTER the device already dialed (stream_ready
+	// in flight), and without this close the device would keep the socket and
+	// its pump goroutine alive for a stream the server no longer tracks.
+	abandon := func() {
+		b.streams.remove(s.id)
+		s.finish()
+		send(StreamFrame{StreamID: cmd.StreamID, Kind: "close"})
+	}
+
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case res, ok := <-ready:
 		if !ok {
-			b.streams.remove(s.id)
+			abandon()
 			return nil, ErrDeviceOffline
 		}
 		if !res.OK {
@@ -298,13 +318,13 @@ func (b *Broker) OpenStream(ctx context.Context, deviceID string, cmd StreamComm
 		}
 		return s, nil
 	case <-timer.C:
-		b.streams.remove(s.id)
+		abandon()
 		return nil, ErrDispatchTimeout
 	case <-session.done:
-		b.streams.remove(s.id)
+		abandon()
 		return nil, ErrDeviceOffline
 	case <-ctx.Done():
-		b.streams.remove(s.id)
+		abandon()
 		return nil, ctx.Err()
 	}
 }
@@ -350,23 +370,25 @@ func (b *Broker) DeliverStreamToDevice(streamID string, data []byte) bool {
 	return send(StreamFrame{StreamID: streamID, Kind: "data", Data: data})
 }
 
-// DeliverStreamData feeds a device → server stream_data frame to its stream.
-// Returns false when no live stream carries that id (a late frame after the
-// stream ended is simply dropped).
-func (b *Broker) DeliverStreamData(streamID string, data []byte) bool {
+// DeliverStreamData feeds a device → server stream_data frame to its stream,
+// but only when the frame came from the device the stream belongs to. A stream
+// is bound to the device that opened it: a different device must not be able to
+// inject bytes into (or close) someone else's stream. Returns false when the
+// stream is unknown, owned by another device, or already finished.
+func (b *Broker) DeliverStreamData(deviceID, streamID string, data []byte) bool {
 	s := b.streams.get(streamID)
-	if s == nil {
+	if s == nil || s.deviceID != deviceID {
 		return false
 	}
 	return s.deliver(data)
 }
 
 // CloseStreamFromDevice marks the response direction complete: the device's
-// dialed socket closed. The stream stays in the table until the caller's Close
-// (so a Read drains what is buffered first).
-func (b *Broker) CloseStreamFromDevice(streamID string) {
+// dialed socket closed. Only the owning device may do this. The stream stays in
+// the table until the caller's Close (so a Read drains what is buffered first).
+func (b *Broker) CloseStreamFromDevice(deviceID, streamID string) {
 	s := b.streams.get(streamID)
-	if s == nil {
+	if s == nil || s.deviceID != deviceID {
 		return
 	}
 	s.finish()

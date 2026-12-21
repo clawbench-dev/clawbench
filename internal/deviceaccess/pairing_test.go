@@ -14,7 +14,8 @@ func TestPairingCodeSingleUseAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if len(code) != 9 || code[4] != '-' {
+	// XXXX-XXXX-XXXX-XXXX: 16 hex digits in 4 groups.
+	if len(code) != 19 || code[4] != '-' || code[9] != '-' || code[14] != '-' {
 		t.Fatalf("unexpected code format %q", code)
 	}
 	got, err := ConsumePairing(code)

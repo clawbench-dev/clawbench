@@ -8,6 +8,7 @@ import (
 
 	"clawbench/internal/dbschema"
 	"clawbench/internal/deviceaccess"
+	"clawbench/internal/middleware"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -96,13 +97,11 @@ func TestConnectionServiceProbeChecksProjectDeviceAndStoredTarget(t *testing.T) 
 	assert.Equal(t, http.StatusNotFound, wrongDevice.Code)
 	wrongProject := callHandler(ServeConnectionTest, connectionReq(t, http.MethodPost, "/api/connections/test", map[string]any{"device_id": "d1", "service_id": "s1"}, t.TempDir()))
 	assert.Equal(t, http.StatusNotFound, wrongProject.Code)
-	good := callHandler(ServeConnectionTest, connectionReq(t, http.MethodPost, "/api/connections/test", map[string]any{"device_id": "d1", "service_id": "s1"}, project))
-	require.Equal(t, http.StatusOK, good.Code, good.Body.String())
-	var result struct {
-		Reachable bool `json:"reachable"`
-	}
-	require.NoError(t, json.Unmarshal(good.Body.Bytes(), &result))
-	assert.True(t, result.Reachable)
+	// The probe runs ON the device: an offline device is a 409, never a
+	// server-side dial (that would be an internal port scanner on the caller's
+	// behalf).
+	offline := callHandler(ServeConnectionTest, connectionReq(t, http.MethodPost, "/api/connections/test", map[string]any{"device_id": "d1", "service_id": "s1"}, project))
+	assert.Equal(t, http.StatusConflict, offline.Code, offline.Body.String())
 }
 
 func TestConnectionHeartbeatUsesCredentialAndMarksOnline(t *testing.T) {
@@ -158,6 +157,7 @@ func TestConnectionServiceRejectsNoProjectCookieAndRevokedDevice(t *testing.T) {
 func TestConnectionEventsAuditTheActions(t *testing.T) {
 	cleanup := setupAgentTestEnv(t)
 	defer cleanup()
+	resetPairLimiterForTest()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
 	network, err := deviceaccess.CreateNetwork("Office")
@@ -176,12 +176,20 @@ func TestConnectionEventsAuditTheActions(t *testing.T) {
 		VALUES('s1', ?, ?, 'SSH', '127.0.0.1', ?, 'ssh')`, projectID, device.ID, port)
 	require.NoError(t, err)
 
-	// Probe as an MCP-driven call: the token header is what marks the actor.
+	// Probe as an MCP-driven call, answered by the device itself: a valid MCP
+	// token marks the actor (a bare header value does not — it is validated).
+	conn := dialDeviceWS(t, credential)
+	waitOnline(t, device.ID)
+	go answerOneProbe(t, conn)
+	middleware.SetMCPToken("tok-connection-audit")
+	t.Cleanup(func() { middleware.SetMCPToken("") })
 	probe := connectionReq(t, http.MethodPost, "/api/connections/test", map[string]any{
 		"device_id": device.ID, "service_id": "s1",
 	}, project)
-	probe.Header.Set("X-ClawBench-MCP-Token", "tok")
+	probe.RemoteAddr = "127.0.0.1:12345"
+	probe.Header.Set(middleware.MCPTokenHeader, "tok-connection-audit")
 	require.Equal(t, http.StatusOK, callHandler(ServeConnectionTest, probe).Code)
+	waitDeviceGone(t, device.ID, conn)
 
 	// Pairing leaves an installation-wide audit row.
 	code, _, err := deviceaccess.CreatePairing(network.ID)

@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -103,7 +104,16 @@ func cmdPair(args []string) error {
 		return errors.New("pair needs --server and --code")
 	}
 	base := strings.TrimRight(*server, "/")
-	body, _ := json.Marshal(map[string]any{"code": *code, "name": *name, "platform": "linux-amd64"})
+	// Plain http carries the pairing code and the device credential in clear
+	// text. It is still allowed (a home LAN server has no certificate), but the
+	// operator is told, once, rather than left to assume TLS is on.
+	if strings.HasPrefix(strings.ToLower(base), "http://") {
+		fmt.Fprintln(os.Stderr, "注意：正在用明文 http 连接服务端，配对码与设备凭据会以明文传输。条件允许时请用 https（自签名证书配合 --fingerprint 固定）。")
+	}
+	// Report the platform this binary was actually built for: the connector is
+	// cross-compiled for five platforms, and a hardcoded "linux-amd64" made a
+	// Windows/macOS connector register as Linux.
+	body, _ := json.Marshal(map[string]any{"code": *code, "name": *name, "platform": runtime.GOOS + "-" + runtime.GOARCH})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	req, err := newJSONRequest(ctx, "POST", base+"/api/connections/pair", body)
@@ -198,6 +208,12 @@ func cmdRun(args []string) error {
 				fmt.Fprintln(os.Stderr, "连接器凭据已被服务端拒绝（设备可能已被撤销）。请重新配对。")
 				return nil
 			}
+			if errors.Is(err, errFingerprintMismatch) {
+				// The server's certificate changed: retrying cannot succeed and
+				// the fix is a fingerprint comparison, not re-pairing.
+				fmt.Fprintln(os.Stderr, "服务端证书指纹与已固定的不一致，已停止连接。请运行 `connector fingerprint --server ...` 核对后在配对时用 --fingerprint 重新固定。")
+				return nil
+			}
 			fmt.Fprintln(os.Stderr, "连接断开：", err, "，3 秒后重连")
 		}
 		select {
@@ -219,8 +235,10 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 	if err != nil {
 		if errors.Is(err, errFingerprintMismatch) {
 			// A changed certificate is not a transient network fault: stop and
-			// let the user re-approve the new fingerprint.
-			return errCredentialRejected
+			// let the user re-approve the new fingerprint. Keep it a SEPARATE
+			// error from a rejected credential — the message must not send the
+			// user off to re-pair when the real fix is comparing the fingerprint.
+			return errFingerprintMismatch
 		}
 		if resp != nil && resp.StatusCode == 401 {
 			return errCredentialRejected
@@ -228,6 +246,11 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 		return err
 	}
 	defer func() { _ = conn.CloseNow() }()
+	// The server relays stream_data as base64 inside a JSON text frame: a
+	// 32KiB chunk arrives as ~43KB, over the library's 32KiB default read cap.
+	// Without this the connector drops the whole device channel with "message
+	// too big" the first time the caller sends a full-sized chunk.
+	conn.SetReadLimit(1 << 20)
 	var writeMu sync.Mutex
 	st := newStreams(conn, &writeMu)
 	defer st.closeAll()

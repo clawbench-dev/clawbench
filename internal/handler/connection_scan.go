@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"clawbench/internal/deviceaccess"
@@ -56,7 +57,7 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !hasCap {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability", map[string]any{"Capability": "lan_scan"})
 		return
 	}
 	if !deviceaccess.DefaultBroker().IsOnline(req.DeviceID) {
@@ -91,11 +92,12 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !res.OK {
+		msg := localizeScanError(r, res.Error)
 		recordConnectionEvent(deviceaccess.ConnectionEvent{
-			DeviceID: req.DeviceID, Action: "scan", Actor: actor, OK: false, Detail: res.Error,
+			DeviceID: req.DeviceID, Action: "scan", Actor: actor, OK: false, Detail: msg,
 		})
 		writeJSON(w, http.StatusOK, map[string]any{
-			"device_id": req.DeviceID, "ok": false, "error": res.Error,
+			"device_id": req.DeviceID, "ok": false, "error": msg,
 		})
 		return
 	}
@@ -109,6 +111,25 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"device_id": req.DeviceID, "ok": true, "result": result,
 	})
+}
+
+// localizeScanError maps the device's error text to a localized message. The
+// device reports errors in neutral English (lanscan's own errors are English
+// by design); showing that raw to a Chinese user is what the locale table is
+// for. An unknown message is passed through unchanged rather than hidden.
+func localizeScanError(r *http.Request, msg string) string {
+	lower := strings.ToLower(msg)
+	switch {
+	case strings.Contains(lower, "no scannable network interface"):
+		return T(r, "LanScanNoInterface")
+	case strings.Contains(lower, "is not one of this machine's interface subnets"):
+		return T(r, "LanScanForeignSubnet")
+	case strings.Contains(lower, "invalid subnet"):
+		return T(r, "LanScanInvalidSubnet")
+	case strings.Contains(lower, "only ipv4 subnets"):
+		return T(r, "LanScanOnlyIPv4")
+	}
+	return msg
 }
 
 // scanSummary turns a scan result into a short audit detail ("subnet=…;
@@ -139,8 +160,27 @@ type pairRequest struct {
 // stable device identity and a one-time credential. It is public (no session
 // cookie) because a freshly downloaded connector has none; the code is the
 // credential, and it is consumed on first use.
+// pairLimiter throttles /api/connections/pair per client IP. The endpoint is
+// PUBLIC (the pairing code is the only credential), so without a limit an
+// attacker could try codes as fast as the network allows. 10 attempts/minute
+// with a burst of 5 is far above what a human pairing once ever needs.
+var pairLimiter = newTokenBucket(10, 5)
+
+// resetPairLimiterForTest gives each test a fresh bucket: the limiter is
+// package-level, so several tests hitting /api/connections/pair in one run
+// would otherwise drain the shared burst and get 429 on a legitimate call.
+func resetPairLimiterForTest() {
+	pairLimiter = newTokenBucket(10, 5)
+}
+
 func ServeConnectionPair(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	// Rate-limit before doing any work: the code is checked against an in-memory
+	// map, and a rejected guess must cost the attacker a slot.
+	if !pairLimiter.allow(clientIP(r), "connections-pair") {
+		writeLocalizedErrorf(w, r, http.StatusTooManyRequests, "AccessDenied")
 		return
 	}
 	var req pairRequest

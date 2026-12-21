@@ -57,8 +57,12 @@ var confirmRules = []Rule{
 
 	// —— 连接管理 ——
 	// 删除目标服务和撤销设备会移除用户登记/授权信息，AI 调用必须由用户确认。
+	// PUT 与 POST 同等对待：改 host/port 就是换一个目标，与登记一个目标的
+	// 影响相同。不登记它，AI 可以「先 PUT 把地址改掉，再 test」——全程不弹
+	// 确认就把探测打到任意地址上。
 	{Method: http.MethodDelete, Path: "/api/connections/services", Title: "删除设备服务"},
 	{Method: http.MethodPost, Path: "/api/connections/services", Title: "登记设备服务"},
+	{Method: http.MethodPut, Path: "/api/connections/services", Title: "修改设备服务"},
 	{Method: http.MethodPost, Path: "/api/connections/scan", Title: "扫描设备所在网络"},
 	{Method: http.MethodDelete, Path: "/api/connections/devices", Title: "撤销设备"},
 

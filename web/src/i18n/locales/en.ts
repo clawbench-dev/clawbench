@@ -3413,7 +3413,6 @@ export default {
     pairThisDevice: 'Pair and connect this device',
     pairCodeHelp: 'On pairing, the server issues a short-lived single-use code that this device redeems immediately; the credential stays in the main process.',
     testedByDevice: 'tested by that device',
-    testedByServer: 'tested by the server (device not connected)',
     reachable: 'TCP reachable',
     auditTitle: 'Recent activity',
     auditRefresh: 'Refresh activity',

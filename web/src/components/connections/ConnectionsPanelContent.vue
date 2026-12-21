@@ -501,7 +501,10 @@ async function testService(deviceId: string, svc: ServiceItem) {
     const res = await apiPost<{ reachable: boolean; error?: string; via?: string }>('/api/connections/test', {
       device_id: deviceId, service_id: svc.id,
     })
-    const who = res.via === 'device' ? t('connections.testedByDevice') : t('connections.testedByServer')
+    // The probe always runs on the device (an offline device is a 409 from the
+    // server, which lands in the catch below) — there is no server-side fallback
+    // left, so the result only ever says "tested by that device".
+    const who = t('connections.testedByDevice')
     error.value = res.reachable
       ? `${svc.name}: ${t('connections.reachable')} · ${who}`
       : `${svc.name}: ${t('connections.unreachable')}${res.error ? ' — ' + res.error : ''} · ${who}`
