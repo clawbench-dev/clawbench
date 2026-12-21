@@ -280,7 +280,7 @@ sequenceDiagram
 - **`SubscriberInfo.ContextToken`**：读搭在已有的 `GetSubscribers()` 上（零额外查询）；**写**是微信专属，放在 wechat 自己的 `DB` 超集接口里，不污染 `common.PushDB`（否则钉钉/飞书各要一个 no-op 实现加四个测试 mock）
 - **无静态订阅者名单**：`WeChatConfig` 没有 `Users` 字段，`MergeConfigSubscribers` 是 no-op。推送必须带 `context_token`，而它只能由入站消息产生，静态名单会是死字段
 - **无 `Enabled` 字段**：钉钉/飞书的 `Enabled` 由 `ApplyDefaults` 从 `PushMode` 派生，无法表达「已退出登录」。微信的启动门是 `PushMode == "wechat" && BotToken != ""`，且**刻意不参与 `PushMode` 的派生链** —— 否则一个残留的 token 会静默复活已登出的通道
-- **语音**：优先用 `VoiceItem.Text`（平台语音转文字）；为空则回「暂不支持该消息类型」。原始 `.silk` 对任何 AI 后端都不可用，解码需要注入 SILK 解码器（破坏零依赖）却换来一份用不上的载荷
+- **语音**：优先用 `VoiceItem.Text`（平台语音转文字）；为空则回「暂不支持该消息类型」。原始 `.silk` 对任何 Harness 都不可用，解码需要注入 SILK 解码器（破坏零依赖）却换来一份用不上的载荷
 
 ### 初始化桥接
 

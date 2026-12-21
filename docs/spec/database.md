@@ -17,7 +17,7 @@ RAG：同一数据库文件，独立连接池
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | 会话 UUID |
 | project_id | INTEGER | NOT NULL | — | 项目 id（逻辑关联 `projects.id`） |
-| backend | TEXT | NOT NULL | — | AI 后端名称 |
+| backend | TEXT | NOT NULL | — | Harness 名称 |
 | title | TEXT | NOT NULL | — | 会话显示标题 |
 | agent_id | TEXT | | `''` | 关联的 Agent |
 | agent_source | TEXT | | `'default'` | Agent 来源 |
@@ -60,7 +60,7 @@ UNIQUE：`(backend, id)`
 | preview | TEXT | NOT NULL | `''` | 助手回复的一行预览（会话索引用，写入时从结论抽取并截断；用户/系统消息为空） |
 | files | TEXT | | — | 附件 JSON |
 | session_id | TEXT | | — | 逻辑关联 `chat_sessions.id`（**无 DB 外键**，见下） |
-| backend | TEXT | NOT NULL | `'claude'` | AI 后端名称 |
+| backend | TEXT | NOT NULL | `'claude'` | Harness 名称 |
 | agent_id | TEXT | | `''` | **群聊发言人成员行 id**（非 agent id；普通会话留空）。前端据此解析发言人头像/名字并判定主持人发言 |
 | injected | INTEGER | NOT NULL | `0` | 1=该用户消息被**并入正在生成的回复**（运行中插话，合并式后端）而非另起一回合；前端据此在气泡上显示「回复已并入上一轮」 |
 | streaming | INTEGER | NOT NULL | `0` | 1=正在流式输出 |
@@ -111,7 +111,7 @@ UNIQUE：`(backend, id)`
 | outcome | TEXT | | `''` | 结果 |
 | agent_phase | TEXT | | `''` | 代理阶段 |
 | project_id | INTEGER | | `0` | 冗余：项目 id（会话删除后统计仍可用） |
-| backend | TEXT | | `''` | 冗余：AI 后端名称 |
+| backend | TEXT | | `''` | 冗余：Harness 名称 |
 | agent_id | TEXT | | `''` | 冗余：代理 ID（agent 维度兜底） |
 | clawbench_session_id | TEXT | | `''` | 冗余：ClawBench 会话 ID |
 | cost_session_total | REAL | | `0` | **原始累计值**：agent 自报的会话累计成本（ACP `usage_update.cost` 语义就是运行总计）。留它是为了下一轮（即使跨重启）能对它做差 |
@@ -1216,7 +1216,7 @@ UNIQUE：`(type, key_id)`
 | embedding_dim | INTEGER | NOT NULL | `0` | 嵌入维度 |
 | needs_resegment | INTEGER | NOT NULL | `0` | 待重新分词（分词器升级后置位） |
 | project_id | INTEGER | NOT NULL | `0` | 项目 id（0＝无法归属） |
-| backend | TEXT | NOT NULL | — | AI 后端 |
+| backend | TEXT | NOT NULL | — | Harness |
 | role | TEXT | NOT NULL | — | 消息角色 |
 | agent_id | TEXT | NOT NULL | `''` | 群聊发言人成员行 id |
 | created_at | DATETIME | NOT NULL | — | 创建时间 |

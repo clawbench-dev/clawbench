@@ -16,7 +16,7 @@ docs/spec/
 ├── README.md                        # 系统总览
 ├── core/                            # 核心业务
 │   ├── chat-flow.md                 # 聊天核心流程
-│   ├── ai-backend.md                # AI 后端抽象层
+│   ├── ai-backend.md                # Harness 抽象层
 │   ├── streaming.md                 # 流式传输体系
 │   ├── session-lifecycle.md         # 会话生命周期
 │   └── summarization.md             # 摘要管线
@@ -62,7 +62,7 @@ docs/spec/
 ### 2. 流程图（Mermaid）
 用 Mermaid 时序图（sequenceDiagram）或流程图（flowchart）展示核心走向。
 - 时序图适合跨模块交互（如聊天流程：前端→handler→service→AI→SSE→前端）
-- 流程图适合模块内部逻辑（如 AI 后端选择流程）
+- 流程图适合模块内部逻辑（如 Harness 选择流程）
 - **一张图只讲一件事**：每张图聚焦一个视角或一个阶段，保持 5-8 个节点
 - **宁可多张简单图，不要一张复杂图**：如果一个流程涉及多个阶段或多个视角，拆成多张图分别展示。例如聊天流程可以拆成"请求链路"和"SSE 推送链路"两张时序图，而非把所有交互塞进一张图
 - 每张图配一个简短标题，说明这张图展示的是什么视角/阶段
