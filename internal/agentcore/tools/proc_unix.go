@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"context"
 	"os/exec"
 	"sync/atomic"
 	"syscall"
@@ -41,7 +42,12 @@ func setProcessGroup(cmd *exec.Cmd) *atomic.Bool {
 	return &killed
 }
 
-// shellCommand returns the interpreter and its "run this string" flag.
-func shellCommand() (string, string) {
-	return "/bin/sh", "-c"
+// shellCmd builds the command that runs command through the POSIX shell.
+//
+// The interpreter is spelled out here (not resolved) because the tool's own
+// spec declares "/bin/sh -c"; a different shell would make that description a
+// lie. POSIX passes argv as an array, so there is no command-line re-escaping
+// to worry about — the Windows side is the one that needs platform.CmdExeContext.
+func shellCmd(ctx context.Context, command string) *exec.Cmd {
+	return exec.CommandContext(ctx, "/bin/sh", "-c", command)
 }

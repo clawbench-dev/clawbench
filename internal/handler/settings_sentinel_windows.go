@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -29,7 +30,11 @@ func launchSentinel() (*exec.Cmd, error) {
 	// buildWindowsSentinelScript applies the CommandLineToArgvW rules instead;
 	// see settings_winarg.go for why they live outside the build tag.
 	sentinelScript := buildWindowsSentinelScript(exe, os.Args[1:], os.Getpid())
-	cmd := exec.Command("cmd", "/c", sentinelScript)
+	// 命令行经 SysProcAttr.CmdLine 原样交给 cmd.exe：默认的 exec.Command 会把
+	// 整段脚本当成一个 argv 再按 CommandLineToArgvW 规则转义，cmd.exe 不认那套
+	// 规则，脚本里的引号就成了字面字符（issue #850）。
+	// Background：哨兵是脱离本次请求的后台进程，不随任何请求取消。
+	cmd := platform.CmdExeContext(context.Background(), sentinelScript)
 
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

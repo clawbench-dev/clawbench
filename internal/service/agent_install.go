@@ -381,7 +381,10 @@ func runAgentInstallCommand(ctx context.Context, command string) (string, error)
 		cmd = exec.CommandContext(ctx, shell, "-c", command)
 	} else {
 		// Windows without $SHELL: cmd.exe is the only guaranteed interpreter.
-		cmd = exec.CommandContext(ctx, "cmd", "/C", command)
+		// The command line goes over verbatim (SysProcAttr.CmdLine) — Go's
+		// default escaping re-quotes it with CommandLineToArgvW rules, which
+		// cmd.exe does not undo (issue #850).
+		cmd = platform.CmdExeContext(ctx, command)
 	}
 	cmd.Env = os.Environ()
 	// No stdin: an installer that decides to prompt (npm asking for a login)
