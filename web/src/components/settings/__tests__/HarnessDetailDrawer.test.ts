@@ -167,6 +167,25 @@ describe('HarnessDetailDrawer', () => {
     expect(mockDeleteHarness).not.toHaveBeenCalled()
   })
 
+  // The roster this page reads is scoped to the CURRENT project, so an agent
+  // from another project would not appear in it — the server still refuses the
+  // delete. The server's own (unscoped) agentCount is what gates the button.
+  it('disables delete for an agent that only the server reports', async () => {
+    mockHarnesses.value = [
+      {
+        id: 'shared', vendor: 'kimi', name: 'Kimi', detected: true, backendHasSpec: true,
+        models: [], agentCount: 1,
+      },
+    ]
+    mockAgents.value = []
+    const wrapper = mountDrawer('shared')
+
+    const btn = wrapper.find('[data-action="harness-delete"]')
+    expect(btn.attributes('disabled')).toBeDefined()
+    await btn.trigger('click')
+    expect(mockDeleteHarness).not.toHaveBeenCalled()
+  })
+
   it('deletes an unused harness and reports it', async () => {
     mockHarnesses.value = [
       { id: 'spare', vendor: 'kimi', name: 'Kimi', detected: true, backendHasSpec: true, models: [] },

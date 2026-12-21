@@ -28,7 +28,7 @@ sequenceDiagram
     H-->>F: agents 列表
     F->>F: 渲染后端列表<br/>已安装项高亮 + 安装入口
     Note over F: 用户点 rescan
-    F->>H: POST /api/agents/rescan
+    F->>H: POST /api/harnesses/rescan
     H->>H: RefreshAgents
     H-->>F: 刷新结果
     Note over F: 用户关闭欢迎
@@ -70,7 +70,7 @@ sequenceDiagram
   - 安装命令（`BackendSpec.InstallCmd`，如 `"npm install -g @anthropic-ai/claude-code"`）
   - ACP 能力（`BackendSpec.AcpCommand` 是否为空；非空即走 ACP stdio）
 - **检测期间显示加载指示器**：`GET /api/backends` 未返回前，面板显示加载态而不是空白（否则用户看到的是一个空框，会以为面板坏了）。每项也带一个小的状态 spinner，直到该后端的检测结果落定
-- **手动刷新**：`POST /api/agents/rescan` 触发 `model.RefreshAgents`（`internal/model/refresh.go`）重新扫描 PATH 中的 CLI
+- **手动刷新**：`POST /api/harnesses/rescan` 触发 `model.RefreshAgents`（`internal/model/refresh.go`）重新扫描 PATH 中的 CLI
 - **安装对话框**：`AgentInstallDialog` 同时提供两条路——「开始安装」直接在本机执行，以及命令 + 复制按钮供手动执行
 - **持久化关闭状态**：用户关闭后写入 `localStorage['clawbench_welcome_dismissed']`，下次不再自动显示
 - **事件触发重显**：`clawbench-show-welcome` 自定义事件允许设置页主动重新打开欢迎面板

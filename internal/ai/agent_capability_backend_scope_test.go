@@ -327,3 +327,47 @@ func TestRegistry_ForgetHarnessDropsItForEveryone(t *testing.T) {
 	assert.Nil(t, reg.GetModelListState("b2", ""),
 		"a command change invalidates the snapshot for the whole harness")
 }
+
+// A switch bumps the generation for the agent that MOVED, even when the shared
+// snapshot stays (a sibling still runs there). Without that bump an in-flight
+// report from the agent's old connection would be written under the NEW
+// harness's key — the backend stamp still matches when both harnesses belong to
+// the same vendor.
+func TestRegistry_ForgetBumpsTheGenerationOfTheAgentThatMoved(t *testing.T) {
+	reg := resetGlobalRegistryForTest(t)
+
+	oldH := &model.Harness{ID: "claude-a", Vendor: "claude", Name: "Claude A", AcpCommand: "claude --acp"}
+	newH := &model.Harness{ID: "claude-b", Vendor: "claude", Name: "Claude B", AcpCommand: "claude --acp --extra"}
+	model.AddHarness(oldH)
+	model.AddHarness(newH)
+	t.Cleanup(func() {
+		model.DeleteHarness(oldH.ID)
+		model.DeleteHarness(newH.ID)
+	})
+
+	moving := &model.Agent{ID: "moving", Name: "Moving", HarnessID: oldH.ID, Backend: "claude"}
+	sibling := &model.Agent{ID: "sibling", Name: "Sibling", HarnessID: oldH.ID, Backend: "claude"}
+	model.ReplaceAgents(map[string]*model.Agent{"moving": moving, "sibling": sibling},
+		[]*model.Agent{moving, sibling})
+	t.Cleanup(func() {
+		model.DeleteAgent("moving")
+		model.DeleteAgent("sibling")
+	})
+
+	origin := CapabilityOrigin{Backend: "claude", Generation: reg.Generation("moving")}
+	siblingGen := reg.Generation("sibling")
+
+	// The user switches "moving" to the other claude harness while its old
+	// connection still has a report on the way.
+	model.UpdateAgent("moving", func(a *model.Agent) { a.HarnessID = newH.ID })
+	reg.Forget("moving")
+
+	assert.NotEqual(t, origin.Generation, reg.Generation("moving"),
+		"the moved agent's generation must move so its in-flight report is dropped")
+	assert.Equal(t, siblingGen, reg.Generation("sibling"),
+		"the sibling did not move: its in-flight probe must still land")
+
+	reg.UpdateModels("moving", []model.AgentModel{{ID: "stale-from-old-conn"}}, origin)
+	assert.Nil(t, reg.GetModelListState("moving", ""),
+		"the old connection's report must not land on the new harness")
+}

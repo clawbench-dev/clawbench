@@ -23,7 +23,7 @@ flowchart TD
 
 `RefreshAgents`（`internal/model/refresh.go`）是**同步**入口：只做 CLI 探测、
 YAML 加载与内存重载（约 0.1s，CLI 探测已并行），启动与
-`POST /api/agents/rescan` 都调用它。模型探测会 fork 各家 CLI（antigravity
+`POST /api/harnesses/rescan` 都调用它。模型探测会 fork 各家 CLI（antigravity
 未登录时挂满超时，串行合计约 18s），因此被拆到
 `StartModelDiscoveryAsync`（同一文件）在后台执行：探测 → 落库 → 加锁重载内存
 → 回调，由 `cmd/server/main.go` 在回调里广播 WS 事件 `agents_updated`。
@@ -82,7 +82,7 @@ flowchart TD
 
   前端不做任何合并，只渲染后端给出的 `resolvedModels`。本地清单不再单独下发——没有第二种传输要切，保留一份「未合并的原始列表」只会让客户端多一套合并规则。
 
-- **ACP 未确认时不展示发现结果当猜测列表**：该 agent 有 `acp_command` 且 ACP 运行时**从未上报过**模型（`ai.HasConfirmedACPModels` 为假，数据源是 `AgentCapabilityRegistry`，经 `agents.acp_available_models` 持久化）时，`GET /api/agents` 与 `POST /api/agents/{id}/refresh-models` 的 `models` 返回**空数组**（发现结果照常落库）。
+- **ACP 未确认时不展示发现结果当猜测列表**：该 agent 有 `acp_command` 且 ACP 运行时**从未上报过**模型（`ai.HasConfirmedACPModels` 为假，数据源是 `AgentCapabilityRegistry`，经 `harnesses.acp_available_models` 持久化）时，`GET /api/agents` 与 `POST /api/harnesses/{id}/refresh-models` 的 `models` 返回**空数组**（发现结果照常落库）。
   - **理由**：ACP 协议没有「客户端默认模型」的概念——模型是 `category: "model"` 的会话配置项，agent 在 `session/new` 自带 `currentValue`，客户端只需显示、可选地改。在 agent 开口之前，本地发现的列表只是猜测；把它当可运行模型展示，会让前端推导出一个「默认模型」并在首条消息里作为 `modelId` 发回，触发一次 `session/set_config_option`，可能选中 agent 无法运行的模型（新装用户在首次 ACP 会话前必然踩到）。
   - **发送侧同步门控**：`service.BuildChatRequest` 的 `resolveAgentConfig` 在该状态下**跳过** `agent.DefaultModelID()` 兜底（`DefaultModelID` 含 `PreferredModel`，故一并覆盖），使 `ai.ChatRequest.Model` 保持空 —— `applyModelSelection` 对空值直接返回，不发任何模型 RPC，由 agent 用自己的默认。**显式选择一律尊重**（请求参数 / `chat_sessions.model` 持久值 / `preferredModel` 均不受影响）——那是用户意图，不是猜测。
   - **前端**：列表为空时模型 chip 显示占位（`chat.sessionInfo.default`），发送路径的 `modelId: currentModelId.value || undefined` 自然不发。`agent.models` 是唯一基线，切换会话时按当前 agent 重新解析（`reconcileModelSelection`），不存在第二种传输的基线要回落。
@@ -92,7 +92,7 @@ flowchart TD
   - `GET /api/agents` → `agents[].models`，以及 `acpStates[].modelListState.{models,resolvedModels}`
   - `GET /api/ai/chat` → `modelListState.{models,resolvedModels}`（新建会话从不与 ACP 通信，其模型列表只能来自这里，由 agent 级能力注册表解析；进程内智能体不返回该字段）
   - WS `model_list_update` → 同一组字段
-  - `POST /api/agents/{id}/refresh-models` → `{ models, acpState? }`（`models` 为与已缓存 ACP 列表合并后的结果；无 ACP 的 agent 直接返回发现结果。ACP agent 见下条「刷新策略」）
+  - `POST /api/harnesses/{id}/refresh-models` → `{ models, acpState? }`（`models` 为与已缓存 ACP 列表合并后的结果；无 ACP 的 agent 直接返回发现结果。ACP agent 见下条「刷新策略」）
 
   四者形状必须一致：此前 `/api/ai/chat` 只返回原始 ACP 列表，任何只消费 `models` 的客户端都会丢掉全部本地模型。当 agent 没有本地列表可合并时，`resolvedModels` 为空但 `models` 仍返回——整条列表丢失比未合并且更糟。`refresh-models` 曾只返回原始发现结果，于是在 ACP 下点一次刷新就会把「agent 实际能跑的模型」替换成本地骨架（含运行时不支持的条目）。
 - **刷新策略（`refresh-models`）**：
@@ -102,14 +102,14 @@ flowchart TD
   - **进程内智能体**：重跑该后端的本地发现并落库（内置智能体的模式/思考等级由本 build 固定，不走 ACP 握手）。
   - **命令等待窗口**：CodeBuddy 的插件/skill 命令要等 PluginManager 加载完（`codebuddyPluginLoadDelay` ≈ 4s）才推，窗口短了只会拿到内置命令；其他后端 1.5s / 400ms 静默。空结果表示「agent 没推」→ 保留已有列表，不清空 `/` 菜单。
   - 响应 `acpState`（仅 ACP 分支）含 `{ commands, modeState?, thinkingEffortState? }`，只带**可用列表**与 agent 自报的 current id，不带用户选择。前端 `applyRefreshedACPState` 把它推进 mode/思考/命令三处（仅当 agent 是当前会话的 agent，否则会改错会话的 chip）。
-- **ACP 模型持久化**：ACP 上报的模型列表写入 `agents.acp_available_models`，因此重启后仍然可见。此前它只存在于内存，导致同一 agent 的模型列表在重启前后跳变（首个 ACP 会话前是本地清单，之后是 ACP 列表）
-- **后台模型刷新**：模型探测在启动后台执行（`model.StartModelDiscoveryAsync`，`internal/model/refresh.go`）。完成后服务端广播 WS 事件 `agents_updated`，前端 `useAgents` 收到后强制重拉 `GET /api/agents`。手动刷新仍走 `POST /api/agents/rescan`（失效缓存、重跑完整发现）或单个 agent 的 `POST /api/agents/{id}/refresh-models`（只重探该 agent 的模型）
+- **ACP 模型持久化**：ACP 上报的模型列表写入 `harnesses.acp_available_models`，因此重启后仍然可见。此前它只存在于内存，导致同一 agent 的模型列表在重启前后跳变（首个 ACP 会话前是本地清单，之后是 ACP 列表）
+- **后台模型刷新**：模型探测在启动后台执行（`model.StartModelDiscoveryAsync`，`internal/model/refresh.go`）。完成后服务端广播 WS 事件 `agents_updated`，前端 `useAgents` 收到后强制重拉 `GET /api/agents`。手动刷新仍走 `POST /api/harnesses/rescan`（失效缓存、重跑完整发现）或单个 Harness 的 `POST /api/harnesses/{id}/refresh-models`（只重探那个 Harness 的模型）
 - **用户配置优先**：用户手动定义的模型列表不会被自动发现覆盖（`models_auto_detected = 0` 且列表非空即受保护）；自动管理的 agent 保持其自动管理状态，该标记不是单向闩锁
-- **用户自定义 ACP 智能体（issue #557）**：内置后端之外的工具，只要它能以 **stdio 方式说 ACP**，就能通过「设置 → 智能体 → 添加智能体」接入，无需为它写后端子包。创建只需两项：名称 + 启动命令（如 `trae acp`）。四个约束：
-  - **backend 恒为 `custom-acp`，且刻意不在 `BackendRegistry` 里**。这是承重的：`model.RefreshAgents` 的 `syncAgentInfrastructure` 按 backend 重写 `acp_command`（`UPDATE … WHERE backend = ?`），自定义智能体一旦借用 `claude`、`codex` 这类内置 id，用户填的命令会在下一次重新扫描或启动时被内置适配器的命令**静默覆盖**。用注册表里不存在的 id，那条同步永远碰不到它。因此创建接口**不接受客户端指定 backend**（`POST /api/agents` 只认 `{name, acp_command}`）。
-  - **能力全部来自 agent 本身**。没有 spec 就没有 `ModelSource`、没有 `ThinkingEffortLevels`；传输固定 `acp-stdio`（`Agent.SupportsACP()` 就是 `AcpCommand != ""`），模型 / 模式 / 斜杠命令 / 思考档位都在首次 `session/new` 握手后由该 agent 上报。此前 `models` 为空是**正常状态**（客户端显示「默认」占位，发送时不带 `modelId`），不是配置错误——自检里对应项是 `warn` 而非 `fail`。
+- **用户自定义 ACP（issue #557）**：内置后端之外的工具，只要它能以 **stdio 方式说 ACP**，就能通过「设置 → Harness → 添加 Harness（厂商选自定义 ACP）」接入，无需为它写后端子包。创建只需两项：名称 + 启动命令（如 `trae acp`）。四个约束：
+  - **它现在是一个 Harness 实例**（`vendor = custom-acp`，刻意不在 `BackendRegistry` 里）。这是承重的：`model.RefreshAgents` 的 `syncHarnessInfrastructure` 按 vendor 重写 `acp_command`（`UPDATE harnesses … WHERE vendor = ?`），自定义 Harness 一旦借用 `claude`、`codex` 这类内置 vendor，用户填的命令会在下一次重新扫描或启动时被内置适配器的命令**静默覆盖**。用注册表里不存在的 vendor，那条同步永远碰不到它。`POST /api/harnesses` 不接受客户端指定「厂商之外的 backend」：`vendor` 只能是注册表里的厂商或 `custom-acp`，后者必须带 `acp_command`。
+  - **能力全部来自 Harness 那一行**。没有 spec 就没有 `ModelSource`、没有 `ThinkingEffortLevels`；传输固定 `acp-stdio`（`Agent.SupportsACP()` 就是 `AcpCommand != ""`），模型 / 模式 / 斜杠命令 / 思考档位都在首次 `session/new` 握手后由该 Harness 上报并落到 `harnesses` 行。此前 `models` 为空是**正常状态**（客户端显示「默认」占位，发送时不带 `modelId`），不是配置错误——自检里对应项是 `warn` 而非 `fail`。
   - **命令按空格拆分，不支持引号**（`strings.Fields`，与 `acp_conn_lifecycle.go` 的 spawn 同一实现）。因此带空格或引号的参数无法表达；上限 4096 字节（`service.MaxAcpCommandBytes`）。这条限制**不是安全边界**——同一用户本来就能用终端 API 执行任意命令；它只约束 DB 行与设置输入。
-  - **`acp_command` 可编辑，但仅限无 spec 的 agent**：`PATCH /api/agents` 对 `FindSpecByBackend != nil` 的 agent 直接返回 `400 AcpCommandManagedByDiscovery`（内置命令归自动发现所有，改了也会被同步回去）。改非空命令会**关闭该 agent 现有 ACP 连接**（旧进程是用旧命令起的，不关就等于没改）；**空串被拒**（`InvalidAcpCommand`）——自定义 agent 没有别的后端实现兜底，清空命令会让它彻底无法运行，正确的退场方式是删除。前端用服务端下发的 `backendHasSpec` 判断该行是输入框还是只读，与 PATCH 守卫共用同一判据。命令写错**不必删了重建**：改完重跑自检即可（`/cb-agent` 的提示词也是这么要求的）。
+  - **`acp_command` 可编辑，但仅限无 spec 的 Harness**：`PATCH /api/harnesses` 对 `FindSpecByBackend(vendor) != nil` 的实例直接返回 `400 AcpCommandManagedByDiscovery`（内置命令归自动发现所有，改了也会被同步回去）。改非空命令会**清空该实例的能力快照**（模型列表、模式、思考档位、`acp_*` 探测位与 `acp_initialized`）并关掉它上面智能体的旧 ACP 连接——旧进程是用旧命令起的，不关就等于没改；**空串被拒**（`InvalidAcpCommand`）——自定义 Harness 没有别的后端实现兜底，清空命令会让它彻底无法运行，正确的退场方式是删除。前端用服务端下发的 `backendHasSpec` 判断该行是输入框还是只读，与 PATCH 守卫共用同一判据。命令写错**不必删了重建**：改完重跑自检即可（`/cb-agent` 的提示词也是这么要求的）。
 - **智能体自检（配置 / 深度两级）**：`POST /api/agents/{id}/self-test` 只读持久化状态、后端注册表与文件系统（唯一的副作用是 `exec.LookPath`），**不 spawn 进程、不计费**，返回逐项 `{key, status, detail}`；`POST /api/agents/{id}/self-test-deep` 真实跑一轮并回报 `{reply, transport, stopReason, durationMs}`（后两者取自**落库的回合元数据**，是事实而非配置）。两者分成**两个路由**而不是一个带 flag 的接口，客户端就无法用一个字段意外触发付费调用；深度自检自己会先跑静态自检，有 `fail` 即返回而不浪费一个回合的超时。**`backend_known` 判据不是「在注册表里」**——YAML 定义的 agent（E2E 的 acp-mock）与自定义 ACP 智能体都没有注册表条目却完全可用，判据是「有 spec / 有 CLI 工厂 / 有存储的 `acp_command`」三者之一。自检入口只在**智能体详情页**（按需对单个智能体运行）——批量「测试全部」入口已移除：智能体多时逐个跑一遍太耗时，而自检本来就只在排查时用。
 - **智能体生命周期管理（计数 / 禁用 / 删除守卫）**：`agents` 表新增 `disabled` 列，配合删除前的用量守卫。
   - **计数**：`GET /api/agents` 为每个 agent 附 `sessionCount` / `taskCount`（派生字段，不进 `model.Agent` 持久化模型）。会话数 = 1:1 聊天（`session_type='chat'`，含归档）+ 该 agent 的**活跃群成员关系**（`session_type='group_member'` 且 `archived=0`）——群聊的时间线行只记录主持人，普通成员若按 `group` 行统计会永远是 0，故必须按成员行统计。任务执行自动产生的 `scheduled` 会话**不计入**：删任务只归档其会话、用户又没有单条清理入口，计入会让计数永不清零。列表用 `GetAllAgentUsage` 三条 GROUP BY 查询一次性取回（而非 per-agent N+1，读池只有 2 连接）
@@ -124,7 +124,7 @@ flowchart TD
 - **邮件总开关 `mail.enabled`（默认开）**：关闭后后台同步不再连 IMAP、邮件触发的任务随之停止（账号与已收邮件保留）、前端隐藏邮件页签并拒绝程序化跳转。与 `forge.enabled` 同一取向——关掉的是出站流量与凭据，必须服务端一致，不能做成每台设备的显示偏好
 - **Shell 环境继承是一个开关，默认关**（`shell_env.inherit`）：智能体进程是否继承用户 shell 启动文件（`.bashrc` / `.zshrc`）里的变量。捕获这些变量必须真的执行启动文件，再把它交给每个子进程，属于扩大暴露面，故默认关闭——关闭时行为与之前完全一致（直接用 `os.Environ`）。三处 spawn 统一走 `agentProcessEnv()`；值在 spawn 时读取，改完下一个进程生效、不需要重启。入口在设置 → 调试 →「智能体环境」
 - **运行时连通性与升级**：前端 `useConnectivityTest` 检查服务连通性；`useUpgrade` 调用 `/api/upgrade/check`、`/api/upgrade/start` 和 `/api/upgrade/status` 完成版本检查、启动升级和进度查询，三个端点均要求认证；`useSystemResources` 经 WS 的 `system_resources` 推送获取 CPU、内存、磁盘、网络和负载指标（用 `metrics_preference` 声明速率，服务端按需采样），用于设置页资源监控（详见[系统资源监控](../features/system-resources.md)）
-- **供应商注册表**：内置 27 个 LLM 供应商规格（含 minimax / minimax-cn）。供应商规格 `ProviderSpec` 只描述 Chat/Models 端点与 API 格式，不含模型清单；Agent 的模型列表由后端通过 `RegisterModelSource()` 动态发现，或由用户手动定义。运行时可通过 `POST /api/agents/rescan` 重新扫描 PATH
+- **供应商注册表**：内置 27 个 LLM 供应商规格（含 minimax / minimax-cn）。供应商规格 `ProviderSpec` 只描述 Chat/Models 端点与 API 格式，不含模型清单；Agent 的模型列表由后端通过 `RegisterModelSource()` 动态发现，或由用户手动定义。运行时可通过 `POST /api/harnesses/rescan` 重新扫描 PATH
 - **API 密钥加密存储**：LLM 供应商的 API 密钥使用 AES-256-GCM 加密后存储，加密密钥由登录密码经 HKDF-SHA256 派生。`agent_api_keys` 表和 `crypto.go` 已移除，API Key 加密功能保留用于自定义 Agent 的密钥管理
 - **绿色便携部署**：所有运行时数据在 `.clawbench/` 目录下，删除即干净卸载，拷贝二进制目录即可多实例部署。不需要系统级安装
 - **TLS 证书自动发现 + 一键生成**：HTTPS 的开关不再是配置项——`ResolveTLSCerts` 扫描证书目录（`tls.cert_dir`，默认 `<DataDir>/config/tls`），按优先级匹配 Let's Encrypt 风格（`fullchain.pem` + `privkey.pem`）→ 通用（`cert.pem` + `key.pem`）→ 合并文件（`combined.pem`），找到有效证书对即启用 HTTPS，否则回退 HTTP。旧配置 `tls.enabled`/`tls.cert_file`/`tls.key_file` 仍可读取并自动迁移到 `cert_dir`
@@ -154,7 +154,7 @@ flowchart TD
 - **发现与重载的两条入口**：`RefreshAgents` 是同步路径，按固定顺序执行探测 CLI → 加载 YAML →（可选）发现模型 → 重载内存，顺序本身承载语义（例如必须先探测才能给新装的后端发现模型）。启动时传 `SkipDiscovery: true` 只跑同步那一半（约 0.1s），`StartModelDiscoveryAsync` 随后在后台补上模型探测、落库与加锁重载。`service.LoadAgentsIntoMemory` 委托给 `model.LoadAgentsIntoMemoryFromDB`，因此"加载并组装 prompt"只有一份实现
 - **默认项目持久化**：`recent_projects.is_default` 标记服务端默认项目（表按 `project_id` 记录，见「项目 id 化注册表」）。读取时依次回退到显式默认项目、最近访问项目、用户主目录和首个可用根路径，确保首次启动和旧数据均可用
 - **ACP 能力持久化**：Agent 的 ACP 相关属性（`acp_command`、可用模式、思考深度、命令、模型等）持久化在 `agents` 表中，重启后无需重新发现——这些信息在首次连接时从 ACP Initialize 握手中提取并缓存。`transport` 不再是持久字段，由 `acp_command` / `BuiltinBackend` 推导（`Agent.DeriveTransport()`）
-- **供应商模型注册**：模型列表通过各后端的 `RegisterModelSource()` 在 `init()` 注册，`model.DiscoverModels` 只走这张注册表（没有静态声明的已知模型字段）。运行时可通过 `POST /api/agents/rescan` 重新触发 PATH 扫描；模型数据不依赖 `<dataDir>/provider_models.json` 或生成脚本
+- **供应商模型注册**：模型列表通过各后端的 `RegisterModelSource()` 在 `init()` 注册，`model.DiscoverModels` 只走这张注册表（没有静态声明的已知模型字段）。运行时可通过 `POST /api/harnesses/rescan` 重新触发 PATH 扫描；模型数据不依赖 `<dataDir>/provider_models.json` 或生成脚本
 - **API 密钥与密码联动**：加密密钥由登录密码派生。`agent_api_keys` 表和 `crypto.go` 已移除，密码修改不再触发 API Key 加密轮换
 - **发现结果缓存**：`DiscoveryCache` 按后端缓存探测结果（含失败结果）5 分钟。探测要读配置文件或数 MB 的二进制，缓存让启动路径与手动刷新共用同一次工作。显式刷新会先失效缓存
 - **ACP 运行时模型验证**：设置 preferred_model 时，验证范围包含本地发现的模型和 ACP 运行时返回的模型（`GetModelListState`），ACP-only 模型（如 Kimi kimi-k3）不再因本地模型列表中不存在而报 `InvalidModelForAgent`

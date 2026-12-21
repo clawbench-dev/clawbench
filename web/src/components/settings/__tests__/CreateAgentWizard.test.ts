@@ -63,13 +63,16 @@ vi.mock('@/composables/useHarnesses', () => ({
 }))
 
 const mockLoadAgents = vi.fn().mockResolvedValue(undefined)
+const mockDeleteAgent = vi.fn().mockResolvedValue(undefined)
 vi.mock('@/composables/useAgents', () => ({
   useAgents: () => ({
     loadAgents: (...a: unknown[]) => mockLoadAgents(...a),
+    deleteAgent: (...a: unknown[]) => mockDeleteAgent(...a),
     getAgent: () => ({
       id: 'new-agent',
       name: 'New',
       backend: 'claude',
+      harnessId: 'claude',
       mcpServers: { picked: [], unpicked: [] },
       toolPolicy: { allow: [] },
       skillAllow: [],
@@ -133,8 +136,10 @@ vi.mock('@/composables/useToast', () => ({
 }))
 
 const mockApiPost = vi.fn()
+const mockApiPatch = vi.fn()
 vi.mock('@/utils/api', () => ({
   apiPost: (...a: unknown[]) => mockApiPost(...a),
+  apiPatch: (...a: unknown[]) => mockApiPatch(...a),
 }))
 
 vi.mock('@/components/common/AgentIcon.vue', () => ({
@@ -155,7 +160,9 @@ describe('CreateAgentWizard', () => {
       { id: 'kimi', vendor: 'kimi', name: 'Kimi', detected: false },
     ]
     mockApiPost.mockReset().mockResolvedValue({ id: 'new-agent' })
+    mockApiPatch.mockReset().mockResolvedValue({})
     mockLoadAgents.mockClear()
+    mockDeleteAgent.mockClear()
     mockToastShow.mockClear()
   })
 
@@ -257,5 +264,65 @@ describe('CreateAgentWizard', () => {
     await wrapper.find('[data-harness="kimi"]').trigger('click')
     // The click is ignored, so "next" stays disabled.
     expect(wrapper.find('[data-action="wizard-next"]').attributes('disabled')).toBeDefined()
+  })
+
+  // The row is created on entering step 3 (the drawers edit it by id). Going
+  // back to fix the name must not silently discard the edit: the second pass
+  // pushes it onto that row instead of creating a second agent.
+  it('applies a name corrected after going back from step 3', async () => {
+    const wrapper = mountWizard({ harnessId: 'claude' })
+    await flushPromises()
+
+    await wrapper.find('[data-field="name"]').setValue('First Name')
+    await wrapper.find('[data-action="wizard-next"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-action="wizard-back"]').trigger('click')
+    await wrapper.find('[data-field="name"]').setValue('Fixed Name')
+    await wrapper.find('[data-action="wizard-next"]').trigger('click')
+    await flushPromises()
+
+    expect(mockApiPost).toHaveBeenCalledTimes(1)
+    expect(mockApiPatch).toHaveBeenCalledWith('/api/agents', {
+      id: 'new-agent',
+      name: 'Fixed Name',
+      specialty: '',
+    })
+
+    await wrapper.find('[data-action="wizard-submit"]').trigger('click')
+    expect(wrapper.emitted('created')).toEqual([['new-agent']])
+  })
+
+  // Closing the wizard (Esc / X) without pressing 创建 must not leave an agent
+  // behind: the row exists only so step 3's drawers have something to edit.
+  it('deletes the unconfirmed row when the wizard is closed', async () => {
+    const wrapper = mountWizard({ harnessId: 'claude' })
+    await flushPromises()
+
+    await wrapper.find('[data-field="name"]').setValue('Draft')
+    await wrapper.find('[data-action="wizard-next"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('created')).toBeUndefined()
+
+    wrapper.unmount()
+    await flushPromises()
+
+    expect(mockDeleteAgent).toHaveBeenCalledWith('new-agent')
+  })
+
+  it('keeps the row when the wizard was confirmed', async () => {
+    const wrapper = mountWizard({ harnessId: 'claude' })
+    await flushPromises()
+
+    await wrapper.find('[data-field="name"]').setValue('Kept')
+    await wrapper.find('[data-action="wizard-next"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-action="wizard-submit"]').trigger('click')
+    await flushPromises()
+
+    wrapper.unmount()
+    await flushPromises()
+
+    expect(mockDeleteAgent).not.toHaveBeenCalled()
   })
 })

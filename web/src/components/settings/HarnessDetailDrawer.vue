@@ -96,13 +96,13 @@
           class="fbtn harness-detail__delete"
           type="button"
           data-action="harness-delete"
-          :disabled="agentsUsing.length > 0 || deleting"
-          :title="agentsUsing.length > 0 ? t('settings.items.harnessDeleteInUse') : undefined"
+          :disabled="deleteBlocked || deleting"
+          :title="deleteBlocked ? t('settings.items.harnessDeleteInUse') : undefined"
           @click="remove"
         >
           {{ t('settings.items.harnessDelete') }}
         </button>
-        <span v-if="agentsUsing.length > 0" class="harness-detail__hint">
+        <span v-if="deleteBlocked" class="harness-detail__hint">
           {{ t('settings.items.harnessDeleteInUse') }}
         </span>
       </div>
@@ -152,6 +152,20 @@ const harness = computed(() => harnesses.value.find(h => h.id === props.harnessI
 
 /** Agents that point at this harness. */
 const agentsUsing = computed(() => agents.value.filter(a => a.harnessId === props.harnessId))
+
+/**
+ * Whether the delete button must stay disabled.
+ *
+ * The server's own `agentCount` is authoritative and UNSCOPED: the roster this
+ * page reads (GET /api/agents) only carries the agents visible in the current
+ * project, so an agent scoped to another project would not show up here while
+ * the server still refuses the delete (409) for it.
+ */
+const deleteBlocked = computed(() => {
+  const h = harness.value
+  if (!h) return false
+  return (h.agentCount ?? 0) > 0 || agentsUsing.value.length > 0
+})
 
 /** The ACP command is discovery-owned for a vendor with a registry spec. */
 const canEditCommand = computed(() => !!harness.value && !harness.value.backendHasSpec)
@@ -224,7 +238,7 @@ async function refreshModels() {
 
 async function remove() {
   const h = harness.value
-  if (!h || agentsUsing.value.length > 0 || deleting.value) return
+  if (!h || deleteBlocked.value || deleting.value) return
   deleting.value = true
   try {
     await deleteHarness(h.id)

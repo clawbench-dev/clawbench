@@ -683,6 +683,10 @@ func ensureHarnessForVendor(db dbutil.Writer, vendor, acpCommand, name, specialt
 			h.AcpCommand = spec.AcpCommand
 		}
 	}
+	// A YAML agent names a vendor, not an instance: the row it gets is the
+	// vendor's default one, and a second vendor row must not collide with an
+	// existing name in the pickers.
+	h.Name = UniqueHarnessName(h.Name, h.ID)
 	if err := SaveHarness(db, h); err != nil {
 		return "", err
 	}

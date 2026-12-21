@@ -220,9 +220,11 @@ func switchTarget(backend, acpCmd string) (harnessID string, err error) {
 		}
 	}
 	h := &model.Harness{
-		ID:         model.NewCustomHarnessID(),
-		Vendor:     model.CustomACPBackend,
-		Name:       "ACP",
+		ID:     model.NewCustomHarnessID(),
+		Vendor: model.CustomACPBackend,
+		// Every custom-ACP harness would otherwise be called "ACP", and two rows
+		// with the same name are indistinguishable in the harness picker.
+		Name:       model.UniqueHarnessName("ACP", ""),
 		AcpCommand: cmd,
 		Detected:   true,
 	}

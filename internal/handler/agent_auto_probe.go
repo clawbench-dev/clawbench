@@ -255,7 +255,14 @@ func clearACPInitialized(agentID string) {
 	}
 	// Mirror the flag onto the in-memory harness (the agent's copy is derived
 	// from it, so clearing only the agent would be reverted by the publish).
-	if a := model.GetAgent(agentID); a != nil && a.HarnessID != "" {
+	//
+	// Only while this agent is the harness's LAST user: the flag lives on the
+	// harness row now, and a sibling that is still running there has been asked
+	// already — flipping the flag under it would send it through the automatic
+	// probe again. (Deleting an agent is the common case: the row is gone, so
+	// the store write above was a no-op and this mirror is the only thing that
+	// would have changed.)
+	if a := model.GetAgent(agentID); a != nil && a.HarnessID != "" && harnessHasNoOtherAgent(a.HarnessID, agentID) {
 		model.UpdateHarness(a.HarnessID, func(h *model.Harness) {
 			h.ACPInitialized = false
 		})
@@ -263,6 +270,20 @@ func clearACPInitialized(agentID string) {
 	model.UpdateAgent(agentID, func(a *model.Agent) {
 		a.ACPInitialized = false
 	})
+}
+
+// harnessHasNoOtherAgent reports whether no agent other than exceptID runs on
+// this harness. True when the harness is unknown (a fixture keyed by agent id).
+func harnessHasNoOtherAgent(harnessID, exceptID string) bool {
+	if model.GetHarness(harnessID) == nil {
+		return true
+	}
+	for _, a := range model.GetAgentList() {
+		if a != nil && a.ID != exceptID && a.HarnessID == harnessID {
+			return false
+		}
+	}
+	return true
 }
 
 // resetAgentRuntimeState drops everything the OLD runtime of this agent left

@@ -1329,10 +1329,12 @@ func CreateCustomACPAgent(name, acpCommand string) (*model.Agent, error) {
 
 	// A custom ACP agent runs on its own harness instance (vendor custom-acp,
 	// one harness per command) — that is where the spawn command lives now.
+	// The name comes from the agent, which may already be taken by an earlier
+	// harness: `UniqueHarnessName` suffixes it instead of creating a duplicate.
 	h := &model.Harness{
 		ID:         model.NewCustomHarnessID(),
 		Vendor:     model.CustomACPBackend,
-		Name:       name,
+		Name:       model.UniqueHarnessName(name, ""),
 		AcpCommand: trimmed,
 		Detected:   true,
 	}

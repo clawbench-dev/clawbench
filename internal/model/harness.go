@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
@@ -120,6 +121,53 @@ func DefaultHarnessForVendor(vendor string) *Harness {
 		return nil
 	}
 	return list[0]
+}
+
+// HarnessNameTaken reports whether another harness already uses this name.
+//
+// The name is the only thing the user reads in the settings list and in every
+// agent's "runs on" picker, so two identical rows are indistinguishable there.
+// The comparison is on the trimmed name, which is what gets stored.
+//
+// Lives here rather than in the HTTP layer because harnesses are ALSO created
+// outside it — the scanner, the YAML agent loader, a backend switch onto a new
+// custom ACP command, a custom-ACP agent. A rule enforced only in the handlers
+// let those paths mint a second "ACP" row.
+func HarnessNameTaken(name, excludeID string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, h := range GetHarnessList() {
+		if h == nil || h.ID == excludeID {
+			continue
+		}
+		if strings.TrimSpace(h.Name) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// UniqueHarnessName returns name if no other harness uses it, else the first
+// "name 2", "name 3", … that is free.
+//
+// For the paths that create a harness WITHOUT the user naming it (the scanner's
+// default row, a backend switch, a YAML agent): refusing would be wrong there —
+// the user did not ask for a name, they asked for that AI to work — but two
+// identical rows would still be indistinguishable in every picker.
+func UniqueHarnessName(name, excludeID string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || !HarnessNameTaken(name, excludeID) {
+		return name
+	}
+	for i := 2; i < 1000; i++ {
+		candidate := fmt.Sprintf("%s %d", name, i)
+		if !HarnessNameTaken(candidate, excludeID) {
+			return candidate
+		}
+	}
+	return name
 }
 
 // AddHarness inserts a harness into the map and the list.

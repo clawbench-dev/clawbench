@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -71,6 +72,31 @@ func TestHarnessesCreate(t *testing.T) {
 	require.NoError(t, store.ReadDB().QueryRow(
 		"SELECT COUNT(*) FROM harnesses WHERE id = ?", resp.Harness.ID).Scan(&count))
 	assert.Equal(t, 1, count)
+}
+
+// A user-created instance's detected flag comes from a real CLI probe, not an
+// unconditional true: the wizard and the harness picker read that flag, and
+// offering an instance whose CLI is not installed fails at the first turn.
+func TestHarnessesCreate_DetectedFollowsTheCLIProbe(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	origCLI := model.CheckCLIExistsErr
+	model.CheckCLIExistsErr = func(string) error { return errors.New("not installed") }
+	t.Cleanup(func() { model.CheckCLIExistsErr = origCLI })
+
+	req := newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
+		"vendor": "kimi", "name": "Kimi (second)",
+	})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnesses, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp struct {
+		Harness harnessJSON `json:"harness"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.False(t, resp.Harness.Detected,
+		"a vendor whose CLI is not installed must not be reported as detected")
 }
 
 func TestHarnessesCreate_RejectsUnknownVendorAndMissingName(t *testing.T) {

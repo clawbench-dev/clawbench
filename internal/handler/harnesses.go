@@ -173,23 +173,10 @@ func agentsOnHarness(harnessID string) []*model.Agent {
 }
 
 // harnessNameTaken reports whether another harness already uses this name.
-//
-// Names are the only thing the user reads in the settings list and in every
-// agent's "runs on" picker, so two identical rows are indistinguishable there.
-// The comparison is on the trimmed name, which is what gets stored.
+// Delegates to the model-level rule so every creation path (handlers, the
+// scanner, YAML agents, a backend switch) enforces the same thing.
 func harnessNameTaken(name, excludeID string) bool {
-	if name == "" {
-		return false
-	}
-	for _, h := range model.GetHarnessList() {
-		if h == nil || h.ID == excludeID {
-			continue
-		}
-		if strings.TrimSpace(h.Name) == name {
-			return true
-		}
-	}
-	return false
+	return model.HarnessNameTaken(name, excludeID)
 }
 
 func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +199,17 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: fmt.Sprintf("unknown vendor %q", vendor)})
 		return
 	}
+	// Whether this machine actually has the vendor's CLI. Probed BEFORE taking
+	// the config lock: the probe forks `<cmd> --version` and can take seconds.
+	//
+	// A user-created instance used to be stamped detected=1 unconditionally,
+	// which made the wizard and the harness picker offer an instance that cannot
+	// run anything until the next scan corrected the flag. The user's own
+	// custom-ACP command is taken at face value (there is nothing to probe).
+	detected := true
+	if spec != nil {
+		detected = spec.NoCLI || model.CheckCLIExistsErr(spec.DefaultCmd) == nil
+	}
 
 	configMutex.Lock()
 	defer configMutex.Unlock()
@@ -226,10 +224,8 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 		Vendor:     vendor,
 		Name:       name,
 		AcpCommand: strings.TrimSpace(req.AcpCommand),
-		// A user-created instance exists because the user says so; the next
-		// scan rewrites the flag from reality.
-		Detected:  true,
-		SortOrder: nextHarnessSortOrder(),
+		Detected:   detected,
+		SortOrder:  nextHarnessSortOrder(),
 	}
 	if spec != nil {
 		if h.AcpCommand == "" {
@@ -274,26 +270,34 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	configMutex.Lock()
-	defer configMutex.Unlock()
+	// NOT deferred: the ACP connections must be closed after the lock is
+	// released (close() waits for the old process to exit, up to 3s each), and
+	// the unlock happens on every path below through this helper.
+	unlock := func() { configMutex.Unlock() }
+	closeConnsFor := ""
 
 	existing := model.GetHarness(req.ID)
 	if existing == nil {
+		unlock()
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
 		return
 	}
 	// The ACP command is discovery-owned for a spec-backed vendor: an edit
 	// would be reverted by the next scan, so refuse it rather than lie.
 	if req.AcpCmd != nil && model.FindSpecByBackend(existing.Vendor) != nil {
+		unlock()
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "AcpCommandManagedByDiscovery")
 		return
 	}
 	if req.AcpCmd != nil {
 		cmd := strings.TrimSpace(*req.AcpCmd)
 		if cmd == "" {
+			unlock()
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
 			return
 		}
 		if len(cmd) > maxAcpCommandBytes {
+			unlock()
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
 			return
 		}
@@ -303,10 +307,12 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 		if trimmed == "" {
 			// A harness with no name renders as a blank row in the settings list
 			// and in every agent's "runs on" picker, with nothing to click on.
+			unlock()
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 			return
 		}
 		if harnessNameTaken(trimmed, req.ID) {
+			unlock()
 			writeLocalizedErrorf(w, r, http.StatusConflict, "HarnessNameTaken")
 			return
 		}
@@ -329,10 +335,12 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	if updated == nil {
+		unlock()
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
 		return
 	}
 	if err := agentstore.SaveHarnessRow(updated); err != nil {
+		unlock()
 		slog.Error("failed to save harness", "error", err)
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
@@ -343,19 +351,28 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 	// longer installed here, and "already asked" must not stop the new one from
 	// being probed — the same treatment PATCH /api/agents gives a command edit.
 	// Every agent on this harness is reset: they share the one snapshot.
+	//
+	// The in-memory half runs under the lock (it is what the next request reads);
+	// closing the live connections does NOT: close() waits for the old process to
+	// exit (up to 3s per connection), and the global config lock must not be
+	// held for that long.
 	if commandChanged {
 		resetHarnessRuntimeState(req.ID)
+		closeConnsFor = req.ID
+	}
+	unlock()
+	if closeConnsFor != "" {
+		closeHarnessConns(closeConnsFor)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"harness": harnessToJSON(updated)})
 }
 
 // resetHarnessRuntimeState drops everything the OLD runtime of this harness left
 // behind: the persisted capability snapshot, the in-memory capability cache, the
-// "already asked" flag and the live ACP connections of every agent running on it.
+// "already asked" flag and the probe bookkeeping of every agent running on it.
 //
-// One helper because the four belong together: every path that changes which AI
-// a harness runs needs all of them, and a caller that remembers three out of
-// four leaves a different stale answer behind.
+// The live ACP connections are closed separately (closeHarnessConns), outside
+// the config lock: closing waits for the old process to exit.
 func resetHarnessRuntimeState(harnessID string) {
 	if harnessID == "" {
 		return
@@ -365,9 +382,18 @@ func resetHarnessRuntimeState(harnessID string) {
 	}
 	reg := ai.GetAgentCapabilityRegistry()
 	reg.ForgetHarness(harnessID)
-	mgr := ai.GetACPConnManager()
 	for _, a := range agentsOnHarness(harnessID) {
 		resetAutoProbeBookkeeping(a.ID)
+	}
+}
+
+// closeHarnessConns closes the ACP connections of every agent on one harness.
+//
+// The command is already persisted by the time this runs, so a turn that starts
+// afterwards cannot spawn a replacement with the old one.
+func closeHarnessConns(harnessID string) {
+	mgr := ai.GetACPConnManager()
+	for _, a := range agentsOnHarness(harnessID) {
 		mgr.CloseConnsByAgentID(a.ID)
 	}
 }

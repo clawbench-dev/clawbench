@@ -168,9 +168,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { apiPost } from '@/utils/api'
+import { apiPatch, apiPost } from '@/utils/api'
 import { useHarnesses, type HarnessRecord } from '@/composables/useHarnesses'
 import { useAgents, type AgentRecord } from '@/composables/useAgents'
 import { useToast } from '@/composables/useToast'
@@ -202,7 +202,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const toast = useToast()
 const { harnesses, loadHarnesses } = useHarnesses()
-const { loadAgents, getAgent } = useAgents()
+const { loadAgents, getAgent, deleteAgent } = useAgents()
 
 const step = ref(0)
 const pickedHarnessId = ref(props.harnessId || '')
@@ -221,6 +221,17 @@ const submitting = ref(false)
  * to the row, and "跳过"/"创建" both just close the wizard.
  */
 const createdId = ref('')
+
+/**
+ * True once the wizard handed the agent over (emitted `created`).
+ *
+ * Entering step 3 creates the row so the drawers can PATCH it. A user who then
+ * closes the drawer with Esc / X never confirmed anything, so the row must not
+ * be left behind in their agent list — `onBeforeUnmount` deletes it when this
+ * flag is still false. Deleting hands the (still empty) conversations to the
+ * default agent, which is a no-op for a row created seconds ago.
+ */
+let finished = false
 
 const stepLabels = computed(() => [
   t('settings.items.createAgentStepHarness'),
@@ -340,21 +351,80 @@ async function next() {
     const id = await submit()
     if (!id) return
     createdId.value = id
+  } else {
+    // The row already exists (the user came back to fix the name or the
+    // harness). Step 3's drawers edit that row, so a change here has to be
+    // pushed to it — otherwise the edit is silently discarded on the way in.
+    const ok = await patchExisting()
+    if (!ok) return
   }
   step.value = 2
+}
+
+/**
+ * Push the step-2 fields onto the row created on the first pass.
+ *
+ * Switching the harness goes through the dedicated switch-backend endpoint
+ * rather than a plain PATCH: the switch also clears the agent's model / mode /
+ * effort picks and restarts its sessions, which a raw harness_id write would
+ * skip.
+ */
+async function patchExisting(): Promise<boolean> {
+  const id = createdId.value
+  if (!id) return true
+  error.value = ''
+  submitting.value = true
+  try {
+    const before = getAgent(id)
+    await apiPatch('/api/agents', {
+      id,
+      name: name.value.trim(),
+      specialty: specialty.value.trim(),
+    })
+    if (before?.harnessId !== pickedHarnessId.value) {
+      await apiPost(`/api/agents/${encodeURIComponent(id)}/switch-backend`, {
+        harness_id: pickedHarnessId.value,
+      })
+    }
+    await loadAgents(true)
+    return true
+  } catch (err) {
+    const msgKey = (err as { msgKey?: string } | null)?.msgKey
+    switch (msgKey) {
+      case 'AgentNameTaken':
+        error.value = t('settings.items.agentCopyNameTaken')
+        return false
+      case 'AgentNameReserved':
+        error.value = t('settings.items.agentNameReserved')
+        return false
+      case 'InvalidAgentName':
+        error.value = t('settings.items.agentCreateAcpInvalidName')
+        return false
+      default:
+        toast.show(t('settings.items.createAgentFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        return false
+    }
+  } finally {
+    submitting.value = false
+  }
 }
 
 /** "创建" / "跳过": the agent already exists by now (see next). */
 function finish() {
   if (createdId.value) {
+    finished = true
     emit('created', createdId.value)
     return
   }
   // Reaching step 3 without creating is impossible, but a stray click (or a
   // future step reordering) must not close the wizard without a result.
   void submit().then((id) => {
-    if (id) emit('created', id)
-    else emit('cancel')
+    if (id) {
+      finished = true
+      emit('created', id)
+    } else {
+      emit('cancel')
+    }
   })
 }
 
@@ -396,6 +466,15 @@ onMounted(() => {
   void loadHarnesses(true)
   // A preselected harness skips step 1 — the user came here from that row.
   if (props.harnessId) step.value = 1
+})
+
+// A wizard that is closed (Esc / X) without pressing 创建 leaves no agent
+// behind: the row created on entering step 3 is removed again. Only when the
+// user never confirmed — `finished` is set by finish().
+onBeforeUnmount(() => {
+  const id = createdId.value
+  if (!id || finished) return
+  void deleteAgent(id).catch(() => { /* the row is gone either way */ })
 })
 </script>
 

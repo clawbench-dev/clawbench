@@ -370,10 +370,18 @@ func (r *AgentCapabilityRegistry) Forget(agentID string) {
 		return
 	}
 	key := capabilityKey(agentID)
-	if r.snapshotStillShared(key, agentID) {
-		return
-	}
-	r.forgetKey(key)
+	// The generation bump is unconditional even when the snapshot stays (a
+	// sibling still runs on this harness): a report that was in flight when the
+	// agent was switched would otherwise be written under the NEW harness's key
+	// — its backend stamp still matches when both harnesses belong to the same
+	// vendor. Dropping that one report costs a re-probe; storing it would show
+	// the previous runtime's models.
+	//
+	// The bump lands on the AGENT's own id, not the harness key: a switch moves
+	// one agent, and its siblings' in-flight probes are still valid. Writers read
+	// their generation through Generation(agentID), which reads the same slot.
+	r.bumpGeneration(agentID)
+	r.forgetKey(key, !r.snapshotStillShared(key, agentID))
 }
 
 // ForgetHarness drops the recorded capability for one harness, whoever runs on
@@ -383,14 +391,38 @@ func (r *AgentCapabilityRegistry) ForgetHarness(harnessID string) {
 	if harnessID == "" {
 		return
 	}
-	r.forgetKey(harnessID)
+	r.forgetKey(harnessID, true)
+	// Every agent on the harness is affected, so their in-flight reports are
+	// stale too. Bumped per agent (see Generation): a writer compares against
+	// its own slot.
+	for _, a := range model.GetAgentList() {
+		if a != nil && a.HarnessID == harnessID {
+			r.bumpGeneration(a.ID)
+		}
+	}
 }
 
-// forgetKey removes one entry and bumps its forget generation, so a report that
-// was already in flight cannot resurrect it.
-func (r *AgentCapabilityRegistry) forgetKey(key string) {
+// bumpGeneration moves one forget counter without touching the recorded entry.
+func (r *AgentCapabilityRegistry) bumpGeneration(id string) {
+	if id == "" {
+		return
+	}
 	r.mu.Lock()
-	delete(r.caps, key)
+	if r.forgotten == nil {
+		r.forgotten = make(map[string]uint64)
+	}
+	r.forgotten[id]++
+	r.mu.Unlock()
+}
+
+// forgetKey bumps the forget generation for key and, when drop is set, removes
+// the recorded entry. The generation always moves so a report that was already
+// in flight cannot resurrect (or land on) the entry.
+func (r *AgentCapabilityRegistry) forgetKey(key string, drop bool) {
+	r.mu.Lock()
+	if drop {
+		delete(r.caps, key)
+	}
 	if r.forgotten == nil {
 		r.forgotten = make(map[string]uint64)
 	}
@@ -420,16 +452,17 @@ func (r *AgentCapabilityRegistry) snapshotStillShared(key, exceptAgentID string)
 // A writer that reads this BEFORE it starts and passes it back to Update /
 // ForceUpdate is discarded if the agent was forgotten in between: that is the
 // in-flight answer from a runtime the user has already moved away from.
+//
+// Read from the AGENT's own slot: Forget bumps the agent that was switched or
+// deleted (a sibling on the same harness keeps writing), and ForgetHarness
+// bumps every agent on the harness. Reading the harness key instead would make
+// one agent's switch discard a sibling's valid probe.
 func (r *AgentCapabilityRegistry) Generation(agentID string) uint64 {
-	// Same key Forget wrote to (the HARNESS id): reading r.forgotten[agentID]
-	// would never move for an agent whose id differs from its harness id, so the
-	// in-flight-write guard would silently stop working.
-	key := capabilityKey(agentID)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	// 1-based so a reader can never get the zero value that means "not checked"
 	// — an agent that was never forgotten still has a generation to compare.
-	return r.forgotten[key] + 1
+	return r.forgotten[agentID] + 1
 }
 
 // capForRead returns the recorded capability for agentID, but only when it was
@@ -510,7 +543,7 @@ func (r *AgentCapabilityRegistry) Update(agentID string, agentCap *AgentCapabili
 	agentCap.Backend = reported
 	key := capabilityKey(agentID)
 	r.mu.Lock()
-	if r.forgottenSince(key, origin.Generation) {
+	if r.forgottenSince(agentID, origin.Generation) {
 		r.mu.Unlock()
 		slog.Debug("acp capability: dropping a report that outlived a forget",
 			"agent", agentID, "reported", reported)
@@ -569,13 +602,17 @@ func (r *AgentCapabilityRegistry) attributeWrite(agentID string, origin Capabili
 // forgottenSince reports whether the agent was forgotten after the writer read
 // its generation (0 means the writer did not read one — every pre-existing call
 // site, which has no in-flight window to close).
-func (r *AgentCapabilityRegistry) forgottenSince(key string, generation uint64) bool {
+//
+// Compared against the AGENT's own slot, which is what Generation() hands out:
+// a switch bumps only the agent that moved, so a sibling's in-flight probe on
+// the same harness still lands.
+func (r *AgentCapabilityRegistry) forgottenSince(agentID string, generation uint64) bool {
 	if generation == 0 {
 		return false
 	}
 	// Compared against the same 1-based value Generation() hands out (the caller
 	// holds r.mu, so it cannot go through Generation()).
-	return r.forgotten[key]+1 != generation
+	return r.forgotten[agentID]+1 != generation
 }
 
 // firstOrigin returns the origin a caller passed, or the zero one when it
@@ -852,7 +889,7 @@ func (r *AgentCapabilityRegistry) ForceUpdate(agentID string, agentCap *AgentCap
 	agentCap.Backend = reported
 	key := capabilityKey(agentID)
 	r.mu.Lock()
-	if r.forgottenSince(key, origin.Generation) {
+	if r.forgottenSince(agentID, origin.Generation) {
 		r.mu.Unlock()
 		slog.Debug("acp capability: dropping a report that outlived a forget",
 			"agent", agentID, "reported", reported)
