@@ -143,7 +143,7 @@ var shapeMigrations = []struct {
 	},
 	{
 		fn:     "widenDeviceConnectionEventsCheckIfNeeded",
-		probe:  "device_connection_events' action CHECK names 'connect'",
-		reason: "the audit table gains the connect / disconnect actions (same rebuild procedure as chat_history's role CHECK)",
+		probe:  "device_connection_events' action CHECK names 'stream' (the widest action; the probe widened with the set)",
+		reason: "the audit table gains the connect / disconnect / stream actions (same rebuild procedure as chat_history's role CHECK)",
 	},
 }

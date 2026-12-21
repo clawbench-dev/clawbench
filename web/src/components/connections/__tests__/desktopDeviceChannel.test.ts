@@ -53,6 +53,10 @@ describe('desktop device channel', () => {
     expect(src).toContain("server: base.replace(/\\/+$/, '')")
     expect(bridge).toContain('onDeviceServerChanged(target)')
     expect(bridge).toContain('onDeviceServerChanged(url)')
+    // Removing the active server clears serverUrl — the channel must stop too,
+    // or the socket keeps talking to the deleted server.
+    const removeFn = bridge.slice(bridge.indexOf("ipcMain.handle('native:remove-server'"), bridge.indexOf("ipcMain.handle('native:set-ssh-password'"))
+    expect(removeFn).toContain("onDeviceServerChanged('')")
   })
 
   it('declares itself a native client device when pairing', () => {

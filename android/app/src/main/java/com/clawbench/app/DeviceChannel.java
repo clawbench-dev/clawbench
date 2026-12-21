@@ -115,7 +115,7 @@ public final class DeviceChannel {
                 .build();
         try (Response resp = client.newCall(request).execute()) {
             if (resp.code() != 201) {
-                throw new Exception(ctx.getString(R.string.device_pair_rejected, resp.code()));
+                throw new Exception(UserLanguage.resolve(ctx, R.string.device_pair_rejected, resp.code()));
             }
             String text = resp.body() == null ? "" : resp.body().string();
             JSONObject json = new JSONObject(text);

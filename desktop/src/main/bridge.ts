@@ -153,6 +153,10 @@ export function registerBridge(): void {
     // next launch reconnects to a server the user just deleted.
     if (getStore().get('serverUrl') === url) {
       getStore().set('serverUrl', '')
+      // …and the device channel must stop too: with an empty server URL the
+      // "is this still the paired server?" check fails and the socket to the
+      // deleted server is closed instead of lingering.
+      onDeviceServerChanged('')
     }
   })
   ipcMain.handle('native:set-ssh-password', (_e, p: string) => savePassword(p))

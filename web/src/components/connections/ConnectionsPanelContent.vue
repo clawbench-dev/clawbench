@@ -167,7 +167,7 @@
           <div class="connections-code-line">
             <span class="connections-code">{{ connectorCode.code }}</span>
             <span v-if="connectorCode.expiresAt" class="connections-hint">
-              {{ t('connections.connectorCodeExpires', { time: connectorCode.expiresAt }) }}
+              {{ t('connections.connectorCodeExpires', { time: formatTime(connectorCode.expiresAt) }) }}
             </span>
           </div>
           <pre class="connections-cmd">{{ connectorPairCommand }}</pre>
@@ -218,7 +218,7 @@
         </header>
         <div v-if="events.length === 0" class="connections-hint">{{ t('connections.auditEmpty') }}</div>
         <div v-for="ev in events" :key="ev.id" class="connections-event">
-          <span class="connections-event-time">{{ ev.created_at }}</span>
+          <span class="connections-event-time">{{ formatTime(ev.created_at) }}</span>
           <span class="connections-event-action">{{ actionLabel(ev.action) }}</span>
           <span class="connections-event-device">{{ deviceName(ev.device_id) }}</span>
           <span class="connections-event-result" :class="ev.ok ? 'ok' : 'failed'">
@@ -239,11 +239,18 @@ import { useI18n } from 'vue-i18n'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { apiGet, apiPost, apiDelete } from '@/utils/api'
+import { formatDateTime } from '@/utils/format'
 import { appLog } from '@/utils/appLog'
 import { supportsDevicePairing, pairNativeDevice, nativeDeviceStatus, unpairNativeDevice } from '@/utils/clawbenchNative'
 
 const TAG = 'Connections'
 const { t } = useI18n()
+
+// Server timestamps are RFC3339 UTC; show them in the user's locale instead of
+// the raw string.
+function formatTime(value: string): string {
+  return value ? formatDateTime(value) : ''
+}
 
 interface NetworkItem { id: string; name: string }
 interface DeviceItem {
@@ -480,22 +487,35 @@ function toggleCandidate(deviceId: string, ip: string, port: number) {
 }
 
 function selectedCandidatesFor(deviceId: string) {
-  const out: Array<{ ip: string; port: number }> = []
-  const res = scanResult.value?.result as { devices?: Array<{ ip: string; ports: Array<{ port: number }> }> } | undefined
+  const out: Array<{ ip: string; port: number; protocol: string }> = []
+  const res = scanResult.value?.result as { devices?: Array<{ ip: string; ports: Array<{ port: number; protocol?: string }> }> } | undefined
   for (const d of res?.devices || []) {
     for (const p of d.ports || []) {
-      if (isCandidateSelected(deviceId, d.ip, p.port)) out.push({ ip: d.ip, port: p.port })
+      if (isCandidateSelected(deviceId, d.ip, p.port)) {
+        out.push({ ip: d.ip, port: p.port, protocol: p.protocol || 'ssh' })
+      }
     }
   }
   return out
 }
 
+// The service table only stores SSH endpoints (protocol is always 'ssh'), so a
+// scanned port that is plainly something else (80/http, 443/https) must not be
+// registered as an SSH service silently. The candidate row shows the protocol;
+// the bulk action only takes the SSH-looking ones.
+function isSshCandidate(protocol: string): boolean {
+  return protocol === 'ssh' || protocol === 'other'
+}
+
+// Only the SSH-looking ticks count: the button's number must equal what the
+// bulk action will actually register.
 function selectedCount(deviceId: string) {
-  return selectedCandidatesFor(deviceId).length
+  return selectedCandidatesFor(deviceId).filter((p) => isSshCandidate(p.protocol)).length
 }
 
 async function addSelectedServices(deviceId: string) {
-  const picks = selectedCandidatesFor(deviceId)
+  const all = selectedCandidatesFor(deviceId)
+  const picks = all.filter((p) => isSshCandidate(p.protocol))
   if (picks.length === 0) return
   saving.value = true
   error.value = ''
