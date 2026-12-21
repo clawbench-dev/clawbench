@@ -16,9 +16,11 @@ vi.mock('@/composables/useToast', () => ({
 const mockApplyModels = vi.fn()
 const mockApplyACPState = vi.fn()
 const mockCanRefreshAgentState = vi.fn()
+const mockGetAgent = vi.fn()
 vi.mock('@/composables/useAgents', () => ({
   useAgents: () => ({
     canRefreshAgentState: (...args: any[]) => mockCanRefreshAgentState(...args),
+    getAgent: (...args: any[]) => mockGetAgent(...args),
   }),
   applyRefreshedModelList: (...args: any[]) => mockApplyModels(...args),
   applyRefreshedACPState: (...args: any[]) => mockApplyACPState(...args),
@@ -35,6 +37,9 @@ describe('useAgentRefresh', () => {
     vi.clearAllMocks()
     mockApiPost.mockResolvedValue({ models: [], acpState: null })
     mockCanRefreshAgentState.mockReturnValue(true)
+    // The refresh moved to the HARNESS the agent runs on, so the composable
+    // resolves the harness id off the agent cache first.
+    mockGetAgent.mockImplementation((id: string) => (id ? { id, harnessId: 'h-' + id } : null))
   })
 
   it('asks the backend with a budget that outlives the default 10s probe', async () => {
@@ -42,7 +47,7 @@ describe('useAgentRefresh', () => {
     await refresh()
 
     expect(mockApiPost).toHaveBeenCalledWith(
-      '/api/agents/codebuddy/refresh-models',
+      '/api/harnesses/h-codebuddy/refresh-models',
       {},
       { timeoutMs: AGENT_REFRESH_TIMEOUT_MS },
     )

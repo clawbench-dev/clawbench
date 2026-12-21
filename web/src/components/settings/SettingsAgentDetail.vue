@@ -226,7 +226,7 @@
     </div>
     <SwitchBackendDrawer
       :open="switchBackendOpen"
-      :current-backend="agent?.backend ?? ''"
+      :current-harness-id="agent?.harnessId ?? ''"
       :error-message="switchBackendError"
       @close="switchBackendOpen = false"
       @confirmed="handleSwitchBackend"
@@ -1275,14 +1275,16 @@ function openSwitchBackend() {
   switchBackendOpen.value = true
 }
 
-async function handleSwitchBackend(payload: { backend: string }) {
+async function handleSwitchBackend(payload: { harnessId: string }) {
   const a = agent.value
   if (!a || switchingBackend.value) return
   switchingBackend.value = true
   switchBackendError.value = ''
   try {
+    // The dialog picks a HARNESS INSTANCE (a vendor can have several), so the
+    // request names the instance rather than the vendor.
     await apiPost(`/api/agents/${encodeURIComponent(a.id)}/switch-backend`, {
-      backend: payload.backend,
+      harness_id: payload.harnessId,
     })
     switchBackendOpen.value = false
     // The switch cleared every list the new backend reports (models, modes,
@@ -1292,7 +1294,10 @@ async function handleSwitchBackend(payload: { backend: string }) {
     // user presses refresh by hand.
     syncingBackend.value = true
     await loadAgents(true)
-    const name = getBackendDisplayName(payload.backend)
+    // The success toast names the instance the user picked (falling back to the
+    // vendor's display name when the row is gone).
+    const switched = agent.value
+    const name = switched?.name || getBackendDisplayName(switched?.backend ?? '')
     toast.show(t('settings.items.agentSwitchBackendSuccess', { backend: name }), {
       icon: 'success',
       type: 'success',

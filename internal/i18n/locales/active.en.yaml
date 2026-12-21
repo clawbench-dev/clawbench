@@ -43,7 +43,7 @@ SynthesizeFailed: Speech synthesis failed, please retry later
 # still localized (the voice should read the user's language).
 TTSPreviewDefaultSample: Hello, this is a speech synthesis test
 TTSSpeakerSaysPrefix: "{{.Name}} says: "
-BackendCreateFailed: "Failed to create AI backend: {{.Error}}"
+BackendCreateFailed: "Failed to create a Harness: {{.Error}}"
 StreamStartFailed: "Failed to start streaming: {{.Error}}"
 # Shown in the warning when the built-in agent has no model provider. It names
 # both steps in the order that actually fixes it: a fresh install has no provider

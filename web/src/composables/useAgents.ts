@@ -83,6 +83,12 @@ export interface AgentRecord {
   id: string
   name: string
   backend: string
+  /**
+   * The Harness this agent runs on (harnesses.id). The vendor above, the ACP
+   * command, the model list and every capability bit are DERIVED from that row
+   * by the server; this id is the agent's only AI-side field.
+   */
+  harnessId?: string
   command?: string
   specialty?: string
   models?: Array<{ id: string; name: string; default: boolean; price?: ModelPrice; credits?: string; provider?: string; providerId?: number }>
@@ -1106,9 +1112,16 @@ export interface AgentDeleteResult {
     replacementName: string
 }
 
-/** Rescan all agents (re-run CLI discovery pipeline). */
+/**
+ * Rescan: re-probe every vendor CLI.
+ *
+ * The scan is a HARNESS action now (`POST /api/harnesses/rescan`) — it records
+ * which AIs are on this machine and no longer creates agents. The agent list is
+ * re-read afterwards because a scan can refresh the capability snapshot the
+ * agents derive their model lists from.
+ */
 async function rescanAgents(): Promise<void> {
-    await apiPost('/api/agents/rescan', {}, { timeoutMs: 60_000 })
+    await apiPost('/api/harnesses/rescan', {}, { timeoutMs: 60_000 })
     await loadAgents(true)
 }
 

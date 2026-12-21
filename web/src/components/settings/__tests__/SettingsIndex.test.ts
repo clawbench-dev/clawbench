@@ -148,14 +148,14 @@ const SearchInputStub = {
 }
 
 describe('SettingsIndex', () => {
-  it('renders 39 category rows', () => {
+  it('renders 40 category rows', () => {
     const wrapper = mountIndex()
 
     const rows = wrapper.findAll('.settings-index__row')
     // 39 个分类：凭证并入了安全页，不再是独立分类；SSH 连接（sshConnections）
     // 是 P2 新增的一页，排在功能组里。这里钉住的是"每个 categoryItems 里的
     // 分类都能在首页找到一行"，数量变化是有意的（新增分类时同步改这里）。
-    expect(rows.length).toBe(39)
+    expect(rows.length).toBe(40)
   })
 
   it('shows the client page inside the system group in a native shell', async () => {
@@ -220,7 +220,8 @@ describe('SettingsIndex', () => {
       card.findAll('.settings-index__row').length,
     )
     // 项目与外观 (2): 项目, 外观.
-    // 智能体 (4): 身份, 智能体, 技能, MCP.
+    // 智能体 (5): 身份, Harness, 智能体, 技能, MCP.
+    //   Harness 排在智能体前面：先看这台机器上有哪些 AI，再挑智能体跑在哪个上。
     // 模型 (6): 模型提供商, 辅助模型, 文本嵌入, 语音朗读, 语音识别, 声纹.
     //   辅助模型排在模型提供商下面：这一页选的是「用哪个模型」，和提供商是
     //   同一件事的两步；它以前在智能体组里，读起来像智能体的设置。
@@ -231,8 +232,8 @@ describe('SettingsIndex', () => {
     // 系统 (4): 工具(新增), 调试, 安全, 关于. The 客户端 page is omitted here
     // because this suite runs in a plain browser (no native shell), where every
     // row on that page is hidden — it would lead to an empty page.
-    expect(perCard).toEqual([2, 4, 6, 23, 4])
-    expect(perCard.reduce((a, b) => a + b, 0)).toBe(39)
+    expect(perCard).toEqual([2, 5, 6, 23, 4])
+    expect(perCard.reduce((a, b) => a + b, 0)).toBe(40)
   })
 
   // The dock tab, the meeting list header and the quote chip all draw
@@ -270,7 +271,7 @@ describe('SettingsIndex', () => {
       // 项目与外观
       'project', 'appearance',
       // 智能体
-      'identity', 'agents', 'skills', 'mcp',
+      'identity', 'harnesses', 'agents', 'skills', 'mcp',
       // 模型（辅助模型紧跟模型提供商）
       'providers', 'helperModel', 'embedding', 'tts', 'stt', 'voiceprint',
       // 功能
@@ -328,7 +329,7 @@ describe('SettingsIndex — features switched off in 功能编排', () => {
 
     expect(wrapper.find('[data-category="terminal"]').exists()).toBe(false)
     // Gone, not merely hidden: it does not count towards the row total either.
-    expect(wrapper.findAll('.settings-index__row')).toHaveLength(38)
+    expect(wrapper.findAll('.settings-index__row')).toHaveLength(39)
     expect(wrapper.findAll('.settings-index__label').map(el => el.text())).not.toContain('终端')
   })
 
@@ -667,7 +668,7 @@ describe('SettingsIndex search', () => {
     await typeQuery(wrapper, '邮件')
     await typeQuery(wrapper, '')
 
-    expect(wrapper.findAll('.settings-index__row').length).toBe(39)
+    expect(wrapper.findAll('.settings-index__row').length).toBe(40)
   })
 })
 

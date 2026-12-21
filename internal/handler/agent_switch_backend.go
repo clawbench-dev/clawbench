@@ -26,7 +26,10 @@ func serveAgentSwitchBackend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Backend    string `json:"backend"`
+		Backend string `json:"backend"`
+		// HarnessID names one specific instance (a vendor can have several);
+		// Backend names a vendor and lands on its default instance.
+		HarnessID  string `json:"harness_id"`
 		AcpCommand string `json:"acp_command"`
 	}
 	if !decodeJSON(w, r, &req) {
@@ -44,6 +47,7 @@ func serveAgentSwitchBackend(w http.ResponseWriter, r *http.Request) {
 	updated, err := service.SwitchAgentBackend(r.Context(), service.SwitchBackendInput{
 		AgentID:    agentID,
 		Backend:    req.Backend,
+		HarnessID:  req.HarnessID,
 		AcpCommand: req.AcpCommand,
 	})
 	if err != nil {

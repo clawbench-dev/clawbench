@@ -59,7 +59,9 @@ export const SETTINGS_GROUPS: readonly SettingsGroupLayout[] = [
     id: 'aiChat',
     // 身份 first: the nickname and self-description are the context every agent
     // sees, and they are not specific to chat or group chat.
-    categoryIds: ['identity', 'agents', 'skills', 'mcp'],
+    // Harness comes BEFORE agents: you look at which AIs are on this machine
+    // first, then pick which one an agent runs on.
+    categoryIds: ['identity', 'harnesses', 'agents', 'skills', 'mcp'],
   },
   {
     // Model capability is its own top-level group: every agent setting depends

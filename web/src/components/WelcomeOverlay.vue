@@ -272,6 +272,7 @@ import {
 import { usePwaInstall } from '@/composables/usePwaInstall'
 import { useDesktopDownload } from '@/composables/useDesktopDownload'
 import { useAgents } from '@/composables/useAgents'
+import { apiPost } from '@/utils/api'
 import { useBackendCatalog, type BackendInfo } from '@/composables/useBackendCatalog'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import {
@@ -327,20 +328,21 @@ const detectedBackends = ref<Set<string>>(new Set())
 const showIosSheet = ref(false)
 const selectedBackend = ref<BackendInfo | null>(null)
 const rescanning = ref(false)
+/** Vendor id whose one-click agent creation is in flight ( = none). */
+const creatingAgentFor = ref('')
 const loading = ref(true)
 const filter = ref<string>('all')
 const query = ref('')
 let unregisterBack: (() => void) | null = null
 
 /**
- * backend id → the first installed agent id for it.
+ * vendor id → the harness instance reported for it.
  *
- * The card is a backend, but starting a chat needs an agent row. A backend can
- * have several agents (copies); the first one is the one the user sees at the
- * top of every picker, so it is the least surprising target. Plain Map: it is
- * read on click only, never rendered.
+ * The card is a VENDOR (the catalogue lists vendors); what the panel needs to
+ * know is whether that vendor has a harness on this machine, and if so whether
+ * any agent runs on it. Plain Map: read on click only, never rendered.
  */
-let agentByBackend = new Map<string, string>()
+let harnessByVendor = new Map<string, { id: string; agentCount: number; defaultAgentId?: string }>()
 
 const installedCount = computed(() =>
   backends.value.filter(b => detectedBackends.value.has(b.id)).length,
@@ -396,38 +398,44 @@ const showInstallSection = computed(() => pwaInstall.showPwaInstall.value || pwa
 async function loadBackends() {
   loading.value = true
   try {
-    const [, agentsResp] = await Promise.all([
+    // The data source is GET /api/harnesses: a scan records which AI is on this
+    // machine, so "installed" means "a harness for this vendor was detected",
+    // NOT "an agent row exists" (scanning no longer creates agents).
+    const [, harnessResp] = await Promise.all([
       loadCatalog(),
-      fetch('/api/agents'),
+      fetch('/api/harnesses'),
     ])
-    if (agentsResp.ok) {
-      const data = await agentsResp.json()
-      const raw = data.agents || data
-      const list = (Array.isArray(raw) ? raw : []) as Array<{ id?: string; backend?: string; name?: string; specialty?: string }>
+    if (harnessResp.ok) {
+      const data = await harnessResp.json() as {
+        harnesses?: Array<{ id: string; vendor: string; detected: boolean; agentCount?: number; defaultAgentId?: string }>
+      }
       const detected = new Set<string>()
-      const byBackend = new Map<string, string>()
-      for (const a of list) {
-        const backend = a.backend || a.id
-        if (!backend) continue
-        detected.add(backend)
-        if (a.id && !byBackend.has(backend)) byBackend.set(backend, a.id)
+      const byVendor = new Map<string, { id: string; agentCount: number; defaultAgentId?: string }>()
+      for (const h of data.harnesses || []) {
+        if (!h.vendor) continue
+        // One vendor can have several harnesses; the card is per vendor, so the
+        // first DETECTED instance answers for it (a vendor the user added by
+        // hand counts even if the scan never found its CLI).
+        if (!byVendor.has(h.vendor)) {
+          byVendor.set(h.vendor, { id: h.id, agentCount: h.agentCount ?? 0, defaultAgentId: h.defaultAgentId })
+        }
+        if (h.detected) detected.add(h.vendor)
       }
       detectedBackends.value = detected
-      agentByBackend = byBackend
+      harnessByVendor = byVendor
 
-      // The built-in agent is NOT in the catalogue: that catalogue lists
-      // backends with a CLI to install, and the built-in agent IS the server
-      // process. It is still an agent the user can chat with, so the welcome
+      // The built-in harness is NOT in the catalogue: that catalogue lists
+      // vendors with a CLI to install, and the built-in one IS the server
+      // process. It is still a harness the user can chat with, so the welcome
       // list shows it — synthesised here rather than in the server's catalogue,
-      // which every other surface (Settings › Agents) reads as "installable
-      // backends".
+      // which every other surface (Settings › Harness) reads as "installable
+      // vendors".
       if (detected.has(BUILTIN_BACKEND) && !backends.value.some((b) => b.id === BUILTIN_BACKEND)) {
-        const agent = list.find((a) => (a.backend || a.id) === BUILTIN_BACKEND)
         backends.value = [
           {
             id: BUILTIN_BACKEND,
-            name: agent?.name || 'ClawBench Agent',
-            specialty: agent?.specialty || '',
+            name: byVendor.get(BUILTIN_BACKEND)?.id || 'ClawBench Agent',
+            specialty: '',
             default_cmd: '',
           },
           ...backends.value,
@@ -491,15 +499,53 @@ function startInstall(b: BackendInfo) {
   selectedBackend.value = b
 }
 
-function onBackendClick(b: BackendInfo) {
+async function onBackendClick(b: BackendInfo) {
   if (isInstalled(b)) {
-    const agentId = agentByBackend.get(b.id)
-    if (!agentId) return
-    visible.value = false
-    emit('startChat', agentId)
+    const h = harnessByVendor.get(b.id)
+    if (!h) return
+    // A detected harness may have NO agent on it: scanning no longer creates
+    // agents. One click creates one with all-default values (the same call the
+    // Harness page's "create agent" makes) and drops the user straight into the
+    // chat — the welcome panel is the first run, so a 3-step wizard has no
+    // business here.
+    if (h.defaultAgentId) {
+      visible.value = false
+      emit('startChat', h.defaultAgentId)
+      return
+    }
+    await createDefaultAgent(b, h.id)
     return
   }
   if (canInstall(b)) startInstall(b)
+}
+
+/**
+ * Create an agent on a detected-but-empty harness and open a chat with it.
+ *
+ * The name comes from the vendor's display name, made unique by the server
+ * (a 409 just means the user already has one by that name — then the panel
+ * re-reads the list and the card turns into "open chat" on the next render).
+ */
+async function createDefaultAgent(b: BackendInfo, harnessId: string) {
+  if (creatingAgentFor.value) return
+  creatingAgentFor.value = b.id
+  try {
+    const created = await apiPost<{ id?: string }>('/api/agents', {
+      harness_id: harnessId,
+      name: b.name,
+    })
+    if (created?.id) {
+      visible.value = false
+      emit('startChat', created.id)
+    }
+  } catch (err) {
+    appLog.w(TAG, 'create agent from welcome failed', err)
+    // Whatever went wrong (a taken name, a server hiccup), re-read so the panel
+    // shows the truth instead of a stale card.
+    await loadBackends()
+  } finally {
+    creatingAgentFor.value = ''
+  }
 }
 
 /**

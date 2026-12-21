@@ -284,6 +284,8 @@ const baseAgent = {
   name: 'Test Agent',
   specialty: 'coding',
   backend: 'claude',
+  // The refresh goes to the HARNESS the agent runs on (agents only point at it).
+  harnessId: 'h-claude',
   transport: 'acp-stdio',
   models: [{ id: 'model-1', name: 'Model 1', default: true }],
   preferredModel: 'model-1',
@@ -1593,7 +1595,7 @@ describe('SettingsAgentDetail — preference refresh', () => {
     await wrapper.find('.refresh-btn').trigger('click')
     await flushPromises()
 
-    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/refresh-models', {}, { timeoutMs: 180000 })
+    expect(mockApiPost).toHaveBeenCalledWith('/api/harnesses/h-claude/refresh-models', {}, { timeoutMs: 180000 })
     expect(mockApplyRefreshedModelList).toHaveBeenCalledWith('test-agent', models)
     expect(mockToastShow).toHaveBeenCalledWith('Refreshed models, thinking levels, modes and slash commands', expect.any(Object))
   })
@@ -1675,12 +1677,12 @@ describe('SettingsAgentDetail — AI backend card', () => {
       url.includes('switch-backend') ? Promise.resolve({}) : refreshPending)
 
     const wrapper = mountDetail()
-    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { backend: 'kiro' })
+    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { harnessId: 'kiro' })
     await flushPromises()
 
     // The switch landed; the probe is still in flight, so the rows that show
     // the new backend's lists give way to the status row.
-    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { backend: 'kiro' })
+    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { harness_id: 'kiro' })
     expect(wrapper.find('.settings-agent-detail__sync-row').exists()).toBe(true)
     expect(itemLabels(cardByTitle(wrapper, 'AI backend')!)).not.toContain('Preferred Model')
 
@@ -1700,11 +1702,11 @@ describe('SettingsAgentDetail — AI backend card', () => {
     mockApiPost.mockResolvedValue({})
 
     const wrapper = mountDetail()
-    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { backend: 'kiro' })
+    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { harnessId: 'kiro' })
     await flushPromises()
 
     expect(mockApiPost).toHaveBeenCalledTimes(1)
-    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { backend: 'kiro' })
+    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { harness_id: 'kiro' })
     expect(wrapper.find('.settings-agent-detail__sync-row').exists()).toBe(false)
   })
 })

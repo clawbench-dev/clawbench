@@ -210,6 +210,8 @@ import ProjectDetailSetting from './ProjectDetailSetting.vue'
 import ProjectsSetting from './ProjectsSetting.vue'
 import UpgradeDialog from './UpgradeDialog.vue'
 import SettingsAgentsIndex from './SettingsAgentsIndex.vue'
+import SettingsHarnessesIndex from './SettingsHarnessesIndex.vue'
+import CreateAgentWizard from './CreateAgentWizard.vue'
 import SettingsAgentDetail from './SettingsAgentDetail.vue'
 import VoiceprintSetting from './VoiceprintSetting.vue'
 import SecuritySetting from './SecuritySetting.vue'
@@ -492,6 +494,27 @@ const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null =>
     searchEmpty: () => emit('searchEmpty'),
   }
 
+  // 创建智能体向导（3 步）：从 Harness 页的「创建智能体」进来，带着选中的
+  // Harness；也支持从智能体页进来（先选 Harness）。
+  if (id.startsWith('agents:create')) {
+    const preselected = id.startsWith('agents:create:') ? id.slice('agents:create:'.length) : ''
+    return {
+      listComponent: SettingsAgentsIndex,
+      listOn,
+      detailComponent: CreateAgentWizard,
+      detailProps: { harnessId: preselected },
+      detailOn: {
+        // 建好了：换成新智能体的详情页（replace 而不是 push，面包屑不长一截）。
+        created: (aid: string) => emit('navigateReplace', `agents:${aid}`),
+        cancel: () => emit('dismiss'),
+      },
+      title: t('settings.items.createAgentTitle'),
+      size: 'narrow',
+      auto: true,
+      maximized: false,
+    }
+  }
+
   if (id.startsWith('agents:')) {
     const agentId = id.slice('agents:'.length)
     const agent = getAgent(agentId)
@@ -588,6 +611,18 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
       on: {
         clearSearch: (() => emit('clearSearch')),
         restartNeeded: ((fields: string[]) => emit('restartNeeded', fields)),
+      },
+    } as SpecialSettingsPage
+  }
+  if (id === 'harnesses') {
+    return {
+      component: SettingsHarnessesIndex,
+      props: { searchKeys: props.searchKeys, searchQuery: props.searchQuery },
+      on: {
+        open: ((harnessId: string) => emit('navigate', `harnesses:${harnessId}`)),
+        createAgent: ((harnessId: string) => emit('navigate', `agents:create:${harnessId}`)),
+        clearSearch: (() => emit('clearSearch')),
+        searchEmpty: (() => emit('searchEmpty')),
       },
     } as SpecialSettingsPage
   }

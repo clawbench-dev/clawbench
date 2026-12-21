@@ -1840,7 +1840,9 @@ describe('useAgents', () => {
 
     it('calls apiPost to rescan, then reloads agents', async () => {
       await rescanAgents()
-      expect(mockApiPost).toHaveBeenCalledWith('/api/agents/rescan', {}, { timeoutMs: 60_000 })
+      // Rescanning is a HARNESS action now: it records which AIs are on this
+      // machine and no longer creates agents.
+      expect(mockApiPost).toHaveBeenCalledWith('/api/harnesses/rescan', {}, { timeoutMs: 60_000 })
     })
   })
 

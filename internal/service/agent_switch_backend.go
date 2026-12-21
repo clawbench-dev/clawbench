@@ -14,7 +14,11 @@ import (
 // SwitchBackendInput is one "change the AI behind this agent" request.
 type SwitchBackendInput struct {
 	AgentID string
-	Backend string
+	// Backend names a VENDOR: the agent moves to that vendor's default harness.
+	// HarnessID names one specific instance instead — needed when a vendor has
+	// several (the settings page lists instances, not vendors).
+	Backend   string
+	HarnessID string
 	// AcpCommand is required only for the custom-acp backend; registered
 	// backends take their command from the backend spec.
 	AcpCommand string
@@ -38,18 +42,34 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 		return nil, fmt.Errorf("agent %s not found", in.AgentID)
 	}
 	backend := strings.TrimSpace(in.Backend)
+	harnessID := strings.TrimSpace(in.HarnessID)
+	if backend == "" && harnessID != "" {
+		// An explicit instance carries its own vendor.
+		if h := model.GetHarness(harnessID); h != nil {
+			backend = h.Vendor
+		} else {
+			return nil, fmt.Errorf("harness %q not found", harnessID)
+		}
+	}
 	if backend == "" {
 		return nil, fmt.Errorf("backend is required")
 	}
 
-	// No-op when the target is already in effect.
-	if isSameBackend(agent, backend, in.AcpCommand) {
+	// No-op when the target is already in effect. With an explicit instance the
+	// comparison is on the id (same vendor, different instance IS a switch).
+	if harnessID == "" && isSameBackend(agent, backend, in.AcpCommand) {
+		return agent, nil
+	}
+	if harnessID != "" && harnessID == agent.HarnessID {
 		return agent, nil
 	}
 
-	harnessID, err := switchTarget(backend, in.AcpCommand)
-	if err != nil {
-		return nil, err
+	if harnessID == "" {
+		var err error
+		harnessID, err = switchTarget(backend, in.AcpCommand)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	providerID := retainedProviderID(agent, backend)

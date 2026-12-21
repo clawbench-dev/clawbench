@@ -338,6 +338,9 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // like blur / edge fade / wave speed.
     { type: 'item', spec: { labelKey: 'settings.items.wallpaperPanelOpacity', key: 'panelOpacity', type: 'slider', source: 'local', min: 0, max: 1, step: 0.01, defaultValue: 0.7, displayFormat: 'percent', sectionHeader: 'settings.items.wallpaperSection', cardBody: { load: () => import('./WallpaperSetting.vue'), descriptionKey: 'settings.items.wallpaperDesc' } }},
   ],
+  // Harness 实例页（SettingsHarnessesIndex.vue）：同样是自定义页，用空表占位，
+  // 满足「每个设置分类都在这张表里」的契约。
+  harnesses: [],
   agents: [],
   // 声纹 page: a custom component (VoiceprintSetting.vue) that owns its own
   // record/upload flow; the empty entry only keeps the category table complete.

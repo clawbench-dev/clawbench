@@ -15,6 +15,11 @@ vi.mock('@/utils/appLog', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
 }))
 
+// The one write the panel performs: creating an agent on a detected-but-empty
+// harness (the "scanned, no agent yet" path).
+const { apiPostMock } = vi.hoisted(() => ({ apiPostMock: vi.fn() }))
+vi.mock('@/utils/api', () => ({ apiPost: (...args: unknown[]) => apiPostMock(...args) }))
+
 vi.mock('@/utils/download', () => ({
   downloadByUrl: vi.fn(),
 }))
@@ -102,7 +107,7 @@ const BACKENDS = [
 ]
 
 /**
- * `/api/agents` runs a real backend detection scan and can take seconds. The
+ * `/api/harnesses` runs a real detection scan and can take seconds. The
  * component only assigns `backends` once BOTH fetches resolve, so during that
  * window `sortedBackends` is empty. Before the fix the whole `.backends-list`
  * rendered blank — this test pins the section-level indicator that fills it.
@@ -117,15 +122,15 @@ function mockFetchWithPendingAgents() {
     if (url === '/api/backends') {
       return { ok: true, json: async () => ({ backends: BACKENDS }) }
     }
-    if (url === '/api/agents') {
+    if (url === '/api/harnesses') {
       // Deliberately never resolves until the test says so.
       await agentsPending
-      return { ok: true, json: async () => ({ agents: [] }) }
+      return { ok: true, json: async () => ({ harnesses: [] }) }
     }
     return { ok: true, json: async () => ({}) }
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { resolveAgents: (agents: unknown[]) => resolveAgents({ agents }) }
+  return { resolveAgents: (harnesses: unknown[]) => resolveAgents({ harnesses }) }
 }
 
 describe('WelcomeOverlay — backend detection loading indicator', () => {
@@ -180,7 +185,7 @@ describe('WelcomeOverlay — backend detection loading indicator', () => {
     // -only condition would leave the spinner up forever on an empty catalogue.
     const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/backends') return { ok: true, json: async () => ({ backends: [] }) }
-      if (url === '/api/agents') return { ok: true, json: async () => ({ agents: [] }) }
+      if (url === '/api/harnesses') return { ok: true, json: async () => ({ harnesses: [] }) }
       return { ok: true, json: async () => ({}) }
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -207,18 +212,21 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
     vi.clearAllMocks()
   })
 
-  function mockFetchResolved(agents: Array<{ id: string; backend: string }> = []) {
+  /** One harness row as GET /api/harnesses reports it. */
+  type HarnessFixture = { id: string; vendor: string; detected: boolean; agentCount?: number; defaultAgentId?: string }
+
+  function mockFetchResolved(harnesses: HarnessFixture[] = []) {
     const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/backends') return { ok: true, json: async () => ({ backends: BACKENDS }) }
-      if (url === '/api/agents') return { ok: true, json: async () => ({ agents }) }
+      if (url === '/api/harnesses') return { ok: true, json: async () => ({ harnesses }) }
       return { ok: true, json: async () => ({}) }
     })
     vi.stubGlobal('fetch', fetchMock)
     return fetchMock
   }
 
-  async function mountLoaded(agents: Array<{ id: string; backend: string }> = []) {
-    mockFetchResolved(agents)
+  async function mountLoaded(harnesses: HarnessFixture[] = []) {
+    mockFetchResolved(harnesses)
     const wrapper = mount(WelcomeOverlay, { global: { stubs: { teleport: true } } })
     await nextTick()
     wrapper.vm.forceShow()
@@ -228,7 +236,7 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
   }
 
   it('puts installed backends first and filters by state', async () => {
-    const wrapper = await mountLoaded([{ id: 'agent-claude', backend: 'claude' }])
+    const wrapper = await mountLoaded([{ id: 'claude', vendor: 'claude', detected: true, agentCount: 1, defaultAgentId: 'agent-claude' }])
 
     const cards = wrapper.findAll('.backend-item')
     expect(cards).toHaveLength(2)
@@ -273,7 +281,7 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
   })
 
   it('starts a chat with the installed agent when its card is clicked', async () => {
-    const wrapper = await mountLoaded([{ id: 'agent-claude', backend: 'claude' }])
+    const wrapper = await mountLoaded([{ id: 'claude', vendor: 'claude', detected: true, agentCount: 1, defaultAgentId: 'agent-claude' }])
 
     await wrapper.find('[data-backend="claude"]').trigger('click')
 
@@ -289,6 +297,32 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
     await wrapper.find('[data-backend="codebuddy"]').trigger('click')
 
     expect(wrapper.emitted('startChat')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  // A scan records what AI is on this machine and no longer creates agents, so
+  // "detected but zero agents" is the normal state for a fresh install. The
+  // card must offer a way in: one click creates an agent with default values
+  // and drops the user straight into the chat.
+  it('creates an agent for a detected harness that has none, then starts a chat', async () => {
+    const fetchMock = mockFetchResolved([
+      { id: 'claude', vendor: 'claude', detected: true, agentCount: 0 },
+    ])
+    apiPostMock.mockReset().mockResolvedValue({ id: 'brand-new-agent' })
+
+    const wrapper = mount(WelcomeOverlay, { global: { stubs: { teleport: true } } })
+    await nextTick()
+    wrapper.vm.forceShow()
+    await flushPromises()
+    await nextTick()
+
+    await wrapper.find('[data-backend="claude"]').trigger('click')
+    await flushPromises()
+
+    expect(apiPostMock).toHaveBeenCalledWith('/api/agents', { harness_id: 'claude', name: 'Claude Code' })
+    expect(wrapper.emitted('startChat')).toEqual([['brand-new-agent']])
+    expect(fetchMock).toHaveBeenCalledWith('/api/harnesses')
 
     wrapper.unmount()
   })
@@ -309,8 +343,13 @@ describe('WelcomeOverlay — two-step wizard', () => {
   async function mountLoaded() {
     const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/backends') return { ok: true, json: async () => ({ backends: BACKENDS }) }
-      if (url === '/api/agents') {
-        return { ok: true, json: async () => ({ agents: [{ id: 'agent-claude', backend: 'claude' }] }) }
+      if (url === '/api/harnesses') {
+        return {
+          ok: true,
+          json: async () => ({
+            harnesses: [{ id: 'claude', vendor: 'claude', detected: true, agentCount: 1, defaultAgentId: 'agent-claude' }],
+          }),
+        }
       }
       return { ok: true, json: async () => ({}) }
     })

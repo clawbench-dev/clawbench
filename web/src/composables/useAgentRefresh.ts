@@ -40,7 +40,7 @@ export const AGENT_REFRESH_TIMEOUT_MS = 180_000
 export function useAgentRefresh(agentId: () => string) {
   const { t } = useI18n()
   const toast = useToast()
-  const { canRefreshAgentState } = useAgents()
+  const { canRefreshAgentState, getAgent } = useAgents()
   const refreshing = ref(false)
   const canRefresh = computed(() => canRefreshAgentState(agentId()))
 
@@ -58,7 +58,14 @@ export function useAgentRefresh(agentId: () => string) {
     if (!id) return
     refreshing.value = true
     try {
-      const data = await apiPost<AgentRefreshResponse>(`/api/agents/${id}/refresh-models`, {}, { timeoutMs: AGENT_REFRESH_TIMEOUT_MS })
+      // The refresh moved to the HARNESS the agent runs on: the model list and
+      // the capability snapshot belong to that row (agents only point at it).
+      const harnessId = getAgent(id)?.harnessId || ''
+      if (!harnessId) {
+        toast.show(t('chat.sessionSetting.refreshFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        return
+      }
+      const data = await apiPost<AgentRefreshResponse>(`/api/harnesses/${harnessId}/refresh-models`, {}, { timeoutMs: AGENT_REFRESH_TIMEOUT_MS })
       // Apply even an empty list: the backend resolves it against the agent's
       // own report, and "the agent offers nothing" is a real answer (a model
       // the user picked may have been removed). A truthiness guard would
