@@ -225,3 +225,44 @@ func TestConnectionEventsAuditTheActions(t *testing.T) {
 	// The credential never appears in the audit log.
 	assert.NotContains(t, events.Body.String(), credential)
 }
+
+// TestConnectionEventsCanBeNarrowedToADevice: ?device_id= returns only that
+// device's own audit rows — the panel's per-device "recent activity" uses it.
+func TestConnectionEventsCanBeNarrowedToADevice(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	project := t.TempDir()
+	require.NoError(t, deviceaccess.RecordConnectionEvent(deviceaccess.ConnectionEvent{
+		DeviceID: "dev-a", Action: "scan", Actor: "user", OK: true,
+	}))
+	require.NoError(t, deviceaccess.RecordConnectionEvent(deviceaccess.ConnectionEvent{
+		DeviceID: "dev-b", Action: "scan", Actor: "user", OK: true,
+	}))
+	require.NoError(t, deviceaccess.RecordConnectionEvent(deviceaccess.ConnectionEvent{
+		DeviceID: "dev-a", Action: "connect", Actor: "device", OK: true,
+	}))
+
+	rec := callHandler(ServeConnectionEvents, connectionReq(t,
+		http.MethodGet, "/api/connections/events?device_id=dev-a", nil, project))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out struct {
+		Events []deviceaccess.ConnectionEvent `json:"events"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	require.Len(t, out.Events, 2)
+	for _, ev := range out.Events {
+		assert.Equal(t, "dev-a", ev.DeviceID)
+	}
+
+	// No filter lists both devices and both actions.
+	all := callHandler(ServeConnectionEvents, connectionReq(t,
+		http.MethodGet, "/api/connections/events", nil, project))
+	require.Equal(t, http.StatusOK, all.Code)
+	var allOut struct {
+		Events []deviceaccess.ConnectionEvent `json:"events"`
+	}
+	require.NoError(t, json.Unmarshal(all.Body.Bytes(), &allOut))
+	assert.Len(t, allOut.Events, 3)
+}

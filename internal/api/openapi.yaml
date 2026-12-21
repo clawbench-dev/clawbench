@@ -14954,11 +14954,16 @@ paths:
     get:
       tags: [Connections]
       summary: 列出最近的连接管理审计记录
-      description: 返回当前项目以及安装实例级（配对、扫描）的最近事件：操作者、设备、服务、动作、结果与时间；不含任何连接内容。
+      description: 返回当前项目以及安装实例级（配对、扫描）的最近事件：操作者、设备、服务、动作、结果与时间；不含任何连接内容。`device_id` 可选，用于只看某台设备自己的记录；动作包含 `probe` / `scan` / `pair` / `revoke` / `connect` / `disconnect`（后两个是命令通道上下线）。
       parameters:
         - name: limit
           in: query
           schema: { type: integer, default: 50, minimum: 1, maximum: 200 }
+        - name: device_id
+          in: query
+          required: false
+          description: 只返回该设备的审计记录；省略则返回全部。
+          schema: { type: string }
       responses:
         "200": { description: 审计事件列表 }
   /api/connections/connector/release:

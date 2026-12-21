@@ -53,10 +53,12 @@
 
 ## 审计
 
-- 被审计的动作：`probe`（`/api/connections/test`）、`scan`（`/api/connections/scan`）、`pair`（`/api/connections/pair`）、`revoke`（`DELETE /api/connections/devices`）。
-- 每条记录含：动作、操作者（带 `X-ClawBench-MCP-Token` 的记为 `mcp`，浏览器点击记为 `user`，设备自助配对记为 `device`）、设备 ID、服务 ID（若有）、结果（`ok`）、一句详情（探测来源 `via=device|server`、扫描的 `subnet=…; devices=N`、配对的 `kind=…` 等）与时间。**不记录任何凭据或连接内容**（测试钉住响应里不含一次性凭据）。
-- 读取：`GET /api/connections/events?limit=N`（当前项目行 + `project_id=0` 的安装实例级行，按时间倒序，`limit` 上限 200）。写审计是尽力而为：写失败只记日志，不让被审计的动作失败。
-- 前端「设备与服务」页底部有「最近操作」区，展示最近 20 条并在测试/扫描/撤销后自动刷新。
+- 被审计的动作：`probe`（`/api/connections/test`）、`scan`（`/api/connections/scan`）、`pair`（`/api/connections/pair`）、`revoke`（`DELETE /api/connections/devices`）、`connect` / `disconnect`（设备命令通道建立/关闭，即设备上线/下线）。动作是闭合集合，未知值直接拒绝而不是入库。
+- 每条记录含：动作、操作者（带 `X-ClawBench-MCP-Token` 的记为 `mcp`，浏览器点击记为 `user`，设备自助配对与通道上下线记为 `device`）、设备 ID、服务 ID（若有）、结果（`ok`）、一句详情（探测来源 `via=device|server`、扫描的 `subnet=…; devices=N`、配对的 `kind=…`、上下线的 `kind=…; generation=N` 等）与时间。**不记录任何凭据或连接内容**（测试钉住响应里不含一次性凭据）。
+- 读取：`GET /api/connections/events?limit=N[&device_id=…]`（当前项目行 + `project_id=0` 的安装实例级行，按时间倒序，`limit` 上限 200）。带 `device_id` 时只返回那台设备自己的记录（面板按设备看历史用）；空值等于不过滤。
+- 保留期：`deviceaccess.PruneConnectionEvents(retentionDays)` 删除超过窗口（默认 `ConnectionEventRetentionDays = 365` 天）的行；比较用 SQLite 自己的 `datetime()`，避免 `YYYY-MM-DDTHH:MM:SSZ`（RFC3339 文本）与 `YYYY-MM-DD HH:MM:SS` 混比时 `'T'` 排在 `' '` 之后一整天。服务器 60 秒的 housekeeping 循环每轮调 `deviceaccess.MaybePruneConnectionEvents()`（内部节流：6 小时最多一次）。
+- 写审计是尽力而为：写失败只记日志，不让被审计的动作失败。
+- 前端「设备与服务」页底部有「最近操作」区，展示最近 20 条，可按设备下拉筛选（URL 带 `device_id`），并在测试/扫描/撤销后自动刷新。
 
 ## 前端
 
@@ -65,7 +67,7 @@
   - **添加连接器**：选网络 → 点「生成配对码」→ 页面给出一次性配对码（含到期时间）与可直接复制的 `clawbench-connector pair --server … --code …` 命令，并链接到服务端托管的 `/connector/` 下载页。浏览器自己不会被当成连接器配对。
   - **把本机登记为设备**（仅桌面 / 安卓 / 鸿蒙原生宿主可见）。
   - **最近操作**（审计）。
-- 扫描候选点击后只预填该设备的服务表单（草稿按设备隔离），必须显式点添加才落库。
+- 扫描候选有两种落库方式，**都要用户显式动作**：点候选项只预填该设备的服务表单（草稿按设备隔离）；或勾选多个候选项后点「登记所选的 N 个服务」一次提交（每个候选一个 `POST /api/connections/services`，遇到错误停下并显示服务端给的原因，已成功的那几条清除勾选）。新的扫描结果会清空上一次的勾选。
 - 旧的「端口映射」页签与七个 `proxy` MCP 工具语义不变（仍操作服务端全局映射表）。
 
 ## MCP 工具（`proxy` 分组，共 8 个新工具）
@@ -77,4 +79,4 @@
 1. 没有双向 TCP 流：SSH 终端、HTTP 代理、通用本地映射都未实现。数据面只到「探测」。
 2. 连接器只有 Linux x86_64 构建；没有图形化的首次证书信任引导；鸿蒙对自签名服务端尚未做参数化指纹 pin（只有系统默认校验）。
 3. 安卓有离线编译 + JVM 单测；鸿蒙只有 Node 静态守卫，未在真机验证；两者都未做真实配对端到端（服务端 + 真实连接器的端到端已验证）。
-4. 审计只覆盖探测/扫描/配对/撤销，不含设备上线/下线事件；没有跨设备的批量扫描或批量勾选登记；审计没有保留期清理。
+4. 审计覆盖探测/扫描/配对/撤销/设备上线/下线，可按设备筛选，并有 365 天保留期清理；但**没有跨设备的批量扫描**（批量登记只在单台设备的扫描结果里生效）。

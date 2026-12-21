@@ -175,3 +175,56 @@ func TestRevokeDeviceDropsLiveCommandChannel(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.False(t, deviceaccess.DefaultBroker().IsOnline(device.ID), "revoked device must lose its live channel immediately")
 }
+
+// TestDeviceWSLeavesConnectAndDisconnectAuditRows: a channel coming up and
+// going down is audited, so the panel can show "the office box came online"
+// next to the probes it answered.
+func TestDeviceWSLeavesConnectAndDisconnectAuditRows(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	network, err := deviceaccess.CreateNetwork("Office")
+	require.NoError(t, err)
+	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	require.NoError(t, err)
+
+	conn := dialDeviceWS(t, credential)
+	deadline := time.Now().Add(2 * time.Second)
+	for !deviceaccess.DefaultBroker().IsOnline(device.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("device session did not attach")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	events, err := deviceaccess.ListConnectionEventsFor(0, device.ID, 20)
+	require.NoError(t, err)
+	var connectRow *deviceaccess.ConnectionEvent
+	for i := range events {
+		if events[i].Action == "connect" {
+			connectRow = &events[i]
+		}
+	}
+	require.NotNil(t, connectRow, "connecting must leave a connect audit row")
+	assert.Equal(t, "device", connectRow.Actor)
+	assert.Contains(t, connectRow.Detail, "kind=connector")
+
+	// Closing the socket detaches the channel, which audits the disconnect.
+	_ = conn.CloseNow()
+	deadline = time.Now().Add(2 * time.Second)
+	var disconnected bool
+	for !disconnected {
+		if time.Now().After(deadline) {
+			t.Fatal("disconnect audit row did not appear")
+		}
+		events, err = deviceaccess.ListConnectionEventsFor(0, device.ID, 20)
+		require.NoError(t, err)
+		for _, ev := range events {
+			if ev.Action == "disconnect" {
+				disconnected = true
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

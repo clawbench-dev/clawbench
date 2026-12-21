@@ -404,9 +404,10 @@ func unmarshalCapabilities(s string) ([]string, error) {
 }
 
 // ConnectionEvent is one audited connection-manager action: a device probe, a
-// device scan, a pairing or a revocation. It records who asked, which device
-// and service were involved, whether it succeeded, and a short detail (a reason
-// or a count) — never the payload of any transfer, because none is stored.
+// device scan, a pairing, a revocation, or a command-channel connect/disconnect.
+// It records who asked, which device and service were involved, whether it
+// succeeded, and a short detail (a reason or a count) — never the payload of
+// any transfer, because none is stored.
 type ConnectionEvent struct {
 	ID        int64  `json:"id"`
 	ProjectID int64  `json:"project_id"`
@@ -419,11 +420,23 @@ type ConnectionEvent struct {
 	CreatedAt string `json:"created_at"`
 }
 
+// connectionEventActions is the closed set of audited actions. Anything else
+// is rejected rather than stored (an unknown action would show up in the
+// panel's filter with no label).
+var connectionEventActions = map[string]bool{
+	"probe":      true,
+	"scan":       true,
+	"pair":       true,
+	"revoke":     true,
+	"connect":    true,
+	"disconnect": true,
+}
+
 // RecordConnectionEvent appends one audit row. It is best-effort: a failure to
 // write the audit log must never fail the action it describes, so callers log
 // and ignore the error.
 func RecordConnectionEvent(ev ConnectionEvent) error {
-	if ev.Action != "probe" && ev.Action != "scan" && ev.Action != "pair" && ev.Action != "revoke" {
+	if !connectionEventActions[ev.Action] {
 		return ErrInvalid
 	}
 	detail := ev.Detail
@@ -443,6 +456,13 @@ func RecordConnectionEvent(ev ConnectionEvent) error {
 // ListConnectionEvents returns the most recent audit rows (newest first),
 // optionally filtered to one project. limit is clamped to 1..200.
 func ListConnectionEvents(projectID int64, limit int) ([]ConnectionEvent, error) {
+	return ListConnectionEventsFor(projectID, "", limit)
+}
+
+// ListConnectionEventsFor is ListConnectionEvents narrowed to one device when
+// deviceID is non-empty. The panel's per-device "recent activity" uses it, and
+// the API exposes it as ?device_id=….
+func ListConnectionEventsFor(projectID int64, deviceID string, limit int) ([]ConnectionEvent, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -453,7 +473,8 @@ func ListConnectionEvents(projectID int64, limit int) ([]ConnectionEvent, error)
 		COALESCE(detail, ''), created_at
 		FROM device_connection_events
 		WHERE (? = 0 OR project_id = ? OR project_id = 0)
-		ORDER BY id DESC LIMIT ?`, projectID, projectID, limit)
+		  AND (? = '' OR device_id = ?)
+		ORDER BY id DESC LIMIT ?`, projectID, projectID, deviceID, deviceID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list connection events: %w", err)
 	}
@@ -474,6 +495,43 @@ func ListConnectionEvents(projectID int64, limit int) ([]ConnectionEvent, error)
 		return nil, fmt.Errorf("iterate connection events: %w", err)
 	}
 	return out, nil
+}
+
+// ConnectionEventRetentionDays is how long an audit row is kept. The audit log
+// is metadata only (never connection contents), who/which/when/outcome, so a
+// year is a reasonable window: long enough to answer "who reached that box
+// last spring", short enough that an always-on install does not grow forever.
+const ConnectionEventRetentionDays = 365
+
+// PruneConnectionEvents deletes audit rows older than the retention window and
+// returns how many went. Rows newer than the window are untouched regardless
+// of count — an audit log is not a rolling buffer; the cap only removes what
+// has aged out.
+//
+// The cutoff is computed by SQLite's own datetime(), not formatted in Go: the
+// column's stored text is `YYYY-MM-DDTHH:MM:SSZ` (RFC3339, what formatEventTime
+// reads) while SQLite's datetime() yields `YYYY-MM-DD HH:MM:SS` — comparing
+// the two forms as strings sorts 'T' (0x54) after ' ' (0x20), which would make
+// a whole day's rows unprunable until they aged an extra day. Comparing on one
+// side keeps the boundary exact.
+//
+// A zero or negative retentionDays falls back to ConnectionEventRetentionDays.
+func PruneConnectionEvents(retentionDays int) (int64, error) {
+	if retentionDays <= 0 {
+		retentionDays = ConnectionEventRetentionDays
+	}
+	res, err := store.WriteExec(
+		`DELETE FROM device_connection_events
+		 WHERE datetime(replace(created_at, 'T', ' ')) < datetime('now', ?)`,
+		fmt.Sprintf("-%d days", retentionDays))
+	if err != nil {
+		return 0, fmt.Errorf("prune connection events: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count pruned connection events: %w", err)
+	}
+	return n, nil
 }
 
 // formatEventTime renders the driver's timestamp (time.Time for modernc

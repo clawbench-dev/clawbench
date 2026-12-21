@@ -141,4 +141,9 @@ var shapeMigrations = []struct {
 		probe:  "a pragma_table_info check per column in retiredColumns",
 		reason: "drop columns the DDL no longer declares (last step: earlier migrations may still touch them)",
 	},
+	{
+		fn:     "widenDeviceConnectionEventsCheckIfNeeded",
+		probe:  "device_connection_events' action CHECK names 'connect'",
+		reason: "the audit table gains the connect / disconnect actions (same rebuild procedure as chat_history's role CHECK)",
+	},
 }

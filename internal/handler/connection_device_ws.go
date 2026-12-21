@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -84,7 +85,19 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	session := deviceaccess.DefaultBroker().Attach(device.ID, device.Generation, send)
-	defer deviceaccess.DefaultBroker().Detach(session)
+	defer func() {
+		deviceaccess.DefaultBroker().Detach(session)
+		recordConnectionEvent(deviceaccess.ConnectionEvent{
+			DeviceID: device.ID, Action: "disconnect", Actor: "device", OK: true,
+			Detail: fmt.Sprintf("generation=%d", device.Generation),
+		})
+	}()
+	// The channel is now the device's live one — the online signal. Audited so
+	// the panel can show "office box came up" next to the probes it answered.
+	recordConnectionEvent(deviceaccess.ConnectionEvent{
+		DeviceID: device.ID, Action: "connect", Actor: "device", OK: true,
+		Detail: fmt.Sprintf("kind=%s; generation=%d", device.Kind, device.Generation),
+	})
 
 	// A superseded connection, a revoked device, or broker shutdown closes the
 	// session; close the socket too so the device reconnects/re-authenticates

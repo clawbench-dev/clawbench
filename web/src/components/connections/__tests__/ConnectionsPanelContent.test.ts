@@ -49,10 +49,46 @@ describe('scan candidates never auto-save', () => {
     expect(fn).toContain('d.host = ip')
   })
 
+  it('ticking a candidate saves nothing until the explicit bulk button', () => {
+    // toggleCandidate only flips the selection map — no POST. The POST lives
+    // in addSelectedServices, which the bulk button calls.
+    const toggle = src.slice(src.indexOf('function toggleCandidate'), src.indexOf('function selectedCandidatesFor'))
+    expect(toggle).not.toContain('/api/connections/services')
+    expect(toggle).toContain('selectedCandidates[key] = true')
+    expect(src).toContain('@click="addSelectedServices(dev.id)"')
+  })
+
+  it('a fresh scan drops the previous selection', () => {
+    // Slice to the END of the panel script: `onMounted` appears in the import
+    // line near the top, so it is not a valid upper bound here.
+    const from = src.indexOf('async function scanDevice')
+    const scanFn = src.slice(from, src.indexOf('async function refreshThisDevice', from))
+    expect(scanFn).toContain('delete selectedCandidates[key]')
+  })
+
   it('service drafts are keyed by device so results cannot leak across devices', () => {
     expect(src).toContain('serviceDrafts')
     expect(src).toMatch(/function draftFor\(deviceId: string\)/)
     expect(src).toContain('draftFor(dev.id)')
+  })
+})
+
+describe('audit filter', () => {
+  const src = readWebFile('src/components/connections/ConnectionsPanelContent.vue')
+
+  it('narrows recent activity to one device via ?device_id=', () => {
+    expect(src).toContain("const auditDeviceId = ref('')")
+    expect(src).toContain('device_id=')
+    expect(src).toContain('auditDeviceId.value')
+  })
+
+  it('labels the channel up/down actions in both languages', () => {
+    const zh = readWebFile('src/i18n/locales/zh.ts')
+    const en = readWebFile('src/i18n/locales/en.ts')
+    for (const [file, connect, disconnect] of [[zh, '设备上线', '设备下线'], [en, 'Device online', 'Device offline']]) {
+      expect(file).toContain(connect)
+      expect(file).toContain(disconnect)
+    }
   })
 })
 

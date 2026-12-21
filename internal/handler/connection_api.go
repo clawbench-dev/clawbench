@@ -135,7 +135,8 @@ func ServeConnectionDevices(w http.ResponseWriter, r *http.Request) {
 // ServeConnectionEvents lists the recent connection-manager audit rows for the
 // active project (plus installation-wide rows: pairing, scanning). It returns
 // only metadata — who asked, which device/service, when, and the outcome —
-// never any payload of a connection.
+// never any payload of a connection. Optional `device_id` narrows the list to
+// one device's own activity (the panel shows that per device).
 func ServeConnectionEvents(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
@@ -150,7 +151,7 @@ func ServeConnectionEvents(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	events, err := deviceaccess.ListConnectionEvents(projectID, limit)
+	events, err := deviceaccess.ListConnectionEventsFor(projectID, r.URL.Query().Get("device_id"), limit)
 	if err != nil {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return

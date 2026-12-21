@@ -94,14 +94,26 @@
               <div class="connections-hint">{{ t('connections.scanCandidates') }}</div>
               <div v-for="d in scanDevices(scanResult)" :key="d.ip" class="connections-scan-device">
                 <strong>{{ d.ip }}</strong>
-                <button
-                  v-for="p in d.ports"
-                  :key="p.port"
-                  class="connections-link"
-                  :title="t('connections.addAsService')"
-                  @click="prefillService(dev.id, d.ip, p.port)"
-                >
-                  {{ p.port }} ({{ p.protocol }}) {{ t('connections.addCandidate') }}
+                <label v-for="p in d.ports" :key="p.port" class="connections-scan-candidate">
+                  <input
+                    type="checkbox"
+                    :checked="isCandidateSelected(dev.id, d.ip, p.port)"
+                    :aria-label="`${d.ip}:${p.port}`"
+                    @change="toggleCandidate(dev.id, d.ip, p.port)"
+                  />
+                  <span>{{ p.port }} ({{ p.protocol }})</span>
+                  <button
+                    class="connections-link"
+                    :title="t('connections.addAsService')"
+                    @click="prefillService(dev.id, d.ip, p.port)"
+                  >
+                    {{ t('connections.addCandidate') }}
+                  </button>
+                </label>
+              </div>
+              <div v-if="selectedCount(dev.id) > 0" class="connections-scan-bulk">
+                <button class="connections-primary" :disabled="saving" @click="addSelectedServices(dev.id)">
+                  {{ t('connections.addSelectedServices', { count: selectedCount(dev.id) }) }}
                 </button>
               </div>
             </template>
@@ -179,6 +191,10 @@
       <section class="connections-network connections-audit">
         <header class="connections-network-head">
           <span class="connections-network-name">{{ t('connections.auditTitle') }}</span>
+          <select v-model="auditDeviceId" class="connections-input connections-audit-filter" :title="t('connections.auditFilterDevice')" @change="loadEvents">
+            <option value="">{{ t('connections.auditAllDevices') }}</option>
+            <option v-for="dev in devices" :key="dev.id" :value="dev.id">{{ dev.name }}</option>
+          </select>
           <span class="connections-spacer" />
           <button class="connections-link" :title="t('connections.auditRefresh')" @click="loadEvents">
             <RefreshCw :size="14" />
@@ -301,9 +317,13 @@ function actionLabel(action: string) {
   return label === key ? action : label
 }
 
+/** "" = all devices; a device ID narrows the list to that device's own rows. */
+const auditDeviceId = ref('')
+
 async function loadEvents() {
   try {
-    const res = await apiGet<{ events: EventItem[] }>('/api/connections/events?limit=20')
+    const query = auditDeviceId.value ? `&device_id=${encodeURIComponent(auditDeviceId.value)}` : ''
+    const res = await apiGet<{ events: EventItem[] }>(`/api/connections/events?limit=20${query}`)
     events.value = res.events || []
   } catch (e) {
     appLog.w(TAG, 'load events failed', e)
@@ -381,6 +401,65 @@ async function createDevice(networkId: string) {
   }
 }
 
+// Scan candidates can be ticked for a bulk add. The selection is keyed by
+// `${deviceId}|${ip}:${port}` and cleared whenever a new scan lands — a
+// different scan must never inherit the previous one's ticks. Ticking changes
+// nothing by itself: addSelectedServices is the explicit save.
+const selectedCandidates = reactive<Record<string, boolean>>({})
+
+function candidateKey(deviceId: string, ip: string, port: number) {
+  return `${deviceId}|${ip}:${port}`
+}
+
+function isCandidateSelected(deviceId: string, ip: string, port: number) {
+  return !!selectedCandidates[candidateKey(deviceId, ip, port)]
+}
+
+function toggleCandidate(deviceId: string, ip: string, port: number) {
+  const key = candidateKey(deviceId, ip, port)
+  if (selectedCandidates[key]) delete selectedCandidates[key]
+  else selectedCandidates[key] = true
+}
+
+function selectedCandidatesFor(deviceId: string) {
+  const out: Array<{ ip: string; port: number }> = []
+  const res = scanResult.value?.result as { devices?: Array<{ ip: string; ports: Array<{ port: number }> }> } | undefined
+  for (const d of res?.devices || []) {
+    for (const p of d.ports || []) {
+      if (isCandidateSelected(deviceId, d.ip, p.port)) out.push({ ip: d.ip, port: p.port })
+    }
+  }
+  return out
+}
+
+function selectedCount(deviceId: string) {
+  return selectedCandidatesFor(deviceId).length
+}
+
+async function addSelectedServices(deviceId: string) {
+  const picks = selectedCandidatesFor(deviceId)
+  if (picks.length === 0) return
+  saving.value = true
+  error.value = ''
+  try {
+    // One POST per candidate, same shape as the single add form. A failure on
+    // one candidate must not silently drop the rest: stop at the first error
+    // and say which one it was (the server's message names the cause).
+    for (const pick of picks) {
+      const name = `${pick.ip}:${pick.port}`
+      await apiPost('/api/connections/services', {
+        device_id: deviceId, name, host: pick.ip, port: pick.port, protocol: 'ssh',
+      })
+      delete selectedCandidates[candidateKey(deviceId, pick.ip, pick.port)]
+    }
+    await loadAll()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    saving.value = false
+  }
+}
+
 // A scan result only fills the form; the service is created by the explicit
 // add action (nothing is saved from the scan itself).
 function prefillService(deviceId: string, ip: string, port: number) {
@@ -445,6 +524,9 @@ async function revokeDevice(deviceId: string) {
 
 async function scanDevice(deviceId: string) {
   scanResult.value = null
+  // A fresh scan invalidates the previous scan's ticks — the candidates are
+  // different hosts, so a kept selection would register the wrong thing.
+  for (const key of Object.keys(selectedCandidates)) delete selectedCandidates[key]
   try {
     const res = await apiPost<{ ok: boolean; error?: string; result?: unknown }>('/api/connections/scan', { device_id: deviceId })
     scanResult.value = { deviceId, ok: res.ok, error: res.error, result: res.result }
@@ -721,6 +803,20 @@ onMounted(() => {
   word-break: break-all;
 }
 .connections-connector-links {
+  margin-top: var(--space-2);
+}
+.connections-audit-filter {
+  flex: 0 1 160px;
+  min-width: 90px;
+}
+.connections-scan-candidate {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: var(--space-2);
+}
+.connections-scan-candidate input { margin: 0; }
+.connections-scan-bulk {
   margin-top: var(--space-2);
 }
 </style>

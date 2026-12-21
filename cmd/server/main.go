@@ -37,6 +37,7 @@ import (
 	"clawbench/internal/cfgwrite"
 	"clawbench/internal/cli"
 	"clawbench/internal/confirm"
+	"clawbench/internal/deviceaccess"
 	"clawbench/internal/filewatch"
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
@@ -1551,6 +1552,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			// Throttled internally to a few times a day; reads the current
 			// retention rule on every call.
 			_, _ = service.MaybeCleanupTaskExecutions()
+			// Connection-manager audit rows past the retention window; throttled
+			// to once every six hours inside the call.
+			if _, err := deviceaccess.MaybePruneConnectionEvents(); err != nil {
+				slog.Warn("connection audit retention cleanup failed", "error", err)
+			}
 		}
 	}()
 

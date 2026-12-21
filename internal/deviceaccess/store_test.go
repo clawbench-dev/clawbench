@@ -137,3 +137,54 @@ func TestConnectionEventsAreRecordedFilteredAndBounded(t *testing.T) {
 	assert.True(t, all[1].OK)
 	assert.NotEmpty(t, all[0].CreatedAt)
 }
+
+// TestConnectionEventsAcceptConnectAndDisconnect: the command-channel up/down
+// actions are audited too, and the list can be narrowed to one device.
+func TestConnectionEventsAcceptConnectAndDisconnect(t *testing.T) {
+	setupDeviceDB(t)
+	require.NoError(t, RecordConnectionEvent(ConnectionEvent{DeviceID: "d1", Action: "connect", Actor: "device", OK: true, Detail: "kind=connector; generation=1"}))
+	require.NoError(t, RecordConnectionEvent(ConnectionEvent{DeviceID: "d2", Action: "connect", Actor: "device", OK: true}))
+	require.NoError(t, RecordConnectionEvent(ConnectionEvent{DeviceID: "d1", Action: "disconnect", Actor: "device", OK: true}))
+
+	all, err := ListConnectionEvents(0, 50)
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+
+	onlyD1, err := ListConnectionEventsFor(0, "d1", 50)
+	require.NoError(t, err)
+	require.Len(t, onlyD1, 2)
+	for _, ev := range onlyD1 {
+		assert.Equal(t, "d1", ev.DeviceID)
+	}
+
+	// An empty device filter is "no filter", not "device with the empty id".
+	unfiltered, err := ListConnectionEventsFor(0, "", 50)
+	require.NoError(t, err)
+	assert.Len(t, unfiltered, 3)
+}
+
+// TestPruneConnectionEvents drops only rows past the retention window.
+func TestPruneConnectionEvents(t *testing.T) {
+	setupDeviceDB(t)
+	require.NoError(t, RecordConnectionEvent(ConnectionEvent{DeviceID: "d1", Action: "scan", Actor: "user", OK: true}))
+	// Backdate one row far enough that the default window must remove it.
+	_, err := store.WriteExec(
+		"UPDATE device_connection_events SET created_at = datetime('now', '-500 days') WHERE id = 1")
+	require.NoError(t, err)
+	require.NoError(t, RecordConnectionEvent(ConnectionEvent{DeviceID: "d1", Action: "probe", Actor: "user", OK: true}))
+
+	removed, err := PruneConnectionEvents(ConnectionEventRetentionDays)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), removed, "only the backdated row is past the window")
+
+	left, err := ListConnectionEvents(0, 50)
+	require.NoError(t, err)
+	assert.Len(t, left, 1)
+	assert.Equal(t, "probe", left[0].Action)
+
+	// A zero retention falls back to the default window rather than deleting
+	// everything (the "0 = keep forever" reading would silently wipe the log).
+	removed, err = PruneConnectionEvents(0)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), removed)
+}

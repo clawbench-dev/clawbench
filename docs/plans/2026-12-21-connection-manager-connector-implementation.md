@@ -296,7 +296,7 @@
 - **鸿蒙客户端设备身份**：`DeviceChannelService.ets` + `Index.ets` 桥（`devicePair`/`deviceStatus`/`deviceUnpair`/`deviceReconnect` 已加入 bootstrap 方法清单），只连当前激活的服务端。
 - **配对接口区分客户端类型**：`POST /api/connections/pair` 接受 `kind: connector | native`，桌面/安卓/鸿蒙配对时声明 `native`；未知值回落为 `connector`。
 - **扫描并发闸门**：`deviceaccess.ScanGate` 全局最多 1 轮、每设备最多 1 轮，扫描进行中再次请求返回 409，不再叠加另一轮 256 并发探测。
-- **审计**：`device_connection_events` 表 + `deviceaccess.RecordConnectionEvent` / `ListConnectionEvents`；探测、扫描、配对、撤销各写一行（操作者、设备、服务、结果、一句详情，不含凭据或内容）；`GET /api/connections/events` 返回当前项目 + 实例级记录；面板底部「最近操作」区展示。
+- **审计**：`device_connection_events` 表 + `deviceaccess.RecordConnectionEvent` / `ListConnectionEvents`（`ListConnectionEventsFor` 可按设备筛选，`PruneConnectionEvents` 365 天保留期，`MaybePruneConnectionEvents` 6 小时节流入口）；探测、扫描、配对、撤销、设备命令通道上下线（`connect` / `disconnect`）各写一行（操作者、设备、服务、结果、一句详情，不含凭据或内容）；`GET /api/connections/events?limit=N[&device_id=]` 返回当前项目 + 实例级记录；面板底部「最近操作」区展示并可按设备筛选。审计表的 `action` CHECK 放宽（加 `connect`/`disconnect`）由 `widenDeviceConnectionEventsCheckIfNeeded` 启动时幂等重建（带数据行数守恒与索引重建）。
 - **MCP**：新增 8 个设备/服务工具（`list_networks`、`list_devices`、`list_device_services`、`register_device_service`、`update_device_service`、`delete_device_service`、`scan_device_network`、`test_device_service`）；旧 7 个 `proxy` 工具语义未改。工具总数 80。
 - **确认规则**：设备服务登记/删除、撤销设备、设备扫描需确认；只读与测试不弹。
 - **界面**：新增“设备与服务”页签（网络 → 设备 → 服务），含本机配对区（仅原生宿主可见）；另有「添加连接器」区（选网络 → 生成一次性配对码 → 显示到期时间与 `clawbench-connector pair --server … --code …` 命令，并链接服务端托管的 `/connector/` 下载页）。浏览器自己不会被当成连接器配对。
@@ -322,9 +322,9 @@
 1. **数据面只到“探测”**：没有双向 TCP 流；SSH 终端、HTTP 代理、通用本地映射均未实现，不能把探测说成转发。当前真实可用的数据面场景是「指定设备对已登记 SSH 服务的 TCP 连通性测试」与「指定设备的局域网扫描」。
 2. **连接器只有 Linux**：Windows / macOS 构建未提供（下载页如实显示缺失）；自签名证书需要用户手工核对指纹后 `--fingerprint` 固定，尚无图形化的首次信任引导。桌面端对自签名服务端复用窗口里已记住的证书指纹（`trustedFingerprintFor`）做 pin，安卓只在用户接受过该服务端证书时放宽校验；鸿蒙尚未做同样处理（只有系统默认校验）。
 3. **安卓与鸿蒙只有静态守卫/单测**：安卓已离线编译并跑过单测（`DeviceChannelTest`、`LanScanTest`），鸿蒙只有 Node 静态守卫（无真机/HAP 构建），未做真机配对验证；服务端 + 真实连接器（Linux）的端到端已验证。
-4. 扫描结果在界面里可点选预填服务表单（按设备各自的草稿），仍需显式点添加才落库；但没有批量勾选。
+4. 扫描结果在界面里可点选预填服务表单（按设备各自的草稿），也可勾选多个候选项后一次批量登记（新的扫描会清空旧勾选）；没有跨设备的批量扫描。
 5. **连接器二进制未随发行打包**：下载页在未放置文件时如实显示“当前服务端没有提供可下载的连接器程序”。
-6. 审计已有（探测/扫描/配对/撤销）；审计的保留期清理、设备上下线事件、按设备筛选、以及跨设备批量操作未实现。
+6. 审计覆盖探测/扫描/配对/撤销/设备上下线，可按设备筛选（`?device_id=`），并有 365 天保留期清理（`deviceaccess.PruneConnectionEvents`，服务器 housekeeping 每轮调 `MaybePruneConnectionEvents` 节流 6 小时）。
 
 ## 5. 逐阶段验收门槛
 
