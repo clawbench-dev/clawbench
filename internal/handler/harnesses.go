@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
-	"clawbench/internal/store"
 )
 
 // Harness endpoints — /api/harnesses (docs/plans/2026-12-21-harness-split-design.md §4).
@@ -222,7 +222,7 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := model.SaveHarness(store.WriteDB(), h); err != nil {
+	if err := agentstore.SaveHarnessRow(h); err != nil {
 		slog.Error("failed to create harness", "error", err)
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
@@ -291,7 +291,7 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
 		return
 	}
-	if err := model.SaveHarness(store.WriteDB(), updated); err != nil {
+	if err := agentstore.SaveHarnessRow(updated); err != nil {
 		slog.Error("failed to save harness", "error", err)
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
@@ -325,7 +325,7 @@ func serveHarnessesDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{strReqError: fmt.Sprintf("harness still has %d agent(s)", n)})
 		return
 	}
-	if err := model.DeleteHarnessRow(store.WriteDB(), req.ID); err != nil {
+	if err := agentstore.DeleteHarnessRow(req.ID); err != nil {
 		slog.Error("failed to delete harness", "error", err)
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
@@ -347,7 +347,7 @@ func serveHarnessesRescan(w http.ResponseWriter, r *http.Request) {
 
 	// An explicit user action: bypass the discovery cache.
 	model.InvalidateAllDiscoveredModels()
-	if _, err := model.RefreshAgents(store.WriteDB(), model.RefreshOptions{}); err != nil {
+	if _, err := agentstore.RefreshHarnesses(); err != nil {
 		slog.Error("harness rescan failed", "error", err)
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
@@ -381,7 +381,7 @@ func serveHarnessesReorder(w http.ResponseWriter, r *http.Request) {
 		if updated == nil {
 			continue
 		}
-		if err := model.SaveHarness(store.WriteDB(), updated); err != nil {
+		if err := agentstore.SaveHarnessRow(updated); err != nil {
 			slog.Error("failed to persist harness order", "id", id, "error", err)
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
@@ -480,7 +480,7 @@ func serveHarnessRefreshModels(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
 		return
 	}
-	if err := model.SaveHarness(store.WriteDB(), updated); err != nil {
+	if err := agentstore.SaveHarnessRow(updated); err != nil {
 		slog.Warn("failed to persist harness model refresh", "harness", harnessID, "error", err)
 	}
 

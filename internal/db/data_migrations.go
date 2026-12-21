@@ -79,17 +79,16 @@ var dataMigrationNames = func() []string {
 
 // runDataMigrations 按 dataMigrations 的顺序跑完所有具名数据迁移。
 //
-// 返回 false 表示**至少有一条没跑完**（run 返回 false，未记账，下次启动重试）。
-// 调用方必须据此决定能不能继续做破坏性收尾（dropRetiredColumns）：列被删掉
-// 而数据还没搬走，就是不可恢复的丢失。
-func runDataMigrations() bool {
-	all := true
+// 返回**没跑完的那几条的名字**（空 = 全部完成）。调用方必须据此拒绝启动：
+// 半迁移的库既不能继续删列（会丢数据），也跑不起来（列已改、数据没搬）。
+func runDataMigrations() []string {
+	var failed []string
 	for _, m := range dataMigrations {
 		if !runOnce(m.name, m.run) {
-			all = false
+			failed = append(failed, m.name)
 		}
 	}
-	return all
+	return failed
 }
 
 // shapeMigrations 是「按结构探针驱动」的那批迁移的索引——它们**不记账**：

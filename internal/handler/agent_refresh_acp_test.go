@@ -238,16 +238,22 @@ func TestAgentRefreshModels_ACPRequiresProject(t *testing.T) {
 	assert.False(t, probed, "no project means no cwd, so nothing may be spawned")
 }
 
-// A CLI-transport agent must keep using discovery — the probe would spawn an
-// agent process the user never asked for.
+// A harness with NO ACP command must keep using local discovery — the probe
+// would spawn an agent process the user never asked for. (The switch is the
+// harness's own acp_command now, not an agent's transport field.)
 func TestAgentRefreshModels_CLITransportDoesNotProbe(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// codebuddy has an AcpCommand in some registries but transport "cli" here.
-	cb := model.Agents["codebuddy"]
-	require.NotNil(t, cb)
-	cb.Transport = "cli"
-	t.Cleanup(func() { cb.Transport = "" })
+	// A harness with no spawn command: only local discovery can answer.
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+		ID: "cli-only", Vendor: "codebuddy", Name: "CLI Only", Detected: true,
+		AcpCommand: "",
+	}))
+	model.AddHarness(&model.Harness{
+		ID: "cli-only", Vendor: "codebuddy", Name: "CLI Only", Detected: true,
+		AcpCommand: "",
+	})
+	t.Cleanup(func() { model.DeleteHarness("cli-only") })
 
 	probed := false
 	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
@@ -262,10 +268,7 @@ func TestAgentRefreshModels_CLITransportDoesNotProbe(t *testing.T) {
 	}
 	defer func() { model.DiscoverWithDetail = origDiscover }()
 
-	// The harness row for this fixture is the codebuddy one (setupAgentTestEnv
-	// publishes it), and the harness refresh picks the local-discovery path
-	// because the harness has no ACP command.
-	req := newRequest(t, http.MethodPost, "/api/harnesses/codebuddy/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/cli-only/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeHarnessSubRoutes, req)
 

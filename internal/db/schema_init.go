@@ -2645,12 +2645,23 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	}
 
 	// 全部按名字记账的数据转换迁移：名单与先后顺序统一写在 data_migrations.go。
-	// 返回 false 表示有条迁移没跑完（runOnce 已经记了日志、不记账、下次重试）。
-	// 这种情况下**不能**再往下走 dropRetiredColumns：它删的是「迁移已经把数据
-	// 搬走」的那些列，迁移失败时数据还在列里，删掉就是永久丢失（而且删完下次
-	// 启动就再也看不出要迁移，等于静默放弃）。
-	if !runDataMigrations() {
-		slog.Warn("data migrations did not complete; skipping retired-column drop so no data is lost")
+	// 返回值是没跑完的那几条（runOnce 已经记了日志、没记账，下次启动重试）。
+	//
+	// 两种处理：
+	//   - **harness 拆分**没跑完 → 拒绝启动。它是唯一一条「半迁移的库不能跑」的
+	//     迁移：agents.harness_id 是空的（每个智能体的 Backend 变空，会话全挂），
+	//     而 agents.backend 仍是 NOT NULL 无默认值、新代码又不再写它，建/复制
+	//     智能体直接失败。报错退出让人看见原因，修好后重启会重跑这条迁移。
+	//   - 其它迁移没跑完 → 跳过 dropRetiredColumns（列被删掉而数据还没搬走就是
+	//     不可恢复的丢失），本次启动照常。dropRetiredColumns 是探针自愈的，下次
+	//     启动会补上。
+	failed := runDataMigrations()
+	if harnessSplitFailed(failed) {
+		return fmt.Errorf("harness split migration did not complete; refusing to start so no data is lost")
+	}
+	if len(failed) > 0 {
+		slog.Warn("data migrations did not complete; skipping retired-column drop so no data is lost",
+			"failed", strings.Join(failed, ", "))
 		return nil
 	}
 
@@ -2661,6 +2672,17 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	}
 
 	return nil
+}
+
+// harnessSplitFailed reports whether the harness split migration is among the
+// ones that did not complete this boot.
+func harnessSplitFailed(failed []string) bool {
+	for _, n := range failed {
+		if n == migHarnessSplit {
+			return true
+		}
+	}
+	return false
 }
 
 // retiredColumn is one column that no longer exists in the current DDL.

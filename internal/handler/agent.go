@@ -1889,11 +1889,26 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	// the automatic one, so leaving it unmarked made a manual refresh advance
 	// nothing: the next new session probed AGAIN and flashed the mask for an
 	// agent the user had just refreshed by hand.
-	markACPInitialized(agent.ID)
+	// Record "we asked and it answered" against the right row: an agent probe
+	// marks that agent's harness, a HARNESS probe (no agent on it yet — the
+	// synthetic target built from the harness row) marks the harness itself.
+	if model.GetAgent(agent.ID) != nil {
+		markACPInitialized(agent.ID)
+	} else if h := model.GetHarness(agent.ID); h != nil {
+		markHarnessACPInitialized(h.ID)
+	}
 
 	current := model.GetAgent(agent.ID)
 	if current == nil {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
+		// A harness probe: there is no agent row to read the "discovered" list
+		// from, so take the harness's own snapshot (and keep the probe's answer
+		// usable instead of 404-ing after having spawned a process).
+		h := model.GetHarness(agent.ID)
+		if h == nil {
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
+			return
+		}
+		writeHarnessProbeResult(w, r, h, res, start)
 		return
 	}
 	discovered := current.Models
@@ -1949,6 +1964,70 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 
 	slog.Info("acp state probe refresh done",
 		"agent", agent.ID,
+		"models", len(resolved),
+		jsonCommands, len(res.Commands),
+		"session_deleted", res.SessionDeleted,
+		"elapsed", time.Since(start))
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models":   model.WithPrices(resolved),
+		"acpState": state,
+	})
+}
+
+// markHarnessACPInitialized records "we asked this harness and it answered" on
+// the harness row itself (and in memory), for a harness probe that has no agent
+// on it yet — markACPInitialized goes through the agent's harness_id, which
+// does not exist in that case.
+func markHarnessACPInitialized(harnessID string) {
+	if harnessID == "" {
+		return
+	}
+	if updated := model.UpdateHarness(harnessID, func(h *model.Harness) {
+		h.ACPInitialized = true
+	}); updated != nil {
+		if err := agentstore.SaveHarnessRow(updated); err != nil {
+			slog.Warn("failed to record harness acp_initialized", "harness", harnessID, "error", err)
+		}
+	}
+}
+
+// writeHarnessProbeResult answers a HARNESS ACP probe (no agent on that harness
+// yet): the resolved list comes from the harness's own snapshot and the
+// capability bits from the registry entry keyed by the harness id.
+func writeHarnessProbeResult(w http.ResponseWriter, r *http.Request, h *model.Harness, res *ai.ACPStateProbeResult, start time.Time) {
+	var resolved []model.AgentModel
+	if len(res.Models) > 0 {
+		resolved = model.ResolveModels(h.Models, res.Models, res.CurrentModelID)
+	}
+	if resolved == nil {
+		resolved = []model.AgentModel{}
+	}
+
+	state := map[string]any{jsonCommands: res.Commands}
+	caps := &acpState{}
+	fillRuntimeCapabilities(caps, ai.GetAgentCapabilityRegistry(), h.ID)
+	state["forkSession"] = caps.ForkSession
+	state["forkSessionProbed"] = caps.ForkSessionProbed
+	state["deleteSession"] = caps.DeleteSession
+	state["deleteSessionProbed"] = caps.DeleteSessionProbed
+	state["mcpHTTP"] = caps.McpHTTP
+	state["mcpSSE"] = caps.McpSSE
+	if len(res.Modes) > 0 {
+		state["modeState"] = map[string]any{
+			"currentModeId":  res.CurrentModeID,
+			"availableModes": res.Modes,
+		}
+	}
+	if len(res.Efforts) > 0 {
+		state["thinkingEffortState"] = map[string]any{
+			"currentId":       res.CurrentEffortID,
+			"availableLevels": res.Efforts,
+		}
+	}
+
+	slog.Info("acp state probe refresh done",
+		"harness", h.ID,
 		"models", len(resolved),
 		jsonCommands, len(res.Commands),
 		"session_deleted", res.SessionDeleted,

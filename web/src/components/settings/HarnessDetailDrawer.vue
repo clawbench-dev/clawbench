@@ -58,8 +58,11 @@
           <span class="harness-detail__value">
             {{ t('settings.items.harnessModelCountValue', { count: harness.models?.length ?? 0 }) }}
           </span>
+          <!-- ACP harnesses refresh by asking the AI itself, so a vendor with a
+               spawn command but no ModelSource is refreshable too (that is the
+               same rule the agent drawer used: supportsACP || canRefreshModels). -->
           <button
-            v-if="harness.canRefreshModels"
+            v-if="canRefresh"
             class="fbtn"
             type="button"
             data-action="harness-refresh-models"
@@ -152,6 +155,9 @@ const agentsUsing = computed(() => agents.value.filter(a => a.harnessId === prop
 
 /** The ACP command is discovery-owned for a vendor with a registry spec. */
 const canEditCommand = computed(() => !!harness.value && !harness.value.backendHasSpec)
+
+/** Refreshable: local model discovery, or an ACP harness (the probe asks the AI). */
+const canRefresh = computed(() => !!harness.value && (harness.value.canRefreshModels || !!harness.value.acpCommand))
 
 const commandDescription = computed(() =>
   canEditCommand.value

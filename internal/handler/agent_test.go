@@ -1320,8 +1320,10 @@ func TestServeAgentRefreshModels_SaveAgentDBError(t *testing.T) {
 	}
 	defer func() { model.DiscoverWithDetail = origDiscover }()
 
-	// Delete agents table to cause SaveAgent to fail
-	_, _ = store.UnsafeDBForTest().Exec("DROP TABLE agents")
+	// The refresh persists to the HARNESS row now, so drop THAT table to make the
+	// save fail. (Dropping `agents` would exercise nothing: the handler no longer
+	// writes it.)
+	_, _ = store.UnsafeDBForTest().Exec("DROP TABLE harnesses")
 
 	req := newRequest(t, http.MethodPost, "/api/harnesses/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
@@ -1330,22 +1332,28 @@ func TestServeAgentRefreshModels_SaveAgentDBError(t *testing.T) {
 	// Should still return 200 (DB save failure is logged but not fatal)
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	// Verify in-memory agent models were still updated
-	assert.Equal(t, "glm-6", model.Agents["codebuddy"].Models[0].ID)
+	// Verify in-memory harness (and thus the agent's derived list) was updated
+	h := model.GetHarness("codebuddy")
+	require.NotNil(t, h)
+	require.Len(t, h.Models, 1)
+	assert.Equal(t, "glm-6", h.Models[0].ID)
 }
 
 func TestServeAgentRefreshModels_CLINotFoundSpecificError(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// Create a custom agent whose CLI command doesn't exist on PATH
-	model.Agents["fake-cli"] = &model.Agent{
-		ID:      "fake-cli",
-		Name:    "Fake CLI",
-		Backend: "codex", // uses DefaultCmd "codex" which is unlikely on test PATH
-		Models:  []model.AgentModel{{ID: "m1", Name: "M1", Default: true}},
-	}
-	model.AgentList = append(model.AgentList, model.Agents["fake-cli"])
-	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), model.Agents["fake-cli"]))
+	// A harness whose vendor CLI is not on PATH (codex). The refresh is per
+	// harness now, so the fixture needs a real harness row — without one the
+	// request would 404 for the wrong reason.
+	require.NoError(t, model.SaveHarness(store.UnsafeDBForTest(), &model.Harness{
+		ID: "fake-cli", Vendor: "codex", Name: "Fake CLI", Detected: true,
+		Models: []model.AgentModel{{ID: "m1", Name: "M1", Default: true}},
+	}))
+	model.AddHarness(&model.Harness{
+		ID: "fake-cli", Vendor: "codex", Name: "Fake CLI", Detected: true,
+		Models: []model.AgentModel{{ID: "m1", Name: "M1", Default: true}},
+	})
+	t.Cleanup(func() { model.DeleteHarness("fake-cli") })
 
 	// Override discovery to return nil — will hit the "no models" path
 	origDiscover := model.DiscoverWithDetail
@@ -1357,7 +1365,8 @@ func TestServeAgentRefreshModels_CLINotFoundSpecificError(t *testing.T) {
 	w := callHandler(ServeHarnessSubRoutes, req)
 
 	// Should be 404 (CLINotFound) or 500 (ModelDiscoveryFailed) depending on whether CLI exists
-	assert.NotEqual(t, http.StatusOK, w.Code, "should return error when models discovery returns empty")
+	assert.True(t, w.Code == http.StatusNotFound || w.Code == http.StatusInternalServerError,
+		"expected 404 (CLINotFound) or 500 (ModelDiscoveryFailed), got %d: %s", w.Code, w.Body.String())
 }
 
 func TestAgentPatch_NoThinkingEffortLevels(t *testing.T) {
