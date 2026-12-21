@@ -1631,7 +1631,10 @@ describe('ChatInputBar', () => {
 
   it('session button emits open-session-tab', async () => {
     const wrapper = mountBar()
-    const sessionBtn = wrapper.find('.chat-action-btn')
+    // Anchored on the data-action hook, not position: the create pill sits
+    // before the session pill now, so `.chat-action-btn` first() is the wrong
+    // button.
+    const sessionBtn = wrapper.find('[data-action="session"]')
     await sessionBtn.trigger('click')
     expect(wrapper.emitted('open-session-tab')).toBeTruthy()
   })
@@ -1742,7 +1745,7 @@ describe('ChatInputBar', () => {
 
   it('create button contextmenu emits create-session', async () => {
     const wrapper = mountBar()
-    const plusBtn = wrapper.findAll('.chat-action-btn')[1]
+    const plusBtn = wrapper.find('[data-action="create-session"]')
     await plusBtn.trigger('contextmenu.prevent')
     expect(wrapper.emitted('create-session')).toBeTruthy()
   })
@@ -1938,20 +1941,14 @@ describe('ChatInputBar', () => {
 
   it('user-msg-index button emits open-user-msg-index', async () => {
     const wrapper = mountBar()
-    const buttons = wrapper.findAll('.chat-action-btn')
-    // Fourth button in the action group is the user-msg-index button
-    // (List, Plus, Search, MessagesSquare, ...)
-    const indexBtn = buttons[3]
+    const indexBtn = wrapper.find('[data-action="jump-to-message"]')
     await indexBtn.trigger('click')
     expect(wrapper.emitted('open-user-msg-index')).toBeTruthy()
   })
 
   it('session search button emits open-session-search', async () => {
     const wrapper = mountBar()
-    const buttons = wrapper.findAll('.chat-action-btn')
-    // Third button in the action group is the session search button
-    // (List, Plus, Search, ...)
-    const searchBtn = buttons[2]
+    const searchBtn = wrapper.find('[data-action="session-search"]')
     await searchBtn.trigger('click')
     expect(wrapper.emitted('open-session-search')).toBeTruthy()
   })
@@ -2079,14 +2076,14 @@ describe('ChatInputBar', () => {
   it('session button has-unread class when chatUnreadCount > 0', async () => {
     const wrapper = mountBar({ chatUnreadCount: 5 })
     await wrapper.vm.$nextTick()
-    const sessionBtn = wrapper.find('.chat-action-btn')
+    const sessionBtn = wrapper.find('[data-action="session"]')
     expect(sessionBtn.classes()).toContain('has-unread')
   })
 
   it('session button has-running class when chatRunning', async () => {
     const wrapper = mountBar({ chatRunning: true })
     await wrapper.vm.$nextTick()
-    const sessionBtn = wrapper.find('.chat-action-btn')
+    const sessionBtn = wrapper.find('[data-action="session"]')
     expect(sessionBtn.classes()).toContain('has-running')
   })
 

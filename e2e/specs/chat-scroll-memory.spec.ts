@@ -35,6 +35,9 @@ test.describe.serial('Session switch scroll memory', () => {
       await rail.click()
     }
     await expect(chat.textarea).toBeVisible({ timeout: 20000 })
+    // The pinned session sidebar ships closed, and the specs below switch
+    // sessions by clicking its rows — open it the way a user does.
+    await chat.showSessionSidebar()
   })
 
   /** Read the scroll container's current geometry. */
@@ -163,15 +166,15 @@ test.describe.serial('Session switch scroll memory', () => {
   /**
    * Switch to another session and back, using the sidebar rows.
    *
-   * On a wide viewport the session sidebar is permanently mounted, so opening
-   * the drawer would put a `.bs-overlay` on top of it and intercept the click
-   * (Playwright reports exactly that). The drawer is only needed on narrow
-   * viewports, where no row is visible yet.
+   * On a wide viewport the session sidebar is open (the beforeEach opens it),
+   * so opening the drawer would put a `.bs-overlay` on top of it and intercept
+   * the click (Playwright reports exactly that). The drawer is only needed on
+   * narrow viewports, where no row is visible yet.
    */
   async function switchAwayAndBack(page: Page, sessionId: string) {
-    // The e2e viewport is wide, so the session sidebar is permanently mounted —
-    // opening the drawer would cover it with a `.bs-overlay` that swallows the
-    // click. Use the sidebar rows directly and never touch the drawer here.
+    // The e2e viewport is wide and the sidebar is open — opening the drawer
+    // would cover it with a `.bs-overlay` that swallows the click. Use the
+    // sidebar rows directly and never touch the drawer here.
     const rowSel = '.session-row[data-session-id]:visible'
     const other = page.locator(`${rowSel}:not([data-session-id="${sessionId}"])`).first()
     await expect(other, 'a second session must be listed in the sidebar').toBeVisible({ timeout: 10000 })

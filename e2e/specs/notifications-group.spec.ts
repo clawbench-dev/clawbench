@@ -1,6 +1,7 @@
 import { test, expect } from '../fixtures'
 import type { Page } from '@playwright/test'
 import { NavigationPage } from '../pages/navigation.page'
+import { ChatPage } from '../pages/chat.page'
 
 /**
  * A notification for a GROUP turn must navigate to the GROUP timeline, never to
@@ -126,6 +127,9 @@ test.describe('group notifications', () => {
     await card.click()
 
     await expect(page.locator('.chat-textarea')).toBeVisible({ timeout: 15000 })
+    // The member stack lives in the session-list row, and the pinned sidebar
+    // ships closed — open it before asserting on the row's contents.
+    await new ChatPage(page).showSessionSidebar()
     await expect(
       page.locator('.session-item-group, .group-member-stack').first(),
       'the opened session must be the group (member stack present)',

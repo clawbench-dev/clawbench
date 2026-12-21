@@ -164,6 +164,7 @@ test.describe.serial('Cross-project session jump', () => {
     await page.goto('/')
     const chat = new ChatPage(page)
     await expect(chat.textarea).toBeVisible({ timeout: 20000 })
+    await chat.showSessionSidebar()
 
     // The "other projects" strip only exists while some other project has an
     // active session — wait for it rather than assuming it is there. The strip
@@ -223,6 +224,7 @@ test.describe.serial('Cross-project session jump', () => {
     await page.goto('/')
     const chat = new ChatPage(page)
     await expect(chat.textarea).toBeVisible({ timeout: 20000 })
+    await chat.showSessionSidebar()
 
     // Both mounted SessionList instances (pinned sidebar + mobile drawer) carry
     // the bar; only the sidebar's is on screen in this desktop viewport.

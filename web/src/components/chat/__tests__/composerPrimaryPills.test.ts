@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest'
+import { readWebFile } from '@/testUtils/readWebFile'
+
+/**
+ * Guard: the composer's two most-used actions — session list and create session
+ * — are labelled PILLS beside the icon row, not icons inside it.
+ *
+ * Why this exists: both actions used to be two more identical grey icons in the
+ * middle of a twelve-button row. Nothing on screen said which one opens the
+ * session list and which one creates a session; on a phone there is no hover,
+ * so only the glyph was left. They are now lifted out of the ActionBar into
+ * pills with a visible label (desktop) and a tinted, larger tap target
+ * (coarse pointers).
+ *
+ * The assertions below are source contracts (jsdom has no CSS engine and the
+ * component's mount suite mocks the sidebar composable), each pinning one half
+ * of the agreed design:
+ *   1. the pills sit OUTSIDE the ActionBar — the bar holds icon buttons only;
+ *   2. the create pill is the accent one, the session pill neutral;
+ *   3. the session-list pill hides while the pinned sidebar is on screen;
+ *   4. desktop shows the label, a coarse pointer hides it and squares the pill;
+ *   5. the pill fill is declared AFTER `.chat-action-btn` (source order);
+ *   6. both pills keep their accessible name and their actions.
+ */
+describe('composer primary pills: session list + create session', () => {
+  const BAR = readWebFile('src/components/chat/ChatInputBar.vue')
+  // Template + scoped styles only: the trailing non-scoped <style> block holds
+  // the quick-send menu styles.
+  const scoped = BAR.slice(0, BAR.lastIndexOf('<style>'))
+  const css = scoped.slice(scoped.indexOf('<style')).replace(/\/\*[\s\S]*?\*\//g, '')
+  const template = scoped.slice(0, scoped.indexOf('<script'))
+
+  /** The `<ActionBar …>…</ActionBar>` block (the icon row). */
+  function actionBarBlock(src: string): string {
+    const m = src.match(/<ActionBar\b[\s\S]*?<\/ActionBar>/)
+    expect(m, 'the composer must keep its ActionBar').not.toBeNull()
+    return m![0]
+  }
+
+  /** The opening tag of the pill carrying `marker`, sliced to its `>`. */
+  function pillTag(src: string, marker: string): string {
+    const at = src.indexOf(marker)
+    expect(at, `pill ${marker} must exist`).toBeGreaterThan(-1)
+    const start = src.lastIndexOf('<button', at)
+    const end = src.indexOf('>', at)
+    expect(start).toBeGreaterThan(-1)
+    return src.slice(start, end + 1)
+  }
+
+  /** The whole `<button …>…</button>` block of the pill carrying `marker`. */
+  function pillBlock(src: string, marker: string): string {
+    const at = src.indexOf(marker)
+    expect(at, `pill ${marker} must exist`).toBeGreaterThan(-1)
+    const start = src.lastIndexOf('<button', at)
+    const end = src.indexOf('</button>', at)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(at)
+    return src.slice(start, end + '</button>'.length)
+  }
+
+  it('lifts both pills out of the ActionBar (the bar stays icon-only)', () => {
+    const bar = actionBarBlock(template)
+    expect(bar, 'the session pill must not live inside the icon row').not.toContain('data-action="session"')
+    expect(bar, 'the create pill must not live inside the icon row').not.toContain('data-action="create-session"')
+
+    const wrapper = template.indexOf('class="chat-composer-actions"')
+    expect(wrapper, 'the pills and the bar share one row container').toBeGreaterThan(-1)
+    expect(wrapper, 'the pill group must precede the icon row').toBeLessThan(template.indexOf('<ActionBar'))
+    expect(template).toContain('class="chat-primary-actions"')
+  })
+
+  it('gives the create pill the accent fill and the session pill the neutral one', () => {
+    expect(pillTag(template, 'data-action="create-session"')).toContain('chat-primary-pill--create')
+    expect(pillTag(template, 'data-action="session"')).not.toContain('chat-primary-pill--create')
+    expect(pillTag(template, 'data-action="session"')).toContain('chat-primary-pill')
+
+    // The accent recipe: accent text on a 12% accent tint (the same one
+    // `.ab button.is-primary` uses for every other header's create entry).
+    const create = css.match(/\.chat-primary-pill--create\s*\{([^}]*)\}/)
+    expect(create, '.chat-primary-pill--create must be declared').not.toBeNull()
+    expect(create![1]).toMatch(/background:\s*color-mix\(in srgb,\s*var\(--accent-color\)\s*12%/)
+    expect(create![1]).toMatch(/color:\s*var\(--accent-color\)/)
+
+    // The neutral one mixes --text-primary into the surface (red line 4: a fixed
+    // background step is invisible in 15 of 36 themes).
+    const neutral = css.match(/(?:^|\n)\.chat-primary-pill\s*\{([^}]*)\}/)
+    expect(neutral, '.chat-primary-pill must be declared').not.toBeNull()
+    expect(neutral![1]).toMatch(/background:\s*color-mix\(in srgb,\s*var\(--text-primary\)\s*8%/)
+  })
+
+  it('hides the session-list pill while the pinned sidebar is on screen', () => {
+    expect(pillTag(template, 'data-action="session"')).toContain('v-if="!sessionListPinned"')
+
+    // The predicate: wide layout AND the sidebar open. Narrow screens have no
+    // pinned sidebar (they use the drawer), so the pill stays there.
+    const src = BAR.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+    expect(src).toContain('const sessionSidebar = useSessionSidebar()')
+    expect(src).toMatch(
+      /const sessionListPinned = computed\(\(\) => isWideScreen\.value && sessionSidebar\.open\.value\)/,
+    )
+  })
+
+  it('shows the label on desktop and drops it on a coarse pointer', () => {
+    expect(pillBlock(template, 'data-action="session"')).toContain('chat-primary-pill-label')
+    expect(pillBlock(template, 'data-action="create-session"')).toContain('chat-primary-pill-label')
+
+    const coarse = css.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)
+    expect(coarse, 'a coarse-pointer block must exist for the phone layout').not.toBeNull()
+    expect(coarse![1]).toMatch(/\.chat-primary-pill-label\s*\{\s*display:\s*none;?\s*\}/)
+    // The tap target stays the row's height: an earlier 34dp square grew the
+    // composer row from 30dp to 42dp and read as "the input bar got taller".
+    // What carries the difference on a phone is the fill, not the size.
+    expect(coarse![1]).toMatch(/\.chat-primary-pill\s*\{[^}]*padding:\s*calc\(5 \* var\(--dp\)\)/)
+    expect(coarse![1], 'the phone pill must not grow the row height').not.toMatch(/height:\s*calc\(/)
+    expect(css, 'the pill must not add a pseudo-element hit area').not.toMatch(
+      /\.chat-primary-pill::(?:before|after)/,
+    )
+  })
+
+  it('declares the pill fill AFTER the base .chat-action-btn rule', () => {
+    // The pills carry `.chat-action-btn` for the row's geometry; an equally
+    // specific fill rule placed before it would lose on source order and the
+    // pills would render transparent (measured in the browser).
+    const base = css.indexOf('\n.chat-action-btn {')
+    const fill = css.indexOf('\n.chat-primary-pill {')
+    expect(base, '.chat-action-btn base rule must exist').toBeGreaterThan(-1)
+    expect(fill, '.chat-primary-pill fill rule must exist').toBeGreaterThan(-1)
+    expect(fill, 'the fill must come after the geometry it overrides').toBeGreaterThan(base)
+  })
+
+  it('keeps an accessible name and the original actions on both pills', () => {
+    const session = pillBlock(template, 'data-action="session"')
+    expect(session).toContain(":title=\"t('chat.actions.actionSession')\"")
+    expect(session).toContain(":aria-label=\"t('chat.actions.actionSession')\"")
+    expect(session).toContain('@click="$emit(\'open-session-tab\', \'sessions\')"')
+    // The unread dot / running sweep states ride the same button.
+    expect(session).toContain("'has-unread': chatUnreadCount > 0, 'has-running': chatRunning")
+
+    const create = pillBlock(template, 'data-action="create-session"')
+    expect(create).toContain(":title=\"t('chat.actions.actionCreate')\"")
+    expect(create).toContain(":aria-label=\"t('chat.actions.actionCreate')\"")
+    expect(create).toContain('@click="handleCreateClick"')
+    expect(create).toContain('@contextmenu.prevent="emit(\'create-session\')"')
+  })
+
+  it('names the label text from the existing chat.actions keys in both locales', () => {
+    for (const locale of ['zh', 'en']) {
+      const src = readWebFile(`src/i18n/locales/${locale}.ts`)
+      for (const key of ['actionSession', 'actionCreate']) {
+        expect(src, `chat.actions.${key} missing in ${locale}`).toMatch(new RegExp(`^\\s*${key}:`, 'm'))
+      }
+    }
+  })
+})

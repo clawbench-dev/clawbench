@@ -136,10 +136,27 @@ export class ChatPage {
     await expect(this.page.locator('.queued-bar')).toHaveCount(0, { timeout })
   }
 
-  /** Click the new session button (the "+" button in chat action row) */
+  /** Click the new session button (the "+" pill beside the icon row) */
   async createSession() {
-    // The second .chat-action-btn is the "new session" button
-    await this.page.locator('.chat-action-btn').nth(1).click()
+    // Target the stable data-action hook: the pill is the first .chat-action-btn
+    // in DOM order only while the session-list pill is on screen (it hides when
+    // the pinned sidebar is open), so a positional click would drift.
+    await this.page.locator('[data-action="create-session"]').click()
+  }
+
+  /**
+   * Show the pinned session sidebar (wide layout).
+   *
+   * The sidebar ships closed, and the session-list pill hides itself while the
+   * sidebar is on screen — so a spec that reads rows straight off the sidebar
+   * has to open it the way a user does: the chat title bar's "show session
+   * list" button.
+   */
+  async showSessionSidebar() {
+    const sidebar = this.page.locator('.session-sidebar')
+    if (await sidebar.isVisible().catch(() => false)) return
+    await this.page.locator('[data-action="open-session-sidebar"]').first().click()
+    await expect(sidebar).toBeVisible({ timeout: 10000 })
   }
 
   /**
