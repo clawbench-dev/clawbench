@@ -2413,7 +2413,7 @@ func PersistContextStateFromEvent(sessionID string, event ai.StreamEvent) {
 		return
 	}
 	if patches := buildContextStatePatch(event); len(patches) > 0 {
-		PatchContextStateMerge(sessionID, patches)
+		patchContextStateMerge(sessionID, patches, true)
 	}
 }
 
@@ -2522,6 +2522,10 @@ func SaveContextState(sessionID string, state *ContextState) {
 // If the column is empty/NULL, json_set operates on a fresh '{}' object.
 // Best-effort: errors are logged but not returned.
 func PatchContextStateMerge(sessionID string, patches map[string]string) {
+	patchContextStateMerge(sessionID, patches, false)
+}
+
+func patchContextStateMerge(sessionID string, patches map[string]string, fromStream bool) {
 	if sessionID == "" || len(patches) == 0 {
 		return
 	}
@@ -2548,6 +2552,16 @@ func PatchContextStateMerge(sessionID string, patches map[string]string) {
 	query := "UPDATE chat_sessions SET context_state = json_set(CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END"
 	args := []any{}
 	for key, val := range patches {
+		if fromStream && key == "thinkingEffort" {
+			// Check for a user pick at the write itself: the session can receive
+			// a new pick while an older agent report is waiting for its flush.
+			query += `, '$.thinkingEffort', CASE
+				WHEN json_extract(NULLIF(context_state, ''), '$.thinkingEffort.userPicked') = 1
+				THEN json_patch(json_extract(context_state, '$.thinkingEffort'), json_remove(json(?), '$.currentId'))
+				ELSE json(?) END`
+			args = append(args, val, val)
+			continue
+		}
 		query += fmt.Sprintf(", '$.%s', json(?)", key)
 		args = append(args, val)
 	}

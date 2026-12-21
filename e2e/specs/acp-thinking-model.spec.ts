@@ -32,40 +32,79 @@ test.describe.serial('ACP Thinking Effort & Model List', () => {
   // Thinking effort persistence
   // ───────────────────────────────────────────────────────
 
-  test('should persist thinking effort selection across page reload', async ({ page }) => {
-    // Establish ACP connection first (default agent is acp-mock)
-    await chat.sendAndAwaitACPReply('hi')
+  test('should persist thinking effort selection across ACP turns and page reload', async ({ page }) => {
+    const agentsResp = await page.request.get('/api/agents')
+    expect(agentsResp.ok()).toBe(true)
+    const agent = (await agentsResp.json()).agents.find((a: { id: string }) => a.id === 'acp-mock')
+    expect(agent).toBeTruthy()
+    const setAgentDefault = (level: string) => page.request.patch('/api/agents', {
+      data: { id: 'acp-mock', preferred_thinking_effort: level },
+    })
 
-    // Wait for ACP state to be available (mode_update/thinking_effort_update SSE)
-    await chat.waitForACPState()
+    // Observe the real turn-start thinking_effort_update from ClawBench.
+    // A message ID distinguishes it from subscribe-time state snapshots.
+    let sessionId = ''
+    const turnEffortUpdates: string[] = []
+    page.on('websocket', (socket) => {
+      if (!socket.url().includes('/api/ai/events/ws?')) return
+      socket.on('framereceived', ({ payload }) => {
+        const frame = JSON.parse(payload.toString())
+        if (frame.event === 'chat_stream' && frame.data?.session_id === sessionId &&
+            frame.data.event_type === 'thinking_effort_update' && frame.data.message_id > 0) {
+          turnEffortUpdates.push(frame.data.payload.currentId)
+        }
+      })
+    })
 
-    // Open the session setting drawer on the thinking tab → select "High"
-    await chat.openThinkingTab()
-    await chat.selectThinkingEffort('High')
-
-    // Drawer closes after selection — verify it's gone
-    await expect(chat.sessionSettingDrawer).not.toBeVisible({ timeout: 5000 })
-
-    // Wait for thinking effort to be persisted via PATCH before reloading
-    await chat.waitForSessionThinkingEffort('high')
-
-    // Reload page — thinking effort should be restored from backend
-    await page.reload()
-    await page.waitForLoadState('networkidle')
-
-    // Wait for ACP state to be restored from backend API
-    await chat.waitForACPState()
-
-    // Wait for the UI to be ready
-    await expect(chat.textarea).toBeVisible({ timeout: 5000 })
-
-    // Open the thinking tab — "High" should be the active selection
-    await chat.openThinkingTab()
-
-    // The "High" item should have the active/selected class
     const highItem = chat.sessionSettingDrawer.locator('.thinking-item').filter({ hasText: /high/i })
-    await expect(highItem).toBeVisible()
-    await expect(highItem).toHaveClass(/current/, { timeout: 5000 })
+    const mediumItem = chat.sessionSettingDrawer.locator('.thinking-item').filter({ hasText: /medium/i })
+
+    try {
+      // Use a fresh session and a distinct agent default so a lost pick is visible.
+      expect((await setAgentDefault('medium')).ok()).toBe(true)
+      await chat.createSessionWithAgent('acp-mock')
+      await page.reload()
+      await page.waitForLoadState('networkidle')
+      await expect(chat.textarea).toBeVisible()
+      await chat.sendAndAwaitACPReply('hi')
+      await chat.waitForACPState()
+
+      const sessionResp = await page.request.get('/api/ai/chat?limit=1')
+      expect(sessionResp.ok()).toBe(true)
+      sessionId = (await sessionResp.json()).sessionId
+      expect(sessionId).toBeTruthy()
+
+      await chat.openThinkingTab()
+      await expect(mediumItem).toHaveClass(/\bis-default\b/)
+      await expect(mediumItem).toHaveClass(/\bcurrent\b/)
+      await chat.selectThinkingEffort('High')
+      await expect(chat.sessionSettingDrawer).not.toBeVisible({ timeout: 5000 })
+      await chat.waitForSessionThinkingEffort('high')
+
+      // Another ACP turn re-emits the effort state before prompting the mock.
+      await chat.sendAndAwaitACPReply('follow up')
+      await expect.poll(() => turnEffortUpdates).toContain('high')
+      await chat.openThinkingTab()
+      await expect(highItem).toHaveClass(/\bcurrent\b/)
+      await expect(mediumItem).toHaveClass(/\bis-default\b/)
+      await expect(mediumItem).not.toHaveClass(/\bcurrent\b/)
+
+      // The turn's state event must also preserve the persisted user pick.
+      const detail = await page.request.get(`/api/ai/chat?limit=1&session_id=${encodeURIComponent(sessionId)}`)
+      expect(detail.ok()).toBe(true)
+      expect((await detail.json()).thinkingEffortState).toMatchObject({ currentId: 'high', userPicked: true })
+
+      await page.reload()
+      await page.waitForLoadState('networkidle')
+      await chat.waitForACPState()
+      await expect(chat.textarea).toBeVisible()
+      await chat.openThinkingTab()
+      await expect(highItem).toHaveClass(/\bcurrent\b/)
+      await expect(mediumItem).toHaveClass(/\bis-default\b/)
+      await expect(mediumItem).not.toHaveClass(/\bcurrent\b/)
+    } finally {
+      expect((await setAgentDefault(agent.preferredThinkingEffort || '')).ok()).toBe(true)
+    }
   })
 
   test('should persist thinking effort selection across sessions', async ({ page }) => {

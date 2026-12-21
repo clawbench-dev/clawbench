@@ -1042,9 +1042,10 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 	// The built-in agent always consults context_state: its registry answer
 	// carries a derived default selection, which would otherwise look like a
 	// real per-session choice and mask the one the user persisted.
+	ctxState := service.GetContextState(sessionID)
 	if st.Mode == nil || modeStateHasNoSelection(st.Mode) || st.Effort == nil || st.Usage == nil ||
 		st.ConfigOptions != nil || isBuiltinAgent(sessionAgentID) {
-		if ctxState := service.GetContextState(sessionID); ctxState != nil {
+		if ctxState != nil {
 			// The per-session record wins over the agent-level registry for the
 			// parts it covers. The registry is keyed by AGENT and shared by every
 			// session of that agent, so it knows which options exist but not
@@ -1081,29 +1082,6 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 				}
 				st.Mode = &merged
 			}
-			// Restore the effort when the user picked it — OR when nothing else
-			// describes this session. The userPicked guard exists so an agent's
-			// own per-model default (OpenCode reports "low" for most models) is
-			// not presented as the user's choice (issue #552). A group MEMBER row
-			// is the case where the distinction does not apply: a member turn
-			// writes the agent's reported level and never sets userPicked, so a
-			// strict guard made the thinking tab permanently unavailable for
-			// every member. The stored level is still what that member's next
-			// turn will run, so showing it is accurate.
-			if ctxState.ThinkingEffort != nil &&
-				(ctxState.ThinkingEffort.UserPicked || service.IsGroupMemberSession(sessionID)) {
-				// Same re-derivation as the mode list above, for the same
-				// reason: a list persisted before the effort table existed
-				// carries no level, and the drawer would then show the agent's
-				// raw ids ("xhigh") for a session restored from disk.
-				restored := *ctxState.ThinkingEffort
-				if tb := model.GetAgent(sessionAgentID); tb != nil {
-					for i := range restored.AvailableLevels {
-						restored.AvailableLevels[i].Level = model.EffortLevel(tb.Backend, restored.AvailableLevels[i].ID)
-					}
-				}
-				st.Effort = &restored
-			}
 			if st.Usage == nil && ctxState.Usage != nil {
 				st.Usage = ctxState.Usage
 			}
@@ -1115,7 +1093,38 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 			}
 		}
 	}
+	if ctxState != nil {
+		st.Effort = restoreSessionViewEffort(sessionID, sessionAgentID, st.Effort, ctxState.ThinkingEffort)
+	}
 	return st
+}
+
+func restoreSessionViewEffort(sessionID, agentID string, cached any, stored *service.ThinkingEffortPersist) any {
+	// Group member drawers also need agent-reported levels to show the options
+	// before the member has an active connection.
+	if stored == nil || (!stored.UserPicked && !service.IsGroupMemberSession(sessionID)) {
+		return cached
+	}
+	restored := *stored
+	if stored.UserPicked {
+		// A live session can report its default while the user's pick is pending.
+		// Keep the stored selection and show the live list when one is available.
+		if live, ok := cached.(*ai.ThinkingEffortState); ok && live != nil && len(live.AvailableLevels) > 0 {
+			restored.AvailableLevels = make([]service.ThinkingEffortDef, 0, len(live.AvailableLevels))
+			for _, level := range live.AvailableLevels {
+				restored.AvailableLevels = append(restored.AvailableLevels, service.ThinkingEffortDef{
+					ID: level.ID, Name: level.Name, Level: level.Level,
+				})
+			}
+		}
+	}
+	// Re-derive the display level for snapshots saved by older versions.
+	if agent := model.GetAgent(agentID); agent != nil {
+		for i := range restored.AvailableLevels {
+			restored.AvailableLevels[i].Level = model.EffortLevel(agent.Backend, restored.AvailableLevels[i].ID)
+		}
+	}
+	return &restored
 }
 
 // applyConfigOptionPicks overlays the session's stored picks onto the list of

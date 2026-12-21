@@ -80,7 +80,7 @@ vi.mock('@/utils/chatSessionUtils', () => ({
     parseMessages: vi.fn().mockReturnValue([]),
 }))
 
-import { useSessionIdentity, registerSessionActions, initSessionFromAPI, resetIdentity, clearSessionIdentity, updateModeState, updateAvailableModes, clearModeState, updateCommandState, clearCommandState, updateThinkingEffortState, updateAvailableThinkingEfforts, clearThinkingEffortState, updateUsageState, clearUsageState, clearAllUsageState, clearUsageStateById, toggleAutoApprove, applyCruiseAutoApproveDefault, getSessionId, registerSessionDrawerRef, registerOpenSessionTabOverride, reconcileRunningSessions, reconcileModelSelection, renameSession, renameSessionById } from '@/composables/useSessionIdentity'
+import { useSessionIdentity, registerSessionActions, initSessionFromAPI, resetIdentity, clearSessionIdentity, updateModeState, updateAvailableModes, clearModeState, updateCommandState, clearCommandState, updateThinkingEffortState, updateAvailableThinkingEfforts, clearThinkingEffortState, updateUsageState, clearUsageState, clearAllUsageState, clearUsageStateById, toggleAutoApprove, applyCruiseAutoApproveDefault, getSessionId, registerSessionDrawerRef, registerOpenSessionTabOverride, reconcileRunningSessions, reconcileModelSelection, reconcileThinkingEffort, renameSession, renameSessionById } from '@/composables/useSessionIdentity'
 import { recordRecentSession } from '@/composables/useRecentSession'
 import { store } from '@/stores/app'
 import { useChatContext } from '@/composables/useChatContext'
@@ -1412,6 +1412,46 @@ describe('useSessionIdentity', () => {
     })
 
     // ── ACP thinking effort state ──
+
+    describe('reconcileThinkingEffort', () => {
+        const levels = [{ id: 'max', name: 'Max' }, { id: 'ultra', name: 'Ultra' }]
+
+        it('keeps the restored session pick through ACP effort reports', () => {
+            const identity = useSessionIdentity()
+            identity.currentSessionId.value = 'session-a'
+            mockGetEffectiveThinkingEffortForModel.mockReturnValueOnce('max')
+
+            reconcileThinkingEffort('ultra', levels, 'codex', 'model-a', true)
+            reconcileThinkingEffort('max', levels, 'codex', 'model-a', false)
+            expect(identity.currentThinkingEffort.value).toBe('ultra')
+
+            reconcileThinkingEffort('max', [], 'codex', 'model-a', false)
+            expect(identity.currentThinkingEffort.value).toBe('ultra')
+            expect(identity.availableThinkingEfforts.value).toEqual(levels)
+        })
+
+        it('uses the reported effort when the pick belongs to another model or session', () => {
+            const identity = useSessionIdentity()
+            identity.currentSessionId.value = 'session-a'
+
+            reconcileThinkingEffort('ultra', levels, 'codex', 'model-a', true)
+            reconcileThinkingEffort('max', levels, 'codex', 'model-b', false)
+            expect(identity.currentThinkingEffort.value).toBe('max')
+
+            clearSessionIdentity('session-b')
+            reconcileThinkingEffort('max', levels, 'codex', 'model-a', false)
+            expect(identity.currentThinkingEffort.value).toBe('max')
+        })
+
+        it('shows a supported effort when a new list omits the pick', () => {
+            const identity = useSessionIdentity()
+            identity.currentSessionId.value = 'session-a'
+
+            reconcileThinkingEffort('ultra', levels, 'codex', 'model-a', true)
+            reconcileThinkingEffort('max', [levels[0]!], 'codex', 'model-a', false)
+            expect(identity.currentThinkingEffort.value).toBe('max')
+        })
+    })
 
     describe('updateThinkingEffortState / clearThinkingEffortState', () => {
         beforeEach(() => {
