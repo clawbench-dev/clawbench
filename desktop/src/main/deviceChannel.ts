@@ -268,11 +268,47 @@ function start(): void {
   ws.addEventListener('close', () => {
     if (socket === ws) socket = null
     if (stopped) return
-    reconnectTimer = setTimeout(start, 3000)
+    // A close carries no HTTP status, so the credential may simply have been
+    // revoked (the server closes the channel on revoke). Ask the heartbeat
+    // endpoint: a 401 means retrying forever would just hammer the server and
+    // leave the user staring at a channel that can never come back.
+    void probeCredential(base, cfg.credential).then((valid) => {
+      if (stopped) return
+      if (!valid) {
+        record('W', TAG, 'device credential rejected; stop reconnecting')
+        stopped = true
+        return
+      }
+      reconnectTimer = setTimeout(start, 3000)
+    })
   })
   ws.addEventListener('error', () => {
     record('W', TAG, 'socket error')
   })
+}
+
+/**
+ * Whether the stored credential is still accepted: POST the heartbeat endpoint
+ * with the same Bearer header and treat a 401 as "revoked". Any other outcome
+ * (2xx, network error) keeps the channel reconnecting — only a definitive
+ * rejection stops it.
+ */
+async function probeCredential(base: string, credential: string): Promise<boolean> {
+  try {
+    const pinned = base.startsWith('https://') ? trustedFingerprintFor(base) : ''
+    const init: RequestInit & { dispatcher?: unknown } = {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${credential}` },
+    }
+    if (pinned) {
+      const { Agent } = require('undici') as { Agent: new (o: unknown) => unknown }
+      init.dispatcher = new Agent({ connect: pinnedConnector(pinned) })
+    }
+    const res = await fetch(base.replace(/\/+$/, '') + '/api/connections/device/heartbeat', init as RequestInit)
+    return res.status !== 401
+  } catch {
+    return true
+  }
 }
 
 function stop(): void {
