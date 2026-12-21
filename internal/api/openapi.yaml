@@ -14984,7 +14984,7 @@ paths:
         - name: platform
           in: query
           required: true
-          schema: { type: string, enum: [linux-amd64] }
+          schema: { type: string, enum: [linux-amd64, linux-arm64, windows-amd64, darwin-amd64, darwin-arm64] }
       responses:
         "200": { description: 连接器二进制 }
         "404": { description: 该平台程序不存在 }

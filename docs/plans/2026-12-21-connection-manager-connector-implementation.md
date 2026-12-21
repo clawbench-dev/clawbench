@@ -290,7 +290,7 @@
 - **指定设备扫描**：`POST /api/connections/scan` 只向指定设备派发 `scan`，设备用 `lanscan.ValidateCIDR` 校验网段是否属于本机网卡；不改派其他在线客户端。
 - **连接器程序（Linux x86_64）**：`cmd/connector`（`pair` / `run` / `status` / `unpair` / `fingerprint`），仅处理 `probe` 与 `scan` 两种命令，凭据存 `~/.clawbench-connector/config.json`（0600，可用 `CLAWBENCH_CONNECTOR_CONFIG` 改路径）；收到 401 或证书指纹不符立即停止重连并提示重新配对。
 - **自签名 HTTPS 指纹固定**：`GET /api/config/tls` 新增 `fingerprint`（叶证书 SHA-256，冒号大写）；`connector fingerprint --server https://…` 读取并打印，用户与设置页显示的指纹核对后用 `pair --fingerprint` 固定；之后 HTTP 与 WS 握手都按该指纹校验，不符返回 `errFingerprintMismatch` 并停止重连。未给指纹时按系统根证书正常校验（自签名会被拒绝，不静默信任）。
-- **连接器下载页**：`/connector/` 纯 HTML，公开；`/api/connections/connector/release` 只列出真实存在的构建并给出 SHA256（查找固定位置：`{data-dir}/connector/` 或服务端可执行文件同目录），缺失时页面明确说明；下载按平台映射固定文件，不拼路径。`build.sh` 在 linux/amd64 宿主上产出 `clawbench-connector-linux-amd64`。
+- **连接器下载页**：`/connector/` 纯 HTML，公开；`/api/connections/connector/release` 只列出真实存在的构建并给出 SHA256（查找固定位置：`{data-dir}/connector/` 或服务端可执行文件同目录），缺失时页面明确说明；下载按平台映射固定文件，不拼路径（表外平台名 / 磁盘没有的文件 / 带 `..` 的路径一律 404）。平台表 `connectorPlatforms`：linux-amd64、linux-arm64、windows-amd64、darwin-amd64、darwin-arm64；`build.sh` 交叉编译这四个平台（`GOOS/GOARCH`、`CGO_ENABLED=0`）。
 - **桌面客户端设备身份**：`desktop/src/main/deviceChannel.ts` 以主进程持有凭据并维持 WS 通道，IPC 只暴露配对/状态/解除，凭据不回传渲染层；启动时已配对则自动重连；凭据记录所属服务端，切换服务端只连匹配的那个；HTTPS 只在用户已记住该证书指纹时按该指纹固定校验（`trustedFingerprintFor`），没有记忆就按默认校验。
 - **安卓客户端设备身份**：`DeviceChannel.java`（`clawbench_device` 私有偏好存凭据，`pair`/`run`/`status`/`unpair` 走 MainActivity 的 JS 桥），仅处理 `probe` 与 `scan`，复用 `LanScan.scanJson` 扫描本机网段；收到 401 停止重连；只有用户已在登录流程里接受过该服务端证书（`trusted_cert_origins`）才放宽自签名校验。
 - **鸿蒙客户端设备身份**：`DeviceChannelService.ets` + `Index.ets` 桥（`devicePair`/`deviceStatus`/`deviceUnpair`/`deviceReconnect` 已加入 bootstrap 方法清单），只连当前激活的服务端。
@@ -320,7 +320,7 @@
 尚未完成（不宣称 MVP 已交付）：
 
 1. **数据面只到“探测”**：没有双向 TCP 流；SSH 终端、HTTP 代理、通用本地映射均未实现，不能把探测说成转发。当前真实可用的数据面场景是「指定设备对已登记 SSH 服务的 TCP 连通性测试」与「指定设备的局域网扫描」。
-2. **连接器只有 Linux**：Windows / macOS 构建未提供（下载页如实显示缺失）；自签名证书需要用户手工核对指纹后 `--fingerprint` 固定，尚无图形化的首次信任引导。桌面端对自签名服务端复用窗口里已记住的证书指纹（`trustedFingerprintFor`）做 pin，安卓只在用户接受过该服务端证书时放宽校验；鸿蒙尚未做同样处理（只有系统默认校验）。
+2. **连接器平台**：`build.sh` 能交叉编译五个平台（linux-amd64 / linux-arm64 / windows-amd64 / darwin-amd64 / darwin-arm64），但「已发布」取决于部署时把文件放进 `{data-dir}/connector/`（未放则下载页如实显示缺失）；自签名证书需要用户手工核对指纹后 `--fingerprint` 固定，尚无图形化的首次信任引导。桌面端对自签名服务端复用窗口里已记住的证书指纹（`trustedFingerprintFor`）做 pin，安卓只在用户接受过该服务端证书时放宽校验；鸿蒙尚未做同样处理（只有系统默认校验）。
 3. **安卓与鸿蒙只有静态守卫/单测**：安卓已离线编译并跑过单测（`DeviceChannelTest`、`LanScanTest`），鸿蒙只有 Node 静态守卫（无真机/HAP 构建），未做真机配对验证；服务端 + 真实连接器（Linux）的端到端已验证。
 4. 扫描结果在界面里可点选预填服务表单（按设备各自的草稿），也可勾选多个候选项后一次批量登记（新的扫描会清空旧勾选）；没有跨设备的批量扫描。
 5. **连接器二进制未随发行打包**：下载页在未放置文件时如实显示“当前服务端没有提供可下载的连接器程序”。

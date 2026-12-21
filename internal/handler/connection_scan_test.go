@@ -233,3 +233,45 @@ func TestConnectionScanRefusesWhileOneIsRunning(t *testing.T) {
 	require.Equal(t, http.StatusOK, ok.Code, ok.Body.String())
 	assert.Contains(t, ok.Body.String(), `"ok":true`)
 }
+
+// TestConnectorReleaseListsEveryPlatformThatHasAFile: the manifest is table
+// driven — each platform in connectorPlatforms that has a real file appears,
+// and one without stays out (never a fake link). A platform name not in the
+// table is 404 regardless of what is on disk.
+func TestConnectorReleaseListsEveryPlatformThatHasAFile(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	origDataDir := model.DataDir
+	model.DataDir = t.TempDir()
+	defer func() { model.DataDir = origDataDir }()
+
+	dir := filepath.Join(model.DataDir, "connector")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	// Drop two of the known platforms; the other three stay absent.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "clawbench-connector-linux-amd64"), []byte("linux-bin"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "clawbench-connector-darwin-arm64"), []byte("darwin-bin"), 0o755))
+
+	rec := callHandler(ServeConnectorRelease, newRequest(t, http.MethodGet, "/api/connections/connector/release", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var manifest struct {
+		Assets []struct {
+			Platform string `json:"platform"`
+			Filename string `json:"filename"`
+		} `json:"assets"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
+	require.Len(t, manifest.Assets, 2)
+	platforms := []string{manifest.Assets[0].Platform, manifest.Assets[1].Platform}
+	assert.ElementsMatch(t, []string{"linux-amd64", "darwin-arm64"}, platforms)
+
+	// Download by each listed platform works and names its own filename.
+	darwin := callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/connector/download?platform=darwin-arm64", nil))
+	require.Equal(t, http.StatusOK, darwin.Code)
+	assert.Equal(t, "darwin-bin", darwin.Body.String())
+	assert.Contains(t, darwin.Header().Get("Content-Disposition"), "clawbench-connector-darwin-arm64")
+
+	// A platform absent on disk is still 404 (no fake link), and an unknown
+	// platform name is 404 too.
+	assert.Equal(t, http.StatusNotFound, callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/connector/download?platform=windows-amd64", nil)).Code)
+	assert.Equal(t, http.StatusNotFound, callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/connector/download?platform=../../etc/passwd", nil)).Code)
+}

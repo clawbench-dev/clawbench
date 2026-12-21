@@ -42,7 +42,8 @@
 - 子命令：`pair` / `run` / `status` / `unpair` / `fingerprint`。
 - `run` 主动连 `ws(s)://<server>/api/connections/device/ws`（不在目标网络开入站端口），只处理 `probe` 与 `scan`，不执行任意命令。收到 401 或证书指纹不符立即停止重连并提示重新配对。
 - 自签名 HTTPS：`fingerprint --server https://…` 打印服务端叶证书 SHA-256（冒号大写，与设置页「证书指纹（SHA-256）」一致），用户核对后用 `pair --fingerprint` 固定；之后 HTTP 与 WS 握手都按该指纹校验，不符返回 `errFingerprintMismatch`。不给指纹时按系统根证书正常校验（自签名会被拒绝，不静默信任）。`GET /api/config/tls` 的 `fingerprint` 字段就是给这一步核对用的。
-- 下载：`GET /connector/` 是公开的纯 HTML 页面，`GET /api/connections/connector/release` 只列出**实际存在**的构建及 SHA256（查找固定位置：`{data-dir}/connector/` 或服务端可执行文件同目录），缺失时页面如实说明；`GET /api/connections/connector/download?platform=linux-amd64` 只发固定文件，不拼路径。`build.sh` 在 linux/amd64 宿主上产出 `clawbench-connector-linux-amd64`。
+- 平台表（`internal/handler/connection_connector.go` 的 `connectorPlatforms`）是闭合集合：`linux-amd64` / `linux-arm64` / `windows-amd64` / `darwin-amd64` / `darwin-arm64`，每个平台对应固定文件名（`clawbench-connector-<platform>[.exe]`）。
+- 下载：`GET /connector/` 是公开的纯 HTML 页面，`GET /api/connections/connector/release` 只列出**实际存在**的构建及 SHA256（查找固定位置：`{data-dir}/connector/` 或服务端可执行文件同目录），缺失时页面如实说明；`GET /api/connections/connector/download?platform=<枚举之一>` 只发固定文件，不拼路径（表外平台名、磁盘没有的文件、带 `..` 的路径一律 404）。`build.sh` 在 linux/amd64 宿主上交叉编译四个平台（`GOOS/GOARCH` + `CGO_ENABLED=0`），产物在仓库根目录。
 
 ## 原生客户端接入
 
@@ -77,6 +78,6 @@
 ## 已知未做（不要当成已有）
 
 1. 没有双向 TCP 流：SSH 终端、HTTP 代理、通用本地映射都未实现。数据面只到「探测」。
-2. 连接器只有 Linux x86_64 构建；没有图形化的首次证书信任引导；鸿蒙对自签名服务端尚未做参数化指纹 pin（只有系统默认校验）。
+2. 连接器五个平台的构建都能由 `build.sh` 交叉编译出来，但「已发布」取决于部署时把文件放进 `{data-dir}/connector/`（未放则下载页如实显示缺失）；没有图形化的首次证书信任引导；鸿蒙对自签名服务端尚未做参数化指纹 pin（只有系统默认校验）。
 3. 安卓有离线编译 + JVM 单测；鸿蒙只有 Node 静态守卫，未在真机验证；两者都未做真实配对端到端（服务端 + 真实连接器的端到端已验证）。
 4. 审计覆盖探测/扫描/配对/撤销/设备上线/下线，可按设备筛选，并有 365 天保留期清理；但**没有跨设备的批量扫描**（批量登记只在单台设备的扫描结果里生效）。

@@ -23,24 +23,50 @@ type connectorAsset struct {
 	SHA256   string `json:"sha256"`
 }
 
-const connectorPlatformLinux = "linux-amd64"
+// connectorPlatforms is the closed set of connector builds the server knows
+// how to hand out. platform → filename, in the order the manifest lists them
+// (the release build produces every entry; a missing file simply does not
+// appear in the manifest, never as a fake link).
+//
+// The filename is fixed per platform — the download endpoint maps a platform
+// name from this table to a path under two fixed locations, never a
+// caller-supplied path.
+var connectorPlatforms = []struct {
+	Platform string
+	Filename string
+}{
+	{"linux-amd64", "clawbench-connector-linux-amd64"},
+	{"linux-arm64", "clawbench-connector-linux-arm64"},
+	{"windows-amd64", "clawbench-connector-windows-amd64.exe"},
+	{"darwin-amd64", "clawbench-connector-darwin-amd64"},
+	{"darwin-arm64", "clawbench-connector-darwin-arm64"},
+}
 
-const connectorFilename = "clawbench-connector-linux-amd64"
+// connectorPlatforms exposed for tests (kept as a helper so the table stays the
+// single source of truth).
+func connectorPlatformFiles() map[string]string {
+	out := make(map[string]string, len(connectorPlatforms))
+	for _, p := range connectorPlatforms {
+		out[p.Platform] = p.Filename
+	}
+	return out
+}
 
-// connectorAssetPath returns where the connector binary may live. Both are
-// fixed locations — never a user-supplied path:
+// connectorAssetPath returns where the connector binary may live. Two fixed
+// locations — never a user-supplied path:
 //   - {data-dir}/connector/ : an operator drops a build there for this server
 //   - next to the server binary: what build.sh produces in the repo
 func connectorAssetPath(platform string) string {
-	if platform != connectorPlatformLinux {
+	filename, ok := connectorPlatformFiles()[platform]
+	if !ok {
 		return ""
 	}
 	candidates := []string{}
 	if model.DataDir != "" {
-		candidates = append(candidates, filepath.Join(model.DataDir, "connector", connectorFilename))
+		candidates = append(candidates, filepath.Join(model.DataDir, "connector", filename))
 	}
 	if model.BinDir != "" {
-		candidates = append(candidates, filepath.Join(model.BinDir, connectorFilename))
+		candidates = append(candidates, filepath.Join(model.BinDir, filename))
 	}
 	for _, p := range candidates {
 		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Size() > 0 {
@@ -92,13 +118,15 @@ func ServeConnectorRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	assets := []map[string]any{}
-	if asset, ok := connectorAssetFor(connectorPlatformLinux); ok {
-		assets = append(assets, map[string]any{
-			"platform": asset.Platform,
-			"filename": asset.Filename,
-			"size":     asset.Size,
-			"sha256":   asset.SHA256,
-		})
+	for _, p := range connectorPlatforms {
+		if asset, ok := connectorAssetFor(p.Platform); ok {
+			assets = append(assets, map[string]any{
+				"platform": asset.Platform,
+				"filename": asset.Filename,
+				"size":     asset.Size,
+				"sha256":   asset.SHA256,
+			})
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"assets": assets})
 }
@@ -127,10 +155,11 @@ func ServeConnectorDownload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	filename := filepath.Base(path)
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", `attachment; filename="clawbench-connector-linux-amd64"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, "clawbench-connector-linux-amd64", fi.ModTime(), f)
+	http.ServeContent(w, r, filename, fi.ModTime(), f)
 }
 
 // connectorDownloadPageTemplate is the connector download page. Every word the

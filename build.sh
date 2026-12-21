@@ -218,16 +218,18 @@ elif command -v go >/dev/null 2>&1; then
         CGO_ENABLED=0 go build $GO_TAGS_ARG -ldflags "$LDFLAGS" -o "$NAME$BINARY_SUFFIX" ./cmd/server || { echo "ERROR: Go build failed" >&2; exit 1; }
         echo "  Go binary: ./$NAME$BINARY_SUFFIX (static, no cgo)"
     fi
-    # Network connector for the host platform. The server serves it from the
-    # connector download page (/connector/); see internal/handler/connection_connector.go.
+    # Network connector for every platform the download page can hand out. The
+    # server serves them from /connector/ (see internal/handler/connection_connector.go);
+    # the platform table there and the list below must stay the same set.
+    # Cross-compiled with cgo off, so one linux host can produce all five.
     if [ -z "$TARGET_OS" ] && [ -z "$BUILD_ANDROID" ]; then
-        HOST_OS=$(go env GOOS); HOST_ARCH=$(go env GOARCH)
-        if [ "$HOST_OS" = "linux" ] && [ "$HOST_ARCH" = "amd64" ]; then
-            CGO_ENABLED=0 go build -o "clawbench-connector-linux-amd64" ./cmd/connector || { echo "ERROR: connector build failed" >&2; exit 1; }
-            echo "  Connector: ./clawbench-connector-linux-amd64"
-        else
-            echo "  Connector: host is $HOST_OS/$HOST_ARCH, only linux-amd64 is published (skipped)"
-        fi
+        for entry in linux:amd64 linux:arm64 windows:amd64 darwin:amd64 darwin:arm64; do
+            C_OS="${entry%%:*}"; C_ARCH="${entry##*:}"
+            C_NAME="clawbench-connector-${C_OS}-${C_ARCH}"
+            [ "$C_OS" = "windows" ] && C_NAME="${C_NAME}.exe"
+            GOOS="$C_OS" GOARCH="$C_ARCH" CGO_ENABLED=0 go build -o "$C_NAME" ./cmd/connector || { echo "ERROR: connector build failed for $C_OS/$C_ARCH" >&2; exit 1; }
+            echo "  Connector: ./$C_NAME"
+        done
     fi
 
     # Build ACP mock agent binary (for E2E testing with ACP stdio transport)
