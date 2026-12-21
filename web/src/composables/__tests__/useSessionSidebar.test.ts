@@ -19,9 +19,9 @@ describe('useSessionSidebar', () => {
   })
   afterEach(() => _resetLayoutScopeForTest())
 
-  it('defaults to open on wide screen with default width when no stored state', () => {
+  it('defaults to closed on wide screen with default width when no stored state', () => {
     const s = useSessionSidebar()
-    expect(s.open.value).toBe(true)
+    expect(s.open.value).toBe(false)
     expect(s.width.value).toBe(280)
   })
 
@@ -35,7 +35,7 @@ describe('useSessionSidebar', () => {
   it('falls back to defaults when localStorage is corrupted', () => {
     localStorage.setItem(KEY, '{not-json')
     const s = useSessionSidebar()
-    expect(s.open.value).toBe(true)
+    expect(s.open.value).toBe(false)
     expect(s.width.value).toBe(280)
   })
 
@@ -138,7 +138,7 @@ describe('useSessionSidebar — layout memory scope', () => {
     await nextTick()
 
     s.setWidth(400)
-    expect(localStorage.getItem(KEY + ':' + ROOT_A)).toBe(JSON.stringify({ open: true, width: 400 }))
+    expect(localStorage.getItem(KEY + ':' + ROOT_A)).toBe(JSON.stringify({ open: false, width: 400 }))
     // The global record is left alone — it is the seed for other projects.
     expect(localStorage.getItem(KEY)).toBeNull()
   })
@@ -153,6 +153,6 @@ describe('useSessionSidebar — layout memory scope', () => {
 
     // No root yet → no physical key → registry default, not the global value.
     expect(s.width.value).toBe(280)
-    expect(s.open.value).toBe(true)
+    expect(s.open.value).toBe(false)
   })
 })

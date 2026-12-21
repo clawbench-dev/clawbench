@@ -23,7 +23,9 @@ export interface SidebarSession {
   unreadCount?: number
 }
 
-const open = ref(true)
+// Starts closed, matching the registry default (panelState DEFAULT_SESSION_SIDEBAR).
+// `load()` overwrites this immediately with the stored/default value.
+const open = ref(false)
 const width = ref(SIDEBAR_DEFAULT_WIDTH)
 let openDrawerFn: (() => void) | null = null
 let addLocallyFn: ((session: SidebarSession) => void) | null = null
@@ -121,7 +123,7 @@ export function _resetForTest() {
   initialized = false
   stopEpochWatch?.()
   stopEpochWatch = null
-  open.value = true
+  open.value = false
   width.value = SIDEBAR_DEFAULT_WIDTH
   openDrawerFn = null
   addLocallyFn = null

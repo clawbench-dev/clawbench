@@ -17,6 +17,9 @@ export const test = base.extend({
   page: async ({ page }, use) => {
     await page.addInitScript(() => {
       localStorage.setItem('clawbench_welcome_dismissed', 'true')
+      // Pinned session sidebar ships closed now; specs here expect the list on
+      // screen. Same seed as auth.fixture.ts.
+      localStorage.setItem('clawbench-panel.session-sidebar', JSON.stringify({ open: true, width: 280 }))
     })
     await page.route('**/api/upgrade/**', (route) => {
       route.fulfill({ status: 200, contentType: 'application/json', body: '{"has_upgrade":false,"latest_version":""}' })

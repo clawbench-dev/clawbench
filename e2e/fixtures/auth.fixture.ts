@@ -36,6 +36,13 @@ export const test = base.extend({
     // addInitScript runs before each navigation, covering page.reload() too.
     await page.addInitScript(() => {
       localStorage.setItem('clawbench_welcome_dismissed', 'true')
+      // The pinned session sidebar now ships CLOSED (panelState
+      // DEFAULT_SESSION_SIDEBAR.open = false), but a dozen specs (session rows,
+      // other-project cards, cross-project jump, drop targets) read the list
+      // straight off the desktop sidebar without opening it first. Seed it open
+      // so those specs keep the layout they were written against — the default
+      // change is a product decision, not something each spec should re-prove.
+      localStorage.setItem('clawbench-panel.session-sidebar', JSON.stringify({ open: true, width: 280 }))
     })
 
     // Block the upgrade check so the "New Version Available" overlay never
