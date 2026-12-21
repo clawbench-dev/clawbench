@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,4 +38,34 @@ func TestManagedSkill_CreateReadAndTraversal(t *testing.T) {
 	// Path traversal is refused before touching the filesystem.
 	_, err = CreateManagedSkill(ScopeProject, 7, "../escape", "x", "y")
 	assert.Error(t, err)
+}
+
+// A skill has no timestamp of its own: the panel's 「最近改动」 sort orders by
+// the SKILL.md mtime the list reports, so that field has to be filled in and
+// has to move when the file is written again.
+func TestManagedSkill_UpdatedAtTracksFileMtime(t *testing.T) {
+	useTempDataDir(t)
+
+	_, err := CreateManagedSkill(ScopeProject, 7, "dev", "开发约定", "# 开发约定\n")
+	require.NoError(t, err)
+
+	skills, err := ListManagedSkills(7)
+	require.NoError(t, err)
+	require.Len(t, skills, 1)
+	require.NotNil(t, skills[0].UpdatedAt, "updatedAt must be reported when the file can be stat'ed")
+
+	// An edit rewrites SKILL.md, so the stamp must move forward (and the list
+	// has to report the new one, not a cached copy).
+	before := *skills[0].UpdatedAt
+	time.Sleep(20 * time.Millisecond)
+	got, err := EditManagedSkill(ScopeProject, 7, "dev", "", "新简介")
+	require.NoError(t, err)
+	require.NotNil(t, got.UpdatedAt)
+	assert.True(t, got.UpdatedAt.After(before), "updatedAt = %v, want after %v", got.UpdatedAt, before)
+
+	after, err := ListManagedSkills(7)
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	require.NotNil(t, after[0].UpdatedAt)
+	assert.True(t, after[0].UpdatedAt.After(before))
 }

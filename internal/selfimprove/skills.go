@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"clawbench/internal/model"
 	"clawbench/internal/skill"
@@ -102,6 +103,7 @@ func ListManagedSkills(projectID int64) ([]ManagedSkill, error) {
 				ProjectID:       sc.id,
 				Path:            s.Path,
 				Description:     s.Description,
+				UpdatedAt:       fileModTime(s.Path),
 			})
 		}
 	}
@@ -112,6 +114,19 @@ func ListManagedSkills(projectID int64) ([]ManagedSkill, error) {
 		return out[i].Name < out[j].Name
 	})
 	return out, nil
+}
+
+// fileModTime returns the file's modification time in UTC, or nil when it
+// cannot be read. Used as a skill's "last changed" stamp: a SKILL.md has no
+// timestamp of its own, and its mtime moves on every write (create, patch,
+// manual edit, rename keeps the file).
+func fileModTime(path string) *time.Time {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	at := st.ModTime().UTC()
+	return &at
 }
 
 // ReadManagedSkill reads one SKILL.md. The returned name is the directory name

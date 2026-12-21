@@ -1150,3 +1150,75 @@ describe('SelfImprovePanel · 回收站单条彻底删除', () => {
     expect(src).toMatch(/:aria-label="t\('selfImprove\.deleted\.purge'\)"/)
   })
 })
+
+describe('SelfImprovePanel · 排序方式切换', () => {
+  it('记忆页签默认保持服务端顺序，切「最近添加」后新建的排到最前面', async () => {
+    memories.value = [
+      mem({ id: 'old', subject: '旧条目', created_at: '2026-01-01T00:00:00Z' }),
+      mem({ id: 'new', subject: '新条目', created_at: '2026-12-20T00:00:00Z' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+
+    const order = () => w.findAll('[data-memory-id]').map((el) => el.attributes('data-memory-id'))
+    expect(order()).toEqual(['old', 'new'])
+
+    await w.find('[data-memory-sort="recent"]').trigger('click')
+    await flushPromises()
+    expect(order()).toEqual(['new', 'old'])
+    // 切回默认顺序要还原（不是一次性排序）。
+    await w.find('[data-memory-sort="default"]').trigger('click')
+    await flushPromises()
+    expect(order()).toEqual(['old', 'new'])
+  })
+
+  it('排序只在分组内生效，全局组仍在前', async () => {
+    memories.value = [
+      mem({ id: 'p-old', scope: 'project', created_at: '2026-01-01T00:00:00Z' }),
+      mem({ id: 'g-new', scope: 'global', project_id: 0, created_at: '2026-12-20T00:00:00Z' }),
+      mem({ id: 'p-new', scope: 'project', created_at: '2026-12-10T00:00:00Z' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    await w.find('[data-memory-sort="recent"]').trigger('click')
+    await flushPromises()
+
+    expect(w.findAll('[data-memory-scope]').map((g) => g.attributes('data-memory-scope')))
+      .toEqual(['global', 'project'])
+    expect(w.findAll('[data-memory-id]').map((el) => el.attributes('data-memory-id')))
+      .toEqual(['g-new', 'p-new', 'p-old'])
+  })
+
+  it('技能页签也有排序切换，按 SKILL.md 的改动时间排', async () => {
+    skills.value = [
+      skill({ name: 'older', updatedAt: '2026-01-01T00:00:00Z' }),
+      skill({ name: 'newer', updatedAt: '2026-12-20T00:00:00Z' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+
+    const order = () => w.findAll('[data-skill]').map((el) => el.attributes('data-skill'))
+    expect(order()).toEqual(['older', 'newer'])
+
+    await w.find('[data-skill-sort="recent"]').trigger('click')
+    await flushPromises()
+    expect(order()).toEqual(['newer', 'older'])
+  })
+
+  it('两个页签的排序状态各自独立', async () => {
+    memories.value = [mem({ id: 'm1' })]
+    skills.value = [skill({ name: 's1' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    await w.find('[data-memory-sort="recent"]').trigger('click')
+    await flushPromises()
+    await tabNext(w, 1)
+
+    expect(w.find('[data-skill-sort="recent"]').classes()).not.toContain('active')
+    expect(w.find('[data-skill-sort="default"]').classes()).toContain('active')
+  })
+})

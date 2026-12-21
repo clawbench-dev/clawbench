@@ -133,6 +133,7 @@ func readManagedSkillEntry(scope Scope, projectID int64, name string) (ManagedSk
 		ProjectID:   projectID,
 		Path:        path,
 		Description: desc,
+		UpdatedAt:   fileModTime(path),
 	}, nil
 }
 

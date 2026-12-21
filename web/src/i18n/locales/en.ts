@@ -2138,6 +2138,15 @@ export default {
       project: 'This project',
       global: 'Global',
     },
+    // 列表排序方式（记忆与技能两个页签共用）：默认 = 服务端给的顺序；
+    // 最近添加 = 新建的排到最上面；技能那边按 SKILL.md 的改动时间，所以
+    // 叫「最近改动」（新建、被整理改过、手改过都会往前排）。
+    sort: {
+      label: 'Sort by',
+      default: 'Default order',
+      recent: 'Newest added',
+      recentSkill: 'Recently changed',
+    },
     // The "who deleted it" label: the user's own click, or the review agent.
     // Both are deletions — the label only says whose.
     deleted: {

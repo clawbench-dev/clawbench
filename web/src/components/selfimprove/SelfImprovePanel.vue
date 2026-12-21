@@ -95,6 +95,20 @@
               <span class="si-membar__split">{{ memorySplit }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.memory.hint') }}</span>
             </div>
+            <!-- 排序方式：默认顺序（服务端给的写入顺序）⇄ 最近添加（新建的在最上面）。
+                 共享分段控件 .seg，和页签那条同一副样子。 -->
+            <div class="seg si-sort" role="group" :aria-label="t('selfImprove.sort.label')">
+              <button
+                v-for="opt in memorySortOptions"
+                :key="opt.id"
+                type="button"
+                class="seg-btn"
+                :class="{ active: memorySort === opt.id }"
+                :aria-pressed="memorySort === opt.id"
+                :data-memory-sort="opt.id"
+                @click="memorySort = opt.id"
+              >{{ opt.label }}</button>
+            </div>
           </div>
 
           <EmptyState
@@ -307,6 +321,18 @@
             <div class="si-membar__text">
               <span class="si-membar__count">{{ t('selfImprove.skill.count', { n: skillGroups.length }) }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.skill.hint') }}</span>
+            </div>
+            <div class="seg si-sort" role="group" :aria-label="t('selfImprove.sort.label')">
+              <button
+                v-for="opt in skillSortOptions"
+                :key="opt.id"
+                type="button"
+                class="seg-btn"
+                :class="{ active: skillSort === opt.id }"
+                :aria-pressed="skillSort === opt.id"
+                :data-skill-sort="opt.id"
+                @click="skillSort = opt.id"
+              >{{ opt.label }}</button>
             </div>
           </div>
 
@@ -648,11 +674,14 @@ import type {
 import { isLiveMemory } from '@/plugins/selfimprove/types'
 import {
   groupMemories,
+  sortMemories,
+  sortSkills,
   deletedByKey,
   isStale,
   memoryKindKey,
   memoryScopeKey,
   type PanelTab,
+  type SortMode,
 } from '@/plugins/selfimprove/helpers'
 
 const props = defineProps<{ active?: boolean }>()
@@ -784,6 +813,25 @@ const savingMemory = ref(false)
 /** 正在清空回收站（记忆和技能共用这一个忙碌标记） */
 const clearingDeleted = ref(false)
 
+/**
+ * 排序方式：默认（服务端给的顺序）⇄ 最近添加 / 最近改动。
+ *
+ * 只记在面板内存里，不落盘——和分组折叠一样，是「看列表时的临时整理」，
+ * 不该在下次打开时变成一个静默记住的偏好。两个页签各记各的。
+ */
+const memorySort = ref<SortMode>('default')
+const skillSort = ref<SortMode>('default')
+// 记忆按新建时间排（「最近添加」），技能只有文件改动时间（「最近改动」）——
+// 一个技能新建、被整理改过、被手改过都会往前排，所以那一侧叫「最近改动」。
+const memorySortOptions = computed(() => [
+  { id: 'default' as const, label: t('selfImprove.sort.default') },
+  { id: 'recent' as const, label: t('selfImprove.sort.recent') },
+])
+const skillSortOptions = computed(() => [
+  { id: 'default' as const, label: t('selfImprove.sort.default') },
+  { id: 'recent' as const, label: t('selfImprove.sort.recentSkill') },
+])
+
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
 const liveMemories = computed(() => memoryRaw.value.filter(isLiveMemory))
 /**
@@ -794,7 +842,7 @@ const deletedMemories = computed(() =>
   memoryRaw.value.filter((e) => !!e.archived_at),
 )
 const memoryGroups = computed(() => {
-  const g = groupMemories(liveMemories.value)
+  const g = groupMemories(sortMemories(liveMemories.value, memorySort.value))
   return [
     ...(g.global.length ? [{ scope: 'global' as const, items: g.global }] : []),
     ...(g.project.length ? [{ scope: 'project' as const, items: g.project }] : []),
@@ -838,9 +886,10 @@ const tabs = computed<{ id: PanelTab; label: string }[]>(() => [
  */
 const skillGroups = computed<ManagedSkill[]>(() => skillList.value)
 const skillScopeGroups = computed(() => {
+  const ordered = sortSkills(skillList.value, skillSort.value)
   const g = {
-    global: skillList.value.filter((s) => s.scope === 'global'),
-    project: skillList.value.filter((s) => s.scope !== 'global'),
+    global: ordered.filter((s) => s.scope === 'global'),
+    project: ordered.filter((s) => s.scope !== 'global'),
   }
   return [
     ...(g.global.length ? [{ scope: 'global' as const, items: g.global }] : []),
@@ -1734,9 +1783,12 @@ onBeforeUnmount(stopTicker)
    quieter and leaves the cards as the only surface in the section. */
 .si-membar {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-3);
   padding: var(--space-1) var(--space-1) 0;
+  /* 窄屏上计数文字和排序控件并排放不下：让排序控件整体折到下一行，
+     而不是把计数挤成每行一个字。 */
+  flex-wrap: wrap;
 }
 
 .si-membar__text {
@@ -1757,6 +1809,12 @@ onBeforeUnmount(stopTicker)
 .si-membar__hint {
   font-size: var(--font-size-xs);
   color: var(--text-muted);
+}
+
+/* 排序切换：计数条右端那枚分段控件。和页签那条同一副样子（.seg），只是
+   不撑满宽度——它只有两个字，拉满会把注意力抢过计数文字。 */
+.si-sort {
+  flex-shrink: 0;
 }
 
 /* ── 技能卡 ──────────────────────────────────────────────── */
