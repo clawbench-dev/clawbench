@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -89,17 +90,31 @@ func TestServeFileFromFS_ServesGzipSiblingWhenAccepted(t *testing.T) {
 		t.Fatalf("Content-Length = %q, want %q", got, want)
 	}
 	// Content type must describe the original file, not the .gz wrapper.
-	//
-	// Both spellings are correct for .js: Go's mime table says text/javascript,
-	// but Windows resolves the type through the registry, which answers
-	// application/javascript. Asserting one spelling makes the test pass on
-	// Linux/macOS and fail on Windows for a reason that has nothing to do with
-	// the gzip sibling.
-	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/javascript") && !strings.HasPrefix(got, "application/javascript") {
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/javascript") {
 		t.Fatalf("Content-Type = %q, want a JavaScript media type", got)
 	}
 	if got := decodeBody(t, rec); got != probeBody {
 		t.Fatalf("decoded body = %q, want the original file", got)
+	}
+}
+
+// The Windows registry can map .mjs to text/plain, and the mime package uses it.
+func TestServeFileFromFS_ScriptTypeDoesNotComeFromTheOS(t *testing.T) {
+	const name = "pdf.worker.min-Dr1KORA9.mjs"
+	before := mime.TypeByExtension(".mjs")
+	if err := mime.AddExtensionType(".mjs", "text/plain"); err != nil {
+		t.Fatalf("AddExtensionType: %v", err)
+	}
+	t.Cleanup(func() { _ = mime.AddExtensionType(".mjs", before) })
+
+	for _, encoding := range []string{"", "gzip"} {
+		rec := request(t, assetFS(t, name, true, time.Now()), name, map[string]string{"Accept-Encoding": encoding})
+		if got := rec.Header().Get("Content-Encoding"); got != encoding {
+			t.Fatalf("Content-Encoding = %q, want %q", got, encoding)
+		}
+		if got, want := rec.Header().Get("Content-Type"), "text/javascript; charset=utf-8"; got != want {
+			t.Errorf("Accept-Encoding %q: Content-Type = %q, want %q", encoding, got, want)
+		}
 	}
 }
 

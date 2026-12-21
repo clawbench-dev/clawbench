@@ -5,6 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -73,6 +74,13 @@ func ServeFileFromFS(w http.ResponseWriter, r *http.Request, fsys fs.FS, name st
 // io.ReadSeeker for Range support and Content-Length. Files that cannot seek
 // are buffered first — they are small enough for that to be free.
 func serveFileContent(w http.ResponseWriter, r *http.Request, name string, modTime time.Time, f fs.File) {
+	// http.ServeContent asks the OS for the type, and the Windows registry can
+	// map .mjs to text/plain. Browsers refuse a module that is not JavaScript.
+	switch strings.ToLower(path.Ext(name)) {
+	case ".js", ".mjs":
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	}
+
 	if seeker, ok := f.(io.ReadSeeker); ok {
 		http.ServeContent(w, r, name, modTime, seeker)
 		return
