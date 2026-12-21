@@ -32,6 +32,10 @@ func dialDeviceWS(t *testing.T, credential string) *websocket.Conn {
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + credential}},
 	})
 	require.NoError(t, err)
+	// Mirror the real connector's read limit: a forwarded stream frame is
+	// base64 JSON (~4/3 of the caller's chunk), and the default 32KiB would
+	// kill the fake device's channel on any full-size chunk.
+	conn.SetReadLimit(2 << 20)
 	t.Cleanup(func() { _ = conn.CloseNow() })
 	return conn
 }

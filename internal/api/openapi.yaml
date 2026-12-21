@@ -14718,7 +14718,7 @@ paths:
         "401": { description: 设备凭据无效或已撤销 }
 
   /api/connections/device/ws:
-    post:
+    get:
       tags: [Connections]
       summary: 设备命令通道（WebSocket）
       description: 已配对设备使用 Bearer 凭据建立的长连接；服务端只向该设备身份发送明确授权的命令，重连会取代旧连接。
@@ -14981,7 +14981,7 @@ paths:
     get:
       tags: [Connections]
       summary: 列出最近的连接管理审计记录
-      description: 返回当前项目以及安装实例级（配对、扫描）的最近事件：操作者、设备、服务、动作、结果与时间；不含任何连接内容。`device_id` 可选，用于只看某台设备自己的记录；动作包含 `probe` / `scan` / `pair` / `revoke` / `connect` / `disconnect`（后两个是命令通道上下线）。
+      description: 返回当前项目以及安装实例级（配对、扫描）的最近事件：操作者、设备、服务、动作、结果与时间；不含任何连接内容。`device_id` 可选，用于只看某台设备自己的记录；动作包含 `probe` / `scan` / `pair` / `revoke` / `connect` / `disconnect`（后两个是命令通道上下线）/ `stream`（经设备打开数据流）。
       parameters:
         - name: limit
           in: query

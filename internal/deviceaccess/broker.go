@@ -196,11 +196,16 @@ func (b *Broker) Detach(s *liveSession) {
 		delete(b.sessions, s.deviceID)
 		wasCurrent = true
 	}
-	b.mu.Unlock()
-	s.close()
+	// Removing the streams INSIDE the same critical section is what makes the
+	// "only this session's streams" promise hold: unlocking first would let a
+	// new Attach + a stream opened on the new session land in between, and the
+	// removeDevice below would then kill the NEW session's streams. Lock order
+	// is always b.mu -> streams.mu (Attach already nests them the same way).
 	if wasCurrent {
 		b.streams.removeDevice(s.deviceID)
 	}
+	b.mu.Unlock()
+	s.close()
 }
 
 // Disconnect closes the live session for deviceID, if any. Used when a device
@@ -211,11 +216,13 @@ func (b *Broker) Disconnect(deviceID string) {
 	if ok {
 		delete(b.sessions, deviceID)
 	}
+	// Same critical section as the session removal: a concurrent Attach must
+	// not have its new streams dropped by this call.
+	b.streams.removeDevice(deviceID)
 	b.mu.Unlock()
 	if ok {
 		s.close()
 	}
-	b.streams.removeDevice(deviceID)
 }
 
 // Close shuts the broker down: every live device session is closed (so any
@@ -226,10 +233,10 @@ func (b *Broker) Close() {
 	b.mu.Lock()
 	sessions := b.sessions
 	b.sessions = map[string]*liveSession{}
+	b.streams.removeAll()
 	b.mu.Unlock()
 	for _, s := range sessions {
 		s.close()
-		b.streams.removeDevice(s.deviceID)
 	}
 }
 

@@ -93,9 +93,11 @@ test('网段校验：空串取默认那张，主机写法也认', () => {
 test('网段校验：不是本机网卡的网段被拒', () => {
   // 这条规则是「不能拿它当扫别人内网的工具」的落点。
   const list = [iface('eth0', '192.168.1.5', '192.168.1.0/24', true)];
-  assert.throws(() => resolveScanCidr('8.8.8.0/24', list), /不是这台设备的网卡网段/);
-  assert.throws(() => resolveScanCidr('nope', list), /网段格式不对/);
-  assert.throws(() => resolveScanCidr('', []), /没有可扫描的网卡/);
+  // The device reports these in neutral English (the server maps the known
+  // texts to the locale table); the same wording as the desktop/Android clients.
+  assert.throws(() => resolveScanCidr('8.8.8.0/24', list), /interface subnets/);
+  assert.throws(() => resolveScanCidr('nope', list), /invalid subnet/);
+  assert.throws(() => resolveScanCidr('', []), /no scannable network interface/);
 });
 
 test('端口分类：已知非 HTTP 一律 other', () => {
@@ -162,7 +164,7 @@ test('scanLan：重叠扫描立即拒绝，完成后可再次启动', async () =
   });
   await assert.rejects(
     scanLan('192.168.1.0/24', list, { dial: async () => false, probe: async () => false }),
-    /已有局域网扫描正在进行/
+    /a LAN scan is already running/
   );
   unblock();
   assert.equal((await first).scanned, 254);

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -312,4 +313,118 @@ func TestConnectionTestRequiresProbeCapability(t *testing.T) {
 		http.MethodPost, "/api/connections/test", map[string]any{"device_id": device.ID, "service_id": "s1"}, project))
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "ConnectionDeviceLacksCapability")
+}
+
+// TestConnectionStreamLargeFrameDoesNotKillDeviceChannel: the caller's binary
+// frame is relayed to the device as a base64 JSON frame (4/3 bigger). With the
+// caller cap at 256KiB the forwarded frame is ~350KB — well inside the device
+// channel's 2MiB read limit, so a full-size chunk must NOT get the device
+// channel closed with "message too big" (which would take probe/scan and every
+// other stream on that device down with it).
+func TestConnectionStreamLargeFrameDoesNotKillDeviceChannel(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	network, err := deviceaccess.CreateNetwork("Office")
+	require.NoError(t, err)
+	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
+	require.NoError(t, err)
+
+	project := t.TempDir()
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	require.NoError(t, err)
+
+	devConn := dialDeviceWS(t, credential)
+	waitOnline(t, device.ID)
+	playDeviceStream(t, devConn)
+
+	srv := httptest.NewServer(http.HandlerFunc(ServeConnectionStream))
+	t.Cleanup(srv.Close)
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") +
+		"/api/connections/stream?device_id=" + device.ID + "&service_id=s1"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	caller, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Cookie": []string{projectCookieHeader(project)}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = caller.CloseNow() })
+	caller.SetReadLimit(2 << 20)
+
+	// 200KiB: under the caller's 256KiB cap, ~267KB after base64 on the device
+	// side — exactly the size that used to exceed the device channel's limit.
+	big := bytes.Repeat([]byte("A"), 200*1024)
+	require.NoError(t, caller.Write(ctx, websocket.MessageBinary, big))
+
+	typ, data, err := caller.Read(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, websocket.MessageBinary, typ)
+	assert.Equal(t, len(big), len(data), "the whole chunk must come back, not a truncated one")
+
+	// The device channel is still alive: the device is still online and a
+	// second chunk still flows (the old bug closed the whole channel).
+	require.True(t, deviceaccess.DefaultBroker().IsOnline(device.ID), "a large frame must not kill the device channel")
+	require.NoError(t, caller.Write(ctx, websocket.MessageBinary, []byte("still-alive")))
+	typ, data, err = caller.Read(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, websocket.MessageBinary, typ)
+	assert.Equal(t, "still-alive", string(data))
+
+	_ = devConn.CloseNow()
+	waitDeviceGone(t, device.ID)
+}
+
+// TestConnectionStreamOversizeCallerFrameOnlyKillsTheCaller: the caller's cap
+// is 256KiB (chosen so the base64-forwarded frame fits the device channel's
+// 2MiB read limit). A caller that sends more must lose its own stream — the
+// device channel, probe/scan and other streams on that device stay alive.
+func TestConnectionStreamOversizeCallerFrameOnlyKillsTheCaller(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	network, err := deviceaccess.CreateNetwork("Office")
+	require.NoError(t, err)
+	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
+	require.NoError(t, err)
+
+	project := t.TempDir()
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	require.NoError(t, err)
+
+	devConn := dialDeviceWS(t, credential)
+	waitOnline(t, device.ID)
+	playDeviceStream(t, devConn)
+
+	srv := httptest.NewServer(http.HandlerFunc(ServeConnectionStream))
+	t.Cleanup(srv.Close)
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") +
+		"/api/connections/stream?device_id=" + device.ID + "&service_id=s1"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	caller, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Cookie": []string{projectCookieHeader(project)}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = caller.CloseNow() })
+	caller.SetReadLimit(4 << 20)
+
+	// 400KiB is over the caller's 256KiB cap.
+	over := bytes.Repeat([]byte("B"), 400*1024)
+	_ = caller.Write(ctx, websocket.MessageBinary, over)
+	// The caller's stream dies (close frame or read error) …
+	_, _, rErr := caller.Read(ctx)
+	require.Error(t, rErr, "an oversize caller frame must end the caller's stream")
+
+	// … but the device channel is untouched.
+	require.True(t, deviceaccess.DefaultBroker().IsOnline(device.ID), "an oversize caller frame must not kill the device channel")
+	_ = devConn.CloseNow()
+	waitDeviceGone(t, device.ID)
 }

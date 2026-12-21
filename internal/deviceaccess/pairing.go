@@ -76,8 +76,17 @@ func (p *PairingStore) Create(networkID string) (string, time.Time, error) {
 	}
 	normalized := strings.ToUpper(hex.EncodeToString(raw[:]))
 	code := normalized[:4] + "-" + normalized[4:8] + "-" + normalized[8:12] + "-" + normalized[12:16]
-	expires := p.now().Add(pairingTTL)
+	now := p.now()
+	expires := now.Add(pairingTTL)
 	p.mu.Lock()
+	// Expired codes are only removed when consumed; a signed-in user asking for
+	// codes in a loop would grow the map without bound. Sweep them on each
+	// create (the map is small — one entry per issued-but-unused code).
+	for k, e := range p.entries {
+		if now.After(e.expires) {
+			delete(p.entries, k)
+		}
+	}
 	p.entries[normalized] = pairingEntry{networkID: networkID, expires: expires}
 	p.mu.Unlock()
 	return code, expires, nil

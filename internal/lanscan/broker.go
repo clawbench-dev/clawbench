@@ -35,7 +35,7 @@ const ClientTimeout = 30 * time.Second
 //
 // 这里的文本是英文（与包内其它 error 一样，本身不直接展示）；界面文案由
 // handler 按错误值映射到 i18n 键（LanScanNoClient / LanScanTimeout /
-// LanScanShuttingDown / LanScanUnknownRequest），随请求语言走。
+// LanScanShuttingDown / LanScanInProgress），随请求语言走。
 var (
 	// ErrNoClient 一台在线的客户端都没有（或者只有安卓后台通知那种连接）。
 	ErrNoClient = errors.New("no client is connected")

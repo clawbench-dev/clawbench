@@ -279,7 +279,7 @@ var toolMetas = map[string]toolMeta{
 	"list_devices":             {Label: "列出设备", Group: GroupProxy, ReadOnly: true},
 	"list_device_services":     {Label: "列出设备服务", Group: GroupProxy, ReadOnly: true},
 	"register_device_service":  {Label: "登记设备服务", Group: GroupProxy, NeedsConfirm: true},
-	"update_device_service":    {Label: "修改设备服务", Group: GroupProxy},
+	"update_device_service":    {Label: "修改设备服务", Group: GroupProxy, NeedsConfirm: true},
 	"delete_device_service":    {Label: "删除设备服务", Group: GroupProxy, NeedsConfirm: true},
 	"scan_device_network":      {Label: "扫描设备所在网络", Group: GroupProxy, NeedsConfirm: true},
 	"test_device_service":      {Label: "测试设备服务连接", Group: GroupProxy},

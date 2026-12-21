@@ -537,13 +537,13 @@ BrowserShuttingDown: the server is shutting down; the action was cancelled
 LanScanNoClient: no client is connected. Ask the user to open ClawBench in the desktop or Android client and try again
 LanScanTimeout: timed out waiting for the client to finish scanning. Try again, or scan directly from the client's own panel
 LanScanShuttingDown: the server is shutting down; the action was cancelled
+LanScanInProgress: "A LAN scan is already running, try again later"
 LanScanNoInterface: "The device has no scannable network interface"
-LanScanForeignSubnet: "That subnet is not one of the executing device's interface subnets"
-LanScanInvalidSubnet: "Invalid subnet (expected something like 192.168.1.0/24)"
-LanScanOnlyIPv4: "Only IPv4 subnets are supported"
+LanScanForeignSubnet: "Subnet {{.CIDR}} is not one of the executing device's interface subnets"
+LanScanInvalidSubnet: "Invalid subnet (expected something like 192.168.1.0/24): {{.CIDR}}"
+LanScanOnlyIPv4: "Only IPv4 subnets are supported: {{.CIDR}}"
 ConnectionCredentialShownOnce: This credential is shown only once; store it safely
 ConnectionDeviceProbeFailed: The device could not reach the target
-ConnectionProbeServerFailed: TCP connection failed
 ConnectionDeviceDisconnected: The device connection was closed
 ConnectionDeviceNoReply: The device did not reply in time
 ConnectionDeviceWaitTimeout: Timed out waiting for the device
@@ -551,6 +551,7 @@ ConnectionDeviceTestFailed: The device could not complete the test
 ConnectionDefaultDeviceName: Client device
 ConnectionDefaultConnectorName: Connector
 ConnectionDeviceLacksCapability: "This device does not support that operation ({{.Capability}})"
+ConnectionScanBusy: "A scan is already running on this device; try again when it finishes"
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name

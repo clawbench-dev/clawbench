@@ -5040,6 +5040,56 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             }
         }
 
+        /**
+         * 连接管理：异步配对（与 scanLanDevicesAsync 同一条理由——配对是
+         * 网络往返，最多 20 秒，不能在 JavaBridge 线程上等，那会连累所有 JS
+         * 桥调用）。立刻返回，配对结束后调
+         * `window.__clawbenchDevicePairResult(reqId, payload)`，payload 是
+         * {"ok":true,"deviceId":"…"} 或 {"ok":false,"error":"…"}。
+         */
+        @JavascriptInterface
+        public void devicePairAsync(String code, String name, String reqId) {
+            final String id = reqId == null ? "" : reqId;
+            final String pairCode = code == null ? "" : code;
+            final String pairName = name == null ? "" : name;
+            try {
+                new Thread(() -> {
+                    String payload;
+                    try {
+                        String deviceId = DeviceChannel.pair(activity,
+                                activity.prefs.getString(KEY_SERVER_URL, ""), pairCode, pairName);
+                        payload = new org.json.JSONObject().put("ok", true).put("deviceId", deviceId).toString();
+                    } catch (Exception e) {
+                        String msg = e.getMessage() == null
+                                ? activity.userLangString(R.string.device_pair_failed) : e.getMessage();
+                        try {
+                            payload = new org.json.JSONObject().put("ok", false).put("error", msg).toString();
+                        } catch (org.json.JSONException ignored) {
+                            payload = "{\"ok\":false,\"error\":\"pair failed\"}";
+                        }
+                    }
+                    postDevicePairResult(id, payload);
+                }, "device-pair").start();
+            } catch (RuntimeException | Error e) {
+                postDevicePairResult(id, "{\"ok\":false,\"error\":\"pair failed\"}");
+            }
+        }
+
+        private void postDevicePairResult(String id, String payload) {
+            activity.runOnUiThread(() -> {
+                try {
+                    android.webkit.WebView wv = activity.webView;
+                    if (wv != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                        wv.evaluateJavascript(
+                                "window.__clawbenchDevicePairResult && window.__clawbenchDevicePairResult("
+                                        + org.json.JSONObject.quote(id) + "," + payload + ")", null);
+                    }
+                } catch (Exception e) {
+                    AppLog.d(TAG, "devicePairAsync: callback failed", e);
+                }
+            });
+        }
+
         /** 连接管理：本机是否已配对及其设备 ID；未配对返回 null。 */
         @JavascriptInterface
         public String deviceStatus() {
@@ -5060,10 +5110,10 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             DeviceChannel.unpair(activity);
         }
 
-        /** 连接管理：重新连接设备命令通道。 */
+        /** 连接管理：重新连接设备命令通道（只连当前激活的服务端）。 */
         @JavascriptInterface
         public void deviceReconnect() {
-            DeviceChannel.restart(activity);
+            DeviceChannel.onServerChanged(activity, activity.prefs.getString(KEY_SERVER_URL, ""));
         }
 
         /**
@@ -6140,6 +6190,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                 // The tunnel may still be holding the deleted server's password
                 // in memory; clear it so a running service cannot keep using it.
                 BackgroundService.setPassword(this, "");
+                // The device channel belongs to the server it was paired with: a
+                // deleted active server must not keep answering commands.
+                DeviceChannel.onServerChanged(this, "");
             }
             editor.apply();
         } catch (Exception e) {

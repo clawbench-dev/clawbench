@@ -3989,6 +3989,18 @@ func widenDeviceConnectionEventsCheckIfNeeded() error {
 	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM device_connection_events").Scan(&rowsBefore); err != nil {
 		return fmt.Errorf("count device_connection_events rows: %w", err)
 	}
+	// Remember the AUTOINCREMENT high-water mark. DROP + RENAME rebuilds the
+	// table and sqlite_sequence falls back to max(id) — if the retention
+	// cleaner already deleted the newest rows, the next INSERT would reuse an
+	// id that was handed out before (breaking "id order == insert order" and
+	// the AUTOINCREMENT contract). A missing row means the table was never
+	// inserted into, so there is nothing to restore.
+	var seqBefore int64 = -1
+	if err := store.ReadDB().QueryRow(
+		"SELECT seq FROM sqlite_sequence WHERE name = 'device_connection_events'",
+	).Scan(&seqBefore); err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("read device_connection_events sequence: %w", err)
+	}
 
 	ctx := context.Background()
 	store.WriteLock()
@@ -4031,6 +4043,22 @@ func widenDeviceConnectionEventsCheckIfNeeded() error {
 	for _, stmt := range deviceConnectionEventsIndexes {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("recreate device_connection_events index: %w", err)
+		}
+	}
+	// Restore the high-water mark inside the same transaction: the RENAME
+	// already recreated the sqlite_sequence row for the new table, so update it
+	// (or insert it if the copy left the table empty and no row exists).
+	if seqBefore >= 0 {
+		res, err := tx.ExecContext(ctx,
+			"UPDATE sqlite_sequence SET seq = ? WHERE name = 'device_connection_events'", seqBefore)
+		if err != nil {
+			return fmt.Errorf("restore device_connection_events sequence: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := tx.ExecContext(ctx,
+				"INSERT INTO sqlite_sequence(name, seq) VALUES('device_connection_events', ?)", seqBefore); err != nil {
+				return fmt.Errorf("insert device_connection_events sequence: %w", err)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

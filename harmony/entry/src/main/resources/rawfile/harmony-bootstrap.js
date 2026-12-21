@@ -108,7 +108,7 @@
       }, ['downloadBlob', 'shareFile', 'shareFiles', 'shareText', 'readClipboardText',
         'showSelectionMenu', 'setNativePushEnabled', 'reconnectTunnel', 'reconnectTunnelAsync',
         'addForwardedPort', 'addReverseForwardedPort', 'openExternalUrl', 'openInBrowser',
-        'openInSandbox', 'scanLanDevices'].includes(method) ? 300000 : 20000);
+        'openInSandbox', 'scanLanDevices', 'devicePair'].includes(method) ? 300000 : 20000);
       pending.set(id, { resolve, reject, timer });
       const message = JSON.stringify({ id, method, args: args.map(arg => JSON.stringify(arg)) });
       if (port) port.postMessage(message);

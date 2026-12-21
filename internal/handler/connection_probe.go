@@ -33,6 +33,10 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	service, err := deviceaccess.GetDeviceService(projectID, req.ServiceID)
+	if err != nil && !errors.Is(err, deviceaccess.ErrNotFound) {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
 	if err != nil || service.DeviceID != req.DeviceID || !service.Enabled {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
 		return

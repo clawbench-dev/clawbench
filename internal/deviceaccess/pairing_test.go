@@ -33,3 +33,35 @@ func TestPairingCodeSingleUseAndExpiry(t *testing.T) {
 		t.Fatalf("expired code must fail, got %v", err)
 	}
 }
+
+// TestPairingStoreSweepsExpiredCodes: unused codes used to stay in the map
+// forever (only Consume deleted them), so a loop of pairing-code requests grew
+// it without bound. Creating a code must drop the expired ones.
+func TestPairingStoreSweepsExpiredCodes(t *testing.T) {
+	p := newPairingStore()
+	base := time.Now()
+	p.now = func() time.Time { return base }
+	for i := 0; i < 5; i++ {
+		if _, _, err := p.Create("net-1"); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	p.mu.Lock()
+	n := len(p.entries)
+	p.mu.Unlock()
+	if n != 5 {
+		t.Fatalf("expected 5 live codes, got %d", n)
+	}
+
+	// Time moves past the TTL; the next Create must sweep the 5 stale ones.
+	p.now = func() time.Time { return base.Add(2 * pairingTTL) }
+	if _, _, err := p.Create("net-1"); err != nil {
+		t.Fatalf("create after expiry: %v", err)
+	}
+	p.mu.Lock()
+	n = len(p.entries)
+	p.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("expired codes must be swept on create; got %d entries", n)
+	}
+}

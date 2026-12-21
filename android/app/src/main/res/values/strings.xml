@@ -204,6 +204,5 @@
     <string name="device_pair_empty_code">Pairing code is empty</string>
     <string name="device_pair_rejected">Pairing code is invalid or has expired (HTTP %1$d)</string>
     <string name="device_pair_failed">Pairing failed</string>
-    <string name="device_scan_failed">scan failed</string>
     <string name="lan_scan_busy">A LAN scan is already running, try again later</string>
 </resources>

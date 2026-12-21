@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,15 +15,35 @@ import (
 	"clawbench/internal/lanscan"
 )
 
+// scanPushLog is the push record with its own mutex: the push hook runs on the
+// broker's goroutine while the test reads it from Eventually — a plain slice
+// there is a data race (the race detector flagged it).
+type scanPushLog struct {
+	mu   sync.Mutex
+	cmds []lanscan.Command
+}
+
+func (p *scanPushLog) add(ev lanscan.Command) {
+	p.mu.Lock()
+	p.cmds = append(p.cmds, ev)
+	p.mu.Unlock()
+}
+
+func (p *scanPushLog) snapshot() []lanscan.Command {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]lanscan.Command(nil), p.cmds...)
+}
+
 // withFakeScanBroker 把进程级扫描通道换成可控的测试版，返回它的「推送」记录。
-func withFakeScanBroker(t *testing.T, clients ...string) *[]lanscan.Command {
+func withFakeScanBroker(t *testing.T, clients ...string) *scanPushLog {
 	t.Helper()
 	orig := lanscan.Default()
 	b := lanscan.NewBroker()
 	lanscan.SetDefaultForTest(b)
 	t.Cleanup(func() { lanscan.SetDefaultForTest(orig) })
 
-	pushed := &[]lanscan.Command{}
+	pushed := &scanPushLog{}
 	clientsCopy := append([]string(nil), clients...)
 	online := map[string]bool{}
 	for _, c := range clientsCopy {
@@ -32,7 +53,7 @@ func withFakeScanBroker(t *testing.T, clients ...string) *[]lanscan.Command {
 		func() []string { return clientsCopy },
 		func(id string) bool { return online[id] },
 		func(_ string, ev lanscan.Command) bool {
-			*pushed = append(*pushed, ev)
+			pushed.add(ev)
 			return true
 		},
 		2*time.Second,
@@ -95,10 +116,11 @@ func TestServeProxyLanScanClientRoundTrip(t *testing.T) {
 	// 等事件推出来，拿到 id，再以客户端身份交回结果。
 	var cmd lanscan.Command
 	require.Eventually(t, func() bool {
-		if len(*pushed) == 0 {
+		got := pushed.snapshot()
+		if len(got) == 0 {
 			return false
 		}
-		cmd = (*pushed)[0]
+		cmd = got[0]
 		return true
 	}, time.Second, 5*time.Millisecond)
 	assert.Equal(t, "192.168.1.0/24", cmd.CIDR)

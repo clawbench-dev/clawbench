@@ -20,7 +20,7 @@
 ## 认证与配对
 
 - **设备凭据**：`RegisterDeviceCredential` 生成 32 字节随机值（hex 64 字符）一次性返回；库里只存 SHA-256。`AuthenticateDevice` 按凭据哈希查设备并拒绝已撤销的设备。
-- **配对码**：`POST /api/connections/pairing-codes`（登录态）为一个网络签发 10 分钟、**单次使用**的码（形如 `ABCD-EFGH`）；`POST /api/connections/pair`（公开，无 Cookie）用码换设备身份与凭据，码消费即作废。码只存在内存里，重启即失效。
+- **配对码**：`POST /api/connections/pairing-codes`（登录态）为一个网络签发 10 分钟、**单次使用**的码（形如 `ABCD-EFGH-IJKL-MNOP`，8 字节随机 = 64 位熵；公开的 `/api/connections/pair` 按 IP 限流）；`POST /api/connections/pair`（公开，无 Cookie）用码换设备身份与凭据，码消费即作废。码只存在内存里，重启即失效。
 - 配对请求可带 `kind`：`connector`（缺省）或 `native`（桌面 / 安卓 / 鸿蒙把自己登记成设备）。未知值回落为 `connector`。
 - 凭据由各客户端自己安全保存：桌面放主进程 `electron-store`（`deviceCredential`），安卓放私有 `SharedPreferences`（`clawbench_device`），鸿蒙放本机 `preferences`（`clawbench_device`）；连接器放 `~/.clawbench-connector/config.json`（0600，可用 `CLAWBENCH_CONNECTOR_CONFIG` 改路径）。**凭据从不回传给网页渲染层**。
 

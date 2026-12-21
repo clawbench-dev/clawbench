@@ -100,6 +100,8 @@
                     type="checkbox"
                     :checked="isCandidateSelected(dev.id, d.ip, p.port)"
                     :aria-label="`${d.ip}:${p.port}`"
+                    :disabled="!isSshCandidate(p.port)"
+                    :title="isSshCandidate(p.port) ? '' : t('connections.notSshPort')"
                     @change="toggleCandidate(dev.id, d.ip, p.port)"
                   />
                   <span>{{ p.port }} ({{ p.protocol }})</span>
@@ -188,6 +190,9 @@
           <div v-if="thisDevice" class="connections-hint">
             {{ t('connections.thisDevicePaired', { id: thisDevice.deviceId }) }}
             · {{ thisDevice.connected ? t('connections.online') : t('connections.offline') }}
+            <button v-if="!thisDevice.connected" class="connections-link" :title="t('connections.reconnectChannel')" @click="reconnectThisDevice">
+              {{ t('connections.reconnectChannel') }}
+            </button>
             <button class="connections-link" @click="unpairThisDevice">{{ t('connections.unpairThisDevice') }}</button>
           </div>
           <form v-else class="connections-form" @submit.prevent="pairThisDevice">
@@ -196,7 +201,7 @@
               <option v-for="net in networks" :key="net.id" :value="net.id">{{ net.name }}</option>
             </select>
             <input v-model="pairName" class="connections-input" :placeholder="t('connections.deviceNamePlaceholder')" maxlength="100" />
-            <button type="submit" class="connections-primary" :disabled="!pairNetworkId">
+            <button type="submit" class="connections-primary" :disabled="!pairNetworkId || pairing">
               {{ t('connections.pairThisDevice') }}
             </button>
           </form>
@@ -218,7 +223,7 @@
         </header>
         <div v-if="events.length === 0" class="connections-hint">{{ t('connections.auditEmpty') }}</div>
         <div v-for="ev in events" :key="ev.id" class="connections-event">
-          <span class="connections-event-time">{{ formatTime(ev.created_at) }}</span>
+          <span class="connections-event-time">{{ formatAuditTime(ev.created_at) }}</span>
           <span class="connections-event-action">{{ actionLabel(ev.action) }}</span>
           <span class="connections-event-device">{{ deviceName(ev.device_id) }}</span>
           <span class="connections-event-result" :class="ev.ok ? 'ok' : 'failed'">
@@ -233,23 +238,27 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { Network, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { apiGet, apiPost, apiDelete } from '@/utils/api'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, formatDateTimeWithYear } from '@/utils/format'
 import { appLog } from '@/utils/appLog'
-import { supportsDevicePairing, pairNativeDevice, nativeDeviceStatus, unpairNativeDevice } from '@/utils/clawbenchNative'
+import { supportsDevicePairing, pairNativeDevice, nativeDeviceStatus, unpairNativeDevice, reconnectNativeDevice } from '@/utils/clawbenchNative'
 
 const TAG = 'Connections'
+const props = defineProps<{ active?: boolean }>()
 const { t } = useI18n()
 
 // Server timestamps are RFC3339 UTC; show them in the user's locale instead of
-// the raw string.
+// the raw string. The audit keeps a year of rows, so the year matters there.
 function formatTime(value: string): string {
   return value ? formatDateTime(value) : ''
+}
+function formatAuditTime(value: string): string {
+  return value ? formatDateTimeWithYear(value) : ''
 }
 
 interface NetworkItem { id: string; name: string }
@@ -487,35 +496,38 @@ function toggleCandidate(deviceId: string, ip: string, port: number) {
 }
 
 function selectedCandidatesFor(deviceId: string) {
-  const out: Array<{ ip: string; port: number; protocol: string }> = []
-  const res = scanResult.value?.result as { devices?: Array<{ ip: string; ports: Array<{ port: number; protocol?: string }> }> } | undefined
+  const out: Array<{ ip: string; port: number }> = []
+  const res = scanResult.value?.result as { devices?: Array<{ ip: string; ports: Array<{ port: number }> }> } | undefined
   for (const d of res?.devices || []) {
     for (const p of d.ports || []) {
-      if (isCandidateSelected(deviceId, d.ip, p.port)) {
-        out.push({ ip: d.ip, port: p.port, protocol: p.protocol || 'ssh' })
-      }
+      if (isCandidateSelected(deviceId, d.ip, p.port)) out.push({ ip: d.ip, port: p.port })
     }
   }
   return out
 }
 
-// The service table only stores SSH endpoints (protocol is always 'ssh'), so a
-// scanned port that is plainly something else (80/http, 443/https) must not be
-// registered as an SSH service silently. The candidate row shows the protocol;
-// the bulk action only takes the SSH-looking ones.
-function isSshCandidate(protocol: string): boolean {
-  return protocol === 'ssh' || protocol === 'other'
+// The service table only stores SSH endpoints (protocol is always 'ssh').
+// lanscan classifies a port as http / https / other, so "ssh" never appears and
+// "other" covers MySQL/Postgres/Redis too — neither is a usable SSH filter.
+// Only the ports that are actually SSH (22, and the common 2222) can be
+// registered in bulk; a candidate on another port is left out (its row still
+// offers the single "add" which prefills the form for the user to decide).
+const SSH_PORTS = new Set([22, 2222])
+
+function isSshCandidate(port: number): boolean {
+  return SSH_PORTS.has(port)
 }
 
 // Only the SSH-looking ticks count: the button's number must equal what the
 // bulk action will actually register.
+// Only the SSH-port ticks count: the button's number must equal what the bulk
+// action will actually register.
 function selectedCount(deviceId: string) {
-  return selectedCandidatesFor(deviceId).filter((p) => isSshCandidate(p.protocol)).length
+  return selectedCandidatesFor(deviceId).filter((p) => isSshCandidate(p.port)).length
 }
 
 async function addSelectedServices(deviceId: string) {
-  const all = selectedCandidatesFor(deviceId)
-  const picks = all.filter((p) => isSshCandidate(p.protocol))
+  const picks = selectedCandidatesFor(deviceId).filter((p) => isSshCandidate(p.port))
   if (picks.length === 0) return
   saving.value = true
   error.value = ''
@@ -530,11 +542,13 @@ async function addSelectedServices(deviceId: string) {
       })
       delete selectedCandidates[candidateKey(deviceId, pick.ip, pick.port)]
     }
-    await loadAll()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
     saving.value = false
+    // Even a mid-way failure has already created some services: refresh so the
+    // list shows them.
+    await loadAll()
   }
 }
 
@@ -575,6 +589,8 @@ async function removeService(serviceId: string) {
 
 async function testService(deviceId: string, svc: ServiceItem) {
   testingId.value = svc.id
+  notice.value = ''
+  error.value = ''
   try {
     const res = await apiPost<{ reachable: boolean; error?: string; via?: string }>('/api/connections/test', {
       device_id: deviceId, service_id: svc.id,
@@ -590,6 +606,7 @@ async function testService(deviceId: string, svc: ServiceItem) {
       error.value = `${svc.name}: ${t('connections.unreachable')}${res.error ? ' — ' + res.error : ''} · ${who}`
     }
   } catch (e) {
+    notice.value = ''
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
     testingId.value = ''
@@ -600,6 +617,8 @@ async function testService(deviceId: string, svc: ServiceItem) {
 async function revokeDevice(deviceId: string) {
   try {
     await apiDelete(`/api/connections/devices?device_id=${encodeURIComponent(deviceId)}`)
+    // A revoked device's credential is dead: stop showing it.
+    createdCredential.value = null
     await loadAll()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
@@ -637,7 +656,7 @@ async function createConnectorCode() {
     const res = await apiPost<{ code?: string; expires_at?: string }>('/api/connections/pairing-codes', {
       network_id: connectorNetworkId.value,
     })
-    if (!res.code) throw new Error('no pairing code')
+    if (!res.code) throw new Error(t('connections.noPairingCode'))
     connectorCode.value = { code: res.code, expiresAt: res.expires_at || '' }
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
@@ -646,16 +665,36 @@ async function createConnectorCode() {
   }
 }
 
+// Pairing is two round trips (code + redeem) and can be clicked twice: without
+// this guard a double click would issue two codes and register two devices.
+const pairing = ref(false)
+
 async function pairThisDevice() {
-  if (!supportsDevicePairing() || !pairNetworkId.value) return
+  if (!supportsDevicePairing() || !pairNetworkId.value || pairing.value) return
+  pairing.value = true
+  error.value = ''
+  notice.value = ''
   try {
     // One action: the server issues a short-lived single-use code and this
     // device immediately redeems it, so no code is ever typed or shown.
     const res = await apiPost<{ code?: string }>('/api/connections/pairing-codes', { network_id: pairNetworkId.value })
-    if (!res.code) throw new Error('no pairing code')
+    if (!res.code) throw new Error(t('connections.noPairingCode'))
     await pairNativeDevice(res.code, pairName.value.trim() || t('connections.defaultDeviceName'))
     await refreshThisDevice()
     await loadAll()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    pairing.value = false
+  }
+}
+
+// Reconnect the local device channel (only shown while it is down): the
+// host's own reconnect bridge, then re-read the status.
+async function reconnectThisDevice() {
+  try {
+    await reconnectNativeDevice()
+    await refreshThisDevice()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
@@ -671,10 +710,16 @@ async function unpairThisDevice() {
   }
 }
 
-onMounted(() => {
+// App.vue keeps panels alive with v-show, so mounting is not the same as being
+// opened: without this watch a tab switch would show the values from the first
+// mount forever (device online state, whether this machine's channel is up,
+// the audit list). `immediate` covers both the first mount and the remembered
+// active-panel restore, so no separate onMounted is needed.
+watch(() => props.active, (isActive) => {
+  if (!isActive) return
   void loadAll()
   void refreshThisDevice()
-})
+}, { immediate: true })
 </script>
 
 <style scoped>
@@ -719,14 +764,14 @@ onMounted(() => {
 .connections-body {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-3);
+  padding: var(--panel-body-pad, var(--space-5, 10px));
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 .connections-network {
   border: 1px solid var(--border-color);
-  border-radius: 10px;
+  border-radius: calc(10 * var(--dp));
   background: var(--bg-secondary);
   padding: var(--space-3);
 }
@@ -742,8 +787,8 @@ onMounted(() => {
 .connections-count {
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
-  border-radius: 20px;
-  padding: 1px 7px;
+  border-radius: calc(20 * var(--dp));
+  padding: 1px calc(7 * var(--dp));
   background: var(--bg-primary);
 }
 .connections-spacer { flex: 1; }
@@ -767,7 +812,7 @@ onMounted(() => {
   margin-top: var(--space-2);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: calc(4 * var(--dp));
 }
 .connections-service,
 .connections-service-form,
@@ -785,22 +830,22 @@ onMounted(() => {
   font-family: ui-monospace, monospace;
 }
 .connections-input {
-  height: 30px;
+  height: calc(30 * var(--dp));
   min-width: 0;
   flex: 1;
   border: 1px solid var(--border-color);
-  border-radius: 7px;
-  padding: 0 8px;
+  border-radius: calc(7 * var(--dp));
+  padding: 0 calc(8 * var(--dp));
   background: var(--bg-primary);
   color: var(--text-primary);
   font-size: var(--font-size-sm);
 }
-.connections-input.short { flex: 0 0 72px; }
+.connections-input.short { flex: 0 0 calc(72 * var(--dp)); }
 .connections-primary {
-  height: 30px;
+  height: calc(30 * var(--dp));
   border: 0;
-  border-radius: 7px;
-  padding: 0 10px;
+  border-radius: calc(7 * var(--dp));
+  padding: 0 calc(10 * var(--dp));
   background: var(--accent-color);
   color: #fff;
   font-size: var(--font-size-sm);
@@ -809,7 +854,7 @@ onMounted(() => {
   border: 0;
   background: transparent;
   color: var(--accent-color);
-  padding: 4px;
+  padding: calc(4 * var(--dp));
   display: inline-flex;
   align-items: center;
   font-size: var(--font-size-sm);
@@ -834,7 +879,7 @@ onMounted(() => {
 .connections-scan {
   margin-top: var(--space-2);
   padding: var(--space-2);
-  border-radius: 8px;
+  border-radius: calc(8 * var(--dp));
   background: var(--bg-primary);
 }
 .connections-event {
@@ -842,7 +887,7 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding: 4px 0;
+  padding: calc(4 * var(--dp)) 0;
   border-top: 1px solid var(--border-color);
   font-size: var(--font-size-sm);
 }
@@ -862,7 +907,7 @@ onMounted(() => {
 .connections-connector-code {
   margin-top: var(--space-2);
   padding: var(--space-2);
-  border-radius: 8px;
+  border-radius: calc(8 * var(--dp));
   background: var(--bg-primary);
 }
 .connections-code-line {
@@ -880,7 +925,7 @@ onMounted(() => {
 .connections-cmd {
   margin: var(--space-2) 0 0;
   padding: var(--space-2);
-  border-radius: 7px;
+  border-radius: calc(7 * var(--dp));
   background: var(--bg-secondary);
   font-family: ui-monospace, monospace;
   font-size: var(--font-size-xs);
@@ -891,8 +936,8 @@ onMounted(() => {
   margin-top: var(--space-2);
 }
 .connections-audit-filter {
-  flex: 0 1 160px;
-  min-width: 90px;
+  flex: 0 1 calc(160 * var(--dp));
+  min-width: calc(90 * var(--dp));
 }
 .connections-scan-candidate {
   display: inline-flex;

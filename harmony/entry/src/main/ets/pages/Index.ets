@@ -641,6 +641,11 @@ struct Index {
       this.controller.setDownloadDelegate(delegate);
     }
     this.logger = new NativeLogService(this.activeUrl, [this.activePassword]);
+    // Let the device channel write into the same client log (it had an empty
+    // logger stub, so its connect/error lines were silently dropped).
+    DeviceChannelService.setLogSink((level: string, tag: string, message: string) => {
+      this.logger?.log(level, tag, message);
+    });
     ports[0].onMessageEvent((message: webview.WebMessage) => {
       if (typeof message !== 'string' || message.length > 12 * 1024 * 1024 ||
           generation !== this.connectionId || document !== this.documentId) {
@@ -770,6 +775,9 @@ struct Index {
           if (current()) {
             await this.store.remove(url, this.ignoreSavedCredentials);
             clearServerCookies(url);
+            // The device channel belongs to the server it was paired with: a
+            // deleted active server must not keep answering commands.
+            if (this.activeUrl === url) this.deviceChannel.stop();
           }
         });
         this.credentialQueue = remove;

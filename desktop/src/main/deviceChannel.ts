@@ -58,6 +58,10 @@ const WS_OPEN = 1
 let socket: DeviceSocket | null = null
 let reconnectTimer: NodeJS.Timeout | null = null
 let stopped = true
+// Bumped on every stop()/start(): an async callback (the credential probe after
+// a close) captures it and does nothing when it is stale, so a probe that
+// resolves after a restart cannot schedule a second connect loop.
+let generation = 0
 
 /**
  * A TLS connector that accepts the handshake and then checks the peer
@@ -80,11 +84,15 @@ export function pinnedConnector(pin: string) {
     // require() inside the function so this module stays importable in tests
     // that never touch a socket.
     const tls = require('node:tls') as typeof import('node:tls')
+    const net = require('node:net') as typeof import('node:net')
     const host = params.hostname || params.host || ''
+    // SNI must not carry an IP literal (RFC 6066; Node warns DEP0123 and future
+    // versions refuse it). An IP target simply has no SNI.
+    const sni = params.servername || (net.isIP(host) ? undefined : host)
     const socket = tls.connect({
       host,
       port: Number(params.port) || 443,
-      servername: params.servername || host,
+      ...(sni ? { servername: sni } : {}),
       rejectUnauthorized: false,
     })
     let settled = false
@@ -124,13 +132,25 @@ export function wsOptions(base: string, credential: string): Record<string, unkn
   }
   const pinned = base.startsWith('https://') ? trustedFingerprintFor(base) : ''
   if (pinned) {
-    // undici is a declared dependency (not a dev-only one): the packaged app
-    // installs production deps only, and requiring a dev dep there would throw
-    // MODULE_NOT_FOUND and kill the channel.
-    const { Agent } = require('undici') as { Agent: new (o: unknown) => unknown }
-    opts.dispatcher = new Agent({ connect: pinnedConnector(pinned) })
+    opts.dispatcher = pinnedDispatcher(pinned)
   }
   return opts
+}
+
+// One undici Agent per pinned fingerprint. Creating one per call leaked an
+// Agent (with its keep-alive pool) on every reconnect / pairing / probe.
+const pinnedAgents = new Map<string, unknown>()
+
+function pinnedDispatcher(pin: string): unknown {
+  const cached = pinnedAgents.get(pin)
+  if (cached) return cached
+  // undici is a declared dependency (not a dev-only one): the packaged app
+  // installs production deps only, and requiring a dev dep there would throw
+  // MODULE_NOT_FOUND and kill the channel.
+  const { Agent } = require('undici') as { Agent: new (o: unknown) => unknown }
+  const agent = new Agent({ connect: pinnedConnector(pin) })
+  pinnedAgents.set(pin, agent)
+  return agent
 }
 
 function serverUrl(): string {
@@ -191,7 +211,15 @@ export async function pairDevice(code: string, name: string): Promise<{ deviceId
     init.dispatcher = new Agent({ connect: pinnedConnector(pinned) })
   }
   const res = await fetch(base + '/api/connections/pair', init as RequestInit)
-  if (res.status !== 201) throw new Error(deviceChannelLabels(resolveNativeLanguage()).pairRejected)
+  if (res.status !== 201) {
+    // A 429 is the pairing rate limiter and a 5xx is a server fault: neither
+    // means the code was wrong, and telling the user "invalid or expired"
+    // would send them to regenerate a code that was fine.
+    const labels = deviceChannelLabels(resolveNativeLanguage())
+    if (res.status === 429) throw new Error(labels.pairRateLimited)
+    if (res.status >= 500) throw new Error(labels.pairServerError)
+    throw new Error(labels.pairRejected)
+  }
   const data = (await res.json()) as { device: { id: string }; credential: string }
   writeDeviceConfig({ deviceId: data.device.id, credential: data.credential, server: base.replace(/\/+$/, '') })
   restart()
@@ -245,7 +273,16 @@ function start(): void {
   if (!cfg || !base) return
   // Only connect to the server this device is paired with.
   if (cfg.server && pairedServer() !== base.replace(/\/+$/, '')) return
+  // A start() that runs while a socket is still open would leave two channels:
+  // the server attaches the new one and drops the old one, whose close handler
+  // then schedules yet another connect (a 3-second flap loop).
+  if (socket) {
+    const prev = socket
+    socket = null
+    try { prev.close() } catch { /* already closed */ }
+  }
   stopped = false
+  const gen = ++generation
   // Node's global WebSocket (undici) supports custom headers, which is what
   // carries the device credential; no extra dependency needed.
   const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts: Record<string, unknown>) => DeviceSocket }).WebSocket
@@ -267,13 +304,14 @@ function start(): void {
   })
   ws.addEventListener('close', () => {
     if (socket === ws) socket = null
-    if (stopped) return
+    if (stopped || gen !== generation) return
     // A close carries no HTTP status, so the credential may simply have been
     // revoked (the server closes the channel on revoke). Ask the heartbeat
     // endpoint: a 401 means retrying forever would just hammer the server and
     // leave the user staring at a channel that can never come back.
     void probeCredential(base, cfg.credential).then((valid) => {
-      if (stopped) return
+      // Stale probe: a restart()/stop() happened while it was in flight.
+      if (stopped || gen !== generation) return
       if (!valid) {
         record('W', TAG, 'device credential rejected; stop reconnecting')
         stopped = true
@@ -301,8 +339,7 @@ async function probeCredential(base: string, credential: string): Promise<boolea
       headers: { Authorization: `Bearer ${credential}` },
     }
     if (pinned) {
-      const { Agent } = require('undici') as { Agent: new (o: unknown) => unknown }
-      init.dispatcher = new Agent({ connect: pinnedConnector(pinned) })
+      init.dispatcher = pinnedDispatcher(pinned)
     }
     const res = await fetch(base.replace(/\/+$/, '') + '/api/connections/device/heartbeat', init as RequestInit)
     return res.status !== 401
@@ -313,6 +350,7 @@ async function probeCredential(base: string, credential: string): Promise<boolea
 
 function stop(): void {
   stopped = true
+  generation++
   if (reconnectTimer) {
     clearTimeout(reconnectTimer)
     reconnectTimer = null

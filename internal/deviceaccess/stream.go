@@ -151,6 +151,18 @@ func (t *liveStreams) removeDevice(deviceID string) {
 	}
 }
 
+// removeAll drops every stream (broker shutdown). Each one is finished so any
+// reader unblocks.
+func (t *liveStreams) removeAll() {
+	t.mu.Lock()
+	items := t.items
+	t.items = map[string]*stream{}
+	t.mu.Unlock()
+	for _, s := range items {
+		s.finish()
+	}
+}
+
 func (t *liveStreams) count() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -310,7 +322,12 @@ func (b *Broker) OpenStream(ctx context.Context, deviceID string, cmd StreamComm
 			return nil, ErrDeviceOffline
 		}
 		if !res.OK {
+			// The device refused to dial: the stream never existed, so finish it
+			// too (not just remove it from the table) — otherwise anyone holding
+			// Done() would wait forever. No close frame is needed: the device
+			// already said it did not open anything.
 			b.streams.remove(s.id)
+			s.finish()
 			if res.Error != "" {
 				return nil, errors.New(res.Error)
 			}
@@ -391,8 +408,12 @@ func (b *Broker) CloseStreamFromDevice(deviceID, streamID string) {
 	if s == nil || s.deviceID != deviceID {
 		return
 	}
+	// finish() ends the response direction (the caller's Read drains what is
+	// buffered, then sees the end). The stream stays in the table until the
+	// caller's CloseStream removes it — that is what keeps the per-device cap
+	// honest while the caller is still draining, and what makes its deferred
+	// CloseStream a real teardown instead of a no-op.
 	s.finish()
-	b.streams.remove(streamID)
 }
 
 // ActiveStreams reports the number of live streams (tests / diagnostics).

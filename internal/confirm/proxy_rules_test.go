@@ -30,7 +30,7 @@ func TestProxyConfirmRules(t *testing.T) {
 		{http.MethodDelete, "/api/connections/services", true, "删除设备服务"},
 		{http.MethodDelete, "/api/connections/devices", true, "撤销设备"},
 		{http.MethodPost, "/api/connections/scan", true, "扫描设备所在网络"},
-		// 列举网络 / 设备 / 服务、修改服务、测试服务都不弹（可逆/只读）。
+		// 列举网络 / 设备 / 服务、测试服务都不弹（只读）。修改服务与登记同等对待（改 host/port 就是换目标），所以要弹。
 		{http.MethodGet, "/api/connections/networks", false, ""},
 		{http.MethodGet, "/api/connections/devices", false, ""},
 		{http.MethodGet, "/api/connections/services", false, ""},

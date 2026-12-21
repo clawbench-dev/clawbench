@@ -61,7 +61,9 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !deviceaccess.DefaultBroker().IsOnline(req.DeviceID) {
-		writeLocalizedErrorf(w, r, http.StatusConflict, "AccessDenied")
+		// Same wording as /test and /stream: the device is offline, not a
+		// permission problem ("访问被拒绝" would read as "you may not").
+		writeLocalizedErrorf(w, r, http.StatusConflict, "ConnectionDeviceDisconnected")
 		return
 	}
 
@@ -70,7 +72,7 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 	// than queued or stacked.
 	release, gateErr := deviceaccess.DefaultScanGate().Acquire(req.DeviceID)
 	if gateErr != nil {
-		writeLocalizedErrorf(w, r, http.StatusConflict, "AccessDenied")
+		writeLocalizedErrorf(w, r, http.StatusConflict, "ConnectionScanBusy")
 		return
 	}
 	defer release()
@@ -119,15 +121,24 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 // for. An unknown message is passed through unchanged rather than hidden.
 func localizeScanError(r *http.Request, msg string) string {
 	lower := strings.ToLower(msg)
+	// The localized text names the subnet where the raw message did, so the
+	// user can see which one was refused.
+	cidr := ""
+	for _, field := range strings.Fields(msg) {
+		if strings.Contains(field, "/") || strings.Count(field, ".") == 3 {
+			cidr = strings.TrimRight(field, ":,")
+			break
+		}
+	}
 	switch {
 	case strings.Contains(lower, "no scannable network interface"):
 		return T(r, "LanScanNoInterface")
-	case strings.Contains(lower, "is not one of this machine's interface subnets"):
-		return T(r, "LanScanForeignSubnet")
+	case strings.Contains(lower, "interface subnets"):
+		return T(r, "LanScanForeignSubnet", map[string]any{"CIDR": cidr})
 	case strings.Contains(lower, "invalid subnet"):
-		return T(r, "LanScanInvalidSubnet")
+		return T(r, "LanScanInvalidSubnet", map[string]any{"CIDR": cidr})
 	case strings.Contains(lower, "only ipv4 subnets"):
-		return T(r, "LanScanOnlyIPv4")
+		return T(r, "LanScanOnlyIPv4", map[string]any{"CIDR": cidr})
 	}
 	return msg
 }

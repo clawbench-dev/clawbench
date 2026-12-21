@@ -249,8 +249,9 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 	// The server relays stream_data as base64 inside a JSON text frame: a
 	// 32KiB chunk arrives as ~43KB, over the library's 32KiB default read cap.
 	// Without this the connector drops the whole device channel with "message
-	// too big" the first time the caller sends a full-sized chunk.
-	conn.SetReadLimit(1 << 20)
+	// too big" the first time the caller sends a full-sized chunk. The server
+	// caps a caller frame at 256KiB (~350KB after base64), so 2MiB is plenty.
+	conn.SetReadLimit(2 << 20)
 	var writeMu sync.Mutex
 	st := newStreams(conn, &writeMu)
 	defer st.closeAll()

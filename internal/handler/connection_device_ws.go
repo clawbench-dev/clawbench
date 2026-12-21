@@ -84,10 +84,11 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 	// coder/websocket caps a single read at 32KiB by default. A stream_data
 	// frame carries base64-encoded bytes (4/3 overhead), so a full 32KiB read
 	// on the device side arrives as ~43KB — over the default cap — and the
-	// library kills the WHOLE device channel with "message too big". Raise the
-	// limit to 1MiB (the same value the STT endpoints use) so a stream chunk
-	// can never take the command channel down with it.
-	conn.SetReadLimit(1 << 20)
+	// library kills the WHOLE device channel with "message too big". The caller
+	// side of a stream is capped at 256KiB (connection_stream.go), so its
+	// forwarded frame is at most ~350KB; 2MiB leaves headroom for that plus the
+	// connector's own 32KiB reads.
+	conn.SetReadLimit(2 << 20)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()

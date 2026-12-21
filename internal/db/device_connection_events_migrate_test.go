@@ -114,3 +114,44 @@ func TestWidenDeviceConnectionEventsCheckIfNeededIsNoopOnFreshShape(t *testing.T
 	require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM device_connection_events`).Scan(&n))
 	assert.Equal(t, 1, n)
 }
+
+// TestWidenDeviceConnectionEventsCheckKeepsAutoincrementHighWater: the rebuild
+// is a DROP + RENAME, which resets sqlite_sequence to max(id). If the newest
+// row had already been deleted (the audit retention cleaner does that), the
+// next insert would reuse an id that was handed out before. The migration must
+// carry the high-water mark across.
+func TestWidenDeviceConnectionEventsCheckKeepsAutoincrementHighWater(t *testing.T) {
+	d := openMigratedDB(t)
+
+	_, err := d.Exec(`CREATE TABLE device_connection_events (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL DEFAULT 0,
+		device_id TEXT NOT NULL DEFAULT '',
+		service_id TEXT NOT NULL DEFAULT '',
+		action TEXT NOT NULL CHECK (action IN ('probe', 'scan', 'pair', 'revoke')),
+		actor TEXT NOT NULL DEFAULT '',
+		ok INTEGER NOT NULL DEFAULT 0,
+		detail TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`)
+	require.NoError(t, err)
+	// Three rows, then delete the newest one — the sequence stays at 3 while
+	// max(id) is 2.
+	_, err = d.Exec(`INSERT INTO device_connection_events(id, device_id, action) VALUES (1, 'd1', 'scan')`)
+	require.NoError(t, err)
+	_, err = d.Exec(`INSERT INTO device_connection_events(id, device_id, action) VALUES (2, 'd1', 'scan')`)
+	require.NoError(t, err)
+	_, err = d.Exec(`INSERT INTO device_connection_events(id, device_id, action) VALUES (3, 'd1', 'scan')`)
+	require.NoError(t, err)
+	_, err = d.Exec(`DELETE FROM device_connection_events WHERE id = 3`)
+	require.NoError(t, err)
+
+	require.NoError(t, widenDeviceConnectionEventsCheckIfNeeded())
+
+	// The next insert must take id 4, NOT reuse 3.
+	_, err = d.Exec(`INSERT INTO device_connection_events(device_id, action) VALUES ('d1', 'connect')`)
+	require.NoError(t, err)
+	var maxID int64
+	require.NoError(t, d.QueryRow(`SELECT MAX(id) FROM device_connection_events`).Scan(&maxID))
+	assert.Equal(t, int64(4), maxID, "the rebuild must not hand out an id that was used before")
+}

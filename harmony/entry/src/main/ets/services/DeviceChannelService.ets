@@ -25,6 +25,11 @@ interface DeviceIdentity {
 }
 
 export class DeviceChannelService {
+  /** Inject the log sink (Index passes NativeLogService.log). */
+  static setLogSink(sink: LogSink): void {
+    AppLogBridge.setSink(sink);
+  }
+
   private context?: common.UIAbilityContext;
   private prefs?: preferences.Preferences;
   private socket?: webSocket.WebSocket;
@@ -190,11 +195,11 @@ export class DeviceChannelService {
     });
     socket.on('close', () => {
       if (generation === this.generation) this.connected = false;
-      this.scheduleReconnect(generation);
+      this.probeAndReconnect(identity, generation);
     });
     socket.on('error', () => {
       if (generation === this.generation) this.connected = false;
-      this.scheduleReconnect(generation);
+      this.probeAndReconnect(identity, generation);
     });
     try {
       socket.connect(wsUrl, {
@@ -205,6 +210,45 @@ export class DeviceChannelService {
     } catch (_) {
       this.scheduleReconnect(generation);
     }
+  }
+
+  /**
+   * 凭据是否仍被接受：带同一 Bearer 调心跳端点，401 即已被撤销。
+   *
+   * WS 的 close/error 不带 HTTP 状态，被撤销时服务端直接关通道——不探测就会
+   * 每 3 秒无限重连。任何其它结果（2xx、网络错误）继续重连，只有明确的 401
+   * 才停下。
+   */
+  private async credentialStillValid(server: string, credential: string): Promise<boolean> {
+    const request = http.createHttp();
+    try {
+      const response = await request.request(server.replace(/\/+$/, '') + '/api/connections/device/heartbeat', {
+        method: http.RequestMethod.POST,
+        header: { Authorization: 'Bearer ' + credential },
+        connectTimeout: 8000,
+        readTimeout: 8000,
+        usingCache: false,
+        maxRedirects: 0,
+        expectDataType: http.HttpDataType.STRING
+      });
+      return response.responseCode !== 401;
+    } catch (_) {
+      return true;
+    } finally {
+      request.destroy();
+    }
+  }
+
+  /** Probe the credential once after a drop; a 401 stops instead of looping. */
+  private probeAndReconnect(identity: DeviceIdentity, generation: number): void {
+    void this.credentialStillValid(identity.server, identity.credential).then((valid) => {
+      if (this.stopped || generation !== this.generation) return;
+      if (!valid) {
+        this.stop();
+        return;
+      }
+      this.scheduleReconnect(generation);
+    });
   }
 
   private scheduleReconnect(generation: number): void {
@@ -269,6 +313,20 @@ function probeTcp(host: string, port: number): Promise<boolean> {
 }
 
 /** 服务层不持有 UI 日志实例：只把错误留给调用方，正常连接状态不打印。 */
+/**
+ * 日志出口。真正的实现由页面注入（NativeLogService.log），所以连接成功与
+ * 失败都能进客户端日志；没注入时退回 hilog，绝不静默丢弃。
+ */
+type LogSink = (level: string, tag: string, message: string) => void;
+
 class AppLogBridge {
-  static log(_level: string, _tag: string, _message: string): void {}
+  private static sink?: LogSink;
+  static setSink(sink: LogSink): void {
+    AppLogBridge.sink = sink;
+  }
+  static log(level: string, tag: string, message: string): void {
+    if (AppLogBridge.sink) {
+      AppLogBridge.sink(level, tag, message);
+    }
+  }
 }

@@ -219,6 +219,11 @@ func TestValidTargetHostRefusesLoopbackAndMetadata(t *testing.T) {
 		"169.254.169.254", "169.254.0.1", "fe80::1", "ff02::1",
 		"localhost", "LOCALHOST", "foo.localhost",
 		"::ffff:127.0.0.1", // IPv4-mapped loopback must not slip past
+		// inet_aton spellings that net.ParseIP rejects but every resolver
+		// turns into an address: 127.1 -> 127.0.0.1, 2130706433 -> 127.0.0.1,
+		// 0x7f000001 -> 127.0.0.1, 0177.0.0.1 -> 127.0.0.1, 0 -> 0.0.0.0.
+		"127.1", "127.0.1", "2130706433", "0x7f000001", "0177.0.0.1", "0",
+		"0x7f.1", "017700000001", "169.254.43518",
 	}
 	for _, h := range refused {
 		if validTargetHost(h) {

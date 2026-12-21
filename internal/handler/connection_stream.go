@@ -48,6 +48,10 @@ func ServeConnectionStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	service, err := deviceaccess.GetDeviceService(projectID, serviceID)
+	if err != nil && !errors.Is(err, deviceaccess.ErrNotFound) {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
 	if err != nil || service.DeviceID != deviceID || !service.Enabled {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
 		return
@@ -76,10 +80,14 @@ func ServeConnectionStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
-	// The caller's binary frames are relayed to the device as base64 JSON; a
-	// 32KiB caller chunk becomes ~43KB on the wire. Match the device channel's
-	// 1MiB cap so a normal chunk is never rejected as "message too big".
-	conn.SetReadLimit(1 << 20)
+	// The caller's binary frames are relayed to the device as a base64 JSON
+	// frame (4/3 overhead), and the DEVICE's read cap is what they must fit in.
+	// A 1MiB caller frame would become ~1.37MB and get the device channel killed
+	// with "message too big" — taking probe/scan and every other stream on that
+	// device down with it. 256KiB here is ~350KB after base64, safely inside the
+	// device's 2MiB cap; a caller that sends bigger chunks is told so by the
+	// library closing the stream, never by killing the device channel.
+	conn.SetReadLimit(256 << 10)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -124,7 +132,13 @@ func ServeConnectionStream(w http.ResponseWriter, r *http.Request) {
 		if typ != websocket.MessageBinary {
 			continue
 		}
-		deviceaccess.DefaultBroker().DeliverStreamToDevice(stream.ID(), data)
+		if !deviceaccess.DefaultBroker().DeliverStreamToDevice(stream.ID(), data) {
+			// The device session is gone (or refused the frame): the caller's
+			// bytes have nowhere to go. Tell it and stop instead of silently
+			// dropping the rest of the stream.
+			writeStreamErrorAndClose(conn, deviceaccess.ErrDeviceOffline)
+			return
+		}
 	}
 }
 
@@ -150,9 +164,11 @@ func writeStreamErrorAndClose(conn *websocket.Conn, err error) {
 	_ = conn.Write(ctx, websocket.MessageText, payload)
 	// The close reason is capped at 123 bytes by the protocol; a longer one
 	// makes Close fail silently (and the peer then sees an abnormal close).
+	// The close reason is capped at 123 BYTES by the protocol; cutting a
+	// multi-byte string by bytes can leave invalid UTF-8, so cut by runes.
 	reason := msg
-	if len(reason) > 120 {
-		reason = reason[:120]
+	if runes := []rune(reason); len(runes) > 40 {
+		reason = string(runes[:40])
 	}
 	_ = conn.Close(websocket.StatusNormalClosure, reason)
 }

@@ -580,6 +580,11 @@ export interface ClawBenchNative {
    * 选填——老壳没有它。
    */
   devicePair?(code: string, name: string): Promise<unknown> | unknown
+  /**
+   * 安卓的异步形态：立刻返回，配对结束后调
+   * `window.__clawbenchDevicePairResult(reqId, payload)`。
+   */
+  devicePairAsync?(code: string, name: string, reqId: string): void
   deviceStatus?(): Promise<unknown> | unknown
   deviceUnpair?(): Promise<void> | void
   deviceReconnect?(): Promise<void> | void
@@ -1025,7 +1030,7 @@ export function scanLanDevices(cidr: string): Promise<LanScanResult> {
 /** 这台宿主能不能把本机登记为一个设备。网页端不能。 */
 export function supportsDevicePairing(): boolean {
   const native = getNative()
-  return !!native && typeof native.devicePair === 'function'
+  return !!native && (typeof native.devicePair === 'function' || typeof native.devicePairAsync === 'function')
 }
 
 /** 把宿主同步返回的 JSON 字符串 / 对象解开；已经是对象就原样返回。 */
@@ -1038,11 +1043,68 @@ function unwrapNativeJSON(value: unknown): unknown {
   }
 }
 
+/** 配对完成的全局回调名（安卓的异步形态用）。 */
+const DEVICE_PAIR_CALLBACK_NAME = '__clawbenchDevicePairResult'
+
+let devicePairSeq = 0
+const devicePairCallbacks = new Map<string, (payload: unknown) => void>()
+
+function nextDevicePairID(): string {
+  const nonce = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `dp${nonce}-${++devicePairSeq}`
+}
+
+function dispatchDevicePairResult(id: string, payload: unknown): void {
+  devicePairCallbacks.get(id)?.(payload)
+}
+
+function registerDevicePairDispatcher(): void {
+  const w = window as unknown as Record<string, unknown>
+  if (typeof w[DEVICE_PAIR_CALLBACK_NAME] !== 'function') {
+    w[DEVICE_PAIR_CALLBACK_NAME] = dispatchDevicePairResult
+  }
+}
+
 /** 用一次性配对码把本机登记为设备，返回稳定的设备 ID。 */
 export async function pairNativeDevice(code: string, name: string): Promise<{ deviceId: string }> {
   const native = getNative()
-  if (!native?.devicePair) throw new Error(i18n.global.t('nativeBridge.devicePairUnsupported'))
-  const raw = await native.devicePair(code, name)
+  if (!native) throw new Error(i18n.global.t('nativeBridge.devicePairUnsupported'))
+  let raw: unknown
+  if (typeof native.devicePair === 'function') {
+    raw = await native.devicePair(code, name)
+  } else if (typeof native.devicePairAsync === 'function') {
+    // 安卓的异步形态：配对是网络往返（最多 20 秒），不能在 JavaBridge 线程上等。
+    raw = await new Promise<unknown>((resolve, reject) => {
+      const reqId = nextDevicePairID()
+      let settled = false
+      registerDevicePairDispatcher()
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        devicePairCallbacks.delete(reqId)
+        reject(new Error(i18n.global.t('nativeBridge.pairFailed')))
+      }, 60000)
+      devicePairCallbacks.set(reqId, (payload) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        devicePairCallbacks.delete(reqId)
+        resolve(payload)
+      })
+      try {
+        native.devicePairAsync!(code, name, reqId)
+      } catch (e) {
+        settled = true
+        clearTimeout(timer)
+        devicePairCallbacks.delete(reqId)
+        reject(e instanceof Error ? e : new Error(String(e)))
+      }
+    })
+  } else {
+    throw new Error(i18n.global.t('nativeBridge.devicePairUnsupported'))
+  }
   const parsed = unwrapNativeJSON(raw) as { ok?: boolean; deviceId?: string; error?: string } | null
   if (!parsed || typeof parsed !== 'object' || !parsed.deviceId) {
     throw new Error(parsed && typeof parsed.error === 'string' ? parsed.error : i18n.global.t('nativeBridge.pairFailed'))

@@ -503,11 +503,21 @@ export function lanScanLabels(locale: string): LanScanLabels {
 /** Labels for the connection-manager device channel (`deviceChannel.ts`). */
 export interface DeviceChannelLabels {
   pairRejected: string
+  pairRateLimited: string
+  pairServerError: string
 }
 
 export function deviceChannelLabels(locale: string): DeviceChannelLabels {
   if (normalizeNativeLanguage(locale) === 'zh') {
-    return { pairRejected: '配对码无效或已过期' }
+    return {
+      pairRejected: '配对码无效或已过期',
+      pairRateLimited: '配对尝试过于频繁，请稍后再试',
+      pairServerError: '服务端暂时无法处理配对，请稍后再试',
+    }
   }
-  return { pairRejected: 'The pairing code is invalid or has expired' }
+  return {
+    pairRejected: 'The pairing code is invalid or has expired',
+    pairRateLimited: 'Too many pairing attempts; try again later',
+    pairServerError: 'The server could not process the pairing right now; try again later',
+  }
 }

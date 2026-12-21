@@ -3,13 +3,13 @@ package deviceaccess
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -342,6 +342,15 @@ func validTargetHost(host string) bool {
 	if ip := net.ParseIP(host); ip != nil {
 		return targetIPAllowed(ip)
 	}
+	// inet_aton accepts far more than ParseIP: a single integer
+	// ("2130706433"), a hex/octal form ("0x7f000001", "0177.0.0.1") and short
+	// dotted forms ("127.1") all resolve to an address — and "127.1" resolves
+	// to 127.0.0.1 on every common resolver. Treating those as "just a
+	// hostname" let a loopback slip past the checks above, so any host whose
+	// shape looks like an address is parsed as one.
+	if ip, ok := parseNumericHost(host); ok {
+		return targetIPAllowed(ip)
+	}
 	if strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
 		return false
 	}
@@ -355,6 +364,54 @@ func validTargetHost(host string) bool {
 		return false
 	}
 	return true
+}
+
+// parseNumericHost parses the inet_aton spellings net.ParseIP rejects: a single
+// integer, hex ("0x…") and octal ("0…") components, and 1–4 dotted parts.
+// ok is true only when the whole string is numeric, so a real hostname (which
+// contains letters) returns false.
+func parseNumericHost(host string) (net.IP, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return nil, false
+	}
+	values := make([]uint64, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			return nil, false
+		}
+		v, err := strconv.ParseUint(part, 0, 64)
+		if err != nil {
+			return nil, false
+		}
+		values = append(values, v)
+	}
+	var addr uint64
+	switch len(values) {
+	case 1:
+		addr = values[0]
+	case 2:
+		if values[0] > 0xff || values[1] > 0xffffff {
+			return nil, false
+		}
+		addr = values[0]<<24 | values[1]
+	case 3:
+		if values[0] > 0xff || values[1] > 0xff || values[2] > 0xffff {
+			return nil, false
+		}
+		addr = values[0]<<24 | values[1]<<16 | values[2]
+	case 4:
+		for _, v := range values {
+			if v > 0xff {
+				return nil, false
+			}
+		}
+		addr = values[0]<<24 | values[1]<<16 | values[2]<<8 | values[3]
+	}
+	if addr > 0xffffffff {
+		return nil, false
+	}
+	return net.IPv4(byte(addr>>24), byte(addr>>16), byte(addr>>8), byte(addr)), true
 }
 
 // targetIPAllowed is the IP-level half of validTargetHost.
@@ -394,14 +451,6 @@ func AuthenticateDevice(credential string) (Device, error) {
 		return Device{}, err
 	}
 	return d, nil
-}
-
-func CredentialMatches(credential, storedHash string) bool {
-	if len(credential) != 64 || len(storedHash) != 64 {
-		return false
-	}
-	got := hashCredential(credential)
-	return subtle.ConstantTimeCompare([]byte(got), []byte(storedHash)) == 1
 }
 
 func RevokeDevice(deviceID string) error {

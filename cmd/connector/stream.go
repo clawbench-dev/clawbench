@@ -57,7 +57,11 @@ type connStream struct {
 func (c *connStream) close() {
 	c.once.Do(func() {
 		close(c.done)
-		_ = c.conn.Close()
+		// conn is nil for a slot reserved before dialing (and after a dial that
+		// never happened) — closing such a slot must not panic.
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
 	})
 }
 
@@ -98,8 +102,11 @@ func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
 		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "invalid target"})
 		return
 	}
-	// Refuse when at the cap, and drop an existing stream with the same id first
-	// (a reused id would otherwise overwrite the map entry and leak its socket).
+	// Reserve a slot BEFORE dialing: several stream_open frames run in their
+	// own goroutines, so checking the cap, dialing and inserting under three
+	// separate locks let that many dials pass the check together and push the
+	// open count past the cap. A pending entry (conn == nil) holds the slot;
+	// a duplicate id drops the old stream first (otherwise its socket leaks).
 	s.mu.Lock()
 	if prev, dup := s.open[f.StreamID]; dup {
 		delete(s.open, f.StreamID)
@@ -112,17 +119,27 @@ func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
 		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "too many open streams"})
 		return
 	}
+	pending := &connStream{id: f.StreamID, done: make(chan struct{})}
+	s.open[f.StreamID] = pending
 	s.mu.Unlock()
 
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	raw, err := (&netDialer{}).DialContext(dctx, "tcp", net.JoinHostPort(f.Host, fmt.Sprintf("%d", f.Port)))
 	if err != nil {
+		s.drop(f.StreamID)
 		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "目标端口不可达"})
 		return
 	}
-	cs := &connStream{id: f.StreamID, conn: raw, done: make(chan struct{})}
 	s.mu.Lock()
+	if s.open[f.StreamID] != pending {
+		// A stream_close (or a duplicate open) took the slot while we dialed.
+		s.mu.Unlock()
+		_ = raw.Close()
+		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "stream closed"})
+		return
+	}
+	cs := &connStream{id: f.StreamID, conn: raw, done: make(chan struct{})}
 	s.open[f.StreamID] = cs
 	s.mu.Unlock()
 	if err := s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: true}); err != nil {

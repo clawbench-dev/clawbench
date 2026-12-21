@@ -6,10 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"time"
 )
-
-var httpClient = &http.Client{Timeout: 20 * time.Second}
 
 type netDialer = net.Dialer
 
