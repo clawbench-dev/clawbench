@@ -1286,6 +1286,10 @@ function formatTime(iso: string): string {
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   position: relative;
+  /* Same shape as the stats tab bar: a little air above, rounded top corners,
+     bottom flush with the bar so the active underline stays on its edge. */
+  margin-top: var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 /* The tab bar is a fixed-height strip, so a label that does not fit must be
    ellipsised rather than wrapped — wrapping would clip it mid-line. The icon

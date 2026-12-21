@@ -1950,7 +1950,10 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-3) 0 var(--space-5);
-  border-radius: 0;
+  /* Same shape as the stats / forge tab bars: air above, rounded top corners,
+     bottom flush with the bar so the active accent stays on the bar's edge. */
+  margin-top: var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   cursor: pointer;
   flex-shrink: 0;
   transition: background var(--duration-fast) ease;

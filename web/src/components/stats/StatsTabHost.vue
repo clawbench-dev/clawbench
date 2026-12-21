@@ -315,6 +315,12 @@ function onRefresh() {
      stay on one line. */
   flex: 0 0 auto;
   white-space: nowrap;
+  /* A tab is a tab, not the whole strip: it leaves a little air above it and
+     only rounds its top corners, so it reads as sitting in the bar instead of
+     filling it edge to edge. `align-items: stretch` on the strip keeps the
+     bottom flush with the accent line below. */
+  margin-top: var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 .stats-tab > :deep(svg) {
   flex-shrink: 0;
