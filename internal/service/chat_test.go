@@ -6338,6 +6338,28 @@ func TestPersistContextStateFromEvent_NilPayload(t *testing.T) {
 	assert.Nil(t, state)
 }
 
+func TestPersistContextStateFromEvent_KeepsUserThinkingEffort(t *testing.T) {
+	setupDB(t)
+	sid := helperCreateSession(t, "/project", "codex", "Effort pick")
+	service.PersistThinkingEffortPick(sid, "ultra", "model-a")
+	levels := []ai.ThinkingEffortDef{{ID: "max", Name: "Max"}, {ID: "ultra", Name: "Ultra"}}
+	service.PersistContextStateFromEvent(sid, ai.StreamEvent{
+		Type: "thinking_effort_update",
+		ThinkingEffort: &ai.ThinkingEffortState{
+			CurrentID: "max", AvailableLevels: levels,
+		},
+	})
+
+	state := service.GetContextState(sid)
+	require.NotNil(t, state)
+	require.NotNil(t, state.ThinkingEffort)
+	assert.Equal(t, "ultra", state.ThinkingEffort.CurrentID)
+	assert.True(t, state.ThinkingEffort.UserPicked)
+	assert.Equal(t, "model-a", state.ThinkingEffort.ModelID)
+	require.Len(t, state.ThinkingEffort.AvailableLevels, 2)
+	assert.Equal(t, "Max", state.ThinkingEffort.AvailableLevels[0].Name)
+}
+
 func TestPersistContextStateFromEvent_EmptySessionID(t *testing.T) {
 	// Should not crash with empty session ID
 	service.PersistContextStateFromEvent("", ai.StreamEvent{

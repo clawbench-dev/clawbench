@@ -1468,7 +1468,7 @@ func (e *SessionExecutor) flushPendingContextState() {
 	if len(e.pendingContextPatches) == 0 {
 		return
 	}
-	PatchContextStateMerge(e.cfg.SessionID, e.pendingContextPatches)
+	patchContextStateMerge(e.cfg.SessionID, e.pendingContextPatches, true)
 	e.pendingContextPatches = make(map[string]string)
 }
 

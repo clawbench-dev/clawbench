@@ -415,9 +415,14 @@ export function useChatSession(options: UseChatSessionOptions) {
       }
     }
     syncModelFromData(currentAgentId.value, sessionData.modelId as string)
-    syncThinkingEffortFromData(
-      (sessionData.thinkingEffortState as Record<string, unknown>)?.currentId as string || '',
-      !!(sessionData.thinkingEffortState as Record<string, unknown>)?.userPicked,
+    const thinkingState = sessionData.thinkingEffortState as {
+      currentId?: string
+      userPicked?: boolean
+      availableLevels?: Parameters<typeof updateAvailableThinkingEfforts>[0]
+    } | undefined
+    reconcileThinkingEffort(
+      thinkingState?.currentId || '', thinkingState?.availableLevels || [],
+      currentAgentId.value, currentModelId.value, !!thinkingState?.userPicked,
     )
     syncModeFromData(
       (sessionData.modeState as Record<string, unknown>)?.currentModeId as string || '',
@@ -432,10 +437,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     if (modeState && (modeState.availableModes as Array<unknown>)?.length > 0) {
       updateAvailableModes(modeState.availableModes as Array<{id: string; name: string}>)
     }
-    const thinkingState = sessionData.thinkingEffortState as Record<string, unknown> | undefined
-    if (thinkingState && (thinkingState.availableLevels as Array<unknown>)?.length > 0) {
-      updateAvailableThinkingEfforts(thinkingState.availableLevels as Array<{id: string; name: string}>)
-    } else if (sessionData.agentId) {
+    if (!thinkingState?.availableLevels?.length && sessionData.agentId) {
       // Fallback: agent config (e.g. OpenCode/Kimi ACP don't expose thought_level)
       const agentLevels = getAgentThinkingEffortLevels(sessionData.agentId as string)
       if (agentLevels.length > 0) {
@@ -513,16 +515,6 @@ export function useChatSession(options: UseChatSessionOptions) {
     )
     currentModelId.value = modelId
     currentModelName.value = modelName
-  }
-
-  // Helper: sync thinking effort from server data.
-  //
-  // `userPicked` distinguishes the user's own choice from the agent's per-model
-  // default (issue #552). Only the former is authoritative; for the latter the
-  // remembered pick for this model wins, because that is what the next turn
-  // will run (see reconcileThinkingEffort).
-  function syncThinkingEffortFromData(thinkingEffortFromServer: string, userPicked: boolean) {
-    reconcileThinkingEffort(thinkingEffortFromServer, [], currentAgentId.value, currentModelId.value, userPicked)
   }
 
   function syncModeFromData(modeIdFromServer?: string, availableModes?: Array<{id: string; name: string}>) {

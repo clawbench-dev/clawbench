@@ -73,6 +73,7 @@ const availableCommands = ref<Array<{ name: string; description: string; inputHi
 
 const modeState = createSelectState('mode', loadModePref)
 const thinkingEffortState = createSelectState('thought_level', loadThinkingPref)
+let thinkingEffortPick: { sessionId: string; agentId: string; modelId: string; effortId: string } | null = null
 
 /**
  * Agent-declared options ClawBench has no dedicated picker for (issue #634).
@@ -293,7 +294,7 @@ export function clearSessionIdentity(upcomingSessionId?: string): void {
   autoApprove.value = false
   cruise.value = false
   modeState.clear()
-  thinkingEffortState.clear()
+  clearThinkingEffortState()
   availableCommands.value = []
   currentSessionId.value = upcomingSessionId ?? ''
 }
@@ -309,7 +310,7 @@ export function resetIdentity(): void {
   autoApprove.value = false
   cruise.value = false
   modeState.clear()
-  thinkingEffortState.clear()
+  clearThinkingEffortState()
   availableCommands.value = []
   clearAllUsageState()
   runningSessions.value = new Set()
@@ -437,6 +438,17 @@ export function updateThinkingEffortState(currentId: string, levels: SelectOptio
   thinkingEffortState.update(currentId, levels)
 }
 
+function setThinkingEffortPick(effortId: string, agentId = currentAgentId.value, modelId = currentModelId.value) {
+  thinkingEffortPick = effortId ? { sessionId: currentSessionId.value, agentId, modelId, effortId } : null
+}
+
+function getThinkingEffortPick(agentId = currentAgentId.value, modelId = currentModelId.value): string {
+  const pick = thinkingEffortPick
+  return pick && pick.sessionId === currentSessionId.value && pick.agentId === agentId && pick.modelId === modelId
+    ? pick.effortId
+    : ''
+}
+
 /**
  * Reconcile the effort shown for a session (issue #552).
  *
@@ -461,8 +473,13 @@ export function updateThinkingEffortState(currentId: string, levels: SelectOptio
  * function exists to remove.
  */
 export function reconcileThinkingEffort(serverId: string, levels: SelectOption[], agentId: string, modelId: string, userPicked: boolean) {
-  if (userPicked) {
-    thinkingEffortState.syncAndFallback(serverId, levels, agentId, modelId)
+  if (thinkingEffortPick && !getThinkingEffortPick(agentId, modelId)) {
+    setThinkingEffortPick('')
+  }
+  if (userPicked && serverId) setThinkingEffortPick(serverId, agentId, modelId)
+  const pick = getThinkingEffortPick(agentId, modelId)
+  if (pick && (levels.length === 0 || levels.some(l => l.id === pick))) {
+    thinkingEffortState.syncFromData(pick, levels)
     return
   }
   // Clear the SELECTION only. Clearing the whole state would also drop
@@ -491,6 +508,7 @@ export function updateAvailableThinkingEfforts(levels: SelectOption[]) {
  * Now properly clears currentId too (fixes the original bug where
  * clearThinkingEffortState only cleared available and currentName). */
 export function clearThinkingEffortState() {
+  setThinkingEffortPick('')
   thinkingEffortState.clear()
 }
 
@@ -939,7 +957,10 @@ export async function initSessionFromAPI(preferredSessionId?: string | null) {
         currentModelId.value = initModel.modelId
         currentModelName.value = initModel.modelName
         // Initialize thinking effort: from ACP state or agent preference
-        thinkingEffortState.clear()
+        clearThinkingEffortState()
+        if (data.thinkingEffortState?.userPicked && data.thinkingEffortState.currentId) {
+          setThinkingEffortPick(data.thinkingEffortState.currentId, initAgentId, data.thinkingEffortState.modelId || initModel.modelId)
+        }
         thinkingEffortState.syncAndFallback(data.thinkingEffortState?.currentId || '', data.thinkingEffortState?.availableLevels || [], data.agentId || '', data.modelId || '')
         // Initialize autoApprove from server state
         if (data.autoApprove !== undefined) {
@@ -1382,6 +1403,8 @@ export function useSessionIdentity() {
     // SelectState instances (for unified access)
     modeState,
     thinkingEffortState,
+    getThinkingEffortPick,
+    setThinkingEffortPick,
     // Mode state helpers
     updateModeState,
     updateAvailableModes,

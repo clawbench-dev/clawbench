@@ -1273,10 +1273,8 @@ export function useChatStream(options: UseChatStreamOptions) {
           // the agent's raw ids ("xhigh").
           const levels = ((effortData.availableLevels as Record<string, string>[]) || []).map((l) => ({ id: l.id, name: l.name || l.id, level: l.level }))
           const currentId = (effortData.currentId as string) || ''
-          // A WS event always carries the AGENT's own value (its per-model
-          // default included). Adopting it verbatim would overwrite the user's
-          // remembered pick for this model and make the agent's "low" default
-          // look like the user's choice (issue #552).
+          // Keep the session's explicit pick while updating the agent's
+          // reported options and default (issue #552).
           reconcileThinkingEffort(currentId, levels, currentAgentId.value, currentModelId.value, false)
         }
         break
