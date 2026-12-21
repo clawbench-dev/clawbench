@@ -266,3 +266,49 @@ func TestConnectionEventsCanBeNarrowedToADevice(t *testing.T) {
 	require.NoError(t, json.Unmarshal(all.Body.Bytes(), &allOut))
 	assert.Len(t, allOut.Events, 3)
 }
+
+// TestConnectionDevicesWithSameNameStayDistinct: two devices sharing a display
+// name keep different stable IDs, and a service registered on one is invisible
+// (and untestable) through the other. The plan requires the model/user to be
+// able to tell same-named clients apart.
+func TestConnectionDevicesWithSameNameStayDistinct(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	network, err := deviceaccess.CreateNetwork("Office")
+	require.NoError(t, err)
+
+	a, _, err := deviceaccess.RegisterDeviceCredential(network.ID, "Laptop", "native", "linux", []string{"tcp_probe"})
+	require.NoError(t, err)
+	b, _, err := deviceaccess.RegisterDeviceCredential(network.ID, "Laptop", "native", "linux", []string{"tcp_probe"})
+	require.NoError(t, err)
+	require.NotEqual(t, a.ID, b.ID, "same display name must still yield distinct stable IDs")
+
+	project := t.TempDir()
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
+		VALUES('sa', ?, ?, 'SSH', '192.168.1.10', 22, 'ssh')`, projectID, a.ID)
+	require.NoError(t, err)
+
+	// The list exposes both, each with its own ID.
+	rec := callHandler(ServeConnectionDevices, newRequest(t, http.MethodGet, "/api/connections/devices", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var out struct {
+		Devices []deviceaccess.Device `json:"devices"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	ids := map[string]int{}
+	for _, d := range out.Devices {
+		ids[d.ID]++
+	}
+	assert.Equal(t, 1, ids[a.ID])
+	assert.Equal(t, 1, ids[b.ID])
+
+	// A's service is not reachable through B's ID (no confusion by name).
+	wrong := callHandler(ServeConnectionTest, connectionReq(t, http.MethodPost, "/api/connections/test", map[string]any{
+		"device_id": b.ID, "service_id": "sa",
+	}, project))
+	assert.Equal(t, http.StatusNotFound, wrong.Code)
+}
