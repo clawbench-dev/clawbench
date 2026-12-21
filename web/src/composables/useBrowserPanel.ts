@@ -8,6 +8,7 @@ import {
   buildSnapshotScript,
   clickScript,
   drainErrorsScript,
+  evaluateScript,
   formatAriaSnapshot,
   formatSnapshot,
   highlightScript,
@@ -740,6 +741,16 @@ async function runCommand(
       }
       case 'dialog':
         return { ok: false, text: '', error: '这个动作只有桌面客户端能做（安卓上拿不到网页的弹窗）' }
+      case 'evaluate': {
+        // 安卓（与回退路径）：页面里同步跑。拿不到 Promise 的结果，所以脚本
+        // 里碰到 thenable 会自己回一句「只支持同步脚本」，不返回一个 {} 骗模型。
+        const raw = await webview.executeJavaScript(
+          evaluateScript(String(cmd.args?.function ?? ''), String(cmd.args?.ref ?? '')),
+        )
+        const res = raw as { ok?: boolean; text?: string; error?: string }
+        if (res?.ok === false) return { ok: false, text: '', error: res.error || '脚本执行出错' }
+        return { ok: true, text: String(res?.text ?? ''), error: '' }
+      }
       default:
         return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }
     }
@@ -900,6 +911,17 @@ async function runDesktopSwitch(
       if (!r.ok) return r
       await settle(webview, 200)
       return { ok: true, text: await snapshotWithDialog(webview), error: '' }
+    }
+    case 'evaluate': {
+      // 脚本表达式由 evaluateScript 拼好（含 awaitPromise，桌面端能等 Promise）。
+      // 这个工具是「取值」用的：不附快照——一张快照足够把上下文撑满，而模型
+      // 想要页面就自己调 browser_snapshot。
+      const r = await runViaDriver(webview, {
+        kind: 'evaluate',
+        expression: evaluateScript(text('function'), text('ref'), { awaitPromise: true }),
+      })
+      if (!r.ok) return r
+      return { ok: true, text: r.text, error: '' }
     }
     default:
       return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }

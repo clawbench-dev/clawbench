@@ -139,6 +139,8 @@ func TestBrowserToolsForwardCommandAndArgs(t *testing.T) {
 		{tool: "browser_tab", params: map[string]any{"tab_id": "t2"}, wantName: "tab", wantArgs: map[string]any{"tab_id": "t2"}},
 		{tool: "browser_new_tab", params: map[string]any{"url": "https://example.com"}, wantName: "new_tab", wantArgs: map[string]any{"url": "https://example.com"}},
 		{tool: "browser_close_tab", params: map[string]any{"tab_id": "t2"}, wantName: "close_tab", wantArgs: map[string]any{"tab_id": "t2"}},
+		{tool: "browser_evaluate", params: map[string]any{"function": "() => document.title"}, wantName: "evaluate", wantArgs: map[string]any{"function": "() => document.title"}},
+		{tool: "browser_evaluate", params: map[string]any{"function": "(el) => el.textContent", "ref": "r3"}, wantName: "evaluate", wantArgs: map[string]any{"function": "(el) => el.textContent", "ref": "r3"}},
 	}
 
 	for _, tc := range cases {

@@ -11,6 +11,8 @@ import {
   buildSnapshotScript,
   clickScript,
   drainErrorsScript,
+  evaluateScript,
+  EVALUATE_MAX_TEXT,
   formatSnapshot,
   findScript,
   highlightScript,
@@ -987,5 +989,108 @@ describe('aria snapshot — 第三轮 review 的回归', () => {
     // 2500 层 span 的按钮名字会把调用栈撑爆、整张快照抛错。
     document.body.innerHTML = '<button>' + '<span>'.repeat(2500) + 'x' + '</span>'.repeat(2500) + '</button>'
     expect(() => snap()).not.toThrow()
+  })
+})
+
+/**
+ * browser_evaluate 的页面内执行器：真跑一遍，钉住「模型拿到的到底是什么」。
+ *
+ * 这些断言全是实测过的坑：DOM 节点 JSON 化是 `{}`、循环引用会让
+ * JSON.stringify 抛、一句 `innerText` 能把整轮上下文撑爆、`eval` 在带 CSP 的
+ * 站点上根本跑不起来。
+ */
+describe('evaluate script actually runs in a page', () => {
+  type Outcome = { ok: boolean; text: string; error: string }
+
+  /** 把生成的脚本在 jsdom 里跑一遍（桌面端的 awaitPromise 版是 async 的）。 */
+  async function run(code: string, ref = '', awaitPromise = false): Promise<Outcome> {
+    // eslint-disable-next-line no-new-func
+    const fn = new Function(`return ${evaluateScript(code, ref, { awaitPromise })}`) as () => Outcome | Promise<Outcome>
+    return await fn()
+  }
+
+  it('returns a plain value and a string without added quotes', async () => {
+    expect(await run('() => 42')).toMatchObject({ ok: true, text: '42' })
+    document.title = '标题'
+    expect(await run('() => document.title')).toMatchObject({ ok: true, text: '标题' })
+  })
+
+  it('JSON-encodes objects and says so when nothing was returned', async () => {
+    expect((await run('() => ({ a: 1 })')).text).toBe('{"a":1}')
+    expect((await run('() => undefined')).text).toContain('没有 return')
+  })
+
+  it('handles a bare expression as well as a function', async () => {
+    expect(await run('1 + 1')).toMatchObject({ ok: true, text: '2' })
+  })
+
+  it('describes a DOM node instead of returning {}', async () => {
+    document.body.innerHTML = '<button>提交订单</button>'
+    const out = await run('() => document.querySelector("button")')
+    expect(out.ok).toBe(true)
+    expect(out.text).toContain('<button>')
+    expect(out.text).toContain('提交订单')
+    expect(out.text).not.toBe('{}')
+  })
+
+  it('hands the element with the given ref to the function', async () => {
+    document.body.innerHTML = '<button data-clawbench-ref="r7">去结算</button>'
+    const out = await run('(el) => el.textContent', 'r7')
+    expect(out).toMatchObject({ ok: true, text: '去结算' })
+  })
+
+  it('a missing ref is a failure that tells the model to take a new snapshot', async () => {
+    document.body.innerHTML = ''
+    const out = await run('(el) => el.textContent', 'r9')
+    expect(out.ok).toBe(false)
+    expect(out.error).toContain('找不到元素')
+    expect(out.error).toContain('重新取快照')
+  })
+
+  it('a function that wants an element but got no ref says so instead of throwing', async () => {
+    // 不给 ref 时 __fn() 收到 undefined，模型看到的会是一句
+    // 「Cannot read properties of undefined」——与真正的原因无关。
+    const out = await run('(el) => el.textContent')
+    expect(out.ok).toBe(false)
+    expect(out.error).toContain('没传 ref')
+  })
+
+  it('a zero-argument function is still called without a ref', async () => {
+    expect(await run('() => 7')).toMatchObject({ ok: true, text: '7' })
+  })
+
+  it('a throwing script comes back as a failure with its message', async () => {
+    const out = await run('() => { throw new Error("没有这个字段") }')
+    expect(out.ok).toBe(false)
+    expect(out.error).toContain('没有这个字段')
+  })
+
+  it('a circular result is an error about serialising, not a crash', async () => {
+    const out = await run('() => { const a = {}; a.self = a; return a }')
+    expect(out.ok).toBe(false)
+    expect(out.error).toContain('JSON')
+  })
+
+  it('caps a huge result and says how much was cut', async () => {
+    const out = await run(`() => 'x'.repeat(${EVALUATE_MAX_TEXT + 500})`)
+    expect(out.ok).toBe(true)
+    expect(out.text).toContain('已截断')
+    expect(out.text.length).toBeLessThan(EVALUATE_MAX_TEXT + 200)
+  })
+
+  it('desktop awaits a returned promise; Android refuses it instead of returning {}', async () => {
+    const desktop = await run('() => Promise.resolve("异步结果")', '', true)
+    expect(desktop).toMatchObject({ ok: true, text: '异步结果' })
+
+    const android = await run('() => Promise.resolve("异步结果")')
+    expect(android.ok).toBe(false)
+    expect(android.error).toContain('只支持同步脚本')
+    expect(android.error).toContain('browser_wait')
+  })
+
+  it('does not rely on eval (a site with a CSP that forbids eval still works)', () => {
+    // 脚本是原样拼成表达式执行的；一旦写成 eval(code)，带 CSP 的站点会直接
+    // 抛 EvalError，模型看到的是「脚本执行出错」而不知道原因。
+    expect(evaluateScript('() => 1', '')).not.toMatch(/\beval\s*\(/)
   })
 })

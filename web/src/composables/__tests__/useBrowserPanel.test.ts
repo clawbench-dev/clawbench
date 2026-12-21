@@ -370,6 +370,43 @@ describe('desktop driver branch (CDP)', () => {
     expect(calls[3].action).toMatchObject({ text: '提交' })
   })
 
+  it('runs browser_evaluate through the driver and hands back the script result, no snapshot', async () => {
+    const { calls } = installFakeDriver({
+      browserAction: async () => ({ ok: true, text: '42', error: '' }),
+    })
+    registerWebview(fakeWebview())
+    await handleCommand({ id: 'e1', name: 'evaluate', args: { function: '() => 42' } })
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].action.kind).toBe('evaluate')
+    const expr = String(calls[0].action.expression)
+    expect(expr).toContain('() => 42')
+    // 桌面端能等 Promise 的结果，所以表达式是 async 的
+    expect(expr).toContain('async function')
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; text: string }
+    expect(sent.ok).toBe(true)
+    expect(sent.text).toBe('42')
+  })
+
+  it('browser_evaluate on the scripted path (Android) runs in the page without awaiting promises', async () => {
+    const webview = fakeWebview({
+      executeJavaScript: vi.fn(async () => ({ ok: true, text: '标题', error: '' })),
+    })
+    registerWebview(webview)
+    await handleCommand({ id: 'e2', name: 'evaluate', args: { function: '() => document.title', ref: 'r3' } })
+
+    const code = String((webview.executeJavaScript as unknown as { mock: { calls: string[][] } }).mock.calls[0][0])
+    expect(code).toContain('() => document.title')
+    expect(code).toContain('data-clawbench-ref')
+    expect(code).toContain('r3')
+    // 安卓拿不到 Promise 的结果：碰到 thenable 要明说，不能静默返回 {}
+    expect(code).toContain('只支持同步脚本')
+    expect(code).not.toContain('async function')
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; text: string }
+    expect(sent.ok).toBe(true)
+    expect(sent.text).toBe('标题')
+  })
+
   it('answers a dialog with accept=false when told to cancel', async () => {
     const { calls } = installFakeDriver()
     registerWebview(fakeWebview())

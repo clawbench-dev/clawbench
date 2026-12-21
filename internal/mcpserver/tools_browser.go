@@ -95,6 +95,11 @@ type browserNewTabArgs struct {
 	URL string `json:"url,omitempty" jsonschema:"可选：新标签要打开的网址（http 或 https）。不填就开一个空白标签"`
 }
 
+type browserEvaluateArgs struct {
+	Function string `json:"function" jsonschema:"() => { /* code */ } 或 (element) => { /* code */ }（传了 ref 时函数会收到那个元素）。必须是一个表达式或函数，语句块不行"`
+	Ref      string `json:"ref,omitempty" jsonschema:"可选：快照里元素的编号（例如 r7）。传了就把它作为第一个参数交给函数"`
+}
+
 // browserExec 把一条命令交给主进程中转，等客户端执行完。
 //
 // 发给哪台设备由主进程决定（这次会话选中的那台；只有一台在线时就是它）。
@@ -404,6 +409,20 @@ func browserCloseTab(ctx context.Context, gw *Gateway, tabID string) (browserExe
 	return out, err
 }
 
+// browserEvaluate 在页面里跑一段模型给的脚本（browser_evaluate）。
+func browserEvaluate(ctx context.Context, gw *Gateway, code, ref string) (browserExecResponse, error) {
+	payload := map[string]any{"function": code}
+	if ref != "" {
+		payload[keyRef] = ref
+	}
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		keyName: "evaluate",
+		keyArgs: payload,
+	}, &out)
+	return out, err
+}
+
 func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "browser_hover",
@@ -535,6 +554,28 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 			"becomes active. Closing the last tab leaves a blank tab instead of an empty panel.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserTabArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserCloseTab(ctx, gw, args.TabID)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_evaluate",
+		Description: "Run a JavaScript expression in the page and return its value as JSON text. " +
+			"`function` is a string: `() => { ... }` or `(element) => { ... }` (pass `ref` to have the " +
+			"element handed to the function; it is looked up by the snapshot's ref). " +
+			"Use it to read data the snapshot does not carry (attributes, computed styles, app state) " +
+			"or to do one step the other tools cannot. It must be an expression or a function — a " +
+			"statement block is a SyntaxError. On desktop an async function / returned promise is " +
+			"awaited; on Android only synchronous scripts work (await the condition with browser_wait " +
+			"first). Only JSON-representable values come back — a DOM node is described in words, a " +
+			"circular structure is an error. The result is capped at 8000 characters and the call does " +
+			"NOT return a snapshot (call browser_snapshot if you want to look at the page). " +
+			"Scripts run with the site's own cookies and login state.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserEvaluateArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserEvaluate(ctx, gw, args.Function, args.Ref)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -301,6 +301,10 @@ var toolMetas = map[string]toolMeta{
 	"browser_tab":        {Label: "切换浏览器标签", Group: GroupBrowser},
 	"browser_new_tab":    {Label: "新开浏览器标签", Group: GroupBrowser},
 	"browser_close_tab":  {Label: "关闭浏览器标签", Group: GroupBrowser},
+	// 在页面里跑模型给的脚本。非只读：它能改页面、能用站点的登录态发请求，
+	// 「只留只读」不该把它放出去。不加 NeedsConfirm：默认靠工具开关控制
+	// （用户在设置里不勾它就不暴露），没有单开接口路径。
+	"browser_evaluate": {Label: "在浏览器里执行脚本", Group: GroupBrowser},
 }
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。

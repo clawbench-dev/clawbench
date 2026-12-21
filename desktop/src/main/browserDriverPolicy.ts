@@ -20,6 +20,8 @@ export type BrowserAction =
   | { kind: 'find'; text: string }
   | { kind: 'wait'; mode: 'text' | 'textGone' | 'time' | 'selector'; text?: string; time?: number; selector?: string }
   | { kind: 'dialog'; accept?: boolean; promptText?: string }
+  /** browser_evaluate：渲染层拼好的脚本表达式（见 web/src/utils/browserScripts.ts 的 evaluateScript）。 */
+  | { kind: 'evaluate'; expression: string }
 
 /** What the renderer gets back for one action. */
 export interface BrowserActionOutcome {
