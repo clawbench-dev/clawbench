@@ -74,10 +74,6 @@ func isValidAgentID(id string) bool {
 // ServeAgentSubRoutes handles /api/agents/* sub-routes (e.g. /api/agents/{id}/refresh-models).
 func ServeAgentSubRoutes(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
-	if strings.HasSuffix(path, "/refresh-models") && r.Method == http.MethodPost {
-		ServeAgentRefreshModels(w, r)
-		return
-	}
 	if strings.HasSuffix(path, "/acp-sessions") && r.Method == http.MethodGet {
 		ServeACPSessions(w, r)
 		return
@@ -106,10 +102,6 @@ func ServeAgentSubRoutes(w http.ResponseWriter, r *http.Request) {
 	// below).
 	if strings.HasSuffix(path, "/sessions") {
 		ServeAgentSessions(w, r)
-		return
-	}
-	if strings.HasSuffix(path, "/rescan") && r.Method == http.MethodPost {
-		serveAgentsRescan(w, r)
 		return
 	}
 	if strings.HasSuffix(path, "/reorder") && r.Method == http.MethodPut {
@@ -680,16 +672,60 @@ func serveAgentsPost(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SourceID   string `json:"source_id"`
 		Name       string `json:"name"`
+		Specialty  string `json:"specialty"`
+		HarnessID  string `json:"harness_id"`
 		AcpCommand string `json:"acp_command"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.SourceID == "" {
-		serveAgentsCreate(w, r, req.Name, req.AcpCommand)
+	if req.SourceID != "" {
+		serveAgentsDuplicate(w, r, req.SourceID, req.Name)
 		return
 	}
-	serveAgentsDuplicate(w, r, req.SourceID, req.Name)
+	// {harness_id, name, specialty?} — the creation wizard's shape: pick the AI
+	// first, then name the agent. Everything AI-side comes from that harness.
+	if strings.TrimSpace(req.HarnessID) != "" {
+		serveAgentsCreateOnHarness(w, r, req.HarnessID, req.Name, req.Specialty)
+		return
+	}
+	serveAgentsCreate(w, r, req.Name, req.AcpCommand)
+}
+
+// serveAgentsCreateOnHarness creates an agent that runs on an EXISTING harness.
+//
+// This is the wizard's "create agent" step: the user picked a harness (step 1)
+// and named the agent (step 2); the advanced choices (skills / MCP / knowledge
+// base / tool grant) are applied afterwards through PATCH /api/agents.
+func serveAgentsCreateOnHarness(w http.ResponseWriter, r *http.Request, harnessID, name, specialty string) {
+	if name == "" || utf8.RuneCountInString(name) > 64 {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAgentName")
+		return
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	if model.GetHarness(harnessID) == nil {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+
+	created, err := agentstore.CreateAgentOnHarness(name, specialty, harnessID)
+	if err != nil {
+		slog.Error("failed to create agent on harness", "harness", harnessID, "error", err)
+		switch {
+		case errors.Is(err, agentstore.ErrAgentNameReserved):
+			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameReserved")
+		case errors.Is(err, agentstore.ErrAgentNameTaken):
+			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameTaken")
+		default:
+			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		}
+		return
+	}
+	model.AddAgent(created)
+	writeJSON(w, http.StatusOK, created)
 }
 
 // serveAgentsCreate creates a user-defined ACP agent from a spawn command

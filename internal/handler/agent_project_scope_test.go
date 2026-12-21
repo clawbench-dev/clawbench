@@ -331,10 +331,24 @@ func TestServeSessions_Post_DefaultFallbackRespectsScope(t *testing.T) {
 		"the scope-aware default fallback must skip an agent scoped to another project")
 }
 
-// TestServeAgentsRescan_FiltersByProjectScope verifies POST /api/agents/rescan
-// returns the same project-filtered list as GET (it previously leaked every
-// scoped agent).
-func TestServeAgentsRescan_FiltersByProjectScope(t *testing.T) {
+// TestServeAgentsRescanIsGone pins that rescanning is no longer an AGENT
+// action: it moved to /api/harnesses/rescan (a scan creates harnesses, not
+// agents). Leaving the old path alive would let a client create agents by
+// scanning, which the split removed on purpose.
+func TestServeAgentsRescanIsGone(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	req := newRequest(t, http.MethodPost, "/api/agents/rescan", nil)
+	req = withAuthCookie(req, model.SessionToken)
+	req = withProjectCookie(req, "/tmp/agent-rescan-b")
+	w := callHandler(ServeAgentSubRoutes, req)
+	assert.Equal(t, http.StatusNotFound, w.Code, "rescanning is a harness action now")
+}
+
+// TestHarnessesRescan_FiltersByProjectScope verifies POST /api/harnesses/rescan
+// returns the same project-filtered agent list GET /api/agents does (the old
+// /api/agents/rescan used to leak every scoped agent).
+func TestHarnessesRescan_FiltersByProjectScope(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	projA := "/tmp/agent-rescan-a"
@@ -357,14 +371,24 @@ func TestServeAgentsRescan_FiltersByProjectScope(t *testing.T) {
 	_, err = store.WriteExec("UPDATE agents SET project_id = ? WHERE id = 'claude'", idA)
 	require.NoError(t, err)
 
-	req := newRequest(t, http.MethodPost, "/api/agents/rescan", nil)
+	// The harness rescan payload lists harnesses; the project filter still
+	// applies to the AGENT list a caller reads afterwards.
+	req := newRequest(t, http.MethodPost, "/api/harnesses/rescan", nil)
 	req = withAuthCookie(req, model.SessionToken)
 	req = withProjectCookie(req, projB)
-	w := callHandler(ServeAgentSubRoutes, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	ids := agentIDsFromList(t, w.Body.Bytes())
-	assert.False(t, ids["claude"], "rescan must not leak an agent scoped to another project")
-	assert.True(t, ids["codebuddy"], "global agents must still appear in rescan")
+
+	// GET /api/agents applies the scope filter and must keep hiding the agent
+	// scoped to another project.
+	getReq := newRequest(t, http.MethodGet, "/api/agents", nil)
+	getReq = withAuthCookie(getReq, model.SessionToken)
+	getReq = withProjectCookie(getReq, projB)
+	gw := callHandler(ServeAgents, getReq)
+	require.Equal(t, http.StatusOK, gw.Code)
+	ids := agentIDsFromList(t, gw.Body.Bytes())
+	assert.False(t, ids["claude"], "an agent scoped to another project must stay hidden")
+	assert.True(t, ids["codebuddy"], "global agents must still appear")
 }
 
 // scopeAgentToOtherProject swaps the in-memory roster to a single agent scoped

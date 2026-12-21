@@ -1,0 +1,481 @@
+package handler
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sort"
+	"strings"
+
+	"clawbench/internal/model"
+	"clawbench/internal/platform"
+	"clawbench/internal/store"
+)
+
+// Harness endpoints — /api/harnesses (docs/plans/2026-12-21-harness-split-design.md §4).
+//
+// A Harness is one runnable AI on this machine (vendor + ACP command + the
+// capability snapshot its handshake answered). Agents point at one through
+// agents.harness_id; scanning creates harnesses, not agents.
+//
+// These handlers deliberately stay thin: every state change goes through
+// model.SaveHarness / the service helpers so the in-memory set and the row
+// cannot drift.
+
+// harnessJSON is one harness as GET /api/harnesses reports it.
+type harnessJSON struct {
+	ID        string `json:"id"`
+	Vendor    string `json:"vendor"`
+	Name      string `json:"name"`
+	Specialty string `json:"specialty"`
+	// AcpCommand is the instance's own command; editable only for an instance
+	// whose vendor has no spec (custom-acp).
+	AcpCommand string `json:"acpCommand,omitempty"`
+	// Detected is whether the last scan found the vendor's CLI on this machine.
+	Detected  bool `json:"detected"`
+	SortOrder int  `json:"sortOrder"`
+	// Models is the capability snapshot's model list.
+	Models               []model.AgentModel `json:"models"`
+	ModelsAutoDetected   bool               `json:"modelsAutoDetected"`
+	ThinkingEffortLevels []string           `json:"thinkingEffortLevels"`
+	ACPInitialized       bool               `json:"acpInitialized"`
+
+	// Derived per request, not stored.
+	AgentCount int `json:"agentCount"`
+	// DefaultAgentID is the first agent (by sort order) running on this
+	// harness: the settings page's "打开对话" target.
+	DefaultAgentID string `json:"defaultAgentId,omitempty"`
+	// InstallCmd / CanRefreshModels / model sources describe the VENDOR, read
+	// from the backend registry so the client keeps no vendor table.
+	InstallCmd       string                  `json:"installCmd,omitempty"`
+	CanRefreshModels bool                    `json:"canRefreshModels"`
+	ModelSources     model.AgentModelSources `json:"modelSources"`
+	BackendHasSpec   bool                    `json:"backendHasSpec"`
+	BuiltinBackend   bool                    `json:"builtinBackend"`
+	LoginHint        string                  `json:"loginHint,omitempty"`
+	LoginCmd         string                  `json:"loginCmd,omitempty"`
+	SupportsQRLogin  bool                    `json:"supportsQrLogin,omitempty"`
+}
+
+// harnessesResponse is the GET /api/harnesses payload.
+type harnessesResponse struct {
+	Harnesses []harnessJSON `json:"harnesses"`
+}
+
+// ServeHarnesses handles /api/harnesses: GET (list), POST (create),
+// PATCH (edit), DELETE (remove).
+func ServeHarnesses(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		serveHarnessesGet(w, r)
+	case http.MethodPost:
+		serveHarnessesCreate(w, r)
+	case http.MethodPatch:
+		serveHarnessesPatch(w, r)
+	case http.MethodDelete:
+		serveHarnessesDelete(w, r)
+	default:
+		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+	}
+}
+
+// ServeHarnessSubRoutes handles /api/harnesses/*: rescan, reorder, refresh-models.
+func ServeHarnessSubRoutes(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if strings.HasSuffix(path, "/rescan") {
+		serveHarnessesRescan(w, r)
+		return
+	}
+	if strings.HasSuffix(path, "/reorder") {
+		serveHarnessesReorder(w, r)
+		return
+	}
+	if strings.HasSuffix(path, "/refresh-models") {
+		serveHarnessRefreshModels(w, r)
+		return
+	}
+	writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+}
+
+func serveHarnessesGet(w http.ResponseWriter, r *http.Request) {
+	configMutex.RLock()
+	defer configMutex.RUnlock()
+
+	writeJSON(w, http.StatusOK, harnessesResponse{Harnesses: buildHarnessJSONs()})
+}
+
+// buildHarnessJSONs assembles the list payload from the in-memory harness set,
+// filling in the per-request derived fields (agent counts, install command,
+// vendor capabilities). The caller must hold configMutex (read is enough).
+func buildHarnessJSONs() []harnessJSON {
+	list := model.GetHarnessList()
+	out := make([]harnessJSON, 0, len(list))
+	for _, h := range list {
+		out = append(out, harnessToJSON(h))
+	}
+	return out
+}
+
+// harnessToJSON renders one harness, including the vendor facts the client
+// would otherwise have to look up in /api/backends itself.
+func harnessToJSON(h *model.Harness) harnessJSON {
+	spec := model.FindSpecByBackend(h.Vendor)
+	agents := agentsOnHarness(h.ID)
+
+	j := harnessJSON{
+		ID:                   h.ID,
+		Vendor:               h.Vendor,
+		Name:                 h.Name,
+		Specialty:            h.Specialty,
+		AcpCommand:           h.AcpCommand,
+		Detected:             h.Detected,
+		SortOrder:            h.SortOrder,
+		Models:               h.Models,
+		ModelsAutoDetected:   h.ModelsAutoDetected,
+		ThinkingEffortLevels: h.ThinkingEffortLevels,
+		ACPInitialized:       h.ACPInitialized,
+		AgentCount:           len(agents),
+		CanRefreshModels:     model.HasModelSource(h.Vendor),
+		ModelSources: model.AgentModelSources{
+			Login:    model.BackendLoginHint(h.Vendor) != "" || model.BackendLoginCmd(h.Vendor) != "" || model.BackendSupportsQRLogin(h.Vendor),
+			Custom:   model.BackendSupportsCustomProvider(h.Vendor),
+			Official: spec != nil && spec.OfficialToken,
+		},
+		BackendHasSpec:  spec != nil,
+		BuiltinBackend:  spec != nil && spec.Builtin,
+		LoginHint:       model.BackendLoginHint(h.Vendor),
+		LoginCmd:        model.BackendLoginCmd(h.Vendor),
+		SupportsQRLogin: model.BackendSupportsQRLogin(h.Vendor),
+	}
+	if spec != nil {
+		j.InstallCmd = platform.WithManagedNpmPrefix(spec.InstallCmd)
+	}
+	if len(agents) > 0 {
+		// Agents are in sort_order already; the first one is the natural
+		// "open chat" target for this harness.
+		j.DefaultAgentID = agents[0].ID
+	}
+	return j
+}
+
+// agentsOnHarness lists the agents running on one harness, in the shared
+// (sort_order, id) order.
+func agentsOnHarness(harnessID string) []*model.Agent {
+	var out []*model.Agent
+	for _, a := range model.GetAgentList() {
+		if a != nil && a.HarnessID == harnessID {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Vendor     string `json:"vendor"`
+		Name       string `json:"name"`
+		AcpCommand string `json:"acp_command"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	vendor := strings.TrimSpace(req.Vendor)
+	name := strings.TrimSpace(req.Name)
+	if vendor == "" || name == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+	spec := model.FindSpecByBackend(vendor)
+	if spec == nil && vendor != model.CustomACPBackend {
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: fmt.Sprintf("unknown vendor %q", vendor)})
+		return
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	h := &model.Harness{
+		ID:         model.NewCustomHarnessID(),
+		Vendor:     vendor,
+		Name:       name,
+		AcpCommand: strings.TrimSpace(req.AcpCommand),
+		// A user-created instance exists because the user says so; the next
+		// scan rewrites the flag from reality.
+		Detected:  true,
+		SortOrder: nextHarnessSortOrder(),
+	}
+	if spec != nil {
+		if h.AcpCommand == "" {
+			h.AcpCommand = spec.AcpCommand
+		}
+		if h.Specialty == "" {
+			h.Specialty = spec.Specialty
+		}
+	}
+	if vendor == model.CustomACPBackend && h.AcpCommand == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
+		return
+	}
+	if len(h.AcpCommand) > maxAcpCommandBytes {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
+		return
+	}
+
+	if err := model.SaveHarness(store.WriteDB(), h); err != nil {
+		slog.Error("failed to create harness", "error", err)
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	model.AddHarness(h)
+	writeJSON(w, http.StatusOK, map[string]any{"harness": harnessToJSON(h)})
+}
+
+func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID        string  `json:"id"`
+		Name      *string `json:"name"`
+		Specialty *string `json:"specialty"`
+		AcpCmd    *string `json:"acp_command"`
+		SortOrder *int    `json:"sort_order"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.ID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	existing := model.GetHarness(req.ID)
+	if existing == nil {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+	// The ACP command is discovery-owned for a spec-backed vendor: an edit
+	// would be reverted by the next scan, so refuse it rather than lie.
+	if req.AcpCmd != nil && model.FindSpecByBackend(existing.Vendor) != nil {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "AcpCommandManagedByDiscovery")
+		return
+	}
+	if req.AcpCmd != nil {
+		cmd := strings.TrimSpace(*req.AcpCmd)
+		if cmd == "" {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
+			return
+		}
+		if len(cmd) > maxAcpCommandBytes {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
+			return
+		}
+	}
+
+	updated := model.UpdateHarness(req.ID, func(h *model.Harness) {
+		if req.Name != nil {
+			h.Name = strings.TrimSpace(*req.Name)
+		}
+		if req.Specialty != nil {
+			h.Specialty = *req.Specialty
+		}
+		if req.AcpCmd != nil {
+			h.AcpCommand = strings.TrimSpace(*req.AcpCmd)
+		}
+		if req.SortOrder != nil {
+			h.SortOrder = *req.SortOrder
+		}
+	})
+	if updated == nil {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+	if err := model.SaveHarness(store.WriteDB(), updated); err != nil {
+		slog.Error("failed to save harness", "error", err)
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"harness": harnessToJSON(updated)})
+}
+
+// ErrHarnessInUse is returned when a harness still has agents pointing at it.
+var ErrHarnessInUse = errors.New("harness is in use")
+
+func serveHarnessesDelete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.ID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	if model.GetHarness(req.ID) == nil {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+	if n := len(agentsOnHarness(req.ID)); n > 0 {
+		writeJSON(w, http.StatusConflict, map[string]string{strReqError: fmt.Sprintf("harness still has %d agent(s)", n)})
+		return
+	}
+	if err := model.DeleteHarnessRow(store.WriteDB(), req.ID); err != nil {
+		slog.Error("failed to delete harness", "error", err)
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	model.DeleteHarness(req.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+// serveHarnessesRescan re-probes every vendor CLI and refreshes the harness
+// rows. It does NOT create agents (the old /api/agents/rescan did, which is
+// why that endpoint is gone).
+func serveHarnessesRescan(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		return
+	}
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	// An explicit user action: bypass the discovery cache.
+	model.InvalidateAllDiscoveredModels()
+	if _, err := model.RefreshAgents(store.WriteDB(), model.RefreshOptions{}); err != nil {
+		slog.Error("harness rescan failed", "error", err)
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	writeJSON(w, http.StatusOK, harnessesResponse{Harnesses: buildHarnessJSONs()})
+}
+
+// serveHarnessesReorder persists a manual drag order for the harness list.
+func serveHarnessesReorder(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		return
+	}
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxChatBodySize)
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	if len(req.IDs) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"success": true})
+		return
+	}
+	for i, id := range req.IDs {
+		updated := model.UpdateHarness(id, func(h *model.Harness) { h.SortOrder = i })
+		if updated == nil {
+			continue
+		}
+		if err := model.SaveHarness(store.WriteDB(), updated); err != nil {
+			slog.Error("failed to persist harness order", "id", id, "error", err)
+			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+			return
+		}
+	}
+	list := model.GetHarnessList()
+	model.SortHarnessesByOrder(list)
+	model.ReplaceHarnesses(harnessMap(list), list)
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+// serveHarnessRefreshModels re-discovers the model list of one harness and
+// stores it on that row.
+func serveHarnessRefreshModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/api/harnesses/")
+	harnessID := strings.TrimSuffix(path, "/refresh-models")
+	if !isValidAgentID(harnessID) {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+
+	configMutex.RLock()
+	h := model.GetHarness(harnessID)
+	configMutex.RUnlock()
+	if h == nil {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+
+	if !model.HasModelSource(h.Vendor) {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ModelDiscoveryNotSupported")
+		return
+	}
+	model.InvalidateDiscoveredModels(h.Vendor)
+	models, _ := model.DiscoverWithDetail(h.Vendor)
+	if len(models) == 0 {
+		if spec := model.FindSpecByBackend(h.Vendor); spec != nil {
+			if err := model.CheckCLIExistsErr(spec.DefaultCmd); err != nil {
+				writeLocalizedErrorf(w, r, http.StatusNotFound, "CLINotFound")
+				return
+			}
+		}
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "ModelDiscoveryFailed", nil)
+		return
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	updated := model.UpdateHarness(harnessID, func(h *model.Harness) {
+		h.Models = models
+		h.ModelsAutoDetected = true
+	})
+	if updated == nil {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+	if err := model.SaveHarness(store.WriteDB(), updated); err != nil {
+		slog.Warn("failed to persist harness model refresh", "harness", harnessID, "error", err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models":  model.WithPrices(models),
+		"harness": harnessToJSON(updated),
+	})
+}
+
+// nextHarnessSortOrder returns an order that lands the new harness at the end
+// of the list instead of tying at 0 with every never-reordered row.
+func nextHarnessSortOrder() int {
+	list := model.GetHarnessList()
+	next := 0
+	for _, h := range list {
+		if h.SortOrder >= next {
+			next = h.SortOrder + 1
+		}
+	}
+	return next
+}
+
+// harnessMap indexes a harness list by id.
+func harnessMap(list []*model.Harness) map[string]*model.Harness {
+	m := make(map[string]*model.Harness, len(list))
+	for _, h := range list {
+		m[h.ID] = h
+	}
+	return m
+}
+
+// maxAcpCommandBytes mirrors agentstore.MaxAcpCommandBytes for the harness
+// handlers (the value reaches exec after being split on whitespace).
+const maxAcpCommandBytes = 4096
+
+var _ = sort.Strings

@@ -404,3 +404,16 @@ func NewHarnessForSpec(spec BackendSpec) *Harness {
 		AcpCommand: spec.AcpCommand,
 	}
 }
+
+// DeleteHarnessRow removes one harness row from the database.
+//
+// The caller is responsible for the in-memory set (DeleteHarness) and for
+// refusing a harness that still has agents pointing at it: this only does the
+// row delete.
+func DeleteHarnessRow(db dbutil.Writer, id string) error {
+	if id == "" {
+		return nil
+	}
+	_, err := db.Exec("DELETE FROM harnesses WHERE id = ?", id)
+	return err
+}

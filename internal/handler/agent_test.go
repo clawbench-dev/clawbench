@@ -1169,24 +1169,18 @@ func TestAgentRefreshModels_DiscoveryFailedWithoutDetail(t *testing.T) {
 	assert.Nil(t, resp.Detail, "no detail func registered → no detail payload")
 }
 
-func TestServeAgentSubRoutes_RefreshModels(t *testing.T) {
+// /api/agents/{id}/refresh-models is GONE: the model list belongs to the
+// harness, so the refresh lives at /api/harnesses/{id}/refresh-models. The old
+// path must answer 404 rather than quietly doing nothing.
+func TestServeAgentSubRoutes_RefreshModelsIsGone(t *testing.T) {
 	defer setupAgentTestEnv(t)()
-
-	// Override discovery for testing
-	origDiscover := model.DiscoverWithDetail
-	model.DiscoverWithDetail = func(backend string) ([]model.AgentModel, string) {
-		if backend == "codebuddy" {
-			return []model.AgentModel{{ID: "glm-6", Name: "GLM 6", Default: true}}, ""
-		}
-		return nil, ""
-	}
-	defer func() { model.DiscoverWithDetail = origDiscover }()
 
 	req := newRequest(t, http.MethodPost, "/api/agents/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeAgentSubRoutes, req)
 
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code,
+		"the per-agent refresh endpoint was removed in the harness split")
 }
 
 func TestServeAgentSubRoutes_NotFound(t *testing.T) {
@@ -1923,24 +1917,20 @@ func TestAgentDuplicate_EmptySourceID(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// ── Rescan agent tests ──
+// ── Rescan tests ──
+//
+// Rescanning moved to /api/harnesses/rescan: a scan records what AI is on this
+// machine and no longer creates agents, so the per-agent endpoint is gone.
 
-func TestAgentRescan_Success(t *testing.T) {
+func TestAgentRescanIsGone(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	req := newRequest(t, http.MethodPost, "/api/agents/rescan", nil)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeAgentSubRoutes, req)
 
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp map[string]any
-	err := json.NewDecoder(w.Body).Decode(&resp)
-	require.NoError(t, err)
-
-	agents, ok := resp["agents"].([]any)
-	require.True(t, ok)
-	assert.GreaterOrEqual(t, len(agents), 2) // codebuddy + claude
+	assert.Equal(t, http.StatusNotFound, w.Code,
+		"rescanning is a harness action now")
 }
 
 // ── Delete agent tests ──
@@ -2365,8 +2355,8 @@ func TestServeAgentRefreshModels_InvalidAgentID_SpecialChars(t *testing.T) {
 func TestServeAgentSubRoutes_InvalidAgentID_SpecialChars(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// Shell injection attempt
-	req := newRequest(t, http.MethodPost, "/api/agents/agent%3Brm/refresh-models", nil)
+	// Shell injection attempt, on a sub-route that still exists.
+	req := newRequest(t, http.MethodGet, "/api/agents/agent%3Brm/skills", nil)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeAgentSubRoutes, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)

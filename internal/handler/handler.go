@@ -572,6 +572,11 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register(legacyLocalFilePrefix, ServeLocalFile)
 	register("/api/agents", ServeAgents)
 	register("/api/agents/", ServeAgentSubRoutes)
+	// Harness instances: one row per runnable AI (vendor + ACP command + the
+	// capability snapshot). Agents point at one through harness_id; scanning
+	// creates harnesses, not agents (docs/plans/2026-12-21-harness-split-design.md).
+	register("/api/harnesses", ServeHarnesses)
+	register("/api/harnesses/", ServeHarnessSubRoutes)
 	// 凭证管理（值只写不读，列表只返回名称与用途）。
 	register("/api/secrets", ServeSecrets)
 	register("/api/secrets/", ServeSecretSubRoutes)

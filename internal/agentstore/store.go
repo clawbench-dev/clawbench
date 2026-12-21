@@ -1305,3 +1305,28 @@ func CreateCustomACPAgent(name, acpCommand string) (*model.Agent, error) {
 	}
 	return agent, nil
 }
+
+// CreateAgentOnHarness creates an agent that runs on an EXISTING harness row.
+//
+// This is the creation wizard's shape: the harness was chosen first, the agent
+// only carries its own persona (name / specialty). Every AI-side fact — vendor,
+// ACP command, model list, capability bits — is read from the harness at load
+// time, so nothing is copied onto the agent here.
+func CreateAgentOnHarness(name, specialty, harnessID string) (*model.Agent, error) {
+	if harnessID == "" {
+		return nil, ErrAcpCommandRequired
+	}
+	agent := &model.Agent{
+		ID:        newAgentCopyID("agent"),
+		Name:      name,
+		Specialty: specialty,
+		HarnessID: harnessID,
+		// Land at the end of the user's list instead of tying at 0 with every
+		// never-reordered agent.
+		SortOrder: nextAgentSortOrder(),
+	}
+	if err := SaveAgent(store.WriteDB(), agent); err != nil {
+		return nil, fmt.Errorf("save agent on harness: %w", err)
+	}
+	return agent, nil
+}

@@ -9636,22 +9636,29 @@ paths:
       tags: [Agents]
       summary: 复制 / 新建 agent
       description: |
-        body 两种形态，由是否带 `source_id` 区分：
+        body 三种形态，按字段区分：
 
-        - **复制**：`{source_id, name}` —— 克隆已有 agent。
+        - **复制**：`{source_id, name}` —— 克隆已有 agent（连同它跑的 Harness）。
+        - **在已有 Harness 上新建**：`{harness_id, name, specialty?}` —— 创建向导的
+          形态：先选 Harness，再起名。AI 侧的一切（厂商、ACP 命令、模型列表、能力位）
+          都来自那个 Harness；技能 / 连接器 / 知识库 / 工具授权随后用 PATCH 写。
+          `harness_id` 不存在返回 404。
         - **新建 ACP 智能体**：`{name, acp_command}` —— 接入内置列表之外的工具，
           复用现有 ACP 链路。命令按空格拆分（**不支持引号**、≤4096 字节），
           `backend` 恒为 `custom-acp`（不接受客户端指定），传输固定 `acp-stdio`；
-          模型等能力由该 agent 首次连接后上报，此前 `models` 为空。
+          服务端会先建一个 custom-acp Harness 实例再建引用它的 agent；模型等能力由
+          该 agent 首次连接后上报，此前 `models` 为空。
 
         **名称全局唯一**（决策 #50）：重名 `409` + `AgentNameTaken`；等于群聊
         用户称谓返回 `409` + `AgentNameReserved`。
       operationId: agentsCreate
       responses:
         "200":
-          description: 新 agent
+          description: 新 agent（含它指向的 `harnessId`）
         "400":
           description: 名称非法（`InvalidAgentName`），或命令为空 / 过长（`InvalidAcpCommand`）
+        "404":
+          description: "`harness_id` 不存在"
         "409":
           description: 名称已被占用（`AgentNameTaken`），或等于群聊用户称谓（`AgentNameReserved`）
     patch:
@@ -9779,12 +9786,12 @@ paths:
       summary: agent 子资源
       description: |
         GET 子路径：`/api/agents/{id}/acp-sessions`、`/api/agents/{id}/sessions`。
-        （`/api/agents/{id}/refresh-models` 与 `/api/agents/rescan` 只接受 POST。）
 
-        **`POST /api/agents/{id}/switch-backend`** 换 AI 后端，body
+        **`POST /api/agents/{id}/switch-backend`** 换 Harness，body
         `{backend, acp_command?}`（`custom-acp` 必须带命令）。原地更新，id、名称、
-        人设、技能、MCP、工具授权和应用来源都不变；清空模型列表、默认模型、思考强度
-        和全部 ACP 探测状态，并把该智能体所有会话的 `backend` / `model` /
+        人设、技能、MCP、工具授权和应用来源都不变；改的是 `harness_id`（模型列表与
+        能力快照属于 Harness，不会被清空），清空的是这个智能体自己的默认模型 / 模式 /
+        思考强度，并把该智能体所有会话的 `backend` / `model` /
         `external_session_id` / `context_state`（mode、thinkingEffort、usage）重置，
         下一轮从 `chat_history` 重建上下文。有正在跑的会话时返回 409
         `AgentHasRunningSessions`，事务内会再检查一次。
@@ -9837,32 +9844,11 @@ paths:
       tags: [Agents]
       summary: agent 子操作
       description: |
-        `/api/agents/{id}/refresh-models`：刷新该 agent 对外提供的**全部**能力列表：
-
-        - **ACP**（有 `acp_command`，即 `Agent.SupportsACP()`）：**直接问 agent 本身**。
-          临时创建一个会话，从 `session/new` 响应与随后推送的
-          `available_commands_update` 采集模型、思考等级、模式与斜杠命令，写回能力
-          缓存，然后调用 `session/delete` 删除该临时会话（**不检查** agent 是否广告
-          delete 能力：CodeBuddy 实现了该方法却不广告 `sessionCapabilities`，按能力
-          跳过会每次刷新泄漏一个孤儿会话）。探测失败即失败，**不回落到本地发现**——
-          ACP 下的本地清单只是猜测。
-        - **进程内智能体**：重跑该后端的本地发现并落库（模式与思考等级由本 build
-          固定，没有 ACP 握手可问）。
-
-        都返回 `{ models, acpState? }`——与 GET /api/agents 同一形状。`models` 是
-        发现/探测结果与 ACP 模型列表合并后的列表（ACP 对成员资格有权威性）。
-        `acpState` 仅 ACP 分支返回，含 `{ commands, modeState?, thinkingEffortState? }`
-        （只含**可用列表**，不含当前选择）。
-
-        ACP 分支在 agent 未上报任何模型时 `models` 返回**空数组**（不回退本地清单），
-        与 GET /api/agents 一致：客户端会把 `models` 直接写到 acp-stdio 的 agent 上。
-        探测需要当前项目作为工作目录（`session/new` 要求绝对 cwd），无项目 Cookie 时
-        返回 400 `NoProjectSelected`；探测失败返回 500 `ModelDiscoveryFailed`，
-        `detail.detail` 携带原因。
-
-        `/api/agents/rescan`：重跑 agent 刷新流水线（探测 CLI → 发现模型 → 落库 →
-        重载内存），返回与 GET /api/agents 相同形状、同样按当前项目过滤的
-        `{ agents, defaultAgent }`（被标记「仅当前项目」的 agent 不会泄漏到其它项目）。
+        **模型列表的刷新已搬到 Harness**（`POST /api/harnesses/{id}/refresh-models`）：
+        模型列表、ACP 命令与能力快照都属于 `harnesses` 那一行，同一个 Harness 上的多个
+        智能体共用一份快照。`/api/agents/{id}/refresh-models` 与
+        `/api/agents/rescan` 都已删除（后者变成 `POST /api/harnesses/rescan`，且扫描
+        不再创建智能体）。
 
         `/api/agents/{id}/self-test`：运行该 agent 的集成自检，返回
         `{ agentId, ok, passed, failed, warned, checks[] }`，每个 check 形如
@@ -10226,6 +10212,138 @@ paths:
       responses:
         "200":
           description: 结果
+
+  /api/harnesses:
+    get:
+      tags: [Agents]
+      summary: Harness 实例列表
+      description: |
+        **Harness** = 这台机器上可运行的一套 AI（厂商 + ACP 启动命令 + ACP 握手答出
+        来的能力快照）。智能体通过 `agents.harness_id` 指向一个 Harness；同一个厂商
+        可以有多行（扫出来的一行用厂商 id，用户自建的用 `<厂商>-<8hex>`）。
+
+        每项含 `id/vendor/name/specialty/acpCommand?/detected/sortOrder`、能力快照
+        （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`），
+        以及按请求算出来的 `agentCount`、`defaultAgentId?`（跑在它上面的第一个智能
+        体，按排序取）、`installCmd?`、`canRefreshModels`、`modelSources`、
+        `backendHasSpec`、`builtinBackend`、`loginHint?`、`loginCmd?`、
+        `supportsQrLogin?`。
+      operationId: harnessesList
+      responses:
+        "200":
+          description: "`{ harnesses: [...] }`"
+    post:
+      tags: [Agents]
+      summary: 新建 Harness 实例
+      description: |
+        body `{vendor, name, acp_command?}`。`vendor` 必须是后端注册表里的厂商，
+        或 `custom-acp`（后者必须带 `acp_command`）。带注册表规格的厂商由 spec 补全
+        命令/专长；用户自建的实例 id 为 `<厂商>-<8hex>`。
+      operationId: harnessesCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vendor, name]
+              properties:
+                vendor:
+                  type: string
+                name:
+                  type: string
+                acp_command:
+                  type: string
+      responses:
+        "200":
+          description: "`{ harness: {...} }`"
+        "400":
+          description: 厂商不认识 / 缺名称 / custom-acp 缺命令（`InvalidAcpCommand`）
+    patch:
+      tags: [Agents]
+      summary: 改 Harness 实例
+      description: |
+        body `{id, name?, specialty?, acp_command?, sort_order?}`。有注册表规格的厂
+        商，其 `acp_command` 由发现同步拥有，改它返回 400
+        `AcpCommandManagedByDiscovery`。
+      operationId: harnessesPatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                specialty:
+                  type: string
+                acp_command:
+                  type: string
+                sort_order:
+                  type: integer
+      responses:
+        "200":
+          description: "`{ harness: {...} }`"
+        "400":
+          description: 命令不可改（`AcpCommandManagedByDiscovery`）或命令不合法（`InvalidAcpCommand`）
+        "404":
+          description: Harness 不存在
+    delete:
+      tags: [Agents]
+      summary: 删 Harness 实例
+      description: |
+        body `{id}`。还有智能体在用它时返回 409（先把那些智能体换走或删掉）。
+      operationId: harnessesDelete
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+      responses:
+        "200":
+          description: "`{ success: true }`"
+        "404":
+          description: Harness 不存在
+        "409":
+          description: 还有智能体引用它
+
+  /api/harnesses/{id}:
+    post:
+      tags: [Agents]
+      summary: Harness 子操作
+      description: |
+        `/api/harnesses/rescan`：重跑扫描流水线（探测 CLI → 发现模型 → 落库 → 重载
+        内存），返回与 `GET /api/harnesses` 同形状的 `{ harnesses }`。**扫描只建
+        Harness，不再创建智能体**（原 `/api/agents/rescan` 已删除）。
+
+        `/api/harnesses/{id}/refresh-models`：重新发现该 Harness 的模型列表并写回
+        那一行，返回 `{ models, harness }`（原 `/api/agents/{id}/refresh-models`
+        已删除）。厂商没有模型发现能力时返回 400 `ModelDiscoveryNotSupported`，CLI
+        不在 PATH 上时 404 `CLINotFound`，发现不到模型时 500
+        `ModelDiscoveryFailed`。
+
+        `/api/harnesses/reorder`（PUT）：body `{ids: [...]}`，按顺序写 `sort_order`。
+      operationId: harnessSubPost
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 结果
+        "400":
+          description: 该厂商没有模型发现能力（`ModelDiscoveryNotSupported`）
+        "404":
+          description: Harness 不存在，或厂商 CLI 不在 PATH 上（`CLINotFound`）
+        "500":
+          description: 发现不到模型（`ModelDiscoveryFailed`）
 
   /api/backends:
     get:
