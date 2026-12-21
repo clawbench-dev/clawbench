@@ -3921,6 +3921,7 @@ export default {
     },
     askUser: {
       submit: 'Submit',
+      submitHint: 'Submit ({key})',
       submitted: 'Submitted',
       supplementary: 'Additional notes',
       supplementaryPlaceholder: 'Optional, add extra details…',

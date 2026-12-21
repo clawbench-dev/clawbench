@@ -3926,6 +3926,7 @@ export default {
     },
     askUser: {
       submit: '提交',
+      submitHint: '提交（{key}）',
       submitted: '已提交',
       supplementary: '补充说明',
       supplementaryPlaceholder: '可选，添加额外补充说明…',

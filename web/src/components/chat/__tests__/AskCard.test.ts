@@ -15,6 +15,7 @@ const i18n = createI18n({
         },
         askUser: {
           submit: '提交',
+          submitHint: '提交（{key}）',
           submitted: '已提交',
           supplementary: '补充说明',
           expired: '这个问题已失效',
@@ -27,7 +28,7 @@ const i18n = createI18n({
   },
 })
 
-function mountCard(props: Record<string, unknown>) {
+function mountCard(props: Record<string, unknown>, options: Record<string, unknown> = {}) {
   return mount(AskCard, {
     props: {
       questions: [
@@ -44,6 +45,7 @@ function mountCard(props: Record<string, unknown>) {
       ...props,
     },
     global: { plugins: [i18n] },
+    ...options,
   })
 }
 
@@ -156,6 +158,87 @@ describe('AskCard', () => {
 
     const single = mountCard({})
     expect(single.find('.ask-option-indicator').classes()).toContain('ask-option-indicator--radio')
+  })
+
+  it('submits on Ctrl/Cmd+Enter from inside the card, like clicking Submit', async () => {
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+      const onAnswer = vi.fn(() => Promise.resolve())
+      const w = mountCard({ onAnswer })
+      await w.findAll('.ask-option')[1].trigger('click')
+
+      const press = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, ...mod })
+      w.find('.ask-card').element.dispatchEvent(press)
+
+      expect(press.defaultPrevented).toBe(true)
+      expect(onAnswer).toHaveBeenCalledWith([{ id: 'q1', selected: ['方案 B'] }])
+      await new Promise((r) => setTimeout(r, 0))
+      expect(w.text()).toContain('已提交')
+    }
+  })
+
+  it('ignores a bare Enter, a shifted chord and an IME composition on the card', async () => {
+    const onAnswer = vi.fn(() => Promise.resolve())
+    const w = mountCard({ onAnswer })
+    await w.findAll('.ask-option')[0].trigger('click')
+
+    for (const init of [
+      { key: 'Enter' },
+      { key: 'Enter', ctrlKey: true, shiftKey: true },
+      { key: 'Enter', ctrlKey: true, altKey: true },
+      { key: 'Enter', ctrlKey: true, isComposing: true },
+      { key: 'a', ctrlKey: true },
+    ]) {
+      w.find('.ask-card').element.dispatchEvent(
+        new KeyboardEvent('keydown', { cancelable: true, ...init }),
+      )
+    }
+
+    expect(onAnswer).not.toHaveBeenCalled()
+    expect(w.text()).not.toContain('已提交')
+  })
+
+  it('does nothing on the shortcut while the card is unanswered, settled or read-only', async () => {
+    const notReady = mountCard({ onAnswer: vi.fn(() => Promise.resolve()) })
+    notReady.find('.ask-card').element.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, cancelable: true }),
+    )
+    expect(notReady.text()).not.toContain('已提交')
+
+    const settled = mountCard({
+      onAnswer: vi.fn(() => Promise.resolve()),
+      state: 'settled',
+      answers: [{ id: 'q1', selected: ['方案 A'] }],
+    })
+    settled.find('.ask-card').element.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, cancelable: true }),
+    )
+    expect(settled.props('onAnswer')).not.toHaveBeenCalled()
+
+    const readOnly = mountCard({ readOnly: true, onAnswer: vi.fn(() => Promise.resolve()) })
+    readOnly.find('.ask-card').element.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, cancelable: true }),
+    )
+    expect(readOnly.props('onAnswer')).not.toHaveBeenCalled()
+  })
+
+  it('keeps focus inside the card after a mouse pick, so the shortcut still reaches it', async () => {
+    const onAnswer = vi.fn(() => Promise.resolve())
+    const w = mountCard({ onAnswer }, { attachTo: document.body })
+    // A browser that does not focus a clicked <button> (Safari): focus stays on
+    // <body> and a keydown there never bubbles into the card.
+    ;(document.activeElement as HTMLElement | null)?.blur()
+
+    await w.findAll('.ask-option')[0].trigger('click')
+
+    expect(w.find('.ask-card').element.contains(document.activeElement)).toBe(true)
+    w.unmount()
+  })
+
+  it('shows the shortcut hint next to Submit', () => {
+    const w = mountCard({})
+    const hint = w.find('.ask-submit-hint')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toMatch(/提交（(Ctrl|Cmd)\+Enter）/)
   })
 })
 

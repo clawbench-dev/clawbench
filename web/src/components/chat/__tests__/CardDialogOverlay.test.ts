@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import CardDialogOverlay from '@/components/chat/CardDialogOverlay.vue'
@@ -11,6 +11,10 @@ vi.mock('@/components/common/ModalDialog.vue', () => ({
     template: '<div v-if="open" class="modal-stub" :data-title="title"><slot /><slot name="footer" /></div>',
   },
 }))
+
+// 每个用例结束后卸载弹层：留着的组件会继续在 window 上接快捷键（Ctrl/Cmd+Enter），
+// 下一份用例就会把它当成自己的弹层。真实界面里弹层随会话面板一起卸载。
+enableAutoUnmount(afterEach)
 
 const i18n = createI18n({
   legacy: false,
@@ -32,6 +36,7 @@ const i18n = createI18n({
         },
         askUser: {
           submit: '提交',
+          submitHint: '提交（{key}）',
           submitted: '已提交',
           expired: '已过期',
           cancelled: '已取消',
@@ -244,6 +249,41 @@ describe('CardDialogOverlay', () => {
       answers: [{ id: 'q0', selected: ['Docker'] }],
     })
     expect(pendingCardsOf('s1')).toEqual([])
+  })
+
+  it('submits the ask card on Ctrl/Cmd+Enter even while focus sits on the overlay', async () => {
+    mockPending([askCard('elic_1')])
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.ask-card').exists()).toBe(true))
+
+    const docker = w.findAll('.ask-option').find((b) => b.text().includes('Docker'))!
+    await docker.trigger('click')
+    // 弹层打开时焦点在遮罩上，不在卡片里：卡片自己的 keydown 收不到这个组合键。
+    ;(document.activeElement as HTMLElement | null)?.blur()
+
+    const press = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(press)
+
+    expect(press.defaultPrevented).toBe(true)
+    await vi.waitFor(() => expect(pendingCardsOf('s1')).toEqual([]))
+    const call = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .find((c: unknown[]) => c[0] === '/api/cards/answer')
+    expect(JSON.parse((call as unknown[])[1].body).answers).toEqual([{ id: 'q0', selected: ['Docker'] }])
+  })
+
+  it('stops listening for the shortcut once the popup is gone', async () => {
+    mockPending([askCard('elic_1')])
+    const w = mountOverlay('s1')
+    await vi.waitFor(() => expect(w.find('.ask-card').exists()).toBe(true))
+    await w.findAll('.ask-option').find((b) => b.text().includes('Docker'))!.trigger('click')
+
+    await w.find('.card-dialog__later').trigger('click')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))
+    await nextTick()
+
+    expect(globalThis.fetch).not.toHaveBeenCalledWith('/api/cards/answer', expect.anything())
+    expect(pendingCardsOf('s1').map((c) => c.cardId)).toEqual(['elic_1'])
+    w.unmount()
   })
 
   it('renders a secret card inside the popup with its name and purpose', async () => {

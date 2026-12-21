@@ -12,7 +12,7 @@
       <SecretCard v-else-if="card.tag === SECRET_TAG" :card="card" :on-answer="respondSecret" />
       <!-- 阻塞式提问（ACP 表单）：同一张 ask 卡，只是不画在消息流里，弹在这里。
            弹层自己已经有标题栏，所以去掉卡片自带的标题条。 -->
-      <AskCard v-else :questions="askQuestions" :state="''" headless :on-answer="submit" />
+      <AskCard v-else ref="askRef" :questions="askQuestions" :state="''" headless :on-answer="submit" />
     </div>
     <template #footer>
       <button type="button" class="fbtn card-dialog__later" @click="dismiss">{{ t('cardConfirm.later') }}</button>
@@ -42,7 +42,7 @@
  * 关闭弹层不是拒绝：它只收起这一屏（底部留一枚胶囊可以再打开），一张卡只有
  * 作答、过期、取消三条结束路径。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ShieldAlert } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
@@ -60,6 +60,7 @@ import {
 import { appLog } from '@/utils/appLog'
 import { ASK_TAG, CONFIRM_TAG, SECRET_TAG } from '@/utils/builtinCards'
 import { useToast } from '@/composables/useToast'
+import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { gt } from '@/composables/useLocale'
 
 const props = defineProps<{ sessionId: string }>()
@@ -98,6 +99,34 @@ watch(() => props.sessionId, (sid) => {
 
 watch(() => card.value?.cardId, () => {
   dismissed.value = false
+})
+
+const askRef = ref<{ submit: () => Promise<void> } | null>(null)
+const { active: panelActive } = useTabPanelScope()
+
+/**
+ * 弹层里的提问卡也要能 Ctrl/Cmd+Enter 提交。卡片自己的 keydown 只在焦点位于
+ * 卡片内时才触发，而弹层一打开就把焦点放在遮罩上（ModalDialog 让 Escape 立刻
+ * 可用），所以在窗口上补一次转发：只在弹层开着的这个页签里注册，卡片自己已经
+ * 处理过（`defaultPrevented`）时让路，避免同一个组合键提交两次。
+ */
+function onWindowKeydown(e: KeyboardEvent): void {
+  if (e.defaultPrevented) return
+  if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return
+  if (e.isComposing) return
+  const ask = askRef.value
+  if (!ask) return
+  e.preventDefault()
+  void ask.submit()
+}
+
+watch(() => open.value && panelActive.value, (listening) => {
+  if (listening) window.addEventListener('keydown', onWindowKeydown)
+  else window.removeEventListener('keydown', onWindowKeydown)
+}, { immediate: true })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onWindowKeydown)
 })
 
 function dismiss(): void {

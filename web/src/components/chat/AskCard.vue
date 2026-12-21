@@ -1,5 +1,11 @@
 <template>
-  <div class="ask-card" :class="{ 'is-settled': settled, 'is-closed': closedState }">
+  <div
+    ref="cardRef"
+    class="ask-card"
+    :class="{ 'is-settled': settled, 'is-closed': closedState }"
+    tabindex="-1"
+    @keydown="onKeydown"
+  >
     <!-- The header strip names the card and carries its outcome; the dialog
          host hides it (`headless`) because its own title bar already does. -->
     <div v-if="!headless" class="ask-head">
@@ -53,6 +59,9 @@
         <span class="ask-state">{{ stateText }}</span>
       </div>
       <div v-else class="ask-actions">
+        <!-- 快捷键提示放在按钮左侧的空白区：它说明的是整张卡的键盘动作，
+             不是「提交」按钮的第二个标签。触屏（无物理键盘）由 CSS 隐藏。 -->
+        <span class="ask-submit-hint">{{ submitHint }}</span>
         <button
           type="button"
           class="ask-submit fbtn fbtn-primary"
@@ -83,6 +92,7 @@
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CheckCircle2, MessageSquarePlus } from 'lucide-vue-next'
+import { isMacDesktopUA } from '@/composables/usePlatformDetect'
 import '@/assets/modal-footer-btn.css'
 
 export interface AskQuestionOption {
@@ -157,6 +167,7 @@ const stateText = computed(() => {
 
 const selected = reactive<Record<number, string[]>>({})
 const notes = reactive<Record<number, string>>({})
+const cardRef = ref<HTMLElement | null>(null)
 
 // Seed the local state from whatever answers the card already carries.
 questions.value.forEach((q, i) => {
@@ -169,6 +180,34 @@ const ready = computed(() =>
   questions.value.every((_, i) => (selected[i]?.length || 0) > 0 || (notes[i] || '').trim() !== ''),
 )
 
+/**
+ * The shortcut hint left of the Submit button: the ACTION plus the keys
+ * ("提交（Ctrl+Enter）"). It is localized and spelled out in words, matching
+ * the entry in the shortcut help panel — the same chord with no action word
+ * leaves the reader to guess what it does.
+ */
+const submitHint = computed(() =>
+  t('tool.askUser.submitHint', { key: isMacDesktopUA ? 'Cmd+Enter' : 'Ctrl+Enter' }),
+)
+
+/**
+ * Ctrl/Cmd+Enter submits. The listener sits on the card root, so it fires only
+ * for keys pressed while focus is inside THIS card — the message stream and the
+ * tool detail drawer can show several answerable cards at once, and a page-wide
+ * listener would have to guess which one was meant. (The dialog host answers
+ * the chord at window level instead, because there focus sits on the overlay:
+ * see CardDialogOverlay.)
+ */
+function onKeydown(e: KeyboardEvent): void {
+  if (e.defaultPrevented) return
+  if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return
+  if (e.isComposing) return
+  // Swallow the chord even when the card is not ready to submit: without this
+  // the key reaches the chat input behind the card and sends the message.
+  e.preventDefault()
+  void submit()
+}
+
 function toggle(qi: number, label: string, multi: boolean | undefined): void {
   if (!answerable.value) return
   const cur = selected[qi] || []
@@ -177,6 +216,21 @@ function toggle(qi: number, label: string, multi: boolean | undefined): void {
   } else {
     selected[qi] = cur.includes(label) ? [] : [label]
   }
+  keepFocusInCard()
+}
+
+/**
+ * Safari does not focus a <button> on click, so after a mouse pick focus can
+ * still sit on <body> and Ctrl/Cmd+Enter would never reach the card. Move focus
+ * onto the card itself (which is focusable via `tabindex="-1"`), and only when
+ * focus is nowhere inside it — keyboard users tabbing through the options keep
+ * their place. Deliberately not the note field: that opens the soft keyboard.
+ */
+function keepFocusInCard(): void {
+  const root = cardRef.value
+  if (!root) return
+  if (document.activeElement && root.contains(document.activeElement)) return
+  root.focus({ preventScroll: true })
 }
 
 async function submit(): Promise<void> {
@@ -206,6 +260,12 @@ async function submit(): Promise<void> {
     submitting.value = false
   }
 }
+
+// The dialog host answers the chord at window level (focus sits on its overlay,
+// not inside the card), so it needs to reach this one submit path. Exposed
+// rather than copied: the two paths must not drift, or the keyboard route would
+// leave the card looking answerable after a successful submit.
+defineExpose({ submit })
 </script>
 
 <style scoped>
@@ -430,6 +490,32 @@ async function submit(): Promise<void> {
 .ask-state {
   font-size: var(--font-size-sm);
   color: var(--text-secondary, inherit);
+}
+
+/* The shortcut hint parks against the left edge of the right-aligned row. */
+.ask-submit-hint {
+  margin-right: auto;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted, #999);
+}
+
+/* No physical keyboard on touch-primary devices — the hint would be noise. */
+@media (pointer: coarse) {
+  .ask-submit-hint {
+    display: none;
+  }
+}
+
+/* The card is programmatically focusable (`tabindex="-1"`) so the Ctrl/Cmd+Enter
+   shortcut survives a mouse pick; a focus ring for that would outline the whole
+   card. Show one only for real keyboard focus. */
+.ask-card:focus {
+  outline: none;
+}
+
+.ask-card:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ask-accent) 60%, transparent);
+  outline-offset: 2px;
 }
 
 /* Pill geometry and colours come from .fbtn (imported above); nothing to
