@@ -568,6 +568,11 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         // without waiting for the WebView to load and syncToNative() to fire.
         restoreBackgroundServiceIfNeeded();
 
+        // Connection manager: if this phone was paired as a device, reconnect
+        // its command channel (no-op when never paired). Pass the active server
+        // so a phone paired to a DIFFERENT server does not show online there.
+        DeviceChannel.startIfPaired(this, prefs.getString(KEY_SERVER_URL, ""));
+
         setupWebView();
 
         // Auto-connect if there's a saved URL (user has configured before).
@@ -1692,6 +1697,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         // language from a cookie scoped to this server URL, so KEY_SERVER_URL
         // must already be set for splash text to follow the in-app language.
         prefs.edit().putString(KEY_SERVER_URL, url).apply();
+        // Switching server: drop a channel that belongs to the previous server
+        // (and reconnect only if this one is the paired server).
+        DeviceChannel.onServerChanged(this, url);
         // Always mirror the active server's password into the tunnel's slot —
         // including an empty value, which clears a previous server's password
         // instead of letting the tunnel authenticate with the wrong one.
@@ -5032,6 +5040,105 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         }
 
         /**
+         * 连接管理：把本机登记为一个设备（配对码来自服务端）。
+         *
+         * 同步阻塞调用（网络往返最多 20 秒）。凭据只写进本机私有偏好
+         * （clawbench_device），不返回给页面；返回 {"ok":true,"deviceId":"…"}
+         * 或 {"ok":false,"error":"…"}。
+         */
+        @JavascriptInterface
+        public String devicePair(String code, String name) {
+            try {
+                String deviceId = DeviceChannel.pair(activity,
+                        activity.prefs.getString(KEY_SERVER_URL, ""), code, name);
+                return new org.json.JSONObject().put("ok", true).put("deviceId", deviceId).toString();
+            } catch (Exception e) {
+                try {
+                    return new org.json.JSONObject().put("ok", false)
+                            .put("error", e.getMessage() == null ? activity.userLangString(R.string.device_pair_failed) : e.getMessage()).toString();
+                } catch (org.json.JSONException ignored) {
+                    return "{\"ok\":false,\"error\":\"pair failed\"}";
+                }
+            }
+        }
+
+        /**
+         * 连接管理：异步配对（与 scanLanDevicesAsync 同一条理由——配对是
+         * 网络往返，最多 20 秒，不能在 JavaBridge 线程上等，那会连累所有 JS
+         * 桥调用）。立刻返回，配对结束后调
+         * `window.__clawbenchDevicePairResult(reqId, payload)`，payload 是
+         * {"ok":true,"deviceId":"…"} 或 {"ok":false,"error":"…"}。
+         */
+        @JavascriptInterface
+        public void devicePairAsync(String code, String name, String reqId) {
+            final String id = reqId == null ? "" : reqId;
+            final String pairCode = code == null ? "" : code;
+            final String pairName = name == null ? "" : name;
+            try {
+                new Thread(() -> {
+                    String payload;
+                    try {
+                        String deviceId = DeviceChannel.pair(activity,
+                                activity.prefs.getString(KEY_SERVER_URL, ""), pairCode, pairName);
+                        payload = new org.json.JSONObject().put("ok", true).put("deviceId", deviceId).toString();
+                    } catch (Exception e) {
+                        String msg = e.getMessage() == null
+                                ? activity.userLangString(R.string.device_pair_failed) : e.getMessage();
+                        try {
+                            payload = new org.json.JSONObject().put("ok", false).put("error", msg).toString();
+                        } catch (org.json.JSONException ignored) {
+                            payload = "{\"ok\":false,\"error\":\"pair failed\"}";
+                        }
+                    }
+                    postDevicePairResult(id, payload);
+                }, "device-pair").start();
+            } catch (RuntimeException | Error e) {
+                postDevicePairResult(id, "{\"ok\":false,\"error\":\"pair failed\"}");
+            }
+        }
+
+        private void postDevicePairResult(String id, String payload) {
+            activity.runOnUiThread(() -> {
+                try {
+                    android.webkit.WebView wv = activity.webView;
+                    if (wv != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                        wv.evaluateJavascript(
+                                "window.__clawbenchDevicePairResult && window.__clawbenchDevicePairResult("
+                                        + org.json.JSONObject.quote(id) + "," + payload + ")", null);
+                    }
+                } catch (Exception e) {
+                    AppLog.d(TAG, "devicePairAsync: callback failed", e);
+                }
+            });
+        }
+
+        /** 连接管理：本机是否已配对及其设备 ID；未配对返回 null。 */
+        @JavascriptInterface
+        public String deviceStatus() {
+            if (!DeviceChannel.isPaired(activity)) return null;
+            try {
+                return new org.json.JSONObject()
+                        .put("deviceId", DeviceChannel.deviceId(activity))
+                        .put("connected", DeviceChannel.isConnected())
+                        .toString();
+            } catch (org.json.JSONException e) {
+                return null;
+            }
+        }
+
+        /** 连接管理：解除本机配对（服务端那条设备记录要在 ClawBench 里撤销）。 */
+        @JavascriptInterface
+        public void deviceUnpair() {
+            DeviceChannel.unpair(activity);
+        }
+
+        /** 连接管理：重新连接设备命令通道（只连当前激活的服务端）。 */
+        @JavascriptInterface
+        public void deviceReconnect() {
+            DeviceChannel.onServerChanged(activity, activity.prefs.getString(KEY_SERVER_URL, ""));
+        }
+
+        /**
          * 局域网扫描：列本机可扫描的网卡（网段下拉用）。
          * 只在本地读网卡列表，不联网，可以同步返回。
          * 返回 {"interfaces":[{name, ip, cidr, default}]}。
@@ -5052,7 +5159,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         public void scanLanDevicesAsync(String cidr, String reqId) {
             final String id = reqId == null ? "" : reqId;
             if (!LanScan.tryBeginScan()) {
-                postLanScanResult(id, LanScan.busyScanJson());
+                postLanScanResult(id, LanScan.busyScanJson(activity.userLangString(R.string.lan_scan_busy)));
                 return;
             }
             final String target = cidr == null ? "" : cidr;
@@ -6105,6 +6212,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                 // The tunnel may still be holding the deleted server's password
                 // in memory; clear it so a running service cannot keep using it.
                 BackgroundService.setPassword(this, "");
+                // The device channel belongs to the server it was paired with: a
+                // deleted active server must not keep answering commands.
+                DeviceChannel.onServerChanged(this, "");
             }
             editor.apply();
         } catch (Exception e) {

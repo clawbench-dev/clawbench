@@ -196,4 +196,10 @@
     <string name="selection_action_comment">讨论</string>
     <string name="selection_action_search_file">搜索文件</string>
     <string name="selection_action_translate">翻译</string>
+    <!-- 连接管理设备通道 -->
+    <string name="device_pair_no_server">没有服务器地址</string>
+    <string name="device_pair_empty_code">配对码为空</string>
+    <string name="device_pair_rejected">配对码无效或已过期（HTTP %1$d）</string>
+    <string name="device_pair_failed">配对失败</string>
+    <string name="lan_scan_busy">已有局域网扫描正在进行，请稍后再试</string>
 </resources>

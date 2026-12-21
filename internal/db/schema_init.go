@@ -1205,6 +1205,13 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create tables: %w", err)
 	}
 
+	// Unified connection manager: persistent networks, device identities and
+	// project-scoped services. Kept separate from forwarded_ports so the legacy
+	// global mapping contract is not silently reinterpreted as device-owned.
+	if _, err := store.WriteExec(dbschema.DeviceNetworkDDL); err != nil {
+		return fmt.Errorf("failed to create connection device tables: %w", err)
+	}
+
 	// Forge repo bindings (GitHub / GitLab). Defined in project_forges.go as a
 	// constant so tests share one source of truth for the schema.
 	if _, err := store.WriteExec(dbschema.ProjectForgesDDL); err != nil {
@@ -2190,6 +2197,14 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// does not carry — running first would lose every queued message.
 	if err := rebuildChatHistoryRoleCheckIfNeeded(); err != nil {
 		return fmt.Errorf("failed to rebuild chat_history role CHECK: %w", err)
+	}
+
+	// Migrate: widen device_connection_events' action CHECK to allow the two
+	// command-channel audit actions ('connect' / 'disconnect'). Same
+	// rebuild-in-place procedure as chat_history's role CHECK above; there is no
+	// FK pointing at this table, so only the CHECK changes.
+	if err := widenDeviceConnectionEventsCheckIfNeeded(); err != nil {
+		return fmt.Errorf("failed to widen device_connection_events action CHECK: %w", err)
 	}
 
 	// Clean up orphaned streaming messages from previous crashes/restarts.
@@ -3922,5 +3937,147 @@ func ensureMailTranslationBodyHTML() error {
 	); err != nil {
 		return fmt.Errorf("failed to add mail_translations.body_html column: %w", err)
 	}
+	return nil
+}
+
+// deviceConnectionEventsCheckDDL is the rebuilt device_connection_events
+// table: identical to the production CREATE TABLE except the widened action
+// CHECK (it gains 'connect' and 'disconnect' for command-channel up/down
+// audit). SQLite cannot ALTER a CHECK, so the table is rebuilt.
+const deviceConnectionEventsCheckDDL = `
+	CREATE TABLE device_connection_events_new (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL DEFAULT 0,
+		device_id TEXT NOT NULL DEFAULT '',
+		service_id TEXT NOT NULL DEFAULT '',
+		action TEXT NOT NULL CHECK (action IN ('probe', 'scan', 'pair', 'revoke', 'connect', 'disconnect', 'stream')),
+		actor TEXT NOT NULL DEFAULT '',
+		ok INTEGER NOT NULL DEFAULT 0,
+		detail TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`
+
+// deviceConnectionEventsIndexes recreates the audit table's indexes after the
+// rebuild (DROP TABLE takes them with it).
+var deviceConnectionEventsIndexes = []string{
+	"CREATE INDEX IF NOT EXISTS idx_device_connection_events_device ON device_connection_events(device_id, created_at)",
+	"CREATE INDEX IF NOT EXISTS idx_device_connection_events_project ON device_connection_events(project_id, created_at)",
+}
+
+// widenDeviceConnectionEventsCheckIfNeeded allows the two command-channel
+// audit actions ('connect' / 'disconnect') in device_connection_events.
+//
+// Fresh installs get the widened CHECK straight from the DDL. An install that
+// already created the table with the four-action CHECK is rebuilt atomically
+// (CREATE new → INSERT SELECT → DROP → RENAME) on a pinned connection with
+// foreign_keys=OFF, the same procedure rebuildChatHistoryRoleCheckIfNeeded uses
+// (there is no FK pointing at this table, but toggling keeps the procedure
+// uniform). Idempotent: skips when the stored DDL already names 'connect'.
+func widenDeviceConnectionEventsCheckIfNeeded() error {
+	if !store.DBReady() {
+		return nil
+	}
+	var ddl string
+	err := store.ReadDB().QueryRow(
+		"SELECT sql FROM sqlite_master WHERE type='table' AND name='device_connection_events'",
+	).Scan(&ddl)
+	if err == sql.ErrNoRows {
+		return nil // fresh DB: the CREATE TABLE above already has the wide CHECK
+	}
+	if err != nil {
+		return fmt.Errorf("read device_connection_events DDL: %w", err)
+	}
+	if strings.Contains(ddl, "'stream'") {
+		return nil
+	}
+
+	var rowsBefore int
+	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM device_connection_events").Scan(&rowsBefore); err != nil {
+		return fmt.Errorf("count device_connection_events rows: %w", err)
+	}
+	// Remember the AUTOINCREMENT high-water mark. DROP + RENAME rebuilds the
+	// table and sqlite_sequence falls back to max(id) — if the retention
+	// cleaner already deleted the newest rows, the next INSERT would reuse an
+	// id that was handed out before (breaking "id order == insert order" and
+	// the AUTOINCREMENT contract). A missing row means the table was never
+	// inserted into, so there is nothing to restore.
+	var seqBefore int64 = -1
+	if err := store.ReadDB().QueryRow(
+		"SELECT seq FROM sqlite_sequence WHERE name = 'device_connection_events'",
+	).Scan(&seqBefore); err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("read device_connection_events sequence: %w", err)
+	}
+
+	ctx := context.Background()
+	store.WriteLock()
+	conn, err := store.WriteDBRaw().Conn(ctx)
+	if err != nil {
+		store.WriteUnlock()
+		return fmt.Errorf("acquire write connection for device_connection_events rebuild: %w", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(ctx, "PRAGMA foreign_keys=ON")
+		_ = conn.Close()
+		store.WriteUnlock()
+	}()
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		return fmt.Errorf("disable foreign keys for device_connection_events rebuild: %w", err)
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin device_connection_events rebuild: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, deviceConnectionEventsCheckDDL); err != nil {
+		return fmt.Errorf("create device_connection_events_new: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO device_connection_events_new
+			(id, project_id, device_id, service_id, action, actor, ok, detail, created_at)
+		 SELECT id, project_id, device_id, service_id, action, actor, ok, detail, created_at
+		 FROM device_connection_events`); err != nil {
+		return fmt.Errorf("copy device_connection_events rows: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DROP TABLE device_connection_events"); err != nil {
+		return fmt.Errorf("drop device_connection_events: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "ALTER TABLE device_connection_events_new RENAME TO device_connection_events"); err != nil {
+		return fmt.Errorf("rename device_connection_events_new: %w", err)
+	}
+	for _, stmt := range deviceConnectionEventsIndexes {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("recreate device_connection_events index: %w", err)
+		}
+	}
+	// Restore the high-water mark inside the same transaction: the RENAME
+	// already recreated the sqlite_sequence row for the new table, so update it
+	// (or insert it if the copy left the table empty and no row exists).
+	if seqBefore >= 0 {
+		res, err := tx.ExecContext(ctx,
+			"UPDATE sqlite_sequence SET seq = ? WHERE name = 'device_connection_events'", seqBefore)
+		if err != nil {
+			return fmt.Errorf("restore device_connection_events sequence: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := tx.ExecContext(ctx,
+				"INSERT INTO sqlite_sequence(name, seq) VALUES('device_connection_events', ?)", seqBefore); err != nil {
+				return fmt.Errorf("insert device_connection_events sequence: %w", err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit device_connection_events rebuild: %w", err)
+	}
+
+	var rowsAfter int
+	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM device_connection_events").Scan(&rowsAfter); err != nil {
+		return fmt.Errorf("verify device_connection_events row count: %w", err)
+	}
+	if rowsAfter != rowsBefore {
+		return fmt.Errorf("device_connection_events rebuild lost rows: before=%d after=%d", rowsBefore, rowsAfter)
+	}
+	slog.Info("rebuilt device_connection_events to allow connect/disconnect", slog.Int("rows", rowsAfter))
 	return nil
 }

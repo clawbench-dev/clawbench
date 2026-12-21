@@ -355,6 +355,11 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   // 局域网扫描：列网卡（网段下拉）与扫一个网段。
   listLanInterfaces: () => invoke('native:list-lan-interfaces'),
   scanLanDevices: (cidr: string) => invoke('native:scan-lan', cidr),
+  // 连接管理：把本机登记为设备（一次性配对码）、查状态、解除配对。
+  devicePair: (code: string, name: string) => invoke('native:device-pair', code, name),
+  deviceStatus: () => invoke('native:device-status'),
+  deviceUnpair: () => invoke('native:device-unpair'),
+  deviceReconnect: () => invoke('native:device-reconnect'),
   downloadFile: (path: string) => invoke('native:download-file', path),
   downloadFileWithProgress: (path: string, fileName: string, downloadId: number) =>
     invoke('native:download-file-with-progress', path, fileName, downloadId),

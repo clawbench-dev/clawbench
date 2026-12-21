@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { lanScanLabels } from './labels'
 import {
   PROBE_PORTS,
   NON_HTTP_PORTS,
@@ -20,6 +21,11 @@ import {
 // 与 browserWiring / certificateWiring 同一套定位：测试由 vitest 在 desktop/ 下跑，
 // __dirname 是 src/main，往上三层就是仓库根。
 const repoRoot = path.resolve(__dirname, '../../..')
+
+// 扫描的错误提示随宿主语言走（labels.lanScanLabels）：同一句话在中文/英文下表
+// 述不同。测试不绑某一种语言，按系统 locale 取当前生效的那一份来断言。
+const LANG = (process.env.LANG || '').toLowerCase()
+const T = lanScanLabels(LANG.startsWith('zh') ? 'zh' : 'en')
 
 function corpusPorts(): number[] {
   const file = path.join(repoRoot, 'internal/lanscan/testdata/ports_corpus.json')
@@ -145,15 +151,15 @@ describe('resolveScanCidr', () => {
 
   it('不是本机网卡的网段被拒', () => {
     // 这条规则是「不能拿它当扫别人内网的工具」的落点。
-    expect(() => resolveScanCidr('8.8.8.0/24', list)).toThrow(/不是这台设备的网卡网段/)
+    expect(() => resolveScanCidr('8.8.8.0/24', list)).toThrow(/8\.8\.8\.0\/24/)
   })
 
   it('格式不对被拒', () => {
-    expect(() => resolveScanCidr('nope', list)).toThrow(/网段格式不对/)
+    expect(() => resolveScanCidr('nope', list)).toThrow(T.invalidSubnet.replace('{cidr}', 'nope'))
   })
 
   it('没有网卡时报清楚', () => {
-    expect(() => resolveScanCidr('', [])).toThrow(/没有可扫描的网卡/)
+    expect(() => resolveScanCidr('', [])).toThrow(T.noInterface)
   })
 })
 
@@ -228,7 +234,7 @@ describe('scanHosts', () => {
       probe: async () => false,
     }, interfaces)
     await expect(scanLan('192.168.1.0/24', { dial: async () => false, probe: async () => false }, interfaces))
-      .rejects.toThrow('已有局域网扫描正在进行')
+      .rejects.toThrow(T.busy)
     unblock()
     await expect(first).resolves.toMatchObject({ scanned: 254 })
     await expect(scanLan('192.168.1.0/24', { dial: async () => false, probe: async () => false }, interfaces))

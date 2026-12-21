@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"clawbench/internal/lanscan"
 	"clawbench/internal/model"
@@ -254,10 +255,17 @@ func ServeProxyLanScan(w http.ResponseWriter, r *http.Request) {
 	case "server":
 		res, err := lanscan.Scan(r.Context(), req.CIDR)
 		if errors.Is(err, lanscan.ErrScanInProgress) {
-			writeLocalizedError(w, r, model.NewAppError(http.StatusConflict, err.Error(), err))
+			writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanInProgress")
 			return
 		}
 		if err != nil {
+			// lanscan's own error text is neutral English; map the known ones to
+			// the locale table instead of handing the English sentence to a
+			// Chinese UI (unknown text is passed through, never hidden).
+			if key := lanScanErrorKey(err); key != "" {
+				writeLocalizedErrorf(w, r, http.StatusBadRequest, key, map[string]any{"CIDR": lanScanErrorCIDR(err)})
+				return
+			}
 			writeLocalizedError(w, r, model.NewAppError(http.StatusBadRequest, err.Error(), err))
 			return
 		}
@@ -289,9 +297,48 @@ func writeLanScanError(w http.ResponseWriter, r *http.Request, err error) {
 		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanShuttingDown")
 	default:
 		// 客户端自己报的原因（比如「这台设备没有可扫描的网段」）：原样转达，
-		// 别吞掉——那是唯一能说明到底哪一步不对的信息。
+		// 别吞掉——那是唯一能说明到底哪一步不对的信息。已知的 lanscan 英文
+		// 文本先映射到语言表。
+		if key := lanScanErrorKey(err); key != "" {
+			writeLocalizedErrorf(w, r, http.StatusConflict, key, map[string]any{"CIDR": lanScanErrorCIDR(err)})
+			return
+		}
 		writeLocalizedError(w, r, model.NewAppError(http.StatusConflict, err.Error(), err))
 	}
+}
+
+// lanScanErrorCIDR pulls the subnet out of a lanscan error message so the
+// localized text can still name it (the raw message carries it; the locale
+// string would otherwise lose which subnet was refused).
+func lanScanErrorCIDR(err error) string {
+	msg := err.Error()
+	for _, field := range strings.Fields(msg) {
+		if strings.Contains(field, "/") || strings.Count(field, ".") == 3 {
+			return strings.TrimRight(field, ":,")
+		}
+	}
+	return ""
+}
+
+// lanScanErrorKey maps a lanscan error to its locale key ("" when unknown, so
+// the caller can pass the original text through).
+func lanScanErrorKey(err error) string {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "no scannable network interface"):
+		return "LanScanNoInterface"
+	// The server's own lanscan says "this machine's"; the desktop and Android
+	// clients say "this device's" — both come back through this mapper.
+	case strings.Contains(msg, "interface subnets"):
+		return "LanScanForeignSubnet"
+	case strings.Contains(msg, "invalid subnet"):
+		return "LanScanInvalidSubnet"
+	case strings.Contains(msg, "only ipv4 subnets"):
+		return "LanScanOnlyIPv4"
+	case strings.Contains(msg, "a lan scan is already running"):
+		return "LanScanInProgress"
+	}
+	return ""
 }
 
 // ServeProxyLanScanResult 让客户端把扫完的结果交回来。

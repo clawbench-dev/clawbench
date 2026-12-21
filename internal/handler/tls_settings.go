@@ -8,7 +8,9 @@
 package handler
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"net"
 	"net/http"
@@ -50,6 +52,10 @@ type tlsStatusResponse struct {
 	// RestartRequired is set by the generate endpoint: the listener is created
 	// at startup, so a new certificate only takes effect after a restart.
 	RestartRequired bool `json:"restartRequired,omitempty"`
+	// Fingerprint is the SHA-256 fingerprint of the leaf certificate (uppercase
+	// hex, colon-separated). A connector operator compares this with what the
+	// connector prints on first pairing before pinning the certificate.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // ServeTLSStatus handles GET /api/config/tls.
@@ -170,11 +176,27 @@ func buildTLSStatus(r *http.Request) tlsStatusResponse {
 	resp.Expired = now.After(leaf.NotAfter)
 	resp.NotYetValid = now.Before(leaf.NotBefore)
 	resp.NotAfter = leaf.NotAfter.Format(time.RFC3339)
+	resp.Fingerprint = certFingerprint(leaf)
 	for _, ip := range leaf.IPAddresses {
 		resp.Hosts = append(resp.Hosts, ip.String())
 	}
 	resp.Hosts = append(resp.Hosts, leaf.DNSNames...)
 	return resp
+}
+
+// certFingerprint formats the SHA-256 fingerprint of a leaf certificate as
+// colon-separated uppercase hex (the conventional form users compare).
+func certFingerprint(leaf *x509.Certificate) string {
+	if leaf == nil {
+		return ""
+	}
+	sum := sha256.Sum256(leaf.Raw)
+	hexStr := strings.ToUpper(hex.EncodeToString(sum[:]))
+	parts := make([]string, 0, len(hexStr)/2)
+	for i := 0; i+2 <= len(hexStr); i += 2 {
+		parts = append(parts, hexStr[i:i+2])
+	}
+	return strings.Join(parts, ":")
 }
 
 // httpsURLFor builds the TLS address of this server from the request.

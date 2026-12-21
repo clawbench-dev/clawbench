@@ -37,6 +37,7 @@ import (
 	"clawbench/internal/cfgwrite"
 	"clawbench/internal/cli"
 	"clawbench/internal/confirm"
+	"clawbench/internal/deviceaccess"
 	"clawbench/internal/filewatch"
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
@@ -1551,6 +1552,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			// Throttled internally to a few times a day; reads the current
 			// retention rule on every call.
 			_, _ = service.MaybeCleanupTaskExecutions()
+			// Connection-manager audit rows past the retention window; throttled
+			// to once every six hours inside the call.
+			if _, err := deviceaccess.MaybePruneConnectionEvents(); err != nil {
+				slog.Warn("connection audit retention cleanup failed", "error", err)
+			}
 		}
 	}()
 
@@ -2284,6 +2290,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// is a no-op (closeOnce).
 		releaseSSHPortOnShutdown()
 		lanscan.Default().Close()
+		// Wake every device-broker waiter (probe/scan/stream handshakes) now,
+		// not at the HTTP drain timeout: a shutdown must not leave a request
+		// hanging on a device channel that is about to die with the process.
+		deviceaccess.DefaultBroker().Close()
 		// Release the embedded meeting TCP relay listener as well: it is
 		// normally bound only while a meeting is in progress, but a restart
 		// while one is running must not leave the port held by the outgoing

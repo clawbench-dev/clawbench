@@ -13,6 +13,8 @@
 import os from 'node:os'
 import net from 'node:net'
 import tls from 'node:tls'
+import { lanScanLabels } from './labels'
+import { getStore } from './store'
 
 /** 一条 TCP 探测的连接超时。 */
 const DIAL_TIMEOUT_MS = 300
@@ -219,6 +221,30 @@ export function listLanInterfaces(): LanInterface[] {
 }
 
 /**
+ * The LAN scan labels for the language the shell renders in. `scanLan` and
+ * `resolveScanCidr` are also called from unit tests that never boot Electron,
+ * so an uninitialised store falls back to the default (English) wording
+ * instead of throwing; the real main process always has a store by the time a
+ * scan runs.
+ */
+function currentLanScanLabels() {
+  let language = ''
+  try {
+    language = getStore().get('language') ?? ''
+  } catch {
+    language = ''
+  }
+  if (!language) {
+    try {
+      language = process.env.LANG || ''
+    } catch {
+      language = ''
+    }
+  }
+  return lanScanLabels(language)
+}
+
+/**
  * 校验要扫的网段是不是本机某张网卡的网段。
  *
  * 空串 = 自动选中的那张。只允许本机网卡所在网段：这个东西很容易被当成
@@ -226,15 +252,16 @@ export function listLanInterfaces(): LanInterface[] {
  */
 export function resolveScanCidr(cidr: string, interfaces?: LanInterface[]): string {
   const list = interfaces ?? listLanInterfaces()
+  const t = currentLanScanLabels()
   if (!cidr.trim()) {
     const def = list.find((i) => i.default)
-    if (!def) throw new Error('这台设备上没有可扫描的网卡')
+    if (!def) throw new Error(t.noInterface)
     return def.cidr
   }
   const want = normalizeCidr(cidr)
-  if (!want) throw new Error(`网段格式不对（要写成 192.168.1.0/24 这样）：${cidr}`)
+  if (!want) throw new Error(t.invalidSubnet.replace('{cidr}', cidr))
   if (!list.some((i) => i.cidr === want)) {
-    throw new Error(`网段 ${cidr} 不是这台设备的网卡网段`)
+    throw new Error(t.foreignSubnet.replace('{cidr}', cidr))
   }
   return want
 }
@@ -355,7 +382,7 @@ export async function scanLan(
   deps: { dial: DialFn; probe: ProbeFn } = { dial: dialTcp, probe: probeTls },
   interfaces: LanInterface[] = listLanInterfaces(),
 ): Promise<LanScanResult> {
-  if (scanActive) throw new Error('已有局域网扫描正在进行，请稍后再试')
+  if (scanActive) throw new Error(currentLanScanLabels().busy)
   scanActive = true
   try {
     const subnet = resolveScanCidr(cidr, interfaces)

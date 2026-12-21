@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **65 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **69 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -1153,15 +1153,80 @@ Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_
 
 索引 `idx_ssh_connections_name (name)`。详见[终端](features/terminal.md)与 `docs/plans/2026-12-21-ssh-terminal-anywhere-design.md`。
 
+### device_networks（连接管理网络）
+
+连接管理器里的一个网络出口（办公室、云上 VPC…）。安装实例全局，不属于任何项目。定义在 `internal/dbschema/schema.go` 的 `DeviceNetworkDDL`。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 网络 id（服务端随机生成） |
+| name | TEXT | NOT NULL | — | 显示名 |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
+
+### connection_devices（连接管理设备）
+
+稳定设备身份（桌面 / 手机客户端或独立连接器）。`id` 由服务端随机生成，**不是** WebSocket `client_id`；`credential_hash` 只存一次性颁发凭据的 SHA-256，明文只在颁发时返回一次。在线状态由进程内 `deviceaccess.Broker` 的活动命令通道决定，`last_seen_at` 只记录最近联系。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 稳定设备 id |
+| network_id | TEXT | NOT NULL，FK → device_networks.id ON DELETE CASCADE | — | 所属网络 |
+| name | TEXT | NOT NULL | — | 显示名 |
+| kind | TEXT | NOT NULL，CHECK (kind IN ('native','connector')) | — | 客户端设备 / 连接器 |
+| platform | TEXT | NOT NULL | `''` | 平台标识（如 `linux-amd64`） |
+| capabilities | TEXT | NOT NULL | `'[]'` | 能力位 JSON 数组（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream`） |
+| credential_hash | TEXT | NOT NULL | `''` | 凭据 SHA-256（不返回给界面/日志） |
+| generation | INTEGER | NOT NULL | `1` | 撤销时加一，旧代次立即失效 |
+| revoked | INTEGER | NOT NULL | `0` | 1 = 已撤销 |
+| last_seen_at | DATETIME | | NULL | 最近联系时间 |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
+
+### device_services（设备服务）
+
+某台设备上的一个可访问目标（当前只有 SSH）。**按项目隔离**：`project_id` 是逻辑关联（无 DB 外键，`project_id=0` 哨兵需可表示），`device_id` 是数据库外键。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 服务 id |
+| project_id | INTEGER | NOT NULL | — | 所属项目（逻辑关联 projects.id，无外键） |
+| device_id | TEXT | NOT NULL，FK → connection_devices.id ON DELETE CASCADE | — | 所属设备 |
+| name | TEXT | NOT NULL | — | 显示名 |
+| host | TEXT | NOT NULL | — | 目标主机或 IP |
+| port | INTEGER | NOT NULL，CHECK (port BETWEEN 1 AND 65535) | — | 目标端口 |
+| protocol | TEXT | NOT NULL，CHECK (protocol = 'ssh') | — | 协议（一期只允许 ssh） |
+| enabled | INTEGER | NOT NULL | `1` | 是否启用 |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
+
+### device_connection_events（连接管理审计）
+
+连接管理里被审计的动作：`probe`（设备 TCP 可达性测试）、`scan`（设备局域网扫描）、`pair`（配对登记）、`revoke`（撤销设备）、`connect` / `disconnect`（设备命令通道建立/关闭，即设备上下线）、`stream`（经设备打开一条到已登记服务的数据流）。只记元数据——操作者、设备、服务、动作、结果、时间与一句原因/计数，**不记录任何连接内容**。`project_id=0` 是安装实例级事件（配对、扫描、上下线），查询某项目时一并返回。超过 365 天的行由 `deviceaccess.PruneConnectionEvents` 清掉。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | 自增 id |
+| project_id | INTEGER | NOT NULL | `0` | 所属项目；0 = 安装实例级（逻辑关联，无外键） |
+| device_id | TEXT | NOT NULL | `''` | 涉及的设备（逻辑关联，无外键，设备删了审计仍在） |
+| service_id | TEXT | NOT NULL | `''` | 涉及的服务（可空串） |
+| action | TEXT | NOT NULL，CHECK (action IN ('probe','scan','pair','revoke','connect','disconnect','stream')) | — | 动作 |
+| actor | TEXT | NOT NULL | `''` | `user` / `mcp` / `device` |
+| ok | INTEGER | NOT NULL | `0` | 是否成功 |
+| detail | TEXT | NOT NULL | `''` | 一句原因或计数（≤500 字） |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 时间 |
+
 ## 外键级联汇总
 
-**数据库外键只有四条**（`PRAGMA foreign_keys=ON` 生效）：
+**数据库外键只有六条**（`PRAGMA foreign_keys=ON` 生效）：
 
 | 子表列 | 父表 | ON DELETE | 类型 |
 |---|---|---|---|
 | chat_tool_calls.message_id | chat_history.id | CASCADE | 数据库外键 |
 | chat_thinking.message_id | chat_history.id | CASCADE | 数据库外键 |
 | session_tag_links.tag_id | session_tags.id | CASCADE | 数据库外键 |
+| connection_devices.network_id | device_networks.id | CASCADE | 数据库外键 |
+| device_services.device_id | connection_devices.id | CASCADE | 数据库外键 |
 | ~~agent_api_keys.agent_id~~ | ~~agents.id~~ | ~~CASCADE~~ | **已删除**（见下） |
 
 其余全部是逻辑关联，靠应用层按固定顺序显式删除：

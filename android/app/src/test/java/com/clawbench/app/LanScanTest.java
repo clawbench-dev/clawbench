@@ -181,7 +181,7 @@ public class LanScanTest {
             LanScan.resolveScanCidr("", new ArrayList<>());
             fail("没有网卡时要报清楚");
         } catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage().contains("没有可扫描的网卡"));
+            assertTrue(expected.getMessage().contains("no scannable network interface"));
         }
     }
 

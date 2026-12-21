@@ -24,6 +24,7 @@ import { FilePickerService } from '../services/FilePickerService';
 import { ShareImportService } from '../services/ShareImportService';
 import { TunnelService } from '../services/TunnelService';
 import { LanScanService } from '../services/LanScanService';
+import { DeviceChannelService } from '../services/DeviceChannelService';
 
 interface BridgeRequest {
   id: number;
@@ -91,6 +92,7 @@ struct Index {
   private shareDialog: boolean = false;
   private tunnels?: TunnelService;
   private lanScan: LanScanService = new LanScanService();
+  private deviceChannel: DeviceChannelService = new DeviceChannelService();
 
   aboutToAppear(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
@@ -111,6 +113,7 @@ struct Index {
     this.webDownloads = undefined;
     this.downloadDelegate = undefined;
     this.notifications.destroy();
+    this.deviceChannel.stop();
     this.tunnels?.shutdown();
     this.activePassword = '';
     this.notificationEpoch++;
@@ -151,6 +154,7 @@ struct Index {
       });
       await this.notifications.init(this.context());
       this.notifications.setForeground(this.foreground);
+      await this.deviceChannel.init(this.context());
       this.tunnels = new TunnelService(this.context(), async (origin: string): Promise<string> => {
         if (origin !== this.activeUrl || !this.showWeb) {
           throw new Error('Tunnel server changed');
@@ -438,6 +442,7 @@ struct Index {
         '\n' + new util.TextDecoder().decodeWithStream(selectionMenu) +
         '\n' + new util.TextDecoder().decodeWithStream(chatKeyboard);
       this.activeUrl = address;
+      await this.deviceChannel.startIfPaired(address);
       this.loginTargetUrl = address;
       this.activePassword = password;
       await this.notifications.bind(address, this.store.language, this.foreground);
@@ -636,6 +641,11 @@ struct Index {
       this.controller.setDownloadDelegate(delegate);
     }
     this.logger = new NativeLogService(this.activeUrl, [this.activePassword]);
+    // Let the device channel write into the same client log (it had an empty
+    // logger stub, so its connect/error lines were silently dropped).
+    DeviceChannelService.setLogSink((level: string, tag: string, message: string) => {
+      this.logger?.log(level, tag, message);
+    });
     ports[0].onMessageEvent((message: webview.WebMessage) => {
       if (typeof message !== 'string' || message.length > 12 * 1024 * 1024 ||
           generation !== this.connectionId || document !== this.documentId) {
@@ -765,6 +775,9 @@ struct Index {
           if (current()) {
             await this.store.remove(url, this.ignoreSavedCredentials);
             clearServerCookies(url);
+            // The device channel belongs to the server it was paired with: a
+            // deleted active server must not keep answering commands.
+            if (this.activeUrl === url) this.deviceChannel.stop();
           }
         });
         this.credentialQueue = remove;
@@ -939,6 +952,23 @@ struct Index {
         return JSON.stringify(await this.lanScan.listInterfaces());
       case 'scanLanDevices':
         return JSON.stringify(await this.lanScan.scan(arg(0)));
+      case 'devicePair': {
+        const deviceId = await this.deviceChannel.pair(this.activeUrl, arg(0), arg(1));
+        return JSON.stringify({ ok: true, deviceId });
+      }
+      case 'deviceStatus': {
+        const deviceId = await this.deviceChannel.deviceId();
+        if (!deviceId) return JSON.stringify(null);
+        return JSON.stringify({ deviceId, connected: this.deviceChannel.isConnected() });
+      }
+      case 'deviceUnpair':
+        await this.deviceChannel.unpair();
+        break;
+      case 'deviceReconnect':
+        // Pass the active server so the reconnect still honours "only talk to
+        // the paired server" (an argument-less call would bypass the check).
+        this.deviceChannel.restart(this.activeUrl);
+        break;
       case 'getPendingNavigation':
         return JSON.stringify(this.notifications.takePendingNavigation());
       case 'openSession':

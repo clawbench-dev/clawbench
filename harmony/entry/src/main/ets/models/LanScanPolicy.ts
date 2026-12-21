@@ -187,13 +187,13 @@ export function markDefault(list: LanInterface[]): void {
 export function resolveScanCidr(cidr: string, interfaces: LanInterface[]): string {
   if (!(cidr ?? '').trim()) {
     const def = interfaces.find(item => item.default);
-    if (!def) throw new Error('这台设备上没有可扫描的网卡');
+    if (!def) throw new Error('no scannable network interface on this device');
     return def.cidr;
   }
   const want = normalizeCidr(cidr);
-  if (!want) throw new Error(`网段格式不对（要写成 192.168.1.0/24 这样）：${cidr}`);
+  if (!want) throw new Error(`invalid subnet (expected something like 192.168.1.0/24): ${cidr}`);
   if (!interfaces.some(item => item.cidr === want)) {
-    throw new Error(`网段 ${cidr} 不是这台设备的网卡网段`);
+    throw new Error(`subnet ${cidr} is not one of this device's interface subnets`);
   }
   return want;
 }
@@ -282,7 +282,7 @@ let activeScan = false;
 export async function scanLan(
   cidr: string, interfaces: LanInterface[], options: ScanOptions
 ): Promise<LanScanResult> {
-  if (activeScan) throw new Error('已有局域网扫描正在进行，请稍后再试');
+  if (activeScan) throw new Error('a LAN scan is already running, try again later');
   activeScan = true;
   try {
     const subnet = resolveScanCidr(cidr, interfaces);

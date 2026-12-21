@@ -668,6 +668,22 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/proxy/lan-scan", ServeProxyLanScan)
 	register("/api/proxy/lan-scan-result", ServeProxyLanScanResult)
 	register("/api/proxy/lan-interfaces", ServeProxyLanInterfaces)
+	// Device-centred connection manager resources. Services are scoped to the
+	// current project; device identities and networks are installation-wide.
+	register("/api/connections/networks", ServeConnectionNetworks)
+	register("/api/connections/devices", ServeConnectionDevices)
+	registerRaw("/api/connections/device/heartbeat", ServeConnectionDeviceHeartbeat)
+	registerRaw("/api/connections/device/ws", ServeConnectionDeviceWS)
+	register("/api/connections/services", ServeConnectionServices)
+	register("/api/connections/test", ServeConnectionTest)
+	register("/api/connections/scan", ServeConnectionScan)
+	register("/api/connections/stream", ServeConnectionStream)
+	register("/api/connections/events", ServeConnectionEvents)
+	register("/api/connections/pairing-codes", ServeConnectionPairingCode)
+	registerPublic("/api/connections/pair", ServeConnectionPair)
+	registerPublic("/api/connections/connector/release", ServeConnectorRelease)
+	registerPublic("/api/connections/connector/download", ServeConnectorDownload)
+	registerPublic("/connector/", ServeConnectorDownloadPage)
 	// CORS proxy for Swagger UI "Try it out" — forwards API requests to avoid CORS issues
 	register("/api/openapi-proxy", proxy.ServeCORSProxy)
 
