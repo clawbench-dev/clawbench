@@ -311,6 +311,8 @@ UNIQUE：`(message_id)`
 
 索引：`idx_harnesses_vendor(vendor)`
 
+`name` 在应用层保证唯一（设置列表与智能体的「跑在哪个 Harness」都只显示名字，重名就分不清）。改 `acp_command` 时该行的能力快照（`models`、`acp_*`、`acp_initialized`）会被清空：旧程序答出来的东西描述的是已经不在的命令。
+
 ### projects（项目注册表）
 
 项目目录到稳定整数 id 的唯一映射。所有项目作用域表存 `project_id` 而非路径，改名/移动目录只需对本表一条 UPDATE。

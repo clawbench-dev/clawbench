@@ -1212,7 +1212,7 @@ func TestServeAgentSubRoutes_NotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-func TestServeAgentRefreshModels_MethodNotAllowed(t *testing.T) {
+func TestHarnessRefreshModels_MethodNotAllowed(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	req := newRequest(t, http.MethodGet, "/api/harnesses/codebuddy/refresh-models", nil)
@@ -1222,7 +1222,7 @@ func TestServeAgentRefreshModels_MethodNotAllowed(t *testing.T) {
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
 
-func TestServeAgentRefreshModels_EmptyAgentID(t *testing.T) {
+func TestHarnessRefreshModels_EmptyHarnessID(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	req := newRequest(t, http.MethodPost, "/api/harnesses//refresh-models", nil)
@@ -1232,7 +1232,7 @@ func TestServeAgentRefreshModels_EmptyAgentID(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestServeAgentRefreshModels_InvalidAgentID(t *testing.T) {
+func TestHarnessRefreshModels_InvalidHarnessID(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Path with extra slashes: /api/agents/foo/bar/refresh-models
@@ -1243,22 +1243,29 @@ func TestServeAgentRefreshModels_InvalidAgentID(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestServeAgentRefreshModels_CLINotFound(t *testing.T) {
+// A harness whose vendor CLI is not installed answers CLINotFound (404), and
+// that is the ONLY answer this fixture may produce: discovery returns nothing
+// and the CLI probe fails, so the ModelDiscoveryFailed branch (500) would mean
+// the handler mis-classified a missing binary as a transient failure.
+func TestHarnessRefreshModels_CLINotFound(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Override discovery to return nil, simulating CLI not available
 	origDiscover := model.DiscoverWithDetail
 	model.DiscoverWithDetail = func(string) ([]model.AgentModel, string) { return nil, "" }
 	defer func() { model.DiscoverWithDetail = origDiscover }()
+	// …and pin the CLI probe: without this the assertion would depend on
+	// whether the test machine happens to have `claude` on PATH.
+	origCLI := model.CheckCLIExistsErr
+	model.CheckCLIExistsErr = func(string) error { return errors.New("not found") }
+	defer func() { model.CheckCLIExistsErr = origCLI }()
 
-	// Use claude agent (which has a model source) — CLI likely not on CI
 	req := newRequest(t, http.MethodPost, "/api/harnesses/claude/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeHarnessSubRoutes, req)
 
-	// Should be either 404 (CLINotFound) or 500 (ModelDiscoveryFailed)
-	assert.True(t, w.Code == http.StatusNotFound || w.Code == http.StatusInternalServerError,
-		"expected 404 or 500, got %d", w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "CLINotFound")
 }
 
 func TestAgentPatch_InvalidJSON(t *testing.T) {
@@ -1307,7 +1314,7 @@ func TestAgentPatch_PreferredModelEmptyString(t *testing.T) {
 	assert.Equal(t, "", model.Agents["codebuddy"].PreferredModel)
 }
 
-func TestServeAgentRefreshModels_SaveAgentDBError(t *testing.T) {
+func TestHarnessRefreshModels_SaveHarnessDBError(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Override discovery for testing
@@ -1339,7 +1346,11 @@ func TestServeAgentRefreshModels_SaveAgentDBError(t *testing.T) {
 	assert.Equal(t, "glm-6", h.Models[0].ID)
 }
 
-func TestServeAgentRefreshModels_CLINotFoundSpecificError(t *testing.T) {
+// A harness whose vendor has a model source and whose CLI IS installed, but
+// whose discovery answered nothing, is a 500 with the backend's own reason
+// forwarded — not a CLINotFound. Pinning both branches is what makes these two
+// tests able to catch a regression: the previous form accepted either status.
+func TestHarnessRefreshModels_DiscoveryFailedForwardsDetail(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// A harness whose vendor CLI is not on PATH (codex). The refresh is per
@@ -1355,18 +1366,25 @@ func TestServeAgentRefreshModels_CLINotFoundSpecificError(t *testing.T) {
 	})
 	t.Cleanup(func() { model.DeleteHarness("fake-cli") })
 
-	// Override discovery to return nil — will hit the "no models" path
+	// Discovery returns nothing, but with an explanation, and the CLI probe says
+	// the binary is there: that combination is the "discovery failed" branch.
 	origDiscover := model.DiscoverWithDetail
-	model.DiscoverWithDetail = func(string) ([]model.AgentModel, string) { return nil, "" }
+	model.DiscoverWithDetail = func(string) ([]model.AgentModel, string) {
+		return nil, "probed ~/.codex/config.toml: no model table"
+	}
 	defer func() { model.DiscoverWithDetail = origDiscover }()
+	origCLI := model.CheckCLIExistsErr
+	model.CheckCLIExistsErr = func(string) error { return nil }
+	defer func() { model.CheckCLIExistsErr = origCLI }()
 
 	req := newRequest(t, http.MethodPost, "/api/harnesses/fake-cli/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeHarnessSubRoutes, req)
 
-	// Should be 404 (CLINotFound) or 500 (ModelDiscoveryFailed) depending on whether CLI exists
-	assert.True(t, w.Code == http.StatusNotFound || w.Code == http.StatusInternalServerError,
-		"expected 404 (CLINotFound) or 500 (ModelDiscoveryFailed), got %d: %s", w.Code, w.Body.String())
+	assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "ModelDiscoveryFailed")
+	assert.Contains(t, w.Body.String(), "probed ~/.codex/config.toml",
+		"the backend's own explanation must reach the client")
 }
 
 func TestAgentPatch_NoThinkingEffortLevels(t *testing.T) {
@@ -2354,7 +2372,7 @@ func TestIsValidAgentID_LengthLimit(t *testing.T) {
 	assert.False(t, isValidAgentID(id129))
 }
 
-func TestServeAgentRefreshModels_InvalidAgentID_SpecialChars(t *testing.T) {
+func TestHarnessRefreshModels_InvalidHarnessID_SpecialChars(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Path traversal attempt

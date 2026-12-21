@@ -180,6 +180,7 @@ InvalidModeForAgent: Invalid mode for this agent
 InvalidConfigOption: Invalid config option for this agent
 AgentNameTaken: An agent with this name already exists
 AgentNameReserved: This name conflicts with the group-chat user name
+HarnessNameTaken: A harness with this name already exists
 UserNicknameTaken: This name is already used by an agent
 InvalidUserNickname: Invalid name (1-32 characters, no quotes, angle brackets, commas or control characters)
 InvalidUserProfile: Profile is too long (at most {{.Max}} characters)

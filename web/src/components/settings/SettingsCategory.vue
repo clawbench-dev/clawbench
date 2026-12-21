@@ -403,9 +403,14 @@ onMounted(() => {
   void desktopDownload.loadLatest()
 })
 
-// Load agents when chat or agents category is shown
+// Load agents when chat, agents or harnesses is shown.
+//
+// The harness pages need the roster too: the detail drawer lists the agents
+// running on a harness and disables Delete while any exist. That list comes
+// from the shared agents store, which nothing else on those pages loads.
 watch(() => props.categoryId, (id) => {
-  if (id === 'chat' || id === 'agents' || id.startsWith('agents:') || id.startsWith('agentSessions:')) loadAgents(true)
+  if (id === 'chat' || id === 'agents' || id.startsWith('agents:') || id.startsWith('agentSessions:')
+    || id === 'harnesses' || id.startsWith('harnesses:')) loadAgents(true)
 }, { immediate: true })
 
 // Re-scan the custom font directory every time the Appearance category opens

@@ -1806,6 +1806,25 @@ describe('SettingsCategory', () => {
     })
   })
 
+// The harness pages read the agents store: the detail drawer lists the agents
+// running on a harness and disables Delete while any exist. Nothing else on
+// those pages loads the roster, so the category watcher has to.
+describe('harnesses category loads the agent roster', () => {
+  it('loads agents when the harnesses page or a harness detail opens', async () => {
+    mockLoadAgents.mockClear()
+    mockLoadAgents.mockResolvedValue(undefined)
+
+    mountCategory('harnesses')
+    await flushPromises()
+    expect(mockLoadAgents).toHaveBeenCalled()
+
+    mockLoadAgents.mockClear()
+    mountCategory('harnesses:claude')
+    await flushPromises()
+    expect(mockLoadAgents).toHaveBeenCalled()
+  })
+})
+
 // The forge master switch moved to the Dock feature manager (功能编排): one
 // toggle there has to control BOTH the dock tab and the background feature, so
 // a second switch on this page would be a second source of truth. What remains

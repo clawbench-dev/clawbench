@@ -10238,7 +10238,8 @@ paths:
       description: |
         body `{vendor, name, acp_command?}`。`vendor` 必须是后端注册表里的厂商，
         或 `custom-acp`（后者必须带 `acp_command`）。带注册表规格的厂商由 spec 补全
-        命令/专长；用户自建的实例 id 为 `<厂商>-<8hex>`。
+        命令/专长；用户自建的实例 id 为 `<厂商>-<8hex>`。`name` 必填且唯一（设置列
+        表与智能体的「跑在哪个 Harness」都只显示名字）。
       operationId: harnessesCreate
       requestBody:
         required: true
@@ -10259,13 +10260,20 @@ paths:
           description: "`{ harness: {...} }`"
         "400":
           description: 厂商不认识 / 缺名称 / custom-acp 缺命令（`InvalidAcpCommand`）
+        "409":
+          description: 已有同名 Harness（`HarnessNameTaken`）
     patch:
       tags: [Agents]
       summary: 改 Harness 实例
       description: |
         body `{id, name?, specialty?, acp_command?, sort_order?}`。有注册表规格的厂
         商，其 `acp_command` 由发现同步拥有，改它返回 400
-        `AcpCommandManagedByDiscovery`。
+        `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的 Harness 重名
+        （409 `HarnessNameTaken`）。
+
+        **改 `acp_command` 会清空该实例的能力快照**（模型列表、模式、思考档位、各
+        `acp_*` 探测位与 `acp_initialized`）并关掉它上面智能体的旧 ACP 连接：旧程序
+        答出来的东西描述的是已经不在的命令。只改名/专长/排序不清快照。
       operationId: harnessesPatch
       requestBody:
         required: true
@@ -10289,9 +10297,11 @@ paths:
         "200":
           description: "`{ harness: {...} }`"
         "400":
-          description: 命令不可改（`AcpCommandManagedByDiscovery`）或命令不合法（`InvalidAcpCommand`）
+          description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）或名称为空
         "404":
           description: Harness 不存在
+        "409":
+          description: 已有同名 Harness（`HarnessNameTaken`）
     delete:
       tags: [Agents]
       summary: 删 Harness 实例
@@ -10323,7 +10333,9 @@ paths:
       description: |
         `/api/harnesses/rescan`：重跑扫描流水线（探测 CLI → 发现模型 → 落库 → 重载
         内存），返回与 `GET /api/harnesses` 同形状的 `{ harnesses }`。**扫描只建
-        Harness，不再创建智能体**（原 `/api/agents/rescan` 已删除）。
+        Harness，不再创建智能体**（原 `/api/agents/rescan` 已删除）。唯一例外是内置
+        厂商（`BackendSpec.Builtin`，进程内的 ClawBench Agent）：它不依赖任何 CLI，
+        每次启动都确保存在，三条后台路径（`/btw`、自我提升、AI 听记）按 id 找它。
 
         `/api/harnesses/{id}/refresh-models`：重新发现该 Harness 的模型列表并写回
         那一行，返回 `{ models, harness }`（原 `/api/agents/{id}/refresh-models`

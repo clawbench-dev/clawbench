@@ -326,6 +326,33 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
 
     wrapper.unmount()
   })
+
+  // One vendor can have several harness instances, and an undetected one (its
+  // CLI is not on this machine) may sort first. The card must target the
+  // DETECTED instance: creating an agent on an undetected harness would fail at
+  // the first turn.
+  it('targets the detected instance of a vendor, not an undetected one listed first', async () => {
+    const fetchMock = mockFetchResolved([
+      { id: 'claude-manual', vendor: 'claude', detected: false, agentCount: 0 },
+      { id: 'claude', vendor: 'claude', detected: true, agentCount: 1, defaultAgentId: 'agent-claude' },
+    ])
+    apiPostMock.mockReset().mockResolvedValue({ id: 'should-not-happen' })
+
+    const wrapper = mount(WelcomeOverlay, { global: { stubs: { teleport: true } } })
+    await nextTick()
+    wrapper.vm.forceShow()
+    await flushPromises()
+    await nextTick()
+
+    await wrapper.find('[data-backend="claude"]').trigger('click')
+    await flushPromises()
+
+    expect(apiPostMock).not.toHaveBeenCalled()
+    expect(wrapper.emitted('startChat')).toEqual([['agent-claude']])
+    expect(fetchMock).toHaveBeenCalledWith('/api/harnesses')
+
+    wrapper.unmount()
+  })
 })
 
 describe('WelcomeOverlay — two-step wizard', () => {

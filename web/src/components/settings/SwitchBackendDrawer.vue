@@ -23,7 +23,10 @@
           v-for="b in backends"
           :key="b.id"
           class="switch-backend-dialog__row"
-          :class="{ 'switch-backend-dialog__row--current': b.id === currentHarnessId }"
+          :class="{
+            'switch-backend-dialog__row--current': b.id === currentHarnessId,
+            'switch-backend-dialog__row--missing': !b.detected,
+          }"
         >
           <input
             type="radio"
@@ -31,7 +34,7 @@
             name="switch-backend"
             :value="b.id"
             :checked="selected === b.id"
-            :disabled="b.id === currentHarnessId"
+            :disabled="b.id === currentHarnessId || !b.detected"
             @change="selected = b.id"
           />
           <AgentIcon :backend="b.vendor" size="lg" />
@@ -41,6 +44,9 @@
           </span>
           <span v-if="b.id === currentHarnessId" class="switch-backend-dialog__badge">
             {{ t('settings.items.agentSwitchBackendCurrent') }}
+          </span>
+          <span v-else-if="!b.detected" class="switch-backend-dialog__badge">
+            {{ t('settings.items.harnessNotDetected') }}
           </span>
         </label>
       </div>
@@ -95,6 +101,9 @@ const backends = computed(() =>
     vendor: h.vendor,
     name: h.name,
     specialty: h.specialty || '',
+    // A harness whose CLI was not found cannot run anything: it is listed (so
+    // the user can see it exists) but cannot be picked.
+    detected: h.detected,
   })),
 )
 
@@ -176,6 +185,13 @@ function handleClose() {
 .switch-backend-dialog__row--current {
   opacity: 0.55;
   cursor: default;
+}
+
+/* A harness whose CLI was not found: visible (so the user knows it is there)
+   but not selectable. */
+.switch-backend-dialog__row--missing {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .switch-backend-dialog__text {

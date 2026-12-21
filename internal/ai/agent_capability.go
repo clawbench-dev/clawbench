@@ -351,12 +351,16 @@ func (r *AgentCapabilityRegistry) ResetForTest(agentID string) {
 	r.mu.Unlock()
 }
 
-// Forget drops the recorded capability for one agent.
+// Forget drops the recorded capability for the harness the given agent runs on.
 //
-// Called when what was recorded no longer describes anything real: the agent
-// was switched to a different AI, or it was deleted. Dropping the entry also
-// clears the "already refreshed in this process" guard, which is what lets the
-// new backend's first handshake write its own lists instead of being skipped.
+// The registry is keyed by HARNESS (two agents on one harness share one
+// snapshot), so "forget this agent's answer" means dropping what the whole
+// harness recorded — but only while no OTHER agent still runs there: wiping the
+// snapshot because one agent was deleted or switched would blank its siblings'
+// model / mode / thinking pickers until a fresh probe lands.
+//
+// Callers that know the snapshot itself is wrong for everyone (the harness's
+// spawn command changed) use ForgetHarness, which drops it unconditionally.
 //
 // The persisted columns are NOT touched here: a switch clears them in its own
 // transaction and a delete removes the row, so the cache is the only thing
@@ -366,6 +370,25 @@ func (r *AgentCapabilityRegistry) Forget(agentID string) {
 		return
 	}
 	key := capabilityKey(agentID)
+	if r.snapshotStillShared(key, agentID) {
+		return
+	}
+	r.forgetKey(key)
+}
+
+// ForgetHarness drops the recorded capability for one harness, whoever runs on
+// it. Used when the harness's own ACP command changed: what the old program
+// reported describes something that is no longer installed, for every agent.
+func (r *AgentCapabilityRegistry) ForgetHarness(harnessID string) {
+	if harnessID == "" {
+		return
+	}
+	r.forgetKey(harnessID)
+}
+
+// forgetKey removes one entry and bumps its forget generation, so a report that
+// was already in flight cannot resurrect it.
+func (r *AgentCapabilityRegistry) forgetKey(key string) {
 	r.mu.Lock()
 	delete(r.caps, key)
 	if r.forgotten == nil {
@@ -373,6 +396,23 @@ func (r *AgentCapabilityRegistry) Forget(agentID string) {
 	}
 	r.forgotten[key]++
 	r.mu.Unlock()
+}
+
+// snapshotStillShared reports whether another agent still runs on the harness
+// this key belongs to.
+//
+// A key that is not a harness id (a test fixture keyed by agent id, or an agent
+// with no harness) has nothing shared about it and answers false.
+func (r *AgentCapabilityRegistry) snapshotStillShared(key, exceptAgentID string) bool {
+	if model.GetHarness(key) == nil {
+		return false
+	}
+	for _, a := range model.GetAgentList() {
+		if a != nil && a.ID != exceptAgentID && a.HarnessID == key {
+			return true
+		}
+	}
+	return false
 }
 
 // Generation returns the forget counter for an agent.

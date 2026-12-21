@@ -415,9 +415,11 @@ async function loadBackends() {
       for (const h of data.harnesses || []) {
         if (!h.vendor) continue
         // One vendor can have several harnesses; the card is per vendor, so the
-        // first DETECTED instance answers for it (a vendor the user added by
-        // hand counts even if the scan never found its CLI).
-        if (!byVendor.has(h.vendor)) {
+        // first DETECTED instance answers for it. A vendor the user added by
+        // hand counts even if the scan never found its CLI, but an undetected
+        // row must never be the card's target: clicking it would create an
+        // agent on a harness whose CLI is not on this machine.
+        if (h.detected && !byVendor.has(h.vendor)) {
           byVendor.set(h.vendor, { id: h.id, agentCount: h.agentCount ?? 0, defaultAgentId: h.defaultAgentId })
         }
         if (h.detected) detected.add(h.vendor)

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
@@ -147,6 +148,40 @@ func TestHarnessesPatch_RefusesCommandForSpecBackedVendor(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "AcpCommandManagedByDiscovery")
 }
 
+// Names are what the user reads in the settings list and in every agent's
+// "runs on" picker, so two identical rows would be indistinguishable.
+func TestHarnessesNameMustBeUnique(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	// Create: the fixture already has "Claude".
+	req := newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
+		"vendor": "claude",
+		"name":   "Claude",
+	})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnesses, req)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "HarnessNameTaken")
+
+	// Rename onto an existing name.
+	req = newRequest(t, http.MethodPatch, "/api/harnesses", map[string]any{
+		"id":   "codebuddy",
+		"name": "Claude",
+	})
+	withAuthCookie(req, model.SessionToken)
+	w = callHandler(ServeHarnesses, req)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+
+	// Renaming a harness to its OWN name is not a conflict.
+	req = newRequest(t, http.MethodPatch, "/api/harnesses", map[string]any{
+		"id":   "claude",
+		"name": "Claude",
+	})
+	withAuthCookie(req, model.SessionToken)
+	w = callHandler(ServeHarnesses, req)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
 // A custom-acp instance's command IS editable (there is no spec to own it).
 func TestHarnessesPatch_AllowsCommandForCustomACP(t *testing.T) {
 	defer setupAgentTestEnv(t)()
@@ -171,6 +206,96 @@ func TestHarnessesPatch_AllowsCommandForCustomACP(t *testing.T) {
 	assert.Equal(t, "/opt/b acp", h.AcpCommand)
 }
 
+// Changing the spawn command invalidates everything the OLD program reported:
+// its model list, its modes, its "already asked" flag. Keeping them would show
+// the previous AI's models under the new command — and the automatic probe
+// would skip the new runtime as already probed.
+func TestHarnessesPatch_CommandChangeClearsTheSnapshot(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	created := &model.Harness{
+		ID: model.NewCustomHarnessID(), Vendor: model.CustomACPBackend,
+		Name: "Mine", AcpCommand: "/opt/a acp", Detected: true,
+		Models:               []model.AgentModel{{ID: "old-model", Name: "Old"}},
+		ThinkingEffortLevels: []string{"low", "high"},
+		ACPInitialized:       true,
+	}
+	require.NoError(t, model.SaveHarness(store.WriteDB(), created))
+	model.AddHarness(created)
+
+	// An agent runs on it, so the reset must reach the whole harness.
+	agent := &model.Agent{ID: "on-custom", Name: "On Custom", HarnessID: created.ID}
+	_, err := store.WriteExec(
+		"INSERT INTO agents (id, name, harness_id) VALUES (?, ?, ?)", agent.ID, agent.Name, agent.HarnessID)
+	require.NoError(t, err)
+	model.AddAgent(agent)
+	t.Cleanup(func() { model.DeleteAgent(agent.ID) })
+
+	reg := ai.GetAgentCapabilityRegistry()
+	reg.UpdateModels(agent.ID, []model.AgentModel{{ID: "old-model", Name: "Old"}})
+	require.NotNil(t, reg.GetModelListState(agent.ID, ""), "precondition: a snapshot is cached")
+	t.Cleanup(func() { reg.ForgetHarness(created.ID) })
+
+	req := newRequest(t, http.MethodPatch, "/api/harnesses", map[string]any{
+		"id":          created.ID,
+		"acp_command": "/opt/b acp",
+	})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnesses, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	h := model.GetHarness(created.ID)
+	require.NotNil(t, h)
+	assert.Empty(t, h.Models, "the old program's model list must not survive the command change")
+	assert.Empty(t, h.ThinkingEffortLevels)
+	assert.False(t, h.ACPInitialized, "the new runtime has not been asked yet")
+	assert.Nil(t, reg.GetModelListState(agent.ID, ""),
+		"the cached capability must go with the snapshot")
+}
+
+// The same patch without a command change must leave the snapshot alone —
+// otherwise renaming a harness would blank its model list.
+func TestHarnessesPatch_RenameKeepsTheSnapshot(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	created := &model.Harness{
+		ID: model.NewCustomHarnessID(), Vendor: model.CustomACPBackend,
+		Name: "Mine", AcpCommand: "/opt/a acp", Detected: true,
+		Models: []model.AgentModel{{ID: "keep-me", Name: "Keep"}},
+	}
+	require.NoError(t, model.SaveHarness(store.WriteDB(), created))
+	model.AddHarness(created)
+
+	req := newRequest(t, http.MethodPatch, "/api/harnesses", map[string]any{
+		"id":   created.ID,
+		"name": "Renamed",
+	})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnesses, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	h := model.GetHarness(created.ID)
+	require.NotNil(t, h)
+	assert.Equal(t, "Renamed", h.Name)
+	require.Len(t, h.Models, 1)
+	assert.Equal(t, "keep-me", h.Models[0].ID)
+}
+
+// A blank name would render an unnamed row in the settings list and in every
+// agent's harness picker, with nothing to click on.
+func TestHarnessesPatch_RefusesEmptyName(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	req := newRequest(t, http.MethodPatch, "/api/harnesses", map[string]any{
+		"id":   "claude",
+		"name": "   ",
+	})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnesses, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	assert.Equal(t, "Claude", model.GetHarness("claude").Name, "the stored name must be untouched")
+}
+
 // A harness with agents still pointing at it cannot be deleted: those agents
 // would be left with a dangling harness_id.
 func TestHarnessesDelete_RefusesWhenAgentsUseIt(t *testing.T) {
@@ -191,6 +316,33 @@ func TestHarnessesDelete_RefusesWhenAgentsUseIt(t *testing.T) {
 	assert.Nil(t, model.GetHarness("claude"))
 }
 
+// The recorded capability is keyed by harness id and outlives the row: deleting
+// the harness must drop the cache entry with it rather than leave an orphan.
+func TestHarnessesDelete_ForgetsTheCapabilityRecord(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	// A spare harness nobody runs on, with a cached capability record.
+	spare := &model.Harness{ID: "spare-h", Vendor: "kimi", Name: "Spare", Detected: true}
+	require.NoError(t, model.SaveHarness(store.WriteDB(), spare))
+	model.AddHarness(spare)
+	t.Cleanup(func() { model.DeleteHarness(spare.ID) })
+
+	reg := ai.GetAgentCapabilityRegistry()
+	t.Cleanup(func() { reg.ForgetHarness(spare.ID) })
+	// Written under the harness id directly (no agent runs on it, so that IS the
+	// registry key).
+	reg.UpdateModels(spare.ID, []model.AgentModel{{ID: "kimi-k2", Name: "K2"}})
+	require.NotNil(t, reg.GetModelListState(spare.ID, ""), "precondition: a record is cached")
+
+	req := newRequest(t, http.MethodDelete, "/api/harnesses", map[string]any{"id": spare.ID})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnesses, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	assert.Nil(t, reg.GetModelListState(spare.ID, ""),
+		"the deleted harness's cached capability must go with the row")
+}
+
 func TestHarnessesRescan_ReturnsHarnessList(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
@@ -202,9 +354,12 @@ func TestHarnessesRescan_ReturnsHarnessList(t *testing.T) {
 	list := decodeHarnesses(t, w.Body.Bytes())
 	assert.NotEmpty(t, list, "a rescan reports the harness list")
 
-	// A rescan must NOT create agents: the fixture's roster is unchanged.
+	// A rescan must NOT create agents for the vendors it detects. The fixture's
+	// two agents stay the only ones — plus the built-in agent, which is ensured
+	// on every start (it is this product's own in-process agent, addressed by id
+	// from three background paths).
 	var count int
-	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM agents").Scan(&count))
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM agents WHERE id <> 'builtin'").Scan(&count))
 	assert.Equal(t, 2, count, "scanning creates harnesses, never agents")
 }
 

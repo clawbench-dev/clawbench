@@ -647,7 +647,14 @@ func ClearAgentACPInitialized(id string) error {
 // previous AI's model list under the new command. The ACP registry cache is
 // cleared separately (ai.AgentCapabilityRegistry.Forget).
 func ClearHarnessSnapshot(agentID string) error {
-	harnessID := harnessIDForAgent(agentID)
+	return ClearHarnessSnapshotByID(harnessIDForAgent(agentID))
+}
+
+// ClearHarnessSnapshotByID is ClearHarnessSnapshot keyed by the HARNESS itself.
+//
+// Needed by the harness settings page: the user edits a harness's command there
+// without naming any agent, and the snapshot belongs to the harness row.
+func ClearHarnessSnapshotByID(harnessID string) error {
 	if harnessID == "" {
 		return nil
 	}

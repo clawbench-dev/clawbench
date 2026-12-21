@@ -36,7 +36,7 @@
 | 6 | 智能体的「默认用哪个模型 / 模式 / 思考档位」（`preferred_*`、`thinking_effort`）留在智能体 | 这是它的偏好，不是 Harness 事实 |
 | 7 | 扫描结果落库：`harnesses.detected`（0/1） | 现在「装没装」是拿「有没有对应智能体行」倒推的（`SettingsAgentsIndex.vue:238`）。拆开后必须有字段自己说 |
 | 8 | 扫描只增不删：新扫到的厂商建一行默认实例（id 就用厂商 id，如 `claude`）；扫不到的把 `detected` 置 0，行保留 | 保住用户在这行上的配置（自定义命令、探测结果），和现在「智能体行不因 CLI 卸载消失」一致 |
-| 9 | 扫描**不再创建智能体**，也不再「找回误删的智能体」 | 用户要求。删了就是删了 |
+| 9 | 扫描**不再创建智能体**，也不再「找回误删的智能体」。**唯一例外是内置厂商**（`BackendSpec.Builtin`，即进程内的 ClawBench Agent）：它不依赖任何 CLI，是产品自己的智能体，`/btw`、自我提升、AI 听记三条后台路径都按 id 找它，所以每次启动都确保它存在（删了下次启动会回来，和拆分前一致；关掉它的开关是「停用」而不是「删除」） | 用户要求。删了就是删了。内置那条是产品自带能力，不是扫描扫出来的
 | 10 | 自定义 ACP 变成一种 Harness：`vendor = custom-acp`，每个实例带自己的 `acp_command` | 现在它是「智能体上挂一条命令」，拆开后它本来就是「一个 Harness」。实例 id 取 `custom-acp-<hex>` |
 | 11 | 运行时 `Agent` 结构体上由 Harness 派生的字段（`Backend`、`Models`、`ThinkingEffortLevels`、`AcpCommand`、各种能力位…）**保留为内存派生值**，加载时从所属 Harness 行拷进来 | 代码里读 `agent.Models` 155 处、读 `agent.Backend` 81 处。保留这些字段意味着那些读取点一行不用改，改动集中在存储层 + 加载路径（`applyBackendDerived` 顺手做） |
 | 12 | 安装（`POST /api/backends/{vendor}/install`）与扫码登录（`/api/backends/{vendor}/login/qr`）**留在原路径**，参数是厂商 id | 装的是这台机器上的厂商 CLI，跟哪个实例无关。前端调用点不用改 |

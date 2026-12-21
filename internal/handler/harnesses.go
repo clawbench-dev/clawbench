@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"clawbench/internal/agentstore"
+	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
 )
@@ -171,6 +172,26 @@ func agentsOnHarness(harnessID string) []*model.Agent {
 	return out
 }
 
+// harnessNameTaken reports whether another harness already uses this name.
+//
+// Names are the only thing the user reads in the settings list and in every
+// agent's "runs on" picker, so two identical rows are indistinguishable there.
+// The comparison is on the trimmed name, which is what gets stored.
+func harnessNameTaken(name, excludeID string) bool {
+	if name == "" {
+		return false
+	}
+	for _, h := range model.GetHarnessList() {
+		if h == nil || h.ID == excludeID {
+			continue
+		}
+		if strings.TrimSpace(h.Name) == name {
+			return true
+		}
+	}
+	return false
+}
+
 func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Vendor     string `json:"vendor"`
@@ -194,6 +215,11 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 
 	configMutex.Lock()
 	defer configMutex.Unlock()
+
+	if harnessNameTaken(name, "") {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "HarnessNameTaken")
+		return
+	}
 
 	h := &model.Harness{
 		ID:         model.NewHarnessID(vendor),
@@ -272,6 +298,21 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.Name != nil {
+		trimmed := strings.TrimSpace(*req.Name)
+		if trimmed == "" {
+			// A harness with no name renders as a blank row in the settings list
+			// and in every agent's "runs on" picker, with nothing to click on.
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		if harnessNameTaken(trimmed, req.ID) {
+			writeLocalizedErrorf(w, r, http.StatusConflict, "HarnessNameTaken")
+			return
+		}
+	}
+
+	commandChanged := req.AcpCmd != nil && strings.TrimSpace(*req.AcpCmd) != existing.AcpCommand
 
 	updated := model.UpdateHarness(req.ID, func(h *model.Harness) {
 		if req.Name != nil {
@@ -296,7 +337,39 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
 	}
+
+	// A different command means a different agent program. What the OLD one
+	// reported (models, modes, thinking levels, commands) describes something no
+	// longer installed here, and "already asked" must not stop the new one from
+	// being probed — the same treatment PATCH /api/agents gives a command edit.
+	// Every agent on this harness is reset: they share the one snapshot.
+	if commandChanged {
+		resetHarnessRuntimeState(req.ID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"harness": harnessToJSON(updated)})
+}
+
+// resetHarnessRuntimeState drops everything the OLD runtime of this harness left
+// behind: the persisted capability snapshot, the in-memory capability cache, the
+// "already asked" flag and the live ACP connections of every agent running on it.
+//
+// One helper because the four belong together: every path that changes which AI
+// a harness runs needs all of them, and a caller that remembers three out of
+// four leaves a different stale answer behind.
+func resetHarnessRuntimeState(harnessID string) {
+	if harnessID == "" {
+		return
+	}
+	if err := agentstore.ClearHarnessSnapshotByID(harnessID); err != nil {
+		slog.Warn("failed to clear harness snapshot", "harness", harnessID, "error", err)
+	}
+	reg := ai.GetAgentCapabilityRegistry()
+	reg.ForgetHarness(harnessID)
+	mgr := ai.GetACPConnManager()
+	for _, a := range agentsOnHarness(harnessID) {
+		resetAutoProbeBookkeeping(a.ID)
+		mgr.CloseConnsByAgentID(a.ID)
+	}
 }
 
 // ErrHarnessInUse is returned when a harness still has agents pointing at it.
@@ -331,6 +404,10 @@ func serveHarnessesDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	model.DeleteHarness(req.ID)
+	// The recorded capability outlives the row, and a harness id is not reused
+	// (a user-created one carries a random suffix) — but the cache is keyed by
+	// it, so drop it with the row rather than leaving an orphan entry behind.
+	ai.GetAgentCapabilityRegistry().ForgetHarness(req.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 

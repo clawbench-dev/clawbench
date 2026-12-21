@@ -346,10 +346,12 @@ func DeleteForApp(appID string) error {
 		if a.SupportsACP() {
 			ai.GetACPConnManager().CloseConnsByAgentID(a.ID)
 		}
-		model.DeleteAgent(a.ID)
 		// The cached capability record outlives the row; a re-install reuses
 		// the id, so it must not be served as the new agent's model list.
+		// Dropped BEFORE the agent leaves the roster, which is where Forget
+		// resolves its harness from.
 		ai.GetAgentCapabilityRegistry().Forget(a.ID)
+		model.DeleteAgent(a.ID)
 		slog.Info("app agent deleted with app", "agent", a.ID, "app", appID)
 	}
 	return nil

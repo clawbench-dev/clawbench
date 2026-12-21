@@ -916,8 +916,12 @@ func serveAgentsDelete(w http.ResponseWriter, r *http.Request) {
 	// id is reused by a later re-scan, and the row's own columns were deleted
 	// with the agent, so keeping the cached record would serve the deleted
 	// backend's model list as the re-created agent's own.
-	model.DeleteAgent(req.ID)
+	//
+	// Forget runs BEFORE the agent leaves the map: it resolves the agent's
+	// harness through the roster, and an agent that is already gone would look
+	// like "no harness" and leave the harness's entry behind.
 	resetAgentRuntimeState(req.ID)
+	model.DeleteAgent(req.ID)
 
 	slog.Info("agent deleted with takeover",
 		"agent", req.ID,
@@ -1750,16 +1754,23 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	// The new command is now published, so closing the old ACP connections
 	// cannot race a turn into spawning a replacement.
 	if closeACPConns {
-		ai.GetACPConnManager().CloseConnsByAgentID(agentID)
 		// A different command means a different agent program: what the old one
 		// reported (models, modes, commands) describes something that is no
 		// longer installed here, and "already asked" must not stop the new one
 		// from being asked. Same treatment as a backend switch — and the
 		// harness's persisted snapshot goes with it (it is the harness's row
 		// now, not the agent's).
-		resetAgentRuntimeState(agentID)
-		if err := agentstore.ClearHarnessSnapshot(agentID); err != nil {
-			slog.Warn("failed to clear harness snapshot", "agent", agentID, "error", err)
+		//
+		// The command lives on the harness, so the reset covers the whole
+		// harness: every agent running on it loses the old program's answer.
+		if h := model.GetHarness(agent.HarnessID); h != nil {
+			resetHarnessRuntimeState(h.ID)
+		} else {
+			ai.GetACPConnManager().CloseConnsByAgentID(agentID)
+			resetAgentRuntimeState(agentID)
+			if err := agentstore.ClearHarnessSnapshot(agentID); err != nil {
+				slog.Warn("failed to clear harness snapshot", "agent", agentID, "error", err)
+			}
 		}
 		slog.Info("closed ACP connections", "agent", agentID, "reason", "acp command changed")
 	}

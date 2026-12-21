@@ -61,21 +61,36 @@
       </label>
     </div>
 
-    <!-- 第 3 步：高级项（可跳过） -->
+    <!-- 第 3 步：高级项（可跳过）。每项一个摘要行 +「设置」，打开的是智能体
+         详情页那套抽屉（它们自己 PATCH），所以这一步不是摆设。 -->
     <div v-else class="create-agent-wizard__body">
       <div class="create-agent-wizard__advanced-hint">{{ t('settings.items.createAgentAdvancedHint') }}</div>
       <div class="create-agent-wizard__advanced-list">
-        <span>{{ t('settings.items.createAgentAdvancedSkills') }}</span>
-        <span>{{ t('settings.items.createAgentAdvancedMcp') }}</span>
-        <span>{{ t('settings.items.createAgentAdvancedKb') }}</span>
-        <span>{{ t('settings.items.createAgentAdvancedTools') }}</span>
+        <div
+          v-for="row in advancedRows"
+          :key="row.key"
+          class="create-agent-wizard__advanced-row"
+          :data-advanced="row.key"
+        >
+          <span class="create-agent-wizard__advanced-label">{{ row.label }}</span>
+          <span class="create-agent-wizard__advanced-value">{{ row.value }}</span>
+          <button
+            class="fbtn"
+            type="button"
+            :data-advanced-open="row.key"
+            :disabled="!createdId"
+            @click="openAdvanced(row.key)"
+          >
+            {{ t('settings.items.createAgentAdvancedOpen') }}
+          </button>
+        </div>
       </div>
     </div>
 
     <div v-if="error" class="create-agent-wizard__error">{{ error }}</div>
 
     <div class="create-agent-wizard__actions">
-      <button v-if="step > 0" class="fbtn" type="button" data-action="wizard-back" @click="step--">
+      <button v-if="step > 0" class="fbtn" type="button" data-action="wizard-back" @click="goBack">
         {{ t('settings.items.createAgentBack') }}
       </button>
       <button
@@ -83,7 +98,7 @@
         class="fbtn"
         type="button"
         data-action="wizard-skip"
-        @click="submit"
+        @click="finish"
       >
         {{ t('settings.items.createAgentSkip') }}
       </button>
@@ -92,8 +107,8 @@
         class="fbtn fbtn--primary"
         type="button"
         data-action="wizard-next"
-        :disabled="!canAdvance"
-        @click="step++"
+        :disabled="!canAdvance || submitting"
+        @click="next"
       >
         {{ t('settings.items.createAgentNext') }}
       </button>
@@ -103,11 +118,52 @@
         type="button"
         data-action="wizard-submit"
         :disabled="submitting"
-        @click="submit"
+        @click="finish"
       >
         {{ t('settings.items.createAgentCreate') }}
       </button>
     </div>
+
+    <!-- Step 3's drawers: the same four the agent detail page mounts. They PATCH
+         by agent id, which is why the row is created when step 3 is entered. -->
+    <AgentSkillsDrawer
+      :open="openDrawer === 'skills'"
+      :builtin="skillBuiltin"
+      :others="skillRows"
+      :project-path="skillsProjectPath"
+      :loaded="skillsLoaded"
+      :loading="skillsLoading"
+      :saving="skillsSaving"
+      :error="skillsError"
+      :selected-count="skillsSelectedCount"
+      :app-agent="false"
+      @close="openDrawer = ''"
+      @toggle="toggleSkill"
+      @bulk="bulkSkills"
+    />
+    <AgentMCPDrawer
+      :open="openDrawer === 'mcp'"
+      :agent="createdAgent"
+      @close="openDrawer = ''"
+    />
+    <AgentKBDrawer
+      :open="openDrawer === 'kb'"
+      :rows="kbRows"
+      :project-path="kbProjectPath"
+      :loaded="kbLoaded"
+      :loading="kbLoading"
+      :saving="kbSaving"
+      :error="kbError"
+      :selected-count="kbSelectedCount"
+      @close="openDrawer = ''"
+      @toggle="toggleKb"
+      @bulk="bulkKb"
+    />
+    <AgentToolPolicyDrawer
+      :open="openDrawer === 'tools'"
+      :agent="createdAgent"
+      @close="openDrawer = ''"
+    />
   </div>
 </template>
 
@@ -116,9 +172,19 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { apiPost } from '@/utils/api'
 import { useHarnesses, type HarnessRecord } from '@/composables/useHarnesses'
-import { useAgents } from '@/composables/useAgents'
+import { useAgents, type AgentRecord } from '@/composables/useAgents'
 import { useToast } from '@/composables/useToast'
+import { useAgentSkills } from '@/composables/useAgentSkills'
+import { useAgentKb } from '@/composables/useAgentKb'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useHostApps } from '@/composables/useHostApps'
+import { enabledMcpCount, mcpServersWithApps } from '@/utils/agentCapabilities'
+import { grantedToolCaps } from '@/utils/agentCapabilities'
 import AgentIcon from '@/components/common/AgentIcon.vue'
+import AgentSkillsDrawer from './AgentSkillsDrawer.vue'
+import AgentMCPDrawer from './AgentMCPDrawer.vue'
+import AgentKBDrawer from './AgentKBDrawer.vue'
+import AgentToolPolicyDrawer from './AgentToolPolicyDrawer.vue'
 import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
@@ -136,7 +202,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const toast = useToast()
 const { harnesses, loadHarnesses } = useHarnesses()
-const { loadAgents } = useAgents()
+const { loadAgents, getAgent } = useAgents()
 
 const step = ref(0)
 const pickedHarnessId = ref(props.harnessId || '')
@@ -144,6 +210,17 @@ const name = ref('')
 const specialty = ref('')
 const error = ref('')
 const submitting = ref(false)
+
+/**
+ * The agent row, created on the FIRST advance into step 3.
+ *
+ * Step 3's four rows open the existing per-agent drawers (skills / MCP /
+ * knowledge base / tool grant), and those drawers PATCH `/api/agents` by id —
+ * they need a real agent to edit. So the agent is created when the user enters
+ * step 3, not when they press "创建": from there every drawer writes straight
+ * to the row, and "跳过"/"创建" both just close the wizard.
+ */
+const createdId = ref('')
 
 const stepLabels = computed(() => [
   t('settings.items.createAgentStepHarness'),
@@ -163,9 +240,128 @@ function pickHarness(h: HarnessRecord) {
   pickedHarnessId.value = h.id
 }
 
-async function submit() {
+const createdAgent = computed<AgentRecord | null>(() =>
+  (createdId.value ? getAgent(createdId.value) : undefined) ?? null,
+)
+
+/** The four advanced rows, each with its current summary. */
+const advancedRows = computed(() => [
+  { key: 'skills' as const, label: t('settings.items.createAgentAdvancedSkills'), value: skillsSummary.value },
+  { key: 'mcp' as const, label: t('settings.items.createAgentAdvancedMcp'), value: mcpSummary.value },
+  { key: 'kb' as const, label: t('settings.items.createAgentAdvancedKb'), value: kbSummary.value },
+  { key: 'tools' as const, label: t('settings.items.createAgentAdvancedTools'), value: toolsSummary.value },
+])
+
+const openDrawer = ref<'' | 'skills' | 'mcp' | 'kb' | 'tools'>('')
+
+// The four drawers read the agent's own lists, so the composables are the same
+// ones the detail page uses — keyed on the agent created above.
+const {
+  builtin: skillBuiltin,
+  rows: skillRows,
+  projectPath: skillsProjectPath,
+  loaded: skillsLoaded,
+  loading: skillsLoading,
+  saving: skillsSaving,
+  error: skillsError,
+  selectedCount: skillsSelectedCount,
+  toggle: toggleSkill,
+  bulk: bulkSkills,
+} = useAgentSkills(createdAgent)
+const {
+  rows: kbRows,
+  projectPath: kbProjectPath,
+  loaded: kbLoaded,
+  loading: kbLoading,
+  saving: kbSaving,
+  error: kbError,
+  selectedCount: kbSelectedCount,
+  toggle: toggleKb,
+  bulk: bulkKb,
+} = useAgentKb(createdAgent)
+const { getServerValue } = useSettingsConfig()
+const hostApps = useHostApps()
+
+const mcpServers = computed(() =>
+  mcpServersWithApps(getServerValue('mcp.servers'), hostApps.apps.value ?? [], createdAgent.value?.sourceApp),
+)
+
+const skillsSummary = computed(() => {
+  if (!createdId.value || !skillsLoaded.value) return ''
+  return t('settings.items.agentCapabilitySkills', {
+    selected: skillsSelectedCount.value,
+    total: skillRows.value.length,
+  })
+})
+
+const mcpSummary = computed(() => {
+  if (!createdId.value) return ''
+  if (createdAgent.value?.mcpUnsupportedBackend === true) {
+    return t('settings.items.agentCapabilityMcpUnsupported')
+  }
+  return t('settings.items.mcpAgentCount', {
+    enabled: enabledMcpCount(createdAgent.value, mcpServers.value),
+    total: mcpServers.value.length,
+  })
+})
+
+const kbSummary = computed(() => {
+  if (!createdId.value || !kbLoaded.value) return ''
+  return t('settings.items.kbAgentCount', {
+    selected: kbSelectedCount.value,
+    total: kbRows.value.length,
+  })
+})
+
+const toolsSummary = computed(() => {
+  if (!createdId.value) return ''
+  return t('settings.items.agentToolPolicyCount', {
+    count: grantedToolCaps(createdAgent.value?.toolPolicy).length,
+  })
+})
+
+function openAdvanced(key: 'skills' | 'mcp' | 'kb' | 'tools') {
+  if (!createdId.value) return
+  openDrawer.value = key
+}
+
+async function goBack() {
+  if (step.value > 0) step.value--
+}
+
+/** Step 1 → 2 just advances; 2 → 3 creates the row so the drawers can edit it. */
+async function next() {
+  if (!canAdvance.value) return
+  if (step.value < 1) {
+    step.value++
+    return
+  }
+  if (!createdId.value) {
+    const id = await submit()
+    if (!id) return
+    createdId.value = id
+  }
+  step.value = 2
+}
+
+/** "创建" / "跳过": the agent already exists by now (see next). */
+function finish() {
+  if (createdId.value) {
+    emit('created', createdId.value)
+    return
+  }
+  // Reaching step 3 without creating is impossible, but a stray click (or a
+  // future step reordering) must not close the wizard without a result.
+  void submit().then((id) => {
+    if (id) emit('created', id)
+    else emit('cancel')
+  })
+}
+
+/** Create the agent row; returns its id, or '' on failure (error is shown). */
+async function submit(): Promise<string> {
   error.value = ''
-  if (!pickedHarnessId.value || !name.value.trim()) return
+  if (!pickedHarnessId.value || !name.value.trim()) return ''
   submitting.value = true
   try {
     const created = await apiPost<{ id?: string }>('/api/agents', {
@@ -174,23 +370,22 @@ async function submit() {
       specialty: specialty.value.trim(),
     })
     await loadAgents(true)
-    const id = created?.id || ''
-    if (id) emit('created', id)
-    else emit('cancel')
+    return created?.id || ''
   } catch (err) {
     const msgKey = (err as { msgKey?: string } | null)?.msgKey
     switch (msgKey) {
       case 'AgentNameTaken':
         error.value = t('settings.items.agentCopyNameTaken')
-        return
+        return ''
       case 'AgentNameReserved':
         error.value = t('settings.items.agentNameReserved')
-        return
+        return ''
       case 'InvalidAgentName':
         error.value = t('settings.items.agentCreateAcpInvalidName')
-        return
+        return ''
       default:
         toast.show(t('settings.items.createAgentFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        return ''
     }
   } finally {
     submitting.value = false
@@ -272,6 +467,26 @@ onMounted(() => {
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
+}
+
+.create-agent-wizard__advanced-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  font-size: 13px;
+}
+
+.create-agent-wizard__advanced-label {
+  flex: 0 0 auto;
+  color: var(--text-primary);
+}
+
+.create-agent-wizard__advanced-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 .create-agent-wizard__error {

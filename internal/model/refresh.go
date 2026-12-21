@@ -109,11 +109,20 @@ func RefreshAgents(db dbutil.Writer, opts RefreshOptions) (*RefreshResult, error
 	}
 
 	// Step 1: CLI detection and harness insertion. A scan records what AI is on
-	// this machine; it no longer creates agents (that is an explicit user
-	// action now).
+	// this machine; it no longer creates agents for the vendors it finds (that
+	// is an explicit user action now).
+	//
+	// The one exception is the BUILT-IN vendor: its agent is not something a
+	// scan discovered, it is this product's own in-process agent, and three
+	// background features address it by that id (/btw, the nightly
+	// self-improvement pass, live notes). Without the row a fresh install has no
+	// agent at all and those paths answer "the built-in agent is not installed".
+	// A `spec.Builtin` vendor is therefore ensured to have its agent row, which
+	// is what the pre-split scan did as well.
 	present, insertedHarnesses := detectAndInsertHarnesses(db)
 	result.PresentCLIs = present
 	result.InsertedHarnesses = insertedHarnesses
+	result.InsertedAgents = append(result.InsertedAgents, ensureBuiltinAgents(db)...)
 
 	// Step 2: YAML-defined agents.
 	if opts.ConfigDir != "" {
@@ -284,6 +293,66 @@ func syncOrInsertHarness(db dbutil.Writer, spec BackendSpec, present bool) (stri
 	}
 	slog.Info("auto-inserted harness", "vendor", spec.ID)
 	return h.ID, true
+}
+
+// ensureBuiltinAgents creates the agent row for every vendor whose spec says
+// Builtin (today only the in-process ClawBench Agent).
+//
+// The built-in agent is NOT something a scan discovered: it is this product's
+// own agent, implemented in-process, and three background paths address it by
+// its id — /btw (internal/service/btw.go), the nightly self-improvement pass
+// (internal/service/selfimprove_learner.go) and live notes
+// (internal/livenotes). Scanning no longer creates agents for detected CLIs,
+// but without this row a fresh install has NO agent at all and those paths
+// answer "the built-in agent is not installed".
+//
+// Deliberately idempotent and only-if-absent: the row is created with the
+// spec's own id, which is what BuiltinAgentID names. A user who deletes it gets
+// it back on the next start, which is the documented contract of
+// builtintask.BuiltinAgentID ("the agent row exists — it is auto-created on
+// startup … or the user deleted it") and what the pre-split scan did. The
+// user's off switch for the built-in agent is disabling it, not deleting it.
+func ensureBuiltinAgents(db dbutil.Writer) []string {
+	var inserted []string
+	for _, spec := range GetBackendRegistry() {
+		if !spec.Builtin {
+			continue
+		}
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = ?", spec.ID).Scan(&count); err != nil {
+			slog.Warn("failed to probe builtin agent row", "id", spec.ID, "error", err)
+			continue
+		}
+		if count > 0 {
+			continue
+		}
+		// The harness the scanner just ensured for this vendor. Without one the
+		// agent would point nowhere and derive no backend at all.
+		//
+		// Read from the table, not the in-memory set: the scanner wrote the row
+		// in step 1 and memory is only reloaded at the end of this function.
+		var harnessID string
+		if err := db.QueryRow(
+			"SELECT id FROM harnesses WHERE vendor = ? ORDER BY sort_order ASC, id ASC LIMIT 1",
+			spec.Backend,
+		).Scan(&harnessID); err != nil || harnessID == "" {
+			slog.Warn("builtin agent skipped: no harness for vendor", "vendor", spec.Backend, "error", err)
+			continue
+		}
+		agent := &Agent{
+			ID:        spec.ID,
+			Name:      spec.Name,
+			Specialty: spec.Specialty,
+			HarnessID: harnessID,
+		}
+		if err := saveAgentToDB(db, agent); err != nil {
+			slog.Warn("failed to insert builtin agent", "id", spec.ID, "error", err)
+			continue
+		}
+		inserted = append(inserted, agent.ID)
+		slog.Info("auto-inserted builtin agent", "id", spec.ID)
+	}
+	return inserted
 }
 
 // syncHarnessInfrastructure updates the fields derived from a BackendSpec when

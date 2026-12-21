@@ -251,6 +251,10 @@ async function handleAdd() {
       addError.value = t('settings.items.agentCreateAcpInvalidCommand')
       return
     }
+    if (msgKey === 'HarnessNameTaken') {
+      addError.value = t('settings.items.harnessNameTaken')
+      return
+    }
     addOpen.value = false
     toast.show(t('settings.items.harnessAddFailed'), { icon: 'warning', type: 'error', duration: 3000 })
   }

@@ -347,11 +347,17 @@ func TestServeAgentsRescanIsGone(t *testing.T) {
 
 // TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgents pins what a scan does
 // now: it re-probes every vendor CLI and reports the HARNESS list. It does NOT
-// create agents (the old /api/agents/rescan did, and that endpoint is gone).
+// create agents for the vendors it detects (the old /api/agents/rescan did, and
+// that endpoint is gone). The built-in agent is the one exception: it is this
+// product's own in-process agent, ensured on every start because three
+// background paths address it by id.
 func TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgents(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	before := len(model.GetAgentList())
+	before := map[string]bool{}
+	for _, a := range model.GetAgentList() {
+		before[a.ID] = true
+	}
 
 	req := newRequest(t, http.MethodPost, "/api/harnesses/rescan", nil)
 	req = withAuthCookie(req, model.SessionToken)
@@ -361,8 +367,13 @@ func TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgents(t *testing.T) {
 	var resp harnessesResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.NotEmpty(t, resp.Harnesses, "a rescan reports the harness list")
-	assert.Equal(t, before, len(model.GetAgentList()),
-		"scanning must not create agents — that is an explicit user action now")
+	for _, a := range model.GetAgentList() {
+		if a.ID == "builtin" {
+			continue
+		}
+		assert.True(t, before[a.ID],
+			"scanning must not create agents (%s appeared) — that is an explicit user action now", a.ID)
+	}
 }
 
 // scopeAgentToOtherProject swaps the in-memory roster to a single agent scoped

@@ -203,6 +203,10 @@ async function saveEdit() {
       toast.show(t('settings.items.harnessCommandManaged'), { icon: 'warning', type: 'error', duration: 3000 })
       return
     }
+    if (msgKey === 'HarnessNameTaken') {
+      toast.show(t('settings.items.harnessNameTaken'), { icon: 'warning', type: 'error', duration: 3000 })
+      return
+    }
     toast.show(t('settings.items.harnessSaveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
   }
 }

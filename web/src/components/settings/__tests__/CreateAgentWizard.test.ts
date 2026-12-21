@@ -28,6 +28,12 @@ const i18n = createI18n({
           createAgentAdvancedMcp: '连接器',
           createAgentAdvancedKb: '知识库',
           createAgentAdvancedTools: '工具授权',
+          createAgentAdvancedOpen: '设置',
+          agentCapabilitySkills: '已启用 {selected} / {total}',
+          mcpAgentCount: '已启用 {enabled} / {total} 个连接器',
+          kbAgentCount: '已启用 {selected} / {total} 个知识库',
+          agentToolPolicyCount: '已授权 {count} 项工具',
+          agentCapabilityMcpUnsupported: '该后端不支持',
           createAgentFailed: '创建智能体失败',
           harnessDetected: '已扫描到',
           harnessNotDetected: '未找到 CLI',
@@ -58,7 +64,67 @@ vi.mock('@/composables/useHarnesses', () => ({
 
 const mockLoadAgents = vi.fn().mockResolvedValue(undefined)
 vi.mock('@/composables/useAgents', () => ({
-  useAgents: () => ({ loadAgents: (...a: unknown[]) => mockLoadAgents(...a) }),
+  useAgents: () => ({
+    loadAgents: (...a: unknown[]) => mockLoadAgents(...a),
+    getAgent: () => ({
+      id: 'new-agent',
+      name: 'New',
+      backend: 'claude',
+      mcpServers: { picked: [], unpicked: [] },
+      toolPolicy: { allow: [] },
+      skillAllow: [],
+      skillUnpicked: [],
+      kbCollections: { picked: [], unpicked: [] },
+    }),
+  }),
+}))
+
+// Step 3 opens the per-agent drawers; their composables hit the network, so the
+// test stubs them with empty, already-loaded catalogues.
+vi.mock('@/composables/useAgentSkills', () => ({
+  useAgentSkills: () => ({
+    builtin: ref([]),
+    rows: ref([]),
+    projectPath: ref(''),
+    loaded: ref(true),
+    loading: ref(false),
+    saving: ref(false),
+    error: ref(''),
+    selectedCount: ref(0),
+    toggle: vi.fn(),
+    bulk: vi.fn(),
+  }),
+}))
+vi.mock('@/composables/useAgentKb', () => ({
+  useAgentKb: () => ({
+    rows: ref([]),
+    projectPath: ref(''),
+    loaded: ref(true),
+    loading: ref(false),
+    saving: ref(false),
+    error: ref(''),
+    selectedCount: ref(0),
+    toggle: vi.fn(),
+    bulk: vi.fn(),
+  }),
+}))
+vi.mock('@/composables/useSettingsConfig', () => ({
+  useSettingsConfig: () => ({ getServerValue: () => [] }),
+}))
+vi.mock('@/composables/useHostApps', () => ({
+  useHostApps: () => ({ apps: ref([]) }),
+}))
+vi.mock('@/components/settings/AgentSkillsDrawer.vue', () => ({
+  default: { name: 'AgentSkillsDrawer', props: ['open'], template: '<div class="skills-drawer-stub" :data-open="open" />' },
+}))
+vi.mock('@/components/settings/AgentMCPDrawer.vue', () => ({
+  default: { name: 'AgentMCPDrawer', props: ['open'], template: '<div class="mcp-drawer-stub" :data-open="open" />' },
+}))
+vi.mock('@/components/settings/AgentKBDrawer.vue', () => ({
+  default: { name: 'AgentKBDrawer', props: ['open'], template: '<div class="kb-drawer-stub" :data-open="open" />' },
+}))
+vi.mock('@/components/settings/AgentToolPolicyDrawer.vue', () => ({
+  default: { name: 'AgentToolPolicyDrawer', props: ['open'], template: '<div class="tools-drawer-stub" :data-open="open" />' },
 }))
 
 const mockToastShow = vi.fn()
@@ -121,9 +187,11 @@ describe('CreateAgentWizard', () => {
     await wrapper.find('[data-field="name"]').setValue('My Agent')
     await wrapper.find('[data-field="specialty"]').setValue('writes tests')
     await wrapper.find('[data-action="wizard-next"]').trigger('click')
+    await flushPromises()
     await wrapper.find('[data-action="wizard-submit"]').trigger('click')
     await flushPromises()
 
+    expect(mockApiPost).toHaveBeenCalledTimes(1)
     expect(mockApiPost).toHaveBeenCalledWith('/api/agents', {
       harness_id: 'claude',
       name: 'My Agent',
@@ -138,6 +206,7 @@ describe('CreateAgentWizard', () => {
 
     await wrapper.find('[data-field="name"]').setValue('Quick')
     await wrapper.find('[data-action="wizard-next"]').trigger('click')
+    await flushPromises()
     await wrapper.find('[data-action="wizard-skip"]').trigger('click')
     await flushPromises()
 
@@ -156,11 +225,29 @@ describe('CreateAgentWizard', () => {
 
     await wrapper.find('[data-field="name"]').setValue('Taken')
     await wrapper.find('[data-action="wizard-next"]').trigger('click')
-    await wrapper.find('[data-action="wizard-submit"]').trigger('click')
     await flushPromises()
 
+    // The agent is created on entering step 3, so the refusal must keep the
+    // user on step 2 with the reason rather than moving on.
     expect(wrapper.emitted('created')).toBeUndefined()
     expect(wrapper.text()).toContain('已存在同名智能体')
+    expect(wrapper.find('[data-field="name"]').exists()).toBe(true)
+  })
+
+  it('opens a real drawer for each advanced row after the agent exists', async () => {
+    const wrapper = mountWizard({ harnessId: 'claude' })
+    await flushPromises()
+
+    await wrapper.find('[data-field="name"]').setValue('With drawers')
+    await wrapper.find('[data-action="wizard-next"]').trigger('click')
+    await flushPromises()
+
+    for (const key of ['skills', 'mcp', 'kb', 'tools']) {
+      await wrapper.find(`[data-advanced-open="${key}"]`).trigger('click')
+      const stub = wrapper.find(`.${key === 'tools' ? 'tools' : key}-drawer-stub`)
+      expect(stub.exists()).toBe(true)
+      expect(stub.attributes('data-open')).toBe('true')
+    }
   })
 
   it('marks an undetected harness as unselectable', async () => {

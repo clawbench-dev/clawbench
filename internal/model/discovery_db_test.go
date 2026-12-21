@@ -253,13 +253,20 @@ func TestRefreshAgents_InsertsAgentsForPresentBackends(t *testing.T) {
 
 	assert.Contains(t, result.InsertedHarnesses, backendID,
 		"a newly detected vendor gets a harness row")
-	assert.Empty(t, result.InsertedAgents, "a scan must NOT create an agent")
+	assert.NotContains(t, result.InsertedAgents, backendID,
+		"a scan must NOT create an agent for a newly detected vendor")
 
 	var count int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM harnesses WHERE id = ?", backendID).Scan(&count))
 	assert.Equal(t, 1, count)
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents").Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = ?", backendID).Scan(&count))
 	assert.Equal(t, 0, count, "no agent row may appear just because a CLI was detected")
+
+	// The built-in vendor is the ONE exception: its agent is this product's own
+	// in-process agent (three background paths address it by id), not something
+	// the scan found, so it is ensured on every start.
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = 'builtin'").Scan(&count))
+	assert.Equal(t, 1, count, "the built-in agent must exist on a fresh install")
 }
 
 func TestRefreshAgents_DoesNotDuplicateExistingHarnesses(t *testing.T) {
@@ -1336,4 +1343,54 @@ func TestLoadAgentsIntoMemoryFromDB_KeepsAppSource(t *testing.T) {
 	assert.Equal(t, "demo", a.SourceApp)
 	assert.Equal(t, "butler", a.SourceKey)
 	assert.True(t, a.ToolPolicyCustom)
+}
+
+// Fresh install: the built-in agent exists, is not disabled, and carries the
+// built-in vendor so the three background paths can resolve it.
+func TestRefreshAgents_EnsuresTheBuiltinAgentOnAFreshInstall(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+
+	_, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+
+	a := GetAgent("builtin")
+	require.NotNil(t, a, "a fresh install must have the built-in agent")
+	assert.Equal(t, "ClawBench Agent", a.Name)
+	assert.Equal(t, "builtin", a.Backend)
+	assert.Equal(t, "builtin", a.HarnessID)
+	assert.False(t, a.Disabled)
+	assert.True(t, a.BuiltinBackend, "the in-process flag is derived from the vendor spec")
+}
+
+// A user who deletes the built-in agent gets it back on the next start: that is
+// the documented contract of builtintask.BuiltinAgentID and the pre-split
+// behaviour (the vendor is NoCLI, so the scan always saw it as present). The
+// user's off switch is disabling the agent, not deleting it.
+func TestRefreshAgents_RestoresADeletedBuiltinAgent(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+
+	_, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+	require.NotNil(t, GetAgent("builtin"))
+
+	// The user deletes it (row and memory).
+	_, err = db.Exec("DELETE FROM agents WHERE id = 'builtin'")
+	require.NoError(t, err)
+	DeleteAgent("builtin")
+	require.Nil(t, GetAgent("builtin"))
+
+	_, err = RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+	require.NotNil(t, GetAgent("builtin"), "the built-in agent is ensured on every start")
+	assert.Equal(t, "builtin", GetAgent("builtin").HarnessID)
+
+	// A user who DISABLED it keeps it disabled: the row exists, so nothing is
+	// re-created and the disabled flag is left alone.
+	_, err = db.Exec("UPDATE agents SET disabled = 1 WHERE id = 'builtin'")
+	require.NoError(t, err)
+	_, err = RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+	assert.True(t, GetAgent("builtin").Disabled, "a disabled built-in agent must stay disabled")
 }

@@ -23,6 +23,7 @@ const i18n = createI18n({
           harnessEdit: '修改',
           harnessSave: '保存',
           harnessSaveFailed: '保存失败',
+          harnessNameTaken: '已存在同名 Harness',
           harnessCommandEditable: '自定义 Harness：命令由你填写',
           harnessCommandManaged: '该厂商有内置适配器，命令由扫描维护',
           harnessModelCount: '模型列表',
@@ -181,5 +182,19 @@ describe('HarnessDetailDrawer', () => {
   it('says so when the harness is gone', () => {
     const wrapper = mountDrawer('nope')
     expect(wrapper.text()).toContain('这个 Harness 已经不在了')
+  })
+
+  // Two harnesses with the same name would be indistinguishable in the settings
+  // list and in every agent's "runs on" picker; the server refuses the rename
+  // and the drawer must say why instead of a generic "save failed".
+  it('reports a taken name from the server', async () => {
+    mockPatchHarness.mockRejectedValue({ msgKey: 'HarnessNameTaken' })
+    const wrapper = mountDrawer()
+    await wrapper.find('[data-action="harness-edit-name"]').trigger('click')
+    await wrapper.find('[data-field="edit-value"]').setValue('Codebuddy')
+    await wrapper.find('[data-action="harness-edit-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mockToastShow).toHaveBeenCalledWith('已存在同名 Harness', expect.anything())
   })
 })

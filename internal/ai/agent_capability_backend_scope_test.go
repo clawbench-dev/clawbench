@@ -264,3 +264,66 @@ func TestRegistry_GenerationTracksForget(t *testing.T) {
 	reg.Forget("gen")
 	assert.NotEqual(t, first, reg.Generation("gen"), "Forget must move the generation")
 }
+
+// Two agents on ONE harness share its snapshot (the registry is keyed by
+// harness id). Deleting or switching ONE of them must not blank the sibling's
+// model list: the snapshot still describes a live agent's runtime.
+func TestRegistry_ForgetKeepsTheSnapshotWhileASiblingStillRunsOnIt(t *testing.T) {
+	reg := resetGlobalRegistryForTest(t)
+
+	harness := &model.Harness{ID: "shared-h", Vendor: "claude", Name: "Shared", AcpCommand: "claude --acp"}
+	model.AddHarness(harness)
+	t.Cleanup(func() { model.DeleteHarness(harness.ID) })
+
+	model.ReplaceAgents(map[string]*model.Agent{
+		"a1": {ID: "a1", Name: "A1", HarnessID: harness.ID, Backend: "claude"},
+		"a2": {ID: "a2", Name: "A2", HarnessID: harness.ID, Backend: "claude"},
+	}, []*model.Agent{
+		{ID: "a1", Name: "A1", HarnessID: harness.ID, Backend: "claude"},
+		{ID: "a2", Name: "A2", HarnessID: harness.ID, Backend: "claude"},
+	})
+	t.Cleanup(func() {
+		model.DeleteAgent("a1")
+		model.DeleteAgent("a2")
+	})
+
+	reg.UpdateModels("a1", []model.AgentModel{{ID: "sonnet", Name: "Sonnet"}})
+	require.NotNil(t, reg.GetModelListState("a2", ""), "both agents read the one snapshot")
+
+	genBefore := reg.Generation("a2")
+	reg.Forget("a1") // a1 was deleted or switched away
+
+	require.NotNil(t, reg.GetModelListState("a2", ""),
+		"the sibling still runs on this harness — its model list must survive")
+	assert.Equal(t, genBefore, reg.Generation("a2"),
+		"and an in-flight probe for the sibling must not be discarded")
+}
+
+// ForgetHarness is the unconditional drop: the harness's own command changed,
+// so the snapshot is wrong for EVERY agent running on it.
+func TestRegistry_ForgetHarnessDropsItForEveryone(t *testing.T) {
+	reg := resetGlobalRegistryForTest(t)
+
+	harness := &model.Harness{ID: "reprogrammed", Vendor: "claude", Name: "H", AcpCommand: "claude --acp"}
+	model.AddHarness(harness)
+	t.Cleanup(func() { model.DeleteHarness(harness.ID) })
+
+	model.ReplaceAgents(map[string]*model.Agent{
+		"b1": {ID: "b1", Name: "B1", HarnessID: harness.ID, Backend: "claude"},
+		"b2": {ID: "b2", Name: "B2", HarnessID: harness.ID, Backend: "claude"},
+	}, []*model.Agent{
+		{ID: "b1", Name: "B1", HarnessID: harness.ID, Backend: "claude"},
+		{ID: "b2", Name: "B2", HarnessID: harness.ID, Backend: "claude"},
+	})
+	t.Cleanup(func() {
+		model.DeleteAgent("b1")
+		model.DeleteAgent("b2")
+	})
+
+	reg.UpdateModels("b1", []model.AgentModel{{ID: "old", Name: "Old"}})
+	reg.ForgetHarness(harness.ID)
+
+	assert.Nil(t, reg.GetModelListState("b1", ""))
+	assert.Nil(t, reg.GetModelListState("b2", ""),
+		"a command change invalidates the snapshot for the whole harness")
+}

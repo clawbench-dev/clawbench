@@ -110,4 +110,25 @@ describe('SwitchBackendDrawer', () => {
     const currentRow = wrapper.findAll('.switch-backend-dialog__row').find(r => r.text().includes('Claude Code'))!
     expect(currentRow.find('input').attributes('disabled')).toBeDefined()
   })
+
+  // A harness whose CLI was not found cannot run anything. It stays visible (so
+  // the user knows the row exists) but must not be selectable.
+  it('shows an undetected harness but refuses to select it', async () => {
+    mockHarnesses.value = [
+      ...HARNESSES,
+      { id: 'kimi', vendor: 'kimi', name: 'Kimi', specialty: '未装', detected: false },
+    ]
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    const missingRow = wrapper.findAll('.switch-backend-dialog__row').find(r => r.text().includes('Kimi'))!
+    expect(missingRow.classes()).toContain('switch-backend-dialog__row--missing')
+    expect(missingRow.find('input').attributes('disabled')).toBeDefined()
+    expect(missingRow.text()).toContain('settings.items.harnessNotDetected')
+
+    // The confirm button stays disabled while nothing valid is picked.
+    await missingRow.find('input').trigger('change')
+    const confirm = wrapper.findAll('button').find(b => b.classes().includes('fbtn-primary'))!
+    expect(confirm.attributes('disabled')).toBeDefined()
+  })
 })
