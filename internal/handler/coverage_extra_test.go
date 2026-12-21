@@ -35,8 +35,9 @@ func TestProvidersAPI_EmptyingModelsNamesTheBoundAgents(t *testing.T) {
 		BaseURL: "https://api.example.com/v1", APIKey: "k", Models: []string{"m1"},
 	})
 	require.NoError(t, err)
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{ID: "pi", Vendor: "pi", Name: "Pi"}))
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
-		ID: "pi-agent", Name: "Pi Agent", Backend: "pi", ProviderID: &p.ID,
+		ID: "pi-agent", Name: "Pi Agent", HarnessID: "pi", ProviderID: &p.ID,
 	}))
 	t.Cleanup(func() { model.ReplaceAgents(map[string]*model.Agent{}, nil) })
 

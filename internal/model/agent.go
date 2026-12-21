@@ -47,8 +47,13 @@ type AgentModelSources struct {
 }
 
 type Agent struct {
-	ID                   string       `json:"id"`
-	Name                 string       `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// HarnessID is the harnesses row this agent runs on (an AI harness
+	// instance). It is the ONLY persisted AI-side fact on the agent: the
+	// vendor, the ACP command and the capability snapshot are read from that
+	// row and derived into the fields below at load time.
+	HarnessID            string       `json:"harnessId"`
 	Specialty            string       `json:"specialty"`
 	Backend              string       `json:"backend"`
 	Models               []AgentModel `json:"models"`

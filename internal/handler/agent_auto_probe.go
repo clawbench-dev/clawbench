@@ -253,6 +253,13 @@ func clearACPInitialized(agentID string) {
 	if err := agentstore.ClearAgentACPInitialized(agentID); err != nil {
 		slog.Warn("failed to clear acp_initialized", "agent", agentID, "error", err)
 	}
+	// Mirror the flag onto the in-memory harness (the agent's copy is derived
+	// from it, so clearing only the agent would be reverted by the publish).
+	if a := model.GetAgent(agentID); a != nil && a.HarnessID != "" {
+		model.UpdateHarness(a.HarnessID, func(h *model.Harness) {
+			h.ACPInitialized = false
+		})
+	}
 	model.UpdateAgent(agentID, func(a *model.Agent) {
 		a.ACPInitialized = false
 	})
@@ -297,6 +304,14 @@ func markACPInitialized(agentID string) {
 
 	if err := agentstore.MarkAgentACPInitialized(agentID); err != nil {
 		slog.Warn("failed to record acp_initialized", "agent", agentID, "error", err)
+	}
+	// The flag belongs to the HARNESS row now, so the in-memory harness must be
+	// updated too: agent.ACPInitialized is DERIVED from it on every publish
+	// (applyBackendDerived), so flipping only the agent would be overwritten.
+	if a := model.GetAgent(agentID); a != nil && a.HarnessID != "" {
+		model.UpdateHarness(a.HarnessID, func(h *model.Harness) {
+			h.ACPInitialized = true
+		})
 	}
 	// The API answers from memory, not from a per-request DB read.
 	model.UpdateAgent(agentID, func(a *model.Agent) {

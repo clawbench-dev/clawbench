@@ -42,6 +42,11 @@ func InMemoryDB() (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 
+	if _, err := db.ExecContext(context.Background(), dbschema.HarnessesDDL); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
 	if _, err := db.ExecContext(context.Background(), dbschema.AgentDDL); err != nil {
 		_ = db.Close()
 		return nil, err

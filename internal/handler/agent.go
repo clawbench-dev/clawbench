@@ -1880,13 +1880,22 @@ func ServeAgentRefreshModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update in-memory agent (regardless of ModelsAutoDetected — manual refresh
-	// always overrides). UpdateAgent publishes a copy, so persist THAT one: the
-	// `agent` pointer read earlier is the pre-update snapshot and saving it
-	// would write the old model list back to the database.
-	// The refreshed list is the persisted one; the RESPONSE is the resolved
-	// view (discovered order/names with ACP membership applied), so the client
-	// never downgrades an ACP agent's list to the raw discovery result.
+	// The model list belongs to the HARNESS the agent runs on, so the refresh
+	// writes that row (and the in-memory harness) — not the agent. The harness
+	// goes FIRST: UpdateAgent publishes a copy whose Models/ModelsAutoDetected
+	// are DERIVED from the harness row (applyBackendDerived), so updating the
+	// agent first would have its new list overwritten by the stale harness.
+	if agent.HarnessID != "" {
+		if updatedHarness := model.UpdateHarness(agent.HarnessID, func(h *model.Harness) {
+			h.Models = models
+			h.ModelsAutoDetected = true
+		}); updatedHarness != nil {
+			if err := model.SaveHarness(store.WriteDB(), updatedHarness); err != nil {
+				slog.Warn("failed to persist model refresh to DB", "agent", agentID, "harness", agent.HarnessID, "error", err)
+			}
+		}
+	}
+
 	updated := model.UpdateAgent(agentID, func(a *model.Agent) {
 		a.Models = models
 		a.ModelsAutoDetected = true
@@ -1896,11 +1905,6 @@ func ServeAgentRefreshModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	agent = updated
-
-	// Update database
-	if err := agentstore.SaveAgent(store.WriteDB(), agent); err != nil {
-		slog.Warn("failed to persist model refresh to DB", "agent", agentID, "error", err)
-	}
 
 	// Resolve against the cached ACP models, if any, exactly like GET /api/agents
 	// does. See resolveRefreshedModels for the gate applied on top.

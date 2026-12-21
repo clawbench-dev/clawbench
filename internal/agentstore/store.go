@@ -79,14 +79,14 @@ func AgentNameTaken(name, excludeID string) bool {
 // LoadAgentsFromDB loads all agents from the database and returns them sorted by ID.
 func LoadAgentsFromDB() ([]*model.Agent, error) {
 	rows, err := store.ReadDB().Query(`
-		SELECT id, name, specialty, backend,
-			thinking_effort, thinking_effort_levels,
+		SELECT id, name, specialty, harness_id,
+			thinking_effort,
 			preferred_mode, preferred_model, preferred_thinking_effort,
-			custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected,
+			custom_system_prompt, avatar, avatar_style, avatar_seed,
 			sort_order,
-			acp_command, auto_approve, disabled, project_id,
+			auto_approve, disabled, project_id,
 			provider_id, preferred_config_options, mcp_servers, tool_policy,
-			skill_allow, skill_unpicked, skip_project_context, acp_initialized,
+			skill_allow, skill_unpicked, skip_project_context,
 			source_app, source_key, tool_policy_custom, kb_collections
 		FROM agents ORDER BY id
 	`)
@@ -98,29 +98,26 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 	var agents []*model.Agent
 	for rows.Next() {
 		a := &model.Agent{}
-		var modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON string
-		var modelsAutoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
+		var configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON string
+		var autoApprove, disabled, skipProjectContext, toolPolicyCustom int
 		var projectID, providerID sql.NullInt64
 
 		err := rows.Scan(
-			&a.ID, &a.Name, &a.Specialty, &a.Backend,
-			&a.ThinkingEffort, &levelsJSON,
+			&a.ID, &a.Name, &a.Specialty, &a.HarnessID,
+			&a.ThinkingEffort,
 			&a.PreferredMode, &a.PreferredModel, &a.PreferredThinkingEffort,
-			&a.CustomSystemPrompt, &a.Avatar, &a.AvatarStyle, &a.AvatarSeed, &modelsJSON, &modelsAutoDetected,
+			&a.CustomSystemPrompt, &a.Avatar, &a.AvatarStyle, &a.AvatarSeed,
 			&a.SortOrder,
-			&a.AcpCommand, &autoApprove, &disabled, &projectID,
+			&autoApprove, &disabled, &projectID,
 			&providerID, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
-			&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext, &acpInitialized,
+			&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext,
 			&a.SourceApp, &a.SourceKey, &toolPolicyCustom, &kbCollectionsJSON,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan agent: %w", err)
 		}
 
-		a.ACPInitialized = acpInitialized == 1
 		a.ToolPolicyCustom = toolPolicyCustom == 1
-
-		a.ModelsAutoDetected = modelsAutoDetected == 1
 		a.AutoApprove = autoApprove == 1
 		a.Disabled = disabled == 1
 		a.SkipProjectContext = skipProjectContext == 1
@@ -133,7 +130,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			a.ProviderID = &id
 		}
 
-		parseAgentJSONColumns(a, modelsJSON, levelsJSON, configOptionsJSON)
+		parseConfigOptionPicks(a, configOptionsJSON)
 		// Unreadable policy keeps the zero value (empty checklist), which by the
 		// default table means "everything on" — the same default a fresh row gets.
 		if mcpServersJSON != "" && mcpServersJSON != jsonNull {
@@ -174,29 +171,6 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 	return agents, rows.Err()
 }
 
-// parseAgentJSONColumns decodes the three JSON-encoded agent columns into the
-// model. Unreadable values are left at their zero value rather than aborting
-// the load: they only degrade a default, and refusing to start would be worse.
-func parseAgentJSONColumns(a *model.Agent, modelsJSON, levelsJSON, configOptionsJSON string) {
-	// Parse models JSON
-	if modelsJSON != "" && modelsJSON != "[]" {
-		var models []model.AgentModel
-		if err := json.Unmarshal([]byte(modelsJSON), &models); err == nil {
-			a.Models = models
-		}
-	}
-
-	// Parse thinking effort levels JSON
-	if levelsJSON != "" && levelsJSON != "[]" {
-		var levels []string
-		if err := json.Unmarshal([]byte(levelsJSON), &levels); err == nil {
-			a.ThinkingEffortLevels = levels
-		}
-	}
-
-	parseConfigOptionPicks(a, configOptionsJSON)
-}
-
 // parseConfigOptionPicks decodes the per-model config-option defaults
 // (issue #746). An unparseable column yields nil, which reads as "none set".
 func parseConfigOptionPicks(a *model.Agent, raw string) {
@@ -224,21 +198,20 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 	}
 
 	_, err = db.Exec(`
-		INSERT INTO agents (id, name, specialty, backend,
-			thinking_effort, thinking_effort_levels,
+		INSERT INTO agents (id, name, specialty, harness_id,
+			thinking_effort,
 			preferred_mode, preferred_model, preferred_thinking_effort,
-			custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected,
+			custom_system_prompt, avatar, avatar_style, avatar_seed,
 			sort_order,
-			acp_command, auto_approve, disabled, project_id,
+			auto_approve, disabled, project_id,
 			provider_id, preferred_config_options, mcp_servers, tool_policy,
 			skill_allow, skill_unpicked, skip_project_context, source_app, source_key, tool_policy_custom, kb_collections)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			specialty = excluded.specialty,
-			backend = excluded.backend,
+			harness_id = excluded.harness_id,
 			thinking_effort = excluded.thinking_effort,
-			thinking_effort_levels = excluded.thinking_effort_levels,
 			preferred_mode = excluded.preferred_mode,
 			preferred_model = excluded.preferred_model,
 			preferred_thinking_effort = excluded.preferred_thinking_effort,
@@ -246,10 +219,7 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			avatar = excluded.avatar,
 			avatar_style = excluded.avatar_style,
 			avatar_seed = excluded.avatar_seed,
-			models = excluded.models,
-			models_auto_detected = excluded.models_auto_detected,
 			sort_order = excluded.sort_order,
-			acp_command = excluded.acp_command,
 			auto_approve = excluded.auto_approve,
 			disabled = excluded.disabled,
 			project_id = excluded.project_id,
@@ -395,8 +365,6 @@ func sameStrings(a, b []string) bool {
 }
 
 type agentJSONColumns struct {
-	models        string
-	levels        string
 	configOptions string
 	mcpServers    string
 	toolPolicy    string
@@ -408,20 +376,6 @@ type agentJSONColumns struct {
 // encodeAgentJSONColumns marshals the JSON-backed agent columns and normalizes
 // them so the table never stores the literal string "null".
 func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
-	// Prices are derived from the weekly catalog snapshot; persisting one would
-	// freeze it at whatever the catalog said on the day the agent was saved.
-	modelsJSON, err := json.Marshal(model.WithoutPrices(agent.Models))
-	if err != nil {
-		return agentJSONColumns{}, fmt.Errorf("marshal models: %w", err)
-	}
-	// json.Marshal(nil slice) produces "null" instead of "[]" — normalize to "[]"
-	if string(modelsJSON) == jsonNull {
-		modelsJSON = []byte("[]")
-	}
-	levelsJSON, err := json.Marshal(agent.ThinkingEffortLevels)
-	if err != nil {
-		return agentJSONColumns{}, fmt.Errorf("marshal thinking_effort_levels: %w", err)
-	}
 	// Normalize nil to "{}" so the column never holds the string "null".
 	configOptionsJSON, err := json.Marshal(agent.PreferredConfigOptions)
 	if err != nil {
@@ -460,8 +414,6 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 	}
 
 	return agentJSONColumns{
-		models:        string(modelsJSON),
-		levels:        string(levelsJSON),
 		configOptions: string(configOptionsJSON),
 		mcpServers:    mcpServers,
 		toolPolicy:    toolPolicy,
@@ -474,12 +426,12 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 // agentInsertArgs binds the INSERT column order of SaveAgent.
 func agentInsertArgs(agent *model.Agent, cols agentJSONColumns) []any {
 	return []any{
-		agent.ID, agent.Name, agent.Specialty, agent.Backend,
-		agent.ThinkingEffort, cols.levels,
+		agent.ID, agent.Name, agent.Specialty, agent.HarnessID,
+		agent.ThinkingEffort,
 		agent.PreferredMode, agent.PreferredModel, agent.PreferredThinkingEffort,
-		agent.CustomSystemPrompt, agent.Avatar, agent.AvatarStyle, agent.AvatarSeed, cols.models, boolToInt(agent.ModelsAutoDetected),
+		agent.CustomSystemPrompt, agent.Avatar, agent.AvatarStyle, agent.AvatarSeed,
 		agent.SortOrder,
-		agent.AcpCommand, boolToInt(agent.AutoApprove), boolToInt(agent.Disabled),
+		boolToInt(agent.AutoApprove), boolToInt(agent.Disabled),
 		nullableIDArg(agent.ProjectID), nullableIDArg(agent.ProviderID), cols.configOptions,
 		cols.mcpServers, cols.toolPolicy, cols.skillAllow, cols.skillUnpicked, boolToInt(agent.SkipProjectContext),
 		agent.SourceApp, agent.SourceKey, boolToInt(agent.ToolPolicyCustom), cols.kbCollections,
@@ -652,9 +604,13 @@ func GetAllAgentUsage() (map[string]AgentUsageCounts, error) {
 //
 // Best-effort: a write failure only means the agent is asked once more.
 func MarkAgentACPInitialized(id string) error {
-	_, err := store.WriteExec("UPDATE agents SET acp_initialized = 1 WHERE id = ?", id)
+	harnessID := harnessIDForAgent(id)
+	if harnessID == "" {
+		return nil
+	}
+	_, err := store.WriteExec("UPDATE harnesses SET acp_initialized = 1 WHERE id = ?", harnessID)
 	if err != nil {
-		return fmt.Errorf("mark agent acp_initialized: %w", err)
+		return fmt.Errorf("mark harness acp_initialized: %w", err)
 	}
 	return nil
 }
@@ -666,11 +622,25 @@ func MarkAgentACPInitialized(id string) error {
 // and the next runtime has not been asked yet. Leaving it set made the
 // automatic probe skip an agent that had nothing to show.
 func ClearAgentACPInitialized(id string) error {
-	_, err := store.WriteExec("UPDATE agents SET acp_initialized = 0 WHERE id = ?", id)
+	harnessID := harnessIDForAgent(id)
+	if harnessID == "" {
+		return nil
+	}
+	_, err := store.WriteExec("UPDATE harnesses SET acp_initialized = 0 WHERE id = ?", harnessID)
 	if err != nil {
-		return fmt.Errorf("clear agent acp_initialized: %w", err)
+		return fmt.Errorf("clear harness acp_initialized: %w", err)
 	}
 	return nil
+}
+
+// harnessIDForAgent resolves an agent id to the harness row that owns its
+// capability snapshot (empty when the agent has no harness).
+func harnessIDForAgent(id string) string {
+	var harnessID string
+	if err := store.ReadDB().QueryRow("SELECT harness_id FROM agents WHERE id = ?", id).Scan(&harnessID); err != nil {
+		return ""
+	}
+	return harnessID
 }
 
 // PatchAgent updates only the original user-editable fields (preferred_model,
@@ -757,6 +727,11 @@ func PatchAgentFields(id string, patch AgentPatch) error {
 		return err
 	}
 
+	// The ACP command lives on the harness row, not on the agent.
+	if err := applyAcpCommandPatch(id, patch); err != nil {
+		return err
+	}
+
 	// A nested JSON object cannot be expressed as a plain column assignment, so
 	// the per-model config-option defaults are read-modify-written first, in
 	// their own transaction (the write mutex cannot be held across the UPDATE
@@ -830,6 +805,27 @@ func buildAgentSetClauses(id string, patch AgentPatch) ([]string, []any, error) 
 	return setClauses, args, nil
 }
 
+// applyAcpCommandPatch writes a patched ACP command onto the HARNESS row the
+// agent points at: the command is the harness's own column now (the split moved
+// it off the agent). A patch on an agent with no harness is a no-op — there is
+// nothing that could run the command.
+func applyAcpCommandPatch(id string, patch AgentPatch) error {
+	if patch.AcpCommand == nil {
+		return nil
+	}
+	harnessID := harnessIDForAgent(id)
+	if harnessID == "" {
+		return nil
+	}
+	if _, err := store.WriteExec(
+		"UPDATE harnesses SET acp_command = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+		*patch.AcpCommand, harnessID,
+	); err != nil {
+		return fmt.Errorf("patch harness acp_command: %w", err)
+	}
+	return nil
+}
+
 // agentPolicySetClauses translates the JSON-backed policy columns (MCP policy,
 // skill whitelist, tool grant). Split out of buildAgentSetClauses because each
 // branch needs its own encode/validate step, which would push that function
@@ -898,7 +894,6 @@ func plainStringAgentFields(patch AgentPatch) []agentStringField {
 		{"preferred_mode", patch.PreferredMode},
 		{"preferred_model", patch.PreferredModel},
 		{"preferred_thinking_effort", patch.PreferredThinkingEffort},
-		{"acp_command", patch.AcpCommand},
 		{"specialty", patch.Specialty},
 		// Only the user's own text is stored; the composed prompt is built at
 		// read time. Writing it here would freeze the shared prompt into the row.
@@ -1154,15 +1149,29 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 		return nil, fmt.Errorf("source agent %s not found", sourceID)
 	}
 
-	newID := newAgentCopyID(source.Backend)
+	// The id base is the VENDOR (a controlled spec id), read from the harness
+	// the agent runs on; source.Backend is the same value, derived. Falling
+	// back to "agent" keeps a copy id mintable even when the harness row is
+	// gone (a dangling reference), rather than producing "-<hex>".
+	vendor := source.Backend
+	if vendor == "" {
+		if h := model.GetHarness(source.HarnessID); h != nil {
+			vendor = h.Vendor
+		}
+	}
+	if vendor == "" {
+		vendor = "agent"
+	}
+	newID := newAgentCopyID(vendor)
 
 	clone := &model.Agent{
-		ID:                      newID,
-		Name:                    newName,
-		Specialty:               source.Specialty,
-		Backend:                 source.Backend,
+		ID:        newID,
+		Name:      newName,
+		Specialty: source.Specialty,
+		// A copy runs on the SAME harness as the original: that is the whole
+		// point of duplicating an expert (same AI, same capability snapshot).
+		HarnessID:               source.HarnessID,
 		ThinkingEffort:          source.ThinkingEffort,
-		ThinkingEffortLevels:    make([]string, len(source.ThinkingEffortLevels)),
 		PreferredMode:           source.PreferredMode,
 		PreferredModel:          source.PreferredModel,
 		PreferredThinkingEffort: source.PreferredThinkingEffort,
@@ -1170,7 +1179,6 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 		Avatar:                  source.Avatar,
 		AvatarStyle:             source.AvatarStyle,
 		AvatarSeed:              source.AvatarSeed,
-		AcpCommand:              source.AcpCommand,
 		SortOrder:               source.SortOrder,
 		AutoApprove:             source.AutoApprove,
 		// ProjectID IS copied: duplicating a project-only agent should produce
@@ -1204,7 +1212,6 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 			Unpicked: append([]int64(nil), source.KBCollections.Unpicked...),
 		},
 	}
-	copy(clone.ThinkingEffortLevels, source.ThinkingEffortLevels)
 	// Per-model generic config-option defaults (issue #746) ARE copied: the
 	// clone runs the same backend and models, and the options are advertised by
 	// the BACKEND, so the choices describe the same thing. Dropping them made a
@@ -1221,11 +1228,6 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 			clone.PreferredConfigOptions[modelID] = copied
 		}
 	}
-	if len(source.Models) > 0 {
-		clone.Models = make([]model.AgentModel, len(source.Models))
-		copy(clone.Models, source.Models)
-	}
-
 	// The composed prompt is not stored; SaveAgent persists the custom text and
 	// the shared prompt is composed at read time.
 	if err := SaveAgent(store.WriteDB(), clone); err != nil {
@@ -1270,11 +1272,24 @@ func CreateCustomACPAgent(name, acpCommand string) (*model.Agent, error) {
 		return nil, ErrAcpCommandTooLong
 	}
 
-	agent := &model.Agent{
-		ID:         newAgentCopyID(model.CustomACPBackend),
+	// A custom ACP agent runs on its own harness instance (vendor custom-acp,
+	// one harness per command) — that is where the spawn command lives now.
+	h := &model.Harness{
+		ID:         model.NewCustomHarnessID(),
+		Vendor:     model.CustomACPBackend,
 		Name:       name,
-		Backend:    model.CustomACPBackend,
 		AcpCommand: trimmed,
+		Detected:   true,
+	}
+	if err := model.SaveHarness(store.WriteDB(), h); err != nil {
+		return nil, fmt.Errorf("save custom acp harness: %w", err)
+	}
+	model.AddHarness(h)
+
+	agent := &model.Agent{
+		ID:        newAgentCopyID(model.CustomACPBackend),
+		Name:      name,
+		HarnessID: h.ID,
 		// Land at the end of the user's list instead of tying at 0 with every
 		// never-reordered agent (the tiebreak is the random ID, which would
 		// scatter it into the middle of the list).

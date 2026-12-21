@@ -200,7 +200,7 @@ func TestRegistry_ThinkingEffortsByModelSurviveSaveAndLoad(t *testing.T) {
 	t.Cleanup(func() { SetRegistryDB(origDB) })
 	SetRegistryDB(db)
 
-	_, err := db.Exec("INSERT INTO agents (id, transport) VALUES ('effort-scope-persist', 'acp-stdio')")
+	_, err := db.Exec("INSERT INTO harnesses (id) VALUES ('effort-scope-persist')")
 	require.NoError(t, err)
 
 	reg := resetGlobalRegistryForTest(t)
@@ -213,7 +213,7 @@ func TestRegistry_ThinkingEffortsByModelSurviveSaveAndLoad(t *testing.T) {
 	// updates are written one after the other).
 	require.Eventually(t, func() bool {
 		var raw string
-		if err := db.QueryRow("SELECT acp_thinking_efforts_by_model FROM agents WHERE id = 'effort-scope-persist'").Scan(&raw); err != nil {
+		if err := db.QueryRow("SELECT acp_thinking_efforts_by_model FROM harnesses WHERE id = 'effort-scope-persist'").Scan(&raw); err != nil {
 			return false
 		}
 		return strings.Contains(raw, "glm-5.3") && strings.Contains(raw, "deepseek-v4-pro")

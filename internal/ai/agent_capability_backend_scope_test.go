@@ -177,7 +177,7 @@ func TestRegistry_LoadFromDB_IgnoresARowFromAnotherBackend(t *testing.T) {
 	agent := &model.Agent{ID: "loaded", Backend: "new-backend", AcpCommand: "new acp"}
 	installAgent(t, agent)
 
-	_, err := db.Exec(`INSERT INTO agents (id, backend, acp_available_models)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, acp_available_models)
 		VALUES ('loaded', 'old-backend', '[{"id":"old-model","name":"Old"}]')`)
 	require.NoError(t, err)
 
@@ -193,7 +193,7 @@ func TestRegistry_LoadFromDB_KeepsARowFromTheCurrentBackend(t *testing.T) {
 	agent := &model.Agent{ID: "loaded-same", Backend: "same-backend", AcpCommand: "same acp"}
 	installAgent(t, agent)
 
-	_, err := db.Exec(`INSERT INTO agents (id, backend, acp_available_models)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, acp_available_models)
 		VALUES ('loaded-same', 'same-backend', '[{"id":"kept-model","name":"Kept"}]')`)
 	require.NoError(t, err)
 

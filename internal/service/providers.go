@@ -283,19 +283,24 @@ func agentsUsingConfigDirBackend(providerID int64) ([]string, error) {
 		names = append(names, name)
 	}
 
+	// The vendor lives on the agent's harness row (agents.harness_id); the
+	// LEFT JOIN keeps an agent with a dangling harness reference visible with an
+	// empty vendor, which simply matches no config-dir backend.
 	rows, err := store.ReadDB().Query(
-		"SELECT name, backend FROM agents WHERE provider_id = ? ORDER BY name", providerID,
+		`SELECT a.name, COALESCE(h.vendor, '') FROM agents a
+		   LEFT JOIN harnesses h ON h.id = a.harness_id
+		  WHERE a.provider_id = ? ORDER BY a.name`, providerID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list provider agents: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var name, backend string
-		if err := rows.Scan(&name, &backend); err != nil {
+		var name, vendor string
+		if err := rows.Scan(&name, &vendor); err != nil {
 			return nil, err
 		}
-		add(name, backend)
+		add(name, vendor)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -516,8 +521,12 @@ func (e *ProviderProtocolConflictError) Error() string {
 }
 
 func agentsIncompatibleWithProvider(providerID int64, next model.Provider) ([]string, error) {
+	// The vendor comes from the agent's harness row now (agents.backend moved
+	// there in the harness split).
 	rows, err := store.ReadDB().Query(
-		"SELECT name, backend FROM agents WHERE provider_id = ? ORDER BY name", providerID,
+		`SELECT a.name, COALESCE(h.vendor, '') FROM agents a
+		   LEFT JOIN harnesses h ON h.id = a.harness_id
+		  WHERE a.provider_id = ? ORDER BY a.name`, providerID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list provider agents: %w", err)
@@ -525,11 +534,11 @@ func agentsIncompatibleWithProvider(providerID int64, next model.Provider) ([]st
 	defer func() { _ = rows.Close() }()
 	var names []string
 	for rows.Next() {
-		var name, backend string
-		if err := rows.Scan(&name, &backend); err != nil {
+		var name, vendor string
+		if err := rows.Scan(&name, &vendor); err != nil {
 			return nil, err
 		}
-		if !model.ProviderEnvSupportedProvider(backend, &next) {
+		if !model.ProviderEnvSupportedProvider(vendor, &next) {
 			names = append(names, name)
 		}
 	}

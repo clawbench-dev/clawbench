@@ -187,9 +187,9 @@ func TestDeleteProjectData_DeletesScopedAgents(t *testing.T) {
 		_, err := store.WriteExec(q, args...)
 		require.NoError(t, err)
 	}
-	exec("INSERT INTO agents (id, name, backend, project_id) VALUES ('scoped-a', 'Scoped A', 'claude', ?)", id)
-	exec("INSERT INTO agents (id, name, backend, project_id) VALUES ('scoped-b', 'Scoped B', 'claude', ?)", otherID)
-	exec("INSERT INTO agents (id, name, backend, project_id) VALUES ('global-a', 'Global A', 'claude', NULL)")
+	exec("INSERT INTO agents (id, name, harness_id, project_id) VALUES ('scoped-a', 'Scoped A', 'claude', ?)", id)
+	exec("INSERT INTO agents (id, name, harness_id, project_id) VALUES ('scoped-b', 'Scoped B', 'claude', ?)", otherID)
+	exec("INSERT INTO agents (id, name, harness_id, project_id) VALUES ('global-a', 'Global A', 'claude', NULL)")
 
 	require.NoError(t, DeleteProjectData(id))
 
@@ -217,7 +217,7 @@ func TestDeleteProjectData_PromotesStillReferencedScopedAgent(t *testing.T) {
 		require.NoError(t, err)
 	}
 	// Agent scoped to the project being deleted.
-	exec("INSERT INTO agents (id, name, backend, project_id) VALUES ('shared-agent', 'Shared', 'claude', ?)", id)
+	exec("INSERT INTO agents (id, name, harness_id, project_id) VALUES ('shared-agent', 'Shared', 'claude', ?)", id)
 	// A session in ANOTHER project that references it (created while global).
 	exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type, archived) VALUES ('sess-other', ?, 'claude', 't', 'shared-agent', 'chat', 0)", otherID)
 
@@ -245,7 +245,7 @@ func TestDeleteProjectData_ReloadsAgentsEvenWhenReloadFails(t *testing.T) {
 	// survives the project-scoped delete (NULL never equals the id), so the
 	// post-commit reload hits it and fails to Scan.
 	_, err := store.WriteExec(
-		"INSERT INTO agents (id, name, backend, disabled) VALUES ('bad-global', 'Bad', 'b', 'not-an-int')",
+		"INSERT INTO agents (id, name, harness_id, disabled) VALUES ('bad-global', 'Bad', 'b', 'not-an-int')",
 	)
 	require.NoError(t, err)
 
@@ -274,7 +274,7 @@ func TestDeleteProjectData_ScopedAgentDeleteErrorIsSurfaced(t *testing.T) {
 	}
 	// A scoped agent still referenced from ANOTHER project: this is the row the
 	// promote UPDATE targets, so the trigger below actually fires.
-	exec("INSERT INTO agents (id, name, backend, project_id) VALUES ('shared', 'Shared', 'claude', ?)", id)
+	exec("INSERT INTO agents (id, name, harness_id, project_id) VALUES ('shared', 'Shared', 'claude', ?)", id)
 	exec("INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type, archived) VALUES ('sess-o', ?, 'claude', 't', 'shared', 'chat', 0)", otherID)
 
 	exec("CREATE TRIGGER block_agent_update BEFORE UPDATE ON agents BEGIN SELECT RAISE(ABORT, 'blocked by test'); END")

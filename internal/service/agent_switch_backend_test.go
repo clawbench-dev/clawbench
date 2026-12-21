@@ -32,16 +32,23 @@ func installTestAgent(t *testing.T, agent *model.Agent) {
 // session are reset. The agent row must still exist after the call.
 func TestSwitchAgentBackend_InPlace(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(dbschema.AgentDDL)
+	_, err := db.Exec(dbschema.HarnessesDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO projects (id, path) VALUES (1, '/tmp/switch')`)
 	require.NoError(t, err)
 
+	// A claude harness with a model list, plus the agent that points at it.
 	_, err = db.Exec(`
-		INSERT INTO agents (id, name, backend, acp_command, models, preferred_model,
+		INSERT INTO harnesses (id, vendor, name, acp_command, models, detected)
+		VALUES ('claude', 'claude', 'Claude', 'claude --acp',
+		        '[{"id":"sonnet","name":"Sonnet","default":true}]', 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`
+		INSERT INTO agents (id, name, harness_id, preferred_model,
 			custom_system_prompt, source_app, source_key)
-		VALUES ('app.demo.writer', '文案专家', 'claude', 'claude --acp',
-		        '[{"id":"sonnet","name":"Sonnet","default":true}]', 'sonnet',
+		VALUES ('app.demo.writer', '文案专家', 'claude', 'sonnet',
 		        'write things', 'demo', 'writer')`)
 	require.NoError(t, err)
 
@@ -56,8 +63,7 @@ func TestSwitchAgentBackend_InPlace(t *testing.T) {
 	agent := &model.Agent{
 		ID:                 "app.demo.writer",
 		Name:               "文案专家",
-		Backend:            "claude",
-		AcpCommand:         "claude --acp",
+		HarnessID:          "claude",
 		PreferredModel:     "sonnet",
 		CustomSystemPrompt: "write things",
 		SourceApp:          "demo",
@@ -107,7 +113,9 @@ func TestSwitchAgentBackend_InPlace(t *testing.T) {
 
 func TestSwitchAgentBackend_RequiresCommandForCustomACP(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(dbschema.AgentDDL)
+	_, err := db.Exec(dbschema.HarnessesDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 
 	agent := &model.Agent{ID: "a", Name: "A", Backend: "claude", AcpCommand: "claude --acp"}
@@ -125,7 +133,9 @@ func TestSwitchAgentBackend_RequiresCommandForCustomACP(t *testing.T) {
 // switches.
 func TestSwitchAgentBackend_InputValidation(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(dbschema.AgentDDL)
+	_, err := db.Exec(dbschema.HarnessesDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 
 	agent := &model.Agent{ID: "a", Name: "A", Backend: "claude", AcpCommand: "claude --acp"}
@@ -159,15 +169,23 @@ func TestSwitchAgentBackend_InputValidation(t *testing.T) {
 // model list). For custom ACP the command is part of "same".
 func TestSwitchAgentBackend_SameBackendIsNoOp(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(dbschema.AgentDDL)
+	_, err := db.Exec(dbschema.HarnessesDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO agents (id, name, backend, acp_command, models, preferred_model)
-		VALUES ('a', 'A', 'claude', '', '[{"id":"sonnet","name":"Sonnet","default":true}]', 'sonnet')`)
+	_, err = db.Exec(dbschema.AgentDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO harnesses (id, vendor, name, models)
+		VALUES ('claude', 'claude', 'Claude', '[{"id":"sonnet","name":"Sonnet","default":true}]')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id, preferred_model)
+		VALUES ('a', 'A', 'claude', 'sonnet')`)
 	require.NoError(t, err)
 
+	// The harness must be in memory too: agent.Backend is derived from it.
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	t.Cleanup(func() { model.ReplaceHarnesses(map[string]*model.Harness{}, nil) })
+
 	agent := &model.Agent{
-		ID: "a", Name: "A", Backend: "claude",
-		Models:         []model.AgentModel{{ID: "sonnet", Name: "Sonnet", Default: true}},
+		ID: "a", Name: "A", HarnessID: "claude",
 		PreferredModel: "sonnet",
 	}
 	installTestAgent(t, agent)
@@ -178,8 +196,8 @@ func TestSwitchAgentBackend_SameBackendIsNoOp(t *testing.T) {
 	assert.Equal(t, "sonnet", got.PreferredModel, "a no-op must not clear the model list")
 
 	var modelJSON string
-	require.NoError(t, db.QueryRow(`SELECT models FROM agents WHERE id = 'a'`).Scan(&modelJSON))
-	assert.Contains(t, modelJSON, "sonnet")
+	require.NoError(t, db.QueryRow(`SELECT models FROM harnesses WHERE id = 'claude'`).Scan(&modelJSON))
+	assert.Contains(t, modelJSON, "sonnet", "a no-op must not clear the harness's model list")
 
 	// Custom ACP with the SAME command is also a no-op.
 	agent.Backend = model.CustomACPBackend
@@ -202,13 +220,17 @@ func TestSwitchAgentBackend_SameBackendIsNoOp(t *testing.T) {
 // of the backend-derived fields were recomputed by hand.
 func TestSwitchAgentBackend_RedrivesModelSourceAndBackendFields(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(dbschema.AgentDDL)
+	_, err := db.Exec(dbschema.HarnessesDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO agents (id, name, backend, acp_command)
-		VALUES ('a', 'A', 'claude', 'claude --acp')`)
+	_, err = db.Exec(dbschema.AgentDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO harnesses (id, vendor, name, acp_command)
+		VALUES ('claude', 'claude', 'Claude', 'claude --acp')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('a', 'A', 'claude')`)
 	require.NoError(t, err)
 
-	agent := &model.Agent{ID: "a", Name: "A", Backend: "claude", AcpCommand: "claude --acp"}
+	agent := &model.Agent{ID: "a", Name: "A", HarnessID: "claude", AcpCommand: "claude --acp"}
 	installTestAgent(t, agent)
 
 	updated, err := service.SwitchAgentBackend(context.Background(), service.SwitchBackendInput{
@@ -235,13 +257,17 @@ func TestSwitchAgentBackend_RedrivesModelSourceAndBackendFields(t *testing.T) {
 // the new backend's first handshake must not be skipped as "already refreshed".
 func TestSwitchAgentBackend_ForgetsTheOldBackendsCapabilityRecord(t *testing.T) {
 	db := setupDB(t)
-	_, err := db.Exec(dbschema.AgentDDL)
+	_, err := db.Exec(dbschema.HarnessesDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO agents (id, name, backend, acp_command)
-		VALUES ('a', 'A', 'claude', 'claude --acp')`)
+	_, err = db.Exec(dbschema.AgentDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO harnesses (id, vendor, name, acp_command)
+		VALUES ('claude', 'claude', 'Claude', 'claude --acp')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('a', 'A', 'claude')`)
 	require.NoError(t, err)
 
-	agent := &model.Agent{ID: "a", Name: "A", Backend: "claude", AcpCommand: "claude --acp"}
+	agent := &model.Agent{ID: "a", Name: "A", HarnessID: "claude", AcpCommand: "claude --acp"}
 	installTestAgent(t, agent)
 
 	reg := ai.GetAgentCapabilityRegistry()

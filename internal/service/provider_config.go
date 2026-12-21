@@ -32,10 +32,13 @@ func ProviderConfigPaths(backend string) []string {
 // silently. Rejecting the second binding is the only honest option; the
 // alternative would be a session quietly talking to the wrong endpoint.
 func ProviderBindingConflict(backend, excludeAgentID string, providerID int64) ([]string, error) {
+	// The vendor is read from the agent's harness row now (agents.backend moved
+	// there in the harness split).
 	rows, err := store.ReadDB().Query(
-		`SELECT name FROM agents
-		 WHERE backend = ? AND id != ? AND provider_id IS NOT NULL AND provider_id != ?
-		 ORDER BY name`, backend, excludeAgentID, providerID,
+		`SELECT a.name FROM agents a
+		   JOIN harnesses h ON h.id = a.harness_id
+		  WHERE h.vendor = ? AND a.id != ? AND a.provider_id IS NOT NULL AND a.provider_id != ?
+		  ORDER BY a.name`, backend, excludeAgentID, providerID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("provider binding conflict: %w", err)

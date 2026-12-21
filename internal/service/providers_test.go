@@ -14,6 +14,13 @@ import (
 	"clawbench/internal/testfixtures"
 )
 
+// saveTestHarness writes a harness row so an agent saved with this vendor has a
+// harness to point at (the vendor is no longer an agents column).
+func saveTestHarness(t *testing.T, id, vendor string) {
+	t.Helper()
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{ID: id, Vendor: vendor, Name: id}))
+}
+
 func setupProvidersDB(t *testing.T) {
 	t.Helper()
 	db, err := testfixtures.InMemoryDB()
@@ -120,8 +127,9 @@ func TestDeleteProviderRefusedWhileReferenced(t *testing.T) {
 	p, err := service.CreateProvider(model.Provider{Name: "InUse", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
 
+	saveTestHarness(t, "claude", "claude")
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
-		ID: "a1", Name: "Agent One", Backend: "claude", ProviderID: &p.ID,
+		ID: "a1", Name: "Agent One", HarnessID: "claude", ProviderID: &p.ID,
 	}))
 
 	count, err := service.CountAgentsByProvider(p.ID)
@@ -148,8 +156,9 @@ func TestDeleteProviderDetachesAgentsWhenAsked(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{Name: "Detach", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
+	saveTestHarness(t, "claude", "claude")
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
-		ID: "a1", Name: "Agent One", Backend: "claude", ProviderID: &p.ID,
+		ID: "a1", Name: "Agent One", HarnessID: "claude", ProviderID: &p.ID,
 	}))
 	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
@@ -172,8 +181,9 @@ func TestUpdateProviderProtocolRejectsIncompatibleAgents(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{Name: "Proto", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
+	saveTestHarness(t, "claude", "claude")
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
-		ID: "claude-agent", Name: "Claude Agent", Backend: "claude", ProviderID: &p.ID,
+		ID: "claude-agent", Name: "Claude Agent", HarnessID: "claude", ProviderID: &p.ID,
 	}))
 
 	openai := model.ProviderProtocolOpenAI
@@ -185,8 +195,9 @@ func TestUpdateProviderProtocolRejectsIncompatibleAgents(t *testing.T) {
 	// A protocol both sides support goes through.
 	agentP, err := service.CreateProvider(model.Provider{Name: "Proto2", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
+	saveTestHarness(t, "opencode", "opencode")
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
-		ID: "opencode-agent", Name: "OpenCode Agent", Backend: "opencode", ProviderID: &agentP.ID,
+		ID: "opencode-agent", Name: "OpenCode Agent", HarnessID: "opencode", ProviderID: &agentP.ID,
 	}))
 	_, err = service.UpdateProvider(agentP.ID, service.ProviderPatch{Protocol: &openai})
 	assert.NoError(t, err)
@@ -197,8 +208,9 @@ func TestAgentProviderIDSurvivesReload(t *testing.T) {
 
 	p, err := service.CreateProvider(model.Provider{Name: "Reload", Protocol: model.ProviderProtocolAnthropic})
 	require.NoError(t, err)
+	saveTestHarness(t, "claude", "claude")
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
-		ID: "reload-agent", Name: "Reload Agent", Backend: "claude", ProviderID: &p.ID,
+		ID: "reload-agent", Name: "Reload Agent", HarnessID: "claude", ProviderID: &p.ID,
 	}))
 
 	require.NoError(t, agentstore.LoadAgentsIntoMemory())
@@ -223,8 +235,10 @@ func TestProviderBindingConflictOnlyForSameBackend(t *testing.T) {
 	p2, err := service.CreateProvider(model.Provider{Name: "P2", Protocol: model.ProviderProtocolOpenAI})
 	require.NoError(t, err)
 
-	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "c1", Name: "Codex One", Backend: "codex", ProviderID: &p1.ID}))
-	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "o1", Name: "OpenCode One", Backend: "opencode", ProviderID: &p1.ID}))
+	saveTestHarness(t, "codex", "codex")
+	saveTestHarness(t, "opencode", "opencode")
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "c1", Name: "Codex One", HarnessID: "codex", ProviderID: &p1.ID}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "o1", Name: "OpenCode One", HarnessID: "opencode", ProviderID: &p1.ID}))
 
 	names, err := service.ProviderBindingConflict("codex", "c2", p2.ID)
 	require.NoError(t, err)
@@ -800,9 +814,9 @@ func TestProviderUsageCounts_ReportsScanFailure(t *testing.T) {
 
 	_, err := store.WriteExec("DROP TABLE agents")
 	require.NoError(t, err)
-	_, err = store.WriteExec("CREATE TABLE agents (id TEXT, name TEXT, backend TEXT, provider_id TEXT)")
+	_, err = store.WriteExec("CREATE TABLE agents (id TEXT, name TEXT, harness_id TEXT, provider_id TEXT)")
 	require.NoError(t, err)
-	_, err = store.WriteExec("INSERT INTO agents (id, name, backend, provider_id) VALUES ('a', 'A', 'claude', 'not-a-number')")
+	_, err = store.WriteExec("INSERT INTO agents (id, name, harness_id, provider_id) VALUES ('a', 'A', 'claude', 'not-a-number')")
 	require.NoError(t, err)
 
 	_, err = service.ProviderUsageCounts()

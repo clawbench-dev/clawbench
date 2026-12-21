@@ -47,7 +47,7 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 		return agent, nil
 	}
 
-	acpCommand, err := switchTarget(backend, in.AcpCommand)
+	harnessID, err := switchTarget(backend, in.AcpCommand)
 	if err != nil {
 		return nil, err
 	}
@@ -79,22 +79,20 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 	if providerID != nil {
 		providerArg = *providerID
 	}
+	// Switching now means pointing the agent at a different HARNESS row. The
+	// capability snapshot belongs to that harness, so nothing is cleared here:
+	// the agent simply inherits whatever the new harness already knows.
+	// What stays agent-owned is cleared: the default model / mode / effort
+	// picks describe the OLD AI.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE agents SET
-			backend = ?, acp_command = ?, provider_id = ?,
-			models = '[]', preferred_model = '',
-			thinking_effort = '', preferred_thinking_effort = '', thinking_effort_levels = '[]',
+			harness_id = ?, provider_id = ?,
+			preferred_model = '',
+			thinking_effort = '', preferred_thinking_effort = '',
 			preferred_config_options = '{}', preferred_mode = '',
-			acp_initialized = 0,
-			acp_available_modes = '[]', acp_thinking_efforts_by_model = '{}',
-			acp_available_commands = '[]', acp_available_models = '[]',
-			acp_config_options = '', acp_extra_config_options = '{}',
-			acp_mcp_http = 0, acp_mcp_sse = 0,
-			acp_delete_session_probed = 0, acp_delete_session_confirmed = 0,
-			acp_fork_session_probed = 0, acp_fork_session_confirmed = 0,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
-		backend, acpCommand, providerArg, agent.ID,
+		harnessID, providerArg, agent.ID,
 	); err != nil {
 		return nil, fmt.Errorf("switch agent backend: update agent: %w", err)
 	}
@@ -140,17 +138,13 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 	// property of the backend (model sources, provider protocols, login hints,
 	// transport, the composed prompt …) is recomputed by UpdateAgent itself.
 	updated := model.UpdateAgent(agent.ID, func(a *model.Agent) {
-		a.Backend = backend
-		a.AcpCommand = acpCommand
+		a.HarnessID = harnessID
 		a.ProviderID = providerID
-		a.Models = nil
 		a.PreferredModel = ""
 		a.ThinkingEffort = ""
-		a.ThinkingEffortLevels = nil
 		a.PreferredThinkingEffort = ""
 		a.PreferredConfigOptions = nil
 		a.PreferredMode = ""
-		a.ACPInitialized = false
 	})
 	slog.Info("agent backend switched", "agent", agent.ID, "from", agent.Backend, "to", backend)
 	return updated, nil
@@ -167,16 +161,29 @@ func isSameBackend(agent *model.Agent, backend, acpCmd string) bool {
 	return agent.AcpCommand == strings.TrimSpace(acpCmd)
 }
 
-// switchTarget resolves the command a backend runs on. Whether the backend is
-// the in-process one, and whether it has a registered spec, is a property of
-// the backend itself and is derived by model.Agent when the agent is updated.
-func switchTarget(backend, acpCmd string) (acpCommand string, err error) {
+// switchTarget resolves which HARNESS an agent should point at for the given
+// vendor.
+//
+// It picks the vendor's existing harness (the first one, i.e. the scanned
+// default). A vendor with no harness yet gets one created on the spot for a
+// spec-backed vendor, and for custom-acp the caller-supplied command becomes
+// that new harness's command.
+func switchTarget(backend, acpCmd string) (harnessID string, err error) {
 	spec := model.FindSpecByBackend(backend)
 	if spec == nil && backend != model.CustomACPBackend {
 		return "", fmt.Errorf("unknown backend %q", backend)
 	}
 	if spec != nil {
-		return spec.AcpCommand, nil
+		if h := model.DefaultHarnessForVendor(backend); h != nil {
+			return h.ID, nil
+		}
+		h := model.NewHarnessForSpec(*spec)
+		h.Detected = true
+		if err := model.SaveHarness(store.WriteDB(), h); err != nil {
+			return "", err
+		}
+		model.AddHarness(h)
+		return h.ID, nil
 	}
 	cmd := strings.TrimSpace(acpCmd)
 	if cmd == "" {
@@ -185,7 +192,25 @@ func switchTarget(backend, acpCmd string) (acpCommand string, err error) {
 	if len(cmd) > 4096 {
 		return "", fmt.Errorf("ACP command is too long")
 	}
-	return cmd, nil
+	// Custom ACP has one harness per command: find an existing one with this
+	// exact command, else create it.
+	for _, h := range model.ListHarnessesByVendor(model.CustomACPBackend) {
+		if h.AcpCommand == cmd {
+			return h.ID, nil
+		}
+	}
+	h := &model.Harness{
+		ID:         model.NewCustomHarnessID(),
+		Vendor:     model.CustomACPBackend,
+		Name:       "ACP",
+		AcpCommand: cmd,
+		Detected:   true,
+	}
+	if err := model.SaveHarness(store.WriteDB(), h); err != nil {
+		return "", err
+	}
+	model.AddHarness(h)
+	return h.ID, nil
 }
 
 // retainedProviderID keeps the provider binding only when the new backend can

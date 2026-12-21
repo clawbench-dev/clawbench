@@ -495,14 +495,58 @@ CREATE INDEX IF NOT EXISTS idx_terminal_history_recent
 	ON terminal_command_history(last_used_at DESC);
 `
 
+// HarnessesDDL creates the harnesses table: one row per AI harness instance
+// (docs/plans/2026-12-21-harness-split-design.md).
+//
+// A harness is one runnable AI on this machine: which vendor it belongs to, its
+// ACP spawn command, whether the last scan found its CLI, and the capability
+// snapshot (model list, modes, thinking levels, ACP probe bits) the ACP
+// handshake answered. These capability columns used to live on the agents row,
+// one copy per agent; now two agents on the same harness share one snapshot.
+//
+// A vendor can have several rows: the scanner creates one default row per
+// vendor whose CLI is on PATH (id = vendor id), and the user may add more
+// (id = <vendor>-<hex>) with a different spawn command.
+const HarnessesDDL = `
+CREATE TABLE IF NOT EXISTS harnesses (
+	id TEXT PRIMARY KEY,
+	vendor TEXT NOT NULL,
+	name TEXT NOT NULL,
+	specialty TEXT NOT NULL DEFAULT '',
+	acp_command TEXT NOT NULL DEFAULT '',
+	detected INTEGER NOT NULL DEFAULT 0,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	models TEXT NOT NULL DEFAULT '[]',
+	models_auto_detected INTEGER NOT NULL DEFAULT 0,
+	thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
+	acp_available_modes TEXT NOT NULL DEFAULT '[]',
+	acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
+	acp_available_commands TEXT NOT NULL DEFAULT '[]',
+	acp_available_models TEXT NOT NULL DEFAULT '[]',
+	acp_initialized INTEGER NOT NULL DEFAULT 0,
+	acp_config_options TEXT NOT NULL DEFAULT '',
+	acp_extra_config_options TEXT NOT NULL DEFAULT '{}',
+	acp_mcp_http INTEGER NOT NULL DEFAULT 0,
+	acp_mcp_sse INTEGER NOT NULL DEFAULT 0,
+	acp_load_session INTEGER NOT NULL DEFAULT 0,
+	acp_list_sessions INTEGER NOT NULL DEFAULT 0,
+	acp_delete_session_probed INTEGER NOT NULL DEFAULT 0,
+	acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,
+	acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,
+	acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_harnesses_vendor ON harnesses(vendor);
+`
+
 const AgentDDL = `
 CREATE TABLE IF NOT EXISTS agents (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
 	specialty TEXT NOT NULL DEFAULT '',
-	backend TEXT NOT NULL,
+	harness_id TEXT NOT NULL DEFAULT '',
 	thinking_effort TEXT NOT NULL DEFAULT '',
-	thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
 	preferred_mode TEXT NOT NULL DEFAULT '',
 	preferred_model TEXT NOT NULL DEFAULT '',
 	preferred_thinking_effort TEXT NOT NULL DEFAULT '',
@@ -511,27 +555,7 @@ CREATE TABLE IF NOT EXISTS agents (
 	avatar TEXT NOT NULL DEFAULT '',
 	avatar_style TEXT NOT NULL DEFAULT '',
 	avatar_seed TEXT NOT NULL DEFAULT '',
-	models TEXT NOT NULL DEFAULT '[]',
-	models_auto_detected INTEGER NOT NULL DEFAULT 0,
 	sort_order INTEGER NOT NULL DEFAULT 0,
-	acp_command TEXT NOT NULL DEFAULT '',
-	acp_available_modes TEXT NOT NULL DEFAULT '[]',
-	acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
-	acp_available_commands TEXT NOT NULL DEFAULT '[]',
-	acp_available_models TEXT NOT NULL DEFAULT '[]',
-	-- 1 = the runtime has answered a capability probe (session/new succeeded),
-	-- whether or not it returned any models. 0 = never asked successfully, so a
-	-- later session must ask again. A FAILED probe leaves this at 0 on purpose:
-	-- the user may fix a missing login, and their model list has to arrive then.
-	acp_initialized INTEGER NOT NULL DEFAULT 0,
-	acp_config_options TEXT NOT NULL DEFAULT '',
-	acp_extra_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model generic option lists (issue #746)
-	acp_mcp_http INTEGER NOT NULL DEFAULT 0,
-	acp_mcp_sse INTEGER NOT NULL DEFAULT 0,
-	acp_delete_session_probed INTEGER NOT NULL DEFAULT 0,  -- 1 = the session/delete probe got an answer (issue #707)
-	acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,  -- 1 = session/delete works, even when not advertised
-	acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,  -- 1 = the session/fork probe got an answer
-	acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,  -- 1 = session/fork works, even when not advertised
 	auto_approve INTEGER NOT NULL DEFAULT 0,
 	disabled INTEGER NOT NULL DEFAULT 0,
 	project_id INTEGER DEFAULT NULL,  -- NULL = global; value = project-only (see model.Agent.ProjectID)
@@ -548,8 +572,15 @@ CREATE TABLE IF NOT EXISTS agents (
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_agents_backend ON agents(backend);
 CREATE INDEX IF NOT EXISTS idx_agents_sort ON agents(sort_order);
+`
+
+// AgentHarnessIndexDDL is kept OUT of AgentDDL for the same reason as
+// AgentSourceIndexDDL: an old data dir's agents table has no harness_id column
+// yet, so creating the index in the CREATE TABLE batch would fail before the
+// ALTER gets a chance to add it. InitDB runs it right after that ALTER.
+const AgentHarnessIndexDDL = `
+CREATE INDEX IF NOT EXISTS idx_agents_harness ON agents(harness_id);
 `
 
 // AgentSourceIndexDDL is kept OUT of AgentDDL: an old data dir already has an

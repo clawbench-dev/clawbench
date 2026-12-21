@@ -46,13 +46,21 @@ func setupAgentSkillEnv(t *testing.T) {
 		{ID: "them", Backend: "them", NativeSkillsDirs: []string{other}},
 	}
 
-	me := &model.Agent{ID: "me", Name: "Me", Backend: "me"}
-	them := &model.Agent{ID: "them", Name: "Them", Backend: "them"}
+	// Each agent runs on a harness of its own vendor (the vendor is no longer
+	// an agents column — the skill grouping reads it off the harness).
+	for _, vendor := range []string{"me", "them"} {
+		require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+			ID: vendor, Vendor: vendor, Name: vendor,
+		}))
+	}
+	me := &model.Agent{ID: "me", Name: "Me", HarnessID: "me"}
+	them := &model.Agent{ID: "them", Name: "Them", HarnessID: "them"}
 	// Persist them like production agents and publish from the DB, so the PATCH
 	// path is exercised end to end (a handler that only mutates the in-memory
 	// copy would otherwise look correct).
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), me))
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), them))
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(store.ReadDB()))
 	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	writeHandlerSkill(t, own, "builtin-one")

@@ -64,31 +64,44 @@ func setupAgentTestEnv(t *testing.T) func() {
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 
-	// Set up test agents directly in DB
-	codebuddyAgent := &model.Agent{
-		ID:        "codebuddy",
-		Name:      "Test",
-		Specialty: "testing",
-		Backend:   "codebuddy",
+	// The capability snapshot (models, thinking levels) belongs to the HARNESS
+	// row the agent points at; the agent carries only the persona.
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "codebuddy", Vendor: "codebuddy", Name: "Codebuddy",
 		Models: []model.AgentModel{
 			{ID: "glm-5.1", Name: "GLM 5.1", Default: true},
 			{ID: "glm-4-flash", Name: "GLM 4 Flash"},
 		},
 		ThinkingEffortLevels: []string{"low", "medium", "high"},
+	}))
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "claude", Vendor: "claude", Name: "Claude",
+		Models: []model.AgentModel{
+			{ID: "claude-sonnet-4-6", Name: "Claude Sonnet", Default: true},
+		},
+		ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh"},
+	}))
+
+	// Set up test agents directly in DB
+	codebuddyAgent := &model.Agent{
+		ID:        "codebuddy",
+		Name:      "Test",
+		Specialty: "testing",
+		HarnessID: "codebuddy",
 	}
 	claudeAgent := &model.Agent{
 		ID:        "claude",
 		Name:      "Claude",
 		Specialty: "reasoning",
-		Backend:   "claude",
-		Models: []model.AgentModel{
-			{ID: "claude-sonnet-4-6", Name: "Claude Sonnet", Default: true},
-		},
-		ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh"},
+		HarnessID: "claude",
 	}
 
 	require.NoError(t, agentstore.SaveAgent(db, codebuddyAgent))
 	require.NoError(t, agentstore.SaveAgent(db, claudeAgent))
+
+	// Publish the harness set before the agents: agent.Backend / Models are
+	// derived from the harness row at publish time.
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
 
 	// Register model sources for test backends (CanDiscoverModels checks the registry).
 	// These override the real backend registrations for the duration of the test
@@ -98,12 +111,13 @@ func setupAgentTestEnv(t *testing.T) func() {
 	model.RegisterModelSource(model.StaticSource("codebuddy", "", nil))
 	model.RegisterModelSource(model.StaticSource("claude", "", nil))
 
-	// Load agents into memory
-	model.Agents = map[string]*model.Agent{
+	// Load agents into memory through the production publish path, which derives
+	// every AI-side field (Backend / Models / AcpCommand / capabilities) from the
+	// harness row the agent points at.
+	model.ReplaceAgents(map[string]*model.Agent{
 		"codebuddy": codebuddyAgent,
 		"claude":    claudeAgent,
-	}
-	model.AgentList = []*model.Agent{codebuddyAgent, claudeAgent}
+	}, []*model.Agent{codebuddyAgent, claudeAgent})
 
 	teardown := func() {
 		// A capability probe this fixture started persists acp_initialized
@@ -641,9 +655,14 @@ func TestAgentPatch_InvalidPreferredThinkingEffort(t *testing.T) {
 func TestAgentPatch_PreferredThinkingEffort_ACPLevels(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// Set agent to ACP mode so ACP-reported levels are used for validation
-	model.Agents["codebuddy"].Transport = "acp-stdio"
-	model.Agents["codebuddy"].AcpCommand = "codebuddy --acp"
+	// Set agent to ACP mode so ACP-reported levels are used for validation.
+	// The ACP command lives on the HARNESS row (agents no longer carry one), and
+	// every publish re-derives agent.AcpCommand from it — poking the agent
+	// directly would be reverted by the next UpdateAgent.
+	model.UpdateHarness("codebuddy", func(h *model.Harness) {
+		h.AcpCommand = "codebuddy --acp"
+	})
+	model.UpdateAgent("codebuddy", func(a *model.Agent) {})
 
 	// Simulate ACP reporting levels that differ from BackendSpec
 	// (e.g., ACP reports "minimal"/"max" which aren't in static ThinkingEffortLevels)
@@ -2650,7 +2669,7 @@ func TestAgentRefreshModels_PersistsTheUpdatedList(t *testing.T) {
 	// The database row must hold the discovered model, not the pre-refresh list.
 	var modelsJSON string
 	err := store.UnsafeDBForTest().
-		QueryRow("SELECT models FROM agents WHERE id = ?", "codebuddy").Scan(&modelsJSON)
+		QueryRow("SELECT models FROM harnesses WHERE id = ?", "codebuddy").Scan(&modelsJSON)
 	require.NoError(t, err)
 
 	var persisted []model.AgentModel
@@ -2746,8 +2765,10 @@ func TestAgentCreate_CustomACPPersistsAndPublishes(t *testing.T) {
 		}
 	}
 	require.NotNil(t, found, "the created agent must be in the database")
-	assert.Equal(t, model.TransportACPStdio, found.DeriveTransport())
-	assert.Equal(t, "trae acp --stdio", found.AcpCommand)
+	require.NotEmpty(t, found.HarnessID, "a custom ACP agent gets its own harness instance")
+	h := model.GetHarness(found.HarnessID)
+	require.NotNil(t, h, "the harness must be published too")
+	assert.Equal(t, "trae acp --stdio", h.AcpCommand)
 
 	// Published into the live map for immediate reflection (no reload needed).
 	require.NotNil(t, model.GetAgent(created.ID))
@@ -3140,8 +3161,13 @@ func waitForProbeFinish(t *testing.T, agentID string) {
 // empty result instead of a real value.
 func registerProbeTestAgent(t *testing.T, id string) *model.Agent {
 	t.Helper()
+	// The probe writes its "initialized" flag onto the HARNESS row, so the
+	// agent needs a real harness to point at.
+	h := &model.Harness{ID: "claude-" + id, Vendor: "claude", Name: "Claude", AcpCommand: "claude --acp"}
+	require.NoError(t, model.SaveHarness(store.WriteDB(), h))
+	model.AddHarness(h)
 	agent := &model.Agent{
-		ID: id, Name: id, Backend: "claude", AcpCommand: "claude --acp",
+		ID: id, Name: id, HarnessID: h.ID,
 	}
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), agent))
 
@@ -3169,7 +3195,7 @@ func waitForInitialized(t *testing.T, agentID string) {
 	for time.Now().Before(deadline) {
 		var n int
 		if err := store.ReadDB().QueryRow(
-			"SELECT acp_initialized FROM agents WHERE id = ?", agentID,
+			"SELECT h.acp_initialized FROM agents a JOIN harnesses h ON h.id = a.harness_id WHERE a.id = ?", agentID,
 		).Scan(&n); err == nil && n == 1 {
 			return
 		}
@@ -3206,7 +3232,7 @@ func TestAutoProbe_FailedProbeDoesNotMarkInitialized(t *testing.T) {
 
 	var initialized int
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID,
+		"SELECT acp_initialized FROM harnesses WHERE id = ?", agent.HarnessID,
 	).Scan(&initialized))
 	assert.Equal(t, 0, initialized,
 		"a failed probe must leave the agent uninitialized so the next session asks again")
@@ -3234,7 +3260,7 @@ func TestAutoProbe_EmptySuccessMarksInitialized(t *testing.T) {
 
 	var initialized int
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID,
+		"SELECT acp_initialized FROM harnesses WHERE id = ?", agent.HarnessID,
 	).Scan(&initialized))
 	assert.Equal(t, 1, initialized,
 		"an answer with no models is still an answer — do not ask again")

@@ -62,6 +62,10 @@ var dataMigrations = []namedDataMigration{
 	// 把 card_decisions 的旧动作行搬进 card_settlements（kind='action'），删旧表。
 	// 排在最后：它只碰卡片的表，与其他迁移无依赖。
 	{migCardSettlements, MigrateCardSettlements},
+	// 把 agents 一行的「AI 事实」（厂商、ACP 命令、能力快照）搬到 harnesses 行，
+	// 智能体改用 harness_id 引用。**必须排在 dropRetiredColumns 之前**：那些列
+	// 由本迁移搬走之后，dropRetiredColumns 才把 agents 上的旧列删掉。
+	{migHarnessSplit, MigrateHarnessSplit},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

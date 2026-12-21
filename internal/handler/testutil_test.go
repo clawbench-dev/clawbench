@@ -492,6 +492,9 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	}
 
 	// Create agent store tables
+	if _, err := db.Exec(dbschema.HarnessesDDL); err != nil {
+		t.Fatalf("failed to create harnesses table: %v", err)
+	}
 	if _, err := db.Exec(dbschema.AgentDDL); err != nil {
 		t.Fatalf("failed to create agent tables: %v", err)
 	}

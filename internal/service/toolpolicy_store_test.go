@@ -110,7 +110,7 @@ func TestLoadAgentsFromDB_ReadsToolPolicy(t *testing.T) {
 func TestLoadAgentsFromDB_UnreadableToolPolicyGrantsNothing(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, tool_policy)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id, tool_policy)
 		VALUES ('broken', 'Broken', 'builtin', 'not json')`)
 	require.NoError(t, err)
 

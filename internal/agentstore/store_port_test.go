@@ -27,9 +27,13 @@ func setupTestDBForAgents(t *testing.T) *sql.DB {
 	db.SetMaxOpenConns(1)
 
 	// Use the production DDL so the fixture cannot drift from the real schema.
+	_, err = db.Exec(dbschema.HarnessesDDL)
+	require.NoError(t, err)
 	_, err = db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(dbschema.AgentSourceIndexDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(dbschema.AgentHarnessIndexDDL)
 	require.NoError(t, err)
 
 	// Save and replace global DB
@@ -53,19 +57,24 @@ func TestLoadAgentsFromDB_Empty(t *testing.T) {
 func TestSaveAgent_Insert(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
-	agent := &model.Agent{
-		ID:        "pi",
-		Name:      "Pi",
-		Specialty: "极简编程智能体",
-		Backend:   "pi",
+	// The capability snapshot (models, thinking levels) belongs to the harness
+	// row the agent points at.
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "pi", Vendor: "pi", Name: "Pi",
 		Models: []model.AgentModel{
 			{ID: "openai/gpt-5.5", Name: "GPT-5.5", Default: true},
 			{ID: "openai/gpt-5.4", Name: "GPT-5.4"},
 		},
 		ThinkingEffortLevels: []string{"off", "minimal", "low", "medium", "high", "xhigh"},
-		PreferredModel:       "openai/gpt-5.5",
-	}
+	}))
 
+	agent := &model.Agent{
+		ID:             "pi",
+		Name:           "Pi",
+		Specialty:      "极简编程智能体",
+		HarnessID:      "pi",
+		PreferredModel: "openai/gpt-5.5",
+	}
 	err := agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
 
@@ -78,13 +87,18 @@ func TestSaveAgent_Insert(t *testing.T) {
 	assert.Equal(t, "pi", got.ID)
 	assert.Equal(t, "Pi", got.Name)
 	assert.Equal(t, "极简编程智能体", got.Specialty)
-	assert.Equal(t, "pi", got.Backend)
+	assert.Equal(t, "pi", got.HarnessID)
 	assert.Equal(t, "openai/gpt-5.5", got.PreferredModel)
-	assert.Len(t, got.Models, 2)
-	assert.Equal(t, "openai/gpt-5.5", got.Models[0].ID)
-	assert.True(t, got.Models[0].Default)
-	assert.Len(t, got.ThinkingEffortLevels, 6)
-	assert.Equal(t, "off", got.ThinkingEffortLevels[0])
+
+	// The snapshot is visible once the harness set is loaded.
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	h := model.GetHarness("pi")
+	require.NotNil(t, h)
+	assert.Len(t, h.Models, 2)
+	assert.Equal(t, "openai/gpt-5.5", h.Models[0].ID)
+	assert.True(t, h.Models[0].Default)
+	assert.Len(t, h.ThinkingEffortLevels, 6)
+	assert.Equal(t, "off", h.ThinkingEffortLevels[0])
 }
 
 func TestSaveAgent_Upsert(t *testing.T) {
@@ -221,55 +235,50 @@ func TestPatchAgent_NotFound(t *testing.T) {
 func TestLoadAgentsFromDB_ModelsJSON(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
-	agent := &model.Agent{
-		ID:      "pi",
-		Name:    "Pi",
-		Backend: "pi",
+	// Models are the harness's snapshot; the agent reaches them through its
+	// harness_id once both sets are in memory.
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "pi", Vendor: "pi", Name: "Pi",
 		Models: []model.AgentModel{
 			{ID: "minimax/MiniMax-M2.7", Name: "MiniMax-M2.7", Default: true},
 			{ID: "openai/gpt-5.5", Name: "GPT-5.5"},
 		},
-	}
-	err := agentstore.SaveAgent(db, agent)
-	require.NoError(t, err)
+	}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", HarnessID: "pi"}))
 
-	// Verify models are correctly serialized/deserialized
-	agents, err := agentstore.LoadAgentsFromDB()
-	require.NoError(t, err)
-	require.Len(t, agents, 1)
-	require.Len(t, agents[0].Models, 2)
-	assert.Equal(t, "minimax/MiniMax-M2.7", agents[0].Models[0].ID)
-	assert.True(t, agents[0].Models[0].Default)
-	assert.Equal(t, "openai/gpt-5.5", agents[0].Models[1].ID)
-	assert.False(t, agents[0].Models[1].Default)
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	h := model.GetHarness("pi")
+	require.NotNil(t, h)
+	require.Len(t, h.Models, 2)
+	assert.Equal(t, "minimax/MiniMax-M2.7", h.Models[0].ID)
+	assert.True(t, h.Models[0].Default)
+	assert.Equal(t, "openai/gpt-5.5", h.Models[1].ID)
+	assert.False(t, h.Models[1].Default)
 }
 
 func TestLoadAgentsFromDB_ThinkingEffortLevelsJSON(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
-	agent := &model.Agent{
-		ID:                   "pi",
-		Name:                 "Pi",
-		Backend:              "pi",
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "pi", Vendor: "pi", Name: "Pi",
 		ThinkingEffortLevels: []string{"off", "minimal", "low", "medium", "high", "xhigh"},
-	}
-	err := agentstore.SaveAgent(db, agent)
-	require.NoError(t, err)
+	}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", HarnessID: "pi"}))
 
-	agents, err := agentstore.LoadAgentsFromDB()
-	require.NoError(t, err)
-	require.Len(t, agents, 1)
-	assert.Equal(t, []string{"off", "minimal", "low", "medium", "high", "xhigh"}, agents[0].ThinkingEffortLevels)
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	h := model.GetHarness("pi")
+	require.NotNil(t, h)
+	assert.Equal(t, []string{"off", "minimal", "low", "medium", "high", "xhigh"}, h.ThinkingEffortLevels)
 }
 
 func TestLoadAgentsFromDB_EmptyModelsAndLevels(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
 	agent := &model.Agent{
-		ID:      "pi",
-		Name:    "Pi",
-		Backend: "pi",
-		// Models and ThinkingEffortLevels are nil/empty
+		ID:   "pi",
+		Name: "Pi",
+		// Models and ThinkingEffortLevels are nil/empty (and belong to the
+		// harness anyway)
 	}
 	err := agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
@@ -288,32 +297,17 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 
 	// Check agents table columns
 	expectedColumns := map[string]bool{
-		"id": true, "name": true, "specialty": true, "backend": true,
-		"thinking_effort": true, "thinking_effort_levels": true,
-		"preferred_mode": true, "preferred_model": true, "preferred_thinking_effort": true,
+		"id": true, "name": true, "specialty": true,
+		// The AI harness this agent runs on (harnesses.id). Every AI-side fact
+		// (vendor, acp_command, models, capability bits) lives on that row now.
+		"harness_id":      true,
+		"thinking_effort": true,
+		"preferred_mode":  true, "preferred_model": true, "preferred_thinking_effort": true,
 		// Per-model picks among the agent's own config options (issue #746).
 		"preferred_config_options": true,
 		"custom_system_prompt":     true, "avatar": true,
 		"avatar_style": true, "avatar_seed": true,
-		"models": true, "models_auto_detected": true, "sort_order": true,
-		"acp_command":         true,
-		"acp_available_modes": true, "acp_available_commands": true,
-		// Per-model thinking levels (issue #637): some agents advertise a
-		// different level set per model, so the list is keyed by model id.
-		"acp_thinking_efforts_by_model": true,
-		"acp_available_models":          true,
-		// Whether the runtime has ever ANSWERED a capability probe (set on
-		// success only, including a success with zero models). Persisted so a
-		// restart cannot re-lock an agent that already answered.
-		"acp_initialized": true,
-		// Per-model generic config option lists (issue #746): the "advanced" tab
-		// must be renderable before a session's first message.
-		"acp_extra_config_options": true,
-		"acp_config_options":       true, "acp_mcp_http": true, "acp_mcp_sse": true,
-		// session/delete probe result (issue #707): "probed" records that we got
-		// an answer at all, "confirmed" that the method actually works — some
-		// agents implement it without advertising the capability.
-		"acp_delete_session_probed": true, "acp_delete_session_confirmed": true,
+		"sort_order":   true,
 		"auto_approve": true, "disabled": true,
 		"project_id": true,
 		// Model-provider binding (NULL = use the CLI's own configuration).
@@ -334,10 +328,6 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		// Per-agent opt-out of project context files (AGENTS.md / CLAUDE.md).
 		// Built-in backend only: an external CLI discovers those itself.
 		"skip_project_context": true,
-		// Cached answer to the session/fork capability probe: 1 = the backend
-		// was asked, 1 = it can fork even when its capabilities omit the flag.
-		// Cleared whenever the backend or its models change.
-		"acp_fork_session_probed": true, "acp_fork_session_confirmed": true,
 		// Installed app that materialized this agent (empty = ordinary agent).
 		"source_app": true,
 		"source_key": true,
@@ -372,7 +362,7 @@ func TestAgentIndexes(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
 	expectedIndexes := map[string]bool{
-		"idx_agents_backend": true,
+		"idx_agents_harness": true,
 		"idx_agents_sort":    true,
 		"idx_agents_source":  true,
 	}
@@ -398,13 +388,17 @@ func TestAgentIndexes(t *testing.T) {
 func TestSaveAgent_ModelsWithSpecialChars(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
-	agent := &model.Agent{
-		ID:      "pi",
-		Name:    "Pi",
-		Backend: "pi",
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "pi", Vendor: "pi", Name: "Pi",
 		Models: []model.AgentModel{
 			{ID: "anthropic/claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Default: true},
 		},
+	}))
+
+	agent := &model.Agent{
+		ID:                 "pi",
+		Name:               "Pi",
+		HarnessID:          "pi",
 		CustomSystemPrompt: "You are a helpful assistant.\nWith newlines and \"quotes\".",
 	}
 	err := agentstore.SaveAgent(db, agent)
@@ -413,9 +407,13 @@ func TestSaveAgent_ModelsWithSpecialChars(t *testing.T) {
 	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
-	assert.Equal(t, "anthropic/claude-sonnet-4-6", agents[0].Models[0].ID)
-	assert.Equal(t, "Claude Sonnet 4.6", agents[0].Models[0].Name)
 	assert.Contains(t, agents[0].CustomSystemPrompt, "newlines and \"quotes\"")
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	h := model.GetHarness("pi")
+	require.NotNil(t, h)
+	require.Len(t, h.Models, 1)
+	assert.Equal(t, "anthropic/claude-sonnet-4-6", h.Models[0].ID)
+	assert.Equal(t, "Claude Sonnet 4.6", h.Models[0].Name)
 }
 
 // The transport column is retired: the value is derived from the command at
@@ -424,16 +422,16 @@ func TestSaveAgent_ModelsWithSpecialChars(t *testing.T) {
 func TestSaveAgent_TransportIsDerivedNotPersisted(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
-	withCmd := &model.Agent{
-		ID:         "kimi",
-		Name:       "Kimi",
-		Backend:    "kimi",
-		Transport:  "cli",
-		AcpCommand: "kimi --acp",
-	}
-	require.NoError(t, agentstore.SaveAgent(db, withCmd))
-	noCmd := &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}
-	require.NoError(t, agentstore.SaveAgent(db, noCmd))
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "kimi", Vendor: "kimi", Name: "Kimi", AcpCommand: "kimi --acp",
+	}))
+	require.NoError(t, model.SaveHarness(db, &model.Harness{ID: "pi", Vendor: "pi", Name: "Pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
+		ID: "kimi", Name: "Kimi", HarnessID: "kimi",
+	}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
+		ID: "pi", Name: "Pi", HarnessID: "pi",
+	}))
 
 	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
@@ -443,8 +441,11 @@ func TestSaveAgent_TransportIsDerivedNotPersisted(t *testing.T) {
 	}
 	require.Contains(t, byID, "kimi")
 	assert.Equal(t, "", byID["kimi"].Transport, "the retired column must not be echoed back")
-	assert.Equal(t, model.TransportACPStdio, byID["kimi"].DeriveTransport())
-	assert.Equal(t, "", byID["pi"].DeriveTransport())
+
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
+	assert.Equal(t, model.TransportACPStdio, model.GetAgent("kimi").DeriveTransport())
+	assert.Equal(t, "", model.GetAgent("pi").DeriveTransport())
 }
 
 func TestSaveAgent_AutoApproveRoundTrip(t *testing.T) {
@@ -869,7 +870,7 @@ func TestDuplicateAgent_Success(t *testing.T) {
 		ID:                      "pi",
 		Name:                    "Pi",
 		Specialty:               "极简编程智能体",
-		Backend:                 "pi",
+		HarnessID:               "pi",
 		ThinkingEffort:          "medium",
 		ThinkingEffortLevels:    []string{"off", "low", "medium", "high"},
 		PreferredMode:           "code",
@@ -883,17 +884,23 @@ func TestDuplicateAgent_Success(t *testing.T) {
 			{ID: "openai/gpt-5.5", Name: "GPT-5.5", Default: true},
 		},
 	}
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "pi", Vendor: "pi", Name: "Pi", AcpCommand: "pi --acp",
+		Models: []model.AgentModel{{ID: "openai/gpt-5.5", Name: "GPT-5.5", Default: true}},
+	}))
+	agent.HarnessID = "pi"
 	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	// Load into memory so DuplicateAgent can find the source
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
 	agentstore.LoadAgentsIntoMemory()
 
 	// Duplicate
 	clone, err := agentstore.DuplicateAgent("pi", "Pi Copy")
 	require.NoError(t, err)
-	assert.Regexp(t, `^pi-[0-9a-f]{8}$`, clone.ID, "copy id is <backend>-<8 hex>")
+	assert.Regexp(t, `^pi-[0-9a-f]{8}$`, clone.ID, "copy id is <vendor>-<8 hex>")
 	assert.Equal(t, "Pi Copy", clone.Name)
-	assert.Equal(t, "pi", clone.Backend)
+	assert.Equal(t, "pi", clone.HarnessID, "a copy runs on the same harness as the original")
 	assert.True(t, clone.AutoApprove, "auto_approve should be copied to the clone")
 
 	// Verify both agents in DB
@@ -909,9 +916,13 @@ func TestDuplicateAgent_Success(t *testing.T) {
 // the base from the backend instead keeps every generation flat.
 func TestDuplicateAgent_DoesNotCompoundSuffix(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
-		ID: "codebuddy", Name: "Codebuddy", Backend: "codebuddy",
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "codebuddy", Vendor: "codebuddy", Name: "Codebuddy",
 	}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
+		ID: "codebuddy", Name: "Codebuddy", HarnessID: "codebuddy",
+	}))
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
 	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	// Three generations of copies. DuplicateAgent persists to DB but does not
@@ -986,7 +997,7 @@ func TestLegacyPromptMigration_EndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	oldCommon := "## User Interaction (Highest Priority)\n\nOLD XML FORMAT\n<multi-select>false</multi-select>"
 	_, err = db.Exec(
-		`INSERT INTO agents (id, name, backend, system_prompt, custom_system_prompt) VALUES (?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (id, name, harness_id, system_prompt, custom_system_prompt) VALUES (?, ?, ?, ?, ?)`,
 		"pi", "Pi", "pi", oldCommon, oldCommon,
 	)
 	require.NoError(t, err)
@@ -1049,7 +1060,7 @@ func TestLegacyPromptMigration_DiscardsOldSchemePrompts(t *testing.T) {
 	require.NoError(t, err)
 	raw := "Always answer in French and never use bullet points."
 	_, err = db.Exec(
-		`INSERT INTO agents (id, name, backend, system_prompt, custom_system_prompt) VALUES (?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (id, name, harness_id, system_prompt, custom_system_prompt) VALUES (?, ?, ?, ?, ?)`,
 		"pi", "Pi", "pi", raw, raw,
 	)
 	require.NoError(t, err)
@@ -1090,7 +1101,7 @@ func TestLegacyAgentCapabilityColumnMigration(t *testing.T) {
 		require.NoError(t, err)
 	}
 	_, err := db.Exec(
-		`INSERT INTO agents (id, name, backend, acp_mode_state, acp_commands,
+		`INSERT INTO agents (id, name, harness_id, acp_mode_state, acp_commands,
 			acp_thinking_state, acp_model_list_state, acp_plan_state, acp_cached_usage_state)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		"claude", "Claude", "claude",
@@ -1111,8 +1122,9 @@ func TestLegacyAgentCapabilityColumnMigration(t *testing.T) {
 		assert.Zero(t, exists, "legacy column %s must be dropped", col)
 	}
 
-	// The live columns that replaced them survive, and the row is intact.
-	for _, col := range []string{"acp_available_modes", "acp_available_models", "acp_config_options", "custom_system_prompt"} {
+	// The agent-side columns survive and the row is intact. (The ACP capability
+	// columns moved to the harnesses table in the harness split.)
+	for _, col := range []string{"custom_system_prompt", "harness_id"} {
 		var exists int
 		require.NoError(t, db.QueryRow(
 			"SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col,
@@ -1302,25 +1314,31 @@ func TestGetAllAgentUsage_GroupsByAgent(t *testing.T) {
 // CreateCustomACPAgent must produce a runnable ACP agent: custom backend id,
 // acp-stdio transport, the command persisted verbatim, and no CLI capability.
 func TestCreateCustomACPAgent_PersistsRunnableAgent(t *testing.T) {
-	_ = setupTestDBForAgents(t)
+	db := setupTestDBForAgents(t)
 
 	agent, err := agentstore.CreateCustomACPAgent("My Tool", "  my-tool acp --stdio  ")
 	require.NoError(t, err)
 
 	require.NotEmpty(t, agent.ID)
 	assert.Equal(t, "My Tool", agent.Name)
-	assert.Equal(t, model.CustomACPBackend, agent.Backend,
-		"a custom agent must not borrow a registered backend id")
-	assert.Equal(t, model.TransportACPStdio, agent.DeriveTransport())
-	assert.Equal(t, "my-tool acp --stdio", agent.AcpCommand, "the command is trimmed before storage")
-	assert.True(t, agent.SupportsACP())
-	assert.NotEmpty(t, agent.RuntimeSystemPrompt, "the shared prompt must be composed immediately")
+	// The vendor is custom-acp on the harness row the agent points at (a custom
+	// agent must not borrow a registered vendor id).
+	h := model.GetHarness(agent.HarnessID)
+	require.NotNil(t, h)
+	assert.Equal(t, model.CustomACPBackend, h.Vendor)
+	assert.Equal(t, "my-tool acp --stdio", h.AcpCommand, "the command is trimmed before storage")
 
 	persisted, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, persisted, 1)
-	assert.Equal(t, "my-tool acp --stdio", persisted[0].AcpCommand)
-	assert.Equal(t, model.TransportACPStdio, persisted[0].DeriveTransport())
+	assert.Equal(t, agent.HarnessID, persisted[0].HarnessID)
+
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
+	a := model.GetAgent(persisted[0].ID)
+	require.NotNil(t, a)
+	assert.Equal(t, model.TransportACPStdio, a.DeriveTransport())
+	assert.Equal(t, "my-tool acp --stdio", a.AcpCommand)
 }
 
 // The command is the only thing that makes the agent usable, so an empty one
@@ -1385,24 +1403,25 @@ func TestCreateCustomACPAgent_NameConflicts(t *testing.T) {
 // saved (issue #643). It must be stripped on write and come back nil on load.
 func TestSaveAgent_DoesNotPersistModelPrice(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
-		ID: "pi", Name: "Pi", Backend: "pi",
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "pi", Vendor: "pi", Name: "Pi",
 		Models: []model.AgentModel{{
 			ID: "glm-5.2", Name: "GLM-5.2", Default: true,
 			Price: &model.ModelPrice{Input: 1.4, Output: 4.4},
 		}},
 	}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", HarnessID: "pi"}))
 
 	var modelsJSON string
-	require.NoError(t, db.QueryRow("SELECT models FROM agents WHERE id='pi'").Scan(&modelsJSON))
-	assert.NotContains(t, modelsJSON, "price", "a derived price must never reach the agents table")
+	require.NoError(t, db.QueryRow("SELECT models FROM harnesses WHERE id='pi'").Scan(&modelsJSON))
+	assert.NotContains(t, modelsJSON, "price", "a derived price must never reach the harness table")
 	assert.Contains(t, modelsJSON, "glm-5.2")
 
-	agents, err := agentstore.LoadAgentsFromDB()
-	require.NoError(t, err)
-	require.Len(t, agents, 1)
-	require.Len(t, agents[0].Models, 1)
-	assert.Nil(t, agents[0].Models[0].Price, "a loaded model carries no stale price")
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	h := model.GetHarness("pi")
+	require.NotNil(t, h)
+	require.Len(t, h.Models, 1)
+	assert.Nil(t, h.Models[0].Price, "a loaded model carries no stale price")
 }
 
 // TestSaveAgent_SkipProjectContextRoundTrip pins the new column through BOTH
@@ -1498,7 +1517,7 @@ func TestUpdateAppAgentFields(t *testing.T) {
 	agent := &model.Agent{
 		ID:             "app.demo.writer",
 		Name:           "Writer",
-		Backend:        "codex",
+		HarnessID:      "codex",
 		PreferredModel: "gpt-5",
 		SourceApp:      "demo",
 		SourceKey:      "writer",
@@ -1524,7 +1543,7 @@ func TestUpdateAppAgentFields(t *testing.T) {
 	assert.Equal(t, []string{"other-skill"}, got.SkillUnpicked)
 	assert.Equal(t, []string{"todo"}, got.MCPServers.Picked)
 	assert.Equal(t, []string{"search"}, got.MCPServers.Unpicked)
-	assert.Equal(t, "codex", got.Backend, "backend is not app-owned")
+	assert.Equal(t, "codex", got.HarnessID, "harness is not app-owned")
 	assert.Equal(t, "gpt-5", got.PreferredModel, "model choice is not app-owned")
 
 	var count int
@@ -1560,7 +1579,7 @@ func TestUpdateAppAgentToolPolicy(t *testing.T) {
 // TestSetAgentDisabled flips only the flag, leaving the rest of the row intact.
 func TestSetAgentDisabled(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "app.demo.writer", Name: "Writer", Backend: "codex"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "app.demo.writer", Name: "Writer", HarnessID: "codex"}))
 
 	require.NoError(t, agentstore.SetAgentDisabled("app.demo.writer", true))
 	loaded, err := agentstore.LoadAgentsFromDB()
@@ -1568,7 +1587,7 @@ func TestSetAgentDisabled(t *testing.T) {
 	require.Len(t, loaded, 1)
 	assert.True(t, loaded[0].Disabled)
 	assert.Equal(t, "Writer", loaded[0].Name)
-	assert.Equal(t, "codex", loaded[0].Backend)
+	assert.Equal(t, "codex", loaded[0].HarnessID)
 
 	require.NoError(t, agentstore.SetAgentDisabled("app.demo.writer", false))
 	loaded, err = agentstore.LoadAgentsFromDB()

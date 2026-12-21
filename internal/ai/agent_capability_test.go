@@ -751,10 +751,9 @@ func setupCapabilityDB(t *testing.T) *sql.DB {
 	db, err := sql.Open("sqlite", ":memory:")
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`CREATE TABLE agents (
+	_, err = db.Exec(`CREATE TABLE harnesses (
 		id TEXT PRIMARY KEY,
-		transport TEXT NOT NULL DEFAULT 'cli',
-		backend TEXT NOT NULL DEFAULT '',
+		vendor TEXT NOT NULL DEFAULT '',
 		acp_available_modes TEXT NOT NULL DEFAULT '[]',
 		acp_available_thinking_efforts TEXT NOT NULL DEFAULT '[]',
 		acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
@@ -784,7 +783,7 @@ func TestRegistry_ModelsSurviveSaveAndLoad(t *testing.T) {
 	t.Cleanup(func() { SetRegistryDB(origDB) })
 	SetRegistryDB(db)
 
-	_, err := db.Exec("INSERT INTO agents (id, transport) VALUES ('acp-agent', 'acp-stdio')")
+	_, err := db.Exec("INSERT INTO harnesses (id) VALUES ('acp-agent')")
 	require.NoError(t, err)
 
 	reg := resetGlobalRegistryForTest(t)
@@ -796,7 +795,7 @@ func TestRegistry_ModelsSurviveSaveAndLoad(t *testing.T) {
 	// persistAsync runs in a goroutine; wait for the write to land.
 	require.Eventually(t, func() bool {
 		var raw string
-		if err := db.QueryRow("SELECT acp_available_models FROM agents WHERE id = 'acp-agent'").Scan(&raw); err != nil {
+		if err := db.QueryRow("SELECT acp_available_models FROM harnesses WHERE id = 'acp-agent'").Scan(&raw); err != nil {
 			return false
 		}
 		return raw != "" && raw != "[]"
@@ -815,8 +814,8 @@ func TestRegistry_ModelsSurviveSaveAndLoad(t *testing.T) {
 
 func TestRegistry_LoadFromDB_EmptyModelList(t *testing.T) {
 	db := setupCapabilityDB(t)
-	_, err := db.Exec(`INSERT INTO agents (id, transport, acp_available_models, acp_available_modes)
-		VALUES ('empty-models', 'acp-stdio', '[]', '[{"id":"ask","name":"Ask"}]')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, acp_available_models, acp_available_modes)
+		VALUES ('empty-models', '[]', '[{"id":"ask","name":"Ask"}]')`)
 	require.NoError(t, err)
 
 	reg := resetGlobalRegistryForTest(t)
@@ -865,7 +864,7 @@ func TestRegistry_Get_StaticOptionsSurviveAnEmptyPersistedRow(t *testing.T) {
 	})
 
 	db := setupCapabilityDB(t)
-	_, err := db.Exec(`INSERT INTO agents (id, transport, acp_available_modes) VALUES (?, '', '[]')`, agentID)
+	_, err := db.Exec(`INSERT INTO harnesses (id, acp_available_modes) VALUES (?, '[]')`, agentID)
 	require.NoError(t, err)
 
 	reg := resetGlobalRegistryForTest(t)
@@ -893,8 +892,8 @@ func TestRegistry_Get_StaticOptionsSurviveAnEmptyPersistedRow(t *testing.T) {
 // were unaffected.
 func TestRegistry_LoadFromDB_RestoresExtrasWithoutTransportColumn(t *testing.T) {
 	db := setupCapabilityDB(t)
-	_, err := db.Exec(`INSERT INTO agents (id, transport, acp_extra_config_options, acp_available_modes)
-		VALUES ('fresh-install', '', '{"m1":[{"configId":"sandbox","name":"Sandbox","type":"select"}]}', '[{"id":"ask","name":"Ask"}]')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, acp_extra_config_options, acp_available_modes)
+		VALUES ('fresh-install', '{"m1":[{"configId":"sandbox","name":"Sandbox","type":"select"}]}', '[{"id":"ask","name":"Ask"}]')`)
 	require.NoError(t, err)
 
 	reg := resetGlobalRegistryForTest(t)
@@ -911,8 +910,8 @@ func TestRegistry_LoadFromDB_RestoresExtrasWithoutTransportColumn(t *testing.T) 
 
 func TestRegistry_LoadFromDB_MalformedModelsIgnored(t *testing.T) {
 	db := setupCapabilityDB(t)
-	_, err := db.Exec(`INSERT INTO agents (id, transport, acp_available_models, acp_available_modes)
-		VALUES ('bad-models', 'acp-stdio', '{not json', '[{"id":"ask","name":"Ask"}]')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, acp_available_models, acp_available_modes)
+		VALUES ('bad-models', '{not json', '[{"id":"ask","name":"Ask"}]')`)
 	require.NoError(t, err)
 
 	reg := resetGlobalRegistryForTest(t)
@@ -994,7 +993,7 @@ func TestRegistry_MCPCapabilitiesPersistAcrossRestart(t *testing.T) {
 	db := setupCapabilityDB(t)
 	reg := resetGlobalRegistryForTest(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, transport) VALUES ('a1', 'acp-stdio')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id) VALUES ('a1')`)
 	require.NoError(t, err)
 
 	reg.UpdateMCPCapabilities("a1", true, true)
@@ -1119,7 +1118,7 @@ func TestRegistry_ExtraConfigOptionsSurviveSaveAndLoad(t *testing.T) {
 	t.Cleanup(func() { SetRegistryDB(origDB) })
 	SetRegistryDB(db)
 
-	_, err := db.Exec("INSERT INTO agents (id, transport) VALUES ('acp-agent', 'acp-stdio')")
+	_, err := db.Exec("INSERT INTO harnesses (id) VALUES ('acp-agent')")
 	require.NoError(t, err)
 
 	reg := resetGlobalRegistryForTest(t)
@@ -1132,7 +1131,7 @@ func TestRegistry_ExtraConfigOptionsSurviveSaveAndLoad(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		var raw string
-		if err := db.QueryRow("SELECT acp_extra_config_options FROM agents WHERE id = 'acp-agent'").Scan(&raw); err != nil {
+		if err := db.QueryRow("SELECT acp_extra_config_options FROM harnesses WHERE id = 'acp-agent'").Scan(&raw); err != nil {
 			return false
 		}
 		return raw != "" && raw != "{}"

@@ -275,6 +275,23 @@ func staticCapabilitiesForAgent(agentID string) *AgentCapability {
 	return nil
 }
 
+// capabilityKey normalizes a capability-registry key.
+//
+// The registry is keyed by HARNESS id (one snapshot per AI harness instance:
+// two agents on the same harness share one). Callers still pass an AGENT id
+// almost everywhere, so every entry point maps an agent id to its harness id
+// here. A key that is already a harness id (or unknown to both maps) passes
+// through unchanged.
+func capabilityKey(id string) string {
+	if id == "" {
+		return ""
+	}
+	if a := model.GetAgent(id); a != nil && a.HarnessID != "" {
+		return a.HarnessID
+	}
+	return id
+}
+
 // GetAgentCapabilityRegistry returns the global AgentCapabilityRegistry singleton.
 func GetAgentCapabilityRegistry() *AgentCapabilityRegistry {
 	globalCapabilityRegistryOnce.Do(func() {
@@ -328,8 +345,9 @@ func (r *AgentCapabilityRegistry) Get(agentID string) *AgentCapability {
 // test would see a model list it never wrote. Test-only; production never drops
 // an agent's capability row (the agent row itself is deleted, not the cache).
 func (r *AgentCapabilityRegistry) ResetForTest(agentID string) {
+	key := capabilityKey(agentID)
 	r.mu.Lock()
-	delete(r.caps, agentID)
+	delete(r.caps, key)
 	r.mu.Unlock()
 }
 
@@ -347,12 +365,13 @@ func (r *AgentCapabilityRegistry) Forget(agentID string) {
 	if agentID == "" {
 		return
 	}
+	key := capabilityKey(agentID)
 	r.mu.Lock()
-	delete(r.caps, agentID)
+	delete(r.caps, key)
 	if r.forgotten == nil {
 		r.forgotten = make(map[string]uint64)
 	}
-	r.forgotten[agentID]++
+	r.forgotten[key]++
 	r.mu.Unlock()
 }
 
@@ -379,8 +398,9 @@ func (r *AgentCapabilityRegistry) capForRead(agentID string) *AgentCapability {
 	if agentID == "" {
 		return nil
 	}
+	key := capabilityKey(agentID)
 	r.mu.RLock()
-	agentCap, ok := r.caps[agentID]
+	agentCap, ok := r.caps[key]
 	reported := ""
 	if ok && agentCap != nil {
 		reported = agentCap.Backend
@@ -444,6 +464,7 @@ func (r *AgentCapabilityRegistry) Update(agentID string, agentCap *AgentCapabili
 		return
 	}
 	agentCap.Backend = reported
+	key := capabilityKey(agentID)
 	r.mu.Lock()
 	if r.forgottenSince(agentID, origin.Generation) {
 		r.mu.Unlock()
@@ -451,9 +472,9 @@ func (r *AgentCapabilityRegistry) Update(agentID string, agentCap *AgentCapabili
 			"agent", agentID, "reported", reported)
 		return
 	}
-	existing, ok := r.caps[agentID]
+	existing, ok := r.caps[key]
 	if !ok || existing == nil || !stampMatches(existing.Backend, reported) {
-		r.caps[agentID] = agentCap
+		r.caps[key] = agentCap
 		r.mu.Unlock()
 	} else {
 		// Merged under the same lock the comparison was made in: releasing it
@@ -792,7 +813,8 @@ func (r *AgentCapabilityRegistry) ForceUpdate(agentID string, agentCap *AgentCap
 			"agent", agentID, "reported", reported)
 		return false
 	}
-	existing, exists := r.caps[agentID]
+	key := capabilityKey(agentID)
+	existing, exists := r.caps[key]
 	// An entry reported by a DIFFERENT backend is not "already refreshed" for
 	// this one: the new backend has said nothing yet, so it must be allowed to
 	// write — and it must not inherit the old backend's accumulated knowledge
@@ -808,7 +830,7 @@ func (r *AgentCapabilityRegistry) ForceUpdate(agentID string, agentCap *AgentCap
 	agentCap.UpdatedAt = time.Now()
 	agentCap.refreshedInProcess = true
 	carryAccumulatedCapabilities(existing, agentCap)
-	r.caps[agentID] = agentCap
+	r.caps[key] = agentCap
 	r.mu.Unlock()
 	r.persistAsync(agentID)
 	slog.Info("acp capability: ForceUpdate applied", "agent", agentID,
@@ -825,9 +847,10 @@ func (r *AgentCapabilityRegistry) ForceUpdate(agentID string, agentCap *AgentCap
 // the next ForceUpdate should be applied (e.g., after the agent process dies
 // and a new one is spawned).
 func (r *AgentCapabilityRegistry) MarkStale(agentID string) {
+	key := capabilityKey(agentID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	existing, ok := r.caps[agentID]
+	existing, ok := r.caps[key]
 	if ok && existing != nil {
 		existing.refreshedInProcess = false
 	}
@@ -1568,8 +1591,9 @@ func (r *AgentCapabilityRegistry) persistAsync(agentID string) {
 		r.persistMu.Lock()
 		defer r.persistMu.Unlock()
 
+		key := capabilityKey(agentID)
 		r.mu.RLock()
-		agentCap := r.caps[agentID]
+		agentCap := r.caps[key]
 		var snapshot *AgentCapability
 		if agentCap != nil {
 			snapshot = agentCap.clone()
@@ -1579,14 +1603,15 @@ func (r *AgentCapabilityRegistry) persistAsync(agentID string) {
 			return
 		}
 
-		if err := r.saveToDB(db, agentID, snapshot); err != nil {
-			slog.Warn("failed to persist agent capability to DB", "agent", agentID, "error", err)
+		if err := r.saveToDB(db, key, snapshot); err != nil {
+			slog.Warn("failed to persist harness capability to DB", "harness", key, "error", err)
 		}
 	}()
 }
 
-// saveToDB persists capabilities for a single agent to the agents table.
-func (r *AgentCapabilityRegistry) saveToDB(db dbutil.Writer, agentID string, agentCap *AgentCapability) error {
+// saveToDB persists a capability snapshot to the HARNESS row (one snapshot per
+// harness instance: two agents on the same harness share it).
+func (r *AgentCapabilityRegistry) saveToDB(db dbutil.Writer, harnessID string, agentCap *AgentCapability) error {
 	modesJSON, _ := json.Marshal(agentCap.AvailableModes)
 	if string(modesJSON) == "null" {
 		modesJSON = []byte("[]")
@@ -1652,7 +1677,7 @@ func (r *AgentCapabilityRegistry) saveToDB(db dbutil.Writer, agentID string, age
 	}
 
 	_, err := db.Exec(`
-		UPDATE agents SET
+		UPDATE harnesses SET
 			acp_available_modes = ?,
 			acp_thinking_efforts_by_model = ?,
 			acp_available_commands = ?,
@@ -1671,7 +1696,7 @@ func (r *AgentCapabilityRegistry) saveToDB(db dbutil.Writer, agentID string, age
 		WHERE id = ?`,
 		string(modesJSON), string(effortsByModelJSON), string(cmdsJSON), string(modelsJSON), string(extrasByModelJSON), configJSON,
 		loadSessionVal, listSessionsVal, mcpHTTPVal, mcpSSEVal,
-		deleteProbed, deleteConfirmed, forkProbed, forkConfirmed, agentID)
+		deleteProbed, deleteConfirmed, forkProbed, forkConfirmed, harnessID)
 	return err
 }
 
@@ -1686,13 +1711,13 @@ func (r *AgentCapabilityRegistry) saveToDB(db dbutil.Writer, agentID string, age
 // gate below.
 func (r *AgentCapabilityRegistry) LoadFromDB(db dbutil.Reader) {
 	rows, err := db.Query(`
-		SELECT id, backend, acp_available_modes,
+		SELECT id, vendor, acp_available_modes,
 		       acp_thinking_efforts_by_model,
 		       acp_available_commands, acp_available_models, acp_extra_config_options, acp_config_options,
 		       acp_load_session, acp_list_sessions, acp_mcp_http, acp_mcp_sse,
 		       acp_delete_session_probed, acp_delete_session_confirmed,
 		       acp_fork_session_probed, acp_fork_session_confirmed
-		FROM agents
+		FROM harnesses
 	`)
 	if err != nil {
 		slog.Warn("failed to load agent capabilities from DB", "error", err)

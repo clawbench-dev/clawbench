@@ -237,46 +237,79 @@ UNIQUE：`(message_id)`
 
 索引：`idx_executions_session(session_id)`、`idx_executions_task(task_id, created_at DESC)`
 
-### agents（AI 代理）
+### agents（智能体）
+
+一个智能体只保留**人设与偏好**：它跑在哪个 Harness（`harness_id`）由一列表达，模型列表 / ACP 命令 / 能力位都在那一行（见 `harnesses`）。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | Agent 标识符 |
 | name | TEXT | NOT NULL | — | 显示名称 |
 | specialty | TEXT | NOT NULL | `''` | 专长描述 |
-| backend | TEXT | NOT NULL | — | AI 后端 |
+| harness_id | TEXT | NOT NULL | `''` | 该智能体跑的 Harness（`harnesses.id`）。模型、ACP 命令、能力位都由这一行派生 |
 | thinking_effort | TEXT | NOT NULL | `''` | 默认思考力度 |
-| thinking_effort_levels | TEXT | NOT NULL | `'[]'` | 可选力度等级 JSON |
 | preferred_mode | TEXT | NOT NULL | `''` | 首选模式 |
 | preferred_model | TEXT | NOT NULL | `''` | 首选模型 |
 | preferred_thinking_effort | TEXT | NOT NULL | `''` | 首选思考力度 |
+| preferred_config_options | TEXT | NOT NULL | `'{}'` | 每模型对「高级」选项的默认取值 JSON（issue #746） |
 | custom_system_prompt | TEXT | NOT NULL | `''` | 用户自定义提示词 |
 | avatar | TEXT | NOT NULL | `''` | 用户头像：DiceBear SVG 原文或上传图片的 `data:image/...` URI（空＝用内置图标）；写入前经 `internal/avatar.Validate` 校验 |
 | avatar_style | TEXT | NOT NULL | `''` | 生成头像所用的 DiceBear 风格 id（上传图片/旧头像为空）；供选择器重新打开同一格 |
 | avatar_seed | TEXT | NOT NULL | `''` | 生成头像所用的种子（上传图片/旧头像为空） |
-| models | TEXT | NOT NULL | `'[]'` | 可用模型列表 JSON |
-| models_auto_detected | INTEGER | NOT NULL | `0` | 自动检测模型标记 |
 | sort_order | INTEGER | NOT NULL | `0` | 排序顺序 |
-| acp_command | TEXT | NOT NULL | `''` | ACP 命令 |
-| acp_available_modes | TEXT | NOT NULL | `'[]'` | ACP 可用模式 JSON |
-| acp_available_commands | TEXT | NOT NULL | `'[]'` | ACP 可用命令 JSON |
-| acp_available_models | TEXT | NOT NULL | `'[]'` | ACP 上报的模型列表 JSON（重启后仍可见） |
-| acp_config_options | TEXT | NOT NULL | `''` | ACP 配置选项 |
-| acp_mcp_http | INTEGER | NOT NULL | `0` | 该 agent 是否支持 ACP MCP over HTTP |
-| acp_mcp_sse | INTEGER | NOT NULL | `0` | 该 agent 是否支持 ACP MCP over SSE |
 | auto_approve | INTEGER | NOT NULL | `0` | 自动批准 |
 | disabled | INTEGER | NOT NULL | `0` | 已禁用：从所有**新建**入口（新建会话/任务/群成员）隐藏，服务端兜底拒绝；已有会话/任务不受影响 |
 | project_id | INTEGER | | `NULL` | 项目作用域：`NULL`=全局可见；值=仅在该 `projects.id` 项目可见（设置列表 + 所有新建入口）。只拦新建，不追溯已有会话/任务 |
+| provider_id | INTEGER | | `NULL` | 绑定的模型提供商（`providers.id`）。凭据留在智能体这一侧 |
 | mcp_servers | TEXT | NOT NULL | `'{}'` | 每 agent 的 MCP 勾选清单（`model.MCPServerPolicy`，`{picked, unpicked}`）。**只存清单不存定义**——定义在 `config.yaml` 的 `mcp.servers`，密钥只存一处。两边都没写的服务按默认表勾上（旧的 `mode`/`names`/`builtinDisabled` 形状已删除，不再读取） |
+| tool_policy | TEXT | NOT NULL | `'{"allow":[]}'` | 内置智能体的工具授权（`model.ToolPolicy`）；空＝不给工具 |
+| tool_policy_custom | INTEGER | NOT NULL | `0` | 1 = 用户改过三项工具授权，应用同步不得覆盖 |
 | skill_allow | TEXT | NOT NULL | `'[]'` | 每 agent 显式勾上的技能名（canonical）；与 `skill_unpicked` 一起决定注入 |
 | skill_unpicked | TEXT | NOT NULL | `'[]'` | 每 agent 显式取消的技能名；两边都没写的按来源默认表 |
 | kb_collections | TEXT | NOT NULL | `'{"picked":[],"unpicked":[]}'` | 每 agent 的知识库勾选清单（`model.KBCollectionPolicy`，条目是知识库编号）。两边都没写按默认表**勾上**（所以新建的库自动对所有智能体生效）。**它同时是权限**：经 MCP 工具访问知识库时按这份清单拦（见 `docs/spec/features/knowledge-base.md` 的「按智能体绑定」）；浏览器请求不带身份，不受限制 |
+| skip_project_context | INTEGER | NOT NULL | `0` | 1 = 不注入 AGENTS.md / CLAUDE.md（仅内置智能体） |
+| source_app | TEXT | NOT NULL | `''` | 由哪个已安装应用物化而来；空＝普通智能体 |
+| source_key | TEXT | NOT NULL | `''` | 应用清单里的智能体 id |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
-| acp_load_session | BOOLEAN | NOT NULL | `false` | 支持加载会话 |
-| acp_list_sessions | BOOLEAN | NOT NULL | `false` | 支持列出会话 |
 
-索引：`idx_agents_backend(backend)`、`idx_agents_sort(sort_order)`
+索引：`idx_agents_harness(harness_id)`、`idx_agents_sort(sort_order)`、`idx_agents_source(source_app, source_key)`（部分唯一）
+
+### harnesses（Harness）
+
+一个 **Harness** 是这台机器上可运行的一套 AI：厂商、ACP 启动命令、上次扫描是否找到它的 CLI，以及 ACP 握手答出来的能力快照。一个厂商可以有多行（扫出来的一行用厂商 id，用户自己加的用 `<厂商>-<8hex>`）。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | Harness 标识（扫出来的＝厂商 id，自建的＝`<厂商>-<8hex>`） |
+| vendor | TEXT | NOT NULL | — | 厂商（`BackendSpec.Backend`，如 `claude`、`custom-acp`） |
+| name | TEXT | NOT NULL | — | 显示名 |
+| specialty | TEXT | NOT NULL | `''` | 专长描述 |
+| acp_command | TEXT | NOT NULL | `''` | ACP 启动命令（能力来自厂商 spec，自建 Harness 由用户填） |
+| detected | INTEGER | NOT NULL | `0` | 上次扫描是否在这台机器上找到该厂商的 CLI |
+| sort_order | INTEGER | NOT NULL | `0` | 排序顺序 |
+| models | TEXT | NOT NULL | `'[]'` | 模型列表 JSON（自动发现或 ACP 上报） |
+| models_auto_detected | INTEGER | NOT NULL | `0` | 1 = 模型列表由自动发现管理 |
+| thinking_effort_levels | TEXT | NOT NULL | `'[]'` | 可选思考力度等级 JSON |
+| acp_available_modes | TEXT | NOT NULL | `'[]'` | ACP 可用模式 JSON |
+| acp_thinking_efforts_by_model | TEXT | NOT NULL | `'{}'` | 每模型思考力度等级 JSON（issue #637） |
+| acp_available_commands | TEXT | NOT NULL | `'[]'` | ACP 可用命令 JSON |
+| acp_available_models | TEXT | NOT NULL | `'[]'` | ACP 上报的模型列表 JSON（重启后仍可见） |
+| acp_initialized | INTEGER | NOT NULL | `0` | 1 = 已答过一次能力探针（`session/new` 成功），无论是否返回模型 |
+| acp_config_options | TEXT | NOT NULL | `''` | ACP 配置选项 |
+| acp_extra_config_options | TEXT | NOT NULL | `'{}'` | 每模型通用选项清单 JSON（issue #746） |
+| acp_mcp_http | INTEGER | NOT NULL | `0` | 支持 ACP MCP over HTTP |
+| acp_mcp_sse | INTEGER | NOT NULL | `0` | 支持 ACP MCP over SSE |
+| acp_load_session | INTEGER | NOT NULL | `0` | 支持加载会话 |
+| acp_list_sessions | INTEGER | NOT NULL | `0` | 支持列出会话 |
+| acp_delete_session_probed | INTEGER | NOT NULL | `0` | `session/delete` 探针拿到过回答（issue #707） |
+| acp_delete_session_confirmed | INTEGER | NOT NULL | `0` | `session/delete` 确实可用（即使未声明） |
+| acp_fork_session_probed | INTEGER | NOT NULL | `0` | `session/fork` 探针拿到过回答 |
+| acp_fork_session_confirmed | INTEGER | NOT NULL | `0` | `session/fork` 确实可用（即使未声明） |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
+
+索引：`idx_harnesses_vendor(vendor)`
 
 ### projects（项目注册表）
 

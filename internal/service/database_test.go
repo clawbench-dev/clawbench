@@ -3625,7 +3625,7 @@ func TestInitDB_CreatesAgentTables(t *testing.T) {
 	tables := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "agents")
 	assert.Contains(t, tables, "id", "agents table should exist with id column")
 	assert.Contains(t, tables, "name", "agents table should exist with name column")
-	assert.Contains(t, tables, "backend", "agents table should exist with backend column")
+	assert.Contains(t, tables, "harness_id", "agents table should exist with harness_id column")
 	assert.Contains(t, tables, "disabled", "agents table should include the disabled column")
 }
 
@@ -3699,16 +3699,18 @@ func TestSchema_AgentDisabledMigration_FromOldSchema(t *testing.T) {
 		QueryRow("SELECT disabled FROM agents WHERE id = 'legacy'").Scan(&disabled))
 	assert.Equal(t, 0, disabled, "pre-existing agents must default to enabled after migration")
 
-	// acp_initialized is added to an already-populated table by its own ALTER, and
-	// this is the only test that starts from a schema WITHOUT that column — so it
-	// is the only thing proving the migration runs at all. Keeping the column in
-	// the fixture above would make the pragma check pass and skip the ALTER.
-	assert.Contains(t, columns, "acp_initialized", "acp_initialized column should exist after migration")
-	var acpInitialized int
+	// The harness split: the legacy row's vendor became a harness row, the agent
+	// points at it, and the AI-side columns are gone from the agents table.
+	assert.Contains(t, columns, "harness_id", "harness_id column should exist after migration")
+	assert.NotContains(t, columns, "backend", "the legacy backend column is dropped by the harness split")
+	var harnessID string
 	require.NoError(t, store.UnsafeDBForTest().
-		QueryRow("SELECT acp_initialized FROM agents WHERE id = 'legacy'").Scan(&acpInitialized))
-	assert.Equal(t, 0, acpInitialized,
-		"an existing agent must default to NOT initialized, so it gets probed once")
+		QueryRow("SELECT harness_id FROM agents WHERE id = 'legacy'").Scan(&harnessID))
+	assert.Equal(t, "claude", harnessID, "the legacy backend value becomes the harness id")
+	var vendor string
+	require.NoError(t, store.UnsafeDBForTest().
+		QueryRow("SELECT vendor FROM harnesses WHERE id = 'claude'").Scan(&vendor))
+	assert.Equal(t, "claude", vendor, "the split creates one harness per vendor")
 
 	// Idempotent: a second InitDB must not error on the already-present column.
 	assert.NoError(t, InitDB())
@@ -5107,7 +5109,10 @@ func TestSchema_ProviderBackendBackfill(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := res.LastInsertId()
 	require.NoError(t, err)
-	_, err = raw.Exec("INSERT INTO agents (id, name, backend, provider_id) VALUES ('a1', 'Cursor', 'cursor', ?)", pid)
+	// The agent's vendor lives on its harness row now.
+	_, err = raw.Exec("INSERT INTO harnesses (id, vendor, name) VALUES ('cursor', 'cursor', 'Cursor')")
+	require.NoError(t, err)
+	_, err = raw.Exec("INSERT INTO agents (id, name, harness_id, provider_id) VALUES ('a1', 'Cursor', 'cursor', ?)", pid)
 	require.NoError(t, err)
 	// A row nobody binds stays unassigned.
 	_, err = raw.Exec("INSERT INTO providers (name, protocol, api_key) VALUES ('Orphan', 'private', 'k')")

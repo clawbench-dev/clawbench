@@ -137,6 +137,8 @@ const (
 	// 跑」。换名让那些库重跑一遍；本迁移幂等（扫的是块里的工具名，转完就没
 	// 了），重跑安全。
 	migInteractiveToolCards = "2026-12-21_interactive_tool_cards"
+	// 把 agents 的 AI 事实搬到 harnesses 行，智能体改用 harness_id。
+	migHarnessSplit = "2026-12-21_harness_split"
 )
 
 func ensureSchemaMigrationsTable() error {
@@ -357,12 +359,21 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			// Existing rows can only be attributed when the agents bound to them
 			// agree on one backend; otherwise they stay unassigned and the user
 			// picks the owner the next time the account is saved.
+			//
+			// The vendor comes from the agent's HARNESS row now (the split moved
+			// agents.backend there). This backfill runs before MigrateHarnessSplit
+			// on an upgrading database, so the join falls back to the legacy
+			// agents.backend column when harnesses is still empty.
 			var agentsExists int
 			_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='agents'").Scan(&agentsExists)
 			if agentsExists > 0 {
+				vendorExpr := "a.backend"
+				if tableHasColumn("agents", "harness_id") && !tableHasColumn("agents", "backend") {
+					vendorExpr = "(SELECT h.vendor FROM harnesses h WHERE h.id = a.harness_id)"
+				}
 				if _, err := store.WriteExec(`UPDATE providers SET backend = COALESCE((
-					SELECT MIN(a.backend) FROM agents a WHERE a.provider_id = providers.id
-					HAVING COUNT(DISTINCT a.backend) = 1
+					SELECT MIN(` + vendorExpr + `) FROM agents a WHERE a.provider_id = providers.id
+					HAVING COUNT(DISTINCT ` + vendorExpr + `) = 1
 				), '') WHERE protocol = 'private'`); err != nil {
 					return fmt.Errorf("failed to backfill providers.backend: %w", err)
 				}
@@ -1601,6 +1612,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create agent tables: %w", err)
 	}
 
+	// Create the harnesses table (one row per AI harness instance). Its DDL is
+	// the source of truth for the capability columns agents no longer carry.
+	if _, err := store.WriteExec(dbschema.HarnessesDDL); err != nil {
+		return fmt.Errorf("failed to create harnesses table: %w", err)
+	}
+
 	// Create the credential vault table.
 	if _, err := store.WriteExec(dbschema.SecretsDDL); err != nil {
 		return fmt.Errorf("failed to create secrets table: %w", err)
@@ -2649,6 +2666,22 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return err
 	}
 
+	// Migrate: agents reference an AI harness instance (harnesses.id) instead of
+	// carrying the vendor name plus every capability column themselves. The
+	// column is in dbschema.AgentDDL for fresh installs; an existing data dir
+	// gets it here, and MigrateHarnessSplit fills it from the old backend column
+	// and moves the capability columns to harnesses.
+	var hasAgentHarnessID int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='harness_id'").Scan(&hasAgentHarnessID)
+	if hasAgentHarnessID == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN harness_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("failed to add harness_id column to agents: %w", err)
+		}
+	}
+	if _, err := store.WriteExec(dbschema.AgentHarnessIndexDDL); err != nil {
+		return fmt.Errorf("failed to create agents harness index: %w", err)
+	}
+
 	// Migrate: drop source column from agents — no longer used for agent origin tracking.
 	var hasAgentSource int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='source'").Scan(&hasAgentSource)
@@ -2805,6 +2838,31 @@ var retiredColumns = []retiredColumn{
 	// gated by the meeting's own toggle, so a second global switch had no
 	// reader left.
 	{"voiceprint_settings", "enabled"},
+	// agents: AI-side facts that moved to harnesses (MigrateHarnessSplit copies
+	// them there first; this pass drops them from the agents row, which keeps
+	// only persona and preferences). `backend` is the vendor slug whose values
+	// became harness ids; `acp_command` and the capability columns are the
+	// harness's own snapshot now.
+	{"agents", "backend"},
+	{"agents", "acp_command"},
+	{"agents", "models"},
+	{"agents", "models_auto_detected"},
+	{"agents", "thinking_effort_levels"},
+	{"agents", "acp_available_modes"},
+	{"agents", "acp_thinking_efforts_by_model"},
+	{"agents", "acp_available_commands"},
+	{"agents", "acp_available_models"},
+	{"agents", "acp_initialized"},
+	{"agents", "acp_config_options"},
+	{"agents", "acp_extra_config_options"},
+	{"agents", "acp_mcp_http"},
+	{"agents", "acp_mcp_sse"},
+	{"agents", "acp_load_session"},
+	{"agents", "acp_list_sessions"},
+	{"agents", "acp_delete_session_probed"},
+	{"agents", "acp_delete_session_confirmed"},
+	{"agents", "acp_fork_session_probed"},
+	{"agents", "acp_fork_session_confirmed"},
 }
 
 func dropRetiredColumns() error {
@@ -2818,6 +2876,15 @@ func dropRetiredColumns() error {
 			  WHERE title_renamed = 1 AND title_source <> 'custom'`,
 		); err != nil {
 			return fmt.Errorf("failed to carry title_renamed into title_source: %w", err)
+		}
+	}
+	// Agents lost their `backend` column to the harness split: the old index
+	// references a column that is about to be dropped, and SQLite refuses to
+	// drop a column an index still names. The replacement index is created by
+	// the harness_id column migration above.
+	if tableHasColumn("agents", "backend") {
+		if _, err := store.WriteExec("DROP INDEX IF EXISTS idx_agents_backend"); err != nil {
+			return fmt.Errorf("failed to drop idx_agents_backend: %w", err)
 		}
 	}
 	for _, rc := range retiredColumns {
