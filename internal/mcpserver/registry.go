@@ -282,6 +282,8 @@ var toolMetas = map[string]toolMeta{
 	// ——「只选只读」这个按钮的意义就在于让用户能只开那几个不会改东西的
 	// 工具。browser_find 不改页面（只是找到元素并给个编号），但它会让页面
 	// 多一个标记属性，仍按只读处理：它不导航也不点击。
+	"browser_clients":    {Label: "列出能跑浏览器的客户端", Group: GroupBrowser, ReadOnly: true},
+	"browser_use_client": {Label: "选定浏览器用哪个客户端", Group: GroupBrowser},
 	"browser_navigate":   {Label: "在浏览器里打开网址", Group: GroupBrowser},
 	"browser_back":       {Label: "浏览器后退一页", Group: GroupBrowser},
 	"browser_snapshot":   {Label: "查看浏览器当前页面", Group: GroupBrowser, ReadOnly: true},

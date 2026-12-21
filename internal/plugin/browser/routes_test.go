@@ -47,16 +47,36 @@ func TestServeClaimAndRelease(t *testing.T) {
 	b, _ := withBroker(t)
 
 	rec := httptest.NewRecorder()
-	serveClaim(rec, postJSON("/api/browser/claim", `{"client_id":"dev-1"}`))
+	serveClaim(rec, postJSON("/api/browser/claim", `{"client_id":"dev-1","label":"laptop","platform":"electron"}`))
 	require.Equal(t, http.StatusOK, rec.Code)
-	owner := b.State()
-	assert.Equal(t, "dev-1", owner)
+	clients := b.Clients()
+	require.Len(t, clients, 1)
+	assert.Equal(t, "dev-1", clients[0].ClientID)
+	assert.Equal(t, "laptop", clients[0].Name)
+	assert.Equal(t, "electron", clients[0].Platform)
+	assert.True(t, clients[0].TabOpen)
 
 	rec = httptest.NewRecorder()
 	serveRelease(rec, postJSON("/api/browser/release", `{"client_id":"dev-1"}`))
 	require.Equal(t, http.StatusOK, rec.Code)
-	owner = b.State()
-	assert.Empty(t, owner)
+	clients = b.Clients()
+	if len(clients) == 1 {
+		assert.False(t, clients[0].TabOpen, "release 之后这台设备不再开着页签")
+	}
+}
+
+// TestServeClaim_SecondClientDoesNotTakeOver 第二台设备认领不再接管：两台都在
+// 名单里，谁也不会收到「被接管」。
+func TestServeClaim_SecondClientDoesNotTakeOver(t *testing.T) {
+	b, _ := withBroker(t)
+
+	for _, id := range []string{"dev-1", "dev-2"} {
+		rec := httptest.NewRecorder()
+		serveClaim(rec, postJSON("/api/browser/claim", `{"client_id":"`+id+`"}`))
+		require.Equal(t, http.StatusOK, rec.Code)
+	}
+	clients := b.Clients()
+	require.Len(t, clients, 2, "多台设备可以同时开着浏览器页签")
 }
 
 func TestServeClaim_RejectsMissingClientID(t *testing.T) {
@@ -68,16 +88,93 @@ func TestServeClaim_RejectsMissingClientID(t *testing.T) {
 
 func TestServeState(t *testing.T) {
 	b, _ := withBroker(t)
-	b.Claim("dev-2")
+	b.Claim("dev-2", "laptop", "electron")
 
 	rec := httptest.NewRecorder()
 	serveState(rec, httptest.NewRequest(http.MethodGet, "/api/browser/state", http.NoBody))
 	require.Equal(t, http.StatusOK, rec.Code)
+	var got struct {
+		Clients []ClientInfo `json:"clients"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got.Clients, 1)
+	assert.Equal(t, "dev-2", got.Clients[0].ClientID)
+	assert.True(t, got.Clients[0].TabOpen)
+
+	// 状态里不再有单个 owner 与 paused：多台设备各有各的页签状态。
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	_, hasOwner := raw["owner"]
+	assert.False(t, hasOwner, "多客户端之后没有「唯一主人」这个字段")
+	_, hasPaused := raw["paused"]
+	assert.False(t, hasPaused, "暂停按钮已删掉，状态里不该再有 paused")
+}
+
+// TestServeClients_ListsClientsForTheModel browser_clients 工具拿到的是设备清单。
+func TestServeClients_ListsClientsForTheModel(t *testing.T) {
+	b, _ := withBroker(t)
+	b.Claim("dev-2", "laptop", "electron")
+	defer tokenForTest(t)()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/browser/clients", http.NoBody)
+	req.Header.Set(middleware.MCPTokenHeader, "test-token")
+	req.RemoteAddr = "127.0.0.1:1234"
+	rec := httptest.NewRecorder()
+	serveClients(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	assert.Equal(t, "dev-2", got["owner"])
-	_, hasPaused := got["paused"]
-	assert.False(t, hasPaused, "暂停按钮已删掉，状态里不该再有 paused")
+	assert.Contains(t, got["text"], "laptop")
+	assert.Contains(t, got["text"], "dev-2")
+}
+
+// TestServeClients_RequiresMCPToken 列设备是给 AI 用的入口。
+func TestServeClients_RequiresMCPToken(t *testing.T) {
+	withBroker(t)
+	rec := httptest.NewRecorder()
+	serveClients(rec, httptest.NewRequest(http.MethodGet, "/api/browser/clients", http.NoBody))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+// TestServeSelect_PicksTheClientForThisSession browser_use_client 把这次会话的
+// 目标定下来，之后同一会话的命令发给它。
+func TestServeSelect_PicksTheClientForThisSession(t *testing.T) {
+	b, _ := withBroker(t)
+	b.Claim("dev-1", "laptop", "electron")
+	b.Claim("dev-2", "Pixel 9", "android")
+	defer tokenForTest(t)()
+
+	req := postJSON("/api/browser/select", `{"client":"Pixel 9"}`)
+	req.Header.Set(middleware.MCPTokenHeader, "test-token")
+	rec := httptest.NewRecorder()
+	serveSelect(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Contains(t, got["text"], "Pixel 9")
+	assert.Equal(t, "dev-2", b.Selected(""))
+}
+
+// TestServeSelect_UnknownClientIsConflict 选一台不存在的设备：409 且带清单。
+func TestServeSelect_UnknownClientIsConflict(t *testing.T) {
+	b, _ := withBroker(t)
+	b.Claim("dev-1", "laptop", "electron")
+	defer tokenForTest(t)()
+
+	req := postJSON("/api/browser/select", `{"client":"ghost"}`)
+	req.Header.Set(middleware.MCPTokenHeader, "test-token")
+	rec := httptest.NewRecorder()
+	serveSelect(rec, req)
+	require.Equal(t, http.StatusConflict, rec.Code)
+	assert.Contains(t, rec.Body.String(), "laptop")
+}
+
+// TestServeSelect_RequiresMCPToken 选设备也是给 AI 用的入口。
+func TestServeSelect_RequiresMCPToken(t *testing.T) {
+	withBroker(t)
+	rec := httptest.NewRecorder()
+	serveSelect(rec, postJSON("/api/browser/select", `{"client":"dev-1"}`))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
 
 // /api/browser/exec 只接受带 MCP 令牌的调用方：浏览器自己没有理由调它，
@@ -91,7 +188,7 @@ func TestServeExec_RequiresMCPToken(t *testing.T) {
 
 func TestServeExec_ExecutesThroughBroker(t *testing.T) {
 	b, sent := withBroker(t)
-	b.Claim("dev-1")
+	b.Claim("dev-1", "", "")
 
 	// 测试里绕过令牌校验那一层（它属于 middleware 的职责，已有自己的测试），
 	// 直接验证「命令被转出去、结果被交回来」。
@@ -130,11 +227,11 @@ func TestServeExec_NoOwnerIsConflict(t *testing.T) {
 
 func TestServeResult_AnswersWaitingCommand(t *testing.T) {
 	b, sent := withBroker(t)
-	b.Claim("dev-1")
+	b.Claim("dev-1", "", "")
 
 	done := make(chan Result)
 	go func() {
-		res, err := b.Exec(context.Background(), "click", nil)
+		res, err := b.Exec(context.Background(), "s1", "", "click", nil)
 		require.NoError(t, err)
 		done <- res
 	}()
@@ -174,7 +271,7 @@ func TestServeExec_RejectsGet(t *testing.T) {
 	assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
 }
 
-// MountRoutes 必须把 6 条接口都挂上（少挂一条就等于「功能开着但那条 404」）。
+// MountRoutes 必须把 7 条接口都挂上（少挂一条就等于「功能开着但那条 404」）。
 func TestMountRoutes_DeclaresEveryEndpoint(t *testing.T) {
 	var paths []string
 	MountRoutes(plugins.Mount{Auth: func(pattern string, _ http.HandlerFunc) {
@@ -184,6 +281,8 @@ func TestMountRoutes_DeclaresEveryEndpoint(t *testing.T) {
 		"/api/browser/claim",
 		"/api/browser/release",
 		"/api/browser/state",
+		"/api/browser/clients",
+		"/api/browser/select",
 		"/api/browser/exec",
 		"/api/browser/result",
 	}, paths)

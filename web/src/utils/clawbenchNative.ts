@@ -83,6 +83,16 @@ export interface ClawBenchNative {
   getHostPlatform?(): NativeHostPlatform
   getCapabilities?(): NativeCapabilities
   /**
+   * 这台设备的显示名：桌面端是主机名（`os.hostname()`），安卓是机型
+   * （`Build.MANUFACTURER + Build.MODEL`）。
+   *
+   * 给浏览器认领用：多台设备同时开着浏览器页签时，AI 与用户靠它分清是哪一台
+   * （`browser_clients` 的清单里显示的就是它）。可选——老壳没有它时用
+   * client_id 前 8 位兜底，列表里仍分得清。同步成员：认领是一次 POST，值必须
+   * 当场就有。
+   */
+  getDeviceName?(): string
+  /**
    * Injects one pointer/key event into the local desktop (remote control).
    *
    * Desktop only, and only when the input-injection module is installed: the

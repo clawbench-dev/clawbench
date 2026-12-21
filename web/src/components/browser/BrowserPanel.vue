@@ -301,7 +301,7 @@
       </div>
     </div>
 
-    <!-- 提示条：认领失败 / 被接管 / 地址栏输入不合法 -->
+    <!-- 提示条：认领失败 / 地址栏输入不合法 -->
     <div v-if="lastError" class="browser-error" role="status">
       {{ lastError }}
     </div>
@@ -1523,11 +1523,9 @@ let unregisterOpenTabClaim: (() => void) | null = null
  * 不补回去，AI 下一次调浏览器工具时会以为没人开着页签，去「请客户端打开
  * 页签」——用户正看着的浏览器页签会被无端切一下。
  *
- * **只在「我本来还认领着」时才补。** 认领是「后来者接管」的语义：另一台设备
- * （比如手机）正在操作时，这台设备网络抖一下重连上来就无条件 claim，会把
- * 对方的认领抢走，对方收到「已被另一台设备接管」，AI 的下一步动作也跑到
- * 这边来——这正是要避免的事。被接管时服务端会推 `browser_owner_changed`，
- * 本地 `claimed` 随之变 false，所以它正好就是「我还算不算数」这个判断。
+ * **只在「我本来还开着页签」时才补**（本地 `claimed` 为 true）：无条件 claim
+ * 会把一台根本没开页签的设备也塞进可用名单，AI 选中它之后要白等一次「请开
+ * 页签」。多台设备可以同时认领、谁也不接管谁，所以这里不再有「被抢走」的事。
  */
 function onReconnectClaim(): void {
   if (!claimed.value) return
@@ -1638,8 +1636,8 @@ onMounted(() => {
   void refreshState()
   void claimBrowser()
   // 服务端请这台客户端开页签时（AI 调浏览器工具而页签没开着）重新认领一次：
-  // 面板可能早就挂载着（切页签只是 v-show），但当时的认领可能被另一台设备
-  // 接管过，光切过来不够——要再 claim 一次才算数。
+  // 面板可能早就挂载着（切页签只是 v-show），而认领在 WebSocket 断开时被
+  // 服务端清掉过——光切过来不够，要再 claim 一次才算数。
   unregisterOpenTabClaim = onEvent((event) => {
     if (event === 'browser_open_tab') void claimBrowser()
   })

@@ -4059,6 +4059,24 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         }
 
         /**
+         * 这台手机的显示名（厂商 + 机型），给浏览器认领当名字用：多台设备同时
+         * 开着浏览器页签时，AI 与用户靠它分清是哪一台。
+         */
+        @JavascriptInterface
+        public String getDeviceName() {
+            try {
+                String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+                String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+                if (maker.isEmpty()) return model;
+                if (model.isEmpty()) return maker;
+                if (model.toLowerCase().startsWith(maker.toLowerCase())) return model;
+                return maker + " " + model;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /**
          * Readiness of the phone's own speech engine: {@code ready},
          * {@code initializing} or {@code unavailable}. The first call starts
          * initialization; it never blocks.

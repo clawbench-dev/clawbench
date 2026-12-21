@@ -182,3 +182,43 @@ func TestBrowserToolsPropagateGatewayError(t *testing.T) {
 	body, _ := json.Marshal(res.Content)
 	require.Contains(t, string(body), "409")
 }
+
+// TestBrowserClientToolsHitTheirOwnEndpoints 两个多客户端工具走的是各自的
+// 接口（不是 /api/browser/exec）：列设备是 GET /api/browser/clients，选设备是
+// POST /api/browser/select 带 client 参数。
+func TestBrowserClientToolsHitTheirOwnEndpoints(t *testing.T) {
+	type call struct {
+		method string
+		path   string
+		body   map[string]any
+	}
+	var calls []call
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		calls = append(calls, call{method: r.Method, path: r.URL.Path, body: body})
+		_ = json.NewEncoder(w).Encode(map[string]any{"text": "ok"})
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
+	session := connectBrowser(t, NewGateway(srv.URL, dir, "", ""))
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "browser_clients"})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "browser_use_client",
+		Arguments: map[string]any{"client": "laptop"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+
+	require.Len(t, calls, 2)
+	require.Equal(t, http.MethodGet, calls[0].method)
+	require.Equal(t, "/api/browser/clients", calls[0].path)
+	require.Equal(t, http.MethodPost, calls[1].method)
+	require.Equal(t, "/api/browser/select", calls[1].path)
+	require.Equal(t, "laptop", calls[1].body["client"])
+}

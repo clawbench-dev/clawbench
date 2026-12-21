@@ -98,6 +98,11 @@ export function registerBridge(): void {
     const stored = getStore().get('language')
     e.returnValue = stored || (app.getLocale().split(/[-_]/)[0] || 'en').toLowerCase()
   })
+  // The machine's name (browser claim display name). `os.hostname()` is the
+  // name the user already sees in their OS — no new concept for them to learn.
+  ipcMain.on('native:get-device-name', (e) => {
+    try { e.returnValue = os.hostname() || '' } catch { e.returnValue = '' }
+  })
   ipcMain.on('native:set-language', (_e, lang: string) => {
     if (typeof lang === 'string' && lang) getStore().set('language', lang.toLowerCase())
   })

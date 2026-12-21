@@ -63,8 +63,32 @@ afterEach(() => {
 describe('claim / release', () => {
   it('claims with this device client id and marks the panel claimed', async () => {
     await claimBrowser()
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', { client_id: 'dev-1' })
+    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', {
+      client_id: 'dev-1', label: '', platform: 'web',
+    })
     expect(useBrowserPanel().claimed.value).toBe(true)
+  })
+
+  it('reports the device name and platform the host bridge gives', async () => {
+    // 多台设备同时开着页签时，AI 与用户靠这个名字分清是哪一台。桥上有
+    // getDeviceName 就报它（桌面端主机名 / 安卓机型），没有就留空由服务端兜底。
+    const win = window as unknown as { ClawBenchNative?: Record<string, unknown> }
+    const prev = win.ClawBenchNative
+    win.ClawBenchNative = {
+      isNativeApp: () => true,
+      isDesktopApp: () => true,
+      getHostPlatform: () => 'electron',
+      getDeviceName: () => 'xulongzhe-laptop',
+    }
+    try {
+      await claimBrowser()
+      expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', {
+        client_id: 'dev-1', label: 'xulongzhe-laptop', platform: 'electron',
+      })
+    } finally {
+      if (prev === undefined) delete win.ClawBenchNative
+      else win.ClawBenchNative = prev
+    }
   })
 
   it('records the failure when the claim is refused', async () => {
@@ -184,8 +208,9 @@ describe('installBrowserListeners', () => {
       handlers.push(h)
       return () => {}
     })
-    // Two listeners: the command channel and the "you were taken over" notice.
-    expect(handlers).toHaveLength(2)
+    // One listener: the command channel. Several devices can hold the tab at
+    // once and none of them takes over another, so there is no "taken over" notice.
+    expect(handlers).toHaveLength(1)
 
     handlers[0]('browser_command', { id: 'w1', name: 'snapshot' })
     // handleCommand is async; let its promise chain run.
@@ -194,7 +219,8 @@ describe('installBrowserListeners', () => {
     uninstall()
   })
 
-  it('drops the claim when another device takes over', () => {
+  it('no longer listens for an owner-change event', () => {
+    // 多台设备可以同时认领，谁也不接管谁：接管事件已经整个删掉。
     let handler: ((event: string, data: unknown) => void) | null = null
     const uninstall = installBrowserListeners((h) => {
       handler = h
@@ -202,9 +228,25 @@ describe('installBrowserListeners', () => {
     })
     useBrowserPanel().claimed.value = true
     handler!('browser_owner_changed', { reason: 'taken_over' })
-    expect(useBrowserPanel().claimed.value).toBe(false)
-    expect(useBrowserPanel().lastError.value).toContain('另一台设备')
+    expect(useBrowserPanel().claimed.value).toBe(true)
+    expect(useBrowserPanel().lastError.value).toBe('')
     uninstall()
+  })
+
+  it('reads the claim state out of the new clients-shaped state', async () => {
+    // /api/browser/state 现在是 {clients: [...]}（没有 owner 这个字段了）：
+    // 这台设备在名单里且页签开着，才算还认领着。
+    const fetchSpy = vi.fn(async () => ({
+      json: async () => ({ clients: [{ client_id: 'dev-1', tab_open: true }, { client_id: 'dev-2', tab_open: false }] }),
+    }))
+    vi.stubGlobal('fetch', fetchSpy)
+    try {
+      const { refreshState } = await import('@/composables/useBrowserPanel')
+      await refreshState()
+      expect(useBrowserPanel().claimed.value).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('ignores unrelated events', async () => {
@@ -237,12 +279,12 @@ describe('installAndroidBrowserChannel', () => {
     window.dispatchEvent(new Event('clawbench-reconnect'))
     await new Promise((r) => setTimeout(r, 0))
 
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', { client_id: 'dev-1' })
+    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', expect.objectContaining({ client_id: 'dev-1' }))
     uninstall()
   })
 
-  it('does not steal the claim on reconnect when this device does not hold it', async () => {
-    // 认领是「后来者接管」的语义：无条件补会把另一台设备正在进行的认领抢走。
+  it('does not claim on reconnect when this device does not hold the tab', async () => {
+    // 无条件补会把一台根本没开页签的设备塞进可用名单，AI 选中它要白等一次。
     useBrowserPanel().claimed.value = false
     const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
     await new Promise((r) => setTimeout(r, 0))

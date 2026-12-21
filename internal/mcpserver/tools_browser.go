@@ -96,6 +96,10 @@ type browserNewTabArgs struct {
 }
 
 // browserExec 把一条命令交给主进程中转，等客户端执行完。
+//
+// 发给哪台设备由主进程决定（这次会话选中的那台；只有一台在线时就是它）。
+// 选中的那台离线、或者多台在线却还没选过，主进程回 409 并在文本里列出
+// 可用设备，模型据此重选或去问用户。
 func browserExec(ctx context.Context, gw *Gateway, name string, args any) (browserExecResponse, error) {
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
@@ -105,13 +109,65 @@ func browserExec(ctx context.Context, gw *Gateway, name string, args any) (brows
 	return out, err
 }
 
+// browserClients 列出当前可用的客户端（browser_clients）。
+func browserClients(ctx context.Context, gw *Gateway) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Get(ctx, "/api/browser/clients", &out)
+	return out, err
+}
+
+// browserUseClient 把这次会话的目标定为某台设备（browser_use_client）。
+func browserUseClient(ctx context.Context, gw *Gateway, client string) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/select", map[string]any{"client": client}, &out)
+	return out, err
+}
+
+type browserUseClientArgs struct {
+	Client string `json:"client" jsonschema:"客户端编号（browser_clients 里列出的短编号）或名字"`
+}
+
 func toolsBrowser(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "browser_clients",
+		Description: "List the clients that can run the browser: short id, name (the machine's hostname / " +
+			"phone model), platform, and whether the Browser tab is open. The browser lives in the user's " +
+			"client, and several clients can be connected at once. Call this first when you need to know " +
+			"which client to drive, or to offer the user a choice (write an ask card whose options are " +
+			"these clients' names). With exactly one client connected there is nothing to choose — the " +
+			"other browser tools already go to it. Read-only.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ browserEmptyArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserClients(ctx, gw)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_use_client",
+		Description: "Pick which client the browser tools drive in THIS conversation. Every later browser " +
+			"tool goes to that client until you pick another one. Pass the short id or the name from " +
+			"browser_clients. If the picked client has no Browser tab open the server asks it to open one " +
+			"when the next command runs. With several clients connected and none picked, browser tools " +
+			"refuse rather than guess (clicking buttons on the wrong machine is not recoverable).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserUseClientArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserUseClient(ctx, gw, args.Client)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
 	addTool(srv, &mcp.Tool{
 		Name: "browser_navigate",
 		Description: "Open a URL in the user's browser tab and return the page snapshot. " +
-			"The browser runs in the user's client; if no client has the Browser tab open the server asks a " +
-			"connected client to open it automatically (so the user sees the page). It only fails when no " +
-			"client is connected at all. Only http and https are allowed. " +
+			"The browser runs in the user's client; if the target client has no Browser tab open the server " +
+			"asks it to open one automatically (so the user sees the page). Which client is the target: " +
+			"the one browser_use_client picked for this conversation, or the only connected one. It only " +
+			"fails when no client is connected at all. Only http and https are allowed. " +
 			"The URL is opened as-is in the client: 127.0.0.1 / localhost refers to the user's own machine, " +
 			"so a service that only listens on the server is not reachable this way until the user adds a " +
 			"port mapping for it in the port mapping panel (there is no automatic mapping).",

@@ -84,6 +84,12 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   // no notification can ever arrive — the exact opposite of the point of the
   // desktop shell. See useAppMode / useGlobalEvents.
   isDesktopApp: () => true,
+  // The machine's name, used to tell this device apart from the others when
+  // several of them have the browser tab open. Optional in the page's bridge
+  // interface: an older shell without it just shows the client id prefix.
+  getDeviceName: () => {
+    try { return ipcRenderer.sendSync('native:get-device-name') } catch { return '' }
+  },
   // Tells the main process that the page's notification-click listeners are
   // registered. Until then a clicked notification is deferred instead of being
   // sent to a page that would drop it.

@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { apiPost } from '@/utils/api'
-import { getNative } from '@/utils/clawbenchNative'
+import { getNative, getNativeHostPlatform } from '@/utils/clawbenchNative'
 import { appLog } from '@/utils/appLog'
 import {
   appendErrorsToSnapshot,
@@ -36,11 +36,6 @@ export interface BrowserCommand {
   id: string
   name: string
   args?: Record<string, unknown>
-}
-
-/** 服务端推来的「你被接管了」事件。 */
-export interface BrowserOwnerChanged {
-  reason: string
 }
 
 /** 客户端 id（与 WS 连接用同一个）。 */
@@ -176,7 +171,6 @@ const lastError = ref('')
 
 let currentWebview: WebviewElement | null = null
 let unregisterCommand: (() => void) | null = null
-let unregisterOwnerChanged: (() => void) | null = null
 
 /**
  * 桌面端（有 CDP 驱动桥）还是安卓端（只有 executeJavaScript）。
@@ -245,12 +239,30 @@ export function isClaimed(): boolean {
   return claimed.value
 }
 
+/**
+ * 这台设备的显示名与平台（认领时一起报给服务端）。
+ *
+ * 多台设备同时开着浏览器页签时，AI 与用户靠名字分清是哪一台：桌面端是
+ * 主机名、安卓是机型（桥上的 `getDeviceName`，可选）。老壳没有那个成员时
+ * 名字留空，服务端用 client_id 前 8 位兜底——分得清，只是不好念。
+ */
+export function deviceIdentity(): { label: string; platform: string } {
+  let label: string
+  try {
+    label = String(getNative()?.getDeviceName?.() ?? '').trim()
+  } catch {
+    label = ''
+  }
+  return { label, platform: getNativeHostPlatform() }
+}
+
 /** 认领浏览器（页签打开 / 挂载完成时调一次）。 */
 export async function claimBrowser(): Promise<void> {
   const id = clientId()
   if (!id) return
+  const { label, platform } = deviceIdentity()
   try {
-    await apiPost('/api/browser/claim', { client_id: id })
+    await apiPost('/api/browser/claim', { client_id: id, label, platform })
     claimed.value = true
     lastError.value = ''
   } catch (err) {
@@ -296,11 +308,15 @@ export function releaseBrowser(): void {
   }
 }
 
-/** 读一次服务端状态（面板挂载时对齐一次：谁在认领）。 */
+/** 读一次服务端状态（面板挂载时对齐一次：这台设备在不在开着页签的名单里）。 */
 export async function refreshState(): Promise<void> {
   try {
-    const res = await (await fetch('/api/browser/state')).json() as { owner?: string }
-    claimed.value = !!res.owner && res.owner === clientId()
+    const res = await (await fetch('/api/browser/state')).json() as {
+      clients?: Array<{ client_id?: string; tab_open?: boolean }>
+    }
+    const me = clientId()
+    const mine = (res.clients ?? []).find((c) => c.client_id === me)
+    claimed.value = !!mine?.tab_open
   } catch {
     // 状态读不到不影响使用：认领会自己再发一次。
   }
@@ -945,30 +961,22 @@ export async function handleCommand(cmd: BrowserCommand): Promise<void> {
 /**
  * 装上 WS 事件监听（面板挂载时调）。
  *
- * 两个事件：`browser_command`（要执行的命令）与 `browser_owner_changed`
- * （另一台设备接管了浏览器）。返回一个卸载函数。
+ * 只监听一个事件：`browser_command`（要执行的命令）。多台设备可以同时开着
+ * 浏览器页签，谁也接管不了谁，所以不再有「被接管」那条通知。返回一个卸载
+ * 函数。
  */
 export function installBrowserListeners(
   onEvent: (handler: (event: string, data: unknown) => void) => () => void,
 ): () => void {
   unregisterCommand?.()
-  unregisterOwnerChanged?.()
   unregisterCommand = onEvent((event, data) => {
     if (event !== 'browser_command') return
     const cmd = data as BrowserCommand
     if (cmd?.id) void handleCommand(cmd)
   })
-  unregisterOwnerChanged = onEvent((event, data) => {
-    if (event !== 'browser_owner_changed') return
-    claimed.value = false
-    lastError.value = '已被另一台设备接管，AI 的操作不会再到这台设备上。'
-    appLog.i(TAG, 'owner changed', data)
-  })
   return () => {
     unregisterCommand?.()
-    unregisterOwnerChanged?.()
     unregisterCommand = null
-    unregisterOwnerChanged = null
   }
 }
 
@@ -1002,8 +1010,8 @@ export function installAndroidBrowserChannel(
   // 安卓上没有面板——这里就是它那条路。少了这一句，断一次之后 AI 的 browser_*
   // 命令永远推不过来，直到重启 App。
   //
-  // 与桌面面板同一条规矩：**只在自己本来还认领时才补**。认领是「后来者接管」的
-  // 语义，无条件补会把另一台设备正在进行的认领抢走（对方收到 browser_owner_changed）。
+  // **只在自己本来还开着页签时才补**（与桌面面板同一条规矩）：无条件补会把
+  // 一台根本没开页签的设备塞进名单里——AI 选了它就会白等一次「请开页签」。
   const onReconnectClaim = (): void => {
     if (!claimed.value) return
     void claimBrowser()

@@ -10568,15 +10568,14 @@ paths:
       tags: [Browser]
       summary: 认领浏览器页签
       description: |
-        前端在「浏览器」页签打开时调一次，声明「这台设备开着浏览器」。
+        前端在「浏览器」页签打开时调一次，声明「这台设备开着浏览器页签」。
 
-        后来者认领即接管：前任会收到一条 `browser_owner_changed` 的 WS 事件，
-        界面提示「已被另一台设备接管」——本地的 `<webview>` 保留，但 AI 不再
-        往它发命令。同一台设备重复认领（页签重开、页面刷新）是幂等的，不会
-        把前任通知一遍。
+        多台设备可以同时认领，谁也不接管谁（早先「后来者接管、前任收到
+        `browser_owner_changed`」的语义已经整个删掉）。同一台设备重复认领
+        （页签重开、页面刷新）是幂等的，只是把名字与平台刷新一遍。
 
-        没有主人时 AI 的工具立刻报「没有客户端打开浏览器页签」，不排队干等
-        （与 `internal/confirm` 的「人不在线就直接拒绝」同一条规则）。
+        `label` / `platform` 是这台设备自报的显示名与平台，都是可选的：老壳
+        不报时用 client_id 前 8 位兜底，列表里仍分得清。
       operationId: browserClaim
       requestBody:
         required: true
@@ -10589,6 +10588,12 @@ paths:
                 client_id:
                   type: string
                   description: 认领的客户端 id（WS 连接上的 client_id）
+                label:
+                  type: string
+                  description: 这台设备的显示名（桌面端主机名 / 安卓机型），可选
+                platform:
+                  type: string
+                  description: 平台（electron / android / harmonyos / web），可选
       responses:
         "200":
           description: 已认领
@@ -10600,8 +10605,8 @@ paths:
       tags: [Browser]
       summary: 放弃认领浏览器页签
       description: |
-        页签关闭或页面卸载时调一次。**只清掉自己的认领**：另一台设备已经
-        接管时，前任的 release 不能把新主人的认领一起清掉。
+        页签关闭、页面卸载或那台设备断线时调一次。**只清掉自己的认领**：别的
+        设备还在名单里，跟这台设备无关。
       operationId: browserRelease
       requestBody:
         required: true
@@ -10622,8 +10627,11 @@ paths:
       tags: [Browser]
       summary: 浏览器认领状态
       description: |
-        返回 `owner`（认领了浏览器的 client_id，空表示没人认领）。前端用它做
-        首屏状态与测试断言。
+        返回此刻可用的客户端名单（在线、能跑浏览器）：每台的 `client_id`、短编号
+        `id`、显示名 `name`、平台 `platform`、以及页签此刻是否开着 `tab_open`。
+
+        没有「唯一主人」这个字段：多台设备可以同时开着浏览器页签。前端用它对齐
+        自己的认领状态（这台设备在不在开着页签的名单里），测试也用它做断言。
       operationId: browserState
       responses:
         "200":
@@ -10633,8 +10641,87 @@ paths:
               schema:
                 type: object
                 properties:
-                  owner:
+                  clients:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        client_id:
+                          type: string
+                        id:
+                          type: string
+                          description: 短编号（client_id 前 8 位）
+                        name:
+                          type: string
+                          description: 设备显示名（没报名字时是短编号；撞名时补短编号）
+                        platform:
+                          type: string
+                        tab_open:
+                          type: boolean
+
+  /api/browser/clients:
+    get:
+      tags: [Browser]
+      summary: 列出可跑浏览器的客户端（内置 MCP 工具调用）
+      description: |
+        给 `browser_clients` 工具用，**只接受带 MCP 令牌的调用方**。返回一段
+        给模型看的文字：每台设备的短编号、名字、平台、页签是否开着，以及哪台是
+        本次会话选中的。连一台都没有时文字里明说「没有在线的客户端」。
+      operationId: browserClients
+      responses:
+        "200":
+          description: 设备清单
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
                     type: string
+        "403":
+          description: 没有 MCP 令牌
+
+  /api/browser/select:
+    post:
+      tags: [Browser]
+      summary: 选定本次会话用哪台客户端（内置 MCP 工具调用）
+      description: |
+        给 `browser_use_client` 工具用，**只接受带 MCP 令牌的调用方**。
+
+        `client` 认短编号、完整 `client_id` 和名字。选中的设备必须在线：写一个
+        不存在的编号 / 名字返回 **409** 并在文本里列出可用设备；设备见过但此刻
+        离线也是 409（说的是「它离线了」，不是「没有这台设备」）。
+
+        选定只记在服务端内存里、按会话分开（MCP 的 `X-ClawBench-Session-ID`）；
+        服务重启后清空，模型重新选一次即可。
+      operationId: browserSelect
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client]
+              properties:
+                client:
+                  type: string
+                  description: 客户端短编号或名字（来自 browser_clients）
+      responses:
+        "200":
+          description: 已选中
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
+                    type: string
+        "400":
+          description: 缺少 client
+        "409":
+          description: 没有这台客户端 / 它不在线
+        "403":
+          description: 没有 MCP 令牌
 
   /api/browser/exec:
     post:
@@ -10648,19 +10735,18 @@ paths:
         **409**（「这次没做成，可以再试或换个做法」）而不是 403（会被模型读成
         「我没权限」于是不再尝试，用户也看不到该做的那一步）：
 
-        - 没有客户端开着页签 / 认领的设备已离线；
-        - 用户暂停了 AI 操作；
+        - 没有客户端在线；
+        - 有多台设备在线、这次会话还没选定用哪一台（文本里列出可用设备）；
+        - 选中的那台不在线（**不自动换台**，文本里列出此刻可用的设备）；
+        - 目标那台的页签没开、请它打开之后没有打开；
         - 等待超时——措辞会写明「这一步可能已经执行了」，避免模型重试造成
           重复点击；
-        - 客户端自己报告执行失败（`error` 原样转达）；
-        - `navigate` 给了 `127.0.0.1` / `localhost` 的地址，但这个端口没法
-          映射到客户端（不在端口映射的白名单里）——文字会说明是哪个端口。
+        - 客户端自己报告执行失败（`error` 原样转达）。
 
-        **本机地址会被改写**：`navigate` 的 `url` 若是回环地址（`127.0.0.1`、
-        `localhost`、`::1`，且带端口），服务端先登记一条 forward 端口映射，
-        再把地址换成 `http://localhost:<客户端本地端口>` 发下去——浏览器跑在
-        用户的客户端里，不这么做 `127.0.0.1` 指的是用户那台电脑。浏览器主人
-        与服务端在同一台机器时（按 WS 订阅的远端地址判断）不改写。
+        发给哪台设备：`client_id` 显式指定优先（只影响这一条命令，不改会话
+        选中），否则是本次会话选中的那台，否则是唯一在线的那台。目标那台的
+        浏览器页签没开时，服务端会给**那一台**发 `browser_open_tab` 并等它认领
+        （最多 8 秒）。
       operationId: browserExec
       requestBody:
         required: true
@@ -10676,6 +10762,9 @@ paths:
                 args:
                   type: object
                   description: 动作参数，形状由 name 决定
+                client_id:
+                  type: string
+                  description: 可选：临时指定这一条命令发给哪台设备（不改会话选中）
       responses:
         "200":
           description: 执行结果
@@ -10691,7 +10780,7 @@ paths:
                     type: string
                     description: "仅截图类命令有值（JPEG 的 base64，不带 data: 前缀）"
         "409":
-          description: 没有客户端、已暂停、超时，或客户端报告执行失败
+          description: 没有客户端、没选定设备、目标离线、超时，或客户端报告执行失败
         "403":
           description: 没有 MCP 令牌
 

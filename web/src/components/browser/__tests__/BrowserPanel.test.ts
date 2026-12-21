@@ -174,11 +174,11 @@ beforeEach(() => {
   dialogConfirm.mockResolvedValue(true)
   handlers.length = 0
   apiPost.mockReset()
-  apiPost.mockResolvedValue({ ok: true, owner: 'dev-1', paused: false })
+  apiPost.mockResolvedValue({ ok: true })
   apiGet.mockReset()
   localStorage.setItem('clawbench_client_id', 'dev-1')
   // The panel reads /api/browser/state through fetch (not apiGet); stub it.
-  vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ owner: '', paused: false }) })))
+  vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ clients: [] }) })))
 })
 
 afterEach(() => {
@@ -218,7 +218,7 @@ describe('BrowserPanel', () => {
   it('claims the browser on mount and releases on unmount', async () => {
     const wrapper = mountPanel()
     await nextTick()
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', { client_id: 'dev-1' })
+    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', expect.objectContaining({ client_id: 'dev-1' }))
     const fetchSpy = vi.fn(async () => ({ json: async () => ({}) }))
     vi.stubGlobal('fetch', fetchSpy)
     try {
@@ -259,14 +259,14 @@ describe('BrowserPanel', () => {
     useBrowserPanel().busy.value = false
   })
 
-  it('re-claims on reconnect only while this device still owns the browser', async () => {
-    // 服务端在 socket 断开时清掉认领，所以重连后要补回去；但认领是「后来者
-    // 接管」，无条件补会把另一台设备正在进行的认领抢走（对方收到「已被接管」）。
+  it('re-claims on reconnect only while this device still has the tab open', async () => {
+    // 服务端在 socket 断开时清掉认领，所以重连后要补回去；但无条件补会把一台
+    // 根本没开页签的设备塞进可用名单，AI 选中它要白等一次「请开页签」。
     const wrapper = mountPanel()
     await nextTick()
     apiPost.mockClear()
 
-    // 被另一台设备接管：本地 claimed 变 false，重连不该抢回来。
+    // 页签已经不在这台设备上了（本地 claimed 为 false）：重连不该补认领。
     useBrowserPanel().claimed.value = false
     window.dispatchEvent(new Event('clawbench-reconnect'))
     await nextTick()
@@ -276,7 +276,7 @@ describe('BrowserPanel', () => {
     useBrowserPanel().claimed.value = true
     window.dispatchEvent(new Event('clawbench-reconnect'))
     await nextTick()
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', { client_id: 'dev-1' })
+    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', expect.objectContaining({ client_id: 'dev-1' }))
     wrapper.unmount()
   })
 

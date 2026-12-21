@@ -16,7 +16,7 @@ sequenceDiagram
 
     AI->>MCP: browser_click {ref: "r7"}
     MCP->>S: POST /api/browser/exec（MCP 令牌）
-    S->>S: 找主人 → 排进串行队列 → 推 WS 事件
+    S->>S: 解析目标设备 → 排进那台的串行队列 → 推 WS 事件
     S->>W: browser_command {id, name, args}
     W->>P: executeJavaScript（注入的点击脚本）
     P-->>W: 结果
@@ -28,20 +28,26 @@ sequenceDiagram
 
 结果走 HTTP 回、不走 WS 回：与危险动作确认（`internal/confirm`）、缺凭证申请（`internal/secretrequest`）同一个形状。命令走 WS 且**不缓冲**（`ws.Manager.SendToClientEphemeral`）——命令被重放等于再点一次。
 
-### 谁算「浏览器主人」
+### 哪台设备接这条命令
 
 ```mermaid
 flowchart TD
-    A[AI 调 browser_* 工具] --> B{有客户端认领?}
-    B -->|是| D{认领的设备在线?}
-    D -->|是| G[推 browser_command<br/>等结果或超时]
-    D -->|否| K
-    B -->|否| K{有客户端连着 WS?}
-    K -->|否| C[409 BrowserNoClient<br/>没有在线的客户端]
-    K -->|是| L[请一台开浏览器页签<br/>browser_open_tab]
+    A[AI 调 browser_* 工具] --> B{显式 client_id?}
+    B -->|是| T[目标 = 那台]
+    B -->|否| C{这次会话选过?}
+    C -->|是| T2[目标 = 选中的那台<br/>离线就报 409，不换台]
+    C -->|否| D{在线客户端几台?}
+    D -->|0| N[409 BrowserNoClient<br/>没有在线的客户端]
+    D -->|1| T3[目标 = 那一台]
+    D -->|多台| S[409 没选定设备<br/>文本里列出可用设备]
+    T --> E{目标页签开着?}
+    T2 --> E
+    T3 --> E
+    E -->|是| G[推 browser_command<br/>等结果或超时]
+    E -->|否| L[只请这一台开页签<br/>browser_open_tab]
     L --> M{等它认领（最多 8 秒）}
     M -->|认领了| G
-    M -->|没等到| C
+    M -->|没等到| X[409 它没开页签]
     G --> H{交回结果?}
     H -->|是| I[200 交还给模型]
     H -->|超时| J[409 BrowserTimeout<br/>文案写明「可能已经执行了」]
@@ -61,7 +67,7 @@ flowchart TD
 - **清除浏览数据**（菜单 → 全站那个确认框 `useDialog().confirm()`，危险样式；桌面端不自己画确认框）：清浏览器分区的 Cookie / 本地存储 / 缓存（主进程 `native:browser-clear-data`，渲染层拿不到 `session`）+ 本机历史与存下来的标签。**只清浏览器分区，不碰 `session.defaultSession`**（那里是 ClawBench 自己的登录 Cookie，清掉等于把用户踢回登录页）。老壳没有那个桥时只清本机历史，并把这件事如实写进提示。
 - **标签快捷键**（桌面端，只在浏览器页签激活时接管）：Ctrl+T 新标签、Ctrl+W 关当前标签、Ctrl+Tab / Shift+Ctrl+Tab 切标签、Ctrl+F 查找、Esc 收浮层、Alt+← / Alt+→ 后退 / 前进。Ctrl+Shift+T / Ctrl+Shift+W 不接管（那是「恢复关闭的标签 / 关窗口」）。
 - **地址栏容错**：输入先经 `normalizeAddressInput`（`web/src/utils/browserAddress.ts`）——带 `http(s)://` 原样用；本机/内网地址补 `http://`；看起来像域名补 `https://`；带空格或不像网址就按搜索词走 Bing。导航失败在页面上给一句话（`did-fail-load` → `browserErrorReason` → 文案），不是静默吞掉。
-- **17 个 MCP 工具**：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`，加上 `browser_hover`（悬停展开的菜单）/ `browser_select`（下拉框按值或文字选）/ `browser_find`（按文字找元素，返回一个 ref）/ `browser_wait`（等文字出现、消失、元素出现，或等一段时间）/ `browser_dialog`（回答 alert / confirm / prompt 弹窗）/ `browser_tabs`（列出所有标签：编号、标题、网址、哪个是当前）/ `browser_tab`（按编号切标签，返回那一页的快照）/ `browser_new_tab`（新开标签，可带网址）/ `browser_close_tab`（按编号关标签，返回新当前标签的快照）。标签动作只认当前标签：AI 点了 `target="_blank"` 的链接之后页面在**新标签**里，`browser_click` 的返回会写明「新开了标签 N，当前已切过去」，AI 用 `browser_tabs` 看编号、`browser_tab` 切回去。动作类工具把最新页面快照一起带回来（省一个来回）。**`browser_wait` 不是多余的**：每个动作只等「页面停稳」，异步渲染的页面（点完等接口回来才出表格）停稳时旧页面还在，模型会对着一张旧快照反复重试。本机地址（回环地址）不自动建端口映射，见下文。
+- **19 个 MCP 工具**：`browser_clients`（列出可跑浏览器的客户端：短编号 / 名字 / 平台 / 页签是否开着，以及哪台是本次会话选中的）与 `browser_use_client`（`client`：短编号或名字；把本次会话的目标定为那台）——这两个是多客户端之后新增的；其余 17 个签名不变、行为变成「发给本次会话选中的那台」：`browser_navigate` / `browser_back` / `browser_snapshot` / `browser_screenshot` / `browser_click` / `browser_type` / `browser_press` / `browser_scroll`，加上 `browser_hover`（悬停展开的菜单）/ `browser_select`（下拉框按值或文字选）/ `browser_find`（按文字找元素，返回一个 ref）/ `browser_wait`（等文字出现、消失、元素出现，或等一段时间）/ `browser_dialog`（回答 alert / confirm / prompt 弹窗）/ `browser_tabs`（列出所有标签：编号、标题、网址、哪个是当前）/ `browser_tab`（按编号切标签，返回那一页的快照）/ `browser_new_tab`（新开标签，可带网址）/ `browser_close_tab`（按编号关标签，返回新当前标签的快照）。标签动作只认当前标签：AI 点了 `target="_blank"` 的链接之后页面在**新标签**里，`browser_click` 的返回会写明「新开了标签 N，当前已切过去」，AI 用 `browser_tabs` 看编号、`browser_tab` 切回去。动作类工具把最新页面快照一起带回来（省一个来回）。**`browser_wait` 不是多余的**：每个动作只等「页面停稳」，异步渲染的页面（点完等接口回来才出表格）停稳时旧页面还在，模型会对着一张旧快照反复重试。本机地址（回环地址）不自动建端口映射，见下文。
 - **快照（桌面端）是无障碍树**（`ariaSnapshotInPage`，照 Playwright 的规则写的）：整页转成一棵带缩进的树，每行是一个角色 + 名字 + 状态，比如 `- button "提交" [ref=r3]`。四条与旧版的差别，就是换它的全部理由：
   1. **不再靠选择器白名单。** 旧快照只认 10 类元素（`a[href]` / `button` / `input` …），页面上 `div role="tab"` 这类自定义组件根本进不去——实测三个标签页在旧快照里一个都没有。现在遍历整棵 DOM，角色按无障碍规范推（显式 `role` 优先，否则按标签与 input type）。
   2. **带层级。** 旧快照是一串平铺清单，两个都叫「查看」的按钮长得一模一样；现在能看出「这个按钮在第 2 行、那一行是订单 A-1001」。
@@ -79,17 +85,17 @@ flowchart TD
   - 守卫：`browserScripts.test.ts` 的三组测试——`aria snapshot (desktop)`（基础形状：层级 / 状态 / 不按屏幕过滤 / 名字算法 / 文字去重 / 上限）、「aria snapshot — review 抓出来的坑」（第一轮：勾选状态、元素配额、id 含换行、contenteditable、submit 名字、超长 aria-label、预算重复扣、cursor 继承、隐藏文字泄漏、option 重复、深嵌套不重扫、截断提示、aria-labelledby、img alt、value、listbox）、「aria snapshot — 第三轮 review 的回归」（前两轮的修法互相打架：编辑器的后代不再是 textbox、可点行只给一个编号、201 字标题也要去重、被丢掉的节点不扣文本预算、可点 div 保留自己的 aria-label、200 行表格下面的按钮仍可达、文本预算用尽要提示截断、深嵌套链与深嵌套 span 不爆栈）。
 - **快照（安卓端）仍是旧那套清单**：安卓的 WebView 拿不到无障碍树，页面里的脚本也读不到它（那是给读屏软件的，不给页面）。封顶 200 个元素 / 2000 字正文；元素带 `data-clawbench-ref` 标记，后续动作按它找元素，每次快照前清旧的。两边的 `[ref=rN]` 取值方式是同一份（同一个属性、同一套编号），所以动作脚本两边都能用。
 - **服务端总开关 `browser.enabled`**：缺键默认开；关掉后页签消失、`/api/browser/*` 一律 409、工具调不动。
-- **被接管提示**：另一台设备认领时前任收到 `browser_owner_changed`，界面提示「已被另一台设备接管」。
+- **多客户端（多台设备同时开着浏览器页签）**：认领不再互相接管——每台设备认领就进名单（`Broker.claims`），谁也抢不走谁；「被接管」事件 `browser_owner_changed` 与那句提示已经整个删掉。认领时客户端顺带上报 `label`（桌面端主机名 / 安卓机型，桥的 `getDeviceName`，可选）与 `platform`；老壳不报时用 `client_id` 前 8 位兜底，两台撞名（同一台机器开两个窗口、两台同型号手机）在清单里自动补短编号。AI 用 `browser_clients` 看有哪些台、`browser_use_client` 选定本次会话的目标（认短编号、完整 id、名字）；多台在线且这次会话没选过时**不猜**，报 409 并列出设备，让模型先选或去问用户（多台设备由用户挑：模型自己写 `ask` 卡片，选项就是清单里的设备名——不做服务端植入的选设备卡）。选中的那台离线报 409 并列出此刻可用的设备，**绝不自动换台**（`ref` 编号全对不上，还可能点错东西）。选中的那台没开页签时只请它开。选中的状态只记在服务端内存里、按会话分开（MCP 的 `X-ClawBench-Session-ID`，没有会话头时退回全局最近一次选中），重启清空。`/api/browser/exec` 也认可选的 `client_id`（只影响这一条命令，不改会话选中）。`/api/browser/state` 返回 `{clients: [...]}`（`client_id` / 短编号 `id` / `name` / `platform` / `tab_open`），不再有 `owner`。`/api/browser/clients`（GET）与 `/api/browser/select`（POST）是给 AI 的两个入口，**只认 MCP 令牌**。设计见 [`docs/plans/2026-12-21-browser-multi-client-design.md`](../../plans/2026-12-21-browser-multi-client-design.md)。
 
 ### 设计要点
 
 - **点击/输入走 DOM 事件，不走 `sendInputEvent`**：后者要求 webContents 拿到焦点，AI 一操作就把用户正在打字的输入框焦点抢走。填输入框用**原生 value setter + input/change 事件**——React/Vue 的受控输入只认这个，直接改 `.value` 会被框架改回去。
-- **命令串行**：同一时刻只有一条在飞，后来的排队（两个会话同时点同一个页面，结果谁也说不清是哪一步造成的）。
-- **没人开着页签时自动开**：AI 一调浏览器工具，只要有一台设备连着 WS，服务端就请它把页签打开（`browser_open_tab`）并等它认领（最多 8 秒，`browser.ClaimWait`），然后再发命令。用户不必先去点那个页签。只请一台——请多台会让所有设备的页签都弹出来并互相接管。连一台设备都没有才报 `BrowserNoClient`。
+- **命令串行按设备**：同一台设备同一时刻只有一条在飞，后来的排队（两个会话同时点同一个页面，结果谁也说不清是哪一步造成的）。**不同设备各走各的通道**，互不阻塞（多客户端之后从全局一条改成每台一条）。
+- **没人开着页签时自动开**：AI 一调浏览器工具，只要**目标那台**设备连着 WS 而页签没开，服务端就请它把页签打开（`browser_open_tab`）并等它认领（最多 8 秒，`browser.ClaimWait`），然后再发命令。用户不必先去点那个页签。**只请目标那一台**——请多台会让用户所有设备的页签都弹出来。连一台设备都没有才报 `BrowserNoClient`。
 - **认领的生命周期 = 那张页面的生命周期**（三条一起才成立，缺一条就退化成「AI 命令等满 60 秒超时」）：
   1. **socket 一断，服务端就清掉那台设备的认领**（`ws.OnClientDisconnected` → `broker.Release`，接线在 `cmd/server/main.go`）。这是主路：认领只是面板挂载时的一条 `POST /api/browser/claim`，而撤销由面板卸载时发——**页面刷新 / 关闭时 Vue 的卸载钩子根本不跑**（整个应用没有 `app.unmount()`），撤销一次都发不出去。服务端于是留着一条已经不存在的认领，跳过「请客户端开页签」，把命令推给空气直到超时（模型原话：`timed out waiting for the browser`）。
   2. **页面离开时另外发一条带 `keepalive` 的撤销**（面板的 `pagehide` 监听 → `useBrowserPanel.releaseBrowser`）：socket 还没断、页面先走的情况由它清。普通 fetch 会随文档销毁被浏览器取消，所以必须是 `keepalive`。
-  3. **重连后补回认领**（面板监听 `clawbench-reconnect` → `claimBrowser`，**且只在本地 `claimed` 仍为 true 时**）：第 1 条让「网络抖一下」也会掉认领，不补回来 AI 会白切一次浏览器页签；而认领是「后来者接管」的语义，无条件补会把另一台设备正在进行的认领抢走（对方收到 `browser_owner_changed`），所以要先问一句自己还算不算数。**安卓上没有面板**（内置浏览器不出现），这一条由 `installAndroidBrowserChannel` 装的那条通道补（同一条规矩、同一个事件）。
+  3. **重连后补回认领**（面板监听 `clawbench-reconnect` → `claimBrowser`，**且只在本地 `claimed` 仍为 true 时**）：第 1 条让「网络抖一下」也会掉认领，不补回来 AI 会白切一次浏览器页签；无条件补会把一台根本没开页签的设备塞进可用名单，AI 选中它之后要白等一次「请开页签」。**安卓上没有面板**（内置浏览器不出现），这一条由 `installAndroidBrowserChannel` 装的那条通道补（同一条规矩、同一个事件）。
   3b. **安卓上「打开浏览器页面」不算进后台**：浏览器是独立的一页（`BrowserActivity`），打开它会让主界面走 onPause、`visibilitychange` 变 hidden，但整个 App 还在前台。照「进后台就断 WebSocket」那条规则断连的代价很实在——服务端随即清掉认领（第 1 条），AI 的 `browser_*` 命令再没人接，等 8 秒后报 `BrowserNoClient`。所以前端断之前先问原生壳一句 `isAppInForeground()`（主界面在前台 / 浏览器页在眼前或正在被打开 / 主界面刚 `startActivity` 那一刻都算），回答「还在前台」就留着连接。
   3c. **请客户端开页签时不挑安卓后台通知连接**（`native-bg-*`）：那条原生 WS 只收会话 / 任务通知，不认识 `browser_open_tab` / `browser_command`——挑中它等于把请求发给空气，用户那边什么都不发生，服务端白等满 `ClaimWait`。`browserCapableClients` 过滤掉它（`internal/plugin/browser/broker.go`）。
   4. **命令在飞时页面没了，立刻收场**：`Release` 会把推给那台设备、还没等到结果的命令用 `ErrPageGone` 结束掉（措辞同样写「可能已经执行了」），模型不必等满 30/60 秒才拿到一句「超时」。
@@ -97,7 +103,7 @@ flowchart TD
 - **命令到达时等网页视图就绪**：刚被叫起来的页签，命令可能比 `<webview>` 的 ref 回调来得早，前端先等它挂上（最多 2 秒）再跑，别把「还没准备好」当执行失败。
 - **截图只编码一次**：客户端交回的 base64 先解码成原始字节再交给 MCP SDK（SDK 会对 `[]byte` 再编一次；编两次的结果网关解不出图，整轮对话 400）。交回的不是合法 base64 时只退回文字并说明图片没发出去，不让一次截图带死整轮。
 - **CDP 按键前先让网页拿到焦点**（从宿主页面调 `webview.focus()`），否则用户在别的输入框打字时按键全被吞掉；视口外的元素先滚进视口再点，滚完还在视口外就报错不猜坐标。
-- **认领还在但设备离线**：按「没有客户端」处理——与确认通道「人不在线就直接拒绝」同一条规则。
+- **认领还在但设备离线**：按「没有客户端」处理——与确认通道「人不在线就直接拒绝」同一条规则（选中的那台离线则报 `ErrTargetOffline`，不换台）。
 - **超时文案必须写「可能已经执行了」**：一次点击超时多半是页面没停下来而不是没点出去；写成「超时，没执行」会让模型放心重试，同一处被点两遍。
 - **失败一律 409 而不是 403**：403 会被模型读成「我没权限」于是不再尝试，用户也看不到该做的那一步（去开页签）。
 - **安卓端的下载 / 上传 / 长按菜单（P0 补上的三样）**：网页里点下载链接交给系统 DownloadManager（`BrowserDownloads.enqueue`，带上网页 Cookie，文件名先看 `Content-Disposition` 再退回网址最后一段，**再清洗**——名字是对方站点给的，`../x` 会拼出 `ClawBench/../x`；与主界面那条下载共用同一份解析）——以前**没有装 `setDownloadListener`，点了什么都不发生**；网页里的 `<input type="file">` 由 `onShowFileChooser` 起系统选择器、`onActivityResult` 把结果交回——以前同样没有回调，点上传按钮没反应；长按链接 / 图片由 `onCreateContextMenu` 弹我们自己那几项（复制链接 / 在新标签打开 / 复制图片地址）——WebView 的长按在链接上本来不弹任何菜单；**`registerForContextMenu(wv)` 不能少**（`showContextMenu()` 只回调注册过的监听，少了它菜单永远不出现，而长按监听返回 true 还把默认的选文字吞了）。**加载中能停**：菜单里那一项在加载时写「停止」、点了 `stopLoading()`（以前只有刷新）。**标签上限 8 个**（与桌面端同一个数，超了给一句提示；满额时 `openTab` 返回 null——返回当前标签会让 AI 以为真开了新标签）。**桌面模式对所有标签生效并记进偏好**（以前只改当前那个、退出就没了）。**加载失败给一页带「重试」**（以前只有一句 Toast）。

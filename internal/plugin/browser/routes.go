@@ -28,6 +28,9 @@ func MountRoutes(m plugins.Mount) {
 	m.Auth("/api/browser/claim", serveClaim)
 	m.Auth("/api/browser/release", serveRelease)
 	m.Auth("/api/browser/state", serveState)
+	// 列出可用设备 / 选定本次会话用哪一台：给 AI 的工具用（MCP 令牌）。
+	m.Auth("/api/browser/clients", serveClients)
+	m.Auth("/api/browser/select", serveSelect)
 	// 执行一条命令：MCP 子进程（带 MCP 令牌）调，阻塞到有结果或超时。
 	m.Auth("/api/browser/exec", serveExec)
 	// 交回结果：浏览器页签执行完自己 POST 回来（登录态）。
@@ -36,9 +39,13 @@ func MountRoutes(m plugins.Mount) {
 
 type claimRequest struct {
 	ClientID string `json:"client_id"`
+	// Label 是这台设备自报的显示名（主机名 / 手机型号），可选。
+	Label string `json:"label,omitempty"`
+	// Platform 是这台设备的平台（electron / android / harmonyos / web），可选。
+	Platform string `json:"platform,omitempty"`
 }
 
-// serveClaim 处理 POST /api/browser/claim：认领（或接管）浏览器。
+// serveClaim 处理 POST /api/browser/claim：认领浏览器（这台设备打开了页签）。
 func serveClaim(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
@@ -51,7 +58,7 @@ func serveClaim(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return
 	}
-	Default().Claim(req.ClientID)
+	Default().Claim(req.ClientID, req.Label, req.Platform)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -68,17 +75,86 @@ func serveRelease(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// serveState 处理 GET /api/browser/state：谁在认领浏览器。
+// serveState 处理 GET /api/browser/state：此刻有哪些设备可用、谁开着页签。
 func serveState(w http.ResponseWriter, r *http.Request) {
 	if !httpx.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"owner": Default().State()})
+	clients := Default().Clients()
+	if clients == nil {
+		clients = []ClientInfo{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"clients": clients})
+}
+
+// serveClients 处理 GET /api/browser/clients：列出可用设备（browser_clients 工具）。
+//
+// 只认 MCP 令牌：这是给 AI 用的入口。
+func serveClients(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodGet) {
+		return
+	}
+	if !middleware.IsMCPTokenRequest(r) {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return
+	}
+	sessionID := mcpSessionID(r)
+	clients := Default().Clients()
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"text": formatClients(clients, Default().Selected(sessionID)),
+	})
+}
+
+// mcpSessionID 取这次 MCP 调用属于哪个会话（带不出来就是空串）。
+func mcpSessionID(r *http.Request) string {
+	if id, ok := middleware.MCPSessionID(r); ok {
+		return id
+	}
+	return ""
+}
+
+type selectRequest struct {
+	// Client 认短编号、完整 client_id 和名字。
+	Client string `json:"client"`
+}
+
+// serveSelect 处理 POST /api/browser/select：把这次会话的目标定为某台设备
+// （browser_use_client 工具）。
+func serveSelect(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	if !middleware.IsMCPTokenRequest(r) {
+		httpx.WriteLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return
+	}
+	var req selectRequest
+	if !httpx.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.Client == "" {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+	target, err := Default().Select(mcpSessionID(r), req.Client)
+	if err != nil {
+		writeRawConflict(w, err.Error())
+		return
+	}
+	tab := "页签没开，下一道命令会请它打开"
+	if target.TabOpen {
+		tab = "页签已开"
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"text": "已选中客户端 " + target.ID + "（" + target.Name + "，" + tab + "）。接下来这次会话的浏览器命令都会发给它",
+	})
 }
 
 type execRequest struct {
 	Name string         `json:"name"`
 	Args map[string]any `json:"args"`
+	// ClientID 可选：临时指定这一条命令发给哪台设备（不改会话选中）。
+	ClientID string `json:"client_id,omitempty"`
 }
 
 // serveExec 处理 POST /api/browser/exec：执行一条浏览器命令。
@@ -101,13 +177,7 @@ func serveExec(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return
 	}
-	// 先把「有没有设备能跑浏览器」定下来：没人认领时请一台在线的客户端把
-	// 页签打开（用户不用先去点那个页签）。
-	if err := Default().EnsureOwner(r.Context()); err != nil {
-		writeExecError(w, r, err)
-		return
-	}
-	res, err := Default().Exec(r.Context(), req.Name, req.Args)
+	res, err := Default().Exec(r.Context(), mcpSessionID(r), req.ClientID, req.Name, req.Args)
 	if err != nil {
 		writeExecError(w, r, err)
 		return
@@ -131,6 +201,14 @@ func writeExecError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "BrowserTimeout")
 	case errors.Is(err, ErrShuttingDown):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "BrowserShuttingDown")
+	case errors.Is(err, ErrNoClientSelected),
+		errors.Is(err, ErrTargetOffline),
+		errors.Is(err, ErrUnknownClient),
+		errors.Is(err, ErrTabNotOpened):
+		// 这些错误的文本里带着可用设备清单（模型据此重选），不能被本地化
+		// 文案替换掉。
+		slog.Info("browser: 目标设备不可用", "err", err.Error())
+		writeRawConflict(w, err.Error())
 	default:
 		// 客户端自己报的失败原因：原样转达，别吞掉（那是唯一能说明
 		// 「页面里到底哪一步不对」的信息）。
