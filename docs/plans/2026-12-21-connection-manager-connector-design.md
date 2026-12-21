@@ -351,3 +351,12 @@ MCP 参数必须明确写出设备身份，建议使用 `device_id`、`source_de
 - 不隐式串联多个网络或设备形成多跳路由；
 - UI 不体现连接器的实现语言；
 - 现有七个端口映射/扫描 MCP 工具保持既有语义，新设备 MCP 工具使用稳定设备与服务 ID。
+
+## 14. 一期收尾后的补充决定
+
+- **连接器平台扩到五个**（linux-amd64 / linux-arm64 / windows-amd64 / darwin-amd64 / darwin-arm64）：平台表 `connectorPlatforms` 是闭合集合，`build.sh` 交叉编译全部五个（`CGO_ENABLED=0`）；但「已发布」取决于部署时把文件放进 `{data-dir}/connector/`，没有文件就不出现在下载清单里，绝不显示假链接。多平台构建只代表「能产出」，不代表「已发布」。
+- **审计动作扩到六个**：`probe` / `scan` / `pair` / `revoke` / `connect` / `disconnect`（后两个是设备命令通道建立与关闭）。`device_connection_events` 的 action CHECK 放宽由启动时幂等的重建迁移完成（pin 连接 + foreign_keys=OFF，行数守恒与索引重建）。
+- **审计保留期**：365 天，`deviceaccess.PruneConnectionEvents`；服务器 housekeeping 每轮调 `MaybePruneConnectionEvents`（6 小时节流）。
+- **扫描候选支持批量勾选登记**（单台设备的扫描结果内）；**不做跨设备批量扫描**：全局扫描闸门只有 1 轮，跨设备并发扫描会把一个「扫描」变成 port-scan storm，与安全边界冲突。
+- **跨设备批量扫描明确不做**；`open_device_service` 这类「建立通道」工具随首个消费端一起定，一期不做。
+- **鸿蒙对自签名服务端的指纹 pin 未做**：鸿蒙当前网络栈没有与桌面 `trustedFingerprintFor` / 安卓 `trusted_cert_origins` 等价的已记住指纹入口，且没有真机验证环境；加一条无法验证的 pin 逻辑比不加更危险，留到有真机验证的阶段。
