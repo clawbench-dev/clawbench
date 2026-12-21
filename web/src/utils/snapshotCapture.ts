@@ -39,7 +39,7 @@ export const MAX_CANVAS_DIM = 16384
 /** canvas 面积上限（留足内存余量，超过在低端设备上会直接失败）。 */
 export const MAX_CANVAS_AREA = 100_000_000
 
-/** 品牌页脚的高度（CSS 像素）。放三层信息（logo / 名称+标语 / 溯源小字）。 */
+/** 品牌页脚的高度（CSS 像素）。放「圆形 logo + 产品名」一行（18px 圆标 + 上下留白）。 */
 export const FOOTER_HEIGHT = 38
 
 /**

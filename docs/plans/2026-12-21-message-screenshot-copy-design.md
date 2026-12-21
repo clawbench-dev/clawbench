@@ -21,7 +21,7 @@
 - **消息**：截 `.chat-message` 去掉底部 `.chat-meta-bar`（时间 + 操作按钮）。含发言人头像行（`.msg-speaker`）、@ 摘要行、气泡（`.msg-card`）。不含任何抽屉、浮层、提示框。
 - **代码块**：截 `.code-block-wrapper`，表头保留语言标签，按钮换成纯装饰（截图前把按钮删掉，表头高度不变）。
 - **表格**：注入表格截 `.table-block-wrapper`；DataTable 截 `.dt` 根元素（表头栏保留模式按钮的静态外观，操作按钮删掉）。
-- **底部页脚**：栅格化完成后在 canvas 上另画一条 32 设计像素高的横条 —— 左边 `assets/logo-64.png`（`?inline` 导入成 data URI，和 `exportMarkdownHtml.ts:46` 同一写法）+ `ClawBench` 字样，颜色取当前主题的 `--text-muted`。不在 DOM 里做，避免再引入一段依赖主题的 CSS。
+- **底部页脚**：栅格化完成后在 canvas 上另画一条 38 设计像素高（`FOOTER_HEIGHT`）的横条 —— **整块右对齐**，右边缘贴着 12px pad：`ClawBench` 字样（当前主题的 `--text-primary`、600 字重）+ 左边一颗 `assets/logo-64.png` 圆形 logo（`?inline` 导入成 data URI，和 `exportMarkdownHtml.ts:46` 同一写法）。整块从右往左量宽度再落笔，所以 logo 取不到时名称仍贴右 pad。不在 DOM 里做，避免再引入一段依赖主题的 CSS。
 
 ## 三、怎么把 DOM 变成 PNG
 
