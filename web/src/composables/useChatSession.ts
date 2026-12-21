@@ -418,11 +418,19 @@ export function useChatSession(options: UseChatSessionOptions) {
     const thinkingState = sessionData.thinkingEffortState as {
       currentId?: string
       userPicked?: boolean
+      modelId?: string
       availableLevels?: Parameters<typeof updateAvailableThinkingEfforts>[0]
     } | undefined
+    // A pick belongs to the model it was made under. When the server returns a
+    // pick stored for another model, do not present it as this model's choice;
+    // fall back to this model's default instead.
+    const pickModelId = thinkingState?.modelId || currentModelId.value
+    const pickApplies = !thinkingState?.userPicked || pickModelId === currentModelId.value
     reconcileThinkingEffort(
-      thinkingState?.currentId || '', thinkingState?.availableLevels || [],
-      currentAgentId.value, currentModelId.value, !!thinkingState?.userPicked,
+      pickApplies ? thinkingState?.currentId || '' : '',
+      thinkingState?.availableLevels || [],
+      currentAgentId.value, pickApplies ? pickModelId : currentModelId.value,
+      pickApplies && !!thinkingState?.userPicked,
     )
     syncModeFromData(
       (sessionData.modeState as Record<string, unknown>)?.currentModeId as string || '',

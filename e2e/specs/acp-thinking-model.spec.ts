@@ -48,10 +48,15 @@ test.describe.serial('ACP Thinking Effort & Model List', () => {
     page.on('websocket', (socket) => {
       if (!socket.url().includes('/api/ai/events/ws?')) return
       socket.on('framereceived', ({ payload }) => {
-        const frame = JSON.parse(payload.toString())
+        let frame: { event?: string; data?: { session_id?: string; event_type?: string; message_id?: number; payload?: { currentId?: string } } }
+        try {
+          frame = JSON.parse(payload.toString())
+        } catch {
+          return
+        }
         if (frame.event === 'chat_stream' && frame.data?.session_id === sessionId &&
             frame.data.event_type === 'thinking_effort_update' && frame.data.message_id > 0) {
-          turnEffortUpdates.push(frame.data.payload.currentId)
+          turnEffortUpdates.push(frame.data.payload?.currentId || '')
         }
       })
     })

@@ -2555,8 +2555,12 @@ func patchContextStateMerge(sessionID string, patches map[string]string, fromStr
 		if fromStream && key == "thinkingEffort" {
 			// Check for a user pick at the write itself: the session can receive
 			// a new pick while an older agent report is waiting for its flush.
+			// The json_type guard keeps json_patch from replacing a non-object
+			// stored value (dirty/legacy row) — that would drop the other fields
+			// of the stored pick AND lose this update's currentId.
 			query += `, '$.thinkingEffort', CASE
-				WHEN json_extract(NULLIF(context_state, ''), '$.thinkingEffort.userPicked') = 1
+				WHEN json_type(NULLIF(context_state, ''), '$.thinkingEffort') = 'object'
+					AND json_extract(NULLIF(context_state, ''), '$.thinkingEffort.userPicked') = 1
 				THEN json_patch(json_extract(context_state, '$.thinkingEffort'), json_remove(json(?), '$.currentId'))
 				ELSE json(?) END`
 			args = append(args, val, val)

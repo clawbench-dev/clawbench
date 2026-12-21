@@ -2334,7 +2334,13 @@ async function handleSwitchModel(model) {
     if (res?.thinkingEffortState?.availableLevels?.length > 0) {
       identity.updateAvailableThinkingEfforts(res.thinkingEffortState.availableLevels)
     }
-    if (agentsComposable.supportsACP(identity.currentAgentId.value)) identity.setThinkingEffortPick('')
+    if (agentsComposable.supportsACP(identity.currentAgentId.value)) {
+      // Mirror what the server persisted for the new model: ACP clears or
+      // re-derives the pick on a model switch, and the response carries that
+      // level. Clearing unconditionally would drop a pick the server kept
+      // (deferred switch) and let the next agent report overwrite the chip.
+      identity.setThinkingEffortPick(res?.thinkingEffort || '')
+    }
     applyEffortAfterModelSwitch(res, effortBefore)
     // The new model may not support every agent-declared option (codex only
     // advertises Fast mode for models with a fast tier). The server returns the

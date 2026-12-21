@@ -473,7 +473,12 @@ function getThinkingEffortPick(agentId = currentAgentId.value, modelId = current
  * function exists to remove.
  */
 export function reconcileThinkingEffort(serverId: string, levels: SelectOption[], agentId: string, modelId: string, userPicked: boolean) {
-  if (thinkingEffortPick && !getThinkingEffortPick(agentId, modelId)) {
+  // Only a different SESSION/AGENT invalidates the stored pick. A model
+  // mismatch just means this pick belongs to another model: it must not be
+  // destroyed here, because the model id can transiently disagree with the
+  // pick while the model list resolves — and a later switch back would lose it.
+  if (thinkingEffortPick &&
+      (thinkingEffortPick.sessionId !== currentSessionId.value || thinkingEffortPick.agentId !== agentId)) {
     setThinkingEffortPick('')
   }
   if (userPicked && serverId) setThinkingEffortPick(serverId, agentId, modelId)

@@ -1443,6 +1443,18 @@ describe('useSessionIdentity', () => {
             expect(identity.currentThinkingEffort.value).toBe('max')
         })
 
+        it('keeps the pick when a report names another model and restores it for the pick\'s model', () => {
+            const identity = useSessionIdentity()
+            identity.currentSessionId.value = 'session-a'
+
+            reconcileThinkingEffort('ultra', levels, 'codex', 'model-a', true)
+            reconcileThinkingEffort('max', levels, 'codex', 'model-b', false)
+            expect(identity.currentThinkingEffort.value).toBe('max')
+
+            reconcileThinkingEffort('max', levels, 'codex', 'model-a', false)
+            expect(identity.currentThinkingEffort.value).toBe('ultra')
+        })
+
         it('shows a supported effort when a new list omits the pick', () => {
             const identity = useSessionIdentity()
             identity.currentSessionId.value = 'session-a'
