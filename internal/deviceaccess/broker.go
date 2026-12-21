@@ -196,6 +196,21 @@ func (b *Broker) Disconnect(deviceID string) {
 	b.streams.removeDevice(deviceID)
 }
 
+// Close shuts the broker down: every live device session is closed (so any
+// waiter on Dispatch/OpenStream wakes immediately instead of hanging until the
+// HTTP drain timeout) and every open stream ends. Called on server shutdown.
+// Idempotent.
+func (b *Broker) Close() {
+	b.mu.Lock()
+	sessions := b.sessions
+	b.sessions = map[string]*liveSession{}
+	b.mu.Unlock()
+	for _, s := range sessions {
+		s.close()
+		b.streams.removeDevice(s.deviceID)
+	}
+}
+
 // IsOnline reports whether deviceID has a live connection.
 func (b *Broker) IsOnline(deviceID string) bool {
 	b.mu.Lock()

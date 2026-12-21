@@ -85,3 +85,53 @@ func TestBrokerOfflineAndTimeout(t *testing.T) {
 		t.Fatalf("want ErrDispatchTimeout, got %v", err)
 	}
 }
+
+// TestBrokerCloseWakesWaiters: closing the broker must wake a Dispatch and an
+// OpenStream waiter immediately (server shutdown must not leave them hanging
+// until the HTTP drain timeout), and the device must read as offline after.
+func TestBrokerCloseWakesWaiters(t *testing.T) {
+	b := NewBroker()
+	session := b.Attach("dev-1", 1, func(DeviceCommand) bool { return true })
+	session.SetStreamSender(func(StreamFrame) bool { return true })
+
+	dispatchDone := make(chan error, 1)
+	go func() {
+		_, err := b.Dispatch(context.Background(), "dev-1", DeviceCommand{Type: "probe", Host: "10.0.0.2", Port: 22}, 10*time.Second)
+		dispatchDone <- err
+	}()
+	streamDone := make(chan error, 1)
+	go func() {
+		_, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{ServiceID: "s", Host: "10.0.0.2", Port: 22}, 10*time.Second)
+		streamDone <- err
+	}()
+
+	// Give both waiters a moment to block, then shut the broker down.
+	deadline := time.Now().Add(time.Second)
+	for b.streams.count() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("stream waiter did not register")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	b.Close()
+
+	select {
+	case err := <-dispatchDone:
+		if err != ErrDeviceOffline {
+			t.Fatalf("dispatch waiter: want ErrDeviceOffline, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Dispatch waiter was not woken by Close")
+	}
+	select {
+	case err := <-streamDone:
+		if err != ErrDeviceOffline {
+			t.Fatalf("stream waiter: want ErrDeviceOffline, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("OpenStream waiter was not woken by Close")
+	}
+	if b.IsOnline("dev-1") {
+		t.Fatal("a closed broker must report every device offline")
+	}
+}
