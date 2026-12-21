@@ -168,7 +168,15 @@ func ServeConnectionPair(w http.ResponseWriter, r *http.Request) {
 			name = T(r, "ConnectionDefaultConnectorName")
 		}
 	}
-	device, credential, err := deviceaccess.RegisterDeviceCredential(networkID, name, kind, req.Platform, []string{"tcp_probe", "lan_scan"})
+	// tcp_stream is granted to connectors only: they are the device type that
+	// implements stream frames today. A native client keeps probe+scan until its
+	// channel learns the stream handshake (advertising a capability the device
+	// cannot serve would turn every stream into a dial timeout).
+	caps := []string{"tcp_probe", "lan_scan"}
+	if kind == "connector" {
+		caps = append(caps, "tcp_stream")
+	}
+	device, credential, err := deviceaccess.RegisterDeviceCredential(networkID, name, kind, req.Platform, caps)
 	if errors.Is(err, deviceaccess.ErrNotFound) || errors.Is(err, deviceaccess.ErrInvalid) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
 		return

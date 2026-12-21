@@ -38,6 +38,20 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
 		return
 	}
+	// Re-check the device on every request (a list result is not a permit):
+	// it must still exist, not be revoked, and declare the capability the
+	// command needs. The probe is dispatched to the device when it is online,
+	// so a device without tcp_probe is refused outright rather than silently
+	// downgraded to a server-side dial.
+	device, devErr := deviceaccess.GetDevice(req.DeviceID)
+	if devErr != nil || device.Revoked {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		return
+	}
+	if !device.HasCapability("tcp_probe") {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability", map[string]any{"Capability": "tcp_probe"})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	actor := connectionActor(r)

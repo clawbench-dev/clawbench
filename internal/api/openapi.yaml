@@ -14778,7 +14778,7 @@ paths:
                 name: { type: string, maxLength: 100 }
                 kind: { type: string, enum: [native, connector] }
                 platform: { type: string }
-                capabilities: { type: array, items: { type: string, enum: [tcp_probe, lan_scan] } }
+                capabilities: { type: array, items: { type: string, enum: [tcp_probe, lan_scan, tcp_stream] } }
       responses:
         "201": { description: 已登记设备记录，credential 只返回一次 }
         "400": { description: 参数无效 }

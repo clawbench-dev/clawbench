@@ -1154,7 +1154,7 @@ UNIQUE：`(type, key_id)`
 | name | TEXT | NOT NULL | — | 显示名 |
 | kind | TEXT | NOT NULL，CHECK (kind IN ('native','connector')) | — | 客户端设备 / 连接器 |
 | platform | TEXT | NOT NULL | `''` | 平台标识（如 `linux-amd64`） |
-| capabilities | TEXT | NOT NULL | `'[]'` | 能力位 JSON 数组（闭合集合 `tcp_probe` / `lan_scan`） |
+| capabilities | TEXT | NOT NULL | `'[]'` | 能力位 JSON 数组（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream`） |
 | credential_hash | TEXT | NOT NULL | `''` | 凭据 SHA-256（不返回给界面/日志） |
 | generation | INTEGER | NOT NULL | `1` | 撤销时加一，旧代次立即失效 |
 | revoked | INTEGER | NOT NULL | `0` | 1 = 已撤销 |

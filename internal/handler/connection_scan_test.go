@@ -277,3 +277,41 @@ func TestConnectorReleaseListsEveryPlatformThatHasAFile(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/connector/download?platform=windows-amd64", nil)).Code)
 	assert.Equal(t, http.StatusNotFound, callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/connector/download?platform=../../etc/passwd", nil)).Code)
 }
+
+// TestConnectionPairGrantsStreamOnlyToConnectors: the pairing endpoint hands
+// tcp_stream to a connector (the device type that implements stream frames)
+// and not to a native client, whose channel does not handle stream_open yet.
+func TestConnectionPairGrantsStreamOnlyToConnectors(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	network, err := deviceaccess.CreateNetwork("Office")
+	require.NoError(t, err)
+
+	connCode, _, err := deviceaccess.CreatePairing(network.ID)
+	require.NoError(t, err)
+	connResp := callHandler(ServeConnectionPair, newRequest(t, http.MethodPost, "/api/connections/pair", map[string]any{
+		"code": connCode, "name": "office-gateway",
+	}))
+	require.Equal(t, http.StatusCreated, connResp.Code, connResp.Body.String())
+	var connOut struct {
+		Device deviceaccess.Device `json:"device"`
+	}
+	require.NoError(t, json.Unmarshal(connResp.Body.Bytes(), &connOut))
+	assert.True(t, connOut.Device.HasCapability("tcp_stream"), "a connector must be able to serve streams")
+	assert.True(t, connOut.Device.HasCapability("tcp_probe"))
+
+	nativeCode, _, err := deviceaccess.CreatePairing(network.ID)
+	require.NoError(t, err)
+	nativeResp := callHandler(ServeConnectionPair, newRequest(t, http.MethodPost, "/api/connections/pair", map[string]any{
+		"code": nativeCode, "name": "laptop", "kind": "native",
+	}))
+	require.Equal(t, http.StatusCreated, nativeResp.Code, nativeResp.Body.String())
+	var nativeOut struct {
+		Device deviceaccess.Device `json:"device"`
+	}
+	require.NoError(t, json.Unmarshal(nativeResp.Body.Bytes(), &nativeOut))
+	assert.False(t, nativeOut.Device.HasCapability("tcp_stream"), "a native client has no stream frames yet")
+	assert.True(t, nativeOut.Device.HasCapability("lan_scan"))
+}

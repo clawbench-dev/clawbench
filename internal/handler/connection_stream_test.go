@@ -111,7 +111,7 @@ func TestConnectionStreamRelaysBytesThroughTheDevice(t *testing.T) {
 	require.NoError(t, err)
 	network, err := deviceaccess.CreateNetwork("Office")
 	require.NoError(t, err)
-	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
 
 	project := t.TempDir()
@@ -159,9 +159,9 @@ func TestConnectionStreamRequiresOnlineDeviceAndOwnedService(t *testing.T) {
 	require.NoError(t, err)
 	network, err := deviceaccess.CreateNetwork("Office")
 	require.NoError(t, err)
-	device, _, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	device, _, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
-	other, _, err := deviceaccess.RegisterDeviceCredential(network.ID, "Other", "connector", "linux-amd64", []string{"tcp_probe"})
+	other, _, err := deviceaccess.RegisterDeviceCredential(network.ID, "Other", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
 
 	project := t.TempDir()
@@ -196,7 +196,7 @@ func TestConnectionStreamRefusedDialIsReported(t *testing.T) {
 	require.NoError(t, err)
 	network, err := deviceaccess.CreateNetwork("Office")
 	require.NoError(t, err)
-	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
 
 	project := t.TempDir()
@@ -254,4 +254,62 @@ func TestConnectionStreamRefusedDialIsReported(t *testing.T) {
 	_ = devConn.CloseNow()
 	waitDeviceGone(t, device.ID)
 	_ = net.Dialer{} // keep net imported if future edits drop its use
+}
+
+// TestConnectionStreamRequiresStreamCapability: a device that advertises no
+// tcp_stream (today's native channels) is refused with a clear 400 instead of
+// a stream that would sit waiting for a dial the device never answers.
+func TestConnectionStreamRequiresStreamCapability(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	network, err := deviceaccess.CreateNetwork("Office")
+	require.NoError(t, err)
+	// probe+scan only: no tcp_stream.
+	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Phone", "native", "android", []string{"tcp_probe", "lan_scan"})
+	require.NoError(t, err)
+
+	project := t.TempDir()
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	require.NoError(t, err)
+
+	conn := dialDeviceWS(t, credential)
+	waitOnline(t, device.ID)
+
+	rec := callHandler(ServeConnectionStream, connectionReq(t,
+		http.MethodGet, "/api/connections/stream?device_id="+device.ID+"&service_id=s1", nil, project))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "ConnectionDeviceLacksCapability")
+	waitDeviceGone(t, device.ID, conn)
+}
+
+// TestConnectionTestRequiresProbeCapability: /api/connections/test refuses a
+// device that does not declare tcp_probe (no silent downgrade to a server-side
+// dial the device never performed).
+func TestConnectionTestRequiresProbeCapability(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	network, err := deviceaccess.CreateNetwork("Office")
+	require.NoError(t, err)
+	// lan_scan only: no tcp_probe.
+	device, _, err := deviceaccess.RegisterDeviceCredential(network.ID, "Scanner", "connector", "linux-amd64", []string{"lan_scan"})
+	require.NoError(t, err)
+
+	project := t.TempDir()
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	require.NoError(t, err)
+
+	rec := callHandler(ServeConnectionTest, connectionReq(t,
+		http.MethodPost, "/api/connections/test", map[string]any{"device_id": device.ID, "service_id": "s1"}, project))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "ConnectionDeviceLacksCapability")
 }

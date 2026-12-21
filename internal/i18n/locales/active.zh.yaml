@@ -530,6 +530,7 @@ ConnectionDeviceWaitTimeout: 等待设备回应超时
 ConnectionDeviceTestFailed: 设备未能完成测试
 ConnectionDefaultDeviceName: 客户端设备
 ConnectionDefaultConnectorName: 连接器
+ConnectionDeviceLacksCapability: "这台设备不支持该操作（{{.Capability}}）"
 PdfTransNeedVisionModel: 这一页是图片，需要配置一个能看图的模型。
 WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。
 WebDAVListingName: 名称

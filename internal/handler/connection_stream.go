@@ -51,6 +51,19 @@ func ServeConnectionStream(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
 		return
 	}
+	// Re-check the device on every request: still present, not revoked, and it
+	// must declare the data-plane capability. A device that has not implemented
+	// stream frames (the native channels today) advertises no tcp_stream, so
+	// the caller gets a clear refusal instead of a ten-second dial timeout.
+	device, devErr := deviceaccess.GetDevice(deviceID)
+	if devErr != nil || device.Revoked {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		return
+	}
+	if !device.HasCapability("tcp_stream") {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability", map[string]any{"Capability": "tcp_stream"})
+		return
+	}
 	if !deviceaccess.DefaultBroker().IsOnline(deviceID) {
 		writeLocalizedErrorf(w, r, http.StatusConflict, "ConnectionDeviceDisconnected")
 		return

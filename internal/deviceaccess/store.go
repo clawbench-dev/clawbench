@@ -140,6 +140,44 @@ func RegisterDeviceCredential(networkID, name, kind, platform string, capabiliti
 	return Device{ID: id, NetworkID: networkID, Name: name, Kind: kind, Platform: platform, Capabilities: capabilities, Generation: 1}, credential, nil
 }
 
+// HasCapability reports whether the device carries the named capability bit.
+func (d Device) HasCapability(name string) bool {
+	for _, c := range d.Capabilities {
+		if c == name {
+			return true
+		}
+	}
+	return false
+}
+
+// GetDevice returns one device by its stable ID, or ErrNotFound. It is the
+// per-request lookup the handlers use to re-check scope, revocation and
+// capability bits (a list result is never an authorization).
+func GetDevice(deviceID string) (Device, error) {
+	if deviceID == "" {
+		return Device{}, ErrNotFound
+	}
+	var d Device
+	var caps string
+	var revoked int
+	err := store.ReadDB().QueryRow(`SELECT id, network_id, name, kind, platform, capabilities,
+		revoked, generation, COALESCE(last_seen_at, '') FROM connection_devices WHERE id = ?`, deviceID).
+		Scan(&d.ID, &d.NetworkID, &d.Name, &d.Kind, &d.Platform, &caps, &revoked, &d.Generation, &d.LastSeenAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Device{}, ErrNotFound
+	}
+	if err != nil {
+		return Device{}, fmt.Errorf("get device: %w", err)
+	}
+	d.Capabilities, err = unmarshalCapabilities(caps)
+	if err != nil {
+		return Device{}, err
+	}
+	d.Revoked = revoked != 0
+	d.Online = DefaultBroker().IsOnline(d.ID) && !d.Revoked
+	return d, nil
+}
+
 func ListDevices() ([]Device, error) {
 	rows, err := store.ReadDB().Query(`SELECT id, network_id, name, kind, platform, capabilities,
 		revoked, generation, COALESCE(last_seen_at, '') FROM connection_devices ORDER BY name, id`)
@@ -376,8 +414,10 @@ func marshalCapabilities(caps []string) (string, error) {
 		seen[c] = true
 	}
 	// The capability set is intentionally a closed list for the first release.
+	// tcp_stream is the data-plane capability (the device can dial a registered
+	// service and relay bytes); a device without it cannot be asked for a stream.
 	for _, c := range caps {
-		if c != "lan_scan" && c != "tcp_probe" {
+		if c != "lan_scan" && c != "tcp_probe" && c != "tcp_stream" {
 			return "", ErrInvalid
 		}
 	}

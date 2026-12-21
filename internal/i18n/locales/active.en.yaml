@@ -546,6 +546,7 @@ ConnectionDeviceWaitTimeout: Timed out waiting for the device
 ConnectionDeviceTestFailed: The device could not complete the test
 ConnectionDefaultDeviceName: Client device
 ConnectionDefaultConnectorName: Connector
+ConnectionDeviceLacksCapability: "This device does not support that operation ({{.Capability}})"
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name

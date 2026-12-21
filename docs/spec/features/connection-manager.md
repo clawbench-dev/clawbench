@@ -9,7 +9,7 @@
 | 表 | 作用域 | 说明 |
 |---|---|---|
 | `device_networks` | 安装实例全局 | 一个网络出口（办公室、云上 VPC…），名字唯一由界面约束 |
-| `connection_devices` | 安装实例全局 | 稳定设备 ID（服务端随机生成，**不是** WS `client_id`）、`kind`（`native` 客户端 / `connector` 连接器）、`capabilities`（闭合集合 `tcp_probe` / `lan_scan`）、`credential_hash`（SHA-256，只存哈希）、`generation`、`revoked`、`last_seen_at` |
+| `connection_devices` | 安装实例全局 | 稳定设备 ID（服务端随机生成，**不是** WS `client_id`）、`kind`（`native` 客户端 / `connector` 连接器）、`capabilities`（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream`）、`credential_hash`（SHA-256，只存哈希）、`generation`、`revoked`、`last_seen_at` |
 | `device_services` | **按项目隔离**（`project_id`） | 设备上的一个服务：名字、`host`、`port`、`protocol`（当前只允许 `ssh`）、`enabled`。唯一键 `(project_id, device_id, host, port)` |
 | `device_connection_events` | 项目行 + 安装实例级行（`project_id=0`） | 连接管理审计：`probe` / `scan` / `pair` / `revoke` / `connect` / `disconnect` / `stream` 的动作、操作者（`user` / `mcp` / `device`）、设备、服务、是否成功、一句原因或计数、时间。**不记录任何连接内容**；设备删除后审计仍在（无外键） |
 
@@ -35,7 +35,7 @@
 
 - `POST /api/connections/test`：需要 `device_id` + `service_id`，在**当前项目**校验服务属于该设备且已启用。设备在线时经它的通道派发 `probe`，响应里 `via: "device"`；设备离线时才退回服务端自己拨目标端口，响应 `via: "server"`。`error` 来自设备（例如「目标端口不可达」）。
 - `POST /api/connections/scan`：只向**指定设备**派发 `scan`；设备不在线返回 409，设备不具备 `lan_scan` 能力返回 400。扫描进行中再次请求返回 409（`deviceaccess.ScanGate`：全局最多 1 轮、每设备最多 1 轮），不叠加第二轮 256 并发探测。设备端（连接器用 `lanscan.ValidateCIDR`，安卓用 `LanScan`，桌面用 `resolveScanCidr`）只扫本机网卡所在网段，越界网段被拒。结果只是候选，**不自动落库**，由用户点选后才登记为服务。
-- 列表/测试/扫描都不构成授权：每次请求都重新检查项目范围、设备存在、已登记服务与能力位。
+- 列表/测试/扫描/流都不构成授权：每次请求都重新检查项目范围、设备存在、已登记服务与能力位（`/api/connections/test` 要 `tcp_probe`，`/api/connections/stream` 要 `tcp_stream`，`/api/connections/scan` 要 `lan_scan`；设备不具备所需能力返回 400 `ConnectionDeviceLacksCapability`）。配对时 `tcp_stream` 只发给连接器（当前唯一实现流帧的设备类型），原生客户端暂只发 `tcp_probe` + `lan_scan`。
 
 ## 数据面：经指定设备的双向字节流
 
