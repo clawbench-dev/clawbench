@@ -1985,6 +1985,16 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 		return names
 	})
+	// 内置工具开关同样是整表替换（模型每次把还启用的几十个名字一起发来），确认弹窗
+	// 要跟当前生效的开关做差分，才说得出这次开了/关了哪个（见 confirm.detail）。
+	// EnabledSnapshot 只读不建文件；读不出来返回 nil，弹窗退回只说规模。
+	confirm.SetMCPToolSwitchesLookup(func() map[string]bool {
+		enabled, err := mcpserver.EnabledSnapshot(model.DataDir)
+		if err != nil {
+			return nil
+		}
+		return enabled
+	})
 
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)

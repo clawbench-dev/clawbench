@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -31,6 +32,17 @@ var mcpServerNamesLookup func() []string
 // SetMCPServerNamesLookup 由 main 在启动时调用，注入 MCP 服务名查询。
 func SetMCPServerNamesLookup(fn func() []string) {
 	mcpServerNamesLookup = fn
+}
+
+// mcpToolSwitchesLookup 由 main 注入：当前生效的内置工具开关（工具名 → 是否启用），
+// 缺失时返回 nil。PUT /api/mcp/tools 是整表替换，弹窗要跟它做差分才知道这次到底动
+// 了哪个开关（见 describeMCPToolSwitches）。与 taskLookup 同理：查不到只是描述不够好，
+// 绝不能挡住弹窗。
+var mcpToolSwitchesLookup func() map[string]bool
+
+// SetMCPToolSwitchesLookup 由 main 在启动时调用，注入内置工具开关快照。
+func SetMCPToolSwitchesLookup(fn func() map[string]bool) {
+	mcpToolSwitchesLookup = fn
 }
 
 // kbCollectionLookup / kbDocumentLookup 由 main 注入，返回知识库与文档的显示名。
@@ -269,7 +281,12 @@ func describeUser(nickname, profile *string) []string {
 	return parts
 }
 
-// describeMCPToolSwitches 说明会启用哪些内置工具。
+// describeMCPToolSwitches 说明这次改内置工具开关实际动了哪些。
+//
+// PUT /api/mcp/tools 是整表替换：模型每次都会把仍然启用的几十个名字一起发来，
+// 所以不能照抄请求体里的列表——那样只能写出「启用 64 个工具：…」，被 maxDetailRunes
+// 截断后连这次关了谁都看不见（实测关掉 memory_write 时恰好在省略号后面）。
+// 跟当前生效的开关做差分，只报变化的名字。
 func describeMCPToolSwitches(r *http.Request) string {
 	raw, err := readAndRestoreBody(r)
 	if err != nil {
@@ -278,13 +295,56 @@ func describeMCPToolSwitches(r *http.Request) string {
 	var req struct {
 		Enabled []string `json:"enabled"`
 	}
-	if err := json.Unmarshal(raw, &req); err != nil {
+	if err := json.Unmarshal(raw, &req); err != nil || req.Enabled == nil {
+		// 缺 enabled 字段是调用方的错（服务端会 400），不是一次开关变更。
 		return ""
 	}
-	if len(req.Enabled) == 0 {
-		return "关闭全部内置工具"
+	want := make(map[string]bool, len(req.Enabled))
+	for _, n := range req.Enabled {
+		want[n] = true
 	}
-	return fmt.Sprintf("启用 %d 个工具：%s", len(req.Enabled), strings.Join(req.Enabled, "、"))
+	var cur map[string]bool
+	if mcpToolSwitchesLookup != nil {
+		cur = mcpToolSwitchesLookup()
+	}
+	if cur == nil {
+		// 没有当前快照（测试或启动早期）：至少说清规模。
+		if len(req.Enabled) == 0 {
+			return "关闭全部内置工具"
+		}
+		return fmt.Sprintf("内置工具开关改为启用 %d 个工具", len(req.Enabled))
+	}
+	var turnedOn, turnedOff []string
+	for name, was := range cur {
+		switch {
+		case want[name] && !was:
+			turnedOn = append(turnedOn, name)
+		case !want[name] && was:
+			turnedOff = append(turnedOff, name)
+		}
+	}
+	sort.Strings(turnedOn)
+	sort.Strings(turnedOff)
+	parts := make([]string, 0, 2)
+	if len(turnedOn) > 0 {
+		parts = append(parts, "开启内置工具："+joinToolNames(turnedOn))
+	}
+	if len(turnedOff) > 0 {
+		parts = append(parts, "关闭内置工具："+joinToolNames(turnedOff))
+	}
+	if len(parts) == 0 {
+		return "内置工具开关无变化"
+	}
+	return strings.Join(parts, "；")
+}
+
+// joinToolNames 列工具名，超过 6 个就收成「等 N 个」，让差分本身不被 120 字截断吃掉。
+func joinToolNames(names []string) string {
+	const max = 6
+	if len(names) > max {
+		return strings.Join(names[:max], "、") + fmt.Sprintf(" 等 %d 个", len(names))
+	}
+	return strings.Join(names, "、")
 }
 
 // describeProjectSkillDirs 说明项目技能目录的数量。
