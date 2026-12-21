@@ -3419,7 +3419,6 @@ export default {
     recentClosedEmpty: 'No recently closed tabs',
     tabSearchPlaceholder: 'Search tabs',
     tabSearchEmpty: 'No matching tabs',
-    quickActions: 'Quick actions',
     tabs: 'Tabs',
     closeAllTabs: 'Close all',
     done: 'Done',

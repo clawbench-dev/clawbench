@@ -980,7 +980,9 @@
         android:background="#66000000"
         android:visibility="gone" />
 
-    <!-- ── 浮层：菜单（右上角弹出，顶部一排圆形快捷按钮 + 分组菜单） ── -->
+    <!-- ── 浮层：菜单（右上角弹出，分组菜单） ──
+         以前顶部还有一排圆形快捷按钮（后退 / 前进 / 星标 / 刷新），与工具条上
+         那几颗完全重复，已删；收藏走地址栏里那颗星标。 -->
     <LinearLayout
         android:id="@+id/menuPopup"
         android:layout_width="244dp"
@@ -993,69 +995,6 @@
         android:paddingTop="9dp"
         android:paddingBottom="5dp"
         android:visibility="gone">
-
-        <!-- 快捷操作：后退 / 前进 / 收藏（星标）/ 刷新 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center"
-            android:paddingBottom="7dp">
-
-            <androidx.appcompat.widget.AppCompatImageButton
-                android:id="@+id/btnQuickBack"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="9dp"
-                android:src="@drawable/ic_browser_back"
-                android:background="@drawable/bg_circle_btn"
-                android:contentDescription="@string/browser_page_back"
-                android:padding="9dp"
-                android:scaleType="fitCenter"
-                app:tint="@color/browser_icon_tint" />
-
-            <androidx.appcompat.widget.AppCompatImageButton
-                android:id="@+id/btnQuickForward"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="9dp"
-                android:src="@drawable/ic_browser_forward"
-                android:background="@drawable/bg_circle_btn"
-                android:contentDescription="@string/browser_forward"
-                android:padding="9dp"
-                android:scaleType="fitCenter"
-                app:tint="@color/browser_icon_tint" />
-
-            <androidx.appcompat.widget.AppCompatImageButton
-                android:id="@+id/btnQuickStar"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="9dp"
-                android:src="@drawable/ic_browser_star"
-                android:background="@drawable/bg_circle_btn"
-                android:contentDescription="@string/browser_bookmark_add"
-                android:padding="9dp"
-                android:scaleType="fitCenter"
-                app:tint="@color/browser_icon_tint" />
-
-            <androidx.appcompat.widget.AppCompatImageButton
-                android:id="@+id/btnQuickReload"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:src="@drawable/ic_browser_refresh"
-                android:background="@drawable/bg_circle_btn"
-                android:contentDescription="@string/browser_refresh"
-                android:padding="9dp"
-                android:scaleType="fitCenter"
-                app:tint="@color/browser_icon_tint" />
-        </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginStart="9dp"
-            android:layout_marginEnd="9dp"
-            android:background="@color/browser_divider" />
 
         <TextView
             android:id="@+id/miNewTab"

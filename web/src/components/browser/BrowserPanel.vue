@@ -54,30 +54,17 @@
               @click.stop="closeTab(tab.id)"
             >×</span>
           </button>
-          <button
-            class="browser-tab-add"
-            type="button"
-            :title="t('browser.newTab')"
-            :aria-label="t('browser.newTab')"
-            data-action="new-tab"
-            @click="newTab()"
-          >
-            <Plus :size="14" />
-          </button>
-          <!-- 搜索标签页：标签一多时按标题或网址筛。跟「+」一样放在标签条末尾，
-               打开后输入框出现在工具条下方（与页内查找同一条样式），标签条实时筛。 -->
-          <button
-            class="browser-tab-add"
-            :class="{ 'is-on': tabSearchOpen }"
-            type="button"
-            :title="t('browser.tabSearchPlaceholder')"
-            :aria-label="t('browser.tabSearchPlaceholder')"
-            data-action="tab-search"
-            @click="toggleTabSearch"
-          >
-            <Search :size="14" />
-          </button>
         </div>
+        <button
+          class="browser-tab-add"
+          type="button"
+          :title="t('browser.newTab')"
+          :aria-label="t('browser.newTab')"
+          data-action="new-tab"
+          @click="newTab()"
+        >
+          <Plus :size="14" />
+        </button>
       </div>
 
       <!-- 工具条：后退 / 前进 / 刷新 / 地址栏 / 收藏 / 更多 -->
@@ -126,6 +113,17 @@
             @keydown.enter="navigateFromAddress"
           />
           <button
+            v-if="address && activeTab()?.url"
+            class="browser-address-star"
+            :class="{ 'is-on': starred }"
+            type="button"
+            :title="starred ? t('browser.bookmarkRemove') : t('browser.bookmarkAdd')"
+            :aria-label="starred ? t('browser.bookmarkRemove') : t('browser.bookmarkAdd')"
+            data-action="toggle-star"
+            @mousedown.prevent
+            @click="toggleStar"
+          ><Star :size="14" :fill="starred ? 'currentColor' : 'none'" /></button>
+          <button
             v-if="address"
             class="browser-address-clear"
             type="button"
@@ -173,18 +171,6 @@
         >
           <Bot :size="14" class="browser-ai-icon" aria-hidden="true" />
         </span>
-        <!-- 收藏本页（星标）：收藏了就是实心、强调色；再点一下取消收藏。 -->
-        <button
-          class="browser-tool-btn"
-          :class="{ 'is-on': starred }"
-          :disabled="!activeTab()?.url"
-          :title="starred ? t('browser.bookmarkRemove') : t('browser.bookmarkAdd')"
-          :aria-label="starred ? t('browser.bookmarkRemove') : t('browser.bookmarkAdd')"
-          data-action="toggle-star"
-          @click="toggleStar"
-        >
-          <Star :size="14" :fill="starred ? 'currentColor' : 'none'" />
-        </button>
         <!-- 更多：新建标签页 / 历史记录 / 书签 / 最近打开的标签页 / 页内查找 / 清除浏览数据 -->
         <button
           class="browser-tool-btn"
@@ -267,12 +253,6 @@
       <!-- 更多菜单（从工具条那个 ⋮ 掉下来）。放在页头容器里，定位直接跟着
            页头走——查找条展开时菜单跟着下移，不会被它压住。 -->
       <div v-if="menuOpen" class="browser-menu" data-role="browser-menu">
-        <div class="browser-menu-quick" role="group" :aria-label="t('browser.quickActions')">
-          <button class="browser-quick-btn" type="button" :disabled="!canGoBack" :title="t('browser.back')" data-action="quick-back" @click="quickGoBack"><ArrowLeft :size="15" /></button>
-          <button class="browser-quick-btn" type="button" :disabled="!canGoForward" :title="t('browser.forward')" data-action="quick-forward" @click="quickGoForward"><ArrowRight :size="15" /></button>
-          <button class="browser-quick-btn" type="button" :disabled="!activeTab()?.url" :title="starred ? t('browser.bookmarkRemove') : t('browser.bookmarkAdd')" data-action="quick-star" @click="quickToggleStar"><Star :size="15" :fill="starred ? 'currentColor' : 'none'" /></button>
-          <button class="browser-quick-btn" type="button" :title="t('browser.reload')" data-action="quick-reload" @click="quickReload"><RotateCw :size="15" /></button>
-        </div>
         <button class="browser-menu-item" type="button" data-action="menu-new-tab" @click="newTabFromMenu">
           <Plus :size="14" /><span>{{ t('browser.newTab') }}</span>
         </button>
@@ -287,6 +267,9 @@
         </button>
         <button class="browser-menu-item" type="button" data-action="menu-tabs" @click="openTabSwitcher">
           <Globe :size="14" /><span>{{ t('browser.tabs') }}</span>
+        </button>
+        <button class="browser-menu-item" type="button" data-action="menu-tab-search" @click="openTabSearchFromMenu">
+          <Search :size="14" /><span>{{ t('browser.tabSearchPlaceholder') }}</span>
         </button>
         <button v-if="activeTab()?.url" class="browser-menu-item" type="button" data-action="menu-copy-link" @click="copyCurrentLink">
           <Copy :size="14" /><span>{{ t('browser.copyLink') }}</span>
@@ -1366,26 +1349,6 @@ function newTabFromMenu(): void {
   newTab()
 }
 
-function quickGoBack(): void {
-  closeMenu()
-  goBack()
-}
-
-function quickGoForward(): void {
-  closeMenu()
-  goForward()
-}
-
-function quickToggleStar(): void {
-  closeMenu()
-  toggleStar()
-}
-
-function quickReload(): void {
-  closeMenu()
-  reload()
-}
-
 async function copyCurrentLink(): Promise<void> {
   const url = activeTab()?.url
   closeMenu()
@@ -1396,6 +1359,11 @@ async function copyCurrentLink(): Promise<void> {
   } catch (err) {
     appLog.d(TAG, 'copy link failed', err)
   }
+}
+
+function openTabSearchFromMenu(): void {
+  closeMenu()
+  toggleTabSearch()
 }
 
 function openFindFromMenu(): void {
@@ -1904,7 +1872,7 @@ watch(tabs, () => saveTabs(), { deep: true })
   }
 }
 
-/* 「+」跟标签同一行，一直在（标签条恒显示，所以永远点得到）。 */
+/* 加号固定在标签滚动区外侧，始终靠页头右边；标签多时只有标签本身横向滚动。 */
 .browser-tab-add {
   display: inline-flex;
   align-items: center;
@@ -1925,12 +1893,6 @@ watch(tabs, () => saveTabs(), { deep: true })
     background: var(--bg-tertiary);
     color: var(--text-primary);
   }
-}
-
-/* 搜索标签页那个放大镜打开时亮一下（跟工具条按钮的 is-on 同一个意思）。 */
-.browser-tab-add.is-on {
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-  color: var(--accent-color);
 }
 
 /* 加载时显示细进度提示，不改变桌面工具条的原有排列。 */
@@ -2013,7 +1975,7 @@ watch(tabs, () => saveTabs(), { deep: true })
   flex: 1 1 auto;
   min-width: 0;
   height: calc(28 * var(--dp));
-  padding: 0 calc(30 * var(--dp)) 0 var(--space-4);
+  padding: 0 calc(58 * var(--dp)) 0 var(--space-4);
   font-size: var(--font-size-md);
   color: var(--text-primary);
   background: var(--bg-tertiary);
@@ -2032,11 +1994,11 @@ watch(tabs, () => saveTabs(), { deep: true })
   color: var(--text-muted);
 }
 
-/* 地址栏联想：历史命中 + 一条「搜索」。 */
-.browser-address-clear {
+/* 地址栏联想：历史命中 + 一条「搜索」。右侧依次放清空输入和收藏按钮。 */
+.browser-address-clear,
+.browser-address-star {
   position: absolute;
   top: 50%;
-  right: var(--space-2);
   transform: translateY(-50%);
   display: grid;
   place-items: center;
@@ -2045,6 +2007,31 @@ watch(tabs, () => saveTabs(), { deep: true })
   background: none;
   border: 0;
   cursor: pointer;
+}
+
+.browser-address-clear {
+  right: calc(30 * var(--dp));
+}
+
+.browser-address-star {
+  right: var(--space-2);
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  border-radius: var(--radius-full);
+}
+
+.browser-address-star.is-on {
+  color: var(--accent-color);
+}
+
+@media (hover: hover) {
+  .browser-address-star:hover {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+  }
+  .browser-address-star.is-on:hover {
+    color: var(--accent-color);
+  }
 }
 
 .browser-suggest {
@@ -2445,27 +2432,7 @@ watch(tabs, () => saveTabs(), { deep: true })
   box-shadow: var(--shadow-lg);
 }
 
-.browser-menu-quick {
-  display: flex;
-  justify-content: space-around;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3) var(--space-3);
-  border-bottom: 1px solid var(--border-color);
-}
-.browser-quick-btn {
-  width: calc(30 * var(--dp));
-  height: calc(30 * var(--dp));
-  display: grid;
-  place-items: center;
-  color: var(--text-secondary);
-  background: var(--bg-tertiary);
-  border: 0;
-  border-radius: var(--radius-full);
-  cursor: pointer;
-}
-.browser-quick-btn:disabled { opacity: 0.4; cursor: default; }
-
-.browser-menu-sep {
+ .browser-menu-sep {
   height: 1px;
   margin: var(--space-1) var(--space-3) var(--space-2);
   background: var(--border-color);

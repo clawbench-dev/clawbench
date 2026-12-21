@@ -1103,11 +1103,7 @@ public class BrowserActivity extends AppCompatActivity {
 
         boolean canBack = tab.view != null && tab.view.canGoBack();
         boolean canForward = tab.view != null && tab.view.canGoForward();
-        View quickBack = findViewById(R.id.btnQuickBack);
-        View quickForward = findViewById(R.id.btnQuickForward);
-        if (quickBack != null) quickBack.setEnabled(canBack);
-        if (quickForward != null) quickForward.setEnabled(canForward);
-        // 工具条上那两颗也按当前标签的历史栈置灰
+        // 工具条上那两颗按当前标签的历史栈置灰
         View backBtn = findViewById(R.id.btnBack);
         View forwardBtn = findViewById(R.id.btnForward);
         if (backBtn != null) {
@@ -1142,12 +1138,12 @@ public class BrowserActivity extends AppCompatActivity {
         updateStarIcon();
     }
 
-    /** 星标：收藏了就是实心 + 强调色（空心 = 没收藏）。地址栏里那颗和菜单里那颗是同一状态，一起刷。 */
+    /** 星标：收藏了就是实心 + 强调色（空心 = 没收藏）。 */
     private void updateStarIcon() {
         Tab tab = activeTab();
         boolean marked = tab != null && bookmarks != null && bookmarks.contains(tab.url);
         ThemePalette p = currentPalette();
-        int[] stars = {R.id.btnQuickStar, R.id.btnUrlStar};
+        int[] stars = {R.id.btnUrlStar};
         for (int id : stars) {
             View star = findViewById(id);
             if (!(star instanceof ImageView)) continue;
@@ -1484,26 +1480,6 @@ public class BrowserActivity extends AppCompatActivity {
         if (sheetScrim != null) sheetScrim.setOnClickListener(v -> hideSheets());
 
         if (menuPopup != null) {
-            // 顶部圆形快捷按钮：后退 / 前进 / 收藏（星标）/ 刷新
-            findViewById(R.id.btnQuickBack).setOnClickListener(v -> {
-                hideSheets();
-                Tab t = activeTab();
-                if (t != null && t.view != null && t.view.canGoBack()) t.view.goBack();
-            });
-            findViewById(R.id.btnQuickForward).setOnClickListener(v -> {
-                hideSheets();
-                Tab t = activeTab();
-                if (t != null && t.view != null && t.view.canGoForward()) t.view.goForward();
-            });
-            findViewById(R.id.btnQuickStar).setOnClickListener(v -> {
-                toggleBookmarkForCurrent();
-                hideSheets();
-            });
-            findViewById(R.id.btnQuickReload).setOnClickListener(v -> {
-                hideSheets();
-                Tab t = activeTab();
-                if (t != null && t.view != null) t.view.reload();
-            });
             findViewById(R.id.miNewTab).setOnClickListener(v -> {
                 hideSheets();
                 openTab("");
@@ -2302,12 +2278,15 @@ public class BrowserActivity extends AppCompatActivity {
         return d;
     }
 
-    /** 圆形的底（菜单顶部那排快捷按钮）。 */
-    private GradientDrawable circleBox(int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.OVAL);
-        d.setColor(color);
-        return d;
+    /** 把 TextView 的图标（drawableStart 那几颗）刷成指定颜色——图标跟着文字走。 */
+    private void tintCompoundDrawables(TextView v, int color) {
+        for (android.graphics.drawable.Drawable d : v.getCompoundDrawables()) {
+            if (d != null) {
+                // mutate()：同一个图标资源被好几个控件共用（ic_browser_close 还挂在
+                // 停止键 / 查找关闭 / 抽屉关闭上），不隔离颜色会串到别人身上。
+                d.mutate().setTint(color);
+            }
+        }
     }
 
     // ── 地址栏搜索页里的联想 ────────────────────────────────────────────────
@@ -3308,8 +3287,7 @@ public class BrowserActivity extends AppCompatActivity {
                 R.id.btnMore, R.id.btnStop,
                 R.id.btnOverlayBack, R.id.btnOverlayShare, R.id.btnOverlayCopy,
                 R.id.btnOverlayEdit, R.id.btnFindPrev, R.id.btnFindNext, R.id.btnFindClose,
-                R.id.btnSheetClose, R.id.btnQuickBack, R.id.btnQuickForward,
-                R.id.btnQuickReload, R.id.btnOverlayClear, R.id.btnNewTabSearchClear,
+                R.id.btnSheetClose, R.id.btnOverlayClear, R.id.btnNewTabSearchClear,
                 R.id.btnTabSearchClear, R.id.btnFindClear};
         for (int id : iconBtns) {
             View v = findViewById(id);
@@ -3317,34 +3295,28 @@ public class BrowserActivity extends AppCompatActivity {
                 ((ImageView) v).setImageTintList(ColorStateList.valueOf(p.textSecondary));
             }
         }
-        // 菜单顶部那排圆形快捷按钮的底（星标自己那一下由 updateStarIcon 刷）
-        int[] quickBtns = {R.id.btnQuickBack, R.id.btnQuickForward, R.id.btnQuickStar,
-                R.id.btnQuickReload};
-        for (int id : quickBtns) {
-            View v = findViewById(id);
-            if (v != null) v.setBackground(circleBox(p.bgTertiary));
-        }
         if (aiBadge != null) aiBadge.setImageTintList(ColorStateList.valueOf(p.accent));
         if (btnTabs != null) {
             btnTabs.setTextColor(p.textSecondary);
             btnTabs.setBackground(tabCountBackground(p));
         }
 
-        // 菜单里的文字项
+        // 菜单里的文字项：图标跟文字同一个颜色（以前图标单独用次级文字色，
+        // 比旁边的文字灰一档，一列看下来发闷不齐；「关闭」那行更是红字配灰图标）。
         int[] menuItems = {R.id.miNewTab, R.id.miHistory, R.id.miBookmarks, R.id.miRecentClosed,
                 R.id.miSwitcher, R.id.miFind, R.id.miDesktop, R.id.miLog, R.id.miClear};
         for (int id : menuItems) {
             View v = findViewById(id);
             if (v instanceof TextView) {
                 ((TextView) v).setTextColor(p.textPrimary);
-                android.graphics.drawable.Drawable[] cd = ((TextView) v).getCompoundDrawables();
-                for (android.graphics.drawable.Drawable d : cd) {
-                    if (d != null) d.setTint(p.textSecondary);
-                }
+                tintCompoundDrawables((TextView) v, p.textPrimary);
             }
         }
         View close = findViewById(R.id.miClose);
-        if (close instanceof TextView) ((TextView) close).setTextColor(p.error);
+        if (close instanceof TextView) {
+            ((TextView) close).setTextColor(p.error);
+            tintCompoundDrawables((TextView) close, p.error);
+        }
 
         TextView count = findViewById(R.id.findResultCount);
         if (count != null) count.setTextColor(p.textHint);

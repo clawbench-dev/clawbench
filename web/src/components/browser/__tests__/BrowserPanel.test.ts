@@ -93,7 +93,6 @@ const i18n = createI18n({
         newTabContinue: 'Continue where you left off',
         seeMore: 'See more',
         tabs: 'Tabs',
-        quickActions: 'Quick actions',
         reload: 'Reload',
         closeAllTabs: 'Close all',
         newTabAction: 'Open new tab',
@@ -723,7 +722,7 @@ async function openListViaMenu(wrapper: ReturnType<typeof mountPanel>, kind: 'hi
   await nextTick()
 }
 
-describe('bookmarks (the star on the toolbar)', () => {
+describe('bookmarks (the star in the address box)', () => {
   it('toggles a bookmark for the current page and says so', async () => {
     const wrapper = await mountPanelWithPage('https://mark.test/a')
     const star = wrapper.find('[data-action="toggle-star"]')
@@ -741,11 +740,15 @@ describe('bookmarks (the star on the toolbar)', () => {
     expect(star.classes()).not.toContain('is-on')
   })
 
-  it('is disabled while the tab has no page yet', async () => {
-    const wrapper = mountPanel()
+  it('is inside the address box and absent when the tab has no page', async () => {
+    const emptyWrapper = mountPanel()
     await nextTick()
-    const star = wrapper.find('[data-action="toggle-star"]')
-    expect(star.attributes('disabled')).toBeDefined()
+    expect(emptyWrapper.find('[data-action="toggle-star"]').exists()).toBe(false)
+
+    const pageWrapper = await mountPanelWithPage('https://mark.test/a')
+    const star = pageWrapper.find('[data-action="toggle-star"]')
+    expect(star.exists()).toBe(true)
+    expect(star.element.parentElement?.classList.contains('browser-address-wrap')).toBe(true)
   })
 
   it('lists bookmarks in the shared list dialog, opens one and removes one', async () => {
@@ -926,16 +929,12 @@ describe('the more menu', () => {
     expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(true)
   })
 
-  it('exposes quick navigation and bookmark actions in the menu', async () => {
+  it('has no duplicate quick-action buttons in the menu', async () => {
     const wrapper = await mountPanelWithPage()
     await openMenu(wrapper)
-    expect(wrapper.find('[data-action="quick-back"]').exists()).toBe(true)
-    expect(wrapper.find('[data-action="quick-forward"]').exists()).toBe(true)
-    expect(wrapper.find('[data-action="quick-reload"]').exists()).toBe(true)
-    await wrapper.find('[data-action="quick-star"]').trigger('click')
-    await nextTick()
-    expect(useBrowserChrome().bookmarks.value.some((entry) => entry.url === 'https://start.test/')).toBe(true)
-    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="browser-menu-quick"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action^="quick-"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="menu-bookmarks"]').exists()).toBe(true)
   })
 
   it('opens the find bar from the menu', async () => {
@@ -1027,7 +1026,8 @@ describe('search tabs', () => {
     await wrapper.find('[data-action="new-tab"]').trigger('click')
     await nextTick()
     await navigateViaAddress(wrapper, 'https://beta.test/')
-    await wrapper.find('[data-action="tab-search"]').trigger('click')
+    await wrapper.find('[data-action="menu"]').trigger('click')
+    await wrapper.find('[data-action="menu-tab-search"]').trigger('click')
     await nextTick()
     const box = wrapper.find('[data-role="browser-tab-search-input"]')
     expect(box.exists()).toBe(true)

@@ -351,14 +351,16 @@ public class BrowserActivityChromeMobileTest {
     }
 
     @Test
-    public void theMenuPopsUpAtTheTopRightWithQuickActions() throws Exception {
+    public void theMenuPopsUpAtTheTopRightWithoutDuplicateQuickActions() throws Exception {
         String xml = layoutSource();
         assertTrue(xml.contains("android:id=\"@+id/menuPopup\""));
         assertTrue("右上角弹出（不是底部面板）", xml.contains("android:layout_gravity=\"top|end\""));
-        assertTrue("圆形快捷按钮那一排：后退", xml.contains("android:id=\"@+id/btnQuickBack\""));
-        assertTrue("前进", xml.contains("android:id=\"@+id/btnQuickForward\""));
-        assertTrue("收藏（星标）", xml.contains("android:id=\"@+id/btnQuickStar\""));
-        assertTrue("刷新", xml.contains("android:id=\"@+id/btnQuickReload\""));
+        // 菜单顶部那排圆形快捷按钮（后退 / 前进 / 星标 / 刷新）与工具条完全重复，
+        // 已删；收藏走地址栏里那颗星标（btnUrlStar）。
+        assertFalse("菜单里不该再有重复的后退按钮", xml.contains("android:id=\"@+id/btnQuickBack\""));
+        assertFalse("前进", xml.contains("android:id=\"@+id/btnQuickForward\""));
+        assertFalse("收藏（星标）", xml.contains("android:id=\"@+id/btnQuickStar\""));
+        assertFalse("刷新", xml.contains("android:id=\"@+id/btnQuickReload\""));
         assertFalse("旧的底部菜单面板不该还在", xml.contains("android:id=\"@+id/menuSheet\""));
     }
 
@@ -705,7 +707,8 @@ public class BrowserActivityChromeMobileTest {
         assertTrue("已收藏实心、未收藏空心",
                 star.contains("ic_browser_star_filled") && star.contains("ic_browser_star"));
         assertTrue("地址栏里那颗要跟着刷", star.contains("R.id.btnUrlStar"));
-        assertTrue("菜单里那颗也一起刷", star.contains("R.id.btnQuickStar"));
+        assertFalse("菜单里那颗已删（菜单顶部那排快捷按钮一起删了）",
+                star.contains("R.id.btnQuickStar"));
     }
 
     @Test
@@ -731,6 +734,25 @@ public class BrowserActivityChromeMobileTest {
         assertTrue("新按钮一起 tint",
                 theme.contains("R.id.btnUrlStar") && theme.contains("R.id.btnStripNewTab")
                         && theme.contains("R.id.btnBack"));
+    }
+
+    @Test
+    public void theMenuIconsShareTheirRowTextColour() throws Exception {
+        // 菜单图标的颜色：以前是「次级文字色」，比同一行的文字灰一档，一列看下来
+        // 发闷不齐；「关闭」那行更是红字配灰图标。现在图标跟文字同一个颜色，
+        // 走同一个 helper（文字是什么色，图标就是什么色）。
+        String theme = methodBody(activitySource(), "private void applyThemeColors()");
+        assertTrue("普通菜单项：图标跟文字都是主文字色",
+                theme.contains("tintCompoundDrawables((TextView) v, p.textPrimary)"));
+        assertTrue("关闭那行：图标跟文字都是红色",
+                theme.contains("tintCompoundDrawables((TextView) close, p.error)"));
+        String helper = methodBody(activitySource(), "private void tintCompoundDrawables(");
+        assertTrue("helper 真的在给图标上色", helper.contains("setTint(color)"));
+        int menuAt = theme.indexOf("// 菜单里的文字项");
+        assertTrue("菜单那一段还在", menuAt >= 0);
+        String menuBlock = theme.substring(menuAt);
+        assertFalse("菜单图标不再用次级文字色",
+                menuBlock.contains("d.setTint(p.textSecondary)"));
     }
 
     // ── 搜索页的按钮要真的点得动 ─────────────────────────────────────────

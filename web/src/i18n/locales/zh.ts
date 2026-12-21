@@ -3428,7 +3428,6 @@ export default {
     recentClosedEmpty: '没有最近关闭的标签页',
     tabSearchPlaceholder: '搜索标签页',
     tabSearchEmpty: '没有匹配的标签页',
-    quickActions: '快捷操作',
     tabs: '标签页',
     closeAllTabs: '关闭全部',
     done: '完成',

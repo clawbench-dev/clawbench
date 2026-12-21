@@ -57,6 +57,21 @@ describe('the browser header row', () => {
     expect(css).not.toMatch(/\.col-left--chrome/)
   })
 
+  it('keeps the new-tab button fixed at the right of the scrolling strip', () => {
+    const header = panel.slice(panel.indexOf('class="browser-header"'), panel.indexOf('<!-- 工具条：'))
+    expect(header).toMatch(/class="browser-tabs"[\s\S]*<\/div>\s*<button[\s\S]*data-action="new-tab"/)
+    expect(panel).not.toMatch(/data-action="tab-search"/)
+    expect(panel).toContain('data-action="menu-tab-search"')
+  })
+
+  it('places the bookmark star in the address box only when an address is present', () => {
+    const address = panel.slice(panel.indexOf('class="browser-address-wrap"'), panel.indexOf('<!-- AI 只在真的在操作时才露面'))
+    expect(address).toMatch(/v-if="address && activeTab\(\)\?\.url"[\s\S]*data-action="toggle-star"/)
+    expect(panel).not.toMatch(/data-action="toggle-star"[\s\S]{0,120}browser-toolbar/)
+    const input = ruleBody(styleBlock(panel), '.browser-address')
+    expect(input).toMatch(/padding: 0 calc\(58 \* var\(--dp\)\)/)
+  })
+
   it('lets the tab strip take the room the glyph leaves', () => {
     const header = ruleBody(styleBlock(panel), '.browser-header')
     expect(header, '.browser-header rule must exist').not.toBeNull()
