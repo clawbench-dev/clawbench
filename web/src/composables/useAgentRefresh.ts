@@ -5,7 +5,7 @@ import { useToast } from '@/composables/useToast'
 import { applyRefreshedACPState, applyRefreshedModelList, useAgents } from '@/composables/useAgents'
 import type { ModelPrice } from '@/utils/modelPrice'
 
-/** Response of POST /api/agents/{id}/refresh-models. */
+/** Response of POST /api/harnesses/{id}/refresh-models. */
 interface AgentRefreshResponse {
   models?: Array<{ id: string; name: string; default?: boolean; price?: ModelPrice }>
   /** ACP agents also return the lists they just reported. */

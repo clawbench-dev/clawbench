@@ -71,7 +71,7 @@ func isValidAgentID(id string) bool {
 	return agentIDRe.MatchString(id)
 }
 
-// ServeAgentSubRoutes handles /api/agents/* sub-routes (e.g. /api/agents/{id}/refresh-models).
+// ServeAgentSubRoutes handles /api/agents/* sub-routes (e.g. /api/agents/{id}/acp-sessions).
 func ServeAgentSubRoutes(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	if strings.HasSuffix(path, "/acp-sessions") && r.Method == http.MethodGet {
@@ -1826,8 +1826,8 @@ func builtinModelRefresherFor(backendID string) (builtinModelRefresher, bool) {
 	return refresher, ok
 }
 
-// respondWithBuiltinModels answers POST /api/agents/{id}/refresh-models for an
-// in-process agent, and reports whether it handled the request.
+// respondWithBuiltinModels answers POST /api/harnesses/{id}/refresh-models for
+// an in-process harness, and reports whether it handled the request.
 //
 // The built-in agent has nothing to discover: its models are the provider
 // binding the user configured, and its backend names them without a probe. It
@@ -1861,8 +1861,8 @@ func respondWithBuiltinModels(w http.ResponseWriter, r *http.Request, agent *mod
 	return true
 }
 
-// refreshViaACPProbe answers POST /api/agents/{id}/refresh-models for an ACP
-// agent by asking the agent itself, then deleting the throwaway session.
+// refreshViaACPProbe answers POST /api/harnesses/{id}/refresh-models for an ACP
+// harness by asking the AI itself, then deleting the throwaway session.
 //
 // Writes the response in every path.
 func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Agent) {
