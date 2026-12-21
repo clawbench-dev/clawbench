@@ -222,6 +222,12 @@ func (t *taskTool) childSpec(prompt string, ordinal int) Spec {
 	child.History = nil
 	child.HistoryMessageIDs = nil
 	child.PriorSummary = ""
+	// These measurements and attachments belong to the parent turn. Carrying
+	// the parent's token floor makes the child's fresh prompt look artificially
+	// full before its first provider measurement; carrying PromptParts resends
+	// the parent's images even though the delegated prompt is separate.
+	child.PriorContextTokens = 0
+	child.PromptParts = nil
 	// A child runs its own model loop; the parent's injection mailbox belongs to
 	// the parent's turn. Inheriting it would let a message meant for the user's
 	// conversation be answered inside a task card.
