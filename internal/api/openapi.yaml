@@ -14950,6 +14950,30 @@ paths:
         "404": { description: 设备不存在或已撤销 }
         "409": { description: 设备当前不在线 }
 
+  /api/connections/stream:
+    get:
+      tags: [Connections]
+      summary: 通过指定设备打开到已登记服务的双向字节流（WebSocket）
+      description: |
+        登录态 WebSocket。参数 `device_id` + `service_id`（服务须属于该设备且在当前项目内、且已启用）；
+        不做 host:port 参数，端点只取自服务登记的目标。服务端经该设备的命令通道派 `stream_open`，
+        由设备自己拨号并回 `stream_ready`，之后双方以二进制帧互换字节（无半关闭）。
+        设备离线 409；设备不支持流或达到并发上限时以文本帧 `{"ok":false,"error":…}` 说明后关闭。
+      parameters:
+        - name: device_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: service_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "101": { description: 协议升级成功（之后为二进制字节流） }
+        "400": { description: 缺少 device_id 或 service_id }
+        "404": { description: 服务不存在、不属于该设备或当前项目、或未启用 }
+        "409": { description: 设备当前不在线 }
+
   /api/connections/events:
     get:
       tags: [Connections]

@@ -57,6 +57,8 @@ func TestWidenDeviceConnectionEventsCheckIfNeededRebuildsNarrowTable(t *testing.
 	// The narrow CHECK refuses the new action — the reason the rebuild exists.
 	_, err = d.Exec(`INSERT INTO device_connection_events(device_id, action) VALUES('d1', 'connect')`)
 	require.Error(t, err, "the old CHECK must reject 'connect' before the migration")
+	_, err = d.Exec(`INSERT INTO device_connection_events(device_id, action) VALUES('d1', 'stream')`)
+	require.Error(t, err, "the old CHECK must reject 'stream' before the migration")
 
 	require.NoError(t, widenDeviceConnectionEventsCheckIfNeeded())
 
@@ -70,11 +72,13 @@ func TestWidenDeviceConnectionEventsCheckIfNeededRebuildsNarrowTable(t *testing.
 	require.NoError(t, err)
 	_, err = d.Exec(`INSERT INTO device_connection_events(device_id, action, actor, ok) VALUES('d1', 'disconnect', 'device', 1)`)
 	require.NoError(t, err)
+	_, err = d.Exec(`INSERT INTO device_connection_events(device_id, action, actor, ok) VALUES('d1', 'stream', 'user', 1)`)
+	require.NoError(t, err, "the rebuilt CHECK must accept 'stream' too")
 
 	// Idempotent: running it again is a no-op with the same row count.
 	require.NoError(t, widenDeviceConnectionEventsCheckIfNeeded())
 	require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM device_connection_events`).Scan(&n))
-	assert.Equal(t, 3, n)
+	assert.Equal(t, 4, n)
 
 	// The two indexes were recreated on the renamed table (they are dropped
 	// with the old table).
@@ -86,7 +90,7 @@ func TestWidenDeviceConnectionEventsCheckIfNeededRebuildsNarrowTable(t *testing.
 }
 
 // TestWidenDeviceConnectionEventsCheckIfNeededIsNoopOnFreshShape: a database
-// created with the current DDL already names 'connect', so nothing is rebuilt.
+// created with the current DDL already names 'stream', so nothing is rebuilt.
 func TestWidenDeviceConnectionEventsCheckIfNeededIsNoopOnFreshShape(t *testing.T) {
 	d := openMigratedDB(t)
 	_, err := d.Exec(`CREATE TABLE device_connection_events (
@@ -94,7 +98,7 @@ func TestWidenDeviceConnectionEventsCheckIfNeededIsNoopOnFreshShape(t *testing.T
 		project_id INTEGER NOT NULL DEFAULT 0,
 		device_id TEXT NOT NULL DEFAULT '',
 		service_id TEXT NOT NULL DEFAULT '',
-		action TEXT NOT NULL CHECK (action IN ('probe', 'scan', 'pair', 'revoke', 'connect', 'disconnect')),
+		action TEXT NOT NULL CHECK (action IN ('probe', 'scan', 'pair', 'revoke', 'connect', 'disconnect', 'stream')),
 		actor TEXT NOT NULL DEFAULT '',
 		ok INTEGER NOT NULL DEFAULT 0,
 		detail TEXT NOT NULL DEFAULT '',

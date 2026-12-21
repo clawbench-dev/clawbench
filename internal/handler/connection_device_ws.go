@@ -26,13 +26,31 @@ type deviceWSCommand struct {
 	CIDR      string `json:"cidr,omitempty"`
 }
 
-// deviceWSResult is one device → server answer frame.
+// deviceWSResult is one device → server answer frame. It also carries the
+// device's stream handshake answer (type "stream_ready" + stream_id as id).
 type deviceWSResult struct {
+	Type      string          `json:"type,omitempty"` // "" (command answer) | "stream_ready"
 	ID        string          `json:"id"`
 	OK        bool            `json:"ok"`
 	Reachable bool            `json:"reachable,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	Result    json.RawMessage `json:"result,omitempty"`
+}
+
+// deviceWSStreamFrame is one stream frame in either direction (open / data /
+// close). Data is base64 inside a JSON text frame, so the channel stays one
+// frame type on every client.
+type deviceWSStreamFrame struct {
+	Type      string `json:"type"` // "stream_open" | "stream_data" | "stream_close" | "stream_ready"
+	StreamID  string `json:"stream_id"`
+	ServiceID string `json:"service_id,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	Data      []byte `json:"data,omitempty"`
+	// OK/Error are only set on a device → server "stream_ready" (the dial
+	// result for an open).
+	OK    bool   `json:"ok,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // ServeConnectionDeviceWS is the authenticated command channel for a device
@@ -68,12 +86,8 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var writeMu sync.Mutex
-	send := func(cmd deviceaccess.DeviceCommand) bool {
-		frame := deviceWSCommand{
-			Type: cmd.Type, ID: cmd.ID, ServiceID: cmd.ServiceID,
-			Host: cmd.Host, Port: cmd.Port, CIDR: cmd.CIDR,
-		}
-		payload, mErr := json.Marshal(frame)
+	writeFrame := func(v any) bool {
+		payload, mErr := json.Marshal(v)
 		if mErr != nil {
 			return false
 		}
@@ -83,8 +97,40 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 		defer wcancel()
 		return conn.Write(wctx, websocket.MessageText, payload) == nil
 	}
+	send := func(cmd deviceaccess.DeviceCommand) bool {
+		return writeFrame(deviceWSCommand{
+			Type: cmd.Type, ID: cmd.ID, ServiceID: cmd.ServiceID,
+			Host: cmd.Host, Port: cmd.Port, CIDR: cmd.CIDR,
+		})
+	}
+	// The stream sender the broker uses for its own open/close frames. It is
+	// the same socket and the same write mutex as the command sender, so a
+	// stream frame can never interleave half-written with a command frame.
+	streamSend := func(f deviceaccess.StreamFrame) bool {
+		// The open frame carries the target endpoint taken from the registered
+		// service, never a caller-supplied address.
+		return writeFrame(deviceWSStreamFrame{
+			Type:      "stream_" + f.Kind, // stream_open / stream_data / stream_close
+			StreamID:  f.StreamID,
+			ServiceID: f.ServiceID,
+			Host:      f.Host,
+			Port:      f.Port,
+			Data:      f.Data,
+		})
+	}
 
+	// Audit the up-direction BEFORE Attach: IsOnline turns true the moment a
+	// session attaches, and a reader that observes "online" then lists the
+	// audit rows must already see the connect row (writing it after Attach raced
+	// that observation).
+	recordConnectionEvent(deviceaccess.ConnectionEvent{
+		DeviceID: device.ID, Action: "connect", Actor: "device", OK: true,
+		Detail: fmt.Sprintf("kind=%s; generation=%d", device.Kind, device.Generation),
+	})
 	session := deviceaccess.DefaultBroker().Attach(device.ID, device.Generation, send)
+	// Stream frames (open/data/close) go over the same socket; installed right
+	// away so a stream opened the moment the device shows online has a sender.
+	session.SetStreamSender(streamSend)
 	defer func() {
 		deviceaccess.DefaultBroker().Detach(session)
 		recordConnectionEvent(deviceaccess.ConnectionEvent{
@@ -92,12 +138,6 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 			Detail: fmt.Sprintf("generation=%d", device.Generation),
 		})
 	}()
-	// The channel is now the device's live one — the online signal. Audited so
-	// the panel can show "office box came up" next to the probes it answered.
-	recordConnectionEvent(deviceaccess.ConnectionEvent{
-		DeviceID: device.ID, Action: "connect", Actor: "device", OK: true,
-		Detail: fmt.Sprintf("kind=%s; generation=%d", device.Kind, device.Generation),
-	})
 
 	// A superseded connection, a revoked device, or broker shutdown closes the
 	// session; close the socket too so the device reconnects/re-authenticates
@@ -136,6 +176,21 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if typ != websocket.MessageText {
+			continue
+		}
+		// One read loop handles both kinds of device → server frames: a command
+		// answer (probe/scan) or a stream frame. The two are told apart by the
+		// stream frame's type; a plain result has no type of its own.
+		var stream deviceWSStreamFrame
+		if jErr := json.Unmarshal(data, &stream); jErr == nil && stream.Type != "" {
+			switch stream.Type {
+			case "stream_ready":
+				session.Resolve(deviceaccess.DeviceResult{ID: stream.StreamID, OK: stream.OK, Error: stream.Error})
+			case "stream_data":
+				deviceaccess.DefaultBroker().DeliverStreamData(stream.StreamID, stream.Data)
+			case "stream_close":
+				deviceaccess.DefaultBroker().CloseStreamFromDevice(stream.StreamID)
+			}
 			continue
 		}
 		var res deviceWSResult

@@ -197,6 +197,7 @@ func TestConnectionScanRequiresExplicitOnlineDeviceAndNeverSubstitutes(t *testin
 	assert.Contains(t, res.Body.String(), `"ok":true`)
 	assert.Contains(t, res.Body.String(), "192.168.1.10")
 	assert.True(t, strings.Contains(res.Body.String(), withScan.ID))
+	waitDeviceGone(t, withScan.ID, conn)
 }
 
 // TestConnectionScanRefusesWhileOneIsRunning pins the global/per-device scan
@@ -232,6 +233,7 @@ func TestConnectionScanRefusesWhileOneIsRunning(t *testing.T) {
 	ok := callHandler(ServeConnectionScan, newRequest(t, http.MethodPost, "/api/connections/scan", map[string]any{"device_id": dev.ID}))
 	require.Equal(t, http.StatusOK, ok.Code, ok.Body.String())
 	assert.Contains(t, ok.Body.String(), `"ok":true`)
+	waitDeviceGone(t, dev.ID, conn)
 }
 
 // TestConnectorReleaseListsEveryPlatformThatHasAFile: the manifest is table

@@ -3436,6 +3436,7 @@ export default {
       revoke: '撤销设备',
       connect: '设备上线',
       disconnect: '设备下线',
+      stream: '打开数据流',
     },
     auditAllDevices: '全部设备',
     auditFilterDevice: '只看这台设备的操作',

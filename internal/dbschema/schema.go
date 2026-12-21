@@ -711,7 +711,7 @@ CREATE TABLE IF NOT EXISTS device_connection_events (
     project_id INTEGER NOT NULL DEFAULT 0,
     device_id TEXT NOT NULL DEFAULT '',
     service_id TEXT NOT NULL DEFAULT '',
-    action TEXT NOT NULL CHECK (action IN ('probe', 'scan', 'pair', 'revoke', 'connect', 'disconnect')),
+    action TEXT NOT NULL CHECK (action IN ('probe', 'scan', 'pair', 'revoke', 'connect', 'disconnect', 'stream')),
     actor TEXT NOT NULL DEFAULT '',
     ok INTEGER NOT NULL DEFAULT 0,
     detail TEXT NOT NULL DEFAULT '',

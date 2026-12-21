@@ -3427,6 +3427,7 @@ export default {
       revoke: 'Device revoked',
       connect: 'Device online',
       disconnect: 'Device offline',
+      stream: 'Stream opened',
     },
     auditAllDevices: 'All devices',
     auditFilterDevice: 'Only this device',

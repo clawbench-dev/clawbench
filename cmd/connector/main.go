@@ -23,6 +23,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -227,6 +228,9 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 		return err
 	}
 	defer func() { _ = conn.CloseNow() }()
+	var writeMu sync.Mutex
+	st := newStreams(conn, &writeMu)
+	defer st.closeAll()
 	fmt.Printf("已连接到 %s（设备 %s）\n", cfg.Server, cfg.DeviceID)
 	for {
 		typ, data, rErr := conn.Read(ctx)
@@ -236,6 +240,13 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 		if typ != websocket.MessageText {
 			continue
 		}
+		// A stream frame carries a "type" of its own; a command has "type" too
+		// (probe/scan), so try the stream shapes first — stream_* is a
+		// disjoint namespace from probe/scan.
+		var sf streamFrame
+		if json.Unmarshal(data, &sf) == nil && st.dispatch(ctx, sf) {
+			continue
+		}
 		var cmd wsCommand
 		if json.Unmarshal(data, &cmd) != nil || cmd.ID == "" {
 			continue
@@ -243,7 +254,9 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 		reply := handleCommand(ctx, cmd)
 		payload, _ := json.Marshal(reply)
 		wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
+		writeMu.Lock()
 		wErr := conn.Write(wctx, websocket.MessageText, payload)
+		writeMu.Unlock()
 		wcancel()
 		if wErr != nil {
 			return wErr

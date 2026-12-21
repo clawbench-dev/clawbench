@@ -1181,7 +1181,7 @@ UNIQUE：`(type, key_id)`
 
 ### device_connection_events（连接管理审计）
 
-连接管理里被审计的动作：`probe`（设备 TCP 可达性测试）、`scan`（设备局域网扫描）、`pair`（配对登记）、`revoke`（撤销设备）、`connect` / `disconnect`（设备命令通道建立/关闭，即设备上下线）。只记元数据——操作者、设备、服务、动作、结果、时间与一句原因/计数，**不记录任何连接内容**。`project_id=0` 是安装实例级事件（配对、扫描、上下线），查询某项目时一并返回。超过 365 天的行由 `deviceaccess.PruneConnectionEvents` 清掉。
+连接管理里被审计的动作：`probe`（设备 TCP 可达性测试）、`scan`（设备局域网扫描）、`pair`（配对登记）、`revoke`（撤销设备）、`connect` / `disconnect`（设备命令通道建立/关闭，即设备上下线）、`stream`（经设备打开一条到已登记服务的数据流）。只记元数据——操作者、设备、服务、动作、结果、时间与一句原因/计数，**不记录任何连接内容**。`project_id=0` 是安装实例级事件（配对、扫描、上下线），查询某项目时一并返回。超过 365 天的行由 `deviceaccess.PruneConnectionEvents` 清掉。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
@@ -1189,7 +1189,7 @@ UNIQUE：`(type, key_id)`
 | project_id | INTEGER | NOT NULL | `0` | 所属项目；0 = 安装实例级（逻辑关联，无外键） |
 | device_id | TEXT | NOT NULL | `''` | 涉及的设备（逻辑关联，无外键，设备删了审计仍在） |
 | service_id | TEXT | NOT NULL | `''` | 涉及的服务（可空串） |
-| action | TEXT | NOT NULL，CHECK (action IN ('probe','scan','pair','revoke','connect','disconnect')) | — | 动作 |
+| action | TEXT | NOT NULL，CHECK (action IN ('probe','scan','pair','revoke','connect','disconnect','stream')) | — | 动作 |
 | actor | TEXT | NOT NULL | `''` | `user` / `mcp` / `device` |
 | ok | INTEGER | NOT NULL | `0` | 是否成功 |
 | detail | TEXT | NOT NULL | `''` | 一句原因或计数（≤500 字） |

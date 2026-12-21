@@ -145,14 +145,15 @@ func TestConnectionEventsAcceptConnectAndDisconnect(t *testing.T) {
 	require.NoError(t, RecordConnectionEvent(ConnectionEvent{DeviceID: "d1", Action: "connect", Actor: "device", OK: true, Detail: "kind=connector; generation=1"}))
 	require.NoError(t, RecordConnectionEvent(ConnectionEvent{DeviceID: "d2", Action: "connect", Actor: "device", OK: true}))
 	require.NoError(t, RecordConnectionEvent(ConnectionEvent{DeviceID: "d1", Action: "disconnect", Actor: "device", OK: true}))
+	require.NoError(t, RecordConnectionEvent(ConnectionEvent{DeviceID: "d1", Action: "stream", Actor: "user", OK: true, Detail: "open"}))
 
 	all, err := ListConnectionEvents(0, 50)
 	require.NoError(t, err)
-	require.Len(t, all, 3)
+	require.Len(t, all, 4)
 
 	onlyD1, err := ListConnectionEventsFor(0, "d1", 50)
 	require.NoError(t, err)
-	require.Len(t, onlyD1, 2)
+	require.Len(t, onlyD1, 3)
 	for _, ev := range onlyD1 {
 		assert.Equal(t, "d1", ev.DeviceID)
 	}
@@ -160,7 +161,7 @@ func TestConnectionEventsAcceptConnectAndDisconnect(t *testing.T) {
 	// An empty device filter is "no filter", not "device with the empty id".
 	unfiltered, err := ListConnectionEventsFor(0, "", 50)
 	require.NoError(t, err)
-	assert.Len(t, unfiltered, 3)
+	assert.Len(t, unfiltered, 4)
 }
 
 // TestPruneConnectionEvents drops only rows past the retention window.

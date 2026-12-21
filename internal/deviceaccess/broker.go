@@ -49,11 +49,31 @@ type liveSession struct {
 	connSeq    uint64
 
 	send func(DeviceCommand) bool
+	// streamSend writes one stream frame (open/data/close) to the same socket.
+	// Nil until SetStreamSender is called: a device connection that predates
+	// the data plane simply cannot carry streams.
+	streamSend StreamSender
 
 	mu      sync.Mutex
 	pending map[string]chan DeviceResult
 	closed  bool
 	done    chan struct{}
+}
+
+// SetStreamSender installs the stream-frame sender on this session. Called by
+// the device WS handler right after Attach; the sender shares the socket's
+// write mutex with the command sender.
+func (s *liveSession) SetStreamSender(fn StreamSender) {
+	s.mu.Lock()
+	s.streamSend = fn
+	s.mu.Unlock()
+}
+
+// streamSender returns the installed stream sender, or nil.
+func (s *liveSession) streamSender() StreamSender {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.streamSend
 }
 
 // Resolve delivers a device answer to the pending command it belongs to.
@@ -101,11 +121,12 @@ type Broker struct {
 	sessions map[string]*liveSession
 	connSeq  uint64
 	now      func() time.Time
+	streams  *liveStreams
 }
 
 // NewBroker returns an empty device broker.
 func NewBroker() *Broker {
-	return &Broker{sessions: map[string]*liveSession{}, now: time.Now}
+	return &Broker{sessions: map[string]*liveSession{}, now: time.Now, streams: newLiveStreams()}
 }
 
 var defaultBroker = NewBroker()
@@ -140,6 +161,9 @@ func (b *Broker) Attach(deviceID string, generation int64, send func(DeviceComma
 	}
 	b.sessions[deviceID] = s
 	b.mu.Unlock()
+	// A superseded connection's streams are dead too: the old session can no
+	// longer answer, so any stream it carried must end here.
+	b.streams.removeDevice(deviceID)
 	return s
 }
 
@@ -154,6 +178,7 @@ func (b *Broker) Detach(s *liveSession) {
 	}
 	b.mu.Unlock()
 	s.close()
+	b.streams.removeDevice(s.deviceID)
 }
 
 // Disconnect closes the live session for deviceID, if any. Used when a device
@@ -168,6 +193,7 @@ func (b *Broker) Disconnect(deviceID string) {
 	if ok {
 		s.close()
 	}
+	b.streams.removeDevice(deviceID)
 }
 
 // IsOnline reports whether deviceID has a live connection.

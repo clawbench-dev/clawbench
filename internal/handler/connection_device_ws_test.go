@@ -36,6 +36,47 @@ func dialDeviceWS(t *testing.T, credential string) *websocket.Conn {
 	return conn
 }
 
+// waitDeviceGone blocks until the device's command channel is detached and the
+// handler goroutine has finished writing its disconnect audit row. Tests that
+// open a device socket must call it before the store is restored (the
+// setupAgentTestEnv teardown happens in a defer, before t.Cleanup closes the
+// socket), otherwise the still-running handler's audit races the teardown.
+func waitDeviceGone(t *testing.T, deviceID string, closeSocket ...*websocket.Conn) {
+	t.Helper()
+	// Close the device socket first: the handler's deferred disconnect audit
+	// runs when its read loop ends, and the store teardown must not overtake it.
+	for _, c := range closeSocket {
+		if c != nil {
+			_ = c.CloseNow()
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for deviceaccess.DefaultBroker().IsOnline(deviceID) {
+		if time.Now().After(deadline) {
+			t.Fatal("device channel did not detach")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// The handler's deferred disconnect audit runs right after Detach. Wait for
+	// that row to appear (rather than a fixed sleep): it is written from the
+	// handler goroutine, and only once it is in can the store be torn down
+	// without racing it (the race detector flags exactly that window).
+	for {
+		events, err := deviceaccess.ListConnectionEventsFor(0, deviceID, 20)
+		if err == nil {
+			for _, ev := range events {
+				if ev.Action == "disconnect" {
+					return
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("disconnect audit row did not appear")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // TestDeviceWSReceivesProbeAndReportsReachable proves the probe is dispatched
 // to the exact connected device and its answer is returned, not dialed by the
 // server.
@@ -100,6 +141,7 @@ func TestDeviceWSReceivesProbeAndReportsReachable(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
 	assert.True(t, result.Reachable)
 	assert.Equal(t, "device", result.Via, "an online device must perform the probe, not the server")
+	waitDeviceGone(t, device.ID, conn)
 }
 
 // TestDeviceWSRejectsBadCredential pins the credential gate on the channel.
@@ -162,7 +204,7 @@ func TestRevokeDeviceDropsLiveCommandChannel(t *testing.T) {
 	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Laptop", "native", "linux", []string{"tcp_probe"})
 	require.NoError(t, err)
 
-	_ = dialDeviceWS(t, credential)
+	conn := dialDeviceWS(t, credential)
 	deadline := time.Now().Add(2 * time.Second)
 	for !deviceaccess.DefaultBroker().IsOnline(device.ID) {
 		if time.Now().After(deadline) {
@@ -174,6 +216,7 @@ func TestRevokeDeviceDropsLiveCommandChannel(t *testing.T) {
 	rec := callHandler(ServeConnectionDevices, newRequest(t, http.MethodDelete, "/api/connections/devices?device_id="+device.ID, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.False(t, deviceaccess.DefaultBroker().IsOnline(device.ID), "revoked device must lose its live channel immediately")
+	waitDeviceGone(t, device.ID, conn)
 }
 
 // TestDeviceWSLeavesConnectAndDisconnectAuditRows: a channel coming up and

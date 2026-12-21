@@ -430,6 +430,7 @@ var connectionEventActions = map[string]bool{
 	"revoke":     true,
 	"connect":    true,
 	"disconnect": true,
+	"stream":     true,
 }
 
 // RecordConnectionEvent appends one audit row. It is best-effort: a failure to

@@ -1,0 +1,133 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"clawbench/internal/deviceaccess"
+
+	"github.com/coder/websocket"
+)
+
+// ServeConnectionStream is the caller-facing data plane: an authenticated
+// WebSocket that opens a bidirectional byte stream THROUGH one registered
+// device to one service registered on that device.
+//
+// Request: GET /api/connections/stream?device_id=…&service_id=…
+//
+// The caller must be logged in (this route is behind the normal auth) and the
+// service must belong to the given device AND the active project — the same
+// check /api/connections/test does. Nothing here accepts a host:port: the
+// endpoint dialed is the service's registered one, and only that device dials
+// it.
+//
+// After the handshake the socket is plain bytes in both directions:
+//   - the client sends binary frames → forwarded to the device → its dialed
+//     socket;
+//   - the device's bytes arrive as binary frames on the client side.
+//
+// A close on either side closes the whole stream (no half-close: the target
+// is a TCP socket the device dialed, and a half-closed interactive session is
+// not something the device can express over this channel yet).
+func ServeConnectionStream(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	projectID, ok := connectionProjectID(w, r)
+	if !ok {
+		return
+	}
+	deviceID := r.URL.Query().Get("device_id")
+	serviceID := r.URL.Query().Get("service_id")
+	if deviceID == "" || serviceID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+		return
+	}
+	service, err := deviceaccess.GetDeviceService(projectID, serviceID)
+	if err != nil || service.DeviceID != deviceID || !service.Enabled {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		return
+	}
+	if !deviceaccess.DefaultBroker().IsOnline(deviceID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "ConnectionDeviceDisconnected")
+		return
+	}
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: wsOriginPatterns(r)})
+	if err != nil {
+		slog.Debug("connection stream: accept failed", "error", err.Error())
+		return
+	}
+	defer func() { _ = conn.CloseNow() }()
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	// Open the stream through the device: it dials the service's registered
+	// endpoint and answers stream_ready. A refused dial is reported to the
+	// caller as an Error frame and the socket closes.
+	stream, err := deviceaccess.DefaultBroker().OpenStream(ctx, deviceID, deviceaccess.StreamCommand{
+		ServiceID: service.ID, Host: service.Host, Port: service.Port,
+	}, 10*time.Second)
+	if err != nil {
+		writeStreamErrorAndClose(conn, err)
+		return
+	}
+	defer deviceaccess.DefaultBroker().CloseStream(stream.ID())
+
+	recordConnectionEvent(deviceaccess.ConnectionEvent{
+		ProjectID: projectID, DeviceID: deviceID, ServiceID: service.ID,
+		Action: "stream", Actor: connectionActor(r), OK: true, Detail: "open",
+	})
+
+	// Device → caller: pump every chunk the device sends out as a binary frame.
+	go func() {
+		for {
+			chunk, ok := stream.Read(ctx)
+			if !ok {
+				_ = conn.Close(websocket.StatusNormalClosure, "stream closed")
+				return
+			}
+			if wErr := conn.Write(ctx, websocket.MessageBinary, chunk); wErr != nil {
+				return
+			}
+		}
+	}()
+
+	// Caller → device: each binary frame is delivered to the stream's device.
+	for {
+		typ, data, rErr := conn.Read(ctx)
+		if rErr != nil {
+			return
+		}
+		if typ != websocket.MessageBinary {
+			continue
+		}
+		deviceaccess.DefaultBroker().DeliverStreamToDevice(stream.ID(), data)
+	}
+}
+
+// writeStreamErrorAndClose tells the caller why the stream could not open, then
+// closes the socket.
+func writeStreamErrorAndClose(conn *websocket.Conn, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	msg := "stream failed"
+	switch {
+	case errors.Is(err, deviceaccess.ErrDeviceOffline):
+		msg = "device offline"
+	case errors.Is(err, deviceaccess.ErrDispatchTimeout):
+		msg = "device did not answer in time"
+	case errors.Is(err, deviceaccess.ErrUnsupportedCommand):
+		msg = "device does not support streams"
+	case errors.Is(err, deviceaccess.ErrStreamLimit):
+		msg = "too many open streams"
+	default:
+		msg = err.Error()
+	}
+	_ = conn.Write(ctx, websocket.MessageText, []byte(`{"ok":false,"error":"`+msg+`"}`))
+	_ = conn.Close(websocket.StatusNormalClosure, msg)
+}

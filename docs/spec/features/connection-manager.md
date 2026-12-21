@@ -2,7 +2,7 @@
 
 给「AI 按用户要求操作任意已登记且获授权的设备」打底：把**网络**、**设备**（桌面 / 手机客户端或独立连接器）和**服务**（某台设备上的一个 TCP 目标，当前只有 SSH）建模成稳定的对象，再让服务端按稳定设备 ID 把命令派发给那台设备自己执行。
 
-> 现状边界（写清楚，别把探测说成转发）：一期只有**指定设备的 TCP 可达性测试**与**指定设备的局域网扫描**。没有双向 TCP 流、SSH 终端、HTTP 代理或通用本地映射。`test_device_service` 只拨一次 TCP 看通不通，不保存 SSH 凭据、不执行远程命令。
+> 现状边界（写清楚，别把探测说成转发）：一期有**指定设备的 TCP 可达性测试**、**指定设备的局域网扫描**，以及**经指定设备到已登记服务的双向字节流**（`/api/connections/stream`，见下文「数据面」）。没有 SSH 终端、HTTP 代理或通用本地映射。`test_device_service` 只拨一次 TCP 看通不通，不保存 SSH 凭据、不执行远程命令。
 
 ## 数据模型（`deviceaccess` + `DeviceNetworkDDL`）
 
@@ -11,7 +11,7 @@
 | `device_networks` | 安装实例全局 | 一个网络出口（办公室、云上 VPC…），名字唯一由界面约束 |
 | `connection_devices` | 安装实例全局 | 稳定设备 ID（服务端随机生成，**不是** WS `client_id`）、`kind`（`native` 客户端 / `connector` 连接器）、`capabilities`（闭合集合 `tcp_probe` / `lan_scan`）、`credential_hash`（SHA-256，只存哈希）、`generation`、`revoked`、`last_seen_at` |
 | `device_services` | **按项目隔离**（`project_id`） | 设备上的一个服务：名字、`host`、`port`、`protocol`（当前只允许 `ssh`）、`enabled`。唯一键 `(project_id, device_id, host, port)` |
-| `device_connection_events` | 项目行 + 安装实例级行（`project_id=0`） | 连接管理审计：`probe` / `scan` / `pair` / `revoke` 的动作、操作者（`user` / `mcp` / `device`）、设备、服务、是否成功、一句原因或计数、时间。**不记录任何连接内容**；设备删除后审计仍在（无外键） |
+| `device_connection_events` | 项目行 + 安装实例级行（`project_id=0`） | 连接管理审计：`probe` / `scan` / `pair` / `revoke` / `connect` / `disconnect` / `stream` 的动作、操作者（`user` / `mcp` / `device`）、设备、服务、是否成功、一句原因或计数、时间。**不记录任何连接内容**；设备删除后审计仍在（无外键） |
 
 - 网络与设备是**安装实例全局**的；服务记录属于项目，跨项目读不到、改不了。
 - 设备在线状态 = **存在已认证的命令通道**（`Broker.IsOnline`），不是心跳时间戳。`last_seen_at` 只记录最近一次联系（心跳或通道建立/刷新）。
@@ -37,13 +37,21 @@
 - `POST /api/connections/scan`：只向**指定设备**派发 `scan`；设备不在线返回 409，设备不具备 `lan_scan` 能力返回 400。扫描进行中再次请求返回 409（`deviceaccess.ScanGate`：全局最多 1 轮、每设备最多 1 轮），不叠加第二轮 256 并发探测。设备端（连接器用 `lanscan.ValidateCIDR`，安卓用 `LanScan`，桌面用 `resolveScanCidr`）只扫本机网卡所在网段，越界网段被拒。结果只是候选，**不自动落库**，由用户点选后才登记为服务。
 - 列表/测试/扫描都不构成授权：每次请求都重新检查项目范围、设备存在、已登记服务与能力位。
 
-## 连接器（`cmd/connector`，Linux x86_64）
+## 数据面：经指定设备的双向字节流
+
+- 入口：`GET /api/connections/stream?device_id=…&service_id=…`（登录态 WebSocket）。服务须属于该设备、在当前项目内且已启用；设备离线 409。**不接受 host:port**——端点只取自服务登记的目标。
+- 握手：服务端经该设备的命令通道派 `stream_open`（带 `service_id` 与登记端点），设备自己拨号并回 `stream_ready`（ok/error）；之后双方以二进制帧互换字节。
+- 设备侧（`internal/deviceaccess/stream.go`）：流绑在打开时的活动会话上——会话被取代、撤销或断开时，其上的流一并结束；每设备并发流上限 16（`maxStreamsPerDevice`）。服务端确认会话没人支持流（没装 stream sender）返回 `ErrUnsupportedCommand`。
+- 连接器侧（`cmd/connector/stream.go`）：收到 `stream_open` 才拨号（只拨服务端给的登记端点），`stream_ready` 后双向泵数据；`stream_close` 或对端断开即关 socket。
+- 已知边界：没有半关闭（一端关就整条断）；目前只有连接器实现了流，桌面/安卓/鸿蒙设备通道尚未接 stream 帧。
+
+## 连接器（`cmd/connector`，五平台可交叉编译）
 
 - 子命令：`pair` / `run` / `status` / `unpair` / `fingerprint`。
-- `run` 主动连 `ws(s)://<server>/api/connections/device/ws`（不在目标网络开入站端口），只处理 `probe` 与 `scan`，不执行任意命令。收到 401 或证书指纹不符立即停止重连并提示重新配对。
+- `run` 主动连 `ws(s)://<server>/api/connections/device/ws`（不在目标网络开入站端口），只处理 `probe`、`scan` 与 `stream_*`（数据面），不执行任意命令。收到 401 或证书指纹不符立即停止重连并提示重新配对。
 - 自签名 HTTPS：`fingerprint --server https://…` 打印服务端叶证书 SHA-256（冒号大写，与设置页「证书指纹（SHA-256）」一致），用户核对后用 `pair --fingerprint` 固定；之后 HTTP 与 WS 握手都按该指纹校验，不符返回 `errFingerprintMismatch`。不给指纹时按系统根证书正常校验（自签名会被拒绝，不静默信任）。`GET /api/config/tls` 的 `fingerprint` 字段就是给这一步核对用的。
 - 平台表（`internal/handler/connection_connector.go` 的 `connectorPlatforms`）是闭合集合：`linux-amd64` / `linux-arm64` / `windows-amd64` / `darwin-amd64` / `darwin-arm64`，每个平台对应固定文件名（`clawbench-connector-<platform>[.exe]`）。
-- 下载：`GET /connector/` 是公开的纯 HTML 页面，`GET /api/connections/connector/release` 只列出**实际存在**的构建及 SHA256（查找固定位置：`{data-dir}/connector/` 或服务端可执行文件同目录），缺失时页面如实说明；`GET /api/connections/connector/download?platform=<枚举之一>` 只发固定文件，不拼路径（表外平台名、磁盘没有的文件、带 `..` 的路径一律 404）。`build.sh` 在 linux/amd64 宿主上交叉编译四个平台（`GOOS/GOARCH` + `CGO_ENABLED=0`），产物在仓库根目录。
+- 下载：`GET /connector/` 是公开的纯 HTML 页面，`GET /api/connections/connector/release` 只列出**实际存在**的构建及 SHA256（查找固定位置：`{data-dir}/connector/` 或服务端可执行文件同目录），缺失时页面如实说明；`GET /api/connections/connector/download?platform=<枚举之一>` 只发固定文件，不拼路径（表外平台名、磁盘没有的文件、带 `..` 的路径一律 404）。`build.sh` 在 linux/amd64 宿主上交叉编译五个平台（`GOOS/GOARCH` + `CGO_ENABLED=0`），产物在仓库根目录。
 
 ## 原生客户端接入
 
@@ -54,7 +62,7 @@
 
 ## 审计
 
-- 被审计的动作：`probe`（`/api/connections/test`）、`scan`（`/api/connections/scan`）、`pair`（`/api/connections/pair`）、`revoke`（`DELETE /api/connections/devices`）、`connect` / `disconnect`（设备命令通道建立/关闭，即设备上线/下线）。动作是闭合集合，未知值直接拒绝而不是入库。
+- 被审计的动作：`probe`（`/api/connections/test`）、`scan`（`/api/connections/scan`）、`pair`（`/api/connections/pair`）、`revoke`（`DELETE /api/connections/devices`）、`connect` / `disconnect`（设备命令通道建立/关闭，即设备上线/下线）、`stream`（`/api/connections/stream` 通过设备打开到已登记服务的数据流）。动作是闭合集合，未知值直接拒绝而不是入库。
 - 每条记录含：动作、操作者（带 `X-ClawBench-MCP-Token` 的记为 `mcp`，浏览器点击记为 `user`，设备自助配对与通道上下线记为 `device`）、设备 ID、服务 ID（若有）、结果（`ok`）、一句详情（探测来源 `via=device|server`、扫描的 `subnet=…; devices=N`、配对的 `kind=…`、上下线的 `kind=…; generation=N` 等）与时间。**不记录任何凭据或连接内容**（测试钉住响应里不含一次性凭据）。
 - 读取：`GET /api/connections/events?limit=N[&device_id=…]`（当前项目行 + `project_id=0` 的安装实例级行，按时间倒序，`limit` 上限 200）。带 `device_id` 时只返回那台设备自己的记录（面板按设备看历史用）；空值等于不过滤。
 - 保留期：`deviceaccess.PruneConnectionEvents(retentionDays)` 删除超过窗口（默认 `ConnectionEventRetentionDays = 365` 天）的行；比较用 SQLite 自己的 `datetime()`，避免 `YYYY-MM-DDTHH:MM:SSZ`（RFC3339 文本）与 `YYYY-MM-DD HH:MM:SS` 混比时 `'T'` 排在 `' '` 之后一整天。服务器 60 秒的 housekeeping 循环每轮调 `deviceaccess.MaybePruneConnectionEvents()`（内部节流：6 小时最多一次）。
@@ -77,7 +85,7 @@
 
 ## 已知未做（不要当成已有）
 
-1. 没有双向 TCP 流：SSH 终端、HTTP 代理、通用本地映射都未实现。数据面只到「探测」。
+1. 双向字节流已实现（`/api/connections/stream`，经指定设备到已登记服务），但没有 SSH 终端、HTTP 代理或通用本地映射；流没有半关闭语义。
 2. 连接器五个平台的构建都能由 `build.sh` 交叉编译出来，但「已发布」取决于部署时把文件放进 `{data-dir}/connector/`（未放则下载页如实显示缺失）；没有图形化的首次证书信任引导；鸿蒙对自签名服务端尚未做参数化指纹 pin（只有系统默认校验）。
 3. 安卓有离线编译 + JVM 单测；鸿蒙只有 Node 静态守卫，未在真机验证；两者都未做真实配对端到端（服务端 + 真实连接器的端到端已验证）。
 4. 审计覆盖探测/扫描/配对/撤销/设备上线/下线，可按设备筛选，并有 365 天保留期清理；但**没有跨设备的批量扫描**（批量登记只在单台设备的扫描结果里生效）。

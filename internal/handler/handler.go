@@ -677,6 +677,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/connections/services", ServeConnectionServices)
 	register("/api/connections/test", ServeConnectionTest)
 	register("/api/connections/scan", ServeConnectionScan)
+	register("/api/connections/stream", ServeConnectionStream)
 	register("/api/connections/events", ServeConnectionEvents)
 	register("/api/connections/pairing-codes", ServeConnectionPairingCode)
 	registerPublic("/api/connections/pair", ServeConnectionPair)
