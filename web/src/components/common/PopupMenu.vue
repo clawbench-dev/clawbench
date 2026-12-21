@@ -51,6 +51,14 @@ const props = defineProps({
    * on outside click / the trigger / Escape only.
    */
   closeOnClick: { type: Boolean, default: true },
+  /**
+   * 是否在右侧预留 10px 的滚动条通道（见 utils/popupMenuPosition.ts 的 `lane`）。
+   * 默认跟随 `appSurface`（能自己滚的菜单就要留通道）。
+   *
+   * 传 `false` 给**短菜单**：只有两项、永远滚不起来的菜单不需要通道，那条
+   * padding 会让菜单项的 hover 底色差 10px 铺不满（用户反馈的「底色没有通栏」）。
+   */
+  scrollbarLane: { type: Boolean, default: undefined },
 })
 
 const emit = defineEmits(['update:show', 'after-leave'])
@@ -107,6 +115,7 @@ function updatePosition() {
     menuItemsCount: props.menuItemsCount,
     anchor: props.anchor,
     scrollable: !props.appSurface,
+    scrollbarLane: props.scrollbarLane,
     containingBlock,
   })
   // Sanity gate: a measured containing block must place the menu INSIDE the
@@ -124,6 +133,7 @@ function updatePosition() {
       menuItemsCount: props.menuItemsCount,
       anchor: props.anchor,
       scrollable: !props.appSurface,
+      scrollbarLane: props.scrollbarLane,
     })
     return
   }

@@ -317,6 +317,7 @@
           :min-width="150"
           :max-height="220"
           :menu-items-count="2"
+          :scrollbar-lane="false"
           @update:show="copyMenuOpen = $event"
         >
           <button

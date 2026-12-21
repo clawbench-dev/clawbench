@@ -166,8 +166,8 @@ describe('computeScale', () => {
 })
 
 describe('snapshot constants', () => {
-  it('reserves a footer band tall enough for logo + name + tagline + credit', () => {
-    // 三层信息（圆形 logo、名称+标语、右侧溯源小字）在 30px 里排不下。
+  it('reserves a footer band tall enough for the logo and product name', () => {
+    // 页脚只剩圆形 logo 与产品名（右对齐），但 30px 里排不开 18px 的圆标。
     expect(FOOTER_HEIGHT).toBeGreaterThan(30)
     expect(FOOTER_HEIGHT).toBeLessThan(60)
   })

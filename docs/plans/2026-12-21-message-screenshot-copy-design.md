@@ -36,7 +36,7 @@
 5. **内联图片**：把 `exportMarkdownHtml.ts:115` 的 `inlineImages`（`/api/fs/raw/` → `/api/file/batch-base64`）抽到 `web/src/utils/inlineMedia.ts`，两处共用。外链 `http(s)` 图片先尝试 `fetch` 成 blob → data URI；跨域被拒就换成一张「图片无法嵌入」占位块（不留空白）。
 6. **拼 SVG 栅格化**：`<svg xmlns><foreignObject width height>…XHTML…</foreignObject></svg>` → Blob URL → `Image` → `canvas.drawImage`。克隆的外层要带 `xmlns="http://www.w3.org/1999/xhtml"`；Blob URL 用完 `revokeObjectURL`。
 7. **倍率与上限**：`scale = min(devicePixelRatio, 2)`；若 `宽*scale` 或 `高*scale` 超过 16384，先把 scale 降到能放下（不低于 1）；再放不下就**明确报错**（toast「这条消息太长，截图放不下」），绝不输出白图。
-8. **画页脚**：在 canvas 上补一条页脚带，写 logo + 产品名。
+8. **画页脚**：在 canvas 上补一条页脚带，右对齐写「圆形 logo + 产品名」（不再有标语与溯源小字）。
 
 模块划分（新增文件）：
 

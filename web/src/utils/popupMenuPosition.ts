@@ -80,6 +80,17 @@ export function computeMenuStyle(
      */
     scrollable?: boolean
     /**
+     * Whether to reserve a 10px lane on the right for the vertical scrollbar
+     * (see the `lane` comment below). Defaults to `scrollable`: a menu that can
+     * scroll needs the lane.
+     *
+     * Pass `false` for a SHORT menu whose items must paint edge to edge — the
+     * lane is unconditional padding, so even a two-item menu that will never
+     * scroll keeps a 10px gap on the right and its hover highlight stops short
+     * of the border ("底色没有通栏").
+     */
+    scrollbarLane?: boolean
+    /**
      * The element's ACTUAL containing block, from
      * `measureFixedContainingBlock` (utils/fixedPosition.ts).
      *
@@ -103,6 +114,7 @@ export function computeMenuStyle(
     viewportHeight = defaultVp.height,
     anchor = 'auto',
     scrollable = true,
+    scrollbarLane,
     containingBlock,
   } = opts
 
@@ -191,7 +203,11 @@ export function computeMenuStyle(
   // `scrollable: false` the root never scrolls (the slot pins a header/footer
   // and scrolls a region of its own), so there is no bar here to dodge and an
   // unconditional pad would just make every app-header dropdown 10px wider.
-  const lane: Record<string, string> = scrollable
+  // A short menu (two items, far below maxHeight) can also opt out with
+  // `scrollbarLane: false`: it will never scroll, and the lane would show up
+  // as a dead 10px strip the item hover highlight stops short of.
+  const wantLane = scrollbarLane ?? scrollable
+  const lane: Record<string, string> = wantLane
     ? { paddingRight: `${SCROLLBAR_LANE_PX}px` }
     : {}
 

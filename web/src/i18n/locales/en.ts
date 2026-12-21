@@ -20,8 +20,6 @@ export default {
     copied: 'Copied',
     copyImage: 'Copy as image',
     copiedImage: 'Image copied',
-    snapshotTagline: 'An AI Workbench, United Across Devices',
-    snapshotCredit: 'Captured from ClawBench',
     imageSaved: 'Image saved',
     imageSavedInsecure: 'This address cannot copy images directly (needs HTTPS or localhost). Saved as a file.',
     imageTooLarge: 'This message is too long to capture as an image',

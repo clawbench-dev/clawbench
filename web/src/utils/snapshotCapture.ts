@@ -310,10 +310,6 @@ export interface SnapshotFooter {
   logoDataUri: string
   /** logo 右边的产品名，例如 `ClawBench`。 */
   label: string
-  /** 品牌名后面的标语（例如「多端一体的 AI 工作台」）。留空则只画名称。 */
-  tagline?: string
-  /** 页脚最右侧的溯源小字（例如「截图自 ClawBench」）。留空则不画。 */
-  credit?: string
 }
 
 export interface CaptureOptions {
@@ -620,19 +616,17 @@ export async function captureElementToPng(el: HTMLElement, opts: CaptureOptions 
 }
 
 /**
- * 底部品牌页脚：细分隔线 + 圆形 logo + 名称 + 标语。
+ * 底部品牌页脚：细分隔线 + 右对齐的「圆形 logo + 产品名」。
  *
- * 版式（从左到右，垂直居中）：
+ * 版式（整块靠右，垂直居中）：
  *
  *   ─────────────────────────────────────────────────────────────
- *   ●  ClawBench · 多端一体的 AI 工作台              截图自 ClawBench
+ *                                      ●  ClawBench
  *
  * - logo 裁成**圆形**（界面里 .share-logo / .header-logo 都是 50% 圆角，
  *   方图直接画会显得比界面上「重」）；
- * - 名称用主题正文色、稍粗；标语跟在后面、更淡一档 —— 两层信息靠颜色深浅
- *   与字号区分，不用分隔符堆砌；
- * - 最右边是「截图自 ClawBench」的溯源小字（右对齐），只做归属说明，
- *   与左边的品牌块拉开距离，读起来不抢。
+ * - 名称用主题正文色、稍粗；
+ * - 整块从右往左量宽度再落笔 —— 只留 logo 与产品名，不再有标语和溯源小字。
  */
 async function drawFooter(
   ctx: CanvasRenderingContext2D,
@@ -643,10 +637,8 @@ async function drawFooter(
   scale: number,
 ): Promise<void> {
   const rootStyle = getComputedStyle(document.documentElement)
-  const muted = rootStyle.getPropertyValue('--text-muted').trim() || '#888888'
   const border = rootStyle.getPropertyValue('--border-color').trim() || '#dddddd'
   const textColor = rootStyle.getPropertyValue('--text-primary').trim() || '#222222'
-  const secondary = rootStyle.getPropertyValue('--text-secondary').trim() || muted
 
   ctx.fillStyle = border
   ctx.fillRect(0, topPx, widthPx, 1)
@@ -656,54 +648,34 @@ async function drawFooter(
   const gap = Math.round(8 * scale)
   const midY = topPx + footerPx / 2
 
-  // ── 圆形 logo ──
-  let logoDrawn = false
+  const fontStack = `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif`
+  const nameFont = `600 ${Math.round(12.5 * scale)}px ${fontStack}`
+
+  ctx.textBaseline = 'middle'
+  ctx.font = nameFont
+  const labelW = ctx.measureText(footer.label).width
+  // 先量出整块宽度：名称 + 间隔 + logo，右边缘贴着 pad。
+  const labelX = widthPx - pad - labelW
+  const logoX = labelX - gap - logoSize
+
+  // ── 圆形 logo（在名称左边） ──
   try {
     const logo = await loadImage(footer.logoDataUri)
     ctx.save()
     ctx.beginPath()
-    ctx.arc(pad + logoSize / 2, midY, logoSize / 2, 0, Math.PI * 2)
+    ctx.arc(logoX + logoSize / 2, midY, logoSize / 2, 0, Math.PI * 2)
     ctx.closePath()
     ctx.clip()
-    ctx.drawImage(logo, pad, midY - logoSize / 2, logoSize, logoSize)
+    ctx.drawImage(logo, logoX, midY - logoSize / 2, logoSize, logoSize)
     ctx.restore()
-    logoDrawn = true
   } catch {
     // logo 取不到就不画，文字照常。
   }
 
-  const fontStack = `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif`
-  const nameFont = `600 ${Math.round(12.5 * scale)}px ${fontStack}`
-  const taglineFont = `${Math.round(11.5 * scale)}px ${fontStack}`
-  const creditFont = `${Math.round(11 * scale)}px ${fontStack}`
-
-  let cursorX = pad + (logoDrawn ? logoSize + gap : 0)
-  ctx.textBaseline = 'middle'
-
-  // ── 品牌名（第一层：正文色、稍粗） ──
+  // ── 产品名（右对齐，右边缘贴着 pad） ──
   ctx.font = nameFont
   ctx.fillStyle = textColor
-  ctx.fillText(footer.label, cursorX, midY)
-  cursorX += ctx.measureText(footer.label).width
-
-  // ── 标语（第二层：更淡一档，前面留一个间隔点） ──
-  if (footer.tagline) {
-    const dotGap = Math.round(7 * scale)
-    ctx.font = taglineFont
-    ctx.fillStyle = secondary
-    const dotX = cursorX + dotGap
-    ctx.fillText('·', dotX, midY)
-    const tagX = dotX + ctx.measureText('·').width + dotGap
-    ctx.fillText(footer.tagline, tagX, midY)
-  }
-
-  // ── 右侧溯源小字（右对齐，更淡） ──
-  if (footer.credit) {
-    ctx.font = creditFont
-    ctx.fillStyle = muted
-    const creditW = ctx.measureText(footer.credit).width
-    ctx.fillText(footer.credit, widthPx - pad - creditW, midY)
-  }
+  ctx.fillText(footer.label, labelX, midY)
 }
 
 function canvasToPng(canvas: HTMLCanvasElement): Promise<Blob> {

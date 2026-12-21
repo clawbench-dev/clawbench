@@ -42,8 +42,6 @@ export function copyElementAsImage(el: Element, kind: SnapshotKind): Promise<Ima
     footer: {
       logoDataUri,
       label: 'ClawBench',
-      tagline: gt('common.snapshotTagline'),
-      credit: gt('common.snapshotCredit'),
     },
     imagePlaceholder: gt('common.imageUnavailable'),
   }).then((r) => r.blob)

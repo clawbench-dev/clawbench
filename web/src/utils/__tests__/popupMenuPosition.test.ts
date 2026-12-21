@@ -327,6 +327,25 @@ describe('computeMenuStyle', () => {
       expect(style.paddingRight).toBeUndefined()
     })
 
+    // 短菜单（两项、永远滚不起来）也可以单独关掉通道：那条 padding 会让菜单项
+    // 的 hover 底色差 10px 铺不满（用户反馈的「底色没有通栏」）。此时根节点**仍然
+    // 自己滚**（overflowY 还在），只是不预留通道。
+    it('omits the lane when a short menu opts out (scrollbarLane=false)', () => {
+      const style = computeMenuStyle(mockRect({ top: 400, bottom: 440, left: 100, right: 140 }), {
+        viewportWidth: 1024, viewportHeight: 768, scrollbarLane: false,
+      })
+      expect(style.paddingRight).toBeUndefined()
+      // The menu is still scrollable — only the reserved strip is gone.
+      expect(style.overflowY).toBe('auto')
+    })
+
+    it('keeps the lane when scrollbarLane is not passed (default follows scrollable)', () => {
+      const style = computeMenuStyle(mockRect({ top: 400, bottom: 440, left: 100, right: 140 }), {
+        viewportWidth: 1024, viewportHeight: 768,
+      })
+      expect(style.paddingRight).toBe('10px')
+    })
+
     // The lane is padding on a border-box, so it eats the width available to
     // the slot. The cap therefore has to include it — otherwise a 220px menu
     // keeps only 210px for content and right-aligned values get clipped (the

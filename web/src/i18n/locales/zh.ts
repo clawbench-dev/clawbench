@@ -20,8 +20,6 @@ export default {
     copied: '已复制',
     copyImage: '复制为截图',
     copiedImage: '已复制图片',
-    snapshotTagline: '多端一体的 AI 工作台',
-    snapshotCredit: '截图自 ClawBench',
     imageSaved: '图片已保存',
     imageSavedInsecure: '当前地址不能直接复制图片（需要 HTTPS 或 localhost），已保存为图片',
     imageTooLarge: '这条消息太长，截图放不下',
