@@ -3248,6 +3248,14 @@ onUnmounted(() => {
      category reads in colour and in shape. */
   color: var(--tool-ink);
   font-size: var(--font-size-xs);
+  /* A long name (MCP wire names, sub-agent types, task titles) must stay on
+     one line: without nowrap it wrapped and made the pill two lines tall, and
+     without min-width: 0 the flex item refused to shrink below its text, so
+     the ellipsis never fired and the tail icons got pushed out of the row. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-tool-call .tool-summary {
@@ -4063,7 +4071,12 @@ onUnmounted(() => {
   font-weight: var(--font-weight-semibold);
   color: var(--tool-accent);
   font-size: var(--font-size-xs);
-  flex-shrink: 0;
+  /* Same one-line rule as the pill: the card strip's title is the tool name
+     too, so a long one wrapped here as well. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .content-blocks .tool-detail.chat-inline-card .chat-card-strip .tool-summary {
