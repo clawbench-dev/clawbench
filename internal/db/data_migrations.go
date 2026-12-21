@@ -78,10 +78,18 @@ var dataMigrationNames = func() []string {
 }()
 
 // runDataMigrations 按 dataMigrations 的顺序跑完所有具名数据迁移。
-func runDataMigrations() {
+//
+// 返回 false 表示**至少有一条没跑完**（run 返回 false，未记账，下次启动重试）。
+// 调用方必须据此决定能不能继续做破坏性收尾（dropRetiredColumns）：列被删掉
+// 而数据还没搬走，就是不可恢复的丢失。
+func runDataMigrations() bool {
+	all := true
 	for _, m := range dataMigrations {
-		runOnce(m.name, m.run)
+		if !runOnce(m.name, m.run) {
+			all = false
+		}
 	}
+	return all
 }
 
 // shapeMigrations 是「按结构探针驱动」的那批迁移的索引——它们**不记账**：

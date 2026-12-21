@@ -193,7 +193,7 @@ func TestRefreshAgentModels(t *testing.T) {
 		switch {
 		case method == http.MethodGet && path == "/api/agents":
 			return agentListPayload()
-		case method == http.MethodPost && path == "/api/agents/codebuddy/refresh-models":
+		case method == http.MethodPost && path == "/api/harnesses/codebuddy/refresh-models":
 			return map[string]any{"models": []any{
 				map[string]any{"id": "gpt-5"}, map[string]any{"id": "claude-4"},
 			}}

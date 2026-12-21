@@ -809,37 +809,6 @@ func serveAgentsDuplicate(w http.ResponseWriter, r *http.Request, sourceID, name
 	writeJSON(w, http.StatusOK, clone)
 }
 
-// serveAgentsRescan handles POST /api/agents/rescan — re-runs the agent refresh
-// pipeline (detect CLIs → discover models → persist → reload memory).
-// This brings back any auto-detected agents that were accidentally deleted.
-func serveAgentsRescan(w http.ResponseWriter, r *http.Request) {
-	configMutex.Lock()
-	defer configMutex.Unlock()
-
-	// A rescan is an explicit user action, so bypass the discovery cache and
-	// re-probe every backend.
-	model.InvalidateAllDiscoveredModels()
-	if _, err := model.RefreshAgents(store.WriteDB(), model.RefreshOptions{}); err != nil {
-		slog.Error("agent rescan failed", "error", err)
-		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
-		return
-	}
-
-	// Return the current agent list (same shape as GET /api/agents), scoped to
-	// the caller's project. Without the same filter GET applies, rescan would
-	// leak every project-scoped agent (and a possibly-scoped default) to any
-	// caller — including the /cb-agent command, which is told GET only returns
-	// the current project's agents.
-	projectPath := middleware.GetProjectFromCookie(r)
-	agents := visibleAgentsInProject(model.GetAgentList(), projectPath)
-	defaultAgent := visibleDefaultAgent(model.GetDefaultAgentID(), agents, projectPath)
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"agents":       agents,
-		"defaultAgent": defaultAgent,
-	})
-}
-
 func serveAgentsDelete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID string `json:"id"`
@@ -1785,8 +1754,13 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		// A different command means a different agent program: what the old one
 		// reported (models, modes, commands) describes something that is no
 		// longer installed here, and "already asked" must not stop the new one
-		// from being asked. Same treatment as a backend switch.
+		// from being asked. Same treatment as a backend switch — and the
+		// harness's persisted snapshot goes with it (it is the harness's row
+		// now, not the agent's).
 		resetAgentRuntimeState(agentID)
+		if err := agentstore.ClearHarnessSnapshot(agentID); err != nil {
+			slog.Warn("failed to clear harness snapshot", "agent", agentID, "error", err)
+		}
 		slog.Info("closed ACP connections", "agent", agentID, "reason", "acp command changed")
 	}
 
@@ -1810,152 +1784,6 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 // the AI model itself at inference time.
 func containsPromptOverride(prompt string) bool {
 	return model.PromptLooksLikeOverride(prompt)
-}
-
-// ServeAgentRefreshModels handles POST /api/agents/{id}/refresh-models — triggers a
-// re-discovery of everything the agent offers (models, thinking levels, modes and
-// slash commands) and returns the updated model list.
-//
-// An ACP agent is refreshed by asking the AGENT itself: it is the only
-// authority for its own model list, thinking levels, modes and commands —
-// those arrive in its session/new response and in the available_commands_update
-// it pushes right after. The probe creates a throwaway session and deletes it
-// again (see ai.ProbeACPState).
-//
-// An in-process backend (the built-in agent) has no ACP connection, so it is
-// refreshed through its own ModelSource when it declares one. The built-in
-// agent declares none, which is why its refresh returns an empty list.
-//
-// The ACP branch deliberately does NOT fall back to local discovery when the
-// probe fails: that list is a guess for an agent running over ACP (ACP has no
-// client-side default-model concept), and reporting it as runnable is exactly
-// the bug the empty-list gate below exists to prevent. A failed probe is
-// reported as a failure.
-//
-// The response carries the same shape GET /api/agents reports: `models` is the
-// list resolved against the ACP models (ACP membership wins). Returning the raw
-// discovered list as `models` made a refresh silently replace an
-// ACP-authoritative list with models the running agent cannot actually execute.
-func ServeAgentRefreshModels(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
-		return
-	}
-
-	// Extract agent ID from path: /api/agents/{id}/refresh-models
-	path := strings.TrimPrefix(r.URL.Path, "/api/agents/")
-	agentID := strings.TrimSuffix(path, "/refresh-models")
-
-	if !isValidAgentID(agentID) {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
-		return
-	}
-
-	configMutex.Lock()
-	agent := model.GetAgent(agentID)
-	configMutex.Unlock()
-	if agent == nil {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
-		return
-	}
-
-	// Snapshot the agent: the probe runs a real process (seconds), and the
-	// shared pointer may be replaced by a concurrent refresh/reload meanwhile.
-	snapshot := *agent
-
-	// ACP: probe the agent itself. Held outside configMutex on purpose — the
-	// probe spawns a process and waits on RPCs; holding the config lock for that
-	// would stall every /api/agents read for the duration.
-	if agentUsesACP(&snapshot) {
-		refreshViaACPProbe(w, r, &snapshot)
-		return
-	}
-
-	// The in-process (built-in) agent: its list is derived from the provider
-	// binding, not discovered from a CLI, so it never reaches the discovery path
-	// below — that path would answer ModelDiscoveryNotSupported for it.
-	if respondWithBuiltinModels(w, r, &snapshot) {
-		return
-	}
-
-	configMutex.Lock()
-	defer configMutex.Unlock()
-
-	var models []model.AgentModel
-	canDiscover := model.HasModelSource(agent.Backend)
-
-	if canDiscover {
-		// A manual refresh must reflect the CLI's current state, not a cached
-		// answer from startup, so drop the cached entry first.
-		model.InvalidateDiscoveredModels(agent.Backend)
-		models, _ = model.DiscoverWithDetail(agent.Backend)
-	}
-
-	if len(models) == 0 {
-		// No discovery method available at all
-		if !canDiscover {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "ModelDiscoveryNotSupported")
-			return
-		}
-		// Discovery method available but returned nothing — check for specific errors
-		spec := model.FindSpecByBackend(agent.Backend)
-		if spec != nil {
-			if err := model.CheckCLIExistsErr(spec.DefaultCmd); err != nil {
-				slog.Warn("model refresh failed: CLI not available", "agent", agentID, "backend", agent.Backend, "cmd", spec.DefaultCmd, "error", err)
-				writeLocalizedErrorf(w, r, http.StatusNotFound, "CLINotFound")
-				return
-			}
-		}
-		_, reason := model.DiscoverWithDetail(agent.Backend)
-		slog.Warn("model refresh returned no models", "agent", agentID, "backend", agent.Backend, "reason", reason)
-		var detail map[string]any
-		if reason != "" {
-			detail = map[string]any{"detail": reason}
-		}
-		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "ModelDiscoveryFailed", detail)
-		return
-	}
-
-	// The model list belongs to the HARNESS the agent runs on, so the refresh
-	// writes that row (and the in-memory harness) — not the agent. The harness
-	// goes FIRST: UpdateAgent publishes a copy whose Models/ModelsAutoDetected
-	// are DERIVED from the harness row (applyBackendDerived), so updating the
-	// agent first would have its new list overwritten by the stale harness.
-	if agent.HarnessID != "" {
-		if updatedHarness := model.UpdateHarness(agent.HarnessID, func(h *model.Harness) {
-			h.Models = models
-			h.ModelsAutoDetected = true
-		}); updatedHarness != nil {
-			if err := model.SaveHarness(store.WriteDB(), updatedHarness); err != nil {
-				slog.Warn("failed to persist model refresh to DB", "agent", agentID, "harness", agent.HarnessID, "error", err)
-			}
-		}
-	}
-
-	updated := model.UpdateAgent(agentID, func(a *model.Agent) {
-		a.Models = models
-		a.ModelsAutoDetected = true
-	})
-	if updated == nil {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
-		return
-	}
-	agent = updated
-
-	// Resolve against the cached ACP models, if any, exactly like GET /api/agents
-	// does. See resolveRefreshedModels for the gate applied on top.
-	// Resolve against the RUNTIME registry, not the agent row: agent.Models was
-	// just overwritten with the discovered list, so a membership check that
-	// read it would find every discovered model "supported" and answer with the
-	// raw list — exactly the bug this resolution exists to prevent.
-	resolved := resolveRefreshedModels(updated, models)
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		// Prices must be attached on BOTH refresh paths: the client writes these
-		// lists straight onto the agent, so a refresh that omitted them would
-		// wipe every price tag until the next /api/agents fetch.
-		"models": model.WithPrices(resolved),
-	})
 }
 
 // agentUsesACP reports whether a refresh should ask the agent over ACP. Every

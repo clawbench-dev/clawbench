@@ -380,17 +380,27 @@ func orJSON(v, fallback string) string {
 	return v
 }
 
-// NewCustomHarnessID mints an id for a user-defined harness:
-// "custom-acp-<8 hex>". Same shape as an agent copy id, and for the same
-// reason: the suffix is random so two creations in the same millisecond cannot
-// collide.
-func NewCustomHarnessID() string {
+// NewHarnessID mints an id for a user-created harness instance:
+// "<vendor>-<8 hex>". Same shape as an agent copy id, and for the same reason:
+// the suffix is random so two creations in the same millisecond cannot collide.
+//
+// The vendor is in the id so a log line or a URL says what kind of instance it
+// is (a scanned default is just the vendor id, a user-created one carries the
+// suffix).
+func NewHarnessID(vendor string) string {
+	if vendor == "" {
+		vendor = CustomACPBackend
+	}
 	b := make([]byte, 4)
 	if _, err := rand.Read(b); err != nil {
 		panic("harness id: crypto/rand.Read failed: " + err.Error())
 	}
-	return CustomACPBackend + "-" + hex.EncodeToString(b)
+	return vendor + "-" + hex.EncodeToString(b)
 }
+
+// NewCustomHarnessID mints an id for a user-defined custom-ACP harness. Kept
+// as a named shorthand for the custom-ACP call sites.
+func NewCustomHarnessID() string { return NewHarnessID(CustomACPBackend) }
 
 // NewHarnessForSpec builds the default harness row a vendor gets when it is
 // first scanned: id = the vendor id, the vendor spec supplies name, specialty

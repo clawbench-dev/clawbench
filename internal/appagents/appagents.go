@@ -217,18 +217,18 @@ func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, sk
 	policy.Allow = append([]string(nil), manifestTools.Allow...)
 	policy = policy.Normalized()
 
+	// The app agent runs on the SAME HARNESS as the default agent (design #15):
+	// the vendor, ACP command, model list and capability snapshot are that
+	// harness row's, not the agent's. Only the persona and the app's grants are
+	// set here; everything AI-side is derived from the harness at load time.
 	agent := &model.Agent{
 		ID:                      id,
 		Name:                    a.Name,
 		Specialty:               a.Description,
-		Backend:                 def.Backend,
-		AcpCommand:              def.AcpCommand,
+		HarnessID:               def.HarnessID,
 		ProviderID:              def.ProviderID,
-		Models:                  append([]model.AgentModel(nil), def.Models...),
-		ModelsAutoDetected:      def.ModelsAutoDetected,
 		PreferredModel:          def.PreferredModel,
 		ThinkingEffort:          def.ThinkingEffort,
-		ThinkingEffortLevels:    append([]string(nil), def.ThinkingEffortLevels...),
 		PreferredThinkingEffort: def.PreferredThinkingEffort,
 		AutoApprove:             def.AutoApprove,
 		CustomSystemPrompt:      prompt,
@@ -248,7 +248,7 @@ func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, sk
 	// AddAgent recomputes the backend-derived fields (including the composed
 	// prompt) before publishing, so nothing has to be assigned here.
 	model.AddAgent(agent)
-	slog.Info("app agent created", "agent", agent.ID, "app", m.ID, "backend", agent.Backend)
+	slog.Info("app agent created", "agent", agent.ID, "app", m.ID, "harness", agent.HarnessID)
 	return nil
 }
 

@@ -630,6 +630,48 @@ func ClearAgentACPInitialized(id string) error {
 	if err != nil {
 		return fmt.Errorf("clear harness acp_initialized: %w", err)
 	}
+	// The in-memory harness carries the same flag (the agent's copy is derived
+	// from it on every publish).
+	model.UpdateHarness(harnessID, func(h *model.Harness) {
+		h.ACPInitialized = false
+	})
+	return nil
+}
+
+// ClearHarnessSnapshot wipes the capability snapshot of the harness an agent
+// runs on: the reported model list, modes, thinking levels, commands and the
+// ACP probe bits.
+//
+// Called when the harness's spawn command changed: what the OLD program reported
+// describes something that is no longer installed, and keeping it would show the
+// previous AI's model list under the new command. The ACP registry cache is
+// cleared separately (ai.AgentCapabilityRegistry.Forget).
+func ClearHarnessSnapshot(agentID string) error {
+	harnessID := harnessIDForAgent(agentID)
+	if harnessID == "" {
+		return nil
+	}
+	if _, err := store.WriteExec(`
+		UPDATE harnesses SET
+			models = '[]', models_auto_detected = 0, thinking_effort_levels = '[]',
+			acp_available_modes = '[]', acp_thinking_efforts_by_model = '{}',
+			acp_available_commands = '[]', acp_available_models = '[]',
+			acp_config_options = '', acp_extra_config_options = '{}',
+			acp_mcp_http = 0, acp_mcp_sse = 0,
+			acp_load_session = 0, acp_list_sessions = 0,
+			acp_delete_session_probed = 0, acp_delete_session_confirmed = 0,
+			acp_fork_session_probed = 0, acp_fork_session_confirmed = 0,
+			acp_initialized = 0,
+			updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?`, harnessID); err != nil {
+		return fmt.Errorf("clear harness snapshot: %w", err)
+	}
+	model.UpdateHarness(harnessID, func(h *model.Harness) {
+		h.Models = nil
+		h.ModelsAutoDetected = false
+		h.ThinkingEffortLevels = nil
+		h.ACPInitialized = false
+	})
 	return nil
 }
 
@@ -823,6 +865,12 @@ func applyAcpCommandPatch(id string, patch AgentPatch) error {
 	); err != nil {
 		return fmt.Errorf("patch harness acp_command: %w", err)
 	}
+	// The in-memory harness must follow: agent.AcpCommand is DERIVED from it on
+	// every publish (applyBackendDerived), so leaving the cached row stale would
+	// have the caller's own update reverted a moment later.
+	model.UpdateHarness(harnessID, func(h *model.Harness) {
+		h.AcpCommand = *patch.AcpCommand
+	})
 	return nil
 }
 

@@ -115,6 +115,7 @@ func agentListPayload() map[string]any {
 		"agents": []any{
 			map[string]any{
 				"id": "codebuddy", "name": "CodeBuddy", "backend": "codebuddy",
+				"harnessId": "codebuddy",
 				"transport": "acp-stdio", "acpCommand": "codebuddy --acp",
 				"preferredModel": "gpt-5",
 				"models":         []any{map[string]any{"id": "gpt-5"}, map[string]any{"id": "claude-4"}},
@@ -127,6 +128,7 @@ func agentListPayload() map[string]any {
 			},
 			map[string]any{
 				"id": "mine", "name": "My Trae", "backend": "custom-acp",
+				"harnessId": "custom-acp-1",
 				"transport": "acp-stdio", "acpCommand": "trae acp",
 				"models":   []any{},
 				"disabled": true,

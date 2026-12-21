@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,9 +34,15 @@ func withBuiltinAgent(t *testing.T, providerModels []string, preferred string) *
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
 	pid := providerID
+	// The refresh endpoint is per HARNESS now, so the fixture agent needs one.
+	harnessID := "h-builtin-" + t.Name()
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+		ID: harnessID, Vendor: "builtin", Name: "ClawBench Agent", Detected: true,
+	}))
+	model.AddHarness(&model.Harness{ID: harnessID, Vendor: "builtin", Name: "ClawBench Agent", Detected: true})
 	agent := &model.Agent{
 		ID: "builtin-refresh-" + t.Name(), Name: "ClawBench Agent",
-		Backend: "builtin", BuiltinBackend: true,
+		HarnessID: harnessID, Backend: "builtin", BuiltinBackend: true,
 		ProviderID: &pid, PreferredModel: preferred,
 	}
 	if model.Agents == nil {
@@ -112,9 +119,9 @@ func TestAgentRefreshModels_BuiltinAgentAnswersFromItsProvider(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 	agent := withBuiltinAgent(t, []string{"profile-model", "other-model"}, "profile-model")
 
-	req := newRequest(t, http.MethodPost, "/api/agents/"+agent.ID+"/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/"+agent.HarnessID+"/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 
 	var resp struct {
@@ -131,13 +138,18 @@ func TestAgentRefreshModels_BuiltinAgentAnswersFromItsProvider(t *testing.T) {
 func TestAgentRefreshModels_BuiltinAgentWithoutProviderIsRejected(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	agent := &model.Agent{ID: "builtin-unbound-" + t.Name(), Backend: "builtin", BuiltinBackend: true}
+	harnessID := "h-builtin-unbound-" + t.Name()
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+		ID: harnessID, Vendor: "builtin", Name: "ClawBench Agent", Detected: true,
+	}))
+	model.AddHarness(&model.Harness{ID: harnessID, Vendor: "builtin", Name: "ClawBench Agent", Detected: true})
+	agent := &model.Agent{ID: "builtin-unbound-" + t.Name(), HarnessID: harnessID, Backend: "builtin", BuiltinBackend: true}
 	model.Agents[agent.ID] = agent
-	t.Cleanup(func() { delete(model.Agents, agent.ID) })
+	t.Cleanup(func() { delete(model.Agents, agent.ID); model.DeleteHarness(harnessID) })
 
-	req := newRequest(t, http.MethodPost, "/api/agents/"+agent.ID+"/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/"+harnessID+"/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 

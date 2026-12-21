@@ -407,10 +407,11 @@ async function loadBackends() {
     ])
     if (harnessResp.ok) {
       const data = await harnessResp.json() as {
-        harnesses?: Array<{ id: string; vendor: string; detected: boolean; agentCount?: number; defaultAgentId?: string }>
+        harnesses?: Array<{ id: string; vendor: string; name?: string; detected: boolean; agentCount?: number; defaultAgentId?: string }>
       }
       const detected = new Set<string>()
       const byVendor = new Map<string, { id: string; agentCount: number; defaultAgentId?: string }>()
+      let builtinName = ''
       for (const h of data.harnesses || []) {
         if (!h.vendor) continue
         // One vendor can have several harnesses; the card is per vendor, so the
@@ -420,6 +421,9 @@ async function loadBackends() {
           byVendor.set(h.vendor, { id: h.id, agentCount: h.agentCount ?? 0, defaultAgentId: h.defaultAgentId })
         }
         if (h.detected) detected.add(h.vendor)
+        // The built-in card is synthesised (it is not in the installable
+        // catalogue) and needs the harness's own display name.
+        if (h.vendor === BUILTIN_BACKEND && h.name) builtinName = h.name
       }
       detectedBackends.value = detected
       harnessByVendor = byVendor
@@ -434,7 +438,7 @@ async function loadBackends() {
         backends.value = [
           {
             id: BUILTIN_BACKEND,
-            name: byVendor.get(BUILTIN_BACKEND)?.id || 'ClawBench Agent',
+            name: builtinName || 'ClawBench Agent',
             specialty: '',
             default_cmd: '',
           },

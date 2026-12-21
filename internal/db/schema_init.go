@@ -172,15 +172,20 @@ func markMigrationApplied(name string) {
 // runOnce 只在 name 未记账时执行 fn。fn 返回 true 表示「本轮已完成」——包括
 // 「没有需要转换的行」和「扫描循环正常跑完但留下了按设计无法转换的行」两种
 // 情况。返回 false 表示硬失败（查询/事务错误），此时不记账，下次启动重试。
-func runOnce(name string, fn func() bool) {
+// runOnce 跑一条按名字记账的迁移，返回「这条已经完成」。
+//
+// 已经记过账的算完成；fn 返回 true 才记账；返回 false 表示没跑完（不记账，
+// 下次启动重试）。调用方据此决定能不能继续做破坏性的收尾动作。
+func runOnce(name string, fn func() bool) bool {
 	if isMigrationApplied(name) {
-		return
+		return true
 	}
 	if fn() {
 		markMigrationApplied(name)
-		return
+		return true
 	}
 	slog.Warn("migration did not complete; will retry on next start", "name", name)
+	return false
 }
 
 // ResetSchemaMigrationsForTest 清空台账，让测试能重新走迁移路径。
@@ -2290,56 +2295,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: add the ACP command column to the agents table.
-	var hasACPCommand int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_command'").Scan(&hasACPCommand)
-	if hasACPCommand == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_command TEXT NOT NULL DEFAULT ''"); err != nil {
-			return fmt.Errorf("failed to add acp_command column: %w", err)
-		}
-	}
-
-	// Migrate: add ACP capability columns to agents table for persistent storage
-	// of agent-level mode/thinking/commands/config state.
-	var hasACPMods int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_available_modes'").Scan(&hasACPMods)
-	if hasACPMods == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_modes TEXT NOT NULL DEFAULT '[]'"); err != nil {
-			return fmt.Errorf("failed to add acp_available_modes column: %w", err)
-		}
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_commands TEXT NOT NULL DEFAULT '[]'"); err != nil {
-			return fmt.Errorf("failed to add acp_available_commands column: %w", err)
-		}
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_config_options TEXT NOT NULL DEFAULT ''"); err != nil {
-			return fmt.Errorf("failed to add acp_config_options column: %w", err)
-		}
-	}
-
-	// Migrate: per-model thinking-effort levels (issue #637). Some agents
-	// (OpenCode) advertise a different level set for each model, so a single
-	// agent-level list cannot answer for a session — it only remembers whichever
-	// model reported last. Keyed by model id, the same model looks identical in
-	// every session and entry point. No data migration is possible: the retired
-	// agent-level column did not record which model its list came from.
-	var hasEffortByModelLevels int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_thinking_efforts_by_model'").Scan(&hasEffortByModelLevels)
-	if hasEffortByModelLevels == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}'"); err != nil {
-			return fmt.Errorf("failed to add acp_thinking_efforts_by_model column to agents: %w", err)
-		}
-	}
-
-	// Migrate: per-model generic config option lists (issue #746). The column is
-	// in dbschema.AgentDDL for fresh installs; existing data dirs need the ALTER, without
-	// which both the registry's UPDATE and its SELECT fail on every agent.
-	var hasExtraConfigOptions int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_extra_config_options'").Scan(&hasExtraConfigOptions)
-	if hasExtraConfigOptions == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_extra_config_options TEXT NOT NULL DEFAULT '{}'"); err != nil {
-			return fmt.Errorf("failed to add acp_extra_config_options column to agents: %w", err)
-		}
-	}
-
 	// Migrate: per-model agent-config-option picks (issue #746). Keyed by model
 	// because the option LIST is model-scoped, so a pick made under one model
 	// must not leak to another.
@@ -2348,41 +2303,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if hasPreferredConfigOptions == 0 {
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN preferred_config_options TEXT NOT NULL DEFAULT '{}'"); err != nil {
 			return fmt.Errorf("failed to add preferred_config_options column to agents: %w", err)
-		}
-	}
-
-	// Migrate: add the ACP-reported model list column. Without it the ACP model
-	// list lives only in memory, so an agent's selectable models change across a
-	// restart (CLI list before the first ACP session, ACP list after) until a new
-	// session repopulates the registry.
-	var hasACPModels int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_available_models'").Scan(&hasACPModels)
-	if hasACPModels == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_models TEXT NOT NULL DEFAULT '[]'"); err != nil {
-			return fmt.Errorf("failed to add acp_available_models column: %w", err)
-		}
-	}
-
-	// Migrate: whether the runtime has ever answered a capability probe. This is
-	// the persisted "already set up?" answer, replacing an in-memory map that
-	// reset on every restart and re-locked agents that had already answered.
-	var hasACPInitialized int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_initialized'").Scan(&hasACPInitialized)
-	if hasACPInitialized == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_initialized INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return fmt.Errorf("failed to add acp_initialized column: %w", err)
-		}
-	}
-
-	// Migrate: add ACP LoadSession/ListSessions capability columns to agents table.
-	var hasLoadSessionCol int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_load_session'").Scan(&hasLoadSessionCol)
-	if hasLoadSessionCol == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_load_session BOOLEAN NOT NULL DEFAULT false"); err != nil {
-			return fmt.Errorf("failed to add acp_load_session column: %w", err)
-		}
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_list_sessions BOOLEAN NOT NULL DEFAULT false"); err != nil {
-			return fmt.Errorf("failed to add acp_list_sessions column: %w", err)
 		}
 	}
 
@@ -2502,52 +2422,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if hasAgentProviderID == 0 {
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN provider_id INTEGER DEFAULT NULL"); err != nil {
 			return fmt.Errorf("failed to add provider_id column to agents: %w", err)
-		}
-	}
-
-	// Migrate: persist the agent's advertised MCP transports alongside the other
-	// capability columns. Without these, http/sse would be re-learned from
-	// scratch on every restart and the first session after a restart would send
-	// only stdio (capability unknown) even though the agent supports more.
-	for _, col := range []string{"acp_mcp_http", "acp_mcp_sse"} {
-		var has int
-		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col).Scan(&has)
-		if has == 0 {
-			if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN " + col + " BOOLEAN NOT NULL DEFAULT false"); err != nil {
-				return fmt.Errorf("failed to add %s column to agents: %w", col, err)
-			}
-		}
-	}
-
-	// Migrate: persist the probe result for session/delete (issue #707). Some
-	// agents (CodeBuddy) implement it without advertising the capability, so the
-	// Initialize advertisement cannot answer it; the probed flag records what one
-	// real request taught us and is what the permanent-delete path gates on.
-	// "probed" is stored separately so a probe that could not reach the agent
-	// never masquerades as "the method is unavailable".
-	for _, col := range []string{"acp_delete_session_probed", "acp_delete_session_confirmed"} {
-		var has int
-		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col).Scan(&has)
-		if has == 0 {
-			if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN " + col + " BOOLEAN NOT NULL DEFAULT false"); err != nil {
-				return fmt.Errorf("failed to add %s column to agents: %w", col, err)
-			}
-		}
-	}
-
-	// Migrate: persist the probe result for session/fork. sessionCapabilities.fork
-	// is an UNSTABLE field that agents omit while implementing the method (and
-	// sometimes advertise without implementing it), so the advertisement alone
-	// cannot answer it. The answer is cached per AGENT, so it must survive a
-	// restart — otherwise every launch re-probes and the cost-aware callers see
-	// "unknown" until the first session runs.
-	for _, col := range []string{"acp_fork_session_probed", "acp_fork_session_confirmed"} {
-		var has int
-		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col).Scan(&has)
-		if has == 0 {
-			if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN " + col + " BOOLEAN NOT NULL DEFAULT false"); err != nil {
-				return fmt.Errorf("failed to add %s column to agents: %w", col, err)
-			}
 		}
 	}
 
@@ -2771,7 +2645,14 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	}
 
 	// 全部按名字记账的数据转换迁移：名单与先后顺序统一写在 data_migrations.go。
-	runDataMigrations()
+	// 返回 false 表示有条迁移没跑完（runOnce 已经记了日志、不记账、下次重试）。
+	// 这种情况下**不能**再往下走 dropRetiredColumns：它删的是「迁移已经把数据
+	// 搬走」的那些列，迁移失败时数据还在列里，删掉就是永久丢失（而且删完下次
+	// 启动就再也看不出要迁移，等于静默放弃）。
+	if !runDataMigrations() {
+		slog.Warn("data migrations did not complete; skipping retired-column drop so no data is lost")
+		return nil
+	}
 
 	// Migrate: drop columns nothing reads or writes any more. Runs last: every
 	// earlier migration (and the title_source backfill) may still touch them.

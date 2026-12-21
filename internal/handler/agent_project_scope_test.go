@@ -345,50 +345,24 @@ func TestServeAgentsRescanIsGone(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code, "rescanning is a harness action now")
 }
 
-// TestHarnessesRescan_FiltersByProjectScope verifies POST /api/harnesses/rescan
-// returns the same project-filtered agent list GET /api/agents does (the old
-// /api/agents/rescan used to leak every scoped agent).
-func TestHarnessesRescan_FiltersByProjectScope(t *testing.T) {
+// TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgents pins what a scan does
+// now: it re-probes every vendor CLI and reports the HARNESS list. It does NOT
+// create agents (the old /api/agents/rescan did, and that endpoint is gone).
+func TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgents(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	projA := "/tmp/agent-rescan-a"
-	projB := "/tmp/agent-rescan-b"
-	idA, err := store.ProjectIDForPath(projA)
-	require.NoError(t, err)
-	_, err = store.ProjectIDForPath(projB)
-	require.NoError(t, err)
+	before := len(model.GetAgentList())
 
-	scoped := model.Agents["claude"]
-	scoped.ProjectID = &idA
-	model.Agents["claude"] = scoped
-	for i, a := range model.AgentList {
-		if a.ID == "claude" {
-			model.AgentList[i] = scoped
-		}
-	}
-	// The scope must ALSO be in the DB: rescan reloads the roster from disk, so
-	// an in-memory-only edit is wiped before the response is built.
-	_, err = store.WriteExec("UPDATE agents SET project_id = ? WHERE id = 'claude'", idA)
-	require.NoError(t, err)
-
-	// The harness rescan payload lists harnesses; the project filter still
-	// applies to the AGENT list a caller reads afterwards.
 	req := newRequest(t, http.MethodPost, "/api/harnesses/rescan", nil)
 	req = withAuthCookie(req, model.SessionToken)
-	req = withProjectCookie(req, projB)
 	w := callHandler(ServeHarnessSubRoutes, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
-	// GET /api/agents applies the scope filter and must keep hiding the agent
-	// scoped to another project.
-	getReq := newRequest(t, http.MethodGet, "/api/agents", nil)
-	getReq = withAuthCookie(getReq, model.SessionToken)
-	getReq = withProjectCookie(getReq, projB)
-	gw := callHandler(ServeAgents, getReq)
-	require.Equal(t, http.StatusOK, gw.Code)
-	ids := agentIDsFromList(t, gw.Body.Bytes())
-	assert.False(t, ids["claude"], "an agent scoped to another project must stay hidden")
-	assert.True(t, ids["codebuddy"], "global agents must still appear")
+	var resp harnessesResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.NotEmpty(t, resp.Harnesses, "a rescan reports the harness list")
+	assert.Equal(t, before, len(model.GetAgentList()),
+		"scanning must not create agents — that is an explicit user action now")
 }
 
 // scopeAgentToOtherProject swaps the in-memory roster to a single agent scoped

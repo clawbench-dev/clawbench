@@ -51,10 +51,13 @@ type ToolPolicyView struct {
 // 注意：列表里的 agent 是 model.Agent 的嵌入包装，字段名走 model.Agent 的
 // json tag（驼峰 preferredModel），不是 PATCH body 的下划线名。
 type agentRecord struct {
-	ID                      string `json:"id"`
-	Name                    string `json:"name"`
-	Specialty               string `json:"specialty"`
-	Backend                 string `json:"backend"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Specialty string `json:"specialty"`
+	Backend   string `json:"backend"`
+	// HarnessID is the harness instance the agent runs on. The model list and
+	// every capability bit belong to that row, so a refresh targets it.
+	HarnessID               string `json:"harnessId"`
 	Transport               string `json:"transport"`
 	AcpCommand              string `json:"acpCommand"`
 	PreferredModel          string `json:"preferredModel"`
@@ -667,6 +670,11 @@ type DeepSelfTestResult struct {
 // agentSubPath 拼出带转义 id 的子资源路径，避免 id 里的 / 或 % 破坏路由。
 func agentSubPath(id, suffix string) string {
 	return "/api/agents/" + url.PathEscape(id) + suffix
+}
+
+// harnessSubPath 同 agentSubPath，针对 /api/harnesses 下的实例子资源。
+func harnessSubPath(id, suffix string) string {
+	return "/api/harnesses/" + url.PathEscape(id) + suffix
 }
 
 func toolSelfTest(srv *mcp.Server, gw *Gateway) {

@@ -99,15 +99,22 @@ func toolsAgentConfig(srv *mcp.Server, gw *Gateway) {
 		if id == "" {
 			return nil, nil, fmt.Errorf("agent_id 不能为空")
 		}
-		if _, err := fetchAgentByID(ctx, gw, id); err != nil {
+		rec, err := fetchAgentByID(ctx, gw, id)
+		if err != nil {
 			return nil, nil, err
+		}
+		// The model list belongs to the HARNESS the agent runs on (the per-agent
+		// refresh endpoint is gone), so the refresh targets that instance.
+		if strings.TrimSpace(rec.HarnessID) == "" {
+			return nil, nil, fmt.Errorf("智能体 %s 没有绑定 Harness，无法刷新模型列表", id)
 		}
 		var out struct {
 			Models []struct {
 				ID string `json:"id"`
 			} `json:"models"`
 		}
-		if err := gw.Post(ctx, agentSubPath(id, "/refresh-models"), map[string]any{}, &out); err != nil {
+		path := harnessSubPath(rec.HarnessID, "/refresh-models")
+		if err := gw.Post(ctx, path, map[string]any{}, &out); err != nil {
 			return nil, nil, err
 		}
 		ids := make([]string, 0, len(out.Models))

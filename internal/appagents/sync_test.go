@@ -38,12 +38,17 @@ func setupSyncEnv(t *testing.T) (*apphost.Registry, string) {
 		model.ReplaceAgents(origMap, origAgents)
 	})
 
+	// The default agent runs on a harness; the app agent clones that harness id.
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "codebuddy", Vendor: "codebuddy", Name: "Codebuddy",
+		AcpCommand: "codebuddy --acp",
+		Models:     []model.AgentModel{{ID: "glm-5", Name: "GLM 5", Default: true}},
+	}))
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
 	def := &model.Agent{
 		ID:             "codebuddy",
 		Name:           "Default",
-		Backend:        "codebuddy",
-		AcpCommand:     "codebuddy --acp",
-		Models:         []model.AgentModel{{ID: "glm-5", Name: "GLM 5", Default: true}},
+		HarnessID:      "codebuddy",
 		PreferredModel: "glm-5",
 		ToolPolicy:     model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}, MaxRounds: 7},
 	}
@@ -98,6 +103,7 @@ func TestSyncApp_CreatesAndUpdates(t *testing.T) {
 	assert.Equal(t, "Todo Helper", agent.Name)
 	assert.Equal(t, "keeps the list", agent.Specialty)
 	assert.Equal(t, "Keep the list tidy.", agent.CustomSystemPrompt)
+	assert.Equal(t, "codebuddy", agent.HarnessID, "the app agent runs on the default agent's harness")
 	assert.Equal(t, "codebuddy", agent.Backend, "execution config is cloned from the default agent")
 	assert.Equal(t, "glm-5", agent.PreferredModel)
 	assert.Equal(t, "todo", agent.SourceApp)

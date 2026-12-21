@@ -381,11 +381,15 @@ func (r *AgentCapabilityRegistry) Forget(agentID string) {
 // ForceUpdate is discarded if the agent was forgotten in between: that is the
 // in-flight answer from a runtime the user has already moved away from.
 func (r *AgentCapabilityRegistry) Generation(agentID string) uint64 {
+	// Same key Forget wrote to (the HARNESS id): reading r.forgotten[agentID]
+	// would never move for an agent whose id differs from its harness id, so the
+	// in-flight-write guard would silently stop working.
+	key := capabilityKey(agentID)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	// 1-based so a reader can never get the zero value that means "not checked"
 	// — an agent that was never forgotten still has a generation to compare.
-	return r.forgotten[agentID] + 1
+	return r.forgotten[key] + 1
 }
 
 // capForRead returns the recorded capability for agentID, but only when it was
@@ -466,7 +470,7 @@ func (r *AgentCapabilityRegistry) Update(agentID string, agentCap *AgentCapabili
 	agentCap.Backend = reported
 	key := capabilityKey(agentID)
 	r.mu.Lock()
-	if r.forgottenSince(agentID, origin.Generation) {
+	if r.forgottenSince(key, origin.Generation) {
 		r.mu.Unlock()
 		slog.Debug("acp capability: dropping a report that outlived a forget",
 			"agent", agentID, "reported", reported)
@@ -525,13 +529,13 @@ func (r *AgentCapabilityRegistry) attributeWrite(agentID string, origin Capabili
 // forgottenSince reports whether the agent was forgotten after the writer read
 // its generation (0 means the writer did not read one — every pre-existing call
 // site, which has no in-flight window to close).
-func (r *AgentCapabilityRegistry) forgottenSince(agentID string, generation uint64) bool {
+func (r *AgentCapabilityRegistry) forgottenSince(key string, generation uint64) bool {
 	if generation == 0 {
 		return false
 	}
 	// Compared against the same 1-based value Generation() hands out (the caller
 	// holds r.mu, so it cannot go through Generation()).
-	return r.forgotten[agentID]+1 != generation
+	return r.forgotten[key]+1 != generation
 }
 
 // firstOrigin returns the origin a caller passed, or the zero one when it
@@ -806,14 +810,14 @@ func (r *AgentCapabilityRegistry) ForceUpdate(agentID string, agentCap *AgentCap
 		return false
 	}
 	agentCap.Backend = reported
+	key := capabilityKey(agentID)
 	r.mu.Lock()
-	if r.forgottenSince(agentID, origin.Generation) {
+	if r.forgottenSince(key, origin.Generation) {
 		r.mu.Unlock()
 		slog.Debug("acp capability: dropping a report that outlived a forget",
 			"agent", agentID, "reported", reported)
 		return false
 	}
-	key := capabilityKey(agentID)
 	existing, exists := r.caps[key]
 	// An entry reported by a DIFFERENT backend is not "already refreshed" for
 	// this one: the new backend has said nothing yet, so it must be allowed to

@@ -196,7 +196,7 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 	defer configMutex.Unlock()
 
 	h := &model.Harness{
-		ID:         model.NewCustomHarnessID(),
+		ID:         model.NewHarnessID(vendor),
 		Vendor:     vendor,
 		Name:       name,
 		AcpCommand: strings.TrimSpace(req.AcpCommand),
@@ -415,12 +415,43 @@ func serveHarnessRefreshModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The in-process (built-in) harness has nothing to discover: its models are
+	// the provider binding, which the backend names without a probe. Answering
+	// here is what keeps the drawer's refresh button working for it.
+	if spec := model.FindSpecByBackend(h.Vendor); spec != nil && spec.Builtin {
+		// The in-process backend answers from the provider binding. The probe
+		// target is the first agent on this harness (that is where the provider
+		// binding lives), or a synthetic agent built from the harness row when
+		// the harness has no agent yet.
+		probeAgent := firstAgentOnHarness(h.ID)
+		if probeAgent == nil {
+			probeAgent = &model.Agent{ID: h.ID, Name: h.Name, HarnessID: h.ID, Backend: h.Vendor, BuiltinBackend: true}
+		}
+		if respondWithBuiltinModels(w, r, probeAgent) {
+			return
+		}
+	}
+
+	// ACP harnesses are refreshed by asking the AI itself: the probe spawns a
+	// throwaway session and collects what the agent reports about itself
+	// (models, modes, thinking levels, slash commands). Local discovery cannot
+	// answer for them — most ACP vendors have no ModelSource at all.
+	if h.AcpCommand != "" {
+		probeAgent := refreshProbeAgentFor(h)
+		if probeAgent == nil {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "NoProjectSelected")
+			return
+		}
+		refreshViaACPProbe(w, r, probeAgent)
+		return
+	}
+
 	if !model.HasModelSource(h.Vendor) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ModelDiscoveryNotSupported")
 		return
 	}
 	model.InvalidateDiscoveredModels(h.Vendor)
-	models, _ := model.DiscoverWithDetail(h.Vendor)
+	models, reason := model.DiscoverWithDetail(h.Vendor)
 	if len(models) == 0 {
 		if spec := model.FindSpecByBackend(h.Vendor); spec != nil {
 			if err := model.CheckCLIExistsErr(spec.DefaultCmd); err != nil {
@@ -428,7 +459,13 @@ func serveHarnessRefreshModels(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "ModelDiscoveryFailed", nil)
+		// Forward the backend's own explanation (which paths it probed) so the
+		// client can tell an unsupported install layout from a transient failure.
+		var detail map[string]any
+		if reason != "" {
+			detail = map[string]any{"detail": reason}
+		}
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "ModelDiscoveryFailed", detail)
 		return
 	}
 
@@ -446,10 +483,54 @@ func serveHarnessRefreshModels(w http.ResponseWriter, r *http.Request) {
 	if err := model.SaveHarness(store.WriteDB(), updated); err != nil {
 		slog.Warn("failed to persist harness model refresh", "harness", harnessID, "error", err)
 	}
+
+	// The response is the RESOLVED view, exactly like GET /api/agents: the
+	// discovered list supplies order and names, and what the runtime reported
+	// is authoritative for membership. A caller that wrote the raw discovery
+	// result onto the agent would drop the ACP-only models.
+	resolved := models
+	if probeAgent := firstAgentOnHarness(harnessID); probeAgent != nil {
+		resolved = resolveRefreshedModels(probeAgent, models)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"models":  model.WithPrices(models),
+		"models":  model.WithPrices(resolved),
 		"harness": harnessToJSON(updated),
 	})
+}
+
+// refreshProbeAgentFor builds the agent-shaped probe target for one harness.
+//
+// The ACP probe (ai.ProbeACPState) is written against an *model.Agent: it needs
+// the spawn command, the vendor (for capability bits) and the capability
+// registry key — which is the agent id. A harness may have NO agent yet, so the
+// probe runs against the first agent that uses it, or a synthetic one built from
+// the harness row when there is none (the registry write then lands under the
+// harness id, which is what the harness page reads).
+// firstAgentOnHarness returns the first agent running on this harness, or nil.
+func firstAgentOnHarness(harnessID string) *model.Agent {
+	list := agentsOnHarness(harnessID)
+	if len(list) == 0 {
+		return nil
+	}
+	return list[0]
+}
+
+func refreshProbeAgentFor(h *model.Harness) *model.Agent {
+	for _, a := range agentsOnHarness(h.ID) {
+		if a != nil && a.AcpCommand != "" {
+			return a
+		}
+	}
+	if h.AcpCommand == "" {
+		return nil
+	}
+	return &model.Agent{
+		ID:         h.ID,
+		Name:       h.Name,
+		HarnessID:  h.ID,
+		Backend:    h.Vendor,
+		AcpCommand: h.AcpCommand,
+	}
 }
 
 // nextHarnessSortOrder returns an order that lands the new harness at the end
