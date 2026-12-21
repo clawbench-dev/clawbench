@@ -1007,7 +1007,7 @@ export function installBrowserListeners(
  *
  * 安卓上主界面里已经没有浏览器页签（内置那个永远不出现），而 AI 的 browser_*
  * 命令仍然要落到原生浏览器页面上。这条通道由主界面装一次：
- *  - 认领这台设备（服务端据此把命令推过来）；
+ *  - 认领这台设备（服务端据此把命令推过来）——**只在原生浏览器页面活着时**；
  *  - 监听 browser_command（结果由 `runCommand` 的安卓替身视图执行）；
  *  - 服务端请开页签（browser_open_tab）时打开原生浏览器页面。
  *
@@ -1027,23 +1027,44 @@ export function installAndroidBrowserChannel(
       appLog.w(TAG, 'openBrowserPage from browser_open_tab failed', err)
     }
   })
-  // 重连后补回认领：服务端在客户端 WebSocket 一断就清掉它的认领（认领只在那条
-  // 连接活着时算数）。桌面端由浏览器面板补（BrowserPanel 的 clawbench-reconnect），
-  // 安卓上没有面板——这里就是它那条路。少了这一句，断一次之后 AI 的 browser_*
-  // 命令永远推不过来，直到重启 App。
-  //
-  // **只在自己本来还开着页签时才补**（与桌面面板同一条规矩）：无条件补会把
-  // 一台根本没开页签的设备塞进名单里——AI 选了它就会白等一次「请开页签」。
-  const onReconnectClaim = (): void => {
-    if (!claimed.value) return
-    void claimBrowser()
+
+  /** 原生浏览器页面此刻活着吗（老壳没有这个桥：按「没开」处理）。 */
+  const pageOpen = (): boolean => {
+    try {
+      return getNative()?.isBrowserPageOpen?.() === true
+    } catch {
+      return false
+    }
   }
-  window.addEventListener('clawbench-reconnect', onReconnectClaim)
-  void refreshState().then(() => {
-    if (!claimed.value) void claimBrowser()
-  })
+
+  /**
+   * 认领对齐：页开着就认领，页没了就释放。
+   *
+   * 早先这里是「通道一装上就认领」——App 启动、浏览器页根本没开，这台手机
+   * 却已经在服务端的名单里；AI 选中它之后每条命令都落空（`notReady`），
+   * 用户不把浏览器页呼到前台就操作不了。判据只能是原生那一页还活着。
+   *
+   * 三个时机各对齐一次：
+   *  - 通道装上（主界面重载后浏览器页可能还活着）；
+   *  - 原生推来 `browser_page_state`（浏览器页开 / 关）；
+   *  - `clawbench-reconnect`（服务端在 socket 一断就清掉认领，见
+   *    ws.OnClientDisconnected；断一次之后不补回来 AI 的命令永远推不过来）。
+   */
+  const syncClaim = (): void => {
+    if (pageOpen()) {
+      void claimBrowser()
+      return
+    }
+    // 页面没了就别占着名单——AI 选了它会白等一次「请开页签」。
+    if (claimed.value) releaseBrowser()
+  }
+
+  window.addEventListener('browser_page_state', syncClaim)
+  window.addEventListener('clawbench-reconnect', syncClaim)
+  syncClaim()
   return () => {
-    window.removeEventListener('clawbench-reconnect', onReconnectClaim)
+    window.removeEventListener('browser_page_state', syncClaim)
+    window.removeEventListener('clawbench-reconnect', syncClaim)
     unregisterOpenTab()
     uninstall()
   }

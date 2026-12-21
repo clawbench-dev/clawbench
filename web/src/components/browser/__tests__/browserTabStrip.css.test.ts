@@ -212,6 +212,16 @@ describe('the browser claim follows the page that made it', () => {
     // 被接管时本地 claimed 会变 false，所以它就是「我还算不算数」那个判断。
     expect(panel).toMatch(/function onReconnectClaim\(\): void \{\s*if \(!claimed\.value\) return\s*void claimBrowser\(\)/)
   })
+
+  it('android claims only while the native browser page is alive', () => {
+    // 安卓上没有浏览器面板：认领由 installAndroidBrowserChannel 装。判据只能是
+    // 原生浏览器页面（BrowserActivity）还活着——早先是「通道一装上就认领」，
+    // App 启动时浏览器页根本没开，这台手机却已在服务端名单里，AI 选中它之后
+    // 每条命令都回 notReady，用户不把浏览器页呼到前台就操作不了。
+    expect(panelSrc).toContain('isBrowserPageOpen')
+    expect(panelSrc).toContain("window.addEventListener('browser_page_state', syncClaim)")
+    expect(panelSrc).toMatch(/const syncClaim = \(\): void => \{[\s\S]{0,160}pageOpen\(\)/)
+  })
 })
 
 describe('desktop browser popups are the shared modal, not a bottom sheet', () => {

@@ -265,37 +265,126 @@ describe('installBrowserListeners', () => {
 describe('installAndroidBrowserChannel', () => {
   /**
    * 安卓上没有浏览器面板，认领由这条通道装（见 App.vue 的 initializeApp）。
-   * 服务端在客户端 WebSocket 一断就清掉认领——所以断线重连之后必须补回来，
-   * 否则 AI 的 browser_* 命令永远推不过来（服务端会去「请客户端开页签」，
-   * 而客户端已经没有认领者，等 8 秒报「没有在线的客户端」）。
+   *
+   * 认领的唯一判据是「原生浏览器页面（BrowserActivity）此刻活着」——早先是
+   * 「通道一装上就认领」：App 刚启动、浏览器页根本没开，这台手机却已经在服务端
+   * 的可用名单里，AI 选中它之后每条命令都落空（notReady），用户不把浏览器页
+   * 呼到前台就操作不了。
    */
-  it('re-claims after a reconnect when this device still holds the claim', async () => {
+  function installFakeNative(pageOpen: () => boolean) {
+    const win = window as unknown as { ClawBenchNative?: Record<string, unknown> }
+    const prev = win.ClawBenchNative
+    win.ClawBenchNative = {
+      isNativeApp: () => true,
+      isDesktopApp: () => false,
+      isBrowserPageOpen: pageOpen,
+    }
+    return () => {
+      if (prev === undefined) delete win.ClawBenchNative
+      else win.ClawBenchNative = prev
+    }
+  }
+
+  it('does not claim when the native browser page is not open', async () => {
+    const restore = installFakeNative(() => false)
     const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
-    // 安装时会异步 refreshState + claim 一次：等它跑完，再清掉调用记录。
     await new Promise((r) => setTimeout(r, 0))
     await new Promise((r) => setTimeout(r, 0))
-    apiPost.mockClear()
-
-    window.dispatchEvent(new Event('clawbench-reconnect'))
-    await new Promise((r) => setTimeout(r, 0))
-
-    expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', expect.objectContaining({ client_id: 'dev-1' }))
-    uninstall()
+    try {
+      expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
+    } finally {
+      uninstall()
+      restore()
+    }
   })
 
-  it('does not claim on reconnect when this device does not hold the tab', async () => {
-    // 无条件补会把一台根本没开页签的设备塞进可用名单，AI 选中它要白等一次。
-    useBrowserPanel().claimed.value = false
+  it('claims on install when the native browser page is already alive', async () => {
+    const restore = installFakeNative(() => true)
     const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
     await new Promise((r) => setTimeout(r, 0))
-    useBrowserPanel().claimed.value = false
-    apiPost.mockClear()
+    try {
+      expect(apiPost).toHaveBeenCalledWith(
+        '/api/browser/claim',
+        expect.objectContaining({ client_id: 'dev-1' }),
+      )
+    } finally {
+      uninstall()
+      restore()
+    }
+  })
 
-    window.dispatchEvent(new Event('clawbench-reconnect'))
+  it('claims when the browser page opens and releases when it goes away', async () => {
+    let open = false
+    const restore = installFakeNative(() => open)
+    const fetchSpy = vi.fn(async () => ({ json: async () => ({}) }))
+    vi.stubGlobal('fetch', fetchSpy)
+    const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
+    try {
+      await new Promise((r) => setTimeout(r, 0))
+      apiPost.mockClear()
+
+      // 浏览器页打开：原生推 browser_page_state
+      open = true
+      window.dispatchEvent(new CustomEvent('browser_page_state', { detail: { open: true } }))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(apiPost).toHaveBeenCalledWith(
+        '/api/browser/claim',
+        expect.objectContaining({ client_id: 'dev-1' }),
+      )
+
+      // 浏览器页关掉：必须释放认领，否则 AI 选中这台设备要白等一次「请开页签」
+      open = false
+      apiPost.mockClear()
+      window.dispatchEvent(new CustomEvent('browser_page_state', { detail: { open: false } }))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
+      expect(useBrowserPanel().claimed.value).toBe(false)
+      const releaseCall = fetchSpy.mock.calls.find((c) => c[0] === '/api/browser/release')
+      expect(releaseCall).toBeDefined()
+    } finally {
+      uninstall()
+      restore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('re-claims after a reconnect when the browser page is still open', async () => {
+    // 服务端在客户端 WebSocket 一断就清掉认领（认领只在那条连接活着时算数）——
+    // 所以断线重连之后必须补回来，否则 AI 的 browser_* 命令永远推不过来
+    // （服务端会去「请客户端开页签」，而客户端已经没有认领者，等 8 秒报
+    // 「没有在线的客户端」）。
+    const restore = installFakeNative(() => true)
+    const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
     await new Promise((r) => setTimeout(r, 0))
+    await new Promise((r) => setTimeout(r, 0))
+    apiPost.mockClear()
+    try {
+      window.dispatchEvent(new Event('clawbench-reconnect'))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(apiPost).toHaveBeenCalledWith(
+        '/api/browser/claim',
+        expect.objectContaining({ client_id: 'dev-1' }),
+      )
+    } finally {
+      uninstall()
+      restore()
+    }
+  })
 
-    expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
-    uninstall()
+  it('does not claim on reconnect when the browser page is gone', async () => {
+    // 无条件补会把一台根本没开页签的设备塞进可用名单，AI 选中它要白等一次。
+    const restore = installFakeNative(() => false)
+    const uninstall = installAndroidBrowserChannel(() => () => {}, () => {})
+    await new Promise((r) => setTimeout(r, 0))
+    apiPost.mockClear()
+    try {
+      window.dispatchEvent(new Event('clawbench-reconnect'))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(apiPost).not.toHaveBeenCalledWith('/api/browser/claim', expect.anything())
+    } finally {
+      uninstall()
+      restore()
+    }
   })
 })
 

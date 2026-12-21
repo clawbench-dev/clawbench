@@ -568,18 +568,13 @@ public class BrowserActivity extends AppCompatActivity {
     /**
      * 把一次异步请求（执行脚本 / 截图）的结果交回前端。
      *
-     * 必须回灌主界面那个 WebView：前端 `androidBrowserBridge.ask()` 建了一个
-     * Promise 等它 resolve（window.__clawbenchBrowserResult），只有主界面能
-     * evaluateJavascript。只记日志的话，AI 的每条 browser_* 命令都会卡死在
-     * await 上，服务端 60 秒后报超时，串行队列里后面的命令全堵住。
+     * 走 `FrontendBridge` 那个登记处（弱引用指向「正在收前端 JS 调用的那个
+     * WebView」），不再经过 `MainActivity.instance`：那个静态引用会被任意一个
+     * 实例的 `onDestroy` 清掉，清掉之后这里就只能记一条日志，前端那个等结果的
+     * Promise 永远不 resolve，AI 的命令只能等满 30 秒超时。
      */
     void dispatchBrowserResult(String reqId, String payloadJson) {
-        MainActivity main = MainActivity.instance;
-        if (main != null) {
-            main.dispatchBrowserResult(reqId, payloadJson);
-        } else {
-            AppLog.w(TAG, "dispatchBrowserResult: no main activity to deliver " + reqId);
-        }
+        FrontendBridge.dispatchBrowserResult(reqId, payloadJson);
     }
 
     // ── 生命周期 ────────────────────────────────────────────────────────────
@@ -649,6 +644,10 @@ public class BrowserActivity extends AppCompatActivity {
             recentlyClosed.add(e);
         }
         currentPage = this;
+        // 这一页活了：告诉主界面的前端「这台设备现在有浏览器页签了」——它据此
+        // 认领（AI 的命令才会推过来）。页开着才认领，见 useBrowserPanel 的
+        // installAndroidBrowserChannel。
+        FrontendBridge.dispatchBrowserPageState(true);
         intentTheme = getIntent().getStringExtra(EXTRA_THEME);
 
         setupTopBar();
@@ -720,7 +719,9 @@ public class BrowserActivity extends AppCompatActivity {
         super.onPause();
         foreground = false;
         launching = false;
-        pauseWebView();
+        // 网页不在这里暂停：这一下多半是被主界面盖住（用户回聊天页看 AI 干活），
+        // 网页必须继续跑——暂停了它系统就当成不可见，截图可能画成空白。
+        // 只有整个 App 都不在前台时才暂停，见 onStop。
         persistTabs();
         persistHistory();
     }
@@ -735,6 +736,23 @@ public class BrowserActivity extends AppCompatActivity {
         applyThemeColors();
     }
 
+    /**
+     * 这一页退到后面时该不该暂停网页：只有整个 App 都不在前台才暂停。
+     *
+     * 判据用 `MainActivity.isForeground`（它 onResume 置 true、onPause 置 false）：
+     * 切页的顺序是「这一页 onPause → 主界面 onResume → 这一页 onStop」，到 onStop
+     * 这一刻它已经是准确答案；在 onPause 那一刻还判不出来（主界面还没回来）。
+     */
+    boolean shouldPauseWebOnStop() {
+        return !MainActivity.isForeground;
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (shouldPauseWebOnStop()) pauseWebView();
+    }
+
     @Override
     protected void onDestroy() {
         foreground = false;
@@ -744,6 +762,9 @@ public class BrowserActivity extends AppCompatActivity {
             t.interrupt();
         }
         if (currentPage == this) currentPage = null;
+        // 这一页没了：告诉主界面的前端「这台设备不再有浏览器页签」，它据此释放
+        // 认领——留着一条已经不存在的认领，AI 会把命令推给空气直到超时。
+        FrontendBridge.dispatchBrowserPageState(false);
         // 选文件期间页面被销毁：网页那边还等这个回调，不回一次就永远等下去。
         if (pendingFileCallback != null) {
             try {

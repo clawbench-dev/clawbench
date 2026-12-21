@@ -952,6 +952,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
 
         // Register WebView reference with BackgroundService for safe UI callbacks
         BackgroundService.updateWebViewRef(webView);
+        // 前端页面登记处：原生要把浏览器结果 / 状态送进这个页面时找它（不再经过
+        // 会被任意实例清空的 MainActivity.instance）。
+        FrontendBridge.register(webView);
 
         // WebView client for navigation and error handling
         webView.setWebViewClient(new ClawBenchWebViewClient());
@@ -2964,8 +2967,22 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         splashScreen = null;
         destroyWebView();
         cleanupSharedCacheDir();
-        instance = null; // Clear static reference to prevent memory leak / stale access
+        // 只清自己那一个：另一个实例的销毁不能把这个实例的静态引用清掉
+        // （清了之后 BrowserActivity 的浏览器结果就送不出去）。
+        clearInstanceIfSelf(this);
+        AppLog.i(TAG, "MainActivity: onDestroy — instance cleared=" + (instance == null));
         super.onDestroy();
+    }
+
+    /**
+     * `onDestroy` 里清静态实例引用：只有当前登记的就是这一个实例时才清。
+     *
+     * 以前无条件 `instance = null`——另一个实例的销毁会把这个实例的引用一起
+     * 清掉，读 `MainActivity.instance` 的地方（浏览器结果回传、服务回调）就
+     * 悄悄落空了。包级可见：单测要调。
+     */
+    static void clearInstanceIfSelf(MainActivity self) {
+        if (self != null && instance == self) instance = null;
     }
 
     /**
@@ -3001,6 +3018,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         webView = null;
         webViewConnected = false;
         BackgroundService.updateWebViewRef(null);
+        FrontendBridge.unregister(view);
         try {
             // Gives the page a chance to run its own unload handlers (the guard
             // releases the lock on pagehide). When the navigation does not get
@@ -3221,19 +3239,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
      */
     @Override
     public void dispatchBrowserState(String stateJson) {
-        if (stateJson == null) stateJson = "{}";
-        final String detail = stateJson;
-        runOnUiThread(() -> {
-            WebView wv = webView;
-            if (wv == null || isFinishing() || isDestroyed()) return;
-            try {
-                wv.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('browser_state', { detail: " + detail + " }))",
-                        null);
-            } catch (Exception e) {
-                AppLog.d(TAG, "dispatchBrowserState failed", e);
-            }
-        });
+        FrontendBridge.dispatchBrowserState(stateJson);
     }
 
     /**
@@ -3245,21 +3251,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
      */
     @Override
     public void dispatchBrowserResult(String reqId, String payloadJson) {
-        if (reqId == null) return;
-        final String id = jsString(reqId);
-        final String payload = payloadJson == null ? "{}" : payloadJson;
-        runOnUiThread(() -> {
-            WebView wv = webView;
-            if (wv == null || isFinishing() || isDestroyed()) return;
-            try {
-                wv.evaluateJavascript(
-                        "if (typeof window.__clawbenchBrowserResult === 'function')"
-                                + " window.__clawbenchBrowserResult(" + id + ", " + payload + ")",
-                        null);
-            } catch (Exception e) {
-                AppLog.d(TAG, "dispatchBrowserResult failed", e);
-            }
-        });
+        FrontendBridge.dispatchBrowserResult(reqId, payloadJson);
     }
 
     /** 把一个字符串写成 JS 字面量（转义引号与反斜杠，别让网址把脚本拼坏）。 */
@@ -4953,6 +4945,18 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                 BrowserActivity.markLaunching();
                 activity.startActivity(intent);
             });
+        }
+
+        /**
+         * 原生浏览器页面（{@link BrowserActivity}）此刻活着吗。
+         *
+         * 前端「这台设备开着浏览器页签」的认领判据：页没开就不认领，AI 选中
+         * 这台设备时服务端会先请它开页（browser_open_tab），而不是把命令推给
+         * 一台没有浏览器页的设备、每条都回 notReady。
+         */
+        @JavascriptInterface
+        public boolean isBrowserPageOpen() {
+            return currentBrowserPage() != null;
         }
 
         /**

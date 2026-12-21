@@ -134,6 +134,7 @@ flowchart LR
 | `getTunnelTransport()` | 返回当前传输偏好：开关开启为 `h2`，否则 `ssh`（展示回退值） |
 | `getActiveTunnelTransport()` | 返回**当前生效**的传输：有 live h2 会话时为 `h2`，否则为空串（前端据此回退到 `getTunnelTransport()`） |
 | `setKeepScreenOn(boolean)` | 配合 Web Wake Lock 控制原生屏幕常亮 |
+| `isBrowserPageOpen()` | 原生浏览器页面（`BrowserActivity`）此刻活着吗——安卓端「这台设备开着浏览器页签」的认领判据（`useBrowserPanel` 的 `installAndroidBrowserChannel` 按它认领 / 释放）。页开 / 关时原生推 `browser_page_state` 事件（`{ detail: { open: boolean } }`）让前端立即对齐 |
 | `getTheme()` / `setTheme(themeId)` | 读取/设置完整主题 ID（如 `nord`、`github-dark`），持久化到 SharedPreferences；`applyThemeColors()` 将各主题映射到原生状态栏、导航栏和 splash 覆盖层颜色 |
 
 ### Java 端关键模块

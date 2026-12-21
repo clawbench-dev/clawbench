@@ -119,4 +119,10 @@ describe('Android host contract: bridge methods the frontend consumes', () => {
     // AI 的 browser_* 命令再没人接（服务端等 8 秒后报「没有在线的客户端」）。
     expect(androidBridgeExposes(src, 'isAppInForeground')).toBe(true)
   })
+
+  it('isBrowserPageOpen is bridged (the claim follows the native browser page)', () => {
+    // useBrowserPanel 的 installAndroidBrowserChannel 只在浏览器页面活着时认领：
+    // 没有这个桥就永远「没开」→ 从不认领 → AI 选中这台设备只会等一次「请开页签」。
+    expect(androidBridgeExposes(src, 'isBrowserPageOpen')).toBe(true)
+  })
 })

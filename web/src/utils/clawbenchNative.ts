@@ -624,6 +624,14 @@ export interface ClawBenchNative {
    * 还在，功能不丢）。
    */
   openBrowserPage?(): Promise<void>
+  /**
+   * 安卓端：原生浏览器页面（`BrowserActivity`）此刻活着吗。
+   *
+   * 认领（「这台设备开着浏览器页签」）的唯一判据。可选：老壳没有它——按
+   * 「没开」处理，宁可等一次「请开页签」也不要让 AI 选中一台没有浏览器页的
+   * 设备、每条命令都回 notReady。
+   */
+  isBrowserPageOpen?(): boolean
   startLogCapture(): Promise<void>
   stopLogCapture(): Promise<void>
   shareText(text: string): Promise<void>
