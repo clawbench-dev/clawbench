@@ -147,11 +147,13 @@ func commitApp(ctx context.Context, staged *apphost.Staged) (string, bool, error
 		return "", false, err
 	}
 
-	// Materialize the agents the manifest declares. SyncApp is the authority on
-	// name collisions and the default AI, so a new install that cannot create
-	// its agents is rolled back; an upgrade keeps the new directory (the old one
-	// is already gone) and the next app-list scan retries.
-	if err := appagents.SyncApp(appHost.Registry, staged.ID); err != nil {
+	// Materialize the agents the manifest declares. SyncAppOnInstall is the
+	// authority on name collisions and the default AI, and a (re)install also
+	// turns on every agent the app declares — disabled or not, whatever
+	// disabled it. A new install that cannot create its agents is rolled back;
+	// an upgrade keeps the new directory (the old one is already gone) and the
+	// next app-list scan retries.
+	if err := appagents.SyncAppOnInstall(appHost.Registry, staged.ID); err != nil {
 		if !staged.Replaced {
 			_ = appHost.Registry.Remove(staged.ID)
 			return "", false, &newInstallSyncErr{err: err}

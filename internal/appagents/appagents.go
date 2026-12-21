@@ -16,7 +16,8 @@
 // switch. App-owned fields (persona, skills, MCP, and the three tool grants
 // until the user touches them) are overwritten on every sync; user-owned fields
 // (backend, provider, model, effort, auto-approve, disabled, project scope,
-// budgets) are never touched.
+// budgets) are never touched by a sync. A (re)install is the one exception:
+// SyncAppOnInstall turns every agent the app declares back on.
 package appagents
 
 import (
@@ -79,8 +80,10 @@ func Sync(reg *apphost.Registry) error {
 
 	// Anything with a source pair that is no longer desired belongs to an app
 	// that was removed by hand or broke. Disable it rather than delete it: the
-	// conversations that reference it still open, and a repair (fix the
-	// manifest, restore the directory) brings it back on the next scan.
+	// conversations that reference it still open, and reinstalling the app
+	// brings it back (SyncAppOnInstall). A plain rescan does not re-enable it:
+	// disabled is user-owned, so the scan cannot tell "the user turned it off"
+	// from "the app was missing last time".
 	for _, a := range model.GetAgentList() {
 		if a.SourceApp == "" || installed[a.SourceApp] {
 			continue
@@ -128,6 +131,38 @@ func SyncApp(reg *apphost.Registry, appID string) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// SyncAppOnInstall reconciles one app as part of an install or reinstall.
+//
+// On top of SyncApp it turns ON every agent the app declares, whatever
+// disabled it: the user's switch or an earlier broken/missing manifest. A
+// (re)install is an explicit reset of the app's agents, so the two are not
+// told apart. Agents the manifest no longer declares stay disabled — the app
+// does not provide them.
+func SyncAppOnInstall(reg *apphost.Registry, appID string) error {
+	if err := SyncApp(reg, appID); err != nil {
+		return err
+	}
+	if reg == nil {
+		return nil
+	}
+	m, ok := reg.Get(appID)
+	if !ok {
+		return nil
+	}
+	for i := range m.Agents {
+		a := findBySource(appID, m.Agents[i].ID)
+		if a == nil || !a.Disabled {
+			continue
+		}
+		if err := agentstore.SetAgentDisabled(a.ID, false); err != nil {
+			return err
+		}
+		model.UpdateAgent(a.ID, func(x *model.Agent) { x.Disabled = false })
+		slog.Info("app agent enabled on install", "agent", a.ID, "app", appID)
 	}
 	return nil
 }

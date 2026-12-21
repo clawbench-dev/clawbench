@@ -12,8 +12,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // withInstallHost 装配一个只带清单注册表的应用托管（起停器为空——安装流程
@@ -207,6 +210,78 @@ func TestInstallRoutesReachThePlatformHandler(t *testing.T) {
 	// 应用）或 409（没在跑），都不是这个码。
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestServeAppInstallReinstallReenablesAgents: 覆盖安装（重装）把应用声明的
+// 智能体一律重新启用，不管它当初为什么被停用（这里模拟用户手动停用）。
+func TestServeAppInstallReinstallReenablesAgents(t *testing.T) {
+	withInstallHost(t)
+
+	db, err := testfixtures.InMemoryDB()
+	if err != nil {
+		t.Fatalf("in-memory db: %v", err)
+	}
+	cleanup := store.SetDBForTest(db, db)
+	origList := model.GetAgentList()
+	origMap := make(map[string]*model.Agent, len(origList))
+	for _, a := range origList {
+		origMap[a.ID] = a
+	}
+	origDefault := model.DefaultAgentID
+	t.Cleanup(func() {
+		cleanup()
+		_ = db.Close()
+		model.DefaultAgentID = origDefault
+		model.ReplaceAgents(origMap, origList)
+	})
+
+	model.ReplaceAgents(nil, nil)
+	def := &model.Agent{
+		ID: "codebuddy", Name: "Default", Backend: "codebuddy",
+		AcpCommand:     "codebuddy --acp",
+		Models:         []model.AgentModel{{ID: "glm-5", Name: "GLM 5", Default: true}},
+		PreferredModel: "glm-5",
+	}
+	if err := agentstore.SaveAgent(db, def); err != nil {
+		t.Fatalf("save default agent: %v", err)
+	}
+	model.ReplaceAgents(map[string]*model.Agent{def.ID: def}, []*model.Agent{def})
+	model.SetDefaultAgentID(def.ID)
+
+	form, ct := zipBody(t, map[string]string{
+		"hello/manifest.json": agentAppManifest,
+		"hello/index.html":    "<h1>v1</h1>",
+	})
+	if rec := postInstall(t, form, ct); rec.Code != http.StatusOK {
+		t.Fatalf("first install: %d %s", rec.Code, rec.Body.String())
+	}
+	const id = "app.hello.a1"
+	if model.GetAgent(id) == nil {
+		t.Fatalf("%s was not created", id)
+	}
+
+	if err := agentstore.SetAgentDisabled(id, true); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	model.UpdateAgent(id, func(a *model.Agent) { a.Disabled = true })
+
+	form2, ct2 := zipBody(t, map[string]string{
+		"hello/manifest.json": agentAppManifest,
+		"hello/index.html":    "<h1>v2</h1>",
+	})
+	if rec := postInstall(t, form2, ct2); rec.Code != http.StatusOK {
+		t.Fatalf("reinstall: %d %s", rec.Code, rec.Body.String())
+	}
+	if model.GetAgent(id).Disabled {
+		t.Fatal("a reinstall must turn the app's agent back on")
+	}
+	var disabled int
+	if err := store.ReadDB().QueryRow("SELECT disabled FROM agents WHERE id = ?", id).Scan(&disabled); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if disabled != 0 {
+		t.Fatalf("disabled = %d in the DB, want 0", disabled)
 	}
 }
 

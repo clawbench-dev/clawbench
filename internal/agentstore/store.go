@@ -353,8 +353,9 @@ type AppAgentFields struct {
 }
 
 // Matches reports whether the live agent already carries exactly these
-// app-owned values. Disabled is deliberately excluded: an agent the app still
-// provides is re-enabled by the sync, and that is not a "no-op" decision.
+// app-owned values. Disabled is deliberately excluded: it is user-owned (a
+// reinstall clears it explicitly in SyncAppOnInstall, not here), so it must
+// not make a sync look like a change.
 func (f AppAgentFields) Matches(a *model.Agent) bool {
 	if a == nil {
 		return false
