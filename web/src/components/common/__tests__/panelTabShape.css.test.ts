@@ -60,4 +60,40 @@ describe('panel tab bars share one tab shape', () => {
       )
     })
   }
+
+  /**
+   * Hover vs. active contrast: hover was `--bg-tertiary`, which measured too
+   * close to the active fill (8–12% text-primary) in the dark themes — the
+   * two states blurred together. Hover now uses HALF the active tint, derived
+   * from the same recipe the session rows use. --bg-tertiary is not a
+   * reliable "one step" ramp across the 36 themes (see designTokens.css.test).
+   */
+  const HOVER_TINTS: Record<string, number> = {
+    'stats-tab': 4,
+    'forge-tab': 4,
+    'terminal-tab': 4,
+  }
+
+  for (const [file, cls] of BARS.slice(0, 3)) {
+    it(`${cls} hover sits clearly below its active fill`, () => {
+      const src = readWebFile(file)
+      const hover = src.match(new RegExp(`\\.${cls}:hover\\s*\\{([^}]*)\\}`))
+      expect(hover, `.${cls}:hover rule must exist`).not.toBeNull()
+      const bg = hover![1].match(/background:\s*([^;]+);/)
+      expect(bg, `${cls}:hover must declare a background`).not.toBeNull()
+      // The tint is derived from text-primary (correct by construction across
+      // themes), never a fixed background step.
+      expect(bg![1]).toContain('color-mix(in srgb, var(--text-primary)')
+      expect(bg![1]).not.toContain('--bg-tertiary')
+      // And it is half (or less) of the tab's own active fill, so the two
+      // states stay visually distinct.
+      const tint = Number(bg![1].match(/var\(--text-primary\)\s*(\d+)%/)?.[1])
+      const activeSrc = src.match(new RegExp(`\\.${cls}\\.active\\s*\\{([^}]*)\\}`))?.[1] ?? ''
+      const activeTint = Number(activeSrc.match(/var\(--text-primary\)\s*(\d+)%/)?.[1] ?? 0)
+      expect(tint, `${cls} hover tint must be <= half the active tint`).toBeLessThanOrEqual(
+        activeTint / 2,
+      )
+      expect(tint).toBe(HOVER_TINTS[cls])
+    })
+  }
 })

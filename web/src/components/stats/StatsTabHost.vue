@@ -327,7 +327,10 @@ function onRefresh() {
 }
 @media (hover: hover) {
   .stats-tab:hover {
-    background: var(--bg-tertiary);
+    /* Half the active tint (8%): a hover one step ABOVE the resting surface
+       but clearly BELOW the selected tab — --bg-tertiary measured too close
+       to the active fill in the dark themes and the two blurred together. */
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
     color: var(--text-primary);
   }
 }

@@ -1305,7 +1305,9 @@ function formatTime(iso: string): string {
 }
 @media (hover: hover) {
   .forge-tab:hover {
-    background: var(--bg-tertiary);
+    /* Half the active tint (8%), same recipe as the stats tab bar: hover must
+       sit clearly below the selected fill, not next to it. */
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
     color: var(--text-primary);
   }
 }

@@ -1964,7 +1964,8 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
 
 @media (hover: hover) {
   .terminal-tab:hover {
-    background: var(--bg-tertiary);
+    /* Well below the active tint (12%), same recipe as the other tab bars. */
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
   }
 }
 
