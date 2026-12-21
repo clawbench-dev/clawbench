@@ -1,0 +1,492 @@
+package deviceaccess
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+
+	"clawbench/internal/store"
+)
+
+var (
+	ErrNotFound = errors.New("device access resource not found")
+	ErrInvalid  = errors.New("invalid device access resource")
+)
+
+type Network struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type Device struct {
+	ID           string   `json:"id"`
+	NetworkID    string   `json:"network_id"`
+	Name         string   `json:"name"`
+	Kind         string   `json:"kind"`
+	Platform     string   `json:"platform,omitempty"`
+	Capabilities []string `json:"capabilities"`
+	Online       bool     `json:"online"`
+	Revoked      bool     `json:"revoked"`
+	Generation   int64    `json:"generation"`
+	LastSeenAt   string   `json:"last_seen_at,omitempty"`
+}
+
+type Service struct {
+	ID        string `json:"id"`
+	ProjectID int64  `json:"project_id"`
+	DeviceID  string `json:"device_id"`
+	Name      string `json:"name"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	Protocol  string `json:"protocol"`
+	Enabled   bool   `json:"enabled"`
+}
+
+func newID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("generate id: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+func CreateNetwork(name string) (Network, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 100 {
+		return Network{}, ErrInvalid
+	}
+	id, err := newID()
+	if err != nil {
+		return Network{}, err
+	}
+	_, err = store.WriteExec("INSERT INTO device_networks(id, name) VALUES(?, ?)", id, name)
+	if err != nil {
+		return Network{}, fmt.Errorf("create network: %w", err)
+	}
+	return Network{ID: id, Name: name}, nil
+}
+
+func ListNetworks() ([]Network, error) {
+	rows, err := store.ReadDB().Query("SELECT id, name FROM device_networks ORDER BY name, id")
+	if err != nil {
+		return nil, fmt.Errorf("list networks: %w", err)
+	}
+	defer rows.Close()
+	out := []Network{}
+	for rows.Next() {
+		var n Network
+		if err := rows.Scan(&n.ID, &n.Name); err != nil {
+			return nil, fmt.Errorf("scan network: %w", err)
+		}
+		out = append(out, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate networks: %w", err)
+	}
+	return out, nil
+}
+
+// RegisterDevice creates a stable, random server identity. It does not bind the
+// supplied ID from a websocket client; a later registration protocol must bind
+// an authenticated native session to this ID and issue a revocable credential.
+func RegisterDevice(networkID, name, kind, platform string, capabilities []string) (Device, error) {
+	device, _, err := RegisterDeviceCredential(networkID, name, kind, platform, capabilities)
+	return device, err
+}
+
+// RegisterDeviceCredential creates a stable device ID and returns a one-time
+// bearer credential. Only its SHA-256 hash is persisted.
+func RegisterDeviceCredential(networkID, name, kind, platform string, capabilities []string) (Device, string, error) {
+	name = strings.TrimSpace(name)
+	if networkID == "" || name == "" || len(name) > 100 || (kind != "native" && kind != "connector") {
+		return Device{}, "", ErrInvalid
+	}
+	id, err := newID()
+	if err != nil {
+		return Device{}, "", err
+	}
+	if capabilities == nil {
+		capabilities = []string{}
+	}
+	capJSON, err := marshalCapabilities(capabilities)
+	if err != nil {
+		return Device{}, "", err
+	}
+	var exists int
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return Device{}, "", fmt.Errorf("generate device credential: %w", err)
+	}
+	credential := hex.EncodeToString(secret[:])
+	credentialHash := hashCredential(credential)
+	if err := store.ReadDB().QueryRow("SELECT 1 FROM device_networks WHERE id = ?", networkID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		return Device{}, "", ErrNotFound
+	} else if err != nil {
+		return Device{}, "", fmt.Errorf("check network: %w", err)
+	}
+	_, err = store.WriteExec(`INSERT INTO connection_devices(id, network_id, name, kind, platform, capabilities, credential_hash)
+		VALUES(?, ?, ?, ?, ?, ?, ?)`, id, networkID, name, kind, strings.TrimSpace(platform), capJSON, credentialHash)
+	if err != nil {
+		return Device{}, "", fmt.Errorf("register device: %w", err)
+	}
+	return Device{ID: id, NetworkID: networkID, Name: name, Kind: kind, Platform: platform, Capabilities: capabilities, Generation: 1}, credential, nil
+}
+
+func ListDevices() ([]Device, error) {
+	rows, err := store.ReadDB().Query(`SELECT id, network_id, name, kind, platform, capabilities,
+		revoked, generation, COALESCE(last_seen_at, '') FROM connection_devices ORDER BY name, id`)
+	if err != nil {
+		return nil, fmt.Errorf("list devices: %w", err)
+	}
+	defer rows.Close()
+	out := []Device{}
+	for rows.Next() {
+		var d Device
+		var caps string
+		var revoked int
+		if err := rows.Scan(&d.ID, &d.NetworkID, &d.Name, &d.Kind, &d.Platform, &caps, &revoked, &d.Generation, &d.LastSeenAt); err != nil {
+			return nil, fmt.Errorf("scan device: %w", err)
+		}
+		d.Capabilities, err = unmarshalCapabilities(caps)
+		if err != nil {
+			return nil, err
+		}
+		d.Revoked = revoked != 0
+		// Online means a live, authenticated command channel — not merely a
+		// recent heartbeat. A heartbeat only proves the credential was valid at
+		// that moment; a device with no channel cannot answer commands.
+		d.Online = DefaultBroker().IsOnline(d.ID) && !d.Revoked
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate devices: %w", err)
+	}
+	return out, nil
+}
+
+func RegisterService(projectID int64, deviceID, name, host string, port int, protocol string) (Service, error) {
+	name = strings.TrimSpace(name)
+	host = strings.TrimSpace(host)
+	if projectID < 0 || deviceID == "" || name == "" || len(name) > 100 || !validTargetHost(host) || port < 1 || port > 65535 || protocol != "ssh" {
+		return Service{}, ErrInvalid
+	}
+	var revoked int
+	if err := store.ReadDB().QueryRow("SELECT revoked FROM connection_devices WHERE id = ?", deviceID).Scan(&revoked); errors.Is(err, sql.ErrNoRows) {
+		return Service{}, ErrNotFound
+	} else if err != nil {
+		return Service{}, fmt.Errorf("check device: %w", err)
+	}
+	if revoked != 0 {
+		return Service{}, ErrNotFound
+	}
+	id, err := newID()
+	if err != nil {
+		return Service{}, err
+	}
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
+		VALUES(?, ?, ?, ?, ?, ?, ?)`, id, projectID, deviceID, name, host, port, protocol)
+	if err != nil {
+		return Service{}, fmt.Errorf("register service: %w", err)
+	}
+	return Service{ID: id, ProjectID: projectID, DeviceID: deviceID, Name: name, Host: host, Port: port, Protocol: protocol, Enabled: true}, nil
+}
+
+func UpdateDeviceService(projectID int64, serviceID, name, host string, port int, protocol string, enabled bool) (Service, error) {
+	name = strings.TrimSpace(name)
+	host = strings.TrimSpace(host)
+	if projectID < 0 || serviceID == "" || name == "" || len(name) > 100 || !validTargetHost(host) || port < 1 || port > 65535 || protocol != "ssh" {
+		return Service{}, ErrInvalid
+	}
+	res, err := store.WriteExec(`UPDATE device_services SET name = ?, host = ?, port = ?, protocol = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE project_id = ? AND id = ?`, name, host, port, protocol, boolToInt(enabled), projectID, serviceID)
+	if err != nil {
+		return Service{}, fmt.Errorf("update device service: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return Service{}, fmt.Errorf("count updated services: %w", err)
+	}
+	if n == 0 {
+		return Service{}, ErrNotFound
+	}
+	return GetDeviceService(projectID, serviceID)
+}
+
+func boolToInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func ListDeviceServices(projectID int64, deviceID string) ([]Service, error) {
+	rows, err := store.ReadDB().Query(`SELECT id, project_id, device_id, name, host, port, protocol, enabled
+		FROM device_services WHERE project_id = ? AND device_id = ? ORDER BY name, id`, projectID, deviceID)
+	if err != nil {
+		return nil, fmt.Errorf("list device services: %w", err)
+	}
+	defer rows.Close()
+	out := []Service{}
+	for rows.Next() {
+		var s Service
+		var enabled int
+		if err := rows.Scan(&s.ID, &s.ProjectID, &s.DeviceID, &s.Name, &s.Host, &s.Port, &s.Protocol, &enabled); err != nil {
+			return nil, fmt.Errorf("scan device service: %w", err)
+		}
+		s.Enabled = enabled != 0
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate device services: %w", err)
+	}
+	return out, nil
+}
+
+func GetDeviceService(projectID int64, serviceID string) (Service, error) {
+	var s Service
+	var enabled int
+	err := store.ReadDB().QueryRow(`SELECT id, project_id, device_id, name, host, port, protocol, enabled
+		FROM device_services WHERE project_id = ? AND id = ?`, projectID, serviceID).
+		Scan(&s.ID, &s.ProjectID, &s.DeviceID, &s.Name, &s.Host, &s.Port, &s.Protocol, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Service{}, ErrNotFound
+	}
+	if err != nil {
+		return Service{}, fmt.Errorf("get device service: %w", err)
+	}
+	s.Enabled = enabled != 0
+	return s, nil
+}
+
+func DeleteDeviceService(projectID int64, serviceID string) error {
+	res, err := store.WriteExec("DELETE FROM device_services WHERE project_id = ? AND id = ?", projectID, serviceID)
+	if err != nil {
+		return fmt.Errorf("delete device service: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count deleted service: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func validTargetHost(host string) bool {
+	if host == "" || strings.ContainsAny(host, " /\\?#@") || strings.Contains(host, "\x00") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return !ip.IsUnspecified() && !ip.IsMulticast()
+	}
+	if strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+		return false
+	}
+	for _, r := range host {
+		if !(r == '-' || r == '.' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func hashCredential(credential string) string {
+	sum := sha256.Sum256([]byte(credential))
+	return hex.EncodeToString(sum[:])
+}
+
+func AuthenticateDevice(credential string) (Device, error) {
+	if len(credential) != 64 {
+		return Device{}, ErrNotFound
+	}
+	var d Device
+	var caps string
+	var revoked int
+	err := store.ReadDB().QueryRow(`SELECT id, network_id, name, kind, platform, capabilities, generation, revoked
+		FROM connection_devices WHERE credential_hash = ?`, hashCredential(credential)).
+		Scan(&d.ID, &d.NetworkID, &d.Name, &d.Kind, &d.Platform, &caps, &d.Generation, &revoked)
+	if errors.Is(err, sql.ErrNoRows) || revoked != 0 {
+		return Device{}, ErrNotFound
+	}
+	if err != nil {
+		return Device{}, fmt.Errorf("authenticate device: %w", err)
+	}
+	d.Capabilities, err = unmarshalCapabilities(caps)
+	if err != nil {
+		return Device{}, err
+	}
+	return d, nil
+}
+
+func CredentialMatches(credential, storedHash string) bool {
+	if len(credential) != 64 || len(storedHash) != 64 {
+		return false
+	}
+	got := hashCredential(credential)
+	return subtle.ConstantTimeCompare([]byte(got), []byte(storedHash)) == 1
+}
+
+func RevokeDevice(deviceID string) error {
+	res, err := store.WriteExec(`UPDATE connection_devices SET revoked = 1, generation = generation + 1,
+		updated_at = CURRENT_TIMESTAMP WHERE id = ?`, deviceID)
+	if err != nil {
+		return fmt.Errorf("revoke device: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count revoked devices: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func TouchDevice(deviceID string, generation int64) error {
+	res, err := store.WriteExec(`UPDATE connection_devices SET last_seen_at = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND generation = ? AND revoked = 0`, time.Now().UTC().Format(time.RFC3339Nano), deviceID, generation)
+	if err != nil {
+		return fmt.Errorf("touch device: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count touched devices: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func marshalCapabilities(caps []string) (string, error) {
+	seen := map[string]bool{}
+	for _, c := range caps {
+		if c == "" || len(c) > 64 || seen[c] {
+			return "", ErrInvalid
+		}
+		seen[c] = true
+	}
+	// The capability set is intentionally a closed list for the first release.
+	for _, c := range caps {
+		if c != "lan_scan" && c != "tcp_probe" {
+			return "", ErrInvalid
+		}
+	}
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, c := range caps {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('"')
+		b.WriteString(c)
+		b.WriteByte('"')
+	}
+	b.WriteByte(']')
+	return b.String(), nil
+}
+
+func unmarshalCapabilities(s string) ([]string, error) {
+	var caps []string
+	if err := json.Unmarshal([]byte(s), &caps); err != nil {
+		return nil, fmt.Errorf("decode device capabilities: %w", err)
+	}
+	return caps, nil
+}
+
+// ConnectionEvent is one audited connection-manager action: a device probe, a
+// device scan, a pairing or a revocation. It records who asked, which device
+// and service were involved, whether it succeeded, and a short detail (a reason
+// or a count) — never the payload of any transfer, because none is stored.
+type ConnectionEvent struct {
+	ID        int64  `json:"id"`
+	ProjectID int64  `json:"project_id"`
+	DeviceID  string `json:"device_id,omitempty"`
+	ServiceID string `json:"service_id,omitempty"`
+	Action    string `json:"action"`
+	Actor     string `json:"actor,omitempty"`
+	OK        bool   `json:"ok"`
+	Detail    string `json:"detail,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
+// RecordConnectionEvent appends one audit row. It is best-effort: a failure to
+// write the audit log must never fail the action it describes, so callers log
+// and ignore the error.
+func RecordConnectionEvent(ev ConnectionEvent) error {
+	if ev.Action != "probe" && ev.Action != "scan" && ev.Action != "pair" && ev.Action != "revoke" {
+		return ErrInvalid
+	}
+	detail := ev.Detail
+	if len(detail) > 500 {
+		detail = detail[:500]
+	}
+	_, err := store.WriteExec(`INSERT INTO device_connection_events
+		(project_id, device_id, service_id, action, actor, ok, detail)
+		VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		ev.ProjectID, ev.DeviceID, ev.ServiceID, ev.Action, ev.Actor, boolToInt(ev.OK), detail)
+	if err != nil {
+		return fmt.Errorf("record connection event: %w", err)
+	}
+	return nil
+}
+
+// ListConnectionEvents returns the most recent audit rows (newest first),
+// optionally filtered to one project. limit is clamped to 1..200.
+func ListConnectionEvents(projectID int64, limit int) ([]ConnectionEvent, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := store.ReadDB().Query(`SELECT id, project_id, device_id, service_id, action, actor, ok,
+		COALESCE(detail, ''), created_at
+		FROM device_connection_events
+		WHERE (? = 0 OR project_id = ? OR project_id = 0)
+		ORDER BY id DESC LIMIT ?`, projectID, projectID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list connection events: %w", err)
+	}
+	defer rows.Close()
+	out := []ConnectionEvent{}
+	for rows.Next() {
+		var ev ConnectionEvent
+		var ok int
+		var created any
+		if err := rows.Scan(&ev.ID, &ev.ProjectID, &ev.DeviceID, &ev.ServiceID, &ev.Action, &ev.Actor, &ok, &ev.Detail, &created); err != nil {
+			return nil, fmt.Errorf("scan connection event: %w", err)
+		}
+		ev.OK = ok != 0
+		ev.CreatedAt = formatEventTime(created)
+		out = append(out, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate connection events: %w", err)
+	}
+	return out, nil
+}
+
+// formatEventTime renders the driver's timestamp (time.Time for modernc
+// sqlite, string for text columns) as RFC3339 text.
+func formatEventTime(v any) string {
+	switch t := v.(type) {
+	case time.Time:
+		return t.UTC().Format(time.RFC3339)
+	case string:
+		return t
+	case []byte:
+		return string(t)
+	default:
+		return ""
+	}
+}

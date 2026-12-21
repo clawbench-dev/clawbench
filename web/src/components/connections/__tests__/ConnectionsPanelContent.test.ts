@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest'
+import { readWebFile } from '@/testUtils/readWebFile'
+
+/**
+ * The 设备与服务 panel keeps the product rules that are easy to regress in a
+ * template edit:
+ *   - it never uses the legacy global port-mapping API;
+ *   - every device action names its stable device ID (no "pick any online client");
+ *   - connector pairing/revoke/scan go through the dedicated endpoints;
+ *   - no invented language badge or implementation detail is shown.
+ */
+describe('ConnectionsPanelContent contract', () => {
+  const src = readWebFile('src/components/connections/ConnectionsPanelContent.vue')
+
+  it('uses only the device-centred connection endpoints', () => {
+    expect(src).toContain('/api/connections/networks')
+    expect(src).toContain('/api/connections/devices')
+    expect(src).toContain('/api/connections/services')
+    expect(src).toContain('/api/connections/test')
+    expect(src).toContain('/api/connections/scan')
+    expect(src).not.toContain('/api/proxy/ports')
+  })
+
+  it('always sends an explicit device_id for service, test and scan calls', () => {
+    expect(src).toMatch(/device_id: deviceId/)
+    expect(src).toMatch(/device_id: deviceId, service_id: svc\.id/)
+    expect(src).toMatch(/device_id: deviceId \}/)
+  })
+
+  it('shows device kind without naming an implementation language', () => {
+    expect(src).toContain("t('connections.kindConnector')")
+    expect(src).not.toMatch(/Golang|Go 语言|Go 绿色/)
+  })
+
+  it('does not silently save scan results as services', () => {
+    // Scan output is rendered as candidates; only the explicit form posts a service.
+    const scanFn = src.slice(src.indexOf('async function scanDevice'), src.indexOf('onMounted'))
+    expect(scanFn).not.toContain('/api/connections/services')
+  })
+})
+
+describe('scan candidates never auto-save', () => {
+  const src = readWebFile('src/components/connections/ConnectionsPanelContent.vue')
+
+  it('clicking a scan candidate only prefills the per-device form', () => {
+    expect(src).toContain('@click="prefillService(dev.id, d.ip, p.port)"')
+    const fn = src.slice(src.indexOf('function prefillService'), src.indexOf('async function addService'))
+    expect(fn).not.toContain('/api/connections/services')
+    expect(fn).toContain('d.host = ip')
+  })
+
+  it('service drafts are keyed by device so results cannot leak across devices', () => {
+    expect(src).toContain('serviceDrafts')
+    expect(src).toMatch(/function draftFor\(deviceId: string\)/)
+    expect(src).toContain('draftFor(dev.id)')
+  })
+})
+
+describe('connector onboarding lives on the same page', () => {
+  const src = readWebFile('src/components/connections/ConnectionsPanelContent.vue')
+
+  it('issues a one-time pairing code for the chosen network', () => {
+    expect(src).toContain("'/api/connections/pairing-codes'")
+    expect(src).toContain('connectorNetworkId')
+    expect(src).toContain('createConnectorCode')
+  })
+
+  it('shows a ready-to-run pair command and the hosted download page', () => {
+    expect(src).toContain('connectorPairCommand')
+    expect(src).toContain('clawbench-connector pair --server')
+    expect(src).toContain("const connectorPageHref = '/connector/'")
+  })
+
+  it('never claims the browser itself pairs as a connector', () => {
+    // The connector section must not call the native pairing bridge: a browser
+    // cannot open raw sockets. Only the "this device" section does.
+    const section = src.slice(src.indexOf('connections-connector'), src.indexOf('connections-this-device'))
+    expect(section).not.toContain('pairNativeDevice')
+  })
+})

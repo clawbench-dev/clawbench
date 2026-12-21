@@ -1,0 +1,80 @@
+# 连接管理（网络 → 设备 → 服务）
+
+给「AI 按用户要求操作任意已登记且获授权的设备」打底：把**网络**、**设备**（桌面 / 手机客户端或独立连接器）和**服务**（某台设备上的一个 TCP 目标，当前只有 SSH）建模成稳定的对象，再让服务端按稳定设备 ID 把命令派发给那台设备自己执行。
+
+> 现状边界（写清楚，别把探测说成转发）：一期只有**指定设备的 TCP 可达性测试**与**指定设备的局域网扫描**。没有双向 TCP 流、SSH 终端、HTTP 代理或通用本地映射。`test_device_service` 只拨一次 TCP 看通不通，不保存 SSH 凭据、不执行远程命令。
+
+## 数据模型（`deviceaccess` + `DeviceNetworkDDL`）
+
+| 表 | 作用域 | 说明 |
+|---|---|---|
+| `device_networks` | 安装实例全局 | 一个网络出口（办公室、云上 VPC…），名字唯一由界面约束 |
+| `connection_devices` | 安装实例全局 | 稳定设备 ID（服务端随机生成，**不是** WS `client_id`）、`kind`（`native` 客户端 / `connector` 连接器）、`capabilities`（闭合集合 `tcp_probe` / `lan_scan`）、`credential_hash`（SHA-256，只存哈希）、`generation`、`revoked`、`last_seen_at` |
+| `device_services` | **按项目隔离**（`project_id`） | 设备上的一个服务：名字、`host`、`port`、`protocol`（当前只允许 `ssh`）、`enabled`。唯一键 `(project_id, device_id, host, port)` |
+| `device_connection_events` | 项目行 + 安装实例级行（`project_id=0`） | 连接管理审计：`probe` / `scan` / `pair` / `revoke` 的动作、操作者（`user` / `mcp` / `device`）、设备、服务、是否成功、一句原因或计数、时间。**不记录任何连接内容**；设备删除后审计仍在（无外键） |
+
+- 网络与设备是**安装实例全局**的；服务记录属于项目，跨项目读不到、改不了。
+- 设备在线状态 = **存在已认证的命令通道**（`Broker.IsOnline`），不是心跳时间戳。`last_seen_at` 只记录最近一次联系（心跳或通道建立/刷新）。
+- 设备撤销会把 `revoked` 置 1 并把 `generation` 加一，凭据立即失效，**并立刻断开当前活动通道**（`Broker.Disconnect`）。
+
+## 认证与配对
+
+- **设备凭据**：`RegisterDeviceCredential` 生成 32 字节随机值（hex 64 字符）一次性返回；库里只存 SHA-256。`AuthenticateDevice` 按凭据哈希查设备并拒绝已撤销的设备。
+- **配对码**：`POST /api/connections/pairing-codes`（登录态）为一个网络签发 10 分钟、**单次使用**的码（形如 `ABCD-EFGH`）；`POST /api/connections/pair`（公开，无 Cookie）用码换设备身份与凭据，码消费即作废。码只存在内存里，重启即失效。
+- 配对请求可带 `kind`：`connector`（缺省）或 `native`（桌面 / 安卓 / 鸿蒙把自己登记成设备）。未知值回落为 `connector`。
+- 凭据由各客户端自己安全保存：桌面放主进程 `electron-store`（`deviceCredential`），安卓放私有 `SharedPreferences`（`clawbench_device`），鸿蒙放本机 `preferences`（`clawbench_device`）；连接器放 `~/.clawbench-connector/config.json`（0600，可用 `CLAWBENCH_CONNECTOR_CONFIG` 改路径）。**凭据从不回传给网页渲染层**。
+
+## 命令通道（`/api/connections/device/ws`）
+
+- Bearer 凭据认证（`DeviceBearer` 安全方案），WebSocket 文本帧。
+- `deviceaccess.Broker` 以稳定设备 ID 为键保存当前活动连接（`liveSession`）；新连接取代旧连接，旧连接上待答的命令直接失败，旧连接**无法回包**。撤销设备或连接断开时 `liveSession.Done()` 被关闭，处理协程随之关掉 socket。
+- 命令只发给**那台设备自己的连接**，绝不广播给「任意在线客户端」。旧 `/api/proxy/lan-scan` 的「挑一台在线客户端代扫」语义没有被复用。
+- 命令类型只有两种：`probe`（`service_id` + 已登记服务的 `host`/`port`）与 `scan`（可选 `cidr`，由设备自己用本机网卡校验）。
+
+## 指定设备的操作
+
+- `POST /api/connections/test`：需要 `device_id` + `service_id`，在**当前项目**校验服务属于该设备且已启用。设备在线时经它的通道派发 `probe`，响应里 `via: "device"`；设备离线时才退回服务端自己拨目标端口，响应 `via: "server"`。`error` 来自设备（例如「目标端口不可达」）。
+- `POST /api/connections/scan`：只向**指定设备**派发 `scan`；设备不在线返回 409，设备不具备 `lan_scan` 能力返回 400。扫描进行中再次请求返回 409（`deviceaccess.ScanGate`：全局最多 1 轮、每设备最多 1 轮），不叠加第二轮 256 并发探测。设备端（连接器用 `lanscan.ValidateCIDR`，安卓用 `LanScan`，桌面用 `resolveScanCidr`）只扫本机网卡所在网段，越界网段被拒。结果只是候选，**不自动落库**，由用户点选后才登记为服务。
+- 列表/测试/扫描都不构成授权：每次请求都重新检查项目范围、设备存在、已登记服务与能力位。
+
+## 连接器（`cmd/connector`，Linux x86_64）
+
+- 子命令：`pair` / `run` / `status` / `unpair` / `fingerprint`。
+- `run` 主动连 `ws(s)://<server>/api/connections/device/ws`（不在目标网络开入站端口），只处理 `probe` 与 `scan`，不执行任意命令。收到 401 或证书指纹不符立即停止重连并提示重新配对。
+- 自签名 HTTPS：`fingerprint --server https://…` 打印服务端叶证书 SHA-256（冒号大写，与设置页「证书指纹（SHA-256）」一致），用户核对后用 `pair --fingerprint` 固定；之后 HTTP 与 WS 握手都按该指纹校验，不符返回 `errFingerprintMismatch`。不给指纹时按系统根证书正常校验（自签名会被拒绝，不静默信任）。`GET /api/config/tls` 的 `fingerprint` 字段就是给这一步核对用的。
+- 下载：`GET /connector/` 是公开的纯 HTML 页面，`GET /api/connections/connector/release` 只列出**实际存在**的构建及 SHA256（查找固定位置：`{data-dir}/connector/` 或服务端可执行文件同目录），缺失时页面如实说明；`GET /api/connections/connector/download?platform=linux-amd64` 只发固定文件，不拼路径。`build.sh` 在 linux/amd64 宿主上产出 `clawbench-connector-linux-amd64`。
+
+## 原生客户端接入
+
+- **桌面**：`desktop/src/main/deviceChannel.ts`（主进程持有凭据并维持 WS 通道），IPC 只暴露 `native:device-pair` / `device-status` / `device-unpair` / `device-reconnect`。凭据记录所属服务端，切换服务端只连匹配的那个（`onServerChanged`）。
+- **安卓**：`DeviceChannel.java`，桥方法 `devicePair` / `deviceStatus` / `deviceUnpair` / `deviceReconnect`（`MainActivity.WebAppInterface`）；复用 `LanScan.scanJson` 扫描本机网段。
+- **鸿蒙**：`services/DeviceChannelService.ets` + `pages/Index.ets` 桥（方法已加入 `harmony-bootstrap.js` 的方法清单），只连当前激活的服务端。
+- 网页端不能作为设备（浏览器发不出裸 TCP），界面上的「把本机登记为设备」区在网页端显示为不可用说明。
+
+## 审计
+
+- 被审计的动作：`probe`（`/api/connections/test`）、`scan`（`/api/connections/scan`）、`pair`（`/api/connections/pair`）、`revoke`（`DELETE /api/connections/devices`）。
+- 每条记录含：动作、操作者（带 `X-ClawBench-MCP-Token` 的记为 `mcp`，浏览器点击记为 `user`，设备自助配对记为 `device`）、设备 ID、服务 ID（若有）、结果（`ok`）、一句详情（探测来源 `via=device|server`、扫描的 `subnet=…; devices=N`、配对的 `kind=…` 等）与时间。**不记录任何凭据或连接内容**（测试钉住响应里不含一次性凭据）。
+- 读取：`GET /api/connections/events?limit=N`（当前项目行 + `project_id=0` 的安装实例级行，按时间倒序，`limit` 上限 200）。写审计是尽力而为：写失败只记日志，不让被审计的动作失败。
+- 前端「设备与服务」页底部有「最近操作」区，展示最近 20 条并在测试/扫描/撤销后自动刷新。
+
+## 前端
+
+- 左栏新增「设备与服务」页签（`web/src/plugins/connections/` + `web/src/components/connections/ConnectionsPanelContent.vue`），固定按 **网络 → 设备 → 服务** 展开：建网络、加设备、每台设备上列服务、测试/删除服务、扫描设备所在网络、撤销设备、本机配对区。
+- 同一页还有三个区块：
+  - **添加连接器**：选网络 → 点「生成配对码」→ 页面给出一次性配对码（含到期时间）与可直接复制的 `clawbench-connector pair --server … --code …` 命令，并链接到服务端托管的 `/connector/` 下载页。浏览器自己不会被当成连接器配对。
+  - **把本机登记为设备**（仅桌面 / 安卓 / 鸿蒙原生宿主可见）。
+  - **最近操作**（审计）。
+- 扫描候选点击后只预填该设备的服务表单（草稿按设备隔离），必须显式点添加才落库。
+- 旧的「端口映射」页签与七个 `proxy` MCP 工具语义不变（仍操作服务端全局映射表）。
+
+## MCP 工具（`proxy` 分组，共 8 个新工具）
+
+`list_networks`、`list_devices`、`list_device_services`、`register_device_service`、`update_device_service`、`delete_device_service`、`scan_device_network`、`test_device_service`。所有新工具都要求显式 `device_id` / `service_id`；`scan_device_network`、`register_device_service`、`delete_device_service` 与撤销设备需要用户确认（`internal/confirm/rules.go`），只读与测试不弹。
+
+## 已知未做（不要当成已有）
+
+1. 没有双向 TCP 流：SSH 终端、HTTP 代理、通用本地映射都未实现。数据面只到「探测」。
+2. 连接器只有 Linux x86_64 构建；没有图形化的首次证书信任引导；鸿蒙对自签名服务端尚未做参数化指纹 pin（只有系统默认校验）。
+3. 安卓有离线编译 + JVM 单测；鸿蒙只有 Node 静态守卫，未在真机验证；两者都未做真实配对端到端（服务端 + 真实连接器的端到端已验证）。
+4. 审计只覆盖探测/扫描/配对/撤销，不含设备上线/下线事件；没有跨设备的批量扫描或批量勾选登记；审计没有保留期清理。

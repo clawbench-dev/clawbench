@@ -24,6 +24,7 @@ import { FilePickerService } from '../services/FilePickerService';
 import { ShareImportService } from '../services/ShareImportService';
 import { TunnelService } from '../services/TunnelService';
 import { LanScanService } from '../services/LanScanService';
+import { DeviceChannelService } from '../services/DeviceChannelService';
 
 interface BridgeRequest {
   id: number;
@@ -91,6 +92,7 @@ struct Index {
   private shareDialog: boolean = false;
   private tunnels?: TunnelService;
   private lanScan: LanScanService = new LanScanService();
+  private deviceChannel: DeviceChannelService = new DeviceChannelService();
 
   aboutToAppear(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
@@ -111,6 +113,7 @@ struct Index {
     this.webDownloads = undefined;
     this.downloadDelegate = undefined;
     this.notifications.destroy();
+    this.deviceChannel.stop();
     this.tunnels?.shutdown();
     this.activePassword = '';
     this.notificationEpoch++;
@@ -151,6 +154,7 @@ struct Index {
       });
       await this.notifications.init(this.context());
       this.notifications.setForeground(this.foreground);
+      await this.deviceChannel.init(this.context());
       this.tunnels = new TunnelService(this.context(), async (origin: string): Promise<string> => {
         if (origin !== this.activeUrl || !this.showWeb) {
           throw new Error('Tunnel server changed');
@@ -438,6 +442,7 @@ struct Index {
         '\n' + new util.TextDecoder().decodeWithStream(selectionMenu) +
         '\n' + new util.TextDecoder().decodeWithStream(chatKeyboard);
       this.activeUrl = address;
+      await this.deviceChannel.startIfPaired(address);
       this.loginTargetUrl = address;
       this.activePassword = password;
       await this.notifications.bind(address, this.store.language, this.foreground);
@@ -939,6 +944,21 @@ struct Index {
         return JSON.stringify(await this.lanScan.listInterfaces());
       case 'scanLanDevices':
         return JSON.stringify(await this.lanScan.scan(arg(0)));
+      case 'devicePair': {
+        const deviceId = await this.deviceChannel.pair(this.activeUrl, arg(0), arg(1));
+        return JSON.stringify({ ok: true, deviceId });
+      }
+      case 'deviceStatus': {
+        const deviceId = await this.deviceChannel.deviceId();
+        if (!deviceId) return JSON.stringify(null);
+        return JSON.stringify({ deviceId, connected: this.deviceChannel.isConnected() });
+      }
+      case 'deviceUnpair':
+        await this.deviceChannel.unpair();
+        break;
+      case 'deviceReconnect':
+        this.deviceChannel.restart();
+        break;
       case 'getPendingNavigation':
         return JSON.stringify(this.notifications.takePendingNavigation());
       case 'openSession':

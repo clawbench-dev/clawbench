@@ -667,3 +667,56 @@ CREATE TABLE IF NOT EXISTS secrets (
 	updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 `
+
+// DeviceNetworkDDL stores networks and stable device identities. Devices are
+// installation-global; services are scoped to a project in device_services.
+const DeviceNetworkDDL = `
+CREATE TABLE IF NOT EXISTS device_networks (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS connection_devices (
+    id TEXT PRIMARY KEY,
+    network_id TEXT NOT NULL REFERENCES device_networks(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('native', 'connector')),
+    platform TEXT NOT NULL DEFAULT '',
+    capabilities TEXT NOT NULL DEFAULT '[]',
+    credential_hash TEXT NOT NULL DEFAULT '',
+    generation INTEGER NOT NULL DEFAULT 1,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    last_seen_at DATETIME,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_connection_devices_network ON connection_devices(network_id, revoked, name);
+CREATE TABLE IF NOT EXISTS device_services (
+    id TEXT PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    device_id TEXT NOT NULL REFERENCES connection_devices(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+    protocol TEXT NOT NULL CHECK (protocol = 'ssh'),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(project_id, device_id, host, port)
+);
+CREATE INDEX IF NOT EXISTS idx_device_services_scope ON device_services(project_id, device_id, enabled);
+CREATE TABLE IF NOT EXISTS device_connection_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL DEFAULT 0,
+    device_id TEXT NOT NULL DEFAULT '',
+    service_id TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL CHECK (action IN ('probe', 'scan', 'pair', 'revoke')),
+    actor TEXT NOT NULL DEFAULT '',
+    ok INTEGER NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_device_connection_events_device ON device_connection_events(device_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_device_connection_events_project ON device_connection_events(project_id, created_at);
+`

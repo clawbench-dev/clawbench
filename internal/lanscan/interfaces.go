@@ -1,6 +1,7 @@
 package lanscan
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -140,7 +141,7 @@ func ValidateCIDR(cidr string) (string, error) {
 	if strings.TrimSpace(cidr) == "" {
 		def := DefaultCIDR()
 		if def == "" {
-			return "", fmt.Errorf("这台机器上没有可扫描的网卡")
+			return "", errors.New("no scannable network interface on this machine")
 		}
 		return def, nil
 	}
@@ -153,7 +154,7 @@ func ValidateCIDR(cidr string) (string, error) {
 			return want, nil
 		}
 	}
-	return "", fmt.Errorf("网段 %s 不是这台机器的网卡网段", cidr)
+	return "", fmt.Errorf("subnet %s is not one of this machine's interface subnets", cidr)
 }
 
 // normalizeCIDR 把 "192.168.1.5/24" 这类主机地址归一成网段写法
@@ -161,15 +162,15 @@ func ValidateCIDR(cidr string) (string, error) {
 func normalizeCIDR(cidr string) (string, error) {
 	ip, ipNet, err := net.ParseCIDR(strings.TrimSpace(cidr))
 	if err != nil {
-		return "", fmt.Errorf("网段格式不对（要写成 192.168.1.0/24 这样）: %w", err)
+		return "", fmt.Errorf("invalid subnet (expected something like 192.168.1.0/24): %w", err)
 	}
 	ip4 := ip.To4()
 	if ip4 == nil || ipNet == nil {
-		return "", fmt.Errorf("只支持 IPv4 网段: %s", cidr)
+		return "", fmt.Errorf("only IPv4 subnets are supported: %s", cidr)
 	}
 	ones, bits := ipNet.Mask.Size()
 	if bits != 32 || ones <= 0 {
-		return "", fmt.Errorf("网段格式不对: %s", cidr)
+		return "", fmt.Errorf("invalid subnet: %s", cidr)
 	}
 	return fmt.Sprintf("%s/%d", ip4.Mask(ipNet.Mask).String(), ones), nil
 }

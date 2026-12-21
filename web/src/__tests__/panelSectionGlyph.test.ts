@@ -94,6 +94,7 @@ const TAB_HEADER_GLYPHS: Record<string, string[]> = {
   ],
   share: ['src/components/share/ShareCenterPanel.vue'],
   proxy: ['src/components/proxy/ProxyPanelContent.vue'],
+  connections: ['src/components/connections/ConnectionsPanelContent.vue'],
   notifications: ['src/components/notifications/NotificationsPanelContent.vue'],
   settings: [
     'src/components/settings/SettingsPage.vue',

@@ -26,6 +26,7 @@ import {
 import { downloadFileByPath, downloadFileByPathTo, downloadByUrl, downloadBlob, cancelDownload } from './download'
 import { installIntegratedUpdate } from './integratedUpdate'
 import { listLanInterfaces, scanLan } from './lanScan'
+import { pairDevice, deviceStatus, unpairDevice, initDeviceChannel, onServerChanged as onDeviceServerChanged, restart as restartDeviceChannel } from './deviceChannel'
 import { setKeepScreenOnImpl } from './powersave'
 import { dispatchOpenSession, getPendingNavigationJson, showTerminalNotification, dismissTerminalNotification } from './notification'
 import type { NotificationNav } from '../shared/types'
@@ -91,6 +92,8 @@ export function registerBridge(): void {
   // exists, so the first connect already uses the user's choice rather than the
   // SSH default.
   initTransportPreference()
+  // Connection manager: reconnect this desktop as a device if it was paired.
+  initDeviceChannel()
 
   ipcMain.on('native:get-language', (e) => {
     // Prefer the language the user picked in the web UI; fall back to the OS
@@ -168,6 +171,9 @@ export function registerBridge(): void {
       }
     }
     getStore().set('serverUrl', target)
+    // The device channel belongs to the server it was paired with: drop the
+    // old server's socket and reconnect only when the new one matches.
+    onDeviceServerChanged(target)
     // NOTE: the accepted certificate is deliberately NOT cleared here. It is
     // remembered per origin and bound to its fingerprint (see certificate.ts),
     // so reconnecting to the same server does not re-ask; a changed certificate
@@ -227,6 +233,7 @@ export function registerBridge(): void {
     const previous = getStore().get('serverUrl')
     if (previous === url) return
     getStore().set('serverUrl', url)
+    onDeviceServerChanged(url)
 
     // The built-in server has no row to rewrite; only its recorded address
     // moves (a self-signed certificate turning the listener into HTTPS).
@@ -300,6 +307,13 @@ export function registerBridge(): void {
   // 局域网扫描（端口映射面板）：列网卡与探测都在主进程——渲染进程发不出裸 TCP。
   ipcMain.handle('native:list-lan-interfaces', () => listLanInterfaces())
   ipcMain.handle('native:scan-lan', (_e, cidr: unknown) => scanLan(typeof cidr === 'string' ? cidr : ''))
+  // Connection manager device identity: pair with a one-time code, read status,
+  // unpair. The credential never crosses to the renderer.
+  ipcMain.handle('native:device-pair', (_e, code: unknown, name: unknown) =>
+    pairDevice(typeof code === 'string' ? code : '', typeof name === 'string' ? name : ''))
+  ipcMain.handle('native:device-status', () => deviceStatus())
+  ipcMain.handle('native:device-unpair', () => { unpairDevice() })
+  ipcMain.handle('native:device-reconnect', () => { restartDeviceChannel() })
   ipcMain.handle('native:get-pending-navigation', () => getPendingNavigationJson())
   // Settings → Security: drop every remembered self-signed certificate, so the
   // next connection asks again. Resolves with how many entries were removed.

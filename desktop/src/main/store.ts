@@ -134,6 +134,12 @@ export interface ServerListSchema {
   screenshotHotkeyEnabled: boolean
   /** Last directory a screenshot was saved to, so the dialog reopens there. */
   screenshotSaveDir: string
+  /**
+   * Stable device identity + one-time credential issued by the server's
+   * connection manager (POST /api/connections/pair). Empty/null until this
+   * desktop is paired as a device; only the main process reads it.
+   */
+  deviceCredential: { deviceId: string; credential: string; server?: string } | null
 }
 
 const defaults: ServerListSchema = {
@@ -158,6 +164,7 @@ const defaults: ServerListSchema = {
   screenshotHotkey: DEFAULT_SCREENSHOT_HOTKEY,
   screenshotHotkeyEnabled: true,
   screenshotSaveDir: '',
+  deviceCredential: null,
 }
 
 let store: Store<ServerListSchema> | null = null

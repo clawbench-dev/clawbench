@@ -248,7 +248,8 @@
     'getTunnelTransport', 'getActiveTunnelTransport', 'getTunnelTransportH2Enabled',
     'setTunnelTransportH2Enabled', 'reconnectTunnel', 'reconnectTunnelAsync', 'addForwardedPort',
     'addReverseForwardedPort', 'removeForwardedPort', 'removeReverseForwardedPort', 'forgetForwardedPorts',
-    'listLanInterfaces', 'scanLanDevices']) {
+    'listLanInterfaces', 'scanLanDevices', 'devicePair', 'deviceStatus', 'deviceUnpair',
+    'deviceReconnect']) {
     bridge[method] = (...args) => invoke(method, ...args);
   }
   // Report every external-app/browser failure once, including rejected links;

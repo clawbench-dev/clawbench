@@ -1,0 +1,94 @@
+package deviceaccess
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ErrPairingInvalid means the pairing code is unknown, used or expired.
+var ErrPairingInvalid = errors.New("pairing code is invalid or expired")
+
+const pairingTTL = 10 * time.Minute
+
+type pairingEntry struct {
+	networkID string
+	expires   time.Time
+}
+
+// PairingStore holds short-lived, single-use pairing codes in memory. A code
+// is never persisted: restarting the server invalidates outstanding pairings,
+// which is the safe default for a credential-issuing flow.
+type PairingStore struct {
+	mu      sync.Mutex
+	entries map[string]pairingEntry
+	now     func() time.Time
+}
+
+func newPairingStore() *PairingStore {
+	return &PairingStore{entries: map[string]pairingEntry{}, now: time.Now}
+}
+
+var defaultPairings = newPairingStore()
+
+// CreatePairing issues one short-lived single-use pairing code for networkID.
+func CreatePairing(networkID string) (string, time.Time, error) {
+	return defaultPairings.Create(networkID)
+}
+
+// ConsumePairing validates and consumes a code, returning its network ID.
+func ConsumePairing(code string) (string, error) {
+	return defaultPairings.Consume(code)
+}
+
+// SetDefaultPairingsForTest swaps the process-wide pairing store.
+func SetDefaultPairingsForTest(p *PairingStore) func() {
+	orig := defaultPairings
+	defaultPairings = p
+	return func() { defaultPairings = orig }
+}
+
+func normalizePairingCode(code string) string {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	code = strings.ReplaceAll(code, "-", "")
+	code = strings.ReplaceAll(code, " ", "")
+	return code
+}
+
+// Create issues a code formatted XXXX-XXXX.
+func (p *PairingStore) Create(networkID string) (string, time.Time, error) {
+	if networkID == "" {
+		return "", time.Time{}, ErrInvalid
+	}
+	var raw [4]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", time.Time{}, err
+	}
+	normalized := strings.ToUpper(hex.EncodeToString(raw[:]))
+	code := normalized[:4] + "-" + normalized[4:]
+	expires := p.now().Add(pairingTTL)
+	p.mu.Lock()
+	p.entries[normalized] = pairingEntry{networkID: networkID, expires: expires}
+	p.mu.Unlock()
+	return code, expires, nil
+}
+
+// Consume removes the code if valid and unexpired. A failed attempt also burns
+// the code so a guessed code cannot be retried.
+func (p *PairingStore) Consume(code string) (string, error) {
+	normalized := normalizePairingCode(code)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entry, ok := p.entries[normalized]
+	if !ok {
+		return "", ErrPairingInvalid
+	}
+	delete(p.entries, normalized)
+	if p.now().After(entry.expires) {
+		return "", ErrPairingInvalid
+	}
+	return entry.networkID, nil
+}

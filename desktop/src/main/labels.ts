@@ -472,3 +472,42 @@ export function crossAppVoiceLabels(locale: string): CrossAppVoiceLabels {
     stopHint: 'Press again to finish',
   }
 }
+
+/** Labels for the LAN scan (`lanScan.ts`). */
+export interface LanScanLabels {
+  noInterface: string
+  /** `{cidr}` is the subnet the caller passed. */
+  invalidSubnet: string
+  /** `{cidr}` is the subnet the caller passed. */
+  foreignSubnet: string
+  busy: string
+}
+
+export function lanScanLabels(locale: string): LanScanLabels {
+  if (normalizeNativeLanguage(locale) === 'zh') {
+    return {
+      noInterface: '这台设备上没有可扫描的网卡',
+      invalidSubnet: '网段格式不对（要写成 192.168.1.0/24 这样）：{cidr}',
+      foreignSubnet: '网段 {cidr} 不是这台设备的网卡网段',
+      busy: '已有局域网扫描正在进行，请稍后再试',
+    }
+  }
+  return {
+    noInterface: 'No scannable network interface on this device',
+    invalidSubnet: 'Invalid subnet (expected something like 192.168.1.0/24): {cidr}',
+    foreignSubnet: 'Subnet {cidr} is not one of this device\'s interface subnets',
+    busy: 'A LAN scan is already running, try again later',
+  }
+}
+
+/** Labels for the connection-manager device channel (`deviceChannel.ts`). */
+export interface DeviceChannelLabels {
+  pairRejected: string
+}
+
+export function deviceChannelLabels(locale: string): DeviceChannelLabels {
+  if (normalizeNativeLanguage(locale) === 'zh') {
+    return { pairRejected: '配对码无效或已过期' }
+  }
+  return { pairRejected: 'The pairing code is invalid or has expired' }
+}

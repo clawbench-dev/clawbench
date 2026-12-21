@@ -69,12 +69,8 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 72（41 个原有工具 + 17 个 browser_* + 2 个记忆工具 +
-	// 5 个知识库写工具 + 7 个端口映射工具；不含已删除的 ping 验证工具，也不含已删除的
-	// list_skills —— 它把每个技能的绝对路径发给任意智能体，使每智能体的技能
-	// 白名单形同虚设，见 TestListSkillsToolIsGone；也不含已删除的
-	// read_user_guide —— 用户手册现在是出厂技能，AI 从技能表里读）。
-	require.Len(t, registered, 72)
+	// 业务工具数量固定为 80（72 个旧工具 + 8 个网络/设备/服务工具）。
+	require.Len(t, registered, 80)
 }
 
 func TestCatalogShape(t *testing.T) {

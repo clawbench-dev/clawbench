@@ -43,7 +43,6 @@ public final class LanScan {
     private LanScan() {}
 
     private static final AtomicBoolean SCAN_ACTIVE = new AtomicBoolean(false);
-    private static final String SCAN_BUSY_JSON = "{\"ok\":false,\"error\":\"已有局域网扫描正在进行，请稍后再试\"}";
 
     /** 在创建异步线程前调用；静态状态跨 Activity 重建保留。 */
     static boolean tryBeginScan() {
@@ -54,8 +53,24 @@ public final class LanScan {
         SCAN_ACTIVE.set(false);
     }
 
+    /**
+     * 扫描进行中时返回的那条 payload。老调用点只调这个无参版本；带本地化文案的
+     * 版本由 MainActivity 的桥接层传入（见 {@link #busyScanJson(String)}）。
+     */
     static String busyScanJson() {
-        return SCAN_BUSY_JSON;
+        return busyScanJson(null);
+    }
+
+    /** 扫描进行中时返回的那条 payload；error 文案为空时回落为英文提示。 */
+    static String busyScanJson(String message) {
+        JSONObject root = new JSONObject();
+        try {
+            root.put("ok", false);
+            root.put("error", message == null || message.isEmpty() ? "a LAN scan is already running, try again later" : message);
+        } catch (JSONException ignored) {
+            return "{\"ok\":false,\"error\":\"a LAN scan is already running, try again later\"}";
+        }
+        return root.toString();
     }
 
     /** 要试的端口。改这里要四端一起改并更新语料文件。 */
@@ -250,16 +265,16 @@ public final class LanScan {
             for (Iface it : ifaces) {
                 if (it.def) return it.cidr;
             }
-            throw new IllegalArgumentException("这台设备上没有可扫描的网卡");
+            throw new IllegalArgumentException("no scannable network interface on this device");
         }
         String want = normalizeCidr(cidr);
         if (want.isEmpty()) {
-            throw new IllegalArgumentException("网段格式不对（要写成 192.168.1.0/24 这样）：" + cidr);
+            throw new IllegalArgumentException("invalid subnet (expected something like 192.168.1.0/24): " + cidr);
         }
         for (Iface it : ifaces) {
             if (it.cidr.equals(want)) return want;
         }
-        throw new IllegalArgumentException("网段 " + cidr + " 不是这台设备的网卡网段");
+        throw new IllegalArgumentException("subnet " + cidr + " is not one of this device's interface subnets");
     }
 
     /** 评估一个端口的协议分类：已知非 HTTP → other，否则看 TLS 握手。 */

@@ -275,6 +275,14 @@ var toolMetas = map[string]toolMeta{
 	"set_port_mapping_enabled": {Label: "启用或停用端口映射", Group: GroupProxy},
 	"scan_server_ports":        {Label: "扫描服务端本机端口", Group: GroupProxy, ReadOnly: true},
 	"scan_lan_devices":         {Label: "扫描局域网设备", Group: GroupProxy, NeedsConfirm: true},
+	"list_networks":            {Label: "列出网络", Group: GroupProxy, ReadOnly: true},
+	"list_devices":             {Label: "列出设备", Group: GroupProxy, ReadOnly: true},
+	"list_device_services":     {Label: "列出设备服务", Group: GroupProxy, ReadOnly: true},
+	"register_device_service":  {Label: "登记设备服务", Group: GroupProxy, NeedsConfirm: true},
+	"update_device_service":    {Label: "修改设备服务", Group: GroupProxy},
+	"delete_device_service":    {Label: "删除设备服务", Group: GroupProxy, NeedsConfirm: true},
+	"scan_device_network":      {Label: "扫描设备所在网络", Group: GroupProxy, NeedsConfirm: true},
+	"test_device_service":      {Label: "测试设备服务连接", Group: GroupProxy},
 
 	// 浏览器（驱动桌面客户端左栏的「浏览器」页签）
 	// 只有两个只读工具：snapshot 与 screenshot 不改页面。其余都会动页面

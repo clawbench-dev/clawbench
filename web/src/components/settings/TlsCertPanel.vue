@@ -27,6 +27,11 @@
         <span class="tls-panel__value">{{ formatDate(status.notAfter) }}</span>
       </div>
 
+      <div v-if="status.fingerprint" class="tls-panel__row">
+        <span class="tls-panel__label">{{ t('settings.items.tlsFingerprint') }}</span>
+        <span class="tls-panel__value tls-panel__value--wrap tls-panel__fingerprint">{{ status.fingerprint }}</span>
+      </div>
+
       <!-- Addresses that are not currently on a NIC (a fixed office IP, a DNS
            name). The machine's own addresses are always included. -->
       <div class="tls-panel__field">
@@ -132,6 +137,7 @@ interface TLSStatus {
   notAfter?: string
   httpsUrl?: string
   restartRequired?: boolean
+  fingerprint?: string
   /** Present but unusable: expired, not yet valid, or not parseable at all. */
   expired?: boolean
   notYetValid?: boolean

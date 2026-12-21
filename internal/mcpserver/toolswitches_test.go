@@ -125,7 +125,7 @@ func TestServeToolsGetPut(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got ToolsResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, 72, got.TotalCount) // 41 原有工具 + 17 个 browser_* + 2 个记忆工具 + 5 个知识库写工具 + 7 个端口映射工具（list_skills、read_user_guide 已删）
+	require.Equal(t, 80, got.TotalCount) // 72 个既有工具 + 8 个网络/设备/服务工具
 	require.Greater(t, got.EnabledCount, 0)
 
 	// PUT 3 个 → 返回同样的结构，且其中只有这 3 个 enabled。

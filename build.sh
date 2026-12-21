@@ -218,6 +218,18 @@ elif command -v go >/dev/null 2>&1; then
         CGO_ENABLED=0 go build $GO_TAGS_ARG -ldflags "$LDFLAGS" -o "$NAME$BINARY_SUFFIX" ./cmd/server || { echo "ERROR: Go build failed" >&2; exit 1; }
         echo "  Go binary: ./$NAME$BINARY_SUFFIX (static, no cgo)"
     fi
+    # Network connector for the host platform. The server serves it from the
+    # connector download page (/connector/); see internal/handler/connection_connector.go.
+    if [ -z "$TARGET_OS" ] && [ -z "$BUILD_ANDROID" ]; then
+        HOST_OS=$(go env GOOS); HOST_ARCH=$(go env GOARCH)
+        if [ "$HOST_OS" = "linux" ] && [ "$HOST_ARCH" = "amd64" ]; then
+            CGO_ENABLED=0 go build -o "clawbench-connector-linux-amd64" ./cmd/connector || { echo "ERROR: connector build failed" >&2; exit 1; }
+            echo "  Connector: ./clawbench-connector-linux-amd64"
+        else
+            echo "  Connector: host is $HOST_OS/$HOST_ARCH, only linux-amd64 is published (skipped)"
+        fi
+    fi
+
     # Build ACP mock agent binary (for E2E testing with ACP stdio transport)
     go build -o "acp-mock" ./cmd/acp-mock || { echo "ERROR: acp-mock build failed" >&2; exit 1; }
     echo "  ACP mock: ./acp-mock"

@@ -14706,8 +14706,290 @@ paths:
         "200":
           description: "形如 {removed: 清掉的个数}"
 
+  /api/connections/device/heartbeat:
+    post:
+      tags: [Connections]
+      summary: 登记设备在线心跳
+      description: 由已配对设备调用，使用 Authorization Bearer 设备凭据；服务端检查凭据及设备代次，并刷新最近在线时间。
+      security:
+        - DeviceBearer: []
+      responses:
+        "200": { description: 已更新在线状态 }
+        "401": { description: 设备凭据无效或已撤销 }
+
+  /api/connections/device/ws:
+    post:
+      tags: [Connections]
+      summary: 设备命令通道（WebSocket）
+      description: 已配对设备使用 Bearer 凭据建立的长连接；服务端只向该设备身份发送明确授权的命令，重连会取代旧连接。
+      security:
+        - DeviceBearer: []
+      responses:
+        "101": { description: 协议升级成功 }
+        "401": { description: 设备凭据无效或已撤销 }
+
+  /api/connections/networks:
+    get:
+      tags: [Connections]
+      summary: 列出网络
+      responses:
+        "200":
+          description: 已登记网络
+          content:
+            application/json:
+              schema: { type: object, properties: { networks: { type: array, items: { type: object } } } }
+    post:
+      tags: [Connections]
+      summary: 创建网络
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties: { name: { type: string, maxLength: 100 } }
+      responses:
+        "201": { description: 已创建 }
+        "400": { description: 参数无效 }
+  /api/connections/devices:
+    get:
+      tags: [Connections]
+      summary: 列出设备
+      responses:
+        "200":
+          description: 当前安装登记的设备；online 仅在真实连接登记协议启用后反映在线状态
+          content:
+            application/json:
+              schema: { type: object, properties: { devices: { type: array, items: { type: object } } } }
+    post:
+      tags: [Connections]
+      summary: 登记设备记录
+      description: 创建设备记录，不会认证或连接运行中的设备。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [network_id, name, kind]
+              properties:
+                network_id: { type: string }
+                name: { type: string, maxLength: 100 }
+                kind: { type: string, enum: [native, connector] }
+                platform: { type: string }
+                capabilities: { type: array, items: { type: string, enum: [tcp_probe, lan_scan] } }
+      responses:
+        "201": { description: 已登记设备记录，credential 只返回一次 }
+        "400": { description: 参数无效 }
+        "404": { description: 网络不存在 }
+    delete:
+      tags: [Connections]
+      summary: 撤销设备
+      description: MCP 调用需要用户确认；增加 generation 并使当前身份失效。
+      parameters:
+        - name: device_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: 已撤销 }
+        "404": { description: 设备不存在 }
+  /api/connections/services:
+    get:
+      tags: [Connections]
+      summary: 列出当前项目中设备的服务
+      parameters:
+        - name: device_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 项目内已登记服务
+          content:
+            application/json:
+              schema: { type: object, properties: { services: { type: array, items: { type: object } } } }
+    post:
+      tags: [Connections]
+      summary: 登记当前项目中的 SSH 服务
+      description: MCP 调用需要用户确认；只登记目标，不测试或建立 SSH 会话。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, name, host, port, protocol]
+              properties:
+                device_id: { type: string }
+                name: { type: string }
+                host: { type: string }
+                port: { type: integer, minimum: 1, maximum: 65535 }
+                protocol: { type: string, enum: [ssh] }
+      responses:
+        "201": { description: 已登记服务 }
+        "400": { description: 参数无效 }
+        "404": { description: 设备不存在 }
+    put:
+      tags: [Connections]
+      summary: 修改当前项目中的 SSH 服务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service_id, name, host, port, protocol, enabled]
+              properties:
+                service_id: { type: string }
+                name: { type: string }
+                host: { type: string }
+                port: { type: integer, minimum: 1, maximum: 65535 }
+                protocol: { type: string, enum: [ssh] }
+                enabled: { type: boolean }
+      responses:
+        "200": { description: 已修改 }
+        "404": { description: 服务不存在或不属于当前项目 }
+    delete:
+      tags: [Connections]
+      description: MCP 调用需要用户确认。
+      parameters:
+        - name: service_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: 已删除 }
+        "404": { description: 服务不存在或不属于当前项目 }
+
+  /api/connections/test:
+    post:
+      tags: [Connections]
+      summary: 从服务端测试设备服务 TCP 连通性
+      description: 要求明确的 device_id 与当前项目内 service_id，服务端重查两者对应关系后，对已登记 SSH 端点做 3 秒 TCP connect。该测试从服务端发起，不声称由目标客户端设备执行。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, service_id]
+              properties:
+                device_id: { type: string }
+                service_id: { type: string }
+      responses:
+        "200":
+          description: TCP 连接结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_id: { type: string }
+                  service_id: { type: string }
+                  reachable: { type: boolean }
+                  error: { type: string }
+        "404": { description: 服务不存在、不属于当前项目或未启用 }
+
+  /api/connections/pairing-codes:
+    post:
+      tags: [Connections]
+      summary: 生成一次性配对码
+      description: 已登录用户为一个网络生成短时（10 分钟）单次使用的连接器配对码。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [network_id]
+              properties:
+                network_id: { type: string }
+      responses:
+        "200": { description: 配对码与过期时间 }
+        "400": { description: 参数无效 }
+  /api/connections/pair:
+    post:
+      tags: [Connections]
+      summary: 用配对码登记连接器
+      description: 公开接口（新下载的连接器没有会话 Cookie）。配对码单次有效，成功即被消费并返回一次性设备凭据。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+                name: { type: string }
+                platform: { type: string }
+                kind: { type: string, enum: [connector, native], description: 客户端类型；缺省为 connector }
+      responses:
+        "201": { description: 已登记设备与一次性凭据 }
+        "401": { description: 配对码无效或已过期 }
+  /api/connections/scan:
+    post:
+      tags: [Connections]
+      summary: 由指定设备执行局域网扫描
+      description: 必须指定在线设备 ID；服务端只向该设备的连接派发，不会改派其他在线客户端。设备自行校验网段是否属于其网卡。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id]
+              properties:
+                device_id: { type: string }
+                cidr: { type: string }
+      responses:
+        "200": { description: 扫描结果或设备给出的失败原因 }
+        "404": { description: 设备不存在或已撤销 }
+        "409": { description: 设备当前不在线 }
+
+  /api/connections/events:
+    get:
+      tags: [Connections]
+      summary: 列出最近的连接管理审计记录
+      description: 返回当前项目以及安装实例级（配对、扫描）的最近事件：操作者、设备、服务、动作、结果与时间；不含任何连接内容。
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, minimum: 1, maximum: 200 }
+      responses:
+        "200": { description: 审计事件列表 }
+  /api/connections/connector/release:
+    get:
+      tags: [Connections]
+      summary: 列出当前服务端可下载的连接器程序
+      description: 公开接口；只返回数据目录下实际存在的构建及校验值，缺失的平台不会出现在列表里。
+      security: []
+      responses:
+        "200": { description: 可下载程序清单 }
+  /api/connections/connector/download:
+    get:
+      tags: [Connections]
+      summary: 下载连接器程序
+      description: 公开接口；按平台返回数据目录中固定的连接器文件。
+      security: []
+      parameters:
+        - name: platform
+          in: query
+          required: true
+          schema: { type: string, enum: [linux-amd64] }
+      responses:
+        "200": { description: 连接器二进制 }
+        "404": { description: 该平台程序不存在 }
+
 components:
   securitySchemes:
+    DeviceBearer:
+      type: http
+      scheme: bearer
+      description: One-time-issued, revocable per-device credential; never returned by list APIs.
     cookieAuth:
       type: apiKey
       in: cookie

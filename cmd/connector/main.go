@@ -1,0 +1,361 @@
+// Command connector is the standalone ClawBench network connector.
+//
+// It runs inside the network you want ClawBench to reach, connects out to the
+// ClawBench server (no inbound port is opened here), and answers only commands
+// addressed to its own device ID: a TCP reachability probe for a service the
+// user registered, or a LAN scan limited to this machine's own interfaces.
+//
+// Subcommands:
+//
+//	connector pair --server https://host --code ABCD-EFGH [--name office]
+//	connector run
+//	connector status
+//	connector unpair
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"clawbench/internal/lanscan"
+
+	"github.com/coder/websocket"
+)
+
+type config struct {
+	Server     string `json:"server"`
+	DeviceID   string `json:"device_id"`
+	Credential string `json:"credential"`
+	Name       string `json:"name,omitempty"`
+	// Fingerprint is the user-approved SHA-256 fingerprint of the server's TLS
+	// certificate. Empty means "verify normally against system roots".
+	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// configPath is the connector's own credential file. CLAWBENCH_CONNECTOR_CONFIG
+// overrides the default location so a portable copy can keep its config next
+// to the binary (and so tests never touch the real home directory).
+func configPath() string {
+	if p := strings.TrimSpace(os.Getenv("CLAWBENCH_CONNECTOR_CONFIG")); p != "" {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "connector-config.json"
+	}
+	return filepath.Join(home, ".clawbench-connector", "config.json")
+}
+
+func loadConfig() (config, error) {
+	data, err := os.ReadFile(configPath())
+	if err != nil {
+		return config{}, fmt.Errorf("no connector config at %s (run `connector pair` first)", configPath())
+	}
+	var cfg config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return config{}, fmt.Errorf("invalid connector config: %w", err)
+	}
+	if cfg.Server == "" || cfg.DeviceID == "" || cfg.Credential == "" {
+		return config{}, errors.New("connector config is incomplete")
+	}
+	return cfg, nil
+}
+
+func saveConfig(cfg config) error {
+	dir := filepath.Dir(configPath())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	// 0600: the credential in this file identifies this connector.
+	return os.WriteFile(configPath(), data, 0o600)
+}
+
+type pairResponse struct {
+	Device struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"device"`
+	Credential string `json:"credential"`
+}
+
+func cmdPair(args []string) error {
+	fs := flag.NewFlagSet("pair", flag.ExitOnError)
+	server := fs.String("server", "", "ClawBench server base URL")
+	code := fs.String("code", "", "one-time pairing code")
+	name := fs.String("name", "", "connector display name")
+	fingerprint := fs.String("fingerprint", "", "SHA-256 fingerprint of the server certificate (required for a self-signed HTTPS server; compare with the ClawBench UI first)")
+	_ = fs.Parse(args)
+	if *server == "" || *code == "" {
+		return errors.New("pair needs --server and --code")
+	}
+	base := strings.TrimRight(*server, "/")
+	body, _ := json.Marshal(map[string]any{"code": *code, "name": *name, "platform": "linux-amd64"})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, err := newJSONRequest(ctx, "POST", base+"/api/connections/pair", body)
+	if err != nil {
+		return err
+	}
+	resp, err := tlsClientFor(*fingerprint).Do(req)
+	if err != nil {
+		if errors.Is(err, errFingerprintMismatch) {
+			return fmt.Errorf("%w — run `connector fingerprint --server %s` and compare it with the ClawBench certificate panel before retrying", errFingerprintMismatch, base)
+		}
+		if strings.HasPrefix(base, "https://") && normalizeFingerprint(*fingerprint) == "" {
+			return fmt.Errorf("cannot verify the HTTPS server certificate (%w). Run `connector fingerprint --server %s`, compare it with the certificate fingerprint in ClawBench settings, then retry with --fingerprint", err, base)
+		}
+		return fmt.Errorf("cannot reach %s: %w", base, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 201 {
+		return fmt.Errorf("pairing rejected (HTTP %d) — the code may be wrong, used or expired", resp.StatusCode)
+	}
+	var out pairResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return err
+	}
+	cfg := config{
+		Server: base, DeviceID: out.Device.ID, Credential: out.Credential, Name: out.Device.Name,
+		Fingerprint: normalizeFingerprint(*fingerprint),
+	}
+	if err := saveConfig(cfg); err != nil {
+		return err
+	}
+	fmt.Printf("已配对：设备 %s\n", cfg.DeviceID)
+	fmt.Printf("配置已保存到 %s（权限 0600，请勿分享）\n", configPath())
+	return nil
+}
+
+// cmdFingerprint prints the SHA-256 fingerprint of the server's TLS
+// certificate. The user compares this value with the one shown in the
+// ClawBench settings (HTTPS certificate panel) and then passes it to
+// `pair --fingerprint`.
+func cmdFingerprint(args []string) error {
+	fs := flag.NewFlagSet("fingerprint", flag.ExitOnError)
+	server := fs.String("server", "", "ClawBench server base URL (https)")
+	_ = fs.Parse(args)
+	if *server == "" {
+		return errors.New("fingerprint needs --server")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fp, err := fetchServerFingerprint(ctx, strings.TrimRight(*server, "/"))
+	if err != nil {
+		return err
+	}
+	fmt.Println(fp)
+	return nil
+}
+
+type wsCommand struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ServiceID string `json:"service_id"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	CIDR      string `json:"cidr"`
+}
+
+type wsReply struct {
+	ID        string          `json:"id"`
+	OK        bool            `json:"ok"`
+	Reachable bool            `json:"reachable,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Result    json.RawMessage `json:"result,omitempty"`
+}
+
+func cmdRun(args []string) error {
+	_ = args
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	wsURL := strings.Replace(strings.Replace(cfg.Server, "https://", "wss://", 1), "http://", "ws://", 1) + "/api/connections/device/ws"
+	for {
+		if err := runOnce(ctx, cfg, wsURL); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if errors.Is(err, errCredentialRejected) {
+				// Revoked or replaced credential: retrying cannot succeed, and a
+				// silent reconnect loop would look like a network problem.
+				fmt.Fprintln(os.Stderr, "连接器凭据已被服务端拒绝（设备可能已被撤销）。请重新配对。")
+				return nil
+			}
+			fmt.Fprintln(os.Stderr, "连接断开：", err, "，3 秒后重连")
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+// errCredentialRejected marks a 401 from the server: the credential is revoked
+// or unknown, so reconnecting forever is pointless.
+var errCredentialRejected = errors.New("credential rejected")
+
+func runOnce(ctx context.Context, cfg config, wsURL string) error {
+	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(dialCtx, wsURL, wsDialOptions(cfg.Fingerprint, cfg.Credential))
+	if err != nil {
+		if errors.Is(err, errFingerprintMismatch) {
+			// A changed certificate is not a transient network fault: stop and
+			// let the user re-approve the new fingerprint.
+			return errCredentialRejected
+		}
+		if resp != nil && resp.StatusCode == 401 {
+			return errCredentialRejected
+		}
+		return err
+	}
+	defer func() { _ = conn.CloseNow() }()
+	fmt.Printf("已连接到 %s（设备 %s）\n", cfg.Server, cfg.DeviceID)
+	for {
+		typ, data, rErr := conn.Read(ctx)
+		if rErr != nil {
+			return rErr
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		var cmd wsCommand
+		if json.Unmarshal(data, &cmd) != nil || cmd.ID == "" {
+			continue
+		}
+		reply := handleCommand(ctx, cmd)
+		payload, _ := json.Marshal(reply)
+		wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
+		wErr := conn.Write(wctx, websocket.MessageText, payload)
+		wcancel()
+		if wErr != nil {
+			return wErr
+		}
+	}
+}
+
+func handleCommand(ctx context.Context, cmd wsCommand) wsReply {
+	switch cmd.Type {
+	case "probe":
+		return probeTarget(ctx, cmd)
+	case "scan":
+		return scanOwnNetwork(ctx, cmd)
+	default:
+		return wsReply{ID: cmd.ID, OK: false, Error: "unsupported command"}
+	}
+}
+
+func probeTarget(ctx context.Context, cmd wsCommand) wsReply {
+	if cmd.Host == "" || cmd.Port <= 0 || cmd.Port > 65535 {
+		return wsReply{ID: cmd.ID, OK: false, Error: "invalid target"}
+	}
+	addr := fmt.Sprintf("%s:%d", cmd.Host, cmd.Port)
+	dctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	conn, err := (&netDialer{}).DialContext(dctx, "tcp", addr)
+	if err != nil {
+		return wsReply{ID: cmd.ID, OK: true, Reachable: false, Error: "目标端口不可达"}
+	}
+	_ = conn.Close()
+	return wsReply{ID: cmd.ID, OK: true, Reachable: true}
+}
+
+func scanOwnNetwork(ctx context.Context, cmd wsCommand) wsReply {
+	cidr := cmd.CIDR
+	if cidr != "" {
+		// The connector only ever scans its own NIC subnets; the server's
+		// request is not trusted to widen the range.
+		valid, err := lanscan.ValidateCIDR(cidr)
+		if err != nil {
+			return wsReply{ID: cmd.ID, OK: false, Error: err.Error()}
+		}
+		cidr = valid
+	}
+	res, err := lanscan.Scan(ctx, cidr)
+	if err != nil {
+		return wsReply{ID: cmd.ID, OK: false, Error: err.Error()}
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return wsReply{ID: cmd.ID, OK: false, Error: "encode scan result"}
+	}
+	return wsReply{ID: cmd.ID, OK: true, Result: raw}
+}
+
+func cmdStatus(args []string) error {
+	_ = args
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := newJSONRequest(ctx, "POST", cfg.Server+"/api/connections/device/heartbeat", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+cfg.Credential)
+	resp, err := tlsClientFor(cfg.Fingerprint).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("server rejected this connector's credential (HTTP %d)", resp.StatusCode)
+	}
+	fmt.Printf("服务端：%s\n设备：%s\n状态：凭据有效\n", cfg.Server, cfg.DeviceID)
+	return nil
+}
+
+func cmdUnpair(args []string) error {
+	_ = args
+	if err := os.Remove(configPath()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	fmt.Println("本地配对信息已删除。请在 ClawBench 中撤销该设备，使旧凭据立即失效。")
+	return nil
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Println("用法：connector <pair|run|status|unpair|fingerprint>")
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "pair":
+		err = cmdPair(os.Args[2:])
+	case "run":
+		err = cmdRun(os.Args[2:])
+	case "status":
+		err = cmdStatus(os.Args[2:])
+	case "unpair":
+		err = cmdUnpair(os.Args[2:])
+	case "fingerprint":
+		err = cmdFingerprint(os.Args[2:])
+	default:
+		fmt.Fprintf(os.Stderr, "未知命令 %q\n", os.Args[1])
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "错误：", err)
+		os.Exit(1)
+	}
+}

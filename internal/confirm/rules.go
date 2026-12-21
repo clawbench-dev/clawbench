@@ -55,6 +55,13 @@ var confirmRules = []Rule{
 	// 卡片上写清扫哪个网段、由谁去扫（服务端自己还是某台在线客户端）。
 	{Method: http.MethodPost, Path: "/api/proxy/lan-scan", Title: "扫描局域网设备"},
 
+	// —— 连接管理 ——
+	// 删除目标服务和撤销设备会移除用户登记/授权信息，AI 调用必须由用户确认。
+	{Method: http.MethodDelete, Path: "/api/connections/services", Title: "删除设备服务"},
+	{Method: http.MethodPost, Path: "/api/connections/services", Title: "登记设备服务"},
+	{Method: http.MethodPost, Path: "/api/connections/scan", Title: "扫描设备所在网络"},
+	{Method: http.MethodDelete, Path: "/api/connections/devices", Title: "撤销设备"},
+
 	// —— 改知识库：改的是用户的资料 ——
 	//
 	// 知识库接口只有 GET 是纯读。其余都算危险：建库、删库、加文件、删文件、

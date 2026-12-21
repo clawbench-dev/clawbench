@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest'
+import { readWebFile } from '@/testUtils/readWebFile'
+
+/**
+ * The desktop device channel is the main-process half of "this desktop is a
+ * device the server can address". The failure modes that no type checker sees:
+ *   - the credential is forwarded to the renderer (it must stay in the main
+ *     process; the renderer only sees pair/status/unpair results);
+ *   - a command type beyond the two allowed ones is executed;
+ *   - the socket does not carry the Bearer credential.
+ */
+describe('desktop device channel', () => {
+  const src = readWebFile('desktop/src/main/deviceChannel.ts')
+  const bridge = readWebFile('desktop/src/main/bridge.ts')
+  const preload = readWebFile('desktop/src/preload/index.ts')
+
+  it('sends the device credential only as a Bearer header', () => {
+    expect(src).toContain('Authorization: `Bearer ${credential}`')
+    expect(src).toContain('wsOptions(base, cfg.credential)')
+    expect(src).toContain('/api/connections/device/ws')
+  })
+
+  it('handles only probe and scan commands', () => {
+    expect(src).toContain("if (cmd.type === 'probe')")
+    expect(src).toContain("if (cmd.type === 'scan')")
+    expect(src).toContain("error: 'unsupported command'")
+    expect(src).not.toMatch(/exec\(|spawn\(|execFile\(/)
+  })
+
+  it('exposes pair/status/unpair through IPC without returning the credential', () => {
+    expect(bridge).toContain("ipcMain.handle('native:device-pair'")
+    expect(bridge).toContain("ipcMain.handle('native:device-status'")
+    expect(bridge).toContain("ipcMain.handle('native:device-unpair'")
+    expect(preload).toContain('devicePair:')
+    // pairDevice resolves only the device id; the credential stays in the store.
+    expect(src).toMatch(/return \{ deviceId: data\.device\.id \}/)
+    const pairFn = src.slice(src.indexOf('export async function pairDevice'), src.indexOf('export function deviceStatus'))
+    expect(pairFn).not.toMatch(/return \{[^}]*credential/)
+    expect(pairFn).toContain('writeDeviceConfig({ deviceId: data.device.id, credential: data.credential, server: base.replace(')
+  })
+
+  it('starts the channel at boot when already paired', () => {
+    expect(bridge).toContain('initDeviceChannel()')
+    expect(src).toContain('export function initDeviceChannel')
+  })
+
+  it('only connects to the server it was paired with', () => {
+    // A credential issued by server A must not be presented to server B: the
+    // channel records its server, checks it before dialing, and drops the old
+    // socket when the user switches servers.
+    expect(src).toContain('export function onServerChanged')
+    expect(src).toContain('pairedServer() !== base.replace')
+    expect(src).toContain("server: base.replace(/\\/+$/, '')")
+    expect(bridge).toContain('onDeviceServerChanged(target)')
+    expect(bridge).toContain('onDeviceServerChanged(url)')
+  })
+
+  it('declares itself a native client device when pairing', () => {
+    expect(src).toContain("kind: 'native'")
+  })
+
+  it('pins a remembered self-signed certificate instead of skipping verification', () => {
+    // A self-signed server is reachable only when the user already accepted
+    // that exact certificate: its remembered SHA-256 is pinned and a changed
+    // certificate is rejected. With no remembered fingerprint the default
+    // verification applies (never "trust anything").
+    expect(src).toContain('trustedFingerprintFor(base)')
+    expect(src).toContain('checkServerIdentity')
+    expect(src).toContain("server certificate fingerprint does not match the pinned fingerprint")
+    expect(src).toContain('opts.dispatcher = new Agent(')
+  })
+})

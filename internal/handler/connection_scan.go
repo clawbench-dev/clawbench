@@ -1,0 +1,214 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"clawbench/internal/deviceaccess"
+)
+
+type connectionScanRequest struct {
+	DeviceID string `json:"device_id"`
+	CIDR     string `json:"cidr"`
+}
+
+// ServeConnectionScan runs a LAN scan ON the specified device. The server never
+// substitutes "some online client": it dispatches to that exact device's live
+// connection and waits for its own answer. The device itself re-validates the
+// CIDR against its own interfaces.
+func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req connectionScanRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.DeviceID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+		return
+	}
+	devices, err := deviceaccess.ListDevices()
+	if err != nil {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	var target *deviceaccess.Device
+	for i := range devices {
+		if devices[i].ID == req.DeviceID {
+			target = &devices[i]
+			break
+		}
+	}
+	if target == nil || target.Revoked {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		return
+	}
+	hasCap := false
+	for _, c := range target.Capabilities {
+		if c == "lan_scan" {
+			hasCap = true
+			break
+		}
+	}
+	if !hasCap {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+		return
+	}
+	if !deviceaccess.DefaultBroker().IsOnline(req.DeviceID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "AccessDenied")
+		return
+	}
+
+	// One scan at a time across the server (and one per device): a scan runs up
+	// to 256 concurrent probes, so overlapping requests must be refused rather
+	// than queued or stacked.
+	release, gateErr := deviceaccess.DefaultScanGate().Acquire(req.DeviceID)
+	if gateErr != nil {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "AccessDenied")
+		return
+	}
+	defer release()
+
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	actor := connectionActor(r)
+	res, err := deviceaccess.DefaultBroker().Dispatch(ctx, req.DeviceID, deviceaccess.DeviceCommand{
+		Type: "scan", CIDR: req.CIDR,
+	}, 25*time.Second)
+	if err != nil {
+		msg := dispatchErrorMessage(r, err)
+		recordConnectionEvent(deviceaccess.ConnectionEvent{
+			DeviceID: req.DeviceID, Action: "scan", Actor: actor, OK: false, Detail: msg,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"device_id": req.DeviceID, "ok": false, "error": msg,
+		})
+		return
+	}
+	if !res.OK {
+		recordConnectionEvent(deviceaccess.ConnectionEvent{
+			DeviceID: req.DeviceID, Action: "scan", Actor: actor, OK: false, Detail: res.Error,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"device_id": req.DeviceID, "ok": false, "error": res.Error,
+		})
+		return
+	}
+	var result json.RawMessage = res.Result
+	if len(result) == 0 {
+		result = json.RawMessage(`{}`)
+	}
+	recordConnectionEvent(deviceaccess.ConnectionEvent{
+		DeviceID: req.DeviceID, Action: "scan", Actor: actor, OK: true, Detail: scanSummary(result),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"device_id": req.DeviceID, "ok": true, "result": result,
+	})
+}
+
+// scanSummary turns a scan result into a short audit detail ("subnet=…;
+// devices=N"), without copying any host list into the audit log.
+func scanSummary(result json.RawMessage) string {
+	var parsed struct {
+		Subnet  string            `json:"subnet"`
+		Devices []json.RawMessage `json:"devices"`
+	}
+	if err := json.Unmarshal(result, &parsed); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("subnet=%s; devices=%d", parsed.Subnet, len(parsed.Devices))
+}
+
+type pairRequest struct {
+	Code     string `json:"code"`
+	Name     string `json:"name"`
+	Platform string `json:"platform"`
+	// Kind is the device class the redeeming client declares: "connector" (the
+	// standalone Linux connector) or "native" (the desktop / Android / HarmonyOS
+	// client registering itself as a device). Anything else is treated as a
+	// connector, which is what the pairing page documents.
+	Kind string `json:"kind"`
+}
+
+// ServeConnectionPair exchanges a short-lived single-use pairing code for a
+// stable device identity and a one-time credential. It is public (no session
+// cookie) because a freshly downloaded connector has none; the code is the
+// credential, and it is consumed on first use.
+func ServeConnectionPair(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req pairRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	networkID, err := deviceaccess.ConsumePairing(req.Code)
+	if errors.Is(err, deviceaccess.ErrPairingInvalid) || errors.Is(err, deviceaccess.ErrInvalid) {
+		writeLocalizedErrorf(w, r, http.StatusUnauthorized, "AccessDenied")
+		return
+	}
+	if err != nil {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	kind := "connector"
+	if req.Kind == "native" {
+		kind = "native"
+	}
+	name := req.Name
+	if name == "" {
+		if kind == "native" {
+			name = T(r, "ConnectionDefaultDeviceName")
+		} else {
+			name = T(r, "ConnectionDefaultConnectorName")
+		}
+	}
+	device, credential, err := deviceaccess.RegisterDeviceCredential(networkID, name, kind, req.Platform, []string{"tcp_probe", "lan_scan"})
+	if errors.Is(err, deviceaccess.ErrNotFound) || errors.Is(err, deviceaccess.ErrInvalid) {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+		return
+	}
+	if err != nil {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	recordConnectionEvent(deviceaccess.ConnectionEvent{
+		DeviceID: device.ID, Action: "pair", Actor: "device", OK: true, Detail: "kind=" + kind,
+	})
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"device": device, "credential": credential, "network_id": networkID,
+	})
+}
+
+type pairingCodeRequest struct {
+	NetworkID string `json:"network_id"`
+}
+
+// ServeConnectionPairingCode issues one short-lived single-use pairing code for
+// a network. Authenticated: only a logged-in user may add a connector.
+func ServeConnectionPairingCode(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req pairingCodeRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	code, expires, err := deviceaccess.CreatePairing(req.NetworkID)
+	if errors.Is(err, deviceaccess.ErrInvalid) {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+		return
+	}
+	if err != nil {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"code": code, "expires_at": expires.UTC().Format(time.RFC3339),
+	})
+}

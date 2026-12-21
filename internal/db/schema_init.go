@@ -1205,6 +1205,13 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create tables: %w", err)
 	}
 
+	// Unified connection manager: persistent networks, device identities and
+	// project-scoped services. Kept separate from forwarded_ports so the legacy
+	// global mapping contract is not silently reinterpreted as device-owned.
+	if _, err := store.WriteExec(dbschema.DeviceNetworkDDL); err != nil {
+		return fmt.Errorf("failed to create connection device tables: %w", err)
+	}
+
 	// Forge repo bindings (GitHub / GitLab). Defined in project_forges.go as a
 	// constant so tests share one source of truth for the schema.
 	if _, err := store.WriteExec(dbschema.ProjectForgesDDL); err != nil {

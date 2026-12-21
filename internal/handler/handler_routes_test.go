@@ -101,6 +101,14 @@ func TestRegisteredRoutes_AuthFlagMatchesSpec(t *testing.T) {
 		"/api/auth/enterprise/login",
 		"/api/auth/enterprise/start",
 		"/api/auth/enterprise/callback",
+		// Connector pairing: a freshly downloaded connector has no session
+		// cookie. The single-use pairing code in the body is the credential.
+		"/api/connections/pair",
+		// Connector download page + release manifest: public by design (the
+		// page explains how to download and pair; no user data is exposed).
+		"/api/connections/connector/release",
+		"/api/connections/connector/download",
+		"/connector/",
 	}
 	for _, p := range publicPatterns {
 		auth, ok := got[p]
@@ -123,7 +131,9 @@ func isPublicPattern(p string) bool {
 		"/api/apk", "/api/desktop/latest", "/api/ssh/info", "/livekit/",
 		"/api/drawio/status", "/dav/", "/clawbench-app-client.js",
 		"/api/auth/methods", "/api/auth/enterprise/login",
-		"/api/auth/enterprise/start", "/api/auth/enterprise/callback":
+		"/api/auth/enterprise/start", "/api/auth/enterprise/callback",
+		"/api/connections/pair", "/api/connections/connector/release",
+		"/api/connections/connector/download", "/connector/":
 		return true
 	}
 	return false
