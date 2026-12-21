@@ -210,7 +210,7 @@ export class TerminalPage {
       // A session-limit or shell-start failure leaves an error overlay; retry
       // via the panel's reconnect affordance rather than waiting out the
       // whole timeout.
-      const reconnect = this.page.locator('.terminal-reconnect-btn')
+      const reconnect = this.page.locator('.terminal-error-overlay [data-action="terminal-reconnect"]')
       if (await reconnect.isVisible().catch(() => false)) {
         await reconnect.click().catch(() => {})
       }

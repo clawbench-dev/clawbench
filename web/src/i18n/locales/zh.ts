@@ -6578,6 +6578,9 @@ export default {
   terminal: {
     title: '终端',
     disabled: '终端功能已关闭。',
+    // Title of the connection-failed block (EmptyState); the reason line under
+    // it comes from the server (`websocketFailed` / `shellStartFailed`).
+    errorTitle: '终端连接失败',
     websocketFailed: '终端连接失败，请重试。',
     shellStartFailed: '无法启动系统 shell。',
     platformUnsupported: '当前平台不支持终端功能。',

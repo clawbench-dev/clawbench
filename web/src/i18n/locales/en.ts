@@ -6560,6 +6560,9 @@ export default {
   terminal: {
     title: 'Terminal',
     disabled: 'Terminal feature is disabled.',
+    // Title of the connection-failed block (EmptyState); the reason line under
+    // it comes from the server (`websocketFailed` / `shellStartFailed`).
+    errorTitle: 'Terminal connection failed',
     websocketFailed: 'Failed to connect to terminal. Please try again.',
     shellStartFailed: 'Failed to start system shell.',
     platformUnsupported: 'Terminal is not supported on this platform.',

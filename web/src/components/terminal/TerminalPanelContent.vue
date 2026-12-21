@@ -127,11 +127,26 @@
           <span>{{ t('terminal.rebuilding') }}</span>
         </div>
 
-        <!-- Error overlay (per-tab) -->
-        <div v-if="tab.id === activeTabId && isTabError(tab)" class="terminal-error-overlay">
-          <p>{{ getTabErrorMessage(tab) }}</p>
-          <button v-if="isTabCanReconnect(tab)" class="terminal-reconnect-btn" @click="handleReconnect(tab)">{{ t('terminal.reconnect') }}</button>
-        </div>
+        <!-- Error overlay (per-tab). The shared EmptyState — glyph + title +
+             reason + the shared pill, the same shape as the mail list's
+             failure state — over an opaque panel surface. This used to be the
+             one "broken" surface in the app that looked nothing like the
+             others: a lone white line and a self-styled button on a black
+             veil. -->
+        <EmptyState
+          v-if="tab.id === activeTabId && isTabError(tab)"
+          class="terminal-error-overlay"
+          :icon="UnplugIcon"
+          :title="t('terminal.errorTitle')"
+          :desc="getTabErrorMessage(tab)"
+        >
+          <template v-if="isTabCanReconnect(tab)" #action>
+            <button class="fbtn fbtn-primary" data-action="terminal-reconnect" @click="handleReconnect(tab)">
+              <RefreshCwIcon :size="14" />
+              <span>{{ t('terminal.reconnect') }}</span>
+            </button>
+          </template>
+        </EmptyState>
 
         <!-- Gesture hint overlay -->
         <Transition name="gesture-hint">
@@ -310,6 +325,10 @@
 import { ref, computed, watch, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@xterm/xterm/css/xterm.css'
+// The empty-state and error-overlay actions are `.fbtn` pills; this panel
+// draws them itself (the create-session and reconnect buttons), so it loads
+// their stylesheet rather than relying on some other panel being mounted.
+import '@/assets/modal-footer-btn.css'
 
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -375,7 +394,7 @@ import {
   lightTheme,
 } from '@/utils/terminalThemes'
 
-import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon } from 'lucide-vue-next'
+import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon, Unplug as UnplugIcon, RefreshCw as RefreshCwIcon } from 'lucide-vue-next'
 const props = defineProps<{
   requestedCwd?: string | null
   active?: boolean
@@ -2164,42 +2183,30 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   opacity: 0;
 }
 
+/* Error overlay: the shared EmptyState over an opaque panel surface. The
+   surface is `--panel-page-bg` — the same one every other tab's empty state
+   sits on — not a dark veil: the copy is themed tokens, so a black backdrop
+   would make light-theme text unreadable. `position: absolute` + inset fills
+   the terminal container; the component's own flex centres the block. */
 .terminal-error-overlay {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.8);
-  color: #fff;
   z-index: 10;
-  padding: var(--space-8);
-  text-align: center;
+  background: var(--panel-page-bg);
 }
 
-.terminal-prompt-actions {
-  display: flex;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-  justify-content: center;
+/* The glyph wears the error dialect of the empty-state glyph: red at full
+   opacity — the subdued "nothing here yet" look would read as a placeholder,
+   not a failure (same recipe as the proxy panel's `.port-scan-error`). */
+.terminal-error-overlay :deep(.empty-state__icon) {
+  color: var(--color-red);
+  opacity: 1;
 }
 
-.terminal-reconnect-btn {
-  margin-top: var(--space-6);
-  padding: var(--space-3) var(--space-7);
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: #fff;
-  cursor: pointer;
-  font-size: var(--font-size-md);
-}
-
-@media (hover: hover) {
-  .terminal-reconnect-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
-  }
+/* Server reasons carry URLs, paths and process output: break anywhere instead
+   of pushing the block wider than the pane. */
+.terminal-error-overlay :deep(.empty-state__desc) {
+  overflow-wrap: anywhere;
 }
 
 /* Toolbar styles (unchanged) */
