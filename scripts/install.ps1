@@ -16,6 +16,12 @@
 #   irm https://clawbench.pages.dev/install.ps1 -OutFile install.ps1
 #   (Get-FileHash .\install.ps1 -Algorithm SHA256).Hash
 #
+#   # irm 半天没反应：irm 自己不设超时，网络不通时会把「下载脚本本身」这一步
+#   # 无限期挂住（窗口里一个字都不会有）。改成带超时地存到本地再跑，卡住会直接
+#   # 报错而不是干等：
+#   irm https://clawbench.pages.dev/install.ps1 -OutFile install.ps1 -TimeoutSec 60
+#   .\install.ps1
+#
 #   # 卸载（删安装目录 + 从用户 PATH 移除）
 #   & ([scriptblock]::Create((irm https://clawbench.pages.dev/install.ps1))) -Uninstall
 #
@@ -101,6 +107,13 @@ ClawBench 一键安装脚本（Windows / PowerShell）
 说明：
   只装 win32-x64 平台包。32 位 Windows 与未启用 x64 模拟的 ARM64 设备不支持。
   卸载不会动用户数据（会话、配置、数据目录）。
+
+irm 半天没反应怎么办：
+  irm 自己不设超时，网络不通时「下载脚本本身」这一步会无限期挂住（窗口里一个字都没有）。
+  改成带超时地存到本地再执行，卡住会直接报错而不是干等：
+    irm https://clawbench.pages.dev/install.ps1 -OutFile install.ps1 -TimeoutSec 60
+    .\install.ps1
+  网络始终不通时可以改用安装包：https://github.com/clawbench-dev/clawbench/releases
 '@ | Write-Host
 }
 
@@ -150,6 +163,13 @@ function Uninstall-ClawBench {
 if ($Help) { Show-Help; return }
 if ($Uninstall) { Uninstall-ClawBench; return }
 
+# 第一条输出必须在这里：早于任何网络操作（-Help / -Uninstall 已经在上面提前返回）。
+# 之前「检查网络」那行要先等镜像 ping 回来才出现，网络不通时用户看到的是长时间
+# 零输出，分不清是脚本在跑还是卡死了（issue #845）。
+Write-Host ''
+Write-Host 'ClawBench 安装脚本开始执行…（下载 Node.js 与安装包，全程有进度）' -ForegroundColor Cyan
+Write-Host '    若这行之后长时间无输出：按 Ctrl+C 中断，用 -OutFile 带超时重跑（见 -Help）'
+
 # ---------- 平台 ----------
 
 $arch = $env:PROCESSOR_ARCHITECTURE
@@ -182,6 +202,57 @@ switch ($arch) {
 "@
     }
     Fail "不支持的 CPU 架构：$arch。ClawBench 只发布 win32-x64 平台包"
+  }
+}
+
+# ---------- 下载 ----------
+
+# 下载超时（秒）。每个网络调用都必须带一个：WebClient 默认无限期等，
+# 网络不通时窗口会一直静默，用户分不清是慢还是卡死（issue #845）。
+$DownloadTimeoutSec = 300
+
+# 下载一个文件到本地，边下边打印进度。为什么不用
+# (New-Object Net.WebClient).DownloadFile：它既没有超时也没有进度，
+# 30MB 的 Node.js 包在慢网络下就是一整段零输出。
+# 为什么不用 Invoke-WebRequest -OutFile 的进度条：$ProgressPreference 已经设成
+# SilentlyContinue（它自带的进度条极慢），所以这里自己按字节数打点。
+function Save-WithProgress([string]$Uri, [string]$OutFile, [int]$TimeoutSec) {
+  $request = [System.Net.HttpWebRequest]::Create($Uri)
+  $request.Timeout = $TimeoutSec * 1000
+  $request.ReadWriteTimeout = $TimeoutSec * 1000
+  $response = $null
+  $stream = $null
+  $outStream = $null
+  $total = 0
+  $read = 0
+  $lastTick = [DateTime]::UtcNow
+  try {
+    $response = $request.GetResponse()
+    $total = [int64]$response.ContentLength
+    $stream = $response.GetResponseStream()
+    $outStream = [System.IO.File]::Create($OutFile)
+    $buffer = New-Object byte[] 81920
+    while (($n = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+      $outStream.Write($buffer, 0, $n)
+      $read += $n
+      # 每 3 秒打一次，而不是每个 80KB 块都打（那会刷屏）
+      if (([DateTime]::UtcNow - $lastTick).TotalSeconds -ge 3) {
+        $lastTick = [DateTime]::UtcNow
+        if ($total -gt 0) {
+          $pct = [int](($read * 100) / $total)
+          Write-Host "    已下载 $([math]::Round($read / 1MB, 1)) MB / $([math]::Round($total / 1MB, 1)) MB（$pct%）"
+        } else {
+          Write-Host "    已下载 $([math]::Round($read / 1MB, 1)) MB"
+        }
+      }
+    }
+  } finally {
+    if ($outStream) { $outStream.Dispose() }
+    if ($stream) { $stream.Dispose() }
+    if ($response) { $response.Dispose() }
+  }
+  if ($total -gt 0 -and $read -lt $total) {
+    throw "下载不完整：只收到 $read / $total 字节（$Uri）"
   }
 }
 
@@ -260,15 +331,17 @@ if (-not $nodeExe) {
   Write-Info '查询最新 LTS 版本...'
 
   $index = $null
+  $indexUrl = "$MirrorBase/index.json"
   try {
-    $index = Invoke-RestMethod -Uri "$MirrorBase/index.json" -UseBasicParsing -TimeoutSec 30
+    $index = Invoke-RestMethod -Uri $indexUrl -UseBasicParsing -TimeoutSec 30
   } catch {
     if ($MirrorBase -ne $MirrorAlt) {
       Write-Info '镜像取不到版本列表，换官方源'
       $MirrorBase = $MirrorAlt
-      $index = Invoke-RestMethod -Uri "$MirrorBase/index.json" -UseBasicParsing -TimeoutSec 30
+      $indexUrl = "$MirrorBase/index.json"
+      $index = Invoke-RestMethod -Uri $indexUrl -UseBasicParsing -TimeoutSec 30
     } else {
-      Fail '拿不到 Node.js 版本列表，请检查网络'
+      Fail "拿不到 Node.js 版本列表（等了约 30 秒仍无响应）：$indexUrl`n  网络不通可以检查代理/防火墙，或改用安装包：https://github.com/clawbench-dev/clawbench/releases"
     }
   }
 
@@ -299,16 +372,27 @@ if (-not $nodeExe) {
 
   try {
     $zip = Join-Path $tmp $file
+    $downloadStart = [DateTime]::UtcNow
+    Write-Info "开始下载：$url"
+    Write-Info "下载中，每 3 秒打印一次进度（单次最多等 $DownloadTimeoutSec 秒）..."
     try {
-      (New-Object System.Net.WebClient).DownloadFile($url, $zip)
+      Save-WithProgress -Uri $url -OutFile $zip -TimeoutSec $DownloadTimeoutSec
     } catch {
       if ($MirrorBase -ne $MirrorAlt) {
         Write-Info '镜像下载失败，换官方源重试'
         $MirrorBase = $MirrorAlt
         $url = "$MirrorBase/$version/$file"
-        (New-Object System.Net.WebClient).DownloadFile($url, $zip)
+        Write-Info "开始下载：$url"
+        $downloadStart = [DateTime]::UtcNow
+        try {
+          Save-WithProgress -Uri $url -OutFile $zip -TimeoutSec $DownloadTimeoutSec
+        } catch {
+          $waited = [int](([DateTime]::UtcNow - $downloadStart).TotalSeconds)
+          Fail "下载 Node.js 失败（已等待约 $waited 秒，超时 $DownloadTimeoutSec 秒）：$url`n  $($_.Exception.Message)`n  网络不通可以稍后重试，或改用安装包：https://github.com/clawbench-dev/clawbench/releases"
+        }
       } else {
-        throw
+        $waited = [int](([DateTime]::UtcNow - $downloadStart).TotalSeconds)
+        Fail "下载 Node.js 失败（已等待约 $waited 秒，超时 $DownloadTimeoutSec 秒）：$url`n  $($_.Exception.Message)`n  网络不通可以稍后重试，或改用安装包：https://github.com/clawbench-dev/clawbench/releases"
       }
     }
 
@@ -387,8 +471,12 @@ if ($FixedVersion) {
   Write-Info "固定版本：$FixedVersion"
 } else {
   $npmSpec = "$NpmPackage@latest"
-  Write-Info '下载量约 150MB，国内镜像下通常一两分钟（装最新版；要可复现请设 CLAWBENCH_VERSION）'
+  Write-Info '装最新版；要可复现请设 CLAWBENCH_VERSION'
 }
+# npm 这一步约 150MB，中间没有我们自己的输出（npm 自己会打进度）。
+# 明确说清要等多久、以及长时间没动静怎么办，别让用户以为卡死了（issue #845）。
+Write-Info '这一步要下载约 150MB：国内镜像通常一两分钟，期间 npm 自己会显示进度。'
+Write-Info '若长时间无任何输出，可以按 Ctrl+C 中断后重试本脚本（已下载的内容会缓存复用）。'
 New-Item -ItemType Directory -Path $NpmPrefix -Force | Out-Null
 
 & $npmCmd install -g $npmSpec `

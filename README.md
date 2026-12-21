@@ -49,6 +49,12 @@ curl -fsSL https://clawbench.pages.dev/install.sh | bash
 irm https://clawbench.pages.dev/install.ps1 | iex
 ```
 
+> **Windows 上长时间没有任何输出**：`irm` 自己不设超时，网络不通时会卡在「下载脚本本身」这一步，窗口里一个字都不会有。带超时存到本地再跑，卡住会直接报错而不是干等：
+> ```powershell
+> irm https://clawbench.pages.dev/install.ps1 -OutFile install.ps1 -TimeoutSec 60
+> .\install.ps1
+> ```
+
 脚本只做两件事：准备 Node.js（本机已有 20 及以上就直接用，否则下载一份），再用 npm 装 ClawBench。
 
 - 不需要管理员权限，不写系统目录：Linux / macOS 装在 `~/.local/share/clawbench`，Windows 装在 `%LOCALAPPDATA%\clawbench`

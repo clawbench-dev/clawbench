@@ -48,6 +48,12 @@ curl -fsSL https://clawbench.pages.dev/install.sh | bash
 irm https://clawbench.pages.dev/install.ps1 | iex
 ```
 
+> **Nothing happening for a long time on Windows?** `irm` has no timeout of its own, so when the network is blocked it hangs on downloading the script itself with a completely silent window. Save it with a timeout first and run it — it then fails with an error instead of waiting forever:
+> ```powershell
+> irm https://clawbench.pages.dev/install.ps1 -OutFile install.ps1 -TimeoutSec 60
+> .\install.ps1
+> ```
+
 The script does two things: makes sure Node.js is available (reuses an existing 20+ install, otherwise downloads one), then installs ClawBench with npm.
 
 - No admin rights, nothing written outside your home: Linux / macOS install to `~/.local/share/clawbench`, Windows to `%LOCALAPPDATA%\clawbench`
