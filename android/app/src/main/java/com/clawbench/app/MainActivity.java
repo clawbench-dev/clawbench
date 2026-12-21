@@ -569,8 +569,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         restoreBackgroundServiceIfNeeded();
 
         // Connection manager: if this phone was paired as a device, reconnect
-        // its command channel (no-op when never paired).
-        DeviceChannel.startIfPaired(this);
+        // its command channel (no-op when never paired). Pass the active server
+        // so a phone paired to a DIFFERENT server does not show online there.
+        DeviceChannel.startIfPaired(this, prefs.getString(KEY_SERVER_URL, ""));
 
         setupWebView();
 
@@ -1693,6 +1694,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         // language from a cookie scoped to this server URL, so KEY_SERVER_URL
         // must already be set for splash text to follow the in-app language.
         prefs.edit().putString(KEY_SERVER_URL, url).apply();
+        // Switching server: drop a channel that belongs to the previous server
+        // (and reconnect only if this one is the paired server).
+        DeviceChannel.onServerChanged(this, url);
         // Always mirror the active server's password into the tunnel's slot —
         // including an empty value, which clears a previous server's password
         // instead of letting the tunnel authenticate with the wrong one.

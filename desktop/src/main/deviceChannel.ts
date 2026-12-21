@@ -18,7 +18,6 @@ import { getCookieHeaderForUrl } from './clientLog'
 import { trustedFingerprintFor } from './certificateTrust'
 import { resolveNativeLanguage, deviceChannelLabels } from './labels'
 import net from 'node:net'
-import crypto from 'node:crypto'
 import { fingerprintMatches } from './httpGet'
 
 const TAG = 'DeviceChannel'
@@ -61,6 +60,56 @@ let reconnectTimer: NodeJS.Timeout | null = null
 let stopped = true
 
 /**
+ * A TLS connector that accepts the handshake and then checks the peer
+ * certificate's SHA-256 fingerprint itself.
+ *
+ * Why not `checkServerIdentity`: with `rejectUnauthorized: false` Node never
+ * calls it (the hook only runs when the chain already verified), so a
+ * "pinned" connection built that way accepted ANY certificate — verified
+ * against a real self-signed server: the request came back 200. The check
+ * therefore has to run on `secureConnect`, after the socket exists.
+ *
+ * The socket is destroyed and the connect callback is failed the moment the
+ * fingerprint does not match, so no HTTP or WebSocket bytes are ever sent.
+ */
+export function pinnedConnector(pin: string) {
+  return function connect(
+    params: { hostname?: string; host?: string; port?: number | string; servername?: string },
+    callback: (err: Error | null, socket?: unknown) => void,
+  ): unknown {
+    // require() inside the function so this module stays importable in tests
+    // that never touch a socket.
+    const tls = require('node:tls') as typeof import('node:tls')
+    const host = params.hostname || params.host || ''
+    const socket = tls.connect({
+      host,
+      port: Number(params.port) || 443,
+      servername: params.servername || host,
+      rejectUnauthorized: false,
+    })
+    let settled = false
+    socket.once('secureConnect', () => {
+      const peer = socket.getPeerCertificate?.() ?? ({} as ReturnType<typeof socket.getPeerCertificate>)
+      if (!fingerprintMatches(pin, peer.fingerprint256 ?? '')) {
+        settled = true
+        socket.destroy(new Error('server certificate fingerprint does not match the pinned fingerprint'))
+        callback(new Error('server certificate fingerprint does not match the pinned fingerprint'))
+        return
+      }
+      settled = true
+      callback(null, socket)
+    })
+    socket.once('error', (err: Error) => {
+      if (!settled) {
+        settled = true
+        callback(err)
+      }
+    })
+    return socket
+  }
+}
+
+/**
  * TLS options for the device channel.
  *
  * A self-signed server is only reachable if the user already accepted that
@@ -75,24 +124,11 @@ export function wsOptions(base: string, credential: string): Record<string, unkn
   }
   const pinned = base.startsWith('https://') ? trustedFingerprintFor(base) : ''
   if (pinned) {
-    // Node's WebSocket (undici) accepts a dispatcher; the TLS connect options
-    // carry the pin check. rejectUnauthorized is only a way to reach the
-    // handshake — every connection is checked against the exact fingerprint
-    // with the same matcher the download/upgrade path uses.
-    // `undici` ships with Node (the global WebSocket is built on it) and is
-    // resolved from the installed runtime, so no new dependency is declared.
+    // undici is a declared dependency (not a dev-only one): the packaged app
+    // installs production deps only, and requiring a dev dep there would throw
+    // MODULE_NOT_FOUND and kill the channel.
     const { Agent } = require('undici') as { Agent: new (o: unknown) => unknown }
-    opts.dispatcher = new Agent({
-      connect: {
-        rejectUnauthorized: false,
-        checkServerIdentity: (_host: string, cert: { raw?: Buffer }) => {
-          const got = crypto.createHash('sha256').update(cert.raw ?? Buffer.alloc(0)).digest('hex')
-          return fingerprintMatches(pinned, got)
-            ? undefined
-            : new Error('server certificate fingerprint does not match the pinned fingerprint')
-        },
-      },
-    })
+    opts.dispatcher = new Agent({ connect: pinnedConnector(pinned) })
   }
   return opts
 }
@@ -139,11 +175,22 @@ function pairedServer(): string {
 export async function pairDevice(code: string, name: string): Promise<{ deviceId: string }> {
   const base = serverUrl()
   if (!base) throw new Error('no server configured')
-  const res = await fetch(base + '/api/connections/pair', {
+  // Pairing goes through the same pinned dispatcher as the WebSocket: a
+  // self-signed server the user accepted in the window is only reachable in
+  // the main process by pinning its certificate (bare fetch has no trust for
+  // it and would fail with "fetch failed"). Without a remembered fingerprint
+  // the dispatcher is omitted and normal verification applies.
+  const pinned = base.startsWith('https://') ? trustedFingerprintFor(base) : ''
+  const init: RequestInit & { dispatcher?: unknown } = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ code, name, platform: process.platform + '-' + process.arch, kind: 'native' }),
-  })
+  }
+  if (pinned) {
+    const { Agent } = require('undici') as { Agent: new (o: unknown) => unknown }
+    init.dispatcher = new Agent({ connect: pinnedConnector(pinned) })
+  }
+  const res = await fetch(base + '/api/connections/pair', init as RequestInit)
   if (res.status !== 201) throw new Error(deviceChannelLabels(resolveNativeLanguage()).pairRejected)
   const data = (await res.json()) as { device: { id: string }; credential: string }
   writeDeviceConfig({ deviceId: data.device.id, credential: data.credential, server: base.replace(/\/+$/, '') })

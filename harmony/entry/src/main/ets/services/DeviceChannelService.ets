@@ -29,6 +29,8 @@ export class DeviceChannelService {
   private prefs?: preferences.Preferences;
   private socket?: webSocket.WebSocket;
   private stopped: boolean = true;
+  /** on('open') 置真，on('close')/on('error')/stop() 置假：通道真的通着没有。 */
+  private connected: boolean = false;
   private generation: number = 0;
   private retryTimer: number = -1;
   private lanScan: LanScanService = new LanScanService();
@@ -57,9 +59,14 @@ export class DeviceChannelService {
     return id ? id.deviceId : '';
   }
 
-  /** 命令通道当前是否连着。 */
+  /**
+   * 命令通道当前是否连着。
+   *
+   * 用 open/close/error 维护的 connected 标志，不用 "socket 还在 && 没被停"：
+   * socket 只在 stop() 里清空，断线后它仍非空，面板会把死通道报成在线。
+   */
   isConnected(): boolean {
-    return !!this.socket && !this.stopped;
+    return this.connected && !this.stopped;
   }
 
   /**
@@ -67,8 +74,8 @@ export class DeviceChannelService {
    */
   async pair(server: string, code: string, name: string): Promise<string> {
     const base = server.replace(/\/+$/, '');
-    if (!base) throw new Error('没有服务器地址');
-    if (!code) throw new Error('配对码为空');
+    if (!base) throw new Error('no server address');
+    if (!code) throw new Error('pairing code is empty');
     const request = http.createHttp();
     try {
       const response = await request.request(base + '/api/connections/pair', {
@@ -83,7 +90,7 @@ export class DeviceChannelService {
         expectDataType: http.HttpDataType.STRING
       });
       if (response.responseCode !== 201) {
-        throw new Error('配对码无效或已过期（HTTP ' + response.responseCode + '）');
+        throw new Error('pairing code is invalid or expired (HTTP ' + response.responseCode + ')');
       }
       const parsed = JSON.parse(String(response.result)) as {
         device?: { id?: string };
@@ -91,20 +98,21 @@ export class DeviceChannelService {
       };
       const deviceId = parsed.device?.id || '';
       const credential = parsed.credential || '';
-      if (!deviceId || !credential) throw new Error('服务端返回的配对结果不完整');
-      if (!this.prefs) throw new Error('本机存储尚未初始化');
+      if (!deviceId || !credential) throw new Error('incomplete pairing response from the server');
+      if (!this.prefs) throw new Error('local storage is not initialized');
       await this.prefs.put('server', base);
       await this.prefs.put('deviceId', deviceId);
       await this.prefs.put('credential', credential);
       await this.prefs.flush();
-      this.restart();
+      // Just paired to `base`, so that IS the active server for this channel.
+      this.restart(base);
       return deviceId;
     } catch (error) {
       const nativeCode = error ? (error as BusinessError).code : 0;
       if (nativeCode) {
-        throw new Error('无法连接服务端（' + nativeCode + '）');
+        throw new Error('cannot reach the server (' + nativeCode + ')');
       }
-      throw error instanceof Error ? error : new Error('配对失败');
+      throw error instanceof Error ? error : new Error('pairing failed');
     } finally {
       request.destroy();
     }
@@ -128,18 +136,28 @@ export class DeviceChannelService {
     const identity = await this.readIdentity();
     if (!identity) return;
     if (activeServer && identity.server.replace(/\/+$/, '') !== activeServer.replace(/\/+$/, '')) {
+      // The active server is NOT the one this device is paired with: drop any
+      // channel still open to the old server, otherwise that server keeps
+      // showing this device online after the user switched away.
+      this.stop();
       return;
     }
     this.connect();
   }
 
-  restart(): void {
+  /**
+   * Reconnect after a pairing change. Carries the active server through so the
+   * "only talk to the paired server" check is not bypassed (an argument-less
+   * call would reconnect to a stale server).
+   */
+  restart(activeServer?: string): void {
     this.stop();
-    void this.startIfPaired();
+    void this.startIfPaired(activeServer);
   }
 
   stop(): void {
     this.stopped = true;
+    this.connected = false;
     this.generation++;
     if (this.retryTimer >= 0) {
       clearTimeout(this.retryTimer);
@@ -163,14 +181,21 @@ export class DeviceChannelService {
       '/api/connections/device/ws';
     socket.on('open', () => {
       if (generation !== this.generation) return;
+      this.connected = true;
       AppLogBridge.log('I', 'DeviceChannel', 'device channel connected');
     });
     socket.on('message', (_err: BusinessError, data: string | ArrayBuffer) => {
       if (generation !== this.generation || typeof data !== 'string') return;
       void this.handleCommand(socket, data);
     });
-    socket.on('close', () => this.scheduleReconnect(generation));
-    socket.on('error', () => this.scheduleReconnect(generation));
+    socket.on('close', () => {
+      if (generation === this.generation) this.connected = false;
+      this.scheduleReconnect(generation);
+    });
+    socket.on('error', () => {
+      if (generation === this.generation) this.connected = false;
+      this.scheduleReconnect(generation);
+    });
     try {
       socket.connect(wsUrl, {
         header: { Authorization: 'Bearer ' + identity.credential },

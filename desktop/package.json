@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "electron-store": "^8.2.0",
-    "ssh2": "^1.16.0"
+    "ssh2": "^1.16.0",
+    "undici": "^7.29.1"
   },
   "devDependencies": {
     "electron": "^44.0.0",

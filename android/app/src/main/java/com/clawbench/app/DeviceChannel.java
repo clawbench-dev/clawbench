@@ -48,6 +48,8 @@ public final class DeviceChannel {
     private static final Object LOCK = new Object();
     private static WebSocket socket;
     private static boolean stopped = true;
+    /** Set by onOpen, cleared by onClosed/onFailure/stop: the real "is the channel up" signal. */
+    private static boolean connected = false;
     private static Context appContext;
     private static Thread reconnectThread;
 
@@ -78,10 +80,16 @@ public final class DeviceChannel {
         return prefs(ctx).getString(KEY_DEVICE_ID, "");
     }
 
-    /** Whether the command channel is currently connected. */
+    /**
+     * Whether the command channel is currently connected.
+     *
+     * A flag set by onOpen and cleared by onClosed/onFailure, not "socket !=
+     * null && !stopped": `socket` is only nulled by stop(), so after a drop it
+     * stayed non-null and the panel reported "online" for a dead channel.
+     */
     static boolean isConnected() {
         synchronized (LOCK) {
-            return socket != null && !stopped;
+            return connected && !stopped;
         }
     }
 
@@ -166,8 +174,40 @@ public final class DeviceChannel {
 
     /** Start the command channel if this phone is already paired. */
     static void startIfPaired(Context ctx) {
+        startIfPaired(ctx, null);
+    }
+
+    /**
+     * Start only when the paired server is the ACTIVE server (when one is
+     * given). The device's own prefs do not carry the active server URL — it
+     * lives in MainActivity's prefs — so the caller passes it.
+     */
+    static void startIfPaired(Context ctx, String activeServer) {
         if (!isPaired(ctx)) return;
+        if (activeServer != null && !activeServer.isEmpty()
+                && !sameServer(activeServer, pairedServer(ctx))) {
+            return;
+        }
         start(ctx);
+    }
+
+    /**
+     * Called when the user switches server: drop the old channel and reconnect
+     * only when the newly active server is the one this phone is paired with.
+     * Without this a device paired to server A kept answering A after the user
+     * moved to B (the desktop channel does the same via onServerChanged).
+     */
+    static void onServerChanged(Context ctx, String newUrl) {
+        stop();
+        if (!isPaired(ctx)) return;
+        if (newUrl != null && !newUrl.isEmpty() && !sameServer(newUrl, pairedServer(ctx))) return;
+        start(ctx);
+    }
+
+    private static boolean sameServer(String a, String b) {
+        String x = a == null ? "" : a.replaceAll("/+$", "");
+        String y = b == null ? "" : b.replaceAll("/+$", "");
+        return x.equals(y);
     }
 
     private static void start(Context ctx) {
@@ -182,6 +222,7 @@ public final class DeviceChannel {
     static void stop() {
         synchronized (LOCK) {
             stopped = true;
+            connected = false;
             WebSocket ws = socket;
             socket = null;
             if (ws != null) {
@@ -217,6 +258,7 @@ public final class DeviceChannel {
         socket = client.newWebSocket(request, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket webSocket, Response response) {
+                synchronized (LOCK) { connected = true; }
                 AppLog.i(TAG, "device channel connected");
             }
 
@@ -227,11 +269,13 @@ public final class DeviceChannel {
 
             @Override
             public void onClosed(WebSocket webSocket, int code, String reason) {
+                synchronized (LOCK) { connected = false; }
                 scheduleReconnect();
             }
 
             @Override
             public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                synchronized (LOCK) { connected = false; }
                 // 401 = credential revoked/unknown: retrying cannot succeed.
                 if (response != null && response.code() == 401) {
                     AppLog.w(TAG, "device credential rejected; stop reconnecting");

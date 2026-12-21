@@ -957,7 +957,9 @@ struct Index {
         await this.deviceChannel.unpair();
         break;
       case 'deviceReconnect':
-        this.deviceChannel.restart();
+        // Pass the active server so the reconnect still honours "only talk to
+        // the paired server" (an argument-less call would bypass the check).
+        this.deviceChannel.restart(this.activeUrl);
         break;
       case 'getPendingNavigation':
         return JSON.stringify(this.notifications.takePendingNavigation());

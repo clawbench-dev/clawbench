@@ -33,8 +33,13 @@ describe('ConnectionsPanelContent contract', () => {
   })
 
   it('does not silently save scan results as services', () => {
-    // Scan output is rendered as candidates; only the explicit form posts a service.
-    const scanFn = src.slice(src.indexOf('async function scanDevice'), src.indexOf('onMounted'))
+    // Scan output is rendered as candidates; only the explicit form posts a
+    // service. Slice to the END of the panel script: `onMounted` appears in
+    // the import line near the top, so it is not a valid upper bound (a slice
+    // to it is empty, which makes this assertion always true).
+    const from = src.indexOf('async function scanDevice')
+    const scanFn = src.slice(from, src.indexOf('async function refreshThisDevice', from))
+    expect(scanFn.length).toBeGreaterThan(0)
     expect(scanFn).not.toContain('/api/connections/services')
   })
 })

@@ -64,9 +64,17 @@ describe('desktop device channel', () => {
     // that exact certificate: its remembered SHA-256 is pinned and a changed
     // certificate is rejected. With no remembered fingerprint the default
     // verification applies (never "trust anything").
+    //
+    // The check MUST run on secureConnect: `checkServerIdentity` is never
+    // called when rejectUnauthorized is false, so the previous form accepted
+    // every certificate (see deviceChannelPin.test.ts, which pins the
+    // behaviour against a real TLS handshake).
     expect(src).toContain('trustedFingerprintFor(base)')
-    expect(src).toContain('checkServerIdentity')
-    expect(src).toContain("server certificate fingerprint does not match the pinned fingerprint")
-    expect(src).toContain('opts.dispatcher = new Agent(')
+    expect(src).toContain("socket.once('secureConnect'")
+    expect(src).toContain('getPeerCertificate')
+    expect(src).toContain('fingerprintMatches(pin,')
+    // The comment may explain why that hook is useless; the CODE must not use it.
+    expect(src).not.toMatch(/checkServerIdentity\s*:/)
+    expect(src).toContain('new Agent({ connect: pinnedConnector(')
   })
 })

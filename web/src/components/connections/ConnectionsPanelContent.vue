@@ -21,6 +21,7 @@
 
     <div class="connections-body">
       <div v-if="error" class="connections-error">{{ error }}</div>
+      <div v-if="notice" class="connections-notice">{{ notice }}</div>
 
       <form v-if="showNetworkForm" class="connections-form" @submit.prevent="createNetwork">
         <input v-model="newNetworkName" class="connections-input" :placeholder="t('connections.networkNamePlaceholder')" maxlength="100" />
@@ -132,6 +133,20 @@
         </form>
       </section>
 
+      <section v-if="createdCredential" class="connections-network connections-credential">
+        <header class="connections-network-head">
+          <span class="connections-network-name">{{ t('connections.credentialTitle') }}</span>
+        </header>
+        <div class="connections-hint">{{ createdCredential.warning || t('connections.credentialShownOnce') }}</div>
+        <div class="connections-code-line">
+          <span class="connections-hint">{{ createdCredential.deviceName }}</span>
+          <code class="connections-code">{{ createdCredential.credential }}</code>
+        </div>
+        <div class="connections-connector-links">
+          <button class="connections-link" @click="dismissCredential">{{ t('connections.credentialDismiss') }}</button>
+        </div>
+      </section>
+
       <section class="connections-network connections-connector">
         <header class="connections-network-head">
           <span class="connections-network-name">{{ t('connections.connectorTitle') }}</span>
@@ -177,6 +192,7 @@
           </div>
           <form v-else class="connections-form" @submit.prevent="pairThisDevice">
             <select v-model="pairNetworkId" class="connections-input">
+              <option value="" disabled>{{ t('connections.connectorPickNetwork') }}</option>
               <option v-for="net in networks" :key="net.id" :value="net.id">{{ net.name }}</option>
             </select>
             <input v-model="pairName" class="connections-input" :placeholder="t('connections.deviceNamePlaceholder')" maxlength="100" />
@@ -245,6 +261,9 @@ const services = ref<Record<string, ServiceItem[]>>({})
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
+// Positive outcome text (a reachable probe result): shown as a notice, not in
+// the red error bar.
+const notice = ref('')
 
 const showNetworkForm = ref(false)
 const newNetworkName = ref('')
@@ -291,11 +310,20 @@ const connectorNetworkId = ref('')
 const connectorName = ref('')
 const connectorCode = ref<{ code: string; expiresAt: string } | null>(null)
 const connectorPageHref = '/connector/'
+// Quote a value for a POSIX shell: wrap in single quotes and escape any
+// single quote inside. The connector name is free text the user typed, and the
+// command is copied into a shell — an unescaped `"` or `$(...)` in it would be
+// executed on paste.
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
 const connectorPairCommand = computed(() => {
   if (!connectorCode.value) return ''
   const host = typeof location !== 'undefined' ? location.origin : ''
-  const nameArg = connectorName.value.trim() ? ` --name "${connectorName.value.trim()}"` : ''
-  return `./clawbench-connector pair --server ${host} --code ${connectorCode.value.code}${nameArg}\n./clawbench-connector run`
+  const name = connectorName.value.trim()
+  const nameArg = name ? ` --name ${shellQuote(name)}` : ''
+  return `./clawbench-connector pair --server ${shellQuote(host)} --code ${connectorCode.value.code}${nameArg}\n./clawbench-connector run`
 })
 
 
@@ -385,13 +413,39 @@ function openDeviceForm(networkId: string) {
   deviceDraft.kind = 'native'
 }
 
+// The one-time credential returned when a device is registered by hand. The
+// server stores only its hash, so this is the ONLY chance to copy it — dropping
+// it (as the first version did) left a device nobody could ever connect.
+const createdCredential = ref<{ deviceName: string; credential: string; warning?: string } | null>(null)
+
+// Capability bits the server accepts, by device kind: a connector implements
+// stream frames (tcp_stream), a native client does not (yet) — and both can
+// scan and probe. Sending only ['tcp_probe'] left a hand-registered connector
+// without tcp_stream, so its stream endpoint always answered 400.
+function capabilitiesForKind(kind: string): string[] {
+  return kind === 'connector' ? ['tcp_probe', 'lan_scan', 'tcp_stream'] : ['tcp_probe', 'lan_scan']
+}
+
 async function createDevice(networkId: string) {
   if (!deviceDraft.name.trim()) return
   saving.value = true
   try {
-    await apiPost('/api/connections/devices', {
-      network_id: networkId, name: deviceDraft.name.trim(), kind: deviceDraft.kind, capabilities: ['tcp_probe'],
-    })
+    const res = await apiPost<{ device: { id: string; name: string }; credential?: string; warning?: string }>(
+      '/api/connections/devices',
+      {
+        network_id: networkId,
+        name: deviceDraft.name.trim(),
+        kind: deviceDraft.kind,
+        capabilities: capabilitiesForKind(deviceDraft.kind),
+      },
+    )
+    if (res.credential) {
+      createdCredential.value = {
+        deviceName: res.device?.name || deviceDraft.name.trim(),
+        credential: res.credential,
+        warning: res.warning,
+      }
+    }
     deviceFormNetwork.value = ''
     await loadAll()
   } catch (e) {
@@ -399,6 +453,10 @@ async function createDevice(networkId: string) {
   } finally {
     saving.value = false
   }
+}
+
+function dismissCredential() {
+  createdCredential.value = null
 }
 
 // Scan candidates can be ticked for a bulk add. The selection is keyed by
@@ -505,9 +563,12 @@ async function testService(deviceId: string, svc: ServiceItem) {
     // server, which lands in the catch below) — there is no server-side fallback
     // left, so the result only ever says "tested by that device".
     const who = t('connections.testedByDevice')
-    error.value = res.reachable
-      ? `${svc.name}: ${t('connections.reachable')} · ${who}`
-      : `${svc.name}: ${t('connections.unreachable')}${res.error ? ' — ' + res.error : ''} · ${who}`
+    if (res.reachable) {
+      notice.value = `${svc.name}: ${t('connections.reachable')} · ${who}`
+      error.value = ''
+    } else {
+      error.value = `${svc.name}: ${t('connections.unreachable')}${res.error ? ' — ' + res.error : ''} · ${who}`
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -680,7 +741,7 @@ onMounted(() => {
   font-size: var(--font-size-xs);
   font-weight: 600;
 }
-.connections-status.online { color: #18875b; }
+.connections-status.online { color: var(--color-green); }
 .connections-status.offline { color: var(--text-secondary); }
 .connections-services {
   margin-top: var(--space-2);
@@ -734,14 +795,15 @@ onMounted(() => {
   font-size: var(--font-size-sm);
   cursor: pointer;
 }
-.connections-link.danger { color: #c0392b; }
+.connections-link.danger { color: var(--color-red); }
 .connections-link:disabled { opacity: .5; cursor: default; }
 .connections-device-actions {
   display: flex;
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
-.connections-error { color: #c0392b; font-size: var(--font-size-sm); }
+.connections-error { color: var(--color-red); font-size: var(--font-size-sm); }
+.connections-notice { color: var(--color-green); font-size: var(--font-size-sm); }
 .connections-hint { color: var(--text-secondary); font-size: var(--font-size-sm); }
 .connections-empty {
   color: var(--text-secondary);
@@ -769,8 +831,8 @@ onMounted(() => {
 .connections-event-detail {
   color: var(--text-secondary);
 }
-.connections-event-result.ok { color: #18875b; }
-.connections-event-result.failed { color: #c0392b; }
+.connections-event-result.ok { color: var(--color-green); }
+.connections-event-result.failed { color: var(--color-red); }
 .connections-scan-device {
   display: flex;
   gap: var(--space-2);
