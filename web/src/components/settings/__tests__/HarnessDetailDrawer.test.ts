@@ -1,0 +1,185 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { ref } from 'vue'
+import HarnessDetailDrawer from '@/components/settings/HarnessDetailDrawer.vue'
+
+const i18n = createI18n({
+  legacy: false,
+  locale: 'zh',
+  messages: {
+    zh: {
+      settings: {
+        items: {
+          harnessDetailTitle: 'Harness',
+          harnessSectionIdentity: '标识',
+          harnessSectionCommand: '启动命令',
+          harnessSectionModels: '模型',
+          harnessSectionAgents: '在用它的智能体',
+          harnessFieldName: '名称',
+          harnessFieldVendor: '厂商',
+          harnessFieldDetected: '扫描状态',
+          harnessFieldSpecialty: '专长',
+          harnessEdit: '修改',
+          harnessSave: '保存',
+          harnessSaveFailed: '保存失败',
+          harnessCommandEditable: '自定义 Harness：命令由你填写',
+          harnessCommandManaged: '该厂商有内置适配器，命令由扫描维护',
+          harnessModelCount: '模型列表',
+          harnessModelCountValue: '{count} 个',
+          harnessRefreshModels: '刷新模型',
+          harnessNoAgents: '还没有智能体用它',
+          harnessNotFound: '这个 Harness 已经不在了',
+          harnessDelete: '删除',
+          harnessDeleteInUse: '还有智能体在用它',
+          harnessDeleteFailed: '删除失败',
+          harnessDetected: '已扫描到',
+          harnessNotDetected: '未找到 CLI',
+          agentAcpCommand: 'ACP命令',
+        },
+      },
+      chat: { sessionSetting: { refreshSuccess: 'refreshed', refreshFailed: 'refresh failed' } },
+      common: { cancel: '取消' },
+    },
+  },
+})
+
+const mockHarnesses = ref<any[]>([])
+const mockPatchHarness = vi.fn()
+const mockDeleteHarness = vi.fn()
+const mockRefreshModels = vi.fn()
+vi.mock('@/composables/useHarnesses', () => ({
+  useHarnesses: () => ({
+    harnesses: mockHarnesses,
+    loadHarnesses: vi.fn(),
+    rescanHarnesses: vi.fn(),
+    createHarness: vi.fn(),
+    patchHarness: (...a: unknown[]) => mockPatchHarness(...a),
+    deleteHarness: (...a: unknown[]) => mockDeleteHarness(...a),
+    reorderHarnesses: vi.fn(),
+    refreshHarnessModels: (...a: unknown[]) => mockRefreshModels(...a),
+  }),
+}))
+
+const mockAgents = ref<any[]>([])
+vi.mock('@/composables/useAgents', () => ({
+  useAgents: () => ({ agents: mockAgents }),
+}))
+
+const mockToastShow = vi.fn()
+vi.mock('@/composables/useToast', () => ({
+  useToast: () => ({ show: (...a: unknown[]) => mockToastShow(...a) }),
+}))
+
+vi.mock('@/components/common/BottomSheet.vue', () => ({
+  default: {
+    name: 'BottomSheet',
+    props: ['open', 'title', 'auto'],
+    template: '<div v-if="open" class="sheet-stub"><slot /><slot name="footer" /></div>',
+  },
+}))
+
+function mountDrawer(harnessId = 'claude') {
+  return mount(HarnessDetailDrawer, {
+    props: { harnessId },
+    global: { plugins: [i18n] },
+  })
+}
+
+describe('HarnessDetailDrawer', () => {
+  beforeEach(() => {
+    mockHarnesses.value = [
+      {
+        id: 'claude', vendor: 'claude', name: 'Claude', specialty: 'code',
+        detected: true, acpCommand: 'claude --acp', backendHasSpec: true,
+        canRefreshModels: true, models: [{ id: 'sonnet', name: 'Sonnet', default: true }],
+      },
+      {
+        id: 'custom-1', vendor: 'custom-acp', name: 'My Tool', specialty: '',
+        detected: true, acpCommand: '/opt/tool acp', backendHasSpec: false,
+        canRefreshModels: false, models: [],
+      },
+    ]
+    mockAgents.value = [
+      { id: 'a1', name: 'Agent One', harnessId: 'claude' },
+      { id: 'a2', name: 'Agent Two', harnessId: 'other' },
+    ]
+    mockPatchHarness.mockReset().mockResolvedValue({})
+    mockDeleteHarness.mockReset().mockResolvedValue(undefined)
+    mockRefreshModels.mockReset().mockResolvedValue(undefined)
+    mockToastShow.mockReset()
+  })
+
+  it('shows the harness identity and how many agents use it', () => {
+    const wrapper = mountDrawer()
+    expect(wrapper.text()).toContain('Claude')
+    expect(wrapper.text()).toContain('claude')
+    expect(wrapper.text()).toContain('已扫描到')
+    expect(wrapper.findAll('.harness-detail__agent-row')).toHaveLength(1)
+    expect(wrapper.find('[data-agent="a1"]').exists()).toBe(true)
+  })
+
+  it('opens an agent from the list', async () => {
+    const wrapper = mountDrawer()
+    await wrapper.find('[data-agent="a1"]').trigger('click')
+    expect(wrapper.emitted('openAgent')).toEqual([['a1']])
+  })
+
+  // A vendor with a registry spec owns its command: the edit button must not
+  // even be offered (the server refuses it too).
+  it('hides the command edit button for a spec-backed vendor', () => {
+    const wrapper = mountDrawer('claude')
+    expect(wrapper.find('[data-action="harness-edit-command"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('该厂商有内置适配器')
+  })
+
+  it('offers the command edit button for a custom harness', () => {
+    const wrapper = mountDrawer('custom-1')
+    expect(wrapper.find('[data-action="harness-edit-command"]').exists()).toBe(true)
+  })
+
+  it('renames the harness through the edit sheet', async () => {
+    const wrapper = mountDrawer()
+    await wrapper.find('[data-action="harness-edit-name"]').trigger('click')
+    await wrapper.find('[data-field="edit-value"]').setValue('Claude Renamed')
+    await wrapper.find('[data-action="harness-edit-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mockPatchHarness).toHaveBeenCalledWith('claude', { name: 'Claude Renamed' })
+  })
+
+  it('refreshes the model list', async () => {
+    const wrapper = mountDrawer()
+    await wrapper.find('[data-action="harness-refresh-models"]').trigger('click')
+    await flushPromises()
+    expect(mockRefreshModels).toHaveBeenCalledWith('claude')
+  })
+
+  // A harness with agents still pointing at it cannot be deleted.
+  it('disables delete while agents use it', async () => {
+    const wrapper = mountDrawer()
+    const btn = wrapper.find('[data-action="harness-delete"]')
+    expect(btn.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('还有智能体在用它')
+
+    await btn.trigger('click')
+    expect(mockDeleteHarness).not.toHaveBeenCalled()
+  })
+
+  it('deletes an unused harness and reports it', async () => {
+    mockHarnesses.value = [
+      { id: 'spare', vendor: 'kimi', name: 'Kimi', detected: true, backendHasSpec: true, models: [] },
+    ]
+    const wrapper = mountDrawer('spare')
+    await wrapper.find('[data-action="harness-delete"]').trigger('click')
+    await flushPromises()
+
+    expect(mockDeleteHarness).toHaveBeenCalledWith('spare')
+    expect(wrapper.emitted('deleted')).toBeTruthy()
+  })
+
+  it('says so when the harness is gone', () => {
+    const wrapper = mountDrawer('nope')
+    expect(wrapper.text()).toContain('这个 Harness 已经不在了')
+  })
+})

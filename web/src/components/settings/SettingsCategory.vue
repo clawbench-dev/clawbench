@@ -212,6 +212,7 @@ import UpgradeDialog from './UpgradeDialog.vue'
 import SettingsAgentsIndex from './SettingsAgentsIndex.vue'
 import SettingsHarnessesIndex from './SettingsHarnessesIndex.vue'
 import CreateAgentWizard from './CreateAgentWizard.vue'
+import HarnessDetailDrawer from './HarnessDetailDrawer.vue'
 import SettingsAgentDetail from './SettingsAgentDetail.vue'
 import VoiceprintSetting from './VoiceprintSetting.vue'
 import SecuritySetting from './SecuritySetting.vue'
@@ -549,6 +550,25 @@ const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null =>
       size: 'wide',
       auto: true,
       maximized: true,
+    }
+  }
+
+  // Harness 实例详情：名字/专长/命令可改，模型快照可刷，列出在用它的智能体。
+  if (id.startsWith('harnesses:')) {
+    const harnessId = id.slice('harnesses:'.length)
+    return {
+      listComponent: SettingsHarnessesIndex,
+      listOn,
+      detailComponent: HarnessDetailDrawer,
+      detailProps: { harnessId },
+      detailOn: {
+        deleted: () => emit('deleted', 'harnesses'),
+        openAgent: (aid: string) => emit('navigate', `agents:${aid}`),
+      },
+      title: t('settings.items.harnessDetailTitle'),
+      size: 'wide',
+      auto: true,
+      maximized: false,
     }
   }
 

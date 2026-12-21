@@ -1,0 +1,301 @@
+<template>
+  <div class="harness-detail">
+    <div v-if="!harness" class="harness-detail__missing">
+      {{ t('settings.items.harnessNotFound') }}
+    </div>
+
+    <template v-else>
+      <!-- 标识：名字 / 厂商 / 是否已扫描到 / 专长 -->
+      <SettingsCard :title="t('settings.items.harnessSectionIdentity')">
+        <div class="harness-detail__row">
+          <span class="harness-detail__label">{{ t('settings.items.harnessFieldName') }}</span>
+          <span class="harness-detail__value">{{ harness.name }}</span>
+          <button class="fbtn" type="button" data-action="harness-edit-name" @click="openEdit('name')">
+            {{ t('settings.items.harnessEdit') }}
+          </button>
+        </div>
+        <div class="harness-detail__row">
+          <span class="harness-detail__label">{{ t('settings.items.harnessFieldVendor') }}</span>
+          <span class="harness-detail__value">{{ harness.vendor }}</span>
+        </div>
+        <div class="harness-detail__row">
+          <span class="harness-detail__label">{{ t('settings.items.harnessFieldDetected') }}</span>
+          <span class="harness-detail__value">
+            {{ harness.detected ? t('settings.items.harnessDetected') : t('settings.items.harnessNotDetected') }}
+          </span>
+        </div>
+        <div class="harness-detail__row">
+          <span class="harness-detail__label">{{ t('settings.items.harnessFieldSpecialty') }}</span>
+          <span class="harness-detail__value">{{ harness.specialty || '—' }}</span>
+          <button class="fbtn" type="button" data-action="harness-edit-specialty" @click="openEdit('specialty')">
+            {{ t('settings.items.harnessEdit') }}
+          </button>
+        </div>
+      </SettingsCard>
+
+      <!-- ACP 命令：有内置适配器的厂商由扫描维护（只读） -->
+      <SettingsCard :title="t('settings.items.harnessSectionCommand')">
+        <div class="harness-detail__row">
+          <span class="harness-detail__label">{{ t('settings.items.agentAcpCommand') }}</span>
+          <span class="harness-detail__value">{{ harness.acpCommand || '—' }}</span>
+          <button
+            v-if="canEditCommand"
+            class="fbtn"
+            type="button"
+            data-action="harness-edit-command"
+            @click="openEdit('command')"
+          >
+            {{ t('settings.items.harnessEdit') }}
+          </button>
+        </div>
+        <div class="harness-detail__desc">{{ commandDescription }}</div>
+      </SettingsCard>
+
+      <!-- 能力快照：模型列表 + 刷新 -->
+      <SettingsCard :title="t('settings.items.harnessSectionModels')">
+        <div class="harness-detail__row">
+          <span class="harness-detail__label">{{ t('settings.items.harnessModelCount') }}</span>
+          <span class="harness-detail__value">
+            {{ t('settings.items.harnessModelCountValue', { count: harness.models?.length ?? 0 }) }}
+          </span>
+          <button
+            v-if="harness.canRefreshModels"
+            class="fbtn"
+            type="button"
+            data-action="harness-refresh-models"
+            @click="refreshModels()"
+          >
+            {{ t('settings.items.harnessRefreshModels') }}
+          </button>
+        </div>
+      </SettingsCard>
+
+      <!-- 在用它的智能体 -->
+      <SettingsCard :title="t('settings.items.harnessSectionAgents')">
+        <div v-if="agentsUsing.length === 0" class="harness-detail__empty">
+          {{ t('settings.items.harnessNoAgents') }}
+        </div>
+        <div
+          v-for="a in agentsUsing"
+          :key="a.id"
+          class="harness-detail__agent-row"
+          :data-agent="a.id"
+          @click="emit('openAgent', a.id)"
+        >
+          <span class="harness-detail__agent-name">{{ a.name }}</span>
+          <ChevronRight :size="14" />
+        </div>
+      </SettingsCard>
+
+      <!-- 删除：还有智能体在用时置灰 -->
+      <div class="harness-detail__actions">
+        <button
+          class="fbtn harness-detail__delete"
+          type="button"
+          data-action="harness-delete"
+          :disabled="agentsUsing.length > 0 || deleting"
+          :title="agentsUsing.length > 0 ? t('settings.items.harnessDeleteInUse') : undefined"
+          @click="remove"
+        >
+          {{ t('settings.items.harnessDelete') }}
+        </button>
+        <span v-if="agentsUsing.length > 0" class="harness-detail__hint">
+          {{ t('settings.items.harnessDeleteInUse') }}
+        </span>
+      </div>
+
+      <BottomSheet :open="editOpen" :title="editTitle" auto @close="editOpen = false">
+        <label class="harness-detail__field">
+          <span>{{ editLabel }}</span>
+          <input v-model="editValue" type="text" data-field="edit-value" />
+        </label>
+        <template #footer>
+          <button class="fbtn" type="button" @click="editOpen = false">{{ t('common.cancel') }}</button>
+          <button class="fbtn fbtn-primary" type="button" data-action="harness-edit-save" @click="saveEdit">
+            {{ t('settings.items.harnessSave') }}
+          </button>
+        </template>
+      </BottomSheet>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ChevronRight } from 'lucide-vue-next'
+import SettingsCard from './SettingsCard.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
+import { useHarnesses } from '@/composables/useHarnesses'
+import { useAgents } from '@/composables/useAgents'
+import { useToast } from '@/composables/useToast'
+import '@/assets/modal-footer-btn.css'
+
+const props = defineProps<{ harnessId: string }>()
+
+const emit = defineEmits<{
+  /** Deleted: the parent pops back to the list. */
+  deleted: []
+  /** Open one of the agents running on this harness. */
+  openAgent: [agentId: string]
+}>()
+
+const { t } = useI18n()
+const toast = useToast()
+const { harnesses, patchHarness, deleteHarness, refreshHarnessModels } = useHarnesses()
+const { agents } = useAgents()
+
+const harness = computed(() => harnesses.value.find(h => h.id === props.harnessId) ?? null)
+
+/** Agents that point at this harness. */
+const agentsUsing = computed(() => agents.value.filter(a => a.harnessId === props.harnessId))
+
+/** The ACP command is discovery-owned for a vendor with a registry spec. */
+const canEditCommand = computed(() => !!harness.value && !harness.value.backendHasSpec)
+
+const commandDescription = computed(() =>
+  canEditCommand.value
+    ? t('settings.items.harnessCommandEditable')
+    : t('settings.items.harnessCommandManaged'),
+)
+
+const deleting = ref(false)
+
+type EditField = 'name' | 'specialty' | 'command'
+const editOpen = ref(false)
+const editField = ref<EditField>('name')
+const editValue = ref('')
+
+const editTitle = computed(() => {
+  switch (editField.value) {
+    case 'name': return t('settings.items.harnessFieldName')
+    case 'specialty': return t('settings.items.harnessFieldSpecialty')
+    default: return t('settings.items.agentAcpCommand')
+  }
+})
+const editLabel = editTitle
+
+function openEdit(field: EditField) {
+  const h = harness.value
+  if (!h) return
+  editField.value = field
+  editValue.value = field === 'name' ? h.name : field === 'specialty' ? (h.specialty || '') : (h.acpCommand || '')
+  editOpen.value = true
+}
+
+async function saveEdit() {
+  const h = harness.value
+  if (!h) return
+  try {
+    if (editField.value === 'name') await patchHarness(h.id, { name: editValue.value.trim() })
+    else if (editField.value === 'specialty') await patchHarness(h.id, { specialty: editValue.value })
+    else await patchHarness(h.id, { acpCommand: editValue.value.trim() })
+    editOpen.value = false
+  } catch (err) {
+    const msgKey = (err as { msgKey?: string } | null)?.msgKey
+    if (msgKey === 'AcpCommandManagedByDiscovery') {
+      toast.show(t('settings.items.harnessCommandManaged'), { icon: 'warning', type: 'error', duration: 3000 })
+      return
+    }
+    toast.show(t('settings.items.harnessSaveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  }
+}
+
+async function refreshModels() {
+  const h = harness.value
+  if (!h) return
+  try {
+    await refreshHarnessModels(h.id)
+    toast.show(t('chat.sessionSetting.refreshSuccess'), { icon: 'success', type: 'success', duration: 2000 })
+  } catch {
+    toast.show(t('chat.sessionSetting.refreshFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  }
+}
+
+async function remove() {
+  const h = harness.value
+  if (!h || agentsUsing.value.length > 0 || deleting.value) return
+  deleting.value = true
+  try {
+    await deleteHarness(h.id)
+    emit('deleted')
+  } catch {
+    toast.show(t('settings.items.harnessDeleteFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    deleting.value = false
+  }
+}
+</script>
+
+<style scoped>
+.harness-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: var(--space-4);
+}
+
+.harness-detail__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+.harness-detail__label {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.harness-detail__value {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+
+.harness-detail__desc {
+  padding: 0 12px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.harness-detail__agent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.harness-detail__agent-row:hover {
+  background: var(--bg-hover);
+}
+
+.harness-detail__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.harness-detail__hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.harness-detail__empty,
+.harness-detail__missing {
+  color: var(--text-muted);
+  padding: 8px 12px;
+}
+
+.harness-detail__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  padding: var(--space-4);
+}
+</style>
