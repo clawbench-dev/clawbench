@@ -115,7 +115,8 @@ test.describe.serial('ACP Permission Approval', () => {
     const answer = await confirm.choose('Allow Once')
     expect(answer.status).toBe(200)
     expect(answer.body.sessionId).toBeTruthy()
-    // Card ids of permission requests are "perm_" + the agent's tool call id.
+    // Permission card ids start with "perm_" (then a short member hash and
+    // the agent's tool call id — see ai.permissionCardID).
     expect(String(answer.body.cardId)).toMatch(/^perm_/)
     expect(answer.body.answers).toEqual([{ id: 'decision', selected: ['allow_once'] }])
 

@@ -43,7 +43,7 @@ import (
 //
 //	Turn A：提示模型执行 `git worktree remove`（HIGH-risk，bypassPermissions 下
 //	        也会被 tool-validation gate 拦下）。它不发流事件：ACP 权限请求现在
-//	        只把一张 confirm 卡登记进 cardreq（CardID = "perm_<toolCallID>"），
+//	        只把一张 confirm 卡登记进 cardreq（CardID = "perm_<成员短哈希>_<toolCallID>"），
 //	        由 POST /api/cards/answer 结算。等卡出现（轮询登记表），以
 //	        allow_always 结算，让模型继续工作。
 //	Cancel ：模型批准后继续输出（正请求下一模型轮次）时取消 ctx（模拟修复后的
@@ -250,7 +250,7 @@ func watchGateTurnA(t *testing.T, sessionID string, ch <-chan StreamEvent, appro
 			if !drainEvents(ch) {
 				return
 			}
-			gateToolCallID = strings.TrimPrefix(cardID, "perm_")
+			gateToolCallID = permissionCardToolCallID(cardID)
 			armed = true
 			t.Logf("approved permission card %s with option %q", cardID, optionID)
 			if !gateApproved {
@@ -287,7 +287,7 @@ func drainEvents(ch <-chan StreamEvent) bool {
 // nothing to answer.
 //
 // The card is a plain confirm card in cardreq — the same one the chat panel shows
-// and POST /api/cards/answer settles — with CardID "perm_<toolCallID>".
+// and POST /api/cards/answer settles — with CardID "perm_<member hash>_<toolCallID>".
 func approvePendingPermissionCard(t *testing.T, sessionID string) (string, string) {
 	t.Helper()
 	for _, card := range cardreq.Default().PendingBySession(sessionID) {

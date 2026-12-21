@@ -863,7 +863,10 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 		})
 	}
 	data := map[string]any{"title": cardTitle, "detail": detail, "options": options}
-	cardID := "perm_" + toolCallID
+	// The id carries the member as well as the agent's tool call id: a group
+	// timeline session holds several members' connections, and tool call ids
+	// are only unique inside one agent process (see permissionCardID).
+	cardID := permissionCardID(c.connRef.clawbenchSID, toolCallID)
 	_, outCh, openErr := cardreq.Default().Open(cardreq.OpenRequest{
 		SessionID: cardSession,
 		CardID:    cardID,

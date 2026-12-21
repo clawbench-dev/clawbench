@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,7 +78,8 @@ func TestRequestPermission_CardAllow(t *testing.T) {
 	assert.Equal(t, "waiter", card.Channel)
 	assert.Equal(t, "Bash", card.Title)
 	assert.Equal(t, "ls -la", card.Detail, "the card says WHAT the agent wants to run")
-	assert.Equal(t, "perm_tc-1", card.CardID)
+	assert.Equal(t, permissionCardID("sid-ask", "tc-1"), card.CardID)
+	assert.Contains(t, card.CardID, "_tc-1", "the agent's tool call id stays readable at the end")
 	opts, _ := card.Data["options"].([]any)
 	require.Len(t, opts, 2)
 
@@ -269,4 +271,71 @@ func TestPermissionOptionKind(t *testing.T) {
 	assert.Equal(t, "reject_once", permissionOptionKind(acp.PermissionOptionKindRejectOnce))
 	assert.Equal(t, "reject_always", permissionOptionKind(acp.PermissionOptionKindRejectAlways))
 	assert.Equal(t, "", permissionOptionKind(acp.PermissionOptionKind("weird")))
+}
+
+// 卡 id 带上成员身份：群聊时间线上两个成员（同一后端）可能发出同一个工具调用 id
+// —— 它只在单个 agent 进程内唯一。旧的 "perm_" + toolCallID 会撞 (时间线会话, id)
+// 这个键，第二张卡建不出来（ErrDuplicateCard），那个成员的权限请求被直接回成
+// cancelled，工具调用没经过用户就无声丢了。
+func TestRequestPermission_SameToolCallIDFromTwoMembersOnOneTimeline(t *testing.T) {
+	orig := resolveTimelineSession
+	resolveTimelineSession = func(string) string { return "group-row" }
+	t.Cleanup(func() { resolveTimelineSession = orig })
+	cardreq.Default().ResetForTest()
+	defer cardreq.Default().ResetForTest()
+
+	clientA, _ := newPermissionTestClient("member-row-a")
+	clientB, _ := newPermissionTestClient("member-row-b")
+
+	respA := make(chan acp.RequestPermissionResponse, 1)
+	respB := make(chan acp.RequestPermissionResponse, 1)
+	go func() {
+		r, _ := clientA.RequestPermission(context.Background(), permissionRequest())
+		respA <- r
+	}()
+	go func() {
+		r, _ := clientB.RequestPermission(context.Background(), permissionRequest())
+		respB <- r
+	}()
+
+	var cards []cardreq.PendingCard
+	require.Eventually(t, func() bool {
+		cards = cardreq.Default().PendingBySession("group-row")
+		return len(cards) == 2
+	}, 2*time.Second, 5*time.Millisecond, "both members' permission requests must wait on their own card")
+
+	assert.NotEqual(t, cards[0].CardID, cards[1].CardID, "two members with the same tool call id must not share a card")
+	for _, c := range cards {
+		assert.Contains(t, c.CardID, "_tc-1", "the agent's tool call id stays readable")
+		assert.Equal(t, "confirm", c.Tag)
+	}
+	// 两个方向都能解回 agent 的工具调用 id。
+	for _, c := range cards {
+		assert.Equal(t, "tc-1", permissionCardToolCallID(c.CardID))
+	}
+
+	for _, c := range cards {
+		require.NoError(t, cardreq.Default().Settle("group-row", c.CardID, []model.CardAnswer{
+			{ID: "decision", Selected: []string{"allow-once"}},
+		}))
+	}
+	for i, ch := range []chan acp.RequestPermissionResponse{respA, respB} {
+		select {
+		case resp := <-ch:
+			require.NotNil(t, resp.Outcome.Selected, "member %d must receive its allow option", i)
+			assert.Equal(t, acp.PermissionOptionId("allow-once"), resp.Outcome.Selected.OptionId)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("member %d's RequestPermission did not return", i)
+		}
+	}
+}
+
+// 两处成员短哈希不同时，同一工具调用 id 得到的卡 id 必须不同（逆函数只切掉定长哈希段）。
+func TestPermissionCardIDCarriesMemberAndToolCallID(t *testing.T) {
+	a := permissionCardID("member-row-a", "call_write_perm_1")
+	b := permissionCardID("member-row-b", "call_write_perm_1")
+	assert.NotEqual(t, a, b)
+	assert.True(t, strings.HasPrefix(a, "perm_"))
+	assert.Equal(t, "call_write_perm_1", permissionCardToolCallID(a), "underscores inside the tool call id survive")
+	assert.Equal(t, "", permissionCardToolCallID("not-a-perm-card"))
 }
