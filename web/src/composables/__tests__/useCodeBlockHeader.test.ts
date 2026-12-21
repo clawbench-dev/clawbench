@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { annotateCodeBlockHeaders, annotateTableBlockHeaders, handleCodeBlockClick, handleTableBlockClick, closeAllTableBlockMenus, positionTableMenu, positionTableMenuInRotatedPanel } from '@/composables/useCodeBlockHeader.ts'
+import { annotateCodeBlockHeaders, annotateTableBlockHeaders, handleCodeBlockClick, handleTableBlockClick, closeAllBlockCopyMenus, positionBlockCopyMenu, positionBlockCopyMenuInRotatedPanel } from '@/composables/useCodeBlockHeader.ts'
 import { closeBlockLandscape, blockLandscapeState } from '@/composables/useBlockLandscape.ts'
 import { _resetBlockWrapPref, setDefaultBlockWrap } from '@/utils/blockWrapPref.ts'
 // Source of the menu's positioning rule — jsdom cannot reproduce overflow
@@ -13,6 +13,13 @@ import tableCss from '../../../css/table.css?raw'
 const { copyText } = vi.hoisted(() => ({ copyText: vi.fn() }))
 vi.mock('@/utils/clipboard.ts', () => ({
   copyText,
+}))
+
+// 截图入口（消息 / 代码块 / 表格共用）。这里只断言它被调到了正确的元素上，
+// 像素与剪贴板由 snapshotCapture / imageClipboard 自己的测试覆盖。
+const { copyElementAsImage } = vi.hoisted(() => ({ copyElementAsImage: vi.fn() }))
+vi.mock('@/utils/blockImageCopy.ts', () => ({
+  copyElementAsImage,
 }))
 
 // Mock locale
@@ -36,6 +43,7 @@ afterEach(() => {
   }
   pendingTimers.length = 0
   copyText.mockClear()
+  copyElementAsImage.mockClear()
   closeBlockLandscape()
   _resetBlockWrapPref()
   localStorage.removeItem('clawbench-settings-tableWrap')
@@ -85,12 +93,19 @@ describe('annotateCodeBlockHeaders', () => {
     expect(unwrapped).not.toContain('is-wrapped')
   })
 
-  it('adds copy and wrap buttons', () => {
+  it('adds a copy dropdown (code / image) and a wrap button', () => {
     const html = '<pre><code>code</code></pre>'
     const result = annotateCodeBlockHeaders(html)
     expect(result).toContain('code-block-copy-btn')
     expect(result).toContain('code-block-wrap-btn')
-    expect(result).toContain('data-action="copy"')
+    // The copy button is a dropdown now, same shape as the table header's.
+    expect(result).toContain('data-action="open-copy-menu"')
+    expect(result).toContain('block-copy-dropdown')
+    expect(result).toContain('block-copy-menu')
+    expect(result).toContain('data-action="copy-code"')
+    expect(result).toContain('data-action="copy-image"')
+    expect(result).toContain('codeBlock.copyCode')
+    expect(result).toContain('codeBlock.copyImage')
     expect(result).toContain('data-action="wrap"')
     // Default: wrap on, so button has is-wrapped class
     expect(result).toContain('is-wrapped')
@@ -200,42 +215,107 @@ describe('handleCodeBlockClick', () => {
     wrapper.remove()
   })
 
-  it('returns true for copy button click', () => {
+  /**
+   * 代码块表头的复制按钮改成下拉菜单（复制代码 / 复制为图片），和表格同一套
+   * .block-copy-dropdown + .block-copy-menu 结构 —— 菜单定位、外部点击关闭、
+   * 聊天行的 contain 逃生口都共用一份实现。
+   */
+  function buildCodeBlock() {
     const wrapper = document.createElement('div')
-    wrapper.className = 'code-block-wrapper'
+    wrapper.className = 'code-block-wrapper word-wrap'
+    const btn = document.createElement('button')
+    btn.className = 'code-block-copy-btn'
+    btn.setAttribute('data-action', 'open-copy-menu')
+    btn.setAttribute('aria-expanded', 'false')
+    const menu = document.createElement('div')
+    menu.className = 'block-copy-menu'
+    menu.style.display = 'none'
+    const itemCode = document.createElement('button')
+    itemCode.className = 'block-copy-menu-item'
+    itemCode.setAttribute('data-action', 'copy-code')
+    const itemImage = document.createElement('button')
+    itemImage.className = 'block-copy-menu-item'
+    itemImage.setAttribute('data-action', 'copy-image')
+    menu.appendChild(itemCode)
+    menu.appendChild(itemImage)
+    const dropdown = document.createElement('span')
+    dropdown.className = 'block-copy-dropdown'
+    dropdown.appendChild(btn)
+    dropdown.appendChild(menu)
     const pre = document.createElement('pre')
     const code = document.createElement('code')
     code.textContent = 'test code'
     pre.appendChild(code)
-    const btn = document.createElement('button')
-    btn.className = 'code-block-copy-btn'
-    btn.setAttribute('data-action', 'copy')
-    btn.setAttribute('title', 'Copy')
-    btn.setAttribute('aria-label', 'Copy')
-    wrapper.appendChild(btn)
+    wrapper.appendChild(dropdown)
     wrapper.appendChild(pre)
     document.body.appendChild(wrapper)
+    return { wrapper, btn, menu, itemCode, itemImage }
+  }
 
-    const event = createClickEvent(btn)
-    expect(handleCodeBlockClick(event)).toBe(true)
-    expect(btn.classList.contains('is-copied')).toBe(true)
+  it('opens the copy menu when the copy button is clicked', () => {
+    const { wrapper, btn, menu } = buildCodeBlock()
+
+    expect(handleCodeBlockClick(createClickEvent(btn))).toBe(true)
+    expect(menu.classList.contains('is-open')).toBe(true)
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+
+    // Toggling again closes it (and clears the class the :has() escape watches).
+    // NOTE: `closeAllBlockCopyMenus()` runs before the toggle, so it already
+    // closed this menu — the toggle then sees a CLOSED menu and would reopen it
+    // unless it is excluded. The table path does the same thing, which is why
+    // this assertion is the one that pins it.
+    expect(handleCodeBlockClick(createClickEvent(btn))).toBe(true)
+    expect(menu.classList.contains('is-open')).toBe(false)
 
     wrapper.remove()
   })
 
-  it('returns true but does nothing for copy when already is-copied', () => {
+  it('copies the code via the copy-code menu item and flashes the trigger', () => {
+    const { wrapper, btn, menu, itemCode } = buildCodeBlock()
+    handleCodeBlockClick(createClickEvent(btn))
+    expect(menu.classList.contains('is-open')).toBe(true)
+
+    expect(handleCodeBlockClick(createClickEvent(itemCode))).toBe(true)
+    expect(copyText).toHaveBeenCalledWith('test code')
+    expect(btn.classList.contains('is-copied')).toBe(true)
+    // The menu closes after the pick.
+    expect(menu.classList.contains('is-open')).toBe(false)
+
+    wrapper.remove()
+  })
+
+  it('does not copy again while already is-copied', () => {
+    const { wrapper, btn, itemCode } = buildCodeBlock()
+    btn.classList.add('is-copied')
+    handleCodeBlockClick(createClickEvent(itemCode))
+    expect(copyText).not.toHaveBeenCalled()
+
+    wrapper.remove()
+  })
+
+  it('captures the whole code block via the copy-image menu item', () => {
+    const { wrapper, btn, itemImage } = buildCodeBlock()
+    handleCodeBlockClick(createClickEvent(btn))
+
+    expect(handleCodeBlockClick(createClickEvent(itemImage))).toBe(true)
+    expect(copyElementAsImage).toHaveBeenCalledWith(wrapper, 'code')
+    expect(copyText).not.toHaveBeenCalled()
+
+    wrapper.remove()
+  })
+
+  it('leaves a table block copy-image item to the table handler', () => {
+    // The shared menu-item class must not let the code-block handler swallow a
+    // table's menu click (it runs first in the container chain).
     const wrapper = document.createElement('div')
-    wrapper.className = 'code-block-wrapper'
-    const pre = document.createElement('pre')
-    const btn = document.createElement('button')
-    btn.className = 'code-block-copy-btn is-copied'
-    btn.setAttribute('data-action', 'copy')
-    wrapper.appendChild(btn)
-    wrapper.appendChild(pre)
+    wrapper.className = 'table-block-wrapper'
+    const item = document.createElement('button')
+    item.className = 'block-copy-menu-item'
+    item.setAttribute('data-action', 'copy-image')
+    wrapper.appendChild(item)
     document.body.appendChild(wrapper)
 
-    const event = createClickEvent(btn)
-    expect(handleCodeBlockClick(event)).toBe(true)
+    expect(handleCodeBlockClick(createClickEvent(item))).toBe(false)
 
     wrapper.remove()
   })
@@ -317,8 +397,8 @@ describe('annotateTableBlockHeaders', () => {
   it('builds a copy dropdown menu with Markdown/HTML/TSV items', () => {
     const html = '<div class="table-wrap"><table><tr><td>data</td></tr></table></div>'
     const result = annotateTableBlockHeaders(html)
-    expect(result).toContain('table-block-copy-dropdown')
-    expect(result).toContain('table-block-copy-menu')
+    expect(result).toContain('block-copy-dropdown')
+    expect(result).toContain('block-copy-menu')
     expect(result).toContain('data-action="copy-md"')
     expect(result).toContain('data-action="copy-html"')
     expect(result).toContain('data-action="copy-tsv"')
@@ -363,24 +443,29 @@ describe('handleTableBlockClick', () => {
     btn.setAttribute('title', 'Copy')
     btn.setAttribute('aria-label', 'Copy')
     const menu = document.createElement('div')
-    menu.className = 'table-block-copy-menu'
+    menu.className = 'block-copy-menu'
     menu.style.display = 'none'
 
     const itemMd = document.createElement('button')
-    itemMd.className = 'table-block-copy-menu-item'
+    itemMd.className = 'block-copy-menu-item'
     itemMd.setAttribute('data-action', 'copy-md')
     itemMd.textContent = 'Copy Markdown'
     const itemHtml = document.createElement('button')
-    itemHtml.className = 'table-block-copy-menu-item'
+    itemHtml.className = 'block-copy-menu-item'
     itemHtml.setAttribute('data-action', 'copy-html')
     itemHtml.textContent = 'Copy HTML'
     const itemTsv = document.createElement('button')
-    itemTsv.className = 'table-block-copy-menu-item'
+    itemTsv.className = 'block-copy-menu-item'
     itemTsv.setAttribute('data-action', 'copy-tsv')
     itemTsv.textContent = 'Copy TSV'
+    const itemImage = document.createElement('button')
+    itemImage.className = 'block-copy-menu-item'
+    itemImage.setAttribute('data-action', 'copy-image')
+    itemImage.textContent = 'Copy as image'
     menu.appendChild(itemMd)
     menu.appendChild(itemHtml)
     menu.appendChild(itemTsv)
+    menu.appendChild(itemImage)
 
     wrapper.appendChild(btn)
     wrapper.appendChild(menu)
@@ -392,7 +477,7 @@ describe('handleTableBlockClick', () => {
       if (table) wrapper.appendChild(table)
     }
     document.body.appendChild(wrapper)
-    return { wrapper, btn, menu, itemMd, itemHtml, itemTsv }
+    return { wrapper, btn, menu, itemMd, itemHtml, itemTsv, itemImage }
   }
 
   function buildTheadTable() {
@@ -496,6 +581,20 @@ describe('handleTableBlockClick', () => {
     wrapper.remove()
   })
 
+  it('captures the whole table block via the copy-image menu item', () => {
+    const { wrapper, itemImage, menu } = buildBlock()
+    wrapper.appendChild(buildTheadTable())
+    menu.classList.add('is-open')
+
+    expect(handleTableBlockClick(createClickEvent(itemImage))).toBe(true)
+    expect(copyElementAsImage).toHaveBeenCalledWith(wrapper, 'table')
+    expect(copyText).not.toHaveBeenCalled()
+    // The menu closes when a format is picked (same as the text formats).
+    expect(menu.classList.contains('is-open')).toBe(false)
+
+    wrapper.remove()
+  })
+
   it('copies HTML via copy-html menu item', () => {
     const { wrapper, itemHtml } = buildBlock()
     wrapper.appendChild(buildTheadTable())
@@ -537,13 +636,13 @@ describe('handleTableBlockClick', () => {
   })
 })
 
-describe('closeAllTableBlockMenus', () => {
+describe('closeAllBlockCopyMenus', () => {
   function buildMenu() {
     const btn = document.createElement('button')
     btn.className = 'table-block-copy-btn'
     btn.setAttribute('data-action', 'open-copy-menu')
     const menu = document.createElement('div')
-    menu.className = 'table-block-copy-menu is-open'
+    menu.className = 'block-copy-menu is-open'
     menu.style.display = 'block'
     btn.appendChild(menu) // sibling structure: btn then menu
     return { btn, menu }
@@ -554,7 +653,7 @@ describe('closeAllTableBlockMenus', () => {
     document.body.appendChild(btn)
     document.body.appendChild(menu)
 
-    closeAllTableBlockMenus()
+    closeAllBlockCopyMenus()
     expect(menu.classList.contains('is-open')).toBe(false)
     expect(menu.style.display).toBe('none')
 
@@ -570,7 +669,7 @@ describe('closeAllTableBlockMenus', () => {
     document.body.appendChild(b.btn)
     document.body.appendChild(b.menu)
 
-    closeAllTableBlockMenus(a.btn)
+    closeAllBlockCopyMenus(a.btn)
     expect(a.menu.classList.contains('is-open')).toBe(true)
     expect(b.menu.classList.contains('is-open')).toBe(false)
 
@@ -581,7 +680,7 @@ describe('closeAllTableBlockMenus', () => {
 
 describe('table copy menu positioning', () => {
   // jsdom has no layout engine: every rect is 0x0 and offsetWidth/Height are 0.
-  // These tests therefore drive `positionTableMenu` with a simulated containing
+  // These tests therefore drive `positionBlockCopyMenu` with a simulated containing
   // block (origin + scale) so the arithmetic is exercised for real.
   //
   // The regression being pinned: the menu used to be `position: absolute`
@@ -624,7 +723,7 @@ describe('table copy menu positioning', () => {
     }) as DOMRect
 
     const menu = document.createElement('div')
-    menu.className = 'table-block-copy-menu'
+    menu.className = 'block-copy-menu'
     Object.defineProperty(menu, 'offsetWidth', { configurable: true, get: () => opts.menuWidth })
     Object.defineProperty(menu, 'offsetHeight', { configurable: true, get: () => opts.menuHeight })
 
@@ -675,7 +774,7 @@ describe('table copy menu positioning', () => {
       menuWidth: 140,
       menuHeight: 92,
     })
-    positionTableMenu(btn, menu)
+    positionBlockCopyMenu(btn, menu)
     expect(menu.style.top).toBe('128px')   // bottom + 4 gap
     expect(menu.style.left).toBe('200px')  // right-aligned: 340 - 140
   })
@@ -686,7 +785,7 @@ describe('table copy menu positioning', () => {
       menuWidth: 140,
       menuHeight: 92,
     })
-    positionTableMenu(btn, menu)
+    positionBlockCopyMenu(btn, menu)
     const left = parseFloat(menu.style.left)
     expect(left + 140).toBeLessThanOrEqual(window.innerWidth - 8)
     expect(left).toBeGreaterThanOrEqual(8)
@@ -698,7 +797,7 @@ describe('table copy menu positioning', () => {
       menuWidth: 140,
       menuHeight: 92,
     })
-    positionTableMenu(btn, menu)
+    positionBlockCopyMenu(btn, menu)
     const top = parseFloat(menu.style.top)
     expect(top).toBe(window.innerHeight - 30 - 4 - 92)
     expect(top + 92).toBeLessThanOrEqual(window.innerHeight - 8)
@@ -715,7 +814,7 @@ describe('table copy menu positioning', () => {
         menuWidth: 140,
         menuHeight: 92,
       })
-      positionTableMenu(btn, menu)
+      positionBlockCopyMenu(btn, menu)
       const top = parseFloat(menu.style.top)
       // Clamped into the viewport, not thrown to the very top by the flip.
       expect(top).toBe(200 - 92 - 8)
@@ -744,7 +843,7 @@ describe('table copy menu positioning', () => {
       originTop: 40,
       scale: 1.5,
     })
-    positionTableMenu(btn, menu)
+    positionBlockCopyMenu(btn, menu)
 
     // The invariant is stated in viewport space, which is what the user sees:
     //   top  = trigger.bottom + gap(4)      = 328
@@ -826,7 +925,7 @@ describe('table copy menu positioning', () => {
     // Source guard: jsdom cannot reproduce overflow clipping, so the one thing
     // that must hold is that the menu escapes the clip chain at all.
     // 复制菜单的样式已收口到 css/table.css（见 design-guide 样式归属表）。
-    const rule = tableCss.match(/\.table-block-copy-menu\s*\{([^}]*)\}/)
+    const rule = tableCss.match(/\.block-copy-menu\s*\{([^}]*)\}/)
     expect(rule).not.toBeNull()
     expect(rule![1]).toMatch(/position:\s*fixed/)
     expect(rule![1]).not.toMatch(/position:\s*absolute/)
@@ -842,7 +941,7 @@ describe('table copy menu positioning', () => {
    * row and became unclickable (ISS-294).
    *
    * The escape hatch is a CSS `:has()` rule in ChatMessageItem.vue keyed on
-   * `.table-block-copy-menu.is-open`. That makes the class name a CONTRACT
+   * `.block-copy-menu.is-open`. That makes the class name a CONTRACT
    * ACROSS FILES: `setTableMenuOpen` here is the only writer, and if it ever
    * stops adding `is-open` (or the class is renamed on one side only), the
    * escape silently stops matching and the defect returns with every test
@@ -854,7 +953,7 @@ describe('table copy menu positioning', () => {
       'utf8',
     )
     const escape = itemSource.match(
-      /:root\[data-webview-mode\]\s+\.chat-message:has\(\.table-block-copy-menu\.is-open\)\s*\{([^}]*)\}/,
+      /:root\[data-webview-mode\]\s+\.chat-message:has\(\.block-copy-menu\.is-open\)\s*\{([^}]*)\}/,
     )
     expect(
       escape,
@@ -872,7 +971,7 @@ describe('table copy menu positioning', () => {
     btn.className = 'table-block-copy-btn'
     btn.setAttribute('data-action', 'open-copy-menu')
     const menu = document.createElement('div')
-    menu.className = 'table-block-copy-menu'
+    menu.className = 'block-copy-menu'
     menu.style.display = 'none'
     wrapper.appendChild(btn)
     wrapper.appendChild(menu)
@@ -896,9 +995,9 @@ describe('table copy menu positioning', () => {
     // outside that subtree silently stops responding.
     const html = '<div class="table-wrap"><table><tr><td>1</td></tr></table></div>'
     const doc = new DOMParser().parseFromString(annotateTableBlockHeaders(html), 'text/html')
-    const menu = doc.querySelector('.table-block-copy-menu')
+    const menu = doc.querySelector('.block-copy-menu')
     expect(menu).not.toBeNull()
-    const dropdown = doc.querySelector('.table-block-copy-dropdown')
+    const dropdown = doc.querySelector('.block-copy-dropdown')
     expect(dropdown, 'the menu must sit with its trigger so delegation still reaches it').not.toBeNull()
     expect(dropdown!.contains(menu!)).toBe(true)
   })
@@ -906,7 +1005,7 @@ describe('table copy menu positioning', () => {
   /**
    * EVERY close path must remove `is-open`.
    *
-   * The chat row's containment escape is a CSS `:has(.table-block-copy-menu.is-open)`
+   * The chat row's containment escape is a CSS `:has(.block-copy-menu.is-open)`
    * rule, so the clip is lifted exactly as long as the class is present. That
    * makes a missed `classList.remove` far worse than a cosmetic bug: the row
    * keeps `contain: paint` lifted forever, and the Android WebView ghost band
@@ -916,8 +1015,8 @@ describe('table copy menu positioning', () => {
    * There are four distinct close paths, and they do NOT share one helper —
    * each calls `setTableMenuOpen` with its own trigger lookup:
    *   1. toggling the trigger again (`open-copy-menu`)
-   *   2. `closeAllTableBlockMenus()` with no exception (outside click / App.vue)
-   *   3. `closeAllTableBlockMenus(exceptBtn)` closing the OTHER blocks' menus
+   *   2. `closeAllBlockCopyMenus()` with no exception (outside click / App.vue)
+   *   3. `closeAllBlockCopyMenus(exceptBtn)` closing the OTHER blocks' menus
    *   4. picking a copy format (the menu closes itself after copying)
    *
    * A regression that clears `display` but forgets the class would pass a
@@ -935,10 +1034,10 @@ describe('table copy menu positioning', () => {
       btn.className = 'table-block-copy-btn'
       btn.setAttribute('data-action', 'open-copy-menu')
       const menu = document.createElement('div')
-      menu.className = 'table-block-copy-menu'
+      menu.className = 'block-copy-menu'
       menu.style.display = 'none'
       const item = document.createElement('button')
-      item.className = 'table-block-copy-menu-item'
+      item.className = 'block-copy-menu-item'
       item.setAttribute('data-action', 'copy-md')
       menu.appendChild(item)
       wrapper.appendChild(btn)
@@ -961,11 +1060,11 @@ describe('table copy menu positioning', () => {
       wrapper.remove()
     })
 
-    it('path 2: closeAllTableBlockMenus() with no exception removes it', () => {
+    it('path 2: closeAllBlockCopyMenus() with no exception removes it', () => {
       const { wrapper, btn, menu } = buildMenuBlock()
       handleTableBlockClick(click(btn))
       expect(menu.classList.contains('is-open')).toBe(true)
-      closeAllTableBlockMenus()
+      closeAllBlockCopyMenus()
       expect(menu.classList.contains('is-open'), 'outside-click close must clear the class').toBe(false)
       expect(menu.style.display).toBe('none')
       wrapper.remove()
@@ -1090,7 +1189,7 @@ describe('handleTableBlockClick — landscape view', () => {
   })
 })
 
-describe('positionTableMenuInRotatedPanel', () => {
+describe('positionBlockCopyMenuInRotatedPanel', () => {
   function stubRect(el: HTMLElement, rect: { left: number, top: number, right: number, bottom: number }) {
     el.getBoundingClientRect = () => ({
       ...rect,
@@ -1116,7 +1215,7 @@ describe('positionTableMenuInRotatedPanel', () => {
     const menu = document.createElement('div')
     stubSize(menu, 140, 100)
 
-    positionTableMenuInRotatedPanel(trigger, menu, panel)
+    positionBlockCopyMenuInRotatedPanel(trigger, menu, panel)
 
     // local: right = 720, top = 400-380 = 20, bottom = 400-340 = 60
     // left = 720 - 140 = 580 (fits inside 800 - 140 - 8 = 652)
@@ -1136,7 +1235,7 @@ describe('positionTableMenuInRotatedPanel', () => {
     const menu = document.createElement('div')
     stubSize(menu, 140, 100)
 
-    positionTableMenuInRotatedPanel(trigger, menu, panel)
+    positionBlockCopyMenuInRotatedPanel(trigger, menu, panel)
 
     // local: right = 720, top = 400-60 = 340, bottom = 400-20 = 380
     // 380 + 4 + 100 > 392 → flip above: 340 - 4 - 100 = 236

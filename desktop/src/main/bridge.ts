@@ -1,4 +1,4 @@
-import { app, ipcMain, shell, clipboard, nativeTheme } from 'electron'
+import { app, ipcMain, shell, clipboard, nativeTheme, ClipboardItem } from 'electron'
 import { DEFAULT_THEME_ID, isDarkThemeId, normalizeThemeId } from '../shared/theme'
 import path from 'node:path'
 import os from 'node:os'
@@ -361,6 +361,19 @@ export function registerBridge(): void {
     return clipboard.readText()
   })
   ipcMain.handle('native:share-text', (_e, text: string) => { clipboard.writeText(text); return Promise.resolve() })
+  // Write side for images (「复制为截图」): the renderer hands over a base64 PNG
+  // and the main process puts it on the clipboard. Electron 44 replaced
+  // `clipboard.writeImage` with the W3C-style `write([ClipboardItem])`, the
+  // same call the screenshot tool uses (main/screenshot.ts).
+  ipcMain.handle('native:write-clipboard-image', async (e, base64Png: unknown) => {
+    if (!isTrustedClipboardSender(e.senderFrame)) {
+      throw new Error('clipboard write denied')
+    }
+    if (typeof base64Png !== 'string' || !base64Png) throw new Error('invalid image data')
+    const bytes = new Uint8Array(Buffer.from(base64Png, 'base64'))
+    const blob = new Blob([bytes], { type: 'image/png' })
+    await clipboard.write([new ClipboardItem({ 'image/png': blob })])
+  })
   ipcMain.handle('native:share-file', async (_e, filePath: string, _mime: string) => {
     const name = path.basename(filePath)
     const tmp = path.join(os.tmpdir(), `clawbench-share-${Date.now()}-${name}`)

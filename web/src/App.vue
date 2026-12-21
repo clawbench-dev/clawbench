@@ -857,7 +857,7 @@ import { hasOpenDrawer } from '@/utils/drawerStack'
 import { resolveThemeId, applyThemeAttributes, buildThemePalette, isDarkTheme } from '@/utils/themeMeta'
 import { applyWallpaper, applyWallpaperScrim, resolvePanelOpacity, currentThemeIsDark, resolveWallpaperUrl, resolveActiveFile, isBingFirstImagePending, setWallpaperFromPath, isWaveActive, resolveWallpaperMode, resolveAnimatedStyleId, resolveBingStatus, type WallpaperMode } from '@/utils/themeBackground'
 import { useDockOverflow } from '@/composables/useDockOverflow'
-import { closeAllTableBlockMenus } from '@/composables/useCodeBlockHeader'
+import { closeAllBlockCopyMenus } from '@/composables/useCodeBlockHeader'
 import { useI18n } from 'vue-i18n'
 import { useSettingsConfig, applyEffectiveUIScale, getZoomedViewport, toFixedCSS, startSystemThemeWatcher, applyStoredTheme } from '@/composables/useSettingsConfig'
 import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt'
@@ -4959,8 +4959,8 @@ function handleOverflowOutsideClick(e: MouseEvent) {
     wideOverflowMenuOpen.value = false
   }
   // Close any open table block copy menus (dropdowns injected into markdown)
-  if (!target?.closest('.table-block-copy-menu') && !target?.closest('.table-block-copy-btn')) {
-    closeAllTableBlockMenus()
+  if (!target?.closest('.block-copy-menu') && !target?.closest('.table-block-copy-btn') && !target?.closest('.code-block-copy-btn')) {
+    closeAllBlockCopyMenus()
   }
 }
 

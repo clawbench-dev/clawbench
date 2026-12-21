@@ -1,5 +1,5 @@
 <template>
-  <div class="chat-message" :class="[msg.role, { 'has-metadata': msg.role === 'assistant' && msg.metadata }]" :data-msg-key="msg.id ? 'db-' + msg.id : null" :data-streaming="msg.streaming ? 'true' : null">
+  <div ref="rootRef" class="chat-message" :class="[msg.role, { 'has-metadata': msg.role === 'assistant' && msg.metadata }]" :data-msg-key="msg.id ? 'db-' + msg.id : null" :data-streaming="msg.streaming ? 'true' : null">
 
     <div v-if="msg.role === 'system'" class="chat-system-row">
       <Megaphone class="chat-system-icon" :size="13" aria-hidden="true" />
@@ -296,12 +296,44 @@
             </template>
           </button>
         </template>
+        <!-- Copy: opens a two-item menu (text / screenshot). The button itself
+             stays icon-only; the menu carries the wording. CopyButton runs in
+             CONTROLLED mode here — the host owns the clipboard write and the
+             check timing, because the menu decides what gets copied. -->
         <CopyButton
           v-if="canUseLocalActions && !msg.streaming && (msg.role === 'assistant' || copyableUserText)"
-          :text="copyPayload"
+          :copied="copyFlash"
           title-key="chat.message.copy"
           class="chat-action-btn"
+          aria-haspopup="menu"
+          :aria-expanded="copyMenuOpen ? 'true' : 'false'"
+          @click="openCopyMenu"
         />
+        <PopupMenu
+          :show="copyMenuOpen"
+          :target-element="copyMenuAnchor"
+          anchor="right"
+          :max-width="220"
+          :min-width="150"
+          :max-height="220"
+          :menu-items-count="2"
+          @update:show="copyMenuOpen = $event"
+        >
+          <button
+            class="chat-copy-menu-item"
+            data-action="copy-text"
+            role="menuitem"
+            type="button"
+            @click="copyAsText"
+          >{{ t('chat.message.copyAsText') }}</button>
+          <button
+            class="chat-copy-menu-item"
+            data-action="copy-image"
+            role="menuitem"
+            type="button"
+            @click="copyAsImage"
+          >{{ t('chat.message.copyAsImage') }}</button>
+        </PopupMenu>
         <template v-if="msg.role === 'assistant'">
           <!-- Fork is available in group chats too: the source history is
                carried as injected background rather than copied rows, so the
@@ -359,7 +391,7 @@
 </template>
 
 <script setup>
-import { ref, inject, computed } from 'vue'
+import { ref, inject, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, BookOpen, AlarmClock } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
@@ -383,6 +415,9 @@ import FileChangesDrawer from './FileChangesDrawer.vue'
 import FileDiffsDrawer from './FileDiffsDrawer.vue'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import CopyButton from '@/components/common/CopyButton.vue'
+import PopupMenu from '@/components/common/PopupMenu.vue'
+import { copyText } from '@/utils/clipboard'
+import { copyElementAsImage } from '@/utils/blockImageCopy'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import RealAgentNameTag from '@/components/common/RealAgentNameTag.vue'
@@ -888,9 +923,84 @@ function handleOpenFilePayload(payload) {
  * that can be quoted but not copied (or vice versa) is a bug.
  */
 const copyPayload = quotableText
+
+// ── Copy menu (text / screenshot) ──
+//
+// The copy button used to copy on click. It now opens a two-item menu so the
+// same control can produce either the text or a screenshot of this message.
+// CopyButton runs in CONTROLLED mode (see the template): this component owns
+// the clipboard write and the check timing, because which payload gets copied
+// depends on the menu item the user picks.
+const rootRef = ref(null)
+const copyMenuOpen = ref(false)
+const copyMenuAnchor = ref(null)
+/** True for a moment after "copy as text" — drives CopyButton's check glyph. */
+const copyFlash = ref(false)
+let copyFlashTimer = null
+
+function openCopyMenu(event) {
+  // Anchor the menu to the button that was just pressed. `event.target` may be
+  // the glyph inside it (the click bubbles from the svg), so climb to the
+  // button; `currentTarget` is unreliable here because CopyButton re-emits the
+  // native event from its own handler.
+  const target = event?.target?.closest?.('button') ?? null
+  copyMenuAnchor.value = target
+  copyMenuOpen.value = !copyMenuOpen.value
+}
+
+function flashCopied() {
+  copyFlash.value = true
+  if (copyFlashTimer) clearTimeout(copyFlashTimer)
+  copyFlashTimer = setTimeout(() => {
+    copyFlashTimer = null
+    copyFlash.value = false
+  }, 1500)
+}
+
+function copyAsText() {
+  copyMenuOpen.value = false
+  const payload = copyPayload.value
+  if (!payload) return
+  copyText(payload, flashCopied)
+}
+
+function copyAsImage() {
+  copyMenuOpen.value = false
+  const el = rootRef.value
+  if (!el) return
+  // `copyElementAsImage` MUST be called synchronously from the click (it
+  // occupies the clipboard gesture before awaiting the screenshot); it owns
+  // its own toast feedback.
+  void copyElementAsImage(el, 'message')
+}
+
+onBeforeUnmount(() => {
+  if (copyFlashTimer) clearTimeout(copyFlashTimer)
+})
 </script>
 
 <style scoped>
+/* ── Copy menu (text / screenshot) ──
+   PopupMenu teleports its content to <body>, but scoped CSS keys off the
+   data-v attribute the template stamps on these buttons, so the rules still
+   reach them. */
+.chat-copy-menu-item {
+  display: block;
+  width: 100%;
+  padding: calc(7 * var(--dp)) var(--space-5);
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chat-copy-menu-item:hover {
+  background: var(--bg-tertiary);
+}
+
 /* ── Message card (the bubble itself) ──
    The meta bar is a SIBLING of this element, so the card owns every bubble
    visual (background, radius, padding, clipping). */
@@ -1359,7 +1469,7 @@ const copyPayload = quotableText
     /* ⚠️ CONTAINMENT CLIPS INJECTED FIXED OVERLAYS. This rule is only safe
        because of the escape hatch below it — do NOT read it as "this row holds
        nothing that overflows". It does: `useCodeBlockHeader.ts` injects a
-       `position: fixed` `.table-block-copy-menu` into every markdown table at
+       `position: fixed` `.block-copy-menu` into every markdown table at
        RUNTIME, and paint containment both clips it to the row and makes the row
        its containing block. On a 1–2 row table the menu is taller than the
        table, so its last items (HTML / TSV) landed below the row's bottom edge:
@@ -1395,7 +1505,7 @@ const copyPayload = quotableText
    rows uncomposited (the ghost fix above) for the ~99.9% of the time no menu
    is open, while the containing block's origin is identical in both states —
    verified in Chromium — so the menu does not jump when this rule flips. */
-:root[data-webview-mode] .chat-message:has(.table-block-copy-menu.is-open) {
+:root[data-webview-mode] .chat-message:has(.block-copy-menu.is-open) {
     will-change: transform;
     contain: style;
 }

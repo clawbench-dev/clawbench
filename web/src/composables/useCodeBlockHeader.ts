@@ -8,6 +8,7 @@ import { openBlockLandscape } from '@/composables/useBlockLandscape.ts'
 import { getDefaultBlockWrap } from '@/utils/blockWrapPref.ts'
 import { extractTableData } from '@/utils/tableData'
 import { maximizeIconSvg } from '@/utils/blockHeaderIcons'
+import { copyElementAsImage } from '@/utils/blockImageCopy.ts'
 
 // ── SVG icons (inline, same pattern as FILE_OPEN_ICON_SVG) ──────────────────
 // The copy/check glyphs are shared with every other hand-built copy button and
@@ -15,6 +16,9 @@ import { maximizeIconSvg } from '@/utils/blockHeaderIcons'
 // re-declare them here; a second copy is how they drift apart.
 
 const WRAP_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-3"/><path d="M18 15l-3 3 3 3"/><path d="M3 18h7"/></svg>'
+
+/** 复制下拉按钮右侧的小箭头（代码块与表格表头共用）。 */
+const TABLE_CHEVRON_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="10" height="10"><path d="M6 9l6 6 6-6"/></svg>'
 
 /** 「全屏查看」图标与 DataTable 的表头栏共用一份定义（utils/blockHeaderIcons.ts）。 */
 const BLOCK_LANDSCAPE_ICON_SVG = maximizeIconSvg(14)
@@ -104,15 +108,40 @@ export function annotateCodeBlockHeadersIn(doc: Document): void {
         const actions = doc.createElement('span')
         actions.className = 'code-block-header-actions'
 
-        // Copy button
+        // Copy dropdown (copy icon + chevron): 复制代码 / 复制为图片。
+        // 和表格表头同一套结构（.block-copy-dropdown + .block-copy-menu），
+        // 菜单定位、外部点击关闭、聊天行的 contain 逃生口都共用一份。
+        const copyDropdown = doc.createElement('span')
+        copyDropdown.className = 'block-copy-dropdown'
         const copyBtn = doc.createElement('button')
         copyBtn.className = 'code-block-copy-btn'
-        copyBtn.setAttribute('data-action', 'copy')
+        copyBtn.setAttribute('data-action', 'open-copy-menu')
         copyBtn.setAttribute('title', gt('common.copy'))
         copyBtn.setAttribute('aria-label', gt('common.copy'))
+        copyBtn.setAttribute('aria-haspopup', 'true')
+        copyBtn.setAttribute('aria-expanded', 'false')
         copyBtn.setAttribute('type', 'button')
-        copyBtn.innerHTML = COPY_ICON_SVG
-        actions.appendChild(copyBtn)
+        copyBtn.innerHTML = COPY_ICON_SVG + TABLE_CHEVRON_ICON_SVG
+        copyDropdown.appendChild(copyBtn)
+
+        const copyMenu = doc.createElement('div')
+        copyMenu.className = 'block-copy-menu'
+        copyMenu.setAttribute('role', 'menu')
+        copyMenu.style.display = 'none'
+        for (const item of [
+            { action: 'copy-code', label: gt('codeBlock.copyCode') },
+            { action: 'copy-image', label: gt('codeBlock.copyImage') },
+        ]) {
+            const menuItem = doc.createElement('button')
+            menuItem.className = 'block-copy-menu-item'
+            menuItem.setAttribute('data-action', item.action)
+            menuItem.setAttribute('role', 'menuitem')
+            menuItem.setAttribute('type', 'button')
+            menuItem.textContent = item.label
+            copyMenu.appendChild(menuItem)
+        }
+        copyDropdown.appendChild(copyMenu)
+        actions.appendChild(copyDropdown)
 
         // Attach-to-chat button (referenced md line range; file-preview only)
         const attachBtn = makeAttachButton(doc, 'code-block-attach-btn', 'chat.attach.attachCodeToChat')
@@ -157,14 +186,14 @@ export function annotateCodeBlockHeadersIn(doc: Document): void {
  */
 export function handleCodeBlockClick(event: MouseEvent): boolean {
     const target = event.target as HTMLElement
-    const btn = target.closest<HTMLElement>('.code-block-copy-btn, .code-block-wrap-btn, .code-block-landscape-btn')
+    const btn = target.closest<HTMLElement>('.code-block-copy-btn, .code-block-wrap-btn, .code-block-landscape-btn, .block-copy-menu-item')
     if (!btn) return false
+    // 菜单项若属于表格块（不在代码块里），交给 handleTableBlockClick —— 那个函数
+    // 在本次点击里排在后面，不能在这里抢走。
+    if (btn.classList.contains('block-copy-menu-item') && !btn.closest('.code-block-wrapper')) return false
 
     event.preventDefault()
     event.stopPropagation()
-
-    // Clicking a code block button dismisses any open table copy menus
-    closeAllTableBlockMenus()
 
     const wrapper = btn.closest('.code-block-wrapper')
     if (!wrapper) return true
@@ -174,15 +203,34 @@ export function handleCodeBlockClick(event: MouseEvent): boolean {
 
     const action = btn.getAttribute('data-action')
 
-    if (action === 'copy') {
+    if (action === 'open-copy-menu') {
+        // Toggle this block's menu, closing every OTHER block's first. Must
+        // exclude our own trigger — otherwise the close pass shuts this menu
+        // and the toggle below reopens it on every click.
+        closeAllBlockCopyMenus(btn)
+        const menu = btn.nextElementSibling as HTMLElement | null
+        const isOpen = menu && menu.classList.contains('is-open')
+        setTableMenuOpen(btn, menu, !isOpen)
+        if (!isOpen && menu) positionBlockCopyMenu(btn, menu)
+    } else if (action === 'copy-code') {
+        // Clicking a code block action dismisses any other open copy menus.
+        closeAllBlockCopyMenus()
         const code = pre.querySelector('code')
         const text = (code || pre).textContent || ''
         // Shared path: guards re-entry, copies, and swaps the glyph for a check
-        // (see utils/copyButton.ts).
-        copyWithFlash(btn, text)
+        // (see utils/copyButton.ts). The trigger is the menu's own button, so the
+        // check shows on the trigger the user just pressed.
+        const trigger = wrapper.querySelector<HTMLElement>('.code-block-copy-btn')
+        if (trigger) copyWithFlash(trigger, text)
+        closeBlockCopyMenuFromItem(btn)
+    } else if (action === 'copy-image') {
+        closeAllBlockCopyMenus()
+        copyElementAsImage(wrapper, 'code')
     } else if (action === 'landscape') {
+        closeAllBlockCopyMenus()
         openBlockLandscape(wrapper, btn)
     } else if (action === 'wrap') {
+        closeAllBlockCopyMenus()
         wrapper.classList.toggle('word-wrap')
         btn.classList.toggle('is-wrapped')
         const isWrapped = wrapper.classList.contains('word-wrap')
@@ -193,9 +241,18 @@ export function handleCodeBlockClick(event: MouseEvent): boolean {
     return true
 }
 
-// ── Table block header (same pattern as code block header) ──────────────────
+/**
+ * Close the copy menu that contains `item` (a menu item was just picked).
+ * Shared by the code-block and table menus.
+ */
+function closeBlockCopyMenuFromItem(item: HTMLElement): void {
+    const menu = item.closest<HTMLElement>('.block-copy-menu')
+    if (!menu) return
+    const trigger = menu.previousElementSibling as HTMLElement | null
+    setTableMenuOpen(trigger, menu, false)
+}
 
-const TABLE_CHEVRON_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="10" height="10"><path d="M6 9l6 6 6-6"/></svg>'
+// ── Table block header (same pattern as code block header) ──────────────────
 
 const TABLE_WRAP_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-3"/><path d="M18 15l-3 3 3 3"/><path d="M3 18h7"/></svg>'
 
@@ -250,7 +307,7 @@ export function annotateTableBlockHeadersIn(doc: Document): void {
 
         // Copy dropdown button (opens menu with Markdown/HTML/TSV options)
         const copyDropdown = doc.createElement('span')
-        copyDropdown.className = 'table-block-copy-dropdown'
+        copyDropdown.className = 'block-copy-dropdown'
         const copyBtn = doc.createElement('button')
         copyBtn.className = 'table-block-copy-btn'
         copyBtn.setAttribute('data-action', 'open-copy-menu')
@@ -264,7 +321,7 @@ export function annotateTableBlockHeadersIn(doc: Document): void {
 
         // Copy menu (popup with three formats)
         const copyMenu = doc.createElement('div')
-        copyMenu.className = 'table-block-copy-menu'
+        copyMenu.className = 'block-copy-menu'
         copyMenu.setAttribute('role', 'menu')
         copyMenu.style.display = 'none'
 
@@ -272,10 +329,11 @@ export function annotateTableBlockHeadersIn(doc: Document): void {
             { action: 'copy-md', label: gt('tableBlock.copyMarkdown') },
             { action: 'copy-html', label: gt('tableBlock.copyHtml') },
             { action: 'copy-tsv', label: gt('tableBlock.copyTsv') },
+            { action: 'copy-image', label: gt('tableBlock.copyImage') },
         ]
         for (const item of copyMenuItems) {
             const menuItem = doc.createElement('button')
-            menuItem.className = 'table-block-copy-menu-item'
+            menuItem.className = 'block-copy-menu-item'
             menuItem.setAttribute('data-action', item.action)
             menuItem.setAttribute('role', 'menuitem')
             menuItem.setAttribute('type', 'button')
@@ -485,13 +543,14 @@ function escapeCellText(text: string): string {
  * Supports:
  *  - data-action="open-copy-menu" → toggle the copy format dropdown
  *  - data-action="copy-md|copy-html|copy-tsv" → copy the table in that format
+ *  - data-action="copy-image" → 把整块表格画成图片（复制为截图）
  *  - data-action="wrap" → toggle word-wrap
  *
  * @returns true if the click was handled (caller should return early)
  */
 export function handleTableBlockClick(event: MouseEvent): boolean {
     const target = event.target as HTMLElement
-    const btn = target.closest<HTMLElement>('.table-block-copy-btn, .table-block-wrap-btn, .table-block-landscape-btn, .table-block-copy-menu-item')
+    const btn = target.closest<HTMLElement>('.table-block-copy-btn, .table-block-wrap-btn, .table-block-landscape-btn, .block-copy-menu-item')
     if (!btn) return false
 
     // DataTable 的按钮由组件自己的 Vue 事件处理（全屏是活组件，见
@@ -509,13 +568,13 @@ export function handleTableBlockClick(event: MouseEvent): boolean {
 
     if (action === 'open-copy-menu') {
         // Toggle this block's copy menu; close all other blocks' menus first
-        closeAllTableBlockMenus(btn)
+        closeAllBlockCopyMenus(btn)
         const menu = btn.nextElementSibling as HTMLElement | null
         const isOpen = menu && menu.classList.contains('is-open')
         setTableMenuOpen(btn, menu, !isOpen)
         // Place it only when opening — a closing menu keeps its stale
         // coordinates harmlessly (it is display:none).
-        if (!isOpen && menu) positionTableMenu(btn, menu)
+        if (!isOpen && menu) positionBlockCopyMenu(btn, menu)
         return true
     }
 
@@ -532,26 +591,28 @@ export function handleTableBlockClick(event: MouseEvent): boolean {
         setTimeout(() => {
             btn.classList.remove('is-copied')
         }, 1500)
-        // Close the menu after copying
-        const menu = btn.closest<HTMLElement>('.table-block-copy-menu')
-        if (menu) {
-            const trigger = menu.previousElementSibling as HTMLElement | null
-            setTableMenuOpen(trigger, menu, false)
-        }
+        closeBlockCopyMenuFromItem(btn)
+        return true
+    }
+
+    if (action === 'copy-image') {
+        // 截图的是整块（表头 + 表格），不是触发按钮。
+        closeBlockCopyMenuFromItem(btn)
+        copyElementAsImage(wrapper, 'table')
         return true
     }
 
     if (action === 'landscape') {
         // The overlay is a separate layer, so an open copy menu would be left
         // floating behind it with nothing to anchor to.
-        closeAllTableBlockMenus()
+        closeAllBlockCopyMenus()
         openBlockLandscape(wrapper, btn)
         return true
     }
 
     if (action === 'wrap') {
         // Wrap toggle dismisses any open copy menus
-        closeAllTableBlockMenus()
+        closeAllBlockCopyMenus()
         const isWrapped = wrapper.classList.contains('word-wrap')
         if (isWrapped) {
             wrapper.classList.remove('word-wrap')
@@ -573,8 +634,8 @@ export function handleTableBlockClick(event: MouseEvent): boolean {
  * Close every open table copy menu across the document. Called from
  * global click handlers so clicking elsewhere dismisses open menus.
  */
-export function closeAllTableBlockMenus(exceptBtn?: HTMLElement | null): void {
-    const menus = document.querySelectorAll('.table-block-copy-menu.is-open')
+export function closeAllBlockCopyMenus(exceptBtn?: HTMLElement | null): void {
+    const menus = document.querySelectorAll('.block-copy-menu.is-open')
     for (const el of Array.from(menus)) {
         const menu = el as HTMLElement
         const trigger = menu.previousElementSibling as HTMLElement | null
@@ -612,15 +673,15 @@ function setTableMenuOpen(trigger: HTMLElement | null, menu: HTMLElement | null,
  * trigger, below it, flipped above when it would spill past the bottom edge,
  * and clamped into the viewport.
  */
-export function positionTableMenu(trigger: HTMLElement, menu: HTMLElement): void {
+export function positionBlockCopyMenu(trigger: HTMLElement, menu: HTMLElement): void {
     // A landscape overlay rotates its panel, which makes that panel the
     // containing block for this fixed menu — viewport offsets would be read as
-    // panel-local ones. See positionTableMenuInRotatedPanel.
+    // panel-local ones. See positionBlockCopyMenuInRotatedPanel.
     const overlay = menu.closest<HTMLElement>('.block-landscape')
     if (overlay?.classList.contains('is-rotated')) {
         const panel = overlay.firstElementChild as HTMLElement | null
         if (panel) {
-            positionTableMenuInRotatedPanel(trigger, menu, panel)
+            positionBlockCopyMenuInRotatedPanel(trigger, menu, panel)
             return
         }
     }
@@ -665,7 +726,7 @@ export function positionTableMenu(trigger: HTMLElement, menu: HTMLElement): void
  * below/flip/clamp logic there, and write `left`/`top` directly — no
  * `placeFixedAt`, whose origin/scale probe cannot represent a rotation.
  */
-export function positionTableMenuInRotatedPanel(trigger: HTMLElement, menu: HTMLElement, panel: HTMLElement): void {
+export function positionBlockCopyMenuInRotatedPanel(trigger: HTMLElement, menu: HTMLElement, panel: HTMLElement): void {
     const panelRect = panel.getBoundingClientRect()
     const localWidth = panel.offsetWidth
     const localHeight = panel.offsetHeight
@@ -709,7 +770,7 @@ export function positionTableMenuInRotatedPanel(trigger: HTMLElement, menu: HTML
 let _menuRepositionBound = false
 
 function onTableMenuViewportChange(): void {
-    const menu = document.querySelector<HTMLElement>('.table-block-copy-menu.is-open')
+    const menu = document.querySelector<HTMLElement>('.block-copy-menu.is-open')
     if (!menu) return
     const trigger = menu.previousElementSibling as HTMLElement | null
     if (!trigger) return
@@ -726,19 +787,19 @@ function onTableMenuViewportChange(): void {
             rect.bottom < panelRect.top || rect.top > panelRect.bottom ||
             rect.right < panelRect.left || rect.left > panelRect.right
         )) {
-            closeAllTableBlockMenus()
+            closeAllBlockCopyMenus()
             return
         }
     } else if (rect.bottom < 0 || rect.top > window.innerHeight) {
-        closeAllTableBlockMenus()
+        closeAllBlockCopyMenus()
         return
     }
 
-    positionTableMenu(trigger, menu)
+    positionBlockCopyMenu(trigger, menu)
 }
 
 function syncTableMenuRepositionListener(): void {
-    const anyOpen = !!document.querySelector('.table-block-copy-menu.is-open')
+    const anyOpen = !!document.querySelector('.block-copy-menu.is-open')
     if (anyOpen && !_menuRepositionBound) {
         window.addEventListener('scroll', onTableMenuViewportChange, true)
         window.addEventListener('resize', onTableMenuViewportChange)

@@ -163,9 +163,9 @@ describe('exportMarkdownToHtml', () => {
     // the viewport origin. Assert BOTH halves exist so the pair cannot drift.
     const md = '| a | b |\n| --- | --- |\n| 1 | 2 |'
     const result = await exportMarkdownToHtml(opts({ content: md }))
-    expect(result.html).toContain('table-block-copy-menu')
-    expect(result.html).toContain('function positionTableMenu')
-    expect(result.html).toContain('positionTableMenu(tableBtn, menu)')
+    expect(result.html).toContain('block-copy-menu')
+    expect(result.html).toContain('function positionBlockCopyMenu')
+    expect(result.html).toContain('positionBlockCopyMenu(tableBtn, menu)')
   })
 
   it('includes code block interaction JS', async () => {

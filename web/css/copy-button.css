@@ -58,12 +58,13 @@ button.tool-content-copy-btn.is-copied {
    label IS the format identity (Markdown / HTML / TSV), so swapping it for a
    check would hide which format was copied. The tint is the whole feedback.
    It is listed here so every copy control's "copied" colour has one source. */
-button.table-block-copy-menu-item.is-copied {
+button.block-copy-menu-item.is-copied {
     color: var(--color-success, #16a34a);
 }
 
-/* The table copy dropdown is icon + chevron, so its width must stay driven by
-   its content in BOTH states. */
-.table-block-copy-btn.is-copied {
+/* Both copy dropdowns (code block + table) are icon + chevron, so their width
+   must stay driven by their content in BOTH states. */
+.table-block-copy-btn.is-copied,
+.code-block-copy-btn.is-copied {
     width: auto;
 }

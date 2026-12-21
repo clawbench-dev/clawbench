@@ -499,12 +499,12 @@ describe('SessionShareView', () => {
   it('dismisses an open table copy menu when clicking elsewhere', async () => {
     const wrapper = await mountView({ attach: true })
     const menu = document.createElement('div')
-    menu.className = 'table-block-copy-menu is-open'
+    menu.className = 'block-copy-menu is-open'
     const btn = document.createElement('button')
     btn.className = 'table-block-copy-btn'
     btn.setAttribute('data-action', 'open-copy-menu')
     const dropdown = document.createElement('span')
-    dropdown.className = 'table-block-copy-dropdown'
+    dropdown.className = 'block-copy-dropdown'
     dropdown.appendChild(btn)
     dropdown.appendChild(menu)
     wrapper.find('.session-share-messages').element.appendChild(dropdown)

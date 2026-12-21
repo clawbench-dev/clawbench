@@ -370,6 +370,9 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   // (only media/display-capture are allowed), so paste in the terminal has to go
   // through the main process. Without it Shift+Insert could never read anything.
   readClipboardText: () => invoke('native:read-clipboard-text') as Promise<string>,
+  // Write side for images: 「复制为截图」 puts a PNG on the clipboard. Text goes
+  // through shareText; an image needs the main process (ClipboardItem).
+  writeClipboardImage: (base64Png: string) => invoke('native:write-clipboard-image', base64Png),
   shareFile: (path: string, mime: string) => invoke('native:share-file', path, mime),
   shareFiles: (paths: string, mimes: string) => invoke('native:share-files', paths, mimes),
   openExternalUrl: (url: string) => invoke('native:open-external-url', url),

@@ -91,6 +91,25 @@
     background: var(--border-color);
 }
 
+/* ─── Copy dropdown trigger (copy icon + chevron) ───
+   和表格表头的 .table-block-copy-btn 同一套：图标 + 小箭头，宽度由内容决定
+   （不能是固定 22px，否则箭头会被裁掉）。 */
+.code-block-copy-btn {
+    gap: 1px;
+    width: auto;
+    padding: 0 calc(3 * var(--dp));
+}
+
+.code-block-copy-btn svg:last-child {
+    opacity: var(--opacity-soft);
+}
+
+.code-block-copy-btn[aria-expanded="true"] {
+    opacity: 1;
+    color: var(--accent-color);
+    background: var(--bg-tertiary);
+}
+
 /* ─── Active wrap state ─── */
 .code-block-wrap-btn.is-wrapped {
     opacity: var(--opacity-hover);

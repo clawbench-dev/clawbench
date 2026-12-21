@@ -76,6 +76,12 @@ vi.mock('@/utils/clipboard', () => ({
   copyText: vi.fn((_text: string, cb?: () => void) => cb?.()),
 }))
 
+// 截图入口：只断言它被调到了这条消息的根元素上；像素/剪贴板由各自的测试覆盖。
+const { copyElementAsImage } = vi.hoisted(() => ({ copyElementAsImage: vi.fn() }))
+vi.mock('@/utils/blockImageCopy', () => ({
+  copyElementAsImage,
+}))
+
 vi.mock('@/stores/app', () => ({
   store: { state: { projectRoot: '/home/user/project' } },
 }))
@@ -126,6 +132,8 @@ const i18n = createI18n({
           expandFull: '展开',
           collapse: '收起',
           copy: '复制',
+          copyAsText: '复制为文本',
+          copyAsImage: '复制为截图',
           readAloud: '朗读',
           speaking: '正在朗读',
           viewDetails: '详情',
@@ -726,9 +734,28 @@ describe('ChatMessageItem', () => {
     beforeEach(async () => {
       const { copyText } = await import('@/utils/clipboard')
       copyText.mockClear()
+      copyElementAsImage.mockClear()
     })
 
-    it('copies the full speakable text (all text blocks, not just the last one)', async () => {
+    /** The menu is a PopupMenu (teleported to <body>), so it is not in the wrapper. */
+    function menuItem(action: string): HTMLElement | null {
+      return document.body.querySelector<HTMLElement>(`.chat-copy-menu-item[data-action="${action}"]`)
+    }
+
+    it('opens a menu instead of copying on the first click', async () => {
+      const { copyText } = await import('@/utils/clipboard')
+      const wrapper = createWrapper({
+        msg: { id: 'cm1', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Copy me' }], streaming: false },
+      })
+      await wrapper.find('button[aria-label="复制"]').trigger('click')
+      // Opening the menu is NOT a copy any more.
+      expect(copyText).not.toHaveBeenCalled()
+      expect(menuItem('copy-text')).not.toBeNull()
+      expect(menuItem('copy-image')).not.toBeNull()
+      wrapper.unmount()
+    })
+
+    it('copies the full speakable text from the copy-as-text item', async () => {
       const { copyText } = await import('@/utils/clipboard')
       const wrapper = createWrapper({
         msg: {
@@ -743,9 +770,25 @@ describe('ChatMessageItem', () => {
           ],
         },
       })
-      const btn = wrapper.find('button[aria-label="复制"]')
-      await btn.trigger('click')
+      await wrapper.find('button[aria-label="复制"]').trigger('click')
+      menuItem('copy-text')!.click()
+      await wrapper.vm.$nextTick()
       expect(copyText).toHaveBeenCalledWith('First paragraph\nConclusion', expect.any(Function))
+      wrapper.unmount()
+    })
+
+    it('captures this message from the copy-as-image item', async () => {
+      const wrapper = createWrapper({
+        msg: { id: 'ci1', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Shot me' }], streaming: false },
+      })
+      await wrapper.find('button[aria-label="复制"]').trigger('click')
+      menuItem('copy-image')!.click()
+      await wrapper.vm.$nextTick()
+      expect(copyElementAsImage).toHaveBeenCalledTimes(1)
+      const [el, kind] = copyElementAsImage.mock.calls[0]
+      expect((el as HTMLElement).classList.contains('chat-message')).toBe(true)
+      expect(kind).toBe('message')
+      wrapper.unmount()
     })
 
     it('does not copy and shows no copied state when there is no copyable text', async () => {
@@ -753,10 +796,15 @@ describe('ChatMessageItem', () => {
       const wrapper = createWrapper({
         msg: { id: 'cp3', role: 'assistant', content: '', blocks: [{ type: 'thinking', text: 'thought', done: true }], streaming: false },
       })
+      // An assistant row always keeps the button (the screenshot item is still
+      // useful); the TEXT item must not copy an empty payload or flash a check.
       const btn = wrapper.find('button[aria-label="复制"]')
       await btn.trigger('click')
+      menuItem('copy-text')!.click()
+      await wrapper.vm.$nextTick()
       expect(copyText).not.toHaveBeenCalled()
       expect(btn.classes()).not.toContain('is-copied')
+      wrapper.unmount()
     })
   })
 
@@ -887,13 +935,15 @@ describe('ChatMessageItem', () => {
   })
 
   describe('copy feedback state', () => {
-    it('shows copied state after copy then resets after timeout', async () => {
+    it('shows copied state after copying the text, then resets after timeout', async () => {
       vi.useFakeTimers()
       const wrapper = createWrapper({
         msg: { id: 'cf1', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Copy me' }], streaming: false },
       })
       const btn = wrapper.find('button[aria-label="复制"]')
       await btn.trigger('click')
+      document.body.querySelector<HTMLElement>('.chat-copy-menu-item[data-action="copy-text"]')!.click()
+      await wrapper.vm.$nextTick()
       expect(btn.classes()).toContain('is-copied')
       // Feedback is a glyph swap (shared CopyButton), never a text label —
       // a label would widen the button inside the fixed meta bar.
@@ -903,21 +953,7 @@ describe('ChatMessageItem', () => {
       await wrapper.vm.$nextTick()
       expect(btn.classes()).not.toContain('is-copied')
       expect(btn.find('.lucide-copy').exists()).toBe(true)
-      vi.useRealTimers()
-    })
-
-    it('does not copy again while already in copied state', async () => {
-      vi.useFakeTimers()
-      const { copyText } = await import('@/utils/clipboard')
-      copyText.mockClear()
-      const wrapper = createWrapper({
-        msg: { id: 'cf2', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Copy me twice' }], streaming: false },
-      })
-      const btn = wrapper.find('button[aria-label="复制"]')
-      await btn.trigger('click')
-      expect(copyText).toHaveBeenCalledTimes(1)
-      await btn.trigger('click')
-      expect(copyText).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
       vi.useRealTimers()
     })
   })
@@ -1059,6 +1095,8 @@ describe('ChatMessageItem', () => {
         },
       })
       await wrapper.find('button[aria-label="复制"]').trigger('click')
+      document.body.querySelector<HTMLElement>('.chat-copy-menu-item[data-action="copy-text"]')!.click()
+      await wrapper.vm.$nextTick()
       expect(copyText).toHaveBeenCalledWith('the actual message body', expect.any(Function))
       // The friendly time is rendered right next to the button — it must never
       // be the copied payload.
