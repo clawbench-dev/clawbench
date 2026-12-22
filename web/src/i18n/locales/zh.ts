@@ -2256,6 +2256,8 @@ export default {
     memory: {
       count: '共 {n} 条生效中的记忆',
       hint: '这些会在每轮对话里带上，已确认的记忆直接遵守。',
+      // 注入后的占用：按真正拼进提示词的那段文本算（全部生效记忆，无字数上限）。
+      injectSize: '注入后约 {chars} 字 / ~{tokens} tokens',
       // 数字拆分：总数 + 其中全局 / 本项目各多少。项目切换后数字与列表永远对得上。
       split: '全局 {g} 条 · 本项目 {p} 条',
       empty: '还没有记忆',
@@ -4425,8 +4427,6 @@ export default {
       selfImproveMemorySection: '记忆',
       selfImproveMemoryInject: '把记忆带进每轮对话',
       selfImproveMemoryInjectDesc: '关掉后一条都不注入。记忆会随提示词发给模型提供商。',
-      selfImproveMemoryInjectLimit: '每个作用域的注入上限（字）',
-      selfImproveMemoryInjectLimitDesc: '全局和本项目各算各的。这两个上限每一轮都要发，超了从最弱的整条丢，不截半句。',
       selfImproveMemoryMaxEntries: '每个作用域最多存几条',
       selfImproveMemoryMaxEntriesDesc: '满了会拒绝新增，并点名最弱的一条；先删掉一条再应用。删掉的先进回收站，到期前能恢复。',
       selfImproveRetentionSection: '保留',

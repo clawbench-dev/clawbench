@@ -2236,6 +2236,7 @@ export default {
     memory: {
       count: '{n} active memories',
       hint: 'These ride along in every conversation; confirmed memories are followed directly.',
+      injectSize: 'Injected: ~{chars} chars / ~{tokens} tokens',
       split: '{g} global · {p} in this project',
       empty: 'No memories yet',
       emptyHint: 'After archived sessions are reviewed, preferences, facts and environment details worth keeping show up here once confirmed.',
@@ -4415,8 +4416,6 @@ export default {
       selfImproveMemorySection: 'Memory',
       selfImproveMemoryInject: 'Carry memories into every conversation',
       selfImproveMemoryInjectDesc: 'Off means none are injected at all. Memories are sent to the model provider with the prompt.',
-      selfImproveMemoryInjectLimit: 'Injection limit per scope (characters)',
-      selfImproveMemoryInjectLimitDesc: 'Global and this project are counted separately. Both blocks are sent on every turn; past the limit the weakest whole entries are dropped, never half a sentence.',
       selfImproveMemoryMaxEntries: 'Max entries per scope',
       selfImproveMemoryMaxEntriesDesc: 'At the cap new entries are refused and the weakest one is named; delete one first, then apply. Deleted entries go to the trash and can be restored until the retention window ends.',
       selfImproveRetentionSection: 'Retention',

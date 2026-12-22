@@ -93,6 +93,7 @@
             <div class="si-membar__text">
               <span class="si-membar__count">{{ t('selfImprove.memory.count', { n: memoryList.length }) }}</span>
               <span class="si-membar__split">{{ memorySplit }}</span>
+              <span v-if="memoryList.length" class="si-membar__size" data-memory-inject-size>{{ memoryInjectSizeText }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.memory.hint') }}</span>
             </div>
             <!-- 排序方式：默认顺序（服务端给的写入顺序）⇄ 最近添加（新建的在最上面）。
@@ -626,6 +627,7 @@ import {
   stopRun,
   setSelfImproveProjectRoot,
   updateMemory,
+  useMemoryInjectSize,
   useSelfImprove,
 } from '@/plugins/selfimprove/store'
 import type {
@@ -654,6 +656,7 @@ const { t } = useI18n()
 const toast = useToast()
 const dialog = useDialog()
 const { status, statusLoaded, running } = useSelfImprove()
+const memoryInjectSize = useMemoryInjectSize()
 const TAG = 'SelfImprove'
 
 const activeTab = ref<PanelTab>('memory')
@@ -824,6 +827,17 @@ const memorySplit = computed(() => {
   if (g === 0) return ''
   return t('selfImprove.memory.split', { g, p: liveMemories.value.length - g })
 })
+
+/**
+ * 注入后的占用大小：服务端按真正拼进提示词的那段文本算好（字数 + 估算 token），
+ * 面板只负责显示。没有字数上限了，这一行让用户看到记忆每轮到底占多少。
+ */
+const memoryInjectSizeText = computed(() =>
+  t('selfImprove.memory.injectSize', {
+    chars: memoryInjectSize.value.chars,
+    tokens: memoryInjectSize.value.tokens,
+  }),
+)
 
 
 
@@ -1858,6 +1872,13 @@ onBeforeUnmount(stopTicker)
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
   white-space: nowrap;
+}
+
+.si-membar__size {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .si-memory__meta {

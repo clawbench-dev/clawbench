@@ -986,6 +986,36 @@ func TestServeMemory_EmptyListsAreArrays(t *testing.T) {
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
 
+// 记忆列表带上注入块大小：前端记忆页签据此显示「注入后约 N 字 / ~T tokens」。
+// 数字按真正拼进提示词的那段文本算，与 RenderMemorySection 同源。
+func TestServeMemory_ReportsInjectedSize(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeProject, ProjectID: 1, Kind: core.MemoryPreference,
+		Subject: "沟通偏好", Content: "先给结论，别堆术语。",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeMemory(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var body struct {
+		Global       []core.MemoryEntry `json:"global"`
+		Project      []core.MemoryEntry `json:"project"`
+		InjectChars  int                `json:"inject_chars"`
+		InjectTokens int                `json:"inject_tokens"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	want := core.RenderMemorySection(nil, body.Project)
+	assert.Equal(t, len([]rune(want)), body.InjectChars)
+	assert.Greater(t, body.InjectTokens, 0)
+	assert.Contains(t, want, "先给结论")
+}
+
 // POST 写一条记忆：走与夜间整理同一套存储规则，写进去的条目在列表里能查到。
 func TestServeMemoryCreate_WritesEntry(t *testing.T) {
 	useTestDB(t)

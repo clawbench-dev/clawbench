@@ -29,7 +29,9 @@ import (
 // 版本 4：给「配了 webdav.root 却没写过 enabled」的老配置补写 enabled: false。
 // 那次升级把 webdav 的默认开关改成了开，若不在清洗时钉住，升级会把一个本来
 // 没开的共享悄悄打开。
-const ConfigVersion = 4
+// 版本 5：删除 self_improve.memory_inject_limit——记忆注入不再有字数上限，
+// 所有生效记忆都进提示词（面板里另显示注入后的占用大小）。
+const ConfigVersion = 5
 
 // ConfigVersionKey 是 config.yaml 顶层的版本键。
 const ConfigVersionKey = "config_version"
@@ -67,6 +69,7 @@ var cleaners = []func(map[string]any) bool{
 	cleanDeadSections,
 	cleanRAGEnabled,
 	cleanKBInjectKeys,
+	cleanSelfImproveMemoryInjectLimit,
 }
 
 // Clean 把 raw（整份 config.yaml 解析出来的 map）清洗成当前写法，返回是否
@@ -688,6 +691,22 @@ func cleanKBInjectKeys(raw map[string]any) bool {
 		}
 	}
 	return changed
+}
+
+// cleanSelfImproveMemoryInjectLimit 删掉已退休的 memory_inject_limit 键。
+//
+// 记忆注入不再有字数上限：所有生效中的记忆都进提示词，条数上限由
+// memory_max_entries 在写入时把关。
+func cleanSelfImproveMemoryInjectLimit(raw map[string]any) bool {
+	si := section(raw, "self_improve")
+	if si == nil {
+		return false
+	}
+	if _, ok := si["memory_inject_limit"]; ok {
+		delete(si, "memory_inject_limit")
+		return true
+	}
+	return false
 }
 
 // deadSections 是早已从 Config 里删除、但老 config.yaml 里还留着的整段。

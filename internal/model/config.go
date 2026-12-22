@@ -440,12 +440,12 @@ type SelfImproveConfig struct {
 
 	// Memory injection. Enabled defaults to true (memory is the point of the
 	// feature), but the master switch still gates everything.
+	//
+	// There is no injection length cap: every live entry is injected, and
+	// MemoryMaxEntries bounds how many can be stored.
 	MemoryInjectEnabled bool `yaml:"memory_inject_enabled"`
-	// MemoryInjectLimit caps the injected block per scope, in runes. It is a
-	// hard bound: the block is sent on EVERY turn.
-	MemoryInjectLimit int `yaml:"memory_inject_limit"`
-	// MemoryMaxEntries caps stored entries per scope. Beyond the injection
-	// limit extra entries are never used, so the store stays small and exact.
+	// MemoryMaxEntries caps stored entries per scope. Beyond it new writes are
+	// refused, so the store stays small and exact.
 	MemoryMaxEntries int `yaml:"memory_max_entries"`
 	// DeleteRetentionDays is how long a deleted memory or skill stays listed
 	// as "已删除" before it is really thrown away. One window for both: a

@@ -155,17 +155,6 @@
         @update:model-value="(v) => save('memory_inject_enabled', !!v)"
       />
       <SettingsItem
-        :label="t('settings.items.selfImproveMemoryInjectLimit')"
-        setting-key="self_improve.memory_inject_limit"
-        type="number"
-        :model-value="cfg.memory_inject_limit"
-        :min="100"
-        :max="20000"
-        :disabled="saving"
-        :description="t('settings.items.selfImproveMemoryInjectLimitDesc')"
-        @update:model-value="(v) => saveNumber('memory_inject_limit', v)"
-      />
-      <SettingsItem
         :label="t('settings.items.selfImproveMemoryMaxEntries')"
         setting-key="self_improve.memory_max_entries"
         type="number"
@@ -328,7 +317,6 @@ const DEFAULTS: Block = {
   log_reads: true,
   rejected_keep: 200,
   memory_inject_enabled: true,
-  memory_inject_limit: 1500,
   memory_max_entries: 100,
   delete_retention_days: 7,
 }
@@ -484,7 +472,6 @@ const NUMBER_MAX: Record<string, number> = {
   max_skill_writes: 50,
   max_sessions_per_run: 200,
   promote_min_projects: 50,
-  memory_inject_limit: 20000,
   memory_max_entries: 1000,
   rejected_keep: 10000,
   delete_retention_days: 365,
@@ -494,7 +481,6 @@ const NUMBER_MIN: Record<string, number> = {
   max_skill_writes: 1,
   max_sessions_per_run: 1,
   promote_min_projects: 1,
-  memory_inject_limit: 100,
   memory_max_entries: 10,
   rejected_keep: 10,
   delete_retention_days: 1,

@@ -492,7 +492,28 @@ func ServeMemory(w http.ResponseWriter, r *http.Request) {
 	if project == nil {
 		project = []core.MemoryEntry{}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"global": global, "project": project})
+	// The injected block size: computed from the same render the prompt gets,
+	// so the panel shows what actually reaches the model each turn.
+	liveGlobal := liveEntries(global)
+	liveProject := liveEntries(project)
+	chars, tokens := core.InjectedMemorySize(liveGlobal, liveProject)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"global":        global,
+		"project":       project,
+		"inject_chars":  chars,
+		"inject_tokens": tokens,
+	})
+}
+
+// liveEntries filters out archived / merged entries: only those are injected.
+func liveEntries(list []core.MemoryEntry) []core.MemoryEntry {
+	out := make([]core.MemoryEntry, 0, len(list))
+	for _, e := range list {
+		if e.Live() {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // serveMemoryCreate writes one memory: POST /api/self-improve/memory.

@@ -246,6 +246,22 @@ export async function purgeDeletedSkill(name: string): Promise<void> {
 // ── Memory ─────────────────────────────────────────────────────────────────
 
 /**
+ * Size of the injected memory block as the server computed it (the exact text
+ * the prompt gets): characters + estimated tokens. Shown in the memory tab so
+ * the user can see how much room memories take on every turn.
+ */
+export interface MemoryInjectSize {
+  chars: number
+  tokens: number
+}
+
+const memoryInjectSize = ref<MemoryInjectSize>({ chars: 0, tokens: 0 })
+
+export function useMemoryInjectSize() {
+  return readonly(memoryInjectSize)
+}
+
+/**
  * Every stored memory for the active project plus globals (design 7.11).
  *
  * The server returns both scopes INCLUDING archived / merged entries — "delete"
@@ -254,9 +270,16 @@ export async function purgeDeletedSkill(name: string): Promise<void> {
  * stays lossless.
  */
 export async function fetchMemories(): Promise<MemoryEntry[]> {
-  const data = await apiGet<{ global?: MemoryEntry[]; project?: MemoryEntry[] }>(
-    withProject('/api/self-improve/memory'),
-  )
+  const data = await apiGet<{
+    global?: MemoryEntry[]
+    project?: MemoryEntry[]
+    inject_chars?: number
+    inject_tokens?: number
+  }>(withProject('/api/self-improve/memory'))
+  memoryInjectSize.value = {
+    chars: Number(data?.inject_chars) || 0,
+    tokens: Number(data?.inject_tokens) || 0,
+  }
   return [...(Array.isArray(data.global) ? data.global : []), ...(Array.isArray(data.project) ? data.project : [])]
 }
 
@@ -468,6 +491,7 @@ export function _resetSelfImproveStore(): void {
   watchTimers.clear()
   manualRunning.value = false
   status.value = { ...DEFAULT_STATUS }
+  memoryInjectSize.value = { chars: 0, tokens: 0 }
   statusLoaded.value = false
   projectRoot = ''
   statusSeq++

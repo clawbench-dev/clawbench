@@ -36,7 +36,6 @@ var SelfImprove = &Feature{
 		"self_improve.max_sessions_per_run":  true,
 		"self_improve.project_context":       true,
 		"self_improve.memory_inject_enabled": true,
-		"self_improve.memory_inject_limit":   true,
 		"self_improve.memory_max_entries":    true,
 		"self_improve.delete_retention_days": true,
 	},
@@ -143,7 +142,6 @@ func applyIntFields(s *model.SelfImproveConfig, m map[string]any) {
 		{"promote_min_projects", &s.PromoteMinProjects},
 		{"rejected_keep", &s.RejectedKeep},
 		{"max_sessions_per_run", &s.MaxSessionsPerRun},
-		{"memory_inject_limit", &s.MemoryInjectLimit},
 		{"memory_max_entries", &s.MemoryMaxEntries},
 		{"delete_retention_days", &s.DeleteRetentionDays},
 	} {
@@ -196,7 +194,6 @@ func defaultSelfImprove(cfg *model.Config, present func(string) bool) {
 	}{
 		{&s.MaxSkillWrites, 5},
 		{&s.MaxSessionsPerRun, 20},
-		{&s.MemoryInjectLimit, 1500},
 		{&s.MemoryMaxEntries, 100},
 		{&s.DeleteRetentionDays, 7},
 		{&s.PromoteMinProjects, 2},

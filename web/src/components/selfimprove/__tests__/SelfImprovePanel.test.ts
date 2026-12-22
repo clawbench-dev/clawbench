@@ -36,6 +36,8 @@ const statusLoaded = ref(true)
 const memories = ref<MemoryEntry[]>([])
 const skills = ref<ManagedSkill[]>([])
 const deletedSkills = ref<DeletedSkill[]>([])
+/** 注入后的占用大小（服务端算好的），面板只显示。 */
+const injectSize = ref({ chars: 0, tokens: 0 })
 
 const runNow = vi.fn()
 const stopRun = vi.fn().mockResolvedValue({ stopped: true })
@@ -112,6 +114,7 @@ vi.mock('@/plugins/selfimprove/store', () => {
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
     setSelfImproveProjectRoot: (...args: unknown[]) => setSelfImproveProjectRoot(...args),
+    useMemoryInjectSize: () => injectSize,
   }
 })
 
@@ -191,6 +194,7 @@ beforeEach(() => {
   skills.value = []
   memories.value = []
   deletedSkills.value = []
+  injectSize.value = { chars: 0, tokens: 0 }
   storeState.value.running = false
   statusLoaded.value = true
   nextMemories.length = 0
@@ -207,6 +211,18 @@ function setRunning(on: boolean): void {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('SelfImprovePanel', () => {
+  it('记忆页签显示注入后的占用大小（字数 + 估算 token）', async () => {
+    memories.value = [mem({ id: 'm1' })]
+    injectSize.value = { chars: 512, tokens: 180 }
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    const el = w.find('[data-memory-inject-size]')
+    expect(el.exists()).toBe(true)
+    expect(el.text()).toContain('512')
+    expect(el.text()).toContain('180')
+  })
+
   it('「记忆」胶囊只数真正生效的条目，归档/合并过的不算', async () => {
     // The API hands back archived and merged rows too — 「删除」 is an archive,
     // so they stay stored. They are not injected and the list below the tabs

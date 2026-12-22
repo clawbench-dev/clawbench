@@ -576,7 +576,6 @@ type configSelfImprove struct {
 	MaxSessionsPerRun   int    `json:"max_sessions_per_run"`
 	ProjectContext      bool   `json:"project_context"`
 	MemoryInjectEnabled bool   `json:"memory_inject_enabled"`
-	MemoryInjectLimit   int    `json:"memory_inject_limit"`
 	MemoryMaxEntries    int    `json:"memory_max_entries"`
 	DeleteRetentionDays int    `json:"delete_retention_days"`
 }
@@ -1985,7 +1984,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			MaxSessionsPerRun:   cfg.SelfImprove.MaxSessionsPerRun,
 			ProjectContext:      cfg.SelfImprove.ProjectContext,
 			MemoryInjectEnabled: cfg.SelfImprove.MemoryInjectEnabled,
-			MemoryInjectLimit:   cfg.SelfImprove.MemoryInjectLimit,
 			MemoryMaxEntries:    cfg.SelfImprove.MemoryMaxEntries,
 			DeleteRetentionDays: cfg.SelfImprove.DeleteRetentionDays,
 		},

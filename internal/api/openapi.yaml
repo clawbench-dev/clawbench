@@ -14763,7 +14763,7 @@ paths:
             type: string
       responses:
         "200":
-          description: "两份列表，形如 {global: [...], project: [...]}"
+          description: "两份列表与注入块大小，形如 {global: [...], project: [...], inject_chars: N, inject_tokens: N}（后两项按真正拼进提示词的那段文本算）"
     post:
       tags: [SelfImprove]
       summary: 写一条记忆（内置 MCP 的 memory_write 工具走这里）
