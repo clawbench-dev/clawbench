@@ -219,10 +219,10 @@ sequenceDiagram
 
 | 钩子 | 解决什么问题 | 谁在用 |
 |---|---|---|
-| `ClientCapabilitiesMeta` | 在 Initialize 声明适配器扩展。Codex 在启用 AIR 时需要 `terminal_output_delta: true` 才发送实时和回放的命令输出 | codex |
+| `ClientCapabilitiesMeta` | 在 Initialize 请求里声明适配器扩展（**请求期声明，不是协商结果**：ACP Initialize 是一次往返，适配器的 `agentCapabilities` / `agentInfo` 只在响应里到达，构造请求时无从读取）。钩子接收 `agent`，后端据此限定到它自己发出的适配器。Codex 仅当 ACP 命令运行 codex-acp 时才带 `terminal_output_delta: true`（启用 AIR 时缺它会丢实时和回放的命令输出），其他命令不带 | codex |
 | `ParseToolCall` / `ParseToolCallUpdate` | 私有工具帧形状 → `ToolCall` | claude 家族（qoder/qodercn 复用同一函数值）、codebuddy、opencode 家族、pi、openclaw |
 | `ExtractMeta` | 私有 `_meta` 里的 token / 缓存 / credit / trace | codebuddy、claude、codex |
-| `NewToolOutputMerger` | 按回合和调用 ID 在防抖前合并命令、读文件、搜索等工具的输出。历史同步使用独立实例。终态只带退出码时保留分段正文，有完整结果时优先采用完整结果。每次调用沿用 50 KiB 显示上限 | codex |
+| `NewToolOutputMerger` / `NewSessionToolOutputMerger` | 按 **ACP 会话** 和调用 ID 在防抖前合并命令、读文件、搜索等工具的输出；同一连接多会话并发时同 `toolCallId` 不串台。delta 追加、content 快照替换；新回合（`user_message_chunk` 或路由注册）清该会话的残留。历史同步使用独立实例。终态只带退出码时保留分段正文，有完整结果时优先采用完整结果。每次调用沿用 50 KiB 显示上限 | codex |
 | `RefusalDetail` | `stopReason=refusal` 时真正的原因藏在 `_meta` 里（`-32603` 只是占位） | codebuddy |
 | `ParentToolCallID` | 子智能体的父工具调用 id | claude 家族 |
 | `AttributeFrame` | **一次答完**成员名 / 颜色 / 父工具调用 id；成员帧只有成员名、没有父链接，靠名字 join | codebuddy（Agent Teams） |

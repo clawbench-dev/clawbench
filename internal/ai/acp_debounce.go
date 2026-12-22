@@ -25,9 +25,14 @@ type toolCallDebouncer struct {
 	// emit overrides ch when set (the session's event pump, see acp_pump.go):
 	// a tool update must go through the same ordered destination as the content
 	// around it, otherwise it can overtake the text it belongs between.
-	emit        func(StreamEvent)
-	conn        *ACPConn
-	mergeOutput ToolOutputMerger
+	emit func(StreamEvent)
+	conn *ACPConn
+	// sessionID is the ACP session this debouncer's route belongs to. It is
+	// carried so the tool-output merger (and pending state) key by session:
+	// a pooled connection serves several sessions at once and toolCallIds are
+	// only unique within a session.
+	sessionID   string
+	mergeOutput SessionToolOutputMerger
 }
 
 type pendingToolUpdate struct {
@@ -39,13 +44,26 @@ type pendingToolUpdate struct {
 const toolDebounceInterval = 50 * time.Millisecond
 
 // newToolCallDebouncer creates a debouncer that forwards merged events to ch.
+// The tool-output merger is per ACP session even though the debouncer itself
+// is owned by one session's route: toolCallId is only unique per session, so
+// the merger keys its state by the session id the route belongs to.
 func newToolCallDebouncer(ch chan<- StreamEvent, conn *ACPConn) *toolCallDebouncer {
 	return &toolCallDebouncer{
 		pending:     make(map[string]*pendingToolUpdate),
-		mergeOutput: newToolOutputMerger(conn),
+		mergeOutput: newSessionToolOutputMerger(conn),
 		ch:          ch,
 		conn:        conn,
 	}
+}
+
+// newToolCallDebouncerForSession creates a debouncer scoped to one ACP
+// session. The session id is part of every key in the merger and pending
+// tables, so two sessions sharing one toolCallId cannot see each other's
+// input or output.
+func newToolCallDebouncerForSession(acpSessionID string, ch chan<- StreamEvent, conn *ACPConn) *toolCallDebouncer {
+	d := newToolCallDebouncer(ch, conn)
+	d.sessionID = acpSessionID
+	return d
 }
 
 // newToolCallDebouncerWithSink is newToolCallDebouncer with an explicit
@@ -54,6 +72,14 @@ func newToolCallDebouncer(ch chan<- StreamEvent, conn *ACPConn) *toolCallDebounc
 func newToolCallDebouncerWithSink(ch chan<- StreamEvent, emit func(StreamEvent), conn *ACPConn) *toolCallDebouncer {
 	d := newToolCallDebouncer(ch, conn)
 	d.emit = emit
+	return d
+}
+
+// newToolCallDebouncerWithSinkForSession is newToolCallDebouncerWithSink
+// scoped to one ACP session.
+func newToolCallDebouncerWithSinkForSession(acpSessionID string, ch chan<- StreamEvent, emit func(StreamEvent), conn *ACPConn) *toolCallDebouncer {
+	d := newToolCallDebouncerWithSink(ch, emit, conn)
+	d.sessionID = acpSessionID
 	return d
 }
 
@@ -69,7 +95,7 @@ func (d *toolCallDebouncer) send(ev StreamEvent) {
 // handleToolCallUpdate processes a ToolCallUpdate through the debouncer.
 // Returns true if the event was buffered (caller should NOT forward it directly).
 func (d *toolCallDebouncer) handleToolCallUpdate(tcu acp.SessionToolCallUpdate) bool {
-	toolCallID := string(tcu.ToolCallId)
+	toolCallID := d.key(tcu.ToolCallId)
 	backendID := ""
 	if d.conn != nil {
 		backendID = d.conn.BackendID()
@@ -130,7 +156,16 @@ func (d *toolCallDebouncer) handleToolCallUpdate(tcu acp.SessionToolCallUpdate) 
 // handleToolCall processes an initial ToolCall event. It flushes any pending
 // batch for the same tool ID (shouldn't happen normally, but be safe).
 func (d *toolCallDebouncer) handleToolCall(tc acp.SessionUpdateToolCall) {
-	d.flushToolID(string(tc.ToolCallId))
+	d.flushToolID(d.key(tc.ToolCallId))
+}
+
+// key namespaces a toolCallId by this debouncer's ACP session. Empty when the
+// debouncer was created without one (tests, legacy callers) keeps the bare id.
+func (d *toolCallDebouncer) key(id acp.ToolCallId) string {
+	if d.sessionID == "" {
+		return string(id)
+	}
+	return d.sessionID + "\x00" + string(id)
 }
 
 // flushToolID sends the pending merged event for a tool ID and removes it.

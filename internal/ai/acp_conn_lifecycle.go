@@ -167,8 +167,8 @@ func fileSystemCapabilities(agent *model.Agent) acp.FileSystemCapabilities {
 func buildInitializeRequest(agent *model.Agent) acp.InitializeRequest {
 	meta := acp.Meta{"jetbrains": json.RawMessage(`{"air":{"version":1,"capabilities":["asyncTasks"]}}`)}
 	if agent != nil {
-		if behavior := acpBehavior(agent.Backend); behavior != nil {
-			for key, value := range behavior.ClientCapabilitiesMeta {
+		if behavior := acpBehavior(agent.Backend); behavior != nil && behavior.ClientCapabilitiesMeta != nil {
+			for key, value := range behavior.ClientCapabilitiesMeta(agent) {
 				meta[key] = value
 			}
 		}

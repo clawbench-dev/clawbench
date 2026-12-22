@@ -17,7 +17,71 @@ import (
 func TestCodexAdvertisesTerminalOutputDelta(t *testing.T) {
 	behavior := backends.LookupACPBehavior("codex")
 	require.NotNil(t, behavior)
-	require.JSONEq(t, `true`, string(behavior.ClientCapabilitiesMeta["terminal_output_delta"]))
+	require.NotNil(t, behavior.ClientCapabilitiesMeta)
+	// The codex-acp adapter gets the extension...
+	codexAgent := &model.Agent{Backend: "codex", AcpCommand: "npx -y @agentclientprotocol/codex-acp@latest"}
+	meta := behavior.ClientCapabilitiesMeta(codexAgent)
+	require.JSONEq(t, `true`, string(meta["terminal_output_delta"]))
+	// ...but an adapter that does not declare it (here: a different command
+	// configured under the codex backend) must not receive the key.
+	thirdParty := &model.Agent{Backend: "codex", AcpCommand: "npx -y some-other-acp-adapter"}
+	require.Nil(t, behavior.ClientCapabilitiesMeta(thirdParty))
+}
+
+// A record that has not been synced yet carries no AcpCommand; the backend
+// spec's command is the built-in codex-acp adapter, so the extension still
+// applies.
+func TestCodexTerminalOutputDeltaFallsBackToSpecCommand(t *testing.T) {
+	behavior := backends.LookupACPBehavior("codex")
+	require.NotNil(t, behavior)
+	meta := behavior.ClientCapabilitiesMeta(&model.Agent{Backend: "codex"})
+	require.JSONEq(t, `true`, string(meta["terminal_output_delta"]))
+	require.Nil(t, behavior.ClientCapabilitiesMeta(nil))
+}
+
+// Two sessions on one pooled connection can emit the same toolCallId
+// (codex's short call_00_* ids repeat across threads). The merger must keep
+// their output apart: a delta in session B must never land in session A's
+// result. The old implementation keyed outputs/finished by toolCallId alone
+// and only cleared on user_message_chunk, so interleaved deltas crossed over.
+func TestSessionToolOutputMergerIsolatesInterleavedSessions(t *testing.T) {
+	merge := newSessionToolOutputMerger()
+	tcu := func(id, data, status string) acp.SessionUpdate {
+		wire := `{"sessionUpdate":"tool_call_update","toolCallId":"` + id + `"`
+		if data != "" {
+			wire += `,"_meta":{"terminal_output_delta":{"data":"` + data + `"}}`
+		}
+		if status != "" {
+			wire += `,"status":"` + status + `"`
+		}
+		return wireUpdate(t, wire+"}")
+	}
+	// Interleave: both sessions use the same toolCallId "call_00_shared".
+	merge.Apply("sess-a", tcu("call_00_shared", "alpha-", ""))
+	merge.Apply("sess-b", tcu("call_00_shared", "beta-", ""))
+	merge.Apply("sess-a", tcu("call_00_shared", "end", ""))
+	merge.Apply("sess-b", tcu("call_00_shared", "end", ""))
+	aEnd := merge.Apply("sess-a", tcu("call_00_shared", "", "completed"))
+	bEnd := merge.Apply("sess-b", tcu("call_00_shared", "", "completed"))
+	require.Equal(t, "alpha-end", ParseACPToolCallUpdate(*aEnd.ToolCallUpdate).Output)
+	require.Equal(t, "beta-end", ParseACPToolCallUpdate(*bEnd.ToolCallUpdate).Output)
+}
+
+// StartTurn drops one session's leftovers without touching another session's.
+func TestSessionToolOutputMergerStartTurnIsPerSession(t *testing.T) {
+	merge := newSessionToolOutputMerger()
+	chunk := func(data string) acp.SessionUpdate {
+		return wireUpdate(t, `{"sessionUpdate":"tool_call_update","toolCallId":"same","_meta":{"terminal_output_delta":{"data":"`+data+`"}}}`)
+	}
+	end := wireUpdate(t, `{"sessionUpdate":"tool_call_update","toolCallId":"same","status":"completed"}`)
+	merge.Apply("sess-a", chunk("a-part"))
+	merge.Apply("sess-b", chunk("b-part"))
+	// A starts a new turn: its stale partial must not leak into the result.
+	merge.StartTurn("sess-a")
+	gotA := merge.Apply("sess-a", end)
+	require.Empty(t, ParseACPToolCallUpdate(*gotA.ToolCallUpdate).Output)
+	gotB := merge.Apply("sess-b", end)
+	require.Equal(t, "b-part", ParseACPToolCallUpdate(*gotB.ToolCallUpdate).Output)
 }
 
 func wireUpdate(t *testing.T, wire string) acp.SessionUpdate {

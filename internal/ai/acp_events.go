@@ -92,8 +92,16 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 		conn.ClearCompactionState()
 	}
 
-	if deb != nil && deb.mergeOutput != nil {
-		update = deb.mergeOutput(update)
+	// Output merge runs FIRST, before the event-type switch: it may rewrite the
+	// tool_call_update's rawOutput into the accumulated body (the adapter sent
+	// the bytes in _meta deltas; the terminal frame only carries an exit code),
+	// and every later stage (OnToolCallUpdate bridge, debouncer, mapping) must
+	// see that rewritten frame. The frame's input was already cached from the
+	// raw wire by ClawBenchACPClient.cacheToolInput BEFORE this function ran —
+	// the merger never touches rawInput, and cacheToolInput keys by
+	// (session, toolCallId), not by anything the merger produces.
+	if deb != nil && deb.mergeOutput.Apply != nil {
+		update = deb.mergeOutput.Apply(deb.sessionID, update)
 	}
 
 	switch {
@@ -353,11 +361,13 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 		// TaskUpdate/TaskList) rather than ACP plan notifications; each terminal
 		// result carries the full task snapshot in _meta.codebuddy.ai/rawResponse.
 		// Bridge those into plan_update so the frontend PlanPanel renders the
-		// checklist. Placed before the debouncer because the debouncer's terminal
-		// path breaks out of the switch, and the bridge only fires for completed
-		// task-tool results (all other updates no-op). Runs on the notification
-		// goroutine, so it may only touch state guarded by a leaf lock:
-		// SetCachedPlanState uses stateMu, never c.mu (see ACPConn.stateMu).
+		// checklist. Placed after mergeOutput (so it can read the finalized
+		// rawOutput of a terminal frame) and before the debouncer because the
+		// debouncer's terminal path breaks out of the switch, and the bridge
+		// only fires for completed task-tool results (all other updates no-op).
+		// Runs on the notification goroutine, so it may only touch state guarded
+		// by a leaf lock: SetCachedPlanState uses stateMu, never c.mu (see
+		// ACPConn.stateMu).
 		if b := acpBehavior(backendID); b != nil && b.OnToolCallUpdate != nil {
 			b.OnToolCallUpdate(conn, ch, *tcu)
 		}

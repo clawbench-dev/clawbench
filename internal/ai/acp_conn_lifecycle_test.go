@@ -13,31 +13,59 @@ func TestInitializeAdvertisesBackendClientExtensions(t *testing.T) {
 	previous := LookupACPBehaviorFn
 	t.Cleanup(func() { LookupACPBehaviorFn = previous })
 	LookupACPBehaviorFn = func(backend string) *ACPBehavior {
-		if backend == "test-backend" {
-			return &ACPBehavior{ClientCapabilitiesMeta: acp.Meta{"test_extension": json.RawMessage(`true`)}}
+		switch backend {
+		case "test-backend":
+			return &ACPBehavior{ClientCapabilitiesMeta: func(*model.Agent) acp.Meta {
+				return acp.Meta{"test_extension": json.RawMessage(`true`)}
+			}}
+		case "gated-backend":
+			// Declares the extension only when the agent runs the adapter
+			// that accepts it.
+			return &ACPBehavior{ClientCapabilitiesMeta: func(agent *model.Agent) acp.Meta {
+				if agent != nil && agent.AcpCommand == "adapter-with-extension" {
+					return acp.Meta{"gated_extension": json.RawMessage(`true`)}
+				}
+				return nil
+			}}
 		}
 		return nil
 	}
 
-	req := buildInitializeRequest(&model.Agent{ID: "custom", Backend: "test-backend"})
-	var wire struct {
-		ClientCapabilities struct {
-			Meta acp.Meta `json:"_meta"`
-		} `json:"clientCapabilities"`
+	initMeta := func(agent *model.Agent) acp.Meta {
+		t.Helper()
+		data, err := json.Marshal(buildInitializeRequest(agent))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire struct {
+			ClientCapabilities struct {
+				Meta acp.Meta `json:"_meta"`
+			} `json:"clientCapabilities"`
+		}
+		if err := json.Unmarshal(data, &wire); err != nil {
+			t.Fatal(err)
+		}
+		return wire.ClientCapabilities.Meta
 	}
-	data, err := json.Marshal(req)
-	if err != nil {
-		t.Fatal(err)
+
+	got := initMeta(&model.Agent{ID: "custom", Backend: "test-backend"})
+	if string(got["test_extension"]) != "true" || len(got["jetbrains"]) == 0 {
+		t.Fatalf("Initialize must advertise the backend extension and AIR, got %v", got)
 	}
-	if err := json.Unmarshal(data, &wire); err != nil {
-		t.Fatal(err)
-	}
-	if got := wire.ClientCapabilities.Meta; string(got["test_extension"]) != "true" || len(got["jetbrains"]) == 0 {
-		t.Fatalf("Initialize must advertise the backend extension and AIR, got %s", data)
-	}
-	other := buildInitializeRequest(&model.Agent{Backend: "other"})
-	if _, leaked := other.ClientCapabilities.Meta["test_extension"]; leaked {
+	other := initMeta(&model.Agent{Backend: "other"})
+	if _, leaked := other["test_extension"]; leaked {
 		t.Fatal("backend extension leaked into another backend's Initialize")
+	}
+
+	// Negative: the adapter does not accept the extension, so the key must
+	// not be sent even though the backend declares the hook.
+	unsupported := initMeta(&model.Agent{Backend: "gated-backend", AcpCommand: "adapter-without-extension"})
+	if _, sent := unsupported["gated_extension"]; sent {
+		t.Fatal("extension sent to an adapter that does not declare it")
+	}
+	supported := initMeta(&model.Agent{Backend: "gated-backend", AcpCommand: "adapter-with-extension"})
+	if string(supported["gated_extension"]) != "true" {
+		t.Fatal("extension not sent to an adapter that declares it")
 	}
 }
 
