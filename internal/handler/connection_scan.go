@@ -165,6 +165,12 @@ type pairRequest struct {
 	// client registering itself as a device). Anything else is treated as a
 	// connector, which is what the pairing page documents.
 	Kind string `json:"kind"`
+	// Capabilities lets a native client declare an extra capability it really
+	// implements. Today the only grantable one is `serial` (an Android phone
+	// with a USB-serial line — design §7). Everything else is granted by kind
+	// below, and an unknown value is ignored rather than refused (a newer client
+	// may ask for something this server does not know yet).
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // ServeConnectionPair exchanges a short-lived single-use pairing code for a
@@ -219,13 +225,25 @@ func ServeConnectionPair(w http.ResponseWriter, r *http.Request) {
 			name = T(r, "ConnectionDefaultConnectorName")
 		}
 	}
-	// tcp_stream is granted to connectors only: they are the device type that
-	// implements stream frames today. A native client keeps probe+scan until its
-	// channel learns the stream handshake (advertising a capability the device
-	// cannot serve would turn every stream into a dial timeout).
+	// tcp_stream and serial are granted to connectors only: they are the device
+	// type that implements stream frames (and, for serial, the UART reader).
+	// A native client keeps probe+scan until its channel learns the stream
+	// handshake (advertising a capability the device cannot serve would turn
+	// every stream into a dial timeout).
 	caps := []string{"tcp_probe", "lan_scan"}
 	if kind == "connector" {
-		caps = append(caps, "tcp_stream")
+		caps = append(caps, "tcp_stream", "serial")
+	}
+	// A native client may declare `serial` when it really implements the serial
+	// stream (Android today). Only that one is grantable this way: tcp_stream
+	// stays connector-only until the native channels implement stream frames.
+	if kind == "native" {
+		for _, c := range req.Capabilities {
+			if c == "serial" {
+				caps = append(caps, "serial")
+				break
+			}
+		}
 	}
 	device, credential, err := deviceaccess.RegisterDeviceCredential(networkID, name, kind, req.Platform, caps)
 	if errors.Is(err, deviceaccess.ErrNotFound) || errors.Is(err, deviceaccess.ErrInvalid) {

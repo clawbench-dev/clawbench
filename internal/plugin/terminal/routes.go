@@ -17,6 +17,7 @@ func MountTerminalRoutes(m plugins.Mount) {
 	// Terminal (interactive web terminal with PTY + WebSocket + xterm.js)
 	m.Auth("/api/terminal/ws", TerminalWebSocket)
 	m.Auth("/api/terminal/ssh/connect", ServeSSHConnect)
+	m.Auth("/api/terminal/serial/connect", ServeSerialConnect)
 	// Saved SSH connections (P2): installation-wide records, no project scope.
 	m.Auth("/api/ssh-connections", ServeSSHConnections)
 	m.Auth("/api/ssh-connections/", ServeSSHConnectionByID)

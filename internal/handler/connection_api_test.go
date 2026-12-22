@@ -89,8 +89,8 @@ func TestConnectionServiceProbeChecksProjectDeviceAndStoredTarget(t *testing.T) 
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, 'd1', 'SSH', '127.0.0.1', ?, 'ssh')`, projectID, port)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, 'd1', 'SSH', '127.0.0.1', ?, 'ssh', '', '')`, projectID, port)
 	require.NoError(t, err)
 
 	wrongDevice := callHandler(ServeConnectionTest, connectionReq(t, http.MethodPost, "/api/connections/test", map[string]any{"device_id": "d2", "service_id": "s1"}, project))
@@ -172,8 +172,8 @@ func TestConnectionEventsAuditTheActions(t *testing.T) {
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, ?, 'SSH', '127.0.0.1', ?, 'ssh')`, projectID, device.ID, port)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, ?, 'SSH', '127.0.0.1', ?, 'ssh', '', '')`, projectID, device.ID, port)
 	require.NoError(t, err)
 
 	// Probe as an MCP-driven call, answered by the device itself: a valid MCP
@@ -296,8 +296,8 @@ func TestConnectionDevicesWithSameNameStayDistinct(t *testing.T) {
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('sa', ?, ?, 'SSH', '192.168.1.10', 22, 'ssh')`, projectID, a.ID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('sa', ?, ?, 'SSH', '192.168.1.10', 22, 'ssh', '{"host":"192.168.1.10","port":22}', 'tcp:192.168.1.10:22')`, projectID, a.ID)
 	require.NoError(t, err)
 
 	// The list exposes both, each with its own ID.

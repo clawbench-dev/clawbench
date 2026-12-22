@@ -200,6 +200,58 @@ func (m *Manager) StartSSHSession(projectPath string, target SSHTarget, cols, ro
 	return sid, "", nil
 }
 
+// StartSerialSession opens a serial port on a device and registers it as a
+// terminal session (design §5 A: a serial port is shown in an ordinary terminal
+// tab). The open happens here so a failure (device offline, no serial
+// capability, port busy) is reported to the caller before any tab exists.
+//
+// errCode is one of the ErrCodeSerial* constants.
+func (m *Manager) StartSerialSession(projectPath string, target SerialTarget) (sessionID string, errCode string, err error) {
+	m.mu.Lock()
+	if !m.cfg.Enabled {
+		m.mu.Unlock()
+		return "", ErrCodeSSHSessionFailed, fmt.Errorf("terminal disabled")
+	}
+	if !m.hasSessionSlotLocked() {
+		m.mu.Unlock()
+		return "", ErrCodeSessionLimit, fmt.Errorf("max sessions (%d) reached", m.maxSessions)
+	}
+	cfg := m.cfg
+	m.mu.Unlock()
+
+	session, dialErr := NewSerialSession(projectPath, target, cfg)
+	if dialErr != nil {
+		return "", classifySerialError(dialErr), dialErr
+	}
+
+	m.mu.Lock()
+	if m.maxSessions > 0 && len(m.sessions) >= m.maxSessions {
+		m.evictDisconnectedSessions()
+		if len(m.sessions) >= m.maxSessions {
+			m.mu.Unlock()
+			session.Close()
+			return "", ErrCodeSessionLimit, fmt.Errorf("max sessions (%d) reached", m.maxSessions)
+		}
+	}
+	sid := session.ID()
+	session.onClose = func() {
+		m.mu.Lock()
+		delete(m.sessions, sid)
+		m.mu.Unlock()
+	}
+	m.sessions[sid] = session
+	m.mu.Unlock()
+
+	slog.Info(
+		"terminal: new serial session created",
+		slog.String("session", sid),
+		slog.String("project", projectPath),
+		slog.String("device", target.DeviceID),
+		slog.String("service", target.ServiceID),
+	)
+	return sid, "", nil
+}
+
 // HandleWebSocket handles a WebSocket connection request.
 // If sessionID is provided and the session still exists, the client reconnects
 // to that session. Otherwise, a new session is created — unless kind says the

@@ -91,6 +91,9 @@ TerminalSSHHostKeyChanged: This machine's host fingerprint has changed — pleas
 TerminalSSHEgressOffline: That device is offline, so the internal target cannot be reached
 TerminalSSHEgressRefused: The device could not dial the target (host down or wrong port)
 TerminalSSHEgressUnsupported: That device cannot carry streams, so it cannot be used as an exit
+TerminalSerialDeviceOffline: That device is offline, so the serial port cannot be opened
+TerminalSerialUnsupported: That device does not support serial ports
+TerminalSerialRefused: The serial port could not be opened (busy, missing, or no permission)
 Unauthorized: unauthorized
 InvalidPath: invalid path
 PathTraversal: path traversal detected

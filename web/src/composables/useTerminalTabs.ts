@@ -15,8 +15,9 @@ export interface TerminalTab {
   sessionId: string
   cwd: string
   title: string
-  /** "local" (shell on the server) or "ssh" (shell on another machine). */
-  kind: 'local' | 'ssh'
+  /** "local" (shell on the server), "ssh" (shell on another machine) or
+   *  "serial" (a serial port on a device, raw bytes). */
+  kind: 'local' | 'ssh' | 'serial'
   /** For SSH tabs: `user@host` as shown in the title; empty for local tabs. */
   sshTarget: string
   /** True when this tab received output while not being the active tab. */
@@ -45,7 +46,7 @@ function cwdToTitle(cwd: string): string {
 }
 
 export function useTerminalTabs(
-  getWsUrl: (cwd?: string, cols?: number, rows?: number, kind?: 'local' | 'ssh') => string,
+  getWsUrl: (cwd?: string, cols?: number, rows?: number, kind?: 'local' | 'ssh' | 'serial') => string,
   opts: {
     fontSize: Ref<number>
     /** CSS font-family stack for xterm. Defaults to a JetBrains-centric stack. */
@@ -143,12 +144,12 @@ export function useTerminalTabs(
   function createTab(cwd?: string, seed?: {
     sessionId?: string
     title?: string
-    kind?: 'local' | 'ssh'
+    kind?: 'local' | 'ssh' | 'serial'
     sshTarget?: string
   }): TerminalTab {
     const id = generateTabId()
     const resolvedCwd = cwd || ''
-    const kind = seed?.kind === 'ssh' ? 'ssh' : 'local'
+    const kind = seed?.kind === 'ssh' ? 'ssh' : seed?.kind === 'serial' ? 'serial' : 'local'
     const title = seed?.title || cwdToTitle(resolvedCwd)
     // The WS URL carries kind=ssh for an SSH tab so a reconnect to a session
     // that is GONE is refused by the server (ssh_session_ended) instead of

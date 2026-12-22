@@ -21,6 +21,10 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <!-- USB host: a serial line plugged into the phone (design §4.3). required=false
+         so a phone without OTG can still install the app; the serial feature is
+         advertised only by devices that declare the serial capability. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Camera permission for photo upload via file chooser -->
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Microphone permission for voice input (WebView getUserMedia).

@@ -1185,7 +1185,9 @@ Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_
 
 ### device_services（设备服务）
 
-某台设备上的一个可访问目标（当前只有 SSH）。**按项目隔离**：`project_id` 是逻辑关联（无 DB 外键，`project_id=0` 哨兵需可表示），`device_id` 是数据库外键。
+某台设备上的一个可访问目标：`ssh`（该设备网络里的一台机器的 TCP 端点）或 `serial`（该设备自己的一个串口）。**按项目隔离**：`project_id` 是逻辑关联（无 DB 外键，`project_id=0` 哨兵需可表示），`device_id` 是数据库外键。
+
+目标描述收在 `spec` JSON 里（协议相关的形状），唯一性用规范化后的 `spec_key` 钉（`UNIQUE(project_id, device_id, spec_key)`）：`ssh` 是 `{"host":…,"port":…}` / `tcp:<host>:<port>`；`serial` 是 `{"port":"/dev/ttyUSB0","baud":115200,"data_bits":8,"parity":"none","stop_bits":1,"flow":"none"}` / `serial:<path>`（安卓无路径，按 `usb:{vid,pid}` 定位时是 `serial:usb:<vid>:<pid>:<serial>`）。`host`/`port` 两列只为旧行的读兼容保留（`ssh` 服务才填，`serial` 服务是空串/0）；新行一律以 `spec` 为准。老库升级时由 `schema_init` 的 `migrateDeviceServicesToSpec` 一次性重建表、从 `host`/`port` 回填 `spec` 与 `spec_key`。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
@@ -1193,9 +1195,11 @@ Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_
 | project_id | INTEGER | NOT NULL | — | 所属项目（逻辑关联 projects.id，无外键） |
 | device_id | TEXT | NOT NULL，FK → connection_devices.id ON DELETE CASCADE | — | 所属设备 |
 | name | TEXT | NOT NULL | — | 显示名 |
-| host | TEXT | NOT NULL | — | 目标主机或 IP |
-| port | INTEGER | NOT NULL，CHECK (port BETWEEN 1 AND 65535) | — | 目标端口 |
-| protocol | TEXT | NOT NULL，CHECK (protocol = 'ssh') | — | 协议（一期只允许 ssh） |
+| protocol | TEXT | NOT NULL，CHECK (protocol IN ('ssh','serial')) | — | 协议：`ssh`（TCP 端点）/ `serial`（设备自己的串口） |
+| spec | TEXT | NOT NULL | `''` | 协议相关的目标描述（JSON）；ssh 是 host+port，serial 是端口+波特率等 |
+| spec_key | TEXT | NOT NULL | `''` | 规范化后的目标标识，唯一约束建在它上面（`tcp:host:port` / `serial:<path>`） |
+| host | TEXT | NOT NULL | `''` | 旧列：ssh 服务的目标主机（与 spec 冗余，只为旧行读兼容） |
+| port | INTEGER | NOT NULL | `0` | 旧列：ssh 服务的目标端口（同上） |
 | enabled | INTEGER | NOT NULL | `1` | 是否启用 |
 | created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |

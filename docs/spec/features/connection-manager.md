@@ -9,8 +9,8 @@
 | 表 | 作用域 | 说明 |
 |---|---|---|
 | `device_networks` | 安装实例全局 | 一个网络出口（办公室、云上 VPC…），名字唯一由界面约束 |
-| `connection_devices` | 安装实例全局 | 稳定设备 ID（服务端随机生成，**不是** WS `client_id`）、`kind`（`native` 客户端 / `connector` 连接器）、`capabilities`（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream`）、`credential_hash`（SHA-256，只存哈希）、`generation`、`revoked`、`last_seen_at` |
-| `device_services` | **按项目隔离**（`project_id`） | 设备上的一个服务：名字、`host`、`port`、`protocol`（当前只允许 `ssh`）、`enabled`。唯一键 `(project_id, device_id, host, port)` |
+| `connection_devices` | 安装实例全局 | 稳定设备 ID（服务端随机生成，**不是** WS `client_id`）、`kind`（`native` 客户端 / `connector` 连接器）、`capabilities`（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream` / `serial`）、`credential_hash`（SHA-256，只存哈希）、`generation`、`revoked`、`last_seen_at` |
+| `device_services` | **按项目隔离**（`project_id`） | 设备上的一个服务：名字、`protocol`（`ssh` / `serial`）、`spec`（协议相关的目标描述 JSON）、`spec_key`（规范化后的目标标识，唯一键 `(project_id, device_id, spec_key)`）、`enabled`。`host`/`port` 两列只为旧行读兼容保留（ssh 才填）。`serial` 服务的 `spec` 是端口路径（或安卓的 `usb:{vid,pid}`）+ 波特率/数据位/校验/停止位/流控，默认 115200 8N1 无流控 |
 | `device_connection_events` | 项目行 + 安装实例级行（`project_id=0`） | 连接管理审计：`probe` / `scan` / `pair` / `revoke` / `connect` / `disconnect` / `stream` 的动作、操作者（`user` / `mcp` / `device`）、设备、服务、是否成功、一句原因或计数、时间。**不记录任何连接内容**；设备删除后审计仍在（无外键） |
 
 - 网络与设备是**安装实例全局**的；服务记录属于项目，跨项目读不到、改不了。
@@ -35,15 +35,17 @@
 
 - `POST /api/connections/test`：需要 `device_id` + `service_id`，在**当前项目**校验服务属于该设备且已启用。探测**始终由该设备执行**（经它的通道派发 `probe`，响应里 `via: "device"`）；设备离线返回 **409**。**没有服务端自己拨号的后退**——那会把一个只要求登录、不弹确认的端点变成服务端的内网端口扫描器。`error` 来自设备（例如「目标端口不可达」）。
 - `POST /api/connections/scan`：只向**指定设备**派发 `scan`；设备不在线返回 409，设备不具备 `lan_scan` 能力返回 400。扫描进行中再次请求返回 409（`deviceaccess.ScanGate`：全局最多 1 轮、每设备最多 1 轮），不叠加第二轮 256 并发探测。设备端（连接器用 `lanscan.ValidateCIDR`，安卓用 `LanScan`，桌面用 `resolveScanCidr`）只扫本机网卡所在网段，越界网段被拒。结果只是候选，**不自动落库**，由用户点选后才登记为服务。
-- 列表/测试/扫描/流都不构成授权：每次请求都重新检查项目范围、设备存在、已登记服务与能力位（`/api/connections/test` 要 `tcp_probe`，`/api/connections/stream` 要 `tcp_stream`，`/api/connections/scan` 要 `lan_scan`；设备不具备所需能力返回 400 `ConnectionDeviceLacksCapability`）。配对时 `tcp_stream` 只发给连接器（当前唯一实现流帧的设备类型），原生客户端暂只发 `tcp_probe` + `lan_scan`。
+- 列表/测试/扫描/流都不构成授权：每次请求都重新检查项目范围、设备存在、已登记服务与能力位（`/api/connections/test` 要 `tcp_probe`，`/api/connections/stream` 要 `tcp_stream`，`/api/connections/scan` 要 `lan_scan`；设备不具备所需能力返回 400 `ConnectionDeviceLacksCapability`）。配对时 `tcp_stream` 只发给连接器；`serial` 发给连接器，以及**在配对请求里显式声明了它**的原生客户端（安卓，能读 USB 串口）；其余原生客户端仍只有 `tcp_probe` + `lan_scan`。
 
 ## 数据面：经指定设备的双向字节流
 
 - 入口：`GET /api/connections/stream?device_id=…&service_id=…`（登录态 WebSocket）。服务须属于该设备、在当前项目内且已启用；设备离线 409。**不接受 host:port**——端点只取自服务登记的目标。
 - 握手：服务端经该设备的命令通道派 `stream_open`（带 `service_id` 与登记端点），设备自己拨号并回 `stream_ready`（ok/error）；之后双方以二进制帧互换字节。
-- 设备侧（`internal/deviceaccess/stream.go`）：流绑在打开时的活动会话上——会话被取代、撤销或断开时，其上的流一并结束；每设备并发流上限 16（`maxStreamsPerDevice`）。服务端确认会话没人支持流（没装 stream sender）返回 `ErrUnsupportedCommand`。
+- 设备侧（`internal/deviceaccess/stream.go`）：流绑在打开时的活动会话上——会话被取代、撤销或断开时，其上的流一并结束；每设备并发流上限 4（`maxStreamsPerDevice`）、全局上限 64（`maxStreamsTotal`）；**额度制背压**：每流初始 256KB 发送/接收额度，发满就停（`stream_credit` 恢复），越额度直接关流（overflow）。服务端确认会话没人支持流（没装 stream sender）返回 `ErrUnsupportedCommand`。
 - 连接器侧（`cmd/connector/stream.go`）：收到 `stream_open` 才拨号（只拨服务端给的登记端点），`stream_ready` 后双向泵数据；`stream_close` 或对端断开即关 socket。
-- 已知边界：没有半关闭（一端关就整条断）；目前只有连接器实现了流，桌面/安卓/鸿蒙设备通道尚未接 stream 帧。
+- **串口协议**（`protocol = serial`）：同一个 `stream_open` 帧，`protocol` 为 `serial`、`params` 带串口参数（端口路径或安卓的 `usb:{vid,pid}` + 波特率/数据位/校验/停止位/流控）。连接器用 `go.bug.st/serial` 打开端口（独占），安卓用 `usb-serial-for-android` 按 USB 三元组定位芯片；打不开时回传闭合的 `serial_*` 错误码（`serial_busy` / `serial_not_found` / `serial_no_permission` / `serial_params_invalid` / `serial_io_error`），服务端原样透出。串口服务登记时要求设备声明 `serial` 能力位（`tcp_stream`/`tcp_probe` 仍在请求时检查）。
+- **消费端**：串口流挂在 Web 终端的一种标签上（`/api/terminal/serial/connect` → `sessionId` → `/api/terminal/ws?session=<id>&kind=serial`，`kind=serial` 与 `kind=ssh` 同样拒绝回落本地 shell）。串口是原始字节，没有 shell/回显/光标控制；`resize` 是空操作。
+- 已知边界：没有半关闭（一端关就整条断）；**流帧实现者**是 Go 连接器（TCP 与串口）与安卓（串口）；桌面/鸿蒙设备通道尚未接 stream 帧。
 
 ## 连接器（`cmd/connector`，五平台可交叉编译）
 

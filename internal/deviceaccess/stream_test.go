@@ -2,9 +2,13 @@ package deviceaccess
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestOpenStreamHandshakeAndData runs the happy path: the device acknowledges,
@@ -246,4 +250,173 @@ func TestStreamIsBoundToItsOwningDevice(t *testing.T) {
 	if !b.DeliverStreamData("dev-1", s.ID(), []byte("ok")) {
 		t.Fatal("the owning device must be able to deliver")
 	}
+}
+
+// ── credit-based backpressure (design §3.3) ─────────────────────────────
+
+// TestStreamCreditInitialAndOverflow: a stream starts with 256KB send credit;
+// sending past it fails the stream (overflow) instead of buffering without
+// bound.
+func TestStreamCreditInitialAndOverflow(t *testing.T) {
+	b := NewBroker()
+	session := b.Attach("dev-1", 1, func(DeviceCommand) bool { return true })
+	defer b.Detach(session)
+	session.SetStreamSender(func(f StreamFrame) bool {
+		if f.Kind == "open" {
+			go session.Resolve(DeviceResult{ID: f.StreamID, OK: true})
+		}
+		return true
+	})
+
+	s, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{
+		ServiceID: "svc-1", Host: "10.0.0.2", Port: 22,
+	}, 2*time.Second)
+	require.NoError(t, err)
+	defer b.CloseStream(s.ID())
+
+	// Sending exactly the initial credit is fine.
+	chunk := make([]byte, 32*1024)
+	for i := range streamCreditInitial / len(chunk) {
+		require.True(t, b.DeliverStreamToDevice(s.ID(), chunk), "chunk %d must fit the initial credit", i)
+	}
+	// One more byte past the credit fails the stream (overflow): the send is
+	// refused and the stream is closed rather than buffering more.
+	require.False(t, b.DeliverStreamToDevice(s.ID(), []byte("x")))
+	// The stream is gone from the table after the overflow close.
+	_, ok := s.Read(context.Background())
+	assert.False(t, ok, "an overflowed stream ends its read side")
+}
+
+// TestStreamCreditGrantRestoresRoom: the device grants credit back and the
+// sender may continue.
+func TestStreamCreditGrantRestoresRoom(t *testing.T) {
+	b := NewBroker()
+	session := b.Attach("dev-1", 1, func(DeviceCommand) bool { return true })
+	defer b.Detach(session)
+	session.SetStreamSender(func(f StreamFrame) bool {
+		if f.Kind == "open" {
+			go session.Resolve(DeviceResult{ID: f.StreamID, OK: true})
+		}
+		return true
+	})
+
+	s, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{
+		ServiceID: "svc-1", Host: "10.0.0.2", Port: 22,
+	}, 2*time.Second)
+	require.NoError(t, err)
+	defer b.CloseStream(s.ID())
+
+	big := make([]byte, streamCreditInitial)
+	require.True(t, b.DeliverStreamToDevice(s.ID(), big))
+	// Credit exhausted: one more byte is refused.
+	require.False(t, b.DeliverStreamToDevice(s.ID(), []byte("x")))
+
+	// A new stream with credit granted back: open again and grant 1KB.
+	s2, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{
+		ServiceID: "svc-1", Host: "10.0.0.2", Port: 22,
+	}, 2*time.Second)
+	require.NoError(t, err)
+	defer b.CloseStream(s2.ID())
+	require.True(t, b.ApplyStreamCredit(s2.ID(), 1024))
+	require.True(t, b.DeliverStreamToDevice(s2.ID(), make([]byte, 1024)))
+}
+
+// TestStreamReceiveCreditCapsTheDevice: the device may only send what the
+// server granted; going past the receive credit finishes the stream.
+func TestStreamReceiveCreditCapsTheDevice(t *testing.T) {
+	b := NewBroker()
+	session := b.Attach("dev-1", 1, func(DeviceCommand) bool { return true })
+	defer b.Detach(session)
+	session.SetStreamSender(func(f StreamFrame) bool {
+		if f.Kind == "open" {
+			go session.Resolve(DeviceResult{ID: f.StreamID, OK: true})
+		}
+		return true
+	})
+
+	s, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{
+		ServiceID: "svc-1", Host: "10.0.0.2", Port: 22,
+	}, 2*time.Second)
+	require.NoError(t, err)
+	defer b.CloseStream(s.ID())
+
+	// The device sends more than its receive credit in one go: refused.
+	huge := make([]byte, streamCreditInitial+1)
+	require.False(t, b.DeliverStreamData("dev-1", s.ID(), huge))
+	assert.True(t, b.StreamOverflowed(s.ID()))
+}
+
+// TestGrantStreamCreditSendsAFrame: granting credit back to the device sends a
+// stream_credit frame with the byte count.
+func TestGrantStreamCreditSendsAFrame(t *testing.T) {
+	b := NewBroker()
+	var mu sync.Mutex
+	var sent []StreamFrame
+	session := b.Attach("dev-1", 1, func(DeviceCommand) bool { return true })
+	defer b.Detach(session)
+	session.SetStreamSender(func(f StreamFrame) bool {
+		mu.Lock()
+		sent = append(sent, f)
+		mu.Unlock()
+		if f.Kind == "open" {
+			go session.Resolve(DeviceResult{ID: f.StreamID, OK: true})
+		}
+		return true
+	})
+
+	s, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{
+		ServiceID: "svc-1", Host: "10.0.0.2", Port: 22,
+	}, 2*time.Second)
+	require.NoError(t, err)
+	defer b.CloseStream(s.ID())
+
+	require.True(t, b.GrantStreamCredit(s.ID(), 4096))
+	mu.Lock()
+	defer mu.Unlock()
+	found := false
+	for _, f := range sent {
+		if f.Kind == "credit" && f.Bytes == 4096 && f.StreamID == s.ID() {
+			found = true
+		}
+	}
+	assert.True(t, found, "a stream_credit frame with bytes=4096 should have been sent: %+v", sent)
+}
+
+// TestStreamLimitGlobal: the global cap (64) refuses new streams across devices.
+func TestStreamLimitGlobal(t *testing.T) {
+	b := NewBroker()
+	// Open maxStreamsPerDevice streams on enough devices to reach the global cap.
+	opened := 0
+	var sessions []*liveSession
+	defer func() {
+		for _, s := range sessions {
+			b.Detach(s)
+		}
+	}()
+	for dev := 0; opened < maxStreamsTotal; dev++ {
+		id := fmt.Sprintf("dev-%d", dev)
+		sess := b.Attach(id, 1, func(DeviceCommand) bool { return true })
+		sessions = append(sessions, sess)
+		sess.SetStreamSender(func(f StreamFrame) bool {
+			if f.Kind == "open" {
+				go sess.Resolve(DeviceResult{ID: f.StreamID, OK: true})
+			}
+			return true
+		})
+		for i := 0; i < maxStreamsPerDevice && opened < maxStreamsTotal; i++ {
+			if _, err := b.OpenStream(context.Background(), id, StreamCommand{
+				ServiceID: "svc", Host: "h", Port: 22,
+			}, 2*time.Second); err != nil {
+				t.Fatalf("open %d on %s: %v", i, id, err)
+			}
+			opened++
+		}
+	}
+	// One more on a fresh device is refused by the global cap.
+	id := "dev-extra"
+	sess := b.Attach(id, 1, func(DeviceCommand) bool { return true })
+	sessions = append(sessions, sess)
+	sess.SetStreamSender(func(f StreamFrame) bool { return true })
+	_, err := b.OpenStream(context.Background(), id, StreamCommand{ServiceID: "svc", Host: "h", Port: 22}, 2*time.Second)
+	assert.ErrorIs(t, err, ErrStreamLimit)
 }

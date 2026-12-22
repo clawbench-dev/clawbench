@@ -45,24 +45,48 @@ var ErrStreamNotFound = errors.New("stream not found")
 type StreamCommand struct {
 	StreamID  string `json:"stream_id"`
 	ServiceID string `json:"service_id"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
+	// Protocol is the service's protocol (ssh / serial). The device uses it to
+	// pick which reader to run (a TCP dial vs a UART open).
+	Protocol string `json:"protocol,omitempty"`
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	// Params carries the protocol-specific open parameters. For serial that is
+	// the port path + baud/format (the device's own record is authoritative, but
+	// the server sends the spec so the device need not store a copy).
+	Params map[string]any `json:"params,omitempty"`
 }
 
 // StreamFrame is one server ↔ device stream frame after the open handshake.
-// Kind is "data" or "close". Data is base64 (encoding/json does standard
-// base64 for []byte) so a text frame can carry arbitrary bytes.
+// Kind is "open" | "data" | "close" | "credit". Data is base64 (encoding/json
+// does standard base64 for []byte) so a text frame can carry arbitrary bytes.
 type StreamFrame struct {
 	StreamID string `json:"stream_id"`
-	Kind     string `json:"kind"` // "open" | "data" | "close"
-	// ServiceID / Host / Port are filled only for "open": the target endpoint
-	// the server already vetted as that registered service. A data/close frame
-	// carries none of them.
-	ServiceID string `json:"service_id,omitempty"`
-	Host      string `json:"host,omitempty"`
-	Port      int    `json:"port,omitempty"`
-	Data      []byte `json:"data,omitempty"`
+	Kind     string `json:"kind"` // "open" | "data" | "close" | "credit"
+	// ServiceID / Host / Port / Protocol / Params are filled only for "open":
+	// the target the server already vetted as that registered service. A
+	// data/close frame carries none of them.
+	ServiceID string         `json:"service_id,omitempty"`
+	Protocol  string         `json:"protocol,omitempty"`
+	Host      string         `json:"host,omitempty"`
+	Port      int            `json:"port,omitempty"`
+	Params    map[string]any `json:"params,omitempty"`
+	Data      []byte         `json:"data,omitempty"`
+	// Bytes is the credit granted back to the peer (kind "credit"): the number
+	// of bytes it may send before it has to wait for another credit frame.
+	Bytes int `json:"bytes,omitempty"`
 }
+
+// streamCreditInitial is the send credit each side starts with, in bytes
+// (design §3.3). The sender stops when it reaches zero and resumes on a
+// stream_credit frame; a sender that keeps going past the buffer cap gets its
+// stream failed (stream_overflow) instead of growing memory without bound.
+const streamCreditInitial = 256 * 1024
+
+// maxStreamsPerDevice caps concurrent streams on one device (design §3.4).
+const maxStreamsPerDevice = 4
+
+// maxStreamsTotal caps concurrent streams across every device (design §3.4).
+const maxStreamsTotal = 64
 
 // stream is one open device stream inside liveSession.
 type stream struct {
@@ -84,6 +108,18 @@ type stream struct {
 	mu           sync.Mutex
 	closeOnce    sync.Once
 	done         chan struct{}
+
+	// sendCredit is how many bytes we may still push to the device before it
+	// has to grant more (stream_credit). Decremented by DeliverStreamToDevice,
+	// topped up by ApplyStreamCredit.
+	sendCredit int
+	// recvCredit is how many bytes the device may still send us. Decremented on
+	// every delivered chunk; a reader that consumes a chunk hands the credit
+	// back with a stream_credit frame.
+	recvCredit int
+	// overflowed is set when a side sent past its credit with the buffer full
+	// — the stream is failed with stream_overflow rather than buffering more.
+	overflowed bool
 }
 
 // StreamSender writes one stream frame to a device connection. The session
@@ -100,15 +136,14 @@ func newLiveStreams() *liveStreams {
 	return &liveStreams{items: map[string]*stream{}}
 }
 
-// maxStreamsPerDevice caps concurrent streams on one device. A stream holds a
-// socket on the device side and two pump goroutines here; without a cap a
-// misbehaving caller (or a retry loop) exhausts both.
-const maxStreamsPerDevice = 16
-
-// add registers s, refusing when the device is already at its cap.
+// add registers s, refusing when the device OR the whole server is at its cap
+// (design §3.4: 4 per device, 64 global).
 func (t *liveStreams) add(s *stream) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if len(t.items) >= maxStreamsTotal {
+		return ErrStreamLimit
+	}
 	n := 0
 	for _, cur := range t.items {
 		if cur.deviceID == s.deviceID {
@@ -273,6 +308,8 @@ func (b *Broker) OpenStream(ctx context.Context, deviceID string, cmd StreamComm
 		fromDevice:   make(chan []byte, 16),
 		deviceClosed: make(chan struct{}),
 		done:         make(chan struct{}),
+		sendCredit:   streamCreditInitial,
+		recvCredit:   streamCreditInitial,
 	}
 	if err := b.streams.add(s); err != nil {
 		return nil, err
@@ -297,7 +334,8 @@ func (b *Broker) OpenStream(ctx context.Context, deviceID string, cmd StreamComm
 
 	if !send(StreamFrame{
 		StreamID: cmd.StreamID, Kind: "open",
-		ServiceID: cmd.ServiceID, Host: cmd.Host, Port: cmd.Port,
+		ServiceID: cmd.ServiceID, Protocol: cmd.Protocol,
+		Host: cmd.Host, Port: cmd.Port, Params: cmd.Params,
 	}) {
 		b.streams.remove(s.id)
 		return nil, ErrDeviceOffline
@@ -371,11 +409,27 @@ func (b *Broker) CloseStream(streamID string) {
 // DeliverStreamToDevice sends caller bytes down to the device's dialed socket
 // as a stream_data frame. Returns false when the session is gone or refuses the
 // frame (the caller's stream is then dead too).
+//
+// Credit-based backpressure (design §3.3): each stream starts with
+// streamCreditInitial bytes of send credit; every byte sent is deducted, and a
+// sender that runs out is REFUSED (the stream fails with overflow) instead of
+// pushing unbounded data at a peer that is not consuming. The device grants
+// credit back with a stream_credit frame (ApplyStreamCredit).
 func (b *Broker) DeliverStreamToDevice(streamID string, data []byte) bool {
 	s := b.streams.get(streamID)
 	if s == nil {
 		return false
 	}
+	s.mu.Lock()
+	if s.sendCredit < len(data) {
+		s.overflowed = true
+		s.mu.Unlock()
+		b.CloseStream(streamID)
+		return false
+	}
+	s.sendCredit -= len(data)
+	s.mu.Unlock()
+
 	session := b.Session(s.deviceID)
 	if session == nil {
 		return false
@@ -385,6 +439,23 @@ func (b *Broker) DeliverStreamToDevice(streamID string, data []byte) bool {
 		return false
 	}
 	return send(StreamFrame{StreamID: streamID, Kind: "data", Data: data})
+}
+
+// ApplyStreamCredit adds back send credit for a stream (the device consumed
+// what we sent and tells us how much more it can take). Returns false when the
+// stream is unknown.
+func (b *Broker) ApplyStreamCredit(streamID string, bytes int) bool {
+	if bytes <= 0 {
+		return false
+	}
+	s := b.streams.get(streamID)
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	s.sendCredit += bytes
+	s.mu.Unlock()
+	return true
 }
 
 // DeliverStreamData feeds a device → server stream_data frame to its stream,
@@ -397,7 +468,58 @@ func (b *Broker) DeliverStreamData(deviceID, streamID string, data []byte) bool 
 	if s == nil || s.deviceID != deviceID {
 		return false
 	}
+	// Credit check on the receive side: the device may only send what we
+	// granted. Going past it means the peer is not honoring the credit — fail
+	// the stream rather than buffering without bound.
+	s.mu.Lock()
+	if s.recvCredit < len(data) {
+		s.overflowed = true
+		s.mu.Unlock()
+		s.finish()
+		return false
+	}
+	s.recvCredit -= len(data)
+	s.mu.Unlock()
 	return s.deliver(data)
+}
+
+// GrantStreamCredit grants the device more receive credit: the caller consumed
+// what it had buffered, so it may send that many bytes again. The server sends
+// the stream_credit frame itself (the caller does not need to know the wire
+// shape).
+func (b *Broker) GrantStreamCredit(streamID string, bytes int) bool {
+	if bytes <= 0 {
+		return false
+	}
+	s := b.streams.get(streamID)
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	s.recvCredit += bytes
+	s.mu.Unlock()
+	session := b.Session(s.deviceID)
+	if session == nil {
+		return false
+	}
+	send := session.streamSender()
+	if send == nil {
+		return false
+	}
+	return send(StreamFrame{StreamID: streamID, Kind: "credit", Bytes: bytes})
+}
+
+// StreamOverflowed reports whether the stream was failed for exceeding its
+// credit (so the caller can say "stream overflow" instead of "connection
+// closed").
+func (b *Broker) StreamOverflowed(streamID string) bool {
+	s := b.streams.get(streamID)
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.overflowed
 }
 
 // CloseStreamFromDevice marks the response direction complete: the device's

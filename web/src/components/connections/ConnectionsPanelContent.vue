@@ -60,7 +60,7 @@
           <div class="connections-services">
             <div v-for="svc in servicesOf(dev.id)" :key="svc.id" class="connections-service">
               <span class="connections-service-name">{{ svc.name }}</span>
-              <span class="connections-service-target">{{ svc.host }}:{{ svc.port }}</span>
+              <span class="connections-service-target">{{ svc.target || (svc.host + ':' + svc.port) }}</span>
               <span class="connections-service-proto">{{ svc.protocol }}</span>
               <button class="connections-link" :title="t('connections.testService')" :disabled="testingId === svc.id" @click="testService(dev.id, svc)">
                 {{ testingId === svc.id ? '…' : t('connections.test') }}
@@ -72,8 +72,19 @@
 
             <form class="connections-service-form" @submit.prevent="addService(dev.id)">
               <input v-model="draftFor(dev.id).name" class="connections-input" :placeholder="t('connections.serviceNamePlaceholder')" />
-              <input v-model="draftFor(dev.id).host" class="connections-input" :placeholder="t('connections.hostPlaceholder')" />
-              <input v-model.number="draftFor(dev.id).port" class="connections-input short" type="number" min="1" max="65535" :placeholder="t('connections.portPlaceholder')" />
+              <!-- Protocol: ssh (address + port) or serial (a UART on the device). -->
+              <select v-model="draftFor(dev.id).protocol" class="connections-input connections-proto-select">
+                <option value="ssh">ssh</option>
+                <option v-if="dev.capabilities?.includes('serial')" value="serial">serial</option>
+              </select>
+              <template v-if="draftFor(dev.id).protocol === 'serial'">
+                <input v-model="draftFor(dev.id).serialPort" class="connections-input" :placeholder="t('connections.serialPortPlaceholder')" />
+                <input v-model.number="draftFor(dev.id).baud" class="connections-input short" type="number" :placeholder="t('connections.baudPlaceholder')" />
+              </template>
+              <template v-else>
+                <input v-model="draftFor(dev.id).host" class="connections-input" :placeholder="t('connections.hostPlaceholder')" />
+                <input v-model.number="draftFor(dev.id).port" class="connections-input short" type="number" min="1" max="65535" :placeholder="t('connections.portPlaceholder')" />
+              </template>
               <button type="submit" class="connections-link" :title="t('connections.addService')" :disabled="!draftValid(dev.id)">
                 <Plus :size="14" />
               </button>
@@ -267,8 +278,8 @@ interface DeviceItem {
   capabilities: string[]; online: boolean; revoked: boolean; generation: number
 }
 interface ServiceItem {
-  id: string; device_id: string; name: string; host: string; port: number
-  protocol: string; enabled: boolean
+  id: string; device_id: string; name: string; host?: string; port?: number
+  protocol: string; enabled: boolean; target?: string
 }
 
 const networks = ref<NetworkItem[]>([])
@@ -287,14 +298,27 @@ const deviceFormNetwork = ref('')
 const deviceDraft = reactive({ name: '', kind: 'native' })
 // One draft per device: a scan result for device A must not leak into the
 // add-service form of device B.
-const serviceDrafts = reactive<Record<string, { name: string; host: string; port: number }>>({})
+const serviceDrafts = reactive<Record<string, {
+  name: string
+  host: string
+  port: number
+  protocol: 'ssh' | 'serial'
+  serialPort: string
+  baud: number
+}>>({})
 function draftFor(deviceId: string) {
-  if (!serviceDrafts[deviceId]) serviceDrafts[deviceId] = { name: '', host: '', port: 22 }
+  if (!serviceDrafts[deviceId]) {
+    serviceDrafts[deviceId] = {
+      name: '', host: '', port: 22, protocol: 'ssh', serialPort: '', baud: 115200,
+    }
+  }
   return serviceDrafts[deviceId]
 }
 function draftValid(deviceId: string) {
   const d = serviceDrafts[deviceId]
-  return !!d && d.name.trim() !== '' && d.host.trim() !== '' && d.port > 0
+  if (!d || d.name.trim() === '') return false
+  if (d.protocol === 'serial') return d.serialPort.trim() !== '' && d.baud > 0
+  return d.host.trim() !== '' && d.port > 0
 }
 const testingId = ref('')
 interface EventItem {
@@ -565,13 +589,24 @@ async function addService(deviceId: string) {
   const draft = draftFor(deviceId)
   if (!draftValid(deviceId)) return
   try {
-    await apiPost('/api/connections/services', {
-      device_id: deviceId, name: draft.name.trim(), host: draft.host.trim(),
-      port: draft.port, protocol: 'ssh',
-    })
+    if (draft.protocol === 'serial') {
+      await apiPost('/api/connections/services', {
+        device_id: deviceId, name: draft.name.trim(), protocol: 'serial',
+        spec: {
+          port: draft.serialPort.trim(), baud: draft.baud,
+          data_bits: 8, parity: 'none', stop_bits: 1, flow: 'none',
+        },
+      })
+      draft.serialPort = ''
+    } else {
+      await apiPost('/api/connections/services', {
+        device_id: deviceId, name: draft.name.trim(), host: draft.host.trim(),
+        port: draft.port, protocol: 'ssh',
+      })
+      draft.host = ''
+      draft.port = 22
+    }
     draft.name = ''
-    draft.host = ''
-    draft.port = 22
     await loadAll()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)

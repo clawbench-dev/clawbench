@@ -144,8 +144,8 @@ func registerServiceOn(t *testing.T, projectPath, serviceID, deviceID string) {
 	t.Helper()
 	projectID, err := store.ProjectIDForPath(projectPath)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, enabled)
-		VALUES(?, ?, ?, 'SSH', '10.0.0.5', 22, 'ssh', 1)`, serviceID, projectID, deviceID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, enabled, spec, spec_key)
+		VALUES(?, ?, ?, 'SSH', '10.0.0.5', 22, 'ssh', 1, '{"host":"10.0.0.5","port":22}', 'tcp:10.0.0.5:22')`, serviceID, projectID, deviceID)
 	require.NoError(t, err)
 }
 

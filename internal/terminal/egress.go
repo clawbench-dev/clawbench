@@ -58,6 +58,7 @@ func dialViaDevice(target SSHTarget, sshCfg sshclient.Config) (*sshclient.Shell,
 
 	stream, err := broker.OpenStream(ctx, target.Via, deviceaccess.StreamCommand{
 		ServiceID: target.ViaServiceID,
+		Protocol:  deviceaccess.ProtoSSH,
 		Host:      target.Host,
 		Port:      target.Port,
 	}, egressDialTimeout)

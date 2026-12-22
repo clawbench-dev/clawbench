@@ -22,16 +22,33 @@ import (
 // endpoint the server named as a registered service, and it re-checks the
 // shape (a host and a 1-65535 port) before dialing.
 
+// Stream frame types (the wire values). Named so a typo cannot silently send a
+// frame nobody parses.
+const (
+	frameOpen   = "stream_open"
+	frameReady  = "stream_ready"
+	frameData   = "stream_data"
+	frameClose  = "stream_close"
+	frameCredit = "stream_credit"
+)
+
 // streamFrame is one stream frame in either direction.
 type streamFrame struct {
-	Type      string `json:"type"` // stream_open | stream_data | stream_close | stream_ready
+	Type      string `json:"type"` // stream_open | stream_data | stream_close | stream_ready | stream_credit
 	StreamID  string `json:"stream_id"`
 	ServiceID string `json:"service_id,omitempty"`
-	Host      string `json:"host,omitempty"`
-	Port      int    `json:"port,omitempty"`
-	Data      []byte `json:"data,omitempty"`
-	OK        bool   `json:"ok,omitempty"`
-	Error     string `json:"error,omitempty"`
+	// Protocol is ssh or serial; Params is the protocol-specific open payload
+	// (serial: port path + baud/format). Both come from the server's registered
+	// service record, which the device treats as authoritative.
+	Protocol string         `json:"protocol,omitempty"`
+	Params   map[string]any `json:"params,omitempty"`
+	Host     string         `json:"host,omitempty"`
+	Port     int            `json:"port,omitempty"`
+	Data     []byte         `json:"data,omitempty"`
+	// Bytes is the credit granted to the peer (stream_credit).
+	Bytes int    `json:"bytes,omitempty"`
+	OK    bool   `json:"ok,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // streams owns the connector's open streams. A single write mutex serialises
@@ -52,7 +69,17 @@ type connStream struct {
 	// done is closed when the pump ends (target closed or a stream_close came).
 	done chan struct{}
 	once sync.Once
+
+	// credit is how many bytes this side may still send before the server has
+	// to grant more (stream_credit). Guarded by streams.mu: the pump goroutine
+	// and the read loop both touch it.
+	credit int
 }
+
+// streamCreditInitial is the send credit a stream starts with (design §3.3:
+// 256 KB each way). The sender stops reading its source at zero and resumes on
+// a stream_credit frame.
+const streamCreditInitial = 256 * 1024
 
 func (c *connStream) close() {
 	c.once.Do(func() {
@@ -99,7 +126,7 @@ const maxConnectorStreams = 32
 // handleOpen dials the endpoint and starts the device → server pump.
 func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
 	if f.Host == "" || f.Port <= 0 || f.Port > 65535 {
-		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "invalid target"})
+		_ = s.write(streamFrame{Type: frameReady, StreamID: f.StreamID, OK: false, Error: "invalid target"})
 		return
 	}
 	// Reserve a slot BEFORE dialing: several stream_open frames run in their
@@ -116,7 +143,7 @@ func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
 	}
 	if len(s.open) >= maxConnectorStreams {
 		s.mu.Unlock()
-		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "too many open streams"})
+		_ = s.write(streamFrame{Type: frameReady, StreamID: f.StreamID, OK: false, Error: "too many open streams"})
 		return
 	}
 	pending := &connStream{id: f.StreamID, done: make(chan struct{})}
@@ -128,7 +155,7 @@ func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
 	raw, err := (&netDialer{}).DialContext(dctx, "tcp", net.JoinHostPort(f.Host, fmt.Sprintf("%d", f.Port)))
 	if err != nil {
 		s.drop(f.StreamID)
-		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "目标端口不可达"})
+		_ = s.write(streamFrame{Type: frameReady, StreamID: f.StreamID, OK: false, Error: "目标端口不可达"})
 		return
 	}
 	s.mu.Lock()
@@ -136,13 +163,13 @@ func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
 		// A stream_close (or a duplicate open) took the slot while we dialed.
 		s.mu.Unlock()
 		_ = raw.Close()
-		_ = s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: false, Error: "stream closed"})
+		_ = s.write(streamFrame{Type: frameReady, StreamID: f.StreamID, OK: false, Error: "stream closed"})
 		return
 	}
-	cs := &connStream{id: f.StreamID, conn: raw, done: make(chan struct{})}
+	cs := &connStream{id: f.StreamID, conn: raw, done: make(chan struct{}), credit: streamCreditInitial}
 	s.open[f.StreamID] = cs
 	s.mu.Unlock()
-	if err := s.write(streamFrame{Type: "stream_ready", StreamID: f.StreamID, OK: true}); err != nil {
+	if err := s.write(streamFrame{Type: frameReady, StreamID: f.StreamID, OK: true}); err != nil {
 		s.drop(f.StreamID)
 		return
 	}
@@ -154,18 +181,44 @@ func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
 func (s *streams) pump(id string, cs *connStream) {
 	buf := make([]byte, 32*1024)
 	for {
+		// Credit gate (design §3.3): stop reading the source when the server
+		// has not granted room. Wait on the stream's done so a close wakes us.
+		if !s.waitForCredit(cs) {
+			return
+		}
 		n, err := cs.conn.Read(buf)
 		if n > 0 {
 			chunk := append([]byte(nil), buf[:n]...)
-			if wErr := s.write(streamFrame{Type: "stream_data", StreamID: id, Data: chunk}); wErr != nil {
+			if wErr := s.write(streamFrame{Type: frameData, StreamID: id, Data: chunk}); wErr != nil {
 				s.drop(id)
 				return
 			}
+			s.mu.Lock()
+			cs.credit -= n
+			s.mu.Unlock()
 		}
 		if err != nil {
-			_ = s.write(streamFrame{Type: "stream_close", StreamID: id})
+			_ = s.write(streamFrame{Type: frameClose, StreamID: id})
 			s.drop(id)
 			return
+		}
+	}
+}
+
+// waitForCredit blocks until the stream has send credit again, or returns
+// false when the stream was closed while waiting.
+func (s *streams) waitForCredit(cs *connStream) bool {
+	for {
+		s.mu.Lock()
+		credit := cs.credit
+		s.mu.Unlock()
+		if credit > 0 {
+			return true
+		}
+		select {
+		case <-cs.done:
+			return false
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }
@@ -185,8 +238,14 @@ func (s *streams) handleData(f streamFrame) {
 	}
 	_ = cs.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if _, err := cs.conn.Write(f.Data); err != nil {
-		_ = s.write(streamFrame{Type: "stream_close", StreamID: f.StreamID})
+		_ = s.write(streamFrame{Type: frameClose, StreamID: f.StreamID})
 		s.drop(f.StreamID)
+		return
+	}
+	// The bytes are consumed: hand the credit back to the server (design §3.3).
+	// Without this the server stops after its initial 256KB.
+	if n := len(f.Data); n > 0 {
+		_ = s.write(streamFrame{Type: frameCredit, StreamID: f.StreamID, Bytes: n})
 	}
 }
 
@@ -216,14 +275,26 @@ func (s *streams) closeAll() {
 // frame (so the caller does not treat it as a command).
 func (s *streams) dispatch(ctx context.Context, f streamFrame) bool {
 	switch f.Type {
-	case "stream_open":
+	case frameOpen:
+		if f.Protocol == "serial" {
+			go s.handleSerialOpen(f)
+			return true
+		}
 		go s.handleOpen(ctx, f)
 		return true
-	case "stream_data":
+	case frameData:
 		s.handleData(f)
 		return true
-	case "stream_close":
+	case frameClose:
 		s.drop(f.StreamID)
+		return true
+	case frameCredit:
+		// The server consumed what we sent and grants more send credit.
+		s.mu.Lock()
+		if cs := s.open[f.StreamID]; cs != nil {
+			cs.credit += f.Bytes
+		}
+		s.mu.Unlock()
 		return true
 	}
 	return false
