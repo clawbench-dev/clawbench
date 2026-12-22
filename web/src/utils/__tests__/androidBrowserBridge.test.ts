@@ -74,6 +74,25 @@ describe('isAndroidBrowserHost', () => {
 })
 
 describe('createAndroidBrowserView', () => {
+  it('passes the search direction to ArkWeb without changing Android method arity', () => {
+    const browserFind = vi.fn()
+    installBridge({ browserFind })
+    const android = createAndroidBrowserView('tab-1')
+    android.findInPage('query', true)
+    expect(browserFind).toHaveBeenCalledWith('tab-1', 'query')
+    android.close()
+
+    installBridge({ browserFind, getHostPlatform: () => 'harmonyos' })
+    const harmony = createAndroidBrowserView('tab-2')
+    harmony.findInPage('query', true)
+    harmony.findInPage('query')
+    harmony.findInPage('query', false, true)
+    expect(browserFind).toHaveBeenNthCalledWith(2, 'tab-2', 'query', true, false)
+    expect(browserFind).toHaveBeenNthCalledWith(3, 'tab-2', 'query', false, false)
+    expect(browserFind).toHaveBeenNthCalledWith(4, 'tab-2', 'query', false, true)
+    harmony.close()
+  })
+
   it('forwards the synchronous calls to the native bridge', () => {
     installBridge()
     const view = createAndroidBrowserView('tab-1')

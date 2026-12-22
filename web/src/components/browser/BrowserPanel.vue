@@ -604,6 +604,8 @@ const loading = computed(() => activeTab()?.loading === true)
 const findOpen = ref(false)
 const findQuery = ref('')
 const findCount = ref('')
+/** Last query sent to the native find bar, so a repeat advances the match. */
+let lastNativeFind = ''
 
 /** 空白标签页的搜索框。 */
 const newTabQuery = ref('')
@@ -826,7 +828,7 @@ function ensureAndroidView(tabId: string): AndroidBrowserTabView {
       }
     }
     current.loading = state.loading
-    if (state.findCount !== undefined) {
+    if (tabId === activeTabId.value && state.findCount !== undefined) {
       if (state.findCount === '') findCount.value = ''
       else if (state.findCount === '0') findCount.value = t('browser.findNoResult')
       else {
@@ -914,6 +916,10 @@ function closeTab(tabId: string): void {
 function selectTab(tabId: string): void {
   const leaving = activeTabId.value
   if (leaving && leaving !== tabId) void captureThumb(leaving)
+  if (nativeBrowser && tabId !== activeTabId.value) {
+    findCount.value = ''
+    lastNativeFind = ''
+  }
   activeTabId.value = tabId
   tabSwitcherOpen.value = false
   tabFilter.value = ''
@@ -1153,8 +1159,7 @@ function reload(): void {
  * 页内查找：Ctrl+F 打开条子，回车/Shift+回车在匹配之间跳。
  *
  * 桌面端的 `<webview>` 自带 `findInPage` / `stopFindInPage`（返回请求号，
- * 结果经 `found-in-page` 事件回来）；安卓的原生视图没有查找接口，所以安卓上
- * 这个条子会给出「搜不到」的提示而不是假装成功。
+ * 结果经 `found-in-page` 事件回来）。移动端通过 `browser_state` 接收查找计数。
  */
 function openFind(): void {
   findOpen.value = true
@@ -1170,6 +1175,7 @@ function openFind(): void {
 function closeFind(): void {
   findOpen.value = false
   findCount.value = ''
+  lastNativeFind = ''
   if (nativeBrowser) {
     androidViews.get(activeTabId.value)?.findInPage('')
     return
@@ -1190,7 +1196,12 @@ function findNext(backwards = false): void {
   if (nativeBrowser) {
     const av = androidViews.get(activeTabId.value)
     if (!av) return
-    av.findInPage(query)
+    // The first search for a query starts on the host (searchAllAsync); only a
+    // repeat of the same query advances (searchNext), otherwise Enter would
+    // re-run the search and jump back to the first match instead of the next one.
+    const repeat = lastNativeFind === query
+    lastNativeFind = query
+    av.findInPage(query, backwards, repeat)
     return
   }
   const view = activeWebview() as (WebviewElement & {

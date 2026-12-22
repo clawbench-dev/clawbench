@@ -9,6 +9,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,11 +29,15 @@ import (
 )
 
 const password = "fixture-tunnel-pass"
+
+//go:embed browser.js
+var browserScript string
+
 const page = `<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1">
 <body style="font:16px sans-serif;background:white;color:#111;padding:12px">
 <h2>Tunnel fixture</h2><div id="buttons"></div><pre id="out" style="white-space:pre-wrap"></pre>
 <script>
-const n=window.ClawBenchHarmony; n.rendererReady(); n.dismissSplash();
+const n=window.ClawBenchHarmony || window.ClawBenchNative; n.rendererReady?.(); n.dismissSplash?.();
 function record(kind,value){out.textContent+=JSON.stringify({kind,value})+'\n';fetch('/result',{method:'POST',body:JSON.stringify({kind,value})});}
 function act(name,run){let b=document.createElement('button');b.textContent=name;b.style='padding:12px;margin:4px;font-size:16px';
 b.onclick=()=>Promise.resolve().then(run).catch(e=>record(name,{error:e.message}));buttons.append(b);}
@@ -48,8 +53,8 @@ act('Browser forward',async()=>record('browser-forward',await n.addForwardedPort
 act('Open port',async()=>record('open-port',await n.openInBrowser(17584,'http','127.0.0.1','/browser-proof')));
 act('Forget all',async()=>record('forget',await n.forgetForwardedPorts()));
 act('Servers',()=>n.showServerDialog());
-record('capabilities',n.getCapabilities());
-</script></body></html>`
+record('capabilities',n.getCapabilities?.() || {});
+</script><script src="/browser.js"></script></body></html>`
 
 var results []json.RawMessage
 var resultMu sync.Mutex
@@ -276,6 +281,52 @@ func main() {
 		resultMu.Lock()
 		defer resultMu.Unlock()
 		_ = json.NewEncoder(w).Encode(results)
+	})
+	mux.HandleFunc("/browser.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = io.WriteString(w, browserScript)
+	})
+	mux.HandleFunc("/api/ai/sessions", authorized(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"sessions":[{"id":"fixture-browser-session","title":"Browser log fixture","running":false}]}`)
+	}))
+	mux.HandleFunc("/api/ai/chat", authorized(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 65536))
+		resultMu.Lock()
+		defer resultMu.Unlock()
+		entry, _ := json.Marshal(map[string]any{"kind": "browser-log-send", "session": r.URL.Query().Get("session_id"), "body": string(body)})
+		if len(results) < 10000 {
+			results = append(results, entry)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	mux.HandleFunc("/guest", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, err := r.Cookie("cb20121_clawbench_session")
+		_, _ = fmt.Fprintf(w, `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Guest</title><body style="background:#138750;color:white"><h1>Guest browser</h1>
+<a href="/guest?next">Next page</a><p>Guest text</p><input placeholder="Keep this value">
+<script>
+document.title = 'Guest ' + location.search;
+const cookieIsolated = %t;
+const noBridge = !window.ClawBenchHarmony && !window.ClawBenchNative;
+const shared = !cookieIsolated && localStorage.getItem('workbench-marker') === 'host';
+document.body.append(' Cookie isolated: ' + cookieIsolated + ' Shared storage: ' + shared + ' No bridge: ' + noBridge);
+console.log('Guest loaded');
+function report(value) { fetch('/result',{method:'POST',body:JSON.stringify(value)}); }
+function storage() { report({kind:'sandbox-storage', cookie:document.cookie.split('; ').includes('sandbox-marker=kept'), local:localStorage.getItem('sandbox-marker'), ua:navigator.userAgent}); }
+for (const [name, action] of [
+  ['Write sandbox data', () => {document.cookie='sandbox-marker=kept; Path=/'; localStorage.setItem('sandbox-marker','kept'); storage();}],
+  ['Read sandbox data', storage],
+  ['JS error', () => {setTimeout(() => {throw new Error('Fixture uncaught failure');}, 0); console.warn('Fixture warning');}],
+]) {const button=document.createElement('button');button.textContent=name;button.style='padding:12px;margin:4px';button.onclick=action;document.body.append(button);}
+report({kind:'guest',cookieIsolated,shared,noBridge,port:location.port,search:location.search});
+storage();
+</script>`, err != nil)
+	})
+	mux.HandleFunc("/guest-redirect", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://127.0.0.2:20121/browser-proof", http.StatusFound)
 	})
 	mux.HandleFunc("/browser-proof", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

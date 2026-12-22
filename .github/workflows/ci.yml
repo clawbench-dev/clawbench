@@ -430,6 +430,11 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+          cache: 'gradle'
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle.properties
+            android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -945,7 +950,7 @@ jobs:
             *) echo "::error::unknown android_e2e_tier '$E2E_TIER_INPUT'"; exit 2 ;;
           esac
 
-      - name: Pull emulator image
+      - name: Pull Android E2E base images
         # Plain `docker pull`, NOT android-e2e/scripts/pull-image.sh. That script
         # exists only because *this repo's dev container* talks to a host daemon
         # whose proxy resets every external HTTPS CONNECT; on a GitHub runner the
@@ -958,6 +963,7 @@ jobs:
         run: |
           df -h /
           time docker pull budtmo/docker-android:emulator_9.0
+          time docker pull node:20-alpine
           docker image inspect budtmo/docker-android:emulator_9.0 >/dev/null
           df -h /
 
@@ -994,6 +1000,7 @@ jobs:
           # workflow_dispatch input (default 'all'); a PR run has no inputs, so
           # fall back to 'all'. run.sh accepts --all/--tier1/--tier2.
           E2E_TIER_INPUT: ${{ github.event.inputs.android_e2e_tier || 'all' }}
+          E2E_SPEC_FILE_RETRIES: '1'
         run: |
           set -euo pipefail
           case "$E2E_TIER_INPUT" in

@@ -190,6 +190,55 @@ afterEach(() => {
 })
 
 describe('BrowserPanel', () => {
+  it('keeps native find results on the active tab and forwards the previous button to ArkWeb', async () => {
+    const browserFind = vi.fn()
+    const host = window as unknown as { ClawBenchHarmony?: unknown }
+    host.ClawBenchHarmony = {
+      browserShow: vi.fn(), browserFind, getHostPlatform: () => 'harmonyos',
+    }
+    const report = (tabId: string) => window.dispatchEvent(new CustomEvent('browser_state', {
+      detail: { tabId, loading: false, findCount: '2/3' },
+    }))
+    try {
+      const wrapper = mountPanel()
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }))
+      await nextTick()
+      const input = wrapper.get('[data-role="browser-find-input"]')
+      await input.setValue('Guest')
+      // The first press for a query starts the search (repeat=false); pressing
+      // again with the same query advances the match (repeat=true), in either
+      // direction.
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', false, false)
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', false, true)
+      await wrapper.get('[data-action="find-prev"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', true, true)
+      // A fresh query starts a new search (repeat=false) before either step.
+      browserFind.mockClear()
+      await input.setValue('Other')
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Other', false, false)
+      await wrapper.get('[data-action="find-prev"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Other', true, true)
+      await input.setValue('Guest')
+      await wrapper.get('[data-action="find-prev"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', true, false)
+      report('tab-1')
+      await nextTick()
+      expect(wrapper.get('.browser-find-count').text()).toBe('2 of 3')
+      await wrapper.get('[data-action="new-tab"]').trigger('click')
+      report('tab-1')
+      await nextTick()
+      expect(wrapper.find('.browser-find-count').exists()).toBe(false)
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-2', 'Guest', false, false)
+    } finally {
+      delete host.ClawBenchHarmony
+    }
+  })
+
   it('renders the toolbar buttons and the address bar', async () => {
     const wrapper = mountPanel()
     await nextTick()

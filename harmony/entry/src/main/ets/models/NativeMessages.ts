@@ -48,7 +48,7 @@ const MESSAGES: Record<string, NativeMessage> = {
   cancel: { zh: '取消', en: 'Cancel' },
   connecting: { zh: '正在连接', en: 'Connecting' },
   loading: { zh: '正在加载工作台', en: 'Loading workbench' },
-  back_again: { zh: '再按一次返回服务器列表', en: 'Press Back again to return to the server list.' },
+  back_again_to_exit: { zh: '再返回一次退出应用', en: 'Press Back again to exit the app.' },
   local_timeout: { zh: '本地操作超时，请重试', en: 'The local operation timed out. Please try again.' },
   file_save_failed: { zh: '无法保存文件，请重试', en: 'The file could not be saved. Please try again.' },
   share_text_invalid: { zh: '分享文本为空或超过长度限制', en: 'The shared text is empty or exceeds the length limit.' },

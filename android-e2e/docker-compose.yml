@@ -151,4 +151,5 @@ services:
       CLAWBENCH_VERSION: "${CLAWBENCH_VERSION:-}"
       # Which spec(s) the runner executes; run.sh sets this per tier.
       E2E_TIER: "${E2E_TIER:-1}"
+      E2E_SPEC_FILE_RETRIES: "${E2E_SPEC_FILE_RETRIES:-0}"
     command: ["npx", "wdio", "run", "wdio.conf.mjs"]

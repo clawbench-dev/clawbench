@@ -212,6 +212,10 @@ export class TunnelPolicy {
     return JSON.stringify(this.mappings());
   }
 
+  hasForwardedPort(port: number): boolean {
+    return this.desired.has('forward:' + port);
+  }
+
   getTunnelError(): string {
     return this.error;
   }

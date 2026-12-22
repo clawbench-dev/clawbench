@@ -93,6 +93,41 @@ bridge. The browser should show `Tunnel browser proof` while the app is
 in the background. `/results` records UI actions and the browser request;
 it does not expose a command-execution endpoint.
 
+## Embedded Browser
+
+The same loopback fixture also serves browser acceptance pages. Install the
+current HAP, sign in to the fixture, and choose **Tabs**. The fixture records
+capture dimensions and colour pixels, script results, shared Cookie / same-origin
+LocalStorage, find counts, retained input, and back / forward history at `/results`.
+Two tabs must share the workbench's default profile and must not expose its bridge.
+
+The same page accepts the Android bridge. On an Android emulator, use
+`adb reverse tcp:20121 tcp:20121` and `adb reverse tcp:20122 tcp:20122`.
+Run one client at a time and check `/results` after each run. The fixture
+listens for `browser_state` and hides the guest when the test ends. Verify
+that the find count has a total of two, `retained` is `kept`, and `history`
+ends in `?next`. Choose **Close tabs** before repeating the test.
+
+Choose **H2**, **Browser forward**, then **Sandbox**. Leave port `17584`
+to the native tunnel. On HarmonyOS both views use `127.0.0.1` on different
+ports. Cookies ignore port boundaries, so absence of the workbench session
+cookie tests profile isolation. Android uses `localhost` for this sandbox,
+so a different hostname alone could account for an absent cookie there.
+
+Use **Write sandbox data** and **Read sandbox data** to verify reopening, desktop
+UA, and data clearing. Clearing must remove sandbox cookies and LocalStorage,
+while **Host storage** retains the workbench marker. **JS error** produces a warning
+and an uncaught exception for console filtering and selection. The fixture's
+session picker and chat endpoint retain the log message in memory only. Select
+**Warning**, select all and send to **Browser log fixture**. Check that the
+`browser-log-send` entry contains the warning and excludes the exception.
+Remove the two Android mappings with `adb reverse --remove tcp:20121` and
+`adb reverse --remove tcp:20122` when finished.
+
+The privacy profile persists only during the current workbench lifecycle.
+Do not report process-restart persistence, Android pixel parity, self-signed HTTPS,
+or physical-device acceptance from these checks.
+
 ## Half-Close Boundary
 
 The fixture echo server appends `|eof|` after reading TCP EOF. To verify
