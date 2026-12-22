@@ -33,4 +33,8 @@ export default [
         { labelKey: 'settings.items.terminalBufferLines', descriptionKey: 'settings.items.terminalBufferLinesDesc', key: 'terminal.buffer_lines', type: 'number', source: 'server' },
       ],
     }},
+    // SSH 连接：保存过的 SSH 目标（安装实例全局）。管理（新建/编辑/测试/删除/
+    // 导入）在终端面板的「SSH 连接管理」抽屉里；这里只作为终端设置的一部分
+    // 列出来，免得用户在设置里找不到。cardBody 指向共享组件。
+    { type: 'item', spec: { labelKey: 'settings.items.sshConnSection', key: 'sshConnectionsCard', type: 'info', source: 'server', sectionHeader: 'settings.items.sshConnSection', cardBody: { load: () => import('@/components/terminal/SshConnectionsPanel.vue'), descriptionKey: 'settings.items.sshConnDesc' } } },
 ] satisfies CategoryEntry[]

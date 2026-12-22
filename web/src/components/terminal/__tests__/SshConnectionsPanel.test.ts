@@ -113,10 +113,10 @@ const ModalDialogStub = {
   template: '<div v-if="open" class="modal-stub"><div class="modal-title">{{ title }}</div><slot /><slot name="footer" /></div>',
 }
 
-import SshConnectionsSetting from '../SshConnectionsSetting.vue'
+import SshConnectionsPanel from '../SshConnectionsPanel.vue'
 
 function mountSetting() {
-  return mount(SshConnectionsSetting, {
+  return mount(SshConnectionsPanel, {
     global: {
       plugins: [i18n],
       stubs: { ModalDialog: ModalDialogStub, LoadingIndicator: true },
@@ -133,7 +133,7 @@ beforeEach(() => {
   toastShow.mockClear()
 })
 
-describe('SshConnectionsSetting', () => {
+describe('SshConnectionsPanel', () => {
   it('shows the empty state when there are no saved connections', async () => {
     const w = mountSetting()
     await flushPromises()

@@ -80,7 +80,7 @@
       v-model:show="showAddMenu"
       :target-element="addMenuTarget"
       :max-width="220"
-      :menu-items-count="2"
+      :menu-items-count="4"
       anchor="right"
     >
       <button class="add-menu-item" data-action="new-local-tab" @click="handleCreateTab">
@@ -104,6 +104,13 @@
           <small>{{ t('terminal.serialMenuHint') }}</small>
         </span>
       </button>
+      <button class="add-menu-item" data-action="manage-ssh-connections" @click="openSshManage">
+        <SettingsIcon :size="14" class="add-menu-icon" />
+        <span class="add-menu-text">
+          <span>{{ t('terminal.sshManageMenuLabel') }}</span>
+          <small>{{ t('terminal.sshManageMenuHint') }}</small>
+        </span>
+      </button>
     </PopupMenu>
 
     <!-- SSH connect dialog (P1: connect only, nothing saved) -->
@@ -113,6 +120,14 @@
       :rows="activeTab?.xterm?.rows ?? 24"
       @close="showSshDialog = false"
       @connected="onSshConnected"
+      @manage="openSshManage"
+    />
+
+    <!-- SSH connection manager drawer (list + create / edit / test / delete / import) -->
+    <SshConnectionsDrawer
+      :open="showSshManage"
+      @close="showSshManage = false"
+      @changed="onSshConnectionsChanged"
     />
 
     <!-- Serial connect dialog (a UART on a device, shown raw in a tab) -->
@@ -381,6 +396,7 @@ import TerminalInputDrawer from '@/components/terminal/TerminalInputDrawer.vue'
 import TerminalHelpDrawer from '@/components/terminal/TerminalHelpDrawer.vue'
 import TerminalTabMenu from '@/components/terminal/TerminalTabMenu.vue'
 import SshConnectDialog from '@/components/terminal/SshConnectDialog.vue'
+import SshConnectionsDrawer from '@/components/terminal/SshConnectionsDrawer.vue'
 import { useTerminalTabs, type TerminalTab } from '@/composables/useTerminalTabs'
 import { readTerminalTabs, saveTerminalTabs } from '@/utils/terminalProjectTabs'
 import { detectDangerousCommand, type DangerKind } from '@/utils/dangerousCommand'
@@ -563,6 +579,7 @@ const tabMenuCwd = ref('')
 const showAddMenu = ref(false)
 const addMenuTarget = ref<HTMLElement | null>(null)
 const showSshDialog = ref(false)
+const showSshManage = ref(false)
 const showSerialDialog = ref(false)
 
 // Symbol bar — config-driven
@@ -1610,6 +1627,19 @@ function openSerialDialog() {
 function openSshDialog() {
   showAddMenu.value = false
   showSshDialog.value = true
+}
+
+/** Open the SSH connection manager (list + create / edit / test / delete / import). */
+function openSshManage() {
+  showAddMenu.value = false
+  showSshDialog.value = false
+  showSshManage.value = true
+}
+
+// The saved list changed in the manager drawer: the connect dialog re-reads it
+// the next time it opens (it loads on open), so nothing to do but remember it.
+function onSshConnectionsChanged() {
+  // no-op: SshConnectDialog.loadSaved() runs on every open
 }
 
 /**

@@ -666,12 +666,6 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // nested inside it. It is a notification FEATURE, but its configuration
   // (cycle, metric, budget) is a distinct subject — burying it as a card
   // under 推送通知 made it read as one more push channel.
-  // SSH 连接：保存过的 SSH 目标（安装实例全局记录，不是项目资源）。
-  // 一个自定义卡片 —— 列表 + 增删改 + 导入都在 SshConnectionsSetting.vue，
-  // 通用设置行渲染器表达不了。
-  sshConnections: [
-    { type: 'item', spec: { labelKey: 'settings.items.sshConnDesc', key: 'sshConnectionsCard', type: 'info', source: 'server', sectionHeader: 'settings.items.sshConnSection', cardBody: { load: () => import('./SshConnectionsSetting.vue'), descriptionKey: 'settings.items.sshConnDesc' } } },
-  ],
   usageMeter: [
     // A single global rule. Every field is optional: the meter shows the largest
     // readout the configuration supports, from "total for all time" up to

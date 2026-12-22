@@ -12,21 +12,51 @@
     </template>
 
     <div class="ssh-connect-form">
-      <!-- Saved connections (P2): pick one and the server reads its address and
-           credential itself. Leaving this on "connect another host" uses the
-           form below, exactly as in P1. -->
-      <div v-if="saved.length > 0" class="form-group">
-        <label class="form-label" for="ssh-saved">{{ t('terminal.sshSavedLabel') }}</label>
-        <select
-          id="ssh-saved"
-          v-model="selectedId"
-          class="form-input ssh-saved-select"
-          data-role="saved"
-          :disabled="busy || !!hostKeyMismatch"
-        >
-          <option value="">{{ t('terminal.sshSavedNone') }}</option>
-          <option v-for="c in saved" :key="c.id" :value="c.id">{{ c.name }} ({{ c.username }}@{{ c.host }})</option>
-        </select>
+      <!-- Saved connections: ALWAYS shown (an empty list is a real state with a
+           hint, not a reason to hide the whole block). Pick one and the server
+           reads its address + credential itself. -->
+      <div class="form-group">
+        <div class="ssh-saved-head">
+          <span class="form-label">{{ t('terminal.sshSavedLabel') }}</span>
+          <button
+            type="button"
+            class="ssh-saved-manage"
+            data-action="ssh-manage"
+            :disabled="busy"
+            @click="emit('manage')"
+          >{{ t('terminal.sshSavedManage') }}</button>
+        </div>
+        <div v-if="saved.length === 0" class="ssh-saved-empty" data-role="saved-empty">
+          {{ t('terminal.sshSavedEmpty') }}
+        </div>
+        <ul v-else class="ssh-saved-list" data-role="saved">
+          <li
+            v-for="c in saved"
+            :key="c.id"
+            class="ssh-saved-row"
+            :class="{ selected: selectedId === c.id }"
+            :data-id="c.id"
+          >
+            <button
+              type="button"
+              class="ssh-saved-pick"
+              :disabled="busy || !!hostKeyMismatch"
+              @click="pickSaved(c.id)"
+            >
+              <span class="ssh-saved-name">{{ c.name }}</span>
+              <span class="ssh-saved-meta">{{ c.username }}@{{ c.host }}:{{ c.port }}</span>
+            </button>
+            <button
+              type="button"
+              class="ssh-saved-del"
+              data-action="ssh-saved-delete"
+              :title="t('common.delete')"
+              :aria-label="t('common.delete')"
+              :disabled="busy || deletingId === c.id"
+              @click.stop="removeSaved(c)"
+            >×</button>
+          </li>
+        </ul>
       </div>
 
       <template v-if="!selectedId">
@@ -197,7 +227,7 @@ import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { ArrowLeftRight } from 'lucide-vue-next'
-import { apiGet, apiPost } from '@/utils/api'
+import { apiDelete, apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import '@/assets/item-edit-form.css'
 
@@ -211,6 +241,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   connected: [payload: { sessionId: string; title: string }]
+  /** The user asked for the connection manager (list + create / edit / delete). */
+  manage: []
 }>()
 
 const { t } = useI18n()
@@ -230,6 +262,7 @@ const testOk = ref('')
 
 const busy = ref(false)
 const errorText = ref('')
+const deletingId = ref('')
 
 interface SavedConnection {
   id: string
@@ -312,6 +345,30 @@ watch(() => props.open, (isOpen) => {
 watch(selectedId, () => {
   hostKeyMismatch.value = null
 })
+
+/** Pick a saved connection: the server reads its address + credential itself. */
+function pickSaved(id: string) {
+  if (busy.value || hostKeyMismatch.value) return
+  // Toggling the same row back to the manual form is the "connect another
+  // machine" path.
+  selectedId.value = selectedId.value === id ? '' : id
+}
+
+/** Delete one saved connection from the list (its credential goes with it). */
+async function removeSaved(c: SavedConnection) {
+  if (busy.value || deletingId.value) return
+  deletingId.value = c.id
+  try {
+    await apiDelete(`/api/ssh-connections/${c.id}`)
+    if (selectedId.value === c.id) selectedId.value = ''
+    await loadSaved()
+  } catch (e) {
+    appLog.w('SshConnectDialog', 'delete saved connection failed', e)
+    errorText.value = e instanceof Error && e.message ? e.message : t('terminal.sshSessionFailed')
+  } finally {
+    deletingId.value = ''
+  }
+}
 
 function close() {
   if (busy.value) return
@@ -482,6 +539,77 @@ async function acceptNewHostKey() {
 .ssh-grow { flex: 1; min-width: 0; }
 .ssh-port { width: 96px; flex: none; }
 .ssh-connect-form .form-group { display: flex; flex-direction: column; gap: var(--space-1); }
+
+/* Saved connections: an always-visible list (not a hidden <select>). */
+.ssh-saved-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ssh-saved-manage {
+  border: 0;
+  background: transparent;
+  color: var(--accent-color);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  padding: 0;
+}
+.ssh-saved-manage:disabled { opacity: .5; cursor: not-allowed; }
+.ssh-saved-empty {
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+.ssh-saved-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.ssh-saved-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border-color);
+}
+.ssh-saved-row:last-child { border-bottom: 0; }
+.ssh-saved-row.selected { background: color-mix(in srgb, var(--accent-color) 10%, transparent); }
+.ssh-saved-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+  color: inherit;
+}
+.ssh-saved-pick:disabled { opacity: .5; cursor: not-allowed; }
+.ssh-saved-name { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--text-primary); }
+.ssh-saved-meta { font-family: var(--font-mono); font-size: var(--font-size-2xs); color: var(--text-secondary); }
+.ssh-saved-del {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ssh-saved-del:hover { background: var(--bg-tertiary, rgba(0,0,0,.06)); color: #e53e3e; }
+.ssh-saved-del:disabled { opacity: .4; cursor: not-allowed; }
 .ssh-auth-toggle {
   display: flex;
   gap: var(--space-2);

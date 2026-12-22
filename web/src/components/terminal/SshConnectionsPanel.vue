@@ -1,9 +1,8 @@
 <template>
-  <!-- SSH 连接：保存过的 SSH 目标（安装实例全局，换项目也在）。
-       管理动作都在这页：新建 / 编辑 / 测试 / 删除 / 从 ~/.ssh/config 导入。
-       日常使用在终端面板的「SSH 连接…」对话框里挑一条。 -->
-  <div class="sshconn-page">
-    <p class="sshconn-hint">{{ t('settings.items.sshConnDesc') }}</p>
+  <!-- SSH 连接管理：列表 + 新建 / 编辑 / 测试 / 删除 / 导入。
+       一处组件两处用 —— 终端面板的「SSH 连接管理」抽屉（主入口），以及设置 › 终端 里的一节。
+       保存过的 SSH 目标是安装实例全局的（换项目也都在）。 -->
+  <div class="sshconn-panel">
 
     <div class="sshconn-toolbar">
       <button
@@ -255,6 +254,11 @@ const { t } = useI18n()
 const toast = useToast()
 const dialog = useDialog()
 
+const emit = defineEmits<{
+  /** The list changed (create / edit / delete / import) — the host may re-read it. */
+  changed: [items: Connection[]]
+}>()
+
 const connections = ref<Connection[]>([])
 const loading = ref(true)
 const loadError = ref('')
@@ -316,9 +320,10 @@ async function load() {
   try {
     const res = await apiGet<{ items: Connection[] }>('/api/ssh-connections')
     connections.value = res.items ?? []
+    emit('changed', connections.value)
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : String(e)
-    appLog.w('SshConnectionsSetting', 'load failed', e)
+    appLog.w('SshConnectionsPanel', 'load failed', e)
   } finally {
     loading.value = false
   }
@@ -331,7 +336,7 @@ async function loadDevices() {
     const res = await apiGet<{ devices: DeviceItem[] }>('/api/connections/devices')
     devices.value = res.devices ?? []
   } catch (e) {
-    appLog.w('SshConnectionsSetting', 'loading devices failed', e)
+    appLog.w('SshConnectionsPanel', 'loading devices failed', e)
     devices.value = []
   }
 }
@@ -348,7 +353,7 @@ async function loadViaServices(deviceId: string) {
     )
     viaServices.value = (res.services ?? []).filter((sv) => sv.enabled)
   } catch (e) {
-    appLog.w('SshConnectionsSetting', 'loading services failed', e)
+    appLog.w('SshConnectionsPanel', 'loading services failed', e)
     viaServices.value = []
   }
 }
@@ -579,14 +584,14 @@ onMounted(load)
 </script>
 
 <style scoped>
-.sshconn-page {
+.sshconn-panel {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  /* Card-body root inset: the settings card body components must keep their
-     content off the card edge by 16dp (settingsCardInset.css.test.ts). This
-     page draws its own card, so it carries the inset itself. */
-  padding: 0 var(--space-7);
+  /* Card-body / drawer inset: 16dp on the sides (settingsCardInset.css.test.ts
+     requires --space-7 for every cardBody root; the drawer body has no padding
+     of its own either). */
+  padding: var(--space-4) var(--space-7);
 }
 
 .sshconn-hint {
