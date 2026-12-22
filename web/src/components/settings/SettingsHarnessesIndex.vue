@@ -445,12 +445,17 @@ defineExpose({ vendorName })
   min-width: 0;
 }
 
+/* 0 宽是真实出过的 bug：同一行里的「已检测到」状态、使用数与两个按钮都是
+   flex-shrink: 0 的固定项，名字是唯一可收缩的——窄面板（左栏默认宽）下它被
+   挤成 0px，只剩省略号（CodeBuddy → C…）。给一个保底宽度，优先压缩的是那
+   些非文字项。 */
 .settings-harnesses-index__name {
   font-size: var(--font-size-md);
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: calc(56 * var(--dp));
 }
 
 .settings-harnesses-index__status {
@@ -465,12 +470,20 @@ defineExpose({ vendorName })
 }
 
 .settings-harnesses-index__vendor,
+/* 已检测到/未检测到 状态与使用数：窄面板下比名字先收缩——它们短，且不是
+   打开详情页的唯一线索。 */
+.settings-harnesses-index__status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .settings-harnesses-index__usage {
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .settings-harnesses-index__right {

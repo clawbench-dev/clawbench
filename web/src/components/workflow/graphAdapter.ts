@@ -128,18 +128,29 @@ export function flowToGraph(nodes: Node<FlowNodeData>[], edges: Edge[], autoAppr
   return {
     version: CURRENT_GRAPH_VERSION,
     autoApprove: autoApprove || undefined,
-    nodes: nodes.map((n) => ({
-      ...(n.data as FlowNodeData),
-      id: n.id,
-      x: Math.round(n.position?.x ?? 0),
-      y: Math.round(n.position?.y ?? 0),
-    })),
-    edges: edges.map((e) => ({
-      ...(e.data as WorkflowEdge),
-      id: e.id,
-      from: e.source,
-      to: e.target,
-    })),
+    nodes: nodes.map((n) => {
+      // errorText 是「检查问题」画上去的临时标记（applyIssueMarks 写进 data），
+      // 不是图的一部分：保存时带上它，服务端会拒（未知键），而且保存后标记一
+      // 清，dirty 快照就跟着变了——「刚保存完又显示未保存」。这里剥掉。
+      const nodeData = { ...(n.data as FlowNodeData & { errorText?: string }) }
+      delete nodeData.errorText
+      return {
+        ...nodeData,
+        id: n.id,
+        x: Math.round(n.position?.x ?? 0),
+        y: Math.round(n.position?.y ?? 0),
+      }
+    }),
+    edges: edges.map((e) => {
+      const edgeData = { ...(e.data as WorkflowEdge & { errorText?: string }) }
+      delete edgeData.errorText
+      return {
+        ...edgeData,
+        id: e.id,
+        from: e.source,
+        to: e.target,
+      }
+    }),
   }
 }
 

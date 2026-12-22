@@ -935,12 +935,20 @@ function detectPreset(cron) {
   return 'custom'
 }
 
-// Validate form (delegates to composable + cron-specific check)
+// Validate form: the composable owns the shared rules (a workflow task needs
+// no agent and no prompt — only a flow), this adds the cron/event/email bits
+// that only exist in this page. Previously this function re-checked agent and
+// prompt unconditionally, which made a workflow task impossible to create:
+// the agent field is hidden in that mode and the click failed silently.
 function validateForm() {
   const e = {}
   if (!form.value.name.trim()) e.name = t('task.form.nameRequired')
-  if (!form.value.agentId) e.agentId = t('task.form.agentRequired')
-  if (!form.value.prompt.trim()) e.prompt = t('task.form.promptRequired')
+  if (form.value.targetKind === 'workflow') {
+    if (!form.value.workflowId) e.workflowId = t('task.form.workflowRequired')
+  } else {
+    if (!form.value.agentId) e.agentId = t('task.form.agentRequired')
+    if (!form.value.prompt.trim()) e.prompt = t('task.form.promptRequired')
+  }
   if (form.value.triggerMode === 'event') {
     // An event task must subscribe to at least one event type.
     if (selectedEventTypes.value.length === 0) e.eventTypes = t('task.form.eventTypesRequired')

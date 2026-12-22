@@ -172,7 +172,7 @@
  * is never useful, but the template only PREFILLS; the graph it produces is an
  * ordinary graph with no template marker.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Bot, ChevronRight, GitBranch, MoreVertical, Network, Plus, Square } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -271,8 +271,28 @@ async function load() {
   }
 }
 
+// 运行状态不是推送的（卡片徽标读的是列表接口的 lastRun 快照），有流程在跑时
+// 轻量轮询让它走到终态后自己变绿/变红。没有活动流程时完全静默——列表本来
+// 就不变化，不打 API。
+let runPollTimer = 0
+function syncRunStates() {
+  const active = items.value.some((w) => {
+    const st = w.lastRun?.status ?? ''
+    return st === 'running' || st.startsWith('waiting') || st === 'paused' || st === 'pending'
+  })
+  if (!active) return
+  void listWorkflows().then((next) => {
+    // 只换运行态相关的字段，避免覆盖用户正在交互的其它状态。
+    items.value = next
+  }).catch(() => {})
+}
+
 onMounted(() => {
   void load()
+  runPollTimer = window.setInterval(syncRunStates, 5000)
+})
+onUnmounted(() => {
+  clearInterval(runPollTimer)
 })
 
 // 从「新建会话 → 工作流 → 新建流程」过来：页签可能是刚挂载的，请求早就在
