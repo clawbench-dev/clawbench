@@ -278,7 +278,8 @@
                last-modified time and the bookmark star. Without them a folder
                lost both affordances the moment the user switched to the tree. -->
           <template #dir-trailing="{ node, path }">
-            <span v-if="node.modified" class="file-meta">{{ formatDate(node.modified) }}</span>
+            <span v-if="node.archive && node.size != null" class="file-meta">{{ treeMetaText(node) }}</span>
+            <span v-else-if="node.modified" class="file-meta">{{ formatDate(node.modified) }}</span>
             <button
               class="file-fav-btn"
               :class="{ active: isFavorited(path) }"
@@ -3481,10 +3482,10 @@ function metaText(entry) {
     return date
 }
 
-/** Same right-hand text as a list row, for a tree leaf node. Search results
- *  carry their metadata on `file`; lazily loaded nodes keep it on the node. */
+/** Same right-hand text as a list row, for a tree leaf or archive node. Search
+ *  results carry their metadata on `file`; lazily loaded nodes keep it on the node. */
 function treeMetaText(node) {
-    const size = node.file?.size
+    const size = node.file?.size ?? node.size
     const date = formatDate(node.modified || node.file?.modified)
     if (size == null) return date
     return date ? `${formatFileSize(size)} · ${date}` : formatFileSize(size)
