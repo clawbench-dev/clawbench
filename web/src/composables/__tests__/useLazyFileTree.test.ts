@@ -6,6 +6,9 @@ interface Item {
   name: string
   type: string
   size?: number
+  modified?: string
+  archive?: boolean
+  virtual?: boolean
 }
 
 /** Stub /api/dir so each ?path= returns the mapped direct children. */
@@ -204,5 +207,82 @@ describe('useLazyFileTree', () => {
     expect(e1).toBeGreaterThan(e0)
     tree.clear()
     expect(tree.currentEpoch()).toBeGreaterThan(e1)
+  })
+
+  it('preserves size on archive directory nodes while omitting it on plain directories', async () => {
+    mockDir({
+      '': [
+        { name: 'docs', type: 'dir', size: 0 },
+        { name: 'bundle.zip', type: 'dir', archive: true, size: 2048, modified: '2025-03-04T12:00:00Z' },
+        { name: 'README.md', type: 'file', size: 128 },
+      ],
+      'bundle.zip': [
+        { name: 'nested', type: 'dir', virtual: true, size: 0 },
+        { name: 'inside.txt', type: 'file', virtual: true, size: 64 },
+      ],
+    })
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('')
+    const [docs, archive, readme] = tree.roots.value
+
+    expect(docs.isDir).toBe(true)
+    expect(docs.size).toBeUndefined()
+    expect(docs.file).toBeUndefined()
+
+    expect(archive.isDir).toBe(true)
+    expect(archive.archive).toBe(true)
+    expect(archive.size).toBe(2048)
+    expect(archive.file).toBeUndefined()
+
+    expect(readme.isDir).toBe(false)
+    expect(readme.size).toBe(128)
+    expect(readme.file?.size).toBe(128)
+
+    // Expanding an archive keeps working and populates virtual children.
+    await tree.ensureLoaded(archive)
+    expect(archive.loaded).toBe(true)
+    expect(archive.children.map(n => n.name)).toEqual(['nested', 'inside.txt'])
+    expect(archive.children[0].size).toBeUndefined()
+    expect(archive.children[0].virtual).toBe(true)
+    expect(archive.children[1].size).toBe(64)
+    expect(archive.children[1].file?.size).toBe(64)
+  })
+
+  it('preserves archive size in fetchFullTree bulk responses and omits plain directory size', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/dir/tree?')) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              { name: 'docs', type: 'dir', size: 0, children: [] },
+              {
+                name: 'bundle.7z',
+                type: 'dir',
+                archive: true,
+                size: 4096,
+                modified: '2025-03-04T12:00:00Z',
+                children: [{ name: 'a.txt', type: 'file', virtual: true, size: 32 }],
+              },
+            ],
+            count: 3,
+            truncated: false,
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({ items: [] }) }
+    }))
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('')
+    const bulk = await tree.fetchFullTree(3000)
+
+    const [docs, archive] = bulk.nodes
+    expect(docs.size).toBeUndefined()
+    expect(archive.isDir).toBe(true)
+    expect(archive.archive).toBe(true)
+    expect(archive.size).toBe(4096)
+    expect(archive.file).toBeUndefined()
+    expect(archive.children[0].size).toBe(32)
+    expect(archive.children[0].file?.size).toBe(32)
   })
 })
