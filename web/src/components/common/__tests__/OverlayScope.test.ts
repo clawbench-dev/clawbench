@@ -215,6 +215,82 @@ describe('overlay scope — DialogOverlay follows useDialog caller scope', () =>
     dialogHost.unmount()
   })
 
+  it('keeps a closing dialog inside its panel for the whole leave transition', async () => {
+    // VTU stubs <Transition> by default, which would remove the overlay in the
+    // same tick and hide the bug. Run the real transition, and give it the 0.2s
+    // opacity fade the stylesheet gives `.dlg-overlay` (jsdom computes no
+    // duration on its own) so the leave window is actually observable.
+    const realGetComputedStyle = window.getComputedStyle.bind(window)
+    const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element, pseudo?: string | null) => {
+      const style = realGetComputedStyle(el, pseudo ?? undefined) as CSSStyleDeclaration
+      if (!(el instanceof HTMLElement) || !el.classList.contains('dlg-overlay')) return style
+      return new Proxy(style, {
+        get(target, prop) {
+          if (prop === 'transitionDuration') return '0.2s'
+          if (prop === 'transitionDelay') return '0s'
+          if (prop === 'transitionProperty') return 'opacity'
+          const value = (target as unknown as Record<string | symbol, unknown>)[prop]
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      }) as CSSStyleDeclaration
+    })
+
+    try {
+      const Inner = defineComponent({
+        setup() {
+          const dlg = useDialog()
+          return () => h('button', { class: 'open-dlg', onClick: () => { void dlg.confirm('Sure?') } }, 'go')
+        },
+      })
+      const Host = defineComponent({
+        render() {
+          return h(TabPanel, { tabId: 'settings', activeTab: 'settings' }, () => [h(Inner)])
+        },
+      })
+      wrapper = mount(Host, { attachTo: document.body })
+      const dialogHost = mount(DialogOverlay, {
+        attachTo: document.body,
+        global: { plugins: [i18nPlugin()], stubs: { transition: false } },
+      })
+      await nextTick()
+      await wrapper.find('.open-dlg').trigger('click')
+      await nextTick()
+      await nextTick()
+
+      const panel = wrapper.find('.tab-panel').element
+      const opened = document.body.querySelector('.dlg-overlay') as HTMLElement | null
+      expect(panel.contains(opened!)).toBe(true)
+
+      ;(document.body.querySelector('.dlg-ok') as HTMLElement).click()
+      await nextTick()
+      // The state drops its scope target at once, but the fading overlay must
+      // not follow it: re-parenting into <body> removes the scoped class, and
+      // the unscoped `position: fixed; inset: 0` mask then covers the whole
+      // viewport for the rest of the fade instead of staying in its pane.
+      expect(useDialog().state.value.scopeTarget ?? null).toBeNull()
+      const leaving = document.body.querySelector('.dlg-overlay') as HTMLElement | null
+      expect(leaving, 'overlay is still fading out').toBeTruthy()
+      expect(leaving!.parentElement).toBe(panel)
+      expect(leaving!.classList.contains('dlg-overlay--scoped')).toBe(true)
+
+      // Past a couple of animation frames — the leave has committed its
+      // leave-to state and the fade is still running.
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      const fading = document.body.querySelector('.dlg-overlay') as HTMLElement | null
+      expect(fading, 'still fading mid-transition').toBeTruthy()
+      expect(fading!.parentElement).toBe(panel)
+      expect(fading!.classList.contains('dlg-overlay--scoped')).toBe(true)
+
+      // Once the fade is over the overlay is gone.
+      await new Promise((resolve) => setTimeout(resolve, 260))
+      await nextTick()
+      expect(document.body.querySelector('.dlg-overlay')).toBeNull()
+      dialogHost.unmount()
+    } finally {
+      styleSpy.mockRestore()
+    }
+  })
+
   it('falls back to global when the captured panel is hidden (no invisible dialog)', async () => {
     const activeTab = ref('settings')
     const Inner = defineComponent({

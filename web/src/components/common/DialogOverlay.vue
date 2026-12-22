@@ -1,6 +1,6 @@
 <template>
   <Teleport :to="teleportTarget">
-    <Transition name="dlg">
+    <Transition name="dlg" @after-leave="onAfterLeave">
       <div v-if="dlg.state.value.visible" ref="overlayRef" class="dlg-overlay" :class="{ 'dlg-overlay--scoped': scoped }" :style="{ zIndex: 3000 }" tabindex="-1" @click.self="handleOverlayClick" @keydown.escape="handleCancel" @keydown.enter="handleKeyEnter">
         <div class="dlg-box">
           <div v-if="dlg.state.value.title" class="dlg-title">
@@ -102,12 +102,36 @@ const inputRef = ref<HTMLTextAreaElement | HTMLInputElement | null>(null)
 const overlayRef = ref<HTMLElement | null>(null)
 const extraPrimed = ref(false)
 const generating = ref(false)
-const scopedTarget = computed(() => {
+// The element the overlay is mounted into. `visible` turning false does NOT
+// remove the overlay from the screen immediately — the leave transition keeps
+// it mounted for its whole duration. Reading the target straight off the dialog
+// state made that closing overlay follow `useDialog.resolve()`, which clears
+// `scopeTarget` in the same tick as `visible` (and any caller clearing it
+// early): the Teleport then re-parented the fading overlay into <body>, where
+// the unscoped `position: fixed; inset: 0` rule covered the whole viewport for
+// the length of the fade — the "confirm box flashes full-screen as it closes"
+// bug. So freeze the target for as long as the overlay is on screen and drop
+// it only after the leave has finished.
+const liveTarget = computed(() => {
   const el = dlg.state.value.scopeTarget
   return isOverlayScopeAttached(el) ? el : null
 })
+const scopedTarget = ref<HTMLElement | null>(null)
+watch(
+  [() => dlg.state.value.visible, liveTarget],
+  ([visible, el]) => {
+    if (visible) scopedTarget.value = el
+  },
+  { immediate: true },
+)
 const scoped = computed(() => !!scopedTarget.value)
 const teleportTarget = computed(() => scopedTarget.value ?? 'body')
+
+function onAfterLeave() {
+  // A new dialog opened while the old one was leaving reuses this element; its
+  // own scope is already latched and must not be dropped here.
+  if (!dlg.state.value.visible) scopedTarget.value = null
+}
 let unregisterBack: (() => void) | null = null
 
 // Android WebView: deleting the whole selection (which `select()` below creates)
