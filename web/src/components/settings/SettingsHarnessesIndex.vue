@@ -2,11 +2,18 @@
   <div class="settings-harnesses-index">
     <SettingsSearchFilter v-if="searchActive" :query="searchQuery!" @clear="$emit('clearSearch')" />
 
+    <div class="settings-harnesses-index__search">
+      <SearchInput v-model="query" :placeholder="t('settings.items.harnessSearchPlaceholder')" />
+    </div>
+
     <!-- 实例列表：一行一个智能体运行框架（这台机器上可运行的一套 AI）。 -->
     <SettingsCard :title="listTitle">
       <template v-if="harnesses.length > 0">
+        <div v-if="filteredHarnesses.length === 0" class="settings-harnesses-index__empty">
+          {{ t('settings.items.harnessSearchNoMatch', { query: query.trim() }) }}
+        </div>
         <div
-          v-for="h in harnesses"
+          v-for="h in filteredHarnesses"
           :key="h.id"
           class="settings-harnesses-index__row"
           :data-harness="h.id"
@@ -66,12 +73,12 @@
          的安装入口）。已经有行的厂商在上面的实例列表里——扫不到 CLI 的显示
          「安装」，扫到的显示「重装/升级」，不再在这里重复一遍。 -->
     <SettingsCard
-      v-if="!catalogLoading && installableBackends.length > 0"
+      v-if="!catalogLoading && filteredInstallableBackends.length > 0"
       :title="installableTitle"
     >
       <div class="settings-harnesses-index__install-hint">{{ t('settings.items.agentInstallHint') }}</div>
       <div
-        v-for="backend in installableBackends"
+        v-for="backend in filteredInstallableBackends"
         :key="backend.id"
         class="settings-harnesses-index__install-row"
         :data-backend="backend.id"
@@ -185,6 +192,7 @@ import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SettingsCard from './SettingsCard.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/item-edit-form.css'
 
@@ -279,13 +287,27 @@ function vendorName(vendor: string): string {
   return catalogBackends.value.find(b => b.id === vendor)?.name || vendor
 }
 
-const listTitle = computed(() => `${t('settings.items.harnessListTitle')} · ${harnesses.value.length}`)
+const listTitle = computed(() => `${t('settings.items.harnessListTitle')} · ${filteredHarnesses.value.length}`)
 
 /** Vendors that already have a harness row: they are not repeated in the
  *  installable card — their install/reinstall button lives on the row itself. */
 const installedVendors = computed(() => new Set(harnesses.value.map(h => h.vendor)))
 const installableBackends = computed(() =>
   catalogBackends.value.filter(b => !!b.install_cmd && !installedVendors.value.has(b.id)),
+)
+/** Search box: filters both cards by name and vendor label, matching what the
+ *  rows show. */
+const query = ref('')
+function matches(name: string, extra?: string): boolean {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return true
+  return name.toLowerCase().includes(q) || (extra ?? '').toLowerCase().includes(q)
+}
+const filteredHarnesses = computed(() =>
+  harnesses.value.filter(h => matches(h.name, vendorName(h.vendor))),
+)
+const filteredInstallableBackends = computed(() =>
+  installableBackends.value.filter(b => matches(b.name, b.specialty)),
 )
 /** The catalogue entry for a row's vendor when it has an install command, so
  *  the row can offer install / reinstall; undefined for custom-acp rows. */
@@ -294,7 +316,7 @@ function installableBackendFor(vendor: string): BackendInfo | undefined {
   return b && b.install_cmd ? b : undefined
 }
 const installableTitle = computed(() =>
-  `${t('settings.items.agentInstallable')} · ${installableBackends.value.length}`,
+  `${t('settings.items.agentInstallable')} · ${filteredInstallableBackends.value.length}`,
 )
 
 function startInstall(backend: BackendInfo) {
@@ -347,6 +369,10 @@ defineExpose({ vendorName })
 /* The trailing gap after the last card is redundant page padding. */
 .settings-harnesses-index > :deep(.settings-card:last-child) {
   margin-bottom: 0;
+}
+
+.settings-harnesses-index__search {
+  margin-bottom: var(--space-4);
 }
 
 /* Rows are transparent like every other in-card settings row: the card body

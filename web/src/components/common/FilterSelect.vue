@@ -26,6 +26,9 @@
       :multiple="multiple"
       :min-selected="minSelected"
       :trigger-title="triggerTitle"
+      :searchable="searchable"
+      :search-placeholder="searchPlaceholder"
+      :no-match-label="noMatchLabel"
       @update:model-value="onSelect"
     >
       <template #trigger="{ open }">
@@ -68,6 +71,10 @@ const props = withDefaults(defineProps<{
   multiple?: boolean
   /** `multiple` only: the selection may never drop below this count. */
   minSelected?: number
+  /** Forwarded to MenuSelect: a search box above the rows, narrowing by label. */
+  searchable?: boolean
+  searchPlaceholder?: string
+  noMatchLabel?: string
 }>(), {
   caption: '',
   allValue: '',
@@ -75,6 +82,9 @@ const props = withDefaults(defineProps<{
   menuWidth: 200,
   multiple: false,
   minSelected: 0,
+  searchable: false,
+  searchPlaceholder: '',
+  noMatchLabel: '',
 })
 
 /**

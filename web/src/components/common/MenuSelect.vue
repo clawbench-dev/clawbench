@@ -30,17 +30,23 @@
     :max-height="maxHeight"
     :menu-items-count="options.length"
     :app-surface="appSurface"
-    :close-on-click="!multiple"
+    :close-on-click="!multiple && !searchable"
     @update:show="onShowUpdate"
   >
     <!-- The popup's min-width (the trigger width) keeps the menu lined up with
          the control it belongs to instead of shrinking to its narrowest item. -->
     <div class="menu-select-list" :class="{ 'app-menu-column': appSurface }" :style="listStyle">
       <div v-if="menuTitle" class="app-menu-title">{{ menuTitle }}</div>
+      <!-- Optional search box, pinned above the (scrollable) rows. Clicking it
+           must not close a single-select menu — PopupMenu's closeOnClick is
+           turned off while searchable and `choose()` still closes on pick. -->
+      <div v-if="searchable" class="menu-select-search" @click.stop>
+        <SearchInput v-model="query" :placeholder="searchPlaceholder" />
+      </div>
       <div :class="appSurface ? 'app-menu-scroll' : ''">
         <slot name="options">
           <button
-            v-for="opt in options"
+            v-for="opt in filteredOptions"
             :key="String(opt.value)"
             type="button"
             class="menu-select-item"
@@ -54,6 +60,9 @@
             <span class="menu-select-item-label">{{ opt.label }}</span>
             <Check v-if="isSelected(opt.value)" class="menu-select-item-check" :size="14" />
           </button>
+          <div v-if="searchable && filteredOptions.length === 0" class="menu-select-empty">
+            {{ noMatchLabel }}
+          </div>
         </slot>
       </div>
     </div>
@@ -64,6 +73,7 @@
 import { computed, ref, onBeforeUnmount } from 'vue'
 import { Check, ChevronDown } from 'lucide-vue-next'
 import PopupMenu from '@/components/common/PopupMenu.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import { claimOpenMenu, releaseOpenMenu } from '@/utils/exclusiveMenu'
 
 export interface MenuSelectOption {
@@ -103,6 +113,17 @@ const props = withDefaults(defineProps<{
    *  custom `options` slot, or FilterSelect's caption+value pill) pass the text
    *  they want; the default is the trigger's own label. */
   triggerTitle?: string
+  /**
+   * Show a search box at the top of the popup and narrow the rows by label.
+   * Applies to the built-in rows only (a caller's `options` slot renders its
+   * own rows and is left untouched). Used by pickers whose list is long and
+   * grows at runtime — e.g. the usage-stats agent filter.
+   */
+  searchable?: boolean
+  /** Placeholder of that search box. */
+  searchPlaceholder?: string
+  /** Shown inside the popup when the search leaves no row. */
+  noMatchLabel?: string
 }>(), {
   placeholder: '',
   disabled: false,
@@ -114,6 +135,9 @@ const props = withDefaults(defineProps<{
   multiple: false,
   minSelected: 0,
   triggerTitle: '',
+  searchable: false,
+  searchPlaceholder: '',
+  noMatchLabel: '',
 })
 
 const emit = defineEmits<{
@@ -124,6 +148,14 @@ const emit = defineEmits<{
 const anchorRef = ref<HTMLElement | null>(null)
 const show = ref(false)
 const menuMinWidth = ref(0)
+
+/** Search text inside the popup (only used when `searchable`). */
+const query = ref('')
+const filteredOptions = computed<MenuSelectOption[]>(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!props.searchable || !q) return props.options
+  return props.options.filter(o => o.label.toLowerCase().includes(q))
+})
 
 const selectedValues = computed<(string | number)[]>(() =>
   Array.isArray(props.modelValue) ? props.modelValue : [props.modelValue],
@@ -205,6 +237,8 @@ const token = { close }
 
 function close() {
   show.value = false
+  // A search is scoped to one visit: the next open starts from the full list.
+  query.value = ''
   releaseOpenMenu(token)
 }
 
@@ -319,6 +353,18 @@ function choose(value: string | number) {
 .menu-select-list {
   display: flex;
   flex-direction: column;
+}
+
+.menu-select-search {
+  padding: calc(6 * var(--dp)) calc(6 * var(--dp)) calc(4 * var(--dp));
+  flex-shrink: 0;
+}
+
+.menu-select-empty {
+  padding: calc(12 * var(--dp)) calc(10 * var(--dp));
+  font-size: var(--font-size-sm);
+  color: var(--text-muted, #9ca3af);
+  text-align: center;
 }
 
 /* Custom rows supplied through the `options` slot (the project picker reuses the

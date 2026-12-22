@@ -5,8 +5,18 @@ import MenuSelect from '../MenuSelect.vue'
 // PopupMenu teleports to <body>; the stub renders in place so options are
 // queryable from the wrapper. Its own positioning/outside-click behaviour is
 // covered by PopupMenu.test.ts.
+// SearchInput pulls vue-i18n in (these tests install no i18n plugin), so it is
+// replaced by a plain input that still speaks the same v-model contract — the
+// filtering logic under test lives in MenuSelect itself.
+const SearchInputStub = {
+  name: 'SearchInput',
+  props: ['modelValue', 'placeholder'],
+  emits: ['update:modelValue'],
+  template: '<input class="search-input-stub" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
+
 const global = {
-  stubs: { Teleport: { template: '<div><slot/></div>' } },
+  stubs: { Teleport: { template: '<div><slot/></div>' }, SearchInput: SearchInputStub },
 }
 
 // Stand-in for PopupMenu that exposes the width props it would receive. Used by
@@ -14,7 +24,7 @@ const global = {
 // scroll container) inside a requestAnimationFrame, which jsdom cannot measure.
 const PopupMenuStub = {
   name: 'PopupMenu',
-  props: ['show', 'minWidth', 'maxWidth'],
+  props: ['show', 'minWidth', 'maxWidth', 'closeOnClick'],
   template: '<div v-if="show"><slot/></div>',
 }
 
@@ -33,7 +43,7 @@ function mountSelect(props: Record<string, unknown> = {}) {
 function mountWithPopupStub(props: Record<string, unknown> = {}) {
   return mount(MenuSelect, {
     props: { modelValue: '', options, ...props },
-    global: { stubs: { Teleport: { template: '<div><slot/></div>' }, PopupMenu: PopupMenuStub } },
+    global: { stubs: { Teleport: { template: '<div><slot/></div>' }, PopupMenu: PopupMenuStub, SearchInput: SearchInputStub } },
   })
 }
 
@@ -147,6 +157,48 @@ describe('MenuSelect', () => {
     const popup = wrapper.findComponent(PopupMenuStub)
     expect(popup.props('minWidth')).toBe(600)
     expect(popup.props('maxWidth')).toBe(400)
+  })
+
+  // --- searchable ---
+
+  it('hides the search box unless the caller opts in', async () => {
+    const wrapper = mountSelect()
+    await wrapper.find('.menu-select').trigger('click')
+    expect(wrapper.find('.menu-select-search').exists()).toBe(false)
+  })
+
+  it('narrows the rows by label and shows a no-match line', async () => {
+    const wrapper = mountSelect({ searchable: true, noMatchLabel: 'Nothing here' })
+    await wrapper.find('.menu-select').trigger('click')
+    const vm = wrapper.vm as any
+    vm.$.setupState.query = 'widget'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.menu-select-item-label').map(r => r.text())).toEqual(['acme/widgets'])
+    expect(wrapper.find('.menu-select-empty').exists()).toBe(false)
+
+    vm.$.setupState.query = 'zzz'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.menu-select-item')).toHaveLength(0)
+    expect(wrapper.find('.menu-select-empty').text()).toBe('Nothing here')
+  })
+
+  it('clears the search when the menu closes', async () => {
+    const wrapper = mountSelect({ searchable: true })
+    await wrapper.find('.menu-select').trigger('click')
+    const vm = wrapper.vm as any
+    vm.$.setupState.query = 'widget'
+    await wrapper.vm.$nextTick()
+    await wrapper.findAll('.menu-select-item')[0].trigger('click')
+    expect(vm.$.setupState.query).toBe('')
+  })
+
+  // The search box lives inside the popup, so a single-select menu must not
+  // close on a click inside it (PopupMenu's closeOnClick is turned off while
+  // searchable); picking a row still closes.
+  it('keeps the popup open on an inside click while searchable', async () => {
+    const wrapper = mountWithPopupStub({ searchable: true })
+    await wrapper.find('.menu-select').trigger('click')
+    expect(wrapper.findComponent(PopupMenuStub).props('closeOnClick')).toBe(false)
   })
 
   // --- multiple ---

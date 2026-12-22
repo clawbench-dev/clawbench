@@ -141,6 +141,79 @@ describe('AgentSelectorDrawer', () => {
     })
   })
 
+  describe('search', () => {
+    async function search(wrapper: any, q: string) {
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = q
+      await nextTick()
+    }
+
+    it('narrows the rows by name', async () => {
+      const wrapper = mountDrawer()
+      await flushPromises()
+      await search(wrapper, 'one')
+      const names = wrapper.findAll('.agent-option-name').map(n => n.text())
+      expect(names).toEqual(['Agent One'])
+    })
+
+    it('matches the specialty too', async () => {
+      const wrapper = mountDrawer()
+      await flushPromises()
+      await search(wrapper, 'Design')
+      expect(wrapper.findAll('.agent-option-name').map(n => n.text())).toEqual(['Agent Two'])
+    })
+
+    it('shows a no-match empty state instead of the list', async () => {
+      const wrapper = mountDrawer()
+      await flushPromises()
+      await search(wrapper, 'zzz')
+      expect(wrapper.findAll('.agent-option')).toHaveLength(0)
+      expect(wrapper.find('.agent-list-empty').text()).toContain('session.agentNoMatch')
+    })
+
+    it('keeps the "no agents" empty state when there is nothing to pick', async () => {
+      // With no agents at all the query is irrelevant: the original empty
+      // state must win over the "no match" one.
+      mockAgents.splice(0, mockAgents.length)
+      try {
+        const wrapper = mountDrawer()
+        await flushPromises()
+        await search(wrapper, 'zzz')
+        expect(wrapper.find('.agent-list-empty').text()).toContain('chat.messageList.noAgentsTitle')
+      } finally {
+        mockAgents.push(
+          { id: 'agent-1', name: 'Agent One', backend: 'cli', specialty: 'Coding' },
+          { id: 'agent-2', name: 'Agent Two', backend: 'acp', specialty: 'Design' },
+        )
+      }
+    })
+
+    it('clears the query when the drawer opens again', async () => {
+      const wrapper = mountDrawer({ open: true })
+      await flushPromises()
+      await search(wrapper, 'one')
+      await wrapper.setProps({ open: false })
+      await wrapper.setProps({ open: true })
+      await flushPromises()
+      expect((wrapper.vm as any).$.setupState.query).toBe('')
+      expect(wrapper.findAll('.agent-option')).toHaveLength(2)
+    })
+
+    it('keyboard confirm picks from the FILTERED list', async () => {
+      const wrapper = mountDrawer({ open: true })
+      await flushPromises()
+      vi.advanceTimersByTime(500)
+      await search(wrapper, 'two')
+      // Only Agent Two is visible; Enter on the first highlighted row must
+      // select it, not Agent One from the unfiltered list.
+      const nav = (wrapper.vm as any).$.setupState.listNav
+      nav.down()
+      nav.confirm()
+      await flushPromises()
+      expect(wrapper.emitted('select')![0]).toEqual(['agent-2'])
+    })
+  })
+
   describe('selection', () => {
     it('emits select and update:modelValue when agent is clicked after debounce', async () => {
       const wrapper = mountDrawer({ open: true })
@@ -378,16 +451,19 @@ describe('AgentSelectorDrawer', () => {
       }
     })
 
-    it('source guard: the list is rendered from selectableAgents', () => {
+    it('source guard: the list is rendered from the filtered selectable list', () => {
       // The component test above proves behavior with the mock; this pins the
       // actual render source so a future edit cannot silently swap back to the
       // unfiltered `agents` list (which would show disabled agents again).
+      // The search filter sits ON TOP of selectableAgents, so the rows must
+      // come from filteredAgents — and that computed must read selectableAgents.
       const src = readFileSync(
         join(__dirname, '..', 'AgentSelectorDrawer.vue'),
         'utf8',
       )
-      expect(src).toMatch(/v-for="\(agent, idx\) in selectableAgents"/)
+      expect(src).toMatch(/v-for="\(agent, idx\) in filteredAgents"/)
       expect(src).not.toMatch(/v-for="\(agent, idx\) in agents"/)
+      expect(src).toMatch(/const filteredAgents = computed\(\(\) => \{[\s\S]*?selectableAgents\.value/)
     })
 
     it('enables confirm once a valid group is formed (host mode: host chosen)', async () => {

@@ -12,6 +12,8 @@ const i18n = createI18n({
       settings: {
         items: {
           harnessListTitle: '智能体运行框架',
+          harnessSearchPlaceholder: '搜索智能体运行框架…',
+          harnessSearchNoMatch: '没有匹配「{query}」的智能体运行框架',
           harnessDetected: '已扫描到',
           harnessNotDetected: '未找到 CLI',
           harnessAgentCount: '{count} 个专家在用',
@@ -85,6 +87,7 @@ vi.mock('@/composables/useToast', () => ({
 vi.mock('lucide-vue-next', () => ({
   Plus: { name: 'Plus', template: '<span class="icon-plus" />' },
   RefreshCw: { name: 'RefreshCw', template: '<span class="icon-refresh" />' },
+  Search: { name: 'Search', template: '<span class="icon-search" />' },
   X: { name: 'X', template: '<span class="icon-x" />' },
 }))
 
@@ -121,6 +124,63 @@ describe('SettingsHarnessesIndex', () => {
 
   afterEach(() => {
     vi.clearAllMocks()
+  })
+
+  describe('search', () => {
+    it('narrows the harness rows by name and vendor label', async () => {
+      mockHarnesses.value = [
+        { id: 'h1', vendor: 'claude', name: 'Claude Code', detected: true, agentCount: 1 },
+        { id: 'h2', vendor: 'codex', name: 'Codex CLI', detected: true, agentCount: 2 },
+      ]
+      mockCatalog.value = []
+      const wrapper = mountIndex()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'codex'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-harnesses-index__row').map(r => r.attributes('data-harness'))).toEqual(['h2'])
+    })
+
+    it('shows a no-match message when nothing matches', async () => {
+      mockHarnesses.value = [
+        { id: 'h1', vendor: 'claude', name: 'Claude Code', detected: true, agentCount: 1 },
+      ]
+      mockCatalog.value = []
+      const wrapper = mountIndex()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'zzz'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-harnesses-index__row')).toHaveLength(0)
+      expect(wrapper.find('.settings-harnesses-index__empty').text()).toContain('没有匹配「zzz」的智能体运行框架')
+    })
+
+    it('narrows the installable card too', async () => {
+      mockHarnesses.value = []
+      mockCatalog.value = [
+        { id: 'claude', name: 'Claude', specialty: 'Claude CLI', install_cmd: 'npm i -g claude' },
+        { id: 'codex', name: 'Codex', specialty: 'Codex CLI', install_cmd: 'npm i -g codex' },
+      ]
+      const wrapper = mountIndex()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'codex'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-harnesses-index__install-row').map(r => r.attributes('data-backend'))).toEqual(['codex'])
+    })
+
+    it('hides the installable card entirely when nothing matches', async () => {
+      mockHarnesses.value = []
+      mockCatalog.value = [
+        { id: 'claude', name: 'Claude', specialty: 'Claude CLI', install_cmd: 'npm i -g claude' },
+      ]
+      const wrapper = mountIndex()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'zzz'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-harnesses-index__install-row')).toHaveLength(0)
+    })
   })
 
   it('loads the harness list on mount', () => {

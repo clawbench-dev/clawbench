@@ -26,11 +26,22 @@
         @update:model-value="(v: string) => emit('switch-mode', v as 'single' | 'group')"
       />
     </template>
+    <!-- Search: one box for every picker surface (new session, group members,
+         fork, task executor). Matches name, specialty, backend and the source
+         app's display name — the same fields a row shows. Sticky so it stays
+         put while a long list scrolls underneath. -->
+    <div class="agent-search-row">
+      <SearchInput
+        v-model="query"
+        :placeholder="t('session.searchAgentPlaceholder')"
+      />
+    </div>
     <div class="agent-list">
       <PanelSkeleton v-if="agentsLoading" variant="list" :rows="8" :meta="false" :label="t('common.loading')" />
       <div v-else-if="selectableAgents.length === 0" class="agent-list-empty">{{ t('chat.messageList.noAgentsTitle') }}</div>
+      <div v-else-if="filteredAgents.length === 0" class="agent-list-empty">{{ t('session.agentNoMatch', { query: query.trim() }) }}</div>
       <div
-        v-for="(agent, idx) in selectableAgents"
+        v-for="(agent, idx) in filteredAgents"
         :key="agent.id"
         class="agent-option"
         :class="{ selected: isSelected(agent.id), 'agent-option-active': listNav.activeIndex.value === idx }"
@@ -176,6 +187,7 @@ import { useListKeys } from '@/composables/useListKeys'
 import { useAgents } from '@/composables/useAgents'
 import { useHostApps } from '@/composables/useHostApps'
 import { setPendingSettingsCategory } from '@/composables/useSettingsNavigation'
+import SearchInput from '@/components/common/SearchInput.vue'
 // The confirm button uses the shared .fbtn language; import it directly rather
 // than relying on BottomSheet happening to load it (design-guide rule).
 import '@/assets/modal-footer-btn.css'
@@ -262,6 +274,19 @@ function sourceAppName(id: string): string {
 // Guard against accidental clicks right after opening the agent selector
 let openTime = 0
 const agentsLoading = ref(false)
+
+/** Search text for the picker. Filters what is rendered AND what ↑/↓ walks. */
+const query = ref('')
+const filteredAgents = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return selectableAgents.value
+  return selectableAgents.value.filter(a =>
+    (a.name || '').toLowerCase().includes(q)
+    || (a.specialty || '').toLowerCase().includes(q)
+    || (a.backend || '').toLowerCase().includes(q)
+    || (a.sourceApp ? sourceAppName(a.sourceApp).toLowerCase().includes(q) : false),
+  )
+})
 
 // selectedIds is the live multi-select buffer. In single mode it mirrors the
 // string modelValue; in multiple mode it is the working array until confirm.
@@ -426,8 +451,8 @@ function defaultModelName(agentId: string): string {
 
 // ── Keyboard ↑/↓ + Enter navigation over the agent list ──
 const listNav = useListNav({
-  getCount: () => selectableAgents.value.length,
-  onConfirm: (idx) => handleSelect(selectableAgents.value[idx].id),
+  getCount: () => filteredAgents.value.length,
+  onConfirm: (idx) => handleSelect(filteredAgents.value[idx].id),
   scrollSelector: '.agent-list .agent-option',
 })
 // Document-level keys so navigation works regardless of where focus is inside the drawer
@@ -435,6 +460,7 @@ useListKeys({ isOpen: () => props.open, nav: listNav })
 
 
 watch(selectableAgents, () => listNav.reset())
+watch(query, () => listNav.reset())
 
 // Single ↔ group switch on the shared create page: the member buffer and the
 // keyboard highlight belong to the OLD mode, so both are cleared. Re-arm the
@@ -450,6 +476,9 @@ watch(() => props.groupMode, () => {
 watch(() => props.open, async (val) => {
   if (val) {
     openTime = Date.now()
+    // A fresh open starts from the full list: a leftover query from the last
+    // pick would silently hide rows (and could make the picker look empty).
+    query.value = ''
     // Seed the multi-select buffer from the incoming modelValue.
     if (props.multiple) {
       selectedIds.value = Array.isArray(props.modelValue) ? [...props.modelValue] : []
@@ -466,6 +495,13 @@ watch(() => props.open, async (val) => {
 </script>
 
 <style scoped>
+.agent-search-row {
+  /* Same gutter as a row (.agent-option has 8dp horizontal padding) so the
+     pill lines up with the text column below it. */
+  padding: var(--space-4) var(--space-4);
+  flex-shrink: 0;
+}
+
 .agent-list {
   display: flex;
   flex-direction: column;

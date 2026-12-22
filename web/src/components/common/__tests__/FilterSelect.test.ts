@@ -4,8 +4,17 @@ import FilterSelect from '../FilterSelect.vue'
 
 // PopupMenu teleports to <body>; the stub renders in place so menu rows are
 // queryable from the wrapper. Positioning/outside-click belong to PopupMenu.
+// SearchInput pulls vue-i18n in; these tests install no i18n plugin, so it is
+// stubbed with a plain input speaking the same v-model contract.
+const SearchInputStub = {
+  name: 'SearchInput',
+  props: ['modelValue', 'placeholder'],
+  emits: ['update:modelValue'],
+  template: '<input class="search-input-stub" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
+
 const global = {
-  stubs: { Teleport: { template: '<div><slot/></div>' } },
+  stubs: { Teleport: { template: '<div><slot/></div>' }, SearchInput: SearchInputStub },
 }
 
 const options = [
@@ -150,6 +159,32 @@ describe('FilterSelect', () => {
     it('is quiet when every real value is selected', () => {
       const wrapper = mountMulti(['open', 'closed'])
       expect(wrapper.find('.filter-select').classes()).not.toContain('is-active')
+    })
+  })
+
+  describe('search', () => {
+    it('has no search box unless the caller opts in', async () => {
+      const wrapper = mountFilter()
+      await wrapper.find('.menu-select').trigger('click')
+      expect(wrapper.find('.menu-select-search').exists()).toBe(false)
+    })
+
+    it('forwards searchable to the menu so rows narrow by label', async () => {
+      const wrapper = mountFilter({ searchable: true, searchPlaceholder: 'Find…', noMatchLabel: 'None' })
+      await wrapper.find('.menu-select').trigger('click')
+      expect(wrapper.find('.menu-select-search input').exists()).toBe(true)
+
+      const vm = wrapper.vm as any
+      // MenuSelect owns the query; set it through the child component.
+      const menu = wrapper.findComponent({ name: 'MenuSelect' })
+      ;(menu.vm as any).$.setupState.query = 'open'
+      await wrapper.vm.$nextTick()
+      expect(rowLabels(wrapper)).toEqual(['Open'])
+
+      ;(menu.vm as any).$.setupState.query = 'zzz'
+      await wrapper.vm.$nextTick()
+      expect(rowLabels(wrapper)).toEqual([])
+      expect(wrapper.find('.menu-select-empty').text()).toBe('None')
     })
   })
 

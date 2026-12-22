@@ -65,6 +65,8 @@ const zhMessages = {
     scopeAll: '所有项目',
     agentTitle: '专家',
     agentAll: '全部专家',
+    agentSearchPlaceholder: '搜索专家名称…',
+    agentSearchNoMatch: '没有匹配的专家',
     dimTitle: '分组方式',
     dimModel: '模型',
     dimBackend: 'AI 后端',
@@ -460,6 +462,20 @@ describe('UsageStatsPanel', () => {
     await wrapper.findAll('.menu-select-item').find(i => i.text() === '全部专家')!.trigger('click')
     await flushPromises()
     expect(lastURL().getAll('agent')).toEqual([])
+  })
+
+  it('narrows the agent filter rows with the search box', async () => {
+    mockApiGet.mockResolvedValue(mockResponse({ rows: [] }))
+    const wrapper = await mountPanel()
+    const trigger = wrapper.findAll('.stats-filter-group')[1].find('.menu-select')
+    await trigger.trigger('click')
+
+    const search = wrapper.find('.menu-select-search input')
+    expect(search.exists()).toBe(true)
+    await search.setValue('专家 B')
+    await wrapper.vm.$nextTick()
+    const labels = wrapper.findAll('.menu-select-item-label').map(i => i.text())
+    expect(labels).toEqual(['专家 B'])
   })
 
   it('switching to all projects reveals the project dim and requests scope=all', async () => {

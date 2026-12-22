@@ -849,6 +849,36 @@ describe('SettingsItem', () => {
       expect(allRow.find('.settings-item__option-check').exists()).toBe(true)
     })
 
+    it('offers a search box that narrows the rows by label', async () => {
+      const wrapper = mountMulti(['a'])
+      const vm = wrapper.vm as any
+      expect(vm.$.setupState.showSearch).toBe(true)
+      vm.$.setupState.searchQuery = 'agent b'
+      await nextTick()
+      expect(vm.$.setupState.filteredRenderOptions.map((o: any) => o.value)).toEqual(['b'])
+      // The search does not touch the selection.
+      expect(wrapper.emitted('update:modelValue')).toBeFalsy()
+    })
+
+    it('shows the no-match line when the search hides every row', async () => {
+      const wrapper = mountMulti([])
+      const vm = wrapper.vm as any
+      vm.$.setupState.searchQuery = 'zzz'
+      await nextTick()
+      expect(vm.$.setupState.filteredRenderOptions).toEqual([])
+      expect(wrapper.find('.settings-item__option-empty').exists()).toBe(true)
+    })
+
+    it('keeps the plain single select free of a search box', () => {
+      const wrapper = mountItem({
+        type: 'select',
+        modelValue: 'a',
+        options: agents,
+      })
+      const vm = wrapper.vm as any
+      expect(vm.$.setupState.showSearch).toBe(false)
+    })
+
     it('closes the picker from the footer and reports the end of editing', async () => {
       const wrapper = mountItem({ type: 'multi-select', modelValue: ['a'], options: agents })
       const vm = wrapper.vm as any
