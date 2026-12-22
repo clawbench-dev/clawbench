@@ -1838,10 +1838,52 @@ func ResolveGroupTimelineID(sessionID string) string {
 		"SELECT COALESCE(group_id, '') FROM chat_sessions WHERE id = ? AND session_type = ?",
 		sessionID, groupMemberSessionType,
 	).Scan(&groupID)
-	if err != nil || groupID == "" {
+	if err == nil && groupID != "" {
+		return groupID
+	}
+	return sessionID
+}
+
+// ResolveTimelineSessionID maps a hidden connection-binding row (a group
+// member, or a workflow NODE row) to the timeline the user is actually looking
+// at; anything else comes back unchanged.
+//
+// A workflow node row is the same shape as a group member row: a hidden
+// chat_sessions row with no messages of its own, its timeline being the run
+// session (workflow_runs.session_id). ACP permission / elicitation cards resolve
+// their session through this (ai.SetTimelineSessionResolver), so without the
+// mapping the confirm card landed on the hidden node row and was invisible in
+// the run conversation — and unanswerable, since the dialog only pops in the
+// session that opened it.
+//
+// Deliberately NOT folded into ResolveGroupTimelineID: the group resolver is
+// also used by background-turn routing and history sync, which must keep their
+// group-only semantics.
+func ResolveTimelineSessionID(sessionID string) string {
+	if mapped := ResolveGroupTimelineID(sessionID); mapped != sessionID {
+		return mapped
+	}
+	return resolveWorkflowNodeTimeline(sessionID)
+}
+
+// resolveWorkflowNodeTimeline maps a hidden workflow node row to its run
+// session; anything else (including a run session itself) comes back unchanged.
+func resolveWorkflowNodeTimeline(sessionID string) string {
+	if GetSessionType(sessionID) != store.SessionTypeWorkflowNode {
 		return sessionID
 	}
-	return groupID
+	var runSession string
+	err := store.ReadDB().QueryRow(
+		`SELECT COALESCE(r.session_id, '') FROM workflow_run_nodes n
+		   JOIN workflow_runs r ON r.id = n.run_id
+		  WHERE n.session_id = ? AND r.session_id != ''
+		  ORDER BY n.id DESC LIMIT 1`,
+		sessionID,
+	).Scan(&runSession)
+	if err != nil || runSession == "" {
+		return sessionID
+	}
+	return runSession
 }
 
 // GetMemberCursor returns a member's seen_cursor: the group-timeline high-water

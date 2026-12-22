@@ -891,13 +891,14 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 	// are only unique inside one agent process (see permissionCardID).
 	cardID := permissionCardID(c.connRef.clawbenchSID, toolCallID)
 	_, outCh, openErr := cardreq.Default().Open(cardreq.OpenRequest{
-		SessionID: cardSession,
-		CardID:    cardID,
-		Tag:       "confirm",
-		Title:     cardTitle,
-		Detail:    detail,
-		Data:      data,
-		Channel:   cardkit.ChannelWaiter,
+		SessionID:      cardSession,
+		CardID:         cardID,
+		Tag:            "confirm",
+		Title:          cardTitle,
+		Detail:         detail,
+		Data:           data,
+		Channel:        cardkit.ChannelWaiter,
+		OwnerSessionID: c.connRef.clawbenchSID,
 	})
 	if openErr != nil {
 		slog.Warn(

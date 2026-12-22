@@ -1380,8 +1380,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	ai.GetACPConnManager().SetSessionRunningChecker(service.IsSessionRunningForSweep)
 
 	// ACP 权限请求的确认卡要落在用户在看的那个会话上：群聊成员的连接挂在隐藏的
-	// 成员行上，必须先把会话映射成群会话，弹层、结算记录与通知才都对着同一个 id。
-	ai.SetTimelineSessionResolver(service.ResolveGroupTimelineID)
+	// 成员行上（映射成群会话），工作流节点的连接挂在隐藏的节点会话行上（映射成
+	// 运行会话），弹层、结算记录与通知才都对着同一个 id。
+	ai.SetTimelineSessionResolver(service.ResolveTimelineSessionID)
 
 	// Inject the consumer for turns the AGENT starts on its own (CodeBuddy
 	// background_drain: a background task finished and the CLI opens a new turn

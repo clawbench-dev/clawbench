@@ -88,6 +88,14 @@ type OpenRequest struct {
 	// ExpiresAt is the deadline; zero means no timer (the card lives until it
 	// is answered, its owning turn ends, or its caller gives up).
 	ExpiresAt time.Time
+	// OwnerSessionID is the session whose running turn owns this card; empty
+	// means SessionID. They differ when the card is shown on a TIMELINE that is
+	// not where the turn is registered: a workflow node's turn runs on its
+	// hidden node session, while the card belongs to the run session the user
+	// is looking at. Without this the owner lookup (CurrentTurnOwner) asks the
+	// run session, finds no turn, and the card is never closed when the node
+	// turn ends.
+	OwnerSessionID string
 }
 
 type entry struct {
@@ -245,7 +253,11 @@ func (r *Registry) Open(req OpenRequest) (string, <-chan Outcome, error) {
 	// Resolved under the registry lock together with the insert, so the owner
 	// is the turn that was running when the card was actually registered —
 	// not one that started or ended around the call.
-	e.owner = resolveOwner(req.SessionID)
+	ownerSession := req.OwnerSessionID
+	if ownerSession == "" {
+		ownerSession = req.SessionID
+	}
+	e.owner = resolveOwner(ownerSession)
 	r.entries[k] = e
 	if !req.ExpiresAt.IsZero() {
 		delay := req.ExpiresAt.Sub(r.now())

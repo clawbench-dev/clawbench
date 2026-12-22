@@ -147,14 +147,15 @@ func (c *ClawBenchACPClient) CreateElicitation(
 	// POST /api/cards/answer like every other answerable card, and its
 	// outcome comes back on the waiter channel.
 	_, outcome, err := cardreq.Default().Open(cardreq.OpenRequest{
-		SessionID: cardSession,
-		CardID:    id,
-		Tag:       "ask",
-		Title:     elicitationCardTitle(p.Form.Message, questions),
-		Detail:    strings.TrimSpace(p.Form.Message),
-		Data:      payload,
-		Channel:   cardkit.ChannelWaiter,
-		ExpiresAt: time.Now().Add(elicitationAnswerTimeout),
+		SessionID:      cardSession,
+		CardID:         id,
+		Tag:            "ask",
+		Title:          elicitationCardTitle(p.Form.Message, questions),
+		Detail:         strings.TrimSpace(p.Form.Message),
+		Data:           payload,
+		Channel:        cardkit.ChannelWaiter,
+		ExpiresAt:      time.Now().Add(elicitationAnswerTimeout),
+		OwnerSessionID: c.connRef.clawbenchSID,
 	})
 	if err != nil {
 		c.forgetElicitation(id)

@@ -510,3 +510,60 @@ func TestMarkMissingSources_RepairFailureIsNonFatal(t *testing.T) {
 	require.NotPanics(t, func() { MarkMissingSources(rows) })
 	assert.Equal(t, "mem-1", rows[0].SubjectID, "unrepairable rows keep their stored id")
 }
+
+// A workflow node row is the same shape as a group member row (a hidden
+// connection binding with no messages of its own), so a card / notification
+// raised while the node runs must resolve to the run session the user sees.
+// Before this mapping the confirm card landed on the hidden node row and was
+// invisible in the run conversation.
+func TestResolveTimelineSessionID_MapsWorkflowNodeToRun(t *testing.T) {
+	cleanup := notificationWriteTestDB(t)
+	defer cleanup()
+
+	pid := store.ProjectIDForTest(t, "/proj")
+	for _, row := range []struct{ id, typ, group string }{
+		{"run-1", "workflow", ""},
+		{"node-1", "workflow_node", ""},
+		{"chat-1", "chat", ""},
+	} {
+		_, err := store.WriteExec(
+			`INSERT INTO chat_sessions (id, project_id, backend, title, session_type, group_id) VALUES (?, ?, 'claude', '', ?, ?)`,
+			row.id, pid, row.typ, row.group,
+		)
+		require.NoError(t, err)
+	}
+	_, err := store.WriteExec(`CREATE TABLE IF NOT EXISTS workflow_runs (
+		id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_name TEXT NOT NULL DEFAULT '',
+		project_id INTEGER NOT NULL DEFAULT 0, snapshot_json TEXT NOT NULL DEFAULT '{}',
+		state_json TEXT NOT NULL DEFAULT '{}', input TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'running', wait_reason TEXT NOT NULL DEFAULT '',
+		trigger TEXT NOT NULL DEFAULT 'manual', trigger_ref TEXT NOT NULL DEFAULT '',
+		session_id TEXT NOT NULL DEFAULT '', total_nodes INTEGER NOT NULL DEFAULT 0,
+		done_nodes INTEGER NOT NULL DEFAULT 0, skipped_nodes INTEGER NOT NULL DEFAULT 0,
+		current_node TEXT NOT NULL DEFAULT '', round INTEGER NOT NULL DEFAULT 0,
+		error TEXT NOT NULL DEFAULT '', started_at DATETIME, finished_at TEXT NOT NULL DEFAULT '',
+		updated_at DATETIME)`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+		id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL,
+		node_name TEXT NOT NULL DEFAULT '', node_type TEXT NOT NULL DEFAULT 'agent',
+		agent_id TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+		iteration INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0,
+		exec_seq INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running',
+		session_id TEXT NOT NULL DEFAULT '', message_id INTEGER NOT NULL DEFAULT 0,
+		input_prompt TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT '',
+		error TEXT NOT NULL DEFAULT '', started_at DATETIME, finished_at TEXT)`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflow_runs (id, workflow_id, session_id) VALUES ('wfr-1', 'wf-1', 'run-1')`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflow_run_nodes (id, run_id, node_id, session_id) VALUES ('wfn-1', 'wfr-1', 'n1', 'node-1')`)
+	require.NoError(t, err)
+
+	assert.Equal(t, "run-1", ResolveTimelineSessionID("node-1"), "node row -> run session")
+	assert.Equal(t, "run-1", ResolveTimelineSessionID("run-1"), "run session is its own timeline")
+	assert.Equal(t, "chat-1", ResolveTimelineSessionID("chat-1"), "ordinary chat unchanged")
+	assert.Equal(t, "unknown", ResolveTimelineSessionID("unknown"), "unknown id unchanged")
+	// The group resolver keeps its group-only semantics (background-turn
+	// routing and history sync depend on it not following workflow rows).
+	assert.Equal(t, "node-1", ResolveGroupTimelineID("node-1"))
+}

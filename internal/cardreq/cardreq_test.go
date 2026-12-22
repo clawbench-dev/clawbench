@@ -460,3 +460,40 @@ func TestCardIsReportedClosedWhileSettlementHandlersRun(t *testing.T) {
 		t.Fatal("the waiter received no outcome")
 	}
 }
+
+// A card shown on a timeline can belong to a turn running on a different
+// session (a workflow node turn runs on its hidden node row, the card shows on
+// the run session). OwnerSessionID names that session so the owner lookup asks
+// the right one; without it the card has no owner and outlives its turn.
+func TestOpenOwnerSessionOverridesSessionForOwnerLookup(t *testing.T) {
+	r := NewRegistry()
+	t.Cleanup(func() { SetOwnerLookup(nil) })
+
+	var asked []string
+	SetOwnerLookup(func(sessionID string) string {
+		asked = append(asked, sessionID)
+		if sessionID == "node-row" {
+			return "turn-node"
+		}
+		return ""
+	})
+
+	_, _, err := r.Open(OpenRequest{
+		SessionID:      "run-session",
+		CardID:         "c1",
+		Tag:            "confirm",
+		OwnerSessionID: "node-row",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0] != "node-row" {
+		t.Fatalf("owner lookup asked %v, want [node-row]", asked)
+	}
+	if n := r.CancelByOwner("turn-node"); n != 1 {
+		t.Fatalf("CancelByOwner(turn-node) = %d, want 1", n)
+	}
+	if got := r.PendingBySession("run-session"); len(got) != 0 {
+		t.Fatalf("card should be closed, got %+v", got)
+	}
+}

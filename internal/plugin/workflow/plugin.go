@@ -9,6 +9,7 @@
 package workflow
 
 import (
+	"clawbench/internal/plugin/config"
 	"clawbench/internal/plugins"
 )
 
@@ -24,12 +25,12 @@ func init() {
 func Register() {
 	plugins.Register(&plugins.Plugin{
 		ID:      "workflow",
-		Section: "",
+		Section: "workflow",
 		// 工作流目前没有服务端总开关（纯功能页签）；打开即用。
 		Enabled:      nil,
 		DefaultOn:    true,
 		APIPrefixes:  []string{"/api/workflows", "/api/workflow-runs"},
 		MountRoutes:  MountWorkflowRoutes,
-		ConfigFields: nil,
+		ConfigFields: config.Fields("workflow"),
 	})
 }
