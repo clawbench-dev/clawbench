@@ -2804,6 +2804,10 @@ var retiredColumns = []retiredColumn{
 	{"agents", "acp_delete_session_confirmed"},
 	{"agents", "acp_fork_session_probed"},
 	{"agents", "acp_fork_session_confirmed"},
+	// harnesses.specialty: the vendor preset's short description was copied
+	// onto the harness row at split time but described the expert's persona,
+	// not the runnable AI. It is no longer read or written anywhere.
+	{"harnesses", "specialty"},
 }
 
 func dropRetiredColumns() error {

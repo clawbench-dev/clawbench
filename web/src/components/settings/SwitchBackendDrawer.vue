@@ -40,7 +40,6 @@
           <AgentIcon :backend="b.vendor" size="lg" />
           <span class="switch-backend-dialog__text">
             <span class="switch-backend-dialog__name">{{ b.name }}</span>
-            <span v-if="b.specialty" class="switch-backend-dialog__desc">{{ b.specialty }}</span>
           </span>
           <span v-if="b.id === currentHarnessId" class="switch-backend-dialog__badge">
             {{ t('settings.items.agentSwitchBackendCurrent') }}
@@ -100,7 +99,6 @@ const backends = computed(() =>
     id: h.id,
     vendor: h.vendor,
     name: h.name,
-    specialty: h.specialty || '',
     // A harness whose CLI was not found cannot run anything: it is listed (so
     // the user can see it exists) but cannot be picked.
     detected: h.detected,

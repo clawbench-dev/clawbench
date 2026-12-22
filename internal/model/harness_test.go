@@ -30,7 +30,6 @@ func TestSaveHarnessRoundTrip(t *testing.T) {
 		ID:         "claude",
 		Vendor:     "claude",
 		Name:       "Claude",
-		Specialty:  "code",
 		AcpCommand: "claude --acp",
 		Detected:   true,
 		Models: []AgentModel{

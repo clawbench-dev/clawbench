@@ -368,10 +368,9 @@ func ensureBuiltinAgents(db dbutil.Writer) []string {
 // for vendor rows whose command is the spec's own.
 func syncHarnessInfrastructure(db dbutil.Writer, spec BackendSpec) {
 	if _, err := db.Exec(
-		"UPDATE harnesses SET acp_command = ?, name = CASE WHEN name = '' THEN ? ELSE name END, "+
-			"specialty = CASE WHEN specialty = '' THEN ? ELSE specialty END "+
+		"UPDATE harnesses SET acp_command = ?, name = CASE WHEN name = '' THEN ? ELSE name END "+
 			"WHERE vendor = ? AND acp_command <> ?",
-		spec.AcpCommand, spec.Name, spec.Specialty, spec.Backend, spec.AcpCommand,
+		spec.AcpCommand, spec.Name, spec.Backend, spec.AcpCommand,
 	); err != nil {
 		slog.Warn("failed to sync harness infrastructure", "vendor", spec.Backend, "error", err)
 	}
@@ -629,7 +628,7 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 		// that vendor's harness, creating a default one when the vendor has
 		// none yet — the YAML escape hatch is for agents whose backend has no
 		// registry entry (e.g. the acp-mock used by E2E tests).
-		harnessID, err := ensureHarnessForVendor(db, ya.Backend, ya.AcpCommand, ya.Name, ya.Specialty, ya.Models)
+		harnessID, err := ensureHarnessForVendor(db, ya.Backend, ya.AcpCommand, ya.Name, ya.Models)
 		if err != nil {
 			slog.Warn("failed to ensure harness for yaml agent", "id", ya.ID, "backend", ya.Backend, "error", err)
 			continue
@@ -664,7 +663,7 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 // default harness row when the vendor has none yet. The YAML fields that
 // describe the AI (acp_command, models) land on that harness, since they are no
 // longer the agent's own columns.
-func ensureHarnessForVendor(db dbutil.Writer, vendor, acpCommand, name, specialty string, models []AgentModel) (string, error) {
+func ensureHarnessForVendor(db dbutil.Writer, vendor, acpCommand, name string, models []AgentModel) (string, error) {
 	if h := DefaultHarnessForVendor(vendor); h != nil {
 		return h.ID, nil
 	}
@@ -673,7 +672,6 @@ func ensureHarnessForVendor(db dbutil.Writer, vendor, acpCommand, name, specialt
 		ID:         vendor,
 		Vendor:     vendor,
 		Name:       name,
-		Specialty:  specialty,
 		AcpCommand: acpCommand,
 		Models:     models,
 		// A YAML agent that declares no models is opting into discovery.
@@ -682,9 +680,6 @@ func ensureHarnessForVendor(db dbutil.Writer, vendor, acpCommand, name, specialt
 	if spec != nil {
 		if h.Name == "" {
 			h.Name = spec.Name
-		}
-		if h.Specialty == "" {
-			h.Specialty = spec.Specialty
 		}
 		if h.AcpCommand == "" {
 			h.AcpCommand = spec.AcpCommand

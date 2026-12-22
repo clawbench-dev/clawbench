@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 const { mockHarnesses } = vi.hoisted(() => ({
   mockHarnesses: {
-    value: [] as Array<{ id: string; vendor: string; name: string; specialty?: string; detected: boolean }>,
+    value: [] as Array<{ id: string; vendor: string; name: string; detected: boolean }>,
   },
 }))
 
@@ -48,9 +48,9 @@ vi.mock('@/components/common/BottomSheet.vue', () => ({
 import SwitchBackendDrawer from '../SwitchBackendDrawer.vue'
 
 const HARNESSES = [
-  { id: 'builtin', vendor: 'builtin', name: 'ClawBench Agent', specialty: '内置', detected: true },
-  { id: 'claude', vendor: 'claude', name: 'Claude Code', specialty: 'Anthropic 编码专家', detected: true },
-  { id: 'kiro', vendor: 'kiro', name: 'Kiro', specialty: 'AWS Kiro 编码代理', detected: true },
+  { id: 'builtin', vendor: 'builtin', name: 'ClawBench Agent', detected: true },
+  { id: 'claude', vendor: 'claude', name: 'Claude Code', detected: true },
+  { id: 'kiro', vendor: 'kiro', name: 'Kiro', detected: true },
 ]
 
 function mountDialog(props: Partial<{ open: boolean; currentHarnessId: string }> = {}) {
@@ -116,7 +116,7 @@ describe('SwitchBackendDrawer', () => {
   it('shows an undetected harness but refuses to select it', async () => {
     mockHarnesses.value = [
       ...HARNESSES,
-      { id: 'kimi', vendor: 'kimi', name: 'Kimi', specialty: '未装', detected: false },
+      { id: 'kimi', vendor: 'kimi', name: 'Kimi', detected: false },
     ]
     const wrapper = mountDialog()
     await flushPromises()

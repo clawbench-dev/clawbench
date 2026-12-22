@@ -5,7 +5,7 @@
     </div>
 
     <template v-else>
-      <!-- 标识：名字 / 厂商 / 是否已扫描到 / 专长 -->
+      <!-- 标识：名字 / 厂商 / 是否已扫描到 -->
       <SettingsCard :title="t('settings.items.harnessSectionIdentity')">
         <div class="harness-detail__row">
           <span class="harness-detail__label">{{ t('settings.items.harnessFieldName') }}</span>
@@ -23,13 +23,6 @@
           <span class="harness-detail__value">
             {{ harness.detected ? t('settings.items.harnessDetected') : t('settings.items.harnessNotDetected') }}
           </span>
-        </div>
-        <div class="harness-detail__row">
-          <span class="harness-detail__label">{{ t('settings.items.harnessFieldSpecialty') }}</span>
-          <span class="harness-detail__value">{{ harness.specialty || '—' }}</span>
-          <button class="fbtn" type="button" data-action="harness-edit-specialty" @click="openEdit('specialty')">
-            {{ t('settings.items.harnessEdit') }}
-          </button>
         </div>
       </SettingsCard>
 
@@ -191,7 +184,7 @@ const commandDescription = computed(() =>
 
 const deleting = ref(false)
 
-type EditField = 'name' | 'specialty' | 'command'
+type EditField = 'name' | 'command'
 const editOpen = ref(false)
 const editField = ref<EditField>('name')
 const editValue = ref('')
@@ -199,7 +192,6 @@ const editValue = ref('')
 const editTitle = computed(() => {
   switch (editField.value) {
     case 'name': return t('settings.items.harnessFieldName')
-    case 'specialty': return t('settings.items.harnessFieldSpecialty')
     default: return t('settings.items.agentAcpCommand')
   }
 })
@@ -209,7 +201,7 @@ function openEdit(field: EditField) {
   const h = harness.value
   if (!h) return
   editField.value = field
-  editValue.value = field === 'name' ? h.name : field === 'specialty' ? (h.specialty || '') : (h.acpCommand || '')
+  editValue.value = field === 'name' ? h.name : (h.acpCommand || '')
   editOpen.value = true
 }
 
@@ -218,7 +210,6 @@ async function saveEdit() {
   if (!h) return
   try {
     if (editField.value === 'name') await patchHarness(h.id, { name: editValue.value.trim() })
-    else if (editField.value === 'specialty') await patchHarness(h.id, { specialty: editValue.value })
     else await patchHarness(h.id, { acpCommand: editValue.value.trim() })
     editOpen.value = false
   } catch (err) {

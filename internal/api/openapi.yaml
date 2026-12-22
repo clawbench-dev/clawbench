@@ -10231,7 +10231,7 @@ paths:
         - **手动添加**（本接口的 POST）是自己填启动命令的那种（`vendor =
           custom-acp`，与厂商目录无关）。
 
-        每项含 `id/vendor/name/specialty/acpCommand?/detected/sortOrder`、能力快照
+        每项含 `id/vendor/name/acpCommand?/detected/sortOrder`、能力快照
         （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`），
         以及按请求算出来的 `agentCount`、`defaultAgentId?`（跑在它上面的第一个智能
         体，按排序取）、`installCmd?`、`canRefreshModels`、`modelSources`、
@@ -10274,14 +10274,14 @@ paths:
       tags: [Agents]
       summary: 改智能体运行框架实例
       description: |
-        body `{id, name?, specialty?, acp_command?, sort_order?}`。有注册表规格的厂
+        body `{id, name?, acp_command?, sort_order?}`。有注册表规格的厂
         商，其 `acp_command` 由发现同步拥有，改它返回 400
         `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的智能体运行框架重名
         （409 `HarnessNameTaken`）。
 
         **改 `acp_command` 会清空该实例的能力快照**（模型列表、模式、思考档位、各
         `acp_*` 探测位与 `acp_initialized`）并关掉它上面专家的旧 ACP 连接：旧程序
-        答出来的东西描述的是已经不在的命令。只改名/专长/排序不清快照。
+        答出来的东西描述的是已经不在的命令。只改名/排序不清快照。
       operationId: harnessesPatch
       requestBody:
         required: true
@@ -10294,8 +10294,6 @@ paths:
                 id:
                   type: string
                 name:
-                  type: string
-                specialty:
                   type: string
                 acp_command:
                   type: string

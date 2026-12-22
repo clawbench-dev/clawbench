@@ -16,7 +16,6 @@ export interface HarnessRecord {
   id: string
   vendor: string
   name: string
-  specialty?: string
   acpCommand?: string
   /** Whether the last scan found this vendor's CLI on this machine. */
   detected: boolean
@@ -71,11 +70,10 @@ async function createHarness(payload: { name: string; acp_command: string }): Pr
   return data.harness
 }
 
-/** Patch a harness instance (name / specialty / command / sort order). */
-async function patchHarness(id: string, patch: Partial<Pick<HarnessRecord, 'name' | 'specialty' | 'acpCommand' | 'sortOrder'>>): Promise<HarnessRecord> {
+/** Patch a harness instance (name / command / sort order). */
+async function patchHarness(id: string, patch: Partial<Pick<HarnessRecord, 'name' | 'acpCommand' | 'sortOrder'>>): Promise<HarnessRecord> {
   const body: Record<string, unknown> = { id }
   if (patch.name !== undefined) body.name = patch.name
-  if (patch.specialty !== undefined) body.specialty = patch.specialty
   if (patch.acpCommand !== undefined) body.acp_command = patch.acpCommand
   if (patch.sortOrder !== undefined) body.sort_order = patch.sortOrder
   const data = await apiPatch<{ harness: HarnessRecord }>('/api/harnesses', body)

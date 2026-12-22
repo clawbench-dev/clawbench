@@ -26,10 +26,9 @@ import (
 
 // harnessJSON is one harness as GET /api/harnesses reports it.
 type harnessJSON struct {
-	ID        string `json:"id"`
-	Vendor    string `json:"vendor"`
-	Name      string `json:"name"`
-	Specialty string `json:"specialty"`
+	ID     string `json:"id"`
+	Vendor string `json:"vendor"`
+	Name   string `json:"name"`
 	// AcpCommand is the instance's own command; editable only for an instance
 	// whose vendor has no spec (custom-acp).
 	AcpCommand string `json:"acpCommand,omitempty"`
@@ -128,7 +127,6 @@ func harnessToJSON(h *model.Harness) harnessJSON {
 		ID:                   h.ID,
 		Vendor:               h.Vendor,
 		Name:                 h.Name,
-		Specialty:            h.Specialty,
 		AcpCommand:           h.AcpCommand,
 		Detected:             h.Detected,
 		SortOrder:            h.SortOrder,
@@ -247,7 +245,6 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID        string  `json:"id"`
 		Name      *string `json:"name"`
-		Specialty *string `json:"specialty"`
 		AcpCmd    *string `json:"acp_command"`
 		SortOrder *int    `json:"sort_order"`
 	}
@@ -313,9 +310,6 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 	updated := model.UpdateHarness(req.ID, func(h *model.Harness) {
 		if req.Name != nil {
 			h.Name = strings.TrimSpace(*req.Name)
-		}
-		if req.Specialty != nil {
-			h.Specialty = *req.Specialty
 		}
 		if req.AcpCmd != nil {
 			h.AcpCommand = strings.TrimSpace(*req.AcpCmd)

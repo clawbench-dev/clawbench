@@ -24,10 +24,10 @@ const customACPVendor = "custom-acp"
 // The conversion, in one transaction:
 //
 //  1. Group the agents rows by their old `backend` column.
-//  2. Ordinary vendors become ONE harness with id = vendor id (name/specialty
-//     come from the group's representative row; the vendor spec is not
-//     consulted here — package db cannot see the registry, and the scanner
-//     refreshes the row on the next start anyway).
+//  2. Ordinary vendors become ONE harness with id = vendor id (name comes
+//     from the group's representative row; the vendor spec is not consulted
+//     here — package db cannot see the registry, and the scanner refreshes the
+//     row on the next start anyway).
 //  3. `custom-acp` becomes ONE harness PER agent: each custom agent carries its
 //     own spawn command, so merging them would hand every agent the last
 //     command written.
@@ -99,7 +99,6 @@ type harnessRow struct {
 	acpForkProbed      int
 	acpForkConfirmed   int
 	sortOrder          int
-	specialty          string
 
 	probed    bool
 	hasModels bool
@@ -206,7 +205,7 @@ func collectAgentRows(ctx context.Context, tx *sql.Tx) ([]*harnessRow, error) {
 		return harnessColumnDefaults[name]
 	}
 
-	query := fmt.Sprintf(`SELECT id, name, specialty, backend, sort_order,
+	query := fmt.Sprintf(`SELECT id, name, backend, sort_order,
 		%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
 		FROM agents ORDER BY sort_order ASC, id ASC`,
 		col("acp_command"), col("models"), col("models_auto_detected"), col("thinking_effort_levels"),
@@ -227,7 +226,7 @@ func collectAgentRows(ctx context.Context, tx *sql.Tx) ([]*harnessRow, error) {
 	for rows.Next() {
 		r := &harnessRow{}
 		if err := rows.Scan(
-			&r.agentID, &r.name, &r.specialty, &r.vendor, &r.sortOrder,
+			&r.agentID, &r.name, &r.vendor, &r.sortOrder,
 			&r.acpCommand, &r.models, &r.modelsAutoDetected, &r.thinkingLevels,
 			&r.acpAvailableModes, &r.acpEffortsByModel, &r.acpCommands, &r.acpModels,
 			&r.acpInitialized, &r.acpConfigOptions, &r.acpExtraOptions,
@@ -250,7 +249,7 @@ func collectAgentRows(ctx context.Context, tx *sql.Tx) ([]*harnessRow, error) {
 func insertHarnessFor(ctx context.Context, tx *sql.Tx, rep *harnessRow, harnessID string) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO harnesses (
-			id, vendor, name, specialty, acp_command, detected, sort_order,
+			id, vendor, name, acp_command, detected, sort_order,
 			models, models_auto_detected, thinking_effort_levels,
 			acp_available_modes, acp_thinking_efforts_by_model,
 			acp_available_commands, acp_available_models, acp_initialized,
@@ -258,8 +257,8 @@ func insertHarnessFor(ctx context.Context, tx *sql.Tx, rep *harnessRow, harnessI
 			acp_mcp_http, acp_mcp_sse, acp_load_session, acp_list_sessions,
 			acp_delete_session_probed, acp_delete_session_confirmed,
 			acp_fork_session_probed, acp_fork_session_confirmed
-		) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		harnessID, rep.vendor, rep.name, rep.specialty, rep.acpCommand, rep.sortOrder,
+		) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		harnessID, rep.vendor, rep.name, rep.acpCommand, rep.sortOrder,
 		rep.models, rep.modelsAutoDetected, rep.thinkingLevels,
 		rep.acpAvailableModes, rep.acpEffortsByModel,
 		rep.acpCommands, rep.acpModels, rep.acpInitialized,

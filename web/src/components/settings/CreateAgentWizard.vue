@@ -105,7 +105,7 @@
         {{ t('settings.items.createAgentSkip') }}
       </button>
       <button
-        v-if="step < 2"
+        v-if="step === 1"
         class="fbtn fbtn-primary"
         type="button"
         data-action="wizard-next"
@@ -128,6 +128,11 @@
 
     <!-- Step 3's drawers: the same four the agent detail page mounts. They PATCH
          by agent id, which is why the row is created when step 3 is entered. -->
+    <AgentSystemPromptDrawer
+      :open="openDrawer === 'prompt'"
+      :agent="createdAgent"
+      @close="openDrawer = ''"
+    />
     <AgentSkillsDrawer
       :open="openDrawer === 'skills'"
       :builtin="skillBuiltin"
@@ -183,6 +188,7 @@ import { useHostApps } from '@/composables/useHostApps'
 import { enabledMcpCount, mcpServersWithApps } from '@/utils/agentCapabilities'
 import { grantedToolCaps } from '@/utils/agentCapabilities'
 import AgentIcon from '@/components/common/AgentIcon.vue'
+import AgentSystemPromptDrawer from './AgentSystemPromptDrawer.vue'
 import AgentSkillsDrawer from './AgentSkillsDrawer.vue'
 import AgentMCPDrawer from './AgentMCPDrawer.vue'
 import AgentKBDrawer from './AgentKBDrawer.vue'
@@ -242,9 +248,8 @@ const stepLabels = computed(() => [
   t('settings.items.createAgentStepAdvanced'),
 ])
 
-/** Step 1 needs a harness; step 2 needs a name. */
+/** Step 2 needs a name; everything else is optional. */
 const canAdvance = computed(() => {
-  if (step.value === 0) return !!pickedHarnessId.value
   if (step.value === 1) return name.value.trim().length > 0
   return true
 })
@@ -252,6 +257,9 @@ const canAdvance = computed(() => {
 function pickHarness(h: HarnessRecord) {
   if (!h.detected) return
   pickedHarnessId.value = h.id
+  // The harness is a single choice: picking one is the whole answer, so move
+  // straight to the naming step instead of asking for another click.
+  step.value = 1
 }
 
 const createdAgent = computed<AgentRecord | null>(() =>
@@ -260,13 +268,14 @@ const createdAgent = computed<AgentRecord | null>(() =>
 
 /** The four advanced rows, each with its current summary. */
 const advancedRows = computed(() => [
+  { key: 'prompt' as const, label: t('settings.items.createAgentAdvancedPrompt'), value: promptSummary.value },
   { key: 'skills' as const, label: t('settings.items.createAgentAdvancedSkills'), value: skillsSummary.value },
   { key: 'mcp' as const, label: t('settings.items.createAgentAdvancedMcp'), value: mcpSummary.value },
   { key: 'kb' as const, label: t('settings.items.createAgentAdvancedKb'), value: kbSummary.value },
   { key: 'tools' as const, label: t('settings.items.createAgentAdvancedTools'), value: toolsSummary.value },
 ])
 
-const openDrawer = ref<'' | 'skills' | 'mcp' | 'kb' | 'tools'>('')
+const openDrawer = ref<'' | 'prompt' | 'skills' | 'mcp' | 'kb' | 'tools'>('')
 
 // The four drawers read the agent's own lists, so the composables are the same
 // ones the detail page uses — keyed on the agent created above.
@@ -299,6 +308,14 @@ const hostApps = useHostApps()
 const mcpServers = computed(() =>
   mcpServersWithApps(getServerValue('mcp.servers'), hostApps.apps.value ?? [], createdAgent.value?.sourceApp),
 )
+
+const promptSummary = computed(() => {
+  if (!createdId.value) return ''
+  const text = createdAgent.value?.customSystemPrompt
+  return text
+    ? t('settings.items.agentSystemPromptFilled', { chars: text.length })
+    : t('settings.items.agentSystemPromptUnset')
+})
 
 const skillsSummary = computed(() => {
   if (!createdId.value || !skillsLoaded.value) return ''
@@ -334,7 +351,7 @@ const toolsSummary = computed(() => {
   })
 })
 
-function openAdvanced(key: 'skills' | 'mcp' | 'kb' | 'tools') {
+function openAdvanced(key: 'prompt' | 'skills' | 'mcp' | 'kb' | 'tools') {
   if (!createdId.value) return
   openDrawer.value = key
 }

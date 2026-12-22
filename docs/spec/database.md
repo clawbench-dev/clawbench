@@ -286,7 +286,6 @@ UNIQUE：`(message_id)`
 | id | TEXT | PRIMARY KEY | — | 智能体运行框架标识（扫出来的＝厂商 id，手动添加的＝`custom-acp-<8hex>`） |
 | vendor | TEXT | NOT NULL | — | 厂商（`BackendSpec.Backend`，如 `claude`、`custom-acp`） |
 | name | TEXT | NOT NULL | — | 显示名 |
-| specialty | TEXT | NOT NULL | `''` | 专长描述 |
 | acp_command | TEXT | NOT NULL | `''` | ACP 启动命令（能力来自厂商 spec，自建智能体运行框架由用户填） |
 | detected | INTEGER | NOT NULL | `0` | 上次扫描是否在这台机器上找到该厂商的 CLI |
 | sort_order | INTEGER | NOT NULL | `0` | 排序顺序 |

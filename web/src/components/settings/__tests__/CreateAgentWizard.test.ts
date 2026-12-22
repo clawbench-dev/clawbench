@@ -24,6 +24,7 @@ const i18n = createI18n({
           createAgentSkip: '跳过',
           createAgentCreate: '创建',
           createAgentAdvancedHint: '创建后可以在这个专家的详情页里继续配置：',
+          createAgentAdvancedPrompt: '系统提示词',
           createAgentAdvancedSkills: '技能',
           createAgentAdvancedMcp: '连接器',
           createAgentAdvancedKb: '知识库',
@@ -33,6 +34,8 @@ const i18n = createI18n({
           mcpAgentCount: '已启用 {enabled} / {total} 个连接器',
           kbAgentCount: '已启用 {selected} / {total} 个知识库',
           agentToolPolicyCount: '已授权 {count} 项工具',
+          agentSystemPromptFilled: '已写 {chars} 字',
+          agentSystemPromptUnset: '未设置',
           agentCapabilityMcpUnsupported: '该后端不支持',
           createAgentFailed: '创建专家失败',
           harnessDetected: '已扫描到',
@@ -78,6 +81,7 @@ vi.mock('@/composables/useAgents', () => ({
       skillAllow: [],
       skillUnpicked: [],
       kbCollections: { picked: [], unpicked: [] },
+      customSystemPrompt: '',
     }),
   }),
 }))
@@ -116,6 +120,9 @@ vi.mock('@/composables/useSettingsConfig', () => ({
 }))
 vi.mock('@/composables/useHostApps', () => ({
   useHostApps: () => ({ apps: ref([]) }),
+}))
+vi.mock('@/components/settings/AgentSystemPromptDrawer.vue', () => ({
+  default: { name: 'AgentSystemPromptDrawer', props: ['open'], template: '<div class="prompt-drawer-stub" :data-open="open" />' },
 }))
 vi.mock('@/components/settings/AgentSkillsDrawer.vue', () => ({
   default: { name: 'AgentSkillsDrawer', props: ['open'], template: '<div class="skills-drawer-stub" :data-open="open" />' },
@@ -166,16 +173,15 @@ describe('CreateAgentWizard', () => {
     mockToastShow.mockClear()
   })
 
-  it('starts on the harness step and requires a pick before advancing', async () => {
+  it('picks a harness with one click and moves straight to naming', async () => {
     const wrapper = mountWizard()
     await flushPromises()
 
     expect(wrapper.text()).toContain('1. 选智能体运行框架')
-    const next = wrapper.find('[data-action="wizard-next"]')
-    expect(next.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-action="wizard-next"]').exists()).toBe(false)
 
     await wrapper.find('[data-harness="claude"]').trigger('click')
-    expect(wrapper.find('[data-action="wizard-next"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-field="name"]').exists()).toBe(true)
   })
 
   it('skips the harness step when one is preselected', async () => {
@@ -190,7 +196,6 @@ describe('CreateAgentWizard', () => {
     await flushPromises()
 
     await wrapper.find('[data-harness="claude"]').trigger('click')
-    await wrapper.find('[data-action="wizard-next"]').trigger('click')
     await wrapper.find('[data-field="name"]').setValue('My Agent')
     await wrapper.find('[data-field="specialty"]').setValue('writes tests')
     await wrapper.find('[data-action="wizard-next"]').trigger('click')
@@ -249,9 +254,9 @@ describe('CreateAgentWizard', () => {
     await wrapper.find('[data-action="wizard-next"]').trigger('click')
     await flushPromises()
 
-    for (const key of ['skills', 'mcp', 'kb', 'tools']) {
+    for (const key of ['prompt', 'skills', 'mcp', 'kb', 'tools']) {
       await wrapper.find(`[data-advanced-open="${key}"]`).trigger('click')
-      const stub = wrapper.find(`.${key === 'tools' ? 'tools' : key}-drawer-stub`)
+      const stub = wrapper.find(`.${key}-drawer-stub`)
       expect(stub.exists()).toBe(true)
       expect(stub.attributes('data-open')).toBe('true')
     }
@@ -262,8 +267,8 @@ describe('CreateAgentWizard', () => {
     await flushPromises()
 
     await wrapper.find('[data-harness="kimi"]').trigger('click')
-    // The click is ignored, so "next" stays disabled.
-    expect(wrapper.find('[data-action="wizard-next"]').attributes('disabled')).toBeDefined()
+    // The click is ignored, so the wizard stays on the harness step.
+    expect(wrapper.find('[data-field="name"]').exists()).toBe(false)
   })
 
   // The row is created on entering step 3 (the drawers edit it by id). Going

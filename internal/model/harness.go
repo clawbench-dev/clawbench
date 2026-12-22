@@ -25,10 +25,9 @@ import (
 // per vendor whose CLI is on PATH (id = vendor id), and the user may add more
 // with a different spawn command (id = <vendor>-<hex>).
 type Harness struct {
-	ID        string `json:"id"`
-	Vendor    string `json:"vendor"`
-	Name      string `json:"name"`
-	Specialty string `json:"specialty"`
+	ID     string `json:"id"`
+	Vendor string `json:"vendor"`
+	Name   string `json:"name"`
 	// AcpCommand is the instance's own ACP spawn command. Derived from the
 	// vendor spec for a spec-backed harness; editable only for a user-defined
 	// one (vendor == CustomACPBackend).
@@ -289,7 +288,7 @@ func SortHarnessesByOrder(list []*Harness) {
 // LoadHarnessesIntoMemoryFromDB reads every harnesses row into memory.
 func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 	rows, err := db.Query(`
-		SELECT id, vendor, name, specialty, acp_command, detected, sort_order,
+		SELECT id, vendor, name, acp_command, detected, sort_order,
 		       models, models_auto_detected, thinking_effort_levels,
 		       acp_available_modes, acp_thinking_efforts_by_model,
 		       acp_available_commands, acp_available_models, acp_initialized,
@@ -309,7 +308,7 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 		h := &Harness{}
 		var modelsJSON, levelsJSON string
 		var detected, autoDetected, initialized int
-		if err := rows.Scan(&h.ID, &h.Vendor, &h.Name, &h.Specialty, &h.AcpCommand,
+		if err := rows.Scan(&h.ID, &h.Vendor, &h.Name, &h.AcpCommand,
 			&detected, &h.SortOrder,
 			&modelsJSON, &autoDetected, &levelsJSON,
 			&h.ACPAvailableModes, &h.ACPEffortsByModel, &h.ACPAvailableCmds,
@@ -376,7 +375,7 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 	}
 
 	_, err = db.Exec(`
-		INSERT INTO harnesses (id, vendor, name, specialty, acp_command, detected, sort_order,
+		INSERT INTO harnesses (id, vendor, name, acp_command, detected, sort_order,
 			models, models_auto_detected, thinking_effort_levels,
 			acp_available_modes, acp_thinking_efforts_by_model,
 			acp_available_commands, acp_available_models, acp_initialized,
@@ -384,11 +383,10 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 			acp_mcp_http, acp_mcp_sse, acp_load_session, acp_list_sessions,
 			acp_delete_session_probed, acp_delete_session_confirmed,
 			acp_fork_session_probed, acp_fork_session_confirmed)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			vendor = excluded.vendor,
 			name = excluded.name,
-			specialty = excluded.specialty,
 			acp_command = excluded.acp_command,
 			detected = excluded.detected,
 			sort_order = excluded.sort_order,
@@ -411,7 +409,7 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 			acp_fork_session_probed = excluded.acp_fork_session_probed,
 			acp_fork_session_confirmed = excluded.acp_fork_session_confirmed,
 			updated_at = CURRENT_TIMESTAMP`,
-		h.ID, h.Vendor, h.Name, h.Specialty, h.AcpCommand, detected, h.SortOrder,
+		h.ID, h.Vendor, h.Name, h.AcpCommand, detected, h.SortOrder,
 		string(modelsJSON), autoDetected, string(levelsJSON),
 		orJSON(h.ACPAvailableModes, "[]"), orJSON(h.ACPEffortsByModel, "{}"),
 		orJSON(h.ACPAvailableCmds, "[]"), orJSON(h.ACPAvailableModels, "[]"), init,
@@ -451,8 +449,8 @@ func NewHarnessID(vendor string) string {
 func NewCustomHarnessID() string { return NewHarnessID(CustomACPBackend) }
 
 // NewHarnessForSpec builds the default harness row a vendor gets when it is
-// first scanned: id = the vendor id, the vendor spec supplies name, specialty
-// and the default ACP command.
+// first scanned: id = the vendor id, the vendor spec supplies name and the
+// default ACP command.
 func NewHarnessForSpec(spec BackendSpec) *Harness {
 	return &Harness{
 		ID:     spec.ID,
@@ -461,7 +459,6 @@ func NewHarnessForSpec(spec BackendSpec) *Harness {
 		// same vendor may already carry it (that row was added by hand before
 		// the scanner ever created the default one).
 		Name:       UniqueHarnessName(spec.Name, spec.ID),
-		Specialty:  spec.Specialty,
 		AcpCommand: spec.AcpCommand,
 	}
 }

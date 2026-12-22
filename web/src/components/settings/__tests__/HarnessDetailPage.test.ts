@@ -20,7 +20,6 @@ const i18n = createI18n({
           harnessFieldVendor: '厂商',
           harnessAddCustomAcp: '自定义 ACP',
           harnessFieldDetected: '扫描状态',
-          harnessFieldSpecialty: '专长',
           harnessEdit: '修改',
           harnessSave: '保存',
           harnessSaveFailed: '保存失败',
@@ -92,12 +91,12 @@ describe('HarnessDetailPage', () => {
   beforeEach(() => {
     mockHarnesses.value = [
       {
-        id: 'claude', vendor: 'claude', name: 'Claude', specialty: 'code',
+        id: 'claude', vendor: 'claude', name: 'Claude',
         detected: true, acpCommand: 'claude --acp', backendHasSpec: true,
         canRefreshModels: true, models: [{ id: 'sonnet', name: 'Sonnet', default: true }],
       },
       {
-        id: 'custom-1', vendor: 'custom-acp', name: 'My Tool', specialty: '',
+        id: 'custom-1', vendor: 'custom-acp', name: 'My Tool',
         detected: true, acpCommand: '/opt/tool acp', backendHasSpec: false,
         canRefreshModels: false, models: [],
       },
