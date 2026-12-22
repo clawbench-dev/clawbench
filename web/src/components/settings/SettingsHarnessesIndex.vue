@@ -2,7 +2,7 @@
   <div class="settings-harnesses-index">
     <SettingsSearchFilter v-if="searchActive" :query="searchQuery!" @clear="$emit('clearSearch')" />
 
-    <!-- 实例列表：一行一个 Harness（这台机器上可运行的一套 AI）。 -->
+    <!-- 实例列表：一行一个智能体执行器（这台机器上可运行的一套 AI）。 -->
     <SettingsCard :title="listTitle">
       <VueDraggable
         v-if="localHarnesses.length > 0"
@@ -74,7 +74,7 @@
       </div>
     </SettingsCard>
 
-    <!-- 可安装的厂商：只列「连 Harness 行都还没有」的厂商（新机器上这里是唯一
+    <!-- 可安装的厂商：只列「连智能体执行器行都还没有」的厂商（新机器上这里是唯一
          的安装入口）。已经有行的厂商在上面的实例列表里——扫不到 CLI 的显示
          「安装」，扫到的显示「重装/升级」，不再在这里重复一遍。 -->
     <SettingsCard
@@ -128,42 +128,51 @@
       </button>
     </div>
 
-    <!-- 新建 Harness：名称 + 启动命令。没有厂商可选——扫描已经给每个装了的厂商
-         建好了一行；这里加的是你自己填命令的那种（custom-acp）。 -->
-    <Teleport to="body">
-      <div
-        v-if="addOpen"
-        class="harnesses-add-overlay"
-        tabindex="-1"
-        @click.self="addOpen = false"
-        @keydown.escape="addOpen = false"
-      >
-        <div class="harnesses-add-box">
-          <div class="harnesses-add-title">{{ t('settings.items.harnessAddTitle') }}</div>
-          <label class="harnesses-add-field">
-            <span>{{ t('settings.items.harnessAddName') }}</span>
-            <input v-model="addForm.name" type="text" data-field="name" :placeholder="t('settings.items.harnessAddNamePlaceholder')" />
-          </label>
-          <label class="harnesses-add-field">
-            <span>{{ t('settings.items.agentCreateAcpCommand') }}</span>
-            <input
-              v-model="addForm.command"
-              type="text"
-              data-field="command"
-              :placeholder="t('settings.items.agentCreateAcpCommandPlaceholder')"
-            />
-          </label>
-          <div class="harnesses-add-hint">{{ t('settings.items.harnessAddHint') }}</div>
-          <div v-if="addError" class="harnesses-add-error">{{ addError }}</div>
-          <div class="harnesses-add-actions">
-            <button class="fbtn" type="button" @click="addOpen = false">{{ t('common.cancel') }}</button>
-            <button class="fbtn fbtn--primary" type="button" data-action="harness-add-confirm" @click="handleAdd">
-              {{ t('settings.items.harnessAddConfirm') }}
-            </button>
-          </div>
+    <!-- 新建智能体执行器：名称 + 启动命令。没有厂商可选——扫描已经给每个装了的厂商
+         建好了一行；这里加的是你自己填命令的那种（custom-acp）。
+         外壳用 BottomSheet（配置面板统一用它，宽屏自动变成居中卡片、跟随页签
+         隐藏），表单字段用共享的 item-edit-form.css 原语。 -->
+    <BottomSheet
+      :open="addOpen"
+      :title="t('settings.items.harnessAddTitle')"
+      auto
+      @close="addOpen = false"
+    >
+      <div class="harnesses-add">
+        <div class="form-group">
+          <label class="form-label">{{ t('settings.items.harnessAddName') }}</label>
+          <input
+            v-model="addForm.name"
+            class="form-input"
+            type="text"
+            data-field="name"
+            :placeholder="t('settings.items.harnessAddNamePlaceholder')"
+            @keydown.enter="handleAdd"
+          />
         </div>
+        <div class="form-group">
+          <label class="form-label">{{ t('settings.items.agentCreateAcpCommand') }}</label>
+          <input
+            v-model="addForm.command"
+            class="form-input harnesses-add__command"
+            type="text"
+            data-field="command"
+            spellcheck="false"
+            autocomplete="off"
+            :placeholder="t('settings.items.agentCreateAcpCommandPlaceholder')"
+            @keydown.enter="handleAdd"
+          />
+          <div class="harnesses-add__hint">{{ t('settings.items.harnessAddHint') }}</div>
+        </div>
+        <div v-if="addError" class="form-error">{{ addError }}</div>
       </div>
-    </Teleport>
+      <template #footer>
+        <button class="fbtn" type="button" @click="addOpen = false">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn-primary" type="button" data-action="harness-add-confirm" @click="handleAdd">
+          {{ t('settings.items.harnessAddConfirm') }}
+        </button>
+      </template>
+    </BottomSheet>
 
     <AgentInstallDialog
       v-if="installDialogBackend"
@@ -186,9 +195,11 @@ import { useBackendCatalog, type BackendInfo } from '@/composables/useBackendCat
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useToast } from '@/composables/useToast'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import SettingsCard from './SettingsCard.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/item-edit-form.css'
 
 const props = defineProps<{
   /** Search filter from the settings search (issue #691). */
@@ -199,7 +210,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** Open a harness's detail (the parent pushes it on the nav stack). */
   open: [harnessId: string]
-  /** "创建智能体" on a row: the parent opens the creation wizard on it. */
+  /** "创建专家" on a row: the parent opens the creation wizard on it. */
   createAgent: [harnessId: string]
   clearSearch: []
   /** A search landed on this page but none of its rows match. */
@@ -347,125 +358,211 @@ defineExpose({ vendorName })
 </script>
 
 <style scoped>
+/* Page surface + inset: same as every other settings page (SettingsAgentsIndex /
+   SettingsCategory). Without it the cards ran edge to edge. */
+.settings-harnesses-index {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
+  background: var(--panel-page-bg);
+  min-height: 100%;
+}
+
+/* The trailing gap after the last card is redundant page padding. */
+.settings-harnesses-index > :deep(.settings-card:last-child) {
+  margin-bottom: 0;
+}
+
+/* Rows are transparent like every other in-card settings row: the card body
+   owns the surface, so hover has to mix against --bg-secondary. */
 .settings-harnesses-index__row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  justify-content: space-between;
+  min-height: calc(38 * var(--dp));
+  padding: var(--space-4) var(--space-7);
+  gap: var(--space-6);
+  position: relative;
 }
 
-.settings-harnesses-index__row:hover {
-  background: var(--bg-hover);
+/* Inset to the text start: row padding + drag handle + gap + icon + gap. */
+.settings-harnesses-index__row:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  left: calc(var(--space-7) + var(--icon-size-md) + var(--space-6) + var(--icon-size-md) + var(--space-6));
+  height: 0.5px;
+  background: var(--border-color);
+}
+
+@media (hover: hover) {
+  .settings-harnesses-index__row:hover {
+    background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
+  }
 }
 
 .settings-harnesses-index__drag-handle {
+  flex-shrink: 0;
+  width: var(--icon-size-md);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   color: var(--text-muted);
   cursor: grab;
+  user-select: none;
+}
+
+.settings-harnesses-index__drag-handle:active {
+  cursor: grabbing;
 }
 
 .settings-harnesses-index__left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-6);
   flex: 1;
   min-width: 0;
   cursor: pointer;
 }
 
+.settings-harnesses-index__icon {
+  flex-shrink: 0;
+  line-height: 1;
+}
+
 .settings-harnesses-index__text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .settings-harnesses-index__name-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
+  min-width: 0;
 }
 
 .settings-harnesses-index__name {
-  font-weight: 500;
+  font-size: var(--font-size-md);
   color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-harnesses-index__status {
-  font-size: 12px;
+  flex-shrink: 0;
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .settings-harnesses-index__status--missing {
-  color: var(--warning);
+  color: var(--color-yellow);
 }
 
 .settings-harnesses-index__vendor,
 .settings-harnesses-index__usage {
-  font-size: 12px;
-  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-harnesses-index__right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-4);
+  flex-shrink: 0;
 }
 
 .settings-harnesses-index__empty {
-  padding: 12px;
+  padding: calc(24 * var(--dp)) var(--space-7);
+  text-align: center;
   color: var(--text-muted);
+  font-size: var(--font-size-lg);
 }
 
+/* Page action row: content-sized pills, left-aligned, wrapping (design-guide
+   §按钮) — same as SettingsAgentsIndex. */
 .settings-harnesses-index__actions {
   display: flex;
-  gap: 8px;
-  margin-top: 12px;
+  flex-wrap: wrap;
+  gap: var(--space-4);
 }
 
-.harnesses-add-overlay {
-  position: fixed;
-  inset: 0;
+.settings-harnesses-index__action-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.settings-harnesses-index__action-icon {
+  flex-shrink: 0;
+}
+
+/* ── 可安装的厂商 ──
+   Read-only catalogue rows: only the trailing button acts, so the row has no
+   hover/press state of its own. The divider starts at the text column, same as
+   the installed rows. */
+.settings-harnesses-index__install-hint {
+  padding: var(--space-4) var(--space-7) var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: var(--line-height-normal);
+}
+
+.settings-harnesses-index__install-row {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-  z-index: 2000;
+  gap: var(--space-6);
+  min-height: calc(38 * var(--dp));
+  padding: var(--space-4) var(--space-7);
 }
 
-.harnesses-add-box {
-  width: min(420px, 92vw);
-  padding: 16px;
-  border-radius: 12px;
-  background: var(--bg-elevated, var(--bg-primary));
+.settings-harnesses-index__install-row .settings-harnesses-index__text {
+  flex: 1;
+}
+
+.settings-harnesses-index__install-row:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  left: calc(var(--space-7) + var(--icon-size-md) + var(--space-6));
+  height: 0.5px;
+  background: var(--border-color);
+}
+
+.settings-harnesses-index__install-btn {
+  margin-left: auto;
+}
+
+/* 添加智能体执行器抽屉里的表单：BottomSheet 的 body 没有内边距，调用方自己补
+   （惯例 var(--space-6) var(--space-7)）。字段、标签、输入框用共享的
+   item-edit-form.css 原语，这里只补布局。 */
+.harnesses-add {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-7);
 }
 
-.harnesses-add-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
+/* The command is a literal shell command line — monospace so flags are easy
+   to count, same as the agent page's ACP command field. */
+.harnesses-add__command {
+  font-family: var(--font-mono);
 }
 
-.harnesses-add-hint {
-  font-size: 12px;
+.harnesses-add__hint {
+  font-size: var(--font-size-xs);
   color: var(--text-muted);
-  line-height: 1.5;
-}
-
-.harnesses-add-error {
-  color: var(--danger);
-  font-size: 12px;
-}
-
-.harnesses-add-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  line-height: var(--line-height-normal);
 }
 </style>

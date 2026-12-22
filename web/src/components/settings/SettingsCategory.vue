@@ -212,7 +212,7 @@ import UpgradeDialog from './UpgradeDialog.vue'
 import SettingsAgentsIndex from './SettingsAgentsIndex.vue'
 import SettingsHarnessesIndex from './SettingsHarnessesIndex.vue'
 import CreateAgentWizard from './CreateAgentWizard.vue'
-import HarnessDetailDrawer from './HarnessDetailDrawer.vue'
+import HarnessDetailPage from './HarnessDetailPage.vue'
 import SettingsAgentDetail from './SettingsAgentDetail.vue'
 import VoiceprintSetting from './VoiceprintSetting.vue'
 import SecuritySetting from './SecuritySetting.vue'
@@ -261,7 +261,7 @@ const props = defineProps<{
   searchKeys?: string[]
   /** The query behind `searchKeys`, shown in the filter banner. */
   searchQuery?: string
-  /** The filtered page has no matching row (a live-list page such as 智能体). */
+  /** The filtered page has no matching row (a live-list page such as 专家). */
   searchEmpty?: boolean
 }>()
 
@@ -277,7 +277,7 @@ const emit = defineEmits<{
   deleted: [categoryId: string]
   // Swap the current detail entry for a sibling detail of the same kind (agent
   // copy → the new agent). A replace, not a push, so the breadcrumb does not
-  // grow (设置 › 源智能体 › 副本).
+  // grow (设置 › 源专家 › 副本).
   navigateReplace: [categoryId: string]
   restartNeeded: [changedFields: string[]]
   restartRequested: []
@@ -318,7 +318,7 @@ const { t } = useI18n()
 const toast = useToast()
 const dialog = useDialog()
 const { localConfig, serverConfig, loadConfig, setLocalConfig, getServerValueWithDefault, setServerValue } = useSettingsConfig()
-const { loadAgents, getAgent } = useAgents()
+const { loadAgents } = useAgents()
 const { apps: hostApps, broken: brokenHostApps } = useHostApps()
 const { active: panelActive } = useTabPanelScope()
 const pwaInstall = usePwaInstall()
@@ -487,9 +487,9 @@ interface DetailOverlay {
 }
 
 /**
- * Detail routes are drawn as a drawer above their list page. The route id
- * stays the same as before so deep links still open the right item, but the
- * user never leaves the list.
+ * Detail routes that still open as a drawer above their list page (project:<id>,
+ * appcenter:<id>). Agent / Harness detail pages are ordinary drill-down pages
+ * (breadcrumb back), so they live in `specialPage` below instead.
  */
 const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null => {
   const id = props.categoryId
@@ -500,8 +500,8 @@ const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null =>
     searchEmpty: () => emit('searchEmpty'),
   }
 
-  // 创建智能体向导（3 步）：从 Harness 页的「创建智能体」进来，带着选中的
-  // Harness；也支持从智能体页进来（先选 Harness）。
+  // 创建专家向导（3 步）：从智能体执行器页的「创建专家」进来，带着选中的
+  // 智能体执行器；也支持从专家页进来（先选智能体执行器）。
   if (id.startsWith('agents:create')) {
     const preselected = id.startsWith('agents:create:') ? id.slice('agents:create:'.length) : ''
     return {
@@ -510,7 +510,7 @@ const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null =>
       detailComponent: CreateAgentWizard,
       detailProps: { harnessId: preselected },
       detailOn: {
-        // 建好了：换成新智能体的详情页（replace 而不是 push，面包屑不长一截）。
+        // 建好了：换成新专家的详情页（replace 而不是 push，面包屑不长一截）。
         created: (aid: string) => emit('navigateReplace', `agents:${aid}`),
         cancel: () => emit('dismiss'),
       },
@@ -521,62 +521,8 @@ const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null =>
     }
   }
 
-  if (id.startsWith('agents:')) {
-    const agentId = id.slice('agents:'.length)
-    const agent = getAgent(agentId)
-    return {
-      listComponent: SettingsAgentsIndex,
-      listOn,
-      detailComponent: SettingsAgentDetail,
-      detailProps: { agentId },
-      detailOn: {
-        deleted: () => emit('deleted', 'agents'),
-        back: () => emit('dismiss'),
-        // v-on object keys are RUNTIME strings (no compiler normalization like
-        // @navigate-replace), so they must match the child's declared emit names.
-        navigateReplace: (cid: string) => emit('navigateReplace', cid),
-        openSessions: (aid: string) => emit('navigate', `agentSessions:${aid}`),
-        navigate,
-      },
-      title: agent?.name || t('settings.items.agentDetailTitle'),
-      size: 'narrow',
-      auto: true,
-      maximized: true,
-    }
-  }
-
-  if (id.startsWith('agentSessions:')) {
-    return {
-      listComponent: SettingsAgentsIndex,
-      listOn,
-      detailComponent: SettingsAgentSessions,
-      detailProps: { agentId: id.slice('agentSessions:'.length) },
-      title: t('settings.items.agentSessionsTitle'),
-      size: 'wide',
-      auto: true,
-      maximized: true,
-    }
-  }
-
-  // Harness 实例详情：名字/专长/命令可改，模型快照可刷，列出在用它的智能体。
-  if (id.startsWith('harnesses:')) {
-    const harnessId = id.slice('harnesses:'.length)
-    return {
-      listComponent: SettingsHarnessesIndex,
-      listOn,
-      detailComponent: HarnessDetailDrawer,
-      detailProps: { harnessId },
-      detailOn: {
-        deleted: () => emit('deleted', 'harnesses'),
-        openAgent: (aid: string) => emit('navigate', `agents:${aid}`),
-      },
-      title: t('settings.items.harnessDetailTitle'),
-      size: 'wide',
-      auto: true,
-      maximized: false,
-    }
-  }
-
+  // 专家 / 智能体执行器的详情是下钻页（面包屑返回），不再做成抽屉；这里
+  // 只剩创建向导和项目 / 应用详情还在抽屉里。
   if (id.startsWith('project:')) {
     return {
       listComponent: ProjectsSetting,
@@ -651,6 +597,17 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
       },
     } as SpecialSettingsPage
   }
+  // 智能体执行器实例详情（harnesses:<id>）：下钻页，面包屑返回列表。
+  if (id.startsWith('harnesses:')) {
+    return {
+      component: HarnessDetailPage,
+      props: { harnessId: id.slice('harnesses:'.length) },
+      on: {
+        deleted: (() => emit('deleted', 'harnesses')),
+        openAgent: ((aid: string) => emit('navigate', `agents:${aid}`)),
+      },
+    } as SpecialSettingsPage
+  }
   if (id === 'agents') {
     return {
       component: SettingsAgentsIndex,
@@ -659,6 +616,29 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
         clearSearch: (() => emit('clearSearch')),
         searchEmpty: (() => emit('searchEmpty')),
       },
+    } as SpecialSettingsPage
+  }
+  // 专家 / 智能体执行器的详情是下钻页（面包屑返回），不再是抽屉。
+  if (id.startsWith('agents:')) {
+    return {
+      component: SettingsAgentDetail,
+      props: { agentId: id.slice('agents:'.length) },
+      on: {
+        deleted: (() => emit('deleted', 'agents')),
+        back: (() => emit('back', 'agents')),
+        // v-on object keys are RUNTIME strings (no compiler normalization like
+        // @navigate-replace), so they must match the child's declared emit names.
+        navigateReplace: ((cid: string) => emit('navigateReplace', cid)),
+        openSessions: ((aid: string) => emit('navigate', `agentSessions:${aid}`)),
+        navigate: ((cid: string) => emit('navigate', cid)),
+      },
+    } as SpecialSettingsPage
+  }
+  // 「使用该专家的会话」（agentSessions:<id>）：专家详情的下一级下钻页。
+  if (id.startsWith('agentSessions:')) {
+    return {
+      component: SettingsAgentSessions,
+      props: { agentId: id.slice('agentSessions:'.length) },
     } as SpecialSettingsPage
   }
   // 应用中心（appcenter）。它虽然是插件贡献的页面，但**必须在这里显式列出来**：

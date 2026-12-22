@@ -153,7 +153,7 @@ describe('SettingsIndex', () => {
 
     const rows = wrapper.findAll('.settings-index__row')
     // 39 个分类：凭证并入了安全页；SSH 连接不再是独立分类（它并进了「终端」
-    // 设置页的一节）；Harness 是拆出 AI 后端后新增的一页（排在智能体之前）。
+    // 设置页的一节）；智能体执行器是拆出 AI 后端后新增的一页（排在专家之前）。
     // 这里钉住的是"每个 categoryItems 里的分类都能在首页找到一行"，
     // 数量变化是有意的（新增分类时同步改这里）。
     expect(rows.length).toBe(39)
@@ -221,11 +221,11 @@ describe('SettingsIndex', () => {
       card.findAll('.settings-index__row').length,
     )
     // 项目与外观 (2): 项目, 外观.
-    // 智能体 (5): 身份, Harness, 智能体, 技能, MCP.
-    //   Harness 排在智能体前面：先看这台机器上有哪些 AI，再挑智能体跑在哪个上。
+    // 智能体 (5): 身份, 智能体执行器, 专家, 技能, MCP.
+    //   智能体执行器排在专家前面：先看这台机器上有哪些 AI，再挑专家跑在哪个上。
     // 模型 (6): 模型提供商, 辅助模型, 文本嵌入, 语音朗读, 语音识别, 声纹.
     //   辅助模型排在模型提供商下面：这一页选的是「用哪个模型」，和提供商是
-    //   同一件事的两步；它以前在智能体组里，读起来像智能体的设置。
+    //   同一件事的两步；它以前在智能体组里，读起来像专家的设置。
     // 功能 (22): 功能编排, then the right-pane chat's three pages (聊天会话,
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
     //   then 消息推送, 用量监控 (features with a page but no dock entry).
@@ -254,6 +254,24 @@ describe('SettingsIndex', () => {
     expect(paths(row.find('svg').html())).toEqual(paths(mount(MEETING_ICON).html()))
   })
 
+  // Every settings category row leads with a glyph — including Harness, which
+  // shipped without one (the row read as a bare label next to its iconed
+  // neighbours). A category with no entry in CATEGORY_ICONS / DOCK_PAGE_ICONS
+  // renders an empty <span class="settings-index__icon">.
+  it('draws an icon on every category row', () => {
+    const wrapper = mountIndex()
+
+    const missing = wrapper
+      .findAll('.settings-index__row')
+      .filter((row) => !row.find('.settings-index__left svg').exists())
+      .map((row) => row.attributes('data-category'))
+    expect(missing).toEqual([])
+
+    const harnessRow = wrapper.find('[data-category="harnesses"]')
+    expect(harnessRow.exists()).toBe(true)
+    expect(harnessRow.find('.settings-index__left svg').exists()).toBe(true)
+  })
+
   it('emits navigate with categoryId when row clicked', async () => {
     const wrapper = mountIndex()
 
@@ -270,7 +288,7 @@ describe('SettingsIndex', () => {
     const expectedIds = [
       // 项目与外观
       'project', 'appearance',
-      // 智能体
+      // 专家
       'identity', 'harnesses', 'agents', 'skills', 'mcp',
       // 模型（辅助模型紧跟模型提供商）
       'providers', 'helperModel', 'embedding', 'tts', 'stt', 'voiceprint',

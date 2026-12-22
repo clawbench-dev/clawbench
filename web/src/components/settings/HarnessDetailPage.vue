@@ -73,7 +73,7 @@
         </div>
       </SettingsCard>
 
-      <!-- 在用它的智能体 -->
+      <!-- 在用它的专家 -->
       <SettingsCard :title="t('settings.items.harnessSectionAgents')">
         <div v-if="agentsUsing.length === 0" class="harness-detail__empty">
           {{ t('settings.items.harnessNoAgents') }}
@@ -90,10 +90,10 @@
         </div>
       </SettingsCard>
 
-      <!-- 删除：还有智能体在用时置灰 -->
+      <!-- 删除：还有专家在用时置灰 -->
       <div class="harness-detail__actions">
         <button
-          class="fbtn harness-detail__delete"
+          class="fbtn fbtn-danger harness-detail__delete"
           type="button"
           data-action="harness-delete"
           :disabled="deleteBlocked || deleting"
@@ -108,10 +108,12 @@
       </div>
 
       <BottomSheet :open="editOpen" :title="editTitle" auto @close="editOpen = false">
-        <label class="harness-detail__field">
-          <span>{{ editLabel }}</span>
-          <input v-model="editValue" type="text" data-field="edit-value" />
-        </label>
+        <div class="harness-detail__form">
+          <div class="form-group">
+            <label class="form-label">{{ editLabel }}</label>
+            <input v-model="editValue" class="form-input" type="text" data-field="edit-value" @keydown.enter="saveEdit" />
+          </div>
+        </div>
         <template #footer>
           <button class="fbtn" type="button" @click="editOpen = false">{{ t('common.cancel') }}</button>
           <button class="fbtn fbtn-primary" type="button" data-action="harness-edit-save" @click="saveEdit">
@@ -133,6 +135,7 @@ import { useHarnesses } from '@/composables/useHarnesses'
 import { useAgents } from '@/composables/useAgents'
 import { useToast } from '@/composables/useToast'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/item-edit-form.css'
 
 const props = defineProps<{ harnessId: string }>()
 
@@ -259,24 +262,45 @@ async function remove() {
 </script>
 
 <style scoped>
+/* 详情页的页面根：和专家详情（SettingsAgentDetail）同一档 —— 共享页面底色
+   （--panel-page-bg）与同样的 8dp 内缩。 */
 .harness-detail {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   padding: var(--space-4);
+  background: var(--panel-page-bg);
+  min-height: 100%;
 }
 
+.harness-detail > :deep(.settings-card:last-of-type) {
+  margin-bottom: 0;
+}
+
+/* Rows read as settings rows: transparent, the card body owns the surface, and
+   the divider is inset to the text column (same as SettingsItem). */
 .harness-detail__row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-7);
+  min-height: calc(38 * var(--dp));
+  position: relative;
+}
+
+.harness-detail__row:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: var(--space-7);
+  right: 0;
+  height: 0.5px;
+  background: var(--border-color);
 }
 
 .harness-detail__label {
   flex: 0 0 auto;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--font-size-md);
 }
 
 .harness-detail__value {
@@ -284,49 +308,90 @@ async function remove() {
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--text-primary);
+  font-size: var(--font-size-md);
 }
 
 .harness-detail__desc {
-  padding: 0 12px 8px;
-  font-size: 12px;
+  padding: 0 var(--space-7) var(--space-4);
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
+  line-height: var(--line-height-normal);
 }
 
 .harness-detail__agent-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-7);
+  min-height: calc(38 * var(--dp));
   cursor: pointer;
-  border-radius: 8px;
+  position: relative;
 }
 
-.harness-detail__agent-row:hover {
-  background: var(--bg-hover);
+.harness-detail__agent-row:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: var(--space-7);
+  right: 0;
+  height: 0.5px;
+  background: var(--border-color);
 }
 
+@media (hover: hover) {
+  .harness-detail__agent-row:hover {
+    background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
+  }
+}
+
+.harness-detail__agent-name {
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Page action row: content-sized pills, left-aligned, wrapping (design-guide
+   §按钮) — the same row every other settings page ends with. */
 .harness-detail__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-4);
+}
+
+.harness-detail__delete {
+  flex: 0 0 auto;
 }
 
 .harness-detail__hint {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
 
-.harness-detail__empty,
+.harness-detail__empty {
+  padding: calc(24 * var(--dp)) var(--space-7);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--font-size-lg);
+}
+
 .harness-detail__missing {
+  padding: var(--space-8) var(--space-7);
+  text-align: center;
   color: var(--text-muted);
-  padding: 8px 12px;
+  font-size: var(--font-size-md);
 }
 
-.harness-detail__field {
+/* 编辑弹层的 body 没有内边距（见 BottomSheet），调用方自己补；字段用共享
+   item-edit-form 原语，这里只给弹层内容留白。 */
+.harness-detail__form {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-  padding: var(--space-4);
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-7);
 }
 </style>

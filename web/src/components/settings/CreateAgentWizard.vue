@@ -1,6 +1,6 @@
 <template>
   <div class="create-agent-wizard">
-    <!-- 三步：选 Harness → 起名 → 高级项（可整步跳过）。 -->
+    <!-- 三步：选智能体执行器 → 起名 → 高级项（可整步跳过）。 -->
     <div class="create-agent-wizard__steps">
       <span
         v-for="(label, i) in stepLabels"
@@ -13,7 +13,7 @@
       >{{ i + 1 }}. {{ label }}</span>
     </div>
 
-    <!-- 第 1 步：选 Harness -->
+    <!-- 第 1 步：选智能体执行器 -->
     <div v-if="step === 0" class="create-agent-wizard__body">
       <div v-if="harnesses.length === 0" class="create-agent-wizard__empty">
         {{ t('settings.items.harnessNoHarnesses') }}
@@ -41,27 +41,29 @@
 
     <!-- 第 2 步：起名 / 专长 -->
     <div v-else-if="step === 1" class="create-agent-wizard__body">
-      <label class="create-agent-wizard__field">
-        <span>{{ t('settings.items.createAgentName') }}</span>
+      <div class="form-group">
+        <label class="form-label">{{ t('settings.items.createAgentName') }}</label>
         <input
           v-model="name"
+          class="form-input"
           type="text"
           data-field="name"
           :placeholder="t('settings.items.createAgentNamePlaceholder')"
         />
-      </label>
-      <label class="create-agent-wizard__field">
-        <span>{{ t('settings.items.createAgentSpecialty') }}</span>
+      </div>
+      <div class="form-group">
+        <label class="form-label">{{ t('settings.items.createAgentSpecialty') }}</label>
         <input
           v-model="specialty"
+          class="form-input"
           type="text"
           data-field="specialty"
           :placeholder="t('settings.items.createAgentSpecialtyPlaceholder')"
         />
-      </label>
+      </div>
     </div>
 
-    <!-- 第 3 步：高级项（可跳过）。每项一个摘要行 +「设置」，打开的是智能体
+    <!-- 第 3 步：高级项（可跳过）。每项一个摘要行 +「设置」，打开的是专家
          详情页那套抽屉（它们自己 PATCH），所以这一步不是摆设。 -->
     <div v-else class="create-agent-wizard__body">
       <div class="create-agent-wizard__advanced-hint">{{ t('settings.items.createAgentAdvancedHint') }}</div>
@@ -104,7 +106,7 @@
       </button>
       <button
         v-if="step < 2"
-        class="fbtn fbtn--primary"
+        class="fbtn fbtn-primary"
         type="button"
         data-action="wizard-next"
         :disabled="!canAdvance || submitting"
@@ -114,7 +116,7 @@
       </button>
       <button
         v-else
-        class="fbtn fbtn--primary"
+        class="fbtn fbtn-primary"
         type="button"
         data-action="wizard-submit"
         :disabled="submitting"
@@ -186,9 +188,10 @@ import AgentMCPDrawer from './AgentMCPDrawer.vue'
 import AgentKBDrawer from './AgentKBDrawer.vue'
 import AgentToolPolicyDrawer from './AgentToolPolicyDrawer.vue'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/item-edit-form.css'
 
 const props = defineProps<{
-  /** Harness preselected from the "创建智能体" row button. */
+  /** 智能体执行器 preselected from the "创建专家" row button. */
   harnessId?: string
 }>()
 
@@ -479,85 +482,123 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 抽屉正文：BottomSheet 的 body 没有内边距（见 BottomSheet），这里自己补，
+   与 AgentSystemPromptDrawer 同一档留白。 */
 .create-agent-wizard {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-7);
 }
 
 .create-agent-wizard__steps {
   display: flex;
-  gap: 12px;
-  font-size: 12px;
+  gap: var(--space-6);
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
 
 .create-agent-wizard__step--active {
   color: var(--text-primary);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 
 .create-agent-wizard__step--done {
-  color: var(--accent);
+  color: var(--accent-color);
 }
 
 .create-agent-wizard__body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-4);
 }
 
+/* 智能体执行器选择行：和设置里的行同一套几何（铺满、发丝分隔、hover 混色）。 */
 .create-agent-wizard__harness {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  gap: var(--space-6);
+  min-height: calc(38 * var(--dp));
+  padding: var(--space-4) var(--space-7);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
+@media (hover: hover) {
+  .create-agent-wizard__harness:hover {
+    background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
+  }
+}
+
 .create-agent-wizard__harness--selected {
-  border-color: var(--accent);
-  background: var(--bg-hover);
+  border-color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 8%, transparent);
 }
 
 .create-agent-wizard__harness--disabled {
-  opacity: 0.5;
+  opacity: var(--opacity-muted);
   cursor: not-allowed;
 }
 
 .create-agent-wizard__harness-text {
   display: flex;
   flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .create-agent-wizard__harness-name {
-  font-weight: 500;
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
 }
 
 .create-agent-wizard__harness-vendor {
-  font-size: 12px;
-  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
 }
 
-.create-agent-wizard__field {
+.create-agent-wizard__empty {
+  padding: calc(24 * var(--dp)) var(--space-7);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--font-size-lg);
+}
+
+.create-agent-wizard__advanced-hint {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  line-height: var(--line-height-normal);
+}
+
+.create-agent-wizard__advanced-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
 }
 
 .create-agent-wizard__advanced-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  font-size: 13px;
+  gap: var(--space-6);
+  min-height: calc(38 * var(--dp));
+  padding: var(--space-4) 0;
+  position: relative;
+}
+
+.create-agent-wizard__advanced-row:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 0.5px;
+  background: var(--border-color);
 }
 
 .create-agent-wizard__advanced-label {
   flex: 0 0 auto;
+  font-size: var(--font-size-md);
   color: var(--text-primary);
 }
 
@@ -565,17 +606,19 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-sm);
 }
 
 .create-agent-wizard__error {
-  color: var(--danger);
-  font-size: 12px;
+  color: var(--color-red);
+  font-size: var(--font-size-sm);
 }
 
+/* Footer action row: right-aligned, cancel on the left, confirm on the right
+   (design-guide §按钮 — form footers). */
 .create-agent-wizard__actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-4);
 }
 </style>

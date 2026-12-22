@@ -54,6 +54,7 @@ import { useSettingsNavigation, consumePendingSettingsCategory, pendingSettingsC
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import '@/assets/modal-footer-btn.css'
 import { useAgents } from '@/composables/useAgents'
+import { useHarnesses } from '@/composables/useHarnesses'
 import { useDialog } from '@/composables/useDialog'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 import { isSubPageRoute, getSubPageTitleKey, serverFieldToLabelKey } from './settingsFieldMap'
@@ -180,7 +181,7 @@ useFeatureBackHandler(
 function labelForCategory(cat: string): string {
   // For agent detail pages (agents:{id}), show the agent name as title. The
   // fallback must NOT be the parent's label: it would render
-  // 设置 › 智能体 › 智能体, and the name is also unknown while the list is
+  // 设置 › 专家 › 专家, and the name is also unknown while the list is
   // still loading (or when the agent was deleted). Mirrors project:<id>, whose
   // crumb reads 项目详情 under 项目.
   if (cat.startsWith('agents:')) {
@@ -194,6 +195,13 @@ function labelForCategory(cat: string): string {
   // 设置 › Claude › Claude.
   if (cat.startsWith('agentSessions:')) {
     return t('settings.items.agentSessionsTitle')
+  }
+  // Harness detail (harnesses:<id>): the harness name as the crumb, same rule
+  // as agents:<id> — fall back to the fixed label while the list is loading.
+  if (cat.startsWith('harnesses:')) {
+    const { harnesses } = useHarnesses()
+    const harness = harnesses.value.find(h => h.id === cat.slice('harnesses:'.length))
+    return harness?.name || t('settings.items.harnessDetailTitle')
   }
   // For sub-page routes (colon-separated, except agents), use data-driven title lookup
   if (isSubPageRoute(cat)) {
@@ -229,7 +237,7 @@ function labelForCategory(cat: string): string {
  * level in between is missing.
  */
 function routeChain(categoryId: string): string[] {
-  // A sub-page of an agent needs THREE levels: 设置 › 智能体 › <名字> › 会话.
+  // A sub-page of an agent needs THREE levels: 设置 › 专家 › <名字> › 会话.
   // Its id carries the agent id, so the middle level is `agents:<id>`.
   if (categoryId.startsWith('agentSessions:')) {
     return ['agents', 'agents:' + categoryId.slice('agentSessions:'.length), categoryId]
@@ -408,7 +416,7 @@ const pageEl = ref<HTMLElement | null>(null)
 // whatever happened to be open: the trail is replaced (truncate to the root,
 // then push) so the breadcrumb reads 设置 › 关于 rather than
 // 设置 › 外观 › 关于. A detail route also pushes its parent list (see
-// routeChain) so 设置 › 智能体 › <名称> keeps the intermediate level that the
+// routeChain) so 设置 › 专家 › <名称> keeps the intermediate level that the
 // in-tab path would have created. The request is consumed up front so a
 // rejected deep-link (user cancels the unsaved-changes confirm) is dropped
 // instead of lingering for the next activation.

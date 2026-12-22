@@ -1,9 +1,8 @@
 import { describe, expect, it, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { ref, reactive, nextTick, defineComponent, computed, type Component } from 'vue'
+import { ref, reactive, nextTick, defineComponent, type Component } from 'vue'
 import { categoryItems, type ItemSpec } from '@/components/settings/settingsFieldMap'
-import { TAB_PANEL_SCOPE } from '@/composables/tabPanelScope'
 
 // Imported lazily (in beforeAll) rather than statically: the settings module
 // graph now reaches modules that call `useSettingsConfig()` at MODULE level
@@ -229,13 +228,13 @@ const i18n = createI18n({
       common: { ok: '确定' },
       settings: {
         needsRestart: '需重启',
-        categories: { chat: '聊天', agents: '智能体', appearance: '外观', tts: '语音', portForward: '端口映射', push: '推送', terminal: '终端', rag: 'RAG', project: '项目', files: '文件', about: '关于', android: 'Android', security: '安全', basic: '其他' },
+        categories: { chat: '聊天', agents: '专家', appearance: '外观', tts: '语音', portForward: '端口映射', push: '推送', terminal: '终端', rag: 'RAG', project: '项目', files: '文件', about: '关于', android: 'Android', security: '安全', basic: '其他' },
         // Only the interpolation key: the banner's title is asserted as a raw
         // key below (this fixture carries no copy), but the query itself must
         // render, so its wrapper has to resolve.
         search: { filteredQuery: '「{query}」' },
         items: {
-          defaultAgent: '默认智能体',
+          defaultAgent: '默认专家',
           preventScreenLock: '输出期间不锁屏',
           preventScreenLockDesc: 'AI 输出期间抑制屏幕休眠',
           swipeSession: '滑动切换会话',
@@ -1218,7 +1217,7 @@ describe('SettingsCategory', () => {
       expect(wrapper.findComponent({ name: 'SettingsAgentsIndex' }).exists()).toBe(true)
     })
 
-    it('renders SettingsAgentDetail when categoryId starts with agents:', async () => {
+    it('renders SettingsAgentDetail as a drill-down page for agents:', async () => {
       const wrapper = mount(SettingsCategory, {
         props: { categoryId: 'agents:test-agent' },
         global: {
@@ -1231,6 +1230,9 @@ describe('SettingsCategory', () => {
       })
       await wrapper.vm.$nextTick()
       expect(wrapper.findComponent({ name: 'SettingsAgentDetail' }).exists()).toBe(true)
+      // 下钻页，不是抽屉：列表页不再垫在下面。
+      expect(wrapper.findComponent({ name: 'SettingsAgentsIndex' }).exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'BottomSheet' }).exists()).toBe(false)
     })
 
     it('emits deleted agents when SettingsAgentDetail emits deleted', async () => {
@@ -1260,8 +1262,6 @@ describe('SettingsCategory', () => {
         global: {
           plugins: [i18n],
           stubs: {
-            BottomSheet: DrawerStub,
-            SettingsAgentsIndex: true,
             SettingsAgentDetail: { template: '<div data-test="agent-detail" @click="$emit(\'navigateReplace\', \'agents:copy\')"></div>' },
           },
         },
@@ -1273,83 +1273,55 @@ describe('SettingsCategory', () => {
       expect(wrapper.emitted('navigateReplace')![0]).toEqual(['agents:copy'])
     })
 
-    it('wraps agent detail in a drawer over the agent list', async () => {
-      mockLoadAgents.mockResolvedValue(undefined)
+    it('forwards back from SettingsAgentDetail (stale-reference fallback)', async () => {
       const wrapper = mount(SettingsCategory, {
-        props: { categoryId: 'agents:codebuddy' },
+        props: { categoryId: 'agents:test-agent' },
         global: {
           plugins: [i18n],
           stubs: {
-            BottomSheet: DrawerStub,
-            SettingsAgentsIndex: { template: '<div data-test="agents-list" />' },
-            SettingsAgentDetail: { props: ['agentId'], template: '<div data-test="agent-detail" />' },
+            SettingsAgentDetail: { template: '<div data-test="agent-detail" @click="$emit(\'back\')"></div>' },
           },
         },
       })
-      await flushPromises()
-      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
-      expect(wrapper.find('[data-test="agents-list"]').exists()).toBe(true)
-      expect(wrapper.find('[data-test="agent-detail"]').exists()).toBe(true)
-      expect(drawer.props('open')).toBe(true)
-      expect(drawer.props('title')).toBe('CodeBuddy')
-      expect(drawer.props('auto')).toBe(true)
-      expect(drawer.props('maximized')).toBe(true)
+      await wrapper.vm.$nextTick()
+      await wrapper.find('[data-test="agent-detail"]').trigger('click')
 
-      await drawer.vm.$emit('close')
-      expect(wrapper.emitted('dismiss')).toBeTruthy()
+      // A POP to the agent list, not a push of another page.
+      expect(wrapper.emitted('back')).toBeTruthy()
+      expect(wrapper.emitted('back')![0]).toEqual(['agents'])
     })
 
-    it('hides the detail drawer instead of popping its route when the tab goes inactive', async () => {
-      const active = ref(true)
-      const wrapper = mount(SettingsCategory, {
-        props: { categoryId: 'agents:codebuddy' },
-        global: {
-          plugins: [i18n],
-          provide: {
-            [TAB_PANEL_SCOPE]: { tabId: 'settings', active: computed(() => active.value) },
-          },
-          stubs: {
-            BottomSheet: DrawerStub,
-            SettingsAgentsIndex: { template: '<div />' },
-            SettingsAgentDetail: { props: ['agentId'], template: '<div />' },
-          },
-        },
-      })
-      await flushPromises()
-      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
-      expect(drawer.props('open')).toBe(true)
-
-      active.value = false
-      await nextTick()
-      expect(drawer.props('open')).toBe(false)
-      expect(wrapper.emitted('dismiss')).toBeFalsy()
-
-      active.value = true
-      await nextTick()
-      expect(drawer.props('open')).toBe(true)
-    })
-
-    it('wraps agent sessions in a wide drawer over the agent list', async () => {
+    it('renders SettingsAgentSessions as a drill-down page', async () => {
       const wrapper = mount(SettingsCategory, {
         props: { categoryId: 'agentSessions:codebuddy' },
         global: {
           plugins: [i18n],
           stubs: {
-            BottomSheet: DrawerStub,
-            SettingsAgentsIndex: { template: '<div data-test="agents-list" />' },
+            SettingsAgentsIndex: true,
             SettingsAgentSessions: { props: ['agentId'], template: '<div data-test="agent-sessions" />' },
           },
         },
       })
       await flushPromises()
-      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
       expect(wrapper.find('[data-test="agent-sessions"]').exists()).toBe(true)
-      expect(drawer.props('open')).toBe(true)
-      expect(drawer.props('size')).toBe('wide')
-      expect(drawer.props('auto')).toBe(true)
-      expect(drawer.props('maximized')).toBe(true)
-      await drawer.vm.$emit('close')
-      expect(wrapper.emitted('dismiss')).toBeTruthy()
+      expect(wrapper.findComponent({ name: 'BottomSheet' }).exists()).toBe(false)
+    })
+
+    it('renders HarnessDetailPage as a drill-down page for harnesses:', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'harnesses:claude' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            SettingsHarnessesIndex: true,
+            HarnessDetailPage: { props: ['harnessId'], template: '<div data-test="harness-detail" />' },
+          },
+        },
+      })
+      await flushPromises()
+      expect(wrapper.find('[data-test="harness-detail"]').exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'SettingsHarnessesIndex' }).exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'BottomSheet' }).exists()).toBe(false)
     })
 
     it('wraps project detail in a drawer over the project list', async () => {
