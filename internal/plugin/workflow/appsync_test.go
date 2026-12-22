@@ -240,3 +240,48 @@ func TestSummariesForManifest(t *testing.T) {
 	require.Equal(t, "周报整理", got[0].Name)
 	require.Empty(t, SummariesFor(nil))
 }
+
+// An app-owned workflow is global (project_id=0) and must be RUNNABLE from any
+// project — loadOwnedWorkflow already allows that, but CreateRun kept the plain
+// "belongs to another project" check and returned 403, so an app workflow could
+// never actually run (found in the browser walkthrough: installing an app with
+// a workflow listed it and let you open it, but Run always failed).
+func TestCreateRun_AppWorkflowRunsInAnyProject(t *testing.T) {
+	useRouteFixtureDB(t)
+	// CreateRun 要建一条运行会话（chat_sessions），夹具库默认没有这张表。
+	_, err := store.WriteExec(`CREATE TABLE IF NOT EXISTS chat_sessions (
+		id TEXT PRIMARY KEY,
+		project_id INTEGER NOT NULL,
+		backend TEXT NOT NULL,
+		title TEXT NOT NULL,
+		agent_id TEXT DEFAULT '',
+		agent_source TEXT DEFAULT '',
+		model TEXT DEFAULT '',
+		session_type TEXT NOT NULL DEFAULT 'chat',
+		archived INTEGER NOT NULL DEFAULT 0,
+		title_source TEXT NOT NULL DEFAULT '',
+		external_session_id TEXT NOT NULL DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`)
+	require.NoError(t, err)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	// 一张只含 script 节点的图（不需要真实专家，测试库里没有 agent 集合）。
+	appsDir := t.TempDir()
+	reg := writeApp(t, appsDir, "demo-app", `{"version":1,"nodes":[
+		{"id":"n1","type":"script","name":"存","x":40,"y":60,"scriptLanguage":"shell","script":"echo done"}
+	],"edges":[]}`)
+	require.NoError(t, SyncApp(reg, "demo-app"))
+
+	run, err := CreateRun(StartParams{
+		WorkflowID:  "app.demo-app.weekly",
+		ProjectPath: project,
+		Input:       "",
+	})
+	require.NoError(t, err, "an app workflow must be runnable in any project")
+	require.Equal(t, projectID, run.ProjectID, "the RUN belongs to the calling project")
+	require.Equal(t, "app.demo-app.weekly", run.WorkflowID)
+}

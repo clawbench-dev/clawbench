@@ -85,7 +85,10 @@ func CreateRun(p StartParams) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	if wf.ProjectID != projectID {
+	// 应用自带的工作流是全局的（project_id=0），哪个项目都能运行——与
+	// routes.go loadOwnedWorkflow 的读取口径一致。漏掉这个例外时，
+	// 应用工作流在运行接口永远 403（实测发现）。
+	if wf.ProjectID != projectID && wf.SourceApp == "" {
 		return nil, &GraphError{Status: 403, Msg: "workflow belongs to another project"}
 	}
 
