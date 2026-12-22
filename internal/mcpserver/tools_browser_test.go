@@ -185,6 +185,57 @@ func TestBrowserToolsPropagateGatewayError(t *testing.T) {
 	require.Contains(t, string(body), "409")
 }
 
+// TestBrowserNavigateLoopbackFailureExplainsClientMachine 钉住「回环地址失败
+// 要补一句为什么」：模型拿 browser_* 去验证自己写的页面（服务端 127.0.0.1）
+// 时，原始报错只有连接失败，它看不出是客户端机器不对，会反复重试。
+func TestBrowserNavigateLoopbackFailureExplainsClientMachine(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"net::ERR_CONNECTION_REFUSED"}`, http.StatusConflict)
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
+	session := connectBrowser(t, NewGateway(srv.URL, dir, "", ""))
+
+	for _, u := range []string{"http://127.0.0.1:3000/", "http://localhost:5173/", "http://[::1]:8080/"} {
+		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "browser_navigate",
+			Arguments: map[string]any{"url": u},
+		})
+		require.NoError(t, err, u)
+		require.True(t, res.IsError, u)
+		body, _ := json.Marshal(res.Content)
+		require.Contains(t, string(body), "ERR_CONNECTION_REFUSED", u)
+		require.Contains(t, string(body), "用户客户端", u)
+		require.Contains(t, string(body), "Playwright", u)
+	}
+
+	// 非回环地址不补提示：那与「浏览器在客户端」无关，原样转达。
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "browser_navigate",
+		Arguments: map[string]any{"url": "https://example.com/"},
+	})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	body, _ := json.Marshal(res.Content)
+	require.Contains(t, string(body), "ERR_CONNECTION_REFUSED")
+	require.NotContains(t, string(body), "用户客户端")
+}
+
+// TestBrowserNavigateDescriptionSteersVerificationAway 钉住 browser_navigate
+// 的描述说清「给用户看」而不是「验证你写的页面」。
+func TestBrowserNavigateDescriptionSteersVerificationAway(t *testing.T) {
+	var desc string
+	for _, d := range collectAll() {
+		if d.tool.Name == "browser_navigate" {
+			desc = d.tool.Description
+		}
+	}
+	require.Contains(t, desc, "SHOW a page to the user")
+	require.Contains(t, desc, "Playwright")
+	require.Contains(t, desc, "port mapping")
+}
+
 // TestBrowserClientToolsHitTheirOwnEndpoints 两个多客户端工具走的是各自的
 // 接口（不是 /api/browser/exec）：列设备是 GET /api/browser/clients，选设备是
 // POST /api/browser/select 带 client 参数。

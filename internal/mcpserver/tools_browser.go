@@ -3,6 +3,10 @@ package mcpserver
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
+	"net"
+	"net/url"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -114,6 +118,35 @@ func browserExec(ctx context.Context, gw *Gateway, name string, args any) (brows
 	return out, err
 }
 
+// browserNavigateError 给 browser_navigate 的失败补一句原因提示。
+//
+// 模型常拿这套工具去「验证自己刚写的页面」：开的是服务端本机地址
+// （127.0.0.1 / localhost），可浏览器在用户客户端里跑，那个地址是用户这台
+// 机器的，打不开。原始报错只有 ERR_CONNECTION_REFUSED，模型看不出是这么
+// 回事，会反复重试。这里只在回环地址失败时补一句，别的情况原样返回。
+func browserNavigateError(rawURL string, err error) error {
+	if err == nil || !isLoopbackURL(rawURL) {
+		return err
+	}
+	return fmt.Errorf("%w（提示：%s 是用户客户端那台机器的本机地址，不是服务端。"+
+		"要验证服务端上的页面，请改用 Playwright 这类跑在服务端的无头浏览器 MCP；"+
+		"若确实要让用户看到这个页面，先在端口映射面板建一条映射再用映射后的端口）", err, rawURL)
+}
+
+// isLoopbackURL 报告网址的主机是不是回环地址（127.0.0.0/8、::1、localhost）。
+func isLoopbackURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // browserClients 列出当前可用的客户端（browser_clients）。
 func browserClients(ctx context.Context, gw *Gateway) (browserExecResponse, error) {
 	var out browserExecResponse
@@ -169,7 +202,12 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "browser_navigate",
 		Description: "Open a URL in the user's browser tab and return the page snapshot. " +
-			"The browser runs in the user's client; if the target client has no Browser tab open the server " +
+			"Use this to SHOW a page to the user in their own browser, not to verify a page you are " +
+			"developing: the browser runs in the user's client, so a page served on the server is not " +
+			"reachable from here without a port mapping — to check layout, click through a flow or take a " +
+			"screenshot of a page you are building, use a headless browser MCP (Playwright, agent-browser) " +
+			"which runs on the server and reaches 127.0.0.1 directly. " +
+			"If the target client has no Browser tab open the server " +
 			"asks it to open one automatically (so the user sees the page). Which client is the target: " +
 			"the one browser_use_client picked for this conversation, or the only connected one. It only " +
 			"fails when no client is connected at all. Only http and https are allowed. " +
@@ -179,7 +217,7 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserNavigateArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "navigate", map[string]any{"url": args.URL})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, browserNavigateError(args.URL, err)
 		}
 		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err

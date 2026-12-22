@@ -148,6 +148,20 @@ func TestBuildCommonPrompt_MediaEmbedRules(t *testing.T) {
 	assert.NotContains(t, prompt, "No absolute paths")
 }
 
+// The shared prompt must tell every agent what the client-side browser tools are
+// for and where to verify a page instead: browser_* drives the user's own
+// browser (127.0.0.1 there is the user's machine), so verifying a page under
+// development belongs to a server-side headless browser MCP (Playwright).
+func TestBuildCommonPrompt_BrowserToolsRule(t *testing.T) {
+	prompt := BuildCommonPrompt()
+	assert.Contains(t, prompt, "## Browser Tools")
+	assert.Contains(t, prompt, "browser_*")
+	assert.Contains(t, prompt, "USER's client")
+	assert.Contains(t, prompt, "Playwright")
+	assert.Contains(t, prompt, "port mapping")
+	assert.Contains(t, prompt, "do NOT use", "the rule must forbid browser_* for verifying a page")
+}
+
 // The built-in agent has to be told to settle things itself before it asks.
 //
 // The shared prefix already pushes hard the other way ("anything that expects a

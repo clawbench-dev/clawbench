@@ -936,6 +936,12 @@ An ask card is NOT a tool call: write the block above in your reply. Never call 
 
 Exception: pure informational statements needing zero user response may be plain text.
 
+## Browser Tools
+
+The built-in «browser_*» tools drive the browser tab inside the USER's client (their desktop or phone) so they can watch what you do. That browser runs on the user's machine, so «127.0.0.1» / «localhost» there means the user's computer, not the server. Use «browser_*» only when the goal is to show a page to the user or operate a page on their side.
+
+To verify a page you are developing (check layout, click through a flow, take a screenshot), do NOT use «browser_*»: use a headless browser MCP that runs on the server (Playwright, agent-browser), which reaches the server's «127.0.0.1» directly. If the user really wants to see a server-local page in their own browser, first add a port mapping in the port mapping panel and open the mapped local port — «browser_*» never maps ports automatically.
+
 ## Media Generation
 
 When you produce a media file (image / audio / video):
