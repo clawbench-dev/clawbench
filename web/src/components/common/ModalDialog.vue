@@ -1,11 +1,11 @@
 <template>
-  <Teleport to="body">
+  <Teleport :to="teleportTarget">
     <div
       v-if="everOpened"
       v-show="dialogOpen || leaving"
       ref="overlayRef"
       class="modal-overlay"
-      :class="{ 'modal-leaving': leaving }"
+      :class="{ 'modal-leaving': leaving, 'modal-overlay--scoped': scoped }"
       :style="{ zIndex }"
       tabindex="-1"
       @click.self="handleClose"
@@ -57,6 +57,7 @@ import i18n from '@/i18n'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { pushEscapeLayer } from '@/utils/escapeStack'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
+import { isOverlayScopeAttached, useOverlayScope } from '@/composables/overlayScope'
 import '@/assets/modal-card.css'
 import '@/assets/modal-footer-btn.css'
 
@@ -65,6 +66,13 @@ const props = defineProps({
   title: { type: String, default: '' },
   zIndex: { type: Number, default: 2100 },
   fullHeight: { type: Boolean, default: false },
+  /**
+   * Explicit overlay scope target:
+   *   undefined — use the nearest overlay scope (TabPanel / right pane);
+   *   null      — force global (body);
+   *   element   — mount the overlay inside that element.
+   */
+  scopeTarget: { type: Object, default: undefined },
   /**
    * Width tier. There are exactly two, and both live in css/variables.css as
    * `--modal-width-narrow` / `--modal-width-wide`; this prop only selects one
@@ -84,6 +92,15 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const closeLabel = computed(() => i18n.global.t('common.close'))
+
+const overlayScope = useOverlayScope()
+const scopedTarget = computed(() => {
+  const explicit = props.scopeTarget
+  const el = explicit !== undefined ? explicit : overlayScope?.target.value ?? null
+  return isOverlayScopeAttached(el) ? el : null
+})
+const scoped = computed(() => !!scopedTarget.value)
+const teleportTarget = computed(() => scopedTarget.value ?? 'body')
 
 const { active: panelActive } = useTabPanelScope()
 // Teleported dialog inside a v-show tab panel: hide/close when the panel is

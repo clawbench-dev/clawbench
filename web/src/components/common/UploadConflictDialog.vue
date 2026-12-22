@@ -1,6 +1,7 @@
 <template>
   <ModalDialog
     :open="state.visible"
+    :scope-target="state.scopeTarget"
     :title="t('upload.conflict.title')"
     size="narrow"
     @close="resolveUploadConflict('cancel')"

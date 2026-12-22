@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { getLastOverlayScopeTarget } from '@/composables/overlayScope'
 
 /**
  * The name-collision prompt shown before a drop/paste upload lands on top of
@@ -36,9 +37,11 @@ export interface UploadConflictItem {
 interface UploadConflictState {
   visible: boolean
   conflicts: UploadConflictItem[]
+  /** Panel/column the triggering upload came from; null = global. */
+  scopeTarget?: HTMLElement | null
 }
 
-const state = ref<UploadConflictState>({ visible: false, conflicts: [] })
+const state = ref<UploadConflictState>({ visible: false, conflicts: [], scopeTarget: null })
 
 let pending: ((choice: UploadConflictChoice) => void) | null = null
 
@@ -57,7 +60,7 @@ export function askUploadConflict(conflicts: UploadConflictItem[]): Promise<Uplo
   pending = null
   previous?.('cancel')
 
-  state.value = { visible: true, conflicts }
+  state.value = { visible: true, conflicts, scopeTarget: getLastOverlayScopeTarget() }
   return new Promise<UploadConflictChoice>((resolve) => {
     pending = resolve
   })
@@ -67,7 +70,7 @@ export function askUploadConflict(conflicts: UploadConflictItem[]): Promise<Uplo
 export function resolveUploadConflict(choice: UploadConflictChoice): void {
   const resolve = pending
   pending = null
-  state.value = { visible: false, conflicts: [] }
+  state.value = { visible: false, conflicts: [], scopeTarget: null }
   resolve?.(choice)
 }
 
@@ -78,5 +81,5 @@ export function useUploadConflict() {
 /** Test-only: drop any pending prompt without settling it. */
 export function _resetUploadConflict(): void {
   pending = null
-  state.value = { visible: false, conflicts: [] }
+  state.value = { visible: false, conflicts: [], scopeTarget: null }
 }

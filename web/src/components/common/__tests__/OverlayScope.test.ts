@@ -1,0 +1,276 @@
+import { describe, expect, it, vi, afterEach } from 'vitest'
+import { mount, VueWrapper } from '@vue/test-utils'
+import { defineComponent, h, nextTick, ref } from 'vue'
+import { createI18n } from 'vue-i18n'
+import TabPanel from '@/components/common/TabPanel.vue'
+import ModalDialog from '@/components/common/ModalDialog.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
+import OverlayScopeProvider from '@/components/common/OverlayScopeProvider.vue'
+import DialogOverlay from '@/components/common/DialogOverlay.vue'
+import { useDialog } from '@/composables/useDialog'
+import {
+  _resetOverlayScopeTrackerForTest,
+  getLastOverlayScopeTarget,
+  installOverlayScopeTracker,
+} from '@/composables/overlayScope'
+import { askUploadConflict, resolveUploadConflict, useUploadConflict, _resetUploadConflict } from '@/composables/useUploadConflict'
+import { _resetHandlers } from '@/composables/useBackHandler'
+import { resetEscapeLayersForTest } from '@/utils/escapeStack'
+
+vi.mock('@/utils/appLog', () => ({
+  appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
+}))
+
+const wideState = { isWideScreen: ref(false) }
+vi.mock('@/composables/useWideScreenLayout', () => ({
+  getWideScreenState: () => wideState,
+}))
+
+let wrapper: VueWrapper<any> | null = null
+
+afterEach(() => {
+  wrapper?.unmount()
+  wrapper = null
+  document.body.querySelectorAll('.modal-overlay, .bs-overlay, .dlg-overlay').forEach((el) => el.remove())
+  document.body.querySelectorAll('[data-test-scope]').forEach((el) => el.remove())
+  const { state, resolve } = useDialog()
+  if (state.value.visible) resolve(null)
+  _resetHandlers()
+  resetEscapeLayersForTest()
+  _resetOverlayScopeTrackerForTest()
+  _resetUploadConflict()
+})
+
+function mountTabWith(overlay: any, props: Record<string, unknown> = {}) {
+  const Host = defineComponent({
+    render() {
+      return h(TabPanel, { tabId: 'settings', activeTab: 'settings' }, () => [overlay])
+    },
+  })
+  return mount(Host, { attachTo: document.body })
+}
+
+describe('overlay scope — shells follow their panel', () => {
+  it('mounts ModalDialog inside the TabPanel and marks it scoped', async () => {
+    wrapper = mountTabWith(h(ModalDialog, { open: true, title: 'T' }, () => 'body'))
+    await nextTick()
+    await nextTick()
+
+    const panel = wrapper.find('.tab-panel').element
+    const overlay = document.body.querySelector('.modal-overlay') as HTMLElement | null
+    expect(overlay).toBeTruthy()
+    expect(overlay!.parentElement).toBe(panel)
+    expect(overlay!.classList.contains('modal-overlay--scoped')).toBe(true)
+  })
+
+  it('mounts BottomSheet inside the TabPanel and marks it scoped', async () => {
+    wrapper = mountTabWith(h(BottomSheet, { open: true, title: 'T' }, () => 'body'))
+    await nextTick()
+    await nextTick()
+
+    const panel = wrapper.find('.tab-panel').element
+    const overlay = document.body.querySelector('.bs-overlay') as HTMLElement | null
+    expect(overlay).toBeTruthy()
+    expect(overlay!.parentElement).toBe(panel)
+    expect(overlay!.classList.contains('bs-overlay--scoped')).toBe(true)
+  })
+
+  it('leaves overlays outside any scope global (body, no scoped class)', async () => {
+    wrapper = mount(defineComponent({
+      render() {
+        return h('div', [
+          h(ModalDialog, { open: true, title: 'T' }, () => 'body'),
+          h(BottomSheet, { open: true, title: 'T' }, () => 'body'),
+        ])
+      },
+    }), { attachTo: document.body })
+    await nextTick()
+    await nextTick()
+
+    const modal = document.body.querySelector('.modal-overlay') as HTMLElement | null
+    const sheet = document.body.querySelector('.bs-overlay') as HTMLElement | null
+    expect(modal).toBeTruthy()
+    expect(sheet).toBeTruthy()
+    expect(modal!.parentElement).toBe(document.body)
+    expect(sheet!.parentElement).toBe(document.body)
+    expect(modal!.classList.contains('modal-overlay--scoped')).toBe(false)
+    expect(sheet!.classList.contains('bs-overlay--scoped')).toBe(false)
+  })
+
+  it('explicit scopeTarget overrides the injected scope, null forces global', async () => {
+    const external = document.createElement('div')
+    external.dataset.testScope = 'external'
+    document.body.appendChild(external)
+
+    wrapper = mountTabWith(h(ModalDialog, { open: true, scopeTarget: external }, () => 'body'))
+    await nextTick()
+    await nextTick()
+    const scoped = document.body.querySelector('.modal-overlay') as HTMLElement | null
+    expect(scoped!.parentElement).toBe(external)
+    expect(scoped!.classList.contains('modal-overlay--scoped')).toBe(true)
+    wrapper.unmount()
+    document.body.querySelectorAll('.modal-overlay').forEach((el) => el.remove())
+
+    wrapper = mountTabWith(h(ModalDialog, { open: true, scopeTarget: null }, () => 'body'))
+    await nextTick()
+    await nextTick()
+    const global = document.body.querySelector('.modal-overlay') as HTMLElement | null
+    expect(global!.parentElement).toBe(document.body)
+    expect(global!.classList.contains('modal-overlay--scoped')).toBe(false)
+  })
+
+  it('lets a TabPanel with overlayScope=false inherit the outer scope (chat pane pattern)', async () => {
+    const target = document.createElement('div')
+    target.dataset.testScope = 'right-pane'
+    document.body.appendChild(target)
+
+    wrapper = mount(OverlayScopeProvider, {
+      props: { target },
+      slots: {
+        default: () => h(TabPanel, { tabId: 'chat', activeTab: 'chat', overlayScope: false }, () => [
+          h(ModalDialog, { open: true }, () => 'body'),
+        ]),
+      },
+      attachTo: document.body,
+    })
+    await nextTick()
+    await nextTick()
+    const overlay = document.body.querySelector('.modal-overlay') as HTMLElement | null
+    expect(overlay).toBeTruthy()
+    expect(overlay!.parentElement).toBe(target)
+    expect(overlay!.classList.contains('modal-overlay--scoped')).toBe(true)
+  })
+
+  it('OverlayScopeProvider supplies a target element to descendants', async () => {
+    const target = document.createElement('div')
+    target.dataset.testScope = 'provider'
+    document.body.appendChild(target)
+
+    wrapper = mount(OverlayScopeProvider, {
+      props: { target },
+      slots: { default: () => h(ModalDialog, { open: true }, () => 'body') },
+      attachTo: document.body,
+    })
+    await nextTick()
+    await nextTick()
+    const overlay = document.body.querySelector('.modal-overlay') as HTMLElement | null
+    expect(overlay!.parentElement).toBe(target)
+    expect(overlay!.classList.contains('modal-overlay--scoped')).toBe(true)
+  })
+})
+
+describe('overlay scope — DialogOverlay follows useDialog caller scope', () => {
+  function i18nPlugin() {
+    return createI18n({ legacy: false, locale: 'en', messages: { en: {} } })
+  }
+
+  it('scopes a confirm dialog opened from a component inside TabPanel', async () => {
+    const Inner = defineComponent({
+      setup() {
+        const dlg = useDialog()
+        return () => h('button', { class: 'open-dlg', onClick: () => { void dlg.confirm('Sure?') } }, 'go')
+      },
+    })
+    const Host = defineComponent({
+      render() {
+        return h(TabPanel, { tabId: 'settings', activeTab: 'settings' }, () => [h(Inner)])
+      },
+    })
+    wrapper = mount(Host, { attachTo: document.body })
+    const dialogHost = mount(DialogOverlay, {
+      attachTo: document.body,
+      global: { plugins: [i18nPlugin()] },
+    })
+    await nextTick()
+    await wrapper.find('.open-dlg').trigger('click')
+    await nextTick()
+    await nextTick()
+
+    const panel = wrapper.find('.tab-panel').element
+    const overlay = document.body.querySelector('.dlg-overlay') as HTMLElement | null
+    expect(overlay).toBeTruthy()
+    expect(panel.contains(overlay)).toBe(true)
+    expect(overlay!.closest('[data-overlay-scope]')).toBe(panel)
+    expect(overlay!.classList.contains('dlg-overlay--scoped')).toBe(true)
+    dialogHost.unmount()
+  })
+
+  it('keeps a confirm dialog opened outside any scope global', async () => {
+    const Inner = defineComponent({
+      setup() {
+        const dlg = useDialog()
+        return () => h('button', { class: 'open-dlg', onClick: () => { void dlg.confirm('Sure?') } }, 'go')
+      },
+    })
+    wrapper = mount(Inner, { attachTo: document.body })
+    const dialogHost = mount(DialogOverlay, {
+      attachTo: document.body,
+      global: { plugins: [i18nPlugin()] },
+    })
+    await wrapper.find('.open-dlg').trigger('click')
+    await nextTick()
+    await nextTick()
+
+    const overlay = document.body.querySelector('.dlg-overlay') as HTMLElement | null
+    expect(overlay).toBeTruthy()
+    expect(overlay!.closest('[data-overlay-scope]')).toBeNull()
+    expect(overlay!.classList.contains('dlg-overlay--scoped')).toBe(false)
+    dialogHost.unmount()
+  })
+})
+
+describe('overlay scope — interaction tracker for root singletons', () => {
+  it('remembers a panel interaction, keeps it across teleported menus, clears on global surfaces', () => {
+    installOverlayScopeTracker()
+    const scope = document.createElement('div')
+    scope.dataset.overlayScope = ''
+    scope.dataset.testScope = 'tracker'
+    const inside = document.createElement('button')
+    scope.appendChild(inside)
+    document.body.appendChild(scope)
+
+    const menu = document.createElement('div')
+    menu.className = 'popup-menu'
+    menu.dataset.testScope = 'menu'
+    document.body.appendChild(menu)
+
+    const header = document.createElement('header')
+    header.className = 'header'
+    header.dataset.testScope = 'header'
+    document.body.appendChild(header)
+
+    inside.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(getLastOverlayScopeTarget()).toBe(scope)
+
+    menu.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(getLastOverlayScopeTarget()).toBe(scope)
+
+    header.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(getLastOverlayScopeTarget()).toBeNull()
+
+    // A hidden panel (v-show) is not picked up again.
+    scope.style.display = 'none'
+    inside.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(getLastOverlayScopeTarget()).toBeNull()
+  })
+
+  it('root upload-conflict prompt records the last interaction scope', async () => {
+    installOverlayScopeTracker()
+    const scope = document.createElement('div')
+    scope.dataset.overlayScope = ''
+    scope.dataset.testScope = 'upload'
+    const button = document.createElement('button')
+    scope.appendChild(button)
+    document.body.appendChild(scope)
+
+    button.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    const answer = askUploadConflict([{ name: 'a.txt', relpath: '', path: 'a.txt' }])
+    expect(useDialogStateOfUploadConflict().scopeTarget).toBe(scope)
+    resolveUploadConflict('cancel')
+    await answer
+  })
+})
+
+function useDialogStateOfUploadConflict() {
+  return useUploadConflict().state.value
+}

@@ -1,11 +1,11 @@
 <template>
-  <Teleport to="body">
+  <Teleport :to="teleportTarget">
     <div
       v-if="everOpened"
       v-show="sheetOpen || leaving"
       ref="overlayRef"
       class="bs-overlay"
-      :class="[{ 'bs-leaving': leaving, 'bs-instant': instant, 'bs-transparent-overlay': transparentOverlay, 'bs-overlay-fullscreen': fullscreen, 'bs-overlay-wide-auto': isWideScreen }, $attrs.class]"
+      :class="[{ 'bs-leaving': leaving, 'bs-instant': instant, 'bs-transparent-overlay': transparentOverlay, 'bs-overlay-fullscreen': fullscreen, 'bs-overlay-wide-auto': isWideScreen, 'bs-overlay--scoped': scoped }, $attrs.class]"
       :style="{ '--bs-open-order': openOrder }"
       tabindex="-1"
       @click.self="handleClose"
@@ -73,6 +73,7 @@ import i18n from '@/i18n'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { getWideScreenState } from '@/composables/useWideScreenLayout'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
+import { isOverlayScopeAttached, useOverlayScope } from '@/composables/overlayScope'
 import { nextDrawerId, pushDrawer, removeDrawer, drawerZOffset } from '@/utils/drawerStack'
 import '@/assets/modal-card.css'
 import '@/assets/modal-footer-btn.css'
@@ -83,6 +84,13 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  /**
+   * Explicit overlay scope target:
+   *   undefined — use the nearest overlay scope (TabPanel / right pane);
+   *   null      — force global (body);
+   *   element   — mount the overlay inside that element.
+   */
+  scopeTarget: { type: Object, default: undefined },
   instant: Boolean,  // 立即关闭，无动画
   auto: Boolean,     // 自适应模式，高度按内容需要，最大全屏
   noHeader: Boolean, // 隐藏Header（含手柄）
@@ -128,6 +136,14 @@ const closeLabel = computed(() => i18n.global.t('common.close'))
 // high-DPR tablets in landscape are constrained even when CSS width < 1024px).
 const { isWideScreen } = getWideScreenState()
 const { active: panelActive } = useTabPanelScope()
+const overlayScope = useOverlayScope()
+const scopedTarget = computed(() => {
+  const explicit = props.scopeTarget
+  const el = explicit !== undefined ? explicit : overlayScope?.target.value ?? null
+  return isOverlayScopeAttached(el) ? el : null
+})
+const scoped = computed(() => !!scopedTarget.value)
+const teleportTarget = computed(() => scopedTarget.value ?? 'body')
 // A teleported sheet must never stay visible once its owning tab panel is
 // hidden by v-show. Gating here makes every drawer tab-safe by construction.
 const sheetOpen = computed(() => props.open && panelActive.value)
@@ -497,6 +513,19 @@ defineExpose({
   top: 0;
   bottom: 0;
   z-index: calc(var(--z-sheet) + var(--bs-open-order, 0));
+}
+
+/* Scoped overlay: mounted inside its owning panel/column, so absolute
+   positioning bounds the mask to that element instead of the viewport. The
+   wide-screen card rule in modal-card.css also sets fixed/inset — this
+   selector outranks it regardless of stylesheet order. */
+.bs-overlay.bs-overlay--scoped,
+.bs-overlay.bs-overlay-wide-auto.bs-overlay--scoped {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
 }
 
 /* ── Wide-screen auto mode: centered floating card ── */

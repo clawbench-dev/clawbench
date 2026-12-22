@@ -2,8 +2,10 @@
   <div
     v-if="everOpened"
     v-show="isActive"
+    ref="panelEl"
     class="tab-panel"
     :class="{ 'tab-panel-active': isActive }"
+    :data-overlay-scope="overlayScope ? '' : undefined"
   >
     <!-- Header -->
     <div v-if="!noHeader" class="bs-header">
@@ -25,6 +27,7 @@
 <script setup>
 import { ref, watch, computed, provide } from 'vue'
 import { TAB_PANEL_SCOPE } from '@/composables/tabPanelScope'
+import { provideOverlayScope } from '@/composables/overlayScope'
 
 const props = defineProps({
   tabId: {
@@ -40,12 +43,23 @@ const props = defineProps({
     default: '',
   },
   noHeader: Boolean,
+  /**
+   * Whether this panel is its own overlay scope (mask/card bounded to this
+   * panel). Default true; the chat panel passes false so overlays inside it
+   * inherit the outer right-pane scope instead of only the chat column.
+   */
+  overlayScope: {
+    type: Boolean,
+    default: true,
+  },
 })
 
 const isActive = computed(() => props.activeTab === props.tabId)
 // Teleported overlays (BottomSheet / ModalDialog) inject this scope and
 // auto-close when the panel is hidden with v-show. See composables/tabPanelScope.ts.
 provide(TAB_PANEL_SCOPE, { tabId: props.tabId, active: isActive })
+const panelEl = ref(null)
+if (props.overlayScope) provideOverlayScope(panelEl)
 const everOpened = ref(false)
 
 watch(isActive, (val) => {

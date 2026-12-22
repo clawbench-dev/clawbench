@@ -188,6 +188,11 @@
                     :file="currentFile"
                     @close="shareLinkOpen = false"
                   />
+                  <FileDetailsDrawer
+                    :file="currentFile"
+                    :open="detailsDrawer.effectiveOpen.value && fileNav.overlayOpen.value"
+                    @close="detailsDrawer.close()"
+                  />
                   <div class="view-panel">
                     <FileOverlay
                       v-if="fileNav.overlayOpen.value"
@@ -392,7 +397,8 @@
             </template>
 
             <template #right>
-              <div class="col-right" v-show="isWideScreen || activeTab === 'chat'" @pointerdown="setActivePane('right')" @focusin="setActivePane('right')">
+              <OverlayScopeProvider :target="rightPaneEl">
+              <div class="col-right" ref="rightPaneEl" data-overlay-scope v-show="isWideScreen || activeTab === 'chat'" @pointerdown="setActivePane('right')" @focusin="setActivePane('right')">
                 <div class="col-right-chat">
                   <div class="chat-panel-row">
                   <!-- Chat column: title bar + chat panel. Keeping the title
@@ -502,7 +508,7 @@
                     </button>
                   </div>
                   <!-- Chat Tab (title bar is now the shared one above) -->
-                  <TabPanel class="chat-tab-panel" noHeader tabId="chat" :activeTab="chatActive">
+                  <TabPanel class="chat-tab-panel" noHeader tabId="chat" :activeTab="chatActive" :overlay-scope="false">
                     <ChatPanelContent
                       ref="chatPanelContentRef"
                       :active="isWideScreen || activeTab === 'chat'"
@@ -554,6 +560,7 @@
                   </div>
                 </div>
               </div>
+              </OverlayScopeProvider>
             </template>
           </SplitView>
 
@@ -586,12 +593,6 @@
       <ProjectDialog
         :open="projectDialogOpen"
         @close="projectDialogOpen = false"
-      />
-
-      <FileDetailsDrawer
-        :file="currentFile"
-        :open="detailsDrawer.effectiveOpen.value && fileNav.overlayOpen.value"
-        @close="detailsDrawer.close()"
       />
 
       <!-- Quote question floating bar (shared by narrow and wide layouts).
@@ -630,6 +631,7 @@
            message can be quoted into a different conversation). -->
       <SessionPickerDialog
         :open="sessionPickerOpen"
+        :scope-target="pickerScopeTarget"
         :mode="pickerIntent"
         @select="confirmTarget({ kind: 'session', id: $event })"
         @select-and-open="confirmTarget({ kind: 'session', id: $event }, { openAfter: true })"
@@ -645,11 +647,13 @@
       <TranslateSheet
         :open="!!quoteQuestion.nativeTranslateText.value"
         :text="quoteQuestion.nativeTranslateText.value"
-        @close="quoteQuestion.nativeTranslateText.value = ''"
+        :scope-target="quoteQuestion.nativeTranslateScopeTarget.value"
+        @close="closeTranslateSheet"
       />
 
       <!-- MCP 危险动作确认：只展示队首请求，答复后自动弹下一条 -->
 
+      <OverlayScopeProvider :target="rightPaneEl">
       <!-- Session drawer — bound to chat tab, auto-closes when leaving chat -->
       <SessionDrawer
         ref="sessionDrawerRef"
@@ -685,6 +689,7 @@
         @close="acpSessionDrawer.close()"
         @select="handleAcpSessionSelect"
       />
+      </OverlayScopeProvider>
 
       <!-- Bottom dock (tab bar). Hidden while the soft keyboard is open: on a
            mobile browser the fixed layout keeps full height, so the dock would
@@ -847,7 +852,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, provide, nextTick, type CSSProperties, type Component } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, provide, nextTick, type CSSProperties, type Component, type Ref } from 'vue'
 import { appLog, setLogCaptureEnabled, stopFlushTimer } from '@/utils/appLog'
 import { jankMark } from '@/utils/jankMonitor'
 import { setAuthRedirectEnabled } from '@/utils/authExpiry'
@@ -895,6 +900,7 @@ import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import CompletionPopover from './components/common/CompletionPopover.vue'
 import CommitDetailPopover from './components/git/CommitDetailPopover.vue'
 import DialogOverlay from './components/common/DialogOverlay.vue'
+import OverlayScopeProvider from './components/common/OverlayScopeProvider.vue'
 import UploadConflictDialog from './components/common/UploadConflictDialog.vue'
 import SessionDrawer from './components/session/SessionDrawer.vue'
 import SessionSidebar from './components/session/SessionSidebar.vue'
@@ -976,6 +982,7 @@ import ConnectionOverlay from './components/common/ConnectionOverlay.vue'
 import { useUpgrade } from './composables/useUpgrade'
 import { useEdgeSwipeBack } from './composables/useEdgeSwipeBack'
 import { handleBackNavigation, canNavigateBack, requestExitConfirm, canNavigateBackOverlay, handleBackNavigationOverlay } from './composables/useBackHandler'
+import { getLastOverlayScopeTarget, installOverlayScopeTracker } from './composables/overlayScope'
 import { useNavigationContext } from './composables/useNavigationContext'
 import { setPendingSettingsCategory } from './composables/useSettingsNavigation'
 import { requestOpen as requestOpenUsageMeter } from './composables/useUsageMeter'
@@ -2486,6 +2493,8 @@ useFileWatch({
 })
 
 const fileNav = useFileNavStack()
+/** Right-pane element: overlay scope target for chat/session overlays. */
+const rightPaneEl = ref(null) as Ref<HTMLElement | null>
 const fileEditor = useFileEditor()
 
 // The meeting timeline used to learn about files only from openFile(), which a
@@ -2965,6 +2974,7 @@ const chatKeyboardActive = computed(() => chatActive.value === 'chat' && chatKey
 // the dock's visibility; App.vue is never unmounted in practice, but the
 // teardown keeps the composable safe to unit test and hot-reload.
 const { isSoftKeyboardOpen, install: installSoftKeyboard, uninstall: uninstallSoftKeyboard } = useSoftKeyboard()
+onMounted(() => installOverlayScopeTracker())
 onMounted(() => installSoftKeyboard())
 // The mail unread poller is a plugin background resource now; useDockLifecycle
 // starts/stops it with mail's visibility and server-feature availability.
@@ -3034,6 +3044,7 @@ function onQuoteBarSend(text: string, opts?: { pickTarget?: boolean }) {
  * 选区在下一趟检查里会被认出来并跳过，不会把条又弹回来。
  */
 function onQuoteBarTranslate(text: string) {
+  quoteQuestion.nativeTranslateScopeTarget.value = getLastOverlayScopeTarget()
   quoteQuestion.nativeTranslateText.value = text
   quoteQuestion.hideBar()
 }
@@ -3056,7 +3067,7 @@ setOpenSessionHandler((sessionId) => {
   switchTab('chat')
   handleSessionSelect(sessionId)
 })
-const { pickerOpen: sessionPickerOpen } = usePendingTarget()
+const { pickerOpen: sessionPickerOpen, pickerScopeTarget } = usePendingTarget()
 // `deliver` (a payload is waiting) vs `choose` (naming a destination for a
 // draft still being composed). The picker uses it to drop the "add and open"
 // arrow, which has no meaning when nothing is being delivered.
@@ -3070,9 +3081,14 @@ const pickerIntent = usePickerIntent()
 // intentionally span tabs (project dialog, upgrade prompt, meeting stage) are
 // deliberately not in this list. QuoteQuestionBar is also left alone: it is
 // pinned while composing a comment and closes itself on outside pointerdown.
+function closeTranslateSheet() {
+  quoteQuestion.nativeTranslateText.value = ''
+  quoteQuestion.nativeTranslateScopeTarget.value = null
+}
 function dismissRootTransientOverlays() {
   cancelTarget()
   quoteQuestion.nativeTranslateText.value = ''
+  quoteQuestion.nativeTranslateScopeTarget.value = null
   closeInertPathPicker()
   closeCommitDetailPopover()
 }
@@ -3253,6 +3269,7 @@ async function handleRenameSession() {
   const newTitle = await searchConfirmDialog.prompt(
     gt('chat.sessionRename.prompt'),
     {
+      scopeTarget: rightPaneEl.value,
       title: gt('chat.sessionRename.title'),
       value: current,
       placeholder: gt('chat.sessionRename.placeholder'),
@@ -3275,7 +3292,7 @@ async function handleResumeFromSearch(session: SessionSearchResult) {
   const title = session.session_title || gt('sessionSearch.untitledSession')
   const confirmed = await searchConfirmDialog.confirm(
     gt('sessionSearch.resumeConfirm', { title }),
-    { title: gt('sessionSearch.resume'), confirmText: gt('common.confirm') }
+    { scopeTarget: rightPaneEl.value, title: gt('sessionSearch.resume'), confirmText: gt('common.confirm') }
   )
   if (!confirmed) return
   try {
@@ -3306,6 +3323,7 @@ async function handleDestroyFromSearch(session: SessionSearchResult) {
   const confirmed = await searchConfirmDialog.confirm(
     gt('sessionSearch.destroyConfirm', { title }),
     {
+      scopeTarget: rightPaneEl.value,
       title: gt('sessionSearch.destroy'),
       confirmText: gt('common.confirm'),
     }
@@ -6024,6 +6042,11 @@ onUnmounted(() => {
 .col-right {
     position: relative;
     height: 100%;
+}
+/* Overlays scoped to the right pane are mounted inside it; isolate their
+   stacking context so they cannot paint over the app header/split divider. */
+.col-right {
+    isolation: isolate;
 }
 /* 左栏是「页签栏（宽屏）+ 面板内容」两行：页签栏 flex:none，下面这一块吃掉剩下
    的高度并当 TabPanel 的定位祖先。窄屏没有页签栏，这一块照旧占满整栏。 */

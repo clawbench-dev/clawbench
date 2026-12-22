@@ -25,6 +25,15 @@
   animation: modal-fadeOut 0.25s ease forwards;
 }
 
+/* Scoped overlays are mounted inside their owning panel/column instead of
+   <body>; absolute positioning bounds the mask to that element. The panel
+   itself clips (overflow: hidden) and isolates stacking. */
+.modal-overlay.modal-overlay--scoped,
+.bs-overlay.bs-overlay-wide-auto.bs-overlay--scoped {
+  position: absolute;
+  inset: 0;
+}
+
 /* ── Card ── */
 .modal-dialog,
 .bs-panel.bs-wide-auto {
