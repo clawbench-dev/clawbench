@@ -92,9 +92,9 @@
 
     <!-- Fixed bottom action bar -->
     <div class="exec-detail-actions">
-      <button v-if="showContinueBtn" class="fbtn fbtn-primary accent" :disabled="continueLoading || isRunning" @click="onContinueConversation" :title="isInChatRun ? t('task.exec.openTargetSession') : t('task.exec.continueConversation')">
+      <button v-if="showContinueBtn" class="fbtn fbtn-primary accent" :disabled="continueLoading || isRunning" @click="onContinueConversation" :title="opensExistingSession ? t('task.exec.openTargetSession') : t('task.exec.continueConversation')">
         <MessageSquare :size="14" />
-        <span class="action-text">{{ continueLoading ? t('task.exec.continueConversationLoading') : (isInChatRun ? t('task.exec.openTargetSession') : t('task.exec.continueConversation')) }}</span>
+        <span class="action-text">{{ continueLoading ? t('task.exec.continueConversationLoading') : (opensExistingSession ? t('task.exec.openTargetSession') : t('task.exec.continueConversation')) }}</span>
       </button>
       <span class="actions-spacer"></span>
       <button v-if="isRunning" class="fbtn fbtn-danger danger" :disabled="cancelling" @click="onTerminate" :title="t('task.exec.cancel')">
@@ -270,6 +270,14 @@ const isInChatRun = computed(
   () => props.execDetail?.sessionType === 'chat' || (!props.execDetail?.sessionType && !!props.inChatSessionId),
 )
 
+// A workflow run has its own session (the run timeline): the answer is already
+// there — every node's speech and the cards. "Continue" must OPEN that session
+// so the user can see the run's process and result; forking it into a fresh
+// chat would copy the timeline and leave the real run behind.
+const isWorkflowRun = computed(() => props.execDetail?.sessionType === 'workflow')
+
+const opensExistingSession = computed(() => isInChatRun.value || isWorkflowRun.value)
+
 const showContinueBtn = computed(() => {
   // Continuing needs a source session to fork from. Both script-phase outcomes
   // — `skipped` and `cancelled` — are recorded with an empty sessionId (the
@@ -309,10 +317,12 @@ async function onTerminate() {
 }
 
 async function onContinueConversation() {
-  // In-chat: the answer is already in the target conversation. Opening it is
-  // the whole action — forking would copy the history into a second session
-  // the task will never write to again.
-  if (isInChatRun.value) {
+  // In-chat and workflow runs both ALREADY have their own session: the answer
+  // is in that conversation (for a workflow run it is the run timeline — every
+  // node's speech and the confirm cards). Opening it is the whole action;
+  // forking would copy the history into a second session the task will never
+  // write to again, and for a workflow run it would hide the run's process.
+  if (opensExistingSession.value) {
     const target = props.execDetail?.sessionId || props.inChatSessionId
     if (!target || continueLoading.value) return
     continueLoading.value = true
