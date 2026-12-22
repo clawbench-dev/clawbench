@@ -6,6 +6,7 @@
     class="tab-panel"
     :class="{ 'tab-panel-active': isActive }"
     :data-overlay-scope="overlayScope ? '' : undefined"
+    :data-tab-id="tabId"
   >
     <!-- Header -->
     <div v-if="!noHeader" class="bs-header">

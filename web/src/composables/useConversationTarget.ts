@@ -435,6 +435,7 @@ export async function dispatchToTarget(target: SessionTarget, request: PendingRe
 export async function confirmTarget(target: SessionTarget, opts: { openAfter?: boolean } = {}): Promise<void> {
   if (pickerIntent.value === 'choose') {
     pickerOpen.value = false
+    pickerScopeTarget.value = null
     pickerIntent.value = 'deliver'
     if (target.kind === 'session') {
       const identity = useSessionIdentity()
@@ -465,6 +466,7 @@ export async function confirmTarget(target: SessionTarget, opts: { openAfter?: b
   const request = pending.value
   pickerOpen.value = false
   pending.value = null
+  pickerScopeTarget.value = null
   if (!request) return
   if (opts.openAfter) request.openAfter = true
   await dispatchToTarget(target, request)

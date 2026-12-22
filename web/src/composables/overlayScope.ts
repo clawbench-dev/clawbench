@@ -70,6 +70,17 @@ export function overlayScopeTargetOf(el: Element | null | undefined): HTMLElemen
   return isOverlayScopeAttached(found) ? found : null
 }
 
+/** Scope element of a visible tab panel (used by async dialogs that know their
+ *  owning tab id, e.g. file-refresh confirmations). Returns null when the panel
+ *  is hidden or absent so the dialog falls back to a visible global overlay. */
+export function overlayScopeTargetForTab(tabId: string): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  for (const el of document.querySelectorAll<HTMLElement>('[data-overlay-scope]')) {
+    if (el.dataset.tabId === tabId && isOverlayScopeVisible(el)) return el
+  }
+  return null
+}
+
 // ── Last interaction scope ─────────────────────────────────────
 //
 // Root-level singleton overlays (useDialog outside setup, upload conflict,

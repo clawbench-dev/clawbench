@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { appLog } from '@/utils/appLog'
-import { captureOverlayScope, getLastOverlayScopeTarget } from '@/composables/overlayScope'
+import { captureOverlayScope, getLastOverlayScopeTarget, isOverlayScopeVisible } from '@/composables/overlayScope'
 
 const TAG = 'useDialog'
 
@@ -120,6 +120,7 @@ function open(type: DialogState['type'], message: string, opts: {
       )
       prev.resolve(null)
     }
+    const rawScope = opts.scopeTarget !== undefined ? opts.scopeTarget : getLastOverlayScopeTarget()
     state.value = {
       visible: true,
       type,
@@ -139,7 +140,7 @@ function open(type: DialogState['type'], message: string, opts: {
       enterInsertsNewline: opts.enterInsertsNewline ?? false,
       hint: opts.hint || '',
       confirmOnEnter: opts.confirmOnEnter ?? true,
-      scopeTarget: opts.scopeTarget !== undefined ? opts.scopeTarget : getLastOverlayScopeTarget(),
+      scopeTarget: isOverlayScopeVisible(rawScope) ? rawScope : null,
       resolve,
     }
   })
@@ -151,6 +152,7 @@ function resolve(result: string | boolean | null) {
   }
   state.value.resolve?.(result)
   state.value.visible = false
+  state.value.scopeTarget = null
 }
 
 type DialogOpenOptions = NonNullable<Parameters<typeof open>[2]>

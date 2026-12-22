@@ -12,6 +12,7 @@ import {
   _resetOverlayScopeTrackerForTest,
   getLastOverlayScopeTarget,
   installOverlayScopeTracker,
+  overlayScopeTargetForTab,
 } from '@/composables/overlayScope'
 import { askUploadConflict, resolveUploadConflict, useUploadConflict, _resetUploadConflict } from '@/composables/useUploadConflict'
 import { _resetHandlers } from '@/composables/useBackHandler'
@@ -141,6 +142,25 @@ describe('overlay scope — shells follow their panel', () => {
     expect(overlay!.classList.contains('modal-overlay--scoped')).toBe(true)
   })
 
+  it('overlayScopeTargetForTab resolves a visible tab panel and ignores a hidden one', async () => {
+    const activeTab = ref('settings')
+    const Host = defineComponent({
+      render() {
+        return h(TabPanel, { tabId: 'settings', activeTab: activeTab.value }, () => [h('div', 'content')])
+      },
+    })
+    wrapper = mount(Host, { attachTo: document.body })
+    await nextTick()
+    await nextTick()
+    const panel = wrapper.find('.tab-panel').element
+    expect(overlayScopeTargetForTab('settings')).toBe(panel)
+    expect(overlayScopeTargetForTab('missing')).toBeNull()
+
+    activeTab.value = 'other'
+    await nextTick()
+    expect(overlayScopeTargetForTab('settings')).toBeNull()
+  })
+
   it('OverlayScopeProvider supplies a target element to descendants', async () => {
     const target = document.createElement('div')
     target.dataset.testScope = 'provider'
@@ -193,6 +213,32 @@ describe('overlay scope — DialogOverlay follows useDialog caller scope', () =>
     expect(overlay!.closest('[data-overlay-scope]')).toBe(panel)
     expect(overlay!.classList.contains('dlg-overlay--scoped')).toBe(true)
     dialogHost.unmount()
+  })
+
+  it('falls back to global when the captured panel is hidden (no invisible dialog)', async () => {
+    const activeTab = ref('settings')
+    const Inner = defineComponent({
+      setup() {
+        const dlg = useDialog()
+        return () => h('button', { class: 'open-dlg', onClick: () => { void dlg.confirm('Sure?') } }, 'go')
+      },
+    })
+    const Host = defineComponent({
+      render() {
+        return h(TabPanel, { tabId: 'settings', activeTab: activeTab.value }, () => [h(Inner)])
+      },
+    })
+    wrapper = mount(Host, { attachTo: document.body })
+    await nextTick()
+    await nextTick()
+    activeTab.value = 'other'
+    await nextTick()
+    await nextTick()
+
+    await wrapper.find('.open-dlg').trigger('click')
+    await nextTick()
+    expect(useDialog().state.value.visible).toBe(true)
+    expect(useDialog().state.value.scopeTarget).toBeNull()
   })
 
   it('keeps a confirm dialog opened outside any scope global', async () => {
