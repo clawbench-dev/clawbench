@@ -134,10 +134,9 @@ describe('computeMenuStyle', () => {
       const style = computeMenuStyle(rect, { anchor: 'left', viewportWidth: vw, viewportHeight: vh })
       expect(style.left).toBeDefined()
       expect(style.right).toBeUndefined()
-      // left = rect.left = 800, but 800 + 230 + 6 > 1024 → clamped to the
-      // viewport cap (1024 - 6 - 230 = 788), where 230 = the requested 220 plus
-      // the 10px scrollbar lane that the box reserves on its right edge.
-      expect(style.left).toBe('788px')
+      // left = rect.left = 800, but 800 + 220 + 6 > 1024 → clamped to the
+      // viewport cap (1024 - 6 - 220 = 798).
+      expect(style.left).toBe('798px')
     })
 
     it('anchor="right" forces right-align even when anchor is in left half', () => {
@@ -239,12 +238,10 @@ describe('computeMenuStyle', () => {
       expect(style.right).toBe('6px')
     })
 
-    // The requested maxWidth sizes the CONTENT, so the box is that plus the
-    // scrollbar lane it reserves on the right.
-    it('keeps the requested content width, plus the scrollbar lane', () => {
+    it('keeps the requested maxWidth when it fits comfortably', () => {
       const rect = mockRect({ top: 400, bottom: 440, left: 100, right: 140 })
       const style = computeMenuStyle(rect, { viewportWidth: 1024, viewportHeight: 768, maxWidth: 380, edgeMargin: 6 })
-      expect(style.maxWidth).toBe('390px')
+      expect(style.maxWidth).toBe('380px')
     })
 
     it('never yields a negative width on an absurdly small viewport', () => {
@@ -299,68 +296,37 @@ describe('computeMenuStyle', () => {
     })
   })
 
-  // The app's scrollbar is a 10px classic bar on desktop, which paints over the
-  // last pixels of the content: right-aligned numbers in the context-usage popup
-  // had their digits cut off (screenshot). `scrollbar-gutter` was tried and
-  // rejected — it does nothing where the bar overlays content and its `stable`
-  // value reserves a dead strip even when nothing scrolls. A plain pad is the
-  // only shape that behaves the same on every engine.
-  describe('scrollbar lane: reserved as padding', () => {
-    it('reserves the 10px lane in both directions when the menu scrolls itself', () => {
+  // History: the lane used to be an unconditional `paddingRight: 10px` for any
+  // self-scrolling menu. Two things made it a user-reported bug ("hover
+  // highlight stops short of the border"): the popup bar went thin (4px) on
+  // Dec 1, and short menus that can never scroll still carried the strip. The
+  // width is now measured off the live element in PopupMenu.vue
+  // (`offsetWidth - clientWidth`, the same mechanism as the chat message
+  // column), so computeMenuStyle never writes a dead pad: short menus paint
+  // edge to edge, and on classic-scrollbar platforms the compensation equals
+  // the real bar width instead of a hardcoded guess.
+  describe('scrollbar lane: measured in the component, not padded here', () => {
+    it('writes no paddingRight — the dead strip is gone from short menus', () => {
       const above = computeMenuStyle(mockRect({ top: 400, bottom: 440, left: 100, right: 140 }), {
         viewportWidth: 1024, viewportHeight: 768,
       })
       const below = computeMenuStyle(mockRect({ top: 5, bottom: 40, left: 100, right: 140 }), {
         viewportWidth: 1024, viewportHeight: 768,
       })
-      expect(above.paddingRight).toBe('10px')
-      expect(below.paddingRight).toBe('10px')
+      expect(above.paddingRight).toBeUndefined()
+      expect(below.paddingRight).toBeUndefined()
     })
 
-    // scrollable:false means the root never scrolls (the slot pins a header and
-    // scrolls an inner region), so there is no bar here to dodge. Padding it
-    // anyway would silently widen every app-header dropdown by 10px.
-    it('omits the lane when the root does not scroll (scrollable=false)', () => {
-      const style = computeMenuStyle(mockRect({ top: 400, bottom: 440, left: 100, right: 140 }), {
-        viewportWidth: 1024, viewportHeight: 768, scrollable: false,
-      })
-      expect(style.paddingRight).toBeUndefined()
-    })
-
-    // 短菜单（两项、永远滚不起来）也可以单独关掉通道：那条 padding 会让菜单项
-    // 的 hover 底色差 10px 铺不满（用户反馈的「底色没有通栏」）。此时根节点**仍然
-    // 自己滚**（overflowY 还在），只是不预留通道。
-    it('omits the lane when a short menu opts out (scrollbarLane=false)', () => {
-      const style = computeMenuStyle(mockRect({ top: 400, bottom: 440, left: 100, right: 140 }), {
-        viewportWidth: 1024, viewportHeight: 768, scrollbarLane: false,
-      })
-      expect(style.paddingRight).toBeUndefined()
-      // The menu is still scrollable — only the reserved strip is gone.
-      expect(style.overflowY).toBe('auto')
-    })
-
-    it('keeps the lane when scrollbarLane is not passed (default follows scrollable)', () => {
-      const style = computeMenuStyle(mockRect({ top: 400, bottom: 440, left: 100, right: 140 }), {
-        viewportWidth: 1024, viewportHeight: 768,
-      })
-      expect(style.paddingRight).toBe('10px')
-    })
-
-    // The lane is padding on a border-box, so it eats the width available to
-    // the slot. The cap therefore has to include it — otherwise a 220px menu
-    // keeps only 210px for content and right-aligned values get clipped (the
-    // bug this whole lane change was meant to fix, reported twice).
-    it('adds the lane to the max width so the content keeps its full width', () => {
+    it('the max width is the requested one — no lane is added to it', () => {
+      // The old pad was inside a widened cap (maxWidth + 10). With no pad the
+      // cap is exactly what the caller asked for, clamped to the viewport.
       const style = computeMenuStyle(mockRect({ top: 400, bottom: 440, left: 100, right: 140 }), {
         viewportWidth: 1024, viewportHeight: 768, maxWidth: 220,
       })
-      expect(style.maxWidth).toBe('230px')
-      expect(style.paddingRight).toBe('10px')
+      expect(style.maxWidth).toBe('220px')
     })
 
-    // ...but never past the viewport: on a screen exactly as wide as the menu,
-    // the padding must not push the right edge off the glass.
-    it('still clamps the padded width to the viewport', () => {
+    it('still clamps the width to the viewport', () => {
       const style = computeMenuStyle(mockRect({ top: 400, bottom: 440, left: 100, right: 140 }), {
         viewportWidth: 300, viewportHeight: 768, maxWidth: 300, edgeMargin: 6,
       })

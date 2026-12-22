@@ -305,6 +305,82 @@ describe('PopupMenu', () => {
     vi.useRealTimers()
 })
 
+describe('PopupMenu — scrollbar lane compensation', () => {
+  // The lane used to be a hardcoded 10px pad written by computeMenuStyle — a
+  // dead strip on short menus ("hover highlight stops short of the border").
+  // Now computeMenuStyle writes no pad and PopupMenu measures the real bar
+  // width off the live element (`offsetWidth - clientWidth` minus the root's
+  // 1px borders): 0 on overlay-scrollbar platforms, the true width on
+  // classic-scrollbar platforms. jsdom has no scrollbars, so the measured value
+  // must be 0 — i.e. no inline pad is ever written here.
+  it('writes no inline padding-right when the menu does not scroll', async () => {
+    vi.useFakeTimers()
+    const wrapper = mount(PopupMenu, {
+      props: { show: false, targetElement: { getBoundingClientRect: () => ({ top: 10, bottom: 30, left: 10, right: 100 }) } },
+      slots: { default: '<div>Item</div>' },
+      global: { stubs: { Teleport: { template: '<div><slot/></div>' } } },
+    })
+    await wrapper.setProps({ show: true })
+    await vi.advanceTimersByTimeAsync(16)
+    const el = wrapper.find('.popup-menu').element as HTMLElement
+    expect(el.style.paddingRight).toBe('')
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+
+  it('compensates by the measured bar width on classic-scrollbar engines', async () => {
+    // jsdom has no layout, so fake the two numbers a classic bar produces:
+    // offsetWidth 210 / clientWidth 206 with 0 borders → the bar took 4px out
+    // of the box → the menu pads its right edge by exactly 4px (not a guess).
+    vi.useFakeTimers()
+    const wrapper = mount(PopupMenu, {
+      props: { show: false, targetElement: { getBoundingClientRect: () => ({ top: 10, bottom: 30, left: 10, right: 100 }) } },
+      slots: { default: '<div>Item</div>' },
+      global: { stubs: { Teleport: { template: '<div><slot/></div>' } } },
+    })
+    await wrapper.setProps({ show: true })
+    const el = wrapper.find('.popup-menu').element as HTMLElement
+    Object.defineProperty(el, 'offsetWidth', { configurable: true, value: 210 })
+    Object.defineProperty(el, 'clientWidth', { configurable: true, value: 206 })
+    await vi.advanceTimersByTimeAsync(16)
+    expect(el.style.paddingRight).toBe('4px')
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+
+  it('skips the compensation for appSurface (root never scrolls)', async () => {
+    // appSurface roots are overflow:hidden — there is no scrollbar here to
+    // dodge, so even a nonzero measurement must never pad.
+    vi.useFakeTimers()
+    const wrapper = mount(PopupMenu, {
+      props: { show: false, appSurface: true, targetElement: { getBoundingClientRect: () => ({}) } },
+      slots: { default: '<div>Item</div>' },
+      global: { stubs: { Teleport: { template: '<div><slot/></div>' } } },
+    })
+    await wrapper.setProps({ show: true })
+    await vi.advanceTimersByTimeAsync(16)
+    const el = wrapper.find('.popup-menu').element as HTMLElement
+    expect(el.style.paddingRight).toBe('')
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+
+  it('skips the compensation when the caller opts out (scrollbarLane=false)', async () => {
+    vi.useFakeTimers()
+    const wrapper = mount(PopupMenu, {
+      props: { show: false, scrollbarLane: false, targetElement: { getBoundingClientRect: () => ({}) } },
+      slots: { default: '<div>Item</div>' },
+      global: { stubs: { Teleport: { template: '<div><slot/></div>' } } },
+    })
+    await wrapper.setProps({ show: true })
+    await vi.advanceTimersByTimeAsync(16)
+    const el = wrapper.find('.popup-menu').element as HTMLElement
+    expect(el.style.paddingRight).toBe('')
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+})
+
 describe('PopupMenu — back press', () => {
   // The menu is teleported and paints above the modal band, so it is the
   // topmost surface whenever open. Without a registration the press fell
