@@ -416,3 +416,20 @@ func TestNilHostKeyCallbackStillAcceptsAnyKey(t *testing.T) {
 	}
 	shell.Close()
 }
+
+// TestAuthMethodsNeverRetries: design §4.3 — a failed login is not retried
+// automatically. authMethods hands the library exactly one method, so after the
+// first rejection there is nothing to try again with.
+func TestAuthMethodsNeverRetries(t *testing.T) {
+	cfg := Config{Host: "h", User: "u", Password: "pw"}
+	methods, err := authMethods(cfg)
+	if err != nil {
+		t.Fatalf("authMethods: %v", err)
+	}
+	if len(methods) != 1 {
+		t.Fatalf("want exactly 1 auth method (no retry chain), got %d", len(methods))
+	}
+	if maxAuthAttempts > 3 {
+		t.Fatalf("maxAuthAttempts = %d, design §4.3 caps it at 3", maxAuthAttempts)
+	}
+}

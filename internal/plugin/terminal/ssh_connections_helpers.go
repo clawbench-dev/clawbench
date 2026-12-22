@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -141,4 +142,28 @@ func validateVia(c sshconn.Connection, projectPath string) (errCode string, err 
 			errors.New("the registered service is missing, disabled, or belongs to another device")
 	}
 	return "", nil
+}
+
+// recordSSHAudit writes one audit row for an SSH terminal connection (design
+// §8: every connection records who / where / when / result, never credentials
+// or content). It reuses the connection manager's audit table and its closed
+// action set (`stream`), with a detail that says what kind of stream it was.
+//
+// Best-effort: an audit write must never fail the connect it describes.
+func recordSSHAudit(projectPath, actor, detail string, ok bool, deviceID, serviceID string) {
+	var projectID int64
+	if projectPath != "" {
+		if id, err := store.ProjectIDForPath(projectPath); err == nil {
+			projectID = id
+		}
+	}
+	if actor == "" {
+		actor = "user"
+	}
+	if err := deviceaccess.RecordConnectionEvent(deviceaccess.ConnectionEvent{
+		ProjectID: projectID, DeviceID: deviceID, ServiceID: serviceID,
+		Action: "stream", Actor: actor, OK: ok, Detail: detail,
+	}); err != nil {
+		slog.Warn("terminal: ssh audit write failed", slog.String("detail", detail), slog.String("error", err.Error()))
+	}
 }
