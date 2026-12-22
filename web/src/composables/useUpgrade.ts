@@ -437,6 +437,7 @@ export function useUpgrade() {
         state.error = ''
         await useDialog().alert(gt('upgrade.checkFailedRetry'), {
           title: gt('upgrade.checkFailedTitle'),
+          scopeTarget: null,
         })
       }
       return
@@ -521,6 +522,7 @@ export function useUpgrade() {
       confirmText: gt('upgrade.verificationConfirmProceed'),
       cancelText: gt('upgrade.verificationConfirmCancel'),
       dangerous: true,
+      scopeTarget: null,
     })
   }
 

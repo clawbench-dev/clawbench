@@ -1,6 +1,6 @@
 <template>
-  <Teleport to="body">
-    <div v-if="panelActive" ref="overlayRef" tabindex="-1" class="install-overlay" @click.self="handleOverlayClick" @keydown.escape="handleEscape">
+  <Teleport :to="teleportTarget">
+    <div v-if="panelActive" ref="overlayRef" tabindex="-1" class="install-overlay" :class="{ 'install-overlay--scoped': scoped }" @click.self="handleOverlayClick" @keydown.escape="handleEscape">
       <div class="install-box">
         <div class="install-title">
           <span class="install-title-icon"><PackagePlus :size="16" /></span>
@@ -86,6 +86,7 @@ import CopyButton from '@/components/common/CopyButton.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
+import { isOverlayScopeAttached, useOverlayScope } from '@/composables/overlayScope'
 import { useAgentInstall, type AgentInstallResponse } from '@/composables/useAgentInstall'
 import '@/assets/modal-footer-btn.css'
 
@@ -105,6 +106,13 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const overlayRef = ref<HTMLDivElement | null>(null)
 const { active: panelActive } = useTabPanelScope()
+const overlayScope = useOverlayScope()
+const scopedTarget = computed(() => {
+  const el = overlayScope?.target.value ?? null
+  return isOverlayScopeAttached(el) ? el : null
+})
+const scoped = computed(() => !!scopedTarget.value)
+const teleportTarget = computed(() => scopedTarget.value ?? 'body')
 let unregisterBack: (() => void) | null = null
 
 // Teleported overlays survive TabPanel's v-show; hide immediately and tell the
@@ -178,6 +186,11 @@ onBeforeUnmount(() => {
   padding: 0 var(--space-8);
   animation: overlay-in 0.15s ease;
   outline: none;
+}
+
+.install-overlay.install-overlay--scoped {
+  position: absolute;
+  inset: 0;
 }
 
 .install-box {

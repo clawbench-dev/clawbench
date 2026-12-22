@@ -11,6 +11,7 @@ import { getNative } from '@/utils/clawbenchNative'
 import { openInertPathPicker } from '@/composables/useInertPathPicker.ts'
 import { unionRectOfRects } from '@/utils/selectionAnchor.ts'
 import { appLog } from '@/utils/appLog'
+import { getLastOverlayScopeTarget } from '@/composables/overlayScope'
 
 /** Surface that currently owns the quote bar, used to scope automatic dismissal. */
 export type QuoteBarSource =
@@ -190,6 +191,8 @@ const expandRequest = ref(0)
  * it on close is what marks the request as handled.
  */
 const nativeTranslateText = ref('')
+/** Panel/column the translation selection came from; null = global. */
+const nativeTranslateScopeTarget = ref<HTMLElement | null>(null)
 
 /**
  * Whether this host supplies its own selection menu.
@@ -1293,6 +1296,7 @@ export function useQuoteQuestion() {
     // "翻译" opens the shared bottom sheet (same as the desktop toolbar's
     // translate button): there is no inline place to show the answer.
     if (action === 'translate') {
+      nativeTranslateScopeTarget.value = getLastOverlayScopeTarget()
       nativeTranslateText.value = data.text || ''
       return
     }
@@ -1514,6 +1518,7 @@ export function useQuoteQuestion() {
     // Selection text to translate in the bottom sheet (set by the toolbar's
     // 翻译 button and the Android native menu; clearing it closes the sheet).
     nativeTranslateText,
+    nativeTranslateScopeTarget,
     openSheet: () => { sheetOpen.value = true },
     closeSheet,
     openComposer,

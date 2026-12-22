@@ -1,4 +1,5 @@
 import { openInertPathPicker, deriveSearchQuery } from '@/composables/useInertPathPicker'
+import { overlayScopeTargetOf } from '@/composables/overlayScope'
 import { readInertLineTarget } from '@/composables/useFilePathAnnotation'
 import { isShareMode } from '@/share/shareMode'
 import type { NavigationSurface } from '@/composables/useNavigationContext'
@@ -69,6 +70,7 @@ export function installInertPathClick(): () => void {
             lineEnd,
             lineRanges,
             source: inferSurface(chip),
+            scopeTarget: overlayScopeTargetOf(chip),
         })
     }
 

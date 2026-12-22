@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { appLog } from '@/utils/appLog'
+import { captureOverlayScope, getLastOverlayScopeTarget } from '@/composables/overlayScope'
 
 const TAG = 'useDialog'
 
@@ -60,6 +61,8 @@ interface DialogState {
    * execute the command the guard exists to stop.
    */
   confirmOnEnter: boolean
+  /** Element this dialog is mounted into (panel/column); null = global body. */
+  scopeTarget?: HTMLElement | null
   resolve: ((v: string | boolean | null) => void) | null
 }
 
@@ -82,6 +85,7 @@ const state = ref<DialogState>({
   enterInsertsNewline: false,
   hint: '',
   confirmOnEnter: true,
+  scopeTarget: null,
   resolve: null,
 })
 
@@ -101,6 +105,7 @@ function open(type: DialogState['type'], message: string, opts: {
   enterInsertsNewline?: boolean
   hint?: string
   confirmOnEnter?: boolean
+  scopeTarget?: HTMLElement | null
 } = {}): Promise<string | boolean | null> {
   return new Promise(resolve => {
     // Resolve the previous dialog as cancelled before replacing it,
@@ -134,21 +139,10 @@ function open(type: DialogState['type'], message: string, opts: {
       enterInsertsNewline: opts.enterInsertsNewline ?? false,
       hint: opts.hint || '',
       confirmOnEnter: opts.confirmOnEnter ?? true,
+      scopeTarget: opts.scopeTarget !== undefined ? opts.scopeTarget : getLastOverlayScopeTarget(),
       resolve,
     }
   })
-}
-
-function confirm(message: string, opts?: Parameters<typeof open>[2]): Promise<boolean> {
-  return open('confirm', message, opts) as Promise<boolean>
-}
-
-function prompt(message: string, opts?: { value?: string; placeholder?: string; title?: string; confirmText?: string; cancelText?: string; dangerous?: boolean; generateText?: string; onGenerate?: () => Promise<string | null>; singleLine?: boolean; enterInsertsNewline?: boolean; hint?: string }): Promise<string | null> {
-  return open('prompt', message, opts) as Promise<string | null>
-}
-
-function alert(message: string, opts?: { title?: string; confirmText?: string }): Promise<boolean> {
-  return open('alert', message, opts) as Promise<boolean>
 }
 
 function resolve(result: string | boolean | null) {
@@ -159,6 +153,26 @@ function resolve(result: string | boolean | null) {
   state.value.visible = false
 }
 
+type DialogOpenOptions = NonNullable<Parameters<typeof open>[2]>
+
 export function useDialog() {
-  return { state, confirm, prompt, alert, resolve }
+  // Capture the overlay scope now when called during setup; a root-mounted
+  // DialogOverlay renders later. Outside setup (module helpers, event handlers)
+  // fall back to the last-interaction scope resolved inside open().
+  const captured = captureOverlayScope()
+  function scopeFor(opts?: { scopeTarget?: HTMLElement | null }): HTMLElement | null | undefined {
+    if (opts?.scopeTarget !== undefined) return opts.scopeTarget
+    if (captured === undefined) return undefined
+    return captured ? captured() : null
+  }
+  return {
+    state,
+    confirm: (message: string, opts?: DialogOpenOptions) =>
+      open('confirm', message, { ...opts, scopeTarget: scopeFor(opts) }) as Promise<boolean>,
+    prompt: (message: string, opts?: DialogOpenOptions) =>
+      open('prompt', message, { ...opts, scopeTarget: scopeFor(opts) }) as Promise<string | null>,
+    alert: (message: string, opts?: DialogOpenOptions) =>
+      open('alert', message, { ...opts, scopeTarget: scopeFor(opts) }) as Promise<boolean>,
+    resolve,
+  }
 }

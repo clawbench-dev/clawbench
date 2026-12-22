@@ -1,6 +1,7 @@
 <template>
   <BottomSheet
     :open="state.open"
+    :scope-target="state.scopeTarget"
     auto
     size="wide"
     panel-class="inert-path-sheet"

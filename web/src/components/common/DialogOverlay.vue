@@ -1,7 +1,7 @@
 <template>
-  <Teleport to="body">
+  <Teleport :to="teleportTarget">
     <Transition name="dlg">
-      <div v-if="dlg.state.value.visible" ref="overlayRef" class="dlg-overlay" :style="{ zIndex: 3000 }" tabindex="-1" @click.self="handleOverlayClick" @keydown.escape="handleCancel" @keydown.enter="handleKeyEnter">
+      <div v-if="dlg.state.value.visible" ref="overlayRef" class="dlg-overlay" :class="{ 'dlg-overlay--scoped': scoped }" :style="{ zIndex: 3000 }" tabindex="-1" @click.self="handleOverlayClick" @keydown.escape="handleCancel" @keydown.enter="handleKeyEnter">
         <div class="dlg-box">
           <div v-if="dlg.state.value.title" class="dlg-title">
             <span class="dlg-title-icon">
@@ -84,7 +84,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Info, MessageSquareText, Sparkles } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -93,6 +93,7 @@ import '@/assets/modal-footer-btn.css'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { useSelectAllDeleteRecovery } from '@/composables/useSelectAllDeleteRecovery'
 import { appLog } from '@/utils/appLog'
+import { isOverlayScopeAttached } from '@/composables/overlayScope'
 
 const { t } = useI18n()
 const dlg = useDialog()
@@ -101,6 +102,12 @@ const inputRef = ref<HTMLTextAreaElement | HTMLInputElement | null>(null)
 const overlayRef = ref<HTMLElement | null>(null)
 const extraPrimed = ref(false)
 const generating = ref(false)
+const scopedTarget = computed(() => {
+  const el = dlg.state.value.scopeTarget
+  return isOverlayScopeAttached(el) ? el : null
+})
+const scoped = computed(() => !!scopedTarget.value)
+const teleportTarget = computed(() => scopedTarget.value ?? 'body')
 let unregisterBack: (() => void) | null = null
 
 // Android WebView: deleting the whole selection (which `select()` below creates)
@@ -225,6 +232,13 @@ onBeforeUnmount(() => {
   z-index: var(--z-modal);
   padding: 0 var(--space-8);
   outline: none;
+}
+
+/* Scoped dialog: mounted inside its owning panel/column; the mask stays
+   inside that element instead of covering the whole viewport. */
+.dlg-overlay.dlg-overlay--scoped {
+  position: absolute;
+  inset: 0;
 }
 
 .dlg-box {

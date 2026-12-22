@@ -1,5 +1,5 @@
 <template>
-  <BottomSheet :open="open" auto fullscreen class="session-picker-overlay" :title="t('quoteBar.chooseSession')" @close="handleClose">
+  <BottomSheet :open="open" :scope-target="scopeTarget" auto fullscreen class="session-picker-overlay" :title="t('quoteBar.chooseSession')" @close="handleClose">
     <template #header>
       <MessageSquare :size="16" class="bs-header-icon" />
       <span class="bs-header-title">{{ t('quoteBar.chooseSession') }}</span>
@@ -145,6 +145,8 @@ const props = withDefaults(defineProps<{
    *    nothing is opened, so the trailing arrow is not offered at all.
    */
   mode?: 'deliver' | 'choose'
+  /** Panel/column to scope the sheet to; undefined = nearest scope, null = global. */
+  scopeTarget?: HTMLElement | null
 }>(), { mode: 'deliver' })
 
 const emit = defineEmits<{
