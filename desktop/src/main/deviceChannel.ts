@@ -49,6 +49,7 @@ type StreamFrame = {
   protocol?: string
   host?: string
   port?: number
+  params?: Record<string, unknown>
   data?: string // base64
   bytes?: number
   ok?: boolean

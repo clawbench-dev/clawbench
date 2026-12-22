@@ -114,6 +114,10 @@ type Spec struct {
 	// may make (0 = unlimited). It backs the self_improve.max_skill_writes
 	// setting; the tool refuses further writes once the budget is spent.
 	SkillWriteMaxWrites int
+	// Confirm, when set, asks the user to approve a change before a mutating
+	// tool (skill_write / memory_write) applies it. Nil means the run has no
+	// interactive user to ask — the self-improvement pass writes directly.
+	Confirm tools.Confirmer
 	// ToolNotes explains tools that could not be attached, one line each (for
 	// example an MCP server that failed to start). They reach the model so a
 	// missing capability is explained rather than silently absent.
@@ -771,6 +775,7 @@ func (r *runner) toolEnv(ctx context.Context) tools.Env {
 		// 调用方身份：MCP 工具把它带给服务端（审计要记到对话）。
 		SessionID: r.spec.ClawbenchSessionID,
 		AgentID:   r.spec.AgentID,
+		Confirm:   r.spec.Confirm,
 	}
 }
 

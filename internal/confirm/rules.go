@@ -92,6 +92,10 @@ var confirmRules = []Rule{
 	// 所以这里拦的是整个配置写入；详情会列出具体改的是哪一段（见 detail.go）。
 	{Method: http.MethodPatch, Path: "/api/config", Title: "修改配置"},
 
+	// 自我提升的记忆：写入/删除会改每一轮提示词里注入的记忆，AI 调用前要确认。
+	{Method: http.MethodPost, Path: "/api/self-improve/memory", Title: "写入记忆"},
+	{Method: http.MethodDelete, Path: "/api/self-improve/memory/", Title: "删除记忆"},
+
 	// 内置工具开关与项目技能来源走自己的端点，不在 /api/config 上；不登记
 	// 就等于这些写入不弹窗。全局技能来源仍走 PATCH /api/config，已被上面拦住。
 	{Method: http.MethodPut, Path: "/api/mcp/tools", Title: "修改内置工具开关", Describe: describeMCPToolSwitches},

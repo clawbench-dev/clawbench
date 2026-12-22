@@ -6136,6 +6136,7 @@ export default {
         search: '检索与知识库',
         task: '任务',
         agent: '智能体',
+        skill: '技能与记忆',
         config: '配置',
         proxy: '端口映射',
         browser: '浏览器自动化',

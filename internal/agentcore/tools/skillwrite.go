@@ -181,7 +181,6 @@ type skillWriteArgs struct {
 }
 
 func (t SkillWriteTool) Run(env Env, raw json.RawMessage) Result {
-	_ = env
 	var args skillWriteArgs
 	if err := decodeArgs(raw, &args); err != nil {
 		return Result{Text: err.Error(), IsError: true}
@@ -211,9 +210,9 @@ func (t SkillWriteTool) Run(env Env, raw json.RawMessage) Result {
 	}
 	var res Result
 	if action == skillActionCreate {
-		res = t.create(want, args)
+		res = t.create(env, want, args)
 	} else {
-		res = t.patch(want, args)
+		res = t.patch(env, want, args)
 	}
 	if !res.IsError && t.writes != nil {
 		t.writes.Add(1)
@@ -248,8 +247,9 @@ func (t SkillWriteTool) resolveManaged(want string) (skill.Skill, *Result) {
 	s := matches[0]
 	if !s.Source.Managed {
 		r := Result{
-			Text: fmt.Sprintf("%s is not a skill the self-improvement loop owns, so it cannot be changed. "+
-				"Only managed skills are writable; the ones listed without a source are the managed ones.",
+			Text: fmt.Sprintf("%s is not a managed skill, so it cannot be changed. "+
+				"Only managed skills (owned by the self-improvement store) are writable; "+
+				"the ones listed without a source are the managed ones.",
 				skillNameForModel(s)),
 			IsError: true,
 		}
@@ -275,7 +275,7 @@ func managedCount(list []skill.Skill) int {
 	return n
 }
 
-func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
+func (t SkillWriteTool) patch(env Env, want string, args skillWriteArgs) Result {
 	s, bad := t.resolveManaged(want)
 	if bad != nil {
 		return *bad
@@ -339,6 +339,12 @@ func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
 		return Result{Text: "that patch would break the skill: " + why, IsError: true}
 	}
 
+	if err := env.confirmChange(toolSkillWriteName, "修改技能",
+		fmt.Sprintf("技能「%s」\n旧：%s\n新：%s",
+			skillNameForModel(s), clipText(oldStr, 120), clipText(newStr, 120))); err != nil {
+		return Result{Text: "修改技能未获用户确认：" + err.Error(), IsError: true}
+	}
+
 	if why := writeSkillFile(s.Path, next, t.Writer, skillNameForModel(s)); why != "" {
 		return Result{Text: why, IsError: true}
 	}
@@ -348,7 +354,7 @@ func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
 	}
 }
 
-func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
+func (t SkillWriteTool) create(env Env, want string, args skillWriteArgs) Result {
 	if !t.AllowCreate {
 		return Result{
 			Text:    "creating a new skill is turned off in the self-improvement settings (allow_create_skill).",
@@ -409,6 +415,10 @@ func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
 	}
 	if _, err := os.Stat(path); err == nil {
 		return Result{Text: fmt.Sprintf("a skill named %q already exists at %s.", want, path), IsError: true}
+	}
+	if err := env.confirmChange(toolSkillWriteName, "新建技能",
+		fmt.Sprintf("技能「%s」\n简介：%s\n正文：%s", want, desc, clipText(body, 200))); err != nil {
+		return Result{Text: "新建技能未获用户确认：" + err.Error(), IsError: true}
 	}
 	if why := writeSkillFile(path, content, t.Writer, want); why != "" {
 		return Result{Text: why, IsError: true}

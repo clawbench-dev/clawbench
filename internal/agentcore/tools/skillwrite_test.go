@@ -76,7 +76,7 @@ func TestSkillWrite_RefusesANonManagedSkill(t *testing.T) {
 	if !res.IsError {
 		t.Fatal("a skill the loop does not own must not be writable")
 	}
-	if !strings.Contains(res.Text, "not a skill the self-improvement loop owns") {
+	if !strings.Contains(res.Text, "not a managed skill") {
 		t.Fatalf("the refusal must say why, got %q", res.Text)
 	}
 	if strings.Contains(skillBodyOf(t, s), "changed") {

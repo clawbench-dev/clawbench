@@ -6122,6 +6122,7 @@ export default {
         search: 'Search & knowledge',
         task: 'Tasks',
         agent: 'Agents',
+        skill: 'Skills & memory',
         config: 'Config',
         proxy: 'Port mapping',
         browser: 'Browser automation',

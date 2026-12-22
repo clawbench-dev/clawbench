@@ -165,12 +165,13 @@ type toolMeta struct {
 	NeedsConfirm bool
 }
 
-// 分组键固定五类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
+// 分组键固定七类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
 // 匹配；返回中文会让前端全部落到「其他」兜底组。
 const (
 	GroupSearch  = "search"
 	GroupTask    = "task"
 	GroupAgent   = "agent"
+	GroupSkill   = "skill"
 	GroupConfig  = "config"
 	GroupProxy   = "proxy"
 	GroupBrowser = "browser"
@@ -178,7 +179,7 @@ const (
 
 // Groups 返回分组顺序。
 func Groups() []string {
-	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig, GroupProxy, GroupBrowser}
+	return []string{GroupSearch, GroupTask, GroupAgent, GroupSkill, GroupConfig, GroupProxy, GroupBrowser}
 }
 
 // toolMetas 是工具的静态分类表：中文标签、分组、是否只读、是否危险。
@@ -238,9 +239,9 @@ var toolMetas = map[string]toolMeta{
 	// them by path. The built-in agent has skill_list/skill_read instead, which
 	// honor the whitelist. Settings > Skills and GET /api/skills stay as the
 	// human-facing listing.
-	"update_skill_dirs":  {Label: "修改技能目录", Group: GroupAgent, NeedsConfirm: true},
-	"update_skill_repos": {Label: "修改技能仓库", Group: GroupAgent, NeedsConfirm: true},
-	"refresh_skills":     {Label: "同步或重扫技能", Group: GroupAgent},
+	"update_skill_dirs":  {Label: "修改技能目录", Group: GroupSkill, NeedsConfirm: true},
+	"update_skill_repos": {Label: "修改技能仓库", Group: GroupSkill, NeedsConfirm: true},
+	"refresh_skills":     {Label: "同步或重扫技能", Group: GroupSkill},
 
 	// 配置
 	"list_mcp_servers":        {Label: "列出 MCP 服务", Group: GroupConfig, ReadOnly: true},
@@ -254,8 +255,8 @@ var toolMetas = map[string]toolMeta{
 	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
 
 	// 记忆（自我提升）
-	"memory_list":  {Label: "列出记忆", Group: GroupConfig, ReadOnly: true},
-	"memory_write": {Label: "写入或删除记忆", Group: GroupConfig},
+	"memory_list":  {Label: "列出记忆", Group: GroupSkill, ReadOnly: true},
+	"memory_write": {Label: "写入或删除记忆", Group: GroupSkill, NeedsConfirm: true},
 
 	// 凭证（给第三方 CLI 的 MCP 工具）
 	"secret_list":    {Label: "列出凭证（名称与用途）", Group: GroupConfig, ReadOnly: true},

@@ -9,7 +9,7 @@ import { appLog } from '@/utils/appLog'
  * 全部由服务端给出）；前端只在后端字段缺失时用下面的本地兜底表。
  */
 
-export type McpToolGroup = 'search' | 'task' | 'agent' | 'config' | 'proxy' | 'browser' | 'other'
+export type McpToolGroup = 'search' | 'task' | 'agent' | 'skill' | 'config' | 'proxy' | 'browser' | 'other'
 
 export interface McpTool {
     name: string
