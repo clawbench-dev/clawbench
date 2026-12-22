@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"clawbench/internal/httpx"
@@ -80,6 +81,14 @@ type sshConnectRequest struct {
 	// equal the one the server presents now, so a stale confirmation cannot
 	// overwrite a fingerprint recorded in the meantime.
 	AcceptHostKeyFingerprint string `json:"accept_host_key_fingerprint,omitempty"`
+	// Test asks for a handshake + auth only: no session, no tab, and no
+	// fingerprint is recorded (testing is not trusting). The dialog's
+	// "test connection" button uses it for an ad-hoc address; a saved one has
+	// its own POST /api/ssh-connections/{id}/test.
+	Test bool `json:"test,omitempty"`
+	// SaveName, when set on an ad-hoc connect, also saves the connection under
+	// this name (the dialog's "save as" field). Empty = connect once, don't save.
+	SaveName string `json:"save_name,omitempty"`
 }
 
 // ServeSSHConnect dials an SSH shell and returns the id of the session it
@@ -115,11 +124,56 @@ func ServeSSHConnect(w http.ResponseWriter, r *http.Request) {
 	// 0 means "use the default" (80x24), which the terminal package already does.
 	cols, rows := clampPTYDim(req.Cols), clampPTYDim(req.Rows)
 
+	if req.Test {
+		serveSSHConnectTest(w, r, req, projectPath)
+		return
+	}
 	if strings.TrimSpace(req.ConnectionID) != "" {
 		serveSavedConnect(w, r, mgr, projectPath, req, cols, rows)
 		return
 	}
 	serveAdHocConnect(w, r, mgr, projectPath, req, cols, rows)
+}
+
+// serveSSHConnectTest dials + authenticates and closes, without creating a
+// session. It reports the same errcodes the connect path does and — like the
+// saved-connection test — does NOT record a host-key fingerprint.
+func serveSSHConnectTest(w http.ResponseWriter, r *http.Request, req sshConnectRequest, projectPath string) {
+	var target terminal.SSHTarget
+	if strings.TrimSpace(req.ConnectionID) != "" {
+		c, cred, errCode, err := resolveDialable(req.ConnectionID)
+		if err != nil {
+			writeConnectionError(w, r, errCode, err)
+			return
+		}
+		if viaCode, viaErr := validateVia(c, projectPath); viaErr != nil {
+			writeConnectionError(w, r, viaCode, viaErr)
+			return
+		}
+		target, _ = sshconnTarget(c, cred)
+	} else {
+		var ok bool
+		target, ok = adHocTarget(w, r, req)
+		if !ok {
+			return
+		}
+	}
+	code, seen, err := terminal.TestSSHTarget(target)
+	if err != nil {
+		payload := map[string]any{
+			"ok":            false,
+			jsonErrCode:     code,
+			jsonMsgKey:      sshErrorMsgKey(code),
+			jsonError:       err.Error(),
+			jsonSeenHostKey: seen,
+		}
+		httpx.WriteJSON(w, http.StatusOK, payload)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		jsonSeenHostKey: seen,
+	})
 }
 
 // JSON field names shared by every connect response.
@@ -131,6 +185,11 @@ const (
 	jsonSeenHostKey     = "seen_host_key"
 	jsonRecordedHostKey = "recorded_host_key"
 )
+
+// sshAuditActor names who opened the connection. The terminal SSH connect is a
+// logged-in user action (no MCP tool exists for it, by design §8), so this is
+// always "user"; the helper exists so a future actor source has one place.
+func sshAuditActor(_ *http.Request) string { return "user" }
 
 // writeConnectFailure writes the "the dial failed" body the dialog renders:
 // `ok:false` plus the error code, the i18n key for it, and — when a saved
@@ -198,9 +257,12 @@ func serveSavedConnect(w http.ResponseWriter, r *http.Request, mgr *terminal.Man
 			slog.String("errcode", errCode),
 			slog.String("error", err.Error()),
 		)
+		// Audit the failure (who, where, result) — never the credential.
+		recordSSHAudit(projectPath, sshAuditActor(r), "ssh connect failed: "+errCode, false, c.Via, c.ViaServiceID)
 		writeConnectFailure(w, errCode, err, *seenFP, c.HostKey)
 		return
 	}
+	recordSSHAudit(projectPath, sshAuditActor(r), "ssh connect "+c.Host+":"+strconv.Itoa(c.Port), true, c.Via, c.ViaServiceID)
 	// First successful connect records the fingerprint (TOFU); a subsequent
 	// connect just refreshes last_connected_at.
 	if c.HostKey == "" && *seenFP != "" {
@@ -233,14 +295,39 @@ func serveAdHocConnect(w http.ResponseWriter, r *http.Request, mgr *terminal.Man
 			slog.String("errcode", errCode),
 			slog.String("error", err.Error()),
 		)
+		recordSSHAudit(projectPath, sshAuditActor(r), "ssh connect failed: "+errCode, false, "", "")
 		writeConnectFailure(w, errCode, err, "", "")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+	recordSSHAudit(projectPath, sshAuditActor(r), "ssh connect "+target.Host+":"+strconv.Itoa(target.Port), true, "", "")
+	// "Save as": a successful ad-hoc connect can be saved under the name the
+	// dialog supplied. Best effort — a save failure must not lose the session
+	// the user just opened; the response says whether it was saved.
+	var savedID string
+	if name := strings.TrimSpace(req.SaveName); name != "" {
+		cred := req.Password
+		if req.Auth == sshconn.AuthKey {
+			cred = req.PrivateKey
+		}
+		c, sErr := sshconn.Create(sshconn.Connection{
+			Name: name, Host: target.Host, Port: target.Port, Username: target.User,
+			Auth: req.Auth,
+		}, cred)
+		if sErr != nil {
+			slog.Warn("terminal: saving the connection failed", slog.String("error", sErr.Error()))
+		} else {
+			savedID = c.ID
+		}
+	}
+	payload := map[string]any{
 		"ok":          true,
 		jsonSessionID: sid,
 		"kind":        terminal.KindSSH,
-	})
+	}
+	if savedID != "" {
+		payload["connection_id"] = savedID
+	}
+	httpx.WriteJSON(w, http.StatusOK, payload)
 }
 
 // adHocTarget validates the typed-in address and credential. It writes the 400
@@ -261,7 +348,7 @@ func adHocTarget(w http.ResponseWriter, r *http.Request, req sshConnectRequest) 
 		return terminal.SSHTarget{}, false
 	}
 	target := terminal.SSHTarget{Host: host, Port: port, User: user}
-	if req.Auth == "key" {
+	if req.Auth == sshconn.AuthKey {
 		if strings.TrimSpace(req.PrivateKey) == "" {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 			return terminal.SSHTarget{}, false

@@ -137,9 +137,23 @@
       </div>
 
       <div class="ssh-hint">{{ t('terminal.sshCredentialsHint') }}</div>
+      <!-- "Save as": leave empty to connect once and save nothing. -->
+      <div class="form-group">
+        <label class="form-label" for="ssh-save-name">{{ t('terminal.sshSaveAs') }}</label>
+        <input
+          id="ssh-save-name"
+          v-model.trim="form.saveName"
+          type="text"
+          class="form-input"
+          data-role="save-name"
+          :placeholder="t('terminal.sshSaveAsPlaceholder')"
+          :disabled="busy"
+        />
+      </div>
       </template>
 
       <div v-if="errorText" class="form-error" role="alert" data-role="error">{{ errorText }}</div>
+      <div v-if="testOk" class="ssh-hint ssh-test-ok" data-role="test-ok">{{ testOk }}</div>
       <!-- Host-key mismatch: show both fingerprints and let the user decide.
            "Accept" re-sends the connect with the confirmed fingerprint. -->
       <div v-if="hostKeyMismatch" class="ssh-hint ssh-hostkey-warn" data-role="host-key-warn">
@@ -160,7 +174,16 @@
       >
         {{ t('terminal.sshHostKeyAccept') }}
       </button>
-      <button v-else class="fbtn fbtn-primary" data-action="ssh-connect" :disabled="busy" @click="submit">
+      <button
+        v-else-if="!selectedId"
+        class="fbtn"
+        data-action="ssh-test"
+        :disabled="busy"
+        @click="testConnection"
+      >
+        {{ t('terminal.sshTest') }}
+      </button>
+      <button v-if="!hostKeyMismatch" class="fbtn fbtn-primary" data-action="ssh-connect" :disabled="busy" @click="submit">
         <LoadingIndicator v-if="busy" size="sm" inline />
         <span v-else>{{ t('terminal.sshConnect') }}</span>
       </button>
@@ -199,7 +222,11 @@ const form = reactive({
   auth: 'password' as 'password' | 'key',
   password: '',
   privateKey: '',
+  saveName: '',
 })
+
+/** The last "test connection" outcome (shown as a green line when ok). */
+const testOk = ref('')
 
 const busy = ref(false)
 const errorText = ref('')
@@ -269,6 +296,8 @@ watch(() => props.open, (isOpen) => {
     form.auth = 'password'
     form.password = ''
     form.privateKey = ''
+    form.saveName = ''
+    testOk.value = ''
     errorText.value = ''
     busy.value = false
     selectedId.value = ''
@@ -308,6 +337,41 @@ function titleForSubmit(): string {
   return `${form.user}@${form.host}`
 }
 
+/** "Test connection": handshake + auth only (no tab, no fingerprint recorded). */
+async function testConnection() {
+  if (busy.value) return
+  const invalid = validate()
+  if (invalid) {
+    errorText.value = invalid
+    return
+  }
+  errorText.value = ''
+  testOk.value = ''
+  busy.value = true
+  try {
+    const body: Record<string, unknown> = {
+      host: form.host,
+      port: Number(form.port),
+      user: form.user,
+      auth: form.auth,
+      test: true,
+    }
+    if (form.auth === 'key') body.private_key = form.privateKey
+    else body.password = form.password
+    const res = await apiPost<ConnectResponse>('/api/terminal/ssh/connect', body)
+    if (!res.ok) {
+      errorText.value = messageForCode(res.errcode || '')
+      return
+    }
+    testOk.value = t('terminal.sshTestOk')
+  } catch (e) {
+    appLog.w('SshConnectDialog', 'ssh test failed', e)
+    errorText.value = e instanceof Error && e.message ? e.message : t('terminal.sshSessionFailed')
+  } finally {
+    busy.value = false
+  }
+}
+
 async function submit() {
   if (busy.value) {
     return
@@ -338,6 +402,7 @@ async function submit() {
       }
       if (form.auth === 'key') body.private_key = form.privateKey
       else body.password = form.password
+      if (form.saveName) body.save_name = form.saveName
     }
 
     const res = await apiPost<ConnectResponse>('/api/terminal/ssh/connect', body)

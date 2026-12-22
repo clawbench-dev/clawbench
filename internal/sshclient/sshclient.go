@@ -257,9 +257,24 @@ func openShell(client *gossh.Client, cols, rows int) (*Shell, error) {
 	return &Shell{client: client, session: session, stdin: stdin, stdout: stdout}, nil
 }
 
+// maxAuthAttempts is the design §4.3 cap: a failed login (wrong password or
+// key) is tried at most this many times and then reported. The server never
+// retries automatically — a wrong credential must not be able to lock the
+// remote account, and a retry loop would also hide the real error behind a
+// delay.
+//
+// The cap is enforced by construction below: authMethods hands x/crypto/ssh
+// EXACTLY ONE method, so the library has nothing to retry with after the first
+// rejection. This constant documents the contract and is asserted by a test so
+// a future edit cannot quietly widen the list.
+const maxAuthAttempts = 3
+
 // authMethods turns the config into the SSH auth list. A private key that fails
 // to parse is reported as ErrKeyInvalid rather than silently dropped — the user
 // needs to know their key is unusable, not that "authentication failed".
+//
+// Exactly one method is returned (see maxAuthAttempts): no fallback chain, no
+// automatic retry.
 func authMethods(cfg Config) ([]gossh.AuthMethod, error) {
 	if strings.TrimSpace(cfg.PrivateKey) != "" {
 		signer, err := gossh.ParsePrivateKey([]byte(cfg.PrivateKey))

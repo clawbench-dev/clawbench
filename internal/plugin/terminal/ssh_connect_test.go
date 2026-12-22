@@ -12,8 +12,11 @@ import (
 
 	gossh "golang.org/x/crypto/ssh"
 
+	"clawbench/internal/deviceaccess"
 	"clawbench/internal/handlertest"
 	"clawbench/internal/model"
+	"clawbench/internal/sshconn"
+	"clawbench/internal/store"
 	"clawbench/internal/terminal"
 
 	"github.com/stretchr/testify/assert"
@@ -253,3 +256,117 @@ func TestSSHConnectRouteRequiresAuth(t *testing.T) {
 }
 
 var _ = strings.TrimSpace
+
+// ── dialog "test connection" and "save as" ──────────────────────────────
+
+// TestServeSSHConnect_TestModeHandsakesOnly: a `test: true` request does a
+// handshake + auth and returns ok, but creates NO session (no tab).
+func TestServeSSHConnect_TestModeHandsakesOnly(t *testing.T) {
+	setupSSHConnEnv(t)
+	withTerminalManager(t)
+	srv := newSSHStubServer(t)
+
+	req := newRequest(t, http.MethodPost, "/api/terminal/ssh/connect", map[string]any{
+		"host": srv.host(), "port": srv.port, "user": "dev", "auth": "password", "password": "secret",
+		"test": true,
+	})
+	withProjectCookie(req, t.TempDir())
+	w := callHandler(ServeSSHConnect, req)
+	assertOK(t, w)
+
+	var out struct {
+		OK        bool   `json:"ok"`
+		SessionID string `json:"sessionId"`
+		ErrCode   string `json:"errcode"`
+		SeenKey   string `json:"seen_host_key"`
+	}
+	decodeRespJSON(t, w.Body, &out)
+	assert.True(t, out.OK, "a reachable host with the right password should test ok, errcode=%q", out.ErrCode)
+	assert.Empty(t, out.SessionID, "a test must not create a session")
+	assert.NotEmpty(t, out.SeenKey, "the test reports the fingerprint it saw")
+}
+
+func TestServeSSHConnect_TestModeWrongPasswordReportsAuthFailed(t *testing.T) {
+	setupSSHConnEnv(t)
+	withTerminalManager(t)
+	srv := newSSHStubServer(t)
+
+	req := newRequest(t, http.MethodPost, "/api/terminal/ssh/connect", map[string]any{
+		"host": srv.host(), "port": srv.port, "user": "dev", "auth": "password", "password": "wrong",
+		"test": true,
+	})
+	withProjectCookie(req, t.TempDir())
+	w := callHandler(ServeSSHConnect, req)
+	assertOK(t, w)
+
+	var out struct {
+		OK      bool   `json:"ok"`
+		ErrCode string `json:"errcode"`
+	}
+	decodeRespJSON(t, w.Body, &out)
+	assert.False(t, out.OK)
+	assert.Equal(t, terminal.ErrCodeSSHAuthFailed, out.ErrCode)
+}
+
+// TestServeSSHConnect_SaveNamePersistsTheConnection: "save as" stores the
+// ad-hoc target under the given name and returns its id.
+func TestServeSSHConnect_SaveNamePersistsTheConnection(t *testing.T) {
+	setupSSHConnEnv(t)
+	withTerminalManager(t)
+	srv := newSSHStubServer(t)
+
+	req := newRequest(t, http.MethodPost, "/api/terminal/ssh/connect", map[string]any{
+		"host": srv.host(), "port": srv.port, "user": "dev", "auth": "password", "password": "secret",
+		"save_name": "dev box",
+	})
+	withProjectCookie(req, t.TempDir())
+	w := callHandler(ServeSSHConnect, req)
+	assertOK(t, w)
+
+	var out struct {
+		OK        bool   `json:"ok"`
+		SessionID string `json:"sessionId"`
+		ConnID    string `json:"connection_id"`
+	}
+	decodeRespJSON(t, w.Body, &out)
+	assert.True(t, out.OK)
+	assert.NotEmpty(t, out.ConnID, "the saved connection id should come back")
+
+	list, err := sshconn.List()
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "dev box", list[0].Name)
+	assert.Equal(t, srv.port, list[0].Port)
+	// The credential is stored (has_secret) and never echoed.
+	assert.True(t, list[0].HasSecret)
+}
+
+// TestServeSSHConnect_SuccessIsAudited: design §8 — every connection records an
+// audit row (and never the credential).
+func TestServeSSHConnect_SuccessIsAudited(t *testing.T) {
+	setupSSHConnEnv(t)
+	withTerminalManager(t)
+	srv := newSSHStubServer(t)
+
+	project := t.TempDir()
+	req := newRequest(t, http.MethodPost, "/api/terminal/ssh/connect", map[string]any{
+		"host": srv.host(), "port": srv.port, "user": "dev", "auth": "password", "password": "secret",
+	})
+	withProjectCookie(req, project)
+	w := callHandler(ServeSSHConnect, req)
+	assertOK(t, w)
+
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	events, err := deviceaccess.ListConnectionEvents(projectID, 50)
+	require.NoError(t, err)
+	found := false
+	for _, ev := range events {
+		if ev.Action == "stream" && ev.OK && strings.Contains(ev.Detail, "ssh connect ") {
+			found = true
+			// The audit must not contain the credential.
+			assert.NotContains(t, ev.Detail, "secret")
+		}
+	}
+	assert.True(t, found, "a successful SSH connect should leave a stream audit row: %+v", events)
+}

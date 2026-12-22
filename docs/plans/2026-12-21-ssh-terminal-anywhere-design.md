@@ -1,7 +1,7 @@
 # 终端连任意 SSH：服务端当 SSH 客户端 + 连接管理
 
 日期：2026-12-21
-状态：方案已确认（全部待确认项已定），P1 已实现，P2 实施中
+状态：方案已确认（全部待确认项已定），P1 / P2 / P3 均已实现
 相关文档：
 - `docs/plans/2026-12-21-intranet-ssh-device-design.md`（同一思路的早期版本：服务端当 SSH 客户端、复用 Web 终端）
 - `docs/plans/2026-12-21-device-serial-stream-design.md`（共用同一个「终端后端」抽象与设备通道字节流）
