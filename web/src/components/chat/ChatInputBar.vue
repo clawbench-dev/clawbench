@@ -3144,14 +3144,16 @@ defineExpose({
    accented control on the row. The session-list pill stays neutral (text colour
    on a text-primary tint) so the pair reads as "one primary, one secondary".
 
-   Coarse pointers (phones/tablets): the label drops and the pill squares off —
-   a phone row has neither hover nor room for words. The tap target grows by
-   growing the pill itself (padding), NOT with a pseudo-element:
-   `.has-unread::after` (dot) and `.has-running::before` (sweep) already own
-   both pseudo-elements on the session pill. */
+   Coarse pointers (phones/tablets): the label drops — a phone row has neither
+   hover nor room for words. The tap target grows by growing the button itself
+   (padding), NOT with a pseudo-element: `.has-unread::after` (dot) and
+   `.has-running::before` (sweep) already own both pseudo-elements on the
+   session pill. The shape is the same rounded rectangle as desktop. */
 .chat-primary-pill {
   font-weight: var(--font-weight-semibold);
-  border-radius: var(--radius-full);
+  /* Rounded rectangle on both input types (same shape on desktop and phone);
+     a pill read as a different control from the square icon buttons beside it. */
+  border-radius: var(--radius-sm);
   padding: calc(5 * var(--dp)) var(--space-5);
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
   color: var(--text-primary);
@@ -3176,15 +3178,15 @@ defineExpose({
   background: color-mix(in srgb, var(--accent-color) 22%, transparent);
 }
 @media (pointer: coarse) {
-  /* Phone / tablet: the label drops, but the pill KEEPS the row's height.
+  /* Phone / tablet: the label drops, but the button KEEPS the row's height.
      An earlier version squared these into 34dp tap targets — that grew the
      whole composer row from 30dp to 42dp and pushed the input down, which
      read as "the input bar got taller" rather than "the buttons got bigger".
      The recognisable half is the fill (accent vs neutral), not the size, so
-     the geometry stays exactly as it was. */
+     the geometry stays exactly as it was. The radius is the same rounded
+     rectangle as desktop — declared once on the base rule, not overridden. */
   .chat-primary-pill {
     padding: calc(5 * var(--dp)) var(--space-4);
-    border-radius: var(--radius-sm);
   }
   .chat-primary-pill-label {
     display: none;

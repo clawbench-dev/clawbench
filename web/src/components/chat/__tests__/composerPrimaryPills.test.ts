@@ -117,6 +117,23 @@ describe('composer primary pills: session list + create session', () => {
     )
   })
 
+  it('draws both pills as rounded rectangles on desktop and phone alike', () => {
+    // Same shape on both input types: the pills sit right beside the ActionBar's
+    // square icon buttons, and a capsule read as a different control family.
+    const base = css.match(/(?:^|\n)\.chat-primary-pill\s*\{([^}]*)\}/)
+    expect(base, '.chat-primary-pill must be declared').not.toBeNull()
+    expect(base![1]).toMatch(/border-radius:\s*var\(--radius-sm\)/)
+    expect(css, 'the pill must not be a capsule').not.toMatch(
+      /\.chat-primary-pill[^{]*\{[^}]*border-radius:\s*var\(--radius-full\)/,
+    )
+
+    // The coarse-pointer block must NOT re-declare a different radius: one
+    // declaration on the base rule is what keeps desktop and phone identical.
+    const coarse = css.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)
+    expect(coarse).not.toBeNull()
+    expect(coarse![1]).not.toMatch(/border-radius:/)
+  })
+
   it('declares the pill fill AFTER the base .chat-action-btn rule', () => {
     // The pills carry `.chat-action-btn` for the row's geometry; an equally
     // specific fill rule placed before it would lose on source order and the
