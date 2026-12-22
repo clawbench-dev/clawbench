@@ -28,4 +28,17 @@ describe('workflow node chat helpers', () => {
     ]
     expect(filterMessagesForNode(messages, 'node-a').map((m) => m.id)).toEqual([1, 3])
   })
+
+  it('keeps the run\'s confirm-card message in the node view', () => {
+    // 确认卡是引擎写在运行会话里的一条无 speaker 的 assistant 消息；只按
+    // speaker 过滤会把它滤掉，而总览是节点图全景（不渲染消息列表）——这张卡
+    // 就哪儿都看不到，流程卡在「等你确认」。
+    const messages = [
+      { id: 1, agentId: 'node-a' },
+      { id: 2, agentId: '', blocks: [{ name: 'WorkflowConfirm' }] },
+      { id: 3, agentId: 'node-b' },
+      { id: 4, agentId: '', blocks: [{ name: 'AskUserQuestion' }] },
+    ]
+    expect(filterMessagesForNode(messages, 'node-a').map((m) => m.id)).toEqual([1, 2])
+  })
 })
