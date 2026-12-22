@@ -62,7 +62,7 @@ const catalogReadTimeout = 20 * time.Second
 // spawning the real codex binary (which CI does not have).
 var readBundledCatalog = bundledModelCatalog
 
-// catalogEntry keeps every field of a catalog entry verbatim. Re-marshalling
+// catalogEntry keeps every field of a catalog entry verbatim. Re-marshaling
 // untouched fields is what makes the copied entries valid: codex rejects a
 // catalog whose entries lost fields (base instructions in particular) and
 // silently falls back to its bundled list.

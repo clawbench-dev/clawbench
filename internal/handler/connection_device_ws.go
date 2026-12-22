@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -64,7 +65,7 @@ type deviceWSStreamFrame struct {
 // stable device ID. A newer connection for the same device supersedes the old
 // one; the broker fails pending commands on the replaced connection instead of
 // letting a stale connection answer them.
-func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
+func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 		writeLocalizedErrorf(w, r, http.StatusUnauthorized, "AccessDenied")

@@ -56,7 +56,7 @@
                the rescan created its default agent. Say so, since the user did
                not ask for an agent. -->
           <div v-if="result.createdAgents?.length" class="install-status-title">
-            {{ t('welcomeInfo.installCreatedAgents', { names: result.createdAgents.map(a => a.name).join('、') }) }}
+            {{ t('welcomeInfo.installCreatedAgents', { names: result.createdAgents.map(a => a.name).join(t('common.listSeparator')) }) }}
           </div>
           <!-- Shown only when the source made the executed command differ from
                the one above: that is the case the user could not otherwise see. -->

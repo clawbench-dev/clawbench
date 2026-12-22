@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -76,7 +77,7 @@ type createdAgentJSON struct {
 func ServeHarnesses(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		serveHarnessesGet(w, r)
+		serveHarnessesGet(w)
 	case http.MethodPost:
 		serveHarnessesCreate(w, r)
 	case http.MethodPatch:
@@ -102,7 +103,7 @@ func ServeHarnessSubRoutes(w http.ResponseWriter, r *http.Request) {
 	writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
 }
 
-func serveHarnessesGet(w http.ResponseWriter, r *http.Request) {
+func serveHarnessesGet(w http.ResponseWriter) {
 	configMutex.RLock()
 	defer configMutex.RUnlock()
 
@@ -226,7 +227,7 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 	h := &model.Harness{
 		ID: model.NewCustomHarnessID(),
 		// No vendor: custom-acp is the internal marker for "a harness whose
-		// command the user wrote", not a vendor in the catalogue.
+		// command the user wrote", not a vendor in the catalog.
 		Vendor:     model.CustomACPBackend,
 		Name:       name,
 		AcpCommand: command,
@@ -257,7 +258,7 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
+func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	var req struct {
 		ID     string  `json:"id"`
 		Name   *string `json:"name"`
@@ -465,7 +466,7 @@ func serveHarnessesRescan(w http.ResponseWriter, r *http.Request) {
 
 // serveHarnessRefreshModels re-discovers the model list of one harness and
 // stores it on that row.
-func serveHarnessRefreshModels(w http.ResponseWriter, r *http.Request) {
+func serveHarnessRefreshModels(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if r.Method != http.MethodPost {
 		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 		return
@@ -602,15 +603,6 @@ func refreshProbeAgentFor(h *model.Harness) *model.Agent {
 		Backend:    h.Vendor,
 		AcpCommand: h.AcpCommand,
 	}
-}
-
-// harnessMap indexes a harness list by id.
-func harnessMap(list []*model.Harness) map[string]*model.Harness {
-	m := make(map[string]*model.Harness, len(list))
-	for _, h := range list {
-		m[h.ID] = h
-	}
-	return m
 }
 
 // maxAcpCommandBytes mirrors agentstore.MaxAcpCommandBytes for the harness

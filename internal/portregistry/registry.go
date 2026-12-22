@@ -1,4 +1,4 @@
-//nolint:noctx,goconst,rowserrcheck // db global and platform exec.Command calls, context not applicable; protocol/role strings are domain constants; legacy store.ReadDB().Query pattern
+//nolint:noctx,rowserrcheck // db global and platform exec.Command calls, context not applicable; protocol/role strings are domain constants; legacy store.ReadDB().Query pattern
 package portregistry
 
 import (

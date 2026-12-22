@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -203,7 +204,7 @@ func ServeConnectionDeviceHeartbeat(w http.ResponseWriter, r *http.Request) {
 
 // ServeConnectionServices lists, registers or deletes services only in the
 // active project. Deletion is MCP-confirmed by the registered route guard.
-func ServeConnectionServices(w http.ResponseWriter, r *http.Request) {
+func ServeConnectionServices(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	projectID, ok := connectionProjectID(w, r)
 	if !ok {
 		return

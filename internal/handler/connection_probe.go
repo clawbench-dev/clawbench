@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -16,7 +17,7 @@ type connectionTestRequest struct {
 	ServiceID string `json:"service_id"`
 }
 
-func ServeConnectionTest(w http.ResponseWriter, r *http.Request) {
+func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}

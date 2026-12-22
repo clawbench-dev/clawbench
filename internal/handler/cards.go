@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -60,7 +61,7 @@ func ServeCardAct(w http.ResponseWriter, r *http.Request) {
 	}
 	// A card belongs to a session, and a session belongs to a project. Without
 	// this check any page could write decisions into another project's session.
-	if p, ok := service.GetSessionProjectPathAny(body.SessionID); !ok || p != projectPath {
+	if p, projOK := service.GetSessionProjectPathAny(body.SessionID); !projOK || p != projectPath {
 		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errSessionNotFound})
 		return
 	}
@@ -135,7 +136,7 @@ func ServeCardPending(w http.ResponseWriter, r *http.Request) {
 // Returns 404 when the card does not belong to the session, 400 when the batch
 // does not fit the card, 409 when the card was already settled / expired /
 // cancelled.
-func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
+func ServeCardAnswer(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
@@ -155,7 +156,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if p, ok := service.GetSessionProjectPathAny(body.SessionID); !ok || p != projectPath {
+	if p, projOK := service.GetSessionProjectPathAny(body.SessionID); !projOK || p != projectPath {
 		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errSessionNotFound})
 		return
 	}
@@ -170,16 +171,16 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 		channel string
 		pending bool
 	)
-	if card, ok := cardreq.Default().Pending(body.SessionID, body.CardID); ok {
+	if card, hasPending := cardreq.Default().Pending(body.SessionID, body.CardID); hasPending {
 		tag, title, data, pending = card.Tag, card.Title, card.Data, true
 		channel = card.Channel
-	} else if state, ok := cardreq.Default().ClosedState(body.SessionID, body.CardID); ok {
+	} else if state, hasClosed := cardreq.Default().ClosedState(body.SessionID, body.CardID); hasClosed {
 		// The registry has already claimed the card and its settlement
 		// handlers are still writing the row: this answer lost the race, and
 		// the card is closed. A conflict, not "card not found".
 		writeJSON(w, http.StatusConflict, map[string]string{strReqError: closedCardMessage(state)})
 		return
-	} else if block, ok := cardsettle.FindCardBlock(body.SessionID, body.CardID); ok {
+	} else if block, hasBlock := cardsettle.FindCardBlock(body.SessionID, body.CardID); hasBlock {
 		// A card block can carry a terminal state with no settlement row: the
 		// startup migration rewrites the old AskUserQuestion / PermissionApproval
 		// tool blocks into ask / confirm cards with state "settled" (or
@@ -196,7 +197,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 		// Report the conflict BEFORE validating the batch: a partial or
 		// differently shaped batch against an answered card must read as "card
 		// is already settled", not as an answer-validation error (400).
-		if s, ok := cardsettle.GetCardSettlement(body.SessionID, body.CardID); ok {
+		if s, hasSettlement := cardsettle.GetCardSettlement(body.SessionID, body.CardID); hasSettlement {
 			writeJSON(w, http.StatusConflict, map[string]string{strReqError: closedCardMessage(s.State)})
 			return
 		}
@@ -206,7 +207,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 			title = block.Text
 		}
 		channel = block.CardChannel
-	} else if _, ok := cardsettle.GetCardSettlement(body.SessionID, body.CardID); ok {
+	} else if _, hasSettlement := cardsettle.GetCardSettlement(body.SessionID, body.CardID); hasSettlement {
 		// The card is gone from the pending registry and has a settlement on
 		// file: it was already answered, expired or cancelled.
 		writeJSON(w, http.StatusConflict, map[string]string{strReqError: "card is no longer open"})
@@ -216,8 +217,8 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	spec, ok := cardkit.Get(tag)
-	if !ok || !spec.Answerable {
+	spec, specOK := cardkit.Get(tag)
+	if !specOK || !spec.Answerable {
 		if tag == cardkit.TagSecret {
 			// A credential card is answered by POST /api/secrets/request/respond.
 			// Settling it here would record "saved" while the value never
@@ -241,7 +242,7 @@ func ServeCardAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if pending {
-		if err := cardreq.Default().Settle(body.SessionID, body.CardID, settled); err != nil {
+		if err = cardreq.Default().Settle(body.SessionID, body.CardID, settled); err != nil {
 			// The registry removed it: someone answered first, it expired, or
 			// its session was cancelled.
 			slog.Info("card answer: card is no longer open",

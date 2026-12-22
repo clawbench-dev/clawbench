@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/model"
-
 	"github.com/stretchr/testify/require"
 )
 
@@ -184,7 +182,7 @@ func TestURLDocumentName_ExtensionDecidesTheExtractor(t *testing.T) {
 // translate rather than a bare fetch failure.
 func TestAddDocumentFromURL_RejectionPaths(t *testing.T) {
 	col := newCollectionForImport(t)
-	setTestGlobals(t, currentStore(), model.KBConfig{})
+	setTestGlobals(t, currentStore())
 
 	for _, raw := range []string{"file:///etc/passwd", "ftp://example.com/a.txt", "not a url", ""} {
 		_, err := addDocumentFromURL(context.Background(), col.ID, raw, true)
@@ -205,7 +203,7 @@ func TestAddDocumentFromURL_RejectionPaths(t *testing.T) {
 // returned 404" and "the network is down" need different fixes from the user.
 func TestAddDocumentFromURL_ReportsHTTPStatus(t *testing.T) {
 	col := newCollectionForImport(t)
-	setTestGlobals(t, currentStore(), model.KBConfig{})
+	setTestGlobals(t, currentStore())
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "nope", http.StatusNotFound)
@@ -221,7 +219,7 @@ func TestAddDocumentFromURL_ReportsHTTPStatus(t *testing.T) {
 // become a document.
 func TestAddDocumentFromURL_RefusesPagesOverTheCap(t *testing.T) {
 	col := newCollectionForImport(t)
-	setTestGlobals(t, currentStore(), model.KBConfig{})
+	setTestGlobals(t, currentStore())
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.CopyN(w, zeroReader{}, maxURLBytes+1)
@@ -240,7 +238,7 @@ func TestAddDocumentFromURL_RefusesPagesOverTheCap(t *testing.T) {
 // through the HTML extractor.
 func TestAddDocumentFromURL_StoresThePageThroughTheHTMLExtractor(t *testing.T) {
 	col := newCollectionForImport(t)
-	setTestGlobals(t, currentStore(), model.KBConfig{})
+	setTestGlobals(t, currentStore())
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -259,7 +257,7 @@ func TestAddDocumentFromURL_StoresThePageThroughTheHTMLExtractor(t *testing.T) {
 // must not reach the network.
 func TestAddDocumentFromURL_HonorsCancellation(t *testing.T) {
 	col := newCollectionForImport(t)
-	setTestGlobals(t, currentStore(), model.KBConfig{})
+	setTestGlobals(t, currentStore())
 
 	hit := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

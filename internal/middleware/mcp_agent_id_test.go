@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -14,7 +15,7 @@ func TestMCPAgentID_RequiresValidToken(t *testing.T) {
 	t.Cleanup(func() { SetMCPToken("") })
 
 	t.Run("令牌合法 + 头存在 → 认", func(t *testing.T) {
-		r := httptest.NewRequest("GET", "/api/kb/search", nil)
+		r := httptest.NewRequest("GET", "/api/kb/search", http.NoBody)
 		r.RemoteAddr = "127.0.0.1:1234"
 		r.Header.Set(MCPTokenHeader, "tok-1")
 		r.Header.Set(AgentIDHeader, "agent-1")
@@ -24,7 +25,7 @@ func TestMCPAgentID_RequiresValidToken(t *testing.T) {
 	})
 
 	t.Run("没有令牌头 → 不认（普通浏览器）", func(t *testing.T) {
-		r := httptest.NewRequest("GET", "/api/kb/search", nil)
+		r := httptest.NewRequest("GET", "/api/kb/search", http.NoBody)
 		r.RemoteAddr = "127.0.0.1:1234"
 		r.Header.Set(AgentIDHeader, "agent-1")
 		_, ok := MCPAgentID(r)
@@ -32,7 +33,7 @@ func TestMCPAgentID_RequiresValidToken(t *testing.T) {
 	})
 
 	t.Run("令牌错 → 不认", func(t *testing.T) {
-		r := httptest.NewRequest("GET", "/api/kb/search", nil)
+		r := httptest.NewRequest("GET", "/api/kb/search", http.NoBody)
 		r.RemoteAddr = "127.0.0.1:1234"
 		r.Header.Set(MCPTokenHeader, "wrong")
 		r.Header.Set(AgentIDHeader, "agent-1")
@@ -41,7 +42,7 @@ func TestMCPAgentID_RequiresValidToken(t *testing.T) {
 	})
 
 	t.Run("令牌合法但没有身份头 → 不认（第三方服务没写占位符）", func(t *testing.T) {
-		r := httptest.NewRequest("GET", "/api/kb/search", nil)
+		r := httptest.NewRequest("GET", "/api/kb/search", http.NoBody)
 		r.RemoteAddr = "127.0.0.1:1234"
 		r.Header.Set(MCPTokenHeader, "tok-1")
 		_, ok := MCPAgentID(r)
@@ -49,7 +50,7 @@ func TestMCPAgentID_RequiresValidToken(t *testing.T) {
 	})
 
 	t.Run("非本机 → 不认", func(t *testing.T) {
-		r := httptest.NewRequest("GET", "/api/kb/search", nil)
+		r := httptest.NewRequest("GET", "/api/kb/search", http.NoBody)
 		r.RemoteAddr = "10.0.0.9:1234"
 		r.Header.Set(MCPTokenHeader, "tok-1")
 		r.Header.Set(AgentIDHeader, "agent-1")
@@ -59,7 +60,7 @@ func TestMCPAgentID_RequiresValidToken(t *testing.T) {
 
 	t.Run("令牌未配置 → 不认", func(t *testing.T) {
 		SetMCPToken("")
-		r := httptest.NewRequest("GET", "/api/kb/search", nil)
+		r := httptest.NewRequest("GET", "/api/kb/search", http.NoBody)
 		r.RemoteAddr = "127.0.0.1:1234"
 		r.Header.Set(MCPTokenHeader, "anything")
 		r.Header.Set(AgentIDHeader, "agent-1")

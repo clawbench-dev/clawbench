@@ -300,10 +300,14 @@ func TestApplyShareCardStatesFillsOutcomeAndFallbackText(t *testing.T) {
 		`{"type":"card","id":"card-open","name":"ask","text":"等待你的回答","input":{"questions":[]}}]}`
 
 	settlements := map[string]cardsettle.CardSettlement{
-		"card-ask": {CardID: "card-ask", Tag: "ask", Kind: "answer", State: "settled",
-			Answers: []model.CardAnswer{{ID: "q1", Selected: []string{"A"}}}},
-		"perm_1": {CardID: "perm_1", Tag: "confirm", Kind: "answer", State: "settled",
-			Answers: []model.CardAnswer{{ID: "decision", Selected: []string{"allow"}}}},
+		"card-ask": {
+			CardID: "card-ask", Tag: "ask", Kind: "answer", State: "settled",
+			Answers: []model.CardAnswer{{ID: "q1", Selected: []string{"A"}}},
+		},
+		"perm_1": {
+			CardID: "perm_1", Tag: "confirm", Kind: "answer", State: "settled",
+			Answers: []model.CardAnswer{{ID: "decision", Selected: []string{"allow"}}},
+		},
 	}
 
 	out := applyShareCardStates(content, settlements)

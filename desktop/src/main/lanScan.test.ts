@@ -228,16 +228,19 @@ describe('scanHosts', () => {
   it('scanLan rejects overlapping scans and releases the gate after completion', async () => {
     let unblock!: () => void
     const blocked = new Promise<void>((resolve) => { unblock = resolve })
-    const interfaces = [{ name: 'eth0', ip: '192.168.1.5', cidr: '192.168.1.0/24', default: true }]
-    const first = scanLan('192.168.1.0/24', {
+    // A /30 is enough to exercise the gate: the full /24 × 22 ports is 5,588
+    // jobs, which under async-leak instrumentation takes ~3.6 s — too close
+    // to the 5 s default timeout when the suite runs in parallel.
+    const interfaces = [{ name: 'eth0', ip: '192.168.1.5', cidr: '192.168.1.0/30', default: true }]
+    const first = scanLan('192.168.1.0/30', {
       dial: async () => { await blocked; return false },
       probe: async () => false,
     }, interfaces)
-    await expect(scanLan('192.168.1.0/24', { dial: async () => false, probe: async () => false }, interfaces))
+    await expect(scanLan('192.168.1.0/30', { dial: async () => false, probe: async () => false }, interfaces))
       .rejects.toThrow(T.busy)
     unblock()
-    await expect(first).resolves.toMatchObject({ scanned: 254 })
-    await expect(scanLan('192.168.1.0/24', { dial: async () => false, probe: async () => false }, interfaces))
-      .resolves.toMatchObject({ scanned: 254 })
+    await expect(first).resolves.toMatchObject({ scanned: 2 })
+    await expect(scanLan('192.168.1.0/30', { dial: async () => false, probe: async () => false }, interfaces))
+      .resolves.toMatchObject({ scanned: 2 })
   })
 })

@@ -16,8 +16,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 // selfSignedServer starts an HTTPS server with a fresh self-signed certificate
@@ -186,5 +189,67 @@ func TestHandleCommandRejectsUnknownType(t *testing.T) {
 	reply := handleCommand(context.Background(), wsCommand{ID: "x", Type: "shell"})
 	if reply.OK || reply.Error != "unsupported command" {
 		t.Fatalf("unknown command type must be rejected: %+v", reply)
+	}
+}
+
+func TestCmdPairSavesConfigAgainstServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/connections/pair" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"device":{"id":"dev-1","name":"office"},"credential":"cred"}`))
+	}))
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("CLAWBENCH_CONNECTOR_CONFIG", path)
+
+	if err := cmdPair([]string{"--server", srv.URL, "--code", "ABCD", "--name", "office"}); err != nil {
+		t.Fatalf("cmdPair: %v", err)
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.DeviceID != "dev-1" || cfg.Credential != "cred" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+}
+
+func TestCmdStatusAcceptsValidCredential(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer cred" {
+			t.Errorf("Authorization = %q, want Bearer cred", got)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("CLAWBENCH_CONNECTOR_CONFIG", path)
+	if err := saveConfig(config{Server: srv.URL, DeviceID: "dev-1", Credential: "cred"}); err != nil {
+		t.Fatalf("saveConfig: %v", err)
+	}
+
+	if err := cmdStatus(nil); err != nil {
+		t.Fatalf("cmdStatus: %v", err)
+	}
+}
+
+func TestRunOnceDialsAndClosesResponseBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		_ = c.Close(websocket.StatusNormalClosure, "done")
+	}))
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := runOnce(ctx, config{Server: srv.URL, DeviceID: "dev-1", Credential: "cred"}, wsURL); err == nil {
+		t.Fatal("expected a read error after the server closed the connection")
 	}
 }

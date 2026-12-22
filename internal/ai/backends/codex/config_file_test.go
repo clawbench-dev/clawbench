@@ -39,8 +39,8 @@ func stubBundledCatalog(t *testing.T) {
 	orig := readBundledCatalog
 	readBundledCatalog = func() (modelCatalog, error) {
 		return modelCatalog{Models: []catalogEntry{
-			testCatalogEntry("gpt-6.1-sol", catalogVisibilityListed, 1),
-			testCatalogEntry("gpt-6-astra", catalogVisibilityListed, 2),
+			testCatalogEntry("gpt-6.1-sol", 1),
+			testCatalogEntry("gpt-6-astra", 2),
 		}}, nil
 	}
 	t.Cleanup(func() { readBundledCatalog = orig })
@@ -49,12 +49,12 @@ func stubBundledCatalog(t *testing.T) {
 // testCatalogEntry mirrors the shape of a real codex catalog entry. Base
 // instructions are not optional in practice: codex rejects a whole catalog
 // whose entries lost them and falls back to its bundled list.
-func testCatalogEntry(slug, visibility string, priority int) catalogEntry {
+func testCatalogEntry(slug string, priority int) catalogEntry {
 	e := catalogEntry{}
 	e.setString("slug", slug)
 	e.setString("display_name", slug)
 	e.setString("description", "stub")
-	e.setString("visibility", visibility)
+	e.setString("visibility", catalogVisibilityListed)
 	e.setInt("priority", priority)
 	e.setString("base_instructions", "You are Codex.")
 	return e

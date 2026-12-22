@@ -38,7 +38,6 @@ export const TAG_PALETTE: TagAccent[] = [
   { light: '#ad125f', dark: '#f57dbc' }, // agent — pink
   { light: '#036475', dark: '#22d3ee' }, // skill — cyan
   { light: '#994104', dark: '#fb923c' }, // ask   — orange
-  { light: '#735804', dark: '#fbbf24' }, // permission — yellow
 ]
 
 /**

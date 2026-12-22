@@ -130,7 +130,7 @@ func cmdPair(args []string) error {
 		}
 		return fmt.Errorf("cannot reach %s: %w", base, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 201 {
 		return fmt.Errorf("pairing rejected (HTTP %d) — the code may be wrong, used or expired", resp.StatusCode)
 	}
@@ -232,6 +232,9 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	conn, resp, err := websocket.Dial(dialCtx, wsURL, wsDialOptions(cfg.Fingerprint, cfg.Credential))
+	if resp != nil && resp.Body != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		if errors.Is(err, errFingerprintMismatch) {
 			// A changed certificate is not a transient network fault: stop and
@@ -353,7 +356,7 @@ func cmdStatus(args []string) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("server rejected this connector's credential (HTTP %d)", resp.StatusCode)
 	}

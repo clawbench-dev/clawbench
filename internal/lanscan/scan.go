@@ -140,7 +140,8 @@ func binaryAddr(ip net.IP) uint64 {
 }
 
 func numToIP(n uint64) net.IP {
-	return net.IPv4(byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+	// n is a 32-bit IPv4 address built by binaryAddr; each shift selects one byte.
+	return net.IPv4(byte(n>>24), byte(n>>16), byte(n>>8), byte(n)) //nolint:gosec // shifts mask each byte of a 32-bit IPv4 address
 }
 
 // scanHosts 是真正的探测循环。hosts 与 ports 都显式传进来，测试可以只打
@@ -170,7 +171,7 @@ func scanHosts(
 	scanned := make(map[string]bool) // 至少在总预算内被探过一轮的地址
 
 	var wg sync.WaitGroup
-	for i := 0; i < inFlight; i++ {
+	for range inFlight {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

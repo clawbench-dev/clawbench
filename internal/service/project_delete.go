@@ -192,15 +192,18 @@ func deleteProjectRows(id int64) ([]string, error) {
 	}
 
 	ctx := context.Background()
-	if err := deleteSessionOwnedRows(ctx, tx, id); err != nil {
+	err = deleteSessionOwnedRows(ctx, tx, id)
+	if err != nil {
 		return nil, err
 	}
-	if err := deleteProjectOwnedRows(ctx, tx, id); err != nil {
+	err = deleteProjectOwnedRows(ctx, tx, id)
+	if err != nil {
 		return nil, err
 	}
 
 	// The project's own sessions, then the registry row.
-	if _, err := tx.ExecContext(ctx, "DELETE FROM chat_sessions WHERE project_id = ?", id); err != nil {
+	_, err = tx.ExecContext(ctx, "DELETE FROM chat_sessions WHERE project_id = ?", id)
+	if err != nil {
 		return nil, fmt.Errorf("delete chat sessions: %w", err)
 	}
 
@@ -209,11 +212,13 @@ func deleteProjectRows(id int64) ([]string, error) {
 		return nil, err
 	}
 
-	if _, err := tx.ExecContext(ctx, "DELETE FROM projects WHERE id = ?", id); err != nil {
+	_, err = tx.ExecContext(ctx, "DELETE FROM projects WHERE id = ?", id)
+	if err != nil {
 		return nil, fmt.Errorf("delete project row: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
+	err = tx.Commit()
+	if err != nil {
 		return nil, fmt.Errorf("commit project delete: %w", err)
 	}
 	return deletedAgents, nil

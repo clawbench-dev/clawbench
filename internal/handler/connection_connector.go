@@ -102,7 +102,7 @@ func sha256File(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
@@ -149,7 +149,7 @@ func ServeConnectorDownload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
 		http.NotFound(w, r)
@@ -301,7 +301,7 @@ func connectorDownloadPageData(r *http.Request) map[string]any {
 		"ClientNote":      t("ConnectionConnectorPageClientNote"),
 		"SecurityHeading": t("ConnectionConnectorPageSecurityHeading"),
 		"SecurityNote":    t("ConnectionConnectorPageSecurityNote"),
-		"JSStrings":       template.JS(jsStrings),
+		"JSStrings":       template.JS(jsStrings), //nolint:gosec // jsStrings is json.Marshal output of locale strings, which escapes <, >, and & by default
 	}
 }
 

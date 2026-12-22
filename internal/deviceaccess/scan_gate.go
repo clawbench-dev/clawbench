@@ -24,11 +24,11 @@ type ScanGate struct {
 }
 
 // NewScanGate returns a gate allowing at most max concurrent scans.
-func NewScanGate(max int) *ScanGate {
-	if max < 1 {
-		max = 1
+func NewScanGate(limit int) *ScanGate {
+	if limit < 1 {
+		limit = 1
 	}
-	return &ScanGate{max: max, perDev: map[string]bool{}}
+	return &ScanGate{max: limit, perDev: map[string]bool{}}
 }
 
 // Acquire reserves a scan slot for deviceID. The returned release must be

@@ -52,6 +52,7 @@ func MigrateInteractiveToolCards() bool {
 		slog.Error("interactive card migration: scan failed", slog.String("err", err.Error()))
 		return false
 	}
+	defer func() { _ = rows.Close() }()
 	type candidate struct {
 		id      int64
 		content string
@@ -60,13 +61,11 @@ func MigrateInteractiveToolCards() bool {
 	for rows.Next() {
 		var c candidate
 		if err := rows.Scan(&c.id, &c.content); err != nil {
-			_ = rows.Close()
 			slog.Error("interactive card migration: read failed", slog.String("err", err.Error()))
 			return false
 		}
 		todo = append(todo, c)
 	}
-	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		slog.Error("interactive card migration: iterate failed", slog.String("err", err.Error()))
 		return false
@@ -293,7 +292,7 @@ func warnUnconvertibleBlock(messageID int64, tool, toolID string, hasPayload boo
 // block. The old input kept the questions under "questions"; option shapes
 // varied (bare strings, {label, description}, elicitation options carrying
 // key/value/customKey), so only what the ask card declares is kept.
-func askCardFromToolBlock(b map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
+func askCardFromToolBlock(b map[string]json.RawMessage) (map[string]json.RawMessage, bool) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	var input struct {
 		Questions []map[string]any `json:"questions"`
 	}
@@ -359,7 +358,7 @@ func askCardFromToolBlock(b map[string]json.RawMessage) (map[string]json.RawMess
 // card block. The old input carried the ACP option list (optionId / name /
 // kind) plus the requesting tool and its JSON input; the option ids are kept
 // verbatim because that is what the answer records.
-func confirmCardFromToolBlock(b map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
+func confirmCardFromToolBlock(b map[string]json.RawMessage) (map[string]json.RawMessage, bool) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	var input struct {
 		ToolName  string `json:"toolName"`
 		ToolInput string `json:"toolInput"`

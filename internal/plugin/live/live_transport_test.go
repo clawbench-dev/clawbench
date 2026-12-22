@@ -138,7 +138,7 @@ func TestTurnInfoForLoopbackPageUsesAdvertisedRelayAddress(t *testing.T) {
 		assert.Equal(t, port, info.Port)
 	}
 
-	// A real hostname keeps the existing behaviour: no host, so the browser
+	// A real hostname keeps the existing behavior: no host, so the browser
 	// uses the hostname the page was served from.
 	for _, page := range []string{"meet.example.com", "192.168.1.50", "10.0.0.7:20000", ""} {
 		info := turnInfoForRoom(room, page)
@@ -242,7 +242,7 @@ func TestAdvertisedRelayHost(t *testing.T) {
 }
 
 func TestRequestPageHostStripsPortAndBrackets(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:20000/api/live-share", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:20000/api/live-share", http.NoBody)
 	assert.Equal(t, "127.0.0.1", requestPageHost(req))
 	req.Host = "localhost:20000"
 	assert.Equal(t, "localhost", requestPageHost(req))
@@ -258,7 +258,7 @@ func TestRequestPageHostStripsPortAndBrackets(t *testing.T) {
 // a LAN address of the server they cannot reach. X-Forwarded-Host says where the
 // page really is.
 func TestRequestPageHostPrefersForwardedHost(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:20000/api/live-share", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:20000/api/live-share", http.NoBody)
 	req.Host = "127.0.0.1:20000"
 	req.Header.Set("X-Forwarded-Host", "meet.example.com")
 	assert.Equal(t, "meet.example.com", requestPageHost(req))

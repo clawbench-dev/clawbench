@@ -1,6 +1,7 @@
 package secretstore
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
@@ -47,7 +48,8 @@ func Rotate() (int, error) {
 
 	// Step 1: stage the new key, keep the old one available for decryption.
 	staged := keySet{Active: encodeKey(newKey), Retired: current.encodedKeys()}
-	if err := writeKeySet(path, staged); err != nil {
+	err = writeKeySet(path, staged)
+	if err != nil {
 		return 0, err
 	}
 
@@ -86,25 +88,28 @@ func reencryptAll(ks keySet, newActive []byte) (int, error) {
 	// Read every row to completion BEFORE issuing updates: an open *sql.Rows
 	// holds the transaction's only connection, so a concurrent Exec on the
 	// same tx would fail (or deadlock) while the cursor is open.
+	ctx := context.Background()
 	type row struct{ name, value string }
-	rows, err := tx.Query(`SELECT name, value FROM secrets ORDER BY name`)
-	if err != nil {
-		return 0, err
-	}
-	var all []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.name, &r.value); err != nil {
-			_ = rows.Close()
-			return 0, err
+	all, err := func() ([]row, error) {
+		rows, qErr := tx.QueryContext(ctx, `SELECT name, value FROM secrets ORDER BY name`)
+		if qErr != nil {
+			return nil, qErr
 		}
-		all = append(all, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return 0, err
-	}
-	if err := rows.Close(); err != nil {
+		defer func() { _ = rows.Close() }()
+		var out []row
+		for rows.Next() {
+			var r row
+			if sErr := rows.Scan(&r.name, &r.value); sErr != nil {
+				return nil, sErr
+			}
+			out = append(out, r)
+		}
+		if eErr := rows.Err(); eErr != nil {
+			return nil, eErr
+		}
+		return out, nil
+	}()
+	if err != nil {
 		return 0, err
 	}
 
@@ -117,7 +122,7 @@ func reencryptAll(ks keySet, newActive []byte) (int, error) {
 		if eErr != nil {
 			return 0, eErr
 		}
-		if _, uErr := tx.Exec(`UPDATE secrets SET value = ? WHERE name = ?`, enc, r.name); uErr != nil {
+		if _, uErr := tx.ExecContext(ctx, `UPDATE secrets SET value = ? WHERE name = ?`, enc, r.name); uErr != nil {
 			return 0, uErr
 		}
 	}

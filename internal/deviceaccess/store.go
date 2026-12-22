@@ -98,7 +98,7 @@ func ListNetworks() ([]Network, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list networks: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []Network{}
 	for rows.Next() {
 		var n Network
@@ -141,12 +141,12 @@ func RegisterDeviceCredential(networkID, name, kind, platform string, capabiliti
 	}
 	var exists int
 	var secret [32]byte
-	if _, err := rand.Read(secret[:]); err != nil {
+	if _, err = rand.Read(secret[:]); err != nil {
 		return Device{}, "", fmt.Errorf("generate device credential: %w", err)
 	}
 	credential := hex.EncodeToString(secret[:])
 	credentialHash := hashCredential(credential)
-	if err := store.ReadDB().QueryRow("SELECT 1 FROM device_networks WHERE id = ?", networkID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+	if err = store.ReadDB().QueryRow("SELECT 1 FROM device_networks WHERE id = ?", networkID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
 		return Device{}, "", ErrNotFound
 	} else if err != nil {
 		return Device{}, "", fmt.Errorf("check network: %w", err)
@@ -203,14 +203,14 @@ func ListDevices() ([]Device, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list devices: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []Device{}
 	for rows.Next() {
 		var d Device
 		var caps string
 		var revoked int
-		if err := rows.Scan(&d.ID, &d.NetworkID, &d.Name, &d.Kind, &d.Platform, &caps, &revoked, &d.Generation, &d.LastSeenAt); err != nil {
-			return nil, fmt.Errorf("scan device: %w", err)
+		if scanErr := rows.Scan(&d.ID, &d.NetworkID, &d.Name, &d.Kind, &d.Platform, &caps, &revoked, &d.Generation, &d.LastSeenAt); scanErr != nil {
+			return nil, fmt.Errorf("scan device: %w", scanErr)
 		}
 		d.Capabilities, err = unmarshalCapabilities(caps)
 		if err != nil {
@@ -353,7 +353,7 @@ func ListDeviceServices(projectID int64, deviceID string) ([]Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list device services: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []Service{}
 	for rows.Next() {
 		s, err := scanService(rows)
@@ -448,7 +448,7 @@ func DeleteDeviceService(projectID int64, serviceID string) error {
 //
 // IPv4-mapped IPv6 (::ffff:127.0.0.1) is normalised by net.ParseIP's To4()
 // view before the checks, so it cannot be used to slip a loopback past them.
-func validTargetHost(host string) bool {
+func validTargetHost(host string) bool { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if host == "" || strings.ContainsAny(host, " /\\?#@") || strings.Contains(host, "\x00") {
 		return false
 	}
@@ -468,7 +468,7 @@ func validTargetHost(host string) bool {
 		return false
 	}
 	for _, r := range host {
-		if !(r == '-' || r == '.' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+		if r != '-' && r != '.' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
 			return false
 		}
 	}
@@ -483,7 +483,7 @@ func validTargetHost(host string) bool {
 // integer, hex ("0x…") and octal ("0…") components, and 1–4 dotted parts.
 // ok is true only when the whole string is numeric, so a real hostname (which
 // contains letters) returns false.
-func parseNumericHost(host string) (net.IP, bool) {
+func parseNumericHost(host string) (net.IP, bool) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	parts := strings.Split(host, ".")
 	if len(parts) < 1 || len(parts) > 4 {
 		return nil, false
@@ -722,7 +722,7 @@ func ListConnectionEventsFor(projectID int64, deviceID string, limit int) ([]Con
 	if err != nil {
 		return nil, fmt.Errorf("list connection events: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []ConnectionEvent{}
 	for rows.Next() {
 		var ev ConnectionEvent

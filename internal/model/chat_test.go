@@ -83,7 +83,7 @@ func TestContentBlockMarshalsFullAndSlimBlocksIsExplicit(t *testing.T) {
 
 // The slim shape's key set is a contract: the browser's block reconciler and
 // the legacy migration detectors (`content LIKE '%"input"%'`) read it, so a key
-// that shows up here by accident changes behaviour. Pin it for a block that
+// that shows up here by accident changes behavior. Pin it for a block that
 // carries nothing optional.
 func TestSlimBlocksKeySetIsPinned(t *testing.T) {
 	minimal := ContentBlock{Type: "tool_use", Name: "Read", ID: "t1", Done: true, Input: map[string]any{"a": 1}, Output: "o", Queued: true, NotFoundThisRun: true}

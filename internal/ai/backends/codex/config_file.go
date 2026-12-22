@@ -90,7 +90,7 @@ type fileState struct {
 // previous configuration left behind) and `model_catalog_json` (the catalog
 // listing the provider's models — see model_catalog.go). Both are recorded and
 // put back on restore.
-func ApplyProvider(p *model.Provider) error {
+func ApplyProvider(p *model.Provider) error { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	paths := model.ProviderConfigPaths("codex")
 	if len(paths) == 0 {
 		return fmt.Errorf("codex config path unavailable")
@@ -124,7 +124,8 @@ func ApplyProvider(p *model.Provider) error {
 	// last apply, and that newer value — not the one we recorded back then — is
 	// what unbinding has to put back. Keeping the old record made "bind again,
 	// then unbind" overwrite the user's edit with a stale original.
-	origProvider, hadOrigProvider := curProvider, hadProvider
+	var origProvider string
+	var hadOrigProvider bool
 	switch {
 	case hadProvider && tomlValueIsManagedProvider(curProvider):
 		// Still our own value: what the user had is in the sidecar, or — when
@@ -151,7 +152,7 @@ func ApplyProvider(p *model.Provider) error {
 	if hadState && prev.AppliedModel != "" && curModel == prev.AppliedModel {
 		origModel, hadOrigModel = prev.OriginalModel, prev.HadModel
 	}
-	// `model_catalog_json` is recognised by the path we own, so a stale or lost
+	// `model_catalog_json` is recognized by the path we own, so a stale or lost
 	// sidecar still leaves the user's own catalog value in place — and one of
 	// ours without a record is dropped rather than "restored" to itself.
 	origCatalog, hadOrigCatalog := curCatalog, hadCatalog
@@ -238,7 +239,7 @@ func ApplyProvider(p *model.Provider) error {
 
 // RestoreProvider removes ClawBench's managed block and puts the original
 // top-level value back. A no-op when ClawBench never touched the file.
-func RestoreProvider() error {
+func RestoreProvider() error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	paths := model.ProviderConfigPaths("codex")
 	if len(paths) == 0 {
 		return nil
@@ -292,7 +293,7 @@ func RestoreProvider() error {
 		prev.AppliedModel != "" && current == prev.AppliedModel {
 		next = restoreTopLevelValue(next, keyModel, prev.OriginalModel, prev.HadModel)
 	}
-	// The catalog is recognised by the path we own rather than by a recorded
+	// The catalog is recognized by the path we own rather than by a recorded
 	// value: it is ours whenever it points at our own file, so a stale or lost
 	// sidecar still cleans it up.
 	if _, current, hasKey := findTopLevelKey(next, keyModelCatalog); hasKey &&

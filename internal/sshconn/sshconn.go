@@ -87,7 +87,7 @@ func newID() (string, error) {
 }
 
 // Validate checks a candidate record's fields (without touching storage).
-func Validate(c Connection) error {
+func Validate(c Connection) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	name := strings.TrimSpace(c.Name)
 	if name == "" || len(name) > 100 {
 		return fmt.Errorf("%w: name is required (max 100)", ErrInvalid)

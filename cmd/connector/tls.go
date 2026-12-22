@@ -56,15 +56,11 @@ func tlsClientFor(pin string) *http.Client {
 		// The pin IS the verification: chain/hostname checks cannot succeed for
 		// a self-signed certificate. Every handshake is still checked below.
 		InsecureSkipVerify: true,
-		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-			if len(rawCerts) == 0 {
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
 				return errors.New("server presented no certificate")
 			}
-			leaf, err := x509.ParseCertificate(rawCerts[0])
-			if err != nil {
-				return fmt.Errorf("parse server certificate: %w", err)
-			}
-			if normalizeFingerprint(certFingerprint(leaf)) != want {
+			if normalizeFingerprint(certFingerprint(cs.PeerCertificates[0])) != want {
 				return errFingerprintMismatch
 			}
 			return nil
@@ -112,7 +108,7 @@ func fetchServerFingerprint(ctx context.Context, baseURL string) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("cannot reach %s: %w", host, err)
 	}
-	defer rawConn.Close()
+	defer func() { _ = rawConn.Close() }()
 	conn := tls.Client(rawConn, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
 	if err := conn.HandshakeContext(dctx); err != nil {
 		return "", fmt.Errorf("TLS handshake failed: %w", err)

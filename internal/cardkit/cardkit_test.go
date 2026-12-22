@@ -591,19 +591,27 @@ func TestAppSpecOverridesBuiltinAndAllDedupes(t *testing.T) {
 }
 
 func TestFormatExampleRoundTripsThroughExtract(t *testing.T) {
-	specs := []Spec{
+	specs := make([]Spec, 0, 8)
+	specs = append(specs,
 		todoSpec(),
 		statsSpec(),
-		{Tag: "memo", App: "a", Title: "便签", Prompt: "p", PromptScope: "always",
-			Attributes: []Attr{{Name: "text", Required: true, Type: AttrString}}},
+		Spec{
+			Tag: "memo", App: "a", Title: "便签", Prompt: "p", PromptScope: "always",
+			Attributes: []Attr{{Name: "text", Required: true, Type: AttrString}},
+		},
 		minimal("plain", "a"),
 		// Bounds must shape the example too: 1 is not a legal min: 3 value.
-		{Tag: "lower-bound", App: "a", Title: "下界", Prompt: "p", PromptScope: "always",
-			Attributes: []Attr{{Name: "n", Required: true, Type: AttrNumber, Min: intPtr(3)}}},
-		{Tag: "upper-bound", App: "a", Title: "上界", Prompt: "p", PromptScope: "always",
-			Attributes: []Attr{{Name: "n", Required: true, Type: AttrNumber, Max: intPtr(0)}}},
-	}
-	specs = append(specs, builtinSpecs["scheduled-task"], builtinSpecs["ask"])
+		Spec{
+			Tag: "lower-bound", App: "a", Title: "下界", Prompt: "p", PromptScope: "always",
+			Attributes: []Attr{{Name: "n", Required: true, Type: AttrNumber, Min: intPtr(3)}},
+		},
+		Spec{
+			Tag: "upper-bound", App: "a", Title: "上界", Prompt: "p", PromptScope: "always",
+			Attributes: []Attr{{Name: "n", Required: true, Type: AttrNumber, Max: intPtr(0)}},
+		},
+		builtinSpecs["scheduled-task"],
+		builtinSpecs["ask"],
+	)
 	// Only the specs this test sets are checked below; the built-in ones are
 	// already in the registry either way.
 	if err := Set(specs[:len(specs)-2]); err != nil {

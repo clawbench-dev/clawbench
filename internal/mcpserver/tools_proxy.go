@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package mcpserver
 
 import (
@@ -142,7 +143,7 @@ type scanLanDevicesArgs struct {
 	CIDR  string `json:"cidr,omitempty" jsonschema:"网段，例如 192.168.1.0/24；空 = 自动选中的那张网卡的网段。必须是某张网卡所在网段，不接受任意网段"`
 }
 
-func toolsProxy(srv *mcp.Server, gw *Gateway) {
+func toolsProxy(srv *mcp.Server, gw *Gateway) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	addTool(srv, &mcp.Tool{
 		Name: "list_port_mappings",
 		Description: "List every port mapping (local port, target port, host, direction, protocol, enabled, active) " +

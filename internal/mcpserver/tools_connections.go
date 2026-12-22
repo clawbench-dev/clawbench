@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package mcpserver
 
 import (
@@ -98,7 +99,8 @@ func toolsConnections(srv *mcp.Server, gw *Gateway) {
 		Description: "List SSH services explicitly registered for one device in the current project. Must pass the exact stable device_id; this does not test connectivity.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args struct {
 		DeviceID string `json:"device_id" jsonschema:"稳定设备 ID（从 list_devices 获取）"`
-	}) (*mcp.CallToolResult, any, error) {
+	},
+	) (*mcp.CallToolResult, any, error) {
 		if args.DeviceID == "" {
 			return nil, nil, fmt.Errorf("device_id 必填：先调用 list_devices")
 		}
@@ -150,7 +152,8 @@ func toolsConnections(srv *mcp.Server, gw *Gateway) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args struct {
 		DeviceID string `json:"device_id" jsonschema:"执行扫描的稳定设备 ID"`
 		CIDR     string `json:"cidr,omitempty" jsonschema:"可选网段；空 = 该设备自动选中的网卡网段。必须是该设备网卡所在网段"`
-	}) (*mcp.CallToolResult, any, error) {
+	},
+	) (*mcp.CallToolResult, any, error) {
 		if args.DeviceID == "" {
 			return nil, nil, fmt.Errorf("device_id 必填：先调用 list_devices")
 		}

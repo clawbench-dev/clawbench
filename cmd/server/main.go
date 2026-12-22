@@ -1007,7 +1007,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 				slog.String("data_dir", model.DataDir),
 				slog.String("err", lockErr.Error()))
 		}
-		os.Exit(1) //nolint:gocritic // nothing is open yet: no defer would run meaningfully
+		os.Exit(1)
 	}
 	defer instanceLock.Release()
 
@@ -1017,7 +1017,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// is what puts an old config in the new place). See internal/bootmigrate.
 	if err := bootmigrate.RunFiles(model.BinDir, model.DataDir, cliDataDir == ""); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		os.Exit(1) //nolint:gocritic // process exit releases the flock; the failure path intentionally skips deferred teardown
 	}
 
 	// Record the running binary's path under the data directory.

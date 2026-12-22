@@ -1,6 +1,7 @@
 package deviceaccess
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -22,14 +23,14 @@ func TestPairingCodeSingleUseAndExpiry(t *testing.T) {
 	if err != nil || got != "net-1" {
 		t.Fatalf("consume: %q %v", got, err)
 	}
-	if _, err := ConsumePairing(code); err != ErrPairingInvalid {
+	if _, err := ConsumePairing(code); !errors.Is(err, ErrPairingInvalid) {
 		t.Fatalf("reuse must fail, got %v", err)
 	}
 
 	p.now = func() time.Time { return time.Now().Add(2 * pairingTTL) }
 	code2, _, _ := CreatePairing("net-2")
 	p.now = func() time.Time { return time.Now().Add(3 * pairingTTL) }
-	if _, err := ConsumePairing(code2); err != ErrPairingInvalid {
+	if _, err := ConsumePairing(code2); !errors.Is(err, ErrPairingInvalid) {
 		t.Fatalf("expired code must fail, got %v", err)
 	}
 }
@@ -41,7 +42,7 @@ func TestPairingStoreSweepsExpiredCodes(t *testing.T) {
 	p := newPairingStore()
 	base := time.Now()
 	p.now = func() time.Time { return base }
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if _, _, err := p.Create("net-1"); err != nil {
 			t.Fatalf("create: %v", err)
 		}

@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -673,7 +674,7 @@ func providerReplyText(body []byte) string {
 // answer then arrives as output_text deltas. An error inside the stream is
 // reported as an error: the HTTP status was 200, so nothing else would surface
 // the reason.
-func providerProbeReply(body []byte) (string, error) {
+func providerProbeReply(body []byte) (string, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
 		return "", nil

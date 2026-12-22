@@ -16,6 +16,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -2810,7 +2811,7 @@ var retiredColumns = []retiredColumn{
 	{"harnesses", "specialty"},
 	// harnesses.sort_order: the harness list is no longer drag-reorderable
 	// (the default agent created for each harness removes the need to keep
-	// favourites on top). Nothing reads or writes the column any more.
+	// favorites on top). Nothing reads or writes the column any more.
 	{"harnesses", "sort_order"},
 }
 
@@ -3974,7 +3975,7 @@ var deviceConnectionEventsIndexes = []string{
 // foreign_keys=OFF, the same procedure rebuildChatHistoryRoleCheckIfNeeded uses
 // (there is no FK pointing at this table, but toggling keeps the procedure
 // uniform). Idempotent: skips when the stored DDL already names 'connect'.
-func widenDeviceConnectionEventsCheckIfNeeded() error {
+func widenDeviceConnectionEventsCheckIfNeeded() error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !store.DBReady() {
 		return nil
 	}
@@ -3982,7 +3983,7 @@ func widenDeviceConnectionEventsCheckIfNeeded() error {
 	err := store.ReadDB().QueryRow(
 		"SELECT sql FROM sqlite_master WHERE type='table' AND name='device_connection_events'",
 	).Scan(&ddl)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil // fresh DB: the CREATE TABLE above already has the wide CHECK
 	}
 	if err != nil {

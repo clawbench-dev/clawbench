@@ -36,7 +36,7 @@ type SwitchBackendInput struct {
 // chat_history / chat_metadata (which attribute usage by agent id) and every
 // session / task / group membership pointing at a live row. The user-visible
 // result is the same: the same expert, now running a different AI.
-func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agent, error) {
+func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agent, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	agent := model.GetAgent(in.AgentID)
 	if agent == nil {
 		return nil, fmt.Errorf("agent %s not found", in.AgentID)

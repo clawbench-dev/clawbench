@@ -2,7 +2,6 @@
 package handler
 
 import (
-	"clawbench/internal/cardreq"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"clawbench/internal/cardreq"
 
 	"clawbench/internal/ai"
 	"clawbench/internal/middleware"

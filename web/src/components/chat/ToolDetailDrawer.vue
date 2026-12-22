@@ -379,8 +379,8 @@ async function handleBodyClick(event) {
   border-radius: var(--radius-sm);
   font-size: var(--font-size-sm);
   color: var(--text-secondary, #6b7280);
-  background: color-mix(in srgb, var(--warning, #f59e0b) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--warning, #f59e0b) 35%, transparent);
+  background: color-mix(in srgb, var(--color-yellow) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 35%, transparent);
 }
 
 .tool-detail-duration {

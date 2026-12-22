@@ -53,7 +53,7 @@ var (
 // EventsHandler handles the /api/ai/events/ws WebSocket endpoint.
 // Auth is handled by middleware.Auth before this function is called.
 // Query parameter "client_id" identifies the client device (fallback: "default").
-func EventsHandler(w http.ResponseWriter, r *http.Request) {
+func EventsHandler(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	mgr := GetManager()
 	if mgr == nil {
 		http.Error(w, "events not initialized", http.StatusServiceUnavailable)

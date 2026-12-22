@@ -165,7 +165,9 @@ func loadKeySet() (keySet, error) {
 		return keySet{}, err
 	}
 	// Fast path: an existing key needs no coordination.
-	if ks, ok, err := readExistingKey(path); err != nil {
+	var ks keySet
+	var ok bool
+	if ks, ok, err = readExistingKey(path); err != nil {
 		return keySet{}, err
 	} else if ok {
 		return ks, nil
@@ -176,7 +178,7 @@ func loadKeySet() (keySet, error) {
 	keyInitMu.Lock()
 	defer keyInitMu.Unlock()
 
-	if ks, ok, err := readExistingKey(path); err != nil {
+	if ks, ok, err = readExistingKey(path); err != nil {
 		return keySet{}, err
 	} else if ok {
 		return ks, nil
@@ -186,8 +188,9 @@ func loadKeySet() (keySet, error) {
 	if err != nil {
 		return keySet{}, err
 	}
-	ks := keySet{Active: encodeKey(key)}
-	if err := writeKeySet(path, ks); err != nil {
+	ks = keySet{Active: encodeKey(key)}
+	err = writeKeySet(path, ks)
+	if err != nil {
 		return keySet{}, err
 	}
 	return ks, nil
@@ -217,7 +220,7 @@ func parseKeySet(data []byte) (keySet, error) {
 // same directory (0600) is synced and renamed over the key file, so a crash
 // never leaves a half-written key behind and two writers never share a temp
 // path. Callers hold keyMu for writing or keyInitMu, so this is not invoked
-// concurrently — the unique name is the second line of defence.
+// concurrently — the unique name is the second line of defense.
 func writeKeySet(path string, ks keySet) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

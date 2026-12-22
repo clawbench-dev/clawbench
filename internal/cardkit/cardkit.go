@@ -140,7 +140,7 @@ type Spec struct {
 	// cards, which go through validateData.
 	payloadValidate func(data map[string]json.RawMessage) (map[string]any, string)
 	// payloadExample is the built-in card's canonical example JSON object, used
-	// by FormatExample instead of synthesising one from the attribute list.
+	// by FormatExample instead of synthesizing one from the attribute list.
 	payloadExample string
 }
 
@@ -412,7 +412,7 @@ func PromptsFor(scope string) string {
 	return strings.Join(lines, "\n")
 }
 
-func (s Spec) validate() error {
+func (s Spec) validate() error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !tagPattern.MatchString(s.Tag) {
 		return fmt.Errorf("card tag %q is invalid: use lowercase letters, digits and hyphens", s.Tag)
 	}
@@ -784,7 +784,7 @@ func isBlank(raw json.RawMessage) bool {
 // reader is shown is always one Extract accepts.
 func FormatExample(spec Spec) string {
 	// A built-in card with a nested payload carries its own canonical example:
-	// synthesising one from an attribute list cannot express the shape.
+	// synthesizing one from an attribute list cannot express the shape.
 	if spec.payloadExample != "" {
 		return "```" + FenceLanguage + "\n" + spec.payloadExample + "\n```"
 	}
@@ -829,7 +829,7 @@ func exampleNumber(a Attr) int {
 	return v
 }
 
-// jsonString quotes s as a JSON string. Marshalling a string cannot fail.
+// jsonString quotes s as a JSON string. Marshaling a string cannot fail.
 func jsonString(s string) string {
 	raw, _ := json.Marshal(s)
 	return string(raw)

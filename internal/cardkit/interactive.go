@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package cardkit
 
 import (
@@ -33,7 +34,7 @@ type Answer struct {
 //
 // Missing ids are filled in as q1..qN so the answer batch can always name its
 // questions. Unknown keys are refused (the same strictness as attribute cards).
-func validateAskPayload(data map[string]json.RawMessage) (map[string]any, string) {
+func validateAskPayload(data map[string]json.RawMessage) (map[string]any, string) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	for k := range data {
 		if k != "questions" {
 			return nil, ReasonBadAttribute
@@ -158,7 +159,7 @@ func validateAskPayload(data map[string]json.RawMessage) (map[string]any, string
 }
 
 // confirmOptionKinds is the ACP permission option vocabulary. The kind is only
-// used to colour buttons; business logic reads the option id.
+// used to color buttons; business logic reads the option id.
 var confirmOptionKinds = map[string]bool{
 	"allow_once":    true,
 	"allow_always":  true,
@@ -170,7 +171,7 @@ var confirmOptionKinds = map[string]bool{
 //
 // Shape: {"title": "...", "detail"?: "...", "options": [{"id","label","kind"?}]}
 // A confirm card always asks one question with id "decision".
-func validateConfirmPayload(data map[string]json.RawMessage) (map[string]any, string) {
+func validateConfirmPayload(data map[string]json.RawMessage) (map[string]any, string) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	for k := range data {
 		if k != "title" && k != "detail" && k != "options" {
 			return nil, ReasonBadAttribute
@@ -189,7 +190,7 @@ func validateConfirmPayload(data map[string]json.RawMessage) (map[string]any, st
 		return nil, ReasonMissingAttr
 	}
 	out := map[string]any{"title": title}
-	if rawDetail, ok := data["detail"]; ok && !isBlank(rawDetail) {
+	if rawDetail, hasDetail := data["detail"]; hasDetail && !isBlank(rawDetail) {
 		var d string
 		if err := json.Unmarshal(rawDetail, &d); err != nil {
 			return nil, ReasonBadAttribute
@@ -323,7 +324,7 @@ func ValidateAnswers(spec Spec, data map[string]any, answers []Answer) ([]Answer
 	return nil, fmt.Errorf("card %q is not answerable", spec.Tag)
 }
 
-func validateAskAnswers(data map[string]any, answers []Answer) ([]Answer, error) {
+func validateAskAnswers(data map[string]any, answers []Answer) ([]Answer, error) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	questions := answerMapSlice(data["questions"])
 	if len(questions) == 0 {
 		return nil, fmt.Errorf("the card has no questions")

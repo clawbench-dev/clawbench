@@ -99,14 +99,5 @@ func parentLinkWithoutBackend(meta map[string]any) string {
 	return ""
 }
 
-// permissionAttribution resolves a permission request's team-member attribution
-// through the backend's hook (nil when the backend declares none).
-func permissionAttribution(backendID string, meta map[string]any) map[string]any {
-	if b := acpBehavior(backendID); b != nil && b.PermissionMemberAttribution != nil {
-		return b.PermissionMemberAttribution(meta)
-	}
-	return nil
-}
-
 // toolCallIDOf returns the string id of an ACP tool call.
 func toolCallIDOf(id acp.ToolCallId) string { return string(id) }

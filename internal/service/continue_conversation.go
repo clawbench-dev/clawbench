@@ -770,7 +770,7 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 // chat_metadata is deliberately NOT copied: it is a usage ledger of tokens/cost
 // actually consumed by the source session. Duplicating it into the fork would
 // double-count that usage in the statistics.
-func copySessionDetailTables(idMap map[int64]int64, sourceSessionID, newSessionID string) error {
+func copySessionDetailTables(idMap map[int64]int64, sourceSessionID, newSessionID string) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if len(idMap) == 0 {
 		return nil
 	}

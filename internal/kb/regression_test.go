@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/model"
 	"clawbench/internal/rag"
 
 	"github.com/stretchr/testify/require"
@@ -24,7 +23,7 @@ import (
 // missing. The keyword hits must survive, but the response must say so.
 func TestSearchHybridReportsVectorFailure(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "handbook.md", "报销流程：先提交申请，再等财务审批。", "")
@@ -62,7 +61,7 @@ func TestSearchHybridReportsVectorFailure(t *testing.T) {
 // appear when something actually failed.
 func TestSearchHybridHealthyIsNotMarkedDegraded(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "handbook.md", "报销流程：先提交申请。", "")
@@ -88,7 +87,7 @@ func TestSearchHybridHealthyIsNotMarkedDegraded(t *testing.T) {
 // common reason the semantic half is missing and it must be named.
 func TestSearchVectorWithoutEmbedderIsDegraded(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	seedDoc(t, st, colID, "handbook.md", "报销流程", "")

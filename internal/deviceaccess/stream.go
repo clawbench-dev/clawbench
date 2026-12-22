@@ -242,7 +242,7 @@ func (s *stream) deliver(b []byte) bool {
 // Read waits for the next chunk of the response direction. ok=false means the
 // device ended the stream.
 //
-// Buffered chunks are drained BEFORE the closed signal is honoured: the device
+// Buffered chunks are drained BEFORE the closed signal is honored: the device
 // can send data and then close, and a plain select over both ready cases would
 // pick randomly and silently drop the tail of the response.
 func (s *stream) Read(ctx context.Context) ([]byte, bool) {
@@ -281,7 +281,7 @@ func (s *stream) ID() string { return s.id }
 //
 // timeout bounds the dial handshake only; the stream itself lives until either
 // side closes it or the device session dies.
-func (b *Broker) OpenStream(ctx context.Context, deviceID string, cmd StreamCommand, timeout time.Duration) (*stream, error) {
+func (b *Broker) OpenStream(ctx context.Context, deviceID string, cmd StreamCommand, timeout time.Duration) (*stream, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}

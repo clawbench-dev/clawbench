@@ -51,7 +51,7 @@ type streamFrame struct {
 	Error string `json:"error,omitempty"`
 }
 
-// streams owns the connector's open streams. A single write mutex serialises
+// streams owns the connector's open streams. A single write mutex serializes
 // every frame on the device socket (commands and stream frames alike).
 type streams struct {
 	mu      sync.Mutex

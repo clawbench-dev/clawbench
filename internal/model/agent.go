@@ -1,10 +1,11 @@
 package model
 
 import (
-	"clawbench/internal/cardkit"
 	"sort"
 	"strings"
 	"sync"
+
+	"clawbench/internal/cardkit"
 )
 
 // AgentModel represents a model option for an agent.
@@ -1036,7 +1037,7 @@ func bt(s string) string {
 
 // askCardExampleToken is replaced in BuildCommonPrompt by the ask card's
 // canonical cb-card example from cardkit.FormatExample.
-const askCardExampleToken = "@@ASK_CARD_EXAMPLE@@"
+const askCardExampleToken = "@@ASK_CARD_EXAMPLE@@" //nolint:gosec // not a credential: template placeholder replaced at prompt-build time
 
 // BuildCommonPrompt generates the shared system prompt prepended to all agents
 // from the built-in rules template.

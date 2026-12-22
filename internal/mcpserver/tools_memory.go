@@ -195,7 +195,7 @@ func addMemory(ctx context.Context, gw *Gateway, args MemoryWriteArgs) (MemoryWr
 	}
 
 	body := map[string]any{
-		"scope":   "project",
+		"scope":   skillScopeProject,
 		"subject": subject,
 		"content": content,
 	}

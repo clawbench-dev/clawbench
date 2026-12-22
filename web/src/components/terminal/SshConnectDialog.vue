@@ -631,7 +631,7 @@ async function acceptNewHostKey() {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 16px;
+  font-size: var(--font-size-2xl);
   line-height: 1;
   cursor: pointer;
 }
@@ -643,7 +643,7 @@ async function acceptNewHostKey() {
 }
 .ssh-auth-btn {
   flex: 1;
-  height: var(--control-height, 34px);
+  height: calc(34 * var(--dp));
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   background: var(--bg-secondary);

@@ -183,7 +183,7 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 			return ""
 		}
 		card := *event.Card
-		if card.Done == false {
+		if !card.Done {
 			card.Done = true
 		}
 		for i := len(*blocks) - 1; i >= 0; i-- {

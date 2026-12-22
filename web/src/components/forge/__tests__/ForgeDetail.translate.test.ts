@@ -35,12 +35,16 @@ vi.mock('@/composables/useForge', () => ({
   }),
 }))
 
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
   useI18n: () => ({
     t: (key: string) => key,
     locale: ref('zh'),
   }),
-}))
+  }
+})
 
 vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, template: `<svg data-icon="${name}" />` })

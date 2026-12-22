@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 )
 
 // The switch must be off by default: with shell_env.inherit unset, the agent
@@ -51,6 +52,8 @@ func TestAgentProcessEnvInheritsShellStartupFilesWhenEnabled(t *testing.T) {
 	})
 	_ = os.Setenv("SHELL", shell)
 	t.Setenv("HOME", t.TempDir())
+	platform.ResetLoginShellEnvCacheForTest()
+	t.Cleanup(platform.ResetLoginShellEnvCacheForTest)
 
 	orig := model.ConfigInstance.ShellEnv.Inherit
 	t.Cleanup(func() { model.ConfigInstance.ShellEnv.Inherit = orig })

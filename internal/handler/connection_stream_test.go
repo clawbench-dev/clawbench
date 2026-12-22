@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -15,33 +16,12 @@ import (
 	"clawbench/internal/deviceaccess"
 	"clawbench/internal/store"
 
-	"net/url"
-
 	"clawbench/internal/model"
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// dialStreamCaller opens the caller-facing stream socket for device_id +
-// service_id (authenticated via the request cookie, checked by the middleware
-// in production — here we call the handler directly, like the other tests).
-func dialStreamCaller(t *testing.T, deviceID, serviceID, project string) *websocket.Conn {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(ServeConnectionStream))
-	t.Cleanup(srv.Close)
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") +
-		"/api/connections/stream?device_id=" + deviceID + "&service_id=" + serviceID
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Cookie": []string{projectCookieHeader(project)}},
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.CloseNow() })
-	return conn
-}
 
 // waitOnline blocks until the device's command channel is attached.
 func waitOnline(t *testing.T, deviceID string) {

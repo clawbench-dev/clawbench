@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -10,46 +9,32 @@ import (
 )
 
 /**
- * The ACP permission callback must hand the GROUP timeline to EmitSessionEvent,
- * not the member row it is given.
+ * Group member ACP connections are keyed by the hidden MEMBER row id (decision
+ * #61), so the permission card's `clawbenchSID` is a member row for group turns.
+ * A member row has no title, is absent from the session list, and opening it
+ * shows an empty standalone agent chat — so the card's timeline session must be
+ * resolved to the GROUP before anything UI-facing is emitted.
  *
- * A group member owns its own ACP connection, keyed by the hidden MEMBER row id
- * (decision #61) — so the callback's `clawbenchSID` is a member row for group
- * turns. A member row has no title, is absent from the session list, and opening
- * it shows an empty standalone agent chat. That id feeds three UI-facing things
- * at once (the WS broadcast a browser/Android notification navigates on, the
- * pending-events replay buffer, and the notification log), so leaving it
- * unresolved made a group notification land on a session the user cannot use.
- *
- * This is a source guard rather than a behavioral test because the wiring is an
- * inline closure inside main(), which cannot be invoked in isolation.
+ * This used to be an inline closure wired through
+ * `ai.SetPermissionStateChangeCallback`; the card family now resolves inside
+ * internal/ai via `resolveTimelineSession`. The source guard pins both ends:
+ * main() must install the group-aware resolver, and the permission card sites
+ * must route the connection's id through it rather than emitting the raw id.
  */
 func TestPermissionCallbackResolvesMemberToGroup(t *testing.T) {
 	src, err := os.ReadFile("main.go")
 	require.NoError(t, err, "main.go must be readable from the package dir")
-	text := string(src)
+	require.Contains(t, string(src),
+		"ai.SetTimelineSessionResolver(service.ResolveGroupTimelineID)",
+		"main() must install the group-aware timeline session resolver")
 
-	// Locate the callback body (comment-tolerant: just find the wiring block).
-	idx := strings.Index(text, "ai.SetPermissionStateChangeCallback(")
-	require.NotEqual(t, -1, idx, "the permission callback must be wired")
-
-	// Take a generous window after the call site; the closure is short.
-	end := idx + 1200
-	if end > len(text) {
-		end = len(text)
+	for _, rel := range []string{
+		"../../internal/ai/acp_client.go",
+		"../../internal/ai/acp_elicitation.go",
+	} {
+		body, err := os.ReadFile(rel)
+		require.NoError(t, err, "%s must be readable from the package dir", rel)
+		require.True(t, strings.Contains(string(body), "resolveTimelineSession(c.connRef.clawbenchSID)"),
+			"%s must resolve the member row to its group timeline session", rel)
 	}
-	block := text[idx:end]
-
-	// The EmitSessionEvent argument must be wrapped in the resolver. Assert the
-	// resolver is applied to the callback's id, and that the raw id is NOT passed
-	// straight through (which is the regression).
-	require.Regexp(t,
-		regexp.MustCompile(`EmitSessionEvent\(\s*service\.ResolveGroupTimelineID\(`),
-		block,
-		"the callback must resolve a member row to its group before emitting")
-
-	require.NotRegexp(t,
-		regexp.MustCompile(`EmitSessionEvent\(\s*clawbenchSID\b`),
-		block,
-		"the raw member id must not be emitted (it navigates to a hidden session)")
 }

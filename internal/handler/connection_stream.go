@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -33,7 +34,7 @@ import (
 // A close on either side closes the whole stream (no half-close: the target
 // is a TCP socket the device dialed, and a half-closed interactive session is
 // not something the device can express over this channel yet).
-func ServeConnectionStream(w http.ResponseWriter, r *http.Request) {
+func ServeConnectionStream(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
@@ -149,7 +150,7 @@ func ServeConnectionStream(w http.ResponseWriter, r *http.Request) {
 func writeStreamErrorAndClose(conn *websocket.Conn, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	msg := "stream failed"
+	var msg string
 	switch {
 	case errors.Is(err, deviceaccess.ErrDeviceOffline):
 		msg = "device offline"

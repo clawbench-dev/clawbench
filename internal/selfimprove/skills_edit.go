@@ -56,7 +56,7 @@ func skillDirFor(scope Scope, projectID int64, name string) (string, error) {
 // global takes the project's copy, moving to project takes the global one.
 // A same-named skill already in the target scope is refused rather than
 // overwritten.
-func MoveManagedSkillScope(name string, projectID int64, target Scope) (ManagedSkill, error) {
+func MoveManagedSkillScope(name string, projectID int64, target Scope) (ManagedSkill, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !managedSkillNameRE.MatchString(name) {
 		return ManagedSkill{}, fmt.Errorf("invalid skill name %q", name)
 	}
@@ -80,19 +80,19 @@ func MoveManagedSkillScope(name string, projectID int64, target Scope) (ManagedS
 	if err != nil {
 		return ManagedSkill{}, err
 	}
-	if _, err := os.Stat(srcDir); err != nil {
+	if _, err = os.Stat(srcDir); err != nil {
 		if os.IsNotExist(err) {
 			return ManagedSkill{}, ErrSkillNotFound
 		}
 		return ManagedSkill{}, err
 	}
-	if _, err := os.Stat(dstDir); err == nil {
+	if _, err = os.Stat(dstDir); err == nil {
 		return ManagedSkill{}, ErrSkillScopeConflict
 	}
-	if err := os.MkdirAll(filepath.Dir(dstDir), 0o755); err != nil {
+	if err = os.MkdirAll(filepath.Dir(dstDir), 0o755); err != nil {
 		return ManagedSkill{}, fmt.Errorf("移动技能失败：%w", err)
 	}
-	if err := os.Rename(srcDir, dstDir); err != nil {
+	if err = os.Rename(srcDir, dstDir); err != nil {
 		return ManagedSkill{}, fmt.Errorf("移动技能失败：%w", err)
 	}
 	skill.Global().Invalidate()
@@ -149,7 +149,7 @@ func DeleteManagedSkill(scope Scope, projectID int64, name string, by DeletedBy,
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(dir); err != nil {
+	if _, err = os.Stat(dir); err != nil {
 		if os.IsNotExist(err) {
 			return ErrSkillNotFound
 		}

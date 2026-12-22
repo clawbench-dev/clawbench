@@ -673,7 +673,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/proxy/lan-scan", ServeProxyLanScan)
 	register("/api/proxy/lan-scan-result", ServeProxyLanScanResult)
 	register("/api/proxy/lan-interfaces", ServeProxyLanInterfaces)
-	// Device-centred connection manager resources. Services are scoped to the
+	// Device-centered connection manager resources. Services are scoped to the
 	// current project; device identities and networks are installation-wide.
 	register("/api/connections/networks", ServeConnectionNetworks)
 	register("/api/connections/devices", ServeConnectionDevices)

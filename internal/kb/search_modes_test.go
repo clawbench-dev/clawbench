@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"clawbench/internal/model"
 	"clawbench/internal/rag"
 
 	"github.com/stretchr/testify/require"
@@ -45,7 +44,7 @@ func seedEmbeddedCollection(t *testing.T, st *Store) int64 {
 // panel instead of a bare "hybrid" label.
 func TestSearch_DeadEmbeddingEndpointDegradesBothModes(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	seedEmbeddedCollection(t, st)
 
 	srv := failingEmbedServer(t)
@@ -68,7 +67,7 @@ func TestSearch_DeadEmbeddingEndpointDegradesBothModes(t *testing.T) {
 // silently narrowed: the caller asked for that collection specifically.
 func TestSearch_ExplicitCollectionListIsAccessChecked(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	mine := seedEmbeddedCollection(t, st)
 
 	foreign, err := st.CreateCollection(Collection{Name: "theirs", Scope: ScopeProject, ProjectID: 99})
@@ -88,21 +87,20 @@ func TestSearch_ExplicitCollectionListIsAccessChecked(t *testing.T) {
 // everything).
 func TestSearch_NoVisibleCollectionsIsAnEmptyAnswer(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 
 	res, err := Search(context.Background(), SearchParams{Query: "报销流程"})
 	require.NoError(t, err)
 	require.Equal(t, SearchModeFTS, res.Mode)
 	require.Empty(t, res.Results)
 	require.Zero(t, res.Total)
-
 }
 
 // A limit above the cap is clamped instead of being passed to SQLite: the panel
 // sends whatever the user typed into "results per page".
 func TestSearch_ClampsTheLimitTo100(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	for i := range 120 {

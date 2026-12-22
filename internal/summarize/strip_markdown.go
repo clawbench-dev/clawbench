@@ -208,8 +208,3 @@ func stripInlineCode(text string) string {
 		return ""
 	})
 }
-
-// stripXMLTags removes all XML/HTML tags from text.
-func stripXMLTags(text string) string {
-	return reXMLTag.ReplaceAllString(text, "")
-}

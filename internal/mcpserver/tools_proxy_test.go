@@ -95,8 +95,10 @@ func newProxyToolEnv(t *testing.T, ports []map[string]any) *proxyToolEnv {
 			env.lastPost = body
 			res := env.scanResult
 			if res == nil {
-				res = map[string]any{"subnet": "192.168.1.0/24", "scanned": 254, "truncated": false, "elapsed_ms": 10,
-					"devices": []map[string]any{{"ip": "192.168.1.10", "ports": []map[string]any{{"port": 8080, "protocol": "http"}}}}}
+				res = map[string]any{
+					"subnet": "192.168.1.0/24", "scanned": 254, "truncated": false, "elapsed_ms": 10,
+					"devices": []map[string]any{{"ip": "192.168.1.10", "ports": []map[string]any{{"port": 8080, "protocol": "http"}}}},
+				}
 			}
 			_ = json.NewEncoder(w).Encode(res)
 		default:

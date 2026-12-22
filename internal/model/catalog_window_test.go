@@ -131,12 +131,18 @@ func TestModelTokenWindow_ResolvesPickerIds(t *testing.T) {
 // the smallest limit wins.
 func TestCatalogOutputLimitForProvider(t *testing.T) {
 	withCatalogSnapshot(t, []CatalogProvider{
-		{ID: "opencode-go", BaseURL: "https://opencode.ai/inference/go/openai/v1",
-			Models: []CatalogModel{{ID: "deepseek", Output: 384000, Context: 1000000}}},
-		{ID: "opencode", BaseURL: "https://opencode.ai/inference/openai/v1",
-			Models: []CatalogModel{{ID: "deepseek", Output: 300000, Context: 1000000}}},
-		{ID: "digitalocean", BaseURL: "https://inference.do-ai.run/v1",
-			Models: []CatalogModel{{ID: "deepseek", Output: 1048576, Context: 1048576}}},
+		{
+			ID: "opencode-go", BaseURL: "https://opencode.ai/inference/go/openai/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 384000, Context: 1000000}},
+		},
+		{
+			ID: "opencode", BaseURL: "https://opencode.ai/inference/openai/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 300000, Context: 1000000}},
+		},
+		{
+			ID: "digitalocean", BaseURL: "https://inference.do-ai.run/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 1048576, Context: 1048576}},
+		},
 	})
 
 	// A hand-written row with no preset id: the host decides, and both
@@ -166,10 +172,14 @@ func TestCatalogOutputLimitForProvider(t *testing.T) {
 // serves 384000 and answered "[400001] request parameters are malformed".
 func TestOutputTokenBudgetForProvider(t *testing.T) {
 	withCatalogSnapshot(t, []CatalogProvider{
-		{ID: "opencode-go", BaseURL: "https://opencode.ai/inference/go/openai/v1",
-			Models: []CatalogModel{{ID: "deepseek", Output: 384000, Context: 1000000}}},
-		{ID: "digitalocean", BaseURL: "https://inference.do-ai.run/v1",
-			Models: []CatalogModel{{ID: "deepseek", Output: 1048576, Context: 1048576}}},
+		{
+			ID: "opencode-go", BaseURL: "https://opencode.ai/inference/go/openai/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 384000, Context: 1000000}},
+		},
+		{
+			ID: "digitalocean", BaseURL: "https://inference.do-ai.run/v1",
+			Models: []CatalogModel{{ID: "deepseek", Output: 1048576, Context: 1048576}},
+		},
 	})
 
 	opencode := &Provider{BaseURL: "https://opencode.ai/zen/go"}
@@ -187,8 +197,10 @@ func TestOutputTokenBudgetForProvider(t *testing.T) {
 	// covers input + output, so a request cannot ask for more output than the
 	// whole conversation may hold.
 	withCatalogSnapshot(t, []CatalogProvider{
-		{ID: "tiny", BaseURL: "https://tiny.example/v1",
-			Models: []CatalogModel{{ID: "m", Output: 999999, Context: 32000}}},
+		{
+			ID: "tiny", BaseURL: "https://tiny.example/v1",
+			Models: []CatalogModel{{ID: "m", Output: 999999, Context: 32000}},
+		},
 	})
 	require.Equal(t, 32000,
 		OutputTokenBudgetForProvider(&Provider{PresetID: "tiny", BaseURL: "https://tiny.example/v1"}, "m"))
