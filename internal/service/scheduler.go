@@ -2881,6 +2881,22 @@ func SettleWorkflowTaskRun(runID, status, errMsg string) {
 	if _, err := store.WriteExec(`UPDATE task_executions SET status = ? WHERE id = ?`, status, execID); err != nil {
 		slog.Warn("workflow task: failed to settle execution", slog.Int64("execution_id", execID), slog.String("err", err.Error()))
 	}
+	// Pin the execution to the run's LAST assistant reply so the execution
+	// detail page has something to show. A workflow run writes many replies
+	// (one per node) into ONE session, so there is no single "this run's
+	// reply" the way a prompt task has; the last one carries the conclusion
+	// (or the judge's verdict on a failure). Without the pin the detail page
+	// renders a bare "No text output" over a run that answered at length.
+	// Fills an EMPTY pin only: the run never gets a retry pinned elsewhere,
+	// and re-pinning on a settle would overwrite a live view's anchor.
+	if sessionID != "" {
+		var lastMsgID int64
+		_ = store.ReadDB().QueryRow(
+			`SELECT id FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 0 ORDER BY id DESC LIMIT 1`,
+			sessionID,
+		).Scan(&lastMsgID)
+		pinExecutionStart(execID, lastMsgID)
+	}
 	if GlobalScheduler != nil {
 		GlobalScheduler.runningExecutions.Delete(fmt.Sprintf("%d", execID))
 	}
