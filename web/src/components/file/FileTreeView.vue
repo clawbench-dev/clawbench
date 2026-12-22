@@ -113,7 +113,7 @@ const sortedNodes = computed(() => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
     let cmp
     if (props.sortField === 'size') {
-      cmp = (a.file?.size ?? 0) - (b.file?.size ?? 0)
+      cmp = (a.file?.size ?? a.size ?? 0) - (b.file?.size ?? b.size ?? 0)
       if (cmp === 0) cmp = a.name.localeCompare(b.name)
     } else if (props.sortField === 'type') {
       const ea = a.name.includes('.') ? a.name.split('.').pop().toLowerCase() : ''
