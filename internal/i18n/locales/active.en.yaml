@@ -88,6 +88,9 @@ TerminalSSHSessionEnded: This SSH session has ended
 TerminalSSHSessionFailed: Could not create the SSH session
 TerminalSSHSessionLimit: Terminal session limit reached
 TerminalSSHHostKeyChanged: This machine's host fingerprint has changed — please confirm
+TerminalSSHEgressOffline: That device is offline, so the internal target cannot be reached
+TerminalSSHEgressRefused: The device could not dial the target (host down or wrong port)
+TerminalSSHEgressUnsupported: That device cannot carry streams, so it cannot be used as an exit
 Unauthorized: unauthorized
 InvalidPath: invalid path
 PathTraversal: path traversal detected

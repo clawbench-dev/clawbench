@@ -58,7 +58,14 @@ type Connection struct {
 	IdentityFile string `json:"identity_file,omitempty"`
 	// HostKey is the TOFU fingerprint recorded on the first successful connect
 	// (ssh.FingerprintSHA256 form). Empty means "never connected".
-	HostKey         string `json:"host_key,omitempty"`
+	HostKey string `json:"host_key,omitempty"`
+	// Via is the connection-manager device id to dial THROUGH. Empty = the
+	// server dials the target itself.
+	Via string `json:"via,omitempty"`
+	// ViaServiceID is the registered device_services row on that device whose
+	// endpoint the device is allowed to dial. Required when Via is set: the
+	// device is never handed a raw host:port.
+	ViaServiceID    string `json:"via_service_id,omitempty"`
 	LastConnectedAt string `json:"last_connected_at,omitempty"`
 	CreatedAt       string `json:"created_at,omitempty"`
 }
@@ -99,6 +106,15 @@ func Validate(c Connection) error {
 	}
 	if err := ValidateIdentityFile(c.IdentityFile); err != nil {
 		return err
+	}
+	// A via device needs the REGISTERED service it is allowed to dial: the
+	// device is never handed a raw host:port (design §10-3). An empty service
+	// id with a device set is a half-configured exit.
+	if strings.TrimSpace(c.Via) != "" && strings.TrimSpace(c.ViaServiceID) == "" {
+		return fmt.Errorf("%w: via_service_id is required when via is set", ErrInvalid)
+	}
+	if strings.TrimSpace(c.Via) == "" && strings.TrimSpace(c.ViaServiceID) != "" {
+		return fmt.Errorf("%w: via_service_id is set without via", ErrInvalid)
 	}
 	return nil
 }
@@ -152,7 +168,7 @@ func ValidateIdentityFile(path string) error {
 func List() ([]Connection, error) {
 	rows, err := store.ReadDB().Query(`
 		SELECT id, name, host, port, username, auth, secret_ref, identity_file,
-		       host_key, COALESCE(CAST(last_connected_at AS TEXT), ''),
+		       host_key, via, via_service_id, COALESCE(CAST(last_connected_at AS TEXT), ''),
 		       COALESCE(CAST(created_at AS TEXT), '')
 		FROM ssh_connections ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
@@ -165,7 +181,8 @@ func List() ([]Connection, error) {
 		var c Connection
 		var secretRef string
 		if err := rows.Scan(&c.ID, &c.Name, &c.Host, &c.Port, &c.Username, &c.Auth,
-			&secretRef, &c.IdentityFile, &c.HostKey, &c.LastConnectedAt, &c.CreatedAt); err != nil {
+			&secretRef, &c.IdentityFile, &c.HostKey, &c.Via, &c.ViaServiceID,
+			&c.LastConnectedAt, &c.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan ssh connection: %w", err)
 		}
 		c.HasSecret = secretRef != ""
@@ -183,11 +200,12 @@ func Get(id string) (Connection, error) {
 	var secretRef string
 	err := store.ReadDB().QueryRow(`
 		SELECT id, name, host, port, username, auth, secret_ref, identity_file,
-		       host_key, COALESCE(CAST(last_connected_at AS TEXT), ''),
+		       host_key, via, via_service_id, COALESCE(CAST(last_connected_at AS TEXT), ''),
 		       COALESCE(CAST(created_at AS TEXT), '')
 		FROM ssh_connections WHERE id = ?`, id).Scan(
 		&c.ID, &c.Name, &c.Host, &c.Port, &c.Username, &c.Auth,
-		&secretRef, &c.IdentityFile, &c.HostKey, &c.LastConnectedAt, &c.CreatedAt)
+		&secretRef, &c.IdentityFile, &c.HostKey, &c.Via, &c.ViaServiceID,
+		&c.LastConnectedAt, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Connection{}, ErrNotFound
 	}
@@ -227,10 +245,11 @@ func Create(c Connection, credential string) (Connection, error) {
 		secretRef = secretName(id)
 	}
 	_, err = store.WriteExec(`
-		INSERT INTO ssh_connections(id, name, host, port, username, auth, secret_ref, identity_file)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO ssh_connections(id, name, host, port, username, auth, secret_ref, identity_file, via, via_service_id)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, strings.TrimSpace(c.Name), strings.TrimSpace(c.Host), c.Port,
-		strings.TrimSpace(c.Username), c.Auth, secretRef, strings.TrimSpace(c.IdentityFile))
+		strings.TrimSpace(c.Username), c.Auth, secretRef, strings.TrimSpace(c.IdentityFile),
+		strings.TrimSpace(c.Via), strings.TrimSpace(c.ViaServiceID))
 	if err != nil {
 		// Do not leave an orphaned credential behind if the row failed.
 		if secretRef != "" {
@@ -260,10 +279,12 @@ func Update(id string, c Connection, credential string) (Connection, error) {
 	}
 	res, err := store.WriteExec(`
 		UPDATE ssh_connections
-		SET name = ?, host = ?, port = ?, username = ?, auth = ?, identity_file = ?, updated_at = CURRENT_TIMESTAMP
+		SET name = ?, host = ?, port = ?, username = ?, auth = ?, identity_file = ?,
+		    via = ?, via_service_id = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		strings.TrimSpace(c.Name), strings.TrimSpace(c.Host), c.Port, strings.TrimSpace(c.Username),
-		c.Auth, strings.TrimSpace(c.IdentityFile), id)
+		c.Auth, strings.TrimSpace(c.IdentityFile),
+		strings.TrimSpace(c.Via), strings.TrimSpace(c.ViaServiceID), id)
 	if err != nil {
 		return Connection{}, fmt.Errorf("update ssh connection: %w", err)
 	}

@@ -140,6 +140,61 @@ func Dial(cfg Config) (*Shell, error) {
 		return nil, fmt.Errorf("%w: %w", ErrUnreachable, dErr)
 	}
 
+	return handshake(conn, addr, cfg, auth, hostKeyCallback, timeout, cols, rows)
+}
+
+// DialConn runs the SSH handshake over an ALREADY-OPEN connection instead of
+// dialing TCP itself. The Web terminal's "via device" path uses it: the bytes
+// come from the device's stream (a net.Conn adapter) because the target is on
+// a network the server cannot reach.
+//
+// The connection is owned by the returned Shell — closing the shell closes it.
+// `addr` is only used for the host-key callback's hostname argument.
+func DialConn(conn net.Conn, addr string, cfg Config) (*Shell, error) {
+	if cfg.User == "" {
+		return nil, fmt.Errorf("%w: user is required", ErrHandshake)
+	}
+	cols, rows := cfg.Cols, cfg.Rows
+	if cols <= 0 {
+		cols = 80
+	}
+	if rows <= 0 {
+		rows = 24
+	}
+	auth, err := authMethods(cfg)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	hostKeyCallback := cfg.HostKeyCallback
+	if hostKeyCallback == nil {
+		hostKeyCallback = gossh.InsecureIgnoreHostKey() //nolint:gosec // unsaved connect, see Dial
+	}
+	if cfg.SeenHostKey != nil {
+		inner := hostKeyCallback
+		seen := cfg.SeenHostKey
+		hostKeyCallback = func(hostname string, remote net.Addr, key gossh.PublicKey) error {
+			seen(gossh.FingerprintSHA256(key))
+			return inner(hostname, remote, key)
+		}
+	}
+	if dErr := conn.SetDeadline(time.Now().Add(timeout)); dErr != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("%w: %w", ErrHandshake, dErr)
+	}
+	return handshake(conn, addr, cfg, auth, hostKeyCallback, timeout, cols, rows)
+}
+
+// handshake runs the SSH handshake over conn and opens a shell with a PTY.
+// Shared by Dial (TCP) and DialConn (a stream through a device). On success
+// the returned Shell owns conn.
+func handshake(conn net.Conn, addr string, cfg Config, auth []gossh.AuthMethod,
+	hostKeyCallback gossh.HostKeyCallback, timeout time.Duration, cols, rows int,
+) (*Shell, error) {
 	clientCfg := &gossh.ClientConfig{
 		User:            cfg.User,
 		Auth:            auth,

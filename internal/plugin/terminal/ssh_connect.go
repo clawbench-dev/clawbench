@@ -29,6 +29,12 @@ func sshErrorMsgKey(code string) string {
 		return "TerminalSSHHostKeyChanged"
 	case terminal.ErrCodeSSHSessionEnded:
 		return "TerminalSSHSessionEnded"
+	case terminal.ErrCodeSSHEgressOffline:
+		return "TerminalSSHEgressOffline"
+	case terminal.ErrCodeSSHEgressRefused:
+		return "TerminalSSHEgressRefused"
+	case terminal.ErrCodeSSHEgressUnsupported:
+		return "TerminalSSHEgressUnsupported"
 	case "session_limit":
 		return "TerminalSSHSessionLimit"
 	default:
@@ -149,6 +155,16 @@ func serveSavedConnect(w http.ResponseWriter, r *http.Request, mgr *terminal.Man
 	c, cred, errCode, err := resolveDialable(req.ConnectionID)
 	if err != nil {
 		writeConnectionError(w, r, errCode, err)
+		return
+	}
+	// A device-exit connection may only dial a service registered on that
+	// device in the active project (design §10-3) — checked before anything is
+	// dialed, so an unregistered target never reaches the device.
+	if viaCode, viaErr := validateVia(c, projectPath); viaErr != nil {
+		slog.Warn("terminal: ssh connect refused (device exit)",
+			slog.String("connection", c.ID), slog.String("via", c.Via),
+			slog.String("errcode", viaCode), slog.String("error", viaErr.Error()))
+		writeConnectionError(w, r, viaCode, viaErr)
 		return
 	}
 	target, seenFP := sshconnTarget(c, cred)

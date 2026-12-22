@@ -21,6 +21,10 @@ type sshConnectionRequest struct {
 	Password     string `json:"password,omitempty"`
 	PrivateKey   string `json:"private_key,omitempty"`
 	IdentityFile string `json:"identity_file,omitempty"`
+	// Via / ViaServiceID select a device exit (P3). Both empty = direct dial.
+	// They must be set together (see sshconn.Validate).
+	Via          string `json:"via,omitempty"`
+	ViaServiceID string `json:"via_service_id,omitempty"`
 	// ClearCredential drops the stored credential. Switching the auth kind
 	// without a new credential would otherwise reuse the old secret under the
 	// new interpretation (a PEM key used as a password, or vice versa), so the
@@ -61,6 +65,12 @@ func (r *sshConnectionRequest) fillFrom(current sshconn.Connection) {
 	if r.IdentityFile == "" {
 		r.IdentityFile = current.IdentityFile
 	}
+	if r.Via == "" {
+		r.Via = current.Via
+	}
+	if r.ViaServiceID == "" {
+		r.ViaServiceID = current.ViaServiceID
+	}
 }
 
 // ServeSSHConnections handles GET (list) and POST (create) on /api/ssh-connections.
@@ -87,6 +97,7 @@ func ServeSSHConnections(w http.ResponseWriter, r *http.Request) {
 		c := sshconn.Connection{
 			Name: req.Name, Host: req.Host, Port: req.Port, Username: req.Username,
 			Auth: req.Auth, IdentityFile: req.IdentityFile,
+			Via: req.Via, ViaServiceID: req.ViaServiceID,
 		}
 		if c.Port == 0 {
 			c.Port = 22
@@ -196,6 +207,7 @@ func serveSSHConnectionUpdate(w http.ResponseWriter, r *http.Request, id string)
 	c := sshconn.Connection{
 		Name: req.Name, Host: req.Host, Port: req.Port, Username: req.Username,
 		Auth: req.Auth, IdentityFile: req.IdentityFile,
+		Via: req.Via, ViaServiceID: req.ViaServiceID,
 	}
 	if req.ClearCredential && strings.TrimSpace(cred) == "" {
 		if clearErr := sshconn.ClearSecret(id); clearErr != nil {

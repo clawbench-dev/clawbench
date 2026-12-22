@@ -17,10 +17,16 @@ interface Conn {
 
 let list: Conn[] = []
 
+// The device list / services for the "exit" picker (P3).
+const devicesList = [{ id: 'dev-1', name: '办公室连接器', online: true }]
+const servicesOn = [{ id: 'svc-1', name: 'SSH', host: '10.0.0.5', port: 22, enabled: true }]
+
 const apiGet = vi.fn(async (url: string) => {
   if (url === '/api/ssh-connections/import-preview') {
     return { items: [{ host: 'devbox', hostname: '10.0.0.5', port: 2200, user: 'dev', identity_file: '/home/dev/.ssh/id_ed25519' }], path: '/home/dev/.ssh/config' }
   }
+  if (url === '/api/connections/devices') return { devices: devicesList }
+  if (url.startsWith('/api/connections/services')) return { services: servicesOn }
   return { items: list.map((c) => ({ ...c })) }
 })
 const apiPost = vi.fn(async (url: string, body: any) => {
@@ -255,5 +261,61 @@ describe('SshConnectionsSetting', () => {
     await flushPromises()
     const btn = w.find('[data-action="sshconn-import-confirm"]')
     expect((btn.element as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  // ── P3: device exit (via) ────────────────────────────────────────────
+
+  it('offers a device exit picker and requires a service once a device is picked', async () => {
+    const w = mountSetting()
+    await flushPromises()
+    await w.find('[data-action="sshconn-add"]').trigger('click')
+    await flushPromises()
+
+    const via = w.find('[data-role="via"]')
+    expect(via.exists()).toBe(true)
+    // The device list is loaded when the form opens.
+    expect(via.text()).toContain('办公室连接器')
+
+    // No via → no service picker.
+    expect(w.find('[data-role="via-service"]').exists()).toBe(false)
+
+    // Picking a device reveals the service picker and blocks saving until one
+    // is chosen (a device only dials registered endpoints).
+    await via.setValue('dev-1')
+    await flushPromises()
+    expect(w.find('[data-role="via-service"]').exists()).toBe(true)
+
+    await w.find('[data-role="name"]').setValue('via-conn')
+    await w.find('[data-role="host"]').setValue('10.0.0.5')
+    await w.find('[data-role="username"]').setValue('dev')
+    await w.find('[data-role="password"]').setValue('pw')
+    await w.find('[data-action="sshconn-save"]').trigger('click')
+    expect(apiPost).not.toHaveBeenCalled()
+
+    await w.find('[data-role="via-service"]').setValue('svc-1')
+    await w.find('[data-action="sshconn-save"]').trigger('click')
+    await flushPromises()
+
+    expect(apiPost).toHaveBeenCalledWith('/api/ssh-connections', expect.objectContaining({
+      via: 'dev-1', via_service_id: 'svc-1',
+    }))
+  })
+
+  it('sends empty via fields for a direct connection', async () => {
+    const w = mountSetting()
+    await flushPromises()
+    await w.find('[data-action="sshconn-add"]').trigger('click')
+    await flushPromises()
+
+    await w.find('[data-role="name"]').setValue('direct')
+    await w.find('[data-role="host"]').setValue('10.0.0.9')
+    await w.find('[data-role="username"]').setValue('root')
+    await w.find('[data-role="password"]').setValue('pw')
+    await w.find('[data-action="sshconn-save"]').trigger('click')
+    await flushPromises()
+
+    const body = apiPost.mock.calls[apiPost.mock.calls.length - 1][1] as Record<string, unknown>
+    expect(body.via).toBe('')
+    expect(body.via_service_id).toBe('')
   })
 })

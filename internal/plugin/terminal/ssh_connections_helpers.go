@@ -6,8 +6,10 @@ import (
 	"os"
 	"strings"
 
+	"clawbench/internal/deviceaccess"
 	"clawbench/internal/httpx"
 	"clawbench/internal/sshconn"
+	"clawbench/internal/store"
 	"clawbench/internal/terminal"
 )
 
@@ -47,6 +49,9 @@ func sshconnTarget(c sshconn.Connection, cred string) (terminal.SSHTarget, *stri
 		HostKey:        c.HostKey,
 		HostKeyIsKnown: true,
 		SeenHostKey:    func(fp string) { seen = fp },
+		// Going through a device (P3). Both empty = direct dial.
+		Via:          c.Via,
+		ViaServiceID: c.ViaServiceID,
 	}
 	if c.Auth == sshconn.AuthKey {
 		target.PrivateKey = cred
@@ -105,4 +110,35 @@ func probeHostKey(target terminal.SSHTarget, _ *http.Request) (errCode string, s
 		return code, fp, err
 	}
 	return "", fp, nil
+}
+
+// validateVia checks that a connection's device exit is usable for THIS project:
+// the device must exist, and the service must be a registered, enabled service
+// ON THAT DEVICE in the active project.
+//
+// This is design §10-3: a `via` connection may not dial an arbitrary host:port
+// through a device — it dials the endpoint of a service the user registered on
+// that device, so the device's own ACL applies. The same check
+// /api/connections/stream does.
+//
+// It returns an error code (for the dialog) and the error to log. An empty via
+// is fine: that is a direct dial, checked elsewhere.
+func validateVia(c sshconn.Connection, projectPath string) (errCode string, err error) {
+	if strings.TrimSpace(c.Via) == "" {
+		return "", nil
+	}
+	if strings.TrimSpace(c.ViaServiceID) == "" {
+		return terminal.ErrCodeSSHEgressRefused, errors.New("via_service_id is required when via is set")
+	}
+	projectID, pErr := store.ProjectIDForPath(projectPath)
+	if pErr != nil {
+		return "InternalError", pErr
+	}
+	// The service must exist in this project AND belong to the device.
+	service, sErr := deviceaccess.GetDeviceService(projectID, c.ViaServiceID)
+	if sErr != nil || service.DeviceID != c.Via || !service.Enabled {
+		return terminal.ErrCodeSSHEgressRefused,
+			errors.New("the registered service is missing, disabled, or belongs to another device")
+	}
+	return "", nil
 }

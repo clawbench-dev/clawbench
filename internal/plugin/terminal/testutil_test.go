@@ -62,6 +62,10 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	require.NoError(t, err)
 	_, err = store.WriteExec(dbschema.SecretsDDL)
 	require.NoError(t, err)
+	// Connection-manager tables: a saved SSH connection may go THROUGH a device
+	// (P3), and the service check reads device_services.
+	_, err = store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
 
 	return env, teardown
 }

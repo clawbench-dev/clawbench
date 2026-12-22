@@ -690,6 +690,8 @@ CREATE TABLE IF NOT EXISTS ssh_connections (
 	secret_ref         TEXT NOT NULL DEFAULT '',
 	identity_file      TEXT NOT NULL DEFAULT '',
 	host_key           TEXT NOT NULL DEFAULT '',
+	via                TEXT NOT NULL DEFAULT '',
+	via_service_id     TEXT NOT NULL DEFAULT '',
 	last_connected_at  DATETIME,
 	created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP

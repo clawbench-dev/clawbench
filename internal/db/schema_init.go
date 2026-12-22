@@ -1618,6 +1618,22 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.SSHConnectionsDDL); err != nil {
 		return fmt.Errorf("failed to create ssh_connections table: %w", err)
 	}
+	// P3: a saved connection may go THROUGH a connection-manager device
+	// (via = device id, via_service_id = the registered service on it whose
+	// endpoint the device is allowed to dial). Both empty = direct dial, which
+	// is what every existing row was doing.
+	for _, col := range []struct{ name, ddl string }{
+		{"via", "ALTER TABLE ssh_connections ADD COLUMN via TEXT NOT NULL DEFAULT ''"},
+		{"via_service_id", "ALTER TABLE ssh_connections ADD COLUMN via_service_id TEXT NOT NULL DEFAULT ''"},
+	} {
+		var exists int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('ssh_connections') WHERE name=?", col.name).Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec(col.ddl); err != nil {
+				return fmt.Errorf("failed to add ssh_connections.%s column: %w", col.name, err)
+			}
+		}
+	}
 
 	// Schema migrations: add columns that may not exist in older databases.
 	// NOTE: Migration reads go through store.ReadDB(); the read pool is opened by
