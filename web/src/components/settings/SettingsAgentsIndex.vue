@@ -18,6 +18,7 @@
           v-for="agent in visibleAgents"
           :key="agent.id"
           class="settings-agents-index__row"
+          :class="{ 'settings-agents-index__row--disabled': agent.disabled }"
           @click="$emit('navigate', `agents:${agent.id}`)"
         >
           <span class="settings-agents-index__drag-handle" :title="t('settings.items.agentDragHandle')" @click.stop><GripVertical :size="16" /></span>
@@ -30,6 +31,7 @@
                   {{ t('settings.items.agentFromApp', { app: sourceAppName(agent.sourceApp) }) }}
                 </span>
                 <span v-if="agent.id === defaultAgentId" class="settings-agents-index__default-badge">{{ t('chat.sessionSetting.defaultBadge') }}</span>
+                <span v-if="agent.disabled" class="settings-agents-index__disabled-badge">{{ t('settings.items.agentDisabledBadge') }}</span>
               </div>
               <span v-if="agent.specialty" class="settings-agents-index__specialty">{{ agent.specialty }}</span>
             </div>
@@ -306,6 +308,27 @@ onMounted(() => {
   background: var(--bg-secondary, rgba(127, 127, 127, 0.12));
   color: var(--text-secondary);
   white-space: nowrap;
+}
+
+.settings-agents-index__disabled-badge {
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+  padding: 1px calc(5 * var(--dp));
+  border-radius: var(--radius-xs);
+  color: var(--color-yellow);
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 40%, transparent);
+  white-space: nowrap;
+}
+
+.settings-agents-index__row--disabled .settings-agents-index__name,
+.settings-agents-index__row--disabled .settings-agents-index__specialty {
+  color: var(--text-muted);
+}
+
+.settings-agents-index__row--disabled .settings-agents-index__icon {
+  opacity: var(--opacity-muted, 0.5);
 }
 
 .settings-agents-index__specialty {

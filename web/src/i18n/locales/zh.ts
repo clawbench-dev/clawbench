@@ -5209,6 +5209,9 @@ export default {
       agentEnable: '启用',
       agentDisabledToast: '专家已禁用',
       agentEnabledToast: '专家已启用',
+      agentDisabledBadge: '已禁用',
+      agentDisabledBannerTitle: '该专家已禁用',
+      agentDisabledBannerDesc: '已禁用的专家不会出现在新建会话、新建任务和群聊成员的选择列表里，已有的会话不受影响。要重新使用，请点下方的「启用」。',
       agentCannotDisableDefault: '默认专家不能被禁用',
       // Shown when the agent detail page is opened for an agent that no longer
       // exists (a deep link or a lingering nav-stack entry outliving it).
@@ -6346,7 +6349,7 @@ export default {
       capFilterOtherAgent: '其他专家',
       capFilterSelectAll: '全选 {count} 项',
       capFilterSelectNone: '取消全选 {count} 项',
-      mcpAgentCount: '已启用 {enabled} / {total} 个服务',
+      mcpAgentCount: '已启用 {enabled} / {total}',
       mcpAgentSearchPlaceholder: '搜索服务名称…',
       mcpAgentNoneMatch: '没有匹配「{query}」的服务。',
       mcpSearchPlaceholder: '搜索服务名称…',
@@ -6370,7 +6373,7 @@ export default {
       kbAgentDrawerDesc: '勾选这个专家能访问哪些知识库',
       kbAgentSearchPlaceholder: '搜索知识库名称…',
       kbAgentNoneMatch: '没有匹配「{query}」的知识库。',
-      kbAgentCount: '已启用 {selected} / {total} 个知识库',
+      kbAgentCount: '已启用 {selected} / {total}',
       kbAgentScopeGlobal: '全局库',
       kbAgentScopeProject: '当前项目库',
       kbAgentDocCount: '{count} 个文件',

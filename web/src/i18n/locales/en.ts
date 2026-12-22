@@ -5193,6 +5193,9 @@ export default {
       agentEnable: 'Enable',
       agentDisabledToast: 'Agent disabled',
       agentEnabledToast: 'Agent enabled',
+      agentDisabledBadge: 'Disabled',
+      agentDisabledBannerTitle: 'This agent is disabled',
+      agentDisabledBannerDesc: 'Disabled agents are hidden from the pickers for new sessions, new tasks and group members; existing sessions are unaffected. Click "Enable" below to use it again.',
       agentCannotDisableDefault: 'The default agent cannot be disabled',
       // Shown when the agent detail page is opened for an agent that no longer
       // exists (a deep link or a lingering nav-stack entry outliving it).
@@ -6329,7 +6332,7 @@ export default {
       capFilterOtherAgent: 'Other agents',
       capFilterSelectAll: 'Select all {count}',
       capFilterSelectNone: 'Clear {count}',
-      mcpAgentCount: '{enabled} of {total} services enabled',
+      mcpAgentCount: '{enabled} of {total} enabled',
       mcpAgentSearchPlaceholder: 'Search services…',
       mcpAgentNoneMatch: 'No service matches "{query}".',
       mcpSearchPlaceholder: 'Search services…',
@@ -6349,7 +6352,7 @@ export default {
       kbAgentDrawerDesc: 'Which knowledge bases this agent may reach',
       kbAgentSearchPlaceholder: 'Search knowledge bases…',
       kbAgentNoneMatch: 'No knowledge base matches "{query}".',
-      kbAgentCount: '{selected} of {total} knowledge bases ticked',
+      kbAgentCount: '{selected} of {total} enabled',
       kbAgentScopeGlobal: 'Global',
       kbAgentScopeProject: 'This project',
       kbAgentDocCount: '{count} files',

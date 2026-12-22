@@ -19,6 +19,7 @@ const i18n = createI18n({
           agentCreateAcp: 'Add Agent',
           agentInstalled: 'Installed',
           agentFromApp: 'From app {app}',
+          agentDisabledBadge: 'Disabled',
         },
       },
       chat: { sessionSetting: { defaultBadge: 'Default' } },
@@ -173,6 +174,24 @@ describe('SettingsAgentsIndex', () => {
     const names = wrapper.findAll('.settings-agents-index__name')
     expect(names[0].text()).toBe('CodeBuddy')
     expect(names[1].text()).toBe('Claude')
+  })
+
+  it('renders a disabled badge and muted row for a disabled agent', () => {
+    mockAgents.value = [
+      { id: 'agent-1', name: 'CodeBuddy', backend: 'codebuddy', specialty: 'coding', sortOrder: 0, disabled: true },
+    ]
+    const wrapper = mountIndex()
+    expect(wrapper.find('.settings-agents-index__disabled-badge').text()).toBe('Disabled')
+    expect(wrapper.find('.settings-agents-index__row').classes()).toContain('settings-agents-index__row--disabled')
+  })
+
+  it('does not render the disabled badge for an enabled agent', () => {
+    mockAgents.value = [
+      { id: 'agent-1', name: 'CodeBuddy', backend: 'codebuddy', specialty: '', sortOrder: 0, disabled: false },
+    ]
+    const wrapper = mountIndex()
+    expect(wrapper.find('.settings-agents-index__disabled-badge').exists()).toBe(false)
+    expect(wrapper.find('.settings-agents-index__row').classes()).not.toContain('settings-agents-index__row--disabled')
   })
 
   it('renders specialty text when agent has specialty', () => {
