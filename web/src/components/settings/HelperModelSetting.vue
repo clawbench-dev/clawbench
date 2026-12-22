@@ -1,6 +1,6 @@
 <template>
   <!-- 辅助模型：一个小模型干的活全在这一页 —— 顶部是通用辅助模型（兜底），
-       下面 8 个场景各自可选。某个场景选了就用它自己的，没选就跟随通用。 -->
+       下面 9 个场景各自可选。某个场景选了就用它自己的，没选就跟随通用。 -->
   <div class="helper-model-page">
     <p class="helper-hint">{{ t('settings.items.helperModelDesc') }}</p>
 
@@ -44,7 +44,7 @@
       </button>
     </div>
 
-    <!-- 8 个场景 -->
+    <!-- 9 个场景 -->
     <div class="helper-toolbar">
       <span class="helper-toolbar-count">
         {{ t('settings.items.helperModelOwnCount', { own: ownCount, total: tasks.length }) }}

@@ -5495,7 +5495,7 @@ export default {
       providerFallbackName: '提供商 #{id}',
       helperModelClearGeneral: '不配置（清空）',
       helperModelReminderTitle: '还没有配置通用辅助模型',
-      helperModelReminderMessage: '通用辅助模型是给所有「小模型的活」当默认的：语音朗读摘要、下一步建议、自动命名、顺便问问、会议纪要、语音识别增强、翻译、自我提升模型 —— 这 8 个场景都靠它。没配的话，这些功能用不了。这 8 个场景每一个都能单独配自己的模型，不配的那个才用这个通用的。',
+      helperModelReminderMessage: '通用辅助模型是给所有「小模型的活」当默认的：语音朗读摘要、下一步建议、自动命名、顺便问问、会议纪要、语音识别增强、翻译、自我提升模型、短信摘要 —— 这 9 个场景都靠它。没配的话，这些功能用不了。这 9 个场景每一个都能单独配自己的模型，不配的那个才用这个通用的。',
       helperModelReminderGo: '去配置',
       helperModelReminderLater: '以后再说',
       helperModelBannerText: '还没有配置通用辅助模型，相关功能用不了',
@@ -5503,7 +5503,7 @@ export default {
       helperModelBannerDismiss: '不再提醒',
       helperModelOwnCount: '已单独配 {own} / {total}',
       helperModelClearAll: '全部用同一个',
-      // 8 个场景（与 internal/model/summary_task.go 一一对应）
+      // 9 个场景（与 internal/model/summary_task.go 一一对应）
       helperSceneTtsSummary: '语音朗读摘要',
       helperSceneTtsSummaryDesc: '把回复压成适合朗读的短文本',
       helperSceneNextStep: '下一步建议',
@@ -5520,6 +5520,8 @@ export default {
       helperSceneTranslateDesc: '议题、合并请求、表格、网页预览、邮件正文和 PDF 的翻译',
       helperSceneSelfImprove: '自我提升模型',
       helperSceneSelfImproveDesc: '夜间整理已归档的会话，提炼成记忆和技能。后台批量活，用便宜模型就够了',
+      helperSceneSmsSummary: '短信摘要',
+      helperSceneSmsSummaryDesc: 'Webhook 完成通知的 {{sms_summary}}：把长回复压成短信篇幅的短摘要',
       // ── 工具页 ──
       toolsScreenshotSection: '截图',
       toolsScreenshotDesc: '全局截图快捷键',
@@ -6367,7 +6369,7 @@ export default {
       webhookUrlExample: 'https://example.com/hook?title=…&body=…',
       webhookPhTitle: '通知标题（会话完成、任务失败等）',
       webhookPhBody: '通知正文（含会话名和回复预览）',
-      webhookPhSmsSummary: '会话或任务完成时的短信摘要（目标约 200 字，含短名称最多 250 个 UTF-16 单位）。长回复会发给通用辅助模型，可能计费；不可用时本地截短。其他通知仍为原正文。',
+      webhookPhSmsSummary: '会话或任务完成时的短信摘要（目标约 200 字，含短名称最多 250 个 UTF-16 单位）。长回复会发给辅助模型的「短信摘要」场景（没单独配就用通用辅助模型），可能计费；不可用时本地截短。其他通知仍为原正文。',
       webhookPhProjectName: '项目名称（取项目路径的最后一段）',
       webhookPhProjectPath: '项目完整路径',
       webhookPreviewTitle: '会话已完成',

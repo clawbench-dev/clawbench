@@ -1,9 +1,11 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -104,7 +106,7 @@ func TestSMSFallback(t *testing.T) {
 	want := fitSMS("会话 · "+smsText(longReply), smsUnits)
 	check := func(ctx context.Context) {
 		t.Helper()
-		got := event.summary(ctx, "done")
+		got := event.summary(ctx, "done", nil)
 		if got != want || !strings.HasSuffix(got, "…") {
 			t.Errorf("fallback = %q", got)
 		}
@@ -121,7 +123,7 @@ func TestSMSFallback(t *testing.T) {
 	smsSlot <- struct{}{}
 	defer func() { <-smsSlot }()
 	check(context.Background())
-	if (completion{}).summary(ctx, "done") != "done" || (completion{name: "test"}).summary(ctx, "done") != "test" {
+	if (completion{}).summary(ctx, "done", nil) != "done" || (completion{name: "test"}).summary(ctx, "done", nil) != "test" {
 		t.Fatal("empty reply")
 	}
 }
@@ -136,12 +138,12 @@ func TestSMSCompletionThresholdIncludesName(t *testing.T) {
 	event := completion{name: "备份"}
 	for _, size := range []int{200, 201, 210, 250} {
 		event.reply = strings.Repeat("字", size-5) // name plus separator take five units
-		if got := event.summary(context.Background(), "done"); got != "备份 · "+event.reply || calls.Load() != 0 {
+		if got := event.summary(context.Background(), "done", nil); got != "备份 · "+event.reply || calls.Load() != 0 {
 			t.Fatalf("%d units should pass through, got %q, calls=%d", size, got, calls.Load())
 		}
 	}
 	event.reply = strings.Repeat("字", 246)
-	if got := event.summary(context.Background(), "done"); got != "备份 · "+summary || calls.Load() != 1 {
+	if got := event.summary(context.Background(), "done", nil); got != "备份 · "+summary || calls.Load() != 1 {
 		t.Fatalf("251 units should request one summary, got %q, calls=%d", got, calls.Load())
 	}
 }
@@ -159,18 +161,19 @@ func TestSMSBudget(t *testing.T) {
 }
 
 // A slow provider must not prevent delivery, even without an explicit deadline
-// from the caller. Wait for request cancellation rather than sleeping in a server.
+// from the caller. Shrink the helper timeout so the test does not sit through
+// the real one; wait for request cancellation rather than sleeping in a server.
 func TestSMSHelperDeadline(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for the real helper timeout")
-	}
+	origTimeout := smsTimeout
+	smsTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { smsTimeout = origTimeout })
 	hit := make(chan struct{}, 1)
 	mockHelper(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		hit <- struct{}{}
 		select {
 		case <-r.Context().Done():
-		case <-time.After(smsTimeout + 3*time.Second):
+		case <-time.After(2 * time.Second):
 			t.Error("helper request was not cancelled")
 		}
 	})
@@ -185,3 +188,63 @@ func TestSMSHelperDeadline(t *testing.T) {
 		t.Error("timeout did not fall back to a GET notification")
 	}
 }
+
+// Opening the UI while the helper request is in flight must skip delivery and
+// say why, nothing is posted.
+func TestSMSSecondGateLogsSkip(t *testing.T) {
+	mockHelper(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"摘要"}}]}`)
+	})
+	var checks atomic.Int32
+	gate := func() bool { return checks.Add(1) >= 2 }
+	clientChecker = checkFunc(gate)
+	t.Cleanup(func() { clientChecker = nil })
+	var buf bytes.Buffer
+	origLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(origLogger) })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("unexpected delivery") }))
+	defer srv.Close()
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL, Format: "text", Body: "{{sms_summary}}"})
+	if PushTaskEvent("t1", "completed", "备份", longReply, "/tmp") {
+		t.Fatal("expected the delivery to be skipped")
+	}
+	if checks.Load() < 3 {
+		t.Fatalf("online gate checked %d times, want first gate + pre-request recheck + post check", checks.Load())
+	}
+	if !strings.Contains(buf.String(), "webhook: push skipped") || !strings.Contains(buf.String(), "reason=client-online") {
+		t.Fatalf("missing skip log: %s", buf.String())
+	}
+}
+
+// The UI comes online after the first gate but before the helper request is
+// sent: the pre-request recheck must skip the model and post nothing.
+func TestSMSOnlineBeforeHelperRequestSkipsModel(t *testing.T) {
+	var calls, checks atomic.Int32
+	gate := func() bool { return checks.Add(1) > 1 }
+	mockHelper(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+	if got := askSMS(context.Background(), longReply, gate); got != "" || calls.Load() != 0 {
+		t.Fatalf("summary=%q calls=%d", got, calls.Load())
+	}
+	if checks.Load() != 2 {
+		t.Fatalf("online gate checked %d times, want first gate + pre-request recheck", checks.Load())
+	}
+}
+
+// The short name in the summary is bounded to 10 UTF-16 units, not runes.
+func TestSMSNameLimitedToTenUTF16Units(t *testing.T) {
+	event := completion{name: strings.Repeat("😀", 8), reply: "完成"}
+	got := event.summary(context.Background(), "done", nil)
+	name, _, ok := strings.Cut(got, " · ")
+	if !ok || len(utf16.Encode([]rune(name))) > 10 || !strings.HasSuffix(name, "…") {
+		t.Fatalf("summary = %q", got)
+	}
+	if event.name != strings.Repeat("😀", 8) {
+		t.Fatal("event must not be mutated")
+	}
+}
+
+type checkFunc func() bool
+
+func (f checkFunc) HasConnectedClients() bool { return f() }

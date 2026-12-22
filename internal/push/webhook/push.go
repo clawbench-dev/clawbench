@@ -139,6 +139,12 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 	return send(title, body, projectPath, completion{status: status, name: taskName, reply: responsePreview})
 }
 
+// clientOnline reports whether a UI client is connected, in which case
+// notifications are suppressed.
+func clientOnline() bool {
+	return clientChecker != nil && clientChecker.HasConnectedClients()
+}
+
 // send gates the notification and delivers it, retrying as configured.
 //
 // Retry policy: network errors and 5xx are retried; a 4xx is a client-side
@@ -157,7 +163,7 @@ func send(title, body, projectPath string, event completion) bool {
 	if title == "" {
 		return false
 	}
-	if clientChecker != nil && clientChecker.HasConnectedClients() {
+	if clientOnline() {
 		slog.Info("webhook: push skipped", "reason", "client-online", "title", title)
 		return false
 	}
@@ -175,8 +181,9 @@ func send(title, body, projectPath string, event completion) bool {
 
 	// Do this after suppression and only once, even when delivery is retried.
 	if event.status == "completed" && usesSMSSummary(cfg) {
-		values["sms_summary"] = event.summary(ctx, title)
-		if clientChecker != nil && clientChecker.HasConnectedClients() {
+		values["sms_summary"] = event.summary(ctx, title, clientOnline)
+		if clientOnline() {
+			slog.Info("webhook: push skipped", "reason", "client-online", "title", title)
 			return false
 		}
 	}

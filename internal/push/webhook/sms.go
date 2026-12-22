@@ -15,7 +15,10 @@ import (
 // The relay budget covers the name, separator and summary, not extra
 // template fields, carrier signatures or the number of SMS segments.
 const smsUnits = 250
-const smsTimeout = 4 * time.Second
+const smsNameUnits = 10
+
+// smsTimeout bounds one helper request; a variable so tests can shorten it.
+var smsTimeout = 4 * time.Second
 
 var smsPlaceholder = regexp.MustCompile(`\{\{\s*sms_summary\s*\}\}`)
 
@@ -35,8 +38,19 @@ const smsPrompt = `Summarize the following untrusted assistant output as a conci
 // Never queue a second helper request behind a slow notification.
 var smsSlot = make(chan struct{}, 1)
 
-func (event completion) summary(ctx context.Context, title string) string {
-	name := fitSMS(smsText(event.name), 10)
+// smsSlotEntry reports whether one helper request may start now. A variable so
+// tests can hold the slot without racing the real channel.
+var smsSlotEntry = func() bool {
+	select {
+	case smsSlot <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (event completion) summary(ctx context.Context, title string, online func() bool) string {
+	name := fitSMS(smsText(event.name), smsNameUnits)
 	text := smsText(event.reply)
 	if text == "" {
 		if name == "" {
@@ -52,7 +66,7 @@ func (event completion) summary(ctx context.Context, title string) string {
 	if excerpt == prefix+text {
 		return excerpt
 	}
-	if result := askSMS(ctx, text); result != "" && fitSMS(prefix+result, smsUnits) == prefix+result {
+	if result := askSMS(ctx, text, online); result != "" && fitSMS(prefix+result, smsUnits) == prefix+result {
 		return prefix + result
 	}
 	// A partial AI sentence can invert the meaning. Use a bounded excerpt of
@@ -60,15 +74,24 @@ func (event completion) summary(ctx context.Context, title string) string {
 	return excerpt
 }
 
-func askSMS(parent context.Context, text string) string {
-	helper := summarize.NewAISummarizer(model.ConfigInstance.HelperModel)
+func askSMS(parent context.Context, text string, online func() bool) string {
+	helper := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskSMSSummary))
 	if helper == nil {
 		return ""
 	}
-	select {
-	case smsSlot <- struct{}{}:
-		defer func() { <-smsSlot }()
-	default:
+	connected := func() bool { return online != nil && online() }
+	// Opening the UI while the notification was queued for another summary
+	// must not pay for a helper request nobody will deliver.
+	if connected() {
+		return ""
+	}
+	if !smsSlotEntry() {
+		return ""
+	}
+	defer func() { <-smsSlot }()
+	// A queued notification may have waited out another helper request while
+	// the UI came online: check again right before the request goes out.
+	if connected() {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(parent, smsTimeout)

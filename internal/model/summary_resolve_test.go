@@ -109,8 +109,8 @@ func TestSummaryTaskOrder_UniqueAndResolvable(t *testing.T) {
 			t.Errorf("SummaryTaskByID(%q) = %v, %v", m.ID, got, ok)
 		}
 	}
-	if len(seen) != 8 {
-		t.Errorf("%d tasks, want 8", len(seen))
+	if len(seen) != 9 {
+		t.Errorf("%d tasks, want 9", len(seen))
 	}
 	if _, ok := SummaryTaskByID("nope"); ok {
 		t.Error("an unknown task id must not resolve")
