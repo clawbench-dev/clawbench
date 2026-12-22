@@ -86,15 +86,15 @@ export const SETTINGS_GROUPS: readonly SettingsGroupLayout[] = [
   {
     // 客户端 first: it is the page a user opens to change how the app itself
     // behaves on this device (floating capsule, close button, screenshots,
-    // Android Live Updates), which is more everyday than the debug/security
-    // pages next to it.
+    // Android Live Updates), which is more everyday than the security page
+    // next to it. 调试页已拆掉：日志捕获与服务器配置去了「关于」，
+    // 环境变量继承去了「智能体运行框架」列表页底部。
     id: 'system',
     categoryIds: [
       'client',
       // 工具：截图 + 翻译。截图从「客户端」搬来了（客户端管的是这个应用自身
       // 的行为，截图是工具）；翻译本来就没有自己的页面。
       'tools',
-      'debug',
       'security',
       'about',
     ],

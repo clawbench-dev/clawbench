@@ -304,6 +304,12 @@ import { appLog } from '@/utils/appLog'
 
 const props = defineProps<{
   open: boolean
+  /**
+   * Open straight on the manage screen (rename / change address / add / delete)
+   * instead of the switch list. Set by 设置 › 关于 › 服务器配置, where the user
+   * came to configure a server, not to switch to one.
+   */
+  manageOnOpen?: boolean
 }>()
 
 defineEmits<{
@@ -416,7 +422,7 @@ watch(() => props.open, (open) => {
   pendingUrl.value = ''
   password.value = ''
   switching.value = false
-  managing.value = false
+  managing.value = props.manageOnOpen === true
   resetEditor()
   void refresh()
 }, { immediate: true })

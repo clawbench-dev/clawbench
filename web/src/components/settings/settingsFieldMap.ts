@@ -340,7 +340,16 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   ],
   // 智能体运行框架实例页（SettingsHarnessesIndex.vue）：同样是自定义页，用空表占位，
   // 满足「每个设置分类都在这张表里」的契约。
-  harnesses: [],
+  // 已探测到的框架列表由 SettingsHarnessesIndex 渲染（自定义页），这里只有一条
+  // 字段：它画在列表页最底部的一张卡片里，同时是搜索索引与重启字段标签的数据
+  // 来源（`shell_env.inherit` 是服务端配置，重启弹窗要能说出它的中文名）。
+  //
+  // Opt-in: agent processes inherit what the user's shell startup files export.
+  // Off by default because it runs those files and hands the agent their whole
+  // environment (see issue #619). 全局一个开关，与具体哪个框架无关。
+  harnesses: [
+    { type: 'item', spec: { labelKey: 'settings.items.agentEnvInherit', descriptionKey: 'settings.items.agentEnvInheritDesc', key: 'shell_env.inherit', type: 'switch', source: 'server', sectionHeader: 'settings.items.agentEnvSection' } },
+  ],
   agents: [],
   // 声纹 page: a custom component (VoiceprintSetting.vue) that owns its own
   // record/upload flow; the empty entry only keeps the category table complete.
@@ -465,14 +474,8 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // with, and the same person may want a different default on a phone.
   // Fields live in `plugins/stats/settings.ts` — see PLUGIN_SETTINGS below.
   stats: [],
-  debug: [
-    // Opt-in: agent processes inherit what the user's shell startup files
-    // export. Off by default because it runs those files and hands the agent
-    // their whole environment (see issue #619).
-    { type: 'item', spec: { labelKey: 'settings.items.agentEnvInherit', descriptionKey: 'settings.items.agentEnvInheritDesc', key: 'shell_env.inherit', type: 'switch', source: 'server', sectionHeader: 'settings.items.agentEnvSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.logCapture', descriptionKey: 'settings.items.logCaptureDesc', key: 'logCapture', type: 'switch', source: 'local', sectionHeader: 'settings.items.debugSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.reconfigureServer', descriptionKey: 'settings.items.reconfigureServerDesc', key: 'reconfigureServer', type: 'action', source: 'local', appOnly: true, sectionHeader: 'settings.items.debugSection' } },
-  ],
+  // 原「调试」页已删除：环境变量继承搬到「智能体运行框架」列表页底部，
+  // 调试日志捕获与服务器配置搬到「关于」。这一分类不再是任何行的归属。
   // 安全页是自定义页（SecuritySetting.vue）：每一行都是下钻行，右侧显示当前
   // 状态，点开是抽屉。这里的条目仍然不画成通用行，但它是搜索索引、重启字段
   // 标签与设置文档唯一的数据来源，所以字段必须如实列出（包括只在抽屉里改的
@@ -749,7 +752,12 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // download URL for the current platform actually exists.
     { type: 'item', spec: { labelKey: 'settings.items.downloadDesktopApp', descriptionKey: 'settings.items.downloadDesktopAppDesc', key: 'downloadDesktopApp', type: 'action', source: 'local', sectionHeader: 'settings.items.aboutActionsSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.downloadAndroidApp', descriptionKey: 'settings.items.downloadAndroidAppDesc', key: 'downloadAndroidApp', type: 'action', source: 'local', sectionHeader: 'settings.items.aboutActionsSection' } },
+    // 诊断开关：把前端与 App 的日志回传到服务器，供排查问题用（默认关闭）。
+    { type: 'item', spec: { labelKey: 'settings.items.logCapture', descriptionKey: 'settings.items.logCaptureDesc', key: 'logCapture', type: 'switch', source: 'local', sectionHeader: 'settings.items.aboutActionsSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.showWelcome', descriptionKey: 'settings.items.showWelcomeDesc', key: 'showWelcome', type: 'action', source: 'local', sectionHeader: 'settings.items.aboutActionsSection' } },
+    // 服务器配置：打开应用内的服务器弹窗（选/加/改地址），不再跳原生登录页。
+    // 仍只在 App 内出现：浏览器里没有原生桥，改服务器地址也带不上凭据。
+    { type: 'item', spec: { labelKey: 'settings.items.reconfigureServer', descriptionKey: 'settings.items.reconfigureServerDesc', key: 'reconfigureServer', type: 'action', source: 'local', appOnly: true, sectionHeader: 'settings.items.aboutActionsSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.restartServer', descriptionKey: 'settings.items.restartServerDesc', key: 'restartServer', type: 'action', source: 'local', sectionHeader: 'settings.items.aboutActionsSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.checkUpgrade', descriptionKey: 'settings.items.checkUpgradeDesc', key: 'checkUpgrade', type: 'action', source: 'local', sectionHeader: 'settings.items.aboutActionsSection' } },
     // Copy-only, deliberately: registering a systemd unit needs either sudo or

@@ -84,7 +84,20 @@ vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: (...a: unknown[]) => mockToastShow(...a) }),
 }))
 
-vi.mock('lucide-vue-next', () => ({
+// 环境变量那一行读/写服务端配置（shell_env.inherit）。
+const mockSetServerValue = vi.fn().mockResolvedValue({ needsRestart: false, changedColdFields: [], warnings: [] })
+vi.mock('@/composables/useSettingsConfig', () => ({
+  useSettingsConfig: () => ({
+    getServerValueWithDefault: (key: string) => (key === 'shell_env.inherit' ? true : undefined),
+    setServerValue: (...a: unknown[]) => mockSetServerValue(...a),
+  }),
+}))
+
+// The page now also renders SettingsItem for the environment switch, which
+// pulls its own icon set: spread the real module so only the rows this suite
+// asserts on are replaced.
+vi.mock('lucide-vue-next', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
   Plus: { name: 'Plus', template: '<span class="icon-plus" />' },
   RefreshCw: { name: 'RefreshCw', template: '<span class="icon-refresh" />' },
   Search: { name: 'Search', template: '<span class="icon-search" />' },
@@ -404,5 +417,34 @@ describe('SettingsHarnessesIndex', () => {
 
     await wrapper.find('[data-install-harness="claude"]').trigger('click')
     expect(wrapper.find('.mock-install-dialog').attributes('data-backend')).toBe('claude')
+  })
+
+  describe('智能体运行框架的环境变量', () => {
+    it('shows the global shell_env.inherit switch in a card at the bottom', async () => {
+      const wrapper = mountIndex()
+      await flushPromises()
+      expect(wrapper.find('[data-settings-key="shell_env.inherit"]').exists()).toBe(true)
+      // 卡片排在最后：列表、可安装、操作按钮之后。
+      const cards = wrapper.findAll('.settings-card')
+      expect(cards[cards.length - 1].find('[data-settings-key="shell_env.inherit"]').exists()).toBe(true)
+    })
+
+    it('writes the value back through the server config', async () => {
+      const wrapper = mountIndex()
+      await flushPromises()
+      const row = wrapper.find('[data-settings-key="shell_env.inherit"]')
+      await row.find('input[type="checkbox"]').setValue(false)
+      await flushPromises()
+      expect(mockSetServerValue).toHaveBeenCalledWith('shell_env.inherit', false)
+    })
+
+    it('hides the card when a search filter matches no env row', async () => {
+      const wrapper = mount(SettingsHarnessesIndex, {
+        props: { searchKeys: ['other.key'], searchQuery: 'zzz' },
+        global: { plugins: [i18n], stubs: { teleport: true } },
+      })
+      await flushPromises()
+      expect(wrapper.find('[data-settings-key="shell_env.inherit"]').exists()).toBe(false)
+    })
   })
 })

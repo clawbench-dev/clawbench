@@ -85,7 +85,6 @@ import {
   ScanText,
   Bell,
   Shield,
-  Bug,
   Info,
   Gauge,
   Wand2,
@@ -157,7 +156,6 @@ const CATEGORY_ICONS: Record<string, Component> = {
   usageMeter: Gauge,
   client: MonitorSmartphone,
   tools: Wrench,
-  debug: Bug,
   security: Shield,
   about: Info,
 }

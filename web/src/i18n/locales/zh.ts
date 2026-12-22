@@ -4268,7 +4268,6 @@ export default {
       appcenter: '应用中心',
       usageMeter: '用量监控',
       security: '安全',
-      debug: '调试',
       about: '关于',
     },
     secrets: {
@@ -6600,13 +6599,13 @@ export default {
       usageMeterMetricCost: '费用（USD）',
 
 
-      agentEnvSection: '专家环境',
+      agentEnvSection: '智能体运行框架的环境变量',
       agentEnvInherit: '继承 Shell 环境变量',
-      agentEnvInheritDesc: '启动专家时读取 ~/.bashrc、~/.zshrc 等启动文件里 export 的变量（例如 AK/SK）。关闭时专家只看到 ClawBench 自身的环境。开启后会执行你的 Shell 启动脚本，并把其中所有变量交给专家。',
+      agentEnvInheritDesc: '启动智能体运行框架时读取 ~/.bashrc、~/.zshrc 等启动文件里 export 的变量（例如 AK/SK）。关闭时它只看到 ClawBench 自身的环境。开启后会执行你的 Shell 启动脚本，并把其中所有变量交给它。对所有智能体运行框架生效。',
       logCapture: '调试日志捕获',
       logCaptureDesc: '捕获客户端调试日志用于问题排查',
-      reconfigureServer: '重配服务器',
-      reconfigureServerDesc: '选择或添加要连接的服务器地址',
+      reconfigureServer: '服务器配置',
+      reconfigureServerDesc: '选择服务器地址、添加新服务器，或修改名称与密码',
       aboutBrandSlogan: '多端一体的 AI 工作台',
       aboutServerVersion: '服务端版本',
       aboutServerVersionDesc: '当前运行的服务端版本号',

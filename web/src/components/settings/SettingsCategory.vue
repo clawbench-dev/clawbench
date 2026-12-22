@@ -174,6 +174,14 @@
     <IosInstallDrawer :open="showIosSheet" @close="showIosSheet = false" />
     <!-- Upgrade dialog -->
     <UpgradeDialog ref="upgradeDialogRef" />
+    <!-- 服务器配置：应用内的服务器弹窗，打开就在「管理」屏（改名 / 改地址 /
+         改密码 / 添加 / 删除），不再跳原生登录页。 -->
+    <ServerSwitchDialog
+      :open="serverConfigOpen"
+      :manage-on-open="true"
+      @close="serverConfigOpen = false"
+      @logout="handleServerLogout"
+    />
     </template>
 
     <!-- TTS engine settings: a drill-down drawer from the TTS row instead of a
@@ -221,6 +229,7 @@ import DockPluginSetting from './DockPluginSetting.vue'
 import AppDetailSetting from './AppDetailSetting.vue'
 import AppCenterSetting from './AppCenterSetting.vue'
 import IosInstallDrawer from '@/components/common/IosInstallDrawer.vue'
+import ServerSwitchDialog from '@/components/common/ServerSwitchDialog.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
 import { useSettingsConfig, getEffectiveUIScale, autoFitUIScale } from '@/composables/useSettingsConfig'
 import { apiPatch } from '@/utils/api'
@@ -388,6 +397,7 @@ async function onSceneModelPicked(payload: { providerId: number | null; model: s
   }
 }
 const showIosSheet = ref(false)
+const serverConfigOpen = ref(false)
 const upgradeDialogRef = ref<InstanceType<typeof UpgradeDialog> | null>(null)
 const nativeAppVersion = ref('')
 
@@ -1030,9 +1040,9 @@ async function handleUpdate(item: ItemSpec, value: unknown) {
 
 function handleClick(item: ItemSpec) {
   if (item.key === 'reconfigureServer') {
-    try {
-      getNative()?.showServerDialog?.()
-    } catch { /* not in app mode */ }
+    // 应用内的服务器弹窗（ServerSwitchDialog），不再回登录页。弹窗只在原生壳
+    // 里有原生桥，这一行本身也是 appOnly，浏览器里不会出现。
+    serverConfigOpen.value = true
   }
   if (item.key === 'restartServer') {
     handleRestartServer()
@@ -1083,6 +1093,16 @@ function handleClick(item: ItemSpec) {
   }
   if (item.key === 'navigateTtsEngine') {
     ttsEngineOpen.value = true
+  }
+}
+
+/** 弹窗里点了「退出登录」：关掉弹窗，再走原生登录页（浏览器里就跳 /login）。 */
+function handleServerLogout() {
+  serverConfigOpen.value = false
+  if (getNative()?.showServerDialog) {
+    getNative()?.showServerDialog?.()
+  } else {
+    window.location.href = '/login'
   }
 }
 

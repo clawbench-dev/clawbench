@@ -1158,13 +1158,15 @@ describe('SettingsCategory', () => {
 
   // ─── handleClick ──────────────────────────────
   describe('handleClick', () => {
-    it('calls ClawBenchNative.showServerDialog when reconfigureServer is clicked', async () => {
+    it('opens the in-app server dialog when reconfigureServer is clicked', async () => {
+      // 服务器配置走应用内弹窗（ServerSwitchDialog），不再跳原生登录页。
       const mockShowServerDialog = vi.fn()
       ;(window as any).ClawBenchNative = { showServerDialog: mockShowServerDialog }
       const wrapper = mountCategory('about')
       const vm = wrapper.vm as any
       vm.$.setupState.handleClick({ key: 'reconfigureServer' })
-      expect(mockShowServerDialog).toHaveBeenCalled()
+      expect(vm.$.setupState.serverConfigOpen).toBe(true)
+      expect(mockShowServerDialog).not.toHaveBeenCalled()
       delete (window as any).ClawBenchNative
     })
   })

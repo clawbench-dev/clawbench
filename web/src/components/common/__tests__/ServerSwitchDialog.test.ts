@@ -268,6 +268,25 @@ describe('ServerSwitchDialog', () => {
       await flushPromises()
     }
 
+    // 设置 › 关于 › 服务器配置 进来时直接在管理屏：用户来的是「配置」，
+    // 不是「切换」，先让他多点一次「配置」按钮是多余的一步。
+    it('opens straight on the manage screen when manageOnOpen is set', async () => {
+      installNative()
+      const wrapper = mount(ServerSwitchDialog, {
+        props: { open: true, manageOnOpen: true },
+        global: {
+          plugins: [i18n],
+          stubs: { ChevronRight: true, Copy: true, LogOut: true, Pencil: true, Plus: true, Server: true, Settings: true, Trash2: true },
+        },
+      })
+      await flushPromises()
+
+      expect(document.body.querySelector('.server-switch__manage')).toBeTruthy()
+      expect(document.body.querySelectorAll('.server-switch__row--manage')).toHaveLength(2)
+      expect(document.body.querySelector('.server-switch__configure')).toBeNull()
+      wrapper.unmount()
+    })
+
     it('switches to the editor without leaving the app, and back', async () => {
       const native = installNative()
       const wrapper = mountDialog()

@@ -123,6 +123,24 @@
       </button>
     </div>
 
+    <!-- 智能体运行框架的环境变量：全局一个开关（shell_env.inherit），与具体哪个
+         框架无关，所以放在列表页最底部的一张卡片里，而不是每个框架详情各一份。 -->
+    <SettingsCard
+      v-if="visibleEnvFields.length > 0"
+      :title="t('settings.items.agentEnvSection')"
+    >
+      <SettingsItem
+        v-for="field in visibleEnvFields"
+        :key="field.key"
+        :setting-key="field.key"
+        :label="t(field.labelKey)"
+        :description="field.descriptionKey ? t(field.descriptionKey) : ''"
+        :type="field.type === 'switch' ? 'switch' : 'text'"
+        :model-value="getServerValueWithDefault(field.key)"
+        @update:model-value="(v: unknown) => saveEnvField(field.key, v)"
+      />
+    </SettingsCard>
+
     <!-- 新建智能体运行框架：名称 + 启动命令。没有厂商可选——扫描已经给每个装了的厂商
          建好了一行；这里加的是你自己填命令的那种（custom-acp）。
          外壳用 BottomSheet（配置面板统一用它，宽屏自动变成居中卡片、跟随页签
@@ -191,8 +209,11 @@ import { useToast } from '@/composables/useToast'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SettingsCard from './SettingsCard.vue'
+import SettingsItem from './SettingsItem.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
+import { categoryItems, type ItemSpec } from './settingsFieldMap'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/item-edit-form.css'
 
@@ -219,6 +240,30 @@ watch(() => props.searchKeys, (keys) => {
 
 const { t } = useI18n()
 const toast = useToast()
+const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
+
+/**
+ * 环境变量那几行：直接取自 settingsFieldMap 的 harnesses 分类（唯一数据来源），
+ * 所以文案、搜索索引、重启字段标签与这里显示的是同一份定义。
+ */
+const envFields = computed(() =>
+  (categoryItems['harnesses'] ?? [])
+    .filter((e): e is { type: 'item'; spec: ItemSpec } => e.type === 'item')
+    .map(e => e.spec),
+)
+/** 搜索过滤时只留命中的字段。 */
+const visibleEnvFields = computed(() => {
+  if (props.searchKeys === undefined) return envFields.value
+  const keys = new Set(props.searchKeys)
+  return envFields.value.filter(f => keys.has(f.key))
+})
+async function saveEnvField(key: string, value: unknown) {
+  try {
+    await setServerValue(key, value)
+  } catch {
+    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  }
+}
 const {
   harnesses,
   loadHarnesses,
@@ -357,10 +402,11 @@ defineExpose({ vendorName })
 
 <style scoped>
 /* Page surface + inset: same as every other settings page (SettingsAgentsIndex /
-   SettingsCategory). Without it the cards ran edge to edge. */
+   SettingsCategory). Without it the cards ran edge to edge.
+   Deliberately a plain block (not flex column): as a flex container, a long
+   installable-vendor list squeezed its card and button row (default
+   flex-shrink: 1) and they overlapped each other. */
 .settings-harnesses-index {
-  display: flex;
-  flex-direction: column;
   padding: var(--space-4);
   background: var(--panel-page-bg);
   min-height: 100%;
@@ -480,6 +526,8 @@ defineExpose({ vendorName })
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
+  /* 下面紧跟着环境变量卡片，留出和卡片之间同样的间距。 */
+  margin-bottom: var(--space-4);
 }
 
 .settings-harnesses-index__action-btn {

@@ -4259,7 +4259,6 @@ export default {
       appcenter: 'App center',
       usageMeter: 'Usage Monitor',
       security: 'Security',
-      debug: 'Debug',
       about: 'About',
     },
     secrets: {
@@ -6579,13 +6578,13 @@ export default {
       usageMeterMetricCost: 'Cost (USD)',
 
 
-      agentEnvSection: 'Agent Environment',
+      agentEnvSection: 'Agent Harness Environment',
       agentEnvInherit: 'Inherit shell environment',
-      agentEnvInheritDesc: 'Read variables exported by ~/.bashrc, ~/.zshrc and similar startup files (for example AK/SK) when starting an agent. Off means agents only see the ClawBench environment. Turning it on runs your shell startup files and hands every variable they export to the agent.',
+      agentEnvInheritDesc: 'Read variables exported by ~/.bashrc, ~/.zshrc and similar startup files (for example AK/SK) when starting an agent harness. Off means it only sees the ClawBench environment. Turning it on runs your shell startup files and hands every variable they export to it. Applies to every agent harness.',
       logCapture: 'Debug Log Capture',
       logCaptureDesc: 'Capture client debug logs for troubleshooting',
-      reconfigureServer: 'Reconfigure Server',
-      reconfigureServerDesc: 'Choose or add the server address to connect to',
+      reconfigureServer: 'Server Settings',
+      reconfigureServerDesc: 'Choose a server address, add a new server, or edit its name and password',
       aboutBrandSlogan: 'An AI Workbench, United Across Devices',
       aboutServerVersion: 'Server Version',
       aboutServerVersionDesc: 'Current running server version number',
