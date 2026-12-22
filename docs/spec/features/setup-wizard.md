@@ -6,7 +6,7 @@
 
 `WelcomeOverlay` 是首次访问 ClawBench 时显示的欢迎遮罩，提供后端安装状态总览和安装入口：
 
-- **触发条件**：用户首次访问（`localStorage 'clawbench_welcome_dismissed'` 未设置）或通过 `clawbench-show-welcome` 自定义事件触发（`web/src/components/settings/SettingsCategory.vue`）
+- **触发条件**：服务端配置 `welcome_dismissed` 为 `false`（首次访问）或通过 `clawbench-show-welcome` 自定义事件触发（`web/src/components/settings/SettingsCategory.vue`）
 - **关闭机制**：用户点击关闭后写入 `STORAGE_KEY`，之后不再显示
 - **数据源**：实时拉取 `GET /api/backends`（全部注册后端规格）和 `GET /api/harnesses`（这台机器上的智能体运行框架实例：`detected` 决定卡片是不是「已扫描到」，`agentCount`/`defaultAgentId` 决定点进去是「打开对话」还是「一键创建专家」）
 
@@ -32,7 +32,8 @@ sequenceDiagram
     H->>H: RefreshAgents
     H-->>F: 刷新结果
     Note over F: 用户关闭欢迎
-    F->>F: localStorage.setItem<br/>(STORAGE_KEY, "1")
+    F->>H: PATCH /api/config<br/>{welcome_dismissed: true}
+    H->>DB: 写 config.yaml（热更新，无需重启）
 ```
 
 ### AgentInstallDialog 安装流程
@@ -72,7 +73,7 @@ sequenceDiagram
 - **检测期间显示加载指示器**：`GET /api/backends` 未返回前，面板显示加载态而不是空白（否则用户看到的是一个空框，会以为面板坏了）。每项也带一个小的状态 spinner，直到该后端的检测结果落定
 - **手动刷新**：`POST /api/harnesses/rescan` 触发 `model.RefreshAgents`（`internal/model/refresh.go`）重新扫描 PATH 中的 CLI
 - **安装对话框**：`AgentInstallDialog` 同时提供两条路——「开始安装」直接在本机执行，以及命令 + 复制按钮供手动执行
-- **持久化关闭状态**：用户关闭后写入 `localStorage['clawbench_welcome_dismissed']`，下次不再自动显示
+- **持久化关闭状态**：用户点「不再提示」或走完向导后 `PATCH /api/config {welcome_dismissed: true}` 写入服务端（`config.yaml` 顶层键，热更新）。状态挂在服务端而不是浏览器，同一台服务器的**所有**客户端都会停止自动弹出。旧版的 `localStorage['clawbench_welcome_dismissed']` 仍作为迁移兜底读取（读到 `true` 时会把服务端值补写为 `true`），但不再写入
 - **事件触发重显**：`clawbench-show-welcome` 自定义事件允许设置页主动重新打开欢迎面板
 
 ### 一键安装（`POST /api/backends/{id}/install`）

@@ -292,7 +292,15 @@ import SegmentedTabs from './common/SegmentedTabs.vue'
 import { appLog } from '@/utils/appLog'
 import { downloadByUrl } from '@/utils/download'
 
-const STORAGE_KEY = 'clawbench_welcome_dismissed'
+/**
+ * The legacy dismissal key. Dismissal is now recorded on the SERVER
+ * (`welcome_dismissed` in config.yaml, echoed by GET /api/config) so every
+ * client of one server shares it — one client closing the panel must not make
+ * another device show it again. This old local key is still READ (a device that
+ * dismissed before the move should not see the panel again) but is never
+ * written any more.
+ */
+const LEGACY_STORAGE_KEY = 'clawbench_welcome_dismissed'
 
 /** The one backend that ships inside the server process. */
 const BUILTIN_BACKEND = 'builtin'
@@ -313,7 +321,7 @@ const desktopDownload = useDesktopDownload()
 const { rescanAgents } = useAgents()
 const { backends, load: loadCatalog } = useBackendCatalog()
 const { preset: currentPreset, applyPreset } = useDockPlugins()
-const { patchConfig } = useSettingsConfig()
+const { patchConfig, serverConfig } = useSettingsConfig()
 const toast = useToast()
 const visible = ref(false)
 const step = ref<1 | 2>(1)
@@ -466,14 +474,55 @@ function open() {
   // card and its actual state is a mix of the three — pre-selecting the
   // recommended one for it would turn "Start" into a reset, so nothing is
   // selected and pressing it changes nothing.
-  const firstRun = localStorage.getItem(STORAGE_KEY) !== 'true'
+  const firstRun = !isDismissed()
   const current = currentPreset.value
   selectedPreset.value = firstRun ? 'standard' : current === 'custom' ? null : current
   visible.value = true
 }
 
+/**
+ * Has the first-run panel been dismissed? Server state is the authority; the
+ * legacy local key only keeps a device that dismissed before the move from
+ * seeing the panel one more time.
+ */
+function isDismissed(): boolean {
+  return serverConfig.value.welcome_dismissed === true || legacyDismissed()
+}
+
+/**
+ * Record the dismissal on the server so the OTHER clients of this server stop
+ * showing the panel. Best-effort: a failed write only means the panel can
+ * appear again on the next launch, never that the user is stuck behind it.
+ */
+async function markDismissed() {
+  if (serverConfig.value.welcome_dismissed === true) return
+  try {
+    await patchConfig({ welcome_dismissed: true })
+  } catch (err) {
+    appLog.w(TAG, 'failed to record welcome dismissal on the server', err)
+  }
+}
+
+function legacyDismissed(): boolean {
+  try {
+    return localStorage.getItem(LEGACY_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
 function show() {
-  if (localStorage.getItem(STORAGE_KEY) === 'true') return
+  // Dismissal lives on the server (`welcome_dismissed`). Wait for the config to
+  // land before deciding: showing the panel while the value is still unknown is
+  // what would re-open it on a device after another client already closed it.
+  // initializeApp awaits loadConfig() before startup calls show().
+  if (serverConfig.value.welcome_dismissed === undefined) return
+  if (isDismissed()) {
+    // This device dismissed before the state moved to the server: mirror it up
+    // once so the OTHER clients of this server stop showing the panel too.
+    if (legacyDismissed() && serverConfig.value.welcome_dismissed !== true) void markDismissed()
+    return
+  }
   open()
 }
 
@@ -482,9 +531,9 @@ function close() {
 }
 
 function dontShowAgain() {
-  localStorage.setItem(STORAGE_KEY, 'true')
   visible.value = false
   emit('dismissed')
+  void markDismissed()
 }
 
 async function rescan() {
@@ -667,8 +716,8 @@ async function finish() {
     // without this the only way to stop it opening on every launch was the
     // small "don't show again" link, and each later launch then pre-selected a
     // preset for a layout the user had already customised.
-    localStorage.setItem(STORAGE_KEY, 'true')
     visible.value = false
+    await markDismissed()
   } catch (err) {
     appLog.e(TAG, `failed to apply preset ${selectedPreset.value}`, err)
     toast.show(t('welcomeInfo.presetFailed'), { icon: 'warning', type: 'error' })

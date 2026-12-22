@@ -2671,6 +2671,11 @@ paths:
 
         `git_history.page_size` 是 Git 历史页每次加载的提交数（默认 `30`）。
 
+        `welcome_dismissed` 是首次访问欢迎面板（WelcomeOverlay）的关闭状态（默认
+        `false`）：点「不再提示」或走完向导时由客户端置为 `true`。挂在服务端而不是
+        每台设备，是为了让同一台服务器的所有客户端共享——一个客户端关掉之后，别
+        的设备不再自动弹出欢迎面板。**设置 → 关于 → 显示欢迎页** 仍可手动再打开。
+
         `user` 是用户本人的身份配置：`user.nickname` 是专家称呼你的名字（留空回退
         `User`；不能含引号 / 尖括号 / 逗号 / 控制字符，且不得与专家同名）；
         `user.profile` 是你的自述，注入系统提示词（上限 4000 字符）。
@@ -2761,6 +2766,8 @@ paths:
         监听器（不需要重启），已废弃的 `both` 仍返回 200 但存储为 `h2`。其他值返回 400
         （`port_forward.transport must be one of: ssh,h2`），非字符串返回 400
         （`port_forward.transport must be a string`）。
+
+        `welcome_dismissed` 只接受布尔值，热更新；客户端在关闭欢迎面板时写 `true`。
 
         `user.nickname` 非法值返回 400，与专家同名返回 **409**
         （`msgKey=UserNicknameTaken`）；`user.profile` 超 4000 字符返回 400

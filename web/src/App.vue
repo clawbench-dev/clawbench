@@ -3612,7 +3612,10 @@ async function initializeApp() {
   // 扫自己所在网段，再用 /api/proxy/lan-scan-result 交回。只有能扫的宿主才接。
   stopLanScanListener = installLanScanListener(onEvent)
   loadTasks()
-  loadConfig()
+  // Awaited: the welcome panel's show() below reads the server-side dismissal
+  // (`welcome_dismissed`) out of this snapshot — deciding before it lands would
+  // pop the panel again on a device whose sibling client already closed it.
+  await loadConfig()
   // Preload custom fonts (Settings → Appearance → 自定义字体目录) so terminals,
   // the file viewer and mermaid pick up a stored custom selection on cold start.
   import('@/utils/customFonts').then(m => m.loadCustomFonts()).catch(() => {})
