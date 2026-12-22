@@ -63,6 +63,14 @@ export interface ServerListSchema {
    */
   tunnelTransport: TransportPreference
   /**
+   * Browser storage carried over from the previous origin when the shell
+   * changed the server's scheme (http → https after a certificate was
+   * generated). Written right before the navigation and consumed by the next
+   * page load of that origin (see originState.ts). `null` when nothing is
+   * waiting — which is the normal state.
+   */
+  pendingOriginState: { origin: string; data: Record<string, string> } | null
+  /**
    * Whether the one-time move to the HTTP/2 transport has run.
    *
    * The default changed for every install, including one that explicitly picked
@@ -152,6 +160,7 @@ const defaults: ServerListSchema = {
   theme: DEFAULT_THEME_ID,
   language: '',
   tunnelTransport: 'h2',
+  pendingOriginState: null,
   tunnelTransportMigratedToH2: false,
   windowBounds: null,
   windowMaximized: false,

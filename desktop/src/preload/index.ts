@@ -2,6 +2,30 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
+// Per-device preferences carried over from the previous origin.
+//
+// When the shell changes the server's scheme (http → https after a certificate
+// is generated) the window moves to a new origin, and Chromium keys
+// localStorage by origin — without this the app looks like a fresh install
+// (theme, dock layout and the dismissed welcome panel all reset). The main
+// process captured the old origin's entries before navigating; this runs at
+// document start, BEFORE the page's own bootstrap scripts read anything, and
+// only fills keys that are missing on the new origin.
+try {
+  // The origin is passed explicitly: at document start the webContents URL is
+  // not guaranteed to be readable from the main process yet, while
+  // `location.origin` is always the address being loaded.
+  const raw = ipcRenderer.sendSync('native:take-origin-state', window.location.origin)
+  const snapshot = JSON.parse(String(raw || '{}')) as Record<string, unknown>
+  for (const [key, value] of Object.entries(snapshot)) {
+    if (typeof value !== 'string') continue
+    if (window.localStorage.getItem(key) === null) window.localStorage.setItem(key, value)
+  }
+} catch {
+  // No snapshot (the normal case), blocked storage or an old main process:
+  // nothing to restore.
+}
+
 // Notification clicks arrive from the main process over IPC. The renderer
 // listens for window CustomEvents (App.vue), NOT for IPC — so forward each
 // channel into a CustomEvent, mirroring what the Android shell does with
