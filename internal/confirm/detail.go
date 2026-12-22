@@ -414,6 +414,30 @@ func describeProjectSkillRepos(r *http.Request) string {
 	return fmt.Sprintf("项目技能仓库：%d 个（%s）", len(urls), strings.Join(urls, "、"))
 }
 
+// describeSkillWrite 说清这次写的是哪个技能：只说「写入技能」，用户没法判断
+// 该不该点允许。技能名是模型填的那一个；action=create 标明是新建。
+func describeSkillWrite(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	var body struct {
+		Name   string `json:"name"`
+		Action string `json:"action"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return ""
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(body.Action), "create") {
+		return fmt.Sprintf("新建技能「%s」", name)
+	}
+	return fmt.Sprintf("修改技能「%s」", name)
+}
+
 // describeMCPServers 列出 MCP 服务的增删：整段替换，没列出的会被删掉。
 func describeMCPServers(servers []struct {
 	Name string `json:"name"`

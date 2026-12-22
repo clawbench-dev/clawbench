@@ -21,7 +21,7 @@ func init() {
 type mcpToolView struct {
 	Name         string `json:"name" jsonschema:"工具名"`
 	Label        string `json:"label" jsonschema:"中文标签"`
-	Group        string `json:"group" jsonschema:"分组：search / task / agent / config / todo"`
+	Group        string `json:"group" jsonschema:"分组：history / kb / usage / task / agent / skill / memory / mcp / profile / secret / device / proxy / browser"`
 	Description  string `json:"description,omitempty" jsonschema:"工具说明"`
 	ReadOnly     bool   `json:"read_only" jsonschema:"是否只读"`
 	NeedsConfirm bool   `json:"needs_confirm" jsonschema:"执行前是否需要用户确认"`

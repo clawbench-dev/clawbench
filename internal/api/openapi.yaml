@@ -9022,6 +9022,74 @@ paths:
                     type: integer
                     description: 重扫后发现的技能总数
 
+  /api/skills/write:
+    post:
+      tags: [Skills]
+      summary: 写一条托管技能（新建或局部修改）
+      operationId: skillsWrite
+      description: |
+        内置 MCP 的 `skill_write` 工具的落地接口：**执行的是内置专家自带的同一个**
+        `SkillWriteTool`（`internal/agentcore/tools/skillwrite.go`），所以规则只有一份：
+        只改托管技能（自我提升目录里的），用户自己的、Git 装的、市场装的都拒绝；
+        `action=patch`（缺省）要求 `old_string` 在文件里逐字且只出现一次；写完之后
+        文件仍必须是一个合法技能（frontmatter 带 name 与 description、正文非空）。
+        `action=create` 受 `self_improve.allow_create_skill` 控制（默认关）。
+
+        作用域：带项目 Cookie 就写这个项目的托管技能目录（`<项目>/.clawbench/skills/`），
+        没有项目就写全局那棵（`{DataDir}/self-improve/skills/global/`）。
+
+        **需确认**：带 MCP 令牌的调用会先弹确认卡——拒绝回 403，超时 / 离开 / 归不到
+        会话回 409。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  description: 技能名（目录名），与技能清单里的名字一致
+                action:
+                  type: string
+                  enum: [patch, create]
+                  description: 缺省为 patch（局部替换）；create 新建一条技能
+                old_string:
+                  type: string
+                  description: patch 用——要替换的原文，必须与文件内容逐字一致且只出现一次
+                new_string:
+                  type: string
+                  description: patch 用——替换后的文字
+                description:
+                  type: string
+                  description: create 用——一句话说明什么时候用这个技能（最多 200 字）
+                body:
+                  type: string
+                  description: create 用——技能正文（markdown，要有标题和步骤）
+      responses:
+        "200":
+          description: 写入成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+                    description: 工具自己的结果说明
+                  display:
+                    type: string
+                    description: 工具卡上那一行摘要
+        "400":
+          description: 请求体不合法，或被工具拒绝（`error` 里是工具的原话）
+        "403":
+          description: 用户在确认卡上拒绝
+        "409":
+          description: 确认超时 / 用户不在 / 归不到会话
+
   /api/forge/credentials:
     post:
       tags: [Forge]
@@ -15738,7 +15806,7 @@ components:
             properties:
               name: { type: string }
               label: { type: string, description: 中文标签 }
-              group: { type: string, description: "固定五类之一：检索与知识库 / 任务 / 专家 / 配置 / 待办" }
+              group: { type: string, description: "固定十三类之一：history / kb / usage / task / agent / skill / memory / mcp / profile / secret / device / proxy / browser（展示文案由前端按 key 查 i18n）" }
               description: { type: string }
               readOnly: { type: boolean }
               needsConfirm: { type: boolean, description: 执行前需要用户在界面确认 }

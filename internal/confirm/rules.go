@@ -101,6 +101,8 @@ var confirmRules = []Rule{
 	{Method: http.MethodPut, Path: "/api/mcp/tools", Title: "修改内置工具开关", Describe: describeMCPToolSwitches},
 	{Method: http.MethodPut, Path: "/api/skills/project-dirs", Title: "修改项目技能目录", Describe: describeProjectSkillDirs},
 	{Method: http.MethodPut, Path: "/api/skills/project-repos", Title: "修改项目技能仓库", Describe: describeProjectSkillRepos},
+	// 内置 MCP 的 skill_write：新建或改一条托管技能。AI 调它之前要用户点一下。
+	{Method: http.MethodPost, Path: "/api/skills/write", Title: "写入技能", Describe: describeSkillWrite},
 
 	// 专家的 MCP 服务列表一改，下一次会话就可能启动新的子进程，等于用户把
 	// 机器交给模型去配置。创建专家不在内（那是显式动作，参数在界面上

@@ -20,6 +20,10 @@ type skillsHost struct {
 	patched []map[string]any
 	puts    []recordedCall
 	posts   []recordedCall
+	// skill_write 的落点：POST /api/skills/write。
+	writes     []map[string]any
+	writeReply map[string]any
+	writeCode  int
 }
 
 func newSkillsHost(t *testing.T) (*skillsHost, *Gateway) {
@@ -71,6 +75,18 @@ func newSkillsHost(t *testing.T) (*skillsHost, *Gateway) {
 		case r.URL.Path == "/api/skills/refresh" && r.Method == http.MethodPost:
 			h.posts = append(h.posts, recordedCall{Method: r.Method, Path: r.URL.Path + "?" + r.URL.RawQuery})
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "skill_count": 4, "errors": map[string]string{}})
+		case r.URL.Path == "/api/skills/write" && r.Method == http.MethodPost:
+			h.writes = append(h.writes, body)
+			code := h.writeCode
+			if code == 0 {
+				code = http.StatusOK
+			}
+			w.WriteHeader(code)
+			if h.writeReply != nil {
+				_ = json.NewEncoder(w).Encode(h.writeReply)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "Patched deploy.", "display": "deploy"})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -254,4 +270,42 @@ func TestSkillToolsRejectBadScope(t *testing.T) {
 	require.Contains(t, msg, "scope")
 	msg = callErr(t, session, "refresh_skills", map[string]any{"scope": "everywhere"})
 	require.Contains(t, msg, "scope")
+}
+
+// skill_write 把内置专家的那套参数原样转给主进程的 /api/skills/write：
+// 真正执行的是同一个 SkillWriteTool，这里只钉住「参数没被改写、结果透传」。
+func TestSkillWritePostsToolArgs(t *testing.T) {
+	host, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	out := callOK(t, session, "skill_write", map[string]any{
+		"name":       "deploy",
+		"old_string": "- step",
+		"new_string": "- better step",
+	})
+	require.Equal(t, true, out["ok"])
+	require.Equal(t, "Patched deploy.", out["message"])
+
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Len(t, host.writes, 1)
+	require.Equal(t, "deploy", host.writes[0]["name"])
+	require.Equal(t, "- step", host.writes[0]["old_string"])
+	require.Equal(t, "- better step", host.writes[0]["new_string"])
+}
+
+// 被工具拒绝时，拒绝原因（主进程 400 的 error）要原样交到模型面前，不能
+// 换成一句「请求失败」——模型得照着它改。
+func TestSkillWriteSurfacesTheToolRefusal(t *testing.T) {
+	host, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+	host.mu.Lock()
+	host.writeCode = http.StatusBadRequest
+	host.writeReply = map[string]any{"error": "old_string does not occur in the skill as it is now."}
+	host.mu.Unlock()
+
+	msg := callErr(t, session, "skill_write", map[string]any{
+		"name": "deploy", "old_string": "x", "new_string": "y",
+	})
+	require.Contains(t, msg, "does not occur")
 }

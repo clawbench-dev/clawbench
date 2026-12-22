@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -1257,4 +1258,101 @@ func TestServeSkills_AppSkillUsesAppName(t *testing.T) {
 			"the listing must name the installed app, not its internal id")
 	}
 	assert.True(t, found, "app skill missing from the listing")
+}
+
+// ---- POST /api/skills/write（内置 MCP 的 skill_write 工具的落地接口） ----
+
+// managedSkillEnv 给一次写技能测试备好数据目录和一个全局托管技能。
+func managedSkillEnv(t *testing.T, name, content string) string {
+	t.Helper()
+	isolateSkillGlobals(t)
+	model.DataDir = t.TempDir()
+	setSkillTestHome(t, t.TempDir())
+	model.ConfigInstance = model.Config{}
+	dir := filepath.Join(model.DataDir, "self-improve", "skills", "global", name)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, "SKILL.md")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	return path
+}
+
+func postSkillWrite(t *testing.T, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/api/skills/write", bytes.NewReader(raw))
+	return callHandler(ServeSkillsWrite, req)
+}
+
+// 局部替换真的落到文件上：走的是内置专家自带的 SkillWriteTool。
+func TestServeSkillsWrite_PatchesManagedSkill(t *testing.T) {
+	path := managedSkillEnv(t, "deploy",
+		"---\nname: deploy\ndescription: Ship it.\n---\n\n## Steps\n\n- Run the release script.\n")
+
+	w := postSkillWrite(t, map[string]any{
+		"name":       "deploy",
+		"old_string": "- Run the release script.",
+		"new_string": "- Run the release script with --verify.",
+	})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "--verify")
+	assert.Contains(t, string(got), "## Steps", "只替换引用的那一处，别的不动")
+}
+
+// 工具的硬规则照样生效：old_string 不在文件里就拒绝，且文件不被改。
+func TestServeSkillsWrite_RefusesABadQuote(t *testing.T) {
+	path := managedSkillEnv(t, "deploy",
+		"---\nname: deploy\ndescription: Ship it.\n---\n\n- step\n")
+
+	w := postSkillWrite(t, map[string]any{
+		"name":       "deploy",
+		"old_string": "这句话根本不在文件里",
+		"new_string": "随便写的",
+	})
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "does not occur")
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "---\nname: deploy\ndescription: Ship it.\n---\n\n- step\n", string(got),
+		"被拒之后文件必须原样不动")
+}
+
+// 新建默认关着（allow_create_skill=false），开了才能建：开关与内置专家那条路同一份。
+func TestServeSkillsWrite_CreateFollowsAllowCreateSkill(t *testing.T) {
+	managedSkillEnv(t, "placeholder",
+		"---\nname: placeholder\ndescription: x\n---\n\n- step\n")
+
+	body := map[string]any{
+		"name":        "new-skill",
+		"action":      "create",
+		"description": "新建的技能",
+		"body":        "## 步骤\n\n1. 做这个\n",
+	}
+
+	// 默认：allow_create_skill=false → 拒绝。
+	w := postSkillWrite(t, body)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "allow_create_skill")
+	_, err := os.Stat(filepath.Join(model.DataDir, "self-improve", "skills", "global", "new-skill"))
+	assert.True(t, os.IsNotExist(err), "关着开关时不能建出目录")
+
+	// 打开后同一次请求就成立。
+	model.ConfigInstance.SelfImprove.AllowCreateSkill = true
+	w = postSkillWrite(t, body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	created, err := os.ReadFile(filepath.Join(model.DataDir, "self-improve", "skills", "global", "new-skill", "SKILL.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(created), "name: new-skill")
+	assert.Contains(t, string(created), "## 步骤")
+}
+
+func TestServeSkillsWrite_MethodNotAllowed(t *testing.T) {
+	managedSkillEnv(t, "deploy", "---\nname: deploy\ndescription: x\n---\n\n- step\n")
+	req := httptest.NewRequest(http.MethodGet, "/api/skills/write", http.NoBody)
+	w := callHandler(ServeSkillsWrite, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }

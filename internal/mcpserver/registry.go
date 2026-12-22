@@ -165,21 +165,50 @@ type toolMeta struct {
 	NeedsConfirm bool
 }
 
-// 分组键固定七类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
-// 匹配；返回中文会让前端全部落到「其他」兜底组。
+// 分组按「属于产品的哪个功能区」划分，一组只装同一件事的工具，不再混装。
+// 改动后必须同步三处，否则工具会静默落进前端「其他」兜底组：前端
+// `GROUP_ORDER`（McpToolsDialog.vue）、两份 i18n 的 `mcpToolGroup`、
+// `McpToolsDialog.test.ts` 里钉住「后端 Groups() == 前端 GROUP_ORDER」的测试。
+//
+// 分组键必须是英文 key：前端用它查 i18n 文案，也用它做分组匹配；返回中文
+// 会让前端全部落到「其他」兜底组。
+//
+// 几条有意的边界：
+//   - 知识库读写同组（kb）。按「会不会改数据」拆成两组，用户为了建一个库要
+//     在两组之间来回找；危险与否由 NeedsConfirm 那一列单独标记，读屏和前端
+//     文案都看它。
+//   - 记忆（memory）单独一组，不跟技能（skill）合并：一个是自我提升存的长期
+//     事实，一个是按需加载的技能文档，改的存储和入口都不是同一处。
+//   - 凭证（secret）单独一组，不塞进「配置」：它们是交给第三方 CLI 使用的
+//     钥匙，读写都涉及密钥，跟改偏好/改开关不是一类动作。
+//   - 设备与连接（device）单独一组，不塞进端口映射（proxy）：两者操作的是
+//     两套资源（connection_devices / device_services 对 forwarded_ports）。
+//   - 用量与花费（usage）自成一类：它统计的是调用花费，既不是检索也不是任务。
+//   - 模型提供商清单（list_model_providers）归专家组：它唯一的用途就是给
+//     update_agent 的 provider_id 查 id。
 const (
-	GroupSearch  = "search"
-	GroupTask    = "task"
-	GroupAgent   = "agent"
-	GroupSkill   = "skill"
-	GroupConfig  = "config"
-	GroupProxy   = "proxy"
-	GroupBrowser = "browser"
+	GroupHistory = "history" // 对话记录：搜会话、项目清单、导出
+	GroupKB      = "kb"      // 知识库：检索 + 写入
+	GroupUsage   = "usage"   // 用量与花费
+	GroupTask    = "task"    // 定时任务（含事件任务要先查的仓库绑定）
+	GroupAgent   = "agent"   // 专家（含模型提供商清单）
+	GroupSkill   = "skill"   // 技能：来源、同步与写入
+	GroupMemory  = "memory"  // 自我提升记忆
+	GroupMCP     = "mcp"     // MCP 服务、按专家的 MCP 策略、内置工具开关
+	GroupProfile = "profile" // 用户的身份与偏好
+	GroupSecret  = "secret"  // 凭证：交给第三方 CLI 使用的钥匙
+	GroupDevice  = "device"  // 设备与连接：网络、设备、设备上的服务
+	GroupProxy   = "proxy"   // 端口映射
+	GroupBrowser = "browser" // 浏览器自动化（驱动客户端左栏的「浏览器」页签）
 )
 
-// Groups 返回分组顺序。
+// Groups 返回分组顺序，也是设置页弹窗里的展示顺序。
 func Groups() []string {
-	return []string{GroupSearch, GroupTask, GroupAgent, GroupSkill, GroupConfig, GroupProxy, GroupBrowser}
+	return []string{
+		GroupHistory, GroupKB, GroupUsage, GroupTask, GroupAgent, GroupSkill,
+		GroupMemory, GroupMCP, GroupProfile, GroupSecret, GroupDevice, GroupProxy,
+		GroupBrowser,
+	}
 }
 
 // toolMetas 是工具的静态分类表：中文标签、分组、是否只读、是否危险。
@@ -192,34 +221,38 @@ func Groups() []string {
 // 危险：删除类 + 改配置。危险的工具即便被勾选启用，执行时仍由
 // internal/confirm 强制弹窗——开关只决定「暴不暴露」，不放宽这一步。
 var toolMetas = map[string]toolMeta{
-	// 检索与知识库
-	"search_conversations":  {Label: "搜索历史对话", Group: GroupSearch, ReadOnly: true},
-	"list_projects":         {Label: "列出项目", Group: GroupSearch, ReadOnly: true},
-	"get_message":           {Label: "读取历史消息", Group: GroupSearch, ReadOnly: true},
-	"export_session":        {Label: "导出历史会话", Group: GroupSearch, ReadOnly: true},
-	"search_sessions":       {Label: "按会话搜索对话", Group: GroupSearch, ReadOnly: true},
-	"search_knowledge_base": {Label: "搜索知识库", Group: GroupSearch, ReadOnly: true},
-	"list_kb_collections":   {Label: "列出知识库合集", Group: GroupSearch, ReadOnly: true},
-	"list_kb_documents":     {Label: "列出知识库文档", Group: GroupSearch, ReadOnly: true},
-	"query_usage":           {Label: "查询用量与花费", Group: GroupSearch, ReadOnly: true},
+	// ---- 对话记录：翻旧会话、看项目清单、导出 ----
+	"search_conversations": {Label: "搜索历史对话", Group: GroupHistory, ReadOnly: true},
+	"search_sessions":      {Label: "按会话搜索对话", Group: GroupHistory, ReadOnly: true},
+	"list_projects":        {Label: "列出项目", Group: GroupHistory, ReadOnly: true},
+	"get_message":          {Label: "读取历史消息", Group: GroupHistory, ReadOnly: true},
+	"export_session":       {Label: "导出历史会话", Group: GroupHistory, ReadOnly: true},
 
+	// ---- 知识库：检索、清单与写入全在一组（写入仍需确认，见 NeedsConfirm） ----
+	"search_knowledge_base": {Label: "搜索知识库", Group: GroupKB, ReadOnly: true},
+	"list_kb_collections":   {Label: "列出知识库合集", Group: GroupKB, ReadOnly: true},
+	"list_kb_documents":     {Label: "列出知识库文档", Group: GroupKB, ReadOnly: true},
 	// 知识库写操作：改的是用户的资料，一律危险，执行前弹窗由 internal/confirm 强制。
-	"create_kb_collection":  {Label: "新建知识库", Group: GroupSearch, NeedsConfirm: true},
-	"delete_kb_collection":  {Label: "删除知识库", Group: GroupSearch, NeedsConfirm: true},
-	"add_kb_document":       {Label: "往知识库加文件", Group: GroupSearch, NeedsConfirm: true},
-	"delete_kb_document":    {Label: "删除知识库文件", Group: GroupSearch, NeedsConfirm: true},
-	"reindex_kb_collection": {Label: "重建知识库索引", Group: GroupSearch, NeedsConfirm: true},
+	"create_kb_collection":  {Label: "新建知识库", Group: GroupKB, NeedsConfirm: true},
+	"delete_kb_collection":  {Label: "删除知识库", Group: GroupKB, NeedsConfirm: true},
+	"add_kb_document":       {Label: "往知识库加文件", Group: GroupKB, NeedsConfirm: true},
+	"delete_kb_document":    {Label: "删除知识库文件", Group: GroupKB, NeedsConfirm: true},
+	"reindex_kb_collection": {Label: "重建知识库索引", Group: GroupKB, NeedsConfirm: true},
 
-	// 任务 + Forge
+	// ---- 用量与花费：只统计花费，不属于检索也不属于任务 ----
+	"query_usage": {Label: "查询用量与花费", Group: GroupUsage, ReadOnly: true},
+
+	// ---- 定时任务 + 事件任务要先查的仓库绑定 ----
 	"list_tasks":           {Label: "列出定时任务", Group: GroupTask, ReadOnly: true},
 	"get_task":             {Label: "查看定时任务", Group: GroupTask, ReadOnly: true},
 	"list_task_executions": {Label: "查看任务执行记录", Group: GroupTask, ReadOnly: true},
-	"get_forge_binding":    {Label: "查看仓库绑定", Group: GroupTask, ReadOnly: true},
-	"create_task":          {Label: "新建定时任务", Group: GroupTask},
-	"update_task":          {Label: "修改定时任务", Group: GroupTask},
-	"delete_task":          {Label: "删除定时任务", Group: GroupTask, NeedsConfirm: true},
+	// 仓库绑定只服务事件触发任务（没绑定就不会触发），所以归在任务组。
+	"get_forge_binding": {Label: "查看仓库绑定", Group: GroupTask, ReadOnly: true},
+	"create_task":       {Label: "新建定时任务", Group: GroupTask},
+	"update_task":       {Label: "修改定时任务", Group: GroupTask},
+	"delete_task":       {Label: "删除定时任务", Group: GroupTask, NeedsConfirm: true},
 
-	// 专家
+	// ---- 专家：含模型提供商清单（唯一用途是给 update_agent 的 provider_id 查 id） ----
 	"list_agents":          {Label: "列出专家", Group: GroupAgent, ReadOnly: true},
 	"get_agent":            {Label: "查看专家", Group: GroupAgent, ReadOnly: true},
 	"create_agent":         {Label: "新建专家", Group: GroupAgent},
@@ -229,8 +262,9 @@ var toolMetas = map[string]toolMeta{
 	"deep_self_test_agent": {Label: "专家深度自检", Group: GroupAgent},
 	"set_default_agent":    {Label: "设置默认专家", Group: GroupAgent, NeedsConfirm: true},
 	"refresh_agent_models": {Label: "刷新专家模型", Group: GroupAgent},
+	"list_model_providers": {Label: "列出模型提供商", Group: GroupAgent, ReadOnly: true},
 
-	// 技能
+	// ---- 技能：来源、同步与写入 ----
 	//
 	// There is deliberately NO `list_skills` tool here. It returned every
 	// discovered skill with its absolute path, for every agent — which made the
@@ -242,29 +276,48 @@ var toolMetas = map[string]toolMeta{
 	"update_skill_dirs":  {Label: "修改技能目录", Group: GroupSkill, NeedsConfirm: true},
 	"update_skill_repos": {Label: "修改技能仓库", Group: GroupSkill, NeedsConfirm: true},
 	"refresh_skills":     {Label: "同步或重扫技能", Group: GroupSkill},
+	// skill_write 与内置专家自带的那个是同一个工具（主进程 /api/skills/write
+	// 跑的就是 internal/agentcore/tools.SkillWriteTool），所以规则一致：只写
+	// 托管技能、old_string 唯一匹配、写后仍是合法技能；新建受 allow_create_skill 控制。
+	"skill_write": {Label: "写入或修改技能", Group: GroupSkill, NeedsConfirm: true},
 
-	// 配置
-	"list_mcp_servers":        {Label: "列出 MCP 服务", Group: GroupConfig, ReadOnly: true},
-	"update_mcp_servers":      {Label: "修改 MCP 服务列表", Group: GroupConfig, NeedsConfirm: true},
-	"get_agent_mcp_policy":    {Label: "查看专家的 MCP 策略", Group: GroupConfig, ReadOnly: true},
-	"update_agent_mcp_policy": {Label: "修改专家的 MCP 策略", Group: GroupConfig, NeedsConfirm: true},
-	"list_mcp_tools":          {Label: "列出内置工具开关", Group: GroupConfig, ReadOnly: true},
-	"update_mcp_tools":        {Label: "修改内置工具开关", Group: GroupConfig, NeedsConfirm: true},
-	"get_user_profile":        {Label: "查看身份与偏好", Group: GroupConfig, ReadOnly: true},
-	"update_user_profile":     {Label: "修改身份与偏好", Group: GroupConfig, NeedsConfirm: true},
-	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
+	// ---- 记忆（自我提升）：长期事实，跟技能不是一回事，单独一组 ----
+	"memory_list":  {Label: "列出记忆", Group: GroupMemory, ReadOnly: true},
+	"memory_write": {Label: "写入或删除记忆", Group: GroupMemory, NeedsConfirm: true},
 
-	// 记忆（自我提升）
-	"memory_list":  {Label: "列出记忆", Group: GroupSkill, ReadOnly: true},
-	"memory_write": {Label: "写入或删除记忆", Group: GroupSkill, NeedsConfirm: true},
+	// ---- MCP 服务：服务清单、按专家的 MCP 策略、内置工具开关 ----
+	"list_mcp_servers":        {Label: "列出 MCP 服务", Group: GroupMCP, ReadOnly: true},
+	"update_mcp_servers":      {Label: "修改 MCP 服务列表", Group: GroupMCP, NeedsConfirm: true},
+	"get_agent_mcp_policy":    {Label: "查看专家的 MCP 策略", Group: GroupMCP, ReadOnly: true},
+	"update_agent_mcp_policy": {Label: "修改专家的 MCP 策略", Group: GroupMCP, NeedsConfirm: true},
+	"list_mcp_tools":          {Label: "列出内置工具开关", Group: GroupMCP, ReadOnly: true},
+	"update_mcp_tools":        {Label: "修改内置工具开关", Group: GroupMCP, NeedsConfirm: true},
 
-	// 凭证（给第三方 CLI 的 MCP 工具）
-	"secret_list":    {Label: "列出凭证（名称与用途）", Group: GroupConfig, ReadOnly: true},
-	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupConfig, NeedsConfirm: true},
-	"secret_run":     {Label: "用凭证执行命令", Group: GroupConfig, NeedsConfirm: true},
-	"secret_request": {Label: "向用户索要凭证", Group: GroupConfig},
+	// ---- 身份与偏好：用户自己是谁、希望怎么被称呼 ----
+	"get_user_profile":    {Label: "查看身份与偏好", Group: GroupProfile, ReadOnly: true},
+	"update_user_profile": {Label: "修改身份与偏好", Group: GroupProfile, NeedsConfirm: true},
 
-	// 端口映射（读写设置里「端口映射」那张表）
+	// ---- 凭证（给第三方 CLI 的 MCP 工具）：读写都碰密钥，单独一组 ----
+	"secret_list":    {Label: "列出凭证（名称与用途）", Group: GroupSecret, ReadOnly: true},
+	"secret_http":    {Label: "用凭证发 HTTP 请求", Group: GroupSecret, NeedsConfirm: true},
+	"secret_run":     {Label: "用凭证执行命令", Group: GroupSecret, NeedsConfirm: true},
+	"secret_request": {Label: "向用户索要凭证", Group: GroupSecret},
+
+	// ---- 设备与连接：网络 → 设备 → 设备上的服务 ----
+	//
+	// 与端口映射分开：这八个操作的是 device_networks / connection_devices /
+	// device_services（按项目隔离），端口映射那七个操作的是服务端全局映射表
+	// forwarded_ports，是两套资源。
+	"list_networks":           {Label: "列出网络", Group: GroupDevice, ReadOnly: true},
+	"list_devices":            {Label: "列出设备", Group: GroupDevice, ReadOnly: true},
+	"list_device_services":    {Label: "列出设备服务", Group: GroupDevice, ReadOnly: true},
+	"register_device_service": {Label: "登记设备服务", Group: GroupDevice, NeedsConfirm: true},
+	"update_device_service":   {Label: "修改设备服务", Group: GroupDevice, NeedsConfirm: true},
+	"delete_device_service":   {Label: "删除设备服务", Group: GroupDevice, NeedsConfirm: true},
+	"scan_device_network":     {Label: "扫描设备所在网络", Group: GroupDevice, NeedsConfirm: true},
+	"test_device_service":     {Label: "测试设备服务连接", Group: GroupDevice},
+
+	// ---- 端口映射（读写设置里「端口映射」那张表） ----
 	//
 	// 只有 list 与 scan_server_ports 标只读。删除与扫局域网是危险动作，由
 	// internal/confirm 的规则清单强制弹窗（只拦带 MCP 令牌的调用）；新增 /
@@ -276,16 +329,8 @@ var toolMetas = map[string]toolMeta{
 	"set_port_mapping_enabled": {Label: "启用或停用端口映射", Group: GroupProxy},
 	"scan_server_ports":        {Label: "扫描服务端本机端口", Group: GroupProxy, ReadOnly: true},
 	"scan_lan_devices":         {Label: "扫描局域网设备", Group: GroupProxy, NeedsConfirm: true},
-	"list_networks":            {Label: "列出网络", Group: GroupProxy, ReadOnly: true},
-	"list_devices":             {Label: "列出设备", Group: GroupProxy, ReadOnly: true},
-	"list_device_services":     {Label: "列出设备服务", Group: GroupProxy, ReadOnly: true},
-	"register_device_service":  {Label: "登记设备服务", Group: GroupProxy, NeedsConfirm: true},
-	"update_device_service":    {Label: "修改设备服务", Group: GroupProxy, NeedsConfirm: true},
-	"delete_device_service":    {Label: "删除设备服务", Group: GroupProxy, NeedsConfirm: true},
-	"scan_device_network":      {Label: "扫描设备所在网络", Group: GroupProxy, NeedsConfirm: true},
-	"test_device_service":      {Label: "测试设备服务连接", Group: GroupProxy},
 
-	// 浏览器（驱动桌面客户端左栏的「浏览器」页签）
+	// ---- 浏览器（驱动桌面客户端左栏的「浏览器」页签） ----
 	// 只有两个只读工具：snapshot 与 screenshot 不改页面。其余都会动页面
 	// （导航、点击、输入、按键、滚动、悬浮、下拉框、等、答弹窗），不标只读
 	// ——「只选只读」这个按钮的意义就在于让用户能只开那几个不会改东西的
