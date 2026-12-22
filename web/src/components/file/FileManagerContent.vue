@@ -3475,9 +3475,10 @@ function formatDate(modified) {
 /** Secondary text shown next to an entry — mirrors the directory listing for
  * both browse and search entries so results look identical to regular rows. */
 function metaText(entry) {
-    if (entry.type === 'dir') return formatDate(entry.modified)
-    if (entry.size != null) return `${formatFileSize(entry.size)} · ${formatDate(entry.modified)}`
-    return formatDate(entry.modified)
+    if (entry.type === 'dir' && !entry.archive) return formatDate(entry.modified)
+    const date = formatDate(entry.modified)
+    if (entry.size != null) return date ? `${formatFileSize(entry.size)} · ${date}` : formatFileSize(entry.size)
+    return date
 }
 
 /** Same right-hand text as a list row, for a tree leaf node. Search results
