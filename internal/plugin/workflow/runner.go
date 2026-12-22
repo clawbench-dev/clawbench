@@ -115,7 +115,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	agentID := st.Node.AgentID
 	backend := backendForAgent(agentID)
 	if backend == "" {
-		return nodeOutcome{Status: NodeFailed, Error: "智能体不存在：" + agentID}
+		return nodeOutcome{Status: NodeFailed, Error: "专家不存在：" + agentID}
 	}
 
 	nodeSess, err := service.CreateSessionWithLockedTitle(
@@ -194,7 +194,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 		return nodeOutcome{Status: NodeFailed, Error: "已取消", MsgID: res.MsgID}
 	}
 	if !res.ReceivedTerminal {
-		return nodeOutcome{Status: NodeFailed, Error: "智能体进程异常结束（没有收到终止事件）", MsgID: res.MsgID}
+		return nodeOutcome{Status: NodeFailed, Error: "专家进程异常结束（没有收到终止事件）", MsgID: res.MsgID}
 	}
 	if res.AbnormalReason != "" {
 		return nodeOutcome{Status: NodeFailed, Error: res.AbnormalReason, MsgID: res.MsgID}

@@ -261,7 +261,7 @@ func validateConfirmTargets(g Graph, idx *graphIndex, add issueAdder) {
 			continue
 		}
 		if target.Type != NodeTypeAgent {
-			add(n.ID, "", "打回目标必须是智能体节点：%s", n.Confirm.RejectTo)
+			add(n.ID, "", "打回目标必须是专家节点：%s", n.Confirm.RejectTo)
 		}
 	}
 }

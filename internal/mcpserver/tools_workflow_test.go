@@ -201,7 +201,7 @@ func TestUpdateWorkflowRequiresAField(t *testing.T) {
 
 func TestCheckWorkflowMapsIssues(t *testing.T) {
 	main := &taskFakeMain{route: func(_, _ string, _ map[string]any) (int, string) {
-		return 0, `{"runnable":false,"issues":[{"nodeId":"n2","message":"节点「执行」还没有选择智能体"}]}`
+		return 0, `{"runnable":false,"issues":[{"nodeId":"n2","message":"节点「执行」还没有选择专家"}]}`
 	}}
 	cs := newTaskToolClient(t, main)
 
@@ -210,7 +210,7 @@ func TestCheckWorkflowMapsIssues(t *testing.T) {
 	require.Equal(t, "/api/workflows/wf1/check", main.last(t).Path)
 	require.Contains(t, text, `"runnable":false`)
 	require.Contains(t, text, `"node_id":"n2"`)
-	require.Contains(t, text, "还没有选择智能体")
+	require.Contains(t, text, "还没有选择专家")
 }
 
 func TestDeleteWorkflowUsesDelete(t *testing.T) {

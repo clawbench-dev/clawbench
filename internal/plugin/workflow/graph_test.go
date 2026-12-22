@@ -171,7 +171,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 				return g
 			}(),
 			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "必须是智能体节点")
+				assert.Contains(t, msgs(issues), "必须是专家节点")
 			},
 		},
 		{
@@ -280,7 +280,7 @@ func TestCheckGraphConfig(t *testing.T) {
 	}}
 	issues := checkGraphConfig(g.normalized())
 	// 报错要带节点名：会话选择器里起运行失败时，用户只看到这一句。
-	assert.Contains(t, msgs(issues), "节点「a」还没有选择智能体")
+	assert.Contains(t, msgs(issues), "节点「a」还没有选择专家")
 	assert.Contains(t, msgs(issues), "shell / python")
 }
 

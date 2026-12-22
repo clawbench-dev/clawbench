@@ -26,7 +26,7 @@ func workflowDefinitionText(wf *Workflow) string {
 	}
 	b.WriteString("\n节点：\n")
 	for _, n := range wf.Graph.Nodes {
-		kind := "智能体步骤"
+		kind := "专家步骤"
 		if n.Type == NodeTypeScript {
 			kind = "脚本步骤"
 		}

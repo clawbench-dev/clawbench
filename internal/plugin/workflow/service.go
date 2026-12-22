@@ -485,7 +485,7 @@ func ChatWithNode(runID, nodeID, message string, iteration *int) error {
 	}
 	backend := backendForAgent(row.AgentID)
 	if backend == "" {
-		return errRunError(409, "智能体不存在："+row.AgentID, nodeID)
+		return errRunError(409, "专家不存在："+row.AgentID, nodeID)
 	}
 	nodeSess := row.SessionID
 	timeoutSec := DefaultTimeoutSec
@@ -1014,15 +1014,15 @@ func checkGraphConfig(g Graph) []Issue {
 		switch n.Type {
 		case NodeTypeAgent:
 			if strings.TrimSpace(n.AgentID) == "" {
-				issues = append(issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("节点「%s」还没有选择智能体", n.Name)})
+				issues = append(issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("节点「%s」还没有选择专家", n.Name)})
 			}
 			if strings.TrimSpace(n.Prompt) == "" {
 				issues = append(issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("节点「%s」的提示词是空的", n.Name)})
 			}
 			if agent := model.GetAgent(n.AgentID); n.AgentID != "" && model.AgentSetLoaded() && agent == nil {
-				issues = append(issues, Issue{NodeID: n.ID, Message: "智能体不存在：" + n.AgentID})
+				issues = append(issues, Issue{NodeID: n.ID, Message: "专家不存在：" + n.AgentID})
 			} else if agent != nil && n.Model != "" && !modelAvailableForAgent(n.AgentID, agent, n.Model) {
-				issues = append(issues, Issue{NodeID: n.ID, Message: "模型不在该智能体的可用列表里：" + n.Model})
+				issues = append(issues, Issue{NodeID: n.ID, Message: "模型不在该专家的可用列表里：" + n.Model})
 			}
 		case NodeTypeScript:
 			if n.ScriptLanguage != "shell" && n.ScriptLanguage != "python" {

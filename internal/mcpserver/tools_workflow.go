@@ -39,12 +39,12 @@ type workflowConditionInput struct {
 // workflowNodeInput 对应 types.Node。
 type workflowNodeInput struct {
 	ID             string                `json:"id" jsonschema:"节点 id，图内唯一（如 n1、clarify）"`
-	Type           string                `json:"type" jsonschema:"节点类型：agent（智能体执行）或 script（跑脚本）"`
+	Type           string                `json:"type" jsonschema:"节点类型：agent（专家执行）或 script（跑脚本）"`
 	Name           string                `json:"name,omitempty" jsonschema:"节点显示名（如「澄清」「执行」「评审」）"`
 	X              float64               `json:"x,omitempty" jsonschema:"画布横坐标；全部节点都不填时工具会按层次自动排版"`
 	Y              float64               `json:"y,omitempty" jsonschema:"画布纵坐标；同上，可不填"`
-	AgentID        string                `json:"agentId,omitempty" jsonschema:"agent 节点必填：执行它的智能体 id（用 list_agents 查）"`
-	Model          string                `json:"model,omitempty" jsonschema:"agent 节点可选：指定模型 id；不填用该智能体的默认模型"`
+	AgentID        string                `json:"agentId,omitempty" jsonschema:"agent 节点必填：执行它的专家 id（用 list_agents 查）"`
+	Model          string                `json:"model,omitempty" jsonschema:"agent 节点可选：指定模型 id；不填用该专家的默认模型"`
 	Prompt         string                `json:"prompt,omitempty" jsonschema:"agent 节点必填：提示词。可用 {{input}}（本次输入）{{prev}}（上一步产出）{{step:节点id}}（指定节点产出）"`
 	AllowQuestion  bool                  `json:"allowQuestion,omitempty" jsonschema:"执行中是否允许向用户提问（默认 false；定时任务里会自动失效）"`
 	Clarify        bool                  `json:"clarify,omitempty" jsonschema:"入口节点专用：开跑先跟用户多轮聊清楚再往下走（一般只开在第一步）"`
@@ -293,7 +293,7 @@ type listWorkflowsResult struct {
 func registerListWorkflows(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "list_workflows",
-		Description: "列出当前项目的工作流（流程）：id、名称、说明、节点数、用到的智能体、最近一次运行。" +
+		Description: "列出当前项目的工作流（流程）：id、名称、说明、节点数、用到的专家、最近一次运行。" +
 			"要改某个流程先用 get_workflow 读它的图。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ listWorkflowsArgs) (*mcp.CallToolResult, any, error) {
 		var resp struct {
@@ -349,7 +349,7 @@ type checkWorkflowResult struct {
 func registerCheckWorkflow(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "check_workflow",
-		Description: "检查一个工作流能不能跑：结构错误（缺入口、不可达、连线端点不存在…）+ 配置缺失（没选智能体、提示词为空、智能体或模型不存在）。" +
+		Description: "检查一个工作流能不能跑：结构错误（缺入口、不可达、连线端点不存在…）+ 配置缺失（没选专家、提示词为空、专家或模型不存在）。" +
 			"新建或修改后建议调用一次；runnable=false 时按 issues 里的 node_id 定位修改。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args checkWorkflowArgs) (*mcp.CallToolResult, any, error) {
 		path, err := workflowIDPath(args.ID)
