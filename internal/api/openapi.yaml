@@ -10231,10 +10231,10 @@ paths:
         - **手动添加**（本接口的 POST）是自己填启动命令的那种（`vendor =
           custom-acp`，与厂商目录无关）。
 
-        每项含 `id/vendor/name/acpCommand?/detected/sortOrder`、能力快照
+        每项含 `id/vendor/name/acpCommand?/detected`、能力快照
         （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`），
         以及按请求算出来的 `agentCount`、`defaultAgentId?`（跑在它上面的第一个智能
-        体，按排序取）、`installCmd?`、`canRefreshModels`、`modelSources`、
+        体）、`installCmd?`、`canRefreshModels`、`modelSources`、
         `backendHasSpec`、`builtinBackend`、`loginHint?`、`loginCmd?`、
         `supportsQrLogin?`。
       operationId: harnessesList
@@ -10250,6 +10250,11 @@ paths:
         （与厂商目录无关的内部标记），id 为 `custom-acp-<8hex>`。两栏都必填：没有
         命令又没有厂商规格可兜底，这条智能体运行框架什么都跑不了。`name` 必须唯一（设置
         列表与专家的「跑在哪个智能体运行框架」都只显示名字）。
+
+        **智能体运行框架出生时自带一个默认专家**（`agent`）：名字取框架名（与现有专家重名
+        或被用户昵称占用时加 ` 2`、` 3`… 后缀），排在专家列表末尾。用户删掉它之后不会被
+        补回——只有新建框架的那一刻才建。响应里的 `agent` 是刚建的那个专家（建失败时
+        省略，框架本身照常创建）。
       operationId: harnessesCreate
       requestBody:
         required: true
@@ -10265,7 +10270,7 @@ paths:
                   type: string
       responses:
         "200":
-          description: "`{ harness: {...} }`"
+          description: "`{ harness: {...}, agent?: {...} }`"
         "400":
           description: 缺名称，或命令为空/超长（`InvalidAcpCommand`）
         "409":
@@ -10274,14 +10279,14 @@ paths:
       tags: [Agents]
       summary: 改智能体运行框架实例
       description: |
-        body `{id, name?, acp_command?, sort_order?}`。有注册表规格的厂
+        body `{id, name?, acp_command?}`。有注册表规格的厂
         商，其 `acp_command` 由发现同步拥有，改它返回 400
         `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的智能体运行框架重名
         （409 `HarnessNameTaken`）。
 
         **改 `acp_command` 会清空该实例的能力快照**（模型列表、模式、思考档位、各
         `acp_*` 探测位与 `acp_initialized`）并关掉它上面专家的旧 ACP 连接：旧程序
-        答出来的东西描述的是已经不在的命令。只改名/排序不清快照。
+        答出来的东西描述的是已经不在的命令。只改名不清快照。
       operationId: harnessesPatch
       requestBody:
         required: true
@@ -10297,8 +10302,6 @@ paths:
                   type: string
                 acp_command:
                   type: string
-                sort_order:
-                  type: integer
       responses:
         "200":
           description: "`{ harness: {...} }`"
@@ -10338,10 +10341,11 @@ paths:
       summary: 智能体运行框架子操作
       description: |
         `/api/harnesses/rescan`：重跑扫描流水线（探测 CLI → 发现模型 → 落库 → 重载
-        内存），返回与 `GET /api/harnesses` 同形状的 `{ harnesses }`。**扫描只建
-        智能体运行框架，不再创建专家**（原 `/api/agents/rescan` 已删除）。唯一例外是内置
-        厂商（`BackendSpec.Builtin`，进程内的 ClawBench Agent）：它不依赖任何 CLI，
-        每次启动都确保存在，三条后台路径（`/btw`、自我提升、AI 听记）按 id 找它。
+        内存），返回与 `GET /api/harnesses` 同形状的 `{ harnesses, createdAgents }`。
+        **新建的智能体运行框架会带一个默认专家**（列在 `createdAgents` 里，`[{id, name}]`）；
+        已存在的框架不再补建（用户删掉默认专家后不会被塞回来）。内置厂商
+        （`BackendSpec.Builtin`，进程内的 ClawBench Agent）不另建默认专家：它自己的
+        `builtin` 专家每次启动都确保存在，三条后台路径（`/btw`、自我提升、AI 听记）按 id 找它。
 
         `/api/harnesses/{id}/refresh-models`：重新发现该智能体运行框架的模型列表并写回
         那一行，返回 `{ models, harness }`（原 `/api/agents/{id}/refresh-models`
@@ -10349,7 +10353,6 @@ paths:
         不在 PATH 上时 404 `CLINotFound`，发现不到模型时 500
         `ModelDiscoveryFailed`。
 
-        `/api/harnesses/reorder`（PUT）：body `{ids: [...]}`，按顺序写 `sort_order`。
       operationId: harnessSubPost
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -10414,9 +10417,11 @@ paths:
         "200":
           description: |
             `{ ok, backend, command, output, durationMs, refreshed, agents,
-            defaultAgent }`。`refreshed=false` 表示装好了但自动重扫失败，客户端应
-            提示手动重新扫描；`agents`/`defaultAgent` 与 GET /api/agents 同形（按当前
-            项目过滤），供调用方直接渲染。
+            defaultAgent, createdAgents? }`。`refreshed=false` 表示装好了但自动重扫失败，
+            客户端应提示手动重新扫描；`agents`/`defaultAgent` 与 GET /api/agents 同形（按
+            当前项目过滤），供调用方直接渲染；`createdAgents`（`[{id, name}]`，仅当这次
+            安装新建了智能体运行框架、并因此自动建了默认专家时出现）告诉客户端刚多了一个
+            什么专家。
         "400":
           description: |
             Node 运行时缺失且自动安装失败（`NodeRuntimeMissing`），或该后端无内置

@@ -514,7 +514,6 @@ CREATE TABLE IF NOT EXISTS harnesses (
 	name TEXT NOT NULL,
 	acp_command TEXT NOT NULL DEFAULT '',
 	detected INTEGER NOT NULL DEFAULT 0,
-	sort_order INTEGER NOT NULL DEFAULT 0,
 	models TEXT NOT NULL DEFAULT '[]',
 	models_auto_detected INTEGER NOT NULL DEFAULT 0,
 	thinking_effort_levels TEXT NOT NULL DEFAULT '[]',

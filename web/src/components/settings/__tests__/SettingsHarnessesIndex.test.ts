@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { defineComponent, ref } from 'vue'
+import { ref } from 'vue'
 import SettingsHarnessesIndex from '@/components/settings/SettingsHarnessesIndex.vue'
 
 const i18n = createI18n({
@@ -27,8 +27,9 @@ const i18n = createI18n({
           harnessAddNameRequired: '请填写名称',
           harnessAddHint: '厂商自带的 AI 由扫描自动识别，不用在这里添加；这里填的是你自己的 ACP 启动命令。',
           harnessAddSuccess: '智能体运行框架已添加',
+          harnessAddSuccessWithAgent: '智能体运行框架已添加，并创建了默认专家「{name}」',
+          harnessRescanCreatedAgents: '已为新的智能体运行框架创建默认专家：{names}',
           harnessAddFailed: '添加失败',
-          harnessDragHandle: '拖动排序',
           agentInstall: '安装',
           agentReinstall: '重装/升级',
           agentReinstallHint: '重装或升级已安装的 CLI',
@@ -54,7 +55,6 @@ const mockHarnesses = ref<any[]>([])
 const mockLoadHarnesses = vi.fn()
 const mockRescanHarnesses = vi.fn()
 const mockCreateHarness = vi.fn()
-const mockReorderHarnesses = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@/composables/useHarnesses', () => ({
   useHarnesses: () => ({
@@ -64,7 +64,6 @@ vi.mock('@/composables/useHarnesses', () => ({
     createHarness: (...a: unknown[]) => mockCreateHarness(...a),
     patchHarness: vi.fn(),
     deleteHarness: vi.fn(),
-    reorderHarnesses: (...a: unknown[]) => mockReorderHarnesses(...a),
     refreshHarnessModels: vi.fn(),
   }),
 }))
@@ -78,21 +77,12 @@ vi.mock('@/composables/useBackendCatalog', () => ({
   }),
 }))
 
+const mockToastShow = vi.fn()
 vi.mock('@/composables/useToast', () => ({
-  useToast: () => ({ show: vi.fn() }),
-}))
-
-vi.mock('vue-draggable-plus', () => ({
-  VueDraggable: defineComponent({
-    name: 'VueDraggable',
-    props: ['modelValue', 'handle'],
-    emits: ['update:modelValue', 'end'],
-    template: `<div class="vdp-stub"><slot /></div>`,
-  }),
+  useToast: () => ({ show: (...a: unknown[]) => mockToastShow(...a) }),
 }))
 
 vi.mock('lucide-vue-next', () => ({
-  GripVertical: { name: 'GripVertical', template: '<span class="icon-grip" />' },
   Plus: { name: 'Plus', template: '<span class="icon-plus" />' },
   RefreshCw: { name: 'RefreshCw', template: '<span class="icon-refresh" />' },
   X: { name: 'X', template: '<span class="icon-x" />' },
@@ -124,9 +114,9 @@ describe('SettingsHarnessesIndex', () => {
     mockHarnesses.value = []
     mockCatalog.value = []
     mockLoadHarnesses.mockReset().mockResolvedValue(undefined)
-    mockRescanHarnesses.mockReset().mockResolvedValue(undefined)
+    mockRescanHarnesses.mockReset().mockResolvedValue([])
+    mockToastShow.mockReset()
     mockCreateHarness.mockReset()
-    mockReorderHarnesses.mockReset().mockResolvedValue(undefined)
   })
 
   afterEach(() => {
@@ -145,8 +135,8 @@ describe('SettingsHarnessesIndex', () => {
 
   it('renders one row per harness instance, with the agent count', () => {
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 2, sortOrder: 0 },
-      { id: 'codebuddy', vendor: 'codebuddy', name: 'CodeBuddy', detected: true, agentCount: 1, sortOrder: 1 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 2 },
+      { id: 'codebuddy', vendor: 'codebuddy', name: 'CodeBuddy', detected: true, agentCount: 1 },
     ]
     const wrapper = mountIndex()
 
@@ -161,7 +151,7 @@ describe('SettingsHarnessesIndex', () => {
   // and must not leak as the vendor name in the list.
   it('labels a hand-added harness as 自定义 ACP rather than custom-acp', () => {
     mockHarnesses.value = [
-      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -172,7 +162,7 @@ describe('SettingsHarnessesIndex', () => {
 
   it('marks an undetected harness and disables its create-agent button', () => {
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -185,7 +175,7 @@ describe('SettingsHarnessesIndex', () => {
 
   it('emits createAgent with the harness id from the row button', async () => {
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -195,7 +185,7 @@ describe('SettingsHarnessesIndex', () => {
 
   it('emits open with the harness id when the row body is clicked', async () => {
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -208,6 +198,19 @@ describe('SettingsHarnessesIndex', () => {
     await wrapper.find('[data-action="harness-rescan"]').trigger('click')
     await flushPromises()
     expect(mockRescanHarnesses).toHaveBeenCalled()
+  })
+
+  // A scan that inserted a new harness also created its default agent: the
+  // toast names the agent so the user knows where the new expert came from.
+  it('names the default agent created by a rescan', async () => {
+    mockRescanHarnesses.mockResolvedValue([{ id: 'agent-1', name: 'Claude Code' }])
+    const wrapper = mountIndex()
+    await wrapper.find('[data-action="harness-rescan"]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).toHaveBeenCalledWith(
+      '已为新的智能体运行框架创建默认专家：Claude Code',
+      expect.anything(),
+    )
   })
 
   // A hand-added harness is a command of your own: no vendor picker (the scan
@@ -228,6 +231,25 @@ describe('SettingsHarnessesIndex', () => {
       name: 'My Agent',
       acp_command: 'my-agent acp',
     })
+  })
+
+  it('names the default agent created with a hand-added harness', async () => {
+    mockCreateHarness.mockResolvedValue({
+      harness: { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent' },
+      agent: { id: 'agent-1', name: 'My Agent' },
+    })
+    const wrapper = mountIndex()
+
+    await wrapper.find('[data-action="harness-add"]').trigger('click')
+    await wrapper.find('[data-field="name"]').setValue('My Agent')
+    await wrapper.find('[data-field="command"]').setValue('my-agent acp')
+    await wrapper.find('[data-action="harness-add-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(mockToastShow).toHaveBeenCalledWith(
+      '智能体运行框架已添加，并创建了默认专家「My Agent」',
+      expect.anything(),
+    )
   })
 
   it('refuses to add without a name', async () => {
@@ -263,7 +285,7 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'builtin', name: 'ClawBench Agent', specialty: '', default_cmd: '' },
     ]
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -277,7 +299,7 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
     ]
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -290,8 +312,8 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'kimi', name: 'Kimi', specialty: 'Chat', default_cmd: 'kimi', install_cmd: 'npm i -g kimi' },
     ]
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
-      { id: 'kimi', vendor: 'kimi', name: 'Kimi', detected: false, agentCount: 0, sortOrder: 1 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
+      { id: 'kimi', vendor: 'kimi', name: 'Kimi', detected: false, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -304,7 +326,7 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
     ]
     mockHarnesses.value = [
-      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -316,7 +338,7 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
     ]
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 

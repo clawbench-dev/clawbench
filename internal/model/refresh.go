@@ -36,8 +36,11 @@
 package model
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -73,10 +76,15 @@ type RefreshResult struct {
 	// DiscoveredModels is the freshly probed model list per backend.
 	DiscoveredModels map[string][]AgentModel
 	// InsertedAgents lists agent IDs created by this refresh (YAML-defined
-	// agents only: a scan no longer creates agents).
+	// agents and the built-in agent).
 	InsertedAgents []string
 	// InsertedHarnesses lists harness IDs created by this refresh's scan.
 	InsertedHarnesses []string
+	// CreatedDefaultAgents lists the agents created as the default expert of a
+	// harness that this refresh just inserted (one per new harness, except the
+	// built-in vendor, whose agent is InsertedAgents' built-in row). Callers
+	// use it to tell the user "a default agent was created for X".
+	CreatedDefaultAgents []string
 	// ModelRefreshedBackends lists the backends whose discovered model list was
 	// written to at least one agent row. Named for backends, not agent IDs,
 	// because one probe covers every agent of that backend.
@@ -128,9 +136,10 @@ func RefreshAgents(db dbutil.Writer, opts RefreshOptions) (*RefreshResult, error
 	// agent at all and those paths answer "the built-in agent is not installed".
 	// A `spec.Builtin` vendor is therefore ensured to have its agent row, which
 	// is what the pre-split scan did as well.
-	present, insertedHarnesses := detectAndInsertHarnesses(db)
+	present, insertedHarnesses, createdDefaults := detectAndInsertHarnesses(db)
 	result.PresentCLIs = present
 	result.InsertedHarnesses = insertedHarnesses
+	result.CreatedDefaultAgents = createdDefaults
 	result.InsertedAgents = append(result.InsertedAgents, ensureBuiltinAgents(db)...)
 
 	// Step 2: YAML-defined agents.
@@ -212,24 +221,42 @@ func syncThinkingEffortLevels(db dbutil.Writer) {
 // default harness for each newly present one, and syncs spec-derived
 // infrastructure fields (acp_command) on the vendor's existing harness rows.
 //
-// It no longer creates AGENTS: scanning only records what AI is on this machine.
-// Creating an agent is an explicit user action (the 智能体运行框架 page's "创建专家"
-// button, or the creation wizard).
+// Every newly inserted harness (except the built-in vendor, whose agent is
+// ensureBuiltinAgents' own row) gets a default agent created with it — see
+// CreateDefaultAgentForHarness. Only the moment a harness is born creates one:
+// an existing harness is never given a replacement if the user deleted its
+// default agent.
 //
-// Returns the set of present vendors and the IDs of inserted harnesses.
-func detectAndInsertHarnesses(db dbutil.Writer) (map[string]bool, []string) {
+// Returns the set of present vendors, the IDs of inserted harnesses, and the
+// IDs of the default agents created for them.
+func detectAndInsertHarnesses(db dbutil.Writer) (map[string]bool, []string, []string) {
 	registry := GetBackendRegistry()
 	presence := probeBackendPresence(registry)
 
 	present := make(map[string]bool, len(registry))
 	var inserted []string
+	var createdAgents []string
 
 	for i, spec := range registry {
 		if presence[i] {
 			present[spec.Backend] = true
 		}
-		if id, ok := syncOrInsertHarness(db, spec, presence[i]); ok {
-			inserted = append(inserted, id)
+		if h, ok := syncOrInsertHarness(db, spec, presence[i]); ok {
+			inserted = append(inserted, h.ID)
+			if spec.Builtin {
+				// The built-in vendor's agent is ensureBuiltinAgents' row, created
+				// below with the spec's own id. A second default agent would make
+				// the built-in harness carry two experts on a fresh install.
+				continue
+			}
+			// The harness row is not in memory yet (the reload is step 4), so
+			// create the default agent straight from the freshly built struct.
+			if a, err := CreateDefaultAgentForHarness(db, h); err != nil {
+				slog.Warn("failed to create default agent for new harness", "harness", h.ID, "error", err)
+			} else {
+				createdAgents = append(createdAgents, a.ID)
+				slog.Info("auto-created default agent", "harness", h.ID, "agent", a.ID)
+			}
 		}
 	}
 
@@ -237,7 +264,7 @@ func detectAndInsertHarnesses(db dbutil.Writer) (map[string]bool, []string) {
 	// still "present" from the caller's perspective.
 	rows, err := db.Query("SELECT DISTINCT vendor FROM harnesses")
 	if err != nil {
-		return present, inserted
+		return present, inserted, createdAgents
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -246,7 +273,7 @@ func detectAndInsertHarnesses(db dbutil.Writer) (map[string]bool, []string) {
 			present[vendor] = true
 		}
 	}
-	return present, inserted
+	return present, inserted, createdAgents
 }
 
 // probeBackendPresence checks PATH for every registered backend in parallel.
@@ -269,8 +296,8 @@ func probeBackendPresence(registry []BackendSpec) []bool {
 // syncOrInsertHarness reconciles one vendor with the harnesses table: every
 // existing harness of that vendor gets its `detected` flag rewritten and its
 // spec-derived acp_command synced; a vendor with NO harness yet gets a default
-// one when its CLI is on PATH. It reports the inserted harness ID, if any.
-func syncOrInsertHarness(db dbutil.Writer, spec BackendSpec, present bool) (string, bool) {
+// one when its CLI is on PATH. It reports the inserted harness, if any.
+func syncOrInsertHarness(db dbutil.Writer, spec BackendSpec, present bool) (*Harness, bool) {
 	detected := 0
 	if present {
 		detected = 1
@@ -279,27 +306,27 @@ func syncOrInsertHarness(db dbutil.Writer, spec BackendSpec, present bool) (stri
 	// reflects whether the vendor's CLI was found.
 	if _, err := db.Exec("UPDATE harnesses SET detected = ? WHERE vendor = ?", detected, spec.Backend); err != nil {
 		slog.Warn("failed to update harness detected flag", "vendor", spec.Backend, "error", err)
-		return "", false
+		return nil, false
 	}
 	syncHarnessInfrastructure(db, spec)
 
 	var count int
 	if err := db.QueryRow("SELECT COUNT(*) FROM harnesses WHERE vendor = ?", spec.Backend).Scan(&count); err != nil {
 		slog.Warn("failed to query harnesses table", "vendor", spec.Backend, "error", err)
-		return "", false
+		return nil, false
 	}
 	if count > 0 || !present {
-		return "", false
+		return nil, false
 	}
 
 	h := NewHarnessForSpec(spec)
 	h.Detected = present
 	if err := SaveHarness(db, h); err != nil {
 		slog.Warn("failed to insert discovered harness", "vendor", spec.ID, "error", err)
-		return "", false
+		return nil, false
 	}
 	slog.Info("auto-inserted harness", "vendor", spec.ID)
-	return h.ID, true
+	return h, true
 }
 
 // ensureBuiltinAgents creates the agent row for every vendor whose spec says
@@ -340,7 +367,7 @@ func ensureBuiltinAgents(db dbutil.Writer) []string {
 		// in step 1 and memory is only reloaded at the end of this function.
 		var harnessID string
 		if err := db.QueryRow(
-			"SELECT id FROM harnesses WHERE vendor = ? ORDER BY sort_order ASC, id ASC LIMIT 1",
+			"SELECT id FROM harnesses WHERE vendor = ? ORDER BY id ASC LIMIT 1",
 			spec.Backend,
 		).Scan(&harnessID); err != nil || harnessID == "" {
 			slog.Warn("builtin agent skipped: no harness for vendor", "vendor", spec.Backend, "error", err)
@@ -360,6 +387,94 @@ func ensureBuiltinAgents(db dbutil.Writer) []string {
 		slog.Info("auto-inserted builtin agent", "id", spec.ID)
 	}
 	return inserted
+}
+
+// CreateDefaultAgentForHarness creates the default agent for a harness that was
+// just inserted (scan, install rescan, or the manual "add harness" endpoint).
+//
+// The agent is the minimum: a name (the harness display name, uniquified
+// against existing agents and the user nickname), the harness reference, and an
+// append sort_order. Everything else is the DDL default — the same shape the
+// creation wizard produces with only a name filled in.
+//
+// Called ONLY at the moment the harness is born. An existing harness whose
+// default agent the user deleted is never given a replacement (that is why the
+// scan does not "ensure one per harness" the way ensureBuiltinAgents does).
+func CreateDefaultAgentForHarness(db dbutil.Writer, h *Harness) (*Agent, error) {
+	if h == nil || h.ID == "" {
+		return nil, fmt.Errorf("create default agent: empty harness")
+	}
+	agent := &Agent{
+		ID:        newDefaultAgentID(),
+		Name:      uniqueDefaultAgentName(db, h.Name),
+		HarnessID: h.ID,
+		SortOrder: nextAgentSortOrderDB(db),
+	}
+	if err := saveAgentToDB(db, agent); err != nil {
+		return nil, err
+	}
+	return agent, nil
+}
+
+// newDefaultAgentID mints "<agent>-<8hex>": the random suffix keeps two
+// creations in the same millisecond apart (same shape as agentstore's copy ids).
+func newDefaultAgentID() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		panic("default agent id: crypto/rand.Read failed: " + err.Error())
+	}
+	return "agent-" + hex.EncodeToString(b)
+}
+
+// uniqueDefaultAgentName returns name if no agent uses it and it is not the
+// reserved user nickname, else the first "name 2", "name 3", … that is free.
+func uniqueDefaultAgentName(db dbutil.Writer, name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "Agent"
+	}
+	taken := func(candidate string) bool {
+		if candidate == userNicknameOrFallback() {
+			return true
+		}
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM agents WHERE name = ?", candidate).Scan(&count); err != nil {
+			// Treat an unreadable table as "taken" so the write is not made
+			// with a name that may collide.
+			return true
+		}
+		return count > 0
+	}
+	if !taken(name) {
+		return name
+	}
+	for i := 2; i < 1000; i++ {
+		candidate := fmt.Sprintf("%s %d", name, i)
+		if !taken(candidate) {
+			return candidate
+		}
+	}
+	return name
+}
+
+// userNicknameOrFallback mirrors agentstore's group user target: the trimmed
+// configured nickname, else the shipped default. Duplicated here because
+// agentstore imports model (not the other way round).
+func userNicknameOrFallback() string {
+	if n := strings.TrimSpace(UserNickname); n != "" {
+		return n
+	}
+	return DefaultUserNickname
+}
+
+// nextAgentSortOrderDB returns one past the highest current agents.sort_order
+// so a newly created default agent lands at the end of the list.
+func nextAgentSortOrderDB(db dbutil.Writer) int {
+	var maxOrder sql.NullInt64
+	if err := db.QueryRow("SELECT MAX(sort_order) FROM agents").Scan(&maxOrder); err != nil || !maxOrder.Valid {
+		return 0
+	}
+	return int(maxOrder.Int64) + 1
 }
 
 // syncHarnessInfrastructure updates the fields derived from a BackendSpec when

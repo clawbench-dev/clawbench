@@ -288,7 +288,6 @@ UNIQUE：`(message_id)`
 | name | TEXT | NOT NULL | — | 显示名 |
 | acp_command | TEXT | NOT NULL | `''` | ACP 启动命令（能力来自厂商 spec，自建智能体运行框架由用户填） |
 | detected | INTEGER | NOT NULL | `0` | 上次扫描是否在这台机器上找到该厂商的 CLI |
-| sort_order | INTEGER | NOT NULL | `0` | 排序顺序 |
 | models | TEXT | NOT NULL | `'[]'` | 模型列表 JSON（自动发现或 ACP 上报） |
 | models_auto_detected | INTEGER | NOT NULL | `0` | 1 = 模型列表由自动发现管理 |
 | thinking_effort_levels | TEXT | NOT NULL | `'[]'` | 可选思考力度等级 JSON |
@@ -312,7 +311,9 @@ UNIQUE：`(message_id)`
 
 索引：`idx_harnesses_vendor(vendor)`
 
-`name` 在应用层保证唯一（设置列表与专家的「跑在哪个智能体运行框架」都只显示名字，重名就分不清）。改 `acp_command` 时该行的能力快照（`models`、`acp_*`、`acp_initialized`）会被清空：旧程序答出来的东西描述的是已经不在的命令。
+`name` 在应用层保证唯一（设置列表与专家的「跑在哪个智能体运行框架」都只显示名字，重名就分不清）。改 `acp_command` 时该行的能力快照（`models`、`acp_*`、`acp_initialized`）会被清空：旧程序答出来的东西描述的是已经不在的命令。列表按 `id` 排序（没有 `sort_order` 列——框架列表不支持拖拽排序；曾在的 `sort_order` 列由 `dropRetiredColumns` 在老库上删除）。
+
+**新建的框架自带一个默认专家**：扫描插入框架行（`syncOrInsertHarness`）或手动添加（`POST /api/harnesses`）时调用 `model.CreateDefaultAgentForHarness` 建一个 agent（名字取框架名，与现有专家重名或被用户昵称占用时加 ` 2`、` 3`… 后缀，`sort_order` 排在专家列表末尾）。内置厂商（`BackendSpec.Builtin`）不另建——它自己的 `builtin` 专家由 `ensureBuiltinAgents` 确保。只有「新建框架」这一刻才建：已存在的框架如果用户删掉了默认专家，不会被补回。
 
 ### projects（项目注册表）
 

@@ -163,7 +163,7 @@ func ServeBackendInstall(w http.ResponseWriter, r *http.Request) {
 	// "installed, now press rescan". A failure here does not undo the install —
 	// the binary is on disk either way — so it is reported as a flag rather than
 	// an error.
-	refreshed := rescanAfterInstall(spec.Backend)
+	rescanResult, refreshed := rescanAfterInstall(spec.Backend)
 
 	out := map[string]any{
 		"ok":         true,
@@ -172,6 +172,19 @@ func ServeBackendInstall(w http.ResponseWriter, r *http.Request) {
 		"output":     res.Output,
 		"durationMs": res.DurationMs,
 		"refreshed":  refreshed,
+	}
+	// A backend that was just installed is a harness that was just born: the
+	// rescan created its default agent. Tell the dialog so it can say so.
+	if rescanResult != nil && len(rescanResult.CreatedDefaultAgents) > 0 {
+		created := make([]map[string]string, 0, len(rescanResult.CreatedDefaultAgents))
+		for _, id := range rescanResult.CreatedDefaultAgents {
+			if a := model.GetAgent(id); a != nil {
+				created = append(created, map[string]string{"id": a.ID, "name": a.Name})
+			}
+		}
+		if len(created) > 0 {
+			out["createdAgents"] = created
+		}
 	}
 	// Return the same list GET /api/agents reports (project-scoped) so the
 	// caller can render the new agent immediately without a second request.
@@ -184,7 +197,8 @@ func ServeBackendInstall(w http.ResponseWriter, r *http.Request) {
 }
 
 // rescanAfterInstall re-runs the discovery pipeline and tells every client the
-// agent list changed. Reports whether the rescan succeeded.
+// agent list changed. Reports the refresh result (nil on failure) and whether
+// the rescan succeeded.
 //
 // Only the installed backend is probed. A full refresh forks every backend's CLI
 // (~18s serial, antigravity alone hangs out its timeout when logged out) to
@@ -193,16 +207,16 @@ func ServeBackendInstall(w http.ResponseWriter, r *http.Request) {
 // project switch queued behind an install. The refresh still has to run
 // synchronously: it is what inserts the agent row for the backend that was just
 // installed, and the response below returns that list.
-func rescanAfterInstall(backend string) bool {
+func rescanAfterInstall(backend string) (*model.RefreshResult, bool) {
 	configMutex.Lock()
 	model.InvalidateDiscoveredModels(backend)
-	_, err := model.RefreshAgents(store.WriteDB(), model.RefreshOptions{
+	res, err := model.RefreshAgents(store.WriteDB(), model.RefreshOptions{
 		DiscoveryBackends: []string{backend},
 	})
 	configMutex.Unlock()
 	if err != nil {
 		slog.Warn("agent rescan after install failed", "backend", backend, "error", err)
-		return false
+		return nil, false
 	}
 	if mgr := ws.GetManager(); mgr != nil {
 		mgr.BroadcastEvent(ws.ServerMessage{
@@ -211,7 +225,7 @@ func rescanAfterInstall(backend string) bool {
 			Event: "agents_updated",
 		})
 	}
-	return true
+	return res, true
 }
 
 // writeAgentInstallError maps the service's error kinds onto actionable

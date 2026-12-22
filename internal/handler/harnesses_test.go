@@ -62,7 +62,8 @@ func TestHarnessesCreate(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	var resp struct {
-		Harness harnessJSON `json:"harness"`
+		Harness harnessJSON  `json:"harness"`
+		Agent   *model.Agent `json:"agent"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, model.CustomACPBackend, resp.Harness.Vendor,
@@ -78,6 +79,12 @@ func TestHarnessesCreate(t *testing.T) {
 	require.NoError(t, store.ReadDB().QueryRow(
 		"SELECT COUNT(*) FROM harnesses WHERE id = ?", resp.Harness.ID).Scan(&count))
 	assert.Equal(t, 1, count)
+
+	// A harness is born with a default agent, returned so the page can say so.
+	require.NotNil(t, resp.Agent, "a new harness comes with a default agent")
+	assert.Equal(t, "My Agent", resp.Agent.Name)
+	assert.Equal(t, resp.Harness.ID, resp.Agent.HarnessID)
+	require.NotNil(t, model.GetAgent(resp.Agent.ID), "the default agent is published immediately")
 }
 
 // The vendor field is gone from this endpoint: a request that still sends one
@@ -369,16 +376,20 @@ func TestHarnessesRescan_ReturnsHarnessList(t *testing.T) {
 	list := decodeHarnesses(t, w.Body.Bytes())
 	assert.NotEmpty(t, list, "a rescan reports the harness list")
 
-	// A rescan must NOT create agents for the vendors it detects. The fixture's
-	// two agents stay the only ones — plus the built-in agent, which is ensured
-	// on every start (it is this product's own in-process agent, addressed by id
-	// from three background paths).
+	// A rescan creates a default agent ONLY for a harness it just inserted. The
+	// fixture's two harnesses (and their two agents) already existed, so the
+	// count stays at two — plus the built-in agent, which is ensured on every
+	// start (it is this product's own in-process agent, addressed by id from
+	// three background paths).
 	var count int
 	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM agents WHERE id <> 'builtin'").Scan(&count))
-	assert.Equal(t, 2, count, "scanning creates harnesses, never agents")
+	assert.Equal(t, 2, count, "an existing harness must not gain a second agent on rescan")
 }
 
-func TestHarnessesReorder_PersistsOrder(t *testing.T) {
+// The reorder endpoint is gone: the harness list is no longer drag-reorderable
+// (the default agent each harness is born with removed the need to keep
+// favourites on top).
+func TestHarnessesReorder_IsGone(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	req := newRequest(t, http.MethodPut, "/api/harnesses/reorder", map[string]any{
@@ -386,14 +397,7 @@ func TestHarnessesReorder_PersistsOrder(t *testing.T) {
 	})
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeHarnessSubRoutes, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
-	assert.Equal(t, 0, model.GetHarness("claude").SortOrder)
-	assert.Equal(t, 1, model.GetHarness("codebuddy").SortOrder)
-
-	list := model.GetHarnessList()
-	require.NotEmpty(t, list)
-	assert.Equal(t, "claude", list[0].ID, "the in-memory list follows the new order")
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 // POST /api/harnesses/{id}/refresh-models writes the discovered list onto the

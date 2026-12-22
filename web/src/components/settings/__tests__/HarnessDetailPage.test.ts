@@ -57,7 +57,6 @@ vi.mock('@/composables/useHarnesses', () => ({
     createHarness: vi.fn(),
     patchHarness: (...a: unknown[]) => mockPatchHarness(...a),
     deleteHarness: (...a: unknown[]) => mockDeleteHarness(...a),
-    reorderHarnesses: vi.fn(),
     refreshHarnessModels: (...a: unknown[]) => mockRefreshModels(...a),
   }),
 }))

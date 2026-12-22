@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from '@/utils/api'
+import { apiDelete, apiGet, apiPatch, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 
 const TAG = 'Harnesses'
@@ -19,7 +19,6 @@ export interface HarnessRecord {
   acpCommand?: string
   /** Whether the last scan found this vendor's CLI on this machine. */
   detected: boolean
-  sortOrder?: number
   models?: Array<{ id: string; name: string; default: boolean }>
   modelsAutoDetected?: boolean
   thinkingEffortLevels?: string[]
@@ -51,10 +50,19 @@ async function loadHarnesses(silent = false): Promise<HarnessRecord[]> {
   return harnesses.value
 }
 
-/** Re-probe every vendor CLI and refresh the harness rows. */
-async function rescanHarnesses(): Promise<void> {
-  const data = await apiPost<{ harnesses?: HarnessRecord[] }>('/api/harnesses/rescan', {}, { timeoutMs: 60_000 })
+/** A default agent the server created on the user's behalf (toast text). */
+export interface CreatedAgent {
+  id: string
+  name: string
+}
+
+/** Re-probe every vendor CLI and refresh the harness rows. Returns the default
+ *  agents the scan created for harnesses it just inserted (usually none). */
+async function rescanHarnesses(): Promise<CreatedAgent[]> {
+  const data = await apiPost<{ harnesses?: HarnessRecord[]; createdAgents?: CreatedAgent[] }>(
+    '/api/harnesses/rescan', {}, { timeoutMs: 60_000 })
   harnesses.value = data?.harnesses || []
+  return data?.createdAgents || []
 }
 
 /**
@@ -64,18 +72,17 @@ async function rescanHarnesses(): Promise<void> {
  * a hand-added row for one of those vendors could not differ from it. These are
  * the `custom-acp` rows — a command of your own, belonging to no vendor.
  */
-async function createHarness(payload: { name: string; acp_command: string }): Promise<HarnessRecord> {
-  const data = await apiPost<{ harness: HarnessRecord }>('/api/harnesses', payload)
+async function createHarness(payload: { name: string; acp_command: string }): Promise<{ harness: HarnessRecord; agent?: CreatedAgent }> {
+  const data = await apiPost<{ harness: HarnessRecord; agent?: CreatedAgent }>('/api/harnesses', payload)
   await loadHarnesses(true)
-  return data.harness
+  return data
 }
 
-/** Patch a harness instance (name / command / sort order). */
-async function patchHarness(id: string, patch: Partial<Pick<HarnessRecord, 'name' | 'acpCommand' | 'sortOrder'>>): Promise<HarnessRecord> {
+/** Patch a harness instance (name / command). */
+async function patchHarness(id: string, patch: Partial<Pick<HarnessRecord, 'name' | 'acpCommand'>>): Promise<HarnessRecord> {
   const body: Record<string, unknown> = { id }
   if (patch.name !== undefined) body.name = patch.name
   if (patch.acpCommand !== undefined) body.acp_command = patch.acpCommand
-  if (patch.sortOrder !== undefined) body.sort_order = patch.sortOrder
   const data = await apiPatch<{ harness: HarnessRecord }>('/api/harnesses', body)
   await loadHarnesses(true)
   return data.harness
@@ -84,12 +91,6 @@ async function patchHarness(id: string, patch: Partial<Pick<HarnessRecord, 'name
 /** Delete a harness instance. Refused (409) while agents still point at it. */
 async function deleteHarness(id: string): Promise<void> {
   await apiDelete('/api/harnesses', { body: { id } })
-  await loadHarnesses(true)
-}
-
-/** Persist a manual drag order for the harness list. */
-async function reorderHarnesses(ids: string[]): Promise<void> {
-  await apiPut('/api/harnesses/reorder', { ids })
   await loadHarnesses(true)
 }
 
@@ -107,7 +108,6 @@ export function useHarnesses() {
     createHarness,
     patchHarness,
     deleteHarness,
-    reorderHarnesses,
     refreshHarnessModels,
   }
 }

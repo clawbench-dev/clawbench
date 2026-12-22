@@ -147,7 +147,7 @@ flowchart TD
 
 ### 设计要点
 
-- **Agent 存储以 DB 为主**：Agent 配置存储在数据库（`agents` 表），YAML 用于手动定义的特殊 Agent（如 E2E 测试使用的 acp-mock）。DB 优先；自动发现只更新智能体运行框架的基础设施字段（`acp_command`），用户自定义的 `name`、`command` 不被覆盖
+- **Agent 存储以 DB 为主**：Agent 配置存储在数据库（`agents` 表），YAML 用于手动定义的特殊 Agent（如 E2E 测试使用的 acp-mock）。DB 优先；自动发现只更新智能体运行框架的基础设施字段（`acp_command`），用户自定义的 `name`、`command` 不被覆盖。**新建框架自带一个默认专家**：`syncOrInsertHarness` 插入框架行后调用 `CreateDefaultAgentForHarness`（名字取框架名，去重；`sort_order` 末尾），手动添加（`POST /api/harnesses`）走同一实现；内置厂商与切换后端/ YAML 顺带建的框架不另建。已存在的框架不补建
 - **「谁拥有 `acp_command`」由 vendor 是否有 spec 决定**：自动发现按 vendor 重写该列（`harnesses.acp_command`），所以只有 **vendor 在 `BackendRegistry` 里有条目**的智能体运行框架才被它接管。用户自定义 ACP 的 vendor 是 `custom-acp`（注册表里刻意不存在），YAML 定义的 agent 同样没有 spec——这两类的命令由用户/文件持有，可编辑、永不被同步覆盖。这一条同时解释了为什么自定义智能体运行框架不能借用内置 vendor id（会被静默改回），以及为什么 `PATCH /api/harnesses` 的守卫用 `FindSpecByBackend(vendor) != nil` 而不是「vendor 是不是 `custom-acp`」（YAML agent 也要可编辑）。前端把服务端算好的 `backendHasSpec` 直接用于渲染只读/可编辑，两侧不会给出不同答案
 - **可见性规则只拦「新建」，不追溯历史**：项目作用域与禁用开关共用这一取向——两者都只影响**接下来要创建**的入口与设置列表，对已存在的会话/任务一律放行。这不是遗漏而是刻意取舍：若可见性变化追溯性地作废在跑的会话/任务，用户改一个开关就会打断正在执行的工作，且被隐藏的会话反而更难清理。代价是「全局时建的会话在专家被限到别的项目后仍在本项目跑」，这是可接受的（用户能继续使用，也能主动清理）
 - **作用域判定在服务端兜底、前端只做过滤**：前端 `selectableAgents` 过滤是体验优化，真正的门在服务端三个新建入口（老客户端或竞态不能把项目级专家塞进别的项目）。前端过滤用的是同一份可见性数据，因此两侧不会给出不同的候选集

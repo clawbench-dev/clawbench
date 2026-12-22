@@ -254,19 +254,52 @@ func TestRefreshAgents_InsertsAgentsForPresentBackends(t *testing.T) {
 	assert.Contains(t, result.InsertedHarnesses, backendID,
 		"a newly detected vendor gets a harness row")
 	assert.NotContains(t, result.InsertedAgents, backendID,
-		"a scan must NOT create an agent for a newly detected vendor")
+		"the default agent is reported in CreatedDefaultAgents, not InsertedAgents")
 
 	var count int
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM harnesses WHERE id = ?", backendID).Scan(&count))
 	assert.Equal(t, 1, count)
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = ?", backendID).Scan(&count))
-	assert.Equal(t, 0, count, "no agent row may appear just because a CLI was detected")
+	// The new harness is born with a default agent pointing at it, named after
+	// the harness.
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE harness_id = ?", backendID).Scan(&count))
+	assert.Equal(t, 1, count, "a newly detected vendor's harness is born with a default agent")
+	var name string
+	require.NoError(t, db.QueryRow("SELECT name FROM agents WHERE harness_id = ?", backendID).Scan(&name))
+	assert.Equal(t, "Refresh Test", name)
+	assert.NotEmpty(t, result.CreatedDefaultAgents, "the created agent id is reported")
 
-	// The built-in vendor is the ONE exception: its agent is this product's own
-	// in-process agent (three background paths address it by id), not something
-	// the scan found, so it is ensured on every start.
+	// The built-in vendor keeps its own ensured agent (this product's own
+	// in-process agent, addressed by id from three background paths) and gets
+	// NO second default agent.
 	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = 'builtin'").Scan(&count))
 	assert.Equal(t, 1, count, "the built-in agent must exist on a fresh install")
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE harness_id = 'builtin'").Scan(&count))
+	assert.Equal(t, 1, count, "the built-in harness must not gain a second default agent")
+}
+
+// A harness that already exists is never given a default agent on a later scan:
+// the default is created only at the moment the harness is born, so deleting it
+// stays deleted.
+func TestRefreshAgents_ExistingHarnessGetsNoDefaultAgent(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+
+	const backendID = "refresh-existing-harness"
+	restore := isolateModelSources(t)
+	defer restore()
+	RegisterModelSource(StaticSource(backendID, "", []AgentModel{{ID: "m1", Name: "M1"}}))
+	withBackendSpec(t, BackendSpec{ID: backendID, Backend: backendID, DefaultCmd: "definitely-not-a-real-cli-xyz", Name: "Existing", NoCLI: true})
+
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name) VALUES (?, ?, ?)`, backendID, backendID, "Existing")
+	require.NoError(t, err)
+
+	result, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+	assert.NotContains(t, result.InsertedHarnesses, backendID)
+
+	var count int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE harness_id = ?", backendID).Scan(&count))
+	assert.Equal(t, 0, count, "an existing harness must not be given a default agent again")
 }
 
 func TestRefreshAgents_DoesNotDuplicateExistingHarnesses(t *testing.T) {

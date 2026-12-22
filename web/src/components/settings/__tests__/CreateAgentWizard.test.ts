@@ -60,7 +60,6 @@ vi.mock('@/composables/useHarnesses', () => ({
     createHarness: vi.fn(),
     patchHarness: vi.fn(),
     deleteHarness: vi.fn(),
-    reorderHarnesses: vi.fn(),
     refreshHarnessModels: vi.fn(),
   }),
 }))

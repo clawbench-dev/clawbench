@@ -1,6 +1,6 @@
 # 首次访问欢迎面板（WelcomeOverlay）
 
-当前首次访问界面是 `WelcomeOverlay`：它展示已安装的智能体运行框架及安装入口，不是分步设置向导。智能体运行框架通过自动发现、一键安装或手动定义写入数据库 `harnesses` 表（扫描不再创建专家；已扫到但没有专家的智能体运行框架，卡片上一点即建一个默认专家）。
+当前首次访问界面是 `WelcomeOverlay`：它展示已安装的智能体运行框架及安装入口，不是分步设置向导。智能体运行框架通过自动发现、一键安装或手动定义写入数据库 `harnesses` 表。**新建的智能体运行框架自带一个默认专家**（扫描插入或手动添加时由 `model.CreateDefaultAgentForHarness` 创建，名字取框架名）；已存在的框架不补建——用户删掉默认专家后不会被塞回来。卡片上若某框架仍然没有专家（老库或删掉了），一点即建一个默认专家。
 
 ## 概述
 
@@ -110,8 +110,9 @@ ACP 专家的模型、思考档位、模式、斜杠命令都由它自己在握�
   - `PiConfig` 类型（Agent 配置走 SQL `agents` 表）
   - `auth.json` / `models.json` 文件
   - 内嵌 Pi 二进制检测
-- **Agent 创建时机**：扫描只建智能体运行框架、不再创建专家。当前 Agent 创建的路径是：
+- **Agent 创建时机**：新建智能体运行框架时自动建一个默认专家（名字取框架名，重名或被用户昵称占用时加后缀），用户主动操作后由 toast 告知（`POST /api/harnesses/rescan` 的 `createdAgents`、`POST /api/harnesses` 的 `agent`、`POST /api/backends/{id}/install` 的 `createdAgents`）。其余路径：
   1. 智能体运行框架页（或欢迎面板）的「创建专家」：`POST /api/agents {harness_id, name}`，全默认值
   2. 创建专家向导：选智能体运行框架 → 起名 → 高级项（`POST /api/agents` + 之后的 PATCH）
-  3. 内置的 ClawBench Agent：`spec.Builtin` 的厂商每次启动都确保有专家行（`ensureBuiltinAgents`），三条后台路径按 id 找它
-  4. 安装厂商 CLI（`POST /api/backends/{id}/install`）只触发 `rescan`，扫出智能体运行框架，不建专家
+  3. 内置的 ClawBench Agent：`spec.Builtin` 的厂商每次启动都确保有专家行（`ensureBuiltinAgents`），三条后台路径按 id 找它；它的框架不另建默认专家
+  4. 安装厂商 CLI（`POST /api/backends/{id}/install`）自动 `rescan`，扫出新框架时顺带建默认专家并在安装对话框里说明
+  - 已存在的框架不补建：用户删掉默认专家后，下次启动或扫描不会把它加回来

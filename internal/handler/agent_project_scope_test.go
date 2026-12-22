@@ -345,11 +345,12 @@ func TestServeAgentsRescanIsGone(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code, "rescanning is a harness action now")
 }
 
-// TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgents pins what a scan does
-// now: it re-probes every vendor CLI and reports the HARNESS list. It does NOT
-// create agents for the vendors it detects (the old /api/agents/rescan did, and
-// that endpoint is gone). The built-in agent is the one exception: it is this
-// product's own in-process agent, ensured on every start because three
+// TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgentsForExistingHarnesses
+// pins what a scan does now: it re-probes every vendor CLI and reports the
+// HARNESS list. A newly inserted harness gets a default agent (that is the
+// "born with an expert" rule), but an EXISTING harness is never given an agent
+// — the fixture's two harnesses already have one each, so the roster is
+// unchanged. The built-in agent is ensured on every start because three
 // background paths address it by id.
 func TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgents(t *testing.T) {
 	defer setupAgentTestEnv(t)()
@@ -372,7 +373,7 @@ func TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgents(t *testing.T) {
 			continue
 		}
 		assert.True(t, before[a.ID],
-			"scanning must not create agents (%s appeared) — that is an explicit user action now", a.ID)
+			"scanning must not create agents for existing harnesses (%s appeared)", a.ID)
 	}
 }
 

@@ -2808,6 +2808,10 @@ var retiredColumns = []retiredColumn{
 	// onto the harness row at split time but described the expert's persona,
 	// not the runnable AI. It is no longer read or written anywhere.
 	{"harnesses", "specialty"},
+	// harnesses.sort_order: the harness list is no longer drag-reorderable
+	// (the default agent created for each harness removes the need to keep
+	// favourites on top). Nothing reads or writes the column any more.
+	{"harnesses", "sort_order"},
 }
 
 func dropRetiredColumns() error {

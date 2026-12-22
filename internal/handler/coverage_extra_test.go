@@ -268,7 +268,8 @@ func TestRescanAfterInstall_ReportsFailureWithoutFailingTheInstall(t *testing.T)
 	// the one this handler has to survive without failing the install.
 	_, err := store.WriteExec("ALTER TABLE agents RENAME TO agents_renamed")
 	require.NoError(t, err)
-	assert.False(t, rescanAfterInstall("claude"), "a failed rescan must be reported, not swallowed")
+	_, ok := rescanAfterInstall("claude")
+	assert.False(t, ok, "a failed rescan must be reported, not swallowed")
 }
 
 // The service's sentinel errors each have their own status; a busy install is a

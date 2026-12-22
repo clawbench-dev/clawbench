@@ -4,25 +4,13 @@
 
     <!-- 实例列表：一行一个智能体运行框架（这台机器上可运行的一套 AI）。 -->
     <SettingsCard :title="listTitle">
-      <VueDraggable
-        v-if="localHarnesses.length > 0"
-        v-model="localHarnesses"
-        handle=".settings-harnesses-index__drag-handle"
-        @end="onDragEnd"
-      >
+      <template v-if="harnesses.length > 0">
         <div
-          v-for="h in localHarnesses"
+          v-for="h in harnesses"
           :key="h.id"
           class="settings-harnesses-index__row"
           :data-harness="h.id"
         >
-          <span
-            class="settings-harnesses-index__drag-handle"
-            :title="t('settings.items.harnessDragHandle')"
-            @click.stop
-          >
-            <GripVertical :size="16" />
-          </span>
           <div class="settings-harnesses-index__left" @click="openDetail(h)">
             <span class="settings-harnesses-index__icon">
               <AgentIcon :backend="h.vendor" :name="h.name" size="md" />
@@ -68,7 +56,7 @@
             </button>
           </div>
         </div>
-      </VueDraggable>
+      </template>
       <div v-else class="settings-harnesses-index__empty">
         {{ t('settings.items.harnessNoHarnesses') }}
       </div>
@@ -187,8 +175,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { GripVertical, Plus, RefreshCw } from 'lucide-vue-next'
-import { VueDraggable } from 'vue-draggable-plus'
+import { Plus, RefreshCw } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useHarnesses, type HarnessRecord } from '@/composables/useHarnesses'
 import { useBackendCatalog, type BackendInfo } from '@/composables/useBackendCatalog'
@@ -229,7 +216,6 @@ const {
   loadHarnesses,
   rescanHarnesses,
   createHarness,
-  reorderHarnesses,
 } = useHarnesses()
 const { backends: catalogBackends, loading: catalogLoading, load: loadCatalog } = useBackendCatalog()
 
@@ -260,12 +246,16 @@ async function handleAdd() {
     return
   }
   try {
-    await createHarness({
+    const res = await createHarness({
       name,
       acp_command: addForm.value.command.trim(),
     })
     addOpen.value = false
-    toast.show(t('settings.items.harnessAddSuccess'), { icon: 'success', type: 'success', duration: 3000 })
+    if (res.agent?.name) {
+      toast.show(t('settings.items.harnessAddSuccessWithAgent', { name: res.agent.name }), { icon: 'success', type: 'success', duration: 3000 })
+    } else {
+      toast.show(t('settings.items.harnessAddSuccess'), { icon: 'success', type: 'success', duration: 3000 })
+    }
   } catch (err) {
     const msgKey = (err as { msgKey?: string } | null)?.msgKey
     if (msgKey === 'InvalidAcpCommand') {
@@ -315,24 +305,6 @@ async function handleInstalled() {
   await loadHarnesses(true)
 }
 
-const sortedHarnesses = computed(() =>
-  [...harnesses.value].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-)
-const localHarnesses = ref<HarnessRecord[]>([...sortedHarnesses.value])
-watch(sortedHarnesses, (val) => {
-  localHarnesses.value = [...val]
-}, { deep: true })
-
-async function onDragEnd() {
-  const ids = localHarnesses.value.map(h => h.id)
-  try {
-    await reorderHarnesses(ids)
-  } catch {
-    toast.show(t('settings.items.agentReorderFailed'), { icon: 'warning', type: 'error', duration: 3000 })
-    localHarnesses.value = [...sortedHarnesses.value]
-  }
-}
-
 function openDetail(h: HarnessRecord) {
   emit('open', h.id)
 }
@@ -340,8 +312,12 @@ function openDetail(h: HarnessRecord) {
 async function handleRescan() {
   rescanning.value = true
   try {
-    await rescanHarnesses()
-    toast.show(t('settings.items.agentRescanSuccess'), { icon: 'success', type: 'success', duration: 3000 })
+    const created = await rescanHarnesses()
+    if (created.length > 0) {
+      toast.show(t('settings.items.harnessRescanCreatedAgents', { names: created.map(a => a.name).join('、') }), { icon: 'success', type: 'success', duration: 3000 })
+    } else {
+      toast.show(t('settings.items.agentRescanSuccess'), { icon: 'success', type: 'success', duration: 3000 })
+    }
   } catch {
     toast.show(t('settings.items.agentRescanFailed'), { icon: 'warning', type: 'error', duration: 3000 })
   } finally {
@@ -385,13 +361,13 @@ defineExpose({ vendorName })
   position: relative;
 }
 
-/* Inset to the text start: row padding + drag handle + gap + icon + gap. */
+/* Inset to the text start: row padding + icon + gap. */
 .settings-harnesses-index__row:not(:last-child)::after {
   content: '';
   position: absolute;
   bottom: 0;
   right: 0;
-  left: calc(var(--space-7) + var(--icon-size-md) + var(--space-6) + var(--icon-size-md) + var(--space-6));
+  left: calc(var(--space-7) + var(--icon-size-md) + var(--space-6));
   height: 0.5px;
   background: var(--border-color);
 }
@@ -400,21 +376,6 @@ defineExpose({ vendorName })
   .settings-harnesses-index__row:hover {
     background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
   }
-}
-
-.settings-harnesses-index__drag-handle {
-  flex-shrink: 0;
-  width: var(--icon-size-md);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  cursor: grab;
-  user-select: none;
-}
-
-.settings-harnesses-index__drag-handle:active {
-  cursor: grabbing;
 }
 
 .settings-harnesses-index__left {

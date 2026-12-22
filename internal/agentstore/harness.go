@@ -47,3 +47,13 @@ func DeleteHarnessRow(id string) error {
 func RefreshHarnesses() (*model.RefreshResult, error) {
 	return model.RefreshAgents(store.WriteDB(), model.RefreshOptions{})
 }
+
+// CreateDefaultAgentForHarness creates the default agent for a harness that was
+// just created by the "add harness" endpoint, using the package's store handle.
+//
+// The handler package must not import internal/store directly (archguard rule
+// 3), so the wrapper lives here. Same implementation as the scan path
+// (model.CreateDefaultAgentForHarness).
+func CreateDefaultAgentForHarness(h *model.Harness) (*model.Agent, error) {
+	return model.CreateDefaultAgentForHarness(store.WriteDB(), h)
+}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strings"
 
 	"clawbench/internal/agentstore"
@@ -33,8 +32,7 @@ type harnessJSON struct {
 	// whose vendor has no spec (custom-acp).
 	AcpCommand string `json:"acpCommand,omitempty"`
 	// Detected is whether the last scan found the vendor's CLI on this machine.
-	Detected  bool `json:"detected"`
-	SortOrder int  `json:"sortOrder"`
+	Detected bool `json:"detected"`
 	// Models is the capability snapshot's model list.
 	Models               []model.AgentModel `json:"models"`
 	ModelsAutoDetected   bool               `json:"modelsAutoDetected"`
@@ -43,8 +41,8 @@ type harnessJSON struct {
 
 	// Derived per request, not stored.
 	AgentCount int `json:"agentCount"`
-	// DefaultAgentID is the first agent (by sort order) running on this
-	// harness: the settings page's "打开对话" target.
+	// DefaultAgentID is the first agent running on this harness: the settings
+	// page's "打开对话" target.
 	DefaultAgentID string `json:"defaultAgentId,omitempty"`
 	// InstallCmd / CanRefreshModels / model sources describe the VENDOR, read
 	// from the backend registry so the client keeps no vendor table.
@@ -61,6 +59,16 @@ type harnessJSON struct {
 // harnessesResponse is the GET /api/harnesses payload.
 type harnessesResponse struct {
 	Harnesses []harnessJSON `json:"harnesses"`
+	// CreatedAgents is set by the rescan only: the default agents created for
+	// harnesses this scan inserted. Empty on GET.
+	CreatedAgents []createdAgentJSON `json:"createdAgents,omitempty"`
+}
+
+// createdAgentJSON is the minimal identity of a default agent the server
+// created on the user's behalf, for the "a default agent was created" toast.
+type createdAgentJSON struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // ServeHarnesses handles /api/harnesses: GET (list), POST (create),
@@ -80,15 +88,11 @@ func ServeHarnesses(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ServeHarnessSubRoutes handles /api/harnesses/*: rescan, reorder, refresh-models.
+// ServeHarnessSubRoutes handles /api/harnesses/*: rescan, refresh-models.
 func ServeHarnessSubRoutes(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	if strings.HasSuffix(path, "/rescan") {
 		serveHarnessesRescan(w, r)
-		return
-	}
-	if strings.HasSuffix(path, "/reorder") {
-		serveHarnessesReorder(w, r)
 		return
 	}
 	if strings.HasSuffix(path, "/refresh-models") {
@@ -129,7 +133,6 @@ func harnessToJSON(h *model.Harness) harnessJSON {
 		Name:                 h.Name,
 		AcpCommand:           h.AcpCommand,
 		Detected:             h.Detected,
-		SortOrder:            h.SortOrder,
 		Models:               h.Models,
 		ModelsAutoDetected:   h.ModelsAutoDetected,
 		ThinkingEffortLevels: h.ThinkingEffortLevels,
@@ -151,15 +154,15 @@ func harnessToJSON(h *model.Harness) harnessJSON {
 		j.InstallCmd = platform.WithManagedNpmPrefix(spec.InstallCmd)
 	}
 	if len(agents) > 0 {
-		// Agents are in sort_order already; the first one is the natural
-		// "open chat" target for this harness.
+		// The first agent in the shared order is the natural "open chat"
+		// target for this harness.
 		j.DefaultAgentID = agents[0].ID
 	}
 	return j
 }
 
 // agentsOnHarness lists the agents running on one harness, in the shared
-// (sort_order, id) order.
+// agent order.
 func agentsOnHarness(harnessID string) []*model.Agent {
 	var out []*model.Agent
 	for _, a := range model.GetAgentList() {
@@ -228,8 +231,7 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 		Name:       name,
 		AcpCommand: command,
 		// The user just typed the command; there is no CLI on PATH to probe.
-		Detected:  true,
-		SortOrder: nextHarnessSortOrder(),
+		Detected: true,
 	}
 
 	if err := agentstore.SaveHarnessRow(h); err != nil {
@@ -238,15 +240,28 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	model.AddHarness(h)
-	writeJSON(w, http.StatusOK, map[string]any{"harness": harnessToJSON(h)})
+	// A harness is born with a default agent, so it is immediately usable in
+	// chat without a separate "创建专家" click. The response carries the agent
+	// so the page can say so.
+	var created *model.Agent
+	if a, err := agentstore.CreateDefaultAgentForHarness(h); err != nil {
+		slog.Warn("failed to create default agent for new harness", "harness", h.ID, "error", err)
+	} else {
+		created = a
+		model.AddAgent(a)
+	}
+	out := map[string]any{"harness": harnessToJSON(h)}
+	if created != nil {
+		out["agent"] = created
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID        string  `json:"id"`
-		Name      *string `json:"name"`
-		AcpCmd    *string `json:"acp_command"`
-		SortOrder *int    `json:"sort_order"`
+		ID     string  `json:"id"`
+		Name   *string `json:"name"`
+		AcpCmd *string `json:"acp_command"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -313,9 +328,6 @@ func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.AcpCmd != nil {
 			h.AcpCommand = strings.TrimSpace(*req.AcpCmd)
-		}
-		if req.SortOrder != nil {
-			h.SortOrder = *req.SortOrder
 		}
 	})
 	if updated == nil {
@@ -434,50 +446,21 @@ func serveHarnessesRescan(w http.ResponseWriter, r *http.Request) {
 
 	// An explicit user action: bypass the discovery cache.
 	model.InvalidateAllDiscoveredModels()
-	if _, err := agentstore.RefreshHarnesses(); err != nil {
+	res, err := agentstore.RefreshHarnesses()
+	if err != nil {
 		slog.Error("harness rescan failed", "error", err)
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
 	}
-	writeJSON(w, http.StatusOK, harnessesResponse{Harnesses: buildHarnessJSONs()})
-}
-
-// serveHarnessesReorder persists a manual drag order for the harness list.
-func serveHarnessesReorder(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut {
-		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
-		return
-	}
-	var req struct {
-		IDs []string `json:"ids"`
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxChatBodySize)
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-
-	configMutex.Lock()
-	defer configMutex.Unlock()
-
-	if len(req.IDs) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"success": true})
-		return
-	}
-	for i, id := range req.IDs {
-		updated := model.UpdateHarness(id, func(h *model.Harness) { h.SortOrder = i })
-		if updated == nil {
-			continue
-		}
-		if err := agentstore.SaveHarnessRow(updated); err != nil {
-			slog.Error("failed to persist harness order", "id", id, "error", err)
-			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
-			return
+	out := harnessesResponse{Harnesses: buildHarnessJSONs()}
+	if res != nil {
+		for _, id := range res.CreatedDefaultAgents {
+			if a := model.GetAgent(id); a != nil {
+				out.CreatedAgents = append(out.CreatedAgents, createdAgentJSON{ID: a.ID, Name: a.Name})
+			}
 		}
 	}
-	list := model.GetHarnessList()
-	model.SortHarnessesByOrder(list)
-	model.ReplaceHarnesses(harnessMap(list), list)
-	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+	writeJSON(w, http.StatusOK, out)
 }
 
 // serveHarnessRefreshModels re-discovers the model list of one harness and
@@ -621,19 +604,6 @@ func refreshProbeAgentFor(h *model.Harness) *model.Agent {
 	}
 }
 
-// nextHarnessSortOrder returns an order that lands the new harness at the end
-// of the list instead of tying at 0 with every never-reordered row.
-func nextHarnessSortOrder() int {
-	list := model.GetHarnessList()
-	next := 0
-	for _, h := range list {
-		if h.SortOrder >= next {
-			next = h.SortOrder + 1
-		}
-	}
-	return next
-}
-
 // harnessMap indexes a harness list by id.
 func harnessMap(list []*model.Harness) map[string]*model.Harness {
 	m := make(map[string]*model.Harness, len(list))
@@ -646,5 +616,3 @@ func harnessMap(list []*model.Harness) map[string]*model.Harness {
 // maxAcpCommandBytes mirrors agentstore.MaxAcpCommandBytes for the harness
 // handlers (the value reaches exec after being split on whitespace).
 const maxAcpCommandBytes = 4096
-
-var _ = sort.Strings
