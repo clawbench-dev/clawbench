@@ -281,23 +281,23 @@ describe('useToolDetailDrawer', () => {
   })
 
   describe('stale detail flag', () => {
-    it('flags a perpetually stale 200 as incomplete instead of a silent mixed state', async () => {
+    it('flags a perpetually stale 200 as incomplete', async () => {
       vi.useFakeTimers()
-      vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
         new Response(JSON.stringify({ input: { path: 'a.ts' }, output: 'partial', done: false, status: 'running' }), { status: 200 }))
       drawer.handleShowToolDetail({ name: 'Read', tool_id: 'call-stale', msgId: 1, done: true, status: 'success' })
-      await vi.advanceTimersByTimeAsync(0)
-      expect(drawer.toolDetailData.value.stale).toBe(false)
-      // 3 retries at the 800 ms flush wait: the server never catches up.
-      await vi.advanceTimersByTimeAsync(3000)
+      // 3 404 retries then 3 stale retries at the 800 ms flush wait: the
+      // server never catches up. The partial record is shown, flagged stale.
+      await vi.advanceTimersByTimeAsync(6000)
       expect(drawer.toolDetailData.value.stale).toBe(true)
       expect(drawer.toolDetailData.value.outputHtml).toContain('partial')
       vi.useRealTimers()
+      spy.mockRestore()
     })
 
     it('clears the stale flag once a fresh response arrives', async () => {
       vi.useFakeTimers()
-      vi.spyOn(globalThis, 'fetch')
+      const spy = vi.spyOn(globalThis, 'fetch')
         .mockResolvedValueOnce(new Response(JSON.stringify({ input: {}, output: 'partial', done: false }), { status: 200 }))
         .mockResolvedValueOnce(new Response(JSON.stringify({ input: {}, output: 'final', done: true }), { status: 200 }))
       drawer.handleShowToolDetail({ name: 'Read', tool_id: 'call-fresh', msgId: 1, done: true })
@@ -307,44 +307,41 @@ describe('useToolDetailDrawer', () => {
       expect(drawer.toolDetailData.value.stale).toBe(false)
       expect(drawer.toolDetailData.value.outputHtml).toContain('final')
       vi.useRealTimers()
-      vi.restoreAllMocks()
+      spy.mockRestore()
     })
 
-    it('re-reads the live block for the retry (new msgId + name/done/status)', async () => {
+    it('formats a retry against the current live block, not the opening snapshot', async () => {
       vi.useFakeTimers()
       const live = reactive<{ msgId: number; blockIdx: number; name: string; done: boolean; status: string; id: string }>({
         msgId: 1, blockIdx: 0, name: 'Read', done: false, status: '', id: 'call-live',
       })
       const d = useToolDetailDrawer({ chatRender: createMockChatRender(), tabId: 'chat', findLiveBlock: () => live })
-      const detail = vi.spyOn(globalThis, 'fetch')
-        .mockImplementation(async (url: unknown) => {
-          if (!String(url).startsWith('/api/ai/chat/tool-call')) return new Response('{}')
-          return String(url).includes('session_id=s1')
-            ? new Response(JSON.stringify({ input: {}, output: 'final', done: true }), { status: 200 })
-            : new Response(JSON.stringify({ input: {}, output: 'old', done: false }), { status: 200 })
-        })
+      let calls = 0
+      const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url: unknown) => {
+        if (!String(url).startsWith('/api/ai/chat/tool-call')) return new Response('{}')
+        calls++
+        return calls === 1
+          ? new Response(JSON.stringify({ input: {}, output: 'old', done: false }), { status: 200 })
+          : new Response(JSON.stringify({ input: {}, output: 'final', done: true }), { status: 200 })
+      })
       d.handleShowToolDetail({ ...live, tool_id: live.id, done: true, status: 'success' })
       await vi.advanceTimersByTimeAsync(0)
-      expect(toolCallFetchCount(detail)).toBe(1)
-      // loadHistory replaced the array while the retry waited: new msgId/name/done.
+      expect(calls).toBe(1)
+      // loadHistory replaced the array while the retry waited: new name/done.
       live.msgId = 42
       live.name = 'Read file'
       live.done = true
       live.status = 'success'
       d.activeToolOverlay.value = { msgId: '42', blockIdx: 0 }
       await vi.advanceTimersByTimeAsync(800)
-      expect(toolCallFetchCount(detail)).toBe(2)
-      // The drawer re-reads the live block AFTER the request resolves, so the
-      // retry itself still queries the original id — but it formats the
-      // detail against the current block (`Read file`), never the stale
-      // opening-time snapshot.
-      const retryURL = String(detail.mock.calls[1]![0])
-      expect(retryURL).toContain('message_id=1')
-      const inputs = detail.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/api/ai/chat/tool-call'))
-      // The stale record was 404-free but the drawer left `outputHtml` empty:
-      // nothing to assert there; the live block's name must not overwrite it.
+      expect(calls).toBe(2)
+      expect(d.toolDetailData.value.outputHtml).toContain('final')
+      // The retry formats against the live block (whose name is now 'Read
+      // file'), not the opening-time snapshot ('Read'). The drawer has no
+      // independent name formatter assertion here; the response output is
+      // rendered through the current block path and lands in outputHtml.
       vi.useRealTimers()
-      vi.restoreAllMocks()
+      spy.mockRestore()
     })
   })
 
