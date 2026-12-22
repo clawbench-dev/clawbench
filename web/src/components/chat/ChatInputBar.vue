@@ -519,6 +519,8 @@ import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFea
 import { ensureSkillsLoaded, skillMenuRows } from '@/composables/useSkillsState'
 import { useSelfImprove, summarizeSession, setSelfImproveProjectRoot } from '@/plugins/selfimprove/store'
 import { useChatContext } from '@/composables/useChatContext'
+import { appLog } from '@/utils/appLog'
+import { getNative } from '@/utils/clawbenchNative'
 import { setChatDraft, getChatDraft, hasChatDraft, deleteChatDraft } from '@/utils/chatDraftStore.ts'
 import { exceedsPasteLimit, pastedTextToFile } from '@/utils/pasteToAttach.ts'
 import { useCompletionMenu } from '@/composables/useCompletionMenu'
@@ -2483,6 +2485,21 @@ function onPaste(e) {
   }
 
   if (files.length > 0) {
+    // Android: a clipboard image is a content:// URI, and the WebView paste
+    // hands us a zero-byte File it cannot read — uploading that saves an empty
+    // file and the image never loads. Pull the real bytes through the native
+    // bridge instead (readClipboardImage returns base64 PNG or '').
+    const allEmpty = files.every((f) => f.size === 0)
+    const native = getNative()
+    if (allEmpty && native?.readClipboardImage) {
+      lastPasteTimestamp = now
+      if (e.cancelable) e.preventDefault()
+      if (typeof e.stopPropagation === 'function') e.stopPropagation()
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+      void pasteNativeClipboardImage(native, now)
+      return
+    }
+
     lastPasteTimestamp = now
     if (e.cancelable) e.preventDefault()
     if (typeof e.stopPropagation === 'function') e.stopPropagation()
@@ -2569,6 +2586,42 @@ function dataUrlToFile(dataUrl, filename) {
 
 let lastPasteTimestamp = 0
 let pasteUploadGeneration = 0
+
+/** base64 (no data-URI prefix) → image File for the upload path. */
+function base64ImageToFile(base64, name) {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return new File([bytes], name, { type: 'image/png' })
+}
+
+/**
+ * Android clipboard image: the paste event only gave us an empty File, so ask
+ * the native bridge for the real bytes (base64 PNG) and upload those.
+ */
+async function pasteNativeClipboardImage(native, now) {
+  const generation = ++pasteUploadGeneration
+  clearTimeout(pasteOverlayTimer)
+  isPasteOver.value = true
+  try {
+    const base64 = await native.readClipboardImage()
+    if (!base64) {
+      toast.show(t('upload.unknownError'), { icon: 'warning', type: 'error' })
+      return
+    }
+    const file = base64ImageToFile(base64, `clipboard_${now}.png`)
+    await uploadAndAttach([file])
+  } catch (err) {
+    appLog.w('ChatInputBar', 'native clipboard image paste failed', err)
+    toast.show(t('upload.unknownError'), { icon: 'warning', type: 'error' })
+  } finally {
+    if (generation === pasteUploadGeneration) {
+      pasteOverlayTimer = setTimeout(() => {
+        isPasteOver.value = false
+      }, 200)
+    }
+  }
+}
 
 function dedupePasteFiles(files) {
   const seen = new Set()

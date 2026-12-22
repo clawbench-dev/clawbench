@@ -104,6 +104,19 @@ describe('writeImageToClipboard', () => {
     expect(saveBlob.mock.calls[0][1]).toBe('shot.png')
   })
 
+  it('falls back to plain saved when the native writer returns false', async () => {
+    // Android's synchronous @JavascriptInterface bridge reports success through
+    // a boolean. A false must not be read as "copied" — the toast would claim
+    // the image is on the clipboard while nothing was written.
+    const writeClipboardImage = vi.fn(() => false)
+    getNative.mockReturnValue({ writeClipboardImage })
+
+    const result = await writeImageToClipboard(Promise.resolve(pngBlob()), 'shot.png')
+
+    expect(result).toBe('saved')
+    expect(saveBlob).toHaveBeenCalledTimes(1)
+  })
+
   it('falls back to plain saved when the native writer throws', async () => {
     const writeClipboardImage = vi.fn(async () => { throw new Error('denied') })
     getNative.mockReturnValue({ writeClipboardImage })

@@ -2,10 +2,10 @@
  * 把一张 PNG 放进系统剪贴板（拿不到就落盘保存）——「复制为截图」的出口。
  *
  * 各端能力不同，按顺序尝试，最后一级永远有结果：
- *   1. 原生桥 `ClawBenchNative.writeClipboardImage(base64Png)` —— 桌面端实现了它
- *      （主进程用 Electron 的 `clipboard.write([ClipboardItem])`）。安卓/鸿蒙
- *      目前没有，落盘保存更可靠（往剪贴板放图片要经 FileProvider 授权，很多
- *      App 粘贴不出来）。
+ *   1. 原生桥 `ClawBenchNative.writeClipboardImage(base64Png)` —— 桌面端用
+ *      Electron 的 `clipboard.write([ClipboardItem])`；安卓端写一个
+ *      FileProvider 的 `content://` URI 到剪贴板（系统会替粘贴方授予临时读
+ *      权限），返回 false 表示没写进去 → 落到第 3 级。鸿蒙暂未实现。
  *   2. 浏览器 `navigator.clipboard.write([ClipboardItem])` —— 只有安全上下文
  *      （https / localhost）能用；局域网 http 会被拒绝，落到第 3 级。
  *   3. 落盘保存：原生端走 `downloadBlob`（安卓写 Downloads/ClawBench、鸿蒙弹
@@ -80,7 +80,10 @@ export function writeImageToClipboard(
     async (blob): Promise<ImageClipboardResult> => {
       if (nativeWriter) {
         try {
-          await nativeWriter(await blobToBase64(blob))
+          // 有的宿主（安卓）是同步布尔方法：返回 false 表示没写进去，
+          // 不能当成成功 —— 否则 toast 说「已复制图片」而剪贴板里什么都没有。
+          const written = await nativeWriter(await blobToBase64(blob))
+          if (written === false) throw new Error('native clipboard writer reported failure')
           return 'copied'
         } catch (e) {
           appLog.w(TAG, 'native writeClipboardImage failed', e)

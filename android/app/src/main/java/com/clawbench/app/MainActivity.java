@@ -4274,6 +4274,44 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             }
         }
 
+        /**
+         * Read the image on the system clipboard and return it as base64 PNG, or
+         * "" when the clipboard has no readable image.
+         *
+         * Android copies images as a content:// URI, and a WebView `paste` event
+         * hands the page a zero-byte File it cannot resolve — the upload then
+         * saves an empty file and the image never renders. Reading the URI's
+         * bytes here and encoding them is the only reliable bridge back to JS.
+         */
+        @JavascriptInterface
+        public String readClipboardImage() {
+            try {
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip()) return "";
+                ClipData clip = cm.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return "";
+                ClipData.Item item = clip.getItemAt(0);
+                if (item == null) return "";
+                Uri uri = item.getUri();
+                if (uri == null && item.getIntent() != null) uri = item.getIntent().getData();
+                if (uri == null) return "";
+                try (InputStream is = activity.getContentResolver().openInputStream(uri)) {
+                    if (is == null) return "";
+                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                        if (out.size() > 32 * 1024 * 1024) return "";
+                    }
+                    return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                }
+            } catch (Exception e) {
+                AppLog.w(TAG, "readClipboardImage failed", e);
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public String getLanguage() {
             // Native UI follows the in-app language choice (clawbench-locale
@@ -5326,6 +5364,48 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                             Toast.makeText(activity, R.string.download_failed, Toast.LENGTH_SHORT).show());
                 }
             }).start();
+        }
+
+        /**
+         * Put a PNG on the system clipboard (base64, no data-URI prefix).
+         *
+         * Called by「复制为截图」(web/src/utils/imageClipboard.ts) so a message
+         * screenshot can be pasted into any app. Android's clipboard has no
+         * "write bitmap" API: the portable form is a content:// URI backed by
+         * our FileProvider, and the system grants the pasting app temporary
+         * read access through that URI. The file lives in the shared cache dir
+         * and is overwritten on every copy (cleaned up in onDestroy).
+         *
+         * @return true when the clipboard was written; the JS side then falls
+         *         back to saving the file instead of claiming success.
+         */
+        @JavascriptInterface
+        public boolean writeClipboardImage(String base64Png) {
+            if (base64Png == null || base64Png.isEmpty()) return false;
+            try {
+                byte[] data = Base64.decode(base64Png, Base64.DEFAULT);
+                if (data.length == 0) return false;
+                // Not the shared cache dir: onDestroy wipes that, which would
+                // break a paste that happens after the activity was recreated.
+                File dir = new File(activity.getFilesDir(), "clipboard");
+                if (!dir.exists()) dir.mkdirs();
+                File file = new File(dir, "clipboard-image.png");
+                try (FileOutputStream fos = new FileOutputStream(file)) {
+                    fos.write(data);
+                }
+                Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                        activity, activity.getPackageName() + ".fileprovider", file);
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) return false;
+                ClipData clip = new ClipData(
+                        new android.content.ClipDescription("ClawBench image", new String[]{"image/png"}),
+                        new ClipData.Item(uri));
+                cm.setPrimaryClip(clip);
+                return true;
+            } catch (Exception e) {
+                AppLog.w(TAG, "writeClipboardImage failed", e);
+                return false;
+            }
         }
 
         /**
