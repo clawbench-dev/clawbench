@@ -150,7 +150,7 @@ type Env struct {
 	// 存在：MCP 工具要把「哪一次对话在调我」告诉服务端（审计要记到对话）。
 	// 空表示不知道（后台回合、测试里直接构造的 Env）——工具必须容忍为空。
 	SessionID string
-	// AgentID 是这次回合的智能体 id，和 SessionID 一起作为调用方身份传下去。
+	// AgentID 是这次回合的专家 id，和 SessionID 一起作为调用方身份传下去。
 	AgentID string
 	// Confirm 是「改动前先问用户」的通道。nil 表示这次运行没有可问的用户
 	// （自我提升的自动整理就是这种），工具直接执行；非 nil 时，会改用户数据

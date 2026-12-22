@@ -25,7 +25,7 @@ import (
 // 版本 2：删除早已不在 Config 里的整段（proxy/ssh/frp/notification/log_dir）、
 // summarize 的旧端点键、skills.enabled、appearance 的旧壁纸键、rag.enabled。
 // 版本 3：删除 kb 的自动注入键（auto_inject / inject_top_n / inject_max_chars /
-// inject_min_similarity）——知识库改由智能体经 MCP 自行检索，框架不再注入。
+// inject_min_similarity）——知识库改由专家经 MCP 自行检索，框架不再注入。
 // 版本 4：给「配了 webdav.root 却没写过 enabled」的老配置补写 enabled: false。
 // 那次升级把 webdav 的默认开关改成了开，若不在清洗时钉住，升级会把一个本来
 // 没开的共享悄悄打开。
@@ -676,7 +676,7 @@ func cleanRAGEnabled(raw map[string]any) bool {
 
 // cleanKBInjectKeys 删掉 kb 段的四个自动注入键。
 //
-// 自动注入整套已移除：知识库检索改由智能体自己调 MCP 工具完成，框架不再把
+// 自动注入整套已移除：知识库检索改由专家自己调 MCP 工具完成，框架不再把
 // 片段拼进 prompt，这四个键没有任何代码读取。
 func cleanKBInjectKeys(raw map[string]any) bool {
 	kb := section(raw, "kb")
@@ -715,7 +715,7 @@ func cleanSelfImproveMemoryInjectLimit(raw map[string]any) bool {
 var deadSections = []string{"proxy", "ssh", "frp", "notification", "log_dir"}
 
 // cleanDeadSections 删掉上面那些废弃的整段，以及 skills.enabled（自动注入
-// 已改为每个智能体的白名单，没有全局开关）。
+// 已改为每个专家的白名单，没有全局开关）。
 func cleanDeadSections(raw map[string]any) bool {
 	changed := false
 	for _, key := range deadSections {

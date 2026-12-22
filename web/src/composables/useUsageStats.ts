@@ -132,7 +132,7 @@ export interface UsageStatsResponse {
 
 export interface UsageFilter {
   scope: UsageScope // 'project' (current) | 'all' (instance-wide)
-  /** Agent ids to include; empty = every agent (the panel's 全部智能体). */
+  /** Agent ids to include; empty = every agent (the panel's 全部专家). */
   agents: string[]
   range: UsageRange
   dims: UsageDimId[] // >= 1
@@ -320,7 +320,7 @@ export function useUsageStats() {
 
   /**
    * Restrict the aggregate to the given agents. An empty list means every
-   * agent — the panel sends it when 全部智能体 is selected.
+   * agent — the panel sends it when 全部专家 is selected.
    */
   function setAgents(next: string[]) {
     filter.value.agents = [...next]

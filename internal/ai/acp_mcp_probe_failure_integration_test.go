@@ -24,8 +24,8 @@ import (
 // 为什么必须先测：配置是全局的、默认 `all`，注入发生在 `spawnLocked` 之后的
 // `NewSession`（acp_conn_lifecycle.go:306），而 `NewSession` 失败会让
 // `c.alive = false` 并向上返回 error（:311-314）。如果 agent 返回错误，
-// **一个写错的 command 会让所有 ACP 智能体的所有新会话全部失败**，
-// 包括跟这个 server 毫无关系的智能体。
+// **一个写错的 command 会让所有 ACP 专家的所有新会话全部失败**，
+// 包括跟这个 server 毫无关系的专家。
 //
 // 三种失败形态，因为它们的降级策略完全不同：
 //
@@ -251,7 +251,7 @@ func (o *failureProbeObservation) report(t *testing.T, b mcpProbeBackend) {
 	}
 	t.Logf("  %-18s %v (%s)", "mixed", o.MixedWorks, o.MixedNote)
 
-	// 设计文档要的那句话：一个写错的 command 会不会拖垮无关的智能体。
+	// 设计文档要的那句话：一个写错的 command 会不会拖垮无关的专家。
 	t.Logf("  → 降级策略建议：")
 	anyError := false
 	anySilent := false

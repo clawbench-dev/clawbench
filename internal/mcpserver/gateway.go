@@ -57,18 +57,18 @@ type Gateway struct {
 	baseURL string
 	dataDir string
 	project string
-	// agentID 是「这个 MCP 子进程是给哪个智能体用的」。空值表示没有身份：
-	// 回调主进程时不发身份头，主进程按「不是任何智能体」处理（只按项目归属
+	// agentID 是「这个 MCP 子进程是给哪个专家用的」。空值表示没有身份：
+	// 回调主进程时不发身份头，主进程按「不是任何专家」处理（只按项目归属
 	// 校验，与浏览器请求同一语义）。
 	agentID string
 	// sessionID 是「这个 MCP 子进程是给哪个会话用的」（启动参数 --session-id）。
 	// 外部 CLI 每个会话一个 ACP 连接，启动的内置服务进程因此只认这一个会话；
-	// 内置智能体的会话走每次调用的工具参数，入口里优先取它。
+	// 内置专家的会话走每次调用的工具参数，入口里优先取它。
 	sessionID string
 	client    *http.Client
 }
 
-// NewGateway 创建回调客户端。project 为空时取 os.Getwd()——智能体启动
+// NewGateway 创建回调客户端。project 为空时取 os.Getwd()——专家启动
 // MCP 进程时把工作目录设成了当前项目。
 func NewGateway(baseURL, dataDir, agentID, sessionID string) *Gateway {
 	project, err := os.Getwd()
@@ -288,7 +288,7 @@ func (g *Gateway) do(ctx context.Context, method, path string, body, out any) er
 		return sanitizeErr(err, token)
 	}
 	req.Header.Set("X-ClawBench-MCP-Token", token)
-	// 身份头：主进程按它判断「这个智能体能访问哪些知识库」。
+	// 身份头：主进程按它判断「这个专家能访问哪些知识库」。
 	//
 	// 空值不发——老配置、第三方服务没写 {{AGENT_ID}} 占位符都属于这种。主
 	// 进程收到不带身份头的请求时只按项目归属校验，与浏览器请求同一语义。
@@ -296,7 +296,7 @@ func (g *Gateway) do(ctx context.Context, method, path string, body, out any) er
 		req.Header.Set(middleware.AgentIDHeader, g.agentID)
 	}
 	// 会话头：主进程的需确认卡靠它把卡片放进正确的会话。每次调用的工具参数
-	// （内置智能体注入的 clawbench_session_id）优先——同一个进程池可能被多个
+	// （内置专家注入的 clawbench_session_id）优先——同一个进程池可能被多个
 	// 会话轮流使用；没有时用启动参数里的会话（外部 CLI 一个会话一个进程）。
 	// 两者都没有就不发，主进程按「归不到会话」处理（拒绝并说明，不静默放行）。
 	sessionID := callerFromContext(ctx).sessionID

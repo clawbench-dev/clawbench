@@ -9,7 +9,7 @@
 //   - 出厂技能嵌在二进制里，启动时解到 {DataDir}/shipped-skills/，只读，
 //     自我提升只能改托管目录，碰不到它。
 //
-// 注入上两者同属「ClawBench 自带」：默认勾上，能在智能体清单里取消。
+// 注入上两者同属「ClawBench 自带」：默认勾上，能在专家清单里取消。
 package skill
 
 import (

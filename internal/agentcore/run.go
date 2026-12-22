@@ -53,7 +53,7 @@ type Spec struct {
 	// 对话的真实编号。只用于把「哪一次对话在调这个工具」传给工具（MCP 工具把
 	// 它转给应用服务端，审计要记到对话）。
 	ClawbenchSessionID string
-	// AgentID 是这次回合的智能体 id，和 ClawbenchSessionID 一起作为调用方身份。
+	// AgentID 是这次回合的专家 id，和 ClawbenchSessionID 一起作为调用方身份。
 	AgentID string
 	// WorkDir confines every file path the tools touch.
 	WorkDir string

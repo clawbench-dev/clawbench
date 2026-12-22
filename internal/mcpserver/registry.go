@@ -219,16 +219,16 @@ var toolMetas = map[string]toolMeta{
 	"update_task":          {Label: "修改定时任务", Group: GroupTask},
 	"delete_task":          {Label: "删除定时任务", Group: GroupTask, NeedsConfirm: true},
 
-	// 智能体
-	"list_agents":          {Label: "列出智能体", Group: GroupAgent, ReadOnly: true},
-	"get_agent":            {Label: "查看智能体", Group: GroupAgent, ReadOnly: true},
-	"create_agent":         {Label: "新建智能体", Group: GroupAgent},
-	"update_agent":         {Label: "修改智能体设置", Group: GroupAgent, NeedsConfirm: true},
-	"delete_agent":         {Label: "删除智能体", Group: GroupAgent, NeedsConfirm: true},
-	"self_test_agent":      {Label: "智能体自检", Group: GroupAgent},
-	"deep_self_test_agent": {Label: "智能体深度自检", Group: GroupAgent},
-	"set_default_agent":    {Label: "设置默认智能体", Group: GroupAgent, NeedsConfirm: true},
-	"refresh_agent_models": {Label: "刷新智能体模型", Group: GroupAgent},
+	// 专家
+	"list_agents":          {Label: "列出专家", Group: GroupAgent, ReadOnly: true},
+	"get_agent":            {Label: "查看专家", Group: GroupAgent, ReadOnly: true},
+	"create_agent":         {Label: "新建专家", Group: GroupAgent},
+	"update_agent":         {Label: "修改专家设置", Group: GroupAgent, NeedsConfirm: true},
+	"delete_agent":         {Label: "删除专家", Group: GroupAgent, NeedsConfirm: true},
+	"self_test_agent":      {Label: "专家自检", Group: GroupAgent},
+	"deep_self_test_agent": {Label: "专家深度自检", Group: GroupAgent},
+	"set_default_agent":    {Label: "设置默认专家", Group: GroupAgent, NeedsConfirm: true},
+	"refresh_agent_models": {Label: "刷新专家模型", Group: GroupAgent},
 
 	// 技能
 	//
@@ -246,8 +246,8 @@ var toolMetas = map[string]toolMeta{
 	// 配置
 	"list_mcp_servers":        {Label: "列出 MCP 服务", Group: GroupConfig, ReadOnly: true},
 	"update_mcp_servers":      {Label: "修改 MCP 服务列表", Group: GroupConfig, NeedsConfirm: true},
-	"get_agent_mcp_policy":    {Label: "查看智能体的 MCP 策略", Group: GroupConfig, ReadOnly: true},
-	"update_agent_mcp_policy": {Label: "修改智能体的 MCP 策略", Group: GroupConfig, NeedsConfirm: true},
+	"get_agent_mcp_policy":    {Label: "查看专家的 MCP 策略", Group: GroupConfig, ReadOnly: true},
+	"update_agent_mcp_policy": {Label: "修改专家的 MCP 策略", Group: GroupConfig, NeedsConfirm: true},
 	"list_mcp_tools":          {Label: "列出内置工具开关", Group: GroupConfig, ReadOnly: true},
 	"update_mcp_tools":        {Label: "修改内置工具开关", Group: GroupConfig, NeedsConfirm: true},
 	"get_user_profile":        {Label: "查看身份与偏好", Group: GroupConfig, ReadOnly: true},

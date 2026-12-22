@@ -2,7 +2,7 @@
   <!-- Shared control strip for the two per-agent capability drawers (MCP and
        skills): a row of filter chips (each with a count) plus 全选 / 取消全选.
        Both buttons act on the CURRENT filter only — that is what makes them
-       useful on a 150-skill list: filter to "其他智能体" then clear the lot. -->
+       useful on a 150-skill list: filter to "其他专家" then clear the lot. -->
   <div class="cap-filter">
     <CapabilityChips :chips="chips" :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)" />
     <div class="cap-filter__bulk">

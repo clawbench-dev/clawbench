@@ -436,9 +436,9 @@ func canonicalSkills(names []string) []string {
 
 // mcpPolicy builds the MCP checklist the manifest implies for one agent.
 //
-// 清单里的 mcp[] 只是这个智能体的初始勾选：点名的勾上，同一个应用里没点名的
+// 清单里的 mcp[] 只是这个专家的初始勾选：点名的勾上，同一个应用里没点名的
 // 取消（应用自带的资源默认勾上，不取消就会全给）。应用之外的资源（ClawBench
-// 内置、用户自己配的全局服务）不写进名单，走默认表——跟普通智能体一样。
+// 内置、用户自己配的全局服务）不写进名单，走默认表——跟普通专家一样。
 //
 // 每次应用同步（安装 / 升级 / 列表刷新）都按清单重写，用户改过的选择会被覆盖，
 // 这是既定规则（界面有提示）。
@@ -462,7 +462,7 @@ func mcpPolicy(m *apphost.Manifest, a *apphost.AppAgent) model.MCPServerPolicy {
 //
 // 清单里的 skills 只是初始勾选：点名的勾上，应用目录里没点名的技能取消（应用
 // 自带的技能默认勾上）。应用之外的技能（ClawBench 自带、你主动加的、扫描发现的）
-// 不写进名单，走默认表——跟普通智能体一样。
+// 不写进名单，走默认表——跟普通专家一样。
 func skillChecklist(a *apphost.AppAgent, appDir string) (picked, unpicked []string) {
 	declared := make(map[string]bool, len(a.Skills))
 	for _, n := range canonicalSkills(a.Skills) {

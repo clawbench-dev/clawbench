@@ -1,6 +1,6 @@
 // todo-app 自带的 MCP 服务：把待办暴露成 5 个工具（列出、新建、查看、切换、删除）。
 //
-// 它由智能体按应用清单启动（stdio），不跟应用页面同一个进程。工具调用走平台
+// 它由专家按应用清单启动（stdio），不跟应用页面同一个进程。工具调用走平台
 // 的应用代理（/api/apps/todo-app/...），因此：
 //   - 待办应用没启动时，代理回 409，这里先调 /start 再重试一次；
 //   - 应用没安装时，代理回 404 "app not found"，换成一句人能读懂的话；
@@ -450,7 +450,7 @@ func readCardPrompt(appDir string) string {
 
 // ── MCP stdio 协议 ────────────────────────────────────────────────
 //
-// 只实现智能体用到的几个方法：initialize、ping、tools/list、tools/call。
+// 只实现专家用到的几个方法：initialize、ping、tools/list、tools/call。
 // 消息是换行分隔的 JSON-RPC，stdin 一行一条、stdout 一行一条。
 
 type rpcRequest struct {

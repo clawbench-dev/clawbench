@@ -1,13 +1,13 @@
 <template>
   <!-- 安全页：把原来一屏的面板（HTTPS 证书、企业登录、凭证列表 + 修改密码…）
        收成一排下钻行——每行只写「是什么 + 现在什么状态」，点开才是抽屉。
-       和智能体详情页同一套交互语言。 -->
+       和专家详情页同一套交互语言。 -->
   <div class="security-setting">
     <SettingsSearchFilter v-if="searchActive" :query="searchQuery ?? ''" @clear="emit('clearSearch')" />
     <div v-if="searchActive && visibleRows.length === 0" class="security-setting__search-empty">
       {{ t('settings.search.noResults', { query: searchQuery ?? '' }) }}
     </div>
-    <!-- 分组标题：和智能体详情页一样，一页有一个带标题的卡片，行铺在卡片里。 -->
+    <!-- 分组标题：和专家详情页一样，一页有一个带标题的卡片，行铺在卡片里。 -->
     <SettingsCard v-else :title="t('settings.items.securitySection')">
       <button
         v-for="row in visibleRows"
@@ -259,7 +259,7 @@ function closeSecrets() {
  * 桌面壳的记忆清理：壳里按「来源 + 证书指纹」记住了接受过的自签名证书，
  * 这是唯一的撤销入口（不然只能手改存储）。
  *
- * 它一次清光所有记忆，所以每台自签名服务器下次连接都要重新确认——和删智能体、
+ * 它一次清光所有记忆，所以每台自签名服务器下次连接都要重新确认——和删专家、
  * 删提供商同级的破坏性动作，确认框走同一个。
  */
 async function forgetTrustedCerts() {
@@ -306,8 +306,8 @@ onMounted(() => {
   margin-bottom: 0;
 }
 
-/* 下钻行：与智能体详情页的行同一套几何（铺满卡片、发丝分隔、右侧状态 + 箭头）。
-   这里左边没有图标块（图标只留给智能体页的能力分组）。 */
+/* 下钻行：与专家详情页的行同一套几何（铺满卡片、发丝分隔、右侧状态 + 箭头）。
+   这里左边没有图标块（图标只留给专家页的能力分组）。 */
 .security-setting__row {
   display: flex;
   align-items: center;

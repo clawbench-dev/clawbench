@@ -144,7 +144,7 @@ const { t } = useI18n()
 
 const isAppAgent = computed(() => props.appAgent === true)
 
-/** 技能来源分组（过滤用）：ClawBench 自带 / 应用自带 / 我的目录 / Git / 市场 / 项目 / 其他智能体。 */
+/** 技能来源分组（过滤用）：ClawBench 自带 / 应用自带 / 我的目录 / Git / 市场 / 项目 / 其他专家。 */
 function kindOf(s: AgentSkillRow): string {
   if (s.source_kind === 'user' && s.source_label === 'self-improve') return 'builtin'
   if (s.source_kind === 'shipped') return 'builtin'

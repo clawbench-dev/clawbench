@@ -1,6 +1,6 @@
 # 知识库
 
-知识库把「文件」变成「可检索的知识」：可以建多个知识库，每个库归全局或某个项目；文件复制进数据目录后，后台解析文字、切段、建关键词索引与语义索引；面板里能搜，**智能体也能经内置 MCP 工具自己来查**（框架不再往对话里自动注入片段）。
+知识库把「文件」变成「可检索的知识」：可以建多个知识库，每个库归全局或某个项目；文件复制进数据目录后，后台解析文字、切段、建关键词索引与语义索引；面板里能搜，**专家也能经内置 MCP 工具自己来查**（框架不再往对话里自动注入片段）。
 
 它与会话搜索（RAG）是**两套独立的索引**：会话搜索回答「以前聊过什么」，知识库回答「资料里怎么写的」。两者共用切段器、中文分词和嵌入客户端，但表、索引器、检索入口完全分开——聊天搜索的结果里永远不会混进知识库内容。
 
@@ -45,15 +45,15 @@ flowchart TD
 - 归属创建后不可修改：改归属意味着整库文件在别的项目里突然可见或消失，风险大于收益。
 - 删项目时，该项目的知识库、文件、索引与磁盘副本一起删除（`service.DeleteProjectData` 调 `kb.DeleteProjectData`）。
 
-### 按智能体绑定（第三级：哪个智能体能碰哪些库）
+### 按专家绑定（第三级：哪个专家能碰哪些库）
 
-- 每个智能体记一份**知识库勾选清单**（`agents.kb_collections`，形状与 MCP / 技能的清单一样：显式勾上 / 显式取消两份名单），条目是**知识库编号**（库可以改名，存名字改一次名绑定就断）。
-- 判定只有一条（`model.CollectionPicked`）：在 `picked` 里 → 勾；在 `unpicked` 里 → 取消；两边都没写 → **勾**。最后一条是产品决定：新建一个知识库自动对所有智能体生效，不想要的逐个取消。
-- **它同时是权限，不只是提示**：内置 MCP 服务的启动命令里带 `--agent-id <智能体 id>`（`internal/mcpserver/builtin.go` 的 `builtinServerArgs`），子进程回调主进程时带 `X-ClawBench-Agent-ID` 头；`kbRequireCollectionAccess` 在原有的「项目归属」之上再加一层「这个智能体勾没勾这个库」，列表接口也按名单收窄，搜索时 `collection_ids` 为空则只搜勾上的库。
+- 每个专家记一份**知识库勾选清单**（`agents.kb_collections`，形状与 MCP / 技能的清单一样：显式勾上 / 显式取消两份名单），条目是**知识库编号**（库可以改名，存名字改一次名绑定就断）。
+- 判定只有一条（`model.CollectionPicked`）：在 `picked` 里 → 勾；在 `unpicked` 里 → 取消；两边都没写 → **勾**。最后一条是产品决定：新建一个知识库自动对所有专家生效，不想要的逐个取消。
+- **它同时是权限，不只是提示**：内置 MCP 服务的启动命令里带 `--agent-id <专家 id>`（`internal/mcpserver/builtin.go` 的 `builtinServerArgs`），子进程回调主进程时带 `X-ClawBench-Agent-ID` 头；`kbRequireCollectionAccess` 在原有的「项目归属」之上再加一层「这个专家勾没勾这个库」，列表接口也按名单收窄，搜索时 `collection_ids` 为空则只搜勾上的库。
 - **身份走启动命令而不是工具参数**：命令是平台生成的、模型改不了；工具参数模型自己能填（`clawbench_agent_id` 那种只能用来记来源，不能当权限依据）。
 - **不带身份头的请求不受这份清单限制**（浏览器、没写 `{{AGENT_ID}}` 的第三方 MCP 服务）：它们只按项目归属校验，否则知识库面板会直接不可用。
-- 第三方 MCP 服务的参数 / 环境变量里可以写 `{{AGENT_ID}}` 占位符，解析时替换成真实 id；不写 = 不带身份 = 不做智能体级限制。
-- 删库时把该编号从所有智能体的清单里摘掉（`agentstore.PruneKBCollections`），打开智能体列表时还会兜底清一次（`handler/checklist_prune.go`）——否则以后新建的库万一拿到同一个编号，旧勾选会套到新库上。
+- 第三方 MCP 服务的参数 / 环境变量里可以写 `{{AGENT_ID}}` 占位符，解析时替换成真实 id；不写 = 不带身份 = 不做专家级限制。
+- 删库时把该编号从所有专家的清单里摘掉（`agentstore.PruneKBCollections`），打开专家列表时还会兜底清一次（`handler/checklist_prune.go`）——否则以后新建的库万一拿到同一个编号，旧勾选会套到新库上。
 
 ### 面板与交互
 
@@ -71,7 +71,7 @@ flowchart TD
 - **库列表**：按名字筛选、按「最近添加 / 名称」排序。集合本身没有置顶概念（曾有的图钉只影响同分组内排序，起不到区分作用，已整体移除）。
 - **原文件状态**：列表与详情在读取时 stat 原文件，给出 `source_stale`（原文件比副本新）与 `source_missing`（原文件不在了）。这两个字段是派生的，不落库。
 - **标签**：`kb_documents.tags` 是逗号分隔的自由文本，详情里编辑、列表显示并可筛选；只改标签，不触发重建索引。
-- **引用统计**：搜索命中时按「文档 × 会话」写一行 `kb_document_usage`（同一次搜索内去重），详情显示被引用次数与最近时间。面板手动搜索（回车/按钮）与智能体经 MCP 搜索都算；面板逐字输入的防抖搜索不算（`count_usage:false`）。文档/知识库删除时统计行一并清掉。
+- **引用统计**：搜索命中时按「文档 × 会话」写一行 `kb_document_usage`（同一次搜索内去重），详情显示被引用次数与最近时间。面板手动搜索（回车/按钮）与专家经 MCP 搜索都算；面板逐字输入的防抖搜索不算（`count_usage:false`）。文档/知识库删除时统计行一并清掉。
 - **删除撤销**：删文件后的提示可点击，从 `source_path` 重新加入。恢复的是原文件的当前内容，不是删除时的副本；原文件不在则明确失败。
 - **筛选与排序**：状态（失败 / 处理中 / 仅关键词）、类型（PDF / Word / Excel / PPT / 文本）、排序（最近添加 / 名称）。超过 100 个文件先渲染一页，「显示更多」增量加载，避免 500 行同时进 DOM。
 - **轮询只取变化字段**：`/api/kb/documents/progress` 返回状态、错误、片段数等，前端按 id 原地合并，只有状态变了的行重新渲染。
@@ -140,12 +140,12 @@ flowchart TD
 - `vector_score` / `fts_score` 保留各通道原始分，便于调用方对「仅语义命中」施加相似度门槛。
 - 面板里**逐字输入走关键词**（便宜且即时），**回车走所选模式**（默认混合）。响应里的 `mode` 是实际使用的模式，界面照实显示；`total` 是本次返回条数（默认上限 10），所以文案写「前 N 条」而不是「命中 N 条」。
 
-### 智能体怎么用（MCP 工具）
+### 专家怎么用（MCP 工具）
 
-- **框架不再自动注入**：没有 `kb.auto_inject` 之类的开关，也没有任何把片段拼进 prompt 的路径（聊天、定时任务、群聊都不注入）。查不查、查几次由智能体自己决定。
+- **框架不再自动注入**：没有 `kb.auto_inject` 之类的开关，也没有任何把片段拼进 prompt 的路径（聊天、定时任务、群聊都不注入）。查不查、查几次由专家自己决定。
 - 只读工具（`internal/mcpserver/tools_search.go`）：`search_knowledge_base`、`list_kb_collections`、`list_kb_documents`。
 - 写工具（`internal/mcpserver/tools_kb_write.go`）：`create_kb_collection`、`delete_kb_collection`、`add_kb_document`、`delete_kb_document`、`reindex_kb_collection`。**全部标 `NeedsConfirm`**（`/api/mcp/tools` 的 `needsConfirm`），执行前由 `internal/confirm` 的 `confirm.Guard` 强制弹确认卡（知识库写接口已登记进 `confirmRules`）；网页上真人自己操作不弹窗。检索接口 `POST /api/kb/search` 不弹——它是只读的。
-- 引用统计：**搜索结果命中**即记一笔（`kb_document_usage`，同一次搜索里同一文档只记一次）。面板手动搜（回车/按钮）一次、智能体搜一次，各算一次；面板逐字输入的防抖搜索传 `count_usage:false` 不计。`session_id` 只有 MCP 调用方（内置智能体）会带，面板搜索留空。删除文档/知识库时对应的统计行一并清掉。
+- 引用统计：**搜索结果命中**即记一笔（`kb_document_usage`，同一次搜索里同一文档只记一次）。面板手动搜（回车/按钮）一次、专家搜一次，各算一次；面板逐字输入的防抖搜索传 `count_usage:false` 不计。`session_id` 只有 MCP 调用方（内置专家）会带，面板搜索留空。删除文档/知识库时对应的统计行一并清掉。
 - **从聊天沉淀**：助手回复的「存为知识」按钮把这条回复（`quotableMessageText`，去掉工具/思考噪声）作为一篇 Markdown 上传到指定知识库，走的是普通上传路径，因此大小限制、去重、解析、索引全部一致。入口受 `kb.enabled` 门控，只出现在已定稿的助手消息上。
 - 历史消息里可能仍带 `metadata.kbRefs`（自动注入时代的产物）；前端不再渲染它，分享快照仍会剥掉。
 
@@ -188,7 +188,7 @@ FTS 删除必须用 `INSERT INTO kb_chunks_fts(kb_chunks_fts, rowid, chunk_text_
 | POST | `/api/kb/documents/refresh?id=` | 用原文件更新（内容没变返回 `changed:false`；原文件不在返回 409） |
 | GET | `/api/kb/documents/progress?collection_id=` | 轮询状态（只返回会变化的字段） |
 | POST | `/api/kb/search` | 混合/关键词/语义搜索；语义这一路没跑成时 `vector_degraded=true`，`mode` 回落 `fts`，`vector_error` 说明原因 |
-| GET | `/api/agents/{id}/kb-collections` | 该智能体可见的知识库 + 各自勾选状态（智能体配置页「知识库」抽屉的数据源；`selected` 由服务端算） |
+| GET | `/api/agents/{id}/kb-collections` | 该专家可见的知识库 + 各自勾选状态（专家配置页「知识库」抽屉的数据源；`selected` 由服务端算） |
 | POST | `/api/kb/reindex` | 按库重建 / 仅重建语义层；无可见库时 `200` + `queued:false`（`detail:"no_collections"`），不会退化成重建全部 |
 | GET | `/api/kb/status` | 库数、文件数、片段数、已嵌入数、磁盘占用；`?scope=project` 只统计全局 + 当前项目的库 |
 

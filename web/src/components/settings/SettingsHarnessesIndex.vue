@@ -2,7 +2,7 @@
   <div class="settings-harnesses-index">
     <SettingsSearchFilter v-if="searchActive" :query="searchQuery!" @clear="$emit('clearSearch')" />
 
-    <!-- 实例列表：一行一个智能体执行器（这台机器上可运行的一套 AI）。 -->
+    <!-- 实例列表：一行一个智能体运行框架（这台机器上可运行的一套 AI）。 -->
     <SettingsCard :title="listTitle">
       <VueDraggable
         v-if="localHarnesses.length > 0"
@@ -74,7 +74,7 @@
       </div>
     </SettingsCard>
 
-    <!-- 可安装的厂商：只列「连智能体执行器行都还没有」的厂商（新机器上这里是唯一
+    <!-- 可安装的厂商：只列「连智能体运行框架行都还没有」的厂商（新机器上这里是唯一
          的安装入口）。已经有行的厂商在上面的实例列表里——扫不到 CLI 的显示
          「安装」，扫到的显示「重装/升级」，不再在这里重复一遍。 -->
     <SettingsCard
@@ -128,7 +128,7 @@
       </button>
     </div>
 
-    <!-- 新建智能体执行器：名称 + 启动命令。没有厂商可选——扫描已经给每个装了的厂商
+    <!-- 新建智能体运行框架：名称 + 启动命令。没有厂商可选——扫描已经给每个装了的厂商
          建好了一行；这里加的是你自己填命令的那种（custom-acp）。
          外壳用 BottomSheet（配置面板统一用它，宽屏自动变成居中卡片、跟随页签
          隐藏），表单字段用共享的 item-edit-form.css 原语。 -->
@@ -544,7 +544,7 @@ defineExpose({ vendorName })
   margin-left: auto;
 }
 
-/* 添加智能体执行器抽屉里的表单：BottomSheet 的 body 没有内边距，调用方自己补
+/* 添加智能体运行框架抽屉里的表单：BottomSheet 的 body 没有内边距，调用方自己补
    （惯例 var(--space-6) var(--space-7)）。字段、标签、输入框用共享的
    item-edit-form.css 原语，这里只补布局。 */
 .harnesses-add {

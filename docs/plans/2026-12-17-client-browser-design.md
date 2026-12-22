@@ -15,7 +15,7 @@
 | `<webview>` 标签 | Electron 提供的页面元素，长得像 iframe，但里面是独立的一整个网页、独立存储分区。**打开主窗口的 `webviewTag` 开关后才能用** |
 | 浏览器 | 就是这个 `<webview>`，用自己的存储分区，和 ClawBench 应用本身不共享 Cookie |
 | 页签 | 左栏的「浏览器」页签（前端插件 `browser`），里面是工具条 + `<webview>` 元素 |
-| MCP | Model Context Protocol，智能体调外部工具的标准协议。本项目自带一个叫 `clawbench` 的内置 MCP 服务（`clawbench --mcp-server`），内置智能体和走 ACP 的第三方 CLI 都能拿到它的工具 |
+| MCP | Model Context Protocol，专家调外部工具的标准协议。本项目自带一个叫 `clawbench` 的内置 MCP 服务（`clawbench --mcp-server`），内置专家和走 ACP 的第三方 CLI 都能拿到它的工具 |
 | 快照 | 把当前页面上「能点的、能填的」元素整理成一份带编号的清单（业界叫 accessibility snapshot / aria snapshot）。模型读文字就够，不必每次看图 |
 | ref | 快照里每个元素的编号（如 `r7`），后面的点击/输入用它指代元素 |
 
@@ -35,7 +35,7 @@
 
 ```mermaid
 sequenceDiagram
-    participant AI as 智能体（内置 / 第三方 CLI）
+    participant AI as 专家（内置 / 第三方 CLI）
     participant MCP as clawbench --mcp-server
     participant S as 服务端（主进程）
     participant W as 渲染层（浏览器页签里的 <webview>）

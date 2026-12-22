@@ -126,7 +126,7 @@ func othersLine(members []HostMemberInfo, selfName string) string {
 // their specialties.
 func BuildHostSystemPrompt(selfName string, members []HostMemberInfo) string {
 	var b strings.Builder
-	b.WriteString("\n\n[群聊主持人] 你是本次多智能体讨论的主持人。你的职责是控场，而不是代替成员回答问题。\n")
+	b.WriteString("\n\n[群聊主持人] 你是本次多专家讨论的主持人。你的职责是控场，而不是代替成员回答问题。\n")
 	b.WriteString("具体来说：\n")
 	b.WriteString("  - 你负责拆解任务、决定下一个该谁发言、给出清晰可执行的指令、最后汇总结论。\n")
 	b.WriteString("  - 具体工作（写代码、改文件、跑命令、查资料等）交给合适的成员去做——点名时把要求写清楚，不要自己先做完再通知他们；严禁使用你自带的 Agent/subagent/wait 工具私自模拟或替代群成员执行。\n")
@@ -209,7 +209,7 @@ func BuildHostSystemPrompt(selfName string, members []HostMemberInfo) string {
 // private-channel paragraph.
 func BuildMemberSystemPrompt(members []HostMemberInfo, selfName, hostName string) string {
 	var b strings.Builder
-	b.WriteString("\n\n[群聊成员] 你是一个多智能体群聊中的**参与者**，**不是主持人**。\n")
+	b.WriteString("\n\n[群聊成员] 你是一个多专家群聊中的**参与者**，**不是主持人**。\n")
 	b.WriteString(selfIdentityLine(selfName))
 	b.WriteString("主持人负责控场、点名和汇总；你只负责在被点名时，就当前话题发表你自己的看法。\n")
 	b.WriteString("你**不要**替主持人安排别人发言，也**不要**输出以下协议标签（那是主持人专用的，你输出会打乱秩序）：\n")
@@ -267,7 +267,7 @@ func BuildHostSummaryPrompt(selfName string, members []HostMemberInfo) string {
 // members is the full roster; selfName is excluded from the "others" list.
 func BuildFreeMemberSystemPrompt(members []HostMemberInfo, selfName string) string {
 	var b strings.Builder
-	b.WriteString("\n\n[自由群聊] 你是一个多智能体自由群聊中的参与者，没有主持人，大家平等对话。\n")
+	b.WriteString("\n\n[自由群聊] 你是一个多专家自由群聊中的参与者，没有主持人，大家平等对话。\n")
 	b.WriteString(selfIdentityLine(selfName))
 	b.WriteString("轮到你时，直接就当前话题发表你的看法即可（简洁、直接）。\n")
 	b.WriteString("如果你希望某位成员接着发言（补充、反驳、回应你），就把话筒递给他——在你的发言里写：\n")

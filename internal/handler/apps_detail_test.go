@@ -391,7 +391,7 @@ func TestServeAppDetail_CarriesAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := `{
-		"id":"with-agent","name":"带智能体","kind":"frontend",
+		"id":"with-agent","name":"带专家","kind":"frontend",
 		"agents":[{"id":"butler","name":"管家","description":"帮你干活","prompt":"help","tools":{"read":true}}]
 	}`
 	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {

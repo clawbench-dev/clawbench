@@ -221,7 +221,7 @@ func TestServeAgentSkills_UnknownAgent(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// 应用带的技能对所有智能体生效（filterByAllow 直接放行），所以智能体详情里
+// 应用带的技能对所有专家生效（filterByAllow 直接放行），所以专家详情里
 // 这一行必须是"已选中且锁定"：显示成未勾选等于告诉用户它没生效。
 func TestServeAgentSkills_AppSkillIsSelectedAndLocked(t *testing.T) {
 	defer setupAgentTestEnv(t)()

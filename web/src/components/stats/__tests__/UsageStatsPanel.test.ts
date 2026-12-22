@@ -19,8 +19,8 @@ vi.mock('@/utils/appLog', () => ({
 // race between /api/agents and /api/usage/stats).
 const mockAgents = vi.hoisted(() => ({
   value: [
-    { id: 'agent-a', name: '智能体 A', backend: 'claude' },
-    { id: 'agent-b', name: '智能体 B', backend: 'codebuddy' },
+    { id: 'agent-a', name: '专家 A', backend: 'claude' },
+    { id: 'agent-b', name: '专家 B', backend: 'codebuddy' },
   ],
 }))
 vi.mock('@/composables/useAgents', () => ({
@@ -63,12 +63,12 @@ const zhMessages = {
     scopeTitle: '统计范围',
     scopeProject: '当前项目',
     scopeAll: '所有项目',
-    agentTitle: '智能体',
-    agentAll: '全部智能体',
+    agentTitle: '专家',
+    agentAll: '全部专家',
     dimTitle: '分组方式',
     dimModel: '模型',
     dimBackend: 'AI 后端',
-    dimAgent: '智能体',
+    dimAgent: '专家',
     dimProject: '项目',
     metricTitle: '数值列',
     colInput: '输入 Tokens',
@@ -435,7 +435,7 @@ describe('UsageStatsPanel', () => {
 
     const trigger = wrapper.findAll('.stats-filter-group')[1].find('.menu-select')
     // Default state is "all agents", shown as a checked sentinel row.
-    expect(trigger.text()).toContain('全部智能体')
+    expect(trigger.text()).toContain('全部专家')
 
     const lastURL = (): URLSearchParams => {
       const url = mockApiGet.mock.calls[mockApiGet.mock.calls.length - 1][0] as string
@@ -444,20 +444,20 @@ describe('UsageStatsPanel', () => {
 
     await trigger.trigger('click')
     const rowLabels = wrapper.findAll('.menu-select-item').map(i => i.text())
-    expect(rowLabels).toEqual(expect.arrayContaining(['全部智能体', '智能体 A', '智能体 B']))
+    expect(rowLabels).toEqual(expect.arrayContaining(['全部专家', '专家 A', '专家 B']))
 
     // Picking a concrete agent replaces the "all" sentinel.
-    await wrapper.findAll('.menu-select-item').find(i => i.text() === '智能体 A')!.trigger('click')
+    await wrapper.findAll('.menu-select-item').find(i => i.text() === '专家 A')!.trigger('click')
     await flushPromises()
     expect(lastURL().getAll('agent')).toEqual(['agent-a'])
 
     // A second agent joins the filter.
-    await wrapper.findAll('.menu-select-item').find(i => i.text() === '智能体 B')!.trigger('click')
+    await wrapper.findAll('.menu-select-item').find(i => i.text() === '专家 B')!.trigger('click')
     await flushPromises()
     expect(lastURL().getAll('agent')).toEqual(['agent-a', 'agent-b'])
 
-    // 全部智能体 clears the filter entirely (no agent param = every agent).
-    await wrapper.findAll('.menu-select-item').find(i => i.text() === '全部智能体')!.trigger('click')
+    // 全部专家 clears the filter entirely (no agent param = every agent).
+    await wrapper.findAll('.menu-select-item').find(i => i.text() === '全部专家')!.trigger('click')
     await flushPromises()
     expect(lastURL().getAll('agent')).toEqual([])
   })

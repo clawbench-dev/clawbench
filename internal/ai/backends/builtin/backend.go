@@ -62,7 +62,7 @@ func init() {
 			// product rather than after the fact that it is "built in" (which
 			// describes how it is implemented, not what it is).
 			Name:      "ClawBench Agent",
-			Specialty: "内置智能体：文件读写与命令执行，工具权限可精细控制", // i18n-exempt: backend spec specialty, localized by the client
+			Specialty: "内置专家：文件读写与命令执行，工具权限可精细控制", // i18n-exempt: backend spec specialty, localized by the client
 			// No AcpCommand: this backend never spawns a process. Its transport
 			// is "in-process", and SupportsACP() stays false because
 			// acp_command is empty.
@@ -809,7 +809,7 @@ var errNoProvider = errors.New("built-in agent has no model provider")
 //
 // It is its own type rather than fmt.Errorf("%w: %s", …) on purpose: a %w wrap
 // makes the sentinel's own wording part of Error(), so users saw
-// "built-in agent has no model provider: 内置智能体还没配模型提供商…" — English
+// "built-in agent has no model provider: 内置专家还没配模型提供商…" — English
 // internal vocabulary in front of the sentence they need to read. Here Error()
 // returns ONLY the localized text, and Is() carries the identity for errors.Is.
 type noProviderError struct{ text string }

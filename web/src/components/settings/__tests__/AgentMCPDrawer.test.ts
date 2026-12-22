@@ -45,8 +45,8 @@ const i18n = createI18n({
       settings: {
         items: {
           mcpAgentSection: 'MCP 服务',
-          mcpAgentUnsupported: '该智能体不支持 MCP',
-          mcpAgentTransportUnsupported: '该智能体不支持 {transport} 型',
+          mcpAgentUnsupported: '该专家不支持 MCP',
+          mcpAgentTransportUnsupported: '该专家不支持 {transport} 型',
           mcpAgentSlowStart: '首次对话可能拿不到工具',
           mcpBuiltIn: '内置',
           mcpAgentDrawerDesc: '选择服务',
@@ -108,7 +108,7 @@ describe('AgentMCPDrawer', () => {
       { id: 'a', backend: 'some-new-agent', mcpUnsupportedBackend: true, mcpServers: {} },
       [{ name: 'x', transport: 'stdio' }],
     )
-    expect(wrapper.text()).toContain('该智能体不支持 MCP')
+    expect(wrapper.text()).toContain('该专家不支持 MCP')
     expect(wrapper.find('.cap-filter').exists()).toBe(false)
     expect(boxes(wrapper)).toHaveLength(0)
   })
@@ -194,7 +194,7 @@ describe('AgentMCPDrawer', () => {
     expect((list[1].element as HTMLInputElement).disabled).toBe(true)
     expect((list[2].element as HTMLInputElement).disabled).toBe(false)
     expect(wrapper.findAll('.cap-row--off')).toHaveLength(1)
-    expect(wrapper.text()).toContain('该智能体不支持 sse 型')
+    expect(wrapper.text()).toContain('该专家不支持 sse 型')
   })
 
   it('does not disable SSE on a backend that supports it', () => {
@@ -318,7 +318,7 @@ describe('AgentMCPDrawer', () => {
  * 源码守卫：模板里不能出现**裸的 `<template>`**（不带任何指令的那种）。
  *
  * 裸 `<template>` 会被 Vue 编译成 HTML 原生 template 元素，其内容是惰性的，
- * 浏览器里整块区域不渲染（真实故障：智能体详情页的「MCP 服务」卡片变成空白，
+ * 浏览器里整块区域不渲染（真实故障：专家详情页的「MCP 服务」卡片变成空白，
  * 单选按钮和勾选列表全消失）。而 Vue Test Utils 按组件树查找元素，照样能
  * 「找到」这些节点，所以单测全绿也发现不了。
  */

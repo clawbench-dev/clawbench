@@ -567,7 +567,7 @@ $(printf '%sClawBench %s 装好了。%s' "$GREEN" "$actual_version" "$RESET")
 ${DIM}当前终端还没加载新的 PATH，先执行下面这行（或者重开一个终端）：${RESET}
     $MANUAL_PATH_LINE
 
-${DIM}AI 智能体不在这里装。启动后打开网页，欢迎界面里每个智能体都有「安装」按钮，
+${DIM}AI 专家不在这里装。启动后打开网页，欢迎界面里每个专家都有「安装」按钮，
 点一下就在这台机器上装好（同样走国内镜像）。${RESET}
 
 ${DIM}卸载：bash install.sh --uninstall（curl | bash 时写成 bash -s -- --uninstall）${RESET}

@@ -74,7 +74,7 @@ func TestLearn_CreatesTheFirstManagedSkill(t *testing.T) {
 
 	createDir := selfimprove.ManagedScopeDir(selfimprove.ScopeProject, 1)
 	out, err := NewSelfImproveLearner().Learn(context.Background(), selfimprove.LearnSpec{
-		SystemPrompt:     "你是整理智能体",
+		SystemPrompt:     "你是整理专家",
 		Prompt:           "读这个文件",
 		WorkDir:          t.TempDir(),
 		AllowedPaths:     []string{createDir},
@@ -141,7 +141,7 @@ func TestLearn_CountsOnlySuccessfulWrites(t *testing.T) {
 
 	createDir := selfimprove.ManagedScopeDir(selfimprove.ScopeProject, 1)
 	out, err := NewSelfImproveLearner().Learn(context.Background(), selfimprove.LearnSpec{
-		SystemPrompt:     "你是整理智能体",
+		SystemPrompt:     "你是整理专家",
 		Prompt:           "读这个文件",
 		WorkDir:          t.TempDir(),
 		AllowedPaths:     []string{createDir},
@@ -201,7 +201,7 @@ func TestLearn_MaxSkillWritesCapsWrites(t *testing.T) {
 
 	createDir := selfimprove.ManagedScopeDir(selfimprove.ScopeProject, 1)
 	out, err := NewSelfImproveLearner().Learn(context.Background(), selfimprove.LearnSpec{
-		SystemPrompt:     "你是整理智能体",
+		SystemPrompt:     "你是整理专家",
 		Prompt:           "读这个文件",
 		WorkDir:          t.TempDir(),
 		AllowedPaths:     []string{createDir},

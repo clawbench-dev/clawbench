@@ -120,7 +120,7 @@ const appName = computed(() => {
   return hostApps.apps.value.find((a) => a.id === id)?.name || id
 })
 
-/** 全部候选：内置 + 全局 + 该智能体能看到的应用服务。 */
+/** 全部候选：内置 + 全局 + 该专家能看到的应用服务。 */
 const servers = computed<McpServerRow[]>(() =>
   mcpServersWithApps(
     getServerValue('mcp.servers'),

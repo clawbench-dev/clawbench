@@ -8,7 +8,7 @@ import (
 )
 
 // MCPAgentID 只在令牌校验通过时认身份头。这一条是权限的基础：单独认这个头
-// 等于让任何能发 HTTP 请求的人冒充任意智能体。
+// 等于让任何能发 HTTP 请求的人冒充任意专家。
 func TestMCPAgentID_RequiresValidToken(t *testing.T) {
 	SetMCPToken("tok-1")
 	t.Cleanup(func() { SetMCPToken("") })

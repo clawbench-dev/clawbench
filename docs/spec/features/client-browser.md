@@ -8,7 +8,7 @@
 
 ```mermaid
 sequenceDiagram
-    participant AI as 智能体
+    participant AI as 专家
     participant MCP as clawbench --mcp-server
     participant S as 服务端（internal/plugin/browser）
     participant W as 渲染层（页签里的 <webview>）

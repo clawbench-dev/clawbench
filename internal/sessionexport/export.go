@@ -74,7 +74,7 @@ type Options struct {
 	ExportedAt time.Time
 	// Speakers 是群聊会话里「成员行 id → 显示名」。群消息的 role 全是
 	// assistant，说话人记在 chat_history.agent_id 上；不解析这张表，导出的
-	// 文件里就分不清是谁在说话。普通单智能体会话的 agent_id 为空，用不上。
+	// 文件里就分不清是谁在说话。普通单专家会话的 agent_id 为空，用不上。
 	Speakers map[string]string
 	// ToolCalls 是全部消息的工具调用明细（chat_tool_calls 的行）。
 	ToolCalls []ToolCall

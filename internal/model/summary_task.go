@@ -38,7 +38,7 @@ const (
 	// 而且输出不许截断 —— 所以不给它们各配一个模型，免得用户要配两遍、还可能
 	// 配成两个不一样的。
 	SummaryTaskTranslate SummaryTask = "translate"
-	// SummaryTaskSelfImprove 自我提升：夜间把已归档 / 已删除的会话交给学习智能体
+	// SummaryTaskSelfImprove 自我提升：夜间把已归档 / 已删除的会话交给学习专家
 	// 整理成记忆与技能。这一条就是「自我提升模型」—— 整理是后台批量活，用便宜
 	// 模型就够了，所以它跟其它小模型干的活一样在这里配；没配就跟随通用辅助模型。
 	//

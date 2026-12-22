@@ -18,7 +18,7 @@ import { test, expect } from '../fixtures/prod-auth.fixture'
  *
  * 注意：副本配置里必须把 `chat.auto_continue_enabled` 设为 false。否则启动时
  * 「重启恢复」会把备份里正在跑的那一轮当成中断回合，自动续跑，派生出一个
- * 真智能体（实测会真的执行命令）。
+ * 真专家（实测会真的执行命令）。
  */
 
 // This walkthrough needs a prepared copy of the production data dir AND a

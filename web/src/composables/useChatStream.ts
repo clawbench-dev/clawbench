@@ -924,7 +924,7 @@ export function useChatStream(options: UseChatStreamOptions) {
         const contentData = payload as unknown as ContentEventData
         dispatch({ type: 'ws_content', text: contentData.content ?? '', messageId: streamMsgId, parentToolCallId: contentData.parent_tool_call_id, memberName: contentData.member_name, memberColor: contentData.member_color })
         // 边输出边朗读：把这一段增量交给宿主。重放的增量不送（见 onStreamContent）。
-        // 子智能体的旁白（parent_tool_call_id 非空）也跳过：它不是主回复，读出来
+        // 子专家的旁白（parent_tool_call_id 非空）也跳过：它不是主回复，读出来
         // 会把主线的句子切碎。
         if (onStreamContent && !isReplayingEvents.value && !contentData.parent_tool_call_id) {
           onStreamContent(contentData.content ?? '', streamMsgId)

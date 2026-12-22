@@ -47,7 +47,7 @@ func SetAppHost(rt *AppHostRuntime) {
 	// 应用声明的 MCP 服务不写进配置文件：应用目录是唯一来源，装/卸自动生效。
 	model.RegisterAppMCPServers(rt.appMCPServers)
 	// 技能过滤要知道「这个应用有没有声明 agents」：声明了，它的技能只给这些
-	// 智能体；没声明，保持对所有智能体可用。
+	// 专家；没声明，保持对所有专家可用。
 	skill.RegisterAppAgentScope(rt.appHasAgents)
 }
 
@@ -62,12 +62,12 @@ func (rt *AppHostRuntime) appHasAgents(appID string) bool {
 
 // appDirArgPlaceholder 是应用 MCP 参数里的「应用目录」占位。
 //
-// 应用带来的 stdio MCP 进程由智能体启动，工作目录是**项目**而不是应用目录；
+// 应用带来的 stdio MCP 进程由专家启动，工作目录是**项目**而不是应用目录；
 // 需要跑应用目录里的脚本时（如 go run {{APP_DIR}}/mcp/main.go），必须把
 // 绝对路径写进参数。平台在这里替换，应用清单不必知道数据目录在哪。
 const appDirArgPlaceholder = "{{APP_DIR}}"
 
-// 应用 MCP 进程由智能体启动，拿不到主进程的变量。平台在注入服务时把这两个
+// 应用 MCP 进程由专家启动，拿不到主进程的变量。平台在注入服务时把这两个
 // 路径写进 env：应用目录用于定位自己的文件，数据目录用于读 mcp-gateway.json。
 const (
 	appMCPAppDirEnv  = "CLAWBENCH_APP_DIR"
@@ -182,9 +182,9 @@ type appEntry struct {
 	// 只给名字和传输方式：command/url/env 可能带凭证，设置页不需要，也不该
 	// 把它们送到前端。
 	MCP []appMCPEntry `json:"mcp,omitempty"`
-	// Agents 是这个应用提供的智能体摘要。应用中心用它显示「提供 N 个专家」。
+	// Agents 是这个应用提供的专家摘要。应用中心用它显示「提供 N 个专家」。
 	Agents []appagents.Summary `json:"agents,omitempty"`
-	// AgentTools 是这些智能体请求的工具权限并集（fs.read / fs.write / exec），
+	// AgentTools 是这些专家请求的工具权限并集（fs.read / fs.write / exec），
 	// 让用户在装之前就能看到这个应用要什么。
 	AgentTools []string `json:"agentTools,omitempty"`
 }
@@ -821,11 +821,11 @@ func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
 	// 幂等停：没在跑、或者根本没有这个应用，都不该挡删除。
 	_, _ = appHost.Supervisor.Stop(r.Context(), id)
 
-	// 先收回这个应用的智能体，再删目录。反过来会留下「目录没了、智能体还在、
-	// 技能 / MCP 全失效」的半坏状态；而删智能体失败（有会话在跑、它正好是默认）
+	// 先收回这个应用的专家，再删目录。反过来会留下「目录没了、专家还在、
+	// 技能 / MCP 全失效」的半坏状态；而删专家失败（有会话在跑、它正好是默认）
 	// 时目录还在，用户可以处理完再删。
 	//
-	// 记下删前的 id：探测状态（失败原因 / 在飞标记 / 已问过标记）按智能体 id
+	// 记下删前的 id：探测状态（失败原因 / 在飞标记 / 已问过标记）按专家 id
 	// 挂在内存里，重装应用会拿回同一个 id，旧答案会跟着回来。
 	appAgentIDs := appOwnedAgentIDs(id)
 	if err := appagents.DeleteForApp(id); err != nil {

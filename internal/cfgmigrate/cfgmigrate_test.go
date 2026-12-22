@@ -472,7 +472,7 @@ func TestCleanRAGEnabled(t *testing.T) {
 }
 
 // kb 的四个自动注入键随「聊天自动注入」一起退休：自动注入整套已移除，
-// 知识库检索改由智能体自己调 MCP 工具完成。
+// 知识库检索改由专家自己调 MCP 工具完成。
 func TestCleanKBInjectKeys(t *testing.T) {
 	raw := map[string]any{
 		"kb": map[string]any{

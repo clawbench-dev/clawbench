@@ -1,6 +1,6 @@
 # 首次访问欢迎面板（WelcomeOverlay）
 
-当前首次访问界面是 `WelcomeOverlay`：它展示已安装的 Harness 及安装入口，不是分步设置向导。Harness 通过自动发现、一键安装或手动定义写入数据库 `harnesses` 表（扫描不再创建智能体；已扫到但没有智能体的 Harness，卡片上一点即建一个默认智能体）。
+当前首次访问界面是 `WelcomeOverlay`：它展示已安装的智能体运行框架及安装入口，不是分步设置向导。智能体运行框架通过自动发现、一键安装或手动定义写入数据库 `harnesses` 表（扫描不再创建专家；已扫到但没有专家的智能体运行框架，卡片上一点即建一个默认专家）。
 
 ## 概述
 
@@ -8,7 +8,7 @@
 
 - **触发条件**：用户首次访问（`localStorage 'clawbench_welcome_dismissed'` 未设置）或通过 `clawbench-show-welcome` 自定义事件触发（`web/src/components/settings/SettingsCategory.vue`）
 - **关闭机制**：用户点击关闭后写入 `STORAGE_KEY`，之后不再显示
-- **数据源**：实时拉取 `GET /api/backends`（全部注册后端规格）和 `GET /api/harnesses`（这台机器上的 Harness 实例：`detected` 决定卡片是不是「已扫描到」，`agentCount`/`defaultAgentId` 决定点进去是「打开对话」还是「一键创建智能体」）
+- **数据源**：实时拉取 `GET /api/backends`（全部注册后端规格）和 `GET /api/harnesses`（这台机器上的智能体运行框架实例：`detected` 决定卡片是不是「已扫描到」，`agentCount`/`defaultAgentId` 决定点进去是「打开对话」还是「一键创建专家」）
 
 ## 流程图
 
@@ -24,9 +24,9 @@ sequenceDiagram
     H-->>F: 全部注册后端规格 (含 install_cmd)
     F->>H: GET /api/harnesses
     H->>DB: 查询 harnesses 表
-    DB-->>H: Harness 实例列表（含 detected / agentCount / defaultAgentId）
+    DB-->>H: 智能体运行框架实例列表（含 detected / agentCount / defaultAgentId）
     H-->>F: harnesses 列表
-    F->>F: 渲染 Harness 卡片<br/>已扫描到的高亮 + 安装入口
+    F->>F: 渲染智能体运行框架卡片<br/>已扫描到的高亮 + 安装入口
     Note over F: 用户点 rescan
     F->>H: POST /api/harnesses/rescan
     H->>H: RefreshAgents
@@ -90,17 +90,17 @@ sequenceDiagram
 
 ### 首次会话自动探测能力
 
-ACP 智能体的模型、思考档位、模式、斜杠命令都由它自己在握手时上报，存在 `AgentCapabilityRegistry` 并落库。新装的智能体这些全是空的，所以新建会话时选择器是空的——看起来像坏了。
+ACP 专家的模型、思考档位、模式、斜杠命令都由它自己在握手时上报，存在 `AgentCapabilityRegistry` 并落库。新装的专家这些全是空的，所以新建会话时选择器是空的——看起来像坏了。
 
-- **触发条件**：`POST /api/ai/sessions`（以及项目无会话时的隐式创建）创建一个 **ACP 且能力快照为空**的智能体的会话。
+- **触发条件**：`POST /api/ai/sessions`（以及项目无会话时的隐式创建）创建一个 **ACP 且能力快照为空**的专家的会话。
 - **动作**：后台跑 `ai.ProbeACPState`——与手动刷新完全同一条路径（临时开会话、采集、删除），写回注册表后广播 `agents_updated`，前端 `loadAgents` 重新拉取即填充。
 - **判据同源**：用 `agent.ACPInitialized || ai.HasConfirmedACPModels(agent.ID)` 判断「已经问过了」。**刻意不用 `AgentCapability.HasData()`**——它把模式 / 思考档位 / 斜杠命令也算进去，一个只报了那些、从不报模型的后端会因此停止被探测，却仍然算「没有确认过模型」，正是让聊天界面一直空转的那个缺口。
 - **不阻塞、不打扰**：响应先返回；失败静默记日志。探测会真起一个进程，未登录/无网络/冷启动慢都是常见失败，而第一条消息本来就会握手补齐——为一件用户没主动要求、也做不了什么的事弹错误框是错的。
-- **按智能体单飞去重**：连续创建三个会话不会为同一个智能体起三个进程。
+- **按专家单飞去重**：连续创建三个会话不会为同一个专家起三个进程。
 
 ### 设计要点
 
-- **WelcomeOverlay 不是向导**：这一页负责「装一个 Harness → （一键）创建一个智能体 → 进对话」，不在这里放 3 步表单（3 步向导在设置 → 智能体 → 创建智能体）；见下面「Agent 创建时机」
+- **WelcomeOverlay 不是向导**：这一页负责「装一个智能体运行框架 → （一键）创建一个专家 → 进对话」，不在这里放 3 步表单（3 步向导在设置 → 专家 → 创建专家）；见下面「Agent 创建时机」
 - **接口边界**：安装命令直接包含在 `GET /api/backends` 的返回值中；`GET /api/agents` 的每个 agent 也带 `installCmd`（同一个 `backendInstallCmd` 实现，两处不会漂移），供设置页的「安装」按钮使用。以下 setup 端点不存在：
   - `GET /api/setup/status`
   - `POST /api/setup/models`
@@ -110,8 +110,8 @@ ACP 智能体的模型、思考档位、模式、斜杠命令都由它自己在�
   - `PiConfig` 类型（Agent 配置走 SQL `agents` 表）
   - `auth.json` / `models.json` 文件
   - 内嵌 Pi 二进制检测
-- **Agent 创建时机**：扫描只建 Harness、不再创建智能体。当前 Agent 创建的路径是：
-  1. Harness 页（或欢迎面板）的「创建智能体」：`POST /api/agents {harness_id, name}`，全默认值
-  2. 创建智能体向导：选 Harness → 起名 → 高级项（`POST /api/agents` + 之后的 PATCH）
-  3. 内置的 ClawBench Agent：`spec.Builtin` 的厂商每次启动都确保有智能体行（`ensureBuiltinAgents`），三条后台路径按 id 找它
-  4. 安装厂商 CLI（`POST /api/backends/{id}/install`）只触发 `rescan`，扫出 Harness，不建智能体
+- **Agent 创建时机**：扫描只建智能体运行框架、不再创建专家。当前 Agent 创建的路径是：
+  1. 智能体运行框架页（或欢迎面板）的「创建专家」：`POST /api/agents {harness_id, name}`，全默认值
+  2. 创建专家向导：选智能体运行框架 → 起名 → 高级项（`POST /api/agents` + 之后的 PATCH）
+  3. 内置的 ClawBench Agent：`spec.Builtin` 的厂商每次启动都确保有专家行（`ensureBuiltinAgents`），三条后台路径按 id 找它
+  4. 安装厂商 CLI（`POST /api/backends/{id}/install`）只触发 `rescan`，扫出智能体运行框架，不建专家

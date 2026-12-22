@@ -98,7 +98,7 @@ describe('useAgentQRLogin', () => {
   })
 
   it('surfaces the server error instead of pretending to wait', async () => {
-    postMock.mockRejectedValue(new Error('该智能体不支持站内扫码登录'))
+    postMock.mockRejectedValue(new Error('该专家不支持站内扫码登录'))
 
     const wrapper = mountHost()
     await (wrapper.vm as unknown as { start: () => Promise<void> }).start()

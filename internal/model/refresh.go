@@ -213,7 +213,7 @@ func syncThinkingEffortLevels(db dbutil.Writer) {
 // infrastructure fields (acp_command) on the vendor's existing harness rows.
 //
 // It no longer creates AGENTS: scanning only records what AI is on this machine.
-// Creating an agent is an explicit user action (the Harness page's "创建智能体"
+// Creating an agent is an explicit user action (the 智能体运行框架 page's "创建专家"
 // button, or the creation wizard).
 //
 // Returns the set of present vendors and the IDs of inserted harnesses.

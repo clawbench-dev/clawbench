@@ -105,7 +105,7 @@ usage_update / metadata / usage_update / done`，正文 `OMP-ACP-OK`，无 error
 实测 `set_config_option(model="custom-local:deepseek-v4.1-flash")` 直接回
 `-32603 Unknown ACP model`，回合继续用 OMP 自己的默认模型，于是 401。
 
-正确做法是给每个智能体一个私有 agent 目录（`PI_CODING_AGENT_DIR`），在里面写
+正确做法是给每个专家一个私有 agent 目录（`PI_CODING_AGENT_DIR`），在里面写
 `models.json` 声明 provider 与模型；目录里其它文件（`agent.db` 登录态、`sessions`）
 由 ClawBench 软链回 `~/.omp/agent`。实测该文件生效后
 `omp -p ... --model clawbench/deepseek-v4.1-flash` 正常返回。

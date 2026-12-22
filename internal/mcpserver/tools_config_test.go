@@ -65,7 +65,7 @@ func newConfigToolEnv(t *testing.T, cfg map[string]any, agents []map[string]any)
 		case r.URL.Path == "/api/apps" && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string]any{"apps": env.apps})
 		case r.URL.Path == "/api/agents" && r.Method == http.MethodPatch:
-			// 修改智能体只有这一个端点，id 在 body 里；路径必须是精确的
+			// 修改专家只有这一个端点，id 在 body 里；路径必须是精确的
 			// /api/agents，写错成 /api/agents/{id} 时下面的 default 分支会 404。
 			var body map[string]any
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
@@ -477,7 +477,7 @@ func TestUpdateMCPServersFailsBeforeWriteOnGetError(t *testing.T) {
 	require.Zero(t, patches, "GET 失败时绝不能发 PATCH")
 }
 
-// ── 智能体策略 ───────────────────────────────────────────────────
+// ── 专家策略 ───────────────────────────────────────────────────
 
 func sampleAgents() []map[string]any {
 	return []map[string]any{
@@ -514,7 +514,7 @@ func TestGetAgentMCPPolicyBuiltinUnpicked(t *testing.T) {
 	require.Equal(t, []any{"clawbench"}, out["policy"].(map[string]any)["unpicked"])
 }
 
-// 应用自带的智能体不再是特例：它也默认含内置服务，跟普通智能体一样。
+// 应用自带的专家不再是特例：它也默认含内置服务，跟普通专家一样。
 func TestGetAgentMCPPolicyAppAgentHasBuiltinToo(t *testing.T) {
 	agents := sampleAgents()
 	agents[0]["sourceApp"] = "todo-app"
@@ -530,7 +530,7 @@ func TestGetAgentMCPPolicyUnknownAgent(t *testing.T) {
 	_, res := callConfigTool(t, env.gw, "get_agent_mcp_policy", map[string]any{"agent_id": "nope"})
 	require.True(t, res.IsError)
 	body, _ := json.Marshal(res.Content)
-	require.Contains(t, string(body), "找不到智能体")
+	require.Contains(t, string(body), "找不到专家")
 	require.Contains(t, string(body), "list_agents")
 }
 

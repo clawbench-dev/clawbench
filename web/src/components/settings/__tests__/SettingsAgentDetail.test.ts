@@ -1449,7 +1449,7 @@ describe('SettingsAgentDetail', () => {
     // conflict on the protocol, why the provider is invalid, or that the
     // summary model already uses it. "Save failed" hides all of it.
     mockApiPatch.mockRejectedValue(
-      new Error('openai 提供商不能用于只读 anthropic 协议的后端（冲突智能体：A、B）'),
+      new Error('openai 提供商不能用于只读 anthropic 协议的后端（冲突专家：A、B）'),
     )
     const wrapper = mountDetail({ providerProtocols: ['anthropic'] })
 
@@ -1460,7 +1460,7 @@ describe('SettingsAgentDetail', () => {
       expect.objectContaining({ id: 'test-agent', provider_id: 5 }),
     )
     expect(mockToastShow).toHaveBeenCalledWith(
-      'openai 提供商不能用于只读 anthropic 协议的后端（冲突智能体：A、B）',
+      'openai 提供商不能用于只读 anthropic 协议的后端（冲突专家：A、B）',
       expect.objectContaining({ type: 'error' }),
     )
   })

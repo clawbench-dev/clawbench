@@ -68,7 +68,7 @@ func TestSelfImproveModelOverride_FallsBackToGeneral(t *testing.T) {
 	assert.Equal(t, "p4:general-model", selfImproveModelOverride())
 }
 
-// 一个模型都没配时不编造一个：空串让调用方落回内置智能体自己的模型，
+// 一个模型都没配时不编造一个：空串让调用方落回内置专家自己的模型，
 // 而不是悄悄指向某个用户没选过的端点。
 func TestSelfImproveModelOverride_NoHelperModelIsEmpty(t *testing.T) {
 	withHelperProviders(t)
@@ -91,8 +91,8 @@ func TestSelfImproveModelOverride_UsesProviderDefaultModel(t *testing.T) {
 	assert.Equal(t, "p7:cheap-model", selfImproveModelOverride())
 }
 
-// 场景指着自己的提供商，所以内置智能体没绑提供商时也能跑 —— 否则用户把模型
-// 配在辅助模型页、却因为内置智能体没绑提供商而跑不起来。
+// 场景指着自己的提供商，所以内置专家没绑提供商时也能跑 —— 否则用户把模型
+// 配在辅助模型页、却因为内置专家没绑提供商而跑不起来。
 func TestBuiltinAgentForModel_ScopedOverrideNeedsNoAgentBinding(t *testing.T) {
 	testfixtures.WithAgentMap(t)
 	model.Agents[builtintask.BuiltinAgentID] = &model.Agent{ID: builtintask.BuiltinAgentID, Name: "ClawBench Agent", Backend: builtintask.BuiltinAgentID}

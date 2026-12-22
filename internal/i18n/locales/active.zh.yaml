@@ -17,8 +17,8 @@ GroupRunning: 群聊正在执行本轮讨论，请等结束后再试
 SessionRunning: 该会话正在生成回复，请等结束后再试
 MoveTargetInvalid: 目标工作区不存在或不可用，请刷新列表后重试
 MoveNotAllowed: 该会话不能移动到其他工作区（任务会话或群成员行）
-MoveMembersUnavailable: '这些成员在新工作区不可用：{{.Members}}。请先把对应智能体设为「所有工作区可用」，或把它们移出群聊后再试'
-MoveAgentUnavailable: '该会话使用的智能体「{{.Agent}}」在新工作区不可用。请先把它设为「所有工作区可用」，或给会话换一个智能体后再试'
+MoveMembersUnavailable: '这些成员在新工作区不可用：{{.Members}}。请先把对应专家设为「所有工作区可用」，或把它们移出群聊后再试'
+MoveAgentUnavailable: '该会话使用的专家「{{.Agent}}」在新工作区不可用。请先把它设为「所有工作区可用」，或给会话换一个专家后再试'
 GroupMemberCompacting: 该成员正在压缩上下文
 GroupMemberNotFound: 该群中没有这个成员
 CompactNeedsACP: 该成员未使用 ACP 传输，没有压缩命令
@@ -43,14 +43,14 @@ SynthesizeFailed: 语音合成失败，请稍后重试
 # still localized (the voice should read the user's language).
 TTSPreviewDefaultSample: 您好，这是一段语音合成测试
 TTSSpeakerSaysPrefix: "{{.Name}}说："
-BackendCreateFailed: "创建 Harness 失败: {{.Error}}"
+BackendCreateFailed: "创建智能体运行框架失败: {{.Error}}"
 StreamStartFailed: "启动流式输出失败: {{.Error}}"
-# 内置智能体没配模型提供商时，警告里显示的提示。两步都写清楚了：全新安装时提供
+# 内置专家没配模型提供商时，警告里显示的提示。两步都写清楚了：全新安装时提供
 # 商列表是空的，只说「选一个提供商」会让人对着空列表找。
 # 末尾那句指向消息顶部的头像：那条路由 ChatMessageItem 的 msg-speaker-btn 提供，
-# 点一下直接落到这个智能体的配置页，省掉用户在设置里翻两级。
-BuiltinNoProvider: "内置智能体还没配模型提供商，这条消息没有可以发送的地址。请在「设置 → 模型 → 模型提供商」里添加一个提供商（填端点和 API 密钥），再到「设置 → 智能体 → 这个智能体 → 模型提供商」选中它。也可以直接点这条消息顶部的智能体头像，一步打开它的配置界面"
-BuiltinNoModel: "内置智能体已经配了提供商，但还没选模型。请在「设置 → 智能体 → 这个智能体 → 模型」里选一个"
+# 点一下直接落到这个专家的配置页，省掉用户在设置里翻两级。
+BuiltinNoProvider: "内置专家还没配模型提供商，这条消息没有可以发送的地址。请在「设置 → 模型 → 模型提供商」里添加一个提供商（填端点和 API 密钥），再到「设置 → 专家 → 这个专家 → 模型提供商」选中它。也可以直接点这条消息顶部的专家头像，一步打开它的配置界面"
+BuiltinNoModel: "内置专家已经配了提供商，但还没选模型。请在「设置 → 专家 → 这个专家 → 模型」里选一个"
 MethodNotAllowed: 方法不允许
 TokenRequired: 缺少 token
 LiveShareAlreadyPublishing: 已有发布端在共享这个房间
@@ -115,7 +115,7 @@ NoUserMessagesToSummarize: 没有可总结的用户消息
 GenerateTitleFailed: 生成标题失败
 TagNameRequired: 标签名为必填项
 TagDeleteFailed: 删除标签失败（该标签可能属于其他项目，或已不存在）
-NoAgentsAvailable: 没有可用的智能体
+NoAgentsAvailable: 没有可用的专家
 MessageOrFilesRequired: 消息或文件为必填项
 TextRequired: 文本为必填项
 ThinkIdAndMessageIdRequired: 缺少 think_id 或 message_id
@@ -165,7 +165,7 @@ InvalidPortInQuery: 查询中的端口号无效
 PortAlreadyRegistered: 该本地端口已被另一条映射占用
 TaskIdRequired: 任务ID为必填项
 TaskNotFound: 任务未找到
-TaskFieldsRequired: 名称、cron表达式、智能体ID和提示词为必填项
+TaskFieldsRequired: 名称、cron表达式、专家ID和提示词为必填项
 TaskEventTypesInvalid: 按事件触发时至少需订阅一个有效事件类型
 TaskCronRequired: 任务需提供 cron 表达式
 TaskScriptTimeoutInvalid: 脚本超时时间不能为负数
@@ -178,19 +178,19 @@ DirectoryNameRequired: 目录名称为必填项
 InvalidIndex: 无效的索引
 InvalidMessageId: 无效的消息 ID
 JobNotFound: 任务未找到
-AgentNotFound: 智能体未找到
+AgentNotFound: 专家未找到
 InvalidModelForAgent: 无效的模型
 InvalidThinkingEffort: 无效的思考深度级别
 InvalidModeForAgent: 无效的模式
 InvalidConfigOption: 无效的配置项
-AgentNameTaken: 已存在同名智能体
+AgentNameTaken: 已存在同名专家
 AgentNameReserved: 该名称与群聊用户称谓冲突
-HarnessNameTaken: 已存在同名 Harness
-UserNicknameTaken: 该称谓已被某个智能体使用
+HarnessNameTaken: 已存在同名智能体运行框架
+UserNicknameTaken: 该称谓已被某个专家使用
 InvalidUserNickname: 称谓无效（1-32 个字符，且不能包含引号、尖括号、逗号或控制字符）
 InvalidUserProfile: 身份介绍过长（最多 {{.Max}} 个字符）
 InvalidMeetingAttendeeName: 参会称呼无效（最多 {{.Max}} 个字符，且不能包含换行等控制字符）
-InvalidAgentName: 无效的智能体名称
+InvalidAgentName: 无效的专家名称
 InvalidAcpCommand: ACP 启动命令无效（不能为空，且长度不超过 4096 字节）
 AcpCommandManagedByDiscovery: 内置后端的 ACP 命令由自动发现管理，不能手动修改
 InvalidAgentSpecialty: 无效的描述
@@ -198,36 +198,36 @@ InvalidAgentAvatar: 无效的头像图片
 InvalidSystemPrompt: 系统提示过长
 SystemPromptOverride: 系统提示包含不安全的覆盖指令
 InvalidSortOrder: 无效的排序值
-AgentHasRunningSessions: 该智能体有会话正在运行，请先停止后再删除
-AgentDisabled: 该智能体已被禁用
-CannotDisableDefaultAgent: 默认智能体不能被禁用
-CannotDeleteDefaultAgent: 默认智能体不能被删除
-AgentNotInProject: 该智能体仅在其所属项目中可用
-CannotScopeDefaultAgent: 默认智能体不能仅限当前项目
+AgentHasRunningSessions: 该专家有会话正在运行，请先停止后再删除
+AgentDisabled: 该专家已被禁用
+CannotDisableDefaultAgent: 默认专家不能被禁用
+CannotDeleteDefaultAgent: 默认专家不能被删除
+AgentNotInProject: 该专家仅在其所属项目中可用
+CannotScopeDefaultAgent: 默认专家不能仅限当前项目
 ProviderNotFound: 模型提供商未找到
 ProviderNameTaken: 已存在同名模型提供商
-ProviderInUse: 该模型提供商仍被智能体引用，请先解除引用
+ProviderInUse: 该模型提供商仍被专家引用，请先解除引用
 ProviderUsedBySummary: 该模型提供商正被通用辅助模型使用，请先在「辅助模型」里改选其他提供商
 ProviderInvalid: 模型提供商配置无效：{{.Reason}}
-ProviderUnsupported: 智能体 {{.Backend}} 不支持 {{.Protocol}} 协议的模型提供商
-ProviderProtocolConflict: 以下智能体不支持该协议：{{.Agents}}
-ProviderConfigConflict: 智能体 {{.Agents}} 已绑定其他提供商；该后端共用一份全局配置文件，只能绑定一个
-ProviderConfigConsentRequired: 该智能体需要修改配置文件才能生效：{{.Files}}。请确认后重试
-ProviderModelsRequired: 智能体 {{.Agents}} 绑定的这个后端必须列出至少一个模型，不能清空模型清单
+ProviderUnsupported: 专家 {{.Backend}} 不支持 {{.Protocol}} 协议的模型提供商
+ProviderProtocolConflict: 以下专家不支持该协议：{{.Agents}}
+ProviderConfigConflict: 专家 {{.Agents}} 已绑定其他提供商；该后端共用一份全局配置文件，只能绑定一个
+ProviderConfigConsentRequired: 该专家需要修改配置文件才能生效：{{.Files}}。请确认后重试
+ProviderModelsRequired: 专家 {{.Agents}} 绑定的这个后端必须列出至少一个模型，不能清空模型清单
 InvalidSHA: 无效的提交SHA格式
 CommitNotFound: 提交不存在或已被删除
 InvalidBranchName: 无效的分支名
 UnknownBranch: 该分支不存在或已被删除
-ModelDiscoveryNotSupported: 该智能体不支持模型自动发现
+ModelDiscoveryNotSupported: 该专家不支持模型自动发现
 ModelDiscoveryFailed: 模型发现未返回结果
 ModelSwitchFailed: 切换模型失败
 ModelSwitchFailedDetail: 切换模型失败：{{.Detail}}
 CLINotFound: 未找到CLI工具，请先安装
 # 一键安装（POST /api/backends/{id}/install）。三类失败要给三种不同的话：
 # 没有可执行命令、缺 Node 运行时、命令自己失败（后者必须带上输出尾巴）。
-BackendNotFound: 未找到该智能体后端
-QRLoginUnavailable: 该智能体不支持站内扫码登录，请在服务器终端执行登录命令
-InstallCommandUnavailable: 该智能体没有内置的安装命令，请按官方文档手动安装
+BackendNotFound: 未找到该专家后端
+QRLoginUnavailable: 该专家不支持站内扫码登录，请在服务器终端执行登录命令
+InstallCommandUnavailable: 该专家没有内置的安装命令，请按官方文档手动安装
 NodeRuntimeMissing: 未检测到 {{.Tool}}，自动安装 Node.js 也失败了：{{.Error}}。请检查服务器网络后重试；也可以手动安装 Node.js 20 及以上，或跑一键安装脚本：https://clawbench.pages.dev/install.sh
 AgentInstallBusy: 已有一个安装任务正在运行，请等它结束再试
 AgentInstallFailed: 安装失败：{{.Output}}
@@ -281,7 +281,7 @@ PushReplyHintQueueNoRow: 直接回复这条消息就能接着聊（会排进队�
 PushSessionServiceUnavailableCommand: 会话服务不可用，请稍后再试。
 PushSessionUnavailableCommand: 会话不可用，请发送 /ls 重新选择。
 PushSessionServiceUnavailable: 会话服务不可用，文件未发送。
-# HTTP 503（model.ErrorResponse.Error）：后端服务/智能体无法连接时的兜底文案。
+# HTTP 503（model.ErrorResponse.Error）：后端服务/专家无法连接时的兜底文案。
 ServiceUnavailable: 服务不可用
 PushSessionUnavailable: 会话不可用，文件未发送。
 PushSendFileFailed: '发送文件失败：'
@@ -317,7 +317,7 @@ PushModelUnknown: 没找到「{{.Value}}」，可选 1–{{.Count}}。发送 `/m
 PushModelListFailed: 暂时取不到模型列表，请稍后再试。
 PushModelSwitchFailed: '切换模型失败：'
 PushModelSelected: 已切换会话「{{.Session}}」的模型为「{{.Model}}」，下一条消息起生效。
-PushNoModelsAvailable: '{{.Label}} 当前没有可选的模型。请在 ClawBench 里为该智能体的模型提供商配置模型后重试。'
+PushNoModelsAvailable: '{{.Label}} 当前没有可选的模型。请在 ClawBench 里为该专家的模型提供商配置模型后重试。'
 PushCommandUnsupportedHere: 这里还不支持 `{{.Command}}` 命令。
 PushPickNoList: 还没有会话列表。发送 `/ls` 查看。
 PushInvalidPick: 无法识别「{{.Value}}」。发送 `/ls` 查看列表，再回复序号。
@@ -367,7 +367,7 @@ PushNewNoProjects: （暂无项目）
 PushNewProjectNotFound: 未找到该项目（只支持完整路径或列表序号）。发送 `/new` 查看项目列表。
 PushNewProjectOutOfRange: 项目序号超出范围（共 {{.Count}} 个）。发送 `/new` 查看列表。
 PushNewProjectMissingDir: '⚠️ 该项目的目录已不存在，会话已创建但可能无法执行。'
-PushNewNoAgent: 该项目下没有可用的智能体。
+PushNewNoAgent: 该项目下没有可用的专家。
 PushNewListFailed: 获取项目列表失败，请稍后重试。
 PushNewCreateFailed: 创建会话失败，请稍后重试。
 PushStopFailed: 停止会话失败，请稍后重试。
@@ -403,12 +403,12 @@ PushSetupNoPermission: 当前账号或组织没有创建机器人的权限。请
 PushSetupOrgRestricted: 当前组织限制了创建应用/机器人。请先在手机钉钉创建或切换到新组织（建组织需本人完成，程序无法代做），再重新扫码。
 PushSetupReasonHint: （钉钉提示：{{.Reason}}）
 NotFound: 未找到
-ACPSessionNotFound: 该会话在智能体端已不存在
+ACPSessionNotFound: 该会话在专家端已不存在
 ForkPrefix: "🔀 "
 InvalidForkPoint: 无效的分叉点 — 消息不存在、非用户或助手消息、或仍在流式传输
 InvalidRewindPoint: 无效的回溯点 — 消息不存在、非助手消息、或仍在流式传输
 NothingToRewind: 没有可回溯的内容 — 这是会话中的最后一条消息
-InvalidAgentID: 无效的智能体 ID
+InvalidAgentID: 无效的专家 ID
 Session: 会话
 SearchQueryRequired: 请输入搜索关键词
 InvalidRegex: '正则表达式无效：{{.Error}}'
@@ -419,19 +419,19 @@ RAGResetInProgress: 已有重建任务在执行
 RAGSegmenterUnavailable: "已拒绝重建：分词器不可用。此时重建会把已正确分词的文本替换为未切分文本，导致中文搜索失效 — 请重启服务后重试。"
 AutoContinue: 继续
 # 异常终止自动续接时唯一落库的一行（role='system' 提示）。这句是给用户看的：
-# 说明发生了什么、系统做了什么；它**不是**发给智能体的指令（指令是
+# 说明发生了什么、系统做了什么；它**不是**发给专家的指令（指令是
 # AutoContinue，只注入不落库）。
-AutoContinueNotice: '智能体执行异常中断，已自动续接。'
+AutoContinueNotice: '专家执行异常中断，已自动续接。'
 # 服务重启后恢复被打断会话时唯一落库的一行（role='system' 提示）。这句是
-# 给用户看的：说明发生了什么、系统做了什么；它**不是**发给智能体的指令
+# 给用户看的：说明发生了什么、系统做了什么；它**不是**发给专家的指令
 # （指令是 RestartResumePrompt，只注入不落库）。
-RestartResume: '会话已因服务重启而中断，现已恢复，并已通知智能体继续执行。'
+RestartResume: '会话已因服务重启而中断，现已恢复，并已通知专家继续执行。'
 # 注入恢复轮次的指令。命令式、对模型说、**永不落库也永不展示给用户**
 # （与上面的 RestartResume 不同）。
 RestartResumeInstruction: '本会话因服务重启而中断，任务尚未完成。请重新评估当前状态，从中断处继续。'
 ACPSessionRecoveredNew: ACP 会话无法恢复，已开启新会话（原有对话上下文已丢失）。
-ACPAuthRequired: '智能体尚未登录。请在终端执行一次 `{{.Command}}`，然后重试。'
-ACPAuthRequiredGeneric: '智能体尚未登录：请先在终端用它的 CLI 登录一次，然后重试。'
+ACPAuthRequired: '专家尚未登录。请在终端执行一次 `{{.Command}}`，然后重试。'
+ACPAuthRequiredGeneric: '专家尚未登录：请先在终端用它的 CLI 登录一次，然后重试。'
 GroupYourTurn: 轮到用户发言
 GroupDiscussionLimitReached: 成员间讨论次数达到上限
 GroupCruiseConfirming: '自动巡航：系统正在向成员确认任务完成情况'
@@ -440,13 +440,13 @@ GroupCruiseSatisfied: '自动巡航：任务已确认完成，共 {{.Rounds}} �
 CruiseConfirming: '自动巡航：正在确认任务完成情况'
 CruiseSatisfied: '自动巡航：任务已确认完成，共 {{.Rounds}} 轮'
 CruiseMaxRounds: '自动巡航：已达确认轮数上限'
-# 内置智能体一轮用完步数预算时的系统行。写入时按当前语言本地化并持久化，
+# 内置专家一轮用完步数预算时的系统行。写入时按当前语言本地化并持久化，
 # 与巡航的系统行同一类。
-BuiltinMaxRoundsNotice: '本轮已达到 {{.Rounds}} 轮模型往返上限，智能体已提前收尾。回复「继续」可接着做。'
-BuiltinMaxToolCallsNotice: '本轮已达到 {{.ToolCalls}} 次工具调用上限，智能体已提前收尾。回复「继续」可接着做。'
+BuiltinMaxRoundsNotice: '本轮已达到 {{.Rounds}} 轮模型往返上限，专家已提前收尾。回复「继续」可接着做。'
+BuiltinMaxToolCallsNotice: '本轮已达到 {{.ToolCalls}} 次工具调用上限，专家已提前收尾。回复「继续」可接着做。'
 BuiltinTruncatedNotice: '这条回复达到模型单次输出上限，内容可能不完整。回复「继续」可以让它接着写。'
 BuiltinOutputLimitNotice: '这轮回复连续多次达到模型的单次输出上限，工具调用没有执行。请把任务拆小一些重试，比如一次只派一个子任务。'
-# 内置智能体压缩上下文后的系统行。与上面的预算提示同一类：写入时按当前语言
+# 内置专家压缩上下文后的系统行。与上面的预算提示同一类：写入时按当前语言
 # 本地化并持久化。有窗口时带上「现在满了多少」——只说他被压缩了，用户分不清
 # 「它忘了」和「它总结了」。
 BuiltinCompactedNotice: '为适应上下文窗口，早先的对话已压缩为摘要（折叠了 {{.Dropped}} 条消息；当前上下文约占 {{.Pct}}%）。'
@@ -464,10 +464,10 @@ GroupHostChanged: '{{.Name}} 成为了主持人'
 GroupMemberCompactionStarted: '{{.Name}} 正在压缩上下文…'
 GroupMemberCompactionDone: '{{.Name}} 已压缩上下文（{{.Before}} → {{.After}}）'
 GroupMemberCompactionFailed: '{{.Name}} 的上下文压缩失败'
-# 智能体被删除后，它名下的会话/群成员转交给默认智能体。同样是「写入时」本地化。
-AgentTakeoverSessionNotice: '智能体「{{.Old}}」已删除，本会话由「{{.New}}」接管；此前的对话已作为背景重新注入。'
-AgentTakeoverSessionNoticeResumed: '智能体「{{.Old}}」已删除，本会话由「{{.New}}」接管；原生会话已沿用。'
-AgentTakeoverGroupNotice: '成员「{{.Member}}」的智能体已删除，现由「{{.New}}」驱动。'
+# 专家被删除后，它名下的会话/群成员转交给默认专家。同样是「写入时」本地化。
+AgentTakeoverSessionNotice: '专家「{{.Old}}」已删除，本会话由「{{.New}}」接管；此前的对话已作为背景重新注入。'
+AgentTakeoverSessionNoticeResumed: '专家「{{.Old}}」已删除，本会话由「{{.New}}」接管；原生会话已沿用。'
+AgentTakeoverGroupNotice: '成员「{{.Member}}」的专家已删除，现由「{{.New}}」驱动。'
 GroupMemberUnknown: 成员
 GroupUnknownMention: '{{.Speaker}} @ 了一个不存在的成员：{{.Names}}（已忽略）'
 GroupMemberListSeparator: 、
@@ -596,8 +596,8 @@ UsageMeterPeriodNotNumber: 周期长度必须是数字
 UsageMeterMetricInvalid: 统计口径必须是 tokens、credit 或 cost 之一
 UsageMeterMetricNotString: 统计口径必须是 tokens、credit 或 cost 之一
 UsageMeterCycleModeInvalid: 周期类型必须是 fixed（固定天数）或 monthly（自然月）
-UsageMeterAgentsInvalid: 智能体范围必须是非空的智能体 ID 列表
-UsageMeterAgentsTooMany: 智能体范围最多 {{.Max}} 个
+UsageMeterAgentsInvalid: 专家范围必须是非空的专家 ID 列表
+UsageMeterAgentsTooMany: 专家范围最多 {{.Max}} 个
 # 技能设置（PATCH /api/config 的 skills.*）校验失败文案。字段路径在 detail.field 中下发。
 SkillDirEmpty: 技能目录不能为空
 SkillDirNotAbsolute: 技能目录必须填完整路径，如 /home/me/skills

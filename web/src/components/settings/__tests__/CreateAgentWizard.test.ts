@@ -11,19 +11,19 @@ const i18n = createI18n({
     zh: {
       settings: {
         items: {
-          createAgentTitle: '创建智能体',
-          createAgentStepHarness: '选 Harness',
+          createAgentTitle: '创建专家',
+          createAgentStepHarness: '选智能体运行框架',
           createAgentStepName: '起名',
           createAgentStepAdvanced: '高级项',
           createAgentName: '名称',
-          createAgentNamePlaceholder: '给智能体起个名字',
+          createAgentNamePlaceholder: '给专家起个名字',
           createAgentSpecialty: '专长',
           createAgentSpecialtyPlaceholder: '例如：代码编写与推理',
           createAgentBack: '上一步',
           createAgentNext: '下一步',
           createAgentSkip: '跳过',
           createAgentCreate: '创建',
-          createAgentAdvancedHint: '创建后可以在这个智能体的详情页里继续配置：',
+          createAgentAdvancedHint: '创建后可以在这个专家的详情页里继续配置：',
           createAgentAdvancedSkills: '技能',
           createAgentAdvancedMcp: '连接器',
           createAgentAdvancedKb: '知识库',
@@ -34,13 +34,13 @@ const i18n = createI18n({
           kbAgentCount: '已启用 {selected} / {total} 个知识库',
           agentToolPolicyCount: '已授权 {count} 项工具',
           agentCapabilityMcpUnsupported: '该后端不支持',
-          createAgentFailed: '创建智能体失败',
+          createAgentFailed: '创建专家失败',
           harnessDetected: '已扫描到',
           harnessNotDetected: '未找到 CLI',
-          harnessNoHarnesses: '还没有 Harness。',
-          agentCopyNameTaken: '已存在同名智能体',
+          harnessNoHarnesses: '还没有智能体运行框架。',
+          agentCopyNameTaken: '已存在同名专家',
           agentNameReserved: '该名称与群聊用户称谓冲突',
-          agentCreateAcpInvalidName: '智能体名称无效',
+          agentCreateAcpInvalidName: '专家名称无效',
         },
       },
     },
@@ -170,7 +170,7 @@ describe('CreateAgentWizard', () => {
     const wrapper = mountWizard()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('1. 选 Harness')
+    expect(wrapper.text()).toContain('1. 选智能体运行框架')
     const next = wrapper.find('[data-action="wizard-next"]')
     expect(next.attributes('disabled')).toBeDefined()
 
@@ -237,7 +237,7 @@ describe('CreateAgentWizard', () => {
     // The agent is created on entering step 3, so the refusal must keep the
     // user on step 2 with the reason rather than moving on.
     expect(wrapper.emitted('created')).toBeUndefined()
-    expect(wrapper.text()).toContain('已存在同名智能体')
+    expect(wrapper.text()).toContain('已存在同名专家')
     expect(wrapper.find('[data-field="name"]').exists()).toBe(true)
   })
 

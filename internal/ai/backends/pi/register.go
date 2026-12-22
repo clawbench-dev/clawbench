@@ -25,7 +25,7 @@ func init() {
 		ID: "pi",
 		Spec: model.BackendSpec{
 			LoginHint: "运行 pi，在 TUI 里 /login",
-			ID:        "pi", Backend: "pi", DefaultCmd: "pi", Name: "Pi", Specialty: "极简编程智能体",
+			ID:        "pi", Backend: "pi", DefaultCmd: "pi", Name: "Pi", Specialty: "极简编程专家",
 			ThinkingEffortLevels: []string{"off", "minimal", "low", "medium", "high", "xhigh"},
 			// ACP via the upstream pi-acp bridge. Pi was previously CLI-only
 			// because the adapter originally used (@touchtechclub/pi-acp) stopped

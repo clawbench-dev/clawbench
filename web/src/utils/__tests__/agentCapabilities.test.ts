@@ -74,14 +74,14 @@ describe('agentCapabilities', () => {
   })
 
   it('never lists another app\'s servers for an app agent', () => {
-    // 后端 appAgentServers 只给应用智能体自己应用的 MCP 服务；老应用（没声明
+    // 后端 appAgentServers 只给应用专家自己应用的 MCP 服务；老应用（没声明
     // agents）的服务对它也无效，列出来就是个永远不生效的勾选框。
     const mine = { id: 'todo', mcp: [{ name: 'todo-api', transport: 'stdio' }], agents: [{}] }
     const legacy = { id: 'old', mcp: [{ name: 'old-api', transport: 'http' }] }
     const names = mcpServersWithApps([], [mine, legacy], 'todo').map((s) => s.name)
     expect(names).toContain('todo-api')
     expect(names).not.toContain('old-api')
-    // 普通智能体仍然能拿到老应用的服务（它是全局的）。
+    // 普通专家仍然能拿到老应用的服务（它是全局的）。
     expect(mcpServersWithApps([], [mine, legacy]).map((s) => s.name)).toContain('old-api')
   })
 

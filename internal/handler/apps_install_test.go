@@ -214,7 +214,7 @@ func TestInstallRoutesReachThePlatformHandler(t *testing.T) {
 }
 
 // TestServeAppInstallReinstallReenablesAgents: 覆盖安装（重装）把应用声明的
-// 智能体一律重新启用，不管它当初为什么被停用（这里模拟用户手动停用）。
+// 专家一律重新启用，不管它当初为什么被停用（这里模拟用户手动停用）。
 func TestServeAppInstallReinstallReenablesAgents(t *testing.T) {
 	withInstallHost(t)
 

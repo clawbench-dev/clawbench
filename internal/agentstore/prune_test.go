@@ -11,11 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 名单清理：删掉一个 MCP 服务 / 技能 / 知识库之后，把它从所有智能体的清单里
+// 名单清理：删掉一个 MCP 服务 / 技能 / 知识库之后，把它从所有专家的清单里
 // 摘掉。不做的话会「同名复活」——删掉服务 A、名单里留着 "A"，以后新建一个
-// 也叫 "A" 的服务，所有当初取消过 A 的智能体直接变成「取消新 A」。
+// 也叫 "A" 的服务，所有当初取消过 A 的专家直接变成「取消新 A」。
 
-// seedAgent 建一条带指定清单的智能体，返回它的 id。
+// seedAgent 建一条带指定清单的专家，返回它的 id。
 func seedAgent(t *testing.T, id string, mutate func(a *model.Agent)) string {
 	t.Helper()
 	db := setupTestDBForAgents(t)
@@ -66,7 +66,7 @@ func TestPruneKBCollections_NoChange(t *testing.T) {
 
 // **判据返回 true 表示「查不到就当作还在」**：知识库功能关掉时
 // CollectionExists 对所有 id 返回 true，清理必须一条都不删——否则清单被清空
-// 而空清单按默认表读作「全部勾上」，等于把取消过的库重新放开给那个智能体。
+// 而空清单按默认表读作「全部勾上」，等于把取消过的库重新放开给那个专家。
 func TestPruneKBCollections_KeepsEverythingWhenExistenceIsUnknown(t *testing.T) {
 	seedAgent(t, "a3", func(a *model.Agent) {
 		a.KBCollections = model.KBCollectionPolicy{

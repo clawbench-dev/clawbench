@@ -18,7 +18,7 @@ func TestCollectionPicked_ExplicitUntick(t *testing.T) {
 	assert.False(t, CollectionPicked(policy, 7))
 }
 
-// 默认表：两边都没写 → 勾上。这一条是产品决定（新建的库自动给所有智能体），
+// 默认表：两边都没写 → 勾上。这一条是产品决定（新建的库自动给所有专家），
 // 也是「空清单 = 全部勾上」这个语义的来源——清理逻辑不能把清单清空，否则
 // 权限会反向放开。
 func TestCollectionPicked_DefaultIsOn(t *testing.T) {

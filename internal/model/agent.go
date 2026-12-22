@@ -359,7 +359,7 @@ type Agent struct {
 	//
 	// 存的是知识库编号（不是名字：知识库可以改名）。零值 = 两份名单都空，
 	// 按默认表读作「全勾」（见 CollectionPicked），所以新建的知识库自动对
-	// 所有智能体生效。
+	// 所有专家生效。
 	KBCollections KBCollectionPolicy `json:"kbCollections"`
 
 	// SkillAllow is the set of skills this agent explicitly TICKED (canonical
@@ -368,7 +368,7 @@ type Agent struct {
 	//
 	// 勾没勾的判定（见 skill 包的 picked）：在 SkillAllow 里 → 勾；在
 	// SkillUnpicked 里 → 不勾；两边都没写 → 按默认表（ClawBench 自带、应用自带、
-	// 你主动加的默认勾上；扫描发现的默认不勾）。所以新加的技能不用写任何智能体
+	// 你主动加的默认勾上；扫描发现的默认不勾）。所以新加的技能不用写任何专家
 	// 记录就自动勾上，扫描发现的那一类要手动勾。
 	//
 	// The agent's own native skills are never injected and never need an entry —

@@ -19,7 +19,7 @@ func init() {
 
 // BuiltinServerName 是内置工具服务在 MCP 服务列表里的名字。
 //
-// 不带包内其他前缀直接叫 clawbench：用户在 Codebuddy 等外部智能体里看到的
+// 不带包内其他前缀直接叫 clawbench：用户在 Codebuddy 等外部专家里看到的
 // 服务名就是它，改名字会让用户的同名自定义服务失去覆盖关系。
 const BuiltinServerName = "clawbench"
 
@@ -30,11 +30,11 @@ var BuiltinServerForTest func() (model.MCPServer, bool, string)
 
 // BuiltinServer 返回内置工具服务的配置。
 //
-// 它是可选服务列表里的一条虚拟服务：用户在智能体的 MCP 策略里勾上它
+// 它是可选服务列表里的一条虚拟服务：用户在专家的 MCP 策略里勾上它
 // （或策略为 all，默认就是 all）时，ResolveMCPServers 通过本函数生成实际
 // 配置。它本身不做策略判断——那是 ResolveMCPServers 的事。
 //
-// agentID 是「这个服务是给哪个智能体的」：它进启动命令（--agent-id），子
+// agentID 是「这个服务是给哪个专家的」：它进启动命令（--agent-id），子
 // 进程回调主进程时按它做权限判断（知识库清单等）。身份走启动命令而不是
 // 工具参数，因为命令是平台生成的、模型改不了；工具参数模型自己能填。
 //
@@ -92,7 +92,7 @@ func BuiltinServer(agentID string) (model.MCPServer, bool, string) {
 //
 // agentID 为空时不加 --agent-id 两个参数：后台回合、测试里直接构造的请求
 // 没有身份，传一个空值过去只会让子进程带着空身份回调（等于所有这类调用
-// 都被判成「不是任何智能体」）。没有这个参数时子进程按「不带身份」处理，
+// 都被判成「不是任何专家」）。没有这个参数时子进程按「不带身份」处理，
 // 与浏览器请求同一个语义。
 func builtinServerArgs(agentID string) []string {
 	args := []string{"--mcp-server", "--data-dir", model.DataDir}

@@ -326,9 +326,9 @@
   var META = {
     zh: {
       title: 'ClawBench — 从掌心到桌面，同一个 AI 工作台',
-      desc: 'ClawBench 把 CodeBuddy、Claude Code、Codex 等 25 个 AI 编程智能体封装成一个 Web 工作台。服务端执行，客户端呈现，一个会话在手机、平板和桌面之间无缝继续。单文件部署，MIT 开源。',
+      desc: 'ClawBench 把 CodeBuddy、Claude Code、Codex 等 25 个 AI 编程专家封装成一个 Web 工作台。服务端执行，客户端呈现，一个会话在手机、平板和桌面之间无缝继续。单文件部署，MIT 开源。',
       ogTitle: 'ClawBench — 从掌心到桌面，同一个 AI 工作台',
-      ogDesc: '25 个 AI 编程智能体，一块屏幕就够。服务端执行，客户端呈现，单文件部署。'
+      ogDesc: '25 个 AI 编程专家，一块屏幕就够。服务端执行，客户端呈现，单文件部署。'
     },
     en: {
       title: 'ClawBench — One AI workbench, from phone to desktop',

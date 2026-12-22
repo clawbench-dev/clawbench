@@ -85,7 +85,7 @@ const emit = defineEmits<{
 }>()
 const searchActive = computed(() => props.searchKeys !== undefined)
 
-// A search that reached 智能体 only matched the page's name (the agent list is
+// A search that reached 专家 only matched the page's name (the agent list is
 // not part of the settings-row index), so there is no row to land on: report it
 // and let the page show its empty state instead of the whole list.
 watch(() => props.searchKeys, (keys) => {

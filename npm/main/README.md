@@ -1,8 +1,8 @@
 # ClawBench — 多端一体的 AI 工作台
 
-**从掌心到桌面**：把 AI 编程智能体的完整能力带到手机、平板与桌面。
+**从掌心到桌面**：把 AI 编程专家的完整能力带到手机、平板与桌面。
 
-ClawBench 是一个单文件部署的 AI 工作台服务端：Go 后端调用本地已安装的 AI 编程智能体 CLI（CodeBuddy、Claude Code、Codex、Kimi、Cursor 等），通过 WebSocket 流式推送事件，Vue 3 前端实时渲染。文件浏览、代码编辑、AI 对话、多智能体群聊、Git、任务调度、Web 终端、SSH 隧道 —— 一套界面，所有设备共用。
+ClawBench 是一个单文件部署的 AI 工作台服务端：Go 后端调用本地已安装的 AI 编程专家 CLI（CodeBuddy、Claude Code、Codex、Kimi、Cursor 等），通过 WebSocket 流式推送事件，Vue 3 前端实时渲染。文件浏览、代码编辑、AI 对话、多专家群聊、Git、任务调度、Web 终端、SSH 隧道 —— 一套界面，所有设备共用。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/clawbench-dev/clawbench/main/docs/screenshots/product_hero.png" alt="ClawBench" width="880">
@@ -10,8 +10,8 @@ ClawBench 是一个单文件部署的 AI 工作台服务端：Go 后端调用本
 
 ## 特性
 
-- **AI 智能体原生直通**：工具调用、深度思考、Skills、MCP 不做二次封装，保留 CLI 的完整能力；支持 20 个后端 + 任意自定义 ACP 智能体
-- **多智能体群聊**：主持人 / 自由两种模式，可跨后端组队，支持 @ 接力、密送、按成员压缩上下文
+- **AI 专家原生直通**：工具调用、深度思考、Skills、MCP 不做二次封装，保留 CLI 的完整能力；支持 20 个后端 + 任意自定义 ACP 专家
+- **多专家群聊**：主持人 / 自由两种模式，可跨后端组队，支持 @ 接力、密送、按成员压缩上下文
 - **移动端优先的交互**：滑动切换、长按菜单、手势、软键盘适配、PWA 可安装，另有 Android App 与桌面客户端（Electron）
 - **一个进程全包**：文件管理、代码编辑与预览、Git 与 Forge 集成、定时/事件任务、Web 终端、TTS/STT、分享链接、通知中心
 - **单文件部署**：无外部依赖（SQLite 内置），首次启动自动生成访问密码
@@ -37,7 +37,7 @@ clawbench --data-dir /data   # 指定数据目录（默认 ~/.clawbench）
 
 启动后在浏览器或 ClawBench App 中访问 `http://<服务器地址>:20000`。**首次启动会把自动生成的密码打印到控制台，请妥善保存。**
 
-使用前需在服务端所在机器上安装至少一个 AI 编程智能体 CLI。
+使用前需在服务端所在机器上安装至少一个 AI 编程专家 CLI。
 
 ## 其他安装方式
 

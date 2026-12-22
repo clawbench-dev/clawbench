@@ -11,7 +11,7 @@ import (
 	"clawbench/internal/skill"
 )
 
-// 名单兜底清理：打开智能体列表时，把「指向已经不存在的东西」的条目从三类
+// 名单兜底清理：打开专家列表时，把「指向已经不存在的东西」的条目从三类
 // 清单里摘掉。
 //
 // 删除时的清理（agentstore.PruneKBCollections / PruneMCPServers /
@@ -20,7 +20,7 @@ import (
 // 这一层兜住那些。
 //
 // 为什么重要：不清理的后果是「同名复活」——删掉服务 A、名单里留着 "A"，
-// 以后新建一个也叫 "A" 的服务，所有当初取消过 A 的智能体直接变成「取消新
+// 以后新建一个也叫 "A" 的服务，所有当初取消过 A 的专家直接变成「取消新
 // A」。
 //
 // 节流而不是只做一次：清理是幂等的，但「只做一次」意味着进程起来之后用户手工
@@ -38,7 +38,7 @@ var (
 
 // pruneStaleChecklists 在距上次清理超过 pruneInterval 时跑一轮。
 //
-// 失败不报错：清理是 best-effort，一次磁盘 / 库问题不该让智能体列表打不开。
+// 失败不报错：清理是 best-effort，一次磁盘 / 库问题不该让专家列表打不开。
 func pruneStaleChecklists() {
 	pruneMu.Lock()
 	if pruneInFlight || time.Since(pruneLastRun) < pruneInterval {
@@ -80,11 +80,11 @@ func pruneAllChecklists() {
 
 // skillExistsInAnySource 报告一个技能名现在还在不在任何来源里。
 //
-// 判据是「存在」不是「能被这个智能体勾上」：该智能体原生的技能不在候选里但
+// 判据是「存在」不是「能被这个专家勾上」：该专家原生的技能不在候选里但
 // 确实存在。项目技能也要算进去（它们在别处存着，不在全局表里）。
 //
 // 返回 nil 表示现在没法判断（注册表还没扫过）——调用方据此跳过清理，绝不拿
-// 一个空集合把所有智能体的技能清单清空。
+// 一个空集合把所有专家的技能清单清空。
 func skillExistsInAnySource() func(string) bool {
 	return skill.Global().SkillNameExists()
 }

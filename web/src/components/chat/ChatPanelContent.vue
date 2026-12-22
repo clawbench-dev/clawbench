@@ -2269,7 +2269,7 @@ async function handleShowAgentSelector() {
   // Always open the selector, even with a single agent — a direct create
   // here would be a one-tap action that is easy to mis-tap on mobile,
   // creating an empty session. Requiring an explicit selection prevents it.
-  // 始终打开选择器（哪怕只有一个智能体）——直接创建是一键动作，
+  // 始终打开选择器（哪怕只有一个专家）——直接创建是一键动作，
   // 移动端容易误触生成空会话；强制选择可避免误建。
   identity.openAgentSelector()
 }

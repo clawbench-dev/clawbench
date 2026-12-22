@@ -36,7 +36,7 @@ const i18n = createI18n({
       settings: {
         items: {
           agentModelSource: '模型来源',
-          agentModelSourceLogin: '智能体侧登录',
+          agentModelSourceLogin: '专家侧登录',
           agentModelSourceLoginDesc: '用它自己的账号登录',
           agentModelSourceCustom: '自定义模型提供商',
           agentModelSourceCustomDesc: '用你配好的服务',

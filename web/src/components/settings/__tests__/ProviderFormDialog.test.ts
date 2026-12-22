@@ -62,10 +62,10 @@ const i18n = createI18n({
           providerModelsTitle: '选择可用模型',
           providerModelsDone: '完成',
           providerDefaultModelValue: '默认 {model}',
-          providerWireSection: '接口方式（Codex 与内置智能体）',
+          providerWireSection: '接口方式（Codex 与内置专家）',
           providerWireResponses: 'Responses API',
           providerWireChat: 'Chat Completions',
-          providerWireHint: 'Codex 和内置智能体都按这里选接口，选错会直接报 404。已连接的 Codex 会话要重新开始后才会用新值。',
+          providerWireHint: 'Codex 和内置专家都按这里选接口，选错会直接报 404。已连接的 Codex 会话要重新开始后才会用新值。',
           providerAuthUnsupported: '「{mode}」不适用于 {protocol}',
           providerTestConn: '测试连接',
           providerTestingConn: '测试中…',
@@ -173,7 +173,7 @@ describe('ProviderFormDialog', () => {
 
     await protocolBtn(created, 'openai').trigger('click')
     expect(created.text()).toContain('已连接的 Codex 会话要重新开始')
-    expect(created.text()).toContain('内置智能体')
+    expect(created.text()).toContain('内置专家')
   })
 
   it('only offers the auth modes the chosen protocol can express', async () => {    const wrapper = mountDialog()

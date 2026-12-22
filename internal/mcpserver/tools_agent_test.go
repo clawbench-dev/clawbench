@@ -182,7 +182,7 @@ func TestGetAgent_ByIDAndNotFound(t *testing.T) {
 	require.Equal(t, "My Trae", detail["name"])
 	require.Equal(t, "trae acp", detail["acpCommand"])
 	require.Equal(t, "acp-stdio", detail["transport"])
-	require.Equal(t, false, detail["default"], "mine 不是默认智能体")
+	require.Equal(t, false, detail["default"], "mine 不是默认专家")
 	require.Equal(t, true, detail["disabled"])
 
 	def := callOK(t, session, "get_agent", map[string]any{"agent_id": "codebuddy"})

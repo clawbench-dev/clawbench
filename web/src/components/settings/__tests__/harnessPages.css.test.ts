@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
- * 智能体执行器页 / 创建专家向导 / 智能体执行器详情页必须跟其它设置页穿同一套衣服。
+ * 智能体运行框架页 / 创建专家向导 / 智能体运行框架详情页必须跟其它设置页穿同一套衣服。
  *
  * 这三页是 1a83f3ea7 一次加进来的，当时没有跟旁边的页面比过，结果是：
  *
@@ -11,7 +11,7 @@ import { join } from 'node:path'
  *    卡片贴着页面边缘，页面底色也不是别页那层（SettingsCategory /
  *    SettingsAgentsIndex / SettingsAgentDetail 都有）；
  *  - 自己写了一个 Teleport 的弹层（`.harnesses-add-overlay` / `-box`）当「添加
- *    智能体执行器」对话框：设置里所有弹层都是 `BottomSheet`（宽屏自动居中卡片、跟随
+ *    智能体运行框架」对话框：设置里所有弹层都是 `BottomSheet`（宽屏自动居中卡片、跟随
  *    页签隐藏、按打开顺序叠放），自造的遮罩既盖不住页签切换，也不会被返回键关掉；
  *  - 输入框/表单字段用自己发明的 `--input` / `-field` 类而不是共享的
  *    `item-edit-form.css`（`.form-group` / `.form-label` / `.form-input`）；

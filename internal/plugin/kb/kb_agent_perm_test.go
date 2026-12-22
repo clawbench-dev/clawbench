@@ -22,7 +22,7 @@ import (
 
 const testMCPToken = "test-mcp-token-for-kb-perm"
 
-// withMCPIdentity 给请求带上 MCP 令牌与智能体身份头，并把中间件的令牌设成
+// withMCPIdentity 给请求带上 MCP 令牌与专家身份头，并把中间件的令牌设成
 // 同一个值（IsMCPTokenRequest 会校验令牌 + 本机 + Origin）。
 func withMCPIdentity(t *testing.T, req *http.Request, agentID string) *http.Request {
 	t.Helper()
@@ -40,7 +40,7 @@ func withMCPIdentity(t *testing.T, req *http.Request, agentID string) *http.Requ
 	return req
 }
 
-// withAgent 临时放一个智能体进内存表，结束后还原。
+// withAgent 临时放一个专家进内存表，结束后还原。
 //
 // 内存表在测试二进制里是 nil（生产由启动时的 LoadAgentsIntoMemory 填充），
 // 所以这里先建一个，并在 cleanup 里恢复成原样。
@@ -60,7 +60,7 @@ func withAgent(t *testing.T, id string, policy model.KBCollectionPolicy) {
 	})
 }
 
-// unblocks 把某个库明确取消给指定智能体。
+// unblocks 把某个库明确取消给指定专家。
 func unblocks(t *testing.T, agentID string, collectionID int64) {
 	t.Helper()
 	withAgent(t, agentID, model.KBCollectionPolicy{
@@ -77,7 +77,7 @@ func TestMCPIdentity_CannotTouchUntickedCollection(t *testing.T) {
 	hidden, err := kb.CreateCollection("隐藏库", "", kb.ScopeGlobal, 0)
 	require.NoError(t, err)
 
-	// 这个智能体只取消了 hidden，allowed 按默认表仍是勾上的。
+	// 这个专家只取消了 hidden，allowed 按默认表仍是勾上的。
 	withAgent(t, "agent-a", model.KBCollectionPolicy{Unpicked: []int64{hidden.ID}})
 
 	hiddenID := strconv.FormatInt(hidden.ID, 10)
@@ -170,7 +170,7 @@ func TestMCPIdentity_SearchDefaultsToTickedCollections(t *testing.T) {
 	// 这一条是真正要钉的：带身份 + 没传 id 时，不会因为「ids 为空」而退化成
 	// 「搜全部可见库」——那个语义属于不带身份的浏览器请求。
 	scope, ids, ok := kbSearchScope(req, 0, nil)
-	assert.True(t, scope, "带身份的请求必须被识别为智能体范围")
+	assert.True(t, scope, "带身份的请求必须被识别为专家范围")
 	assert.True(t, ok)
 	for _, id := range ids {
 		assert.NotEqual(t, hidden.ID, id, "没勾的库不能进入搜索范围")
@@ -193,7 +193,7 @@ func TestMCPIdentity_AllUnpickedYieldsEmptySearch(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `"total":0`, "一个库都没勾时不能搜出任何东西")
 }
 
-// fail-closed：身份头指向一个已经不存在的智能体 → 没有任何权限。
+// fail-closed：身份头指向一个已经不存在的专家 → 没有任何权限。
 func TestMCPIdentity_UnknownAgentIsDenied(t *testing.T) {
 	setupKBHandlerTest(t)
 
@@ -213,7 +213,7 @@ func TestMCPIdentity_HeaderWithoutTokenIsIgnored(t *testing.T) {
 
 	col, err := kb.CreateCollection("某库", "", kb.ScopeGlobal, 0)
 	require.NoError(t, err)
-	// 这个智能体把库取消了。
+	// 这个专家把库取消了。
 	withAgent(t, "agent-e", model.KBCollectionPolicy{Unpicked: []int64{col.ID}})
 
 	req := newRequest(t, http.MethodGet,
@@ -255,7 +255,7 @@ func TestMCPIdentity_GlobalReindexIsDenied(t *testing.T) {
 	})
 
 	t.Run("不带 id 的全量重建只覆盖勾上的库", func(t *testing.T) {
-		// 重建动作本身对「只勾了一部分库」的智能体是无害的（它重建的库都是
+		// 重建动作本身对「只勾了一部分库」的专家是无害的（它重建的库都是
 		// 它勾上的），但不能把没勾的库一起带上。
 		req := withMCPIdentity(t, newRequest(t, http.MethodPost,
 			"/api/kb/reindex", map[string]any{}), "agent-g")

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Execute task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 把设置页里“列表点一条进整页详情”的下钻内容统一改成抽屉：语音引擎、项目详情、应用详情、智能体详情、智能体会话列表、邮件账号新增/编辑；其余分类页和页内小表单保持整页/内联。
+**Goal:** 把设置页里“列表点一条进整页详情”的下钻内容统一改成抽屉：语音引擎、项目详情、应用详情、专家详情、专家会话列表、邮件账号新增/编辑；其余分类页和页内小表单保持整页/内联。
 
 **Architecture:** 保留现有导航栈与深链接 ID（`agents:<id>`、`agentSessions:<id>`、`project:<id>`、`appcenter:<id>`）作为“对应列表页 + 打开详情抽屉”的路径；`SettingsCategory` 在详情路由上同时渲染背后的列表组件和一个 `BottomSheet`，抽屉关闭时向 `SettingsPage` 发 `dismiss` 事件弹栈。语音引擎在 `tts` 分类页内用本地状态开 `BottomSheet`；邮件账号在 `MailSetting` 内用 `BottomSheet` 包住现有表单。
 

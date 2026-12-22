@@ -16,7 +16,7 @@
 
 需求（用户原话）：
 
-1. 在**成员列表界面**（群聊设置抽屉的花名册）为**每个智能体**展示上下文信息；
+1. 在**成员列表界面**（群聊设置抽屉的花名册）为**每个专家**展示上下文信息；
 2. **点击能打开详情面板**；
 3. **最好复用单聊的上下文面板**。
 
@@ -67,7 +67,7 @@
 // GroupMemberContext 是成员行上"给详情面板看"的会话级状态。
 type GroupMemberContext struct {
     Usage *ai.UsageState // 成员行 context_state.usage；nil = 从未上报（CLI 后端）
-    Model string         // 成员行 model 覆盖；"" = 用智能体默认模型
+    Model string         // 成员行 model 覆盖；"" = 用专家默认模型
 }
 
 // GroupMemberContexts 一次查询取回全群成员的上下文状态，按成员行 id 索引。
@@ -106,7 +106,7 @@ for _, m := range members {
 ### OpenAPI
 
 `internal/api/openapi.yaml` 的 `groupMembersList` 响应 schema 补两个字段，并注明
-`usage` 的形状与 `usageState` 一致、`null` 表示该成员从未上报（CLI 传输的智能体不会上报）。
+`usage` 的形状与 `usageState` 一致、`null` 表示该成员从未上报（CLI 传输的专家不会上报）。
 
 ## 前端
 
@@ -149,7 +149,7 @@ defineEmits<{ compact: [] }>()
 ```
 <li class="gm-row">
   <button class="gm-row-main" data-action="member-context">   ← 新：整行主区域
-    avatar · 名字 · 真实智能体名 · [用量 chip] · [主持人/离场 tag]
+    avatar · 名字 · 真实专家名 · [用量 chip] · [主持人/离场 tag]
   </button>
   <button class="gm-remove">                                  ← 兄弟节点，不在主按钮内
 </li>
@@ -172,7 +172,7 @@ BottomSheet(auto, title=成员名)
 ├─ header: AgentIcon + 成员名 + RealAgentNameTag + [主持人] tag
 └─ body
    ├─ 身份区（2–3 行 label/value）
-   │    智能体 / 模型 / 状态（离场时）
+   │    专家 / 模型 / 状态（离场时）
    └─ <ContextUsageDetail :usage="member.usage" :show-compact="false" />
 ```
 

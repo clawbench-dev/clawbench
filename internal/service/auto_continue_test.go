@@ -216,7 +216,7 @@ func TestAutoContinueNoticeLocalized(t *testing.T) {
 	t.Cleanup(func() { model.Language = original })
 
 	for _, tc := range []struct{ lang, want string }{
-		{"zh", "智能体执行异常中断，已自动续接。"},
+		{"zh", "专家执行异常中断，已自动续接。"},
 		{"en", "The agent stopped unexpectedly — the session was resumed automatically."},
 	} {
 		model.Language = tc.lang

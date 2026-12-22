@@ -1290,7 +1290,7 @@ func TestAppSkillLosesToUserSkill(t *testing.T) {
 	writeSkill(t, filepath.Join(model.DataDir, "user"), "hello",
 		"---\nname: hello\ndescription: mine\n---\nmy body")
 	reg.ScanAll()
-	// 用户技能仍然要按智能体勾选，所以先允许它；然后看赢家是谁。
+	// 用户技能仍然要按专家勾选，所以先允许它；然后看赢家是谁。
 	allowSkills(t, "hello")
 
 	got := reg.InjectedForProject("me", "")
@@ -1311,7 +1311,7 @@ func TestFilterByAllow_AppScope(t *testing.T) {
 		{Name: "scoped-skill", Source: Source{Kind: SourceApp, AppID: "scoped"}},
 		{Name: "user-skill", Source: Source{Kind: SourceUserDir}},
 	}
-	// 普通智能体：老应用的技能给（默认勾上）；声明了 agents 的应用的技能不给。
+	// 普通专家：老应用的技能给（默认勾上）；声明了 agents 的应用的技能不给。
 	got := filterByAllow(skills, nil, &model.Agent{ID: "a"})
 	names := make([]string, 0, len(got))
 	for _, s := range got {
@@ -1319,7 +1319,7 @@ func TestFilterByAllow_AppScope(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"legacy-skill", "user-skill"}, names)
 
-	// 那个应用自己的智能体：拿到自己应用的技能（默认勾上），也能取消。
+	// 那个应用自己的专家：拿到自己应用的技能（默认勾上），也能取消。
 	own := &model.Agent{ID: "app-agent", SourceApp: "scoped"}
 	got = filterByAllow(skills, nil, own)
 	names = names[:0]

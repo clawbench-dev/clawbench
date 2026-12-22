@@ -9,7 +9,7 @@ import (
 // given project. A global agent (ProjectID == nil) is visible everywhere; a
 // project-scoped agent is visible only in the project whose id it carries.
 //
-// 与 handler 的同名函数一致：任务面板的"可用智能体"下拉要和聊天侧同一个口径。
+// 与 handler 的同名函数一致：任务面板的"可用专家"下拉要和聊天侧同一个口径。
 func agentVisibleInProject(agent *model.Agent, projectPath string) bool {
 	if agent == nil {
 		return false

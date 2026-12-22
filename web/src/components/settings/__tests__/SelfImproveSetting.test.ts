@@ -173,10 +173,10 @@ describe('SelfImproveSetting', () => {
     expect(toastShow).not.toHaveBeenCalledWith('确定', expect.anything())
   })
 
-  it('整理用的提示词两行已随内置智能体改版下线（不再出现在页面上）', async () => {
+  it('整理用的提示词两行已随内置专家改版下线（不再出现在页面上）', async () => {
     const w = await mountPage()
     const all = keys(w)
-    // 这两个字段是「一次模型调用吐 JSON」那个流程的产物，改成内置智能体之后
+    // 这两个字段是「一次模型调用吐 JSON」那个流程的产物，改成内置专家之后
     // 概念就不存在了（见设计 §11）。留着行只会让人填了没反应。
     expect(all).not.toContain('self_improve.analyze_prompt')
     expect(all).not.toContain('self_improve.write_prompt')

@@ -46,7 +46,7 @@ Auth、System、Config、Theme、Projects、Chat、Sessions、Queue、Scheduled�
 
 ## 对话内配置的入口
 
-原来的 `/cb-*` 内置斜杠命令（检索历史、管理任务、查用量、管智能体、配 MCP、查手册）已下线，`internal/api` 里从 OpenAPI 渲染命令提示词的那套逻辑一并删除。这些能力现在由内置 MCP 服务（`internal/mcpserver`）的**普通工具**提供，工具定义在代码里，各自调用 `/api/*` 端点——例如 `search_conversations` / `query_usage`、`create_task` 等任务工具、`list_agents` / `create_agent` 等智能体工具、`list_mcp_servers` / `update_mcp_servers`。AI 拿到的是工具 schema，不再是用注入模板拼出来的一段端点说明。
+原来的 `/cb-*` 内置斜杠命令（检索历史、管理任务、查用量、管专家、配 MCP、查手册）已下线，`internal/api` 里从 OpenAPI 渲染命令提示词的那套逻辑一并删除。这些能力现在由内置 MCP 服务（`internal/mcpserver`）的**普通工具**提供，工具定义在代码里，各自调用 `/api/*` 端点——例如 `search_conversations` / `query_usage`、`create_task` 等任务工具、`list_agents` / `create_agent` 等专家工具、`list_mcp_servers` / `update_mcp_servers`。AI 拿到的是工具 schema，不再是用注入模板拼出来的一段端点说明。
 
 ## 维护
 

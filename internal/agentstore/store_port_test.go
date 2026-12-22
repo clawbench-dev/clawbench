@@ -71,7 +71,7 @@ func TestSaveAgent_Insert(t *testing.T) {
 	agent := &model.Agent{
 		ID:             "pi",
 		Name:           "Pi",
-		Specialty:      "极简编程智能体",
+		Specialty:      "极简编程专家",
 		HarnessID:      "pi",
 		PreferredModel: "openai/gpt-5.5",
 	}
@@ -86,7 +86,7 @@ func TestSaveAgent_Insert(t *testing.T) {
 	got := agents[0]
 	assert.Equal(t, "pi", got.ID)
 	assert.Equal(t, "Pi", got.Name)
-	assert.Equal(t, "极简编程智能体", got.Specialty)
+	assert.Equal(t, "极简编程专家", got.Specialty)
 	assert.Equal(t, "pi", got.HarnessID)
 	assert.Equal(t, "openai/gpt-5.5", got.PreferredModel)
 
@@ -869,7 +869,7 @@ func TestDuplicateAgent_Success(t *testing.T) {
 	agent := &model.Agent{
 		ID:                      "pi",
 		Name:                    "Pi",
-		Specialty:               "极简编程智能体",
+		Specialty:               "极简编程专家",
 		HarnessID:               "pi",
 		ThinkingEffort:          "medium",
 		ThinkingEffortLevels:    []string{"off", "low", "medium", "high"},

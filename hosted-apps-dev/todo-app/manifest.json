@@ -1,7 +1,7 @@
 {
   "id": "todo-app",
   "name": "待办",
-  "description": "带后台、左栏页面、聊天卡片、MCP、技能和智能体的完整样例",
+  "description": "带后台、左栏页面、聊天卡片、MCP、技能和专家的完整样例",
   "version": "1.0.0",
   "author": "ClawBench",
   "icon": "icon.svg",

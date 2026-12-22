@@ -10,21 +10,21 @@ import (
 	"clawbench/internal/store"
 )
 
-// 名单清理：删掉一个 MCP 服务 / 技能 / 知识库之后，把它从所有智能体的清单里
+// 名单清理：删掉一个 MCP 服务 / 技能 / 知识库之后，把它从所有专家的清单里
 // 摘掉。
 //
 // 为什么必须做：清单只做了去重与规范化，没有任何一步检查「这个名字现在还
 // 存不存在」。删掉之后那一项会永久留着，平时看不出来（判定是按候选列表逐条
 // 查名单，查不到的项永远不会被问到），但**同名复活**会咬人：删掉服务 A、名
-// 单里留着 "A"，以后新建一个也叫 "A" 的服务，所有当初取消过 A 的智能体直接
+// 单里留着 "A"，以后新建一个也叫 "A" 的服务，所有当初取消过 A 的专家直接
 // 变成「取消新 A」。
 //
 // 这里的 exists 由调用方给：agentstore 不能 import kb / skill（会成环，且
 // 依赖方向不对），所以谁删的谁把「现在还剩什么」告诉它。
 
-// PruneKBCollections 从所有智能体的知识库清单里去掉已不存在的库编号。
+// PruneKBCollections 从所有专家的知识库清单里去掉已不存在的库编号。
 //
-// 返回被改动的智能体数量。调用方在删库之后调它（HTTP 删除分支、删项目连带
+// 返回被改动的专家数量。调用方在删库之后调它（HTTP 删除分支、删项目连带
 // 删库两处）。
 func PruneKBCollections(exists func(int64) bool) (int, error) {
 	return pruneAgentPolicies("kb_collections", func(agent *model.Agent) (bool, error) {
@@ -50,7 +50,7 @@ func PruneKBCollections(exists func(int64) bool) (int, error) {
 	})
 }
 
-// PruneMCPServers 从所有智能体的 MCP 清单里去掉已不存在的服务名。
+// PruneMCPServers 从所有专家的 MCP 清单里去掉已不存在的服务名。
 func PruneMCPServers(exists func(string) bool) (int, error) {
 	return pruneAgentPolicies("mcp_servers", func(agent *model.Agent) (bool, error) {
 		policy := agent.MCPServers
@@ -73,7 +73,7 @@ func PruneMCPServers(exists func(string) bool) (int, error) {
 	})
 }
 
-// PruneSkillNames 从所有智能体的技能清单里去掉已不存在的技能名。
+// PruneSkillNames 从所有专家的技能清单里去掉已不存在的技能名。
 func PruneSkillNames(exists func(string) bool) (int, error) {
 	return pruneAgentPolicies("skill_checklist", func(agent *model.Agent) (bool, error) {
 		allow := policylist.Prune(agent.SkillAllow, exists)
@@ -104,7 +104,7 @@ func PruneSkillNames(exists func(string) bool) (int, error) {
 	})
 }
 
-// pruneAgentPolicies 是三个清理函数的公共骨架：读全部智能体 → 逐条试删。
+// pruneAgentPolicies 是三个清理函数的公共骨架：读全部专家 → 逐条试删。
 //
 // 内存的同步交给各自的 try 里的 publish*（**只写本次清的那一份**）：model.Agents
 // 是读者真正看的那份（权限判断读的就是它），只改数据库要等到下次重启 / 重载

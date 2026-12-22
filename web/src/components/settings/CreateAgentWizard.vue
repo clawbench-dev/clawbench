@@ -1,6 +1,6 @@
 <template>
   <div class="create-agent-wizard">
-    <!-- 三步：选智能体执行器 → 起名 → 高级项（可整步跳过）。 -->
+    <!-- 三步：选智能体运行框架 → 起名 → 高级项（可整步跳过）。 -->
     <div class="create-agent-wizard__steps">
       <span
         v-for="(label, i) in stepLabels"
@@ -13,7 +13,7 @@
       >{{ i + 1 }}. {{ label }}</span>
     </div>
 
-    <!-- 第 1 步：选智能体执行器 -->
+    <!-- 第 1 步：选智能体运行框架 -->
     <div v-if="step === 0" class="create-agent-wizard__body">
       <div v-if="harnesses.length === 0" class="create-agent-wizard__empty">
         {{ t('settings.items.harnessNoHarnesses') }}
@@ -191,7 +191,7 @@ import '@/assets/modal-footer-btn.css'
 import '@/assets/item-edit-form.css'
 
 const props = defineProps<{
-  /** 智能体执行器 preselected from the "创建专家" row button. */
+  /** 智能体运行框架 preselected from the "创建专家" row button. */
   harnessId?: string
 }>()
 
@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
   gap: var(--space-4);
 }
 
-/* 智能体执行器选择行：和设置里的行同一套几何（铺满、发丝分隔、hover 混色）。 */
+/* 智能体运行框架选择行：和设置里的行同一套几何（铺满、发丝分隔、hover 混色）。 */
 .create-agent-wizard__harness {
   display: flex;
   align-items: center;

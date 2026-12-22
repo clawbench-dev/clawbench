@@ -153,7 +153,7 @@ func TestServeTasks_CreateRejectsDisabledOrForeignAgent(t *testing.T) {
 		"other": {ID: "other", Name: "Other"},
 	}
 
-	// 停用的智能体不能用来新建任务（已存在的任务继续跑，便于清理）。
+	// 停用的专家不能用来新建任务（已存在的任务继续跑，便于清理）。
 	req := withProjectCookie(newRequest(t, http.MethodPost, "/api/tasks", map[string]any{
 		"name": "x", "agent_id": "off", "prompt": "p", "cron_expr": "* * * * *",
 	}), env.ProjectDir)
@@ -161,7 +161,7 @@ func TestServeTasks_CreateRejectsDisabledOrForeignAgent(t *testing.T) {
 	assertStatus(t, w, http.StatusBadRequest)
 	assert.Contains(t, w.Body.String(), "AgentDisabled")
 
-	// 别的项目的专属智能体同样不行。
+	// 别的项目的专属专家同样不行。
 	otherPid := int64(999999)
 	model.Agents["other"] = &model.Agent{ID: "other", Name: "Other", ProjectID: &otherPid}
 	req = withProjectCookie(newRequest(t, http.MethodPost, "/api/tasks", map[string]any{

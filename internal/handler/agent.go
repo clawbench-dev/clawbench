@@ -1077,7 +1077,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	// user's. The app's own page never sends these fields; this guard is for
 	// the API.
 	//
-	// 技能清单与 MCP 清单**不在此列**：它们跟普通智能体一样可改（应用清单里的
+	// 技能清单与 MCP 清单**不在此列**：它们跟普通专家一样可改（应用清单里的
 	// skills / mcp 只是初始勾选，应用升级时按清单覆盖用户的选择）。
 	if agent.SourceApp != "" {
 		for _, field := range []string{

@@ -17,7 +17,7 @@ RAG：同一数据库文件，独立连接池
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | 会话 UUID |
 | project_id | INTEGER | NOT NULL | — | 项目 id（逻辑关联 `projects.id`） |
-| backend | TEXT | NOT NULL | — | Harness 名称 |
+| backend | TEXT | NOT NULL | — | 智能体运行框架名称 |
 | title | TEXT | NOT NULL | — | 会话显示标题 |
 | agent_id | TEXT | | `''` | 关联的 Agent |
 | agent_source | TEXT | | `'default'` | Agent 来源 |
@@ -27,8 +27,8 @@ RAG：同一数据库文件，独立连接池
 | group_id | TEXT | | `''` | 所属群会话 id（仅 `group_member` 行非空）；索引 `idx_sessions_group(group_id, session_type)` |
 | archived | INTEGER | NOT NULL | `0` | 归档标记（归档会话默认不在列表显示）。**群成员行不用它表示"离开"**——那是 `disabled`。删除也会置 1（见 `deleted_at`） |
 | deleted_at | DATETIME | | NULL | **软删除时间戳**。非空＝用户已删除：列表/搜索都排除、不能恢复，`SessionCleanupWorker` 到期后物理清理。归档行保持 NULL（永久保留）。两者共用 `archived=1` 让所有"可见会话"查询天然排除已删除行 |
-| disabled | INTEGER | NOT NULL | `0` | **群成员行专用**（`session_type='group_member'`）：禁用该成员。只影响调度（不安排该成员发言），成员行、上下文窗口与历史全部保留；启用是一次普通置位，`seen_cursor` 在禁用期间不推进，故启用后下一轮注入禁用期间的全部积压。与 `archived` 正交：旧的"移除成员"（`archived=1`）由一次性迁移 `MigrateGroupMemberDisabled` 转成 `disabled=1`。**注意与 `agents.disabled` 同名不同义**：那个是智能体全局禁用（从所有新建入口消失），这个是单个群里的成员禁用，两者互不影响 |
-| removed | INTEGER | NOT NULL | `0` | **群成员行专用**：成员已被移出群聊（删除）。行**保留**是因为 `chat_history.agent_id` 指向它——删行会让历史发言失去发言人名字与头像；所有花名册/调度查询都必须过滤 `removed=0`，只有发言人归属解析（`ListGroupMembersIncludingRemoved` / `GroupMemberSpeakersForGroups` / `ResolveSessionSpeakers`）包含它。与 `disabled` 正交且单向：重新添加同一智能体会创建新实例 |
+| disabled | INTEGER | NOT NULL | `0` | **群成员行专用**（`session_type='group_member'`）：禁用该成员。只影响调度（不安排该成员发言），成员行、上下文窗口与历史全部保留；启用是一次普通置位，`seen_cursor` 在禁用期间不推进，故启用后下一轮注入禁用期间的全部积压。与 `archived` 正交：旧的"移除成员"（`archived=1`）由一次性迁移 `MigrateGroupMemberDisabled` 转成 `disabled=1`。**注意与 `agents.disabled` 同名不同义**：那个是专家全局禁用（从所有新建入口消失），这个是单个群里的成员禁用，两者互不影响 |
+| removed | INTEGER | NOT NULL | `0` | **群成员行专用**：成员已被移出群聊（删除）。行**保留**是因为 `chat_history.agent_id` 指向它——删行会让历史发言失去发言人名字与头像；所有花名册/调度查询都必须过滤 `removed=0`，只有发言人归属解析（`ListGroupMembersIncludingRemoved` / `GroupMemberSpeakersForGroups` / `ResolveSessionSpeakers`）包含它。与 `disabled` 正交且单向：重新添加同一专家会创建新实例 |
 | last_read_at | DATETIME | | — | 最后阅读时间 |
 | awaiting_user_at | DATETIME | | — | **群会话专用**：最后一轮已结束、发言权已交回用户且用户尚未读。**是标记不是水位线** —— 交回时置位、`UpdateLastRead` 清空；群未读因此是 0/1（"群在等我"），不按成员发言条数累加（见 `unreadCountSubquery`）。非群会话恒为 NULL |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
@@ -36,8 +36,8 @@ RAG：同一数据库文件，独立连接池
 | source_session_id | TEXT | | `NULL` | 派生来源。三种写入方共用：分叉/任务续接写源会话 ID，ACP 载入写标记串 `acp:{acpSessionId}`（非会话 ID，消费时须跳过该前缀）。部分索引 `idx_sessions_source_session ... WHERE source_session_id IS NOT NULL` |
 | auto_approve | INTEGER | NOT NULL | `0` | 自动批准模式 |
 | context_state | TEXT | | `''` | 会话级上下文状态 JSON（模式、思考档位等）。drain/续接路径靠它避免回落到默认值 |
-| agent_name | TEXT | NOT NULL | `''` | **群成员行的显示名（权威快照）**：首个实例=智能体本名，重复实例=名池名（池尽回退 `本名 序号`）。非成员行留空；成员行的 `title` 留空 |
-| agent_avatar | TEXT | NOT NULL | `''` | **群成员行自身的头像 SVG 快照**（前端 DiceBear 按成员名从角色子集固定风格生成，带柔和底色）。仅同一智能体的第 2+ 个实例写入（用于区分副本）；第 1 个/唯一实例留空，回退智能体头像 |
+| agent_name | TEXT | NOT NULL | `''` | **群成员行的显示名（权威快照）**：首个实例=专家本名，重复实例=名池名（池尽回退 `本名 序号`）。非成员行留空；成员行的 `title` 留空 |
+| agent_avatar | TEXT | NOT NULL | `''` | **群成员行自身的头像 SVG 快照**（前端 DiceBear 按成员名从角色子集固定风格生成，带柔和底色）。仅同一专家的第 2+ 个实例写入（用于区分副本）；第 1 个/唯一实例留空，回退专家头像 |
 | compacted | INTEGER | NOT NULL | `0` | 上下文刚被压缩：下一轮需重注入系统提示（`MarkSessionCompacted`） |
 | title_source | TEXT | NOT NULL | `''` | 标题来源等级：`''`/`placeholder`(0) < `auto`(1) < `custom`(2)。自动改名按此等级决定能否覆盖（`titleSourceRank`） |
 | pinned | INTEGER | NOT NULL | `0` | 置顶标记（排序第一优先） |
@@ -60,7 +60,7 @@ UNIQUE：`(backend, id)`
 | preview | TEXT | NOT NULL | `''` | 助手回复的一行预览（会话索引用，写入时从结论抽取并截断；用户/系统消息为空） |
 | files | TEXT | | — | 附件 JSON |
 | session_id | TEXT | | — | 逻辑关联 `chat_sessions.id`（**无 DB 外键**，见下） |
-| backend | TEXT | NOT NULL | `'claude'` | Harness 名称 |
+| backend | TEXT | NOT NULL | `'claude'` | 智能体运行框架名称 |
 | agent_id | TEXT | | `''` | **群聊发言人成员行 id**（非 agent id；普通会话留空）。前端据此解析发言人头像/名字并判定主持人发言 |
 | injected | INTEGER | NOT NULL | `0` | 1=该用户消息被**并入正在生成的回复**（运行中插话，合并式后端）而非另起一回合；前端据此在气泡上显示「回复已并入上一轮」 |
 | streaming | INTEGER | NOT NULL | `0` | 1=正在流式输出 |
@@ -111,7 +111,7 @@ UNIQUE：`(backend, id)`
 | outcome | TEXT | | `''` | 结果 |
 | agent_phase | TEXT | | `''` | 代理阶段 |
 | project_id | INTEGER | | `0` | 冗余：项目 id（会话删除后统计仍可用） |
-| backend | TEXT | | `''` | 冗余：Harness 名称 |
+| backend | TEXT | | `''` | 冗余：智能体运行框架名称 |
 | agent_id | TEXT | | `''` | 冗余：代理 ID（agent 维度兜底） |
 | clawbench_session_id | TEXT | | `''` | 冗余：ClawBench 会话 ID |
 | cost_session_total | REAL | | `0` | **原始累计值**：agent 自报的会话累计成本（ACP `usage_update.cost` 语义就是运行总计）。留它是为了下一轮（即使跨重启）能对它做差 |
@@ -237,16 +237,16 @@ UNIQUE：`(message_id)`
 
 索引：`idx_executions_session(session_id)`、`idx_executions_task(task_id, created_at DESC)`
 
-### agents（智能体）
+### agents（专家）
 
-一个智能体只保留**人设与偏好**：它跑在哪个 Harness（`harness_id`）由一列表达，模型列表 / ACP 命令 / 能力位都在那一行（见 `harnesses`）。
+一个专家只保留**人设与偏好**：它跑在哪个智能体运行框架（`harness_id`）由一列表达，模型列表 / ACP 命令 / 能力位都在那一行（见 `harnesses`）。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | Agent 标识符 |
 | name | TEXT | NOT NULL | — | 显示名称 |
 | specialty | TEXT | NOT NULL | `''` | 专长描述 |
-| harness_id | TEXT | NOT NULL | `''` | 该智能体跑的 Harness（`harnesses.id`）。模型、ACP 命令、能力位都由这一行派生 |
+| harness_id | TEXT | NOT NULL | `''` | 该专家跑的智能体运行框架（`harnesses.id`）。模型、ACP 命令、能力位都由这一行派生 |
 | thinking_effort | TEXT | NOT NULL | `''` | 默认思考力度 |
 | preferred_mode | TEXT | NOT NULL | `''` | 首选模式 |
 | preferred_model | TEXT | NOT NULL | `''` | 首选模型 |
@@ -260,34 +260,34 @@ UNIQUE：`(message_id)`
 | auto_approve | INTEGER | NOT NULL | `0` | 自动批准 |
 | disabled | INTEGER | NOT NULL | `0` | 已禁用：从所有**新建**入口（新建会话/任务/群成员）隐藏，服务端兜底拒绝；已有会话/任务不受影响 |
 | project_id | INTEGER | | `NULL` | 项目作用域：`NULL`=全局可见；值=仅在该 `projects.id` 项目可见（设置列表 + 所有新建入口）。只拦新建，不追溯已有会话/任务 |
-| provider_id | INTEGER | | `NULL` | 绑定的模型提供商（`providers.id`）。凭据留在智能体这一侧 |
+| provider_id | INTEGER | | `NULL` | 绑定的模型提供商（`providers.id`）。凭据留在专家这一侧 |
 | mcp_servers | TEXT | NOT NULL | `'{}'` | 每 agent 的 MCP 勾选清单（`model.MCPServerPolicy`，`{picked, unpicked}`）。**只存清单不存定义**——定义在 `config.yaml` 的 `mcp.servers`，密钥只存一处。两边都没写的服务按默认表勾上（旧的 `mode`/`names`/`builtinDisabled` 形状已删除，不再读取） |
-| tool_policy | TEXT | NOT NULL | `'{"allow":[]}'` | 内置智能体的工具授权（`model.ToolPolicy`）；空＝不给工具 |
+| tool_policy | TEXT | NOT NULL | `'{"allow":[]}'` | 内置专家的工具授权（`model.ToolPolicy`）；空＝不给工具 |
 | tool_policy_custom | INTEGER | NOT NULL | `0` | 1 = 用户改过三项工具授权，应用同步不得覆盖 |
 | skill_allow | TEXT | NOT NULL | `'[]'` | 每 agent 显式勾上的技能名（canonical）；与 `skill_unpicked` 一起决定注入 |
 | skill_unpicked | TEXT | NOT NULL | `'[]'` | 每 agent 显式取消的技能名；两边都没写的按来源默认表 |
-| kb_collections | TEXT | NOT NULL | `'{"picked":[],"unpicked":[]}'` | 每 agent 的知识库勾选清单（`model.KBCollectionPolicy`，条目是知识库编号）。两边都没写按默认表**勾上**（所以新建的库自动对所有智能体生效）。**它同时是权限**：经 MCP 工具访问知识库时按这份清单拦（见 `docs/spec/features/knowledge-base.md` 的「按智能体绑定」）；浏览器请求不带身份，不受限制 |
-| skip_project_context | INTEGER | NOT NULL | `0` | 1 = 不注入 AGENTS.md / CLAUDE.md（仅内置智能体） |
-| source_app | TEXT | NOT NULL | `''` | 由哪个已安装应用物化而来；空＝普通智能体 |
-| source_key | TEXT | NOT NULL | `''` | 应用清单里的智能体 id |
+| kb_collections | TEXT | NOT NULL | `'{"picked":[],"unpicked":[]}'` | 每 agent 的知识库勾选清单（`model.KBCollectionPolicy`，条目是知识库编号）。两边都没写按默认表**勾上**（所以新建的库自动对所有专家生效）。**它同时是权限**：经 MCP 工具访问知识库时按这份清单拦（见 `docs/spec/features/knowledge-base.md` 的「按专家绑定」）；浏览器请求不带身份，不受限制 |
+| skip_project_context | INTEGER | NOT NULL | `0` | 1 = 不注入 AGENTS.md / CLAUDE.md（仅内置专家） |
+| source_app | TEXT | NOT NULL | `''` | 由哪个已安装应用物化而来；空＝普通专家 |
+| source_key | TEXT | NOT NULL | `''` | 应用清单里的专家 id |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 
 索引：`idx_agents_harness(harness_id)`、`idx_agents_sort(sort_order)`、`idx_agents_source(source_app, source_key)`（部分唯一）
 
-### harnesses（Harness）
+### harnesses（智能体运行框架）
 
-一个 **Harness** 是这台机器上可运行的一套 AI：厂商、ACP 启动命令、上次扫描是否找到它的 CLI，以及 ACP 握手答出来的能力快照。
+一个 **智能体运行框架** 是这台机器上可运行的一套 AI：厂商、ACP 启动命令、上次扫描是否找到它的 CLI，以及 ACP 握手答出来的能力快照。
 
 两种来源：扫描按 PATH 探测，**一个厂商一行**（id 就是厂商 id）；手动添加的是自己写启动命令的那种（id 为 `custom-acp-<8hex>`，`vendor = custom-acp`）。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
-| id | TEXT | PRIMARY KEY | — | Harness 标识（扫出来的＝厂商 id，手动添加的＝`custom-acp-<8hex>`） |
+| id | TEXT | PRIMARY KEY | — | 智能体运行框架标识（扫出来的＝厂商 id，手动添加的＝`custom-acp-<8hex>`） |
 | vendor | TEXT | NOT NULL | — | 厂商（`BackendSpec.Backend`，如 `claude`、`custom-acp`） |
 | name | TEXT | NOT NULL | — | 显示名 |
 | specialty | TEXT | NOT NULL | `''` | 专长描述 |
-| acp_command | TEXT | NOT NULL | `''` | ACP 启动命令（能力来自厂商 spec，自建 Harness 由用户填） |
+| acp_command | TEXT | NOT NULL | `''` | ACP 启动命令（能力来自厂商 spec，自建智能体运行框架由用户填） |
 | detected | INTEGER | NOT NULL | `0` | 上次扫描是否在这台机器上找到该厂商的 CLI |
 | sort_order | INTEGER | NOT NULL | `0` | 排序顺序 |
 | models | TEXT | NOT NULL | `'[]'` | 模型列表 JSON（自动发现或 ACP 上报） |
@@ -313,7 +313,7 @@ UNIQUE：`(message_id)`
 
 索引：`idx_harnesses_vendor(vendor)`
 
-`name` 在应用层保证唯一（设置列表与智能体的「跑在哪个 Harness」都只显示名字，重名就分不清）。改 `acp_command` 时该行的能力快照（`models`、`acp_*`、`acp_initialized`）会被清空：旧程序答出来的东西描述的是已经不在的命令。
+`name` 在应用层保证唯一（设置列表与专家的「跑在哪个智能体运行框架」都只显示名字，重名就分不清）。改 `acp_command` 时该行的能力快照（`models`、`acp_*`、`acp_initialized`）会被清空：旧程序答出来的东西描述的是已经不在的命令。
 
 ### projects（项目注册表）
 
@@ -1002,7 +1002,7 @@ UNIQUE：`(type, key_id)`
 
 ### providers（模型提供商）
 
-用户配置的端点 + 凭据，智能体通过 `agents.provider_id` 引用。定义集中在一行（与 `mcp.servers` 同一取舍：轮换密钥只改一处），智能体只存引用。`api_key` 只写不读回（接口只返回 `hasKey`）。
+用户配置的端点 + 凭据，专家通过 `agents.provider_id` 引用。定义集中在一行（与 `mcp.servers` 同一取舍：轮换密钥只改一处），专家只存引用。`api_key` 只写不读回（接口只返回 `hasKey`）。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|

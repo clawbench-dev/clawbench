@@ -889,9 +889,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	cliPort := 0
 	cliDataDir := ""
 	// cliAgentID 只在 --mcp-server 模式下有意义：它说「这个 MCP 子进程是给
-	// 哪个智能体用的」，由内置服务的启动命令传进来（见
+	// 哪个专家用的」，由内置服务的启动命令传进来（见
 	// internal/mcpserver/builtin.go 的 builtinServerArgs）。空值 = 不带身份，
-	// 回调主进程时不发身份头，权限按「不是任何智能体」处理（与浏览器同）。
+	// 回调主进程时不发身份头，权限按「不是任何专家」处理（与浏览器同）。
 	cliAgentID := ""
 	// cliSessionID 只在 --mcp-server 模式下有意义：这个 MCP 子进程是给哪个
 	// 会话用的（外部 CLI 一个会话一个进程）。空值 = 不知道会话，需确认卡会按
@@ -947,7 +947,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		model.DataDir = filepath.Join(homeDir, ".clawbench")
 	}
 
-	// --mcp-server：以 stdio 跑 MCP 服务端，由智能体启动。
+	// --mcp-server：以 stdio 跑 MCP 服务端，由专家启动。
 	//
 	// 必须在任何数据库、端口、实例锁之前分派：MCP 子进程只读令牌文件、
 	// 回调主进程，自己不开库、不监听端口、不拿 .instance.lock——否则会和
@@ -1167,16 +1167,16 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	summarize.MaxSummarizeRunes = cfg.TTS.MaxSummarizeRunes
 	summarize.AutoJunkRatio = cfg.Summarize.AutoJunkRatio
 
-	// ClawBench 自己那份 Node.js（一键安装脚本装的、或点「安装智能体」时自动
+	// ClawBench 自己那份 Node.js（一键安装脚本装的、或点「安装专家」时自动
 	// 装的）放在固定目录里，不走 shell 启动文件。下面那步只把 shell 里的目录
-	// 追加在后面，这里放到最前面：装好的智能体 CLI 是按这份 Node 解析的，
+	// 追加在后面，这里放到最前面：装好的专家 CLI 是按这份 Node 解析的，
 	// 让更旧的系统 Node 抢先会在启动时报语法错误。目录不存在时什么也不做。
 	// 必须在 InheritUserPath 之前：那个函数按「当前 PATH 里有没有」去重。
 	platform.PrependManagedNodePath()
 
-	// 智能体装进 ClawBench 自己的 npm 前缀（$CLAWBENCH_HOME/npm），不走系统
+	// 专家装进 ClawBench 自己的 npm 前缀（$CLAWBENCH_HOME/npm），不走系统
 	// 全局前缀——那是 root 拥有的目录，普通用户 npm install -g 直接 EACCES。
-	// 这里把它放到 PATH 更前面（后调用的 prepend 排在最前），因为老版本把智能体
+	// 这里把它放到 PATH 更前面（后调用的 prepend 排在最前），因为老版本把专家
 	// 装进了私有 Node 的 bin 目录：重装到新前缀后必须让新的一份赢，否则用户
 	// 升级了却还在跑旧二进制。目录不存在时什么也不做。
 	platform.PrependManagedNpmPath()
@@ -1186,7 +1186,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 服务端经常不是从终端启动的（桌面图标、systemd、容器外的守护进程），
 	// 那样的 PATH 里没有用户自己装的东西：一键安装脚本把 Node.js 放在
 	// ~/.local/share/clawbench，nvm 也是从 .bashrc 里加的。不补的话，
-	// 欢迎界面点「安装」会报「未检测到 npm」，装完的智能体也探测不到。
+	// 欢迎界面点「安装」会报「未检测到 npm」，装完的专家也探测不到。
 	//
 	// 后台跑：读 shell 启动文件可能要一两秒，不能拖住启动；正常情况下等用户
 	// 打开网页、点按钮时早就合并完了。已有的 PATH 项位置不变，只往后追加。
@@ -1955,7 +1955,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 表的关闭由上面的 confirm.Broker.Close 负责，这里不重复关）。defer 是后进
 	// 先出，所以这个先跑：卡片按自己所属的会话取消，再关整张表。
 	defer secretrequest.Default().Close()
-	// 确认卡要落在「它所属的那个会话」里：会话归属按 请求头 > 该智能体唯一在跑
+	// 确认卡要落在「它所属的那个会话」里：会话归属按 请求头 > 该专家唯一在跑
 	// 的会话 > 主进程唯一在跑的会话 三条来源算，归不到就拒绝（见 confirm/attribution.go）。
 	confirm.SetSessionExists(func(sessionID string) bool {
 		_, ok := service.GetSessionProjectPathAny(sessionID)
@@ -2076,7 +2076,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	skill.StartGitSyncWorker()
 
 	// 技能清单清理：每次扫描之后把「已经不存在于任何来源的技能名」从所有
-	// 智能体的技能清单里摘掉。技能没有单一删除入口（目录 / Git 仓库 / 市场
+	// 专家的技能清单里摘掉。技能没有单一删除入口（目录 / Git 仓库 / 市场
 	// 三条路），扫描是它们唯一的共同终点。
 	skill.RegisterSkillPruner(func(exists func(string) bool) {
 		if _, err := agentstore.PruneSkillNames(exists); err != nil {

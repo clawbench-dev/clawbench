@@ -3145,14 +3145,14 @@ describe('useChatStream', () => {
     })
 
     it('skips sub-agent narration (parent_tool_call_id set)', () => {
-      // 子智能体的旁白不是主回复：读出来会把主线的句子切碎。
+      // 子专家的旁白不是主回复：读出来会把主线的句子切碎。
       const onStreamContent = vi.fn()
       const options = createOptions({ onStreamContent })
       useChatStream(options)
 
       simulateWsEvent('stream_start', { message_id: 7003 })
       simulateWsEvent('content', { content: '主线正文。' }, 'test-session-1', 7003)
-      simulateWsEvent('content', { content: '子智能体旁白', parent_tool_call_id: 'call_agent' }, 'test-session-1', 7003)
+      simulateWsEvent('content', { content: '子专家旁白', parent_tool_call_id: 'call_agent' }, 'test-session-1', 7003)
 
       expect(onStreamContent).toHaveBeenCalledTimes(1)
       expect(onStreamContent).toHaveBeenCalledWith('主线正文。', 7003)

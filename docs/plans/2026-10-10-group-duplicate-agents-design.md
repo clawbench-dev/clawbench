@@ -1,4 +1,4 @@
-# 群聊支持同一智能体多实例（临时称谓）设计
+# 群聊支持同一专家多实例（临时称谓）设计
 
 日期：2026-10-10
 状态：已实施（分支 `feat/group-duplicate-agents`）
@@ -6,7 +6,7 @@
 
 ## 1. 目标
 
-允许**同一个智能体被加进同一个群多次**，每次是一个独立「实例」，自动获得唯一临时称谓（`Claude`、`Claude 2`、`Claude 3`…），使 AI 之间的 @ 路由与用户 @ 提及都能精确点名到某个实例。
+允许**同一个专家被加进同一个群多次**，每次是一个独立「实例」，自动获得唯一临时称谓（`Claude`、`Claude 2`、`Claude 3`…），使 AI 之间的 @ 路由与用户 @ 提及都能精确点名到某个实例。
 
 ## 2. 背景：现状与为什么要改
 
@@ -33,7 +33,7 @@
 
 `speakerFromAgent`（`internal/service/speaker_identity.go:66-79`）的逻辑是「只要 `agents` 表里还有该 agent，就用它的当前 `name` 覆盖 `title`，`title` 仅作兜底」。由此产生两个问题：
 
-- **缺陷 1（既有 bug）**：用户改了智能体的 `name`，群里历史发言在**分享/导出快照**里的发言人名会追溯性改变，而应用内（前端直接读 `m.name`，来自成员行存储的名字）显示的是建群快照 → 同一份对话，应用内外名字不一致。（注：改智能体名**不会**改动任何 `chat_sessions` 行——`PatchAgentFields` 只写 `agents` 表；不一致纯粹来自分享路径读了实时 `agents.name`。）
+- **缺陷 1（既有 bug）**：用户改了专家的 `name`，群里历史发言在**分享/导出快照**里的发言人名会追溯性改变，而应用内（前端直接读 `m.name`，来自成员行存储的名字）显示的是建群快照 → 同一份对话，应用内外名字不一致。（注：改专家名**不会**改动任何 `chat_sessions` 行——`PatchAgentFields` 只写 `agents` 表；不一致纯粹来自分享路径读了实时 `agents.name`。）
 - **缺陷 2（会阻断本需求）**：临时称谓 `Claude 2` 存下来后，`speakerFromAgent` 会用 `agents.name`（`Claude`）覆盖它 → 分享快照里两个实例都叫 `Claude`，称谓失效。
 
 因此本设计必须**把「成员显示名以什么为准」定死**：新增专用列 `agent_name` 作为唯一权威，读取端不再回退 `agents.name`。
@@ -57,7 +57,7 @@
 
 - **不复用 `title`**：`title` 本是会话标题语义，成员行借用它属于"一列两用"。新增 `agent_name` 让"成员显示名"有独立、无歧义的归属。
 - **成员行 `title` 留空**：成员行是隐藏会话，`title` 对它无意义；写入时置空串（列是 `NOT NULL`），显示名只走 `agent_name`。已核实 `title` 的成员读点仅 5 处（全在 `group_store.go`），且 `speaker_identity.go:43` 读的是**群行**的 `title`（非成员行），故留空安全。
-- **修掉缺陷 1、2**：`agent_name` 为快照值，读取端**不再回退** `agents.name`，改智能体名不影响群历史名；多实例称谓（`Claude 2`）也因此稳定。
+- **修掉缺陷 1、2**：`agent_name` 为快照值，读取端**不再回退** `agents.name`，改专家名不影响群历史名；多实例称谓（`Claude 2`）也因此稳定。
 - 迁移：一次 `ALTER TABLE chat_sessions ADD COLUMN agent_name TEXT NOT NULL DEFAULT ''`；存量成员行 `agent_name` 从现有 `title` 回填、`title` 置空（一次性数据迁移）。
 - 备选（已否决）：方案 A（复用 `title`，语义不纯）；独立 `group_members` 表（成员行 id 是 ACP 池 key + 历史署名 + 7 个共享访问器入参，搬表需数据迁移与重接连接层，代价与风险高一个数量级）。
 
@@ -73,7 +73,7 @@
 base  = GetAgentDisplayName(A)                       // 或 spec.DisplayName
 n     = countMemberRows(G, A)                         // 含 archived，即历史所有实例
 k     = n + batchOrdinal                              // 实例序号（1 起，含 archived）
-candidate = base                if k == 1             // 首个实例：保留智能体本名
+candidate = base                if k == 1             // 首个实例：保留专家本名
           = nextPoolName(used)  otherwise             // 重复实例：取名池未占用名
 if candidate == "" or collides(candidate, G):
     m = max(k, 2)                                     // 池耗尽 / 本名冲突 → 回退 base + " " + m
@@ -83,11 +83,11 @@ if candidate == "" or collides(candidate, G):
         candidate = base + " " + m
 ```
 
-- **首个实例保留本名**：实例序号 `k == 1` 的实例用智能体本名（`Claude`）；`k >= 2` 的重复实例取名池名。群内仅此一个实例时自然也是本名。
+- **首个实例保留本名**：实例序号 `k == 1` 的实例用专家本名（`Claude`）；`k >= 2` 的重复实例取名池名。群内仅此一个实例时自然也是本名。
 - **已存在的实例不改名**：改名会改写历史快照（历史消息里的 @ 引用的是旧名），故**后续加第 2 个实例**时，先存在的那个保持它已有的名字，**只有新实例**取名池名。
 - **永不出现 `base + " 1"`**：池耗尽 / 冲突回退时编号从 2 起。
 - **池优先**：多实例从代码内置的英文名池 `groupNamePool`（`internal/service/group_name_pool.go`：`Alice`/`Bob`/…）取第一个未被占用的名字；名池刻意不可配置、无设置 UI。池耗尽才回退 `base + " " + m`。
-- **真名预留**（2026-10-11）：池名**永不取**与本批次任一实例本名、或群内已有智能体本名相同的名字。这样真实智能体名**恒被保留**、池确定性避让，且**与 specs 顺序无关**——否则「一组重复实例先取走池名 `Alice`、而另一个 agent 恰好叫 `Alice`」会把后者挤成 `Alice 2`。
+- **真名预留**（2026-10-11）：池名**永不取**与本批次任一实例本名、或群内已有专家本名相同的名字。这样真实专家名**恒被保留**、池确定性避让，且**与 specs 顺序无关**——否则「一组重复实例先取走池名 `Alice`、而另一个 agent 恰好叫 `Alice`」会把后者挤成 `Alice 2`。
 - **递增不复用**：`n` 含已离场（archived）行，且 D9 决定一律新建，故回退序号单调递增、历史消息中的称谓永远指向同一个实例。
 - **唯一性兜底**：与群内任一成员名、或用户称谓（`IsUserNickname` / `groupUserTarget()`）冲突时继续取下一个未占用池名（池尽则序号 +1），直到唯一。
 
@@ -107,7 +107,7 @@ if candidate == "" or collides(candidate, G):
 **不统一为名字的原因**：
 
 - **各用各的最强标识**：用户侧此刻有 id，用 id 绕过归一化/唯一性/大小写等一整类匹配脆弱点；AI 侧只有名字。
-- **名字"固化"≠"永不变"**：固化只挡住"智能体改名"；若将来加"成员改名"，或用户手改输入框里的标签，名字路由会解析失败，id 不会。
+- **名字"固化"≠"永不变"**：固化只挡住"专家改名"；若将来加"成员改名"，或用户手改输入框里的标签，名字路由会解析失败，id 不会。
 - **避免"一物两用"**：名字是显示标识、id 是身份标识，分开与 §3.1 的取舍一致。
 
 **对本需求的意义**：AI 之间用名字 ⇒ 名字必须唯一（否则 `byName` 覆盖、成员不可达），这正是当前去重的根因，也是称谓方案（`Claude` / `Claude 2`）解锁多实例的关键；用户侧本就是 id 路由，**天然支持多实例、前端无需改**。
@@ -178,7 +178,7 @@ if candidate == "" or collides(candidate, G):
 ### 6.3 其余
 
 - `useGroupChat.ts`：类型不变（`GroupMemberInfo` 等无需新增字段——`name` 仍是显示名，只是后端来源改为 `agent_name`）。
-- 头像解析（`useGroupMembers.resolveSpeaker` / `AvatarStack.vue`）改为**优先成员自身头像快照**（`avatar`），缺失回退智能体头像（D7 的 2026-10-10 演进）。
+- 头像解析（`useGroupMembers.resolveSpeaker` / `AvatarStack.vue`）改为**优先成员自身头像快照**（`avatar`），缺失回退专家头像（D7 的 2026-10-10 演进）。
 
 ## 7. API 与文档
 

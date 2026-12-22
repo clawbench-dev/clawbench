@@ -350,9 +350,9 @@ function resolveBackdropColor(el: Element): string {
  *
  * 为什么要扫「剩下的全部」，而不是只扫 http(s)：`inlineImages` 只认
  * `/api/fs/raw/…` 这种文件服务地址，而界面里还有一类**根绝对路径**的图片 ——
- * 最典型的就是内置智能体的头像 `/logo-64.png`（见 `utils/agentIcons.ts` 的
+ * 最典型的就是内置专家的头像 `/logo-64.png`（见 `utils/agentIcons.ts` 的
  * `imageUrl`）。截图 SVG 是 data: URI，没有文档基准地址，`/logo-64.png` 在
- * 里面解析不出来，图标就整块消失（用户反馈的「智能体图标渲染不出来」）。
+ * 里面解析不出来，图标就整块消失（用户反馈的「专家图标渲染不出来」）。
  * 所以这里按「不是 data: 就抓」处理：同源根路径直接 fetch，外链走 cors，
  * 相对路径按当前文档地址补全。
  */

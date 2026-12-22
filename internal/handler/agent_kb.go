@@ -10,9 +10,9 @@ import (
 	"clawbench/internal/model"
 )
 
-// agent_kb.go 提供智能体详情页「知识库」抽屉的数据源。
+// agent_kb.go 提供专家详情页「知识库」抽屉的数据源。
 //
-// 与 GET /api/agents/{id}/skills 同一个形状、同一个用途：回答「这个智能体
+// 与 GET /api/agents/{id}/skills 同一个形状、同一个用途：回答「这个专家
 // 能用哪些知识库」，并给出每一行现在的勾选状态。勾选状态由服务端按统一判据
 // （model.CollectionPicked）算，前端只负责显示——这样前后端不会对「这个库算
 // 不算勾上」有两种说法。

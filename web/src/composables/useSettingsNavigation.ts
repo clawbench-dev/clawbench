@@ -159,7 +159,7 @@ export function useSettingsNavigation() {
    * Used when a detail page hands off to a sibling detail page of the same
    * kind — e.g. duplicating an agent navigates from agents:<source> to
    * agents:<new>. Pushing would grow the breadcrumb into
-   * 设置 › 源智能体 › 副本, so the entry is swapped instead.
+   * 设置 › 源专家 › 副本, so the entry is swapped instead.
    */
   function replaceTopNav(categoryId: string) {
     const stack = navStack.value

@@ -97,7 +97,7 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 		locked := s.Source.Kind == skill.SourceOwnNative && catalog.AutoLoads
 		if s.Source.Kind == skill.SourceApp {
 			// 应用归属规则不变：声明了 agents 的应用，技能只属于它自己的
-			// 智能体；别的智能体看不到（列出来只会让人以为勾上就能用）。
+			// 专家；别的专家看不到（列出来只会让人以为勾上就能用）。
 			if agent.SourceApp != "" {
 				if s.Source.AppID != agent.SourceApp {
 					continue

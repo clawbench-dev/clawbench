@@ -1,9 +1,9 @@
-# 智能体知识库绑定与名单清理（实施手册）
+# 专家知识库绑定与名单清理（实施手册）
 
 日期：2026-12-18
 **设计来源（唯一事实来源，不要推翻其决策）：** `docs/plans/2026-12-18-agent-kb-binding-and-list-cleanup-design.md`
 
-**Goal：** 每个智能体多一份「知识库勾选清单」（形状与 MCP / 技能完全一样），MCP 子进程启动命令带上智能体身份，主进程在知识库接口层按名单拦越权；顺带清掉三类名单里指向「已不存在对象」的垃圾条目。
+**Goal：** 每个专家多一份「知识库勾选清单」（形状与 MCP / 技能完全一样），MCP 子进程启动命令带上专家身份，主进程在知识库接口层按名单拦越权；顺带清掉三类名单里指向「已不存在对象」的垃圾条目。
 
 **Tech Stack：** Go 1.26（`modernc.org/sqlite`，无 cgo）、Vue 3 + TypeScript、vitest。**零新增依赖。**
 
@@ -15,10 +15,10 @@
 
 | 约束 | 为什么 |
 |---|---|
-| **不改 `clawbench` 内置服务在服务列表里的名字** | 用户在外部智能体里看到的服务名就是它，改名会让同名自定义服务失去覆盖关系（`internal/mcpserver/builtin.go:22` 有注释） |
-| **身份头只能与令牌一起校验** | 浏览器也能发请求头。单独认身份头 = 任何人可冒充任意智能体 |
+| **不改 `clawbench` 内置服务在服务列表里的名字** | 用户在外部专家里看到的服务名就是它，改名会让同名自定义服务失去覆盖关系（`internal/mcpserver/builtin.go:22` 有注释） |
+| **身份头只能与令牌一起校验** | 浏览器也能发请求头。单独认身份头 = 任何人可冒充任意专家 |
 | **`model/refresh.go` 的 SELECT 与 `agentstore.LoadAgentsFromDB` 是两条独立读路径** | 漏一处 = 重启后绑定丢失 |
-| **清理按「存在」判，不按「能勾的候选」判** | 技能有一类「该智能体原生」的技能不在候选列表里但确实存在（`internal/skill/types.go:31` 的 `SourceOwnNative`），按候选判会误删 |
+| **清理按「存在」判，不按「能勾的候选」判** | 技能有一类「该专家原生」的技能不在候选列表里但确实存在（`internal/skill/types.go:31` 的 `SourceOwnNative`），按候选判会误删 |
 | **`versionServers` 与 `ResolveMCPServers` 的过滤规则必须一致** | 不一致 = 策略变了哈希不变 = 会话不重连（`internal/model/mcp.go:550` 有注释钉住） |
 | **跑测试前先看有没有并发** | `ps -eo pid,ppid,etime,cmd \| grep -E "vitest\|go test\|npm run build" \| grep -v grep`。绝不并行 `npm run build` 与全量 vitest |
 
@@ -36,7 +36,7 @@
 - `kb.DeleteCollection` 在 `internal/kb/kb.go:606`；删项目连带删库在 `internal/service/project_delete.go:138`
 - `mcp.servers` 写入后发布快照在 `internal/handler/settings.go:2086`；市场装 MCP 在 `internal/market/install_mcp.go:107`
 - 前端抽屉三件套：`AgentCapabilityDrawer.vue` / `CapabilityFilterBar.vue` / `CapabilityRow.vue`，过滤逻辑 `web/src/composables/useCapabilityFilter.ts`
-- 智能体详情页能力分组在 `web/src/components/settings/SettingsAgentDetail.vue:981`（`mcp_policy` 行）/`:992`（`skills_policy` 行），抽屉打开逻辑在 `:544`
+- 专家详情页能力分组在 `web/src/components/settings/SettingsAgentDetail.vue:981`（`mcp_policy` 行）/`:992`（`skills_policy` 行），抽屉打开逻辑在 `:544`
 - 前端补丁函数 `patchAgentField` 在 `web/src/composables/useSettingsConfig.ts:1041`
 - 应用身份头的先例：`X-ClawBench-App-ID`，`internal/handler/apps.go:135`
 
@@ -116,13 +116,13 @@ type KBCollectionPolicy struct {
 3. `internal/agentstore/store.go:808` `agentPolicySetClauses` — `patch.KBCollections != nil` 时 `addSet("kb_collections", ...)`
 4. `internal/agentstore/store.go:271` `UpdateAppAgentFields` — 应用同步按清单覆盖
 5. `internal/model/refresh.go:735` — **另一条独立的 SELECT**，容易漏
-6. `internal/agentstore/store.go:661` `AgentPatch` 加字段；`:1158` 复制智能体时深拷贝
+6. `internal/agentstore/store.go:661` `AgentPatch` 加字段；`:1158` 复制专家时深拷贝
 
 ### T4 — `PATCH /api/agents`
 
 `internal/handler/agent.go:1381` 那段（`mcp_servers` 分支）旁边加 `kb_collections` 分支，解析函数照 `:2874` 的 `decodeMCPChecklist` 写一个 `decodeKBChecklist`（两份 int64 数组，其余字段 400）。
 
-`internal/handler/agent.go:1628` 的 `UpdateAgent` 闭包里把新字段拷进发布的智能体对象——**切片也要拷**（理由同 MCP：调用方复用那个对象，读者不能共享底层数组）。
+`internal/handler/agent.go:1628` 的 `UpdateAgent` 闭包里把新字段拷进发布的专家对象——**切片也要拷**（理由同 MCP：调用方复用那个对象，读者不能共享底层数组）。
 
 ### T5 — `GET /api/agents/{id}/kb-collections`
 
@@ -161,7 +161,7 @@ Args: []string{"--mcp-server", "--data-dir", model.DataDir, "--agent-id", agentI
 
 **agentID 为空时不要加这两个参数**（后台回合、测试直接构造的请求没有身份，加了会传个空值过去）。
 
-⚠️ 命令里多了一串参数会进 `MCPPolicyVersion` 的哈希（`versionServers` → `stableServersJSON`）。同一个智能体的哈希稳定，不会每轮抖动——但**跑 `go test ./internal/model/ -run TestMCPPolicyVersion` 确认一遍**，那条测试就是钉这个的。
+⚠️ 命令里多了一串参数会进 `MCPPolicyVersion` 的哈希（`versionServers` → `stableServersJSON`）。同一个专家的哈希稳定，不会每轮抖动——但**跑 `go test ./internal/model/ -run TestMCPPolicyVersion` 确认一遍**，那条测试就是钉这个的。
 
 ### T7 — 子进程解析身份 + 发身份头
 
@@ -180,8 +180,8 @@ Args: []string{"--mcp-server", "--data-dir", model.DataDir, "--agent-id", agentI
 
 - `internal/middleware/mcp_token.go` 加：
   ```go
-  // MCPAgentID 返回这次 MCP 回调声称的智能体身份。
-  // 只有令牌校验通过时才认——单独认这个头等于让浏览器冒充任意智能体。
+  // MCPAgentID 返回这次 MCP 回调声称的专家身份。
+  // 只有令牌校验通过时才认——单独认这个头等于让浏览器冒充任意专家。
   func MCPAgentID(r *http.Request) (string, bool)
   ```
   实现：`ClassifyMCPToken(r) != MCPAuthValid` → `("", false)`；否则取头，非空才返回 true。
@@ -201,14 +201,14 @@ Args: []string{"--mcp-server", "--data-dir", model.DataDir, "--agent-id", agentI
 
 **写操作自动一起管**：`internal/mcpserver/tools_kb_write.go` 里 5 个写工具全是 `gw.Post("/api/kb/...")` 转发，接口层拦住就都拦住了，**不要在工具层再写一套**。
 
-`create_kb_collection` 不用特殊放行：新建的库不在任何人的名单里，按「两边都没有 → 勾」它对所有智能体自动可见。
+`create_kb_collection` 不用特殊放行：新建的库不在任何人的名单里，按「两边都没有 → 勾」它对所有专家自动可见。
 
 ### T9 — 第三方服务的 `{{AGENT_ID}}`
 
 - `internal/model/mcp.go:409` `ResolveMCPServers` 返回前，把每条服务的 `Args` 与 `Env` 值里的 `{{AGENT_ID}}` 替换成 `agentID`。
 - 先例：`{{APP_DIR}}` 的替换在 `internal/handler/apps.go:102`。
 - **替换在解析期，不在存储期**——配置里永远存原文。
-- 不写占位符 = 不带身份 = 不做智能体级限制（只按项目归属校验）。**这是有意的**，否则用户现有服务配完全挂。
+- 不写占位符 = 不带身份 = 不做专家级限制（只按项目归属校验）。**这是有意的**，否则用户现有服务配完全挂。
 - 设置页 MCP 列表那一行加一句提示（T14 一起做）。
 
 ### T10 — `internal/policylist` 包
@@ -228,7 +228,7 @@ func PruneIDs(ids []int64, exists func(int64) bool) []int64
 
 ### T11 — 删除时立刻清
 
-统一入口做成 `agentstore` 上的三个函数（读全部智能体 → 去掉 → 写回）：
+统一入口做成 `agentstore` 上的三个函数（读全部专家 → 去掉 → 写回）：
 
 | 函数 | 在哪调 |
 |---|---|
@@ -265,17 +265,17 @@ func PruneIDs(ids []int64, exists func(int64) bool) []int64
 
 类型：`web/src/composables/useAgents.ts` 的 `AgentRecord` 加 `kbCollections?: { picked?: number[]; unpicked?: number[] }`。
 
-文案（`zh.ts` / `en.ts`，键名照 `agentCapabilitySkillsDesc` / `skillsAgentSection` 的风格）：标题「知识库」、说明「勾选这个智能体能访问哪些知识库」。
+文案（`zh.ts` / `en.ts`，键名照 `agentCapabilitySkillsDesc` / `skillsAgentSection` 的风格）：标题「知识库」、说明「勾选这个专家能访问哪些知识库」。
 
 ### T14 — 两句提示文案
 
-1. 抽屉里（T13 一起写）：**新加的知识库会自动给所有智能体**。因为「两边都没有 → 勾」，一个当初只被允许看某几个库的智能体也会自动获得以后新建的库。用户必须知道这一点。
-2. MCP 设置页那一行（T9 一起）：第三方服务参数里写 `{{AGENT_ID}}` 才会带身份，不写就不做智能体级限制。
+1. 抽屉里（T13 一起写）：**新加的知识库会自动给所有专家**。因为「两边都没有 → 勾」，一个当初只被允许看某几个库的专家也会自动获得以后新建的库。用户必须知道这一点。
+2. MCP 设置页那一行（T9 一起）：第三方服务参数里写 `{{AGENT_ID}}` 才会带身份，不写就不做专家级限制。
 
 ### T15 — 文档
 
 - `internal/api/openapi.yaml`：新增 `GET /api/agents/{id}/kb-collections`（照 `:10095` 的 `/api/agents/{id}/skills` 写）；`PATCH /api/agents` 的说明（`:9649` 那段）加上 `kb_collections`。**字段名从 handler 代码里抄，不凭路由名望文生义**。
-- `docs/spec/features/knowledge-base.md`：加一节「按智能体绑定」。
+- `docs/spec/features/knowledge-base.md`：加一节「按专家绑定」。
 - `docs/spec/features/mcp.md`：加身份头与 `{{AGENT_ID}}` 的说明。
 - `docs/spec/README.md` 若有索引条目，补一条。
 
@@ -294,9 +294,9 @@ npx vitest run web/src/components/settings/__tests__/AgentKBDrawer.test.ts
 
 端到端手测（用 `/tmp` 数据目录 + 非 20000 端口，**绝不杀 20000 及其后代**）：
 
-1. 建两个库 A / B，建一个智能体，取消勾 B → 它的 `search_knowledge_base` 搜 B 被拒、搜 A 正常
+1. 建两个库 A / B，建一个专家，取消勾 B → 它的 `search_knowledge_base` 搜 B 被拒、搜 A 正常
 2. 在它里面让模型调 `delete_kb_collection` 删 B → 被拒
-3. 删掉 A → 该智能体名单里的 A 自动消失（T11）
+3. 删掉 A → 该专家名单里的 A 自动消失（T11）
 4. 重启服务 → 绑定还在（验证 T3 的第 5 处没漏）
 5. 浏览器正常打开知识库面板 → 不受影响（验证不带身份头的请求没被误拦）
 

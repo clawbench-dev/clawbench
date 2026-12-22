@@ -3590,7 +3590,7 @@ describe('ChatInputBar', () => {
     })
 
     it('stays hidden when the agent offers no levels and nothing is selected', () => {
-      // 一个只有模型、没有强度选择的智能体：这个标签不该凭空出现。
+      // 一个只有模型、没有强度选择的专家：这个标签不该凭空出现。
       const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'kimi' })
       expect(wrapper.find('.session-info-effort').exists()).toBe(false)
       wrapper.unmount()

@@ -8,9 +8,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// 配置类工具：全局 MCP 服务定义 + 每个智能体的 MCP 启用策略。
+// 配置类工具：全局 MCP 服务定义 + 每个专家的 MCP 启用策略。
 //
-// 这里刻意只暴露四个具体工具（列/改全局列表、看/改单个智能体的策略），
+// 这里刻意只暴露四个具体工具（列/改全局列表、看/改单个专家的策略），
 // 不提供 get_config / update_config 这类通用配置读写。原因见 internal/api/render.go
 // 里 CommandMCP 的注释：PATCH /api/config 同时能改密码、TLS 证书、端口、TTS 与
 // 模型密钥……一个通用「改配置」工具等于把这些钥匙一起交给模型。
@@ -253,7 +253,7 @@ func mergeSecretMap(incoming, prev map[string]string) map[string]string {
 	return out
 }
 
-// ── 单个智能体的 MCP 策略 ─────────────────────────────────────────
+// ── 单个专家的 MCP 策略 ─────────────────────────────────────────
 
 // mcpPolicy 与 model.MCPServerPolicy 一致：一张勾选清单。
 //
@@ -267,24 +267,24 @@ type mcpPolicy struct {
 
 // getAgentMCPPolicyArgs 是 get_agent_mcp_policy 的参数。
 type getAgentMCPPolicyArgs struct {
-	AgentID string `json:"agent_id" jsonschema:"智能体 id（不是名字）"`
+	AgentID string `json:"agent_id" jsonschema:"专家 id（不是名字）"`
 }
 
 // agentMCPPolicyResult 是 get / update_agent_mcp_policy 的返回值。
 type agentMCPPolicyResult struct {
-	AgentID   string    `json:"agent_id" jsonschema:"智能体 id"`
-	AgentName string    `json:"agent_name" jsonschema:"智能体名称"`
+	AgentID   string    `json:"agent_id" jsonschema:"专家 id"`
+	AgentName string    `json:"agent_name" jsonschema:"专家名称"`
 	Policy    mcpPolicy `json:"policy" jsonschema:"当前的 MCP 勾选清单：picked（显式勾上）/ unpicked（显式取消）"`
-	// AllowedServers 按当前清单与全局列表算出该智能体实际能用的服务名，
+	// AllowedServers 按当前清单与全局列表算出该专家实际能用的服务名，
 	// 比让模型自己套默认表更不容易出错。
-	AllowedServers []string `json:"allowed_servers" jsonschema:"按当前清单该智能体实际可用的服务名（含内置 clawbench）"`
-	// BackendMCPSupport 提示该后端是否支持 MCP（进程内智能体不接 MCP）。
+	AllowedServers []string `json:"allowed_servers" jsonschema:"按当前清单该专家实际可用的服务名（含内置 clawbench）"`
+	// BackendMCPSupport 提示该后端是否支持 MCP（进程内专家不接 MCP）。
 	BackendMCPSupport string `json:"backend_mcp_support" jsonschema:"supported 或 unsupported；unsupported 时改策略不产生效果"`
 }
 
 // updateAgentMCPPolicyArgs 是 update_agent_mcp_policy 的参数。
 type updateAgentMCPPolicyArgs struct {
-	AgentID string     `json:"agent_id" jsonschema:"智能体 id（不是名字）"`
+	AgentID string     `json:"agent_id" jsonschema:"专家 id（不是名字）"`
 	Policy  *mcpPolicy `json:"policy" jsonschema:"新的 MCP 勾选清单：picked（显式勾上）/ unpicked（显式取消）"`
 }
 
@@ -322,7 +322,7 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		// 就被拒，不会被静默当成「什么都没写 = 全勾」。
 		normalized := normalizePolicy(*args.Policy)
 
-		// 先核对智能体存在，否则主进程的 404 文本对模型不够直观。
+		// 先核对专家存在，否则主进程的 404 文本对模型不够直观。
 		if _, err := fetchAgentByID(ctx, gw, args.AgentID); err != nil {
 			return nil, nil, err
 		}
@@ -357,7 +357,7 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 			"mcp_servers": normalized,
 		}
 		var resp agentRecord
-		// 修改智能体的唯一端点是 PATCH /api/agents，id 在 body 里
+		// 修改专家的唯一端点是 PATCH /api/agents，id 在 body 里
 		// （/api/agents/{id} 只有子路由，没有自身的 PATCH）。
 		if patchErr := gw.Patch(ctx, "/api/agents", body, &resp); patchErr != nil {
 			return nil, nil, patchErr
@@ -393,14 +393,14 @@ func appProvidedServerNames(ctx context.Context, gw *Gateway) []string {
 	return out
 }
 
-// appServerNamesForAgent 取一个智能体能拿到的应用自带 MCP 服务名。
+// appServerNamesForAgent 取一个专家能拿到的应用自带 MCP 服务名。
 //
 // 归属规则与主进程一致（appagents 的 appAgentServers）：
-//   - 应用自带的智能体只拿自己应用的服务；
-//   - 声明了 agents 的应用，它的服务不给普通智能体；
-//   - 没声明 agents 的老应用，服务对所有智能体可用。
+//   - 应用自带的专家只拿自己应用的服务；
+//   - 声明了 agents 的应用，它的服务不给普通专家；
+//   - 没声明 agents 的老应用，服务对所有专家可用。
 //
-// sourceApp 为空表示普通智能体。
+// sourceApp 为空表示普通专家。
 func appServerNamesForAgent(ctx context.Context, gw *Gateway, sourceApp string) []string {
 	var resp struct {
 		Apps []struct {
@@ -479,13 +479,13 @@ func cleanNameList(in []string) []string {
 
 // buildAgentMCPPolicyResult 组装返回值，顺带把清单展开成实际可用的服务名。
 //
-// appNames 是该智能体能拿到的应用自带服务名（只算它自己的应用或没声明
+// appNames 是该专家能拿到的应用自带服务名（只算它自己的应用或没声明
 // agents 的老应用，与主进程的归属规则一致）。它们跟全局服务一样是「主动加
 // 的」，默认勾上，只有出现在 unpicked 里才排除。
 func buildAgentMCPPolicyResult(agent agentRecord, globalNames, appNames []string) agentMCPPolicyResult {
 	policy := normalizePolicy(agent.MCPServers)
 	support := "supported"
-	// 进程内智能体（backend=builtin）没有 mcpServers 参数，策略对它不生效。
+	// 进程内专家（backend=builtin）没有 mcpServers 参数，策略对它不生效。
 	if agent.Backend == "builtin" {
 		support = "unsupported"
 	}

@@ -90,7 +90,7 @@ func Describe(rule Rule, r *http.Request) string {
 		}
 	case r.URL.Path == "/api/agents":
 		if agent := peekAgent(r); agent != nil {
-			parts = append(parts, "智能体「"+agent.Name+"」")
+			parts = append(parts, "专家「"+agent.Name+"」")
 		}
 	case r.URL.Path == "/api/mail/send":
 		parts = append(parts, describeMailSend(r)...)
@@ -212,7 +212,7 @@ func describeSchedule(t *model.ScheduledTask) string {
 	return ""
 }
 
-// peekAgent 从请求体里读出智能体 id 并查名字。读不到返回 nil，
+// peekAgent 从请求体里读出专家 id 并查名字。读不到返回 nil，
 // 弹窗照常显示，只是没有名字。
 func peekAgent(r *http.Request) *model.Agent {
 	raw, err := readAndRestoreBody(r)
@@ -273,7 +273,7 @@ func describeConfig(r *http.Request) []string {
 		}
 	}
 	if req.DefaultAgent != nil {
-		parts = append(parts, "默认智能体改为「"+*req.DefaultAgent+"」")
+		parts = append(parts, "默认专家改为「"+*req.DefaultAgent+"」")
 	}
 	if req.MCP != nil && req.MCP.Servers != nil {
 		parts = append(parts, describeMCPServers(*req.MCP.Servers)...)

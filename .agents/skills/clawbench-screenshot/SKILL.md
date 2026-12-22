@@ -20,7 +20,7 @@ allowed-tools: Bash(playwright-cli:*), Bash(curl:*)
 1. **每次 `playwright-cli open` 都是全新内存 profile，localStorage 为空** → welcome / 升级弹窗会重新弹出。必须在**刷新页面之前**写入抑制值，让应用初始化时直接跳过；弹窗出现后再去关是治标不治本（CompletionPopover 有队列、dismiss 会消费下一个）。
 2. 三个持久化键（在登录后、`reload` 前通过 eval 设置）：
    - `theme` = `github-dark`（配合 `clawbench-settings-theme` = `JSON.stringify('github-dark')`）
-   - `clawbench_welcome_dismissed` = `'true'`（抑制「欢迎使用 ClawBench / 智能体扫描」面板）
+   - `clawbench_welcome_dismissed` = `'true'`（抑制「欢迎使用 ClawBench / 专家扫描」面板）
    - `clawbench-upgrade-skip` = **服务器最新版本号**（抑制「发现新版本」弹窗）。⚠️ 该值必须等于 `/api/upgrade/check` 返回的 `latest_version`，版本升级后旧 skip 值会失效，需重新查再写。弹窗文本里可直接读到版本号。
 3. 画面里若出现右上角「文件链接分享…」完成卡片 / 顶部「AI 任务完成」浮层，是另一个 agent 的 CompletionPopover：它 5 秒后自动消失，**点空白处关不掉**（定位层已 `pointer-events: none`，不再支持点空白关闭）。要么等它自己消失，要么点它自己的关闭按钮（`.completion-notify-close`）——但它有队列，关掉一条会立刻补上下一条，所以最稳的办法仍是清理后立刻截图。
 4. UI 缩放（可选放大 1.25 让元素更大更清晰）直接改 DOM：`document.documentElement.style.zoom = '1.25'`。**reload 会丢失**，需在截图前重新设置。

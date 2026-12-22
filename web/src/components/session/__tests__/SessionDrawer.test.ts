@@ -189,7 +189,7 @@ describe('SessionDrawer', () => {
       wrapper.findComponent(SessionListHeaderStub).vm.$emit('create')
       await nextTick()
       // Direct create would be a one-tap mis-tap risk on mobile; the selector
-      // must open even with one agent. 即使只有一个智能体也必须弹选择器，
+      // must open even with one agent. 即使只有一个专家也必须弹选择器，
       // 避免一键误触直接建空会话。
       expect(wrapper.emitted('create')).toBeUndefined()
       expect(wrapper.vm.agentSelectorDrawer.isOpen.value).toBe(true)
@@ -340,7 +340,7 @@ describe('SessionDrawer', () => {
       await wrapper.vm.openAgentSelector()
       await nextTick()
       // Direct create would be a one-tap mis-tap risk on mobile; the selector
-      // must open even with one agent. 即使只有一个智能体也必须弹选择器。
+      // must open even with one agent. 即使只有一个专家也必须弹选择器。
       expect(wrapper.emitted('create')).toBeUndefined()
       expect(wrapper.vm.agentSelectorDrawer.isOpen.value).toBe(true)
     })

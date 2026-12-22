@@ -112,11 +112,11 @@ web/src/components/settings/AgentDrawer.vue:12: …
 | 写入方式 | 先写 `.tmp` 再 `rename`，避免 AI 读到半个文件 |
 | 清理 | 每次导出后，该目录里只保留**最近 20 个**（按 mtime），多的删掉最旧的 |
 
-为什么不用 `/tmp`：内置智能体的文件工具有「只能在工作目录内」的开关（`internal/agentcore/tools/tools.go:207` `Env.resolve`），开了之后 `/tmp` 下的文件**读不到**；外部 CLI 读工作目录外的文件要逐次弹权限确认。`.clawbench/` 已是既有约定（`uploads` / `generated` / `notes` / `share-in`），`.gitignore:72` 已忽略，目录选择器也过滤它（`internal/handler/dir_search_test.go:282`），不会污染用户看到的文件树。
+为什么不用 `/tmp`：内置专家的文件工具有「只能在工作目录内」的开关（`internal/agentcore/tools/tools.go:207` `Env.resolve`），开了之后 `/tmp` 下的文件**读不到**；外部 CLI 读工作目录外的文件要逐次弹权限确认。`.clawbench/` 已是既有约定（`uploads` / `generated` / `notes` / `share-in`），`.gitignore:72` 已忽略，目录选择器也过滤它（`internal/handler/dir_search_test.go:282`），不会污染用户看到的文件树。
 
 ### 1.4 跨项目
 
-目标目录永远是**当前项目**（cookie 里的 `clawbench_project`）——内置智能体的工作目录就是当前项目，写到别处就读不到。
+目标目录永远是**当前项目**（cookie 里的 `clawbench_project`）——内置专家的工作目录就是当前项目，写到别处就读不到。
 
 权限沿用现有口径：会话属于当前项目 → 放行；属于别的项目 → 只有本机 AI 令牌（`middleware.IsAITokenRequest`）放行（与 `search_conversations` 的 `project="all"` 同一条规则，`rag_api.go:111`）。浏览器请求仍按项目严格校验。
 

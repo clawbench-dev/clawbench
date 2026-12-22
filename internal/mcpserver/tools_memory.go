@@ -15,7 +15,7 @@ import (
 
 // 自我提升记忆：读写用户的长期记忆（偏好、项目固定事实、环境情况）。
 //
-// 这两条工具让**任何**走内置 MCP 的智能体（内置智能体、外部 CLI）都能在对话
+// 这两条工具让**任何**走内置 MCP 的专家（内置专家、外部 CLI）都能在对话
 // 里直接记下「以后都这么做」，而不是只靠夜间整理那一趟。写入与夜间整理共用
 // 同一套存储规则：同主题替换、每个作用域有上限、敏感内容丢弃、必须带来源。
 //
@@ -186,7 +186,7 @@ func addMemory(ctx context.Context, gw *Gateway, args MemoryWriteArgs) (MemoryWr
 			n, model.MaxMemoryContentRunes)
 	}
 	quote := strings.TrimSpace(args.Quote)
-	// 内置智能体调用时会把当前对话 id 放进 context（见 callerctx.go）；外部 CLI
+	// 内置专家调用时会把当前对话 id 放进 context（见 callerctx.go）；外部 CLI
 	// 不带它，那就必须由模型自己给出用户原话作为出处。
 	caller := callerFromContext(ctx)
 	if caller.sessionID == "" && quote == "" {

@@ -858,7 +858,7 @@ const memoryInjectSizeText = computed(() =>
 // 技能历史现在是弹窗（和记忆那边的历史弹窗对等）；面板只留「打开哪个技能」。
 
 // 两个胶囊：记忆 / 技能。原来是五个（待审 / 已同意 / 已拒绝 / 记忆 / 技能），
-// 那条审核队列没了——学习智能体边读边写，没有「待审」可言——所以这里只剩两个
+// 那条审核队列没了——学习专家边读边写，没有「待审」可言——所以这里只剩两个
 // （设计 2026-12-15 §6）。
 const tabs = computed<{ id: PanelTab; label: string }[]>(() => [
   // Same source as `si-membar__count` below the tabs: archived / merged entries

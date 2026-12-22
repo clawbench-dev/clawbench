@@ -126,7 +126,7 @@ test.describe('agent self-test', () => {
       })
     await expect(page.locator('.settings-page')).toBeVisible({ timeout: 15000 })
 
-    await page.locator('.settings-index__row').filter({ hasText: /agent|智能体/i }).first().click()
+    await page.locator('.settings-index__row').filter({ hasText: /agent|专家/i }).first().click()
     await expect(page.locator('.settings-agents-index__row').first()).toBeVisible({ timeout: 10000 })
 
     await page.locator('.settings-agents-index__row').filter({ hasText: 'ACP Mock Agent' }).first().click()

@@ -1531,9 +1531,9 @@ function onHostAppInjectChat(payload: { text?: string; files?: string[] } | null
 /**
  * 应用页面请求「打开某个专家的聊天」。
  *
- * 只允许打开这个应用自己的智能体：页面拿到的 agent 引用可能来自 app.self，
+ * 只允许打开这个应用自己的专家：页面拿到的 agent 引用可能来自 app.self，
  * 也可能被改过，所以按 sourceApp 再校验一次，避免一个应用把用户带到任意
- * 智能体上。停用的不打开。
+ * 专家上。停用的不打开。
  */
 async function onHostAppOpenChat(payload: { appId?: string; agent?: string; text?: string } | null): Promise<void> {
   const appId = typeof payload?.appId === 'string' ? payload.appId : ''

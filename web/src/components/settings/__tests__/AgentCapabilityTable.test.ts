@@ -20,7 +20,7 @@ const i18n = createI18n({
           agentCapabilitiesSupported: '支持',
           agentCapabilitiesUnsupported: '不支持',
           agentCapabilitiesUnprobed: '未探测',
-          agentCapabilitiesBuiltin: '内置智能体不走 ACP，没有这些能力位。',
+          agentCapabilitiesBuiltin: '内置专家不走 ACP，没有这些能力位。',
         },
       },
     },
@@ -71,7 +71,7 @@ describe('AgentCapabilityTable', () => {
   it('explains that the built-in agent has no ACP capabilities', () => {
     const w = mountTable(null, { builtinBackend: true })
 
-    expect(w.text()).toContain('内置智能体不走 ACP')
+    expect(w.text()).toContain('内置专家不走 ACP')
     expect(w.find('[data-capability="fork"]').exists()).toBe(false)
   })
 })

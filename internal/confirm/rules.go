@@ -35,8 +35,8 @@ type Rule struct {
 var confirmRules = []Rule{
 	// —— 删除 ——
 	{Method: http.MethodDelete, Path: "/api/tasks/", Title: "删除任务"},
-	// 智能体没有按 id 的 DELETE：删除走 DELETE /api/agents，对象 id 在 JSON 请求体里。
-	{Method: http.MethodDelete, Path: "/api/agents", Title: "删除智能体"},
+	// 专家没有按 id 的 DELETE：删除走 DELETE /api/agents，对象 id 在 JSON 请求体里。
+	{Method: http.MethodDelete, Path: "/api/agents", Title: "删除专家"},
 	// 文件删除接口是 POST（handler/file_ops.go 的 ServeFileDelete 强制 POST），
 	// 不是 DELETE——登记成 DELETE 这条规则从来没生效过。
 	{Method: http.MethodPost, Path: "/api/file/delete", Title: "删除文件"},
@@ -69,7 +69,7 @@ var confirmRules = []Rule{
 	// —— 改知识库：改的是用户的资料 ——
 	//
 	// 知识库接口只有 GET 是纯读。其余都算危险：建库、删库、加文件、删文件、
-	// 移动、重建索引。MCP 写工具走的正是这些路径，不登记就等于「智能体可以
+	// 移动、重建索引。MCP 写工具走的正是这些路径，不登记就等于「专家可以
 	// 悄悄删掉你的知识库」。检索（POST /api/kb/search）不弹——它是只读的，
 	// 弹了会把每次提问都变成确认题。
 	{Method: http.MethodPost, Path: "/api/kb/collections", Title: "新建知识库"},
@@ -102,11 +102,11 @@ var confirmRules = []Rule{
 	{Method: http.MethodPut, Path: "/api/skills/project-dirs", Title: "修改项目技能目录", Describe: describeProjectSkillDirs},
 	{Method: http.MethodPut, Path: "/api/skills/project-repos", Title: "修改项目技能仓库", Describe: describeProjectSkillRepos},
 
-	// 智能体的 MCP 服务列表一改，下一次会话就可能启动新的子进程，等于用户把
-	// 机器交给模型去配置。创建智能体不在内（那是显式动作，参数在界面上
-	// 一目了然）；只拦「改已有智能体的配置」。
-	{Method: http.MethodPatch, Path: "/api/agents", Title: "修改智能体配置"},
-	{Method: http.MethodPatch, Path: "/api/agents/", Title: "修改智能体配置"},
+	// 专家的 MCP 服务列表一改，下一次会话就可能启动新的子进程，等于用户把
+	// 机器交给模型去配置。创建专家不在内（那是显式动作，参数在界面上
+	// 一目了然）；只拦「改已有专家的配置」。
+	{Method: http.MethodPatch, Path: "/api/agents", Title: "修改专家配置"},
+	{Method: http.MethodPatch, Path: "/api/agents/", Title: "修改专家配置"},
 }
 
 // Match 判断 method + path 是否命中需确认动作清单。

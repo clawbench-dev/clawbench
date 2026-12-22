@@ -52,7 +52,7 @@ npm test                                # Vitest
 
 **AI 后端**在 `internal/ai/` + `backends/`（26 个后端子包）。改之前**必读** [`docs/spec/core/ai-backend.md`](docs/spec/core/ai-backend.md)（77KB，是这个项目最复杂的一块）。四条最容易踩：MCP 注入有**四条**建会话路径（new/load/resume/SyncLoadSession），漏一条表现为「进程重启后工具消失」；**不做帧级内容去重**（wire 上「重试」和「模型又输出一遍」字节相同，误删过真实内容，已整体移除）；后端差异用**能力位**表达，不要写 `if backend == "xxx"`；ACP 连接缓存用 leaf lock `stateMu`，**绝不在 RPC 期间持有**。
 
-**内置智能体**在 `internal/agentcore/` + `ai/backends/builtin/`（进程内实现，不走 CLI 也不走 ACP）。**完整设计见 [`docs/plans/2026-11-16-builtin-agent-design.md`](docs/plans/2026-11-16-builtin-agent-design.md)，改之前先读**——权限模型、路径边界、上下文压缩全在里面，最易改错的三条：权限按能力位而非工具白名单（「只读 bash」靠命令白名单挡不住）；**零值 = 全关**（漏配必须 fail closed，与外部后端默认全权限相反）；未授权的工具**根本不声明给模型**。
+**内置专家**在 `internal/agentcore/` + `ai/backends/builtin/`（进程内实现，不走 CLI 也不走 ACP）。**完整设计见 [`docs/plans/2026-11-16-builtin-agent-design.md`](docs/plans/2026-11-16-builtin-agent-design.md)，改之前先读**——权限模型、路径边界、上下文压缩全在里面，最易改错的三条：权限按能力位而非工具白名单（「只读 bash」靠命令白名单挡不住）；**零值 = 全关**（漏配必须 fail closed，与外部后端默认全权限相反）；未授权的工具**根本不声明给模型**。
 
 **市场**在 `internal/market/`（新包，只依赖 `model` / `cfgwrite` / `apphost` / `skill`，**不能引 handler**；handler 侧只有 `internal/handler/markets.go` 做鉴权与参数校验）。职责只有「发现 + 安装 + 来源账本」：装完仍落在 `mcp.servers` / 技能目录 / 应用目录，写配置必须走 `cfgwrite` 加锁，不要自己读文件再写。新增一种源类型 = 新适配器 + 在 `registry.go` 的类型表登记；不做「猜类型」兜底，认不出直接拒绝。
 
@@ -91,7 +91,7 @@ npm test                                # Vitest
 
 **改 `config.yaml` 的字段名 / 删字段必须走 `internal/cfgmigrate`。** 配置项不再有读路径兼容分支，老用户的老键全靠启动时一次性清洗：先在 `Clean` 里加规则把旧名搬走或删掉，再把 `ConfigVersion` 加一，然后 `GEN_CONFIG_SNAPSHOT=1 go test ./internal/cfgmigrate/ -run TestConfigKeysSnapshot_Generator` 更新 `testdata/config_keys.txt`，最后同步 `docs/user-guide/configuration.md` 里 `config_version` 的值。漏一步 `TestConfigKeysSnapshot` 就会红（它钉着「快照版本 = ConfigVersion = 文档版本」和「键集合没变」三件事），生成器也会拒绝在「有键消失但没升版本号」时改写快照。只新增字段不需要升版本号，重生成快照即可。详见 [`docs/plans/2026-12-16-config-key-cleanup-design.md`](docs/plans/2026-12-16-config-key-cleanup-design.md)。
 
-**`internal/service` 只放会话运行时。** 建库与迁移在 `internal/db`（DDL 在 `internal/dbschema`），自升级在 `internal/upgrade`，端口注册表在 `internal/portregistry`，用量查询在 `internal/usagestats`，邮件/智能体/快捷命令的存储分别是 `internal/mailstore`、`internal/agentstore`、`internal/quickaccess`。往 `service` 加文件前先问一句：它碰不碰 `runTurn`、`SessionExecutor` 或 ws 广播？不碰就开新包。
+**`internal/service` 只放会话运行时。** 建库与迁移在 `internal/db`（DDL 在 `internal/dbschema`），自升级在 `internal/upgrade`，端口注册表在 `internal/portregistry`，用量查询在 `internal/usagestats`，邮件/专家/快捷命令的存储分别是 `internal/mailstore`、`internal/agentstore`、`internal/quickaccess`。往 `service` 加文件前先问一句：它碰不碰 `runTurn`、`SessionExecutor` 或 ws 广播？不碰就开新包。
 
 **依赖方向由 `internal/archguard` 钉住**（`go test ./internal/archguard/`，扫描生产代码的 import，测试文件不受约束）：`internal/service` 不许引 handler / plugin / plugins / api / middleware；插件之间只许引 `internal/plugin/config` 与 `internal/plugins` 接口包（`internal/plugin/all` 是注册表，天然例外）；`handler` 不许新增对 `internal/store` 的直接依赖。现有违规登记在 `layering_test.go` 的白名单里，**白名单只能删不能加**——要加必须在这一行旁边的注释里写清理由。新功能默认开新包，不要往 `internal/service` 里继续堆文件。
 

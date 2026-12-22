@@ -40,7 +40,7 @@ func resolveEnv(t *testing.T, headers map[string]string, exists []string, runnin
 	return r
 }
 
-// 归因规则：请求头 > 该智能体唯一在跑的会话 > 主进程唯一在跑的会话 > 归不到。
+// 归因规则：请求头 > 该专家唯一在跑的会话 > 主进程唯一在跑的会话 > 归不到。
 // 凭证请求复用同一套（internal/handler/secret_actions.go），所以这里把四条
 // 都钉住，而不只是中用的那条。
 func TestResolveSessionSources(t *testing.T) {

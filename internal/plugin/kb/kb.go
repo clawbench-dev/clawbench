@@ -200,7 +200,7 @@ func kbQueryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 // current project.
 //
 // 当请求来自带身份的 MCP 子进程（内置服务启动命令里的 --agent-id）时，还要
-// 过该智能体的知识库勾选清单：它没勾的库一律拒绝。不带身份头的请求（浏览器、
+// 过该专家的知识库勾选清单：它没勾的库一律拒绝。不带身份头的请求（浏览器、
 // 没写 {{AGENT_ID}} 的第三方服务）保持原样，只按项目归属校验——把浏览器也
 // 拦掉会让知识库面板直接不可用。
 func kbRequireCollectionAccess(w http.ResponseWriter, r *http.Request, collectionID int64) bool {
@@ -224,8 +224,8 @@ func kbRequireCollectionAccess(w http.ResponseWriter, r *http.Request, collectio
 // kbAgentAllows reports whether the calling agent's knowledge-base checklist
 // has this collection on.
 //
-// 没有身份头时返回 true（不做智能体级限制）。有身份但智能体已不存在时返回
-// false：一个指向已删除智能体的请求不该有权限。
+// 没有身份头时返回 true（不做专家级限制）。有身份但专家已不存在时返回
+// false：一个指向已删除专家的请求不该有权限。
 func kbAgentAllows(r *http.Request, collectionID int64) bool {
 	agentID, ok := middleware.MCPAgentID(r)
 	if !ok {
@@ -261,10 +261,10 @@ func kbAgentCollectionFilter(r *http.Request, ids []int64) []int64 {
 	return out
 }
 
-// kbFilterCollections 把知识库列表收窄到调用方智能体勾上的那些。
+// kbFilterCollections 把知识库列表收窄到调用方专家勾上的那些。
 //
-// 没有身份头时原样返回。带身份但智能体已不存在时返回空——一个指向已删除
-// 智能体的请求不该看到任何库（与 kbAgentAllows 的 fail-closed 一致）。
+// 没有身份头时原样返回。带身份但专家已不存在时返回空——一个指向已删除
+// 专家的请求不该看到任何库（与 kbAgentAllows 的 fail-closed 一致）。
 func kbFilterCollections(r *http.Request, cols []kb.Collection) []kb.Collection {
 	agentID, ok := middleware.MCPAgentID(r)
 	if !ok {
@@ -391,7 +391,7 @@ func ServeKBCollections(w http.ResponseWriter, r *http.Request) { //nolint:gocog
 			writeKBError(w, r, err)
 			return
 		}
-		// 库删掉了，编号要从所有智能体的知识库清单里摘掉：否则它一直留着，
+		// 库删掉了，编号要从所有专家的知识库清单里摘掉：否则它一直留着，
 		// 以后新建的库万一拿到同一个编号，旧勾选会套到新库上。
 		if _, perr := agentstore.PruneKBCollections(kb.CollectionExists); perr != nil {
 			slog.Warn("kb: prune agent checklists after delete failed",
@@ -863,7 +863,7 @@ func ServeKBSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if agentScoped && len(ids) == 0 {
-		// 带身份的智能体一个库都没勾（或者传进来的 id 全都没勾上）：不能把
+		// 带身份的专家一个库都没勾（或者传进来的 id 全都没勾上）：不能把
 		// 空列表交给 kb.Search——那里「空 = 搜全部可见库」，等于把权限反过
 		// 来。直接返回空结果。
 		httpx.WriteJSON(w, http.StatusOK, &kb.SearchResult{Mode: kb.SearchModeFTS})
@@ -880,7 +880,7 @@ func ServeKBSearch(w http.ResponseWriter, r *http.Request) {
 		writeKBError(w, r, err)
 		return
 	}
-	// 引用统计：面板手动搜一次、智能体经 MCP 搜一次，各算一次命中。
+	// 引用统计：面板手动搜一次、专家经 MCP 搜一次，各算一次命中。
 	// 面板搜索没有对话，会话 id 留空；MCP 调用方带的对话 id 记在 session_id。
 	// 逐字输入的防抖搜索显式传 count_usage=false，不重复计数。
 	if body.CountUsage == nil || *body.CountUsage {
@@ -891,14 +891,14 @@ func ServeKBSearch(w http.ResponseWriter, r *http.Request) {
 
 // kbSearchScope 算出这次搜索该搜哪些库。
 //
-// 返回 agentScoped（这次请求带智能体身份吗）、ids（收窄后的库列表）与
+// 返回 agentScoped（这次请求带专家身份吗）、ids（收窄后的库列表）与
 // allowed（显式传进来的 id 是否全部合法）。
 //
 // 不带身份：ids 原样返回（kb.Search 自己会校验它们是否属于当前项目）。
 // 带身份：
-//   - 传了 id → 逐个查该智能体的清单，有一个没勾上就整体拒绝（403），不静默
+//   - 传了 id → 逐个查该专家的清单，有一个没勾上就整体拒绝（403），不静默
 //     忽略——静默忽略会让模型以为搜了、实际只搜了一部分；
-//   - 没传 id → 收窄成「该智能体勾上的 ∩ 当前项目可见」。
+//   - 没传 id → 收窄成「该专家勾上的 ∩ 当前项目可见」。
 func kbSearchScope(r *http.Request, pid int64, requested []int64) (agentScoped bool, ids []int64, allowed bool) {
 	if _, ok := middleware.MCPAgentID(r); !ok {
 		return false, requested, true
@@ -956,7 +956,7 @@ func ServeKBReindex(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Kind == "vector" {
 		// 重置整个向量索引是全局动作（所有项目、所有库），没有「按库」的语义。
-		// 带身份的 MCP 回调不该能触发它：它越过了「这个智能体勾没勾这个库」
+		// 带身份的 MCP 回调不该能触发它：它越过了「这个专家勾没勾这个库」
 		// 这层判断。浏览器（不带身份头）照常可用。
 		if _, ok := middleware.MCPAgentID(r); ok {
 			writeKBError(w, r, kb.ErrAccessDenied)

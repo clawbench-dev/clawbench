@@ -124,7 +124,7 @@ type Manifest struct {
 	// 列表；卸载时随应用一起消失。它们不写进用户的配置文件，应用目录是唯一来源。
 	MCP []AppMCP `json:"mcp,omitempty"`
 
-	// Agents 是这个应用提供的智能体。装上应用时，平台按这里的人设创建真智能体；
+	// Agents 是这个应用提供的专家。装上应用时，平台按这里的人设创建真专家；
 	// 卸载时一起收回。技能和 MCP 只写名字，内容仍然留在应用目录里。
 	Agents []AppAgent `json:"agents,omitempty"`
 
@@ -183,7 +183,7 @@ type OutboundService struct {
 // 形状和平台的全局服务表一致，但只收两种传输：stdio 和 http。sse 明确不收——
 // 它是被 streamable HTTP 取代的旧传输，应用没必要从这条旧路开始。
 type AppMCP struct {
-	// Name 是服务名。会作为 ACP 的 server name 发给智能体，必须稳定且唯一。
+	// Name 是服务名。会作为 ACP 的 server name 发给专家，必须稳定且唯一。
 	Name string `json:"name"`
 	// Transport 是 "stdio" 或 "http"。
 	Transport string `json:"transport"`
@@ -196,25 +196,25 @@ type AppMCP struct {
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
-// AppAgent 是应用清单里声明的一个智能体。
+// AppAgent 是应用清单里声明的一个专家。
 //
 // 它只描述「人设」和「这个专家要用应用里的哪些工具」：名称、描述、头像、
 // 提示词、技能名、MCP 名、三个工具开关。用哪个 AI 后端、哪个模型由平台在
-// 安装时从默认智能体复制，用户之后可以改。
+// 安装时从默认专家复制，用户之后可以改。
 type AppAgent struct {
-	// ID 是应用内的稳定标识，同时拼进平台智能体 id（app.<应用id>.<id>）。
+	// ID 是应用内的稳定标识，同时拼进平台专家 id（app.<应用id>.<id>）。
 	ID string `json:"id"`
 	// Name 是显示名，必须全局唯一。
 	Name string `json:"name"`
-	// Description 是给用户看的一句话，对应智能体的「专长」。
+	// Description 是给用户看的一句话，对应专家的「专长」。
 	Description string `json:"description,omitempty"`
 	// Avatar 是相对应用目录的图片。不写、读不到、格式不认都退回应用图标。
 	Avatar string `json:"avatar,omitempty"`
-	// Welcome 是相对应用目录的 JS 模块，用来画这个智能体新会话的空状态。
+	// Welcome 是相对应用目录的 JS 模块，用来画这个专家新会话的空状态。
 	// 导出 mount(root, ctx)，返回卸载函数；契约与聊天卡片一致。
 	//
-	// 每个智能体各自声明：一个应用可以有多个智能体，它们的开场白和快捷
-	// 问题本来就不同。两个智能体指向同一个文件也可以，模块按 ctx.agent.key
+	// 每个专家各自声明：一个应用可以有多个专家，它们的开场白和快捷
+	// 问题本来就不同。两个专家指向同一个文件也可以，模块按 ctx.agent.key
 	// 区分。
 	//
 	// 不写就继续用平台默认的空状态卡。文件必须存在（ValidateFiles 检查），
@@ -231,10 +231,10 @@ type AppAgent struct {
 	Tools *AppAgentTools `json:"tools,omitempty"`
 }
 
-// AppAgentTools 是应用给智能体声明的三个工具开关。
+// AppAgentTools 是应用给专家声明的三个工具开关。
 //
-// 只对内置智能体生效；外部 CLI 的工具是它自己带的，平台静默忽略。exec 包含
-// write 和 read，write 包含 read，和内置智能体的 ToolPolicy 规则一致。
+// 只对内置专家生效；外部 CLI 的工具是它自己带的，平台静默忽略。exec 包含
+// write 和 read，write 包含 read，和内置专家的 ToolPolicy 规则一致。
 type AppAgentTools struct {
 	Read  bool `json:"read,omitempty"`
 	Write bool `json:"write,omitempty"`
@@ -782,7 +782,7 @@ const (
 
 // validateMCP checks the servers an app brings with it.
 //
-// 名字必须唯一：它同时是发给智能体的 server name 和去重键，两条同名服务会让
+// 名字必须唯一：它同时是发给专家的 server name 和去重键，两条同名服务会让
 // 其中一条静默消失。传输只收 stdio / http；sse 是被取代的旧传输，不收。
 func (m *Manifest) validateMCP() error {
 	seen := make(map[string]bool, len(m.MCP))
@@ -820,8 +820,8 @@ func (m *Manifest) validateMCP() error {
 	return nil
 }
 
-// agentKeyPattern 是应用内智能体 id 的规则。比应用 id 短：它会被拼进
-// app.<应用id>.<key>，而智能体 id 的总长度上限是 128。
+// agentKeyPattern 是应用内专家 id 的规则。比应用 id 短：它会被拼进
+// app.<应用id>.<key>，而专家 id 的总长度上限是 128。
 var agentKeyPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$`)
 
 const (

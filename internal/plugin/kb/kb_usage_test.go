@@ -10,7 +10,7 @@ import (
 )
 
 // 引用统计的触发点从「自动注入时」改成「搜索命中时」：面板手动搜一次、
-// 智能体经 MCP 搜一次，各算一次。同一次搜索里同一文档命中多段只算一次。
+// 专家经 MCP 搜一次，各算一次。同一次搜索里同一文档命中多段只算一次。
 func TestServeKBSearch_RecordsDocumentUsage(t *testing.T) {
 	env := setupKBHandlerTest(t)
 	col, err := kb.CreateCollection("资料", "", kb.ScopeGlobal, 0)
@@ -30,7 +30,7 @@ func TestServeKBSearch_RecordsDocumentUsage(t *testing.T) {
 	require.Len(t, usage, 1)
 	require.Equal(t, 1, usage[0].Count)
 
-	// 智能体搜索：带上对话 id，再记一次。
+	// 专家搜索：带上对话 id，再记一次。
 	search(map[string]any{"q": "报销流程", "session_id": "sess-1"})
 	usage, err = kb.ListDocumentUsage(col.ID)
 	require.NoError(t, err)

@@ -808,9 +808,9 @@ describe('SettingsItem', () => {
         type: 'multi-select',
         modelValue: [],
         options: agents,
-        allOptionLabel: '全部智能体',
+        allOptionLabel: '全部专家',
       })
-      expect(wrapper.find('.settings-item__value').text()).toBe('全部智能体')
+      expect(wrapper.find('.settings-item__value').text()).toBe('全部专家')
     })
 
     // The sheet is a BottomSheet (teleported + gated on `open`); stub it to a
@@ -822,7 +822,7 @@ describe('SettingsItem', () => {
           type: 'multi-select',
           modelValue,
           options: agents,
-          allOptionLabel: '全部智能体',
+          allOptionLabel: '全部专家',
         },
         global: {
           plugins: [i18n],
@@ -836,7 +836,7 @@ describe('SettingsItem', () => {
       const rows = wrapper.findAll('.settings-item__option')
       // The row sits above the agent rows and is not checked while a subset is
       // selected.
-      expect(rows[0].text()).toContain('全部智能体')
+      expect(rows[0].text()).toContain('全部专家')
       expect(rows[0].find('.settings-item__option-check').exists()).toBe(false)
 
       await rows[0].trigger('click')

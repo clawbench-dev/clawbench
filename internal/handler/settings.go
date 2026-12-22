@@ -2131,7 +2131,7 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	// Sort changed fields for deterministic response
 	sort.Strings(changedFields)
 
-	// MCP 服务列表可能刚被删掉了几条。删掉的服务名要从所有智能体的清单里
+	// MCP 服务列表可能刚被删掉了几条。删掉的服务名要从所有专家的清单里
 	// 摘掉：否则它一直留着，以后新建一个同名的服务，旧勾选会套到新服务上。
 	// 放在写盘成功之后：写失败时配置没变，清理就不该发生。
 	if _, ok := patch["mcp"]; ok {

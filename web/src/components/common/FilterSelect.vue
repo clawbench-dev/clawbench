@@ -119,7 +119,7 @@ const currentLabel = computed(() => {
   // count, with the full list in the tooltip.
   //
   // The caller's "all" sentinel is a state marker, not a choice: leaving it in
-  // the count made a sentinel-plus-one selection read as "全部智能体 +1".
+  // the count made a sentinel-plus-one selection read as "全部专家 +1".
   const sel = selectedValues.value
     .filter(v => v !== props.allValue)
     .map(v => props.options.find(o => o.value === v))

@@ -136,7 +136,7 @@
 
 - 上游来源：`v0.136.0` / `06a43010` 已包含模型价格；相关提交为 `7ca642a`（模型选择器显示每百万 token 单价）和 `2e7f70c`（提供商模型列表也显示单价）。本地参考源码、测试服务器和 HAP 加载的共享前端处于同一版本线。
 - 接口证据：`/api/providers/2/models` 返回 `prices`，例如 `claude-opus-5-5` 为 `$4 / $20`、`claude-sonnet-5-5` 为 `$2 / $10`、`gpt-oss-120b` 为 `~$0.15 / $0.6`（`approx:true`）；`/api/agents` 的模型项也含 `price` 字段。
-- 页面证据：设置 > 模型提供商 > 管理模型显示价格标签；设置 > 智能体 > 首选模型使用 `ModelRow`，tooltip 为“每百万 token 的美元单价（输入 / 输出）”，参考价 tooltip 为“参考价：来自第三方渠道，不是该智能体官方报价”。桌面浏览器截图与 DOM 文本均已留存为临时验收证据。
+- 页面证据：设置 > 模型提供商 > 管理模型显示价格标签；设置 > 专家 > 首选模型使用 `ModelRow`，tooltip 为“每百万 token 的美元单价（输入 / 输出）”，参考价 tooltip 为“参考价：来自第三方渠道，不是该专家官方报价”。桌面浏览器截图与 DOM 文本均已留存为临时验收证据。
 - 可编辑项与保存回读：价格只读、不落库；可编辑的是提供商名称 / 协议 / 端点 / 认证 / API Key、模型勾选和默认模型。使用隔离 provider 测了两次：创建后 GET 字段一致，`/api/providers/{id}/models` 返回已选模型的 `input/output` 价格；PATCH 模型与默认模型后 GET 回读一致；两次均 DELETE 204 清理，测试后 `/api/providers` 只剩原有 1 条。
 - 费用统计关联：`/api/usage/stats?dims=model&metrics=cost` 返回每模型 `costUsd`，当前测试数据为 0；源码确认费用来自 `chat_metadata` 的累计成本记录，不由目录价格回算或补齐。价格仅用于选择器展示，二者按模型 id 关联但不互相写回。
 - 结论：**已实现且验证通过（服务端 + 共享网页）**；鸿蒙原生宿主无缺口，未修改运行时代码，也未重新构建。ArkWeb 上的实际渲染仍需随设备矩阵真机确认。交付包继续为 0.2.8（`bulid-hap/ClawBench-0.2.8-unsigned.hap`，8,556,757 字节，SHA-256 `4ffe9c7a6ebffd4aabc5aeddcae566e13824ed79037e212a11830c48e01bc3c2`）。

@@ -336,7 +336,7 @@ const EXTRA_DESCRIPTION_KEYS = {
 
 const EXTRA_DESCRIPTIONS = {
   dockPlugins: '左栏功能的显示、顺序与后台开关。所有功能的开关都在这一页。',
-  agents: '已装的 AI 智能体清单：新建、复制、自检、模型与项目范围，以及拖拽排序。',
+  agents: '已装的 AI 专家清单：新建、复制、自检、模型与项目范围，以及拖拽排序。',
 }
 
 /**

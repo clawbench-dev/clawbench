@@ -108,12 +108,12 @@ describe('useAgentKb', () => {
   })
 
   it('ignores a stale response after switching agents', async () => {
-    // 切换智能体时，旧请求的结果不能画到新智能体上。
+    // 切换专家时，旧请求的结果不能画到新专家上。
     let resolveFirst: (r: Response) => void = () => {}
     const first = new Promise<Response>((res) => { resolveFirst = res })
     const fetchMock = vi.fn()
       .mockImplementationOnce(() => first)
-      .mockImplementationOnce(async () => listing([row({ id: 9, name: '新智能体的库', selected: true })]))
+      .mockImplementationOnce(async () => listing([row({ id: 9, name: '新专家的库', selected: true })]))
     vi.stubGlobal('fetch', fetchMock)
 
     const agent = ref({ id: 'old' })
@@ -124,7 +124,7 @@ describe('useAgentKb', () => {
     expect(kb.rows.value[0].id).toBe(9)
 
     // 旧请求这时才回来，不能覆盖。
-    resolveFirst(listing([row({ id: 1, name: '旧智能体的库', selected: true })]))
+    resolveFirst(listing([row({ id: 1, name: '旧专家的库', selected: true })]))
     await flushPromises()
     expect(kb.rows.value).toHaveLength(1)
     expect(kb.rows.value[0].id).toBe(9)

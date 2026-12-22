@@ -73,7 +73,7 @@ const (
 // BuiltinMCPServerName 是 ClawBench 内置 MCP 服务的虚拟名字。
 //
 // 它是一条「虚拟服务」：不出现在用户配置的 mcp.servers 里（不落库），但
-// 智能体的策略 names 可以包含它——用户在可选服务列表里勾选它就等于启用。
+// 专家的策略 names 可以包含它——用户在可选服务列表里勾选它就等于启用。
 // ResolveMCPServers 遇到它时动态生成 stdio 配置（指向本进程的 --mcp-server）。
 const BuiltinMCPServerName = "clawbench"
 
@@ -81,7 +81,7 @@ const BuiltinMCPServerName = "clawbench"
 // 具体配置（可执行文件路径等）。默认返回 false——model 不能 import
 // mcpserver（会成环），所以用这个回调绕开依赖方向。
 //
-// 入参是智能体 id：内置服务的启动命令里要带上「我是谁」（--agent-id），
+// 入参是专家 id：内置服务的启动命令里要带上「我是谁」（--agent-id），
 // 子进程回调主进程时才能按这个身份做权限判断。命令是平台生成的，模型改不
 // 了它——这正是身份可以走启动命令、却不能走工具参数的原因。
 var builtinServerProvider = func(agentID string) (MCPServer, bool) { return MCPServer{}, false }
@@ -121,7 +121,7 @@ func RegisterAppMCPServers(fn func() []MCPServer) {
 //   - 在 Picked 里 → 勾上；
 //   - 在 Unpicked 里 → 取消；
 //   - 两边都不在 → 按默认表：ClawBench 内置服务、应用自带的服务、用户自己配的
-//     全局服务默认勾上（新加的服务不用写任何智能体记录就自动勾上）；扫描发现
+//     全局服务默认勾上（新加的服务不用写任何专家记录就自动勾上）；扫描发现
 //     的那一类 MCP 没有，所以全部默认勾。
 type MCPServerPolicy struct {
 	// Picked / Unpicked 是用户显式勾上 / 显式取消的服务名。
@@ -363,11 +363,11 @@ func hasArg(args []string, flag string) bool {
 	return false
 }
 
-// AgentIDPlaceholder 是 MCP 服务参数 / 环境变量里的「智能体 id」占位符。
+// AgentIDPlaceholder 是 MCP 服务参数 / 环境变量里的「专家 id」占位符。
 //
-// 第三方服务是全局共享的一条定义（不是每个智能体一条），要让它们也知道
-// 「我是谁」，就在参数里写 {{AGENT_ID}}，解析时替换成真实的智能体 id。
-// 不写占位符 = 不带身份 = 不做智能体级限制（只按项目归属校验）——这是有意
+// 第三方服务是全局共享的一条定义（不是每个专家一条），要让它们也知道
+// 「我是谁」，就在参数里写 {{AGENT_ID}}，解析时替换成真实的专家 id。
+// 不写占位符 = 不带身份 = 不做专家级限制（只按项目归属校验）——这是有意
 // 的：否则用户现有的服务配完就全挂了。
 //
 // 与 {{APP_DIR}}（internal/handler/apps.go）同一个做法。
@@ -403,7 +403,7 @@ func withAgentPlaceholder(servers []MCPServer, agentID string) []MCPServer {
 
 // appAgentServers resolves the list for an app agent: its own app's servers
 // come FIRST, so a same-named user server cannot shadow the app's built-in one.
-// 勾选状态按 ServerPicked 判断，跟普通智能体同一套规则。
+// 勾选状态按 ServerPicked 判断，跟普通专家同一套规则。
 func appAgentServers(appID string, appServers, servers []MCPServer, policy MCPServerPolicy, caps MCPCapabilities, seen map[string]bool) []MCPServer {
 	out := make([]MCPServer, 0, len(servers)+1)
 	for _, s := range appServers {
@@ -448,7 +448,7 @@ func userServers(servers, appServers []MCPServer, policy MCPServerPolicy, caps M
 		out = append(out, s)
 	}
 	for _, s := range appServers {
-		// 老应用（没声明 agents）带来的服务对所有智能体可见，按勾选状态决定
+		// 老应用（没声明 agents）带来的服务对所有专家可见，按勾选状态决定
 		// 给不给（默认勾上，用户可取消）。
 		if seen[s.Name] || s.AppScoped || !transportAllowed(s.Transport, caps) {
 			continue
@@ -556,7 +556,7 @@ func includeAppServerInVersion(agent *Agent, s MCPServer, policy MCPServerPolicy
 		}
 		return ServerPicked(policy, s.Name)
 	}
-	// 普通智能体：声明了 agents 的应用服务不给它；老应用的服务按勾选状态决定
+	// 普通专家：声明了 agents 的应用服务不给它；老应用的服务按勾选状态决定
 	// （跟 userServers 的过滤规则必须一致，否则取消之后版本号不变、会话不重连）。
 	return !s.AppScoped && ServerPicked(policy, s.Name)
 }
@@ -635,7 +635,7 @@ func MCPServersSnapshot() []MCPServer {
 
 // MCPServerExists 报告一个 MCP 服务名现在还有没有对应的服务定义。
 //
-// 给「删掉服务后从所有智能体的清单里摘掉这个名字」的清理当存在判据用（见
+// 给「删掉服务后从所有专家的清单里摘掉这个名字」的清理当存在判据用（见
 // agentstore.PruneMCPServers）。三类都算存在：用户配的全局服务、应用带来的
 // 服务、以及那条虚拟的内置服务——它们都是「能勾的东西」。
 //

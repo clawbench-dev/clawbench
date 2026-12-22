@@ -235,7 +235,7 @@ const (
 	callerAgentKey   = "clawbench_agent_id"
 )
 
-// withCallerContext 把会话与智能体标识塞进工具参数。
+// withCallerContext 把会话与专家标识塞进工具参数。
 //
 // 两项都为空时原样返回（不解析、不重编码），免得给每一次普通工具调用都多一次
 // 序列化。参数不是合法 JSON 对象时也原样返回——那是模型给错了参数，让服务端

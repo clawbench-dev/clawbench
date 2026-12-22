@@ -1582,7 +1582,7 @@ paths:
       description: >
         比 /status 更全：返回清单原文（command、env、healthPath、
         restartOnFailure、version、author）、能力白名单、MCP 服务、**全部**
-        卡片声明（应用可以声明多张）、自带智能体摘要与工具权限、应用目录与日志
+        卡片声明（应用可以声明多张）、自带专家摘要与工具权限、应用目录与日志
         路径、从 skills/ 目录扫到的技能，以及运行态快照。清单读不起来的应用也能查，此时只有 id、name、dir 和 broken 有值。
         卡片声明里额外带两个非清单字段：`version`（卡片模块文件的修改时间，
         预览用它给模块 URL 换缓存）与 `example`（模型该写的那段 `cb-card`
@@ -2253,7 +2253,7 @@ paths:
         用于轮询的 `login_id`。进行中重复调用返回**同一个**会话（幂等），避免
         刷新页面把后台轮询丢成孤儿。
 
-        流程与飞书官方的「一键创建智能体应用」一致：服务端向飞书账号中心发起
+        流程与飞书官方的「一键创建专家应用」一致：服务端向飞书账号中心发起
         设备码注册 → 前端展示二维码 → 手机飞书扫码并确认（可改应用名/头像）→
         飞书在扫码人的企业下创建应用，并**预置**消息收发所需的权限、事件订阅与
         卡片回调 → `GET` 轮询到 `state=success` 后，服务端把 `App ID` / `App
@@ -2417,7 +2417,7 @@ paths:
             enum: [project, all]
         - name: agent
           in: query
-          description: 只看指定智能体；重复该参数可选多个，不传=全部。
+          description: 只看指定专家；重复该参数可选多个，不传=全部。
           schema:
             type: array
             items:
@@ -2501,9 +2501,9 @@ paths:
         **口径固定为全局**（所有项目合计），没有 `scope` 参数——额度回答的是
         「我这个周期总共花了多少」，与当前停在哪个项目无关。
 
-        **监控范围**是规则的一部分（`usage_meter.agent_ids`）：留空表示全部智能体，
-        填了就只统计这些智能体。额度仍是**一份共享预算**——胶囊、弹层和超额提醒
-        都按同一个范围计算，不会给每个智能体各算一份额度。
+        **监控范围**是规则的一部分（`usage_meter.agent_ids`）：留空表示全部专家，
+        填了就只统计这些专家。额度仍是**一份共享预算**——胶囊、弹层和超额提醒
+        都按同一个范围计算，不会给每个专家各算一份额度。
 
         **开关与可选项**：`usage_meter.enabled` 是唯一的开关。其余字段全部可选，
         服务端按已配置的内容做最大程度展示：
@@ -2671,11 +2671,11 @@ paths:
 
         `git_history.page_size` 是 Git 历史页每次加载的提交数（默认 `30`）。
 
-        `user` 是用户本人的身份配置：`user.nickname` 是智能体称呼你的名字（留空回退
-        `User`；不能含引号 / 尖括号 / 逗号 / 控制字符，且不得与智能体同名）；
+        `user` 是用户本人的身份配置：`user.nickname` 是专家称呼你的名字（留空回退
+        `User`；不能含引号 / 尖括号 / 逗号 / 控制字符，且不得与专家同名）；
         `user.profile` 是你的自述，注入系统提示词（上限 4000 字符）。
 
-        `chat.group_max_speeches` 是群聊中智能体相互发言的次数上限（默认 `100`，含
+        `chat.group_max_speeches` 是群聊中专家相互发言的次数上限（默认 `100`，含
         主持人模式，主持人自身的路由 / 汇总回合不计）。`chat.recent_project_cards_max_count`
         （默认 `10`）与 `chat.recent_project_cards_window_hours`（默认 `24`）控制会话
         列表底部「其他项目」卡片，`PATCH` 时均须 ≥ 1。
@@ -2702,12 +2702,12 @@ paths:
           预览）、邮件正文、PDF 译文都用它，不分开配。
         - `self_improve`：自我提升模型 —— 夜间整理已归档会话用的模型。
 
-        `mcp.servers` 是全局 MCP 服务列表，供所有走 ACP 的智能体使用（内置智能体
+        `mcp.servers` 是全局 MCP 服务列表，供所有走 ACP 的专家使用（内置专家
         是进程内实现，不接 MCP 客户端）。`env` / `headers` **明文返回**，与 `stt` / `rag` /
         `tts` 的 `api_key` 一致。
 
-        每个智能体能用到哪些由它自己的 `mcpServers` 勾选清单决定（见
-        `PATCH /api/agents`），并按该智能体在 ACP `initialize` 中广告的
+        每个专家能用到哪些由它自己的 `mcpServers` 勾选清单决定（见
+        `PATCH /api/agents`），并按该专家在 ACP `initialize` 中广告的
         `mcpCapabilities` 过滤：stdio 是协议强制项，http / sse 未广告则不发。
       # 同 agentsList 的理由：斜杠命令（/cb-mcp）读这个端点是为了先拿到 `mcp.servers`
       # 再整体写回，其余字段（壁纸、端口转发、TTS、用户称谓、群聊、会议…）它一个字都
@@ -2762,7 +2762,7 @@ paths:
         （`port_forward.transport must be one of: ssh,h2`），非字符串返回 400
         （`port_forward.transport must be a string`）。
 
-        `user.nickname` 非法值返回 400，与智能体同名返回 **409**
+        `user.nickname` 非法值返回 400，与专家同名返回 **409**
         （`msgKey=UserNicknameTaken`）；`user.profile` 超 4000 字符返回 400
         （`msgKey=InvalidUserProfile`）。
 
@@ -2847,7 +2847,7 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: |
-            `user.nickname` 与现有智能体同名（`msgKey=UserNicknameTaken`）。
+            `user.nickname` 与现有专家同名（`msgKey=UserNicknameTaken`）。
             这是冲突而非格式错误，故用 409 而非 400。
 
   /api/config/test:
@@ -3256,7 +3256,7 @@ paths:
       description: |
         把已注册项目重新指向磁盘上的另一个目录。**只更新注册表，不移动磁盘
         目录**。项目 id 不变，因此会话、消息、标签、任务、分享、用量、通知、
-        RAG 索引和项目级智能体都自动跟随。
+        RAG 索引和项目级专家都自动跟随。
 
         拒绝：全局哨兵（id=0）、未知 id、目标路径不存在或不是目录、目标路径
         已被其他项目注册，以及该项目存在运行中的会话。
@@ -3438,7 +3438,7 @@ paths:
         `resolvedModels`，无需自行合并。
 
         新建会话从不与 ACP 通信，其模型列表只能来自这里（后端从 agent 级能力
-        注册表解析）。进程内智能体不返回该字段。当 agent 没有本地列表可合并时，
+        注册表解析）。进程内专家不返回该字段。当 agent 没有本地列表可合并时，
         `resolvedModels` 为空但 `models` 仍会返回，避免整个列表丢失。
       operationId: chatGet
       parameters:
@@ -3486,9 +3486,9 @@ paths:
             （`true`）而非 agent 自己上报的当前值（字段缺席）。两者同形但语义相反：
             agent 会在切换模型后上报该模型自己的默认档（OpenCode 多为 `low`），把它
             当作用户选择会让会话永远停在 low。客户端只在 `userPicked=true` 时把它
-            当作权威值，否则回退到智能体在设置里配置的默认档位。见 issue #552。
+            当作权威值，否则回退到专家在设置里配置的默认档位。见 issue #552。
 
-            这次选择只写进**该会话**，不会改智能体默认，也不影响同一模型上的其他会话。
+            这次选择只写进**该会话**，不会改专家默认，也不影响同一模型上的其他会话。
 
             `teamState`（仅 ACP 会话且存在 CodeBuddy Agent Team 时出现）：后端缓存的
             团队快照，形状与 `chat_stream` 的 `team_update` 载荷一致
@@ -3645,7 +3645,7 @@ paths:
         轻量返回该会话的对话索引（`{messages:[...]}`），供消息导航。
         按 id 升序返回全部已定稿消息（用户消息 + 助手消息），排除 streaming 行。排队消息不在 `messages` 中（它们尚无 chat_history 行），由响应里的 `queue` 数组单独返回。
         用户消息带 `content` / `files`；助手消息带 `summary`（已存阅读摘要，缺失时回退为该轮回复正文抽取的预览，`content` 为空串）。
-        群聊中助手消息还带 `agentId`（发言成员的会话行 id），供前端解析出该发言人的真实智能体图标；单聊助手消息无此字段。
+        群聊中助手消息还带 `agentId`（发言成员的会话行 id），供前端解析出该发言人的真实专家图标；单聊助手消息无此字段。
       operationId: chatUserMessages
       parameters:
         - name: session_id
@@ -4003,19 +4003,19 @@ paths:
             会话列表。
             群会话（`sessionType: "group"`）额外携带 `groupMembers`（紧凑的**可发言**成员预览
             `{id, agentId, name, backend, avatar?, isHost?}`——已禁用成员不在其中，用于会话列表渲染成员头像堆叠；
-            `avatar` 为成员自身冻结的头像 SVG，缺失时前端回退智能体头像）；
+            `avatar` 为成员自身冻结的头像 SVG，缺失时前端回退专家头像）；
             `isHost` 来自群行的主持人指针，客户端据此在行内展示模式标签（有主持人 = 主持人模式，
             非空名单无主持人 = 自由模式；名单为空时不显示，不猜测）。非群会话省略该键。
             完整成员名单（含已禁用）见 `GET /api/group/members`。
 
-            每行还带 `agentName`（智能体显示名，注册表可解析时返回）。本端点按调用方
-            当前项目取数，智能体通常能由客户端自行反查，`agentName` 覆盖的是客户端反查
-            不到的情况（会话的 `agentId` 已不在注册表里，例如 #606 之前删除智能体留下的
+            每行还带 `agentName`（专家显示名，注册表可解析时返回）。本端点按调用方
+            当前项目取数，专家通常能由客户端自行反查，`agentName` 覆盖的是客户端反查
+            不到的情况（会话的 `agentId` 已不在注册表里，例如 #606 之前删除专家留下的
             历史行）——此时行仍显示人名而不是裸 id。`agentAvatar` 只在调用方无法
-            自行解析该智能体时才返回（见 `GET /api/ai/sessions/overview` 的同名字段）。
+            自行解析该专家时才返回（见 `GET /api/ai/sessions/overview` 的同名字段）。
 
-            每行还带 `agentTakeoverFrom`（旧智能体的显示名；省略 = 从未被接管）。#606 起
-            删除智能体会把它的会话交给默认智能体（不再让会话悬空），本字段记录被删除者的
+            每行还带 `agentTakeoverFrom`（旧专家的显示名；省略 = 从未被接管）。#606 起
+            删除专家会把它的会话交给默认专家（不再让会话悬空），本字段记录被删除者的
             名字，供客户端渲染「由 X 接管」徽标；服务端也据它判断下一轮能否 resume 原生的
             外部会话。
     post:
@@ -4026,7 +4026,7 @@ paths:
         新建会话。显式指定 `agentId` 时，若该 agent 已被禁用，返回 `400` +
         `msgKey=AgentDisabled`（禁用只影响新建；已存在会话继续可用）。
 
-        若目标是一个 **ACP 智能体且从未上报过任何能力**（模型 / 思考档位 / 模式 /
+        若目标是一个 **ACP 专家且从未上报过任何能力**（模型 / 思考档位 / 模式 /
         斜杠命令全空），服务端会在响应返回后**在后台**跑一次与
         `POST /api/agents/{id}/refresh-models` 相同的探测（临时开会话、采集、删除），
         完成后广播 `agents_updated`。目的是让新建会话里的模型/模式选择器不是空的。
@@ -4090,17 +4090,17 @@ paths:
         跨项目的活跃会话（running / 等你处理（`pendingCard`） / 有未读），按项目分组。
 
         **为什么行上带 `agentName` / `agentAvatar`**：客户端平时用
-        `GET /api/agents` 反查智能体名称与头像，但那个列表**按调用方的当前项目
-        过滤**（项目级智能体只在其所属项目可见），而本端点**跨项目**返回。所以
-        别的项目里跑的、作用域属于那个项目的智能体，客户端根本查不到 —— 行会退化成
+        `GET /api/agents` 反查专家名称与头像，但那个列表**按调用方的当前项目
+        过滤**（项目级专家只在其所属项目可见），而本端点**跨项目**返回。所以
+        别的项目里跑的、作用域属于那个项目的专家，客户端根本查不到 —— 行会退化成
         裸 `agentId` 加首字母图标。因此：
-        - `agentName`：只要注册表能解析就返回（同时覆盖「智能体已被删除」之外的情况）。
-        - `agentAvatar`：**仅**当调用方无法自行解析该智能体（即它在调用方当前项目
+        - `agentName`：只要注册表能解析就返回（同时覆盖「专家已被删除」之外的情况）。
+        - `agentAvatar`：**仅**当调用方无法自行解析该专家（即它在调用方当前项目
           不可见）时返回，避免给正常行附上数 KB 的 SVG。
         注册表查不到的 id 两者都省略，交由客户端既有兜底处理。
 
-        每行同样带 `agentTakeoverFrom`（旧智能体的显示名；省略 = 从未被接管），
-        语义与 `GET /api/ai/sessions` 的同名字段一致：智能体被删除后会话由默认智能体
+        每行同样带 `agentTakeoverFrom`（旧专家的显示名；省略 = 从未被接管），
+        语义与 `GET /api/ai/sessions` 的同名字段一致：专家被删除后会话由默认专家
         接管，本字段记录被删除者的名字，供客户端渲染「由 X 接管」徽标。
 
         **没有活跃会话、但在 `chat.recent_project_cards_window_hours`（默认 24
@@ -4121,7 +4121,7 @@ paths:
         "200":
           description: |
             各项目会话概览（`{projects: [{name, sessions, lastActiveAt?}], total}`）。
-            每行携带 `agentTakeoverFrom`（旧智能体显示名；省略 = 从未被接管）。
+            每行携带 `agentTakeoverFrom`（旧专家显示名；省略 = 从未被接管）。
             `total` 仍是**活跃会话**总数，不含仅最近活跃的项目，也不含目录已
             不存在的项目。
 
@@ -4343,16 +4343,16 @@ paths:
 
         **单聊**（`session_type='chat'`）整条搬走。**群聊**（`session_type='group'`）
         连同全部成员行一起搬（含禁用与已移除的成员——时间线里的历史发言人指向它们）。
-        群内成员若使用「仅旧工作区可见」的智能体，整次移动会被拒绝并以
+        群内成员若使用「仅旧工作区可见」的专家，整次移动会被拒绝并以
         `MoveMembersUnavailable` 返回成员名单（`detail.members`），因为新工作区的
-        智能体选择器看不到它们。任务执行（`scheduled`）属于产生它的任务，不能移动。
+        专家选择器看不到它们。任务执行（`scheduled`）属于产生它的任务，不能移动。
 
         **原生（ACP）会话不沿用**：它的转录按工作目录存放，换目录后无法续用。
         本端点会清掉 `external_session_id`，并把历史变成下一轮注入的上下文——单聊
         走已有的 fork 背景机制（有长度预算，首轮成功后清除），群聊把每个成员的
         `seen_cursor` 归零（等同成员中途加入已有群，下一次发言带上完整时间线）。
 
-        服务端同时关闭缓存的智能体进程，下一轮以新工作目录重新拉起。
+        服务端同时关闭缓存的专家进程，下一轮以新工作目录重新拉起。
 
         移动会**先于**同一请求里的其它字段执行，后者的写入因而落在新项目下。
       operationId: sessionUpdate
@@ -4438,7 +4438,7 @@ paths:
             拒绝（该 agent/模型不提供这一档），**未持久化**。客户端应撤销乐观更新并
             提示用户，否则会一直显示一个下一轮不会生效的档位。
 
-            这次选择只写进**该会话**（`context_state`），不会改智能体的默认档位，也不会
+            这次选择只写进**该会话**（`context_state`），不会改专家的默认档位，也不会
             影响同一模型上的其他会话。
 
             `thinkingEffortState` 仅当请求带 `modelId` 且切换未被推迟时出现：思考档位是
@@ -4498,8 +4498,8 @@ paths:
             `projectPath` 不是已注册的项目、其目录已不存在或不在本服务的根路径内
             （`MoveTargetInvalid`）；该会话是任务执行或群成员行、不能单独移动
             （`MoveNotAllowed`）；群内成员在新工作区不可用（`MoveMembersUnavailable`，
-            `detail.members` 为成员显示名数组）；或单聊使用的智能体在新工作区不可用
-            （`MoveAgentUnavailable`，`detail.Agent` 为智能体名称）。以上移动错误都不会写库。
+            `detail.members` 为成员显示名数组）；或单聊使用的专家在新工作区不可用
+            （`MoveAgentUnavailable`，`detail.Agent` 为专家名称）。以上移动错误都不会写库。
 
             唯一例外是移动本身已经成功的情况：请求带 `projectPath` 时移动先落库，随后
             `modelId` 被拒返回下面的错误时也不会回滚 —— 此时会话已在新工作区。
@@ -4627,7 +4627,7 @@ paths:
         删除是**软删除**：会话立刻从列表和搜索结果中消失、不能恢复，但数据库
         行与消息会保留到 `session.deleted_retention_days`（默认 7 天）到期后，
         由后台清理任务物理删除。删除请求本身会立即取消正在运行的会话、关闭
-        ACP 连接（按 `session.delete_acp_on_destroy` 决定是否让智能体删除自己的
+        ACP 连接（按 `session.delete_acp_on_destroy` 决定是否让专家删除自己的
         会话）、清理该会话的 RAG 索引、撤销分享链接、解绑定时任务、清掉标签关联
         并取消待投递的定时消息。
 
@@ -4783,7 +4783,7 @@ paths:
                   default: chat
                 agentId:
                   type: string
-                  description: targetKind=chat 时的智能体覆盖
+                  description: targetKind=chat 时的专家覆盖
                 hostAgentId:
                   type: string
                   description: targetKind=group 时的主持人（空 = 自由模式，需至少 2 名成员）
@@ -8255,7 +8255,7 @@ paths:
         `selectedIds` 为已有分享链接**冻结**的消息 id 列表（未分享时缺省）：链接一旦
         存在，选择就固化在链接里，对话框据此把列表转为**只读**并标出链接实际包含的
         消息，而不是继续提供勾选框与「取消全选」这种不生效的交互。
-        另附 `sessionAgent`（会话级智能体）与 `speakers`（群聊成员行 id → 身份），供对话框为每条助手消息渲染真实智能体图标；此端点需登录（仅属主），故身份**含**自定义头像。群成员身份现额外携带 `agentName`（底层**真实**智能体显示名；当成员称谓被自动派生——内置名池名或「本名 序号」——时与 `name` 不同，供 UI 在称谓后披露），且头像**优先**取成员自身的头像快照（`agent_avatar`），无快照时回退智能体头像。
+        另附 `sessionAgent`（会话级专家）与 `speakers`（群聊成员行 id → 身份），供对话框为每条助手消息渲染真实专家图标；此端点需登录（仅属主），故身份**含**自定义头像。群成员身份现额外携带 `agentName`（底层**真实**专家显示名；当成员称谓被自动派生——内置名池名或「本名 序号」——时与 `name` 不同，供 UI 在称谓后披露），且头像**优先**取成员自身的头像快照（`agent_avatar`），无快照时回退专家头像。
       operationId: sessionShareStatus
       parameters:
         - name: session_id
@@ -8589,7 +8589,7 @@ paths:
         `notes-enabled` 帧里**总是存在**（关闭时是显式的 `false`，不能省略）：观众端据此
         显示/收起听记页签，省略会让它在主持人关闭后继续轮询一份不再增长的转写。
 
-        会话 JSON 另附身份信息供分享页渲染真实智能体图标：`sessionAgent`（会话级智能体，
+        会话 JSON 另附身份信息供分享页渲染真实专家图标：`sessionAgent`（会话级专家，
         单聊用）、`speakers`（群聊成员行 id → 身份，供每条消息解析发言人）与 `groupMembers`
         （仅群会话：**在群**成员的有序预览 `{id, agentId, name, backend, avatar?, isHost?}`，
         与 `GET /api/sessions` 的 `groupMembers` 同形，供顶栏渲染与群聊 header 一致的
@@ -8601,9 +8601,9 @@ paths:
         会把群分享误当单聊，读者就会看到原始的 `<clawbench-mention>` 路由标签。
 
         **头像在每次请求时实时解析**：匿名查看者无法访问 `/api/agents`，所以
-        `sessionAgent`/`speakers` 携带会话智能体与各群成员的自定义头像，但**不冻结**——
-        智能体改名或换头像会反映到已发出的链接上。成员头像优先取成员自己的快照
-        （`agent_avatar`，即入群时的头像），缺失时回退到其智能体的共享头像。
+        `sessionAgent`/`speakers` 携带会话专家与各群成员的自定义头像，但**不冻结**——
+        专家改名或换头像会反映到已发出的链接上。成员头像优先取成员自己的快照
+        （`agent_avatar`，即入群时的头像），缺失时回退到其专家的共享头像。
 
         **`{token}/session` 的缓存与失败语义**：响应带 `ETag`（装配结果的 sha256）与
         `Cache-Control: private, no-cache, max-age=0`；带 `If-None-Match` 命中时返回
@@ -8687,7 +8687,7 @@ paths:
       summary: 列出已发现的 Skill
       operationId: skillsList
       description: |
-        返回跨智能体 Skill 发现的当前状态：每个来源（各智能体原生目录、用户自定义目录、
+        返回跨专家 Skill 发现的当前状态：每个来源（各专家原生目录、用户自定义目录、
         克隆的 git 仓库、当前项目的 `.agents/skills`）扫描到的 Skill 清单，以及 git 同步状态。
 
         同一名字的 Skill 可能来自多个来源；清单按来源如实列出（`source_kind` 为
@@ -8696,12 +8696,12 @@ paths:
         优先级顺序：`own` > `user` > `project` > `git` > `market` > `other` > `app` > `shipped`。同名条目里只有一个会生效，
         其余行带 `shadowed_by` 指向生效那一条的路径。
 
-        **自动注入按智能体单独控制**：每个智能体在 `GET /api/agents/{id}/skills` 里配置
-        自己的勾选清单（`skill_allow` / `skill_unpicked`），没有全局总开关。智能体自己
+        **自动注入按专家单独控制**：每个专家在 `GET /api/agents/{id}/skills` 里配置
+        自己的勾选清单（`skill_allow` / `skill_unpicked`），没有全局总开关。专家自己
         目录里的技能不会被注入，显式 `#技能名` 引用始终有效。
 
         项目级来源（`project`）按请求项目的 Cookie 限定：只列出**当前项目**的
-        `<projectPath>/.agents/skills`，其他项目的技能不会出现。项目技能也按各智能体的
+        `<projectPath>/.agents/skills`，其他项目的技能不会出现。项目技能也按各专家的
         清单注入，清单照常列出。
 
         `skipped` 列出「有 SKILL.md 但加载失败」的目录，用来回答「装了为什么看不到」。
@@ -8793,8 +8793,8 @@ paths:
                         agent_id:
                           type: string
                           description: |
-                            该技能所属的智能体 ID（仅当它来自某个**其他智能体自己的**目录时有值）。
-                            **共享目录 `.agents/skills` 一律为空**——那类技能不属于任何单一智能体，
+                            该技能所属的专家 ID（仅当它来自某个**其他专家自己的**目录时有值）。
+                            **共享目录 `.agents/skills` 一律为空**——那类技能不属于任何单一专家，
                             返回「哪些后端读取了该目录」的名单会诱导前端把它渲染成罗列。
                         backends:
                           type: array
@@ -8802,20 +8802,20 @@ paths:
                             type: string
                           description: |
                             该技能所在原生目录对应的 **AI 后端 ID** 列表（如 `claude`、`codex`），
-                            供前端渲染「后端图标 + 名称」。`agent_id` 是**智能体** ID，自定义智能体
+                            供前端渲染「后端图标 + 名称」。`agent_id` 是**专家** ID，自定义专家
                             的 ID 可能与后端不同，故这里单独解析。仅原生目录来源有值；用户目录、
                             git 仓库、共享目录为空（它们各自有自己的标签）。
                         shared:
                           type: boolean
                           description: |
                             该技能来自跨工具共享目录 `.agents/skills`（`npx skills` 的安装位置）。
-                            这类技能不属于任何单一智能体——同一目录对读它的后端是「原生」、对不读它
-                            的是「其他智能体」，故 UI 统一标为「通用」而非某个智能体名。
+                            这类技能不属于任何单一专家——同一目录对读它的后端是「原生」、对不读它
+                            的是「其他专家」，故 UI 统一标为「通用」而非某个专家名。
                         name_mismatch:
                           type: boolean
                           description: |
                             frontmatter 的 `name` 与其目录名不一致（规范要求一致）。此类技能仍会注入
-                            系统提示词（注入表带显式路径），但**不会**出现在斜杠命令菜单中——智能体按
+                            系统提示词（注入表带显式路径），但**不会**出现在斜杠命令菜单中——专家按
                             目录解析技能，用 frontmatter 名做菜单项会是一个点不动的死项。
                         shadowed_by:
                           type: string
@@ -8996,7 +8996,7 @@ paths:
       summary: 重新扫描本地 Skill 来源（不联网）
       operationId: skillsRescan
       description: |
-        重新读取全部已配置目录（用户目录、git 检出目录、各智能体原生目录）并重建注册表，
+        重新读取全部已配置目录（用户目录、git 检出目录、各专家原生目录）并重建注册表，
         **不执行任何网络 IO**（不 clone/pull）。
 
         用于手动往目录里放入技能后立即刷新；若目标是拉取 git 远程最新内容，应改用
@@ -9587,7 +9587,7 @@ paths:
         客户端只需显示、可选地改；在 agent 开口之前，本地发现的列表只是猜测，把它当
         可运行模型展示（并据此发送 `session/set_config_option`）可能选中 agent 无法
         运行的模型。客户端此时应显示占位（如「默认」）并在发送时不带 `modelId`，
-        交由 agent 自行决定。进程内智能体（`transport == "in-process"`）不受此约束。
+        交由 agent 自行决定。进程内专家（`transport == "in-process"`）不受此约束。
 
         **按项目过滤**：返回的列表只包含当前项目可见的 agent——全局 agent
         （`project_id` 为空）始终可见，被标记「仅当前项目」的 agent 只在其所属
@@ -9620,7 +9620,7 @@ paths:
             算出，非持久化列）：`true` 表示该 agent 的 `acp_command` 由自动发现按
             backend 重写，客户端**不应**把它渲染成可编辑输入（PATCH 也会以
             `AcpCommandManagedByDiscovery` 拒绝）；`false` 表示命令由用户/文件持有
-            （用户自定义 ACP 智能体、YAML 定义的 agent），可编辑。前端与服务端守卫
+            （用户自定义 ACP 专家、YAML 定义的 agent），可编辑。前端与服务端守卫
             共用这一个判据，因此不会出现「界面让改、API 拒绝」。
 
             另有四个**运行期派生**的后端事实（同样加载时算、非持久化列，来源于该
@@ -9641,15 +9641,15 @@ paths:
       description: |
         body 三种形态，按字段区分：
 
-        - **复制**：`{source_id, name}` —— 克隆已有 agent（连同它跑的 Harness）。
-        - **在已有 Harness 上新建**：`{harness_id, name, specialty?}` —— 创建向导的
-          形态：先选 Harness，再起名。AI 侧的一切（厂商、ACP 命令、模型列表、能力位）
-          都来自那个 Harness；技能 / 连接器 / 知识库 / 工具授权随后用 PATCH 写。
+        - **复制**：`{source_id, name}` —— 克隆已有 agent（连同它跑的智能体运行框架）。
+        - **在已有智能体运行框架上新建**：`{harness_id, name, specialty?}` —— 创建向导的
+          形态：先选智能体运行框架，再起名。AI 侧的一切（厂商、ACP 命令、模型列表、能力位）
+          都来自那个智能体运行框架；技能 / 连接器 / 知识库 / 工具授权随后用 PATCH 写。
           `harness_id` 不存在返回 404。
-        - **新建 ACP 智能体**：`{name, acp_command}` —— 接入内置列表之外的工具，
+        - **新建 ACP 专家**：`{name, acp_command}` —— 接入内置列表之外的工具，
           复用现有 ACP 链路。命令按空格拆分（**不支持引号**、≤4096 字节），
           `backend` 恒为 `custom-acp`（不接受客户端指定），传输固定 `acp-stdio`；
-          服务端会先建一个 custom-acp Harness 实例再建引用它的 agent；模型等能力由
+          服务端会先建一个 custom-acp 智能体运行框架实例再建引用它的 agent；模型等能力由
           该 agent 首次连接后上报，此前 `models` 为空。
 
         **名称全局唯一**（决策 #50）：重名 `409` + `AgentNameTaken`；等于群聊
@@ -9679,7 +9679,7 @@ paths:
         `tool_policy`/`skip_project_context`/`skill_allow`（显式勾上的技能名）/
         `skill_unpicked`（显式取消的技能名）/
         `kb_collections`（知识库勾选清单 `{"picked":[1,2],"unpicked":[3]}`，整数编号）。
-        名称全局唯一，冲突 409；默认智能体不能禁用或限定项目。`tool_policy` 只对内置智能体有效。
+        名称全局唯一，冲突 409；默认专家不能禁用或限定项目。`tool_policy` 只对内置专家有效。
       description: |
         部分更新单个 agent（body 含 `id`）。可更新字段：
         `preferred_model`/`preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/
@@ -9695,52 +9695,52 @@ paths:
         无 spec 的 agent 可改**：改非空命令会重启其 ACP 连接（旧进程是用旧命令起的），
         `transport` 由命令推导、无需单独传；空串被拒（没有别的实现兜底）。内置后端的
         命令由自动发现维护，发送即 `400` `AcpCommandManagedByDiscovery`。已废弃的 `transport` 字段会被忽略。
-        `disabled` 为布尔值：禁用后不再出现在任何新建入口；**默认智能体不能
+        `disabled` 为布尔值：禁用后不再出现在任何新建入口；**默认专家不能
         禁用**（`CannotDisableDefaultAgent`）。
         `project_scope` 为布尔值：`true` 表示「仅当前项目」（按
         `clawbench_project` cookie 绑定），`false` 恢复全局；未选项目返回
-        `NoProjectSelected`，**默认智能体不能限定项目**（`CannotScopeDefaultAgent`）。
+        `NoProjectSelected`，**默认专家不能限定项目**（`CannotScopeDefaultAgent`）。
         已创建会话不受作用域变化影响。
 
         `mcp_servers` 是 MCP 勾选清单 `{"picked":["a"],"unpicked":["b"]}`（字符串数组，
         写入时去重）：只存清单（定义在 `mcp.servers`），下一轮生效。一个服务勾没勾：
         在 `picked` 里 → 勾；在 `unpicked` 里 → 取消；两边都没写 → 按默认表勾上
         （ClawBench 内置服务、应用自带的服务、用户自己配的全局服务都默认勾上，
-        所以新加服务自动给所有智能体）。旧的三种模式字段（`mode` / `names` /
+        所以新加服务自动给所有专家）。旧的三种模式字段（`mode` / `names` /
         `builtinDisabled`）已删除，带上它们返回 `400`，库里残留的旧形状行也不再
-        读取（按空清单 = 默认表勾上处理）。应用自带智能体与普通智能体同一套
+        读取（按空清单 = 默认表勾上处理）。应用自带专家与普通专家同一套
         规则，清单里的 `mcp` 只是初始勾选，应用升级时按清单覆盖。
 
         `tool_policy` 是工具授权
         `{"allow":["fs.read"|"fs.write"|"exec"],"maxRounds":N,"maxToolCalls":N,"maxSubagents":N,"maxParallelSubagents":N,"bashTimeoutSec":N}`，
-        **只对内置智能体（`backend=builtin`）有意义**：它的工具由 ClawBench 自己实现，
+        **只对内置专家（`backend=builtin`）有意义**：它的工具由 ClawBench 自己实现，
         未授权的工具根本不会声明给模型。外部 CLI 的工具在其进程内，本字段对它无效。
         服务端会把授权集按蕴含关系闭包后存储（`exec` ⇒ `fs.write` ⇒ `fs.read`），
         因为 `exec` 本身就能写文件，允许「禁止写但允许跑命令」会让设置页说谎。
         `allow` 为空表示不开放任何工具（只能对话）。预算字段 `0` 表示不限制；
-        `maxSubagents` 是一回合最多派几个子智能体，`0` = 不限制；
-        `maxParallelSubagents` 是同一时刻最多几个子智能体在跑，超出的排队等着（不拒绝），`0` = 默认 4；
+        `maxSubagents` 是一回合最多派几个子专家，`0` = 不限制；
+        `maxParallelSubagents` 是同一时刻最多几个子专家在跑，超出的排队等着（不拒绝），`0` = 默认 4；
         `maxRounds`/`maxToolCalls`/`maxSubagents`/`maxParallelSubagents` 为负、或 `bashTimeoutSec` 超出 `0..3600` 返回 `400`。
 
         `skip_project_context` 为布尔值：`true` 表示**不再**把项目的
-        `AGENTS.md` / `CLAUDE.md` 注入该智能体的系统提示词，`false` 恢复注入
-        （默认）。**只对内置智能体（`backend=builtin`）有意义**：外部 CLI 自己会读
+        `AGENTS.md` / `CLAUDE.md` 注入该专家的系统提示词，`false` 恢复注入
+        （默认）。**只对内置专家（`backend=builtin`）有意义**：外部 CLI 自己会读
         这些文件。其余后端上也接受该字段（同 `tool_policy`），以便先配置再切换后端。
         改动下一轮生效，无需重启。
 
         `kb_collections` 是知识库勾选清单 `{"picked":[1,2],"unpicked":[3]}`（整数数组，
         条目是知识库编号而不是名字——库可以改名）。判据与 `mcp_servers` 同构：
         在 `picked` 里 → 勾；在 `unpicked` 里 → 取消；两边都没写 → 勾（所以新建的
-        知识库自动对所有智能体生效）。**它同时是权限**：经 MCP 工具（内置服务的
+        知识库自动对所有专家生效）。**它同时是权限**：经 MCP 工具（内置服务的
         启动命令里带 `--agent-id`）访问知识库时，没勾上的库在接口层被拒；浏览器
         请求不带身份，不受这份清单限制。
 
         `skill_allow` 是显式勾上的技能名（字符串数组，写入时规范化），`skill_unpicked`
         是显式取消的技能名。勾没勾的判据：在 `skill_allow` 里 → 勾；在 `skill_unpicked`
         里 → 取消；两边都没写 → 按来源默认表（ClawBench 自带、应用自带、你主动加的
-        目录 / Git 仓库 / 市场安装默认勾上；从别的智能体目录与项目工作树扫到的默认
-        不勾）。应用自带智能体与普通智能体同一套规则，清单里的 `skills` 只是初始勾选。
-        智能体自己目录里的技能不注入、也不用写进名单；`#技能名` 引用不受影响。
+        目录 / Git 仓库 / 市场安装默认勾上；从别的专家目录与项目工作树扫到的默认
+        不勾）。应用自带专家与普通专家同一套规则，清单里的 `skills` 只是初始勾选。
+        专家自己目录里的技能不注入、也不用写进名单；`#技能名` 引用不受影响。
 
         `name` 全局唯一（决策 #50）：改名撞上其它 agent 返回 `409` +
         `AgentNameTaken`；改成群聊用户称谓返回 `409` + `AgentNameReserved`。
@@ -9749,18 +9749,18 @@ paths:
         "200":
           description: 更新结果
         "400":
-          description: 请求非法，或试图禁用默认智能体（`CannotDisableDefaultAgent`）、把默认智能体限定到单个项目（`CannotScopeDefaultAgent`）、在未选择项目时开启 `project_scope`（`NoProjectSelected`）
+          description: 请求非法，或试图禁用默认专家（`CannotDisableDefaultAgent`）、把默认专家限定到单个项目（`CannotScopeDefaultAgent`）、在未选择项目时开启 `project_scope`（`NoProjectSelected`）
         "409":
           description: 名称已被其它 agent 占用（`AgentNameTaken`），或等于群聊用户称谓（`AgentNameReserved`）
     delete:
       tags: [Agents]
-      summary: 删除 agent（会话由默认智能体接管）
+      summary: 删除 agent（会话由默认专家接管）
       description: |
         删除一个 agent。**不再因为「还有会话/任务/群成员」而拒绝**（issue #606）：
-        它名下的会话、群成员关系与定时任务在**同一个事务**里转交给**默认智能体**，
+        它名下的会话、群成员关系与定时任务在**同一个事务**里转交给**默认专家**，
         响应中的 `sessions` / `tasks` / `groups` 是实际转交的数量。
 
-        转交会重写每个会话行的执行身份：`agent_id` 与 `backend` 换成默认智能体的，
+        转交会重写每个会话行的执行身份：`agent_id` 与 `backend` 换成默认专家的，
         `model` 清空（旧值只对旧后端有效），
         `external_session_id` **仅在后端或 ACP 命令不同时清空**——两者都一致时原生会话
         仍然有效，直接沿用（并置 `compacted=1`，让新 agent 的系统提示在下一轮重播一次）；
@@ -9774,7 +9774,7 @@ paths:
         （主持人模式取主持人、自由模式取第一个成员），否则群会继续指向已删除的 agent。
 
         唯一的拒绝是**有会话正在运行**：`409` + `msgKey=AgentHasRunningSessions`
-        （包括它作为发言成员的群回合）。默认智能体不可删除
+        （包括它作为发言成员的群回合）。默认专家不可删除
         （`CannotDeleteDefaultAgent`）。
       operationId: agentsDelete
       responses:
@@ -9790,11 +9790,11 @@ paths:
       description: |
         GET 子路径：`/api/agents/{id}/acp-sessions`、`/api/agents/{id}/sessions`。
 
-        **`POST /api/agents/{id}/switch-backend`** 换 Harness，body
+        **`POST /api/agents/{id}/switch-backend`** 换智能体运行框架，body
         `{backend, acp_command?}`（`custom-acp` 必须带命令）。原地更新，id、名称、
         人设、技能、MCP、工具授权和应用来源都不变；改的是 `harness_id`（模型列表与
-        能力快照属于 Harness，不会被清空），清空的是这个智能体自己的默认模型 / 模式 /
-        思考强度，并把该智能体所有会话的 `backend` / `model` /
+        能力快照属于智能体运行框架，不会被清空），清空的是这个专家自己的默认模型 / 模式 /
+        思考强度，并把该专家所有会话的 `backend` / `model` /
         `external_session_id` / `context_state`（mode、thinkingEffort、usage）重置，
         下一轮从 `chat_history` 重建上下文。有正在跑的会话时返回 409
         `AgentHasRunningSessions`，事务内会再检查一次。
@@ -9847,11 +9847,11 @@ paths:
       tags: [Agents]
       summary: agent 子操作
       description: |
-        **模型列表的刷新已搬到 Harness**（`POST /api/harnesses/{id}/refresh-models`）：
-        模型列表、ACP 命令与能力快照都属于 `harnesses` 那一行，同一个 Harness 上的多个
-        智能体共用一份快照。`/api/agents/{id}/refresh-models` 与
+        **模型列表的刷新已搬到智能体运行框架**（`POST /api/harnesses/{id}/refresh-models`）：
+        模型列表、ACP 命令与能力快照都属于 `harnesses` 那一行，同一个智能体运行框架上的多个
+        专家共用一份快照。`/api/agents/{id}/refresh-models` 与
         `/api/agents/rescan` 都已删除（后者变成 `POST /api/harnesses/rescan`，且扫描
-        不再创建智能体）。
+        不再创建专家）。
 
         `/api/agents/{id}/self-test`：运行该 agent 的集成自检，返回
         `{ agentId, ok, passed, failed, warned, checks[] }`，每个 check 形如
@@ -9909,7 +9909,7 @@ paths:
       description: |
         返回 `{providers:[...]}`。每项含 `id/name/protocol/kind/baseUrl/authMode/
         wireApi/presetId/models/defaultModel/hasKey/agentCount/agents`（`agents` 为引用
-        该提供商的智能体名称）。**列表不返回 API Key**，只给出 `hasKey`；
+        该提供商的专家名称）。**列表不返回 API Key**，只给出 `hasKey`；
         明文密钥只在 `GET /api/providers/{id}?reveal=1` 返回。
       operationId: providersList
       responses:
@@ -9934,8 +9934,8 @@ paths:
           description: 字段非法（`ProviderInvalid`）
         "409":
           description: |
-            名称已被占用（`ProviderNameTaken`），或新协议与已绑定的智能体冲突
-            （`ProviderProtocolConflict`，`detail.Agents` 列出这些智能体）。
+            名称已被占用（`ProviderNameTaken`），或新协议与已绑定的专家冲突
+            （`ProviderProtocolConflict`，`detail.Agents` 列出这些专家）。
 
   /api/providers/presets:
     get:
@@ -10010,8 +10010,8 @@ paths:
         部分更新：`name` / `protocol` / `kind` / `baseUrl` / `apiKey` / `authMode` / `wireApi` /
         `presetId` / `models` / `defaultModel`。
         `apiKey` 省略或为空表示保持不变，`clearApiKey=true` 显式清除。
-        改 `protocol` 时若已绑定的智能体不支持新协议，返回 `409`
-        `ProviderProtocolConflict`（`detail.Agents` 列出这些智能体）。
+        改 `protocol` 时若已绑定的专家不支持新协议，返回 `409`
+        `ProviderProtocolConflict`（`detail.Agents` 列出这些专家）。
       operationId: providersUpdate
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -10024,19 +10024,19 @@ paths:
           description: 不存在（`ProviderNotFound`）
         "409":
           description: |
-            名称冲突（`ProviderNameTaken`）；协议与已绑定智能体冲突
-            （`ProviderProtocolConflict`，`detail.Agents` 列出这些智能体）；
+            名称冲突（`ProviderNameTaken`）；协议与已绑定专家冲突
+            （`ProviderProtocolConflict`，`detail.Agents` 列出这些专家）；
             通用辅助模型正在使用而端点被清空（`ProviderUsedBySummary`）；或把
-            模型清单清空（且没有 `defaultModel`）而仍有改用配置文件的智能体
-            绑定它（`ProviderModelsRequired`，`detail.Agents` 列出这些智能体 —
+            模型清单清空（且没有 `defaultModel`）而仍有改用配置文件的专家
+            绑定它（`ProviderModelsRequired`，`detail.Agents` 列出这些专家 —
             这些后端按清单里的模型 id 解析，清单为空会让它们下一轮直接报错）。
     delete:
       tags: [Providers]
       summary: 删除模型提供商
       description: |
-        默认仍被智能体引用时拒绝删除（`409` + `ProviderInUse`）。
-        `detachAgents=1` 表示用户在确认框里看过这些智能体并同意解除引用：
-        绑定在同一事务里清空（`provider_id = NULL`，智能体回落到自己的默认配置），
+        默认仍被专家引用时拒绝删除（`409` + `ProviderInUse`）。
+        `detachAgents=1` 表示用户在确认框里看过这些专家并同意解除引用：
+        绑定在同一事务里清空（`provider_id = NULL`，专家回落到自己的默认配置），
         随后删除提供商。通用辅助模型仍在使用时一律拒绝（`ProviderUsedBySummary`）。
       operationId: providersDelete
       parameters:
@@ -10044,7 +10044,7 @@ paths:
         - name: detachAgents
           in: query
           required: false
-          description: 传 `1` 时先解除引用该提供商的智能体绑定，再删除
+          description: 传 `1` 时先解除引用该提供商的专家绑定，再删除
           schema:
             type: string
             enum: ["1"]
@@ -10081,7 +10081,7 @@ paths:
   /api/agents/{id}/self-test:
     post:
       tags: [Agents]
-      summary: 智能体配置自检（不发消息、不计费）
+      summary: 专家配置自检（不发消息、不计费）
       description: |
         返回 `{agentId, ok, passed, failed, warned, checks[]}`，每项
         `{key, status, detail}`，`status` 为 `ok`/`warn`/`fail`。只读持久化状态、
@@ -10097,7 +10097,7 @@ paths:
   /api/agents/{id}/self-test-deep:
     post:
       tags: [Agents]
-      summary: 智能体深度自检（真实跑一轮，计费）
+      summary: 专家深度自检（真实跑一轮，计费）
       description: |
         真实发送一条消息并等待回复，返回 `{ok, error?, deep, static}`；`deep` 含
         `{reply, transport, stopReason, durationMs}`，后两者取自**落库的回合元数据**。
@@ -10113,18 +10113,18 @@ paths:
   /api/agents/{id}/skills:
     get:
       tags: [Agents]
-      summary: 列出该智能体可用的 Skill
+      summary: 列出该专家可用的 Skill
       description: |
-        智能体配置页「技能」卡片的数据源，返回 `{builtin, others}`。
+        专家配置页「技能」卡片的数据源，返回 `{builtin, others}`。
 
-        `builtin` 是该智能体自己目录里的技能（如 `.claude/skills`），**只读、不注入**：
-        智能体本来就有，ClawBench 再写一遍只会重复占用上下文。
+        `builtin` 是该专家自己目录里的技能（如 `.claude/skills`），**只读、不注入**：
+        专家本来就有，ClawBench 再写一遍只会重复占用上下文。
 
         `others` 是其他来源（ClawBench 自带、应用、用户目录、Git 仓库、市场安装、
-        共享 `.agents/skills`、其他智能体目录，以及**当前项目**的工作树 / 项目仓库 /
+        共享 `.agents/skills`、其他专家目录，以及**当前项目**的工作树 / 项目仓库 /
         项目目录——项目按请求 Cookie 限定）。`selected` 是服务端按统一判据
         （`skill_allow` / `skill_unpicked` / 来源默认表）算出的勾选状态；`locked`
-        表示它位于该智能体自己会加载的目录（共享目录），勾选不会生效。
+        表示它位于该专家自己会加载的目录（共享目录），勾选不会生效。
 
         同名技能只返回优先级最高的那一个。
       operationId: agentSkillsList
@@ -10132,7 +10132,7 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
-          description: 该智能体的技能目录
+          description: 该专家的技能目录
           content:
             application/json:
               schema:
@@ -10152,26 +10152,26 @@ paths:
                       本次包含的项目路径（来自项目 Cookie）。为空表示当前没有选中项目，
                       项目技能不会出现在 `others` 里；界面据此提示用户先选项目。
         "404":
-          description: 智能体不存在（`AgentNotFound`）
+          description: 专家不存在（`AgentNotFound`）
 
   /api/agents/{id}/kb-collections:
     get:
       tags: [Agents]
-      summary: 列出该智能体可见的知识库及其勾选状态
+      summary: 列出该专家可见的知识库及其勾选状态
       description: |
-        智能体配置页「知识库」抽屉的数据源。返回当前项目可见的知识库（全局库 +
+        专家配置页「知识库」抽屉的数据源。返回当前项目可见的知识库（全局库 +
         当前项目库，按请求 Cookie 限定），每个带 `selected`——服务端按统一判据
         （`kb_collections` 的 `picked` / `unpicked` / 默认勾上）算出的勾选状态，
         前端只负责显示。
 
         **默认勾上**：两份名单都没写的知识库算勾上，所以新建一个知识库会自动对
-        所有智能体生效。要关掉就在该智能体的清单里取消勾选。
+        所有专家生效。要关掉就在该专家的清单里取消勾选。
       operationId: agentKbCollectionsList
       parameters:
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
-          description: 该智能体可见的知识库清单
+          description: 该专家可见的知识库清单
           content:
             application/json:
               schema:
@@ -10187,14 +10187,14 @@ paths:
                       本次包含的项目路径（来自项目 Cookie）。为空表示当前没有选中项目，
                       项目知识库不会出现在 `collections` 里。
         "404":
-          description: 智能体不存在（`AgentNotFound`）
+          description: 专家不存在（`AgentNotFound`）
 
   /api/agents/reorder:
     put:
       tags: [Agents]
-      summary: 持久化智能体手动排序
+      summary: 持久化专家手动排序
       description: |
-        拖拽排序后写回智能体顺序。body `ids` 是当前可见的完整顺序，第 i 个
+        拖拽排序后写回专家顺序。body `ids` 是当前可见的完整顺序，第 i 个
         agent 的 `sort_order` 变为 i（0 在最上）。未出现在 ids 中的 agent 保持
         原 `sort_order`（加载时按 `(sort_order, id)` 排在已列出者之后）。
         **顺序全局生效**：GET /api/agents 与所有选择入口（新建会话 / 任务 /
@@ -10219,12 +10219,12 @@ paths:
   /api/harnesses:
     get:
       tags: [Agents]
-      summary: Harness 实例列表
+      summary: 智能体运行框架实例列表
       description: |
-        **Harness** = 这台机器上可运行的一套 AI（厂商 + ACP 启动命令 + ACP 握手答出
-        来的能力快照）。智能体通过 `agents.harness_id` 指向一个 Harness。
+        **智能体运行框架** = 这台机器上可运行的一套 AI（厂商 + ACP 启动命令 + ACP 握手答出
+        来的能力快照）。专家通过 `agents.harness_id` 指向一个智能体运行框架。
 
-        Harness 只有两种来源，界面上也只对应两种操作：
+        智能体运行框架只有两种来源，界面上也只对应两种操作：
 
         - **扫描**（`POST /api/harnesses/rescan`）按 PATH 探测，**一个厂商一行**
           （id 就是厂商 id，命令由注册表规格定，只读）；
@@ -10243,13 +10243,13 @@ paths:
           description: "`{ harnesses: [...] }`"
     post:
       tags: [Agents]
-      summary: 手动添加 Harness（自己的 ACP 启动命令）
+      summary: 手动添加智能体运行框架（自己的 ACP 启动命令）
       description: |
         body `{name, acp_command}`。**没有 `vendor`**：厂商的 AI 由扫描自动建（一个
         厂商一行），这里加的是自己写启动命令的那种，落库 `vendor = custom-acp`
         （与厂商目录无关的内部标记），id 为 `custom-acp-<8hex>`。两栏都必填：没有
-        命令又没有厂商规格可兜底，这条 Harness 什么都跑不了。`name` 必须唯一（设置
-        列表与智能体的「跑在哪个 Harness」都只显示名字）。
+        命令又没有厂商规格可兜底，这条智能体运行框架什么都跑不了。`name` 必须唯一（设置
+        列表与专家的「跑在哪个智能体运行框架」都只显示名字）。
       operationId: harnessesCreate
       requestBody:
         required: true
@@ -10269,18 +10269,18 @@ paths:
         "400":
           description: 缺名称，或命令为空/超长（`InvalidAcpCommand`）
         "409":
-          description: 已有同名 Harness（`HarnessNameTaken`）
+          description: 已有同名智能体运行框架（`HarnessNameTaken`）
     patch:
       tags: [Agents]
-      summary: 改 Harness 实例
+      summary: 改智能体运行框架实例
       description: |
         body `{id, name?, specialty?, acp_command?, sort_order?}`。有注册表规格的厂
         商，其 `acp_command` 由发现同步拥有，改它返回 400
-        `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的 Harness 重名
+        `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的智能体运行框架重名
         （409 `HarnessNameTaken`）。
 
         **改 `acp_command` 会清空该实例的能力快照**（模型列表、模式、思考档位、各
-        `acp_*` 探测位与 `acp_initialized`）并关掉它上面智能体的旧 ACP 连接：旧程序
+        `acp_*` 探测位与 `acp_initialized`）并关掉它上面专家的旧 ACP 连接：旧程序
         答出来的东西描述的是已经不在的命令。只改名/专长/排序不清快照。
       operationId: harnessesPatch
       requestBody:
@@ -10307,14 +10307,14 @@ paths:
         "400":
           description: 命令不可改（`AcpCommandManagedByDiscovery`）、命令不合法（`InvalidAcpCommand`）或名称为空
         "404":
-          description: Harness 不存在
+          description: 智能体运行框架不存在
         "409":
-          description: 已有同名 Harness（`HarnessNameTaken`）
+          description: 已有同名智能体运行框架（`HarnessNameTaken`）
     delete:
       tags: [Agents]
-      summary: 删 Harness 实例
+      summary: 删智能体运行框架实例
       description: |
-        body `{id}`。还有智能体在用它时返回 409（先把那些智能体换走或删掉）。
+        body `{id}`。还有专家在用它时返回 409（先把那些专家换走或删掉）。
       operationId: harnessesDelete
       requestBody:
         required: true
@@ -10330,22 +10330,22 @@ paths:
         "200":
           description: "`{ success: true }`"
         "404":
-          description: Harness 不存在
+          description: 智能体运行框架不存在
         "409":
-          description: 还有智能体引用它
+          description: 还有专家引用它
 
   /api/harnesses/{id}:
     post:
       tags: [Agents]
-      summary: Harness 子操作
+      summary: 智能体运行框架子操作
       description: |
         `/api/harnesses/rescan`：重跑扫描流水线（探测 CLI → 发现模型 → 落库 → 重载
         内存），返回与 `GET /api/harnesses` 同形状的 `{ harnesses }`。**扫描只建
-        Harness，不再创建智能体**（原 `/api/agents/rescan` 已删除）。唯一例外是内置
+        智能体运行框架，不再创建专家**（原 `/api/agents/rescan` 已删除）。唯一例外是内置
         厂商（`BackendSpec.Builtin`，进程内的 ClawBench Agent）：它不依赖任何 CLI，
         每次启动都确保存在，三条后台路径（`/btw`、自我提升、AI 听记）按 id 找它。
 
-        `/api/harnesses/{id}/refresh-models`：重新发现该 Harness 的模型列表并写回
+        `/api/harnesses/{id}/refresh-models`：重新发现该智能体运行框架的模型列表并写回
         那一行，返回 `{ models, harness }`（原 `/api/agents/{id}/refresh-models`
         已删除）。厂商没有模型发现能力时返回 400 `ModelDiscoveryNotSupported`，CLI
         不在 PATH 上时 404 `CLINotFound`，发现不到模型时 500
@@ -10361,7 +10361,7 @@ paths:
         "400":
           description: 该厂商没有模型发现能力（`ModelDiscoveryNotSupported`）
         "404":
-          description: Harness 不存在，或厂商 CLI 不在 PATH 上（`CLINotFound`）
+          description: 智能体运行框架不存在，或厂商 CLI 不在 PATH 上（`CLINotFound`）
         "500":
           description: 发现不到模型（`ModelDiscoveryFailed`）
 
@@ -10383,10 +10383,10 @@ paths:
   /api/backends/{id}/install:
     post:
       tags: [Agents]
-      summary: 一键安装智能体
+      summary: 一键安装专家
       description: |
         在本机执行该后端的**内置**安装命令（`BackendSpec.InstallCmd`），然后自动重扫
-        一次，使新装的智能体无需再手动点「重新扫描」即出现在列表里。
+        一次，使新装的专家无需再手动点「重新扫描」即出现在列表里。
 
         **命令只来自服务端注册表，请求体里的任何字段都被忽略**：否则这个已鉴权端点
         就变成了任意远程执行。
@@ -10445,7 +10445,7 @@ paths:
         `data:image/png;base64,…`，只在 `waiting` 之后出现；`message` 是失败原因或
         取消/过期的说明。
 
-        登录态属于**这台机器上的这个系统用户**：同后端的全部智能体共用一个账号。
+        登录态属于**这台机器上的这个系统用户**：同后端的全部专家共用一个账号。
       operationId: backendLoginQRStatus
       responses:
         "200":
@@ -11631,9 +11631,9 @@ paths:
                   type: string
                   description: |
                     可选。绑定一条既有的普通会话作为执行目标（「会话内执行」模式）：
-                    每次执行把提示词作为一轮用户消息发进这条会话，沿用其历史与智能体。
+                    每次执行把提示词作为一轮用户消息发进这条会话，沿用其历史与专家。
                     留空表示原有行为（每次执行新建一个 `⏰ <任务名>` 会话）。
-                    该会话必须存在、为 `chat` 类型且属于当前项目；其智能体会覆盖请求里的
+                    该会话必须存在、为 `chat` 类型且属于当前项目；其专家会覆盖请求里的
                     `agent_id`（会话历史只能由它接着跑）。不满足时返回 400
                     `TaskTargetSessionInvalid`。
       responses:
@@ -11709,7 +11709,7 @@ paths:
                   description: |
                     执行目标会话（「会话内执行」模式）。`action=update` 时生效。
                     省略该字段表示保持不变；传空字符串表示解绑，回到「每次执行新建会话」。
-                    绑定时会校验会话存在、为 `chat` 类型且属于当前项目，并用其智能体覆盖
+                    绑定时会校验会话存在、为 `chat` 类型且属于当前项目，并用其专家覆盖
                     `agent_id`；不满足时返回 400 `TaskTargetSessionInvalid`。
       responses:
         "200":
@@ -13545,7 +13545,7 @@ paths:
         标题均不接受入参（首条消息后由 auto-title 接管）。
         群计入会话上限（成员不计）。
 
-        **同一智能体可出现多次**：`memberAgentIds` 允许重复元素，每个元素是
+        **同一专家可出现多次**：`memberAgentIds` 允许重复元素，每个元素是
         一个独立成员（独立连接）。后端按出现顺序为每个实例生成唯一显示名
         （首个用原名，其后 `名字 2`、`名字 3`……，永不生成 `名字 1`），
         以免按名字路由时歧义。主持人取该 agent 的**首个实例**。成员数上限
@@ -13561,7 +13561,7 @@ paths:
                 hostAgentId: {type: string}
                 memberAgentIds:
                   type: array
-                  description: 智能体 id 列表；允许重复，每个元素是一个独立成员实例
+                  description: 专家 id 列表；允许重复，每个元素是一个独立成员实例
                   items: {type: string}
       responses:
         "200":
@@ -13622,11 +13622,11 @@ paths:
                             该成员已被移出群聊（删除）。行仍返回是为了让历史消息的发言人
                             名字/头像继续解析；客户端必须把它从花名册、@ 菜单与任何调度
                             入口过滤掉。它与 `disabled` 正交：删除是不可逆的，重新添加
-                            同一智能体会创建新实例。
+                            同一专家会创建新实例。
                         isHost: {type: boolean}
                         model:
                           type: string
-                          description: 成员行自身的模型覆盖；空串表示用智能体默认模型
+                          description: 成员行自身的模型覆盖；空串表示用专家默认模型
                         usage:
                           type: object
                           nullable: true
@@ -13635,7 +13635,7 @@ paths:
                             `usageState`、`usage_update` 载荷完全一致（`ai.UsageState`）。
                             活 ACP 连接有缓存时优先返回缓存（更实时），连接被空闲回收后
                             回落 `context_state.usage`。`null` 表示该成员从未上报用量
-                            （进程内智能体不上报），**不等于 0%**。
+                            （进程内专家不上报），**不等于 0%**。
                           properties:
                             used: {type: integer}
                             size: {type: integer}
@@ -13679,7 +13679,7 @@ paths:
                 groupId: {type: string}
                 agentIds:
                   type: array
-                  description: 智能体 id 列表；允许重复，每个元素是一个独立成员实例
+                  description: 专家 id 列表；允许重复，每个元素是一个独立成员实例
                   items: {type: string}
       responses:
         "200":
@@ -13733,7 +13733,7 @@ paths:
       summary: 删除成员（移出群聊）
       description: |
         把成员从群聊中删除。与 `PATCH`（禁用）不同，这个操作从用户视角是**不可逆**
-        的：成员从花名册、@ 菜单和所有调度路径中消失，重新添加同一智能体会创建
+        的：成员从花名册、@ 菜单和所有调度路径中消失，重新添加同一专家会创建
         **新实例**（新的名字序号与上下文窗口）。
 
         成员行本身**保留**（`removed=1`）：`chat_history.agent_id` 指向该行，删掉行
@@ -13762,7 +13762,7 @@ paths:
                 groupId: {type: string}
                 memberId:
                   type: string
-                  description: 要删除的成员行 id（不是智能体 id）
+                  description: 要删除的成员行 id（不是专家 id）
       responses:
         "200":
           description: 删除成功（或该成员已被删除，幂等）
@@ -13805,7 +13805,7 @@ paths:
                 groupId: {type: string}
                 memberId:
                   type: string
-                  description: 新主持人的**成员行 id**（`GET /api/group/members` 的 `id`，不是智能体 id）
+                  description: 新主持人的**成员行 id**（`GET /api/group/members` 的 `id`，不是专家 id）
       responses:
         "200":
           description: 更换成功（或已经是主持人，幂等）
@@ -13825,7 +13825,7 @@ paths:
         持久化各成员自身的头像 SVG（`chat_sessions.agent_avatar`）。头像由前端用
         DiceBear 按成员名生成，批量提交，使建群/加人后只发一次请求即可写完所有新成员。
 
-        每个头像必须通过与智能体头像**同一道** SVG 安全闸门（含 256 KiB 大小上限；
+        每个头像必须通过与专家头像**同一道** SVG 安全闸门（含 256 KiB 大小上限；
         拒绝 `<script>`、`foreignObject`、外链 `href`、内联事件处理器等）：本端点是
         存储型 XSS 汇，且存下的字符串会被回放到**公开分享页**。空头像同样被拒。
         只写入属于 `groupId` 的 `session_type='group_member'` 行；成员行 id 属于
@@ -13879,7 +13879,7 @@ paths:
       tags: [Group]
       summary: 压缩某个群成员的上下文
       description: |
-        让**一个成员**的智能体压缩它自己的上下文（发送 ACP 斜杠命令 `/compact`）。
+        让**一个成员**的专家压缩它自己的上下文（发送 ACP 斜杠命令 `/compact`）。
 
         为什么不能走 `/api/ai/chat`：群回合写的是**群时间线**，`/compact` 会被当作
         普通用户消息落库，并再写一条助手回复——群里每个成员随后都会把这两行读成
@@ -13906,7 +13906,7 @@ paths:
                 groupId: {type: string}
                 memberId:
                   type: string
-                  description: 成员行 id（`GET /api/group/members` 的 `id`，不是智能体 id）
+                  description: 成员行 id（`GET /api/group/members` 的 `id`，不是专家 id）
       responses:
         "200":
           description: 压缩完成
@@ -13919,7 +13919,7 @@ paths:
                   usage:
                     type: object
                     nullable: true
-                    description: 压缩后的成员用量；`null` 表示智能体未上报
+                    description: 压缩后的成员用量；`null` 表示专家未上报
         "400":
           description: 参数缺失，或该成员不是 ACP 传输（`CompactNeedsACP`）
         "401":
@@ -13961,7 +13961,7 @@ paths:
                 groupId: {type: string}
                 memberId:
                   type: string
-                  description: 成员行 id（`GET /api/group/members` 的 `id`，不是智能体 id）
+                  description: 成员行 id（`GET /api/group/members` 的 `id`，不是专家 id）
       responses:
         "200":
           description: 已处理；`stopped` 表示这次是否真的停掉了一个正在发言的成员
@@ -13989,7 +13989,7 @@ paths:
       summary: 更新群设置（用户种子并发默认 / 自动巡航）
       description: |
         `parallelDefault` 是自由模式下用户 @ 成员的默认并发开关（打开后用户 @
-        的成员并发执行；智能体之间 @ 的 `mode` 不受影响）。主持人模式下该开关无
+        的成员并发执行；专家之间 @ 的 `mode` 不受影响）。主持人模式下该开关无
         作用（用户不参与路由）。
         `cruise` 是自动巡航开关：开启后，循环本应交回用户时（主持人发结束标签 /
         自由模式接力枯竭 / @User / 提问）不再交回，改为触发一次「确认回合」，
@@ -14748,7 +14748,7 @@ paths:
       tags: [SelfImprove]
       summary: 处理当前项目的待处理会话（后台执行，轮询 status）
       description: |
-        读取已归档 / 已软删除的单聊会话，从最近往回逐个交给整理智能体，边读边写记忆与技能。
+        读取已归档 / 已软删除的单聊会话，从最近往回逐个交给整理专家，边读边写记忆与技能。
         结果立即生效，不留待审队列。手动执行可用 limit 指定本次处理多少个会话（0 = 按设置里的
         max_sessions_per_run）；跑的过程中可用 POST /api/self-improve/run/stop 停止，已处理的会话
         保留进度，剩下的留到下一轮。
@@ -14980,7 +14980,7 @@ paths:
                   description: 用户原话（与 session_id 至少给一个）
                 session_id:
                   type: string
-                  description: 来源会话 id（内置智能体自动带；与 quote 至少给一个）
+                  description: 来源会话 id（内置专家自动带；与 quote 至少给一个）
                 message_id:
                   type: integer
                   description: 原话所在的消息 id（可选）
@@ -15729,7 +15729,7 @@ components:
             properties:
               name: { type: string }
               label: { type: string, description: 中文标签 }
-              group: { type: string, description: "固定五类之一：检索与知识库 / 任务 / 智能体 / 配置 / 待办" }
+              group: { type: string, description: "固定五类之一：检索与知识库 / 任务 / 专家 / 配置 / 待办" }
               description: { type: string }
               readOnly: { type: boolean }
               needsConfirm: { type: boolean, description: 执行前需要用户在界面确认 }
@@ -16505,9 +16505,9 @@ components:
     AgentSkillRow:
       type: object
       description: |
-        智能体配置页「技能」卡片的一行。`builtin` 组里没有勾选框（只读、不注入）；
+        专家配置页「技能」卡片的一行。`builtin` 组里没有勾选框（只读、不注入）；
         `others` 组里 `selected` 是服务端按统一判据（`skill_allow` / `skill_unpicked` /
-        来源默认表）算出的勾选状态，`locked` 表示该智能体自己会加载它、勾选无效。
+        来源默认表）算出的勾选状态，`locked` 表示该专家自己会加载它、勾选无效。
       properties:
         name:
           type: string
@@ -16534,14 +16534,14 @@ components:
           description: frontmatter 的 name 与目录名不一致（不会作为斜杠命令提供）
         selected:
           type: boolean
-          description: 该技能在这个智能体的勾选清单里是勾上的（服务端按统一判据算好）
+          description: 该技能在这个专家的勾选清单里是勾上的（服务端按统一判据算好）
         locked:
           type: boolean
-          description: 该技能位于智能体自己会加载的目录，勾选不会生效
+          description: 该技能位于专家自己会加载的目录，勾选不会生效
     AgentKbCollectionRow:
       type: object
       description: |
-        智能体配置页「知识库」抽屉的一行。`selected` 是服务端按统一判据
+        专家配置页「知识库」抽屉的一行。`selected` 是服务端按统一判据
         （`kb_collections` 的 `picked` / `unpicked` / 默认勾上）算出的勾选状态。
       properties:
         id:
@@ -16561,4 +16561,4 @@ components:
           type: integer
         selected:
           type: boolean
-          description: 该知识库在这个智能体的清单里是勾上的（服务端算好）
+          description: 该知识库在这个专家的清单里是勾上的（服务端算好）

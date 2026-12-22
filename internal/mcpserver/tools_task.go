@@ -64,7 +64,7 @@ type taskSummary struct {
 	TriggerMode   string `json:"trigger_mode" jsonschema:"触发方式：cron / event / email"`
 	Cron          string `json:"cron,omitempty" jsonschema:"5 段式 cron 表达式（仅 cron 任务）"`
 	EventTypes    string `json:"event_types,omitempty" jsonschema:"订阅的仓库事件（仅 event 任务）"`
-	AgentID       string `json:"agent_id,omitempty" jsonschema:"执行任务的智能体 id"`
+	AgentID       string `json:"agent_id,omitempty" jsonschema:"执行任务的专家 id"`
 	Prompt        string `json:"prompt,omitempty" jsonschema:"传给 AI 的提示词"`
 	Enabled       bool   `json:"enabled" jsonschema:"是否可运行（只有在 status 为 active 时才为 true）"`
 	Status        string `json:"status" jsonschema:"任务状态：active / paused / completed"`
@@ -246,7 +246,7 @@ func registerGetTask(srv *mcp.Server, gw *Gateway) {
 
 type createTaskArgs struct {
 	Name              string `json:"name" jsonschema:"任务名（必填）"`
-	AgentID           string `json:"agent_id" jsonschema:"执行任务的智能体 id（必填，从 list_agents 取）"`
+	AgentID           string `json:"agent_id" jsonschema:"执行任务的专家 id（必填，从 list_agents 取）"`
 	Prompt            string `json:"prompt" jsonschema:"每次执行传给 AI 的提示词（必填）"`
 	TriggerMode       string `json:"trigger_mode,omitempty" jsonschema:"触发方式：cron（默认）/ event / email"`
 	CronExpr          string `json:"cron_expr,omitempty" jsonschema:"5 段式 cron 表达式，服务器本地时区；cron 任务必填，非法时返回 400"`
@@ -334,7 +334,7 @@ func registerCreateTask(srv *mcp.Server, gw *Gateway) {
 type updateTaskArgs struct {
 	ID            int64   `json:"id" jsonschema:"任务 id"`
 	Name          *string `json:"name,omitempty" jsonschema:"新任务名；空串视为不修改"`
-	AgentID       *string `json:"agent_id,omitempty" jsonschema:"新的执行智能体 id；空串视为不修改"`
+	AgentID       *string `json:"agent_id,omitempty" jsonschema:"新的执行专家 id；空串视为不修改"`
 	Prompt        *string `json:"prompt,omitempty" jsonschema:"新的提示词；空串视为不修改"`
 	CronExpr      *string `json:"cron_expr,omitempty" jsonschema:"新的 5 段式 cron 表达式；空串视为不修改"`
 	TriggerMode   *string `json:"trigger_mode,omitempty" jsonschema:"新的触发方式：cron / event / email；空串视为不修改"`

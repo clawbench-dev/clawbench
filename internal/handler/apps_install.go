@@ -95,7 +95,7 @@ func commitAppInstall(w http.ResponseWriter, r *http.Request, staged *apphost.St
 			})
 			return
 		}
-		// 新装时 agent 建不出来（多半是清单里的智能体和已有重名）：目录已回滚，
+		// 新装时 agent 建不出来（多半是清单里的专家和已有重名）：目录已回滚，
 		// 按「给的东西不对」报 400；其余（磁盘、权限）才是 500。
 		if isNewInstallAgentSync(err) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: err.Error()})

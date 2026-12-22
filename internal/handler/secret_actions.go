@@ -81,7 +81,7 @@ func serveSecretTool(w http.ResponseWriter, r *http.Request, toolName string, ne
 	}
 
 	// 会话归属（只对 secret_request 需要）：卡片要弹在这次调用所属的那个会话
-	// 里，规则与需确认卡完全同一套（请求头 > 该智能体唯一在跑的会话 > 主进程
+	// 里，规则与需确认卡完全同一套（请求头 > 该专家唯一在跑的会话 > 主进程
 	// 唯一在跑的会话）。归不到就不弹、不猜，把原因交给模型——猜错会把一张要
 	// 凭证的卡片塞进别人的会话，而静默不弹会让模型以为用户在装傻。
 	sessionID := ""

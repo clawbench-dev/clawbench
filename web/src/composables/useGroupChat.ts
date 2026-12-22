@@ -15,9 +15,9 @@ export interface GroupMemberInfo {
   agentId: string
   name: string
   backend: string
-  /** 成员自身的头像 SVG（agent_avatar）；空 = 回退到智能体头像。 */
+  /** 成员自身的头像 SVG（agent_avatar）；空 = 回退到专家头像。 */
   avatar: string
-  /** 底层真实智能体名；与 name 相同时也带回，供 UI 判定是否披露。 */
+  /** 底层真实专家名；与 name 相同时也带回，供 UI 判定是否披露。 */
   agentName: string
   /** 禁用：仍是在群成员，但调度时不安排它发言。启用后能看到禁用期间的全部内容。 */
   disabled: boolean
@@ -29,7 +29,7 @@ export interface GroupMemberInfo {
    * null/undefined = 从未上报，与「已用 0%」不同。
    */
   usage?: MemberUsage | null
-  /** 成员行的模型覆盖；空串 = 用智能体默认模型。 */
+  /** 成员行的模型覆盖；空串 = 用专家默认模型。 */
   model?: string
 }
 

@@ -53,7 +53,7 @@ var replayInFlight atomic.Int64
 //	  backend gets exactly these rules and nothing more — no backend's
 //	  native rules leak into another backend's path.
 //
-// 模块一——通用标题清洗(与后端无关,对所有智能体开箱即用)。对应模块见
+// 模块一——通用标题清洗(与后端无关,对所有专家开箱即用)。对应模块见
 // session_title_resolver.go(模块二,逐后端优化)。
 //   • deriveSessionTitleFromReplay — 取 ACP LoadSession 重放的首条用户消息
 //     (协议统一,不读文件),剥机器前缀得到真实首问。

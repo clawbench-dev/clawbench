@@ -7,14 +7,14 @@ const messages = {
   settings: {
     items: {
       kbAgentSection: '知识库',
-      kbAgentDrawerDesc: '勾选这个智能体能访问哪些知识库',
+      kbAgentDrawerDesc: '勾选这个专家能访问哪些知识库',
       kbAgentSearchPlaceholder: '搜索知识库名称…',
       kbAgentNoneMatch: '没有匹配「{query}」的知识库。',
       kbAgentCount: '已启用 {selected} / {total} 个知识库',
       kbAgentScopeGlobal: '全局库',
       kbAgentScopeProject: '当前项目库',
       kbAgentDocCount: '{count} 个文件',
-      kbAgentNewAutoHint: '以后新建的知识库会自动对所有智能体生效',
+      kbAgentNewAutoHint: '以后新建的知识库会自动对所有专家生效',
       kbAgentNoProjectHint: '项目知识库需要先选项目',
       kbAgentError: '保存失败：{message}',
       capFilterAll: '全部',
@@ -98,6 +98,6 @@ describe('AgentKBDrawer', () => {
 
   it('shows the "new collections auto-apply" hint', () => {
     const w = mountDrawer()
-    expect(w.text()).toContain('以后新建的知识库会自动对所有智能体生效')
+    expect(w.text()).toContain('以后新建的知识库会自动对所有专家生效')
   })
 })

@@ -690,7 +690,7 @@ const freeDialogTitle = computed(() => {
 
 const showModeInfo = computed(() => (isACP.value || isBuiltin.value) && (availableModes.value.length > 0 || hasPreferredMode(props.currentAgentId || '')))
 
-// 思考强度的小标签：有选中的强度才出现。没有强度可选的智能体（例如只报模型、
+// 思考强度的小标签：有选中的强度才出现。没有强度可选的专家（例如只报模型、
 // 从不报 thought_level 的）currentThinkingEffort 恒为空，这一项就不渲染——不会
 // 出现一个空标签。名字走与抽屉同一份翻译（有档位用档位名，认不出显示原文）。
 const currentEffortName = computed(() => effortDisplayName(
@@ -2288,8 +2288,8 @@ function handleCreateClick() {
   // Always open the agent selector, even with a single agent — a one-tap
   // "create" here is easy to mis-tap on mobile and would create an empty
   // session. Requiring an explicit agent selection prevents accidental
-  // session creation. 始终弹智能体选择器（哪怕只有一个智能体）——
-  // 一次误触即建空会话在移动端很容易发生，强制选择智能体可避免误建。
+  // session creation. 始终弹专家选择器（哪怕只有一个专家）——
+  // 一次误触即建空会话在移动端很容易发生，强制选择专家可避免误建。
   emit('show-agent-selector')
 }
 

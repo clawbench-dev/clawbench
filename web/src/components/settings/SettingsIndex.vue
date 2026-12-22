@@ -138,7 +138,7 @@ const CATEGORY_ICONS: Record<string, Component> = {
   project: FolderGit2,
   appearance: Palette,
   identity: UserRound,
-  // 智能体执行器是「这台机器上可运行的 AI 套件」；设置里「换后端」那一行也用它。
+  // 智能体运行框架是「这台机器上可运行的 AI 套件」；设置里「换后端」那一行也用它。
   harnesses: Cpu,
   agents: Bot,
   skills: Wand2,

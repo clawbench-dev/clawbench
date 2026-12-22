@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newAgentConfigSession 注册智能体工具与「智能体相关全局配置」工具。
+// newAgentConfigSession 注册专家工具与「专家相关全局配置」工具。
 func newAgentConfigSession(t *testing.T, host *agentHost) *mcp.ClientSession {
 	t.Helper()
 	dir := t.TempDir()

@@ -376,7 +376,7 @@ func withBuiltinProvider(t *testing.T, srv MCPServer, ok bool) {
 	t.Cleanup(func() { builtinServerProvider = orig })
 }
 
-// 内置虚拟服务：默认给每个智能体都挂上（应用智能体也一样——不再是特例），
+// 内置虚拟服务：默认给每个专家都挂上（应用专家也一样——不再是特例），
 // 只有用户在清单里取消（Unpicked）才不挂。
 func TestResolveMCPServers_BuiltinVirtualServer(t *testing.T) {
 	builtin := MCPServer{Name: BuiltinMCPServerName, Transport: MCPTransportStdio, Command: "clawbench"}
@@ -406,8 +406,8 @@ func TestResolveMCPServers_BuiltinVirtualServer(t *testing.T) {
 		})
 		require.Empty(t, ResolveMCPServers("ag", caps))
 	})
-	t.Run("应用智能体也默认含内置", func(t *testing.T) {
-		// 应用智能体不再特殊：跟普通智能体同一套清单规则。
+	t.Run("应用专家也默认含内置", func(t *testing.T) {
+		// 应用专家不再特殊：跟普通专家同一套清单规则。
 		withMCPTestState(t, nil, &Agent{
 			ID: "ag", Backend: "codebuddy", SourceApp: "todo-app",
 		})
@@ -436,7 +436,7 @@ func TestMCPPolicyVersion_BuiltinToggleChangesVersion(t *testing.T) {
 	without := MCPPolicyVersion("ag")
 
 	require.NotEqual(t, withBuiltin, without, "取消内置后版本号必须变")
-	require.Empty(t, without, "取消内置后该智能体没有任何服务")
+	require.Empty(t, without, "取消内置后该专家没有任何服务")
 
 	// 同一份配置重复算必须稳定（不抖动）。
 	require.Equal(t, without, MCPPolicyVersion("ag"))
@@ -461,7 +461,7 @@ func TestResolveMCPServers_AppServers(t *testing.T) {
 	})
 
 	t.Run("app servers are on by default", func(t *testing.T) {
-		// 老应用（没声明 agents）的服务对所有智能体默认勾上——装应用就是「主动加的」。
+		// 老应用（没声明 agents）的服务对所有专家默认勾上——装应用就是「主动加的」。
 		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude"})
 		got := ResolveMCPServers("ag", MCPCapabilities{HTTP: true})
 		require.Len(t, got, 1)
@@ -649,7 +649,7 @@ func TestMCPPolicyVersion_AppServers(t *testing.T) {
 		"app-scoped servers must not enter an ordinary agent's version")
 }
 
-// 普通智能体取消一个「老应用」带来的服务后，版本号必须变——否则已经在跑的
+// 普通专家取消一个「老应用」带来的服务后，版本号必须变——否则已经在跑的
 // 会话不会重连，那一轮仍然带着被取消的服务。
 func TestMCPPolicyVersion_UntickingLegacyAppServerChangesVersion(t *testing.T) {
 	old := appServerProvider

@@ -49,7 +49,7 @@ import SwitchBackendDrawer from '../SwitchBackendDrawer.vue'
 
 const HARNESSES = [
   { id: 'builtin', vendor: 'builtin', name: 'ClawBench Agent', specialty: '内置', detected: true },
-  { id: 'claude', vendor: 'claude', name: 'Claude Code', specialty: 'Anthropic 编码智能体', detected: true },
+  { id: 'claude', vendor: 'claude', name: 'Claude Code', specialty: 'Anthropic 编码专家', detected: true },
   { id: 'kiro', vendor: 'kiro', name: 'Kiro', specialty: 'AWS Kiro 编码代理', detected: true },
 ]
 

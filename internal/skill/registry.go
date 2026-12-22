@@ -34,7 +34,7 @@ func (r *Registry) ScanAll() {
 	r.injectedProject = make(map[string][]Skill)
 	r.mu.Unlock()
 
-	// 扫描结果变了：删掉的技能要从所有智能体的技能清单里摘掉。
+	// 扫描结果变了：删掉的技能要从所有专家的技能清单里摘掉。
 	//
 	// 挂在扫描之后（而不是某个删除入口上）是因为技能没有单一的删除入口：
 	// 删目录、删 Git 仓库、市场卸载是三条不同的路，扫描是它们唯一的共同
@@ -46,7 +46,7 @@ func (r *Registry) ScanAll() {
 	// 它们当垃圾清掉（每次扫描都会，等于用户的勾选莫名其妙消失）。
 	//
 	// 判据为 nil 时跳过这一轮：注册表还没扫过（或一个技能都没有），此时
-	// 「不存在」分不清真假，清下去会把所有智能体的清单清空。
+	// 「不存在」分不清真假，清下去会把所有专家的清单清空。
 	if pruneSkills != nil {
 		if exists := r.skillNameSet(); exists != nil {
 			pruneSkills(exists)
@@ -55,7 +55,7 @@ func (r *Registry) ScanAll() {
 }
 
 // pruneSkills 由装配处（cmd/server）注册：把扫描结果里已经不存在于任何来
-// 源的技能名从所有智能体的技能清单里摘掉。
+// 源的技能名从所有专家的技能清单里摘掉。
 //
 // 回调而不是直接调 agentstore：internal/skill 是底层包（model + cfgwrite），
 // 不该反向依赖存储层。与 RegisterAppAgentScope 同一个做法。
@@ -79,10 +79,10 @@ func RegisterProjectPathsForPrune(fn func() []string) {
 }
 
 // SkillNameExists 返回「这个技能名现在还存不存在于任何来源」的判据（规范化
-// 后比较），供智能体技能清单的兜底清理使用。
+// 后比较），供专家技能清单的兜底清理使用。
 //
 // 返回 nil 表示现在没法判断（注册表还没扫过）——调用方必须跳过这一轮清理，
-// 绝不能拿空集合去清（那会把所有智能体的技能清单清空，而空清单 = 按来源默
+// 绝不能拿空集合去清（那会把所有专家的技能清单清空，而空清单 = 按来源默
 // 认表，用户显式勾上的技能会全部失效）。
 func (r *Registry) SkillNameExists() func(string) bool {
 	return r.skillNameSet()
@@ -93,7 +93,7 @@ func (r *Registry) SkillNameExists() func(string) bool {
 // 两个必须成立的前提，否则返回 nil（调用方据此跳过清理）：
 //
 //  1. **注册表已经扫过**。`All()` 不调 `EnsureFresh()`，注册表还没扫过时
-//     `bySource` 是空 map → 对所有名字返回 false → 把所有智能体的技能清单
+//     `bySource` 是空 map → 对所有名字返回 false → 把所有专家的技能清单
 //     清空（空清单 = 按来源默认表，用户显式勾上的技能全部失效）。首次
 //     `ScanAll()` 是异步跑的，`GET /api/agents` 可能比它先到。
 //  2. **项目技能也要算进去**。项目技能不在 `All()` 里（它在 `projectSources`
@@ -101,7 +101,7 @@ func (r *Registry) SkillNameExists() func(string) bool {
 //     `skill_allow`。只按全局来源判会把它们每次扫描都误删。
 //
 // 用 All() 而不是 CatalogFor 的候选列表：判据是「这个技能现在还在不在」，
-// 不是「它能不能被这个智能体勾上」——该智能体原生的技能不在候选里但确实
+// 不是「它能不能被这个专家勾上」——该专家原生的技能不在候选里但确实
 // 存在（它自己会读），按候选判会把它当垃圾清掉。
 func (r *Registry) skillNameSet() func(string) bool {
 	all := r.All()
@@ -770,9 +770,9 @@ func filterByAllow(skills []Skill, allow map[string]bool, agent *model.Agent) []
 }
 
 // skillVisibleToAgent 是应用归属规则（与设置页列表、MCP 的 AppScoped 同一套）：
-//   - 应用自带的技能只属于它自己的智能体；别的智能体看不到、拿不到；
-//   - 声明了 agents 的应用，它的技能不给普通智能体（老应用没声明 agents，
-//     照旧对所有智能体可用）。
+//   - 应用自带的技能只属于它自己的专家；别的专家看不到、拿不到；
+//   - 声明了 agents 的应用，它的技能不给普通专家（老应用没声明 agents，
+//     照旧对所有专家可用）。
 func skillVisibleToAgent(s Skill, agent *model.Agent) bool {
 	if s.Source.Kind != SourceApp {
 		return true
@@ -792,7 +792,7 @@ func skillVisibleToAgent(s Skill, agent *model.Agent) bool {
 //  3. 两边都没写 → 按来源：
 //     · ClawBench 自带（自我提升托管、出厂自带）、应用自带、你主动加的
 //     （用户目录 / Git 仓库 / 市场安装）→ 勾；
-//     · 扫描发现的（别的智能体目录、项目工作树）→ 不勾。
+//     · 扫描发现的（别的专家目录、项目工作树）→ 不勾。
 //
 // 这是技能勾选状态的唯一判据：注入（filterByAllow）与设置页的勾选框都调它，
 // 两处不可能说法不一致。
@@ -839,7 +839,7 @@ func skillDefaultPicked(s Skill) bool {
 		// 你主动加的：自己的目录、Git 仓库、市场安装。
 		return true
 	default:
-		// 扫描发现：别的智能体目录、项目工作树。
+		// 扫描发现：别的专家目录、项目工作树。
 		return false
 	}
 }

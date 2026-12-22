@@ -1,7 +1,7 @@
 # AI 后端插件化收口设计
 
 > 目标读者：要动手改这块的人。
-> 相关但不相同的文档：`docs/plans/2026-11-15-full-plugin-architecture-design.md` 讲的是**功能插件**（会议 / 邮件 / Forge 这些 Dock 页签），本文讲的是 **AI 后端插件**（claude / codebuddy / kimi 这些智能体）。两件事互不影响，不要混。
+> 相关但不相同的文档：`docs/plans/2026-11-15-full-plugin-architecture-design.md` 讲的是**功能插件**（会议 / 邮件 / Forge 这些 Dock 页签），本文讲的是 **AI 后端插件**（claude / codebuddy / kimi 这些专家）。两件事互不影响，不要混。
 
 ## 0. 一句话
 
@@ -77,7 +77,7 @@
   搬家。导出为 `ai.ExtractCodeBuddyMeta`，插件以 `ExtractMeta` 注册同一实现。
 - `opencode_error_types.go`：ACP 侧错误分类器与 CLI 解析器共用的一张表。
 
-**合并 main 时注意**：本分支从 `4ce9378c4` 分叉，main 后来加了「每智能体独立配置目录」
+**合并 main 时注意**：本分支从 `4ce9378c4` 分叉，main 后来加了「每专家独立配置目录」
 （`ProviderEnvSpec` 新增 `ConfigDir*` 字段）。冲突面只有 `model/provider_env.go` 与
 `service/provider_config.go` 两个文件，但语义要人工搬：
 
@@ -248,7 +248,7 @@ Cursor 那次剩下的 12 个：3 个前端展示（`backendNames.ts` / `agentIc
 
 - **不做运行时动态加载**（Go 的 `plugin` 包跨平台限制太多，Windows 上基本不可用）。
 - **不改 ACP 协议层**（连接、通知循环、权限、看门狗都不动）。
-- **不改前端智能体选择器的交互**。
+- **不改前端专家选择器的交互**。
 - **不合并 Qoder 国际版 / 国内版**（两个独立发行包，合并会让凭据串味）。
 - **不把 `providerEnvTable` 里的数据搬进前端**（BYOK 是服务端行为）。
 

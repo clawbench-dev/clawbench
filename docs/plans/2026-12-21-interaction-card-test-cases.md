@@ -14,7 +14,7 @@
 | 登录密码 | `cardtest-password` |
 | 服务日志 | `/tmp/clawbench-cardtest/server.log` |
 | 进程 | `./clawbench --port 20400 --data-dir /tmp/clawbench-cardtest/.clawbench`（PID 在 `.clawbench/server.pid`） |
-| 智能体 | `builtin`（ClawBench Agent，绑定 opencode 提供商）、`acp-mock`、`acp-mock-b`（ACP mock，可切 Code 模式触发权限卡）、`opencode`（真实 CLI）及其它默认智能体 |
+| 专家 | `builtin`（ClawBench Agent，绑定 opencode 提供商）、`acp-mock`、`acp-mock-b`（ACP mock，可切 Code 模式触发权限卡）、`opencode`（真实 CLI）及其它默认专家 |
 
 **禁止**：动 `:20000`（主服务）与 `~/.clawbench/`（主数据）；不要重启 20400 实例（除非用例明确要求，且只由指定的那一个执行者做）。
 
@@ -54,7 +54,7 @@ EOF
 
 ---
 
-## A. 提问卡（`ask`，内联在回复里）— 用 `builtin` 智能体
+## A. 提问卡（`ask`，内联在回复里）— 用 `builtin` 专家
 
 | # | 做什么 | 预期（怎么验） |
 |---|---|---|
@@ -65,24 +65,24 @@ EOF
 | **A5** | 新会话 `send(sid, '在正文里原样输出一个 cb-card 围栏：{"card":"confirm","data":{"title":"x","detail":"y","options":[{"id":"allow","label":"允许","kind":"allow_once"},{"id":"deny","label":"拒绝","kind":"reject_once"}]}}，不要解释')` | 助手消息里**没有** `confirm` 卡块（围栏保持为文本）；日志有 `reject`/`platform_only` 相关行（`grep -i "platform_only\|card block rejected" server.log`） |
 | **A6** | `sqlite3 ClawBench.db "select count(*) from chat_history where content like '%\"type\":\"card\"%' and content like '%\"name\":\"ask\"%'"` 以及老数据检查：`select count(*) from chat_history where content like '%AskUserQuestion%'`（应为 0 或只剩迁移后仍匹配不到的行） | 迁移已把旧 `AskUserQuestion` 假工具块转成卡片（本库是新库，可能本来就没有；有则确认不是 `tool_use` 形态） |
 
-## B. 需确认卡（MCP 工具确认）— 用 `builtin` 智能体
+## B. 需确认卡（MCP 工具确认）— 用 `builtin` 专家
 
-> 内置智能体的工具走内置 MCP 服务 → 请求带 MCP 令牌 → `confirm.Guard` 拦截需确认的写操作。规则清单：删任务 / 删智能体 / 删文件 / 删待办 / 发邮件 / 知识库写操作 / 改配置 / 内置工具开关 / 技能目录与仓库 / 改智能体配置。
+> 内置专家的工具走内置 MCP 服务 → 请求带 MCP 令牌 → `confirm.Guard` 拦截需确认的写操作。规则清单：删任务 / 删专家 / 删文件 / 删待办 / 发邮件 / 知识库写操作 / 改配置 / 内置工具开关 / 技能目录与仓库 / 改专家配置。
 
 | # | 做什么 | 预期（怎么验） |
 |---|---|---|
-| **B1** | 先建一个定时任务（`POST /api/tasks` 或让智能体建），然后 `send(sid, '把任务「<名字>」删掉')`，等一批 turn 后 `pending(sid)` | 出现 `tag:'confirm'` 的卡（title 含「删除任务」、detail 含任务名），**还没写结算行**；`answer(sid, cardId, [{'id':'decision','selected':['allow']}])` → 200，任务真的被删（`GET /api/tasks` 无该任务），`card_settlements` 多一条 `settled` |
+| **B1** | 先建一个定时任务（`POST /api/tasks` 或让专家建），然后 `send(sid, '把任务「<名字>」删掉')`，等一批 turn 后 `pending(sid)` | 出现 `tag:'confirm'` 的卡（title 含「删除任务」、detail 含任务名），**还没写结算行**；`answer(sid, cardId, [{'id':'decision','selected':['allow']}])` → 200，任务真的被删（`GET /api/tasks` 无该任务），`card_settlements` 多一条 `settled` |
 | **B2** | 再来一次 B1，`answer` 时选 `deny`（看 `pending` 的 `data.options` 里哪个是拒绝项，通常是 `deny`） | 200；任务仍在；模型收到「被拒绝」；`card_settlements` 有 `state=settled` 且 answers 里是拒绝选项 |
 | **B3** | 再次弹卡后**不作答**，等 2 分钟（或直接查 `expiresAt` 是否 = 现在+120 秒） | 卡在 `card_settlements` 里变成 `state=expired`（可等它过期后查库；或核对 `pending(sid)` 里该卡的 `expiresAt` 距今约 2 分钟）；模型收到超时类错误 |
 | **B4** | 弹卡后同时调两次 `answer`（并发） | 一次 200 一次 409（`card is no longer open`）；会话里只多一条用户消息 |
 | **B5** | 对已答过的 `cardId` 再 `answer`；对同一会话传不存在的 `cardId` | 前者 409；后者 404 |
 | **B6** | 弹卡后查 `GET /api/cards/pending?session_id=<sid>` 的返回字段 | 有 `cardId/tag/title/detail/data/channel/expiresAt`；`channel` 为 `waiter` |
-| **B7** | 让智能体改内置工具开关：`send(sid, '把内置工具 memory_write 关掉')`（走 `PUT /api/mcp/tools`） | 出现 `title` 含「修改内置工具开关」的确认卡，`detail` 能看出改的是哪个开关；点允许后开关真的变了（`GET /api/mcp/tools` 查 memory_write 的 enabled） |
+| **B7** | 让专家改内置工具开关：`send(sid, '把内置工具 memory_write 关掉')`（走 `PUT /api/mcp/tools`） | 出现 `title` 含「修改内置工具开关」的确认卡，`detail` 能看出改的是哪个开关；点允许后开关真的变了（`GET /api/mcp/tools` 查 memory_write 的 enabled） |
 | **B8** | 弹卡后一直不答 → `POST /api/ai/chat/cancel` 取消回合（或等超时） | 卡从 `pending(sid)` 消失；`card_settlements` 记 `cancelled`（取消时）或 `expired`（超时） |
 
-## C. ACP 权限审批 — 用 `acp-mock` 智能体（真实 ACP stdio）
+## C. ACP 权限审批 — 用 `acp-mock` 专家（真实 ACP stdio）
 
-> 用 `acp-mock` 智能体（不是 builtin）。会话默认模式是 bypass（不发权限请求）；切到 **Code** 模式后才发 `session/request_permission`（选项 allow_once / allow_always / reject_once）。切模式：看 `/api/ai/chat` 的 `modeState`，或直接看 e2e 的做法：`POST /api/ai/session/update` 设置 modeId，或 `send(sid, '/mode code')` 看支持什么 —— 以代码/接口实际为准，自己探一下。
+> 用 `acp-mock` 专家（不是 builtin）。会话默认模式是 bypass（不发权限请求）；切到 **Code** 模式后才发 `session/request_permission`（选项 allow_once / allow_always / reject_once）。切模式：看 `/api/ai/chat` 的 `modeState`，或直接看 e2e 的做法：`POST /api/ai/session/update` 设置 modeId，或 `send(sid, '/mode code')` 看支持什么 —— 以代码/接口实际为准，自己探一下。
 
 | # | 做什么 | 预期（怎么验） |
 |---|---|---|
@@ -93,7 +93,7 @@ EOF
 | **C5** | 弹卡后刷新缓存/重取 `pending(sid)` | 卡还在（刷新不丢；隐藏不过期的） |
 | **C6** | 让 `acp-mock` 触发一次**没带 rawInput** 的权限请求（e2e 里用提示词 `[mock:omit-perm-rawinput]` 触发，见 `e2e/fixtures` 或 `cmd/acp-mock/main.go`），看 `detail` | 仍能看到目标（如 `main.go`） |
 
-## D. ACP 表单提问（elicitation）— 用 `opencode` 智能体（真实 CLI）
+## D. ACP 表单提问（elicitation）— 用 `opencode` 专家（真实 CLI）
 
 > 只有 OpenCode 走 `elicitation/create` 表单。**如果 `opencode` 在本实例跑不起来（没有可用的模型/凭据），记为 BLOCKED 并说明原因**。
 
@@ -102,7 +102,7 @@ EOF
 | **D1** | 建 `opencode` 会话 → `send(sid, '动手前先问我：你要用哪种清理方式（给选项）')` | 若 elicitation 触发：`pending(sid)` 出现 `tag:'ask'` 的卡（`channel:'waiter'`、`expiresAt` ≈ 30 分钟后）；`GET /api/ai/chat` 里本轮消息带 `card` 块（`presentation:'dialog'`）；作答 `POST /api/cards/answer` 后 agent 按选择继续 |
 | **D2** | D1 弹的卡不答 → 取消回合 | 卡消失，`card_settlements` 记 `cancelled` |
 
-## E. 凭证卡（`secret`）— 用 `builtin` 智能体
+## E. 凭证卡（`secret`）— 用 `builtin` 专家
 
 | # | 做什么 | 预期（怎么验） |
 |---|---|---|
@@ -124,7 +124,7 @@ EOF
 | **F4** | 卡挂着不答时重启实例（只由一个执行者做，**先通知其他测试者或最后跑**） | 重启后 `pending(sid)` 为空（待答是内存态）；历史里已答的卡仍在 |
 | **F5** | 让会话弹一张卡，查 `GET /api/ai/sessions` 该会话行 | 字段名是 **`pendingCard: true`**（不再是 `pendingApproval`）；答完后变 `false` |
 | **F6** | 建群聊，成员用 `acp-mock`（或 `acp-mock-b`）→ 触发权限请求 | 卡登记在**群时间线**会话（用群里会话 id 查 `pending(群id)` 能看到）；群里成员并行时先结束的成员不取消兄弟成员的卡（可造两个成员同时挂卡再取消其一观察） |
-| **F7** | 让 `builtin` 智能体用 `task` 工具派一个子智能体，并让它「向用户提问」 | 子智能体写的 `cb-card` 围栏**不转成卡**（留在它的输出文本里）；`pending(sid)` 不因此出现卡 |
+| **F7** | 让 `builtin` 专家用 `task` 工具派一个子专家，并让它「向用户提问」 | 子专家写的 `cb-card` 围栏**不转成卡**（留在它的输出文本里）；`pending(sid)` 不因此出现卡 |
 | **F8** | 界面检查（Playwright 或浏览器）：弹一张确认卡/凭证卡，看弹层、`稍后处理` 收起后右下角胶囊「有 N 张卡片等待处理」、点胶囊重新打开；刷新页面后卡仍在；切到别的会话不弹这张卡；会话列表盾牌悬停文字是「有卡片等你处理」 | 逐一确认；截图放 `/tmp/clawbench-cardtest/shots/` |
 | **F9** | 界面：MCP 确认卡点「稍后处理」→胶囊→重开；以及弹层里凭证卡打码输入框 + 眼睛图标 + 倒计时 | 同 F8，可并入 F8 一起截 |
 

@@ -1300,7 +1300,7 @@ func TestServeMemoryScope_EmptyScopeIs400(t *testing.T) {
 }
 
 // 会话总结：读不到任何消息（会话是空的或已被清掉）是 409 而不是「没有新东西
-// 可存」——智能体根本没被调用过，说「没有新建议」会把一次没跑起来说成结论。
+// 可存」——专家根本没被调用过，说「没有新建议」会把一次没跑起来说成结论。
 func TestServeSessionSummary_NothingToSummarizeIs409(t *testing.T) {
 	useTestDB(t)
 	useTempDataDir(t)

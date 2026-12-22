@@ -63,7 +63,7 @@ var dataMigrations = []namedDataMigration{
 	// 排在最后：它只碰卡片的表，与其他迁移无依赖。
 	{migCardSettlements, MigrateCardSettlements},
 	// 把 agents 一行的「AI 事实」（厂商、ACP 命令、能力快照）搬到 harnesses 行，
-	// 智能体改用 harness_id 引用。**必须排在 dropRetiredColumns 之前**：那些列
+	// 专家改用 harness_id 引用。**必须排在 dropRetiredColumns 之前**：那些列
 	// 由本迁移搬走之后，dropRetiredColumns 才把 agents 上的旧列删掉。
 	{migHarnessSplit, MigrateHarnessSplit},
 	// 自我提升的项目级技能从数据目录搬进项目自己的 .clawbench/skills/

@@ -19,9 +19,9 @@ func TestMatch(t *testing.T) {
 		{http.MethodDelete, "/api/tasks", false, ""},         // 列表/创建不是删除
 		{http.MethodDelete, "/api/tasks-extra/1", false, ""}, // 段边界
 		{http.MethodGet, "/api/tasks/12", false, ""},         // 只看不弹
-		{http.MethodDelete, "/api/agents", true, "删除智能体"},
-		{http.MethodPatch, "/api/agents/foo", true, "修改智能体配置"},
-		{http.MethodPatch, "/api/agents", true, "修改智能体配置"},
+		{http.MethodDelete, "/api/agents", true, "删除专家"},
+		{http.MethodPatch, "/api/agents/foo", true, "修改专家配置"},
+		{http.MethodPatch, "/api/agents", true, "修改专家配置"},
 		{http.MethodPost, "/api/agents", false, ""}, // 创建不弹
 		{http.MethodPost, "/api/agents/foo/refresh-models", false, ""},
 		{http.MethodPatch, "/api/config", true, "修改配置"},

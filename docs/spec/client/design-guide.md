@@ -200,7 +200,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - 用户气泡：`--user-msg-color`
 - 阴影：`--shadow-sm` / `--shadow-md` / `--shadow-lg`（**每套主题都必须定义全三档**，`designTokens.css.test.ts:176` 钉死）
 - 字号以外还有 `--font-ui` / `--font-mono`（用户可在设置里改，运行时覆盖到 `<html>` 内联样式）
-- 空状态图标：`--empty-icon-size`（56 设计 px）/ `--empty-icon-stroke`（1.25）。**全站空状态只用一个字形尺寸**，由全局 `.empty-state__icon`（`css/components.css`）消费——调用方只加这个类，**不得再传 `:size`**（曾经漂到 24/26/30/32/34/36/40/48/56 九个尺寸）。守卫：`components/common/__tests__/emptyStateIcon.test.ts`（含全站空状态清单）。聊天欢迎页里的**智能体头像**占的就是这个字形的位置，因此也必须是 56：`AgentIcon` 的 `xxl` 档直接取这个 token（它的 sm/md/lg/xl 是跟着文字排的，别拿 `xl` 凑）。
+- 空状态图标：`--empty-icon-size`（56 设计 px）/ `--empty-icon-stroke`（1.25）。**全站空状态只用一个字形尺寸**，由全局 `.empty-state__icon`（`css/components.css`）消费——调用方只加这个类，**不得再传 `:size`**（曾经漂到 24/26/30/32/34/36/40/48/56 九个尺寸）。守卫：`components/common/__tests__/emptyStateIcon.test.ts`（含全站空状态清单）。聊天欢迎页里的**专家头像**占的就是这个字形的位置，因此也必须是 56：`AgentIcon` 的 `xxl` 档直接取这个 token（它的 sm/md/lg/xl 是跟着文字排的，别拿 `xl` 凑）。
 
 ### 空状态只有一种形状：`EmptyState`
 
@@ -208,7 +208,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 - 形状固定为「大图标 → 标题 → 说明（可选）→ 操作按钮（可选）」，整块在容器里**水平垂直居中**。
 - `fill`（默认开）让整块吃掉剩余高度——页签级空状态靠它才落在正中间而不是贴着页眉。它要求父级是纵向 flex：`TabPanel → .bs-body` 已经是，少数滚动区（`.file-list`、`.share-body`、`.drilldown-body`、`.proxy-zone-registered`、`.task-list-body` 等）为此显式改成了纵向 flex。区块级（折叠分区、详情页里已有内容上方的空状态）传 `:fill="false"`，只做水平居中。
-- 图标走 `icon` 属性，或 `#icon` 插槽（需要自带 props 的图标，例如 `FileIcon`、智能体头像）。**尺寸、描边、颜色由全局 `.empty-state__icon` 决定**，调用方不传 `:size`。
+- 图标走 `icon` 属性，或 `#icon` 插槽（需要自带 props 的图标，例如 `FileIcon`、专家头像）。**尺寸、描边、颜色由全局 `.empty-state__icon` 决定**，调用方不传 `:size`。
 - 多行说明用 `#desc` 插槽，操作入口用 `#action` 插槽。
 - 字号、间距、内边距都在组件里，调用方**不要再声明** `.empty-state` 或自造 `.xxx-empty` 块——守卫会拒绝重复声明（`.share-hint` / `.notif-state` 只剩错误分支，不算空状态）。
 
@@ -372,7 +372,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
   **组件若独立使用 `.fbtn`（而非经 ModalDialog 继承），必须自己 `import '@/assets/modal-footer-btn.css'`**，
   不能依赖祖先恰好导入过。
 - **正文里的动作行**（设置卡片里那一排，不是固定高度的页脚）：`display: flex` + `flex-wrap: wrap` + `gap: var(--space-4)`，按钮按文字宽度从左排，主操作在最后、破坏性最后。
-  **必须允许换行，且按钮不能 `flex: 1`**：换行是按基础宽度判定的，`flex: 1` 等于 `flex-basis: 0%`，每个按钮都算 0 宽，于是永远挤在一行、顶出右边（手机上智能体详情页的删除按钮就被切掉了）。要撑满就用 `flex: 1 1 auto`。正文行可以纵向长高，所以换行；固定高度的页脚才用横滑（见下）。
+  **必须允许换行，且按钮不能 `flex: 1`**：换行是按基础宽度判定的，`flex: 1` 等于 `flex-basis: 0%`，每个按钮都算 0 宽，于是永远挤在一行、顶出右边（手机上专家详情页的删除按钮就被切掉了）。要撑满就用 `flex: 1 1 auto`。正文行可以纵向长高，所以换行；固定高度的页脚才用横滑（见下）。
   设置页的这套规则由 `settings/__tests__/settingsButtonLanguage.css.test.ts` 钉住。
 - **行内图标按钮**（列表行里的测试 / 删除 / 齿轮）：`.icon-btn`（`css/components.css`，24dp 见方、透明、hover 才出底），破坏性用 `.icon-btn--danger`。不要按页面各写一份 22 / 26 / 28dp 的复制品。
 - **二选一 / 三选一的分段控件**：`.seg` + `.seg-btn`（同样在 `css/components.css`，24dp 高、选中实心强调色），需要平分宽度加 `.seg--fill`（长文案走省略号）。`SegmentedTabs` 是页头那种更小的页签，不要拿它当设置页的分段控件。
@@ -574,20 +574,20 @@ cardBody 清单**（不是手抄），新增一个忘记带留白的组件会直
 
 ### 设置里长清单限高、内部滚动（`.settings-scroll-list`）
 
-设置卡片里可能很长的一串可勾选条目（智能体的技能清单、MCP 勾选清单、已发现的全局技能/MCP）要放进共享的 `.settings-scroll-list`：**高度封顶、内部滚动**。卡片自己的标题、计数、搜索框、模式选择固定在清单上方，不跟着滚。
+设置卡片里可能很长的一串可勾选条目（专家的技能清单、MCP 勾选清单、已发现的全局技能/MCP）要放进共享的 `.settings-scroll-list`：**高度封顶、内部滚动**。卡片自己的标题、计数、搜索框、模式选择固定在清单上方，不跟着滚。
 
-- **为什么**：把这些行直接铺进卡片，一个装了二十个技能的智能体会把整张卡片（连同后面的卡片）推到几屏之外，用户滚动时连「这是在改哪个智能体」都看不到了。
+- **为什么**：把这些行直接铺进卡片，一个装了二十个技能的专家会把整张卡片（连同后面的卡片）推到几屏之外，用户滚动时连「这是在改哪个专家」都看不到了。
 - **滚到底不带动整页**：清单自己承接滚动，手指到头就停，不会顺势把整个设置页一起滚走。
 
 ### 能力清单的行、过滤和来源标签各只有一份
 
-MCP 与技能在四处出现：智能体详情里的两个抽屉（勾选），设置里的 MCP 页与已发现技能页（定义 / 只读发现）。四处的**内容**不一样，但**行长什么样、怎么过滤、来源怎么叫**必须一致，所以各只有一个实现：
+MCP 与技能在四处出现：专家详情里的两个抽屉（勾选），设置里的 MCP 页与已发现技能页（定义 / 只读发现）。四处的**内容**不一样，但**行长什么样、怎么过滤、来源怎么叫**必须一致，所以各只有一个实现：
 
 | 关心什么 | 唯一实现 | 谁在用 |
 |---|---|---|
-| 一行的骨架（勾选框列 / 锁 / 标题行 / 徽标 / 描述 / 路径 / 尾部标签） | `components/settings/CapabilityRow.vue` | 两个智能体抽屉 |
+| 一行的骨架（勾选框列 / 锁 / 标题行 / 徽标 / 描述 / 路径 / 尾部标签） | `components/settings/CapabilityRow.vue` | 两个专家抽屉 |
 | 来源过滤按钮（带计数、空的不显示） | `components/settings/CapabilityChips.vue` | 两个抽屉 + 已发现技能页 |
-| 过滤按钮 + 全选/取消全选 + 搜索框 | `components/settings/CapabilityFilterBar.vue` | 两个智能体抽屉 |
+| 过滤按钮 + 全选/取消全选 + 搜索框 | `components/settings/CapabilityFilterBar.vue` | 两个专家抽屉 |
 | 「按来源分类 + 搜索 + 哪些行可动」这套逻辑 | `composables/useCapabilityFilter.ts` | 两个抽屉 + 已发现技能页 |
 | 来源标签（同一个技能两处叫法一致） | `skillSourceLabel()`（`composables/useSkillsState.ts`） | 已发现技能页 + 技能抽屉 |
 | 市场区块（来源条 + 从市场添加 + 弹层 + 更新角标账本） | `components/settings/MarketSection.vue` | MCP 页 / 已发现技能页 / 应用中心 |
@@ -678,7 +678,7 @@ MCP 与技能在四处出现：智能体详情里的两个抽屉（勾选），�
 - **宽度只有两档，都写在 token 里、不给调用方留口子**：`css/variables.css` 定义 `--modal-width-narrow`（520）与 `--modal-width-wide`（960），`ModalDialog` / `BottomSheet` 各有一个 `size="narrow" | "wide"`（默认 `narrow`），渲染成修饰类 `.modal-dialog--narrow/--wide`、`.bs-panel--narrow/--wide`，`modal-card.css` 把修饰类映射到这两个 token。调用方**选档位，不选数字**：没有 `maxWidth` prop，也**不允许**在组件里覆盖 `--modal-max-width`（`assets/__tests__/modalWidth.css.test.ts` 全仓扫描拒绝）。历史包袱两笔：曾经每处调用传 380/420/480/520/560/720 六种值再统一乘一个 1.3 的魔法系数；后来又变成「弹窗 900 + 抽屉 624 + 四个抽屉在非 scoped 样式块里各自覆盖 900/960」——同一屏两种规则，`.tool-detail-sheet` / `.session-search-sheet` / `.team-member-sheet` / `.content-search-sheet` 这些覆盖已全部删除，改传 `size="wide"`。
   - **选档判据是「多出来的宽度会不会变成信息」**：会（diff 行更少折行、代码/终端不折、消息原文更少截断、表格列更松、网格多一列）→ `wide`；不会（表单字段、开关列表、确认框、单列设置项）→ `narrow`，否则只是把一行字拉成一页宽。当前 `wide` 的是：消息推荐（含其下钻页）、工具详情、文件变更/diff、Git 历史、代码预览、文件内搜索、内容搜索、会话搜索、群成员详情、/btw 旁路回答、引用详情、快捷键表、消息元数据、表格行、头像选择、主题选择、终端按键配置。
   - **自绘外壳的弹窗也得在同一把尺子上**：`DialogOverlay`（通用确认/输入）、`UpgradeDialog`、`UpgradePromptOverlay`、`AgentInstallDialog` 不用共享组件，但它们的 `max-width` 一律写 `var(--modal-width-narrow)`——否则同一屏又出现 320/380/420 三种宽度。
-  - **`WelcomeOverlay` 是唯一例外**：它是首启的智能体选择网格（桌面端三列卡片），不是表单弹窗，宽度用 `var(--welcome-panel-width)`（1120dp，仍是 `min(..., 100%)` 受视口约束）。把它塞进 narrow 会把三列压成一条窄列表，塞进 wide 又比演示的卡片尺寸小一档。这条例外由 `modalWidth.css.test.ts` 单独钉住；模态宽度阶梯仍然只有两档。
+  - **`WelcomeOverlay` 是唯一例外**：它是首启的专家选择网格（桌面端三列卡片），不是表单弹窗，宽度用 `var(--welcome-panel-width)`（1120dp，仍是 `min(..., 100%)` 受视口约束）。把它塞进 narrow 会把三列压成一条窄列表，塞进 wide 又比演示的卡片尺寸小一档。这条例外由 `modalWidth.css.test.ts` 单独钉住；模态宽度阶梯仍然只有两档。
   - **窄屏（手机）不受影响**：`.modal-dialog` 是 `width: 100%`，overlay 左右各有 `--space-8`(20px) 内边距，任何 ≥ 视口宽度的 `max-width` 都不会生效。
 - **共享外壳的关闭按钮与返回**：两个外壳各有一个右上角圆形关闭按钮 `.modal-close-btn`（lucide `X`、28px，与下钻返回键 `.fd-back-btn` 同尺寸；底色沿用 `.window-controls` 的 `--text-primary` 混入 `--bg-secondary` 配方，静止 16% / hover 24% / active 32%，跨 36 主题最差对比 1.110，hover 用 `@media (hover:hover)` 门控避免触屏残留）。**它必须绝对定位**——header 的右侧动作簇（如 `.bs-header-actions`）自带 `margin-left:auto`，把它作为 flex 子项会被挤走；因此 header 预留对应右内边距（窄屏 BottomSheet 用 `.bs-header-has-close` 修饰类，因 TabPanel 复用 `.bs-header` 却无关闭按钮）。**header 点击不再关闭**（避免误触），backdrop 点击与 Escape 保留。**ModalDialog 会注册返回处理器**（优先级 `PRIORITY_OVERLAY+1`，高于所有 BottomSheet 抽屉），因此 Android 返回键与左右边缘内划都能关闭弹窗——此前它没注册，弹窗对返回无响应。
 - **标题图标方块自带 4dp 内边距**（`.bs-header-icon` / `.modal-header-icon`，24dp 方块）：这两个类大多数时候**直接挂在 lucide `<svg>` 上**，CSS 的宽高会盖过 svg 的 width 属性——没有内边距时 16dp 的图形会被拉满整个 24dp 方块，看起来比旁边所有图标胖一圈。内边距把 svg 的可视区收回 16dp。**例外**：`AgentIcon` / `FileIcon` 这类自己定尺寸的组件不要直接挂（内边距会挤小它们自己的盒子），要包一层 `<span class="bs-header-icon">`（AcpSessionDrawer / FileDiffsDrawer / FileDetailsDrawer / CodeLinkPreview 是先例）。守卫：`assets/__tests__/modalHeaderIcon.css.test.ts`。
@@ -735,7 +735,7 @@ MCP 与技能在四处出现：智能体详情里的两个抽屉（勾选），�
 - **粗细由比例推导，全站只有一个比例**：`--li-border: calc(var(--li-size) / 6)`。**调用方只能设 `--li-size`，绝不要写死 `--li-border`**——写死会静默偏离比例，且不对比两个环根本看不出来。守卫 `sharedRingUnification.test.ts` 会走查全部源码，出现字面量 `--li-border` 即失败。
 - **颜色**：`--li-color`（转动的弧）/ `--li-track-color`（静止底环），都回退主题 token。原 SVG 是 `stroke="currentColor"` 的站点用 `--li-color: currentColor` 承接，外观零变化。
 - **速度**：默认 `--li-duration: 0.8s`；从旧实现迁移来的站点（tool-call / url-btn）保留各自的 `0.6s`，**统一形状不等于统一节奏**。
-- **环永不 opt-out `prefers-reduced-motion`**：转动的弧是「在跑」与「卡住」的唯一通道（见下条），冻结它就读作后者——与 `BusyBar` 同一个理由，也与 `RefreshButton`、会话行扫光（走 WAAPI，从不查该偏好）保持一致。**唯一一个例外过又撤掉的地方**是「正在初始化智能体」遮罩：它冻结过，用户反馈「就这个环不动」，已去掉（守卫 `chatPanelBusyWiring.test.ts`）。**全站只有一个环的行为**——"增加一处 opt-out" 等于把这个环变成另一个控件。
+- **环永不 opt-out `prefers-reduced-motion`**：转动的弧是「在跑」与「卡住」的唯一通道（见下条），冻结它就读作后者——与 `BusyBar` 同一个理由，也与 `RefreshButton`、会话行扫光（走 WAAPI，从不查该偏好）保持一致。**唯一一个例外过又撤掉的地方**是「正在初始化专家」遮罩：它冻结过，用户反馈「就这个环不动」，已去掉（守卫 `chatPanelBusyWiring.test.ts`）。**全站只有一个环的行为**——"增加一处 opt-out" 等于把这个环变成另一个控件。
 - 覆盖类规则**必须带祖先部分**（如 `.chat-url-open-btn .chat-url-open-btn-spinner`）：`.li-spinner` 是单类 (0,1,0)，写成单类会与之打平，胜负取决于打包 chunk 顺序 → 尺寸会随构建**静默回退 28px**。
 - **环只用于「等待一个点状结果」，不用于「等待一块内容」**：占位对象是一个**有形状的块**（面板、消息区）时用骨架屏——环只说「在等」，不说「要来的长什么样」，还会让容器塌成一个字形。这条已落地在 `PanelSkeleton`（dock 面板）与 `ChatSkeleton`（消息区）。
   - **Mermaid 的加载占位用现成图标，不要手绘骨架**：图表的真实形状在渲染前是未知的，任何自造的节点布局都是猜测——而用灰条画出来的猜测只会读作「一坨图表格的东西」。

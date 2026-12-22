@@ -60,7 +60,7 @@ const i18n = createI18n({
           providerGroupOfficial: '官方 Token',
           providerEmptyCustom: '还没有自定义提供商',
           providerEmptyOfficial: '还没有官方 Token',
-          providerUnused: '没有智能体在用',
+          providerUnused: '没有专家在用',
           providerOfficialEndpoint: '官方端点',
           providerOfficialPickTitle: '添加官方 Token',
           providerOfficialPickHint: '选一个后端',
@@ -89,7 +89,7 @@ const i18n = createI18n({
           providerKeySet: '已配置密钥',
           providerNoKey: '未配置密钥',
           providerNoBaseUrl: '未设置端点',
-          providerUsedBy: '{count} 个智能体在用',
+          providerUsedBy: '{count} 个专家在用',
           providerModelCount: '{count} 个模型',
           providerNoModels: '未选择模型',
           providerDefaultModelValue: '默认 {model}',
@@ -120,8 +120,8 @@ const i18n = createI18n({
           providerTestConn: '测试连接',
           providerTestingConn: '测试中…',
           providerDeleteConfirm: '删除 {name}？',
-          providerDeleteConfirmDetach: '删除 {name}？\n\n以下 {count} 个智能体正在引用它：\n{agents}',
-          providerDeleteConfirmDetachUnnamed: '删除 {name}？有 {count} 个智能体正在引用它',
+          providerDeleteConfirmDetach: '删除 {name}？\n\n以下 {count} 个专家正在引用它：\n{agents}',
+          providerDeleteConfirmDetachUnnamed: '删除 {name}？有 {count} 个专家正在引用它',
           providerTest: '测试',
           providerTesting: '测试中',
           providerTestHint: '诊断',
@@ -132,14 +132,14 @@ const i18n = createI18n({
           providerCatalogStale: '（可能已过期）',
           providerCatalogRefresh: '刷新目录',
           providerCatalogRefreshing: '刷新中',
-          accountApplyTitle: '切换智能体到新提供商',
-          accountApplyMessage: '要把现有的 {count} 个 {backend} 智能体都改用「{provider}」吗？',
+          accountApplyTitle: '切换专家到新提供商',
+          accountApplyMessage: '要把现有的 {count} 个 {backend} 专家都改用「{provider}」吗？',
           accountApplyConfirm: '全部切换',
           accountApplyCancel: '暂不',
-          accountApplyDone: '已把 {count} 个智能体切换到「{provider}」',
-          accountApplyFailed: '{count} 个智能体切换失败：{reason}',
-          accountApplyButton: '应用到现有智能体',
-          accountApplyNone: '所有 {backend} 智能体都已经在用这个账号了',
+          accountApplyDone: '已把 {count} 个专家切换到「{provider}」',
+          accountApplyFailed: '{count} 个专家切换失败：{reason}',
+          accountApplyButton: '应用到现有专家',
+          accountApplyNone: '所有 {backend} 专家都已经在用这个账号了',
           accountApplyNoKey: '这个账号还没有密钥，先填好密钥再切换',
           accountApplyNoBackend: '这个账号还没关联后端，先在编辑里选一个再应用',
           accountAdd: '添加账号',
@@ -384,7 +384,7 @@ describe('ProviderSetting', () => {
 
     expect(row.text()).toContain('MiniMax')
     expect(row.find('.provider-meta').text()).toBe(
-      'https://api.minimax.io/anthropic · 2 个智能体在用 · 2 个模型',
+      'https://api.minimax.io/anthropic · 2 个专家在用 · 2 个模型',
     )
     expect(row.text()).toContain('已配置密钥')
     // Protocol and auth mode belong to the editor: they are what you change
@@ -406,7 +406,7 @@ describe('ProviderSetting', () => {
 
     expect(row.text()).toContain('未设置端点')
     expect(row.text()).toContain('未选择模型')
-    expect(row.text()).toContain('没有智能体在用')
+    expect(row.text()).toContain('没有专家在用')
     expect(row.text()).toContain('未配置密钥')
   })
 
@@ -419,7 +419,7 @@ describe('ProviderSetting', () => {
 
     const enterprise = wrapper.find('.provider-row[data-provider-id="9"]')
     expect(enterprise.text()).toContain('私有化部署（企业域名）')
-    expect(enterprise.text()).toContain('1 个智能体在用')
+    expect(enterprise.text()).toContain('1 个专家在用')
     // A token has no curated model list of its own.
     expect(enterprise.text()).not.toContain('个模型')
 
@@ -432,7 +432,7 @@ describe('ProviderSetting', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('MiniMax')
     expect(wrapper.text()).toContain('已配置密钥')
-    expect(wrapper.text()).toContain('2 个智能体在用')
+    expect(wrapper.text()).toContain('2 个专家在用')
     expect(wrapper.html()).not.toContain('sk-')
   })
 
@@ -656,7 +656,7 @@ describe('ProviderSetting', () => {
     const wrapper = mountSetting([
       {
         id: 6, name: 'Busy', protocol: 'openai', baseUrl: 'https://x', authMode: 'auto',
-        hasKey: true, agentCount: 2, agents: ['甲智能体', '乙智能体'],
+        hasKey: true, agentCount: 2, agents: ['甲专家', '乙专家'],
       },
     ])
     await flushPromises()
@@ -666,8 +666,8 @@ describe('ProviderSetting', () => {
     await flushPromises()
 
     const message = String(mockConfirm.mock.calls[0][0])
-    expect(message).toContain('甲智能体')
-    expect(message).toContain('乙智能体')
+    expect(message).toContain('甲专家')
+    expect(message).toContain('乙专家')
     expect(message).toContain('2')
     expect(mockDelete).toHaveBeenCalledWith('/api/providers/6?detachAgents=1')
     expect(mockLoadAgents).toHaveBeenCalled()

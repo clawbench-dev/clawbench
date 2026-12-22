@@ -11,22 +11,22 @@ const i18n = createI18n({
     zh: {
       settings: {
         items: {
-          harnessListTitle: 'Harness',
+          harnessListTitle: '智能体运行框架',
           harnessDetected: '已扫描到',
           harnessNotDetected: '未找到 CLI',
-          harnessAgentCount: '{count} 个智能体在用',
-          harnessCreateAgent: '创建智能体',
-          harnessNoHarnesses: '还没有 Harness。先扫描，或点「添加 Harness」手动建一个。',
+          harnessAgentCount: '{count} 个专家在用',
+          harnessCreateAgent: '创建专家',
+          harnessNoHarnesses: '还没有智能体运行框架。先扫描，或点「添加智能体运行框架」手动建一个。',
           harnessRescan: '扫描',
-          harnessAdd: '添加 Harness',
-          harnessAddTitle: '添加 Harness',
+          harnessAdd: '添加智能体运行框架',
+          harnessAddTitle: '添加智能体运行框架',
           harnessAddCustomAcp: '自定义 ACP',
           harnessAddName: '名称',
-          harnessAddNamePlaceholder: '给这个 Harness 起个名字',
+          harnessAddNamePlaceholder: '给这个智能体运行框架起个名字',
           harnessAddConfirm: '添加',
           harnessAddNameRequired: '请填写名称',
           harnessAddHint: '厂商自带的 AI 由扫描自动识别，不用在这里添加；这里填的是你自己的 ACP 启动命令。',
-          harnessAddSuccess: 'Harness 已添加',
+          harnessAddSuccess: '智能体运行框架已添加',
           harnessAddFailed: '添加失败',
           harnessDragHandle: '拖动排序',
           agentInstall: '安装',
@@ -140,7 +140,7 @@ describe('SettingsHarnessesIndex', () => {
 
   it('renders an empty state when there are no harnesses', () => {
     const wrapper = mountIndex()
-    expect(wrapper.text()).toContain('还没有 Harness')
+    expect(wrapper.text()).toContain('还没有智能体运行框架')
   })
 
   it('renders one row per harness instance, with the agent count', () => {
@@ -153,7 +153,7 @@ describe('SettingsHarnessesIndex', () => {
     const rows = wrapper.findAll('.settings-harnesses-index__row')
     expect(rows).toHaveLength(2)
     expect(rows[0].text()).toContain('Claude')
-    expect(rows[0].text()).toContain('2 个智能体在用')
+    expect(rows[0].text()).toContain('2 个专家在用')
     expect(rows[1].text()).toContain('CodeBuddy')
   })
 

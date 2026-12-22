@@ -110,7 +110,7 @@ func TestACPMcpServersForSession_NilAgent(t *testing.T) {
 }
 
 // mcpServersForSession 走 ResolveMCPServers 统一策略：内置 clawbench 是虚拟服务，
-// 默认给每个非应用智能体都挂上；只有用户在清单里取消（写进 unpicked）才不挂。
+// 默认给每个非应用专家都挂上；只有用户在清单里取消（写进 unpicked）才不挂。
 func TestMCPServersForSession_BuiltinFollowsPolicy(t *testing.T) {
 	const id = "acp-inject-builtin-test"
 	origDataDir := model.DataDir

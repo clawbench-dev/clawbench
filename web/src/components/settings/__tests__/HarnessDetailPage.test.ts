@@ -11,7 +11,7 @@ const i18n = createI18n({
     zh: {
       settings: {
         items: {
-          harnessDetailTitle: '智能体执行器',
+          harnessDetailTitle: '智能体运行框架',
           harnessSectionIdentity: '标识',
           harnessSectionCommand: '启动命令',
           harnessSectionModels: '模型',
@@ -24,14 +24,14 @@ const i18n = createI18n({
           harnessEdit: '修改',
           harnessSave: '保存',
           harnessSaveFailed: '保存失败',
-          harnessNameTaken: '已存在同名智能体执行器',
-          harnessCommandEditable: '自定义智能体执行器：命令由你填写',
+          harnessNameTaken: '已存在同名智能体运行框架',
+          harnessCommandEditable: '自定义智能体运行框架：命令由你填写',
           harnessCommandManaged: '该厂商有内置适配器，命令由扫描维护',
           harnessModelCount: '模型列表',
           harnessModelCountValue: '{count} 个',
           harnessRefreshModels: '刷新模型',
           harnessNoAgents: '还没有专家用它',
-          harnessNotFound: '这个智能体执行器已经不在了',
+          harnessNotFound: '这个智能体运行框架已经不在了',
           harnessDelete: '删除',
           harnessDeleteInUse: '还有专家在用它',
           harnessDeleteFailed: '删除失败',
@@ -201,7 +201,7 @@ describe('HarnessDetailPage', () => {
 
   it('says so when the harness is gone', () => {
     const wrapper = mountPage('nope')
-    expect(wrapper.text()).toContain('这个智能体执行器已经不在了')
+    expect(wrapper.text()).toContain('这个智能体运行框架已经不在了')
   })
 
   // Two harnesses with the same name would be indistinguishable in the settings
@@ -215,6 +215,6 @@ describe('HarnessDetailPage', () => {
     await wrapper.find('[data-action="harness-edit-save"]').trigger('click')
     await flushPromises()
 
-    expect(mockToastShow).toHaveBeenCalledWith('已存在同名智能体执行器', expect.anything())
+    expect(mockToastShow).toHaveBeenCalledWith('已存在同名智能体运行框架', expect.anything())
   })
 })

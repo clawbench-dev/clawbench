@@ -500,8 +500,8 @@ const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null =>
     searchEmpty: () => emit('searchEmpty'),
   }
 
-  // 创建专家向导（3 步）：从智能体执行器页的「创建专家」进来，带着选中的
-  // 智能体执行器；也支持从专家页进来（先选智能体执行器）。
+  // 创建专家向导（3 步）：从智能体运行框架页的「创建专家」进来，带着选中的
+  // 智能体运行框架；也支持从专家页进来（先选智能体运行框架）。
   if (id.startsWith('agents:create')) {
     const preselected = id.startsWith('agents:create:') ? id.slice('agents:create:'.length) : ''
     return {
@@ -521,7 +521,7 @@ const detailOverlay = computed<DetailOverlay | null>((): DetailOverlay | null =>
     }
   }
 
-  // 专家 / 智能体执行器的详情是下钻页（面包屑返回），不再做成抽屉；这里
+  // 专家 / 智能体运行框架的详情是下钻页（面包屑返回），不再做成抽屉；这里
   // 只剩创建向导和项目 / 应用详情还在抽屉里。
   if (id.startsWith('project:')) {
     return {
@@ -597,7 +597,7 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
       },
     } as SpecialSettingsPage
   }
-  // 智能体执行器实例详情（harnesses:<id>）：下钻页，面包屑返回列表。
+  // 智能体运行框架实例详情（harnesses:<id>）：下钻页，面包屑返回列表。
   if (id.startsWith('harnesses:')) {
     return {
       component: HarnessDetailPage,
@@ -618,7 +618,7 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
       },
     } as SpecialSettingsPage
   }
-  // 专家 / 智能体执行器的详情是下钻页（面包屑返回），不再是抽屉。
+  // 专家 / 智能体运行框架的详情是下钻页（面包屑返回），不再是抽屉。
   if (id.startsWith('agents:')) {
     return {
       component: SettingsAgentDetail,

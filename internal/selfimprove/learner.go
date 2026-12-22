@@ -297,7 +297,7 @@ func transcriptLine(m SourceMessage) string {
 func learnOne(ctx context.Context, src SessionSource, s SourceSession, cfg model.SelfImproveConfig) (LearnOutcome, error) {
 	learner := DefaultLearner()
 	if learner == nil {
-		return LearnOutcome{}, errors.New("没有可用的学习智能体（内置智能体未接入）")
+		return LearnOutcome{}, errors.New("没有可用的学习专家（内置专家未接入）")
 	}
 	msgs, err := src.ReadMessages(s.ID)
 	if err != nil {
@@ -394,7 +394,7 @@ var (
 // agent, no model bound). It is a distinct error because the caller may be a
 // person waiting for an answer (the on-demand summary), not just a nightly pass
 // that logs and moves on.
-var errNoModel = errors.New("没有可用的学习智能体：请确认内置智能体已启用并绑定了模型")
+var errNoModel = errors.New("没有可用的学习专家：请确认内置专家已启用并绑定了模型")
 
 // ErrNoModel is errNoModel in exported form, so the HTTP layer can map it to
 // its own message key instead of relaying this sentence verbatim.

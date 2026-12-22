@@ -117,8 +117,8 @@ export interface McpAppSource {
  * The full checklist candidate list for one agent: built-in + global servers +
  * app-provided servers visible to this agent.
  *
- * 应用归属规则与后端一致：声明了 agents 的应用，它的 MCP 服务只给该应用的智能体；
- * 没声明 agents 的老应用，它的服务进全局清单，对所有智能体可见。
+ * 应用归属规则与后端一致：声明了 agents 的应用，它的 MCP 服务只给该应用的专家；
+ * 没声明 agents 的老应用，它的服务进全局清单，对所有专家可见。
  */
 export function mcpServersWithApps(
   raw: unknown,
@@ -128,7 +128,7 @@ export function mcpServersWithApps(
   const rows = mcpServerRows(raw)
   const seen = new Set(rows.map((r) => r.name))
   for (const app of apps) {
-    // 应用智能体只拿自己应用的 MCP 服务（后端 appAgentServers 就是这么过滤的）：
+    // 应用专家只拿自己应用的 MCP 服务（后端 appAgentServers 就是这么过滤的）：
     // 老应用（没声明 agents）的服务对它也无效，列出来就是个永远不生效的勾选框。
     if (sourceApp && app.id !== sourceApp) continue
     const scoped = (app.agents?.length ?? 0) > 0

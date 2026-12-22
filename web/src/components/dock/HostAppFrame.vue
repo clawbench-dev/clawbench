@@ -240,7 +240,7 @@ const emit = defineEmits<{
   (e: 'runtime-changed'): void
   /** 应用请求把文字/图片放进聊天输入框（不发送）。 */
   (e: 'inject-chat', payload: { text: string; files: string[] }): void
-  /** 应用请求打开它自己的某个智能体的聊天。 */
+  /** 应用请求打开它自己的某个专家的聊天。 */
   (e: 'open-chat', payload: { appId: string; agent: string; text: string }): void
   /** 应用请求用平台的文件查看器打开一个文件。 */
   (e: 'open-file', payload: { path: string }): void
@@ -459,8 +459,8 @@ function buildHostBridge(appId: string): Record<string, unknown> {
       if (!text.trim() && !files.length) return
       emitInjectChat(text, files)
     },
-    // 应用页面请求打开自己的某个智能体。只带应用 id + 清单里的 key 或平台
-    // agent id；真正的归属校验在 App.vue（它能看到完整的智能体列表）。
+    // 应用页面请求打开自己的某个专家。只带应用 id + 清单里的 key 或平台
+    // agent id；真正的归属校验在 App.vue（它能看到完整的专家列表）。
     openChat: (payload: { agent?: string; text?: string }) => {
       const agent = typeof payload?.agent === 'string' ? payload.agent : ''
       if (!agent) return

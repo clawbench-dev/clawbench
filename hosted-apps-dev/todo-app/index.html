@@ -1183,7 +1183,7 @@
   }
 
   // ── 待办管家（app.self + openChat） ───────────────────────────
-  // 清单里声明了一个智能体；app.self 返回它的摘要，页面不用把名字写死。
+  // 清单里声明了一个专家；app.self 返回它的摘要，页面不用把名字写死。
   let appAgent = null
 
   async function loadSelf() {
@@ -1196,10 +1196,10 @@
         return
       }
       $('askAgent').disabled = true
-      $('agentDesc').textContent = '这个应用没有配置智能体'
+      $('agentDesc').textContent = '这个应用没有配置专家'
     } catch (err) {
       $('askAgent').disabled = true
-      $('agentDesc').textContent = '智能体暂时不可用'
+      $('agentDesc').textContent = '专家暂时不可用'
     }
   }
 

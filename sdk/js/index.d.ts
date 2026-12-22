@@ -162,7 +162,7 @@ export interface ClawbenchClient {
   /** 把文字和/或图片放进聊天输入框（只放进去，不发送）。 */
   injectChat(text: string, files?: Array<string | { path: string }>): void
   /**
-   * 打开本应用自己的某个智能体的聊天。
+   * 打开本应用自己的某个专家的聊天。
    *
    * `agent` 可以是清单里的 id，也可以是 `app.self` 返回的 `agentId`；宿主会
    * 校验它属于当前应用。`text` 只放进输入框，不自动发送。

@@ -137,7 +137,7 @@ const (
 	// 跑」。换名让那些库重跑一遍；本迁移幂等（扫的是块里的工具名，转完就没
 	// 了），重跑安全。
 	migInteractiveToolCards = "2026-12-21_interactive_tool_cards"
-	// 把 agents 的 AI 事实搬到 harnesses 行，智能体改用 harness_id。
+	// 把 agents 的 AI 事实搬到 harnesses 行，专家改用 harness_id。
 	migHarnessSplit = "2026-12-21_harness_split"
 )
 
@@ -2687,9 +2687,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	//
 	// 两种处理：
 	//   - **harness 拆分**没跑完 → 拒绝启动。它是唯一一条「半迁移的库不能跑」的
-	//     迁移：agents.harness_id 是空的（每个智能体的 Backend 变空，会话全挂），
+	//     迁移：agents.harness_id 是空的（每个专家的 Backend 变空，会话全挂），
 	//     而 agents.backend 仍是 NOT NULL 无默认值、新代码又不再写它，建/复制
-	//     智能体直接失败。报错退出让人看见原因，修好后重启会重跑这条迁移。
+	//     专家直接失败。报错退出让人看见原因，修好后重启会重跑这条迁移。
 	//   - 其它迁移没跑完 → 跳过 dropRetiredColumns（列被删掉而数据还没搬走就是
 	//     不可恢复的丢失），本次启动照常。dropRetiredColumns 是探针自愈的，下次
 	//     启动会补上。

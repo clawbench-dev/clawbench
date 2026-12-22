@@ -26,7 +26,7 @@ func init() {
 			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
 			OfficialToken: true,
 			ID:            "dsh", Backend: "dsh", DefaultCmd: "dsh", Name: "DeepSeek Harness",
-			Specialty:  "DeepSeek 官方编码智能体",
+			Specialty:  "DeepSeek 官方编码专家",
 			AcpCommand: "dsh --profile acp",
 			// dsh answers session/load with -32601 (the automation-only surface
 			// deliberately omits it), so the explicit acp-load endpoint must

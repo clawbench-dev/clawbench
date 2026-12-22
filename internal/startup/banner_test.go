@@ -160,7 +160,7 @@ func TestBannerCJKWidth(t *testing.T) {
 		AutoPassword: "测试密码",                // CJK password (unlikely but tests alignment)
 		DataDir:      "/home/用户/.clawbench", // CJK path
 		Agents: []AgentInfo{
-			{Name: "智能体", Models: 5}, // CJK name
+			{Name: "专家", Models: 5}, // CJK name
 		},
 		TTSEngine:       "edge",
 		RAGAvailable:    true,
@@ -302,7 +302,7 @@ func TestBannerBorderAlignmentWithCJK(t *testing.T) {
 		AutoPassword: "测试密码",                // CJK
 		DataDir:      "/home/用户/.clawbench", // CJK
 		Agents: []AgentInfo{
-			{Name: "智能体", Models: 5}, // CJK
+			{Name: "专家", Models: 5}, // CJK
 			{Name: "codebuddy", Models: 21},
 		},
 		SSHEnabled:      true,

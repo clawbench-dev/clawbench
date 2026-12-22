@@ -1,5 +1,5 @@
 <template>
-  <!-- 应用已经没了（删掉、或者目录被手动移走）。和智能体详情页同一条规矩：
+  <!-- 应用已经没了（删掉、或者目录被手动移走）。和专家详情页同一条规矩：
        深层链接和导航栈里可能残留一个已不存在的 id，不能渲染成一张空白页。 -->
   <div v-if="missing" class="acd acd--missing">
     <Boxes :size="32" class="acd__missing-icon" />
@@ -103,7 +103,7 @@
       <p v-if="detail.runtime.lastError" class="acd-reason">{{ detail.runtime.lastError }}</p>
     </SettingsCard>
 
-    <!-- ── 自带的智能体 ── -->
+    <!-- ── 自带的专家 ── -->
     <SettingsCard v-if="detail?.agents?.length" :title="t('appCenter.detail.agents')">
       <template #actions>
         <span class="acd-count">{{ detail.agents.length }}</span>

@@ -31,7 +31,7 @@
 
 ## Code Review 修复（第二轮）
 
-子智能体 review 发现 4 Major + 5 Minor，已修 4 Major + m5/m6/m7：
+子专家 review 发现 4 Major + 5 Minor，已修 4 Major + m5/m6/m7：
 
 - **M1 caret 非响应式**：新增 `caretVersion` ref，`fileMenuItems` 显式依赖它；`selectionchange` 中仅在 caret 真变化时自增（避免 `setSelectionRange` → `selectionchange` → 自增的无限循环，该循环曾导致测试 400s 超时 + 6 万行渲染警告）。
 - **M2 sticky 永不释放**：`refresh()` 增加"文本快照比对"——进入 browse 模式时记录当时文本，用户一旦编辑即自动退出 browse；`clearSticky()` 同步清快照。
@@ -143,7 +143,7 @@
 - 复用/调整 `recentReferencedFiles`，理顺与"过滤已选中"的重复排除。
 
 **`web/src/i18n/locales/zh.ts` / `en.ts`**
-- 新增 `chat.completion.source.recentOpen`（最近打开）等缺失 key；斜杠来源标签（内置/智能体）。
+- 新增 `chat.completion.source.recentOpen`（最近打开）等缺失 key；斜杠来源标签（内置/专家）。
 
 ## 5. TDD 实施顺序
 
