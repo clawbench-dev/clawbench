@@ -127,7 +127,9 @@ flowchart LR
 | `log(level, tag, msg)` | 三参数统一日志（level=d/i/w/e） |
 | `isNativeApp()` | 检测是否在原生环境（与 `window.top` 双保险） |
 | `getPendingNavigation()` | 获取挂起导航（启动恢复） |
-| `downloadBlob(name, base64)` | 保存 Blob 到本地 |
+| `downloadBlob(name, base64)` | 保存 Blob 到本地（API 29+ 走 MediaStore 的 Downloads 集合，直接 open 公共目录会 EACCES） |
+| `writeClipboardImage(base64Png)` | 把一张 PNG 放进系统剪贴板：「复制为截图」的安卓出口。写的是 FileProvider 的 `content://` URI（系统给粘贴方临时读权限），返回 `false` 时前端降级落盘，不假报成功 |
+| `readClipboardImage()` | 把剪贴板上的图片读成 base64 PNG（没有图片返回 `""`）。WebView 的 `paste` 事件对 `content://` 图片只能交出 0 字节的 File，聊天输入框靠它拿到真实字节再上传 |
 | `getServerList()` / `saveServer()` / `removeServer()` | 持久化多服务器列表与凭据 |
 | `getTunnelTransportH2Enabled()` | 读取本地 h2 兜底偏好（`tunnel_transport_h2_enabled`，缺省 true=HTTP/2）；服务端 `transport` 读不到时才用它 |
 | `setTunnelTransportH2Enabled(enabled)` | 写入本地 h2 开关偏好（仅写偏好，下次重连生效） |

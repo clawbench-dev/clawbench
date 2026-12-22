@@ -111,6 +111,9 @@
             :caption="t('stats.agentTitle')"
             :all-label="t('stats.agentAll')"
             :menu-width="240"
+            searchable
+            :search-placeholder="t('stats.agentSearchPlaceholder')"
+            :no-match-label="t('stats.agentSearchNoMatch')"
             @change="onAgentsChange"
           />
         </div>

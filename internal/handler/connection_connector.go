@@ -35,11 +35,11 @@ var connectorPlatforms = []struct {
 	Platform string
 	Filename string
 }{
-	{"linux-amd64", "clawbench-connector-linux-amd64"},
-	{"linux-arm64", "clawbench-connector-linux-arm64"},
-	{"windows-amd64", "clawbench-connector-windows-amd64.exe"},
-	{"darwin-amd64", "clawbench-connector-darwin-amd64"},
-	{"darwin-arm64", "clawbench-connector-darwin-arm64"},
+	{"linux-amd64", "clawbench-bridge-linux-amd64"},
+	{"linux-arm64", "clawbench-bridge-linux-arm64"},
+	{"windows-amd64", "clawbench-bridge-windows-amd64.exe"},
+	{"darwin-amd64", "clawbench-bridge-darwin-amd64"},
+	{"darwin-arm64", "clawbench-bridge-darwin-arm64"},
 }
 
 // connectorPlatforms exposed for tests (kept as a helper so the table stays the
@@ -52,9 +52,9 @@ func connectorPlatformFiles() map[string]string {
 	return out
 }
 
-// connectorAssetPath returns where the connector binary may live. Two fixed
+// connectorAssetPath returns where the bridge binary may live. Two fixed
 // locations — never a user-supplied path:
-//   - {data-dir}/connector/ : an operator drops a build there for this server
+//   - {data-dir}/bridge/ : an operator drops a build there for this server
 //   - next to the server binary: what build.sh produces in the repo
 func connectorAssetPath(platform string) string {
 	filename, ok := connectorPlatformFiles()[platform]
@@ -63,7 +63,7 @@ func connectorAssetPath(platform string) string {
 	}
 	candidates := []string{}
 	if model.DataDir != "" {
-		candidates = append(candidates, filepath.Join(model.DataDir, "connector", filename))
+		candidates = append(candidates, filepath.Join(model.DataDir, "bridge", filename))
 	}
 	if model.BinDir != "" {
 		candidates = append(candidates, filepath.Join(model.BinDir, filename))
@@ -223,7 +223,7 @@ a.dl{display:inline-block;background:#356fe0;color:#fff;border-radius:8px;paddin
 </div>
 <script>
 var CONNECTOR_PAGE_TEXT = {{.JSStrings}};
-fetch('/api/connections/connector/release').then(function(r){return r.json()}).then(function(data){
+fetch('/api/connections/bridge/release').then(function(r){return r.json()}).then(function(data){
   var box = document.getElementById('assets');
   var assets = data.assets || [];
   if (assets.length === 0) {
@@ -240,7 +240,7 @@ fetch('/api/connections/connector/release').then(function(r){return r.json()}).t
     row.style.marginTop = '8px';
     var link = document.createElement('a');
     link.className = 'dl';
-    link.href = '/api/connections/connector/download?platform=' + encodeURIComponent(a.platform);
+    link.href = '/api/connections/bridge/download?platform=' + encodeURIComponent(a.platform);
     link.textContent = CONNECTOR_PAGE_TEXT.downloadLink.replace('{platform}', a.platform);
     row.appendChild(link);
     var meta = document.createElement('div');

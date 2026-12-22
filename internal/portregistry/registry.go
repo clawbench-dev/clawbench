@@ -1,4 +1,4 @@
-//nolint:noctx,goconst,rowserrcheck // db global and platform exec.Command calls, context not applicable; protocol/role strings are domain constants; legacy store.ReadDB().Query pattern
+//nolint:noctx,rowserrcheck // db global and platform exec.Command calls, context not applicable; legacy store.ReadDB().Query pattern
 package portregistry
 
 import (
@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -36,6 +37,7 @@ type Registry struct {
 	allowedPorts  string                       // Port ranges, e.g. "1024-65535" or "3000,5173,8080"
 	selfPort      int                          // ClawBench's own port, excluded from detection
 	reservedPorts map[int]bool                 // Ports reverse mappings must never bind (main port, SSH port)
+	bridge        *bridgeManager               // server-bound listeners of bridge mappings (own lock — see bridge.go)
 	cancel        context.CancelFunc
 }
 
@@ -57,9 +59,12 @@ func (r *Registry) allocateLocalPort(preferred int) int {
 // the request is rejected — see handleTCPIPForward.
 //
 // Callers must hold r.mu (it is only used from the registration path).
+//
+// The scan also skips ports outside allowed_ports: this is the port the SERVER
+// listens on, which is exactly what the whitelist bounds.
 func (r *Registry) allocateServerPort(preferred int) int {
 	return r.scanPort(preferred, func(p int) bool {
-		return r.portTaken(p) || r.reservedPorts[p] || !portBindable(p)
+		return r.portTaken(p) || r.reservedPorts[p] || !isPortInRange(p, r.allowedPorts) || !portBindable(p)
 	})
 }
 
@@ -119,6 +124,7 @@ func NewProxyRegistry(selfPort int) *Registry {
 		allowedPorts:  allowedPorts,
 		selfPort:      selfPort,
 		reservedPorts: make(map[int]bool),
+		bridge:        newBridgeManager(),
 		cancel:        cancel,
 	}
 
@@ -138,37 +144,31 @@ func NewProxyRegistry(selfPort int) *Registry {
 	return r
 }
 
-// SetAllowedPorts overrides the allowed port range and removes any already-loaded
-// ports that fall outside the new range.
+// SetAllowedPorts overrides the allowed port range and removes any reverse
+// mapping whose server-side port falls outside the new range.
 //
-// The port that must be inside the range is direction-dependent: a forward
-// mapping exposes the target (Port) on the server, while a reverse mapping
-// exposes the port the server binds (LocalPort). Checking Port for a reverse
-// entry would test the client-side port, which the server never exposes.
+// allowed_ports only bounds ports the SERVER listens on itself — the bind port
+// of a reverse mapping (client, bridge and serial targets alike). A forward
+// mapping's listening port lives on the client, and target ports are dialed,
+// never listened on, so neither is checked here.
 func (r *Registry) SetAllowedPorts(allowedPorts string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.allowedPorts = allowedPorts
 
-	// Remove ports that are no longer allowed
+	// Remove reverse mappings whose server-side port is no longer allowed.
 	for lp, p := range r.ports {
-		if !isPortInRange(exposedPort(p), r.allowedPorts) {
-			slog.Info("proxy port removed (outside allowed range)", slog.Int("local_port", lp), slog.Int("port", p.Port))
+		if !p.IsReverse() {
+			continue
+		}
+		if !isPortInRange(lp, r.allowedPorts) {
+			slog.Info("reverse mapping removed (server port outside allowed range)", slog.Int("local_port", lp), slog.Int("port", p.Port))
 			r.stopReverseProxy(lp)
+			r.stopBridgeLocked(lp)
 			delete(r.ports, lp)
 			r.deletePortFromDB(lp)
 		}
 	}
-}
-
-// exposedPort returns the port a mapping exposes on the server: the target port
-// for a forward mapping, the server-side bound port for a reverse one. This is
-// the port the allowed-range whitelist must be applied to.
-func exposedPort(p *model.ForwardedPort) int {
-	if p.IsReverse() {
-		return p.LocalPort
-	}
-	return p.Port
 }
 
 // SetReservedPorts records ports that reverse mappings must never bind on the
@@ -202,116 +202,293 @@ func (r *Registry) Stop() {
 	}
 	r.mu.Unlock()
 
+	// Close every bridge mapping's loopback listener and release any serial
+	// stream still inside its keep-open window.
+	r.stopAllBridges()
+
 	if r.cancel != nil {
 		r.cancel()
 	}
 	slog.Info("proxy service stopped")
 }
 
-// RegisterPort adds a port to the forwarding registry and returns the allocated
-// listening port (the client-side port for a forward mapping, the server-side
-// bound port for a reverse one).
+// MappingInput is the input for registering or updating one port mapping.
 //
-// port is the target port. If the same (direction, port, host) is already
-// registered, the existing listening port is returned; if only the listening
-// port is taken, a nearby free one is auto-assigned.
-//
-// Every mapping is user-created (there is no automatic creation): it stays
-// until the user deletes it.
-func (r *Registry) RegisterPort(port int, host string, name string, protocol string, direction string) (int, error) {
-	if port <= 0 || port > 65535 {
-		return 0, fmt.Errorf("invalid port number: %d", port)
-	}
-	if !r.IsPortAllowed(port) {
-		return 0, fmt.Errorf("port %d is not in the allowed range", port)
-	}
-	if protocol != "https" {
-		protocol = "http"
-	}
-	direction = model.NormalizeDirection(direction)
+// TargetKind is "local" (the far end is the client) or "bridge" (a registered
+// bridge device the server streams to); empty means local. DeviceID is
+// required for a bridge target. Serial is the serial-port target of a mapping
+// whose Protocol is "serial" (always a bridge reverse mapping).
+type MappingInput struct {
+	Port       int
+	Host       string
+	Name       string
+	Protocol   string
+	Direction  string
+	TargetKind string
+	DeviceID   string
+	Serial     *model.SerialSpec
+	// LocalPort optionally pins the listening port (the server-side bound
+	// port for a reverse mapping, the client-side listening port for a
+	// forward one). 0 = auto-allocate. Ignored on update (the key is fixed).
+	LocalPort int
+}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
+// normalizeMappingInput applies defaults, canonicalises enum spellings and
+// enforces the mapping rules. It returns a copy the registry can store: the
+// serial spec is cloned so later mutations by the caller cannot reach it.
+func normalizeMappingInput(in MappingInput) (MappingInput, error) {
+	in.Protocol = model.NormalizeProtocol(in.Protocol)
+	in.Direction = model.NormalizeDirection(in.Direction)
+	in.TargetKind = model.NormalizeTargetKind(in.TargetKind)
+	in.DeviceID = strings.TrimSpace(in.DeviceID)
+	if in.LocalPort < 0 || in.LocalPort > 65535 {
+		return in, fmt.Errorf("invalid local port number: %d", in.LocalPort)
+	}
 
-	// Idempotent: if (direction, port, host) already exists, returns existing localPort.
-	// Does NOT update name, protocol, or other fields of the existing entry.
-	for _, p := range r.ports {
-		if p.Port == port && p.Host == host && p.Direction == direction {
-			slog.Debug("proxy port already registered, returning existing", slog.Int("local_port", p.LocalPort), slog.Int("port", port), slog.String("host", host), slog.String("direction", direction))
-			return p.LocalPort, nil
+	if in.TargetKind == model.TargetKindLocal {
+		// A local target has no bridge device.
+		in.DeviceID = ""
+	} else {
+		// A bridge mapping is always reverse: the server binds the local port
+		// and pushes the stream to the bridge device.
+		if in.Direction != model.DirectionReverse {
+			return in, fmt.Errorf("bridge mapping must be reverse, got direction %q", in.Direction)
+		}
+		if in.DeviceID == "" {
+			return in, errors.New("bridge mapping requires a device id")
 		}
 	}
 
-	// Auto-allocate the listening port. Forward mappings listen on the client
-	// (prefer the target port); reverse mappings listen on the server, so they
-	// additionally probe the OS and skip ClawBench's own ports.
-	listenPort := r.allocateLocalPort(port)
-	if direction == model.DirectionReverse {
-		listenPort = r.allocateServerPort(port)
+	if in.Protocol == model.ProtoSerial {
+		if in.Serial == nil {
+			return in, errors.New("serial mapping requires a serial spec")
+		}
+		if in.TargetKind != model.TargetKindBridge {
+			return in, fmt.Errorf("serial mapping must target a bridge, got %q", in.TargetKind)
+		}
+		if in.Direction != model.DirectionReverse {
+			return in, fmt.Errorf("serial mapping must be reverse, got %q", in.Direction)
+		}
+		spec := *in.Serial
+		if spec.USB != nil {
+			usb := *spec.USB
+			spec.USB = &usb
+		}
+		spec.Normalize()
+		if err := spec.Validate(); err != nil {
+			return in, err
+		}
+		in.Serial = &spec
+		// A serial target is not a TCP endpoint: it has no host and no port.
+		in.Host = ""
+		in.Port = 0
+		return in, nil
 	}
 
-	r.ports[listenPort] = &model.ForwardedPort{
+	if in.Serial != nil {
+		return in, fmt.Errorf("serial spec is only valid with the serial protocol, got %q", in.Protocol)
+	}
+	if in.Port <= 0 || in.Port > 65535 {
+		return in, fmt.Errorf("invalid port number: %d", in.Port)
+	}
+	return in, nil
+}
+
+// mappingMatches reports whether an existing entry is the same mapping as in:
+// same direction, target kind, bridge device, target host/port and — for a
+// serial target — the same serial port. The bridge device is part of the
+// identity: the same host:port behind two different bridges is two targets.
+func mappingMatches(p *model.ForwardedPort, in MappingInput) bool {
+	if p.Direction != in.Direction || p.Port != in.Port || p.Host != in.Host {
+		return false
+	}
+	if model.NormalizeTargetKind(p.TargetKind) != in.TargetKind || p.DeviceID != in.DeviceID {
+		return false
+	}
+	if in.Protocol == model.ProtoSerial {
+		return p.Serial != nil && p.Serial.Key() == in.Serial.Key()
+	}
+	return true
+}
+
+// RegisterPort adds a local-target port mapping to the registry. It is a thin
+// wrapper over RegisterMapping (targetKind = local, no bridge device).
+func (r *Registry) RegisterPort(port int, host string, name string, protocol string, direction string) (int, error) {
+	return r.RegisterMapping(MappingInput{
 		Port:      port,
-		LocalPort: listenPort,
 		Host:      host,
 		Name:      name,
 		Protocol:  protocol,
 		Direction: direction,
-		// A reverse mapping is only live once the client's SSH session binds
-		// the server-side port, so it starts inactive and is driven by
-		// SetReverseBound. Forward mappings are probed from the server.
-		Active:  direction == model.DirectionForward && checkPortActive(port, host),
-		Enabled: true,
+	})
+}
+
+// RegisterMapping adds a mapping to the registry and returns the allocated
+// listening port (the client-side port for a forward mapping, the server-side
+// bound port for a reverse one).
+//
+// Rules:
+//   - protocol is clamped to http/https/ssh/serial (model.NormalizeProtocol);
+//   - a bridge target is always reverse and needs a device id;
+//   - a serial target is a bridge reverse mapping with a valid serial spec, and
+//     has no TCP host/port of its own (Port may be 0);
+//   - allowed_ports only bounds the port the SERVER listens on, i.e. the
+//     allocated local port of a reverse mapping. Target ports (forward and
+//     bridge alike) are dialed, never listened on, so they are not checked.
+//
+// Idempotent per (direction, targetKind, deviceID, port, host, serial key): an
+// already registered mapping is returned as-is; its name and protocol are NOT
+// updated.
+//
+// Every mapping is user-created (there is no automatic creation): it stays
+// until the user deletes it.
+func (r *Registry) RegisterMapping(in MappingInput) (int, error) {
+	in, err := normalizeMappingInput(in)
+	if err != nil {
+		return 0, err
 	}
 
-	// For non-localhost targets, start an HTTP reverse proxy to rewrite the Host header.
-	// SSH tunnel is TCP-level and cannot modify HTTP headers; the reverse proxy
-	// ensures the backend receives the correct Host header (targetHost:targetPort).
-	// Reverse mappings never need this: the target lives on the client, so no
-	// HTTP traffic reaches the server for this port.
-	if direction == model.DirectionForward && IsNonLocalhostTarget(host) {
-		if err := r.startReverseProxy(listenPort, port, host, protocol); err != nil {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Idempotent: return the existing listening port for the same mapping.
+	for _, p := range r.ports {
+		if mappingMatches(p, in) {
+			slog.Debug("proxy port already registered, returning existing",
+				slog.Int("local_port", p.LocalPort),
+				slog.Int("port", in.Port),
+				slog.String("host", in.Host),
+				slog.String("direction", in.Direction),
+				slog.String("target_kind", in.TargetKind),
+				slog.String("device_id", in.DeviceID),
+			)
+			// A bridge listener that failed to bind earlier gets another chance
+			// here; when it is already up this is a no-op.
+			r.startBridgeLocked(p.LocalPort, p)
+			return p.LocalPort, nil
+		}
+	}
+
+	// Allocate the listening port. A caller may pin it (LocalPort): the port
+	// must then be free (and, for a reverse mapping that the SERVER binds,
+	// inside allowed_ports, not reserved and bindable) instead of silently
+	// sliding to another one. With no preference, forward mappings listen on
+	// the client (prefer the target port); reverse mappings listen on the
+	// server, so they probe the OS, skip ClawBench's own ports and stay inside
+	// allowed_ports.
+	var listenPort int
+	if in.LocalPort > 0 {
+		if _, taken := r.ports[in.LocalPort]; taken {
+			return 0, fmt.Errorf("local port %d is already registered", in.LocalPort)
+		}
+		if in.Direction == model.DirectionReverse {
+			if !isPortInRange(in.LocalPort, r.allowedPorts) {
+				return 0, fmt.Errorf("local port %d is outside allowed_ports (%q)", in.LocalPort, r.allowedPorts)
+			}
+			if r.reservedPorts[in.LocalPort] {
+				return 0, fmt.Errorf("local port %d is reserved", in.LocalPort)
+			}
+			if !portBindable(in.LocalPort) {
+				return 0, fmt.Errorf("local port %d is already in use", in.LocalPort)
+			}
+		}
+		listenPort = in.LocalPort
+	} else {
+		listenPort = r.allocateLocalPort(in.Port)
+		if in.Direction == model.DirectionReverse {
+			listenPort = r.allocateServerPort(in.Port)
+			if !isPortInRange(listenPort, r.allowedPorts) {
+				return 0, fmt.Errorf("no allowed server port available for reverse mapping (allowed: %q)", r.allowedPorts)
+			}
+		}
+	}
+
+	entry := &model.ForwardedPort{
+		Port:       in.Port,
+		LocalPort:  listenPort,
+		Host:       in.Host,
+		Name:       in.Name,
+		Protocol:   in.Protocol,
+		Direction:  in.Direction,
+		TargetKind: in.TargetKind,
+		DeviceID:   in.DeviceID,
+		Serial:     in.Serial,
+		// A reverse mapping is only live once its server-side port is bound
+		// (by the client's SSH session, or by the server for a bridge target),
+		// so it starts inactive and is driven by SetReverseBound. Forward
+		// mappings are probed from the server.
+		Active:  in.Direction == model.DirectionForward && checkPortActive(in.Port, in.Host),
+		Enabled: true,
+	}
+	r.ports[listenPort] = entry
+
+	// A bridge mapping (target = a registered bridge device) is served by the
+	// server itself: bind its loopback port now and push each connection to the
+	// device over its command channel.
+	r.startBridgeLocked(listenPort, entry)
+
+	// For non-localhost forward targets, start an HTTP reverse proxy to rewrite
+	// the Host header. SSH tunnels are TCP-level and cannot modify HTTP
+	// headers; the reverse proxy ensures the backend receives the correct Host
+	// header (targetHost:targetPort).
+	// Reverse mappings never need this (their target lives on the client), and
+	// bridge/serial mappings have no server-side target to proxy to.
+	if in.Direction == model.DirectionForward && in.TargetKind == model.TargetKindLocal && IsNonLocalhostTarget(in.Host) {
+		if err := r.startReverseProxy(listenPort, in.Port, in.Host, in.Protocol); err != nil {
 			// Log but don't fail — the port is still registered for SSH tunneling
 			slog.Warn(
 				"failed to start reverse proxy for non-localhost target",
 				slog.Int("local_port", listenPort),
-				slog.Int("target_port", port),
-				slog.String("host", host),
+				slog.Int("target_port", in.Port),
+				slog.String("host", in.Host),
 				slog.String("err", err.Error()),
 			)
 		}
 	}
 
 	// Persist to database
-	r.savePortToDB(listenPort, port, host, name, protocol, direction)
+	r.savePortToDB(entry)
 
 	slog.Info(
 		"proxy port registered",
 		slog.Int("local_port", listenPort),
-		slog.Int("target_port", port),
-		slog.String("host", host),
-		slog.String("name", name),
-		slog.String("protocol", protocol),
-		slog.String("direction", direction),
+		slog.Int("target_port", in.Port),
+		slog.String("host", in.Host),
+		slog.String("name", in.Name),
+		slog.String("protocol", in.Protocol),
+		slog.String("direction", in.Direction),
+		slog.String("target_kind", in.TargetKind),
+		slog.String("device_id", in.DeviceID),
 	)
 
 	return listenPort, nil
 }
 
-// UpdatePort modifies an existing forwarded port's host, name, and protocol.
-// localPort is the immutable key; the target (port, host) must remain unique
-// among other entries of the same direction.
+// UpdatePort modifies an existing local-target mapping. It is a thin wrapper
+// over UpdateMapping (targetKind = local, no bridge device).
 func (r *Registry) UpdatePort(localPort int, port int, host string, name string, protocol string, direction string) error {
-	if port <= 0 || port > 65535 {
-		return fmt.Errorf("invalid port number: %d", port)
+	return r.UpdateMapping(localPort, MappingInput{
+		Port:      port,
+		Host:      host,
+		Name:      name,
+		Protocol:  protocol,
+		Direction: direction,
+	})
+}
+
+// UpdateMapping modifies an existing mapping's target, name and protocol.
+// localPort is the immutable key; the target must remain unique among the
+// other entries.
+//
+// A forward mapping listens on the client, so a changed target port may move
+// its local port; a reverse mapping's local port is the SERVER-side bind port
+// and never moves. Changing the target never moves a reverse mapping out of
+// allowed_ports.
+func (r *Registry) UpdateMapping(localPort int, in MappingInput) error {
+	in, err := normalizeMappingInput(in)
+	if err != nil {
+		return err
 	}
-	if !r.IsPortAllowed(port) {
-		return fmt.Errorf("port %d is not in the allowed range", port)
-	}
-	if protocol != "https" {
-		protocol = "http"
-	}
-	direction = model.NormalizeDirection(direction)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -320,16 +497,27 @@ func (r *Registry) UpdatePort(localPort int, port int, host string, name string,
 	if !ok {
 		return fmt.Errorf("local port %d is not registered", localPort)
 	}
-	if dup := r.findDuplicate(localPort, port, host, direction); dup != 0 {
-		return fmt.Errorf("port %d → %s is already registered (local %d)", port, hostDisplayName(host), dup)
+	if err := r.validateUpdateTarget(localPort, in); err != nil {
+		return err
 	}
 
-	newLocalPort := r.updatedListenPort(localPort, port, existing, direction)
-	needProxyRestart := direction == model.DirectionForward && r.needsProxyRestart(existing, host, port, protocol)
+	newLocalPort := r.updatedListenPort(localPort, in.Port, existing, in.Direction)
+
+	// The Host-rewriting proxy only applies to a forward mapping whose target
+	// is a non-localhost LOCAL target (bridge and serial mappings never proxy).
+	oldProxy := mappingUsesHostProxy(existing.Direction, existing.TargetKind, existing.Host)
+	newProxy := mappingUsesHostProxy(in.Direction, in.TargetKind, in.Host)
+	targetChanged := in.Host != existing.Host || in.Port != existing.Port || in.Protocol != existing.Protocol
+	needProxyRestart := (targetChanged && (oldProxy || newProxy)) || oldProxy != newProxy
 
 	if needProxyRestart {
 		r.stopReverseProxy(localPort)
 	}
+
+	// A bridge mapping's listener is owned by the registry: tear the old one
+	// down (device/protocol/serial spec may have changed) and let the new entry
+	// bind again below.
+	r.stopBridgeLocked(localPort)
 
 	// If localPort changed, move the entry in the map
 	if newLocalPort != localPort {
@@ -337,31 +525,40 @@ func (r *Registry) UpdatePort(localPort int, port int, host string, name string,
 		r.deletePortFromDB(localPort)
 	}
 
-	r.ports[newLocalPort] = &model.ForwardedPort{
-		Port:      port,
-		LocalPort: newLocalPort,
-		Host:      host,
-		Name:      name,
-		Protocol:  protocol,
-		Direction: direction,
-		Active:    direction == model.DirectionForward && checkPortActive(port, host),
-		Enabled:   true,
+	updated := &model.ForwardedPort{
+		Port:       in.Port,
+		LocalPort:  newLocalPort,
+		Host:       in.Host,
+		Name:       in.Name,
+		Protocol:   in.Protocol,
+		Direction:  in.Direction,
+		TargetKind: in.TargetKind,
+		DeviceID:   in.DeviceID,
+		Serial:     in.Serial,
+		Active:     in.Direction == model.DirectionForward && checkPortActive(in.Port, in.Host),
+		Enabled:    true,
+	}
+	r.ports[newLocalPort] = updated
+
+	// Restart the bridge listener against the updated target.
+	r.startBridgeLocked(newLocalPort, updated)
+
+	if needProxyRestart && newProxy {
+		r.startReverseProxyAfterUpdate(newLocalPort, in.Port, in.Host, in.Protocol)
 	}
 
-	if needProxyRestart && IsNonLocalhostTarget(host) {
-		r.startReverseProxyAfterUpdate(newLocalPort, port, host, protocol)
-	}
-
-	r.savePortToDB(newLocalPort, port, host, name, protocol, direction)
+	r.savePortToDB(updated)
 
 	slog.Info(
 		"proxy port updated",
 		slog.Int("local_port", newLocalPort),
-		slog.Int("target_port", port),
-		slog.String("host", host),
-		slog.String("name", name),
-		slog.String("protocol", protocol),
-		slog.String("direction", direction),
+		slog.Int("target_port", in.Port),
+		slog.String("host", in.Host),
+		slog.String("name", in.Name),
+		slog.String("protocol", in.Protocol),
+		slog.String("direction", in.Direction),
+		slog.String("target_kind", in.TargetKind),
+		slog.String("device_id", in.DeviceID),
 	)
 
 	return nil
@@ -436,7 +633,7 @@ func (r *Registry) RebindPort(localPort, newLocalPort int) error {
 
 	// Persist under the new key.
 	r.deletePortFromDB(localPort)
-	r.savePortToDBWithEnabled(newLocalPort, entry.Port, entry.Host, entry.Name, entry.Protocol, entry.Direction, entry.Enabled)
+	r.savePortToDBWithEnabled(&moved, entry.Enabled)
 
 	slog.Info(
 		"proxy port rebound",
@@ -448,21 +645,44 @@ func (r *Registry) RebindPort(localPort, newLocalPort int) error {
 }
 
 // findDuplicate returns the local port of an entry that already maps the same
-// (direction, target port, host), skipping exclude. Returns 0 when none.
-func (r *Registry) findDuplicate(exclude, port int, host, direction string) int {
+// mapping as in (direction, target kind, device, port, host, serial target),
+// skipping exclude. Returns 0 when none.
+func (r *Registry) findDuplicate(exclude int, in MappingInput) int {
 	for lp, p := range r.ports {
 		if lp == exclude {
 			continue
 		}
-		if p.Port == port && p.Host == host && p.Direction == direction {
+		if mappingMatches(p, in) {
 			return lp
 		}
 	}
 	return 0
 }
 
+// validateUpdateTarget enforces the update rules before the entry is replaced:
+// the target must not duplicate another mapping, and a reverse mapping's
+// server-side port (its LocalPort) must stay inside allowed_ports. Caller
+// holds r.mu.
+func (r *Registry) validateUpdateTarget(localPort int, in MappingInput) error {
+	if dup := r.findDuplicate(localPort, in); dup != 0 {
+		return fmt.Errorf("port %d → %s is already registered (local %d)", in.Port, hostDisplayName(in.Host), dup)
+	}
+	if in.Direction == model.DirectionReverse && !isPortInRange(localPort, r.allowedPorts) {
+		return fmt.Errorf("server port %d is not in the allowed range %q", localPort, r.allowedPorts)
+	}
+	return nil
+}
+
+// mappingUsesHostProxy reports whether a mapping's traffic goes through the
+// server-side Host-rewriting reverse proxy: only a FORWARD mapping whose target
+// is a non-localhost LOCAL target (bridge and serial mappings never proxy).
+func mappingUsesHostProxy(direction, targetKind, host string) bool {
+	return direction == model.DirectionForward &&
+		model.NormalizeTargetKind(targetKind) == model.TargetKindLocal &&
+		IsNonLocalhostTarget(host)
+}
+
 // updatedListenPort decides the listening port after an update.
-//
 // A forward mapping listens on the client, so a changed target port may move it
 // (reallocateLocalPort). A reverse mapping's listening port is the SERVER-side
 // bind port, which must NOT move when the client-side target changes — moving it
@@ -505,18 +725,6 @@ func (r *Registry) reallocateLocalPort(localPort, newTargetPort, oldTargetPort i
 	return localPort
 }
 
-// needsProxyRestart returns true if the reverse proxy must be restarted after a port update.
-// This happens when host/port/protocol changed for a non-localhost target,
-// or when the target switches between localhost and non-localhost.
-func (r *Registry) needsProxyRestart(existing *model.ForwardedPort, host string, port int, protocol string) bool {
-	hostChanged := host != existing.Host
-	portChanged := port != existing.Port
-	protocolChanged := protocol != existing.Protocol
-	wasNonLocalhost := IsNonLocalhostTarget(existing.Host)
-	isNonLocalhost := IsNonLocalhostTarget(host)
-	return (hostChanged || portChanged || protocolChanged) && (wasNonLocalhost || isNonLocalhost)
-}
-
 // UnregisterPort removes a port from the forwarding registry by local port.
 func (r *Registry) UnregisterPort(localPort int) error {
 	r.mu.Lock()
@@ -530,6 +738,9 @@ func (r *Registry) UnregisterPort(localPort int) error {
 
 	// Stop any reverse proxy running for this port
 	r.stopReverseProxy(localPort)
+
+	// A bridge mapping's loopback listener is the registry's own: close it.
+	r.stopBridgeLocked(localPort)
 
 	// Remove from database
 	r.deletePortFromDB(localPort)
@@ -556,6 +767,8 @@ func (r *Registry) SetPortEnabled(localPort int, enabled bool) error {
 
 	p.Enabled = enabled
 	if enabled {
+		// A bridge mapping is served by the registry's own loopback listener.
+		r.startBridgeLocked(localPort, p)
 		// Restore reverse proxy for non-localhost targets (forward mappings only)
 		if !p.IsReverse() && IsNonLocalhostTarget(p.Host) {
 			if err := r.startReverseProxy(localPort, p.Port, p.Host, p.Protocol); err != nil {
@@ -568,10 +781,12 @@ func (r *Registry) SetPortEnabled(localPort int, enabled bool) error {
 		}
 	} else {
 		// Disabled — halt forwarding and mark inactive.
-		// For a reverse mapping this only clears the UI state: the server-side
-		// listener is owned by the SSH session and is torn down when the client
-		// cancels the forward (or disconnects).
+		// For a local reverse mapping this only clears the UI state: the
+		// server-side listener is owned by the SSH session and is torn down when
+		// the client cancels the forward (or disconnects). A bridge mapping's
+		// listener is ours, so it is closed here (serial holds included).
 		r.stopReverseProxy(localPort)
+		r.stopBridgeLocked(localPort)
 		p.Active = false
 	}
 
@@ -595,6 +810,13 @@ func (r *Registry) SetReverseBound(serverPort int, bound bool) {
 
 	p, ok := r.ports[serverPort]
 	if !ok || !p.IsReverse() {
+		return
+	}
+	// A bridge mapping's server-side port is bound by this registry's own
+	// loopback listener, not by a tunnel client: its Active flag is driven by
+	// the bridge listener (startBridgeLocked / stopBridgeLocked), so a tunnel
+	// client must not flip it.
+	if p.IsBridge() {
 		return
 	}
 	if p.Active == bound {
@@ -1251,7 +1473,7 @@ func (r *Registry) loadPortsFromDB() {
 		return
 	}
 
-	rows, err := store.ReadDB().Query("SELECT local_port, port, host, name, protocol, enabled, direction FROM forwarded_ports")
+	rows, err := store.ReadDB().Query("SELECT local_port, port, host, name, protocol, enabled, direction, target_kind, device_id, serial_spec FROM forwarded_ports")
 	if err != nil {
 		slog.Warn("failed to load persisted ports from DB", slog.String("err", err.Error()))
 		return
@@ -1260,40 +1482,49 @@ func (r *Registry) loadPortsFromDB() {
 
 	for rows.Next() {
 		var localPort, port int
-		var host, name, protocol, direction string
+		var host, name, protocol, direction, targetKind, deviceID, serialSpec string
 		enabled := true
-		if err := rows.Scan(&localPort, &port, &host, &name, &protocol, &enabled, &direction); err != nil {
+		if err := rows.Scan(&localPort, &port, &host, &name, &protocol, &enabled, &direction, &targetKind, &deviceID, &serialSpec); err != nil {
 			slog.Warn("failed to scan persisted port", slog.String("err", err.Error()))
 			continue
 		}
 		direction = model.NormalizeDirection(direction)
-		// The allowed-range check applies to the port this mapping exposes on
-		// the server: the target for a forward mapping, the bound port for a
-		// reverse one.
-		if !r.IsPortAllowed(port) {
-			slog.Warn("skipping persisted port outside allowed range", slog.Int("port", port))
+		protocol = model.NormalizeProtocol(protocol)
+		targetKind = model.NormalizeTargetKind(targetKind)
+		// allowed_ports only bounds the port the SERVER listens on: the
+		// server-side bind port of a reverse mapping. A forward mapping listens
+		// on the client, and a target port is dialed (never listened on), so
+		// those are not filtered here.
+		if direction == model.DirectionReverse && !isPortInRange(localPort, r.allowedPorts) {
+			slog.Warn("skipping persisted reverse mapping outside allowed range", slog.Int("server_port", localPort))
 			continue
 		}
-		if direction == model.DirectionReverse && !r.IsPortAllowed(localPort) {
-			slog.Warn("skipping persisted reverse port outside allowed range", slog.Int("server_port", localPort))
-			continue
-		}
-		if protocol != "https" {
-			protocol = "http"
+		var serial *model.SerialSpec
+		if protocol == model.ProtoSerial {
+			serial = decodeSerialSpec(serialSpec)
+			if serial == nil {
+				slog.Warn("persisted serial mapping has no valid serial spec",
+					slog.Int("local_port", localPort), slog.String("device_id", deviceID))
+			}
 		}
 		r.ports[localPort] = &model.ForwardedPort{
-			Port:      port,
-			LocalPort: localPort,
-			Host:      host,
-			Name:      name,
-			Protocol:  protocol,
-			Direction: direction,
-			Active:    false, // will be updated by health check (forward) or SetReverseBound (reverse)
-			Enabled:   enabled,
+			Port:       port,
+			LocalPort:  localPort,
+			Host:       host,
+			Name:       name,
+			Protocol:   protocol,
+			Direction:  direction,
+			TargetKind: targetKind,
+			DeviceID:   deviceID,
+			Serial:     serial,
+			Active:     false, // will be updated by health check (forward) or SetReverseBound (reverse)
+			Enabled:    enabled,
 		}
-		// For non-localhost targets, start an HTTP reverse proxy to rewrite Host header.
-		// Reverse mappings never run one — their target is on the client.
-		if enabled && direction == model.DirectionForward && IsNonLocalhostTarget(host) {
+		// For non-localhost local targets, start an HTTP reverse proxy to
+		// rewrite the Host header. Reverse mappings never run one — their
+		// target is on the client — and bridge/serial mappings have no
+		// server-side target to proxy to.
+		if enabled && direction == model.DirectionForward && targetKind == model.TargetKindLocal && IsNonLocalhostTarget(host) {
 			if err := r.startReverseProxy(localPort, port, host, protocol); err != nil {
 				slog.Warn(
 					"failed to start reverse proxy on DB load",
@@ -1309,28 +1540,68 @@ func (r *Registry) loadPortsFromDB() {
 	if len(r.ports) > 0 {
 		slog.Info("restored forwarded ports from database", slog.Int("count", len(r.ports)))
 	}
+
+	// A restored bridge mapping listens again: the server owns its socket.
+	r.mu.Lock()
+	r.syncBridgeLocked()
+	r.mu.Unlock()
+}
+
+// encodeSerialSpec renders a serial spec as the JSON text stored in
+// forwarded_ports.serial_spec. A mapping without a serial target stores "".
+func encodeSerialSpec(spec *model.SerialSpec) string {
+	if spec == nil {
+		return ""
+	}
+	cp := *spec
+	cp.Normalize()
+	data, err := json.Marshal(&cp)
+	if err != nil {
+		slog.Warn("failed to encode serial spec", slog.String("err", err.Error()))
+		return ""
+	}
+	return string(data)
+}
+
+// decodeSerialSpec parses the serial_spec column back into a spec. An empty
+// value (or the literal "null") means the mapping has no serial target.
+func decodeSerialSpec(raw string) *model.SerialSpec {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var spec model.SerialSpec
+	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+		slog.Warn("failed to decode serial spec", slog.String("err", err.Error()))
+		return nil
+	}
+	spec.Normalize()
+	return &spec
 }
 
 // savePortToDB persists a single forwarded port to the database.
-func (r *Registry) savePortToDB(localPort int, port int, host string, name, protocol, direction string) {
-	r.savePortToDBWithEnabled(localPort, port, host, name, protocol, direction, true)
+func (r *Registry) savePortToDB(p *model.ForwardedPort) {
+	r.savePortToDBWithEnabled(p, p.Enabled)
 }
 
 // savePortToDBWithEnabled persists a forwarded port including its enabled state.
-func (r *Registry) savePortToDBWithEnabled(localPort int, port int, host string, name, protocol, direction string, enabled bool) {
+func (r *Registry) savePortToDBWithEnabled(p *model.ForwardedPort, enabled bool) {
 	if !store.DBReady() {
 		return
 	}
 	_, err := store.WriteExec(
-		"INSERT OR REPLACE INTO forwarded_ports (local_port, port, host, name, protocol, direction, enabled) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		localPort, port, host, name, protocol, model.NormalizeDirection(direction), enabled,
+		"INSERT OR REPLACE INTO forwarded_ports (local_port, port, host, name, protocol, direction, enabled, target_kind, device_id, serial_spec) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		p.LocalPort, p.Port, p.Host, p.Name, p.Protocol, model.NormalizeDirection(p.Direction), enabled,
+		model.NormalizeTargetKind(p.TargetKind), p.DeviceID, encodeSerialSpec(p.Serial),
 	)
 	if err != nil {
-		slog.Error("failed to persist port to DB", slog.Int("local_port", localPort), slog.String("err", err.Error()))
+		slog.Error("failed to persist port to DB", slog.Int("local_port", p.LocalPort), slog.String("err", err.Error()))
 	}
 }
 
 // savePortEnabledToDB updates only the enabled state of a forwarded port.
+// The other columns (including target_kind / device_id / serial_spec) are left
+// untouched, so toggling a mapping never loses its bridge or serial target.
 func (r *Registry) savePortEnabledToDB(localPort int, enabled bool) {
 	if !store.DBReady() {
 		return

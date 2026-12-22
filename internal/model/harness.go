@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"sync"
 
@@ -34,8 +33,7 @@ type Harness struct {
 	AcpCommand string `json:"acpCommand,omitempty"`
 	// Detected is whether the last scan found this vendor's CLI on this
 	// machine. The settings page shows it as "已扫描到".
-	Detected  bool `json:"detected"`
-	SortOrder int  `json:"sortOrder"`
+	Detected bool `json:"detected"`
 
 	// Capability snapshot: copied from the agents rows by the harness split
 	// migration, refreshed by a probe / model discovery afterwards.
@@ -275,20 +273,10 @@ func ReplaceHarnesses(m map[string]*Harness, list []*Harness) {
 	harnessList = list
 }
 
-// SortHarnessesByOrder sorts harnesses in place: sort_order, then ID.
-func SortHarnessesByOrder(list []*Harness) {
-	sort.SliceStable(list, func(i, j int) bool {
-		if list[i].SortOrder != list[j].SortOrder {
-			return list[i].SortOrder < list[j].SortOrder
-		}
-		return list[i].ID < list[j].ID
-	})
-}
-
 // LoadHarnessesIntoMemoryFromDB reads every harnesses row into memory.
 func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 	rows, err := db.Query(`
-		SELECT id, vendor, name, acp_command, detected, sort_order,
+		SELECT id, vendor, name, acp_command, detected,
 		       models, models_auto_detected, thinking_effort_levels,
 		       acp_available_modes, acp_thinking_efforts_by_model,
 		       acp_available_commands, acp_available_models, acp_initialized,
@@ -309,7 +297,7 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 		var modelsJSON, levelsJSON string
 		var detected, autoDetected, initialized int
 		if err := rows.Scan(&h.ID, &h.Vendor, &h.Name, &h.AcpCommand,
-			&detected, &h.SortOrder,
+			&detected,
 			&modelsJSON, &autoDetected, &levelsJSON,
 			&h.ACPAvailableModes, &h.ACPEffortsByModel, &h.ACPAvailableCmds,
 			&h.ACPAvailableModels, &initialized, &h.ACPConfigOptions, &h.ACPExtraOptions,
@@ -339,7 +327,6 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error {
 		return err
 	}
 
-	SortHarnessesByOrder(list)
 	m := make(map[string]*Harness, len(list))
 	for _, h := range list {
 		m[h.ID] = h
@@ -375,7 +362,7 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 	}
 
 	_, err = db.Exec(`
-		INSERT INTO harnesses (id, vendor, name, acp_command, detected, sort_order,
+		INSERT INTO harnesses (id, vendor, name, acp_command, detected,
 			models, models_auto_detected, thinking_effort_levels,
 			acp_available_modes, acp_thinking_efforts_by_model,
 			acp_available_commands, acp_available_models, acp_initialized,
@@ -383,13 +370,12 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 			acp_mcp_http, acp_mcp_sse, acp_load_session, acp_list_sessions,
 			acp_delete_session_probed, acp_delete_session_confirmed,
 			acp_fork_session_probed, acp_fork_session_confirmed)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			vendor = excluded.vendor,
 			name = excluded.name,
 			acp_command = excluded.acp_command,
 			detected = excluded.detected,
-			sort_order = excluded.sort_order,
 			models = excluded.models,
 			models_auto_detected = excluded.models_auto_detected,
 			thinking_effort_levels = excluded.thinking_effort_levels,
@@ -409,7 +395,7 @@ func SaveHarness(db dbutil.Writer, h *Harness) error {
 			acp_fork_session_probed = excluded.acp_fork_session_probed,
 			acp_fork_session_confirmed = excluded.acp_fork_session_confirmed,
 			updated_at = CURRENT_TIMESTAMP`,
-		h.ID, h.Vendor, h.Name, h.AcpCommand, detected, h.SortOrder,
+		h.ID, h.Vendor, h.Name, h.AcpCommand, detected,
 		string(modelsJSON), autoDetected, string(levelsJSON),
 		orJSON(h.ACPAvailableModes, "[]"), orJSON(h.ACPEffortsByModel, "{}"),
 		orJSON(h.ACPAvailableCmds, "[]"), orJSON(h.ACPAvailableModels, "[]"), init,

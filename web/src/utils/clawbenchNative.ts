@@ -499,17 +499,25 @@ export interface ClawBenchNative {
   /** HarmonyOS reports permission/delivery state separately from the server's push preference. */
   getNativePushStatus?(): Promise<string>
   readClipboardText?(): Promise<string> | string
+  /**
+   * Read the image on the system clipboard as base64 PNG, or "" when there is
+   * none. Android only: a WebView `paste` event can only hand the page an empty
+   * File for a content:// clipboard image, so the bytes come through here.
+   */
+  readClipboardImage?(): Promise<string> | string
   writeClipboardText?(text: string): Promise<void> | void
   /**
    * Put a PNG on the system clipboard (base64, no data-URI prefix).
    *
-   * Desktop-only: the main process writes it with Electron's
-   * `clipboard.write([ClipboardItem])`. Android/HarmonyOS do not implement it
-   * (an image on Android's clipboard needs a FileProvider grant that most apps
-   * cannot paste from), so `utils/imageClipboard.ts` falls back to saving the
-   * file there. Optional — an older shell without it degrades to saving.
+   * Desktop: the main process writes it with Electron's
+   * `clipboard.write([ClipboardItem])`. Android: MainActivity writes a
+   * content:// URI backed by the app's FileProvider (the only portable way to
+   * put an image on Android's clipboard) and returns true/false. A `false`
+   * return means the write failed — the caller must not claim success and
+   * falls back to saving the file. HarmonyOS does not implement it yet.
+   * Optional — an older shell without it degrades to saving.
    */
-  writeClipboardImage?(base64Png: string): Promise<void> | void
+  writeClipboardImage?(base64Png: string): Promise<boolean | void> | boolean | void
   /**
    * Forget every self-signed certificate the desktop shell remembered for a
    * server, so the next connection asks again. Resolves with how many entries

@@ -2671,6 +2671,11 @@ paths:
 
         `git_history.page_size` 是 Git 历史页每次加载的提交数（默认 `30`）。
 
+        `welcome_dismissed` 是首次访问欢迎面板（WelcomeOverlay）的关闭状态（默认
+        `false`）：点「不再提示」或走完向导时由客户端置为 `true`。挂在服务端而不是
+        每台设备，是为了让同一台服务器的所有客户端共享——一个客户端关掉之后，别
+        的设备不再自动弹出欢迎面板。**设置 → 关于 → 显示欢迎页** 仍可手动再打开。
+
         `user` 是用户本人的身份配置：`user.nickname` 是专家称呼你的名字（留空回退
         `User`；不能含引号 / 尖括号 / 逗号 / 控制字符，且不得与专家同名）；
         `user.profile` 是你的自述，注入系统提示词（上限 4000 字符）。
@@ -2761,6 +2766,8 @@ paths:
         监听器（不需要重启），已废弃的 `both` 仍返回 200 但存储为 `h2`。其他值返回 400
         （`port_forward.transport must be one of: ssh,h2`），非字符串返回 400
         （`port_forward.transport must be a string`）。
+
+        `welcome_dismissed` 只接受布尔值，热更新；客户端在关闭欢迎面板时写 `true`。
 
         `user.nickname` 非法值返回 400，与专家同名返回 **409**
         （`msgKey=UserNicknameTaken`）；`user.profile` 超 4000 字符返回 400
@@ -6646,6 +6653,12 @@ paths:
                     type: string
                   format:
                     type: string
+                  size:
+                    type: integer
+                    description: 压缩包文件本身的大小（字节）
+                  modified:
+                    type: string
+                    description: 压缩包文件本身的修改时间（RFC3339）
                   truncated:
                     type: boolean
                   entries:
@@ -9016,6 +9029,74 @@ paths:
                     type: integer
                     description: 重扫后发现的技能总数
 
+  /api/skills/write:
+    post:
+      tags: [Skills]
+      summary: 写一条托管技能（新建或局部修改）
+      operationId: skillsWrite
+      description: |
+        内置 MCP 的 `skill_write` 工具的落地接口：**执行的是内置专家自带的同一个**
+        `SkillWriteTool`（`internal/agentcore/tools/skillwrite.go`），所以规则只有一份：
+        只改托管技能（自我提升目录里的），用户自己的、Git 装的、市场装的都拒绝；
+        `action=patch`（缺省）要求 `old_string` 在文件里逐字且只出现一次；写完之后
+        文件仍必须是一个合法技能（frontmatter 带 name 与 description、正文非空）。
+        `action=create` 受 `self_improve.allow_create_skill` 控制（默认关）。
+
+        作用域：带项目 Cookie 就写这个项目的托管技能目录（`<项目>/.clawbench/skills/`），
+        没有项目就写全局那棵（`{DataDir}/self-improve/skills/global/`）。
+
+        **需确认**：带 MCP 令牌的调用会先弹确认卡——拒绝回 403，超时 / 离开 / 归不到
+        会话回 409。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  description: 技能名（目录名），与技能清单里的名字一致
+                action:
+                  type: string
+                  enum: [patch, create]
+                  description: 缺省为 patch（局部替换）；create 新建一条技能
+                old_string:
+                  type: string
+                  description: patch 用——要替换的原文，必须与文件内容逐字一致且只出现一次
+                new_string:
+                  type: string
+                  description: patch 用——替换后的文字
+                description:
+                  type: string
+                  description: create 用——一句话说明什么时候用这个技能（最多 200 字）
+                body:
+                  type: string
+                  description: create 用——技能正文（markdown，要有标题和步骤）
+      responses:
+        "200":
+          description: 写入成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+                    description: 工具自己的结果说明
+                  display:
+                    type: string
+                    description: 工具卡上那一行摘要
+        "400":
+          description: 请求体不合法，或被工具拒绝（`error` 里是工具的原话）
+        "403":
+          description: 用户在确认卡上拒绝
+        "409":
+          description: 确认超时 / 用户不在 / 归不到会话
+
   /api/forge/credentials:
     post:
       tags: [Forge]
@@ -10231,10 +10312,10 @@ paths:
         - **手动添加**（本接口的 POST）是自己填启动命令的那种（`vendor =
           custom-acp`，与厂商目录无关）。
 
-        每项含 `id/vendor/name/acpCommand?/detected/sortOrder`、能力快照
+        每项含 `id/vendor/name/acpCommand?/detected`、能力快照
         （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`），
         以及按请求算出来的 `agentCount`、`defaultAgentId?`（跑在它上面的第一个智能
-        体，按排序取）、`installCmd?`、`canRefreshModels`、`modelSources`、
+        体）、`installCmd?`、`canRefreshModels`、`modelSources`、
         `backendHasSpec`、`builtinBackend`、`loginHint?`、`loginCmd?`、
         `supportsQrLogin?`。
       operationId: harnessesList
@@ -10250,6 +10331,11 @@ paths:
         （与厂商目录无关的内部标记），id 为 `custom-acp-<8hex>`。两栏都必填：没有
         命令又没有厂商规格可兜底，这条智能体运行框架什么都跑不了。`name` 必须唯一（设置
         列表与专家的「跑在哪个智能体运行框架」都只显示名字）。
+
+        **智能体运行框架出生时自带一个默认专家**（`agent`）：名字取框架名（与现有专家重名
+        或被用户昵称占用时加 ` 2`、` 3`… 后缀），排在专家列表末尾。用户删掉它之后不会被
+        补回——只有新建框架的那一刻才建。响应里的 `agent` 是刚建的那个专家（建失败时
+        省略，框架本身照常创建）。
       operationId: harnessesCreate
       requestBody:
         required: true
@@ -10265,7 +10351,7 @@ paths:
                   type: string
       responses:
         "200":
-          description: "`{ harness: {...} }`"
+          description: "`{ harness: {...}, agent?: {...} }`"
         "400":
           description: 缺名称，或命令为空/超长（`InvalidAcpCommand`）
         "409":
@@ -10274,14 +10360,14 @@ paths:
       tags: [Agents]
       summary: 改智能体运行框架实例
       description: |
-        body `{id, name?, acp_command?, sort_order?}`。有注册表规格的厂
+        body `{id, name?, acp_command?}`。有注册表规格的厂
         商，其 `acp_command` 由发现同步拥有，改它返回 400
         `AcpCommandManagedByDiscovery`。`name` 不能为空且不能与别的智能体运行框架重名
         （409 `HarnessNameTaken`）。
 
         **改 `acp_command` 会清空该实例的能力快照**（模型列表、模式、思考档位、各
         `acp_*` 探测位与 `acp_initialized`）并关掉它上面专家的旧 ACP 连接：旧程序
-        答出来的东西描述的是已经不在的命令。只改名/排序不清快照。
+        答出来的东西描述的是已经不在的命令。只改名不清快照。
       operationId: harnessesPatch
       requestBody:
         required: true
@@ -10297,8 +10383,6 @@ paths:
                   type: string
                 acp_command:
                   type: string
-                sort_order:
-                  type: integer
       responses:
         "200":
           description: "`{ harness: {...} }`"
@@ -10338,10 +10422,11 @@ paths:
       summary: 智能体运行框架子操作
       description: |
         `/api/harnesses/rescan`：重跑扫描流水线（探测 CLI → 发现模型 → 落库 → 重载
-        内存），返回与 `GET /api/harnesses` 同形状的 `{ harnesses }`。**扫描只建
-        智能体运行框架，不再创建专家**（原 `/api/agents/rescan` 已删除）。唯一例外是内置
-        厂商（`BackendSpec.Builtin`，进程内的 ClawBench Agent）：它不依赖任何 CLI，
-        每次启动都确保存在，三条后台路径（`/btw`、自我提升、AI 听记）按 id 找它。
+        内存），返回与 `GET /api/harnesses` 同形状的 `{ harnesses, createdAgents }`。
+        **新建的智能体运行框架会带一个默认专家**（列在 `createdAgents` 里，`[{id, name}]`）；
+        已存在的框架不再补建（用户删掉默认专家后不会被塞回来）。内置厂商
+        （`BackendSpec.Builtin`，进程内的 ClawBench Agent）不另建默认专家：它自己的
+        `builtin` 专家每次启动都确保存在，三条后台路径（`/btw`、自我提升、AI 听记）按 id 找它。
 
         `/api/harnesses/{id}/refresh-models`：重新发现该智能体运行框架的模型列表并写回
         那一行，返回 `{ models, harness }`（原 `/api/agents/{id}/refresh-models`
@@ -10349,7 +10434,6 @@ paths:
         不在 PATH 上时 404 `CLINotFound`，发现不到模型时 500
         `ModelDiscoveryFailed`。
 
-        `/api/harnesses/reorder`（PUT）：body `{ids: [...]}`，按顺序写 `sort_order`。
       operationId: harnessSubPost
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -10414,9 +10498,11 @@ paths:
         "200":
           description: |
             `{ ok, backend, command, output, durationMs, refreshed, agents,
-            defaultAgent }`。`refreshed=false` 表示装好了但自动重扫失败，客户端应
-            提示手动重新扫描；`agents`/`defaultAgent` 与 GET /api/agents 同形（按当前
-            项目过滤），供调用方直接渲染。
+            defaultAgent, createdAgents? }`。`refreshed=false` 表示装好了但自动重扫失败，
+            客户端应提示手动重新扫描；`agents`/`defaultAgent` 与 GET /api/agents 同形（按
+            当前项目过滤），供调用方直接渲染；`createdAgents`（`[{id, name}]`，仅当这次
+            安装新建了智能体运行框架、并因此自动建了默认专家时出现）告诉客户端刚多了一个
+            什么专家。
         "400":
           description: |
             Node 运行时缺失且自动安装失败（`NodeRuntimeMissing`），或该后端无内置
@@ -10958,12 +11044,13 @@ paths:
   /api/terminal/serial/connect:
     post:
       tags: [Terminal]
-      summary: 打开一个串口终端会话
+      summary: 打开一个串口映射的终端会话
       description: |
-        在已登记的串口服务上开一条字节流，把它当终端标签显示（原始字节，没有 shell/回显/光标控制）。
-        请求只给设备 id 与已登记的服务 id——**不接受串口路径**，设备从自己的登记记录里解析
-        （设计 §6）。服务必须是当前项目内、属于该设备、且 protocol=serial；设备必须在线并声明
-        `serial` 能力位。返回 `sessionId` 后前端用 `/api/terminal/ws?session=<id>&kind=serial` 接。
+        把一条已启用的串口映射当终端标签打开（原始字节，没有 shell/回显/光标控制）。
+        请求只给映射的本地监听端口 `local_port`——**不接受串口路径或设备 id**：串口映射由服务端
+        自己监听 `127.0.0.1:<local_port>` 并直推桥接器，终端像普通 TCP 客户端那样连它。
+        映射必须是已启用的桥接器反向映射且协议为 serial。返回 `sessionId` 后前端用
+        `/api/terminal/ws?session=<id>&kind=serial` 接。
       operationId: terminalSerialConnect
       requestBody:
         required: true
@@ -10971,21 +11058,19 @@ paths:
           application/json:
             schema:
               type: object
-              required: [device_id, service_id]
+              required: [local_port]
               properties:
-                device_id: { type: string, description: 串口所在设备的稳定设备 id }
-                service_id: { type: string, description: 该设备上已登记的串口服务 id }
+                local_port: { type: integer, minimum: 1, maximum: 65535, description: 串口映射的本地监听端口（从 /api/proxy/ports 取） }
       responses:
         "200":
           description: |
-            `{ok: true, sessionId, kind: "serial", device_id, service_id}` 或
+            `{ok: true, sessionId, kind: "serial", local_port}` 或
             `{ok: false, errcode, msgKey, error}`；
-            errcode 取值 `serial_device_offline`（设备不在线）/ `serial_unsupported`（设备无 serial 能力位）/
-            `serial_refused`（设备打不开串口：被占用、找不到、没权限或参数不合法，具体原因在 error 里）。
+            errcode 取值 `serial_device_offline`（映射的本地端口无人监听：映射停用或桥接器离线）/
+            `serial_unsupported`（桥接器不支持串口）/ `serial_refused`（映射不存在、不是已启用的串口桥接器映射，
+            或串口打不开：被占用、找不到、没权限或参数不合法，具体原因在 error 里）。
         "400":
-          description: 请求体不合法，或选中的服务不是 serial 协议
-        "404":
-          description: 服务不存在、不属于该设备或不属于当前项目
+          description: 请求体不合法（缺少 local_port 或端口越界）
         "503":
           description: 终端功能被关闭
 
@@ -11054,9 +11139,9 @@ paths:
             `{ok: false, errcode, msgKey, error, seen_host_key?, recorded_host_key?}`；
             errcode 取值 `ssh_unreachable` / `ssh_auth_failed` / `ssh_key_invalid` /
             `ssh_handshake_failed` / `ssh_host_key_changed` / `ssh_session_ended` /
-            `ssh_session_failed` / `session_limit`，以及经设备出口时的
-            `ssh_egress_offline`（那台设备不在线）/ `ssh_egress_refused`（设备拨不通目标）/
-            `ssh_egress_unsupported`（设备不支持字节流）。
+            `ssh_session_failed` / `session_limit`，以及经映射出口时的
+            `ssh_egress_offline`（出口映射的本地端口无人监听：映射停用或桥接器离线）/
+            `ssh_egress_refused`（出口无法拨通目标）/ `ssh_egress_unsupported`（出口不支持字节流）。
         "400":
           description: 请求体不合法（缺主机、用户名或凭据）
         "503":
@@ -11072,7 +11157,7 @@ paths:
       operationId: sshConnectionsList
       responses:
         "200":
-          description: "`{ items: [ {id, name, host, port, username, auth, has_secret, identity_file?, host_key?, via?, via_service_id?, last_connected_at?, created_at?} ] }`"
+          description: "`{ items: [ {id, name, host, port, username, auth, has_secret, identity_file?, host_key?, via_mapping_local_port?, last_connected_at?, created_at?} ] }`"
     post:
       tags: [Terminal]
       summary: 新建一条已保存的 SSH 连接
@@ -11096,20 +11181,19 @@ paths:
                 password: { type: string }
                 private_key: { type: string }
                 identity_file: { type: string }
-                via:
-                  type: string
+                via_mapping_local_port:
+                  type: integer
+                  minimum: 0
+                  maximum: 65535
                   description: |
-                    经哪台设备出口（connection-manager 的设备 id）。空 = 服务端直连。
-                    非空时**必须**同时给 `via_service_id`，且该服务要属于这台设备并在当前项目里
-                    （设备只拨已登记的端点，不接受裸 host:port）。
-                via_service_id:
-                  type: string
-                  description: 该设备上已登记的服务 id（device_services 行）；via 非空时必填
+                    选用一条桥接器映射作为出口：填该映射的本地监听端口（服务端据此连
+                    `127.0.0.1:<port>`，必须是一条已启用、targetKind=bridge 的映射）。
+                    0 或省略 = 服务端直连目标地址。
       responses:
         "201":
           description: "`{ ok: true, connection }`"
         "400":
-          description: 字段不合法（缺名称/主机/用户名，或既没有凭据也没有 identity_file，或 via 与 via_service_id 只给了一个）
+          description: 字段不合法（缺名称/主机/用户名，或既没有凭据也没有 identity_file）
 
   /api/ssh-connections/{id}:
     patch:
@@ -12847,47 +12931,63 @@ paths:
   /api/proxy/ports:
     get:
       tags: [Proxy]
-      summary: 端口转发列表
+      summary: 端口映射列表
       operationId: proxyPortsList
       description: |
-        返回已注册的端口映射。每项含 `direction` 字段：
-        - `forward`（默认，ssh -L）：`port` = 服务器侧目标端口，`localPort` = 客户端监听端口，
-          `host` = 服务器侧目标主机。
-        - `reverse`（ssh -R）：`port` = 客户端本地待暴露端口，`localPort` = 服务器侧绑定端口，
-          `host` = 客户端侧目标主机。
-
-        反向映射的 `active` 表示服务器侧 `127.0.0.1:{localPort}` 是否已由客户端 SSH 会话绑定，
-        与正向映射（探测目标端口）的语义不同。
+        返回已注册的全部端口映射（全局作用域）。每项字段：
+        - `direction`：`forward`（服务器→对端，ssh -L；服务端拨号）或 `reverse`（反向，ssh -R；
+          服务端监听端口）。
+        - `targetKind`：`local`（默认，对端是本机客户端）或 `bridge`（对端是某台桥接器，
+          `deviceId` 必填）；空值按 `local`。
+        - `deviceId`：`targetKind=bridge` 时的桥接器稳定设备 id。
+        - `protocol`：`http` / `https` / `ssh` / `serial`。
+        - `serial`：`protocol=serial` 时的串口规格
+          `{port, usb?:{vid,pid,serial}, baud, dataBits, parity, stopBits, flow, keepSecs}`。
+        - `port` / `localPort` / `host` 的含义随方向翻转（见「端口转发」说明）；serial 目标没有
+          TCP host/port（`port` 固定 0）。
+        - `active`：正向表示服务端探测目标可连；反向表示服务端是否已绑定 `127.0.0.1:{localPort}`
+          （桥接器映射由服务端自己的监听器驱动，本机反向映射由隧道认领驱动）。
+        - `enabled`：用户可控的启停。
 
       responses:
         "200":
           description: 端口列表
     post:
       tags: [Proxy]
-      summary: 新增端口转发
+      summary: 新增端口映射
       operationId: proxyPortsCreate
       description: |
-        请求体：`{port, host, name, protocol, direction}`。
-        `direction` 为 `forward`（默认）或 `reverse`；非法值按 `forward` 处理。
-        返回 `{status, localPort}` —— `localPort` 是实际分配的监听端口（正向为客户端侧，
-        反向为服务器侧；端口被占用时会自动改分配，故不要假定与 `port` 相同）。
+        请求体：`{port, host, name, protocol, direction, targetKind?, deviceId?, serial?, localPort?}`。
+        - `direction`：`forward`（默认）或 `reverse`；非法值按 `forward` 处理。
+        - `localPort`（可选，>0）：指定监听端口，只对新注册生效；被占用（或对反向映射越出
+          `allowed_ports`、命中保留端口、无法绑定）时直接报错而不是自动改分配。留空则自动分配。
+        - `protocol`：`http`（默认）/ `https` / `ssh` / `serial`。
+        - `targetKind`：`local`（默认）或 `bridge`。`bridge` 必须同时给 `deviceId` 且
+          `direction=reverse`（服务端自己监听端口并经设备通道直推桥接器）。
+        - `protocol=serial`：必须是 `direction=reverse` + `targetKind=bridge`，并带 `serial`
+          规格（`port` 或 `usb`；波特率/数据位/校验/停止位/流控/保持秒数缺省
+          115200 8N1 none 60）。
+        去重键为（direction、targetKind、deviceId、port、host、serial 目标）；同一映射重复提交
+        返回已分配的 `localPort`（不改名称与协议）。返回 `{status, localPort}` —— `localPort`
+        是实际分配的监听端口（正向为客户端侧，反向为服务器侧；端口被占用时会自动改分配）。
+        `allowed_ports` 只校验反向映射在服务端监听的 `localPort`；目标端口不受它限制。
       responses:
         "200":
           description: 结果
     put:
       tags: [Proxy]
-      summary: 更新端口转发
+      summary: 更新端口映射
       operationId: proxyPortsUpdate
       description: |
-        请求体：`{localPort, port, host, name, protocol, direction}`。
+        请求体：`{localPort, port, host, name, protocol, direction, targetKind?, deviceId?, serial?}`。
         `localPort` 是不可变键；正向映射在目标端口变化时可能重新分配 `localPort`，
-        反向映射的 `localPort`（服务器绑定端口）保持不变。
+        反向映射的 `localPort`（服务器绑定端口）保持不变。桥接器映射的监听器会按新目标重启。
       responses:
         "200":
           description: 结果
     delete:
       tags: [Proxy]
-      summary: 删除端口转发
+      summary: 删除端口映射
       operationId: proxyPortsDelete
       description: 查询参数 `port` 为条目的 `localPort`。
       responses:
@@ -12897,8 +12997,9 @@ paths:
   /api/proxy/ports/enabled:
     put:
       tags: [Proxy]
-      summary: 启停端口转发
+      summary: 启停端口映射
       operationId: proxyPortsSetEnabled
+      description: 请求体 `{localPort, enabled}`；停用即停止转发（条目保留），启用恢复。
       responses:
         "200":
           description: 结果
@@ -13047,7 +13148,7 @@ paths:
 
         - **`-L`（正向）**：`?host=<h>&port=<p>`。服务端 `net.Dial` 目标并中继。
           `host` 为空或 `localhost` 时按 `127.0.0.1` 处理；`port` 必须是 1..65535 的整数。
-          校验顺序：先解析参数与白名单，**再** `net.Dial`；拨号失败发生在写任何响应头之前，
+          校验顺序：先解析参数，**再** `net.Dial`；拨号失败发生在写任何响应头之前，
           因此能可靠返回 502（写了 200 后状态码无法更改）。
         - **`-R`（反向）认领**：`?claim=<token>`。token 由控制流
           （`POST /api/tunnel/control`）在外部连接到达时以 `incoming` 消息下发。
@@ -13055,8 +13156,9 @@ paths:
           token 为 `crypto/rand` 生成、**单次使用**、且**绑定到创建它的那条已认证连接**
           （另一客户端的 token 无法认领），未在超时内认领的连接会被关闭。
 
-        端口白名单**只**查 `allowed_ports` 范围，与 SSH 的 `direct-tcpip` 语义逐条对齐：
-        不要求端口已注册、不查 `IsNonLocalhostTarget`、不启用 HTTP 反向代理。
+        目标端口**不做白名单校验**：`allowed_ports` 只管服务端自己监听的端口（`-R` 的 bind；
+        见 `/api/tunnel/control`）。`-L` 的目标端口只是被拨号，不要求已注册、不查
+        `IsNonLocalhostTarget`、不启用 HTTP 反向代理（与 SSH `direct-tcpip` 对齐）。
 
         关闭语义：客户端读到 EOF 即结束请求体（`END_STREAM`，半关闭），服务端对目标做
         `CloseWrite`，对端仍可回写；任一方向出错即取消该流（`RST_STREAM`，只影响本流）。
@@ -13094,13 +13196,12 @@ paths:
           description: 未鉴权。
         "403":
           description: |
-            目标端口不在 `allowed_ports` 范围内；或 `claim` token 无效 / 已过期 /
-            已被使用 / 不属于本连接。
+            `claim` token 无效 / 已过期 / 已被使用 / 不属于本连接。
         "502":
           description: 目标不可达（`net.Dial` 失败），响应头未被提前写出。
         "503":
           description: |
-            端口转发不可用：`ProxyService == nil`（无白名单可执行），或服务端当前
+            端口转发不可用：`ProxyService == nil`（注册表未初始化），或服务端当前
             `port_forward.transport` 为 `ssh`（此时转发只走 SSH 监听器，h2 端点拒绝服务，
             `msgKey=TunnelTransportDisabled`）。
 
@@ -15234,8 +15335,8 @@ paths:
   /api/connections/device/heartbeat:
     post:
       tags: [Connections]
-      summary: 登记设备在线心跳
-      description: 由已配对设备调用，使用 Authorization Bearer 设备凭据；服务端检查凭据及设备代次，并刷新最近在线时间。
+      summary: 独立桥接器登记在线心跳
+      description: 独立桥接器（kind=connector）用 Authorization Bearer 设备凭据调用；服务端检查凭据及设备代次，并刷新最近在线时间。原生客户端（本机/桌面/安卓/鸿蒙）走登录会话自动登记，不需要心跳调用配对凭据之外的接口。
       security:
         - DeviceBearer: []
       responses:
@@ -15246,72 +15347,67 @@ paths:
     get:
       tags: [Connections]
       summary: 设备命令通道（WebSocket）
-      description: 已配对设备使用 Bearer 凭据建立的长连接；服务端只向该设备身份发送明确授权的命令，重连会取代旧连接。
+      description: |
+        桥接器与服务器之间的长连接，两种认证方式：
+        - 独立桥接器：`Authorization: Bearer <设备凭据>`（配对时一次性颁发，只存 SHA-256）。
+        - 原生客户端（桌面 / 安卓 / 鸿蒙）：登录会话 Cookie + 查询参数 `local_id`
+          （客户端自带的稳定本机 ID）；服务端据此自动登记/更新 `kind=native` 桥接器，无需配对码，
+          `name` / `platform` / `capabilities`（逗号分隔，闭合集合 `tcp_probe` / `lan_scan` /
+          `tcp_stream` / `serial`）同样经查询参数上报。
+        通道只接收服务端发往该设备身份的授权命令（probe / scan / stream_*），重连会取代旧连接；
+        撤销独立桥接器后通道立即断开。
       security:
         - DeviceBearer: []
+        - cookieAuth: []
+      parameters:
+        - name: local_id
+          in: query
+          required: false
+          description: 客户端自带的稳定本机 ID；会话 Cookie 认证路径必填，Bearer 路径忽略。
+          schema: { type: string }
+        - name: name
+          in: query
+          required: false
+          description: 原生客户端显示名（会话认证路径可选）。
+          schema: { type: string }
+        - name: platform
+          in: query
+          required: false
+          description: 原生客户端平台标识（会话认证路径可选）。
+          schema: { type: string }
+        - name: capabilities
+          in: query
+          required: false
+          description: 逗号分隔的能力位（会话认证路径可选；未知值忽略）。
+          schema: { type: string }
       responses:
         "101": { description: 协议升级成功 }
-        "401": { description: 设备凭据无效或已撤销 }
+        "400": { description: 会话认证路径的 local_id 不合法 }
+        "401": { description: 设备凭据无效 / 已撤销，或既无有效 Bearer 也无有效会话 }
 
-  /api/connections/networks:
-    get:
-      tags: [Connections]
-      summary: 列出网络
-      responses:
-        "200":
-          description: 已登记网络
-          content:
-            application/json:
-              schema: { type: object, properties: { networks: { type: array, items: { type: object } } } }
-    post:
-      tags: [Connections]
-      summary: 创建网络
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name]
-              properties: { name: { type: string, maxLength: 100 } }
-      responses:
-        "201": { description: 已创建 }
-        "400": { description: 参数无效 }
   /api/connections/devices:
     get:
       tags: [Connections]
-      summary: 列出设备
+      summary: 列出桥接器
+      description: |
+        列出本安装实例的全部桥接器：`kind=native`（本机服务端与每个用登录会话连上的原生客户端，
+        自动登记、不可撤销）与 `kind=connector`（独立部署、配对码放进来的桥接器）。
+        每项字段：`{id, local_id, name, kind, platform?, capabilities, online, revoked, generation, last_seen_at?}`。
+        `online` 表示该设备当前有活着的命令通道（不是心跳时间）；
+        `local_id` 是原生客户端自带的稳定本机 ID（独立桥接器为空串）。
       responses:
         "200":
-          description: 当前安装登记的设备；online 仅在真实连接登记协议启用后反映在线状态
+          description: 当前安装登记的桥接器列表
           content:
             application/json:
               schema: { type: object, properties: { devices: { type: array, items: { type: object } } } }
-    post:
-      tags: [Connections]
-      summary: 登记设备记录
-      description: 创建设备记录，不会认证或连接运行中的设备。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [network_id, name, kind]
-              properties:
-                network_id: { type: string }
-                name: { type: string, maxLength: 100 }
-                kind: { type: string, enum: [native, connector] }
-                platform: { type: string }
-                capabilities: { type: array, items: { type: string, enum: [tcp_probe, lan_scan, tcp_stream] } }
-      responses:
-        "201": { description: 已登记设备记录，credential 只返回一次 }
-        "400": { description: 参数无效 }
-        "404": { description: 网络不存在 }
     delete:
       tags: [Connections]
-      summary: 撤销设备
-      description: MCP 调用需要用户确认；增加 generation 并使当前身份失效。
+      summary: 撤销独立桥接器
+      description: |
+        查询参数 `device_id`。只允许撤销独立桥接器（kind=connector）：撤销把 `revoked` 置 1、
+        `generation` 加一并立刻断开其活动命令通道。`kind=native` 的自动登记条目拒绝撤销
+        （400），由登录会话/断线自然决定在线状态。MCP 调用需要用户确认。
       parameters:
         - name: device_id
           in: query
@@ -15319,152 +15415,87 @@ paths:
           schema: { type: string }
       responses:
         "200": { description: 已撤销 }
-        "404": { description: 设备不存在 }
-  /api/connections/services:
-    get:
-      tags: [Connections]
-      summary: 列出当前项目中设备的服务
-      parameters:
-        - name: device_id
-          in: query
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          description: 项目内已登记服务
-          content:
-            application/json:
-              schema: { type: object, properties: { services: { type: array, items: { type: object } } } }
+        "400": { description: 原生客户端自动登记的桥接器不可撤销 }
+        "404": { description: 桥接器不存在 }
+
+  /api/connections/devices/reconnect:
     post:
       tags: [Connections]
-      summary: 登记当前项目中的设备服务（ssh 或 serial）
+      summary: 让桥接器重连
       description: |
-        MCP 调用需要用户确认；只登记目标，不测试或建立会话。
-        `ssh`：填 `host` + `port`（或 `spec: {host, port}`）。
-        `serial`：填 `spec: {port, baud, data_bits, parity, stop_bits, flow}`（安卓无路径时给 `spec.usb:{vid,pid,serial}`），
-        且设备必须声明 `serial` 能力位，否则 400。
+        请求体 `{device_id}`。主动断开该桥接器当前的命令通道，令客户端重新拨号建连
+        （原生客户端用自己的登录会话与稳定 `local_id` 自动重新登记；独立桥接器用已保存的
+        凭据重连）。不撤销设备、不作废凭据，也不改动已登记映射；线程不在线时仍返回成功。
+        桥接器卡片上的「重连」按钮调它。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [device_id, name, protocol]
+              required: [device_id]
               properties:
-                device_id: { type: string }
-                name: { type: string }
-                host: { type: string, description: ssh 服务的目标主机 }
-                port: { type: integer, minimum: 1, maximum: 65535, description: ssh 服务的目标端口 }
-                protocol: { type: string, enum: [ssh, serial] }
-                spec:
-                  type: object
-                  description: 协议相关的目标描述（serial 必填；ssh 也可用它代替 host/port）
-                  properties:
-                    host: { type: string }
-                    port: { type: string, description: "serial 的串口路径，如 /dev/ttyUSB0（与 ssh 的数字 port 形状不同）" }
-                    baud: { type: integer, description: "波特率，默认 115200" }
-                    data_bits: { type: integer, description: "5-8，默认 8" }
-                    parity: { type: string, enum: [none, even, odd], description: "默认 none" }
-                    stop_bits: { type: integer, enum: [1, 2], description: "默认 1" }
-                    flow: { type: string, enum: [none, rtscts, xonxoff], description: "默认 none" }
-                    usb:
-                      type: object
-                      description: 安卓没有串口路径时按 USB 芯片定位
-                      properties:
-                        vid: { type: integer }
-                        pid: { type: integer }
-                        serial: { type: string }
+                device_id: { type: string, description: 桥接器稳定设备 id }
       responses:
-        "201": { description: 已登记服务 }
-        "400": { description: 参数无效 }
-        "404": { description: 设备不存在 }
-    put:
-      tags: [Connections]
-      summary: 修改当前项目中的设备服务
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [service_id, name, protocol, enabled]
-              properties:
-                service_id: { type: string }
-                name: { type: string }
-                host: { type: string }
-                port: { type: integer, minimum: 1, maximum: 65535 }
-                protocol: { type: string, enum: [ssh, serial] }
-                spec: { type: object, description: 同 POST 的 spec }
-                enabled: { type: boolean }
-      responses:
-        "200": { description: 已修改 }
-        "404": { description: 服务不存在或不属于当前项目 }
-    delete:
-      tags: [Connections]
-      description: MCP 调用需要用户确认。
-      parameters:
-        - name: service_id
-          in: query
-          required: true
-          schema: { type: string }
-      responses:
-        "200": { description: 已删除 }
-        "404": { description: 服务不存在或不属于当前项目 }
+        "200":
+          description: 已请求重连
+        "400":
+          description: device_id 缺失或非法
+        "404":
+          description: 桥接器不存在或已撤销
 
   /api/connections/test:
     post:
       tags: [Connections]
-      summary: 由指定设备测试设备服务 TCP 连通性
-      description: 要求明确的 device_id 与当前项目内 service_id；服务端重查两者对应关系、设备未撤销与 tcp_probe 能力位后，经该设备的命令通道派发 probe，由设备自己对该已登记 SSH 端点做 3 秒 TCP connect（响应 via=device）。设备离线返回 409，不会退回服务端代拨（避免成为内网端口扫描器）。设备不具备 tcp_probe 返回 400 ConnectionDeviceLacksCapability。
+      summary: 按映射测试目标 TCP 连通性
+      description: |
+        请求体 `{local_port}` 是某条已启用映射的监听端口。按对端类型分别测试：
+        - `targetKind=bridge` 的 TCP 映射：服务端重查设备存在未撤销、声明 `tcp_probe` 且在线后，
+          经该设备的命令通道派发 `probe`（`host`/`port` 取自映射），由设备自己 3 秒 TCP 连接，
+          响应 `via: "device"`。设备离线返回 409，不退回服务端代拨（避免成为内网端口扫描器）。
+          串口映射没有 TCP 目标，返回 400。
+        - `targetKind=local` 的正向映射：服务端自己拨映射的 `host:port`，响应 `via: "server"`。
+        - `targetKind=local` 的反向映射：目标在对端客户端，服务端无法代测，返回 400。
+        响应 `{local_port, reachable, via?, error?}`；映射不存在 404、映射停用或组合不支持 400、
+        设备缺少 `tcp_probe` 400 `ConnectionDeviceLacksCapability`。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [device_id, service_id]
+              required: [local_port]
               properties:
-                device_id: { type: string }
-                service_id: { type: string }
+                local_port: { type: integer, minimum: 1, maximum: 65535, description: 映射的监听端口（从 /api/proxy/ports 取） }
       responses:
         "200":
-          description: TCP 连接结果（via 恒为 device）
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  device_id: { type: string }
-                  service_id: { type: string }
-                  reachable: { type: boolean }
-                  via: { type: string }
-                  error: { type: string }
-        "400": { description: 设备不具备 tcp_probe 能力 }
-        "404": { description: 服务不存在、不属于当前项目或未启用 }
-        "409": { description: 设备当前不在线 }
+          description: |
+            TCP 连接结果：`{local_port, reachable, via?, error?}`（`via` 为 `device` 或 `server`；
+            `error` 是失败原因文本）。
+        "400": { description: 参数不合法 / 映射停用 / 串口或本机反向映射不能探测 / 设备不具备 tcp_probe 能力 }
+        "404": { description: 映射不存在，或桥接器不存在、已撤销 }
+        "409": { description: 桥接器当前不在线 }
 
   /api/connections/pairing-codes:
     post:
       tags: [Connections]
       summary: 生成一次性配对码
-      description: 已登录用户为一个网络生成短时（10 分钟）单次使用的连接器配对码。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [network_id]
-              properties:
-                network_id: { type: string }
+      description: |
+        已登录用户生成短时（10 分钟）单次使用的配对码，用于给独立部署的桥接器配对。
+        请求体可省略（`{}`）；返回 `{code, expires_at}`（`code` 形如 `ABCD-EFGH-IJKL-MNOP`，
+        `expires_at` 为 RFC3339）。配对码只存内存，重启即失效。
       responses:
-        "200": { description: 配对码与过期时间 }
-        "400": { description: 参数无效 }
+        "200": { description: "`{code, expires_at}`" }
+        "405": { description: 方法不允许 }
+
   /api/connections/pair:
     post:
       tags: [Connections]
-      summary: 用配对码登记连接器
-      description: 公开接口（新下载的连接器没有会话 Cookie）。配对码单次有效，成功即被消费并返回一次性设备凭据。
+      summary: 用配对码登记独立桥接器
+      description: |
+        公开接口（新下载的独立桥接器没有会话 Cookie，配对码即凭证）。配对码单次有效，
+        成功即被消费并返回一次性设备凭据（明文只返回这一次，库里只存 SHA-256）。
+        每个客户端 IP 有限流（10 次/分钟，突发 5）。
       security: []
       requestBody:
         required: true
@@ -15478,14 +15509,22 @@ paths:
                 name: { type: string }
                 platform: { type: string }
                 kind: { type: string, enum: [connector, native], description: 客户端类型；缺省为 connector }
+                capabilities: { type: array, items: { type: string }, description: "可选能力位（只接受 serial / tcp_stream，仅 kind=native 时生效）" }
       responses:
-        "201": { description: 已登记设备与一次性凭据 }
-        "401": { description: 配对码无效或已过期 }
+        "201": { description: "`{device, credential}`" }
+        "400": { description: 参数无效 }
+        "401": { description: 配对码无效、已用过或已过期 }
+        "429": { description: 该 IP 配对尝试过于频繁 }
+
   /api/connections/scan:
     post:
       tags: [Connections]
-      summary: 由指定设备执行局域网扫描
-      description: 必须指定在线设备 ID；服务端只向该设备的连接派发，不会改派其他在线客户端。设备自行校验网段是否属于其网卡。
+      summary: 由指定桥接器执行局域网扫描
+      description: |
+        请求体 `{device_id, cidr?}`。必须指定在线桥接器 ID，且该设备声明 `lan_scan` 能力位；
+        服务端只向该设备派发 `scan`，不会改派其他在线客户端；`cidr` 由设备自己校验必须是其网卡所在网段。
+        同一时刻全局与每设备各只允许一轮扫描（并发请求 409）。
+        响应 `{device_id, ok, result?, error?}`；结果只是候选，不自动落库。
       requestBody:
         required: true
         content:
@@ -15495,65 +15534,26 @@ paths:
               required: [device_id]
               properties:
                 device_id: { type: string }
-                cidr: { type: string }
+                cidr: { type: string, description: 可选网段；空 = 该设备自动选中的网卡网段 }
       responses:
-        "200": { description: 扫描结果或设备给出的失败原因 }
+        "200": { description: "`{device_id, ok, result?, error?}`（设备给出的扫描结果或失败原因）" }
+        "400": { description: 缺少 device_id 或设备不具备 lan_scan 能力（ConnectionDeviceLacksCapability） }
         "404": { description: 设备不存在或已撤销 }
-        "409": { description: 设备当前不在线 }
+        "409": { description: 设备当前不在线（ConnectionDeviceDisconnected）或已有扫描在进行（ConnectionScanBusy） }
 
-  /api/connections/stream:
+  /api/connections/bridge/release:
     get:
       tags: [Connections]
-      summary: 通过指定设备打开到已登记服务的双向字节流（WebSocket）
-      description: |
-        登录态 WebSocket。参数 `device_id` + `service_id`（服务须属于该设备且在当前项目内、且已启用）；
-        不做 host:port 参数，端点只取自服务登记的目标。服务端经该设备的命令通道派 `stream_open`，
-        由设备自己拨号并回 `stream_ready`，之后双方以二进制帧互换字节（无半关闭）。
-        设备离线 409；设备不支持流或达到并发上限时以文本帧 `{"ok":false,"error":…}` 说明后关闭。
-      parameters:
-        - name: device_id
-          in: query
-          required: true
-          schema: { type: string }
-        - name: service_id
-          in: query
-          required: true
-          schema: { type: string }
-      responses:
-        "101": { description: 协议升级成功（之后为二进制字节流） }
-        "400": { description: 缺少 device_id 或 service_id }
-        "404": { description: 服务不存在、不属于该设备或当前项目、或未启用 }
-        "409": { description: 设备当前不在线 }
-
-  /api/connections/events:
-    get:
-      tags: [Connections]
-      summary: 列出最近的连接管理审计记录
-      description: 返回当前项目以及安装实例级（配对、扫描）的最近事件：操作者、设备、服务、动作、结果与时间；不含任何连接内容。`device_id` 可选，用于只看某台设备自己的记录；动作包含 `probe` / `scan` / `pair` / `revoke` / `connect` / `disconnect`（后两个是命令通道上下线）/ `stream`（经设备打开数据流）。
-      parameters:
-        - name: limit
-          in: query
-          schema: { type: integer, default: 50, minimum: 1, maximum: 200 }
-        - name: device_id
-          in: query
-          required: false
-          description: 只返回该设备的审计记录；省略则返回全部。
-          schema: { type: string }
-      responses:
-        "200": { description: 审计事件列表 }
-  /api/connections/connector/release:
-    get:
-      tags: [Connections]
-      summary: 列出当前服务端可下载的连接器程序
-      description: 公开接口；只返回数据目录下实际存在的构建及校验值，缺失的平台不会出现在列表里。
+      summary: 列出当前服务端可下载的桥接器程序
+      description: 公开接口；只返回数据目录下实际存在的构建（platform / filename / size / sha256），缺失的平台不会出现在列表里。
       security: []
       responses:
-        "200": { description: 可下载程序清单 }
-  /api/connections/connector/download:
+        "200": { description: "`{assets:[{platform, filename, size, sha256}]}`" }
+  /api/connections/bridge/download:
     get:
       tags: [Connections]
-      summary: 下载连接器程序
-      description: 公开接口；按平台返回数据目录中固定的连接器文件。
+      summary: 下载桥接器程序
+      description: 公开接口；按平台返回数据目录中固定的桥接器文件（不拼接请求路径）。
       security: []
       parameters:
         - name: platform
@@ -15561,7 +15561,7 @@ paths:
           required: true
           schema: { type: string, enum: [linux-amd64, linux-arm64, windows-amd64, darwin-amd64, darwin-arm64] }
       responses:
-        "200": { description: 连接器二进制 }
+        "200": { description: 桥接器二进制 }
         "404": { description: 该平台程序不存在 }
 
   /api/workflows:
@@ -15878,7 +15878,7 @@ components:
             properties:
               name: { type: string }
               label: { type: string, description: 中文标签 }
-              group: { type: string, description: "固定五类之一：检索与知识库 / 任务 / 专家 / 配置 / 待办" }
+              group: { type: string, description: "固定十三类之一：history / kb / usage / task / agent / skill / memory / mcp / profile / secret / device / proxy / browser（展示文案由前端按 key 查 i18n）" }
               description: { type: string }
               readOnly: { type: boolean }
               needsConfirm: { type: boolean, description: 执行前需要用户在界面确认 }

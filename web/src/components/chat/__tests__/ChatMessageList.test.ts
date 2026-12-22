@@ -254,7 +254,17 @@ describe('ChatMessageList — DOM reconciliation key (listKey)', () => {
     expect(source).toContain('const listKey = computed')
     expect(source).toContain('props.currentSessionId')
     expect(source).toContain('listRebuildSeq.value')
-    expect(source).toContain('listNeedsRebuild(prevMessageIds, ids)')
+    expect(source).toContain('listNeedsRebuild(prevRowKeys, rowKeys)')
+  })
+
+  it('keys every message row by its stable row identity, never by its raw id', async () => {
+    const mod = await import('@/components/chat/ChatMessageList.vue?raw')
+    const source = typeof mod.default === 'string' ? mod.default : ''
+    // The v-for key must come from messageRowKey: a `pending-xxx` bubble that
+    // adopts its DB id keeps its key, so the row is patched in place instead of
+    // being replaced (which is what forced the whole-list rebuild on every send).
+    expect(source).toContain(':key="messageRowKey(msg)"')
+    expect(source).not.toContain(":key=\"msg.id ? 'db-' + msg.id : 'local-' + i\"")
   })
 })
 
@@ -601,8 +611,8 @@ describe('ChatMessageList — session switch scroll memory', () => {
   it('arms the restore with an explicit flag and applies it once messages land', async () => {
     const mod = await import('@/components/chat/ChatMessageList.vue?raw')
     const source = typeof mod.default === 'string' ? mod.default : ''
-    // Explicit flag, never a listKey oldValue comparison (listKey embeds the
-    // message count and is therefore not a stable session identity).
+    // Explicit flag, never a listKey oldValue comparison (listKey is session id
+    // + a rebuild counter and is therefore not a stable session identity).
     expect(source).toContain('pendingRestoreSessionId = newSid && hasChatScrollPosition(newSid) ? newSid : null')
     expect(source).toContain('if (pendingRestoreSessionId === props.currentSessionId)')
     // The restore runs before the "no previous messages" guard, which a
@@ -993,8 +1003,11 @@ describe('ChatMessageList — the whole list is not rebuilt per message', () => 
     const source = String(mod.default)
     // Rebuilding the container on every new message (or on an id adoption) tore
     // down a few thousand nodes right when the AI reply finished — the 1–1.5s
-    // stall in the jank log. Only a shrink may rebuild.
-    expect(source).toContain('listNeedsRebuild(prevMessageIds, ids)')
+    // stall in the jank log. Only a shrink or a row replacement may rebuild, and
+    // the comparison runs on the stable row keys (never on the raw ids, which
+    // change when a bubble adopts its DB id).
+    expect(source).toContain('listNeedsRebuild(prevRowKeys, rowKeys)')
+    expect(source).toContain('messageRowKey(m)')
     expect(source).not.toContain('${msgs.length}')
     expect(source).not.toContain("msgs[msgs.length - 1]?.id")
   })

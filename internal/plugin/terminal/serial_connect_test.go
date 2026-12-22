@@ -3,50 +3,54 @@ package terminal
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"clawbench/internal/deviceaccess"
-	"clawbench/internal/sshconn"
-	"clawbench/internal/store"
+	"clawbench/internal/model"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/terminal"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// serialServiceOn registers a serial service on a device for the project.
-func serialServiceOn(t *testing.T, projectPath, deviceID string) deviceaccess.Service {
-	t.Helper()
-	projectID, err := store.ProjectIDForPath(projectPath)
-	require.NoError(t, err)
-	svc, err := deviceaccess.RegisterService(projectID, deviceID, "console", deviceaccess.ProtoSerial,
-		deviceaccess.ServiceSpec{Serial: &deviceaccess.SerialSpec{Port: "/dev/ttyUSB0"}})
-	require.NoError(t, err)
-	return svc
-}
-
-// serialDevice registers a device with the serial capability.
+// serialDevice registers a connector device with the serial capability.
 func serialDevice(t *testing.T, name string) deviceaccess.Device {
 	t.Helper()
-	netw, err := deviceaccess.CreateNetwork("Office")
-	require.NoError(t, err)
-	dev, _, err := deviceaccess.RegisterDeviceCredential(netw.ID, name, "connector", "linux-amd64", []string{"serial"})
+	dev, _, err := deviceaccess.RegisterDeviceCredential("", name, "connector", "linux-amd64", []string{"serial"})
 	require.NoError(t, err)
 	return dev
 }
 
-func TestSerialConnect_OpensATabThroughTheDeviceStream(t *testing.T) {
-	setupSSHConnEnv(t)
+// registerSerialMapping adds a serial bridge mapping on reg and returns its
+// server-side loopback listen port.
+func registerSerialMapping(t *testing.T, reg *portregistry.Registry, deviceID string) int {
+	t.Helper()
+	localPort, err := reg.RegisterMapping(portregistry.MappingInput{
+		Name:       "console",
+		Protocol:   model.ProtoSerial,
+		Direction:  model.DirectionReverse,
+		TargetKind: model.TargetKindBridge,
+		DeviceID:   deviceID,
+		Serial:     &model.SerialSpec{Port: "/dev/ttyUSB0"},
+	})
+	require.NoError(t, err)
+	return localPort
+}
+
+func TestSerialConnect_OpensATabThroughTheBridgeMapping(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
 	withTerminalManager(t)
+	reg := withProxyRegistry(t)
 
 	dev := serialDevice(t, "Office connector")
+	fake := attachBridgeDevice(t, dev.ID, "")
+	localPort := registerSerialMapping(t, reg, dev.ID)
+
 	project := t.TempDir()
-	svc := serialServiceOn(t, project, dev.ID)
-
-	// A fake device that answers stream_open for a serial protocol.
-	attachSerialFakeDevice(t, dev.ID)
-
 	req := newRequest(t, http.MethodPost, "/api/terminal/serial/connect", map[string]any{
-		"device_id": dev.ID, "service_id": svc.ID,
+		"local_port": localPort,
 	})
 	withProjectCookie(req, project)
 	w := callHandler(ServeSerialConnect, req)
@@ -56,26 +60,50 @@ func TestSerialConnect_OpensATabThroughTheDeviceStream(t *testing.T) {
 		OK        bool   `json:"ok"`
 		SessionID string `json:"sessionId"`
 		Kind      string `json:"kind"`
+		LocalPort int    `json:"local_port"`
 		ErrCode   string `json:"errcode"`
 	}
 	decodeRespJSON(t, w.Body, &out)
 	require.True(t, out.OK, "serial connect should succeed, errcode=%q", out.ErrCode)
 	assert.NotEmpty(t, out.SessionID)
 	assert.Equal(t, terminal.KindSerial, out.Kind)
+	assert.Equal(t, localPort, out.LocalPort)
+
+	// The mapping listener opens a device stream naming the serial target and
+	// its UART parameters (no TCP host/port for a serial line).
+	waitFor(t, 2*time.Second, "serial stream_open frame", func() bool {
+		return len(fake.framesOfKind("open")) > 0
+	})
+	open := fake.framesOfKind("open")[0]
+	assert.Equal(t, model.ProtoSerial, open.Protocol)
+	assert.Equal(t, "", open.Host)
+	assert.Equal(t, 0, open.Port)
+	require.NotNil(t, open.Params)
+	assert.Equal(t, "/dev/ttyUSB0", open.Params["port"])
 }
 
-func TestSerialConnect_OfflineDeviceIsRefused(t *testing.T) {
-	setupSSHConnEnv(t)
+func TestSerialConnect_NonSerialMappingIsRefused(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
 	withTerminalManager(t)
+	reg := withProxyRegistry(t)
 
-	dev := serialDevice(t, "Offline connector")
-	project := t.TempDir()
-	svc := serialServiceOn(t, project, dev.ID)
+	dev := serialDevice(t, "Bridge")
+	localPort, err := reg.RegisterMapping(portregistry.MappingInput{
+		Port:       freeLocalPort(t),
+		Host:       "127.0.0.1",
+		Name:       "web",
+		Protocol:   model.ProtoHTTP,
+		Direction:  model.DirectionReverse,
+		TargetKind: model.TargetKindBridge,
+		DeviceID:   dev.ID,
+	})
+	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodPost, "/api/terminal/serial/connect", map[string]any{
-		"device_id": dev.ID, "service_id": svc.ID,
+		"local_port": localPort,
 	})
-	withProjectCookie(req, project)
+	withProjectCookie(req, t.TempDir())
 	w := callHandler(ServeSerialConnect, req)
 	assertOK(t, w)
 
@@ -85,33 +113,31 @@ func TestSerialConnect_OfflineDeviceIsRefused(t *testing.T) {
 	}
 	decodeRespJSON(t, w.Body, &out)
 	assert.False(t, out.OK)
-	assert.Equal(t, terminal.ErrCodeSerialOffline, out.ErrCode)
+	assert.Equal(t, terminal.ErrCodeSerialRefused, out.ErrCode)
 }
 
-func TestSerialConnect_DeviceWithoutSerialCapabilityIsRefused(t *testing.T) {
-	setupSSHConnEnv(t)
+func TestSerialConnect_NonBridgeMappingIsRefused(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
 	withTerminalManager(t)
+	reg := withProxyRegistry(t)
 
-	netw, err := deviceaccess.CreateNetwork("Office")
+	// A local-target serial mapping cannot even be registered (serial requires
+	// a bridge), so use a local reverse mapping and confirm the serial connect
+	// refuses it for not being a bridge mapping.
+	localPort, err := reg.RegisterMapping(portregistry.MappingInput{
+		Port:      freeLocalPort(t),
+		Host:      "127.0.0.1",
+		Name:      "local",
+		Protocol:  model.ProtoHTTP,
+		Direction: model.DirectionReverse,
+	})
 	require.NoError(t, err)
-	dev, _, err := deviceaccess.RegisterDeviceCredential(netw.ID, "No serial", "connector", "linux-amd64", []string{"tcp_probe"})
-	require.NoError(t, err)
-
-	// The service cannot even be registered without the capability; insert one
-	// directly so the handler's own check is exercised.
-	project := t.TempDir()
-	projectID, err := store.ProjectIDForPath(project)
-	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, protocol, spec, spec_key, host, port)
-		VALUES('svc-x', ?, ?, 'console', 'serial', '{"port":"/dev/ttyUSB0","baud":115200,"data_bits":8,"parity":"none","stop_bits":1,"flow":"none"}', 'serial:/dev/ttyUSB0', '', 0)`,
-		projectID, dev.ID)
-	require.NoError(t, err)
-	attachSerialFakeDevice(t, dev.ID)
 
 	req := newRequest(t, http.MethodPost, "/api/terminal/serial/connect", map[string]any{
-		"device_id": dev.ID, "service_id": "svc-x",
+		"local_port": localPort,
 	})
-	withProjectCookie(req, project)
+	withProjectCookie(req, t.TempDir())
 	w := callHandler(ServeSerialConnect, req)
 	assertOK(t, w)
 
@@ -121,45 +147,69 @@ func TestSerialConnect_DeviceWithoutSerialCapabilityIsRefused(t *testing.T) {
 	}
 	decodeRespJSON(t, w.Body, &out)
 	assert.False(t, out.OK)
-	assert.Equal(t, terminal.ErrCodeSerialUnsupported, out.ErrCode)
+	assert.Equal(t, terminal.ErrCodeSerialRefused, out.ErrCode)
 }
 
-func TestSerialConnect_SSHServiceIsRefused(t *testing.T) {
-	setupSSHConnEnv(t)
+func TestSerialConnect_UnknownMappingIsRefused(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
 	withTerminalManager(t)
-
-	dev := serialDevice(t, "Connector")
-	project := t.TempDir()
-	projectID, err := store.ProjectIDForPath(project)
-	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, protocol, spec, spec_key, host, port)
-		VALUES('svc-ssh', ?, ?, 'SSH', 'ssh', '{"host":"10.0.0.5","port":22}', 'tcp:10.0.0.5:22', '10.0.0.5', 22)`,
-		projectID, dev.ID)
-	require.NoError(t, err)
-	attachSerialFakeDevice(t, dev.ID)
+	withProxyRegistry(t)
 
 	req := newRequest(t, http.MethodPost, "/api/terminal/serial/connect", map[string]any{
-		"device_id": dev.ID, "service_id": "svc-ssh",
+		"local_port": freeLocalPort(t),
 	})
-	withProjectCookie(req, project)
+	withProjectCookie(req, t.TempDir())
 	w := callHandler(ServeSerialConnect, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code, "an ssh service must not open as a serial tab")
+	assertOK(t, w)
+
+	var out struct {
+		OK      bool   `json:"ok"`
+		ErrCode string `json:"errcode"`
+	}
+	decodeRespJSON(t, w.Body, &out)
+	assert.False(t, out.OK)
+	assert.Equal(t, terminal.ErrCodeSerialRefused, out.ErrCode)
 }
 
-// attachSerialFakeDevice puts a device on the broker that answers serial
-// stream_open frames (and echoes nothing).
-func attachSerialFakeDevice(t *testing.T, deviceID string) {
-	t.Helper()
-	b := deviceaccess.DefaultBroker()
-	session := b.Attach(deviceID, 1, func(deviceaccess.DeviceCommand) bool { return true })
-	t.Cleanup(func() { b.Detach(session) })
-	session.SetStreamSender(func(f deviceaccess.StreamFrame) bool {
-		if f.Kind == "open" {
-			go session.Resolve(deviceaccess.DeviceResult{ID: f.StreamID, OK: true})
-		}
-		return true
+func TestSerialConnect_DisabledMappingIsRefused(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
+	withTerminalManager(t)
+	reg := withProxyRegistry(t)
+
+	dev := serialDevice(t, "Bridge")
+	localPort := registerSerialMapping(t, reg, dev.ID)
+	require.NoError(t, reg.SetPortEnabled(localPort, false))
+
+	req := newRequest(t, http.MethodPost, "/api/terminal/serial/connect", map[string]any{
+		"local_port": localPort,
 	})
+	withProjectCookie(req, t.TempDir())
+	w := callHandler(ServeSerialConnect, req)
+	assertOK(t, w)
+
+	var out struct {
+		OK      bool   `json:"ok"`
+		ErrCode string `json:"errcode"`
+	}
+	decodeRespJSON(t, w.Body, &out)
+	assert.False(t, out.OK)
+	assert.Equal(t, terminal.ErrCodeSerialRefused, out.ErrCode)
 }
 
-// keep sshconn imported for future assertions (it is used by sibling tests).
-var _ = sshconn.AuthKey
+func TestSerialConnect_InvalidLocalPortIsBadRequest(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	t.Cleanup(teardown)
+	withTerminalManager(t)
+	withProxyRegistry(t)
+
+	for _, port := range []int{0, -1, 70000} {
+		req := newRequest(t, http.MethodPost, "/api/terminal/serial/connect", map[string]any{
+			"local_port": port,
+		})
+		withProjectCookie(req, t.TempDir())
+		w := callHandler(ServeSerialConnect, req)
+		assertStatus(t, w, http.StatusBadRequest)
+	}
+}

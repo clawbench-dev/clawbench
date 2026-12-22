@@ -20,7 +20,6 @@ vi.mock('@/composables/useHarnesses', async () => {
       createHarness: vi.fn(),
       patchHarness: vi.fn(),
       deleteHarness: vi.fn(),
-      reorderHarnesses: vi.fn(),
       refreshHarnessModels: vi.fn(),
       loading: ref(false),
     }),

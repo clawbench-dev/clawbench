@@ -52,7 +52,7 @@ const i18n = createI18n({
           mcpAgentDrawerDesc: '选择服务',
           mcpAgentAppDrawerDesc: '由应用提供',
           mcpAgentAppOverwriteHint: '改完下次应用升级会被清单覆盖',
-          mcpAgentCount: '已启用 {enabled} / {total} 个服务',
+          mcpAgentCount: '已启用 {enabled} / {total}',
           mcpAgentSearchPlaceholder: '搜索服务名称…',
           mcpAgentNoneMatch: '没有匹配「{query}」的服务。',
           capFilterAll: '全部',
@@ -310,7 +310,7 @@ describe('AgentMCPDrawer', () => {
       [{ name: 'x', transport: 'stdio' }],
     )
     // x + 内置 clawbench：默认都开着
-    expect(wrapper.text()).toContain('已启用 2 / 2 个服务')
+    expect(wrapper.text()).toContain('已启用 2 / 2')
   })
 })
 

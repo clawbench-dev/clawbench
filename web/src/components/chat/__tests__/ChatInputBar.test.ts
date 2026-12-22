@@ -4490,6 +4490,39 @@ describe('ChatInputBar', () => {
       expect(preventDefault).toHaveBeenCalled()
       expect(mockUploadAndAttach).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ type: 'image/png' })]))
     })
+
+    it('reads the real bytes through the native bridge when a pasted image File is empty', async () => {
+      // Android hands a content:// clipboard image to the page as a zero-byte
+      // File; uploading it saves an empty png that never renders. The native
+      // readClipboardImage bridge supplies the actual bytes.
+      const wrapper = mountBar()
+      const textarea = wrapper.find('.chat-textarea')
+      const preventDefault = vi.fn()
+      const emptyFile = new File([], 'image.png', { type: 'image/png' })
+      const clipboardData = {
+        items: [{ kind: 'file', getAsFile: () => emptyFile }],
+        getData: vi.fn(),
+      }
+      const prevNative = (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative
+      ;(window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative = {
+        isNativeApp: () => true,
+        readClipboardImage: () => 'iVBORw0KGgo=',
+      }
+      try {
+        const event = new Event('paste', { bubbles: true, cancelable: true })
+        Object.assign(event, { clipboardData, preventDefault })
+        textarea.element.dispatchEvent(event)
+        await flushPromises()
+
+        expect(mockUploadAndAttach).toHaveBeenCalledTimes(1)
+        const uploaded = mockUploadAndAttach.mock.calls[0][0][0] as File
+        expect(uploaded.type).toBe('image/png')
+        expect(uploaded.size).toBe(8)
+      } finally {
+        if (prevNative === undefined) delete (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative
+        else (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative = prevNative
+      }
+    })
   })
 
   describe('voice input', () => {

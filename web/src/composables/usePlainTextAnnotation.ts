@@ -12,7 +12,7 @@
  * markdown preview runs, in the same order and for the same reason (a bare
  * domain would otherwise be read as the tail of a local path):
  *
- *   bare URL → file paths
+ *   bare URL → file paths → branch names
  *
  * The only thing it adds is the escape step: transcript text is plain text, so
  * it must be HTML-escaped BEFORE annotation, or a `<` in an utterance would be
@@ -25,6 +25,7 @@
 import { escapeHtml } from '@/utils/html.ts'
 import { annotateBareUrlsIn } from './useUrlAnnotation.ts'
 import { annotateFilePathsIn } from './useFilePathAnnotation.ts'
+import { annotateBranchNamesIn } from './useBranchAnnotation.ts'
 import { store } from '@/stores/app.ts'
 import { isShareMode } from '@/share/shareMode'
 
@@ -59,13 +60,18 @@ export function annotatePlainText(
   const doc = new DOMParser().parseFromString(escapeHtml(text), 'text/html')
   annotateBareUrlsIn(doc)
 
+  const projectRoot = options.projectRoot ?? store.state.projectRoot ?? ''
   const detectedPaths = isShareMode()
     ? []
     : annotateFilePathsIn(doc, {
-        projectRoot: options.projectRoot ?? store.state.projectRoot ?? '',
+        projectRoot,
         homeDir: options.homeDir ?? store.state.homeDir ?? '',
         baseDir: options.baseDir,
       })
+
+  // Branch names get chips here too (same rule as markdown: a transcript is
+  // where "合并到 feature/login 了" is said out loud).
+  if (!isShareMode()) annotateBranchNamesIn(doc, { projectRoot })
 
   return { html: doc.body.innerHTML, detectedPaths }
 }

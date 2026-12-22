@@ -240,19 +240,6 @@
         >
           <MessageSquare :size="14" />
         </button>
-        <!-- Turn a reply into knowledge. Assistant-only: a user question is
-             rarely worth keeping, and the button is meaningless without a
-             settled answer. -->
-        <button
-          v-if="msg.role === 'assistant' && kbEnabled && !readOnly && !msg.streaming && quotableText"
-          class="chat-action-btn"
-          data-action="save-to-kb"
-          :title="t('chat.message.saveToKB')"
-          :aria-label="t('chat.message.saveToKB')"
-          @click="$emit('save-to-kb', msg)"
-        >
-          <BookOpen :size="14" />
-        </button>
         <template v-if="msg.role === 'assistant'">
           <!-- 输出过程中也显示朗读按钮：「朗读时机」决定点了之后怎么读 ——
                选「输出完毕后朗读」就记下这条回复、等这轮结束再读；选「输出过程中
@@ -395,7 +382,7 @@
 <script setup>
 import { ref, inject, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, BookOpen, AlarmClock } from 'lucide-vue-next'
+import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
 import { formatCompactCount, formatCompactCredit, formatTailCost } from '@/utils/usageFormat.ts'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'
@@ -404,7 +391,6 @@ import { extractSpeakableText } from '@/composables/useAutoSpeech.ts'
 import { extractFileChanges } from '@/utils/chatStreamUtils.ts'
 import { parseGroupRouting, stripGroupProtocolTags, GROUP_USER_TARGET_NAME, resolveMentionDisplayName } from '@/utils/groupRouting.ts'
 import { stripEngineTags } from '@/utils/engineTags'
-import { useFeatureFlag } from '@/composables/useFeatureFlags'
 import { quotableMessageText, buildMessageQuote } from '@/utils/quoteItem.ts'
 import { startQuoteDrag } from '@/utils/quoteDrag'
 import { cleanupDragGhost } from '@/utils/attachDrag'
@@ -495,9 +481,8 @@ const props = defineProps({
   userNickname: { type: String, default: GROUP_USER_TARGET_NAME },
 })
 
-defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'save-to-kb', 'open-agent-config', 'workflow-confirm-submitted'])
+defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'open-agent-config', 'workflow-confirm-submitted'])
 
-const kbEnabled = useFeatureFlag('kb.enabled')
 
 // Speaker for this message (null for user messages and headerless hosts).
 // Group: the member row id on the message resolves through `resolveSpeaker`.
@@ -1396,15 +1381,17 @@ onBeforeUnmount(() => {
        until it has been measured once. Message heights range from ~66px to
        several thousand (code blocks, thinking), so that guess is wildly wrong.
 
-       ChatMessageList remounts the whole list on every structural change
-       (`:key="listKey"`, which includes the message COUNT — so every send).
-       Remounting creates fresh elements, discarding the remembered heights, so
-       at that instant scrollHeight collapses to the estimate. The browser then
-       clamps scrollTop up to the shrunken maximum (the "jumps to the middle"
-       half) and followToBottom pins against that same wrong height; as the
-       browser re-measures, the ResizeObserver backstop re-pins and the view
-       lurches down again (the second half). Both hops are instant scrollTop
-       writes, so it reads as a flicker rather than a scroll.
+       The list container is torn down and rebuilt whenever a row is replaced or
+       the list shrinks (`:key="listKey"`). Remounting creates fresh elements,
+       discarding the remembered heights, so at that instant scrollHeight
+       collapses to the estimate. The browser then clamps scrollTop up to the
+       shrunken maximum (the "jumps to the middle" half) and followToBottom pins
+       against that same wrong height; as the browser re-measures, the
+       ResizeObserver backstop re-pins and the view lurches down again (the
+       second half). Both hops are instant scrollTop writes, so it reads as a
+       flicker rather than a scroll. (Sends used to hit this too, until the
+       per-row key was made stable across the id adoption — see
+       utils/chatRowIdentity.ts.)
 
        Measured on a real 20-message/12.7MB session: scrollTop 5018 → 4050
        (up 968px) → 5710 (down 1660px). Isolated to this rule — with it

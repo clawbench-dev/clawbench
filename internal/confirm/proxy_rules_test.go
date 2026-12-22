@@ -25,16 +25,14 @@ func TestProxyConfirmRules(t *testing.T) {
 	}{
 		{http.MethodDelete, "/api/proxy/ports", true, "删除端口映射"},
 		{http.MethodPost, "/api/proxy/lan-scan", true, "扫描局域网设备"},
-		{http.MethodPost, "/api/connections/services", true, "登记设备服务"},
-		{http.MethodPut, "/api/connections/services", true, "修改设备服务"},
-		{http.MethodDelete, "/api/connections/services", true, "删除设备服务"},
 		{http.MethodDelete, "/api/connections/devices", true, "撤销设备"},
 		{http.MethodPost, "/api/connections/scan", true, "扫描设备所在网络"},
-		// 列举网络 / 设备 / 服务、测试服务都不弹（只读）。修改服务与登记同等对待（改 host/port 就是换目标），所以要弹。
-		{http.MethodGet, "/api/connections/networks", false, ""},
+		// 列举设备、测试映射都不弹（只读）。设备服务相关路由已删除，不应再命中任何规则。
 		{http.MethodGet, "/api/connections/devices", false, ""},
-		{http.MethodGet, "/api/connections/services", false, ""},
 		{http.MethodPost, "/api/connections/test", false, ""},
+		{http.MethodPost, "/api/connections/services", false, ""},
+		{http.MethodPut, "/api/connections/services", false, ""},
+		{http.MethodDelete, "/api/connections/services", false, ""},
 		// 新增 / 修改 / 启停映射不弹（可逆，改回来就行）。
 		{http.MethodPost, "/api/proxy/ports", false, ""},
 		{http.MethodPut, "/api/proxy/ports", false, ""},

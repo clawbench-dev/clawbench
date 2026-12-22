@@ -1,12 +1,12 @@
 # 首次访问欢迎面板（WelcomeOverlay）
 
-当前首次访问界面是 `WelcomeOverlay`：它展示已安装的智能体运行框架及安装入口，不是分步设置向导。智能体运行框架通过自动发现、一键安装或手动定义写入数据库 `harnesses` 表（扫描不再创建专家；已扫到但没有专家的智能体运行框架，卡片上一点即建一个默认专家）。
+当前首次访问界面是 `WelcomeOverlay`：它展示已安装的智能体运行框架及安装入口，不是分步设置向导。智能体运行框架通过自动发现、一键安装或手动定义写入数据库 `harnesses` 表。**新建的智能体运行框架自带一个默认专家**（扫描插入或手动添加时由 `model.CreateDefaultAgentForHarness` 创建，名字取框架名）；已存在的框架不补建——用户删掉默认专家后不会被塞回来。卡片上若某框架仍然没有专家（老库或删掉了），一点即建一个默认专家。
 
 ## 概述
 
 `WelcomeOverlay` 是首次访问 ClawBench 时显示的欢迎遮罩，提供后端安装状态总览和安装入口：
 
-- **触发条件**：用户首次访问（`localStorage 'clawbench_welcome_dismissed'` 未设置）或通过 `clawbench-show-welcome` 自定义事件触发（`web/src/components/settings/SettingsCategory.vue`）
+- **触发条件**：服务端配置 `welcome_dismissed` 为 `false`（首次访问）或通过 `clawbench-show-welcome` 自定义事件触发（`web/src/components/settings/SettingsCategory.vue`）
 - **关闭机制**：用户点击关闭后写入 `STORAGE_KEY`，之后不再显示
 - **数据源**：实时拉取 `GET /api/backends`（全部注册后端规格）和 `GET /api/harnesses`（这台机器上的智能体运行框架实例：`detected` 决定卡片是不是「已扫描到」，`agentCount`/`defaultAgentId` 决定点进去是「打开对话」还是「一键创建专家」）
 
@@ -32,7 +32,8 @@ sequenceDiagram
     H->>H: RefreshAgents
     H-->>F: 刷新结果
     Note over F: 用户关闭欢迎
-    F->>F: localStorage.setItem<br/>(STORAGE_KEY, "1")
+    F->>H: PATCH /api/config<br/>{welcome_dismissed: true}
+    H->>DB: 写 config.yaml（热更新，无需重启）
 ```
 
 ### AgentInstallDialog 安装流程
@@ -72,7 +73,7 @@ sequenceDiagram
 - **检测期间显示加载指示器**：`GET /api/backends` 未返回前，面板显示加载态而不是空白（否则用户看到的是一个空框，会以为面板坏了）。每项也带一个小的状态 spinner，直到该后端的检测结果落定
 - **手动刷新**：`POST /api/harnesses/rescan` 触发 `model.RefreshAgents`（`internal/model/refresh.go`）重新扫描 PATH 中的 CLI
 - **安装对话框**：`AgentInstallDialog` 同时提供两条路——「开始安装」直接在本机执行，以及命令 + 复制按钮供手动执行
-- **持久化关闭状态**：用户关闭后写入 `localStorage['clawbench_welcome_dismissed']`，下次不再自动显示
+- **持久化关闭状态**：用户点「不再提示」或走完向导后 `PATCH /api/config {welcome_dismissed: true}` 写入服务端（`config.yaml` 顶层键，热更新）。状态挂在服务端而不是浏览器，同一台服务器的**所有**客户端都会停止自动弹出。旧版的 `localStorage['clawbench_welcome_dismissed']` 仍作为迁移兜底读取（读到 `true` 时会把服务端值补写为 `true`），但不再写入
 - **事件触发重显**：`clawbench-show-welcome` 自定义事件允许设置页主动重新打开欢迎面板
 
 ### 一键安装（`POST /api/backends/{id}/install`）
@@ -110,8 +111,9 @@ ACP 专家的模型、思考档位、模式、斜杠命令都由它自己在握�
   - `PiConfig` 类型（Agent 配置走 SQL `agents` 表）
   - `auth.json` / `models.json` 文件
   - 内嵌 Pi 二进制检测
-- **Agent 创建时机**：扫描只建智能体运行框架、不再创建专家。当前 Agent 创建的路径是：
+- **Agent 创建时机**：新建智能体运行框架时自动建一个默认专家（名字取框架名，重名或被用户昵称占用时加后缀），用户主动操作后由 toast 告知（`POST /api/harnesses/rescan` 的 `createdAgents`、`POST /api/harnesses` 的 `agent`、`POST /api/backends/{id}/install` 的 `createdAgents`）。其余路径：
   1. 智能体运行框架页（或欢迎面板）的「创建专家」：`POST /api/agents {harness_id, name}`，全默认值
   2. 创建专家向导：选智能体运行框架 → 起名 → 高级项（`POST /api/agents` + 之后的 PATCH）
-  3. 内置的 ClawBench Agent：`spec.Builtin` 的厂商每次启动都确保有专家行（`ensureBuiltinAgents`），三条后台路径按 id 找它
-  4. 安装厂商 CLI（`POST /api/backends/{id}/install`）只触发 `rescan`，扫出智能体运行框架，不建专家
+  3. 内置的 ClawBench Agent：`spec.Builtin` 的厂商每次启动都确保有专家行（`ensureBuiltinAgents`），三条后台路径按 id 找它；它的框架不另建默认专家
+  4. 安装厂商 CLI（`POST /api/backends/{id}/install`）自动 `rescan`，扫出新框架时顺带建默认专家并在安装对话框里说明
+  - 已存在的框架不补建：用户删掉默认专家后，下次启动或扫描不会把它加回来

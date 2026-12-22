@@ -97,6 +97,24 @@ describe('portForwardUtils', () => {
       ]
       expect(tunnelStatusFromPorts(ports)).toBe('ok')
     })
+
+    it('ignores bridge mappings (the server binds them, so they do not ride the tunnel)', () => {
+      // An inactive bridge mapping must not paint a healthy tunnel as degraded.
+      const bridgeOnly: ForwardedPort[] = [
+        {
+          port: 22, host: '192.168.1.50', name: 'bridge ssh', protocol: 'ssh', direction: 'reverse',
+          targetKind: 'bridge', deviceId: 'br-1', active: false, localPort: 8080, enabled: true,
+        },
+      ]
+      expect(tunnelStatusFromPorts(bridgeOnly)).toBe('ok')
+
+      const mixed: ForwardedPort[] = [
+        ...bridgeOnly,
+        { port: 3000, host: '', name: 'A', protocol: 'http', active: false, localPort: 3000, enabled: true, direction: 'forward' },
+      ]
+      // The forward mapping is still tunnel-carried and inactive → degraded.
+      expect(tunnelStatusFromPorts(mixed)).toBe('degraded')
+    })
   })
 
   // --- buildPortUrl ---

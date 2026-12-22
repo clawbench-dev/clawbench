@@ -56,14 +56,10 @@ var confirmRules = []Rule{
 	// 卡片上写清扫哪个网段、由谁去扫（服务端自己还是某台在线客户端）。
 	{Method: http.MethodPost, Path: "/api/proxy/lan-scan", Title: "扫描局域网设备"},
 
-	// —— 连接管理 ——
-	// 删除目标服务和撤销设备会移除用户登记/授权信息，AI 调用必须由用户确认。
-	// PUT 与 POST 同等对待：改 host/port 就是换一个目标，与登记一个目标的
-	// 影响相同。不登记它，AI 可以「先 PUT 把地址改掉，再 test」——全程不弹
-	// 确认就把探测打到任意地址上。
-	{Method: http.MethodDelete, Path: "/api/connections/services", Title: "删除设备服务"},
-	{Method: http.MethodPost, Path: "/api/connections/services", Title: "登记设备服务"},
-	{Method: http.MethodPut, Path: "/api/connections/services", Title: "修改设备服务"},
+	// —— 桥接器与扫描 ——
+	// 撤销独立桥接器会移除用户登记/授权信息，扫描会摸桥接器所在内网，AI 调用
+	// 必须由用户确认。映射的新增/修改/测试走 /api/proxy/ports 与
+	// /api/connections/test，属于可逆或只读动作，不在此弹窗。
 	{Method: http.MethodPost, Path: "/api/connections/scan", Title: "扫描设备所在网络"},
 	{Method: http.MethodDelete, Path: "/api/connections/devices", Title: "撤销设备"},
 
@@ -102,6 +98,8 @@ var confirmRules = []Rule{
 	{Method: http.MethodPut, Path: "/api/mcp/tools", Title: "修改内置工具开关", Describe: describeMCPToolSwitches},
 	{Method: http.MethodPut, Path: "/api/skills/project-dirs", Title: "修改项目技能目录", Describe: describeProjectSkillDirs},
 	{Method: http.MethodPut, Path: "/api/skills/project-repos", Title: "修改项目技能仓库", Describe: describeProjectSkillRepos},
+	// 内置 MCP 的 skill_write：新建或改一条托管技能。AI 调它之前要用户点一下。
+	{Method: http.MethodPost, Path: "/api/skills/write", Title: "写入技能", Describe: describeSkillWrite},
 
 	// 专家的 MCP 服务列表一改，下一次会话就可能启动新的子进程，等于用户把
 	// 机器交给模型去配置。创建专家不在内（那是显式动作，参数在界面上

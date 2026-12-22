@@ -45,6 +45,8 @@ export interface AgentInstallResponse {
   /** Fresh agent list, same shape as GET /api/agents. */
   agents?: unknown[]
   defaultAgent?: string
+  /** Default agents created for the harness this install just added. */
+  createdAgents?: Array<{ id: string; name: string }>
 }
 
 /**

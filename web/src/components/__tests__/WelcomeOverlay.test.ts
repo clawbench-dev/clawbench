@@ -17,8 +17,15 @@ vi.mock('@/utils/appLog', () => ({
 
 // The one write the panel performs: creating an agent on a detected-but-empty
 // harness (the "scanned, no agent yet" path).
-const { apiPostMock } = vi.hoisted(() => ({ apiPostMock: vi.fn() }))
-vi.mock('@/utils/api', () => ({ apiPost: (...args: unknown[]) => apiPostMock(...args) }))
+const { apiPostMock, apiPatchMock } = vi.hoisted(() => ({
+  apiPostMock: vi.fn(),
+  apiPatchMock: vi.fn(),
+}))
+vi.mock('@/utils/api', () => ({
+  apiPost: (...args: unknown[]) => apiPostMock(...args),
+  apiPatch: (...args: unknown[]) => apiPatchMock(...args),
+  apiGet: vi.fn().mockResolvedValue({}),
+}))
 
 vi.mock('@/utils/download', () => ({
   downloadByUrl: vi.fn(),
@@ -89,6 +96,18 @@ vi.mock('@/composables/useDockPlugins', async (importOriginal) => {
     useDockPlugins: () => ({ preset: presetRef, applyPreset: applyPresetMock }),
   }
 })
+
+// The wizard's dismissal is recorded on the server (`welcome_dismissed` in
+// config), read back through `serverConfig`. Mock the composable so a test can
+// drive that server value directly: `serverConfigRef.value` is what
+// GET /api/config would have returned.
+const { serverConfigRef, patchConfigMock } = vi.hoisted(() => ({
+  serverConfigRef: { value: {} as Record<string, unknown> },
+  patchConfigMock: vi.fn(),
+}))
+vi.mock('@/composables/useSettingsConfig', () => ({
+  useSettingsConfig: () => ({ patchConfig: patchConfigMock, serverConfig: serverConfigRef }),
+}))
 
 vi.mock('@/components/AgentInstallDialog.vue', () => ({
   default: {
@@ -360,6 +379,11 @@ describe('WelcomeOverlay — two-step wizard', () => {
     localStorage.clear()
     presetRef.value = 'developer'
     applyPresetMock.mockClear()
+    // A fresh server state: not dismissed yet.
+    serverConfigRef.value = { welcome_dismissed: false }
+    patchConfigMock.mockReset().mockImplementation(async (changes: Record<string, unknown>) => {
+      serverConfigRef.value = { ...serverConfigRef.value, ...changes }
+    })
   })
 
   afterEach(() => {
@@ -367,7 +391,7 @@ describe('WelcomeOverlay — two-step wizard', () => {
     vi.clearAllMocks()
   })
 
-  async function mountLoaded() {
+  async function mountLoaded(force = true) {
     const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/backends') return { ok: true, json: async () => ({ backends: BACKENDS }) }
       if (url === '/api/harnesses') {
@@ -383,7 +407,7 @@ describe('WelcomeOverlay — two-step wizard', () => {
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mount(WelcomeOverlay, { global: { stubs: { teleport: true } } })
     await nextTick()
-    wrapper.vm.forceShow()
+    if (force) wrapper.vm.forceShow()
     await flushPromises()
     await nextTick()
     return wrapper
@@ -465,21 +489,60 @@ describe('WelcomeOverlay — two-step wizard', () => {
   })
 
   // The wizard is a first-run guide, not a launcher: finishing it must stop it
-  // from opening on the next launch. Before this, only the small "don't show
-  // again" link recorded that, so every launch re-opened the wizard.
-  it('counts "start" as seen, so the wizard stays closed on later launches', async () => {
+  // from opening on the next launch — on EVERY client of this server, so the
+  // dismissal is recorded in server config rather than this browser's storage.
+  it('records "start" as a server-side dismissal, so the wizard stays closed on later launches', async () => {
     const wrapper = await mountLoaded()
     await wrapper.find('.btn-ok').trigger('click')
     await wrapper.find('.btn-ok').trigger('click')
     await flushPromises()
 
-    expect(localStorage.getItem('clawbench_welcome_dismissed')).toBe('true')
+    expect(patchConfigMock).toHaveBeenCalledWith({ welcome_dismissed: true })
+    // The server now reports the dismissal; the legacy local key is not written.
+    expect(serverConfigRef.value.welcome_dismissed).toBe(true)
+    expect(localStorage.getItem('clawbench_welcome_dismissed')).toBeNull()
 
     // The startup path calls show(); it must now be a no-op.
     ;(wrapper.vm as unknown as { show: () => void }).show()
     await nextTick()
     expect((wrapper.vm as unknown as { visible: boolean }).visible).toBe(false)
 
+    wrapper.unmount()
+  })
+
+  it('does not open when another client already dismissed it on the server', async () => {
+    // Closing the panel on one device is stored on the server, so a second
+    // device with empty local storage must not get the panel again.
+    serverConfigRef.value = { welcome_dismissed: true }
+    const wrapper = await mountLoaded(false)
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await nextTick()
+    expect((wrapper.vm as unknown as { visible: boolean }).visible).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('honours a legacy local dismissal and mirrors it up to the server', async () => {
+    // A device that dismissed before the state moved must not see the panel
+    // again; the flag is copied to the server so other clients stop too.
+    localStorage.setItem('clawbench_welcome_dismissed', 'true')
+    const wrapper = await mountLoaded(false)
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await flushPromises()
+
+    expect((wrapper.vm as unknown as { visible: boolean }).visible).toBe(false)
+    expect(patchConfigMock).toHaveBeenCalledWith({ welcome_dismissed: true })
+
+    wrapper.unmount()
+  })
+
+  it('does not write to the legacy local key when dismissed', async () => {
+    const wrapper = await mountLoaded()
+    ;(wrapper.vm as unknown as { dontShowAgain: () => void }).dontShowAgain()
+    await flushPromises()
+
+    expect(patchConfigMock).toHaveBeenCalledWith({ welcome_dismissed: true })
+    expect(localStorage.getItem('clawbench_welcome_dismissed')).toBeNull()
     wrapper.unmount()
   })
 

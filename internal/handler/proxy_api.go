@@ -60,17 +60,23 @@ func ServeProxyPortAction(w http.ResponseWriter, r *http.Request) {
 
 func registerPort(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Port      int    `json:"port"`
-		Host      string `json:"host"`
-		Name      string `json:"name"`
-		Protocol  string `json:"protocol"`
-		Direction string `json:"direction"`
+		Port       int               `json:"port"`
+		Host       string            `json:"host"`
+		Name       string            `json:"name"`
+		Protocol   string            `json:"protocol"`
+		Direction  string            `json:"direction"`
+		TargetKind string            `json:"targetKind"`
+		DeviceID   string            `json:"deviceId"`
+		Serial     *model.SerialSpec `json:"serial"`
+		LocalPort  int               `json:"localPort"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 
-	if req.Port <= 0 || req.Port > 65535 {
+	// Port 0 is allowed through for a serial target (a serial mapping has no
+	// TCP port); whether the target shape is valid is decided by the registry.
+	if req.Port < 0 || req.Port > 65535 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidPortNumber", map[string]any{jsonKeyPort: req.Port})
 		return
 	}
@@ -79,7 +85,17 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	localPort, err := portregistry.ProxyService.RegisterPort(req.Port, req.Host, req.Name, req.Protocol, req.Direction)
+	localPort, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port:       req.Port,
+		Host:       req.Host,
+		Name:       req.Name,
+		Protocol:   req.Protocol,
+		Direction:  req.Direction,
+		TargetKind: req.TargetKind,
+		DeviceID:   req.DeviceID,
+		Serial:     req.Serial,
+		LocalPort:  req.LocalPort,
+	})
 	if err != nil {
 		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
 		return
@@ -90,12 +106,15 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 
 func updatePort(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		LocalPort int    `json:"localPort"`
-		Port      int    `json:"port"`
-		Host      string `json:"host"`
-		Name      string `json:"name"`
-		Protocol  string `json:"protocol"`
-		Direction string `json:"direction"`
+		LocalPort  int               `json:"localPort"`
+		Port       int               `json:"port"`
+		Host       string            `json:"host"`
+		Name       string            `json:"name"`
+		Protocol   string            `json:"protocol"`
+		Direction  string            `json:"direction"`
+		TargetKind string            `json:"targetKind"`
+		DeviceID   string            `json:"deviceId"`
+		Serial     *model.SerialSpec `json:"serial"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -110,7 +129,16 @@ func updatePort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := portregistry.ProxyService.UpdatePort(req.LocalPort, req.Port, req.Host, req.Name, req.Protocol, req.Direction); err != nil {
+	if err := portregistry.ProxyService.UpdateMapping(req.LocalPort, portregistry.MappingInput{
+		Port:       req.Port,
+		Host:       req.Host,
+		Name:       req.Name,
+		Protocol:   req.Protocol,
+		Direction:  req.Direction,
+		TargetKind: req.TargetKind,
+		DeviceID:   req.DeviceID,
+		Serial:     req.Serial,
+	}); err != nil {
 		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
 		return
 	}

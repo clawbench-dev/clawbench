@@ -98,7 +98,6 @@ type harnessRow struct {
 	acpDeleteConfirmed int
 	acpForkProbed      int
 	acpForkConfirmed   int
-	sortOrder          int
 
 	probed    bool
 	hasModels bool
@@ -205,9 +204,9 @@ func collectAgentRows(ctx context.Context, tx *sql.Tx) ([]*harnessRow, error) {
 		return harnessColumnDefaults[name]
 	}
 
-	query := fmt.Sprintf(`SELECT id, name, backend, sort_order,
+	query := fmt.Sprintf(`SELECT id, name, backend,
 		%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
-		FROM agents ORDER BY sort_order ASC, id ASC`,
+		FROM agents ORDER BY id ASC`,
 		col("acp_command"), col("models"), col("models_auto_detected"), col("thinking_effort_levels"),
 		col("acp_available_modes"), col("acp_thinking_efforts_by_model"), col("acp_available_commands"),
 		col("acp_available_models"), col("acp_initialized"), col("acp_config_options"),
@@ -226,7 +225,7 @@ func collectAgentRows(ctx context.Context, tx *sql.Tx) ([]*harnessRow, error) {
 	for rows.Next() {
 		r := &harnessRow{}
 		if err := rows.Scan(
-			&r.agentID, &r.name, &r.vendor, &r.sortOrder,
+			&r.agentID, &r.name, &r.vendor,
 			&r.acpCommand, &r.models, &r.modelsAutoDetected, &r.thinkingLevels,
 			&r.acpAvailableModes, &r.acpEffortsByModel, &r.acpCommands, &r.acpModels,
 			&r.acpInitialized, &r.acpConfigOptions, &r.acpExtraOptions,
@@ -249,7 +248,7 @@ func collectAgentRows(ctx context.Context, tx *sql.Tx) ([]*harnessRow, error) {
 func insertHarnessFor(ctx context.Context, tx *sql.Tx, rep *harnessRow, harnessID string) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO harnesses (
-			id, vendor, name, acp_command, detected, sort_order,
+			id, vendor, name, acp_command, detected,
 			models, models_auto_detected, thinking_effort_levels,
 			acp_available_modes, acp_thinking_efforts_by_model,
 			acp_available_commands, acp_available_models, acp_initialized,
@@ -257,8 +256,8 @@ func insertHarnessFor(ctx context.Context, tx *sql.Tx, rep *harnessRow, harnessI
 			acp_mcp_http, acp_mcp_sse, acp_load_session, acp_list_sessions,
 			acp_delete_session_probed, acp_delete_session_confirmed,
 			acp_fork_session_probed, acp_fork_session_confirmed
-		) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		harnessID, rep.vendor, rep.name, rep.acpCommand, rep.sortOrder,
+		) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		harnessID, rep.vendor, rep.name, rep.acpCommand,
 		rep.models, rep.modelsAutoDetected, rep.thinkingLevels,
 		rep.acpAvailableModes, rep.acpEffortsByModel,
 		rep.acpCommands, rep.acpModels, rep.acpInitialized,

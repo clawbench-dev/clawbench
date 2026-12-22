@@ -69,11 +69,13 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 89（41 个原有工具 + 20 个 browser_* + 2 个记忆工具 +
-	// 5 个知识库写工具 + 7 个端口映射工具 + 8 个网络/设备/服务工具 + 6 个工作流
-	// 工具；不含已删除的 ping 验证工具、list_skills 与 read_user_guide —— 后者
-	// 现在是出厂技能）。
-	require.Len(t, registered, 89)
+	// 业务工具数量固定为 85（41 个原有工具 + 20 个 browser_* + 2 个记忆工具 +
+	// 5 个知识库写工具 + 7 个端口映射工具 + 3 个桥接器/映射探测工具 + 1 个 skill_write
+	// + 6 个工作流工具；不含已删除的 ping 验证工具、list_skills 与 read_user_guide ——
+	// 后者现在是出厂技能）。
+	// 端口映射与「设备服务」已合并：网络、服务两层的 5 个工具退场，设备服务
+	// 的登记/修改/删除就是建/改/删一条桥接器映射（端口映射那 7 个工具）。
+	require.Len(t, registered, 85)
 }
 
 func TestCatalogShape(t *testing.T) {
@@ -124,4 +126,70 @@ func TestCatalogEnabledFlag(t *testing.T) {
 
 func isReadOnly(name string) bool {
 	return toolMetas[name].ReadOnly
+}
+
+// 分组是给用户看的分类，一张表把它钉死：一组只装同一件事的工具。
+// 新增工具必须在这里也选好组——放到不相关的组里，用户在设置里找工具时就
+// 得在几个组之间来回翻（这正是这次重新分组的起因）。
+// 组名清单必须与 Groups() 完全一致：多一组空组或少一组都由这条兜住。
+func TestCatalogGroupMembership(t *testing.T) {
+	want := map[string][]string{
+		GroupHistory: {"export_session", "get_message", "list_projects", "search_conversations", "search_sessions"},
+		GroupKB: {
+			"add_kb_document", "create_kb_collection", "delete_kb_collection", "delete_kb_document",
+			"list_kb_collections", "list_kb_documents", "reindex_kb_collection", "search_knowledge_base",
+		},
+		GroupUsage: {"query_usage"},
+		GroupWorkflow: {
+			"check_workflow", "create_workflow", "delete_workflow",
+			"get_workflow", "list_workflows", "update_workflow",
+		},
+		GroupTask: {
+			"create_task", "delete_task", "get_forge_binding", "get_task",
+			"list_task_executions", "list_tasks", "update_task",
+		},
+		GroupAgent: {
+			"create_agent", "deep_self_test_agent", "delete_agent", "get_agent", "list_agents",
+			"list_model_providers", "refresh_agent_models", "self_test_agent", "set_default_agent",
+			"update_agent",
+		},
+		GroupSkill:  {"refresh_skills", "skill_write", "update_skill_dirs", "update_skill_repos"},
+		GroupMemory: {"memory_list", "memory_write"},
+		GroupMCP: {
+			"get_agent_mcp_policy", "list_mcp_servers", "list_mcp_tools",
+			"update_agent_mcp_policy", "update_mcp_servers", "update_mcp_tools",
+		},
+		GroupProfile: {"get_user_profile", "update_user_profile"},
+		GroupSecret:  {"secret_http", "secret_list", "secret_request", "secret_run"},
+		GroupDevice: {
+			"list_devices", "scan_device_network", "test_mapping",
+		},
+		GroupProxy: {
+			"add_port_mapping", "delete_port_mapping", "list_port_mappings", "scan_lan_devices",
+			"scan_server_ports", "set_port_mapping_enabled", "update_port_mapping",
+		},
+		GroupBrowser: {
+			"browser_back", "browser_click", "browser_clients", "browser_close_tab", "browser_dialog",
+			"browser_evaluate", "browser_find", "browser_hover", "browser_navigate", "browser_new_tab",
+			"browser_press", "browser_screenshot", "browser_scroll", "browser_select", "browser_snapshot",
+			"browser_tab", "browser_tabs", "browser_type", "browser_use_client", "browser_wait",
+		},
+	}
+
+	got := map[string][]string{}
+	for _, e := range catalogEntries() {
+		got[e.Group] = append(got[e.Group], e.Name)
+	}
+	for _, n := range got {
+		sort.Strings(n)
+	}
+	require.Equal(t, want, got, "分组与工具成员必须和约定一致")
+
+	// 约定表的组名必须就是 Groups() 那一串：Groups() 里多出一组而不在表里，
+	// 说明有人加了组没加成员；表里有而 Groups() 没有，那一组会落到前端的「其他」。
+	keys := make([]string, 0, len(want))
+	for k := range want {
+		keys = append(keys, k)
+	}
+	require.ElementsMatch(t, Groups(), keys)
 }

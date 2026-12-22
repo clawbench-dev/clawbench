@@ -125,7 +125,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentSectionCapability': 'Capabilities',
         'settings.items.agentCapabilityMcpDesc': 'Which global MCP services this agent may use',
         'settings.items.agentCapabilityMcpUnsupported': 'Not supported',
-        'settings.items.mcpAgentCount': `${params?.enabled ?? 0} of ${params?.total ?? 0} services enabled`,
+        'settings.items.mcpAgentCount': `${params?.enabled ?? 0} of ${params?.total ?? 0} enabled`,
         'settings.items.agentCapabilitySkillsDesc': 'Ticked skills are written into the prompt',
         'settings.items.agentCapabilitySkills': `${params?.selected ?? 0} of ${params?.total ?? 0} enabled`,
         'settings.items.agentCapabilitySkillsLoading': 'Loading…',
@@ -156,6 +156,9 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentEnable': 'Enable',
         'settings.items.agentDisabledToast': 'Agent disabled',
         'settings.items.agentEnabledToast': 'Agent enabled',
+        'settings.items.agentDisabledBadge': 'Disabled',
+        'settings.items.agentDisabledBannerTitle': 'This agent is disabled',
+        'settings.items.agentDisabledBannerDesc': 'Hidden from new-session pickers',
         'settings.items.agentCannotDisableDefault': 'The default agent cannot be disabled',
         'settings.items.agentNotFound': 'Agent not found or already removed',
         'settings.items.agentNotFoundHint': 'It may have been deleted.',
@@ -476,7 +479,7 @@ describe('SettingsAgentDetail', () => {
     await flushPromises()
 
     // x + built-in clawbench: both on under the default table.
-    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('2 of 2 services enabled')
+    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('2 of 2 enabled')
     expect(wrapper.find('[data-action="skills_policy"]').text()).toContain('1 of 2 enabled')
 
     await wrapper.find('[data-action="mcp_policy"]').trigger('click')
@@ -846,6 +849,19 @@ describe('SettingsAgentDetail', () => {
       const wrapper = mountDetail({ disabled: true })
       const btns = wrapper.findAll('.settings-agent-detail__action-btn')
       expect(btns.some(b => b.text() === 'Enable')).toBe(true)
+    })
+
+    it('shows a prominent banner when the agent is disabled', () => {
+      const wrapper = mountDetail({ disabled: true })
+      const banner = wrapper.find('[data-testid="agent-disabled-banner"]')
+      expect(banner.exists()).toBe(true)
+      expect(banner.text()).toContain('This agent is disabled')
+      expect(banner.text()).toContain('Hidden from new-session pickers')
+    })
+
+    it('does not show the disabled banner for an enabled agent', () => {
+      const wrapper = mountDetail({ disabled: false })
+      expect(wrapper.find('[data-testid="agent-disabled-banner"]').exists()).toBe(false)
     })
 
     it('patches disabled=true when toggled on', async () => {

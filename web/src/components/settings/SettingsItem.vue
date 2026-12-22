@@ -248,13 +248,14 @@
       <ChevronsUpDown :size="16" class="bs-header-icon" />
       <span class="bs-header-title">{{ label }}</span>
     </template>
-    <!-- Search (model pickers only): filters by display name and raw id, the
-         same fields the chat model drawer matches on. Sticky so it stays put
-         while the (possibly very long) model list scrolls underneath. -->
-    <div v-if="isModelSelect" class="settings-item__search-row">
+    <!-- Search: model pickers filter by display name and raw id (the same
+         fields the chat model drawer matches on); multi-select pickers (the
+         usage meter's agent scope) filter by label. Sticky so it stays put
+         while the (possibly very long) list scrolls underneath. -->
+    <div v-if="showSearch" class="settings-item__search-row">
       <SearchInput
         v-model="searchQuery"
-        :placeholder="t('chat.sessionSetting.searchPlaceholder')"
+        :placeholder="searchPlaceholder"
       />
     </div>
     <!-- Select-all row. An empty selection is the "all" value for fields like
@@ -308,7 +309,7 @@
         </template>
       </div>
     </template>
-    <div v-if="isModelSelect && filteredRenderOptions && filteredRenderOptions.length === 0" class="settings-item__option-empty">
+    <div v-if="showSearch && filteredRenderOptions && filteredRenderOptions.length === 0" class="settings-item__option-empty">
       {{ t('chat.sessionSetting.noSearchResults') }}
     </div>
     <!-- Multi-select keeps the sheet open while rows are toggled (ticking three
@@ -630,10 +631,23 @@ const renderOptions = computed<SelectOption[] | undefined>(() => displayOptions.
  */
 const isModelSelect = computed(() => !!renderOptions.value?.some(o => o.modelName))
 
-/** Search text for the model picker (mirrors the chat model drawer). */
+/**
+ * Whether the picker carries a search box: model pickers (long, grouped) and
+ * multi-select pickers (the usage meter's agent scope grows with every agent
+ * created). Plain single selects are short and keep their uncluttered list.
+ */
+const showSearch = computed(() => isModelSelect.value || props.type === 'multi-select')
+
+const searchPlaceholder = computed(() =>
+  isModelSelect.value
+    ? t('chat.sessionSetting.searchPlaceholder')
+    : t('search.defaultPlaceholder'),
+)
+
+/** Search text for the picker. */
 const searchQuery = ref('')
 
-/** Model options after applying the search filter (by name, raw id, or the
+/** Options after applying the search filter (by name, raw id, or the
  *  provider heading the row sits under — the built-in agent lists models from
  *  every provider, so "MiniMax" is the most natural way to narrow it). */
 const filteredRenderOptions = computed<SelectOption[] | undefined>(() => {

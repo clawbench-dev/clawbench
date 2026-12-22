@@ -286,6 +286,7 @@ import SplitDivider from '@/components/common/SplitDivider.vue'
 import { readAppliedUIScale } from '@/utils/uiScale'
 import { store } from '@/stores/app.ts'
 import { consumePendingCommitNav, pendingCommitNav, consumePendingManageNavigation, pendingManageView } from '@/composables/useCommitNavigation.ts'
+import { pendingBranch, consumePendingBranchNav } from '@/composables/useBranchNavigation.ts'
 import { useDiffNavigation } from '@/composables/useDiffNavigation.ts'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 import { shouldShowFullLoading } from '@/utils/gitFileHistory'
@@ -468,6 +469,33 @@ async function onChangeBranch(name) {
   divergence.value = emptyDivergence()
   currentView.value = 'commits'
   await Promise.all([loadProjectHistory(), loadDivergence()])
+}
+
+/**
+ * Apply a "show me this branch" request from a branch-name chip.
+ *
+ * The chip can live in any markdown surface (chat, file preview, task detail),
+ * so the click layer only stores the branch name and switches tabs; this panel
+ * turns it into the read-only branch view. Returns false when there was no
+ * request, so callers can fall through to their normal entry logic.
+ */
+async function applyPendingBranch() {
+  if (props.mode !== 'project') return false
+  const name = consumePendingBranchNav()
+  if (!name) return false
+  // The chip names a branch of the PROJECT repository, but this panel may be
+  // reading a nested one — its branch list would not contain it.
+  if (gitRepo.value) {
+    gitRepo.value = ''
+    repoCurrentBranch.value = ''
+  }
+  await loadBranches()
+  const isCurrent = name === currentBranch.value
+  // A branch deleted since the chip was rendered: switching would ask for a
+  // ref that no longer exists. Leaving the panel where it is beats an error.
+  if (!isCurrent && branches.value.length > 0 && !branches.value.some(b => b.name === name)) return true
+  await onChangeBranch(isCurrent ? '' : name)
+  return true
 }
 
 // ─── Divergence from the upstream ──────────────────────────────────────────
@@ -738,6 +766,15 @@ watch(pendingManageView, async (pending) => {
   }
 })
 
+// Watch for branch-view requests from a branch-name chip (chat, file preview…).
+// The tab switch and this request are set in the same click, so the request can
+// arrive before or after this component mounts — hence both this watcher and
+// the onMounted check below.
+watch(pendingBranch, async (name) => {
+  if (!name) return
+  await applyPendingBranch()
+})
+
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
 
 // When tab becomes active, check if git state changed or pending navigation
@@ -751,6 +788,11 @@ watch(() => props.active, async (nowActive) => {
   // Check for pending manage-view navigation (from branch badge click)
   if (consumePendingManageNavigation()) {
     currentView.value = 'manage'
+    return
+  }
+
+  // A branch-name chip asked for its branch (chat / file preview / task).
+  if (await applyPendingBranch()) {
     return
   }
 
@@ -828,6 +870,11 @@ onMounted(async () => {
     if (shouldShowFullLoading(commits.value, error.value)) {
       await loadProjectHistory()
     }
+    return
+  }
+
+  // A branch-name chip asked for its branch.
+  if (await applyPendingBranch()) {
     return
   }
 

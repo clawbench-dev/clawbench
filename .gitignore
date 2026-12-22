@@ -164,5 +164,5 @@ npm/platforms/*/config/
 # Throwaway fixtures created and deleted by e2e/specs/markdown-visual-edit.spec.ts
 /test/markdown/__e2e_*.md
 
-# 连接器构建产物（cmd/connector）
-/connector
+# 桥接器构建产物（cmd/bridge）
+/bridge

@@ -123,11 +123,13 @@ const { tools, loading, loadError, load, save: saveTools } = useMcpTools()
 /**
  * 分组展示顺序：与后端的 Groups() 一致，其他兜底组放最后。
  *
- * `browser` / `workflow` / `proxy` 必须在里面——不在的话这些工具会全被算进
- * 「其他」（这里查的是这张表，不是后端给的分组名），看起来就是「那组工具
- * 没有独立分组」。
+ * 这张表是手写的，后端 `Groups()` 里出现而这里没有的组会整组落进「其他」——
+ * 所以 `McpToolsDialog.test.ts` 有一条测试逐个比对两边（顺序也要一致）。
  */
-const GROUP_ORDER: McpToolGroup[] = ['search', 'task', 'workflow', 'agent', 'skill', 'config', 'proxy', 'browser', 'other']
+const GROUP_ORDER: McpToolGroup[] = [
+    'history', 'kb', 'usage', 'task', 'workflow', 'agent', 'skill', 'memory', 'mcp',
+    'profile', 'secret', 'device', 'proxy', 'browser', 'other',
+]
 
 /** 本地草稿：工具名 → 是否勾选。保存前只改这里，不动服务端。 */
 const draft = reactive<Record<string, boolean>>({})

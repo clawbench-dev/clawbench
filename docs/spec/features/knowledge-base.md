@@ -146,7 +146,6 @@ flowchart TD
 - 只读工具（`internal/mcpserver/tools_search.go`）：`search_knowledge_base`、`list_kb_collections`、`list_kb_documents`。
 - 写工具（`internal/mcpserver/tools_kb_write.go`）：`create_kb_collection`、`delete_kb_collection`、`add_kb_document`、`delete_kb_document`、`reindex_kb_collection`。**全部标 `NeedsConfirm`**（`/api/mcp/tools` 的 `needsConfirm`），执行前由 `internal/confirm` 的 `confirm.Guard` 强制弹确认卡（知识库写接口已登记进 `confirmRules`）；网页上真人自己操作不弹窗。检索接口 `POST /api/kb/search` 不弹——它是只读的。
 - 引用统计：**搜索结果命中**即记一笔（`kb_document_usage`，同一次搜索里同一文档只记一次）。面板手动搜（回车/按钮）一次、专家搜一次，各算一次；面板逐字输入的防抖搜索传 `count_usage:false` 不计。`session_id` 只有 MCP 调用方（内置专家）会带，面板搜索留空。删除文档/知识库时对应的统计行一并清掉。
-- **从聊天沉淀**：助手回复的「存为知识」按钮把这条回复（`quotableMessageText`，去掉工具/思考噪声）作为一篇 Markdown 上传到指定知识库，走的是普通上传路径，因此大小限制、去重、解析、索引全部一致。入口受 `kb.enabled` 门控，只出现在已定稿的助手消息上。
 - 历史消息里可能仍带 `metadata.kbRefs`（自动注入时代的产物）；前端不再渲染它，分享快照仍会剥掉。
 
 ### 为什么单独建表

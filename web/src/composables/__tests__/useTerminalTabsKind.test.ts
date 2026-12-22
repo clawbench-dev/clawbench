@@ -181,3 +181,25 @@ describe('SSH tabs — a record from an older build stays valid', () => {
     expect(restored.tabs.value[0].kind).toBe('local')
   })
 })
+
+describe('serial tabs — title stays the mapping name', () => {
+  it('a serial tab keeps its seeded title when the server reports a cwd', () => {
+    const mgr = makeManager()
+    const tab = mgr.createTab('', { sessionId: 's1', title: '串口测试', kind: 'serial' })
+    const callbacks = mockSessionStore[0].setCallbacks.mock.calls[0][0] as {
+      onStatus: (s: { running: boolean; cwd: string; sessionId?: string }) => void
+    }
+    callbacks.onStatus({ running: true, cwd: '/home/loadmin', sessionId: 's1' })
+    expect(tab.title).toBe('串口测试')
+  })
+
+  it('a local tab still follows its cwd', () => {
+    const mgr = makeManager()
+    const tab = mgr.createTab('/home/loadmin')
+    const callbacks = mockSessionStore[0].setCallbacks.mock.calls[0][0] as {
+      onStatus: (s: { running: boolean; cwd: string; sessionId?: string }) => void
+    }
+    callbacks.onStatus({ running: true, cwd: '/tmp', sessionId: 's1' })
+    expect(tab.title).toBe('tmp')
+  })
+})

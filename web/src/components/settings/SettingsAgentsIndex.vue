@@ -2,17 +2,23 @@
   <div class="settings-agents-index">
     <SettingsSearchFilter v-if="searchActive" :query="searchQuery!" @clear="$emit('clearSearch')" />
 
+    <div class="settings-agents-index__search">
+      <SearchInput v-model="query" :placeholder="t('settings.items.agentSearchPlaceholder')" />
+    </div>
+
     <SettingsCard :title="installedTitle">
       <VueDraggable
-        v-if="localAgents.length > 0"
+        v-if="visibleAgents.length > 0"
         v-model="localAgents"
         handle=".settings-agents-index__drag-handle"
+        :disabled="searching"
         @end="onDragEnd"
       >
         <div
-          v-for="agent in localAgents"
+          v-for="agent in visibleAgents"
           :key="agent.id"
           class="settings-agents-index__row"
+          :class="{ 'settings-agents-index__row--disabled': agent.disabled }"
           @click="$emit('navigate', `agents:${agent.id}`)"
         >
           <span class="settings-agents-index__drag-handle" :title="t('settings.items.agentDragHandle')" @click.stop><GripVertical :size="16" /></span>
@@ -25,12 +31,16 @@
                   {{ t('settings.items.agentFromApp', { app: sourceAppName(agent.sourceApp) }) }}
                 </span>
                 <span v-if="agent.id === defaultAgentId" class="settings-agents-index__default-badge">{{ t('chat.sessionSetting.defaultBadge') }}</span>
+                <span v-if="agent.disabled" class="settings-agents-index__disabled-badge">{{ t('settings.items.agentDisabledBadge') }}</span>
               </div>
               <span v-if="agent.specialty" class="settings-agents-index__specialty">{{ agent.specialty }}</span>
             </div>
           </div>
         </div>
       </VueDraggable>
+      <div v-else-if="agents.length > 0" class="settings-agents-index__empty">
+        {{ t('settings.items.agentSearchNoMatch', { query: query.trim() }) }}
+      </div>
       <div v-else class="settings-agents-index__empty">
         {{ t('settings.items.agentNoAgents') }}
       </div>
@@ -65,6 +75,7 @@ import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useToast } from '@/composables/useToast'
 import SettingsCard from './SettingsCard.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
@@ -97,6 +108,10 @@ const toast = useToast()
 const { agents, defaultAgentId, loadAgents, reorderAgents } = useAgents()
 const hostApps = useHostApps()
 
+/** Search box: name, specialty and the backend label — the fields a row shows. */
+const query = ref('')
+const searching = computed(() => query.value.trim().length > 0)
+
 /** Display name of the app that provides an agent; falls back to the id when
  *  the app list has not loaded yet (or the app was removed). */
 function sourceAppName(id: string): string {
@@ -108,7 +123,7 @@ const agentList = computed(() =>
 )
 
 const installedTitle = computed(() =>
-  `${t('settings.items.agentInstalled')} · ${agents.value.length}`,
+  `${t('settings.items.agentInstalled')} · ${visibleAgents.value.length}`,
 )
 
 // Local mirror the draggable mutates in place. Synced from the server order so
@@ -117,6 +132,19 @@ const localAgents = ref([...agentList.value])
 watch(agentList, (val) => {
   localAgents.value = [...val]
 }, { deep: true })
+
+/** The rows the page shows: the search narrows the list, the local mirror
+ *  (which the draggable reorders) is only the unfiltered order. */
+const visibleAgents = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return localAgents.value
+  return localAgents.value.filter(a =>
+    (a.name || '').toLowerCase().includes(q)
+    || (a.specialty || '').toLowerCase().includes(q)
+    || (a.backend || '').toLowerCase().includes(q)
+    || (a.sourceApp ? sourceAppName(a.sourceApp).toLowerCase().includes(q) : false),
+  )
+})
 
 async function onDragEnd() {
   const ids = localAgents.value.map(a => a.id)
@@ -141,6 +169,10 @@ onMounted(() => {
   /* Shared page surface (see --panel-page-bg). */
   background: var(--panel-page-bg);
   min-height: 100%;
+}
+
+.settings-agents-index__search {
+  margin-bottom: var(--space-4);
 }
 
 /* Rows are transparent like every other in-card settings row: the card body
@@ -276,6 +308,27 @@ onMounted(() => {
   background: var(--bg-secondary, rgba(127, 127, 127, 0.12));
   color: var(--text-secondary);
   white-space: nowrap;
+}
+
+.settings-agents-index__disabled-badge {
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+  padding: 1px calc(5 * var(--dp));
+  border-radius: var(--radius-xs);
+  color: var(--color-yellow);
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 40%, transparent);
+  white-space: nowrap;
+}
+
+.settings-agents-index__row--disabled .settings-agents-index__name,
+.settings-agents-index__row--disabled .settings-agents-index__specialty {
+  color: var(--text-muted);
+}
+
+.settings-agents-index__row--disabled .settings-agents-index__icon {
+  opacity: var(--opacity-muted, 0.5);
 }
 
 .settings-agents-index__specialty {

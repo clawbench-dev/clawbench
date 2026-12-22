@@ -54,6 +54,29 @@ public class DeviceChannelTest {
     }
 
     @Test
+    public void automaticBridgeUrlCarriesLocalIdAndCapabilities() {
+        String url = DeviceChannel.buildDeviceWsUrl(
+                "https://box.example:20000/", "lid-1", "Pixel 7", "android-arm64", DeviceChannel.CAPABILITIES);
+        assertTrue(url.startsWith("wss://box.example:20000/api/connections/device/ws?"));
+        assertTrue(url.contains("local_id=lid-1"));
+        assertTrue(url.contains("platform=android-arm64"));
+        assertTrue(url.contains("name=Pixel+7"));
+        assertTrue(url.contains("capabilities=tcp_probe%2Clan_scan%2Cserial"));
+        // Android implements serial streams only (no tcp_stream).
+        assertFalse(url.contains("tcp_stream"));
+    }
+
+    @Test
+    public void localIdIsGeneratedOnceAndStable() {
+        Context ctx = RuntimeEnvironment.getApplication();
+        String id = DeviceChannel.localId(ctx);
+        assertNotNull(id);
+        assertFalse(id.isEmpty());
+        assertEquals(id, DeviceChannel.localId(ctx));
+        assertEquals(id, DeviceChannel.deviceId(ctx));
+    }
+
+    @Test
     public void pairRequiresCodeAndServer() {
         Context ctx = RuntimeEnvironment.getApplication();
         try {

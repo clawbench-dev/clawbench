@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"clawbench/internal/httpx"
@@ -186,11 +185,6 @@ const (
 	jsonRecordedHostKey = "recorded_host_key"
 )
 
-// sshAuditActor names who opened the connection. The terminal SSH connect is a
-// logged-in user action (no MCP tool exists for it, by design §8), so this is
-// always "user"; the helper exists so a future actor source has one place.
-func sshAuditActor(_ *http.Request) string { return "user" }
-
 // writeConnectFailure writes the "the dial failed" body the dialog renders:
 // `ok:false` plus the error code, the i18n key for it, and — when a saved
 // connection is involved — both host-key fingerprints.
@@ -217,12 +211,12 @@ func serveSavedConnect(w http.ResponseWriter, r *http.Request, mgr *terminal.Man
 		writeConnectionError(w, r, errCode, err)
 		return
 	}
-	// A device-exit connection may only dial a service registered on that
-	// device in the active project (design §10-3) — checked before anything is
-	// dialed, so an unregistered target never reaches the device.
+	// A mapping exit may only dial through an enabled bridge mapping — checked
+	// before anything is dialed, so a disabled/unknown mapping never reaches a
+	// bridge.
 	if viaCode, viaErr := validateVia(c, projectPath); viaErr != nil {
-		slog.Warn("terminal: ssh connect refused (device exit)",
-			slog.String("connection", c.ID), slog.String("via", c.Via),
+		slog.Warn("terminal: ssh connect refused (mapping exit)",
+			slog.String("connection", c.ID), slog.Int("via_mapping_local_port", c.ViaMappingLocalPort),
 			slog.String("errcode", viaCode), slog.String("error", viaErr.Error()))
 		writeConnectionError(w, r, viaCode, viaErr)
 		return
@@ -257,12 +251,9 @@ func serveSavedConnect(w http.ResponseWriter, r *http.Request, mgr *terminal.Man
 			slog.String("errcode", errCode),
 			slog.String("error", err.Error()),
 		)
-		// Audit the failure (who, where, result) — never the credential.
-		recordSSHAudit(projectPath, sshAuditActor(r), "ssh connect failed: "+errCode, false, c.Via, c.ViaServiceID)
 		writeConnectFailure(w, errCode, err, *seenFP, c.HostKey)
 		return
 	}
-	recordSSHAudit(projectPath, sshAuditActor(r), "ssh connect "+c.Host+":"+strconv.Itoa(c.Port), true, c.Via, c.ViaServiceID)
 	// First successful connect records the fingerprint (TOFU); a subsequent
 	// connect just refreshes last_connected_at.
 	if c.HostKey == "" && *seenFP != "" {
@@ -295,11 +286,9 @@ func serveAdHocConnect(w http.ResponseWriter, r *http.Request, mgr *terminal.Man
 			slog.String("errcode", errCode),
 			slog.String("error", err.Error()),
 		)
-		recordSSHAudit(projectPath, sshAuditActor(r), "ssh connect failed: "+errCode, false, "", "")
 		writeConnectFailure(w, errCode, err, "", "")
 		return
 	}
-	recordSSHAudit(projectPath, sshAuditActor(r), "ssh connect "+target.Host+":"+strconv.Itoa(target.Port), true, "", "")
 	// "Save as": a successful ad-hoc connect can be saved under the name the
 	// dialog supplied. Best effort — a save failure must not lose the session
 	// the user just opened; the response says whether it was saved.

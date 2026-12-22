@@ -163,19 +163,19 @@ describe('dock plugin runtime', () => {
     expect(isDockPluginAvailable('mail')).toBe(true)
   })
 
-  it('gates terminal/proxy on runtime capability', () => {
+  it('gates terminal on runtime capability and keeps proxy always available', () => {
     expect(isDockPluginAvailable('terminal')).toBe(true)
     mocks.terminalEnabled.value = false
     expect(isDockPluginAvailable('terminal')).toBe(false)
 
     expect(isDockPluginAvailable('proxy')).toBe(true)
+    // Port mapping stays: bridges and bridge mappings work without any tunnel
+    // (the tunnel-dependent pieces hide inside the panel instead).
     mocks.sshInfo.value = { enabled: false }
     mocks.transportH2.value = false
-    expect(isDockPluginAvailable('proxy')).toBe(false)
+    expect(isDockPluginAvailable('proxy')).toBe(true)
 
-    // An SSH answer that never arrived is NOT "SSH is off": the value never
-    // retries, so reading the failed request as disabled hid the tab for the
-    // rest of the session.
+    // An SSH answer that never arrived is not a reason to hide it either.
     mocks.sshInfoResolved.value = false
     mocks.sshInfo.value = null
     expect(isDockPluginAvailable('proxy')).toBe(true)

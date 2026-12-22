@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { defineComponent, ref } from 'vue'
+import { ref } from 'vue'
 import SettingsHarnessesIndex from '@/components/settings/SettingsHarnessesIndex.vue'
 
 const i18n = createI18n({
@@ -12,6 +12,8 @@ const i18n = createI18n({
       settings: {
         items: {
           harnessListTitle: '智能体运行框架',
+          harnessSearchPlaceholder: '搜索智能体运行框架…',
+          harnessSearchNoMatch: '没有匹配「{query}」的智能体运行框架',
           harnessDetected: '已扫描到',
           harnessNotDetected: '未找到 CLI',
           harnessAgentCount: '{count} 个专家在用',
@@ -27,8 +29,9 @@ const i18n = createI18n({
           harnessAddNameRequired: '请填写名称',
           harnessAddHint: '厂商自带的 AI 由扫描自动识别，不用在这里添加；这里填的是你自己的 ACP 启动命令。',
           harnessAddSuccess: '智能体运行框架已添加',
+          harnessAddSuccessWithAgent: '智能体运行框架已添加，并创建了默认专家「{name}」',
+          harnessRescanCreatedAgents: '已为新的智能体运行框架创建默认专家：{names}',
           harnessAddFailed: '添加失败',
-          harnessDragHandle: '拖动排序',
           agentInstall: '安装',
           agentReinstall: '重装/升级',
           agentReinstallHint: '重装或升级已安装的 CLI',
@@ -54,7 +57,6 @@ const mockHarnesses = ref<any[]>([])
 const mockLoadHarnesses = vi.fn()
 const mockRescanHarnesses = vi.fn()
 const mockCreateHarness = vi.fn()
-const mockReorderHarnesses = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@/composables/useHarnesses', () => ({
   useHarnesses: () => ({
@@ -64,7 +66,6 @@ vi.mock('@/composables/useHarnesses', () => ({
     createHarness: (...a: unknown[]) => mockCreateHarness(...a),
     patchHarness: vi.fn(),
     deleteHarness: vi.fn(),
-    reorderHarnesses: (...a: unknown[]) => mockReorderHarnesses(...a),
     refreshHarnessModels: vi.fn(),
   }),
 }))
@@ -78,23 +79,28 @@ vi.mock('@/composables/useBackendCatalog', () => ({
   }),
 }))
 
+const mockToastShow = vi.fn()
 vi.mock('@/composables/useToast', () => ({
-  useToast: () => ({ show: vi.fn() }),
+  useToast: () => ({ show: (...a: unknown[]) => mockToastShow(...a) }),
 }))
 
-vi.mock('vue-draggable-plus', () => ({
-  VueDraggable: defineComponent({
-    name: 'VueDraggable',
-    props: ['modelValue', 'handle'],
-    emits: ['update:modelValue', 'end'],
-    template: `<div class="vdp-stub"><slot /></div>`,
+// 环境变量那一行读/写服务端配置（shell_env.inherit）。
+const mockSetServerValue = vi.fn().mockResolvedValue({ needsRestart: false, changedColdFields: [], warnings: [] })
+vi.mock('@/composables/useSettingsConfig', () => ({
+  useSettingsConfig: () => ({
+    getServerValueWithDefault: (key: string) => (key === 'shell_env.inherit' ? true : undefined),
+    setServerValue: (...a: unknown[]) => mockSetServerValue(...a),
   }),
 }))
 
-vi.mock('lucide-vue-next', () => ({
-  GripVertical: { name: 'GripVertical', template: '<span class="icon-grip" />' },
+// The page now also renders SettingsItem for the environment switch, which
+// pulls its own icon set: spread the real module so only the rows this suite
+// asserts on are replaced.
+vi.mock('lucide-vue-next', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
   Plus: { name: 'Plus', template: '<span class="icon-plus" />' },
   RefreshCw: { name: 'RefreshCw', template: '<span class="icon-refresh" />' },
+  Search: { name: 'Search', template: '<span class="icon-search" />' },
   X: { name: 'X', template: '<span class="icon-x" />' },
 }))
 
@@ -124,13 +130,70 @@ describe('SettingsHarnessesIndex', () => {
     mockHarnesses.value = []
     mockCatalog.value = []
     mockLoadHarnesses.mockReset().mockResolvedValue(undefined)
-    mockRescanHarnesses.mockReset().mockResolvedValue(undefined)
+    mockRescanHarnesses.mockReset().mockResolvedValue([])
+    mockToastShow.mockReset()
     mockCreateHarness.mockReset()
-    mockReorderHarnesses.mockReset().mockResolvedValue(undefined)
   })
 
   afterEach(() => {
     vi.clearAllMocks()
+  })
+
+  describe('search', () => {
+    it('narrows the harness rows by name and vendor label', async () => {
+      mockHarnesses.value = [
+        { id: 'h1', vendor: 'claude', name: 'Claude Code', detected: true, agentCount: 1 },
+        { id: 'h2', vendor: 'codex', name: 'Codex CLI', detected: true, agentCount: 2 },
+      ]
+      mockCatalog.value = []
+      const wrapper = mountIndex()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'codex'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-harnesses-index__row').map(r => r.attributes('data-harness'))).toEqual(['h2'])
+    })
+
+    it('shows a no-match message when nothing matches', async () => {
+      mockHarnesses.value = [
+        { id: 'h1', vendor: 'claude', name: 'Claude Code', detected: true, agentCount: 1 },
+      ]
+      mockCatalog.value = []
+      const wrapper = mountIndex()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'zzz'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-harnesses-index__row')).toHaveLength(0)
+      expect(wrapper.find('.settings-harnesses-index__empty').text()).toContain('没有匹配「zzz」的智能体运行框架')
+    })
+
+    it('narrows the installable card too', async () => {
+      mockHarnesses.value = []
+      mockCatalog.value = [
+        { id: 'claude', name: 'Claude', specialty: 'Claude CLI', install_cmd: 'npm i -g claude' },
+        { id: 'codex', name: 'Codex', specialty: 'Codex CLI', install_cmd: 'npm i -g codex' },
+      ]
+      const wrapper = mountIndex()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'codex'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-harnesses-index__install-row').map(r => r.attributes('data-backend'))).toEqual(['codex'])
+    })
+
+    it('hides the installable card entirely when nothing matches', async () => {
+      mockHarnesses.value = []
+      mockCatalog.value = [
+        { id: 'claude', name: 'Claude', specialty: 'Claude CLI', install_cmd: 'npm i -g claude' },
+      ]
+      const wrapper = mountIndex()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'zzz'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-harnesses-index__install-row')).toHaveLength(0)
+    })
   })
 
   it('loads the harness list on mount', () => {
@@ -145,8 +208,8 @@ describe('SettingsHarnessesIndex', () => {
 
   it('renders one row per harness instance, with the agent count', () => {
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 2, sortOrder: 0 },
-      { id: 'codebuddy', vendor: 'codebuddy', name: 'CodeBuddy', detected: true, agentCount: 1, sortOrder: 1 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 2 },
+      { id: 'codebuddy', vendor: 'codebuddy', name: 'CodeBuddy', detected: true, agentCount: 1 },
     ]
     const wrapper = mountIndex()
 
@@ -161,7 +224,7 @@ describe('SettingsHarnessesIndex', () => {
   // and must not leak as the vendor name in the list.
   it('labels a hand-added harness as 自定义 ACP rather than custom-acp', () => {
     mockHarnesses.value = [
-      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -172,7 +235,7 @@ describe('SettingsHarnessesIndex', () => {
 
   it('marks an undetected harness and disables its create-agent button', () => {
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -185,7 +248,7 @@ describe('SettingsHarnessesIndex', () => {
 
   it('emits createAgent with the harness id from the row button', async () => {
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -195,7 +258,7 @@ describe('SettingsHarnessesIndex', () => {
 
   it('emits open with the harness id when the row body is clicked', async () => {
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -208,6 +271,19 @@ describe('SettingsHarnessesIndex', () => {
     await wrapper.find('[data-action="harness-rescan"]').trigger('click')
     await flushPromises()
     expect(mockRescanHarnesses).toHaveBeenCalled()
+  })
+
+  // A scan that inserted a new harness also created its default agent: the
+  // toast names the agent so the user knows where the new expert came from.
+  it('names the default agent created by a rescan', async () => {
+    mockRescanHarnesses.mockResolvedValue([{ id: 'agent-1', name: 'Claude Code' }])
+    const wrapper = mountIndex()
+    await wrapper.find('[data-action="harness-rescan"]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).toHaveBeenCalledWith(
+      '已为新的智能体运行框架创建默认专家：Claude Code',
+      expect.anything(),
+    )
   })
 
   // A hand-added harness is a command of your own: no vendor picker (the scan
@@ -228,6 +304,25 @@ describe('SettingsHarnessesIndex', () => {
       name: 'My Agent',
       acp_command: 'my-agent acp',
     })
+  })
+
+  it('names the default agent created with a hand-added harness', async () => {
+    mockCreateHarness.mockResolvedValue({
+      harness: { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent' },
+      agent: { id: 'agent-1', name: 'My Agent' },
+    })
+    const wrapper = mountIndex()
+
+    await wrapper.find('[data-action="harness-add"]').trigger('click')
+    await wrapper.find('[data-field="name"]').setValue('My Agent')
+    await wrapper.find('[data-field="command"]').setValue('my-agent acp')
+    await wrapper.find('[data-action="harness-add-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(mockToastShow).toHaveBeenCalledWith(
+      '智能体运行框架已添加，并创建了默认专家「My Agent」',
+      expect.anything(),
+    )
   })
 
   it('refuses to add without a name', async () => {
@@ -263,7 +358,7 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'builtin', name: 'ClawBench Agent', specialty: '', default_cmd: '' },
     ]
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -277,7 +372,7 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
     ]
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -290,8 +385,8 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'kimi', name: 'Kimi', specialty: 'Chat', default_cmd: 'kimi', install_cmd: 'npm i -g kimi' },
     ]
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
-      { id: 'kimi', vendor: 'kimi', name: 'Kimi', detected: false, agentCount: 0, sortOrder: 1 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
+      { id: 'kimi', vendor: 'kimi', name: 'Kimi', detected: false, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -304,7 +399,7 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
     ]
     mockHarnesses.value = [
-      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
@@ -316,11 +411,40 @@ describe('SettingsHarnessesIndex', () => {
       { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
     ]
     mockHarnesses.value = [
-      { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0, sortOrder: 0 },
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
     await wrapper.find('[data-install-harness="claude"]').trigger('click')
     expect(wrapper.find('.mock-install-dialog').attributes('data-backend')).toBe('claude')
+  })
+
+  describe('智能体运行框架的环境变量', () => {
+    it('shows the global shell_env.inherit switch in a card at the bottom', async () => {
+      const wrapper = mountIndex()
+      await flushPromises()
+      expect(wrapper.find('[data-settings-key="shell_env.inherit"]').exists()).toBe(true)
+      // 卡片排在最后：列表、可安装、操作按钮之后。
+      const cards = wrapper.findAll('.settings-card')
+      expect(cards[cards.length - 1].find('[data-settings-key="shell_env.inherit"]').exists()).toBe(true)
+    })
+
+    it('writes the value back through the server config', async () => {
+      const wrapper = mountIndex()
+      await flushPromises()
+      const row = wrapper.find('[data-settings-key="shell_env.inherit"]')
+      await row.find('input[type="checkbox"]').setValue(false)
+      await flushPromises()
+      expect(mockSetServerValue).toHaveBeenCalledWith('shell_env.inherit', false)
+    })
+
+    it('hides the card when a search filter matches no env row', async () => {
+      const wrapper = mount(SettingsHarnessesIndex, {
+        props: { searchKeys: ['other.key'], searchQuery: 'zzz' },
+        global: { plugins: [i18n], stubs: { teleport: true } },
+      })
+      await flushPromises()
+      expect(wrapper.find('[data-settings-key="shell_env.inherit"]').exists()).toBe(false)
+    })
   })
 })

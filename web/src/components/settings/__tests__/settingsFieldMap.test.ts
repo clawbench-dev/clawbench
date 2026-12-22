@@ -430,7 +430,7 @@ describe('settingsFieldMap', () => {
 
   it('categoryItems covers all expected categories', () => {
     const expectedCategories = [
-      'appearance', 'agents', 'project', 'files', 'fileView', 'chat', 'debug', 'security', 'about',
+      'appearance', 'agents', 'project', 'files', 'fileView', 'chat', 'security', 'about',
       'notification', 'notifications',
       'terminal', 'tts', 'tts_engine', 'rag', 'kb', 'portForward',
     ]

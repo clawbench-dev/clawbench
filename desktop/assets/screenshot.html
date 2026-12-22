@@ -325,17 +325,27 @@
         pointer-events: none;
         transform: translate(-50%, -50%);
       }
+      /* A small cross at the exact pointer spot inside the circle: the circle
+         alone only shows the size, not where the centre is. Two bars, each
+         white with a dark rim, stay readable on any background. */
+      #brushCursor::before,
       #brushCursor::after {
         content: '';
         position: absolute;
         left: 50%;
         top: 50%;
-        width: 2px;
-        height: 2px;
-        margin: -1px 0 0 -1px;
-        border-radius: 50%;
         background: #fff;
         box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65);
+      }
+      #brushCursor::before {
+        width: 9px;
+        height: 1px;
+        margin: -1px 0 0 -5px;
+      }
+      #brushCursor::after {
+        width: 1px;
+        height: 9px;
+        margin: -5px 0 0 -1px;
       }
       #widthHud {
         position: fixed;
@@ -2110,10 +2120,11 @@
             if (target === textInput) return
             e.preventDefault()
             const at = { x: clamp(e.clientX, 0, window.innerWidth), y: clamp(e.clientY, 0, window.innerHeight) }
-            // Only the pointer tool changes an element with the wheel: with a
-            // drawing tool the wheel is the brush size, even when the pointer
-            // happens to rest on something already drawn.
-            const picked = tool === 'select' && sel ? annotations[selectedIndex] : null
+            // The pick is the user's statement of what they are working on:
+            // whatever tool is active, the wheel changes that element. (A
+            // drawing tool only means the wheel is the brush when nothing is
+            // picked and the pointer is not resting on an element.)
+            const picked = sel ? annotations[selectedIndex] : null
             const hit = tool === 'select' && sel && inside(at) ? annotationAt(at) : null
             const targetEl = picked || (hit ? hit.a : null)
             if (targetEl) {

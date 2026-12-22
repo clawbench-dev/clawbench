@@ -69,7 +69,7 @@ describe('mergeDockOrder', () => {
     // (`dockTab: false`), so it is not part of the order's vocabulary.
     const stored: DockTabId[] = [
       'settings', 'browse', 'view', 'history', 'forge', 'browser', 'tasks', 'workflow', 'terminal',
-      'stats', 'mail', 'kb', 'selfimprove', 'live', 'share', 'proxy', 'connections', 'notifications',
+      'stats', 'mail', 'kb', 'selfimprove', 'live', 'share', 'proxy', 'notifications',
     ]
     expect(mergeDockOrder(stored)).toEqual(stored)
   })
@@ -85,8 +85,7 @@ describe('mergeDockOrder', () => {
     // (between forge and tasks) instead of being appended at the end.
     const merged = mergeDockOrder(legacy)
     expect(merged.slice(0, 3)).toEqual(['browse', 'view', 'history'])
-    expect(merged.at(-4)).toBe('proxy')
-    expect(merged.at(-3)).toBe('connections')
+    expect(merged.at(-3)).toBe('proxy')
     expect(merged.at(-2)).toBe('notifications')
     expect(merged.at(-1)).toBe('settings')
     // The nine movable ids keep their slots but take the stored sequence.
@@ -228,12 +227,10 @@ describe('registry integrity', () => {
     expect(DOCK_TAB_BY_ID.get('history')?.settingsCategory).toBe('gitHistory')
   })
 
-  it('only the settings tab itself, the browser tab and connections have no settings page', () => {
+  it('only the settings tab itself and the browser tab have no settings page', () => {
     // 浏览器页签没有自己的设置页：它的唯一设置是总开关，那在「功能编排」里
     // （`feature: 'browser.enabled'`），和 PDF 译文、WebDAV 同一套做法。
-    // 设备与服务页签也没有设置页：它的内容全部来自 /api/connections/*，
-    // 没有可配置项（连接器配对、设备管理都在页签里）。
     const withoutPage = DOCK_TABS.filter((t) => !t.settingsCategory).map((t) => t.id)
-    expect(withoutPage.sort()).toEqual(['browser', 'connections', 'settings'])
+    expect(withoutPage.sort()).toEqual(['browser', 'settings'])
   })
 })

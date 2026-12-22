@@ -77,10 +77,10 @@ func TestHarness_SeveralInstancesPerVendor(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	resetHarnessGlobals(t)
 
-	require.NoError(t, SaveHarness(db, &Harness{ID: "claude", Vendor: "claude", Name: "Claude", SortOrder: 0}))
+	require.NoError(t, SaveHarness(db, &Harness{ID: "claude", Vendor: "claude", Name: "Claude"}))
 	require.NoError(t, SaveHarness(db, &Harness{
 		ID: "claude-abc12345", Vendor: "claude", Name: "Claude (work)",
-		AcpCommand: "claude --acp --profile work", SortOrder: 1,
+		AcpCommand: "claude --acp --profile work",
 	}))
 
 	require.NoError(t, LoadHarnessesIntoMemoryFromDB(db))
@@ -88,7 +88,7 @@ func TestHarness_SeveralInstancesPerVendor(t *testing.T) {
 
 	def := DefaultHarnessForVendor("claude")
 	require.NotNil(t, def)
-	assert.Equal(t, "claude", def.ID, "the scanned default (lowest sort_order) is the vendor default")
+	assert.Equal(t, "claude", def.ID, "the scanned default (lowest id) is the vendor default")
 
 	// Each instance keeps its own command.
 	assert.Equal(t, "claude --acp --profile work", GetHarness("claude-abc12345").AcpCommand)

@@ -200,10 +200,10 @@ func (m *Manager) StartSSHSession(projectPath string, target SSHTarget, cols, ro
 	return sid, "", nil
 }
 
-// StartSerialSession opens a serial port on a device and registers it as a
-// terminal session (design §5 A: a serial port is shown in an ordinary terminal
-// tab). The open happens here so a failure (device offline, no serial
-// capability, port busy) is reported to the caller before any tab exists.
+// StartSerialSession connects to a serial mapping's loopback port and registers
+// it as a terminal session (design §2.4/§5: a serial line is shown in an
+// ordinary terminal tab). The dial happens here so a failure (mapping disabled,
+// bridge offline, port busy) is reported to the caller before any tab exists.
 //
 // errCode is one of the ErrCodeSerial* constants.
 func (m *Manager) StartSerialSession(projectPath string, target SerialTarget) (sessionID string, errCode string, err error) {
@@ -246,8 +246,7 @@ func (m *Manager) StartSerialSession(projectPath string, target SerialTarget) (s
 		"terminal: new serial session created",
 		slog.String("session", sid),
 		slog.String("project", projectPath),
-		slog.String("device", target.DeviceID),
-		slog.String("service", target.ServiceID),
+		slog.Int("local_port", target.LocalPort),
 	)
 	return sid, "", nil
 }

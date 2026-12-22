@@ -46,11 +46,13 @@
         <label class="ask-note-field">
           <span class="ask-note-label">{{ t('tool.askUser.supplementary') }}</span>
           <textarea
+            :ref="(el) => setNoteRef(qi, el)"
             v-model="notes[qi]"
             class="ask-note"
             rows="1"
             :disabled="!answerable"
             :placeholder="t('tool.askUser.supplementaryPlaceholder')"
+            @input="onNoteInput($event)"
           />
         </label>
       </div>
@@ -89,7 +91,7 @@
  * framed card with a tinted title strip, an accented question header, radio /
  * checkbox option rows and a labelled supplementary field.
  */
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CheckCircle2, MessageSquarePlus } from 'lucide-vue-next'
 import { isMacDesktopUA } from '@/composables/usePlatformDetect'
@@ -169,12 +171,44 @@ const selected = reactive<Record<number, string[]>>({})
 const notes = reactive<Record<number, string>>({})
 const cardRef = ref<HTMLElement | null>(null)
 
+/** Note fields by question index, so each can be grown to fit its content. */
+const noteEls = new Map<number, HTMLTextAreaElement>()
+function setNoteRef(qi: number, el: unknown): void {
+  if (el) noteEls.set(qi, el as HTMLTextAreaElement)
+  else noteEls.delete(qi)
+}
+
+/**
+ * Grow the note field to its content. The 4-line ceiling is the field's CSS
+ * max-height (kept there so it can't drift from the padding/line-height), and
+ * overflow-y: auto takes over past it. The field has no manual resize handle,
+ * so its height always comes from the text.
+ * Height is written in border-box terms, matching the field's box-sizing.
+ */
+function autoGrowNote(el: HTMLTextAreaElement | null | undefined): void {
+  if (!el) return
+  el.style.height = 'auto'
+  // scrollHeight is 0 when there is no layout (detached / jsdom): nothing to
+  // measure, so leave the CSS one-line floor in place instead of writing 0px.
+  if (!el.scrollHeight) return
+  const cs = getComputedStyle(el)
+  const border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0)
+  el.style.height = `${el.scrollHeight + border}px`
+}
+
+function onNoteInput(e: Event): void {
+  autoGrowNote(e.target as HTMLTextAreaElement | null)
+}
+
 // Seed the local state from whatever answers the card already carries.
 questions.value.forEach((q, i) => {
   const a = initialAnswers.value[q.id]
   selected[i] = a ? [...(a.selected || [])] : []
   notes[i] = a?.custom || ''
 })
+
+// A note seeded from a recorded answer may already be several lines long.
+onMounted(() => nextTick(() => noteEls.forEach((el) => autoGrowNote(el))))
 
 const ready = computed(() =>
   questions.value.every((_, i) => (selected[i]?.length || 0) > 0 || (notes[i] || '').trim() !== ''),
@@ -464,9 +498,13 @@ defineExpose({ submit })
   /* Integer line box, matching the other single-line controls: a unitless
      ratio rounds differently per line in WebView. */
   line-height: var(--input-line-height, 18px);
-  min-height: calc(var(--input-line-height, 18px) + var(--ask-note-pad-y) * 2);
+  min-height: calc(var(--input-line-height, 18px) + var(--ask-note-pad-y) * 2 + 2px);
+  /* The field grows with its content (AskCard's autoGrowNote) up to four lines
+     and scrolls past that — no manual drag handle. */
+  max-height: calc(var(--input-line-height, 18px) * 4 + var(--ask-note-pad-y) * 2 + 2px);
+  overflow-y: auto;
   outline: none;
-  resize: vertical;
+  resize: none;
   transition: border-color var(--duration-base);
 }
 

@@ -40,6 +40,12 @@ import { shouldUseFramelessWindow } from './windowChrome'
 import { registerFloatingIpc, updateFloatingColors } from './floating'
 import { getCloseAction, setCloseAction } from './closeFlow'
 import { registerAnnotateIpc } from './annotateOverlay'
+import {
+  consumePendingOriginState,
+  originOf,
+  shouldTransferOriginState,
+  stringEntries,
+} from './originState'
 
 /**
  * Whether an IPC sender is allowed to read the system clipboard.
@@ -74,6 +80,35 @@ function isTrustedClipboardSender(frame: Electron.WebFrameMain | null): boolean 
   return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '::1'
 }
 
+/**
+ * Snapshot the outgoing page's localStorage when the shell is about to move
+ * the window to a different origin on the same host (http → https).
+ *
+ * Chromium keys localStorage by origin, so without this the new address starts
+ * empty and every per-device preference — theme, wallpaper, fonts, dock layout,
+ * the dismissed welcome panel — looks reset. The preload claims the snapshot at
+ * document start of the new origin (see `native:take-origin-state`).
+ *
+ * Best-effort: a page that is not ready, or a failed script, only means the new
+ * origin starts empty, exactly as it did before.
+ */
+async function captureOriginState(win: Electron.BrowserWindow | null, target: string): Promise<void> {
+  try {
+    const wc = win && !win.isDestroyed() ? win.webContents : null
+    if (!wc || wc.isDestroyed()) return
+    const from = wc.getURL()
+    if (!shouldTransferOriginState(from, target)) return
+    const raw: unknown = await wc.executeJavaScript(
+      'JSON.stringify(Object.fromEntries(Object.entries(localStorage)))',
+    )
+    const data = stringEntries(typeof raw === 'string' ? JSON.parse(raw) : raw)
+    if (Object.keys(data).length === 0) return
+    getStore().set('pendingOriginState', { origin: originOf(target), data })
+  } catch (err) {
+    record('W', 'OriginState', `capture failed: ${(err as Error).message}`)
+  }
+}
+
 export function registerBridge(): void {
   initStore()
   // Remote control IPC lives with the bridge because it is the same surface:
@@ -92,7 +127,8 @@ export function registerBridge(): void {
   // exists, so the first connect already uses the user's choice rather than the
   // SSH default.
   initTransportPreference()
-  // Connection manager: reconnect this desktop as a device if it was paired.
+  // Connection manager: open this desktop's automatic bridge channel (the
+  // login session cookie registers it once the user is signed in).
   initDeviceChannel()
 
   ipcMain.on('native:get-language', (e) => {
@@ -165,6 +201,23 @@ export function registerBridge(): void {
     }
   })
   ipcMain.handle('native:set-ssh-password', (_e, p: string) => savePassword(p))
+
+  // The preload claims the origin-state snapshot at document start: the shell
+  // captured localStorage from the old origin before a scheme change, and the
+  // new origin would otherwise look like a fresh install (theme, dock layout,
+  // the dismissed welcome panel all reset). See originState.ts.
+  ipcMain.on('native:take-origin-state', (e, originArg: unknown) => {
+    try {
+      const pending = getStore().get('pendingOriginState')
+      const origin = typeof originArg === 'string' && originArg ? originArg : originOf(e.sender.getURL())
+      const { data, rest } = consumePendingOriginState(pending, origin)
+      if (rest !== pending) getStore().set('pendingOriginState', rest)
+      e.returnValue = JSON.stringify(data ?? {})
+    } catch {
+      e.returnValue = '{}'
+    }
+  })
+
   ipcMain.handle('native:connect-to-server', async (_e, url: string, password: string) => {
     // Coming back to the built-in server after it stopped: start it here rather
     // than answering with a dead row. The port may have moved since the row was
@@ -211,6 +264,10 @@ export function registerBridge(): void {
     // UI. The URL is persisted above, so restarting now lands on this server
     // and the next process promotes it — at most once per server.
     if (needsSecureContextRelaunch(target)) {
+      // Capture before the relaunch: the page that is about to be replaced is
+      // the only place the old origin's localStorage can be read from, and the
+      // relaunched process must still find the snapshot waiting in the store.
+      await captureOriginState(getMainWindow(), target)
       record('I', 'SecureContext', `relaunching for ${target}`)
       app.relaunch()
       app.exit(0)
@@ -218,6 +275,7 @@ export function registerBridge(): void {
     }
     const w = getMainWindow()
     if (w) {
+      await captureOriginState(w, target)
       // Raise the native loading overlay BEFORE navigating: the login page is
       // torn down by loadURL, and the server page renders nothing until its own
       // initialization resolves, so without this the window is blank for the
@@ -237,10 +295,13 @@ export function registerBridge(): void {
   // an unreachable copy of the same machine forever). Rewriting in place also
   // carries the display name and the stored credential along, since those are
   // keyed by URL.
-  ipcMain.handle('native:switch-server-url', (_e, url: string) => {
+  ipcMain.handle('native:switch-server-url', async (_e, url: string) => {
     if (typeof url !== 'string' || !url) return
     const previous = getStore().get('serverUrl')
     if (previous === url) return
+    // Capture BEFORE the navigation: the outgoing page is the only place the
+    // old origin's localStorage can still be read.
+    await captureOriginState(getMainWindow(), url)
     getStore().set('serverUrl', url)
     onDeviceServerChanged(url)
 
@@ -316,8 +377,9 @@ export function registerBridge(): void {
   // 局域网扫描（端口映射面板）：列网卡与探测都在主进程——渲染进程发不出裸 TCP。
   ipcMain.handle('native:list-lan-interfaces', () => listLanInterfaces())
   ipcMain.handle('native:scan-lan', (_e, cidr: unknown) => scanLan(typeof cidr === 'string' ? cidr : ''))
-  // Connection manager device identity: pair with a one-time code, read status,
-  // unpair. The credential never crosses to the renderer.
+  // Connection manager device identity: the desktop is a bridge automatically
+  // (login session + stable local_id). These IPC channels stay for the web
+  // wrapper's shape: pair is a no-op returning the local id, status reports it.
   ipcMain.handle('native:device-pair', (_e, code: unknown, name: unknown) =>
     pairDevice(typeof code === 'string' ? code : '', typeof name === 'string' ? name : ''))
   ipcMain.handle('native:device-status', () => deviceStatus())

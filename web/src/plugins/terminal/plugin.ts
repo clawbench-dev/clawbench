@@ -44,10 +44,12 @@ export default {
       requestedCwd: extras.terminal.requestedCwd,
       platformUnsupported: extras.terminal.platformUnsupported,
       pendingCommand: extras.terminal.pendingCommand,
+      pendingSerial: extras.terminal.pendingSerial,
     }),
     on: (_host, extras) => ({
       'cwd-handled': extras.terminal.clearCwd,
       'command-handled': extras.terminal.clearCommand,
+      'serial-handled': extras.terminal.clearSerial,
     }),
   },
 } satisfies DockPlugin

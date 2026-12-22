@@ -30,6 +30,8 @@ const i18n = createI18n({
           harnessModelCountValue: '{count} 个',
           harnessRefreshModels: '刷新模型',
           harnessNoAgents: '还没有专家用它',
+          harnessAgentSearchPlaceholder: '搜索专家名称…',
+          harnessAgentSearchNoMatch: '没有匹配「{query}」的专家',
           harnessNotFound: '这个智能体运行框架已经不在了',
           harnessDelete: '删除',
           harnessDeleteInUse: '还有专家在用它',
@@ -57,7 +59,6 @@ vi.mock('@/composables/useHarnesses', () => ({
     createHarness: vi.fn(),
     patchHarness: (...a: unknown[]) => mockPatchHarness(...a),
     deleteHarness: (...a: unknown[]) => mockDeleteHarness(...a),
-    reorderHarnesses: vi.fn(),
     refreshHarnessModels: (...a: unknown[]) => mockRefreshModels(...a),
   }),
 }))
@@ -125,6 +126,37 @@ describe('HarnessDetailPage', () => {
     const row = wrapper.find('.harness-detail__identity-row')
     expect(row.exists()).toBe(true)
     expect(row.find('.agent-icon-initial, .agent-icon-svg, .agent-icon-img').exists()).toBe(true)
+  })
+
+  describe('agent list search', () => {
+    it('narrows the agent rows by name', async () => {
+      mockAgents.value.push({ id: 'a3', name: 'Agent Three', harnessId: 'claude' })
+      try {
+        const wrapper = mountPage()
+        const vm = wrapper.vm as any
+        vm.$.setupState.agentQuery = 'three'
+        await wrapper.vm.$nextTick()
+        expect(wrapper.findAll('.harness-detail__agent-row').map(r => r.attributes('data-agent'))).toEqual(['a3'])
+      } finally {
+        mockAgents.value.pop()
+      }
+    })
+
+    it('shows a no-match message when nothing matches', async () => {
+      const wrapper = mountPage()
+      const vm = wrapper.vm as any
+      vm.$.setupState.agentQuery = 'zzz'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.harness-detail__agent-row')).toHaveLength(0)
+      expect(wrapper.find('.harness-detail__empty').text()).toContain('没有匹配「zzz」的专家')
+    })
+
+    it('hides the search box when no agent uses the harness', () => {
+      mockAgents.value = []
+      const wrapper = mountPage()
+      expect(wrapper.find('.harness-detail__search').exists()).toBe(false)
+      expect(wrapper.find('.harness-detail__empty').text()).toContain('还没有专家用它')
+    })
   })
 
   it('opens an agent from the list', async () => {

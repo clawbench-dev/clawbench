@@ -519,6 +519,8 @@ import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFea
 import { ensureSkillsLoaded, skillMenuRows } from '@/composables/useSkillsState'
 import { useSelfImprove, summarizeSession, setSelfImproveProjectRoot } from '@/plugins/selfimprove/store'
 import { useChatContext } from '@/composables/useChatContext'
+import { appLog } from '@/utils/appLog'
+import { getNative } from '@/utils/clawbenchNative'
 import { setChatDraft, getChatDraft, hasChatDraft, deleteChatDraft } from '@/utils/chatDraftStore.ts'
 import { exceedsPasteLimit, pastedTextToFile } from '@/utils/pasteToAttach.ts'
 import { useCompletionMenu } from '@/composables/useCompletionMenu'
@@ -2486,6 +2488,21 @@ function onPaste(e) {
   }
 
   if (files.length > 0) {
+    // Android: a clipboard image is a content:// URI, and the WebView paste
+    // hands us a zero-byte File it cannot read — uploading that saves an empty
+    // file and the image never loads. Pull the real bytes through the native
+    // bridge instead (readClipboardImage returns base64 PNG or '').
+    const allEmpty = files.every((f) => f.size === 0)
+    const native = getNative()
+    if (allEmpty && native?.readClipboardImage) {
+      lastPasteTimestamp = now
+      if (e.cancelable) e.preventDefault()
+      if (typeof e.stopPropagation === 'function') e.stopPropagation()
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+      void pasteNativeClipboardImage(native, now)
+      return
+    }
+
     lastPasteTimestamp = now
     if (e.cancelable) e.preventDefault()
     if (typeof e.stopPropagation === 'function') e.stopPropagation()
@@ -2572,6 +2589,42 @@ function dataUrlToFile(dataUrl, filename) {
 
 let lastPasteTimestamp = 0
 let pasteUploadGeneration = 0
+
+/** base64 (no data-URI prefix) → image File for the upload path. */
+function base64ImageToFile(base64, name) {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return new File([bytes], name, { type: 'image/png' })
+}
+
+/**
+ * Android clipboard image: the paste event only gave us an empty File, so ask
+ * the native bridge for the real bytes (base64 PNG) and upload those.
+ */
+async function pasteNativeClipboardImage(native, now) {
+  const generation = ++pasteUploadGeneration
+  clearTimeout(pasteOverlayTimer)
+  isPasteOver.value = true
+  try {
+    const base64 = await native.readClipboardImage()
+    if (!base64) {
+      toast.show(t('upload.unknownError'), { icon: 'warning', type: 'error' })
+      return
+    }
+    const file = base64ImageToFile(base64, `clipboard_${now}.png`)
+    await uploadAndAttach([file])
+  } catch (err) {
+    appLog.w('ChatInputBar', 'native clipboard image paste failed', err)
+    toast.show(t('upload.unknownError'), { icon: 'warning', type: 'error' })
+  } finally {
+    if (generation === pasteUploadGeneration) {
+      pasteOverlayTimer = setTimeout(() => {
+        isPasteOver.value = false
+      }, 200)
+    }
+  }
+}
 
 function dedupePasteFiles(files) {
   const seen = new Set()
@@ -3147,14 +3200,16 @@ defineExpose({
    accented control on the row. The session-list pill stays neutral (text colour
    on a text-primary tint) so the pair reads as "one primary, one secondary".
 
-   Coarse pointers (phones/tablets): the label drops and the pill squares off —
-   a phone row has neither hover nor room for words. The tap target grows by
-   growing the pill itself (padding), NOT with a pseudo-element:
-   `.has-unread::after` (dot) and `.has-running::before` (sweep) already own
-   both pseudo-elements on the session pill. */
+   Coarse pointers (phones/tablets): the label drops — a phone row has neither
+   hover nor room for words. The tap target grows by growing the button itself
+   (padding), NOT with a pseudo-element: `.has-unread::after` (dot) and
+   `.has-running::before` (sweep) already own both pseudo-elements on the
+   session pill. The shape is the same rounded rectangle as desktop. */
 .chat-primary-pill {
   font-weight: var(--font-weight-semibold);
-  border-radius: var(--radius-full);
+  /* Rounded rectangle on both input types (same shape on desktop and phone);
+     a pill read as a different control from the square icon buttons beside it. */
+  border-radius: var(--radius-sm);
   padding: calc(5 * var(--dp)) var(--space-5);
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
   color: var(--text-primary);
@@ -3179,15 +3234,15 @@ defineExpose({
   background: color-mix(in srgb, var(--accent-color) 22%, transparent);
 }
 @media (pointer: coarse) {
-  /* Phone / tablet: the label drops, but the pill KEEPS the row's height.
+  /* Phone / tablet: the label drops, but the button KEEPS the row's height.
      An earlier version squared these into 34dp tap targets — that grew the
      whole composer row from 30dp to 42dp and pushed the input down, which
      read as "the input bar got taller" rather than "the buttons got bigger".
      The recognisable half is the fill (accent vs neutral), not the size, so
-     the geometry stays exactly as it was. */
+     the geometry stays exactly as it was. The radius is the same rounded
+     rectangle as desktop — declared once on the base rule, not overridden. */
   .chat-primary-pill {
     padding: calc(5 * var(--dp)) var(--space-4);
-    border-radius: var(--radius-sm);
   }
   .chat-primary-pill-label {
     display: none;

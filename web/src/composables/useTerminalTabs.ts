@@ -244,7 +244,10 @@ export function useTerminalTabs(
         if (status.sessionId) tab.sessionId = status.sessionId
         if (status.cwd) {
           tab.cwd = status.cwd
-          tab.title = cwdToTitle(status.cwd)
+          // Only a local shell's title follows its cwd; SSH/serial tabs were
+          // seeded with a meaningful title (host / mapping name) and the
+          // status cwd is just the backend process's directory.
+          if (kind === 'local') tab.title = cwdToTitle(status.cwd)
         }
         // Auto-execute the configured quick command on every connect/reconnect.
         // The backend sends one 'status' message per Connect(), so firing here

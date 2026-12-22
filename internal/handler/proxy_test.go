@@ -116,12 +116,15 @@ func TestRegisterPort_InvalidPort(t *testing.T) {
 	defer teardown()
 
 	tests := []struct {
-		name string
-		port int
+		name   string
+		port   int
+		status int
 	}{
-		{"zero", 0},
-		{"negative", -1},
-		{"too large", 70000},
+		// Zero is passed through to the registry (a serial mapping has no TCP
+		// port); without the serial protocol the registry rejects it.
+		{"zero", 0, http.StatusForbidden},
+		{"negative", -1, http.StatusBadRequest},
+		{"too large", 70000, http.StatusBadRequest},
 	}
 
 	for _, tt := range tests {
@@ -131,7 +134,7 @@ func TestRegisterPort_InvalidPort(t *testing.T) {
 				"name": "",
 			})
 			w := callHandler(ServeProxyPortAction, req)
-			assertStatus(t, w, http.StatusBadRequest)
+			assertStatus(t, w, tt.status)
 		})
 	}
 }
@@ -154,7 +157,10 @@ func TestRegisterPort_Duplicate(t *testing.T) {
 	assertJSONField(t, w, "localPort", float64(localPort1))
 }
 
-func TestRegisterPort_DisallowedRange(t *testing.T) {
+// TestRegisterPort_AllowedPortsOnlyBoundsServerListenPorts: allowed_ports no
+// longer restricts a forward mapping's target port; it bounds only the
+// server-side listen port of reverse mappings.
+func TestRegisterPort_AllowedPortsOnlyBoundsServerListenPorts(t *testing.T) {
 	origProxy := portregistry.ProxyService
 	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	portregistry.ProxyService.SetAllowedPorts("3000-4000")
@@ -163,13 +169,29 @@ func TestRegisterPort_DisallowedRange(t *testing.T) {
 		portregistry.ProxyService = origProxy
 	}()
 
+	// A forward mapping's target port 8080 is dialed, never listened on: allowed.
 	req := newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{
-		"port": 8080,
-		"name": "",
+		"port":      8080,
+		"name":      "forward",
+		"direction": "forward",
 	})
 	w := callHandler(ServeProxyPortAction, req)
+	assertOK(t, w)
+	assertJSONField(t, w, "localPort", float64(8080))
 
-	assertStatus(t, w, http.StatusForbidden)
+	// A reverse mapping listens on the server, so its local port stays inside
+	// the allowed range while its target port is unconstrained.
+	req = newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{
+		"port":      22,
+		"name":      "reverse-ssh",
+		"direction": "reverse",
+	})
+	w = callHandler(ServeProxyPortAction, req)
+	assertOK(t, w)
+	var result map[string]interface{}
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	serverPort := int(result["localPort"].(float64))
+	assert.True(t, serverPort >= 3000 && serverPort <= 4000, "reverse listen port must stay inside allowed_ports, got %d", serverPort)
 }
 
 func TestUnregisterPort_Valid(t *testing.T) {
@@ -440,7 +462,7 @@ func TestUpdatePort_NotRegistered(t *testing.T) {
 	assertStatus(t, w, http.StatusForbidden)
 }
 
-func TestUpdatePort_DisallowedPortRange(t *testing.T) {
+func TestUpdatePort_TargetPortOutsideAllowedRangeWorks(t *testing.T) {
 	origProxy := portregistry.ProxyService
 	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	portregistry.ProxyService.SetAllowedPorts("3000-4000")
@@ -458,7 +480,8 @@ func TestUpdatePort_DisallowedPortRange(t *testing.T) {
 	})
 	w := callHandler(ServeProxyPortAction, req)
 
-	assertStatus(t, w, http.StatusForbidden)
+	// The forward target port is not bounded by allowed_ports.
+	assertOK(t, w)
 }
 
 // --- SetPortEnabled (PUT /api/proxy/ports/enabled) ---
@@ -777,4 +800,75 @@ func TestServeProxyRebind_RejectsGet(t *testing.T) {
 	w := callHandler(ServeProxyRebind, req)
 
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// TestProxyMappingCarriesBridgeAndSerialFields pins the POST body extensions:
+// targetKind/deviceId/serial are stored and returned, and a serial mapping
+// (which has no TCP port) is accepted with port=0.
+func TestProxyMappingCarriesBridgeAndSerialFields(t *testing.T) {
+	teardown := setupProxyTest(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{
+		"port":       2222,
+		"host":       "10.0.0.5",
+		"name":       "nas",
+		"protocol":   "ssh",
+		"direction":  "reverse",
+		"targetKind": "bridge",
+		"deviceId":   "dev-1",
+	})
+	w := callHandler(ServeProxyPortAction, req)
+	assertOK(t, w)
+	var result map[string]interface{}
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	bridgeLocal := int(result["localPort"].(float64))
+
+	var bridge *model.ForwardedPort
+	for _, p := range portregistry.ProxyService.ListPorts() {
+		if p.LocalPort == bridgeLocal {
+			cp := p
+			bridge = &cp
+		}
+	}
+	assert.NotNil(t, bridge)
+	if bridge != nil {
+		assert.Equal(t, model.TargetKindBridge, bridge.TargetKind)
+		assert.Equal(t, "dev-1", bridge.DeviceID)
+		assert.Equal(t, 2222, bridge.Port)
+		assert.Equal(t, model.DirectionReverse, bridge.Direction)
+		assert.Equal(t, model.ProtoSSH, bridge.Protocol)
+	}
+
+	req = newRequest(t, http.MethodPost, "/api/proxy/ports", map[string]interface{}{
+		"port":       0,
+		"name":       "uart",
+		"protocol":   "serial",
+		"direction":  "reverse",
+		"targetKind": "bridge",
+		"deviceId":   "dev-1",
+		"serial":     map[string]any{"port": "/dev/ttyUSB0", "baud": 115200},
+	})
+	w = callHandler(ServeProxyPortAction, req)
+	assertOK(t, w)
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	serialLocal := int(result["localPort"].(float64))
+
+	var serial *model.ForwardedPort
+	for _, p := range portregistry.ProxyService.ListPorts() {
+		if p.LocalPort == serialLocal {
+			cp := p
+			serial = &cp
+		}
+	}
+	assert.NotNil(t, serial)
+	if serial != nil {
+		assert.Equal(t, model.TargetKindBridge, serial.TargetKind)
+		assert.Equal(t, "dev-1", serial.DeviceID)
+		assert.Equal(t, model.ProtoSerial, serial.Protocol)
+		assert.Equal(t, 0, serial.Port)
+		if assert.NotNil(t, serial.Serial) {
+			assert.Equal(t, "/dev/ttyUSB0", serial.Serial.Port)
+		}
+	}
 }

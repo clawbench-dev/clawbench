@@ -964,6 +964,8 @@ import { removeRecentFile, useRecentFiles } from './composables/useRecentFiles'
 import { initLocalLinkGuard } from './composables/useLocalLinkGuard'
 import { installDragClickGuard } from './utils/dragClickGuard'
 import { installInertPathClick } from './utils/inertPathClick'
+import { installBranchChipClick, openBranchInHistory } from './utils/branchChipClick'
+import { warmBranchCache } from './composables/useBranchAnnotation.ts'
 import { useLocalhostUrlClickHandler } from './composables/useLocalhostAnnotation'
 import { installExternalLinkClick } from './utils/externalLinkClick'
 import { closeInertPathPicker } from './composables/useInertPathPicker'
@@ -2992,6 +2994,9 @@ const terminalRequestedCwd = ref<string | null>(null)
 // A command handed to the terminal panel by the chat panel (the auth_required
 // banner's "run in terminal" action). Cleared by the panel once it has sent it.
 const terminalPendingCommand = ref<string | null>(null)
+// A serial mapping the port-mapping panel asked to open as a terminal tab.
+// Cleared by the terminal panel once it has handled it (serial-handled).
+const terminalPendingSerial = ref<{ localPort: number; name?: string } | null>(null)
 
 // Terminal keyboard height for detecting when soft keyboard is open in terminal tab.
 // Detection is driven by useTerminalViewport (the terminal container
@@ -3508,6 +3513,7 @@ function registerAppEventListeners() {
   window.addEventListener('open-directory-from-context', handleOpenDirectoryFromEvent)
   window.addEventListener('close-file-overlay', handleOverlayClose)
   window.addEventListener('open-port-forward-settings', handleOpenPortForwardSettings)
+  window.addEventListener('clawbench-open-terminal-serial', handleOpenTerminalSerial)
   window.addEventListener('navigate-to-commit', handleNavigateToCommit)
   window.addEventListener('attach-to-chat', playQuoteEmitAnimation)
   window.addEventListener('clawbench-open-session', handleOpenSession)
@@ -3606,6 +3612,7 @@ function unregisterAppEventListeners() {
   window.removeEventListener('open-directory-from-context', handleOpenDirectoryFromEvent)
   window.removeEventListener('close-file-overlay', handleOverlayClose)
   window.removeEventListener('open-port-forward-settings', handleOpenPortForwardSettings)
+  window.removeEventListener('clawbench-open-terminal-serial', handleOpenTerminalSerial)
   window.removeEventListener('navigate-to-commit', handleNavigateToCommit)
   window.removeEventListener('attach-to-chat', playQuoteEmitAnimation)
   window.removeEventListener('clawbench-open-session', handleOpenSession)
@@ -3659,7 +3666,10 @@ async function initializeApp() {
   // 扫自己所在网段，再用 /api/proxy/lan-scan-result 交回。只有能扫的宿主才接。
   stopLanScanListener = installLanScanListener(onEvent)
   loadTasks()
-  loadConfig()
+  // Awaited: the welcome panel's show() below reads the server-side dismissal
+  // (`welcome_dismissed`) out of this snapshot — deciding before it lands would
+  // pop the panel again on a device whose sibling client already closed it.
+  await loadConfig()
   // Preload custom fonts (Settings → Appearance → 自定义字体目录) so terminals,
   // the file viewer and mermaid pick up a stored custom selection on cold start.
   import('@/utils/customFonts').then(m => m.loadCustomFonts()).catch(() => {})
@@ -4196,6 +4206,8 @@ const dockPanelExtras: DockPanelHostExtrasContext = {
     clearCwd: () => { terminalRequestedCwd.value = null },
     get pendingCommand() { return terminalPendingCommand.value },
     clearCommand: () => { terminalPendingCommand.value = null },
+    get pendingSerial() { return terminalPendingSerial.value },
+    clearSerial: () => { terminalPendingSerial.value = null },
     get platformUnsupported() { return isPlatformUnsupported.value },
   },
   task: {
@@ -5046,6 +5058,20 @@ function handleOpenTerminal(cwd?: string | null) {
 }
 
 /**
+ * The port-mapping panel asked to open a serial mapping as a terminal tab
+ * ("开终端" on a serial row). The terminal panel is lazily mounted (and may
+ * not exist at all when the tab is hidden), so the hand-off goes through the
+ * dock plugin extras like requestedCwd / pendingCommand do.
+ */
+function handleOpenTerminalSerial(event: Event) {
+    const detail = (event as CustomEvent<{ localPort?: number; name?: string }>).detail
+    if (!detail?.localPort) return
+    if (!visibleDockTabs.value.includes('terminal')) return
+    terminalPendingSerial.value = { localPort: detail.localPort, name: detail.name || '' }
+    switchTab('terminal')
+}
+
+/**
  * Run a command in the left-dock terminal — the auth_required banner's
  * "run in terminal" action. The terminal panel sends it once its shell is
  * connected and reports back through `command-handled`.
@@ -5357,9 +5383,12 @@ function playQuoteEmitAnimation(e?: Event) {
 // The forge badge is scoped to the project's bound repository, so it must be
 // re-derived when the project changes — otherwise the previous project's count
 // would linger over a panel showing a different repository.
-watch(() => store.state.projectRoot, () => {
+watch(() => store.state.projectRoot, (root) => {
     void refreshForgeUnread()
     void refreshForgePlatform()
+    // Branch-name chips are decided while rendering, and rendering is sync —
+    // the branch list has to be in hand before the first message paints.
+    if (root) void warmBranchCache(root)
 })
 
 onMounted(async () => {
@@ -5785,6 +5814,8 @@ function handleCtrlG(e: KeyboardEvent) {
      // stopImmediatePropagation, so a same-node listener still runs). Ordering
      // is asserted by inertPathClickWiring.test.ts.
      stopInertPathClick = installInertPathClick()
+     // Branch-name chips: opens 项目历史 on that branch (read-only view).
+     stopBranchChipClick = installBranchChipClick((branch) => openBranchInHistory(branch, switchTab))
      // External links are rendered as spans (see markedConfig.link), so a tap
      // has to be handled here. Independent of the two layers above — it keys on
      // a class, not on preventDefault — but registered after them so a drag
@@ -5806,6 +5837,7 @@ function handleCtrlG(e: KeyboardEvent) {
 let stopLocalLinkGuard: (() => void) | null = null
 let stopDragClickGuard: (() => void) | null = null
 let stopInertPathClick: (() => void) | null = null
+let stopBranchChipClick: (() => void) | null = null
 let stopExternalLinkClick: (() => void) | null = null
 
 onUnmounted(() => {
@@ -5815,6 +5847,8 @@ onUnmounted(() => {
     stopDragClickGuard = null
     stopInertPathClick?.()
     stopInertPathClick = null
+    stopBranchChipClick?.()
+    stopBranchChipClick = null
     stopExternalLinkClick?.()
     stopExternalLinkClick = null
     activeLineScrollCancel?.()

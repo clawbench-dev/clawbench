@@ -2181,7 +2181,7 @@ function handleToolDetailClick(event: Event) {
   }
   // Allow file-open buttons, file-path spans, commit-hash elements, and table rows to bubble
   const target = event.target as HTMLElement
-  if (target.closest('.chat-file-open-btn') || target.closest('.chat-file-path') || target.closest('a[href]') || target.closest('.chat-commit-hash, .chat-commit-open-btn') || target.closest('.chat-worktree-btn') || target.closest('tbody tr[data-row-idx]')) {
+  if (target.closest('.chat-file-open-btn') || target.closest('.chat-file-path') || target.closest('a[href]') || target.closest('.chat-commit-hash, .chat-commit-open-btn') || target.closest('.chat-worktree-btn') || target.closest('.chat-branch-name, .chat-branch-open-btn') || target.closest('tbody tr[data-row-idx]')) {
     return
   }
   event.stopPropagation()

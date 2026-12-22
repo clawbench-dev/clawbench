@@ -35,17 +35,20 @@ const tunnelDialTimeout = 10 * time.Second
 // Auth runs in middleware.Auth before this handler (registered via `register`,
 // not `registerPublic`).
 //
-// Validation order is load-bearing: parameters and the port whitelist are
-// checked BEFORE dialing, and a dial failure is reported BEFORE any response
-// header is written. Once WriteHeader(200) goes out the status code is frozen,
-// so a late failure could only be signaled by truncating the body — which the
-// client would see as a successful-but-empty stream.
+// Validation order is load-bearing: parameters are checked BEFORE dialing, and
+// a dial failure is reported BEFORE any response header is written. Once
+// WriteHeader(200) goes out the status code is frozen, so a late failure could
+// only be signaled by truncating the body — which the client would see as a
+// successful-but-empty stream.
+//
+// The target port is NOT checked against allowed_ports: the whitelist only
+// bounds ports the server itself listens on (reverse mappings). A forward
+// stream dials a target, never listens on it.
 //
 // Error mapping (documented in internal/api/openapi.yaml):
 //   - 400 target parameters missing/invalid
 //   - 401 handled by middleware.Auth
-//   - 403 target port outside the configured allowed range, or an invalid /
-//     expired / already-used / foreign claim token
+//   - 403 an invalid / expired / already-used / foreign claim token
 //   - 502 target unreachable (dial failed)
 //   - 503 no port registry configured (no forwarding enabled at all)
 func TunnelStream(w http.ResponseWriter, r *http.Request) {
@@ -83,25 +86,13 @@ func TunnelStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only the whitelist is consulted — no IsPortRegistered, no
-	// IsNonLocalhostTarget, no reverse proxy. This is the SSH forward path's
-	// semantics (internal/ssh/server.go:738).
-	guard := tunnel.PortGuard{IsAllowed: portregistry.ProxyService.IsPortAllowed}
-	if !guard.ForwardAllowed(target.Port) {
-		slog.Debug("tunnel: port not allowed", slog.Int("port", target.Port))
-		writeLocalizedErrorf(w, r, http.StatusForbidden, "AccessDenied")
-		return
-	}
-
 	// Dial before writing any header so a failure can still be a 502.
 	//
 	// The target host/port come from the request, which makes this an
 	// intentionally caller-directed dial (an SSRF surface by construction).
 	// That is the endpoint's entire purpose — it is an authenticated forward
-	// tunnel, exactly like the SSH direct-tcpip path — and the port is
-	// constrained by the allowed_ports whitelist above. The host is
-	// deliberately unconstrained: the SSH path accepts any host too, and the
-	// server's own network position is the real boundary.
+	// tunnel, exactly like the SSH direct-tcpip path. Neither host nor target
+	// port is whitelisted; the server's own network position is the boundary.
 	dialer := &net.Dialer{Timeout: tunnelDialTimeout}
 	backend, err := dialer.DialContext(r.Context(), "tcp", target.Addr())
 	if err != nil {

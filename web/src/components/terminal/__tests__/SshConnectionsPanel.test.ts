@@ -17,16 +17,17 @@ interface Conn {
 
 let list: Conn[] = []
 
-// The device list / services for the "exit" picker (P3).
-const devicesList = [{ id: 'dev-1', name: '办公室连接器', online: true }]
-const servicesOn = [{ id: 'svc-1', name: 'SSH', host: '10.0.0.5', port: 22, enabled: true }]
+// The bridge mappings for the "exit" picker (via_mapping_local_port).
+const bridgeMappings = [
+  { localPort: 18080, name: '办公室 SSH 出口', targetKind: 'bridge', protocol: 'ssh', enabled: true },
+  { localPort: 19000, name: '本机反向映射', targetKind: 'local', protocol: 'http', enabled: true },
+]
 
 const apiGet = vi.fn(async (url: string) => {
   if (url === '/api/ssh-connections/import-preview') {
     return { items: [{ host: 'devbox', hostname: '10.0.0.5', port: 2200, user: 'dev', identity_file: '/home/dev/.ssh/id_ed25519' }], path: '/home/dev/.ssh/config' }
   }
-  if (url === '/api/connections/devices') return { devices: devicesList }
-  if (url.startsWith('/api/connections/services')) return { services: servicesOn }
+  if (url === '/api/proxy/ports') return { ports: bridgeMappings }
   return { items: list.map((c) => ({ ...c })) }
 })
 const apiPost = vi.fn(async (url: string, body: any) => {
@@ -263,45 +264,38 @@ describe('SshConnectionsPanel', () => {
     expect((btn.element as HTMLButtonElement).disabled).toBe(true)
   })
 
-  // ── P3: device exit (via) ────────────────────────────────────────────
+  // ── Exit via an existing bridge mapping (via_mapping_local_port) ──────
 
-  it('offers a device exit picker and requires a service once a device is picked', async () => {
+  it('offers only bridge mappings as the exit and saves via_mapping_local_port', async () => {
     const w = mountSetting()
     await flushPromises()
     await w.find('[data-action="sshconn-add"]').trigger('click')
     await flushPromises()
 
-    const via = w.find('[data-role="via"]')
+    const via = w.find('[data-role="via-mapping"]')
     expect(via.exists()).toBe(true)
-    // The device list is loaded when the form opens.
-    expect(via.text()).toContain('办公室连接器')
-
-    // No via → no service picker.
-    expect(w.find('[data-role="via-service"]').exists()).toBe(false)
-
-    // Picking a device reveals the service picker and blocks saving until one
-    // is chosen (a device only dials registered endpoints).
-    await via.setValue('dev-1')
-    await flushPromises()
-    expect(w.find('[data-role="via-service"]').exists()).toBe(true)
+    // Only targetKind === 'bridge' mappings are offered as an exit.
+    expect(via.text()).toContain('办公室 SSH 出口')
+    expect(via.text()).toContain('18080')
+    expect(via.text()).not.toContain('本机反向映射')
+    await via.setValue(18080)
 
     await w.find('[data-role="name"]').setValue('via-conn')
     await w.find('[data-role="host"]').setValue('10.0.0.5')
     await w.find('[data-role="username"]').setValue('dev')
     await w.find('[data-role="password"]').setValue('pw')
     await w.find('[data-action="sshconn-save"]').trigger('click')
-    expect(apiPost).not.toHaveBeenCalled()
-
-    await w.find('[data-role="via-service"]').setValue('svc-1')
-    await w.find('[data-action="sshconn-save"]').trigger('click')
     await flushPromises()
 
     expect(apiPost).toHaveBeenCalledWith('/api/ssh-connections', expect.objectContaining({
-      via: 'dev-1', via_service_id: 'svc-1',
+      via_mapping_local_port: 18080,
     }))
+    const body = apiPost.mock.calls[apiPost.mock.calls.length - 1][1] as Record<string, unknown>
+    expect(body).not.toHaveProperty('via')
+    expect(body).not.toHaveProperty('via_service_id')
   })
 
-  it('sends empty via fields for a direct connection', async () => {
+  it('saves via_mapping_local_port = 0 for a direct connection', async () => {
     const w = mountSetting()
     await flushPromises()
     await w.find('[data-action="sshconn-add"]').trigger('click')
@@ -315,7 +309,6 @@ describe('SshConnectionsPanel', () => {
     await flushPromises()
 
     const body = apiPost.mock.calls[apiPost.mock.calls.length - 1][1] as Record<string, unknown>
-    expect(body.via).toBe('')
-    expect(body.via_service_id).toBe('')
+    expect(body.via_mapping_local_port).toBe(0)
   })
 })

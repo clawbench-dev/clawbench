@@ -138,7 +138,7 @@ func TestStreamsDieWithTheirSession(t *testing.T) {
 	}
 }
 
-// TestStreamLimitPerDevice: the 17th concurrent stream on one device is refused
+// TestStreamLimitPerDevice: the 65th concurrent stream on one device is refused
 // (a stream holds a device-side socket and two pump goroutines).
 func TestStreamLimitPerDevice(t *testing.T) {
 	b := NewBroker()
@@ -382,7 +382,7 @@ func TestGrantStreamCreditSendsAFrame(t *testing.T) {
 	assert.True(t, found, "a stream_credit frame with bytes=4096 should have been sent: %+v", sent)
 }
 
-// TestStreamLimitGlobal: the global cap (64) refuses new streams across devices.
+// TestStreamLimitGlobal: the global cap (512) refuses new streams across devices.
 func TestStreamLimitGlobal(t *testing.T) {
 	b := NewBroker()
 	// Open maxStreamsPerDevice streams on enough devices to reach the global cap.

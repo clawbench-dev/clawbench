@@ -118,6 +118,7 @@ vi.mock('@/utils/portForwardUtils', () => ({
         return `${scheme}://127.0.0.1:${serverPort}`
     },
     isReversePort: (p: { direction?: string }) => p.direction === 'reverse',
+    isBridgePort: (p: { targetKind?: string }) => p.targetKind === 'bridge',
 }))
 
 describe('usePortForward', () => {
@@ -1202,7 +1203,7 @@ describe('usePortForward', () => {
             const result = await registerPort(3000, 'App', 'http')
 
             expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
-                port: 3000, host: '', name: 'App', protocol: 'http', direction: 'forward',
+                port: 3000, host: '', name: 'App', protocol: 'http', direction: 'forward', targetKind: 'local', deviceId: '',
             })
             // Port should be in connecting state
             expect(connectingPorts.value.has(3000)).toBe(true)
@@ -1235,7 +1236,7 @@ describe('usePortForward', () => {
             const result = await registerPort(3000, 'App', 'http', '192.168.1.1')
 
             expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
-                port: 3000, host: '192.168.1.1', name: 'App', protocol: 'http', direction: 'forward',
+                port: 3000, host: '192.168.1.1', name: 'App', protocol: 'http', direction: 'forward', targetKind: 'local', deviceId: '',
             })
             expect(mockAddForwardedPort).toHaveBeenCalledWith(3000, 3000, '192.168.1.1')
             expect(result).toBe(3000)
@@ -1254,7 +1255,7 @@ describe('usePortForward', () => {
             const result = await registerPort(3000)
 
             expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
-                port: 3000, host: '', name: '', protocol: 'http', direction: 'forward',
+                port: 3000, host: '', name: '', protocol: 'http', direction: 'forward', targetKind: 'local', deviceId: '',
             })
             // When API returns no localPort, falls back to port number
             expect(result).toBe(3000)
@@ -1390,7 +1391,7 @@ describe('usePortForward', () => {
             await updatePort(3000, 3000, '192.168.1.1', 'App', 'http')
 
             expect(mockApiPut).toHaveBeenCalledWith('/api/proxy/ports', {
-                localPort: 3000, port: 3000, host: '192.168.1.1', name: 'App', protocol: 'http', direction: 'forward',
+                localPort: 3000, port: 3000, host: '192.168.1.1', name: 'App', protocol: 'http', direction: 'forward', targetKind: 'local', deviceId: '',
             })
         })
 
@@ -3576,7 +3577,7 @@ describe('usePortForward', () => {
             const localPort = await registerPort(3000, 'svc', 'http', '', 'reverse')
 
             expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
-                port: 3000, host: '', name: 'svc', protocol: 'http', direction: 'reverse',
+                port: 3000, host: '', name: 'svc', protocol: 'http', direction: 'reverse', targetKind: 'local', deviceId: '',
             })
             expect(localPort).toBe(9000)
         })
@@ -3724,6 +3725,119 @@ describe('usePortForward', () => {
             const { usePortForward } = await import('@/composables/usePortForward')
             const api = usePortForward()
             expect((api as any).copyServerAddress).toBeUndefined()
+        })
+
+        it('never binds a bridge mapping natively and stops the native service when only bridge mappings are enabled', async () => {
+            mockIsAppMode.value = true
+            mockApiGet.mockResolvedValue({
+                ports: [
+                    {
+                        port: 22, localPort: 8080, host: '192.168.1.50', name: 'bridge ssh', protocol: 'ssh',
+                        direction: 'reverse', targetKind: 'bridge', deviceId: 'br-1', active: true, enabled: true,
+                    },
+                ],
+            })
+            const mockAddForward = vi.fn().mockResolvedValue(true)
+            const mockAddReverse = vi.fn().mockResolvedValue(true)
+            const mockStop = vi.fn().mockResolvedValue(undefined)
+            ;(window as any).ClawBenchNative = {
+                addForwardedPort: mockAddForward,
+                addReverseForwardedPort: mockAddReverse,
+                removeForwardedPort: vi.fn(),
+                removeReverseForwardedPort: vi.fn(),
+                stopBackgroundService: mockStop,
+                getCapabilities: () => ({ tunnel: true }),
+            }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { syncToNative } = usePortForward()
+            await syncToNative()
+
+            expect(mockAddForward).not.toHaveBeenCalled()
+            expect(mockAddReverse).not.toHaveBeenCalled()
+            expect(mockStop).toHaveBeenCalled()
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+    })
+
+    describe('bridge and serial mapping payloads', () => {
+        it('sends targetKind, deviceId and the serial spec in the register body', async () => {
+            mockApiPost.mockResolvedValue({ localPort: 8081 })
+            mockApiGet.mockResolvedValue({ ports: [] })
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { registerPort } = usePortForward()
+
+            const serial = { port: '/dev/ttyUSB0', baud: 115200, dataBits: 8, parity: 'none', stopBits: 1, flow: 'none', keepSecs: 60 }
+            const localPort = await registerPort(0, 'Arduino', 'serial', '', 'reverse', {
+                targetKind: 'bridge', deviceId: 'br-1', serial,
+            })
+
+            expect(mockApiPost).toHaveBeenCalledWith('/api/proxy/ports', {
+                port: 0,
+                host: '',
+                name: 'Arduino',
+                protocol: 'serial',
+                direction: 'reverse',
+                targetKind: 'bridge',
+                deviceId: 'br-1',
+                serial,
+            })
+            expect(localPort).toBe(8081)
+        })
+
+        it('does not bind a bridge mapping natively when registering it in app mode', async () => {
+            mockIsAppMode.value = true
+            mockApiPost.mockResolvedValue({ localPort: 8080 })
+            mockApiGet.mockResolvedValue({ ports: [] })
+            const mockAddReverse = vi.fn().mockResolvedValue(true)
+            const mockAddForward = vi.fn().mockResolvedValue(true)
+            ;(window as any).ClawBenchNative = {
+                addForwardedPort: mockAddForward,
+                addReverseForwardedPort: mockAddReverse,
+            }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { registerPort, connectingPorts } = usePortForward()
+            await registerPort(22, 'ssh', 'ssh', '192.168.1.50', 'reverse', { targetKind: 'bridge', deviceId: 'br-1' })
+
+            expect(mockAddForward).not.toHaveBeenCalled()
+            expect(mockAddReverse).not.toHaveBeenCalled()
+            expect(connectingPorts.value.has(8080)).toBe(false)
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('skips the native re-sync when updating a bridge mapping', async () => {
+            mockIsAppMode.value = true
+            mockApiPut.mockResolvedValue({})
+            mockApiGet.mockResolvedValue({
+                ports: [
+                    { port: 22, localPort: 8080, host: '192.168.1.50', name: 'ssh', protocol: 'ssh', direction: 'reverse', targetKind: 'bridge', deviceId: 'br-1', active: true, enabled: true },
+                ],
+            })
+            const mockRemoveReverse = vi.fn().mockResolvedValue(true)
+            const mockAddReverse = vi.fn().mockResolvedValue(true)
+            ;(window as any).ClawBenchNative = {
+                removeReverseForwardedPort: mockRemoveReverse,
+                addReverseForwardedPort: mockAddReverse,
+            }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { updatePort } = usePortForward()
+            await updatePort(8080, 22, '192.168.1.51', 'ssh2', 'ssh', 'reverse', { targetKind: 'bridge', deviceId: 'br-1' })
+
+            expect(mockApiPut).toHaveBeenCalledWith('/api/proxy/ports', expect.objectContaining({
+                localPort: 8080, targetKind: 'bridge', deviceId: 'br-1',
+            }))
+            expect(mockRemoveReverse).not.toHaveBeenCalled()
+            expect(mockAddReverse).not.toHaveBeenCalled()
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
         })
     })
 

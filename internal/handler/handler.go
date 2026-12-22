@@ -523,6 +523,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/skills", ServeSkills)
 	register("/api/skills/refresh", ServeSkillsRefresh)
 	register("/api/skills/rescan", ServeSkillsRescan)
+	register("/api/skills/write", ServeSkillsWrite)
 	register("/api/skills/project-repos", ServeSkillsProjectRepos)
 	register("/api/skills/project-dirs", ServeSkillsProjectDirs)
 
@@ -673,22 +674,19 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/proxy/lan-scan", ServeProxyLanScan)
 	register("/api/proxy/lan-scan-result", ServeProxyLanScanResult)
 	register("/api/proxy/lan-interfaces", ServeProxyLanInterfaces)
-	// Device-centred connection manager resources. Services are scoped to the
-	// current project; device identities and networks are installation-wide.
-	register("/api/connections/networks", ServeConnectionNetworks)
+	// Bridge devices and mapping targets. Device identities are
+	// installation-wide; target/tests are keyed by the mapping's local port.
 	register("/api/connections/devices", ServeConnectionDevices)
+	register("/api/connections/devices/reconnect", ServeConnectionDeviceReconnect)
 	registerRaw("/api/connections/device/heartbeat", ServeConnectionDeviceHeartbeat)
 	registerRaw("/api/connections/device/ws", ServeConnectionDeviceWS)
-	register("/api/connections/services", ServeConnectionServices)
 	register("/api/connections/test", ServeConnectionTest)
 	register("/api/connections/scan", ServeConnectionScan)
-	register("/api/connections/stream", ServeConnectionStream)
-	register("/api/connections/events", ServeConnectionEvents)
 	register("/api/connections/pairing-codes", ServeConnectionPairingCode)
 	registerPublic("/api/connections/pair", ServeConnectionPair)
-	registerPublic("/api/connections/connector/release", ServeConnectorRelease)
-	registerPublic("/api/connections/connector/download", ServeConnectorDownload)
-	registerPublic("/connector/", ServeConnectorDownloadPage)
+	registerPublic("/api/connections/bridge/release", ServeConnectorRelease)
+	registerPublic("/api/connections/bridge/download", ServeConnectorDownload)
+	registerPublic("/bridge/", ServeConnectorDownloadPage)
 	// CORS proxy for Swagger UI "Try it out" — forwards API requests to avoid CORS issues
 	register("/api/openapi-proxy", proxy.ServeCORSProxy)
 

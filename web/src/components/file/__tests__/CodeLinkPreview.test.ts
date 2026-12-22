@@ -34,9 +34,9 @@ vi.mock('@/components/file/OpenApiPreview.vue', () => ({
   __esModule: true,
   default: defineComponent({ name: 'OpenApiPreview', props: ['file', 'chatQuote'], render: () => h('div', { class: 'openapi-stub' }) }),
 }))
-vi.mock('@/components/file/ArchivePreviewBody.vue', () => ({
+vi.mock('@/components/file/ArchiveInfoBody.vue', () => ({
   __esModule: true,
-  default: defineComponent({ name: 'ArchivePreviewBody', props: ['path'], render: () => h('div', { class: 'archive-preview-body' }) }),
+  default: defineComponent({ name: 'ArchiveInfoBody', props: ['path', 'size', 'modified', 'name'], render: () => h('div', { class: 'archive-info-body' }) }),
 }))
 
 // Mock highlightCode
@@ -4039,7 +4039,7 @@ describe('quick-preview type coverage (drift guard)', () => {
     { kind: 'table', selector: '.table-preview', rendered: true, fill: true },
     { kind: 'openapi', selector: '.openapi-stub', rendered: true, fill: true },
     { kind: 'office', selector: '.office-preview-stub', fill: true },
-    { kind: 'archive', selector: '.archive-preview-body', fill: true },
+    { kind: 'archive', selector: '.archive-info-body', fill: true },
     { kind: 'excalidraw', selector: '.excalidraw-stub', fill: true },
     { kind: 'drawio', selector: '.drawio-stub', fill: true },
   ]

@@ -158,10 +158,14 @@ type Config struct {
 	// notifications, auto-continue) can localize the strings they persist.
 	// The frontend keeps it in sync on every locale change — see
 	// web/src/composables/useSettingsConfig.ts.
-	Language   string `yaml:"language"`
-	LogDir     string // always <DataDir>/logs; not configurable via yaml
-	LogMaxDays int    `yaml:"log_max_days"`
-	TLS        struct {
+	Language string `yaml:"language"`
+	// WelcomeDismissed 记录首次访问的欢迎面板（WelcomeOverlay）是否已被关闭过。
+	// 放在服务端而不是浏览器 localStorage，是为了让同一台服务器的所有客户端
+	// 共享这一状态：一个客户端关掉之后，别的设备不该再弹一遍。
+	WelcomeDismissed bool   `yaml:"welcome_dismissed"`
+	LogDir           string // always <DataDir>/logs; not configurable via yaml
+	LogMaxDays       int    `yaml:"log_max_days"`
+	TLS              struct {
 		CertDir string `yaml:"cert_dir"` // Directory containing HTTPS cert/key files; presence of valid files enables HTTPS
 	} `yaml:"tls"`
 	Fonts struct {

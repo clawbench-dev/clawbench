@@ -31,8 +31,8 @@ const i18n = createI18n({
           createAgentAdvancedTools: '工具授权',
           createAgentAdvancedOpen: '设置',
           agentCapabilitySkills: '已启用 {selected} / {total}',
-          mcpAgentCount: '已启用 {enabled} / {total} 个连接器',
-          kbAgentCount: '已启用 {selected} / {total} 个知识库',
+          mcpAgentCount: '已启用 {enabled} / {total}',
+          kbAgentCount: '已启用 {selected} / {total}',
           agentToolPolicyCount: '已授权 {count} 项工具',
           agentSystemPromptFilled: '已写 {chars} 字',
           agentSystemPromptUnset: '未设置',
@@ -60,7 +60,6 @@ vi.mock('@/composables/useHarnesses', () => ({
     createHarness: vi.fn(),
     patchHarness: vi.fn(),
     deleteHarness: vi.fn(),
-    reorderHarnesses: vi.fn(),
     refreshHarnessModels: vi.fn(),
   }),
 }))

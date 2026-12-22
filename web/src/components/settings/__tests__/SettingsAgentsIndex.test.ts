@@ -12,11 +12,14 @@ const i18n = createI18n({
       settings: {
         items: {
           agentNoAgents: 'No agents available',
+          agentSearchPlaceholder: 'Search agents',
+          agentSearchNoMatch: 'No agent matches "{query}"',
           agentReorderFailed: 'Reorder failed',
           agentDragHandle: 'Drag to reorder',
           agentCreateAcp: 'Add Agent',
           agentInstalled: 'Installed',
           agentFromApp: 'From app {app}',
+          agentDisabledBadge: 'Disabled',
         },
       },
       chat: { sessionSetting: { defaultBadge: 'Default' } },
@@ -54,7 +57,7 @@ vi.mock('@/composables/useHostApps', () => ({
 vi.mock('vue-draggable-plus', () => ({
   VueDraggable: defineComponent({
     name: 'VueDraggable',
-    props: ['modelValue', 'handle'],
+    props: ['modelValue', 'handle', 'disabled'],
     emits: ['update:modelValue', 'end'],
     template: `<div class="vdp-stub"><slot /></div>`,
   }),
@@ -173,6 +176,24 @@ describe('SettingsAgentsIndex', () => {
     expect(names[1].text()).toBe('Claude')
   })
 
+  it('renders a disabled badge and muted row for a disabled agent', () => {
+    mockAgents.value = [
+      { id: 'agent-1', name: 'CodeBuddy', backend: 'codebuddy', specialty: 'coding', sortOrder: 0, disabled: true },
+    ]
+    const wrapper = mountIndex()
+    expect(wrapper.find('.settings-agents-index__disabled-badge').text()).toBe('Disabled')
+    expect(wrapper.find('.settings-agents-index__row').classes()).toContain('settings-agents-index__row--disabled')
+  })
+
+  it('does not render the disabled badge for an enabled agent', () => {
+    mockAgents.value = [
+      { id: 'agent-1', name: 'CodeBuddy', backend: 'codebuddy', specialty: '', sortOrder: 0, disabled: false },
+    ]
+    const wrapper = mountIndex()
+    expect(wrapper.find('.settings-agents-index__disabled-badge').exists()).toBe(false)
+    expect(wrapper.find('.settings-agents-index__row').classes()).not.toContain('settings-agents-index__row--disabled')
+  })
+
   it('renders specialty text when agent has specialty', () => {
     mockAgents.value = [
       { id: 'agent-1', name: 'CodeBuddy', backend: 'codebuddy', specialty: 'coding', sortOrder: 0 },
@@ -231,6 +252,68 @@ describe('SettingsAgentsIndex', () => {
     ]
     await vm.$.setupState.onDragEnd()
     expect(mockReorderAgents).toHaveBeenCalledWith(['agent-2', 'agent-1'])
+  })
+
+  describe('search', () => {
+    const rows = [
+      { id: 'agent-1', name: 'CodeBuddy', backend: 'codebuddy', specialty: 'coding', sortOrder: 0 },
+      { id: 'agent-2', name: 'Claude', backend: 'claude', specialty: 'analysis', sortOrder: 1 },
+    ]
+
+    it('renders a search box', () => {
+      mockAgents.value = rows
+      const wrapper = mountIndex()
+      expect(wrapper.find('.settings-agents-index__search input').exists()).toBe(true)
+    })
+
+    it('narrows the rows by name', async () => {
+      mockAgents.value = rows
+      const wrapper = mountIndex()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'claude'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-agents-index__name').map(n => n.text())).toEqual(['Claude'])
+      // The card title count follows the filtered rows.
+      expect(wrapper.text()).toContain('1')
+    })
+
+    it('matches specialty and backend', async () => {
+      mockAgents.value = rows
+      const wrapper = mountIndex()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'coding'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-agents-index__name').map(n => n.text())).toEqual(['CodeBuddy'])
+      vm.$.setupState.query = 'claude'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-agents-index__name').map(n => n.text())).toEqual(['Claude'])
+    })
+
+    it('shows a no-match message instead of the empty state', async () => {
+      mockAgents.value = rows
+      const wrapper = mountIndex()
+      const vm = wrapper.vm as any
+      vm.$.setupState.query = 'zzz'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findAll('.settings-agents-index__row')).toHaveLength(0)
+      expect(wrapper.find('.settings-agents-index__empty').text()).toContain('No agent matches "zzz"')
+    })
+
+    it('keeps the no-agents empty state when the list is empty', () => {
+      mockAgents.value = []
+      const wrapper = mountIndex()
+      expect(wrapper.find('.settings-agents-index__empty').text()).toContain('No agents available')
+    })
+
+    it('disables dragging while a search narrows the list', async () => {
+      mockAgents.value = rows
+      const wrapper = mountIndex()
+      const vm = wrapper.vm as any
+      expect(wrapper.findComponent({ name: 'VueDraggable' }).props('disabled')).toBe(false)
+      vm.$.setupState.query = 'claude'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.findComponent({ name: 'VueDraggable' }).props('disabled')).toBe(true)
+    })
   })
 
   it('onDragEnd rolls back and toasts on failure', async () => {

@@ -71,22 +71,41 @@ export const EMBEDDED_HEALTH_INTERVAL_MS = 250
 export const EMBEDDED_EXIT_GRACE_MS = 15_000
 
 /**
+ * Whether `hostname` names this machine: loopback, or one of the addresses of
+ * a local network interface (`localAddresses`).
+ */
+function isLocalHost(hostname: string, localAddresses: readonly string[]): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (h === '127.0.0.1' || h === 'localhost' || h === '::1') return true
+  return localAddresses.some((a) => a.toLowerCase() === h)
+}
+
+/**
  * Ports an embedded server must never be started on.
  *
- * - Every saved server row: an embedded server bound to the same port would
- *   collide with the remote one whenever that machine is also local — and worse,
- *   the app's saved URL for it would then silently resolve to the embedded
- *   server (a different data set behind the same address). The built-in
- *   server's OWN address is never in this list (it is not a saved row), which is
- *   what keeps its port stable across launches.
+ * Only rows that point at THIS machine can collide with the embedded server:
+ * a remote row like `http://192.168.1.10:20000` lives on another host, so the
+ * same port number there is not a conflict at all. Reserving it used to push
+ * the embedded server off its own port (20000 → 20001) the moment the user
+ * saved a remote server on the default port — a new origin, so every local
+ * preference (theme, dock layout, the dismissed welcome panel) looked reset
+ * after switching servers and back. So a row reserves its port only when its
+ * host is loopback or one of this machine's own interface addresses.
+ *
+ * The built-in server's OWN address is never in this list (it is not a saved
+ * row), which is what keeps its port stable across launches.
  * - The hub's SFTP/frp SSH port pair is out of scope: those are server-side and
  *   the embedded server owns its own.
  */
-export function reservedPortsForEmbedded(savedServerUrls: readonly string[]): number[] {
+export function reservedPortsForEmbedded(
+  savedServerUrls: readonly string[],
+  localAddresses: readonly string[] = [],
+): number[] {
   const out = new Set<number>()
   for (const raw of savedServerUrls) {
     try {
       const u = new URL(raw)
+      if (!isLocalHost(u.hostname, localAddresses)) continue
       const port = u.port ? Number(u.port) : u.protocol === 'https:' ? 443 : u.protocol === 'http:' ? 80 : NaN
       if (Number.isInteger(port) && port > 0 && port <= 65535) out.add(port)
     } catch {
@@ -102,7 +121,7 @@ export interface ChooseEmbeddedPortInput {
   preferred: number
   /** Ports already in use on this machine. */
   inUse: readonly number[]
-  /** Ports that belong to saved remote servers (see reservedPortsForEmbedded). */
+  /** Ports that belong to saved servers on this machine (see reservedPortsForEmbedded). */
   reserved: readonly number[]
   /** Overrides the starting point; defaults to EMBEDDED_DEFAULT_PORT. */
   startAt?: number

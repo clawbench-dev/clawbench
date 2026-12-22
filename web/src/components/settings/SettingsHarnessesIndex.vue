@@ -2,27 +2,22 @@
   <div class="settings-harnesses-index">
     <SettingsSearchFilter v-if="searchActive" :query="searchQuery!" @clear="$emit('clearSearch')" />
 
+    <div class="settings-harnesses-index__search">
+      <SearchInput v-model="query" :placeholder="t('settings.items.harnessSearchPlaceholder')" />
+    </div>
+
     <!-- 实例列表：一行一个智能体运行框架（这台机器上可运行的一套 AI）。 -->
     <SettingsCard :title="listTitle">
-      <VueDraggable
-        v-if="localHarnesses.length > 0"
-        v-model="localHarnesses"
-        handle=".settings-harnesses-index__drag-handle"
-        @end="onDragEnd"
-      >
+      <template v-if="harnesses.length > 0">
+        <div v-if="filteredHarnesses.length === 0" class="settings-harnesses-index__empty">
+          {{ t('settings.items.harnessSearchNoMatch', { query: query.trim() }) }}
+        </div>
         <div
-          v-for="h in localHarnesses"
+          v-for="h in filteredHarnesses"
           :key="h.id"
           class="settings-harnesses-index__row"
           :data-harness="h.id"
         >
-          <span
-            class="settings-harnesses-index__drag-handle"
-            :title="t('settings.items.harnessDragHandle')"
-            @click.stop
-          >
-            <GripVertical :size="16" />
-          </span>
           <div class="settings-harnesses-index__left" @click="openDetail(h)">
             <span class="settings-harnesses-index__icon">
               <AgentIcon :backend="h.vendor" :name="h.name" size="md" />
@@ -68,7 +63,7 @@
             </button>
           </div>
         </div>
-      </VueDraggable>
+      </template>
       <div v-else class="settings-harnesses-index__empty">
         {{ t('settings.items.harnessNoHarnesses') }}
       </div>
@@ -78,12 +73,12 @@
          的安装入口）。已经有行的厂商在上面的实例列表里——扫不到 CLI 的显示
          「安装」，扫到的显示「重装/升级」，不再在这里重复一遍。 -->
     <SettingsCard
-      v-if="!catalogLoading && installableBackends.length > 0"
+      v-if="!catalogLoading && filteredInstallableBackends.length > 0"
       :title="installableTitle"
     >
       <div class="settings-harnesses-index__install-hint">{{ t('settings.items.agentInstallHint') }}</div>
       <div
-        v-for="backend in installableBackends"
+        v-for="backend in filteredInstallableBackends"
         :key="backend.id"
         class="settings-harnesses-index__install-row"
         :data-backend="backend.id"
@@ -127,6 +122,24 @@
         <span>{{ t('settings.items.harnessAdd') }}</span>
       </button>
     </div>
+
+    <!-- 智能体运行框架的环境变量：全局一个开关（shell_env.inherit），与具体哪个
+         框架无关，所以放在列表页最底部的一张卡片里，而不是每个框架详情各一份。 -->
+    <SettingsCard
+      v-if="visibleEnvFields.length > 0"
+      :title="t('settings.items.agentEnvSection')"
+    >
+      <SettingsItem
+        v-for="field in visibleEnvFields"
+        :key="field.key"
+        :setting-key="field.key"
+        :label="t(field.labelKey)"
+        :description="field.descriptionKey ? t(field.descriptionKey) : ''"
+        :type="field.type === 'switch' ? 'switch' : 'text'"
+        :model-value="getServerValueWithDefault(field.key)"
+        @update:model-value="(v: unknown) => saveEnvField(field.key, v)"
+      />
+    </SettingsCard>
 
     <!-- 新建智能体运行框架：名称 + 启动命令。没有厂商可选——扫描已经给每个装了的厂商
          建好了一行；这里加的是你自己填命令的那种（custom-acp）。
@@ -187,8 +200,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { GripVertical, Plus, RefreshCw } from 'lucide-vue-next'
-import { VueDraggable } from 'vue-draggable-plus'
+import { Plus, RefreshCw } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useHarnesses, type HarnessRecord } from '@/composables/useHarnesses'
 import { useBackendCatalog, type BackendInfo } from '@/composables/useBackendCatalog'
@@ -197,7 +209,11 @@ import { useToast } from '@/composables/useToast'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SettingsCard from './SettingsCard.vue'
+import SettingsItem from './SettingsItem.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
+import { categoryItems, type ItemSpec } from './settingsFieldMap'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/item-edit-form.css'
 
@@ -224,12 +240,35 @@ watch(() => props.searchKeys, (keys) => {
 
 const { t } = useI18n()
 const toast = useToast()
+const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
+
+/**
+ * 环境变量那几行：直接取自 settingsFieldMap 的 harnesses 分类（唯一数据来源），
+ * 所以文案、搜索索引、重启字段标签与这里显示的是同一份定义。
+ */
+const envFields = computed(() =>
+  (categoryItems['harnesses'] ?? [])
+    .filter((e): e is { type: 'item'; spec: ItemSpec } => e.type === 'item')
+    .map(e => e.spec),
+)
+/** 搜索过滤时只留命中的字段。 */
+const visibleEnvFields = computed(() => {
+  if (props.searchKeys === undefined) return envFields.value
+  const keys = new Set(props.searchKeys)
+  return envFields.value.filter(f => keys.has(f.key))
+})
+async function saveEnvField(key: string, value: unknown) {
+  try {
+    await setServerValue(key, value)
+  } catch {
+    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  }
+}
 const {
   harnesses,
   loadHarnesses,
   rescanHarnesses,
   createHarness,
-  reorderHarnesses,
 } = useHarnesses()
 const { backends: catalogBackends, loading: catalogLoading, load: loadCatalog } = useBackendCatalog()
 
@@ -260,12 +299,16 @@ async function handleAdd() {
     return
   }
   try {
-    await createHarness({
+    const res = await createHarness({
       name,
       acp_command: addForm.value.command.trim(),
     })
     addOpen.value = false
-    toast.show(t('settings.items.harnessAddSuccess'), { icon: 'success', type: 'success', duration: 3000 })
+    if (res.agent?.name) {
+      toast.show(t('settings.items.harnessAddSuccessWithAgent', { name: res.agent.name }), { icon: 'success', type: 'success', duration: 3000 })
+    } else {
+      toast.show(t('settings.items.harnessAddSuccess'), { icon: 'success', type: 'success', duration: 3000 })
+    }
   } catch (err) {
     const msgKey = (err as { msgKey?: string } | null)?.msgKey
     if (msgKey === 'InvalidAcpCommand') {
@@ -289,13 +332,27 @@ function vendorName(vendor: string): string {
   return catalogBackends.value.find(b => b.id === vendor)?.name || vendor
 }
 
-const listTitle = computed(() => `${t('settings.items.harnessListTitle')} · ${harnesses.value.length}`)
+const listTitle = computed(() => `${t('settings.items.harnessListTitle')} · ${filteredHarnesses.value.length}`)
 
 /** Vendors that already have a harness row: they are not repeated in the
  *  installable card — their install/reinstall button lives on the row itself. */
 const installedVendors = computed(() => new Set(harnesses.value.map(h => h.vendor)))
 const installableBackends = computed(() =>
   catalogBackends.value.filter(b => !!b.install_cmd && !installedVendors.value.has(b.id)),
+)
+/** Search box: filters both cards by name and vendor label, matching what the
+ *  rows show. */
+const query = ref('')
+function matches(name: string, extra?: string): boolean {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return true
+  return name.toLowerCase().includes(q) || (extra ?? '').toLowerCase().includes(q)
+}
+const filteredHarnesses = computed(() =>
+  harnesses.value.filter(h => matches(h.name, vendorName(h.vendor))),
+)
+const filteredInstallableBackends = computed(() =>
+  installableBackends.value.filter(b => matches(b.name, b.specialty)),
 )
 /** The catalogue entry for a row's vendor when it has an install command, so
  *  the row can offer install / reinstall; undefined for custom-acp rows. */
@@ -304,7 +361,7 @@ function installableBackendFor(vendor: string): BackendInfo | undefined {
   return b && b.install_cmd ? b : undefined
 }
 const installableTitle = computed(() =>
-  `${t('settings.items.agentInstallable')} · ${installableBackends.value.length}`,
+  `${t('settings.items.agentInstallable')} · ${filteredInstallableBackends.value.length}`,
 )
 
 function startInstall(backend: BackendInfo) {
@@ -315,24 +372,6 @@ async function handleInstalled() {
   await loadHarnesses(true)
 }
 
-const sortedHarnesses = computed(() =>
-  [...harnesses.value].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-)
-const localHarnesses = ref<HarnessRecord[]>([...sortedHarnesses.value])
-watch(sortedHarnesses, (val) => {
-  localHarnesses.value = [...val]
-}, { deep: true })
-
-async function onDragEnd() {
-  const ids = localHarnesses.value.map(h => h.id)
-  try {
-    await reorderHarnesses(ids)
-  } catch {
-    toast.show(t('settings.items.agentReorderFailed'), { icon: 'warning', type: 'error', duration: 3000 })
-    localHarnesses.value = [...sortedHarnesses.value]
-  }
-}
-
 function openDetail(h: HarnessRecord) {
   emit('open', h.id)
 }
@@ -340,8 +379,12 @@ function openDetail(h: HarnessRecord) {
 async function handleRescan() {
   rescanning.value = true
   try {
-    await rescanHarnesses()
-    toast.show(t('settings.items.agentRescanSuccess'), { icon: 'success', type: 'success', duration: 3000 })
+    const created = await rescanHarnesses()
+    if (created.length > 0) {
+      toast.show(t('settings.items.harnessRescanCreatedAgents', { names: created.map(a => a.name).join('、') }), { icon: 'success', type: 'success', duration: 3000 })
+    } else {
+      toast.show(t('settings.items.agentRescanSuccess'), { icon: 'success', type: 'success', duration: 3000 })
+    }
   } catch {
     toast.show(t('settings.items.agentRescanFailed'), { icon: 'warning', type: 'error', duration: 3000 })
   } finally {
@@ -359,10 +402,11 @@ defineExpose({ vendorName })
 
 <style scoped>
 /* Page surface + inset: same as every other settings page (SettingsAgentsIndex /
-   SettingsCategory). Without it the cards ran edge to edge. */
+   SettingsCategory). Without it the cards ran edge to edge.
+   Deliberately a plain block (not flex column): as a flex container, a long
+   installable-vendor list squeezed its card and button row (default
+   flex-shrink: 1) and they overlapped each other. */
 .settings-harnesses-index {
-  display: flex;
-  flex-direction: column;
   padding: var(--space-4);
   background: var(--panel-page-bg);
   min-height: 100%;
@@ -371,6 +415,10 @@ defineExpose({ vendorName })
 /* The trailing gap after the last card is redundant page padding. */
 .settings-harnesses-index > :deep(.settings-card:last-child) {
   margin-bottom: 0;
+}
+
+.settings-harnesses-index__search {
+  margin-bottom: var(--space-4);
 }
 
 /* Rows are transparent like every other in-card settings row: the card body
@@ -385,13 +433,13 @@ defineExpose({ vendorName })
   position: relative;
 }
 
-/* Inset to the text start: row padding + drag handle + gap + icon + gap. */
+/* Inset to the text start: row padding + icon + gap. */
 .settings-harnesses-index__row:not(:last-child)::after {
   content: '';
   position: absolute;
   bottom: 0;
   right: 0;
-  left: calc(var(--space-7) + var(--icon-size-md) + var(--space-6) + var(--icon-size-md) + var(--space-6));
+  left: calc(var(--space-7) + var(--icon-size-md) + var(--space-6));
   height: 0.5px;
   background: var(--border-color);
 }
@@ -400,21 +448,6 @@ defineExpose({ vendorName })
   .settings-harnesses-index__row:hover {
     background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
   }
-}
-
-.settings-harnesses-index__drag-handle {
-  flex-shrink: 0;
-  width: var(--icon-size-md);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  cursor: grab;
-  user-select: none;
-}
-
-.settings-harnesses-index__drag-handle:active {
-  cursor: grabbing;
 }
 
 .settings-harnesses-index__left {
@@ -506,6 +539,8 @@ defineExpose({ vendorName })
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
+  /* 下面紧跟着环境变量卡片，留出和卡片之间同样的间距。 */
+  margin-bottom: var(--space-4);
 }
 
 .settings-harnesses-index__action-btn {

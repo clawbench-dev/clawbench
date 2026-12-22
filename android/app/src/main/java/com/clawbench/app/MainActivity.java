@@ -568,9 +568,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         // without waiting for the WebView to load and syncToNative() to fire.
         restoreBackgroundServiceIfNeeded();
 
-        // Connection manager: if this phone was paired as a device, reconnect
-        // its command channel (no-op when never paired). Pass the active server
-        // so a phone paired to a DIFFERENT server does not show online there.
+        // Connection manager: this phone is a bridge automatically once a
+        // login session exists. Start the channel for the active server (it
+        // waits for the session cookie when the user is not signed in yet).
         DeviceChannel.startIfPaired(this, prefs.getString(KEY_SERVER_URL, ""));
 
         setupWebView();
@@ -4274,6 +4274,44 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             }
         }
 
+        /**
+         * Read the image on the system clipboard and return it as base64 PNG, or
+         * "" when the clipboard has no readable image.
+         *
+         * Android copies images as a content:// URI, and a WebView `paste` event
+         * hands the page a zero-byte File it cannot resolve — the upload then
+         * saves an empty file and the image never renders. Reading the URI's
+         * bytes here and encoding them is the only reliable bridge back to JS.
+         */
+        @JavascriptInterface
+        public String readClipboardImage() {
+            try {
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip()) return "";
+                ClipData clip = cm.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return "";
+                ClipData.Item item = clip.getItemAt(0);
+                if (item == null) return "";
+                Uri uri = item.getUri();
+                if (uri == null && item.getIntent() != null) uri = item.getIntent().getData();
+                if (uri == null) return "";
+                try (InputStream is = activity.getContentResolver().openInputStream(uri)) {
+                    if (is == null) return "";
+                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                        if (out.size() > 32 * 1024 * 1024) return "";
+                    }
+                    return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                }
+            } catch (Exception e) {
+                AppLog.w(TAG, "readClipboardImage failed", e);
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public String getLanguage() {
             // Native UI follows the in-app language choice (clawbench-locale
@@ -5112,10 +5150,10 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             });
         }
 
-        /** 连接管理：本机是否已配对及其设备 ID；未配对返回 null。 */
+        /** 连接管理：本机桥接通道是否可用及其稳定 local_id；没有服务器时返回 null。 */
         @JavascriptInterface
         public String deviceStatus() {
-            if (!DeviceChannel.isPaired(activity)) return null;
+            if (!DeviceChannel.hasServer(activity)) return null;
             try {
                 return new org.json.JSONObject()
                         .put("deviceId", DeviceChannel.deviceId(activity))
@@ -5126,7 +5164,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             }
         }
 
-        /** 连接管理：解除本机配对（服务端那条设备记录要在 ClawBench 里撤销）。 */
+        /** 连接管理：清掉本机设备通道记录（下次连接会以新的 local_id 自动登记）。 */
         @JavascriptInterface
         public void deviceUnpair() {
             DeviceChannel.unpair(activity);
@@ -5288,6 +5326,24 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             new Thread(() -> {
                 try {
                     byte[] data = android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT);
+                    String mimeType = mimeTypeFor(fileName);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        // Scoped storage: opening a path under public Downloads with
+                        // the File API fails with EACCES regardless of permissions,
+                        // so contribute the file through a MediaStore row instead.
+                        ContentResolver cr = activity.getContentResolver();
+                        Uri sink = createDownloadFile(cr, fileName, mimeType);
+                        try (OutputStream os = cr.openOutputStream(sink, "w")) {
+                            if (os == null) throw new IOException("no output stream for " + sink);
+                            os.write(data);
+                        } catch (Exception e) {
+                            deleteDownloadFile(cr, sink);
+                            throw e;
+                        }
+                        publishDownloadFile(cr, sink);
+                        return;
+                    }
+
                     java.io.File outDir = new java.io.File(
                             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ClawBench");
                     if (!outDir.exists()) outDir.mkdirs();
@@ -5300,13 +5356,6 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                     // notification and the file appears in the Downloads app.
                     try {
                         DownloadManager dm = (DownloadManager) activity.getSystemService(Context.DOWNLOAD_SERVICE);
-                        // Infer MIME type from file extension (simple extraction, not URL parsing)
-                        int dot = fileName.lastIndexOf('.');
-                        String ext = (dot >= 0 && dot < fileName.length() - 1)
-                                ? fileName.substring(dot + 1).toLowerCase() : "";
-                        String mimeType = android.webkit.MimeTypeMap.getSingleton()
-                                .getMimeTypeFromExtension(ext);
-                        if (mimeType == null) mimeType = "application/octet-stream";
                         dm.addCompletedDownload(fileName, activity.getString(R.string.download_description),
                                 true, mimeType, outFile.getAbsolutePath(), data.length,
                                 true /* show notification */);
@@ -5326,6 +5375,48 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                             Toast.makeText(activity, R.string.download_failed, Toast.LENGTH_SHORT).show());
                 }
             }).start();
+        }
+
+        /**
+         * Put a PNG on the system clipboard (base64, no data-URI prefix).
+         *
+         * Called by「复制为截图」(web/src/utils/imageClipboard.ts) so a message
+         * screenshot can be pasted into any app. Android's clipboard has no
+         * "write bitmap" API: the portable form is a content:// URI backed by
+         * our FileProvider, and the system grants the pasting app temporary
+         * read access through that URI. The file lives in the shared cache dir
+         * and is overwritten on every copy (cleaned up in onDestroy).
+         *
+         * @return true when the clipboard was written; the JS side then falls
+         *         back to saving the file instead of claiming success.
+         */
+        @JavascriptInterface
+        public boolean writeClipboardImage(String base64Png) {
+            if (base64Png == null || base64Png.isEmpty()) return false;
+            try {
+                byte[] data = Base64.decode(base64Png, Base64.DEFAULT);
+                if (data.length == 0) return false;
+                // Not the shared cache dir: onDestroy wipes that, which would
+                // break a paste that happens after the activity was recreated.
+                File dir = new File(activity.getFilesDir(), "clipboard");
+                if (!dir.exists()) dir.mkdirs();
+                File file = new File(dir, "clipboard-image.png");
+                try (FileOutputStream fos = new FileOutputStream(file)) {
+                    fos.write(data);
+                }
+                Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                        activity, activity.getPackageName() + ".fileprovider", file);
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) return false;
+                ClipData clip = new ClipData(
+                        new android.content.ClipDescription("ClawBench image", new String[]{"image/png"}),
+                        new ClipData.Item(uri));
+                cm.setPrimaryClip(clip);
+                return true;
+            } catch (Exception e) {
+                AppLog.w(TAG, "writeClipboardImage failed", e);
+                return false;
+            }
         }
 
         /**

@@ -115,6 +115,7 @@ export async function startServer(): Promise<ServerState> {
 password: "${password}"
 log_level: warn
 default_agent: acp-mock
+welcome_dismissed: true
 chat:
   initial_messages: 20
   page_size: 20

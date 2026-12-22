@@ -55,14 +55,19 @@ const i18n = createI18n({
           mcpToolsSelected: '{count} tools selected',
           mcpToolNeedsConfirm: 'Needs confirmation',
           mcpToolGroup: {
-            search: 'Search',
-            task: 'Tasks',
+            history: 'Conversation history',
+            kb: 'Knowledge base',
+            usage: 'Usage & cost',
+            task: 'Scheduled tasks',
             agent: 'Agents',
-            skill: 'Skills & memory',
-            config: 'Config',
+            skill: 'Skills',
+            memory: 'Memory',
+            mcp: 'MCP servers & tool switches',
+            profile: 'Profile',
+            secret: 'Credentials',
+            device: 'Devices & connections',
             proxy: 'Port mapping',
             browser: 'Browser automation',
-            todo: 'Todos',
             other: 'Other',
           },
         },
@@ -75,7 +80,7 @@ function tool(name: string, over: Record<string, unknown> = {}) {
   return {
     name,
     label: name,
-    group: 'search',
+    group: 'history',
     description: '',
     readOnly: true,
     needsConfirm: false,
@@ -184,7 +189,7 @@ describe('McpToolsDialog', () => {
     const heads = wrapper.findAll('.mcp-tools__group-top input[type="checkbox"]')
     expect(heads).toHaveLength(2)
 
-    // search 组两个都启用 → 组头选中；task 组未启用 → 未选中
+    // history 组两个都启用 → 组头选中；task 组未启用 → 未选中
     expect((heads[0].element as HTMLInputElement).checked).toBe(true)
     expect((heads[1].element as HTMLInputElement).checked).toBe(false)
 
@@ -193,7 +198,7 @@ describe('McpToolsDialog', () => {
     await nextTick()
     expect(wrapper.text()).toContain('3 tools selected')
 
-    // 取消 search 组 → 整组两个都取消，只剩 delete_task
+    // 取消 history 组 → 整组两个都取消，只剩 delete_task
     await heads[0].setValue(false)
     await nextTick()
     expect(wrapper.text()).toContain('1 tools selected')
@@ -381,6 +386,26 @@ describe('the group order stays in step with the backend', () => {
 
   it('has a label for every group key (a missing key renders the raw key)', () => {
     const candidates = [process.cwd(), join(process.cwd(), '..'), join(process.cwd(), 'web')]
+    let registry = ''
+    for (const base of candidates) {
+      try {
+        registry = readFileSync(join(base, 'internal/mcpserver/registry.go'), 'utf8')
+        break
+      } catch {
+        // try the next root
+      }
+    }
+    const groupsFn = registry.match(/func Groups\(\) \[\]string \{\s*return \[\]string\{([^}]*)\}/)
+    expect(groupsFn, 'Groups() must be found in registry.go').not.toBeNull()
+    // 组名从后端的 Groups() 现取，不在测试里手抄一份 key 列表：手抄的那份会
+    // 一直检查已经删掉的旧键，而新加的组缺文案却没人发现。
+    const keys = groupsFn![1]
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .map((x) => x.replace(/^Group/, '').replace(/^"|"$/g, '').toLowerCase())
+    expect(keys.length).toBeGreaterThan(0)
+
     for (const locale of ['zh.ts', 'en.ts']) {
       let src = ''
       for (const base of candidates) {
@@ -393,7 +418,7 @@ describe('the group order stays in step with the backend', () => {
       }
       const block = src.match(/mcpToolGroup: \{([^}]*)\}/)
       expect(block, `mcpToolGroup block in ${locale}`).not.toBeNull()
-      for (const key of ['search', 'task', 'agent', 'skill', 'config', 'proxy', 'browser', 'other']) {
+      for (const key of [...keys, 'other']) {
         expect(block![1], `${locale} mcpToolGroup.${key}`).toMatch(new RegExp(`\\b${key}:`))
       }
     }

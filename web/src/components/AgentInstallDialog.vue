@@ -52,6 +52,12 @@
           <div class="install-status-title">
             {{ result.refreshed ? t('welcomeInfo.installSuccess') : t('welcomeInfo.installSuccessNeedsRescan') }}
           </div>
+          <!-- A backend that was just installed is a harness that was just born:
+               the rescan created its default agent. Say so, since the user did
+               not ask for an agent. -->
+          <div v-if="result.createdAgents?.length" class="install-status-title">
+            {{ t('welcomeInfo.installCreatedAgents', { names: result.createdAgents.map(a => a.name).join('、') }) }}
+          </div>
           <!-- Shown only when the source made the executed command differ from
                the one above: that is the case the user could not otherwise see. -->
           <div v-if="actualCommand" class="install-cmd-row install-cmd-row--actual">

@@ -35,10 +35,18 @@ describe('SSH tabs — terminal panel wiring', () => {
   })
 
   it('creates an SSH tab with kind=ssh and the server session id', () => {
+    // The tab creation moved into the shared openConnectedSessionTab helper
+    // (SSH + serial + the connection-list menu all go through it); onSshConnected
+    // delegates to it with kind='ssh'.
+    const helper = vue.slice(
+      vue.indexOf('async function openConnectedSessionTab'),
+      vue.indexOf('// Tab three-dot menu'),
+    )
+    expect(helper).toContain("kind: 'ssh'")
+    expect(helper).toContain('sessionId,')
+    expect(helper).toContain("kind === 'ssh' ? { sshTarget: title }")
     const fn = vue.slice(vue.indexOf('async function onSshConnected'), vue.indexOf('// Tab three-dot menu'))
-    expect(fn).toContain("kind: 'ssh'")
-    expect(fn).toContain('sessionId: payload.sessionId')
-    expect(fn).toContain('sshTarget: payload.title')
+    expect(fn).toContain("openConnectedSessionTab('ssh', payload.sessionId, payload.title)")
   })
 
   it('asks the server for kind=ssh on the WS URL of an SSH tab only', () => {

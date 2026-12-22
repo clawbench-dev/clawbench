@@ -75,16 +75,27 @@
         <div v-if="agentsUsing.length === 0" class="harness-detail__empty">
           {{ t('settings.items.harnessNoAgents') }}
         </div>
-        <div
-          v-for="a in agentsUsing"
-          :key="a.id"
-          class="harness-detail__agent-row"
-          :data-agent="a.id"
-          @click="emit('openAgent', a.id)"
-        >
-          <span class="harness-detail__agent-name">{{ a.name }}</span>
-          <ChevronRight :size="14" />
-        </div>
+        <template v-else>
+          <div class="harness-detail__search">
+            <SearchInput
+              v-model="agentQuery"
+              :placeholder="t('settings.items.harnessAgentSearchPlaceholder')"
+            />
+          </div>
+          <div v-if="filteredAgentsUsing.length === 0" class="harness-detail__empty">
+            {{ t('settings.items.harnessAgentSearchNoMatch', { query: agentQuery.trim() }) }}
+          </div>
+          <div
+            v-for="a in filteredAgentsUsing"
+            :key="a.id"
+            class="harness-detail__agent-row"
+            :data-agent="a.id"
+            @click="emit('openAgent', a.id)"
+          >
+            <span class="harness-detail__agent-name">{{ a.name }}</span>
+            <ChevronRight :size="14" />
+          </div>
+        </template>
       </SettingsCard>
 
       <!-- 删除：还有专家在用时置灰 -->
@@ -129,6 +140,7 @@ import { ChevronRight } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import { useHarnesses } from '@/composables/useHarnesses'
 import { useAgents } from '@/composables/useAgents'
 import { useToast } from '@/composables/useToast'
@@ -153,6 +165,14 @@ const harness = computed(() => harnesses.value.find(h => h.id === props.harnessI
 
 /** Agents that point at this harness. */
 const agentsUsing = computed(() => agents.value.filter(a => a.harnessId === props.harnessId))
+
+/** Search box over the agent list (a harness can carry a lot of agents). */
+const agentQuery = ref('')
+const filteredAgentsUsing = computed(() => {
+  const q = agentQuery.value.trim().toLowerCase()
+  if (!q) return agentsUsing.value
+  return agentsUsing.value.filter(a => (a.name || '').toLowerCase().includes(q))
+})
 
 /**
  * Whether the delete button must stay disabled.
@@ -402,6 +422,12 @@ async function remove() {
   text-align: center;
   color: var(--text-muted);
   font-size: var(--font-size-lg);
+}
+
+/* Search box above the agent list: same gutter as a row (.harness-detail__agent-row
+   has var(--space-7) horizontal padding) so the pill lines up with the text. */
+.harness-detail__search {
+  padding: var(--space-4) var(--space-7);
 }
 
 .harness-detail__missing {

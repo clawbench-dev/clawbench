@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"clawbench/internal/filex"
 	"clawbench/internal/model"
@@ -97,12 +98,16 @@ func ServeFileArchiveList(w http.ResponseWriter, r *http.Request) {
 		Name      string               `json:"name"`
 		Path      string               `json:"path"`
 		Format    string               `json:"format"`
+		Size      int64                `json:"size"`
+		Modified  string               `json:"modified"`
 		Entries   []filex.ArchiveEntry `json:"entries"`
 		Truncated bool                 `json:"truncated"`
 	}{
 		Name:      info.Name(),
 		Path:      filex.ResponsePath(absPath, projectPath, isExternal),
 		Format:    listing.Format,
+		Size:      info.Size(),
+		Modified:  info.ModTime().Format(time.RFC3339),
 		Entries:   listing.Entries,
 		Truncated: listing.Truncated,
 	})

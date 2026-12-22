@@ -34,6 +34,7 @@ func TestMatch(t *testing.T) {
 		{http.MethodPut, "/api/mcp/tools", true, "修改内置工具开关"},
 		{http.MethodPut, "/api/skills/project-dirs", true, "修改项目技能目录"},
 		{http.MethodPut, "/api/skills/project-repos", true, "修改项目技能仓库"},
+		{http.MethodPost, "/api/skills/write", true, "写入技能"},
 		{http.MethodGet, "/api/skills", false, ""},
 		{http.MethodPost, "/api/skills/refresh", false, ""},
 		{http.MethodPost, "/api/self-improve/memory", true, "写入记忆"},

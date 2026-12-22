@@ -15,6 +15,24 @@
     </button>
   </div>
   <div v-else class="settings-agent-detail">
+    <!-- Disabled state banner: the only other cue was the action button
+         flipping to "Enable", which is easy to miss on a long page. -->
+    <div
+      v-if="agent?.disabled"
+      class="settings-agent-detail__disabled-banner"
+      data-testid="agent-disabled-banner"
+      role="status"
+    >
+      <Ban :size="18" class="settings-agent-detail__disabled-banner-icon" />
+      <div class="settings-agent-detail__disabled-banner-text">
+        <div class="settings-agent-detail__disabled-banner-title">
+          {{ t('settings.items.agentDisabledBannerTitle') }}
+        </div>
+        <div class="settings-agent-detail__disabled-banner-desc">
+          {{ t('settings.items.agentDisabledBannerDesc') }}
+        </div>
+      </div>
+    </div>
     <!-- App-provided agent: its persona is owned by the app, so the page says
          where it comes from. Skills and MCP are editable like any other agent
          (the app manifest overwrites them on upgrade). -->
@@ -1609,6 +1627,42 @@ async function handleDelete() {
   margin-bottom: var(--space-2);
   font-size: var(--font-size-sm);
   color: var(--text-hint);
+}
+
+.settings-agent-detail__disabled-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(10 * var(--dp));
+  margin-bottom: var(--space-4);
+  padding: calc(11 * var(--dp)) calc(13 * var(--dp));
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 45%, var(--border-color));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-yellow) 10%, var(--bg-secondary));
+}
+
+.settings-agent-detail__disabled-banner-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--color-yellow);
+}
+
+.settings-agent-detail__disabled-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--dp));
+  min-width: 0;
+}
+
+.settings-agent-detail__disabled-banner-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-yellow);
+}
+
+.settings-agent-detail__disabled-banner-desc {
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 .settings-agent-detail__app-banner {

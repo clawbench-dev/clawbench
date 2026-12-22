@@ -266,9 +266,11 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
 
   const mode = computed(() => readMode())
 
+  // Order by full path: the flat list then reads like a directory listing
+  // (same folder together, parents before their subfolders) without any
+  // grouping UI. `stagedFiles` / `unstagedFiles` inherit this order.
   const sortedFiles = computed(() => {
-    const order: Record<string, number> = { M: 0, A: 1, D: 2, R: 3, '?': 4 }
-    return [...files.value].sort((a, b) => (order[a.type] ?? 5) - (order[b.type] ?? 5))
+    return [...files.value].sort((a, b) => (a.path || '').localeCompare(b.path || ''))
   })
   const stagedFiles = computed(() => sortedFiles.value.filter(f => f.staged))
   const unstagedFiles = computed(() => sortedFiles.value.filter(f => !f.staged))

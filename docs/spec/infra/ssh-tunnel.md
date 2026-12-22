@@ -21,7 +21,7 @@ sequenceDiagram
     SSH服务器->>SSH服务器: 验证密码（暴力破解防护）
     Android->>SSH服务器: 开启 direct-tcpip 通道
     Note over Android,SSH服务器: 指定目标 host:port
-    SSH服务器->>SSH服务器: 检查端口白名单 (allowed_ports)
+    Note over SSH服务器: 目标端口不做白名单校验<br/>（allowed_ports 只管服务端自己监听的端口）
     SSH服务器->>目标服务: 建立 TCP 连接
     目标服务-->>SSH服务器: 响应数据
     SSH服务器-->>Android: 转发响应
@@ -52,7 +52,8 @@ sequenceDiagram
 - **密码认证**：使用 `clawbench` 用户名 + 服务端配置的密码，与 Web 认证共享密码。用户不需要额外记忆 SSH 密码
 - **自动 host key**：启动时自动生成 ECDSA P-256 host key（`internal/ssh/server.go::loadOrGenerateHostKey`），首次连接无需确认指纹。降低移动端 SSH 连接的配置门槛
 - **暴力破解防护**：IP 级别的指数退避封锁（`maxAuthFails=5` → `initialBlockDur=5*time.Minute` 翻倍至 `maxBlockDur=1*time.Hour`，`internal/ssh/server.go`）。SSH 面向公网，必须防暴力破解
-- **端口白名单**：支持配置允许转发的端口范围（`port_forward.allowed_ports`）。**默认仅允许 `1024-65535` 非特权端口**（`internal/service/proxy.go`，ISS-186 修复收紧）；如需允许特权端口（如 80、443）需显式配置 `1-65535`
+- **端口白名单**：支持配置允许的端口范围（`port_forward.allowed_ports`）。**默认 `1024-65535`**（ISS-186 修复收紧）。它**只管服务端自己监听的端口**：反向映射（`-R` / h2 `bind`）的 `localPort`，以及服务端自己监听的桥接器/串口映射端口。正向与桥接器的**目标端口**只是被拨号，不受白名单限制（22 / 80 / 443 都可作目标）。
+- **桥接器映射不走隧道**：`targetKind=bridge` 的反向映射由服务端自己绑定 `127.0.0.1:{localPort}` 并经设备命令通道直推桥接器（含串口映射），只共用同一份白名单 / 保留端口判定，不走 SSH `tcpip-forward` / h2 `bind`（见 [代理注册表](proxy.md)）。
 - **反向映射的保留端口**：反向映射在服务器上真实 `net.Listen`，因此除白名单外还禁止绑定 ClawBench 自身 HTTP 端口与 SSH 端口（`ProxyRegistry.SetReservedPorts` + `Server.isReservedPort` 双重守卫）。这两个守卫在协议层执行，手写 `ssh -R` 同样受限
 
 ### 方向语义
@@ -67,7 +68,7 @@ sequenceDiagram
 
 两个方向共享 `local_port` 主键空间，因此同号端口不会重复注册。
 
-**`active` 的语义随方向不同**：正向由服务器每 5s 拨号目标端口得出；反向表示服务器侧 `127.0.0.1:{localPort}` 是否已被某个客户端会话绑定，由 `ProxyRegistry.SetReverseBound` 在 `tcpip-forward` 成功/释放时更新。健康检查循环对反向条目**完全跳过**——从服务器拨自己的监听端口没有意义。
+**`active` 的语义随方向不同**：正向由服务器每 5s 拨号目标端口得出；本机反向表示服务器侧 `127.0.0.1:{localPort}` 是否已被某个客户端会话绑定，由 `ProxyRegistry.SetReverseBound` 在 `tcpip-forward` 成功/释放时更新；桥接器映射的 `active` 由服务端自己的监听器驱动（`startBridgeLocked` / `stopBridgeLocked`）。健康检查循环对反向条目**完全跳过**——从服务器拨自己的监听端口没有意义。
 
 **反向映射不启动 HTTP 反向代理**：正向的非 localhost 目标需要代理改写 Host 头；反向的目标在客户端，服务器侧没有该端口的 HTTP 流量。
 
@@ -183,8 +184,8 @@ h2 内部仍有一条候选链（与 ssh/h2 的选择无关）：选定 h2 后�
 
 1. 客户端本地监听 `localPort`。
 2. 每个 accepted TCP 连接 → `POST /api/tunnel/stream?host=<h>&port=<p>`（duplex body）。
-3. 服务端：先校验白名单 `IsPortAllowed(p)`，**再** `net.Dial(host:p)`；成功则写 `200` + `Flush()`，然后两条泵对拷。**拨号失败必须在写任何响应头之前返回 `502`**（写了 200 后状态码无法更改）。
-4. 端口白名单**只**查 `allowed_ports` 范围，与 SSH `direct-tcpip` 语义逐条对齐：不要求端口已注册、不查 `IsNonLocalhostTarget`、不启用 HTTP 反向代理（对齐 `internal/ssh/server.go` 的 `handleDirectTCPIP`）。
+3. 服务端：先解析参数（目标端口**不做白名单**，`allowed_ports` 只管服务端自己监听的端口），**再** `net.Dial(host:p)`；成功则写 `200` + `Flush()`，然后两条泵对拷。**拨号失败必须在写任何响应头之前返回 `502`**（写了 200 后状态码无法更改）。
+4. 目标端口不要求已注册、不查 `IsNonLocalhostTarget`、不启用 HTTP 反向代理（对齐 `internal/ssh/server.go` 的 `handleDirectTCPIP`）。
 5. 关闭语义：客户端读到 EOF 即结束请求体（`END_STREAM`，半关闭），服务端对目标做 `CloseWrite`，对端仍可回写；任一方向出错即 `RST_STREAM`（只影响本流）。
 
 ### `-R`（反向）流程：为何需要控制流
@@ -203,7 +204,7 @@ h2 有一条硬限制：**服务端无法发起流**。Server Push 的推流在�
 
 **守卫与 SSH 等价，`port=0` 是唯一刻意的差异**：`bind` 端口必须不在 `allowed_ports` 之外、不是 ClawBench 自身 HTTP / SSH 端口、且未被注册表标记 reserved（`internal/handler/tunnel_control.go` 的 `tunnelGuard`：`MainPort = model.ServerPort`、`SSHPort = model.ServerPort+1`，另查 `ProxyService.IsPortReserved`）。SSH 的 `isReservedPort` 把 `port<=0` 判为保留；h2 的 `ReverseBindDenied` 特意让 `port==0` 走「OS 分配」分支，其余 `port<=0` 拒绝，且 **OS 分配到的端口会事后再次校验**白名单与 reserved。
 
-**端口白名单对两个方向都生效**：`-L` 走 `ForwardAllowed`，`-R` 走 `ReverseBindAllowed`——两者都落到同一份 `allowed_ports`。
+**端口白名单只约束 `-R` 的 `bind` 端口**（服务端自己监听的口），`-L` 的目标端口不校验——`ForwardAllowed` 恒为 true，`ReverseBindAllowed` 落到同一份 `allowed_ports`。
 
 ### 时序图
 
@@ -220,7 +221,7 @@ sequenceDiagram
     Note over C: 本地监听 localPort
     U->>C: TCP connect localhost:localPort
     C->>S: POST /api/tunnel/stream?host=h&port=p<br/>(duplex body, 无 Content-Length)
-    Note over S: 校验 IsPortAllowed(p)<br/>（只查白名单，不查 IsNonLocalhostTarget，不启 HTTP 反代）
+    Note over S: 解析目标（目标端口不做白名单；<br/>不查 IsNonLocalhostTarget，不启 HTTP 反代）
     alt 端口不允许
         S-->>C: 403（写响应头之前）
     else 允许
@@ -330,7 +331,7 @@ sequenceDiagram
 
 ### 端口守卫与注册表门控
 
-- **注册表恒创建**：`ProxyRegistry`（`service.ProxyService`）是**两种传输共用**的白名单 / 保留端口 / `SetReverseBound` 面。`cmd/server/proxy_registry_gate.go` 的 `shouldCreateProxyRegistry` 现为 `return true`——原先的 `Enabled || transport != "ssh"` 比较已删除：注册表是两种线共用的面，只要进程在跑就必须存在，与当前选哪条线无关。**不再存在「不创建注册表」的配置**；否则隧道请求会拿到 nil 注册表和 503。创建注册表对 SSH 无副作用：只起一个 5s 健康检查 goroutine 并从 DB 恢复端口行，**不绑任何端口**（监听是 SSH server 的职责，而它无条件常开）。
+- **注册表恒创建**：`ProxyRegistry`（`service.ProxyService`）是**两种传输共用**的白名单 / 保留端口 / `SetReverseBound` 面。`cmd/server/proxy_registry_gate.go` 的 `shouldCreateProxyRegistry` 现为 `return true`——原先的 `Enabled || transport != "ssh"` 比较已删除：注册表是两种线共用的面，只要进程在跑就必须存在，与当前选哪条线无关。**不再存在「不创建注册表」的配置**；否则隧道请求会拿到 nil 注册表和 503。创建注册表对 SSH 无副作用：只起一个 5s 健康检查 goroutine 并从 DB 恢复端口行；恢复出的桥接器映射会各自起自己的 `127.0.0.1` 监听器（监听是注册表的职责，只有 SSH 端口监听属于 SSH server）。
 - **保留端口**：`reservedPortsFor` 恒保护主 HTTP 端口；SSH 端口仅在 SSH 启用时加入（`sshPort == 0` 表示「无 SSH 端口需保护」，**不**展开为 `mainPort+1`——h2 守卫的 `SSHPort` 字段已硬拒 `mainPort+1`）。
 
 ### h2 设计要点

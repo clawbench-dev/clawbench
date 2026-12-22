@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **73 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **67 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -361,7 +361,6 @@ UNIQUE：`(message_id)`
 | name | TEXT | NOT NULL | — | 显示名 |
 | acp_command | TEXT | NOT NULL | `''` | ACP 启动命令（能力来自厂商 spec，自建智能体运行框架由用户填） |
 | detected | INTEGER | NOT NULL | `0` | 上次扫描是否在这台机器上找到该厂商的 CLI |
-| sort_order | INTEGER | NOT NULL | `0` | 排序顺序 |
 | models | TEXT | NOT NULL | `'[]'` | 模型列表 JSON（自动发现或 ACP 上报） |
 | models_auto_detected | INTEGER | NOT NULL | `0` | 1 = 模型列表由自动发现管理 |
 | thinking_effort_levels | TEXT | NOT NULL | `'[]'` | 可选思考力度等级 JSON |
@@ -385,7 +384,9 @@ UNIQUE：`(message_id)`
 
 索引：`idx_harnesses_vendor(vendor)`
 
-`name` 在应用层保证唯一（设置列表与专家的「跑在哪个智能体运行框架」都只显示名字，重名就分不清）。改 `acp_command` 时该行的能力快照（`models`、`acp_*`、`acp_initialized`）会被清空：旧程序答出来的东西描述的是已经不在的命令。
+`name` 在应用层保证唯一（设置列表与专家的「跑在哪个智能体运行框架」都只显示名字，重名就分不清）。改 `acp_command` 时该行的能力快照（`models`、`acp_*`、`acp_initialized`）会被清空：旧程序答出来的东西描述的是已经不在的命令。列表按 `id` 排序（没有 `sort_order` 列——框架列表不支持拖拽排序；曾在的 `sort_order` 列由 `dropRetiredColumns` 在老库上删除）。
+
+**新建的框架自带一个默认专家**：扫描插入框架行（`syncOrInsertHarness`）或手动添加（`POST /api/harnesses`）时调用 `model.CreateDefaultAgentForHarness` 建一个 agent（名字取框架名，与现有专家重名或被用户昵称占用时加 ` 2`、` 3`… 后缀，`sort_order` 排在专家列表末尾）。内置厂商（`BackendSpec.Builtin`）不另建——它自己的 `builtin` 专家由 `ensureBuiltinAgents` 确保。只有「新建框架」这一刻才建：已存在的框架如果用户删掉了默认专家，不会被补回。
 
 ### projects（项目注册表）
 
@@ -1009,14 +1010,19 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
-| local_port | INTEGER | PRIMARY KEY | — | 本地端口 |
-| port | INTEGER | NOT NULL | — | 远程端口 |
-| host | TEXT | NOT NULL | `''` | 远程主机 |
-| name | TEXT | NOT NULL | `''` | 端口名称 |
-| protocol | TEXT | NOT NULL | `'http'` | 协议 |
-| direction | TEXT | NOT NULL | `'forward'` | forward（`ssh -L`）/ reverse（`ssh -R`）。老行一律 forward |
+| local_port | INTEGER | PRIMARY KEY | — | 本地/监听端口（全实例唯一键） |
+| port | INTEGER | NOT NULL | — | 目标端口；`serial` 目标没有 TCP 端口，固定 0 |
+| host | TEXT | NOT NULL | `''` | 目标主机（空 = 127.0.0.1）；serial 目标为空串 |
+| name | TEXT | NOT NULL | `''` | 映射显示名 |
+| protocol | TEXT | NOT NULL | `'http'` | `http` / `https` / `ssh` / `serial` |
+| direction | TEXT | NOT NULL | `'forward'` | `forward`（服务端拨号，ssh -L）/ `reverse`（服务端监听、对端拨号，ssh -R） |
+| target_kind | TEXT | NOT NULL | `'local'` | 反向映射对端：`local`（本机客户端）/ `bridge`（某台桥接器，服务端监听并经设备通道直推） |
+| device_id | TEXT | NOT NULL | `''` | `target_kind=bridge` 时的桥接器稳定设备 id（逻辑关联 `connection_devices.id`） |
+| serial_spec | TEXT | NOT NULL | `''` | `protocol=serial` 时的串口规格 JSON（`port` / `usb{vid,pid,serial}` / `baud` / `dataBits` / `parity` / `stopBits` / `flow` / `keepSecs`） |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | enabled | INTEGER | NOT NULL | `1` | 是否启用 |
+
+> 映射作用域固定全局（无 `project_id`）。老库迁移：`device_services` 行一次性转成 `target_kind=bridge` 的反向映射，`host`/`port` 合并进原表。
 
 ### terminal_quick_commands（终端快捷命令）
 
@@ -1256,90 +1262,44 @@ Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_
 | secret_ref | TEXT | NOT NULL | `''` | `secrets.name`，空 = 没存凭据 |
 | identity_file | TEXT | NOT NULL | `''` | 服务端上的私钥文件路径（导入 `~/.ssh/config` 时带进来） |
 | host_key | TEXT | NOT NULL | `''` | TOFU 指纹（`SHA256:…`），空 = 从未连过 |
+| via | TEXT | NOT NULL | `''` | 旧版经设备出口（已废弃，保留空列） |
+| via_mapping_local_port | INTEGER | NOT NULL | `0` | 经哪条映射出口：0 = 直连；非 0 = 连 `127.0.0.1:<该端口>` 的桥接器映射 |
 | last_connected_at | DATETIME | | — | 最近一次连上的时间 |
 | created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
 
 索引 `idx_ssh_connections_name (name)`。详见[终端](features/terminal.md)与 `docs/plans/2026-12-21-ssh-terminal-anywhere-design.md`。
 
-### device_networks（连接管理网络）
+### connection_devices（桥接器设备）
 
-连接管理器里的一个网络出口（办公室、云上 VPC…）。安装实例全局，不属于任何项目。定义在 `internal/dbschema/schema.go` 的 `DeviceNetworkDDL`。
-
-| 列名 | 类型 | 约束 | 默认值 | 说明 |
-|---|---|---|---|---|
-| id | TEXT | PRIMARY KEY | — | 网络 id（服务端随机生成） |
-| name | TEXT | NOT NULL | — | 显示名 |
-| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
-| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
-
-### connection_devices（连接管理设备）
-
-稳定设备身份（桌面 / 手机客户端或独立连接器）。`id` 由服务端随机生成，**不是** WebSocket `client_id`；`credential_hash` 只存一次性颁发凭据的 SHA-256，明文只在颁发时返回一次。在线状态由进程内 `deviceaccess.Broker` 的活动命令通道决定，`last_seen_at` 只记录最近联系。
+稳定桥接器身份（服务器本机 / 桌面 / 手机客户端自动登记为 `kind=native`，独立部署的桥接器经配对码登记为 `kind=connector`）。`id` 由服务端随机生成，**不是** WebSocket `client_id`；`local_id` 是原生客户端自带的稳定本机 ID，唯一部分索引 `idx_connection_devices_local`（`WHERE local_id != ''`），独立桥接器为空串、身份靠 `credential_hash`。`credential_hash` 只存一次性颁发凭据的 SHA-256，明文只在颁发时返回一次。在线状态由进程内 `deviceaccess.Broker` 的活动命令通道决定，`last_seen_at` 只记录最近联系。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | 稳定设备 id |
-| network_id | TEXT | NOT NULL，FK → device_networks.id ON DELETE CASCADE | — | 所属网络 |
 | name | TEXT | NOT NULL | — | 显示名 |
-| kind | TEXT | NOT NULL，CHECK (kind IN ('native','connector')) | — | 客户端设备 / 连接器 |
+| kind | TEXT | NOT NULL，CHECK (kind IN ('native','connector')) | — | `native` 自动登记、不可撤销；`connector` 独立桥接器、可撤销 |
 | platform | TEXT | NOT NULL | `''` | 平台标识（如 `linux-amd64`） |
-| capabilities | TEXT | NOT NULL | `'[]'` | 能力位 JSON 数组（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream`） |
-| credential_hash | TEXT | NOT NULL | `''` | 凭据 SHA-256（不返回给界面/日志） |
+| capabilities | TEXT | NOT NULL | `'[]'` | 能力位 JSON 数组（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream` / `serial`） |
+| credential_hash | TEXT | NOT NULL | `''` | 凭据 SHA-256（不返回给界面/日志；native 行为空串） |
+| local_id | TEXT | NOT NULL | `''` | 原生客户端稳定本机 ID（唯一部分索引忽略空串） |
 | generation | INTEGER | NOT NULL | `1` | 撤销时加一，旧代次立即失效 |
 | revoked | INTEGER | NOT NULL | `0` | 1 = 已撤销 |
 | last_seen_at | DATETIME | | NULL | 最近联系时间 |
 | created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
 
-### device_services（设备服务）
-
-某台设备上的一个可访问目标：`ssh`（该设备网络里的一台机器的 TCP 端点）或 `serial`（该设备自己的一个串口）。**按项目隔离**：`project_id` 是逻辑关联（无 DB 外键，`project_id=0` 哨兵需可表示），`device_id` 是数据库外键。
-
-目标描述收在 `spec` JSON 里（协议相关的形状），唯一性用规范化后的 `spec_key` 钉（`UNIQUE(project_id, device_id, spec_key)`）：`ssh` 是 `{"host":…,"port":…}` / `tcp:<host>:<port>`；`serial` 是 `{"port":"/dev/ttyUSB0","baud":115200,"data_bits":8,"parity":"none","stop_bits":1,"flow":"none"}` / `serial:<path>`（安卓无路径，按 `usb:{vid,pid}` 定位时是 `serial:usb:<vid>:<pid>:<serial>`）。`host`/`port` 两列只为旧行的读兼容保留（`ssh` 服务才填，`serial` 服务是空串/0）；新行一律以 `spec` 为准。老库升级时由 `schema_init` 的 `migrateDeviceServicesToSpec` 一次性重建表、从 `host`/`port` 回填 `spec` 与 `spec_key`。
-
-| 列名 | 类型 | 约束 | 默认值 | 说明 |
-|---|---|---|---|---|
-| id | TEXT | PRIMARY KEY | — | 服务 id |
-| project_id | INTEGER | NOT NULL | — | 所属项目（逻辑关联 projects.id，无外键） |
-| device_id | TEXT | NOT NULL，FK → connection_devices.id ON DELETE CASCADE | — | 所属设备 |
-| name | TEXT | NOT NULL | — | 显示名 |
-| protocol | TEXT | NOT NULL，CHECK (protocol IN ('ssh','serial')) | — | 协议：`ssh`（TCP 端点）/ `serial`（设备自己的串口） |
-| spec | TEXT | NOT NULL | `''` | 协议相关的目标描述（JSON）；ssh 是 host+port，serial 是端口+波特率等 |
-| spec_key | TEXT | NOT NULL | `''` | 规范化后的目标标识，唯一约束建在它上面（`tcp:host:port` / `serial:<path>`） |
-| host | TEXT | NOT NULL | `''` | 旧列：ssh 服务的目标主机（与 spec 冗余，只为旧行读兼容） |
-| port | INTEGER | NOT NULL | `0` | 旧列：ssh 服务的目标端口（同上） |
-| enabled | INTEGER | NOT NULL | `1` | 是否启用 |
-| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
-| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
-
-### device_connection_events（连接管理审计）
-
-连接管理里被审计的动作：`probe`（设备 TCP 可达性测试）、`scan`（设备局域网扫描）、`pair`（配对登记）、`revoke`（撤销设备）、`connect` / `disconnect`（设备命令通道建立/关闭，即设备上下线）、`stream`（经设备打开一条到已登记服务的数据流）。只记元数据——操作者、设备、服务、动作、结果、时间与一句原因/计数，**不记录任何连接内容**。`project_id=0` 是安装实例级事件（配对、扫描、上下线），查询某项目时一并返回。超过 365 天的行由 `deviceaccess.PruneConnectionEvents` 清掉。
-
-| 列名 | 类型 | 约束 | 默认值 | 说明 |
-|---|---|---|---|---|
-| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | 自增 id |
-| project_id | INTEGER | NOT NULL | `0` | 所属项目；0 = 安装实例级（逻辑关联，无外键） |
-| device_id | TEXT | NOT NULL | `''` | 涉及的设备（逻辑关联，无外键，设备删了审计仍在） |
-| service_id | TEXT | NOT NULL | `''` | 涉及的服务（可空串） |
-| action | TEXT | NOT NULL，CHECK (action IN ('probe','scan','pair','revoke','connect','disconnect','stream')) | — | 动作 |
-| actor | TEXT | NOT NULL | `''` | `user` / `mcp` / `device` |
-| ok | INTEGER | NOT NULL | `0` | 是否成功 |
-| detail | TEXT | NOT NULL | `''` | 一句原因或计数（≤500 字） |
-| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 时间 |
+> 已随「端口映射收编」移除的表：`device_networks`、`device_services`、`device_connection_events`。老库启动时由 `schema_init.migrateConnectionManagerSchema` 把 `device_services` 行转换成 `forwarded_ports` 的桥接器反向映射、把 `ssh_connections.via_service_id` 迁成 `via_mapping_local_port`、重建 `connection_devices` 去掉 `network_id`，再 `DROP TABLE` 这三张表。
 
 ## 外键级联汇总
 
-**数据库外键只有六条**（`PRAGMA foreign_keys=ON` 生效）：
+**数据库外键只有三条**（`PRAGMA foreign_keys=ON` 生效）：
 
 | 子表列 | 父表 | ON DELETE | 类型 |
 |---|---|---|---|
 | chat_tool_calls.message_id | chat_history.id | CASCADE | 数据库外键 |
 | chat_thinking.message_id | chat_history.id | CASCADE | 数据库外键 |
 | session_tag_links.tag_id | session_tags.id | CASCADE | 数据库外键 |
-| connection_devices.network_id | device_networks.id | CASCADE | 数据库外键 |
-| device_services.device_id | connection_devices.id | CASCADE | 数据库外键 |
 | ~~agent_api_keys.agent_id~~ | ~~agents.id~~ | ~~CASCADE~~ | **已删除**（见下） |
 
 其余全部是逻辑关联，靠应用层按固定顺序显式删除：
@@ -1358,6 +1318,8 @@ Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_
 | chat_sessions.group_id（成员行） | chat_sessions.id（群行） | 删除群时应用层级联硬删成员行 |
 | group_pending_bcc.group_id | chat_sessions.id | 逻辑关联（无外键） |
 | session_tag_links.session_id | chat_sessions.id | 逻辑关联（无外键；只有 tag_id 有 FK） |
+| forwarded_ports.device_id | connection_devices.id | 逻辑关联（`target_kind=bridge` 的映射指向桥接器） |
+| ssh_connections.via_mapping_local_port | forwarded_ports.local_port | 逻辑关联（0 = 直连） |
 | 各项目作用域表.project_id | projects.id | 逻辑关联（无外键；`project_id=0` 哨兵需可表示，故不声明 FK） |
 
 > **关于 `agent_api_keys`**：该表曾在旧版本存在（加密存储 agent 的 API Key），随 BYOK 改为运行时路由后被移除。`AgentDDL` 里的 `CREATE TABLE` 已删除，但**没有对应的 DROP 迁移**——老库里仍会残留这张表（列与数据都在），只是代码既不读也不写。全新安装不会有它。见到它属于历史遗留，可直接 `DROP TABLE agent_api_keys`。
@@ -1937,7 +1899,9 @@ erDiagram
         TEXT name
         TEXT protocol
         TEXT direction
-        TEXT source
+        TEXT target_kind
+        TEXT device_id
+        TEXT serial_spec
         DATETIME created_at
         INTEGER enabled
     }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -61,8 +60,8 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !deviceaccess.DefaultBroker().IsOnline(req.DeviceID) {
-		// Same wording as /test and /stream: the device is offline, not a
-		// permission problem ("访问被拒绝" would read as "you may not").
+		// Same wording as /test: the device is offline, not a permission
+		// problem ("访问被拒绝" would read as "you may not").
 		writeLocalizedErrorf(w, r, http.StatusConflict, "ConnectionDeviceDisconnected")
 		return
 	}
@@ -79,15 +78,11 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	actor := connectionActor(r)
 	res, err := deviceaccess.DefaultBroker().Dispatch(ctx, req.DeviceID, deviceaccess.DeviceCommand{
 		Type: "scan", CIDR: req.CIDR,
 	}, 25*time.Second)
 	if err != nil {
 		msg := dispatchErrorMessage(r, err)
-		recordConnectionEvent(deviceaccess.ConnectionEvent{
-			DeviceID: req.DeviceID, Action: "scan", Actor: actor, OK: false, Detail: msg,
-		})
 		writeJSON(w, http.StatusOK, map[string]any{
 			"device_id": req.DeviceID, "ok": false, "error": msg,
 		})
@@ -95,9 +90,6 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 	}
 	if !res.OK {
 		msg := localizeScanError(r, res.Error)
-		recordConnectionEvent(deviceaccess.ConnectionEvent{
-			DeviceID: req.DeviceID, Action: "scan", Actor: actor, OK: false, Detail: msg,
-		})
 		writeJSON(w, http.StatusOK, map[string]any{
 			"device_id": req.DeviceID, "ok": false, "error": msg,
 		})
@@ -107,9 +99,6 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 	if len(result) == 0 {
 		result = json.RawMessage(`{}`)
 	}
-	recordConnectionEvent(deviceaccess.ConnectionEvent{
-		DeviceID: req.DeviceID, Action: "scan", Actor: actor, OK: true, Detail: scanSummary(result),
-	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"device_id": req.DeviceID, "ok": true, "result": result,
 	})
@@ -143,19 +132,6 @@ func localizeScanError(r *http.Request, msg string) string {
 	return msg
 }
 
-// scanSummary turns a scan result into a short audit detail ("subnet=…;
-// devices=N"), without copying any host list into the audit log.
-func scanSummary(result json.RawMessage) string {
-	var parsed struct {
-		Subnet  string            `json:"subnet"`
-		Devices []json.RawMessage `json:"devices"`
-	}
-	if err := json.Unmarshal(result, &parsed); err != nil {
-		return ""
-	}
-	return fmt.Sprintf("subnet=%s; devices=%d", parsed.Subnet, len(parsed.Devices))
-}
-
 type pairRequest struct {
 	Code     string `json:"code"`
 	Name     string `json:"name"`
@@ -166,10 +142,11 @@ type pairRequest struct {
 	// connector, which is what the pairing page documents.
 	Kind string `json:"kind"`
 	// Capabilities lets a native client declare an extra capability it really
-	// implements. Today the only grantable one is `serial` (an Android phone
-	// with a USB-serial line — design §7). Everything else is granted by kind
-	// below, and an unknown value is ignored rather than refused (a newer client
-	// may ask for something this server does not know yet).
+	// implements. Today the only grantable ones are `serial` (an Android phone
+	// with a USB-serial line — design §7) and `tcp_stream` (the desktop client's
+	// stream-capable device channel). Everything else is granted by kind below,
+	// and an unknown value is ignored rather than refused (a newer client may
+	// ask for something this server does not know yet).
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
@@ -204,12 +181,10 @@ func ServeConnectionPair(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	networkID, err := deviceaccess.ConsumePairing(req.Code)
-	if errors.Is(err, deviceaccess.ErrPairingInvalid) || errors.Is(err, deviceaccess.ErrInvalid) {
+	if err := deviceaccess.ConsumePairing(req.Code); errors.Is(err, deviceaccess.ErrPairingInvalid) || errors.Is(err, deviceaccess.ErrInvalid) {
 		writeLocalizedErrorf(w, r, http.StatusUnauthorized, "AccessDenied")
 		return
-	}
-	if err != nil {
+	} else if err != nil {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
 	}
@@ -247,7 +222,7 @@ func ServeConnectionPair(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	device, credential, err := deviceaccess.RegisterDeviceCredential(networkID, name, kind, req.Platform, caps)
+	device, credential, err := deviceaccess.RegisterDeviceCredential("", name, kind, req.Platform, caps)
 	if errors.Is(err, deviceaccess.ErrNotFound) || errors.Is(err, deviceaccess.ErrInvalid) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
 		return
@@ -256,33 +231,18 @@ func ServeConnectionPair(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
 	}
-	recordConnectionEvent(deviceaccess.ConnectionEvent{
-		DeviceID: device.ID, Action: "pair", Actor: "device", OK: true, Detail: "kind=" + kind,
-	})
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"device": device, "credential": credential, "network_id": networkID,
+		"device": device, "credential": credential,
 	})
-}
-
-type pairingCodeRequest struct {
-	NetworkID string `json:"network_id"`
 }
 
 // ServeConnectionPairingCode issues one short-lived single-use pairing code for
-// a network. Authenticated: only a logged-in user may add a connector.
+// a connector. Authenticated: only a logged-in user may add a connector.
 func ServeConnectionPairingCode(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
-	var req pairingCodeRequest
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	code, expires, err := deviceaccess.CreatePairing(req.NetworkID)
-	if errors.Is(err, deviceaccess.ErrInvalid) {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
-		return
-	}
+	code, expires, err := deviceaccess.CreatePairing()
 	if err != nil {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return

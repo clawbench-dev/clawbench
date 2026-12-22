@@ -8,8 +8,8 @@ import (
 )
 
 // This file is the device data plane: a bidirection TCP stream that the server
-// opens THROUGH a device (connector / native client) to a service the user has
-// registered on that device.
+// opens THROUGH a device (a bridge: the server's own host, a native client, or
+// a paired connector) to a target registered in a port mapping.
 //
 // Shape: the stream rides the SAME authenticated device WebSocket that carries
 // probe/scan commands, as three extra control frames
@@ -25,12 +25,12 @@ import (
 //	stream_data  both directions {stream_id, data}
 //
 // No raw host:port from a caller ever reaches the device: the open frame names
-// a service_id, and the device only dials the host/port the server already
-// vetted as that service's registered endpoint. A stream is bound to the live
-// session that was current when it opened — a superseded/revoked connection is
-// closed and every stream on it dies with it.
+// the mapping's target and the device only dials the host/port the server
+// already vetted for that mapping. A stream is bound to the live session that
+// was current when it opened — a superseded/revoked connection is closed and
+// every stream on it dies with it.
 
-// ErrStreamRefused means the device could not dial the service endpoint.
+// ErrStreamRefused means the device could not dial the target endpoint.
 var ErrStreamRefused = errors.New("the device could not open the stream")
 
 // ErrStreamLimit means the device (or the server) is at its stream cap.
@@ -40,12 +40,14 @@ var ErrStreamLimit = errors.New("too many open streams")
 var ErrStreamNotFound = errors.New("stream not found")
 
 // StreamCommand is the server → device open/dial frame. It mirrors the probe
-// command's narrowness: a service id plus the endpoint the device should dial
-// (the device re-checks that this matches the service it knows).
+// command's narrowness: a target id plus the endpoint the device should dial.
 type StreamCommand struct {
-	StreamID  string `json:"stream_id"`
+	StreamID string `json:"stream_id"`
+	// ServiceID carries the identity of the mapping target being dialled (the
+	// field name predates mappings and is kept so bridge clients stay
+	// compatible).
 	ServiceID string `json:"service_id"`
-	// Protocol is the service's protocol (ssh / serial). The device uses it to
+	// Protocol is the target's protocol (ssh / serial). The device uses it to
 	// pick which reader to run (a TCP dial vs a UART open).
 	Protocol string `json:"protocol,omitempty"`
 	Host     string `json:"host,omitempty"`
@@ -63,7 +65,7 @@ type StreamFrame struct {
 	StreamID string `json:"stream_id"`
 	Kind     string `json:"kind"` // "open" | "data" | "close" | "credit"
 	// ServiceID / Host / Port / Protocol / Params are filled only for "open":
-	// the target the server already vetted as that registered service. A
+	// the target the server already vetted for that mapping. A
 	// data/close frame carries none of them.
 	ServiceID string         `json:"service_id,omitempty"`
 	Protocol  string         `json:"protocol,omitempty"`
@@ -83,10 +85,15 @@ type StreamFrame struct {
 const streamCreditInitial = 256 * 1024
 
 // maxStreamsPerDevice caps concurrent streams on one device (design §3.4).
-const maxStreamsPerDevice = 4
+//
+// Raised from 4 to 64: a bridge mapping carries one stream per TCP connection,
+// so a single browser page loading six assets already needs six streams on the
+// one device — the old cap made a bridge unusable for anything but a terminal.
+const maxStreamsPerDevice = 64
 
-// maxStreamsTotal caps concurrent streams across every device (design §3.4).
-const maxStreamsTotal = 64
+// maxStreamsTotal caps concurrent streams across every device (design §3.4):
+// 8 devices at their per-device cap.
+const maxStreamsTotal = 512
 
 // stream is one open device stream inside liveSession.
 type stream struct {
@@ -137,7 +144,7 @@ func newLiveStreams() *liveStreams {
 }
 
 // add registers s, refusing when the device OR the whole server is at its cap
-// (design §3.4: 4 per device, 64 global).
+// (design §3.4: 64 per device, 512 global).
 func (t *liveStreams) add(s *stream) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()

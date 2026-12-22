@@ -1,32 +1,45 @@
 /**
  * Desktop device channel for the connection manager.
  *
- * The desktop app is one of the "native client" devices the server can address
- * by its stable device ID. It registers itself once (pairing code typed by the
- * user), stores the one-time credential in the main-process store, and keeps a
- * WebSocket open to /api/connections/device/ws. Commands arrive only for this
- * device's ID: a TCP probe for a registered service, or a LAN scan limited to
- * this machine's own interfaces.
+ * Every logged-in client is a bridge automatically: the desktop keeps a
+ * stable per-install `local_id` (generated once and stored in the main-process
+ * store) and opens a WebSocket to /api/connections/device/ws carrying the
+ * login session cookie and that `local_id` in the query. The server registers
+ * or refreshes this desktop as a native bridge from the session; no pairing
+ * code and no Bearer credential are involved. Commands arrive only for this
+ * device's ID: a TCP probe, a LAN scan limited to this machine's own
+ * interfaces, or tcp_stream frames.
  *
- * No arbitrary command execution: the probe dials a host:port the server already
- * validated as a registered service; the scan uses the existing lanScan module.
+ * No arbitrary command execution: the probe dials a host:port the server
+ * already decided to command; the scan uses the existing lanScan module.
  */
 import { getStore } from './store'
 import { scanLan } from './lanScan'
 import { record } from './clientLog'
 import { getCookieHeaderForUrl } from './clientLog'
 import { trustedFingerprintFor } from './certificateTrust'
-import { resolveNativeLanguage, deviceChannelLabels } from './labels'
 import net from 'node:net'
+import os from 'node:os'
+import { randomUUID } from 'node:crypto'
 import { fingerprintMatches } from './httpGet'
 
 const TAG = 'DeviceChannel'
 
-export interface DeviceConfig {
-  deviceId: string
-  credential: string
-  /** Server this credential belongs to; the channel only runs against it. */
-  server: string
+/** Capabilities this desktop actually implements (probe, LAN scan, TCP stream; no serial). */
+export const DEVICE_CAPABILITIES = 'tcp_probe,lan_scan,tcp_stream'
+
+/** Platform label reported to the server (same shape the old pairing request sent). */
+export function devicePlatform(): string {
+  return process.platform + '-' + process.arch
+}
+
+/** Human-readable machine name reported to the server. */
+export function deviceName(): string {
+  try {
+    return os.hostname() || ''
+  } catch {
+    return ''
+  }
 }
 
 type Command = {
@@ -144,9 +157,11 @@ export function pinnedConnector(pin: string) {
  * certificate is rejected instead of silently trusted. Without a remembered
  * fingerprint the default verification applies (a self-signed server fails).
  */
-export function wsOptions(base: string, credential: string): Record<string, unknown> {
+export function wsOptions(base: string, cookie: string): Record<string, unknown> {
+  // The login session cookie is the whole authentication: the server
+  // identifies this desktop from middleware.IsAuthenticated(r) + local_id.
   const opts: Record<string, unknown> = {
-    headers: { Authorization: `Bearer ${credential}` },
+    headers: { Cookie: cookie },
   }
   const pinned = base.startsWith('https://') ? trustedFingerprintFor(base) : ''
   if (pinned) {
@@ -172,87 +187,76 @@ function pinnedDispatcher(pin: string): unknown {
 }
 
 function serverUrl(): string {
-  return getStore().get('serverUrl') || ''
+  return (getStore().get('serverUrl') || '').replace(/\/+$/, '')
+}
+
+/** Stable per-install id the server keys this desktop's native bridge row by. */
+export function readLocalId(): string {
+  const value = getStore().get('deviceLocalId')
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** Read the stored local id, generating and persisting one on first use. */
+export function ensureLocalId(): string {
+  const existing = readLocalId()
+  if (existing) return existing
+  const id = randomUUID()
+  getStore().set('deviceLocalId', id)
+  record('I', TAG, 'generated device local id')
+  return id
 }
 
 /**
- * Called when the user switches server: drop the channel of the old server and
- * only reconnect if the paired server matches the new one. Without this, a
- * device paired to server A keeps showing online on A after switching to B.
+ * Called when the user switches or removes the active server: drop the socket
+ * (its session cookie belongs to the old server) and, once a server is active
+ * again, open a fresh channel — the login session cookie then decides whether
+ * the server accepts us as a bridge.
  */
 export function onServerChanged(newUrl: string): void {
-  const cfg = readDeviceConfig()
-  if (!cfg) return
   stop()
-  const paired = (cfg.server || '').replace(/\/+$/, '')
-  if (!newUrl || paired !== newUrl.replace(/\/+$/, '')) return
-  start()
+  if (!newUrl) return
+  void start()
 }
 
-function wsUrlFor(base: string): string {
-  return base.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:') + '/api/connections/device/ws'
+/** The device WS URL with the query the cookie path registers/updates from. */
+export function buildDeviceWsUrl(
+  base: string,
+  localId: string,
+  name: string,
+  platform: string,
+  capabilities: string,
+): string {
+  const ws = base.replace(/\/+$/, '').replace(/^http:/, 'ws:').replace(/^https:/, 'wss:') + '/api/connections/device/ws'
+  const url = new URL(ws)
+  url.searchParams.set('local_id', localId)
+  if (name) url.searchParams.set('name', name)
+  if (platform) url.searchParams.set('platform', platform)
+  if (capabilities) url.searchParams.set('capabilities', capabilities)
+  return url.toString()
 }
 
-function readDeviceConfig(): DeviceConfig | null {
-  const raw = getStore().get('deviceCredential' as never) as unknown
-  if (!raw || typeof raw !== 'object') return null
-  const cfg = raw as Partial<DeviceConfig>
-  if (!cfg.deviceId || !cfg.credential) return null
-  return { deviceId: cfg.deviceId, credential: cfg.credential, server: cfg.server || '' }
-}
-
-function writeDeviceConfig(cfg: DeviceConfig | null): void {
-  getStore().set('deviceCredential' as never, cfg as never)
-}
-
-function pairedServer(): string {
-  return (readDeviceConfig()?.server || '').replace(/\/+$/, '')
-}
-
-/** Pair this desktop as a device using a one-time code from the server page. */
-export async function pairDevice(code: string, name: string): Promise<{ deviceId: string }> {
-  const base = serverUrl()
-  if (!base) throw new Error('no server configured')
-  // Pairing goes through the same pinned dispatcher as the WebSocket: a
-  // self-signed server the user accepted in the window is only reachable in
-  // the main process by pinning its certificate (bare fetch has no trust for
-  // it and would fail with "fetch failed"). Without a remembered fingerprint
-  // the dispatcher is omitted and normal verification applies.
-  const pinned = base.startsWith('https://') ? trustedFingerprintFor(base) : ''
-  const init: RequestInit & { dispatcher?: unknown } = {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code, name, platform: process.platform + '-' + process.arch, kind: 'native', capabilities: ['tcp_stream'] }),
-  }
-  if (pinned) {
-    const { Agent } = require('undici') as { Agent: new (o: unknown) => unknown }
-    init.dispatcher = new Agent({ connect: pinnedConnector(pinned) })
-  }
-  const res = await fetch(base + '/api/connections/pair', init as RequestInit)
-  if (res.status !== 201) {
-    // A 429 is the pairing rate limiter and a 5xx is a server fault: neither
-    // means the code was wrong, and telling the user "invalid or expired"
-    // would send them to regenerate a code that was fine.
-    const labels = deviceChannelLabels(resolveNativeLanguage())
-    if (res.status === 429) throw new Error(labels.pairRateLimited)
-    if (res.status >= 500) throw new Error(labels.pairServerError)
-    throw new Error(labels.pairRejected)
-  }
-  const data = (await res.json()) as { device: { id: string }; credential: string }
-  writeDeviceConfig({ deviceId: data.device.id, credential: data.credential, server: base.replace(/\/+$/, '') })
-  restart()
-  return { deviceId: data.device.id }
+/**
+ * Legacy pairing entry point. Kept so the IPC channel and the web wrapper
+ * (`devicePair`) still resolve instead of throwing; a desktop is already a
+ * bridge automatically from its login session + local id, so no pairing
+ * request is sent and no credential is created.
+ */
+export async function pairDevice(_code: string, name: string): Promise<{ deviceId: string }> {
+  const localId = ensureLocalId()
+  record('I', TAG, `pairing is automatic; ignoring code for ${name || 'device'} (${localId})`)
+  return { deviceId: localId }
 }
 
 export function deviceStatus(): { deviceId: string; connected: boolean } | null {
-  const cfg = readDeviceConfig()
-  if (!cfg) return null
-  return { deviceId: cfg.deviceId, connected: socket?.readyState === WS_OPEN }
+  return { deviceId: ensureLocalId(), connected: socket?.readyState === WS_OPEN }
 }
 
 export function unpairDevice(): void {
+  // There is no server-side pairing to undo (the native bridge row is managed
+  // by the login session). Dropping the local id makes the next connect
+  // register as a fresh device.
   stop()
-  writeDeviceConfig(null)
+  getStore().set('deviceLocalId', '')
 }
 
 function dialProbe(cmd: Command): Promise<Reply> {
@@ -404,29 +408,51 @@ function closeAllStreams(): void {
   for (const id of [...streams.keys()]) closeStream(id)
 }
 
-function start(): void {
-  const cfg = readDeviceConfig()
+const RECONNECT_MS = 3000
+let waitingForLogin = false
+
+async function start(): Promise<void> {
   const base = serverUrl()
-  if (!cfg || !base) return
-  // Only connect to the server this device is paired with.
-  if (cfg.server && pairedServer() !== base.replace(/\/+$/, '')) return
-  // A start() that runs while a socket is still open would leave two channels:
-  // the server attaches the new one and drops the old one, whose close handler
+  if (!base) return
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+  // A start() while a socket is still open would leave two channels: the
+  // server attaches the new one and drops the old one, whose close handler
   // then schedules yet another connect (a 3-second flap loop).
-  if (socket) {
-    const prev = socket
+  const prev = socket
+  if (prev) {
     socket = null
     try { prev.close() } catch { /* already closed */ }
   }
   stopped = false
   const gen = ++generation
+  const localId = ensureLocalId()
+  // The login session cookie is the credential. Electron's jar is keyed by the
+  // URL the request goes to, so ask for the exact endpoint URL.
+  const cookie = await getCookieHeaderForUrl(base + '/api/connections/device/ws')
+  // Stale start: a restart()/stop() happened while the cookie lookup was in flight.
+  if (stopped || gen !== generation) return
+  if (!cookie) {
+    if (!waitingForLogin) {
+      waitingForLogin = true
+      record('I', TAG, 'no login session yet; waiting to register as bridge')
+    }
+    scheduleReconnect(gen)
+    return
+  }
+  waitingForLogin = false
   // Node's global WebSocket (undici) supports custom headers, which is what
-  // carries the device credential; no extra dependency needed.
+  // carries the login session cookie; no extra dependency needed.
   const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts: Record<string, unknown>) => DeviceSocket }).WebSocket
-  const ws = new WsCtor(wsUrlFor(base), wsOptions(base, cfg.credential))
+  const ws = new WsCtor(
+    buildDeviceWsUrl(base, localId, deviceName(), devicePlatform(), DEVICE_CAPABILITIES),
+    wsOptions(base, cookie),
+  )
   socket = ws
   activeSocket = ws
-  ws.addEventListener('open', () => record('I', TAG, `connected as ${cfg.deviceId}`))
+  ws.addEventListener('open', () => record('I', TAG, `connected as ${localId}`))
   ws.addEventListener('message', (ev: unknown) => {
     const raw = (ev as { data?: unknown }).data
     let parsed: Record<string, unknown>
@@ -454,51 +480,29 @@ function start(): void {
       activeSocket = null
     }
     if (stopped || gen !== generation) return
-    // A close carries no HTTP status, so the credential may simply have been
-    // revoked (the server closes the channel on revoke). Ask the heartbeat
-    // endpoint: a 401 means retrying forever would just hammer the server and
-    // leave the user staring at a channel that can never come back.
-    void probeCredential(base, cfg.credential).then((valid) => {
-      // Stale probe: a restart()/stop() happened while it was in flight.
-      if (stopped || gen !== generation) return
-      if (!valid) {
-        record('W', TAG, 'device credential rejected; stop reconnecting')
-        stopped = true
-        return
-      }
-      reconnectTimer = setTimeout(start, 3000)
-    })
+    // The close carries no HTTP status (the server closes on logout or a
+    // replaced session). Retry: the next start() reads the cookie afresh and
+    // keeps waiting quietly while there is no login session.
+    scheduleReconnect(gen)
   })
   ws.addEventListener('error', () => {
     record('W', TAG, 'socket error')
   })
 }
 
-/**
- * Whether the stored credential is still accepted: POST the heartbeat endpoint
- * with the same Bearer header and treat a 401 as "revoked". Any other outcome
- * (2xx, network error) keeps the channel reconnecting — only a definitive
- * rejection stops it.
- */
-async function probeCredential(base: string, credential: string): Promise<boolean> {
-  try {
-    const pinned = base.startsWith('https://') ? trustedFingerprintFor(base) : ''
-    const init: RequestInit & { dispatcher?: unknown } = {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${credential}` },
-    }
-    if (pinned) {
-      init.dispatcher = pinnedDispatcher(pinned)
-    }
-    const res = await fetch(base.replace(/\/+$/, '') + '/api/connections/device/heartbeat', init as RequestInit)
-    return res.status !== 401
-  } catch {
-    return true
-  }
+function scheduleReconnect(gen: number): void {
+  if (stopped || gen !== generation) return
+  if (reconnectTimer) return
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
+    if (stopped || gen !== generation) return
+    void start()
+  }, RECONNECT_MS)
 }
 
 function stop(): void {
   stopped = true
+  waitingForLogin = false
   generation++
   if (reconnectTimer) {
     clearTimeout(reconnectTimer)
@@ -513,16 +517,18 @@ function stop(): void {
 /** Reconnect after the server URL changes. */
 export function restart(): void {
   stop()
-  start()
+  void start()
 }
 
-/** Start the device channel at app boot if this install is already paired. */
+/** Start the device channel at app boot; the login session decides when it registers. */
 export function initDeviceChannel(): void {
-  if (readDeviceConfig()) start()
+  if (!serverUrl()) return
+  ensureLocalId()
+  void start()
 }
 
-// Kept referenced so the cookie helper stays available for future authenticated
-// device APIs that need it (the WS channel uses the Bearer credential).
+// Kept referenced so tests can reach the cookie helper and the stream data
+// plane without opening a socket.
 export const _deviceChannelInternals = {
   getCookieHeaderForUrl,
   // The stream data plane, exposed so a test can drive frames without a socket.

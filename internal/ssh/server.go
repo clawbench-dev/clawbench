@@ -886,15 +886,9 @@ func (s *Server) handleDirectTCPIP(newChannel gossh.NewChannel) {
 		targetHost = "127.0.0.1"
 	}
 
-	// Validate the target port — only check allowed range.
-	// SSH tunnels operate at the transport layer and don't need URL-rewriting
-	// metadata, so IsPortRegistered (which tracks protocol info for the HTTP
-	// reverse-proxy) is irrelevant here.
-	if s.portReg == nil || !s.portReg.IsPortAllowed(targetPort) {
-		slog.Debug("ssh: port not allowed", slog.Int("port", targetPort))
-		_ = newChannel.Reject(gossh.Prohibited, fmt.Sprintf("port %d is not allowed", targetPort))
-		return
-	}
+	// The target port is not whitelisted: allowed_ports bounds only ports the
+	// server itself listens on (reverse forwards). A forward channel dials a
+	// target on the remote side, never listens on it.
 
 	// Accept the channel
 	channel, requests, err := newChannel.Accept()

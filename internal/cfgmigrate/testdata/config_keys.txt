@@ -324,6 +324,7 @@ wechat.base_url
 wechat.bot_id
 wechat.bot_token
 wechat.user_id
+welcome_dismissed
 workflow.concurrency
 workflow.cron_wait_timeout_min
 workflow.run_timeout_min

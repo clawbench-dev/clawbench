@@ -56,6 +56,9 @@ export interface DockPanelHostExtras {
      */
     pendingCommand: string | null
     clearCommand(): void
+    /** A serial mapping the port-mapping panel asked to open as a serial tab. */
+    pendingSerial: { localPort: number; name?: string } | null
+    clearSerial(): void
     platformUnsupported: boolean
   }
   task: {
