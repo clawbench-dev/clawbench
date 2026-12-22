@@ -1549,11 +1549,6 @@ export default {
       creditUsed: '本次消耗 {value} 积分',
       costUsed: '本次花费 {value}',
       tokenUsed: '输入 {input} / 输出 {output}',
-      // 消息自身的「存为知识」动作（头部菜单），键在 message 层：
-      // t('chat.message.saveToKB')。
-      saveToKB: '存为知识',
-      kbNoteTitle: 'AI 笔记',
-      kbNoteSaved: '已存入知识库「{name}」',
     },
     fileChanges: {
       title: '查看变更文件',

@@ -1534,11 +1534,6 @@ export default {
       creditUsed: 'Credits used this turn: {value}',
       costUsed: 'Cost this turn: {value}',
       tokenUsed: 'Input {input} / Output {output}',
-      // The chat message's own "save as knowledge" action (the header menu),
-      // keyed at the message level: t('chat.message.saveToKB').
-      saveToKB: 'Save to knowledge base',
-      kbNoteTitle: 'AI note',
-      kbNoteSaved: 'Saved to “{name}”',
     },
     fileChanges: {
       title: 'View Changed Files',

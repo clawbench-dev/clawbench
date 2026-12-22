@@ -239,19 +239,6 @@
         >
           <MessageSquare :size="14" />
         </button>
-        <!-- Turn a reply into knowledge. Assistant-only: a user question is
-             rarely worth keeping, and the button is meaningless without a
-             settled answer. -->
-        <button
-          v-if="msg.role === 'assistant' && kbEnabled && !readOnly && !msg.streaming && quotableText"
-          class="chat-action-btn"
-          data-action="save-to-kb"
-          :title="t('chat.message.saveToKB')"
-          :aria-label="t('chat.message.saveToKB')"
-          @click="$emit('save-to-kb', msg)"
-        >
-          <BookOpen :size="14" />
-        </button>
         <template v-if="msg.role === 'assistant'">
           <!-- 输出过程中也显示朗读按钮：「朗读时机」决定点了之后怎么读 ——
                选「输出完毕后朗读」就记下这条回复、等这轮结束再读；选「输出过程中
@@ -394,7 +381,7 @@
 <script setup>
 import { ref, inject, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, BookOpen, AlarmClock } from 'lucide-vue-next'
+import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
 import { formatCompactCount, formatCompactCredit, formatTailCost } from '@/utils/usageFormat.ts'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'
@@ -402,7 +389,6 @@ import { escapeHtml } from '@/utils/html.ts'
 import { extractSpeakableText } from '@/composables/useAutoSpeech.ts'
 import { extractFileChanges } from '@/utils/chatStreamUtils.ts'
 import { parseGroupRouting, stripGroupProtocolTags, GROUP_USER_TARGET_NAME, resolveMentionDisplayName, stripGoalSatisfiedTag } from '@/utils/groupRouting.ts'
-import { useFeatureFlag } from '@/composables/useFeatureFlags'
 import { quotableMessageText, buildMessageQuote } from '@/utils/quoteItem.ts'
 import { startQuoteDrag } from '@/utils/quoteDrag'
 import { cleanupDragGhost } from '@/utils/attachDrag'
@@ -493,9 +479,8 @@ const props = defineProps({
   userNickname: { type: String, default: GROUP_USER_TARGET_NAME },
 })
 
-defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'save-to-kb', 'open-agent-config'])
+defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'open-agent-config'])
 
-const kbEnabled = useFeatureFlag('kb.enabled')
 
 // Speaker for this message (null for user messages and headerless hosts).
 // Group: the member row id on the message resolves through `resolveSpeaker`.
