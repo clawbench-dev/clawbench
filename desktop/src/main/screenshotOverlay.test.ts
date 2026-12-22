@@ -75,9 +75,13 @@ describe('screenshot picker document', () => {
     expect(html).toContain('id="width"')
     expect(html).toMatch(/addEventListener\(\s*'wheel'/)
     expect(html).toContain('id="brushCursor"')
-    // The circle under the pointer shows the size before the stroke is made.
+    // The circle under the pointer shows the size before the stroke is made,
+    // with a small cross at its centre so the exact point is visible.
     expect(html).toContain('updateBrushCursor')
     expect(html).toContain('showWidthHud')
+    expect(html).toMatch(/#brushCursor::before,\s*#brushCursor::after \{[^}]*background: #fff/)
+    expect(html).toMatch(/#brushCursor::before \{[^}]*height: 1px/)
+    expect(html).toMatch(/#brushCursor::after \{[^}]*width: 1px/)
   })
 
   it('paints the mosaic as a brush stroke, not a rectangle', () => {
@@ -311,9 +315,13 @@ describe('screenshot picker document', () => {
     // pointer drifts off it all the time. Before this the wheel went back to
     // the brush as soon as the pointer left the element, so a picked element
     // could only be resized with the pointer parked on top of it.
+    // A drawing tool being active does not cancel the pick: the wheel still
+    // changes the picked element, and only falls back to the brush when
+    // nothing is picked.
     const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
     expect(wheel, 'missing the wheel listener').toBeTruthy()
-    expect(wheel![0]).toContain('const picked = tool === \'select\' && sel ? annotations[selectedIndex] : null')
+    expect(wheel![0]).toContain('const picked = sel ? annotations[selectedIndex] : null')
+    expect(wheel![0]).not.toContain("tool === 'select' && sel ? annotations[selectedIndex]")
     expect(wheel![0]).toContain('const targetEl = picked || (hit ? hit.a : null)')
     // One branch for both, so the picked element wins over the hovered one and
     // the brush path is still reached on empty space.
