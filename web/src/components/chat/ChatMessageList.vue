@@ -96,12 +96,10 @@
         />
       </template>
 
-    <!-- Key strategy:
-      - DB messages: 'db-{numericId}' (stable, never changes)
-      - Drain messages: 'db-drain-{ts}-{suffix}' (stable, self-cleaning on loadHistory)
-      - Optimistic push: 'db-local-{ts}' (stable, replaced by DB ID on loadHistory)
-      - Pending messages (no id): 'local-{index}' (unstable, but temporary)
-    -->
+    <!-- Key strategy: ONE stable key per message row (`messageRowKey`) for its
+         whole life — minted against the object of a transient bubble and
+         aliased to the DB id it adopts, so an id change never replaces the DOM
+         node. See utils/chatRowIdentity.ts. -->
     <!-- Anchor for questions asked before the session had any message
          (anchorMessageId 0): there is no message to sit after, so it leads the
          list. -->
@@ -123,7 +121,7 @@
       <LoadingIndicator v-if="anchorKeyPending(btwAnchors, '0')" size="sm" inline class="btw-anchor-spinner" />
     </button>
 
-    <template v-for="(msg, i) in messages" :key="msg.id ? 'db-' + msg.id : 'local-' + i">
+    <template v-for="(msg, i) in messages" :key="messageRowKey(msg)">
       <ChatMessageItem
         :msg="msg"
         :index="i"
@@ -275,6 +273,7 @@ import AppWelcomeHost from './AppWelcomeHost.vue'
 import UserMsgIndexDrawer from './UserMsgIndexDrawer.vue'
 import { GROUP_USER_TARGET_NAME } from '@/utils/groupRouting.ts'
 import { listNeedsRebuild } from '@/utils/chatListIdentity.ts'
+import { messageRowKey, clearAdoptedRowKeys } from '@/utils/chatRowIdentity.ts'
 import { jankMark } from '@/utils/jankMonitor.ts'
 import TableRowModal from '@/components/common/TableRowModal.vue'
 import CodeLinkPreview from '@/components/file/CodeLinkPreview.vue'
@@ -511,38 +510,45 @@ const remainingCount = computed(() => {
 /**
  * DOM reconciliation key for the message list container.
  *
- * The container is rebuilt from scratch only when the array was REPLACED
- * (loadHistory / rebuildFromDb drops a transient bubble, or an optimistic
- * `pending-xxx` bubble takes its DB id). That rebuild exists for a real defect:
- * without it, Vue's keyed patch can leave a stale DOM node behind in some
- * WebView/compositor states, rendering a duplicate bubble that survives a
- * refresh.
+ * The container is rebuilt from scratch only when a row was REPLACED
+ * (loadHistory / rebuildFromDb drops a transient bubble, or a row's stable key
+ * vanishes). That rebuild exists for a real defect: without it, Vue's keyed
+ * patch can leave a stale DOM node behind in some WebView/compositor states,
+ * rendering a duplicate bubble that survives a refresh.
  *
- * It deliberately does NOT change on an append. Keying on the message count and
- * the last id meant every new message also rebuilt the whole list — 1–1.5s of
- * blocked main thread on Android, landing exactly when the AI reply finished.
- * An append keeps every previous id at its index, so listNeedsRebuild returns
- * false and Vue patches it incrementally.
+ * It deliberately does NOT change on an append, on a reorder, or when a bubble
+ * adopts its DB id. An earlier version keyed on the message count and the last
+ * id, so every new message rebuilt the whole list — 1–1.5s of blocked main
+ * thread on Android landing exactly when the AI reply finished. Now rows are
+ * compared by their stable keys (`messageRowKey`), so an append keeps every
+ * previous row at its index and Vue patches incrementally.
  *
  * - First segment: session id (switches force a full rebuild).
- * - Second segment: a counter bumped by listNeedsRebuild on shrink / id
- *   replacement — never on append.
+ * - Second segment: a counter bumped by listNeedsRebuild on a shrink or a row
+ *   replacement — never on an append, never on a reorder, never on a bubble
+ *   adopting its DB id.
  *
- * Streaming text updates (same array, same ids) do NOT re-mount either way.
+ * The rows are compared by their stable row keys (`messageRowKey`), not by
+ * `msg.id`: an optimistic `pending-xxx` bubble adopting its numeric DB id
+ * keeps its key, so the row is patched in place. Keying on the id made the
+ * key change on every send, and the rebuild that followed is what the user saw
+ * as a flicker plus a scroll jump (the view was pinned against a list whose
+ * height had not settled yet). Streaming text updates never reach here at all
+ * (same array, same keys).
  */
 const listRebuildSeq = ref(0)
-let prevMessageIds = []
+let prevRowKeys = []
 
 watch(
-  () => (props.messages || []).map((m) => m.id),
-  (ids) => {
-    if (listNeedsRebuild(prevMessageIds, ids)) {
+  () => (props.messages || []).map((m) => messageRowKey(m)),
+  (rowKeys) => {
+    if (listNeedsRebuild(prevRowKeys, rowKeys)) {
       listRebuildSeq.value++
       // Recorded so a stall that lands in the rebuild names it, instead of
       // looking like an unexplained freeze right after a session switch.
-      jankMark('listRebuild', `msgs=${ids.length}`)
+      jankMark('listRebuild', `msgs=${rowKeys.length}`)
     }
-    prevMessageIds = ids
+    prevRowKeys = rowKeys
   },
   { immediate: true },
 )
@@ -1700,9 +1706,9 @@ function getNearestMessageId() {
 // A session the user left mid-history reopens where they left it; one left at
 // the bottom reopens at the bottom (the memory is cleared on the way out — see
 // saveCurrentPosition). The restore target is carried by an explicit flag, NOT
-// by comparing listKey old/new values: listKey embeds the message count, so its
-// oldValue is whatever the last flush saw (switchSession clears the array in
-// between) and can never identify the session being left.
+// by comparing listKey old/new values: listKey is session id + a rebuild
+// counter, so its oldValue is whatever the last flush saw (switchSession clears
+// the array in between) and can never identify the session being left.
 let pendingRestoreSessionId = null
 
 /** rAF attempts for a restore that has not landed yet (content still growing). */
@@ -1803,10 +1809,17 @@ watch(() => props.currentSessionId, (newSid, oldSid) => {
   // Save the position of the session being LEFT before the DOM is rebuilt.
   // This watcher is pre-flush and the old list is still mounted, so the
   // geometry here is the one the user was actually looking at.
-  if (oldSid && oldSid !== newSid) saveCurrentPosition(oldSid)
+  if (oldSid && oldSid !== newSid) {
+    saveCurrentPosition(oldSid)
+    // Message ids are globally unique: aliases remembered for the session we
+    // are leaving can never match again. Dropping them here keeps the table
+    // bounded without disturbing the session being entered.
+    clearAdoptedRowKeys()
+  }
   // Arm the restore for the incoming session; the messages watcher consumes it
   // once the new array arrives. A flag (not an oldKey comparison) because
-  // listKey embeds the message count and is therefore never a stable identity.
+  // listKey is session id + a rebuild counter and therefore never a stable
+  // session identity.
   pendingRestoreSessionId = newSid && hasChatScrollPosition(newSid) ? newSid : null
   restoredAwayFromBottom = false
   restoredTailId = ''

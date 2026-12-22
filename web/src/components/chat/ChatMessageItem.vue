@@ -1391,15 +1391,17 @@ onBeforeUnmount(() => {
        until it has been measured once. Message heights range from ~66px to
        several thousand (code blocks, thinking), so that guess is wildly wrong.
 
-       ChatMessageList remounts the whole list on every structural change
-       (`:key="listKey"`, which includes the message COUNT — so every send).
-       Remounting creates fresh elements, discarding the remembered heights, so
-       at that instant scrollHeight collapses to the estimate. The browser then
-       clamps scrollTop up to the shrunken maximum (the "jumps to the middle"
-       half) and followToBottom pins against that same wrong height; as the
-       browser re-measures, the ResizeObserver backstop re-pins and the view
-       lurches down again (the second half). Both hops are instant scrollTop
-       writes, so it reads as a flicker rather than a scroll.
+       The list container is torn down and rebuilt whenever a row is replaced or
+       the list shrinks (`:key="listKey"`). Remounting creates fresh elements,
+       discarding the remembered heights, so at that instant scrollHeight
+       collapses to the estimate. The browser then clamps scrollTop up to the
+       shrunken maximum (the "jumps to the middle" half) and followToBottom pins
+       against that same wrong height; as the browser re-measures, the
+       ResizeObserver backstop re-pins and the view lurches down again (the
+       second half). Both hops are instant scrollTop writes, so it reads as a
+       flicker rather than a scroll. (Sends used to hit this too, until the
+       per-row key was made stable across the id adoption — see
+       utils/chatRowIdentity.ts.)
 
        Measured on a real 20-message/12.7MB session: scrollTop 5018 → 4050
        (up 968px) → 5710 (down 1660px). Isolated to this rule — with it

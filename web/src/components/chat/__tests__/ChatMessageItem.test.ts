@@ -1275,9 +1275,10 @@ describe('ChatMessageItem — sessionId reaches ContentBlocks', () => {
  * Why it must not come back: with `contain-intrinsic-size: auto 240px`, an
  * offscreen message's height is a GUESS (240px) until the browser measures it
  * once, and that measurement is remembered per ELEMENT. ChatMessageList
- * remounts the whole list whenever `listKey` changes — and listKey includes the
- * message count, so EVERY send remounts it. Fresh elements lose the remembered
- * heights, scrollHeight collapses to the 240px estimate, the browser clamps
+ * remounts the whole list whenever `listKey` changes (a row replaced / the list
+ * shrank — and, before the row key became stable across id adoption, EVERY
+ * send). Fresh elements lose the remembered heights, scrollHeight collapses to
+ * the 240px estimate, the browser clamps
  * scrollTop up to the shrunken maximum, followToBottom pins against that wrong
  * height, and the ResizeObserver backstop re-pins once the real heights land —
  * two instant jumps, i.e. the "flicker to the middle then to the bottom" report.
