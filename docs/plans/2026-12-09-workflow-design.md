@@ -1061,7 +1061,7 @@ internal/plugin/workflow/
 internal/dbschema/schema.go    // 工作流三张表
 internal/db/schema_init.go     // 任务表三列（建表 + 幂等 ALTER）
 internal/plugin/all/all.go     // 注册一行
-internal/service/scheduler_hooks.go // 工作流任务触发钩子（函数变量 + setter，不含引擎逻辑）
+internal/service/scheduler.go       // 工作流任务触发钩子（函数变量 + setter，不含引擎逻辑）
 internal/store/session_queries.go // 新增 session_type 常量与白名单
 
 web/src/plugins/workflow/

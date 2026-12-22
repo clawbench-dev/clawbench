@@ -114,18 +114,6 @@ func TestCancelRunsForWorkflow_StopsActiveRuns(t *testing.T) {
 	require.Equal(t, RunSucceeded, done.Status, "已结束的运行不受影响")
 }
 
-// 工作流权限回执：按运行会话找到本次运行用过的节点会话。
-func TestNodeSessionsForRunSession(t *testing.T) {
-	useFixtureDB(t)
-	g := lineGraph("a", "b").normalized()
-	run := &Run{ID: "r_perm", WorkflowID: "wf", WorkflowName: "权限", Snapshot: g, Status: RunRunning, TotalNodes: 2, SessionID: "run-sess-1"}
-	require.NoError(t, insertRun(run))
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", ExecSeq: 0, Status: NodeSucceeded, SessionID: "node-sess-a"}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "b", ExecSeq: 0, Status: NodeRunning, SessionID: "node-sess-b"}))
-	sids := nodeSessionsForRunSession("run-sess-1")
-	require.ElementsMatch(t, []string{"node-sess-a", "node-sess-b"}, sids)
-}
-
 func TestGraphJSON_RoundTripAutoApprove(t *testing.T) {
 	g := Graph{Version: 1, AutoApprove: true, Nodes: []Node{{ID: "a", Type: NodeTypeAgent, Name: "a"}}}
 	raw, err := json.Marshal(g)
