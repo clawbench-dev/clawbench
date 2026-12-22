@@ -264,7 +264,10 @@ public final class DeviceChannel {
 
     /** The device WS URL carrying the local id and the declared capabilities. */
     static String buildDeviceWsUrl(String base, String localId, String name, String platform, String capabilities) {
-        String wsBase = base.replaceFirst("^http://", "ws://").replaceFirst("^https://", "wss://");
+        // A server URL recorded with a trailing slash must not double the
+        // slash before `/api/...` (the path would 404 on the server).
+        String trimmed = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+        String wsBase = trimmed.replaceFirst("^http://", "ws://").replaceFirst("^https://", "wss://");
         StringBuilder url = new StringBuilder(wsBase).append("/api/connections/device/ws");
         url.append("?local_id=").append(urlEncode(localId));
         if (name != null && !name.isEmpty()) url.append("&name=").append(urlEncode(name));

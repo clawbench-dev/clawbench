@@ -148,7 +148,7 @@
             @click="activeTab = 'bridges'"
           >
             <span>{{ t('proxy.tabBridges') }}</span>
-            <span class="count-badge">{{ bridges.length }}</span>
+            <span class="proxy-tab-badge count-badge">{{ bridges.length }}</span>
           </button>
           <button
             type="button"
@@ -161,7 +161,7 @@
             @click="activeTab = 'maps'"
           >
             <span>{{ t('proxy.tabMaps') }}</span>
-            <span class="count-badge">{{ ports.length }}</span>
+            <span class="proxy-tab-badge count-badge">{{ ports.length }}</span>
           </button>
         </div>
 
@@ -1137,6 +1137,12 @@ onMounted(() => {
    .count-badge; only the inline layout and the tab-specific spacing live here. */
 .proxy-tabs {
   align-self: flex-start;
+}
+
+/* Call-site colour for the shared .count-badge; shape stays in components.css. */
+.proxy-tab-badge {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-weight: var(--font-weight-semibold);
 }
 
 .proxy-tab {
