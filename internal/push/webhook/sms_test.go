@@ -83,7 +83,7 @@ func TestSMSOnlyOnRequestedCompletions(t *testing.T) {
 	if !PushTaskEvent("1", "failed", "task", longReply, "/proj") || !strings.Contains(<-received, longReply) {
 		t.Fatal("failure was shortened")
 	}
-	if !PushSessionEvent("s", "permission_pending", "session", "", "/proj", "Bash", "run") || !strings.Contains(<-received, "Bash") {
+	if !PushSessionEvent("s", "card_pending", "session", "", "/proj", "Bash", "run") || !strings.Contains(<-received, "Bash") {
 		t.Fatal("approval details lost")
 	}
 	if !PushMessage("notice", longReply) || <-received != longReply {
