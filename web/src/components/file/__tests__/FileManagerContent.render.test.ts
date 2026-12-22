@@ -2620,3 +2620,71 @@ describe('FileManagerContent — preview pane', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('FileManagerContent — archive & entry meta text in list view', () => {
+  const MODIFIED = '2025-03-04T12:00:00Z'
+
+  it('shows size and modified date for archive entries while plain directories show only the date', () => {
+    const entries = [
+      { name: 'docs', type: 'dir', size: 0, modified: MODIFIED },
+      { name: 'bundle.zip', type: 'dir', archive: true, size: 2048, modified: MODIFIED },
+      { name: 'notes.txt', type: 'file', size: 512, modified: MODIFIED },
+    ]
+    const wrapper = mountContent({ entries })
+
+    const dirMeta = wrapper.find('.file-item[data-path="docs"] .file-meta').text()
+    expect(dirMeta.length).toBeGreaterThan(0)
+    expect(dirMeta).not.toContain('B')
+    expect(dirMeta).not.toContain('·')
+
+    const archiveMeta = wrapper.find('.file-item[data-path="bundle.zip"] .file-meta').text()
+    expect(archiveMeta).toBe(`2.0 KB · ${dirMeta}`)
+
+    const fileMeta = wrapper.find('.file-item[data-path="notes.txt"] .file-meta').text()
+    expect(fileMeta).toBe(`512 B · ${dirMeta}`)
+    wrapper.unmount()
+  })
+
+  it('falls back to date only when an archive entry carries no size', () => {
+    const entries = [
+      { name: 'docs', type: 'dir', size: 0, modified: MODIFIED },
+      { name: 'bundle.rar', type: 'dir', archive: true, modified: MODIFIED },
+    ]
+    const wrapper = mountContent({ entries })
+
+    const dirMeta = wrapper.find('.file-item[data-path="docs"] .file-meta').text()
+    const archiveMeta = wrapper.find('.file-item[data-path="bundle.rar"] .file-meta').text()
+    expect(archiveMeta).toBe(dirMeta)
+    wrapper.unmount()
+  })
+
+  it('shows size without a trailing separator for virtual entries inside an archive', () => {
+    const entries = [
+      { name: 'inner-dir', type: 'dir', virtual: true, size: 0 },
+      { name: 'inner.txt', type: 'file', virtual: true, size: 512 },
+    ]
+    const wrapper = mountContent({ currentDir: 'bundle.zip', entries })
+
+    expect(wrapper.find('.file-item[data-path="bundle.zip/inner-dir"] .file-meta').text()).toBe('')
+    expect(wrapper.find('.file-item[data-path="bundle.zip/inner.txt"] .file-meta').text()).toBe('512 B')
+    wrapper.unmount()
+  })
+
+  it('keeps search hit meta text consistent for files and directories', async () => {
+    mocks.searchState.query = 'doc'
+    mocks.searchState.results = [
+      { name: 'docs', path: 'docs', type: 'dir', size: 0, modified: MODIFIED, matchedIndices: [0, 1, 2] },
+      { name: 'doc.md', path: 'docs/doc.md', type: 'file', size: 2048, modified: MODIFIED, matchedIndices: [0, 1, 2] },
+    ]
+    const wrapper = mountContent()
+    await nextTick()
+
+    const dirMeta = wrapper.find('.file-item[data-path="docs"] .file-meta').text()
+    expect(dirMeta.length).toBeGreaterThan(0)
+    expect(dirMeta).not.toContain('B')
+    expect(wrapper.find('.file-item[data-path="docs/doc.md"] .file-meta').text()).toBe(`2.0 KB · ${dirMeta}`)
+    wrapper.unmount()
+    mocks.searchState.query = ''
+    mocks.searchState.results = []
+  })
+})
