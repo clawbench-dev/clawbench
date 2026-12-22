@@ -62,3 +62,19 @@ func startTaskRun(req service.WorkflowTaskRequest) (service.WorkflowTaskStart, e
 }
 
 var _ = model.GetAgent
+
+// nodeSessionsForRunSession 按运行会话 id 找到本次运行用过的节点会话。
+func nodeSessionsForRunSession(runSessionID string) []string {
+	if runSessionID == "" || !dbReady() {
+		return nil
+	}
+	var runID string
+	if err := readDB().QueryRow(`SELECT id FROM workflow_runs WHERE session_id = ?`, runSessionID).Scan(&runID); err != nil {
+		return nil
+	}
+	sids, err := allNodeSessions(runID)
+	if err != nil {
+		return nil
+	}
+	return sids
+}

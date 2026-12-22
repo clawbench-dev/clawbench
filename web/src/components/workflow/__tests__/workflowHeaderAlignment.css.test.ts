@@ -71,8 +71,8 @@ describe('workflow headers read as the same bar as other panels', () => {
   }
 
   it('registers both headers in the shared narrow/wide header list', () => {
-    // 这两条类名必须在 components.css 的 `:is(...)` 清单里，否则窄屏下拿不到
-    // 统一高度/内缩/底色，宽屏下右侧按钮会钻到窗口控件底下。
+    // 这两条类名必须在 components.css 的 `:is(...)` 清单里，否则拿不到
+    // 统一高度/内缩/底色，页头看起来就和别的面板不是同一条横条。
     // 注释里带括号（「(quote, open in browser)」），先剥掉再找块，否则正则会在
     // 注释里的 `)` 处提前收尾，只剩第一块。
     const blocks = [...stripComments(componentsCss).matchAll(/\.col-left(?:--chrome)? \.tab-panel :is\(([\s\S]*?)\)\s*\{([\s\S]*?)\}/g)]
@@ -81,11 +81,8 @@ describe('workflow headers read as the same bar as other panels', () => {
     const selectors = withHeight.map((b) => b[1]).join('\n')
     expect(selectors).toContain('.wf-list-header')
     expect(selectors).toContain('.wf-canvas-header')
-
-    const withReserve = blocks.filter((b) => /padding-right:\s*calc\(52 \* var\(--dp\)/.test(b[2]))
-    const reserveSelectors = withReserve.map((b) => b[1]).join('\n')
-    expect(reserveSelectors).toContain('.wf-list-header')
-    expect(reserveSelectors).toContain('.wf-canvas-header')
+    // 窗口控件已收进独立的页签标题栏（PanelTitleBar），不再浮在页头右侧，
+    // 所以「给控件预留 padding-right」那套规则整体删掉了——页头自然拥有整行。
   })
 
   it('keeps the header glyph on the same flex line as the title', () => {

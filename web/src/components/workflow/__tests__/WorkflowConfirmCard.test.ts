@@ -12,18 +12,23 @@ import WorkflowConfirmCard from '@/components/workflow/WorkflowConfirmCard.vue'
 /**
  * Mock the vue-i18n COMPOSABLE, not `createI18n`: the real plugin's install
  * awaits an async devtools handshake, which the repo's leak detector reports as
- * an async leak in every test that installs it.
+ * an async leak in every test that installs it. `createI18n` and the rest stay
+ * real: `@/i18n` initializes with it (pulled in through appLog's native bridge).
  */
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    // Minimal vue-i18n interpolation: `{name}` / `{n}` only — enough for this card.
-    t: (key: string, params?: Record<string, unknown>) => {
-      const raw = key.split('.').reduce<unknown>((acc, k) => (acc as Record<string, unknown>)?.[k], zh)
-      const text = typeof raw === 'string' ? raw : key
-      return params ? text.replace(/\{(\w+)\}/g, (_m, name: string) => String(params[name] ?? '')) : text
-    },
-  }),
-}))
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
+    useI18n: () => ({
+      // Minimal vue-i18n interpolation: `{name}` / `{n}` only — enough for this card.
+      t: (key: string, params?: Record<string, unknown>) => {
+        const raw = key.split('.').reduce<unknown>((acc, k) => (acc as Record<string, unknown>)?.[k], zh)
+        const text = typeof raw === 'string' ? raw : key
+        return params ? text.replace(/\{(\w+)\}/g, (_m, name: string) => String(params[name] ?? '')) : text
+      },
+    }),
+  }
+})
 
 const input = { runId: 'run-1', nodeId: 'n1', title: '评审完成', preview: '发现三个问题', rejectTo: '执行' }
 
