@@ -250,6 +250,109 @@ describe('FileManagerContent — archive row in tree view', () => {
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
+
+  it('displays size and modified date on archive rows while plain directories show only date', async () => {
+    const items = [
+      { name: 'docs', type: 'dir', size: 0, modified: MODIFIED },
+      { name: 'bundle.zip', type: 'dir', archive: true, size: 2048, modified: MODIFIED },
+      { name: 'nodate.7z', type: 'dir', archive: true, size: 512 },
+      { name: 'nosize.rar', type: 'dir', archive: true, modified: MODIFIED },
+      { name: 'README.md', type: 'file', size: 10, modified: MODIFIED },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url)
+      if (u.startsWith('/api/dir/tree?')) {
+        return { ok: true, json: async () => ({ items, count: items.length, truncated: false }) }
+      }
+      if (u.startsWith('/api/dir?')) {
+        return { ok: true, json: async () => ({ items }) }
+      }
+      return { ok: true, json: async () => ({ files: [] }) }
+    }))
+    mocks.mockLocalConfig.fileView = 'tree'
+    const wrapper = mountContent()
+    await flushPromises()
+
+    const dirMeta = wrapper.find('.file-tree .ftv-dir-row[data-path="docs"] .file-meta').text()
+    expect(dirMeta.length).toBeGreaterThan(0)
+    expect(dirMeta).not.toContain('B')
+    expect(dirMeta).not.toContain('·')
+
+    const zipMeta = wrapper.find('.file-tree .ftv-dir-row[data-path="bundle.zip"] .file-meta').text()
+    expect(zipMeta).toBe(`2.0 KB · ${dirMeta}`)
+
+    const noDateMeta = wrapper.find('.file-tree .ftv-dir-row[data-path="nodate.7z"] .file-meta').text()
+    expect(noDateMeta).toBe('512 B')
+
+    const noSizeMeta = wrapper.find('.file-tree .ftv-dir-row[data-path="nosize.rar"] .file-meta').text()
+    expect(noSizeMeta).toBe(dirMeta)
+
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps expanding an archive node to reveal virtual children with their sizes', async () => {
+    const rootItems = [
+      { name: 'bundle.zip', type: 'dir', archive: true, size: 2048, modified: MODIFIED },
+    ]
+    const innerItems = [
+      { name: 'sub', type: 'dir', virtual: true, size: 0 },
+      { name: 'inside.txt', type: 'file', virtual: true, size: 256 },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url)
+      if (u.startsWith('/api/dir/tree?')) {
+        return { ok: true, json: async () => ({ items: rootItems, count: 1, truncated: false }) }
+      }
+      if (u.startsWith('/api/dir?')) {
+        const p = decodeURIComponent(u.split('path=')[1] || '')
+        return { ok: true, json: async () => ({ items: p === 'bundle.zip' ? innerItems : rootItems }) }
+      }
+      return { ok: true, json: async () => ({ files: [] }) }
+    }))
+    mocks.mockLocalConfig.fileView = 'tree'
+    const wrapper = mountContent()
+    await flushPromises()
+
+    const archiveRow = wrapper.find('.file-tree .ftv-dir-row[data-path="bundle.zip"]')
+    expect(archiveRow.attributes('aria-expanded')).toBe('false')
+    expect(archiveRow.find('.file-meta').text()).toContain('2.0 KB')
+
+    await archiveRow.trigger('click')
+    await flushPromises()
+
+    expect(archiveRow.attributes('aria-expanded')).toBe('true')
+    const virtualDir = wrapper.find('.file-tree .ftv-dir-row[data-path="bundle.zip/sub"]')
+    expect(virtualDir.exists()).toBe(true)
+    expect(virtualDir.find('.file-meta').exists()).toBe(false)
+
+    const virtualFile = wrapper.find('.file-tree .ft-leaf[data-path="bundle.zip/inside.txt"]')
+    expect(virtualFile.exists()).toBe(true)
+    expect(virtualFile.find('.file-meta').text()).toBe('256 B')
+
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps search result tree leaves showing file sizes while parent dirs show no size', async () => {
+    const wrapper = await mountTreeView()
+    mocks.searchState.results = [
+      { name: 'main.ts', path: 'web/src/main.ts', type: 'file', size: 1024, modified: MODIFIED, matchedIndices: [0] },
+    ]
+    wrapper.vm._setSearchQuery('main')
+    await flushPromises()
+
+    const dir = wrapper.find('.file-tree .ftv-dir-row[data-path="web"]')
+    expect(dir.exists()).toBe(true)
+    expect(dir.find('.file-meta').exists()).toBe(false)
+
+    const leaf = wrapper.find('.file-tree .ft-leaf[data-path="web/src/main.ts"]')
+    expect(leaf.exists()).toBe(true)
+    expect(leaf.find('.file-meta').text()).toContain('1.0 KB · ')
+
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('FileManagerContent — tree dir row right-click', () => {
