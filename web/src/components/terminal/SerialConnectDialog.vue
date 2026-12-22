@@ -52,7 +52,18 @@ import '@/assets/item-edit-form.css'
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{
   close: []
-  connected: [payload: { sessionId: string; title: string }]
+  connected: [payload: {
+    sessionId: string
+    title: string
+    recent?: {
+      kind: 'serial'
+      id: string
+      name: string
+      target: string
+      deviceId: string
+      serviceId: string
+    }
+  }]
 }>()
 
 const { t } = useI18n()
@@ -154,7 +165,18 @@ async function submit() {
       errorText.value = t(key)
       return
     }
-    emit('connected', { sessionId: res.sessionId, title: pick.name || t('terminal.serialDialogTitle') })
+    emit('connected', {
+      sessionId: res.sessionId,
+      title: pick.name || t('terminal.serialDialogTitle'),
+      recent: {
+        kind: 'serial',
+        id: pick.deviceId + ':' + pick.serviceId,
+        name: pick.name,
+        target: pick.target ? `${pick.deviceName} · ${pick.target}` : pick.deviceName,
+        deviceId: pick.deviceId,
+        serviceId: pick.serviceId,
+      },
+    })
   } catch (e) {
     errorText.value = e instanceof Error && e.message ? e.message : t('terminal.serialRefused')
   } finally {

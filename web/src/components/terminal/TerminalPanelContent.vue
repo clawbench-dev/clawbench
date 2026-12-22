@@ -21,8 +21,8 @@
     />
 
     <!-- Empty state when all tabs are closed -->
+    <template v-else-if="tabs.length === 0">
     <EmptyState
-      v-else-if="tabs.length === 0"
       :icon="TerminalIcon"
       :title="t('terminal.noSessions')"
       :desc="t('terminal.noSessionsDesc')"
@@ -34,6 +34,60 @@
         </button>
       </template>
     </EmptyState>
+
+    <!-- Empty state extras: recent connections (one-click reconnect) + quick
+         actions. Same state as the EmptyState above (no tabs, platform OK). -->
+    <div class="terminal-empty-extras" data-role="empty-extras">
+      <section class="terminal-empty-section">
+        <h3 class="terminal-empty-heading">{{ t('terminal.emptyRecentTitle') }}</h3>
+        <p v-if="recentConnections.length === 0" class="terminal-empty-hint">{{ t('terminal.emptyRecentEmpty') }}</p>
+        <div v-else class="terminal-recent-list">
+          <button
+            v-for="r in recentConnections"
+            :key="r.kind + ':' + r.id"
+            type="button"
+            class="terminal-recent-row"
+            data-action="recent-connect"
+            :data-id="r.id"
+            :disabled="!!recentBusyId"
+            @click="connectRecent(r)"
+          >
+            <span class="terminal-recent-icon" :class="'is-' + r.kind">
+              <ArrowLeftRightIcon v-if="r.kind === 'ssh'" :size="14" />
+              <CableIcon v-else :size="14" />
+            </span>
+            <span class="terminal-recent-text">
+              <span class="terminal-recent-name">{{ r.name }}</span>
+              <span class="terminal-recent-meta">{{ r.target }}</span>
+            </span>
+            <LoadingIndicator v-if="recentBusyId === r.kind + ':' + r.id" size="sm" inline />
+          </button>
+        </div>
+      </section>
+
+      <section class="terminal-empty-section">
+        <h3 class="terminal-empty-heading">{{ t('terminal.emptyQuickTitle') }}</h3>
+        <div class="terminal-quick-grid">
+          <button type="button" class="terminal-quick-btn" data-action="quick-new-ssh" @click="openSshDialog">
+            <ArrowLeftRightIcon :size="16" />
+            <span>{{ t('terminal.emptyQuickSsh') }}</span>
+          </button>
+          <button type="button" class="terminal-quick-btn" data-action="quick-new-serial" @click="openSerialDialog">
+            <CableIcon :size="16" />
+            <span>{{ t('terminal.emptyQuickSerial') }}</span>
+          </button>
+          <button type="button" class="terminal-quick-btn" data-action="quick-manage-ssh" @click="openSshManage">
+            <SettingsIcon :size="16" />
+            <span>{{ t('terminal.emptyQuickManage') }}</span>
+          </button>
+          <button type="button" class="terminal-quick-btn" data-action="quick-local" @click="handleCreateTab">
+            <TerminalIcon :size="16" />
+            <span>{{ t('terminal.emptyQuickLocal') }}</span>
+          </button>
+        </div>
+      </section>
+    </div>
+    </template>
 
     <template v-else>
     <!-- Tab bar (replaces old header) -->
@@ -72,6 +126,15 @@
       >
         <PlusIcon :size="14" />
       </button>
+      <button
+        class="terminal-tab-conn"
+        data-action="conn-list"
+        @click="openConnList($event)"
+        :title="t('terminal.connListButton')"
+        :aria-label="t('terminal.connListButton')"
+      >
+        <ServerIcon :size="14" />
+      </button>
     </div>
 
     <!-- New-tab menu: a local shell on the server, or an SSH connection to any
@@ -80,7 +143,7 @@
       v-model:show="showAddMenu"
       :target-element="addMenuTarget"
       :max-width="220"
-      :menu-items-count="4"
+      :menu-items-count="3"
       anchor="right"
     >
       <button class="add-menu-item" data-action="new-local-tab" @click="handleCreateTab">
@@ -104,38 +167,7 @@
           <small>{{ t('terminal.serialMenuHint') }}</small>
         </span>
       </button>
-      <button class="add-menu-item" data-action="manage-ssh-connections" @click="openSshManage">
-        <SettingsIcon :size="14" class="add-menu-icon" />
-        <span class="add-menu-text">
-          <span>{{ t('terminal.sshManageMenuLabel') }}</span>
-          <small>{{ t('terminal.sshManageMenuHint') }}</small>
-        </span>
-      </button>
     </PopupMenu>
-
-    <!-- SSH connect dialog (P1: connect only, nothing saved) -->
-    <SshConnectDialog
-      :open="showSshDialog"
-      :cols="activeTab?.xterm?.cols ?? 80"
-      :rows="activeTab?.xterm?.rows ?? 24"
-      @close="showSshDialog = false"
-      @connected="onSshConnected"
-      @manage="openSshManage"
-    />
-
-    <!-- SSH connection manager drawer (list + create / edit / test / delete / import) -->
-    <SshConnectionsDrawer
-      :open="showSshManage"
-      @close="showSshManage = false"
-      @changed="onSshConnectionsChanged"
-    />
-
-    <!-- Serial connect dialog (a UART on a device, shown raw in a tab) -->
-    <SerialConnectDialog
-      :open="showSerialDialog"
-      @close="showSerialDialog = false"
-      @connected="onSerialConnected"
-    />
 
     <!-- Upload progress for files dropped onto the terminal (shared state with
          the file manager, which is never visible at the same time). Renders
@@ -283,6 +315,44 @@
     </div>
     </template>
 
+    <!-- Connection-list menu (anchored on the tab bar's server button). Mounted
+         OUTSIDE the v-else branch: the empty state's quick actions also open
+         the connect dialogs / manager, so these must exist with or without a
+         tab open. -->
+    <ConnectionListMenu
+      :show="showConnList"
+      :target-element="connListTarget"
+      @update:show="showConnList = $event"
+      @connected="onConnectionListConnected"
+      @new-ssh="openSshDialog"
+      @new-serial="openSerialDialog"
+      @manage-ssh="openSshManage"
+    />
+
+    <!-- SSH connect dialog (P1: connect only, nothing saved) -->
+    <SshConnectDialog
+      :open="showSshDialog"
+      :cols="activeTab?.xterm?.cols ?? 80"
+      :rows="activeTab?.xterm?.rows ?? 24"
+      @close="showSshDialog = false"
+      @connected="onSshConnected"
+      @manage="openSshManage"
+    />
+
+    <!-- SSH connection manager drawer (list + create / edit / test / delete / import) -->
+    <SshConnectionsDrawer
+      :open="showSshManage"
+      @close="showSshManage = false"
+      @changed="onSshConnectionsChanged"
+    />
+
+    <!-- Serial connect dialog (a UART on a device, shown raw in a tab) -->
+    <SerialConnectDialog
+      :open="showSerialDialog"
+      @close="showSerialDialog = false"
+      @connected="onSerialConnected"
+    />
+
     <!-- Quick commands popup -->
     <PopupMenu v-model:show="showCommands" :target-element="cmdBtnRef" :max-width="commandsMenuMaxWidth" :max-height="440" :menu-items-count="visibleCommands.length + 1">
       <div class="quick-send-title">{{ t('terminal.quickCommands') }}</div>
@@ -398,8 +468,11 @@ import TerminalTabMenu from '@/components/terminal/TerminalTabMenu.vue'
 import SshConnectDialog from '@/components/terminal/SshConnectDialog.vue'
 import SerialConnectDialog from '@/components/terminal/SerialConnectDialog.vue'
 import SshConnectionsDrawer from '@/components/terminal/SshConnectionsDrawer.vue'
+import ConnectionListMenu from '@/components/terminal/ConnectionListMenu.vue'
 import { useTerminalTabs, type TerminalTab } from '@/composables/useTerminalTabs'
 import { readTerminalTabs, saveTerminalTabs } from '@/utils/terminalProjectTabs'
+import { readRecentConnections, rememberRecentConnection, type RecentConnection } from '@/utils/terminalRecentConnections'
+import { connectSshById, connectSerialService } from '@/utils/terminalConnect'
 import { detectDangerousCommand, type DangerKind } from '@/utils/dangerousCommand'
 import type { Terminal as TerminalType, ITheme } from '@xterm/xterm'
 import { copyText, readClipboardText } from '@/utils/clipboard.ts'
@@ -452,7 +525,7 @@ import {
   lightTheme,
 } from '@/utils/terminalThemes'
 
-import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon, Unplug as UnplugIcon, RefreshCw as RefreshCwIcon, ArrowLeftRight as ArrowLeftRightIcon, Cable as CableIcon } from 'lucide-vue-next'
+import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon, Unplug as UnplugIcon, RefreshCw as RefreshCwIcon, ArrowLeftRight as ArrowLeftRightIcon, Cable as CableIcon, Server as ServerIcon } from 'lucide-vue-next'
 const props = defineProps<{
   requestedCwd?: string | null
   active?: boolean
@@ -579,9 +652,13 @@ const tabMenuCwd = ref('')
 // New-tab menu + SSH connect dialog (SSH tabs, P1: connect only)
 const showAddMenu = ref(false)
 const addMenuTarget = ref<HTMLElement | null>(null)
+const showConnList = ref(false)
+const connListTarget = ref<HTMLElement | null>(null)
 const showSshDialog = ref(false)
 const showSshManage = ref(false)
 const showSerialDialog = ref(false)
+const recentConnections = ref<RecentConnection[]>(readRecentConnections())
+const recentBusyId = ref('')
 
 // Symbol bar — config-driven
 const { selectedKeys, selectedSymbols, fetchConfig: fetchKeyConfig } = useKeyConfig()
@@ -1622,19 +1699,35 @@ function openAddMenu(event: Event) {
 
 function openSerialDialog() {
   showAddMenu.value = false
+  showConnList.value = false
   showSerialDialog.value = true
 }
 
 function openSshDialog() {
   showAddMenu.value = false
+  showConnList.value = false
   showSshDialog.value = true
 }
 
 /** Open the SSH connection manager (list + create / edit / test / delete / import). */
 function openSshManage() {
   showAddMenu.value = false
+  showConnList.value = false
   showSshDialog.value = false
   showSshManage.value = true
+}
+
+/** Open the saved-connections menu (anchored on the tab bar's server button). */
+function openConnList(event: Event) {
+  event.stopPropagation()
+  connListTarget.value = (event.currentTarget as HTMLElement)
+  showConnList.value = true
+}
+
+/** Remember a successful connect so the empty state can offer one-click reconnect. */
+function rememberRecent(recent?: Parameters<typeof rememberRecentConnection>[0]) {
+  if (!recent) return
+  recentConnections.value = rememberRecentConnection(recent)
 }
 
 // The saved list changed in the manager drawer: the connect dialog re-reads it
@@ -1644,27 +1737,30 @@ function onSshConnectionsChanged() {
 }
 
 /**
- * The server dialed the SSH host and gave us a session id; open a tab that
- * attaches to it. The tab is an ordinary terminal tab from here on — it just
- * carries kind=ssh so a reconnect to a dead session is refused by the server
- * instead of opening a local shell, and so the two PTY-only toolbar actions
- * are hidden for it.
+ * A connect succeeded on the server and handed back a session id: open a tab
+ * that attaches to it. The tab is an ordinary terminal tab from here on — it
+ * just carries the session kind so a reconnect to a dead session is refused by
+ * the server instead of opening a local shell, and so the PTY-only toolbar
+ * actions are hidden for it.
  */
-async function onSshConnected(payload: { sessionId: string; title: string }) {
-  showSshDialog.value = false
+async function openConnectedSessionTab(
+  kind: 'ssh' | 'serial',
+  sessionId: string,
+  title: string,
+) {
   if (!canCreateMore.value) {
     // The server already dialed and registered this session; dropping it here
-    // would leave an orphan SSH shell nobody can reach (idle_timeout defaults
-    // to 0 = never). Close it explicitly before telling the user.
-    fetch(`/api/terminal/close?session=${encodeURIComponent(payload.sessionId)}`, { method: 'POST' }).catch(() => {})
+    // would leave an orphan shell nobody can reach (idle_timeout defaults to
+    // 0 = never). Close it explicitly before telling the user.
+    fetch(`/api/terminal/close?session=${encodeURIComponent(sessionId)}`, { method: 'POST' }).catch(() => {})
     toast.show(t('terminal.tabLimitReached'), { icon: 'warning', type: 'error', duration: 2500 })
     return
   }
   const tab = tabManager.createTab('', {
-    sessionId: payload.sessionId,
-    title: payload.title,
-    kind: 'ssh',
-    sshTarget: payload.title,
+    sessionId,
+    title,
+    kind,
+    ...(kind === 'ssh' ? { sshTarget: title } : {}),
   })
   await nextTick()
   const container = tabContainerRefs.get(tab.id)
@@ -1680,31 +1776,60 @@ async function onSshConnected(payload: { sessionId: string; title: string }) {
   }
 }
 
+/** The server dialed the SSH host and gave us a session id. */
+async function onSshConnected(payload: {
+  sessionId: string
+  title: string
+  recent?: Parameters<typeof rememberRecentConnection>[0]
+}) {
+  showSshDialog.value = false
+  rememberRecent(payload.recent)
+  await openConnectedSessionTab('ssh', payload.sessionId, payload.title)
+}
+
 // A serial tab: the session is already open on the server (the dialog posted to
 // /api/terminal/serial/connect), so this only creates the tab and attaches.
-async function onSerialConnected(payload: { sessionId: string; title: string }) {
+async function onSerialConnected(payload: {
+  sessionId: string
+  title: string
+  recent?: Parameters<typeof rememberRecentConnection>[0]
+}) {
   showSerialDialog.value = false
-  if (!canCreateMore.value) {
-    fetch(`/api/terminal/close?session=${encodeURIComponent(payload.sessionId)}`, { method: 'POST' }).catch(() => {})
-    toast.show(t('terminal.tabLimitReached'), { icon: 'warning', type: 'error', duration: 2500 })
-    return
-  }
-  const tab = tabManager.createTab('', {
-    sessionId: payload.sessionId,
-    title: payload.title,
-    kind: 'serial',
-  })
-  await nextTick()
-  const container = tabContainerRefs.get(tab.id)
-  if (container && !tab.container) {
-    mountTabToContainer(tab, container)
-  }
-  try { tab.fitAddon?.fit() } catch { /* ignore */ }
-  if ((tab.session.connectionState as unknown as string) === 'disconnected') {
-    tab.session.connect().then(() => {
-      tabManager.syncTabSessionId(tab.id)
-      focusTerminalOnDesktop()
-    }).catch(() => { /* error shown via overlay */ })
+  rememberRecent(payload.recent)
+  await openConnectedSessionTab('serial', payload.sessionId, payload.title)
+}
+
+/** A connection picked from the connection-list menu (already connected). */
+async function onConnectionListConnected(payload: {
+  kind: 'ssh' | 'serial'
+  sessionId: string
+  title: string
+  recent: Parameters<typeof rememberRecentConnection>[0]
+}) {
+  rememberRecent(payload.recent)
+  await openConnectedSessionTab(payload.kind, payload.sessionId, payload.title)
+}
+
+/** One-click reconnect from the empty state's recent list. */
+async function connectRecent(r: RecentConnection) {
+  if (recentBusyId.value) return
+  recentBusyId.value = r.kind + ':' + r.id
+  try {
+    const res = r.kind === 'ssh'
+      ? await connectSshById(r.id, r.target.split(':')[0] || r.name)
+      : await connectSerialService(r.deviceId ?? '', r.serviceId ?? '', r.name)
+    recentConnections.value = rememberRecentConnection({
+      kind: r.kind,
+      id: r.id,
+      name: r.name,
+      target: r.target,
+      ...(r.kind === 'serial' ? { deviceId: r.deviceId, serviceId: r.serviceId } : {}),
+    })
+    await openConnectedSessionTab(r.kind, res.sessionId, res.title)
+  } catch (e) {
+    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    recentBusyId.value = ''
   }
 }
 
@@ -2104,6 +2229,147 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   color: var(--text-secondary);
 }
 
+/* Empty state extras: recent connections (one-click reconnect) + quick actions.
+   Sits under the EmptyState block; the EmptyState itself takes the free height
+   (is-fill), so this block is pinned to the bottom with its own inset. */
+.terminal-empty-extras {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-4) var(--space-8) var(--space-8);
+  border-top: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
+  max-width: calc(520 * var(--dp));
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.terminal-empty-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.terminal-empty-heading {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.terminal-empty-hint {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.terminal-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.terminal-recent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .terminal-recent-row:hover:not(:disabled) {
+    background: var(--bg-tertiary);
+    border-color: color-mix(in srgb, var(--accent-color) 40%, var(--border-color));
+  }
+}
+
+.terminal-recent-row:disabled { cursor: default; opacity: 0.7; }
+
+.terminal-recent-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  color: var(--accent-color);
+}
+
+.terminal-recent-icon.is-serial {
+  background: color-mix(in srgb, var(--color-amber, #d97706) 14%, transparent);
+  color: var(--color-amber, #d97706);
+}
+
+.terminal-recent-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.terminal-recent-name {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-recent-meta {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(150 * var(--dp)), 1fr));
+  gap: var(--space-3);
+}
+
+.terminal-quick-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.terminal-quick-btn svg { flex-shrink: 0; color: var(--text-muted); }
+
+@media (hover: hover) {
+  .terminal-quick-btn:hover {
+    background: color-mix(in srgb, var(--accent-color) 10%, transparent);
+    border-color: color-mix(in srgb, var(--accent-color) 45%, var(--border-color));
+  }
+  .terminal-quick-btn:hover svg { color: var(--accent-color); }
+}
+
 /* Tab bar */
 .terminal-tab-bar {
   display: flex;
@@ -2280,6 +2546,35 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   opacity: var(--opacity-disabled);
   cursor: not-allowed;
 }
+
+/* Connection-list button: right of "+" in the tab bar. Same row geometry as
+   the "+" (stretch to the bar height) so the two icons line up. The "+" keeps
+   its right margin; this one takes the right margin instead so the pair sits
+   flush and the bar ends with a single inset. */
+.terminal-tab-conn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  align-self: stretch;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0 var(--space-3) 0 0;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .terminal-tab-conn:hover {
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+    color: var(--text-primary);
+  }
+}
+
+.terminal-tab-conn:active { transform: scale(0.9); }
 
 /* 冗余覆盖已移除：.terminal-tab-add 默认即主题色 */
 

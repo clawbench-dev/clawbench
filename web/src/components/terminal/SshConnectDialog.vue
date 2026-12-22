@@ -240,7 +240,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  connected: [payload: { sessionId: string; title: string }]
+  connected: [payload: {
+    sessionId: string
+    title: string
+    /** Set when a saved connection was used, so the caller can remember it. */
+    recent?: { kind: 'ssh'; id: string; name: string; target: string }
+  }]
   /** The user asked for the connection manager (list + create / edit / delete). */
   manage: []
 }>()
@@ -380,6 +385,8 @@ interface ConnectResponse {
   sessionId?: string
   errcode?: string
   error?: string
+  /** Set when an ad-hoc connect also saved the connection ("Save as"). */
+  connection_id?: string
   /** Fingerprints reported on a host-key mismatch (or after a connect). */
   seen_host_key?: string
   recorded_host_key?: string
@@ -392,6 +399,18 @@ function titleForSubmit(): string {
     if (c) return `${c.username}@${c.host}`
   }
   return `${form.user}@${form.host}`
+}
+
+/** The "recent connection" record for this connect, or undefined if nothing is saved. */
+function recentForSubmit(savedId?: string): { kind: 'ssh'; id: string; name: string; target: string } | undefined {
+  const id = selectedId.value || savedId || ''
+  if (!id) return undefined
+  const c = saved.value.find((x) => x.id === id)
+  if (!c) {
+    // Saved just now by "Save as": the list was loaded before the save.
+    return { kind: 'ssh', id, name: form.saveName || `${form.user}@${form.host}`, target: `${form.user}@${form.host}:${Number(form.port) || 22}` }
+  }
+  return { kind: 'ssh', id: c.id, name: c.name, target: `${c.username}@${c.host}:${c.port}` }
 }
 
 /** "Test connection": handshake + auth only (no tab, no fingerprint recorded). */
@@ -478,7 +497,11 @@ async function submit() {
       errorText.value = messageForCode(res.errcode || '')
       return
     }
-    emit('connected', { sessionId: res.sessionId, title: titleForSubmit() })
+    emit('connected', {
+      sessionId: res.sessionId,
+      title: titleForSubmit(),
+      recent: recentForSubmit(res.connection_id),
+    })
   } catch (e) {
     // A 4xx/5xx (bad body, not logged in, terminal disabled) rejects here.
     // The request-level message is already localized by the server.
@@ -514,7 +537,11 @@ async function acceptNewHostKey() {
       return
     }
     hostKeyMismatch.value = null
-    emit('connected', { sessionId: res.sessionId, title: titleForSubmit() })
+    emit('connected', {
+      sessionId: res.sessionId,
+      title: titleForSubmit(),
+      recent: recentForSubmit(res.connection_id),
+    })
   } catch (e) {
     appLog.w('SshConnectDialog', 'accept new host key failed', e)
     errorText.value = e instanceof Error && e.message ? e.message : t('terminal.sshSessionFailed')

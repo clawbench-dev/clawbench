@@ -6832,6 +6832,21 @@ export default {
     ptyExited: '终端进程已退出。',
     reconnecting: '连接断开，正在重连...',
     // ── SSH tabs (P1: connect, don't save) ──────────────────────────
+    // 服务器列表（页签栏「+」右侧的按钮）：所有已保存连接（SSH + 串口）一键连。
+    connListButton: '服务器列表',
+    connListTitle: '服务器列表',
+    connListSshSection: 'SSH 连接',
+    connListSshEmpty: '还没有保存的 SSH 连接',
+    connListSerialSection: '串口',
+    connListSerialEmpty: '还没有登记过串口服务',
+    // 空状态：最近的连接 + 快捷操作
+    emptyRecentTitle: '最近的连接',
+    emptyRecentEmpty: '还没有连接记录。连上一次之后这里就会出现，点一下就能重连。',
+    emptyQuickTitle: '快捷操作',
+    emptyQuickSsh: '新建 SSH 连接',
+    emptyQuickSerial: '打开串口',
+    emptyQuickManage: '管理 SSH 连接',
+    emptyQuickLocal: '本地终端',
     serialMenuLabel: '串口…',
     serialMenuHint: '经设备打开一个串口（原始字节）',
     serialDialogTitle: '打开串口',

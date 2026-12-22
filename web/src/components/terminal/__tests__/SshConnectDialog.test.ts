@@ -174,7 +174,7 @@ describe('SshConnectDialog', () => {
     })
 
     const emitted = wrapper!.emitted('connected') as Array<[{ sessionId: string; title: string }]>
-    expect(emitted?.[0]?.[0]).toEqual({ sessionId: 'sess-1', title: 'dev@192.168.1.20' })
+    expect(emitted?.[0]?.[0]).toMatchObject({ sessionId: 'sess-1', title: 'dev@192.168.1.20' })
   })
 
   it('sends private_key (not password) in key mode', async () => {
@@ -348,7 +348,9 @@ describe('SshConnectDialog — saved connections', () => {
     expect(body.password).toBeUndefined()
 
     const emitted = wrapper!.emitted('connected') as Array<[{ sessionId: string; title: string }]>
-    expect(emitted?.[0]?.[0]).toEqual({ sessionId: 'sess-saved', title: 'dev@192.168.1.20' })
+    expect(emitted?.[0]?.[0]).toMatchObject({ sessionId: 'sess-saved', title: 'dev@192.168.1.20' })
+    expect((emitted?.[0]?.[0] as { recent?: { kind: string; id: string } }).recent)
+      .toMatchObject({ kind: 'ssh', id: 'c1', name: '开发机' })
   })
 
   it('still connects manually when no saved connection is picked', async () => {

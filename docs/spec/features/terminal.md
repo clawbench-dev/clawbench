@@ -83,8 +83,18 @@ sequenceDiagram
   绝不回落成服务端本机 shell**（前端也不自动重连、不显示重连按钮）。SSH 标签的两处降级：没有本地 PTY，
   所以「打开当前目录」隐藏、拖放上传禁用（都靠本机 `/proc` 探测）；命令历史不记 SSH 的输入
   （判断不了远端前台是不是 shell）。**只有登录用户能建/连**，不提供任何 MCP 工具（AI 不能拨任意地址）。
+- **服务器列表（一键连接所有已保存连接）**：终端页签栏「+」右侧有一个服务器按钮（`data-action="conn-list"`），
+  弹出 `ConnectionListMenu`：上半是已保存的 SSH 连接（`/api/ssh-connections`），下半是各设备上登记的串口服务
+  （`/api/connections/devices` 里带 `serial` 能力、`/api/connections/services` 里 `protocol=serial` 且启用的），
+  点一条就 `POST /api/terminal/ssh/connect`（`{connection_id}`）或 `POST /api/terminal/serial/connect`
+  （`{device_id, service_id}`）并开一个标签；底部是「新建 SSH 连接 / 打开串口 / 管理 SSH 连接…」。
+  **「管理 SSH 连接…」从「+」菜单挪到了这里**（「+」菜单只剩本地终端 / SSH 连接… / 串口…）。
+- **空状态有最近连接和快捷操作**：没有标签时除「创建会话」外，还显示「最近的连接」（本机 localStorage
+  `clawbench-terminal-recent-connections`，按设备记 SSH + 串口的最近成功连接，最多 6 条，点一下重连；
+  串口记录带 `deviceId`/`serviceId` 才能重连）和四个快捷按钮（新建 SSH / 打开串口 / 管理 SSH 连接 / 本地终端）。
+  连接对话框和连接管理抽屉挂在页签 `v-else` 之外，空状态才能打开它们。
 - **SSH 连接保存与主机指纹 TOFU**：设置 → 功能 →「SSH 连接」一页管理（新建 / 编辑 / 测试 / 删除 /
-  从 `~/.ssh/config` 导入）；终端面板的 SSH 对话框顶部有「已保存的连接」下拉，选一条直接连。
+  从 `~/.ssh/config` 导入）；终端面板的 SSH 对话框顶部有「已保存的连接」列表，选一条直接连。
   记录在 `ssh_connections` 表（**安装实例全局、无 `project_id`**），凭据加密存 `secretstore`
   （名字 `SSH_CONN_<ID>`），接口只写不回显，删连接一并删凭据。**主机指纹 TOFU**：首次连上记下指纹，
   之后不一致就拒绝并返回 `ssh_host_key_changed` + 两个指纹（上次记下的 / 这次看到的），
