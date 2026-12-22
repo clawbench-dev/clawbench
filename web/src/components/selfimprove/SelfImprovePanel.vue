@@ -369,64 +369,27 @@
                   :key="s.name"
                   class="si-card si-card--click si-skill"
                   :data-skill="s.name"
-                  @click="beginEditSkill(s)"
+                  @click="openSkill(s)"
                 >
                   <div class="si-card__head is-static">
                     <span class="si-card__skill">{{ s.name }}</span>
                   </div>
-                  <p v-if="editingSkill !== s.name" class="si-card__body">{{ s.description || '—' }}</p>
-
-                  <div v-if="editingSkill === s.name" class="si-memory__edit" @click.stop>
-                    <label class="si-skill__edit-row">
-                      <span class="si-skill__edit-label">{{ t('selfImprove.skill.editDescLabel') }}</span>
-                      <textarea
-                        v-model="skillDescDraft"
-                        class="si-memory__input"
-                        rows="2"
-                        :maxlength="300"
-                        data-skill-desc-input
-                      ></textarea>
-                    </label>
-                    <label class="si-skill__edit-row">
-                      <span class="si-skill__edit-label">{{ t('selfImprove.skill.editNameLabel') }}</span>
-                      <input
-                        v-model="skillNameDraft"
-                        class="si-skill__input"
-                        type="text"
-                        :maxlength="64"
-                        data-skill-name-input
-                      />
-                    </label>
+                  <p class="si-card__body">{{ s.description || '—' }}</p>
+                  <div class="si-card__foot">
+                    <div class="si-memory__meta">
+                      <span v-if="s.updatedAt">{{ formatRelativeTime(s.updatedAt) }}</span>
+                    </div>
                     <div class="si-card__actions">
-                      <button
-                        class="fbtn fbtn-primary"
-                        type="button"
-                        :disabled="savingSkill || !skillDescDraft.trim()"
-                        data-action="save-skill"
-                        @click.stop="saveSkill(s)"
-                      >{{ t('common.save') }}</button>
                       <button
                         class="fbtn"
                         type="button"
-                        data-action="cancel-edit-skill"
-                        @click.stop="cancelEditSkill"
+                        :title="t('selfImprove.skill.openHint')"
+                        :aria-label="t('selfImprove.skill.open')"
+                        data-action="open-skill"
+                        @click.stop="openSkill(s)"
                       >
-                        {{ t('common.cancel') }}
-                      </button>
-                    </div>
-                  </div>
-                  <div v-else class="si-card__foot">
-                    <div class="si-card__actions">
-                      <button
-                        class="fbtn fbtn-icon"
-                        type="button"
-                        :disabled="savingSkill"
-                        :title="t('selfImprove.skill.edit')"
-                        :aria-label="t('selfImprove.skill.edit')"
-                        data-action="edit-skill"
-                        @click.stop="startEditSkill(s)"
-                      >
-                        <Pencil :size="14" />
+                        <FileText :size="14" />
+                        {{ t('selfImprove.skill.open') }}
                       </button>
                       <button
                         class="fbtn fbtn-icon fbtn-danger"
@@ -627,7 +590,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, CheckCircle2, Trash2,
   Folder, Globe, AlertCircle,
-  Brain, Play, Pencil, Sparkles, RotateCcw, ChevronDown, Square,
+  Brain, Play, Pencil, Sparkles, RotateCcw, ChevronDown, Square, FileText,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
@@ -641,6 +604,7 @@ import WorkProgress from './WorkProgress.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import { useDataRefresh } from '@/composables/useDataRevision'
+import { openFilePath } from '@/composables/useFilePathAnnotation'
 import { store } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
 import { formatRelativeTime } from '@/utils/format'
@@ -657,7 +621,6 @@ import {
   restoreDeletedSkill,
   restoreMemory,
   moveMemoryScope,
-  updateSkill,
   fetchStatusStrict,
   runNow,
   stopRun,
@@ -897,54 +860,14 @@ const skillScopeGroups = computed(() => {
   ]
 })
 
-// ── 技能改名 / 改简介 / 删除 ─────────────────────────────────
-const editingSkill = ref('')
-const skillDescDraft = ref('')
-const skillNameDraft = ref('')
+// ── 技能：打开 / 删除 ─────────────────────────────────────────
+// 技能是一个 markdown 文件（内容多、有步骤），不做内联编辑：点卡片或「打开」
+// 直接把 SKILL.md 交给文件查看器（markdown 预览），在文件里改。
 const savingSkill = ref(false)
 
-function startEditSkill(s: ManagedSkill): void {
-  editingSkill.value = s.name
-  skillDescDraft.value = s.description
-  skillNameDraft.value = s.name
-}
-
-/**
- * 点整张卡片也能进编辑。正在编辑的那张卡再点一次什么都不做——否则刚敲了
- * 一半的草稿会被「重新开始编辑」冲掉。
- */
-function beginEditSkill(s: ManagedSkill): void {
-  if (editingSkill.value === s.name) return
-  startEditSkill(s)
-}
-
-function cancelEditSkill(): void {
-  editingSkill.value = ''
-  skillDescDraft.value = ''
-  skillNameDraft.value = ''
-}
-
-async function saveSkill(s: ManagedSkill): Promise<void> {
-  const desc = skillDescDraft.value.trim()
-  if (!desc) return
-  const nextName = skillNameDraft.value.trim()
-  savingSkill.value = true
-  try {
-    await updateSkill(s.name, {
-      description: desc,
-      // Only send a name when it actually changed: the server treats a name as
-      // "rename to this", and echoing the unchanged one would be a no-op move.
-      ...(nextName && nextName !== s.name ? { name: nextName } : {}),
-    })
-    toast.show(t('selfImprove.skill.saved'), { icon: 'success', type: 'success' })
-    cancelEditSkill()
-    await loadAll(true)
-  } catch (e) {
-    appLog.w(TAG, 'skill update failed', e)
-    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
-  } finally {
-    savingSkill.value = false
-  }
+function openSkill(s: ManagedSkill): void {
+  if (!s.path) return
+  void openFilePath(s.path, undefined, undefined, 'selfimprove')
 }
 
 async function removeSkill(s: ManagedSkill): Promise<void> {
@@ -958,7 +881,6 @@ async function removeSkill(s: ManagedSkill): Promise<void> {
   try {
     await deleteSkill(s.name)
     toast.show(t('selfImprove.skill.deleted'), { icon: 'success', type: 'success' })
-    if (editingSkill.value === s.name) cancelEditSkill()
     await loadAll(true)
   } catch (e) {
     appLog.w(TAG, 'skill delete failed', e)
@@ -1170,10 +1092,6 @@ function reconcileEdits(): void {
     cancelEditMemory()
     toast.show(t('selfImprove.editTargetGone'), { icon: 'warning', type: 'error' })
   }
-  if (editingSkill.value && !skillList.value.some((s) => s.name === editingSkill.value)) {
-    cancelEditSkill()
-    toast.show(t('selfImprove.editTargetGone'), { icon: 'warning', type: 'error' })
-  }
 }
 
 function refreshAll(): void {
@@ -1336,7 +1254,7 @@ function startEditMemory(m: MemoryEntry): void {
   editDraft.value = m.content
 }
 
-/** 点整张卡片也能进编辑（同 `beginEditSkill`：正在编辑时不再重置草稿）。 */
+/** 点整张卡片也能进编辑（正在编辑时不再重置草稿）。 */
 function beginEditMemory(m: MemoryEntry): void {
   if (editingMemory.value === m.id) return
   startEditMemory(m)
@@ -1815,37 +1733,6 @@ onBeforeUnmount(stopTicker)
    不撑满宽度——它只有两个字，拉满会把注意力抢过计数文字。 */
 .si-sort {
   flex-shrink: 0;
-}
-
-/* ── 技能卡 ──────────────────────────────────────────────── */
-/* 编辑区里的两行（简介 / 名字）：标签在上、输入在下，和记忆那边「改一句话」
-   的一行文本框同一个位置、同一副样子。 */
-.si-skill__edit-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.si-skill__edit-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.si-skill__input {
-  width: 100%;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-4);
-  font-size: var(--font-size-sm);
-  font-family: var(--font-mono);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  outline: none;
-}
-
-.si-skill__input:focus {
-  border-color: var(--accent-color);
 }
 
 /* 分组标题：一个可折叠的按钮 + 一条把标题和下面列表连起来的发丝线。

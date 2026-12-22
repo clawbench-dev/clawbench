@@ -77,7 +77,7 @@ func TestSkillWriteCreate_AsksUserBeforeCreating(t *testing.T) {
 	args := mustArgs(t, map[string]any{
 		"name": "release-win", "action": "create",
 		"description": "Build the Windows client",
-		"body":        "# Windows\n\nSteps.\n",
+		"body":        "# Windows\n\n## 步骤\n\n1. run it\n",
 	})
 	path := filepath.Join(createDir, "release-win", "SKILL.md")
 

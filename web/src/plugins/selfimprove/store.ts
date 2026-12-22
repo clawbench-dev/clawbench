@@ -208,17 +208,6 @@ export async function fetchSkills(): Promise<ManagedSkill[]> {
 }
 
 /**
- * Edit one managed skill's description and/or its directory name.
- *
- * Same shape as updateMemory: the scope rides in the query, the change in the
- * body. An empty `name` keeps the current one (the form only exposes it when
- * the user is renaming).
- */
-export async function updateSkill(name: string, patch: { name?: string; description?: string }): Promise<ManagedSkill> {
-  return apiPatch<ManagedSkill>(withProject(`/api/self-improve/skills/${encodeURIComponent(name)}`), patch)
-}
-
-/**
  * Delete a managed skill. Like a memory delete, this only marks the skill as
  * deleted: it leaves the list at once but stays recoverable for the retention
  * window (default 7 days), after which it is thrown away for good.

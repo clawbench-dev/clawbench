@@ -52,7 +52,7 @@ func TestLearn_CreatesTheFirstManagedSkill(t *testing.T) {
 			// the arguments: name, description, body.
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",`+
 				`"function":{"name":"skill_write","arguments":"{\"name\":\"release-notes\",\"action\":\"create\",`+
-				`\"description\":\"How to write release notes.\",\"body\":\"- group by user-visible change\"}"}}]}}]}`+"\n\n")
+				`\"description\":\"How to write release notes.\",\"body\":\"# Release notes\\n\\n## 步骤\\n\\n1. group by user-visible change\"}"}}]}}]}`+"\n\n")
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}
@@ -119,7 +119,7 @@ func TestLearn_CountsOnlySuccessfulWrites(t *testing.T) {
 		if round.Add(1) == 1 {
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",`+
 				`"function":{"name":"skill_write","arguments":"{\"name\":\"release-notes\",\"action\":\"create\",`+
-				`\"description\":\"How to write release notes.\",\"body\":\"- group by user-visible change\"}"}}]}}]}`+"\n\n")
+				`\"description\":\"How to write release notes.\",\"body\":\"# Release notes\\n\\n## 步骤\\n\\n1. group by user-visible change\"}"}}]}}]}`+"\n\n")
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}
@@ -176,11 +176,11 @@ func TestLearn_MaxSkillWritesCapsWrites(t *testing.T) {
 		case 1:
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",`+
 				`"function":{"name":"skill_write","arguments":"{\"name\":\"first-skill\",\"action\":\"create\",`+
-				`\"description\":\"First.\",\"body\":\"- one\"}"}}]}}]}`+"\n\n")
+				`\"description\":\"First.\",\"body\":\"# First\\n\\n## 步骤\\n\\n1. one\"}"}}]}}]}`+"\n\n")
 		case 2:
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2",`+
 				`"function":{"name":"skill_write","arguments":"{\"name\":\"second-skill\",\"action\":\"create\",`+
-				`\"description\":\"Second.\",\"body\":\"- two\"}"}}]}}]}`+"\n\n")
+				`\"description\":\"Second.\",\"body\":\"# Second\\n\\n## 步骤\\n\\n1. two\"}"}}]}}]}`+"\n\n")
 		default:
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"done"}}]}`+"\n\n")
 		}

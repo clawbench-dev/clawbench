@@ -14726,41 +14726,6 @@ paths:
         "200":
           description: 托管技能
   /api/self-improve/skills/{name}:
-    patch:
-      tags: [SelfImprove]
-      summary: 手动改一个托管技能的简介或名字
-      description: 路径里的 name 是当前目录名。name 传了才会重命名；description 传了才会改简介。两者都只改 frontmatter，正文逐字不动。
-      operationId: selfImproveUpdateSkill
-      parameters:
-        - name: name
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: project_path
-          in: query
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                name:
-                  type: string
-                  description: 新目录名（可选，留空＝不改名）
-                description:
-                  type: string
-                  description: 新简介（可选，留空＝不改简介）
-      responses:
-        "200":
-          description: 修改后的技能条目
-        "404":
-          description: 这个技能不存在
-        "409":
-          description: 已经有同名技能，或名字/简介非法
     delete:
       tags: [SelfImprove]
       summary: 删除一个托管技能（不是真删，留着可恢复）

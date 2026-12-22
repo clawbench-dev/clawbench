@@ -44,15 +44,13 @@ const (
 	argNewString       = "new_string"
 	argBody            = "body"
 
-	// skillWriteMaxBodyRunes bounds the text a single patch may add. Mirrors the
-	// self-improve writer's own cap: a rule is a sentence or a short paragraph,
-	// not a document.
+	// skillWriteMaxBodyRunes bounds the text a single patch may add.
 	skillWriteMaxBodyRunes = 8000
 
-	// skillWriteDescRunes is the description budget. The skill table in the
-	// system prompt truncates a description past this, so anything longer is
-	// routing signal that can never be read.
-	skillWriteDescRunes = 60
+	// skillWriteDescRunes is the description budget, matching what the injected
+	// skill table can actually show (skill.maxInjectedDescription): a longer
+	// description is routing signal that can never be read.
+	skillWriteDescRunes = 200
 )
 
 // skillWriteNameRE is the shape of a skill name on the create path.
@@ -123,6 +121,7 @@ func (SkillWriteTool) Guidelines() []string {
 		"patch replaces ONE exact occurrence of old_string: quote it verbatim from what skill_read returned this turn.",
 		"Open a skill with skill_read before you patch it: an unread skill is refused.",
 		"Add a new rule as a new sentence or bullet inside the section it belongs to; do not restate a rule the skill already carries.",
+		"A skill is a how-to document, not a one-line note: the body needs 适用 / 步骤（编号，带真实命令和路径）/ 坑 / 验证. Patch in the missing steps rather than appending a single conclusion.",
 	}
 }
 
@@ -400,6 +399,9 @@ func (t SkillWriteTool) create(env Env, want string, args skillWriteArgs) Result
 			IsError: true,
 		}
 	}
+	if why := validateSkillBodyShape(body); why != "" {
+		return Result{Text: "the new skill body is too thin: " + why, IsError: true}
+	}
 
 	// The new skill lives in the managed skills directory the caller named.
 	// Nothing is inferred from the existing skills: an empty library must still
@@ -490,8 +492,33 @@ func writeFileAtomic(path string, data []byte) error {
 	return os.Rename(name, path)
 }
 
+// validateSkillBodyShape rejects a create body that is a one-line note rather
+// than a skill: a skill is a how-to document (适用 / 步骤 / 坑 / 验证), so it
+// needs at least a markdown heading and a numbered or bulleted step list.
+// Patches are exempt: existing skills are filled in piece by piece.
+func validateSkillBodyShape(body string) string {
+	hasHeading := false
+	hasStep := false
+	for _, line := range strings.Split(body, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "#") {
+			hasHeading = true
+		}
+		if strings.HasPrefix(t, "1.") || strings.HasPrefix(t, "1、") || strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
+			hasStep = true
+		}
+	}
+	if !hasHeading {
+		return "it has no markdown heading (## 适用 / ## 步骤 …). Write the full how-to, not a single sentence."
+	}
+	if !hasStep {
+		return "it has no steps (a numbered or bulleted list). Write the procedure someone can follow."
+	}
+	return ""
+}
+
 // validateSkillContent enforces rule 5: after a write the file must still be a
-// skill — a frontmatter block carrying name and description, and a non-empty
+// skill — ONE frontmatter block carrying name and description, and a non-empty
 // body after it.
 func validateSkillContent(content string) string {
 	if !strings.HasPrefix(content, "---") {
@@ -503,6 +530,14 @@ func validateSkillContent(content string) string {
 		return "the frontmatter is not closed: a closing --- line is missing."
 	}
 	front := rest[:end]
+	// Exactly one frontmatter block: a patch that inserted a second --- block
+	// (a new header above the old one) leaves the file with two, and the
+	// scanner reads only the first — the skill would silently keep its old
+	// description while the panel showed the new one.
+	after := strings.TrimSpace(rest[end+len("\n---"):])
+	if strings.HasPrefix(after, "---") && strings.Contains(after[3:], "\n---") {
+		return "the file has a second frontmatter block: keep exactly one --- header at the top."
+	}
 	body := strings.TrimSpace(strings.TrimPrefix(rest[end+len("\n---"):], "\n"))
 	if body == "" {
 		return "the body after the frontmatter is empty: a skill needs instructions."

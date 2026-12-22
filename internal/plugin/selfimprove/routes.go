@@ -343,18 +343,19 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-// ServeSkillAction edits or deletes one managed skill:
-//   - PATCH  /api/self-improve/skills/{name}  {"name":"新名字","description":"新简介"}
+// ServeSkillAction deletes one managed skill:
 //   - DELETE /api/self-improve/skills/{name}
 //
-// The name in the path is the CURRENT directory name (the identity suggestions
-// use). PATCH may rename it; the response carries the skill as it now is.
+// The name in the path is the CURRENT directory name (the identity the panel
+// and the loop use). A skill has no inline rename/description edit any more:
+// it is a markdown file, so the panel opens SKILL.md in the file viewer and
+// the file itself is the editor.
 //
-// Unlike memory, delete is a real removal: a skill is a file the user can see
-// in the skill list, and the panel has no "archived skills" view to restore
-// from. The UI confirms first.
+// Delete is not a purge: the skill leaves the list and injection at once but
+// stays on disk in 回收站 for the retention window, where it can be restored.
+// The UI confirms first.
 func ServeSkillAction(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodPatch, http.MethodDelete) {
+	if !httpx.RequireMethod(w, r, http.MethodDelete) {
 		return
 	}
 	name := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/skills/"), "/")
@@ -372,28 +373,11 @@ func ServeSkillAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.Method == http.MethodDelete {
-		if delErr := core.DeleteManagedSkill(scope, pid, name, core.DeletedByUser, ""); delErr != nil {
-			writeSkillErr(w, delErr)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+	if delErr := core.DeleteManagedSkill(scope, pid, name, core.DeletedByUser, ""); delErr != nil {
+		writeSkillErr(w, delErr)
 		return
 	}
-
-	var body struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	}
-	if !httpx.DecodeJSON(w, r, &body) {
-		return
-	}
-	updated, err := core.EditManagedSkill(scope, pid, name, body.Name, body.Description)
-	if err != nil {
-		writeSkillErr(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, updated)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // findManagedSkill locates a managed skill by its directory name across the
@@ -418,15 +402,12 @@ func findManagedSkill(name string, pid int64) (core.Scope, int64, bool, error) {
 	return "", 0, false, nil
 }
 
-// writeSkillErr maps a skill edit/delete failure: a vanished skill is 404, a
-// name collision is 409 (the form should say the name is taken), anything else
-// is a client error.
+// writeSkillErr maps a skill delete failure: a vanished skill is 404, anything
+// else is a client error.
 func writeSkillErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, core.ErrSkillNotFound):
 		writeErr(w, http.StatusNotFound, "这个技能不存在")
-	case errors.Is(err, core.ErrSkillNameTaken):
-		writeErr(w, http.StatusConflict, "已经有同名技能了")
 	default:
 		writeErr(w, http.StatusConflict, err.Error())
 	}

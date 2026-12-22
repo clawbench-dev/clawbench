@@ -470,46 +470,32 @@ func (emptyPullSource) RecordImprovement(core.SessionImprovement) error      { r
 
 // ── 技能的手工编辑 / 删除 ─────────────────────────────────────
 
-func TestServeSkillAction_EditAndDelete(t *testing.T) {
+func TestServeSkillAction_Delete(t *testing.T) {
 	useTestDB(t)
 	_, err := core.CreateManagedSkill(core.ScopeProject, 1, "dev", "旧简介", "# 开发约定\n\n## 测试\n")
 	require.NoError(t, err)
 
-	// PATCH 改简介
-	req := httptest.NewRequest(http.MethodPatch, "/api/self-improve/skills/dev", bytes.NewBufferString(`{"description":"新简介"}`))
-	req.Header.Set("Content-Type", "application/json")
+	// DELETE 删掉（进回收站）
+	req := httptest.NewRequest(http.MethodDelete, "/api/self-improve/skills/dev", http.NoBody)
 	req = withProjectCookie(req)
 	w := httptest.NewRecorder()
 	ServeSkillAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	var got core.ManagedSkill
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	assert.Equal(t, "新简介", got.Description)
-
-	// PATCH 改名
-	req = httptest.NewRequest(http.MethodPatch, "/api/self-improve/skills/dev", bytes.NewBufferString(`{"name":"dev2","description":"新简介"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req = withProjectCookie(req)
-	w = httptest.NewRecorder()
-	ServeSkillAction(w, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	assert.Equal(t, "dev2", got.Name)
-
-	// DELETE 删掉
-	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/skills/dev2", http.NoBody)
-	req = withProjectCookie(req)
-	w = httptest.NewRecorder()
-	ServeSkillAction(w, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
 	// 再删一次 -> 404
-	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/skills/dev2", http.NoBody)
+	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/skills/dev", http.NoBody)
 	req = withProjectCookie(req)
 	w = httptest.NewRecorder()
 	ServeSkillAction(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// 技能没有改名/改简介接口了：PATCH 是 405
+	req = httptest.NewRequest(http.MethodPatch, "/api/self-improve/skills/dev", bytes.NewBufferString(`{"description":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
 
 func TestServeSkillAction_BadCases(t *testing.T) {
@@ -685,7 +671,6 @@ func TestRegister_GateWhileDisabled(t *testing.T) {
 		{http.MethodPost, "/api/self-improve/sessions/abc/summary"},
 		{http.MethodPatch, "/api/self-improve/memory/m1"},
 		{http.MethodDelete, "/api/self-improve/memory/m1"},
-		{http.MethodPatch, "/api/self-improve/skills/foo"},
 		{http.MethodDelete, "/api/self-improve/skills/foo"},
 		{http.MethodPost, "/api/self-improve/memory/m1/restore"},
 		{http.MethodPost, "/api/self-improve/deleted-skills/foo/restore"},

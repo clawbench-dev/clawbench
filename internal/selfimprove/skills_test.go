@@ -1,6 +1,7 @@
 package selfimprove
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,14 +55,12 @@ func TestManagedSkill_UpdatedAtTracksFileMtime(t *testing.T) {
 	require.Len(t, skills, 1)
 	require.NotNil(t, skills[0].UpdatedAt, "updatedAt must be reported when the file can be stat'ed")
 
-	// An edit rewrites SKILL.md, so the stamp must move forward (and the list
-	// has to report the new one, not a cached copy).
+	// Writing SKILL.md again moves the stamp forward (and the list has to
+	// report the new one, not a cached copy). The file is the editor now, so
+	// the second write is a plain file write, like a hand edit.
 	before := *skills[0].UpdatedAt
 	time.Sleep(20 * time.Millisecond)
-	got, err := EditManagedSkill(ScopeProject, 7, "dev", "", "新简介")
-	require.NoError(t, err)
-	require.NotNil(t, got.UpdatedAt)
-	assert.True(t, got.UpdatedAt.After(before), "updatedAt = %v, want after %v", got.UpdatedAt, before)
+	require.NoError(t, os.WriteFile(skills[0].Path, []byte("---\nname: dev\ndescription: 开发约定\n---\n\n# 开发约定\n\n## 步骤\n\n1. 跑测试\n"), 0o644))
 
 	after, err := ListManagedSkills(7)
 	require.NoError(t, err)
