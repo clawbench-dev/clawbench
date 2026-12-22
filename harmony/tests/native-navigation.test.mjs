@@ -126,6 +126,7 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
       }
     },
     notifications: { stop() {}, async bind() {}, setForeground() {} },
+    deviceChannel: { async startIfPaired() {}, stop() {} },
     context: () => ({
       resourceManager: {
         async getRawFileContent() { return new TextEncoder().encode('__HARMONY_CONFIG__'); }
