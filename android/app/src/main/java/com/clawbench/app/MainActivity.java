@@ -5326,6 +5326,24 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             new Thread(() -> {
                 try {
                     byte[] data = android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT);
+                    String mimeType = mimeTypeFor(fileName);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        // Scoped storage: opening a path under public Downloads with
+                        // the File API fails with EACCES regardless of permissions,
+                        // so contribute the file through a MediaStore row instead.
+                        ContentResolver cr = activity.getContentResolver();
+                        Uri sink = createDownloadFile(cr, fileName, mimeType);
+                        try (OutputStream os = cr.openOutputStream(sink, "w")) {
+                            if (os == null) throw new IOException("no output stream for " + sink);
+                            os.write(data);
+                        } catch (Exception e) {
+                            deleteDownloadFile(cr, sink);
+                            throw e;
+                        }
+                        publishDownloadFile(cr, sink);
+                        return;
+                    }
+
                     java.io.File outDir = new java.io.File(
                             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ClawBench");
                     if (!outDir.exists()) outDir.mkdirs();
@@ -5338,13 +5356,6 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                     // notification and the file appears in the Downloads app.
                     try {
                         DownloadManager dm = (DownloadManager) activity.getSystemService(Context.DOWNLOAD_SERVICE);
-                        // Infer MIME type from file extension (simple extraction, not URL parsing)
-                        int dot = fileName.lastIndexOf('.');
-                        String ext = (dot >= 0 && dot < fileName.length() - 1)
-                                ? fileName.substring(dot + 1).toLowerCase() : "";
-                        String mimeType = android.webkit.MimeTypeMap.getSingleton()
-                                .getMimeTypeFromExtension(ext);
-                        if (mimeType == null) mimeType = "application/octet-stream";
                         dm.addCompletedDownload(fileName, activity.getString(R.string.download_description),
                                 true, mimeType, outFile.getAbsolutePath(), data.length,
                                 true /* show notification */);
