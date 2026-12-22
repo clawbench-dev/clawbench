@@ -24,7 +24,9 @@ export function installBranchChipClick(openBranch: (branch: string) => void): ()
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
 
         const target = e.target as Element | null
-        const chip = target?.closest?.<HTMLElement>('.chat-branch-name[data-branch-name]')
+        // The chip and its trailing icon button are both actionable targets —
+        // same contract as the path / commit / worktree chips.
+        const chip = target?.closest?.<HTMLElement>('.chat-branch-name[data-branch-name], .chat-branch-open-btn[data-branch-name]')
         if (!chip) return
 
         const branch = chip.getAttribute('data-branch-name')

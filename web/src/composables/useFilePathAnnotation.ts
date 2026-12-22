@@ -13,7 +13,7 @@ import { store } from '@/stores/app.ts'
 import { gt } from '@/composables/useLocale'
 import { isShareMode } from '@/share/shareMode'
 import { clearCommitHashCache } from '@/composables/useCommitHashAnnotation.ts'
-import { clearBranchCache } from '@/composables/useBranchAnnotation.ts'
+import { clearBranchCache, branchOpenButtonHtml } from '@/composables/useBranchAnnotation.ts'
 import { EXTERNAL_LINK_CLASS } from '@/utils/externalLinkNode.ts'
 import { isAnnotationSkipped } from '@/utils/annotationScope.ts'
 import type { NavigationSurface } from '@/composables/useNavigationContext'
@@ -1189,6 +1189,10 @@ function handoutToBranchChip(el: Element): boolean {
     el.removeAttribute('data-line-end')
     el.removeAttribute('data-line-ranges')
     el.setAttribute('title', gt('git.branchView.chipTitle', { branch }))
+    // The path chip's open button was already torn down by the caller (there is
+    // no file to open); give the branch chip its own trailing icon button, the
+    // same affordance every other annotation chip carries.
+    el.insertAdjacentHTML('afterend', branchOpenButtonHtml(branch))
     return true
 }
 

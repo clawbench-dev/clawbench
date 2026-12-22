@@ -1,7 +1,27 @@
 import { gt } from '@/composables/useLocale'
 import { isShareMode } from '@/share/shareMode'
+import { escapeHtml } from '@/utils/html.ts'
 import { EXTERNAL_LINK_CLASS } from '@/utils/externalLinkNode.ts'
 import { isAnnotationSkipped } from '@/utils/annotationScope.ts'
+
+/**
+ * SVG icon markup for the branch action button (GitBranch icon from lucide).
+ * Same shape as COMMIT_OPEN_ICON_SVG / WORKTREE_ICON_SVG: an inline <svg> that
+ * `markInlineSvgs` leaves alone because it sits inside a <button>.
+ */
+export const BRANCH_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>'
+
+/**
+ * Generate the HTML for the branch action button that follows a branch chip.
+ *
+ * Every other annotation chip (file path, commit hash, worktree) has this
+ * trailing button — it is what tells the reader the chip is actionable without
+ * relying on the colour alone, and it is the tap target on touch screens. The
+ * click layer (utils/branchChipClick.ts) treats the button and the chip alike.
+ */
+export function branchOpenButtonHtml(branch: string): string {
+    return `<button class="chat-branch-open-btn" data-branch-name="${escapeHtml(branch)}" title="${escapeHtml(gt('git.branchView.chipTitle', { branch }))}">${BRANCH_ICON_SVG}</button>`
+}
 
 /**
  * Branch-name annotation.
@@ -213,6 +233,7 @@ export function annotateBranchNamesIn(
             if (parent.closest('.' + EXTERNAL_LINK_CLASS)) return NodeFilter.FILTER_REJECT
             // Already annotated by this annotator or an earlier one.
             if (parent.classList.contains('chat-branch-name')) return NodeFilter.FILTER_REJECT
+            if (parent.closest('.chat-branch-open-btn')) return NodeFilter.FILTER_REJECT
             if (parent.classList.contains('chat-file-path')) return NodeFilter.FILTER_REJECT
             if (parent.classList.contains('chat-worktree-path')) return NodeFilter.FILTER_REJECT
             if (parent.classList.contains('chat-commit-hash') || parent.classList.contains('chat-commit-hash-pending')) return NodeFilter.FILTER_REJECT
@@ -242,6 +263,11 @@ export function annotateBranchNamesIn(
             span.setAttribute('title', gt('git.branchView.chipTitle', { branch: m.name }))
             span.textContent = text.slice(m.index, m.index + m.length)
             frag.appendChild(span)
+            // Action button after the chip — same affordance the path / commit /
+            // worktree chips carry, and the tap target on touch screens.
+            const btnContainer = doc.createElement('span')
+            btnContainer.innerHTML = branchOpenButtonHtml(m.name)
+            while (btnContainer.firstChild) frag.appendChild(btnContainer.firstChild)
             lastIndex = m.index + m.length
         }
         if (lastIndex < text.length) {

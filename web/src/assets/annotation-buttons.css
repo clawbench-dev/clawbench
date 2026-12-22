@@ -275,6 +275,30 @@ a.chat-file-path-inert:hover,
   background: color-mix(in srgb, var(--accent-color) 12%, transparent);
 }
 
+/* The trailing icon button — mirrors .chat-commit-open-btn / .chat-worktree-btn.
+   Sized like the commit one (no fixed box): the worktree button's 18dp box is
+   for a different chip. */
+.chat-branch-open-btn {
+  background: none;
+  border: none;
+  padding: var(--space-1);
+  cursor: pointer;
+  color: inherit;
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color var(--duration-base), background var(--duration-base);
+  font-size: var(--font-size-sm);
+  line-height: 1;
+  vertical-align: baseline;
+}
+
+.chat-branch-open-btn:hover {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
 /* ── Commit open button ── */
 
 .chat-commit-open-btn {

@@ -26,6 +26,19 @@ describe('installBranchChipClick', () => {
         stop()
     })
 
+    it('opens the branch when the trailing icon button is clicked', () => {
+        const open = vi.fn()
+        const stop = installBranchChipClick(open)
+        const chip = makeChip('feature/login')
+        const btn = document.createElement('button')
+        btn.className = 'chat-branch-open-btn'
+        btn.setAttribute('data-branch-name', 'feature/login')
+        chip.after(btn)
+        btn.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+        expect(open).toHaveBeenCalledWith('feature/login')
+        stop()
+    })
+
     it('works when the click lands on an element nested inside the chip', () => {
         const open = vi.fn()
         const stop = installBranchChipClick(open)

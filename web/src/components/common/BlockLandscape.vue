@@ -94,6 +94,7 @@ const NAV_TARGET_SELECTOR = [
   '.chat-commit-open-btn',
   '.chat-worktree-btn',
   '.chat-branch-name',
+  '.chat-branch-open-btn',
 ].join(',')
 
 const { t } = useI18n()

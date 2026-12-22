@@ -1987,6 +1987,14 @@ describe('verifyFilePaths', () => {
     expect(el.getAttribute('data-branch-name')).toBe('feature/login')
     expect(el.hasAttribute('data-file-path')).toBe(false)
     expect(el.getAttribute('data-path-type')).toBeNull()
+    // The dead path's open button is gone, and the branch gets its own icon
+    // button instead (same affordance the other chips carry).
+    expect(container.querySelector('.chat-file-open-btn')).toBeNull()
+    const btn = el.nextElementSibling as HTMLElement | null
+    expect(btn?.tagName).toBe('BUTTON')
+    expect(btn?.classList.contains('chat-branch-open-btn')).toBe(true)
+    expect(btn?.getAttribute('data-branch-name')).toBe('feature/login')
+    expect(btn?.querySelector('svg')).not.toBeNull()
 
     vi.unstubAllGlobals()
   })

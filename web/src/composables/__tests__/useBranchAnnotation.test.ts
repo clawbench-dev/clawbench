@@ -90,6 +90,30 @@ describe('annotateBranchNames', () => {
         expect(html).toContain('title="git.branchView.chipTitle"')
     })
 
+    it('puts the branch icon button right after the chip (same affordance as the other chips)', async () => {
+        await seedCache(PROJECT_ROOT, { isGit: true, refView: true, branches: MOCK_BRANCHES })
+        const { html } = annotateBranchNames('<p>合并到 feature/login 了</p>', { projectRoot: PROJECT_ROOT })
+        const doc = new DOMParser().parseFromString(html, 'text/html')
+        const chip = doc.querySelector('span.chat-branch-name')!
+        expect(chip.nextElementSibling?.tagName).toBe('BUTTON')
+        const btn = chip.nextElementSibling as HTMLElement
+        expect(btn.classList.contains('chat-branch-open-btn')).toBe(true)
+        expect(btn.getAttribute('data-branch-name')).toBe('feature/login')
+        // The icon is the inline GitBranch svg and stays INSIDE a button, so
+        // markInlineSvgs (which skips interactive containers) leaves it alone.
+        const svg = btn.querySelector('svg')
+        expect(svg).not.toBeNull()
+        expect(btn.textContent).toBe('')
+    })
+
+    it('does not annotate the branch button SVG text as another branch', async () => {
+        await seedCache(PROJECT_ROOT, { isGit: true, refView: true, branches: MOCK_BRANCHES })
+        const { html } = annotateBranchNames('<p>main</p>', { projectRoot: PROJECT_ROOT })
+        const doc = new DOMParser().parseFromString(html, 'text/html')
+        expect(doc.querySelectorAll('.chat-branch-name').length).toBe(1)
+        expect(doc.querySelectorAll('.chat-branch-open-btn').length).toBe(1)
+    })
+
     it('annotates a branch name that is also shaped like a path', async () => {
         await seedCache(PROJECT_ROOT, { isGit: true, refView: true, branches: MOCK_BRANCHES })
         const { html } = annotateBranchNames('<p>分支 feature/login 已推送</p>', { projectRoot: PROJECT_ROOT })
