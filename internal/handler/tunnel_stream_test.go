@@ -415,23 +415,54 @@ func TestTunnelStream_MultipleConcurrentStreams(t *testing.T) {
 // removes the port check, the first does. Neither change can pass silently.
 // TestTunnelStream_HostAndPortAreUnconstrained: neither the host nor the
 // target port is checked here (allowed_ports only bounds server listen ports).
-// The canonical cloud metadata address is deliberately used as a non-loopback
-// host and port 80 as a commonly blocked target port: the server must still
-// attempt the dial and fail it as 502, not refuse it as 403.
+// A non-loopback local interface address with a freshly closed port is used:
+// the server must still attempt the dial and fail it as 502, not refuse it
+// as 403.
 func TestTunnelStream_HostAndPortAreUnconstrained(t *testing.T) {
 	url, cleanup := setupTunnelTest(t)
 	defer cleanup()
 
-	const metadataHost = "169.254.169.254"
+	// Use a real non-loopback local interface address with a port we just
+	// closed, so the dial fails fast and deterministically everywhere. A
+	// public metadata address (169.254.169.254:80) is a bad probe: on cloud
+	// runners it is actually live and answers 200, which made this test
+	// environment-dependent.
+	host := nonLoopbackIPv4(t)
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	require.NoError(t, err)
+	closedPort := ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
 
 	client := &http.Client{Timeout: tunnelDialTimeout + 5*time.Second}
-	req, err := http.NewRequest(http.MethodPost, streamURL(url, metadataHost, 80), bytes.NewReader(nil))
+	req, err := http.NewRequest(http.MethodPost, streamURL(url, host, closedPort), bytes.NewReader(nil))
 	require.NoError(t, err)
 	resp, err := client.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusBadGateway, resp.StatusCode,
-		"a non-loopback host on port 80 must reach the dial (502), not be refused as 403")
+		"a non-loopback host must reach the dial (502), not be refused as 403")
+}
+
+// nonLoopbackIPv4 returns an IPv4 address assigned to a local interface that
+// is neither loopback nor link-local, so a host allowlist limited to loopback
+// would reject it.
+func nonLoopbackIPv4(t *testing.T) string {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	require.NoError(t, err)
+	for _, a := range addrs {
+		ipnet, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip := ipnet.IP.To4()
+		if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+			continue
+		}
+		return ip.String()
+	}
+	t.Skip("no non-loopback IPv4 interface available")
+	return ""
 }
 
 // TestTunnelStream_RequestIsDuplexAndResponseHasNoContentLength pins the wire
