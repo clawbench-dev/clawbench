@@ -72,6 +72,45 @@ describe('messageRowKey', () => {
     expect(messageRowKey({ role: 'user', id: 700 })).toBe('db-700')
     expect(adoptedKey).not.toBe('db-700')
   })
+
+  it('keeps the live row key after the alias table is cleared', () => {
+    const pending = { role: 'user', id: 'pending-77' } as { id?: unknown }
+    const adoptedKey = messageRowKey(pending)
+    pending.id = 701
+    messageRowKey(pending)
+    clearAdoptedRowKeys()
+    // The live object still owns its key; only lookups by id forget the alias.
+    expect(messageRowKey({ role: 'user', id: 701 })).toBe('db-701')
+    expect(messageRowKey(pending)).toBe(adoptedKey)
+  })
+
+  it('returns the shared fallback for missing messages and mints a key for an id-less object', () => {
+    expect(messageRowKey(null)).toBe('row-missing')
+    expect(messageRowKey(undefined)).toBe('row-missing')
+    expect(messageRowKey({} as { id?: unknown })).toMatch(/^row-\d+$/)
+  })
+
+  it('keeps its key when a transient string id changes to another string id', () => {
+    const msg = { role: 'assistant', id: 'drain-1' } as { id?: unknown }
+    const key = messageRowKey(msg)
+    msg.id = 'drain-2'
+    expect(messageRowKey(msg)).toBe(key)
+  })
+
+  it('registers the alias when the id is mutated through a reactive proxy', () => {
+    const state = reactive({ msg: { role: 'user', id: 'pending-88' } as { id?: unknown } })
+    const key = messageRowKey(state.msg)
+    state.msg.id = 702
+    expect(messageRowKey(state.msg)).toBe(key)
+    // The turn-end snapshot is a fresh raw object with the adopted id.
+    expect(messageRowKey({ role: 'user', id: 702 })).toBe(key)
+  })
+
+  it('resets transient numbering for tests', () => {
+    expect(messageRowKey({ role: 'user', id: 'pending-a' })).toBe('row-1')
+    _resetChatRowIdentityForTest()
+    expect(messageRowKey({ role: 'user', id: 'pending-b' })).toBe('row-1')
+  })
 })
 
 describe('send flow never trips the list rebuild', () => {
