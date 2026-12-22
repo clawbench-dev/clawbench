@@ -2059,6 +2059,84 @@ describe('usePortForward', () => {
             expect(result).toBe(5173)
         })
 
+        it('reuses an enabled mapping whose native forward is already listed and reachable', async () => {
+            mockIsAppMode.value = true
+            mockApiGet.mockResolvedValue({
+                ports: [{ port: 3000, localPort: 3000, host: '', name: 'App', protocol: 'http', active: true, enabled: true }],
+            })
+            const addForwardedPort = vi.fn().mockResolvedValue({ ok: true, port: 3000 })
+            const testPortReachable = vi.fn().mockResolvedValue(true)
+            ;(window as any).ClawBenchNative = {
+                getForwardedPorts: async () => JSON.stringify([{ port: 3000, host: '127.0.0.1', direction: 'forward' }]),
+                testPortReachable,
+                addForwardedPort,
+            }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { ensurePortRegistered } = usePortForward()
+
+            expect(await ensurePortRegistered(3000, 'http')).toBe(3000)
+            expect(addForwardedPort).not.toHaveBeenCalled()
+            expect(testPortReachable).toHaveBeenCalledWith(3000)
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('binds an enabled mapping when the native forward is missing or its listener is dead', async () => {
+            mockIsAppMode.value = true
+            const row = { port: 3000, localPort: 3000, host: '', name: 'App', protocol: 'http', active: true, enabled: true }
+            mockApiGet.mockResolvedValue({ ports: [row] })
+            const addForwardedPort = vi.fn().mockResolvedValue(true)
+            let listed: unknown[] = []
+            ;(window as any).ClawBenchNative = {
+                getForwardedPorts: async () => JSON.stringify(listed),
+                testPortReachable: vi.fn().mockResolvedValue(true),
+                addForwardedPort,
+            }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { ensurePortRegistered } = usePortForward()
+
+            // Not listed by the host even though the port answers → must bind.
+            expect(await ensurePortRegistered(3000, 'http')).toBe(3000)
+            expect(addForwardedPort).toHaveBeenCalledTimes(1)
+
+            // Listed, but the local listener does not answer → must re-bind.
+            listed = [{ port: 3000, host: '127.0.0.1', direction: 'forward' }]
+            ;(window as any).ClawBenchNative.testPortReachable = vi.fn().mockResolvedValue(false)
+            expect(await ensurePortRegistered(3000, 'http')).toBe(3000)
+            expect(addForwardedPort).toHaveBeenCalledTimes(2)
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('prunes a stale forward on the same local port before reusing or re-binding', async () => {
+            mockIsAppMode.value = true
+            mockApiGet.mockResolvedValue({
+                ports: [{ port: 3000, localPort: 3000, host: '', name: 'App', protocol: 'http', active: true, enabled: true }],
+            })
+            const removeForwardedPort = vi.fn().mockResolvedValue(undefined)
+            const addForwardedPort = vi.fn().mockResolvedValue(true)
+            ;(window as any).ClawBenchNative = {
+                getForwardedPorts: async () => JSON.stringify([{ port: 3000, targetPort: 9999, host: '127.0.0.1', direction: 'forward' }]),
+                testPortReachable: vi.fn().mockResolvedValue(true),
+                addForwardedPort,
+                removeForwardedPort,
+            }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { ensurePortRegistered } = usePortForward()
+            // The stale forward (targetPort mismatch) is removed and the mapping re-bound.
+            expect(await ensurePortRegistered(3000, 'http')).toBe(3000)
+            expect(removeForwardedPort).toHaveBeenCalledWith(3000)
+            expect(addForwardedPort).toHaveBeenCalledWith(3000, 3000, '')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
         it('matches both port and host when finding existing entry', async () => {
             mockApiGet.mockResolvedValue({
                 ports: [
@@ -2269,6 +2347,82 @@ describe('usePortForward', () => {
 
             // Malformed JSON is ignored; enabled port is still added.
             expect(mockAdd).toHaveBeenCalledWith(8080, 8080, '')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('does not let a hung sync operation block later ones forever', async () => {
+            vi.useFakeTimers()
+            mockIsAppMode.value = true
+            // The first sync's port list never resolves (a hung fetch / bridge call).
+            let releaseFirst: () => void = () => {}
+            let calls = 0
+            mockApiGet.mockImplementation(() => {
+                calls++
+                if (calls === 1) {
+                    return new Promise<{ ports: unknown[] }>((resolve) => { releaseFirst = () => resolve({ ports: [] }) })
+                }
+                return Promise.resolve({ ports: [] })
+            })
+            const mockStop = vi.fn()
+            ;(window as any).ClawBenchNative = { stopBackgroundService: mockStop }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { syncToNative } = usePortForward()
+
+            const hung = syncToNative()
+            // The second sync queues behind the first and must not start yet.
+            const later = syncToNative()
+            await vi.advanceTimersByTimeAsync(1000)
+            expect(mockApiGet).toHaveBeenCalledTimes(1)
+            expect(mockStop).toHaveBeenCalledTimes(0)
+
+            // After the bounded wait the queued sync runs anyway instead of staying stuck.
+            await vi.advanceTimersByTimeAsync(20_000)
+            await expect(later).resolves.toBeUndefined()
+            expect(mockApiGet).toHaveBeenCalledTimes(2)
+            expect(mockStop).toHaveBeenCalledTimes(1)
+
+            // The original caller still gets the real result when the hung call finally settles.
+            releaseFirst()
+            await expect(hung).resolves.toBeUndefined()
+
+            // A failing operation works and the next one still runs.
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('keeps serializing operations when the hung one settles and the next is queued', async () => {
+            vi.useFakeTimers()
+            mockIsAppMode.value = true
+            let releaseFirst: () => void = () => {}
+            const order: string[] = []
+            let call = 0
+            mockApiGet.mockImplementation(async () => {
+                call++
+                const n = call
+                if (n === 1) {
+                    await new Promise<void>((resolve) => { releaseFirst = resolve })
+                }
+                order.push('load:' + n)
+                return { ports: [] }
+            })
+            ;(window as any).ClawBenchNative = { stopBackgroundService: vi.fn() }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { syncToNative } = usePortForward()
+            const first = syncToNative()
+            const second = syncToNative()
+            await vi.advanceTimersByTimeAsync(20_000)
+            await expect(second).resolves.toBeUndefined()
+            // Third waits behind the second (still serialized after recovery).
+            const third = syncToNative()
+            await vi.advanceTimersByTimeAsync(20_000)
+            await expect(third).resolves.toBeUndefined()
+            expect(order).toEqual(['load:2', 'load:3'])
+            releaseFirst()
+            await first
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false

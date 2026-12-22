@@ -263,9 +263,17 @@
     dismissEventNotification: (taskId, sessionId) => fire('dismissEventNotification', taskId, sessionId)
   };
   for (const method of ['browserShow', 'browserHide', 'browserGoBack', 'browserGoForward',
-    'browserReload', 'browserStop', 'browserFind']) {
+    'browserReload', 'browserStop']) {
     bridge[method] = (...args) => fire(method, ...args);
   }
+  // The argument list is fixed by the shared panel (tabId, query, backwards,
+  // repeat); omit absent optional flags so the native side keeps its defaults.
+  bridge.browserFind = (tabId, query, backwards, repeat) => {
+    const args = [tabId, query];
+    if (typeof backwards === 'boolean') args.push(backwards);
+    if (typeof repeat === 'boolean') args.push(repeat);
+    fire('browserFind', ...args);
+  };
   for (const method of ['getServerList', 'getSavedServerConfig', 'getServerUrl',
     'saveServer', 'saveServerNamed', 'removeServer', 'connectToServer',
     'setKeepScreenOn', 'reloadApp', 'getPendingNavigation',

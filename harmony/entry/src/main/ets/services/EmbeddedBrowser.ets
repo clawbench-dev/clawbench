@@ -36,6 +36,22 @@ async function encodeImage(pixels: image.PixelMap, format: string): Promise<stri
   }
 }
 
+async function evaluate(view: webview.WebviewController, script: string): Promise<{ ok: boolean; value?: unknown; error?: string }> {
+  let raw: string;
+  try {
+    raw = await view.runJavaScript(script);
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+  if (raw === undefined || raw === 'undefined') return { ok: true, value: null };
+  try {
+    return { ok: true, value: JSON.parse(raw) };
+  } catch (_) {
+    // ArkWeb may resolve with an unquoted plain string; pass it through as the value.
+    return { ok: true, value: raw };
+  }
+}
+
 export class EmbeddedBrowser {
   private tabs: Map<string, BrowserTab> = new Map();
   private frame: BrowserFrame = hiddenFrame();
@@ -160,7 +176,7 @@ export class EmbeddedBrowser {
     return '{"ok":false,"error":"captureFailed"}';
   }
 
-  async invoke(method: string, id: string, value: string, backward: boolean): Promise<string> {
+  async invoke(method: string, id: string, value: string, backward: boolean, repeat: boolean = false): Promise<string> {
     if (method === 'browserHide') {
       this.show(hiddenFrame());
       return 'null';
@@ -197,7 +213,10 @@ export class EmbeddedBrowser {
           if (!value) {
             view.clearMatches();
             tab.findCount = '';
-          } else if (value === tab.query) {
+          } else if (value === tab.query && repeat) {
+            // A repeated find for the same query walks the existing matches
+            // (searchNext); a new query — or the first press of "next" after
+            // typing it — starts a fresh search (searchAllAsync).
             view.searchNext(!backward);
           } else {
             view.searchAllAsync(value);
@@ -209,9 +228,13 @@ export class EmbeddedBrowser {
           return this.capture(tab);
         case 'browserEval': {
           // Only a guest controller can be addressed here, never the login or workbench Web.
-          const result = await view.runJavaScript(value);
+          // `runJavaScript` resolves to JSON text for any serialisable expression, but a plain
+          // string result is not guaranteed to be quoted and a script that throws rejects
+          // outright. Map both to the `{ok:false,error}` / `{ok:true,value}` contract shared
+          // with the Android bridge so the workbench never sees "Invalid native response".
+          const evaluation = await evaluate(view, value);
           if (!this.current(tab)) return '{"ok":false,"error":"notReady"}';
-          return JSON.stringify({ ok: true, value: JSON.parse(result && result !== 'undefined' ? result : 'null') });
+          return JSON.stringify(evaluation);
         }
         default:
           throw new Error('Unsupported browser method');

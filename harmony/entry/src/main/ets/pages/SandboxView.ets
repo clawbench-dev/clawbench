@@ -157,23 +157,41 @@ export struct SandboxView {
     this.controller.clearMatches();
   }
 
-  private async clearData(): Promise<void> {
-    const answer = await this.getUIContext().getPromptAction().showDialog({
-      title: this.english ? 'Clear browsing data' : '清除浏览数据',
-      message: this.english ? 'Clear cookies, site data, cache and history in the sandbox?' :
-        '清除沙箱的 Cookie、网站数据、缓存和历史记录？',
-      buttons: [{ text: this.english ? 'Cancel' : '取消', color: '#AAAAAA' },
-        { text: this.english ? 'Clear' : '清除', color: '#F36969' }]
-    });
-    if (answer.index !== 1 || !this.session.navigate) return;
-    webview.WebCookieManager.clearAllCookiesSync(true);
-    webview.WebStorage.deleteAllData(true);
+  /**
+   * Clear the sandbox's cache and history.
+   *
+   * The Web below runs with `incognitoMode: true`: the sandbox's cookies and
+   * site storage live in a private profile, separate from the default profile
+   * the browser tabs and the workbench share. The process-wide cookie and web
+   * storage wipes would clear the default profile as well, signing the
+   * workbench out and dropping the shared tabs' logins, so they must not be
+   * used here. Only the guest controller's cache and the sandbox's own
+   * history/log buffer are cleared; the private profile goes away with the
+   * guest WebView when the sandbox is closed.
+   */
+  private clearSandboxData(): void {
     this.controller.removeCache(true);
     this.resetHistory = true;
     this.controller.clearHistory();
     this.logs.clear();
     this.refreshLogs();
-    this.controller.refresh();
+  }
+
+  private async clearData(): Promise<void> {
+    const answer = await this.getUIContext().getPromptAction().showDialog({
+      title: this.english ? 'Clear browsing data' : '清除浏览数据',
+      message: this.english ? 'Clear the sandbox cache, history and console logs? Cookies and site data stay in the private sandbox session and are discarded when it closes.' :
+        '清除沙箱的缓存、历史记录和控制台日志？Cookie 与网站数据只存在沙箱隐私会话中，关闭沙箱即丢弃。',
+      buttons: [{ text: this.english ? 'Cancel' : '取消', color: '#AAAAAA' },
+        { text: this.english ? 'Clear' : '清除', color: '#F36969' }]
+    });
+    if (answer.index !== 1 || !this.session.navigate) return;
+    this.clearSandboxData();
+    // `onPageEnd` applies the pending history reset once the clear has landed,
+    // and the navigation below is what makes it fire: clearing and refreshing
+    // back-to-back used to race the history commit. Navigate to `about:blank`
+    // (the console keeps listening) instead of a bare refresh.
+    this.controller.loadUrl('about:blank');
   }
 
   @Builder

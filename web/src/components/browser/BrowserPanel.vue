@@ -257,6 +257,8 @@ const loading = computed(() => activeTab()?.loading === true)
 const findOpen = ref(false)
 const findQuery = ref('')
 const findCount = ref('')
+/** Last query sent to the native find bar, so a repeat advances the match. */
+let lastNativeFind = ''
 
 const TAG = 'BrowserPanel'
 
@@ -456,7 +458,10 @@ function closeTab(tabId: string): void {
 
 /** 切到一个标签：地址栏与工具条状态跟着它走，AI 的命令也作用在它上面。 */
 function selectTab(tabId: string): void {
-  if (nativeBrowser && tabId !== activeTabId.value) findCount.value = ''
+  if (nativeBrowser && tabId !== activeTabId.value) {
+    findCount.value = ''
+    lastNativeFind = ''
+  }
   activeTabId.value = tabId
   const tab = tabs.value.find((t) => t.id === tabId)
   address.value = tab?.url || ''
@@ -623,6 +628,7 @@ function openFind(): void {
 function closeFind(): void {
   findOpen.value = false
   findCount.value = ''
+  lastNativeFind = ''
   if (nativeBrowser) {
     androidViews.get(activeTabId.value)?.findInPage('')
     return
@@ -637,7 +643,12 @@ function findNext(backwards = false): void {
   if (nativeBrowser) {
     const av = androidViews.get(activeTabId.value)
     if (!av) return
-    av.findInPage(query, backwards)
+    // The first search for a query starts on the host (searchAllAsync); only a
+    // repeat of the same query advances (searchNext), otherwise Enter would
+    // re-run the search and jump back to the first match instead of the next one.
+    const repeat = lastNativeFind === query
+    lastNativeFind = query
+    av.findInPage(query, backwards, repeat)
     return
   }
   const view = activeWebview() as (WebviewElement & {

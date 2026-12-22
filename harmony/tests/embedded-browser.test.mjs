@@ -22,15 +22,16 @@ function host() {
     history = ['initial'];
     index = 0;
     matches = [];
+    searches = [];
+    searchNextCalls = [];
     constructor() { views.push(this); }
     loadUrl(url) { this.history = this.history.slice(0, ++this.index); this.history.push(url); }
     accessBackward() { return this.index > 0; }
     accessForward() { return this.index < this.history.length - 1; }
     backward() { this.index--; }
     forward() { this.index++; }
-    searchAllAsync(query) { this.matches.push(query); }
-    searchNext(forward) { this.matches.push(forward); }
-    clearMatches() { this.matches = []; }
+    searchAllAsync(query) { this.searches.push(query); }
+    searchNext(forward) { this.searchNextCalls.push(forward); this.matches.push(forward); }    clearMatches() { this.matches = []; }
     runJavaScript(code) { return Promise.resolve(JSON.stringify(code)); }
     refresh() { this.refreshed = true; }
     stop() { this.stopped = true; }
@@ -88,13 +89,64 @@ test('find, navigation, evaluation and capture stay bound to the requested guest
   await h.browser.invoke('browserLoad', 'tab-1', 'http://localhost/');
   h.tabs()[0].attached = true;
   await h.browser.invoke('browserFind', 'tab-1', 'match');
-  await h.browser.invoke('browserFind', 'tab-1', 'match', true);
-  assert.deepEqual(h.views[0].matches, ['match', false]);
+  assert.deepEqual(h.views[0].searches, ['match']);
+  // The first press of "next" right after a new query starts a fresh search
+  // (searchAllAsync report=true), it does not step an empty match list.
+  await h.browser.invoke('browserFind', 'tab-1', 'match', false);
+  assert.deepEqual(h.views[0].searches, ['match', 'match']);
+  assert.deepEqual(h.views[0].searchNextCalls, []);
+  // A repeat of the same query steps to the next match; backwards=true steps
+  // to the previous one.
+  await h.browser.invoke('browserFind', 'tab-1', 'match', false, true);
+  assert.deepEqual(h.views[0].searchNextCalls, [true]);
+  await h.browser.invoke('browserFind', 'tab-1', 'match', true, true);
+  assert.deepEqual(h.views[0].searchNextCalls, [true, false]);
+  // A new query starts a fresh search rather than stepping.
+  await h.browser.invoke('browserFind', 'tab-1', 'other');
+  assert.equal(h.views[0].searches.at(-1), 'other');
   await h.browser.invoke('browserFind', 'tab-1', '');
   assert.deepEqual(h.views[0].matches, []);
   assert.deepEqual(JSON.parse(await h.browser.invoke('browserEval', 'tab-1', 'guest-only')), { ok: true, value: 'guest-only' });
   assert.equal(JSON.parse(await h.browser.invoke('browserCapture', 'tab-1')).error, 'notVisible');
   await assert.rejects(h.browser.invoke('browserLoad', 'host', 'http://localhost/'), /Invalid browser tab/);
+});
+
+test('browserEval normalizes non-JSON results and script errors to the Android bridge contract', async () => {
+  const h = host();
+  await h.browser.invoke('browserLoad', 'tab-1', 'http://localhost/');
+  h.tabs()[0].attached = true;
+  const view = h.views[0];
+
+  // Quoted JSON and primitives pass through as values.
+  view.runJavaScript = async () => '{"a":1}';
+  assert.deepEqual(JSON.parse(await h.browser.invoke('browserEval', 'tab-1', 'x')), { ok: true, value: { a: 1 } });
+  view.runJavaScript = async () => '42';
+  assert.deepEqual(JSON.parse(await h.browser.invoke('browserEval', 'tab-1', 'x')), { ok: true, value: 42 });
+  view.runJavaScript = async () => 'true';
+  assert.deepEqual(JSON.parse(await h.browser.invoke('browserEval', 'tab-1', 'x')), { ok: true, value: true });
+  view.runJavaScript = async () => 'null';
+  assert.deepEqual(JSON.parse(await h.browser.invoke('browserEval', 'tab-1', 'x')), { ok: true, value: null });
+
+  // An unquoted plain string is returned as the value instead of throwing a parse error.
+  view.runJavaScript = async () => 'plain-text';
+  assert.deepEqual(JSON.parse(await h.browser.invoke('browserEval', 'tab-1', 'x')), { ok: true, value: 'plain-text' });
+  view.runJavaScript = async () => undefined;
+  assert.deepEqual(JSON.parse(await h.browser.invoke('browserEval', 'tab-1', 'x')), { ok: true, value: null });
+
+  // A throwing script resolves to {ok:false,error} rather than rejecting invoke.
+  view.runJavaScript = async () => { throw new Error('boom'); };
+  const failed = JSON.parse(await h.browser.invoke('browserEval', 'tab-1', 'x'));
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /boom/);
+  assert.equal('value' in failed, false);
+
+  // A tab closed while the script was running still reports notReady.
+  let release;
+  view.runJavaScript = () => new Promise(resolve => { release = resolve; });
+  const pending = h.browser.invoke('browserEval', 'tab-1', 'x');
+  await h.browser.invoke('browserCloseTab', 'tab-1');
+  release('"late"');
+  assert.deepEqual(JSON.parse(await pending), { ok: false, error: 'notReady' });
 });
 
 test('invalid loads and resource limits report errors without creating guest views', async () => {
@@ -144,9 +196,14 @@ test('sandbox data clearing is scoped to privacy storage while tabs share the no
   const sandbox = read('pages/SandboxView.ets');
   const index = read('pages/Index.ets');
   assert.match(sandbox, /incognitoMode: true/);
-  assert.match(sandbox, /clearAllCookiesSync\(true\)/);
-  assert.match(sandbox, /deleteAllData\(true\)/);
+  // The process-wide cookie/storage wipes take out the default profile too
+  // (the flag only widens them), so they would sign the workbench out and
+  // drop the shared tabs' logins. Only the guest cache/history may be cleared.
+  assert.doesNotMatch(sandbox, /clearAllCookiesSync/);
+  assert.doesNotMatch(sandbox, /deleteAllData/);
+  assert.doesNotMatch(sandbox, /WebCookieManager\.|WebStorage\./);
   assert.match(sandbox, /removeCache\(true\)/);
+  assert.match(sandbox, /clearHistory\(\)/);
   assert.doesNotMatch(index.slice(index.indexOf('ForEach(this.browserTabs')), /incognitoMode: true/);
   assert.doesNotMatch(sandbox, /javaScriptProxy|createWebMessagePorts/);
   assert.doesNotMatch(sandbox, /isRequestGesture/);

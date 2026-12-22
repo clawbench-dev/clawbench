@@ -49,7 +49,11 @@ if [ "$SKIP_TEST" = false ]; then
     gradle_status=0
     ./gradlew jacocoTestReport 2>&1 | tee "$gradle_log" || gradle_status=$?
     if (( gradle_status != 0 )); then
-      if ! grep -Eq "https://repo\\.maven\\.apache\\.org/maven2/.*Received status code 429" "$gradle_log"; then
+      # Gradle reports the failing URL in several shapes (with or without the
+      # host, inside a wrapped line, with `Could not GET ... Received status
+      # code 429`), so match any Maven Central success/repo URL near a 429.
+      if ! grep -Eqi "(repo\.maven\.apache\.org|maven2).*(429|too many requests)" "$gradle_log" &&
+         ! grep -Eqi "(429|too many requests).*(repo\.maven\.apache\.org|maven2)" "$gradle_log"; then
         exit "$gradle_status"
       fi
       echo "::warning::Maven Central returned HTTP 429; retrying the Android coverage build once in 30 seconds"

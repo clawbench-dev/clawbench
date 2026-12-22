@@ -231,10 +231,30 @@ const { isAppMode } = useAppMode()
 
 // Cold start, resume and a link tap may arrive together. Finish one registry
 // read / native bind / server re-key before the next one reads those ports.
+//
+// A single hung operation (a network call without a timeout, a native bridge
+// call that never settles) must not wedge the queue forever: every later port
+// sync would otherwise sit behind it and the UI would never recover. Each
+// operation therefore waits for its predecessor at most `timeoutMs`. If the
+// predecessor is still stuck when that expires, the new operation runs against
+// the tail instead of waiting any longer; when the stuck one eventually
+// settles the chain continues from the tail. Callers of the stuck operation
+// itself still get its real result.
+const PORT_SYNC_TIMEOUT_MS = 15_000
 let portSync: Promise<void> = Promise.resolve()
-function serializePortSync<T>(operation: () => Promise<T>): Promise<T> {
-  const result = portSync.then(operation)
-  portSync = result.then(() => {}, () => {})
+function serializePortSync<T>(operation: () => Promise<T>, timeoutMs = PORT_SYNC_TIMEOUT_MS): Promise<T> {
+  const previous = portSync
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const wait = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs)
+    // Waiting out a hung operation must not keep the process alive once the
+    // queue has settled.
+    ;(timer as { unref?: () => void }).unref?.()
+  })
+  const result = Promise.race([previous, wait]).then(operation)
+  const tail = result.then(() => {}, () => {})
+  portSync = tail
+  void result.finally(() => clearTimeout(timer))
   return result
 }
 
@@ -845,6 +865,14 @@ export function usePortForward() {
     await detectPorts()
   }
 
+  /**
+   * Tear down native forwards that no longer match an enabled server mapping.
+   *
+   * `native.getForwardedPorts()` lists the forwards the host currently has:
+   * Android returns `{ port, host, direction }`, HarmonyOS returns the stored
+   * `TunnelMapping`s as `{ port, targetPort, host, direction }`. Both shapes
+   * are accepted; a field the host does not report is simply not compared.
+   */
   async function pruneNativeForwards(native: ClawBenchNative, enabled: ForwardedPort[], onlyPort?: number) {
     if (!native.getForwardedPorts) return
     let current: Array<{ port: number; host?: string; direction?: PortDirection; targetPort?: number }>
@@ -1581,6 +1609,12 @@ export function usePortForward() {
         const native = getNative()
         if (!isAppMode.value) return existing.localPort
         if (native) await pruneNativeForwards(native, [existing], existing.localPort)
+        // A tap on a link whose listener is already up must not re-bind: the
+        // native side rejects a duplicate listener on the same port (conflict),
+        // which would flash an error for a mapping that works. Reuse the live
+        // binding when the host reports it and the port actually answers;
+        // otherwise fall through to the bind below.
+        if (await isNativeForwardLive(native, existing)) return existing.localPort
         bound = await addNativeForward(existing.localPort, port, host || '', 'forward')
       } else {
         bound = (await registerAndBind(port, '', protocol, host, 'forward')).bound
@@ -1588,6 +1622,36 @@ export function usePortForward() {
       if (bound === null) throw new Error('Local port binding failed')
       return bound
     })
+  }
+
+  /**
+   * Whether an enabled mapping already has a working local listener.
+   *
+   * Two honest signals, both cheap and read-only: the host reports the forward
+   * in `getForwardedPorts()`, and the local port answers `testPortReachable`.
+   * Both must hold — a listed forward whose listener died still needs a bind,
+   * and a dead port is what the reachability probe exists to detect. A host
+   * without either probe cannot confirm, so the caller binds as before.
+   */
+  async function isNativeForwardLive(native: ClawBenchNative | undefined, mapping: ForwardedPort): Promise<boolean> {
+    if (!native?.getForwardedPorts || typeof native.testPortReachable !== 'function') return false
+    let current: Array<{ port: number; host?: string; direction?: PortDirection; targetPort?: number }>
+    try {
+      current = JSON.parse(await native.getForwardedPorts())
+    } catch {
+      return false
+    }
+    if (!Array.isArray(current)) return false
+    const host = mapping.host || '127.0.0.1'
+    const listed = current.some(item => item?.port === mapping.localPort && (item.direction || 'forward') === 'forward' &&
+      (item.host === undefined || (item.host || '127.0.0.1') === host) &&
+      (item.targetPort === undefined || item.targetPort === mapping.port))
+    if (!listed) return false
+    try {
+      return (await native.testPortReachable(mapping.localPort)) === true
+    } catch {
+      return false
+    }
   }
 
   return {

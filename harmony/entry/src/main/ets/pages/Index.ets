@@ -761,7 +761,7 @@ struct Index {
         if (request.method === 'browserCapture' && (!this.foreground || this.sandboxVisible || this.cameraVisible)) {
           return '{"ok":false,"error":"notVisible"}';
         }
-        return this.browser.invoke(request.method, arg(0), arg(1), request.args[2] === 'true');
+        return this.browser.invoke(request.method, arg(0), arg(1), request.args[2] === 'true', request.args[3] === 'true');
       case 'getServerList':
         return JSON.stringify(JSON.stringify(this.store.servers));
       case 'getServerUrl':

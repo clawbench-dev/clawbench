@@ -26,7 +26,7 @@ interface AndroidBrowserBridge {
   browserLoad?(tabId: string, url: string): void
   browserReload?(tabId: string): void
   browserStop?(tabId: string): void
-  browserFind?(tabId: string, query: string, backwards?: boolean): void
+  browserFind?(tabId: string, query: string, backwards?: boolean, repeat?: boolean): void
   browserGoBack?(tabId: string): void
   browserGoForward?(tabId: string): void
   browserState?(tabId: string): string
@@ -150,8 +150,8 @@ export interface AndroidBrowserTabView {
   show(rect: { x: number; y: number; w: number; h: number; dpr: number }): void
   /** 关掉（释放原生 WebView）。 */
   close(): void
-  /** 页内查找（结果从 state 的 findCount 回来）。 */
-  findInPage(query: string, backwards?: boolean): void
+  /** 页内查找（结果从 state 的 findCount 回来）。`repeat` 表示同一查询的再次查找（跳下一个）。 */
+  findInPage(query: string, backwards?: boolean, repeat?: boolean): void
   /** 读一次当前状态（原生可能还没来得及推事件）。 */
   readState(): AndroidBrowserState | null
 }
@@ -250,9 +250,9 @@ export function createAndroidBrowserView(tabId: string): AndroidBrowserTabView {
     show(rect) {
       bridge?.browserShow?.(tabId, JSON.stringify(rect))
     },
-    findInPage(query, backwards = false) {
+    findInPage(query, backwards = false, repeat = false) {
       // Android's JavascriptInterface requires exactly two arguments.
-      if (bridge?.getHostPlatform?.() === 'harmonyos') bridge.browserFind?.(tabId, query, backwards)
+      if (bridge?.getHostPlatform?.() === 'harmonyos') bridge.browserFind?.(tabId, query, backwards, repeat)
       else bridge?.browserFind?.(tabId, query)
     },
     close() {

@@ -16,7 +16,7 @@
 | 凭据与服务器 | Android SharedPreferences 和原生认证 | Preferences 保存非敏感信息，AssetStore 按地址保存密码，原生认证后配置 Web Cookie |
 | 文件与媒体 | 安卓选择器、下载、分享、MediaProjection | 已实现原生保存、ShareKit 分享 / 导入、选择器、剪贴板和媒体授权；录屏授权后挂起，仍待修复与验收 |
 | 后台与隧道 | Android Service / WorkManager、SSH、HTTP2 | 已实现原生通知与 SSH / HTTP2 正反向隧道；后台仅限进程获准运行，悬浮窗与 Live View 资格受限 |
-| 浏览器 | Android 共享 BrowserPanel + 默认存储 WebView；端口 sandbox 使用独立进程 BrowserActivity | 复用共享标签与工具栏，标签与工作台共享默认存储；sandbox 使用隐私存储并提供导航、查找、缩放、桌面 UA、控制台筛选 / 选择 / 会话发送与清理数据。两类网页都不获得工作台桥。沙箱只内嵌回环地址，HTTP(S) 外链及重定向交给系统浏览器。隐私存储无法跨进程退出持久化，表单自动填充清理没有等价接口；自签名 HTTPS 与 Android 逐像素对照待验收 |
+| 浏览器 | Android 共享 BrowserPanel + 默认存储 WebView；端口 sandbox 使用独立进程 BrowserActivity | 复用共享标签与工具栏，标签与工作台共享默认存储；sandbox 使用隐私存储并提供导航、查找、缩放、桌面 UA、控制台筛选 / 选择 / 会话发送与清理数据（只清沙箱缓存、历史和日志，不触碰工作台共享的默认 Cookie / 网站存储）。两类网页都不获得工作台桥。沙箱只内嵌回环地址，HTTP(S) 外链及重定向交给系统浏览器。隐私存储无法跨进程退出持久化，表单自动填充清理没有等价接口；自签名 HTTPS 与 Android 逐像素对照待验收 |
 
 0.1.2 直接复用安卓 `assets/login.html`、`url-utils.js` 和 logo，替换先前自制的 ArkUI 连接表单。页面、主题、双语文案、服务器列表和确认弹窗保留安卓实现；存储和认证仍由鸿蒙原生层完成。登录页随 HAP 打包，服务端不可达时仍可管理服务器。来源和适配范围见 [安卓登录页资源](ANDROID_LOGIN_ASSETS.md)。
 

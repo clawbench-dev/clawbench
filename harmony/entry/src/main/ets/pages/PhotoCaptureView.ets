@@ -106,11 +106,21 @@ export struct PhotoCaptureView {
 
   private async release(): Promise<void> {
     await this.opening;
-    await this.session?.stop().catch(() => {});
-    await this.preview?.release().catch(() => {});
-    await this.output?.release().catch(() => {});
-    await this.input?.close().catch(() => {});
-    await this.session?.release().catch(() => {});
+    const session = this.session;
+    const preview = this.preview;
+    const output = this.output;
+    const input = this.input;
+    // Detach first so a second aboutToDisappear (or a late open() resolving
+    // after this point) cannot re-create or double-release the same objects.
+    this.session = undefined;
+    this.preview = undefined;
+    this.output = undefined;
+    this.input = undefined;
+    await session?.stop().catch(() => {});
+    await preview?.release().catch(() => {});
+    await output?.release().catch(() => {});
+    await input?.close().catch(() => {});
+    await session?.release().catch(() => {});
   }
 
   build() {

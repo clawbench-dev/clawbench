@@ -121,9 +121,27 @@ describe('BrowserPanel', () => {
       await nextTick()
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }))
       await nextTick()
-      await wrapper.get('[data-role="browser-find-input"]').setValue('Guest')
+      const input = wrapper.get('[data-role="browser-find-input"]')
+      await input.setValue('Guest')
+      // The first press for a query starts the search (repeat=false); pressing
+      // again with the same query advances the match (repeat=true), in either
+      // direction.
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', false, false)
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', false, true)
       await wrapper.get('[data-action="find-prev"]').trigger('click')
-      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', true)
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', true, true)
+      // A fresh query starts a new search (repeat=false) before either step.
+      browserFind.mockClear()
+      await input.setValue('Other')
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Other', false, false)
+      await wrapper.get('[data-action="find-prev"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Other', true, true)
+      await input.setValue('Guest')
+      await wrapper.get('[data-action="find-prev"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', true, false)
       report('tab-1')
       await nextTick()
       expect(wrapper.get('.browser-find-count').text()).toBe('2 of 3')
@@ -132,7 +150,7 @@ describe('BrowserPanel', () => {
       await nextTick()
       expect(wrapper.find('.browser-find-count').exists()).toBe(false)
       await wrapper.get('[data-action="find-next"]').trigger('click')
-      expect(browserFind).toHaveBeenCalledWith('tab-2', 'Guest', false)
+      expect(browserFind).toHaveBeenCalledWith('tab-2', 'Guest', false, false)
     } finally {
       delete host.ClawBenchHarmony
     }

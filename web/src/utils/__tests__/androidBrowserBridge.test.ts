@@ -86,8 +86,10 @@ describe('createAndroidBrowserView', () => {
     const harmony = createAndroidBrowserView('tab-2')
     harmony.findInPage('query', true)
     harmony.findInPage('query')
-    expect(browserFind).toHaveBeenNthCalledWith(2, 'tab-2', 'query', true)
-    expect(browserFind).toHaveBeenNthCalledWith(3, 'tab-2', 'query', false)
+    harmony.findInPage('query', false, true)
+    expect(browserFind).toHaveBeenNthCalledWith(2, 'tab-2', 'query', true, false)
+    expect(browserFind).toHaveBeenNthCalledWith(3, 'tab-2', 'query', false, false)
+    expect(browserFind).toHaveBeenNthCalledWith(4, 'tab-2', 'query', false, true)
     harmony.close()
   })
 

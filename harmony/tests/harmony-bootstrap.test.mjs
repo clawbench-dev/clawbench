@@ -109,6 +109,23 @@ test('the legacy browser probe finds the native view without gaining server mana
   assert.equal(page.timers.size, 0);
 });
 
+test('browserFind forwards only the flags the shared panel supplied', async () => {
+  const page = createPage();
+  const { port, messages } = connectPort(page);
+  const bridge = page.window.ClawBenchHarmony;
+  bridge.browserFind('tab-1', 'Guest');
+  bridge.browserFind('tab-1', 'Guest', true);
+  bridge.browserFind('tab-1', 'Guest', false, true);
+  const calls = messages.filter(m => m.method === 'browserFind').map(m => m.args.map(arg => JSON.parse(arg)));
+  assert.deepEqual(calls, [
+    ['tab-1', 'Guest'],
+    ['tab-1', 'Guest', true],
+    ['tab-1', 'Guest', false, true]
+  ]);
+  for (const m of messages) port.onmessage({ data: JSON.stringify({ id: m.id, result: 'null' }) });
+  assert.equal(page.timers.size, 0);
+});
+
 test('the legacy browser probe leaves an existing native host intact', () => {
   const existing = Object.freeze({ isNativeApp: () => false });
   const { window } = createPage({ native: existing });
