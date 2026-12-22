@@ -240,6 +240,22 @@ describe('AskCard', () => {
     expect(hint.exists()).toBe(true)
     expect(hint.text()).toMatch(/提交（(Ctrl|Cmd)\+Enter）/)
   })
+
+  it('grows the note field with its content instead of offering a drag handle', async () => {
+    const w = mountCard({})
+    const note = w.find('.ask-note')
+    const el = note.element as HTMLTextAreaElement
+    // jsdom has no layout: fake a content height of 60px, plus the 1px borders
+    // the box-sizing: border-box height has to account for.
+    Object.defineProperty(el, 'scrollHeight', { value: 60, configurable: true })
+    el.style.borderTopWidth = '1px'
+    el.style.borderBottomWidth = '1px'
+    await note.setValue('第一行\n第二行\n第三行')
+    expect(el.style.height).toBe('62px')
+
+    // No manual resize: the CSS handle is gone, so the height is always ours.
+    expect(el.style.resize).not.toBe('vertical')
+  })
 })
 
 describe('cardLiveState', () => {
