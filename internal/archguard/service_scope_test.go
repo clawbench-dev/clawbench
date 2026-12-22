@@ -78,6 +78,11 @@ var serviceImporterAllowlist = map[string]string{
 	"internal/plugin/share":         "share links resolve session data through service",
 	"internal/plugin/stats":         "usage stats are read through service",
 	"internal/plugin/tasks":         "scheduled tasks are managed through service",
+	// The workflow engine drives session turns (RunTurn / TryClaimSessionRun /
+	// BuildChatRequest) for its hidden node sessions and writes the run timeline
+	// through AddChatMessage — the same relationship the tasks plugin has: it
+	// schedules work that only internal/service can actually run.
+	"internal/plugin/workflow": "workflow runs drive session turns through service",
 }
 
 // serviceFileListPath is the golden list of internal/service files that do not

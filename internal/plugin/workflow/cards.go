@@ -6,7 +6,6 @@ import (
 	"log/slog"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
 
@@ -111,7 +110,14 @@ var cardHooks = struct {
 	updateMessageContent func(messageID int, content string) error
 }{
 	findCardMessage:      defaultFindCardMessage,
-	updateMessageContent: service.UpdateMessageContent,
+	updateMessageContent: defaultUpdateMessageContent,
+}
+
+// defaultUpdateMessageContent 直接写 chat_history 行（与 service.UpdateMessageContent
+// 同一条 SQL；本包不引 service，写走自己的 store 接缝）。
+func defaultUpdateMessageContent(messageID int, content string) error {
+	_, err := writeExec(`UPDATE chat_history SET content = ? WHERE id = ?`, content, messageID)
+	return err
 }
 
 func defaultFindCardMessage(sessionID, nodeID string) (int64, int, string, bool) {
