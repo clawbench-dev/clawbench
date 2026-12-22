@@ -1,3 +1,4 @@
+//nolint:goconst // JSON field names are domain strings, not config constants
 package mcpserver
 
 import (
@@ -165,11 +166,7 @@ func toWorkflowSummaryOut(s rawWorkflowSummary) workflowSummaryOut {
 }
 
 func toWorkflowDetailOut(d rawWorkflowDetail) workflowDetailOut {
-	return workflowDetailOut{
-		ID: d.ID, Name: d.Name, Description: d.Description, Graph: d.Graph,
-		NodeCount: d.NodeCount, Agents: d.Agents,
-		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
-	}
+	return workflowDetailOut(d)
 }
 
 // workflowIDPath 拼 /api/workflows/{id}。
@@ -207,7 +204,7 @@ func graphBody(g workflowGraphInput) map[string]any {
 //
 // 入口（无入边）在最左，每往下一层右移 220；同层自上而下间隔 160——与内置模板
 // 的间距一致，打开画布时不会挤成一团。成环的节点（Kahn 排不到）顺次排在最后。
-func applyAutoLayout(nodes []workflowNodeInput, edges []workflowEdgeInput) {
+func applyAutoLayout(nodes []workflowNodeInput, edges []workflowEdgeInput) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if len(nodes) == 0 {
 		return
 	}
@@ -327,8 +324,8 @@ func registerGetWorkflow(srv *mcp.Server, gw *Gateway) {
 			return nil, nil, err
 		}
 		var d rawWorkflowDetail
-		if err := gw.Get(ctx, path, &d); err != nil {
-			return nil, nil, err
+		if getErr := gw.Get(ctx, path, &d); getErr != nil {
+			return nil, nil, getErr
 		}
 		res, err := textResult(toWorkflowDetailOut(d))
 		return res, nil, err
@@ -360,12 +357,12 @@ func registerCheckWorkflow(srv *mcp.Server, gw *Gateway) {
 			Runnable bool               `json:"runnable"`
 			Issues   []rawWorkflowIssue `json:"issues"`
 		}
-		if err := gw.Get(ctx, path+"/check", &resp); err != nil {
-			return nil, nil, err
+		if getErr := gw.Get(ctx, path+"/check", &resp); getErr != nil {
+			return nil, nil, getErr
 		}
 		out := checkWorkflowResult{Runnable: resp.Runnable, Issues: make([]workflowIssueOut, 0, len(resp.Issues))}
 		for _, is := range resp.Issues {
-			out.Issues = append(out.Issues, workflowIssueOut{NodeID: is.NodeID, EdgeID: is.EdgeID, Message: is.Message})
+			out.Issues = append(out.Issues, workflowIssueOut(is))
 		}
 		res, err := textResult(out)
 		return res, nil, err
@@ -448,8 +445,8 @@ func registerUpdateWorkflow(srv *mcp.Server, gw *Gateway) {
 			return nil, nil, fmt.Errorf("没有要修改的字段：至少传 name / description / graph 之一")
 		}
 		var d rawWorkflowDetail
-		if err := gw.Put(ctx, path, body, &d); err != nil {
-			return nil, nil, err
+		if putErr := gw.Put(ctx, path, body, &d); putErr != nil {
+			return nil, nil, putErr
 		}
 		res, err := textResult(toWorkflowDetailOut(d))
 		return res, nil, err
@@ -479,8 +476,8 @@ func registerDeleteWorkflow(srv *mcp.Server, gw *Gateway) {
 		var resp struct {
 			OK bool `json:"ok"`
 		}
-		if err := gw.Delete(ctx, path, &resp); err != nil {
-			return nil, nil, err
+		if delErr := gw.Delete(ctx, path, &resp); delErr != nil {
+			return nil, nil, delErr
 		}
 		res, err := textResult(deleteWorkflowResult{OK: true})
 		return res, nil, err

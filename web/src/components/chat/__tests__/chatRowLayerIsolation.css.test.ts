@@ -61,7 +61,7 @@ describe('chat row paint containment, no layer promotion (Android WebView GPU gh
    * box, and it is NOT visible from this file who those descendants are.
    *
    * `useCodeBlockHeader.annotateTableBlockHeadersIn` injects a
-   * `position: fixed` `.table-block-copy-menu` into every markdown table at
+   * `position: fixed` `.block-copy-menu` into every markdown table at
    * runtime, inside the `v-html` content this row renders. On a 1–2 row table
    * the menu is TALLER than the table, so with the clip in place its last two
    * items (Copy HTML / Copy TSV) fell below the row's bottom edge — invisible,
@@ -81,7 +81,7 @@ describe('chat row paint containment, no layer promotion (Android WebView GPU gh
     /** Declarations of the `:has()` escape rule, comments stripped. */
     function escapeRule(): string {
       const m = itemSource.match(
-        /:root\[data-webview-mode\]\s+\.chat-message:has\(\.table-block-copy-menu\.is-open\)\s*\{([^}]*)\}/,
+        /:root\[data-webview-mode\]\s+\.chat-message:has\(\.block-copy-menu\.is-open\)\s*\{([^}]*)\}/,
       )
       expect(
         m,
@@ -112,7 +112,7 @@ describe('chat row paint containment, no layer promotion (Android WebView GPU gh
       // `.msg-card`) does nothing at all.
       expect(escapeRule().length).toBeGreaterThan(0)
       expect(itemSource).toMatch(
-        /:root\[data-webview-mode\]\s+\.chat-message:has\(\.table-block-copy-menu\.is-open\)/,
+        /:root\[data-webview-mode\]\s+\.chat-message:has\(\.block-copy-menu\.is-open\)/,
       )
     })
 
@@ -120,7 +120,7 @@ describe('chat row paint containment, no layer promotion (Android WebView GPU gh
      * The escape must be conditioned on `is-open`, not merely on the menu
      * existing.
      *
-     * `.table-block-copy-menu` is ALWAYS in the DOM (it is injected with
+     * `.block-copy-menu` is ALWAYS in the DOM (it is injected with
      * `style="display: none"` and merely toggled). A selector without
      * `.is-open` therefore matches every row that ever contained a table —
      * permanently, for every message in the session. The `contain: paint`
@@ -140,13 +140,13 @@ describe('chat row paint containment, no layer promotion (Android WebView GPU gh
       expect(sel, 'the :has() escape rule must exist').not.toBeNull()
       const selector = sel![1]
 
-      // The menu is always present, so `:has(.table-block-copy-menu)` alone is
+      // The menu is always present, so `:has(.block-copy-menu)` alone is
       // a permanent escape. The condition must include the open-state class.
       expect(selector, 'the :has() condition must require `.is-open`').toMatch(
-        /:has\(\s*\.table-block-copy-menu\.is-open\s*\)/,
+        /:has\(\s*\.block-copy-menu\.is-open\s*\)/,
       )
-      expect(selector, 'a bare `:has(.table-block-copy-menu)` would disable the clip forever').not.toMatch(
-        /:has\(\s*\.table-block-copy-menu\s*\)/,
+      expect(selector, 'a bare `:has(.block-copy-menu)` would disable the clip forever').not.toMatch(
+        /:has\(\s*\.block-copy-menu\s*\)/,
       )
       // And it must not widen into "any descendant with is-open".
       expect(selector).not.toMatch(/:has\(\s*\.is-open\s*\)/)
@@ -177,7 +177,7 @@ describe('chat row paint containment, no layer promotion (Android WebView GPU gh
       const row = document.createElement('div')
       row.className = 'chat-message'
       const menu = document.createElement('div')
-      menu.className = 'table-block-copy-menu'
+      menu.className = 'block-copy-menu'
       menu.style.display = 'none'
       row.appendChild(menu)
       document.body.appendChild(row)
@@ -235,7 +235,7 @@ describe('chat row paint containment, no layer promotion (Android WebView GPU gh
       const m = itemSource.match(/:root\[data-webview-mode\]\s+\.chat-message\s*\{([\s\S]*?)\n\}/)
       expect(m).not.toBeNull()
       expect(m![1]).toContain('useCodeBlockHeader')
-      expect(m![1]).toContain('table-block-copy-menu')
+      expect(m![1]).toContain('block-copy-menu')
     })
   })
 

@@ -1,6 +1,7 @@
 package deviceaccess
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -73,7 +74,7 @@ type Device struct {
 	LastSeenAt   string   `json:"last_seen_at,omitempty"`
 }
 
-// deviceColumns is the canonical column list for materialising a Device. Every
+// deviceColumns is the canonical column list for materializing a Device. Every
 // query that reads a device selects exactly these columns, in this order, and
 // decodes them with scanDevice.
 const deviceColumns = `id, local_id, name, kind, platform, capabilities, revoked, generation, COALESCE(last_seen_at, '')`
@@ -143,9 +144,9 @@ func filterCapabilities(caps []string) []string {
 
 // truncateRunes cuts s to at most max runes (runes, not bytes: a byte cut in
 // the middle of a multi-byte name would store invalid UTF-8).
-func truncateRunes(s string, max int) string {
-	if r := []rune(s); len(r) > max {
-		return string(r[:max])
+func truncateRunes(s string, limit int) string {
+	if r := []rune(s); len(r) > limit {
+		return string(r[:limit])
 	}
 	return s
 }
@@ -187,7 +188,7 @@ func RegisterDeviceCredential(localID, name, kind, platform string, capabilities
 		return Device{}, "", err
 	}
 	var secret [32]byte
-	if _, err := rand.Read(secret[:]); err != nil {
+	if _, err = rand.Read(secret[:]); err != nil {
 		return Device{}, "", fmt.Errorf("generate device credential: %w", err)
 	}
 	credential := hex.EncodeToString(secret[:])
@@ -244,7 +245,7 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 	defer func() { _ = tx.Rollback() }()
 
 	var id, curName, curPlatform, curCaps string
-	err = tx.QueryRow(`SELECT id, name, platform, capabilities FROM connection_devices
+	err = tx.QueryRowContext(context.Background(), `SELECT id, name, platform, capabilities FROM connection_devices
 		WHERE local_id = ? AND kind = ?`, localID, kindNative).
 		Scan(&id, &curName, &curPlatform, &curCaps)
 	switch {
@@ -257,7 +258,7 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 		if capsProvided {
 			insertCaps = capsJSON
 		}
-		if _, err := tx.Exec(`INSERT INTO connection_devices(id, local_id, name, kind, platform, capabilities, credential_hash, generation)
+		if _, err = tx.ExecContext(context.Background(), `INSERT INTO connection_devices(id, local_id, name, kind, platform, capabilities, credential_hash, generation)
 			VALUES(?, ?, ?, ?, ?, ?, '', 1)`, id, localID, name, kindNative, platform, insertCaps); err != nil {
 			return Device{}, fmt.Errorf("ensure native device: insert: %w", err)
 		}
@@ -273,7 +274,7 @@ func EnsureNativeDevice(localID, name, platform string, capabilities []string) (
 		if capsProvided {
 			curCaps = capsJSON
 		}
-		if _, err := tx.Exec(`UPDATE connection_devices
+		if _, err = tx.ExecContext(context.Background(), `UPDATE connection_devices
 			SET name = ?, platform = ?, capabilities = ?, updated_at = CURRENT_TIMESTAMP
 			WHERE id = ?`, curName, curPlatform, curCaps, id); err != nil {
 			return Device{}, fmt.Errorf("ensure native device: update: %w", err)
@@ -319,7 +320,7 @@ func ListDevices() ([]Device, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list devices: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []Device{}
 	for rows.Next() {
 		d, err := scanDevice(rows)

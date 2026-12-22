@@ -35,7 +35,7 @@ func TestResetDocumentsForReindex_EmptySliceTouchesNothing(t *testing.T) {
 	require.Len(t, chunks, 1)
 
 	// The facade is equally strict (it is the path the HTTP layer uses).
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	require.NoError(t, ReindexCollections([]int64{}))
 	chunks, err = st.ListChunks(docID, 10)
 	require.NoError(t, err)

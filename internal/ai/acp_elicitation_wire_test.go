@@ -2,12 +2,13 @@ package ai
 
 import (
 	"bytes"
-	"clawbench/internal/cardreq"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"testing"
 	"time"
+
+	"clawbench/internal/cardreq"
 
 	acp "github.com/coder/acp-go-sdk"
 )

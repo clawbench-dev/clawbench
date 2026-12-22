@@ -579,8 +579,10 @@ func TestBuildBuiltinHistory_ReplaysAskCardBlock(t *testing.T) {
 			{
 				"type": "card", "id": "card-9-1", "name": "ask", "text": "等待你的回答", "done": true,
 				"input": map[string]any{"questions": []any{
-					map[string]any{"id": "q1", "question": "选哪个？", "multiSelect": false,
-						"options": []any{map[string]any{"label": "甲"}, map[string]any{"label": "乙"}}},
+					map[string]any{
+						"id": "q1", "question": "选哪个？", "multiSelect": false,
+						"options": []any{map[string]any{"label": "甲"}, map[string]any{"label": "乙"}},
+					},
 				}},
 			},
 		},

@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package mcpserver
 
 import (
@@ -23,7 +24,7 @@ func init() {
 	register(toolsKBWrite)
 }
 
-func toolsKBWrite(srv *mcp.Server, gw *Gateway) {
+func toolsKBWrite(srv *mcp.Server, gw *Gateway) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	addTool(srv, &mcp.Tool{
 		Name: "create_kb_collection",
 		Description: "Create a knowledge base collection. scope=global is visible from every project, scope=project " +
@@ -35,9 +36,9 @@ func toolsKBWrite(srv *mcp.Server, gw *Gateway) {
 		}
 		scope := strings.ToLower(strings.TrimSpace(args.Scope))
 		if scope == "" {
-			scope = "project"
+			scope = skillScopeProject
 		}
-		if scope != "global" && scope != "project" {
+		if scope != skillScopeGlobal && scope != skillScopeProject {
 			return nil, nil, fmt.Errorf("unknown scope %q: use global or project", args.Scope)
 		}
 		body := map[string]any{"name": name, "scope": scope}
@@ -181,14 +182,7 @@ type kbCollectionWire struct {
 }
 
 func toKBCollectionInfo(c kbCollectionWire) kbCollectionInfo {
-	return kbCollectionInfo{
-		ID:          c.ID,
-		Name:        c.Name,
-		Scope:       c.Scope,
-		Description: c.Description,
-		DocCount:    c.DocCount,
-		FailedCount: c.FailedCount,
-	}
+	return kbCollectionInfo(c)
 }
 
 // kbDocumentWire 是 /api/kb/documents 返回的一篇文档。

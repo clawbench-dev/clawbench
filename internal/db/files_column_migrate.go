@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package db
 
 import (
@@ -48,6 +49,7 @@ func migrateLegacyFilesInTable(table string) bool {
 		slog.Error("legacy files column migration: query failed", slog.String("table", table), slog.String("err", err.Error()))
 		return false
 	}
+	defer func() { _ = rows.Close() }()
 	type legacyRow struct {
 		id   int64
 		raw  string
@@ -80,10 +82,8 @@ func migrateLegacyFilesInTable(table string) bool {
 	}
 	if err := rows.Err(); err != nil {
 		slog.Error("legacy files column migration: iterate failed", slog.String("table", table), slog.String("err", err.Error()))
-		_ = rows.Close()
 		return false
 	}
-	_ = rows.Close()
 
 	for _, r := range batch {
 		if _, err := store.WriteExec(

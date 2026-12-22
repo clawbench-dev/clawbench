@@ -22,7 +22,7 @@ const (
 )
 
 // NormalizeProtocol clamps unknown values to "http" (mirrors the historical
-// portregistry behaviour) and keeps the four supported protocols.
+// portregistry behavior) and keeps the four supported protocols.
 func NormalizeProtocol(protocol string) string {
 	switch strings.ToLower(strings.TrimSpace(protocol)) {
 	case ProtoHTTPS:
@@ -37,7 +37,7 @@ func NormalizeProtocol(protocol string) string {
 
 // Target kinds: where the far end of a mapping is.
 const (
-	TargetKindLocal  = "local"  // the client (existing behaviour)
+	TargetKindLocal  = "local"  // the client (existing behavior)
 	TargetKindBridge = "bridge" // a registered bridge device
 )
 
@@ -126,7 +126,7 @@ func (s SerialSpec) EffectiveKeepSecs() int {
 // Validate checks the serial shape: a port path or a USB triple, plus the
 // parameter ranges a real UART accepts. It validates a normalized copy so a
 // spec that omits the optional fields is still valid.
-func (s SerialSpec) Validate() error {
+func (s SerialSpec) Validate() error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	cp := s
 	cp.Normalize()
 	port := strings.TrimSpace(cp.Port)
@@ -212,7 +212,7 @@ func (s SerialSpec) TargetLabel() string {
 	return ""
 }
 
-// MarshalJSON serialises the normalized spec.
+// MarshalJSON serializes the normalized spec.
 func (s SerialSpec) MarshalJSON() ([]byte, error) {
 	cp := s
 	cp.Normalize()

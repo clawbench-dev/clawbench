@@ -30,7 +30,7 @@ func workflowDefinitionText(wf *Workflow) string {
 		if n.Type == NodeTypeScript {
 			kind = "脚本步骤"
 		}
-		b.WriteString(fmt.Sprintf("- [%s] %s", kind, n.Name))
+		fmt.Fprintf(&b, "- [%s] %s", kind, n.Name)
 		if n.Type == NodeTypeAgent && strings.TrimSpace(n.Prompt) != "" {
 			b.WriteString("：")
 			b.WriteString(clipText(strings.TrimSpace(n.Prompt), 600))
@@ -54,7 +54,7 @@ func workflowDefinitionText(wf *Workflow) string {
 			if e.Label != "" {
 				desc += "，名称：" + e.Label
 			}
-			b.WriteString(fmt.Sprintf("- %s → %s（%s）\n", from, to, desc))
+			fmt.Fprintf(&b, "- %s → %s（%s）\n", from, to, desc)
 		}
 	}
 	return b.String()

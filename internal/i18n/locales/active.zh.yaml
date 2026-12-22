@@ -810,3 +810,9 @@ ConnectionConnectorPageNoAsset: "当前服务端没有提供可下载的桥接�
 ConnectionConnectorPageDownloadLink: "下载 {platform} 桥接器"
 ConnectionConnectorPageListFailed: "无法获取可下载程序列表。"
 ConnectionConnectorPageBytes: "{size} 字节"
+BridgeSerialBusy: 串口被占用
+BridgeDeviceOffline: 设备不在线
+BridgeTargetMissing: 目标不存在
+BridgeMappingDisabled: 映射已停用
+BridgeStreamOverflow: 并发流过多
+BridgeInternal: 内部错误

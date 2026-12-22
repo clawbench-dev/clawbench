@@ -388,7 +388,7 @@ func TestHarnessesRescan_ReturnsHarnessList(t *testing.T) {
 
 // The reorder endpoint is gone: the harness list is no longer drag-reorderable
 // (the default agent each harness is born with removed the need to keep
-// favourites on top).
+// favorites on top).
 func TestHarnessesReorder_IsGone(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 

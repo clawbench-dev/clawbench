@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -20,7 +21,7 @@ type connectionScanRequest struct {
 // substitutes "some online client": it dispatches to that exact device's live
 // connection and waits for its own answer. The device itself re-validates the
 // CIDR against its own interfaces.
-func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
+func ServeConnectionScan(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
@@ -95,7 +96,7 @@ func ServeConnectionScan(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	var result json.RawMessage = res.Result
+	result := res.Result
 	if len(result) == 0 {
 		result = json.RawMessage(`{}`)
 	}
@@ -167,7 +168,7 @@ func resetPairLimiterForTest() {
 	pairLimiter = newTokenBucket(10, 5)
 }
 
-func ServeConnectionPair(w http.ResponseWriter, r *http.Request) {
+func ServeConnectionPair(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}

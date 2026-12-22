@@ -35,8 +35,10 @@ func TestAskQuestionsReadsCardBlocks(t *testing.T) {
 		// A different card type carries no questions.
 		{Type: "card", ID: "card-1-2", Name: "scheduled-task", Input: map[string]any{"id": 1}},
 		// A sub-agent's card is skipped.
-		{Type: "card", ID: "card-1-3", Name: "ask", ParentToolCallID: "call-1",
-			Input: map[string]any{"questions": []any{map[string]any{"question": "sub?"}}}},
+		{
+			Type: "card", ID: "card-1-3", Name: "ask", ParentToolCallID: "call-1",
+			Input: map[string]any{"questions": []any{map[string]any{"question": "sub?"}}},
+		},
 	}
 	qs := AskQuestions(blocks)
 	if len(qs) != 1 {

@@ -381,7 +381,7 @@ async function handleRescan() {
   try {
     const created = await rescanHarnesses()
     if (created.length > 0) {
-      toast.show(t('settings.items.harnessRescanCreatedAgents', { names: created.map(a => a.name).join('、') }), { icon: 'success', type: 'success', duration: 3000 })
+      toast.show(t('settings.items.harnessRescanCreatedAgents', { names: created.map(a => a.name).join(t('common.listSeparator')) }), { icon: 'success', type: 'success', duration: 3000 })
     } else {
       toast.show(t('settings.items.agentRescanSuccess'), { icon: 'success', type: 'success', duration: 3000 })
     }

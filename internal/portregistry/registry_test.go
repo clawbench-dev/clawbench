@@ -2326,7 +2326,7 @@ func TestProxyRegistry_BridgeAndSerial_SkipHealthCheckDial(t *testing.T) {
 }
 
 // TestProxyRegistry_RegisterMapping_ExplicitLocalPort: a caller-supplied
-// listening port is honoured (reverse mappings bind it on the server) and is
+// listening port is honored (reverse mappings bind it on the server) and is
 // refused — not silently slid to another port — when already registered or
 // outside allowed_ports.
 func TestProxyRegistry_RegisterMapping_ExplicitLocalPort(t *testing.T) {

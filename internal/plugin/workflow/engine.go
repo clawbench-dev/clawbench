@@ -261,7 +261,7 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		ProjectPath:  e.projectPath,
 		Prompt:       prompt,
 		// 旧入口澄清节点在定时触发时仍然不进入交互等待（没人回答）。
-		Interactive: n.AllowQuestion && !(n.Clarify && run.Trigger == TriggerCron),
+		Interactive: n.AllowQuestion && (!n.Clarify || run.Trigger != TriggerCron),
 		AutoApprove: run.Snapshot.AutoApprove,
 	}
 	e.running[nodeID] = row

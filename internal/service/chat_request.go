@@ -86,7 +86,7 @@ func WithTurnFiles(files []model.FileEntry) ChatRequestOption {
 // the user selected in the session, instead of silently reverting to the
 // agent default.
 //
-//nolint:gocyclo,gocognit // request assembly: every branch is a distinct compatibility rule
+//nolint:gocyclo // request assembly: every branch is a distinct compatibility rule
 func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, modelOverride, thinkingEffortOverride, modeOverride, fileDir string, hasAttachments bool, opts ...ChatRequestOption) ai.ChatRequest {
 	agentID = ResolveAgentID(sessionID, agentID)
 

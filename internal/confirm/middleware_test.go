@@ -20,7 +20,7 @@ const testToken = "tok-confirm-test"
 //
 // 归属钩子默认：请求头里的会话存在，且只有它以 s1 这个名字在跑 —— 跟生产里
 // 最常见的「外部 CLI 带着会话参数回调」一致。
-func guardEnv(t *testing.T, online bool) *Broker {
+func guardEnv(t *testing.T, online bool) {
 	t.Helper()
 	orig := defaultBroker
 	origExists := sessionExists
@@ -37,7 +37,6 @@ func guardEnv(t *testing.T, online bool) *Broker {
 		middleware.SetMCPToken("")
 		cardreq.Default().ResetForTest()
 	})
-	return b
 }
 
 // mcpReq 造一条 MCP 回调请求（带令牌、本机地址、会话头）。

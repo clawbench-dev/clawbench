@@ -15,6 +15,7 @@
 package lanscan
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -84,7 +85,7 @@ func IsKnownNonHTTP(port int, processName string) bool {
 
 // Classify 判断一个端口说的是 http、https 还是 other。
 // probe 只在「不是已知非 HTTP 端口」时才问（它做一次 TLS 握手）。
-func Classify(port int, processName string, probe func(int) bool) string { //nolint:gocyclo // 表驱动分类，拆开反而更难读
+func Classify(port int, processName string, probe func(int) bool) string {
 	if IsKnownNonHTTP(port, processName) {
 		return "other"
 	}
@@ -111,7 +112,7 @@ type probeFunc func(addr string, timeout time.Duration) bool
 
 // dialTCP 是生产用的 dialFunc。
 func dialTCP(addr string, timeout time.Duration) bool {
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		return false
 	}
@@ -121,15 +122,16 @@ func dialTCP(addr string, timeout time.Duration) bool {
 
 // tlsProbe 是生产用的 probeFunc：连上后直接开始 TLS 握手。
 func tlsProbe(addr string, timeout time.Duration) bool {
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	ctx := context.Background()
+	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = conn.Close() }()
 
-	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // 只用来判断「端口说不说 TLS」，不校验也不传输数据
+	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
 	_ = conn.SetDeadline(time.Now().Add(timeout))
-	return tlsConn.Handshake() == nil
+	return tlsConn.HandshakeContext(ctx) == nil
 }
 
 // ScanAddr 是探测某个 addr 的判定：先查已知非 HTTP 表，再握手。

@@ -60,14 +60,6 @@ func withAgent(t *testing.T, id string, policy model.KBCollectionPolicy) {
 	})
 }
 
-// unblocks 把某个库明确取消给指定专家。
-func unblocks(t *testing.T, agentID string, collectionID int64) {
-	t.Helper()
-	withAgent(t, agentID, model.KBCollectionPolicy{
-		Unpicked: []int64{collectionID},
-	})
-}
-
 // 没勾的库：读、写、搜，全部拒绝。
 func TestMCPIdentity_CannotTouchUntickedCollection(t *testing.T) {
 	setupKBHandlerTest(t)

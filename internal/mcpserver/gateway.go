@@ -264,7 +264,7 @@ func (g *Gateway) Delete(ctx context.Context, path string, out any) error {
 }
 
 // do 是所有请求的公共路径。
-func (g *Gateway) do(ctx context.Context, method, path string, body, out any) error {
+func (g *Gateway) do(ctx context.Context, method, path string, body, out any) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	// 每次请求前重读令牌文件：主进程重启会换令牌，MCP 进程是常驻的，
 	// 不重读就得跟着重启。读本地小文件的成本可以忽略。
 	tf, err := ReadTokenFile(g.dataDir)

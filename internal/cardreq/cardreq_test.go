@@ -1,6 +1,7 @@
 package cardreq
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func TestOpenSettleDeliversOutcomeAndFiresEvent(t *testing.T) {
 	if r.Count() != 0 {
 		t.Fatalf("Count = %d after settle", r.Count())
 	}
-	if err := r.Settle("s1", cardID, answers); err != ErrUnknownCard {
+	if err := r.Settle("s1", cardID, answers); !errors.Is(err, ErrUnknownCard) {
 		t.Fatalf("second Settle = %v, want ErrUnknownCard", err)
 	}
 }
@@ -83,7 +84,7 @@ func TestOpenRejectsDuplicateIDAndEmptySession(t *testing.T) {
 	if _, _, err := r.Open(req); err != nil {
 		t.Fatalf("first Open: %v", err)
 	}
-	if _, _, err := r.Open(req); err != ErrDuplicateCard {
+	if _, _, err := r.Open(req); !errors.Is(err, ErrDuplicateCard) {
 		t.Fatalf("duplicate Open = %v, want ErrDuplicateCard", err)
 	}
 	if _, _, err := r.Open(OpenRequest{Tag: "confirm"}); err == nil {
@@ -118,7 +119,7 @@ func TestExpiryClosesTheCard(t *testing.T) {
 		t.Fatal("expired card is still pending")
 	}
 	// Answering an expired card is refused.
-	if err := r.Settle("s1", cardID, nil); err != ErrUnknownCard {
+	if err := r.Settle("s1", cardID, nil); !errors.Is(err, ErrUnknownCard) {
 		t.Fatalf("Settle after expiry = %v", err)
 	}
 }
@@ -270,7 +271,7 @@ func TestSettleIsFirstWriteWinsUnderConcurrency(t *testing.T) {
 	const n = 8
 	var wg sync.WaitGroup
 	wins := make(chan bool, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -300,7 +301,7 @@ func TestCloseCancelsEverythingAndRefusesOpens(t *testing.T) {
 	if out := <-ch; out.State != StateCancelled {
 		t.Fatalf("outcome after Close = %+v", out)
 	}
-	if _, _, err := r.Open(OpenRequest{SessionID: "s1", Tag: "confirm"}); err != ErrClosed {
+	if _, _, err := r.Open(OpenRequest{SessionID: "s1", Tag: "confirm"}); !errors.Is(err, ErrClosed) {
 		t.Fatalf("Open after Close = %v, want ErrClosed", err)
 	}
 	if len(*events) != 1 {

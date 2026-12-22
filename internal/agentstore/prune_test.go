@@ -16,7 +16,7 @@ import (
 // 也叫 "A" 的服务，所有当初取消过 A 的专家直接变成「取消新 A」。
 
 // seedAgent 建一条带指定清单的专家，返回它的 id。
-func seedAgent(t *testing.T, id string, mutate func(a *model.Agent)) string {
+func seedAgent(t *testing.T, id string, mutate func(a *model.Agent)) {
 	t.Helper()
 	db := setupTestDBForAgents(t)
 	_ = db
@@ -29,7 +29,6 @@ func seedAgent(t *testing.T, id string, mutate func(a *model.Agent)) string {
 		mutate(agent)
 	}
 	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), agent))
-	return id
 }
 
 // 知识库清理：不存在的编号从两份名单里都摘掉，存在的留着。

@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -48,7 +49,8 @@ func dialViaMapping(target SSHTarget, sshCfg sshclient.Config) (*sshclient.Shell
 		return nil, fmt.Errorf("%w: via_mapping_local_port %d is out of range", ErrEgressRefused, port)
 	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	conn, err := net.DialTimeout("tcp", addr, egressDialTimeout)
+	dialer := net.Dialer{Timeout: egressDialTimeout}
+	conn, err := dialer.DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		// Nobody is listening: the mapping is disabled or the bridge behind it
 		// is offline. Never fall back to a direct dial.

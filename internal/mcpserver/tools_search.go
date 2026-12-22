@@ -704,7 +704,7 @@ func (e toolEnv) queryUsage(ctx context.Context, _ *mcp.CallToolRequest, in quer
 		return nil, nil, err
 	}
 
-	scope := "project"
+	scope := skillScopeProject
 	if in.scopeAll() {
 		scope = projectAll
 	}

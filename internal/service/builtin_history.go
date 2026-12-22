@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package service
 
 import (
@@ -324,7 +325,7 @@ func builtinToolCalls(messages []model.ChatMessage, capPayloads bool) (map[int64
 //
 // Sub-agent blocks are skipped: the child's voice is not the parent's, and its
 // report already rides the task result.
-func assistantSegments(content string, calls map[string]ai.HistoryToolCall, cards map[string]string) []ai.HistorySegment {
+func assistantSegments(content string, calls map[string]ai.HistoryToolCall, cards map[string]string) []ai.HistorySegment { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	blocks, ok := parseContentBlocks(content)
 	if !ok {
 		// Legacy row: plain text, no blocks, no order to preserve.

@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"clawbench/internal/model"
 	"clawbench/internal/rag"
 
 	"github.com/stretchr/testify/require"
@@ -15,7 +14,7 @@ import (
 
 func TestVectorIndexLifecycle(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 
 	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
@@ -87,7 +86,7 @@ func TestHybridSearchWithEmbedder(t *testing.T) {
 	srv := newFakeEmbedServer(t)
 
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	mu.Lock()
 	globalEmbedder = rag.NewEmbeddingClient(srv.URL, "test-model", "")
 	mu.Unlock()
@@ -124,7 +123,7 @@ func TestHybridSearchWithEmbedder(t *testing.T) {
 
 func TestEnsureDimensionMismatchResetsVectors(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 
 	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)

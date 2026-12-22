@@ -459,7 +459,7 @@ func GenerateThinkingID() string {
 //
 // The field set is deliberate and append-only: it is what the browser's block
 // reconciler and the DB migration detectors read (`content LIKE '%"input"%'`),
-// so a key that appears here by accident changes behaviour. A test pins the
+// so a key that appears here by accident changes behavior. A test pins the
 // exact key set (TestSlimBlocksShape).
 type slimToolBlock struct {
 	Type        string `json:"type"`

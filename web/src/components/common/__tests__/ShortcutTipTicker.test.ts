@@ -6,9 +6,13 @@ import { resolve } from 'node:path'
 import ShortcutTipTicker from '../ShortcutTipTicker.vue'
 import type { ShortcutContext, ShortcutTipDef } from '@/config/shortcutTips'
 
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
   useI18n: () => ({ t: (key: string) => key }),
-}))
+  }
+})
 
 vi.mock('@/config/shortcutTips', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/config/shortcutTips')>()

@@ -3577,6 +3577,9 @@ func IsWorkflowRunSessionRunning(runSessionID string) bool {
 			return true
 		}
 	}
+	if rows.Err() != nil {
+		return false
+	}
 	return false
 }
 

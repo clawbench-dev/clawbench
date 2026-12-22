@@ -76,21 +76,21 @@ type result struct {
 }
 
 // startRequest 在另一个 goroutine 里发起请求（它阻塞等用户作答）。
-func startRequest(ctx context.Context, b *Broker, sessionID, name, description, reason string) <-chan result {
+func startRequest(ctx context.Context, b *Broker, description, reason string) <-chan result {
 	ch := make(chan result, 1)
 	go func() {
-		out, err := b.Request(ctx, sessionID, name, description, reason)
+		out, err := b.Request(ctx, "s1", "API_KEY", description, reason)
 		ch <- result{outcome: out, err: err}
 	}()
 	return ch
 }
 
 // openPending 等那张凭证卡登记进 cardreq（Request 在另一个 goroutine 里）。
-func openPending(t *testing.T, sessionID string) cardreq.PendingCard {
+func openPending(t *testing.T) cardreq.PendingCard {
 	t.Helper()
 	var card cardreq.PendingCard
 	require.Eventually(t, func() bool {
-		cards := cardreq.Default().PendingBySession(sessionID)
+		cards := cardreq.Default().PendingBySession("s1")
 		if len(cards) != 1 {
 			return false
 		}
@@ -114,9 +114,9 @@ func answersRaw(t *testing.T, sessionID, cardID string) string {
 func TestRequestSaved(t *testing.T) {
 	setup(t)
 	b := newTestBroker(true)
-	ch := startRequest(context.Background(), b, "s1", "API_KEY", "Call API", "Need it for the request")
+	ch := startRequest(context.Background(), b, "Call API", "Need it for the request")
 
-	card := openPending(t, "s1")
+	card := openPending(t)
 	assert.Equal(t, "secret", card.Tag)
 	assert.Equal(t, "waiter", card.Channel)
 	assert.Equal(t, "需要填写凭证", card.Title)
@@ -161,9 +161,9 @@ func TestRequestSaved(t *testing.T) {
 func TestRequestDetailFallsBackToDescription(t *testing.T) {
 	setup(t)
 	b := newTestBroker(true)
-	ch := startRequest(context.Background(), b, "s1", "API_KEY", "Call API", "")
+	ch := startRequest(context.Background(), b, "Call API", "")
 
-	card := openPending(t, "s1")
+	card := openPending(t)
 	assert.Equal(t, "Call API", card.Detail)
 
 	require.NoError(t, b.Respond(card.CardID, false, ""))
@@ -174,9 +174,9 @@ func TestRequestDetailFallsBackToDescription(t *testing.T) {
 func TestRequestDeclined(t *testing.T) {
 	setup(t)
 	b := newTestBroker(true)
-	ch := startRequest(context.Background(), b, "s1", "API_KEY", "desc", "why")
+	ch := startRequest(context.Background(), b, "desc", "why")
 
-	card := openPending(t, "s1")
+	card := openPending(t)
 	require.NoError(t, b.Respond(card.CardID, false, ""))
 
 	res := <-ch
@@ -196,8 +196,8 @@ func TestRequestDeclined(t *testing.T) {
 func TestRespondInvalidValueKeepsPending(t *testing.T) {
 	setup(t)
 	b := newTestBroker(true)
-	ch := startRequest(context.Background(), b, "s1", "API_KEY", "desc", "why")
-	card := openPending(t, "s1")
+	ch := startRequest(context.Background(), b, "desc", "why")
+	card := openPending(t)
 
 	err := b.Respond(card.CardID, true, "")
 	require.ErrorIs(t, err, secretstore.ErrInvalidValue)
@@ -259,8 +259,8 @@ func TestRequestContextCancelled(t *testing.T) {
 	setup(t)
 	b := newTestBroker(true)
 	ctx, cancel := context.WithCancel(context.Background())
-	ch := startRequest(ctx, b, "s1", "API_KEY", "desc", "why")
-	card := openPending(t, "s1")
+	ch := startRequest(ctx, b, "desc", "why")
+	card := openPending(t)
 
 	cancel()
 	res := <-ch
@@ -274,8 +274,8 @@ func TestRequestContextCancelled(t *testing.T) {
 func TestRequestExpires(t *testing.T) {
 	setup(t)
 	b := newTestBroker(true)
-	ch := startRequest(context.Background(), b, "s1", "API_KEY", "desc", "why")
-	card := openPending(t, "s1")
+	ch := startRequest(context.Background(), b, "desc", "why")
+	card := openPending(t)
 
 	require.True(t, cardreq.Default().ExpireForTest("s1", card.CardID), "过期计时器走的是同一条路径")
 	res := <-ch
@@ -290,8 +290,8 @@ func TestRespondUnknownOrTwice(t *testing.T) {
 	b := newTestBroker(true)
 	require.ErrorIs(t, b.Respond("nope", true, "v"), ErrUnknownID)
 
-	ch := startRequest(context.Background(), b, "s1", "API_KEY", "desc", "why")
-	card := openPending(t, "s1")
+	ch := startRequest(context.Background(), b, "desc", "why")
+	card := openPending(t)
 	require.NoError(t, b.Respond(card.CardID, true, "value-123456"))
 	assert.Equal(t, OutcomeSaved, (<-ch).outcome)
 	assert.ErrorIs(t, b.Respond(card.CardID, true, "value-654321"), ErrUnknownID)
@@ -301,8 +301,8 @@ func TestRespondUnknownOrTwice(t *testing.T) {
 func TestCloseUnblocksWaiter(t *testing.T) {
 	setup(t)
 	b := newTestBroker(true)
-	ch := startRequest(context.Background(), b, "s1", "API_KEY", "desc", "why")
-	card := openPending(t, "s1")
+	ch := startRequest(context.Background(), b, "desc", "why")
+	card := openPending(t)
 
 	b.Close()
 	res := <-ch
@@ -340,8 +340,8 @@ func TestRequestCardOpenFailure(t *testing.T) {
 func TestCloseThenRegistryClose(t *testing.T) {
 	setup(t)
 	b := newTestBroker(true)
-	ch := startRequest(context.Background(), b, "s1", "API_KEY", "desc", "why")
-	openPending(t, "s1")
+	ch := startRequest(context.Background(), b, "desc", "why")
+	openPending(t)
 
 	b.Close()
 	cardreq.Default().Close() // main 里 confirm.Broker.Close 做的正是这一句

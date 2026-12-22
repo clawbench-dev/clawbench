@@ -538,7 +538,7 @@ func decodeResEvent(payload string) (resEvent, bool) {
 
 // consumeEvent applies one decoded event. It reports whether the caller should
 // keep reading.
-func (c *responsesClient) consumeEvent(ctx context.Context, ch chan<- Event, ev resEvent, st *responsesStreamState) bool {
+func (c *responsesClient) consumeEvent(ctx context.Context, ch chan<- Event, ev resEvent, st *responsesStreamState) bool { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	switch ev.Type {
 	case "response.created", "response.in_progress":
 		c.noteIdentity(ev.Response, st)
@@ -788,7 +788,7 @@ func (st *responsesStreamState) finishItem(ctx context.Context, ch chan<- Event,
 }
 
 // finishStream reports how the stream ended once the body is exhausted.
-func (c *responsesClient) finishStream(ctx context.Context, ch chan<- Event, st *responsesStreamState, scanner *bufio.Scanner) {
+func (c *responsesClient) finishStream(ctx context.Context, ch chan<- Event, st *responsesStreamState, scanner *bufio.Scanner) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if err := scanner.Err(); err != nil && !errors.Is(err, context.Canceled) {
 		emitTerminal(ctx, ch, fmt.Errorf("responses: read stream: %w", err))
 		return

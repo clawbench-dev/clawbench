@@ -37,6 +37,7 @@ func MigrateForgeEventKeys() bool {
 		slog.Error("forge event key migration: query failed", slog.String("err", err.Error()))
 		return false
 	}
+	defer func() { _ = rows.Close() }()
 	type row struct {
 		id    int64
 		types string
@@ -52,10 +53,8 @@ func MigrateForgeEventKeys() bool {
 	}
 	if err := rows.Err(); err != nil {
 		slog.Error("forge event key migration: iterate failed", slog.String("err", err.Error()))
-		_ = rows.Close()
 		return false
 	}
-	_ = rows.Close()
 
 	changed := 0
 	for _, r := range batch {

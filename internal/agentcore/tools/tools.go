@@ -171,12 +171,12 @@ type Env struct {
 
 // clipText trims and clips s to max runes, appending an ellipsis when cut.
 // Used for the one-line previews in confirmation cards.
-func clipText(s string, max int) string {
+func clipText(s string, limit int) string {
 	r := []rune(strings.TrimSpace(s))
-	if len(r) <= max {
+	if len(r) <= limit {
 		return string(r)
 	}
-	return string(r[:max]) + "…"
+	return string(r[:limit]) + "…"
 }
 
 // Confirmer asks the user to allow one change before it is applied.

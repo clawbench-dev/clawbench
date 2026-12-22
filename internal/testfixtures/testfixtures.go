@@ -73,6 +73,19 @@ func InMemoryDB() (*sql.DB, error) {
 		return nil, err
 	}
 
+	// Workflow tables: app install / uninstall syncs the manifest's workflows
+	// into the workflows table, so the fixture must carry the real schema.
+	for _, ddl := range []string{
+		dbschema.WorkflowsDDL,
+		dbschema.WorkflowRunsDDL,
+		dbschema.WorkflowRunNodesDDL,
+	} {
+		if _, err := db.ExecContext(context.Background(), ddl); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	}
+
 	// Minimal tables for the agent usage / session-listing queries. Only the
 	// columns those queries read are needed; defaults mirror production so a
 	// test cannot pass on a shape the real schema does not have.

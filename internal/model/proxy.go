@@ -27,7 +27,7 @@ type ForwardedPort struct {
 	Name      string `json:"name"`      // User-friendly name (e.g. "Vite Dev Server")
 	Protocol  string `json:"protocol"`  // http | https | ssh | serial (default: "http")
 	Direction string `json:"direction"` // "forward" (default) or "reverse"
-	// TargetKind is "local" (the client; existing behaviour) or "bridge" (a
+	// TargetKind is "local" (the client; existing behavior) or "bridge" (a
 	// registered bridge device the server streams to). Empty values are local.
 	TargetKind string      `json:"targetKind,omitempty"`
 	DeviceID   string      `json:"deviceId,omitempty"`

@@ -784,7 +784,7 @@ func firstAllowOptionID(options []acp.PermissionOption) acp.PermissionOptionId {
 // The ACP SDK dispatches inbound requests on dedicated goroutines, so blocking
 // here is safe — it won't deadlock the transport.
 //
-//nolint:gocyclo // RequestPermission has many branches (no-options / known-tool / default / cancelled / allowed) that are clearer inline than factored out
+//nolint:gocyclo,gocognit // RequestPermission has many branches (no-options / known-tool / default / cancelled / allowed) that are clearer inline than factored out
 func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	if len(p.Options) == 0 {
 		return acp.RequestPermissionResponse{
@@ -870,7 +870,7 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 	options := make([]any, 0, len(p.Options)+1)
 	hasReject := false
 	for _, o := range p.Options {
-		opt := map[string]any{"id": string(o.OptionId), "label": string(o.Name)}
+		opt := map[string]any{"id": string(o.OptionId), "label": o.Name}
 		if k := permissionOptionKind(o.Kind); k != "" {
 			opt["kind"] = k
 		}

@@ -429,11 +429,15 @@ func TestStreamEventToPayload_FinalBlocksIsSlim(t *testing.T) {
 	payload := StreamEventToPayload(ai.StreamEvent{
 		Type: "final_blocks",
 		Blocks: []model.ContentBlock{
-			{Type: "tool_use", Name: "Read", ID: "t1", Done: true, Status: "success",
-				Input: map[string]any{"file_path": "/a.go"}, Output: "very long output"},
-			{Type: "card", ID: "elic-1", Name: "ask", Done: true,
+			{
+				Type: "tool_use", Name: "Read", ID: "t1", Done: true, Status: "success",
+				Input: map[string]any{"file_path": "/a.go"}, Output: "very long output",
+			},
+			{
+				Type: "card", ID: "elic-1", Name: "ask", Done: true,
 				Input:            map[string]any{"questions": []any{}},
-				CardPresentation: "dialog", CardChannel: "waiter"},
+				CardPresentation: "dialog", CardChannel: "waiter",
+			},
 			{Type: "thinking", Text: "reasoning", ThinkID: "th_x", Done: true},
 		},
 	})

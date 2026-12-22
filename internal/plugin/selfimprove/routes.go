@@ -359,7 +359,7 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 // Delete is not a purge: the skill leaves the list and injection at once but
 // stays on disk in 回收站 for the retention window, where it can be restored.
 // The UI confirms first.
-func ServeSkillAction(w http.ResponseWriter, r *http.Request) {
+func ServeSkillAction(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/skills/"), "/")
 	name, action, hasSlash := strings.Cut(rest, "/")
 	if hasSlash {

@@ -17,12 +17,18 @@ func TestCardAsTextRendersTheAskBlock(t *testing.T) {
 		{name: "invalid json", input: `{`, want: nil},
 		{name: "no questions", input: `{"type":"ask-question"}`, want: nil},
 		{name: "empty list", input: `{"questions":[]}`, want: nil},
-		{name: "header and question", input: `{"questions":[{"header":"H","question":"Q"}]}`,
-			want: []string{"```cb-card", `"card":"ask"`, `"header":"H"`, `"question":"Q"`}},
-		{name: "two items", input: `{"questions":[{"header":"A","question":"one"},{"header":"B","question":"two"}]}`,
-			want: []string{`"question":"one"`, `"question":"two"`}},
-		{name: "options kept", input: `{"questions":[{"question":"Q","options":[{"label":"A","description":"d"},{"label":"B"}]}]}`,
-			want: []string{`"label":"A"`, `"description":"d"`, `"label":"B"`}},
+		{
+			name: "header and question", input: `{"questions":[{"header":"H","question":"Q"}]}`,
+			want: []string{"```cb-card", `"card":"ask"`, `"header":"H"`, `"question":"Q"`},
+		},
+		{
+			name: "two items", input: `{"questions":[{"header":"A","question":"one"},{"header":"B","question":"two"}]}`,
+			want: []string{`"question":"one"`, `"question":"two"`},
+		},
+		{
+			name: "options kept", input: `{"questions":[{"question":"Q","options":[{"label":"A","description":"d"},{"label":"B"}]}]}`,
+			want: []string{`"label":"A"`, `"description":"d"`, `"label":"B"`},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

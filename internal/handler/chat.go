@@ -2,7 +2,6 @@
 package handler
 
 import (
-	"clawbench/internal/cardsettle"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -17,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"clawbench/internal/cardsettle"
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"

@@ -114,7 +114,8 @@ func toolsAgentConfig(srv *mcp.Server, gw *Gateway) {
 			} `json:"models"`
 		}
 		path := harnessSubPath(rec.HarnessID, "/refresh-models")
-		if err := gw.Post(ctx, path, map[string]any{}, &out); err != nil {
+		err = gw.Post(ctx, path, map[string]any{}, &out)
+		if err != nil {
 			return nil, nil, err
 		}
 		ids := make([]string, 0, len(out.Models))

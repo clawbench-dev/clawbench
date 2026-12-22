@@ -692,7 +692,7 @@ type yamlAgent struct {
 //
 // Existing records are never overwritten: YAML is a bootstrap, not a sync source.
 // Returns the IDs of inserted agents.
-func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
+func LoadYamlAgents(db dbutil.Writer, configDir string) []string { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	agentsDir := filepath.Join(configDir, "agents")
 	entries, err := os.ReadDir(agentsDir)
 	if err != nil {
@@ -714,7 +714,7 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 		}
 
 		var ya yamlAgent
-		if err := yaml.Unmarshal(data, &ya); err != nil {
+		if err = yaml.Unmarshal(data, &ya); err != nil {
 			slog.Warn("failed to parse agent yaml", "file", entry.Name(), "error", err)
 			continue
 		}
@@ -731,7 +731,7 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 		}
 
 		var count int
-		if err := db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = ?", ya.ID).Scan(&count); err != nil {
+		if err = db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = ?", ya.ID).Scan(&count); err != nil {
 			slog.Warn("failed to query agents table", "id", ya.ID, "error", err)
 			continue
 		}

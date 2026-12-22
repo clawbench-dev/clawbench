@@ -2,6 +2,7 @@ package deviceaccess
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -94,7 +95,7 @@ func TestOpenStreamRefusedByDevice(t *testing.T) {
 func TestOpenStreamOffline(t *testing.T) {
 	b := NewBroker()
 	_, err := b.OpenStream(context.Background(), "nope", StreamCommand{ServiceID: "s", Host: "h", Port: 22}, time.Second)
-	if err != ErrDeviceOffline {
+	if !errors.Is(err, ErrDeviceOffline) {
 		t.Fatalf("want ErrDeviceOffline, got %v", err)
 	}
 }
@@ -153,15 +154,15 @@ func TestStreamLimitPerDevice(t *testing.T) {
 		}
 		return true
 	})
-	var opened []*stream
-	for i := 0; i < maxStreamsPerDevice; i++ {
+	opened := make([]*stream, 0, maxStreamsPerDevice)
+	for i := range maxStreamsPerDevice {
 		s, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{ServiceID: "s", Host: "h", Port: 22}, 2*time.Second)
 		if err != nil {
 			t.Fatalf("stream %d: %v", i, err)
 		}
 		opened = append(opened, s)
 	}
-	if _, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{ServiceID: "s", Host: "h", Port: 22}, 2*time.Second); err != ErrStreamLimit {
+	if _, err := b.OpenStream(context.Background(), "dev-1", StreamCommand{ServiceID: "s", Host: "h", Port: 22}, 2*time.Second); !errors.Is(err, ErrStreamLimit) {
 		t.Fatalf("want ErrStreamLimit, got %v", err)
 	}
 	for _, s := range opened {

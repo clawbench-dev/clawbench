@@ -76,7 +76,7 @@ func TestRotateReencryptsEveryCredentialAndRetiresTheOldKey(t *testing.T) {
 
 func TestRotateOnEmptyVaultStillReplacesTheKey(t *testing.T) {
 	setup(t)
-	// Materialise a key first so there is something to compare against.
+	// Materialize a key first so there is something to compare against.
 	_, err := ResolveAll()
 	require.NoError(t, err)
 	oldActive, err := readKeySetFile(t, keyFileFor(model.DataDir)).active()
@@ -172,7 +172,7 @@ func TestConcurrentFirstUseCreatesOneKey(t *testing.T) {
 	const n = 8
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

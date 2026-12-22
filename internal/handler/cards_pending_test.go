@@ -88,7 +88,7 @@ func TestServeCardPendingRejectsBadRequests(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 
 	// 方法不对 → 405
-	r := httptest.NewRequest(http.MethodPost, "/api/cards/pending?session_id=x", nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/cards/pending?session_id=x", http.NoBody)
 	rec = httptest.NewRecorder()
 	ServeCardPending(rec, r)
 	assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)

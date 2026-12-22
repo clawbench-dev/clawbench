@@ -14,8 +14,10 @@ import (
 
 // The relay budget covers the name, separator and summary, not extra
 // template fields, carrier signatures or the number of SMS segments.
-const smsUnits = 250
-const smsNameUnits = 10
+const (
+	smsUnits     = 250
+	smsNameUnits = 10
+)
 
 // smsTimeout bounds one helper request; a variable so tests can shorten it.
 var smsTimeout = 4 * time.Second

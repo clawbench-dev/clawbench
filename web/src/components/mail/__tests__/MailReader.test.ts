@@ -404,7 +404,7 @@ describe('MailReader', () => {
     await flushPromises()
 
     expect(toastShow).toHaveBeenCalledWith(
-      'No summary model is configured yet. Set one up in Settings.',
+      'No general helper model is configured yet. Set one up in Settings.',
       { type: 'error', icon: 'warning' },
     )
     // Nothing was rendered: the body stays the original.

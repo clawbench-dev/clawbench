@@ -32,8 +32,12 @@ func TestHardenTightensLooseDataDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "config"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ClawBench.db"), []byte("db"), 0o644))
+	// WriteFile's mode is filtered by the process umask (022 on most CI hosts),
+	// so chmod explicitly to guarantee the loose 0664 mode the test needs.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config", "config.yaml"), []byte("k: v"), 0o664))
+	require.NoError(t, os.Chmod(filepath.Join(dir, "config", "config.yaml"), 0o664))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config", "config.yaml.bak"), []byte("k: v"), 0o664))
+	require.NoError(t, os.Chmod(filepath.Join(dir, "config", "config.yaml.bak"), 0o664))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "cookie-token"), []byte("t"), 0o600)) // already tight
 
 	changes := Harden(dir)

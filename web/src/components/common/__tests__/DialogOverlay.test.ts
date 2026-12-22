@@ -18,9 +18,13 @@ const mockI18n = vi.fn((key: string) => {
   return map[key] ?? key
 })
 
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
   useI18n: () => ({ t: mockI18n }),
-}))
+  }
+})
 
 // We need to control useDialog state — import the real module so we can
 // set state before mounting DialogOverlay.

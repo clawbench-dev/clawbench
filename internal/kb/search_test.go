@@ -13,13 +13,13 @@ import (
 // setTestGlobals installs a store as the package's active one for the duration
 // of a test. The KB lifecycle functions are process-global by design (one
 // knowledge base per server), so tests must install and restore them.
-func setTestGlobals(t *testing.T, st *Store, cfg model.KBConfig) {
+func setTestGlobals(t *testing.T, st *Store) {
 	t.Helper()
 	mu.Lock()
 	oldStore, oldEmb, oldCfg, oldRAG := globalStore, globalEmbedder, globalCfg, globalRAG
 	globalStore = st
 	globalEmbedder = nil
-	globalCfg = cfg
+	globalCfg = model.KBConfig{}
 	globalRAG = model.RAGConfig{ChunkSize: 512, ChunkOverlap: 64}
 	mu.Unlock()
 	t.Cleanup(func() {
@@ -52,7 +52,7 @@ func seedDoc(t *testing.T, st *Store, colID int64, title, text, location string)
 
 func TestSearchFTS(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 
 	colID, err := st.CreateCollection(Collection{Name: "公司制度", Scope: ScopeGlobal})
 	require.NoError(t, err)
@@ -80,12 +80,11 @@ func TestSearchFTS(t *testing.T) {
 	require.Equal(t, "员工手册.pdf", res.Results[0].DocumentTitle)
 	require.Equal(t, "第 12 页", res.Results[0].Location)
 	require.NotEmpty(t, res.Results[0].MatchPositions)
-
 }
 
 func TestSearchRejectsForeignCollection(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 
 	otherID, err := st.CreateCollection(Collection{Name: "别人的", Scope: ScopeProject, ProjectID: 99})
 	require.NoError(t, err)
@@ -100,7 +99,7 @@ func TestSearchRejectsForeignCollection(t *testing.T) {
 
 func TestSearchEmptyQuery(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	res, err := Search(context.Background(), SearchParams{Query: "   ", ProjectID: 0})
 	require.NoError(t, err)
 	require.Empty(t, res.Results)

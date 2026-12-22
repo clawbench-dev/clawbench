@@ -88,8 +88,10 @@ func TestListDevicesCarriesLocalID(t *testing.T) {
 		require.Equal(t, "/api/connections/devices", r.URL.Path)
 		require.Equal(t, http.MethodGet, r.Method)
 		_ = json.NewEncoder(w).Encode(map[string]any{"devices": []map[string]any{
-			{"id": "dev-1", "local_id": "install-abc", "name": "desk", "kind": "native", "platform": "darwin-arm64",
-				"capabilities": []string{"tcp_probe", "lan_scan"}, "online": true, "revoked": false, "generation": 1},
+			{
+				"id": "dev-1", "local_id": "install-abc", "name": "desk", "kind": "native", "platform": "darwin-arm64",
+				"capabilities": []string{"tcp_probe", "lan_scan"}, "online": true, "revoked": false, "generation": 1,
+			},
 		}})
 	})
 	session := connectConnectionTools(t, gw)

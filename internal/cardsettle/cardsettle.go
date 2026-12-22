@@ -198,12 +198,12 @@ func TakeCardNotices(sessionID string) string {
 	if err != nil {
 		return ""
 	}
+	defer func() { _ = rows.Close() }()
 	var lines []string
 	var ids []string
 	for rows.Next() {
 		var cardID, tag, kind, state, verb, answersRaw, title, dataRaw string
 		if err := rows.Scan(&cardID, &tag, &kind, &state, &verb, &answersRaw, &title, &dataRaw); err != nil {
-			_ = rows.Close()
 			return ""
 		}
 		ids = append(ids, cardID)
@@ -228,7 +228,6 @@ func TakeCardNotices(sessionID string) string {
 		}
 		lines = append(lines, line)
 	}
-	_ = rows.Close()
 	if err := rows.Err(); err != nil || len(lines) == 0 {
 		return ""
 	}
@@ -257,7 +256,7 @@ func FindCardBlock(sessionID, cardID string) (model.ContentBlock, bool) {
 	if sessionID == "" || cardID == "" || !store.ReadDBReady() {
 		return model.ContentBlock{}, false
 	}
-	rows, err := store.ReadDB().Query(
+	rows, err := store.ReadDB().Query( //nolint:rowserrcheck // an iteration error falls through to the same not-found return
 		`SELECT content FROM chat_history WHERE session_id = ? AND instr(content, ?) > 0`,
 		sessionID, cardID,
 	)

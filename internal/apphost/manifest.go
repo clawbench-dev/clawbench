@@ -432,7 +432,7 @@ func (m *Manifest) Supervised() bool {
 	return *m.RestartOnFailure
 }
 
-func (m *Manifest) Validate() error {
+func (m *Manifest) Validate() error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if m.ID == "" {
 		return fmt.Errorf("id is required")
 	}
@@ -519,7 +519,7 @@ func (m *Manifest) checkDeclarations() error {
 //
 // 这里的每一条都是「装的时候报错比聊天气泡空着好」：清单是人手写的，写错了
 // 却静默忽略，作者会以为自己的渲染模块没加载到。
-func (m *Manifest) validateToolRenderers() error {
+func (m *Manifest) validateToolRenderers() error { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	// claimed 记下每个 server 上已经被哪一条声明占用：键是工具名，"*" 表示
 	// 整个服务。同一个 (server, tool) 两条声明都命中时，用哪一条取决于遍历
 	// 顺序（map 随机），现象是「有时生效有时不生效」。

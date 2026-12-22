@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"clawbench/internal/deviceaccess"
+	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 )
 
@@ -75,31 +76,37 @@ const (
 // bridgeErrorPrefix is the fixed, literal start of an error line.
 const bridgeErrorPrefix = "!CLAWBENCH! "
 
-// bridgeErrorMessages is the human-facing sentence for each code.
-var bridgeErrorMessages = map[string]string{
-	bridgeCodeSerialBusy:      "串口被占用",
-	bridgeCodeDeviceOffline:   "设备不在线",
-	bridgeCodeTargetMissing:   "目标不存在",
-	bridgeCodeMappingDisabled: "映射已停用",
-	bridgeCodeStreamOverflow:  "并发流过多",
-	bridgeCodeInternal:        "内部错误",
+// bridgeErrorMessageKeys maps each code to its localized sentence. The message
+// follows the server UI language; the code is the stable contract clients key on.
+var bridgeErrorMessageKeys = map[string]string{
+	bridgeCodeSerialBusy:      "BridgeSerialBusy",
+	bridgeCodeDeviceOffline:   "BridgeDeviceOffline",
+	bridgeCodeTargetMissing:   "BridgeTargetMissing",
+	bridgeCodeMappingDisabled: "BridgeMappingDisabled",
+	bridgeCodeStreamOverflow:  "BridgeStreamOverflow",
+	bridgeCodeInternal:        "BridgeInternal",
 }
 
 // bridgeErrorMessage returns the sentence for code, falling back to the
 // internal message for an unknown code (the set is closed, so that is a bug —
 // never a value a client should see).
 func bridgeErrorMessage(code string) string {
-	if msg, ok := bridgeErrorMessages[code]; ok {
-		return msg
+	key, ok := bridgeErrorMessageKeys[code]
+	if !ok {
+		key = bridgeErrorMessageKeys[bridgeCodeInternal]
 	}
-	return bridgeErrorMessages[bridgeCodeInternal]
+	locale := model.Language
+	if locale == "" {
+		locale = model.DefaultLanguage
+	}
+	return i18n.T(i18n.LocalizerForLocale(locale), key)
 }
 
 // formatBridgeErrorLine renders one error line: the fixed prefix, one line of
 // UTF-8 JSON (no newline inside, json.Marshal escapes control characters) and a
 // trailing '\n'.
 func formatBridgeErrorLine(code, message string) string {
-	if _, ok := bridgeErrorMessages[code]; !ok {
+	if _, ok := bridgeErrorMessageKeys[code]; !ok {
 		code = bridgeCodeInternal
 	}
 	if message == "" {
@@ -111,7 +118,7 @@ func formatBridgeErrorLine(code, message string) string {
 	}{Code: code, Message: message})
 	if err != nil {
 		// json.Marshal of two strings cannot fail; keep the format valid anyway.
-		data = []byte(`{"code":"internal","message":"内部错误"}`)
+		data = []byte(`{"code":"internal","message":"internal error"}`)
 	}
 	return bridgeErrorPrefix + string(data) + "\n"
 }

@@ -269,7 +269,7 @@ func (r *Registry) Open(req OpenRequest) (string, <-chan Outcome, error) {
 		})
 	}
 	card := e.card
-	var fns []func(PendingCard)
+	fns := make([]func(PendingCard), 0, len(r.onOpen))
 	fns = append(fns, r.onOpen...)
 	r.mu.Unlock()
 
@@ -300,7 +300,7 @@ func (r *Registry) settleKey(k, state string, answers []model.CardAnswer) bool {
 	if e.timer != nil {
 		e.timer.Stop()
 	}
-	var fns []func(Event)
+	fns := make([]func(Event), 0, len(r.onEvent))
 	fns = append(fns, r.onEvent...)
 	r.mu.Unlock()
 

@@ -13,7 +13,10 @@ vi.mock('@/composables/useAppForeground', () => ({
     return () => resumeListeners.delete(callback)
   },
 }))
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
   useI18n: () => ({
     t: (key: string) => {
       const messages: unknown = language.locale === 'en' ? en : zh
@@ -21,7 +24,8 @@ vi.mock('vue-i18n', () => ({
         value && typeof value === 'object' ? (value as Record<string, unknown>)[part] : undefined, messages) ?? key
     },
   }),
-}))
+  }
+})
 
 const bridgeWindow = window as Window & {
   ClawBenchHarmony?: Partial<ClawBenchNative>

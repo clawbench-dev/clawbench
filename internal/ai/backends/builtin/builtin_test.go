@@ -277,12 +277,16 @@ func TestBuildSpec_OutputBudgetUsesTheProviderRow(t *testing.T) {
 	}
 	prevProviders := model.ListProviders()
 	model.ReplaceProviders([]*model.Provider{
-		{ID: 1, Name: "called", Protocol: model.ProviderProtocolAnthropic,
+		{
+			ID: 1, Name: "called", Protocol: model.ProviderProtocolAnthropic,
 			BaseURL: "http://127.0.0.1:1", APIKey: "k", PresetID: "opencode-go",
-			Models: []string{"test-model"}, DefaultModel: "test-model"},
-		{ID: 2, Name: "other", Protocol: model.ProviderProtocolAnthropic,
+			Models: []string{"test-model"}, DefaultModel: "test-model",
+		},
+		{
+			ID: 2, Name: "other", Protocol: model.ProviderProtocolAnthropic,
 			BaseURL: "http://127.0.0.1:2", APIKey: "k", PresetID: "digitalocean",
-			Models: []string{"test-model"}, DefaultModel: "test-model"},
+			Models: []string{"test-model"}, DefaultModel: "test-model",
+		},
 	})
 	t.Cleanup(func() { model.ReplaceProviders(prevProviders) })
 

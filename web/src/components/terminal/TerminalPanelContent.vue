@@ -2349,8 +2349,8 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
 }
 
 .terminal-recent-icon.is-serial {
-  background: color-mix(in srgb, var(--color-amber, #d97706) 14%, transparent);
-  color: var(--color-amber, #d97706);
+  background: color-mix(in srgb, var(--color-orange) 14%, transparent);
+  color: var(--color-orange);
 }
 
 .terminal-recent-text {

@@ -308,7 +308,7 @@ func TestServeRAGSessionExport_OverwritesSameSessionFile(t *testing.T) {
 	defer teardown()
 
 	sid, _ := exportSessionFixture(t, env.ProjectDir)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": sid})
 		req = withProjectCookie(req, env.ProjectDir)
 		w := callHandlerWithAuth(ServeRAGSessionExport, req)
@@ -378,7 +378,7 @@ func TestServeRAGSessionExport_CardsShowRecordedAnswers(t *testing.T) {
 func TestPruneSessionExports_KeepsNewest(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Now().Add(-time.Hour)
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		path := filepath.Join(dir, fmt.Sprintf("s%02d.txt", i))
 		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
 		mod := base.Add(time.Duration(i) * time.Minute)

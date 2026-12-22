@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -26,7 +27,7 @@ type connectionTestRequest struct {
 //   - a local reverse mapping is refused: its target lives on a client, and
 //     only that owning client may dial it through the tunnel. The server-side
 //     check here would only reach the parked listener, never the target.
-func ServeConnectionTest(w http.ResponseWriter, r *http.Request) {
+func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
@@ -117,7 +118,8 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) {
 		host = "127.0.0.1"
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(mapping.Port))
-	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(r.Context(), "tcp", addr)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"local_port": mapping.LocalPort, "reachable": false,

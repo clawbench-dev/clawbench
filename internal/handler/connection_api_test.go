@@ -13,12 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func connectionReq(t *testing.T, method, path string, body any, project string) *http.Request {
-	t.Helper()
-	req := newRequest(t, method, path, body)
-	return withProjectCookie(req, project)
-}
-
 func TestConnectionDevicesListAndRevokeConnector(t *testing.T) {
 	cleanup := setupAgentTestEnv(t)
 	defer cleanup()

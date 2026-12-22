@@ -58,6 +58,7 @@ func readDB() dbReader { return dbHooks.read() }
 // dbReady 报告数据库访问是否已经就绪。单测里 handler 可能没装库（store 未初始化），
 // 这时读库会拿到 nil 接口，调用方据此跳过而不是 panic。
 func dbReady() bool { return readDB() != nil }
+
 func writeExec(q string, args ...any) (sql.Result, error) {
 	return dbHooks.write().Exec(q, args...)
 }

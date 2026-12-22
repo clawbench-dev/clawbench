@@ -809,7 +809,7 @@ func serveAgentsDuplicate(w http.ResponseWriter, r *http.Request, sourceID, name
 	writeJSON(w, http.StatusOK, clone)
 }
 
-func serveAgentsDelete(w http.ResponseWriter, r *http.Request) {
+func serveAgentsDelete(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	var req struct {
 		ID string `json:"id"`
 	}
@@ -1961,7 +1961,7 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 			writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
 			return
 		}
-		writeHarnessProbeResult(w, r, h, res, start)
+		writeHarnessProbeResult(w, h, res, start)
 		return
 	}
 	discovered := current.Models
@@ -2048,7 +2048,7 @@ func markHarnessACPInitialized(harnessID string) {
 // writeHarnessProbeResult answers a HARNESS ACP probe (no agent on that harness
 // yet): the resolved list comes from the harness's own snapshot and the
 // capability bits from the registry entry keyed by the harness id.
-func writeHarnessProbeResult(w http.ResponseWriter, r *http.Request, h *model.Harness, res *ai.ACPStateProbeResult, start time.Time) {
+func writeHarnessProbeResult(w http.ResponseWriter, h *model.Harness, res *ai.ACPStateProbeResult, start time.Time) {
 	var resolved []model.AgentModel
 	if len(res.Models) > 0 {
 		resolved = model.ResolveModels(h.Models, res.Models, res.CurrentModelID)

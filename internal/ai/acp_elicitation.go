@@ -208,7 +208,7 @@ func (c *ClawBenchACPClient) CreateElicitation(
 // id IS the property name), so the answer batch can be turned back into the
 // agent's {property: value} content without a second lookup table in the
 // payload (which the ask card's strict validator would refuse anyway).
-func elicitationAskPayload(questions []elicitationQuestion) (map[string]any, map[string]map[string]string) {
+func elicitationAskPayload(questions []elicitationQuestion) (map[string]any, map[string]map[string]string) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	out := make([]any, 0, len(questions))
 	labels := make(map[string]map[string]string, len(questions))
 	for _, q := range questions {

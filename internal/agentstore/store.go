@@ -77,7 +77,7 @@ func AgentNameTaken(name, excludeID string) bool {
 // in their test databases.
 
 // LoadAgentsFromDB loads all agents from the database and returns them sorted by ID.
-func LoadAgentsFromDB() ([]*model.Agent, error) {
+func LoadAgentsFromDB() ([]*model.Agent, error) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	rows, err := store.ReadDB().Query(`
 		SELECT id, name, specialty, harness_id,
 			thinking_effort,

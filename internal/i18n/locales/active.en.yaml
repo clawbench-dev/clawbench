@@ -831,3 +831,9 @@ ConnectionConnectorPageNoAsset: "This server has no downloadable bridge build. A
 ConnectionConnectorPageDownloadLink: "Download the {platform} bridge"
 ConnectionConnectorPageListFailed: "Could not fetch the list of downloadable builds."
 ConnectionConnectorPageBytes: "{size} bytes"
+BridgeSerialBusy: Serial port busy
+BridgeDeviceOffline: Device offline
+BridgeTargetMissing: Target missing
+BridgeMappingDisabled: Mapping disabled
+BridgeStreamOverflow: Too many concurrent streams
+BridgeInternal: Internal error

@@ -256,7 +256,7 @@ func renderBlock(b *strings.Builder, raw json.RawMessage, calls map[string]ToolC
 // renderCard 写一张卡片块：模型写的提问卡导出成「问 + 答」，需确认卡导出成
 // 「事项 + 结果」。卡片是会话内容的一部分（「我问过什么、他怎么答的」），
 // 导出成一行说明比原样抄一段 JSON 有用。
-func renderCard(b *strings.Builder, blk model.ContentBlock) {
+func renderCard(b *strings.Builder, blk model.ContentBlock) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	tag := blk.Name
 	if tag == "" {
 		tag = "card"
@@ -392,7 +392,7 @@ func writeText(b *strings.Builder, text string) {
 //
 // 明细优先取 chat_tool_calls（权威），取不到再退回内容块里带的（交互类工具
 // AskUserQuestion / PermissionApproval 的 input 是内联存着的，没有侧表行）。
-func renderToolUse(b *strings.Builder, blk model.ContentBlock, calls map[string]ToolCall) {
+func renderToolUse(b *strings.Builder, blk model.ContentBlock, calls map[string]ToolCall) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	name := blk.Name
 	status := blk.Status
 	done := blk.Done

@@ -262,7 +262,7 @@ const maxUnwrapDepth = 8
 // content is meaningful for user-facing plain text; thinking/tool_use blocks
 // are skipped.
 //
-//nolint:gocognit // recursive JSON unwrap enumerates wrapper shapes by design
+//nolint:gocognit,gocyclo // recursive JSON unwrap enumerates wrapper shapes by design
 func extractTextFromValue(v any, depth int) string {
 	if depth > maxUnwrapDepth {
 		return ""

@@ -350,7 +350,7 @@ type Config struct {
 	// row's own setting decides, and it is ignored for other protocols.
 	//
 	// Empty means chat: that is the wire format every OpenAI-compatible gateway
-	// serves, so a caller that says nothing keeps the behaviour it always had.
+	// serves, so a caller that says nothing keeps the behavior it always had.
 	WireAPI string
 	// BaseURL is the configured base (a bare host, a partial base ending in
 	// /v1, or the full endpoint). It is normalized per protocol.
@@ -399,7 +399,7 @@ var ErrUnsupportedProtocol = errors.New("llm: unsupported protocol")
 
 // usesResponsesAPI reports whether an OpenAI-protocol provider is called on the
 // Responses endpoint. Anything other than "responses" (including empty) means
-// chat completions, so an unstated preference keeps the historical behaviour
+// chat completions, so an unstated preference keeps the historical behavior
 // rather than silently moving a working agent to an endpoint its gateway may
 // not serve.
 func usesResponsesAPI(wireAPI string) bool {

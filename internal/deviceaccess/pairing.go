@@ -15,7 +15,7 @@ var ErrPairingInvalid = errors.New("pairing code is invalid or expired")
 const pairingTTL = 10 * time.Minute
 
 // pairingEntry is one outstanding pairing code. It carries no scope: with
-// networks gone a code is no longer bound to anything — redeeming it authorises
+// networks gone a code is no longer bound to anything — redeeming it authorizes
 // registering one separately deployed connector.
 type pairingEntry struct {
 	expires time.Time

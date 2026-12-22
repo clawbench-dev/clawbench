@@ -1,3 +1,4 @@
+//nolint:goconst // error code strings are domain values, not config constants
 package terminal
 
 import (

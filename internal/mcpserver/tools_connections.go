@@ -54,7 +54,8 @@ func toolsConnections(srv *mcp.Server, gw *Gateway) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args struct {
 		DeviceID string `json:"device_id" jsonschema:"执行扫描的稳定设备 ID"`
 		CIDR     string `json:"cidr,omitempty" jsonschema:"可选网段；空 = 该设备自动选中的网卡网段。必须是该设备网卡所在网段"`
-	}) (*mcp.CallToolResult, any, error) {
+	},
+	) (*mcp.CallToolResult, any, error) {
 		if args.DeviceID == "" {
 			return nil, nil, fmt.Errorf("device_id 必填：先调用 list_devices")
 		}
@@ -73,7 +74,7 @@ func toolsConnections(srv *mcp.Server, gw *Gateway) {
 
 	addTool(srv, &mcp.Tool{
 		Name:        "test_mapping",
-		Description: "Probe the target of ONE existing port mapping, by its local_port (from list_port_mappings). A bridge mapping is probed ON that bridge device (via=device); a local forward mapping is dialled by the server; a local reverse mapping cannot be probed and returns an error. The probe checks TCP reachability only and does not run remote commands.",
+		Description: "Probe the target of ONE existing port mapping, by its local_port (from list_port_mappings). A bridge mapping is probed ON that bridge device (via=device); a local forward mapping is dialed by the server; a local reverse mapping cannot be probed and returns an error. The probe checks TCP reachability only and does not run remote commands.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args testMappingArgs) (*mcp.CallToolResult, any, error) {
 		if args.LocalPort <= 0 {
 			return nil, nil, fmt.Errorf("local_port 必填（从 list_port_mappings 取）")

@@ -1398,7 +1398,7 @@ func TestRefreshAgents_EnsuresTheBuiltinAgentOnAFreshInstall(t *testing.T) {
 
 // A user who deletes the built-in agent gets it back on the next start: that is
 // the documented contract of builtintask.BuiltinAgentID and the pre-split
-// behaviour (the vendor is NoCLI, so the scan always saw it as present). The
+// behavior (the vendor is NoCLI, so the scan always saw it as present). The
 // user's off switch is disabling the agent, not deleting it.
 func TestRefreshAgents_RestoresADeletedBuiltinAgent(t *testing.T) {
 	db := setupTestDBForDiscovery(t)

@@ -2207,7 +2207,6 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 	var args []interface{}
 
 	if projectPath == "" {
-
 		query = `SELECT ` + taskFullColumns + `
 			FROM scheduled_tasks s
 			LEFT JOIN projects p ON p.id = s.project_id

@@ -1,6 +1,9 @@
 package deviceaccess
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestScanGateAllowsOneAtATimeAndIsPerDevice(t *testing.T) {
 	g := NewScanGate(1)
@@ -14,10 +17,10 @@ func TestScanGateAllowsOneAtATimeAndIsPerDevice(t *testing.T) {
 	}
 
 	// Same device or another device: both refused while the slot is taken.
-	if _, err := g.Acquire("dev-a"); err != ErrScanBusy {
+	if _, err := g.Acquire("dev-a"); !errors.Is(err, ErrScanBusy) {
 		t.Fatalf("same device must be refused, got %v", err)
 	}
-	if _, err := g.Acquire("dev-b"); err != ErrScanBusy {
+	if _, err := g.Acquire("dev-b"); !errors.Is(err, ErrScanBusy) {
 		t.Fatalf("global cap must refuse a second device, got %v", err)
 	}
 
@@ -45,11 +48,11 @@ func TestScanGatePerDeviceWithWiderGlobalCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Same device twice is still refused even though the global cap is 2.
-	if _, err := g.Acquire("dev-a"); err != ErrScanBusy {
+	if _, err := g.Acquire("dev-a"); !errors.Is(err, ErrScanBusy) {
 		t.Fatalf("second scan for the same device must be refused, got %v", err)
 	}
 	// A third device hits the global cap.
-	if _, err := g.Acquire("dev-c"); err != ErrScanBusy {
+	if _, err := g.Acquire("dev-c"); !errors.Is(err, ErrScanBusy) {
 		t.Fatalf("global cap must refuse a third device, got %v", err)
 	}
 	ra()

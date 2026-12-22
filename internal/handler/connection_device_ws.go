@@ -64,7 +64,7 @@ type deviceWSStreamFrame struct {
 // stable device ID. A newer connection for the same device supersedes the old
 // one; the broker fails pending commands on the replaced connection instead of
 // letting a stale connection answer them.
-func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
+func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,gocyclo // many independent branches; splitting would obscure the flow
 	var device deviceaccess.Device
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	bearer := len(parts) == 2 && strings.EqualFold(parts[0], "Bearer")

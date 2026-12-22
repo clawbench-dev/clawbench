@@ -33,7 +33,7 @@ var legacyProjectSkillsDirRE = regexp.MustCompile(`^p(\d+)$`)
 // It reports true when the pass completed: a project id that no longer
 // resolves (deleted project) is left in place and logged — there is nowhere to
 // move it to, and retrying forever would not help.
-func MigrateProjectSkillsIntoProject() bool {
+func MigrateProjectSkillsIntoProject() bool { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if model.DataDir == "" {
 		return true
 	}

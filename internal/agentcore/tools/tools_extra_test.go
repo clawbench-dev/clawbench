@@ -1171,3 +1171,15 @@ func mustCompile(t *testing.T, pattern string) *regexp.Regexp {
 	}
 	return re
 }
+
+func TestClipText(t *testing.T) {
+	if got := clipText("  hello  ", 10); got != "hello" {
+		t.Fatalf("short text = %q, want trimmed input", got)
+	}
+	if got := clipText("hello world", 5); got != "hello…" {
+		t.Fatalf("clipped text = %q, want %q", got, "hello…")
+	}
+	if got := clipText("你好世界", 2); got != "你好…" {
+		t.Fatalf("clipped multibyte text = %q, want %q", got, "你好…")
+	}
+}

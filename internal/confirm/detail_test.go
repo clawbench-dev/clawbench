@@ -56,12 +56,12 @@ func TestDescribeMCPToolSwitchesDiffsAgainstCurrentSwitches(t *testing.T) {
 // 名字多于几个时收成「等 N 个」，让差分本身不被弹窗一行的长度截断吃掉。
 func TestDescribeMCPToolSwitchesKeepsLongDiffsReadable(t *testing.T) {
 	cur := map[string]bool{}
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		cur[fmt.Sprintf("tool_%c", 'a'+i)] = true
 	}
 	withToolSwitches(t, cur)
 	enabledNow := make([]string, 0, 4)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		enabledNow = append(enabledNow, fmt.Sprintf("tool_%c", 'a'+i))
 	}
 

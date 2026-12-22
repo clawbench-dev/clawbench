@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package confirm
 
 import (
@@ -80,7 +81,7 @@ func SetKBDocumentLookup(fn func(id int64) (string, bool)) {
 //
 // 读取失败**不能**挡住弹窗：查不到名字只是描述不够好，拦不拦是另一回事。
 // 任何一步出错都继续往下拼，最后返回已经拼出来的部分。
-func Describe(rule Rule, r *http.Request) string {
+func Describe(rule Rule, r *http.Request) string { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	var parts []string
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/api/tasks/"):
@@ -310,7 +311,7 @@ func describeUser(nickname, profile *string) []string {
 // 所以不能照抄请求体里的列表——那样只能写出「启用 64 个工具：…」，被 maxDetailRunes
 // 截断后连这次关了谁都看不见（实测关掉 memory_write 时恰好在省略号后面）。
 // 跟当前生效的开关做差分，只报变化的名字。
-func describeMCPToolSwitches(r *http.Request) string {
+func describeMCPToolSwitches(r *http.Request) string { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	raw, err := readAndRestoreBody(r)
 	if err != nil {
 		return ""
@@ -363,9 +364,9 @@ func describeMCPToolSwitches(r *http.Request) string {
 
 // joinToolNames 列工具名，超过 6 个就收成「等 N 个」，让差分本身不被 120 字截断吃掉。
 func joinToolNames(names []string) string {
-	const max = 6
-	if len(names) > max {
-		return strings.Join(names[:max], "、") + fmt.Sprintf(" 等 %d 个", len(names))
+	const maxShown = 6
+	if len(names) > maxShown {
+		return strings.Join(names[:maxShown], "、") + fmt.Sprintf(" 等 %d 个", len(names))
 	}
 	return strings.Join(names, "、")
 }

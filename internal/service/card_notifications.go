@@ -53,6 +53,7 @@ func DeletePendingCardEvents(sessionID, cardID string) {
 	if err != nil {
 		return
 	}
+	defer func() { _ = rows.Close() }()
 	var ids []string
 	for rows.Next() {
 		var eventID, payload string
@@ -63,7 +64,9 @@ func DeletePendingCardEvents(sessionID, cardID string) {
 			ids = append(ids, eventID)
 		}
 	}
-	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return
+	}
 	for _, id := range ids {
 		_ = DeletePendingEvent(id)
 	}

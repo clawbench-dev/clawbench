@@ -97,8 +97,10 @@ func newProxyToolEnv(t *testing.T, ports []map[string]any) *proxyToolEnv {
 			env.lastPost = body
 			res := env.scanResult
 			if res == nil {
-				res = map[string]any{"subnet": "192.168.1.0/24", "scanned": 254, "truncated": false, "elapsed_ms": 10,
-					"devices": []map[string]any{{"ip": "192.168.1.10", "ports": []map[string]any{{"port": 8080, "protocol": "http"}}}}}
+				res = map[string]any{
+					"subnet": "192.168.1.0/24", "scanned": 254, "truncated": false, "elapsed_ms": 10,
+					"devices": []map[string]any{{"ip": "192.168.1.10", "ports": []map[string]any{{"port": 8080, "protocol": "http"}}}},
+				}
 			}
 			_ = json.NewEncoder(w).Encode(res)
 		default:
@@ -303,14 +305,20 @@ func TestScanLanDevicesRejectsUnknownWhere(t *testing.T) {
 // target_kind（空值归一成 local）、device_id、serial。
 func TestListPortMappingsExposesBridgeAndSerialFields(t *testing.T) {
 	env := newProxyToolEnv(t, []map[string]any{
-		{"port": 22, "localPort": 2222, "host": "192.168.1.10", "name": "nas", "protocol": "ssh",
-			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1", "active": false, "enabled": true},
-		{"port": 0, "localPort": 2323, "host": "", "name": "uart", "protocol": "serial",
+		{
+			"port": 22, "localPort": 2222, "host": "192.168.1.10", "name": "nas", "protocol": "ssh",
+			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1", "active": false, "enabled": true,
+		},
+		{
+			"port": 0, "localPort": 2323, "host": "", "name": "uart", "protocol": "serial",
 			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1",
 			"serial": map[string]any{"port": "/dev/ttyUSB0", "baud": 115200, "dataBits": 8, "parity": "none", "stopBits": 1, "flow": "none"},
-			"active": false, "enabled": true},
-		{"port": 3000, "localPort": 3000, "host": "", "name": "dev", "protocol": "http",
-			"direction": "forward", "active": true, "enabled": true},
+			"active": false, "enabled": true,
+		},
+		{
+			"port": 3000, "localPort": 3000, "host": "", "name": "dev", "protocol": "http",
+			"direction": "forward", "active": true, "enabled": true,
+		},
 	})
 	got, res := callProxyTool(t, env.gw, "list_port_mappings", nil)
 	require.NotNil(t, res)
@@ -410,12 +418,16 @@ func TestAddPortMappingBridgeRequiresDeviceID(t *testing.T) {
 // 信息弄丢：PUT body 必须回传原来的 targetKind / deviceId / serial。
 func TestUpdatePortMappingKeepsBridgeFields(t *testing.T) {
 	env := newProxyToolEnv(t, []map[string]any{
-		{"port": 22, "localPort": 2222, "host": "192.168.1.10", "name": "nas", "protocol": "ssh",
-			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1", "active": false, "enabled": true},
-		{"port": 0, "localPort": 2323, "host": "", "name": "uart", "protocol": "serial",
+		{
+			"port": 22, "localPort": 2222, "host": "192.168.1.10", "name": "nas", "protocol": "ssh",
+			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1", "active": false, "enabled": true,
+		},
+		{
+			"port": 0, "localPort": 2323, "host": "", "name": "uart", "protocol": "serial",
 			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1",
 			"serial": map[string]any{"port": "/dev/ttyUSB0", "baud": 115200, "dataBits": 8, "parity": "none", "stopBits": 1, "flow": "none"},
-			"active": false, "enabled": true},
+			"active": false, "enabled": true,
+		},
 	})
 	_, res := callProxyTool(t, env.gw, "update_port_mapping", map[string]any{"local_port": 2222, "name": "renamed"})
 	require.NotNil(t, res)
@@ -435,12 +447,16 @@ func TestUpdatePortMappingKeepsBridgeFields(t *testing.T) {
 // TestUpdatePortMappingChangesBridgeTarget 钉住能换桥接器或换串口规格。
 func TestUpdatePortMappingChangesBridgeTarget(t *testing.T) {
 	env := newProxyToolEnv(t, []map[string]any{
-		{"port": 22, "localPort": 2222, "host": "192.168.1.10", "name": "nas", "protocol": "ssh",
-			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1", "active": false, "enabled": true},
-		{"port": 0, "localPort": 2323, "host": "", "name": "uart", "protocol": "serial",
+		{
+			"port": 22, "localPort": 2222, "host": "192.168.1.10", "name": "nas", "protocol": "ssh",
+			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1", "active": false, "enabled": true,
+		},
+		{
+			"port": 0, "localPort": 2323, "host": "", "name": "uart", "protocol": "serial",
 			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1",
 			"serial": map[string]any{"port": "/dev/ttyUSB0", "baud": 115200, "dataBits": 8, "parity": "none", "stopBits": 1, "flow": "none"},
-			"active": false, "enabled": true},
+			"active": false, "enabled": true,
+		},
 	})
 	_, res := callProxyTool(t, env.gw, "update_port_mapping", map[string]any{"local_port": 2222, "device_id": "dev-2"})
 	require.NotNil(t, res)

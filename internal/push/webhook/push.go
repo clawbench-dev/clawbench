@@ -91,7 +91,7 @@ func PushMessage(title, body string) bool {
 func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, cardTitle, cardDetail string) bool {
 	var title, body string
 	switch status {
-	case "completed", "cancelled":
+	case "completed", "cancelled": //nolint:goconst // push event status strings are domain values, not config constants
 		if status == "completed" {
 			title = common.T("PushSessionCompleted")
 		} else {

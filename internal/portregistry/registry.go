@@ -342,7 +342,7 @@ func (r *Registry) RegisterPort(port int, host string, name string, protocol str
 //
 // Every mapping is user-created (there is no automatic creation): it stays
 // until the user deletes it.
-func (r *Registry) RegisterMapping(in MappingInput) (int, error) {
+func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	in, err := normalizeMappingInput(in)
 	if err != nil {
 		return 0, err

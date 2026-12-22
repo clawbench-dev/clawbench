@@ -1130,7 +1130,7 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 	if e.cfg.Mode == ModeInteractive {
 		for i := range blocks {
 			b := &blocks[i]
-			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" {
+			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" { //nolint:goconst // card type name, not a config constant
 				e.asked = true
 				break
 			}
@@ -1917,7 +1917,7 @@ func (e *SessionExecutor) flushStreamingLocked(includeThinking bool) {
 
 // injectSessionMetadata populates mode, thinking effort, transport, and model
 // into the response metadata from session-level state.
-func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
+func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	// Metadata may be absent: a backend that reports none leaves responseMetadata
 	// nil, and every field below is a plain assignment into it. Callers therefore
 	// must not be required to synthesize an empty struct, and this function is a

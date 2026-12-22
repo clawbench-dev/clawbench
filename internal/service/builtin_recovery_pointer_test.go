@@ -174,7 +174,7 @@ func TestBuildChatRequest_NoPointerOnCompactCommand(t *testing.T) {
 
 	req := BuildChatRequest("/compact", "sess-compact-pointer", "/proj", builtinBackendID, "rec-7", "", "", "", "/proj", false)
 	if !req.ForceCompact {
-		t.Fatal("a /compact turn must still be recognised as the command")
+		t.Fatal("a /compact turn must still be recognized as the command")
 	}
 	if strings.TrimSpace(req.Prompt) != "/compact" {
 		t.Fatalf("the /compact prompt must be left untouched, got:\n%s", req.Prompt)

@@ -147,7 +147,6 @@ func DisarmCruiseOnRunEnd(sessionID string) {
 	if !GetSessionCruise(sessionID) {
 		return
 	}
-	//nolint:errcheck,gosec // best-effort persistence, same as every other switch write
 	_ = SetSessionCruise(sessionID, false)
 	ApplySessionAutoApprove(sessionID, false)
 }

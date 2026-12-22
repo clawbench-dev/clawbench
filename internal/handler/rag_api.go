@@ -277,7 +277,7 @@ func ServeRAGMessageIndexStatus(w http.ResponseWriter, r *http.Request) {
 //
 // Archived sessions are exportable on purpose: archiving keeps every message,
 // and search still returns those sessions.
-func ServeRAGSessionExport(w http.ResponseWriter, r *http.Request) {
+func ServeRAGSessionExport(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
@@ -345,9 +345,9 @@ func ServeRAGSessionExport(w http.ResponseWriter, r *http.Request) {
 	// 群消息的说话人记在 agent_id 上，解析成成员名字写进消息头。
 	var speakers map[string]string
 	if service.IsGroupSession(sessionID) {
-		byGroup, err := service.GroupMemberSpeakersForGroups([]string{sessionID})
-		if err != nil {
-			slog.Warn("rag: failed to load group speakers for session export", "err", err)
+		byGroup, speakersErr := service.GroupMemberSpeakersForGroups([]string{sessionID})
+		if speakersErr != nil {
+			slog.Warn("rag: failed to load group speakers for session export", "err", speakersErr)
 		} else {
 			speakers = byGroup[sessionID]
 		}
@@ -382,7 +382,7 @@ func ServeRAGSessionExport(w http.ResponseWriter, r *http.Request) {
 		targetDir = sessionProject
 	}
 	dir := filepath.Join(targetDir, ".clawbench", "exports")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err = os.MkdirAll(dir, 0o700); err != nil {
 		writeLocalizedError(w, r, model.Internal(fmt.Errorf("create export dir: %w", err)))
 		return
 	}

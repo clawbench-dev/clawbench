@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -100,7 +101,8 @@ func NewSerialSession(projectPath string, target SerialTarget, cfg TerminalConfi
 		return nil, fmt.Errorf("%w: local_port %d is out of range", ErrSerialRefused, port)
 	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	conn, err := net.DialTimeout("tcp", addr, egressDialTimeout)
+	dialer := net.Dialer{Timeout: egressDialTimeout}
+	conn, err := dialer.DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSerialDeviceOffline, err)
 	}

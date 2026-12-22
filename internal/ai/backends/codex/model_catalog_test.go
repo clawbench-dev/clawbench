@@ -20,8 +20,8 @@ import (
 // still resolve; the provider's own order is what the list shows.
 func TestCatalogForProviderModels_ListsOnlyProviderModels(t *testing.T) {
 	bundled := modelCatalog{Models: []catalogEntry{
-		testCatalogEntry("gpt-6.1-sol", catalogVisibilityListed, 1),
-		testCatalogEntry("gpt-6-astra", catalogVisibilityListed, 2),
+		testCatalogEntry("gpt-6.1-sol", 1),
+		testCatalogEntry("gpt-6-astra", 2),
 	}}
 
 	got, err := catalogForProviderModels(bundled, []string{"gpt-6.1-sol", "gpt-6.3-astra"})

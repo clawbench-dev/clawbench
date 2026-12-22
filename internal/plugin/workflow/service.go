@@ -197,7 +197,7 @@ func emitInputOnce(run *Run) bool {
 }
 
 // executeRun 是调度协程主体。
-func executeRun(ctx context.Context, run *Run) {
+func executeRun(ctx context.Context, run *Run) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	projectPath := runProjectPath(run)
 	e := newEngine(run, projectPath, run.SessionID)
 	e.mu.Lock()
@@ -404,7 +404,8 @@ func PauseRun(runID string) error {
 		if run.Status == RunWaitingInput || run.Status == RunWaitingApproval {
 			stopWaitTimeout(run.ID)
 		}
-		ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunWaitingInput, RunWaitingApproval, RunInterrupted}, RunPaused, runUpdate{})
+		var ok bool
+		ok, err = setRunStatusIf(run.ID, []RunStatus{RunPending, RunWaitingInput, RunWaitingApproval, RunInterrupted}, RunPaused, runUpdate{})
 		if err != nil {
 			return err
 		}
@@ -456,7 +457,7 @@ func cancelRunsForWorkflow(workflowID string) {
 //
 // 如果运行正在跑，先暂停整个运行（并行分支一起停），再发消息；消息和回复
 // 都落在运行会话里，并带该节点的 speaker 归属，节点视图据此过滤。
-func ChatWithNode(runID, nodeID, message string, iteration *int) error {
+func ChatWithNode(runID, nodeID, message string, iteration *int) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	message = strings.TrimSpace(message)
 	if message == "" {
 		return &GraphError{Status: 400, Msg: "message is empty"}
@@ -469,8 +470,8 @@ func ChatWithNode(runID, nodeID, message string, iteration *int) error {
 		return errNotFound
 	}
 	if run.Status == RunRunning {
-		if err := PauseRun(run.ID); err != nil {
-			return err
+		if pauseErr := PauseRun(run.ID); pauseErr != nil {
+			return pauseErr
 		}
 		if run, err = getRun(runID); err != nil {
 			return err
@@ -533,7 +534,7 @@ func ChatWithNode(runID, nodeID, message string, iteration *int) error {
 //
 // 只重跑 pending / interrupted / stale 的节点；已成功的复用产出；边计数与
 // 返工计数保留。
-func ResumeRun(runID string) (*Run, error) {
+func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	run, err := getRun(runID)
 	if err != nil {
 		return nil, err

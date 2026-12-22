@@ -7,9 +7,13 @@ import {
   useWideScreenLayout,
 } from '@/composables/useWideScreenLayout'
 
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
   useI18n: () => ({ t: (key: string) => key }),
-}))
+  }
+})
 
 let wrapper: VueWrapper | null = null
 

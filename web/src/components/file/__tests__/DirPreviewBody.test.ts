@@ -4,14 +4,18 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import DirPreviewBody from '@/components/file/DirPreviewBody.vue'
 
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
   // Interpolate params so assertions can see the resolved count, e.g.
   // t('...count', { n: 2 }) -> '...count 2'.
   useI18n: () => ({
     t: (k: string, params?: Record<string, unknown>) =>
       params ? `${k} ${Object.values(params).join(' ')}` : k,
   }),
-}))
+  }
+})
 
 // Keep the real isThumbable contract (it decides which entries get a thumbnail)
 // but pin the URL shape so assertions do not depend on joinPath internals.

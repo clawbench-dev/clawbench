@@ -2074,16 +2074,6 @@ func TestSessionExecutor_Finalize_AskCardPersistedWithInput(t *testing.T) {
 	}
 }
 
-// setupStreamingMessage creates a streaming assistant message placeholder for testing.
-func setupStreamingMessage(t *testing.T, sessionID string) int64 {
-	t.Helper()
-	msgID, err := AddChatMessage("/test", "test", sessionID, "assistant", `{"blocks":[]}`, nil, true, "")
-	if err != nil {
-		t.Fatalf("failed to create streaming message: %v", err)
-	}
-	return msgID
-}
-
 func TestSessionExecutor_ContentReset(t *testing.T) {
 	// Verify that a content_reset event clears accumulated blocks and
 	// responseMetadata — this is the mechanism that prevents content

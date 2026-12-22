@@ -2,6 +2,7 @@ package deviceaccess
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -76,12 +77,12 @@ func TestBrokerDispatchesOnlyToCurrentSessionAndSupersedesOld(t *testing.T) {
 
 func TestBrokerOfflineAndTimeout(t *testing.T) {
 	b := NewBroker()
-	if _, err := b.Dispatch(context.Background(), "missing", DeviceCommand{Type: "probe"}, time.Second); err != ErrDeviceOffline {
+	if _, err := b.Dispatch(context.Background(), "missing", DeviceCommand{Type: "probe"}, time.Second); !errors.Is(err, ErrDeviceOffline) {
 		t.Fatalf("want ErrDeviceOffline, got %v", err)
 	}
 	blocked := b.Attach("dev-2", 1, func(DeviceCommand) bool { return true })
 	defer b.Detach(blocked)
-	if _, err := b.Dispatch(context.Background(), "dev-2", DeviceCommand{Type: "probe"}, 30*time.Millisecond); err != ErrDispatchTimeout {
+	if _, err := b.Dispatch(context.Background(), "dev-2", DeviceCommand{Type: "probe"}, 30*time.Millisecond); !errors.Is(err, ErrDispatchTimeout) {
 		t.Fatalf("want ErrDispatchTimeout, got %v", err)
 	}
 }
@@ -117,7 +118,7 @@ func TestBrokerCloseWakesWaiters(t *testing.T) {
 
 	select {
 	case err := <-dispatchDone:
-		if err != ErrDeviceOffline {
+		if !errors.Is(err, ErrDeviceOffline) {
 			t.Fatalf("dispatch waiter: want ErrDeviceOffline, got %v", err)
 		}
 	case <-time.After(time.Second):
@@ -125,7 +126,7 @@ func TestBrokerCloseWakesWaiters(t *testing.T) {
 	}
 	select {
 	case err := <-streamDone:
-		if err != ErrDeviceOffline {
+		if !errors.Is(err, ErrDeviceOffline) {
 			t.Fatalf("stream waiter: want ErrDeviceOffline, got %v", err)
 		}
 	case <-time.After(time.Second):

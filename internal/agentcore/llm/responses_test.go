@@ -35,20 +35,20 @@ func (c *resCapture) request() (string, map[string]any) {
 // resServer serves the given SSE frames on any path and records the request.
 func resServer(t *testing.T, frames []string) (*httptest.Server, *resCapture) {
 	t.Helper()
-	cap := &resCapture{}
+	rec := &resCapture{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		cap.mu.Lock()
-		cap.path = r.URL.Path
-		cap.body = raw
-		cap.mu.Unlock()
+		rec.mu.Lock()
+		rec.path = r.URL.Path
+		rec.body = raw
+		rec.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, f := range frames {
 			_, _ = io.WriteString(w, "data: "+f+"\n\n")
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return srv, cap
+	return srv, rec
 }
 
 // resClient builds a responses-protocol client against base.
@@ -67,7 +67,7 @@ func resClient(t *testing.T, base string) Client {
 // TestResponses_StreamsTextAndUsage pins the happy path: the request shape and
 // the parsed stream.
 func TestResponses_StreamsTextAndUsage(t *testing.T) {
-	srv, cap := resServer(t, []string{
+	srv, rec := resServer(t, []string{
 		`{"type":"response.created","response":{"id":"resp_1","model":"m1","status":"in_progress"}}`,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant"}}`,
 		`{"type":"response.output_text.delta","output_index":0,"delta":"Hel"}`,
@@ -120,7 +120,7 @@ func TestResponses_StreamsTextAndUsage(t *testing.T) {
 		t.Fatalf("response identity lost: %+v", usage)
 	}
 
-	path, body := cap.request()
+	path, body := rec.request()
 	if path != "/v1/responses" {
 		t.Fatalf("the wire setting must reach /v1/responses, got %q", path)
 	}
@@ -294,7 +294,7 @@ func TestResponses_ReasoningSummaryAndSignature(t *testing.T) {
 // the reasoning item (with its ciphertext), the assistant text as one message
 // item, the tool call and its result as items of their own.
 func TestResponses_ReplaysConversation(t *testing.T) {
-	srv, cap := resServer(t, []string{
+	srv, rec := resServer(t, []string{
 		`{"type":"response.completed","response":{"id":"resp_5","model":"m1","status":"completed","usage":{"input_tokens":5,"output_tokens":4}}}`,
 	})
 	sig, _ := json.Marshal(resReasoningSignature{ID: "rs_1", Encrypted: "CIPHER"})
@@ -320,7 +320,7 @@ func TestResponses_ReplaysConversation(t *testing.T) {
 	}
 	collectEvents(t, ch)
 
-	_, body := cap.request()
+	_, body := rec.request()
 	input, _ := body["input"].([]any)
 	if len(input) != 6 {
 		t.Fatalf("expected user, reasoning, message, function_call, function_call_output, user; got %d items: %v", len(input), input)
@@ -365,7 +365,7 @@ func TestResponses_ReplaysConversation(t *testing.T) {
 // TestResponses_ReasoningWithoutCiphertextIsNotReplayed pins that a block the
 // API could not decrypt is left out rather than sent back and rejected.
 func TestResponses_ReasoningWithoutCiphertextIsNotReplayed(t *testing.T) {
-	srv, cap := resServer(t, []string{
+	srv, rec := resServer(t, []string{
 		`{"type":"response.completed","response":{"id":"resp_6","model":"m1","status":"completed","usage":{"input_tokens":5,"output_tokens":4}}}`,
 	})
 	sig, _ := json.Marshal(resReasoningSignature{ID: "rs_1"})
@@ -384,7 +384,7 @@ func TestResponses_ReasoningWithoutCiphertextIsNotReplayed(t *testing.T) {
 	}
 	collectEvents(t, ch)
 
-	_, body := cap.request()
+	_, body := rec.request()
 	input, _ := body["input"].([]any)
 	for _, item := range input {
 		if m, _ := item.(map[string]any); m["type"] == "reasoning" {
@@ -540,7 +540,7 @@ func TestResponses_HTTPErrorIsTyped(t *testing.T) {
 // on this protocol too, and that a vision-less model is refused instead of
 // being sent bytes it will reject with an opaque 400.
 func TestResponses_ImagesBecomeInputImageParts(t *testing.T) {
-	srv, cap := resServer(t, []string{
+	srv, rec := resServer(t, []string{
 		`{"type":"response.completed","response":{"id":"resp_9","model":"m1","status":"completed","usage":{"input_tokens":5,"output_tokens":4}}}`,
 	})
 	c, err := New(Config{
@@ -559,7 +559,7 @@ func TestResponses_ImagesBecomeInputImageParts(t *testing.T) {
 	}
 	collectEvents(t, ch)
 
-	_, body := cap.request()
+	_, body := rec.request()
 	input, _ := body["input"].([]any)
 	msg, _ := input[0].(map[string]any)
 	parts, _ := msg["content"].([]any)
@@ -595,7 +595,7 @@ func TestResponses_ImagesBecomeInputImageParts(t *testing.T) {
 
 // TestNew_WireAPIPicksTheEndpoint pins the setting's one effect on the client:
 // "responses" reaches /v1/responses, everything else (including empty) keeps
-// the chat-completions behaviour every existing agent runs on.
+// the chat-completions behavior every existing agent runs on.
 func TestNew_WireAPIPicksTheEndpoint(t *testing.T) {
 	cases := []struct {
 		wireAPI string
@@ -607,7 +607,7 @@ func TestNew_WireAPIPicksTheEndpoint(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run("wire="+tc.wireAPI, func(t *testing.T) {
-			srv, cap := resServer(t, []string{`{"type":"response.completed","response":{"status":"completed"}}`})
+			srv, rec := resServer(t, []string{`{"type":"response.completed","response":{"status":"completed"}}`})
 			c, err := New(Config{
 				Protocol: ProtocolOpenAI, WireAPI: tc.wireAPI,
 				BaseURL: srv.URL + "/v1", Model: "m",
@@ -620,7 +620,7 @@ func TestNew_WireAPIPicksTheEndpoint(t *testing.T) {
 				t.Fatal(err)
 			}
 			collectEvents(t, ch)
-			if path, _ := cap.request(); path != tc.want {
+			if path, _ := rec.request(); path != tc.want {
 				t.Fatalf("wire api %q reached %q, want %q", tc.wireAPI, path, tc.want)
 			}
 		})
@@ -630,7 +630,7 @@ func TestNew_WireAPIPicksTheEndpoint(t *testing.T) {
 // TestResponses_AnthropicIgnoresWireAPI pins that the setting only ever moves
 // an OpenAI-protocol provider: an Anthropic one keeps posting to /v1/messages.
 func TestResponses_AnthropicIgnoresWireAPI(t *testing.T) {
-	srv, cap := resServer(t, []string{
+	srv, rec := resServer(t, []string{
 		`{"type":"message_start","message":{"id":"m","model":"c","usage":{"input_tokens":1,"output_tokens":1}}}`,
 		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}`,
 		`{"type":"message_stop"}`,
@@ -647,7 +647,7 @@ func TestResponses_AnthropicIgnoresWireAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	collectEvents(t, ch)
-	if path, _ := cap.request(); path != "/v1/messages" {
+	if path, _ := rec.request(); path != "/v1/messages" {
 		t.Fatalf("an anthropic provider must keep its own endpoint, got %q", path)
 	}
 }

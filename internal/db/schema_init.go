@@ -2840,7 +2840,7 @@ var retiredColumns = []retiredColumn{
 	{"harnesses", "specialty"},
 	// harnesses.sort_order: the harness list is no longer drag-reorderable
 	// (the default agent created for each harness removes the need to keep
-	// favourites on top). Nothing reads or writes the column any more.
+	// favorites on top). Nothing reads or writes the column any more.
 	{"harnesses", "sort_order"},
 }
 
@@ -4079,7 +4079,7 @@ type mappingTargetKey struct {
 // reverse bridge mapping on forwarded_ports and returns the old service id →
 // local port map. No-op (empty map) when device_services does not exist, which
 // is the case for a fresh database.
-func migrateDeviceServicesToMappings() (map[string]int, error) {
+func migrateDeviceServicesToMappings() (map[string]int, error) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared migration flow
 	servicePorts := map[string]int{}
 	if !sqliteTableExists("device_services") {
 		return servicePorts, nil
@@ -4112,6 +4112,7 @@ func migrateDeviceServicesToMappings() (map[string]int, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read device_services: %w", err)
 	}
+	defer func() { _ = rows.Close() }()
 	type legacyService struct {
 		id             string
 		deviceID, name string
@@ -4123,16 +4124,13 @@ func migrateDeviceServicesToMappings() (map[string]int, error) {
 	for rows.Next() {
 		var s legacyService
 		if err := rows.Scan(&s.id, &s.deviceID, &s.name, &s.protocol, &s.spec, &s.host, &s.port, &s.enabled); err != nil {
-			_ = rows.Close()
 			return nil, fmt.Errorf("scan device_services: %w", err)
 		}
 		services = append(services, s)
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return nil, fmt.Errorf("read device_services: %w", err)
 	}
-	_ = rows.Close()
 
 	// Existing mappings: their local ports are taken, and an identical target
 	// reuses its local port instead of inserting a duplicate row (this also
@@ -4145,11 +4143,11 @@ func migrateDeviceServicesToMappings() (map[string]int, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read forwarded_ports: %w", err)
 	}
+	defer func() { _ = fpRows.Close() }()
 	for fpRows.Next() {
 		var lp int
 		var k mappingTargetKey
 		if err := fpRows.Scan(&lp, &k.targetKind, &k.deviceID, &k.direction, &k.protocol, &k.host, &k.port, &k.serialSpec); err != nil {
-			_ = fpRows.Close()
 			return nil, fmt.Errorf("scan forwarded_ports: %w", err)
 		}
 		usedPorts[lp] = true
@@ -4158,10 +4156,8 @@ func migrateDeviceServicesToMappings() (map[string]int, error) {
 		}
 	}
 	if err := fpRows.Err(); err != nil {
-		_ = fpRows.Close()
 		return nil, fmt.Errorf("read forwarded_ports: %w", err)
 	}
-	_ = fpRows.Close()
 
 	nextPort := 1024
 	allocate := func() (int, error) {
@@ -4294,7 +4290,7 @@ func convertLegacySerialSpec(raw string) string {
 // device_services) and rebuilds the table without the retired column. No-op
 // when ssh_connections does not exist yet (fresh database; its DDL creates the
 // new shape) or already lost via_service_id.
-func migrateSSHConnectionsViaMapping(servicePorts map[string]int) error {
+func migrateSSHConnectionsViaMapping(servicePorts map[string]int) error { //nolint:gocyclo // many independent branches; splitting would obscure the migration flow
 	if !sqliteTableExists("ssh_connections") {
 		return nil
 	}
@@ -4318,6 +4314,7 @@ func migrateSSHConnectionsViaMapping(servicePorts map[string]int) error {
 	if err != nil {
 		return fmt.Errorf("read ssh_connections: %w", err)
 	}
+	defer func() { _ = rows.Close() }()
 	type sshConnectionRow struct {
 		id, via, serviceID string
 		localPort          int
@@ -4326,16 +4323,13 @@ func migrateSSHConnectionsViaMapping(servicePorts map[string]int) error {
 	for rows.Next() {
 		var r sshConnectionRow
 		if err := rows.Scan(&r.id, &r.via, &r.serviceID, &r.localPort); err != nil {
-			_ = rows.Close()
 			return fmt.Errorf("scan ssh_connections: %w", err)
 		}
 		conns = append(conns, r)
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return fmt.Errorf("read ssh_connections: %w", err)
 	}
-	_ = rows.Close()
 
 	for _, r := range conns {
 		if r.serviceID == "" {
@@ -4452,7 +4446,7 @@ func tableColumnNames(table string) map[string]bool {
 	if err != nil {
 		return cols
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err == nil {
