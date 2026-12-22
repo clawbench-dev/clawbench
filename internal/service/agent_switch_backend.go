@@ -137,6 +137,26 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 		return nil, fmt.Errorf("switch agent backend: reset sessions: %w", err)
 	}
 
+	// The harness the agent LEFT: when this was its last user, the "already
+	// asked" flag it carries describes a runtime nobody runs any more — a new
+	// agent created there later must be probed, not skipped.
+	//
+	// Written inside the transaction, in one statement: the caller still holds
+	// the store write lock (defer WriteUnlock), so a helper that goes through
+	// store.WriteExec would deadlock on itself. The NOT EXISTS clause reads the
+	// agents table as this same transaction left it (this agent already points
+	// at the NEW harness).
+	oldHarnessID := agent.HarnessID
+	if oldHarnessID != "" && oldHarnessID != harnessID {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE harnesses SET acp_initialized = 0, updated_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND NOT EXISTS (SELECT 1 FROM agents WHERE harness_id = ?)`,
+			oldHarnessID, oldHarnessID,
+		); err != nil {
+			return nil, fmt.Errorf("switch agent backend: clear old harness probe flag: %w", err)
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("switch agent backend: commit: %w", err)
 	}
@@ -166,6 +186,12 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 		a.PreferredConfigOptions = nil
 		a.PreferredMode = ""
 	})
+
+	// Mirror the cleared probe flag onto the in-memory harness (the row write
+	// happened in the transaction; agents derive their copy from this).
+	if oldHarnessID != "" && oldHarnessID != harnessID && harnessHasNoAgent(oldHarnessID) {
+		model.UpdateHarness(oldHarnessID, func(h *model.Harness) { h.ACPInitialized = false })
+	}
 	slog.Info("agent backend switched", "agent", agent.ID, "from", agent.Backend, "to", backend)
 	return updated, nil
 }
@@ -247,4 +273,15 @@ func retainedProviderID(agent *model.Agent, backend string) *int64 {
 	}
 	slog.Info("switch backend: clearing incompatible provider", "agent", agent.ID, "backend", backend, "provider", *agent.ProviderID)
 	return nil
+}
+
+// harnessHasNoAgent reports whether no agent points at this harness any more
+// (checked against the roster, which is current after the switch's UpdateAgent).
+func harnessHasNoAgent(harnessID string) bool {
+	for _, a := range model.GetAgentList() {
+		if a != nil && a.HarnessID == harnessID {
+			return false
+		}
+	}
+	return true
 }

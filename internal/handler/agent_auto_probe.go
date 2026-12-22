@@ -291,8 +291,10 @@ func harnessHasAnyAgent(harnessID string) bool {
 // One helper because the three belong together: every path that changes which
 // AI the agent runs on needs all of them, and a caller that remembers two out of
 // three leaves a different stale answer behind. `switch-backend` does its own
-// version of this (its row update clears the columns in the same transaction),
-// so this covers the paths that swap the agent program in place.
+// version of this (it re-points the agent at another harness, so nothing on the
+// old one is cleared — the snapshot there describes that harness, and a sibling
+// may still be running on it), so this covers the paths that swap the agent
+// program in place.
 func resetAgentRuntimeState(agentID string) {
 	if agentID == "" {
 		return

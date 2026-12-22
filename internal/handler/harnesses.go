@@ -561,11 +561,12 @@ func serveHarnessRefreshModels(w http.ResponseWriter, r *http.Request) {
 	model.InvalidateDiscoveredModels(h.Vendor)
 	models, reason := model.DiscoverWithDetail(h.Vendor)
 	if len(models) == 0 {
-		if spec := model.FindSpecByBackend(h.Vendor); spec != nil {
-			if err := model.CheckCLIExistsErr(spec.DefaultCmd); err != nil {
-				writeLocalizedErrorf(w, r, http.StatusNotFound, "CLINotFound")
-				return
-			}
+		if spec := model.FindSpecByBackend(h.Vendor); spec != nil && !model.VendorCLIPresent(*spec) {
+			// Same predicate the scan uses (spec.NoCLI || default || alt): a
+			// vendor installed under its alternate binary name must not be
+			// reported as "CLI not found".
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "CLINotFound")
+			return
 		}
 		// Forward the backend's own explanation (which paths it probed) so the
 		// client can tell an unsupported install layout from a transient failure.

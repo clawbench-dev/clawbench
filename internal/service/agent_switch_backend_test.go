@@ -287,3 +287,61 @@ func TestSwitchAgentBackend_ForgetsTheOldBackendsCapabilityRecord(t *testing.T) 
 		AvailableModels: []model.AgentModel{{ID: "gpt-5"}},
 	}), "the new backend's first handshake must be allowed to write")
 }
+
+// The harness the agent LEFT keeps an "already asked" flag. When that agent was
+// its last user the flag describes a runtime nobody runs any more, so it is
+// cleared in the same transaction: a new agent created there later must be
+// probed, not skipped. A sibling still on it keeps the flag.
+func TestSwitchAgentBackend_ClearsTheOldHarnessProbeFlagOnlyWhenNobodyIsLeft(t *testing.T) {
+	db := setupDB(t)
+	_, err := db.Exec(dbschema.HarnessesDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(dbschema.AgentDDL)
+	require.NoError(t, err)
+
+	_, err = db.Exec(`
+		INSERT INTO harnesses (id, vendor, name, acp_command, acp_initialized, detected)
+		VALUES ('solo-h', 'claude', 'Solo', 'claude --acp', 1, 1),
+		       ('shared-h', 'kimi', 'Shared', 'kimi --acp', 1, 1),
+		       ('target-h', 'codex', 'Target', 'codex --acp', 0, 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES
+		('solo', 'Solo', 'solo-h'), ('mover', 'Mover', 'shared-h'), ('stays', 'Stays', 'shared-h')`)
+	require.NoError(t, err)
+
+	// The harnesses must be in memory too: agent.Backend is derived from them.
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	t.Cleanup(func() { model.ReplaceHarnesses(map[string]*model.Harness{}, nil) })
+
+	// All three at once: installTestAgent replaces the whole roster.
+	oldList := model.GetAgentList()
+	oldMap := make(map[string]*model.Agent, len(oldList))
+	for _, a := range oldList {
+		oldMap[a.ID] = a
+	}
+	solo := &model.Agent{ID: "solo", Name: "Solo", HarnessID: "solo-h"}
+	mover := &model.Agent{ID: "mover", Name: "Mover", HarnessID: "shared-h"}
+	stays := &model.Agent{ID: "stays", Name: "Stays", HarnessID: "shared-h"}
+	model.ReplaceAgents(
+		map[string]*model.Agent{"solo": solo, "mover": mover, "stays": stays},
+		[]*model.Agent{solo, mover, stays},
+	)
+	t.Cleanup(func() { model.ReplaceAgents(oldMap, oldList) })
+
+	// The last user of its harness: the flag goes.
+	_, err = service.SwitchAgentBackend(context.Background(), service.SwitchBackendInput{
+		AgentID: "solo", HarnessID: "target-h",
+	})
+	require.NoError(t, err)
+	var flag int
+	require.NoError(t, db.QueryRow("SELECT acp_initialized FROM harnesses WHERE id = 'solo-h'").Scan(&flag))
+	assert.Equal(t, 0, flag, "nobody runs there any more")
+
+	// One of two users: the sibling has been asked already, the flag stays.
+	_, err = service.SwitchAgentBackend(context.Background(), service.SwitchBackendInput{
+		AgentID: "mover", HarnessID: "target-h",
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.QueryRow("SELECT acp_initialized FROM harnesses WHERE id = 'shared-h'").Scan(&flag))
+	assert.Equal(t, 1, flag, "a sibling still runs on that harness")
+}

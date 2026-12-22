@@ -399,3 +399,32 @@ func TestDuplicateAgentCopiesSkillAllow(t *testing.T) {
 		}
 	}
 }
+
+// The "already asked" flag lives on the harness row and every agent on it
+// shares the answer, so clearing it for ONE agent must be skipped while another
+// still runs there: that sibling has been asked already, and flipping the flag
+// under it sends it through the automatic probe again.
+func TestClearAgentACPInitialized_KeepsTheFlagWhileASiblingRuns(t *testing.T) {
+	db := setupDB(t)
+
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, acp_initialized)
+		VALUES ('shared', 'kimi', 'Shared', 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES
+		('gone', 'Gone', 'shared'), ('stays', 'Stays', 'shared')`)
+	require.NoError(t, err)
+
+	require.NoError(t, ClearAgentACPInitialized("gone"))
+
+	var flag int
+	require.NoError(t, db.QueryRow("SELECT acp_initialized FROM harnesses WHERE id = 'shared'").Scan(&flag))
+	assert.Equal(t, 1, flag, "a sibling still runs on this harness")
+
+	// Once that sibling is gone (the real delete path removes the row first),
+	// the LAST agent clears the flag.
+	_, err = db.Exec("DELETE FROM agents WHERE id = 'gone'")
+	require.NoError(t, err)
+	require.NoError(t, ClearAgentACPInitialized("stays"))
+	require.NoError(t, db.QueryRow("SELECT acp_initialized FROM harnesses WHERE id = 'shared'").Scan(&flag))
+	assert.Equal(t, 0, flag, "nobody is left — the next agent created here must be probed")
+}

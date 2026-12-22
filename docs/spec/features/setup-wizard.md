@@ -8,7 +8,7 @@
 
 - **触发条件**：用户首次访问（`localStorage 'clawbench_welcome_dismissed'` 未设置）或通过 `clawbench-show-welcome` 自定义事件触发（`web/src/components/settings/SettingsCategory.vue`）
 - **关闭机制**：用户点击关闭后写入 `STORAGE_KEY`，之后不再显示
-- **数据源**：实时拉取 `GET /api/backends`（全部注册后端规格）和 `GET /api/agents`（已注册 Agent）
+- **数据源**：实时拉取 `GET /api/backends`（全部注册后端规格）和 `GET /api/harnesses`（这台机器上的 Harness 实例：`detected` 决定卡片是不是「已扫描到」，`agentCount`/`defaultAgentId` 决定点进去是「打开对话」还是「一键创建智能体」）
 
 ## 流程图
 
@@ -94,13 +94,13 @@ ACP 智能体的模型、思考档位、模式、斜杠命令都由它自己在�
 
 - **触发条件**：`POST /api/ai/sessions`（以及项目无会话时的隐式创建）创建一个 **ACP 且能力快照为空**的智能体的会话。
 - **动作**：后台跑 `ai.ProbeACPState`——与手动刷新完全同一条路径（临时开会话、采集、删除），写回注册表后广播 `agents_updated`，前端 `loadAgents` 重新拉取即填充。
-- **判据同源**：用 `AgentCapability.HasData()` 判断「什么都没报过」，与 GET /api/agents 决定是否展示 catalog 兜底是同一个谓词，两边不会打架。
+- **判据同源**：用 `agent.ACPInitialized || ai.HasConfirmedACPModels(agent.ID)` 判断「已经问过了」。**刻意不用 `AgentCapability.HasData()`**——它把模式 / 思考档位 / 斜杠命令也算进去，一个只报了那些、从不报模型的后端会因此停止被探测，却仍然算「没有确认过模型」，正是让聊天界面一直空转的那个缺口。
 - **不阻塞、不打扰**：响应先返回；失败静默记日志。探测会真起一个进程，未登录/无网络/冷启动慢都是常见失败，而第一条消息本来就会握手补齐——为一件用户没主动要求、也做不了什么的事弹错误框是错的。
 - **按智能体单飞去重**：连续创建三个会话不会为同一个智能体起三个进程。
 
 ### 设计要点
 
-- **WelcomeOverlay 不是向导**：当前没有"分步创建 Agent"流程——Agent 创建走 `WelcomeOverlay`（检测/一键安装）→ 自动发现的链路
+- **WelcomeOverlay 不是向导**：这一页负责「装一个 Harness → （一键）创建一个智能体 → 进对话」，不在这里放 3 步表单（3 步向导在设置 → 智能体 → 创建智能体）；见下面「Agent 创建时机」
 - **接口边界**：安装命令直接包含在 `GET /api/backends` 的返回值中；`GET /api/agents` 的每个 agent 也带 `installCmd`（同一个 `backendInstallCmd` 实现，两处不会漂移），供设置页的「安装」按钮使用。以下 setup 端点不存在：
   - `GET /api/setup/status`
   - `POST /api/setup/models`
