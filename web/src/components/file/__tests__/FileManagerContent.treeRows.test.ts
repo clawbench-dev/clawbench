@@ -219,9 +219,34 @@ describe('FileManagerContent — archive row in tree view', () => {
   // context menu's `entryByPath` lookup finds nothing there. The archive flags
   // have to come from the tree node too, or 解压 never appears in tree mode.
   const TREE_WITH_ARCHIVE = [
-    { name: 'bundle.zip', type: 'dir', archive: true, modified: MODIFIED },
+    { name: 'bundle.zip', type: 'file', archive: true, size: 2048, modified: MODIFIED },
     { name: 'README.md', type: 'file', size: 10, modified: MODIFIED },
   ]
+
+  it('shows the size of an archive row in tree view, like any other file', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url)
+      if (u.startsWith('/api/dir/tree?')) {
+        return { ok: true, json: async () => ({ items: TREE_WITH_ARCHIVE, count: 2, truncated: false }) }
+      }
+      if (u.startsWith('/api/dir?')) {
+        return { ok: true, json: async () => ({ items: TREE_WITH_ARCHIVE }) }
+      }
+      return { ok: true, json: async () => ({ files: [] }) }
+    }))
+    mocks.mockLocalConfig.fileView = 'tree'
+    const wrapper = mountContent()
+    await flushPromises()
+
+    const meta = wrapper.find('.file-tree .ft-leaf[data-path="bundle.zip"] .file-meta')
+    expect(meta.exists()).toBe(true)
+    expect(meta.text()).toContain('2.0 K')
+    expect(meta.text()).toContain('·')
+    // The archive is a file leaf, not an expandable directory node.
+    expect(wrapper.find('.file-tree .ftv-dir-row[data-path="bundle.zip"]').exists()).toBe(false)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
 
   it('offers 解压 when right-clicking an archive row in tree mode', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => {
@@ -240,7 +265,7 @@ describe('FileManagerContent — archive row in tree view', () => {
 
     // Right-click on the row's NAME: only the icon and the name are the
     // entry's hit zone (the rest of the row is background, like Explorer).
-    const rowName = wrapper.find('.file-tree .ftv-dir-row[data-path="bundle.zip"] .ftdr-dir-name')
+    const rowName = wrapper.find('.file-tree .ft-leaf[data-path="bundle.zip"] .file-name')
     expect(rowName.exists()).toBe(true)
     await rowName.trigger('contextmenu')
     await flushPromises()

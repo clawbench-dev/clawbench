@@ -2889,6 +2889,10 @@ export default {
       close: '关闭预览',
       count: '{n} 项',
     },
+    archiveInfo: {
+      openContents: '查看压缩包内容',
+      entryCount: '共 {n} 个文件',
+    },
     archivePreview: {
       empty: '压缩包是空的',
       loadFailed: '压缩包加载失败',

@@ -25,10 +25,12 @@ export interface LazyTreeNode {
   /** Last-modified timestamp, same shape the flat listing shows. Directories
    *  carry it too so a tree row can state when the folder changed. */
   modified?: string
-  /** A zip/tar/rar/7z listed as a browsable directory. Carried on the NODE,
-   *  not on `file`, because an archive is listed as a directory (so `file` is
-   *  unset) — and the context menu needs it to offer 解压. */
+  /** A zip/tar/rar/7z container. Kept on the NODE as well as `file` so the
+   *  context menu can offer 解压 for an archive row in tree mode. */
   archive?: boolean
+  /** Size in bytes, mirrored from `file.size` for nodes that carry their
+   *  metadata on the node. */
+  size?: number
   /** An entry inside an archive, not a file on disk. On the node for the same
    *  reason: it hides the mutating menu actions. */
   virtual?: boolean
@@ -135,6 +137,7 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
         loading: false,
         modified: it.modified,
         archive: it.archive,
+        size: it.size,
         virtual: it.virtual,
         file: isDir ? undefined : { path, size: it.size, type: it.type, modified: it.modified, archive: it.archive, virtual: it.virtual },
       })
@@ -213,6 +216,7 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
         loading: false,
         modified: it.modified,
         archive: it.archive,
+        size: it.size,
         virtual: it.virtual,
         file: isDir ? undefined : { path, size: it.size, type: it.type, modified: it.modified, archive: it.archive, virtual: it.virtual },
       })

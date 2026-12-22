@@ -2873,6 +2873,10 @@ export default {
       close: 'Close preview',
       count: '{n} items',
     },
+    archiveInfo: {
+      openContents: 'View archive contents',
+      entryCount: '{n} files',
+    },
     archivePreview: {
       empty: 'This archive is empty',
       loadFailed: 'Failed to load archive',

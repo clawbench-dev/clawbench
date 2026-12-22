@@ -40,13 +40,13 @@ describe('FileManagerContent — archive entries', () => {
   it('shows the extract action only for archive rows and extracts via the API', async () => {
     const wrapper = mountContent({
       entries: [
-        { name: 'bundle.zip', type: 'dir', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 },
+        { name: 'bundle.zip', type: 'file', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 },
         { name: 'plain.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 10 },
       ],
     })
     mocks.mockApiPost.mockResolvedValue({ ok: true, dest: 'bundle', name: 'bundle', files: 2, bytes: 10 })
     wrapper.vm.ctxMenu.visible = true
-    wrapper.vm.ctxMenu.entry = { type: 'dir', name: 'bundle.zip', path: 'bundle.zip', archive: true }
+    wrapper.vm.ctxMenu.entry = { type: 'file', name: 'bundle.zip', path: 'bundle.zip', archive: true }
     await nextTick()
     const extract = wrapper.find('[data-menu-item="extract"]')
     expect(extract.exists()).toBe(true)
@@ -89,17 +89,20 @@ describe('FileManagerContent — archive entries', () => {
     expect(labels.some(t => t.includes('重命名') || t.includes('删除'))).toBe(false)
   })
 
-  it('opens a double-clicked archive row like a directory', async () => {
+  it('opens a double-clicked archive row as a file (shows the archive itself)', async () => {
     mocks.mockIsTouchPrimary.value = false
     const wrapper = mountContent({
-      entries: [{ name: 'bundle.zip', type: 'dir', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 }],
+      entries: [{ name: 'bundle.zip', type: 'file', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 }],
     })
     const row = wrapper.find('.file-item')
-    expect(row.attributes('data-action')).toBe('dir')
+    expect(row.attributes('data-action')).toBe('file')
     await row.trigger('dblclick')
     await nextTick()
-    expect(wrapper.emitted('navigateDir')).toBeTruthy()
-    expect(wrapper.emitted('navigateDir')![0][0]).toBe('bundle.zip')
+    // Entering the archive's contents is an explicit action inside the viewer,
+    // not what opening the archive does.
+    expect(wrapper.emitted('navigateDir')).toBeFalsy()
+    expect(wrapper.emitted('selectFile')).toBeTruthy()
+    expect(wrapper.emitted('selectFile')![0][0]).toBe('bundle.zip')
   })
 })
 
@@ -3217,11 +3220,11 @@ describe('FileManagerContent — archive row right-click', () => {
   it('offers 解压 when right-clicking an archive row', async () => {
     const wrapper = mountContent({
       entries: [
-        { name: 'bundle.zip', type: 'dir', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 },
+        { name: 'bundle.zip', type: 'file', archive: true, modified: '2025-01-01T00:00:00Z', size: 12 },
         { name: 'plain.ts', type: 'file', modified: '2025-01-01T00:00:00Z', size: 10 },
       ],
     })
-    const archiveRow = wrapper.find('.file-item.dir-item .file-name')
+    const archiveRow = wrapper.find('.file-item:not(.dir-item) .file-name')
     await archiveRow.trigger('contextmenu')
     await nextTick()
 

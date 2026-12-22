@@ -3475,7 +3475,9 @@ function formatDate(modified) {
 /** Secondary text shown next to an entry — mirrors the directory listing for
  * both browse and search entries so results look identical to regular rows. */
 function metaText(entry) {
-    if (entry.type === 'dir') return formatDate(entry.modified)
+    // An archive is a file on disk (it carries a real size) — show it like any
+    // other file; only a plain directory shows the date alone.
+    if (entry.type === 'dir' && !entry.archive) return formatDate(entry.modified)
     if (entry.size != null) return `${formatFileSize(entry.size)} · ${formatDate(entry.modified)}`
     return formatDate(entry.modified)
 }
@@ -3483,7 +3485,7 @@ function metaText(entry) {
 /** Same right-hand text as a list row, for a tree leaf node. Search results
  *  carry their metadata on `file`; lazily loaded nodes keep it on the node. */
 function treeMetaText(node) {
-    const size = node.file?.size
+    const size = node.file?.size ?? node.size
     const date = formatDate(node.modified || node.file?.modified)
     if (size == null) return date
     return date ? `${formatFileSize(size)} · ${date}` : formatFileSize(size)

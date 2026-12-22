@@ -1307,7 +1307,7 @@ func buildDirEntries(parentDir string, entries []os.DirEntry, within func(absPat
 				if filex.ArchiveFormat(name) != "" {
 					items = append(items, DirEntry{
 						Name:    name,
-						Type:    "dir",
+						Type:    "file",
 						Archive: true,
 						Ignored: isIgnored(ign, parentDir, name, false),
 					})
@@ -1336,9 +1336,13 @@ func buildDirEntries(parentDir string, entries []os.DirEntry, within func(absPat
 			})
 		} else {
 			if filex.ArchiveFormat(name) != "" {
+				// Listed as a FILE that carries the archive flag: it is a file on
+				// disk (size, download, rename/delete all apply). Browsing its
+				// contents is an explicit action from the archive's info view,
+				// not what opening it does.
 				items = append(items, DirEntry{
 					Name:     name,
-					Type:     "dir",
+					Type:     "file",
 					Modified: info.ModTime().Format(time.RFC3339),
 					Size:     info.Size(),
 					Archive:  true,

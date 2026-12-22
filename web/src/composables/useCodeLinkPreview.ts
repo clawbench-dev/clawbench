@@ -680,8 +680,8 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
       return
     }
 
-    // Archives are read by ArchivePreviewBody itself (list + per-entry fetch),
-    // so there is no JSON file content to slice.
+    // Archives render their own info body (listing fetch is its own), so
+    // there is no JSON file content to slice.
     if (isArchiveView.value) {
       resetHeldContent()
       status.value = 'ready'

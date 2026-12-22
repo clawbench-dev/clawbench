@@ -50,6 +50,20 @@ describe('FileManagerContent — rendering', () => {
     expect(fileItems.length).toBe(2)
   })
 
+  it('shows the size of an archive row in list view, like any other file', () => {
+    const entries = [
+      { name: 'bundle.zip', type: 'file', archive: true, size: 2048, modified: '2025-01-01T00:00:00Z' },
+      { name: 'src', type: 'dir', modified: '2025-01-01T00:00:00Z' },
+    ]
+    const wrapper = mountContent({ entries })
+    const metaOf = (name: string) =>
+      wrapper.findAll('.file-item').find(r => r.find('.file-name').text() === name)!.find('.file-meta').text()
+    expect(metaOf('bundle.zip')).toContain('2.0 K')
+    expect(metaOf('bundle.zip')).toContain('·')
+    // A plain directory still shows only the modified date, never a size.
+    expect(metaOf('src')).not.toContain('·')
+  })
+
   it('shows empty state when entries is empty', () => {
     const wrapper = mountContent({ entries: [] })
     expect(wrapper.find('.empty-state').exists()).toBe(true)

@@ -6646,6 +6646,12 @@ paths:
                     type: string
                   format:
                     type: string
+                  size:
+                    type: integer
+                    description: 压缩包文件本身的大小（字节）
+                  modified:
+                    type: string
+                    description: 压缩包文件本身的修改时间（RFC3339）
                   truncated:
                     type: boolean
                   entries:

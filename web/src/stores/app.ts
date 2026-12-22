@@ -131,6 +131,8 @@ interface CurrentFile {
     isExcalidraw?: boolean
     isDrawio?: boolean
     isArchive?: boolean
+    /** Last-modified timestamp from the listing, when known. */
+    modified?: string
     isBinary?: boolean
     tooLarge?: boolean
     truncated?: boolean
@@ -523,7 +525,10 @@ async function selectFile(path: string, isImageFile = false, isAudioFile = false
     }
     if (getFileType(path).isArchive) {
         const fileName = baseName(path)
-        state.currentFile = { name: fileName, path, content: null, isArchive: true }
+        // Carry the listing's size/mtime so the archive's own info view has
+        // them immediately (same lookup the tooLarge branch does).
+        const info = state.dirEntries.find(e => e.name === fileName && (state.currentDir || '') === dirName(path))
+        state.currentFile = { name: fileName, path, content: null, isArchive: true, size: info?.size, modified: info?.modified }
         saveOpenFile(); return true
     }
     // .excalidraw files need their JSON content (the scene), so they go

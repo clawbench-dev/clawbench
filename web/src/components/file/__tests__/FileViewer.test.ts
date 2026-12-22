@@ -319,10 +319,10 @@ const stubs = {
   MilkdownEditor: milkdownEditorStub,
   TablePreviewBody: tablePreviewStub,
   OpenApiPreview: openApiPreviewStub,
-  ArchivePreviewBody: {
-    name: 'ArchivePreviewBody',
-    props: ['path'],
-    template: '<div class="archive-preview-stub" />',
+  ArchiveInfoBody: {
+    name: 'ArchiveInfoBody',
+    props: ['path', 'name', 'size', 'modified'],
+    template: '<div class="archive-info-stub" />',
   },
   DiffDrawer: true,
   TocDock: {
@@ -359,9 +359,9 @@ describe('FileViewer', () => {
     expect(wrapper.find('.file-viewer').exists()).toBe(true)
   })
 
-  it('renders the archive browser for archive files', () => {
+  it('renders the archive info body for archive files', () => {
     const wrapper = mountViewer({ file: { name: 'bundle.zip', path: 'bundle.zip', content: null, isArchive: true } })
-    expect(wrapper.find('.archive-preview-stub').exists()).toBe(true)
+    expect(wrapper.find('.archive-info-stub').exists()).toBe(true)
   })
 
   it('renders error bubble when file has error', () => {

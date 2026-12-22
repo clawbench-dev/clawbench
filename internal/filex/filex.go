@@ -109,8 +109,9 @@ type DirEntry struct {
 	// sitting under an excluded directory). It is advisory only: ignored entries
 	// stay listed and fully operable, the UI just dims them.
 	Ignored bool `json:"ignored,omitempty"`
-	// Archive marks a file that is actually an archive container; it is listed
-	// as a directory (Type "dir") so the file manager can browse into it.
+	// Archive marks a file that is an archive container (zip/rar/7z/tar…). Its
+	// Type stays "file": opening it shows the archive itself, and browsing its
+	// contents is an explicit action from that view.
 	Archive bool `json:"archive,omitempty"`
 	// Virtual marks an entry that lives inside an archive, not on disk.
 	Virtual bool `json:"virtual,omitempty"`
