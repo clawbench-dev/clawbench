@@ -179,4 +179,22 @@ describe('FileTreeView — shared tree skeleton for the file manager', () => {
     expect(wrapper.emitted('expansion-change')?.at(-1)).toEqual([false])
     wrapper.unmount()
   })
+
+  it('sorts archive directory nodes by node.size alongside file leaves when sortField is size', async () => {
+    const nodes = [
+      { path: 'docs', name: 'docs', isDir: true, children: [], loaded: false, loading: false },
+      { path: 'big.zip', name: 'big.zip', isDir: true, archive: true, size: 4096, children: [], loaded: false, loading: false },
+      { path: 'small.zip', name: 'small.zip', isDir: true, archive: true, size: 512, children: [], loaded: false, loading: false },
+      { path: 'large.txt', name: 'large.txt', isDir: false, size: 2048, children: [], loaded: true, loading: false, file: { path: 'large.txt', size: 2048 } },
+      { path: 'tiny.txt', name: 'tiny.txt', isDir: false, size: 64, children: [], loaded: true, loading: false, file: { path: 'tiny.txt', size: 64 } },
+    ]
+    const wrapper = mountTree({ nodes, sortField: 'size', sortDir: 'asc' })
+    expect(wrapper.findAll('.file-tree-dir-row').map(r => r.text())).toEqual(['docs', 'small.zip', 'big.zip'])
+    expect(wrapper.findAll('.test-leaf').map(l => l.text())).toEqual(['tiny.txt', 'large.txt'])
+
+    await wrapper.setProps({ sortDir: 'desc' })
+    expect(wrapper.findAll('.file-tree-dir-row').map(r => r.text())).toEqual(['big.zip', 'small.zip', 'docs'])
+    expect(wrapper.findAll('.test-leaf').map(l => l.text())).toEqual(['large.txt', 'tiny.txt'])
+    wrapper.unmount()
+  })
 })
