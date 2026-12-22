@@ -44,6 +44,18 @@
             <span class="settings-harnesses-index__usage">
               {{ t('settings.items.harnessAgentCount', { count: h.agentCount ?? 0 }) }}
             </span>
+            <!-- 装/重装厂商 CLI：参数是厂商 id（与实例无关）。扫不到 CLI 的实例
+                 按钮是「安装」，扫到的实例是「重装/升级」——装坏了也在这里修。 -->
+            <button
+              v-if="installableBackendFor(h.vendor)"
+              class="fbtn settings-harnesses-index__install-btn"
+              type="button"
+              :data-install-harness="h.id"
+              :title="h.detected ? t('settings.items.agentReinstallHint') : undefined"
+              @click.stop="startInstall(installableBackendFor(h.vendor)!)"
+            >
+              {{ h.detected ? t('settings.items.agentReinstall') : t('settings.items.agentInstall') }}
+            </button>
             <button
               class="fbtn settings-harnesses-index__create-agent"
               type="button"
@@ -62,7 +74,9 @@
       </div>
     </SettingsCard>
 
-    <!-- 可安装的厂商：装的是厂商 CLI，参数是厂商 id（与 Harness 实例无关）。 -->
+    <!-- 可安装的厂商：只列「连 Harness 行都还没有」的厂商（新机器上这里是唯一
+         的安装入口）。已经有行的厂商在上面的实例列表里——扫不到 CLI 的显示
+         「安装」，扫到的显示「重装/升级」，不再在这里重复一遍。 -->
     <SettingsCard
       v-if="!catalogLoading && installableBackends.length > 0"
       :title="installableTitle"
@@ -81,7 +95,11 @@
           <span class="settings-harnesses-index__name">{{ backend.name }}</span>
           <span class="settings-harnesses-index__vendor">{{ backend.specialty }}</span>
         </div>
-        <button class="fbtn settings-harnesses-index__install-btn" type="button" @click="startInstall(backend)">
+        <button
+          class="fbtn settings-harnesses-index__install-btn"
+          type="button"
+          @click="startInstall(backend)"
+        >
           {{ t('settings.items.agentInstall') }}
         </button>
       </div>
@@ -262,12 +280,18 @@ function vendorName(vendor: string): string {
 
 const listTitle = computed(() => `${t('settings.items.harnessListTitle')} · ${harnesses.value.length}`)
 
-/** Vendors with no harness yet: the "installable" card lists those, so an
- *  installed vendor does not keep offering to install itself. */
+/** Vendors that already have a harness row: they are not repeated in the
+ *  installable card — their install/reinstall button lives on the row itself. */
 const installedVendors = computed(() => new Set(harnesses.value.map(h => h.vendor)))
 const installableBackends = computed(() =>
   catalogBackends.value.filter(b => !!b.install_cmd && !installedVendors.value.has(b.id)),
 )
+/** The catalogue entry for a row's vendor when it has an install command, so
+ *  the row can offer install / reinstall; undefined for custom-acp rows. */
+function installableBackendFor(vendor: string): BackendInfo | undefined {
+  const b = catalogBackends.value.find(x => x.id === vendor)
+  return b && b.install_cmd ? b : undefined
+}
 const installableTitle = computed(() =>
   `${t('settings.items.agentInstallable')} · ${installableBackends.value.length}`,
 )

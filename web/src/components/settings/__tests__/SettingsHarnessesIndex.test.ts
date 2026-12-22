@@ -30,6 +30,8 @@ const i18n = createI18n({
           harnessAddFailed: '添加失败',
           harnessDragHandle: '拖动排序',
           agentInstall: '安装',
+          agentReinstall: '重装/升级',
+          agentReinstallHint: '重装或升级已安装的 CLI',
           agentInstallable: '可安装',
           agentInstallHint: '安装命令在运行 ClawBench 的服务器上运行',
           agentRescanning: '扫描中...',
@@ -93,6 +95,7 @@ vi.mock('lucide-vue-next', () => ({
   GripVertical: { name: 'GripVertical', template: '<span class="icon-grip" />' },
   Plus: { name: 'Plus', template: '<span class="icon-plus" />' },
   RefreshCw: { name: 'RefreshCw', template: '<span class="icon-refresh" />' },
+  X: { name: 'X', template: '<span class="icon-x" />' },
 }))
 
 vi.mock('@/components/common/AgentIcon.vue', () => ({
@@ -253,10 +256,11 @@ describe('SettingsHarnessesIndex', () => {
     expect(wrapper.text()).toContain('Invalid ACP command')
   })
 
-  it('offers an install card only for vendors with no harness yet', () => {
+  it('lists only vendors without a harness row in the install card', () => {
     mockCatalog.value = [
       { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
       { id: 'kimi', name: 'Kimi', specialty: 'Chat', default_cmd: 'kimi', install_cmd: 'npm i -g kimi' },
+      { id: 'builtin', name: 'ClawBench Agent', specialty: '', default_cmd: '' },
     ]
     mockHarnesses.value = [
       { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
@@ -264,7 +268,59 @@ describe('SettingsHarnessesIndex', () => {
     const wrapper = mountIndex()
 
     const installRows = wrapper.findAll('.settings-harnesses-index__install-row')
-    expect(installRows).toHaveLength(1)
-    expect(installRows[0].attributes('data-backend')).toBe('kimi')
+    expect(installRows.map(r => r.attributes('data-backend'))).toEqual(['kimi'])
+    expect(installRows[0].find('.settings-harnesses-index__install-btn').text()).toBe('安装')
+  })
+
+  it('hides the install card once every installable vendor has a harness row', () => {
+    mockCatalog.value = [
+      { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
+    ]
+    mockHarnesses.value = [
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+    ]
+    const wrapper = mountIndex()
+
+    expect(wrapper.findAll('.settings-harnesses-index__install-row')).toHaveLength(0)
+  })
+
+  it('labels a detected row reinstall and an undetected row install', () => {
+    mockCatalog.value = [
+      { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
+      { id: 'kimi', name: 'Kimi', specialty: 'Chat', default_cmd: 'kimi', install_cmd: 'npm i -g kimi' },
+    ]
+    mockHarnesses.value = [
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0, sortOrder: 0 },
+      { id: 'kimi', vendor: 'kimi', name: 'Kimi', detected: false, agentCount: 0, sortOrder: 1 },
+    ]
+    const wrapper = mountIndex()
+
+    expect(wrapper.find('[data-install-harness="claude"]').text()).toBe('重装/升级')
+    expect(wrapper.find('[data-install-harness="kimi"]').text()).toBe('安装')
+  })
+
+  it('offers no install button on a hand-added custom-acp row', () => {
+    mockCatalog.value = [
+      { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
+    ]
+    mockHarnesses.value = [
+      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0, sortOrder: 0 },
+    ]
+    const wrapper = mountIndex()
+
+    expect(wrapper.find('[data-install-harness="custom-acp-1"]').exists()).toBe(false)
+  })
+
+  it('opens the install dialog from a row install button', async () => {
+    mockCatalog.value = [
+      { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
+    ]
+    mockHarnesses.value = [
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0, sortOrder: 0 },
+    ]
+    const wrapper = mountIndex()
+
+    await wrapper.find('[data-install-harness="claude"]').trigger('click')
+    expect(wrapper.find('.mock-install-dialog').attributes('data-backend')).toBe('claude')
   })
 })
