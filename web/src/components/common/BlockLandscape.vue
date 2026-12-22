@@ -93,6 +93,7 @@ const NAV_TARGET_SELECTOR = [
   '.chat-commit-hash',
   '.chat-commit-open-btn',
   '.chat-worktree-btn',
+  '.chat-branch-name',
 ].join(',')
 
 const { t } = useI18n()
@@ -205,7 +206,7 @@ function elementAtPath(root: Element, path: number[]): Element | null {
  * Any live element with the same identity navigates to the same destination, so
  * picking the first one is safe.
  */
-const FORWARD_IDENTITY_ATTRS = ['data-file-path', 'data-commit-sha', 'data-worktree-path', 'data-url', 'href']
+const FORWARD_IDENTITY_ATTRS = ['data-file-path', 'data-commit-sha', 'data-worktree-path', 'data-branch-name', 'data-url', 'href']
 
 function findLiveCounterpart(el: Element): Element | null {
   for (const attr of FORWARD_IDENTITY_ATTRS) {

@@ -3821,6 +3821,7 @@ export default {
       readOnly: '只读查看 · 工作区仍在 {branch}',
       backTo: '回到 {branch}',
       switchHint: '查看其他分支的历史（不会切换工作区）',
+      chipTitle: '在项目历史里查看分支 {branch}',
       current: '当前',
       manage: '管理分支 / 工作树…',
       fileActionsDisabled: '这是其他分支的版本，工作区里没有这份文件',

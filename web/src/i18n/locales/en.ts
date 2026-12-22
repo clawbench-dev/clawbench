@@ -3809,6 +3809,7 @@ export default {
       readOnly: 'Read-only view · workspace still on {branch}',
       backTo: 'Back to {branch}',
       switchHint: 'View another branch’s history (does not switch the workspace)',
+      chipTitle: 'View branch {branch} in project history',
       current: 'Current',
       manage: 'Manage branches / worktrees…',
       fileActionsDisabled: 'This version belongs to another branch and is not in the workspace',

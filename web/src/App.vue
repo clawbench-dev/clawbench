@@ -961,6 +961,8 @@ import { removeRecentFile, useRecentFiles } from './composables/useRecentFiles'
 import { initLocalLinkGuard } from './composables/useLocalLinkGuard'
 import { installDragClickGuard } from './utils/dragClickGuard'
 import { installInertPathClick } from './utils/inertPathClick'
+import { installBranchChipClick, openBranchInHistory } from './utils/branchChipClick'
+import { warmBranchCache } from './composables/useBranchAnnotation.ts'
 import { useLocalhostUrlClickHandler } from './composables/useLocalhostAnnotation'
 import { installExternalLinkClick } from './utils/externalLinkClick'
 import { closeInertPathPicker } from './composables/useInertPathPicker'
@@ -5303,9 +5305,12 @@ function playQuoteEmitAnimation(e?: Event) {
 // The forge badge is scoped to the project's bound repository, so it must be
 // re-derived when the project changes — otherwise the previous project's count
 // would linger over a panel showing a different repository.
-watch(() => store.state.projectRoot, () => {
+watch(() => store.state.projectRoot, (root) => {
     void refreshForgeUnread()
     void refreshForgePlatform()
+    // Branch-name chips are decided while rendering, and rendering is sync —
+    // the branch list has to be in hand before the first message paints.
+    if (root) void warmBranchCache(root)
 })
 
 onMounted(async () => {
@@ -5731,6 +5736,8 @@ function handleCtrlG(e: KeyboardEvent) {
      // stopImmediatePropagation, so a same-node listener still runs). Ordering
      // is asserted by inertPathClickWiring.test.ts.
      stopInertPathClick = installInertPathClick()
+     // Branch-name chips: opens 项目历史 on that branch (read-only view).
+     stopBranchChipClick = installBranchChipClick((branch) => openBranchInHistory(branch, switchTab))
      // External links are rendered as spans (see markedConfig.link), so a tap
      // has to be handled here. Independent of the two layers above — it keys on
      // a class, not on preventDefault — but registered after them so a drag
@@ -5752,6 +5759,7 @@ function handleCtrlG(e: KeyboardEvent) {
 let stopLocalLinkGuard: (() => void) | null = null
 let stopDragClickGuard: (() => void) | null = null
 let stopInertPathClick: (() => void) | null = null
+let stopBranchChipClick: (() => void) | null = null
 let stopExternalLinkClick: (() => void) | null = null
 
 onUnmounted(() => {
@@ -5761,6 +5769,8 @@ onUnmounted(() => {
     stopDragClickGuard = null
     stopInertPathClick?.()
     stopInertPathClick = null
+    stopBranchChipClick?.()
+    stopBranchChipClick = null
     stopExternalLinkClick?.()
     stopExternalLinkClick = null
     activeLineScrollCancel?.()

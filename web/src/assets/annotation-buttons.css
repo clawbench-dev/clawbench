@@ -256,6 +256,25 @@ a.chat-file-path-inert:hover,
   }
 }
 
+/* ── Branch name annotation ──
+
+   A string identical to one of the project's local branches. Styled like the
+   commit-hash chip (accent tinted toward the surrounding text, monospace)
+   because both open 项目历史 — the difference is commit vs. branch, and the
+   title says which branch it is. */
+.chat-branch-name {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+  color: color-mix(in srgb, var(--accent-color) 30%, currentColor);
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background var(--duration-fast) ease;
+}
+
+.chat-branch-name:hover {
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+}
+
 /* ── Commit open button ── */
 
 .chat-commit-open-btn {

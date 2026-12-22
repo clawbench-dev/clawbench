@@ -11,7 +11,7 @@
  * This module runs the same five annotators over the tool's own HTML. Order is
  * the pipeline's, and it is load-bearing:
  *
- *   bare URL → worktree → file path → commit hash → localhost
+ *   bare URL → worktree → file path → commit hash → localhost → branch name
  *
  * Bare URLs must come first or the file-path annotator reads the tail of
  * `github.com/foo/bar` as a local path; worktree before file paths or a
@@ -31,6 +31,7 @@ import { annotateWorktreePathsIn } from '@/composables/useWorktreeAnnotation.ts'
 import { annotateFilePathsIn } from '@/composables/useFilePathAnnotation.ts'
 import { annotateCommitHashesIn } from '@/composables/useCommitHashAnnotation.ts'
 import { annotateLocalhostUrlsIn } from '@/composables/useLocalhostAnnotation.ts'
+import { annotateBranchNamesIn } from '@/composables/useBranchAnnotation.ts'
 import { store } from '@/stores/app.ts'
 
 export interface ToolHtmlAnnotation {
@@ -59,13 +60,16 @@ export function annotateToolHtml(html: string): ToolHtmlAnnotation {
   const detectedPaths = annotateFilePathsIn(doc, { projectRoot, homeDir })
   const detectedSHAs = annotateCommitHashesIn(doc)
   const localhostAnnotated = annotateLocalhostUrlsIn(doc)
+  // Branch names last: a chip already claimed as a path/commit keeps its
+  // meaning (see useBranchAnnotation).
+  const branch = annotateBranchNamesIn(doc, { projectRoot })
 
   // Serializing the parsed document normalizes attribute escaping (a `&quot;`
   // in text becomes a literal `"`), so returning it unconditionally would
   // rewrite fragments that had nothing to annotate. Renderers produce that
   // escaping deliberately, and their tests pin it — so hand back the ORIGINAL
   // string whenever this pass changed nothing.
-  const changed = urlsAnnotated || worktree.applied || localhostAnnotated
+  const changed = urlsAnnotated || worktree.applied || localhostAnnotated || branch.applied
     || detectedPaths.length > 0 || detectedSHAs.length > 0
   if (!changed) return { html, detectedPaths: [], detectedSHAs: [] }
 

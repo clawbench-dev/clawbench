@@ -9,6 +9,7 @@ import { annotateMediaBlocksIn } from '@/utils/mediaBlockFactory.ts'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout.ts'
 import { annotateFilePathsIn } from '@/composables/useFilePathAnnotation.ts'
 import { annotateCommitHashesIn } from '@/composables/useCommitHashAnnotation.ts'
+import { annotateBranchNamesIn } from '@/composables/useBranchAnnotation.ts'
 import { annotateWorktreePathsIn } from '@/composables/useWorktreeAnnotation.ts'
 import { annotateLocalhostUrlsIn } from '@/composables/useLocalhostAnnotation.ts'
 import { annotateBareUrlsIn } from '@/composables/useUrlAnnotation.ts'
@@ -288,7 +289,7 @@ function stripMathPlaceholders(html: string, mathEntries: MathEntry[]): string {
 const DOMPURIFY_ADD_TAGS = ['math', 'button']
 // `columnalign` / `columnspacing` come from KaTeX's MathML matrix and cases
 // output; without them the columns lose alignment.
-const DOMPURIFY_ADD_ATTR = ['data-action', 'aria-label', 'title', 'data-file-path', 'data-fallback-path', 'data-line-start', 'data-line-end', 'data-line-ranges', 'data-commit-sha', 'data-worktree-path', 'data-url', 'data-port', 'data-protocol', 'data-path', 'data-table-idx', 'data-row-idx', 'data-href', 'columnalign', 'columnspacing']
+const DOMPURIFY_ADD_ATTR = ['data-action', 'aria-label', 'title', 'data-file-path', 'data-fallback-path', 'data-line-start', 'data-line-end', 'data-line-ranges', 'data-commit-sha', 'data-worktree-path', 'data-branch-name', 'data-url', 'data-port', 'data-protocol', 'data-path', 'data-table-idx', 'data-row-idx', 'data-href', 'columnalign', 'columnspacing']
 // Attributes whose values are never URLs. The URI policy would otherwise strip
 // them: SVG `d` is path geometry, the two MathML ones are table layout.
 const DOMPURIFY_ADD_URI_SAFE_ATTR = ['d', 'columnalign', 'columnspacing']
@@ -467,6 +468,12 @@ export function renderMarkdown(
 
         const shas = annotateCommitHashesIn(annotateDoc)
         detectedSHAs = shas
+
+        // Branch names LAST of the reference annotators: a chip already claimed
+        // by the path/commit pass keeps its meaning, and a path chip whose text
+        // is a branch name is only handed over to the branch layer by
+        // verifyFilePaths once the path turns out not to exist.
+        annotateBranchNamesIn(annotateDoc, { projectRoot })
 
         annotateLocalhostUrlsIn(annotateDoc)
 
