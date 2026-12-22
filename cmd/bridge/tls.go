@@ -18,7 +18,7 @@ import (
 )
 
 // errFingerprintMismatch means the server presented a certificate whose
-// SHA-256 fingerprint differs from the pinned one. The connector refuses to
+// SHA-256 fingerprint differs from the pinned one. The bridge refuses to
 // continue: a changed certificate is either a rotation the user must re-approve
 // or an interception attempt.
 var errFingerprintMismatch = errors.New("server certificate fingerprint does not match the pinned fingerprint")

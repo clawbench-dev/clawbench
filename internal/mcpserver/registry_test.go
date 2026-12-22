@@ -69,10 +69,12 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 84（41 个原有工具 + 20 个 browser_* + 2 个记忆工具 +
-	// 5 个知识库写工具 + 7 个端口映射工具 + 8 个网络/设备/服务工具 + 1 个 skill_write；
+	// 业务工具数量固定为 79（41 个原有工具 + 20 个 browser_* + 2 个记忆工具 +
+	// 5 个知识库写工具 + 7 个端口映射工具 + 3 个桥接器/映射探测工具 + 1 个 skill_write；
 	// 不含已删除的 ping 验证工具、list_skills 与 read_user_guide —— 后者现在是出厂技能）。
-	require.Len(t, registered, 84)
+	// 端口映射与「设备服务」已合并：网络、服务两层的 5 个工具退场，设备服务
+	// 的登记/修改/删除就是建/改/删一条桥接器映射（端口映射那 7 个工具）。
+	require.Len(t, registered, 79)
 }
 
 func TestCatalogShape(t *testing.T) {
@@ -155,8 +157,7 @@ func TestCatalogGroupMembership(t *testing.T) {
 		GroupProfile: {"get_user_profile", "update_user_profile"},
 		GroupSecret:  {"secret_http", "secret_list", "secret_request", "secret_run"},
 		GroupDevice: {
-			"delete_device_service", "list_device_services", "list_devices", "list_networks",
-			"register_device_service", "scan_device_network", "test_device_service", "update_device_service",
+			"list_devices", "scan_device_network", "test_mapping",
 		},
 		GroupProxy: {
 			"add_port_mapping", "delete_port_mapping", "list_port_mappings", "scan_lan_devices",

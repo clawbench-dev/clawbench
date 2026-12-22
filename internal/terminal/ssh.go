@@ -58,16 +58,11 @@ type SSHTarget struct {
 	// nil.
 	SeenHostKey func(fingerprint string)
 
-	// Via is the connection-manager device id to dial THROUGH (design §10-1).
-	// Empty means the server dials the target itself (the P1/P2 path). When
-	// set, the bytes come from that device's byte stream instead of a local
-	// TCP connection — the target is on a network the server cannot reach.
-	//
-	// ViaServiceID is the REGISTERED service on that device (device_services
-	// row) whose endpoint the device is allowed to dial. The device is never
-	// given a raw host:port, so this is mandatory whenever Via is set (§10-3).
-	Via          string
-	ViaServiceID string
+	// ViaMappingLocalPort selects a port mapping as the exit. 0 means the
+	// server dials the target directly. Non-zero means the bytes come from
+	// 127.0.0.1:<that port> — the loopback listener the mapping/bridge owns,
+	// which relays to a target the server itself cannot reach.
+	ViaMappingLocalPort int
 }
 
 // Error codes the frontend maps to its own copy. They are stable strings, not
@@ -81,15 +76,17 @@ const (
 	ErrCodeSSHHostKeyChange = "ssh_host_key_changed"
 	ErrCodeSSHSessionEnded  = "ssh_session_ended"
 	ErrCodeSSHSessionFailed = "ssh_session_failed"
-	// ErrCodeSSHEgressOffline: the device chosen as the exit is not connected.
-	// Reported instead of silently falling back to a direct dial (design §10-4:
-	// the user picked that device, so only that device is tried).
+	// ErrCodeSSHEgressOffline: the mapping's loopback listener refused the
+	// connection (the mapping is disabled, or the bridge behind it is offline).
+	// Reported instead of silently falling back to a direct dial: the user
+	// picked that exit, so only that exit is tried.
 	ErrCodeSSHEgressOffline = "ssh_egress_offline"
-	// ErrCodeSSHEgressRefused: the device could not dial the registered service
-	// endpoint (target down, wrong port, or the device refused).
+	// ErrCodeSSHEgressRefused: the exit could not carry the connection (the
+	// mapping behind it refused to dial the target).
 	ErrCodeSSHEgressRefused = "ssh_egress_refused"
-	// ErrCodeSSHEgressUnsupported: the device cannot carry byte streams
-	// (no tcp_stream capability).
+	// ErrCodeSSHEgressUnsupported: the exit cannot carry byte streams.
+	// Kept so an older UI/dialog that maps the code still has a sentence; the
+	// mapping path itself never produces it.
 	ErrCodeSSHEgressUnsupported = "ssh_egress_unsupported"
 )
 
@@ -149,7 +146,7 @@ func TestSSHTarget(target SSHTarget) (errCode string, seenHostKey string, err er
 	// Always report the fingerprint, so the caller can show "last seen" vs
 	// "seen now" for a mismatch.
 	cfg.SeenHostKey = func(fp string) { seenHostKey = fp }
-	shell, dialErr := sshclient.Dial(cfg)
+	shell, dialErr := dialSSH(target, cfg)
 	if dialErr != nil {
 		return classifySSHError(dialErr), seenHostKey, dialErr
 	}
@@ -166,7 +163,7 @@ func ProbeHostKey(target SSHTarget) (fingerprint string, errCode string, err err
 	// Bypass the TOFU check on purpose: this call is what reads the NEW key.
 	cfg.HostKeyCallback = nil
 	cfg.SeenHostKey = func(fp string) { fingerprint = fp }
-	shell, dialErr := sshclient.Dial(cfg)
+	shell, dialErr := dialSSH(target, cfg)
 	if dialErr != nil {
 		// Same classification as a real connect: an unreachable host must read
 		// "cannot reach" here too, not a generic handshake failure.

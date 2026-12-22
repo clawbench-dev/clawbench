@@ -1,8 +1,8 @@
 <template>
-  <!-- Open a serial port on a device as a terminal tab (design §5 A: a serial
-       port is shown raw in an ordinary terminal tab). The dialog lists the
-       serial services the user registered, grouped by device; picking one posts
-       to /api/terminal/serial/connect and opens a tab for the returned session. -->
+  <!-- Open a serial mapping as a terminal tab (design §5 A: a serial port is
+       shown raw in an ordinary terminal tab). The dialog lists the `serial`
+       mappings from /api/proxy/ports; picking one posts `{ local_port }` to
+       /api/terminal/serial/connect and opens a tab for the returned session. -->
   <ModalDialog :open="open" :title="t('terminal.serialDialogTitle')" @close="close">
     <template #header>
       <span class="modal-header-icon">
@@ -13,14 +13,14 @@
 
     <div class="ssh-connect-form">
       <div v-if="loading" class="ssh-hint">{{ t('terminal.serialLoading') }}</div>
-      <div v-else-if="items.length === 0" class="ssh-hint">{{ t('terminal.serialNone') }}</div>
+      <div v-else-if="items.length === 0" class="ssh-hint" data-role="serial-none">{{ t('terminal.serialNone') }}</div>
       <template v-else>
         <div class="form-group">
-          <label class="form-label" for="serial-service">{{ t('terminal.serialPick') }}</label>
-          <select id="serial-service" v-model="selected" class="form-input" data-role="serial-service">
+          <label class="form-label" for="serial-mapping">{{ t('terminal.serialPick') }}</label>
+          <select id="serial-mapping" v-model="selected" class="form-input" data-role="serial-mapping">
             <option value="">{{ t('terminal.serialPickNone') }}</option>
-            <option v-for="s in items" :key="s.serviceId" :value="s.serviceId">
-              {{ s.deviceName }} — {{ s.name }}{{ s.target ? ' (' + s.target + ')' : '' }}
+            <option v-for="m in items" :key="m.localPort" :value="m.localPort">
+              {{ m.name }} (127.0.0.1:{{ m.localPort }}){{ m.target ? ' — ' + m.target : '' }}
             </option>
           </select>
         </div>
@@ -60,46 +60,48 @@ const emit = defineEmits<{
       id: string
       name: string
       target: string
-      deviceId: string
-      serviceId: string
+      mappingLocalPort: number
     }
   }]
 }>()
 
 const { t } = useI18n()
 
-interface SerialServiceOption {
-  deviceId: string
-  deviceName: string
-  serviceId: string
+interface SerialMappingOption {
+  localPort: number
   name: string
   target?: string
 }
 
-interface DeviceItem {
-  id: string
-  name: string
-  capabilities?: string[]
-  online?: boolean
-}
-interface ServiceItem {
-  id: string
-  name: string
-  protocol: string
-  target?: string
+interface ForwardedPortRow {
+  localPort: number
+  name?: string
+  protocol?: string
   enabled?: boolean
+  serial?: { port?: string; usb?: { vid?: number; pid?: number }; baud?: number; dataBits?: number; parity?: string; stopBits?: number }
 }
 
-const items = ref<SerialServiceOption[]>([])
+const items = ref<SerialMappingOption[]>([])
 const loading = ref(false)
 const busy = ref(false)
-const selected = ref('')
+const selected = ref<number | string>('')
 const errorText = ref('')
 
 const SERIAL_ERROR_KEYS: Record<string, string> = {
   serial_device_offline: 'terminal.serialDeviceOffline',
+  device_offline: 'terminal.serialDeviceOffline',
   serial_unsupported: 'terminal.serialUnsupported',
   serial_refused: 'terminal.serialRefused',
+  serial_busy: 'terminal.serialBusy',
+}
+
+function serialTarget(row: ForwardedPortRow): string | undefined {
+  const s = row.serial
+  if (!s) return undefined
+  const path = s.port || (s.usb ? `usb:${s.usb.vid ?? '?'}:${s.usb.pid ?? '?'}` : '')
+  if (!path) return undefined
+  const parity = String(s.parity || 'none')[0].toUpperCase()
+  return `${path} · ${s.baud ?? 115200} ${s.dataBits ?? 8}${parity}${s.stopBits ?? 1}`
 }
 
 async function load() {
@@ -107,25 +109,12 @@ async function load() {
   errorText.value = ''
   items.value = []
   try {
-    const res = await apiGet<{ devices: DeviceItem[] }>('/api/connections/devices')
-    const devices = (res.devices ?? []).filter((d) => (d.capabilities ?? []).includes('serial'))
-    const out: SerialServiceOption[] = []
-    for (const d of devices) {
-      try {
-        const svc = await apiGet<{ services: ServiceItem[] }>(
-          `/api/connections/services?device_id=${encodeURIComponent(d.id)}`,
-        )
-        for (const s of svc.services ?? []) {
-          if (s.protocol !== 'serial' || s.enabled === false) continue
-          out.push({ deviceId: d.id, deviceName: d.name, serviceId: s.id, name: s.name, target: s.target })
-        }
-      } catch (e) {
-        appLog.w('SerialConnectDialog', 'loading services failed', e)
-      }
-    }
-    items.value = out
+    const res = await apiGet<{ ports: ForwardedPortRow[] }>('/api/proxy/ports')
+    items.value = (res.ports ?? [])
+      .filter((p) => p.protocol === 'serial' && p.enabled !== false)
+      .map((p) => ({ localPort: p.localPort, name: p.name || `#${p.localPort}`, target: serialTarget(p) }))
   } catch (e) {
-    appLog.w('SerialConnectDialog', 'loading devices failed', e)
+    appLog.w('SerialConnectDialog', 'loading serial mappings failed', e)
   } finally {
     loading.value = false
   }
@@ -150,15 +139,16 @@ function close() {
 }
 
 async function submit() {
-  if (busy.value || !selected.value) return
-  const pick = items.value.find((i) => i.serviceId === selected.value)
+  if (busy.value || selected.value === '') return
+  const localPort = Number(selected.value)
+  const pick = items.value.find((i) => i.localPort === localPort)
   if (!pick) return
   busy.value = true
   errorText.value = ''
   try {
     const res = await apiPost<{ ok: boolean; sessionId?: string; errcode?: string; error?: string }>(
       '/api/terminal/serial/connect',
-      { device_id: pick.deviceId, service_id: pick.serviceId },
+      { local_port: localPort },
     )
     if (!res.ok || !res.sessionId) {
       const key = SERIAL_ERROR_KEYS[res.errcode ?? ''] || 'terminal.serialRefused'
@@ -170,11 +160,10 @@ async function submit() {
       title: pick.name || t('terminal.serialDialogTitle'),
       recent: {
         kind: 'serial',
-        id: pick.deviceId + ':' + pick.serviceId,
+        id: String(pick.localPort),
         name: pick.name,
-        target: pick.target ? `${pick.deviceName} · ${pick.target}` : pick.deviceName,
-        deviceId: pick.deviceId,
-        serviceId: pick.serviceId,
+        target: pick.target ? `127.0.0.1:${pick.localPort} · ${pick.target}` : `127.0.0.1:${pick.localPort}`,
+        mappingLocalPort: pick.localPort,
       },
     })
   } catch (e) {

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// fakeDeviceSocket captures the frames the connector sends so a test can assert
+// fakeDeviceSocket captures the frames the bridge sends so a test can assert
 // on stream_ready / stream_data without a websocket.
 type fakeDeviceSocket struct {
 	mu     sync.Mutex
@@ -35,9 +35,9 @@ func (f *fakeDeviceSocket) of(typ string) []streamFrame {
 	return out
 }
 
-// TestConnectorStreamDialsAndPumps: a stream_open makes the connector dial the
+// TestBridgeStreamDialsAndPumps: a stream_open makes the bridge dial the
 // endpoint, answer stream_ready, and relay bytes both ways.
-func TestConnectorStreamDialsAndPumps(t *testing.T) {
+func TestBridgeStreamDialsAndPumps(t *testing.T) {
 	// A local TCP echo server stands in for the registered SSH service.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -75,7 +75,7 @@ func TestConnectorStreamDialsAndPumps(t *testing.T) {
 		Type: "stream_open", StreamID: "s1", ServiceID: "svc", Host: "127.0.0.1", Port: port,
 	})
 
-	// The connector answers stream_ready ok=true.
+	// The bridge answers stream_ready ok=true.
 	deadline := time.Now().Add(2 * time.Second)
 	for len(sock.of("stream_ready")) == 0 {
 		if time.Now().After(deadline) {
@@ -104,9 +104,9 @@ func TestConnectorStreamDialsAndPumps(t *testing.T) {
 	st.drop("s1")
 }
 
-// TestConnectorStreamRejectsInvalidTarget: an open naming no host or a bad port
+// TestBridgeStreamRejectsInvalidTarget: an open naming no host or a bad port
 // answers ready ok=false rather than dialing something odd.
-func TestConnectorStreamRejectsInvalidTarget(t *testing.T) {
+func TestBridgeStreamRejectsInvalidTarget(t *testing.T) {
 	for _, f := range []streamFrame{
 		{Type: "stream_open", StreamID: "a", Host: "", Port: 22},
 		{Type: "stream_open", StreamID: "b", Host: "127.0.0.1", Port: 0},
@@ -123,9 +123,9 @@ func TestConnectorStreamRejectsInvalidTarget(t *testing.T) {
 	}
 }
 
-// TestConnectorStreamRefusedDialReportsNotOK: dialing a closed port answers
+// TestBridgeStreamRefusedDialReportsNotOK: dialing a closed port answers
 // ready ok=false.
-func TestConnectorStreamRefusedDialReportsNotOK(t *testing.T) {
+func TestBridgeStreamRefusedDialReportsNotOK(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -148,9 +148,9 @@ func TestConnectorStreamRefusedDialReportsNotOK(t *testing.T) {
 	}
 }
 
-// TestConnectorStreamCloseDropsTheStream: a stream_close from the server closes
+// TestBridgeStreamCloseDropsTheStream: a stream_close from the server closes
 // the dialed socket and forgets the stream; a later data frame is ignored.
-func TestConnectorStreamCloseDropsTheStream(t *testing.T) {
+func TestBridgeStreamCloseDropsTheStream(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

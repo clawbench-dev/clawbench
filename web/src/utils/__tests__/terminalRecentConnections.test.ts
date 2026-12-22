@@ -13,13 +13,12 @@ const ssh = (id: string, name = 'dev') => ({
   target: `dev@${id}:22`,
 })
 
-const serial = (deviceId: string, serviceId: string) => ({
+const serial = (localPort: number) => ({
   kind: 'serial' as const,
-  id: `${deviceId}:${serviceId}`,
+  id: String(localPort),
   name: 'uart0',
-  target: '手机 · /dev/ttyUSB0',
-  deviceId,
-  serviceId,
+  target: '127.0.0.1:' + localPort,
+  mappingLocalPort: localPort,
 })
 
 describe('terminalRecentConnections', () => {
@@ -47,7 +46,7 @@ describe('terminalRecentConnections', () => {
   })
 
   it('keeps SSH and serial entries with the same id apart (kind is part of the key)', () => {
-    rememberRecentConnection({ ...ssh('same'), kind: 'serial', deviceId: 'd', serviceId: 's' })
+    rememberRecentConnection({ ...ssh('same'), kind: 'serial', mappingLocalPort: 3000 })
     rememberRecentConnection(ssh('same'))
     expect(readRecentConnections()).toHaveLength(2)
   })
@@ -65,7 +64,7 @@ describe('terminalRecentConnections', () => {
     localStorage.setItem('clawbench-terminal-recent-connections', JSON.stringify([
       { kind: 'ssh', id: 'ok', name: 'n', target: 't', ts: 1 },
       { kind: 'ssh' }, // missing fields
-      { kind: 'serial', id: 'x', name: 'n', target: 't', ts: 1 }, // serial without device/service
+      { kind: 'serial', id: 'x', name: 'n', target: 't', ts: 1 }, // serial without a mapping local port
       'garbage',
     ]))
     expect(readRecentConnections().map((r) => r.id)).toEqual(['ok'])
@@ -76,9 +75,9 @@ describe('terminalRecentConnections', () => {
     expect(readRecentConnections()).toEqual([])
   })
 
-  it('remembers serial device/service ids so a reconnect can address the service', () => {
-    rememberRecentConnection(serial('dev-1', 'svc-2'))
+  it('remembers the serial mapping local port so a reconnect can address it', () => {
+    rememberRecentConnection(serial(18080))
     const [r] = readRecentConnections()
-    expect(r).toMatchObject({ kind: 'serial', deviceId: 'dev-1', serviceId: 'svc-2' })
+    expect(r).toMatchObject({ kind: 'serial', mappingLocalPort: 18080 })
   })
 })

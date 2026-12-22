@@ -84,15 +84,18 @@ sequenceDiagram
   所以「打开当前目录」隐藏、拖放上传禁用（都靠本机 `/proc` 探测）；命令历史不记 SSH 的输入
   （判断不了远端前台是不是 shell）。**只有登录用户能建/连**，不提供任何 MCP 工具（AI 不能拨任意地址）。
 - **服务器列表（一键连接所有已保存连接）**：终端页签栏「+」右侧有一个服务器按钮（`data-action="conn-list"`），
-  弹出 `ConnectionListMenu`：上半是已保存的 SSH 连接（`/api/ssh-connections`），下半是各设备上登记的串口服务
-  （`/api/connections/devices` 里带 `serial` 能力、`/api/connections/services` 里 `protocol=serial` 且启用的），
+  弹出 `ConnectionListMenu`：上半是已保存的 SSH 连接（`/api/ssh-connections`），下半是已启用的串口映射
+  （`/api/proxy/ports` 里 `protocol=serial` 且启用的条目，显示 `127.0.0.1:<localPort>` 与串口目标），
   点一条就 `POST /api/terminal/ssh/connect`（`{connection_id}`）或 `POST /api/terminal/serial/connect`
-  （`{device_id, service_id}`）并开一个标签；底部是「新建 SSH 连接 / 打开串口 / 管理 SSH 连接…」。
+  （`{local_port}`）并开一个标签；底部是「新建 SSH 连接 / 打开串口 / 管理 SSH 连接…」。
   **「管理 SSH 连接…」从「+」菜单挪到了这里**（「+」菜单只剩本地终端 / SSH 连接… / 串口…）。
 - **空状态有最近连接和快捷操作**：没有标签时除「创建会话」外，还显示「最近的连接」（本机 localStorage
   `clawbench-terminal-recent-connections`，按设备记 SSH + 串口的最近成功连接，最多 6 条，点一下重连；
-  串口记录带 `deviceId`/`serviceId` 才能重连）和四个快捷按钮（新建 SSH / 打开串口 / 管理 SSH 连接 / 本地终端）。
+  串口记录带 `mappingLocalPort` 才能重连）和四个快捷按钮（新建 SSH / 打开串口 / 管理 SSH 连接 / 本地终端）。
   连接对话框和连接管理抽屉挂在页签 `v-else` 之外，空状态才能打开它们。
+- **串口标签**：选一条已启用的串口映射（服务端在 `127.0.0.1:<local_port>` 监听并直推桥接器的串口），
+  `POST /api/terminal/serial/connect` 只收 `{local_port}`，返回 `sessionId` 后接
+  `/api/terminal/ws?session=<id>&kind=serial`；映射停用/桥接器离线/串口被占用时通过错误码或错误行报回。
 - **SSH 连接保存与主机指纹 TOFU**：设置 → 功能 →「SSH 连接」一页管理（新建 / 编辑 / 测试 / 删除 /
   从 `~/.ssh/config` 导入）；终端面板的 SSH 对话框顶部有「已保存的连接」列表，选一条直接连。
   记录在 `ssh_connections` 表（**安装实例全局、无 `project_id`**），凭据加密存 `secretstore`
@@ -103,6 +106,8 @@ sequenceDiagram
   Port / User / IdentityFile（跳过 `Host *` 通配块、忽略 ProxyJump / ProxyCommand / 端口转发），
   用户勾选后才导入，同名跳过不覆盖；`CLAWBENCH_SSH_CONFIG` 可覆盖配置文件路径。
   `identity_file` 限定在服务端 `~/.ssh` 目录下（不能读任意路径）。
+  **经桥接器出口**：保存的连接可选一条已启用的桥接器映射作出口（`via_mapping_local_port`，0 = 直连），
+  连接时拨 `127.0.0.1:<该端口>`，而不是直接连目标地址；非桥接器或已停用的映射会被拒绝。
 
 ### 设计要点
 

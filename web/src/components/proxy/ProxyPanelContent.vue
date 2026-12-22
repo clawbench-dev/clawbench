@@ -16,12 +16,9 @@
         :loading="refreshing"
         :disabled="refreshing"
         :title="t('common.refresh')"
-        @click="refreshPortForward"
+        @click="handleRefresh"
       >
       </RefreshButton>
-      <button class="header-btn" data-action="proxy-scan" @click="handleOpenScan" :title="t('proxy.scanTitle')">
-        <Search :size="14" />
-      </button>
       <!-- Jump to the port-mapping settings panel. Dispatches an event rather
            than switching tabs directly so App.vue can record the proxy panel as
            the return origin — Back (Android hardware / edge swipe) then lands
@@ -29,150 +26,219 @@
       <button class="header-btn" data-action="proxy-open-settings" :title="t('proxy.openSettings')" @click="handleOpenSettings">
         <SettingsIcon :size="14" />
       </button>
-      <!-- Bulk delete. Hidden when there is nothing to delete (the empty state
-           already offers "add"), disabled while the pass runs so a second click
-           cannot delete a mapping added in the meantime. -->
-      <button
-        v-if="ports.length > 0"
-        class="header-btn"
-        data-action="proxy-clear-all"
-        :disabled="clearingAll"
-        :title="t('proxy.clearAll')"
-        @click="handleClearAll"
-      >
-        <Trash2 :size="14" />
-      </button>
-      <button class="create-btn is-primary" data-action="proxy-add" @click="openAddForm" :title="t('proxy.addPort')">
-        <Plus :size="16" />
-      </button>
     </ActionBar>
 
     <div class="proxy-panel">
-      <!-- Current transport. Server-configured (`port_forward.transport`), so it
-           is shown in web mode too: the server decides and every client
-           follows. Hidden while the value is still unknown rather than
-           guessing. -->
-      <div v-if="transportLabel" class="tunnel-transport">
-        <span class="tunnel-transport-key">{{ t('proxy.transportLabel') }}</span>
-        <span class="tunnel-transport-value">{{ transportLabel }}</span>
-      </div>
-
-      <!-- App mode: tunnel status banners -->
-      <template v-if="isNativeApp">
-        <!-- Tunnel problem banners. Gated on there being an enabled mapping to
-             carry: with none, the native service is stopped on purpose (see
-             syncToNative — it would otherwise burn battery for no work), so a
-             "disconnected" verdict describes a deliberate idle state, not a
-             failure. Showing the red error there misleads ("check network or
-             reload") when the empty state right below already says there is
-             nothing to forward. Once a mapping exists the banners are honest
-             and must appear. -->
-        <div v-if="tunnelStatus === 'disconnected' && hasEnabledPorts" class="tunnel-banner error">
-          <XCircle :size="16" />
-          <div class="tunnel-banner-content">
-            <span class="tunnel-banner-title">{{ t('proxy.tunnelDisconnected', { transport: transportSuffix }) }}</span>
-            <span class="tunnel-banner-detail">{{ tunnelErrorDetail }}</span>
-          </div>
-          <RefreshButton icon="RotateCcw" class="tunnel-retry-btn" :loading="tunnelChecking" :disabled="tunnelChecking" :title="t('proxy.retryCheck')" @click="handleRetryTunnel" />
-        </div>
-        <div v-else-if="tunnelStatus === 'degraded' && hasEnabledPorts" class="tunnel-banner warning">
-          <AlertTriangle :size="16" />
-          <div class="tunnel-banner-content">
-            <span class="tunnel-banner-title">{{ t('proxy.portsNoResponse') }}</span>
-            <span class="tunnel-banner-detail">{{ t('proxy.tunnelConnectedButNoResponse', { transport: transportSuffix }) }}</span>
-          </div>
-          <RefreshButton icon="RotateCcw" class="tunnel-retry-btn" :loading="tunnelChecking" :disabled="tunnelChecking" :title="t('proxy.retryCheck')" @click="handleRetryTunnel" />
+      <div class="proxy-scroll">
+        <!-- Current transport. Server-configured (`port_forward.transport`).
+             Tunnel-dependent, so it hides when neither wire can carry forwards. -->
+        <div v-if="transportLabel && !tunnelUnavailable" class="tunnel-transport">
+          <span class="tunnel-transport-key">{{ t('proxy.transportLabel') }}</span>
+          <span class="tunnel-transport-value">{{ transportLabel }}</span>
         </div>
 
-        <!-- Android WebView: background service tip. Deliberately NOT shown in
-             the Electron shell, which also reports isAppMode: a desktop window
-             keeps running while minimized, so "grant background permission or
-             the tunnel gets killed" does not apply to it. -->
-        <div v-if="isAndroidApp && tunnelStatus === 'ok'" class="tunnel-banner tip">
-          <Info :size="16" />
-          <div class="tunnel-banner-content">
-            <span class="tunnel-banner-detail">{{ t('proxy.backgroundTip', { transport: transportSuffix }) }}</span>
-          </div>
-        </div>
-      </template>
-
-      <!-- Web mode: app recommendation banner -->
-      <div v-if="isWebApp" class="tunnel-banner tip">
-        <Smartphone :size="16" />
-        <div class="tunnel-banner-content">
-          <span class="tunnel-banner-detail">{{ t('proxy.appRecommendation') }}</span>
-        </div>
-      </div>
-
-      <!-- Web mode: manual SSH tunnel guide -->
-      <div v-if="isWebApp && sshInfo && sshInfo.enabled" class="tunnel-guide">
-        <div class="tunnel-guide-header" @click="tunnelGuideExpanded = !tunnelGuideExpanded">
-          <Lock :size="14" />
-          <span>{{ t('proxy.tunnelGuide') }}</span>
-          <ChevronDown :size="14" class="tunnel-guide-chevron" :class="{ expanded: tunnelGuideExpanded }" />
-        </div>
-        <div v-if="tunnelGuideExpanded" class="tunnel-guide-body">
-          <template v-if="sshInfo.command">
-            <div class="tunnel-guide-intro">{{ t('proxy.tunnelGuideIntro') }}</div>
-            <div class="tunnel-guide-steps">
-              <div class="tunnel-guide-step">{{ t('proxy.tunnelGuideStep1') }}</div>
-              <div class="tunnel-guide-step">{{ t('proxy.tunnelGuideStep2') }}</div>
-              <div class="tunnel-guide-step">{{ t('proxy.tunnelGuideStep3') }}</div>
+        <!-- App mode: tunnel status banners -->
+        <template v-if="isNativeApp && !tunnelUnavailable">
+          <div v-if="tunnelStatus === 'disconnected' && hasEnabledPorts" class="tunnel-banner error">
+            <XCircle :size="16" />
+            <div class="tunnel-banner-content">
+              <span class="tunnel-banner-title">{{ t('proxy.tunnelDisconnected', { transport: transportSuffix }) }}</span>
+              <span class="tunnel-banner-detail">{{ tunnelErrorDetail }}</span>
             </div>
-            <div v-if="installContext" class="tunnel-guide-install">
-              <span class="tunnel-guide-install-hint">{{ t('proxy.tunnelNeedSshHint') }}</span>
-              <a
-                v-if="installContext.kind === 'windows'"
-                class="tunnel-guide-install-link"
-                :href="installContext.url"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {{ t('proxy.tunnelInstallWin') }}
-              </a>
-              <span v-else-if="installContext.kind === 'mac'" class="tunnel-guide-install-note">
-                {{ t('proxy.tunnelInstallMac') }}
-              </span>
-              <template v-else-if="installContext.kind === 'linux'">
-                <span class="tunnel-guide-install-note">{{ t('proxy.tunnelInstallLinux') }}</span>
-                <span class="tunnel-guide-install-code">{{ installContext.command }}</span>
+            <RefreshButton icon="RotateCcw" class="tunnel-retry-btn" :loading="tunnelChecking" :disabled="tunnelChecking" :title="t('proxy.retryCheck')" @click="handleRetryTunnel" />
+          </div>
+          <div v-else-if="tunnelStatus === 'degraded' && hasEnabledPorts" class="tunnel-banner warning">
+            <AlertTriangle :size="16" />
+            <div class="tunnel-banner-content">
+              <span class="tunnel-banner-title">{{ t('proxy.portsNoResponse') }}</span>
+              <span class="tunnel-banner-detail">{{ t('proxy.tunnelConnectedButNoResponse', { transport: transportSuffix }) }}</span>
+            </div>
+            <RefreshButton icon="RotateCcw" class="tunnel-retry-btn" :loading="tunnelChecking" :disabled="tunnelChecking" :title="t('proxy.retryCheck')" @click="handleRetryTunnel" />
+          </div>
+
+          <!-- Android WebView: background service tip. Deliberately NOT shown in
+               the Electron shell, which also reports isAppMode: a desktop window
+               keeps running while minimized, so the tip does not apply. -->
+          <div v-if="isAndroidApp && tunnelStatus === 'ok'" class="tunnel-banner tip">
+            <Info :size="16" />
+            <div class="tunnel-banner-content">
+              <span class="tunnel-banner-detail">{{ t('proxy.backgroundTip', { transport: transportSuffix }) }}</span>
+            </div>
+          </div>
+        </template>
+
+        <!-- Web mode: app recommendation banner -->
+        <div v-if="isWebApp" class="tunnel-banner tip">
+          <Smartphone :size="16" />
+          <div class="tunnel-banner-content">
+            <span class="tunnel-banner-detail">{{ t('proxy.appRecommendation') }}</span>
+          </div>
+        </div>
+
+        <!-- Web mode: manual SSH tunnel guide -->
+        <div v-if="isWebApp && sshInfo && sshInfo.enabled" class="tunnel-guide">
+          <div class="tunnel-guide-header" @click="tunnelGuideExpanded = !tunnelGuideExpanded">
+            <Lock :size="14" />
+            <span>{{ t('proxy.tunnelGuide') }}</span>
+            <ChevronDown :size="14" class="tunnel-guide-chevron" :class="{ expanded: tunnelGuideExpanded }" />
+          </div>
+          <div v-if="tunnelGuideExpanded" class="tunnel-guide-body">
+            <template v-if="sshInfo.command">
+              <div class="tunnel-guide-intro">{{ t('proxy.tunnelGuideIntro') }}</div>
+              <div class="tunnel-guide-steps">
+                <div class="tunnel-guide-step">{{ t('proxy.tunnelGuideStep1') }}</div>
+                <div class="tunnel-guide-step">{{ t('proxy.tunnelGuideStep2') }}</div>
+                <div class="tunnel-guide-step">{{ t('proxy.tunnelGuideStep3') }}</div>
+              </div>
+              <div v-if="installContext" class="tunnel-guide-install">
+                <span class="tunnel-guide-install-hint">{{ t('proxy.tunnelNeedSshHint') }}</span>
+                <a
+                  v-if="installContext.kind === 'windows'"
+                  class="tunnel-guide-install-link"
+                  :href="installContext.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {{ t('proxy.tunnelInstallWin') }}
+                </a>
+                <span v-else-if="installContext.kind === 'mac'" class="tunnel-guide-install-note">
+                  {{ t('proxy.tunnelInstallMac') }}
+                </span>
+                <template v-else-if="installContext.kind === 'linux'">
+                  <span class="tunnel-guide-install-note">{{ t('proxy.tunnelInstallLinux') }}</span>
+                  <span class="tunnel-guide-install-code">{{ installContext.command }}</span>
+                  <CopyButton
+                    :text="installContext.command"
+                    :size="12"
+                    :label="t('proxy.copyCommand')"
+                    title-key="proxy.copyCommand"
+                    class="tunnel-guide-copy"
+                  />
+                </template>
+              </div>
+              <div class="tunnel-guide-command">
+                <code>{{ sshInfo.command }}</code>
                 <CopyButton
-                  :text="installContext.command"
+                  :text="sshInfo.command"
                   :size="12"
                   :label="t('proxy.copyCommand')"
                   title-key="proxy.copyCommand"
                   class="tunnel-guide-copy"
                 />
-              </template>
-            </div>
-            <div class="tunnel-guide-command">
-              <code>{{ sshInfo.command }}</code>
-              <CopyButton
-                :text="sshInfo.command"
-                :size="12"
-                :label="t('proxy.copyCommand')"
-                title-key="proxy.copyCommand"
-                class="tunnel-guide-copy"
-              />
-            </div>
-            <div v-if="sshInfo.fingerprint" class="tunnel-guide-fingerprint">
-              <span class="fingerprint-label">{{ t('proxy.fingerprintLabel') }}</span>
-              <span class="fingerprint-value">{{ sshInfo.fingerprint }}</span>
-            </div>
-          </template>
-          <div v-else class="tunnel-guide-intro">{{ t('proxy.tunnelNoCommand') }}</div>
+              </div>
+              <div v-if="sshInfo.fingerprint" class="tunnel-guide-fingerprint">
+                <span class="fingerprint-label">{{ t('proxy.fingerprintLabel') }}</span>
+                <span class="fingerprint-value">{{ sshInfo.fingerprint }}</span>
+              </div>
+            </template>
+            <div v-else class="tunnel-guide-intro">{{ t('proxy.tunnelNoCommand') }}</div>
+          </div>
         </div>
-      </div>
 
-      <!-- Registered ports list -->
-      <div class="proxy-zones">
-        <div class="proxy-zone-registered">
-          <!-- Loading -->
+        <!-- Two independent tabs: bridges (default) / mappings -->
+        <div class="seg proxy-tabs" id="pmTabs" role="tablist">
+          <button
+            type="button"
+            class="seg-btn proxy-tab"
+            role="tab"
+            :class="{ active: activeTab === 'bridges' }"
+            :aria-selected="activeTab === 'bridges'"
+            data-tab="bridges"
+            data-action="proxy-tab-bridges"
+            @click="activeTab = 'bridges'"
+          >
+            <span>{{ t('proxy.tabBridges') }}</span>
+            <span class="count-badge">{{ bridges.length }}</span>
+          </button>
+          <button
+            type="button"
+            class="seg-btn proxy-tab"
+            role="tab"
+            :class="{ active: activeTab === 'maps' }"
+            :aria-selected="activeTab === 'maps'"
+            data-tab="maps"
+            data-action="proxy-tab-maps"
+            @click="activeTab = 'maps'"
+          >
+            <span>{{ t('proxy.tabMaps') }}</span>
+            <span class="count-badge">{{ ports.length }}</span>
+          </button>
+        </div>
+
+        <!-- ═══ Tab 1: bridges ═══ -->
+        <div v-if="activeTab === 'bridges'" class="proxy-pane" data-pane="bridges">
+          <div class="proxy-action-row">
+            <button type="button" class="fbtn fbtn-primary" data-action="bridge-add" @click="openPairModal">
+              {{ t('proxy.addBridge') }}
+            </button>
+            <a class="fbtn" href="/bridge/" target="_blank" rel="noopener" data-action="bridge-download">
+              {{ t('proxy.bridgeDownloadPage') }}
+            </a>
+          </div>
+          <!-- Hints only when there is a list to explain: the empty state below
+               already carries the explanation, and three stacked paragraphs on
+               an empty pane push the one button off the first screen. -->
+          <template v-if="bridges.length > 0">
+            <div class="proxy-hint">{{ t('proxy.bridgesAutoHint') }}</div>
+            <div class="proxy-hint">{{ t('proxy.bridgesHint') }}</div>
+            <div class="proxy-hint">{{ t('proxy.bridgesExpandHint') }}</div>
+          </template>
+
+          <div v-if="bridgesLoading && bridges.length === 0" class="proxy-skeleton">
+            <PanelSkeleton variant="list" :rows="3" :meta="true" :label="t('common.loading')" />
+          </div>
+          <div v-else-if="bridges.length > 0" class="proxy-bridge-list">
+            <ProxyBridgeCard
+              v-for="b in bridges"
+              :key="b.id"
+              :bridge="b"
+              :expanded="expandedBridges.has(b.id)"
+              :scan="bridgeScans[b.id] || null"
+              :mappings="ports"
+              @toggle="toggleBridge"
+              @scan="scanBridge"
+              @view-result="openBridgeResult"
+              @reconnect="handleReconnectBridge"
+              @revoke="handleRevokeBridge"
+            />
+          </div>
+          <EmptyState
+            v-else
+            :icon="PortForwardIcon"
+            :title="t('proxy.bridgeEmpty')"
+            :desc="t('proxy.bridgesAutoHint')"
+          >
+            <template #action>
+              <button class="fbtn fbtn-primary" data-action="bridge-empty-add" @click="openPairModal">
+                <Plus :size="14" />
+                <span>{{ t('proxy.addBridge') }}</span>
+              </button>
+            </template>
+          </EmptyState>
+        </div>
+
+        <!-- ═══ Tab 2: mappings ═══ -->
+        <div v-else class="proxy-pane" data-pane="maps">
+          <div class="proxy-hint">{{ t('proxy.mapsHint') }}</div>
+          <div class="proxy-action-row">
+            <button type="button" class="fbtn fbtn-primary" data-action="maps-add" @click="openAddForm">
+              {{ t('proxy.addMapping') }}
+            </button>
+            <button type="button" class="fbtn" data-action="maps-scan" @click="handleOpenScan">
+              {{ t('proxy.scanMappings') }}
+            </button>
+            <button
+              type="button"
+              class="fbtn fbtn-danger"
+              data-action="maps-clear-all"
+              :disabled="clearingAll || ports.length === 0"
+              @click="handleClearAll"
+            >{{ t('proxy.clearAll') }}</button>
+          </div>
+
           <div v-if="loading" class="proxy-skeleton">
             <PanelSkeleton variant="list" :rows="5" :meta="true" :label="t('common.loading')" />
           </div>
-
-          <!-- Port list -->
           <div v-else-if="ports.length > 0" class="proxy-list">
             <ProxyPortItem
               v-for="p in ports"
@@ -183,23 +249,26 @@
               :name="p.name"
               :protocol="p.protocol"
               :direction="p.direction || 'forward'"
+              :target-kind="p.targetKind || 'local'"
+              :device-id="p.deviceId || ''"
+              :bridge-name="bridgeName(p.deviceId)"
+              :bridge-online="bridgeOnline(p.deviceId)"
+              :serial="p.serial || null"
               :active="p.active"
               :enabled="p.enabled"
               :tunnel-disconnected="tunnelStatus === 'disconnected'"
               :tunnel-ready="localReachable.get(p.localPort) ?? null"
+              :testing="testingPorts.has(p.localPort)"
               :reconnecting="reconnectingPorts.has(p.localPort)"
-              :connecting="connectingPorts.has(p.localPort)"
               :toggling="togglingPorts.has(p.localPort)"
-              @open="openPortWithCheck"
-              @open-external="openInExternalBrowser"
+              @open="handleOpenMapping"
               @reconnect="handleReconnect"
               @edit="handleEdit"
               @remove="handleRemove"
               @toggle-enabled="handleToggleEnabled"
+              @test="handleTestMapping"
             />
           </div>
-
-          <!-- Empty state -->
           <EmptyState
             v-else
             :icon="PortForwardIcon"
@@ -209,244 +278,68 @@
             <template #action>
               <button class="fbtn fbtn-primary" data-action="proxy-empty-add" @click="openAddForm">
                 <Plus :size="14" />
-                <span>{{ t('proxy.addPort') }}</span>
+                <span>{{ t('proxy.addMapping') }}</span>
               </button>
             </template>
           </EmptyState>
         </div>
       </div>
 
-      <!-- Port scan drawer (bound to proxy tab: auto-hides on tab switch) -->
-      <BottomSheet :open="scanDrawer.effectiveOpen.value" auto @close="scanDrawer.close()">
-        <template #header>
-          <Search :size="16" class="bs-header-icon" />
-          <span class="bs-header-title">{{ t('proxy.scanTitle') }}</span>
-          <span class="port-scan-header-spacer"></span>
-          <RefreshButton
-            :size="16"
-            class="port-scan-rescan-icon"
-            :loading="scanning || lanScanning"
-            :disabled="scanning || lanScanning"
-            :title="scanSegment === 'lan' ? t('proxy.lanScanRescan') : t('proxy.rescan')"
-            @click.stop="rescanActive"
-          />
-        </template>
-        <div class="port-scan-content">
-          <!-- 两个分段：服务器本机（老的那条：/api/proxy/detect）与局域网设备
-               （扫用户手上这台设备所在网段，由原生层做，网页端做不了）。 -->
-          <div class="port-scan-segments">
-            <button
-              class="port-scan-segment"
-              :class="{ active: scanSegment === 'server' }"
-              data-action="scan-segment-server"
-              @click="switchScanSegment('server')"
-            >{{ t('proxy.scanTabServer') }}</button>
-            <button
-              class="port-scan-segment"
-              :class="{ active: scanSegment === 'lan' }"
-              :disabled="!lanScanSupported"
-              :title="lanScanSupported ? '' : t('proxy.lanScanUnsupported')"
-              data-action="scan-segment-lan"
-              @click="switchScanSegment('lan')"
-            >{{ t('proxy.scanTabLan') }}</button>
-          </div>
+      <!-- Scan drawer: server host / this host's subnet / a bridge's scan result -->
+      <ProxyScanDrawer
+        :open="scanDrawer.effectiveOpen.value"
+        :mode="scanMode"
+        :mappings="ports"
+        :bridge-id="scanBridgeId"
+        :bridge-name="bridgeName(scanBridgeId)"
+        :bridge-scan="scanBridgeId ? (bridgeScans[scanBridgeId] || null) : null"
+        :detected-ports="detectedPorts"
+        :scanning="scanning"
+        :scan-error="scanError"
+        :lan-supported="lanScanSupported"
+        :lan-scanning="lanScanning"
+        :lan-scan-error="lanScanError"
+        :lan-interfaces="lanInterfaces"
+        :lan-subnet="lanSubnet"
+        :lan-devices="lanDevices"
+        :lan-scan-truncated="lanScanTruncated"
+        @close="scanDrawer.close()"
+        @rescan="handleRescan"
+        @switch-mode="switchScanMode"
+        @pick="handleScanPick"
+        @subnet-change="setLanSubnet"
+      />
 
-          <!-- ── 服务器本机（老的一段） ── -->
-          <template v-if="scanSegment === 'server'">
-          <!-- First scan of the drawer: preview the result rows rather than a
-               lone ring. The in-progress label stays as the live region. -->
-          <div v-if="scanning" class="port-scan-loading port-scan-loading--skeleton">
-            <PanelSkeleton variant="list" :rows="6" :meta="true" :label="t('proxy.scanInProgress')" />
-          </div>
+      <!-- Add / edit mapping modal -->
+      <ProxyMapFormModal
+        :open="showForm"
+        :bridges="bridges"
+        :mappings="ports"
+        :bridge-scans="bridgeScans"
+        :editing="editingMapping"
+        :prefill="formPrefill"
+        :saving="formSaving"
+        :error="formError"
+        @close="closeForm"
+        @submit="handleSaveForm"
+      />
 
-          <template v-else>
-            <div v-if="detectedPortsNotRegistered.length > 0" class="port-scan-results">
-              <div class="port-scan-count">{{ t('proxy.scanCount', { count: detectedPortsNotRegistered.length }) }}</div>
-              <button
-                v-for="p in detectedPortsNotRegistered"
-                :key="p.port"
-                class="port-scan-item"
-                :class="p.protocol"
-                @click="handleQuickAdd(p.port, p.protocol, p.processName)"
-              >
-                <span class="port-scan-item-port">{{ p.port }}</span>
-                <span class="port-scan-item-proto">{{ p.protocol }}</span>
-                <span v-if="p.processName" class="port-scan-item-process">
-                  {{ p.processName }}<span v-if="p.processArgs"> {{ p.processArgs }}</span>
-                </span>
-                <Plus :size="14" class="port-scan-item-add" />
-              </button>
-            </div>
-
-            <div v-else-if="scanError" class="port-scan-empty port-scan-error">
-              <!-- Same glyph class as the "nothing found" branch below: both are
-                   states of this one box, so they must not differ in size. The
-                   error semantics (red, full opacity) are restored in the style
-                   block, which is the only thing that should differ. -->
-              <CircleAlert class="empty-state__icon" />
-              <span>{{ t('proxy.scanFailed') }}</span>
-              <button class="port-scan-retry" :disabled="scanning" @click="rescanPorts">
-                {{ t('proxy.rescan') }}
-              </button>
-            </div>
-
-            <div v-else class="port-scan-empty">
-              <Search class="empty-state__icon" />
-              <span>{{ t('proxy.scanNoResults') }}</span>
-            </div>
-          </template>
-          </template>
-
-          <!-- ── 局域网设备 ── -->
-          <template v-else>
-            <div v-if="!lanScanSupported" class="port-scan-empty port-scan-hint">
-              <Info class="empty-state__icon" />
-              <span>{{ t('proxy.lanScanUnsupported') }}</span>
-            </div>
-
-            <template v-else>
-              <div class="lan-scan-bar">
-                <label class="lan-scan-label">{{ t('proxy.lanInterfaceLabel') }}</label>
-                <select
-                  class="port-add-select lan-scan-select"
-                  :value="lanSubnet"
-                  @change="onLanSubnetChange"
-                >
-                  <option v-for="i in lanInterfaces" :key="i.cidr" :value="i.cidr">
-                    {{ i.name }} — {{ i.ip }} ({{ i.cidr }})
-                  </option>
-                </select>
-              </div>
-
-              <div v-if="lanScanning" class="port-scan-loading port-scan-loading--skeleton">
-                <PanelSkeleton variant="list" :rows="6" :meta="true" :label="t('proxy.lanScanScanning')" />
-              </div>
-
-              <template v-else>
-                <div v-if="lanDevices.length > 0" class="port-scan-results">
-                  <div class="port-scan-count">{{ t('proxy.lanScanDeviceCount', { count: lanDevices.length }) }}</div>
-                  <div v-if="lanScanTruncated" class="lan-scan-truncated">{{ t('proxy.lanScanTruncated') }}</div>
-                  <div v-for="dev in lanDevices" :key="dev.ip" class="lan-device">
-                    <div class="lan-device-ip">{{ dev.ip }}</div>
-                    <button
-                      v-for="p in dev.ports"
-                      :key="p.port"
-                      class="port-scan-item"
-                      :class="p.protocol"
-                      @click="openLanQuickAdd(dev.ip, p.port, p.protocol)"
-                    >
-                      <span class="port-scan-item-port">{{ p.port }}</span>
-                      <span class="port-scan-item-proto">{{ p.protocol }}</span>
-                      <span v-if="isLanPortMapped(dev.ip, p.port)" class="lan-mapped-tag">{{ t('proxy.lanMapped') }}</span>
-                      <Plus :size="14" class="port-scan-item-add" />
-                    </button>
-                  </div>
-                </div>
-
-                <div v-else-if="lanScanError" class="port-scan-empty port-scan-error">
-                  <CircleAlert class="empty-state__icon" />
-                  <span>{{ lanScanError }}</span>
-                  <button class="port-scan-retry" :disabled="lanScanning" @click="scanLan">{{ t('proxy.rescan') }}</button>
-                </div>
-
-                <div v-else-if="lanInterfaces.length === 0" class="port-scan-empty port-scan-hint">
-                  <Info class="empty-state__icon" />
-                  <span>{{ t('proxy.lanScanNoInterfaces') }}</span>
-                </div>
-
-                <div v-else class="port-scan-empty">
-                  <Search class="empty-state__icon" />
-                  <span>{{ t('proxy.lanScanNoDevices') }}</span>
-                </div>
-              </template>
-            </template>
-          </template>
-        </div>
-      </BottomSheet>
-
-      <!-- Add/Edit Modal (shared) -->
-      <ModalDialog :open="showForm" @close="showForm = false">
-        <template #header>
-          <Server :size="16" class="modal-header-icon" />
-          <span class="modal-title">{{ isEditMode ? t('proxy.editPort') : t('proxy.addPort') }}</span>
-        </template>
-        <div class="port-add-content">
-          <div v-if="formError" class="port-add-error">{{ formError }}</div>
-          <div class="port-add-row">
-            <label class="port-add-label">{{ t('proxy.directionLabel') }}</label>
-            <!-- Direction is fixed once registered: it determines which side
-                 owns the listening port, so flipping it is a different mapping. -->
-            <select v-model="formDirection" class="port-add-select" :disabled="isEditMode">
-              <option value="forward">{{ t('proxy.directionForward') }}</option>
-              <option value="reverse">{{ t('proxy.directionReverse') }}</option>
-            </select>
-          </div>
-          <div class="port-add-hint">
-            {{ formDirection === 'reverse' ? t('proxy.directionReverseHint') : t('proxy.directionForwardHint') }}
-          </div>
-          <div v-if="formDirection === 'reverse' && formHost" class="port-add-hint" data-hint="reverse-host">
-            {{ t('proxy.reverseHostHint') }}
-          </div>
-          <div class="port-add-row">
-            <label class="port-add-label">{{ t('proxy.protocolLabel') }}</label>
-            <select v-model="formProtocol" class="port-add-select">
-              <option value="http">HTTP</option>
-              <option value="https">HTTPS</option>
-            </select>
-          </div>
-          <div class="port-add-row">
-            <label class="port-add-label">{{ formPortLabel }} *</label>
-            <input
-              ref="portInputRef"
-              v-model="formPort"
-              type="number"
-              class="port-add-input"
-              :placeholder="formPortLabel"
-              min="1"
-              max="65535"
-              :readonly="isEditMode"
-              @keydown.enter="handleSave"
-            />
-          </div>
-          <div class="port-add-row">
-            <label class="port-add-label">{{ formHostLabel }}</label>
-            <input
-              v-model="formHost"
-              type="text"
-              class="port-add-input"
-              :placeholder="formHostLabel"
-              @keydown.enter="handleSave"
-            />
-          </div>
-          <div class="port-add-row">
-            <label class="port-add-label">{{ t('proxy.namePlaceholder') }}</label>
-            <input
-              v-model="formName"
-              type="text"
-              class="port-add-input"
-              :placeholder="t('proxy.namePlaceholder')"
-              @keydown.enter="handleSave"
-            />
-          </div>
-        </div>
-        <template #footer>
-          <button class="fbtn" @click="showForm = false">{{ t('common.cancel') }}</button>
-          <button class="fbtn fbtn-primary" data-action="proxy-save" @click="handleSave" :disabled="!isValidPort || saving">{{ saving ? '...' : t('common.confirm') }}</button>
-        </template>
-      </ModalDialog>
-
+      <!-- Add bridge: pairing code modal -->
+      <ProxyPairModal :open="showPairModal" @close="showPairModal = false" @paired="handlePaired" />
     </div>
   </div>
 </template>
 
 <script setup>
-import { XCircle, AlertTriangle, Info, Plus, Search, Lock, Smartphone, ChevronDown, Cable as PortForwardIcon, Server, CircleAlert, Settings as SettingsIcon, Trash2 } from 'lucide-vue-next'
-import { ref, computed, nextTick, watch } from 'vue'
+import { XCircle, AlertTriangle, Info, Plus, Lock, Smartphone, ChevronDown, Cable as PortForwardIcon, Settings as SettingsIcon } from 'lucide-vue-next'
+import { ref, computed, reactive, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProxyPortItem from './ProxyPortItem.vue'
+import ProxyBridgeCard from './ProxyBridgeCard.vue'
+import ProxyScanDrawer from './ProxyScanDrawer.vue'
+import ProxyMapFormModal from './ProxyMapFormModal.vue'
+import ProxyPairModal from './ProxyPairModal.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
-import ModalDialog from '@/components/common/ModalDialog.vue'
-import BottomSheet from '@/components/common/BottomSheet.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -456,94 +349,46 @@ import { usePortForward } from '@/composables/usePortForward.ts'
 import { useTabDrawer } from '@/composables/useTabDrawer.ts'
 import { useToast } from '@/composables/useToast.ts'
 import { usePlatformDetect, isWindowsUA, isMacDesktopUA, isLinuxDesktopUA } from '@/composables/usePlatformDetect.ts'
-import { sshInstallHint } from '@/utils/portForwardUtils.ts'
+import '@/assets/modal-footer-btn.css'
+import { portForwardUnavailable, sshInstallHint } from '@/utils/portForwardUtils.ts'
+import { getNative } from '@/utils/clawbenchNative'
+import { apiDelete, apiGet, apiPost } from '@/utils/api'
+import { appLog } from '@/utils/appLog'
 
+const TAG = 'ProxyPanel'
 const { t } = useI18n()
 
-// Whether this panel is the visible one. App.vue keeps panels alive with
-// v-show, so mounting alone is not "opened" — the panel must also be the
-// active tab. Used to auto-refresh the port list + tunnel verdict on open.
 // Runtime declaration (not `defineProps<…>()`): this SFC's script block is
-// plain JS, where TS type syntax fails to parse.
+// plain JS. Whether this panel is the visible one — App.vue keeps panels alive
+// with v-show, so mounting alone is not "opened".
 const props = defineProps({
   active: { type: Boolean, default: false },
 })
 
-// Form state (shared for add & edit)
-const showForm = ref(false)
-const editingLocalPort = ref(null) // null = add mode, number = edit mode
-const formPort = ref('')
-const formName = ref('')
-const formHost = ref('')
-const formProtocol = ref('http')
-const formDirection = ref('forward')
-const portInputRef = ref(null)
-const formError = ref('')
-const saving = ref(false)
-
-// Direction-dependent field labels: `port` and `host` mean different things on
-// each side of the tunnel, so the form must say which end it is asking about.
-const formPortLabel = computed(() =>
-  formDirection.value === 'reverse' ? t('proxy.portLabelReverse') : t('proxy.portLabelForward'))
-const formHostLabel = computed(() =>
-  formDirection.value === 'reverse' ? t('proxy.hostLabelReverse') : t('proxy.hostLabelForward'))
-
-const tunnelGuideExpanded = ref(false)
-const togglingPorts = ref(new Set())
-
-const isEditMode = computed(() => editingLocalPort.value !== null)
-
-// 打开表单时要预填的值（局域网扫描点进来的那条）。用对象而不是直接写
-// formPort/formHost：showForm 的 watcher 会重置表单，预填必须在它里面做。
-const pendingPrefill = ref(null)
-
-// Reset form and auto-focus port input when modal opens
-watch(showForm, (val) => {
-  if (!val) return
-  const prefill = pendingPrefill.value
-  if (prefill) {
-    pendingPrefill.value = null
-    formPort.value = String(prefill.port)
-    formHost.value = prefill.host
-    formProtocol.value = prefill.protocol === 'https' ? 'https' : 'http'
-    formDirection.value = prefill.direction
-    formName.value = ''
-    formError.value = ''
-    saving.value = false
-    nextTick(() => portInputRef.value?.focus())
-    return
-  }
-  if (!isEditMode.value) {
-    formPort.value = ''
-    formName.value = ''
-    formHost.value = ''
-    formProtocol.value = 'http'
-    formDirection.value = 'forward'
-    formError.value = ''
-    saving.value = false
-    nextTick(() => portInputRef.value?.focus())
-  }
-})
-
 const {
-  ports, detectedPorts, loading, refreshing, sshInfo, tunnelStatus, tunnelChecking, tunnelError, tunnelErrorType,
-  activeTransport, connectingPorts, localReachable, scanning, hasScanned, scanError,
+  ports, detectedPorts, loading, refreshing, sshInfo, sshInfoResolved, tunnelStatus, tunnelChecking, tunnelError, tunnelErrorType,
+  activeTransport, transportAllowsH2, localReachable, scanning, hasScanned, scanError,
   registerPort, updatePort, unregisterPort, unregisterAllPorts, setPortEnabled, detectPorts, rescanPorts,
-  checkTunnelHealth, refreshPortForward, transportAnnotation, openPortWithCheck, openInExternalBrowser, reconnectPort,
+  checkTunnelHealth, refreshPortForward, transportAnnotation, openPortWithCheck, reconnectPort,
   lanInterfaces, lanSubnet, lanDevices, lanScanning, lanScanError, lanScanTruncated, lanScanSupported,
   loadLanInterfaces, setLanSubnet, scanLan,
 } = usePortForward()
-// Host axis (see usePlatformDetect). `isNativeApp` is true for BOTH native
-// hosts; `isAndroidApp` excludes the Electron desktop shell.
-const { isNativeApp, isAndroidApp, isWebApp } = usePlatformDetect()
-// `isAppMode` is true for BOTH native hosts (it is just isNativeApp()), so any
-// banner whose copy is Android-specific must additionally exclude the Electron
-// desktop shell. Same predicate as SettingsCategory.vue / FileManagerContent.vue.
-const toast = useToast()
 
-// Human label for the transport the server is configured to use. '' when the
-// value is not known yet, so the row is hidden instead of showing a made-up
-// value. Only the two concrete wires exist — there is no automatic mode.
+const { isNativeApp, isAndroidApp, isWebApp } = usePlatformDetect()
+const toast = useToast()
+const dialog = useDialog()
+
+// ── Tunnel-dependent visibility ───────────────────────────────────────────
+// The tab itself is always shown (bridges and bridge mappings do not need a
+// tunnel); the transport row and the tunnel banners hide when neither wire can
+// carry forwards.
+const tunnelUnavailable = computed(() => portForwardUnavailable(
+  sshInfo.value?.enabled,
+  transportAllowsH2.value,
+  getNative()?.getCapabilities?.().tunnel !== false,
+  sshInfoResolved.value,
+))
+
 const transportLabel = computed(() => {
   switch (activeTransport.value) {
     case 'ssh': return t('proxy.transportSsh')
@@ -552,46 +397,186 @@ const transportLabel = computed(() => {
   }
 })
 
-// Parenthesized annotation appended to the status banners/toasts once a single
-// wire is known (e.g. `隧道未连接（SSH）`). '' when unknown, so the wording stays
-// neutral rather than guessing. Wrapped in a computed so the locale is tracked
-// reactively — the composable's function reads the global translator and would
-// not re-run on a language switch.
 const transportSuffix = computed(() => transportAnnotation())
 
 /**
- * Whether any enabled mapping exists — the same predicate `syncToNative` uses
- * to decide whether the native service should run at all. With none, the
- * service is stopped deliberately and a "disconnected" verdict is an idle
- * state, not a failure, so the problem banners stay hidden.
+ * Whether any enabled mapping rides the tunnel (bridge mappings are bound by
+ * the server and must not drive the tunnel banners).
  */
-const hasEnabledPorts = computed(() => ports.value.some(p => p.enabled))
+const hasEnabledPorts = computed(() => ports.value.some(p => p.enabled && p.targetKind !== 'bridge'))
 
-// Scan drawer is bound to the proxy tab: it auto-hides when switching tabs.
+const tunnelErrorDetail = computed(() => {
+  if (!tunnelError.value && !tunnelErrorType.value) {
+    return t('proxy.tunnelDisconnectedDetail')
+  }
+  const type = tunnelErrorType.value
+  if (type === 'auth') return t('proxy.tunnelErrorAuth')
+  if (type === 'network') return t('proxy.tunnelErrorNetwork')
+  if (type === 'hostkey') return t('proxy.tunnelErrorHostKey')
+  if (tunnelError.value) return tunnelError.value
+  return t('proxy.tunnelDisconnectedDetail')
+})
+
+const tunnelGuideExpanded = ref(false)
+const installContext = computed(() => sshInstallHint({
+  windows: isWindowsUA,
+  macDesktop: isMacDesktopUA,
+  linuxDesktop: isLinuxDesktopUA,
+}))
+
+// ── Tabs ──────────────────────────────────────────────────────────────────
+const activeTab = ref('bridges')
+
+// ── Bridges (GET /api/connections/devices) ────────────────────────────────
+const bridges = ref([])
+const bridgesLoading = ref(false)
+
+const EXPANDED_STORAGE_KEY = 'clawbench-proxy-bridges-expanded'
+function loadExpandedBridges() {
+  try {
+    const raw = localStorage.getItem(EXPANDED_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+const expandedBridges = ref(loadExpandedBridges())
+
+function toggleBridge(id) {
+  const next = new Set(expandedBridges.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedBridges.value = next
+  try {
+    localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify([...next]))
+  } catch {
+    // Storage unavailable — the in-memory expansion still works this session.
+  }
+}
+
+function bridgeOf(id) {
+  return bridges.value.find(b => b.id === id) || null
+}
+function bridgeName(id) {
+  return bridgeOf(id)?.name || ''
+}
+/** Unknown (device list not loaded / failed) reads as online so status falls back to the mapping's own flag. */
+function bridgeOnline(id) {
+  const b = bridgeOf(id)
+  return b ? !!b.online : true
+}
+
+async function loadBridges() {
+  bridgesLoading.value = true
+  try {
+    const res = await apiGet('/api/connections/devices')
+    const list = Array.isArray(res?.devices) ? res.devices : []
+    bridges.value = list.filter(d => !d.revoked)
+  } catch (e) {
+    appLog.w(TAG, 'loading bridges failed', e)
+  } finally {
+    bridgesLoading.value = false
+  }
+}
+
+/** Per-bridge LAN scan state: { status: 'busy'|'done'|'error', error?, result? }. */
+const bridgeScans = reactive({})
+
+async function scanBridge(id) {
+  const prev = bridgeScans[id]
+  bridgeScans[id] = { status: 'busy', result: prev?.result }
+  try {
+    const res = await apiPost('/api/connections/scan', { device_id: id })
+    if (!res?.ok) {
+      bridgeScans[id] = { status: 'error', error: res?.error || '' }
+      toast.show(t('proxy.bridgeScanFailed'), { type: 'error', icon: 'error' })
+      return
+    }
+    bridgeScans[id] = { status: 'done', result: res.result || { devices: [] } }
+  } catch (e) {
+    appLog.w(TAG, 'bridge scan failed', e)
+    bridgeScans[id] = { status: 'error', error: e instanceof Error ? e.message : String(e) }
+    toast.show(t('proxy.bridgeScanFailed'), { type: 'error', icon: 'error' })
+  }
+}
+
+async function handleRevokeBridge(bridge) {
+  const ok = await dialog.confirm(t('proxy.bridgeRevokeConfirm', { name: bridge.name || bridge.id }), {
+    title: t('proxy.bridgeRevokeTitle'),
+    confirmText: t('proxy.bridgeRevoke'),
+    cancelText: t('common.cancel'),
+    dangerous: true,
+  })
+  if (!ok) return
+  try {
+    await apiDelete(`/api/connections/devices?device_id=${encodeURIComponent(bridge.id)}`)
+    delete bridgeScans[bridge.id]
+    toast.show(t('proxy.bridgeRevoked', { name: bridge.name || bridge.id }), { icon: 'success', type: 'success' })
+    await loadBridges()
+    await loadPortsSafe()
+  } catch (e) {
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'error', icon: 'error' })
+  }
+}
+
+// ── Add bridge (pairing code) ─────────────────────────────────────────────
+const showPairModal = ref(false)
+function openPairModal() {
+  showPairModal.value = true
+}
+function handlePaired() {
+  // The bridge shows up once it pairs; refresh the list opportunistically.
+  void loadBridges()
+}
+
+// ── Reconnect a bridge: drop its live channel so the client dials again ────
+async function handleReconnectBridge(bridge) {
+  try {
+    await apiPost('/api/connections/devices/reconnect', { device_id: bridge.id })
+    toast.show(t('proxy.bridgeReconnected', { name: bridge.name || bridge.id }), { icon: 'link', type: 'success' })
+    await loadBridges()
+    await loadPortsSafe()
+  } catch (e) {
+    toast.show(e instanceof Error && e.message ? e.message : t('proxy.bridgeReconnectFailed'), { type: 'error', icon: 'error' })
+  }
+}
+
+async function loadPortsSafe() {
+  try {
+    await refreshPortForward()
+  } catch {
+    // Refresh failures are reported by the composable / list state.
+  }
+}
+
+// ── Scan drawer ───────────────────────────────────────────────────────────
 const scanDrawer = useTabDrawer('proxy')
+const scanMode = ref('server')
+const scanBridgeId = ref('')
 
-// 扫描抽屉的两个分段：'server'（服务端本机）/ 'lan'（局域网设备）。
-const scanSegment = ref('server')
-
-// 切到局域网段：第一次进入时读一遍网卡（网段下拉）并自动扫一次。
-function switchScanSegment(segment) {
-  if (segment === 'lan' && !lanScanSupported.value) return
-  scanSegment.value = segment
-  if (segment === 'lan') {
-    void startLanScan({ first: true })
+function handleOpenScan() {
+  scanMode.value = 'server'
+  scanBridgeId.value = ''
+  scanDrawer.open()
+  if (!hasScanned.value && !scanning.value) {
+    void detectPorts()
   }
 }
 
-/** 抽屉头部的重扫按钮：按当前分段分派。 */
-function rescanActive() {
-  if (scanSegment.value === 'lan') {
-    void startLanScan({ first: false })
-    return
-  }
-  void rescanPorts()
+function switchScanMode(mode) {
+  if (mode === 'lan' && !lanScanSupported.value) return
+  scanMode.value = mode
+  scanBridgeId.value = ''
+  if (mode === 'lan') void startLanScan({ first: true })
 }
 
-/** 开扫局域网：第一次要先读到网卡（网段下拉的选项）。 */
+function openBridgeResult(id) {
+  scanMode.value = 'bridge'
+  scanBridgeId.value = id
+  scanDrawer.open()
+}
+
 async function startLanScan({ first }) {
   if (lanScanning.value) return
   if (first || lanInterfaces.value.length === 0) {
@@ -601,157 +586,188 @@ async function startLanScan({ first }) {
   await scanLan()
 }
 
-function onLanSubnetChange(event) {
-  setLanSubnet(event.target.value)
-}
-
-/** 这条「设备 IP + 端口」是不是已经在映射表里了（反向、同 host 同 port）。 */
-function isLanPortMapped(ip, port) {
-  return ports.value.some(p => (p.direction || 'forward') === 'reverse' && p.port === port && (p.host || '') === ip)
-}
-
-/**
- * 点局域网里扫到的一条 → 预填**反向**映射。
- *
- * 只能预填反向：正向映射的 host 是服务端去拨号，客户端内网的设备填进去会
- * 注册成功、永远不通，而界面还会说「添加成功」。
- */
-function openLanQuickAdd(ip, port, protocol) {
-  editingLocalPort.value = null
-  pendingPrefill.value = { direction: 'reverse', host: ip, port, protocol }
-  formError.value = ''
-  saving.value = false
-  showForm.value = true
-}
-
-// Open the drawer; auto-run a scan the first time it is opened.
-function handleOpenScan() {
-  scanDrawer.open()
-  if (!hasScanned.value && !scanning.value) {
-    detectPorts()
+function handleRescan() {
+  if (scanMode.value === 'bridge') {
+    if (scanBridgeId.value) void scanBridge(scanBridgeId.value)
+    return
   }
+  if (scanMode.value === 'lan') {
+    void startLanScan({ first: false })
+    return
+  }
+  void rescanPorts()
 }
 
-/**
- * Jump to the port-mapping settings panel.
- *
- * Dispatches the same `open-port-forward-settings` event the app already
- * understands for cross-surface jumps (App.vue records the proxy panel as the
- * return origin, then switches tabs). Going through the event rather than
- * calling switchTab directly keeps this component from needing to know how App
- * wires navigation — and is what makes Back return here.
- */
-function handleOpenSettings() {
-  window.dispatchEvent(new CustomEvent('open-port-forward-settings'))
+/** A scanned candidate was clicked: prefill the add-mapping form. */
+function handleScanPick(candidate) {
+  scanDrawer.close()
+  const protocol = ['http', 'https', 'ssh', 'serial'].includes(candidate.protocol) ? candidate.protocol : 'http'
+  let prefill
+  if (candidate.kind === 'server') {
+    prefill = { direction: 'forward', targetKind: 'local', protocol, host: '', port: candidate.port }
+  } else if (candidate.kind === 'lan') {
+    prefill = { direction: 'reverse', targetKind: 'local', protocol, host: candidate.ip, port: candidate.port }
+  } else {
+    prefill = {
+      direction: 'reverse',
+      targetKind: 'bridge',
+      deviceId: candidate.bridgeId,
+      protocol,
+      host: candidate.ip,
+      port: candidate.port,
+    }
+  }
+  openAddFromScan(prefill)
 }
 
-// Auto-refresh when the panel becomes the visible one (and on mount if it is
-// already active — `immediate` covers the remembered-panel restore, where the
-// proxy tab is active before this component is ever mounted). `active` is a
-// prop, not a TabPanel-internal `everOpened`: the panel is kept alive by
-// v-show, so mounting is not the same as being opened, and a transition-only
-// watch would miss the initial active mount.
-watch(() => props.active, (isActive) => {
-  if (isActive) refreshPortForward()
-}, { immediate: true })
-
-// Tunnel guide: per-OS hint for getting a local ssh client when the manual
-// tunnel command is meant to run on this machine (web mode only).
-const installContext = computed(() => sshInstallHint({
-  windows: isWindowsUA,
-  macDesktop: isMacDesktopUA,
-  linuxDesktop: isLinuxDesktopUA,
-}))
-
-// Track which ports are currently reconnecting (for spinning button state)
+// ── Mapping list actions ──────────────────────────────────────────────────
+const togglingPorts = ref(new Set())
+const testingPorts = ref(new Set())
 const reconnectingPorts = ref(new Set())
 
-// Compute contextual error detail based on error type from native bridge
-const tunnelErrorDetail = computed(() => {
-  if (!tunnelError.value && !tunnelErrorType.value) {
-    return t('proxy.tunnelDisconnectedDetail')
-  }
-  const type = tunnelErrorType.value
-  if (type === 'auth') return t('proxy.tunnelErrorAuth')
-  if (type === 'network') return t('proxy.tunnelErrorNetwork')
-  if (type === 'hostkey') return t('proxy.tunnelErrorHostKey')
-  // Fallback: show the raw error message from native layer
-  if (tunnelError.value) return tunnelError.value
-  return t('proxy.tunnelDisconnectedDetail')
-})
-
-const isValidPort = computed(() => {
-  const p = parseInt(formPort.value)
-  return p > 0 && p <= 65535
-})
-
-const detectedPortsNotRegistered = computed(() => {
-  // Only forward mappings expose a server-side port, so only they can "already
-  // cover" a scanned listening port. Counting reverse entries here would hide
-  // scan results whose client-side port happens to collide.
-  const registered = new Set(ports.value.filter(p => p.direction !== 'reverse').map(p => p.port))
-  return detectedPorts.value
-    .filter(p => !registered.has(p.port))
-    .sort((a, b) => a.port - b.port)
-})
-
-function openAddForm() {
-  editingLocalPort.value = null
-  showForm.value = true
-}
-
-function handleEdit(localPort) {
-  const port = ports.value.find(p => p.localPort === localPort)
-  if (!port) return
-  editingLocalPort.value = localPort
-  formPort.value = String(port.port)
-  formName.value = port.name || ''
-  formHost.value = port.host || ''
-  formProtocol.value = port.protocol || 'http'
-  formDirection.value = port.direction || 'forward'
-  formError.value = ''
-  saving.value = false
-  showForm.value = true
-}
-
-async function handleSave() {
-  if (!isValidPort.value) return
-  saving.value = true
-  formError.value = ''
+async function handleReconnect(localPort) {
+  if (reconnectingPorts.value.has(localPort)) return
+  reconnectingPorts.value.add(localPort)
+  reconnectingPorts.value = new Set(reconnectingPorts.value)
   try {
-    if (isEditMode.value) {
-      await updatePort(editingLocalPort.value, parseInt(formPort.value), formHost.value || '', formName.value || '', formProtocol.value, formDirection.value)
-    } else {
-      await registerPort(parseInt(formPort.value), formName.value || undefined, formProtocol.value, formHost.value || undefined, formDirection.value)
-    }
-    showForm.value = false
-    editingLocalPort.value = null
-  } catch (e) {
-    formError.value = e?.message || t('proxy.addPort') + ' failed'
+    await reconnectPort(localPort)
   } finally {
-    saving.value = false
+    reconnectingPorts.value.delete(localPort)
+    reconnectingPorts.value = new Set(reconnectingPorts.value)
   }
 }
 
-/** Copy a reverse mapping's server-side address (there is no browser to open). */
-async function handleQuickAdd(port, protocol, processName) {
+async function handleOpenMapping(localPort) {
+  const p = ports.value.find(x => x.localPort === localPort)
+  if (!p) return
+  if (p.protocol === 'serial') {
+    // Serial mappings have no URL: open a terminal tab attached to the mapping
+    // (App switches to the terminal tab and hands the mapping local port over).
+    window.dispatchEvent(new CustomEvent('clawbench-open-terminal-serial', {
+      detail: { localPort: p.localPort, name: p.name || '' },
+    }))
+    return
+  }
+  openPortWithCheck(localPort, p.protocol, p.host || '')
+}
+
+async function handleTestMapping(localPort) {
+  if (testingPorts.value.has(localPort)) return
+  testingPorts.value.add(localPort)
+  testingPorts.value = new Set(testingPorts.value)
   try {
-    await registerPort(port, processName || t('proxy.autoDetect'), protocol || 'http')
+    const res = await apiPost('/api/connections/test', { local_port: localPort })
+    if (res?.reachable) {
+      toast.show(t('proxy.testOk'), { icon: 'success', type: 'success' })
+    } else {
+      toast.show(`${t('proxy.testFailed')}${res?.error ? ' — ' + res.error : ''}`, { icon: 'blocked', type: 'error' })
+    }
   } catch (e) {
-    toast.show(e?.message || t('proxy.addPort') + ' failed', { type: 'error', icon: 'error' })
+    toast.show(e instanceof Error && e.message ? e.message : t('proxy.testFailed'), { icon: 'blocked', type: 'error' })
+  } finally {
+    testingPorts.value.delete(localPort)
+    testingPorts.value = new Set(testingPorts.value)
   }
 }
 
 async function handleRemove(localPort) {
-  await unregisterPort(localPort)
+  const p = ports.value.find(x => x.localPort === localPort)
+  const ok = await dialog.confirm(
+    t('proxy.removeMappingConfirm', { name: p?.name || String(localPort) }),
+    { title: t('proxy.removeMappingTitle'), confirmText: t('common.delete'), cancelText: t('common.cancel'), dangerous: true },
+  )
+  if (!ok) return
+  try {
+    await unregisterPort(localPort)
+  } catch (e) {
+    toast.show(e instanceof Error && e.message ? e.message : t('proxy.deleteMappingFailed'), { type: 'error', icon: 'error' })
+  }
 }
 
-// Bulk delete. Destructive and irreversible (the mappings carry the user's
-// names/hosts/directions), so it asks first, the same way every other delete
-// in the app does.
-const clearingAll = ref(false)
-const dialog = useDialog()
+async function handleToggleEnabled(localPort, enabled) {
+  if (togglingPorts.value.has(localPort)) return
+  togglingPorts.value.add(localPort)
+  togglingPorts.value = new Set(togglingPorts.value)
+  try {
+    await setPortEnabled(localPort, enabled)
+  } catch (e) {
+    toast.show(e?.message || t('proxy.toggleFailed'), { type: 'error', icon: 'error' })
+  } finally {
+    togglingPorts.value.delete(localPort)
+    togglingPorts.value = new Set(togglingPorts.value)
+  }
+}
 
+// ── Add / edit mapping ────────────────────────────────────────────────────
+const showForm = ref(false)
+const editingMapping = ref(null)
+const formPrefill = ref(null)
+const formError = ref('')
+const formSaving = ref(false)
+
+function openAddForm() {
+  editingMapping.value = null
+  formPrefill.value = null
+  formError.value = ''
+  showForm.value = true
+}
+
+function openAddFromScan(prefill) {
+  editingMapping.value = null
+  formPrefill.value = prefill
+  formError.value = ''
+  showForm.value = true
+}
+
+function handleEdit(localPort) {
+  const m = ports.value.find(p => p.localPort === localPort)
+  if (!m) return
+  editingMapping.value = m
+  formPrefill.value = null
+  formError.value = ''
+  showForm.value = true
+}
+
+function closeForm() {
+  if (formSaving.value) return
+  showForm.value = false
+}
+
+async function handleSaveForm({ payload, localPort }) {
+  if (formSaving.value) return
+  formSaving.value = true
+  formError.value = ''
+  const extra = {
+    targetKind: payload.targetKind,
+    deviceId: payload.deviceId,
+    serial: payload.serial || null,
+  }
+  try {
+    if (localPort !== null) {
+      await updatePort(localPort, payload.port, payload.host, payload.name, payload.protocol, payload.direction, extra)
+    } else {
+      await registerPort(payload.port, payload.name, payload.protocol, payload.host, payload.direction,
+        payload.localPort ? { ...extra, localPort: payload.localPort } : extra)
+    }
+    showForm.value = false
+    editingMapping.value = null
+  } catch (e) {
+    formError.value = e instanceof Error && e.message ? e.message : t('proxy.formSaveFailed')
+  } finally {
+    formSaving.value = false
+  }
+}
+
+// ── Header actions ────────────────────────────────────────────────────────
+async function handleRefresh() {
+  await Promise.all([refreshPortForward().catch(() => {}), loadBridges()])
+}
+
+function handleOpenSettings() {
+  window.dispatchEvent(new CustomEvent('open-port-forward-settings'))
+}
+
+const clearingAll = ref(false)
 async function handleClearAll() {
   if (clearingAll.value || ports.value.length === 0) return
   const ok = await dialog.confirm(t('proxy.clearAllConfirm', { count: ports.value.length }), {
@@ -766,33 +782,6 @@ async function handleClearAll() {
     toast.show(t('proxy.clearAllFailed'), { type: 'error', icon: 'error' })
   } finally {
     clearingAll.value = false
-  }
-}
-
-async function handleToggleEnabled(localPort, enabled) {
-  if (togglingPorts.value.has(localPort)) return
-  togglingPorts.value.add(localPort)
-  togglingPorts.value = new Set(togglingPorts.value)
-  try {
-    await setPortEnabled(localPort, enabled)
-  } catch (e) {
-    toast.show(e?.message || t('proxy.addPort') + ' failed', { type: 'error', icon: 'error' })
-  } finally {
-    togglingPorts.value.delete(localPort)
-    togglingPorts.value = new Set(togglingPorts.value)
-  }
-}
-
-async function handleReconnect(localPort) {
-  if (reconnectingPorts.value.has(localPort)) return
-  reconnectingPorts.value.add(localPort)
-  // Trigger reactivity by replacing the Set
-  reconnectingPorts.value = new Set(reconnectingPorts.value)
-  try {
-    await reconnectPort(localPort)
-  } finally {
-    reconnectingPorts.value.delete(localPort)
-    reconnectingPorts.value = new Set(reconnectingPorts.value)
   }
 }
 
@@ -814,6 +803,20 @@ async function handleRetryTunnel() {
     toast.show(t('proxy.toast.portsStillNoResponse'), { icon: 'blocked', type: 'error' })
   }
 }
+
+// Refresh whenever the panel becomes the visible one, and load the bridge list.
+watch(() => props.active, (isActive) => {
+  if (isActive) {
+    refreshPortForward().catch(() => {})
+    void loadBridges()
+  }
+}, { immediate: true })
+
+onMounted(() => {
+  // The bridge list drives the type labels and bridge cards even before the
+  // first active watcher tick in tests/stubs.
+  if (bridges.value.length === 0) void loadBridges()
+})
 </script>
 
 <style scoped>
@@ -823,25 +826,29 @@ async function handleRetryTunnel() {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  /* Shared page surface so the bg-secondary cards stand out, matching the
-     scheduled-task list page look. */
   background: var(--panel-page-bg);
 }
 
 .proxy-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-3);
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
 
+.proxy-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-3);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 /* Compact header — flush to panel edges, matches settings/stats header style */
-/* The bar itself is an ActionBar (size="header"), which brings the height,
-   padding, gap and folding behaviour shared with every other panel header.
-   Only the leading title group is this panel's own. */
 .proxy-header {
   height: var(--header-height);
   padding: 0 var(--space-2) 0 var(--space-6);
@@ -869,9 +876,6 @@ async function handleRetryTunnel() {
   text-overflow: ellipsis;
 }
 
-
-/* Size, radius, colour and hover come from the shared ActionBar row rules
-   (size="header"); only what is genuinely theirs lives here. */
 .create-btn,
 .header-btn {
   border: none;
@@ -890,7 +894,7 @@ async function handleRetryTunnel() {
   cursor: not-allowed;
 }
 
-/* Current-transport row (app mode) */
+/* Current-transport row */
 .tunnel-transport {
   display: flex;
   align-items: center;
@@ -978,46 +982,9 @@ async function handleRetryTunnel() {
   align-self: center;
 }
 
-.tunnel-retry-btn:active:not(:disabled) {
-  background: rgba(255, 255, 255, 0.25);
-}
-
 .tunnel-retry-btn:disabled {
   cursor: not-allowed;
   opacity: var(--opacity-muted);
-}
-
-.proxy-skeleton {
-  /* 14dp is `.proxy-port-item`'s inset. */
-  --panel-skeleton-inset: calc(14 * var(--dp));
-  padding: var(--space-2) 0;
-}
-
-.proxy-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-/* Two-zone layout: registered ports (top, 50–100%) + detected ports (bottom, 0–50%, pinned to bottom) */
-.proxy-zones {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-/* Zone 1: registered ports — takes all space when no detected ports, at least 50% when detected ports exist */
-.proxy-zone-registered {
-  flex: 1 1 50%;
-  min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  /* Column flex so the shared empty state can take the zone height and centre
-     itself; the port list does not grow, so it still starts at the top. */
-  display: flex;
-  flex-direction: column;
 }
 
 /* Tunnel guide (web mode) */
@@ -1039,12 +1006,6 @@ async function handleRetryTunnel() {
   cursor: pointer;
   transition: background var(--duration-base);
   user-select: none;
-}
-
-@media (hover: hover) {
-  .tunnel-guide-header:hover {
-    background: var(--bg-tertiary, #f5f5f5);
-  }
 }
 
 .tunnel-guide-header:active {
@@ -1085,7 +1046,6 @@ async function handleRetryTunnel() {
   line-height: var(--line-height-snug);
 }
 
-/* Tunnel guide: per-OS ssh install hint (web mode) */
 .tunnel-guide-install {
   display: flex;
   flex-wrap: wrap;
@@ -1104,12 +1064,6 @@ async function handleRetryTunnel() {
 .tunnel-guide-install-link {
   color: var(--accent-color, #0066cc);
   text-decoration: none;
-}
-
-@media (hover: hover) {
-  .tunnel-guide-install-link:hover {
-    text-decoration: underline;
-  }
 }
 
 .tunnel-guide-install-note {
@@ -1160,13 +1114,6 @@ async function handleRetryTunnel() {
   align-self: flex-end;
 }
 
-@media (hover: hover) {
-  .tunnel-guide-copy:hover {
-    border-color: var(--accent-color, #0066cc);
-    color: var(--accent-color, #0066cc);
-  }
-}
-
 .tunnel-guide-fingerprint {
   display: flex;
   align-items: baseline;
@@ -1185,373 +1132,49 @@ async function handleRetryTunnel() {
   color: var(--text-muted, #999);
   word-break: break-all;
 }
-</style>
 
-<style>
-/* Port scan drawer */
-.port-scan-content {
+/* Page tabs — the shared .seg control (components.css) with the shared
+   .count-badge; only the inline layout and the tab-specific spacing live here. */
+.proxy-tabs {
+  align-self: flex-start;
+}
+
+.proxy-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.proxy-pane {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-5);
+  gap: var(--space-3);
   min-height: 0;
 }
 
-.port-scan-loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-6);
-  padding: calc(40 * var(--dp)) var(--space-6);
+.proxy-hint {
+  font-size: var(--font-size-xs);
   color: var(--text-muted, #999);
-  font-size: var(--font-size-md);
+  line-height: 1.5;
 }
 
-.port-scan-loading--skeleton {
-  align-items: stretch;
-  justify-content: flex-start;
-  /* The modifier's `padding` replaces the base rule's horizontal 12dp, so the
-     inset is restated here: `.port-scan-results` (2dp) + `.port-scan-item`
-     (12dp), the two levels the real rows sit behind. */
+.proxy-action-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.proxy-bridge-list,
+.proxy-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.proxy-skeleton {
+  /* 14dp is `.proxy-port-item`'s inset. */
   --panel-skeleton-inset: calc(14 * var(--dp));
   padding: var(--space-2) 0;
-}
-
-
-/* Rescan icon in drawer header */
-.port-scan-header-spacer {
-  flex: 1;
-}
-
-.port-scan-rescan-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  border: none;
-  background: none;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  border-radius: 0;
-  transition: all var(--duration-base);
-}
-
-@media (hover: hover) {
-  .port-scan-rescan-icon:hover:not(:disabled) {
-    color: var(--accent-color, #0066cc);
-    background: var(--bg-tertiary, #f0f0f0);
-  }
-}
-
-.port-scan-rescan-icon:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
-
-.port-scan-count {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary, #666);
-  flex-shrink: 0;
-}
-
-.port-scan-results {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: var(--space-1);
-}
-
-.port-scan-item {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  text-align: left;
-  gap: var(--space-4);
-  padding: var(--space-5) var(--space-6);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-left: 3px solid #3b82f6;
-  border-radius: var(--radius-md);
-  background: var(--bg-secondary, #f8f9fa);
-  color: var(--text-primary, #1a1a1a);
-  cursor: pointer;
-  transition: all var(--duration-base);
-  min-width: 0;
-}
-
-@media (hover: hover) {
-  .port-scan-item:hover {
-    border-color: var(--accent-color, #0066cc);
-    box-shadow: 0 calc(2 * var(--dp)) calc(8 * var(--dp)) rgba(0, 0, 0, 0.04);
-    transform: translateY(-1px);
-  }
-}
-
-.port-scan-item.https {
-  border-left-color: #8b5cf6;
-}
-
-.port-scan-item-port {
-  font-family: var(--font-mono);
-  font-weight: var(--font-weight-bold);
-  font-size: var(--font-size-xl);
-  flex-shrink: 0;
-}
-
-.port-scan-item-proto {
-  font-size: var(--font-size-2xs);
-  font-weight: var(--font-weight-semibold);
-  text-transform: uppercase;
-  letter-spacing: calc(0.5 * var(--dp));
-  padding: var(--space-1) var(--space-3);
-  border-radius: 0;
-  background: rgba(59, 130, 246, 0.12);
-  color: #3b82f6;
-  flex-shrink: 0;
-}
-
-.port-scan-item.https .port-scan-item-proto {
-  background: rgba(139, 92, 246, 0.12);
-  color: #8b5cf6;
-}
-
-.port-scan-item-process {
-  font-size: var(--font-size-xs);
-  font-family: var(--font-mono);
-  color: var(--text-muted, #999);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 1;
-}
-
-.port-scan-item-add {
-  color: var(--text-muted, #999);
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-@media (hover: hover) {
-  .port-scan-item:hover .port-scan-item-add {
-    color: var(--accent-color, #0066cc);
-  }
-}
-
-.port-scan-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  padding: calc(40 * var(--dp)) var(--space-6);
-  color: var(--text-muted, #999);
-  font-size: var(--font-size-md);
-  opacity: var(--opacity-hover);
-}
-
-/* Scan failed — distinct from the "nothing found" state so a request error is
-   never mistaken for an empty port table. Full opacity: this is an error, not
-   a subdued empty placeholder. */
-.port-scan-error {
-  color: var(--color-red);
-  opacity: 1;
-}
-
-/* Both branches of this box draw an `.empty-state__icon`, so they share one
-   size (the token is the app-wide empty-glyph size). That shared rule also
-   paints the glyph `--text-muted` at `--opacity-muted`, which is exactly the
-   "subdued placeholder" look the error state must not have — restore the error
-   semantics here, at higher specificity, instead of shrinking one branch back
-   to a local size (two sizes in one box is what looked broken). */
-.port-scan-error .empty-state__icon {
-  color: var(--color-red);
-  opacity: 1;
-}
-
-.port-scan-retry {
-  padding: var(--space-1) var(--space-4);
-  font-size: var(--font-size-sm);
-  color: var(--text-primary);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.port-scan-retry:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.port-scan-retry:disabled {
-  cursor: default;
-  opacity: var(--opacity-hover);
-}
-
-/* 扫描抽屉的两个分段（服务器本机 / 局域网设备） */
-.port-scan-segments {
-  display: flex;
-  gap: var(--space-2);
-  flex-shrink: 0;
-}
-
-.port-scan-segment {
-  flex: 1;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary, #f8f9fa);
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all var(--duration-base);
-}
-
-.port-scan-segment.active {
-  border-color: var(--accent-color, #0066cc);
-  color: var(--accent-color, #0066cc);
-  font-weight: var(--font-weight-semibold);
-}
-
-.port-scan-segment:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
-
-/* 局域网段：网段下拉 */
-.lan-scan-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-shrink: 0;
-}
-
-.lan-scan-label {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary, #666);
-  flex-shrink: 0;
-}
-
-.lan-scan-select {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-}
-
-/* 局域网段：按设备分组的端口 */
-.lan-device {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.lan-device-ip {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary, #1a1a1a);
-}
-
-.lan-mapped-tag {
-  font-size: var(--font-size-2xs);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-xs);
-  background: rgba(34, 197, 94, 0.14);
-  color: #15803d;
-  flex-shrink: 0;
-}
-
-.lan-scan-truncated {
-  font-size: var(--font-size-2xs);
-  color: var(--text-muted, #999);
-  line-height: 1.4;
-}
-
-/* 说明性的空态（不是错误，也不是「没找到」） */
-.port-scan-hint {
-  opacity: 1;
-  text-align: center;
-}
-
-.port-add-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  padding: var(--space-5);
-}
-
-.port-add-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.port-add-label {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary, #666);
-}
-
-/* Direction hint sits under the selector, explaining which end owns the port. */
-.port-add-hint {
-  font-size: var(--font-size-2xs);
-  color: var(--text-muted, #999);
-  line-height: 1.4;
-  margin-top: calc(-1 * var(--space-2));
-}
-
-.port-add-input {
-  width: 100%;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-lg);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #1a1a1a);
-  font-family: inherit;
-  box-sizing: border-box;
-}
-
-.port-add-input:focus {
-  outline: none;
-  border-color: var(--accent-color, #0066cc);
-}
-
-.port-add-input[readonly] {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-  background: var(--bg-tertiary, #f5f5f5);
-}
-
-.port-add-select {
-  width: 100%;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-lg);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #1a1a1a);
-  font-family: inherit;
-  cursor: pointer;
-  box-sizing: border-box;
-}
-
-.port-add-select:focus {
-  outline: none;
-  border-color: var(--accent-color, #0066cc);
-}
-
-.port-add-error {
-  font-size: var(--font-size-sm);
-  color: #dc2626;
-  background: rgba(239, 68, 68, 0.08);
-  padding: var(--space-3) var(--space-5);
-  border-radius: var(--radius-xs);
 }
 </style>

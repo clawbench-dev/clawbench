@@ -127,7 +127,8 @@ export function registerBridge(): void {
   // exists, so the first connect already uses the user's choice rather than the
   // SSH default.
   initTransportPreference()
-  // Connection manager: reconnect this desktop as a device if it was paired.
+  // Connection manager: open this desktop's automatic bridge channel (the
+  // login session cookie registers it once the user is signed in).
   initDeviceChannel()
 
   ipcMain.on('native:get-language', (e) => {
@@ -376,8 +377,9 @@ export function registerBridge(): void {
   // 局域网扫描（端口映射面板）：列网卡与探测都在主进程——渲染进程发不出裸 TCP。
   ipcMain.handle('native:list-lan-interfaces', () => listLanInterfaces())
   ipcMain.handle('native:scan-lan', (_e, cidr: unknown) => scanLan(typeof cidr === 'string' ? cidr : ''))
-  // Connection manager device identity: pair with a one-time code, read status,
-  // unpair. The credential never crosses to the renderer.
+  // Connection manager device identity: the desktop is a bridge automatically
+  // (login session + stable local_id). These IPC channels stay for the web
+  // wrapper's shape: pair is a no-op returning the local id, status reports it.
   ipcMain.handle('native:device-pair', (_e, code: unknown, name: unknown) =>
     pairDevice(typeof code === 'string' ? code : '', typeof name === 'string' ? name : ''))
   ipcMain.handle('native:device-status', () => deviceStatus())

@@ -6,12 +6,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"clawbench/internal/dbschema"
 	"clawbench/internal/deviceaccess"
+	"clawbench/internal/model"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/store"
 
 	"github.com/coder/websocket"
@@ -19,36 +22,44 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// dialDeviceWS opens the authenticated device channel and returns the client
-// connection plus the device credential's device.
+// dialDeviceWS opens the authenticated device channel with a bearer credential
+// and returns the client connection.
 func dialDeviceWS(t *testing.T, credential string) *websocket.Conn {
+	t.Helper()
+	conn, _, err := dialDeviceWSRaw(t, "", http.Header{"Authorization": []string{"Bearer " + credential}})
+	require.NoError(t, err)
+	return conn
+}
+
+// dialDeviceWSRaw opens the device channel at a raw query string (no leading
+// "?") with the given headers.
+func dialDeviceWSRaw(t *testing.T, rawQuery string, header http.Header) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(ServeConnectionDeviceWS))
 	t.Cleanup(srv.Close)
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	if rawQuery != "" {
+		wsURL += "/api/connections/device/ws?" + rawQuery
+	} else {
+		wsURL += "/api/connections/device/ws"
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + credential}},
-	})
-	require.NoError(t, err)
-	// Mirror the real connector's read limit: a forwarded stream frame is
-	// base64 JSON (~4/3 of the caller's chunk), and the default 32KiB would
-	// kill the fake device's channel on any full-size chunk.
-	conn.SetReadLimit(2 << 20)
-	t.Cleanup(func() { _ = conn.CloseNow() })
-	return conn
+	conn, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header})
+	if err == nil {
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		// Mirror the real connector's read limit: a forwarded stream frame is
+		// base64 JSON (~4/3 of the caller's chunk), and the default 32KiB would
+		// kill the fake device's channel on any full-size chunk.
+		conn.SetReadLimit(2 << 20)
+	}
+	return conn, resp, err
 }
 
-// waitDeviceGone blocks until the device's command channel is detached and the
-// handler goroutine has finished writing its disconnect audit row. Tests that
-// open a device socket must call it before the store is restored (the
-// setupAgentTestEnv teardown happens in a defer, before t.Cleanup closes the
-// socket), otherwise the still-running handler's audit races the teardown.
+// waitDeviceGone closes any given sockets and blocks until the device's command
+// channel is detached.
 func waitDeviceGone(t *testing.T, deviceID string, closeSocket ...*websocket.Conn) {
 	t.Helper()
-	// Close the device socket first: the handler's deferred disconnect audit
-	// runs when its read loop ends, and the store teardown must not overtake it.
 	for _, c := range closeSocket {
 		if c != nil {
 			_ = c.CloseNow()
@@ -61,24 +72,23 @@ func waitDeviceGone(t *testing.T, deviceID string, closeSocket ...*websocket.Con
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	// The handler's deferred disconnect audit runs right after Detach. Wait for
-	// that row to appear (rather than a fixed sleep): it is written from the
-	// handler goroutine, and only once it is in can the store be torn down
-	// without racing it (the race detector flags exactly that window).
-	for {
-		events, err := deviceaccess.ListConnectionEventsFor(0, deviceID, 20)
-		if err == nil {
-			for _, ev := range events {
-				if ev.Action == "disconnect" {
-					return
-				}
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("disconnect audit row did not appear")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+}
+
+// registerBridgeMapping registers a reverse bridge mapping through the
+// registry used by the handler tests.
+func registerBridgeMapping(t *testing.T, deviceID string, port int, protocol, host, name string) int {
+	t.Helper()
+	localPort, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port:       port,
+		Host:       host,
+		Name:       name,
+		Protocol:   protocol,
+		Direction:  model.DirectionReverse,
+		TargetKind: model.TargetKindBridge,
+		DeviceID:   deviceID,
+	})
+	require.NoError(t, err)
+	return localPort
 }
 
 // TestDeviceWSReceivesProbeAndReportsReachable proves the probe is dispatched
@@ -87,23 +97,15 @@ func waitDeviceGone(t *testing.T, deviceID string, closeSocket ...*websocket.Con
 func TestDeviceWSReceivesProbeAndReportsReachable(t *testing.T) {
 	cleanup := setupAgentTestEnv(t)
 	defer cleanup()
+	teardownProxy := setupProxyTest(t)
+	defer teardownProxy()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	network, err := deviceaccess.CreateNetwork("Office")
+	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "native", "linux", []string{"tcp_probe"})
 	require.NoError(t, err)
-	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Laptop", "native", "linux", []string{"tcp_probe"})
-	require.NoError(t, err)
-
-	project := t.TempDir()
-	projectID, err := store.ProjectIDForPath(project)
-	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
-		VALUES('s1', ?, ?, 'SSH', '192.168.1.50', 22, 'ssh', '{"host":"192.168.1.50","port":22}', 'tcp:192.168.1.50:22')`, projectID, device.ID)
-	require.NoError(t, err)
+	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoSSH, "192.168.1.50", "SSH")
 
 	conn := dialDeviceWS(t, credential)
-
-	// Wait for the server to attach the session before probing.
 	deadline := time.Now().Add(2 * time.Second)
 	for !deviceaccess.DefaultBroker().IsOnline(device.ID) {
 		if time.Now().After(deadline) {
@@ -120,23 +122,100 @@ func TestDeviceWSReceivesProbeAndReportsReachable(t *testing.T) {
 			return
 		}
 		var cmd struct {
-			Type      string `json:"type"`
-			ID        string `json:"id"`
-			ServiceID string `json:"service_id"`
-			Host      string `json:"host"`
-			Port      int    `json:"port"`
+			Type string `json:"type"`
+			ID   string `json:"id"`
+			Host string `json:"host"`
+			Port int    `json:"port"`
 		}
 		if json.Unmarshal(data, &cmd) != nil || cmd.ID == "" {
 			return
 		}
-		// The device answers for its own command id only.
+		if cmd.Type != "probe" || cmd.Host != "192.168.1.50" || cmd.Port != 22 {
+			return
+		}
 		reply, _ := json.Marshal(map[string]any{"id": cmd.ID, "ok": true, "reachable": true})
 		_ = conn.Write(ctx, websocket.MessageText, reply)
 	}()
 
-	rec := callHandler(ServeConnectionTest, connectionReq(t, http.MethodPost, "/api/connections/test", map[string]any{
-		"device_id": device.ID, "service_id": "s1",
-	}, project))
+	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
+		"local_port": localPort,
+	}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var result struct {
+		LocalPort int    `json:"local_port"`
+		Reachable bool   `json:"reachable"`
+		Via       string `json:"via"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	assert.True(t, result.Reachable)
+	assert.Equal(t, "device", result.Via, "an online device must perform the probe, not the server")
+	assert.Equal(t, localPort, result.LocalPort)
+	waitDeviceGone(t, device.ID, conn)
+}
+
+func TestConnectionTestRequiresProbeCapability(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	teardownProxy := setupProxyTest(t)
+	defer teardownProxy()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	// lan_scan only: no tcp_probe.
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Scanner", "connector", "linux-amd64", []string{"lan_scan"})
+	require.NoError(t, err)
+	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoSSH, "10.0.0.5", "SSH")
+
+	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
+		"local_port": localPort,
+	}))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "ConnectionDeviceLacksCapability")
+}
+
+func TestConnectionTestBridgeOfflineIs409(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	teardownProxy := setupProxyTest(t)
+	defer teardownProxy()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	require.NoError(t, err)
+	localPort := registerBridgeMapping(t, device.ID, 22, model.ProtoSSH, "10.0.0.5", "SSH")
+
+	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
+		"local_port": localPort,
+	}))
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+}
+
+func TestConnectionTestLocalForwardDialsFromServer(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	teardownProxy := setupProxyTest(t)
+	defer teardownProxy()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+	go func() {
+		for {
+			c, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	port := listener.Addr().(*net.TCPAddr).Port
+	localPort, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: port, Host: "127.0.0.1", Name: "echo", Protocol: model.ProtoHTTP,
+		Direction: model.DirectionForward, TargetKind: model.TargetKindLocal,
+	})
+	require.NoError(t, err)
+
+	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
+		"local_port": localPort,
+	}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var result struct {
 		Reachable bool   `json:"reachable"`
@@ -144,8 +223,55 @@ func TestDeviceWSReceivesProbeAndReportsReachable(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
 	assert.True(t, result.Reachable)
-	assert.Equal(t, "device", result.Via, "an online device must perform the probe, not the server")
-	waitDeviceGone(t, device.ID, conn)
+	assert.Equal(t, "server", result.Via)
+
+	// A disabled mapping is refused, not probed.
+	require.NoError(t, portregistry.ProxyService.SetPortEnabled(localPort, false))
+	rec = callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
+		"local_port": localPort,
+	}))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+}
+
+func TestConnectionTestLocalReverseAndSerialAreBadRequest(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	teardownProxy := setupProxyTest(t)
+	defer teardownProxy()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	device, _, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	require.NoError(t, err)
+
+	// A reverse mapping whose far end is a client cannot be reached by the
+	// server itself.
+	reverseLocal, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 22, Host: "", Name: "reverse", Protocol: model.ProtoSSH,
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindLocal,
+	})
+	require.NoError(t, err)
+	rec := callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
+		"local_port": reverseLocal,
+	}))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+
+	// A serial mapping has no TCP endpoint to probe.
+	serialLocal, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port: 0, Host: "", Name: "serial", Protocol: model.ProtoSerial,
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge,
+		DeviceID: device.ID, Serial: &model.SerialSpec{Port: "/dev/ttyUSB0"},
+	})
+	require.NoError(t, err)
+	rec = callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
+		"local_port": serialLocal,
+	}))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+
+	// Unknown mapping -> 404.
+	rec = callHandler(ServeConnectionTest, newRequest(t, http.MethodPost, "/api/connections/test", map[string]any{
+		"local_port": 65533,
+	}))
+	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 }
 
 // TestDeviceWSRejectsBadCredential pins the credential gate on the channel.
@@ -155,14 +281,7 @@ func TestDeviceWSRejectsBadCredential(t *testing.T) {
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
 
-	srv := httptest.NewServer(http.HandlerFunc(ServeConnectionDeviceWS))
-	defer srv.Close()
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + strings.Repeat("0", 64)}},
-	})
+	_, resp, err := dialDeviceWSRaw(t, "", http.Header{"Authorization": []string{"Bearer " + strings.Repeat("0", 64)}})
 	require.Error(t, err)
 	if resp != nil {
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
@@ -176,24 +295,13 @@ func TestDeviceWSRevokedCredentialIsRejectedAfterRevoke(t *testing.T) {
 	defer cleanup()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	network, err := deviceaccess.CreateNetwork("Office")
-	require.NoError(t, err)
-	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux", []string{"tcp_probe"})
+	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux", []string{"tcp_probe"})
 	require.NoError(t, err)
 	require.NoError(t, deviceaccess.RevokeDevice(device.ID))
 
-	srv := httptest.NewServer(http.HandlerFunc(ServeConnectionDeviceWS))
-	defer srv.Close()
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, _, err = websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + credential}},
-	})
+	_, _, err = dialDeviceWSRaw(t, "", http.Header{"Authorization": []string{"Bearer " + credential}})
 	require.Error(t, err)
 }
-
-var _ = net.IPv4len
 
 // TestRevokeDeviceDropsLiveCommandChannel: revoking a device must not merely
 // fail future authentications — the live channel it already holds has to die
@@ -203,9 +311,7 @@ func TestRevokeDeviceDropsLiveCommandChannel(t *testing.T) {
 	defer cleanup()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	network, err := deviceaccess.CreateNetwork("Office")
-	require.NoError(t, err)
-	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Laptop", "native", "linux", []string{"tcp_probe"})
+	device, credential, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "connector", "linux", []string{"tcp_probe"})
 	require.NoError(t, err)
 
 	conn := dialDeviceWS(t, credential)
@@ -223,55 +329,128 @@ func TestRevokeDeviceDropsLiveCommandChannel(t *testing.T) {
 	waitDeviceGone(t, device.ID, conn)
 }
 
-// TestDeviceWSLeavesConnectAndDisconnectAuditRows: a channel coming up and
-// going down is audited, so the panel can show "the office box came online"
-// next to the probes it answered.
-func TestDeviceWSLeavesConnectAndDisconnectAuditRows(t *testing.T) {
+// TestDeviceWSNativeSessionAutoRegisters: a logged-in native client connects
+// with its stable local_id (no pairing code, no bearer credential) and becomes
+// a native bridge device; a reconnect from the same local_id keeps the same
+// device ID.
+func TestDeviceWSNativeSessionAutoRegisters(t *testing.T) {
 	cleanup := setupAgentTestEnv(t)
 	defer cleanup()
 	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
 	require.NoError(t, err)
-	network, err := deviceaccess.CreateNetwork("Office")
-	require.NoError(t, err)
-	device, credential, err := deviceaccess.RegisterDeviceCredential(network.ID, "Connector", "connector", "linux-amd64", []string{"tcp_probe"})
+	origSession, origCookie := model.SessionToken, model.CookieToken
+	model.SessionToken, model.CookieToken = "", ""
+	t.Cleanup(func() { model.SessionToken, model.CookieToken = origSession, origCookie })
+
+	query := "local_id=local-phone-1&name=Phone&platform=android&capabilities=tcp_probe,tcp_stream,bogus"
+	conn, _, err := dialDeviceWSRaw(t, query, nil)
 	require.NoError(t, err)
 
-	conn := dialDeviceWS(t, credential)
+	var device deviceaccess.Device
 	deadline := time.Now().Add(2 * time.Second)
-	for !deviceaccess.DefaultBroker().IsOnline(device.ID) {
-		if time.Now().After(deadline) {
-			t.Fatal("device session did not attach")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-
-	events, err := deviceaccess.ListConnectionEventsFor(0, device.ID, 20)
-	require.NoError(t, err)
-	var connectRow *deviceaccess.ConnectionEvent
-	for i := range events {
-		if events[i].Action == "connect" {
-			connectRow = &events[i]
-		}
-	}
-	require.NotNil(t, connectRow, "connecting must leave a connect audit row")
-	assert.Equal(t, "device", connectRow.Actor)
-	assert.Contains(t, connectRow.Detail, "kind=connector")
-
-	// Closing the socket detaches the channel, which audits the disconnect.
-	_ = conn.CloseNow()
-	deadline = time.Now().Add(2 * time.Second)
-	var disconnected bool
-	for !disconnected {
-		if time.Now().After(deadline) {
-			t.Fatal("disconnect audit row did not appear")
-		}
-		events, err = deviceaccess.ListConnectionEventsFor(0, device.ID, 20)
-		require.NoError(t, err)
-		for _, ev := range events {
-			if ev.Action == "disconnect" {
-				disconnected = true
+	for {
+		devices, lErr := deviceaccess.ListDevices()
+		require.NoError(t, lErr)
+		for _, d := range devices {
+			if d.LocalID == "local-phone-1" {
+				device = d
 			}
 		}
+		if device.ID != "" && deviceaccess.DefaultBroker().IsOnline(device.ID) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("native device was not registered and attached")
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	assert.Equal(t, "native", device.Kind)
+	assert.Equal(t, "Phone", device.Name)
+	assert.Equal(t, "android", device.Platform)
+	assert.True(t, device.HasCapability("tcp_probe"))
+	assert.True(t, device.HasCapability("tcp_stream"))
+	assert.False(t, device.HasCapability("bogus"))
+
+	// Disconnect, then reconnect with the same local_id and a new name.
+	waitDeviceGone(t, device.ID, conn)
+	conn2, _, err := dialDeviceWSRaw(t, "local_id=local-phone-1&name=Phone+2&platform=android", nil)
+	require.NoError(t, err)
+	deadline = time.Now().Add(2 * time.Second)
+	var again deviceaccess.Device
+	for {
+		devices, lErr := deviceaccess.ListDevices()
+		require.NoError(t, lErr)
+		for _, d := range devices {
+			if d.LocalID == "local-phone-1" {
+				again = d
+			}
+		}
+		if again.ID != "" && deviceaccess.DefaultBroker().IsOnline(again.ID) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("reconnect did not attach")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	assert.Equal(t, device.ID, again.ID, "the same local_id must keep the same stable device ID")
+	assert.Equal(t, "Phone 2", again.Name)
+	waitDeviceGone(t, again.ID, conn2)
+}
+
+func TestDeviceWSNativeAuthRequirements(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	origSession, origCookie := model.SessionToken, model.CookieToken
+	model.SessionToken, model.CookieToken = "", ""
+	t.Cleanup(func() { model.SessionToken, model.CookieToken = origSession, origCookie })
+
+	// Open access without local_id: not enough to identify a device.
+	_, resp, err := dialDeviceWSRaw(t, "name=NoId", nil)
+	require.Error(t, err)
+	if resp != nil {
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	}
+
+	// Invalid local_id is a caller error (400), not a 500.
+	_, resp, err = dialDeviceWSRaw(t, "local_id="+url.QueryEscape("bad/id"), nil)
+	require.Error(t, err)
+	if resp != nil {
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	}
+
+	// With password auth on, a request without a session cookie is 401 even
+	// when it carries a local_id.
+	model.CookieToken = "session-cookie-token"
+	_, resp, err = dialDeviceWSRaw(t, "local_id=local-1", nil)
+	require.Error(t, err)
+	if resp != nil {
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	}
+
+	// With the valid session cookie it registers.
+	cookie := (&http.Cookie{
+		Name:  model.ScopedCookieName(model.SessionCookie),
+		Value: model.CookieToken,
+	}).String()
+	conn, _, err := dialDeviceWSRaw(t, "local_id=local-1&name=Laptop", http.Header{"Cookie": []string{cookie}})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		devices, lErr := deviceaccess.ListDevices()
+		if lErr != nil {
+			return false
+		}
+		for _, d := range devices {
+			if d.LocalID == "local-1" {
+				return deviceaccess.DefaultBroker().IsOnline(d.ID)
+			}
+		}
+		return false
+	}, 2*time.Second, 5*time.Millisecond)
+	devices, err := deviceaccess.ListDevices()
+	require.NoError(t, err)
+	require.Len(t, devices, 1)
+	waitDeviceGone(t, devices[0].ID, conn)
 }

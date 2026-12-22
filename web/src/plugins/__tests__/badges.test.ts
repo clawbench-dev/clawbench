@@ -94,31 +94,28 @@ describe('dock badges and host questions', () => {
     expect(clearCwd).toHaveBeenCalled()
   })
 
-  it('hides port mapping only when neither wire can carry it', async () => {
+  it('keeps port mapping always available (bridges do not need a tunnel)', async () => {
     const proxy = await load('proxy')
     expect(proxy.badge?.()).toEqual({ count: 3 })
-    // SSH off AND no h2: genuinely unusable.
-    expect(proxy.available?.()).toBe(false)
-    // The stream tunnel can carry it, so the tab must come back.
+    // SSH off AND no h2: the tunnel pieces hide inside the panel, the tab stays
+    // (bridges and bridge mappings work without any tunnel).
+    expect(proxy.available?.()).toBe(true)
     transportAllowsH2.value = true
     expect(proxy.available?.()).toBe(true)
     transportAllowsH2.value = false
 
-    // Nor on a host whose native bridge has no tunnel at all: there the h2
-    // path is not available either, so both wires are gone.
     tunnelSupported.value = false
-    expect(proxy.available?.()).toBe(false)
+    expect(proxy.available?.()).toBe(true)
     tunnelSupported.value = true
   })
 
-  it('treats an unanswered SSH probe as "keep the tab", not "SSH is off"', async () => {
+  it('keeps the port mapping tab even when the SSH probe never answered', async () => {
     const proxy = await load('proxy')
-    // The request has not landed: unknown is not a reason to hide a tab the
-    // user may well be able to use.
     sshInfoResolved.value = false
     sshInfo.value = null
     expect(proxy.available?.()).toBe(true)
     sshInfoResolved.value = true
     sshInfo.value = { enabled: false }
+    expect(proxy.available?.()).toBe(true)
   })
 })

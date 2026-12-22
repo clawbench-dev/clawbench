@@ -43,20 +43,20 @@
           <div v-if="serialList.length === 0" class="conn-menu-empty">{{ t('terminal.connListSerialEmpty') }}</div>
           <button
             v-for="s in serialList"
-            :key="s.deviceId + ':' + s.serviceId"
+            :key="s.localPort"
             type="button"
             class="conn-menu-row"
             data-action="conn-serial"
-            :data-id="s.serviceId"
+            :data-id="s.localPort"
             :disabled="!!busyId"
             @click="connectSerial(s)"
           >
             <span class="conn-menu-icon"><Cable :size="14" /></span>
             <span class="conn-menu-text">
               <span class="conn-menu-name">{{ s.name }}</span>
-              <span class="conn-menu-meta">{{ s.deviceName }}{{ s.target ? ' · ' + s.target : '' }}</span>
+              <span class="conn-menu-meta">127.0.0.1:{{ s.localPort }}{{ s.target ? ' · ' + s.target : '' }}</span>
             </span>
-            <LoadingIndicator v-if="busyId === 'serial:' + s.serviceId" size="sm" inline />
+            <LoadingIndicator v-if="busyId === 'serial:' + s.localPort" size="sm" inline />
           </button>
         </template>
       </div>
@@ -86,11 +86,11 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { ArrowLeftRight, Cable, Plus, Settings } from 'lucide-vue-next'
 import {
   loadSavedSshConnections,
-  loadSerialServices,
+  loadSerialMappings,
   type SavedSshConnection,
-  type SerialServiceOption,
+  type SerialMappingOption,
 } from '@/utils/terminalConnections'
-import { connectSshById, connectSerialService } from '@/utils/terminalConnect'
+import { connectSshById, connectSerialMapping } from '@/utils/terminalConnect'
 import type { RecentConnection } from '@/utils/terminalRecentConnections'
 
 const props = defineProps<{
@@ -115,7 +115,7 @@ const { t } = useI18n()
 
 const loading = ref(false)
 const sshList = ref<SavedSshConnection[]>([])
-const serialList = ref<SerialServiceOption[]>([])
+const serialList = ref<SerialMappingOption[]>([])
 const busyId = ref('')
 const errorText = ref('')
 
@@ -123,7 +123,7 @@ async function load() {
   loading.value = true
   errorText.value = ''
   try {
-    const [ssh, serial] = await Promise.all([loadSavedSshConnections(), loadSerialServices()])
+    const [ssh, serial] = await Promise.all([loadSavedSshConnections(), loadSerialMappings()])
     sshList.value = ssh
     serialList.value = serial
   } finally {
@@ -169,11 +169,11 @@ async function connectSsh(c: SavedSshConnection) {
   }
 }
 
-async function connectSerial(s: SerialServiceOption) {
+async function connectSerial(s: SerialMappingOption) {
   if (busyId.value) return
-  busyId.value = 'serial:' + s.serviceId
+  busyId.value = 'serial:' + s.localPort
   try {
-    const res = await connectSerialService(s.deviceId, s.serviceId, s.name || t('terminal.serialDialogTitle'))
+    const res = await connectSerialMapping(s.localPort, s.name || t('terminal.serialDialogTitle'))
     emit('update:show', false)
     emit('connected', {
       kind: 'serial',
@@ -181,11 +181,10 @@ async function connectSerial(s: SerialServiceOption) {
       title: res.title,
       recent: {
         kind: 'serial',
-        id: s.deviceId + ':' + s.serviceId,
+        id: String(s.localPort),
         name: s.name,
-        target: s.target ? `${s.deviceName} · ${s.target}` : s.deviceName,
-        deviceId: s.deviceId,
-        serviceId: s.serviceId,
+        target: s.target ? `127.0.0.1:${s.localPort} · ${s.target}` : `127.0.0.1:${s.localPort}`,
+        mappingLocalPort: s.localPort,
       },
     })
   } catch (e) {

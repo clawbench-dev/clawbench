@@ -2946,6 +2946,9 @@ const terminalRequestedCwd = ref<string | null>(null)
 // A command handed to the terminal panel by the chat panel (the auth_required
 // banner's "run in terminal" action). Cleared by the panel once it has sent it.
 const terminalPendingCommand = ref<string | null>(null)
+// A serial mapping the port-mapping panel asked to open as a terminal tab.
+// Cleared by the terminal panel once it has handled it (serial-handled).
+const terminalPendingSerial = ref<{ localPort: number; name?: string } | null>(null)
 
 // Terminal keyboard height for detecting when soft keyboard is open in terminal tab.
 // Detection is driven by useTerminalViewport (the terminal container
@@ -3456,6 +3459,7 @@ function registerAppEventListeners() {
   window.addEventListener('open-directory-from-context', handleOpenDirectoryFromEvent)
   window.addEventListener('close-file-overlay', handleOverlayClose)
   window.addEventListener('open-port-forward-settings', handleOpenPortForwardSettings)
+  window.addEventListener('clawbench-open-terminal-serial', handleOpenTerminalSerial)
   window.addEventListener('navigate-to-commit', handleNavigateToCommit)
   window.addEventListener('attach-to-chat', playQuoteEmitAnimation)
   window.addEventListener('clawbench-open-session', handleOpenSession)
@@ -3554,6 +3558,7 @@ function unregisterAppEventListeners() {
   window.removeEventListener('open-directory-from-context', handleOpenDirectoryFromEvent)
   window.removeEventListener('close-file-overlay', handleOverlayClose)
   window.removeEventListener('open-port-forward-settings', handleOpenPortForwardSettings)
+  window.removeEventListener('clawbench-open-terminal-serial', handleOpenTerminalSerial)
   window.removeEventListener('navigate-to-commit', handleNavigateToCommit)
   window.removeEventListener('attach-to-chat', playQuoteEmitAnimation)
   window.removeEventListener('clawbench-open-session', handleOpenSession)
@@ -4144,6 +4149,8 @@ const dockPanelExtras: DockPanelHostExtrasContext = {
     clearCwd: () => { terminalRequestedCwd.value = null },
     get pendingCommand() { return terminalPendingCommand.value },
     clearCommand: () => { terminalPendingCommand.value = null },
+    get pendingSerial() { return terminalPendingSerial.value },
+    clearSerial: () => { terminalPendingSerial.value = null },
     get platformUnsupported() { return isPlatformUnsupported.value },
   },
   task: {
@@ -4990,6 +4997,20 @@ function handleOverflowOutsideClick(e: MouseEvent) {
 
 function handleOpenTerminal(cwd?: string | null) {
     terminalRequestedCwd.value = cwd || null
+    switchTab('terminal')
+}
+
+/**
+ * The port-mapping panel asked to open a serial mapping as a terminal tab
+ * ("开终端" on a serial row). The terminal panel is lazily mounted (and may
+ * not exist at all when the tab is hidden), so the hand-off goes through the
+ * dock plugin extras like requestedCwd / pendingCommand do.
+ */
+function handleOpenTerminalSerial(event: Event) {
+    const detail = (event as CustomEvent<{ localPort?: number; name?: string }>).detail
+    if (!detail?.localPort) return
+    if (!visibleDockTabs.value.includes('terminal')) return
+    terminalPendingSerial.value = { localPort: detail.localPort, name: detail.name || '' }
     switchTab('terminal')
 }
 

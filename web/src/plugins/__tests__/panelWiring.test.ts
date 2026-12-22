@@ -60,18 +60,22 @@ describe('plugin panel wiring', () => {
 
   it('clears the cwd request when the panel reports it handled', async () => {
     clearCwd.mockClear()
+    const clearCommand = vi.fn()
+    const clearSerial = vi.fn()
     const terminal = await load('terminal')
-    const on = terminal.panel?.on?.({} as never, { terminal: { clearCwd } } as never) as Record<
+    const on = terminal.panel?.on?.({} as never, { terminal: { clearCwd, clearCommand, clearSerial } } as never) as Record<
       string,
       () => void
     >
     // The event names are the SFC's kebab-case emits; object keys are runtime
     // strings, so they must be spelled exactly as the component emits them.
-    // Both handled events clear their own pending request: a stale cwd would
-    // reopen the previous project, a stale command would run it twice.
-    expect(Object.keys(on).sort()).toEqual(['command-handled', 'cwd-handled'])
+    // Each handled event clears its own pending request: a stale cwd would
+    // reopen the previous project, a stale command/serial would replay it.
+    expect(Object.keys(on).sort()).toEqual(['command-handled', 'cwd-handled', 'serial-handled'])
     on['cwd-handled']()
     expect(clearCwd).toHaveBeenCalled()
+    on['serial-handled']()
+    expect(clearSerial).toHaveBeenCalled()
   })
 
   it('routes the forge panel request-project event to the chat tab', async () => {

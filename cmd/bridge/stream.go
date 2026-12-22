@@ -11,16 +11,17 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Stream data plane on the connector side.
+// Stream data plane on the bridge side.
 //
-// The server opens a stream with a stream_open frame naming a service id and
-// the endpoint the device should dial. The connector dials it, answers
+// The server opens a stream with a stream_open frame naming an endpoint the
+// bridge should dial (or a serial port to open). The bridge dials it, answers
 // stream_ready, then pumps bytes both ways as stream_data frames until either
 // side closes.
 //
-// The connector does NOT trust a host/port from the caller: it only dials the
-// endpoint the server named as a registered service, and it re-checks the
-// shape (a host and a 1-65535 port) before dialing.
+// The bridge does NOT trust a host/port from the caller blindly: the target is
+// whatever the server registered for that mapping (the bridge only ever dials
+// what the server tells it to), and it re-checks the shape (a host and a
+// 1-65535 port) before dialing.
 
 // Stream frame types (the wire values). Named so a typo cannot silently send a
 // frame nobody parses.
@@ -51,7 +52,7 @@ type streamFrame struct {
 	Error string `json:"error,omitempty"`
 }
 
-// streams owns the connector's open streams. A single write mutex serialises
+// streams owns the bridge's open streams. A single write mutex serialises
 // every frame on the device socket (commands and stream frames alike).
 type streams struct {
 	mu      sync.Mutex
@@ -117,11 +118,13 @@ func (s *streams) write(f streamFrame) error {
 	return s.send(f)
 }
 
-// maxConnectorStreams caps how many streams this connector will hold open at
-// once. The server already caps per-device streams (16); this is the device-side
-// backstop, so a misbehaving or hostile server cannot make the connector open
-// an unbounded number of sockets/goroutines.
-const maxConnectorStreams = 32
+// maxBridgeStreams caps how many streams this bridge will hold open at once.
+// The server already caps per-device streams (64) and globally (512); this is
+// the device-side backstop so a misbehaving server cannot make the bridge open
+// an unbounded number of sockets/goroutines. 32 was far too tight: one browser
+// page opens half a dozen connections by itself, and serial streams kept open
+// after a disconnect count too.
+const maxBridgeStreams = 256
 
 // handleOpen dials the endpoint and starts the device → server pump.
 func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
@@ -141,7 +144,7 @@ func (s *streams) handleOpen(ctx context.Context, f streamFrame) {
 		prev.close()
 		s.mu.Lock()
 	}
-	if len(s.open) >= maxConnectorStreams {
+	if len(s.open) >= maxBridgeStreams {
 		s.mu.Unlock()
 		_ = s.write(streamFrame{Type: frameReady, StreamID: f.StreamID, OK: false, Error: "too many open streams"})
 		return
@@ -227,7 +230,7 @@ func (s *streams) waitForCredit(cs *connStream) bool {
 //
 // The write is bounded by a deadline: this runs on the device's single
 // WebSocket read loop, so a target that stops reading must not freeze
-// probe/scan and every other stream on this connector. A timed-out write fails
+// probe/scan and every other stream on this bridge. A timed-out write fails
 // the stream instead.
 func (s *streams) handleData(f streamFrame) {
 	s.mu.Lock()

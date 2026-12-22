@@ -564,7 +564,7 @@ ConnectionDeviceNoReply: The device did not reply in time
 ConnectionDeviceWaitTimeout: Timed out waiting for the device
 ConnectionDeviceTestFailed: The device could not complete the test
 ConnectionDefaultDeviceName: Client device
-ConnectionDefaultConnectorName: Connector
+ConnectionDefaultConnectorName: Bridge
 ConnectionDeviceLacksCapability: "This device does not support that operation ({{.Capability}})"
 ConnectionScanBusy: "A scan is already running on this device; try again when it finishes"
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
@@ -804,30 +804,30 @@ CardOutcomeCancelled: Cancelled
 # Card fallback text (shown when a card cannot be drawn)
 CardAskFallback: Waiting for your answer
 CardConfirmFallback: Needs your confirmation
-ConnectionConnectorPageTitle: "Connector download · ClawBench"
-ConnectionConnectorPageHeading: "Connector"
-ConnectionConnectorPageIntro: "The connector runs on an always-on machine inside the network you want to reach and dials this ClawBench server itself. No inbound port is opened in that network, and the server can sit on a private address."
+ConnectionConnectorPageTitle: "Bridge download · ClawBench"
+ConnectionConnectorPageHeading: "Bridge"
+ConnectionConnectorPageIntro: "The bridge runs on an always-on machine inside the network you want to reach and dials this ClawBench server itself. No inbound port is opened in that network, and the server can sit on a private address."
 ConnectionConnectorPageDownloadHeading: "Download"
 ConnectionConnectorPageChecking: "Checking what this server can offer…"
 ConnectionConnectorPagePairHeading: "Pair it after downloading"
-ConnectionConnectorPagePairStep1: "In ClawBench (Devices & Services) create the network and generate a one-time pairing code."
+ConnectionConnectorPagePairStep1: "In ClawBench, open the Port mapping page and press “Add bridge” to generate a one-time pairing code."
 ConnectionConnectorPagePairStep2: "Put the binary on an always-on machine inside that network and run:"
 ConnectionConnectorPagePairCommand: |
-  ./clawbench-connector pair --server "the server URL" --code "pairing code"
-  ./clawbench-connector run
-ConnectionConnectorPagePairNote: "The pairing code is short-lived and single-use. The connector answers only what is addressed to its own device ID: a TCP reachability test for a registered service port, or a scan of the subnet its own interfaces are on."
+  ./clawbench-bridge pair --server "the server URL" --code "pairing code"
+  ./clawbench-bridge run
+ConnectionConnectorPagePairNote: "The pairing code is short-lived and single-use. The bridge answers only what is addressed to its own device ID: a TCP reachability test for a mapping target, or a scan of the subnet its own interfaces are on."
 ConnectionConnectorPageTlsHeading: "The server is HTTPS (self-signed certificate)"
-ConnectionConnectorPageTlsIntro: "The connector verifies the server certificate against system trust by default. For a self-signed server, compare the fingerprint once and pin it:"
+ConnectionConnectorPageTlsIntro: "The bridge verifies the server certificate against system trust by default. For a self-signed server, compare the fingerprint once and pin it:"
 ConnectionConnectorPageTlsCommand: |
-  ./clawbench-connector fingerprint --server https://your-server
+  ./clawbench-bridge fingerprint --server https://your-server
   # compare it field by field with the SHA-256 certificate fingerprint in ClawBench settings → Security
-  ./clawbench-connector pair --server https://your-server --code "pairing code" --fingerprint "AA:BB:…"
+  ./clawbench-bridge pair --server https://your-server --code "pairing code" --fingerprint "AA:BB:…"
 ConnectionConnectorPageTlsNote: "A mismatched fingerprint is refused outright — nothing is trusted silently. A new server certificate has to be compared again."
 ConnectionConnectorPageClientHeading: "Desktop / mobile clients"
-ConnectionConnectorPageClientNote: "A client can register itself as a device too: at the bottom of the Devices & Services page pick the network and press “Pair and connect this device”; the server issues a one-time code that this device redeems immediately, and the credential stays on that device."
+ConnectionConnectorPageClientNote: "Desktop and mobile clients register themselves as bridges automatically when opened — no pairing code needed: the server records them from the login session plus the client's stable local ID, and the channel follows the session."
 ConnectionConnectorPageSecurityHeading: "Security boundary"
-ConnectionConnectorPageSecurityNote: "The connector offers no remote desktop, runs no arbitrary command, and does not open a whole subnet by default. It only accepts commands for targets registered on the server. Revoking the device in ClawBench invalidates the old credential immediately."
-ConnectionConnectorPageNoAsset: "This server has no downloadable connector build. Ask the administrator to put the platform binary under connector/ in the data directory."
-ConnectionConnectorPageDownloadLink: "Download the {platform} connector"
+ConnectionConnectorPageSecurityNote: "The bridge offers no remote desktop, runs no arbitrary command, and does not open a whole subnet by default. It only accepts commands for mapping targets. Revoking an independent bridge in ClawBench invalidates the old credential immediately."
+ConnectionConnectorPageNoAsset: "This server has no downloadable bridge build. Ask the administrator to put the platform binary under bridge/ in the data directory."
+ConnectionConnectorPageDownloadLink: "Download the {platform} bridge"
 ConnectionConnectorPageListFailed: "Could not fetch the list of downloadable builds."
 ConnectionConnectorPageBytes: "{size} bytes"

@@ -21,7 +21,7 @@ import (
 )
 
 // selfSignedServer starts an HTTPS server with a fresh self-signed certificate
-// and returns it together with the SHA-256 fingerprint the connector should
+// and returns it together with the SHA-256 fingerprint the bridge should
 // compute for it.
 func selfSignedServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
@@ -117,7 +117,7 @@ func TestFetchServerFingerprintRejectsNonHTTPS(t *testing.T) {
 func TestSaveLoadConfigRoundTripAndPermissions(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	t.Setenv("CLAWBENCH_CONNECTOR_CONFIG", path)
+	t.Setenv("CLAWBENCH_BRIDGE_CONFIG", path)
 
 	cfg := config{Server: "https://example.test", DeviceID: "dev-1", Credential: "cred", Name: "office", Fingerprint: "aabbcc"}
 	if err := saveConfig(cfg); err != nil {
@@ -142,7 +142,7 @@ func TestSaveLoadConfigRoundTripAndPermissions(t *testing.T) {
 func TestLoadConfigRejectsIncompleteFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	t.Setenv("CLAWBENCH_CONNECTOR_CONFIG", path)
+	t.Setenv("CLAWBENCH_BRIDGE_CONFIG", path)
 	if err := os.WriteFile(path, []byte(`{"server":"https://x"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

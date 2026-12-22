@@ -1,6 +1,5 @@
 /**
- * Copy for the `proxy` plugin: the dock manager's one-line description and the
- * reason shown when this host cannot run it.
+ * Copy for the `proxy` plugin: the dock manager's one-line description.
  *
  * Kept next to the plugin so a new plugin carries its own copy: the global
  * `i18n/locales/*.ts` tables used to hold a hand-maintained `dockPlugins.desc`
@@ -11,11 +10,9 @@
  */
 export default {
   zh: {
-    desc: '通过 SSH 或流隧道把服务器端口映射到本地。',
-    unavailable: '当前环境无法建立端口映射（SSH 与流隧道都不可用）。',
+    desc: '把服务器上的端口映射到本机，或经桥接器访问它所在的网络。',
   },
   en: {
-    desc: 'Forward server ports to your machine over SSH or the stream tunnel.',
-    unavailable: 'Port mapping is unavailable here (neither SSH nor the stream tunnel can carry it).',
+    desc: 'Map server ports to this machine, or reach a bridge’s network through it.',
   },
 } as const

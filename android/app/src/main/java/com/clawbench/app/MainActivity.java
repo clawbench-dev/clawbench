@@ -568,9 +568,9 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         // without waiting for the WebView to load and syncToNative() to fire.
         restoreBackgroundServiceIfNeeded();
 
-        // Connection manager: if this phone was paired as a device, reconnect
-        // its command channel (no-op when never paired). Pass the active server
-        // so a phone paired to a DIFFERENT server does not show online there.
+        // Connection manager: this phone is a bridge automatically once a
+        // login session exists. Start the channel for the active server (it
+        // waits for the session cookie when the user is not signed in yet).
         DeviceChannel.startIfPaired(this, prefs.getString(KEY_SERVER_URL, ""));
 
         setupWebView();
@@ -5150,10 +5150,10 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             });
         }
 
-        /** 连接管理：本机是否已配对及其设备 ID；未配对返回 null。 */
+        /** 连接管理：本机桥接通道是否可用及其稳定 local_id；没有服务器时返回 null。 */
         @JavascriptInterface
         public String deviceStatus() {
-            if (!DeviceChannel.isPaired(activity)) return null;
+            if (!DeviceChannel.hasServer(activity)) return null;
             try {
                 return new org.json.JSONObject()
                         .put("deviceId", DeviceChannel.deviceId(activity))
@@ -5164,7 +5164,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             }
         }
 
-        /** 连接管理：解除本机配对（服务端那条设备记录要在 ClawBench 里撤销）。 */
+        /** 连接管理：清掉本机设备通道记录（下次连接会以新的 local_id 自动登记）。 */
         @JavascriptInterface
         public void deviceUnpair() {
             DeviceChannel.unpair(activity);

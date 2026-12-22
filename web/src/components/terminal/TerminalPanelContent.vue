@@ -472,7 +472,7 @@ import ConnectionListMenu from '@/components/terminal/ConnectionListMenu.vue'
 import { useTerminalTabs, type TerminalTab } from '@/composables/useTerminalTabs'
 import { readTerminalTabs, saveTerminalTabs } from '@/utils/terminalProjectTabs'
 import { readRecentConnections, rememberRecentConnection, type RecentConnection } from '@/utils/terminalRecentConnections'
-import { connectSshById, connectSerialService } from '@/utils/terminalConnect'
+import { connectSshById, connectSerialMapping } from '@/utils/terminalConnect'
 import { detectDangerousCommand, type DangerKind } from '@/utils/dangerousCommand'
 import type { Terminal as TerminalType, ITheme } from '@xterm/xterm'
 import { copyText, readClipboardText } from '@/utils/clipboard.ts'
@@ -532,12 +532,15 @@ const props = defineProps<{
   platformUnsupported?: boolean
   /** A command to type + submit once a shell is connected (auth banner action). */
   pendingCommand?: string | null
+  /** A serial mapping the port-mapping panel asked to open as a serial tab. */
+  pendingSerial?: { localPort: number; name?: string } | null
 }>()
 
 const emit = defineEmits<{
   open: []
   'cwd-handled': []
   'command-handled': []
+  'serial-handled': []
 }>()
 
 const { t } = useI18n()
@@ -1817,13 +1820,13 @@ async function connectRecent(r: RecentConnection) {
   try {
     const res = r.kind === 'ssh'
       ? await connectSshById(r.id, r.target.split(':')[0] || r.name)
-      : await connectSerialService(r.deviceId ?? '', r.serviceId ?? '', r.name)
+      : await connectSerialMapping(r.mappingLocalPort ?? 0, r.name)
     recentConnections.value = rememberRecentConnection({
       kind: r.kind,
       id: r.id,
       name: r.name,
       target: r.target,
-      ...(r.kind === 'serial' ? { deviceId: r.deviceId, serviceId: r.serviceId } : {}),
+      ...(r.kind === 'serial' ? { mappingLocalPort: r.mappingLocalPort } : {}),
     })
     await openConnectedSessionTab(r.kind, res.sessionId, res.title)
   } catch (e) {
@@ -2108,6 +2111,42 @@ async function runPendingCommand() {
 watch(
   [() => props.pendingCommand, () => props.active],
   () => { void runPendingCommand() },
+)
+
+// ── Serial mapping handed over by the port-mapping panel ─────────────────────
+// The server already listens on the mapping's local port; opening the tab is
+// the same handshake the serial dialog does (post /api/terminal/serial/connect
+// for a session id, then attach a serial-kind tab).
+let runningPendingSerial = false
+async function openPendingSerial() {
+  const req = props.pendingSerial
+  if (!req || !req.localPort || runningPendingSerial || props.platformUnsupported) return
+  runningPendingSerial = true
+  try {
+    await nextTick()
+    const title = req.name || t('terminal.serialDialogTitle')
+    const res = await connectSerialMapping(req.localPort, title)
+    const recent: Omit<RecentConnection, 'ts'> = {
+      kind: 'serial',
+      id: String(req.localPort),
+      name: title,
+      target: `127.0.0.1:${req.localPort}`,
+      mappingLocalPort: req.localPort,
+    }
+    rememberRecent(recent)
+    await openConnectedSessionTab('serial', res.sessionId, res.title)
+  } catch (e) {
+    toast.show(e instanceof Error ? e.message : t('terminal.serialRefused'), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    runningPendingSerial = false
+    emit('serial-handled')
+  }
+}
+
+watch(
+  () => props.pendingSerial,
+  () => { void openPendingSerial() },
+  { immediate: true },
 )
 
 // Theme observer

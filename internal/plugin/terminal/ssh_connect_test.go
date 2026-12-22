@@ -7,16 +7,13 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"strings"
 	"testing"
 
 	gossh "golang.org/x/crypto/ssh"
 
-	"clawbench/internal/deviceaccess"
 	"clawbench/internal/handlertest"
 	"clawbench/internal/model"
 	"clawbench/internal/sshconn"
-	"clawbench/internal/store"
 	"clawbench/internal/terminal"
 
 	"github.com/stretchr/testify/assert"
@@ -255,8 +252,6 @@ func TestSSHConnectRouteRequiresAuth(t *testing.T) {
 	assert.NotContains(t, rec.Public, "/api/terminal/ssh/connect")
 }
 
-var _ = strings.TrimSpace
-
 // ── dialog "test connection" and "save as" ──────────────────────────────
 
 // TestServeSSHConnect_TestModeHandsakesOnly: a `test: true` request does a
@@ -339,34 +334,4 @@ func TestServeSSHConnect_SaveNamePersistsTheConnection(t *testing.T) {
 	assert.Equal(t, srv.port, list[0].Port)
 	// The credential is stored (has_secret) and never echoed.
 	assert.True(t, list[0].HasSecret)
-}
-
-// TestServeSSHConnect_SuccessIsAudited: design §8 — every connection records an
-// audit row (and never the credential).
-func TestServeSSHConnect_SuccessIsAudited(t *testing.T) {
-	setupSSHConnEnv(t)
-	withTerminalManager(t)
-	srv := newSSHStubServer(t)
-
-	project := t.TempDir()
-	req := newRequest(t, http.MethodPost, "/api/terminal/ssh/connect", map[string]any{
-		"host": srv.host(), "port": srv.port, "user": "dev", "auth": "password", "password": "secret",
-	})
-	withProjectCookie(req, project)
-	w := callHandler(ServeSSHConnect, req)
-	assertOK(t, w)
-
-	projectID, err := store.ProjectIDForPath(project)
-	require.NoError(t, err)
-	events, err := deviceaccess.ListConnectionEvents(projectID, 50)
-	require.NoError(t, err)
-	found := false
-	for _, ev := range events {
-		if ev.Action == "stream" && ev.OK && strings.Contains(ev.Detail, "ssh connect ") {
-			found = true
-			// The audit must not contain the credential.
-			assert.NotContains(t, ev.Detail, "secret")
-		}
-	}
-	assert.True(t, found, "a successful SSH connect should leave a stream audit row: %+v", events)
 }

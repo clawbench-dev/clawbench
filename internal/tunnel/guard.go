@@ -26,20 +26,13 @@ type PortGuard struct {
 // ForwardAllowed reports whether a -L (forward) stream may dial the given
 // target port.
 //
-// This mirrors internal/ssh/server.go:738 (handleDirectTCPIP) exactly: the
-// forward path consults ONLY the allowed range. It deliberately does not check
-// IsNonLocalhostTarget or IsPortRegistered — SSH tunnels operate at the
-// transport layer and need no URL-rewriting metadata, and a port does not have
-// to be pre-registered to be forwarded.
-//
-// A nil predicate fails closed: without a registry the server has no
-// configured whitelist, and allowing everything would be strictly worse than
-// the SSH path (which rejects when its registry is nil).
+// The allowed_ports whitelist bounds only ports the SERVER listens on (the
+// bound side of reverse forwards). A forward stream's target port is dialed,
+// never listened on, so no whitelist applies to it — this always returns true.
+// It is kept as the named decision point so callers and tests agree on why
+// no check happens.
 func (g PortGuard) ForwardAllowed(port int) bool {
-	if g.IsAllowed == nil {
-		return false
-	}
-	return g.IsAllowed(port)
+	return true
 }
 
 // ReverseBindAllowed reports whether a reverse (ssh -R) bind of port is

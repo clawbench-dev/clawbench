@@ -84,6 +84,7 @@ func TestValidateRejectsBadFields(t *testing.T) {
 		{"port too big", func(c *Connection) { c.Port = 70000 }},
 		{"no user", func(c *Connection) { c.Username = "" }},
 		{"bad auth", func(c *Connection) { c.Auth = "magic" }},
+		{"negative via mapping port", func(c *Connection) { c.ViaMappingLocalPort = -1 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,6 +115,32 @@ func TestGetUnknownIsNotFound(t *testing.T) {
 	setup(t)
 	_, err := Get("nope")
 	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestCreateStoresViaMappingLocalPort(t *testing.T) {
+	setup(t)
+
+	c := validConn()
+	c.ViaMappingLocalPort = 18080
+	created, err := Create(c, "x")
+	require.NoError(t, err)
+	assert.Equal(t, 18080, created.ViaMappingLocalPort)
+
+	// The exit survives an update, and 0 switches back to a direct dial.
+	created.ViaMappingLocalPort = 18081
+	updated, err := Update(created.ID, created, "")
+	require.NoError(t, err)
+	assert.Equal(t, 18081, updated.ViaMappingLocalPort)
+
+	created.ViaMappingLocalPort = 0
+	updated, err = Update(created.ID, created, "")
+	require.NoError(t, err)
+	assert.Equal(t, 0, updated.ViaMappingLocalPort)
+
+	// A negative port is rejected, never silently stored.
+	created.ViaMappingLocalPort = -5
+	_, err = Update(created.ID, created, "")
+	assert.ErrorIs(t, err, ErrInvalid)
 }
 
 func TestUpdateChangesFieldsAndCredential(t *testing.T) {

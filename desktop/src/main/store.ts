@@ -143,11 +143,14 @@ export interface ServerListSchema {
   /** Last directory a screenshot was saved to, so the dialog reopens there. */
   screenshotSaveDir: string
   /**
-   * Stable device identity + one-time credential issued by the server's
-   * connection manager (POST /api/connections/pair). Empty/null until this
-   * desktop is paired as a device; only the main process reads it.
+   * Stable per-install device ID the desktop reports on the connection
+   * manager's device channel (`/api/connections/device/ws?local_id=…`). The
+   * server registers/updates this desktop as a native bridge from the login
+   * session cookie, so there is no pairing code or credential any more.
+   * Generated on first use and kept so the server recognises the same device
+   * across restarts; only the main process reads it.
    */
-  deviceCredential: { deviceId: string; credential: string; server?: string } | null
+  deviceLocalId: string
 }
 
 const defaults: ServerListSchema = {
@@ -173,7 +176,7 @@ const defaults: ServerListSchema = {
   screenshotHotkey: DEFAULT_SCREENSHOT_HOTKEY,
   screenshotHotkeyEnabled: true,
   screenshotSaveDir: '',
-  deviceCredential: null,
+  deviceLocalId: '',
 }
 
 let store: Store<ServerListSchema> | null = null

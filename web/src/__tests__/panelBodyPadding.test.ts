@@ -38,7 +38,6 @@ const PANELS: Array<[file: string, selector: string]> = [
   ['src/components/stats/ClocStatsPanel.vue', '.cloc-body'],
   ['src/components/stats/GitCodeStatsPanel.vue', '.git-body'],
   ['src/components/stats/UsageStatsPanel.vue', '.stats-body'],
-  ['src/components/connections/ConnectionsPanelContent.vue', '.connections-body'],
 ]
 
 describe('panel body padding is one token', () => {

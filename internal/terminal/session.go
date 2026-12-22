@@ -93,10 +93,10 @@ func NewSSHSession(projectPath string, target SSHTarget, cfg TerminalConfig, col
 	sshCfg.Rows = int(rows)
 	var shell *sshclient.Shell
 	var err error
-	if target.Via != "" {
-		// Through a device: the bytes come from that device's byte stream, so
-		// the server never dials the (unreachable) target itself.
-		shell, err = dialViaDevice(target, sshCfg)
+	if target.ViaMappingLocalPort > 0 {
+		// Through a port mapping: the bytes come from the mapping's loopback
+		// listener, so the server never dials the (unreachable) target itself.
+		shell, err = dialViaMapping(target, sshCfg)
 	} else {
 		shell, err = sshclient.Dial(sshCfg)
 	}

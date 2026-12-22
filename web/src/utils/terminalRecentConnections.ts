@@ -15,18 +15,16 @@
 export type RecentConnectionKind = 'ssh' | 'serial'
 
 export interface RecentConnection {
-  /** "ssh" (a saved ssh_connections row) or "serial" (a device serial service). */
+  /** "ssh" (a saved ssh_connections row) or "serial" (a serial mapping). */
   kind: RecentConnectionKind
-  /** SSH connection id, or `${deviceId}:${serviceId}` for a serial service. */
+  /** SSH connection id, or the serial mapping's local port as a string. */
   id: string
-  /** Display name (the saved connection name / the serial service name). */
+  /** Display name (the saved connection name / the serial mapping name). */
   name: string
-  /** Secondary line: user@host:port, or the device name + serial target. */
+  /** Secondary line: user@host:port, or the serial mapping's target. */
   target: string
-  /** Serial only: the device that owns the serial port. */
-  deviceId?: string
-  /** Serial only: the registered serial service on that device. */
-  serviceId?: string
+  /** Serial only: the mapping's local port (what the serial terminal connects to). */
+  mappingLocalPort?: number
   /** Milliseconds since epoch of the last successful connect. */
   ts: number
 }
@@ -44,8 +42,7 @@ function isRecentConnection(value: unknown): value is RecentConnection {
   if (typeof r.name !== 'string' || typeof r.target !== 'string') return false
   if (typeof r.ts !== 'number' || !Number.isFinite(r.ts)) return false
   if (r.kind === 'serial') {
-    if (typeof r.deviceId !== 'string' || !r.deviceId) return false
-    if (typeof r.serviceId !== 'string' || !r.serviceId) return false
+    if (typeof r.mappingLocalPort !== 'number' || !Number.isFinite(r.mappingLocalPort) || r.mappingLocalPort <= 0) return false
   }
   return true
 }

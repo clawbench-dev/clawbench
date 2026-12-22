@@ -11,12 +11,11 @@ import (
 	"go.bug.st/serial"
 )
 
-// Serial data plane on the connector side.
+// Serial data plane on the bridge side.
 //
-// A serial service is opened exactly like a TCP one: the server sends a
-// stream_open naming the service id plus the serial parameters, the connector
-// opens the port and answers stream_ready, then pumps bytes both ways as
-// stream_data frames.
+// A serial mapping is opened exactly like a TCP one: the server sends a
+// stream_open carrying the serial parameters, the bridge opens the port and
+// answers stream_ready, then pumps bytes both ways as stream_data frames.
 //
 // The port is EXCLUSIVE (design §4.4): a second open of the same port must fail
 // with serial_busy, not appear to work and do nothing. The device also reports
@@ -126,7 +125,7 @@ func (s *streams) handleSerialOpen(f streamFrame) {
 		prev.close()
 		s.mu.Lock()
 	}
-	if len(s.open) >= maxConnectorStreams {
+	if len(s.open) >= maxBridgeStreams {
 		s.mu.Unlock()
 		_ = s.write(streamFrame{Type: frameReady, StreamID: f.StreamID, OK: false, Error: "too many open streams"})
 		return

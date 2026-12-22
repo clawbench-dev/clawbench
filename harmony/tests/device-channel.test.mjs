@@ -50,8 +50,42 @@ test('凭据只写入本机偏好，不经过桥返回给页面', () => {
 
 test('只连接当前激活的服务端', () => {
   assert.ok(service.includes('startIfPaired(activeServer?: string)'));
-  assert.ok(service.includes('identity.server.replace'));
+  assert.ok(service.includes("serverOverride ? serverOverride.replace"));
+  assert.ok(service.includes("await this.prefs.put('server', server)"));
   assert.ok(index.includes('await this.deviceChannel.startIfPaired(address);'));
+});
+
+test('自动桥接：登录会话 Cookie + 稳定的 localId，不再用 Bearer 配对凭据', () => {
+  // Cookie comes from the WebView jar through the same helper the tunnel uses,
+  // and the WS URL carries local_id + capabilities; no Authorization header.
+  assert.ok(service.includes("import { nativeCookieHeader } from '../models/NativeCookies';"));
+  assert.ok(service.includes('nativeCookieHeader(identity.server,'));
+  assert.ok(service.includes("webview.WebCookieManager.fetchCookieSync(identity.server + '/api/connections/device/ws')"));
+  assert.ok(service.includes('header: { Cookie: cookie }'));
+  assert.ok(service.includes('buildDeviceWsUrl(identity.server, identity.localId, DEVICE_NAME,'));
+  assert.ok(service.includes("DEVICE_CAPABILITIES: string = 'tcp_probe,lan_scan,tcp_stream'"));
+  assert.ok(service.includes("DEVICE_PLATFORM: string = 'harmonyos'"));
+  assert.ok(service.includes('identity.localId'));
+  assert.ok(!service.includes('Authorization'));
+  assert.ok(!service.includes('Bearer '));
+  assert.ok(!service.includes('credentialStillValid'));
+  assert.ok(!service.includes('/api/connections/device/heartbeat'));
+});
+
+test('localId 首次生成（UUID）并持久化，之后复用同一个值', () => {
+  assert.ok(service.includes("let localId = String(await this.prefs.get('localId', ''));"));
+  assert.ok(service.includes('localId = util.generateRandomUUID(true);'));
+  assert.ok(service.includes("await this.prefs.put('localId', localId);"));
+  // readIdentity no longer requires the pairing credential or deviceId.
+  const read = service.slice(service.indexOf('private async readIdentity'), service.indexOf('async deviceId()'));
+  assert.ok(!read.includes('credential'));
+  assert.ok(!read.includes("get('deviceId'"));
+});
+
+test('没有登录会话时等待并重试，登录后自动接上', () => {
+  assert.ok(service.includes('no login session yet; waiting to register as bridge'));
+  assert.ok(service.includes('this.scheduleReconnect(generation);'));
+  assert.ok(service.includes('if (this.stopped || generation !== this.generation) return;'));
 });
 
 test('Index 在销毁时停掉设备通道', () => {
@@ -59,16 +93,12 @@ test('Index 在销毁时停掉设备通道', () => {
   assert.ok(index.includes('private deviceChannel: DeviceChannelService = new DeviceChannelService();'));
 });
 
-test('凭据被撤销（401）后停止重连，不再每 3 秒空转', () => {
-  // The WS close/error carries no HTTP status; the channel probes the
-  // heartbeat endpoint with the same Bearer and stops on 401 (same as the
-  // desktop channel and Android's onFailure).
-  assert.ok(service.includes('credentialStillValid'));
-  assert.ok(service.includes('/api/connections/device/heartbeat'));
-  assert.ok(service.includes('return response.responseCode !== 401;'));
-  assert.ok(service.includes('this.probeAndReconnect(identity, generation);'));
-  assert.ok(service.includes('if (!valid) {'));
-  assert.ok(service.includes('this.stop();'));
+test('断开后按 3 秒退避重连，由登录会话决定能否再连上', () => {
+  // A drop carries no HTTP status; the next connect reads the session cookie
+  // afresh and keeps waiting quietly while there is no login session.
+  assert.ok(service.includes('private scheduleReconnect(generation: number): void {'));
+  assert.ok(service.includes('}, 3000);'));
+  assert.ok(service.includes('this.scheduleReconnect(generation);'));
 });
 
 test('删除当前激活服务器时停掉设备通道', () => {

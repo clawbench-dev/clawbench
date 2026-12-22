@@ -1,16 +1,18 @@
-// Command connector is the standalone ClawBench network connector.
+// Command bridge is the standalone ClawBench LAN bridge (the 桥接器 binary).
 //
 // It runs inside the network you want ClawBench to reach, connects out to the
 // ClawBench server (no inbound port is opened here), and answers only commands
-// addressed to its own device ID: a TCP reachability probe for a service the
-// user registered, or a LAN scan limited to this machine's own interfaces.
+// addressed to its own device ID: a TCP reachability probe, a LAN scan limited
+// to this machine's own interfaces, or a stream open (a TCP target or a serial
+// port the server asked it to expose).
 //
 // Subcommands:
 //
-//	connector pair --server https://host --code ABCD-EFGH [--name office]
-//	connector run
-//	connector status
-//	connector unpair
+//	clawbench-bridge pair --server https://host --code ABCD-EFGH [--name office]
+//	clawbench-bridge run
+//	clawbench-bridge status
+//	clawbench-bridge unpair
+//	clawbench-bridge fingerprint --server https://host
 package main
 
 import (
@@ -43,31 +45,36 @@ type config struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-// configPath is the connector's own credential file. CLAWBENCH_CONNECTOR_CONFIG
+// configPath is the bridge's own credential file. CLAWBENCH_BRIDGE_CONFIG
 // overrides the default location so a portable copy can keep its config next
 // to the binary (and so tests never touch the real home directory).
+//
+// The path and the environment variable were renamed with the binary
+// (connector → bridge); the old CLAWBENCH_CONNECTOR_CONFIG and
+// ~/.clawbench-connector/config.json are not read any more — re-pair a bridge
+// that still sits on the old file.
 func configPath() string {
-	if p := strings.TrimSpace(os.Getenv("CLAWBENCH_CONNECTOR_CONFIG")); p != "" {
+	if p := strings.TrimSpace(os.Getenv("CLAWBENCH_BRIDGE_CONFIG")); p != "" {
 		return p
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "connector-config.json"
+		return "bridge-config.json"
 	}
-	return filepath.Join(home, ".clawbench-connector", "config.json")
+	return filepath.Join(home, ".clawbench-bridge", "config.json")
 }
 
 func loadConfig() (config, error) {
 	data, err := os.ReadFile(configPath())
 	if err != nil {
-		return config{}, fmt.Errorf("no connector config at %s (run `connector pair` first)", configPath())
+		return config{}, fmt.Errorf("no bridge config at %s (run `clawbench-bridge pair` first)", configPath())
 	}
 	var cfg config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return config{}, fmt.Errorf("invalid connector config: %w", err)
+		return config{}, fmt.Errorf("invalid bridge config: %w", err)
 	}
 	if cfg.Server == "" || cfg.DeviceID == "" || cfg.Credential == "" {
-		return config{}, errors.New("connector config is incomplete")
+		return config{}, errors.New("bridge config is incomplete")
 	}
 	return cfg, nil
 }
@@ -81,7 +88,7 @@ func saveConfig(cfg config) error {
 	if err != nil {
 		return err
 	}
-	// 0600: the credential in this file identifies this connector.
+	// 0600: the credential in this file identifies this bridge.
 	return os.WriteFile(configPath(), data, 0o600)
 }
 
@@ -97,7 +104,7 @@ func cmdPair(args []string) error {
 	fs := flag.NewFlagSet("pair", flag.ExitOnError)
 	server := fs.String("server", "", "ClawBench server base URL")
 	code := fs.String("code", "", "one-time pairing code")
-	name := fs.String("name", "", "connector display name")
+	name := fs.String("name", "", "bridge display name")
 	fingerprint := fs.String("fingerprint", "", "SHA-256 fingerprint of the server certificate (required for a self-signed HTTPS server; compare with the ClawBench UI first)")
 	_ = fs.Parse(args)
 	if *server == "" || *code == "" {
@@ -110,9 +117,9 @@ func cmdPair(args []string) error {
 	if strings.HasPrefix(strings.ToLower(base), "http://") {
 		fmt.Fprintln(os.Stderr, "注意：正在用明文 http 连接服务端，配对码与设备凭据会以明文传输。条件允许时请用 https（自签名证书配合 --fingerprint 固定）。")
 	}
-	// Report the platform this binary was actually built for: the connector is
+	// Report the platform this binary was actually built for: the bridge is
 	// cross-compiled for five platforms, and a hardcoded "linux-amd64" made a
-	// Windows/macOS connector register as Linux.
+	// Windows/macOS bridge register as Linux.
 	body, _ := json.Marshal(map[string]any{"code": *code, "name": *name, "platform": runtime.GOOS + "-" + runtime.GOARCH})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -123,10 +130,10 @@ func cmdPair(args []string) error {
 	resp, err := tlsClientFor(*fingerprint).Do(req)
 	if err != nil {
 		if errors.Is(err, errFingerprintMismatch) {
-			return fmt.Errorf("%w — run `connector fingerprint --server %s` and compare it with the ClawBench certificate panel before retrying", errFingerprintMismatch, base)
+			return fmt.Errorf("%w — run `clawbench-bridge fingerprint --server %s` and compare it with the ClawBench certificate panel before retrying", errFingerprintMismatch, base)
 		}
 		if strings.HasPrefix(base, "https://") && normalizeFingerprint(*fingerprint) == "" {
-			return fmt.Errorf("cannot verify the HTTPS server certificate (%w). Run `connector fingerprint --server %s`, compare it with the certificate fingerprint in ClawBench settings, then retry with --fingerprint", err, base)
+			return fmt.Errorf("cannot verify the HTTPS server certificate (%w). Run `clawbench-bridge fingerprint --server %s`, compare it with the certificate fingerprint in ClawBench settings, then retry with --fingerprint", err, base)
 		}
 		return fmt.Errorf("cannot reach %s: %w", base, err)
 	}
@@ -205,13 +212,13 @@ func cmdRun(args []string) error {
 			if errors.Is(err, errCredentialRejected) {
 				// Revoked or replaced credential: retrying cannot succeed, and a
 				// silent reconnect loop would look like a network problem.
-				fmt.Fprintln(os.Stderr, "连接器凭据已被服务端拒绝（设备可能已被撤销）。请重新配对。")
+				fmt.Fprintln(os.Stderr, "桥接器凭据已被服务端拒绝（设备可能已被撤销）。请重新配对。")
 				return nil
 			}
 			if errors.Is(err, errFingerprintMismatch) {
 				// The server's certificate changed: retrying cannot succeed and
 				// the fix is a fingerprint comparison, not re-pairing.
-				fmt.Fprintln(os.Stderr, "服务端证书指纹与已固定的不一致，已停止连接。请运行 `connector fingerprint --server ...` 核对后在配对时用 --fingerprint 重新固定。")
+				fmt.Fprintln(os.Stderr, "服务端证书指纹与已固定的不一致，已停止连接。请运行 `clawbench-bridge fingerprint --server ...` 核对后在配对时用 --fingerprint 重新固定。")
 				return nil
 			}
 			fmt.Fprintln(os.Stderr, "连接断开：", err, "，3 秒后重连")
@@ -248,7 +255,7 @@ func runOnce(ctx context.Context, cfg config, wsURL string) error {
 	defer func() { _ = conn.CloseNow() }()
 	// The server relays stream_data as base64 inside a JSON text frame: a
 	// 32KiB chunk arrives as ~43KB, over the library's 32KiB default read cap.
-	// Without this the connector drops the whole device channel with "message
+	// Without this the bridge drops the whole device channel with "message
 	// too big" the first time the caller sends a full-sized chunk. The server
 	// caps a caller frame at 256KiB (~350KB after base64), so 2MiB is plenty.
 	conn.SetReadLimit(2 << 20)
@@ -317,7 +324,7 @@ func probeTarget(ctx context.Context, cmd wsCommand) wsReply {
 func scanOwnNetwork(ctx context.Context, cmd wsCommand) wsReply {
 	cidr := cmd.CIDR
 	if cidr != "" {
-		// The connector only ever scans its own NIC subnets; the server's
+		// The bridge only ever scans its own NIC subnets; the server's
 		// request is not trusted to widen the range.
 		valid, err := lanscan.ValidateCIDR(cidr)
 		if err != nil {
@@ -355,7 +362,7 @@ func cmdStatus(args []string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("server rejected this connector's credential (HTTP %d)", resp.StatusCode)
+		return fmt.Errorf("server rejected this bridge's credential (HTTP %d)", resp.StatusCode)
 	}
 	fmt.Printf("服务端：%s\n设备：%s\n状态：凭据有效\n", cfg.Server, cfg.DeviceID)
 	return nil
@@ -372,7 +379,7 @@ func cmdUnpair(args []string) error {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("用法：connector <pair|run|status|unpair|fingerprint>")
+		fmt.Println("用法：clawbench-bridge <pair|run|status|unpair|fingerprint>")
 		os.Exit(2)
 	}
 	var err error

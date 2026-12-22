@@ -68,7 +68,9 @@ func newProxyToolEnv(t *testing.T, ports []map[string]any) *proxyToolEnv {
 			}
 			env.ports = append(env.ports, map[string]any{
 				"port": int(port), "localPort": local, "host": body["host"], "name": body["name"],
-				"protocol": body["protocol"], "direction": body["direction"], "active": false, "enabled": true,
+				"protocol": body["protocol"], "direction": body["direction"],
+				"targetKind": body["targetKind"], "deviceId": body["deviceId"], "serial": body["serial"],
+				"active": false, "enabled": true,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "localPort": local})
 		case r.URL.Path == "/api/proxy/ports" && r.Method == http.MethodPut:
@@ -295,4 +297,165 @@ func TestScanLanDevicesRejectsUnknownWhere(t *testing.T) {
 	require.NotNil(t, res)
 	assert.True(t, res.IsError)
 	assert.Empty(t, env.requests)
+}
+
+// TestListPortMappingsExposesBridgeAndSerialFields 钉住新字段能带到模型面前：
+// target_kind（空值归一成 local）、device_id、serial。
+func TestListPortMappingsExposesBridgeAndSerialFields(t *testing.T) {
+	env := newProxyToolEnv(t, []map[string]any{
+		{"port": 22, "localPort": 2222, "host": "192.168.1.10", "name": "nas", "protocol": "ssh",
+			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1", "active": false, "enabled": true},
+		{"port": 0, "localPort": 2323, "host": "", "name": "uart", "protocol": "serial",
+			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1",
+			"serial": map[string]any{"port": "/dev/ttyUSB0", "baud": 115200, "dataBits": 8, "parity": "none", "stopBits": 1, "flow": "none"},
+			"active": false, "enabled": true},
+		{"port": 3000, "localPort": 3000, "host": "", "name": "dev", "protocol": "http",
+			"direction": "forward", "active": true, "enabled": true},
+	})
+	got, res := callProxyTool(t, env.gw, "list_port_mappings", nil)
+	require.NotNil(t, res)
+	require.False(t, res.IsError)
+	mappings, _ := got["mappings"].([]any)
+	require.Len(t, mappings, 3)
+
+	bridge, _ := mappings[0].(map[string]any)
+	assert.Equal(t, "bridge", bridge["target_kind"])
+	assert.Equal(t, "dev-1", bridge["device_id"])
+	assert.NotContains(t, bridge, "serial", "非串口映射不该带 serial")
+
+	serial, _ := mappings[1].(map[string]any)
+	assert.Equal(t, "bridge", serial["target_kind"])
+	spec, ok := serial["serial"].(map[string]any)
+	require.True(t, ok, "串口映射要带出 serial 规格")
+	assert.Equal(t, "/dev/ttyUSB0", spec["port"])
+	assert.Equal(t, float64(115200), spec["baud"])
+
+	local, _ := mappings[2].(map[string]any)
+	assert.Equal(t, "local", local["target_kind"], "老行没有 targetKind 时归一到 local")
+	assert.NotContains(t, local, "device_id")
+}
+
+// TestAddPortMappingBridgeTarget 钉住桥接器映射的参数原样落到 POST body：
+// targetKind / deviceId，且视图结果里带 target_kind 与 device_id。
+func TestAddPortMappingBridgeTarget(t *testing.T) {
+	env := newProxyToolEnv(t, nil)
+	got, res := callProxyTool(t, env.gw, "add_port_mapping", map[string]any{
+		"port": 22, "direction": "reverse", "target_kind": "bridge", "device_id": "dev-1",
+		"host": "192.168.1.10", "name": "nas", "protocol": "ssh",
+	})
+	require.NotNil(t, res)
+	require.False(t, res.IsError)
+	assert.Equal(t, "bridge", env.lastPost["targetKind"])
+	assert.Equal(t, "dev-1", env.lastPost["deviceId"])
+	assert.Equal(t, "reverse", env.lastPost["direction"])
+	assert.Equal(t, "ssh", env.lastPost["protocol"])
+	assert.NotContains(t, env.lastPost, "serial", "没给 serial 就不该带这个键")
+	assert.Equal(t, "bridge", got["target_kind"])
+	assert.Equal(t, "dev-1", got["device_id"])
+	msg, _ := got["message"].(string)
+	assert.Contains(t, msg, "dev-1")
+}
+
+// TestAddPortMappingSerialSpec 钉住串口规格按 model.SerialSpec 的 JSON 标签
+// （camelCase：dataBits / stopBits / keepSecs）送到主进程，并补齐默认值。
+func TestAddPortMappingSerialSpec(t *testing.T) {
+	env := newProxyToolEnv(t, nil)
+	got, res := callProxyTool(t, env.gw, "add_port_mapping", map[string]any{
+		"port": 0, "direction": "reverse", "target_kind": "bridge", "device_id": "dev-1",
+		"name": "uart", "protocol": "serial",
+		"serial": map[string]any{"port": "/dev/ttyUSB0", "baud": 9600},
+	})
+	require.NotNil(t, res)
+	require.False(t, res.IsError)
+	spec, ok := env.lastPost["serial"].(map[string]any)
+	require.True(t, ok, "serial 规格要作为对象送到主进程")
+	assert.Equal(t, "/dev/ttyUSB0", spec["port"])
+	assert.Equal(t, float64(9600), spec["baud"])
+	assert.Equal(t, float64(8), spec["dataBits"], "缺省 dataBits 归一为 8")
+	assert.Equal(t, "none", spec["parity"])
+	assert.Equal(t, float64(1), spec["stopBits"])
+	assert.Equal(t, "none", spec["flow"])
+	assert.Equal(t, float64(60), spec["keepSecs"], "断开后保持打开缺省 60 秒")
+	assert.NotContains(t, spec, "data_bits", "线格式是 camelCase")
+	assert.Equal(t, true, got["ok"])
+}
+
+// TestAddPortMappingBridgeRequiresDeviceID 钉住 bridge 必须配 device_id，
+// 且 forward 不能是 bridge —— 都在本地拦下，不打到主进程。
+func TestAddPortMappingBridgeRequiresDeviceID(t *testing.T) {
+	env := newProxyToolEnv(t, nil)
+	_, res := callProxyTool(t, env.gw, "add_port_mapping", map[string]any{
+		"port": 22, "direction": "reverse", "target_kind": "bridge",
+	})
+	require.NotNil(t, res)
+	assert.True(t, res.IsError)
+	assert.Empty(t, env.requests)
+
+	_, res = callProxyTool(t, env.gw, "add_port_mapping", map[string]any{
+		"port": 22, "direction": "forward", "target_kind": "bridge", "device_id": "dev-1",
+	})
+	require.NotNil(t, res)
+	assert.True(t, res.IsError, "forward 的对端永远是本机客户端")
+	assert.Empty(t, env.requests)
+
+	_, res = callProxyTool(t, env.gw, "add_port_mapping", map[string]any{
+		"port": 22, "direction": "reverse", "target_kind": "somewhere",
+	})
+	require.NotNil(t, res)
+	assert.True(t, res.IsError)
+	assert.Empty(t, env.requests)
+}
+
+// TestUpdatePortMappingKeepsBridgeFields 钉住只改名字时不会把桥接器与串口
+// 信息弄丢：PUT body 必须回传原来的 targetKind / deviceId / serial。
+func TestUpdatePortMappingKeepsBridgeFields(t *testing.T) {
+	env := newProxyToolEnv(t, []map[string]any{
+		{"port": 22, "localPort": 2222, "host": "192.168.1.10", "name": "nas", "protocol": "ssh",
+			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1", "active": false, "enabled": true},
+		{"port": 0, "localPort": 2323, "host": "", "name": "uart", "protocol": "serial",
+			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1",
+			"serial": map[string]any{"port": "/dev/ttyUSB0", "baud": 115200, "dataBits": 8, "parity": "none", "stopBits": 1, "flow": "none"},
+			"active": false, "enabled": true},
+	})
+	_, res := callProxyTool(t, env.gw, "update_port_mapping", map[string]any{"local_port": 2222, "name": "renamed"})
+	require.NotNil(t, res)
+	require.False(t, res.IsError)
+	assert.Equal(t, "bridge", env.lastPut["targetKind"])
+	assert.Equal(t, "dev-1", env.lastPut["deviceId"])
+	assert.Equal(t, "reverse", env.lastPut["direction"])
+
+	_, res = callProxyTool(t, env.gw, "update_port_mapping", map[string]any{"local_port": 2323, "name": "uart2"})
+	require.NotNil(t, res)
+	require.False(t, res.IsError)
+	spec, ok := env.lastPut["serial"].(map[string]any)
+	require.True(t, ok, "没改 serial 时要回传原来的串口规格")
+	assert.Equal(t, "/dev/ttyUSB0", spec["port"])
+}
+
+// TestUpdatePortMappingChangesBridgeTarget 钉住能换桥接器或换串口规格。
+func TestUpdatePortMappingChangesBridgeTarget(t *testing.T) {
+	env := newProxyToolEnv(t, []map[string]any{
+		{"port": 22, "localPort": 2222, "host": "192.168.1.10", "name": "nas", "protocol": "ssh",
+			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1", "active": false, "enabled": true},
+		{"port": 0, "localPort": 2323, "host": "", "name": "uart", "protocol": "serial",
+			"direction": "reverse", "targetKind": "bridge", "deviceId": "dev-1",
+			"serial": map[string]any{"port": "/dev/ttyUSB0", "baud": 115200, "dataBits": 8, "parity": "none", "stopBits": 1, "flow": "none"},
+			"active": false, "enabled": true},
+	})
+	_, res := callProxyTool(t, env.gw, "update_port_mapping", map[string]any{"local_port": 2222, "device_id": "dev-2"})
+	require.NotNil(t, res)
+	require.False(t, res.IsError)
+	assert.Equal(t, "dev-2", env.lastPut["deviceId"])
+	assert.Equal(t, "bridge", env.lastPut["targetKind"], "换桥接器不改变对端类型")
+
+	_, res = callProxyTool(t, env.gw, "update_port_mapping", map[string]any{
+		"local_port": 2323, "serial": map[string]any{"port": "/dev/ttyACM0", "baud": 9600, "stopBits": 2},
+	})
+	require.NotNil(t, res)
+	require.False(t, res.IsError)
+	spec, ok := env.lastPut["serial"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "/dev/ttyACM0", spec["port"])
+	assert.Equal(t, float64(9600), spec["baud"])
+	assert.Equal(t, float64(2), spec["stopBits"])
 }

@@ -2,26 +2,46 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { http, webSocket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { webview } from '@kit.ArkWeb';
+import { util } from '@kit.ArkTS';
 import { LanScanService } from './LanScanService';
+import { nativeCookieHeader } from '../models/NativeCookies';
 import { socket as tcpSocket } from '@kit.NetworkKit';
 
 /**
- * 鸿蒙端作为「设备」接入连接管理（与桌面 deviceChannel、安卓 DeviceChannel 同级）。
+ * 鸿蒙端作为「桥接器」接入连接管理（与桌面 deviceChannel、安卓 DeviceChannel 同级）。
  *
- * 配对一次（一次性码来自服务端），凭据只存本机 preferences（clawbench_device），
- * 维持一条到 /api/connections/device/ws 的 WebSocket。服务端只按本设备的稳定
- * ID 下发命令：对已登记服务的 TCP 可达性探测，或扫描本机网卡所在网段。
+ * 登录即自动登记：本机生成并持久化一个稳定的 localId（preferences
+ * clawbench_device），带着当前登录会话的 Cookie 连 /api/connections/device/ws，
+ * 服务端按登录会话 + local_id 自动登记/更新 native 设备，不再需要配对码。
+ * 服务端只按本设备的稳定 ID 下发命令：TCP 可达性探测、本机网卡网段扫描，
+ * 以及 tcp_stream 流帧。
  *
- * 不执行任意命令：探测只连服务端已登记并校验过的目标；扫描复用 LanScanService
+ * 不执行任意命令：探测只连服务端下发的目标；扫描复用 LanScanService
  * （网段校验在 LanScanPolicy.resolveScanCidr 里，只认本机网卡）。
  */
 
 const PREFS_NAME: string = 'clawbench_device';
+/** 本机实际具备的能力位：探测、局域网扫描、TCP 流（没有串口）。 */
+export const DEVICE_CAPABILITIES: string = 'tcp_probe,lan_scan,tcp_stream';
+const DEVICE_PLATFORM: string = 'harmonyos';
+const DEVICE_NAME: string = 'HarmonyOS';
 
 interface DeviceIdentity {
   server: string;
-  deviceId: string;
-  credential: string;
+  localId: string;
+}
+
+/** 设备通道的 WS 地址：query 带 local_id / name / platform / capabilities。 */
+export function buildDeviceWsUrl(base: string, localId: string, name: string, platform: string,
+  capabilities: string): string {
+  const ws = base.replace(/\/+$/, '').replace(/^http:/, 'ws:').replace(/^https:/, 'wss:') +
+    '/api/connections/device/ws';
+  const params: string[] = ['local_id=' + encodeURIComponent(localId)];
+  if (name) params.push('name=' + encodeURIComponent(name));
+  if (platform) params.push('platform=' + encodeURIComponent(platform));
+  if (capabilities) params.push('capabilities=' + encodeURIComponent(capabilities));
+  return ws + '?' + params.join('&');
 }
 
 export class DeviceChannelService {
@@ -38,6 +58,9 @@ export class DeviceChannelService {
   private connected: boolean = false;
   private generation: number = 0;
   private retryTimer: number = -1;
+  /** 当前通道连着的服务器地址（切服务器时用来判断要不要重建通道）。 */
+  private activeServer: string = '';
+  private waitingForLogin: boolean = false;
   private lanScan: LanScanService = new LanScanService();
 
   async init(context: common.UIAbilityContext): Promise<void> {
@@ -45,23 +68,38 @@ export class DeviceChannelService {
     this.prefs = await preferences.getPreferences(context, { name: PREFS_NAME });
   }
 
-  private async readIdentity(): Promise<DeviceIdentity | null> {
+  /**
+   * 通道身份 = 服务器地址 + 本机稳定 localId。
+   *
+   * 不再要求配对凭据：localId 首次使用时生成（UUID）并持久化，之后每次
+   * 复用同一个值（服务端按 local_id 认出是同一台设备）。
+   */
+  private async readIdentity(serverOverride?: string): Promise<DeviceIdentity | null> {
     if (!this.prefs) return null;
     try {
-      const server = String(await this.prefs.get('server', ''));
-      const deviceId = String(await this.prefs.get('deviceId', ''));
-      const credential = String(await this.prefs.get('credential', ''));
-      if (!server || !deviceId || !credential) return null;
-      return { server, deviceId, credential };
+      const saved = String(await this.prefs.get('server', '')).replace(/\/+$/, '');
+      const server = (serverOverride ? serverOverride.replace(/\/+$/, '') : saved);
+      if (!server) return null;
+      if (server !== saved) {
+        await this.prefs.put('server', server);
+        await this.prefs.flush();
+      }
+      let localId = String(await this.prefs.get('localId', ''));
+      if (!localId) {
+        localId = util.generateRandomUUID(true);
+        await this.prefs.put('localId', localId);
+        await this.prefs.flush();
+      }
+      return { server, localId };
     } catch (_) {
       return null;
     }
   }
 
-  /** 本机是否已配对；返回设备 ID，未配对返回 ''。 */
+  /** 本机桥接 id（localId）；没有服务器地址时返回 ''。 */
   async deviceId(): Promise<string> {
     const id = await this.readIdentity();
-    return id ? id.deviceId : '';
+    return id ? id.localId : '';
   }
 
   /**
@@ -132,22 +170,20 @@ export class DeviceChannelService {
   }
 
   /**
-   * 启动时若已配对则连上命令通道。
-   *
-   * 只连当前激活的服务端：配对记录属于某一个服务端地址，切到别的服务端时
-   * 不该把旧服务端的设备通道挂过来（那会让旧服务端仍看到本机在线）。
+   * 启动自动桥接通道：有服务器地址就连（服务器来自当前登录流程，记进
+   * preferences）。已经连着同一个服务器时不重复连；切到别的服务器时先
+   * 停掉旧通道（旧服务器的会话 Cookie 不该再被用来连）。
    */
   async startIfPaired(activeServer?: string): Promise<void> {
-    const identity = await this.readIdentity();
-    if (!identity) return;
-    if (activeServer && identity.server.replace(/\/+$/, '') !== activeServer.replace(/\/+$/, '')) {
-      // The active server is NOT the one this device is paired with: drop any
-      // channel still open to the old server, otherwise that server keeps
-      // showing this device online after the user switched away.
+    const identity = await this.readIdentity(activeServer);
+    if (!identity) {
       this.stop();
       return;
     }
-    this.connect();
+    if (!this.stopped && this.activeServer === identity.server) return;
+    if (!this.stopped) this.stop();
+    this.activeServer = identity.server;
+    void this.connect();
   }
 
   /**
@@ -163,6 +199,7 @@ export class DeviceChannelService {
   stop(): void {
     this.stopped = true;
     this.connected = false;
+    this.waitingForLogin = false;
     this.generation++;
     if (this.retryTimer >= 0) {
       clearTimeout(this.retryTimer);
@@ -179,11 +216,28 @@ export class DeviceChannelService {
     const identity = await this.readIdentity();
     if (!identity || !this.stopped) return;
     this.stopped = false;
+    this.activeServer = identity.server;
     const generation = ++this.generation;
+    let cookie = '';
+    try {
+      // The login session cookie is the credential; it lives in the WebView's
+      // cookie jar and is only usable once the login flow registered a scope
+      // for this origin (nativeCookieHeader throws before that).
+      cookie = nativeCookieHeader(identity.server,
+        webview.WebCookieManager.fetchCookieSync(identity.server + '/api/connections/device/ws'));
+    } catch (_) {
+      if (!this.waitingForLogin) {
+        this.waitingForLogin = true;
+        AppLogBridge.log('I', 'DeviceChannel', 'no login session yet; waiting to register as bridge');
+      }
+      this.scheduleReconnect(generation);
+      return;
+    }
+    this.waitingForLogin = false;
     const socket = webSocket.createWebSocket();
     this.socket = socket;
-    const wsUrl = identity.server.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:') +
-      '/api/connections/device/ws';
+    const wsUrl = buildDeviceWsUrl(identity.server, identity.localId, DEVICE_NAME,
+      DEVICE_PLATFORM, DEVICE_CAPABILITIES);
     socket.on('open', () => {
       if (generation !== this.generation) return;
       this.connected = true;
@@ -197,61 +251,22 @@ export class DeviceChannelService {
       // Streams belong to the channel: drop them so the TCP sockets are freed.
       this.closeAllStreams();
       if (generation === this.generation) this.connected = false;
-      this.probeAndReconnect(identity, generation);
+      this.scheduleReconnect(generation);
     });
     socket.on('error', () => {
       this.closeAllStreams();
       if (generation === this.generation) this.connected = false;
-      this.probeAndReconnect(identity, generation);
+      this.scheduleReconnect(generation);
     });
     try {
       socket.connect(wsUrl, {
-        header: { Authorization: 'Bearer ' + identity.credential },
+        header: { Cookie: cookie },
         pingInterval: 30,
         pongTimeout: 15
       }).catch(() => this.scheduleReconnect(generation));
     } catch (_) {
       this.scheduleReconnect(generation);
     }
-  }
-
-  /**
-   * 凭据是否仍被接受：带同一 Bearer 调心跳端点，401 即已被撤销。
-   *
-   * WS 的 close/error 不带 HTTP 状态，被撤销时服务端直接关通道——不探测就会
-   * 每 3 秒无限重连。任何其它结果（2xx、网络错误）继续重连，只有明确的 401
-   * 才停下。
-   */
-  private async credentialStillValid(server: string, credential: string): Promise<boolean> {
-    const request = http.createHttp();
-    try {
-      const response = await request.request(server.replace(/\/+$/, '') + '/api/connections/device/heartbeat', {
-        method: http.RequestMethod.POST,
-        header: { Authorization: 'Bearer ' + credential },
-        connectTimeout: 8000,
-        readTimeout: 8000,
-        usingCache: false,
-        maxRedirects: 0,
-        expectDataType: http.HttpDataType.STRING
-      });
-      return response.responseCode !== 401;
-    } catch (_) {
-      return true;
-    } finally {
-      request.destroy();
-    }
-  }
-
-  /** Probe the credential once after a drop; a 401 stops instead of looping. */
-  private probeAndReconnect(identity: DeviceIdentity, generation: number): void {
-    void this.credentialStillValid(identity.server, identity.credential).then((valid) => {
-      if (this.stopped || generation !== this.generation) return;
-      if (!valid) {
-        this.stop();
-        return;
-      }
-      this.scheduleReconnect(generation);
-    });
   }
 
   private scheduleReconnect(generation: number): void {

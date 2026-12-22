@@ -964,6 +964,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			name TEXT NOT NULL DEFAULT '',
 			protocol TEXT NOT NULL DEFAULT 'http',
 			direction TEXT NOT NULL DEFAULT 'forward',
+			target_kind TEXT NOT NULL DEFAULT 'local',
+			device_id TEXT NOT NULL DEFAULT '',
+			serial_spec TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 
@@ -1221,18 +1224,17 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create tables: %w", err)
 	}
 
-	// Unified connection manager: persistent networks, device identities and
-	// project-scoped services. Kept separate from forwarded_ports so the legacy
-	// global mapping contract is not silently reinterpreted as device-owned.
+	// Unified connection manager: one global device/bridge identity table
+	// (connection_devices). Old databases convert device_services rows into
+	// bridge mappings on forwarded_ports, rewrite ssh_connections.via_service_id
+	// to via_mapping_local_port, rebuild connection_devices without network_id,
+	// and drop the retired network/service/audit tables. MUST run before the DDL
+	// below: its CREATE UNIQUE INDEX names local_id, which an old table lacks.
+	if err := migrateConnectionManagerSchema(); err != nil {
+		return err
+	}
 	if _, err := store.WriteExec(dbschema.DeviceNetworkDDL); err != nil {
 		return fmt.Errorf("failed to create connection device tables: %w", err)
-	}
-	// device_services gained a protocol-shaped `spec` JSON + canonical
-	// `spec_key` (for the serial protocol). An existing database has the old
-	// host/port columns only; add the two columns, backfill spec from host/port,
-	// and rebuild the table so the UNIQUE constraint moves to spec_key.
-	if err := migrateDeviceServicesToSpec(); err != nil {
-		return err
 	}
 
 	// Forge repo bindings (GitHub / GitLab). Defined in project_forges.go as a
@@ -1647,13 +1649,13 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.SSHConnectionsDDL); err != nil {
 		return fmt.Errorf("failed to create ssh_connections table: %w", err)
 	}
-	// P3: a saved connection may go THROUGH a connection-manager device
-	// (via = device id, via_service_id = the registered service on it whose
-	// endpoint the device is allowed to dial). Both empty = direct dial, which
-	// is what every existing row was doing.
+	// P3: a saved connection may go THROUGH a bridge (via = device id,
+	// via_mapping_local_port = the port mapping that reaches the target; 0
+	// = direct dial). via_service_id (the retired device service reference) is
+	// converted by migrateConnectionManagerSchema above before this point.
 	for _, col := range []struct{ name, ddl string }{
 		{"via", "ALTER TABLE ssh_connections ADD COLUMN via TEXT NOT NULL DEFAULT ''"},
-		{"via_service_id", "ALTER TABLE ssh_connections ADD COLUMN via_service_id TEXT NOT NULL DEFAULT ''"},
+		{"via_mapping_local_port", "ALTER TABLE ssh_connections ADD COLUMN via_mapping_local_port INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var exists int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('ssh_connections') WHERE name=?", col.name).Scan(&exists)
@@ -2244,13 +2246,8 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to rebuild chat_history role CHECK: %w", err)
 	}
 
-	// Migrate: widen device_connection_events' action CHECK to allow the two
-	// command-channel audit actions ('connect' / 'disconnect'). Same
-	// rebuild-in-place procedure as chat_history's role CHECK above; there is no
-	// FK pointing at this table, so only the CHECK changes.
-	if err := widenDeviceConnectionEventsCheckIfNeeded(); err != nil {
-		return fmt.Errorf("failed to widen device_connection_events action CHECK: %w", err)
-	}
+	// device_connection_events (the old connections audit table) is retired and
+	// dropped by migrateConnectionManagerSchema; no migration path reads it.
 
 	// Clean up orphaned streaming messages from previous crashes/restarts.
 	// Any message with streaming=1 at startup can never be finalized since
@@ -3941,192 +3938,577 @@ func ensureMailTranslationBodyHTML() error {
 	return nil
 }
 
-// deviceConnectionEventsCheckDDL is the rebuilt device_connection_events
-// table: identical to the production CREATE TABLE except the widened action
-// CHECK (it gains 'connect' and 'disconnect' for command-channel up/down
-// audit). SQLite cannot ALTER a CHECK, so the table is rebuilt.
-const deviceConnectionEventsCheckDDL = `
-	CREATE TABLE device_connection_events_new (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		project_id INTEGER NOT NULL DEFAULT 0,
-		device_id TEXT NOT NULL DEFAULT '',
-		service_id TEXT NOT NULL DEFAULT '',
-		action TEXT NOT NULL CHECK (action IN ('probe', 'scan', 'pair', 'revoke', 'connect', 'disconnect', 'stream')),
-		actor TEXT NOT NULL DEFAULT '',
-		ok INTEGER NOT NULL DEFAULT 0,
-		detail TEXT NOT NULL DEFAULT '',
-		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	)`
-
-// deviceConnectionEventsIndexes recreates the audit table's indexes after the
-// rebuild (DROP TABLE takes them with it).
-var deviceConnectionEventsIndexes = []string{
-	"CREATE INDEX IF NOT EXISTS idx_device_connection_events_device ON device_connection_events(device_id, created_at)",
-	"CREATE INDEX IF NOT EXISTS idx_device_connection_events_project ON device_connection_events(project_id, created_at)",
-}
-
-// widenDeviceConnectionEventsCheckIfNeeded allows the two command-channel
-// audit actions ('connect' / 'disconnect') in device_connection_events.
+// migrateConnectionManagerSchema converts the retired "network + service"
+// connection-manager tables into the unified port-mapping model
+// (docs/plans/2026-12-22-port-mapping-bridge-unification-design.md §7.2).
 //
-// Fresh installs get the widened CHECK straight from the DDL. An install that
-// already created the table with the four-action CHECK is rebuilt atomically
-// (CREATE new → INSERT SELECT → DROP → RENAME) on a pinned connection with
-// foreign_keys=OFF, the same procedure rebuildChatHistoryRoleCheckIfNeeded uses
-// (there is no FK pointing at this table, but toggling keeps the procedure
-// uniform). Idempotent: skips when the stored DDL already names 'connect'.
-func widenDeviceConnectionEventsCheckIfNeeded() error {
+// Shape migration (probe-driven, not recorded in schema_migrations): every step
+// checks sqlite_master / pragma_table_info first, so a fresh database skips it,
+// an upgrade interrupted half-way finishes on the next boot, and a second boot
+// is a no-op.
+//
+// Steps, in order:
+//  1. forwarded_ports gains target_kind / device_id / serial_spec (plus the
+//     older host / local_port / enabled / direction columns the conversion
+//     writes, so an ancient table cannot fail the INSERT).
+//  2. Each device_services row becomes a reverse bridge mapping in
+//     forwarded_ports (protocol ssh/serial; ssh target from the spec JSON with
+//     the host/port columns as fallback; serial spec converted to the current
+//     JSON keys). Identical targets share a local port and are not duplicated.
+//     The old service id → local_port map feeds step 3.
+//  3. ssh_connections.via_service_id is rewritten to via_mapping_local_port
+//     and the column is dropped by rebuilding the table (rows whose service no
+//     longer maps to a port fall back to a direct connection).
+//  4. connection_devices is rebuilt without network_id (and gains local_id
+//     when only that column is missing). The rebuild runs on a pinned
+//     connection with foreign_keys=OFF (same procedure as the chat_history
+//     role CHECK rebuild) so DROP TABLE cannot cascade away child rows.
+//  5. device_services / device_connection_events / device_networks are dropped.
+//
+// Must run BEFORE dbschema.DeviceNetworkDDL: its unique index on local_id
+// would otherwise fail against an old table that has no local_id yet.
+func migrateConnectionManagerSchema() error {
 	if !store.DBReady() {
 		return nil
 	}
-	var ddl string
-	err := store.ReadDB().QueryRow(
-		"SELECT sql FROM sqlite_master WHERE type='table' AND name='device_connection_events'",
-	).Scan(&ddl)
-	if err == sql.ErrNoRows {
-		return nil // fresh DB: the CREATE TABLE above already has the wide CHECK
+	if err := ensureForwardedPortMappingColumns(); err != nil {
+		return err
 	}
+	servicePorts, err := migrateDeviceServicesToMappings()
 	if err != nil {
-		return fmt.Errorf("read device_connection_events DDL: %w", err)
+		return err
 	}
-	if strings.Contains(ddl, "'stream'") {
+	if err := migrateSSHConnectionsViaMapping(servicePorts); err != nil {
+		return err
+	}
+	if err := migrateConnectionDevicesDropNetwork(); err != nil {
+		return err
+	}
+	for _, tbl := range []string{"device_services", "device_connection_events", "device_networks"} {
+		if _, err := store.WriteExec("DROP TABLE IF EXISTS " + tbl); err != nil {
+			return fmt.Errorf("failed to drop retired table %s: %w", tbl, err)
+		}
+	}
+	return nil
+}
+
+// ensureForwardedPortMappingColumns adds the mapping columns later versions of
+// forwarded_ports need. A fresh database already has them from createTables; an
+// old one gets them by ALTER (the same idempotent probe pattern the other
+// forwarded_ports column migrations use further down InitDB).
+func ensureForwardedPortMappingColumns() error {
+	if !sqliteTableExists("forwarded_ports") {
+		return nil
+	}
+	cols := []struct {
+		name     string
+		ddl      string
+		backfill string
+	}{
+		{"host", "ALTER TABLE forwarded_ports ADD COLUMN host TEXT NOT NULL DEFAULT ''", ""},
+		{"local_port", "ALTER TABLE forwarded_ports ADD COLUMN local_port INTEGER", "UPDATE forwarded_ports SET local_port = port WHERE local_port IS NULL"},
+		{"enabled", "ALTER TABLE forwarded_ports ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1", ""},
+		{"direction", "ALTER TABLE forwarded_ports ADD COLUMN direction TEXT NOT NULL DEFAULT 'forward'", ""},
+		{"target_kind", "ALTER TABLE forwarded_ports ADD COLUMN target_kind TEXT NOT NULL DEFAULT 'local'", ""},
+		{"device_id", "ALTER TABLE forwarded_ports ADD COLUMN device_id TEXT NOT NULL DEFAULT ''", ""},
+		{"serial_spec", "ALTER TABLE forwarded_ports ADD COLUMN serial_spec TEXT NOT NULL DEFAULT ''", ""},
+	}
+	for _, c := range cols {
+		if tableHasColumn("forwarded_ports", c.name) {
+			continue
+		}
+		if _, err := store.WriteExec(c.ddl); err != nil {
+			return fmt.Errorf("failed to add forwarded_ports.%s column: %w", c.name, err)
+		}
+		if c.backfill != "" {
+			if _, err := store.WriteExec(c.backfill); err != nil {
+				return fmt.Errorf("failed to backfill forwarded_ports.%s: %w", c.name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// mappingTargetKey is the identity used to dedupe bridge mappings: one target
+// on one bridge is one mapping row. Mirrors the dedupe rule in
+// docs/plans/2026-12-22-port-mapping-bridge-unification-design.md §7.4.
+type mappingTargetKey struct {
+	targetKind string
+	deviceID   string
+	direction  string
+	protocol   string
+	host       string
+	port       int
+	serialSpec string
+}
+
+// migrateDeviceServicesToMappings turns every device_services row into a
+// reverse bridge mapping on forwarded_ports and returns the old service id →
+// local port map. No-op (empty map) when device_services does not exist, which
+// is the case for a fresh database.
+func migrateDeviceServicesToMappings() (map[string]int, error) {
+	servicePorts := map[string]int{}
+	if !sqliteTableExists("device_services") {
+		return servicePorts, nil
+	}
+	svcCols := tableColumnNames("device_services")
+	if !svcCols["id"] || !svcCols["device_id"] || !svcCols["protocol"] {
+		// Not a device_services table this code knows; leave it to the DROP
+		// below rather than guessing at a SELECT that would fail at startup.
+		return servicePorts, nil
+	}
+	colOr := func(name, fallback string) string {
+		if svcCols[name] {
+			return name
+		}
+		return fallback
+	}
+	// Select raw columns only (the inner shape changed once: spec/spec_key were
+	// added later, so either may be absent).
+	query := fmt.Sprintf(
+		`SELECT id, %s, %s, %s, %s, %s, %s, %s FROM device_services ORDER BY id`,
+		colOr("device_id", "''"),
+		colOr("name", "''"),
+		colOr("protocol", "''"),
+		colOr("spec", "''"),
+		colOr("host", "''"),
+		colOr("port", "0"),
+		colOr("enabled", "1"),
+	)
+	rows, err := store.ReadDB().Query(query)
+	if err != nil {
+		return nil, fmt.Errorf("read device_services: %w", err)
+	}
+	type legacyService struct {
+		id             string
+		deviceID, name string
+		protocol, spec string
+		host           string
+		port, enabled  int
+	}
+	var services []legacyService
+	for rows.Next() {
+		var s legacyService
+		if err := rows.Scan(&s.id, &s.deviceID, &s.name, &s.protocol, &s.spec, &s.host, &s.port, &s.enabled); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("scan device_services: %w", err)
+		}
+		services = append(services, s)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("read device_services: %w", err)
+	}
+	_ = rows.Close()
+
+	// Existing mappings: their local ports are taken, and an identical target
+	// reuses its local port instead of inserting a duplicate row (this also
+	// makes a retry after a crash before the DROP idempotent).
+	usedPorts := map[int]bool{}
+	byTarget := map[mappingTargetKey]int{}
+	fpRows, err := store.ReadDB().Query(`SELECT local_port, COALESCE(target_kind, ''), COALESCE(device_id, ''),
+		COALESCE(direction, ''), COALESCE(protocol, ''), COALESCE(host, ''), COALESCE(port, 0), COALESCE(serial_spec, '')
+		FROM forwarded_ports WHERE local_port IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("read forwarded_ports: %w", err)
+	}
+	for fpRows.Next() {
+		var lp int
+		var k mappingTargetKey
+		if err := fpRows.Scan(&lp, &k.targetKind, &k.deviceID, &k.direction, &k.protocol, &k.host, &k.port, &k.serialSpec); err != nil {
+			_ = fpRows.Close()
+			return nil, fmt.Errorf("scan forwarded_ports: %w", err)
+		}
+		usedPorts[lp] = true
+		if _, ok := byTarget[k]; !ok {
+			byTarget[k] = lp
+		}
+	}
+	if err := fpRows.Err(); err != nil {
+		_ = fpRows.Close()
+		return nil, fmt.Errorf("read forwarded_ports: %w", err)
+	}
+	_ = fpRows.Close()
+
+	nextPort := 1024
+	allocate := func() (int, error) {
+		for ; nextPort <= 65535; nextPort++ {
+			if usedPorts[nextPort] {
+				continue
+			}
+			p := nextPort
+			nextPort++
+			usedPorts[p] = true
+			return p, nil
+		}
+		return 0, fmt.Errorf("no free local port left to convert device_services")
+	}
+
+	for _, svc := range services {
+		protocol := strings.ToLower(strings.TrimSpace(svc.protocol))
+		host := svc.host
+		port := svc.port
+		serialSpec := ""
+		switch protocol {
+		case "ssh":
+			if spec := strings.TrimSpace(svc.spec); spec != "" {
+				var parsed struct {
+					Host string `json:"host"`
+					Port int    `json:"port"`
+				}
+				if err := json.Unmarshal([]byte(spec), &parsed); err == nil {
+					if strings.TrimSpace(parsed.Host) != "" {
+						host = parsed.Host
+					}
+					if parsed.Port > 0 {
+						port = parsed.Port
+					}
+				} else {
+					slog.Warn("device_services.spec is not valid JSON; falling back to its host/port columns",
+						"service_id", svc.id, "err", err)
+				}
+			}
+		case "serial":
+			serialSpec = convertLegacySerialSpec(svc.spec)
+			host, port = "", 0
+		default:
+			if protocol == "" {
+				protocol = "http"
+			}
+		}
+		key := mappingTargetKey{
+			targetKind: "bridge",
+			deviceID:   svc.deviceID,
+			direction:  "reverse",
+			protocol:   protocol,
+			host:       host,
+			port:       port,
+			serialSpec: serialSpec,
+		}
+		localPort, ok := byTarget[key]
+		if !ok {
+			p, err := allocate()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := store.WriteExec(`INSERT INTO forwarded_ports
+				(local_port, port, host, name, protocol, direction, enabled, target_kind, device_id, serial_spec)
+				VALUES(?, ?, ?, ?, ?, 'reverse', ?, 'bridge', ?, ?)`,
+				p, port, host, svc.name, protocol, svc.enabled, svc.deviceID, serialSpec); err != nil {
+				return nil, fmt.Errorf("convert device service %s to a bridge mapping: %w", svc.id, err)
+			}
+			byTarget[key] = p
+			localPort = p
+		}
+		servicePorts[svc.id] = localPort
+	}
+	return servicePorts, nil
+}
+
+// convertLegacySerialSpec rewrites a device_services serial spec JSON into the
+// model.SerialSpec shape (the old spec used snake_case data_bits/stop_bits;
+// the current one uses dataBits/stopBits and carries keepSecs). Invalid JSON is
+// kept verbatim so the value is not silently lost.
+func convertLegacySerialSpec(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var legacy struct {
+		Port        string         `json:"port"`
+		USB         *model.USBSpec `json:"usb"`
+		Baud        int            `json:"baud"`
+		DataBitsOld int            `json:"data_bits"`
+		DataBits    int            `json:"dataBits"`
+		Parity      string         `json:"parity"`
+		StopBitsOld int            `json:"stop_bits"`
+		StopBits    int            `json:"stopBits"`
+		Flow        string         `json:"flow"`
+		KeepSecs    int            `json:"keepSecs"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &legacy); err != nil {
+		slog.Warn("device_services serial spec is not valid JSON; keeping it verbatim", "err", err)
+		return trimmed
+	}
+	dataBits := legacy.DataBits
+	if dataBits == 0 {
+		dataBits = legacy.DataBitsOld
+	}
+	stopBits := legacy.StopBits
+	if stopBits == 0 {
+		stopBits = legacy.StopBitsOld
+	}
+	ser := model.SerialSpec{
+		Port:     legacy.Port,
+		USB:      legacy.USB,
+		Baud:     legacy.Baud,
+		DataBits: dataBits,
+		Parity:   legacy.Parity,
+		StopBits: stopBits,
+		Flow:     legacy.Flow,
+		KeepSecs: legacy.KeepSecs,
+	}
+	ser.Normalize()
+	encoded, err := json.Marshal(ser)
+	if err != nil {
+		return trimmed
+	}
+	return string(encoded)
+}
+
+// migrateSSHConnectionsViaMapping rewrites ssh_connections.via_service_id to
+// via_mapping_local_port (using the service id → local port map produced from
+// device_services) and rebuilds the table without the retired column. No-op
+// when ssh_connections does not exist yet (fresh database; its DDL creates the
+// new shape) or already lost via_service_id.
+func migrateSSHConnectionsViaMapping(servicePorts map[string]int) error {
+	if !sqliteTableExists("ssh_connections") {
+		return nil
+	}
+	for _, col := range []struct{ name, ddl string }{
+		{"via", "ALTER TABLE ssh_connections ADD COLUMN via TEXT NOT NULL DEFAULT ''"},
+		{"via_mapping_local_port", "ALTER TABLE ssh_connections ADD COLUMN via_mapping_local_port INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if tableHasColumn("ssh_connections", col.name) {
+			continue
+		}
+		if _, err := store.WriteExec(col.ddl); err != nil {
+			return fmt.Errorf("failed to add ssh_connections.%s column: %w", col.name, err)
+		}
+	}
+	if !tableHasColumn("ssh_connections", "via_service_id") {
 		return nil
 	}
 
-	var rowsBefore int
-	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM device_connection_events").Scan(&rowsBefore); err != nil {
-		return fmt.Errorf("count device_connection_events rows: %w", err)
+	rows, err := store.ReadDB().Query(`SELECT id, COALESCE(via, ''), COALESCE(via_service_id, ''),
+		COALESCE(via_mapping_local_port, 0) FROM ssh_connections`)
+	if err != nil {
+		return fmt.Errorf("read ssh_connections: %w", err)
 	}
-	// Remember the AUTOINCREMENT high-water mark. DROP + RENAME rebuilds the
-	// table and sqlite_sequence falls back to max(id) — if the retention
-	// cleaner already deleted the newest rows, the next INSERT would reuse an
-	// id that was handed out before (breaking "id order == insert order" and
-	// the AUTOINCREMENT contract). A missing row means the table was never
-	// inserted into, so there is nothing to restore.
-	var seqBefore int64 = -1
-	if err := store.ReadDB().QueryRow(
-		"SELECT seq FROM sqlite_sequence WHERE name = 'device_connection_events'",
-	).Scan(&seqBefore); err != nil && err != sql.ErrNoRows {
-		return fmt.Errorf("read device_connection_events sequence: %w", err)
+	type sshConnectionRow struct {
+		id, via, serviceID string
+		localPort          int
+	}
+	var conns []sshConnectionRow
+	for rows.Next() {
+		var r sshConnectionRow
+		if err := rows.Scan(&r.id, &r.via, &r.serviceID, &r.localPort); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan ssh_connections: %w", err)
+		}
+		conns = append(conns, r)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("read ssh_connections: %w", err)
+	}
+	_ = rows.Close()
+
+	for _, r := range conns {
+		if r.serviceID == "" {
+			continue
+		}
+		if r.localPort > 0 {
+			// Converted by an interrupted earlier pass that had not reached the
+			// rebuild yet; keep the port and let the rebuild drop the column.
+			continue
+		}
+		if p, ok := servicePorts[r.serviceID]; ok {
+			if _, err := store.WriteExec(
+				"UPDATE ssh_connections SET via_mapping_local_port = ? WHERE id = ?", p, r.id,
+			); err != nil {
+				return fmt.Errorf("rewrite ssh_connections.via_service_id for %s: %w", r.id, err)
+			}
+			continue
+		}
+		slog.Warn("ssh connection references a device service that no longer maps to a port; falling back to a direct connection",
+			"connection_id", r.id, "via_service_id", r.serviceID)
+		if _, err := store.WriteExec(
+			"UPDATE ssh_connections SET via = '', via_mapping_local_port = 0 WHERE id = ?", r.id,
+		); err != nil {
+			return fmt.Errorf("clear unmappable ssh_connections.via for %s: %w", r.id, err)
+		}
 	}
 
+	oldCols := tableColumnNames("ssh_connections")
+	var copyCols []string
+	for _, c := range []string{
+		"id", "name", "host", "port", "username", "auth", "secret_ref", "identity_file",
+		"host_key", "via", "via_mapping_local_port", "last_connected_at", "created_at", "updated_at",
+	} {
+		if oldCols[c] {
+			copyCols = append(copyCols, c)
+		}
+	}
+	if !oldCols["id"] {
+		return fmt.Errorf("ssh_connections has no id column; refusing to rebuild")
+	}
+	ddlNew, err := tableDDLForRebuild(dbschema.SSHConnectionsDDL, "ssh_connections", "ssh_connections_new")
+	if err != nil {
+		return err
+	}
+	if err := rebuildTablePinned("ssh_connections", "ssh_connections_new", ddlNew, copyCols,
+		[]string{"CREATE INDEX IF NOT EXISTS idx_ssh_connections_name ON ssh_connections(name)"}); err != nil {
+		return err
+	}
+	slog.Info("rewrote ssh_connections.via_service_id to via_mapping_local_port", slog.Int("rows", len(conns)))
+	return nil
+}
+
+// migrateConnectionDevicesDropNetwork rebuilds connection_devices without
+// network_id (dropping the retired device_networks foreign key) and adds
+// local_id when only that column is missing. No-op on a fresh database (the
+// table does not exist yet; dbschema.DeviceNetworkDDL creates the new shape).
+func migrateConnectionDevicesDropNetwork() error {
+	if !sqliteTableExists("connection_devices") {
+		return nil
+	}
+	oldCols := tableColumnNames("connection_devices")
+	if oldCols["network_id"] {
+		if !oldCols["id"] {
+			return fmt.Errorf("connection_devices has no id column; refusing to rebuild")
+		}
+		var copyCols []string
+		for _, c := range []string{
+			"id", "name", "kind", "platform", "capabilities", "credential_hash", "local_id",
+			"generation", "revoked", "last_seen_at", "created_at", "updated_at",
+		} {
+			if oldCols[c] {
+				copyCols = append(copyCols, c)
+			}
+		}
+		ddlNew, err := tableDDLForRebuild(dbschema.DeviceNetworkDDL, "connection_devices", "connection_devices_new")
+		if err != nil {
+			return err
+		}
+		if err := rebuildTablePinned("connection_devices", "connection_devices_new", ddlNew, copyCols,
+			[]string{
+				"CREATE UNIQUE INDEX IF NOT EXISTS idx_connection_devices_local ON connection_devices(local_id) WHERE local_id != ''",
+				"CREATE INDEX IF NOT EXISTS idx_connection_devices_revoked_name ON connection_devices(revoked, name)",
+			}); err != nil {
+			return err
+		}
+		slog.Info("rebuilt connection_devices without network_id")
+		return nil
+	}
+	if !oldCols["local_id"] {
+		if _, err := store.WriteExec(
+			"ALTER TABLE connection_devices ADD COLUMN local_id TEXT NOT NULL DEFAULT ''",
+		); err != nil {
+			return fmt.Errorf("failed to add connection_devices.local_id column: %w", err)
+		}
+	}
+	return nil
+}
+
+// sqliteTableExists reports whether a table exists in the connected database.
+func sqliteTableExists(table string) bool {
+	var n int
+	if err := store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", table,
+	).Scan(&n); err != nil {
+		return false
+	}
+	return n > 0
+}
+
+// tableColumnNames returns the live column set of a table (empty when absent).
+func tableColumnNames(table string) map[string]bool {
+	cols := map[string]bool{}
+	rows, err := store.ReadDB().Query("SELECT name FROM pragma_table_info(?)", table)
+	if err != nil {
+		return cols
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err == nil {
+			cols[name] = true
+		}
+	}
+	return cols
+}
+
+// tableDDLForRebuild extracts the CREATE TABLE block for table from a dbschema
+// DDL constant and renames it to newTable, so the migration rebuild follows the
+// shared schema definition instead of duplicating it.
+func tableDDLForRebuild(ddl, table, newTable string) (string, error) {
+	marker := "CREATE TABLE IF NOT EXISTS " + table + " ("
+	start := strings.Index(ddl, marker)
+	if start < 0 {
+		return "", fmt.Errorf("CREATE TABLE for %s not found in schema DDL", table)
+	}
+	rest := ddl[start+len(marker):]
+	end := strings.Index(rest, "\n);")
+	if end < 0 {
+		return "", fmt.Errorf("unterminated CREATE TABLE for %s in schema DDL", table)
+	}
+	return "CREATE TABLE " + newTable + " (" + rest[:end] + "\n)", nil
+}
+
+// rebuildTablePinned replaces table with the new DDL in one transaction on a
+// pinned write connection with foreign_keys=OFF (the procedure SQLite
+// prescribes for ALTER TABLE: with FK enforcement ON, DROP TABLE parent would
+// fire ON DELETE CASCADE on child rows), renames the new table into place and
+// recreates its indexes. Fails loudly if the copy loses rows.
+func rebuildTablePinned(table, newTable, createNewDDL string, copyCols []string, indexes []string) error {
+	if len(copyCols) == 0 {
+		return fmt.Errorf("rebuild %s: no shared columns to copy", table)
+	}
+	var rowsBefore int
+	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM " + table).Scan(&rowsBefore); err != nil {
+		return fmt.Errorf("count %s rows: %w", table, err)
+	}
 	ctx := context.Background()
 	store.WriteLock()
 	conn, err := store.WriteDBRaw().Conn(ctx)
 	if err != nil {
 		store.WriteUnlock()
-		return fmt.Errorf("acquire write connection for device_connection_events rebuild: %w", err)
+		return fmt.Errorf("acquire write connection for %s rebuild: %w", table, err)
 	}
 	defer func() {
 		_, _ = conn.ExecContext(ctx, "PRAGMA foreign_keys=ON")
 		_ = conn.Close()
 		store.WriteUnlock()
 	}()
-
 	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
-		return fmt.Errorf("disable foreign keys for device_connection_events rebuild: %w", err)
+		return fmt.Errorf("disable foreign keys for %s rebuild: %w", table, err)
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin device_connection_events rebuild: %w", err)
+		return fmt.Errorf("begin %s rebuild: %w", table, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, deviceConnectionEventsCheckDDL); err != nil {
-		return fmt.Errorf("create device_connection_events_new: %w", err)
+	if _, err := tx.ExecContext(ctx, createNewDDL); err != nil {
+		return fmt.Errorf("create %s: %w", newTable, err)
 	}
+	colList := strings.Join(copyCols, ", ")
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO device_connection_events_new
-			(id, project_id, device_id, service_id, action, actor, ok, detail, created_at)
-		 SELECT id, project_id, device_id, service_id, action, actor, ok, detail, created_at
-		 FROM device_connection_events`); err != nil {
-		return fmt.Errorf("copy device_connection_events rows: %w", err)
+		"INSERT INTO "+newTable+" ("+colList+") SELECT "+colList+" FROM "+table); err != nil {
+		return fmt.Errorf("copy %s rows: %w", table, err)
 	}
-	if _, err := tx.ExecContext(ctx, "DROP TABLE device_connection_events"); err != nil {
-		return fmt.Errorf("drop device_connection_events: %w", err)
+	if _, err := tx.ExecContext(ctx, "DROP TABLE "+table); err != nil {
+		return fmt.Errorf("drop %s: %w", table, err)
 	}
-	if _, err := tx.ExecContext(ctx, "ALTER TABLE device_connection_events_new RENAME TO device_connection_events"); err != nil {
-		return fmt.Errorf("rename device_connection_events_new: %w", err)
+	if _, err := tx.ExecContext(ctx, "ALTER TABLE "+newTable+" RENAME TO "+table); err != nil {
+		return fmt.Errorf("rename %s: %w", newTable, err)
 	}
-	for _, stmt := range deviceConnectionEventsIndexes {
+	for _, stmt := range indexes {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("recreate device_connection_events index: %w", err)
-		}
-	}
-	// Restore the high-water mark inside the same transaction: the RENAME
-	// already recreated the sqlite_sequence row for the new table, so update it
-	// (or insert it if the copy left the table empty and no row exists).
-	if seqBefore >= 0 {
-		res, err := tx.ExecContext(ctx,
-			"UPDATE sqlite_sequence SET seq = ? WHERE name = 'device_connection_events'", seqBefore)
-		if err != nil {
-			return fmt.Errorf("restore device_connection_events sequence: %w", err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			if _, err := tx.ExecContext(ctx,
-				"INSERT INTO sqlite_sequence(name, seq) VALUES('device_connection_events', ?)", seqBefore); err != nil {
-				return fmt.Errorf("insert device_connection_events sequence: %w", err)
-			}
+			return fmt.Errorf("recreate %s index: %w", table, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit device_connection_events rebuild: %w", err)
+		return fmt.Errorf("commit %s rebuild: %w", table, err)
 	}
 
 	var rowsAfter int
-	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM device_connection_events").Scan(&rowsAfter); err != nil {
-		return fmt.Errorf("verify device_connection_events row count: %w", err)
+	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM " + table).Scan(&rowsAfter); err != nil {
+		return fmt.Errorf("verify %s row count: %w", table, err)
 	}
 	if rowsAfter != rowsBefore {
-		return fmt.Errorf("device_connection_events rebuild lost rows: before=%d after=%d", rowsBefore, rowsAfter)
-	}
-	slog.Info("rebuilt device_connection_events to allow connect/disconnect", slog.Int("rows", rowsAfter))
-	return nil
-}
-
-// migrateDeviceServicesToSpec moves device_services from the host/port shape to
-// the protocol-shaped spec/spec_key shape (serial protocol support).
-//
-// SQLite cannot change a UNIQUE constraint in place, so an old table is rebuilt:
-// create the new shape under a temporary name, copy the rows over (spec is
-// backfilled from host/port), drop the old one and rename. A database that
-// already has the spec column is left untouched — this runs on every boot.
-func migrateDeviceServicesToSpec() error {
-	var hasSpec int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('device_services') WHERE name='spec'").Scan(&hasSpec)
-	if hasSpec > 0 {
-		return nil
-	}
-	// Old shape: no spec column. Rebuild.
-	stmts := []string{
-		`CREATE TABLE device_services_new (
-			id TEXT PRIMARY KEY,
-			project_id INTEGER NOT NULL,
-			device_id TEXT NOT NULL REFERENCES connection_devices(id) ON DELETE CASCADE,
-			name TEXT NOT NULL,
-			protocol TEXT NOT NULL CHECK (protocol IN ('ssh', 'serial')),
-			spec TEXT NOT NULL DEFAULT '',
-			spec_key TEXT NOT NULL DEFAULT '',
-			host TEXT NOT NULL DEFAULT '',
-			port INTEGER NOT NULL DEFAULT 0,
-			enabled INTEGER NOT NULL DEFAULT 1,
-			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(project_id, device_id, spec_key)
-		)`,
-		`INSERT INTO device_services_new(id, project_id, device_id, name, protocol, spec, spec_key, host, port, enabled, created_at, updated_at)
-			SELECT id, project_id, device_id, name, protocol,
-			       '{"host":"' || host || '","port":' || port || '}',
-			       'tcp:' || lower(host) || ':' || port,
-			       host, port, enabled, created_at, updated_at
-			FROM device_services`,
-		`DROP TABLE device_services`,
-		`ALTER TABLE device_services_new RENAME TO device_services`,
-		`CREATE INDEX IF NOT EXISTS idx_device_services_scope ON device_services(project_id, device_id, enabled)`,
-	}
-	for _, stmt := range stmts {
-		if _, err := store.WriteExec(stmt); err != nil {
-			return fmt.Errorf("migrate device_services to spec: %w", err)
-		}
+		return fmt.Errorf("%s rebuild lost rows: before=%d after=%d", table, rowsBefore, rowsAfter)
 	}
 	return nil
 }

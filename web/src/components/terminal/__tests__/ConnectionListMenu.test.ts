@@ -47,7 +47,7 @@ const sshList = [
   { id: 'c1', name: '开发机', host: '192.168.1.20', port: 22, username: 'dev', auth: 'password', has_secret: true },
 ]
 const serialList = [
-  { id: 'svc-1', device_id: 'dev-1', name: 'uart0', protocol: 'serial', target: '/dev/ttyUSB0', enabled: true },
+  { localPort: 18080, name: 'uart0', protocol: 'serial', enabled: true, serial: { port: '/dev/ttyUSB0', baud: 115200, dataBits: 8, parity: 'none', stopBits: 1 } },
 ]
 
 beforeEach(() => {
@@ -55,8 +55,7 @@ beforeEach(() => {
   apiPost.mockReset()
   apiGet.mockImplementation(async (url: string) => {
     if (url === '/api/ssh-connections') return { items: sshList }
-    if (url === '/api/connections/devices') return { devices: [{ id: 'dev-1', name: '手机', capabilities: ['serial'], online: true }] }
-    if (url.startsWith('/api/connections/services')) return { services: serialList }
+    if (url === '/api/proxy/ports') return { ports: serialList }
     return {}
   })
 })
@@ -69,7 +68,7 @@ function mountMenu() {
 }
 
 describe('ConnectionListMenu', () => {
-  it('lists both saved SSH connections and registered serial services', async () => {
+  it('lists both saved SSH connections and serial mappings', async () => {
     const w = mountMenu()
     await flushPromises()
     const rows = w.findAll('.conn-menu-row')
@@ -83,7 +82,7 @@ describe('ConnectionListMenu', () => {
   it('shows empty hints for both sections when nothing is saved', async () => {
     apiGet.mockImplementation(async (url: string) => {
       if (url === '/api/ssh-connections') return { items: [] }
-      if (url === '/api/connections/devices') return { devices: [] }
+      if (url === '/api/proxy/ports') return { ports: [] }
       return {}
     })
     const w = mountMenu()
@@ -111,18 +110,18 @@ describe('ConnectionListMenu', () => {
     expect(w.emitted('update:show')!.at(-1)).toEqual([false])
   })
 
-  it('connects a serial service with one click', async () => {
+  it('connects a serial mapping with one click', async () => {
     apiPost.mockResolvedValue({ ok: true, sessionId: 'sess-2' })
     const w = mountMenu()
     await flushPromises()
     await w.find('[data-action="conn-serial"]').trigger('click')
     await flushPromises()
 
-    expect(apiPost).toHaveBeenCalledWith('/api/terminal/serial/connect', { device_id: 'dev-1', service_id: 'svc-1' })
+    expect(apiPost).toHaveBeenCalledWith('/api/terminal/serial/connect', { local_port: 18080 })
     expect(w.emitted('connected')![0][0]).toMatchObject({
       kind: 'serial',
       sessionId: 'sess-2',
-      recent: { kind: 'serial', id: 'dev-1:svc-1', deviceId: 'dev-1', serviceId: 'svc-1' },
+      recent: { kind: 'serial', id: '18080', mappingLocalPort: 18080 },
     })
   })
 

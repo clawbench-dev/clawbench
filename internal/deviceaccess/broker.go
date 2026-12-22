@@ -19,7 +19,7 @@ var (
 )
 
 // DeviceCommand is a server → device request. It is intentionally narrow: a
-// probe only carries an already-authorized service endpoint, and a scan only
+// probe only carries an already-authorized target endpoint, and a scan only
 // carries a CIDR that the device itself re-validates against its own NICs.
 type DeviceCommand struct {
 	ID        string `json:"id"`

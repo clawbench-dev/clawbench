@@ -21,10 +21,11 @@ type sshConnectionRequest struct {
 	Password     string `json:"password,omitempty"`
 	PrivateKey   string `json:"private_key,omitempty"`
 	IdentityFile string `json:"identity_file,omitempty"`
-	// Via / ViaServiceID select a device exit (P3). Both empty = direct dial.
-	// They must be set together (see sshconn.Validate).
-	Via          string `json:"via,omitempty"`
-	ViaServiceID string `json:"via_service_id,omitempty"`
+	// ViaMappingLocalPort selects a port mapping as the exit: a non-zero value
+	// is the local port the mapping listens on (127.0.0.1:<port>). Pointer so
+	// an omitted field keeps the current value while an explicit 0 switches
+	// the connection back to a direct dial.
+	ViaMappingLocalPort *int `json:"via_mapping_local_port,omitempty"`
 	// ClearCredential drops the stored credential. Switching the auth kind
 	// without a new credential would otherwise reuse the old secret under the
 	// new interpretation (a PEM key used as a password, or vice versa), so the
@@ -65,12 +66,19 @@ func (r *sshConnectionRequest) fillFrom(current sshconn.Connection) {
 	if r.IdentityFile == "" {
 		r.IdentityFile = current.IdentityFile
 	}
-	if r.Via == "" {
-		r.Via = current.Via
+	if r.ViaMappingLocalPort == nil {
+		v := current.ViaMappingLocalPort
+		r.ViaMappingLocalPort = &v
 	}
-	if r.ViaServiceID == "" {
-		r.ViaServiceID = current.ViaServiceID
+}
+
+// viaMappingLocalPort resolves the pointer field: an absent value means a
+// direct dial (0).
+func (r sshConnectionRequest) viaMappingLocalPort() int {
+	if r.ViaMappingLocalPort == nil {
+		return 0
 	}
+	return *r.ViaMappingLocalPort
 }
 
 // ServeSSHConnections handles GET (list) and POST (create) on /api/ssh-connections.
@@ -97,7 +105,7 @@ func ServeSSHConnections(w http.ResponseWriter, r *http.Request) {
 		c := sshconn.Connection{
 			Name: req.Name, Host: req.Host, Port: req.Port, Username: req.Username,
 			Auth: req.Auth, IdentityFile: req.IdentityFile,
-			Via: req.Via, ViaServiceID: req.ViaServiceID,
+			ViaMappingLocalPort: req.viaMappingLocalPort(),
 		}
 		if c.Port == 0 {
 			c.Port = 22
@@ -204,10 +212,12 @@ func serveSSHConnectionUpdate(w http.ResponseWriter, r *http.Request, id string)
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
 	}
+	// req.fillFrom(current) already carried a missing via_mapping_local_port
+	// over from the current record, so this reads the effective value.
 	c := sshconn.Connection{
 		Name: req.Name, Host: req.Host, Port: req.Port, Username: req.Username,
 		Auth: req.Auth, IdentityFile: req.IdentityFile,
-		Via: req.Via, ViaServiceID: req.ViaServiceID,
+		ViaMappingLocalPort: req.viaMappingLocalPort(),
 	}
 	if req.ClearCredential && strings.TrimSpace(cred) == "" {
 		if clearErr := sshconn.ClearSecret(id); clearErr != nil {

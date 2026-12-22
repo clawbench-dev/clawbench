@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"clawbench/internal/deviceaccess"
+	"clawbench/internal/middleware"
 
 	"github.com/coder/websocket"
 )
@@ -65,18 +65,48 @@ type deviceWSStreamFrame struct {
 // one; the broker fails pending commands on the replaced connection instead of
 // letting a stale connection answer them.
 func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
+	var device deviceaccess.Device
 	parts := strings.Fields(r.Header.Get("Authorization"))
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+	bearer := len(parts) == 2 && strings.EqualFold(parts[0], "Bearer")
+	switch {
+	case bearer:
+		// An independent bridge (connector) authenticates with its pairing
+		// credential.
+		d, err := deviceaccess.AuthenticateDevice(parts[1])
+		if errors.Is(err, deviceaccess.ErrNotFound) {
+			writeLocalizedErrorf(w, r, http.StatusUnauthorized, "AccessDenied")
+			return
+		}
+		if err != nil {
+			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+			return
+		}
+		device = d
+	case middleware.IsAuthenticated(r) && strings.TrimSpace(r.URL.Query().Get("local_id")) != "":
+		// A native client (desktop / Android / HarmonyOS) authenticates with
+		// its login session and registers itself as a bridge from its own
+		// stable local_id; no pairing code or bearer credential is involved.
+		q := r.URL.Query()
+		var caps []string
+		if raw := q.Get("capabilities"); raw != "" {
+			for _, c := range strings.Split(raw, ",") {
+				if c = strings.TrimSpace(c); c != "" {
+					caps = append(caps, c)
+				}
+			}
+		}
+		d, err := deviceaccess.EnsureNativeDevice(strings.TrimSpace(q.Get("local_id")), q.Get("name"), q.Get("platform"), caps)
+		if errors.Is(err, deviceaccess.ErrInvalid) {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+			return
+		}
+		if err != nil {
+			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+			return
+		}
+		device = d
+	default:
 		writeLocalizedErrorf(w, r, http.StatusUnauthorized, "AccessDenied")
-		return
-	}
-	device, err := deviceaccess.AuthenticateDevice(parts[1])
-	if errors.Is(err, deviceaccess.ErrNotFound) {
-		writeLocalizedErrorf(w, r, http.StatusUnauthorized, "AccessDenied")
-		return
-	}
-	if err != nil {
-		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
 	}
 
@@ -135,25 +165,11 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Audit the up-direction BEFORE Attach: IsOnline turns true the moment a
-	// session attaches, and a reader that observes "online" then lists the
-	// audit rows must already see the connect row (writing it after Attach raced
-	// that observation).
-	recordConnectionEvent(deviceaccess.ConnectionEvent{
-		DeviceID: device.ID, Action: "connect", Actor: "device", OK: true,
-		Detail: fmt.Sprintf("kind=%s; generation=%d", device.Kind, device.Generation),
-	})
 	// Stream frames (open/data/close) go over the same socket. The sender is
 	// handed to Attach so there is no window where the device reads as online
 	// but a stream still gets "device does not support streams".
 	session := deviceaccess.DefaultBroker().AttachWithStreamSender(device.ID, device.Generation, send, streamSend)
-	defer func() {
-		deviceaccess.DefaultBroker().Detach(session)
-		recordConnectionEvent(deviceaccess.ConnectionEvent{
-			DeviceID: device.ID, Action: "disconnect", Actor: "device", OK: true,
-			Detail: fmt.Sprintf("generation=%d", device.Generation),
-		})
-	}()
+	defer deviceaccess.DefaultBroker().Detach(session)
 
 	// A superseded connection, a revoked device, or broker shutdown closes the
 	// session; close the socket too so the device reconnects/re-authenticates

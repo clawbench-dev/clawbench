@@ -4,8 +4,8 @@
  *
  * Two kinds of saved target exist:
  *   - SSH connections (`/api/ssh-connections`, installation-wide records)
- *   - serial services (a `serial` protocol service registered on a device that
- *     declares the `serial` capability)
+ *   - serial mappings (`/api/proxy/ports` rows with `protocol === 'serial'` —
+ *     the server listens on their local port and relays to the serial line)
  *
  * Both loaders swallow failures and return an empty list: a missing saved
  * target is not an error for a list that also offers "create new".
@@ -24,27 +24,27 @@ export interface SavedSshConnection {
   last_connected_at?: string
 }
 
-export interface SerialServiceOption {
-  deviceId: string
-  deviceName: string
-  serviceId: string
+export interface SerialMappingOption {
+  /** The mapping's local port (the address the serial terminal connects to). */
+  localPort: number
   name: string
+  /** Human-readable target (`/dev/ttyUSB0 · 115200 8N1`). */
   target?: string
 }
 
-interface DeviceItem {
-  id: string
-  name: string
-  capabilities?: string[]
-  online?: boolean
-}
-
-interface ServiceItem {
-  id: string
-  name: string
-  protocol: string
-  target?: string
+interface ForwardedPortRow {
+  localPort: number
+  name?: string
+  protocol?: string
   enabled?: boolean
+  serial?: {
+    port?: string
+    usb?: { vid?: number; pid?: number }
+    baud?: number
+    dataBits?: number
+    parity?: string
+    stopBits?: number
+  }
 }
 
 /** Every saved SSH connection (installation-wide), in the server's order. */
@@ -58,29 +58,28 @@ export async function loadSavedSshConnections(): Promise<SavedSshConnection[]> {
   }
 }
 
-/** Every enabled serial service on a device that can open serial ports. */
-export async function loadSerialServices(): Promise<SerialServiceOption[]> {
-  let devices: DeviceItem[]
+function serialTarget(row: ForwardedPortRow): string | undefined {
+  const s = row.serial
+  if (!s) return undefined
+  const path = s.port || (s.usb ? `usb:${s.usb.vid ?? '?'}:${s.usb.pid ?? '?'}` : '')
+  if (!path) return undefined
+  const parity = String(s.parity || 'none')[0].toUpperCase()
+  return `${path} · ${s.baud ?? 115200} ${s.dataBits ?? 8}${parity}${s.stopBits ?? 1}`
+}
+
+/** Every enabled serial mapping (protocol === 'serial') in the server's order. */
+export async function loadSerialMappings(): Promise<SerialMappingOption[]> {
   try {
-    const res = await apiGet<{ devices: DeviceItem[] }>('/api/connections/devices')
-    devices = (res.devices ?? []).filter((d) => (d.capabilities ?? []).includes('serial'))
+    const res = await apiGet<{ ports: ForwardedPortRow[] }>('/api/proxy/ports')
+    return (res.ports ?? [])
+      .filter((p) => p.protocol === 'serial' && p.enabled !== false)
+      .map((p) => ({
+        localPort: p.localPort,
+        name: p.name || `#${p.localPort}`,
+        target: serialTarget(p),
+      }))
   } catch (e) {
-    appLog.w('terminalConnections', 'loading devices failed', e)
+    appLog.w('terminalConnections', 'loading serial mappings failed', e)
     return []
   }
-  const out: SerialServiceOption[] = []
-  for (const d of devices) {
-    try {
-      const svc = await apiGet<{ services: ServiceItem[] }>(
-        `/api/connections/services?device_id=${encodeURIComponent(d.id)}`,
-      )
-      for (const s of svc.services ?? []) {
-        if (s.protocol !== 'serial' || s.enabled === false) continue
-        out.push({ deviceId: d.id, deviceName: d.name, serviceId: s.id, name: s.name, target: s.target })
-      }
-    } catch (e) {
-      appLog.w('terminalConnections', 'loading services failed', e)
-    }
-  }
-  return out
 }

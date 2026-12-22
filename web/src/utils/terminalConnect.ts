@@ -35,8 +35,10 @@ const SSH_ERROR_KEYS: Record<string, string> = {
 
 const SERIAL_ERROR_KEYS: Record<string, string> = {
   serial_device_offline: 'terminal.serialDeviceOffline',
+  device_offline: 'terminal.serialDeviceOffline',
   serial_unsupported: 'terminal.serialUnsupported',
   serial_refused: 'terminal.serialRefused',
+  serial_busy: 'terminal.serialBusy',
 }
 
 function localizedError(map: Record<string, string>, code: string | undefined, fallbackKey: string): Error {
@@ -50,11 +52,10 @@ export async function connectSshById(connectionId: string, title: string): Promi
   return { sessionId: res.sessionId, title }
 }
 
-/** Open a registered serial service on its device. */
-export async function connectSerialService(deviceId: string, serviceId: string, title: string): Promise<ConnectResult> {
+/** Open a serial mapping (the server relays 127.0.0.1:<localPort> to its serial line). */
+export async function connectSerialMapping(localPort: number, title: string): Promise<ConnectResult> {
   const res = await apiPost<ConnectResponse>('/api/terminal/serial/connect', {
-    device_id: deviceId,
-    service_id: serviceId,
+    local_port: localPort,
   })
   if (!res.ok || !res.sessionId) throw localizedError(SERIAL_ERROR_KEYS, res.errcode, 'terminal.serialRefused')
   return { sessionId: res.sessionId, title }

@@ -1,245 +1,191 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import zh from '@/i18n/locales/zh'
 import ProxyPortItem from '@/components/proxy/ProxyPortItem.vue'
 
 const i18n = createI18n({
   legacy: false,
   locale: 'zh',
-  messages: {
-    zh: {
-      common: { edit: '编辑', delete: '删除' },
-      proxy: {
-        openInSandbox: '沙箱打开',
-        openInBrowser: '浏览器打开',
-        reconnectPort: '重连',
-        enable: '启用',
-        disable: '禁用',
-        copyServerAddress: '复制服务器侧地址',
-        directionForwardHint: '在本机访问服务器上的服务（ssh -L）',
-        directionReverseHint: '把本机服务暴露到服务器（ssh -R）',
-        reverseInactiveHint: '等待客户端建立反向隧道',
-        portItem: { active: '活跃', connecting: '连接中', tunnelDown: '隧道断开', inactive: '离线', disabled: '已禁用' },
-      },
-    },
-  },
+  messages: { zh },
+  missingWarn: false,
+  fallbackWarn: false,
 })
 
-// `Check` is required by the shared CopyButton (glyph swap on copy).
-const { mockCopyText } = vi.hoisted(() => ({ mockCopyText: vi.fn((_t: string, ok?: () => void) => ok?.()) }))
-vi.mock('@/utils/clipboard', () => ({ copyText: mockCopyText }))
+vi.mock('@/utils/clipboard', () => ({ copyText: vi.fn((_t: string, ok?: () => void) => ok?.()) }))
 
-vi.mock('lucide-vue-next', () => ({
-  Box: { name: 'Box', template: '<span class="icon-box" />' },
-  Check: { name: 'Check', template: '<span class="icon-check" />' },
-  Copy: { name: 'Copy', template: '<span class="icon-copy" />' },
-  ExternalLink: { name: 'ExternalLink', template: '<span class="icon-open" />' },
-  RefreshCw: { name: 'RefreshCw', template: '<span class="icon-refresh" />' },
-  RotateCw: { name: 'RotateCw', template: '<span class="icon-rotate" />' },
-  RotateCcw: { name: 'RotateCcw', template: '<span class="icon-reconnect" />' },
-  Pencil: { name: 'Pencil', template: '<span class="icon-edit" />' },
-  Trash2: { name: 'Trash2', template: '<span class="icon-delete" />' },
-}))
+vi.mock('lucide-vue-next', () => {
+  const stub = (name: string) => ({ name, template: `<span class="${name}" />` })
+  return {
+    Check: stub('icon-check'),
+    Copy: stub('icon-copy'),
+    Pencil: stub('icon-pencil'),
+    Trash2: stub('icon-trash'),
+    RefreshCw: stub('icon-refresh-cw'),
+    RotateCw: stub('icon-rotate-cw'),
+    RotateCcw: stub('icon-rotate-ccw'),
+  }
+})
 
 function mountItem(props: Record<string, any> = {}) {
   return mount(ProxyPortItem, {
-    props: { port: 8080, localPort: 8080, host: '', name: '', protocol: 'http', active: true, enabled: true, ...props },
+    props: {
+      port: 8080,
+      localPort: 8080,
+      host: '',
+      name: '',
+      protocol: 'http',
+      direction: 'forward',
+      targetKind: 'local',
+      active: true,
+      enabled: true,
+      ...props,
+    },
     global: { plugins: [i18n] },
   })
 }
 
 describe('ProxyPortItem', () => {
-  it('renders port number and protocol badge', () => {
-    const wrapper = mountItem()
-    expect(wrapper.find('.port-number').text()).toBe('8080')
-    expect(wrapper.find('.port-protocol').text()).toBe('http')
+  it('renders the local port, protocol badge and direction', () => {
+    const w = mountItem({ protocol: 'https' })
+    expect(w.find('.port-number').text()).toBe('8080')
+    expect(w.find('.port-protocol').text()).toBe('HTTPS')
+    expect(w.find('.port-target-line').text()).toContain('服务器 → 本机')
   })
 
-  it('shows target when target port differs from local port', () => {
-    const wrapper = mountItem({ port: 8080, localPort: 8081, host: '192.168.1.1' })
-    expect(wrapper.find('.port-target').text()).toContain('192.168.1.1:8080')
+  it('shows a reverse mapping with the local-client peer', () => {
+    const w = mountItem({ direction: 'reverse', host: '127.0.0.1', port: 3000 })
+    expect(w.find('.port-target-line').text()).toContain('反向')
+    expect(w.find('.port-target-line').text()).toContain('经 本机客户端')
+    expect(w.find('.port-target-line').text()).toContain('127.0.0.1:3000')
   })
 
-  it('shows name when provided', () => {
-    const wrapper = mountItem({ name: 'Vite Dev' })
-    expect(wrapper.find('.port-name').text()).toBe('Vite Dev')
-  })
-
-  it('applies disabled class and disabled status when enabled=false', () => {
-    const wrapper = mountItem({ enabled: false, active: true })
-    expect(wrapper.find('.proxy-port-item').classes()).toContain('disabled')
-    expect(wrapper.find('.port-status').classes()).toContain('disabled')
-  })
-
-  it('does not dim the whole card when disabled', () => {
-    const wrapper = mountItem({ enabled: false })
-    const cardStyle = getComputedStyle(wrapper.find('.proxy-port-item').element).opacity
-    expect(cardStyle).toBe('1')
-  })
-
-  it('renders toggle in on state when enabled', () => {
-    const wrapper = mountItem({ enabled: true })
-    expect(wrapper.find('.toggle-switch').classes()).toContain('on')
-  })
-
-  it('renders toggle in off state when disabled', () => {
-    const wrapper = mountItem({ enabled: false })
-    expect(wrapper.find('.toggle-switch').classes()).not.toContain('on')
-  })
-
-  it('disables action buttons when port is disabled', () => {
-    const wrapper = mountItem({ enabled: false })
-    const openBtn = wrapper.find('.port-action-btn.open')
-    expect(openBtn.attributes('disabled')).toBeDefined()
-  })
-
-  it('enables action buttons when port is enabled', () => {
-    const wrapper = mountItem({ enabled: true })
-    const openBtn = wrapper.find('.port-action-btn.open')
-    expect(openBtn.attributes('disabled')).toBeUndefined()
-  })
-
-  it('emits toggleEnabled with toggled value when switch clicked', async () => {
-    const wrapper = mountItem({ enabled: true, localPort: 8080 })
-    await wrapper.find('.toggle-switch').trigger('click')
-    expect(wrapper.emitted('toggleEnabled')).toBeTruthy()
-    expect(wrapper.emitted('toggleEnabled')![0]).toEqual([8080, false])
-  })
-
-  it('emits toggleEnabled to re-enable when switch clicked while disabled', async () => {
-    const wrapper = mountItem({ enabled: false, localPort: 8080 })
-    await wrapper.find('.toggle-switch').trigger('click')
-    expect(wrapper.emitted('toggleEnabled')![0]).toEqual([8080, true])
-  })
-
-  it('emits openExternal with localPort, protocol, host when browser button clicked', async () => {
-    const wrapper = mountItem({ localPort: 8080, protocol: 'https', host: 'api.example.com' })
-    await wrapper.find('.port-action-btn.open').trigger('click')
-    expect(wrapper.emitted('openExternal')).toBeTruthy()
-    expect(wrapper.emitted('openExternal')![0]).toEqual([8080, 'https', 'api.example.com'])
-  })
-
-  it('emits open with localPort, protocol, host when sandbox button clicked', async () => {
-    const wrapper = mountItem({ localPort: 8080, protocol: 'https', host: 'api.example.com' })
-    await wrapper.find('.port-action-btn.sandbox').trigger('click')
-    expect(wrapper.emitted('open')).toBeTruthy()
-    expect(wrapper.emitted('open')![0]).toEqual([8080, 'https', 'api.example.com'])
-  })
-
-  it('emits remove on delete click', async () => {
-    const wrapper = mountItem({ localPort: 8080 })
-    await wrapper.find('.port-action-btn.delete').trigger('click')
-    expect(wrapper.emitted('remove')).toBeTruthy()
-    expect(wrapper.emitted('remove')![0]).toEqual([8080])
-  })
-
-  it('emits edit on edit click', async () => {
-    const wrapper = mountItem({ localPort: 8080 })
-    await wrapper.find('.port-action-btn.edit').trigger('click')
-    expect(wrapper.emitted('edit')).toBeTruthy()
-    expect(wrapper.emitted('edit')![0]).toEqual([8080])
-  })
-
-  describe('tunnelReady three-state status dot', () => {
-    it('shows tunnel-down when the local listener is not reachable', () => {
-      // The server may still report active=true (its probe targets the port on
-      // the SERVER); the local probe is what matters for the dot.
-      const wrapper = mountItem({ active: true, tunnelReady: false })
-      expect(wrapper.find('.port-status').classes()).toContain('tunnel-down')
-      expect(wrapper.find('.port-status').attributes('title')).toBe('隧道断开')
+  it('shows the bridge name and marks an offline bridge as the peer', () => {
+    const w = mountItem({
+      direction: 'reverse', targetKind: 'bridge', deviceId: 'br-1', bridgeName: '办公室', bridgeOnline: false,
+      host: '192.168.1.50', port: 22, active: false,
     })
-
-    it('shows active when the local listener is up and the target is active', () => {
-      const wrapper = mountItem({ active: true, tunnelReady: true })
-      expect(wrapper.find('.port-status').classes()).toContain('active')
-    })
-
-    it('shows inactive when the tunnel is up but the target service is down', () => {
-      const wrapper = mountItem({ active: false, tunnelReady: true })
-      expect(wrapper.find('.port-status').classes()).toContain('inactive')
-      expect(wrapper.find('.port-status').attributes('title')).toBe('离线')
-    })
-
-    it('falls back to the legacy logic when tunnelReady is not probed (null)', () => {
-      // Guards the Vue Boolean-prop coercion trap: if tunnelReady were declared
-      // as type Boolean, an absent prop would become `false` and every unprobed
-      // port would be painted red.
-      const activeWrapper = mountItem({ active: true })
-      expect(activeWrapper.find('.port-status').classes()).toContain('active')
-
-      const tunnelDownWrapper = mountItem({ active: false, tunnelDisconnected: true })
-      expect(tunnelDownWrapper.find('.port-status').classes()).toContain('tunnel-down')
-
-      const offlineWrapper = mountItem({ active: false })
-      expect(offlineWrapper.find('.port-status').classes()).toContain('inactive')
-    })
-
-    it('lets disabled outrank a failed local probe', () => {
-      const wrapper = mountItem({ enabled: false, tunnelReady: false })
-      expect(wrapper.find('.port-status').classes()).toContain('disabled')
-    })
+    expect(w.find('.port-target-line').text()).toContain('经 办公室')
+    // The offline marker rides on the target line, not in a second tag row.
+    expect(w.find('.port-target-line').text()).toContain('离线')
+    expect(w.find('.port-state-text').text()).toBe('对端离线')
+    expect(w.classes()).toContain('offline')
+    // One state readout only: no duplicate "对端离线" pill.
+    expect(w.findAll('.port-tags').length).toBe(0)
   })
 
-  describe('direction', () => {
-    it('defaults to the forward direction with an up arrow', () => {
-      const wrapper = mountItem()
-      const badge = wrapper.find('.port-direction')
-      expect(badge.classes()).toContain('forward')
-      expect(badge.text()).toBe('↑')
-    })
+  it('shows the state exactly once (no duplicate pill in a tag row)', () => {
+    const w = mountItem({ active: true, direction: 'reverse', targetKind: 'bridge', deviceId: 'b', host: '1.1.1.1', port: 22 })
+    expect(w.text().split('可用').length - 1).toBe(1)
+    // No standalone toggle text: the header switch is the enable/disable control.
+    expect(w.find('[data-action="proxy-item-toggle"]').exists()).toBe(false)
+    expect(w.find('.toggle-switch').exists()).toBe(true)
+  })
 
-    it('marks a reverse mapping with a down arrow', () => {
-      const wrapper = mountItem({ direction: 'reverse' })
-      const badge = wrapper.find('.port-direction')
-      expect(badge.classes()).toContain('reverse')
-      expect(badge.text()).toBe('↓')
-      expect(badge.attributes('title')).toBe('把本机服务暴露到服务器（ssh -R）')
+  it('renders the serial spec and keep-open tag', () => {
+    const w = mountItem({
+      protocol: 'serial', direction: 'reverse', targetKind: 'bridge', deviceId: 'br-1', bridgeName: '办公室',
+      port: 0, host: '', name: 'Arduino',
+      serial: { port: '/dev/ttyUSB0', baud: 115200, dataBits: 8, parity: 'none', stopBits: 1, flow: 'none', keepSecs: 60 },
     })
+    expect(w.find('.port-protocol').text()).toBe('串口')
+    expect(w.find('.port-target-line').text()).toContain('/dev/ttyUSB0')
+    expect(w.find('.port-target-line').text()).toContain('115200 8N1')
+    expect(w.find('.port-tags').text()).toContain('独占 1 条 · 保持 60s')
+  })
 
-    it('replaces the browser actions with copy-address for reverse mappings', () => {
-      const wrapper = mountItem({ direction: 'reverse' })
-      // There is no local listener to open, so the browser buttons must be gone.
-      expect(wrapper.find('.port-action-btn.sandbox').exists()).toBe(false)
-      expect(wrapper.find('.port-action-btn.open').exists()).toBe(false)
-      expect(wrapper.find('.port-action-btn.copy-address').exists()).toBe(true)
-    })
+  it('uses "开终端" as the open action for serial and "打开" otherwise', () => {
+    const serial = mountItem({ protocol: 'serial', direction: 'reverse', targetKind: 'bridge', deviceId: 'b' })
+    expect(serial.find('[data-action="proxy-item-open"]').text()).toBe('开终端')
+    const http = mountItem()
+    expect(http.find('[data-action="proxy-item-open"]').text()).toBe('打开')
+  })
 
-    it('keeps the browser actions for forward mappings', () => {
-      const wrapper = mountItem({ direction: 'forward' })
-      expect(wrapper.find('.port-action-btn.sandbox').exists()).toBe(true)
-      expect(wrapper.find('.port-action-btn.open').exists()).toBe(true)
-      expect(wrapper.find('.port-action-btn.copy-address').exists()).toBe(false)
-    })
+  it('emits open with the local port', async () => {
+    const w = mountItem({ localPort: 5173, port: 5173 })
+    await w.find('[data-action="proxy-item-open"]').trigger('click')
+    expect(w.emitted('open')![0]).toEqual([5173])
+  })
 
-    it('copies the server-side address itself (no emit round-trip)', async () => {
-      // The button now owns its own copy + feedback instead of emitting up to
-      // the panel, which could only show a toast (no button element to flash).
-      const wrapper = mountItem({ direction: 'reverse', localPort: 9000, protocol: 'https' })
-      const btn = wrapper.find('.port-action-btn.copy-address')
-      await btn.trigger('click')
-      expect(mockCopyText).toHaveBeenCalledWith('https://127.0.0.1:9000', expect.any(Function))
-      expect(btn.classes()).toContain('is-copied')
-      expect(wrapper.emitted('copyAddress')).toBeFalsy()
-    })
+  it('emits toggleEnabled with the inverted value', async () => {
+    const w = mountItem({ localPort: 8080, enabled: true })
+    await w.find('.toggle-switch').trigger('click')
+    expect(w.emitted('toggleEnabled')![0]).toEqual([8080, false])
 
-    it('points the target chip leftward at the local service', () => {
-      const wrapper = mountItem({ direction: 'reverse', port: 3000, localPort: 9000, host: '10.0.0.7' })
-      const chip = wrapper.find('.port-target')
-      expect(chip.text()).toContain('10.0.0.7:3000')
-      expect(chip.text()).toContain('←')
-      expect(chip.classes()).toContain('reverse')
-    })
+    const off = mountItem({ localPort: 8080, enabled: false })
+    await off.find('.toggle-switch').trigger('click')
+    expect(off.emitted('toggleEnabled')![0]).toEqual([8080, true])
+  })
 
-    it('names the waiting reason for an inactive reverse mapping', () => {
-      const wrapper = mountItem({ direction: 'reverse', active: false })
-      expect(wrapper.find('.port-status').classes()).toContain('inactive')
-      expect(wrapper.find('.port-status').attributes('title')).toBe('等待客户端建立反向隧道')
-    })
+  it('status reflects the local probe, active flag and bridge offline state', () => {
+    expect(mountItem({ active: true }).find('.port-state-text').text()).toBe('可用')
+    expect(mountItem({ active: false }).find('.port-state-text').text()).toBe('未连通')
+    expect(mountItem({ withTunnelReady: true, tunnelReady: false } as any).find('.port-state-text').text()).toBe('未连通')
+    expect(mountItem({ enabled: false }).find('.port-state-text').text()).toBe('已停用')
+    expect(mountItem({ targetKind: 'bridge', direction: 'reverse', deviceId: 'b', bridgeOnline: false, active: false })
+      .find('.port-state-text').text()).toBe('对端离线')
+  })
 
-    it('shows active for a bound reverse mapping even though tunnelReady is null', () => {
-      // Reverse mappings have no local listener, so the probe is never populated.
-      const wrapper = mountItem({ direction: 'reverse', active: true, tunnelReady: null })
-      expect(wrapper.find('.port-status').classes()).toContain('active')
+  it('hides the open action and disables the switch for a disabled mapping', () => {
+    const w = mountItem({ enabled: false })
+    expect(w.find('[data-action="proxy-item-open"]').exists()).toBe(false)
+    expect(w.find('.proxy-port-item').classes()).toContain('disabled')
+  })
+
+  it('emits test / edit / remove', async () => {
+    const w = mountItem({ localPort: 8080 })
+    await w.find('[data-action="proxy-item-test"]').trigger('click')
+    await w.find('[data-action="proxy-item-edit"]').trigger('click')
+    await w.find('[data-action="proxy-item-delete"]').trigger('click')
+    expect(w.emitted('test')![0]).toEqual([8080])
+    expect(w.emitted('edit')![0]).toEqual([8080])
+    expect(w.emitted('remove')![0]).toEqual([8080])
+  })
+
+  it('keeps the copy server address button for reverse non-serial mappings only', () => {
+    expect(mountItem({ direction: 'reverse', host: '127.0.0.1', port: 3000 }).find('.copy-address').exists()).toBe(true)
+    expect(mountItem({ direction: 'forward' }).find('.copy-address').exists()).toBe(false)
+    expect(mountItem({ protocol: 'serial', direction: 'reverse', targetKind: 'bridge', deviceId: 'b' }).find('.copy-address').exists()).toBe(false)
+  })
+
+  it('offers no browser Open action for reverse mappings (server-side listener)', () => {
+    const local = mountItem({ direction: 'reverse', host: '127.0.0.1', port: 3000 })
+    expect(local.find('[data-action="proxy-item-open"]').exists()).toBe(false)
+    expect(local.find('.copy-address').exists()).toBe(true)
+
+    const bridge = mountItem({
+      direction: 'reverse', targetKind: 'bridge', deviceId: 'b', host: '192.168.1.5', port: 5000,
     })
+    expect(bridge.find('[data-action="proxy-item-open"]').exists()).toBe(false)
+    expect(bridge.find('.copy-address').exists()).toBe(true)
+
+    // Serial keeps "open terminal" (the only meaningful action for a UART).
+    const serial = mountItem({
+      protocol: 'serial', direction: 'reverse', targetKind: 'bridge', deviceId: 'b', port: 0, host: '',
+      serial: { port: '/dev/ttyUSB0', baud: 115200, dataBits: 8, parity: 'none', stopBits: 1, flow: 'none', keepSecs: 60 },
+    })
+    expect(serial.find('[data-action="proxy-item-open"]').text()).toBe('开终端')
+  })
+
+  it('hides the Test action where /api/connections/test would refuse', () => {
+    // Forward local and bridge TCP mappings can be probed.
+    expect(mountItem({ direction: 'forward' }).find('[data-action="proxy-item-test"]').exists()).toBe(true)
+    expect(mountItem({ direction: 'reverse', targetKind: 'bridge', deviceId: 'b', host: '1.2.3.4', port: 22 })
+      .find('[data-action="proxy-item-test"]').exists()).toBe(true)
+    // Serial has no TCP target; a local reverse target lives behind a client.
+    expect(mountItem({
+      protocol: 'serial', direction: 'reverse', targetKind: 'bridge', deviceId: 'b', port: 0, host: '',
+      serial: { port: '/dev/ttyUSB0', baud: 115200, dataBits: 8, parity: 'none', stopBits: 1, flow: 'none', keepSecs: 60 },
+    }).find('[data-action="proxy-item-test"]').exists()).toBe(false)
+    expect(mountItem({ direction: 'reverse', targetKind: 'local', host: '127.0.0.1', port: 3000 })
+      .find('[data-action="proxy-item-test"]').exists()).toBe(false)
+    // Disabled mappings do not offer Test either.
+    expect(mountItem({ direction: 'forward', enabled: false }).find('[data-action="proxy-item-test"]').exists()).toBe(false)
+  })
+
+  it('emits reconnect from the per-mapping reconnect action', async () => {
+    const w = mountItem({ localPort: 5173 })
+    await w.find('[data-action="proxy-item-reconnect"]').trigger('click')
+    expect(w.emitted('reconnect')![0]).toEqual([5173])
   })
 })

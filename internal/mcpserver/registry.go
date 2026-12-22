@@ -181,8 +181,9 @@ type toolMeta struct {
 //     事实，一个是按需加载的技能文档，改的存储和入口都不是同一处。
 //   - 凭证（secret）单独一组，不塞进「配置」：它们是交给第三方 CLI 使用的
 //     钥匙，读写都涉及密钥，跟改偏好/改开关不是一类动作。
-//   - 设备与连接（device）单独一组，不塞进端口映射（proxy）：两者操作的是
-//     两套资源（connection_devices / device_services 对 forwarded_ports）。
+//   - 桥接器与映射探测（device）单独一组，不塞进端口映射（proxy）：映射表本身
+//     归端口映射那组；这一组只管「有哪些桥接器」「让某台桥接器扫它的网段」
+//     「测某条映射的目标通不通」。
 //   - 用量与花费（usage）自成一类：它统计的是调用花费，既不是检索也不是任务。
 //   - 模型提供商清单（list_model_providers）归专家组：它唯一的用途就是给
 //     update_agent 的 provider_id 查 id。
@@ -197,7 +198,7 @@ const (
 	GroupMCP     = "mcp"     // MCP 服务、按专家的 MCP 策略、内置工具开关
 	GroupProfile = "profile" // 用户的身份与偏好
 	GroupSecret  = "secret"  // 凭证：交给第三方 CLI 使用的钥匙
-	GroupDevice  = "device"  // 设备与连接：网络、设备、设备上的服务
+	GroupDevice  = "device"  // 桥接器（设备）清单、扫它所在网段、按映射测目标
 	GroupProxy   = "proxy"   // 端口映射
 	GroupBrowser = "browser" // 浏览器自动化（驱动客户端左栏的「浏览器」页签）
 )
@@ -303,19 +304,13 @@ var toolMetas = map[string]toolMeta{
 	"secret_run":     {Label: "用凭证执行命令", Group: GroupSecret, NeedsConfirm: true},
 	"secret_request": {Label: "向用户索要凭证", Group: GroupSecret},
 
-	// ---- 设备与连接：网络 → 设备 → 设备上的服务 ----
+	// ---- 桥接器与映射探测：桥接器清单、扫它所在网段、按映射测目标 ----
 	//
-	// 与端口映射分开：这八个操作的是 device_networks / connection_devices /
-	// device_services（按项目隔离），端口映射那七个操作的是服务端全局映射表
-	// forwarded_ports，是两套资源。
-	"list_networks":           {Label: "列出网络", Group: GroupDevice, ReadOnly: true},
-	"list_devices":            {Label: "列出设备", Group: GroupDevice, ReadOnly: true},
-	"list_device_services":    {Label: "列出设备服务", Group: GroupDevice, ReadOnly: true},
-	"register_device_service": {Label: "登记设备服务", Group: GroupDevice, NeedsConfirm: true},
-	"update_device_service":   {Label: "修改设备服务", Group: GroupDevice, NeedsConfirm: true},
-	"delete_device_service":   {Label: "删除设备服务", Group: GroupDevice, NeedsConfirm: true},
-	"scan_device_network":     {Label: "扫描设备所在网络", Group: GroupDevice, NeedsConfirm: true},
-	"test_device_service":     {Label: "测试设备服务连接", Group: GroupDevice},
+	// 与端口映射分开：建/改/删/启停映射都在端口映射那组（forwarded_ports 一张
+	// 表），这组只读桥接器清单、触发某台设备扫描、对一条已有映射做探测。
+	"list_devices":        {Label: "列出桥接器", Group: GroupDevice, ReadOnly: true},
+	"scan_device_network": {Label: "扫描桥接器所在网络", Group: GroupDevice, NeedsConfirm: true},
+	"test_mapping":        {Label: "测试映射目标", Group: GroupDevice},
 
 	// ---- 端口映射（读写设置里「端口映射」那张表） ----
 	//

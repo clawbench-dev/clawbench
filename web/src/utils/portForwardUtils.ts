@@ -6,6 +6,21 @@
 /** Port forwarding direction. `forward` = ssh -L (server → local), `reverse` = ssh -R (local → server). */
 export type PortDirection = 'forward' | 'reverse'
 
+/**
+ * Serial port spec carried by a `protocol === 'serial'` mapping. Field names
+ * follow the wire contract (`dataBits`, `stopBits`, `keepSecs`).
+ */
+export interface SerialSpec {
+  port?: string
+  usb?: { vid?: number; pid?: number }
+  baud: number
+  dataBits: number
+  parity: string
+  stopBits: number
+  flow: string
+  keepSecs?: number
+}
+
 export interface ForwardedPort {
   port: number
   localPort: number
@@ -14,6 +29,12 @@ export interface ForwardedPort {
   protocol: string
   /** Omitted by older backends; treat as 'forward'. */
   direction?: PortDirection
+  /** `local` (this client / server loopback) or `bridge` (a registered bridge). */
+  targetKind?: 'local' | 'bridge'
+  /** The bridge that dials the target when `targetKind === 'bridge'`. */
+  deviceId?: string
+  /** Present when `protocol === 'serial'`. */
+  serial?: SerialSpec
   active: boolean
   enabled: boolean
 }
@@ -21,6 +42,15 @@ export interface ForwardedPort {
 /** True when the port is an ssh -R mapping (local service exposed to the server). */
 export function isReversePort(p: ForwardedPort): boolean {
   return p.direction === 'reverse'
+}
+
+/**
+ * True when the mapping is carried by a bridge (the server binds the port
+ * itself and pushes the stream over the device channel): it never rides the
+ * tunnel, and the native clients must not try to bind it locally.
+ */
+export function isBridgePort(p: ForwardedPort): boolean {
+  return p.targetKind === 'bridge'
 }
 
 /**
@@ -41,12 +71,17 @@ export function hasActivePort(ports: ForwardedPort[]): boolean {
 /**
  * Determines tunnel status from port state.
  * `hasPorts` indicates whether there are any enabled registered ports.
- * When there are enabled ports but none are active, the tunnel is degraded.
+ * When there are enabled ports but none is active, the tunnel is degraded.
  * When there are no enabled ports, or at least one is active, the tunnel is OK.
+ *
+ * Bridge mappings are excluded: the server binds and pushes them itself, so
+ * their state says nothing about the tunnel (a working bridge mapping must not
+ * make a healthy tunnel read "degraded", nor a bridge-only install look broken).
  */
 export function tunnelStatusFromPorts(ports: ForwardedPort[]): 'ok' | 'degraded' {
-  const hasPorts = enabledPorts(ports).length > 0
-  const anyActive = hasActivePort(ports)
+  const tunnelPorts = ports.filter(p => !isBridgePort(p))
+  const hasPorts = enabledPorts(tunnelPorts).length > 0
+  const anyActive = hasActivePort(tunnelPorts)
   if (hasPorts && !anyActive) return 'degraded'
   return 'ok'
 }

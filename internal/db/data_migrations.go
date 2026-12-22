@@ -156,8 +156,8 @@ var shapeMigrations = []struct {
 		reason: "drop columns the DDL no longer declares (last step: earlier migrations may still touch them)",
 	},
 	{
-		fn:     "widenDeviceConnectionEventsCheckIfNeeded",
-		probe:  "device_connection_events' action CHECK names 'stream' (the widest action; the probe widened with the set)",
-		reason: "the audit table gains the connect / disconnect / stream actions (same rebuild procedure as chat_history's role CHECK)",
+		fn:     "migrateConnectionManagerSchema",
+		probe:  "connection_devices.network_id / local_id columns, ssh_connections.via_service_id column, device_services rows and the retired table list",
+		reason: "fold device_services into forwarded_ports bridge mappings, rewrite ssh_connections.via_service_id to via_mapping_local_port, drop network_id and the device_networks / device_services / device_connection_events tables",
 	},
 }

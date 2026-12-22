@@ -59,15 +59,12 @@ type Connection struct {
 	// HostKey is the TOFU fingerprint recorded on the first successful connect
 	// (ssh.FingerprintSHA256 form). Empty means "never connected".
 	HostKey string `json:"host_key,omitempty"`
-	// Via is the connection-manager device id to dial THROUGH. Empty = the
-	// server dials the target itself.
-	Via string `json:"via,omitempty"`
-	// ViaServiceID is the registered device_services row on that device whose
-	// endpoint the device is allowed to dial. Required when Via is set: the
-	// device is never handed a raw host:port.
-	ViaServiceID    string `json:"via_service_id,omitempty"`
-	LastConnectedAt string `json:"last_connected_at,omitempty"`
-	CreatedAt       string `json:"created_at,omitempty"`
+	// ViaMappingLocalPort selects a port mapping as the exit: non-zero means
+	// the server dials 127.0.0.1:<that port> (the mapping's loopback listener)
+	// instead of the target address directly. 0 = direct dial.
+	ViaMappingLocalPort int    `json:"via_mapping_local_port,omitempty"`
+	LastConnectedAt     string `json:"last_connected_at,omitempty"`
+	CreatedAt           string `json:"created_at,omitempty"`
 }
 
 // secretName is the vault entry name holding the credential for a connection.
@@ -107,14 +104,9 @@ func Validate(c Connection) error {
 	if err := ValidateIdentityFile(c.IdentityFile); err != nil {
 		return err
 	}
-	// A via device needs the REGISTERED service it is allowed to dial: the
-	// device is never handed a raw host:port (design §10-3). An empty service
-	// id with a device set is a half-configured exit.
-	if strings.TrimSpace(c.Via) != "" && strings.TrimSpace(c.ViaServiceID) == "" {
-		return fmt.Errorf("%w: via_service_id is required when via is set", ErrInvalid)
-	}
-	if strings.TrimSpace(c.Via) == "" && strings.TrimSpace(c.ViaServiceID) != "" {
-		return fmt.Errorf("%w: via_service_id is set without via", ErrInvalid)
+	// A via mapping is a local port: negative is never a valid port.
+	if c.ViaMappingLocalPort < 0 {
+		return fmt.Errorf("%w: via_mapping_local_port must not be negative", ErrInvalid)
 	}
 	return nil
 }
@@ -168,7 +160,7 @@ func ValidateIdentityFile(path string) error {
 func List() ([]Connection, error) {
 	rows, err := store.ReadDB().Query(`
 		SELECT id, name, host, port, username, auth, secret_ref, identity_file,
-		       host_key, via, via_service_id, COALESCE(CAST(last_connected_at AS TEXT), ''),
+		       host_key, via_mapping_local_port, COALESCE(CAST(last_connected_at AS TEXT), ''),
 		       COALESCE(CAST(created_at AS TEXT), '')
 		FROM ssh_connections ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
@@ -181,7 +173,7 @@ func List() ([]Connection, error) {
 		var c Connection
 		var secretRef string
 		if err := rows.Scan(&c.ID, &c.Name, &c.Host, &c.Port, &c.Username, &c.Auth,
-			&secretRef, &c.IdentityFile, &c.HostKey, &c.Via, &c.ViaServiceID,
+			&secretRef, &c.IdentityFile, &c.HostKey, &c.ViaMappingLocalPort,
 			&c.LastConnectedAt, &c.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan ssh connection: %w", err)
 		}
@@ -200,11 +192,11 @@ func Get(id string) (Connection, error) {
 	var secretRef string
 	err := store.ReadDB().QueryRow(`
 		SELECT id, name, host, port, username, auth, secret_ref, identity_file,
-		       host_key, via, via_service_id, COALESCE(CAST(last_connected_at AS TEXT), ''),
+		       host_key, via_mapping_local_port, COALESCE(CAST(last_connected_at AS TEXT), ''),
 		       COALESCE(CAST(created_at AS TEXT), '')
 		FROM ssh_connections WHERE id = ?`, id).Scan(
 		&c.ID, &c.Name, &c.Host, &c.Port, &c.Username, &c.Auth,
-		&secretRef, &c.IdentityFile, &c.HostKey, &c.Via, &c.ViaServiceID,
+		&secretRef, &c.IdentityFile, &c.HostKey, &c.ViaMappingLocalPort,
 		&c.LastConnectedAt, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Connection{}, ErrNotFound
@@ -245,11 +237,11 @@ func Create(c Connection, credential string) (Connection, error) {
 		secretRef = secretName(id)
 	}
 	_, err = store.WriteExec(`
-		INSERT INTO ssh_connections(id, name, host, port, username, auth, secret_ref, identity_file, via, via_service_id)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO ssh_connections(id, name, host, port, username, auth, secret_ref, identity_file, via_mapping_local_port)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, strings.TrimSpace(c.Name), strings.TrimSpace(c.Host), c.Port,
 		strings.TrimSpace(c.Username), c.Auth, secretRef, strings.TrimSpace(c.IdentityFile),
-		strings.TrimSpace(c.Via), strings.TrimSpace(c.ViaServiceID))
+		c.ViaMappingLocalPort)
 	if err != nil {
 		// Do not leave an orphaned credential behind if the row failed.
 		if secretRef != "" {
@@ -277,14 +269,17 @@ func Update(id string, c Connection, credential string) (Connection, error) {
 	if err := ValidateIdentityFile(c.IdentityFile); err != nil {
 		return Connection{}, err
 	}
+	if c.ViaMappingLocalPort < 0 {
+		return Connection{}, fmt.Errorf("%w: via_mapping_local_port must not be negative", ErrInvalid)
+	}
 	res, err := store.WriteExec(`
 		UPDATE ssh_connections
 		SET name = ?, host = ?, port = ?, username = ?, auth = ?, identity_file = ?,
-		    via = ?, via_service_id = ?, updated_at = CURRENT_TIMESTAMP
+		    via_mapping_local_port = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		strings.TrimSpace(c.Name), strings.TrimSpace(c.Host), c.Port, strings.TrimSpace(c.Username),
 		c.Auth, strings.TrimSpace(c.IdentityFile),
-		strings.TrimSpace(c.Via), strings.TrimSpace(c.ViaServiceID), id)
+		c.ViaMappingLocalPort, id)
 	if err != nil {
 		return Connection{}, fmt.Errorf("update ssh connection: %w", err)
 	}

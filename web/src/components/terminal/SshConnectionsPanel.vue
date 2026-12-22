@@ -147,26 +147,16 @@
           <input id="sshconn-identity-file" v-model.trim="draft.identityFile" class="form-input" data-role="identity-file" :placeholder="t('settings.items.sshConnIdentityFilePlaceholder')" :disabled="saving" />
         </div>
 
-        <!-- 出口：经哪台设备拨（P3）。空 = 服务端直连。
-             选了设备就必须再选它上面登记过的服务 —— 设备只拨已登记的端点。 -->
+        <!-- 出口：经哪条已有的桥接器映射拨（契约 §7.6）。0 = 服务端直连。 -->
         <div class="form-group">
-          <label class="form-label" for="sshconn-via">{{ t('settings.items.sshConnVia') }}</label>
-          <select id="sshconn-via" v-model="draft.via" class="form-input" data-role="via" :disabled="saving">
-            <option value="">{{ t('settings.items.sshConnViaNone') }}</option>
-            <option v-for="d in devices" :key="d.id" :value="d.id">
-              {{ d.name }}{{ d.online ? '' : ' — ' + t('settings.items.sshConnViaOffline') }}
+          <label class="form-label" for="sshconn-via">{{ t('settings.items.sshConnViaMapping') }}</label>
+          <select id="sshconn-via" v-model="draft.viaMappingPort" class="form-input" data-role="via-mapping" :disabled="saving">
+            <option :value="0">{{ t('settings.items.sshConnViaMappingNone') }}</option>
+            <option v-for="m in viaMappings" :key="m.localPort" :value="m.localPort">
+              {{ m.localPort }} · {{ m.name || t('proxy.unnamedMapping') }}
             </option>
           </select>
-          <div class="sshconn-form-hint">{{ t('settings.items.sshConnViaHint') }}</div>
-        </div>
-        <div v-if="draft.via" class="form-group">
-          <label class="form-label" for="sshconn-via-service">{{ t('settings.items.sshConnViaService') }}</label>
-          <select id="sshconn-via-service" v-model="draft.viaServiceId" class="form-input" data-role="via-service" :disabled="saving">
-            <option value="">{{ t('settings.items.sshConnViaServiceNone') }}</option>
-            <option v-for="s in viaServices" :key="s.id" :value="s.id">
-              {{ s.name }} ({{ s.host }}:{{ s.port }})
-            </option>
-          </select>
+          <div class="sshconn-form-hint">{{ t('settings.items.sshConnViaMappingHint') }}</div>
         </div>
         <div v-if="formError" class="guest-form-error form-error" role="alert" data-role="form-error">{{ formError }}</div>
       </div>
@@ -214,7 +204,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -236,8 +226,8 @@ interface Connection {
   has_secret: boolean
   identity_file?: string
   host_key?: string
-  via?: string
-  via_service_id?: string
+  /** Which bridge mapping to dial through (0 = direct; omitted by older servers). */
+  via_mapping_local_port?: number
   last_connected_at?: string
   created_at?: string
 }
@@ -276,25 +266,17 @@ const draft = reactive({
   password: '',
   privateKey: '',
   identityFile: '',
-  via: '',
-  viaServiceId: '',
+  viaMappingPort: 0 as number | string,
 })
 
-interface DeviceItem {
-  id: string
-  name: string
-  online: boolean
-}
-interface ServiceItem {
-  id: string
-  name: string
-  host: string
-  port: number
-  enabled: boolean
+interface BridgeMapping {
+  localPort: number
+  name?: string
+  targetKind?: string
 }
 
-const devices = ref<DeviceItem[]>([])
-const viaServices = ref<ServiceItem[]>([])
+/** Bridge mappings usable as an exit (targetKind === 'bridge'). */
+const viaMappings = ref<BridgeMapping[]>([])
 
 const testingId = ref<string | null>(null)
 const deletingId = ref<string | null>(null)
@@ -329,51 +311,29 @@ async function load() {
   }
 }
 
-// The device list for the "exit" picker. A failure is not fatal: the field
-// simply stays on "direct" (a connection with no exit keeps working).
-async function loadDevices() {
+// The bridge mappings that can act as an exit. A failure is not fatal: the
+// picker just falls back to "direct" (a connection with no exit keeps working).
+async function loadViaMappings() {
   try {
-    const res = await apiGet<{ devices: DeviceItem[] }>('/api/connections/devices')
-    devices.value = res.devices ?? []
+    const res = await apiGet<{ ports: BridgeMapping[] }>('/api/proxy/ports')
+    viaMappings.value = (res.ports ?? [])
+      .filter((m) => m?.targetKind === 'bridge')
+      .map((m) => ({ localPort: m.localPort, name: m.name }))
   } catch (e) {
-    appLog.w('SshConnectionsPanel', 'loading devices failed', e)
-    devices.value = []
+    appLog.w('SshConnectionsPanel', 'loading bridge mappings failed', e)
+    viaMappings.value = []
   }
 }
-
-// The services registered on the picked device (in this project).
-async function loadViaServices(deviceId: string) {
-  if (!deviceId) {
-    viaServices.value = []
-    return
-  }
-  try {
-    const res = await apiGet<{ services: ServiceItem[] }>(
-      `/api/connections/services?device_id=${encodeURIComponent(deviceId)}`,
-    )
-    viaServices.value = (res.services ?? []).filter((sv) => sv.enabled)
-  } catch (e) {
-    appLog.w('SshConnectionsPanel', 'loading services failed', e)
-    viaServices.value = []
-  }
-}
-
-watch(() => draft.via, (via) => {
-  // Switching the exit invalidates the picked service (it belongs to the old
-  // device), so clear it and reload the list for the new one.
-  draft.viaServiceId = ''
-  void loadViaServices(via)
-})
 
 function openCreate() {
   editing.value = null
   Object.assign(draft, {
     name: '', host: '', port: 22, username: '', auth: 'password',
-    password: '', privateKey: '', identityFile: '', via: '', viaServiceId: '',
+    password: '', privateKey: '', identityFile: '', viaMappingPort: 0,
   })
   formError.value = ''
   editorOpen.value = true
-  void loadDevices()
+  void loadViaMappings()
 }
 
 function openEdit(c: Connection) {
@@ -381,11 +341,11 @@ function openEdit(c: Connection) {
   Object.assign(draft, {
     name: c.name, host: c.host, port: c.port, username: c.username, auth: c.auth,
     password: '', privateKey: '', identityFile: c.identity_file ?? '',
-    via: c.via ?? '', viaServiceId: c.via_service_id ?? '',
+    viaMappingPort: c.via_mapping_local_port ?? 0,
   })
   formError.value = ''
   editorOpen.value = true
-  void loadDevices()
+  void loadViaMappings()
 }
 
 function closeEditor() {
@@ -399,9 +359,6 @@ function validateDraft(): string {
   const port = Number(draft.port)
   if (!Number.isFinite(port) || port < 1 || port > 65535) return t('settings.items.sshConnErrPort')
   if (!draft.username) return t('settings.items.sshConnErrUser')
-  // An exit needs its registered service: the device only dials registered
-  // endpoints, never a raw host:port.
-  if (draft.via && !draft.viaServiceId) return t('settings.items.sshConnErrViaService')
   if (!editing.value || editing.value.has_secret === false) {
     // A new connection needs somewhere to get a credential from.
     const cred = draft.auth === 'key' ? draft.privateKey.trim() : draft.password
@@ -429,8 +386,7 @@ async function save() {
       username: draft.username,
       auth: draft.auth,
       identity_file: draft.identityFile.trim(),
-      via: draft.via,
-      via_service_id: draft.via ? draft.viaServiceId : '',
+      via_mapping_local_port: Number(draft.viaMappingPort) || 0,
     }
     if (draft.auth === 'key') {
       if (draft.privateKey.trim()) body.private_key = draft.privateKey

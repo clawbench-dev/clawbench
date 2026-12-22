@@ -5,45 +5,39 @@ import (
 	"testing"
 )
 
-func TestPortGuard_ForwardAllowed_OnlyChecksWhitelist(t *testing.T) {
+// TestPortGuard_ForwardAllowed_IgnoresWhitelist pins the whitelist's narrowed
+// scope: allowed_ports bounds only ports the SERVER listens on (the reverse
+// side). Forward targets are dialed, never listened on, so any target port is
+// allowed regardless of the whitelist or a nil predicate.
+func TestPortGuard_ForwardAllowed_IgnoresWhitelist(t *testing.T) {
 	g := PortGuard{IsAllowed: func(p int) bool { return p == 8080 }}
 	if !g.ForwardAllowed(8080) {
-		t.Fatal("allowed port must pass")
+		t.Fatal("forward target port must be allowed")
 	}
-	if g.ForwardAllowed(9090) {
-		t.Fatal("non-whitelisted port must be rejected")
+	if !g.ForwardAllowed(9090) {
+		t.Fatal("a target port outside allowed_ports must still be allowed")
 	}
-}
-
-// TestPortGuard_ForwardAllowed_DoesNotRequireRegistration pins the SSH parity
-// point: internal/ssh/server.go:738 consults ONLY IsPortAllowed, so a port that
-// is inside the range but never registered must still be forwardable. The guard
-// has no registration input at all, which is exactly the intent.
-func TestPortGuard_ForwardAllowed_DoesNotRequireRegistration(t *testing.T) {
-	g := PortGuard{IsAllowed: func(p int) bool { return p >= 1024 && p <= 65535 }}
-	if !g.ForwardAllowed(54321) {
-		t.Fatal("allowed-but-unregistered port must be forwardable (SSH parity)")
+	if !g.ForwardAllowed(22) {
+		t.Fatal("target ports for common services (22/80) are not whitelisted")
 	}
 }
 
-// The main server port is not special on the forward path: SSH's
-// handleDirectTCPIP never compares against mainPort, so if the whitelist
-// happens to include 20000 the tunnel must honor it rather than inventing an
-// extra reserved-port rule the SSH path does not have.
+// The main server port is not special on the forward path: the server only
+// dials the target, never listens on it.
 func TestPortGuard_ForwardAllowed_MainPortNotSpecial(t *testing.T) {
 	g := PortGuard{IsAllowed: func(p int) bool { return p == 20000 }}
 	if !g.ForwardAllowed(20000) {
-		t.Fatal("forward path must defer entirely to the whitelist (SSH parity)")
+		t.Fatal("forward path must not impose a reserved-port rule")
 	}
 }
 
-func TestPortGuard_NilPredicateFailsClosed(t *testing.T) {
+func TestPortGuard_NilPredicateFailsClosedOnReverse(t *testing.T) {
 	var g PortGuard
-	if g.ForwardAllowed(8080) {
-		t.Fatal("nil IsAllowed must fail closed")
+	if !g.ForwardAllowed(8080) {
+		t.Fatal("forward path has no whitelist, so nil IsAllowed must not matter")
 	}
 	if g.ReverseBindAllowed(8080) {
-		t.Fatal("nil IsAllowed must fail closed on the reverse path too")
+		t.Fatal("nil IsAllowed must fail closed on the reverse path")
 	}
 }
 

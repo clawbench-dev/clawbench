@@ -22,20 +22,23 @@ import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
 
 /**
- * The Android client as a ClawBench "device" (connection manager).
+ * The Android client as a ClawBench "bridge" (connection manager).
  *
- * <p>Same role as the desktop's device channel: this phone registers once with
- * a one-time pairing code, stores the credential locally, and keeps a
- * WebSocket open to {@code /api/connections/device/ws}. The server addresses
- * commands to this device's stable ID only: a TCP probe for a registered
- * service, or a LAN scan limited to this phone's own interfaces.
+ * <p>Same role as the desktop's device channel: every logged-in client is a
+ * bridge automatically. The phone keeps a stable per-install {@code local_id}
+ * (generated once, stored in SharedPreferences) and opens a WebSocket to
+ * {@code /api/connections/device/ws?local_id=…}, authenticating with the
+ * login session Cookie from the WebView's CookieManager. The server registers
+ * it as a native device from the session, so no pairing code and no Bearer
+ * credential are involved. The server addresses commands to this device's
+ * stable ID only: a TCP probe, or a LAN scan limited to this phone's own
+ * interfaces.
  *
  * <p>No arbitrary command execution: a probe dials the host:port the server
- * already validated as a registered service; a scan uses {@link LanScan}.
+ * already decided to command; a scan uses {@link LanScan}.
  *
- * <p>The credential is kept in a dedicated SharedPreferences file. It is only
- * read/written here and never returned through the JS bridge (the bridge only
- * exposes pair / status / unpair results).
+ * <p>The legacy {@link #pair} flow is kept for the web bridge wrapper's shape
+ * only; the channel itself never uses its credential.
  */
 public final class DeviceChannel {
 
@@ -44,6 +47,9 @@ public final class DeviceChannel {
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_CREDENTIAL = "credential";
     private static final String KEY_SERVER = "server";
+    private static final String KEY_LOCAL_ID = "local_id";
+    /** Capabilities this phone actually implements: probe, LAN scan, USB serial streams (no TCP stream). */
+    static final String CAPABILITIES = "tcp_probe,lan_scan,serial";
 
     private static final Object LOCK = new Object();
     private static WebSocket socket;
@@ -65,19 +71,33 @@ public final class DeviceChannel {
         return UserLanguage.resolve(ctx, resId);
     }
 
-    /** Server base URL this phone is paired with ('' when not paired). */
+    /** Server base URL this phone last reported on ('' when none). */
     static String pairedServer(Context ctx) {
         return prefs(ctx).getString(KEY_SERVER, "");
     }
 
-    static boolean isPaired(Context ctx) {
-        return !prefs(ctx).getString(KEY_DEVICE_ID, "").isEmpty()
-                && !prefs(ctx).getString(KEY_CREDENTIAL, "").isEmpty();
+    /** Whether there is a server recorded for the automatic bridge channel. */
+    static boolean hasServer(Context ctx) {
+        return !pairedServer(ctx).isEmpty();
     }
 
-    /** Stable device ID this phone is paired as ('' when not paired). */
+    /**
+     * Stable per-install local id the server keys this phone's native bridge
+     * row by. Generated once (UUID) and kept in the device prefs.
+     */
+    static String localId(Context ctx) {
+        synchronized (LOCK) {
+            String id = prefs(ctx).getString(KEY_LOCAL_ID, "");
+            if (id != null && !id.isEmpty()) return id;
+            id = java.util.UUID.randomUUID().toString();
+            prefs(ctx).edit().putString(KEY_LOCAL_ID, id).apply();
+            return id;
+        }
+    }
+
+    /** Local bridge id reported to the page (the server no longer returns one). */
     static String deviceId(Context ctx) {
-        return prefs(ctx).getString(KEY_DEVICE_ID, "");
+        return localId(ctx);
     }
 
     /**
@@ -176,42 +196,35 @@ public final class DeviceChannel {
         }
     }
 
-    /** Start the command channel if this phone is already paired. */
-    static void startIfPaired(Context ctx) {
-        startIfPaired(ctx, null);
-    }
-
     /**
-     * Start only when the paired server is the ACTIVE server (when one is
-     * given). The device's own prefs do not carry the active server URL — it
-     * lives in MainActivity's prefs — so the caller passes it.
+     * Start the automatic bridge channel when there is a server to talk to.
+     * With an active server passed in, that server becomes the channel's
+     * server (the login session cookie belongs to the active server); the
+     * channel waits and retries while the user is not signed in yet.
      */
     static void startIfPaired(Context ctx, String activeServer) {
-        if (!isPaired(ctx)) return;
-        if (activeServer != null && !activeServer.isEmpty()
-                && !sameServer(activeServer, pairedServer(ctx))) {
-            return;
+        String server = activeServer == null ? "" : activeServer.trim();
+        if (server.isEmpty()) server = pairedServer(ctx);
+        if (server.isEmpty()) return;
+        String base = server.endsWith("/") ? server.substring(0, server.length() - 1) : server;
+        if (!base.equals(pairedServer(ctx))) {
+            prefs(ctx).edit().putString(KEY_SERVER, base).apply();
         }
         start(ctx);
     }
 
     /**
-     * Called when the user switches server: drop the old channel and reconnect
-     * only when the newly active server is the one this phone is paired with.
-     * Without this a device paired to server A kept answering A after the user
-     * moved to B (the desktop channel does the same via onServerChanged).
+     * Called when the user switches server: drop the old channel (its cookie
+     * belongs to the previous server) and start a fresh one against the new
+     * active server. An empty URL means the active server was removed.
      */
     static void onServerChanged(Context ctx, String newUrl) {
         stop();
-        if (!isPaired(ctx)) return;
-        if (newUrl != null && !newUrl.isEmpty() && !sameServer(newUrl, pairedServer(ctx))) return;
-        start(ctx);
-    }
-
-    private static boolean sameServer(String a, String b) {
-        String x = a == null ? "" : a.replaceAll("/+$", "");
-        String y = b == null ? "" : b.replaceAll("/+$", "");
-        return x.equals(y);
+        if (newUrl == null || newUrl.isEmpty()) {
+            prefs(ctx).edit().remove(KEY_SERVER).apply();
+            return;
+        }
+        startIfPaired(ctx, newUrl);
     }
 
     private static void start(Context ctx) {
@@ -246,21 +259,61 @@ public final class DeviceChannel {
     /** Reconnect (e.g. after the server URL changed). */
     static void restart(Context ctx) {
         stop();
-        if (isPaired(ctx)) start(ctx);
+        startIfPaired(ctx, pairedServer(ctx));
+    }
+
+    /** The device WS URL carrying the local id and the declared capabilities. */
+    static String buildDeviceWsUrl(String base, String localId, String name, String platform, String capabilities) {
+        String wsBase = base.replaceFirst("^http://", "ws://").replaceFirst("^https://", "wss://");
+        StringBuilder url = new StringBuilder(wsBase).append("/api/connections/device/ws");
+        url.append("?local_id=").append(urlEncode(localId));
+        if (name != null && !name.isEmpty()) url.append("&name=").append(urlEncode(name));
+        if (platform != null && !platform.isEmpty()) url.append("&platform=").append(urlEncode(platform));
+        if (capabilities != null && !capabilities.isEmpty()) {
+            url.append("&capabilities=").append(urlEncode(capabilities));
+        }
+        return url.toString();
+    }
+
+    private static String urlEncode(String value) {
+        try {
+            return java.net.URLEncoder.encode(value == null ? "" : value, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String platformLabel() {
+        return "android-" + android.os.Build.CPU_ABI;
+    }
+
+    private static String deviceName() {
+        String model = android.os.Build.MODEL;
+        return model == null ? "" : model;
     }
 
     private static void connect() {
         Context ctx = appContext;
         if (ctx == null) return;
         String base = pairedServer(ctx);
-        String credential = prefs(ctx).getString(KEY_CREDENTIAL, "");
-        if (base.isEmpty() || credential.isEmpty()) return;
+        if (base.isEmpty()) return;
+        String cookies = null;
+        try {
+            cookies = android.webkit.CookieManager.getInstance().getCookie(base);
+        } catch (Exception ignored) {
+        }
+        if (cookies == null || cookies.isEmpty()) {
+            // Not signed in yet (or the session expired): keep waiting so the
+            // channel picks the fresh session cookie up after the next login.
+            AppLog.i(TAG, "no login session; waiting to register as bridge");
+            scheduleReconnect();
+            return;
+        }
 
-        String wsUrl = base.replaceFirst("^http://", "ws://").replaceFirst("^https://", "wss://")
-                + "/api/connections/device/ws";
+        String wsUrl = buildDeviceWsUrl(base, localId(ctx), deviceName(), platformLabel(), CAPABILITIES);
         Request request = new Request.Builder()
                 .url(wsUrl)
-                .header("Authorization", "Bearer " + credential)
+                .header("Cookie", cookies)
                 .build();
         OkHttpClient client = httpClient(ctx, base);
         socket = client.newWebSocket(request, new WebSocketListener() {
@@ -286,10 +339,11 @@ public final class DeviceChannel {
             public void onFailure(WebSocket webSocket, Throwable t, Response response) {
                 closeAllSerialStreams();
                 synchronized (LOCK) { connected = false; }
-                // 401 = credential revoked/unknown: retrying cannot succeed.
+                // 401 = no/expired login session (or not logged in yet): keep
+                // retrying quietly so the channel resumes after the next login.
                 if (response != null && response.code() == 401) {
-                    AppLog.w(TAG, "device credential rejected; stop reconnecting");
-                    synchronized (LOCK) { stopped = true; }
+                    AppLog.w(TAG, "device channel unauthorized; waiting for login");
+                    scheduleReconnect();
                     return;
                 }
                 AppLog.w(TAG, "device channel failed: " + t.getMessage());

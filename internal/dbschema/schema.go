@@ -701,84 +701,63 @@ CREATE TABLE IF NOT EXISTS secrets (
 // (docs/plans/2026-12-21-ssh-terminal-anywhere-design.md §6).
 //
 // Installation-wide on purpose: there is no project_id. A saved connection is
-// reusable from any project, like device/network records — unlike
-// device_services, which are scoped to a project.
+// reusable from any project, like device/bridge records.
 //
 // Credentials are NOT stored here: secret_ref names an entry in the
 // secretstore vault (AES-GCM), the same treatment as model-provider keys.
 // host_key holds the TOFU fingerprint recorded on the first successful
 // connect; an empty value means "never connected, trust on first use".
+//
+// "Via a bridge" is expressed by via_mapping_local_port: 0 = direct dial,
+// non-zero = dial the port mapping listening on 127.0.0.1:<that port> (the
+// retired via_service_id service reference was converted to this in the
+// startup migration of internal/db).
 const SSHConnectionsDDL = `
 CREATE TABLE IF NOT EXISTS ssh_connections (
-	id                 TEXT PRIMARY KEY,
-	name               TEXT NOT NULL,
-	host               TEXT NOT NULL,
-	port               INTEGER NOT NULL DEFAULT 22,
-	username           TEXT NOT NULL,
-	auth               TEXT NOT NULL DEFAULT 'password',
-	secret_ref         TEXT NOT NULL DEFAULT '',
-	identity_file      TEXT NOT NULL DEFAULT '',
-	host_key           TEXT NOT NULL DEFAULT '',
-	via                TEXT NOT NULL DEFAULT '',
-	via_service_id     TEXT NOT NULL DEFAULT '',
-	last_connected_at  DATETIME,
-	created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	id                     TEXT PRIMARY KEY,
+	name                   TEXT NOT NULL,
+	host                   TEXT NOT NULL,
+	port                   INTEGER NOT NULL DEFAULT 22,
+	username               TEXT NOT NULL,
+	auth                   TEXT NOT NULL DEFAULT 'password',
+	secret_ref             TEXT NOT NULL DEFAULT '',
+	identity_file          TEXT NOT NULL DEFAULT '',
+	host_key               TEXT NOT NULL DEFAULT '',
+	via                    TEXT NOT NULL DEFAULT '',
+	via_mapping_local_port INTEGER NOT NULL DEFAULT 0,
+	last_connected_at      DATETIME,
+	created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_ssh_connections_name ON ssh_connections(name);
 `
 
-// DeviceNetworkDDL stores networks and stable device identities. Devices are
-// installation-global; services are scoped to a project in device_services.
+// DeviceNetworkDDL stores stable bridge/device identities (the constant keeps
+// its historic name; the old device_networks / device_services /
+// device_connection_events tables were removed — existing databases convert
+// and drop them in internal/db's startup migration).
+//
+// Installation-global: native rows are registered automatically by the server
+// from the login session + the client's stable local_id, so local_id is the
+// unique identity of a native client (partial unique index ignores the empty
+// value carried by independent connectors). kind='connector' rows are the
+// independent bridges paired with a pairing code and carrying a credential
+// hash.
 const DeviceNetworkDDL = `
-CREATE TABLE IF NOT EXISTS device_networks (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
 CREATE TABLE IF NOT EXISTS connection_devices (
     id TEXT PRIMARY KEY,
-    network_id TEXT NOT NULL REFERENCES device_networks(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('native', 'connector')),
     platform TEXT NOT NULL DEFAULT '',
     capabilities TEXT NOT NULL DEFAULT '[]',
     credential_hash TEXT NOT NULL DEFAULT '',
+    local_id TEXT NOT NULL DEFAULT '',
     generation INTEGER NOT NULL DEFAULT 1,
     revoked INTEGER NOT NULL DEFAULT 0,
     last_seen_at DATETIME,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_connection_devices_network ON connection_devices(network_id, revoked, name);
-CREATE TABLE IF NOT EXISTS device_services (
-    id TEXT PRIMARY KEY,
-    project_id INTEGER NOT NULL,
-    device_id TEXT NOT NULL REFERENCES connection_devices(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    protocol TEXT NOT NULL CHECK (protocol IN ('ssh', 'serial')),
-    spec TEXT NOT NULL DEFAULT '',
-    spec_key TEXT NOT NULL DEFAULT '',
-    host TEXT NOT NULL DEFAULT '',
-    port INTEGER NOT NULL DEFAULT 0,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(project_id, device_id, spec_key)
-);
-CREATE INDEX IF NOT EXISTS idx_device_services_scope ON device_services(project_id, device_id, enabled);
-CREATE TABLE IF NOT EXISTS device_connection_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_id INTEGER NOT NULL DEFAULT 0,
-    device_id TEXT NOT NULL DEFAULT '',
-    service_id TEXT NOT NULL DEFAULT '',
-    action TEXT NOT NULL CHECK (action IN ('probe', 'scan', 'pair', 'revoke', 'connect', 'disconnect', 'stream')),
-    actor TEXT NOT NULL DEFAULT '',
-    ok INTEGER NOT NULL DEFAULT 0,
-    detail TEXT NOT NULL DEFAULT '',
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_device_connection_events_device ON device_connection_events(device_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_device_connection_events_project ON device_connection_events(project_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_connection_devices_local ON connection_devices(local_id) WHERE local_id != '';
+CREATE INDEX IF NOT EXISTS idx_connection_devices_revoked_name ON connection_devices(revoked, name);
 `
