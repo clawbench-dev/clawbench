@@ -306,6 +306,8 @@ describe('useVoiceInput', () => {
     // Field mode, anchored to the composer, not the capsule buffer.
     expect(v.mode.value).toBe('field')
     expect(v.targetEl.value).toBe(el)
+    // The composer takes the caret too, so Enter sends right after dictation.
+    expect(document.activeElement).toBe(el)
     // The words land in the box at its caret, on top of what was already typed.
     env.getWS()!.onopen!()
     await vi.waitFor(() => expect(env.getWS()!.send).toHaveBeenCalled())

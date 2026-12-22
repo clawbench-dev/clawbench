@@ -31,10 +31,11 @@ import { appLog } from '@/utils/appLog'
 import { acquireMic, classifyMicError, describeMicError, logMicEnv } from '@/utils/micCapture'
 import {
   createVoiceTarget,
-  findChatVoiceTarget,
+  findChatComposer,
   findVoiceTarget,
   removeVoiceText,
   textBeforeTarget,
+  voiceSurfaceVisible,
   writeVoiceText,
   type VoiceTarget,
 } from '@/utils/voiceTarget'
@@ -329,10 +330,22 @@ export function useVoiceInput() {
    * when that answer is "nothing".
    */
   async function startGlobal() {
-    const t = findVoiceTarget() ?? findChatVoiceTarget()
-    if (t) {
-      await begin(t, textBeforeTarget(t))
+    const focused = findVoiceTarget()
+    if (focused) {
+      await begin(focused, textBeforeTarget(focused))
       return
+    }
+    const chat = findChatComposer()
+    if (voiceSurfaceVisible(chat)) {
+      // Take the caret as well as the words: the user is about to press Enter
+      // to send, and that only works when the box holds focus. Focus first so
+      // the target captures the caret the composer actually ends up with.
+      chat.focus()
+      const t = createVoiceTarget(chat)
+      if (t) {
+        await begin(t, textBeforeTarget(t))
+        return
+      }
     }
     // Nothing to type into. A transcript already waiting in the capsule is
     // continued rather than overwritten — losing dictated text because the
