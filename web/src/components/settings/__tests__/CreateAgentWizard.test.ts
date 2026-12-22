@@ -21,8 +21,8 @@ const i18n = createI18n({
           createAgentSpecialtyPlaceholder: '例如：代码编写与推理',
           createAgentBack: '上一步',
           createAgentNext: '下一步',
-          createAgentSkip: '跳过',
           createAgentCreate: '创建',
+          createAgentDone: '完成',
           createAgentAdvancedHint: '创建后可以在这个专家的详情页里继续配置：',
           createAgentAdvancedPrompt: '系统提示词',
           createAgentAdvancedSkills: '技能',
@@ -212,14 +212,21 @@ describe('CreateAgentWizard', () => {
     expect(wrapper.emitted('created')).toEqual([['new-agent']])
   })
 
-  it('lets the advanced step be skipped entirely', async () => {
+  // The row is created on entering step 3, so the step needs exactly one
+  // confirm button: a second one that also just closes the wizard only makes
+  // the user wonder what the difference is.
+  it('confirms the agent from the advanced step with a single button', async () => {
     const wrapper = mountWizard({ harnessId: 'claude' })
     await flushPromises()
 
     await wrapper.find('[data-field="name"]').setValue('Quick')
     await wrapper.find('[data-action="wizard-next"]').trigger('click')
     await flushPromises()
-    await wrapper.find('[data-action="wizard-skip"]').trigger('click')
+
+    expect(wrapper.find('[data-action="wizard-skip"]').exists()).toBe(false)
+    const confirm = wrapper.find('[data-action="wizard-submit"]')
+    expect(confirm.text()).toBe('完成')
+    await confirm.trigger('click')
     await flushPromises()
 
     expect(mockApiPost).toHaveBeenCalledWith('/api/agents', {

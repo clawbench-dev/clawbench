@@ -1,6 +1,6 @@
 <template>
   <div class="create-agent-wizard">
-    <!-- 三步：选智能体运行框架 → 起名 → 高级项（可整步跳过）。 -->
+    <!-- 三步：选智能体运行框架 → 起名 → 高级项（可整步跳过，最后只有一个「完成」）。 -->
     <div class="create-agent-wizard__steps">
       <span
         v-for="(label, i) in stepLabels"
@@ -63,7 +63,7 @@
       </div>
     </div>
 
-    <!-- 第 3 步：高级项（可跳过）。每项一个摘要行 +「设置」，打开的是专家
+    <!-- 第 3 步：高级项。每项一个摘要行 +「设置」，打开的是专家
          详情页那套抽屉（它们自己 PATCH），所以这一步不是摆设。 -->
     <div v-else class="create-agent-wizard__body">
       <div class="create-agent-wizard__advanced-hint">{{ t('settings.items.createAgentAdvancedHint') }}</div>
@@ -96,15 +96,6 @@
         {{ t('settings.items.createAgentBack') }}
       </button>
       <button
-        v-if="step === 2"
-        class="fbtn"
-        type="button"
-        data-action="wizard-skip"
-        @click="finish"
-      >
-        {{ t('settings.items.createAgentSkip') }}
-      </button>
-      <button
         v-if="step === 1"
         class="fbtn fbtn-primary"
         type="button"
@@ -122,7 +113,7 @@
         :disabled="submitting"
         @click="finish"
       >
-        {{ t('settings.items.createAgentCreate') }}
+        {{ t(step === 2 ? 'settings.items.createAgentDone' : 'settings.items.createAgentCreate') }}
       </button>
     </div>
 
@@ -226,8 +217,8 @@ const submitting = ref(false)
  * Step 3's four rows open the existing per-agent drawers (skills / MCP /
  * knowledge base / tool grant), and those drawers PATCH `/api/agents` by id —
  * they need a real agent to edit. So the agent is created when the user enters
- * step 3, not when they press "创建": from there every drawer writes straight
- * to the row, and "跳过"/"创建" both just close the wizard.
+ * step 3, not when they press "完成": from there every drawer writes straight
+ * to the row, and "完成" just closes the wizard.
  */
 const createdId = ref('')
 
@@ -429,7 +420,7 @@ async function patchExisting(): Promise<boolean> {
   }
 }
 
-/** "创建" / "跳过": the agent already exists by now (see next). */
+/** "完成" (step 3) / "创建": the agent already exists by now (see next). */
 function finish() {
   if (createdId.value) {
     finished = true
