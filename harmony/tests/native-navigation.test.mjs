@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { isTrustedAppUrl, parseServerAddress } from '../entry/src/main/ets/models/ServerAddress.ts';
 import { APP_VERSION, isLocalLoginPage } from '../entry/src/main/ets/models/AppInfo.ts';
 import { portBrowserUrl } from '../entry/src/main/ets/models/NativeActions.ts';
+import { loopbackUrl } from '../entry/src/main/ets/models/BrowserPolicy.ts';
 import { NativeFailure, nativeMessage, formatNativeError } from '../entry/src/main/ets/models/NativeMessages.ts';
 
 const source = readFileSync(new URL(
@@ -55,7 +56,7 @@ function localRequest(url, password = 'fixture-password') {
   return request(url, { kind: 'plain', value: password });
 }
 
-function host({ local = false, passwordWait, snapshotWait, connections = new Map() } = {}) {
+function host({ local = false, passwordWait, snapshotWait, connections = new Map(), now = Date.now } = {}) {
   const passwordCalls = [];
   const networkCalls = [];
   const saved = [];
@@ -69,7 +70,13 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
   let nextUuid = 0;
   const { Navigation, ConnectionFailure } = runInNewContext(code, {
     isTrustedAppUrl, parseServerAddress, APP_VERSION, isLocalLoginPage, portBrowserUrl, Error,
-    NativeFailure, nativeMessage, formatNativeError,
+    Date: { now },
+    NativeFailure, nativeMessage, formatNativeError, loopbackUrl,
+    SandboxSession: class {
+      constructor(url) { this.url = url; }
+      open(url) { this.url = url; }
+    },
+    BrowserSessionApi: class {},
     KeyCode: { KEYCODE_ENTER: 2054, KEYCODE_NUMPAD_ENTER: 2119 }, KeyType: { Down: 0, Up: 1 },
     clearServerCookies() {}, clearTimeout() {},
     util: {
@@ -81,9 +88,10 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
   });
   const instance = new Navigation();
   Object.assign(instance, {
-    connectionId: 1, documentId: 1, loginEpoch: 1,
+    connectionId: 1, documentId: 1, loginEpoch: 1, lastUnhandledBack: 0,
     showWeb: !local, activeUrl: 'https://current.example', activePassword: '',
     foreground: true, ports: [], loginPorts: [], pendingLoginError: '', pendingLoginCode: '',
+    browser: { back: () => false, foreground() {} },
     ignoreSavedCredentials: false, loginTargetUrl: '', credentialQueue: Promise.resolve(),
     loginInitialization: { configuration: '' },
     controller: { getUrl: () => remoteUrl || instance.activeUrl + '/' },
@@ -118,6 +126,7 @@ function host({ local = false, passwordWait, snapshotWait, connections = new Map
       }
     },
     notifications: { stop() {}, async bind() {}, setForeground() {} },
+    deviceChannel: { async startIfPaired() {}, stop() {} },
     context: () => ({
       resourceManager: {
         async getRawFileContent() { return new TextEncoder().encode('__HARMONY_CONFIG__'); }
@@ -661,40 +670,135 @@ test('both current native entry points still complete the real connection flow',
   assert.equal(local.replies.length, 0);
 });
 
-test('a late back-key result or failure cannot navigate a newer document', async () => {
+function watchBackOutcome(instance) {
+  const actions = [];
+  instance.showConnection = () => { actions.push('login'); };
+  instance.context = () => ({ async terminateSelf() { actions.push('exit'); } });
+  instance.getUIContext = () => ({
+    getPromptAction: () => ({ showToast: ({ message }) => actions.push(message) })
+  });
+  return actions;
+}
+
+function workbenchBack(instance, listener) {
+  const window = new EventTarget();
+  // A stale value must not count as confirmation when the current page does not respond.
+  window.__clawbenchBackHandled = false;
+  if (listener) window.addEventListener('clawbench-back-press', () => listener(window));
+  instance.controller.runJavaScript = async script => String(runInNewContext(script, { window, CustomEvent }));
+}
+
+async function pressBack(instance) {
+  assert.equal(instance.onBackPress(), true);
+  await tick();
+  assert.equal(instance.backInFlight, false);
+}
+
+test('the workbench hint and exit confirmation take exactly two presses without visiting login', async () => {
+  const { instance } = host();
+  const actions = watchBackOutcome(instance);
+  let handled = true;
+  workbenchBack(instance, window => {
+    window.__clawbenchBackHandled = handled;
+    handled = false;
+  });
+  await pressBack(instance);
+  assert.deepEqual(actions, []);
+  await pressBack(instance);
+  assert.deepEqual(actions, ['exit']);
+  assert.equal(instance.showWeb, true);
+});
+
+test('a late back-key result or failure cannot exit after the page or foreground changes', async () => {
   for (const fail of [false, true]) {
     for (const invalidate of [
       instance => { instance.connectionId++; },
       instance => { instance.documentId++; },
       instance => { instance.loginEpoch++; },
-      instance => { instance.showWeb = false; }
+      instance => { instance.showWeb = false; },
+      instance => { instance.foreground = false; }
     ]) {
       const h = host();
       const back = deferred();
       h.instance.controller.runJavaScript = () => back.promise;
-      let navigations = 0;
-      h.instance.showConnection = () => { navigations++; };
-      h.instance.lastBack = Date.now();
+      const actions = watchBackOutcome(h.instance);
+      h.instance.lastUnhandledBack = Date.now();
       assert.equal(h.instance.onBackPress(), true);
       invalidate(h.instance);
       if (fail) back.reject(new Error('Old controller disposed'));
       else back.resolve('false');
       await tick();
-      assert.equal(navigations, 0);
+      assert.deepEqual(actions, []);
       assert.equal(h.instance.backInFlight, false);
     }
   }
 });
 
-test('a current failed back-key dispatch still returns to the server list', async () => {
-  const h = host();
-  h.instance.controller.runJavaScript = async () => { throw new Error('Renderer unavailable'); };
-  let navigations = 0;
-  h.instance.showConnection = () => { navigations++; };
-  assert.equal(h.instance.onBackPress(), true);
+test('a missing workbench listener or a failed dispatch falls back to native double-back exit', async () => {
+  for (const fail of [false, true]) {
+    const { instance } = host();
+    const hint = nativeMessage('back_again_to_exit', 'en');
+    const actions = watchBackOutcome(instance);
+    if (fail) {
+      instance.controller.runJavaScript = async () => { throw new Error('Renderer unavailable'); };
+    } else {
+      workbenchBack(instance);
+    }
+    await pressBack(instance);
+    assert.deepEqual(actions, [hint]);
+    await pressBack(instance);
+    assert.deepEqual(actions, [hint, 'exit']);
+  }
+});
+
+test('native exit confirmation expires and is cleared when the workbench handles Back', async () => {
+  let time = 10000;
+  const { instance } = host({ now: () => time });
+  const hint = nativeMessage('back_again_to_exit', 'en');
+  const actions = watchBackOutcome(instance);
+  workbenchBack(instance);
+  await pressBack(instance);
+  time += 2000;
+  await pressBack(instance);
+  assert.deepEqual(actions, [hint, hint]);
+  workbenchBack(instance, window => { window.__clawbenchBackHandled = true; });
+  await pressBack(instance);
+  workbenchBack(instance);
+  await pressBack(instance);
+  assert.deepEqual(actions, [hint, hint, hint]);
+});
+
+test('the server list still closes its own dialogs and exits when at its root', async () => {
+  const { instance } = host({ local: true });
+  const actions = watchBackOutcome(instance);
+  instance.loginReady = true;
+  let dialogOpen = true;
+  instance.loginController.runJavaScript = async script => {
+    assert.equal(script, 'window.__clawbenchLoginBack()');
+    if (!dialogOpen) return 'false';
+    dialogOpen = false;
+    return 'true';
+  };
+  await pressBack(instance);
+  assert.deepEqual(actions, []);
+  await pressBack(instance);
+  assert.deepEqual(actions, ['exit']);
+});
+
+test('system back goes to the sandbox, then the visible tab, then the workbench', async () => {
+  const { instance } = host();
+  const calls = [];
+  instance.sandbox = { back: () => calls.push('sandbox') };
+  instance.sandboxVisible = true;
+  instance.browser.back = () => { calls.push('tab'); return true; };
+  instance.controller.runJavaScript = async () => { calls.push('workbench'); return 'true'; };
+  assert.equal(instance.onBackPress(), true);
+  instance.sandboxVisible = false;
+  assert.equal(instance.onBackPress(), true);
+  instance.browser.back = () => false;
+  assert.equal(instance.onBackPress(), true);
   await tick();
-  assert.equal(navigations, 1);
-  assert.equal(h.instance.backInFlight, false);
+  assert.deepEqual(calls, ['sandbox', 'tab', 'workbench']);
 });
 
 test('port browsers wait for native readiness and use the restored local port', async () => {
@@ -713,7 +817,15 @@ test('port browsers wait for native readiness and use the restored local port', 
     assert.equal(opened.length, 0);
     ready.resolve(3001);
     await operation;
-    assert.deepEqual(opened, ['http://127.0.0.1:3001/example?value=1']);
+    const url = 'http://127.0.0.1:3001/example?value=1';
+    if (method === 'openInSandbox') {
+      assert.deepEqual(opened, []);
+      assert.equal(h.instance.sandbox.url, url);
+      assert.equal(h.instance.sandboxVisible, true);
+    } else {
+      assert.deepEqual(opened, [url]);
+      assert.equal(h.instance.sandbox, undefined);
+    }
   }
 });
 
@@ -736,18 +848,46 @@ test('a cancelled or failed tunnel cannot open an external browser', async () =>
     }
     await rejected;
     assert.equal(opened, false);
+    assert.equal(h.instance.sandbox, undefined);
   }
+});
+
+test('mapped remote targets always use the local listener and reuse the sandbox for a new session', async () => {
+  const { instance } = host();
+  const opened = [];
+  instance.tunnels = { hasForwardedPort: port => port === 3100, prepareForwardedPort: async () => 3101 };
+  instance.openExternal = async url => { opened.push(url); };
+  const args = ['3100', '"https"', '"preview.example"', '"/a?b=1#test"', '"one"'];
+  await instance.invokeBridge({ method: 'openInSandbox', args });
+  const first = instance.sandbox;
+  assert.equal(first.url, 'https://127.0.0.1:3101/a?b=1#test');
+  assert.equal(first.sessionId, 'one');
+  instance.sandboxVisible = false;
+  args[3] = '"/two"';
+  args[4] = '"two"';
+  await instance.invokeBridge({ method: 'openInSandbox', args });
+  assert.equal(instance.sandbox, first);
+  assert.equal(instance.sandboxVisible, true);
+  assert.equal(first.url, 'https://127.0.0.1:3101/two');
+  assert.equal(first.sessionId, 'two');
+  assert.deepEqual(opened, []);
+  await instance.invokeBridge({ method: 'openInBrowser', args });
+  assert.deepEqual(opened, ['https://127.0.0.1:3101/two']);
 });
 
 test('a non-loopback port browser does not start a local tunnel', async () => {
   const h = host();
   const opened = [];
-  h.instance.tunnels = { prepareForwardedPort: () => { throw new Error('Unexpected tunnel'); } };
+  h.instance.tunnels = { hasForwardedPort: () => false, prepareForwardedPort: () => { throw new Error('Unexpected tunnel'); } };
   h.instance.openExternal = async url => { opened.push(url); };
   await h.instance.invokeBridge({
     method: 'openInBrowser', args: ['8443', '"https"', '"preview.example"', '"/"']
   });
-  assert.deepEqual(opened, ['https://preview.example:8443/']);
+  await h.instance.invokeBridge({
+    method: 'openInSandbox', args: ['8443', '"https"', '"preview.example"', '"/"']
+  });
+  assert.deepEqual(opened, ['https://preview.example:8443/', 'https://preview.example:8443/']);
+  assert.equal(h.instance.sandbox, undefined);
 });
 
 test('switching from A to B keeps B selected through failed authentication and a local retry', async () => {

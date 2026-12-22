@@ -316,7 +316,10 @@ func (c *ClawBenchACPClient) beginBackgroundTurn(acpSessionID, requestID string)
 		c.backgroundTurns = make(map[string]*adoptedTurnBox)
 	}
 	c.backgroundTurns[acpSessionID] = &adoptedTurnBox{box: [1]*backgroundTurn{turn}}
-	c.debouncers[acpSessionID] = newToolCallDebouncer(ch, c.connRef)
+	if prev, hasPrev := c.debouncers[acpSessionID]; hasPrev && prev.mergeOutput.StartTurn != nil {
+		prev.mergeOutput.StartTurn(acpSessionID)
+	}
+	c.debouncers[acpSessionID] = newToolCallDebouncerForSession(acpSessionID, ch, c.connRef)
 	// Mirror RegisterSession: a tool_call always precedes its permission
 	// request within the same turn, so entries from an earlier turn are dead
 	// weight on a long-lived connection.
@@ -353,6 +356,9 @@ func (c *ClawBenchACPClient) releaseBackgroundRoute(acpSessionID string, turn *b
 	delete(c.sessionRoutes, acpSessionID)
 	if deb, hasDeb := c.debouncers[acpSessionID]; hasDeb {
 		deb.flushAll()
+		if deb.mergeOutput.StartTurn != nil {
+			deb.mergeOutput.StartTurn(acpSessionID)
+		}
 		delete(c.debouncers, acpSessionID)
 	}
 }

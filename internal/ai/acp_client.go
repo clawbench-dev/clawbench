@@ -192,7 +192,13 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 	}
 	c.backgroundWork[acpSessionID] = work
 	c.activeSessionID = acpSessionID
-	c.debouncers[acpSessionID] = newToolCallDebouncerWithSink(ch, pump.push, c.connRef)
+	// A new turn begins for this session: drop the previous turn's per-session
+	// merge state before installing the new route (do not flush the old
+	// debouncer — its route may already be gone; UnregisterSession owns that).
+	if prev, ok := c.debouncers[acpSessionID]; ok && prev.mergeOutput.StartTurn != nil {
+		prev.mergeOutput.StartTurn(acpSessionID)
+	}
+	c.debouncers[acpSessionID] = newToolCallDebouncerWithSinkForSession(acpSessionID, ch, pump.push, c.connRef)
 	// Reset the tool-input cache for this session at the start of each turn: a
 	// tool_call always precedes its permission request within the same turn, so
 	// stale entries from earlier turns are dead weight on a long-lived
@@ -267,9 +273,14 @@ func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
 	// of the connection's life.
 	closedCards := c.cancelElicitationsLocked(acpSessionID)
 
-	// Flush and remove debouncer
+	// Flush and remove debouncer. The turn is over, so drop any per-session
+	// output-merge state as well (the next turn starts from a clean table
+	// instead of waiting for the agent to send a user_message_chunk).
 	if deb, ok := c.debouncers[acpSessionID]; ok {
 		deb.flushAll()
+		if deb.mergeOutput.StartTurn != nil {
+			deb.mergeOutput.StartTurn(acpSessionID)
+		}
 		delete(c.debouncers, acpSessionID)
 	}
 	c.mu.Unlock()
@@ -304,6 +315,15 @@ func (c *ClawBenchACPClient) GetAndClearLoadSessionBuf() []acp.SessionNotificati
 	buf := c.loadSessionBuf
 	c.loadSessionBuf = nil
 	c.loadSessionBufMu.Unlock()
+	// Replay can span more than one session (the buffer is drained whole), so
+	// the merger is keyed per notification session id: one shared stream
+	// would let two sessions' identical toolCallIds collide.
+	merge := newSessionToolOutputMerger(c.connRef)
+	if merge.Apply != nil {
+		for i := range buf {
+			buf[i].Update = merge.Apply(string(buf[i].SessionId), buf[i].Update)
+		}
+	}
 	return buf
 }
 
@@ -502,7 +522,10 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 	// session/request_permission, so RequestPermission reads it back from here
 	// to render the approval card's command/file detail. Done after the
 	// replay guard so LoadSession replay frames do not populate the cache with
-	// historical inputs.
+	// historical inputs, and BEFORE the output merger runs (inside
+	// mapACPSessionUpdateTo): the merger only rewrites rawOutput, and this
+	// cache must hold the raw wire rawInput, keyed by (session, toolCallId)
+	// exactly as the permission request will look it up.
 	c.cacheToolInput(n.SessionId, n.Update)
 
 	var relay chan<- StreamEvent

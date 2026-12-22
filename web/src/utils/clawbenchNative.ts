@@ -6,6 +6,7 @@
  * synchronous Android @JavascriptInterface and an asynchronous Electron
  * ipcRenderer.invoke both work under `await`.
  */
+import i18n from '@/i18n'
 import type { ForgeTarget } from '@/composables/useForgeNavigation'
 
 /**
@@ -259,6 +260,7 @@ export interface ClawBenchNative {
    *
    * Optional so an older APK (no bridge method) degrades to the in-page copy.
    */
+  enableSelectionTranslation?(): void
   showSelectionMenu?(
     text: string,
     left: number, top: number, right: number, bottom: number,
@@ -592,6 +594,21 @@ export interface ClawBenchNative {
    * 扫一次最多 15 秒，不能阻塞 JavaBridge 线程（与 reconnectTunnelAsync 同一理由）。
    */
   scanLanDevicesAsync?(cidr: string, reqId: string): void
+  /**
+   * 连接管理：把本机登记为一个设备（一次性配对码来自服务端）。
+   * 凭据只保存在宿主本地（桌面主进程 / 安卓私有偏好），渲染层拿不到。
+   * 桌面端返回 Promise；安卓的 @JavascriptInterface 同步返回 JSON 字符串。
+   * 选填——老壳没有它。
+   */
+  devicePair?(code: string, name: string): Promise<unknown> | unknown
+  /**
+   * 安卓的异步形态：立刻返回，配对结束后调
+   * `window.__clawbenchDevicePairResult(reqId, payload)`。
+   */
+  devicePairAsync?(code: string, name: string, reqId: string): void
+  deviceStatus?(): Promise<unknown> | unknown
+  deviceUnpair?(): Promise<void> | void
+  deviceReconnect?(): Promise<void> | void
   /** Download a project file (legacy, no progress). */
   downloadFile(path: string): Promise<void>
   /**
@@ -624,6 +641,14 @@ export interface ClawBenchNative {
    * 还在，功能不丢）。
    */
   openBrowserPage?(): Promise<void>
+  /**
+   * 安卓端：原生浏览器页面（`BrowserActivity`）此刻活着吗。
+   *
+   * 认领（「这台设备开着浏览器页签」）的唯一判据。可选：老壳没有它——按
+   * 「没开」处理，宁可等一次「请开页签」也不要让 AI 选中一台没有浏览器页的
+   * 设备、每条命令都回 notReady。
+   */
+  isBrowserPageOpen?(): boolean
   startLogCapture(): Promise<void>
   stopLogCapture(): Promise<void>
   shareText(text: string): Promise<void>
@@ -942,15 +967,15 @@ function unwrapScanResult(payload: unknown): LanScanResult {
     try {
       value = JSON.parse(value)
     } catch {
-      throw new Error('扫描结果格式不对')
+      throw new Error(i18n.global.t('nativeBridge.scanResultMalformed'))
     }
   }
-  if (!value || typeof value !== 'object') throw new Error('扫描结果格式不对')
+  if (!value || typeof value !== 'object') throw new Error(i18n.global.t('nativeBridge.scanResultMalformed'))
   const obj = value as { ok?: boolean; error?: string; result?: unknown }
-  if (obj.ok === false) throw new Error(obj.error || '扫描失败')
+  if (obj.ok === false) throw new Error(obj.error || i18n.global.t('nativeBridge.scanFailed'))
   const inner = obj.ok === true && obj.result ? obj.result : obj
   const result = inner as LanScanResult
-  if (!Array.isArray(result.devices)) throw new Error('扫描结果格式不对')
+  if (!Array.isArray(result.devices)) throw new Error(i18n.global.t('nativeBridge.scanResultMalformed'))
   return result
 }
 
@@ -959,7 +984,7 @@ export function scanLanDevices(cidr: string): Promise<LanScanResult> {
   return new Promise<LanScanResult>((resolve, reject) => {
     const native = getNative()
     if (!native) {
-      reject(new Error('这台设备上不能扫描局域网'))
+      reject(new Error(i18n.global.t('nativeBridge.scanUnsupported')))
       return
     }
     if (typeof native.scanLanDevices === 'function') {
@@ -1009,7 +1034,7 @@ export function scanLanDevices(cidr: string): Promise<LanScanResult> {
         if (settled) return
         settled = true
         lanScanCallbacks.delete(reqId)
-        reject(new Error('扫描超时'))
+        reject(new Error(i18n.global.t('nativeBridge.scanTimeout')))
       }, LAN_SCAN_TIMEOUT_MS)
       try {
         native.scanLanDevicesAsync(cidr, reqId)
@@ -1021,6 +1046,126 @@ export function scanLanDevices(cidr: string): Promise<LanScanResult> {
       }
       return
     }
-    reject(new Error('这台设备上不能扫描局域网'))
+    reject(new Error(i18n.global.t('nativeBridge.scanUnsupported')))
   })
+}
+
+// ── 连接管理：把本机登记为设备 ──────────────────────────────────────
+//
+// 桌面端是 Promise 形态；安卓的 @JavascriptInterface 只能同步返回，所以它给
+// JSON 字符串（配对成功 {"ok":true,"deviceId":"…"}、失败 {"ok":false,"error":"…"}）。
+// 这里统一成同一套 Promise 接口，面板不关心宿主是哪一个。
+
+/** 这台宿主能不能把本机登记为一个设备。网页端不能。 */
+export function supportsDevicePairing(): boolean {
+  const native = getNative()
+  return !!native && (typeof native.devicePair === 'function' || typeof native.devicePairAsync === 'function')
+}
+
+/** 把宿主同步返回的 JSON 字符串 / 对象解开；已经是对象就原样返回。 */
+function unwrapNativeJSON(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    return null
+  }
+}
+
+/** 配对完成的全局回调名（安卓的异步形态用）。 */
+const DEVICE_PAIR_CALLBACK_NAME = '__clawbenchDevicePairResult'
+
+let devicePairSeq = 0
+const devicePairCallbacks = new Map<string, (payload: unknown) => void>()
+
+function nextDevicePairID(): string {
+  const nonce = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `dp${nonce}-${++devicePairSeq}`
+}
+
+function dispatchDevicePairResult(id: string, payload: unknown): void {
+  devicePairCallbacks.get(id)?.(payload)
+}
+
+function registerDevicePairDispatcher(): void {
+  const w = window as unknown as Record<string, unknown>
+  if (typeof w[DEVICE_PAIR_CALLBACK_NAME] !== 'function') {
+    w[DEVICE_PAIR_CALLBACK_NAME] = dispatchDevicePairResult
+  }
+}
+
+/** 用一次性配对码把本机登记为设备，返回稳定的设备 ID。 */
+export async function pairNativeDevice(code: string, name: string): Promise<{ deviceId: string }> {
+  const native = getNative()
+  if (!native) throw new Error(i18n.global.t('nativeBridge.devicePairUnsupported'))
+  let raw: unknown
+  if (typeof native.devicePair === 'function') {
+    raw = await native.devicePair(code, name)
+  } else if (typeof native.devicePairAsync === 'function') {
+    // 安卓的异步形态：配对是网络往返（最多 20 秒），不能在 JavaBridge 线程上等。
+    raw = await new Promise<unknown>((resolve, reject) => {
+      const reqId = nextDevicePairID()
+      let settled = false
+      registerDevicePairDispatcher()
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        devicePairCallbacks.delete(reqId)
+        reject(new Error(i18n.global.t('nativeBridge.pairFailed')))
+      }, 60000)
+      devicePairCallbacks.set(reqId, (payload) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        devicePairCallbacks.delete(reqId)
+        resolve(payload)
+      })
+      try {
+        native.devicePairAsync!(code, name, reqId)
+      } catch (e) {
+        settled = true
+        clearTimeout(timer)
+        devicePairCallbacks.delete(reqId)
+        reject(e instanceof Error ? e : new Error(String(e)))
+      }
+    })
+  } else {
+    throw new Error(i18n.global.t('nativeBridge.devicePairUnsupported'))
+  }
+  const parsed = unwrapNativeJSON(raw) as { ok?: boolean; deviceId?: string; error?: string } | null
+  if (!parsed || typeof parsed !== 'object' || !parsed.deviceId) {
+    throw new Error(parsed && typeof parsed.error === 'string' ? parsed.error : i18n.global.t('nativeBridge.pairFailed'))
+  }
+  if (parsed.ok === false) {
+    throw new Error(parsed.error || i18n.global.t('nativeBridge.pairFailed'))
+  }
+  return { deviceId: parsed.deviceId }
+}
+
+/** 本机的设备配对状态；未配对返回 null。 */
+export async function nativeDeviceStatus(): Promise<{ deviceId: string; connected: boolean } | null> {
+  const native = getNative()
+  if (!native?.deviceStatus) return null
+  const raw = await native.deviceStatus()
+  const parsed = unwrapNativeJSON(raw) as { deviceId?: string; connected?: boolean } | null
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.deviceId !== 'string' || !parsed.deviceId) {
+    return null
+  }
+  return { deviceId: parsed.deviceId, connected: parsed.connected === true }
+}
+
+/** 解除本机配对（服务端那条设备记录仍需在 ClawBench 里撤销）。 */
+export async function unpairNativeDevice(): Promise<void> {
+  const native = getNative()
+  if (!native?.deviceUnpair) return
+  await native.deviceUnpair()
+}
+
+/** 重新连接设备命令通道（桌面端在服务器地址变化后需要）。 */
+export async function reconnectNativeDevice(): Promise<void> {
+  const native = getNative()
+  if (!native?.deviceReconnect) return
+  await native.deviceReconnect()
 }

@@ -9,6 +9,7 @@
 package sshclient
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -126,16 +127,74 @@ func Dial(cfg Config) (*Shell, error) {
 	}
 
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	// DialContext with a deadline rather than net.DialTimeout: the linter
+	// requires a context on every dial, and it is the same behavior.
+	dialer := &net.Dialer{Timeout: timeout}
+	conn, err := dialer.DialContext(context.Background(), "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	// A half-open connection must not outlive the handshake budget.
-	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+	if dErr := conn.SetDeadline(time.Now().Add(timeout)); dErr != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnreachable, dErr)
 	}
 
+	return handshake(conn, addr, cfg, auth, hostKeyCallback, timeout, cols, rows)
+}
+
+// DialConn runs the SSH handshake over an ALREADY-OPEN connection instead of
+// dialing TCP itself. The Web terminal's "via device" path uses it: the bytes
+// come from the device's stream (a net.Conn adapter) because the target is on
+// a network the server cannot reach.
+//
+// The connection is owned by the returned Shell — closing the shell closes it.
+// `addr` is only used for the host-key callback's hostname argument.
+func DialConn(conn net.Conn, addr string, cfg Config) (*Shell, error) {
+	if cfg.User == "" {
+		return nil, fmt.Errorf("%w: user is required", ErrHandshake)
+	}
+	cols, rows := cfg.Cols, cfg.Rows
+	if cols <= 0 {
+		cols = 80
+	}
+	if rows <= 0 {
+		rows = 24
+	}
+	auth, err := authMethods(cfg)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	hostKeyCallback := cfg.HostKeyCallback
+	if hostKeyCallback == nil {
+		hostKeyCallback = gossh.InsecureIgnoreHostKey() //nolint:gosec // unsaved connect, see Dial
+	}
+	if cfg.SeenHostKey != nil {
+		inner := hostKeyCallback
+		seen := cfg.SeenHostKey
+		hostKeyCallback = func(hostname string, remote net.Addr, key gossh.PublicKey) error {
+			seen(gossh.FingerprintSHA256(key))
+			return inner(hostname, remote, key)
+		}
+	}
+	if dErr := conn.SetDeadline(time.Now().Add(timeout)); dErr != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("%w: %w", ErrHandshake, dErr)
+	}
+	return handshake(conn, addr, cfg, auth, hostKeyCallback, timeout, cols, rows)
+}
+
+// handshake runs the SSH handshake over conn and opens a shell with a PTY.
+// Shared by Dial (TCP) and DialConn (a stream through a device). On success
+// the returned Shell owns conn.
+func handshake(conn net.Conn, addr string, cfg Config, auth []gossh.AuthMethod,
+	hostKeyCallback gossh.HostKeyCallback, timeout time.Duration, cols, rows int,
+) (*Shell, error) {
 	clientCfg := &gossh.ClientConfig{
 		User:            cfg.User,
 		Auth:            auth,
@@ -148,16 +207,32 @@ func Dial(cfg Config) (*Shell, error) {
 		return nil, classifyHandshakeError(err)
 	}
 	// The deadline was only for the handshake; the shell lives indefinitely.
-	if err := conn.SetDeadline(time.Time{}); err != nil {
+	if dErr := conn.SetDeadline(time.Time{}); dErr != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("%w: %v", ErrHandshake, err)
+		return nil, fmt.Errorf("%w: %w", ErrHandshake, dErr)
 	}
 	client := gossh.NewClient(c, chans, reqs)
 
-	session, err := client.NewSession()
+	shell, err := openShell(client, cols, rows)
 	if err != nil {
 		_ = client.Close()
-		return nil, fmt.Errorf("%w: %v", ErrHandshake, err)
+		return nil, err
+	}
+	return shell, nil
+}
+
+// openShell opens a session on an established client, requests a PTY, starts a
+// login shell and wires the pipes. Extracted from Dial so the connect path stays
+// readable (and under the cyclomatic-complexity budget); every failure closes
+// the session before returning, and the caller closes the client.
+func openShell(client *gossh.Client, cols, rows int) (*Shell, error) {
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHandshake, err)
+	}
+	fail := func(cause error) (*Shell, error) {
+		_ = session.Close()
+		return nil, fmt.Errorf("%w: %w", ErrHandshake, cause)
 	}
 
 	modes := gossh.TerminalModes{
@@ -165,39 +240,46 @@ func Dial(cfg Config) (*Shell, error) {
 		gossh.TTY_OP_ISPEED: 14400,
 		gossh.TTY_OP_OSPEED: 14400,
 	}
-	if err := session.RequestPty("xterm-256color", rows, cols, modes); err != nil {
-		_ = session.Close()
-		_ = client.Close()
-		return nil, fmt.Errorf("%w: %v", ErrHandshake, err)
+	if ptyErr := session.RequestPty("xterm-256color", rows, cols, modes); ptyErr != nil {
+		return fail(ptyErr)
 	}
 	stdin, err := session.StdinPipe()
 	if err != nil {
-		_ = session.Close()
-		_ = client.Close()
-		return nil, fmt.Errorf("%w: %v", ErrHandshake, err)
+		return fail(err)
 	}
 	stdout, err := session.StdoutPipe()
 	if err != nil {
-		_ = session.Close()
-		_ = client.Close()
-		return nil, fmt.Errorf("%w: %v", ErrHandshake, err)
+		return fail(err)
 	}
-	if err := session.Shell(); err != nil {
-		_ = session.Close()
-		_ = client.Close()
-		return nil, fmt.Errorf("%w: %v", ErrHandshake, err)
+	if shellErr := session.Shell(); shellErr != nil {
+		return fail(shellErr)
 	}
 	return &Shell{client: client, session: session, stdin: stdin, stdout: stdout}, nil
 }
 
+// maxAuthAttempts is the design §4.3 cap: a failed login (wrong password or
+// key) is tried at most this many times and then reported. The server never
+// retries automatically — a wrong credential must not be able to lock the
+// remote account, and a retry loop would also hide the real error behind a
+// delay.
+//
+// The cap is enforced by construction below: authMethods hands x/crypto/ssh
+// EXACTLY ONE method, so the library has nothing to retry with after the first
+// rejection. This constant documents the contract and is asserted by a test so
+// a future edit cannot quietly widen the list.
+const maxAuthAttempts = 3
+
 // authMethods turns the config into the SSH auth list. A private key that fails
 // to parse is reported as ErrKeyInvalid rather than silently dropped — the user
 // needs to know their key is unusable, not that "authentication failed".
+//
+// Exactly one method is returned (see maxAuthAttempts): no fallback chain, no
+// automatic retry.
 func authMethods(cfg Config) ([]gossh.AuthMethod, error) {
 	if strings.TrimSpace(cfg.PrivateKey) != "" {
 		signer, err := gossh.ParsePrivateKey([]byte(cfg.PrivateKey))
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrKeyInvalid, err)
+			return nil, fmt.Errorf("%w: %w", ErrKeyInvalid, err)
 		}
 		return []gossh.AuthMethod{gossh.PublicKeys(signer)}, nil
 	}
@@ -215,12 +297,12 @@ func classifyHandshakeError(err error) error {
 	// ssh_host_key_changed and asks the user to confirm, so it must not be
 	// flattened into a generic handshake failure.
 	if errors.Is(err, ErrHostKeyChanged) {
-		return fmt.Errorf("%w: %v", ErrHostKeyChanged, err)
+		return fmt.Errorf("%w: %w", ErrHostKeyChanged, err)
 	}
 	if strings.Contains(err.Error(), "unable to authenticate") {
-		return fmt.Errorf("%w: %v", ErrAuth, err)
+		return fmt.Errorf("%w: %w", ErrAuth, err)
 	}
-	return fmt.Errorf("%w: %v", ErrHandshake, err)
+	return fmt.Errorf("%w: %w", ErrHandshake, err)
 }
 
 // Read reads output from the remote shell. It returns io.EOF when the remote

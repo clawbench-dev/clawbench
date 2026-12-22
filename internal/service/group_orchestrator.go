@@ -2914,6 +2914,9 @@ func recoverGroupDrainPanic(groupID string) {
 			slog.Any("panic", r),
 			slog.String("stack", string(debug.Stack())))
 		FinishSessionRun(groupID)
+		// The run ended here (the panic unwound the drain loop before any of its
+		// terminal exits), so auto-cruise must not stay armed.
+		DisarmCruiseOnRunEnd(groupID)
 		emitDrainEvent(groupID, ai.StreamEvent{
 			Type:   eventTypeError,
 			Error:  aiInternalErrorMessage,

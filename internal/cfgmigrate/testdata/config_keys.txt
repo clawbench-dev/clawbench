@@ -1,4 +1,4 @@
-config_version: 4
+config_version: 5
 app_idle_stop_minutes
 appearance.bing.copyright
 appearance.bing.file
@@ -173,7 +173,6 @@ self_improve.max_input_tokens
 self_improve.max_sessions_per_run
 self_improve.max_skill_writes
 self_improve.memory_inject_enabled
-self_improve.memory_inject_limit
 self_improve.memory_max_entries
 self_improve.project_context
 self_improve.promote_min_projects

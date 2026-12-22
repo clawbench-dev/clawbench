@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/model"
 )
 
@@ -720,13 +721,12 @@ func kindLabel(k MemoryKind) string {
 
 // RenderMemorySection renders the two scopes into an injectable block.
 //
-// Rules (design 7.6): only live entries; each scope capped at limit runes,
-// dropping whole lines from the end (never half a line); preferences are
-// dropped last, so a non-preference line is preferred for eviction.
-// limit <= 0 falls back to the configured limit; both 0 means "no cap" only
-// when explicitly unlimited is impossible, so we use the config default.
-func RenderMemorySection(global, project []MemoryEntry, limit int) string {
-	g, p := fitMemoryLines(global, limit), fitMemoryLines(project, limit)
+// Rules (design 7.6): only live entries are injected, in inject order
+// (preference > fact > environment). Every live entry is included: there is
+// no length cap, so what the user sees in the memory panel is exactly what
+// reaches the prompt. memory_max_entries bounds the count at write time.
+func RenderMemorySection(global, project []MemoryEntry) string {
+	g, p := memoryLines(global), memoryLines(project)
 	if len(g) == 0 && len(p) == 0 {
 		return ""
 	}
@@ -751,40 +751,27 @@ func RenderMemorySection(global, project []MemoryEntry, limit int) string {
 	return b.String()
 }
 
-// fitMemoryLines renders entries in inject order and drops whole lines from the
-// end until the block fits within limit runes. Non-preferences are evicted
-// first: within the same kind the order is already "weakest last", but a
-// preference that ranks after a fact must still survive a fact.
-func fitMemoryLines(entries []MemoryEntry, limit int) []string {
+// InjectedMemorySize reports the size of the injected memory block for the
+// memory panel: characters (runes) and an approximate token count, computed
+// from the exact same text RenderMemorySection hands to the prompt. The panel
+// shows it so the user can see how much room the memories take every turn.
+func InjectedMemorySize(global, project []MemoryEntry) (chars, tokens int) {
+	s := RenderMemorySection(global, project)
+	if s == "" {
+		return 0, 0
+	}
+	return len([]rune(s)), compaction.EstimateTokens(s)
+}
+
+// memoryLines renders one scope's live entries in inject order.
+func memoryLines(entries []MemoryEntry) []string {
 	ordered := sortedByInjectOrder(liveOnly(entries))
 	if len(ordered) == 0 {
 		return nil
 	}
-	if limit <= 0 {
-		limit = 1500
-	}
 	lines := make([]string, len(ordered))
-	total := 0
 	for i, e := range ordered {
 		lines[i] = "- [" + kindLabel(e.Kind) + "] " + strings.TrimSpace(e.Content)
-		total += len([]rune(lines[i])) + 1
-	}
-	// Evict from the end; preferences only once nothing else is left. Both
-	// slices are edited in step so "kind" stays aligned with "line".
-	for total > limit {
-		drop := -1
-		for i := len(lines) - 1; i >= 0; i-- {
-			if ordered[i].Kind != MemoryPreference {
-				drop = i
-				break
-			}
-		}
-		if drop < 0 {
-			drop = len(lines) - 1
-		}
-		total -= len([]rune(lines[drop])) + 1
-		lines = append(lines[:drop], lines[drop+1:]...)
-		ordered = append(ordered[:drop], ordered[drop+1:]...)
 	}
 	return lines
 }

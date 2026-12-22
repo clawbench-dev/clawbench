@@ -1,14 +1,16 @@
-//nolint:goconst // JSON response field names are domain strings, not config constants
 package terminal
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
 
+	"clawbench/internal/deviceaccess"
 	"clawbench/internal/httpx"
 	"clawbench/internal/sshconn"
+	"clawbench/internal/store"
 	"clawbench/internal/terminal"
 )
 
@@ -48,6 +50,9 @@ func sshconnTarget(c sshconn.Connection, cred string) (terminal.SSHTarget, *stri
 		HostKey:        c.HostKey,
 		HostKeyIsKnown: true,
 		SeenHostKey:    func(fp string) { seen = fp },
+		// Going through a device (P3). Both empty = direct dial.
+		Via:          c.Via,
+		ViaServiceID: c.ViaServiceID,
 	}
 	if c.Auth == sshconn.AuthKey {
 		target.PrivateKey = cred
@@ -98,10 +103,67 @@ func testSSHTarget(target terminal.SSHTarget, _ *http.Request) (errCode string, 
 }
 
 // probeHostKey reads the fingerprint the server presents now, accepting any key.
+// The error code comes from the dial classification (unreachable / auth / …),
+// so "accept the new fingerprint" reports the same reason a connect would.
 func probeHostKey(target terminal.SSHTarget, _ *http.Request) (errCode string, seen string, err error) {
-	fp, err := terminal.ProbeHostKey(target)
+	fp, code, err := terminal.ProbeHostKey(target)
 	if err != nil {
-		return "ssh_handshake_failed", fp, err
+		return code, fp, err
 	}
 	return "", fp, nil
+}
+
+// validateVia checks that a connection's device exit is usable for THIS project:
+// the device must exist, and the service must be a registered, enabled service
+// ON THAT DEVICE in the active project.
+//
+// This is design §10-3: a `via` connection may not dial an arbitrary host:port
+// through a device — it dials the endpoint of a service the user registered on
+// that device, so the device's own ACL applies. The same check
+// /api/connections/stream does.
+//
+// It returns an error code (for the dialog) and the error to log. An empty via
+// is fine: that is a direct dial, checked elsewhere.
+func validateVia(c sshconn.Connection, projectPath string) (errCode string, err error) {
+	if strings.TrimSpace(c.Via) == "" {
+		return "", nil
+	}
+	if strings.TrimSpace(c.ViaServiceID) == "" {
+		return terminal.ErrCodeSSHEgressRefused, errors.New("via_service_id is required when via is set")
+	}
+	projectID, pErr := store.ProjectIDForPath(projectPath)
+	if pErr != nil {
+		return "InternalError", pErr
+	}
+	// The service must exist in this project AND belong to the device.
+	service, sErr := deviceaccess.GetDeviceService(projectID, c.ViaServiceID)
+	if sErr != nil || service.DeviceID != c.Via || !service.Enabled {
+		return terminal.ErrCodeSSHEgressRefused,
+			errors.New("the registered service is missing, disabled, or belongs to another device")
+	}
+	return "", nil
+}
+
+// recordSSHAudit writes one audit row for an SSH terminal connection (design
+// §8: every connection records who / where / when / result, never credentials
+// or content). It reuses the connection manager's audit table and its closed
+// action set (`stream`), with a detail that says what kind of stream it was.
+//
+// Best-effort: an audit write must never fail the connect it describes.
+func recordSSHAudit(projectPath, actor, detail string, ok bool, deviceID, serviceID string) {
+	var projectID int64
+	if projectPath != "" {
+		if id, err := store.ProjectIDForPath(projectPath); err == nil {
+			projectID = id
+		}
+	}
+	if actor == "" {
+		actor = "user"
+	}
+	if err := deviceaccess.RecordConnectionEvent(deviceaccess.ConnectionEvent{
+		ProjectID: projectID, DeviceID: deviceID, ServiceID: serviceID,
+		Action: "stream", Actor: actor, OK: ok, Detail: detail,
+	}); err != nil {
+		slog.Warn("terminal: ssh audit write failed", slog.String("detail", detail), slog.String("error", err.Error()))
+	}
 }

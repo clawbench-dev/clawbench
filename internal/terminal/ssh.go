@@ -57,6 +57,17 @@ type SSHTarget struct {
 	// the caller can record it (first connect) or show it (mismatch). May be
 	// nil.
 	SeenHostKey func(fingerprint string)
+
+	// Via is the connection-manager device id to dial THROUGH (design §10-1).
+	// Empty means the server dials the target itself (the P1/P2 path). When
+	// set, the bytes come from that device's byte stream instead of a local
+	// TCP connection — the target is on a network the server cannot reach.
+	//
+	// ViaServiceID is the REGISTERED service on that device (device_services
+	// row) whose endpoint the device is allowed to dial. The device is never
+	// given a raw host:port, so this is mandatory whenever Via is set (§10-3).
+	Via          string
+	ViaServiceID string
 }
 
 // Error codes the frontend maps to its own copy. They are stable strings, not
@@ -70,6 +81,16 @@ const (
 	ErrCodeSSHHostKeyChange = "ssh_host_key_changed"
 	ErrCodeSSHSessionEnded  = "ssh_session_ended"
 	ErrCodeSSHSessionFailed = "ssh_session_failed"
+	// ErrCodeSSHEgressOffline: the device chosen as the exit is not connected.
+	// Reported instead of silently falling back to a direct dial (design §10-4:
+	// the user picked that device, so only that device is tried).
+	ErrCodeSSHEgressOffline = "ssh_egress_offline"
+	// ErrCodeSSHEgressRefused: the device could not dial the registered service
+	// endpoint (target down, wrong port, or the device refused).
+	ErrCodeSSHEgressRefused = "ssh_egress_refused"
+	// ErrCodeSSHEgressUnsupported: the device cannot carry byte streams
+	// (no tcp_stream capability).
+	ErrCodeSSHEgressUnsupported = "ssh_egress_unsupported"
 )
 
 // classifySSHError turns a dial failure into the error code the UI understands.
@@ -83,6 +104,15 @@ func classifySSHError(err error) string {
 		return ErrCodeSSHKeyInvalid
 	case errors.Is(err, sshclient.ErrHostKeyChanged):
 		return ErrCodeSSHHostKeyChange
+	// The device-exit failures come before the generic handshake bucket: a
+	// dial through a device that is offline or refused to dial must not read as
+	// "the SSH handshake failed".
+	case errors.Is(err, ErrEgressOffline):
+		return ErrCodeSSHEgressOffline
+	case errors.Is(err, ErrEgressUnsupported):
+		return ErrCodeSSHEgressUnsupported
+	case errors.Is(err, ErrEgressRefused):
+		return ErrCodeSSHEgressRefused
 	default:
 		return ErrCodeSSHHandshake
 	}
@@ -91,11 +121,11 @@ func classifySSHError(err error) string {
 // sshConfig builds the sshclient request from what the dialog submitted.
 func sshConfig(t SSHTarget) sshclient.Config {
 	cfg := sshclient.Config{
-		Host:       t.Host,
-		Port:       t.Port,
-		User:       t.User,
-		Password:   t.Password,
-		PrivateKey: t.PrivateKey,
+		Host:        t.Host,
+		Port:        t.Port,
+		User:        t.User,
+		Password:    t.Password,
+		PrivateKey:  t.PrivateKey,
 		SeenHostKey: t.SeenHostKey,
 	}
 	// Only a target that carries a recorded fingerprint (a saved connection)
@@ -130,7 +160,7 @@ func TestSSHTarget(target SSHTarget) (errCode string, seenHostKey string, err er
 // ProbeHostKey dials the target accepting any host key and returns the
 // fingerprint the server presents. Used only by the "accept the new key"
 // path, after the user has confirmed the mismatch.
-func ProbeHostKey(target SSHTarget) (fingerprint string, err error) {
+func ProbeHostKey(target SSHTarget) (fingerprint string, errCode string, err error) {
 	cfg := sshConfig(target)
 	cfg.Cols, cfg.Rows = 80, 24
 	// Bypass the TOFU check on purpose: this call is what reads the NEW key.
@@ -138,8 +168,10 @@ func ProbeHostKey(target SSHTarget) (fingerprint string, err error) {
 	cfg.SeenHostKey = func(fp string) { fingerprint = fp }
 	shell, dialErr := sshclient.Dial(cfg)
 	if dialErr != nil {
-		return fingerprint, dialErr
+		// Same classification as a real connect: an unreachable host must read
+		// "cannot reach" here too, not a generic handshake failure.
+		return fingerprint, classifySSHError(dialErr), dialErr
 	}
 	shell.Close()
-	return fingerprint, nil
+	return fingerprint, "", nil
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,15 @@ func withSelfImproveDataDir(t *testing.T) {
 	orig := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
+	// Project skills live under the project directory; there is no project
+	// table here, so map project 1 to a directory under the temp data dir.
+	selfimprove.SetProjectPathResolver(func(id int64) (string, bool) {
+		if id <= 0 {
+			return "", false
+		}
+		return filepath.Join(model.DataDir, "projects", fmt.Sprintf("p%d", id)), true
+	})
+	t.Cleanup(func() { selfimprove.SetProjectPathResolver(nil) })
 }
 
 // TestLearn_CreatesTheFirstManagedSkill pins the fix: with no managed skill on
@@ -52,7 +62,7 @@ func TestLearn_CreatesTheFirstManagedSkill(t *testing.T) {
 			// the arguments: name, description, body.
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",`+
 				`"function":{"name":"skill_write","arguments":"{\"name\":\"release-notes\",\"action\":\"create\",`+
-				`\"description\":\"How to write release notes.\",\"body\":\"- group by user-visible change\"}"}}]}}]}`+"\n\n")
+				`\"description\":\"How to write release notes.\",\"body\":\"# Release notes\\n\\n## 步骤\\n\\n1. group by user-visible change\"}"}}]}}]}`+"\n\n")
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}
@@ -119,7 +129,7 @@ func TestLearn_CountsOnlySuccessfulWrites(t *testing.T) {
 		if round.Add(1) == 1 {
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",`+
 				`"function":{"name":"skill_write","arguments":"{\"name\":\"release-notes\",\"action\":\"create\",`+
-				`\"description\":\"How to write release notes.\",\"body\":\"- group by user-visible change\"}"}}]}}]}`+"\n\n")
+				`\"description\":\"How to write release notes.\",\"body\":\"# Release notes\\n\\n## 步骤\\n\\n1. group by user-visible change\"}"}}]}}]}`+"\n\n")
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}
@@ -176,11 +186,11 @@ func TestLearn_MaxSkillWritesCapsWrites(t *testing.T) {
 		case 1:
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",`+
 				`"function":{"name":"skill_write","arguments":"{\"name\":\"first-skill\",\"action\":\"create\",`+
-				`\"description\":\"First.\",\"body\":\"- one\"}"}}]}}]}`+"\n\n")
+				`\"description\":\"First.\",\"body\":\"# First\\n\\n## 步骤\\n\\n1. one\"}"}}]}}]}`+"\n\n")
 		case 2:
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2",`+
 				`"function":{"name":"skill_write","arguments":"{\"name\":\"second-skill\",\"action\":\"create\",`+
-				`\"description\":\"Second.\",\"body\":\"- two\"}"}}]}}]}`+"\n\n")
+				`\"description\":\"Second.\",\"body\":\"# Second\\n\\n## 步骤\\n\\n1. two\"}"}}]}}]}`+"\n\n")
 		default:
 			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"done"}}]}`+"\n\n")
 		}

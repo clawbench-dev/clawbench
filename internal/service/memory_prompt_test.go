@@ -70,8 +70,8 @@ func TestAppendMemorySection(t *testing.T) {
 		assert.Equal(t, "BASE PROMPT", AppendMemorySection("BASE PROMPT", ""))
 	})
 
-	t.Run("limit drops whole lines, keeping the newest", func(t *testing.T) {
-		setupMemory(t, model.SelfImproveConfig{MemoryInjectEnabled: true, MemoryInjectLimit: 32})
+	t.Run("every live entry is injected — there is no length cap", func(t *testing.T) {
+		setupMemory(t, model.SelfImproveConfig{MemoryInjectEnabled: true})
 		old := time.Now().Add(-48 * time.Hour)
 		newer := time.Now()
 		for _, e := range []struct {
@@ -90,7 +90,7 @@ func TestAppendMemorySection(t *testing.T) {
 		}
 		got := AppendMemorySection("B", "")
 		assert.Contains(t, got, "新产物目录名字")
-		assert.NotContains(t, got, "旧产物目录名字")
+		assert.Contains(t, got, "旧产物目录名字", "no cap: the older entry is injected too")
 	})
 
 	t.Run("unknown project path is tolerated", func(t *testing.T) {

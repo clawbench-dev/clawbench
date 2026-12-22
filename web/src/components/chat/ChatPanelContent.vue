@@ -361,6 +361,7 @@
     :toolDone="toolDetailOverlay.done"
     :toolDuration="toolDetailOverlay.duration"
     :displayNameOverride="toolDetailOverlay.displayNameOverride"
+    :toolStale="toolDetailOverlay.stale"
     :toolInput="toolDetailOverlay.input"
     :toolOutput="toolDetailOverlay.output"
     :toolCallId="toolDetailOverlay.toolCallId"
@@ -2334,6 +2335,13 @@ async function handleSwitchModel(model) {
     if (res?.thinkingEffortState?.availableLevels?.length > 0) {
       identity.updateAvailableThinkingEfforts(res.thinkingEffortState.availableLevels)
     }
+    if (agentsComposable.supportsACP(identity.currentAgentId.value)) {
+      // Mirror what the server persisted for the new model: ACP clears or
+      // re-derives the pick on a model switch, and the response carries that
+      // level. Clearing unconditionally would drop a pick the server kept
+      // (deferred switch) and let the next agent report overwrite the chip.
+      identity.setThinkingEffortPick(res?.thinkingEffort || '')
+    }
     applyEffortAfterModelSwitch(res, effortBefore)
     // The new model may not support every agent-declared option (codex only
     // advertises Fast mode for models with a fast tier). The server returns the
@@ -2465,8 +2473,12 @@ function handleSwitchConfigOption(payload) {
 
 function handleSwitchThinkingEffort(level) {
   if (!level || level === identity.thinkingEffortState.currentId.value) return
+  const sessionId = identity.currentSessionId.value
+  const modelId = identity.currentModelId.value
+  const previousPick = identity.getThinkingEffortPick()
   const previous = identity.thinkingEffortState.currentId.value
   const previousName = identity.thinkingEffortState.currentName.value
+  identity.setThinkingEffortPick(level)
   identity.thinkingEffortState.currentId.value = level
   // Resolve and set the friendly name for display
   const levelObj = identity.thinkingEffortState.available.value.find(l => l.id === level)
@@ -2486,7 +2498,9 @@ function handleSwitchThinkingEffort(level) {
     // optimistic update — otherwise the chip keeps showing a level the next
     // turn will not run, and the chip would disagree with the agent for the
     // rest of the session.
-    if (identity.thinkingEffortState.currentId.value !== level) return // user already moved on
+    if (identity.currentSessionId.value !== sessionId || identity.currentModelId.value !== modelId ||
+        identity.getThinkingEffortPick() !== level) return // user already moved on
+    identity.setThinkingEffortPick(previousPick)
     identity.thinkingEffortState.currentId.value = previous
     identity.thinkingEffortState.currentName.value = previousName
     toast.show(

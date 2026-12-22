@@ -14,17 +14,23 @@ import (
 	"clawbench/internal/skill"
 )
 
-// Managed skills live in two roots under the data directory:
+// Managed skills live in two places:
 //
-//	{DataDir}/self-improve/skills/global/<name>/SKILL.md   project_id = 0
-//	{DataDir}/self-improve/skills/p<id>/<name>/SKILL.md     project_id = id
+//	global:  {DataDir}/self-improve/skills/global/<name>/SKILL.md   project_id = 0
+//	project: <project>/.clawbench/skills/<name>/SKILL.md            project_id = id
 //
-// They are scanned by internal/skill as SourceOwnNative-class entries with
+// The project scope lives INSIDE the project directory so the skills are
+// versioned with the project (and deleted with it); the global scope lives in
+// the data directory. Both are scanned by internal/skill as entries with
 // Source.Managed set, which is also the write boundary: nothing outside these
 // two roots can ever be edited by this package.
 var managedSkillNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-// ManagedSkillsRoot is the parent of both scopes.
+// projectManagedSkillsRelDir is where the project-scoped managed skills live,
+// relative to the project root.
+const projectManagedSkillsRelDir = ".clawbench/skills"
+
+// ManagedSkillsRoot is the parent of the global scope.
 func ManagedSkillsRoot() string {
 	if model.DataDir == "" {
 		return ""
@@ -33,15 +39,23 @@ func ManagedSkillsRoot() string {
 }
 
 // ManagedScopeDir is the root of one scope. ProjectID is ignored for global.
+// A project's skills live under its own directory (.clawbench/skills); when
+// the project path cannot be resolved the project scope has no directory at
+// all (never fall back to the data directory — a project skill must never be
+// written into the global tree).
 func ManagedScopeDir(scope Scope, projectID int64) string {
-	root := ManagedSkillsRoot()
-	if root == "" {
-		return ""
-	}
 	if scope == ScopeGlobal {
+		root := ManagedSkillsRoot()
+		if root == "" {
+			return ""
+		}
 		return filepath.Join(root, "global")
 	}
-	return filepath.Join(root, fmt.Sprintf("p%d", projectID))
+	projectDir := projectPathFor(projectID)
+	if projectDir == "" {
+		return ""
+	}
+	return filepath.Join(projectDir, filepath.FromSlash(projectManagedSkillsRelDir))
 }
 
 // ManagedSkillPath returns the SKILL.md path for one skill, validating the name
@@ -52,6 +66,9 @@ func ManagedSkillPath(scope Scope, projectID int64, name string) (string, error)
 	}
 	dir := ManagedScopeDir(scope, projectID)
 	if dir == "" {
+		if scope == ScopeProject {
+			return "", errors.New("project directory not resolved for this project")
+		}
 		return "", errors.New("data directory not configured")
 	}
 	return filepath.Join(dir, name, "SKILL.md"), nil
@@ -59,6 +76,8 @@ func ManagedSkillPath(scope Scope, projectID int64, name string) (string, error)
 
 // ListManagedSkills returns every managed skill visible to projectID: the
 // global set plus that project's own set. ProjectID 0 yields globals only.
+// When the project's directory cannot be resolved the project scope is simply
+// empty (the global set still lists).
 func ListManagedSkills(projectID int64) ([]ManagedSkill, error) {
 	var out []ManagedSkill
 	scopes := []struct {

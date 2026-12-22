@@ -6,7 +6,7 @@ import { HELPER_MODEL_SCENES } from '@/utils/helperModelScenes'
 /**
  * 前端场景清单 ←→ 后端场景表的对照。
  *
- * 两侧各有一份 8 个场景的清单：后端 internal/model/summary_task.go 是配置键
+ * 两侧各有一份 9 个场景的清单：后端 internal/model/summary_task.go 是配置键
  * 与解析逻辑的来源，前端 web/src/utils/helperModelScenes.ts 负责把"还没配过的
  * 场景"也渲出来（没配的场景不会出现在 /api/config 里）。
  *
@@ -31,7 +31,7 @@ describe('helper model scenes', () => {
     const back = goTaskIDs()
     const front = HELPER_MODEL_SCENES.map((s) => s.id)
 
-    expect(back.length, 'the Go table should define 8 scenes').toBe(8)
+    expect(back.length, 'the Go table should define 8 scenes').toBe(9)
     expect([...front].sort()).toEqual([...back].sort())
   })
 

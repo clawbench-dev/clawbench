@@ -24,9 +24,9 @@
           </button>
           <template v-if="filter.range.rangeKey === 'custom'">
             <span class="stats-date-sep">·</span>
-            <input v-model="customStart" type="date" class="stats-date-input" @change="applyCustomRange" />
+            <DateTimeField v-model="customStart" type="date" :label="t('picker.start')" class="stats-date-input" @change="applyCustomRange" />
             <span class="stats-date-sep">→</span>
-            <input v-model="customEnd" type="date" class="stats-date-input" @change="applyCustomRange" />
+            <DateTimeField v-model="customEnd" type="date" :label="t('picker.end')" class="stats-date-input" @change="applyCustomRange" />
           </template>
         </div>
       </section>
@@ -233,6 +233,7 @@
 </template>
 
 <script setup lang="ts">
+import DateTimeField from '@/components/common/DateTimeField.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BarChart3, Clock, SlidersHorizontal, Gauge, Table, ChartPie, Sigma, ArrowDownToLine, ArrowUpFromLine, Database, Coins, CircleDollarSign, Percent, Timer } from 'lucide-vue-next'
@@ -773,7 +774,7 @@ onMounted(() => {
   border-color: var(--accent-color, #4f8cff);
   color: #fff;
 }
-.stats-date-input {
+:deep(.stats-date-input) {
   flex-shrink: 0;
   background: var(--bg-elevated, var(--bg-primary));
   color: var(--text-primary);

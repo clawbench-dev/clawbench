@@ -171,10 +171,16 @@ func acpRemapsForBackend(backendID string) map[string]string {
 	return GenericACPRemaps
 }
 
-// mapACPToolCall creates a StreamEvent from an ACP ToolCall start event.
+// mapACPToolCall creates a StreamEvent from the first frame for a tool.
 // Delegates to parseACPToolCall for per-agent routing.
 func mapACPToolCall(tc acp.SessionUpdateToolCall, backendID string, conn *ACPConn) StreamEvent {
 	tool := parseACPToolCall(backendID, tc)
+	// A tool can already be complete in its first frame (e.g. Codex image
+	// views). Keep tool_use so it creates a card even without any prior frame.
+	mapToolCallStatus(&tc.Status, tool)
+	if tool.Done {
+		setACPToolOutput(tool, tc.RawOutput, tc.Content)
+	}
 	meta := MetaAny(tc.Meta)
 	attr := frameAttribution(backendID, conn, meta)
 	attachParentToolCallIDToTool(tool, attr)

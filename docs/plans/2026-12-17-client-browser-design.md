@@ -221,7 +221,7 @@ elements:
 ## 明确不做
 
 - 服务端 / 无头浏览器：要往服务端塞一个 Chromium，跟「一个二进制、不开 cgo」冲突，而且用户看不见。
-- 任意 JS 执行（`browser_eval`）：那等于给模型一个能用该浏览器登录态发任意请求的入口，能力远超「点一点页面」。真需要时单独讨论，且必须过确认闸。
+- 任意 JS 执行：**一期不做，现已补上 `browser_evaluate`**（在**页面里**跑模型给的脚本，只交 JSON 能表示的值、封顶 8000 字、不附快照；靠工具开关控制，**不过确认闸**——`/api/browser/exec` 是所有动作共用的路径，按路径拦会把点按钮也变成确认题）。**仍不做**的是 Playwright 的 `browser_run_code_unsafe`（在工具进程里跑任意代码）：我们这边没有 `page` 对象，抄要另造一套等价 API，且等于把客户端进程（渲染层的 `ClawBenchNative` 桥 / 主进程的 Node）交给模型。细节见 [`docs/spec/features/client-browser.md`](../spec/features/client-browser.md)。
 - 共享 ClawBench 应用本身的 Cookie / 登录态。
 - 手机端一期不做（屏幕小、看不到并排，WebView 的驱动能力另算）。
 - 不为「应用能不能造 `<webview>`」做隔离层：应用同页执行是既成事实，隔离它需要把应用页面搬回沙箱，那是另一件事。

@@ -7,9 +7,11 @@ import { nextTick } from 'vue'
 // test controls the server's answer without a network.
 const apiPostMock = vi.fn()
 const apiGetMock = vi.fn()
+const apiDeleteMock = vi.fn()
 vi.mock('@/utils/api', () => ({
   apiPost: (...args: unknown[]) => apiPostMock(...args),
   apiGet: (...args: unknown[]) => apiGetMock(...args),
+  apiDelete: (...args: unknown[]) => apiDeleteMock(...args),
 }))
 
 import SshConnectDialog from '@/components/terminal/SshConnectDialog.vue'
@@ -30,6 +32,8 @@ const zhTerminal: Record<string, string> = {
   sshConnect: '连接',
   sshSavedLabel: '已保存的连接',
   sshSavedNone: '连到别的机器…',
+  sshSavedManage: '管理连接…',
+  sshSavedEmpty: '还没有保存的 SSH 连接。',
   sshHostKeyWarn: '这台机器的主机指纹变了，可能重装过系统，也可能有人冒充它。',
   sshHostKeyRecorded: '上次记下的',
   sshHostKeySeen: '这次看到的',
@@ -64,6 +68,7 @@ beforeEach(() => {
   document.body.appendChild(container)
   apiPostMock.mockReset()
   apiGetMock.mockReset()
+  apiDeleteMock.mockReset()
   apiGetMock.mockResolvedValue({ items: [] })
 })
 
@@ -262,14 +267,15 @@ describe('SshConnectDialog', () => {
 // ── P2: saved connections + host-key mismatch ────────────────────────────
 
 async function selectSaved(id: string) {
-  const sel = $('[data-role="saved"]') as HTMLSelectElement
-  sel.value = id
-  sel.dispatchEvent(new Event('change'))
+  // The saved list is a list of rows now, not a <select>: click the row's pick
+  // button (data-id identifies the row).
+  const row = $(`.ssh-saved-row[data-id="${id}"] .ssh-saved-pick`) as HTMLElement
+  row.click()
   await nextTick()
 }
 
 describe('SshConnectDialog — saved connections', () => {
-  it('offers saved connections and hides the manual form when one is picked', async () => {
+  it('offers saved connections as a list and hides the manual form when one is picked', async () => {
     apiGetMock.mockResolvedValue({
       items: [{ id: 'c1', name: '开发机', host: '192.168.1.20', port: 22, username: 'dev', auth: 'password', has_secret: true }],
     })
@@ -277,14 +283,52 @@ describe('SshConnectDialog — saved connections', () => {
     await nextTick()
     await nextTick()
 
-    const sel = $('[data-role="saved"]') as HTMLSelectElement | null
-    expect(sel).not.toBeNull()
-    expect(sel!.textContent).toContain('开发机')
+    // A visible list (not a hidden <select>).
+    const list = $('[data-role="saved"]')
+    expect(list).not.toBeNull()
+    expect(list!.textContent).toContain('开发机')
+    expect(list!.textContent).toContain('dev@192.168.1.20:22')
 
     await selectSaved('c1')
     // The manual form fields are gone while a saved connection is picked.
     expect($('[data-role="host"]')).toBeNull()
     expect($('[data-role="password"]')).toBeNull()
+  })
+
+  it('shows an empty-state hint (not a hidden block) when nothing is saved yet', async () => {
+    await mountDialog()
+    await nextTick()
+    await nextTick()
+
+    // The saved block is ALWAYS rendered: an empty list is a state with a hint,
+    // not a reason to hide the whole section (that was the old bug).
+    expect($('[data-role="saved-empty"]')).not.toBeNull()
+    expect($('[data-role="saved"]')).toBeNull()
+    // The manual form is still right there.
+    expect($('[data-role="host"]')).not.toBeNull()
+  })
+
+  it('emits manage when the user clicks 管理连接', async () => {
+    await mountDialog()
+    await nextTick()
+    ;($('[data-action="ssh-manage"]') as HTMLElement).click()
+    await nextTick()
+    expect(wrapper!.emitted('manage')).toBeTruthy()
+  })
+
+  it('deletes a saved connection from the list and re-reads it', async () => {
+    apiGetMock.mockResolvedValue({
+      items: [{ id: 'c1', name: '开发机', host: '192.168.1.20', port: 22, username: 'dev', auth: 'password', has_secret: true }],
+    })
+    apiDeleteMock.mockResolvedValue({ ok: true })
+    await mountDialog()
+    await nextTick()
+    await nextTick()
+
+    ;($('.ssh-saved-row[data-id="c1"] [data-action="ssh-saved-delete"]') as HTMLElement).click()
+    await nextTick()
+    await nextTick()
+    expect(apiDeleteMock).toHaveBeenCalledWith('/api/ssh-connections/c1')
   })
 
   it('posts connection_id (not credentials) for a saved connection', async () => {

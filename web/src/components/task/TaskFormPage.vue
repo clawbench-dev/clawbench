@@ -223,14 +223,12 @@
           <!-- Hourly: minute only -->
           <div v-if="preset === 'hourly'" class="time-row">
             <span class="time-label">{{ t('task.form.minute') }}</span>
-            <MenuSelect v-model="minute" :options="minuteOptions" />
+            <DateTimeField v-model="runMinute" type="time" :label="t('task.form.minute')" minutes-only :clearable="false" />
           </div>
 
           <!-- Daily: hour + minute -->
           <div v-if="preset === 'daily'" class="time-row">
-            <MenuSelect v-model="hour" :options="hourOptions" />
-            <span class="time-sep">:</span>
-            <MenuSelect v-model="minute" :options="minuteStepOptions" />
+            <DateTimeField v-model="runTime" type="time" :label="t('picker.time')" :clearable="false" />
           </div>
 
           <!-- Weekly: weekday + hour + minute -->
@@ -241,9 +239,7 @@
               </button>
             </div>
             <div class="time-row mt-2">
-              <MenuSelect v-model="hour" :options="hourOptions" />
-              <span class="time-sep">:</span>
-              <MenuSelect v-model="minute" :options="minuteStepOptions" />
+              <DateTimeField v-model="runTime" type="time" :label="t('picker.time')" :clearable="false" />
             </div>
           </div>
 
@@ -255,9 +251,7 @@
             </div>
             <div v-if="monthDay >= 29" class="form-hint warning">{{ t('task.form.monthDaySkipHint') }}</div>
             <div class="time-row mt-2">
-              <MenuSelect v-model="hour" :options="hourOptions" />
-              <span class="time-sep">:</span>
-              <MenuSelect v-model="minute" :options="minuteStepOptions" />
+              <DateTimeField v-model="runTime" type="time" :label="t('picker.time')" :clearable="false" />
             </div>
           </div>
         </div>
@@ -433,6 +427,7 @@
 </template>
 
 <script setup>
+import DateTimeField from '@/components/common/DateTimeField.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, ChevronDown, GitBranch, Info, Save } from 'lucide-vue-next'
@@ -782,17 +777,19 @@ const triggerVars = computed(() =>
 )
 
 // ── Time option lists ──
-// MenuSelect holds a flat option array, so the generated ranges live here
-// rather than in the template's v-for. Values stay numbers to match the refs
-// (and the cron builder's arithmetic).
+// Keep the cron builder numeric; the picker uses local HH:mm or mm strings.
 const pad2 = (n) => String(n).padStart(2, '0')
-const hourOptions = Array.from({ length: 24 }, (_, h) => ({ value: h, label: pad2(h) }))
-// Hourly allows any minute; the other presets step by 5 (as the old <select>
-// did), so the two lists are deliberately different.
-const minuteOptions = Array.from({ length: 60 }, (_, m) => ({ value: m, label: pad2(m) }))
-const minuteStepOptions = Array.from({ length: 12 }, (_, i) => {
-  const m = i * 5
-  return { value: m, label: pad2(m) }
+const runTime = computed({
+  get: () => `${pad2(hour.value)}:${pad2(minute.value)}`,
+  set: value => {
+    const [h, m] = value.split(':').map(Number)
+    hour.value = h
+    minute.value = m
+  },
+})
+const runMinute = computed({
+  get: () => pad2(minute.value),
+  set: value => { minute.value = Number(value) },
 })
 const monthDayOptions = Array.from({ length: 31 }, (_, i) => ({ value: i + 1, label: String(i + 1) }))
 
@@ -1485,12 +1482,6 @@ onMounted(() => {
   font-weight: var(--font-weight-medium);
   color: var(--text-secondary, #4b5563);
   flex-shrink: 0;
-}
-
-.time-sep {
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary, #4b5563);
 }
 
 /* Weekday buttons */

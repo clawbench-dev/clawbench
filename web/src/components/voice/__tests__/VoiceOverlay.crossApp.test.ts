@@ -137,4 +137,27 @@ describe('VoiceOverlay — cross-application dictation', () => {
     await vi.waitFor(() => expect(el.value).toBe('打进别的程序'))
     expect(sendText).not.toHaveBeenCalled()
   })
+
+  it('opens the microphone once when toggles arrive while it is still opening', async () => {
+    // A held global key used to arrive as a ~30/s stream of toggles. While
+    // getUserMedia is pending the state is still 'idle', so each one started
+    // another capture — dozens of live microphones, and the page froze.
+    let release!: (s: unknown) => void
+    const opened = new Promise((resolve) => { release = resolve })
+    const getUserMedia = vi.fn().mockReturnValue(opened)
+    const nav = navigator as unknown as { mediaDevices: { getUserMedia: unknown } }
+    nav.mediaDevices.getUserMedia = getUserMedia
+    mountOverlay()
+
+    shellHotkey('toggle')
+    shellHotkey('toggle')
+    shellHotkey('toggle')
+    await Promise.resolve()
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+
+    release({ getTracks: () => [{ stop: vi.fn() }] })
+    await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+    useVoiceInput().cancel()
+  })
 })

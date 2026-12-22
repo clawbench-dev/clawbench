@@ -805,6 +805,11 @@ func handleSessionPanic(cfg LaunchConfig, sessionID string) {
 		// Retire the runner and cancel its context together, so the session is
 		// not left running with nothing to cancel it.
 		FinishSessionRun(sessionID)
+		// The run ended here (the panic unwound the drain loop before any of its
+		// terminal exits), so auto-cruise must not stay armed: nothing would ever
+		// run a confirmation round for it again, and the next message would
+		// silently cruise.
+		DisarmCruiseOnRunEnd(sessionID)
 		emitDrainEvent(sessionID, ai.StreamEvent{Type: eventTypeError, Error: aiInternalErrorMessage, Reason: ai.ReasonPanic})
 		// A producer waiting on this message's outcome (an in-chat scheduled
 		// run) would otherwise block forever: the panic skips the normal

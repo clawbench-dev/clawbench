@@ -208,23 +208,24 @@ export async function fetchSkills(): Promise<ManagedSkill[]> {
 }
 
 /**
- * Edit one managed skill's description and/or its directory name.
- *
- * Same shape as updateMemory: the scope rides in the query, the change in the
- * body. An empty `name` keeps the current one (the form only exposes it when
- * the user is renaming).
- */
-export async function updateSkill(name: string, patch: { name?: string; description?: string }): Promise<ManagedSkill> {
-  return apiPatch<ManagedSkill>(withProject(`/api/self-improve/skills/${encodeURIComponent(name)}`), patch)
-}
-
-/**
  * Delete a managed skill. Like a memory delete, this only marks the skill as
  * deleted: it leaves the list at once but stays recoverable for the retention
  * window (default 7 days), after which it is thrown away for good.
  */
 export async function deleteSkill(name: string): Promise<void> {
   await apiDelete(withProject(`/api/self-improve/skills/${encodeURIComponent(name)}`))
+}
+
+/**
+ * Move one managed skill between 项目 and 全局 — the card's 升为全局 / 降为项目
+ * button. Same shape as moveMemoryScope: a move, not a copy; `scope` is the
+ * target, which also fixes the source.
+ */
+export async function moveSkillScope(name: string, scope: 'global' | 'project'): Promise<ManagedSkill> {
+  return apiPost<ManagedSkill>(
+    withProject(`/api/self-improve/skills/${encodeURIComponent(name)}/scope`),
+    { scope },
+  )
 }
 
 /** Deleted skills still inside their retention window (the 回收站 section). */
@@ -257,6 +258,22 @@ export async function purgeDeletedSkill(name: string): Promise<void> {
 // ── Memory ─────────────────────────────────────────────────────────────────
 
 /**
+ * Size of the injected memory block as the server computed it (the exact text
+ * the prompt gets): characters + estimated tokens. Shown in the memory tab so
+ * the user can see how much room memories take on every turn.
+ */
+export interface MemoryInjectSize {
+  chars: number
+  tokens: number
+}
+
+const memoryInjectSize = ref<MemoryInjectSize>({ chars: 0, tokens: 0 })
+
+export function useMemoryInjectSize() {
+  return readonly(memoryInjectSize)
+}
+
+/**
  * Every stored memory for the active project plus globals (design 7.11).
  *
  * The server returns both scopes INCLUDING archived / merged entries — "delete"
@@ -265,9 +282,16 @@ export async function purgeDeletedSkill(name: string): Promise<void> {
  * stays lossless.
  */
 export async function fetchMemories(): Promise<MemoryEntry[]> {
-  const data = await apiGet<{ global?: MemoryEntry[]; project?: MemoryEntry[] }>(
-    withProject('/api/self-improve/memory'),
-  )
+  const data = await apiGet<{
+    global?: MemoryEntry[]
+    project?: MemoryEntry[]
+    inject_chars?: number
+    inject_tokens?: number
+  }>(withProject('/api/self-improve/memory'))
+  memoryInjectSize.value = {
+    chars: Number(data?.inject_chars) || 0,
+    tokens: Number(data?.inject_tokens) || 0,
+  }
   return [...(Array.isArray(data.global) ? data.global : []), ...(Array.isArray(data.project) ? data.project : [])]
 }
 
@@ -479,6 +503,7 @@ export function _resetSelfImproveStore(): void {
   watchTimers.clear()
   manualRunning.value = false
   status.value = { ...DEFAULT_STATUS }
+  memoryInjectSize.value = { chars: 0, tokens: 0 }
   statusLoaded.value = false
   projectRoot = ''
   statusSeq++

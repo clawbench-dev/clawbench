@@ -66,6 +66,9 @@ var dataMigrations = []namedDataMigration{
 	// 智能体改用 harness_id 引用。**必须排在 dropRetiredColumns 之前**：那些列
 	// 由本迁移搬走之后，dropRetiredColumns 才把 agents 上的旧列删掉。
 	{migHarnessSplit, MigrateHarnessSplit},
+	// 自我提升的项目级技能从数据目录搬进项目自己的 .clawbench/skills/
+	// （要读 projects 表把 id 解析成路径，所以走库迁移而不是文件迁移）。
+	{migProjectSkillsIntoProject, MigrateProjectSkillsIntoProject},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。
@@ -151,5 +154,10 @@ var shapeMigrations = []struct {
 		fn:     "dropRetiredColumns",
 		probe:  "a pragma_table_info check per column in retiredColumns",
 		reason: "drop columns the DDL no longer declares (last step: earlier migrations may still touch them)",
+	},
+	{
+		fn:     "widenDeviceConnectionEventsCheckIfNeeded",
+		probe:  "device_connection_events' action CHECK names 'stream' (the widest action; the probe widened with the set)",
+		reason: "the audit table gains the connect / disconnect / stream actions (same rebuild procedure as chat_history's role CHECK)",
 	},
 }

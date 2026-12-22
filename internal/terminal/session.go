@@ -30,6 +30,9 @@ func killProcessGroup(cmd *exec.Cmd, sig syscall.Signal) {
 const (
 	KindLocal = "local"
 	KindSSH   = "ssh"
+	// KindSerial is a serial port on a device (design §5 A: the byte stream is
+	// shown in an ordinary terminal tab — raw bytes, no shell, no echo).
+	KindSerial = "serial"
 )
 
 // Session represents a single terminal session (a local PTY shell or an SSH
@@ -88,7 +91,15 @@ func NewSSHSession(projectPath string, target SSHTarget, cfg TerminalConfig, col
 	sshCfg := sshConfig(target)
 	sshCfg.Cols = int(cols)
 	sshCfg.Rows = int(rows)
-	shell, err := sshclient.Dial(sshCfg)
+	var shell *sshclient.Shell
+	var err error
+	if target.Via != "" {
+		// Through a device: the bytes come from that device's byte stream, so
+		// the server never dials the (unreachable) target itself.
+		shell, err = dialViaDevice(target, sshCfg)
+	} else {
+		shell, err = sshclient.Dial(sshCfg)
+	}
 	if err != nil {
 		return nil, err
 	}

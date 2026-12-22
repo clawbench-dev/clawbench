@@ -22,6 +22,8 @@ npm test                                # Vitest
 
 **20000 是主服务端口**：本地实验一律 `--data-dir /tmp/<临时目录>` 并换个端口；绝不杀 20000 及其后代进程树（按 `/proc` 树判定，不是 `pgrep -f` 模糊匹配——`clawbench --acp` 派生的 vitest/build/worker 都在树里）。
 
+**绝不擅自重启服务**：`./build.sh --restart` / `--restart-skip-build` 以及任何停掉、拉起 20000 端口的动作，**必须先问用户并得到明确同意**。改完代码只编译（`go build` / `npm run build`），把「需要重启才生效」告诉用户，由他决定何时重启。用户点名「用 build.sh --restart 重新编译启动」的那一次算授权，**只覆盖那一次**，不代表之后每一轮都能自己重启（重启会掐断正在跑的会话）。
+
 ## 五条硬约束
 
 **1. 不用 cgo。** 所有产物 `CGO_ENABLED=0`，发布流水线和 `build.sh` 都是。SQLite 用 `modernc.org/sqlite`，FTS5 已编入，代码里没有 `import "C"`。开了 cgo 产物就不再只由我们的代码决定——issue #719 就是这么来的（linux 版在无 AVX 的 CPU 上启动即崩，Go 侧信息全正常）。要新增 cgo 依赖先在 issue 说清理由并改本节。代价：纯 Go 域名解析绕开 NSS，`.local` 和只靠 NSS 插件解析的内网地址会解析不到。
@@ -61,7 +63,7 @@ npm test                                # Vitest
 
 两侧由共享语料 `internal/grouprouting/testdata/parity_corpus.json` 双向固化，有测试钉住（`internal/grouprouting/parity_test.go` 与 `web/src/utils/__tests__/groupRoutingParity.test.ts`）。原有的 `internal/askquestion/` ↔ `web/src/utils/askQuestion.ts` 这对已删除（提问现在是 `card` 块）。
 
-**浏览器双端特性清单**（桌面端 `web/src/components/browser/BrowserPanel.vue` ↔ 安卓端 `BrowserActivity.java` + `activity_browser.xml`）：**加浏览器功能两端都要做，并登记进 `testdata/browser-parity.json`**。清单是单一事实来源，`browserParity.test.ts`（Vitest）与 `BrowserParityTest.java`（JUnit）各钉一遍：标为 `both` 的特性两端都必须有入口（缺一端即红），两端的菜单项与菜单顶部快捷操作必须全部登记，只在单端有的要写进 `desktopOnly` / `androidOnly` 并说明理由。
+**浏览器双端特性清单**（桌面端 `web/src/components/browser/BrowserPanel.vue` ↔ 安卓端 `BrowserActivity.java` + `activity_browser.xml`）：**加浏览器功能两端都要做，并登记进 `testdata/browser-parity.json`**。清单是单一事实来源，`browserParity.test.ts`（Vitest）与 `BrowserParityTest.java`（JUnit）各钉一遍：标为 `both` 的特性两端都必须有入口（缺一端即红），两端的菜单项与菜单快捷操作必须全部登记，只在单端有的要写进 `desktopOnly` / `androidOnly` 并说明理由。
 
 **前端**：`web/src/`，无 Vue Router，基于抽屉的单页布局，单一 `reactive()` store。**同一时刻只允许一个标签页跑应用**（`useSingleTab.ts` 选举，第二标签页只显示阻塞屏）——服务端按 `client_id` 键控 WS 订阅槽，两标签页会互顶 socket（实测 17 分钟 1402 次重连）。合入口径、平台判定（HOST / INPUT / VIEWPORT 三条正交轴，**没有 `isPC`**）见 [`docs/spec/client/frontend-architecture.md`](docs/spec/client/frontend-architecture.md)。
 

@@ -1988,6 +1988,30 @@ describe('usePortForward', () => {
         })
     })
 
+    it('removes obsolete targets and directions before binding and clears the last disabled listener', async () => {
+        mockIsAppMode.value = true
+        const row = { port: 8081, localPort: 8100, host: '', enabled: true }
+        mockApiGet.mockImplementation(async () => ({ ports: [row] }))
+        const calls: string[] = []
+        const saved = [{ port: 8100, targetPort: 8080, host: '127.0.0.1', direction: 'forward' },
+            { port: 8100, targetPort: 8081, host: '', direction: 'reverse' }]
+        ;(window as any).ClawBenchNative = {
+            getForwardedPorts: async () => JSON.stringify(saved),
+            removeForwardedPort: async () => { await Promise.resolve(); calls.push('remove') },
+            removeReverseForwardedPort: async () => { calls.push('remove reverse') },
+            addForwardedPort: async () => { calls.push('bind'); return true },
+            stopBackgroundService: async () => { calls.push('stop') },
+        }
+        const { syncToNative } = (await import('@/composables/usePortForward')).usePortForward()
+        await syncToNative()
+        expect(calls).toEqual(['remove', 'remove reverse', 'bind'])
+        saved.splice(1)
+        row.enabled = false
+        calls.length = 0
+        await syncToNative()
+        expect(calls).toEqual(['remove', 'stop'])
+    })
+
     describe('syncToNative', () => {
         it('stops native service when no enabled ports are registered', async () => {
             mockIsAppMode.value = true
@@ -2139,6 +2163,82 @@ describe('usePortForward', () => {
 
             // Malformed JSON is ignored; enabled port is still added.
             expect(mockAdd).toHaveBeenCalledWith(8080, 8080, '')
+
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('does not let a hung sync operation block later ones forever', async () => {
+            vi.useFakeTimers()
+            mockIsAppMode.value = true
+            // The first sync's port list never resolves (a hung fetch / bridge call).
+            let releaseFirst: () => void = () => {}
+            let calls = 0
+            mockApiGet.mockImplementation(() => {
+                calls++
+                if (calls === 1) {
+                    return new Promise<{ ports: unknown[] }>((resolve) => { releaseFirst = () => resolve({ ports: [] }) })
+                }
+                return Promise.resolve({ ports: [] })
+            })
+            const mockStop = vi.fn()
+            ;(window as any).ClawBenchNative = { stopBackgroundService: mockStop }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { syncToNative } = usePortForward()
+
+            const hung = syncToNative()
+            // The second sync queues behind the first and must not start yet.
+            const later = syncToNative()
+            await vi.advanceTimersByTimeAsync(1000)
+            expect(mockApiGet).toHaveBeenCalledTimes(1)
+            expect(mockStop).toHaveBeenCalledTimes(0)
+
+            // After the bounded wait the queued sync runs anyway instead of staying stuck.
+            await vi.advanceTimersByTimeAsync(20_000)
+            await expect(later).resolves.toBeUndefined()
+            expect(mockApiGet).toHaveBeenCalledTimes(2)
+            expect(mockStop).toHaveBeenCalledTimes(1)
+
+            // The original caller still gets the real result when the hung call finally settles.
+            releaseFirst()
+            await expect(hung).resolves.toBeUndefined()
+
+            // A failing operation works and the next one still runs.
+            delete (window as any).ClawBenchNative
+            mockIsAppMode.value = false
+        })
+
+        it('keeps serializing operations when the hung one settles and the next is queued', async () => {
+            vi.useFakeTimers()
+            mockIsAppMode.value = true
+            let releaseFirst: () => void = () => {}
+            const order: string[] = []
+            let call = 0
+            mockApiGet.mockImplementation(async () => {
+                call++
+                const n = call
+                if (n === 1) {
+                    await new Promise<void>((resolve) => { releaseFirst = resolve })
+                }
+                order.push('load:' + n)
+                return { ports: [] }
+            })
+            ;(window as any).ClawBenchNative = { stopBackgroundService: vi.fn() }
+
+            const { usePortForward } = await import('@/composables/usePortForward')
+            const { syncToNative } = usePortForward()
+            const first = syncToNative()
+            const second = syncToNative()
+            await vi.advanceTimersByTimeAsync(20_000)
+            await expect(second).resolves.toBeUndefined()
+            // Third waits behind the second (still serialized after recovery).
+            const third = syncToNative()
+            await vi.advanceTimersByTimeAsync(20_000)
+            await expect(third).resolves.toBeUndefined()
+            expect(order).toEqual(['load:2', 'load:3'])
+            releaseFirst()
+            await first
 
             delete (window as any).ClawBenchNative
             mockIsAppMode.value = false

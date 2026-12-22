@@ -1,6 +1,12 @@
 package ai
 
-import acp "github.com/coder/acp-go-sdk"
+import (
+	"sync"
+
+	acp "github.com/coder/acp-go-sdk"
+
+	"clawbench/internal/model"
+)
 
 // ACPBehavior is a backend's set of ACP event-mapping hooks.
 //
@@ -20,11 +26,41 @@ import acp "github.com/coder/acp-go-sdk"
 // ACPConn, StreamEvent); putting it in backends would force those types out
 // through a second layer for no benefit.
 type ACPBehavior struct {
+	// ClientCapabilitiesMeta returns the adapter-specific ACP client extensions
+	// to advertise in the Initialize request, or nil.
+	//
+	// This is a REQUEST-TIME client declaration, like the AIR block in
+	// buildInitializeRequest: ACP Initialize is one round-trip, and the agent's
+	// agentCapabilities/agentInfo only arrive in the RESPONSE, after the request
+	// has been sent. There is therefore no negotiation result to consult when
+	// building the request. To avoid foisting an extension on an adapter that
+	// will not understand it, the hook takes the agent so the backend can scope
+	// it to the adapter it actually ships (codex sends terminal_output_delta
+	// only for codex-acp, not for an arbitrary command configured under its
+	// backend id). The core never names a backend; it just merges what the hook
+	// returns.
+	ClientCapabilitiesMeta func(agent *model.Agent) acp.Meta
+
 	// ParseToolCall maps an opening tool_call frame to a ToolCall.
 	ParseToolCall func(tc acp.SessionUpdateToolCall) *ToolCall
 
 	// ParseToolCallUpdate maps a tool_call_update frame to a ToolCall.
 	ParseToolCallUpdate func(tcu acp.SessionToolCallUpdate) *ToolCall
+
+	// NewToolOutputMerger creates a normalizer for a single ordered stream
+	// (a LoadSession replay, or a test harness that feeds one session). It
+	// resets its state on user_message_chunk.
+	NewToolOutputMerger func() ToolOutputMerger
+
+	// NewSessionToolOutputMerger creates a normalizer SHARED across every
+	// session on a pooled connection. It MUST key its state per ACP session
+	// id: one connection serves several sessions at once and tool call ids
+	// are only unique within a session. StartTurn is called at a real turn
+	// boundary for that session. When nil, the per-stream merger is wrapped
+	// in a per-session table (see newSessionToolOutputMerger), which keeps
+	// the same session-isolation guarantee for adapters that only implement
+	// NewToolOutputMerger.
+	NewSessionToolOutputMerger func() SessionToolOutputMerger
 
 	// ExtractMeta reads the backend's private _meta usage/quota/trace payload.
 	ExtractMeta func(meta map[string]any) *MetaExtraction
@@ -139,6 +175,65 @@ type ACPBehavior struct {
 // LookupACPBehaviorFn resolves a backend's behavior hooks. Wired by
 // internal/ai/backends to backends.LookupACPBehavior to avoid an import cycle.
 var LookupACPBehaviorFn func(backendID string) *ACPBehavior
+
+// ToolOutputMerger runs in notification order, before debouncing. A replay
+// uses its own instance so it cannot consume a live call's output.
+type ToolOutputMerger func(acp.SessionUpdate) acp.SessionUpdate
+
+// SessionToolOutputMerger is a ToolOutputMerger whose state is partitioned by
+// ACP session id. On a pooled connection one client instance (and therefore
+// one merger) sees frames from every session routed through it; the session
+// id MUST be part of the state key or identical toolCallIds from two sessions
+// cross-contaminate. Apply runs per incoming frame; StartTurn clears a
+// session's state at a turn boundary (see ClawBenchACPClient.RegisterSession /
+// beginBackgroundTurn / UnregisterSession).
+type SessionToolOutputMerger struct {
+	Apply     func(sessionID string, update acp.SessionUpdate) acp.SessionUpdate
+	StartTurn func(sessionID string)
+}
+
+// newSessionToolOutputMerger returns the per-session merger for a connection's
+// backend, or nil when the backend does not merge output. Backends that
+// implement NewSessionToolOutputMerger provide their own session-id keyed
+// state; otherwise the per-stream merger is wrapped so each session gets its
+// own instance (and StartTurn drops it).
+func newSessionToolOutputMerger(conn *ACPConn) SessionToolOutputMerger {
+	if conn == nil {
+		return SessionToolOutputMerger{}
+	}
+	b := acpBehavior(conn.BackendID())
+	if b == nil {
+		return SessionToolOutputMerger{}
+	}
+	if b.NewSessionToolOutputMerger != nil {
+		return b.NewSessionToolOutputMerger()
+	}
+	if b.NewToolOutputMerger == nil {
+		return SessionToolOutputMerger{}
+	}
+	var mu sync.Mutex
+	bySession := make(map[string]ToolOutputMerger)
+	return SessionToolOutputMerger{
+		Apply: func(sessionID string, update acp.SessionUpdate) acp.SessionUpdate {
+			mu.Lock()
+			m, ok := bySession[sessionID]
+			if !ok {
+				m = b.NewToolOutputMerger()
+				bySession[sessionID] = m
+			}
+			mu.Unlock()
+			if m == nil {
+				return update
+			}
+			return m(update)
+		},
+		StartTurn: func(sessionID string) {
+			mu.Lock()
+			delete(bySession, sessionID)
+			mu.Unlock()
+		},
+	}
+}
 
 // acpBehavior returns the backend's hooks, or nil when it declares none.
 func acpBehavior(backendID string) *ACPBehavior {

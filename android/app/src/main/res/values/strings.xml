@@ -199,4 +199,10 @@
     <string name="selection_action_comment">Discuss</string>
     <string name="selection_action_search_file">Find file</string>
     <string name="selection_action_translate">Translate</string>
+    <!-- Connection manager device channel -->
+    <string name="device_pair_no_server">No server address</string>
+    <string name="device_pair_empty_code">Pairing code is empty</string>
+    <string name="device_pair_rejected">Pairing code is invalid or has expired (HTTP %1$d)</string>
+    <string name="device_pair_failed">Pairing failed</string>
+    <string name="lan_scan_busy">A LAN scan is already running, try again later</string>
 </resources>

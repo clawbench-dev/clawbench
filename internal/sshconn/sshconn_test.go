@@ -3,6 +3,8 @@ package sshconn
 import (
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"clawbench/internal/dbschema"
@@ -240,5 +242,58 @@ func TestCreateInvalidDoesNotCrashOnNilDB(t *testing.T) {
 	err := Validate(Connection{Host: "h", Port: 22, Username: "u", Auth: AuthPassword})
 	if !errors.Is(err, ErrInvalid) {
 		t.Errorf("want ErrInvalid for a record with no name, got %v", err)
+	}
+}
+
+func TestValidateIdentityFileBoundedToSSHDir(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	t.Setenv("HOME", home)
+
+	ok := []string{
+		"",
+		filepath.Join(home, ".ssh", "id_ed25519"),
+		"~/.ssh/id_ed25519",
+	}
+	for _, p := range ok {
+		if err := ValidateIdentityFile(p); err != nil {
+			t.Errorf("ValidateIdentityFile(%q) = %v, want nil", p, err)
+		}
+	}
+
+	bad := []string{
+		"/etc/passwd",
+		filepath.Join(home, "id_ed25519"),           // home but outside ~/.ssh
+		filepath.Join(home, ".ssh", "..", "secret"), // escapes the dir
+		"relative/key",
+	}
+	for _, p := range bad {
+		if err := ValidateIdentityFile(p); err == nil {
+			t.Errorf("ValidateIdentityFile(%q) = nil, want an error", p)
+		} else if !errors.Is(err, ErrInvalid) {
+			t.Errorf("ValidateIdentityFile(%q) = %v, want ErrInvalid", p, err)
+		}
+	}
+}
+
+func TestValidateIdentityFileRejectsSymlinkOutOfSSHDir(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	t.Setenv("HOME", home)
+
+	outside := filepath.Join(home, "real_key")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	link := filepath.Join(home, ".ssh", "sneaky")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	if err := ValidateIdentityFile(link); err == nil {
+		t.Errorf("a symlink pointing outside ~/.ssh must be rejected")
 	}
 }

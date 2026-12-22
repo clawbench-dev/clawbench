@@ -42,7 +42,7 @@ func AppendMemorySection(systemPrompt, projectPath string) string {
 		projectID = id
 	}
 	global, project := core.ListLiveMemory(projectID)
-	section := core.RenderMemorySection(global, project, cfg.MemoryInjectLimit)
+	section := core.RenderMemorySection(global, project)
 	if section == "" {
 		return systemPrompt
 	}

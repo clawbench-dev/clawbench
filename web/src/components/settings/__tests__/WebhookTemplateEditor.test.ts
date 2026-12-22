@@ -94,11 +94,14 @@ describe('WebhookTemplateEditor', () => {
   it('lists every placeholder with its meaning', () => {
     const wrapper = mountEditor({ modelValue: '', format: 'json' })
     const names = wrapper.findAll('.wt-code').map((c) => c.text())
-    expect(names).toEqual(['{{title}}', '{{body}}', '{{project_name}}', '{{project_path}}'])
+    expect(names).toEqual([
+      '{{title}}', '{{body}}', '{{sms_summary}}', '{{project_name}}', '{{project_path}}',
+    ])
     const descs = wrapper.findAll('.wt-ph-desc').map((d) => d.text())
     expect(descs).toEqual([
       'settings.items.webhookPhTitle',
       'settings.items.webhookPhBody',
+      'settings.items.webhookPhSmsSummary',
       'settings.items.webhookPhProjectName',
       'settings.items.webhookPhProjectPath',
     ])
@@ -115,6 +118,14 @@ describe('WebhookTemplateEditor', () => {
     expect(previewOf(wrapper).text()).toBe(
       'https://example.com/hook?title=settings.items.webhookPreviewTitle',
     )
+    expect(wrapper.find('.wt-note').exists()).toBe(false)
+  })
+
+  it('previews an SMS summary without calling a model', () => {
+    const wrapper = mountEditor({
+      modelValue: '', method: 'GET', url: 'https://example.com/?s={{sms_summary}}',
+    })
+    expect(previewOf(wrapper).text()).toContain('s=settings.items.webhookPreviewSmsSummary')
     expect(wrapper.find('.wt-note').exists()).toBe(false)
   })
 

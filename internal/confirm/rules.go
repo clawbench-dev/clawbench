@@ -55,6 +55,17 @@ var confirmRules = []Rule{
 	// 卡片上写清扫哪个网段、由谁去扫（服务端自己还是某台在线客户端）。
 	{Method: http.MethodPost, Path: "/api/proxy/lan-scan", Title: "扫描局域网设备"},
 
+	// —— 连接管理 ——
+	// 删除目标服务和撤销设备会移除用户登记/授权信息，AI 调用必须由用户确认。
+	// PUT 与 POST 同等对待：改 host/port 就是换一个目标，与登记一个目标的
+	// 影响相同。不登记它，AI 可以「先 PUT 把地址改掉，再 test」——全程不弹
+	// 确认就把探测打到任意地址上。
+	{Method: http.MethodDelete, Path: "/api/connections/services", Title: "删除设备服务"},
+	{Method: http.MethodPost, Path: "/api/connections/services", Title: "登记设备服务"},
+	{Method: http.MethodPut, Path: "/api/connections/services", Title: "修改设备服务"},
+	{Method: http.MethodPost, Path: "/api/connections/scan", Title: "扫描设备所在网络"},
+	{Method: http.MethodDelete, Path: "/api/connections/devices", Title: "撤销设备"},
+
 	// —— 改知识库：改的是用户的资料 ——
 	//
 	// 知识库接口只有 GET 是纯读。其余都算危险：建库、删库、加文件、删文件、
@@ -80,6 +91,10 @@ var confirmRules = []Rule{
 	// MCP 侧改服务列表现在只发 mcp.servers 一段，但同一条路由也能改别的，
 	// 所以这里拦的是整个配置写入；详情会列出具体改的是哪一段（见 detail.go）。
 	{Method: http.MethodPatch, Path: "/api/config", Title: "修改配置"},
+
+	// 自我提升的记忆：写入/删除会改每一轮提示词里注入的记忆，AI 调用前要确认。
+	{Method: http.MethodPost, Path: "/api/self-improve/memory", Title: "写入记忆"},
+	{Method: http.MethodDelete, Path: "/api/self-improve/memory/", Title: "删除记忆"},
 
 	// 内置工具开关与项目技能来源走自己的端点，不在 /api/config 上；不登记
 	// 就等于这些写入不弹窗。全局技能来源仍走 PATCH /api/config，已被上面拦住。

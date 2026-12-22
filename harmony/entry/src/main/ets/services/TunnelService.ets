@@ -267,6 +267,7 @@ export class TunnelService {
   }
 
   getForwardedPorts(): string { return this.policy.getForwardedPorts(); }
+  hasForwardedPort(port: number): boolean { return this.policy.hasForwardedPort(port); }
   getTunnelError(): string { return this.policy.getTunnelError(); }
   getTunnelErrorType(): string { return this.policy.getTunnelErrorType(); }
   getTunnelTransport(): string { return this.policy.getTunnelTransport(); }

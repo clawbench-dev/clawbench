@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/ai"
+	"clawbench/internal/model"
 	"clawbench/internal/service"
 )
 
@@ -66,4 +68,26 @@ func TestAIChat_GET_UserPickedEffortIsReturned(t *testing.T) {
 	assert.Equal(t, "max", state["currentId"])
 	assert.Equal(t, true, state["userPicked"],
 		"the client needs the flag to tell a user pick from the agent's default")
+}
+
+func TestSessionStateSnapshot_UserPickWinsOverAgentCapability(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	sid, err := service.CreateSession(env.ProjectDir, "codex", "Effort read", "codex", "model-a", "user", "chat")
+	require.NoError(t, err)
+
+	reg := ai.GetAgentCapabilityRegistry()
+	reg.UpdateThinkingEffortsForModel("codex", "model-a", []ai.ThinkingEffortDef{
+		{ID: "max", Name: "Max"}, {ID: "ultra", Name: "Ultra"},
+	})
+	service.PersistThinkingEffortPick(sid, "ultra", "model-a")
+
+	snapshot := sessionStateSnapshot(sid, "codex")
+	state, ok := snapshot.Effort.(*service.ThinkingEffortPersist)
+	require.True(t, ok)
+	assert.True(t, state.UserPicked)
+	assert.Equal(t, "ultra", state.CurrentID)
+	assert.Equal(t, "model-a", state.ModelID)
+	require.Len(t, state.AvailableLevels, 2)
+	assert.Equal(t, model.EffortLevel("codex", "max"), state.AvailableLevels[0].Level)
 }

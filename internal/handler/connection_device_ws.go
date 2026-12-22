@@ -1,0 +1,223 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"clawbench/internal/deviceaccess"
+
+	"github.com/coder/websocket"
+)
+
+// deviceWSCommand is one server → device command frame.
+type deviceWSCommand struct {
+	Type      string `json:"type"` // "probe" | "scan"
+	ID        string `json:"id"`
+	ServiceID string `json:"service_id,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	CIDR      string `json:"cidr,omitempty"`
+}
+
+// deviceWSResult is one device → server answer frame. It also carries the
+// device's stream handshake answer (type "stream_ready" + stream_id as id).
+type deviceWSResult struct {
+	Type      string          `json:"type,omitempty"` // "" (command answer) | "stream_ready"
+	ID        string          `json:"id"`
+	OK        bool            `json:"ok"`
+	Reachable bool            `json:"reachable,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Result    json.RawMessage `json:"result,omitempty"`
+}
+
+// deviceWSStreamFrame is one stream frame in either direction (open / data /
+// close). Data is base64 inside a JSON text frame, so the channel stays one
+// frame type on every client.
+type deviceWSStreamFrame struct {
+	Type      string `json:"type"` // "stream_open" | "stream_data" | "stream_close" | "stream_ready" | "stream_credit"
+	StreamID  string `json:"stream_id"`
+	ServiceID string `json:"service_id,omitempty"`
+	// Protocol / Params describe what to open (serial: port path + baud …).
+	Protocol string         `json:"protocol,omitempty"`
+	Params   map[string]any `json:"params,omitempty"`
+	Host     string         `json:"host,omitempty"`
+	Port     int            `json:"port,omitempty"`
+	Data     []byte         `json:"data,omitempty"`
+	// Bytes is the credit granted to the peer (stream_credit).
+	Bytes int `json:"bytes,omitempty"`
+	// OK/Error are only set on a device → server "stream_ready" (the dial
+	// result for an open).
+	OK    bool   `json:"ok,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// ServeConnectionDeviceWS is the authenticated command channel for a device
+// (native client or connector). A device authenticates with its one-time
+// issued Bearer credential, then receives only commands addressed to its own
+// stable device ID. A newer connection for the same device supersedes the old
+// one; the broker fails pending commands on the replaced connection instead of
+// letting a stale connection answer them.
+func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Fields(r.Header.Get("Authorization"))
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		writeLocalizedErrorf(w, r, http.StatusUnauthorized, "AccessDenied")
+		return
+	}
+	device, err := deviceaccess.AuthenticateDevice(parts[1])
+	if errors.Is(err, deviceaccess.ErrNotFound) {
+		writeLocalizedErrorf(w, r, http.StatusUnauthorized, "AccessDenied")
+		return
+	}
+	if err != nil {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: wsOriginPatterns(r)})
+	if err != nil {
+		slog.Debug("connection device ws: accept failed", "error", err.Error())
+		return
+	}
+	defer func() { _ = conn.CloseNow() }()
+	// coder/websocket caps a single read at 32KiB by default. A stream_data
+	// frame carries base64-encoded bytes (4/3 overhead), so a full 32KiB read
+	// on the device side arrives as ~43KB — over the default cap — and the
+	// library kills the WHOLE device channel with "message too big". The caller
+	// side of a stream is capped at 256KiB (connection_stream.go), so its
+	// forwarded frame is at most ~350KB; 2MiB leaves headroom for that plus the
+	// connector's own 32KiB reads.
+	conn.SetReadLimit(2 << 20)
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	var writeMu sync.Mutex
+	writeFrame := func(v any) bool {
+		payload, mErr := json.Marshal(v)
+		if mErr != nil {
+			return false
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
+		defer wcancel()
+		return conn.Write(wctx, websocket.MessageText, payload) == nil
+	}
+	send := func(cmd deviceaccess.DeviceCommand) bool {
+		return writeFrame(deviceWSCommand{
+			Type: cmd.Type, ID: cmd.ID, ServiceID: cmd.ServiceID,
+			Host: cmd.Host, Port: cmd.Port, CIDR: cmd.CIDR,
+		})
+	}
+	// The stream sender the broker uses for its own open/close frames. It is
+	// the same socket and the same write mutex as the command sender, so a
+	// stream frame can never interleave half-written with a command frame.
+	streamSend := func(f deviceaccess.StreamFrame) bool {
+		// The open frame carries the target endpoint taken from the registered
+		// service, never a caller-supplied address.
+		return writeFrame(deviceWSStreamFrame{
+			Type:      "stream_" + f.Kind, // stream_open / stream_data / stream_close / stream_credit
+			StreamID:  f.StreamID,
+			ServiceID: f.ServiceID,
+			Protocol:  f.Protocol,
+			Params:    f.Params,
+			Host:      f.Host,
+			Port:      f.Port,
+			Data:      f.Data,
+			Bytes:     f.Bytes,
+		})
+	}
+
+	// Audit the up-direction BEFORE Attach: IsOnline turns true the moment a
+	// session attaches, and a reader that observes "online" then lists the
+	// audit rows must already see the connect row (writing it after Attach raced
+	// that observation).
+	recordConnectionEvent(deviceaccess.ConnectionEvent{
+		DeviceID: device.ID, Action: "connect", Actor: "device", OK: true,
+		Detail: fmt.Sprintf("kind=%s; generation=%d", device.Kind, device.Generation),
+	})
+	// Stream frames (open/data/close) go over the same socket. The sender is
+	// handed to Attach so there is no window where the device reads as online
+	// but a stream still gets "device does not support streams".
+	session := deviceaccess.DefaultBroker().AttachWithStreamSender(device.ID, device.Generation, send, streamSend)
+	defer func() {
+		deviceaccess.DefaultBroker().Detach(session)
+		recordConnectionEvent(deviceaccess.ConnectionEvent{
+			DeviceID: device.ID, Action: "disconnect", Actor: "device", OK: true,
+			Detail: fmt.Sprintf("generation=%d", device.Generation),
+		})
+	}()
+
+	// A superseded connection, a revoked device, or broker shutdown closes the
+	// session; close the socket too so the device reconnects/re-authenticates
+	// instead of holding a dead channel.
+	go func() {
+		select {
+		case <-session.Done():
+			_ = conn.CloseNow()
+		case <-ctx.Done():
+		}
+	}()
+
+	if err := deviceaccess.TouchDevice(device.ID, device.Generation); err != nil {
+		return
+	}
+	// Keep the device's "online" timestamp fresh while the channel is alive;
+	// the channel itself (broker.IsOnline) is the authoritative online signal.
+	hbCtx, hbCancel := context.WithCancel(ctx)
+	defer hbCancel()
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-hbCtx.Done():
+				return
+			case <-ticker.C:
+				_ = deviceaccess.TouchDevice(device.ID, device.Generation)
+			}
+		}
+	}()
+
+	for {
+		typ, data, rErr := conn.Read(ctx)
+		if rErr != nil {
+			return
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		// One read loop handles both kinds of device → server frames: a command
+		// answer (probe/scan) or a stream frame. The two are told apart by the
+		// stream frame's type; a plain result has no type of its own.
+		var stream deviceWSStreamFrame
+		if jErr := json.Unmarshal(data, &stream); jErr == nil && stream.Type != "" {
+			switch stream.Type {
+			case "stream_ready":
+				session.Resolve(deviceaccess.DeviceResult{ID: stream.StreamID, OK: stream.OK, Error: stream.Error})
+			case "stream_data":
+				deviceaccess.DefaultBroker().DeliverStreamData(device.ID, stream.StreamID, stream.Data)
+			case "stream_close":
+				deviceaccess.DefaultBroker().CloseStreamFromDevice(device.ID, stream.StreamID)
+			case "stream_credit":
+				// The device consumed what we sent and grants more send credit.
+				deviceaccess.DefaultBroker().ApplyStreamCredit(stream.StreamID, stream.Bytes)
+			}
+			continue
+		}
+		var res deviceWSResult
+		if jErr := json.Unmarshal(data, &res); jErr != nil || res.ID == "" {
+			continue
+		}
+		session.Resolve(deviceaccess.DeviceResult{
+			ID: res.ID, OK: res.OK, Reachable: res.Reachable, Error: res.Error, Result: res.Result,
+		})
+	}
+}

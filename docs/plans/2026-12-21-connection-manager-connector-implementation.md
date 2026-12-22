@@ -37,9 +37,12 @@
 
 实施按依赖顺序拆为 8 个阶段。每阶段完成其单测/包级构建后再进行下一阶段；跨桌面/安卓/鸿蒙的工作不要同时由多个 agent 修改相同桥接层。
 
-### 阶段 0：补齐协议和威胁模型
+### 阶段 0：一期实现基线（已收敛）
 
-输出：设计文档的最终版与协议附录，先于代码。
+一期首个数据面是“指定设备对已登记 SSH 服务做 TCP 连通性测试”，不是 SSH 终端或命令执行。采用 §12.1 的实例全局设备身份 + 项目范围服务记录；Linux x86_64 是连接器首发平台；Web 只是控制面，不注册为可执行设备。旧端口映射与旧 MCP 保持原样。
+
+阶段 0 必须在代码前定出 API/schema/设备代次/配对与 TLS pin 协议，并补全此文档的真实实现步骤；不得把现有任意在线客户端代扫当成指定设备调度。
+
 
 明确：
 
@@ -273,6 +276,55 @@
 - 用户文档：下载页、配对、撤销、运行要求和故障定位。
 
 不得先把尚未实现的行为写进规格并称为现状；计划文档是方案，规格文档只记已落地契约。
+
+## 7. 当前实现进度（隔离工作树）
+
+当前分支：`feat/connection-manager-mvp`，工作树：`/tmp/clawbench-connection-mvp`。主工作树未改动，未提交。
+
+已落地并验证：
+
+- **设备资源底座**：`device_networks` / `connection_devices` / `device_services`（服务按项目隔离）、稳定设备 ID、一次性 256-bit Bearer 凭据（仅存 SHA-256）、撤销 generation、心跳时间戳。在线状态以「存在已认证的命令通道」为准（心跳只记录最近联系）。
+- **指定设备命令通道**：`/api/connections/device/ws`（Bearer 认证）注册到 broker；命令只发给该设备当前连接代次，重连取代旧连接，旧代次无法回包；撤销设备时立即断开活动通道。
+- **一次性配对**：`/api/connections/pairing-codes`（登录态）签发 10 分钟单次码，`/api/connections/pair`（公开，凭码即凭证）换设备身份与凭据，码消费即作废。
+- **指定设备探测**：`POST /api/connections/test` 经该设备 WS 派发 `probe`，由设备自己拨目标端口；设备离线返回 409（**不再退回服务端拨号**，见 review 修正）。
+- **指定设备扫描**：`POST /api/connections/scan` 只向指定设备派发 `scan`，设备用 `lanscan.ValidateCIDR` 校验网段是否属于本机网卡；不改派其他在线客户端。
+- **连接器程序（Linux x86_64）**：`cmd/connector`（`pair` / `run` / `status` / `unpair` / `fingerprint`），仅处理 `probe` 与 `scan` 两种命令，凭据存 `~/.clawbench-connector/config.json`（0600，可用 `CLAWBENCH_CONNECTOR_CONFIG` 改路径）；收到 401 或证书指纹不符立即停止重连并提示重新配对。
+- **自签名 HTTPS 指纹固定**：`GET /api/config/tls` 新增 `fingerprint`（叶证书 SHA-256，冒号大写）；`connector fingerprint --server https://…` 读取并打印，用户与设置页显示的指纹核对后用 `pair --fingerprint` 固定；之后 HTTP 与 WS 握手都按该指纹校验，不符返回 `errFingerprintMismatch` 并停止重连。未给指纹时按系统根证书正常校验（自签名会被拒绝，不静默信任）。
+- **连接器下载页**：`/connector/` 纯 HTML，公开；`/api/connections/connector/release` 只列出真实存在的构建并给出 SHA256（查找固定位置：`{data-dir}/connector/` 或服务端可执行文件同目录），缺失时页面明确说明；下载按平台映射固定文件，不拼路径（表外平台名 / 磁盘没有的文件 / 带 `..` 的路径一律 404）。平台表 `connectorPlatforms`：linux-amd64、linux-arm64、windows-amd64、darwin-amd64、darwin-arm64；`build.sh` 交叉编译这四个平台（`GOOS/GOARCH`、`CGO_ENABLED=0`）。
+- **桌面客户端设备身份**：`desktop/src/main/deviceChannel.ts` 以主进程持有凭据并维持 WS 通道，IPC 只暴露配对/状态/解除，凭据不回传渲染层；启动时已配对则自动重连；凭据记录所属服务端，切换服务端只连匹配的那个；HTTPS 只在用户已记住该证书指纹时按该指纹固定校验（`trustedFingerprintFor`），没有记忆就按默认校验。
+- **安卓客户端设备身份**：`DeviceChannel.java`（`clawbench_device` 私有偏好存凭据，`pair`/`run`/`status`/`unpair` 走 MainActivity 的 JS 桥），仅处理 `probe` 与 `scan`，复用 `LanScan.scanJson` 扫描本机网段；收到 401 停止重连；只有用户已在登录流程里接受过该服务端证书（`trusted_cert_origins`）才放宽自签名校验。
+- **鸿蒙客户端设备身份**：`DeviceChannelService.ets` + `Index.ets` 桥（`devicePair`/`deviceStatus`/`deviceUnpair`/`deviceReconnect` 已加入 bootstrap 方法清单），只连当前激活的服务端。
+- **配对接口区分客户端类型**：`POST /api/connections/pair` 接受 `kind: connector | native`，桌面/安卓/鸿蒙配对时声明 `native`；未知值回落为 `connector`。
+- **扫描并发闸门**：`deviceaccess.ScanGate` 全局最多 1 轮、每设备最多 1 轮，扫描进行中再次请求返回 409，不再叠加另一轮 256 并发探测。
+- **审计**：`device_connection_events` 表 + `deviceaccess.RecordConnectionEvent` / `ListConnectionEvents`（`ListConnectionEventsFor` 可按设备筛选，`PruneConnectionEvents` 365 天保留期，`MaybePruneConnectionEvents` 6 小时节流入口）；探测、扫描、配对、撤销、设备命令通道上下线（`connect` / `disconnect`）各写一行（操作者、设备、服务、结果、一句详情，不含凭据或内容）；`GET /api/connections/events?limit=N[&device_id=]` 返回当前项目 + 实例级记录；面板底部「最近操作」区展示并可按设备筛选。审计表的 `action` CHECK 放宽（加 `connect`/`disconnect`）由 `widenDeviceConnectionEventsCheckIfNeeded` 启动时幂等重建（带数据行数守恒与索引重建）。
+- **MCP**：新增 8 个设备/服务工具（`list_networks`、`list_devices`、`list_device_services`、`register_device_service`、`update_device_service`、`delete_device_service`、`scan_device_network`、`test_device_service`）；旧 7 个 `proxy` 工具语义未改。工具总数 80。
+- **确认规则**：设备服务登记/删除、撤销设备、设备扫描需确认；只读与测试不弹。
+- **界面**：新增“设备与服务”页签（网络 → 设备 → 服务），含本机配对区（仅原生宿主可见）；另有「添加连接器」区（选网络 → 生成一次性配对码 → 显示到期时间与 `clawbench-connector pair --server … --code …` 命令，并链接服务端托管的 `/connector/` 下载页）。浏览器自己不会被当成连接器配对。
+- **下载页本地化**：`/connector/` 的文案全部走 `internal/i18n/locales/active.{en,zh}.yaml`（`ConnectionConnectorPage*` 键），按 `X-Locale` / `clawbench-locale` Cookie / `Accept-Language` 输出中文或英文；`<html lang>` 随之切换。页面里的下载清单/宽度提示等脚本字符串也由同一份语言表注入（`CONNECTOR_PAGE_TEXT`），不是写在 JS 里。
+- **扫描错误本地化**：`internal/lanscan` 的 error 文本改为英文中性值（不再硬编码中文）；界面文案仍按 msgKey 走语言表（`LanScanNoClient` / `LanScanTimeout` / `LanScanShuttingDown`）。桌面 `lanScan.ts` 的错误改由 `labels.lanScanLabels(locale)` 提供（无 Electron store 时回落英文，单测不依赖 store）；安卓 `LanScan` 的扫描占用提示改走 `lan_scan_busy` 字符串资源（`MainActivity.userLangString`），`resolveScanCidr` 的抛出信息为英文中性值。Go/前端/安卓/桌面的硬编码 CJK 守卫现在全绿。
+
+已验证（单测 + 真实进程端到端）：
+
+- `go build ./...`、`go test ./internal/deviceaccess ./internal/confirm ./internal/mcpserver ./internal/archguard`；
+- `go test ./internal/handler -run 'TestConnection|TestConnector|TestDeviceWS|TestRevokeDevice|TestOpenAPI|TestRegisteredRoutes'`；
+- `go test ./internal/db -run 'TestInitDB|TestSchema'`；
+- `cd web && npx vue-tsc --noEmit` 与 `npm run build`；
+- 前端守卫测试（dock 清单/页签顺序/标题图标/连接面板契约/桌面通道契约/设备配对桥接封装）；
+- `go test ./cmd/connector`（指纹固定、配置 0600、探测、未知命令拒绝）；
+- 安卓：`./gradlew :app:compileDebugJavaWithJavac` 与 `:app:testDebugUnitTest --tests DeviceChannelTest --tests LanScanTest`（离线）；
+- 鸿蒙：`node --test harmony/tests/lan-scan.test.mjs harmony/tests/device-channel.test.mjs`（静态守卫）；
+- 桌面：`npx vitest run desktop/src/main/i18nGuard.test.ts desktop/src/main/lanScan.test.ts`；
+- `git diff --check`；
+- **真实端到端**（临时数据目录 + 独立端口）：创建网络 → 生成一次性配对码 → 真实连接器 `pair` → `run` 建立通道（列表 `online=true`）→ 登记服务 → `test` 返回 `via: "device"` 且可达 → 关掉目标端口后返回 `reachable:false`（由设备上报）→ 越界网段扫描被连接器拒绝 → 连接器自身网段扫描返回候选 → 停连接器后设备离线、扫描 409、`test` 也 409（不再由服务端代拨） → 撤销设备后通道立即断开、凭据被拒、连接器停止重试 → 下载页/发行清单/下载文件 SHA256 与磁盘一致。
+
+尚未完成（不宣称 MVP 已交付）：
+
+1. **数据面**：已有经指定设备到已登记服务的**双向字节流**（`/api/connections/stream`，连接器侧实现拨号与双向泵；没有半关闭；桌面/安卓/鸿蒙设备通道未接 stream 帧）。仍无 SSH 终端、HTTP 代理或通用本地映射。
+2. **连接器平台**：`build.sh` 能交叉编译五个平台（linux-amd64 / linux-arm64 / windows-amd64 / darwin-amd64 / darwin-arm64），但「已发布」取决于部署时把文件放进 `{data-dir}/connector/`（未放则下载页如实显示缺失）；自签名证书需要用户手工核对指纹后 `--fingerprint` 固定，尚无图形化的首次信任引导。桌面端对自签名服务端复用窗口里已记住的证书指纹（`trustedFingerprintFor`）做 pin，安卓只在用户接受过该服务端证书时放宽校验；鸿蒙尚未做同样处理（只有系统默认校验）。
+3. **安卓与鸿蒙只有静态守卫/单测**：安卓已离线编译并跑过单测（`DeviceChannelTest`、`LanScanTest`），鸿蒙只有 Node 静态守卫（无真机/HAP 构建），未做真机配对验证；服务端 + 真实连接器（Linux）的端到端已验证。
+4. 扫描结果在界面里可点选预填服务表单（按设备各自的草稿），也可勾选多个候选项后一次批量登记（新的扫描会清空旧勾选）；没有跨设备的批量扫描。
+5. **连接器二进制未随发行打包**：下载页在未放置文件时如实显示“当前服务端没有提供可下载的连接器程序”。
+6. 审计覆盖探测/扫描/配对/撤销/设备上下线，可按设备筛选（`?device_id=`），并有 365 天保留期清理（`deviceaccess.PruneConnectionEvents`，服务器 housekeeping 每轮调 `MaybePruneConnectionEvents` 节流 6 小时）。
 
 ## 5. 逐阶段验收门槛
 

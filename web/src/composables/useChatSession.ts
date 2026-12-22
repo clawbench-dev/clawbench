@@ -415,9 +415,22 @@ export function useChatSession(options: UseChatSessionOptions) {
       }
     }
     syncModelFromData(currentAgentId.value, sessionData.modelId as string)
-    syncThinkingEffortFromData(
-      (sessionData.thinkingEffortState as Record<string, unknown>)?.currentId as string || '',
-      !!(sessionData.thinkingEffortState as Record<string, unknown>)?.userPicked,
+    const thinkingState = sessionData.thinkingEffortState as {
+      currentId?: string
+      userPicked?: boolean
+      modelId?: string
+      availableLevels?: Parameters<typeof updateAvailableThinkingEfforts>[0]
+    } | undefined
+    // A pick belongs to the model it was made under. When the server returns a
+    // pick stored for another model, do not present it as this model's choice;
+    // fall back to this model's default instead.
+    const pickModelId = thinkingState?.modelId || currentModelId.value
+    const pickApplies = !thinkingState?.userPicked || pickModelId === currentModelId.value
+    reconcileThinkingEffort(
+      pickApplies ? thinkingState?.currentId || '' : '',
+      thinkingState?.availableLevels || [],
+      currentAgentId.value, pickApplies ? pickModelId : currentModelId.value,
+      pickApplies && !!thinkingState?.userPicked,
     )
     syncModeFromData(
       (sessionData.modeState as Record<string, unknown>)?.currentModeId as string || '',
@@ -432,10 +445,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     if (modeState && (modeState.availableModes as Array<unknown>)?.length > 0) {
       updateAvailableModes(modeState.availableModes as Array<{id: string; name: string}>)
     }
-    const thinkingState = sessionData.thinkingEffortState as Record<string, unknown> | undefined
-    if (thinkingState && (thinkingState.availableLevels as Array<unknown>)?.length > 0) {
-      updateAvailableThinkingEfforts(thinkingState.availableLevels as Array<{id: string; name: string}>)
-    } else if (sessionData.agentId) {
+    if (!thinkingState?.availableLevels?.length && sessionData.agentId) {
       // Fallback: agent config (e.g. OpenCode/Kimi ACP don't expose thought_level)
       const agentLevels = getAgentThinkingEffortLevels(sessionData.agentId as string)
       if (agentLevels.length > 0) {
@@ -513,16 +523,6 @@ export function useChatSession(options: UseChatSessionOptions) {
     )
     currentModelId.value = modelId
     currentModelName.value = modelName
-  }
-
-  // Helper: sync thinking effort from server data.
-  //
-  // `userPicked` distinguishes the user's own choice from the agent's per-model
-  // default (issue #552). Only the former is authoritative; for the latter the
-  // remembered pick for this model wins, because that is what the next turn
-  // will run (see reconcileThinkingEffort).
-  function syncThinkingEffortFromData(thinkingEffortFromServer: string, userPicked: boolean) {
-    reconcileThinkingEffort(thinkingEffortFromServer, [], currentAgentId.value, currentModelId.value, userPicked)
   }
 
   function syncModeFromData(modeIdFromServer?: string, availableModes?: Array<{id: string; name: string}>) {
@@ -1603,6 +1603,15 @@ export function useChatSession(options: UseChatSessionOptions) {
       loadSessionsOnce()
     } else {
       if (sid) { runningSessions.value.delete(sid); runningSessionsVersion.value++ }
+      // Auto-cruise is one-shot: the backend turns the switch back OFF when the
+      // run ends (service.DisarmCruiseOnRunEnd). A single chat picks that up
+      // through the loadHistory below (cruise rides GET /api/ai/chat), but a
+      // GROUP's cruise chip reads the member roster (useGroupMembers), which is
+      // only fetched on session switch — so without this refresh the chip would
+      // stay lit until the user switched away and back.
+      if (sid && sid === currentSessionId.value && currentSessionType.value === 'group') {
+        refreshGroupRosterIfRegistered(sid)
+      }
       // A rewind truncated this session's history in place — either from this
       // client (which already cleared the plan in rewindSession) or from
       // another one. Plan progress is not persisted: it lived only on the ACP

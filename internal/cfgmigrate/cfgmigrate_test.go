@@ -495,6 +495,25 @@ func TestCleanKBInjectKeys(t *testing.T) {
 	assert.False(t, Clean(raw), "清洗过一次后再跑不应再改")
 }
 
+// 记忆注入不再有字数上限：老配置里的 memory_inject_limit 要删掉，
+// 其余 self_improve 键原样保留。
+func TestCleanSelfImproveMemoryInjectLimit(t *testing.T) {
+	raw := map[string]any{
+		"self_improve": map[string]any{
+			"enabled":               true,
+			"memory_inject_enabled": true,
+			"memory_inject_limit":   float64(1500),
+			"memory_max_entries":    float64(100),
+		},
+	}
+	require.True(t, Clean(raw))
+	si := raw["self_improve"].(map[string]any)
+	assert.NotContains(t, si, "memory_inject_limit")
+	assert.Equal(t, true, si["memory_inject_enabled"])
+	assert.EqualValues(t, 100, si["memory_max_entries"])
+	assert.False(t, Clean(raw), "清洗过一次后再跑不应再改")
+}
+
 func TestCleanDeadSections(t *testing.T) {
 	raw := map[string]any{
 		"proxy":        map[string]any{"enabled": true},

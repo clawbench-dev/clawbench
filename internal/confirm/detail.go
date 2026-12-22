@@ -106,6 +106,10 @@ func Describe(rule Rule, r *http.Request) string {
 		if d := describeLanScan(r); d != "" {
 			parts = append(parts, d)
 		}
+	case strings.HasPrefix(r.URL.Path, "/api/self-improve/memory"):
+		if d := describeMemoryWrite(r); d != "" {
+			parts = append(parts, d)
+		}
 	}
 	if rule.Describe != nil {
 		if extra := rule.Describe(r); extra != "" {
@@ -572,4 +576,35 @@ func describeLanScan(r *http.Request) string {
 		cidr = "它自己的网段"
 	}
 	return "扫描 " + cidr + "（由" + who + "执行）"
+}
+
+// describeMemoryWrite 生成记忆写入/删除的「动的是哪一条」：写入时报主题与内容，
+// 删除时报条目 id。读不到请求体时返回空串，由 Describe 退回到方法+路径。
+func describeMemoryWrite(r *http.Request) string {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/self-improve/memory" {
+		raw, err := readAndRestoreBody(r)
+		if err != nil || len(raw) == 0 {
+			return ""
+		}
+		var body struct {
+			Subject string `json:"subject"`
+			Content string `json:"content"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return ""
+		}
+		subject := strings.TrimSpace(body.Subject)
+		content := strings.TrimSpace(body.Content)
+		if subject == "" && content == "" {
+			return ""
+		}
+		return fmt.Sprintf("记忆「%s」：%s", subject, content)
+	}
+	if r.Method == http.MethodDelete {
+		// 记忆 id 是字符串（如 mem-20261217-abcd），不是纯数字，不能用 shortID。
+		if id := path.Base(strings.TrimSuffix(r.URL.Path, "/")); id != "" && id != "memory" {
+			return "记忆 " + id
+		}
+	}
+	return ""
 }

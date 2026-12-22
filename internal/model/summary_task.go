@@ -45,6 +45,10 @@ const (
 	// 它曾经是 self_improve 自己的两个字段（provider_id + model），那两个是同一
 	// 件事的两半：都写着「留空 = 通用辅助模型」，却要分两行选。
 	SummaryTaskSelfImprove SummaryTask = "self_improve"
+	// SummaryTaskSMSSummary compresses a completed webhook notification into an
+	// SMS-sized summary. Only used when the webhook template asks for
+	// {{sms_summary}}.
+	SummaryTaskSMSSummary SummaryTask = "sms_summary"
 )
 
 // SummaryTaskMeta is one row of the scene table: its id, and nothing else.
@@ -68,6 +72,7 @@ var summaryTasks = []SummaryTaskMeta{
 	{ID: SummaryTaskSTTEnhance},
 	{ID: SummaryTaskTranslate},
 	{ID: SummaryTaskSelfImprove},
+	{ID: SummaryTaskSMSSummary},
 }
 
 // SummaryTaskOrder returns the task metadata in display order. Callers must not

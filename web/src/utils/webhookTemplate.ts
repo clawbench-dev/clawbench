@@ -1,7 +1,7 @@
 /**
  * Webhook request-template helpers, mirroring internal/push/webhook.
  *
- * The template is plain text with `{{title}}` / `{{body}}` / `{{project_name}}`
+ * The template is plain text with `{{title}}` / `{{body}}` / `{{sms_summary}}` / `{{project_name}}`
  * / `{{project_path}}` placeholders. How a value is escaped depends on the body
  * format, so the same template stays valid JSON / form / plain text without the
  * user escaping anything by hand.
@@ -11,17 +11,18 @@
  * what is actually sent — but a preview that disagrees with the wire is worse
  * than no preview, so the rules are deliberately identical.
  */
-const PLACEHOLDER = /\{\{\s*(title|body|project_name|project_path)\s*\}\}/g
+const PLACEHOLDER = /\{\{\s*(title|body|sms_summary|project_name|project_path)\s*\}\}/g
 
 export interface WebhookTemplateValues {
   title: string
   body: string
+  sms_summary: string
   project_name: string
   project_path: string
 }
 
 export function emptyWebhookValues(): WebhookTemplateValues {
-  return { title: '', body: '', project_name: '', project_path: '' }
+  return { title: '', body: '', sms_summary: '', project_name: '', project_path: '' }
 }
 
 export function defaultWebhookTemplate(format: string): string {

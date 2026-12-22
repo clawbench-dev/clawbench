@@ -59,7 +59,7 @@ type Result struct {
 	Devices   []Device `json:"devices"`
 }
 
-var ErrScanInProgress = errors.New("已有局域网扫描正在进行，请稍后再试")
+var ErrScanInProgress = errors.New("a LAN scan is already running, try again later")
 
 var scanGate = make(chan struct{}, 1)
 
@@ -104,15 +104,15 @@ func Scan(ctx context.Context, cidr string) (Result, error) {
 func subnetAddresses(cidr string) ([]string, error) {
 	ip, ipNet, err := net.ParseCIDR(cidr)
 	if err != nil {
-		return nil, fmt.Errorf("网段格式不对: %w", err)
+		return nil, fmt.Errorf("invalid subnet: %w", err)
 	}
 	ip4 := ip.To4()
 	if ip4 == nil {
-		return nil, fmt.Errorf("只支持 IPv4 网段: %s", cidr)
+		return nil, fmt.Errorf("only IPv4 subnets are supported: %s", cidr)
 	}
 	ones, bits := ipNet.Mask.Size()
 	if bits != 32 {
-		return nil, fmt.Errorf("网段格式不对: %s", cidr)
+		return nil, fmt.Errorf("invalid subnet: %s", cidr)
 	}
 
 	base := ip4.Mask(ipNet.Mask)

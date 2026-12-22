@@ -32,10 +32,6 @@
     { "id": "list-dialog", "name": "历史/书签/最近关闭列表", "desktop": "data-role=\"browser-list\"", "android": "android:id=\"@+id/listSheet\"" },
     { "id": "list-clear", "name": "清空列表", "desktop": "data-action=\"list-clear\"", "android": "android:id=\"@+id/btnSheetClear\"" },
     { "id": "menu", "name": "更多菜单", "desktop": "data-role=\"browser-menu\"", "android": "android:id=\"@+id/menuPopup\"" },
-    { "id": "quick-back", "name": "菜单快捷：后退", "desktop": "data-action=\"quick-back\"", "android": "android:id=\"@+id/btnQuickBack\"" },
-    { "id": "quick-forward", "name": "菜单快捷：前进", "desktop": "data-action=\"quick-forward\"", "android": "android:id=\"@+id/btnQuickForward\"" },
-    { "id": "quick-star", "name": "菜单快捷：收藏", "desktop": "data-action=\"quick-star\"", "android": "android:id=\"@+id/btnQuickStar\"" },
-    { "id": "quick-reload", "name": "菜单快捷：刷新", "desktop": "data-action=\"quick-reload\"", "android": "android:id=\"@+id/btnQuickReload\"" },
     { "id": "menu-new-tab", "name": "菜单：新建标签", "desktop": "data-action=\"menu-new-tab\"", "android": "android:id=\"@+id/miNewTab\"" },
     { "id": "menu-history", "name": "菜单：历史记录", "desktop": "data-action=\"menu-history\"", "android": "android:id=\"@+id/miHistory\"" },
     { "id": "menu-bookmarks", "name": "菜单：书签", "desktop": "data-action=\"menu-bookmarks\"", "android": "android:id=\"@+id/miBookmarks\"" },
@@ -47,7 +43,7 @@
   ],
   "desktopOnly": [
     { "id": "find-shortcut", "name": "Ctrl+F 打开页内查找", "anchor": "onPanelKeydown", "reason": "桌面有键盘；安卓从菜单里的「页内查找」进（两端都有该功能）" },
-    { "id": "tab-strip-search", "name": "标签条上的搜索标签页", "anchor": "data-action=\"tab-search\"", "reason": "桌面标签条常驻，搜索入口就放在标签条末尾；安卓的标签搜索在标签切换器里（switcher-search）" }
+    { "id": "tab-strip-search", "name": "搜索标签页（菜单项）", "anchor": "data-action=\"menu-tab-search\"", "reason": "桌面的入口在「更多」菜单里（标签条上不放第二个按钮）；安卓的标签搜索在标签切换器里（switcher-search）" }
   ],
   "androidOnly": [
     { "id": "desktop-mode", "name": "桌面版网站 UA 切换", "anchor": "android:id=\"@+id/miDesktop\"", "reason": "手机浏览器才有「请求桌面版网站」；桌面端本来就是桌面 UA" },

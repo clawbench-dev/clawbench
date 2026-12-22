@@ -1,7 +1,7 @@
 # 终端连任意 SSH：服务端当 SSH 客户端 + 连接管理
 
 日期：2026-12-21
-状态：方案已确认（全部待确认项已定），P1 已实现，P2 实施中
+状态：方案已确认（全部待确认项已定），P1 / P2 / P3 均已实现
 相关文档：
 - `docs/plans/2026-12-21-intranet-ssh-device-design.md`（同一思路的早期版本：服务端当 SSH 客户端、复用 Web 终端）
 - `docs/plans/2026-12-21-device-serial-stream-design.md`（共用同一个「终端后端」抽象与设备通道字节流）
@@ -237,6 +237,27 @@ SSH 连接…
    连接时由服务端读该文件；这一条和 §4.1「不读服务端文件路径」是同一个风险面，所以导入是**用户显式勾选**的，
    不是自动扫进来的）。`ProxyJump` / `ProxyCommand` / `LocalForward` 等一律忽略并在导入对话框里写明。
    命名的冲突（导入的 `Host` 和已有记录同名）不覆盖已有记录，标出来让用户改。
+
+已确认（2026-12-21，P3 开工前把剩下的定下来）：
+
+1. **`via` 指什么 → connection-manager 的稳定设备 ID。** §6 的 `via` 字段填的是
+   `connection_devices.id`（不是 WS `client_id`、不是设备名）—— 与 `connection-manager`
+   的分期文档一致：设备是稳定对象，`client_id` 只是投递槽。空 = 服务端直连。
+   **`ssh_connections` 要加一列 `via`**（P2 建表时没有这一列，补上）。
+2. **声音走哪条数据面 → 复用 `connection-manager` 的字节流**（`deviceaccess` 的 `OpenStream` /
+   `stream_data` / `stream_close`），**不新造一套协议**。设备端（连接器 / 原生客户端）
+   已经会处理 `stream_open`，它只拨服务端给的**已登记**端点（`service_id` → 该服务的 host/port），
+   不接受裸 host:port。
+3. **`via` 非空时能不能填任意 host/port → 不能。** 走设备的连接**必须**在 `device_services` 里有
+   一条已登记且启用的服务（`device_id` + `service_id` 匹配），服务端按那条服务的 host/port 开流；
+   这正是 §8 说的「两条路各自校验各自的授权」。`via` 为空时走 `ssh_connections` 自己的 host/port
+   （也就是 P1/P2 现在的行为，不变）。
+4. **出口设备离线 → 明确报「出口不在线」**（§7 已有文案），不去试直连、也不静默降级：
+   用户选了经这台设备，就只走这台设备。
+5. **这个 P3 依赖 `deviceaccess` 那套**（设备身份 / 命令通道 / 字节流）—— 它住在
+   `feat/connection-manager-mvp` 分支，**还没合进 main**。所以 P3 的实现要等那条分支合进来之后
+   才落地（或者在同一个工作树上做）；在那之前 `ssh_connections.via` 可以先加列、数据结构先写好，
+   但**按设备出口的连接功能不能宣称可用**。这一点必须写清，不能假装做了。
 
 ## 11. 不做
 

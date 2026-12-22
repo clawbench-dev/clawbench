@@ -23,6 +23,7 @@ async function browserPlugin() {
 describe('browser dock plugin availability', () => {
   afterEach(() => {
     setNative(undefined)
+    delete (window as unknown as { ClawBenchHarmony?: NativeShape }).ClawBenchHarmony
     _resetBrowserOpenForTest()
     vi.clearAllMocks()
   })
@@ -37,6 +38,16 @@ describe('browser dock plugin availability', () => {
     setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {} })
     const plugin = await browserPlugin()
     expect(plugin.available()).toBe(true)
+  })
+
+  it('uses the same HarmonyOS bridge and capability as the browser panel', async () => {
+    const host = window as unknown as { ClawBenchHarmony?: NativeShape }
+    host.ClawBenchHarmony = { isNativeApp: () => true }
+    const plugin = await browserPlugin()
+    expect(plugin.available()).toBe(false)
+    host.ClawBenchHarmony.browserShow = () => {}
+    expect(plugin.available()).toBe(true)
+    expect((await import('@/utils/androidBrowserBridge')).isAndroidBrowserHost()).toBe(true)
   })
 
   it('is NOT available in a plain browser (no native bridge)', async () => {

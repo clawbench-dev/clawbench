@@ -613,6 +613,95 @@ public class WebViewLifecycleTest {
         return lastOpenedUrl;
     }
 
+    // =====================================================
+    // 网页暂停的时机：只有整个 App 不在前台才暂停
+    // =====================================================
+
+    /**
+     * 浏览器页被主界面盖住（用户回聊天页看 AI 干活）不算「App 退到后台」：
+     * 网页必须继续跑。只有整个 App 都不在前台（按 Home / 切到别的 App / 锁屏）
+     * 才暂停——判据是 MainActivity.isForeground。
+     */
+    @Test
+    public void browserActivity_shouldPauseWebOnStop_followsAppForeground() throws Exception {
+        setField(mainActivity, "isForeground", false);
+        assertTrue("App 不在前台：要暂停",
+                (Boolean) callMethod(browserActivity, "shouldPauseWebOnStop"));
+
+        setField(mainActivity, "isForeground", true);
+        assertTrue("App 还在前台（被主界面盖住）：不许暂停",
+                !(Boolean) callMethod(browserActivity, "shouldPauseWebOnStop"));
+    }
+
+    /**
+     * 源码守卫：onPause 里不许再暂停网页，暂停挪到 onStop 且带上前台判断。
+     *
+     * 早先是 onPause 里直接 pauseWebView()——被主界面盖住时网页在系统眼里就是
+     * 不可见的：定时器降频、动画帧停摆，截图是 view.draw(canvas) 画的，这种
+     * 情况下可能画成空白/画到旧帧。
+     */
+    @Test
+    public void browserActivity_pausesWebOnlyInOnStopAndOnlyInRealBackground() throws Exception {
+        java.io.File f = new java.io.File(
+                "app/src/main/java/com/clawbench/app/BrowserActivity.java");
+        if (!f.exists()) {
+            f = new java.io.File("../app/src/main/java/com/clawbench/app/BrowserActivity.java");
+        }
+        String src;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            byte[] buf = new byte[(int) f.length()];
+            int n = in.read(buf);
+            src = new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8);
+        }
+        int onPause = src.indexOf("protected void onPause()");
+        assertTrue("找不到 onPause", onPause >= 0);
+        int onResume = src.indexOf("protected void onResume()", onPause);
+        assertTrue("找不到 onResume", onResume > onPause);
+        String onPauseBody = src.substring(onPause, onResume);
+        assertTrue("onPause 里不许再暂停网页（被主界面盖住时网页要继续跑）",
+                !onPauseBody.contains("pauseWebView()"));
+
+        int onStop = src.indexOf("protected void onStop()");
+        assertTrue("找不到 onStop", onStop >= 0);
+        String onStopBody = src.substring(onStop, Math.min(src.length(), onStop + 300));
+        assertTrue("onStop 里要按前台判断再暂停",
+                onStopBody.contains("if (shouldPauseWebOnStop()) pauseWebView();"));
+    }
+
+    // =====================================================
+    // MainActivity.instance 只清自己那一个
+    // =====================================================
+
+    /**
+     * 另一个实例的销毁不能把这个实例的静态引用清掉：清了之后浏览器结果回传
+     * （以及服务回调）就悄悄落空——2026-12-21 21:31 那行
+     * `dispatchBrowserResult: no main activity to deliver a1` 就是它。
+     */
+    @Test
+    public void mainActivity_clearInstanceIfSelf_onlyClearsItsOwnInstance() throws Exception {
+        MainActivity other = allocate(MainActivity.class);
+        // setUp 里 instance 就是 mainActivity；别的实例来清，不能清掉。
+        MainActivity.clearInstanceIfSelf(other);
+        Field f = MainActivity.class.getDeclaredField("instance");
+        f.setAccessible(true);
+        assertEquals("别的实例不能清掉这个实例的引用", mainActivity, f.get(null));
+
+        MainActivity.clearInstanceIfSelf(mainActivity);
+        assertNull("自己来清就清掉", f.get(null));
+    }
+
+    // =====================================================
+    // 桥入口：isBrowserPageOpen 报的就是「浏览器页还活着吗」
+    // =====================================================
+
+    @Test
+    public void bridge_isBrowserPageOpen_isFalseWithoutABrowserPage() throws Exception {
+        MainActivity.WebAppInterface bridge = allocate(MainActivity.WebAppInterface.class);
+        setField(bridge, "activity", mainActivity);
+        // setUp 没有建 BrowserActivity 的实例（currentPage 是 null）→ 没开。
+        assertTrue("没有浏览器页时要说没开", !bridge.isBrowserPageOpen());
+    }
+
     // --- Helper methods ---
 
     @SuppressWarnings("unchecked")

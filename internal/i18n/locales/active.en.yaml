@@ -88,6 +88,12 @@ TerminalSSHSessionEnded: This SSH session has ended
 TerminalSSHSessionFailed: Could not create the SSH session
 TerminalSSHSessionLimit: Terminal session limit reached
 TerminalSSHHostKeyChanged: This machine's host fingerprint has changed — please confirm
+TerminalSSHEgressOffline: That device is offline, so the internal target cannot be reached
+TerminalSSHEgressRefused: The device could not dial the target (host down or wrong port)
+TerminalSSHEgressUnsupported: That device cannot carry streams, so it cannot be used as an exit
+TerminalSerialDeviceOffline: That device is offline, so the serial port cannot be opened
+TerminalSerialUnsupported: That device does not support serial ports
+TerminalSerialRefused: The serial port could not be opened (busy, missing, or no permission)
 Unauthorized: unauthorized
 InvalidPath: invalid path
 PathTraversal: path traversal detected
@@ -546,6 +552,21 @@ BrowserShuttingDown: the server is shutting down; the action was cancelled
 LanScanNoClient: no client is connected. Ask the user to open ClawBench in the desktop or Android client and try again
 LanScanTimeout: timed out waiting for the client to finish scanning. Try again, or scan directly from the client's own panel
 LanScanShuttingDown: the server is shutting down; the action was cancelled
+LanScanInProgress: "A LAN scan is already running, try again later"
+LanScanNoInterface: "The device has no scannable network interface"
+LanScanForeignSubnet: "Subnet {{.CIDR}} is not one of the executing device's interface subnets"
+LanScanInvalidSubnet: "Invalid subnet (expected something like 192.168.1.0/24): {{.CIDR}}"
+LanScanOnlyIPv4: "Only IPv4 subnets are supported: {{.CIDR}}"
+ConnectionCredentialShownOnce: This credential is shown only once; store it safely
+ConnectionDeviceProbeFailed: The device could not reach the target
+ConnectionDeviceDisconnected: The device connection was closed
+ConnectionDeviceNoReply: The device did not reply in time
+ConnectionDeviceWaitTimeout: Timed out waiting for the device
+ConnectionDeviceTestFailed: The device could not complete the test
+ConnectionDefaultDeviceName: Client device
+ConnectionDefaultConnectorName: Connector
+ConnectionDeviceLacksCapability: "This device does not support that operation ({{.Capability}})"
+ConnectionScanBusy: "A scan is already running on this device; try again when it finishes"
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name
@@ -783,3 +804,30 @@ CardOutcomeCancelled: Cancelled
 # Card fallback text (shown when a card cannot be drawn)
 CardAskFallback: Waiting for your answer
 CardConfirmFallback: Needs your confirmation
+ConnectionConnectorPageTitle: "Connector download · ClawBench"
+ConnectionConnectorPageHeading: "Connector"
+ConnectionConnectorPageIntro: "The connector runs on an always-on machine inside the network you want to reach and dials this ClawBench server itself. No inbound port is opened in that network, and the server can sit on a private address."
+ConnectionConnectorPageDownloadHeading: "Download"
+ConnectionConnectorPageChecking: "Checking what this server can offer…"
+ConnectionConnectorPagePairHeading: "Pair it after downloading"
+ConnectionConnectorPagePairStep1: "In ClawBench (Devices & Services) create the network and generate a one-time pairing code."
+ConnectionConnectorPagePairStep2: "Put the binary on an always-on machine inside that network and run:"
+ConnectionConnectorPagePairCommand: |
+  ./clawbench-connector pair --server "the server URL" --code "pairing code"
+  ./clawbench-connector run
+ConnectionConnectorPagePairNote: "The pairing code is short-lived and single-use. The connector answers only what is addressed to its own device ID: a TCP reachability test for a registered service port, or a scan of the subnet its own interfaces are on."
+ConnectionConnectorPageTlsHeading: "The server is HTTPS (self-signed certificate)"
+ConnectionConnectorPageTlsIntro: "The connector verifies the server certificate against system trust by default. For a self-signed server, compare the fingerprint once and pin it:"
+ConnectionConnectorPageTlsCommand: |
+  ./clawbench-connector fingerprint --server https://your-server
+  # compare it field by field with the SHA-256 certificate fingerprint in ClawBench settings → Security
+  ./clawbench-connector pair --server https://your-server --code "pairing code" --fingerprint "AA:BB:…"
+ConnectionConnectorPageTlsNote: "A mismatched fingerprint is refused outright — nothing is trusted silently. A new server certificate has to be compared again."
+ConnectionConnectorPageClientHeading: "Desktop / mobile clients"
+ConnectionConnectorPageClientNote: "A client can register itself as a device too: at the bottom of the Devices & Services page pick the network and press “Pair and connect this device”; the server issues a one-time code that this device redeems immediately, and the credential stays on that device."
+ConnectionConnectorPageSecurityHeading: "Security boundary"
+ConnectionConnectorPageSecurityNote: "The connector offers no remote desktop, runs no arbitrary command, and does not open a whole subnet by default. It only accepts commands for targets registered on the server. Revoking the device in ClawBench invalidates the old credential immediately."
+ConnectionConnectorPageNoAsset: "This server has no downloadable connector build. Ask the administrator to put the platform binary under connector/ in the data directory."
+ConnectionConnectorPageDownloadLink: "Download the {platform} connector"
+ConnectionConnectorPageListFailed: "Could not fetch the list of downloadable builds."
+ConnectionConnectorPageBytes: "{size} bytes"

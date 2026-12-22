@@ -3002,6 +3002,7 @@ function installQuoteSelectionBridge(
     __clawbenchSelectionAction?: (action: string) => void
   }
   w.__clawbenchSelectionAction = (action: string) => qq.handleNativeSelectionAction(action)
+  getNative()?.enableSelectionTranslation?.()
   quoteSelectionBridgeInstalled = true
   return true
 }

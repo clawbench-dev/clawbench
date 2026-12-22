@@ -1087,6 +1087,77 @@ export function findScript(text: string): string {
   })()`
 }
 
+/** browser_evaluate 的结果文字上限（超过就截断并说明）。 */
+export const EVALUATE_MAX_TEXT = 8000
+
+/**
+ * 在页面里跑一段模型给的脚本（browser_evaluate）。
+ *
+ * 写法是**把脚本原样拼成一个表达式**（`(${code})`），不调 `eval`——很多站点
+ * 的 CSP 禁 eval，那样脚本在真实页面上根本跑不起来。代价是脚本必须是一个
+ * 表达式或函数（语句块会得到一句 SyntaxError）。
+ *
+ * 三条与「裸 eval」不同的：
+ *  1. **只交 JSON 能表示的东西**。循环引用直接抛错会让模型以为是脚本写错了，
+ *     这里说清是结果序列化不了；DOM 节点 `JSON.stringify` 出来是个 `{}`，
+ *     所以单独给出它的标签与文字，不然模型拿到 `{}` 只能瞎猜。
+ *  2. **结果封顶**（`EVALUATE_MAX_TEXT`）：一句 `return document.body.innerText`
+ *     能把整轮上下文撑爆。
+ *  3. **字符串不加引号**：`return document.title` 得到 `标题` 而不是 `"标题"`。
+ *
+ * 桌面端走 CDP 时传 `awaitPromise: true`（等 Promise 的结果）；安卓端与回退
+ * 路径是同步的（`executeJavascript` 拿不到 Promise 的结果），碰到 thenable
+ * 必须明说做不到，不能返回一个 `{}` 骗模型。
+ */
+export function evaluateScript(code: string, ref: string, opts: { awaitPromise?: boolean } = {}): string {
+  const wantRef = JSON.stringify(ref)
+  const lookup = ref
+    ? `  const __el = document.querySelector('[${REF_ATTR}="' + ${wantRef} + '"]')
+  if (!__el) return { ok: false, text: '', error: '找不到元素 ' + ${wantRef} + '（页面可能变了，请重新取快照）' }
+`
+    : ''
+  const call = ref ? '__fn(__el)' : '__fn()'
+  const settle = opts.awaitPromise
+    ? `    if (__v && typeof __v.then === 'function') __v = await __v`
+    : `    if (__v && typeof __v.then === 'function') return { ok: false, text: '', error: '安卓端只支持同步脚本（拿不到 Promise 的结果）：先用 browser_wait 等到条件满足，再取结果' }`
+  const open = opts.awaitPromise ? '(async function () {' : '(function () {'
+  // 函数要一个参数却没给 ref：调用时那个参数是 undefined，模型看到的会是一句
+  // 「Cannot read properties of undefined」——与真正的原因无关。这里提前说清。
+  const missingRef = ref
+    ? ''
+    : `    if (__v.length > 0) return { ok: false, text: '', error: '这个函数要一个元素参数，但没传 ref（传了 ref 才会把快照里那个元素交给它）' }
+`
+  return `${open}
+${lookup}  let __v
+  try {
+    __v = (${code})
+    if (typeof __v === 'function') {
+      const __fn = __v
+${missingRef}      __v = ${call}
+    }
+${settle}
+  } catch (e) {
+    return { ok: false, text: '', error: '脚本执行出错：' + (e && e.message ? e.message : String(e)) }
+  }
+  if (__v && __v.nodeType === 1) {
+    return { ok: true, text: '<' + __v.tagName.toLowerCase() + '>' + String(__v.textContent || '').trim().slice(0, 200) + '  （DOM 节点 JSON 化只会是 {}；要它的文字或属性请在脚本里 return 出来）', error: '' }
+  }
+  let __text
+  if (typeof __v === 'string') {
+    __text = __v
+  } else {
+    try {
+      __text = JSON.stringify(__v)
+    } catch (e) {
+      return { ok: false, text: '', error: '结果没法转成 JSON（循环引用？）：' + (e && e.message ? e.message : String(e)) }
+    }
+  }
+  if (__text === undefined) return { ok: true, text: 'undefined（脚本没有 return 出东西）', error: '' }
+  if (__text.length > ${EVALUATE_MAX_TEXT}) __text = __text.slice(0, ${EVALUATE_MAX_TEXT}) + '…（结果太长，已截断 ' + (__text.length - ${EVALUATE_MAX_TEXT}) + ' 个字符）'
+  return { ok: true, text: __text, error: '' }
+})()`
+}
+
 /** 等待的参数。 */
 export interface WaitOptions {
   mode: string

@@ -30,6 +30,7 @@ export const TEST_DOCK_TAB_IDS: readonly string[] = [
   'live',
   'share',
   'proxy',
+  'connections',
   'notifications',
   'settings',
 ]

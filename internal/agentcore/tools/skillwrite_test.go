@@ -76,7 +76,7 @@ func TestSkillWrite_RefusesANonManagedSkill(t *testing.T) {
 	if !res.IsError {
 		t.Fatal("a skill the loop does not own must not be writable")
 	}
-	if !strings.Contains(res.Text, "not a skill the self-improvement loop owns") {
+	if !strings.Contains(res.Text, "not a managed skill") {
 		t.Fatalf("the refusal must say why, got %q", res.Text)
 	}
 	if strings.Contains(skillBodyOf(t, s), "changed") {
@@ -188,13 +188,13 @@ func TestSkillWrite_Create(t *testing.T) {
 
 	lookup := staticLookup(anchor)
 	if res := (SkillWriteTool{Lookup: lookup, CreateDir: root}).Run(Env{}, mustArgs(t, map[string]any{
-		"name": "brand-new", "action": "create", "description": "Do a thing.", "body": "- do it",
+		"name": "brand-new", "action": "create", "description": "Do a thing.", "body": "# Do a thing\n\n## 步骤\n\n1. do it",
 	})); !res.IsError {
 		t.Fatal("create must be refused when AllowCreate is off")
 	}
 
 	res := (SkillWriteTool{Lookup: lookup, AllowCreate: true, CreateDir: root}).Run(Env{}, mustArgs(t, map[string]any{
-		"name": "brand-new", "action": "create", "description": "Do a thing.", "body": "- do it",
+		"name": "brand-new", "action": "create", "description": "Do a thing.", "body": "# Do a thing\n\n## 步骤\n\n1. do it",
 	}))
 	if res.IsError {
 		t.Fatalf("create must succeed, got %q", res.Text)
@@ -204,7 +204,7 @@ func TestSkillWrite_Create(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the new skill was not written at %s: %v", p, err)
 	}
-	if !strings.Contains(string(data), "name: brand-new") || !strings.Contains(string(data), "- do it") {
+	if !strings.Contains(string(data), "name: brand-new") || !strings.Contains(string(data), "1. do it") {
 		t.Fatalf("the new skill looks wrong: %s", data)
 	}
 }
@@ -225,7 +225,7 @@ func TestSkillWrite_CreateWithEmptyLibrary(t *testing.T) {
 		CreateDir:   root,
 	}).Run(Env{}, mustArgs(t, map[string]any{
 		"name": "release-notes", "action": "create",
-		"description": "How to write release notes.", "body": "- group by user-visible change",
+		"description": "How to write release notes.", "body": "# Release notes\n\n## 步骤\n\n1. group by user-visible change",
 	}))
 	if res.IsError {
 		t.Fatalf("the first skill must be creatable, got %q", res.Text)
@@ -243,7 +243,7 @@ func TestSkillWrite_CreateNeedsADirectory(t *testing.T) {
 	anchor := managedSkill(t, root, "anchor", "---\nname: anchor\ndescription: Existing.\n---\n\n- step\n")
 
 	res := (SkillWriteTool{Lookup: staticLookup(anchor), AllowCreate: true}).Run(Env{}, mustArgs(t, map[string]any{
-		"name": "brand-new", "action": "create", "description": "Do a thing.", "body": "- do it",
+		"name": "brand-new", "action": "create", "description": "Do a thing.", "body": "# Do a thing\n\n## 步骤\n\n1. do it",
 	}))
 	if !res.IsError {
 		t.Fatal("create must be refused when no directory was configured")
@@ -262,7 +262,7 @@ func TestSkillWrite_CreateRefusesAnUnusableName(t *testing.T) {
 
 	for _, name := range []string{"../escape", "has space", "UPPER", "a/b", ""} {
 		res := tool.Run(Env{}, mustArgs(t, map[string]any{
-			"name": name, "action": "create", "description": "Do a thing.", "body": "- do it",
+			"name": name, "action": "create", "description": "Do a thing.", "body": "# Do a thing\n\n## 步骤\n\n1. do it",
 		}))
 		if !res.IsError {
 			t.Fatalf("name %q must be refused", name)
@@ -284,7 +284,7 @@ func TestSkillWrite_CreateRefusesALongDescription(t *testing.T) {
 		"name":        "brand-new",
 		"action":      "create",
 		"description": strings.Repeat("字", skillWriteDescRunes+1),
-		"body":        "- do it",
+		"body":        "# Do a thing\n\n## 步骤\n\n1. do it",
 	}))
 	if !res.IsError {
 		t.Fatal("a description past the budget must be refused")
@@ -301,7 +301,7 @@ func TestSkillWrite_RefusesToCreateAnExistingSkill(t *testing.T) {
 	anchor := managedSkill(t, root, "anchor", "---\nname: anchor\ndescription: Existing.\n---\n\n- step\n")
 
 	res := (SkillWriteTool{Lookup: staticLookup(anchor), AllowCreate: true, CreateDir: root}).Run(Env{}, mustArgs(t, map[string]any{
-		"name": "anchor", "action": "create", "description": "Do a thing.", "body": "- do it",
+		"name": "anchor", "action": "create", "description": "Do a thing.", "body": "# Do a thing\n\n## 步骤\n\n1. do it",
 	}))
 	if !res.IsError || !strings.Contains(res.Text, "already exists") {
 		t.Fatalf("creating over an existing skill must be refused, got %q", res.Text)

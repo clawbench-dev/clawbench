@@ -92,6 +92,18 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 		conn.ClearCompactionState()
 	}
 
+	// Output merge runs FIRST, before the event-type switch: it may rewrite the
+	// tool_call_update's rawOutput into the accumulated body (the adapter sent
+	// the bytes in _meta deltas; the terminal frame only carries an exit code),
+	// and every later stage (OnToolCallUpdate bridge, debouncer, mapping) must
+	// see that rewritten frame. The frame's input was already cached from the
+	// raw wire by ClawBenchACPClient.cacheToolInput BEFORE this function ran —
+	// the merger never touches rawInput, and cacheToolInput keys by
+	// (session, toolCallId), not by anything the merger produces.
+	if deb != nil && deb.mergeOutput.Apply != nil {
+		update = deb.mergeOutput.Apply(deb.sessionID, update)
+	}
+
 	switch {
 	case update.UserMessageChunk != nil:
 		// Mid-turn injection boundary (CodeBuddy `session/steer`).
@@ -279,17 +291,18 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 			MemberName:       toolMember,
 			MemberColor:      frameMemberColor(backendID, conn, toolMeta),
 		})
-		// A tool call is starting — mark it in-flight so the stall watchdog
-		// treats the agent as active while it runs the tool.
+		event := mapACPToolCall(*tc, backendID, conn)
 		if conn != nil {
-			conn.SetToolInFlight(true)
+			// A standalone terminal frame does not start a new in-flight tool.
+			if !event.Tool.Done {
+				conn.SetToolInFlight(true)
+			}
 			conn.RecordTurnOutput()
 		}
 		// Flush any pending debounce batch for this tool ID before the new call.
 		if deb != nil {
 			deb.handleToolCall(*tc)
 		}
-		event := mapACPToolCall(*tc, backendID, conn)
 		send(event)
 
 	case update.ToolCallUpdate != nil:
@@ -348,11 +361,13 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 		// TaskUpdate/TaskList) rather than ACP plan notifications; each terminal
 		// result carries the full task snapshot in _meta.codebuddy.ai/rawResponse.
 		// Bridge those into plan_update so the frontend PlanPanel renders the
-		// checklist. Placed before the debouncer because the debouncer's terminal
-		// path breaks out of the switch, and the bridge only fires for completed
-		// task-tool results (all other updates no-op). Runs on the notification
-		// goroutine, so it may only touch state guarded by a leaf lock:
-		// SetCachedPlanState uses stateMu, never c.mu (see ACPConn.stateMu).
+		// checklist. Placed after mergeOutput (so it can read the finalized
+		// rawOutput of a terminal frame) and before the debouncer because the
+		// debouncer's terminal path breaks out of the switch, and the bridge
+		// only fires for completed task-tool results (all other updates no-op).
+		// Runs on the notification goroutine, so it may only touch state guarded
+		// by a leaf lock: SetCachedPlanState uses stateMu, never c.mu (see
+		// ACPConn.stateMu).
 		if b := acpBehavior(backendID); b != nil && b.OnToolCallUpdate != nil {
 			b.OnToolCallUpdate(conn, ch, *tcu)
 		}
@@ -1206,7 +1221,15 @@ func mapToolCallName(tcu acp.SessionToolCallUpdate, tool *ToolCall, backendID st
 // mapToolCallOutput extracts human-readable output from RawOutput or Content blocks.
 func mapToolCallOutput(tcu acp.SessionToolCallUpdate, tool *ToolCall) {
 	content, _ := tcu.Content.Value()
-	if rawOutput, ok := tcu.RawOutput.Value(); ok {
+	rawOutput, _ := tcu.RawOutput.Value()
+	setACPToolOutput(tool, rawOutput, content)
+}
+
+func setACPToolOutput(tool *ToolCall, rawOutput any, content []acp.ToolCallContent) {
+	if raw, ok := rawOutput.(json.RawMessage); ok {
+		rawOutput = rawJSONValue(raw)
+	}
+	if rawOutput != nil {
 		tool.Output = truncateToolOutput(extractACPToolOutput(rawOutput))
 	} else if len(content) > 0 {
 		tool.Output = truncateToolOutput(extractACPToolOutputFromContent(content))

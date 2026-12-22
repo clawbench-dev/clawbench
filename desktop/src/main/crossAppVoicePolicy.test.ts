@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AUTO_REPEAT_GAP_MS,
+  HOLD_SETTLE_MS,
+  HOTKEY_PRESS_STATE_START,
   TYPING_CHUNK,
+  admitHotkeyPress,
   pillBounds,
   resolveBinding,
   splitForTyping,
@@ -105,6 +109,57 @@ describe('splitForTyping', () => {
     const chunks = splitForTyping(text, 2)
     expect(chunks).toEqual([emoji + emoji, emoji])
     for (const chunk of chunks) expect(Array.from(chunk).join('')).toBe(chunk)
+  })
+})
+
+describe('admitHotkeyPress', () => {
+  /** Feed a raw press stream through the filter; returns how many were acted on. */
+  function accepted(pressesAt: number[]): number[] {
+    let state = HOTKEY_PRESS_STATE_START
+    const out: number[] = []
+    for (const at of pressesAt) {
+      const verdict = admitHotkeyPress(state, at)
+      state = verdict.state
+      if (verdict.accept) out.push(at)
+    }
+    return out
+  }
+
+  it('acts on an ordinary press and on a later one after the take', () => {
+    expect(accepted([0, 3000])).toEqual([0, 3000])
+  })
+
+  it('treats a held key as ONE press, not a burst', () => {
+    // Windows: first repeat after the ~500 ms system repeat delay, then ~30/s
+    // while the key stays down. Every one of those used to toggle the take —
+    // start, stop, start, … — and each start opened a new microphone.
+    const hold = [0]
+    for (let t = 500; t <= 3000; t += 32) hold.push(t)
+    expect(accepted(hold)).toEqual([0])
+  })
+
+  it('ignores the first repeat even when the delay is the longest the OS allows', () => {
+    // The repeat delay is configurable (1000 ms at the top of Windows' range),
+    // so the settle window has to outlast it, not just the repeat cadence.
+    expect(HOLD_SETTLE_MS).toBeGreaterThan(1000)
+    expect(accepted([0, 1000])).toEqual([0])
+    // …and its repeat stream stays ignored too.
+    expect(accepted([0, 1000, 1032, 1064])).toEqual([0])
+  })
+
+  it('recognises a repeat by its cadence even after the settle window', () => {
+    const hold = [0]
+    for (let t = 500; t <= 5000; t += 30) hold.push(t)
+    expect(accepted(hold)).toEqual([0])
+    // A fresh press after the key came up still works.
+    expect(accepted([...hold, 6500])).toEqual([0, 6500])
+  })
+
+  it('refuses a second press that lands inside the settle window', () => {
+    // Deliberate limitation: the OS gives no release event, so two taps closer
+    // together than a repeat delay cannot be told from one held key.
+    expect(accepted([0, 400])).toEqual([0])
+    expect(HOLD_SETTLE_MS).toBeGreaterThan(AUTO_REPEAT_GAP_MS)
   })
 })
 

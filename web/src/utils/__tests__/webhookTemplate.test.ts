@@ -11,6 +11,7 @@ import {
 const values: WebhookTemplateValues = {
   title: '会话已完成',
   body: '第一行\n第二行',
+  sms_summary: '测试通过 & 待发布',
   project_name: 'my-app',
   project_path: '/home/me/my-app',
 }
@@ -22,6 +23,12 @@ describe('webhookTemplate', () => {
     expect(defaultWebhookTemplate('text')).toBe('{{title}}\n\n{{body}}')
     // Unknown format falls back to JSON, same as the server.
     expect(defaultWebhookTemplate('xml')).toBe('{"title":"{{title}}","body":"{{body}}"}')
+  })
+
+  it('escapes SMS summaries like any other placeholder', () => {
+    const text = renderWebhookTemplate('{{ sms_summary }}', values, 'text')
+    expect(text).toBe(values.sms_summary)
+    expect(renderWebhookURL('/?s={{sms_summary}}', values)).toContain('+%26+')
   })
 
   it('maps formats to content types', () => {

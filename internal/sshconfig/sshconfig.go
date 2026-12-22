@@ -48,37 +48,15 @@ func Path() string {
 // comment, values may be quoted, and `Host` starts a block. A block may list
 // several aliases; each becomes its own Entry. The bare `Host *` wildcard block
 // only sets defaults for other hosts and is not an address on its own, so it
-// is skipped (its defaults are still applied to the blocks that DO name a host).
+// is skipped — but its values (User / Port / IdentityFile) ARE applied as
+// fallbacks to the blocks that DO name a host, which is how real
+// ~/.ssh/config files almost always configure the user.
 func Parse(r io.Reader) ([]Entry, error) {
-	var out []Entry
-	var cur []Entry // the entries of the block being read
-	curDefaults := Entry{} // values seen inside the current block
-
-	flush := func() {
-		for i := range cur {
-			// Fill in what the block left out from its own defaults.
-			if cur[i].HostName == "" {
-				cur[i].HostName = cur[i].Host
-			}
-			if cur[i].Port == 0 {
-				cur[i].Port = 22
-			}
-			if cur[i].User == "" {
-				cur[i].User = curDefaults.User
-			}
-			if cur[i].IdentityFile == "" {
-				cur[i].IdentityFile = curDefaults.IdentityFile
-			}
-			out = append(out, cur[i])
-		}
-		cur = nil
-		curDefaults = Entry{}
-	}
-
+	p := &parser{}
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := strings.TrimSpace(stripComment(strings.TrimSpace(sc.Text())))
+		if line == "" {
 			continue
 		}
 		// Key and value are separated by whitespace OR `=` (OpenSSH allows both).
@@ -86,49 +64,169 @@ func Parse(r io.Reader) ([]Entry, error) {
 		if !ok {
 			continue
 		}
-		switch strings.ToLower(key) {
-		case "host":
-			flush()
-			for _, alias := range strings.Fields(value) {
-				// `Host *` / `Host *.example.com` are patterns, not addresses.
-				if strings.ContainsAny(alias, "*?!") {
-					continue
-				}
-				cur = append(cur, Entry{Host: alias, Port: 22})
-			}
-		case "hostname":
-			curDefaults.HostName = value
-			for i := range cur {
-				cur[i].HostName = value
-			}
-		case "port":
-			if p, err := strconv.Atoi(value); err == nil && p > 0 && p < 65536 {
-				curDefaults.Port = p
-				for i := range cur {
-					cur[i].Port = p
-				}
-			}
-		case "user":
-			curDefaults.User = value
-			for i := range cur {
-				cur[i].User = value
-			}
-		case "identityfile":
-			curDefaults.IdentityFile = value
-			for i := range cur {
-				cur[i].IdentityFile = value
-			}
-		default:
-			// Ignored on purpose: ProxyJump / ProxyCommand / LocalForward /
-			// RemoteForward / ForwardAgent ... — see the package comment.
-		}
+		p.apply(strings.ToLower(key), value)
 	}
-	flush()
-
+	p.flush()
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return p.out, nil
+}
+
+// parser is the block-at-a-time state machine behind Parse. Split out (and
+// into one method per directive) so the per-key rules stay readable.
+type parser struct {
+	out         []Entry
+	cur         []Entry // the entries of the block being read
+	curDefaults Entry   // values seen inside the current block
+	wildcard    Entry   // defaults from a `Host *` / pattern block
+	inWildcard  bool
+}
+
+// apply handles one directive line of the block currently being read.
+func (p *parser) apply(key, value string) {
+	switch key {
+	case "host":
+		p.flush()
+		p.startHostBlock(value)
+	case "hostname":
+		p.setField(value, func(e *Entry) *string { return &e.HostName })
+	case "port":
+		if n, err := strconv.Atoi(value); err == nil && n > 0 && n < 65536 {
+			p.setPort(n)
+		}
+	case "user":
+		p.setField(value, func(e *Entry) *string { return &e.User })
+	case "identityfile":
+		p.setField(value, func(e *Entry) *string { return &e.IdentityFile })
+	default:
+		// Ignored on purpose: ProxyJump / ProxyCommand / LocalForward /
+		// RemoteForward / ForwardAgent ... — see the package comment.
+	}
+}
+
+// startHostBlock begins a new Host block: its named aliases become entries,
+// and a block of only patterns (`Host *`) is remembered as the defaults-only
+// block whose values apply to every named host.
+func (p *parser) startHostBlock(value string) {
+	named := 0
+	for _, alias := range strings.Fields(value) {
+		// `Host *` / `Host *.example.com` are patterns, not addresses.
+		if strings.ContainsAny(alias, "*?!") {
+			continue
+		}
+		p.cur = append(p.cur, Entry{Host: alias})
+		named++
+	}
+	p.inWildcard = named == 0
+}
+
+// setField assigns one string field on every entry of the current block and
+// remembers it as the block's default.
+func (p *parser) setField(value string, field func(*Entry) *string) {
+	*field(&p.curDefaults) = value
+	for i := range p.cur {
+		*field(&p.cur[i]) = value
+	}
+}
+
+// setPort is setField for the numeric Port field.
+func (p *parser) setPort(port int) {
+	p.curDefaults.Port = port
+	for i := range p.cur {
+		p.cur[i].Port = port
+	}
+}
+
+// flush finishes the current block: a wildcard block folds its values into the
+// global defaults; a named block emits entries with the values it left out
+// filled from its own defaults, then the wildcard block, then OpenSSH's
+// built-ins.
+func (p *parser) flush() {
+	if p.inWildcard {
+		p.mergeWildcardDefaults()
+	} else {
+		p.emit()
+	}
+	p.cur = nil
+	p.curDefaults = Entry{}
+	p.inWildcard = false
+}
+
+// mergeWildcardDefaults folds a `Host *` block into the global defaults. The
+// first value seen wins (OpenSSH's rule).
+func (p *parser) mergeWildcardDefaults() {
+	if p.wildcard.User == "" {
+		p.wildcard.User = p.curDefaults.User
+	}
+	if p.wildcard.IdentityFile == "" {
+		p.wildcard.IdentityFile = p.curDefaults.IdentityFile
+	}
+	if p.wildcard.Port == 0 {
+		p.wildcard.Port = p.curDefaults.Port
+	}
+}
+
+// emit appends the current block's entries with their inherited values.
+func (p *parser) emit() {
+	for i := range p.cur {
+		p.out = append(p.out, p.resolve(p.cur[i]))
+	}
+}
+
+// resolve fills in what an entry left out: the block's own defaults, then the
+// wildcard block's, then the OpenSSH built-ins.
+func (p *parser) resolve(e Entry) Entry {
+	if e.HostName == "" {
+		e.HostName = e.Host
+	}
+	e.Port = firstNonZero(e.Port, p.curDefaults.Port, p.wildcard.Port, 22)
+	e.User = firstNonEmpty(e.User, p.curDefaults.User, p.wildcard.User)
+	e.IdentityFile = firstNonEmpty(e.IdentityFile, p.curDefaults.IdentityFile, p.wildcard.IdentityFile)
+	return e
+}
+
+func firstNonZero(values ...int) int {
+	for _, v := range values {
+		if v != 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// stripComment drops an OpenSSH trailing comment. A `#` outside quotes starts a
+// comment when it is the first character of the line or follows whitespace —
+// the same rule OpenSSH's own parser applies (`Host c # note` names `c`, and
+// `User bob # note` sets the user to `bob`).
+func stripComment(line string) string {
+	var quote byte
+	for i := range len(line) {
+		c := line[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		if c == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
 }
 
 // splitKV splits a config line into key and value. OpenSSH accepts

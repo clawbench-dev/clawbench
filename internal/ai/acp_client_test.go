@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -563,6 +564,132 @@ func TestClawBenchACPClient_ToolInputCache_SkipsOversizedInput(t *testing.T) {
 
 // The cache is reset per turn: a new RegisterSession drops entries from the
 // previous turn so a long-lived connection does not accumulate them.
+// Two sessions on one pooled connection share a backend merger but must keep
+// per-session merge state: a delta arriving under session B with the same
+// toolCallId must not be merged into session A's result.
+func TestClawBenchACPClient_ToolOutputMergerIsPerSession(t *testing.T) {
+	restore := LookupACPBehaviorFn
+	t.Cleanup(func() { LookupACPBehaviorFn = restore })
+	LookupACPBehaviorFn = func(backend string) *ACPBehavior {
+		if backend != "fake-merge" {
+			return nil
+		}
+		// Mimic codex: accumulate _meta.terminal_output_delta per toolCallId,
+		// but (to expose the cross-session window) keyed by the session id the
+		// frame was routed under.
+		return &ACPBehavior{NewSessionToolOutputMerger: func() SessionToolOutputMerger {
+			states := map[string]map[string]string{}
+			return SessionToolOutputMerger{
+				Apply: func(sessionID string, update acp.SessionUpdate) acp.SessionUpdate {
+					if update.ToolCallUpdate == nil {
+						return update
+					}
+					st := states[sessionID]
+					if st == nil {
+						st = map[string]string{}
+						states[sessionID] = st
+					}
+					id := string(update.ToolCallUpdate.ToolCallId)
+					if meta, ok := update.ToolCallUpdate.Meta.Value(); ok {
+						var chunk struct {
+							Data string `json:"data"`
+						}
+						if raw, ok := meta["terminal_output_delta"]; ok && rawJSONValue(raw) != nil {
+							_ = json.Unmarshal(raw, &chunk)
+							st[id] += chunk.Data
+						}
+					}
+					status, _ := update.ToolCallUpdate.Status.Value()
+					if status == acp.ToolCallStatusCompleted && st[id] != "" {
+						tc := *update.ToolCallUpdate
+						tc.RawOutput = acptest.PatchRaw(st[id])
+						update.ToolCallUpdate = &tc
+						delete(st, id)
+					}
+					return update
+				},
+				StartTurn: func(sessionID string) { delete(states, sessionID) },
+			}
+		}}
+	}
+
+	c := NewClawBenchACPClient()
+	c.connRef = NewACPConnForTest(&model.Agent{ID: "merge-agent", Backend: "fake-merge"}, "cb-merge")
+	sessA := make(chan StreamEvent, 16)
+	sessB := make(chan StreamEvent, 16)
+	c.mu.Lock()
+	c.sessionRoutes["sess-a"] = sessA
+	c.sessionRoutes["sess-b"] = sessB
+	c.debouncers["sess-a"] = newToolCallDebouncerForSession("sess-a", sessA, c.connRef)
+	c.debouncers["sess-b"] = newToolCallDebouncerForSession("sess-b", sessB, c.connRef)
+	c.mu.Unlock()
+
+	send := func(sid string, u acp.SessionUpdate) {
+		require.NoError(t, c.SessionUpdate(context.Background(), acp.SessionNotification{
+			SessionId: acp.SessionId(sid), Update: u,
+		}))
+	}
+	delta := func(data string) acp.SessionUpdate {
+		return acp.SessionUpdate{ToolCallUpdate: &acp.SessionToolCallUpdate{
+			ToolCallId: "same-id",
+			Meta:       acptest.PatchMeta(map[string]any{"terminal_output_delta": map[string]any{"data": data}}),
+		}}
+	}
+	end := func() acp.SessionUpdate {
+		return acp.SessionUpdate{ToolCallUpdate: &acp.SessionToolCallUpdate{
+			ToolCallId: "same-id",
+			Status:     acptest.Patch(acp.ToolCallStatusCompleted),
+		}}
+	}
+	// Interleave identical toolCallIds across two sessions.
+	send("sess-a", delta("alpha-"))
+	send("sess-b", delta("beta-"))
+	send("sess-a", delta("end"))
+	send("sess-b", delta("end"))
+	send("sess-a", end())
+	send("sess-b", end())
+
+	outputOf := func(ch chan StreamEvent) string {
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case ev := <-ch:
+				if ev.Tool != nil && ev.Tool.Done {
+					return ev.Tool.Output
+				}
+			case <-deadline:
+				t.Fatal("no terminal tool event")
+				return ""
+			}
+		}
+	}
+	assert.Equal(t, "alpha-end", outputOf(sessA))
+	assert.Equal(t, "beta-end", outputOf(sessB))
+}
+
+// A session-scoped debouncer keys its pending map by (session, toolCallId),
+// so a same-id update routed to another session's debouncer does not merge
+// into this one's pending event.
+func TestToolCallDebouncerSessionScopedPendingKeys(t *testing.T) {
+	conn := NewACPConnForTest(&model.Agent{ID: "deb-sess", Backend: "acp-stdio"}, "cb-deb")
+	da := newToolCallDebouncerForSession("sess-a", make(chan StreamEvent, 8), conn)
+	db := newToolCallDebouncerForSession("sess-b", make(chan StreamEvent, 8), conn)
+	da.handleToolCallUpdate(makeToolCallUpdate("same-id", false))
+	db.handleToolCallUpdate(makeToolCallUpdate("same-id", false))
+	da.mu.Lock()
+	_, okA := da.pending["sess-a\x00same-id"]
+	_, bare := da.pending["same-id"]
+	da.mu.Unlock()
+	require.True(t, okA)
+	require.False(t, bare)
+	db.mu.Lock()
+	_, okB := db.pending["sess-b\x00same-id"]
+	db.mu.Unlock()
+	require.True(t, okB)
+	da.flushAll()
+	db.flushAll()
+}
+
 func TestClawBenchACPClient_ToolInputCache_ResetOnNewTurn(t *testing.T) {
 	c := NewClawBenchACPClient()
 	ch := make(chan StreamEvent, 10)

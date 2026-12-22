@@ -30,18 +30,22 @@ const EventScanCommand = "lan_scan_command"
 // 后台、网络抖动、结果回传都要时间。到点就报超时，不留悬着的等待。
 const ClientTimeout = 30 * time.Second
 
-// 交给模型/界面的错误文本。每一句都要说清「现在是什么状态、下一步做什么」，
+// 交给模型/界面的错误值。每一句都要说清「现在是什么状态、下一步做什么」，
 // 不能只给一句「失败」——模型拿不到原因就只能瞎重试。
+//
+// 这里的文本是英文（与包内其它 error 一样，本身不直接展示）；界面文案由
+// handler 按错误值映射到 i18n 键（LanScanNoClient / LanScanTimeout /
+// LanScanShuttingDown / LanScanInProgress），随请求语言走。
 var (
 	// ErrNoClient 一台在线的客户端都没有（或者只有安卓后台通知那种连接）。
-	ErrNoClient = errors.New("没有在线的客户端。请让用户在桌面客户端或安卓客户端里打开 ClawBench 后再试")
-	// ErrTimeout 等客户端交回结果超时。扫描是只读动作，重试无害，所以文案
-	// 可以直接让调用方再试一次。
-	ErrTimeout = errors.New("等待客户端扫描超时。可以再试一次，或改在客户端界面上直接扫")
+	ErrNoClient = errors.New("no client is connected")
+	// ErrTimeout 等客户端交回结果超时。扫描是只读动作，重试无害，所以可以直接
+	// 让调用方再试一次。
+	ErrTimeout = errors.New("timed out waiting for the client to finish scanning")
 	// ErrShuttingDown 服务端正在退出。
-	ErrShuttingDown = errors.New("服务端正在退出，操作已取消")
+	ErrShuttingDown = errors.New("the server is shutting down; the action was cancelled")
 	// ErrUnknownID 结果交回来时这次扫描已经不在等待中（超时、已交回、重启）。
-	ErrUnknownID = errors.New("这次局域网扫描请求不存在或已过期")
+	ErrUnknownID = errors.New("unknown or expired scan request")
 )
 
 // Command 是推给客户端的一次扫描请求。字段名是前后端约定。
@@ -219,7 +223,7 @@ func (b *Broker) Request(ctx context.Context, cidr string) (Result, error) {
 			continue
 		}
 		if b.publish(clientID, Command{ID: id, CIDR: cidr}) {
-			slog.Info("lanscan: 等客户端代扫", "id", id, "cidr", cidr, "client_id", clientID)
+			slog.Info("lanscan: waiting for client scan", "id", id, "cidr", cidr, "client_id", clientID)
 			sent = true
 			break
 		}
@@ -239,12 +243,12 @@ func (b *Broker) Request(ctx context.Context, cidr string) (Result, error) {
 		if !res.OK {
 			msg := res.Error
 			if msg == "" {
-				msg = "客户端没能完成扫描"
+				msg = "the client could not complete the scan"
 			}
 			return Result{}, errors.New(msg)
 		}
 		if res.Result == nil {
-			return Result{}, errors.New("客户端交回的扫描结果为空")
+			return Result{}, errors.New("the client returned an empty scan result")
 		}
 		return *res.Result, nil
 	case <-timer.C:

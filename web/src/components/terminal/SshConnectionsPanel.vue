@@ -1,9 +1,8 @@
 <template>
-  <!-- SSH 连接：保存过的 SSH 目标（安装实例全局，换项目也在）。
-       管理动作都在这页：新建 / 编辑 / 测试 / 删除 / 从 ~/.ssh/config 导入。
-       日常使用在终端面板的「SSH 连接…」对话框里挑一条。 -->
-  <div class="sshconn-page">
-    <p class="sshconn-hint">{{ t('settings.items.sshConnDesc') }}</p>
+  <!-- SSH 连接管理：列表 + 新建 / 编辑 / 测试 / 删除 / 导入。
+       一处组件两处用 —— 终端面板的「SSH 连接管理」抽屉（主入口），以及设置 › 终端 里的一节。
+       保存过的 SSH 目标是安装实例全局的（换项目也都在）。 -->
+  <div class="sshconn-panel">
 
     <div class="sshconn-toolbar">
       <button
@@ -81,6 +80,21 @@
         </div>
         <div v-if="testResult[c.id]" class="sshconn-row-result" :class="{ 'sshconn-row-result--err': !testResult[c.id].ok }">
           {{ testResult[c.id].message }}
+          <!-- Host-key mismatch: show both fingerprints and let the user accept
+               the new one (the same confirmation the terminal dialog offers). -->
+          <template v-if="testResult[c.id].hostKeyMismatch">
+            <div class="sshconn-row-fp">{{ t('settings.items.sshConnHostKeyRecorded') }}: <code>{{ testResult[c.id].hostKeyMismatch!.recorded }}</code></div>
+            <div class="sshconn-row-fp">{{ t('settings.items.sshConnHostKeySeen') }}: <code>{{ testResult[c.id].hostKeyMismatch!.seen }}</code></div>
+            <button
+              type="button"
+              class="sshconn-btn sshconn-btn--danger"
+              data-action="sshconn-trust-host-key"
+              :disabled="trustingId === c.id"
+              @click="trustNewHostKey(c)"
+            >
+              {{ t('terminal.sshHostKeyAccept') }}
+            </button>
+          </template>
         </div>
       </li>
     </ul>
@@ -132,6 +146,28 @@
           <label class="form-label" for="sshconn-identity-file">{{ t('settings.items.sshConnIdentityFile') }}</label>
           <input id="sshconn-identity-file" v-model.trim="draft.identityFile" class="form-input" data-role="identity-file" :placeholder="t('settings.items.sshConnIdentityFilePlaceholder')" :disabled="saving" />
         </div>
+
+        <!-- 出口：经哪台设备拨（P3）。空 = 服务端直连。
+             选了设备就必须再选它上面登记过的服务 —— 设备只拨已登记的端点。 -->
+        <div class="form-group">
+          <label class="form-label" for="sshconn-via">{{ t('settings.items.sshConnVia') }}</label>
+          <select id="sshconn-via" v-model="draft.via" class="form-input" data-role="via" :disabled="saving">
+            <option value="">{{ t('settings.items.sshConnViaNone') }}</option>
+            <option v-for="d in devices" :key="d.id" :value="d.id">
+              {{ d.name }}{{ d.online ? '' : ' — ' + t('settings.items.sshConnViaOffline') }}
+            </option>
+          </select>
+          <div class="sshconn-form-hint">{{ t('settings.items.sshConnViaHint') }}</div>
+        </div>
+        <div v-if="draft.via" class="form-group">
+          <label class="form-label" for="sshconn-via-service">{{ t('settings.items.sshConnViaService') }}</label>
+          <select id="sshconn-via-service" v-model="draft.viaServiceId" class="form-input" data-role="via-service" :disabled="saving">
+            <option value="">{{ t('settings.items.sshConnViaServiceNone') }}</option>
+            <option v-for="s in viaServices" :key="s.id" :value="s.id">
+              {{ s.name }} ({{ s.host }}:{{ s.port }})
+            </option>
+          </select>
+        </div>
         <div v-if="formError" class="guest-form-error form-error" role="alert" data-role="form-error">{{ formError }}</div>
       </div>
 
@@ -178,10 +214,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
@@ -199,6 +236,8 @@ interface Connection {
   has_secret: boolean
   identity_file?: string
   host_key?: string
+  via?: string
+  via_service_id?: string
   last_connected_at?: string
   created_at?: string
 }
@@ -213,6 +252,12 @@ interface ImportItem {
 
 const { t } = useI18n()
 const toast = useToast()
+const dialog = useDialog()
+
+const emit = defineEmits<{
+  /** The list changed (create / edit / delete / import) — the host may re-read it. */
+  changed: [items: Connection[]]
+}>()
 
 const connections = ref<Connection[]>([])
 const loading = ref(true)
@@ -231,10 +276,34 @@ const draft = reactive({
   password: '',
   privateKey: '',
   identityFile: '',
+  via: '',
+  viaServiceId: '',
 })
 
+interface DeviceItem {
+  id: string
+  name: string
+  online: boolean
+}
+interface ServiceItem {
+  id: string
+  name: string
+  host: string
+  port: number
+  enabled: boolean
+}
+
+const devices = ref<DeviceItem[]>([])
+const viaServices = ref<ServiceItem[]>([])
+
 const testingId = ref<string | null>(null)
-const testResult = reactive<Record<string, { ok: boolean; message: string }>>({})
+const deletingId = ref<string | null>(null)
+const testResult = reactive<Record<string, {
+  ok: boolean
+  message: string
+  hostKeyMismatch?: { seen: string; recorded: string }
+}>>({})
+const trustingId = ref<string | null>(null)
 
 const importOpen = ref(false)
 const importBusy = ref(false)
@@ -251,19 +320,60 @@ async function load() {
   try {
     const res = await apiGet<{ items: Connection[] }>('/api/ssh-connections')
     connections.value = res.items ?? []
+    emit('changed', connections.value)
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : String(e)
-    appLog.w('SshConnectionsSetting', 'load failed', e)
+    appLog.w('SshConnectionsPanel', 'load failed', e)
   } finally {
     loading.value = false
   }
 }
 
+// The device list for the "exit" picker. A failure is not fatal: the field
+// simply stays on "direct" (a connection with no exit keeps working).
+async function loadDevices() {
+  try {
+    const res = await apiGet<{ devices: DeviceItem[] }>('/api/connections/devices')
+    devices.value = res.devices ?? []
+  } catch (e) {
+    appLog.w('SshConnectionsPanel', 'loading devices failed', e)
+    devices.value = []
+  }
+}
+
+// The services registered on the picked device (in this project).
+async function loadViaServices(deviceId: string) {
+  if (!deviceId) {
+    viaServices.value = []
+    return
+  }
+  try {
+    const res = await apiGet<{ services: ServiceItem[] }>(
+      `/api/connections/services?device_id=${encodeURIComponent(deviceId)}`,
+    )
+    viaServices.value = (res.services ?? []).filter((sv) => sv.enabled)
+  } catch (e) {
+    appLog.w('SshConnectionsPanel', 'loading services failed', e)
+    viaServices.value = []
+  }
+}
+
+watch(() => draft.via, (via) => {
+  // Switching the exit invalidates the picked service (it belongs to the old
+  // device), so clear it and reload the list for the new one.
+  draft.viaServiceId = ''
+  void loadViaServices(via)
+})
+
 function openCreate() {
   editing.value = null
-  Object.assign(draft, { name: '', host: '', port: 22, username: '', auth: 'password', password: '', privateKey: '', identityFile: '' })
+  Object.assign(draft, {
+    name: '', host: '', port: 22, username: '', auth: 'password',
+    password: '', privateKey: '', identityFile: '', via: '', viaServiceId: '',
+  })
   formError.value = ''
   editorOpen.value = true
+  void loadDevices()
 }
 
 function openEdit(c: Connection) {
@@ -271,9 +381,11 @@ function openEdit(c: Connection) {
   Object.assign(draft, {
     name: c.name, host: c.host, port: c.port, username: c.username, auth: c.auth,
     password: '', privateKey: '', identityFile: c.identity_file ?? '',
+    via: c.via ?? '', viaServiceId: c.via_service_id ?? '',
   })
   formError.value = ''
   editorOpen.value = true
+  void loadDevices()
 }
 
 function closeEditor() {
@@ -287,6 +399,9 @@ function validateDraft(): string {
   const port = Number(draft.port)
   if (!Number.isFinite(port) || port < 1 || port > 65535) return t('settings.items.sshConnErrPort')
   if (!draft.username) return t('settings.items.sshConnErrUser')
+  // An exit needs its registered service: the device only dials registered
+  // endpoints, never a raw host:port.
+  if (draft.via && !draft.viaServiceId) return t('settings.items.sshConnErrViaService')
   if (!editing.value || editing.value.has_secret === false) {
     // A new connection needs somewhere to get a credential from.
     const cred = draft.auth === 'key' ? draft.privateKey.trim() : draft.password
@@ -314,6 +429,8 @@ async function save() {
       username: draft.username,
       auth: draft.auth,
       identity_file: draft.identityFile.trim(),
+      via: draft.via,
+      via_service_id: draft.via ? draft.viaServiceId : '',
     }
     if (draft.auth === 'key') {
       if (draft.privateKey.trim()) body.private_key = draft.privateKey
@@ -336,23 +453,30 @@ async function save() {
 }
 
 async function removeConnection(c: Connection) {
+  if (deletingId.value) return
   const ok = await confirmDelete(c)
   if (!ok) return
+  deletingId.value = c.id
   try {
     await apiDelete(`/api/ssh-connections/${c.id}`)
     await load()
     toast.show(t('settings.items.sshConnDeleted'), { icon: 'info', type: 'info' })
   } catch (e) {
     toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error' })
+  } finally {
+    deletingId.value = null
   }
 }
 
-// A tiny inline confirmation: the shared confirm dialog lives in the handler,
-// but for a list row an `ask`-free native confirm is enough here. It matches
-// the pattern used by the settings lists.
+// The shared confirm dialog (never window.confirm: it is not mobile friendly,
+// and docs/spec/client/frontend-architecture.md says so).
 function confirmDelete(c: Connection): Promise<boolean> {
-  if (typeof window === 'undefined') return Promise.resolve(false)
-  return Promise.resolve(window.confirm(t('settings.items.sshConnDeleteConfirm', { name: c.name })))
+  return dialog.confirm(t('settings.items.sshConnDeleteConfirm', { name: c.name }), {
+    title: t('settings.items.sshConnDeleteConfirmTitle'),
+    confirmText: t('common.delete'),
+    cancelText: t('common.cancel'),
+    dangerous: true,
+  })
 }
 
 async function testConnection(c: Connection) {
@@ -360,11 +484,22 @@ async function testConnection(c: Connection) {
   testingId.value = c.id
   try {
     // The server has its own endpoint that dials + authenticates and closes.
-    const res = await apiPost<{ ok: boolean; errcode?: string; error?: string; seen_host_key?: string }>(
+    const res = await apiPost<{ ok: boolean; errcode?: string; error?: string; seen_host_key?: string; recorded_host_key?: string }>(
       `/api/ssh-connections/${c.id}/test`, {},
     )
     if (res.ok) {
       testResult[c.id] = { ok: true, message: t('settings.items.sshConnTestOk') }
+    } else if (res.errcode === 'ssh_host_key_changed') {
+      // The server reports both fingerprints so the user can decide; the row
+      // then offers the "accept" button (POST .../trust-new-host-key).
+      testResult[c.id] = {
+        ok: false,
+        message: t('terminal.sshHostKeyChanged'),
+        hostKeyMismatch: {
+          seen: res.seen_host_key || '',
+          recorded: res.recorded_host_key || '',
+        },
+      }
     } else {
       testResult[c.id] = { ok: false, message: testMessage(res.errcode, res.error) }
     }
@@ -372,6 +507,25 @@ async function testConnection(c: Connection) {
     testResult[c.id] = { ok: false, message: e instanceof Error ? e.message : String(e) }
   } finally {
     testingId.value = null
+  }
+}
+
+// Accept the fingerprint the server presents now (the "确认无误" branch).
+// The request carries the fingerprint the user saw, so a stale confirmation
+// cannot overwrite a fingerprint recorded meanwhile.
+async function trustNewHostKey(c: Connection) {
+  if (trustingId.value) return
+  const mismatch = testResult[c.id]?.hostKeyMismatch
+  if (!mismatch?.seen) return
+  trustingId.value = c.id
+  try {
+    await apiPost(`/api/ssh-connections/${c.id}/trust-new-host-key`, { fingerprint: mismatch.seen })
+    await load()
+    testResult[c.id] = { ok: true, message: t('settings.items.sshConnHostKeyTrusted') }
+  } catch (e) {
+    testResult[c.id] = { ok: false, message: e instanceof Error ? e.message : String(e) }
+  } finally {
+    trustingId.value = null
   }
 }
 
@@ -410,6 +564,7 @@ function closeImport() {
 }
 
 async function confirmImport() {
+  if (importBusy.value) return
   const items = importItems.value.filter((_, i) => importPick.value[i])
   if (items.length === 0) return
   importBusy.value = true
@@ -429,14 +584,14 @@ onMounted(load)
 </script>
 
 <style scoped>
-.sshconn-page {
+.sshconn-panel {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  /* Card-body root inset: the settings card body components must keep their
-     content off the card edge by 16dp (settingsCardInset.css.test.ts). This
-     page draws its own card, so it carries the inset itself. */
-  padding: 0 var(--space-7);
+  /* Card-body / drawer inset: 16dp on the sides (settingsCardInset.css.test.ts
+     requires --space-7 for every cardBody root; the drawer body has no padding
+     of its own either). */
+  padding: var(--space-4) var(--space-7);
 }
 
 .sshconn-hint {

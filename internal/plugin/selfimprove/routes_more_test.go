@@ -30,7 +30,17 @@ import (
 // 再查表。Windows 上 NormalizeProjectPath 会把 "/proj/one" 变成 `C:\proj\one`
 // （filepath.Abs），拿字面量当种子就永远查不到那个 id —— 于是所有按项目
 // 过滤的接口在 Windows 上都答 400/404。两边用同一个函数算，平台差异就没了。
-func testProjectPath() string { return model.NormalizeProjectPath("/proj/one") }
+func testProjectPath() string {
+	if seededProjectPath != "" {
+		return seededProjectPath
+	}
+	return model.NormalizeProjectPath("/proj/one")
+}
+
+// seededProjectPath is the temp directory useTestDB seeds the project with:
+// project-scoped skills now live under <project>/.clawbench/skills, so the
+// project has to be a writable directory.
+var seededProjectPath string
 
 // useTestDB opens a real (temp file) database under the temp data dir and
 // seeds one project, so the handlers that resolve a project from a path or a
@@ -38,6 +48,15 @@ func testProjectPath() string { return model.NormalizeProjectPath("/proj/one") }
 func useTestDB(t *testing.T) {
 	t.Helper()
 	useTempDataDir(t)
+	seededProjectPath = model.NormalizeProjectPath(filepath.Join(model.DataDir, "proj-one"))
+	t.Cleanup(func() { seededProjectPath = "" })
+	// Project-scoped skills live in <project>/.clawbench/skills, so the core
+	// package needs the id → path lookup installed.
+	core.SetProjectPathResolver(func(id int64) (string, bool) {
+		path, ok, err := store.ProjectPathForID(id)
+		return path, ok && err == nil
+	})
+	t.Cleanup(func() { core.SetProjectPathResolver(nil) })
 	restore := store.SnapshotDBForTest()
 	t.Cleanup(restore)
 	t.Cleanup(func() { store.Close() })
@@ -470,46 +489,32 @@ func (emptyPullSource) RecordImprovement(core.SessionImprovement) error      { r
 
 // ── 技能的手工编辑 / 删除 ─────────────────────────────────────
 
-func TestServeSkillAction_EditAndDelete(t *testing.T) {
+func TestServeSkillAction_Delete(t *testing.T) {
 	useTestDB(t)
 	_, err := core.CreateManagedSkill(core.ScopeProject, 1, "dev", "旧简介", "# 开发约定\n\n## 测试\n")
 	require.NoError(t, err)
 
-	// PATCH 改简介
-	req := httptest.NewRequest(http.MethodPatch, "/api/self-improve/skills/dev", bytes.NewBufferString(`{"description":"新简介"}`))
-	req.Header.Set("Content-Type", "application/json")
+	// DELETE 删掉（进回收站）
+	req := httptest.NewRequest(http.MethodDelete, "/api/self-improve/skills/dev", http.NoBody)
 	req = withProjectCookie(req)
 	w := httptest.NewRecorder()
 	ServeSkillAction(w, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	var got core.ManagedSkill
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	assert.Equal(t, "新简介", got.Description)
-
-	// PATCH 改名
-	req = httptest.NewRequest(http.MethodPatch, "/api/self-improve/skills/dev", bytes.NewBufferString(`{"name":"dev2","description":"新简介"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req = withProjectCookie(req)
-	w = httptest.NewRecorder()
-	ServeSkillAction(w, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
-	assert.Equal(t, "dev2", got.Name)
-
-	// DELETE 删掉
-	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/skills/dev2", http.NoBody)
-	req = withProjectCookie(req)
-	w = httptest.NewRecorder()
-	ServeSkillAction(w, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
 	// 再删一次 -> 404
-	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/skills/dev2", http.NoBody)
+	req = httptest.NewRequest(http.MethodDelete, "/api/self-improve/skills/dev", http.NoBody)
 	req = withProjectCookie(req)
 	w = httptest.NewRecorder()
 	ServeSkillAction(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// 技能没有改名/改简介接口了：PATCH 是 405
+	req = httptest.NewRequest(http.MethodPatch, "/api/self-improve/skills/dev", bytes.NewBufferString(`{"description":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
 
 func TestServeSkillAction_BadCases(t *testing.T) {
@@ -530,6 +535,65 @@ func TestServeSkillAction_BadCases(t *testing.T) {
 
 	// 方法不对 -> 405
 	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/skills/dev", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// POST /api/self-improve/skills/{name}/scope moves a skill between scopes.
+func TestServeSkillScope_MovesBetweenScopes(t *testing.T) {
+	useTestDB(t)
+	_, err := core.CreateManagedSkill(core.ScopeProject, 1, "dev", "开发约定", "# 开发约定\n\n## 步骤\n\n1. 跑测试\n")
+	require.NoError(t, err)
+
+	// 升为全局
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/dev/scope", bytes.NewBufferString(`{"scope":"global"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w := httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var got core.ManagedSkill
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, core.ScopeGlobal, got.Scope)
+	assert.Contains(t, got.Path, filepath.Join("self-improve", "skills", "global"))
+
+	// 降为项目
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/dev/scope", bytes.NewBufferString(`{"scope":"project"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, core.ScopeProject, got.Scope)
+	assert.Contains(t, got.Path, filepath.Join(".clawbench", "skills"))
+
+	// 目标作用域有同名技能 -> 409
+	_, err = core.CreateManagedSkill(core.ScopeGlobal, 0, "dev", "全局的那份", "# 全局的那份\n")
+	require.NoError(t, err)
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/dev/scope", bytes.NewBufferString(`{"scope":"global"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusConflict, w.Code)
+
+	// 坏 scope / 不存在的技能 / 非 POST
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/dev/scope", bytes.NewBufferString(`{"scope":"nope"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/nope/scope", bytes.NewBufferString(`{"scope":"global"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/skills/dev/scope", http.NoBody)
 	w = httptest.NewRecorder()
 	ServeSkillAction(w, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
@@ -685,7 +749,6 @@ func TestRegister_GateWhileDisabled(t *testing.T) {
 		{http.MethodPost, "/api/self-improve/sessions/abc/summary"},
 		{http.MethodPatch, "/api/self-improve/memory/m1"},
 		{http.MethodDelete, "/api/self-improve/memory/m1"},
-		{http.MethodPatch, "/api/self-improve/skills/foo"},
 		{http.MethodDelete, "/api/self-improve/skills/foo"},
 		{http.MethodPost, "/api/self-improve/memory/m1/restore"},
 		{http.MethodPost, "/api/self-improve/deleted-skills/foo/restore"},
@@ -999,6 +1062,36 @@ func TestServeMemory_EmptyListsAreArrays(t *testing.T) {
 	w = httptest.NewRecorder()
 	ServeMemory(w, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// 记忆列表带上注入块大小：前端记忆页签据此显示「注入后约 N 字 / ~T tokens」。
+// 数字按真正拼进提示词的那段文本算，与 RenderMemorySection 同源。
+func TestServeMemory_ReportsInjectedSize(t *testing.T) {
+	useTestDB(t)
+	now := time.Now()
+	_, _, err := core.UpsertMemory(core.MemoryEntry{
+		Scope: core.ScopeProject, ProjectID: 1, Kind: core.MemoryPreference,
+		Subject: "沟通偏好", Content: "先给结论，别堆术语。",
+		Sources: []core.MemorySource{{SessionID: "s", MessageID: 1, Quote: "q", At: now}},
+	}, now)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/self-improve/memory?project_id=1", http.NoBody)
+	w := httptest.NewRecorder()
+	ServeMemory(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var body struct {
+		Global       []core.MemoryEntry `json:"global"`
+		Project      []core.MemoryEntry `json:"project"`
+		InjectChars  int                `json:"inject_chars"`
+		InjectTokens int                `json:"inject_tokens"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	want := core.RenderMemorySection(nil, body.Project)
+	assert.Equal(t, len([]rune(want)), body.InjectChars)
+	assert.Greater(t, body.InjectTokens, 0)
+	assert.Contains(t, want, "先给结论")
 }
 
 // POST 写一条记忆：走与夜间整理同一套存储规则，写进去的条目在列表里能查到。

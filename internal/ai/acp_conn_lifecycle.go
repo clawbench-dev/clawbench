@@ -165,11 +165,18 @@ func fileSystemCapabilities(agent *model.Agent) acp.FileSystemCapabilities {
 // this seam the wiring has no non-integration coverage (integration tests are
 // build-tagged and never run in CI).
 func buildInitializeRequest(agent *model.Agent) acp.InitializeRequest {
+	meta := acp.Meta{"jetbrains": json.RawMessage(`{"air":{"version":1,"capabilities":["asyncTasks"]}}`)}
+	if agent != nil {
+		if behavior := acpBehavior(agent.Backend); behavior != nil && behavior.ClientCapabilitiesMeta != nil {
+			for key, value := range behavior.ClientCapabilitiesMeta(agent) {
+				meta[key] = value
+			}
+		}
+	}
 	return acp.InitializeRequest{
 		ProtocolVersion: acp.ProtocolVersionNumber,
 		ClientCapabilities: acp.ClientCapabilities{
-			// The v0.20 SDK keeps _meta as raw JSON per key.
-			Meta:     acp.Meta{"jetbrains": json.RawMessage(`{"air":{"version":1,"capabilities":["asyncTasks"]}}`)},
+			Meta:     meta,
 			Fs:       fileSystemCapabilities(agent),
 			Terminal: advertiseTerminalCapability(agent),
 			// OpenCode asks questions through `elicitation/create` (form mode)

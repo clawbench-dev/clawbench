@@ -20,8 +20,7 @@ const ARTIFACTS_DIR = process.env.E2E_ARTIFACTS_DIR || '/e2e/artifacts';
  * Which specs to run, selected by run.sh via E2E_TIER.
  *
  * `all` is the union, ordered Tier 1 first: the login smoke proves the
- * shell/login path every Tier 2 spec depends on, so a Tier 2 failure with a
- * green Tier 1 is unambiguously a tunnel problem.
+ * shell/login path every Tier 2 spec depends on.
  */
 const TIER = process.env.E2E_TIER || '1';
 const TIER2_SPECS = [
@@ -115,6 +114,9 @@ export const config = {
   }],
   logLevel: process.env.E2E_LOG_LEVEL || 'info',
   bail: 0,
+  // Appium can stall on WebView attachment. Retrying the spec gives it a fresh
+  // Appium session; a second failure still fails the suite.
+  specFileRetries: Number(process.env.E2E_SPEC_FILE_RETRIES || 0),
   waitforTimeout: 30000,
   connectionRetryTimeout: 240000,
   connectionRetryCount: 3,

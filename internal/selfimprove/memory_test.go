@@ -93,7 +93,7 @@ func TestRenderMemorySection_OrderCapAndScopes(t *testing.T) {
 	}
 	project := []MemoryEntry{memEntry(ScopeProject, 2, MemoryFact, "项目事实", "项目一条", base)}
 
-	got := RenderMemorySection(global, project, 1500)
+	got := RenderMemorySection(global, project)
 	assert.Contains(t, got, "## 已确认的记忆（直接遵守）")
 	assert.Contains(t, got, "### 全局")
 	assert.Contains(t, got, "### 本项目")
@@ -104,31 +104,36 @@ func TestRenderMemorySection_OrderCapAndScopes(t *testing.T) {
 	assert.Contains(t, got, "[偏好] 偏好一条")
 }
 
-func TestRenderMemorySection_DropsWholeLinesAtLimit(t *testing.T) {
+// 记忆注入没有字数上限：所有生效条目都进提示词，不按长度丢弃任何一条。
+func TestRenderMemorySection_InjectsEveryLiveEntryWithoutCap(t *testing.T) {
 	base := nowFixture()
-	long := strings.Repeat("长", 60)
+	long := strings.Repeat("长", 600)
 	entries := []MemoryEntry{
 		memEntry(ScopeProject, 2, MemoryPreference, "偏好1", "偏好甲"+long, base),
 		memEntry(ScopeProject, 2, MemoryFact, "事实1", "事实甲"+long, base),
 		memEntry(ScopeProject, 2, MemoryFact, "事实2", "事实乙"+long, base),
 	}
-	// Room for roughly two lines.
-	got := RenderMemorySection(nil, entries, 160)
-	assert.NotEmpty(t, got)
-	for _, line := range strings.Split(got, "\n") {
-		if strings.HasPrefix(line, "- [") {
-			assert.True(t, strings.HasSuffix(line, strings.Repeat("长", 60)), "every kept line is whole")
-		}
-	}
-	assert.Contains(t, got, "偏好甲", "preferences are the last to be dropped")
-	assert.NotContains(t, got, "事实乙", "the weakest fact goes first")
+	got := RenderMemorySection(nil, entries)
+	assert.Contains(t, got, "偏好甲")
+	assert.Contains(t, got, "事实甲")
+	assert.Contains(t, got, "事实乙", "no length cap: even the weakest entry is injected")
 }
 
-func TestRenderMemorySection_PreferenceDroppedWholeLast(t *testing.T) {
+// InjectedMemorySize 与真正拼进提示词的那段文本同源：字符数是它的长度，
+// token 数是按同一估算口径算出来的。
+func TestInjectedMemorySize_MatchesTheInjectedBlock(t *testing.T) {
 	base := nowFixture()
-	entries := []MemoryEntry{memEntry(ScopeProject, 2, MemoryPreference, "p", strings.Repeat("字", 500), base)}
-	got := RenderMemorySection(nil, entries, 50)
-	assert.Empty(t, got, "a single over-long line is dropped whole, never cut in half")
+	global := []MemoryEntry{memEntry(ScopeGlobal, 0, MemoryPreference, "偏好", "偏好一条", base)}
+	project := []MemoryEntry{memEntry(ScopeProject, 2, MemoryFact, "项目事实", "项目一条", base)}
+	section := RenderMemorySection(global, project)
+	chars, tokens := InjectedMemorySize(global, project)
+	assert.Equal(t, len([]rune(section)), chars)
+	assert.Greater(t, tokens, 0)
+
+	// 没有生效条目时块为空，占用就是 0。
+	emptyChars, emptyTokens := InjectedMemorySize(nil, nil)
+	assert.Zero(t, emptyChars)
+	assert.Zero(t, emptyTokens)
 }
 
 func TestRenderMemorySection_SkipsNonLive(t *testing.T) {
@@ -146,7 +151,7 @@ func TestRenderMemorySection_SkipsNonLive(t *testing.T) {
 	pending.Status = MemoryPending
 	live := memEntry(ScopeProject, 2, MemoryFact, "在用的", "该出现", base)
 	live.Status = MemoryApplied
-	got := RenderMemorySection(nil, []MemoryEntry{merged, archived, pending, live}, 1500)
+	got := RenderMemorySection(nil, []MemoryEntry{merged, archived, pending, live})
 	assert.Contains(t, got, "该出现")
 	assert.NotContains(t, got, "不该出现")
 }
@@ -319,7 +324,7 @@ func TestMemoryStore_ThenInjected(t *testing.T) {
 	require.NoError(t, err)
 	g, p := ListLiveMemory(2)
 	assert.Empty(t, g)
-	section := RenderMemorySection(g, p, 1500)
+	section := RenderMemorySection(g, p)
 	assert.Contains(t, section, "20000 是主服务端口")
 }
 

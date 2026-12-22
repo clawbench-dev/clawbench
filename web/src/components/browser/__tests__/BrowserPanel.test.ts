@@ -93,7 +93,6 @@ const i18n = createI18n({
         newTabContinue: 'Continue where you left off',
         seeMore: 'See more',
         tabs: 'Tabs',
-        quickActions: 'Quick actions',
         reload: 'Reload',
         closeAllTabs: 'Close all',
         newTabAction: 'Open new tab',
@@ -191,6 +190,55 @@ afterEach(() => {
 })
 
 describe('BrowserPanel', () => {
+  it('keeps native find results on the active tab and forwards the previous button to ArkWeb', async () => {
+    const browserFind = vi.fn()
+    const host = window as unknown as { ClawBenchHarmony?: unknown }
+    host.ClawBenchHarmony = {
+      browserShow: vi.fn(), browserFind, getHostPlatform: () => 'harmonyos',
+    }
+    const report = (tabId: string) => window.dispatchEvent(new CustomEvent('browser_state', {
+      detail: { tabId, loading: false, findCount: '2/3' },
+    }))
+    try {
+      const wrapper = mountPanel()
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }))
+      await nextTick()
+      const input = wrapper.get('[data-role="browser-find-input"]')
+      await input.setValue('Guest')
+      // The first press for a query starts the search (repeat=false); pressing
+      // again with the same query advances the match (repeat=true), in either
+      // direction.
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', false, false)
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', false, true)
+      await wrapper.get('[data-action="find-prev"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', true, true)
+      // A fresh query starts a new search (repeat=false) before either step.
+      browserFind.mockClear()
+      await input.setValue('Other')
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Other', false, false)
+      await wrapper.get('[data-action="find-prev"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Other', true, true)
+      await input.setValue('Guest')
+      await wrapper.get('[data-action="find-prev"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-1', 'Guest', true, false)
+      report('tab-1')
+      await nextTick()
+      expect(wrapper.get('.browser-find-count').text()).toBe('2 of 3')
+      await wrapper.get('[data-action="new-tab"]').trigger('click')
+      report('tab-1')
+      await nextTick()
+      expect(wrapper.find('.browser-find-count').exists()).toBe(false)
+      await wrapper.get('[data-action="find-next"]').trigger('click')
+      expect(browserFind).toHaveBeenCalledWith('tab-2', 'Guest', false, false)
+    } finally {
+      delete host.ClawBenchHarmony
+    }
+  })
+
   it('renders the toolbar buttons and the address bar', async () => {
     const wrapper = mountPanel()
     await nextTick()
@@ -723,7 +771,7 @@ async function openListViaMenu(wrapper: ReturnType<typeof mountPanel>, kind: 'hi
   await nextTick()
 }
 
-describe('bookmarks (the star on the toolbar)', () => {
+describe('bookmarks (the star in the address box)', () => {
   it('toggles a bookmark for the current page and says so', async () => {
     const wrapper = await mountPanelWithPage('https://mark.test/a')
     const star = wrapper.find('[data-action="toggle-star"]')
@@ -741,11 +789,15 @@ describe('bookmarks (the star on the toolbar)', () => {
     expect(star.classes()).not.toContain('is-on')
   })
 
-  it('is disabled while the tab has no page yet', async () => {
-    const wrapper = mountPanel()
+  it('is inside the address box and absent when the tab has no page', async () => {
+    const emptyWrapper = mountPanel()
     await nextTick()
-    const star = wrapper.find('[data-action="toggle-star"]')
-    expect(star.attributes('disabled')).toBeDefined()
+    expect(emptyWrapper.find('[data-action="toggle-star"]').exists()).toBe(false)
+
+    const pageWrapper = await mountPanelWithPage('https://mark.test/a')
+    const star = pageWrapper.find('[data-action="toggle-star"]')
+    expect(star.exists()).toBe(true)
+    expect(star.element.parentElement?.classList.contains('browser-address-wrap')).toBe(true)
   })
 
   it('lists bookmarks in the shared list dialog, opens one and removes one', async () => {
@@ -926,16 +978,12 @@ describe('the more menu', () => {
     expect(wrapper.find('[data-role="browser-newtab"]').exists()).toBe(true)
   })
 
-  it('exposes quick navigation and bookmark actions in the menu', async () => {
+  it('has no duplicate quick-action buttons in the menu', async () => {
     const wrapper = await mountPanelWithPage()
     await openMenu(wrapper)
-    expect(wrapper.find('[data-action="quick-back"]').exists()).toBe(true)
-    expect(wrapper.find('[data-action="quick-forward"]').exists()).toBe(true)
-    expect(wrapper.find('[data-action="quick-reload"]').exists()).toBe(true)
-    await wrapper.find('[data-action="quick-star"]').trigger('click')
-    await nextTick()
-    expect(useBrowserChrome().bookmarks.value.some((entry) => entry.url === 'https://start.test/')).toBe(true)
-    expect(wrapper.find('[data-role="browser-menu"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="browser-menu-quick"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action^="quick-"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="menu-bookmarks"]').exists()).toBe(true)
   })
 
   it('opens the find bar from the menu', async () => {
@@ -1027,7 +1075,8 @@ describe('search tabs', () => {
     await wrapper.find('[data-action="new-tab"]').trigger('click')
     await nextTick()
     await navigateViaAddress(wrapper, 'https://beta.test/')
-    await wrapper.find('[data-action="tab-search"]').trigger('click')
+    await wrapper.find('[data-action="menu"]').trigger('click')
+    await wrapper.find('[data-action="menu-tab-search"]').trigger('click')
     await nextTick()
     const box = wrapper.find('[data-role="browser-tab-search-input"]')
     expect(box.exists()).toBe(true)

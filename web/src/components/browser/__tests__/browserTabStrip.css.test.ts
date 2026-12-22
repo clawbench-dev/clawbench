@@ -57,6 +57,21 @@ describe('the browser header row', () => {
     expect(css).not.toMatch(/\.col-left--chrome/)
   })
 
+  it('keeps the new-tab button fixed at the right of the scrolling strip', () => {
+    const header = panel.slice(panel.indexOf('class="browser-header"'), panel.indexOf('<!-- 工具条：'))
+    expect(header).toMatch(/class="browser-tabs"[\s\S]*<\/div>\s*<button[\s\S]*data-action="new-tab"/)
+    expect(panel).not.toMatch(/data-action="tab-search"/)
+    expect(panel).toContain('data-action="menu-tab-search"')
+  })
+
+  it('places the bookmark star in the address box only when an address is present', () => {
+    const address = panel.slice(panel.indexOf('class="browser-address-wrap"'), panel.indexOf('<!-- AI 只在真的在操作时才露面'))
+    expect(address).toMatch(/v-if="address && activeTab\(\)\?\.url"[\s\S]*data-action="toggle-star"/)
+    expect(panel).not.toMatch(/data-action="toggle-star"[\s\S]{0,120}browser-toolbar/)
+    const input = ruleBody(styleBlock(panel), '.browser-address')
+    expect(input).toMatch(/padding: 0 calc\(58 \* var\(--dp\)\)/)
+  })
+
   it('lets the tab strip take the room the glyph leaves', () => {
     const header = ruleBody(styleBlock(panel), '.browser-header')
     expect(header, '.browser-header rule must exist').not.toBeNull()
@@ -211,6 +226,16 @@ describe('the browser claim follows the page that made it', () => {
     // 重连上来就无条件 claim，会把对方的认领抢走、对方收到「已被接管」。
     // 被接管时本地 claimed 会变 false，所以它就是「我还算不算数」那个判断。
     expect(panel).toMatch(/function onReconnectClaim\(\): void \{\s*if \(!claimed\.value\) return\s*void claimBrowser\(\)/)
+  })
+
+  it('android claims only while the native browser page is alive', () => {
+    // 安卓上没有浏览器面板：认领由 installAndroidBrowserChannel 装。判据只能是
+    // 原生浏览器页面（BrowserActivity）还活着——早先是「通道一装上就认领」，
+    // App 启动时浏览器页根本没开，这台手机却已在服务端名单里，AI 选中它之后
+    // 每条命令都回 notReady，用户不把浏览器页呼到前台就操作不了。
+    expect(panelSrc).toContain('isBrowserPageOpen')
+    expect(panelSrc).toContain("window.addEventListener('browser_page_state', syncClaim)")
+    expect(panelSrc).toMatch(/const syncClaim = \(\): void => \{[\s\S]{0,160}pageOpen\(\)/)
   })
 })
 

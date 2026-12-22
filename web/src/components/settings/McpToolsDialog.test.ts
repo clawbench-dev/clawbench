@@ -58,6 +58,7 @@ const i18n = createI18n({
             search: 'Search',
             task: 'Tasks',
             agent: 'Agents',
+            skill: 'Skills & memory',
             config: 'Config',
             proxy: 'Port mapping',
             browser: 'Browser automation',
@@ -392,7 +393,7 @@ describe('the group order stays in step with the backend', () => {
       }
       const block = src.match(/mcpToolGroup: \{([^}]*)\}/)
       expect(block, `mcpToolGroup block in ${locale}`).not.toBeNull()
-      for (const key of ['search', 'task', 'agent', 'config', 'proxy', 'browser', 'other']) {
+      for (const key of ['search', 'task', 'agent', 'skill', 'config', 'proxy', 'browser', 'other']) {
         expect(block![1], `${locale} mcpToolGroup.${key}`).toMatch(new RegExp(`\\b${key}:`))
       }
     }

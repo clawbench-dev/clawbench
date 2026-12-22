@@ -152,6 +152,12 @@ type Env struct {
 	SessionID string
 	// AgentID 是这次回合的智能体 id，和 SessionID 一起作为调用方身份传下去。
 	AgentID string
+	// Confirm 是「改动前先问用户」的通道。nil 表示这次运行没有可问的用户
+	// （自我提升的自动整理就是这种），工具直接执行；非 nil 时，会改用户数据
+	// 的工具（skill_write / memory_write）必须先拿到用户同意才动手。
+	//
+	// 实现是 *confirm.Broker；这里只收接口，tools 包保持叶子依赖。
+	Confirm Confirmer
 	// OnUpdate, when set, receives the output captured SO FAR while the tool is
 	// still running. Nil is the normal case: only tools with long output (bash
 	// today) call it, and the caller is free to leave it unset.
@@ -161,6 +167,36 @@ type Env struct {
 	// guaranteed before Run returns; nothing is delivered after that. A tool
 	// must therefore never invoke it from a goroutine that outlives Run.
 	OnUpdate func(string)
+}
+
+// clipText trims and clips s to max runes, appending an ellipsis when cut.
+// Used for the one-line previews in confirmation cards.
+func clipText(s string, max int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= max {
+		return string(r)
+	}
+	return string(r[:max]) + "…"
+}
+
+// Confirmer asks the user to allow one change before it is applied.
+// Implemented by *confirm.Broker; an interface so this package stays a leaf.
+type Confirmer interface {
+	Request(ctx context.Context, sessionID, tool, title, detail string) error
+}
+
+// confirmChange asks the user to approve one change. A nil Confirmer means the
+// run has no user to ask (the self-improvement pass), so the change proceeds;
+// a non-nil one must return nil for the change to happen.
+func (e Env) confirmChange(tool, title, detail string) error {
+	if e.Confirm == nil {
+		return nil
+	}
+	ctx := e.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return e.Confirm.Request(ctx, e.SessionID, tool, title, detail)
 }
 
 // Tool is one callable tool.

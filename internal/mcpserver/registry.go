@@ -165,12 +165,13 @@ type toolMeta struct {
 	NeedsConfirm bool
 }
 
-// 分组键固定五类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
+// 分组键固定七类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
 // 匹配；返回中文会让前端全部落到「其他」兜底组。
 const (
 	GroupSearch  = "search"
 	GroupTask    = "task"
 	GroupAgent   = "agent"
+	GroupSkill   = "skill"
 	GroupConfig  = "config"
 	GroupProxy   = "proxy"
 	GroupBrowser = "browser"
@@ -178,7 +179,7 @@ const (
 
 // Groups 返回分组顺序。
 func Groups() []string {
-	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig, GroupProxy, GroupBrowser}
+	return []string{GroupSearch, GroupTask, GroupAgent, GroupSkill, GroupConfig, GroupProxy, GroupBrowser}
 }
 
 // toolMetas 是工具的静态分类表：中文标签、分组、是否只读、是否危险。
@@ -238,9 +239,9 @@ var toolMetas = map[string]toolMeta{
 	// them by path. The built-in agent has skill_list/skill_read instead, which
 	// honor the whitelist. Settings > Skills and GET /api/skills stay as the
 	// human-facing listing.
-	"update_skill_dirs":  {Label: "修改技能目录", Group: GroupAgent, NeedsConfirm: true},
-	"update_skill_repos": {Label: "修改技能仓库", Group: GroupAgent, NeedsConfirm: true},
-	"refresh_skills":     {Label: "同步或重扫技能", Group: GroupAgent},
+	"update_skill_dirs":  {Label: "修改技能目录", Group: GroupSkill, NeedsConfirm: true},
+	"update_skill_repos": {Label: "修改技能仓库", Group: GroupSkill, NeedsConfirm: true},
+	"refresh_skills":     {Label: "同步或重扫技能", Group: GroupSkill},
 
 	// 配置
 	"list_mcp_servers":        {Label: "列出 MCP 服务", Group: GroupConfig, ReadOnly: true},
@@ -254,8 +255,8 @@ var toolMetas = map[string]toolMeta{
 	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
 
 	// 记忆（自我提升）
-	"memory_list":  {Label: "列出记忆", Group: GroupConfig, ReadOnly: true},
-	"memory_write": {Label: "写入或删除记忆", Group: GroupConfig},
+	"memory_list":  {Label: "列出记忆", Group: GroupSkill, ReadOnly: true},
+	"memory_write": {Label: "写入或删除记忆", Group: GroupSkill, NeedsConfirm: true},
 
 	// 凭证（给第三方 CLI 的 MCP 工具）
 	"secret_list":    {Label: "列出凭证（名称与用途）", Group: GroupConfig, ReadOnly: true},
@@ -275,6 +276,14 @@ var toolMetas = map[string]toolMeta{
 	"set_port_mapping_enabled": {Label: "启用或停用端口映射", Group: GroupProxy},
 	"scan_server_ports":        {Label: "扫描服务端本机端口", Group: GroupProxy, ReadOnly: true},
 	"scan_lan_devices":         {Label: "扫描局域网设备", Group: GroupProxy, NeedsConfirm: true},
+	"list_networks":            {Label: "列出网络", Group: GroupProxy, ReadOnly: true},
+	"list_devices":             {Label: "列出设备", Group: GroupProxy, ReadOnly: true},
+	"list_device_services":     {Label: "列出设备服务", Group: GroupProxy, ReadOnly: true},
+	"register_device_service":  {Label: "登记设备服务", Group: GroupProxy, NeedsConfirm: true},
+	"update_device_service":    {Label: "修改设备服务", Group: GroupProxy, NeedsConfirm: true},
+	"delete_device_service":    {Label: "删除设备服务", Group: GroupProxy, NeedsConfirm: true},
+	"scan_device_network":      {Label: "扫描设备所在网络", Group: GroupProxy, NeedsConfirm: true},
+	"test_device_service":      {Label: "测试设备服务连接", Group: GroupProxy},
 
 	// 浏览器（驱动桌面客户端左栏的「浏览器」页签）
 	// 只有两个只读工具：snapshot 与 screenshot 不改页面。其余都会动页面
@@ -301,6 +310,10 @@ var toolMetas = map[string]toolMeta{
 	"browser_tab":        {Label: "切换浏览器标签", Group: GroupBrowser},
 	"browser_new_tab":    {Label: "新开浏览器标签", Group: GroupBrowser},
 	"browser_close_tab":  {Label: "关闭浏览器标签", Group: GroupBrowser},
+	// 在页面里跑模型给的脚本。非只读：它能改页面、能用站点的登录态发请求，
+	// 「只留只读」不该把它放出去。不加 NeedsConfirm：默认靠工具开关控制
+	// （用户在设置里不勾它就不暴露），没有单开接口路径。
+	"browser_evaluate": {Label: "在浏览器里执行脚本", Group: GroupBrowser},
 }
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。

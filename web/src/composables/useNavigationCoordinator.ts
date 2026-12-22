@@ -148,6 +148,7 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
     if (surface === 'notifications') return t('file.nav.backToNotifications')
     if (surface === 'live') return t('file.nav.backToMeeting')
     if (surface === 'share') return t('file.nav.backToShare')
+    if (surface === 'selfimprove') return t('file.nav.backToSelfImprove')
     if (surface === 'app') return t('file.nav.backToApp')
     return t('common.back')
   }
@@ -726,6 +727,10 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
       // The share centre is a dock tab too: its rows open the thing behind a
       // link, and Back must return to the share list.
       const fromShare = source === 'share' || (!source && panelIsActive('share'))
+      // The self-improvement panel's skill cards open SKILL.md; Back must
+      // return to the skill list. Only the explicit source counts: an inferred
+      // match would steal the origin from the tab that actually jumped.
+      const fromSelfImprove = source === 'selfimprove'
       // A hosted app's page asked for the viewer. The app is its own dock tab
       // (`app:<id>`), which no `panelIsActive` knows about, so this branch must
       // key on the explicit source — inference would drop the return target and
@@ -739,6 +744,8 @@ export function useNavigationCoordinator(options: NavigationCoordinatorOptions) 
         })
       } else if (fromShare) {
         beginExternalJump('share', surfaceLabel('share'))
+      } else if (fromSelfImprove) {
+        beginExternalJump('selfimprove', surfaceLabel('selfimprove'))
       } else if (fromChat) {
         beginExternalJump('chat', surfaceLabel('chat'), { tab: 'chat' })
       } else if (fromTask) {

@@ -29,6 +29,7 @@ import (
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/ai"
 	"clawbench/internal/ai/backends"
+	"clawbench/internal/confirm"
 	"clawbench/internal/i18n"
 	"clawbench/internal/mcp"
 	"clawbench/internal/model"
@@ -36,7 +37,9 @@ import (
 	"clawbench/internal/secretrequest"
 	"clawbench/internal/secretstore"
 	"clawbench/internal/secrettools"
+	"clawbench/internal/selfimprove"
 	"clawbench/internal/skill"
+	"clawbench/internal/store"
 )
 
 // BackendID is the backend/agent id. It is also the BackendSpec.ID, so a fresh
@@ -459,6 +462,18 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 	if req.Model == "" {
 		window = model.ModelContextWindow(modelID)
 	}
+	// The skill and memory maintenance tools change user-owned data, so every
+	// write in an interactive turn is confirmed by the user first. The
+	// self-improvement pass runs without a Confirmer (no user to ask) and is
+	// not built here.
+	siCfg := model.ConfigInstance.SelfImprove
+	projectID := projectIDForPath(req.ProjectPath)
+	writeScope := selfimprove.ScopeProject
+	if projectID <= 0 {
+		writeScope = selfimprove.ScopeGlobal
+	}
+	confirmBroker := confirm.Default()
+
 	return agentcore.Spec{
 		Client:       client,
 		SystemPrompt: req.SystemPrompt,
@@ -485,6 +500,25 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// table names them, these tools open them. Deriving it any other way
 		// would let the model be told about a skill it cannot read.
 		Skills: skillLookupFor(agent.ID, req.ProjectPath),
+		// skill_write: the same tool the self-improvement pass uses, available
+		// in an ordinary turn so the agent can save a skill it was asked for.
+		SkillWrite: &tools.SkillWriter{
+			Announce: func(line string) { slog.Info("builtin: " + line) },
+		},
+		SkillWriteCreate:    siCfg.AllowCreateSkill,
+		SkillWriteCreateDir: selfimprove.ManagedScopeDir(writeScope, projectID),
+		SkillWriteMaxWrites: siCfg.MaxSkillWrites,
+		Confirm:             confirmBroker,
+		// memory_write rides the same ExtraTools path as MCP and credential
+		// tools; its own scope is fixed by this run (never chosen by the model).
+		ExtraTools: []tools.Tool{
+			tools.MemoryWriteTool{
+				Store:     selfimprove.NewMemoryToolStore(),
+				Scope:     string(writeScope),
+				ProjectID: projectID,
+				SessionID: req.ClawbenchSessionID,
+			},
+		},
 		// The session mode narrows the agent's grant; it never widens it. An
 		// empty mode (background task, older client) leaves the grant as-is.
 		Policy:         policy,
@@ -514,6 +548,19 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		ForceCompact: req.ForceCompact,
 		Summarize:    summarizer(client, window),
 	}, nil
+}
+
+// projectIDForPath resolves the numeric project id of this turn's project.
+// Zero means "no project" (a global conversation, or a DB that is not ready).
+func projectIDForPath(path string) int64 {
+	if strings.TrimSpace(path) == "" || !store.ReadDBReady() {
+		return 0
+	}
+	id, err := store.ProjectIDForPath(path)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id
 }
 
 // skillLookupFor builds the lookup the skill tools read from.

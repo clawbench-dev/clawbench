@@ -530,6 +530,9 @@ const fieldsDisabled = computed(() => {
 /** Check if a specific field should be disabled due to its disableUnless condition. */
 function isFieldDisabled(field: ItemSpec): boolean {
   if (fieldsDisabled.value) return true
+  // 没有桌面壳（浏览器 / 手机端）时「在其他应用里也能语音输入」置灰：可点
+  // 也只是翻一下本地开关，什么都不发生，看起来像功能没实现。
+  if (field.key === 'crossAppVoice' && !crossAppVoiceAvailable()) return true
   if (field.disableUnless) {
     return !isDependsOnMet(field.disableUnless, dependencyValue)
   }
@@ -733,7 +736,15 @@ function getLocalValue(field: ItemSpec): unknown {
   if (k in localValues) return localValues[k]
   // RAG status fields: resolve from polled RAG status
   if (k.startsWith('rag.status.')) return getRagStatusValue(k)
+  // 没有桌面壳时不生效（见 isFieldDisabled），按关闭显示，别把浏览器里
+  // 点过一下存下的值当成打开着。
+  if (k === 'crossAppVoice' && !crossAppVoiceAvailable()) return false
   return field.source === 'server' ? getServerValueWithDefault(k) : settingsLocalConfig[k]
+}
+
+/** 跨应用语音听写只有桌面壳能做（OS 级快捷键 + 往别的窗口模拟键入）。 */
+function crossAppVoiceAvailable(): boolean {
+  return typeof getNative()?.setCrossAppVoiceEnabled === 'function'
 }
 
 /**

@@ -151,44 +151,18 @@
         <button class="fbtn fbtn-primary settings-item__editor-confirm" @click="confirmEdit">{{ t('common.ok') }}</button>
       </div>
     </template>
-    <!-- Date editor. Native input: the OS picker handles locale, keyboard
-         entry and mobile; a custom calendar would be a lot of code for no
-         gain. The value is YYYY-MM-DD, matching the server's anchor format. -->
+    <!-- Keep date-only anchors distinct from the optional time until confirm. -->
     <template v-else-if="type === 'date'">
       <div class="settings-item__input-row">
-        <input
-          type="date"
-          class="settings-item__text-input"
-          :value="(editValue as string | null | undefined) ?? ''"
-          @input="editValue = ($event.target as HTMLInputElement).value"
-          @keydown.enter="confirmEdit"
-        />
+        <DateTimeField type="date" :label="label" class="settings-item__text-input" :clearable="false"
+          :model-value="String(editValue ?? '')" @update:model-value="editValue = $event" />
         <button class="fbtn fbtn-primary settings-item__editor-confirm" @click="confirmEdit">{{ t('common.ok') }}</button>
       </div>
     </template>
-    <!-- Date + time editor. Two native inputs side by side rather than one
-         `datetime-local`: that control's value format is "YYYY-MM-DDTHH:MM"
-         with browser-specific quirks around seconds and empty states, and it
-         renders poorly in the narrow settings row. Splitting it also lets the
-         row show a date-only value (which is what most existing anchors are)
-         without forcing the user to invent a time. -->
     <template v-else-if="type === 'datetime'">
       <div class="settings-item__input-row settings-item__input-row--datetime">
-        <input
-          type="date"
-          class="settings-item__text-input"
-          :value="datetimeDraft.date"
-          @input="datetimeDraft.date = ($event.target as HTMLInputElement).value"
-          @keydown.enter="confirmEdit"
-        />
-        <input
-          type="time"
-          step="1"
-          class="settings-item__text-input"
-          :value="datetimeDraft.time"
-          @input="datetimeDraft.time = ($event.target as HTMLInputElement).value"
-          @keydown.enter="confirmEdit"
-        />
+        <DateTimeField v-model="datetimeDraft.date" type="date" :label="t('picker.date')" class="settings-item__text-input" :clearable="false" />
+        <DateTimeField v-model="datetimeDraft.time" type="time" :label="t('picker.time')" seconds clearable class="settings-item__text-input" />
         <button class="fbtn fbtn-primary settings-item__editor-confirm" @click="confirmEdit">{{ t('common.ok') }}</button>
       </div>
     </template>
@@ -408,6 +382,7 @@
 </template>
 
 <script setup lang="ts">
+import DateTimeField from '@/components/common/DateTimeField.vue'
 import { ref, reactive, computed, watch, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 // Shared pill button language (.fbtn) used by the row's confirm/retry buttons.
@@ -1373,14 +1348,14 @@ function confirmEdit() {
    confirm button keeps its natural width. Without `min-width: 0` a native
    date input refuses to shrink below its intrinsic width and pushes the
    button off the row on narrow screens. */
-.settings-item__input-row--datetime .settings-item__text-input {
+.settings-item__input-row--datetime :deep(.settings-item__text-input) {
   min-width: 0;
   flex: 1 1 auto;
 }
 
 /* The time half needs less room than the date half, but must not collapse to
    the spinner-only width. */
-.settings-item__input-row--datetime .settings-item__text-input[type='time'] {
+.settings-item__input-row--datetime :deep(.settings-item__text-input[type='time']) {
   flex: 0 1 9em;
 }
 
@@ -1388,6 +1363,7 @@ function confirmEdit() {
    RECTANGULAR (--radius-sm) so a field never reads as a pill button. Font
    size is not reduced — a value must not render smaller than its label. */
 .settings-item__number-input,
+.settings-item__input-row :deep(.picker-field),
 .settings-item__text-input {
   flex: 1;
   min-width: 0;
@@ -1404,15 +1380,6 @@ function confirmEdit() {
 .settings-item__number-input:focus,
 .settings-item__text-input:focus {
   border-color: var(--accent-color);
-}
-
-/* Native date inputs render their calendar glyph and dropdown with the OS
-   palette. Without color-scheme the glyph is near-black on the dark theme's
-   input background and effectively invisible. `inherit` follows the document's
-   scheme, which the theme already sets. */
-.settings-item__text-input[type='date'],
-.settings-item__text-input[type='time'] {
-  color-scheme: inherit;
 }
 
 /* Password toggle button */
