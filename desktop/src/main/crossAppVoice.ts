@@ -56,9 +56,12 @@ import {
   resolveBinding,
   splitForTyping,
   toGlobalAccelerator,
+  admitHotkeyPress,
+  HOTKEY_PRESS_STATE_START,
   pillBounds,
   PILL_WIDTH,
   PILL_HEIGHT,
+  type HotkeyPressState,
 } from './crossAppVoicePolicy'
 
 const TAG = 'CrossAppVoice'
@@ -82,6 +85,8 @@ let pill: BrowserWindow | null = null
 let pillReady = false
 /** What the pill currently shows. */
 let pillPhase: 'idle' | 'recording' | 'transcribing' = 'idle'
+/** Cadence of raw presses, so one held key counts as one toggle. */
+let pressState: HotkeyPressState = HOTKEY_PRESS_STATE_START
 
 /** The ClawBench window owns the keyboard right now. */
 function mainFocused(): boolean {
@@ -153,6 +158,13 @@ function applyBinding(): void {
  */
 function onGlobalKeyDown(): void {
   if (!enabled) return
+  // A held key repeats ~30 times a second and the OS reports no release, so
+  // the raw press stream is filtered here (see admitHotkeyPress): one press or
+  // hold is one toggle. Unfiltered, every repeat flipped the take back off and
+  // the page opened a new microphone each time — that froze the machine.
+  const verdict = admitHotkeyPress(pressState, Date.now())
+  pressState = verdict.state
+  if (!verdict.accept) return
   // Focus may have moved since the last evaluation (the user alt-tabbed back
   // into our window): re-check so an in-app press is not handled twice.
   if (mainFocused()) {
@@ -444,4 +456,5 @@ export function _resetCrossAppVoiceForTest(): void {
   pill = null
   pillReady = false
   pillPhase = 'idle'
+  pressState = HOTKEY_PRESS_STATE_START
 }

@@ -94,6 +94,15 @@ let voicePrefix = ''
 // Set by stop() so a socket that is still connecting does not start capturing
 // after the user has already released the button. Reset on every start().
 let stopRequested = false
+/**
+ * A start is waiting on the microphone (permission prompt / device open).
+ *
+ * `state` stays 'idle' during that await, so without this flag a second start
+ * request — an auto-repeated hotkey, a double-click on the mic button — went
+ * straight through and opened a SECOND capture, and a third, and so on: the
+ * page ended up with dozens of live microphones and frozen for seconds.
+ */
+let starting = false
 // Set by cancel(): this take is being thrown away. A recorder that was already
 // stopped still fires `onstop`, and an upload may already be in flight, so
 // every completion path checks this before writing anything back.
@@ -332,7 +341,8 @@ export function useVoiceInput() {
   }
 
   async function begin(t: VoiceTarget | null, prefix: string, forExternal = false) {
-    if (state.value !== 'idle') return
+    // One start at a time: see `starting`.
+    if (starting || state.value !== 'idle') return
     // Cleared before the microphone opens: `stop()` may arrive while we are
     // still waiting for permission, and that release must not be forgotten.
     stopRequested = false
@@ -365,61 +375,66 @@ export function useVoiceInput() {
       })
       return
     }
+    starting = true
     try {
-      // Re-read the tuning on every start: the microphone constraints are baked
-      // into the stream at open time, so a setting changed while nothing was
-      // recording must be picked up here rather than at page load.
-      tuning = readVoiceTuning(settings.serverConfig.value as Record<string, unknown> | undefined)
-      mediaStream = await acquireMic({ audio: buildMicConstraints(tuning) })
-    } catch (e) {
-      // "Permission refused" and "the device did not start" need different
-      // advice, so they get different messages.
-      fail(i18n.global.t(classifyMicError(e) === 'denied' ? 'chat.voice.micDenied' : 'chat.voice.micUnavailable'))
-      appLog.e('VoiceInput', `getUserMedia failed ${describeMicError(e)}`)
-      void logMicEnv('VoiceInput')
-      return
-    }
+      try {
+        // Re-read the tuning on every start: the microphone constraints are baked
+        // into the stream at open time, so a setting changed while nothing was
+        // recording must be picked up here rather than at page load.
+        tuning = readVoiceTuning(settings.serverConfig.value as Record<string, unknown> | undefined)
+        mediaStream = await acquireMic({ audio: buildMicConstraints(tuning) })
+      } catch (e) {
+        // "Permission refused" and "the device did not start" need different
+        // advice, so they get different messages.
+        fail(i18n.global.t(classifyMicError(e) === 'denied' ? 'chat.voice.micDenied' : 'chat.voice.micUnavailable'))
+        appLog.e('VoiceInput', `getUserMedia failed ${describeMicError(e)}`)
+        void logMicEnv('VoiceInput')
+        return
+      }
 
-    // Released or cancelled while the microphone was still starting (a quick
-    // tap, or a slide-off during the wait): start nothing, or the recorder
-    // would run forever with no one holding the key.
-    if (stopRequested || cancelled) {
-      stopRequested = false
-      stopMediaStream()
-      return
-    }
+      // Released or cancelled while the microphone was still starting (a quick
+      // tap, or a slide-off during the wait): start nothing, or the recorder
+      // would run forever with no one holding the key.
+      if (stopRequested || cancelled) {
+        stopRequested = false
+        stopMediaStream()
+        return
+      }
 
-    // Talking over read-aloud is a barge-in, the same rule as sending a text
-    // message (#761, ChatPanelContent) and speaking in free-dialog mode. The
-    // reply being read out has been interrupted, so stop it and drop its queue
-    // rather than play under the user's own voice and into the microphone.
-    // Done only once the microphone is actually open: a key pressed and
-    // released without recording must not cut the playback. Free-dialog
-    // records through its own loop, never through `begin()`, so its VAD
-    // barge-in stays the only stop on that path.
-    useAutoSpeech().stopAudio()
+      // Talking over read-aloud is a barge-in, the same rule as sending a text
+      // message (#761, ChatPanelContent) and speaking in free-dialog mode. The
+      // reply being read out has been interrupted, so stop it and drop its queue
+      // rather than play under the user's own voice and into the microphone.
+      // Done only once the microphone is actually open: a key pressed and
+      // released without recording must not cut the playback. Free-dialog
+      // records through its own loop, never through `begin()`, so its VAD
+      // barge-in stays the only stop on that path.
+      useAutoSpeech().stopAudio()
 
-    // A new recording starts fresh — never echo transcriptions from earlier
-    // recordings (appendText would otherwise pile them up). `prefix` carries
-    // whatever the user already typed, so dictation appends to it instead of
-    // wiping the input box.
-    target = t
-    // The `external` flag is the mode's own copy for the paths that run after
-    // the state machine has already moved on (`completeTarget`, `cancel`).
-    external = forExternal
-    mode.value = t ? 'field' : forExternal ? 'external' : 'buffer'
-    targetEl.value = t?.el ?? null
-    heldDraft = t && draftPending.value ? inputText.value : ''
-    draftPending.value = false
-    voicePrefix = prefix
-    if (!t) inputText.value = prefix
+      // A new recording starts fresh — never echo transcriptions from earlier
+      // recordings (appendText would otherwise pile them up). `prefix` carries
+      // whatever the user already typed, so dictation appends to it instead of
+      // wiping the input box.
+      target = t
+      // The `external` flag is the mode's own copy for the paths that run after
+      // the state machine has already moved on (`completeTarget`, `cancel`).
+      external = forExternal
+      mode.value = t ? 'field' : forExternal ? 'external' : 'buffer'
+      targetEl.value = t?.el ?? null
+      heldDraft = t && draftPending.value ? inputText.value : ''
+      draftPending.value = false
+      voicePrefix = prefix
+      if (!t) inputText.value = prefix
 
-    if (usePcmStreaming()) {
-      startStreaming()
-    } else if (needsWavUpload()) {
-      startWavRecording()
-    } else {
-      startNonStreaming()
+      if (usePcmStreaming()) {
+        startStreaming()
+      } else if (needsWavUpload()) {
+        startWavRecording()
+      } else {
+        startNonStreaming()
+      }
+    } finally {
+      starting = false
     }
   }
 

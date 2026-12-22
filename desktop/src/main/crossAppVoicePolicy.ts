@@ -179,6 +179,58 @@ export function splitForTyping(text: string, chunk: number = TYPING_CHUNK): stri
   return out
 }
 
+// ── Held-key filtering ──────────────────────────────────────────────────────
+
+/**
+ * A press arriving this soon after the previous one is the OS key repeating,
+ * not a new press: a held key repeats about 30 times a second.
+ */
+export const AUTO_REPEAT_GAP_MS = 150
+
+/**
+ * How long after an ACCEPTED press further presses are refused.
+ *
+ * The OS does not hand us key releases, and the first repeat of a held key
+ * comes after the system's repeat delay (Windows: 250–1000 ms, 500 ms out of
+ * the box) — a gap that looks exactly like a second, deliberate press. Any
+ * repeat within that delay used to flip the take straight back off, and the
+ * ~30 Hz stream behind it kept toggling until the page was opening a new
+ * microphone dozens of times a second. Refusing presses for longer than the
+ * longest repeat delay is what makes one press-or-hold one toggle.
+ */
+export const HOLD_SETTLE_MS = 1100
+
+/** Time of the last raw press event and of the last press we acted on. */
+export interface HotkeyPressState {
+  lastEventAt: number
+  lastAcceptedAt: number
+}
+
+/** Nothing seen yet: the first press is accepted immediately. */
+export const HOTKEY_PRESS_STATE_START: HotkeyPressState = {
+  lastEventAt: -Infinity,
+  lastAcceptedAt: -Infinity,
+}
+
+/**
+ * Decide whether a raw hotkey press is a new press or part of a held key.
+ *
+ * Returns the state to keep alongside the verdict. A refused press still
+ * counts as an event, so the repeat stream (every ~30 ms) is recognised by its
+ * own cadence and stays refused for as long as the key is held.
+ */
+export function admitHotkeyPress(
+  state: HotkeyPressState,
+  now: number,
+): { accept: boolean; state: HotkeyPressState } {
+  const repeating = now - state.lastEventAt < AUTO_REPEAT_GAP_MS
+  const settling = now - state.lastAcceptedAt < HOLD_SETTLE_MS
+  if (repeating || settling) {
+    return { accept: false, state: { lastEventAt: now, lastAcceptedAt: state.lastAcceptedAt } }
+  }
+  return { accept: true, state: { lastEventAt: now, lastAcceptedAt: now } }
+}
+
 // ── Indicator pill geometry ─────────────────────────────────────────────────
 
 /** The pill's window size, in DIP. Wide enough for the longest label. */
