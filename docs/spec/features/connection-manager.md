@@ -35,7 +35,7 @@
 
 - `POST /api/connections/test`：需要 `device_id` + `service_id`，在**当前项目**校验服务属于该设备且已启用。探测**始终由该设备执行**（经它的通道派发 `probe`，响应里 `via: "device"`）；设备离线返回 **409**。**没有服务端自己拨号的后退**——那会把一个只要求登录、不弹确认的端点变成服务端的内网端口扫描器。`error` 来自设备（例如「目标端口不可达」）。
 - `POST /api/connections/scan`：只向**指定设备**派发 `scan`；设备不在线返回 409，设备不具备 `lan_scan` 能力返回 400。扫描进行中再次请求返回 409（`deviceaccess.ScanGate`：全局最多 1 轮、每设备最多 1 轮），不叠加第二轮 256 并发探测。设备端（连接器用 `lanscan.ValidateCIDR`，安卓用 `LanScan`，桌面用 `resolveScanCidr`）只扫本机网卡所在网段，越界网段被拒。结果只是候选，**不自动落库**，由用户点选后才登记为服务。
-- 列表/测试/扫描/流都不构成授权：每次请求都重新检查项目范围、设备存在、已登记服务与能力位（`/api/connections/test` 要 `tcp_probe`，`/api/connections/stream` 要 `tcp_stream`，`/api/connections/scan` 要 `lan_scan`；设备不具备所需能力返回 400 `ConnectionDeviceLacksCapability`）。配对时 `tcp_stream` 只发给连接器；`serial` 发给连接器，以及**在配对请求里显式声明了它**的原生客户端（安卓，能读 USB 串口）；其余原生客户端仍只有 `tcp_probe` + `lan_scan`。
+- 列表/测试/扫描/流都不构成授权：每次请求都重新检查项目范围、设备存在、已登记服务与能力位（`/api/connections/test` 要 `tcp_probe`，`/api/connections/stream` 要 `tcp_stream`，`/api/connections/scan` 要 `lan_scan`；设备不具备所需能力返回 400 `ConnectionDeviceLacksCapability`）。配对时 `tcp_stream` 发给连接器，以及**在配对请求里显式声明了它**的原生客户端（桌面/鸿蒙，已实现 TCP 流帧）；`serial` 发给连接器，以及声明了它的原生客户端（安卓，能读 USB 串口）；未声明能力的原生客户端只有 `tcp_probe` + `lan_scan`。
 
 ## 数据面：经指定设备的双向字节流
 
@@ -45,7 +45,7 @@
 - 连接器侧（`cmd/connector/stream.go`）：收到 `stream_open` 才拨号（只拨服务端给的登记端点），`stream_ready` 后双向泵数据；`stream_close` 或对端断开即关 socket。
 - **串口协议**（`protocol = serial`）：同一个 `stream_open` 帧，`protocol` 为 `serial`、`params` 带串口参数（端口路径或安卓的 `usb:{vid,pid}` + 波特率/数据位/校验/停止位/流控）。连接器用 `go.bug.st/serial` 打开端口（独占），安卓用 `usb-serial-for-android` 按 USB 三元组定位芯片；打不开时回传闭合的 `serial_*` 错误码（`serial_busy` / `serial_not_found` / `serial_no_permission` / `serial_params_invalid` / `serial_io_error`），服务端原样透出。串口服务登记时要求设备声明 `serial` 能力位（`tcp_stream`/`tcp_probe` 仍在请求时检查）。
 - **消费端**：串口流挂在 Web 终端的一种标签上（`/api/terminal/serial/connect` → `sessionId` → `/api/terminal/ws?session=<id>&kind=serial`，`kind=serial` 与 `kind=ssh` 同样拒绝回落本地 shell）。串口是原始字节，没有 shell/回显/光标控制；`resize` 是空操作。
-- 已知边界：没有半关闭（一端关就整条断）；**流帧实现者**是 Go 连接器（TCP 与串口）与安卓（串口）；桌面/鸿蒙设备通道尚未接 stream 帧。
+- 已知边界：没有半关闭（一端关就整条断）；**流帧实现者**：Go 连接器（TCP 与串口）、安卓（串口）、桌面与鸿蒙（TCP 流，`tcp_stream`）。串口只有连接器与安卓声明（设计 §7）。
 
 ## 连接器（`cmd/connector`，五平台可交叉编译）
 

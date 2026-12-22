@@ -234,14 +234,16 @@ func ServeConnectionPair(w http.ResponseWriter, r *http.Request) {
 	if kind == "connector" {
 		caps = append(caps, "tcp_stream", "serial")
 	}
-	// A native client may declare `serial` when it really implements the serial
-	// stream (Android today). Only that one is grantable this way: tcp_stream
-	// stays connector-only until the native channels implement stream frames.
+	// A native client may declare the capabilities it really implements:
+	// `serial` (Android's USB-serial reader) and `tcp_stream` (the desktop
+	// device channel, which now carries stream frames). Only these two are
+	// grantable this way — a capability the device cannot serve would turn
+	// every stream into a dial timeout.
 	if kind == "native" {
 		for _, c := range req.Capabilities {
-			if c == "serial" {
-				caps = append(caps, "serial")
-				break
+			switch c {
+			case "serial", "tcp_stream":
+				caps = append(caps, c)
 			}
 		}
 	}

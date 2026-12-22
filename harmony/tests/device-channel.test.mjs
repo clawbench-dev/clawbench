@@ -28,10 +28,15 @@ test('bootstrap 暴露设备配对相关方法', () => {
   }
 });
 
-test('设备通道只处理 probe 与 scan，不执行任意命令', () => {
+test('设备通道只处理 probe 与 scan（外加 tcp_stream 流帧），不执行任意命令', () => {
   assert.ok(service.includes("cmd.type === 'scan'"));
   assert.ok(service.includes("cmd.type === 'probe'"));
   assert.ok(service.includes("'unsupported command'"));
+  // The stream data plane: only `tcp_stream` (TCP dial to a registered service);
+  // HarmonyOS does NOT declare `serial` (design §7), so a serial open is refused.
+  assert.ok(service.includes("parsed.type.startsWith('stream_')"));
+  assert.ok(service.includes("f.protocol === 'serial'"));
+  assert.ok(service.includes("'unsupported'"));
   assert.ok(!/exec\(|spawn\(|child_process/.test(service));
 });
 

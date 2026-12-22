@@ -38,6 +38,23 @@ type Command = {
   cidr?: string
 }
 
+/**
+ * One stream frame (docs/plans/2026-12-21-device-serial-stream-design.md §3.2).
+ * `type` starts with `stream_`, which is disjoint from the probe/scan commands.
+ */
+type StreamFrame = {
+  type: 'stream_open' | 'stream_data' | 'stream_close' | 'stream_ready' | 'stream_credit'
+  stream_id: string
+  service_id?: string
+  protocol?: string
+  host?: string
+  port?: number
+  data?: string // base64
+  bytes?: number
+  ok?: boolean
+  error?: string
+}
+
 type Reply = {
   id: string
   ok: boolean
@@ -204,7 +221,7 @@ export async function pairDevice(code: string, name: string): Promise<{ deviceId
   const init: RequestInit & { dispatcher?: unknown } = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code, name, platform: process.platform + '-' + process.arch, kind: 'native' }),
+    body: JSON.stringify({ code, name, platform: process.platform + '-' + process.arch, kind: 'native', capabilities: ['tcp_stream'] }),
   }
   if (pinned) {
     const { Agent } = require('undici') as { Agent: new (o: unknown) => unknown }
@@ -267,6 +284,125 @@ async function handle(cmd: Command): Promise<Reply> {
   return { id: cmd.id, ok: false, error: 'unsupported command' }
 }
 
+// ── stream data plane (tcp_stream) ────────────────────────────────────────
+//
+// The server opens a stream naming a service + the registered endpoint; this
+// device dials it, answers stream_ready, then pumps bytes both ways as
+// base64 stream_data frames. A serial stream is NOT handled here (desktop does
+// not declare the serial capability — design §7); an open for one is refused.
+
+const STREAM_CREDIT_INITIAL = 256 * 1024
+
+type StreamSlot = {
+  sock: net.Socket
+  credit: number
+  closed: boolean
+}
+
+const streams = new Map<string, StreamSlot>()
+let activeSocket: DeviceSocket | null = null
+
+function sendStreamFrame(f: StreamFrame): void {
+  const ws = activeSocket
+  if (ws && ws.readyState === WS_OPEN) ws.send(JSON.stringify(f))
+}
+
+function streamReady(streamId: string, ok: boolean, error?: string): void {
+  sendStreamFrame({ type: 'stream_ready', stream_id: streamId, ok, ...(error ? { error } : {}) })
+}
+
+function handleStreamFrame(f: StreamFrame): void {
+  const id = f.stream_id
+  if (!id) return
+  switch (f.type) {
+    case 'stream_open':
+      openStream(id, f)
+      return
+    case 'stream_data':
+      writeStreamData(id, f)
+      return
+    case 'stream_close':
+      closeStream(id)
+      return
+    case 'stream_credit': {
+      const slot = streams.get(id)
+      if (slot && f.bytes && f.bytes > 0) slot.credit += f.bytes
+      return
+    }
+    default:
+      return
+  }
+}
+
+function openStream(id: string, f: StreamFrame): void {
+  if (f.protocol === 'serial') {
+    // Desktop does not declare `serial` (design §7): refuse rather than pretend.
+    streamReady(id, false, 'unsupported')
+    return
+  }
+  if (!f.host || !f.port) {
+    streamReady(id, false, 'invalid target')
+    return
+  }
+  const sock = net.connect({ host: f.host, port: f.port })
+  const slot: StreamSlot = { sock, credit: STREAM_CREDIT_INITIAL, closed: false }
+  streams.set(id, slot)
+  sock.setNoDelay?.(true)
+  sock.once('connect', () => streamReady(id, true))
+  sock.once('error', (err: Error) => {
+    if (!streams.has(id)) return
+    // A dial failure before connect is "refused"; after connect it is a close.
+    streamReady(id, false, err.message || 'dial failed')
+    closeStream(id)
+  })
+  sock.on('close', () => {
+    if (streams.get(id) === slot) {
+      sendStreamFrame({ type: 'stream_close', stream_id: id })
+      streams.delete(id)
+      slot.closed = true
+    }
+  })
+  sock.on('data', (chunk: Buffer) => {
+    if (slot.closed) return
+    // Credit gate: wait for the server to grant room before sending.
+    const send = (): void => {
+      if (slot.closed || streams.get(id) !== slot) return
+      if (slot.credit <= 0) {
+        setTimeout(send, 20)
+        return
+      }
+      sendStreamFrame({ type: 'stream_data', stream_id: id, data: chunk.toString('base64') })
+      slot.credit -= chunk.length
+    }
+    send()
+  })
+}
+
+function writeStreamData(id: string, f: StreamFrame): void {
+  const slot = streams.get(id)
+  if (!slot || slot.closed || !f.data) return
+  try {
+    const buf = Buffer.from(f.data, 'base64')
+    slot.sock.write(buf)
+    // The bytes are consumed: hand the credit back to the server.
+    sendStreamFrame({ type: 'stream_credit', stream_id: id, bytes: buf.length })
+  } catch {
+    closeStream(id)
+  }
+}
+
+function closeStream(id: string): void {
+  const slot = streams.get(id)
+  if (!slot) return
+  slot.closed = true
+  streams.delete(id)
+  try { slot.sock.destroy() } catch { /* already closed */ }
+}
+
+function closeAllStreams(): void {
+  for (const id of [...streams.keys()]) closeStream(id)
+}
+
 function start(): void {
   const cfg = readDeviceConfig()
   const base = serverUrl()
@@ -288,22 +424,34 @@ function start(): void {
   const WsCtor = (globalThis as unknown as { WebSocket: new (url: string, opts: Record<string, unknown>) => DeviceSocket }).WebSocket
   const ws = new WsCtor(wsUrlFor(base), wsOptions(base, cfg.credential))
   socket = ws
+  activeSocket = ws
   ws.addEventListener('open', () => record('I', TAG, `connected as ${cfg.deviceId}`))
   ws.addEventListener('message', (ev: unknown) => {
     const raw = (ev as { data?: unknown }).data
-    let cmd: Command
+    let parsed: Record<string, unknown>
     try {
-      cmd = JSON.parse(String(raw)) as Command
+      parsed = JSON.parse(String(raw)) as Record<string, unknown>
     } catch {
       return
     }
+    // A stream frame carries a `stream_` type; a command carries `id`. Stream
+    // frames are handled here (and never answered with a `Reply`).
+    if (typeof parsed?.type === 'string' && parsed.type.startsWith('stream_')) {
+      handleStreamFrame(parsed as unknown as StreamFrame)
+      return
+    }
+    const cmd = parsed as unknown as Command
     if (!cmd?.id || !cmd.type) return
     void handle(cmd).then((reply) => {
       if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(reply))
     })
   })
   ws.addEventListener('close', () => {
-    if (socket === ws) socket = null
+    closeAllStreams()
+    if (socket === ws) {
+      socket = null
+      activeSocket = null
+    }
     if (stopped || gen !== generation) return
     // A close carries no HTTP status, so the credential may simply have been
     // revoked (the server closes the channel on revoke). Ask the heartbeat
@@ -374,4 +522,10 @@ export function initDeviceChannel(): void {
 
 // Kept referenced so the cookie helper stays available for future authenticated
 // device APIs that need it (the WS channel uses the Bearer credential).
-export const _deviceChannelInternals = { getCookieHeaderForUrl }
+export const _deviceChannelInternals = {
+  getCookieHeaderForUrl,
+  // The stream data plane, exposed so a test can drive frames without a socket.
+  handleStreamFrame,
+  setActiveSocketForTest(ws: DeviceSocket | null): void { activeSocket = ws },
+  activeStreamCount(): number { return streams.size },
+}

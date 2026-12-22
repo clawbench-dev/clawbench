@@ -86,7 +86,7 @@ export class DeviceChannelService {
       const response = await request.request(base + '/api/connections/pair', {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json' },
-        extraData: JSON.stringify({ code, name, platform: 'harmonyos', kind: 'native' }),
+        extraData: JSON.stringify({ code, name, platform: 'harmonyos', kind: 'native', capabilities: ['tcp_stream'] }),
         connectTimeout: 10000,
         readTimeout: 15000,
         usingCache: false,
@@ -194,10 +194,13 @@ export class DeviceChannelService {
       void this.handleCommand(socket, data);
     });
     socket.on('close', () => {
+      // Streams belong to the channel: drop them so the TCP sockets are freed.
+      this.closeAllStreams();
       if (generation === this.generation) this.connected = false;
       this.probeAndReconnect(identity, generation);
     });
     socket.on('error', () => {
+      this.closeAllStreams();
       if (generation === this.generation) this.connected = false;
       this.probeAndReconnect(identity, generation);
     });
@@ -262,9 +265,120 @@ export class DeviceChannelService {
     }, 3000);
   }
 
+  /** Open TCP streams (tcp_stream). Serial is not supported on HarmonyOS (design §7). */
+  private streams: Map<string, HarmonyStreamSlot> = new Map<string, HarmonyStreamSlot>();
+
+  private handleStreamFrame(socket: webSocket.WebSocket, text: string): void {
+    let f: HarmonyStreamFrame;
+    try {
+      f = JSON.parse(text) as HarmonyStreamFrame;
+    } catch (_) {
+      return;
+    }
+    const id = f.stream_id || '';
+    if (!id) return;
+    if (f.type === 'stream_open') {
+      this.openStream(socket, id, f);
+    } else if (f.type === 'stream_data') {
+      this.writeStreamData(socket, id, f);
+    } else if (f.type === 'stream_close') {
+      this.closeStream(id);
+    } else if (f.type === 'stream_credit') {
+      const slot = this.streams.get(id);
+      if (slot && f.bytes && f.bytes > 0) slot.credit += f.bytes;
+    }
+  }
+
+  private sendStream(socket: webSocket.WebSocket, f: HarmonyStreamFrame): void {
+    try { socket.send(JSON.stringify(f)); } catch (_) {}
+  }
+
+  private openStream(socket: webSocket.WebSocket, id: string, f: HarmonyStreamFrame): void {
+    if (f.protocol === 'serial') {
+      // HarmonyOS does not declare the serial capability (design §7).
+      this.sendStream(socket, { type: 'stream_ready', stream_id: id, ok: false, error: 'unsupported' });
+      return;
+    }
+    if (!f.host || !f.port) {
+      this.sendStream(socket, { type: 'stream_ready', stream_id: id, ok: false, error: 'invalid target' });
+      return;
+    }
+    const tcp = tcpSocket.constructTCPSocketInstance();
+    const slot: HarmonyStreamSlot = { tcp, credit: STREAM_CREDIT_INITIAL, closed: false };
+    this.streams.set(id, slot);
+    tcp.on('message', (value: { message: ArrayBuffer }) => {
+      if (slot.closed) return;
+      const bytes = new Uint8Array(value.message);
+      const b64 = base64Encode(bytes);
+      // Credit gate: wait for the server to grant room before sending.
+      const send = (): void => {
+        if (slot.closed) return;
+        if (slot.credit <= 0) {
+          setTimeout(send, 20);
+          return;
+        }
+        this.sendStream(socket, { type: 'stream_data', stream_id: id, data: b64 });
+        slot.credit -= bytes.length;
+      };
+      send();
+    });
+    tcp.on('close', () => {
+      if (this.streams.get(id) === slot) {
+        this.streams.delete(id);
+        slot.closed = true;
+        this.sendStream(socket, { type: 'stream_close', stream_id: id });
+      }
+    });
+    tcp.connect({ address: { address: f.host, port: f.port, family: 1 }, timeout: 5000 })
+      .then(() => {
+        this.sendStream(socket, { type: 'stream_ready', stream_id: id, ok: true });
+      })
+      .catch((error: BusinessError) => {
+        this.closeStream(id);
+        this.sendStream(socket, { type: 'stream_ready', stream_id: id, ok: false, error: error.message || 'dial failed' });
+      });
+  }
+
+  private writeStreamData(socket: webSocket.WebSocket, id: string, f: HarmonyStreamFrame): void {
+    const slot = this.streams.get(id);
+    if (!slot || slot.closed || !f.data) return;
+    try {
+      const bytes = base64Decode(f.data);
+      slot.tcp.send({ data: bytes.buffer as ArrayBuffer })
+        .then(() => {
+          // Consumed: hand the credit back to the server.
+          this.sendStream(socket, { type: 'stream_credit', stream_id: id, bytes: bytes.length });
+        })
+        .catch(() => { this.closeStream(id); });
+    } catch (_) {
+      this.closeStream(id);
+    }
+  }
+
+  private closeStream(id: string): void {
+    const slot = this.streams.get(id);
+    if (!slot) return;
+    slot.closed = true;
+    this.streams.delete(id);
+    try { slot.tcp.close(); } catch (_) {}
+  }
+
+  private closeAllStreams(): void {
+    for (const id of Array.from(this.streams.keys())) {
+      this.closeStream(id);
+    }
+  }
+
   private async handleCommand(socket: webSocket.WebSocket, text: string): Promise<void> {
     let reply: string | null = null;
     try {
+      const parsed = JSON.parse(text) as { type?: string };
+      // A stream frame carries a `stream_` type (disjoint from probe/scan) and
+      // is never answered with a command Reply.
+      if (typeof parsed.type === 'string' && parsed.type.startsWith('stream_')) {
+        this.handleStreamFrame(socket, text);
+        return;
+      }
       const cmd = JSON.parse(text) as { type?: string; id?: string; host?: string; port?: number; cidr?: string };
       const id = cmd.id || '';
       if (!id) return;
@@ -288,6 +402,62 @@ export class DeviceChannelService {
       try { await socket.send(reply); } catch (_) {}
     }
   }
+}
+
+/** Credit-based backpressure initial window (design §3.3: 256 KB each way). */
+const STREAM_CREDIT_INITIAL = 256 * 1024;
+
+/** One stream frame in either direction (docs/plans/2026-12-21-device-serial-stream-design.md §3.2). */
+interface HarmonyStreamFrame {
+  type: string;
+  stream_id: string;
+  service_id?: string;
+  protocol?: string;
+  host?: string;
+  port?: number;
+  data?: string;
+  bytes?: number;
+  ok?: boolean;
+  error?: string;
+}
+
+/** One open TCP stream on this device. */
+interface HarmonyStreamSlot {
+  tcp: tcpSocket.TCPSocket;
+  credit: number;
+  closed: boolean;
+}
+
+/** Base64 helpers: the stream frames carry bytes as base64 inside JSON. */
+function base64Encode(bytes: Uint8Array): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += alphabet[b0 >> 2];
+    out += alphabet[((b0 & 3) << 4) | (b1 >> 4)];
+    out += i + 1 < bytes.length ? alphabet[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+    out += i + 2 < bytes.length ? alphabet[b2 & 63] : '=';
+  }
+  return out;
+}
+
+function base64Decode(text: string): Uint8Array {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const clean = text.replace(/[^A-Za-z0-9+/]/g, '');
+  const out: number[] = [];
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = alphabet.indexOf(clean[i]);
+    const c1 = alphabet.indexOf(clean[i + 1]);
+    const c2 = i + 2 < clean.length ? alphabet.indexOf(clean[i + 2]) : -1;
+    const c3 = i + 3 < clean.length ? alphabet.indexOf(clean[i + 3]) : -1;
+    out.push((c0 << 2) | (c1 >> 4));
+    if (c2 >= 0) out.push(((c1 & 15) << 4) | (c2 >> 2));
+    if (c3 >= 0) out.push(((c2 & 3) << 6) | c3);
+  }
+  return new Uint8Array(out);
 }
 
 /** 一条 TCP 探测：与服务端连接器同一语义（只连，不发数据）。 */
