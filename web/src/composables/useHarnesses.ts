@@ -58,8 +58,14 @@ async function rescanHarnesses(): Promise<void> {
   harnesses.value = data?.harnesses || []
 }
 
-/** Create a harness instance (`{vendor, name, acp_command?}`). */
-async function createHarness(payload: { vendor: string; name: string; acp_command?: string }): Promise<HarnessRecord> {
+/**
+ * Add a harness the user defined: a name and a spawn command.
+ *
+ * No vendor: the scan owns one row per vendor whose CLI is on this machine, and
+ * a hand-added row for one of those vendors could not differ from it. These are
+ * the `custom-acp` rows — a command of your own, belonging to no vendor.
+ */
+async function createHarness(payload: { name: string; acp_command: string }): Promise<HarnessRecord> {
   const data = await apiPost<{ harness: HarnessRecord }>('/api/harnesses', payload)
   await loadHarnesses(true)
   return data.harness

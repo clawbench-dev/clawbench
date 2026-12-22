@@ -179,41 +179,39 @@ func harnessNameTaken(name, excludeID string) bool {
 	return model.HarnessNameTaken(name, excludeID)
 }
 
+// serveHarnessesCreate adds a USER-DEFINED harness: a name and a spawn command.
+//
+// There is no vendor picker here on purpose. A harness has exactly two
+// origins:
+//
+//   - the scan (probeBackendPresence): one row per vendor whose CLI is on this
+//     machine, with the vendor's own command — created by the scan, never by
+//     hand;
+//   - this endpoint: a command the user typed, belonging to no vendor at all.
+//
+// Letting the user pick a vendor here produced rows that could not differ from
+// the scanned one (the scan rewrites acp_command for every row of a vendor
+// whose spec owns it) — two rows, one name apart, nothing else.
 func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Vendor     string `json:"vendor"`
 		Name       string `json:"name"`
 		AcpCommand string `json:"acp_command"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	vendor := strings.TrimSpace(req.Vendor)
 	name := strings.TrimSpace(req.Name)
-	if vendor == "" || name == "" {
+	command := strings.TrimSpace(req.AcpCommand)
+	if name == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
 	}
-	spec := model.FindSpecByBackend(vendor)
-	if spec == nil && vendor != model.CustomACPBackend {
-		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: fmt.Sprintf("unknown vendor %q", vendor)})
+	// The user's own command is the whole point of this endpoint: an empty one
+	// would create a harness that cannot run anything (it has no vendor spec to
+	// fall back on).
+	if command == "" || len(command) > maxAcpCommandBytes {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
 		return
-	}
-	// Whether this machine actually has the vendor's CLI. Probed BEFORE taking
-	// the config lock: the probe forks `<cmd> --version` and can take seconds.
-	//
-	// A user-created instance used to be stamped detected=1 unconditionally,
-	// which made the wizard and the harness picker offer an instance that cannot
-	// run anything until the next scan corrected the flag. The user's own
-	// custom-ACP command is taken at face value (there is nothing to probe).
-	//
-	// Same predicate the scan uses (spec.NoCLI || default || alt): several
-	// vendors ship an alternate binary name that IS their supported install
-	// shape (qodercn, commandcode), and calling those undetected would disable
-	// the row in the UI.
-	detected := true
-	if spec != nil {
-		detected = model.VendorCLIPresent(*spec)
 	}
 
 	configMutex.Lock()
@@ -225,28 +223,15 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h := &model.Harness{
-		ID:         model.NewHarnessID(vendor),
-		Vendor:     vendor,
+		ID: model.NewCustomHarnessID(),
+		// No vendor: custom-acp is the internal marker for "a harness whose
+		// command the user wrote", not a vendor in the catalogue.
+		Vendor:     model.CustomACPBackend,
 		Name:       name,
-		AcpCommand: strings.TrimSpace(req.AcpCommand),
-		Detected:   detected,
-		SortOrder:  nextHarnessSortOrder(),
-	}
-	if spec != nil {
-		if h.AcpCommand == "" {
-			h.AcpCommand = spec.AcpCommand
-		}
-		if h.Specialty == "" {
-			h.Specialty = spec.Specialty
-		}
-	}
-	if vendor == model.CustomACPBackend && h.AcpCommand == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
-		return
-	}
-	if len(h.AcpCommand) > maxAcpCommandBytes {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
-		return
+		AcpCommand: command,
+		// The user just typed the command; there is no CLI on PATH to probe.
+		Detected:  true,
+		SortOrder: nextHarnessSortOrder(),
 	}
 
 	if err := agentstore.SaveHarnessRow(h); err != nil {

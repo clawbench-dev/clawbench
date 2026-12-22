@@ -18,6 +18,7 @@ const i18n = createI18n({
           harnessSectionAgents: '在用它的智能体',
           harnessFieldName: '名称',
           harnessFieldVendor: '厂商',
+          harnessAddCustomAcp: '自定义 ACP',
           harnessFieldDetected: '扫描状态',
           harnessFieldSpecialty: '专长',
           harnessEdit: '修改',

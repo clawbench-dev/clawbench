@@ -10219,8 +10219,14 @@ paths:
       summary: Harness 实例列表
       description: |
         **Harness** = 这台机器上可运行的一套 AI（厂商 + ACP 启动命令 + ACP 握手答出
-        来的能力快照）。智能体通过 `agents.harness_id` 指向一个 Harness；同一个厂商
-        可以有多行（扫出来的一行用厂商 id，用户自建的用 `<厂商>-<8hex>`）。
+        来的能力快照）。智能体通过 `agents.harness_id` 指向一个 Harness。
+
+        Harness 只有两种来源，界面上也只对应两种操作：
+
+        - **扫描**（`POST /api/harnesses/rescan`）按 PATH 探测，**一个厂商一行**
+          （id 就是厂商 id，命令由注册表规格定，只读）；
+        - **手动添加**（本接口的 POST）是自己填启动命令的那种（`vendor =
+          custom-acp`，与厂商目录无关）。
 
         每项含 `id/vendor/name/specialty/acpCommand?/detected/sortOrder`、能力快照
         （`models`、`modelsAutoDetected`、`thinkingEffortLevels`、`acpInitialized`），
@@ -10234,12 +10240,13 @@ paths:
           description: "`{ harnesses: [...] }`"
     post:
       tags: [Agents]
-      summary: 新建 Harness 实例
+      summary: 手动添加 Harness（自己的 ACP 启动命令）
       description: |
-        body `{vendor, name, acp_command?}`。`vendor` 必须是后端注册表里的厂商，
-        或 `custom-acp`（后者必须带 `acp_command`）。带注册表规格的厂商由 spec 补全
-        命令/专长；用户自建的实例 id 为 `<厂商>-<8hex>`。`name` 必填且唯一（设置列
-        表与智能体的「跑在哪个 Harness」都只显示名字）。
+        body `{name, acp_command}`。**没有 `vendor`**：厂商的 AI 由扫描自动建（一个
+        厂商一行），这里加的是自己写启动命令的那种，落库 `vendor = custom-acp`
+        （与厂商目录无关的内部标记），id 为 `custom-acp-<8hex>`。两栏都必填：没有
+        命令又没有厂商规格可兜底，这条 Harness 什么都跑不了。`name` 必须唯一（设置
+        列表与智能体的「跑在哪个 Harness」都只显示名字）。
       operationId: harnessesCreate
       requestBody:
         required: true
@@ -10247,10 +10254,8 @@ paths:
           application/json:
             schema:
               type: object
-              required: [vendor, name]
+              required: [name, acp_command]
               properties:
-                vendor:
-                  type: string
                 name:
                   type: string
                 acp_command:
@@ -10259,7 +10264,7 @@ paths:
         "200":
           description: "`{ harness: {...} }`"
         "400":
-          description: 厂商不认识 / 缺名称 / custom-acp 缺命令（`InvalidAcpCommand`）
+          description: 缺名称，或命令为空/超长（`InvalidAcpCommand`）
         "409":
           description: 已有同名 Harness（`HarnessNameTaken`）
     patch:

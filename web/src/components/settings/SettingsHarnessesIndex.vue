@@ -37,7 +37,7 @@
                   {{ h.detected ? t('settings.items.harnessDetected') : t('settings.items.harnessNotDetected') }}
                 </span>
               </div>
-              <span class="settings-harnesses-index__vendor">{{ h.vendor }}</span>
+              <span class="settings-harnesses-index__vendor">{{ vendorName(h.vendor) }}</span>
             </div>
           </div>
           <div class="settings-harnesses-index__right">
@@ -110,7 +110,8 @@
       </button>
     </div>
 
-    <!-- 新建 Harness：选厂商 + 起名（自定义 ACP 再填一条命令）。 -->
+    <!-- 新建 Harness：名称 + 启动命令。没有厂商可选——扫描已经给每个装了的厂商
+         建好了一行；这里加的是你自己填命令的那种（custom-acp）。 -->
     <Teleport to="body">
       <div
         v-if="addOpen"
@@ -122,17 +123,10 @@
         <div class="harnesses-add-box">
           <div class="harnesses-add-title">{{ t('settings.items.harnessAddTitle') }}</div>
           <label class="harnesses-add-field">
-            <span>{{ t('settings.items.harnessAddVendor') }}</span>
-            <select v-model="addForm.vendor" data-field="vendor">
-              <option v-for="b in addableVendors" :key="b.id" :value="b.id">{{ b.name }}</option>
-              <option :value="customAcpVendor">{{ t('settings.items.harnessAddCustomAcp') }}</option>
-            </select>
-          </label>
-          <label class="harnesses-add-field">
             <span>{{ t('settings.items.harnessAddName') }}</span>
             <input v-model="addForm.name" type="text" data-field="name" :placeholder="t('settings.items.harnessAddNamePlaceholder')" />
           </label>
-          <label v-if="addForm.vendor === customAcpVendor" class="harnesses-add-field">
+          <label class="harnesses-add-field">
             <span>{{ t('settings.items.agentCreateAcpCommand') }}</span>
             <input
               v-model="addForm.command"
@@ -141,6 +135,7 @@
               :placeholder="t('settings.items.agentCreateAcpCommandPlaceholder')"
             />
           </label>
+          <div class="harnesses-add-hint">{{ t('settings.items.harnessAddHint') }}</div>
           <div v-if="addError" class="harnesses-add-error">{{ addError }}</div>
           <div class="harnesses-add-actions">
             <button class="fbtn" type="button" @click="addOpen = false">{{ t('common.cancel') }}</button>
@@ -209,26 +204,20 @@ const {
 } = useHarnesses()
 const { backends: catalogBackends, loading: catalogLoading, load: loadCatalog } = useBackendCatalog()
 
-/** The custom-ACP pseudo-vendor: an instance with no registry entry, whose
- *  command the user types. */
-const customAcpVendor = 'custom-acp'
+const CUSTOM_ACP_VENDOR = 'custom-acp'
 
 const rescanning = ref(false)
 const installDialogBackend = ref<BackendInfo | null>(null)
 
 const addOpen = ref(false)
 const addError = ref('')
-const addForm = ref({ vendor: '', name: '', command: '' })
+const addForm = ref({ name: '', command: '' })
 
 function openAdd() {
   addError.value = ''
-  addForm.value = { vendor: catalogBackends.value[0]?.id || customAcpVendor, name: '', command: '' }
+  addForm.value = { name: '', command: '' }
   addOpen.value = true
 }
-
-/** Vendors a new instance can be created for: everything in the catalogue that
- *  has a CLI (the built-in in-process agent is not an installable vendor). */
-const addableVendors = computed(() => catalogBackends.value.filter(b => !!b.default_cmd))
 
 async function handleAdd() {
   addError.value = ''
@@ -237,11 +226,14 @@ async function handleAdd() {
     addError.value = t('settings.items.harnessAddNameRequired')
     return
   }
+  if (!addForm.value.command.trim()) {
+    addError.value = t('settings.items.agentCreateAcpInvalidCommand')
+    return
+  }
   try {
     await createHarness({
-      vendor: addForm.value.vendor,
       name,
-      acp_command: addForm.value.vendor === customAcpVendor ? addForm.value.command.trim() : undefined,
+      acp_command: addForm.value.command.trim(),
     })
     addOpen.value = false
     toast.show(t('settings.items.harnessAddSuccess'), { icon: 'success', type: 'success', duration: 3000 })
@@ -260,9 +252,11 @@ async function handleAdd() {
   }
 }
 
-/** Display name of a vendor: the catalogue's name when it is a known vendor,
- *  otherwise the id itself (a custom instance has no catalogue entry). */
+/** Display name of a vendor: the catalogue's name when it is a known vendor.
+ *  `custom-acp` is not a vendor at all (a hand-added harness belongs to no
+ *  vendor), so it reads as "自定义 ACP" rather than the internal marker. */
 function vendorName(vendor: string): string {
+  if (vendor === CUSTOM_ACP_VENDOR) return t('settings.items.harnessAddCustomAcp')
   return catalogBackends.value.find(b => b.id === vendor)?.name || vendor
 }
 
@@ -325,9 +319,6 @@ onMounted(() => {
   void loadCatalog()
 })
 
-// `vendorName` is used by the template's vendor line for known vendors; the
-// raw id stays visible next to it so two instances of one vendor can be told
-// apart.
 defineExpose({ vendorName })
 </script>
 
@@ -435,6 +426,12 @@ defineExpose({ vendorName })
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
+}
+
+.harnesses-add-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
 }
 
 .harnesses-add-error {

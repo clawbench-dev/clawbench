@@ -20,12 +20,12 @@ const i18n = createI18n({
           harnessRescan: '扫描',
           harnessAdd: '添加 Harness',
           harnessAddTitle: '添加 Harness',
-          harnessAddVendor: '厂商',
+          harnessAddCustomAcp: '自定义 ACP',
           harnessAddName: '名称',
           harnessAddNamePlaceholder: '给这个 Harness 起个名字',
-          harnessAddCustomAcp: '自定义 ACP',
           harnessAddConfirm: '添加',
           harnessAddNameRequired: '请填写名称',
+          harnessAddHint: '厂商自带的 AI 由扫描自动识别，不用在这里添加；这里填的是你自己的 ACP 启动命令。',
           harnessAddSuccess: 'Harness 已添加',
           harnessAddFailed: '添加失败',
           harnessDragHandle: '拖动排序',
@@ -154,6 +154,19 @@ describe('SettingsHarnessesIndex', () => {
     expect(rows[1].text()).toContain('CodeBuddy')
   })
 
+  // A hand-added harness belongs to NO vendor: custom-acp is an internal marker
+  // and must not leak as the vendor name in the list.
+  it('labels a hand-added harness as 自定义 ACP rather than custom-acp', () => {
+    mockHarnesses.value = [
+      { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0, sortOrder: 0 },
+    ]
+    const wrapper = mountIndex()
+
+    const row = wrapper.find('.settings-harnesses-index__row')
+    expect(row.text()).toContain('自定义 ACP')
+    expect(row.text()).not.toContain('custom-acp')
+  })
+
   it('marks an undetected harness and disables its create-agent button', () => {
     mockHarnesses.value = [
       { id: 'claude', vendor: 'claude', name: 'Claude', detected: false, agentCount: 0, sortOrder: 0 },
@@ -194,35 +207,50 @@ describe('SettingsHarnessesIndex', () => {
     expect(mockRescanHarnesses).toHaveBeenCalled()
   })
 
+  // A hand-added harness is a command of your own: no vendor picker (the scan
+  // already owns one row per vendor whose CLI is installed).
   it('adds a harness through the dialog form', async () => {
-    mockCatalog.value = [
-      { id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude', install_cmd: 'npm i -g claude' },
-    ]
-    mockCreateHarness.mockResolvedValue({ id: 'claude-1', vendor: 'claude', name: 'Claude (work)' })
+    mockCreateHarness.mockResolvedValue({ id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent' })
     const wrapper = mountIndex()
 
     await wrapper.find('[data-action="harness-add"]').trigger('click')
-    await wrapper.find('[data-field="name"]').setValue('Claude (work)')
+    expect(wrapper.find('[data-field="vendor"]').exists()).toBe(false)
+
+    await wrapper.find('[data-field="name"]').setValue('My Agent')
+    await wrapper.find('[data-field="command"]').setValue('my-agent acp')
     await wrapper.find('[data-action="harness-add-confirm"]').trigger('click')
     await flushPromises()
 
     expect(mockCreateHarness).toHaveBeenCalledWith({
-      vendor: 'claude',
-      name: 'Claude (work)',
-      acp_command: undefined,
+      name: 'My Agent',
+      acp_command: 'my-agent acp',
     })
   })
 
   it('refuses to add without a name', async () => {
-    mockCatalog.value = [{ id: 'claude', name: 'Claude', specialty: 'Coding', default_cmd: 'claude' }]
     const wrapper = mountIndex()
 
     await wrapper.find('[data-action="harness-add"]').trigger('click')
+    await wrapper.find('[data-field="command"]').setValue('my-agent acp')
     await wrapper.find('[data-action="harness-add-confirm"]').trigger('click')
     await flushPromises()
 
     expect(mockCreateHarness).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('请填写名称')
+  })
+
+  // Without a command the harness has nothing to run: it would have no vendor
+  // spec to fall back on either.
+  it('refuses to add without a command', async () => {
+    const wrapper = mountIndex()
+
+    await wrapper.find('[data-action="harness-add"]').trigger('click')
+    await wrapper.find('[data-field="name"]').setValue('My Agent')
+    await wrapper.find('[data-action="harness-add-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCreateHarness).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Invalid ACP command')
   })
 
   it('offers an install card only for vendors with no harness yet', () => {

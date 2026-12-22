@@ -16,7 +16,7 @@
         </div>
         <div class="harness-detail__row">
           <span class="harness-detail__label">{{ t('settings.items.harnessFieldVendor') }}</span>
-          <span class="harness-detail__value">{{ harness.vendor }}</span>
+          <span class="harness-detail__value">{{ vendorLabel }}</span>
         </div>
         <div class="harness-detail__row">
           <span class="harness-detail__label">{{ t('settings.items.harnessFieldDetected') }}</span>
@@ -165,6 +165,13 @@ const deleteBlocked = computed(() => {
   const h = harness.value
   if (!h) return false
   return (h.agentCount ?? 0) > 0 || agentsUsing.value.length > 0
+})
+
+/** The vendor column reads as a name, not the internal marker: a hand-added
+ *  harness belongs to no vendor (`custom-acp`). */
+const vendorLabel = computed(() => {
+  const v = harness.value?.vendor ?? ''
+  return v === 'custom-acp' ? t('settings.items.harnessAddCustomAcp') : v
 })
 
 /** The ACP command is discovery-owned for a vendor with a registry spec. */

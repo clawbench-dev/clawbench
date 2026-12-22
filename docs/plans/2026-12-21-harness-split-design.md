@@ -14,7 +14,7 @@
 
 | 说法 | 在这套系统里指什么 |
 |---|---|
-| **Harness** | 这台机器上一个可运行的 AI 实例。一行 `harnesses`：属于哪个厂商、ACP 启动命令、有没有扫到、模型列表、能力探测结果。一个厂商可以有多行 |
+| **Harness** | 这台机器上一个可运行的 AI 实例。一行 `harnesses`：属于哪个厂商（或自定义）、ACP 启动命令、有没有扫到、模型列表、能力探测结果。**扫描一个厂商只有一行**；另外还有手动添加的（`custom-acp`，与厂商无关） |
 | **厂商（vendor）** | 注册表里的 `BackendSpec.Backend`（claude / codebuddy / kimi / custom-acp …）。26 个，写死在代码里，是「ClawBench 知道怎么装、怎么连」的目录 |
 | **厂商目录** | `GET /api/backends`，注册表的静态清单（含安装命令）。不是实例，保持不变 |
 | **扫描** | 探 PATH 看哪些厂商的 CLI 装在这台机器上，落成/更新 `harnesses` 行。**不再写 `agents` 表** |
@@ -28,8 +28,8 @@
 
 | # | 决策 | 理由 |
 |---|---|---|
-| 1 | 新建 `harnesses` 表，一行一个 Harness **实例**，有自己的 id | 用户选了「允许多个实例」。厂商 id 不能再当主键 |
-| 2 | 厂商 id 留在 `vendor` 列；实例 id 自己生成 | 一个厂商可以有多行（如两个 Claude：不同启动命令 / 不同版本）；注册表按 vendor 查 |
+| 1 | 新建 `harnesses` 表，一行一个 Harness，有自己的 id | 扫描出来的用厂商 id，手动添加的用 `custom-acp-<hex>`；厂商 id 不能再当唯一主键 |
+| 2 | 厂商 id 留在 `vendor` 列；手动添加的 id 自己生成 | 扫描来的行 vendor = 厂商（注册表按 vendor 查规格）；手动添加的 vendor = `custom-acp`（与厂商目录无关）。**扫描一个厂商只建一行**，不会出现同厂商两行 |
 | 3 | `agents.backend` 改名 `harness_id`，存实例 id | 智能体「跑在哪个 Harness 上」就是一个引用；切换 Harness = 改这个字段 |
 | 4 | **模型列表、能力快照、ACP 探测位、ACP 命令**从 `agents` 搬到 `harnesses` | 这些是「这个 Harness 能干什么」，不是「这个人是谁」。同一实例下的两个智能体本就该看到同一份能力；探一次全实例共用，也省掉重复探测 |
 | 5 | **模型来源（`provider_id`）留在智能体** | 用户选择。同一 Harness 下两个智能体可以用不同账号/Key，私有配置目录继续按智能体分（`{data}/providers/agents/<agentID>` 不动） |
@@ -224,7 +224,7 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error
 
 - 位置：`settingsGroups.ts` 的 `aiChat` 分组，排在「智能体」**上面**（`['identity', 'harnesses', 'agents', 'skills', 'mcp']`）。先看有哪些 Harness，再挑智能体跑在哪个上。
 - 自定义页（`SettingsCategory.vue` 的 `specialPage` 表加一项，组件 `SettingsHarnessesIndex.vue`），分类文案 `settings.categories.harnesses: 'Harness'`（英文同为 `Harness`）。
-- 列表卡片：每个实例一行 —— 图标、名字、厂商名（同厂商多实例时是区分点；DeepSeek Harness 这个厂商名照写产品名）、状态（已扫描到 / 未找到 CLI）、「N 个智能体在用」、行尾「创建智能体」按钮。
+- 列表卡片：每个 Harness 一行 —— 图标、名字、厂商名（DeepSeek Harness 这个厂商名照写产品名）、状态（已扫描到 / 未找到 CLI）、「N 个智能体在用」、行尾「创建智能体」按钮。
 - 文案注意撞名：页面/卡片标题用「Harness」，不在行内再写「Harness 列表」之类会与产品名叠加的说法；行内说明用厂商名。
 - 底部操作行：「扫描」（原智能体页的 rescan 搬过来）、「添加 Harness」（选厂商 + 起名 + 自定义 ACP 命令）。
 - 「可安装」卡片（原来在智能体页）搬到这一页，`AgentInstallDialog` 跟着搬。
@@ -257,7 +257,7 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error
 
 ### 5.5 智能体详情页（`SettingsAgentDetail.vue`）
 
-- 「Harness」区：改成「跑在哪个 Harness」——显示实例名（同厂商多实例才显示厂商），换 Harness 抽屉（`SwitchBackendDrawer.vue`）改成选实例（未扫描到的置灰）。文案里原来的「更换 AI 后端」→「更换 Harness」。
+- 「Harness」区：改成「跑在哪个 Harness」——显示名字与厂商，换 Harness 抽屉（`SwitchBackendDrawer.vue`）列所有 Harness（未扫描到的置灰）。文案里原来的「更换 AI 后端」→「更换 Harness」。
 - 「模型来源」一行保留（凭据留在智能体）。
 - 移除：ACP 命令只读行、模型刷新按钮、能力位抽屉入口（都去 Harness 详情）。
 - `ThinkingEffortLevels` 等只读展示照旧（值来自派生字段，前端不用改）。
@@ -323,7 +323,7 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error
 
 ## 六、测试
 
-- `internal/model/harness_test.go`：实例增删改、同厂商多实例、按 vendor 查、删除被引用拒绝。
+- `internal/model/harness_test.go`：实例增删改、按 vendor 查、删除被引用拒绝。
 - `internal/model/refresh_test.go`（扩 `discovery_db_test.go`）：扫描建实例且**不建智能体**；已有实例不被覆盖；`detected` 随 CLI 消失归 0；模型发现写到实例行。
 - `internal/db/harness_migrate_test.go`：老库（多智能体共享一个厂商、两个 custom-acp 智能体、混合能力状态）迁移后实例数、引用关系、列已删除、幂等重跑。
 - `internal/ai/agent_capability_test.go`：注册表按 Harness id 存取、`LoadFromDB` 读 `harnesses`、两个智能体共享一份快照。
@@ -342,7 +342,7 @@ func LoadHarnessesIntoMemoryFromDB(db dbutil.Reader) error
 
 ## 八、已知的取舍，先说清楚
 
-1. **同厂商多实例 + 凭据留在智能体**：两个 Claude 实例之间，除名字和 ACP 命令外没有别的区别（Key 是每个智能体自己选的）。多实例的用处主要落在「同一厂商但启动命令/版本不同」和「自定义 ACP 各一条命令」。如果以后发现要「一个实例一套 Key」，那是把 `provider_id` 挪到 Harness 的事，届时再做。
+1. **不做同厂商多实例 + 凭据留在智能体**：早期设计曾允许「同一厂商多行」，落地后发现那一行没法跟扫描出来的那行有任何差别——扫描会把该厂商所有行的 `acp_command` 改回规格里的命令，界面也不让改。所以**手动添加的 Harness 只能是自定义 ACP**（一条命令一个实例）；厂商的 AI 由扫描一个厂商一行。凭据（Key）留在智能体，如果以后要「一个实例一套 Key」，那是把 `provider_id` 挪到 Harness 的事，届时再做。
 2. **两个智能体共享一份能力快照**：同实例下探一次两边都生效，省重复探测；代价是没法再按智能体分别刷新模型列表（也不应该）。
 3. **改动面大**：19 个列搬家、76 处能力注册表引用、155 处 `agent.Models` 读取靠「保留派生字段」不动，但 `agentstore` / `refresh.go` / `agent_capability.go` / 迁移 / 界面 / 接口文档都要改。建议按「存储与迁移 → Harness 对象与扫描 → 接口 → 界面 → 文档与测试」五步走，每步都能编译能跑测试。
 4. **Harness 与 DeepSeek Harness 撞名**：厂商里有一个产品就叫 DeepSeek Harness，界面上会看到「一个叫 DeepSeek Harness 的 Harness」。处理办法是页面标题写「Harness」、行内写厂商产品名，不再叠加「Harness 列表」这类说法；如果以后觉得绕，可以给这个厂商加个显示别名（如 DeepSeek），届时只改注册表里的 `Name`。

@@ -277,11 +277,13 @@ UNIQUE：`(message_id)`
 
 ### harnesses（Harness）
 
-一个 **Harness** 是这台机器上可运行的一套 AI：厂商、ACP 启动命令、上次扫描是否找到它的 CLI，以及 ACP 握手答出来的能力快照。一个厂商可以有多行（扫出来的一行用厂商 id，用户自己加的用 `<厂商>-<8hex>`）。
+一个 **Harness** 是这台机器上可运行的一套 AI：厂商、ACP 启动命令、上次扫描是否找到它的 CLI，以及 ACP 握手答出来的能力快照。
+
+两种来源：扫描按 PATH 探测，**一个厂商一行**（id 就是厂商 id）；手动添加的是自己写启动命令的那种（id 为 `custom-acp-<8hex>`，`vendor = custom-acp`）。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
-| id | TEXT | PRIMARY KEY | — | Harness 标识（扫出来的＝厂商 id，自建的＝`<厂商>-<8hex>`） |
+| id | TEXT | PRIMARY KEY | — | Harness 标识（扫出来的＝厂商 id，手动添加的＝`custom-acp-<8hex>`） |
 | vendor | TEXT | NOT NULL | — | 厂商（`BackendSpec.Backend`，如 `claude`、`custom-acp`） |
 | name | TEXT | NOT NULL | — | 显示名 |
 | specialty | TEXT | NOT NULL | `''` | 专长描述 |

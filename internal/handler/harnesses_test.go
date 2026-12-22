@@ -2,8 +2,8 @@ package handler
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"clawbench/internal/ai"
@@ -46,18 +46,16 @@ func TestHarnessesGet_ListsInstancesWithAgentCount(t *testing.T) {
 	assert.Len(t, codebuddy.Models, 2, "the capability snapshot travels with the harness")
 }
 
+// A hand-added harness is a name and a spawn command — no vendor picker. The
+// scan already owns one row per vendor whose CLI is installed; a hand-added row
+// for one of those vendors could not differ from it (the scan rewrites the
+// command), so it would be a duplicate with a different name.
 func TestHarnessesCreate(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// Pin the CLI probe: whether this machine has `claude` installed must not
-	// decide what this test asserts (a CI runner has none).
-	origCLI := model.CheckCLIExistsErr
-	model.CheckCLIExistsErr = func(string) error { return nil }
-	t.Cleanup(func() { model.CheckCLIExistsErr = origCLI })
-
 	req := newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
-		"vendor": "claude",
-		"name":   "Claude (work)",
+		"name":        "My Agent",
+		"acp_command": "my-agent acp",
 	})
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeHarnesses, req)
@@ -67,10 +65,12 @@ func TestHarnessesCreate(t *testing.T) {
 		Harness harnessJSON `json:"harness"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, "claude", resp.Harness.Vendor)
-	assert.Equal(t, "Claude (work)", resp.Harness.Name)
-	assert.NotEqual(t, "claude", resp.Harness.ID, "a user-created instance gets its own id")
-	assert.True(t, resp.Harness.Detected)
+	assert.Equal(t, model.CustomACPBackend, resp.Harness.Vendor,
+		"a hand-added harness belongs to no vendor: custom-acp is the internal marker")
+	assert.Equal(t, "My Agent", resp.Harness.Name)
+	assert.Equal(t, "my-agent acp", resp.Harness.AcpCommand)
+	assert.NotEqual(t, "custom-acp", resp.Harness.ID, "a user-created harness gets its own id")
+	assert.True(t, resp.Harness.Detected, "the command came from the user; there is nothing to probe")
 
 	// It is in memory AND in the database.
 	require.NotNil(t, model.GetHarness(resp.Harness.ID))
@@ -80,18 +80,15 @@ func TestHarnessesCreate(t *testing.T) {
 	assert.Equal(t, 1, count)
 }
 
-// A user-created instance's detected flag comes from a real CLI probe, not an
-// unconditional true: the wizard and the harness picker read that flag, and
-// offering an instance whose CLI is not installed fails at the first turn.
-func TestHarnessesCreate_DetectedFollowsTheCLIProbe(t *testing.T) {
+// The vendor field is gone from this endpoint: a request that still sends one
+// must not create a row for that vendor.
+func TestHarnessesCreate_IgnoresAVendorInTheBody(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	origCLI := model.CheckCLIExistsErr
-	model.CheckCLIExistsErr = func(string) error { return errors.New("not installed") }
-	t.Cleanup(func() { model.CheckCLIExistsErr = origCLI })
-
 	req := newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
-		"vendor": "kimi", "name": "Kimi (second)",
+		"vendor":      "claude",
+		"name":        "Claude (work)",
+		"acp_command": "claude --acp --extra",
 	})
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeHarnesses, req)
@@ -101,52 +98,38 @@ func TestHarnessesCreate_DetectedFollowsTheCLIProbe(t *testing.T) {
 		Harness harnessJSON `json:"harness"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.False(t, resp.Harness.Detected,
-		"a vendor whose CLI is not installed must not be reported as detected")
+	assert.Equal(t, model.CustomACPBackend, resp.Harness.Vendor,
+		"the vendor in the body is ignored — a hand-added harness is always custom-acp")
+	assert.Equal(t, "claude --acp --extra", resp.Harness.AcpCommand)
 }
 
-func TestHarnessesCreate_RejectsUnknownVendorAndMissingName(t *testing.T) {
+func TestHarnessesCreate_RejectsMissingNameAndCommand(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
+	// No name.
 	req := newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
-		"vendor": "no-such-vendor", "name": "X",
+		"name": "", "acp_command": "my-agent acp",
 	})
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeHarnesses, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
+	// No command: a harness with no command and no vendor spec cannot run.
 	req = newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
-		"vendor": "claude", "name": "",
+		"name": "My Tool",
 	})
 	withAuthCookie(req, model.SessionToken)
 	w = callHandler(ServeHarnesses, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
+	assert.Contains(t, w.Body.String(), "InvalidAcpCommand")
 
-// A custom-acp instance needs a command: without one it could not spawn
-// anything, and there is no vendor spec to fall back on.
-func TestHarnessesCreate_CustomACPRequiresCommand(t *testing.T) {
-	defer setupAgentTestEnv(t)()
-
-	req := newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
-		"vendor": model.CustomACPBackend, "name": "My Tool",
-	})
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeHarnesses, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-
+	// A command that is too long for exec.
 	req = newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
-		"vendor": model.CustomACPBackend, "name": "My Tool", "acp_command": "/opt/tool acp",
+		"name": "My Tool", "acp_command": strings.Repeat("x", 5000),
 	})
 	withAuthCookie(req, model.SessionToken)
 	w = callHandler(ServeHarnesses, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
-	var resp struct {
-		Harness harnessJSON `json:"harness"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, "/opt/tool acp", resp.Harness.AcpCommand)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestHarnessesPatch_RenamesInstance(t *testing.T) {
@@ -187,8 +170,8 @@ func TestHarnessesNameMustBeUnique(t *testing.T) {
 
 	// Create: the fixture already has "Claude".
 	req := newRequest(t, http.MethodPost, "/api/harnesses", map[string]any{
-		"vendor": "claude",
-		"name":   "Claude",
+		"name":        "Claude",
+		"acp_command": "claude --acp --extra",
 	})
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeHarnesses, req)
