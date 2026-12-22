@@ -30,7 +30,17 @@ import (
 // 再查表。Windows 上 NormalizeProjectPath 会把 "/proj/one" 变成 `C:\proj\one`
 // （filepath.Abs），拿字面量当种子就永远查不到那个 id —— 于是所有按项目
 // 过滤的接口在 Windows 上都答 400/404。两边用同一个函数算，平台差异就没了。
-func testProjectPath() string { return model.NormalizeProjectPath("/proj/one") }
+func testProjectPath() string {
+	if seededProjectPath != "" {
+		return seededProjectPath
+	}
+	return model.NormalizeProjectPath("/proj/one")
+}
+
+// seededProjectPath is the temp directory useTestDB seeds the project with:
+// project-scoped skills now live under <project>/.clawbench/skills, so the
+// project has to be a writable directory.
+var seededProjectPath string
 
 // useTestDB opens a real (temp file) database under the temp data dir and
 // seeds one project, so the handlers that resolve a project from a path or a
@@ -38,6 +48,15 @@ func testProjectPath() string { return model.NormalizeProjectPath("/proj/one") }
 func useTestDB(t *testing.T) {
 	t.Helper()
 	useTempDataDir(t)
+	seededProjectPath = model.NormalizeProjectPath(filepath.Join(model.DataDir, "proj-one"))
+	t.Cleanup(func() { seededProjectPath = "" })
+	// Project-scoped skills live in <project>/.clawbench/skills, so the core
+	// package needs the id → path lookup installed.
+	core.SetProjectPathResolver(func(id int64) (string, bool) {
+		path, ok, err := store.ProjectPathForID(id)
+		return path, ok && err == nil
+	})
+	t.Cleanup(func() { core.SetProjectPathResolver(nil) })
 	restore := store.SnapshotDBForTest()
 	t.Cleanup(restore)
 	t.Cleanup(func() { store.Close() })
@@ -516,6 +535,65 @@ func TestServeSkillAction_BadCases(t *testing.T) {
 
 	// 方法不对 -> 405
 	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/skills/dev", http.NoBody)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// POST /api/self-improve/skills/{name}/scope moves a skill between scopes.
+func TestServeSkillScope_MovesBetweenScopes(t *testing.T) {
+	useTestDB(t)
+	_, err := core.CreateManagedSkill(core.ScopeProject, 1, "dev", "开发约定", "# 开发约定\n\n## 步骤\n\n1. 跑测试\n")
+	require.NoError(t, err)
+
+	// 升为全局
+	req := httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/dev/scope", bytes.NewBufferString(`{"scope":"global"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w := httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var got core.ManagedSkill
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, core.ScopeGlobal, got.Scope)
+	assert.Contains(t, got.Path, filepath.Join("self-improve", "skills", "global"))
+
+	// 降为项目
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/dev/scope", bytes.NewBufferString(`{"scope":"project"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, core.ScopeProject, got.Scope)
+	assert.Contains(t, got.Path, filepath.Join(".clawbench", "skills"))
+
+	// 目标作用域有同名技能 -> 409
+	_, err = core.CreateManagedSkill(core.ScopeGlobal, 0, "dev", "全局的那份", "# 全局的那份\n")
+	require.NoError(t, err)
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/dev/scope", bytes.NewBufferString(`{"scope":"global"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusConflict, w.Code)
+
+	// 坏 scope / 不存在的技能 / 非 POST
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/dev/scope", bytes.NewBufferString(`{"scope":"nope"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	req = httptest.NewRequest(http.MethodPost, "/api/self-improve/skills/nope/scope", bytes.NewBufferString(`{"scope":"global"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = withProjectCookie(req)
+	w = httptest.NewRecorder()
+	ServeSkillAction(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	req = httptest.NewRequest(http.MethodGet, "/api/self-improve/skills/dev/scope", http.NoBody)
 	w = httptest.NewRecorder()
 	ServeSkillAction(w, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)

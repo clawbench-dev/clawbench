@@ -384,6 +384,19 @@
                       <button
                         class="fbtn"
                         type="button"
+                        :disabled="savingSkill"
+                        :title="s.scope === 'global' ? t('selfImprove.skill.demoteHint') : t('selfImprove.skill.promoteHint')"
+                        :aria-label="s.scope === 'global' ? t('selfImprove.skill.demote') : t('selfImprove.skill.promote')"
+                        data-action="move-skill-scope"
+                        :data-target-scope="s.scope === 'global' ? 'project' : 'global'"
+                        @click.stop="toggleSkillScope(s)"
+                      >
+                        <component :is="s.scope === 'global' ? Folder : Globe" :size="14" />
+                        {{ s.scope === 'global' ? t('selfImprove.skill.demote') : t('selfImprove.skill.promote') }}
+                      </button>
+                      <button
+                        class="fbtn"
+                        type="button"
                         :title="t('selfImprove.skill.openHint')"
                         :aria-label="t('selfImprove.skill.open')"
                         data-action="open-skill"
@@ -622,6 +635,7 @@ import {
   restoreDeletedSkill,
   restoreMemory,
   moveMemoryScope,
+  moveSkillScope,
   fetchStatusStrict,
   runNow,
   stopRun,
@@ -882,6 +896,36 @@ const savingSkill = ref(false)
 function openSkill(s: ManagedSkill): void {
   if (!s.path) return
   void openFilePath(s.path, undefined, undefined, 'selfimprove')
+}
+
+/**
+ * 升级为全局 / 降级为项目（技能卡上的那个按钮，和记忆卡同一个规矩）。
+ *
+ * 方向由技能现在的作用域决定：项目级 → 全局，全局级 → 项目。技能目录整个搬过去，
+ * 目标作用域已有同名技能时服务端 409 拒绝，不覆盖。
+ */
+async function toggleSkillScope(s: ManagedSkill): Promise<void> {
+  const target = s.scope === 'global' ? 'project' : 'global'
+  if (target === 'project' && !store.state.projectRoot) {
+    toast.show(t('selfImprove.skill.demoteNoProject'), { type: 'error' })
+    return
+  }
+  savingSkill.value = true
+  try {
+    await moveSkillScope(s.name, target)
+    toast.show(
+      t(target === 'global' ? 'selfImprove.skill.promoted' : 'selfImprove.skill.demoted'),
+      { icon: 'success', type: 'success' },
+    )
+    await loadAll(true)
+  } catch (e) {
+    appLog.w(TAG, 'move skill scope failed', e)
+    const base = t(target === 'global' ? 'selfImprove.skill.promoteFailed' : 'selfImprove.skill.demoteFailed')
+    const detail = e instanceof Error ? e.message.trim() : ''
+    toast.show(detail ? t('selfImprove.skill.withDetail', { base, detail }) : base, { type: 'error' })
+  } finally {
+    savingSkill.value = false
+  }
 }
 
 async function removeSkill(s: ManagedSkill): Promise<void> {

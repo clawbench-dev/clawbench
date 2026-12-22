@@ -1,6 +1,8 @@
 package selfimprove
 
 import (
+	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,6 +14,16 @@ func useTempDataDir(t *testing.T) {
 	orig := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
+	// Project-scoped skills live under the project directory; tests have no
+	// project table, so map every project id to a directory under the temp
+	// data dir.
+	SetProjectPathResolver(func(id int64) (string, bool) {
+		if id <= 0 {
+			return "", false
+		}
+		return filepath.Join(model.DataDir, "projects", fmt.Sprintf("p%d", id)), true
+	})
+	t.Cleanup(func() { SetProjectPathResolver(nil) })
 }
 
 func TestRunStateRoundtripAndNever(t *testing.T) {

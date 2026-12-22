@@ -110,7 +110,7 @@ type Source struct {
 	// decides which app's agents may receive it once the app declares agents.
 	AppID string
 	// Managed marks a skill owned by the self-improvement loop
-	// ({DataDir}/self-improve/skills/...). Managed skills are the user's
+	// ({DataDir}/self-improve/skills/global/... or <project>/.clawbench/skills/...). Managed skills are the user's
 	// standing rules, curated by the loop, not an optional install. They are
 	// also the ONLY skills the loop may ever write.
 	//

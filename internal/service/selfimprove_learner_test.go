@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,15 @@ func withSelfImproveDataDir(t *testing.T) {
 	orig := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
+	// Project skills live under the project directory; there is no project
+	// table here, so map project 1 to a directory under the temp data dir.
+	selfimprove.SetProjectPathResolver(func(id int64) (string, bool) {
+		if id <= 0 {
+			return "", false
+		}
+		return filepath.Join(model.DataDir, "projects", fmt.Sprintf("p%d", id)), true
+	})
+	t.Cleanup(func() { selfimprove.SetProjectPathResolver(nil) })
 }
 
 // TestLearn_CreatesTheFirstManagedSkill pins the fix: with no managed skill on

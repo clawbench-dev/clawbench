@@ -216,6 +216,18 @@ export async function deleteSkill(name: string): Promise<void> {
   await apiDelete(withProject(`/api/self-improve/skills/${encodeURIComponent(name)}`))
 }
 
+/**
+ * Move one managed skill between 项目 and 全局 — the card's 升为全局 / 降为项目
+ * button. Same shape as moveMemoryScope: a move, not a copy; `scope` is the
+ * target, which also fixes the source.
+ */
+export async function moveSkillScope(name: string, scope: 'global' | 'project'): Promise<ManagedSkill> {
+  return apiPost<ManagedSkill>(
+    withProject(`/api/self-improve/skills/${encodeURIComponent(name)}/scope`),
+    { scope },
+  )
+}
+
 /** Deleted skills still inside their retention window (the 回收站 section). */
 export async function fetchDeletedSkills(): Promise<DeletedSkill[]> {
   const data = await apiGet<{ items?: DeletedSkill[] }>(withProject('/api/self-improve/deleted-skills'))

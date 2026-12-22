@@ -42,6 +42,7 @@ const injectSize = ref({ chars: 0, tokens: 0 })
 const runNow = vi.fn()
 const stopRun = vi.fn().mockResolvedValue({ stopped: true })
 const moveMemoryScope = vi.fn()
+const moveSkillScope = vi.fn()
 const updateMemory = vi.fn()
 const deleteMemory = vi.fn().mockResolvedValue(undefined)
 const setSelfImproveProjectRoot = vi.fn()
@@ -111,6 +112,7 @@ vi.mock('@/plugins/selfimprove/store', () => {
     runNow: (...args: unknown[]) => runNow(...args),
     stopRun: (...args: unknown[]) => stopRun(...args),
     moveMemoryScope: (...args: unknown[]) => moveMemoryScope(...args),
+    moveSkillScope: (...args: unknown[]) => moveSkillScope(...args),
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
     setSelfImproveProjectRoot: (...args: unknown[]) => setSelfImproveProjectRoot(...args),
@@ -398,6 +400,45 @@ describe('SelfImprovePanel', () => {
     await w.find('[data-skill="clawbench-dev"] .si-card__body').trigger('click')
     await flushPromises()
     expect(openFilePath).toHaveBeenCalledTimes(1)
+  })
+
+  it('项目级技能卡显示「升为全局」，点它调用 moveSkillScope(name, global)', async () => {
+    skills.value = [skill({ name: 'clawbench-dev', scope: 'project' })]
+    moveSkillScope.mockResolvedValue(skill({ name: 'clawbench-dev', scope: 'global' }))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    const btn = w.find('[data-skill="clawbench-dev"] [data-action="move-skill-scope"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('升为全局')
+    await btn.trigger('click')
+    await flushPromises()
+    expect(moveSkillScope).toHaveBeenCalledWith('clawbench-dev', 'global')
+  })
+
+  it('全局级技能卡显示「降为项目」，点它调用 moveSkillScope(name, project)', async () => {
+    skills.value = [skill({ name: 'release', scope: 'global' })]
+    moveSkillScope.mockResolvedValue(skill({ name: 'release', scope: 'project' }))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    const btn = w.find('[data-skill="release"] [data-action="move-skill-scope"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('降为项目')
+    await btn.trigger('click')
+    await flushPromises()
+    expect(moveSkillScope).toHaveBeenCalledWith('release', 'project')
+  })
+
+  it('技能升降失败时给出失败原因（不静默）', async () => {
+    skills.value = [skill({ name: 'clawbench-dev', scope: 'project' })]
+    moveSkillScope.mockRejectedValue(new Error('目标作用域里已经有同名技能'))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    await w.find('[data-skill="clawbench-dev"] [data-action="move-skill-scope"]').trigger('click')
+    await flushPromises()
+    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('升级失败'), expect.anything())
   })
 
   it('删除技能先二次确认', async () => {

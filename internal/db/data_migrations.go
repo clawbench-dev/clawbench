@@ -62,6 +62,9 @@ var dataMigrations = []namedDataMigration{
 	// 把 card_decisions 的旧动作行搬进 card_settlements（kind='action'），删旧表。
 	// 排在最后：它只碰卡片的表，与其他迁移无依赖。
 	{migCardSettlements, MigrateCardSettlements},
+	// 自我提升的项目级技能从数据目录搬进项目自己的 .clawbench/skills/
+	// （要读 projects 表把 id 解析成路径，所以走库迁移而不是文件迁移）。
+	{migProjectSkillsIntoProject, MigrateProjectSkillsIntoProject},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

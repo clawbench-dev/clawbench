@@ -27,10 +27,86 @@ var ErrSkillNotFound = errors.New("selfimprove: skill not found")
 // so restoring the deleted one would overwrite it.
 var ErrSkillRestoreConflict = errors.New("selfimprove: skill restore conflict")
 
-// mustSkillPath is ManagedSkillPath for callers that already validated the name.
-func mustSkillPath(scope Scope, projectID int64, name string) string {
-	p, _ := ManagedSkillPath(scope, projectID, name)
-	return p
+// ErrSkillScopeConflict means the target scope already has a skill with that
+// name, so moving this one over would overwrite it.
+var ErrSkillScopeConflict = errors.New("selfimprove: skill name already used in the target scope")
+
+// ErrSkillNeedsProject means a scope move needed a registered project (demote
+// to a project, or promote from one) and the caller has none.
+var ErrSkillNeedsProject = errors.New("selfimprove: skill scope move needs a project")
+
+// skillDirFor resolves the skill directory for callers that already validated
+// the name. A project scope whose directory cannot be resolved (no project
+// path) is an error, never filepath.Dir("") — that is ".", the process CWD,
+// and deleting or moving that would be catastrophic.
+func skillDirFor(scope Scope, projectID int64, name string) (string, error) {
+	path, err := ManagedSkillPath(scope, projectID, name)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(path), nil
+}
+
+// MoveManagedSkillScope moves one managed skill between 项目 and 全局, keeping
+// its directory (the SKILL.md body is untouched; only the scope folder changes).
+//
+// It is a move, not a copy: the skill leaves its old scope folder, so the same
+// name does not appear twice (once in each scope) with one copy silently
+// drifting from the other. The direction is decided by the target: moving to
+// global takes the project's copy, moving to project takes the global one.
+// A same-named skill already in the target scope is refused rather than
+// overwritten.
+func MoveManagedSkillScope(name string, projectID int64, target Scope) (ManagedSkill, error) {
+	if !managedSkillNameRE.MatchString(name) {
+		return ManagedSkill{}, fmt.Errorf("invalid skill name %q", name)
+	}
+	if target != ScopeGlobal && target != ScopeProject {
+		return ManagedSkill{}, fmt.Errorf("unknown scope %q", target)
+	}
+	if projectID <= 0 {
+		return ManagedSkill{}, ErrSkillNeedsProject
+	}
+	var srcScope Scope
+	if target == ScopeGlobal {
+		srcScope = ScopeProject
+	} else {
+		srcScope = ScopeGlobal
+	}
+	srcDir, err := skillDirFor(srcScope, projectID, name)
+	if err != nil {
+		return ManagedSkill{}, err
+	}
+	dstDir, err := skillDirFor(target, projectID, name)
+	if err != nil {
+		return ManagedSkill{}, err
+	}
+	if _, err := os.Stat(srcDir); err != nil {
+		if os.IsNotExist(err) {
+			return ManagedSkill{}, ErrSkillNotFound
+		}
+		return ManagedSkill{}, err
+	}
+	if _, err := os.Stat(dstDir); err == nil {
+		return ManagedSkill{}, ErrSkillScopeConflict
+	}
+	if err := os.MkdirAll(filepath.Dir(dstDir), 0o755); err != nil {
+		return ManagedSkill{}, fmt.Errorf("移动技能失败：%w", err)
+	}
+	if err := os.Rename(srcDir, dstDir); err != nil {
+		return ManagedSkill{}, fmt.Errorf("移动技能失败：%w", err)
+	}
+	skill.Global().Invalidate()
+
+	skills, err := ListManagedSkills(projectID)
+	if err != nil {
+		return ManagedSkill{}, err
+	}
+	for _, s := range skills {
+		if s.Name == name && s.Scope == target {
+			return s, nil
+		}
+	}
+	return ManagedSkill{}, ErrSkillNotFound
 }
 
 // DeletedSkill records one deleted managed skill: what it was and when it went.
@@ -69,7 +145,10 @@ func DeleteManagedSkill(scope Scope, projectID int64, name string, by DeletedBy,
 	if !managedSkillNameRE.MatchString(name) {
 		return fmt.Errorf("invalid skill name %q", name)
 	}
-	dir := filepath.Dir(mustSkillPath(scope, projectID, name))
+	dir, err := skillDirFor(scope, projectID, name)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(dir); err != nil {
 		if os.IsNotExist(err) {
 			return ErrSkillNotFound
@@ -209,7 +288,10 @@ func RestoreSkill(scope Scope, projectID int64, name string) error {
 		}
 		return err
 	}
-	dst := filepath.Dir(mustSkillPath(scope, projectID, name))
+	dst, err := skillDirFor(scope, projectID, name)
+	if err != nil {
+		return err
+	}
 	if _, statErr := os.Stat(dst); statErr == nil {
 		return ErrSkillRestoreConflict
 	}

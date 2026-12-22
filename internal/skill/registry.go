@@ -505,7 +505,7 @@ func projectRoots(projectPath string) []string {
 				roots = append(roots, dir)
 			}
 		}
-		if dir := managedScopeDir(id); dir != "" {
+		if dir := managedProjectSkillsDir(projectPath); dir != "" {
 			roots = append(roots, dir)
 		}
 	}
@@ -523,6 +523,9 @@ func managedSkillsRoot() string {
 }
 
 // managedScopeDir is one scope of the managed tree. projectID 0 = global.
+//
+// Global skills live in the data directory; a project's skills live inside the
+// project itself (<project>/.clawbench/skills) so they travel with the project.
 func managedScopeDir(projectID int64) string {
 	root := managedSkillsRoot()
 	if root == "" {
@@ -531,7 +534,16 @@ func managedScopeDir(projectID int64) string {
 	if projectID == 0 {
 		return filepath.Join(root, "global")
 	}
-	return filepath.Join(root, "p"+strconv.FormatInt(projectID, 10))
+	return ""
+}
+
+// managedProjectSkillsDir is the project-scoped managed tree: the project's
+// own .clawbench/skills directory. Empty when projectPath is empty.
+func managedProjectSkillsDir(projectPath string) string {
+	if projectPath == "" {
+		return ""
+	}
+	return filepath.Join(projectPath, ".clawbench", "skills")
 }
 
 // scanProject returns the project-scoped skills for projectPath, scanning
@@ -583,9 +595,10 @@ func (r *Registry) scanProject(projectPath string) projectScan {
 			out.userSkills = append(out.userSkills, skills...)
 			out.skipped = append(out.skipped, sk...)
 		}
-		// The self-improvement loop's project-scoped skills. Same rank as a user
-		// dir; they go through the same checklist as every other skill.
-		if managedDir := managedScopeDir(id); managedDir != "" {
+		// The self-improvement loop's project-scoped skills (inside the project's
+		// own .clawbench/skills). Same rank as a user dir; they go through the
+		// same checklist as every other skill.
+		if managedDir := managedProjectSkillsDir(projectPath); managedDir != "" {
 			msrc := Source{Kind: SourceUserDir, Label: "self-improve", Dir: managedDir, Managed: true}
 			skills, sk := ScanDirReport(managedDir, msrc)
 			out.userSkills = append(out.userSkills, skills...)

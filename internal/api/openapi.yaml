@@ -14746,6 +14746,45 @@ paths:
           description: 已删除
         "404":
           description: 这个技能不存在
+  /api/self-improve/skills/{name}/scope:
+    post:
+      tags: [SelfImprove]
+      summary: 把一个托管技能升级为全局或降级为项目
+      description: |
+        是搬移不是复制：技能目录整个搬到目标作用域，旧作用域里不再有它。scope 是目标作用域，
+        也决定了来源——升为 global 搬的是本项目的那个，降为 project 搬的是全局的那个。
+        目标作用域里已有同名技能时返回 409，不覆盖。
+      operationId: selfImproveSkillScope
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: project_path
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope]
+              properties:
+                scope:
+                  type: string
+                  enum: [global, project]
+      responses:
+        "200":
+          description: 搬移后的技能条目（scope / projectId / path 已更新）
+        "400":
+          description: scope 不是 global/project，或当前目录不是项目却要求降级
+        "404":
+          description: 这个技能不存在
+        "409":
+          description: 目标作用域里已经有同名技能
   /api/self-improve/memory:
     get:
       tags: [SelfImprove]

@@ -185,3 +185,45 @@ func TestPurgeDeletedSkill_UnknownIsNotFound(t *testing.T) {
 	// 非法名字也是 not found，不会去删别的路径。
 	assert.ErrorIs(t, PurgeDeletedSkill(ScopeProject, 4, "../escape"), ErrSkillNotFound)
 }
+
+// MoveManagedSkillScope: a project skill moves into the global tree and back,
+// the directory is the same skill (body untouched), and a same-named skill in
+// the target scope is refused rather than overwritten.
+func TestMoveManagedSkillScope_RoundTrip(t *testing.T) {
+	useTempDataDir(t)
+	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n\n## 步骤\n\n1. 跑测试\n")
+	require.NoError(t, err)
+
+	// 升为全局：项目目录里没了，全局目录里有。
+	moved, err := MoveManagedSkillScope("dev", 4, ScopeGlobal)
+	require.NoError(t, err)
+	assert.Equal(t, ScopeGlobal, moved.Scope)
+	assert.Equal(t, int64(0), moved.ProjectID)
+	assert.Contains(t, moved.Path, filepath.Join("self-improve", "skills", "global"))
+	_, _, err = ReadManagedSkill(ScopeProject, 4, "dev")
+	assert.Error(t, err, "a move, not a copy")
+
+	// 降为项目：搬回项目目录。
+	back, err := MoveManagedSkillScope("dev", 4, ScopeProject)
+	require.NoError(t, err)
+	assert.Equal(t, ScopeProject, back.Scope)
+	assert.Equal(t, int64(4), back.ProjectID)
+	_, content, err := ReadManagedSkill(ScopeProject, 4, "dev")
+	require.NoError(t, err)
+	assert.Contains(t, content, "1. 跑测试")
+
+	// 目标作用域已有同名技能：拒绝，不覆盖。
+	_, err = CreateManagedSkill(ScopeGlobal, 0, "dev", "全局的那份", "# 全局的那份\n")
+	require.NoError(t, err)
+	_, err = MoveManagedSkillScope("dev", 4, ScopeGlobal)
+	assert.ErrorIs(t, err, ErrSkillScopeConflict)
+	_, content, err = ReadManagedSkill(ScopeGlobal, 0, "dev")
+	require.NoError(t, err)
+	assert.Contains(t, content, "全局的那份")
+
+	// 不存在的技能 / 没有项目：各自的错误。
+	_, err = MoveManagedSkillScope("nope", 4, ScopeGlobal)
+	assert.ErrorIs(t, err, ErrSkillNotFound)
+	_, err = MoveManagedSkillScope("dev", 0, ScopeGlobal)
+	assert.ErrorIs(t, err, ErrSkillNeedsProject)
+}
