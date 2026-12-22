@@ -5510,7 +5510,7 @@ export default {
       helperSceneSelfImprove: 'Self-improvement model',
       helperSceneSelfImproveDesc: 'Overnight, reviews archived sessions and distills them into memories and skills. A background batch job — a cheap model is enough',
       helperSceneSmsSummary: 'SMS summary',
-      helperSceneSmsSummaryDesc: 'Webhook completion {{sms_summary}}: condenses a long reply into an SMS-sized summary',
+      helperSceneSmsSummaryDesc: "Webhook completion {'{{'}sms_summary{'}}'}: condenses a long reply into an SMS-sized summary",
       // ── Tools page ──
       toolsScreenshotSection: 'Screenshot',
       toolsScreenshotDesc: 'Global screenshot shortcut',

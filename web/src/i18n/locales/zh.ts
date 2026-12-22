@@ -5524,7 +5524,7 @@ export default {
       helperSceneSelfImprove: '自我提升模型',
       helperSceneSelfImproveDesc: '夜间整理已归档的会话，提炼成记忆和技能。后台批量活，用便宜模型就够了',
       helperSceneSmsSummary: '短信摘要',
-      helperSceneSmsSummaryDesc: 'Webhook 完成通知的 {{sms_summary}}：把长回复压成短信篇幅的短摘要',
+      helperSceneSmsSummaryDesc: "Webhook 完成通知的 {'{{'}sms_summary{'}}'}：把长回复压成短信篇幅的短摘要",
       // ── 工具页 ──
       toolsScreenshotSection: '截图',
       toolsScreenshotDesc: '全局截图快捷键',
