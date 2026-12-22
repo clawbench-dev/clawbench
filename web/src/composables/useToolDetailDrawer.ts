@@ -89,6 +89,12 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     // Set when the body is a card module rather than rendered HTML (a card
     // declared `expand`). The drawer mounts the module instead of showing HTML.
     card: null as ToolBlock['card'],
+    /** True when the drawer is showing what the API returned even though it
+     *  disagreed with the finished live state (server still said done=false
+     *  after all retries), or when the row was not found (404) after retries
+     *  while an older input rendering was already on screen. The content is
+     *  shown but flagged so it is not mistaken for the final result. */
+    stale: false as boolean,
     _fetchIds: null as { toolId: string | number; msgId: string | number } | null,
   })
 
@@ -203,6 +209,7 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
       output: block.output != null ? String(block.output) : '',
       toolCallId: String(block.id ?? block.tool_id ?? ''),
       card,
+      stale: false,
       _fetchIds: null,
     }
 
@@ -228,10 +235,7 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
       _retryRequested = true
       return
     }
-    let block: ToolBlock | null = null
-    if (findLiveBlock && activeToolOverlay.value) {
-      block = findLiveBlock(activeToolOverlay.value)
-    }
+    const block = latestLiveBlock()
     fetchToolCallDetail(ids.toolId, ids.msgId, block || { name: toolDetailData.value.name }, { force: true })
   }
 
@@ -242,6 +246,18 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
    * HTML formatters (and their side annotations) a second time.
    */
   let lastAppliedEntry: ToolCallDetail | undefined
+
+  /**
+   * Read the live block for the open drawer, or null (no overlay / not found).
+   * Used by the retry timer and the response formatter: loadHistory can replace
+   * the messages array and hand the same tool call a new msgId/name/state while
+   * a request is in flight, so the opening-time snapshot must not be paired
+   * with the new id.
+   */
+  function latestLiveBlock(): ToolBlock | null {
+    if (!findLiveBlock || !activeToolOverlay.value) return null
+    return findLiveBlock(activeToolOverlay.value) || null
+  }
 
   /**
    * Paint one detail entry into the drawer's render state. The loader
@@ -258,6 +274,10 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     if (entry.done !== undefined) markDone(entry.done)
     applyStatus(entry.status)
     if (entry.durationMs !== undefined && entry.durationMs > 0) d.duration = entry.durationMs
+    // A ready entry flagged stale (server record never caught up) or a 404
+    // that left an older input rendering on screen: show what we have but say
+    // so, instead of presenting an incomplete record as the final result.
+    d.stale = !!entry.stale
 
     const name = block?.name || d.name || entry.name || ''
     const { formatToolInput } = chatRender
@@ -292,13 +312,20 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
     try {
       // ONE loader for every caller: it dedupes, retries a 404 for a row the
       // executor has not flushed yet, reads the share snapshot, and caches.
+      // The live block's done state lets the loader notice a lagging record
+      // (done=false after the tool finished) and flag it stale when retries
+      // are spent — the drawer's `done` may only move forward (markDone).
       const entry = await ensureToolCallDetail({
         msgId,
         toolId: String(toolId),
         sessionId: sessionId?.(),
         force: opts?.force,
+        knownDone: toolDetailData.value.done || block.done === true,
       })
-      if (entry !== lastAppliedEntry) applyToolDetailEntry(entry, block)
+      // Format against the current live block (it may have been replaced while
+      // the request was in flight), never the opening-time snapshot.
+      const currentBlock = latestLiveBlock() || block
+      if (entry !== lastAppliedEntry) applyToolDetailEntry(entry, currentBlock)
     } catch (e) {
       appLog.w(TAG, 'Failed to fetch tool call detail:', e)
       toolDetailData.value.inputHtml = toolCallEmptyState(t('chat.contentBlocks.detailsLoadFailed'))
@@ -309,11 +336,8 @@ export function useToolDetailDrawer(options: ToolDetailDrawerOptions) {
         _retryRequested = false
         if (drawer.isOpen.value && toolDetailData.value._fetchIds) {
           const { toolId, msgId } = toolDetailData.value._fetchIds
-          let block: ToolBlock | null = null
-          if (findLiveBlock && activeToolOverlay.value) {
-            block = findLiveBlock(activeToolOverlay.value)
-          }
-          fetchToolCallDetail(toolId, msgId, block || { name: toolDetailData.value.name }, { force: true })
+          const currentBlock = latestLiveBlock()
+          fetchToolCallDetail(toolId, msgId, currentBlock || { name: toolDetailData.value.name }, { force: true })
         }
       }
     }

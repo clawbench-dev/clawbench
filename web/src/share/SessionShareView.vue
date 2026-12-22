@@ -212,6 +212,7 @@
       :toolDone="toolDetailOverlay.done"
       :toolDuration="toolDetailOverlay.duration"
       :displayNameOverride="toolDetailOverlay.displayNameOverride"
+      :toolStale="toolDetailOverlay.stale"
       @close="closeOverlay"
       @file-open="() => {}"
       @click="handleOverlayRetryClick"

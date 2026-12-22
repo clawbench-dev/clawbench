@@ -44,6 +44,11 @@ export interface ToolCallDetail {
   done?: boolean
   durationMs?: number
   summary?: string
+  /** The server record still said `done: false` after the retries were spent
+   *  while the caller already knew the tool had finished (a "stale" 200), or
+   *  the record went missing (404) after an older rendering was already on
+   *  screen. The data is shown but flagged so it is not mistaken for final. */
+  stale?: boolean
 }
 
 export interface EnsureToolCallOptions {
@@ -58,6 +63,10 @@ export interface EnsureToolCallOptions {
    *  half-finished value: the tool just turned done, the user hit retry, or the
    *  drawer's running-tool poll fired. */
   force?: boolean
+  /** The caller already knows the tool finished (the live block's done state).
+   *  When the API row still reports done=false, the loader retries the record
+   *  and flags the entry `stale` once the retries are spent. */
+  knownDone?: boolean
 }
 
 /** A 404 right after a tool finishes is expected: the record lands one ~500 ms
@@ -228,15 +237,30 @@ async function fetchDetail(
     try {
       const data = (await resp.json()) as Record<string, unknown>
       if (superseded()) return entries.get(key)
+      const done = typeof data.done === 'boolean' ? data.done : undefined
+      // The live block (or an earlier response) already told us the tool
+      // finished, but the server row still says done=false: the row is a
+      // lagging snapshot (it can remain done=false forever for a cancelled
+      // turn). Retry the record a few times like a 404 so it can catch up to
+      // the ~500 ms flush; if it never does, flag the entry stale instead of
+      // silently presenting a running record as the final result.
+      const knownDone = entries.get(key)?.done ?? opts.knownDone
+      const stale = knownDone === true && done === false
+      if (stale && attempt < NOT_FOUND_RETRIES) {
+        await sleep(NOT_FOUND_RETRY_MS)
+        if (superseded()) return entries.get(key)
+        continue
+      }
       entries.set(key, {
         state: 'ready',
         name: typeof data.name === 'string' ? data.name : '',
         input: parseInput(data.input),
         output: data.output != null ? String(data.output) : '',
         status: typeof data.status === 'string' ? data.status : '',
-        done: typeof data.done === 'boolean' ? data.done : undefined,
+        done,
         durationMs: typeof data.duration_ms === 'number' ? data.duration_ms : undefined,
         summary: typeof data.summary === 'string' ? data.summary : '',
+        stale,
       })
       return entries.get(key)
     } catch (err) {

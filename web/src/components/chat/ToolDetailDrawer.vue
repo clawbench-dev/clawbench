@@ -23,6 +23,10 @@
       <div v-if="show && appRender" class="tool-render-source" data-tool-render-source>
         {{ $t('chat.cards.rendererSource', { app: appRender.app }) }}
       </div>
+      <!-- The detail shown is the best the API has given us but it disagrees
+           with the finished state (or the row is missing after retries): say
+           so instead of passing it off as the final result. -->
+      <div v-if="toolStale" class="tool-detail-stale">{{ $t('chat.contentBlocks.detailsStale') }}</div>
       <!-- A card declared `expand`: the body is the card module, mounted here
            through the same host the chat uses (CardHost in body-only mode), so
            the theme / locale remount, the capability bridge and the fallback
@@ -128,6 +132,7 @@ const props = defineProps({
   toolDone: { type: Boolean, default: true },
   toolDuration: { type: Number, default: 0 },
   displayNameOverride: { type: String, default: '' },
+  toolStale: { type: Boolean, default: false },
   // Set when the body is a card module rather than rendered HTML: a card block
   // whose declaration says `expand` opens here (see useToolDetailDrawer).
   activeCard: { type: Object, default: null },
@@ -364,6 +369,18 @@ async function handleBodyClick(event) {
   color: #f59e0b;
   font-size: var(--font-size-2xs);
   font-weight: var(--font-weight-semibold);
+}
+
+/* Shown when the detail is the best the API gave us but is known to be
+   incomplete (stale after retries, or a 404 that left older content on screen). */
+.tool-detail-stale {
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary, #6b7280);
+  background: color-mix(in srgb, var(--warning, #f59e0b) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning, #f59e0b) 35%, transparent);
 }
 
 .tool-detail-duration {

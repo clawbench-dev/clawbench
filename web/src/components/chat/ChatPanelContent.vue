@@ -361,6 +361,7 @@
     :toolDone="toolDetailOverlay.done"
     :toolDuration="toolDetailOverlay.duration"
     :displayNameOverride="toolDetailOverlay.displayNameOverride"
+    :toolStale="toolDetailOverlay.stale"
     :toolInput="toolDetailOverlay.input"
     :toolOutput="toolDetailOverlay.output"
     :toolCallId="toolDetailOverlay.toolCallId"
