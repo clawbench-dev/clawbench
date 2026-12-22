@@ -1603,6 +1603,15 @@ export function useChatSession(options: UseChatSessionOptions) {
       loadSessionsOnce()
     } else {
       if (sid) { runningSessions.value.delete(sid); runningSessionsVersion.value++ }
+      // Auto-cruise is one-shot: the backend turns the switch back OFF when the
+      // run ends (service.DisarmCruiseOnRunEnd). A single chat picks that up
+      // through the loadHistory below (cruise rides GET /api/ai/chat), but a
+      // GROUP's cruise chip reads the member roster (useGroupMembers), which is
+      // only fetched on session switch — so without this refresh the chip would
+      // stay lit until the user switched away and back.
+      if (sid && sid === currentSessionId.value && currentSessionType.value === 'group') {
+        refreshGroupRosterIfRegistered(sid)
+      }
       // A rewind truncated this session's history in place — either from this
       // client (which already cleared the plan in rewindSession) or from
       // another one. Plan progress is not persisted: it lived only on the ACP

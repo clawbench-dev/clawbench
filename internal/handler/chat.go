@@ -731,6 +731,9 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 				// Retire the runner and cancel its context in one step, so the
 				// session cannot be left running with nothing to cancel it.
 				service.FinishSessionRun(sessionID)
+				// The run ended here (the panic unwound the drain loop before any of
+				// its terminal exits), so auto-cruise must not stay armed.
+				service.DisarmCruiseOnRunEnd(sessionID)
 				// Emit error event to WS clients
 				ws.EmitToSession(sessionID, ai.StreamEvent{Type: "error", Error: "AI internal error, please retry", Reason: ai.ReasonPanic})
 				// Push cancelled notification — panic is a terminal state

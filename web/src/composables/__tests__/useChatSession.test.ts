@@ -664,6 +664,37 @@ describe('onSessionEvent', () => {
     expect(mockState.runningSessionsVersion).toBe(versionBefore)
   })
 
+  // Auto-cruise is one-shot: the backend turns the switch off when the run ends.
+  // A single chat picks that up from GET /api/ai/chat, but a GROUP's cruise chip
+  // reads the member roster, which is otherwise only fetched on session switch.
+  // Without this refresh the chip would stay lit until the user switched away.
+  it('refreshes the group roster when the current GROUP session run ends', () => {
+    const { session } = createSessionInternal(ref('g1'))
+    mockIdentity.currentSessionType = 'group'
+
+    session.onSessionEvent({ session_id: 'g1', status: 'completed' })
+
+    expect(mockIdentityFns.refreshGroupRoster).toHaveBeenCalledWith('g1')
+  })
+
+  it('does not refresh the group roster for a single-chat session ending', () => {
+    const { session } = createSessionInternal(ref('c1'))
+    mockIdentity.currentSessionType = 'chat'
+
+    session.onSessionEvent({ session_id: 'c1', status: 'completed' })
+
+    expect(mockIdentityFns.refreshGroupRoster).not.toHaveBeenCalled()
+  })
+
+  it('does not refresh the group roster for another session ending', () => {
+    const { session } = createSessionInternal(ref('g1'))
+    mockIdentity.currentSessionType = 'group'
+
+    session.onSessionEvent({ session_id: 'g2', status: 'completed' })
+
+    expect(mockIdentityFns.refreshGroupRoster).not.toHaveBeenCalled()
+  })
+
   it('session running status is determined by both runningSessions Set and API running field', () => {
     // Simulates SessionDrawer's sessionsWithStatus logic:
     //   running: runningSessionIds.has(s.id) || !!s.running

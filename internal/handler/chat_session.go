@@ -1191,25 +1191,7 @@ func applySessionTags(sessionID string, tags []service.SessionTagRef) error {
 // switch dead (decision #61). SetGroupAutoApprove writes every member row plus
 // the group row; the live member connections are synced here.
 func applyAutoApprove(sessionID string, enabled bool) {
-	if service.IsGroupSession(sessionID) {
-		//nolint:errcheck,gosec // best-effort persistence; failure is non-fatal for an idempotent update
-		service.SetGroupAutoApprove(sessionID, enabled)
-		members, err := service.ListGroupMembers(sessionID)
-		if err != nil {
-			return
-		}
-		for _, m := range members {
-			if conn := ai.GetACPConnManager().GetConn(m.ID); conn != nil {
-				conn.SetAutoApprove(enabled)
-			}
-		}
-		return
-	}
-	//nolint:errcheck,gosec // best-effort persistence; failure is non-fatal for an idempotent update
-	service.UpdateSessionAutoApprove(sessionID, enabled)
-	if conn := ai.GetACPConnManager().GetConn(sessionID); conn != nil {
-		conn.SetAutoApprove(enabled)
-	}
+	service.ApplySessionAutoApprove(sessionID, enabled)
 }
 
 // applySessionCruise persists the auto-cruise switch.

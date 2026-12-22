@@ -166,10 +166,27 @@ func abortDrain(cfg DrainConfig, cause error) {
 	slog.Error("drain: dequeue kept failing past retry window, aborting queue",
 		slog.String("session", cfg.SessionID),
 		slog.String("error", cause.Error()))
-	cfg.MarkDoneAndSendFinal(ai.StreamEvent{
+	finishDrainRun(cfg, ai.StreamEvent{
 		Type:  eventTypeError,
 		Error: "drain: dequeue failed: " + cause.Error(),
 	})
+}
+
+// finishDrainRun ends the run: it turns auto-cruise back OFF (one-shot switch —
+// see DisarmCruiseOnRunEnd) and only then sends the terminal event.
+//
+// The order is load-bearing. Clients treat the terminal event as "the run is
+// over" and immediately re-read the session (GET /api/ai/chat for a chat, the
+// group roster for a group). Disarming first means that read already sees
+// cruise=false, so the chip goes out with the run instead of lingering on until
+// some later refresh.
+//
+// Every terminal exit of the drain loop goes through here — done, cancelled,
+// error, empty — because each of them is "the run ended" from the user's point
+// of view.
+func finishDrainRun(cfg DrainConfig, event ai.StreamEvent) {
+	DisarmCruiseOnRunEnd(cfg.SessionID)
+	cfg.MarkDoneAndSendFinal(event)
 }
 
 // clearQueueAndEmitCancel drops the session's remaining queued messages and
@@ -215,7 +232,7 @@ func drainHandleTerminal(cfg DrainConfig, result DrainResult) bool {
 	}
 	if result.CancelReason == cancelReasonUser {
 		clearQueueAndEmitCancel(cfg)
-		cfg.MarkDoneAndSendFinal(ai.StreamEvent{Type: statusCancelled})
+		finishDrainRun(cfg, ai.StreamEvent{Type: statusCancelled})
 		return true
 	}
 	if result.Err != "" {
@@ -223,16 +240,16 @@ func drainHandleTerminal(cfg DrainConfig, result DrainResult) bool {
 		// pending. Drop the rest and surface the error so the user sees why
 		// their queued messages were cancelled.
 		clearQueueAndEmitCancel(cfg)
-		cfg.MarkDoneAndSendFinal(ai.StreamEvent{Type: eventTypeError, Error: result.Err})
+		finishDrainRun(cfg, ai.StreamEvent{Type: eventTypeError, Error: result.Err})
 		return true
 	}
 	if result.Empty {
 		clearQueueAndEmitCancel(cfg)
-		cfg.MarkDoneAndSendFinal(ai.StreamEvent{Type: eventTypeError, Error: "AI returned no content", Reason: ai.ReasonEmpty})
+		finishDrainRun(cfg, ai.StreamEvent{Type: eventTypeError, Error: "AI returned no content", Reason: ai.ReasonEmpty})
 		return true
 	}
 	if result.CancelReason != "" {
-		cfg.MarkDoneAndSendFinal(ai.StreamEvent{Type: statusCancelled})
+		finishDrainRun(cfg, ai.StreamEvent{Type: statusCancelled})
 		return true
 	}
 	return false
@@ -467,7 +484,7 @@ func RunDrainLoop(cfg DrainConfig, result DrainResult) {
 			if !retireRunner(cfg.SessionID) {
 				continue
 			}
-			cfg.MarkDoneAndSendFinal(ai.StreamEvent{Type: eventTypeDone})
+			finishDrainRun(cfg, ai.StreamEvent{Type: eventTypeDone})
 			return
 		}
 
