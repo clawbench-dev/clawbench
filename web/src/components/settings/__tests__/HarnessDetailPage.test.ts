@@ -120,6 +120,13 @@ describe('HarnessDetailPage', () => {
     expect(wrapper.find('[data-agent="a1"]').exists()).toBe(true)
   })
 
+  it('shows the vendor icon in the identity card', () => {
+    const wrapper = mountPage()
+    const row = wrapper.find('.harness-detail__identity-row')
+    expect(row.exists()).toBe(true)
+    expect(row.find('.agent-icon-initial, .agent-icon-svg, .agent-icon-img').exists()).toBe(true)
+  })
+
   it('opens an agent from the list', async () => {
     const wrapper = mountPage()
     await wrapper.find('[data-agent="a1"]').trigger('click')

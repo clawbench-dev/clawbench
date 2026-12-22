@@ -5,8 +5,12 @@
     </div>
 
     <template v-else>
-      <!-- 标识：名字 / 厂商 / 是否已扫描到 -->
+      <!-- 标识：图标 / 名字 / 厂商 / 是否已扫描到 -->
       <SettingsCard :title="t('settings.items.harnessSectionIdentity')">
+        <div class="harness-detail__identity-row">
+          <AgentIcon :backend="harness.vendor" :name="harness.name" size="xl" />
+          <span class="harness-detail__identity-name">{{ harness.name }}</span>
+        </div>
         <div class="harness-detail__row">
           <span class="harness-detail__label">{{ t('settings.items.harnessFieldName') }}</span>
           <span class="harness-detail__value">{{ harness.name }}</span>
@@ -123,6 +127,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
+import AgentIcon from '@/components/common/AgentIcon.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import { useHarnesses } from '@/composables/useHarnesses'
 import { useAgents } from '@/composables/useAgents'
@@ -265,6 +270,35 @@ async function remove() {
 
 .harness-detail > :deep(.settings-card:last-of-type) {
   margin-bottom: 0;
+}
+
+/* 图标行：和专家详情的头像行同一套几何（透明、同一条内缩分隔线），
+   让厂商图标坐在卡片第一行、跟名字并排。 */
+.harness-detail__identity-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-7);
+  position: relative;
+}
+
+.harness-detail__identity-row::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: var(--space-7);
+  right: 0;
+  height: 0.5px;
+  background: var(--border-color);
+}
+
+.harness-detail__identity-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
 }
 
 /* Rows read as settings rows: transparent, the card body owns the surface, and
