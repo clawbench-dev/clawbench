@@ -2,7 +2,7 @@
 <template>
   <div class="u431">
     <div class="u431-hd">
-      <b aria-live="polite">{{ monthLabel }}</b>
+      <b :aria-label="monthLabel">{{ monthLabel }}</b>
       <button v-for="dir in [-1, 1]" :key="dir" type="button" class="u431-nav"
         :aria-label="t(dir < 0 ? 'picker.previous' : 'picker.next')" :disabled="!canMove(dir)" @click="shift(dir)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="dir < 0 ? 'm14.5 6-6 6 6 6' : 'm9.5 6 6 6-6 6'" /></svg>
@@ -15,7 +15,7 @@
         <template v-for="(day, i) in days" :key="i">
           <button v-if="day" type="button" role="gridcell" class="u431-d" :data-date="day" :disabled="!valid(day)"
             :aria-selected="day === modelValue" :aria-current="day === today ? 'date' : undefined"
-            :aria-label="day" :tabindex="day === focusDay ? 0 : -1" @click="pick(day, i)">{{ Number(day.slice(-2)) }}</button>
+            :aria-label="dayLabel(day)" :tabindex="day === focusDay ? 0 : -1" @click="pick(day)">{{ Number(day.slice(-2)) }}</button>
           <span v-else role="gridcell" />
         </template>
       </div>
@@ -51,10 +51,17 @@ const days = computed(() => Array.from({ length: 42 }, (_, i) => {
   d.setUTCDate(1 + i - d.getUTCDay())
   return d.getUTCMonth() === first.value.getUTCMonth() ? iso(d) : ''
 }))
-const focusDay = computed(() => [props.modelValue, today, ...days.value].find(d => days.value.includes(d) && valid(d)))
+const focusDay = computed(() => {
+  const candidates = [props.modelValue, today, props.min, props.max, days.value.find(Boolean)]
+  return candidates.find((d): d is string => !!d && days.value.includes(d) && valid(d)) || days.value.find(valid)
+})
+const dayLabel = (day: string) => format(new Date(`${day}T00:00:00Z`), { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' })
+// An empty selection collapses the marker; never let -1 leak as a grid cell.
 const selection = computed(() => {
   const i = props.modelValue ? days.value.indexOf(props.modelValue) : -1
-  return { '--col': i % 7, '--row': Math.floor(i / 7), '--ss': i >= 0 ? 1 : 0 }
+  return i < 0
+    ? { '--col': 0, '--row': 0, '--ss': 0 }
+    : { '--col': i % 7, '--row': Math.floor(i / 7), '--ss': 1 }
 })
 function canMove(dir: number) {
   return dir < 0 ? month.value > (props.min || '0001-01').slice(0, 7) : month.value < (props.max || '9999-12').slice(0, 7)
@@ -65,12 +72,19 @@ function shift(dir: number) {
   slide.value = dir > 0 ? 'is-l' : 'is-r'
   month.value = iso(d).slice(0, 7)
 }
-function pick(day: string, index: number) {
+// Resolve the cell by date rather than by index: after a month change the grid
+// is re-rendered for the new month and the old index points at the wrong row.
+function pick(day: string) {
   emit('update:modelValue', day)
   if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
     marker.value?.animate?.([{ filter: 'brightness(1.15)' }, { filter: 'none' }], { duration: 400 })
   }
-  nextTick(() => (grid.value?.children[index] as HTMLElement)?.focus({ preventScroll: true }))
+  nextTick(() => grid.value?.querySelector<HTMLElement>(`[data-date="${day}"]`)?.focus({ preventScroll: true }))
+}
+const clamp = (d: Date) => {
+  const lo = new Date(`${(props.min || '0001-01-01').slice(0, 10)}T00:00:00Z`)
+  const hi = new Date(`${(props.max || '9999-12-31').slice(0, 10)}T00:00:00Z`)
+  return d < lo ? lo : d > hi ? hi : d
 }
 function navigate(e: KeyboardEvent) {
   const key = (e.target as HTMLElement).dataset.date
@@ -86,12 +100,15 @@ function navigate(e: KeyboardEvent) {
   } else return
   e.preventDefault()
   e.stopPropagation()
-  if (d.getUTCFullYear() > 9999 || !valid(iso(d))) return
-  if (!iso(d).startsWith(month.value)) {
-    slide.value = iso(d) > key ? 'is-l' : 'is-r'
-    month.value = iso(d).slice(0, 7)
+  // Crossing min/max stops on the bound (the last enabled cell) instead of
+  // silently swallowing the key.
+  // clamp() also bounds the year, so an arrow past 9999 lands on the upper bound.
+  const next = iso(clamp(d))
+  if (!next.startsWith(month.value)) {
+    slide.value = next > key ? 'is-l' : 'is-r'
+    month.value = next.slice(0, 7)
   }
-  pick(iso(d), days.value.indexOf(iso(d)))
+  pick(next)
 }
 // An accent can be light even on a light theme. Choose the foreground per palette.
 function contrast() {

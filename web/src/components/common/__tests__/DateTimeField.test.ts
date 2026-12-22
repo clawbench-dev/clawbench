@@ -38,7 +38,7 @@ describe('DateTimeField', () => {
     expect(change).toHaveBeenCalledOnce()
   })
 
-  it('discards a draft on outside press and supports clearing', async () => {
+  it('discards a draft on outside press and never clears a date editor', async () => {
     const w = await open('date', '')
     el('.u431-nav:last-child').click()
     await nextTick()
@@ -47,10 +47,73 @@ describe('DateTimeField', () => {
     await nextTick()
     expect(w.get('input').attributes('aria-expanded')).toBe('false')
     expect(w.emitted('update:modelValue')).toBeUndefined()
-    await w.setProps({ modelValue: '2026-04-02' })
+    // date anchors are non-empty values: no Clear button, and an unset date is not confirmable.
     await w.get('input').trigger('keydown', { key: 'Enter' })
+    expect(el('.picker-actions button').textContent).not.toBe('Clear')
+    expect(el('.picker-actions:last-child button:last-child').hasAttribute('disabled')).toBe(true)
+  })
+
+  it('clears a time editor and hides the empty selection marker', async () => {
+    const w = await open('time', '08:30')
     el('.picker-actions button').click()
     expect(w.emitted('update:modelValue')).toEqual([['']])
+
+    const w2 = await open('date', '', { clearable: true })
+    expect(el('.picker-actions button').hasAttribute('disabled')).toBe(false)
+    confirm()
+    expect(w2.emitted('update:modelValue')).toBeUndefined()
+
+    const w3 = await open('date', '', { clearable: false })
+    const marker = el('.u431-sel') as HTMLElement
+    expect(marker.style.getPropertyValue('--ss')).toBe('0')
+    expect(marker.style.getPropertyValue('--col')).toBe('0')
+    expect(marker.style.getPropertyValue('--row')).toBe('0')
+    expect(el('[aria-selected=true]')).toBeNull()
+    expect(el('.u431-d[tabindex="0"]')).toBeTruthy()
+  })
+
+  it('keeps keyboard focus on the date picked across a month boundary and at bounds', async () => {
+    const w = await open('datetime-local', '2026-01-31T10:00', { min: '2025-12-01T00:00', max: '2026-03-05T23:59' })
+    const first = el('[aria-selected=true]')
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await nextTick(); await nextTick()
+    expect(el('.u431-hd b').textContent).toContain('February')
+    expect(document.activeElement?.getAttribute('data-date')).toBe('2026-02-01')
+    expect(document.activeElement?.classList.contains('u431-d')).toBe(true)
+
+    // At the upper bound the key is not swallowed: focus stays on the bound.
+    for (let i = 0; i < 40; i++) {
+      ;(document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))
+      await nextTick(); await nextTick()
+    }
+    expect(document.activeElement?.getAttribute('data-date')).toBe('2026-03-05')
+    expect(el('[aria-selected=true]').dataset.date).toBe('2026-03-05')
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+  })
+
+  it('labels calendar days with localized full dates', async () => {
+    await open('date', '2024-02-29')
+    expect(el('[data-date="2024-02-29"]').getAttribute('aria-label')).toBe('Thursday, February 29, 2024')
+  })
+
+  it('traps Tab inside the dialog', async () => {
+    await open('time', '08:30')
+    const listboxes = Array.from(document.querySelectorAll<HTMLElement>('.u362-col'))
+    const last = listboxes[listboxes.length - 1]
+    last.focus()
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    last.dispatchEvent(tab)
+    await nextTick()
+    expect(tab.defaultPrevented).toBe(true)
+    const focused = document.activeElement as HTMLElement
+    const panel = last.closest('.picker-panel')!
+    expect(panel.contains(focused)).toBe(true)
+    expect(focused).not.toBe(last)
+    const back = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+    listboxes[0].dispatchEvent(back)
+    await nextTick()
+    expect(back.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(last)
   })
 
   it('moves a single slot irrespective of wheel magnitude and accepts visible options', async () => {
@@ -93,14 +156,41 @@ describe('DateTimeField', () => {
     expect(w.emitted('update:modelValue')).toEqual([['2026-12-20T23:58']])
   })
 
-  it('settles a touch scroll and cancels pending frames on dismissal', async () => {
+  it('only commits the wheel value once scrolling settles, and drops pending work on dismissal', async () => {
     const w = await open('time', '00:01')
+    await nextTick()
+    col(2).scrollTop = 36 * 5
+    col(2).dispatchEvent(new Event('scroll'))
+    await nextTick()
+    await new Promise(r => setTimeout(r, 60))
+    // Mid-scroll frames only bend the wheel: no intermediate value is emitted.
+    expect(el('.u362-al').textContent).toBe('00:01')
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+
+    col(2).scrollTop = 36 * 12
+    col(2).dispatchEvent(new Event('scroll'))
+    await nextTick()
+    await new Promise(r => setTimeout(r, 30))
+    expect(el('.u362-al').textContent).toBe('00:01')
+    // 120ms of stillness commits the settled row (once); the input re-reads the same
+    // modelValue prop, so the preview text is the observable here.
+    await new Promise(r => setTimeout(r, 130))
+    expect(el('.u362-al').textContent).toBe('00:12')
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+
+    // scrollend commits immediately.
     col(2).scrollTop = 36 * 15
     col(2).dispatchEvent(new Event('scroll'))
-    await vi.waitFor(() => expect(el('.u362-al').textContent).toBe('00:15'))
+    col(2).dispatchEvent(new Event('scrollend'))
+    await nextTick()
+    expect(el('.u362-al').textContent).toBe('00:15')
+
+    col(2).scrollTop = 36 * 20
     col(2).dispatchEvent(new Event('scroll'))
     col(2).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await nextTick()
+    expect(w.get('input').attributes('aria-expanded')).toBe('false')
+    await new Promise(r => setTimeout(r, 200))
     expect(w.get('input').attributes('aria-expanded')).toBe('false')
     expect(w.emitted('update:modelValue')).toBeUndefined()
   })

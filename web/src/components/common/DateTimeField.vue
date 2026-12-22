@@ -4,10 +4,12 @@
   <input ref="field" v-bind="$attrs" :type="minutesOnly ? 'text' : type" :value="modelValue" :min="min" :max="max"
     :step="seconds ? 1 : undefined" readonly aria-haspopup="dialog" :aria-expanded="open" :aria-label="label"
     class="picker-field" @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
-    @click.stop.prevent="toggle" @keydown.enter.stop.prevent="toggle" @keydown.space.stop.prevent="toggle" />
+    @click.stop.prevent="toggle" @keydown.enter.stop.prevent="toggle" @keydown.space.stop.prevent="toggle"
+    @keydown.delete.stop @keydown.backspace.stop />
   <PopupMenu v-if="open" :show="open" :target-element="field" :close-on-click="false" :max-width="400" :max-height="500"
     @update:show="close">
-    <div ref="panel" class="picker-panel" role="dialog" :aria-label="label" @keydown.tab="tab" @keydown.esc.stop.prevent="close">
+    <div ref="panel" class="picker-panel" role="dialog" :aria-label="label" @keydown.tab="tab" @keydown.esc.stop.prevent="close"
+      @keydown.delete.stop @keydown.backspace.stop>
       <div v-if="type === 'datetime-local'" class="picker-actions">
         <button type="button" :aria-pressed="!clock" @click="clock = false">{{ day }}</button>
         <button type="button" :aria-pressed="clock" @click="clock = true">{{ time }}</button>
@@ -15,7 +17,7 @@
       <TimeDrums v-if="clock" :minutes-only="minutesOnly" v-model="time" :seconds="seconds" />
       <CalendarGrid v-else v-model="day" :min="min?.slice(0,10)" :max="max?.slice(0,10)" />
       <div class="picker-actions">
-        <button v-if="clearable" type="button" @click="commit('')">{{ t('picker.clear') }}</button>
+        <button v-if="clearable && allowClear" type="button" :disabled="!modelValue" @click="commit('')">{{ t('picker.clear') }}</button>
         <button type="button" @click="close">{{ t('common.cancel') }}</button>
         <button type="button" :disabled="!valid" @click="commit(value)">{{ t('common.ok') }}</button>
       </div>
@@ -50,7 +52,13 @@ const day = ref('')
 const time = ref('')
 const clock = ref(false)
 const value = computed(() => props.minutesOnly ? time.value.slice(3, 5) : props.type === 'date' ? day.value : props.type === 'time' ? time.value : `${day.value}T${time.value}`)
-const valid = computed(() => (!props.min || value.value >= props.min) && (!props.max || value.value <= props.max))
+// An empty draft is never committable: an empty date/time anchor would be
+// dropped downstream without telling the user. Clear goes through its own button.
+const valid = computed(() => (props.minutesOnly || !!day.value || props.type === 'time')
+  && !!value.value
+  && (!props.min || value.value >= props.min) && (!props.max || value.value <= props.max))
+// date editors are stored as non-empty YYYY-MM-DD anchors, so they cannot be cleared.
+const allowClear = computed(() => props.type !== 'date')
 
 function toggle() {
   if (open.value) return close()
@@ -80,11 +88,21 @@ function commit(next: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }))
   input.dispatchEvent(new Event('change', { bubbles: true }))
 }
+// Keep Tab inside the dialog. Cells with tabindex="-1" are reachable too, so a
+// Tab that would leave the panel wraps to the first/last item instead of
+// escaping to the page behind it.
 function tab(e: KeyboardEvent) {
-  const items = panel.value!.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), [role="listbox"]')
-  if (e.target === items[e.shiftKey ? 0 : items.length - 1]) {
+  const items = Array.from(panel.value!.querySelectorAll<HTMLElement>('button:not(:disabled), [role="listbox"], [tabindex="0"]'))
+    .filter(el => el.tabIndex >= 0)
+  if (!items.length) return
+  const first = items[0]
+  const last = items[items.length - 1]
+  const active = document.activeElement as HTMLElement | null
+  const outside = !active || !panel.value!.contains(active)
+  const atEdge = e.shiftKey ? active === first || outside : active === last || outside
+  if (atEdge) {
     e.preventDefault()
-    items[e.shiftKey ? items.length - 1 : 0].focus()
+    ;(e.shiftKey ? last : first).focus()
   }
 }
 onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true))

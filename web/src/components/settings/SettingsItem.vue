@@ -154,15 +154,15 @@
     <!-- Keep date-only anchors distinct from the optional time until confirm. -->
     <template v-else-if="type === 'date'">
       <div class="settings-item__input-row">
-        <DateTimeField type="date" :label="label" class="settings-item__text-input"
+        <DateTimeField type="date" :label="label" class="settings-item__text-input" :clearable="false"
           :model-value="String(editValue ?? '')" @update:model-value="editValue = $event" />
         <button class="fbtn fbtn-primary settings-item__editor-confirm" @click="confirmEdit">{{ t('common.ok') }}</button>
       </div>
     </template>
     <template v-else-if="type === 'datetime'">
       <div class="settings-item__input-row settings-item__input-row--datetime">
-        <DateTimeField v-model="datetimeDraft.date" type="date" :label="t('picker.date')" class="settings-item__text-input" />
-        <DateTimeField v-model="datetimeDraft.time" type="time" :label="t('picker.time')" seconds class="settings-item__text-input" />
+        <DateTimeField v-model="datetimeDraft.date" type="date" :label="t('picker.date')" class="settings-item__text-input" :clearable="false" />
+        <DateTimeField v-model="datetimeDraft.time" type="time" :label="t('picker.time')" seconds clearable class="settings-item__text-input" />
         <button class="fbtn fbtn-primary settings-item__editor-confirm" @click="confirmEdit">{{ t('common.ok') }}</button>
       </div>
     </template>

@@ -1,13 +1,13 @@
 <!-- Lucian UX/UI Prompt #362 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#362 -->
 <template>
   <div class="u362">
-    <p class="u362-al" aria-live="polite">{{ minutesOnly ? modelValue.slice(3, 5) : modelValue }}</p>
+    <p class="u362-al" :aria-label="minutesOnly ? modelValue.slice(3, 5) : modelValue">{{ minutesOnly ? modelValue.slice(3, 5) : modelValue }}</p>
     <div class="u362-pk">
       <span class="u362-band" aria-hidden="true" />
       <div v-for="(column, i) in columns" :key="column.name" ref="drums" class="u362-col"
         :class="{ ap: column.name === 'period' }" tabindex="0" role="listbox"
         :aria-label="t(`picker.${column.name}`)" :aria-activedescendant="`${id}-${i}-${selected[i]}`"
-        @wheel="wheel($event, i)" @pointerdown="targets[i] = undefined" @scroll.passive="scroll(i)"
+        @wheel="wheel($event, i)" @pointerdown="targets[i] = undefined" @scroll.passive="scroll(i)" @scrollend="settle(i)"
         @keydown="key($event, i)">
         <ul role="presentation">
           <li v-for="(value, j) in column.values" :id="`${id}-${i}-${j}`" :key="j" role="option"
@@ -85,18 +85,24 @@ function bend(el: HTMLElement) {
     style.opacity = String(Math.max(0.15, 1 - Math.abs(d) * 0.28))
   })
 }
+// Scroll frames only bend the wheel visually. The value follows once the wheel
+// has come to rest (scrollend, or 120ms without another scroll), so a touch
+// flick across several rows never emits the rows it passes through.
 function scroll(i: number) {
   const el = drums.value[i]
   if (!frames[i]) frames[i] = requestAnimationFrame(() => {
     frames[i] = 0
     bend(el)
-    if (targets[i] == null) update(i, Math.round(el.scrollTop / height(el)))
   })
   clearTimeout(timers[i])
-  timers[i] = window.setTimeout(() => {
-    targets[i] = undefined
-    update(i, Math.round(el.scrollTop / height(el)))
-  }, 120)
+  timers[i] = window.setTimeout(() => settle(i), 120)
+}
+function settle(i: number) {
+  if (targets[i] != null) return
+  clearTimeout(timers[i])
+  targets[i] = undefined
+  const el = drums.value[i]
+  update(i, Math.round(el.scrollTop / height(el)))
 }
 function align() {
   drums.value.forEach((el, i) => {
