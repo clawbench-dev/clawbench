@@ -86,6 +86,11 @@ func (c *deviceStreamConn) Read(p []byte) (int, error) {
 		}
 		return 0, io.EOF
 	}
+	// Credit-based backpressure (design §3.3): the chunk is consumed here, so
+	// hand its bytes back to the device as send credit. Without this the
+	// device stops after its initial 256KB and the stream stalls.
+	c.broker.GrantStreamCredit(c.stream.ID(), len(chunk))
+
 	n := copy(p, chunk)
 	if n < len(chunk) {
 		c.mu.Lock()

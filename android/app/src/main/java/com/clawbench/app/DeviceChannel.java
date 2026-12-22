@@ -101,11 +101,15 @@ public final class DeviceChannel {
         if (serverUrl == null || serverUrl.isEmpty()) throw new Exception(msg(ctx, R.string.device_pair_no_server));
         if (code == null || code.isEmpty()) throw new Exception(msg(ctx, R.string.device_pair_empty_code));
         String base = serverUrl.endsWith("/") ? serverUrl.substring(0, serverUrl.length() - 1) : serverUrl;
+        // Android can host a USB-serial line (SerialStream), so it declares the
+        // serial capability at pairing time; the server grants it only to a
+        // native client that asks for it (design §7).
         String body = new JSONObject()
                 .put("code", code)
                 .put("name", name == null ? "" : name)
                 .put("platform", "android-" + android.os.Build.CPU_ABI)
                 .put("kind", "native")
+                .put("capabilities", new org.json.JSONArray().put("serial"))
                 .toString();
         OkHttpClient client = httpClient(ctx, base);
         Request request = new Request.Builder()
@@ -220,6 +224,10 @@ public final class DeviceChannel {
     }
 
     static void stop() {
+        // Any open serial stream belongs to the channel: close the ports so the
+        // device's UART is released (design §3.4: a dead session closes every
+        // stream on it).
+        closeAllSerialStreams();
         synchronized (LOCK) {
             stopped = true;
             connected = false;
@@ -269,12 +277,14 @@ public final class DeviceChannel {
 
             @Override
             public void onClosed(WebSocket webSocket, int code, String reason) {
+                closeAllSerialStreams();
                 synchronized (LOCK) { connected = false; }
                 scheduleReconnect();
             }
 
             @Override
             public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                closeAllSerialStreams();
                 synchronized (LOCK) { connected = false; }
                 // 401 = credential revoked/unknown: retrying cannot succeed.
                 if (response != null && response.code() == 401) {
@@ -308,9 +318,187 @@ public final class DeviceChannel {
     }
 
     private static void handleMessage(WebSocket webSocket, String text) {
+        // Stream frames carry a "type" of their own (stream_*), a command has
+        // "type" too (probe/scan) — stream_* is a disjoint namespace, try it
+        // first (same order as the Go connector).
+        if (handleStreamFrame(webSocket, text)) return;
         String reply = replyForCommand(text);
         if (reply != null) {
             webSocket.send(reply);
+        }
+    }
+
+    /** One open serial stream on this phone. */
+    private static final class SerialStreamSlot {
+        SerialStream.Handle handle;
+        volatile boolean closed;
+        int credit = STREAM_CREDIT_INITIAL;
+    }
+
+    private static final int STREAM_CREDIT_INITIAL = 256 * 1024;
+    private static final java.util.concurrent.ConcurrentHashMap<String, SerialStreamSlot> SERIAL_STREAMS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Object STREAM_WRITE_LOCK = new Object();
+
+    /**
+     * Handle one stream frame (design §3.2). Returns true when the frame WAS a
+     * stream frame (so the caller does not treat it as a command).
+     *
+     * <p>Only serial streams are implemented on Android (this is the device
+     * that can have a UART plugged into it); a tcp_stream open is refused with
+     * "unsupported" rather than silently doing nothing.
+     */
+    private static boolean handleStreamFrame(WebSocket webSocket, String text) {
+        JSONObject f;
+        try {
+            f = new JSONObject(text);
+        } catch (Exception e) {
+            return false;
+        }
+        String type = f.optString("type", "");
+        if (!type.startsWith("stream_")) return false;
+        String streamId = f.optString("stream_id", "");
+        switch (type) {
+            case "stream_open":
+                openSerialStream(webSocket, streamId, f);
+                return true;
+            case "stream_data":
+                writeSerialData(webSocket, streamId, f);
+                return true;
+            case "stream_close":
+                closeSerialStream(streamId);
+                return true;
+            case "stream_credit":
+                addSerialCredit(streamId, f.optInt("bytes", 0));
+                return true;
+            default:
+                return true; // a stream_* frame we do not know: ignore, do not treat as command
+        }
+    }
+
+    private static void sendStreamFrame(WebSocket webSocket, JSONObject frame) {
+        synchronized (STREAM_WRITE_LOCK) {
+            webSocket.send(frame.toString());
+        }
+    }
+
+    private static void sendStreamReady(WebSocket webSocket, String streamId, boolean ok, String error) {
+        try {
+            JSONObject r = new JSONObject();
+            r.put("type", "stream_ready");
+            r.put("stream_id", streamId);
+            r.put("ok", ok);
+            if (error != null) r.put("error", error);
+            sendStreamFrame(webSocket, r);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void openSerialStream(WebSocket webSocket, String streamId, JSONObject f) {
+        String protocol = f.optString("protocol", "");
+        if (!"serial".equals(protocol)) {
+            // Android only carries serial streams today.
+            sendStreamReady(webSocket, streamId, false, "unsupported");
+            return;
+        }
+        JSONObject params = f.optJSONObject("params");
+        if (params == null) {
+            sendStreamReady(webSocket, streamId, false, SerialStream.ERR_PARAMS);
+            return;
+        }
+        Context ctx = appContext;
+        if (ctx == null) {
+            sendStreamReady(webSocket, streamId, false, SerialStream.ERR_NOT_FOUND);
+            return;
+        }
+        try {
+            SerialStream.Handle h = SerialStream.open(ctx, params);
+            SerialStreamSlot slot = new SerialStreamSlot();
+            slot.handle = h;
+            SERIAL_STREAMS.put(streamId, slot);
+            sendStreamReady(webSocket, streamId, true, null);
+            // Pump the port → server.
+            new Thread(() -> pumpSerialStream(webSocket, streamId, slot), "serial-stream-" + streamId).start();
+        } catch (SerialStream.SerialException e) {
+            sendStreamReady(webSocket, streamId, false, e.code);
+        } catch (Exception e) {
+            sendStreamReady(webSocket, streamId, false, SerialStream.ERR_IO);
+        }
+    }
+
+    private static void pumpSerialStream(WebSocket webSocket, String streamId, SerialStreamSlot slot) {
+        byte[] buf = new byte[8 * 1024];
+        try {
+            while (!slot.closed) {
+                // Credit gate: wait until the server grants room.
+                while (!slot.closed && slot.credit <= 0) {
+                    Thread.sleep(20);
+                }
+                if (slot.closed) return;
+                int n = slot.handle.port.read(buf, 200);
+                if (n <= 0) continue;
+                byte[] chunk = java.util.Arrays.copyOf(buf, n);
+                JSONObject frame = new JSONObject();
+                frame.put("type", "stream_data");
+                frame.put("stream_id", streamId);
+                frame.put("data", Base64.encodeToString(chunk, Base64.NO_WRAP));
+                sendStreamFrame(webSocket, frame);
+                slot.credit -= n;
+            }
+        } catch (Exception e) {
+            if (!slot.closed) {
+                try {
+                    JSONObject close = new JSONObject();
+                    close.put("type", "stream_close");
+                    close.put("stream_id", streamId);
+                    sendStreamFrame(webSocket, close);
+                } catch (Exception ignored) {
+                }
+            }
+        } finally {
+            closeSerialStream(streamId);
+        }
+    }
+
+    private static void writeSerialData(WebSocket webSocket, String streamId, JSONObject f) {
+        SerialStreamSlot slot = SERIAL_STREAMS.get(streamId);
+        if (slot == null || slot.closed) return;
+        String data = f.optString("data", "");
+        if (data.isEmpty()) return;
+        try {
+            byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+            slot.handle.port.write(bytes, 5000);
+            // The bytes are consumed: hand the credit back to the server.
+            JSONObject credit = new JSONObject();
+            credit.put("type", "stream_credit");
+            credit.put("stream_id", streamId);
+            credit.put("bytes", bytes.length);
+            sendStreamFrame(webSocket, credit);
+        } catch (Exception e) {
+            closeSerialStream(streamId);
+        }
+    }
+
+    private static void addSerialCredit(String streamId, int bytes) {
+        SerialStreamSlot slot = SERIAL_STREAMS.get(streamId);
+        if (slot != null && bytes > 0) slot.credit += bytes;
+    }
+
+    private static void closeSerialStream(String streamId) {
+        SerialStreamSlot slot = SERIAL_STREAMS.remove(streamId);
+        if (slot != null) {
+            slot.closed = true;
+            try {
+                slot.handle.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Close every open serial stream (channel died / unpair). */
+    static void closeAllSerialStreams() {
+        for (String id : new java.util.ArrayList<>(SERIAL_STREAMS.keySet())) {
+            closeSerialStream(id);
         }
     }
 

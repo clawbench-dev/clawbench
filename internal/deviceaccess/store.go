@@ -44,10 +44,29 @@ type Service struct {
 	ProjectID int64  `json:"project_id"`
 	DeviceID  string `json:"device_id"`
 	Name      string `json:"name"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
 	Protocol  string `json:"protocol"`
-	Enabled   bool   `json:"enabled"`
+	// Host / Port are the ssh endpoint, derived from Spec for an ssh service
+	// (empty / 0 for a serial one). Kept on the wire so existing consumers
+	// (probe, stream, the UI list) do not have to know the spec shape.
+	Host string `json:"host,omitempty"`
+	Port int    `json:"port,omitempty"`
+	// Spec is the protocol-specific target description (see servicespec.go).
+	Spec ServiceSpec `json:"spec"`
+	// SpecKey is the canonical identity (the unique constraint is on it).
+	SpecKey string `json:"spec_key,omitempty"`
+	// Target is the human-facing "what does this point at" label.
+	Target  string `json:"target,omitempty"`
+	Enabled bool   `json:"enabled"`
+}
+
+// withSpec fills the derived fields (Host/Port for ssh, Target for both) from
+// the spec, so every read path returns one consistent shape.
+func (s Service) withSpec() Service {
+	if s.Protocol == ProtoSSH {
+		s.Host, s.Port = s.Spec.Host, s.Spec.Port
+	}
+	s.Target = s.Spec.TargetLabel(s.Protocol)
+	return s
 }
 
 func newID() (string, error) {
@@ -210,41 +229,104 @@ func ListDevices() ([]Device, error) {
 	return out, nil
 }
 
-func RegisterService(projectID int64, deviceID, name, host string, port int, protocol string) (Service, error) {
+func RegisterService(projectID int64, deviceID, name, protocol string, spec ServiceSpec) (Service, error) {
 	name = strings.TrimSpace(name)
-	host = strings.TrimSpace(host)
-	if projectID < 0 || deviceID == "" || name == "" || len(name) > 100 || !validTargetHost(host) || port < 1 || port > 65535 || protocol != "ssh" {
+	if projectID < 0 || deviceID == "" || name == "" || len(name) > 100 {
 		return Service{}, ErrInvalid
 	}
-	var revoked int
-	if err := store.ReadDB().QueryRow("SELECT revoked FROM connection_devices WHERE id = ?", deviceID).Scan(&revoked); errors.Is(err, sql.ErrNoRows) {
-		return Service{}, ErrNotFound
-	} else if err != nil {
-		return Service{}, fmt.Errorf("check device: %w", err)
+	if protocol != ProtoSSH && protocol != ProtoSerial {
+		return Service{}, ErrInvalid
 	}
-	if revoked != 0 {
-		return Service{}, ErrNotFound
+	spec.normalise(protocol)
+	if err := spec.Validate(protocol); err != nil {
+		return Service{}, err
+	}
+	if err := checkServiceDevice(deviceID, protocol); err != nil {
+		return Service{}, err
+	}
+	specJSON, err := encodeSpec(spec, protocol)
+	if err != nil {
+		return Service{}, err
 	}
 	id, err := newID()
 	if err != nil {
 		return Service{}, err
 	}
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES(?, ?, ?, ?, ?, ?, ?)`, id, projectID, deviceID, name, host, port, protocol)
+	host, port := sshEndpoint(protocol, spec)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, protocol, spec, spec_key, host, port)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, projectID, deviceID, name, protocol, specJSON, spec.SpecKey(protocol), host, port)
 	if err != nil {
 		return Service{}, fmt.Errorf("register service: %w", err)
 	}
-	return Service{ID: id, ProjectID: projectID, DeviceID: deviceID, Name: name, Host: host, Port: port, Protocol: protocol, Enabled: true}, nil
+	return Service{
+		ID: id, ProjectID: projectID, DeviceID: deviceID, Name: name, Protocol: protocol,
+		Spec: spec, SpecKey: spec.SpecKey(protocol), Enabled: true,
+	}.withSpec(), nil
 }
 
-func UpdateDeviceService(projectID int64, serviceID, name, host string, port int, protocol string, enabled bool) (Service, error) {
+// checkServiceDevice verifies the device exists, is not revoked, and (for a
+// serial service) declares the `serial` capability — a device without it
+// cannot host a serial service at all (design §4.2). The ssh path keeps its
+// existing shape: its capability (tcp_probe / tcp_stream) is checked when a
+// probe or stream is requested, not at registration.
+func checkServiceDevice(deviceID, protocol string) error {
+	var revoked int
+	var capsRaw string
+	if err := store.ReadDB().QueryRow(
+		"SELECT revoked, capabilities FROM connection_devices WHERE id = ?", deviceID,
+	).Scan(&revoked, &capsRaw); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return fmt.Errorf("check device: %w", err)
+	}
+	if revoked != 0 {
+		return ErrNotFound
+	}
+	if protocol != ProtoSerial {
+		return nil
+	}
+	caps, err := unmarshalCapabilities(capsRaw)
+	if err != nil {
+		return err
+	}
+	if !hasCapability(caps, "serial") {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// sshEndpoint returns the legacy host/port columns for an ssh service (empty /
+// 0 for a serial one — those columns exist only for the pre-spec shape).
+func sshEndpoint(protocol string, spec ServiceSpec) (string, int) {
+	if protocol == ProtoSSH {
+		return spec.Host, spec.Port
+	}
+	return "", 0
+}
+
+func UpdateDeviceService(projectID int64, serviceID, name, protocol string, spec ServiceSpec, enabled bool) (Service, error) {
 	name = strings.TrimSpace(name)
-	host = strings.TrimSpace(host)
-	if projectID < 0 || serviceID == "" || name == "" || len(name) > 100 || !validTargetHost(host) || port < 1 || port > 65535 || protocol != "ssh" {
+	if projectID < 0 || serviceID == "" || name == "" || len(name) > 100 {
 		return Service{}, ErrInvalid
 	}
-	res, err := store.WriteExec(`UPDATE device_services SET name = ?, host = ?, port = ?, protocol = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE project_id = ? AND id = ?`, name, host, port, protocol, boolToInt(enabled), projectID, serviceID)
+	if protocol != ProtoSSH && protocol != ProtoSerial {
+		return Service{}, ErrInvalid
+	}
+	spec.normalise(protocol)
+	if err := spec.Validate(protocol); err != nil {
+		return Service{}, err
+	}
+	specJSON, err := encodeSpec(spec, protocol)
+	if err != nil {
+		return Service{}, err
+	}
+	host, port := "", 0
+	if protocol == ProtoSSH {
+		host, port = spec.Host, spec.Port
+	}
+	res, err := store.WriteExec(`UPDATE device_services SET name = ?, protocol = ?, spec = ?, spec_key = ?, host = ?, port = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE project_id = ? AND id = ?`,
+		name, protocol, specJSON, spec.SpecKey(protocol), host, port, boolToInt(enabled), projectID, serviceID)
 	if err != nil {
 		return Service{}, fmt.Errorf("update device service: %w", err)
 	}
@@ -266,7 +348,7 @@ func boolToInt(value bool) int {
 }
 
 func ListDeviceServices(projectID int64, deviceID string) ([]Service, error) {
-	rows, err := store.ReadDB().Query(`SELECT id, project_id, device_id, name, host, port, protocol, enabled
+	rows, err := store.ReadDB().Query(`SELECT id, project_id, device_id, name, protocol, spec, spec_key, host, port, enabled
 		FROM device_services WHERE project_id = ? AND device_id = ? ORDER BY name, id`, projectID, deviceID)
 	if err != nil {
 		return nil, fmt.Errorf("list device services: %w", err)
@@ -274,12 +356,10 @@ func ListDeviceServices(projectID int64, deviceID string) ([]Service, error) {
 	defer rows.Close()
 	out := []Service{}
 	for rows.Next() {
-		var s Service
-		var enabled int
-		if err := rows.Scan(&s.ID, &s.ProjectID, &s.DeviceID, &s.Name, &s.Host, &s.Port, &s.Protocol, &enabled); err != nil {
-			return nil, fmt.Errorf("scan device service: %w", err)
+		s, err := scanService(rows)
+		if err != nil {
+			return nil, err
 		}
-		s.Enabled = enabled != 0
 		out = append(out, s)
 	}
 	if err := rows.Err(); err != nil {
@@ -288,19 +368,52 @@ func ListDeviceServices(projectID int64, deviceID string) ([]Service, error) {
 	return out, nil
 }
 
-func GetDeviceService(projectID int64, serviceID string) (Service, error) {
+// hasCapability reports whether the device declared one capability.
+func hasCapability(caps []string, want string) bool {
+	for _, c := range caps {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
+// rowScanner is the Scan surface shared by *sql.Rows and *sql.Row.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanService reads one device_services row and decodes its spec (falling back
+// to the legacy host/port columns for a row written before the spec column
+// existed).
+func scanService(sc rowScanner) (Service, error) {
 	var s Service
-	var enabled int
-	err := store.ReadDB().QueryRow(`SELECT id, project_id, device_id, name, host, port, protocol, enabled
-		FROM device_services WHERE project_id = ? AND id = ?`, projectID, serviceID).
-		Scan(&s.ID, &s.ProjectID, &s.DeviceID, &s.Name, &s.Host, &s.Port, &s.Protocol, &enabled)
+	var specRaw, specKey, legacyHost string
+	var legacyPort, enabled int
+	if err := sc.Scan(&s.ID, &s.ProjectID, &s.DeviceID, &s.Name, &s.Protocol,
+		&specRaw, &specKey, &legacyHost, &legacyPort, &enabled); err != nil {
+		return Service{}, fmt.Errorf("scan device service: %w", err)
+	}
+	spec, err := decodeSpec(specRaw, legacyHost, legacyPort)
+	if err != nil {
+		return Service{}, err
+	}
+	s.Spec = spec
+	s.SpecKey = specKey
+	s.Enabled = enabled != 0
+	return s.withSpec(), nil
+}
+
+func GetDeviceService(projectID int64, serviceID string) (Service, error) {
+	row := store.ReadDB().QueryRow(`SELECT id, project_id, device_id, name, protocol, spec, spec_key, host, port, enabled
+		FROM device_services WHERE project_id = ? AND id = ?`, projectID, serviceID)
+	s, err := scanService(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Service{}, ErrNotFound
 	}
 	if err != nil {
 		return Service{}, fmt.Errorf("get device service: %w", err)
 	}
-	s.Enabled = enabled != 0
 	return s, nil
 }
 
@@ -493,11 +606,13 @@ func marshalCapabilities(caps []string) (string, error) {
 		}
 		seen[c] = true
 	}
-	// The capability set is intentionally a closed list for the first release.
-	// tcp_stream is the data-plane capability (the device can dial a registered
-	// service and relay bytes); a device without it cannot be asked for a stream.
+	// The capability set is a closed list. tcp_stream is the data-plane
+	// capability (the device can dial a registered service and relay bytes);
+	// serial is the device's own UART (a serial line plugged into it). A device
+	// without the matching capability cannot have that kind of service
+	// registered on it (RegisterService checks).
 	for _, c := range caps {
-		if c != "lan_scan" && c != "tcp_probe" && c != "tcp_stream" {
+		if c != "lan_scan" && c != "tcp_probe" && c != "tcp_stream" && c != "serial" {
 			return "", ErrInvalid
 		}
 	}

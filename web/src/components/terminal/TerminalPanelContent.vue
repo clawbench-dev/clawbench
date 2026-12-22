@@ -97,6 +97,13 @@
           <small>{{ t('terminal.sshMenuHint') }}</small>
         </span>
       </button>
+      <button class="add-menu-item" data-action="new-serial-tab" @click="openSerialDialog">
+        <CableIcon :size="14" class="add-menu-icon" />
+        <span class="add-menu-text">
+          <span>{{ t('terminal.serialMenuLabel') }}</span>
+          <small>{{ t('terminal.serialMenuHint') }}</small>
+        </span>
+      </button>
     </PopupMenu>
 
     <!-- SSH connect dialog (P1: connect only, nothing saved) -->
@@ -106,6 +113,13 @@
       :rows="activeTab?.xterm?.rows ?? 24"
       @close="showSshDialog = false"
       @connected="onSshConnected"
+    />
+
+    <!-- Serial connect dialog (a UART on a device, shown raw in a tab) -->
+    <SerialConnectDialog
+      :open="showSerialDialog"
+      @close="showSerialDialog = false"
+      @connected="onSerialConnected"
     />
 
     <!-- Upload progress for files dropped onto the terminal (shared state with
@@ -233,7 +247,7 @@
                  process to probe, so hide the button there too (the server-side
                  cwdProbeSupported capability is global, not per-tab). -->
             <template v-if="cwdProbeSupported === true && !isSshTab">
-              <button class="toolbar-btn btn-action btn-func" data-action="open-current-dir" @click="openCurrentDirInFileManager" :title="t('terminal.openCurrentDir')">
+              <button v-if="!isSerialTab" class="toolbar-btn btn-action btn-func" data-action="open-current-dir" @click="openCurrentDirInFileManager" :title="t('terminal.openCurrentDir')">
                 <FolderOpenIcon :size="14" />
               </button>
             </template>
@@ -421,7 +435,7 @@ import {
   lightTheme,
 } from '@/utils/terminalThemes'
 
-import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon, Unplug as UnplugIcon, RefreshCw as RefreshCwIcon, ArrowLeftRight as ArrowLeftRightIcon } from 'lucide-vue-next'
+import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon, Unplug as UnplugIcon, RefreshCw as RefreshCwIcon, ArrowLeftRight as ArrowLeftRightIcon, Cable as CableIcon } from 'lucide-vue-next'
 const props = defineProps<{
   requestedCwd?: string | null
   active?: boolean
@@ -549,6 +563,7 @@ const tabMenuCwd = ref('')
 const showAddMenu = ref(false)
 const addMenuTarget = ref<HTMLElement | null>(null)
 const showSshDialog = ref(false)
+const showSerialDialog = ref(false)
 
 // Symbol bar — config-driven
 const { selectedKeys, selectedSymbols, fetchConfig: fetchKeyConfig } = useKeyConfig()
@@ -614,16 +629,17 @@ function handleModeCycle() {
 // cols/rows are sent as query params so the PTY starts at the correct size
 // instead of the default 80×24 — TUI apps (vim, claude, htop) then render
 // full-size from the start without waiting for fit()+resize.
-function getWsUrl(cwd?: string, cols?: number, rows?: number, kind?: 'local' | 'ssh') {
+function getWsUrl(cwd?: string, cols?: number, rows?: number, kind?: 'local' | 'ssh' | 'serial') {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
   const params: string[] = []
   if (cwd) params.push(`cwd=${encodeURIComponent(cwd)}`)
   if (cols && cols > 0) params.push(`cols=${cols}`)
   if (rows && rows > 0) params.push(`rows=${rows}`)
-  // `kind=ssh` tells the server this tab is reattaching to an SSH session: if
-  // that session is gone, answer ssh_session_ended instead of starting a local
-  // shell on the server. Omitted for local tabs (unchanged behaviour).
+  // `kind=ssh` / `kind=serial` tells the server this tab is reattaching to a
+  // remote session: if that session is gone, answer ssh_session_ended instead
+  // of starting a local shell on the server. Omitted for local tabs.
   if (kind === 'ssh') params.push('kind=ssh')
+  if (kind === 'serial') params.push('kind=serial')
   const query = params.length ? `?${params.join('&')}` : ''
   return `${proto}//${location.host}/api/terminal/ws${query}`
 }
@@ -1059,6 +1075,10 @@ const { tabs, activeTabId, activeTab } = tabManager
 // apply. The server-side cwdProbeSupported capability says nothing about this:
 // it is one value for the whole server, while kind is per tab.
 const isSshTab = computed(() => activeTab.value?.kind === 'ssh')
+// A serial tab has no local PTY either, so it degrades exactly like an SSH one
+// (no live cwd probe, no drop-to-upload). Kept separate from isSshTab so the
+// ssh-specific guards keep their own name and the tab-kind icon stays ssh-only.
+const isSerialTab = computed(() => activeTab.value?.kind === 'serial')
 
 /**
  * Record this project's tabs on every change that matters.
@@ -1104,6 +1124,7 @@ const terminalDropHandlers = computed(() => {
   if (cwdProbeSupported.value !== true) return {}
   if (props.platformUnsupported) return {}
   if (isSshTab.value) return {}
+  if (isSerialTab.value) return {}
   return {
     dragenter: terminalFileDrop.onDragEnter,
     dragover: terminalFileDrop.onDragOver,
@@ -1581,6 +1602,11 @@ function openAddMenu(event: Event) {
   showAddMenu.value = true
 }
 
+function openSerialDialog() {
+  showAddMenu.value = false
+  showSerialDialog.value = true
+}
+
 function openSshDialog() {
   showAddMenu.value = false
   showSshDialog.value = true
@@ -1608,6 +1634,34 @@ async function onSshConnected(payload: { sessionId: string; title: string }) {
     title: payload.title,
     kind: 'ssh',
     sshTarget: payload.title,
+  })
+  await nextTick()
+  const container = tabContainerRefs.get(tab.id)
+  if (container && !tab.container) {
+    mountTabToContainer(tab, container)
+  }
+  try { tab.fitAddon?.fit() } catch { /* ignore */ }
+  if ((tab.session.connectionState as unknown as string) === 'disconnected') {
+    tab.session.connect().then(() => {
+      tabManager.syncTabSessionId(tab.id)
+      focusTerminalOnDesktop()
+    }).catch(() => { /* error shown via overlay */ })
+  }
+}
+
+// A serial tab: the session is already open on the server (the dialog posted to
+// /api/terminal/serial/connect), so this only creates the tab and attaches.
+async function onSerialConnected(payload: { sessionId: string; title: string }) {
+  showSerialDialog.value = false
+  if (!canCreateMore.value) {
+    fetch(`/api/terminal/close?session=${encodeURIComponent(payload.sessionId)}`, { method: 'POST' }).catch(() => {})
+    toast.show(t('terminal.tabLimitReached'), { icon: 'warning', type: 'error', duration: 2500 })
+    return
+  }
+  const tab = tabManager.createTab('', {
+    sessionId: payload.sessionId,
+    title: payload.title,
+    kind: 'serial',
   })
   await nextTick()
   const container = tabContainerRefs.get(tab.id)

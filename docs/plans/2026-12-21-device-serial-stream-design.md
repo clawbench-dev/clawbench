@@ -1,7 +1,7 @@
 # 设备服务的数据面：双向字节流与「串口」目标类型
 
 日期：2026-12-21
-状态：方案草案，待用户确认后进入实现
+状态：已确认，实施中（见 `2026-12-21-device-serial-stream-implementation.md`）
 前置工作树：`/tmp/clawbench-connection-mvp`（分支 `feat/connection-manager-mvp`）
 前置文档：
 - `docs/plans/2026-12-21-connection-manager-connector-design.md`（产品模型与界面）
@@ -267,13 +267,27 @@ type backend interface {
 - **首版消费端是 Web 终端**（§5 A）：抽终端后端接口，串口挂成一种终端标签。服务端回环端口（§5 B）**不做**。
 - **串口参数在界面上可改**：表单里能填波特率、数据位、校验位、停止位、流控；改了要关掉重开（参数在开流前定死）。
 
-仍待确认：
+已确认（2026-12-21，开工前把剩下 3 项定下来）：
 
-1. **审计表本期做不做**（一期也还没有审计表）。
-2. **`device_services` 改 `spec` JSON**：分支未合并，现在改是免费的；若你希望保留 `host`/`port` 列，
-   那串口服务就得另开一张表，两者选一。
-3. **终端后端抽象与 SSH 终端共用**：见 `docs/plans/2026-12-21-ssh-terminal-anywhere-design.md`，
-   两份设计抽的是同一个 `backend` 接口，谁先落地谁先建，别各写一份。
+1. **审计本期做 —— 但复用已有的 `device_connection_events`，不新开表。**
+   一期已经有一张审计表（`device_connection_events`，动作是闭合集合，含 `stream`），
+   开流/关流就记在它上面：动作仍叫 `stream`，`detail` 写 `serial open` / `serial close` 这类，
+   不记内容。所以「本期做不做审计表」的答案是「不新开表，复用现成那张」。
+2. **`device_services` 改 `spec` JSON + `spec_key`。**
+   分支已经合进 main 了（`44b716837`），但**改表仍然划算**：现在只有 `ssh` 一种协议，
+   把协议相关的目标描述收进 `spec` JSON、唯一性用 `spec_key` 钉，比给串口另开一张表干净。
+   `host` / `port` 两列**删除**（它们只是 `spec` 的一个特例），读取路径统一解析 `spec`。
+   老库的迁移：读旧行时把 `host`/`port` 填进 `spec` 的 `tcp:` 形态（一次性，在 `schema_init` 里做）。
+3. **终端后端抽象与 SSH 终端共用 —— 已经共用了。**
+   `internal/terminal` 的 `backend` 接口（`Read`/`Write`/`Resize`/`Terminate`/`ForceTerminate`/`Wait`/`Close`/`ptyFile`）
+   是 P1 抽的，SSH 的 `sshBackend` 已经实现它。串口再加一个 `deviceSerialBackend`，不另起接口。
+
+另外两条按文档倾向直接定：
+
+4. **额度制背压（§3.3）本期就做**，数字照文档：初始额度 256 KB；每发 `n` 字节扣 `n`，
+   额度 0 就停；对端回 `stream_credit` 恢复；缓冲超限关流报 `stream_overflow`。
+5. **流上限按文档数字**：每设备 4 条、全局 64 条（现在代码是每设备 16 条、无全局上限，
+   这是数据面首版临时定的数；改成文档的数）。
 
 ## 10. 不做
 

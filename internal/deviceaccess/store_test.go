@@ -32,12 +32,12 @@ func TestRegisterAndListDeviceServiceScopedToProject(t *testing.T) {
 	setupDeviceDB(t)
 	n, err := CreateNetwork("办公室")
 	require.NoError(t, err)
-	d, err := RegisterDevice(n.ID, "开发机", "native", "linux", []string{"tcp_probe", "lan_scan"})
+	d, err := RegisterDevice(n.ID, "开发机", "native", "linux", []string{"tcp_probe", "lan_scan", "tcp_stream"})
 	require.NoError(t, err)
 	assert.NotEmpty(t, d.ID)
 	assert.NotEqual(t, "开发机", d.ID)
 
-	s, err := RegisterService(41, d.ID, "SSH", "192.168.1.10", 22, "ssh")
+	s, err := RegisterService(41, d.ID, "SSH", ProtoSSH, ServiceSpec{Host: "192.168.1.10", Port: 22})
 	require.NoError(t, err)
 	got, err := ListDeviceServices(41, d.ID)
 	require.NoError(t, err)
@@ -57,7 +57,7 @@ func TestDeviceRegistrationRejectsInvalidKindCapabilityAndTarget(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalid)
 	_, err = RegisterDevice(n.ID, "bad", "native", "linux", []string{"shell"})
 	assert.ErrorIs(t, err, ErrInvalid)
-	d, err := RegisterDevice(n.ID, "device", "native", "linux", []string{"tcp_probe"})
+	d, err := RegisterDevice(n.ID, "device", "native", "linux", []string{"tcp_probe", "tcp_stream"})
 	require.NoError(t, err)
 	for _, target := range []struct {
 		host string
@@ -65,11 +65,11 @@ func TestDeviceRegistrationRejectsInvalidKindCapabilityAndTarget(t *testing.T) {
 	}{
 		{"", 22}, {"http://host", 22}, {"localhost/path", 22}, {"0.0.0.0", 22}, {"224.0.0.1", 22}, {"host", 0}, {"host", 65536},
 	} {
-		_, err := RegisterService(1, d.ID, "bad", target.host, target.port, "ssh")
+		_, err := RegisterService(1, d.ID, "bad", ProtoSSH, ServiceSpec{Host: target.host, Port: target.port})
 		assert.ErrorIs(t, err, ErrInvalid, "%+v", target)
 	}
-	_, err = RegisterService(1, d.ID, "web", "host", 80, "http")
-	assert.ErrorIs(t, err, ErrInvalid, "first release only permits SSH TCP reachability")
+	_, err = RegisterService(1, d.ID, "web", "http", ServiceSpec{Host: "host", Port: 80})
+	assert.ErrorIs(t, err, ErrInvalid, "only ssh and serial protocols exist")
 }
 
 func TestDeviceRevokeAdvancesGenerationAndBlocksTouch(t *testing.T) {
@@ -92,9 +92,9 @@ func TestDeleteServiceCannotCrossProjectBoundary(t *testing.T) {
 	setupDeviceDB(t)
 	n, err := CreateNetwork("home")
 	require.NoError(t, err)
-	d, err := RegisterDevice(n.ID, "device", "native", "linux", nil)
+	d, err := RegisterDevice(n.ID, "device", "native", "linux", []string{"tcp_stream"})
 	require.NoError(t, err)
-	s, err := RegisterService(7, d.ID, "SSH", "dev.local", 22, "ssh")
+	s, err := RegisterService(7, d.ID, "SSH", ProtoSSH, ServiceSpec{Host: "dev.local", Port: 22})
 	require.NoError(t, err)
 	assert.ErrorIs(t, DeleteDeviceService(8, s.ID), ErrNotFound)
 	_, err = GetDeviceService(7, s.ID)

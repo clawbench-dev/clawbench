@@ -97,8 +97,8 @@ func TestDeviceWSReceivesProbeAndReportsReachable(t *testing.T) {
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, ?, 'SSH', '192.168.1.50', 22, 'ssh')`, projectID, device.ID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, ?, 'SSH', '192.168.1.50', 22, 'ssh', '{"host":"192.168.1.50","port":22}', 'tcp:192.168.1.50:22')`, projectID, device.ID)
 	require.NoError(t, err)
 
 	conn := dialDeviceWS(t, credential)

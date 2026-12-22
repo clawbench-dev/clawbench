@@ -728,13 +728,15 @@ CREATE TABLE IF NOT EXISTS device_services (
     project_id INTEGER NOT NULL,
     device_id TEXT NOT NULL REFERENCES connection_devices(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
-    host TEXT NOT NULL,
-    port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
-    protocol TEXT NOT NULL CHECK (protocol = 'ssh'),
+    protocol TEXT NOT NULL CHECK (protocol IN ('ssh', 'serial')),
+    spec TEXT NOT NULL DEFAULT '',
+    spec_key TEXT NOT NULL DEFAULT '',
+    host TEXT NOT NULL DEFAULT '',
+    port INTEGER NOT NULL DEFAULT 0,
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(project_id, device_id, host, port)
+    UNIQUE(project_id, device_id, spec_key)
 );
 CREATE INDEX IF NOT EXISTS idx_device_services_scope ON device_services(project_id, device_id, enabled);
 CREATE TABLE IF NOT EXISTS device_connection_events (

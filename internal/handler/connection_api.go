@@ -27,10 +27,27 @@ type connectionServiceRequest struct {
 	ServiceID string `json:"service_id"`
 	DeviceID  string `json:"device_id"`
 	Name      string `json:"name"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
 	Protocol  string `json:"protocol"`
-	Enabled   bool   `json:"enabled"`
+	// ssh fields (kept flat on the request so the existing UI/client shape
+	// still works).
+	Host string `json:"host,omitempty"`
+	Port int    `json:"port,omitempty"`
+	// spec is the protocol-shaped target description (serial). When given it
+	// wins over the flat host/port fields.
+	Spec    deviceaccess.ServiceSpec `json:"spec,omitempty"`
+	Enabled bool                     `json:"enabled"`
+}
+
+// serviceSpecFromRequest builds the protocol-shaped spec: an explicit `spec`
+// wins, otherwise the flat host/port fields make the ssh shape.
+func serviceSpecFromRequest(req connectionServiceRequest) deviceaccess.ServiceSpec {
+	if req.Protocol == deviceaccess.ProtoSerial || req.Spec.IsSerial() {
+		return req.Spec
+	}
+	if req.Spec.Host != "" || req.Spec.Port != 0 {
+		return req.Spec
+	}
+	return deviceaccess.ServiceSpec{Host: req.Host, Port: req.Port}
 }
 
 func connectionProjectID(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -209,7 +226,11 @@ func ServeConnectionServices(w http.ResponseWriter, r *http.Request) {
 		if !decodeJSON(w, r, &req) {
 			return
 		}
-		item, err := deviceaccess.RegisterService(projectID, req.DeviceID, req.Name, req.Host, req.Port, req.Protocol)
+		protocol := req.Protocol
+		if protocol == "" {
+			protocol = deviceaccess.ProtoSSH
+		}
+		item, err := deviceaccess.RegisterService(projectID, req.DeviceID, req.Name, protocol, serviceSpecFromRequest(req))
 		if errors.Is(err, deviceaccess.ErrInvalid) {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
 			return
@@ -228,7 +249,11 @@ func ServeConnectionServices(w http.ResponseWriter, r *http.Request) {
 		if !decodeJSON(w, r, &req) {
 			return
 		}
-		item, err := deviceaccess.UpdateDeviceService(projectID, req.ServiceID, req.Name, req.Host, req.Port, req.Protocol, req.Enabled)
+		protocol := req.Protocol
+		if protocol == "" {
+			protocol = deviceaccess.ProtoSSH
+		}
+		item, err := deviceaccess.UpdateDeviceService(projectID, req.ServiceID, req.Name, protocol, serviceSpecFromRequest(req), req.Enabled)
 		if errors.Is(err, deviceaccess.ErrInvalid) {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
 			return

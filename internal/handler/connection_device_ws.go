@@ -41,12 +41,17 @@ type deviceWSResult struct {
 // close). Data is base64 inside a JSON text frame, so the channel stays one
 // frame type on every client.
 type deviceWSStreamFrame struct {
-	Type      string `json:"type"` // "stream_open" | "stream_data" | "stream_close" | "stream_ready"
+	Type      string `json:"type"` // "stream_open" | "stream_data" | "stream_close" | "stream_ready" | "stream_credit"
 	StreamID  string `json:"stream_id"`
 	ServiceID string `json:"service_id,omitempty"`
-	Host      string `json:"host,omitempty"`
-	Port      int    `json:"port,omitempty"`
-	Data      []byte `json:"data,omitempty"`
+	// Protocol / Params describe what to open (serial: port path + baud …).
+	Protocol string         `json:"protocol,omitempty"`
+	Params   map[string]any `json:"params,omitempty"`
+	Host     string         `json:"host,omitempty"`
+	Port     int            `json:"port,omitempty"`
+	Data     []byte         `json:"data,omitempty"`
+	// Bytes is the credit granted to the peer (stream_credit).
+	Bytes int `json:"bytes,omitempty"`
 	// OK/Error are only set on a device → server "stream_ready" (the dial
 	// result for an open).
 	OK    bool   `json:"ok,omitempty"`
@@ -118,12 +123,15 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 		// The open frame carries the target endpoint taken from the registered
 		// service, never a caller-supplied address.
 		return writeFrame(deviceWSStreamFrame{
-			Type:      "stream_" + f.Kind, // stream_open / stream_data / stream_close
+			Type:      "stream_" + f.Kind, // stream_open / stream_data / stream_close / stream_credit
 			StreamID:  f.StreamID,
 			ServiceID: f.ServiceID,
+			Protocol:  f.Protocol,
+			Params:    f.Params,
 			Host:      f.Host,
 			Port:      f.Port,
 			Data:      f.Data,
+			Bytes:     f.Bytes,
 		})
 	}
 
@@ -198,6 +206,9 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) {
 				deviceaccess.DefaultBroker().DeliverStreamData(device.ID, stream.StreamID, stream.Data)
 			case "stream_close":
 				deviceaccess.DefaultBroker().CloseStreamFromDevice(device.ID, stream.StreamID)
+			case "stream_credit":
+				// The device consumed what we sent and grants more send credit.
+				deviceaccess.DefaultBroker().ApplyStreamCredit(stream.StreamID, stream.Bytes)
 			}
 			continue
 		}

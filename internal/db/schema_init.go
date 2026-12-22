@@ -1211,6 +1211,13 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.DeviceNetworkDDL); err != nil {
 		return fmt.Errorf("failed to create connection device tables: %w", err)
 	}
+	// device_services gained a protocol-shaped `spec` JSON + canonical
+	// `spec_key` (for the serial protocol). An existing database has the old
+	// host/port columns only; add the two columns, backfill spec from host/port,
+	// and rebuild the table so the UNIQUE constraint moves to spec_key.
+	if err := migrateDeviceServicesToSpec(); err != nil {
+		return err
+	}
 
 	// Forge repo bindings (GitHub / GitLab). Defined in project_forges.go as a
 	// constant so tests share one source of truth for the schema.
@@ -4095,5 +4102,53 @@ func widenDeviceConnectionEventsCheckIfNeeded() error {
 		return fmt.Errorf("device_connection_events rebuild lost rows: before=%d after=%d", rowsBefore, rowsAfter)
 	}
 	slog.Info("rebuilt device_connection_events to allow connect/disconnect", slog.Int("rows", rowsAfter))
+	return nil
+}
+
+// migrateDeviceServicesToSpec moves device_services from the host/port shape to
+// the protocol-shaped spec/spec_key shape (serial protocol support).
+//
+// SQLite cannot change a UNIQUE constraint in place, so an old table is rebuilt:
+// create the new shape under a temporary name, copy the rows over (spec is
+// backfilled from host/port), drop the old one and rename. A database that
+// already has the spec column is left untouched — this runs on every boot.
+func migrateDeviceServicesToSpec() error {
+	var hasSpec int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('device_services') WHERE name='spec'").Scan(&hasSpec)
+	if hasSpec > 0 {
+		return nil
+	}
+	// Old shape: no spec column. Rebuild.
+	stmts := []string{
+		`CREATE TABLE device_services_new (
+			id TEXT PRIMARY KEY,
+			project_id INTEGER NOT NULL,
+			device_id TEXT NOT NULL REFERENCES connection_devices(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			protocol TEXT NOT NULL CHECK (protocol IN ('ssh', 'serial')),
+			spec TEXT NOT NULL DEFAULT '',
+			spec_key TEXT NOT NULL DEFAULT '',
+			host TEXT NOT NULL DEFAULT '',
+			port INTEGER NOT NULL DEFAULT 0,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(project_id, device_id, spec_key)
+		)`,
+		`INSERT INTO device_services_new(id, project_id, device_id, name, protocol, spec, spec_key, host, port, enabled, created_at, updated_at)
+			SELECT id, project_id, device_id, name, protocol,
+			       '{"host":"' || host || '","port":' || port || '}',
+			       'tcp:' || lower(host) || ':' || port,
+			       host, port, enabled, created_at, updated_at
+			FROM device_services`,
+		`DROP TABLE device_services`,
+		`ALTER TABLE device_services_new RENAME TO device_services`,
+		`CREATE INDEX IF NOT EXISTS idx_device_services_scope ON device_services(project_id, device_id, enabled)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := store.WriteExec(stmt); err != nil {
+			return fmt.Errorf("migrate device_services to spec: %w", err)
+		}
+	}
 	return nil
 }

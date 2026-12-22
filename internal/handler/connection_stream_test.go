@@ -120,8 +120,8 @@ func TestConnectionStreamRelaysBytesThroughTheDevice(t *testing.T) {
 	require.NoError(t, err)
 	// A registered SSH service on this device; endpoint is the service's own
 	// host/port (never taken from the caller).
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh', '{"host":"10.0.0.5","port":22}', 'tcp:10.0.0.5:22')`, projectID, device.ID)
 	require.NoError(t, err)
 
 	devConn := dialDeviceWS(t, credential)
@@ -168,8 +168,8 @@ func TestConnectionStreamRequiresOnlineDeviceAndOwnedService(t *testing.T) {
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh', '{"host":"10.0.0.5","port":22}', 'tcp:10.0.0.5:22')`, projectID, device.ID)
 	require.NoError(t, err)
 
 	// Offline device → 409.
@@ -203,8 +203,8 @@ func TestConnectionStreamRefusedDialIsReported(t *testing.T) {
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh', '{"host":"10.0.0.5","port":22}', 'tcp:10.0.0.5:22')`, projectID, device.ID)
 	require.NoError(t, err)
 
 	devConn := dialDeviceWS(t, credential)
@@ -274,8 +274,8 @@ func TestConnectionStreamRequiresStreamCapability(t *testing.T) {
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh', '{"host":"10.0.0.5","port":22}', 'tcp:10.0.0.5:22')`, projectID, device.ID)
 	require.NoError(t, err)
 
 	conn := dialDeviceWS(t, credential)
@@ -305,8 +305,8 @@ func TestConnectionTestRequiresProbeCapability(t *testing.T) {
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh', '{"host":"10.0.0.5","port":22}', 'tcp:10.0.0.5:22')`, projectID, device.ID)
 	require.NoError(t, err)
 
 	rec := callHandler(ServeConnectionTest, connectionReq(t,
@@ -334,8 +334,8 @@ func TestConnectionStreamLargeFrameDoesNotKillDeviceChannel(t *testing.T) {
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh', '{"host":"10.0.0.5","port":22}', 'tcp:10.0.0.5:22')`, projectID, device.ID)
 	require.NoError(t, err)
 
 	devConn := dialDeviceWS(t, credential)
@@ -395,8 +395,8 @@ func TestConnectionStreamOversizeCallerFrameOnlyKillsTheCaller(t *testing.T) {
 	project := t.TempDir()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol)
-		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh')`, projectID, device.ID)
+	_, err = store.WriteExec(`INSERT INTO device_services(id, project_id, device_id, name, host, port, protocol, spec, spec_key)
+		VALUES('s1', ?, ?, 'SSH', '10.0.0.5', 22, 'ssh', '{"host":"10.0.0.5","port":22}', 'tcp:10.0.0.5:22')`, projectID, device.ID)
 	require.NoError(t, err)
 
 	devConn := dialDeviceWS(t, credential)

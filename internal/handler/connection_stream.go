@@ -96,7 +96,9 @@ func ServeConnectionStream(w http.ResponseWriter, r *http.Request) {
 	// endpoint and answers stream_ready. A refused dial is reported to the
 	// caller as an Error frame and the socket closes.
 	stream, err := deviceaccess.DefaultBroker().OpenStream(ctx, deviceID, deviceaccess.StreamCommand{
-		ServiceID: service.ID, Host: service.Host, Port: service.Port,
+		ServiceID: service.ID, Protocol: service.Protocol,
+		Host: service.Host, Port: service.Port,
+		Params: deviceaccess.OpenParams(service.Spec),
 	}, 10*time.Second)
 	if err != nil {
 		writeStreamErrorAndClose(conn, err)

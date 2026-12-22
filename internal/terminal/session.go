@@ -30,6 +30,9 @@ func killProcessGroup(cmd *exec.Cmd, sig syscall.Signal) {
 const (
 	KindLocal = "local"
 	KindSSH   = "ssh"
+	// KindSerial is a serial port on a device (design §5 A: the byte stream is
+	// shown in an ordinary terminal tab — raw bytes, no shell, no echo).
+	KindSerial = "serial"
 )
 
 // Session represents a single terminal session (a local PTY shell or an SSH

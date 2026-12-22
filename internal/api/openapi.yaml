@@ -10819,6 +10819,40 @@ paths:
           description: 这条命令不存在或已过期
 
   # ── Terminal ──────────────────────────────────────────────────────────────
+  /api/terminal/serial/connect:
+    post:
+      tags: [Terminal]
+      summary: 打开一个串口终端会话
+      description: |
+        在已登记的串口服务上开一条字节流，把它当终端标签显示（原始字节，没有 shell/回显/光标控制）。
+        请求只给设备 id 与已登记的服务 id——**不接受串口路径**，设备从自己的登记记录里解析
+        （设计 §6）。服务必须是当前项目内、属于该设备、且 protocol=serial；设备必须在线并声明
+        `serial` 能力位。返回 `sessionId` 后前端用 `/api/terminal/ws?session=<id>&kind=serial` 接。
+      operationId: terminalSerialConnect
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, service_id]
+              properties:
+                device_id: { type: string, description: 串口所在设备的稳定设备 id }
+                service_id: { type: string, description: 该设备上已登记的串口服务 id }
+      responses:
+        "200":
+          description: |
+            `{ok: true, sessionId, kind: "serial", device_id, service_id}` 或
+            `{ok: false, errcode, msgKey, error}`；
+            errcode 取值 `serial_device_offline`（设备不在线）/ `serial_unsupported`（设备无 serial 能力位）/
+            `serial_refused`（设备打不开串口：被占用、找不到、没权限或参数不合法，具体原因在 error 里）。
+        "400":
+          description: 请求体不合法，或选中的服务不是 serial 协议
+        "404":
+          description: 服务不存在、不属于该设备或不属于当前项目
+        "503":
+          description: 终端功能被关闭
+
   /api/terminal/ssh/connect:
     post:
       tags: [Terminal]
@@ -15161,41 +15195,64 @@ paths:
               schema: { type: object, properties: { services: { type: array, items: { type: object } } } }
     post:
       tags: [Connections]
-      summary: 登记当前项目中的 SSH 服务
-      description: MCP 调用需要用户确认；只登记目标，不测试或建立 SSH 会话。
+      summary: 登记当前项目中的设备服务（ssh 或 serial）
+      description: |
+        MCP 调用需要用户确认；只登记目标，不测试或建立会话。
+        `ssh`：填 `host` + `port`（或 `spec: {host, port}`）。
+        `serial`：填 `spec: {port, baud, data_bits, parity, stop_bits, flow}`（安卓无路径时给 `spec.usb:{vid,pid,serial}`），
+        且设备必须声明 `serial` 能力位，否则 400。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [device_id, name, host, port, protocol]
+              required: [device_id, name, protocol]
               properties:
                 device_id: { type: string }
                 name: { type: string }
-                host: { type: string }
-                port: { type: integer, minimum: 1, maximum: 65535 }
-                protocol: { type: string, enum: [ssh] }
+                host: { type: string, description: ssh 服务的目标主机 }
+                port: { type: integer, minimum: 1, maximum: 65535, description: ssh 服务的目标端口 }
+                protocol: { type: string, enum: [ssh, serial] }
+                spec:
+                  type: object
+                  description: 协议相关的目标描述（serial 必填；ssh 也可用它代替 host/port）
+                  properties:
+                    host: { type: string }
+                    port: { type: string, description: "serial 的串口路径，如 /dev/ttyUSB0（与 ssh 的数字 port 形状不同）" }
+                    baud: { type: integer, description: "波特率，默认 115200" }
+                    data_bits: { type: integer, description: "5-8，默认 8" }
+                    parity: { type: string, enum: [none, even, odd], description: "默认 none" }
+                    stop_bits: { type: integer, enum: [1, 2], description: "默认 1" }
+                    flow: { type: string, enum: [none, rtscts, xonxoff], description: "默认 none" }
+                    usb:
+                      type: object
+                      description: 安卓没有串口路径时按 USB 芯片定位
+                      properties:
+                        vid: { type: integer }
+                        pid: { type: integer }
+                        serial: { type: string }
       responses:
         "201": { description: 已登记服务 }
         "400": { description: 参数无效 }
         "404": { description: 设备不存在 }
     put:
       tags: [Connections]
-      summary: 修改当前项目中的 SSH 服务
+      summary: 修改当前项目中的设备服务
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [service_id, name, host, port, protocol, enabled]
+              required: [service_id, name, protocol, enabled]
               properties:
                 service_id: { type: string }
                 name: { type: string }
                 host: { type: string }
                 port: { type: integer, minimum: 1, maximum: 65535 }
-                protocol: { type: string, enum: [ssh] }
+                protocol: { type: string, enum: [ssh, serial] }
+                spec: { type: object, description: 同 POST 的 spec }
                 enabled: { type: boolean }
       responses:
         "200": { description: 已修改 }

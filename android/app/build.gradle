@@ -178,6 +178,9 @@ dependencies {
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'com.google.android.material:material:1.11.0'
     implementation 'com.github.mwiede:jsch:0.2.16'
+    // USB-serial chips (CH340 / CP210x / FTDI / PL2303) for a serial line
+    // plugged into the phone (docs/plans/2026-12-21-device-serial-stream-design.md §4.3).
+    implementation 'com.github.mik3y:usb-serial-for-android:3.8.0'
 
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'androidx.work:work-runtime:2.9.0'

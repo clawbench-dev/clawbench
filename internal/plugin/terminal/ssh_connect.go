@@ -124,6 +124,7 @@ func ServeSSHConnect(w http.ResponseWriter, r *http.Request) {
 
 // JSON field names shared by every connect response.
 const (
+	jsonSessionID       = "sessionId"
 	jsonErrCode         = "errcode"
 	jsonMsgKey          = "msgKey"
 	jsonError           = "error"
@@ -210,7 +211,7 @@ func serveSavedConnect(w http.ResponseWriter, r *http.Request, mgr *terminal.Man
 	_ = sshconn.TouchConnected(c.ID)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":            true,
-		"sessionId":     sid,
+		jsonSessionID:   sid,
 		"kind":          terminal.KindSSH,
 		"connection_id": c.ID,
 		"host_key":      *seenFP,
@@ -236,9 +237,9 @@ func serveAdHocConnect(w http.ResponseWriter, r *http.Request, mgr *terminal.Man
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"ok":        true,
-		"sessionId": sid,
-		"kind":      terminal.KindSSH,
+		"ok":          true,
+		jsonSessionID: sid,
+		"kind":        terminal.KindSSH,
 	})
 }
 

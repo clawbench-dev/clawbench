@@ -90,6 +90,9 @@ TerminalSSHHostKeyChanged: 这台机器的主机指纹变了，需要你确认
 TerminalSSHEgressOffline: 这台设备的出口不在线，连不上内网目标
 TerminalSSHEgressRefused: 这台设备拨不通目标（目标没开或端口不对）
 TerminalSSHEgressUnsupported: 这台设备不支持字节流，不能当出口
+TerminalSerialDeviceOffline: 这台设备不在线，串口打不开
+TerminalSerialUnsupported: 这台设备不支持串口
+TerminalSerialRefused: 串口打不开（被占用、找不到或没有权限）
 Unauthorized: 未授权
 InvalidPath: 无效路径
 PathTraversal: 检测到路径穿越攻击
