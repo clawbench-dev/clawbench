@@ -775,7 +775,7 @@ function onAgentChange(v: unknown) {
   border-radius: var(--radius-sm);
   overflow: hidden;
   cursor: pointer;
-  max-height: calc(150 * var(--dp));
+  max-height: calc(360 * var(--dp));
   overflow-y: auto;
 }
 
