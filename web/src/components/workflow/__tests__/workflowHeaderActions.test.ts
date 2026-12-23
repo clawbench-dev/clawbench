@@ -93,11 +93,13 @@ describe('workflow canvas header', () => {
   })
 
   it('keeps the add button below the inspector panel so they never overlap', () => {
-    // 窄屏时右侧面板是覆盖层（z-index: 6）。悬浮按钮的层级要更低，否则会盖到面板上。
+    // 右侧面板两种排布都要压住悬浮按钮，否则左栏被压窄、面板挤到画布上时按钮会画在面板上。
     const fab = canvasSfc.match(/\.wf-add-fab\s*\{([^}]*)\}/)![1]
     const overlay = canvasSfc.match(/\.wf-inspector-slot\.is-overlay\s*\{([^}]*)\}/)![1]
+    const inline = canvasSfc.match(/\.wf-inspector-slot\s*\{([^}]*)\}/)![1]
     const z = (css: string) => Number(css.match(/z-index:\s*(\d+)/)![1])
     expect(z(fab)).toBeLessThan(z(overlay))
+    expect(z(fab)).toBeLessThan(z(inline))
   })
 
   it('never uses the translucent --bg-hover on an opaque surface (it turns the button see-through)', () => {
