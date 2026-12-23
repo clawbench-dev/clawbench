@@ -421,20 +421,20 @@ func TestService_ChatWithNode_Errors(t *testing.T) {
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 
-	err = ChatWithNode("r", "a", "   ", nil)
+	err = ChatWithNode("r", "a", "   ")
 	require.Error(t, err)
 	var ge *GraphError
 	require.ErrorAs(t, err, &ge)
 	require.Equal(t, http.StatusBadRequest, ge.Status)
 
-	require.ErrorIs(t, ChatWithNode("missing", "a", "hi", nil), errNotFound)
+	require.ErrorIs(t, ChatWithNode("missing", "a", "hi"), errNotFound)
 
 	run := &Run{
 		ID: "r_chat", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunSucceeded,
 		ProjectID: projectID, SessionID: "sess_chat",
 	}
 	require.NoError(t, insertRun(run))
-	err = ChatWithNode(run.ID, "a", "hi", nil)
+	err = ChatWithNode(run.ID, "a", "hi")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "还没有可对话的会话")
 
@@ -443,7 +443,7 @@ func TestService_ChatWithNode_Errors(t *testing.T) {
 		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "script", Status: NodeSucceeded,
 		SessionID: "node_sess", AgentID: "ghost-agent",
 	}))
-	err = ChatWithNode(run.ID, "a", "hi", nil)
+	err = ChatWithNode(run.ID, "a", "hi")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "专家不存在")
 
@@ -453,7 +453,7 @@ func TestService_ChatWithNode_Errors(t *testing.T) {
 		ProjectID: projectID, SessionID: "sess_running",
 	}
 	require.NoError(t, insertRun(running))
-	err = ChatWithNode(running.ID, "ghost", "hi", nil)
+	err = ChatWithNode(running.ID, "ghost", "hi")
 	require.Error(t, err)
 	got, _ := getRun(running.ID)
 	require.Equal(t, RunPaused, got.Status)
@@ -626,13 +626,32 @@ func TestService_AnswerQuestion_Paths(t *testing.T) {
 	require.Equal(t, "继续\n\n第二条", m.Manual["a"])
 }
 
-func confirmScriptGraph(maxReworks int) Graph {
+// confirmScriptGraph: s(agent) → a(script, 确认点) → b(script)。
+// 打回目标必须选上游的专家节点，所以 s 是 agent 节点（测试里不真的跑它）。
+// confirmAllScriptGraph: 全是脚本节点（真实可跑）的确认图，s → a(确认) → b。
+func confirmAllScriptGraph() Graph {
 	g := scriptGraph("s", "a", "b")
 	for i := range g.Nodes {
 		if g.Nodes[i].ID == "a" {
-			g.Nodes[i].Confirm = ConfirmConfig{Enabled: true, RejectTo: "s", MaxReworks: maxReworks}
+			g.Nodes[i].Confirm = ConfirmConfig{Enabled: true}
 		}
 	}
+	return g
+}
+
+func confirmScriptGraph() Graph {
+	g := Graph{Version: 1}
+	for _, id := range []string{"s", "a", "b"} {
+		n := node(id, NodeTypeScript)
+		if id == "s" {
+			n = node(id, NodeTypeAgent)
+		}
+		if id == "a" {
+			n.Confirm = ConfirmConfig{Enabled: true}
+		}
+		g.Nodes = append(g.Nodes, n)
+	}
+	g.Edges = []Edge{edge("es", "s", "a"), edge("ea", "a", "b")}
 	return g.normalized()
 }
 
@@ -651,19 +670,19 @@ func TestService_ConfirmNode_Paths(t *testing.T) {
 		cardHooks.updateMessageContent = oldUpdate
 	})
 
-	_, err = ConfirmNode("missing", "a", "approve", "", nil)
+	_, err = ConfirmNode("missing", "a", "approve", "", "", nil)
 	require.ErrorIs(t, err, errNotFound)
 
-	notWaiting := &Run{ID: "r_nw", WorkflowID: "wf", Snapshot: confirmScriptGraph(2), Status: RunRunning, ProjectID: projectID}
+	notWaiting := &Run{ID: "r_nw", WorkflowID: "wf", Snapshot: confirmScriptGraph(), Status: RunRunning, ProjectID: projectID}
 	require.NoError(t, insertRun(notWaiting))
-	_, err = ConfirmNode(notWaiting.ID, "a", "approve", "", nil)
+	_, err = ConfirmNode(notWaiting.ID, "a", "approve", "", "", nil)
 	require.Error(t, err)
 	var ge *GraphError
 	require.ErrorAs(t, err, &ge)
 	require.Equal(t, http.StatusConflict, ge.Status)
 
 	run := &Run{
-		ID: "r_conf", WorkflowID: "wf", Snapshot: confirmScriptGraph(2), Status: RunWaitingApproval,
+		ID: "r_conf", WorkflowID: "wf", Snapshot: confirmScriptGraph(), Status: RunWaitingApproval,
 		ProjectID: projectID, SessionID: "sess_conf", TotalNodes: 3,
 	}
 	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
@@ -673,63 +692,53 @@ func TestService_ConfirmNode_Paths(t *testing.T) {
 		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "script", Status: NodeWaitingApproval, SessionID: "node_a",
 	}))
 
-	_, err = ConfirmNode(run.ID, "b", "approve", "", nil)
+	_, err = ConfirmNode(run.ID, "b", "approve", "", "", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "node is not waiting for approval")
 
-	_, err = ConfirmNode(run.ID, "a", "explode", "", nil)
+	_, err = ConfirmNode(run.ID, "a", "explode", "", "", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unknown action")
 
-	_, err = ConfirmNode(run.ID, "a", "reject", "", nil)
+	_, err = ConfirmNode(run.ID, "a", "reject", "", "", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "reject requires a comment")
 
 	// 正常放行：节点成功、出边走通、下游脚本跑完。
-	got, err := ConfirmNode(run.ID, "a", "approve", "", nil)
+	got, err := ConfirmNode(run.ID, "a", "approve", "", "", nil)
 	require.NoError(t, err)
 	require.Equal(t, NodeSucceeded, got.State.NodeStatuses["a"])
 	done := waitRunSettled(t, run.ID)
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 
-	// 打回：返工计数 +1，人工意见进提示词，上游重新跑，再停在确认点。
+	// 打回：人工意见进提示词、目标与确认节点一起回到 pending。打回不再有返工
+	// 次数上限（以前有 maxReworks，用完后整条运行直接失败）。
 	reject := &Run{
-		ID: "r_rej", WorkflowID: "wf", Snapshot: confirmScriptGraph(2), Status: RunWaitingApproval,
+		ID: "r_rej", WorkflowID: "wf", Snapshot: confirmScriptGraph(), Status: RunWaitingApproval,
 		ProjectID: projectID, SessionID: "sess_rej", TotalNodes: 3,
 	}
 	reject.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
 	reject.State.Verdicts = map[string]bool{"es": true}
 	require.NoError(t, insertRun(reject))
-	got, err = ConfirmNode(reject.ID, "a", "reject", "改一下", nil)
+	got, err = ConfirmNode(reject.ID, "a", "reject", "改一下", "s", nil)
 	require.NoError(t, err)
-	require.Equal(t, 1, got.State.Reworks["s"])
 	require.Equal(t, "改一下", got.Manual["s"])
-	done = waitRunSettled(t, reject.ID)
-	require.Equal(t, RunWaitingApproval, done.Status, "重跑后又停在确认点")
-
-	// 预算用尽后放行 = 重置上游重跑一次，不消耗预算。
-	budget := &Run{
-		ID: "r_bud", WorkflowID: "wf", Snapshot: confirmScriptGraph(1), Status: RunWaitingApproval,
-		ProjectID: projectID, SessionID: "sess_bud", TotalNodes: 3,
-	}
-	budget.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
-	budget.State.Reworks = map[string]int{"s": 1}
-	budget.State.Verdicts = map[string]bool{"es": true}
-	require.NoError(t, insertRun(budget))
-	_, err = ConfirmNode(budget.ID, "a", "approve", "", nil)
-	require.NoError(t, err)
-	done = waitRunSettled(t, budget.ID)
-	require.Equal(t, RunWaitingApproval, done.Status)
-	require.Equal(t, 1, done.State.Reworks["s"])
+	require.Equal(t, NodePending, got.State.NodeStatuses["s"])
+	require.Equal(t, NodePending, got.State.NodeStatuses["a"])
+	// 打回不带目标 / 目标不是上游时被拒绝。
+	require.Error(t, func() error {
+		_, e := ConfirmNode(reject.ID, "a", "reject", "改一下", "", nil)
+		return e
+	}())
 
 	// 中止：直接取消。
 	abort := &Run{
-		ID: "r_abort", WorkflowID: "wf", Snapshot: confirmScriptGraph(2), Status: RunWaitingApproval,
+		ID: "r_abort", WorkflowID: "wf", Snapshot: confirmScriptGraph(), Status: RunWaitingApproval,
 		ProjectID: projectID, SessionID: "sess_abort", TotalNodes: 3,
 	}
 	abort.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
 	require.NoError(t, insertRun(abort))
-	_, err = ConfirmNode(abort.ID, "a", "abort", "", nil)
+	_, err = ConfirmNode(abort.ID, "a", "abort", "", "", nil)
 	require.NoError(t, err)
 	got, _ = getRun(abort.ID)
 	require.Equal(t, RunCancelled, got.Status)
@@ -739,19 +748,19 @@ func TestService_HelperFunctions(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
 
-	g := confirmScriptGraph(2)
-	require.Equal(t, "s", targetOf(g, "a"))
-	require.Equal(t, "", targetOf(g, "missing"))
-	require.Equal(t, 2, maxReworksFor(g, "a"))
-	require.Equal(t, DefaultMaxReworks, maxReworksFor(g, "missing"))
+	g := confirmScriptGraph()
+	require.NoError(t, validateRejectTarget(g, "a", "s"))
+	require.Error(t, validateRejectTarget(g, "a", "ghost"))
 	require.Equal(t, "a", nodeByName(g, "a"))
 	// 没名字的节点回退到 id。
 	noName := Graph{Version: 1, Nodes: []Node{{ID: "x", Type: NodeTypeScript}}}
 	require.Equal(t, "x", nodeByName(noName, "x"))
 	require.Nil(t, nodeByID(noName, "missing"))
 
-	require.False(t, budgetExhausted(&Run{Snapshot: noName}, "x"))
-	require.Error(t, applyReject(&Run{Snapshot: noName, SessionID: "s"}, "x", "理由"))
+	// 打回一个不存在的目标：只动账本（不 panic），状态里没有目标节点。
+	badRun := &Run{Snapshot: noName, SessionID: "s"}
+	applyReject(badRun, "x", "x", "理由")
+	require.Equal(t, NodePending, badRun.State.NodeStatuses["x"])
 
 	// modelAvailableForAgent：模型列表命中 / 未命中。
 	agent := &model.Agent{ID: "ag", Backend: "claude", Models: []model.AgentModel{{ID: "m1"}}}
@@ -910,7 +919,7 @@ func TestService_ExecuteRun_PauseCancelAndWaiting(t *testing.T) {
 	require.Equal(t, NodeFailed, row.Status)
 
 	// 等待态：脚本节点确认点 → executeRun 落 waiting_approval 并写结束说明。
-	wf := &Workflow{ID: "wf_confirm", ProjectID: projectID, Name: "确认流", Graph: confirmScriptGraph(2)}
+	wf := &Workflow{ID: "wf_confirm", ProjectID: projectID, Name: "确认流", Graph: confirmAllScriptGraph()}
 	require.NoError(t, insertWorkflow(wf))
 	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: wf.ID})
 	require.NoError(t, err)
