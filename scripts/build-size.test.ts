@@ -283,6 +283,14 @@ describe('Build output verification (Issue #328)', () => {
             //     package-lock.json untouched; growth is the eagerly bundled
             //     i18n pair plus entry-chunk source. Budget raised to measured
             //     + the same ~40KB headroom.
+            //   - 2026-12-23 re-measured at 4,571,177 (+74,615 over the 12-22
+            //     number): the workflow branch merged into main right before
+            //     the 12-22 measurement (workflow panel registration, workflow
+            //     i18n strings, shared header/icon contract fixes). Preload set
+            //     unchanged (same 9 files) and web/package.json +
+            //     package-lock.json untouched; growth is entry-chunk source plus
+            //     the eagerly bundled zh/en i18n pair. Budget raised to measured
+            //     + the same ~40KB headroom.
             //
             //   - 2026-12-23 re-measured at 4,600,902 (+104,340 over the 12-22
             //     number): the local main backlog since then (workflow canvas

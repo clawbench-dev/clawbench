@@ -43,7 +43,7 @@ func TestGetSessionFullInfo_ReadsEveryField(t *testing.T) {
 	assert.Equal(t, "周报", info.Title)
 	assert.Equal(t, "agent-1", info.AgentID)
 	assert.Equal(t, "m1", info.Model)
-	assert.Equal(t, "/proj/a", info.ProjectPath)
+	assert.Equal(t, NormalizeProjectPath("/proj/a"), info.ProjectPath)
 	assert.Equal(t, "chat", info.SessionType)
 }
 
@@ -58,7 +58,7 @@ func TestGetSessionFullInfo_ArchivedIsHiddenButAnySeesIt(t *testing.T) {
 	info := GetSessionFullInfoAny("s-arch")
 	require.NotNil(t, info)
 	assert.Equal(t, "claude", info.Backend)
-	assert.Equal(t, "/proj/b", info.ProjectPath, "the Any variant still resolves the owning project")
+	assert.Equal(t, NormalizeProjectPath("/proj/b"), info.ProjectPath, "the Any variant still resolves the owning project")
 }
 
 func TestGetSessionFullInfo_MissingIsNil(t *testing.T) {
@@ -83,17 +83,17 @@ func TestGetSessionProjectPath_ArchivedVariants(t *testing.T) {
 	seedSession(t, "s1", "claude", "T", "/proj/a", false, "")
 	seedSession(t, "s-arch", "claude", "T", "/proj/a", true, "")
 
-	assert.Equal(t, "/proj/a", GetSessionProjectPath("s1"))
+	assert.Equal(t, NormalizeProjectPath("/proj/a"), GetSessionProjectPath("s1"))
 	assert.Equal(t, "", GetSessionProjectPath("s-arch"))
 
-	assert.Equal(t, "/proj/a", GetSessionProjectPathIncludeArchived("s-arch"))
+	assert.Equal(t, NormalizeProjectPath("/proj/a"), GetSessionProjectPathIncludeArchived("s-arch"))
 	assert.Equal(t, "", GetSessionProjectPathIncludeArchived("nope"))
 
 	// The Any variant also reports whether the row exists at all — the
 	// distinction ownership checks rely on.
 	p, ok := GetSessionProjectPathAny("s-arch")
 	assert.True(t, ok)
-	assert.Equal(t, "/proj/a", p)
+	assert.Equal(t, NormalizeProjectPath("/proj/a"), p)
 	_, ok = GetSessionProjectPathAny("nope")
 	assert.False(t, ok)
 }

@@ -182,3 +182,47 @@ describe('browser deeplink (port mapping → open in browser tab)', () => {
     expect(takeBrowserRequest()).toBeNull()
   })
 })
+
+describe('browser entry onClick on Android opens the native page', () => {
+  type AndroidNative = NativeShape & { openBrowserPage?: () => unknown }
+
+  afterEach(() => {
+    setNative(undefined)
+    vi.clearAllMocks()
+  })
+
+  it('calls openBrowserPage on Android instead of switching tabs', async () => {
+    const openBrowserPage = vi.fn(() => Promise.resolve())
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {}, openBrowserPage } as AndroidNative)
+    const plugin = await browserPlugin()
+    plugin.onClick?.()
+    expect(openBrowserPage).toHaveBeenCalledTimes(1)
+  })
+
+  it('does nothing on desktop', async () => {
+    const openBrowserPage = vi.fn()
+    setNative({ isDesktopApp: () => true, openBrowserPage } as AndroidNative)
+    const plugin = await browserPlugin()
+    plugin.onClick?.()
+    expect(openBrowserPage).not.toHaveBeenCalled()
+  })
+
+  it('ignores old shells without openBrowserPage', async () => {
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {} })
+    const plugin = await browserPlugin()
+    expect(() => plugin.onClick?.()).not.toThrow()
+  })
+
+  it('swallows a rejecting or throwing openBrowserPage', async () => {
+    const rejecting = vi.fn(() => Promise.reject(new Error('nope')))
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {}, openBrowserPage: rejecting } as AndroidNative)
+    const plugin = await browserPlugin()
+    plugin.onClick?.()
+    await Promise.resolve()
+    expect(rejecting).toHaveBeenCalled()
+
+    const throwing = vi.fn(() => { throw new Error('sync boom') })
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {}, openBrowserPage: throwing } as AndroidNative)
+    expect(() => plugin.onClick?.()).not.toThrow()
+  })
+})

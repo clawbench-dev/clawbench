@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -378,7 +379,16 @@ func originalModelProviderFromBackup(path string) (value string, had bool, ok bo
 
 func unquoteTomlString(v string) string {
 	if len(v) >= 2 {
-		if (v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'') {
+		if v[0] == '"' && v[len(v)-1] == '"' {
+			// Basic strings escape backslashes and quotes; on Windows a path
+			// written by tomlString contains `\\`, so a plain trim would not
+			// match the path we wrote when restoring the key.
+			if s, err := strconv.Unquote(v); err == nil {
+				return s
+			}
+			return v[1 : len(v)-1]
+		}
+		if v[0] == '\'' && v[len(v)-1] == '\'' {
 			return v[1 : len(v)-1]
 		}
 	}

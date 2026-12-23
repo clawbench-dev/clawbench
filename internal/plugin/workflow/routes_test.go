@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -64,7 +65,7 @@ func newReq(t *testing.T, method, target, projectPath string, body any) *http.Re
 		r = httptest.NewRequest(method, target, http.NoBody)
 	}
 	if projectPath != "" {
-		r.AddCookie(&http.Cookie{Name: model.ScopedCookieName("clawbench_project"), Value: projectPath})
+		r.AddCookie(&http.Cookie{Name: model.ScopedCookieName("clawbench_project"), Value: url.QueryEscape(projectPath)})
 	}
 	return r
 }

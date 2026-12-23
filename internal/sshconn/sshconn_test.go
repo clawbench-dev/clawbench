@@ -278,6 +278,7 @@ func TestValidateIdentityFileBoundedToSSHDir(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	ok := []string{
 		"",
@@ -311,6 +312,7 @@ func TestValidateIdentityFileRejectsSymlinkOutOfSSHDir(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	outside := filepath.Join(home, "real_key")
 	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
@@ -322,5 +324,27 @@ func TestValidateIdentityFileRejectsSymlinkOutOfSSHDir(t *testing.T) {
 	}
 	if err := ValidateIdentityFile(link); err == nil {
 		t.Errorf("a symlink pointing outside ~/.ssh must be rejected")
+	}
+}
+
+// A symlinked home root (macOS t.TempDir(): /var → /private/var) must not
+// make a not-yet-existing key under ~/.ssh look like it escapes the directory.
+func TestValidateIdentityFileSymlinkedHomeRoot(t *testing.T) {
+	realHome := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(realHome, ".ssh"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	linkHome := filepath.Join(t.TempDir(), "home-link")
+	if err := os.Symlink(realHome, linkHome); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	t.Setenv("HOME", linkHome)
+	t.Setenv("USERPROFILE", linkHome)
+
+	if err := ValidateIdentityFile(filepath.Join(linkHome, ".ssh", "id_ed25519")); err != nil {
+		t.Errorf("ValidateIdentityFile under symlinked home = %v, want nil", err)
+	}
+	if err := ValidateIdentityFile(filepath.Join(linkHome, ".ssh", "..", "secret")); err == nil {
+		t.Errorf("ValidateIdentityFile escaping ~/.ssh through symlinked home = nil, want error")
 	}
 }

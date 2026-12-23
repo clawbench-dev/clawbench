@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -283,7 +284,9 @@ func TestServeRAGSessionExport_WritesTranscriptFile(t *testing.T) {
 
 	info, err := os.Stat(wantPath)
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "导出文件不该对其他用户可读")
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "导出文件不该对其他用户可读")
+	}
 }
 
 func TestServeRAGSessionExport_ArchivedSessionStillExports(t *testing.T) {

@@ -303,6 +303,14 @@
     --opacity-soft: 0.7;      /* lightly dimmed: inactive tabs, badges */
     --opacity-hover: 0.9;     /* transient feedback on hover / press */
 
+    /* ── Semantic aliases for the status palette. The per-theme blocks below
+       define `--color-red` / `--color-yellow` / `--text-muted`; components
+       written against the semantic names read these aliases so they follow
+       every theme instead of falling back to a hard-coded hex. ── */
+    --color-danger: var(--color-red);
+    --color-warning: var(--color-yellow);
+    --border-strong: var(--text-muted);
+
     /* ── Diff row tints. Every diff surface in the app (git history, the
        markdown/code diff drawer, chat tool-call edits, the CodeMirror
        changed-line overlay) draws its added/deleted/modified rows from these
