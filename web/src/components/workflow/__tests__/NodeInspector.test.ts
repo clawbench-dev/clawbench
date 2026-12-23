@@ -38,6 +38,19 @@ vi.mock('@/composables/useAgentSkills', () => ({
     toggle: vi.fn(),
   }),
 }))
+vi.mock('@/composables/useAgentKb', () => ({
+  useAgentKb: () => ({
+    rows: ref([]),
+    projectPath: ref(''),
+    loaded: ref(true),
+    loading: ref(false),
+    saving: ref(false),
+    error: ref(''),
+    selectedCount: ref(0),
+    toggle: vi.fn(),
+    bulk: vi.fn(),
+  }),
+}))
 
 function mountInspector() {
   const node = {
@@ -66,6 +79,7 @@ function mountInspector() {
       stubs: {
         AgentMCPDrawer: true,
         AgentSkillsDrawer: true,
+        AgentKBDrawer: true,
         AgentIcon: { template: '<span class="agent-icon-stub" />' },
       },
     },
@@ -98,5 +112,14 @@ describe('NodeInspector', () => {
     expect(html).toContain('workflow.node.thinkingEffort')
     expect(html).toContain('workflow.node.mode')
     expect(html).toContain('workflow.node.capabilities')
+  })
+
+  it('shows the knowledge-base capability row next to MCP and skills', () => {
+    const wrapper = mountInspector()
+    const rows = wrapper.findAll('.wf-cap-row')
+    // MCP / 技能 / 知识库 三行，知识库那行复用设置页的抽屉。
+    expect(rows.length).toBe(3)
+    expect(rows[2].text()).toContain('settings.items.kbAgentSection')
+    expect(rows[2].text()).toContain('settings.items.kbAgentCount')
   })
 })
