@@ -33,7 +33,7 @@ describe('workflow edge selection highlight', () => {
 
   it('keeps error colour and failure dashes untouched', () => {
     expect(edgeSfc).toMatch(/hasError\.value\s*\?\s*'var\(--color-danger, #d33\)'/)
-    expect(edgeSfc).toMatch(/strokeDasharray: props\.data\?\.when === 'failure' \? '5 4' : undefined/)
+    expect(edgeSfc).toMatch(/props\.data\?\.when === 'failure' \|\| isBackEdge\.value \? '5 4' : undefined/)
   })
 
   it('highlights the edge label as well when selected', () => {

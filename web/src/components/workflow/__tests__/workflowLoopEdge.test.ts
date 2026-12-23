@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { LOOP_LANE_GAP, LOOP_MARGIN, arrowPoints, loopPath, roundedPolyline } from '../edgePath'
-import { SELF_LOOP_CONDITION_HANDLE, isBackEdgeFromEdges } from '../graphAdapter'
+import { SELF_LOOP_CONDITION_HANDLE, isBackEdgeToDraw, isLoopEdge } from '../graphAdapter'
 
 /**
  * 回边走线（jsdom 没有布局，几何用纯函数测、组件接线按源码钉）。
@@ -145,29 +145,41 @@ describe('edge arrow head', () => {
 })
 
 describe('back-edge classification feeding the router', () => {
-  // 画布用的是「近似」判据：目标是源的上游祖先就算回边（与 EdgeInspector 决定
-  // 要不要显示「循环上限」用同一套，见 graphAdapter.ancestorsOf）。比引擎的
-  // 精确定义（删掉这条边后目标还能走回源）更宽，环里的每条边都会被画成绕行。
-  it('marks a self-loop and any edge pointing back at an ancestor', () => {
-    const edges = [
+  const chain = [
+    { from: 'a', to: 'b' },
+    { from: 'b', to: 'c' },
+  ]
+
+  it('marks a self-loop and the closing edge of a cycle', () => {
+    const cyc = [
       { from: 'a', to: 'b' },
       { from: 'b', to: 'c' },
       { from: 'c', to: 'a' },
     ]
-    expect(isBackEdgeFromEdges(edges, 'c', 'a')).toBe(true)
-    expect(isBackEdgeFromEdges(edges, 'b', 'b')).toBe(true)
+    // 图上判据是松的（和服务端一致）：环里三条边都算。
+    expect(isLoopEdge(cyc, 'c', 'a')).toBe(true)
+    expect(isLoopEdge(cyc, 'a', 'b')).toBe(true)
+    expect(isLoopEdge([{ from: 'b', to: 'b' }], 'b', 'b')).toBe(true)
   })
 
   it('treats a plain chain as forward-only', () => {
-    const edges = [
+    expect(isLoopEdge(chain, 'a', 'b')).toBe(false)
+    expect(isLoopEdge(chain, 'b', 'c')).toBe(false)
+  })
+
+  it('only draws the upward edge of a two-way pair as the loop edge', () => {
+    const pair = [
       { from: 'a', to: 'b' },
-      { from: 'b', to: 'c' },
+      { from: 'b', to: 'a' },
     ]
-    expect(isBackEdgeFromEdges(edges, 'a', 'b')).toBe(false)
-    expect(isBackEdgeFromEdges(edges, 'a', 'c')).toBe(false)
-    expect(isBackEdgeFromEdges(edges, 'b', 'c')).toBe(false)
-    // 反过来指回上游（无环图上的回指）算回边。
-    expect(isBackEdgeFromEdges(edges, 'c', 'b')).toBe(true)
+    // 图上两条都算回边（与服务端判据一致），但画布只把往回的那条绕行。
+    expect(isLoopEdge(pair, 'a', 'b')).toBe(true)
+    expect(isLoopEdge(pair, 'b', 'a')).toBe(true)
+    const pos = { fromX: 100, fromY: 200, toX: 400, toY: 100 }
+    // a→b：目标在右（下游）→ 普通线。
+    expect(isBackEdgeToDraw(pair, { from: 'a', to: 'b' }, pos)).toBe(false)
+    // b→a：目标在左（上游）→ 回边走绕行。
+    expect(isBackEdgeToDraw(pair, { from: 'b', to: 'a' }, { fromX: 400, fromY: 100, toX: 100, toY: 200 })).toBe(true)
   })
 })
 
@@ -185,9 +197,11 @@ describe('canvas wiring for loop edges', () => {
     expect(edgeSfc).toMatch(/const laneIndex = computed\(\(\) => \{/)
   })
 
-  it('colours back edges apart from ordinary ones and keeps label in sync', () => {
-    expect(edgeSfc).toMatch(/is-loop': isBackEdge/)
-    expect(edgeSfc).toMatch(/isBackEdge\.value\s*\?\s*'var\(--color-orange/)
+  it('keeps back edges in the same colour and dashes them instead', () => {
+    // 回边不再用橙色：同一条颜色（未走时灰、走过/选中主题色），靠虚线 + 绕行辨认。
+    expect(edgeSfc).not.toContain('--color-orange')
+    expect(edgeSfc).not.toMatch(/'is-loop'/)
+    expect(edgeSfc).toMatch(/props\.data\?\.when === 'failure' \|\| isBackEdge\.value \? '5 4' : undefined/)
     expect(edgeSfc).toContain('const labelX = computed(() => pathInfo.value.labelX)')
   })
 
