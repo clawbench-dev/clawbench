@@ -15,7 +15,10 @@
           <option value="forward">{{ t('proxy.formDirectionForward') }}</option>
           <option value="reverse">{{ t('proxy.formDirectionReverse') }}</option>
         </select>
-        <div class="map-hint">{{ form.direction === 'reverse' ? t('proxy.formDirectionReverseTip') : t('proxy.formDirectionForwardTip') }}</div>
+        <div class="map-info-banner" data-role="direction-banner" role="note">
+          <Info :size="14" class="map-info-banner-icon" aria-hidden="true" />
+          <span>{{ form.direction === 'reverse' ? t('proxy.formDirectionReverseTip') : t('proxy.formDirectionForwardTip') }}</span>
+        </div>
       </div>
 
       <!-- 2. Peer (reverse only) -->
@@ -25,7 +28,10 @@
           <option value="local">{{ t('proxy.formPeerLocal') }}</option>
           <option value="bridge">{{ t('proxy.formPeerBridge') }}</option>
         </select>
-        <div class="map-hint">{{ t('proxy.formPeerTip') }}</div>
+        <div class="map-info-banner" data-role="peer-banner" role="note">
+          <Info :size="14" class="map-info-banner-icon" aria-hidden="true" />
+          <span>{{ t('proxy.formPeerTip') }}</span>
+        </div>
       </div>
 
       <!-- 3. Which bridge -->
@@ -191,7 +197,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
-import { AlertTriangle, Server } from 'lucide-vue-next'
+import { AlertTriangle, Info, Server } from 'lucide-vue-next'
 
 const { t } = useI18n()
 
@@ -486,6 +492,27 @@ function handleClose() {
   font-size: var(--font-size-2xs);
   color: var(--text-muted, #999);
   line-height: 1.45;
+}
+
+/* Neutral information banner under a select: says what the chosen option
+   means. Same icon + text shape as the serial warning right below it, in a
+   calm tint so it reads as explanation rather than a problem. */
+.map-info-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary, #f5f5f5);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary, #666);
+  line-height: 1.5;
+}
+
+.map-info-banner-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent-color, #0066cc);
 }
 
 .map-form-error {

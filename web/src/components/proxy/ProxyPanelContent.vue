@@ -143,63 +143,12 @@
           </div>
         </div>
 
-        <!-- Three independent tabs: server (default) / bridges / mappings -->
+        <!-- Four independent tabs: mappings (default) / server / clients
+             (auto-registered native clients) / bridges (standalone bridges
+             paired with a code) -->
 
-        <!-- ═══ Tab 1: server ═══ -->
-        <div v-if="activeTab === 'server'" class="proxy-pane" data-pane="server">
-          <ProxyServerCard
-            :ports-scan="serverPortsScan"
-            :lan-scan="serverLanScan"
-            :mappings="ports"
-            @scan-ports="scanServerPorts"
-            @scan-lan="scanServerLan"
-            @view-ports="openServerPortsResult"
-            @view-lan="openServerLanResult"
-          />
-        </div>
-
-        <!-- ═══ Tab 2: bridges ═══ -->
-        <div v-else-if="activeTab === 'bridges'" class="proxy-pane" data-pane="bridges">
-          <!-- No intro paragraphs above the list: the bridge card, the add
-               button and the empty state already say what they do. -->
-          <div v-if="bridgesLoading && bridges.length === 0" class="proxy-skeleton">
-            <PanelSkeleton variant="list" :rows="3" :meta="true" :label="t('common.loading')" />
-          </div>
-          <div v-else-if="bridges.length > 0" class="proxy-bridge-list">
-            <ProxyBridgeCard
-              v-for="b in bridges"
-              :key="b.id"
-              :bridge="b"
-              :expanded="!collapsedBridges.has(b.id)"
-              :scan="bridgeScans[b.id] || null"
-              :ports-scan="bridgePortScans[b.id] || null"
-              :mappings="ports"
-              @toggle="toggleBridge"
-              @scan="scanBridge"
-              @scan-ports="scanBridgePorts"
-              @view-result="openBridgeResult"
-              @view-ports-result="openBridgePortsResult"
-              @reconnect="handleReconnectBridge"
-              @revoke="handleRevokeBridge"
-            />
-          </div>
-          <EmptyState
-            v-else
-            :icon="PortForwardIcon"
-            :title="t('proxy.bridgeEmpty')"
-            :desc="t('proxy.bridgesAutoHint')"
-          >
-            <template #action>
-              <button class="fbtn fbtn-primary" data-action="bridge-empty-add" @click="openPairModal">
-                <Plus :size="14" />
-                <span>{{ t('proxy.addBridge') }}</span>
-              </button>
-            </template>
-          </EmptyState>
-        </div>
-
-        <!-- ═══ Tab 3: mappings ═══ -->
-        <div v-else class="proxy-pane" data-pane="maps">
+        <!-- ═══ Tab 1: mappings ═══ -->
+        <div v-if="activeTab === 'maps'" class="proxy-pane" data-pane="maps">
           <div class="proxy-hint">{{ t('proxy.mapsHint') }}</div>
 
           <div v-if="loading" class="proxy-skeleton">
@@ -240,11 +189,88 @@
             :icon="PortForwardIcon"
             :title="t('proxy.noPorts')"
             :desc="t('proxy.emptyHint')"
+          />
+        </div>
+
+        <!-- ═══ Tab 2: server ═══ -->
+        <div v-else-if="activeTab === 'server'" class="proxy-pane" data-pane="server">
+          <ProxyServerCard
+            :ports-scan="serverPortsScan"
+            :lan-scan="serverLanScan"
+            :mappings="ports"
+            @scan-ports="scanServerPorts"
+            @scan-lan="scanServerLan"
+            @view-ports="openServerPortsResult"
+            @view-lan="openServerLanResult"
+          />
+        </div>
+
+        <!-- ═══ Tab 3: clients (native, auto-registered) ═══ -->
+        <div v-else-if="activeTab === 'clients'" class="proxy-pane" data-pane="clients">
+          <div v-if="bridgesLoading && clients.length === 0" class="proxy-skeleton">
+            <PanelSkeleton variant="list" :rows="3" :meta="true" :label="t('common.loading')" />
+          </div>
+          <div v-else-if="clients.length > 0" class="proxy-bridge-list">
+            <ProxyBridgeCard
+              v-for="b in clients"
+              :key="b.id"
+              :bridge="b"
+              :expanded="!collapsedBridges.has(b.id)"
+              :scan="bridgeScans[b.id] || null"
+              :ports-scan="bridgePortScans[b.id] || null"
+              :mappings="ports"
+              @toggle="toggleBridge"
+              @scan="scanBridge"
+              @scan-ports="scanBridgePorts"
+              @view-result="openBridgeResult"
+              @view-ports-result="openBridgePortsResult"
+              @reconnect="handleReconnectBridge"
+              @revoke="handleRevokeBridge"
+            />
+          </div>
+          <EmptyState
+            v-else
+            :icon="PortForwardIcon"
+            :title="t('proxy.clientsEmpty')"
+            :desc="t('proxy.clientsAutoHint')"
+          />
+        </div>
+
+        <!-- ═══ Tab 4: bridges (standalone, paired) ═══ -->
+        <div v-else class="proxy-pane" data-pane="bridges">
+          <!-- No intro paragraphs above the list: the bridge card, the add
+               button and the empty state already say what they do. -->
+          <div v-if="bridgesLoading && connectors.length === 0" class="proxy-skeleton">
+            <PanelSkeleton variant="list" :rows="3" :meta="true" :label="t('common.loading')" />
+          </div>
+          <div v-else-if="connectors.length > 0" class="proxy-bridge-list">
+            <ProxyBridgeCard
+              v-for="b in connectors"
+              :key="b.id"
+              :bridge="b"
+              :expanded="!collapsedBridges.has(b.id)"
+              :scan="bridgeScans[b.id] || null"
+              :ports-scan="bridgePortScans[b.id] || null"
+              :mappings="ports"
+              @toggle="toggleBridge"
+              @scan="scanBridge"
+              @scan-ports="scanBridgePorts"
+              @view-result="openBridgeResult"
+              @view-ports-result="openBridgePortsResult"
+              @reconnect="handleReconnectBridge"
+              @revoke="handleRevokeBridge"
+            />
+          </div>
+          <EmptyState
+            v-else
+            :icon="PortForwardIcon"
+            :title="t('proxy.bridgeEmpty')"
+            :desc="t('proxy.bridgesAutoHint')"
           >
             <template #action>
-              <button class="fbtn fbtn-primary" data-action="proxy-empty-add" @click="openAddForm">
+              <button class="fbtn fbtn-primary" data-action="bridge-empty-add" @click="openPairModal">
                 <Plus :size="14" />
-                <span>{{ t('proxy.addMapping') }}</span>
+                <span>{{ t('proxy.addBridge') }}</span>
               </button>
             </template>
           </EmptyState>
@@ -253,18 +279,10 @@
 
       <!-- Fixed bottom action bar, the same recipe the task pages use
            (.form-footer): one row of pills pinned under the scroll area.
-           Bridges tab: download page + add bridge; mappings tab: clear all +
-           add mapping. Same slots, so the primary action sits bottom-right on
-           both tabs. -->
-      <div v-if="activeTab === 'bridges'" class="proxy-footer">
-        <button type="button" class="fbtn" data-action="bridge-download" @click="openBridgeDownloadPage">
-          {{ t('proxy.bridgeDownloadPage') }}
-        </button>
-        <button type="button" class="fbtn fbtn-primary" data-action="bridge-add" @click="openPairModal">
-          {{ t('proxy.addBridge') }}
-        </button>
-      </div>
-      <div v-else-if="activeTab === 'maps'" class="proxy-footer">
+           Mappings tab: clear all + add mapping; bridges tab: download page +
+           add bridge (clients are auto-registered, so that tab has no bar).
+           Same slots, so the primary action sits bottom-right on both. -->
+      <div v-if="activeTab === 'maps'" class="proxy-footer">
         <button
           type="button"
           class="fbtn fbtn-danger"
@@ -274,6 +292,14 @@
         >{{ t('proxy.clearAll') }}</button>
         <button type="button" class="fbtn fbtn-primary" data-action="maps-add" @click="openAddForm">
           {{ t('proxy.addMapping') }}
+        </button>
+      </div>
+      <div v-else-if="activeTab === 'bridges'" class="proxy-footer">
+        <button type="button" class="fbtn" data-action="bridge-download" @click="openBridgeDownloadPage">
+          {{ t('proxy.bridgeDownloadPage') }}
+        </button>
+        <button type="button" class="fbtn fbtn-primary" data-action="bridge-add" @click="openPairModal">
+          {{ t('proxy.addBridge') }}
         </button>
       </div>
 
@@ -426,16 +452,23 @@ const installContext = computed(() => sshInstallHint({
 }))
 
 // ── Tabs ──────────────────────────────────────────────────────────────────
-const activeTab = ref('server')
+const activeTab = ref('maps')
 const tabItems = computed(() => [
-  { key: 'server', label: t('proxy.tabServer'), icon: ServerIcon },
-  { key: 'bridges', label: t('proxy.tabBridges'), icon: NetworkIcon, count: bridges.value.length },
   { key: 'maps', label: t('proxy.tabMaps'), icon: LinkIcon, count: ports.value.length },
+  { key: 'server', label: t('proxy.tabServer'), icon: ServerIcon },
+  { key: 'clients', label: t('proxy.tabClients'), icon: Smartphone, count: clients.value.length },
+  { key: 'bridges', label: t('proxy.tabBridges'), icon: NetworkIcon, count: connectors.value.length },
 ])
 
 // ── Bridges (GET /api/connections/devices) ────────────────────────────────
 const bridges = ref([])
 const bridgesLoading = ref(false)
+
+// Native clients register themselves from their login session; standalone
+// bridges are paired with a one-time code. Same wire shape, two tabs: split on
+// `kind` so each list only shows the devices the user acts on there.
+const clients = computed(() => bridges.value.filter(b => b.kind !== 'connector'))
+const connectors = computed(() => bridges.value.filter(b => b.kind === 'connector'))
 
 // Cards are expanded by default (they are short); only the ones the user
 // folded away are remembered, so a fresh list shows everything.
@@ -1345,15 +1378,9 @@ onMounted(() => {
   line-height: 1.5;
 }
 
-.proxy-action-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-/* Fixed bottom bar for the bridges tab — same recipe as the task form footer:
-   one nowrap row of pills that scrolls horizontally instead of wrapping. */
+/* Fixed bottom bar for the bridges + mappings tabs — same recipe as the task
+   form footer: one nowrap row of pills that scrolls horizontally instead of
+   wrapping. */
 .proxy-footer {
   display: flex;
   flex-wrap: nowrap;

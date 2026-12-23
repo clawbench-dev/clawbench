@@ -7,15 +7,17 @@ import zh from '@/i18n/locales/zh'
 /**
  * Port mapping panel — the "Server / Bridges / Mappings" page.
  *
- * The panel owns three tabs: server (one always-on card that scans the server
- * host's ports via GET /api/proxy/detect and the server's own subnet via
- * POST /api/proxy/lan-scan {where:'server'}), bridges (from
- * GET /api/connections/devices, with per-bridge LAN scans) and mappings (from
- * the usePortForward composable). These tests pin the contract the design fixes:
- *   - the tab bar is always present and lands on server;
+ * The panel owns four tabs: mappings (from the usePortForward composable,
+ * default), server (one always-on card that scans the server host's ports via
+ * GET /api/proxy/detect and the server's own subnet via
+ * POST /api/proxy/lan-scan {where:'server'}), clients (native entries from
+ * GET /api/connections/devices) and bridges (standalone connector entries from
+ * the same endpoint, with per-bridge LAN scans). These tests pin the contract:
+ *   - the tab bar is always present and lands on mappings;
  *   - the server card expands to two side-by-side scan buttons, and the
  *     mappings tab has no scan entry any more;
- *   - bridge cards expand and only standalone (connector) bridges can be revoked;
+ *   - clients and bridges are two separate tabs split on `kind`, bridge cards
+ *     expand and only standalone (connector) bridges can be revoked;
  *   - the scan drawer groups by device, shows mapped chips disabled and prefills
  *     the add-mapping form on a click;
  *   - the add/edit form submits targetKind/deviceId/serial per mapping kind;
@@ -198,6 +200,11 @@ function mountPanel() {
   })
 }
 
+async function openClientsTab(wrapper: ReturnType<typeof mountPanel>) {
+  await wrapper.find('[data-tab="clients"]').trigger('click')
+  await flushPromises()
+}
+
 async function openBridgesTab(wrapper: ReturnType<typeof mountPanel>) {
   await wrapper.find('[data-tab="bridges"]').trigger('click')
   await flushPromises()
@@ -205,6 +212,11 @@ async function openBridgesTab(wrapper: ReturnType<typeof mountPanel>) {
 
 async function openMapsTab(wrapper: ReturnType<typeof mountPanel>) {
   await wrapper.find('[data-tab="maps"]').trigger('click')
+  await flushPromises()
+}
+
+async function openServerTab(wrapper: ReturnType<typeof mountPanel>) {
+  await wrapper.find('[data-tab="server"]').trigger('click')
   await flushPromises()
 }
 
@@ -243,17 +255,21 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
   })
 
   // ── Tabs ────────────────────────────────────────────────────────────────
-  it('shows the three tabs with counts and lands on server by default', async () => {
+  it('shows the four tabs with counts and lands on mappings by default', async () => {
     state.ports.value = [forwardMapping, bridgeMapping]
     const w = mountPanel()
     await flushPromises()
 
-    expect(w.find('[data-tab="server"]').classes()).toContain('active')
-    expect(w.find('[data-tab="bridges"]').text()).toContain('2')
+    expect(w.find('[data-tab="maps"]').classes()).toContain('active')
     expect(w.find('[data-tab="maps"]').text()).toContain('2')
-    expect(w.find('[data-pane="server"]').exists()).toBe(true)
+    expect(w.find('[data-tab="clients"]').text()).toContain('1')
+    expect(w.find('[data-tab="bridges"]').text()).toContain('1')
+    const tabs = w.findAll('.panel-tab').map(t => t.attributes('data-tab'))
+    expect(tabs).toEqual(['maps', 'server', 'clients', 'bridges'])
+    expect(w.find('[data-pane="maps"]').exists()).toBe(true)
+    expect(w.find('[data-pane="server"]').exists()).toBe(false)
+    expect(w.find('[data-pane="clients"]').exists()).toBe(false)
     expect(w.find('[data-pane="bridges"]').exists()).toBe(false)
-    expect(w.find('[data-pane="maps"]').exists()).toBe(false)
   })
 
   it('switches to the mappings tab', async () => {
@@ -269,6 +285,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
   it('keeps the server card always open (no collapse) with its capabilities and two scan buttons', async () => {
     const w = mountPanel()
     await flushPromises()
+    await openServerTab(w)
     expect(w.find('.srv-body').exists()).toBe(true)
     // No collapse affordance at all: the card header is not a button and has no chevron.
     expect(w.find('[data-action="server-toggle"]').exists()).toBe(false)
@@ -294,6 +311,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openServerTab(w)
     await w.find('[data-action="server-scan-ports"]').trigger('click')
     await flushPromises()
     expect(apiGet).toHaveBeenCalledWith('/api/proxy/detect', expect.anything())
@@ -315,6 +333,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openServerTab(w)
     await w.find('[data-action="server-scan-lan"]').trigger('click')
     await flushPromises()
     // Nothing is probed until the user picks an interface.
@@ -350,6 +369,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openServerTab(w)
     await w.find('[data-action="server-scan-lan"]').trigger('click')
     await flushPromises()
     const all = w.find('[data-action="iface-pick-all"]')
@@ -367,6 +387,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openServerTab(w)
     await w.find('[data-action="server-scan-lan"]').trigger('click')
     await flushPromises()
     expect(w.find('[data-role="iface-empty"]').exists()).toBe(true)
@@ -378,6 +399,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     state.ports.value = [forwardMapping, bridgeMapping]
     const w = mountPanel()
     await flushPromises()
+    await openServerTab(w)
     const used = w.find('.srv-used')
     expect(used.exists()).toBe(true)
     expect(used.text()).toContain('5173')
@@ -387,6 +409,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     state.ports.value = [bridgeMapping]
     const w2 = mountPanel()
     await flushPromises()
+    await openServerTab(w2)
     expect(w2.find('.srv-used').exists()).toBe(false)
   })
 
@@ -399,35 +422,52 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
   })
 
   // ── Bridges ─────────────────────────────────────────────────────────────
-  it('loads bridges from /api/connections/devices and labels kind/online', async () => {
+  it('loads devices from /api/connections/devices and splits them into clients and bridges tabs', async () => {
     const w = mountPanel()
     await flushPromises()
-    await openBridgesTab(w)
     expect(apiGet).toHaveBeenCalledWith('/api/connections/devices')
-    const cards = w.findAll('.bridge-card')
-    expect(cards).toHaveLength(2)
-    const text = cards[0].text()
-    expect(text).toContain('办公室开发机')
-    expect(text).toContain('桥接器')
-    expect(cards[1].text()).toContain('Clawbench 客户端')
+
+    // Bridges tab: only the standalone connector.
+    await openBridgesTab(w)
+    const bridgeCards = w.findAll('.bridge-card')
+    expect(bridgeCards).toHaveLength(1)
+    expect(bridgeCards[0].text()).toContain('办公室开发机')
+    expect(bridgeCards[0].text()).toContain('桥接器')
+
+    // Clients tab: only the native client; no bridge add/download footer there.
+    await openClientsTab(w)
+    const clientCards = w.findAll('.bridge-card')
+    expect(clientCards).toHaveLength(1)
+    expect(clientCards[0].text()).toContain('我的手机')
+    expect(clientCards[0].text()).toContain('Clawbench 客户端')
+    expect(w.find('.proxy-footer').exists()).toBe(false)
+    expect(w.find('[data-pane="clients"] [data-action="bridge-add"]').exists()).toBe(false)
+    expect(w.find('[data-pane="clients"] [data-action="bridge-empty-add"]').exists()).toBe(false)
+
     // Online/offline is a dot (green/red) whose words live in title + aria-label,
     // not a text pill in the card header.
-    const heads = w.findAll('.bridge-head')
-    expect(heads[0].text()).not.toContain('在线')
-    expect(heads[1].text()).not.toContain('离线')
-    const dot = (i: number) => cards[i].find('.bridge-state-dot')
-    expect(dot(0).classes()).toContain('on')
-    expect(dot(0).attributes('title')).toBe('在线')
-    expect(dot(0).attributes('aria-label')).toBe('在线')
-    expect(dot(1).classes()).not.toContain('on')
-    expect(dot(1).attributes('title')).toBe('离线')
-    expect(dot(1).attributes('aria-label')).toBe('离线')
+    const clientHead = clientCards[0].find('.bridge-head')
+    expect(clientHead.text()).not.toContain('在线')
+    expect(clientHead.text()).not.toContain('离线')
+    const clientDot = clientCards[0].find('.bridge-state-dot')
+    expect(clientDot.classes()).not.toContain('on')
+    expect(clientDot.attributes('title')).toBe('离线')
+    expect(clientDot.attributes('aria-label')).toBe('离线')
+
+    await openBridgesTab(w)
+    const bridgeHead = w.findAll('.bridge-card')[0].find('.bridge-head')
+    expect(bridgeHead.text()).not.toContain('在线')
+    const bridgeDot = w.findAll('.bridge-card')[0].find('.bridge-state-dot')
+    expect(bridgeDot.classes()).toContain('on')
+    expect(bridgeDot.attributes('title')).toBe('在线')
+    expect(bridgeDot.attributes('aria-label')).toBe('在线')
+
     // The old verbose kind label and the desktop/mobile text pills are gone.
-    expect(cards[1].text()).not.toContain('自动 · 已连接客户端')
-    expect(cards[1].text()).not.toContain('移动端')
-    expect(cards[1].text()).not.toContain('桌面端')
+    expect(clientCards[0].text()).not.toContain('自动 · 已连接客户端')
+    expect(clientCards[0].text()).not.toContain('移动端')
+    expect(clientCards[0].text()).not.toContain('桌面端')
     // Each card header starts with a type icon (far left), not a text label.
-    const head = cards[1].find('.bridge-head').element as HTMLElement
+    const head = clientCards[0].find('.bridge-head').element as HTMLElement
     expect(head.firstElementChild?.className).toContain('bridge-icon')
     expect(head.querySelector('.bridge-dot')).toBeNull()
   })
@@ -449,23 +489,30 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    // Native clients live in the clients tab: platform decides desktop vs mobile.
+    await openClientsTab(w)
+    const clientKind = (i: number) => w.findAll('.bridge-card')[i].find('.bridge-icon')
+    expect(w.findAll('.bridge-card')).toHaveLength(4)
+    expect(clientKind(0).attributes('data-kind')).toBe('desktop')
+    expect(clientKind(0).find('.Monitor').exists()).toBe(true)
+    expect(clientKind(1).attributes('data-kind')).toBe('desktop')
+    expect(clientKind(2).attributes('data-kind')).toBe('mobile')
+    expect(clientKind(2).find('.Smartphone').exists()).toBe(true)
+    expect(clientKind(3).attributes('data-kind')).toBe('mobile')
+    // A standalone connector lives in the bridges tab and is a router icon.
     await openBridgesTab(w)
-    const kindOf = (i: number) => w.findAll('.bridge-card')[i].find('.bridge-icon')
-    expect(kindOf(0).attributes('data-kind')).toBe('desktop')
-    expect(kindOf(0).find('.Monitor').exists()).toBe(true)
-    expect(kindOf(1).attributes('data-kind')).toBe('desktop')
-    expect(kindOf(2).attributes('data-kind')).toBe('mobile')
-    expect(kindOf(2).find('.Smartphone').exists()).toBe(true)
-    expect(kindOf(3).attributes('data-kind')).toBe('mobile')
-    // A standalone connector is a Bridge (router), regardless of its platform.
-    expect(kindOf(4).attributes('data-kind')).toBe('router')
-    expect(kindOf(4).find('.Router').exists()).toBe(true)
+    const bridgeIcon = w.findAll('.bridge-card')[0].find('.bridge-icon')
+    expect(w.findAll('.bridge-card')).toHaveLength(1)
+    expect(bridgeIcon.attributes('data-kind')).toBe('router')
+    expect(bridgeIcon.find('.Router').exists()).toBe(true)
   })
 
-  it('shows the bridge tab as "clients / bridges"', async () => {
+  it('shows two separate tabs for clients and bridges', async () => {
     const w = mountPanel()
     await flushPromises()
-    expect(w.find('[data-tab="bridges"]').text()).toContain('客户端 / 桥接器')
+    expect(w.find('[data-tab="clients"]').text()).toContain('客户端')
+    expect(w.find('[data-tab="bridges"]').text()).toContain('桥接器')
+    expect(w.find('[data-tab="bridges"]').text()).not.toContain('客户端')
   })
 
   it('shows capability bits in Chinese (localized) rather than raw identifiers', async () => {
@@ -516,6 +563,11 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     // The explanation lives in the empty state, not in three stacked hints.
     expect(w.findAll('[data-pane="bridges"] .proxy-hint').length).toBe(0)
     expect(w.find('[data-action="bridge-empty-add"]').exists()).toBe(true)
+
+    // Clients tab has its own empty state and no add button (auto-registered).
+    await openClientsTab(w)
+    expect(w.find('[data-pane="clients"] .empty-state').exists()).toBe(true)
+    expect(w.find('[data-action="bridge-empty-add"]').exists()).toBe(false)
   })
 
   it('shows the full device id (CSS ellipsis, not a JS slice) with the same id in the title', async () => {
@@ -541,9 +593,25 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(w.find('[data-pane="bridges"] [data-action="bridge-download"]').exists()).toBe(false)
   })
 
+  it('puts the add-mapping and clear-all buttons in a fixed footer, not above the list', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await openMapsTab(w)
+    const footer = w.find('.proxy-footer')
+    expect(footer.exists()).toBe(true)
+    expect(footer.find('[data-action="maps-add"]').exists()).toBe(true)
+    expect(footer.find('[data-action="maps-clear-all"]').exists()).toBe(true)
+    // Neither button sits inside the scrollable pane any more, and the empty
+    // state does not repeat the add button the footer already shows.
+    expect(w.find('[data-pane="maps"] [data-action="maps-add"]').exists()).toBe(false)
+    expect(w.find('[data-pane="maps"] [data-action="maps-clear-all"]').exists()).toBe(false)
+    expect(w.find('[data-pane="maps"] [data-action="proxy-empty-add"]').exists()).toBe(false)
+  })
+
   it('renders the server card state as a dot with no text pill', async () => {
     const w = mountPanel()
     await flushPromises()
+    await openServerTab(w)
     const head = w.find('.srv-head')
     expect(head.find('.srv-state-dot').exists()).toBe(true)
     expect(head.find('.srv-state-dot').attributes('title')).toBe('在线')
@@ -555,12 +623,12 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
-    expect(w.findAll('.bridge-body')).toHaveLength(2)
+    expect(w.findAll('.bridge-body')).toHaveLength(1)
     expect(w.find('.bridge-body').text()).toContain('局域网扫描')
     await w.find('.bridge-head').trigger('click')
-    expect(w.findAll('.bridge-body')).toHaveLength(1)
+    expect(w.findAll('.bridge-body')).toHaveLength(0)
     await w.find('.bridge-head').trigger('click')
-    expect(w.findAll('.bridge-body')).toHaveLength(2)
+    expect(w.findAll('.bridge-body')).toHaveLength(1)
   })
 
   it('hides the "used mappings" row while this bridge has no mappings', async () => {
@@ -594,8 +662,9 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(connBody.text()).not.toContain('不可撤销')
     expect(connBody.text()).not.toContain('删不掉')
 
-    // Native (offline): no reconnect button and no stale sentence.
-    const offlineBody = w.findAll('.bridge-body')[1]
+    // Native (offline, in the clients tab): no reconnect button and no stale sentence.
+    await openClientsTab(w)
+    const offlineBody = w.find('.bridge-body')
     expect(offlineBody.find('[data-action="bridge-reconnect"]').exists()).toBe(false)
     expect(offlineBody.text()).not.toContain('不可撤销')
   })
@@ -603,9 +672,9 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
   it('disables scanning for an offline bridge and explains why', async () => {
     const w = mountPanel()
     await flushPromises()
-    await openBridgesTab(w)
-    // Second card is the offline native one.
-    const body = w.findAll('.bridge-body')[1]
+    await openClientsTab(w)
+    // The offline native client lives in the clients tab.
+    const body = w.find('.bridge-body')
     expect(body.find('[data-action="bridge-scan"]').attributes('disabled')).toBeDefined()
     expect(body.text()).toContain('桥接器离线：扫描需要它在线。')
   })
@@ -636,13 +705,14 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
   it('offers the bridge own-ports scan only when the device declares port_scan', async () => {
     const w = mountPanel()
     await flushPromises()
+    // Connector (online, declares port_scan): enabled in the bridges tab.
     await openBridgesTab(w)
-    // First card is the online connector declaring port_scan: enabled.
-    const connBody = w.findAll('.bridge-body')[0]
+    const connBody = w.find('.bridge-body')
     expect(connBody.find('[data-action="bridge-scan-ports"]').exists()).toBe(true)
     expect(connBody.find('[data-action="bridge-scan-ports"]').attributes('disabled')).toBeUndefined()
-    // Second card is the native client without port_scan: disabled + reason spelled out.
-    const phoneBody = w.findAll('.bridge-body')[1]
+    // Native phone (no port_scan): disabled in the clients tab and the reason is spelled out.
+    await openClientsTab(w)
+    const phoneBody = w.find('.bridge-body')
     expect(phoneBody.find('[data-action="bridge-scan-ports"]').attributes('disabled')).toBeDefined()
     expect(phoneBody.find('[data-role="bridge-ports-nocap"]').text()).toContain('不支持读取本机监听端口')
   })
@@ -667,7 +737,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(w.find('.bridge-body .bridge-summary').exists()).toBe(true)
     await w.find('[data-action="bridge-view-ports"]').trigger('click')
     await flushPromises()
-    // Drawer: one group (the bridge), chips with process names.
+    // Drawer: one group (the bridge), chips with process names, mapped port disabled.
     expect(w.findAll('.scan-group')).toHaveLength(1)
     expect(w.find('.scan-group').text()).toContain('办公室开发机')
     expect(w.find('.scan-chip').text()).toContain('5173')
@@ -689,8 +759,9 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     expect(apiDelete).toHaveBeenCalledWith('/api/connections/devices?device_id=br-conn')
 
-    // Native bridge: no revoke button, and the old "cannot be revoked" sentence is gone.
-    const nativeBody = w.findAll('.bridge-body')[1]
+    // Native client (clients tab): no revoke button, and the old sentence is gone.
+    await openClientsTab(w)
+    const nativeBody = w.find('.bridge-body')
     expect(nativeBody.find('[data-action="bridge-revoke"]').exists()).toBe(false)
     expect(nativeBody.text()).not.toContain('不可撤销')
   })
@@ -709,9 +780,10 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     expect(apiPost).toHaveBeenCalledWith('/api/connections/devices/reconnect', { device_id: 'br-conn' })
 
-    // Offline native entry: the reconnect button is hidden (nothing to drop —
-    // it dials back by itself when it comes online) and no Revoke.
-    const nativeBody = w.findAll('.bridge-body')[1]
+    // Offline native entry (clients tab): the reconnect button is hidden
+    // (nothing to drop — it dials back by itself when it comes online) and no Revoke.
+    await openClientsTab(w)
+    const nativeBody = w.find('.bridge-body')
     expect(nativeBody.find('[data-action="bridge-reconnect"]').exists()).toBe(false)
     expect(nativeBody.find('[data-action="bridge-revoke"]').exists()).toBe(false)
   })
@@ -967,6 +1039,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openServerTab(w)
     await w.find('[data-action="server-scan-ports"]').trigger('click')
     await flushPromises()
     await w.find('[data-action="server-view-ports"]').trigger('click')
