@@ -8,7 +8,7 @@
 
 ```mermaid
 sequenceDiagram
-    participant AI as AI 后端
+    participant AI as Harness
     participant SE as SessionExecutor
     participant Sum as Summarizer
     participant WS as StreamHub

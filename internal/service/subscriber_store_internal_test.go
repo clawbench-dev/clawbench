@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 	_ "modernc.org/sqlite"
 )
 
@@ -21,7 +22,7 @@ func TestSubscriberStore_ManualSourcePreservedOnlyOnConfigChannels(t *testing.T)
 		{"wechat", weChatSubscriberStore, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db, err := InitInMemoryDB()
+			db, err := testfixtures.InMemoryDB()
 			if err != nil {
 				t.Fatal(err)
 			}

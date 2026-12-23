@@ -4,22 +4,20 @@ import { formatToolInput } from '@/utils/renderToolDetail.ts'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
 import { useCommitHashAnnotation } from '@/composables/useCommitHashAnnotation.ts'
 import { clearThinkingCache } from '@/composables/useThinkingContent.ts'
+import { gt } from '@/composables/useLocale'
 import { store } from '@/stores/app.ts'
 import { apiGet } from '@/utils/api'
-import { appLog } from '@/utils/appLog.ts'
 import { jankMark, recordSlowOp } from '@/utils/jankMonitor.ts'
 import { createTaskBlockStore } from '@/utils/taskBlockStore.ts'
 import { isShareMode } from '@/share/shareMode'
 import { renderMentionChips } from '@/utils/groupRouting.ts'
+import { stripEngineTags } from '@/utils/engineTags'
 import { languageVersion } from '@/utils/highlight'
 import {
-  extractScheduledTaskIds,
-  stripScheduledTaskTags,
-  detectAskQuestion,
-  stripAskQuestionTag,
   taskChanged,
   StaticBlockCache,
 } from '@/utils/streamPerf.ts'
+import { SCHEDULED_TASK_TAG } from '@/utils/builtinCards.ts'
 import {
   parseAssistantContent,
   toolCallSummary,
@@ -57,7 +55,6 @@ export function useChatRender(options: {
   type RenderMessage = { id?: string | number; role?: string; blocks?: Array<{ type?: string; text?: string } & Record<string, unknown>>; streaming?: boolean; [key: string]: unknown }
 
   const blockTasks: Record<string, unknown> = reactive({})
-  const blockAskQuestions: Record<string, unknown> = reactive({})
   const expandedTools = ref({}) as Ref<Record<string, boolean>>
   let lastRenderedCount = 0
 
@@ -225,8 +222,8 @@ export function useChatRender(options: {
   // ISS-013: delegates to taskBlockStore which does NOT mark deleted on network error.
   async function fetchBatchTaskData(taskKeys: Array<{ key: string; taskId: number }>) {
     // The public share page renders through this same pipeline, and a shared
-    // conversation can contain <scheduled-task> tags. /api/tasks is
-    // auth-protected, so an anonymous reader would fire a 401 per tag and the
+    // conversation can contain task card blocks. /api/tasks is
+    // auth-protected, so an anonymous reader would fire a 401 per card and the
     // card would sit as a permanent loading skeleton. There is nothing to fetch
     // for an anonymous viewer, so short-circuit before the request. This mirrors
     // the isShareMode guards on the file-path / commit / worktree checks.
@@ -264,7 +261,8 @@ export function useChatRender(options: {
    * After rendering, schedules nextTick verifyFilePaths/verifyCommitHashes if detected.
    */
   function renderMarkdown(text: string, { skipEnhancements = false, skipKatex }: { skipEnhancements?: boolean; skipKatex?: boolean } = {}): string {
-    const { html, detectedPaths, detectedSHAs } = baseRenderMarkdown(text, { skipEnhancements, skipKatex })
+    const webCitationLabel = text.includes('\uE200cite') ? gt('chat.webCitation') : undefined
+    const { html, detectedPaths, detectedSHAs } = baseRenderMarkdown(text, { skipEnhancements, skipKatex, webCitationLabel })
 
     // Schedule async verification for detected paths/commits
     if (detectedPaths.length > 0) {
@@ -290,19 +288,16 @@ export function useChatRender(options: {
    *
    * When streaming=true (during streaming):
    *   Only pure markdown rendering — no structured detection.
-   *   Tags like <scheduled-task> and <clawbench-ask-question> remain as visible text.
    *   No KaTeX, no file path annotation, no path verification.
    *
    * When streaming=false (post-streaming / history load):
-   *   Full pipeline: scheduled-task extraction, ask-question detection,
-   *   tag stripping, and enhanced markdown rendering.
+   *   Enhanced markdown rendering.
    *
    * When deferEnhancements=true (history load fast path):
-   *   Same as streaming=false but markdown rendering uses skipEnhancements=true
-   *   for instant display. Tasks and ask-question detection still run.
+   *   Markdown rendering uses skipEnhancements=true for instant display.
    *   The cache upgrade mechanism will later re-render with full enhancements.
    */
-  function renderTextBlock(text: string, msgId: string, blockIdx: number, streaming = false, deferEnhancements = false) {
+  function renderTextBlock(text: string, _msgId: string, _blockIdx: number, streaming = false, deferEnhancements = false) {
     // A text block persisted with empty content has no `text` key at all
     // (ContentBlock.Text is `omitempty` in Go), so callers can hand us
     // undefined. Normalize at the single funnel: renderMentionChips and
@@ -311,6 +306,9 @@ export function useChatRender(options: {
     // streaming pass (observed 41× in client.log alongside the blank-bubble
     // TypeError for message 65835).
     text = text ?? ''
+    // 引擎标记（路由 / 澄清结束 / 群聊结束）在服务端会被删掉，但流式那一段
+    // 和旧数据还会带过来；渲染前统一抹掉，气泡里永远不出现这些标签。
+    text = stripEngineTags(text)
     // Rewrite group-chat mention tags BEFORE either path. A well-formed public
     // mention becomes an inline "@name" chip (its body survives); a private note
     // is dropped (fail-closed — it is not addressed to the reader, and DOMPurify
@@ -325,63 +323,43 @@ export function useChatRender(options: {
 
     // ── Streaming: pure markdown only (no detections/verification) ──
     if (streaming) {
-      return renderMarkdownHtml(text, { skipEnhancements: true, skipKatex: true, unresolvedLocalImages: true })
+      const webCitationLabel = text.includes('\uE200cite') ? gt('chat.webCitation') : undefined
+      return renderMarkdownHtml(text, { skipEnhancements: true, skipKatex: true, unresolvedLocalImages: true, webCitationLabel })
     }
 
     // ── Post-streaming: full pipeline ──
 
-    // Extract scheduled-task IDs and batch-fetch their data
-    const taskIds = extractScheduledTaskIds(text)
-    if (taskIds.length > 0) {
-      const taskKeys = taskIds.map((tid, tagIdx) => ({
-        key: `${msgId}-${blockIdx}-${tagIdx}`,
-        taskId: Number(tid),
-      }))
-      fetchBatchTaskData(taskKeys)
-    }
+    // Task cards and ask cards are their own `card` blocks — nothing to pull
+    // out of the text (see extractScheduledTasks below, which reads those
+    // blocks; `cb-card` fences are rendered as ordinary code blocks while
+    // streaming and replaced by CardHost once the turn finalizes).
 
-    // Detect clawbench-ask-question tags
-    const askResult = detectAskQuestion(text)
-
-    if (askResult.matches.length > 0) {
-      const askKey = `${msgId}-${blockIdx}`
-      if (askResult.items.length > 0) {
-        blockAskQuestions[askKey] = { questions: askResult.items }
-      } else {
-        // A previously-parsed block whose payload now fails must not keep a
-        // stale card alongside the degraded text.
-        delete blockAskQuestions[askKey]
-        appLog.w('AskQuestion', `payload unparseable, rendering as markdown: ${askResult.reasons.join(',')}`)
-      }
-      // Parsed spans are removed (the card renders them); unparsed spans are
-      // replaced by their inner text, so a malformed payload degrades to
-      // readable Markdown instead of exposing raw tags. Nothing is discarded.
-      const cleanText = stripScheduledTaskTags(stripAskQuestionTag(text, askResult))
-      return cleanText ? renderMarkdown(cleanText, { skipEnhancements: deferEnhancements }) : ''
-    }
-
-    // No ask-question: strip scheduled-task tags and render
-    const cleanText = stripScheduledTaskTags(text)
-    return cleanText ? renderMarkdown(cleanText, { skipEnhancements: deferEnhancements }) : ''
+    return text ? renderMarkdown(text, { skipEnhancements: deferEnhancements }) : ''
   }
 
+  /**
+   * Batch-fetch the task data behind every scheduled-task CARD block.
+   *
+   * These used to be `<scheduled-task id="N" />` tags found by a regex in the
+   * block text. The turn now arrives split into a separate `card` block per
+   * card (`name` = the tag, `input` = the payload), so the ids come from those
+   * blocks. The data and the key shape are unchanged: `${msgId}-${blockIdx}-0`,
+   * the trailing index kept from when one text block could hold several tags
+   * (a card block holds exactly one card). `ContentBlocks.vue` looks the entry
+   * up with the same key.
+   */
   function extractScheduledTasks(msgs: Array<Record<string, unknown>>) {
     // Collect all task keys across messages for a single batch fetch
-    const allTaskKeys = []
+    const allTaskKeys: Array<{ key: string; taskId: number }> = []
     for (const msg of msgs as RenderMessage[]) {
-      if (msg.role === 'assistant' && msg.blocks && !msg.streaming) {
-        for (let bi = 0; bi < msg.blocks.length; bi++) {
-          const block = msg.blocks[bi]
-          if (block.type === 'text') {
-            const taskIds = extractScheduledTaskIds(block.text || '')
-            for (let tagIdx = 0; tagIdx < taskIds.length; tagIdx++) {
-              allTaskKeys.push({
-                key: `${msg.id}-${bi}-${tagIdx}`,
-                taskId: Number(taskIds[tagIdx]),
-              })
-            }
-          }
-        }
+      if (msg.role !== 'assistant' || !msg.blocks || msg.streaming) continue
+      for (let bi = 0; bi < msg.blocks.length; bi++) {
+        const block = msg.blocks[bi]
+        if (block.type !== 'card' || block.name !== SCHEDULED_TASK_TAG) continue
+        const input = (block.input || {}) as Record<string, unknown>
+        const taskId = Number(input.id)
+        if (!Number.isFinite(taskId) || taskId <= 0) continue
+        allTaskKeys.push({ key: `${msg.id}-${bi}-0`, taskId })
       }
     }
     if (allTaskKeys.length > 0) {
@@ -433,7 +411,6 @@ export function useChatRender(options: {
 
   return {
     blockTasks,
-    blockAskQuestions,
     expandedTools,
     renderMarkdown,
     renderTextBlock,

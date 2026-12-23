@@ -42,7 +42,7 @@ test('fresh history, replay, foreground and duplicates do not raise notification
     assert.equal(decision.notify, false);
     assert.equal(decision.advance, true);
   }
-  const approval = { ...event('session_update', 'permission_pending'), replayed: true, suppress_notification: true };
+  const approval = { ...event('session_update', 'card_pending'), replayed: true, suppress_notification: true };
   assert.equal(model.nativeEventDecision(approval, initial(), false).notify, true);
   assert.equal(model.nativeEventDecision(approval, initial(), false).dismiss, false);
   assert.equal(model.nativeEventDecision(approval, initial(), false, true).notify, false);
@@ -50,7 +50,7 @@ test('fresh history, replay, foreground and duplicates do not raise notification
 
 test('read, resolved approvals and suppressed completed subjects retract native notifications', () => {
   for (const value of [event('session_update', 'read'), event('task_update', 'read'),
-    event('session_update', 'permission_resolved'), { ...event(), suppress_notification: true }]) {
+    event('session_update', 'card_resolved'), { ...event(), suppress_notification: true }]) {
     assert.equal(model.nativeEventDecision(value, initial(), false).dismiss, true);
   }
   assert.equal(model.nativeEventDecision(event('session_update', 'read'), initial(), false).notify, false);
@@ -92,8 +92,8 @@ test('meeting and usage navigation plus plain text are bounded and malformed eve
   const meeting = event('live_event', '', 'evt_1_3', { token: 'meeting-token', title: 'Title', body: 'Body' });
   assert.equal(model.navigationEventName(model.navigationForEvent(meeting)), 'clawbench-open-meeting');
   assert.deepEqual(model.navigationForEvent(event('usage_meter_update', '')), { usageMeter: true });
-  assert.equal(model.notificationText(event('session_update', 'permission_pending', 'evt_1_3',
-    { tool_name: 'Terminal\r\n' }), 'en').body, 'Terminal  ');
+  assert.equal(model.notificationText(event('session_update', 'card_pending', 'evt_1_3',
+    { card_title: 'Terminal\r\n' }), 'en').body, 'Terminal  ');
   assert.equal(model.notificationText(event('session_update', 'completed', 'evt_1_3',
     { response_preview_plain: 'x'.repeat(4000) }), 'en').body.length, 700);
   for (const malformed of ['', '[]', 'null', '{"type":"event","data":{}}', 'x'.repeat(262145)]) {
@@ -479,7 +479,7 @@ test('native server mode starts background delivery without any frontend enable 
   assert.equal(h.configRequests[0].options.usingCache, false);
   await h.message(event('session_update', 'completed'));
   assert.equal(h.published.length, 1);
-  await h.message(event('session_update', 'permission_pending', 'evt_100_2'));
+  await h.message(event('session_update', 'card_pending', 'evt_100_2'));
   assert.equal(h.published.length, 2);
   h.service.destroy();
 });
@@ -532,7 +532,7 @@ test('native mode selected on an unadapted frontend takes effect on the next bac
   h.service.setForeground(false);
   await new Promise(setImmediate);
   assert.equal(h.sockets.length, 1);
-  await h.message(event('session_update', 'permission_pending'));
+  await h.message(event('session_update', 'card_pending'));
   assert.equal(h.published.length, 1);
   h.service.destroy();
 });
@@ -1010,7 +1010,7 @@ test('only pending rows advance recovery cursors and completed message dedup nev
   assert.equal(recovered.cursor, stored.id);
   assert.equal(model.nativeEventDecision(event('session_update', 'completed', 'evt_800_3',
     { message_id: 2 }), recovered, false).notify, true);
-  for (const status of ['permission_pending']) {
+  for (const status of ['card_pending']) {
     const first = event('session_update', status, 'evt_800_4', { message_id: 2 });
     const seen = model.recordNativeEvent(recovered, first);
     assert.equal(model.nativeEventDecision({ ...first, id: 'evt_800_5' }, seen, false).notify, true);

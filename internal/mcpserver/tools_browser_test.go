@@ -27,7 +27,7 @@ func newBrowserHost(t *testing.T, imageBase64 string) *Gateway {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	return NewGateway(srv.URL, dir)
+	return NewGateway(srv.URL, dir, "", "")
 }
 
 func connectBrowser(t *testing.T, gw *Gateway) *mcp.ClientSession {
@@ -103,7 +103,7 @@ func recordingBrowserHost(t *testing.T, calls *[]recordingCall) *Gateway {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	return NewGateway(srv.URL, dir)
+	return NewGateway(srv.URL, dir, "", "")
 }
 
 // TestBrowserToolsForwardCommandAndArgs 逐个调用 16 个浏览器工具，确认
@@ -139,6 +139,8 @@ func TestBrowserToolsForwardCommandAndArgs(t *testing.T) {
 		{tool: "browser_tab", params: map[string]any{"tab_id": "t2"}, wantName: "tab", wantArgs: map[string]any{"tab_id": "t2"}},
 		{tool: "browser_new_tab", params: map[string]any{"url": "https://example.com"}, wantName: "new_tab", wantArgs: map[string]any{"url": "https://example.com"}},
 		{tool: "browser_close_tab", params: map[string]any{"tab_id": "t2"}, wantName: "close_tab", wantArgs: map[string]any{"tab_id": "t2"}},
+		{tool: "browser_evaluate", params: map[string]any{"function": "() => document.title"}, wantName: "evaluate", wantArgs: map[string]any{"function": "() => document.title"}},
+		{tool: "browser_evaluate", params: map[string]any{"function": "(el) => el.textContent", "ref": "r3"}, wantName: "evaluate", wantArgs: map[string]any{"function": "(el) => el.textContent", "ref": "r3"}},
 	}
 
 	for _, tc := range cases {
@@ -171,7 +173,7 @@ func TestBrowserToolsPropagateGatewayError(t *testing.T) {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	session := connectBrowser(t, NewGateway(srv.URL, dir))
+	session := connectBrowser(t, NewGateway(srv.URL, dir, "", ""))
 
 	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "browser_navigate",
@@ -181,4 +183,95 @@ func TestBrowserToolsPropagateGatewayError(t *testing.T) {
 	require.True(t, res.IsError, "网关 409 必须变成工具失败结果")
 	body, _ := json.Marshal(res.Content)
 	require.Contains(t, string(body), "409")
+}
+
+// TestBrowserNavigateLoopbackFailureExplainsClientMachine 钉住「回环地址失败
+// 要补一句为什么」：模型拿 browser_* 去验证自己写的页面（服务端 127.0.0.1）
+// 时，原始报错只有连接失败，它看不出是客户端机器不对，会反复重试。
+func TestBrowserNavigateLoopbackFailureExplainsClientMachine(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"net::ERR_CONNECTION_REFUSED"}`, http.StatusConflict)
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
+	session := connectBrowser(t, NewGateway(srv.URL, dir, "", ""))
+
+	for _, u := range []string{"http://127.0.0.1:3000/", "http://localhost:5173/", "http://[::1]:8080/"} {
+		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "browser_navigate",
+			Arguments: map[string]any{"url": u},
+		})
+		require.NoError(t, err, u)
+		require.True(t, res.IsError, u)
+		body, _ := json.Marshal(res.Content)
+		require.Contains(t, string(body), "ERR_CONNECTION_REFUSED", u)
+		require.Contains(t, string(body), "用户客户端", u)
+		require.Contains(t, string(body), "Playwright", u)
+	}
+
+	// 非回环地址不补提示：那与「浏览器在客户端」无关，原样转达。
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "browser_navigate",
+		Arguments: map[string]any{"url": "https://example.com/"},
+	})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	body, _ := json.Marshal(res.Content)
+	require.Contains(t, string(body), "ERR_CONNECTION_REFUSED")
+	require.NotContains(t, string(body), "用户客户端")
+}
+
+// TestBrowserNavigateDescriptionSteersVerificationAway 钉住 browser_navigate
+// 的描述说清「给用户看」而不是「验证你写的页面」。
+func TestBrowserNavigateDescriptionSteersVerificationAway(t *testing.T) {
+	var desc string
+	for _, d := range collectAll() {
+		if d.tool.Name == "browser_navigate" {
+			desc = d.tool.Description
+		}
+	}
+	require.Contains(t, desc, "SHOW a page to the user")
+	require.Contains(t, desc, "Playwright")
+	require.Contains(t, desc, "port mapping")
+}
+
+// TestBrowserClientToolsHitTheirOwnEndpoints 两个多客户端工具走的是各自的
+// 接口（不是 /api/browser/exec）：列设备是 GET /api/browser/clients，选设备是
+// POST /api/browser/select 带 client 参数。
+func TestBrowserClientToolsHitTheirOwnEndpoints(t *testing.T) {
+	type call struct {
+		method string
+		path   string
+		body   map[string]any
+	}
+	var calls []call
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		calls = append(calls, call{method: r.Method, path: r.URL.Path, body: body})
+		_ = json.NewEncoder(w).Encode(map[string]any{"text": "ok"})
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
+	session := connectBrowser(t, NewGateway(srv.URL, dir, "", ""))
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "browser_clients"})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "browser_use_client",
+		Arguments: map[string]any{"client": "laptop"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+
+	require.Len(t, calls, 2)
+	require.Equal(t, http.MethodGet, calls[0].method)
+	require.Equal(t, "/api/browser/clients", calls[0].path)
+	require.Equal(t, http.MethodPost, calls[1].method)
+	require.Equal(t, "/api/browser/select", calls[1].path)
+	require.Equal(t, "laptop", calls[1].body["client"])
 }

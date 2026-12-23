@@ -5,9 +5,9 @@ vi.mock('@/composables/useLocale', () => ({ gt: (k: string) => k }))
 import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 
 /**
- * 每个智能体实际上报的模式（取自真实的 ACP 握手结果）。
+ * 每个专家实际上报的模式（取自真实的 ACP 握手结果）。
  *
- * 这份数据是"同一智能体内名字不重复"这条规则的作用对象：加一个新模式、
+ * 这份数据是"同一专家内名字不重复"这条规则的作用对象：加一个新模式、
  * 或改一条翻译，只要让同一个下拉里出现两个一样的名字，下面的检查就会红。
  * 数据过时了也要更新——它是断言的一部分，不是装饰。
  */
@@ -88,7 +88,7 @@ const REPORTED_MODES: Record<string, Array<{ id: string; name: string; level?: s
 /**
  * 每个后端实际会提供的思考强度（静态声明的，加上 ACP 实测上报的）。
  *
- * 与模式那份同理：同一个智能体的强度下拉里出现两行一样的名字，用户无从选择。
+ * 与模式那份同理：同一个专家的强度下拉里出现两行一样的名字，用户无从选择。
  */
 const REPORTED_EFFORTS: Record<string, Array<{ id: string; name: string; level?: string }>> = {
   claude: [
@@ -149,7 +149,7 @@ const REPORTED_EFFORTS: Record<string, Array<{ id: string; name: string; level?:
   ],
 }
 
-describe('同一智能体内的模式名必须互不相同', () => {
+describe('同一专家内的模式名必须互不相同', () => {
   for (const [agentID, modes] of Object.entries(REPORTED_MODES)) {
     it(`${agentID} 没有两个模式叫同一个名字`, () => {
       const seen = new Map<string, string[]>()
@@ -180,7 +180,7 @@ describe('同一智能体内的模式名必须互不相同', () => {
   })
 })
 
-describe('同一智能体内的思考强度名必须互不相同', () => {
+describe('同一专家内的思考强度名必须互不相同', () => {
   for (const [agentID, levels] of Object.entries(REPORTED_EFFORTS)) {
     it(`${agentID} 没有两个强度叫同一个名字`, () => {
       const seen = new Map<string, string[]>()

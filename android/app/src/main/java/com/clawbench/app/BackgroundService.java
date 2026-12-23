@@ -3362,6 +3362,30 @@ public class BackgroundService extends Service {
     }
 
     /**
+     * 这个本机端口有没有正向映射（浏览器打开本机地址时，靠它决定要不要等隧道）。
+     *
+     * 服务在跑就以它手里的实时表为准；服务没在跑（进程刚起、还没被唤醒）就看
+     * 落盘的清单——映射是用户手动建的，不该因为服务暂时没起来就被当成不存在，
+     * 否则浏览器会把映射端口当成普通端口直接打开，页面只会连接失败。
+     */
+    public static boolean hasForwardedPort(Context context, int port) {
+        if (port <= 0) return false;
+        BackgroundService svc = instance;
+        if (svc != null) return svc.forwardedPorts.containsKey(port);
+        Set<String> saved = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getStringSet(KEY_FORWARDED_PORTS, null);
+        if (saved == null) return false;
+        for (String entry : saved) {
+            try {
+                if (Integer.parseInt(entry.split(":", 3)[0]) == port) return true;
+            } catch (RuntimeException ignored) {
+                // 坏条目跳过，和 restoreForwardedPorts 一个态度。
+            }
+        }
+        return false;
+    }
+
+    /**
      * Initialize the trust-all SSL context for self-signed HTTPS servers.
      * Called once from MainActivity.onCreate().
      */
@@ -3765,7 +3789,17 @@ public class BackgroundService extends Service {
                 // Mirrors the session path's "read" status; the task path now
                 // emits the same status (emitTaskReadEvent). Never notifiable and
                 // never cursor-advancing (it is not persisted server-side).
-                if ("read".equals(status)
+                //
+                // "card_resolved" is the same kind of cue for an approval card:
+                // the server sends it (WS-only, EmitCardResolved) when the card is
+                // answered — possibly on another client — or times out, and drops
+                // the stored card_pending event. Not notifiable itself (see
+                // NativeNotificationPolicy.isNotifiableSessionStatus), so the
+                // notification it dismisses is the "需要你确认" one posted for
+                // card_pending. The cancel goes through the same subject id
+                // (EventNotificationIds.forEvent), i.e. the session band when no
+                // task_id is present, so a meeting/mail notification is untouched.
+                if (("read".equals(status) || "card_resolved".equals(status))
                         && ("session_update".equals(event) || "task_update".equals(event))) {
                     cancelEventNotification(BackgroundService.this, data.optString("task_id", ""),
                             data.optString("session_id", ""));
@@ -3856,7 +3890,7 @@ public class BackgroundService extends Service {
      *   session_update:
      *     completed:          title=会话已完成, alert=plainPreview || 会话已完成
      *     cancelled:          title=会话已取消, alert=plainPreview || 会话已取消
-     *     permission_pending: title=操作需批准, alert=toolName || 操作需批准
+     *     card_pending: title=需要你确认, alert=card_title || 需要你确认
      *   task_update:
      *     running:            title=任务已启动, alert=sessionTitle || 任务已启动
      *     completed:          title=任务已完成, alert=plainPreview || 任务已完成
@@ -3876,7 +3910,7 @@ public class BackgroundService extends Service {
             String executionId = data.optString("execution_id", "");
             String projectPath = data.optString("project_path", "");
             String sessionTitle = data.optString("session_title", "");
-            String toolName = data.optString("tool_name", "");
+            String cardTitle = data.optString("card_title", "");
 
             AppLog.i(TAG, "NativeWS: postEventNotification called, eventType=" + eventType + ", data=" + data.toString());
 
@@ -3894,9 +3928,9 @@ public class BackgroundService extends Service {
                 } else if ("cancelled".equals(status)) {
                     title = getString(R.string.push_session_cancelled);
                     alert = plain.isEmpty() ? getString(R.string.push_session_cancelled) : plain;
-                } else if ("permission_pending".equals(status)) {
+                } else if ("card_pending".equals(status)) {
                     title = getString(R.string.push_action_required);
-                    alert = toolName.isEmpty() ? getString(R.string.push_action_required) : toolName;
+                    alert = cardTitle.isEmpty() ? getString(R.string.push_action_required) : cardTitle;
                 } else {
                     AppLog.i(TAG, "NativeWS: postEventNotification - unhandled session status=" + status + ", skipping");
                     return;
@@ -3989,7 +4023,7 @@ public class BackgroundService extends Service {
                 long mailMessageId = data.optLong("mail_message_id", 0);
                 if (mailMessageId > 0) intent.putExtra("mail_message_id", mailMessageId);
             } else {
-                intent.putExtra("event_type", "permission_pending".equals(status) ? "permission_pending" : "session_update");
+                intent.putExtra("event_type", "card_pending".equals(status) ? "card_pending" : "session_update");
                 if (!sessionId.isEmpty()) intent.putExtra("session_id", sessionId);
             }
             if (!projectPath.isEmpty()) intent.putExtra("project_path", projectPath);
@@ -4306,7 +4340,7 @@ public class BackgroundService extends Service {
             String executionId = data.optString("execution_id", "");
             String projectPath = data.optString("project_path", "");
             String sessionTitle = data.optString("session_title", "");
-            String toolName = data.optString("tool_name", "");
+            String cardTitle = data.optString("card_title", "");
 
             // Sync the Live Updates status chip from the same event when the
             // service instance is alive (WS may be down — this is exactly the
@@ -4350,9 +4384,9 @@ public class BackgroundService extends Service {
                 } else if ("cancelled".equals(status)) {
                     title = context.getString(R.string.push_session_cancelled);
                     alert = plain.isEmpty() ? context.getString(R.string.push_session_cancelled) : plain;
-                } else if ("permission_pending".equals(status)) {
+                } else if ("card_pending".equals(status)) {
                     title = context.getString(R.string.push_action_required);
-                    alert = toolName.isEmpty() ? context.getString(R.string.push_action_required) : toolName;
+                    alert = cardTitle.isEmpty() ? context.getString(R.string.push_action_required) : cardTitle;
                 } else {
                     return;
                 }
@@ -4413,7 +4447,7 @@ public class BackgroundService extends Service {
                 long mailMessageId = data.optLong("mail_message_id", 0);
                 if (mailMessageId > 0) intent.putExtra("mail_message_id", mailMessageId);
             } else {
-                intent.putExtra("event_type", "permission_pending".equals(status) ? "permission_pending" : "session_update");
+                intent.putExtra("event_type", "card_pending".equals(status) ? "card_pending" : "session_update");
                 if (!sessionId.isEmpty()) intent.putExtra("session_id", sessionId);
             }
             if (!projectPath.isEmpty()) intent.putExtra("project_path", projectPath);

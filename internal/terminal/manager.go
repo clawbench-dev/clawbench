@@ -15,6 +15,33 @@ import (
 	"clawbench/internal/model"
 )
 
+// refuseOverWebSocket upgrades the request only to send one error frame, then
+// closes it. Used by every "cannot open a session" path so the client sees why
+// instead of a bare HTTP error. A failed upgrade is silently ignored (there is
+// nobody left to tell).
+func refuseOverWebSocket(w http.ResponseWriter, r *http.Request, errCode, msg string, closeStatus websocket.StatusCode) {
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: originPatterns(r)})
+	if err != nil {
+		return
+	}
+	sendWSError(conn, errCode, msg)
+	_ = conn.Close(closeStatus, errCode)
+}
+
+// originPatterns is the WebSocket origin allow-list: same-origin by default,
+// plus the localhost dev frontends that proxy to the backend. Shared by every
+// Accept call in this file so the four of them cannot drift apart.
+func originPatterns(r *http.Request) []string {
+	return []string{
+		"http://" + r.Host,
+		"https://" + r.Host,
+		"http://localhost:*",
+		"https://localhost:*",
+		"http://127.0.0.1:*",
+		"https://127.0.0.1:*",
+	}
+}
+
 // Manager manages terminal sessions for the application.
 // It is a standalone service (not integrated with session_runtime.go) because
 // terminal sessions have a fundamentally different lifecycle from AI sessions.
@@ -116,10 +143,128 @@ func closeSessions(sessions map[string]*Session) {
 	wg.Wait()
 }
 
+// StartSSHSession opens an SSH shell and registers it as a session. The dial
+// happens here so a failure is reported to the caller (the connect dialog)
+// before any tab exists. The caller then attaches with the ordinary
+// `/api/terminal/ws?session=<id>` path.
+//
+// The error code is one of the ErrCodeSSH* constants; the raw error is kept for
+// logging.
+func (m *Manager) StartSSHSession(projectPath string, target SSHTarget, cols, rows uint16) (sessionID string, errCode string, err error) {
+	m.mu.Lock()
+	if !m.cfg.Enabled {
+		m.mu.Unlock()
+		return "", ErrCodeSSHSessionFailed, fmt.Errorf("terminal disabled")
+	}
+	if !m.hasSessionSlotLocked() {
+		m.mu.Unlock()
+		return "", ErrCodeSessionLimit, fmt.Errorf("max sessions (%d) reached", m.maxSessions)
+	}
+	cfg := m.cfg
+	m.mu.Unlock()
+
+	session, dialErr := NewSSHSession(projectPath, target, cfg, cols, rows)
+	if dialErr != nil {
+		return "", classifySSHError(dialErr), dialErr
+	}
+
+	// Register under the same rules as a local session: the slot limit was
+	// checked above, and re-check under the lock in case another request took
+	// the last slot while this one was dialing.
+	m.mu.Lock()
+	if m.maxSessions > 0 && len(m.sessions) >= m.maxSessions {
+		m.evictDisconnectedSessions()
+		if len(m.sessions) >= m.maxSessions {
+			m.mu.Unlock()
+			session.Close()
+			return "", ErrCodeSessionLimit, fmt.Errorf("max sessions (%d) reached", m.maxSessions)
+		}
+	}
+	sid := session.ID()
+	session.onClose = func() {
+		m.mu.Lock()
+		delete(m.sessions, sid)
+		m.mu.Unlock()
+	}
+	m.sessions[sid] = session
+	m.mu.Unlock()
+
+	slog.Info(
+		"terminal: new SSH session created",
+		slog.String("session", sid),
+		slog.String("project", projectPath),
+		slog.String("host", target.Host),
+		slog.Int("port", target.Port),
+		slog.String("user", target.User),
+	)
+	return sid, "", nil
+}
+
+// StartSerialSession connects to a serial mapping's loopback port and registers
+// it as a terminal session (design §2.4/§5: a serial line is shown in an
+// ordinary terminal tab). The dial happens here so a failure (mapping disabled,
+// bridge offline, port busy) is reported to the caller before any tab exists.
+//
+// errCode is one of the ErrCodeSerial* constants.
+func (m *Manager) StartSerialSession(projectPath string, target SerialTarget) (sessionID string, errCode string, err error) {
+	m.mu.Lock()
+	if !m.cfg.Enabled {
+		m.mu.Unlock()
+		return "", ErrCodeSSHSessionFailed, fmt.Errorf("terminal disabled")
+	}
+	if !m.hasSessionSlotLocked() {
+		m.mu.Unlock()
+		return "", ErrCodeSessionLimit, fmt.Errorf("max sessions (%d) reached", m.maxSessions)
+	}
+	cfg := m.cfg
+	m.mu.Unlock()
+
+	session, dialErr := NewSerialSession(projectPath, target, cfg)
+	if dialErr != nil {
+		return "", classifySerialError(dialErr), dialErr
+	}
+
+	m.mu.Lock()
+	if m.maxSessions > 0 && len(m.sessions) >= m.maxSessions {
+		m.evictDisconnectedSessions()
+		if len(m.sessions) >= m.maxSessions {
+			m.mu.Unlock()
+			session.Close()
+			return "", ErrCodeSessionLimit, fmt.Errorf("max sessions (%d) reached", m.maxSessions)
+		}
+	}
+	sid := session.ID()
+	session.onClose = func() {
+		m.mu.Lock()
+		delete(m.sessions, sid)
+		m.mu.Unlock()
+	}
+	m.sessions[sid] = session
+	m.mu.Unlock()
+
+	slog.Info(
+		"terminal: new serial session created",
+		slog.String("session", sid),
+		slog.String("project", projectPath),
+		slog.Int("local_port", target.LocalPort),
+	)
+	return sid, "", nil
+}
+
 // HandleWebSocket handles a WebSocket connection request.
 // If sessionID is provided and the session still exists, the client reconnects
-// to that session. Otherwise, a new session is created.
+// to that session. Otherwise, a new session is created — unless kind says the
+// caller is reattaching to an SSH session that is gone, in which case it must
+// NOT silently fall back to a local shell.
 func (m *Manager) HandleWebSocket(w http.ResponseWriter, r *http.Request, projectPath, cwd, sessionID string, initialCols, initialRows uint16) error {
+	return m.HandleWebSocketKind(w, r, projectPath, cwd, sessionID, initialCols, initialRows, "")
+}
+
+// HandleWebSocketKind is HandleWebSocket with an explicit session kind. A
+// `kind=ssh` request whose session no longer exists is answered with an
+// ssh_session_ended error frame and closed: a tab that was showing a remote
+// shell must never quietly turn into a shell on the server instead.
+func (m *Manager) HandleWebSocketKind(w http.ResponseWriter, r *http.Request, projectPath, cwd, sessionID string, initialCols, initialRows uint16, kind string) error {
 	m.mu.Lock()
 
 	// Check if terminal is disabled
@@ -147,6 +292,14 @@ func (m *Manager) HandleWebSocket(w http.ResponseWriter, r *http.Request, projec
 		}
 	}
 
+	if session == nil && kind == KindSSH {
+		// An SSH session that is gone is GONE: reconnecting opens nothing, and
+		// falling through would start a local shell on the server.
+		m.mu.Unlock()
+		refuseOverWebSocket(w, r, ErrCodeSSHSessionEnded, "ssh session ended", websocket.StatusNormalClosure)
+		return nil
+	}
+
 	// Create new session if needed
 	if session == nil {
 		// Enforce session limit. Before rejecting, reclaim slots held by
@@ -157,20 +310,8 @@ func (m *Manager) HandleWebSocket(w http.ResponseWriter, r *http.Request, projec
 		if !m.hasSessionSlotLocked() {
 			m.mu.Unlock()
 			// Upgrade to WebSocket just to send the error, then close
-			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-				OriginPatterns: []string{
-					"http://" + r.Host,
-					"https://" + r.Host,
-					"http://localhost:*",
-					"https://localhost:*",
-					"http://127.0.0.1:*",
-					"https://127.0.0.1:*",
-				},
-			})
-			if err == nil {
-				sendWSError(conn, ErrCodeSessionLimit, fmt.Sprintf("max sessions (%d) reached", m.maxSessions))
-				_ = conn.Close(websocket.StatusPolicyViolation, "session limit")
-			}
+			refuseOverWebSocket(w, r, ErrCodeSessionLimit,
+				fmt.Sprintf("max sessions (%d) reached", m.maxSessions), websocket.StatusPolicyViolation)
 			return nil
 		}
 
@@ -183,20 +324,7 @@ func (m *Manager) HandleWebSocket(w http.ResponseWriter, r *http.Request, projec
 			if errors.As(err, new(*PlatformError)) {
 				errCode = ErrCodePlatformUnsupported
 			}
-			conn, wsErr := websocket.Accept(w, r, &websocket.AcceptOptions{
-				OriginPatterns: []string{
-					"http://" + r.Host,
-					"https://" + r.Host,
-					"http://localhost:*",
-					"https://localhost:*",
-					"http://127.0.0.1:*",
-					"https://127.0.0.1:*",
-				},
-			})
-			if wsErr == nil {
-				sendWSError(conn, errCode, err.Error())
-				_ = conn.Close(websocket.StatusInternalError, errCode)
-			}
+			refuseOverWebSocket(w, r, errCode, err.Error(), websocket.StatusInternalError)
 			return nil
 		}
 
@@ -224,14 +352,7 @@ func (m *Manager) HandleWebSocket(w http.ResponseWriter, r *http.Request, projec
 	// Upgrade to WebSocket. Keep this same-origin by default while allowing
 	// localhost development frontends that proxy to the backend.
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns: []string{
-			"http://" + r.Host,
-			"https://" + r.Host,
-			"http://localhost:*",
-			"https://localhost:*",
-			"http://127.0.0.1:*",
-			"https://127.0.0.1:*",
-		},
+		OriginPatterns: originPatterns(r),
 	})
 	if err != nil {
 		return fmt.Errorf("websocket upgrade failed: %w", err)

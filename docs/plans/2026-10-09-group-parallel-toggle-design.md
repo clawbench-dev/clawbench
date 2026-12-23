@@ -3,7 +3,7 @@
 > 2026-10-09。两项改动：
 > A. `MentionCard` 的锁图标**只在有密送时才显示**（当前恒显）。
 > B. 群聊 actionbar 增加**并发执行开关**：打开后，用户 @ 多人（或不 @ 人）时
->    他们**并发执行**；智能体之间 @ 不受此开关控制（由它们自己决定）。
+>    他们**并发执行**；专家之间 @ 不受此开关控制（由它们自己决定）。
 
 ## 1. 问题
 
@@ -20,14 +20,14 @@ affordance，是否设置由 `is-private` 样式承载」。用户要求：**默
 按标签分组（`resolveSpeakerGroups`），于是 N 张卡 = N 个 sequential 组 = **串行**发言。
 
 并发能力**已存在**（§14 并发发言已实现）：标签带 `mode="parallel"` 即并发，
-且智能体已被 `group_prompt.go:73` 教导自己用这个属性。缺的是**用户侧的一个入口**：
+且专家已被 `group_prompt.go:73` 教导自己用这个属性。缺的是**用户侧的一个入口**：
 让用户一句话就能让本轮自己 @ 的成员并发执行，而不必手写 `mode="parallel"`。
 
 ## 2. 关键事实（已核实）
 
-1. **智能体之间 @ 已自带并发控制**：`group_prompt.go` 已教成员/主持人用
+1. **专家之间 @ 已自带并发控制**：`group_prompt.go` 已教成员/主持人用
    `mode="parallel"`，`grouprouting.Parse` 已解析该属性，`resolveSpeakerGroups`
-   已按组 `Parallel` 并发。故「智能体之间 @ 不受开关控制」**无需任何改动**。
+   已按组 `Parallel` 并发。故「专家之间 @ 不受开关控制」**无需任何改动**。
 2. **主持人模式下用户不路由**（决策 #47）：`runRounds` 的种子来自主持人的
    mention，用户的 `o.userMessage` 只被 `storeUserNotes`（密送）消费。故开关
    在主持人模式**无作用** → 仅自由模式显示。
@@ -47,8 +47,8 @@ affordance，是否设置由 `is-private` 样式承载」。用户要求：**默
 | 3 | 开关**仅自由模式显示**（主持人模式无作用，显示会误导）。 |
 | 4 | 开关语义 = **用户种子的默认并发**：打开时，用户 @ 的多个成员合并为**一个 parallel 组**；不 @ 人时全体成员为**一个 parallel 组**。 |
 | 5 | 实现位置 = **后端 drain 时按群设置合并**（单一真源，直发/排队一致；消息文本不记录并发意图）。 |
-| 6 | **不覆盖智能体自身的 `mode`**：开关只作用于用户种子；智能体 @ 出的组沿用其标签的 `mode`。 |
-| 7 | 开关**优先于用户种子的分组**：开关打开时，用户种子的全部公开 mention 成员合并为一个 parallel 组（成员卡从不写 `mode`，故这是唯一实际形态）。开关**不触碰**智能体消息里的任何 `mode`。 |
+| 6 | **不覆盖专家自身的 `mode`**：开关只作用于用户种子；专家 @ 出的组沿用其标签的 `mode`。 |
+| 7 | 开关**优先于用户种子的分组**：开关打开时，用户种子的全部公开 mention 成员合并为一个 parallel 组（成员卡从不写 `mode`，故这是唯一实际形态）。开关**不触碰**专家消息里的任何 `mode`。 |
 
 ## 4. Part A：锁图标
 
@@ -124,7 +124,7 @@ func SetGroupParallelDefault(groupID string, enabled bool) error
 - 新增 emit `'toggle-parallel'`。
 
 i18n（zh/en）：`chat.actions.parallel`、`chat.actions.wideLabels.parallel`、
-`group.parallelHint`（说明「打开后你 @ 的成员并发执行；智能体之间的 @ 不受影响」）。
+`group.parallelHint`（说明「打开后你 @ 的成员并发执行；专家之间的 @ 不受影响」）。
 
 ### 5.5 数据流总览
 
@@ -150,7 +150,7 @@ i18n（zh/en）：`chat.actions.parallel`、`chat.actions.wideLabels.parallel`�
   - 用户 @ 两个成员 → **一个** parallel 组（并发），两行都落库；
   - 用户不 @ 人 → 全体为一个 parallel 组；
   - 开关关闭 → 保持现有行为（@ 多人 = 多个 sequential 组；不@人 = 一个 sequential 组）。
-  - **智能体 @ 不受影响**：成员发出的 `mode="parallel"` 标签仍并发（开关关闭时亦然）。
+  - **专家 @ 不受影响**：成员发出的 `mode="parallel"` 标签仍并发（开关关闭时亦然）。
   - 显式标签 mode 优先（决策 #7）。
 - **Go（handler）**：PATCH 只带 `parallelDefault` 成功；只带 `maxRounds` 仍成功；
   两者都缺 → 400。
@@ -188,7 +188,7 @@ i18n（zh/en）：`chat.actions.parallel`、`chat.actions.wideLabels.parallel`�
 
 **测试与变异**：
 - Go：设置往返 3 态；handler 三例（只 parallel / 两者都缺 400 / 只 maxRounds）；
-  编排 4 例（开关开@多人合并、开关开不@人全体并发、开关关不覆盖智能体 mode、
+  编排 4 例（开关开@多人合并、开关开不@人全体并发、开关关不覆盖专家 mode、
   开关关@多人串行）。
 - 变异：把 `parallelSeed` 强制 `false` → 2 个「开关开」测试变红（确认非空转）。
 - 前端：MentionCard 锁两态；ChatInputBar 开关渲染/active/emit 三例；
@@ -198,7 +198,7 @@ i18n（zh/en）：`chat.actions.parallel`、`chat.actions.wideLabels.parallel`�
 ## 8. 不做 / 边界
 
 - **不改** `buildMentionTag` / `serializeMentionCards` 的文本协议（决策 #5：设置是唯一真源）。
-- **不改**智能体 prompt（它们已会用 `mode="parallel"`）。
+- **不改**专家 prompt（它们已会用 `mode="parallel"`）。
 - **不改**主持人模式的种子（用户不路由，开关隐藏）。
 - **不给排队表加列**（设置是群级持久状态，drain 时读取）。
 - **不覆盖**用户显式写入标签的 `mode`。

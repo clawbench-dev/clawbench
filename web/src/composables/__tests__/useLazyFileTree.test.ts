@@ -6,6 +6,7 @@ interface Item {
   name: string
   type: string
   size?: number
+  archive?: boolean
 }
 
 /** Stub /api/dir so each ?path= returns the mapped direct children. */
@@ -193,6 +194,23 @@ describe('useLazyFileTree', () => {
 
     tree.replaceRoots(bulk.nodes)
     expect(tree.roots.value.map(n => n.path)).toEqual(['web', 'README.md'])
+  })
+
+  it('keeps the size and archive flag of an archive node (a file on disk)', async () => {
+    mockDir({
+      '': [
+        { name: 'bundle.zip', type: 'file', archive: true, size: 2048 },
+        { name: 'plain', type: 'dir' },
+      ],
+    })
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('')
+    const zip = tree.roots.value[0]
+    expect(zip.isDir).toBe(false)
+    expect(zip.archive).toBe(true)
+    expect(zip.size).toBe(2048)
+    expect(zip.file?.size).toBe(2048)
+    expect(tree.roots.value[1].size).toBeUndefined()
   })
 
   it('currentEpoch advances on loadRoot and clear (bulk loads can abort)', async () => {

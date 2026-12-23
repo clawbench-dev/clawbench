@@ -15,6 +15,18 @@ vi.mock('@/utils/appLog', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
 }))
 
+// The one write the panel performs: creating an agent on a detected-but-empty
+// harness (the "scanned, no agent yet" path).
+const { apiPostMock, apiPatchMock } = vi.hoisted(() => ({
+  apiPostMock: vi.fn(),
+  apiPatchMock: vi.fn(),
+}))
+vi.mock('@/utils/api', () => ({
+  apiPost: (...args: unknown[]) => apiPostMock(...args),
+  apiPatch: (...args: unknown[]) => apiPatchMock(...args),
+  apiGet: vi.fn().mockResolvedValue({}),
+}))
+
 vi.mock('@/utils/download', () => ({
   downloadByUrl: vi.fn(),
 }))
@@ -85,6 +97,18 @@ vi.mock('@/composables/useDockPlugins', async (importOriginal) => {
   }
 })
 
+// The wizard's dismissal is recorded on the server (`welcome_dismissed` in
+// config), read back through `serverConfig`. Mock the composable so a test can
+// drive that server value directly: `serverConfigRef.value` is what
+// GET /api/config would have returned.
+const { serverConfigRef, patchConfigMock } = vi.hoisted(() => ({
+  serverConfigRef: { value: {} as Record<string, unknown> },
+  patchConfigMock: vi.fn(),
+}))
+vi.mock('@/composables/useSettingsConfig', () => ({
+  useSettingsConfig: () => ({ patchConfig: patchConfigMock, serverConfig: serverConfigRef }),
+}))
+
 vi.mock('@/components/AgentInstallDialog.vue', () => ({
   default: {
     name: 'AgentInstallDialog',
@@ -102,7 +126,7 @@ const BACKENDS = [
 ]
 
 /**
- * `/api/agents` runs a real backend detection scan and can take seconds. The
+ * `/api/harnesses` runs a real detection scan and can take seconds. The
  * component only assigns `backends` once BOTH fetches resolve, so during that
  * window `sortedBackends` is empty. Before the fix the whole `.backends-list`
  * rendered blank — this test pins the section-level indicator that fills it.
@@ -117,15 +141,15 @@ function mockFetchWithPendingAgents() {
     if (url === '/api/backends') {
       return { ok: true, json: async () => ({ backends: BACKENDS }) }
     }
-    if (url === '/api/agents') {
+    if (url === '/api/harnesses') {
       // Deliberately never resolves until the test says so.
       await agentsPending
-      return { ok: true, json: async () => ({ agents: [] }) }
+      return { ok: true, json: async () => ({ harnesses: [] }) }
     }
     return { ok: true, json: async () => ({}) }
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { resolveAgents: (agents: unknown[]) => resolveAgents({ agents }) }
+  return { resolveAgents: (harnesses: unknown[]) => resolveAgents({ harnesses }) }
 }
 
 describe('WelcomeOverlay — backend detection loading indicator', () => {
@@ -180,7 +204,7 @@ describe('WelcomeOverlay — backend detection loading indicator', () => {
     // -only condition would leave the spinner up forever on an empty catalogue.
     const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/backends') return { ok: true, json: async () => ({ backends: [] }) }
-      if (url === '/api/agents') return { ok: true, json: async () => ({ agents: [] }) }
+      if (url === '/api/harnesses') return { ok: true, json: async () => ({ harnesses: [] }) }
       return { ok: true, json: async () => ({}) }
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -207,18 +231,21 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
     vi.clearAllMocks()
   })
 
-  function mockFetchResolved(agents: Array<{ id: string; backend: string }> = []) {
+  /** One harness row as GET /api/harnesses reports it. */
+  type HarnessFixture = { id: string; vendor: string; detected: boolean; agentCount?: number; defaultAgentId?: string }
+
+  function mockFetchResolved(harnesses: HarnessFixture[] = []) {
     const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/backends') return { ok: true, json: async () => ({ backends: BACKENDS }) }
-      if (url === '/api/agents') return { ok: true, json: async () => ({ agents }) }
+      if (url === '/api/harnesses') return { ok: true, json: async () => ({ harnesses }) }
       return { ok: true, json: async () => ({}) }
     })
     vi.stubGlobal('fetch', fetchMock)
     return fetchMock
   }
 
-  async function mountLoaded(agents: Array<{ id: string; backend: string }> = []) {
-    mockFetchResolved(agents)
+  async function mountLoaded(harnesses: HarnessFixture[] = []) {
+    mockFetchResolved(harnesses)
     const wrapper = mount(WelcomeOverlay, { global: { stubs: { teleport: true } } })
     await nextTick()
     wrapper.vm.forceShow()
@@ -228,7 +255,7 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
   }
 
   it('puts installed backends first and filters by state', async () => {
-    const wrapper = await mountLoaded([{ id: 'agent-claude', backend: 'claude' }])
+    const wrapper = await mountLoaded([{ id: 'claude', vendor: 'claude', detected: true, agentCount: 1, defaultAgentId: 'agent-claude' }])
 
     const cards = wrapper.findAll('.backend-item')
     expect(cards).toHaveLength(2)
@@ -273,7 +300,7 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
   })
 
   it('starts a chat with the installed agent when its card is clicked', async () => {
-    const wrapper = await mountLoaded([{ id: 'agent-claude', backend: 'claude' }])
+    const wrapper = await mountLoaded([{ id: 'claude', vendor: 'claude', detected: true, agentCount: 1, defaultAgentId: 'agent-claude' }])
 
     await wrapper.find('[data-backend="claude"]').trigger('click')
 
@@ -292,6 +319,59 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
 
     wrapper.unmount()
   })
+
+  // A scan records what AI is on this machine and no longer creates agents, so
+  // "detected but zero agents" is the normal state for a fresh install. The
+  // card must offer a way in: one click creates an agent with default values
+  // and drops the user straight into the chat.
+  it('creates an agent for a detected harness that has none, then starts a chat', async () => {
+    const fetchMock = mockFetchResolved([
+      { id: 'claude', vendor: 'claude', detected: true, agentCount: 0 },
+    ])
+    apiPostMock.mockReset().mockResolvedValue({ id: 'brand-new-agent' })
+
+    const wrapper = mount(WelcomeOverlay, { global: { stubs: { teleport: true } } })
+    await nextTick()
+    wrapper.vm.forceShow()
+    await flushPromises()
+    await nextTick()
+
+    await wrapper.find('[data-backend="claude"]').trigger('click')
+    await flushPromises()
+
+    expect(apiPostMock).toHaveBeenCalledWith('/api/agents', { harness_id: 'claude', name: 'Claude Code' })
+    expect(wrapper.emitted('startChat')).toEqual([['brand-new-agent']])
+    expect(fetchMock).toHaveBeenCalledWith('/api/harnesses')
+
+    wrapper.unmount()
+  })
+
+  // One vendor can have several harness instances, and an undetected one (its
+  // CLI is not on this machine) may sort first. The card must target the
+  // DETECTED instance: creating an agent on an undetected harness would fail at
+  // the first turn.
+  it('targets the detected instance of a vendor, not an undetected one listed first', async () => {
+    const fetchMock = mockFetchResolved([
+      { id: 'claude-manual', vendor: 'claude', detected: false, agentCount: 0 },
+      { id: 'claude', vendor: 'claude', detected: true, agentCount: 1, defaultAgentId: 'agent-claude' },
+    ])
+    apiPostMock.mockReset().mockResolvedValue({ id: 'should-not-happen' })
+
+    const wrapper = mount(WelcomeOverlay, { global: { stubs: { teleport: true } } })
+    await nextTick()
+    wrapper.vm.forceShow()
+    await flushPromises()
+    await nextTick()
+
+    await wrapper.find('[data-backend="claude"]').trigger('click')
+    await flushPromises()
+
+    expect(apiPostMock).not.toHaveBeenCalled()
+    expect(wrapper.emitted('startChat')).toEqual([['agent-claude']])
+    expect(fetchMock).toHaveBeenCalledWith('/api/harnesses')
+
+    wrapper.unmount()
+  })
 })
 
 describe('WelcomeOverlay — two-step wizard', () => {
@@ -299,6 +379,11 @@ describe('WelcomeOverlay — two-step wizard', () => {
     localStorage.clear()
     presetRef.value = 'developer'
     applyPresetMock.mockClear()
+    // A fresh server state: not dismissed yet.
+    serverConfigRef.value = { welcome_dismissed: false }
+    patchConfigMock.mockReset().mockImplementation(async (changes: Record<string, unknown>) => {
+      serverConfigRef.value = { ...serverConfigRef.value, ...changes }
+    })
   })
 
   afterEach(() => {
@@ -306,18 +391,23 @@ describe('WelcomeOverlay — two-step wizard', () => {
     vi.clearAllMocks()
   })
 
-  async function mountLoaded() {
+  async function mountLoaded(force = true) {
     const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/backends') return { ok: true, json: async () => ({ backends: BACKENDS }) }
-      if (url === '/api/agents') {
-        return { ok: true, json: async () => ({ agents: [{ id: 'agent-claude', backend: 'claude' }] }) }
+      if (url === '/api/harnesses') {
+        return {
+          ok: true,
+          json: async () => ({
+            harnesses: [{ id: 'claude', vendor: 'claude', detected: true, agentCount: 1, defaultAgentId: 'agent-claude' }],
+          }),
+        }
       }
       return { ok: true, json: async () => ({}) }
     })
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mount(WelcomeOverlay, { global: { stubs: { teleport: true } } })
     await nextTick()
-    wrapper.vm.forceShow()
+    if (force) wrapper.vm.forceShow()
     await flushPromises()
     await nextTick()
     return wrapper
@@ -399,21 +489,60 @@ describe('WelcomeOverlay — two-step wizard', () => {
   })
 
   // The wizard is a first-run guide, not a launcher: finishing it must stop it
-  // from opening on the next launch. Before this, only the small "don't show
-  // again" link recorded that, so every launch re-opened the wizard.
-  it('counts "start" as seen, so the wizard stays closed on later launches', async () => {
+  // from opening on the next launch — on EVERY client of this server, so the
+  // dismissal is recorded in server config rather than this browser's storage.
+  it('records "start" as a server-side dismissal, so the wizard stays closed on later launches', async () => {
     const wrapper = await mountLoaded()
     await wrapper.find('.btn-ok').trigger('click')
     await wrapper.find('.btn-ok').trigger('click')
     await flushPromises()
 
-    expect(localStorage.getItem('clawbench_welcome_dismissed')).toBe('true')
+    expect(patchConfigMock).toHaveBeenCalledWith({ welcome_dismissed: true })
+    // The server now reports the dismissal; the legacy local key is not written.
+    expect(serverConfigRef.value.welcome_dismissed).toBe(true)
+    expect(localStorage.getItem('clawbench_welcome_dismissed')).toBeNull()
 
     // The startup path calls show(); it must now be a no-op.
     ;(wrapper.vm as unknown as { show: () => void }).show()
     await nextTick()
     expect((wrapper.vm as unknown as { visible: boolean }).visible).toBe(false)
 
+    wrapper.unmount()
+  })
+
+  it('does not open when another client already dismissed it on the server', async () => {
+    // Closing the panel on one device is stored on the server, so a second
+    // device with empty local storage must not get the panel again.
+    serverConfigRef.value = { welcome_dismissed: true }
+    const wrapper = await mountLoaded(false)
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await nextTick()
+    expect((wrapper.vm as unknown as { visible: boolean }).visible).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('honours a legacy local dismissal and mirrors it up to the server', async () => {
+    // A device that dismissed before the state moved must not see the panel
+    // again; the flag is copied to the server so other clients stop too.
+    localStorage.setItem('clawbench_welcome_dismissed', 'true')
+    const wrapper = await mountLoaded(false)
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await flushPromises()
+
+    expect((wrapper.vm as unknown as { visible: boolean }).visible).toBe(false)
+    expect(patchConfigMock).toHaveBeenCalledWith({ welcome_dismissed: true })
+
+    wrapper.unmount()
+  })
+
+  it('does not write to the legacy local key when dismissed', async () => {
+    const wrapper = await mountLoaded()
+    ;(wrapper.vm as unknown as { dontShowAgain: () => void }).dontShowAgain()
+    await flushPromises()
+
+    expect(patchConfigMock).toHaveBeenCalledWith({ welcome_dismissed: true })
+    expect(localStorage.getItem('clawbench_welcome_dismissed')).toBeNull()
     wrapper.unmount()
   })
 

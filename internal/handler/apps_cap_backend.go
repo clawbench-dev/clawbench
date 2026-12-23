@@ -14,6 +14,7 @@ import (
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/sharestore"
 )
 
 // 应用 → 平台的其余几项能力：分享链接、跑脚本、聊天区注入、系统推送。
@@ -206,7 +207,7 @@ func shareWorkspaceFile(c *appCall, rel string) error {
 		writeJSON(c.Response, http.StatusNotFound, map[string]string{strReqError: "not a shareable file"})
 		return nil //nolint:nilerr // the failure is already written as the response
 	}
-	token, _, err := service.UpsertFileShare(abs, filepath.Base(abs), filepath.Dir(abs), c.ProjectPath)
+	token, _, err := sharestore.UpsertFileShare(abs, filepath.Base(abs), filepath.Dir(abs), c.ProjectPath)
 	if err != nil {
 		writeJSON(c.Response, http.StatusInternalServerError, map[string]string{strReqError: "cannot create share link"})
 		return nil //nolint:nilerr // the failure is already written as the response

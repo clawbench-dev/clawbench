@@ -5,6 +5,7 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,7 @@ func agentMap(agents ...*model.Agent) map[string]*model.Agent {
 // TestResolveSessionSpeakers_SingleAgent pins the ordinary path: a non-group
 // session resolves only its session-level agent (no member roster).
 func TestResolveSessionSpeakers_SingleAgent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/speakertest"
 	require.NoError(t, func() error { _, err := store.ProjectIDForPath(project); return err }())
 
@@ -43,7 +44,7 @@ func TestResolveSessionSpeakers_SingleAgent(t *testing.T) {
 // HOST, and the roster maps each member row id to its own identity — including a
 // member that LEFT (its past speech must keep resolving).
 func TestResolveSessionSpeakers_Group(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/speakertest"
 	require.NoError(t, func() error { _, err := store.ProjectIDForPath(project); return err }())
 
@@ -86,7 +87,7 @@ func TestResolveSessionSpeakers_Group(t *testing.T) {
 // the underlying agent later does NOT retroactively rename its past speech in
 // share snapshots. The session-level agent (host) still tracks the live name.
 func TestResolveSessionSpeakers_MemberNameIsSnapshot(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/speakertest-snapshot"
 	require.NoError(t, func() error { _, err := store.ProjectIDForPath(project); return err }())
 
@@ -116,7 +117,7 @@ func TestResolveSessionSpeakers_MemberNameIsSnapshot(t *testing.T) {
 // regression: two instances of the SAME agent in one group must resolve to
 // DIFFERENT names, or the share snapshot cannot tell them apart.
 func TestResolveSessionSpeakers_DuplicateInstancesDistinctNames(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/speakertest-dup"
 	require.NoError(t, func() error { _, err := store.ProjectIDForPath(project); return err }())
 
@@ -151,7 +152,7 @@ func TestResolveSessionSpeakers_DuplicateInstancesDistinctNames(t *testing.T) {
 // avatars ARE carried for the anonymous viewer (which cannot resolve them any
 // other way). This is the deliberate reversal of the earlier no-avatar policy.
 func TestResolveSessionSpeakers_CarriesAvatarOnSharePath(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/speakertest"
 	require.NoError(t, func() error { _, err := store.ProjectIDForPath(project); return err }())
 
@@ -177,7 +178,7 @@ func TestResolveSessionSpeakers_CarriesAvatarOnSharePath(t *testing.T) {
 // TestResolveSessionSpeakers_UnknownSession is the defensive path: an unknown id
 // yields nothing rather than a panic.
 func TestResolveSessionSpeakers_UnknownSession(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	sessionAgent, speakers := ResolveSessionSpeakers("no-such-session")
 	assert.Nil(t, sessionAgent)
 	assert.Nil(t, speakers)
@@ -187,7 +188,7 @@ func TestResolveSessionSpeakers_UnknownSession(t *testing.T) {
 // backend/name when the agent is no longer in the registry (deleted agent), so
 // the icon still renders instead of vanishing.
 func TestResolveSessionSpeakers_MissingAgentFallsBackToRow(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/speakertest"
 	require.NoError(t, func() error { _, err := store.ProjectIDForPath(project); return err }())
 
@@ -208,7 +209,7 @@ func TestResolveSessionSpeakers_MissingAgentFallsBackToRow(t *testing.T) {
 // avatar. Here the member's display name equals the agent's, so AgentName stays
 // empty (no redundant "Claude · Claude" disclosure).
 func TestSpeakerFromMember_PrefersMemberAvatarOverAgentAvatar(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	withAgents(t, agentMap(&model.Agent{ID: "claude", Name: "Claude", Backend: "claude", Avatar: "<svg>agent</svg>"}))
 
 	project := "/tmp/speaker-avatar"

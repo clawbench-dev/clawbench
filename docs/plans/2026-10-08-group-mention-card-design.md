@@ -56,14 +56,14 @@
 
 | 维度 | 附件卡 / 引用卡 | **成员卡** |
 |---|---|---|
-| 前导 | 文件类型图标（方形 20% 圆角） | **智能体真实头像（圆形）** |
+| 前导 | 文件类型图标（方形 20% 圆角） | **专家真实头像（圆形）** |
 | 文字 | 等宽 `--font-mono` | **比例字体**（人名，不是路径） |
 | 底色 | accent 10% / accent 渐变 | **中性 `--bg-tertiary` + 描边** |
 | 形状 | `--radius-lg` | **`--radius-full` 胶囊** |
 | 竖脊 | 引用卡独占（accent 3px inset） | 不用 |
 
 三个**正交结构信号**（圆形头像 / 比例字体 / 中性底）任何主题下一眼可辨；头像自带
-智能体品牌色，身份由它承载，卡片本身不抢色（不靠颜色档位——3/36 主题下 accent 会撞，
+专家品牌色，身份由它承载，卡片本身不抢色（不靠颜色档位——3/36 主题下 accent 会撞，
 见 `session_status_slot_motion_over_hue` 的教训）。
 
 **密送两态**：
@@ -234,9 +234,9 @@ review 怀疑跨会话发送 `dispatchToTarget`（`useConversationTarget.ts:216-
 - C2 三条泄漏路径：换成 `StripEndTag`（不去 private）→ 5 测试红（三条各覆盖）
 - e2e：还原 @ 菜单插入标签 → spec 红（`unexpected value "<clawbench-mention …>"`）
 
-## 10. 第二轮子智能体 review（2026-10-09）与整改
+## 10. 第二轮子专家 review（2026-10-09）与整改
 
-第一轮实施后派子智能体 review，查出 1 Critical + 2 Important + 3 Minor，**全部已修并变异验证**：
+第一轮实施后派子专家 review，查出 1 Critical + 2 Important + 3 Minor，**全部已修并变异验证**：
 
 | # | 严重度 | 问题 | 修法 | 变异判据 |
 |---|---|---|---|---|

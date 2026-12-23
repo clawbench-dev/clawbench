@@ -124,13 +124,10 @@ CREATE TABLE IF NOT EXISTS live_notes (
 	token TEXT PRIMARY KEY,
 	project_id INTEGER NOT NULL DEFAULT 0,
 	title TEXT NOT NULL DEFAULT '',
-	status TEXT NOT NULL DEFAULT 'idle',
+	-- minutes / revised are the CONTENT; the job status and the error live in
+	-- live_notes_artifacts, one row per artifact.
 	minutes TEXT NOT NULL DEFAULT '',
-	error TEXT NOT NULL DEFAULT '',
-	file_path TEXT NOT NULL DEFAULT '',
 	revised TEXT NOT NULL DEFAULT '',
-	revise_status TEXT NOT NULL DEFAULT 'idle',
-	revise_error TEXT NOT NULL DEFAULT '',
 	started_at INTEGER NOT NULL DEFAULT 0,
 	ended_at INTEGER NOT NULL DEFAULT 0,
 	dir_name TEXT NOT NULL DEFAULT '',
@@ -498,14 +495,56 @@ CREATE INDEX IF NOT EXISTS idx_terminal_history_recent
 	ON terminal_command_history(last_used_at DESC);
 `
 
+// HarnessesDDL creates the harnesses table: one row per AI harness instance
+// (docs/plans/2026-12-21-harness-split-design.md).
+//
+// A harness is one runnable AI on this machine: which vendor it belongs to, its
+// ACP spawn command, whether the last scan found its CLI, and the capability
+// snapshot (model list, modes, thinking levels, ACP probe bits) the ACP
+// handshake answered. These capability columns used to live on the agents row,
+// one copy per agent; now two agents on the same harness share one snapshot.
+//
+// A vendor can have several rows: the scanner creates one default row per
+// vendor whose CLI is on PATH (id = vendor id), and the user may add more
+// (id = <vendor>-<hex>) with a different spawn command.
+const HarnessesDDL = `
+CREATE TABLE IF NOT EXISTS harnesses (
+	id TEXT PRIMARY KEY,
+	vendor TEXT NOT NULL,
+	name TEXT NOT NULL,
+	acp_command TEXT NOT NULL DEFAULT '',
+	detected INTEGER NOT NULL DEFAULT 0,
+	models TEXT NOT NULL DEFAULT '[]',
+	models_auto_detected INTEGER NOT NULL DEFAULT 0,
+	thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
+	acp_available_modes TEXT NOT NULL DEFAULT '[]',
+	acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
+	acp_available_commands TEXT NOT NULL DEFAULT '[]',
+	acp_available_models TEXT NOT NULL DEFAULT '[]',
+	acp_initialized INTEGER NOT NULL DEFAULT 0,
+	acp_config_options TEXT NOT NULL DEFAULT '',
+	acp_extra_config_options TEXT NOT NULL DEFAULT '{}',
+	acp_mcp_http INTEGER NOT NULL DEFAULT 0,
+	acp_mcp_sse INTEGER NOT NULL DEFAULT 0,
+	acp_load_session INTEGER NOT NULL DEFAULT 0,
+	acp_list_sessions INTEGER NOT NULL DEFAULT 0,
+	acp_delete_session_probed INTEGER NOT NULL DEFAULT 0,
+	acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,
+	acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,
+	acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_harnesses_vendor ON harnesses(vendor);
+`
+
 const AgentDDL = `
 CREATE TABLE IF NOT EXISTS agents (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
 	specialty TEXT NOT NULL DEFAULT '',
-	backend TEXT NOT NULL,
+	harness_id TEXT NOT NULL DEFAULT '',
 	thinking_effort TEXT NOT NULL DEFAULT '',
-	thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
 	preferred_mode TEXT NOT NULL DEFAULT '',
 	preferred_model TEXT NOT NULL DEFAULT '',
 	preferred_thinking_effort TEXT NOT NULL DEFAULT '',
@@ -514,35 +553,16 @@ CREATE TABLE IF NOT EXISTS agents (
 	avatar TEXT NOT NULL DEFAULT '',
 	avatar_style TEXT NOT NULL DEFAULT '',
 	avatar_seed TEXT NOT NULL DEFAULT '',
-	models TEXT NOT NULL DEFAULT '[]',
-	models_auto_detected INTEGER NOT NULL DEFAULT 0,
 	sort_order INTEGER NOT NULL DEFAULT 0,
-	acp_command TEXT NOT NULL DEFAULT '',
-	acp_available_modes TEXT NOT NULL DEFAULT '[]',
-	acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
-	acp_available_commands TEXT NOT NULL DEFAULT '[]',
-	acp_available_models TEXT NOT NULL DEFAULT '[]',
-	-- 1 = the runtime has answered a capability probe (session/new succeeded),
-	-- whether or not it returned any models. 0 = never asked successfully, so a
-	-- later session must ask again. A FAILED probe leaves this at 0 on purpose:
-	-- the user may fix a missing login, and their model list has to arrive then.
-	acp_initialized INTEGER NOT NULL DEFAULT 0,
-	acp_config_options TEXT NOT NULL DEFAULT '',
-	acp_extra_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model generic option lists (issue #746)
-	acp_mcp_http INTEGER NOT NULL DEFAULT 0,
-	acp_mcp_sse INTEGER NOT NULL DEFAULT 0,
-	acp_delete_session_probed INTEGER NOT NULL DEFAULT 0,  -- 1 = the session/delete probe got an answer (issue #707)
-	acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,  -- 1 = session/delete works, even when not advertised
-	acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,  -- 1 = the session/fork probe got an answer
-	acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,  -- 1 = session/fork works, even when not advertised
 	auto_approve INTEGER NOT NULL DEFAULT 0,
 	disabled INTEGER NOT NULL DEFAULT 0,
 	project_id INTEGER DEFAULT NULL,  -- NULL = global; value = project-only (see model.Agent.ProjectID)
 	provider_id INTEGER DEFAULT NULL,  -- NULL = use the CLI's own config; value = row in providers
-	mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',  -- per-agent MCP policy (see model.MCPServerPolicy)
+	mcp_servers TEXT NOT NULL DEFAULT '{}',  -- per-agent MCP checklist: picked / unpicked names (see model.MCPServerPolicy)
 	tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',  -- tool grant for the built-in backend (see model.ToolPolicy); empty = no tools
 	skill_allow TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user ticked (canonical)
 	skill_unpicked TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user unticked
+	kb_collections TEXT NOT NULL DEFAULT '{"picked":[],"unpicked":[]}',  -- per-agent knowledge-base checklist (collection ids)
 	skip_project_context INTEGER NOT NULL DEFAULT 0,  -- 1 = do not inject AGENTS.md/CLAUDE.md (built-in backend only)
 	source_app TEXT NOT NULL DEFAULT '',  -- installed app id; empty = ordinary agent
 	source_key TEXT NOT NULL DEFAULT '',  -- agent id inside that app's manifest
@@ -550,8 +570,15 @@ CREATE TABLE IF NOT EXISTS agents (
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_agents_backend ON agents(backend);
 CREATE INDEX IF NOT EXISTS idx_agents_sort ON agents(sort_order);
+`
+
+// AgentHarnessIndexDDL is kept OUT of AgentDDL for the same reason as
+// AgentSourceIndexDDL: an old data dir's agents table has no harness_id column
+// yet, so creating the index in the CREATE TABLE batch would fail before the
+// ALTER gets a chance to add it. InitDB runs it right after that ALTER.
+const AgentHarnessIndexDDL = `
+CREATE INDEX IF NOT EXISTS idx_agents_harness ON agents(harness_id);
 `
 
 // AgentSourceIndexDDL is kept OUT of AgentDDL: an old data dir already has an
@@ -658,8 +685,8 @@ var ChatHistoryRoleCheckMigrationCols = []string{
 }
 
 // SecretsDDL creates the credential vault table. Values are stored encrypted
-// (AES-256-GCM, key in {DataDir}/secret.key); the UI only ever reads name and
-// description.
+// (AES-256-GCM, key in {DataDir}/secret.key, mode 0600); the UI only ever reads
+// name and description.
 const SecretsDDL = `
 CREATE TABLE IF NOT EXISTS secrets (
 	name        TEXT PRIMARY KEY,
@@ -668,4 +695,147 @@ CREATE TABLE IF NOT EXISTS secrets (
 	created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+`
+
+// SSHConnectionsDDL stores saved SSH targets for the terminal's SSH tabs
+// (docs/plans/2026-12-21-ssh-terminal-anywhere-design.md §6).
+//
+// Installation-wide on purpose: there is no project_id. A saved connection is
+// reusable from any project, like device/bridge records.
+//
+// Credentials are NOT stored here: secret_ref names an entry in the
+// secretstore vault (AES-GCM), the same treatment as model-provider keys.
+// host_key holds the TOFU fingerprint recorded on the first successful
+// connect; an empty value means "never connected, trust on first use".
+//
+// "Via a bridge" is expressed by via_mapping_local_port: 0 = direct dial,
+// non-zero = dial the port mapping listening on 127.0.0.1:<that port> (the
+// retired via_service_id service reference was converted to this in the
+// startup migration of internal/db).
+const SSHConnectionsDDL = `
+CREATE TABLE IF NOT EXISTS ssh_connections (
+	id                     TEXT PRIMARY KEY,
+	name                   TEXT NOT NULL,
+	host                   TEXT NOT NULL,
+	port                   INTEGER NOT NULL DEFAULT 22,
+	username               TEXT NOT NULL,
+	auth                   TEXT NOT NULL DEFAULT 'password',
+	secret_ref             TEXT NOT NULL DEFAULT '',
+	identity_file          TEXT NOT NULL DEFAULT '',
+	host_key               TEXT NOT NULL DEFAULT '',
+	via                    TEXT NOT NULL DEFAULT '',
+	via_mapping_local_port INTEGER NOT NULL DEFAULT 0,
+	last_connected_at      DATETIME,
+	created_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at             DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_ssh_connections_name ON ssh_connections(name);
+`
+
+// DeviceNetworkDDL stores stable bridge/device identities (the constant keeps
+// its historic name; the old device_networks / device_services /
+// device_connection_events tables were removed — existing databases convert
+// and drop them in internal/db's startup migration).
+//
+// Installation-global: native rows are registered automatically by the server
+// from the login session + the client's stable local_id, so local_id is the
+// unique identity of a native client (partial unique index ignores the empty
+// value carried by independent connectors). kind='connector' rows are the
+// independent bridges paired with a pairing code and carrying a credential
+// hash.
+const DeviceNetworkDDL = `
+CREATE TABLE IF NOT EXISTS connection_devices (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('native', 'connector')),
+    platform TEXT NOT NULL DEFAULT '',
+    capabilities TEXT NOT NULL DEFAULT '[]',
+    credential_hash TEXT NOT NULL DEFAULT '',
+    local_id TEXT NOT NULL DEFAULT '',
+    generation INTEGER NOT NULL DEFAULT 1,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    last_seen_at DATETIME,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_connection_devices_local ON connection_devices(local_id) WHERE local_id != '';
+CREATE INDEX IF NOT EXISTS idx_connection_devices_revoked_name ON connection_devices(revoked, name);
+`
+
+// WorkflowsDDL is the workflow definition. The graph (nodes + edges + canvas
+// coordinates) is one JSON column: saving is a single-row update, a run
+// snapshot is a copy, and adding a node field never needs a migration.
+const WorkflowsDDL = `
+CREATE TABLE IF NOT EXISTS workflows (
+    id          TEXT PRIMARY KEY,
+    project_id  INTEGER NOT NULL DEFAULT 0,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    graph_json  TEXT NOT NULL,
+    source_app  TEXT NOT NULL DEFAULT '',
+    source_key  TEXT NOT NULL DEFAULT '',
+    created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_workflows_project ON workflows(project_id, updated_at DESC);
+`
+
+// WorkflowRunsDDL is one execution of a workflow. snapshot_json freezes the
+// graph at start; the progress columns are denormalized so the session list can
+// show a row without counting nodes.
+const WorkflowRunsDDL = `
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    id            TEXT PRIMARY KEY,
+    workflow_id   TEXT NOT NULL,
+    workflow_name TEXT NOT NULL DEFAULT '',
+    project_id    INTEGER NOT NULL DEFAULT 0,
+    snapshot_json TEXT NOT NULL,
+    state_json    TEXT NOT NULL DEFAULT '{}',
+    input         TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL,
+    wait_reason   TEXT NOT NULL DEFAULT '',
+    trigger       TEXT NOT NULL DEFAULT 'manual',
+    trigger_ref   TEXT NOT NULL DEFAULT '',
+    session_id    TEXT NOT NULL DEFAULT '',
+    total_nodes   INTEGER NOT NULL DEFAULT 0,
+    done_nodes    INTEGER NOT NULL DEFAULT 0,
+    skipped_nodes INTEGER NOT NULL DEFAULT 0,
+    current_node  TEXT NOT NULL DEFAULT '',
+    round         INTEGER NOT NULL DEFAULT 0,
+    error         TEXT NOT NULL DEFAULT '',
+    started_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at   DATETIME NOT NULL DEFAULT '',
+    updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_wf_runs_workflow ON workflow_runs(workflow_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wf_runs_session ON workflow_runs(session_id);
+CREATE INDEX IF NOT EXISTS idx_wf_runs_trigger ON workflow_runs(trigger_ref, status);
+`
+
+// WorkflowRunNodesDDL is one node execution inside a run. exec_seq fences a
+// late write from an execution that has already been replaced (timeout, retry,
+// restart+resume).
+const WorkflowRunNodesDDL = `
+CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+    id           TEXT PRIMARY KEY,
+    run_id       TEXT NOT NULL,
+    node_id      TEXT NOT NULL,
+    node_name    TEXT NOT NULL DEFAULT '',
+    node_type    TEXT NOT NULL DEFAULT 'agent',
+    agent_id     TEXT NOT NULL DEFAULT '',
+    model        TEXT NOT NULL DEFAULT '',
+    iteration    INTEGER NOT NULL DEFAULT 0,
+    attempt      INTEGER NOT NULL DEFAULT 0,
+    exec_seq     INTEGER NOT NULL DEFAULT 0,
+    status       TEXT NOT NULL,
+    session_id   TEXT NOT NULL DEFAULT '',
+    message_id   INTEGER NOT NULL DEFAULT 0,
+    input_prompt TEXT NOT NULL DEFAULT '',
+    output       TEXT NOT NULL DEFAULT '',
+    error        TEXT NOT NULL DEFAULT '',
+    started_at   DATETIME NOT NULL DEFAULT '',
+    finished_at  DATETIME NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_run ON workflow_run_nodes(run_id, node_id, iteration);
+CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_session ON workflow_run_nodes(session_id);
 `

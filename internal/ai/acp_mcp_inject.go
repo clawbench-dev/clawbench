@@ -28,7 +28,7 @@ func (c *ACPConn) mcpServersForSession() []acp.McpServer {
 	}
 	// 内置工具服务（clawbench）由 ResolveMCPServers 按策略统一处理：all 策略或
 	// selected 勾选了它就自动出现在列表里。这里不需要任何特殊逻辑。
-	servers := model.ResolveMCPServers(c.agent.ID, GetAgentCapabilityRegistry().GetMCPCapabilities(c.agent.ID))
+	servers := model.ResolveMCPServersForSession(c.clawbenchSID, c.agent.ID, GetAgentCapabilityRegistry().GetMCPCapabilities(c.agent.ID))
 	return toACPMcpServers(servers)
 }
 

@@ -64,6 +64,16 @@ var allowedCJKFiles = map[string]string{
 	// IME (＠, ０-９) before routing. They are matched and rewritten, never shown.
 	"internal/push/common/pick.go": "full-width ＠ and digits normalized from IME input (matched, not displayed)",
 
+	// 内置卡片的规格（标题 / 兜底文案 / 给模型看的提示词片段）。与 internal/mcpserver
+	// 的工具描述同类：提示词面向模型，标题与兜底文案是平台内置卡的固定文字，
+	// 本地化是后续独立一件事。
+	"internal/cardkit/cardkit.go": "built-in card specs: model-facing prompts + built-in card titles/fallbacks (same class as internal/mcpserver copy)",
+
+	// export_session 把会话渲染成一个纯文本文件交给 AI 去读（工具结果，与
+	// prompt 同受众）：`---- tool ----` / `---- card ----` 这些记号与「已回答」
+	// 之类的标注是给模型看的格式，不是界面文案。
+	"internal/sessionexport/export.go": "export_session output is a text file the AI reads (tool result, same audience as prompts)",
+
 	// AI-facing system/role prompts. The models are told to reply in the
 	// user's language; the instruction text itself is authored in Chinese and
 	// is not rendered to any user.
@@ -83,11 +93,11 @@ var allowedCJKFiles = map[string]string{
 	// Live meeting-notes summarisation: the chunk and final-minute prompts are
 	// instructions to the model (section headings, "mark uncertain parts"),
 	// never rendered to a user. The transcript itself is model output.
-	"internal/service/live_notes.go": "AI meeting-minutes prompts (chunk + final summary)",
+	"internal/livenotes/live_notes.go": "AI meeting-minutes prompts (chunk + final summary)",
 	// Agent-mode minutes/proofreading: the same prompts, plus the role
 	// instructions for the agent run. AI-facing like the rows above; nothing
 	// here is rendered to a user.
-	"internal/service/live_notes_agent.go": "AI meeting-minutes prompts, agent mode (role + chunk + final)", // Shipped VALUES of `stt.trigger_words` / `stt.barge_in_words`: written into
+	"internal/livenotes/live_notes_agent.go": "AI meeting-minutes prompts, agent mode (role + chunk + final)", // Shipped VALUES of `stt.trigger_words` / `stt.barge_in_words`: written into
 	// config.yaml and compared against recognized speech, never rendered. The
 	// labels the settings page shows come from the locale tables.
 	"internal/model/defaults.go": "default trigger / barge-in word values (config data, not UI copy)",
@@ -97,8 +107,8 @@ var allowedCJKFiles = map[string]string{
 	// labels the settings page shows come from the locale tables.
 	"web/src/utils/audioTuning.ts":             "default trigger / barge-in word values (config data, not UI copy)",
 	"web/src/composables/useSettingsConfig.ts": "the same defaults mirrored for the client-side fallback",
-	"internal/service/live_notes_revise.go":    "AI proofreading prompt (replacement-pair format) and its NO_CHANGES sentinel",
-	"internal/service/live_notes_context.go":   "AI prompt blocks (glossary, meeting info, chat, key frames, previous todos); not user-visible",
+	"internal/livenotes/live_notes_revise.go":  "AI proofreading prompt (replacement-pair format) and its NO_CHANGES sentinel",
+	"internal/livenotes/live_notes_context.go": "AI prompt blocks (glossary, meeting info, chat, key frames, previous todos); not user-visible",
 	// Speech recognition enhancement: the context prompt is an instruction to
 	// the summary model, and the heading filter list is matched against a
 	// project document — neither is rendered. The user-facing labels live in
@@ -118,15 +128,10 @@ var allowedCJKFiles = map[string]string{
 	// their own packages too. Localizing it would require a spec-to-locale-key
 	// table for all 21 backends, which is a separate change.
 	"internal/ai/backends/builtin/backend.go": "BackendSpec.Specialty shipped data (rendered like every other backend's)",
-	// Knowledge base retrieval context: the block is prepended to the model's
-	// prompt ([知识库参考] + citation rules). It never reaches a human; the
-	// user-facing notice is a frontend chip.
-	"internal/kb/search.go": "AI-facing knowledge base injection prompt ([知识库参考] block)",
 	// Parsers that must recognize CJK punctuation/numerals in model or CLI
 	// output; the literals are matched, not displayed.
 	"internal/grouprouting/grouprouting.go":      "group routing mention target delimiters (CJK comma and dunhao)",
 	"internal/service/group_orchestrator.go":     "group routing mention target alias matching (CJK fullwidth parens and disabled suffix)",
-	"internal/askquestion/markdown.go":           "ordered-list marker regex (CJK numerals)",
 	"internal/ai/backends/deepseek/discovery.go": "model-list output parser (（默认：/ 的模型)",
 	"internal/rag/chunker.go":                    "sentence-boundary detector (。！？) for chunking",
 	"internal/speech/edge_tts.go":                "TTS segmentation: sentence/segment boundary punctuation (。！？；…，) is matched, never rendered",
@@ -179,13 +184,12 @@ var allowedCJKFiles = map[string]string{
 	"internal/secretredact/secretredact.go": "credential redaction placeholder (fixed wire marker, no locale context — see note)",
 	"internal/secrettools/secrettools.go":   "the same placeholder quoted in the secret_run tool description sent to the model",
 
-	// 浏览器页签（服务端中转层）：broker 的错误文本、端口映射失败说明都是
-	// 交给 MCP 工具结果里的模型文字（与 internal/mcpserver 同一类，那里整包
-	// 免检），由 browser_* 工具原样转述给模型；用户看到的是工具结果的展示，
-	// 不是这里的字面量。本地化与 mcpserver 一起作为独立事项待定。
-	"internal/plugin/browser/broker.go":   "browser command error text shown to the model (same audience as internal/mcpserver)",
-	"internal/plugin/browser/loopback.go": "browser loopback port-mapping failure text shown to the model",
-	"internal/plugin/browser/routes.go":   "browser route log lines (slog, operator-facing)",
+	// 浏览器页签（服务端中转层）：broker 的错误文本是交给 MCP 工具结果里的
+	// 模型文字（与 internal/mcpserver 同一类，那里整包免检），由 browser_* 工具
+	// 原样转述给模型；用户看到的是工具结果的展示，不是这里的字面量。本地化与
+	// mcpserver 一起作为独立事项待定。
+	"internal/plugin/browser/broker.go": "browser command error text shown to the model (same audience as internal/mcpserver)",
+	"internal/plugin/browser/routes.go": "browser route log lines (slog, operator-facing)",
 	// 出厂技能生成器：SKILL.md 的 frontmatter（名字、描述）与尾部说明是写给
 	// 模型看的技能元数据（决定它何时读手册），不渲染给用户；手册正文本身
 	// 来自 docs/user-guide，随手册本地化。
@@ -408,7 +412,10 @@ func TestNoNewHardcodedUserVisibleCJK(t *testing.T) {
 		// 与详情虽然给用户看，但和工具标签是同一件待定的事。它们的文案暂未
 		// 国际化，与 internal/ai/backends 的后端元数据同类，本地化作为独立
 		// 事项待定。这是有意的产品决策，不是遗漏。
-		if strings.HasPrefix(rel, "internal/mcpserver/") || strings.HasPrefix(rel, "internal/confirm/") {
+		// secretrequest 属于同一类：它是内置 MCP 服务那几个凭证工具的落地端，
+		// 返回值与错误文本给模型（以及工具结果卡片）看，不是界面文案。
+		if strings.HasPrefix(rel, "internal/mcpserver/") || strings.HasPrefix(rel, "internal/confirm/") ||
+			strings.HasPrefix(rel, "internal/secretrequest/") {
 			return nil
 		}
 		// 自我提升（技能与记忆整理）：整包免检，与 mcpserver / confirm 同类。
@@ -419,6 +426,14 @@ func TestNoNewHardcodedUserVisibleCJK(t *testing.T) {
 			return nil
 		}
 
+		// 工作流引擎整类，不是逐个文件：这里的文案分三种——给模型看的提示词
+		// （路由标签说明、自查模板）、写进 chat_history 的节点时间线系统消息
+		// （「第 2 步 · 评审」）、以及校验问题清单（保存/运行前展示）。时间线
+		// 是运行当时落库的，按查看时的语言再翻译需要另一套存储结构；本地化
+		// 与 mcpserver / confirm 一样作为独立事项待定。这是有意的产品决策。
+		if strings.HasPrefix(rel, "internal/plugin/workflow/") {
+			return nil
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil //nolint:nilerr // unreadable file is skipped, not a scan failure
@@ -451,7 +466,6 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 	// Frontend files whose CJK is legitimate. Each entry states why.
 	allow := map[string]string{
 		// Frontend mirrors of backend parser regexes / probes.
-		"utils/askQuestion.ts":  "ordered-list marker regex (mirrors internal/askquestion)",
 		"utils/groupRouting.ts": "mention-tag parser (mirrors internal/grouprouting)",
 		// Not copy: these are PATTERNS matched against an agent CLI's own error
 		// prose to decide whether the failure means "sign in". The Chinese
@@ -506,10 +520,6 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// are cheaper than a lookup with different behavior per environment.
 		"components/task/TaskFormPage.vue": "weekday label literals (array i18n messages break at build time)",
 		"utils/format.ts":                  "weekday label literals for the cron hint (same array-message trap)",
-		// Not copy: the dialog picks a friendlier label by matching Chinese verbs
-		// in the title the BACKEND supplies (删除 / 发送 / 修改). These are parser
-		// patterns against external data, never strings of our own.
-		"components/McpToolConfirmDialog.vue": "matches Chinese verbs in backend-supplied titles (parser, not UI copy)",
 		// Not copy: the regex recognizes and strips a model preamble that a
 		// translation run prepended ("将上述文本翻译成简体中文。"). It is matched
 		// against model output, never rendered.
@@ -527,10 +537,23 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// 的结果与报错（快照、找不到元素、标签到上限…），与 internal/mcpserver
 		// 的工具描述同一受众。界面自己的文案（标签条、工具条、空状态）走
 		// i18n 的 browser.* 键，不在这里。
+		// 内置卡片的声明镜像（与 internal/cardkit 的 builtinSpecs 同值）：标题与
+		// 兜底文案是服务端规格里的固定文字，不是这里新写的界面文案。
+		"utils/builtinCards.ts": "built-in card spec mirror of internal/cardkit's builtin table (server-authored titles/fallbacks)",
+
 		"components/browser/BrowserPanel.vue": "browser tool results/errors fed to the model (same audience as internal/mcpserver)",
 		"composables/useBrowserPanel.ts":      "browser tool results/errors fed to the model (same audience as internal/mcpserver)",
 		"utils/browserScripts.ts":             "injected page-script results/errors fed to the model (same audience as internal/mcpserver)",
 		"utils/androidBrowserBridge.ts":       "Android browser bridge error text fed to the model (same audience as internal/mcpserver)",
+		// Workflow template CONTENT, not UI chrome: the node names and prompts
+		// that pre-fill a new flow. They are Chinese-authored instructions to
+		// the model, like every other AI prompt in this repo; the surrounding
+		// editor UI is fully keyed. Localization of template content is part of
+		// the same pending decision as the backend timeline (see the Go guard).
+		"components/workflow/templates.ts": "workflow template content (pre-filled node names + AI prompts)",
+		// The "check before finishing" prompt that a new agent node starts with
+		// (also workflow content, not UI copy).
+		"components/workflow/graphAdapter.ts": "default self-check AI prompt for a new agent node",
 	}
 
 	var offenders []string

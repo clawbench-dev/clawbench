@@ -66,8 +66,6 @@ const i18n = createI18n({
           appcenter: '应用中心',
           usageMeter: '用量监控',
           security: '安全',
-          secrets: '凭证',
-          debug: '调试',
           about: '关于',
         },
         search: {
@@ -115,7 +113,6 @@ const globalStubs = {
   'lucide-bell': true,
   'lucide-shield': true,
   'lucide-key-round': true,
-  'lucide-bug': true,
   'lucide-info': true,
   'lucide-monitor-smartphone': true,
 }
@@ -153,8 +150,11 @@ describe('SettingsIndex', () => {
     const wrapper = mountIndex()
 
     const rows = wrapper.findAll('.settings-index__row')
-    // 36 + 辅助模型 + 工具 + 凭证：分类总数随功能长，这里钉住的是"每个
-    // categoryItems 里的分类都能在首页找到一行"，数量变化是有意的（新增分类时同步改这里）。
+    // 39 个分类：调试页已并入其它页；凭证并入了安全页；SSH 连接不再是独立分类（它并进了「终端」
+    // 设置页的一节）；智能体运行框架是拆出 AI 后端后新增的一页（排在专家之前）；
+    // 工作流是新增的一页。
+    // 这里钉住的是"每个 categoryItems 里的分类都能在首页找到一行"，
+    // 数量变化是有意的（新增分类时同步改这里）。
     expect(rows.length).toBe(39)
   })
 
@@ -171,8 +171,8 @@ describe('SettingsIndex', () => {
       card => card.find('.settings-card__header').text() === '系统',
     )
     expect(systemCard, 'the system group must still render').toBeDefined()
-    // 系统组现在 6 行：客户端、工具、调试、安全、凭证、关于。
-    expect(systemCard!.findAll('.settings-index__row').length).toBe(6)
+    // 系统组现在 4 行：客户端、工具、安全、关于（调试页已并入其它页，凭证并入了安全）。
+    expect(systemCard!.findAll('.settings-index__row').length).toBe(4)
   })
 
   it('renders category labels', () => {
@@ -197,7 +197,6 @@ describe('SettingsIndex', () => {
     expect(labels).toContain('消息推送')
     expect(labels).toContain('用量监控')
     expect(labels).toContain('安全')
-    expect(labels).toContain('调试')
     expect(labels).toContain('关于')
   })
 
@@ -220,17 +219,18 @@ describe('SettingsIndex', () => {
       card.findAll('.settings-index__row').length,
     )
     // 项目与外观 (2): 项目, 外观.
-    // 智能体 (4): 身份, 智能体, 技能, MCP.
+    // 智能体 (5): 身份, 智能体运行框架, 专家, 技能, MCP.
+    //   智能体运行框架排在专家前面：先看这台机器上有哪些 AI，再挑专家跑在哪个上。
     // 模型 (6): 模型提供商, 辅助模型, 文本嵌入, 语音朗读, 语音识别, 声纹.
     //   辅助模型排在模型提供商下面：这一页选的是「用哪个模型」，和提供商是
-    //   同一件事的两步；它以前在智能体组里，读起来像智能体的设置。
-    // 功能 (22): 功能编排, then the right-pane chat's three pages (聊天会话,
+    //   同一件事的两步；它以前在智能体组里，读起来像专家的设置。
+    // 功能 (23): 功能编排, then the right-pane chat's three pages (聊天会话,
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
-    //   then 消息推送, 用量监控 and 自我提升 (features with a page but no dock entry).
-    // 系统 (5): 工具(新增), 调试, 安全, 凭证(新增), 关于. The 客户端 page is omitted here
+    //   then 消息推送, 用量监控 (features with a page but no dock entry).
+    // 系统 (3): 工具(新增), 安全, 关于. 调试页已并入其它页。 The 客户端 page is omitted here
     // because this suite runs in a plain browser (no native shell), where every
     // row on that page is hidden — it would lead to an empty page.
-    expect(perCard).toEqual([2, 4, 6, 22, 5])
+    expect(perCard).toEqual([2, 5, 6, 23, 3])
     expect(perCard.reduce((a, b) => a + b, 0)).toBe(39)
   })
 
@@ -252,6 +252,24 @@ describe('SettingsIndex', () => {
     expect(paths(row.find('svg').html())).toEqual(paths(mount(MEETING_ICON).html()))
   })
 
+  // Every settings category row leads with a glyph — including Harness, which
+  // shipped without one (the row read as a bare label next to its iconed
+  // neighbours). A category with no entry in CATEGORY_ICONS / DOCK_PAGE_ICONS
+  // renders an empty <span class="settings-index__icon">.
+  it('draws an icon on every category row', () => {
+    const wrapper = mountIndex()
+
+    const missing = wrapper
+      .findAll('.settings-index__row')
+      .filter((row) => !row.find('.settings-index__left svg').exists())
+      .map((row) => row.attributes('data-category'))
+    expect(missing).toEqual([])
+
+    const harnessRow = wrapper.find('[data-category="harnesses"]')
+    expect(harnessRow.exists()).toBe(true)
+    expect(harnessRow.find('.settings-index__left svg').exists()).toBe(true)
+  })
+
   it('emits navigate with categoryId when row clicked', async () => {
     const wrapper = mountIndex()
 
@@ -268,17 +286,17 @@ describe('SettingsIndex', () => {
     const expectedIds = [
       // 项目与外观
       'project', 'appearance',
-      // 智能体
-      'identity', 'agents', 'skills', 'mcp',
+      // 专家
+      'identity', 'harnesses', 'agents', 'skills', 'mcp',
       // 模型（辅助模型紧跟模型提供商）
       'providers', 'helperModel', 'embedding', 'tts', 'stt', 'voiceprint',
       // 功能
       'dockPlugins', 'chat', 'sessions', 'rag', 'files', 'fileView', 'gitHistory', 'forgeIntegration', 'tasks',
-      'terminal', 'stats', 'mail', 'kb', 'selfimprove', 'meeting', 'share',
+      'workflow', 'terminal', 'stats', 'mail', 'kb', 'selfimprove', 'meeting', 'share',
       'webdav', 'portForward',
       'notifications', 'appcenter', 'notification', 'usageMeter',
       // 系统
-      'tools', 'debug', 'security', 'secrets', 'about',
+      'tools', 'security', 'about',
     ]
 
     const rows = wrapper.findAll('.settings-index__row')

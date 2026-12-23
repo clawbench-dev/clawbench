@@ -580,7 +580,7 @@ describe('one primary action per row', () => {
     // above, so a row that carries the class is a row that renders it.
     const MARKED: Array<[string, string, string]> = [
       ['src/components/task/TaskListPage.vue', 'class="create-btn is-primary"', '新建任务'],
-      ['src/components/proxy/ProxyPanelContent.vue', 'class="create-btn is-primary"', '添加端口'],
+      ['src/components/proxy/ProxyPanelContent.vue', 'class="fbtn fbtn-primary" data-action="maps-add"', '添加映射'],
       ['src/components/session/SessionListHeader.vue', 'class="header-action-btn is-primary"', '新会话'],
       ['src/components/mail/MailFolderBar.vue', 'class="mail-icon-btn is-primary"', '写邮件'],
     ]

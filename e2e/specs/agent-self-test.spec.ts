@@ -126,22 +126,26 @@ test.describe('agent self-test', () => {
       })
     await expect(page.locator('.settings-page')).toBeVisible({ timeout: 15000 })
 
-    await page.locator('.settings-index__row').filter({ hasText: /agent|智能体/i }).first().click()
+    await page.locator('.settings-index__row').filter({ hasText: /agent|专家/i }).first().click()
     await expect(page.locator('.settings-agents-index__row').first()).toBeVisible({ timeout: 10000 })
 
     await page.locator('.settings-agents-index__row').filter({ hasText: 'ACP Mock Agent' }).first().click()
 
-    // Two buttons now: [0] = configuration checks, [1] = real turn. This test
+    // The self-test lives inside the "about this agent" sheet now, so the row
+    // has to be opened first: the page itself only states the agent's settings.
+    await page.locator('[data-action="agent-about"]').click()
+
+    // Two buttons: [0] = configuration checks, [1] = real turn. This test
     // exercises the cheap one.
-    const btn = page.locator('.settings-agent-detail__selftest-btn').first()
+    const btn = page.locator('.agent-about__selftest-btn').first()
     await expect(btn).toBeVisible({ timeout: 10000 })
     await btn.click()
 
     // The result panel must appear with at least one row, and no FAIL label for
     // this healthy agent.
-    await expect(page.locator('.settings-agent-detail__selftest-check').first())
+    await expect(page.locator('.agent-about__selftest-check').first())
       .toBeVisible({ timeout: 20000 })
-    const failRows = page.locator('.settings-agent-detail__selftest-check--fail')
+    const failRows = page.locator('.agent-about__selftest-check--fail')
     await expect(failRows).toHaveCount(0)
   })
 

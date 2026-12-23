@@ -137,10 +137,11 @@
         @open-self="preview.openDirChild('')"
         @closed="preview.close()"
       />
-      <ArchivePreviewBody
+      <ArchiveInfoBody
         v-else-if="isArchiveView"
         :key="`archive-${preview.mediaRefreshNonce?.value ?? 0}`"
         :path="targetFilePath"
+        :size="preview.fileContent.value?.size"
       />
       <MediaPreviewBody
         v-else-if="isMediaView"
@@ -419,10 +420,11 @@
         @open-self="preview.openDirChild('')"
         @closed="preview.close()"
       />
-      <ArchivePreviewBody
+      <ArchiveInfoBody
         v-else-if="isArchiveView"
         :key="`archive-${preview.mediaRefreshNonce?.value ?? 0}`"
         :path="targetFilePath"
+        :size="preview.fileContent.value?.size"
       />
       <MediaPreviewBody
         v-else-if="isMediaView"
@@ -541,7 +543,7 @@ import HtmlPreviewBody from '@/components/file/HtmlPreviewBody.vue'
 import MediaPreviewBody from '@/components/file/MediaPreviewBody.vue'
 import TablePreviewBody from '@/components/file/TablePreviewBody.vue'
 import DirPreviewBody from '@/components/file/DirPreviewBody.vue'
-import ArchivePreviewBody from '@/components/file/ArchivePreviewBody.vue'
+import ArchiveInfoBody from '@/components/file/ArchiveInfoBody.vue'
 import UnsupportedFileBody from '@/components/file/UnsupportedFileBody.vue'
 // Heavy, type-specific bodies load on demand: the quick preview is opened from
 // chat, so its chunk must not pull in the office/docx/excel/pptx runtimes (or

@@ -74,7 +74,7 @@ func newAgentSession(t *testing.T, host *agentHost) *mcp.ClientSession {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, host.srv.URL, "tok-agent"))
-	gw := NewGateway(host.srv.URL, dir)
+	gw := NewGateway(host.srv.URL, dir, "", "")
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "clawbench", Version: "test"}, nil)
 	toolsAgent(srv, gw)
@@ -115,6 +115,7 @@ func agentListPayload() map[string]any {
 		"agents": []any{
 			map[string]any{
 				"id": "codebuddy", "name": "CodeBuddy", "backend": "codebuddy",
+				"harnessId": "codebuddy",
 				"transport": "acp-stdio", "acpCommand": "codebuddy --acp",
 				"preferredModel": "gpt-5",
 				"models":         []any{map[string]any{"id": "gpt-5"}, map[string]any{"id": "claude-4"}},
@@ -127,6 +128,7 @@ func agentListPayload() map[string]any {
 			},
 			map[string]any{
 				"id": "mine", "name": "My Trae", "backend": "custom-acp",
+				"harnessId": "custom-acp-1",
 				"transport": "acp-stdio", "acpCommand": "trae acp",
 				"models":   []any{},
 				"disabled": true,
@@ -180,7 +182,7 @@ func TestGetAgent_ByIDAndNotFound(t *testing.T) {
 	require.Equal(t, "My Trae", detail["name"])
 	require.Equal(t, "trae acp", detail["acpCommand"])
 	require.Equal(t, "acp-stdio", detail["transport"])
-	require.Equal(t, false, detail["default"], "mine 不是默认智能体")
+	require.Equal(t, false, detail["default"], "mine 不是默认专家")
 	require.Equal(t, true, detail["disabled"])
 
 	def := callOK(t, session, "get_agent", map[string]any{"agent_id": "codebuddy"})

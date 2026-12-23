@@ -12,6 +12,7 @@ import (
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,7 +81,7 @@ func runGroupTurnForTest(t *testing.T, o *GroupOrchestrator, project, userMessag
 }
 
 func TestGroupOrchestrator_SequentialRouting(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -137,7 +138,7 @@ func TestGroupOrchestrator_SequentialRouting(t *testing.T) {
 	// B must have seen A's same-round speech: the sequential-round invariant.
 	// Assert it directly by capturing each member's injected prompt (the old
 	// comment claimed this but only checked timeline ordering).
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	aIdx, bIdx := -1, -1
 	for i, m := range msgs {
 		if m.AgentID == mA {
@@ -156,7 +157,7 @@ func TestGroupOrchestrator_SequentialRouting(t *testing.T) {
 // speech (design §5.1: "后者可见前者本轮发言"), which is what makes "B responds to
 // A" possible without the host re-ordering across rounds.
 func TestGroupOrchestrator_MemberSeesPriorSameRoundSpeech(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-sameround"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -194,7 +195,7 @@ func TestGroupOrchestrator_MemberSeesPriorSameRoundSpeech(t *testing.T) {
 // private. A member's injected context must never contain another member's
 // tool_use / thinking content.
 func TestGroupOrchestrator_ToolAndThinkingNotInjected(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-speechonly"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -250,7 +251,7 @@ func TestGroupOrchestrator_ToolAndThinkingNotInjected(t *testing.T) {
 // (The complementary invariant — RunGroupTurnDrain must not itself touch the
 // running flag — is pinned by TestRunGroupTurnDrain_DoesNotTouchRunningFlag.)
 func TestGroupOrchestrator_CancelReachesMemberTurns(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch3"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -300,7 +301,7 @@ func TestGroupOrchestrator_CancelReachesMemberTurns(t *testing.T) {
 // forced to stop (the host is NOT asked to route another round) and the host
 // runs ONE summary turn.
 func TestGroupOrchestrator_SpeechCapSummary(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch2"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -352,7 +353,7 @@ func TestGroupOrchestrator_SpeechCapSummary(t *testing.T) {
 // able to run its routing turns freely and the discussion must stop after
 // exactly 2 MEMBER speeches (not after 2 host turns).
 func TestGroupOrchestrator_SpeechCapCountsMembersOnly(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-capmembers"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -408,7 +409,7 @@ func TestGroupOrchestrator_SpeechCapCountsMembersOnly(t *testing.T) {
 //  2. even if the host DOES name itself, that target is dropped (so the turn
 //     falls through to real members instead of looping on the host).
 func TestGroupOrchestrator_HostNeverRoutesToItself(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-self"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -490,7 +491,7 @@ func TestGroupOrchestrator_HostNeverRoutesToItself(t *testing.T) {
 // the test would pass even with the TERMINAL cleanup deleted (review B-2). Only
 // the terminal call can close a row that appears after the turn began.
 func TestGroupTurn_FinalizesOrphanStreamingRow(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-orphan"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -543,7 +544,7 @@ func isStreaming(t *testing.T, msgID int64) bool {
 // silently lose that stretch of the discussion and answer off-topic, with
 // nothing on the timeline to show why (decision #69).
 func TestGroupOrchestrator_FailedMemberDoesNotAdvanceCursor(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-cursor-fail"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -589,7 +590,7 @@ func TestGroupOrchestrator_FailedMemberDoesNotAdvanceCursor(t *testing.T) {
 // A failed HOST turn must not advance the host's cursor either — the host routes
 // from what it has seen, so skipping content would corrupt its next decision.
 func TestGroupOrchestrator_FailedHostDoesNotAdvanceCursor(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-host-cursor"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -624,7 +625,7 @@ func TestGroupOrchestrator_FailedHostDoesNotAdvanceCursor(t *testing.T) {
 // This pins the fourth cursor site — the other three (host, routed member,
 // round-robin fallback) were covered, but summarize() was missed.
 func TestGroupOrchestrator_SummaryFailureDoesNotAdvanceCursor(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-summary-cursor"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -665,7 +666,7 @@ func TestGroupOrchestrator_SummaryFailureDoesNotAdvanceCursor(t *testing.T) {
 // A SUCCESSFUL member turn must still advance the cursor (the fix must not
 // break the normal path).
 func TestGroupOrchestrator_SuccessfulMemberAdvancesCursor(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-cursor-ok"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -706,7 +707,7 @@ func TestGroupOrchestrator_SuccessfulMemberAdvancesCursor(t *testing.T) {
 // busy while the group turn runs, WITHOUT polluting GetRunningSessionIDs (which
 // feeds the session list and the "project has a running session" delete guard).
 func TestGroupTurn_MarksMembersRunningForSweep(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-sweep"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -756,7 +757,7 @@ func TestGroupTurn_MarksMembersRunningForSweep(t *testing.T) {
 
 // After the turn ends, no member row may linger as "running for sweep".
 func TestGroupTurn_ClearsMemberSweepStateAfterTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-sweep-clear"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -796,7 +797,7 @@ func TestGroupTurn_ClearsMemberSweepStateAfterTurn(t *testing.T) {
 // speaks during a parse-failure streak, and the discussion collapses to a
 // monologue (decision #56).
 func TestGroupOrchestrator_FallbackRotates(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-rotate"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -858,7 +859,7 @@ func TestGroupOrchestrator_FallbackRotates(t *testing.T) {
 // may imitate the routing format (the "everyone declares itself the chair"
 // incident). The fallback and the routed path share one prompt builder now.
 func TestGroupOrchestrator_FallbackMemberGetsMemberSystemPrompt(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-fallback-prompt"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -896,7 +897,7 @@ func TestGroupOrchestrator_FallbackMemberGetsMemberSystemPrompt(t *testing.T) {
 // (decision #56). The global member-speech cap is left at its (large) default,
 // so the abort — not the cap — is what must stop this loop.
 func TestGroupOrchestrator_AbortsAfterTwoParseFailures(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-abort"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -942,7 +943,7 @@ func TestGroupOrchestrator_AbortsAfterTwoParseFailures(t *testing.T) {
 // timeout). This test PINS the attribution so a future change to the spec
 // wiring cannot silently drop it.
 func TestGroupMemberTurn_FailureWarningIsAttributed(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-failturn"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -965,7 +966,7 @@ func TestGroupMemberTurn_FailureWarningIsAttributed(t *testing.T) {
 		t.Fatal("failTurn must report the error")
 	}
 
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	found := false
 	for _, m := range msgs {
 		if m.Role != "assistant" || m.AgentID != mA {
@@ -989,7 +990,7 @@ func TestGroupMemberTurn_FailureWarningIsAttributed(t *testing.T) {
 // The runner here mirrors production: it sets CancelReason (not Err), which is
 // exactly why the previous Err-only test could not catch this.
 func TestGroupOrchestrator_CancelledMemberDoesNotAdvanceCursor(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-cancel-cursor"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1040,7 +1041,7 @@ func TestGroupOrchestrator_CancelledMemberDoesNotAdvanceCursor(t *testing.T) {
 // cursor must stay at the pre-speech mark so the system row is still injected
 // next round.
 func TestGroupOrchestrator_CursorUsesPreSpeechHighWater(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-preh"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1099,7 +1100,7 @@ func TestGroupOrchestrator_CursorUsesPreSpeechHighWater(t *testing.T) {
 // return, so its cursor rule lives entirely in advanceCursorOnSuccess. A
 // cancelled fallback turn must not advance the cursor either.
 func TestGroupOrchestrator_CancelledFallbackDoesNotAdvanceCursor(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-cancel-fallback"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1141,7 +1142,7 @@ func TestGroupOrchestrator_CancelledFallbackDoesNotAdvanceCursor(t *testing.T) {
 // Without a host-failure counter the loop runs until the member-speech cap (a
 // broken host backend means up to cap member monologues).
 func TestGroupOrchestrator_AbortsAfterRepeatedHostFailure(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-hostfail"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1177,7 +1178,7 @@ func TestGroupOrchestrator_AbortsAfterRepeatedHostFailure(t *testing.T) {
 // A successful host turn must RESET the host-failure streak, so an occasional
 // transient failure does not accumulate across a long discussion and abort it.
 func TestGroupOrchestrator_SuccessfulHostResetsFailureStreak(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-hostreset"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1231,7 +1232,7 @@ func TestGroupOrchestrator_SuccessfulHostResetsFailureStreak(t *testing.T) {
 // note addressed to someone NOT named this round reaches nobody.
 
 func TestGroupOrchestrator_BccOnlyToTarget(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-bcc"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1276,7 +1277,7 @@ func TestGroupOrchestrator_BccOnlyToTarget(t *testing.T) {
 
 // A note addressed to a member the host did not name this round reaches nobody.
 func TestGroupOrchestrator_BccToUnnamedReachesNobody(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-bcc-unnamed"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1316,7 +1317,7 @@ func TestGroupOrchestrator_BccToUnnamedReachesNobody(t *testing.T) {
 // Without it members imitated the host's routing tag and fought over the
 // microphone (real incident: three members opened with "🎙️ 主持人").
 func TestGroupOrchestrator_MemberPromptCarriesGroupRole(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-memberrole"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1359,7 +1360,7 @@ func TestGroupOrchestrator_MemberPromptCarriesGroupRole(t *testing.T) {
 // NOT, and a system line announces it. The user has no AI turn, so the runner
 // must never be invoked with the user sentinel.
 func TestGroupOrchestrator_UserTargetStopsRound(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-userstop"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1395,7 +1396,7 @@ func TestGroupOrchestrator_UserTargetStopsRound(t *testing.T) {
 		}
 	}
 	// A system line announces it is the user's turn.
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("load timeline: %v", err)
 	}
@@ -1418,7 +1419,7 @@ func TestGroupOrchestrator_UserTargetStopsRound(t *testing.T) {
 // the floor is handed to the user and the round ends. Host mode shares the same
 // runSpeakerGroup kernel as free mode, so this pins the host path too.
 func TestGroupOrchestrator_ParallelUserRunsMembersConcurrently(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-parallel-user"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1506,7 +1507,7 @@ func TestGroupOrchestrator_ParallelUserRunsMembersConcurrently(t *testing.T) {
 // delivered with that participant's next turn (the "hand everyone a word, then
 // call on one player first" setup).
 func TestGroupOrchestrator_PendingBccDeliveredNextRound(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-pendingbcc"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1560,7 +1561,7 @@ func TestGroupOrchestrator_PendingBccDeliveredNextRound(t *testing.T) {
 // which is exactly the case storeRouteNotes used to drop: it resolved targets
 // by NAME only, so an id-targeted note was silently discarded as unknown.
 func TestGroupOrchestrator_UserPrivateNoteStoredAndDelivered(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-userbcc"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1617,7 +1618,7 @@ func TestGroupOrchestrator_UserPrivateNoteStoredAndDelivered(t *testing.T) {
 // A user note addressed to a member NOT named this turn is stored for later —
 // the "hand everyone a word, call on one first" setup, driven by the user.
 func TestGroupOrchestrator_UserPrivateNoteDeferred(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-userbcc-defer"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1658,7 +1659,7 @@ func TestGroupOrchestrator_UserPrivateNoteDeferred(t *testing.T) {
 // A user's private note must NOT leak into the user's own injected context
 // (it is addressed to a member, not the reader).
 func TestGroupOrchestrator_UserPrivateNoteNotInjectedToUser(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-userbcc-self"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1693,7 +1694,7 @@ func TestGroupOrchestrator_UserPrivateNoteNotInjectedToUser(t *testing.T) {
 // as an attachment summary. Otherwise the host has nothing to route from and the
 // whole turn looks like the user sent nothing.
 func TestGroupOrchestrator_ImageOnlyUserMessageReachesHostPrompt(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-image-only"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1735,7 +1736,7 @@ func TestGroupOrchestrator_ImageOnlyUserMessageReachesHostPrompt(t *testing.T) {
 // host prompt — while the old host becomes an ordinary participant. The pointer
 // is read per turn, so this also pins "no cached host on the orchestrator".
 func TestGroupOrchestrator_NewHostDrivesNextTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-host-swap"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1800,7 +1801,7 @@ func TestGroupOrchestrator_NewHostDrivesNextTurn(t *testing.T) {
 // advance (the member never consumed the context it was handed), and the turn
 // must not treat the warning text as a relay route.
 func TestGroupOrchestrator_AbnormalMemberTurnIsNotClean(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-abnormal-member"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1846,7 +1847,7 @@ func TestGroupOrchestrator_AbnormalMemberTurnIsNotClean(t *testing.T) {
 // light the unread badge. This is the group-level mirror of
 // abnormalTerminalFailure: a quota error used to look like a completed turn.
 func TestGroupOrchestrator_TurnWithNoCleanSpeechIsAbnormal(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-all-abnormal"
 	groupID, _ := createFreeGroup(t, project, "A", "B")
 
@@ -1881,7 +1882,7 @@ func TestGroupOrchestrator_TurnWithNoCleanSpeechIsAbnormal(t *testing.T) {
 // Free mode is the case that can reach this: in host mode the host's own turn
 // counts as a clean speech, so `tally.clean` is never 0.
 func TestGroupOrchestrator_AllSpeechesFailedIsAbnormal(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-failed"
 	groupID, _ := createFreeGroup(t, project, "A", "B")
 
@@ -1903,7 +1904,7 @@ func TestGroupOrchestrator_AllSpeechesFailedIsAbnormal(t *testing.T) {
 // The same turn, but one member did answer: that is a real discussion, so the
 // failure of another member must not mark the whole turn abnormal.
 func TestGroupOrchestrator_OneCleanSpeechKeepsTheTurnClean(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-mixed"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

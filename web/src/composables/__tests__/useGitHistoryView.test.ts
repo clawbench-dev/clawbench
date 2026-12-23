@@ -279,14 +279,16 @@ describe('useGitHistoryView — computed', () => {
     expect(v.workingTreeFileCount.value).toBe(1)
   })
 
-  it('sortedFiles orders by type (M, A, D, R, ?)', () => {
+  it('sortedFiles orders by file path', () => {
     const v = setup()
     v.files.value = [
-      { path: 'a', type: 'D' },
-      { path: 'b', type: 'A' },
-      { path: 'c', type: 'M' },
+      { path: 'web/src/b.ts', type: 'D' },
+      { path: 'README.md', type: 'A' },
+      { path: 'web/index.html', type: 'M' },
     ]
-    expect(v.sortedFiles.value.map(f => f.path)).toEqual(['c', 'b', 'a'])
+    expect(v.sortedFiles.value.map(f => f.path)).toEqual([
+      'README.md', 'web/index.html', 'web/src/b.ts',
+    ])
   })
 })
 

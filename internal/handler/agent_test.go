@@ -18,6 +18,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	_ "clawbench/internal/ai/backends/claude"
 	_ "clawbench/internal/ai/backends/codebuddy"
@@ -29,6 +30,7 @@ import (
 	"clawbench/internal/platform"
 	"clawbench/internal/platform/source"
 	"clawbench/internal/service"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,35 +60,48 @@ func setupAgentTestEnv(t *testing.T) func() {
 	origAgentList := model.AgentList
 
 	// Init in-memory SQLite
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
+
+	// The capability snapshot (models, thinking levels) belongs to the HARNESS
+	// row the agent points at; the agent carries only the persona.
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "codebuddy", Vendor: "codebuddy", Name: "Codebuddy",
+		Models: []model.AgentModel{
+			{ID: "glm-5.1", Name: "GLM 5.1", Default: true},
+			{ID: "glm-4-flash", Name: "GLM 4 Flash"},
+		},
+		ThinkingEffortLevels: []string{"low", "medium", "high"},
+	}))
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "claude", Vendor: "claude", Name: "Claude",
+		Models: []model.AgentModel{
+			{ID: "claude-sonnet-4-6", Name: "Claude Sonnet", Default: true},
+		},
+		ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh"},
+	}))
 
 	// Set up test agents directly in DB
 	codebuddyAgent := &model.Agent{
 		ID:        "codebuddy",
 		Name:      "Test",
 		Specialty: "testing",
-		Backend:   "codebuddy",
-		Models: []model.AgentModel{
-			{ID: "glm-5.1", Name: "GLM 5.1", Default: true},
-			{ID: "glm-4-flash", Name: "GLM 4 Flash"},
-		},
-		ThinkingEffortLevels: []string{"low", "medium", "high"},
+		HarnessID: "codebuddy",
 	}
 	claudeAgent := &model.Agent{
 		ID:        "claude",
 		Name:      "Claude",
 		Specialty: "reasoning",
-		Backend:   "claude",
-		Models: []model.AgentModel{
-			{ID: "claude-sonnet-4-6", Name: "Claude Sonnet", Default: true},
-		},
-		ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh"},
+		HarnessID: "claude",
 	}
 
-	require.NoError(t, service.SaveAgent(db, codebuddyAgent))
-	require.NoError(t, service.SaveAgent(db, claudeAgent))
+	require.NoError(t, agentstore.SaveAgent(db, codebuddyAgent))
+	require.NoError(t, agentstore.SaveAgent(db, claudeAgent))
+
+	// Publish the harness set before the agents: agent.Backend / Models are
+	// derived from the harness row at publish time.
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
 
 	// Register model sources for test backends (CanDiscoverModels checks the registry).
 	// These override the real backend registrations for the duration of the test
@@ -96,12 +111,13 @@ func setupAgentTestEnv(t *testing.T) func() {
 	model.RegisterModelSource(model.StaticSource("codebuddy", "", nil))
 	model.RegisterModelSource(model.StaticSource("claude", "", nil))
 
-	// Load agents into memory
-	model.Agents = map[string]*model.Agent{
+	// Load agents into memory through the production publish path, which derives
+	// every AI-side field (Backend / Models / AcpCommand / capabilities) from the
+	// harness row the agent points at.
+	model.ReplaceAgents(map[string]*model.Agent{
 		"codebuddy": codebuddyAgent,
 		"claude":    claudeAgent,
-	}
-	model.AgentList = []*model.Agent{codebuddyAgent, claudeAgent}
+	}, []*model.Agent{codebuddyAgent, claudeAgent})
 
 	teardown := func() {
 		// A capability probe this fixture started persists acp_initialized
@@ -639,9 +655,14 @@ func TestAgentPatch_InvalidPreferredThinkingEffort(t *testing.T) {
 func TestAgentPatch_PreferredThinkingEffort_ACPLevels(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// Set agent to ACP mode so ACP-reported levels are used for validation
-	model.Agents["codebuddy"].Transport = "acp-stdio"
-	model.Agents["codebuddy"].AcpCommand = "codebuddy --acp"
+	// Set agent to ACP mode so ACP-reported levels are used for validation.
+	// The ACP command lives on the HARNESS row (agents no longer carry one), and
+	// every publish re-derives agent.AcpCommand from it — poking the agent
+	// directly would be reverted by the next UpdateAgent.
+	model.UpdateHarness("codebuddy", func(h *model.Harness) {
+		h.AcpCommand = "codebuddy --acp"
+	})
+	model.UpdateAgent("codebuddy", func(a *model.Agent) {})
 
 	// Simulate ACP reporting levels that differ from BackendSpec
 	// (e.g., ACP reports "minimal"/"max" which aren't in static ThinkingEffortLevels)
@@ -934,9 +955,9 @@ func TestAgentRefreshModels_Success(t *testing.T) {
 	}
 	defer func() { model.DiscoverWithDetail = origDiscover }()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/codebuddy/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -962,9 +983,22 @@ func TestAgentRefreshModels_Success(t *testing.T) {
 func TestAgentRefreshModels_ResolvesAgainstCachedACPModels(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
+	// The refresh is per HARNESS now: the fixture gets its own row and the agent
+	// points at it.
+	harnessID := "h-refresh-unconfirmed"
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+		ID: harnessID, Vendor: "custom-refresh", Name: "Custom Refresh", Detected: true,
+		Models: []model.AgentModel{{ID: "glm-6", Name: "GLM 6", Default: true}, {ID: "glm-5.1", Name: "GLM 5.1"}},
+	}))
+	model.AddHarness(&model.Harness{
+		ID: harnessID, Vendor: "custom-refresh", Name: "Custom Refresh", Detected: true,
+		Models: []model.AgentModel{{ID: "glm-6", Name: "GLM 6", Default: true}, {ID: "glm-5.1", Name: "GLM 5.1"}},
+	})
+	t.Cleanup(func() { model.DeleteHarness(harnessID) })
 	agent := &model.Agent{
 		ID: "refresh-unconfirmed", Name: "Refresh Unconfirmed", Backend: "custom-refresh",
-		Models: []model.AgentModel{{ID: "glm-6", Name: "GLM 6", Default: true}, {ID: "glm-5.1", Name: "GLM 5.1"}},
+		HarnessID: harnessID,
+		Models:    []model.AgentModel{{ID: "glm-6", Name: "GLM 6", Default: true}, {ID: "glm-5.1", Name: "GLM 5.1"}},
 		// No ACP command → the discovery path (an ACP agent is refreshed by
 		// probing the agent itself, see agent_refresh_acp_test.go).
 	}
@@ -995,9 +1029,9 @@ func TestAgentRefreshModels_ResolvesAgainstCachedACPModels(t *testing.T) {
 	}
 	defer func() { model.DiscoverWithDetail = origDiscover }()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/"+agent.ID+"/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/"+agent.HarnessID+"/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	var resp struct {
@@ -1041,9 +1075,9 @@ func TestAgentRefreshModels_UnconfirmedACPHidesResolvedList(t *testing.T) {
 
 func TestAgentRefreshModels_AgentNotFound(t *testing.T) {
 	defer setupAgentTestEnv(t)()
-	req := newRequest(t, http.MethodPost, "/api/agents/nonexistent/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/nonexistent/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -1051,13 +1085,19 @@ func TestAgentRefreshModels_AgentNotFound(t *testing.T) {
 func TestAgentRefreshModels_DiscoveryNotSupported(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// Use a fictional backend that has no discovery capability
-	model.Agents["unknown"] = &model.Agent{ID: "unknown", Backend: "unknown"}
+	// Use a fictional backend that has no discovery capability. The refresh is
+	// per harness now, so the fixture needs a harness row for it.
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+		ID: "unknown", Vendor: "unknown", Name: "Unknown", Detected: true,
+	}))
+	model.AddHarness(&model.Harness{ID: "unknown", Vendor: "unknown", Name: "Unknown", Detected: true})
+	t.Cleanup(func() { model.DeleteHarness("unknown") })
+	model.Agents["unknown"] = &model.Agent{ID: "unknown", Backend: "unknown", HarnessID: "unknown"}
 	model.AgentList = append(model.AgentList, model.Agents["unknown"])
 
-	req := newRequest(t, http.MethodPost, "/api/agents/unknown/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/unknown/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -1070,9 +1110,9 @@ func TestAgentRefreshModels_DiscoveryFails(t *testing.T) {
 	model.DiscoverWithDetail = func(string) ([]model.AgentModel, string) { return nil, "" }
 	defer func() { model.DiscoverWithDetail = origDiscover }()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/codebuddy/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	// When discovery returns no models:
 	// - If CLI is on PATH but returns empty: 500 (ModelDiscoveryFailed)
@@ -1104,9 +1144,9 @@ func TestAgentRefreshModels_DiscoveryFailedIncludesDetail(t *testing.T) {
 	model.CheckCLIExistsErr = func(string) error { return nil } // CLI present
 	defer func() { model.CheckCLIExistsErr = origCLICheck }()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/codebuddy/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -1133,9 +1173,9 @@ func TestAgentRefreshModels_DiscoveryFailedWithoutDetail(t *testing.T) {
 	model.CheckCLIExistsErr = func(string) error { return nil }
 	defer func() { model.CheckCLIExistsErr = origCLICheck }()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/codebuddy/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -1148,24 +1188,18 @@ func TestAgentRefreshModels_DiscoveryFailedWithoutDetail(t *testing.T) {
 	assert.Nil(t, resp.Detail, "no detail func registered → no detail payload")
 }
 
-func TestServeAgentSubRoutes_RefreshModels(t *testing.T) {
+// /api/agents/{id}/refresh-models is GONE: the model list belongs to the
+// harness, so the refresh lives at /api/harnesses/{id}/refresh-models. The old
+// path must answer 404 rather than quietly doing nothing.
+func TestServeAgentSubRoutes_RefreshModelsIsGone(t *testing.T) {
 	defer setupAgentTestEnv(t)()
-
-	// Override discovery for testing
-	origDiscover := model.DiscoverWithDetail
-	model.DiscoverWithDetail = func(backend string) ([]model.AgentModel, string) {
-		if backend == "codebuddy" {
-			return []model.AgentModel{{ID: "glm-6", Name: "GLM 6", Default: true}}, ""
-		}
-		return nil, ""
-	}
-	defer func() { model.DiscoverWithDetail = origDiscover }()
 
 	req := newRequest(t, http.MethodPost, "/api/agents/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeAgentSubRoutes, req)
 
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code,
+		"the per-agent refresh endpoint was removed in the harness split")
 }
 
 func TestServeAgentSubRoutes_NotFound(t *testing.T) {
@@ -1178,53 +1212,60 @@ func TestServeAgentSubRoutes_NotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-func TestServeAgentRefreshModels_MethodNotAllowed(t *testing.T) {
+func TestHarnessRefreshModels_MethodNotAllowed(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	req := newRequest(t, http.MethodGet, "/api/agents/codebuddy/refresh-models", nil)
+	req := newRequest(t, http.MethodGet, "/api/harnesses/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
 
-func TestServeAgentRefreshModels_EmptyAgentID(t *testing.T) {
+func TestHarnessRefreshModels_EmptyHarnessID(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	req := newRequest(t, http.MethodPost, "/api/agents//refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses//refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestServeAgentRefreshModels_InvalidAgentID(t *testing.T) {
+func TestHarnessRefreshModels_InvalidHarnessID(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Path with extra slashes: /api/agents/foo/bar/refresh-models
-	req := newRequest(t, http.MethodPost, "/api/agents/foo/bar/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/foo/bar/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestServeAgentRefreshModels_CLINotFound(t *testing.T) {
+// A harness whose vendor CLI is not installed answers CLINotFound (404), and
+// that is the ONLY answer this fixture may produce: discovery returns nothing
+// and the CLI probe fails, so the ModelDiscoveryFailed branch (500) would mean
+// the handler mis-classified a missing binary as a transient failure.
+func TestHarnessRefreshModels_CLINotFound(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Override discovery to return nil, simulating CLI not available
 	origDiscover := model.DiscoverWithDetail
 	model.DiscoverWithDetail = func(string) ([]model.AgentModel, string) { return nil, "" }
 	defer func() { model.DiscoverWithDetail = origDiscover }()
+	// …and pin the CLI probe: without this the assertion would depend on
+	// whether the test machine happens to have `claude` on PATH.
+	origCLI := model.CheckCLIExistsErr
+	model.CheckCLIExistsErr = func(string) error { return errors.New("not found") }
+	defer func() { model.CheckCLIExistsErr = origCLI }()
 
-	// Use claude agent (which has a model source) — CLI likely not on CI
-	req := newRequest(t, http.MethodPost, "/api/agents/claude/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/claude/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
-	// Should be either 404 (CLINotFound) or 500 (ModelDiscoveryFailed)
-	assert.True(t, w.Code == http.StatusNotFound || w.Code == http.StatusInternalServerError,
-		"expected 404 or 500, got %d", w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "CLINotFound")
 }
 
 func TestAgentPatch_InvalidJSON(t *testing.T) {
@@ -1273,7 +1314,7 @@ func TestAgentPatch_PreferredModelEmptyString(t *testing.T) {
 	assert.Equal(t, "", model.Agents["codebuddy"].PreferredModel)
 }
 
-func TestServeAgentRefreshModels_SaveAgentDBError(t *testing.T) {
+func TestHarnessRefreshModels_SaveHarnessDBError(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Override discovery for testing
@@ -1286,44 +1327,64 @@ func TestServeAgentRefreshModels_SaveAgentDBError(t *testing.T) {
 	}
 	defer func() { model.DiscoverWithDetail = origDiscover }()
 
-	// Delete agents table to cause SaveAgent to fail
-	_, _ = store.UnsafeDBForTest().Exec("DROP TABLE agents")
+	// The refresh persists to the HARNESS row now, so drop THAT table to make the
+	// save fail. (Dropping `agents` would exercise nothing: the handler no longer
+	// writes it.)
+	_, _ = store.UnsafeDBForTest().Exec("DROP TABLE harnesses")
 
-	req := newRequest(t, http.MethodPost, "/api/agents/codebuddy/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	// Should still return 200 (DB save failure is logged but not fatal)
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	// Verify in-memory agent models were still updated
-	assert.Equal(t, "glm-6", model.Agents["codebuddy"].Models[0].ID)
+	// Verify in-memory harness (and thus the agent's derived list) was updated
+	h := model.GetHarness("codebuddy")
+	require.NotNil(t, h)
+	require.Len(t, h.Models, 1)
+	assert.Equal(t, "glm-6", h.Models[0].ID)
 }
 
-func TestServeAgentRefreshModels_CLINotFoundSpecificError(t *testing.T) {
+// A harness whose vendor has a model source and whose CLI IS installed, but
+// whose discovery answered nothing, is a 500 with the backend's own reason
+// forwarded — not a CLINotFound. Pinning both branches is what makes these two
+// tests able to catch a regression: the previous form accepted either status.
+func TestHarnessRefreshModels_DiscoveryFailedForwardsDetail(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// Create a custom agent whose CLI command doesn't exist on PATH
-	model.Agents["fake-cli"] = &model.Agent{
-		ID:      "fake-cli",
-		Name:    "Fake CLI",
-		Backend: "codex", // uses DefaultCmd "codex" which is unlikely on test PATH
-		Models:  []model.AgentModel{{ID: "m1", Name: "M1", Default: true}},
-	}
-	model.AgentList = append(model.AgentList, model.Agents["fake-cli"])
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), model.Agents["fake-cli"]))
+	// A harness whose vendor CLI is not on PATH (codex). The refresh is per
+	// harness now, so the fixture needs a real harness row — without one the
+	// request would 404 for the wrong reason.
+	require.NoError(t, model.SaveHarness(store.UnsafeDBForTest(), &model.Harness{
+		ID: "fake-cli", Vendor: "codex", Name: "Fake CLI", Detected: true,
+		Models: []model.AgentModel{{ID: "m1", Name: "M1", Default: true}},
+	}))
+	model.AddHarness(&model.Harness{
+		ID: "fake-cli", Vendor: "codex", Name: "Fake CLI", Detected: true,
+		Models: []model.AgentModel{{ID: "m1", Name: "M1", Default: true}},
+	})
+	t.Cleanup(func() { model.DeleteHarness("fake-cli") })
 
-	// Override discovery to return nil — will hit the "no models" path
+	// Discovery returns nothing, but with an explanation, and the CLI probe says
+	// the binary is there: that combination is the "discovery failed" branch.
 	origDiscover := model.DiscoverWithDetail
-	model.DiscoverWithDetail = func(string) ([]model.AgentModel, string) { return nil, "" }
+	model.DiscoverWithDetail = func(string) ([]model.AgentModel, string) {
+		return nil, "probed ~/.codex/config.toml: no model table"
+	}
 	defer func() { model.DiscoverWithDetail = origDiscover }()
+	origCLI := model.CheckCLIExistsErr
+	model.CheckCLIExistsErr = func(string) error { return nil }
+	defer func() { model.CheckCLIExistsErr = origCLI }()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/fake-cli/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/fake-cli/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
-	// Should be 404 (CLINotFound) or 500 (ModelDiscoveryFailed) depending on whether CLI exists
-	assert.NotEqual(t, http.StatusOK, w.Code, "should return error when models discovery returns empty")
+	assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "ModelDiscoveryFailed")
+	assert.Contains(t, w.Body.String(), "probed ~/.codex/config.toml",
+		"the backend's own explanation must reach the client")
 }
 
 func TestAgentPatch_NoThinkingEffortLevels(t *testing.T) {
@@ -1337,7 +1398,7 @@ func TestAgentPatch_NoThinkingEffortLevels(t *testing.T) {
 		Models:  []model.AgentModel{{ID: "m1", Name: "Model 1", Default: true}},
 	}
 	model.AgentList = append(model.AgentList, model.Agents["nolevels"])
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), model.Agents["nolevels"]))
+	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), model.Agents["nolevels"]))
 
 	body := map[string]any{
 		"id":                        "nolevels",
@@ -1355,7 +1416,7 @@ func TestAgentPatch_PatchAgentDBError(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Create a closed DB that will return errors on Exec
-	closedDB, err := service.InitInMemoryDB()
+	closedDB, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	_ = closedDB.Close()
 
@@ -1404,7 +1465,7 @@ func TestServeAgentsGet_ACPStateFromPoolCache(t *testing.T) {
 	}
 	model.Agents["acp-agent"] = acpAgent
 	model.AgentList = append(model.AgentList, acpAgent)
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), acpAgent))
+	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), acpAgent))
 
 	// Populate agent-level capabilities in the registry
 	ai.GetAgentCapabilityRegistry().UpdateModes("acp-agent", []ai.ModeDef{{ID: "code", Name: "Code"}, {ID: "ask", Name: "Ask"}})
@@ -1469,7 +1530,7 @@ func TestServeAgentSubRoutes(t *testing.T) {
 		method     string
 		wantStatus int
 	}{
-		{name: "refresh-models POST", path: "/api/agents/test-agent/refresh-models", method: http.MethodPost, wantStatus: http.StatusNotFound},
+		{name: "refresh-models POST", path: "/api/harnesses/test-agent/refresh-models", method: http.MethodPost, wantStatus: http.StatusNotFound},
 		{name: "acp-sessions GET", path: "/api/agents/test-agent/acp-sessions", method: http.MethodGet, wantStatus: http.StatusNotFound},
 		{name: "unknown sub-route", path: "/api/agents/test-agent/unknown", method: http.MethodGet, wantStatus: http.StatusNotFound},
 	}
@@ -1685,7 +1746,7 @@ func TestServeAgentsGet_PrefetchACPStateForUncachedAgent(t *testing.T) {
 	}
 	model.Agents["acp-prefetch"] = acpAgent
 	model.AgentList = append(model.AgentList, acpAgent)
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), acpAgent))
+	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), acpAgent))
 
 	// Ensure the AcpCommand is registered in BackendRegistry so prefetch is triggered
 	spec := model.FindSpecByBackend("acp-prefetch")
@@ -1796,7 +1857,7 @@ func TestServeAgentsGet_ACPModelListIsResolvedIntoModels(t *testing.T) {
 	}
 	model.Agents["acp-ml-override"] = acpAgent
 	model.AgentList = append(model.AgentList, acpAgent)
-	require.NoError(t, service.SaveAgent(store.UnsafeDBForTest(), acpAgent))
+	require.NoError(t, agentstore.SaveAgent(store.UnsafeDBForTest(), acpAgent))
 
 	// Inject agent-level models in the registry (as if ACP had reported them).
 	// "cli-model" is deliberately absent: the ACP runtime says it cannot run it.
@@ -1900,26 +1961,6 @@ func TestAgentDuplicate_EmptySourceID(t *testing.T) {
 	w := callHandler(ServeAgents, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
-// ── Rescan agent tests ──
-
-func TestAgentRescan_Success(t *testing.T) {
-	defer setupAgentTestEnv(t)()
-
-	req := newRequest(t, http.MethodPost, "/api/agents/rescan", nil)
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentSubRoutes, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp map[string]any
-	err := json.NewDecoder(w.Body).Decode(&resp)
-	require.NoError(t, err)
-
-	agents, ok := resp["agents"].([]any)
-	require.True(t, ok)
-	assert.GreaterOrEqual(t, len(agents), 2) // codebuddy + claude
 }
 
 // ── Delete agent tests ──
@@ -2331,21 +2372,21 @@ func TestIsValidAgentID_LengthLimit(t *testing.T) {
 	assert.False(t, isValidAgentID(id129))
 }
 
-func TestServeAgentRefreshModels_InvalidAgentID_SpecialChars(t *testing.T) {
+func TestHarnessRefreshModels_InvalidHarnessID_SpecialChars(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
 	// Path traversal attempt
-	req := newRequest(t, http.MethodPost, "/api/agents/../refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/../refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestServeAgentSubRoutes_InvalidAgentID_SpecialChars(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// Shell injection attempt
-	req := newRequest(t, http.MethodPost, "/api/agents/agent%3Brm/refresh-models", nil)
+	// Shell injection attempt, on a sub-route that still exists.
+	req := newRequest(t, http.MethodGet, "/api/agents/agent%3Brm/skills", nil)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeAgentSubRoutes, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -2640,15 +2681,15 @@ func TestAgentRefreshModels_PersistsTheUpdatedList(t *testing.T) {
 	}
 	defer func() { model.DiscoverWithDetail = origDiscover }()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/codebuddy/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/codebuddy/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	// The database row must hold the discovered model, not the pre-refresh list.
 	var modelsJSON string
 	err := store.UnsafeDBForTest().
-		QueryRow("SELECT models FROM agents WHERE id = ?", "codebuddy").Scan(&modelsJSON)
+		QueryRow("SELECT models FROM harnesses WHERE id = ?", "codebuddy").Scan(&modelsJSON)
 	require.NoError(t, err)
 
 	var persisted []model.AgentModel
@@ -2734,7 +2775,7 @@ func TestAgentCreate_CustomACPPersistsAndPublishes(t *testing.T) {
 	require.NotEmpty(t, created.ID)
 
 	// Persisted, not just in memory: the row survives a reload.
-	persisted, err := service.LoadAgentsFromDB()
+	persisted, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	var found *model.Agent
 	for _, a := range persisted {
@@ -2744,8 +2785,10 @@ func TestAgentCreate_CustomACPPersistsAndPublishes(t *testing.T) {
 		}
 	}
 	require.NotNil(t, found, "the created agent must be in the database")
-	assert.Equal(t, model.TransportACPStdio, found.DeriveTransport())
-	assert.Equal(t, "trae acp --stdio", found.AcpCommand)
+	require.NotEmpty(t, found.HarnessID, "a custom ACP agent gets its own harness instance")
+	h := model.GetHarness(found.HarnessID)
+	require.NotNil(t, h, "the harness must be published too")
+	assert.Equal(t, "trae acp --stdio", h.AcpCommand)
 
 	// Published into the live map for immediate reflection (no reload needed).
 	require.NotNil(t, model.GetAgent(created.ID))
@@ -2769,7 +2812,7 @@ func TestAgentCreate_EmptyCommandRejected(t *testing.T) {
 		assert.Equal(t, "InvalidAcpCommand", resp.MsgKey)
 	}
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Len(t, agents, 2, "no rejected create may be persisted")
 }
@@ -2820,7 +2863,7 @@ func TestAgentPatch_AcpCommandTakesEffectOnCustomAgent(t *testing.T) {
 		Transport:  "acp-stdio",
 		AcpCommand: "old acp",
 	}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), custom))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), custom))
 	model.AddAgent(custom)
 	t.Cleanup(func() { model.DeleteAgent("custom-patch") })
 
@@ -2864,7 +2907,7 @@ func TestAgentPatch_BuiltinAcpCommandIsRefused(t *testing.T) {
 	assert.Equal(t, "AcpCommandManagedByDiscovery", resp.MsgKey)
 
 	// Nothing may have been written.
-	persisted, err := service.LoadAgentsFromDB()
+	persisted, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	for _, a := range persisted {
 		if a.ID == "codebuddy" {
@@ -2885,7 +2928,7 @@ func TestAgentPatch_CannotClearCommandOnCustomAgent(t *testing.T) {
 		Transport:  "acp-stdio",
 		AcpCommand: "thing acp",
 	}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), custom))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), custom))
 	model.AddAgent(custom)
 	t.Cleanup(func() { model.DeleteAgent("custom-clear") })
 
@@ -2941,7 +2984,7 @@ func TestAgentDuplicate_NameTakenReturnsConflict(t *testing.T) {
 	assert.Equal(t, "AgentNameTaken", resp.MsgKey)
 
 	// The colliding copy must not have been inserted.
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Len(t, agents, 2, "the rejected copy must not be persisted")
 }
@@ -2962,7 +3005,7 @@ func TestAgentPatch_RenameCollisionReturnsConflict(t *testing.T) {
 	assert.Equal(t, "AgentNameTaken", resp.MsgKey)
 
 	// The original name is untouched.
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	for _, a := range agents {
 		if a.ID == "claude" {
@@ -3138,10 +3181,15 @@ func waitForProbeFinish(t *testing.T, agentID string) {
 // empty result instead of a real value.
 func registerProbeTestAgent(t *testing.T, id string) *model.Agent {
 	t.Helper()
+	// The probe writes its "initialized" flag onto the HARNESS row, so the
+	// agent needs a real harness to point at.
+	h := &model.Harness{ID: "claude-" + id, Vendor: "claude", Name: "Claude", AcpCommand: "claude --acp"}
+	require.NoError(t, model.SaveHarness(store.WriteDB(), h))
+	model.AddHarness(h)
 	agent := &model.Agent{
-		ID: id, Name: id, Backend: "claude", AcpCommand: "claude --acp",
+		ID: id, Name: id, HarnessID: h.ID,
 	}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), agent))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), agent))
 
 	// The map and the ordered list are replaced together, exactly like the real
 	// loader does, so GetAgent/UpdateAgent find the record afterwards.
@@ -3167,7 +3215,7 @@ func waitForInitialized(t *testing.T, agentID string) {
 	for time.Now().Before(deadline) {
 		var n int
 		if err := store.ReadDB().QueryRow(
-			"SELECT acp_initialized FROM agents WHERE id = ?", agentID,
+			"SELECT h.acp_initialized FROM agents a JOIN harnesses h ON h.id = a.harness_id WHERE a.id = ?", agentID,
 		).Scan(&n); err == nil && n == 1 {
 			return
 		}
@@ -3204,7 +3252,7 @@ func TestAutoProbe_FailedProbeDoesNotMarkInitialized(t *testing.T) {
 
 	var initialized int
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID,
+		"SELECT acp_initialized FROM harnesses WHERE id = ?", agent.HarnessID,
 	).Scan(&initialized))
 	assert.Equal(t, 0, initialized,
 		"a failed probe must leave the agent uninitialized so the next session asks again")
@@ -3232,7 +3280,7 @@ func TestAutoProbe_EmptySuccessMarksInitialized(t *testing.T) {
 
 	var initialized int
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID,
+		"SELECT acp_initialized FROM harnesses WHERE id = ?", agent.HarnessID,
 	).Scan(&initialized))
 	assert.Equal(t, 1, initialized,
 		"an answer with no models is still an answer — do not ask again")
@@ -3456,4 +3504,45 @@ func TestGateUnconfirmed_ModelsSyncingIsTrueWhileProbeRuns(t *testing.T) {
 	waitForProbeFinish(t, agent.ID)
 	assert.False(t, gateUnconfirmedACPModels(model.GetAgent(agent.ID)).ModelsSyncing,
 		"and it must clear once the probe returns, or the mask never lifts")
+}
+
+// A changed ACP command invalidates every running process of that agent: they
+// were spawned with the previous one. This is the PATCH /api/agents path (the
+// harness settings page has its own, and both must close the old process).
+func TestAgentPatch_AcpCommandChangeClosesTheRunningProcess(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	// A custom-ACP agent on its own harness: the normal shape since the split.
+	h := &model.Harness{
+		ID: "custom-h", Vendor: model.CustomACPBackend, Name: "Custom",
+		AcpCommand: "old acp", Detected: true,
+	}
+	require.NoError(t, model.SaveHarness(store.WriteDB(), h))
+	model.AddHarness(h)
+	t.Cleanup(func() { model.DeleteHarness(h.ID) })
+
+	custom := &model.Agent{
+		ID: "custom-conn", Name: "Custom Conn", HarnessID: h.ID,
+		AcpCommand: "old acp", Transport: "acp-stdio",
+	}
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), custom))
+	model.AddAgent(custom)
+	t.Cleanup(func() { model.DeleteAgent("custom-conn") })
+
+	// A live connection spawned with the OLD command.
+	mgr := ai.GetACPConnManager()
+	mgr.InjectAliveConnForTest("sid-old-cmd", &model.Agent{
+		ID: "custom-conn", Name: "Custom Conn", HarnessID: h.ID, AcpCommand: "old acp",
+	}, "acp-session", nil)
+	t.Cleanup(func() { mgr.CloseConn("sid-old-cmd") })
+	require.NotNil(t, mgr.GetConnByAgentID("custom-conn"), "precondition: a live connection exists")
+
+	body := map[string]any{"id": "custom-conn", "acp_command": "new acp --stdio"}
+	req := newRequest(t, http.MethodPatch, "/api/agents", body)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgents, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	assert.Nil(t, mgr.GetConn("sid-old-cmd"),
+		"the connection spawned with the old command must be closed")
 }

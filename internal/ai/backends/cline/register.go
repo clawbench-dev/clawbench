@@ -11,7 +11,7 @@ func init() {
 		ID: "cline",
 		Spec: model.BackendSpec{
 			LoginHint: "运行 cline，按提示登录",
-			ID:        "cline", Backend: "cline", DefaultCmd: "cline", Name: "Cline", Specialty: "开源编码智能体",
+			ID:        "cline", Backend: "cline", DefaultCmd: "cline", Name: "Cline", Specialty: "开源编码专家",
 			// `cline --help` (3.0.75): "Set reasoning effort:
 			// none|low|medium|high|xhigh". "none" is a real level here, not the
 			// absence of a value, so all five are listed.

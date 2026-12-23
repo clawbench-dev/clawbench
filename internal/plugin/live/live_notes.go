@@ -34,9 +34,11 @@ import (
 
 	"clawbench/internal/filex"
 	"clawbench/internal/httpx"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 	"clawbench/internal/stt"
 )
@@ -141,16 +143,16 @@ type liveNotesResponse struct {
 	// StartedAt / EndedAt are unix ms, server clock. A viewer reads them from
 	// the record once the meeting is over (the record view prints the time and
 	// the duration); during a live meeting they are simply the current values.
-	StartedAt int64                     `json:"startedAt,omitempty"`
-	EndedAt   int64                     `json:"endedAt,omitempty"`
-	Ended     bool                      `json:"ended"`
-	Segments  []service.LiveNoteSegment `json:"segments"`
+	StartedAt int64                       `json:"startedAt,omitempty"`
+	EndedAt   int64                       `json:"endedAt,omitempty"`
+	Ended     bool                        `json:"ended"`
+	Segments  []livenotes.LiveNoteSegment `json:"segments"`
 	// Files are the open/close events so far. A viewer gets the same rows with
 	// Path blanked — it may know which file, not where the publisher keeps it.
-	Files []service.LiveNoteFile `json:"files,omitempty"`
+	Files []livenotes.LiveNoteFile `json:"files,omitempty"`
 	// Screens are the screen-sharing intervals (who shared, when). No redaction
 	// needed: a nickname is already visible to every viewer in the roster.
-	Screens []service.LiveNoteScreenShare `json:"screens,omitempty"`
+	Screens []livenotes.LiveNoteScreenShare `json:"screens,omitempty"`
 	// Chat is the archived conversation, oldest first. Filled only for the
 	// record view (`?full=1`): the live poll runs every few seconds and must not
 	// re-transfer a growing message list on every tick.
@@ -158,8 +160,8 @@ type liveNotesResponse struct {
 	// Shots are the key frames kept for this meeting. Publisher-only: the
 	// public endpoint leaves this empty (a viewer watches the live picture, and
 	// the frames are a persistent artifact of the host's project).
-	Shots   []service.LiveNoteShot  `json:"shots,omitempty"`
-	Minutes liveNotesMinutesPayload `json:"minutes"`
+	Shots   []livenotes.LiveNoteShot `json:"shots,omitempty"`
+	Minutes liveNotesMinutesPayload  `json:"minutes"`
 }
 
 // liveNotePublicChat is one chat line as a viewer may see it: the text, who
@@ -279,8 +281,8 @@ func ServeLiveNotesShare(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "ShareMeetingsDisabled")
 		return
 	}
-	if err := service.SetMeetingShareEnabled(projectID, token, body.Enabled); err != nil {
-		if errors.Is(err, service.ErrMeetingNotFound) {
+	if err := livenotes.SetMeetingShareEnabled(projectID, token, body.Enabled); err != nil {
+		if errors.Is(err, livenotes.ErrMeetingNotFound) {
 			http.NotFound(w, r)
 			return
 		}
@@ -288,7 +290,7 @@ func ServeLiveNotesShare(w http.ResponseWriter, r *http.Request) {
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	record, exists, err := service.GetMeetingRecord(projectPath, projectID, token)
+	record, exists, err := livenotes.GetMeetingRecord(projectPath, projectID, token)
 	if err != nil {
 		slog.Error("live notes: share flag read-back failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -311,7 +313,7 @@ func serveLiveNotesList(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		record, exists, err := service.GetMeetingRecord(projectPath, projectID, token)
+		record, exists, err := livenotes.GetMeetingRecord(projectPath, projectID, token)
 		if err != nil {
 			slog.Error("live notes: get session failed", "err", err)
 			model.WriteError(w, model.Internal(err))
@@ -324,7 +326,7 @@ func serveLiveNotesList(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{liveNoteSessionKey: record})
 		return
 	}
-	sessions, err := service.ListMeetingRecords(projectPath, projectID, 200)
+	sessions, err := livenotes.ListMeetingRecords(projectPath, projectID, 200)
 	if err != nil {
 		slog.Error("live notes: list sessions failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -361,7 +363,7 @@ func ServeLiveNotesArtifact(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	dirName, err := service.MeetingDirName(token)
+	dirName, err := livenotes.MeetingDirName(token)
 	if err != nil {
 		slog.Error("live notes: artifact dir lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -377,12 +379,12 @@ func ServeLiveNotesArtifact(w http.ResponseWriter, r *http.Request) {
 	if kind == "" {
 		kind = "minutes"
 	}
-	content, file, err := service.ReadLiveNoteArtifactWithName(projectPath, dirName, kind)
+	content, file, err := livenotes.ReadLiveNoteArtifactWithName(projectPath, dirName, kind)
 	switch {
-	case errors.Is(err, service.ErrLiveNoteSessionNotFound):
+	case errors.Is(err, livenotes.ErrLiveNoteSessionNotFound):
 		http.NotFound(w, r)
 		return
-	case errors.Is(err, service.ErrLiveNoteArtifactKind), errors.Is(err, service.ErrLiveNoteArtifactTooLarge):
+	case errors.Is(err, livenotes.ErrLiveNoteArtifactKind), errors.Is(err, livenotes.ErrLiveNoteArtifactTooLarge):
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	case err != nil:
@@ -414,31 +416,31 @@ func ServeLiveShareNotes(w http.ResponseWriter, r *http.Request) {
 	}
 
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
-	segments, err := service.ListLiveNoteSegments(token, since)
+	segments, err := livenotes.ListLiveNoteSegments(token, since)
 	if err != nil {
 		slog.Error("live notes: list segments failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	files, err := service.ListLiveNoteFiles(token, 0)
+	files, err := livenotes.ListLiveNoteFiles(token, 0)
 	if err != nil {
 		slog.Error("live notes: list files failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	screens, err := service.ListLiveNoteScreenShares(token)
+	screens, err := livenotes.ListLiveNoteScreenShares(token)
 	if err != nil {
 		slog.Error("live notes: list screen shares failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	note, _, err := service.GetLiveNote(token)
+	note, _, err := livenotes.GetLiveNote(token)
 	if err != nil {
 		slog.Error("live notes: get note failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	shots, err := service.ListLiveNoteShots(token)
+	shots, err := livenotes.ListLiveNoteShots(token)
 	if err != nil {
 		slog.Error("live notes: list shots failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -486,8 +488,8 @@ func serveLiveNotesRename(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}
-	if err := service.SetMeetingTitle(projectID, token, title); err != nil {
-		if errors.Is(err, service.ErrMeetingNotFound) {
+	if err := livenotes.SetMeetingTitle(projectID, token, title); err != nil {
+		if errors.Is(err, livenotes.ErrMeetingNotFound) {
 			http.NotFound(w, r)
 			return
 		}
@@ -495,7 +497,7 @@ func serveLiveNotesRename(w http.ResponseWriter, r *http.Request) {
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	record, exists, err := service.GetMeetingRecord(projectPath, projectID, token)
+	record, exists, err := livenotes.GetMeetingRecord(projectPath, projectID, token)
 	if err != nil {
 		slog.Error("live notes: rename read-back failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -536,7 +538,7 @@ func serveLiveNotesDelete(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "LiveNotesMeetingLive")
 		return
 	}
-	generating, err := service.ArtifactJobActive(token, time.Now().UnixMilli())
+	generating, err := livenotes.ArtifactJobActive(token, time.Now().UnixMilli())
 	if err != nil {
 		slog.Error("live notes: delete lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -546,8 +548,8 @@ func serveLiveNotesDelete(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "LiveNotesGenerating")
 		return
 	}
-	if err := service.DeleteMeetingRecord(projectPath, projectID, token); err != nil {
-		if errors.Is(err, service.ErrMeetingNotFound) {
+	if err := livenotes.DeleteMeetingRecord(projectPath, projectID, token); err != nil {
+		if errors.Is(err, livenotes.ErrMeetingNotFound) {
 			http.NotFound(w, r)
 			return
 		}
@@ -579,7 +581,7 @@ func ServeLiveNotesClear(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tokens, err := service.ListMeetingTokens(projectID)
+	tokens, err := livenotes.ListMeetingTokens(projectID)
 	if err != nil {
 		slog.Error("live notes: clear list failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -591,7 +593,7 @@ func ServeLiveNotesClear(w http.ResponseWriter, r *http.Request) {
 			skipped++
 			continue
 		}
-		active, jobErr := service.ArtifactJobActive(token, time.Now().UnixMilli())
+		active, jobErr := livenotes.ArtifactJobActive(token, time.Now().UnixMilli())
 		if jobErr != nil {
 			// A lookup failure is about this one row; the rest of the list is
 			// still deletable, and refusing everything would be worse than
@@ -604,8 +606,8 @@ func ServeLiveNotesClear(w http.ResponseWriter, r *http.Request) {
 			skipped++
 			continue
 		}
-		if delErr := service.DeleteMeetingRecord(projectPath, projectID, token); delErr != nil {
-			if errors.Is(delErr, service.ErrMeetingNotFound) {
+		if delErr := livenotes.DeleteMeetingRecord(projectPath, projectID, token); delErr != nil {
+			if errors.Is(delErr, livenotes.ErrMeetingNotFound) {
 				continue
 			}
 			slog.Warn("live notes: clear delete failed", "token", token, "err", delErr)
@@ -671,20 +673,20 @@ func serveLiveShareNoteShotUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	at := shotUploadAt(r, note.StartedAt)
-	paths, err := service.EnsureMeetingDir(token, projectID, projectPath, note.Title, note.StartedAt)
+	paths, err := livenotes.EnsureMeetingDir(token, projectID, projectPath, note.Title, note.StartedAt)
 	if err != nil {
 		slog.Warn("live notes: meeting folder unavailable for shot", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	fileName, err := service.SaveLiveNoteShot(paths, at, reason, ext, img)
+	fileName, err := livenotes.SaveLiveNoteShot(paths, at, reason, ext, img)
 	if err != nil {
 		slog.Error("live notes: save shot failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
 	sum := sha256.Sum256(img)
-	shot := service.LiveNoteShot{
+	shot := livenotes.LiveNoteShot{
 		At:       at,
 		Reason:   reason,
 		Ref:      textutil.TruncateRunes(strings.TrimSpace(r.FormValue("ref")), liveNotePathMaxRunes, "…"),
@@ -693,11 +695,11 @@ func serveLiveShareNoteShotUpload(w http.ResponseWriter, r *http.Request) {
 		Height:   filex.ClampInt(parseLiveNoteInt(r.FormValue("height")), 0, liveNoteShotMaxDimension),
 		Bytes:    int64(len(img)),
 	}
-	id, err := service.AppendLiveNoteShot(r.Context(), token, projectID, shot, clientShotID, hex.EncodeToString(sum[:8]))
+	id, err := livenotes.AppendLiveNoteShot(r.Context(), token, projectID, shot, clientShotID, hex.EncodeToString(sum[:8]))
 	if err != nil {
 		// The row is the record; a file with no row would never be listed or
 		// deleted, so undo the write instead of leaving an orphan.
-		_ = service.DeleteLiveNoteShotFile(paths, fileName)
+		_ = livenotes.DeleteLiveNoteShotFile(paths, fileName)
 		slog.Error("live notes: append shot failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
@@ -729,7 +731,7 @@ func parseShotUpload(w http.ResponseWriter, r *http.Request) bool {
 func shotFields(w http.ResponseWriter, r *http.Request) (reason, clientShotID string, ok bool) {
 	reason = strings.TrimSpace(r.FormValue("reason"))
 	clientShotID = textutil.TruncateRunes(strings.TrimSpace(r.FormValue("clientShotId")), liveNoteClientIDMaxRunes, "…")
-	if !service.ValidLiveNoteShotReason(reason) || clientShotID == "" {
+	if !livenotes.ValidLiveNoteShotReason(reason) || clientShotID == "" {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return "", "", false
 	}
@@ -764,13 +766,13 @@ func readShotImage(w http.ResponseWriter, r *http.Request) ([]byte, string, bool
 
 // shotQuotaAvailable enforces the per-meeting ceiling.
 func shotQuotaAvailable(w http.ResponseWriter, r *http.Request, token string) bool {
-	n, err := service.CountLiveNoteShots(token)
+	n, err := livenotes.CountLiveNoteShots(token)
 	if err != nil {
 		slog.Error("live notes: count shots failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return false
 	}
-	if n >= service.LiveNoteShotMaxPerMeeting {
+	if n >= livenotes.LiveNoteShotMaxPerMeeting {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return false
 	}
@@ -779,16 +781,16 @@ func shotQuotaAvailable(w http.ResponseWriter, r *http.Request, token string) bo
 
 // shotMeeting loads the row the frame belongs to (title and start time are
 // needed to create the folder).
-func shotMeeting(w http.ResponseWriter, r *http.Request, token string) (service.LiveNote, bool) {
-	note, exists, err := service.GetLiveNote(token)
+func shotMeeting(w http.ResponseWriter, r *http.Request, token string) (livenotes.LiveNote, bool) {
+	note, exists, err := livenotes.GetLiveNote(token)
 	if err != nil {
 		slog.Error("live notes: shot meeting lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
-		return service.LiveNote{}, false
+		return livenotes.LiveNote{}, false
 	}
 	if !exists {
 		http.NotFound(w, r)
-		return service.LiveNote{}, false
+		return livenotes.LiveNote{}, false
 	}
 	return note, true
 }
@@ -832,20 +834,20 @@ func ServeLiveNotesShots(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	shots, err := service.ListLiveNoteShots(token)
+	shots, err := livenotes.ListLiveNoteShots(token)
 	if err != nil {
 		slog.Error("live notes: list shots failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
 	base := int64(0)
-	if segments, segErr := service.ListLiveNoteSegments(token, 0); segErr == nil {
-		base = service.LiveNotesTimelineBase(segments)
+	if segments, segErr := livenotes.ListLiveNoteSegments(token, 0); segErr == nil {
+		base = livenotes.LiveNotesTimelineBase(segments)
 	}
 	if base <= 0 {
 		// No transcript at all (听记 was off): the meeting start is the only
 		// origin that keeps offsets small and meaningful.
-		if note, exists, noteErr := service.GetLiveNote(token); noteErr == nil && exists {
+		if note, exists, noteErr := livenotes.GetLiveNote(token); noteErr == nil && exists {
 			base = note.StartedAt
 		}
 	}
@@ -879,8 +881,8 @@ func serveLiveNoteShotDelete(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}
-	fileName, err := service.DeleteLiveNoteShot(token, projectID, id)
-	if errors.Is(err, service.ErrMeetingNotFound) {
+	fileName, err := livenotes.DeleteLiveNoteShot(token, projectID, id)
+	if errors.Is(err, livenotes.ErrMeetingNotFound) {
 		http.NotFound(w, r)
 		return
 	}
@@ -889,9 +891,9 @@ func serveLiveNoteShotDelete(w http.ResponseWriter, r *http.Request) {
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	if dirName, nameErr := service.MeetingDirName(token); nameErr == nil && dirName != "" {
-		paths := service.LiveNotesPathsIn(service.MeetingDirPath(projectPath, dirName))
-		if rmErr := service.DeleteLiveNoteShotFile(paths, fileName); rmErr != nil {
+	if dirName, nameErr := livenotes.MeetingDirName(token); nameErr == nil && dirName != "" {
+		paths := livenotes.LiveNotesPathsIn(livenotes.MeetingDirPath(projectPath, dirName))
+		if rmErr := livenotes.DeleteLiveNoteShotFile(paths, fileName); rmErr != nil {
 			// The row is gone; a leftover file is invisible to every surface and
 			// disappears with the meeting folder. Log it, do not fail the call.
 			slog.Warn("live notes: remove shot file failed", "err", rmErr)
@@ -941,13 +943,13 @@ func ServeLiveNotesChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
-	messages, err := service.ListLiveNoteChat(token, since)
+	messages, err := livenotes.ListLiveNoteChat(token, since)
 	if err != nil {
 		slog.Error("live notes: list chat failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	count, err := service.CountLiveNoteChat(token)
+	count, err := livenotes.CountLiveNoteChat(token)
 	if err != nil {
 		slog.Error("live notes: count chat failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -990,7 +992,7 @@ func ServeLiveShareNoteChat(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}
-	id, err := service.AppendLiveNoteChat(body.Token, projectID, service.LiveNoteChatMessage{
+	id, err := livenotes.AppendLiveNoteChat(body.Token, projectID, livenotes.LiveNoteChatMessage{
 		ClientID: textutil.TruncateRunes(strings.TrimSpace(body.ID), liveNoteClientIDMaxRunes, "…"),
 		Speaker:  textutil.TruncateRunes(strings.TrimSpace(body.Speaker), liveNoteSpeakerMaxRunes, "…"),
 		ViewerID: textutil.TruncateRunes(strings.TrimSpace(body.ViewerID), 32, "…"),
@@ -1046,7 +1048,7 @@ func ServeLiveShareNoteFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}
-	files := make([]service.LiveNoteFile, 0, len(body.Files))
+	files := make([]livenotes.LiveNoteFile, 0, len(body.Files))
 	for _, f := range body.Files {
 		path := textutil.TruncateRunes(strings.TrimSpace(f.Path), liveNotePathMaxRunes, "…")
 		if path == "" || f.OpenedAt <= 0 {
@@ -1058,7 +1060,7 @@ func ServeLiveShareNoteFiles(w http.ResponseWriter, r *http.Request) {
 		if closedAt > 0 && closedAt < f.OpenedAt {
 			closedAt = f.OpenedAt
 		}
-		files = append(files, service.LiveNoteFile{
+		files = append(files, livenotes.LiveNoteFile{
 			Owner:     strings.TrimSpace(f.Owner),
 			OwnerName: strings.TrimSpace(f.OwnerName),
 			Path:      path,
@@ -1067,7 +1069,7 @@ func ServeLiveShareNoteFiles(w http.ResponseWriter, r *http.Request) {
 			Source:    strings.TrimSpace(f.Source),
 		})
 	}
-	if err := service.RecordLiveNoteFiles(r.Context(), body.Token, projectID, files); err != nil {
+	if err := livenotes.RecordLiveNoteFiles(r.Context(), body.Token, projectID, files); err != nil {
 		slog.Error("live notes: record files failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
@@ -1113,7 +1115,7 @@ func ServeLiveShareNoteScreen(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}
-	if err := service.SetLiveNoteScreenSharer(r.Context(), body.Token, projectID, sharer,
+	if err := livenotes.SetLiveNoteScreenSharer(r.Context(), body.Token, projectID, sharer,
 		textutil.TruncateRunes(strings.TrimSpace(body.SharerName), liveNoteSpeakerMaxRunes, "…"), body.At); err != nil {
 		slog.Error("live notes: record screen sharer failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -1124,29 +1126,30 @@ func ServeLiveShareNoteScreen(w http.ResponseWriter, r *http.Request) {
 
 // liveNotesPayload turns a stored row into the publisher-facing payload.
 //
-// Artifacts are resolved here rather than stored as four columns: the folder is
-// the single fact, and the file names inside it are a convention.
-func liveNotesPayload(projectPath string, note service.LiveNote) liveNotesMinutesPayload {
+// Status, error and the file the minutes were written to are all DERIVED: the
+// artifact table is the one source of job state, and the file path is a
+// convention inside the meeting folder. Nothing here reads a status column.
+func liveNotesPayload(projectPath string, note livenotes.LiveNote) liveNotesMinutesPayload {
+	artifacts := liveNoteArtifactsOf(livenotes.MeetingDirPath(projectPath, note.DirName))
 	payload := liveNotesMinutesPayload{
-		Status:    note.Status,
+		Status:    livenotes.LiveNotesStatusIdle,
 		Markdown:  note.Minutes,
-		Error:     note.Error,
-		FilePath:  note.FilePath,
-		Revise:    liveNotesRevisePayload{Status: note.ReviseStatus, Error: note.ReviseError},
-		Artifacts: liveNoteArtifactsOf(service.MeetingDirPath(projectPath, note.DirName)),
+		FilePath:  artifacts.Minutes,
+		Artifacts: artifacts,
+		Revise:    liveNotesRevisePayload{Status: livenotes.LiveNotesStatusIdle},
 	}
-	// The artifact table is the authority. The legacy columns above are the
-	// fallback for a store error, not a second opinion in the normal path: a
-	// chain that starts with the transcript would otherwise leave the dialog
-	// saying "idle" for the first two stages.
-	states, err := service.ArtifactStatesForToken(note.Token)
+	states, err := livenotes.ArtifactStatesForToken(note.Token)
 	if err != nil {
+		// A store error still leaves the content above; the phase falls back to
+		// "ready if there is text, idle otherwise".
+		payload.Status = contentPhase(note.Minutes)
+		payload.Revise.Status = contentPhase(note.Revised)
 		return payload
 	}
-	minutes := service.NormalizeArtifactState(states[service.ArtifactMinutes], 0)
+	minutes := livenotes.NormalizeArtifactState(states[livenotes.ArtifactMinutes], 0)
 	payload.Status = artifactPhase(minutes, note.Minutes)
 	payload.Error = minutes.Error
-	revised := service.NormalizeArtifactState(states[service.ArtifactRevised], 0)
+	revised := livenotes.NormalizeArtifactState(states[livenotes.ArtifactRevised], 0)
 	payload.Revise = liveNotesRevisePayload{
 		Status: artifactPhase(revised, note.Revised),
 		Error:  revised.Error,
@@ -1154,19 +1157,42 @@ func liveNotesPayload(projectPath string, note service.LiveNote) liveNotesMinute
 	return payload
 }
 
+// liveNoteArtifactPhase derives the four job fields from the artifact table.
+func liveNoteArtifactPhase(note livenotes.LiveNote) (status, errMsg, revStatus, revErr string) {
+	status = contentPhase(note.Minutes)
+	revStatus = contentPhase(note.Revised)
+	states, err := livenotes.ArtifactStatesForToken(note.Token)
+	if err != nil {
+		return status, "", revStatus, ""
+	}
+	minutes := livenotes.NormalizeArtifactState(states[livenotes.ArtifactMinutes], 0)
+	revised := livenotes.NormalizeArtifactState(states[livenotes.ArtifactRevised], 0)
+	return artifactPhase(minutes, note.Minutes), minutes.Error,
+		artifactPhase(revised, note.Revised), revised.Error
+}
+
 // artifactPhase maps the two-axis artifact state onto the single phase the
 // live panel already understands.
-func artifactPhase(st service.ArtifactState, content string) string {
+func artifactPhase(st livenotes.ArtifactState, content string) string {
 	switch st.JobStatus {
-	case service.ArtifactJobQueued, service.ArtifactJobRunning:
-		return service.LiveNotesStatusGenerating
-	case service.ArtifactJobFailed:
-		return service.LiveNotesStatusFailed
+	case livenotes.ArtifactJobQueued, livenotes.ArtifactJobRunning:
+		return livenotes.LiveNotesStatusGenerating
+	case livenotes.ArtifactJobFailed:
+		return livenotes.LiveNotesStatusFailed
 	}
 	if st.ContentAt > 0 || strings.TrimSpace(content) != "" {
-		return service.LiveNotesStatusReady
+		return livenotes.LiveNotesStatusReady
 	}
-	return service.LiveNotesStatusIdle
+	return livenotes.LiveNotesStatusIdle
+}
+
+// contentPhase is the "no job state available" answer: text present reads as
+// ready, nothing reads as idle.
+func contentPhase(content string) string {
+	if strings.TrimSpace(content) != "" {
+		return livenotes.LiveNotesStatusReady
+	}
+	return livenotes.LiveNotesStatusIdle
 }
 
 // liveNoteArtifactsOf lists what is ACTUALLY on disk for a meeting folder.
@@ -1179,7 +1205,7 @@ func liveNoteArtifactsOf(dir string) liveNotesArtifacts {
 	if strings.TrimSpace(dir) == "" {
 		return liveNotesArtifacts{}
 	}
-	paths := service.LiveNotesPathsIn(dir)
+	paths := livenotes.LiveNotesPathsIn(dir)
 	out := liveNotesArtifacts{Dir: paths.Dir, Audio: paths.Audio}
 	for _, f := range []struct {
 		target string
@@ -1198,13 +1224,13 @@ func liveNoteArtifactsOf(dir string) liveNotesArtifacts {
 	// whole-meeting file is not a channel.
 	if entries, err := os.ReadDir(paths.Audio); err == nil {
 		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".webm") || e.Name() == service.LiveNoteMeetingAudioFile {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".webm") || e.Name() == livenotes.LiveNoteMeetingAudioFile {
 				continue
 			}
 			out.AudioFiles++
 		}
 	}
-	if meeting := filepath.Join(paths.Audio, service.LiveNoteMeetingAudioFile); fileExists(meeting) {
+	if meeting := filepath.Join(paths.Audio, livenotes.LiveNoteMeetingAudioFile); fileExists(meeting) {
 		out.AudioMeeting = meeting
 	}
 	return out
@@ -1304,14 +1330,14 @@ func ServeLiveShareNoteSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seg := service.LiveNoteSegment{
+	seg := livenotes.LiveNoteSegment{
 		Channel:    channel,
 		Speaker:    textutil.TruncateRunes(strings.TrimSpace(r.FormValue("speaker")), liveNoteSpeakerMaxRunes, "…"),
 		StartedAt:  startedAt,
 		DurationMS: capInt64(parseLiveNoteMillis(r.FormValue("durationMs")), liveNoteSegmentMaxDurationMS),
 		Text:       textutil.TruncateRunes(text, liveNoteTextMaxRunes, "…"),
 	}
-	id, err := service.AppendLiveNoteSegment(r.Context(), token, projectID, seg)
+	id, err := livenotes.AppendLiveNoteSegment(r.Context(), token, projectID, seg)
 	if err != nil {
 		slog.Error("live notes: append segment failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -1353,7 +1379,7 @@ func ServeLiveNotesAudioMerge(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	dirName, err := service.MeetingDirName(body.Token)
+	dirName, err := livenotes.MeetingDirName(body.Token)
 	if err != nil {
 		slog.Error("live notes: merge dir lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -1364,8 +1390,8 @@ func ServeLiveNotesAudioMerge(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "artifacts": liveNotesArtifacts{}})
 		return
 	}
-	dir := service.MeetingDirPath(projectPath, dirName)
-	merged, err := service.MergeLiveNoteAudio(service.LiveNotesPathsIn(dir))
+	dir := livenotes.MeetingDirPath(projectPath, dirName)
+	merged, err := livenotes.MergeLiveNoteAudio(livenotes.LiveNotesPathsIn(dir))
 	if err != nil {
 		slog.Warn("live notes: merge audio failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -1389,20 +1415,20 @@ func ServeLiveNotesAudioMerge(w http.ResponseWriter, r *http.Request) {
 
 // liveNotesOwnedNote resolves the meeting a request names and proves the caller
 // may touch it, answering the client itself on every failure.
-func liveNotesOwnedNote(w http.ResponseWriter, r *http.Request, token, projectPath string, projectID int64) (service.LiveNote, bool) {
+func liveNotesOwnedNote(w http.ResponseWriter, r *http.Request, token, projectPath string, projectID int64) (livenotes.LiveNote, bool) {
 	if !sharecore.ValidToken(token) || !liveNotesOwnedByProject(token, projectPath, projectID) {
 		http.NotFound(w, r)
-		return service.LiveNote{}, false
+		return livenotes.LiveNote{}, false
 	}
-	note, exists, err := service.GetLiveNote(token)
+	note, exists, err := livenotes.GetLiveNote(token)
 	if err != nil {
 		slog.Error("live notes: minutes lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
-		return service.LiveNote{}, false
+		return livenotes.LiveNote{}, false
 	}
 	if !exists {
 		http.NotFound(w, r)
-		return service.LiveNote{}, false
+		return livenotes.LiveNote{}, false
 	}
 	return note, true
 }
@@ -1440,14 +1466,14 @@ func ServeLiveShareNotesMinutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	segments, err := service.ListLiveNoteSegments(body.Token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(body.Token, 0)
 	if err != nil {
 		slog.Error("live notes: minutes list failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
 	if len(segments) == 0 {
-		httpx.WriteJSON(w, http.StatusOK, liveNotesMinutesPayload{Status: service.LiveNotesStatusIdle})
+		httpx.WriteJSON(w, http.StatusOK, liveNotesMinutesPayload{Status: livenotes.LiveNotesStatusIdle})
 		return
 	}
 
@@ -1455,11 +1481,11 @@ func ServeLiveShareNotesMinutes(w http.ResponseWriter, r *http.Request) {
 	// The proofread switch is read when the job is accepted, not when it was
 	// configured: a user who turns it off expects the next generation to skip
 	// that model pass.
-	plan := service.PlanForInitialJob()
+	plan := livenotes.PlanForInitialJob()
 	if !model.ConfigInstance.Meeting.Proofread {
-		plan = service.PlanForInitialJobWithoutProofread()
+		plan = livenotes.PlanForInitialJobWithoutProofread()
 	}
-	claimed, claimErr := service.ClaimArtifactJob(body.Token, artifactPlanKinds(plan), 0)
+	claimed, claimErr := livenotes.ClaimArtifactJob(body.Token, artifactPlanKinds(plan), 0)
 	if claimErr != nil {
 		slog.Error("live notes: claim minutes job failed", "err", claimErr)
 		model.WriteError(w, model.Internal(claimErr))
@@ -1475,21 +1501,19 @@ func ServeLiveShareNotesMinutes(w http.ResponseWriter, r *http.Request) {
 }
 
 // liveNotesMinutesReady reports whether the post-meeting job already produced
-// the minutes or is already running them.
-//
-// The legacy projection is the cheap "already ready" check; the artifact table
-// is the authority for "is something running" (the claim below).
-func liveNotesMinutesReady(token string, note service.LiveNote) (bool, error) {
-	running, err := service.LiveNoteGenerationRunning(token, 0)
+// the minutes or is already running them. Both answers come from the artifact
+// table — the one place job state lives.
+func liveNotesMinutesReady(token string, note livenotes.LiveNote) (bool, error) {
+	running, err := livenotes.ArtifactJobActive(token, 0)
 	if err != nil {
 		return false, err
 	}
-	return running || note.Status == service.LiveNotesStatusReady, nil
+	return running || strings.TrimSpace(note.Minutes) != "", nil
 }
 
 // artifactPlanKinds lists the artifacts a plan touches, in dependency order.
-func artifactPlanKinds(plan []service.RegenStep) []service.ArtifactKind {
-	kinds := make([]service.ArtifactKind, 0, len(plan))
+func artifactPlanKinds(plan []livenotes.RegenStep) []livenotes.ArtifactKind {
+	kinds := make([]livenotes.ArtifactKind, 0, len(plan))
 	for _, step := range plan {
 		kinds = append(kinds, step.Kind)
 	}
@@ -1499,7 +1523,7 @@ func artifactPlanKinds(plan []service.RegenStep) []service.ArtifactKind {
 // liveNotesStoredTitle returns the title actually stored for the meeting, or
 // fallback when the row is gone or still has no title.
 func liveNotesStoredTitle(token, fallback string) string {
-	row, ok, err := service.GetLiveNote(token)
+	row, ok, err := livenotes.GetLiveNote(token)
 	if err != nil || !ok || strings.TrimSpace(row.Title) == "" {
 		return fallback
 	}
@@ -1510,7 +1534,7 @@ func liveNotesStoredTitle(token, fallback string) string {
 // running (or the row is gone). The minutes prompt uses it to say how long the
 // meeting took; a running meeting has no duration to report.
 func liveNotesEndTime(token string) int64 {
-	row, ok, err := service.GetLiveNote(token)
+	row, ok, err := livenotes.GetLiveNote(token)
 	if err != nil || !ok {
 		return 0
 	}
@@ -1531,12 +1555,12 @@ type artifactChain struct {
 	title       string
 	strict      bool
 
-	paths    service.LiveNotesPaths
+	paths    livenotes.LiveNotesPaths
 	onDisk   bool
-	files    []service.LiveNoteFile
-	screens  []service.LiveNoteScreenShare
-	segments []service.LiveNoteSegment
-	self     service.LiveNotesSpeaker
+	files    []livenotes.LiveNoteFile
+	screens  []livenotes.LiveNoteScreenShare
+	segments []livenotes.LiveNoteSegment
+	self     livenotes.LiveNotesSpeaker
 	// audioMS is the total audio the chain has to recognize, resolved in
 	// prepare(). It sizes the step budgets: the work is proportional to the
 	// audio, so a fixed ceiling would either cut a long recording off or be
@@ -1546,9 +1570,9 @@ type artifactChain struct {
 	// Context the transcript cannot carry. Loaded once in prepare() and consumed
 	// by the minutes step; the proofreader gets its own vocabulary from the
 	// files and segments instead.
-	chat    []service.LiveNoteChatMessage
-	shots   []service.LiveNoteShot
-	prev    service.LiveNote
+	chat    []livenotes.LiveNoteChatMessage
+	shots   []livenotes.LiveNoteShot
+	prev    livenotes.LiveNote
 	hasPrev bool
 	raw     string
 	revised string
@@ -1568,7 +1592,7 @@ func (c *artifactChain) prepare() {
 	c.refreshSegments()
 	startedAt := liveNotesStartTime(c.segments)
 	c.title = liveNotesStoredTitle(c.token, c.title)
-	paths, err := service.EnsureMeetingDir(c.token, c.projectID, c.projectPath, c.title, startedAt.UnixMilli())
+	paths, err := livenotes.EnsureMeetingDir(c.token, c.projectID, c.projectPath, c.title, startedAt.UnixMilli())
 	if err != nil {
 		slog.Warn("live notes: meeting folder unavailable", "err", err)
 	}
@@ -1578,7 +1602,7 @@ func (c *artifactChain) prepare() {
 		// Fold the segments into one recording per channel before anything else
 		// reads the folder. This is also the retry path for a publisher whose
 		// merge request never arrived.
-		merged, mergeErr := service.MergeLiveNoteAudio(paths)
+		merged, mergeErr := livenotes.MergeLiveNoteAudio(paths)
 		if mergeErr != nil {
 			slog.Warn("live notes: merge audio failed", "err", mergeErr)
 		} else if merged.Segments > 0 {
@@ -1587,31 +1611,31 @@ func (c *artifactChain) prepare() {
 		recordMergedAudioChannels(c.token, merged)
 	}
 	c.audioMS = c.mediaAudioMS()
-	files, filesErr := service.ListLiveNoteFiles(c.token, 0)
+	files, filesErr := livenotes.ListLiveNoteFiles(c.token, 0)
 	if filesErr != nil {
 		// The transcript and the minutes are worth producing without the file
 		// timeline; losing it is a gap, not a reason to fail the meeting.
 		slog.Warn("live notes: list files failed", "err", filesErr)
 	}
 	c.files = files
-	screens, screensErr := service.ListLiveNoteScreenShares(c.token)
+	screens, screensErr := livenotes.ListLiveNoteScreenShares(c.token)
 	if screensErr != nil {
 		slog.Warn("live notes: list screen shares failed", "err", screensErr)
 	}
 	c.screens = screens
 	// Chat, key frames and the previous meeting are the same kind of input: they
 	// make the minutes better and none of them is worth failing the meeting over.
-	if chat, chatErr := service.ListLiveNoteChat(c.token, 0); chatErr != nil {
+	if chat, chatErr := livenotes.ListLiveNoteChat(c.token, 0); chatErr != nil {
 		slog.Warn("live notes: list chat failed", "err", chatErr)
 	} else {
 		c.chat = chat
 	}
-	if frames, shotErr := service.ListLiveNoteShots(c.token); shotErr != nil {
+	if frames, shotErr := livenotes.ListLiveNoteShots(c.token); shotErr != nil {
 		slog.Warn("live notes: list shots failed", "err", shotErr)
 	} else {
 		c.shots = frames
 	}
-	if prev, ok, prevErr := service.PreviousLiveNoteMinutes(c.projectID, startedAt.UnixMilli(), c.token); prevErr != nil {
+	if prev, ok, prevErr := livenotes.PreviousLiveNoteMinutes(c.projectID, startedAt.UnixMilli(), c.token); prevErr != nil {
 		slog.Warn("live notes: previous meeting lookup failed", "err", prevErr)
 	} else if ok {
 		c.prev, c.hasPrev = prev, true
@@ -1630,7 +1654,7 @@ func (c *artifactChain) prepare() {
 // meeting with no merged audio yields 0, which the budget treats as "unknown"
 // and covers with the floor.
 func (c *artifactChain) mediaAudioMS() int64 {
-	channels, err := service.ListLiveNoteAudioChannels(c.token)
+	channels, err := livenotes.ListLiveNoteAudioChannels(c.token)
 	if err != nil {
 		slog.Warn("live notes: list audio channels failed", "err", err)
 		return 0
@@ -1647,14 +1671,14 @@ func (c *artifactChain) mediaAudioMS() int64 {
 // refreshSegments re-reads the transcript rows. The ASR step replaces them, so
 // every step after it must see the new rows rather than the pre-chain snapshot.
 func (c *artifactChain) refreshSegments() {
-	segments, err := service.ListLiveNoteSegments(c.token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(c.token, 0)
 	if err != nil {
 		slog.Warn("live notes: list segments failed", "err", err)
 		segments = nil
 	}
 	c.segments = segments
-	c.self = service.LiveNotesSpeaker{
-		Label: service.LiveNotesSelfLabel(segments),
+	c.self = livenotes.LiveNotesSpeaker{
+		Label: livenotes.LiveNotesSelfLabel(segments),
 		// 参会称呼, NOT user.nickname: the minutes name the person the way this
 		// meeting showed them, which is what the transcript and the host row
 		// said. An unconfigured value falls back to the nickname so an install
@@ -1666,7 +1690,7 @@ func (c *artifactChain) refreshSegments() {
 // run executes the plan. Status writes are the only authority: the chain is the
 // single writer, so cancellation (which only asks the context to stop) cannot
 // race it.
-func (c *artifactChain) run(ctx context.Context, steps []service.RegenStep) {
+func (c *artifactChain) run(ctx context.Context, steps []livenotes.RegenStep) {
 	for _, step := range steps {
 		if ctx.Err() != nil {
 			c.abandon()
@@ -1684,14 +1708,14 @@ func (c *artifactChain) run(ctx context.Context, steps []service.RegenStep) {
 			return
 		}
 		c.markFailed(step, err)
-		if resetErr := service.ResetQueuedArtifacts(c.token, 0); resetErr != nil {
+		if resetErr := livenotes.ResetQueuedArtifacts(c.token, 0); resetErr != nil {
 			slog.Warn("live notes: reset queued steps failed", "err", resetErr)
 		}
 		// Manual regeneration is strict: the user asked for this level, and
 		// quietly summarizing the raw transcript instead would hide the failure.
 		// The initial post-meeting job keeps the old fallback (a summary of an
 		// imperfect transcript beats no summary at all).
-		if c.strict || step.Kind != service.ArtifactRevised {
+		if c.strict || step.Kind != livenotes.ArtifactRevised {
 			c.emit(step.Kind, false)
 			return
 		}
@@ -1701,47 +1725,28 @@ func (c *artifactChain) run(ctx context.Context, steps []service.RegenStep) {
 	c.emit(steps[len(steps)-1].Kind, true)
 }
 
-func (c *artifactChain) runStep(ctx context.Context, step service.RegenStep) error {
+func (c *artifactChain) runStep(ctx context.Context, step livenotes.RegenStep) error {
 	switch step.Kind {
-	case service.ArtifactTranscript:
+	case livenotes.ArtifactTranscript:
 		return c.buildTranscript(ctx, step.Mode)
-	case service.ArtifactRevised:
+	case livenotes.ArtifactRevised:
 		return c.buildRevised(ctx)
-	case service.ArtifactMinutes:
+	case livenotes.ArtifactMinutes:
 		return c.buildMinutes(ctx)
 	default:
 		return fmt.Errorf("live notes: unknown artifact kind %q", step.Kind)
 	}
 }
 
-func (c *artifactChain) markRunning(step service.RegenStep) {
-	var err error
-	switch step.Kind {
-	case service.ArtifactTranscript:
-		err = service.SetArtifactRunning(c.token, step.Kind, "", 0)
-	case service.ArtifactRevised:
-		err = service.SetLiveNoteRevise(c.token, c.projectID, service.LiveNotesStatusGenerating, "", "")
-	case service.ArtifactMinutes:
-		err = service.SetLiveNoteMinutes(c.token, c.projectID, c.title, service.LiveNotesStatusGenerating, "", "", "")
-	}
-	if err != nil {
+func (c *artifactChain) markRunning(step livenotes.RegenStep) {
+	if err := livenotes.SetArtifactRunning(c.token, step.Kind, "", 0); err != nil {
 		slog.Warn("live notes: mark step running failed", "kind", step.Kind, "err", err)
 	}
 }
 
-func (c *artifactChain) markFailed(step service.RegenStep, cause error) {
+func (c *artifactChain) markFailed(step livenotes.RegenStep, cause error) {
 	code := artifactErrorCode(step.Kind, cause)
-	msg := cause.Error()
-	var err error
-	switch step.Kind {
-	case service.ArtifactTranscript:
-		err = service.SetArtifactFailed(c.token, step.Kind, code, msg, 0)
-	case service.ArtifactRevised:
-		err = service.SetLiveNoteRevise(c.token, c.projectID, service.LiveNotesStatusFailed, "", msg)
-	case service.ArtifactMinutes:
-		err = service.SetLiveNoteMinutes(c.token, c.projectID, c.title, service.LiveNotesStatusFailed, "", msg, "")
-	}
-	if err != nil {
+	if err := livenotes.SetArtifactFailed(c.token, step.Kind, code, cause.Error(), 0); err != nil {
 		slog.Error("live notes: persist step failure failed", "kind", step.Kind, "err", err)
 	}
 }
@@ -1750,27 +1755,27 @@ func (c *artifactChain) markFailed(step service.RegenStep, cause error) {
 // the artifact already had stays, and the user is not shown an error they
 // caused.
 func (c *artifactChain) abandon() {
-	if err := service.ResetActiveArtifacts(c.token, 0); err != nil {
+	if err := livenotes.ResetActiveArtifacts(c.token, 0); err != nil {
 		slog.Warn("live notes: reset cancelled artifacts failed", "err", err)
 	}
 }
 
-func (c *artifactChain) emit(kind service.ArtifactKind, ok bool) {
+func (c *artifactChain) emit(kind livenotes.ArtifactKind, ok bool) {
 	eventType := ""
 	switch kind {
-	case service.ArtifactTranscript:
+	case livenotes.ArtifactTranscript:
 		if ok {
 			eventType = service.MeetingEventTranscriptReady
 		} else {
 			eventType = service.MeetingEventTranscriptFailed
 		}
-	case service.ArtifactRevised:
+	case livenotes.ArtifactRevised:
 		if ok {
 			eventType = service.MeetingEventRevisedReady
 		} else {
 			eventType = service.MeetingEventRevisedFailed
 		}
-	case service.ArtifactMinutes:
+	case livenotes.ArtifactMinutes:
 		if ok {
 			eventType = service.MeetingEventMinutesReady
 		} else {
@@ -1786,29 +1791,29 @@ func (c *artifactChain) emit(kind service.ArtifactKind, ok bool) {
 // buildTranscript renders the VTT from the segments (mode=render) or re-runs
 // recognition on the recording (mode=asr, implemented in live_notes_reasr.go).
 func (c *artifactChain) buildTranscript(ctx context.Context, mode string) error {
-	if mode == service.RegenModeASR {
+	if mode == livenotes.RegenModeASR {
 		return c.buildTranscriptASR(ctx)
 	}
 	c.refreshSegments()
-	raw := service.BuildLiveNotesTranscript(c.segments)
+	raw := livenotes.BuildLiveNotesTranscript(c.segments)
 	if strings.TrimSpace(raw) == "" {
-		return service.ErrLiveNotesEmpty
+		return livenotes.ErrLiveNotesEmpty
 	}
 	c.raw = raw
 	changed := true
 	if c.onDisk {
-		body := service.BuildLiveNotesVTT(c.segments, c.files, c.screens)
+		body := livenotes.BuildLiveNotesVTT(c.segments, c.files, c.screens)
 		if old, readErr := os.ReadFile(c.paths.Transcript); readErr == nil && string(old) == body {
 			changed = false
 		}
-		if _, err := service.WriteLiveNotesRawTranscript(c.paths, c.segments, c.files, c.screens); err != nil {
+		if _, err := livenotes.WriteLiveNotesRawTranscript(c.paths, c.segments, c.files, c.screens); err != nil {
 			// The transcript is file-only, so this artifact really is missing.
 			// It must not take the minutes down with it: the initial job keeps
 			// going on the text it already has, exactly like the proofread
 			// failure path. A manual transcript regeneration is strict and
 			// reports the failure.
 			slog.Warn("live notes: write transcript failed", "err", err)
-			if markErr := service.SetArtifactFailed(c.token, service.ArtifactTranscript, service.ArtifactErrIO, err.Error(), 0); markErr != nil {
+			if markErr := livenotes.SetArtifactFailed(c.token, livenotes.ArtifactTranscript, livenotes.ArtifactErrIO, err.Error(), 0); markErr != nil {
 				slog.Error("live notes: persist transcript failure failed", "err", markErr)
 			}
 			if c.strict {
@@ -1821,7 +1826,7 @@ func (c *artifactChain) buildTranscript(ctx context.Context, mode string) error 
 	if changed && c.onDisk {
 		contentAt = time.Now().UnixMilli()
 	}
-	return service.SetArtifactSucceeded(c.token, service.ArtifactTranscript, contentAt, 0)
+	return livenotes.SetArtifactSucceeded(c.token, livenotes.ArtifactTranscript, contentAt, 0)
 }
 
 // buildRevised runs the proofreading pass and stores both the database copy and
@@ -1830,14 +1835,14 @@ func (c *artifactChain) buildTranscript(ctx context.Context, mode string) error 
 func (c *artifactChain) buildRevised(ctx context.Context) error {
 	if strings.TrimSpace(c.raw) == "" {
 		c.refreshSegments()
-		c.raw = service.BuildLiveNotesTranscript(c.segments)
+		c.raw = livenotes.BuildLiveNotesTranscript(c.segments)
 	}
 	progress := func(done, total int) {
-		if err := service.HeartbeatArtifact(c.token, service.ArtifactRevised, fmt.Sprintf("%d/%d", done, total), 0); err != nil {
+		if err := livenotes.HeartbeatArtifact(c.token, livenotes.ArtifactRevised, fmt.Sprintf("%d/%d", done, total), 0); err != nil {
 			slog.Warn("live notes: revise heartbeat failed", "err", err)
 		}
 	}
-	revised, err := service.ReviseLiveNotesTranscript(ctx, service.LiveNotesReviseInput{
+	revised, err := livenotes.ReviseLiveNotesTranscript(ctx, livenotes.LiveNotesReviseInput{
 		ProjectPath: c.projectPath,
 		Title:       c.title,
 		Files:       c.files,
@@ -1848,16 +1853,16 @@ func (c *artifactChain) buildRevised(ctx context.Context) error {
 		return err
 	}
 	c.revised = revised
-	if err := service.SetLiveNoteRevise(c.token, c.projectID, service.LiveNotesStatusReady, revised, ""); err != nil {
+	if err := livenotes.SetLiveNoteRevised(c.token, revised); err != nil {
 		slog.Error("live notes: persist proofread failed", "err", err)
 	}
 	if c.onDisk {
 		// Merged only into the FILE, never into the DB copy or the minutes
 		// input: the proofread text is speech, and the summarizer gets the file
 		// timeline as its own explicitly-framed block.
-		body := service.MergeLiveNoteFileEvents(revised, c.files, c.screens, service.LiveNotesTimelineBase(c.segments))
+		body := livenotes.MergeLiveNoteFileEvents(revised, c.files, c.screens, livenotes.LiveNotesTimelineBase(c.segments))
 		writeLiveNotesArtifact("revised", func() (string, error) {
-			return service.WriteLiveNotesRevisedTranscript(c.paths, c.title, liveNotesStartTime(c.segments), body)
+			return livenotes.WriteLiveNotesRevisedTranscript(c.paths, c.title, liveNotesStartTime(c.segments), body)
 		})
 	}
 	return nil
@@ -1870,19 +1875,19 @@ func (c *artifactChain) buildRevised(ctx context.Context) error {
 func (c *artifactChain) buildMinutes(ctx context.Context) error {
 	text := c.revised
 	if strings.TrimSpace(text) == "" {
-		if note, ok, err := service.GetLiveNote(c.token); err == nil && ok {
+		if note, ok, err := livenotes.GetLiveNote(c.token); err == nil && ok {
 			text = note.Revised
 		}
 	}
 	if strings.TrimSpace(text) == "" {
 		if strings.TrimSpace(c.raw) == "" {
 			c.refreshSegments()
-			c.raw = service.BuildLiveNotesTranscript(c.segments)
+			c.raw = livenotes.BuildLiveNotesTranscript(c.segments)
 		}
 		text = c.raw
 	}
 	if strings.TrimSpace(text) == "" {
-		return service.ErrLiveNotesEmpty
+		return livenotes.ErrLiveNotesEmpty
 	}
 
 	startedAt := liveNotesStartTime(c.segments)
@@ -1890,8 +1895,8 @@ func (c *artifactChain) buildMinutes(ctx context.Context) error {
 	// what was on screen, and what the previous meeting left open. Assembled by
 	// the service so the order is a single decision rather than a call-site
 	// convention.
-	contextSection := service.LiveNoteMinutesContext{
-		Info: service.LiveNoteMeetingInfo{
+	contextSection := livenotes.LiveNoteMinutesContext{
+		Info: livenotes.LiveNoteMeetingInfo{
 			ProjectName: filepath.Base(c.projectPath),
 			ProjectPath: c.projectPath,
 			StartedAt:   startedAt.UnixMilli(),
@@ -1914,15 +1919,15 @@ func (c *artifactChain) buildMinutes(ctx context.Context) error {
 	progress := func(done, total int, phase string) {
 		detail := fmt.Sprintf("%d/%d", done, total)
 		if phase == "final" {
-			detail = service.LiveNoteSummarizing()
+			detail = livenotes.LiveNoteSummarizing()
 		}
-		if err := service.HeartbeatArtifact(c.token, service.ArtifactMinutes, detail, 0); err != nil {
+		if err := livenotes.HeartbeatArtifact(c.token, livenotes.ArtifactMinutes, detail, 0); err != nil {
 			slog.Warn("live notes: minutes heartbeat failed", "err", err)
 		}
 	}
-	minutes, err := service.GenerateLiveNotesMinutesWithOptions(
+	minutes, err := livenotes.GenerateLiveNotesMinutesWithOptions(
 		ctx, c.title, text, contextSection, c.self,
-		service.LiveNotesMinutesOptions{
+		livenotes.LiveNotesMinutesOptions{
 			Language:  model.ConfigInstance.Meeting.Language,
 			MaxTokens: model.ConfigInstance.Meeting.MinutesMaxTokens,
 			// The project root is what makes agent mode worth running: without
@@ -1946,15 +1951,14 @@ func (c *artifactChain) buildMinutes(ctx context.Context) error {
 	// (the record detail offers that while a job runs). Re-reading is what
 	// makes the typed name win — with the captured one this write would put
 	// the old placeholder back.
-	title := nameMeetingFromMinutes(ctx, liveNotesStoredTitle(c.token, c.title), minutes, service.GenerateLiveNotesTitle)
+	title := nameMeetingFromMinutes(ctx, liveNotesStoredTitle(c.token, c.title), minutes, livenotes.GenerateLiveNotesTitle)
 
 	// A failed write must not lose the minutes: they are still stored below, and
-	// the UI simply shows no file path.
-	filePath := ""
+	// the UI simply shows no file path (the payload derives it from the folder).
 	if c.onDisk {
-		filePath = writeLiveNotesMinutes(c.paths, title, startedAt, minutes)
+		_ = writeLiveNotesMinutes(c.paths, title, startedAt, minutes)
 	}
-	if err := service.SetLiveNoteMinutes(c.token, c.projectID, title, service.LiveNotesStatusReady, minutes, "", filePath); err != nil {
+	if err := livenotes.SetLiveNoteMinutes(c.token, c.projectID, title, minutes); err != nil {
 		slog.Error("live notes: persist minutes failed", "err", err)
 	}
 	c.title = title
@@ -1968,7 +1972,7 @@ func (c *artifactChain) buildMinutes(ctx context.Context) error {
 // still a placeholder, and what happens when the model fails — is testable
 // without a model.
 func nameMeetingFromMinutes(ctx context.Context, title, minutes string, generate func(context.Context, string) (string, error)) string {
-	if !service.IsPlaceholderMeetingTitle(title) {
+	if !livenotes.IsPlaceholderMeetingTitle(title) {
 		return title
 	}
 	named, err := generate(ctx, minutes)
@@ -1984,7 +1988,7 @@ func nameMeetingFromMinutes(ctx context.Context, title, minutes string, generate
 
 // runArtifactChain is the detached job behind both the initial post-meeting
 // generation and every manual regeneration.
-func runArtifactChain(token string, projectID int64, projectPath, title string, steps []service.RegenStep, strict bool) {
+func runArtifactChain(token string, projectID int64, projectPath, title string, steps []livenotes.RegenStep, strict bool) {
 	if len(steps) == 0 {
 		return
 	}
@@ -2008,8 +2012,8 @@ func runArtifactChain(token string, projectID int64, projectPath, title string, 
 
 // artifactStepTimeout is the budget for one step. Recognition is the long one
 // and grows with the recording; the model passes share a smaller budget.
-func artifactStepTimeout(kind service.ArtifactKind, durationMS int64) time.Duration {
-	if kind == service.ArtifactTranscript {
+func artifactStepTimeout(kind livenotes.ArtifactKind, durationMS int64) time.Duration {
+	if kind == livenotes.ArtifactTranscript {
 		return liveNoteDurationBudget(durationMS)
 	}
 	return liveNoteModelTimeout
@@ -2048,27 +2052,27 @@ func liveNoteChainBudget(durationMS int64) time.Duration {
 }
 
 // artifactErrorCode maps a step failure onto the code the SPA localizes.
-func artifactErrorCode(kind service.ArtifactKind, err error) string {
+func artifactErrorCode(kind livenotes.ArtifactKind, err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return service.ArtifactErrTimeout
-	case errors.Is(err, service.ErrLiveNotesEmpty):
-		return service.ArtifactErrNoSource
-	case errors.Is(err, service.ErrSummaryModelNotConfigured):
-		return service.ArtifactErrModel
-	case errors.Is(err, service.ErrLiveNotesBudget):
-		return service.ArtifactErrBudget
-	case errors.Is(err, service.ErrLiveNoteSTT):
-		return service.ArtifactErrSTT
-	case errors.Is(err, service.ErrLiveNoteAudioMissing):
-		return service.ArtifactErrAudio
-	case errors.Is(err, service.ErrLiveNoteImport):
-		return service.ArtifactErrImport
+		return livenotes.ArtifactErrTimeout
+	case errors.Is(err, livenotes.ErrLiveNotesEmpty):
+		return livenotes.ArtifactErrNoSource
+	case errors.Is(err, livenotes.ErrSummaryModelNotConfigured):
+		return livenotes.ArtifactErrModel
+	case errors.Is(err, livenotes.ErrLiveNotesBudget):
+		return livenotes.ArtifactErrBudget
+	case errors.Is(err, livenotes.ErrLiveNoteSTT):
+		return livenotes.ArtifactErrSTT
+	case errors.Is(err, livenotes.ErrLiveNoteAudioMissing):
+		return livenotes.ArtifactErrAudio
+	case errors.Is(err, livenotes.ErrLiveNoteImport):
+		return livenotes.ArtifactErrImport
 	}
-	if kind == service.ArtifactTranscript {
-		return service.ArtifactErrIO
+	if kind == livenotes.ArtifactTranscript {
+		return livenotes.ArtifactErrIO
 	}
-	return service.ArtifactErrModel
+	return livenotes.ArtifactErrModel
 }
 
 // writeLiveNotesArtifact runs one file write, downgrading any error to a
@@ -2081,18 +2085,18 @@ func writeLiveNotesArtifact(kind string, write func() (string, error)) {
 }
 
 // writeLiveNotesMinutes writes the summary and returns its path ("" on error).
-func writeLiveNotesMinutes(paths service.LiveNotesPaths, title string, startedAt time.Time, minutes string) string {
+func writeLiveNotesMinutes(paths livenotes.LiveNotesPaths, title string, startedAt time.Time, minutes string) string {
 	audioFiles := 0
 	if entries, err := os.ReadDir(paths.Audio); err == nil {
 		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".webm") || e.Name() == service.LiveNoteMeetingAudioFile {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".webm") || e.Name() == livenotes.LiveNoteMeetingAudioFile {
 				continue
 			}
 			audioFiles++
 		}
 	}
-	hasMeeting := fileExists(filepath.Join(paths.Audio, service.LiveNoteMeetingAudioFile))
-	written, err := service.WriteLiveNotesMinutesFile(paths, title, startedAt, minutes, audioFiles, hasMeeting)
+	hasMeeting := fileExists(filepath.Join(paths.Audio, livenotes.LiveNoteMeetingAudioFile))
+	written, err := livenotes.WriteLiveNotesMinutesFile(paths, title, startedAt, minutes, audioFiles, hasMeeting)
 	if err != nil {
 		slog.Warn("live notes: write minutes file failed", "err", err)
 		return ""
@@ -2102,7 +2106,7 @@ func writeLiveNotesMinutes(paths service.LiveNotesPaths, title string, startedAt
 
 // liveNotesStartTime is when the meeting started: the earliest segment's
 // timestamp. Used for the file name so regenerating overwrites the same file.
-func liveNotesStartTime(segments []service.LiveNoteSegment) time.Time {
+func liveNotesStartTime(segments []livenotes.LiveNoteSegment) time.Time {
 	var earliest int64
 	for _, s := range segments {
 		if s.StartedAt <= 0 {
@@ -2122,7 +2126,7 @@ func liveNotesStartTime(segments []service.LiveNoteSegment) time.Time {
 // not an official artifact of the meeting: losing it must not cost the reader
 // the minutes and the transcript, so a failure is a warning, not an error.
 func loadPublicLiveNoteChat(token string) []liveNotePublicChat {
-	messages, err := service.ListLiveNoteChat(token, 0)
+	messages, err := livenotes.ListLiveNoteChat(token, 0)
 	if err != nil {
 		slog.Warn("live notes: public chat failed", "err", err)
 		return nil
@@ -2136,8 +2140,8 @@ func loadPublicLiveNoteChat(token string) []liveNotePublicChat {
 
 // loadPublicLiveNoteShots returns the redacted key frames for a share link.
 // Like chat, a failure must not cost the reader the minutes and transcript.
-func loadPublicLiveNoteShots(token string) []service.LiveNoteShot {
-	listed, err := service.ListLiveNoteShots(token)
+func loadPublicLiveNoteShots(token string) []livenotes.LiveNoteShot {
+	listed, err := livenotes.ListLiveNoteShots(token)
 	if err != nil {
 		slog.Warn("live notes: public shots failed", "err", err)
 		return nil
@@ -2160,7 +2164,7 @@ func loadPublicLiveNoteShots(token string) []service.LiveNoteShot {
 // liveNoteShareUnlocked enforces the optional access password on public
 // meeting endpoints. Missing row means no password was ever set.
 func liveNoteShareUnlocked(w http.ResponseWriter, r *http.Request, token string) bool {
-	hash, _, err := service.GetLiveNoteSharePasswordHash(token)
+	hash, _, err := sharestore.GetLiveNoteSharePasswordHash(token)
 	if err != nil {
 		slog.Error("live notes: share password lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -2190,13 +2194,13 @@ func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 	// reading what was said in a meeting they were not in, so it requires the
 	// explicit opt-in — see PublicMeetingByTokenShared.
 	live := LiveRegistry.Get(token) != nil
-	var note service.LiveNote
+	var note livenotes.LiveNote
 	var exists bool
 	var err error
 	if live {
-		note, exists, err = service.PublicMeetingByToken(token)
+		note, exists, err = livenotes.PublicMeetingByToken(token)
 	} else {
-		note, exists, err = service.PublicMeetingByTokenShared(token)
+		note, exists, err = livenotes.PublicMeetingByTokenShared(token)
 	}
 	if err != nil {
 		slog.Error("live notes: public get failed", "err", err)
@@ -2212,19 +2216,19 @@ func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 	}
 	full := r.URL.Query().Get("full") != ""
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
-	segments, err := service.ListLiveNoteSegments(token, since)
+	segments, err := livenotes.ListLiveNoteSegments(token, since)
 	if err != nil {
 		slog.Error("live notes: public list failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	files, err := service.ListLiveNoteFiles(token, 0)
+	files, err := livenotes.ListLiveNoteFiles(token, 0)
 	if err != nil {
 		slog.Error("live notes: public files failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
-	screens, err := service.ListLiveNoteScreenShares(token)
+	screens, err := livenotes.ListLiveNoteScreenShares(token)
 	if err != nil {
 		slog.Error("live notes: public screen shares failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -2234,7 +2238,10 @@ func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 	if full {
 		chat = loadPublicLiveNoteChat(token)
 	}
-	revise := liveNotesRevisePayload{Status: note.ReviseStatus, Error: note.ReviseError}
+	// Job state comes from the artifact table, exactly like the publisher view
+	// (no folder probe here: a viewer gets no paths).
+	status, errMsg, revStatus, revErr := liveNoteArtifactPhase(note)
+	revise := liveNotesRevisePayload{Status: revStatus, Error: revErr}
 	if full {
 		revise.Text = note.Revised
 	}
@@ -2242,7 +2249,7 @@ func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 	// transcript reads the same for everyone, pictures included. Only the full
 	// (record) view carries them — the live poll runs every few seconds and a
 	// viewer already watches the picture itself.
-	var shots []service.LiveNoteShot
+	var shots []livenotes.LiveNoteShot
 	if full {
 		shots = loadPublicLiveNoteShots(token)
 	}
@@ -2257,9 +2264,9 @@ func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 		Shots:     shots,
 		Chat:      chat,
 		Minutes: liveNotesMinutesPayload{
-			Status:   note.Status,
+			Status:   status,
 			Markdown: note.Minutes,
-			Error:    note.Error,
+			Error:    errMsg,
 			// FilePath and Artifacts deliberately omitted: viewers get the text,
 			// not paths into the publisher's project.
 			Revise: revise,
@@ -2274,11 +2281,11 @@ func ServeShareLiveNotes(w http.ResponseWriter, r *http.Request, token string) {
 // A viewer may know WHICH file was opened — that is what makes the transcript
 // followable — but not where the publisher keeps it. The name is what the
 // transcript line renders, so nothing visible is lost.
-func redactLiveNoteFilePaths(files []service.LiveNoteFile) []service.LiveNoteFile {
+func redactLiveNoteFilePaths(files []livenotes.LiveNoteFile) []livenotes.LiveNoteFile {
 	if len(files) == 0 {
 		return nil
 	}
-	out := make([]service.LiveNoteFile, len(files))
+	out := make([]livenotes.LiveNoteFile, len(files))
 	copy(out, files)
 	for i := range out {
 		out[i].Path = ""
@@ -2293,11 +2300,11 @@ func redactLiveNoteFilePaths(files []service.LiveNoteFile) []service.LiveNoteFil
 // same rule the file timeline follows: a viewer may know WHICH file was opened,
 // but not where the publisher keeps it. Both separators are handled because the
 // publisher may be on Windows.
-func redactLiveNoteShots(shots []service.LiveNoteShot) []service.LiveNoteShot {
+func redactLiveNoteShots(shots []livenotes.LiveNoteShot) []livenotes.LiveNoteShot {
 	if len(shots) == 0 {
 		return nil
 	}
-	out := make([]service.LiveNoteShot, len(shots))
+	out := make([]livenotes.LiveNoteShot, len(shots))
 	copy(out, shots)
 	for i := range out {
 		out[i].FileName = ""
@@ -2327,7 +2334,7 @@ func ServeShareLiveNoteShotImage(w http.ResponseWriter, r *http.Request, token s
 	// publication gate. During the meeting the viewer sees the picture live and
 	// the timeline needs its frames, so a running room is always allowed.
 	if LiveRegistry.Get(token) == nil {
-		shared, shareErr := service.MeetingShareEnabled(token)
+		shared, shareErr := livenotes.MeetingShareEnabled(token)
 		if shareErr != nil {
 			slog.Error("live notes: shot share flag failed", "err", shareErr)
 			model.WriteError(w, model.Internal(shareErr))
@@ -2378,7 +2385,7 @@ func serveLiveNoteShotImage(w http.ResponseWriter, r *http.Request, token string
 		http.NotFound(w, r)
 		return
 	}
-	absPath, found, lookupErr := service.LiveNoteShotFile(token, id)
+	absPath, found, lookupErr := livenotes.LiveNoteShotFile(token, id)
 	if lookupErr != nil {
 		slog.Error("live notes: shot file lookup failed", "err", lookupErr)
 		model.WriteError(w, model.Internal(lookupErr))
@@ -2450,7 +2457,7 @@ func liveNotesOwnedByProject(token, projectPath string, projectID int64) bool {
 	if room := LiveRegistry.Get(token); room != nil {
 		return sameProjectPath(room.ProjectKey(), projectPath)
 	}
-	pid, exists, err := service.LiveNoteProjectID(token)
+	pid, exists, err := livenotes.LiveNoteProjectID(token)
 	if err != nil {
 		slog.Error("live notes: project lookup failed", "err", err)
 		return false
@@ -2462,7 +2469,7 @@ func liveNotesOwnedByProject(token, projectPath string, projectID int64) bool {
 // track, or "viewer:<id>".
 func validLiveNoteChannel(ch string) bool {
 	switch ch {
-	case "system", "mic", service.LiveNoteMixChannel:
+	case "system", "mic", livenotes.LiveNoteMixChannel:
 		return true
 	}
 	id, ok := strings.CutPrefix(ch, "viewer:")
@@ -2490,7 +2497,7 @@ func persistAndFoldLiveNoteAudio(token string, projectID int64, projectPath, tit
 	if segPath == "" {
 		return
 	}
-	if _, err := service.AppendLiveNoteAudio(paths, channel, startedAt, segPath); err != nil {
+	if _, err := livenotes.AppendLiveNoteAudio(paths, channel, startedAt, segPath); err != nil {
 		// The segment is still on disk: the end-of-meeting merge will fold it
 		// in, so this is a slower path rather than a lost recording.
 		slog.Warn("live notes: append audio failed", "channel", channel, "err", err)
@@ -2503,17 +2510,17 @@ func persistAndFoldLiveNoteAudio(token string, projectID int64, projectPath, tit
 // Returns the meeting paths and the segment's path so the caller can append it.
 // The append is best-effort: on failure the segment simply stays on disk and the
 // end-of-meeting merge picks it up, which is exactly the old behavior.
-func persistLiveNoteAudio(token string, projectID int64, projectPath, title, channel string, startedAt int64, audio []byte) (service.LiveNotesPaths, string) {
+func persistLiveNoteAudio(token string, projectID int64, projectPath, title, channel string, startedAt int64, audio []byte) (livenotes.LiveNotesPaths, string) {
 	// The audio stream knows the meeting's "区分说话人" choice before the row
 	// exists (the row is created by the first segment). Carry it across here so
 	// the INSERT records it; later toggles go through the record's own switch.
 	split, _ := pendingDiarize.LoadAndDelete(token)
-	paths, err := service.EnsureMeetingDir(token, projectID, projectPath, title, startedAt, split == true)
+	paths, err := livenotes.EnsureMeetingDir(token, projectID, projectPath, title, startedAt, split == true)
 	if err != nil {
 		slog.Warn("live notes: meeting folder unavailable", "err", err)
-		return service.LiveNotesPaths{}, ""
+		return livenotes.LiveNotesPaths{}, ""
 	}
-	segPath, err := service.SaveLiveNoteAudio(paths, channel, startedAt, audio)
+	segPath, err := livenotes.SaveLiveNoteAudio(paths, channel, startedAt, audio)
 	if err != nil {
 		slog.Warn("live notes: save audio failed", "err", err)
 		return paths, ""

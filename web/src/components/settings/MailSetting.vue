@@ -3,7 +3,6 @@
     <div class="mail-head">
       <p class="mail-hint">{{ t('settings.items.mailAccountsDesc') }}</p>
       <button
-        v-if="!formOpen"
         class="fbtn fbtn-primary mail-add"
         data-action="mail-add"
         @click="openCreate"
@@ -13,91 +12,85 @@
       </button>
     </div>
 
-    <template v-if="!formOpen">
-      <div v-if="loading" class="mail-empty">{{ t('settings.items.mailLoading') }}</div>
-      <div v-else-if="accounts.length === 0" class="mail-empty">
-        {{ t('settings.items.mailEmpty') }}
-      </div>
+    <div v-if="loading" class="mail-empty">{{ t('settings.items.mailLoading') }}</div>
+    <div v-else-if="accounts.length === 0" class="mail-empty">
+      {{ t('settings.items.mailEmpty') }}
+    </div>
 
-      <div v-else class="mail-list">
-        <div
-          v-for="a in accounts"
-          :key="a.id"
-          class="mail-row"
-          :data-mail-id="a.id"
-          @click="openEdit(a)"
-        >
-          <div class="mail-tile"><Mail :size="18" /></div>
-          <div class="mail-row-body">
-            <div class="mail-row-head">
-              <button type="button" class="mail-name" @click.stop="openEdit(a)">
-                {{ a.name || a.email }}
-              </button>
-              <span v-if="!a.enabled" class="mail-badge">{{ t('settings.items.mailDisabled') }}</span>
-            </div>
-            <div class="mail-meta">{{ a.email }}</div>
-            <div class="mail-sub" :class="{ 'mail-sub--error': !!a.lastError }">
-              {{ a.lastError || syncLine(a) }}
-            </div>
-            <div
-              v-if="testResults[a.id]"
-              class="mail-test-result"
-              :class="testResults[a.id].ok ? 'mail-test-result--ok' : 'mail-test-result--fail'"
-            >
-              <component :is="testResults[a.id].ok ? CheckCircle2 : AlertCircle" :size="13" />
-              <span>{{ testResults[a.id].message }}</span>
-            </div>
+    <div v-else class="mail-list">
+      <div
+        v-for="a in accounts"
+        :key="a.id"
+        class="mail-row"
+        :data-mail-id="a.id"
+        @click="openEdit(a)"
+      >
+        <div class="mail-tile"><Mail :size="18" /></div>
+        <div class="mail-row-body">
+          <div class="mail-row-head">
+            <button type="button" class="mail-name" @click.stop="openEdit(a)">
+              {{ a.name || a.email }}
+            </button>
+            <span v-if="!a.enabled" class="mail-badge">{{ t('settings.items.mailDisabled') }}</span>
           </div>
-          <div class="mail-row-actions">
-            <button
-              type="button"
-              class="icon-btn"
-              :disabled="testingId !== null"
-              :title="t('settings.items.mailTest')"
-              :aria-label="t('settings.items.mailTest')"
-              @click.stop="testAccount(a)"
-            >
-              <component
-                :is="testingId === a.id ? Loader2 : PlugZap"
-                :size="16"
-                :class="{ 'mail-spin': testingId === a.id }"
-              />
-            </button>
-            <button
-              type="button"
-              class="icon-btn icon-btn--danger"
-              :title="t('settings.items.mailDelete')"
-              :aria-label="t('settings.items.mailDelete')"
-              @click.stop="removeAccount(a)"
-            >
-              <Trash2 :size="16" />
-            </button>
+          <div class="mail-meta">{{ a.email }}</div>
+          <div class="mail-sub" :class="{ 'mail-sub--error': !!a.lastError }">
+            {{ a.lastError || syncLine(a) }}
+          </div>
+          <div
+            v-if="testResults[a.id]"
+            class="mail-test-result"
+            :class="testResults[a.id].ok ? 'mail-test-result--ok' : 'mail-test-result--fail'"
+          >
+            <component :is="testResults[a.id].ok ? CheckCircle2 : AlertCircle" :size="13" />
+            <span>{{ testResults[a.id].message }}</span>
           </div>
         </div>
+        <div class="mail-row-actions">
+          <button
+            type="button"
+            class="icon-btn"
+            :disabled="testingId !== null"
+            :title="t('settings.items.mailTest')"
+            :aria-label="t('settings.items.mailTest')"
+            @click.stop="testAccount(a)"
+          >
+            <component
+              :is="testingId === a.id ? Loader2 : PlugZap"
+              :size="16"
+              :class="{ 'mail-spin': testingId === a.id }"
+            />
+          </button>
+          <button
+            type="button"
+            class="icon-btn icon-btn--danger"
+            :title="t('settings.items.mailDelete')"
+            :aria-label="t('settings.items.mailDelete')"
+            @click.stop="removeAccount(a)"
+          >
+            <Trash2 :size="16" />
+          </button>
+        </div>
       </div>
-    </template>
+    </div>
 
-    <!-- The form replaces the list in place. A modal would put the provider
-         picker inside a transformed overlay, where the app's viewport-anchored
-         dropdown opens in the wrong place. -->
-    <div v-else class="mail-form-wrap">
-      <div class="mail-form-head">
-        <!-- Only a back link: the settings card above already names this page
-             ("邮箱账号"), so repeating the form title here stacked two headers
-             that said almost the same thing. -->
-        <button type="button" class="mail-back-link" @click="closeForm">
-          <ChevronLeft :size="14" />
-          <span>{{ t('common.back') }}</span>
-        </button>
-      </div>
+    <!-- Add / edit happen in the same shared drawer shell as the provider,
+         connector and agent forms, so closing returns to the list in place. -->
+    <BottomSheet
+      :open="formOpen"
+      :title="formTitle"
+      auto
+      @close="closeForm"
+    >
       <MailAccountForm
+        v-if="formOpen"
         :key="editing?.id ?? 'new'"
         :account="editing"
         :presets="presets"
         @saved="onSaved"
         @cancel="closeForm"
       />
-    </div>
+    </BottomSheet>
   </div>
 </template>
 
@@ -109,18 +102,18 @@
  * both pages are "a list of endpoint + credential entries you can add, test and
  * delete", so they must read as the same page with different nouns.
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronLeft,
   Loader2,
   Mail,
   PlugZap,
   Plus,
   Trash2,
 } from 'lucide-vue-next'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import MailAccountForm from '@/components/mail/MailAccountForm.vue'
 import { useDialog } from '@/composables/useDialog'
 import { useMailAccounts } from '@/composables/useMailAccounts'
@@ -138,6 +131,9 @@ const presets = ref<MailPreset[]>([])
 const loading = ref(false)
 const formOpen = ref(false)
 const editing = ref<MailAccount | null>(null)
+const formTitle = computed(() =>
+  editing.value ? t('settings.items.mailEdit') : t('settings.items.mailAdd'),
+)
 const testingId = ref<number | null>(null)
 const testResults = ref<Record<number, { ok: boolean; message: string }>>({})
 
@@ -377,25 +373,5 @@ async function removeAccount(a: MailAccount): Promise<void> {
 }
 @keyframes mail-spin {
   to { transform: rotate(360deg); }
-}
-.mail-form-wrap {
-  display: flex;
-  flex-direction: column;
-}
-.mail-form-head {
-  display: flex;
-  align-items: center;
-  padding: var(--space-3) var(--space-6) 0;
-}
-.mail-back-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  border: none;
-  background: transparent;
-  color: var(--accent-color);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  padding: 0;
 }
 </style>

@@ -35,6 +35,9 @@ test.describe.serial('Session switch scroll memory', () => {
       await rail.click()
     }
     await expect(chat.textarea).toBeVisible({ timeout: 20000 })
+    // The pinned session sidebar ships closed, and the specs below switch
+    // sessions by clicking its rows — open it the way a user does.
+    await chat.showSessionSidebar()
   })
 
   /** Read the scroll container's current geometry. */
@@ -163,15 +166,15 @@ test.describe.serial('Session switch scroll memory', () => {
   /**
    * Switch to another session and back, using the sidebar rows.
    *
-   * On a wide viewport the session sidebar is permanently mounted, so opening
-   * the drawer would put a `.bs-overlay` on top of it and intercept the click
-   * (Playwright reports exactly that). The drawer is only needed on narrow
-   * viewports, where no row is visible yet.
+   * On a wide viewport the session sidebar is open (the beforeEach opens it),
+   * so opening the drawer would put a `.bs-overlay` on top of it and intercept
+   * the click (Playwright reports exactly that). The drawer is only needed on
+   * narrow viewports, where no row is visible yet.
    */
   async function switchAwayAndBack(page: Page, sessionId: string) {
-    // The e2e viewport is wide, so the session sidebar is permanently mounted —
-    // opening the drawer would cover it with a `.bs-overlay` that swallows the
-    // click. Use the sidebar rows directly and never touch the drawer here.
+    // The e2e viewport is wide and the sidebar is open — opening the drawer
+    // would cover it with a `.bs-overlay` that swallows the click. Use the
+    // sidebar rows directly and never touch the drawer here.
     const rowSel = '.session-row[data-session-id]:visible'
     const other = page.locator(`${rowSel}:not([data-session-id="${sessionId}"])`).first()
     await expect(other, 'a second session must be listed in the sidebar').toBeVisible({ timeout: 10000 })
@@ -267,5 +270,42 @@ test.describe.serial('Session switch scroll memory', () => {
         return now.max - now.top
       }, { timeout: 15000 })
       .toBeLessThan(80)
+  })
+
+  test('a window switched away and back keeps the reading position', async ({ page }) => {
+    // The desktop report: switching windows (app hidden → visible) resets the
+    // scroll position. The resume path rebuilds the CURRENT session — same id,
+    // clear + refetch — so the list's own save (session-change only) never ran
+    // and nothing restored the offset the browser clamped to 0 when the array
+    // was emptied. Driven through the real visibilitychange, which is the only
+    // signal a browser tab / the Electron window emits for a window switch.
+    const sessionId = await ensureSecondSession(page)
+    expect(sessionId).toBeTruthy()
+    await makeScrollable(page)
+
+    await wheelAwayFromBottom(page)
+    const left = await settleScroll(page)
+    expect(left.max - left.top, 'precondition: away from the bottom').toBeGreaterThan(300)
+
+    // Hide then show — a genuine round trip (afterHide), not a no-op resume.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await page.waitForTimeout(300)
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    // Let the resume rebuild finish before measuring.
+    await expect(page.locator('.chat-switching-indicator')).toHaveCount(0, { timeout: 20000 })
+    await expect(page.locator('.chat-message').first()).toBeVisible({ timeout: 20000 })
+
+    await expect
+      .poll(async () => {
+        const now = await scrollInfo(page)
+        return Math.abs(now.top - left.top)
+      }, { timeout: 10000 })
+      .toBeLessThan(120)
   })
 })

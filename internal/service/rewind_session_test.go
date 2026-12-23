@@ -313,10 +313,10 @@ func TestRewindSession_KeepsSessionRecord(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), res.DeletedCount)
 
-	assert.Equal(t, "ext-old", service.GetExternalSessionID(sessID))
+	assert.Equal(t, "ext-old", store.GetExternalSessionID(sessID))
 	// AddChatMessage auto-titles the session from the first user message (Q1),
 	// and truncation must not change the stored title.
-	title, err := service.GetSessionTitle(sessID)
+	title, err := store.GetSessionTitle(sessID)
 	assert.NoError(t, err)
 	assert.Equal(t, "Q1", title)
 

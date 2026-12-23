@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -35,7 +35,7 @@ func TestServeLiveShareNoteScreen_RejectsForeignToken(t *testing.T) {
 	other := projPath("/proj/screen-other")
 	otherID, err := store.ProjectIDForPath(other)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(screenTestToken, otherID, "别人的会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(screenTestToken, otherID, "别人的会", 1_700_000_000_000))
 
 	w := httptest.NewRecorder()
 	ServeLiveShareNoteScreen(w, liveReq(t, http.MethodPost, "/api/live-share/notes/screen", project, map[string]any{
@@ -52,7 +52,7 @@ func TestServeLiveShareNoteScreen_RejectsUnknownSharer(t *testing.T) {
 	project := projPath("/proj/screen-bad")
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(screenTestToken, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(screenTestToken, pid, "周会", 1_700_000_000_000))
 
 	w := httptest.NewRecorder()
 	ServeLiveShareNoteScreen(w, liveReq(t, http.MethodPost, "/api/live-share/notes/screen", project, map[string]any{
@@ -69,7 +69,7 @@ func TestServeLiveShareNoteScreen_RecordsTransitions(t *testing.T) {
 	project := projPath("/proj/screen-record")
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(screenTestToken, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(screenTestToken, pid, "周会", 1_700_000_000_000))
 
 	for _, body := range []map[string]any{
 		{"token": screenTestToken, "sharer": "host", "at": 1000},

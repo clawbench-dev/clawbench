@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package service
 
 import (
@@ -10,7 +11,9 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/cardsettle"
 	"clawbench/internal/grouprouting"
+	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 )
 
@@ -21,12 +24,12 @@ import (
 // ids. Two consequences drive the design:
 //
 //  1. Full tool input/output and thinking text must be INLINED. chat_history.content
-//     stores tool_use blocks with input/output stripped (model.ContentBlock.
-//     MarshalJSON) and thinking blocks with only a think_id; the real payload
-//     lives in chat_tool_calls / chat_thinking. A naive re-marshal of
-//     model.ContentBlock would silently produce a page full of empty tool
-//     cards, so this file works on map[string]any and never round-trips through
-//     ContentBlock.
+//     stores the slim block shape (model.SlimBlocks): tool_use blocks without
+//     input/output, thinking blocks with only a think_id; the real payload
+//     lives in chat_tool_calls / chat_thinking. Round-tripping a block through
+//     model.ContentBlock and re-marshaling it in full would instead leak the
+//     storage-only form, so this file works on map[string]any and never
+//     round-trips through ContentBlock.
 //
 // Because the assembly is live, it must be DETERMINISTIC: two requests for an
 // unchanged conversation have to produce byte-identical output, or the ETag the
@@ -300,7 +303,7 @@ func ResolveSessionShareSelection(sessionID string, messageIDs []int64) ([]int64
 func BuildSessionSharePayload(sessionID string, messageIDs []int64, createdAt time.Time) (string, int, error) {
 	// Archived sessions must still resolve: archiving keeps every message, and a
 	// share deliberately outlives it.
-	info := GetSessionFullInfoAny(sessionID)
+	info := store.GetSessionFullInfoAny(sessionID)
 	if info == nil {
 		return "", 0, ErrSessionShareSessionGone
 	}
@@ -335,6 +338,12 @@ func BuildSessionSharePayload(sessionID string, messageIDs []int64, createdAt ti
 	thinking, err := loadThinkingByMessage(selectedIDs)
 	if err != nil {
 		return "", 0, err
+	}
+	// 卡片的结果记在 card_settlements（块本身不带状态），分享页又调不了要登录的
+	// 接口——所以「已答 / 已过期 / 已取消」必须随快照一起走。
+	settlements, settlementErr := cardsettle.GetCardSettlements(sessionID)
+	if settlementErr != nil {
+		settlements = nil
 	}
 	// The viewer has no other way to resolve a speaker's custom avatar (it cannot
 	// call /api/agents), so every identity carries it. resolveSessionSpeakersWithInfo
@@ -380,6 +389,9 @@ func BuildSessionSharePayload(sessionID string, messageIDs []int64, createdAt ti
 	for i := range messages {
 		item := buildShareMessage(messages[i], toolCalls, thinking)
 		item.SkippedBefore = skipped[i]
+		if len(settlements) > 0 {
+			item.Content = applyShareCardStates(item.Content, settlements)
+		}
 		out.Messages = append(out.Messages, item)
 	}
 
@@ -509,8 +521,8 @@ func loadThinkingByMessage(messageIDs []int64) (map[thinkingKey]string, error) {
 }
 
 // Works on map[string]any on purpose. Round-tripping through model.ContentBlock
-// would re-apply the slimming MarshalJSON and drop exactly the fields being
-// restored here.
+// would re-marshal blocks in the FULL shape (ContentBlock no longer slims
+// itself) and change the stored content it is supposed to pass through.
 //
 // Content is passed through VERBATIM otherwise — see the note on
 // BuildSessionSharePayload for why paths are no longer rewritten.
@@ -526,10 +538,10 @@ func inlineMessageContent(msg model.ChatMessage, toolCalls map[toolCallKey]ToolC
 		return msg.Content
 	}
 
-	// Knowledge-base citations are private to the authenticated owner: the
-	// snippets come from a library the anonymous share viewer has no access to.
-	// Strip them so a shared conversation never leaks document text. The marker
-	// itself disappears with them (it renders from this same metadata).
+	// Old messages still carry the knowledge-base citations they were written
+	// with (the automatic injection is gone, but the rows remain). Those
+	// snippets come from a library the anonymous share viewer has no access to,
+	// so they are stripped before the snapshot leaves the authenticated app.
 	stripped := stripShareOnlyMetadata(wrapper)
 
 	blocksRaw, ok := wrapper["blocks"]
@@ -565,6 +577,9 @@ func inlineMessageContent(msg model.ChatMessage, toolCalls map[toolCallKey]ToolC
 // stripShareOnlyMetadata removes fields that must never leave the authenticated
 // app. It reports whether the wrapper changed, so a block-less message can be
 // re-marshaled instead of returned verbatim.
+//
+// kbRefs is only present on messages written before the automatic injection
+// was removed; it is still stripped so those old snapshots do not leak.
 func stripShareOnlyMetadata(wrapper map[string]any) bool {
 	meta, ok := wrapper["metadata"].(map[string]any)
 	if !ok {
@@ -604,11 +619,16 @@ func inlineShareBlock(
 // table is authoritative for input/output and for status, which the block may
 // not have received if the tool finished after the message was persisted.
 //
-// Blocks WITHOUT a side-table row keep whatever they already carry: the
-// interactive tools (AskUserQuestion / PermissionApproval) are stored with their
-// `input` inline (model.ContentBlock.MarshalJSON) and never get a
-// chat_tool_calls row, so returning early on !found would drop the card's
-// arguments entirely.
+// Blocks WITHOUT a side-table row keep whatever they already carry. Most
+// tool_use blocks do have a row (the streaming write path and
+// MigrateToolCallsFromContent both fill the table), but a block whose payload
+// never moved there — a database that has not run that migration yet still has
+// its `input` inline — has none, and clearing the block or stamping it from a
+// row that does not exist would drop the arguments it does have. (The old
+// interactive tools AskUserQuestion / PermissionApproval used to be the case
+// this was written for; they are card blocks now after the startup migration
+// in internal/db, so nothing needs the inline payload to be an interactive
+// tool's input.)
 func inlineToolUseBlock(
 	block map[string]any,
 	messageID int64,
@@ -641,6 +661,93 @@ func inlineToolUseBlock(
 	if rec.Summary != "" {
 		block["summary"] = rec.Summary
 	}
+}
+
+// applyShareCardStates fills the answerable card blocks of one shared message
+// with their recorded outcome.
+//
+// The outcome lives in card_settlements, not in the block: the authenticated
+// history response patches it in (cardsettle.AnnotateCardStates), and the share
+// viewer has no such call. Each settled card also gets a readable fallback text
+// — a read-only card renders exactly that text, so without it a shared question
+// or confirmation would read as if it were still waiting.
+func applyShareCardStates(content string, settlements map[string]cardsettle.CardSettlement) string {
+	if !strings.Contains(content, `"type":"card"`) {
+		return content
+	}
+	var wrapper map[string]any
+	if err := json.Unmarshal([]byte(content), &wrapper); err != nil {
+		return content
+	}
+	blocks, ok := wrapper["blocks"].([]any)
+	if !ok {
+		return content
+	}
+	changed := false
+	for _, b := range blocks {
+		block, ok := b.(map[string]any)
+		if !ok {
+			continue
+		}
+		if typ, _ := block["type"].(string); typ != "card" {
+			continue
+		}
+		id, _ := block["id"].(string)
+		s, found := settlements[id]
+		if id == "" || !found {
+			continue
+		}
+		block["state"] = s.State
+		if len(s.Answers) > 0 {
+			block["answers"] = s.Answers
+		}
+		if label := shareCardOutcomeText(block, s); label != "" {
+			block["text"] = label
+		}
+		changed = true
+	}
+	if !changed {
+		return content
+	}
+	out, err := json.Marshal(wrapper)
+	if err != nil {
+		return content
+	}
+	return string(out)
+}
+
+// shareCardOutcomeText is the one-line result a read-only card shows: the
+// chosen option's label for a confirmation, a generic word otherwise.
+func shareCardOutcomeText(block map[string]any, s cardsettle.CardSettlement) string {
+	loc := i18n.LocalizerForLocale(model.Language)
+	switch s.State {
+	case "expired":
+		return i18n.T(loc, "CardOutcomeExpired")
+	case "cancelled":
+		return i18n.T(loc, "CardOutcomeCancelled")
+	}
+	// 需确认卡的答案是不透明的选项 id，兜底文案要写回选项的文字（「允许」）；
+	// 提问卡的答案是用户看到的标签，整张卡一句话说「已回答」更清楚。
+	if s.Tag == "confirm" && len(s.Answers) > 0 && len(s.Answers[0].Selected) > 0 {
+		selected := s.Answers[0].Selected[0]
+		if data, ok := block["input"].(map[string]any); ok {
+			if opts, ok := data["options"].([]any); ok {
+				for _, o := range opts {
+					om, ok := o.(map[string]any)
+					if !ok {
+						continue
+					}
+					if id, _ := om["id"].(string); id == selected {
+						if label, _ := om["label"].(string); label != "" {
+							return label
+						}
+					}
+				}
+			}
+		}
+		return selected
+	}
+	return i18n.T(loc, "CardOutcomeAnswered")
 }
 
 // clipRunes returns at most n runes of s, rune-safe so multi-byte text is

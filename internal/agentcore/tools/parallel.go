@@ -19,6 +19,14 @@ func (GlobTool) ParallelSafe() bool { return true }
 
 func (GrepTool) ParallelSafe() bool { return true }
 
-// EditTool, WriteTool, BashTool and sub-agent work deliberately do NOT
-// implement ParallelSafe: they change files or the budget, and a batch that
-// edits two files at once is exactly the case order matters in.
+// EditTool, WriteTool, BashTool and the MCP tools deliberately do NOT
+// implement ParallelSafe: they change files, spawn processes or reach external
+// systems, and a batch that edits two files at once is exactly the case order
+// matters in. Nothing in that list can be reasoned about from here — only the
+// tool knows what it touches, so failing closed is the only honest default.
+//
+// The built-in agent's `task` tool (internal/agentcore) is the one non-read-only
+// declaration: a `task` call IS the model's statement that this piece of work
+// is independent of the others in the batch, and that judgement is the only one
+// available — one sub-agent looks exactly like another from the outside. What
+// it can still edit is bounded by its own copied, never-widened policy.

@@ -50,19 +50,25 @@ func toolsSearch(srv *mcp.Server, gw *Gateway) {
 	}, env.listProjects)
 
 	addTool(srv, &mcp.Tool{
-		Name:        "get_message",
-		Description: "Read one historical chat message in full by message_id (from a search).",
+		Name: "get_message",
+		Description: "Read one historical chat message in full by message_id (from a search). Tool call inputs and " +
+			"outputs are not part of this view; use export_session when you need them.",
 	}, env.getMessage)
 
 	addTool(srv, &mcp.Tool{
-		Name:        "get_session",
-		Description: "Read one historical conversation's transcript, oldest first. Limit caps the messages.",
-	}, env.getSession)
+		Name: "export_session",
+		Description: "Write one conversation's full transcript to a text file inside the current project and return " +
+			"its path. Every message appears in order, headed by its message_id (the same id a search returns), " +
+			"together with each tool call's full input and output; thinking is left out. Read the file with your " +
+			"own read / grep tools (read takes offset and limit) rather than loading the whole conversation here.",
+	}, env.exportSession)
 
 	addTool(srv, &mcp.Tool{
 		Name: "search_sessions",
 		Description: "Search conversations grouped by session (titles + contents), returning matching sessions with " +
-			"a few passages. Use to find which conversation; use search_conversations for what was said.",
+			"a few passages. Leave query empty to list the most recent sessions by time (newest first) — use that " +
+			"when you cannot guess the words used. Use to find which conversation; use search_conversations for what " +
+			"was said.",
 	}, env.searchSessions)
 
 	addTool(srv, &mcp.Tool{
@@ -324,62 +330,61 @@ func (e toolEnv) getMessage(ctx context.Context, _ *mcp.CallToolRequest, in getM
 	return res, nil, err
 }
 
-type getSessionArgs struct {
+type exportSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"the session_id returned by a search"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"optional: return at most this many messages"`
 }
 
-type getSessionResult struct {
-	SessionID string        `json:"session_id"`
-	Total     int           `json:"total"`
-	Truncated bool          `json:"truncated,omitempty"`
-	Messages  []messageView `json:"messages"`
+// exportSessionResult 只有路径与规模：内容不进上下文，模型自己用 read 去翻。
+// hints 是给模型的几条「怎么在这文件里找东西」的现成命令——工具描述只讲了
+// 大意，格式的字面记号写在文件头的图例里，这里把它变成可以照抄的 grep。
+type exportSessionResult struct {
+	Path         string   `json:"path"`
+	MessageCount int      `json:"message_count"`
+	ByteSize     int64    `json:"byte_size"`
+	Hints        []string `json:"hints"`
 }
 
-func (e toolEnv) getSession(ctx context.Context, _ *mcp.CallToolRequest, in getSessionArgs) (*mcp.CallToolResult, any, error) {
+// exportSessionHints 是 export_session 固定回给模型的查找提示。
+//
+// 与 internal/sessionexport.formatLegend 是同一套记号的两种说法（一个在文件
+// 头，一个在结果里）：改了格式两处一起改。
+var exportSessionHints = []string{
+	"Read the first ~20 lines of the file: they are a FORMAT legend for the whole file.",
+	`grep '^\[message_id=' lists every message with its id; grep '\[message_id=<id>\]' jumps to one the search returned.`,
+	`grep '^---- tool: ' lists every tool call; '^---- tool: bash' narrows to one tool name.`,
+	"Each tool call is followed by INPUT: (its arguments as JSON) and OUTPUT: (its full result).",
+}
+
+func (e toolEnv) exportSession(ctx context.Context, _ *mcp.CallToolRequest, in exportSessionArgs) (*mcp.CallToolResult, any, error) {
 	if strings.TrimSpace(in.SessionID) == "" {
 		return nil, nil, errors.New("session_id must not be empty")
 	}
+	// 刻意不走 gwFor：导出文件写到「当前项目」里，项目 cookie 必须留着
+	// （它既是写入目录，也是权限依据）。
+	body := map[string]any{"session_id": strings.TrimSpace(in.SessionID)}
 	var raw struct {
-		SessionID string `json:"session_id"`
-		Total     int    `json:"total"`
-		Messages  []struct {
-			ID        int64     `json:"id"`
-			Role      string    `json:"role"`
-			Content   string    `json:"content"`
-			CreatedAt time.Time `json:"createdAt"`
-		} `json:"messages"`
+		Path         string `json:"path"`
+		MessageCount int    `json:"message_count"`
+		ByteSize     int64  `json:"byte_size"`
 	}
-	path := "/api/rag/session?" + url.Values{"id": {in.SessionID}}.Encode()
-	if err := e.gw.Get(ctx, path, &raw); err != nil {
+	if err := e.gw.Post(ctx, "/api/rag/session-export", body, &raw); err != nil {
 		return nil, nil, errFromGateway(err)
 	}
-	out := getSessionResult{SessionID: raw.SessionID, Total: raw.Total}
-	for i, m := range raw.Messages {
-		// 超限从尾部截断：老会话的开头才是用户通常会问到的上下文。
-		if in.Limit > 0 && i >= in.Limit {
-			out.Truncated = true
-			break
-		}
-		out.Messages = append(out.Messages, messageView{
-			ID:        m.ID,
-			Role:      m.Role,
-			Content:   m.Content,
-			CreatedAt: formatTime(m.CreatedAt),
-		})
-	}
-	if out.Messages == nil {
-		out.Messages = []messageView{}
-	}
-	res, err := textResult(out)
+	res, err := textResult(exportSessionResult{
+		Path:         raw.Path,
+		MessageCount: raw.MessageCount,
+		ByteSize:     raw.ByteSize,
+		Hints:        exportSessionHints,
+	})
 	return res, nil, err
 }
 
 type searchSessionsArgs struct {
 	projectArgs
-	Query       string `json:"query" jsonschema:"words to match in session titles and message contents"`
+	Query       string `json:"query,omitempty" jsonschema:"words to match in session titles and message contents; leave empty or omit to list the most recent sessions by time"`
 	SessionType string `json:"session_type,omitempty" jsonschema:"chat, group, task or all (default all)"`
 	Archived    string `json:"archived,omitempty" jsonschema:"active, archived or all (default all)"`
+	Sort        string `json:"sort,omitempty" jsonschema:"newest or oldest (only when query is empty)"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"max sessions, default 10, max 50"`
 }
 
@@ -407,16 +412,18 @@ type searchSessionsResult struct {
 }
 
 func (e toolEnv) searchSessions(ctx context.Context, _ *mcp.CallToolRequest, in searchSessionsArgs) (*mcp.CallToolResult, any, error) {
-	if strings.TrimSpace(in.Query) == "" {
-		return nil, nil, errors.New("query must not be empty")
-	}
+	// 空 query 不报错：主进程把它当「按时间浏览最近会话」（与前端搜索框的
+	// 浏览态同一条路径），模型想不起关键词时靠它找会话。
 	limit := clampLimit(in.Limit, 10, 50)
-	body := map[string]any{"q": in.Query}
+	body := map[string]any{"q": strings.TrimSpace(in.Query)}
 	if in.SessionType != "" {
 		body["session_type"] = in.SessionType
 	}
 	if in.Archived != "" {
 		body["archived"] = in.Archived
+	}
+	if in.Sort != "" {
+		body["sort"] = in.Sort
 	}
 
 	var raw struct {
@@ -483,6 +490,7 @@ type searchKnowledgeBaseArgs struct {
 }
 
 type kbHit struct {
+	DocumentID     int64  `json:"document_id,omitempty"`
 	DocumentTitle  string `json:"document_title"`
 	CollectionName string `json:"collection_name"`
 	Location       string `json:"location,omitempty"`
@@ -504,10 +512,16 @@ func (e toolEnv) searchKnowledgeBase(ctx context.Context, _ *mcp.CallToolRequest
 	if len(in.CollectionIDs) > 0 {
 		body["collection_ids"] = in.CollectionIDs
 	}
+	// 引用统计：主进程按「搜索结果命中了哪些文档」各记一次。内置专家会把
+	// 当前对话 id 放进 context（见 callerctx.go）；外部 CLI 不带，就只记次数。
+	if caller := callerFromContext(ctx); caller.sessionID != "" {
+		body["session_id"] = caller.sessionID
+	}
 
 	var raw struct {
 		Mode    string `json:"mode"`
 		Results []struct {
+			DocumentID     int64  `json:"document_id"`
 			DocumentTitle  string `json:"document_title"`
 			CollectionName string `json:"collection_name"`
 			Location       string `json:"location"`
@@ -520,6 +534,7 @@ func (e toolEnv) searchKnowledgeBase(ctx context.Context, _ *mcp.CallToolRequest
 	out := kbSearchResult{Mode: raw.Mode}
 	for _, h := range raw.Results {
 		out.Hits = append(out.Hits, kbHit{
+			DocumentID:     h.DocumentID,
 			DocumentTitle:  h.DocumentTitle,
 			CollectionName: h.CollectionName,
 			Location:       h.Location,
@@ -689,7 +704,7 @@ func (e toolEnv) queryUsage(ctx context.Context, _ *mcp.CallToolRequest, in quer
 		return nil, nil, err
 	}
 
-	scope := "project"
+	scope := skillScopeProject
 	if in.scopeAll() {
 		scope = projectAll
 	}

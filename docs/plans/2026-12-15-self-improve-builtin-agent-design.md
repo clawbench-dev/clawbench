@@ -1,4 +1,4 @@
-# 自我提升：改成内置智能体 + 默认直接写（设计）
+# 自我提升：改成内置专家 + 默认直接写（设计）
 
 > 状态：已实现（2026-12-15）
 > 日期：2026-12-15
@@ -10,7 +10,7 @@
 ## 1. 一句话
 
 晚上还是批量过一遍归档会话；但**不再是一次模型调用吐 JSON、再进待审等人点**——
-改成**派内置智能体去看、去改技能文件，写完即生效**。
+改成**派内置专家去看、去改技能文件，写完即生效**。
 
 > 2026-12-15 更新：历史版本与回退入口已整体下线——**写入即生效、无历史回退**。
 > 下文凡提到「存快照」「能回退」的段落均为当时的设计记录，以本条为准。
@@ -25,7 +25,7 @@
 
 1. **模型看不到别的东西。** 旧路子把托管技能全文硬塞进提示词（每个截 6000 字），
    别的技能只给名字和简介。它没法自己翻目录、也没法读某个技能的正文。
-   Hermes 那边后台智能体带 `skills_list` / `skill_view`，自己找、自己读。
+   Hermes 那边后台专家带 `skills_list` / `skill_view`，自己找、自己读。
 2. **待审时看不到会改成什么样。** 旧路子只给一句「该补什么规则」，真正落到哪一行
    要等用户点了应用、再调一次模型生成锚点才知道。用户是在**盲审**。
 3. **写入要调两次模型。** 第一次想「该补什么」，第二次想「往哪儿插」。两次之间没人能插话。
@@ -36,7 +36,7 @@
    整个会话截 3 万字还砍掉中间。而「怎么做到的」恰恰是技能要记的东西——
    它现在看不到。
 
-改成智能体之后这三条一起没了：自己能看，自己知道自己改了什么，
+改成专家之后这三条一起没了：自己能看，自己知道自己改了什么，
 并且**写入就是一个动作**，不用二次构思。
 
 ---
@@ -46,7 +46,7 @@
 | 决定 | 取值 | 备注 |
 |---|---|---|
 | 调度 | **不变**，晚上批量过归档/软删除会话 | 不用 Hermes 的“每轮对话后 fork” |
-| 怎么改技能 | 内置智能体（`agentcore.RunSync`）直接改 | 不走外部 CLI、不走 ACP |
+| 怎么改技能 | 内置专家（`agentcore.RunSync`）直接改 | 不走外部 CLI、不走 ACP |
 | 写入前要不要人点头 | **不要**。默认直接写，无历史回退 | 跟 Hermes 一致 |
 | 改文件用什么工具 | 新做一个 **`skill_write`**，加在现有 `skill_list` / `skill_read` 上 | 尽量复用现有技能工具的做法 |
 | 「已拒绝 / 别再提」按钮 | **砍掉** | Hermes 没有这个；靠“先读后写”自己看见已经写过 |
@@ -95,12 +95,12 @@
 晚上到点（不变，manager.go 的 run/runPass）
   → 遍历待处理的归档会话（不变）
     → 每个会话：先把会话全文导出成一个临时文件（原样，不截断）
-    → 派内置智能体（agentcore.RunSync）
+    → 派内置专家（agentcore.RunSync）
          · 告诉它：会话文件在哪一行
          · 给工具：read / grep / glob（读那个文件） + skill_list / skill_read / skill_write
          · Policy：只开读文件 + 写文件，**不开跑命令**
          · WorkDir = 那一次临时目录（读范围锁死在这）
-    → 智能体自己看、自己改、自己新建
+    → 专家自己看、自己改、自己新建
     → 每次写入立即生效（无历史回退）
     → 跑完删掉那个临时文件
   → 记一条“这次改了哪些”的日志
@@ -108,7 +108,7 @@
 
 ### 5.1 会话导出成文件（已定）
 
-**把会话全文原样写成一个文件，让智能体用自己的读文件工具去读。**
+**把会话全文原样写成一个文件，让专家用自己的读文件工具去读。**
 
 这样做把原来「我们替它决定截什么」的麻烦整个去掉了：
 
@@ -132,7 +132,7 @@
 **权限**：不开 `exec`。设计文档里那句「`exec` 一开，`fs.write` 形同虚设」照旧成立，
 所以这个任务的能力就限定在「读写文件」，正好 `ToolPolicy` 支持。
 
-**模型**：`RunBuiltinAgentTask` 现在拿的是内置智能体自己的模型
+**模型**：`RunBuiltinAgentTask` 现在拿的是内置专家自己的模型
 （`builtinAgentClient`），没有“指定模型”这个入口。要按自我提升设置里那个便宜模型跑，
 **得给这个入口加一个模型覆盖字段**。
 
@@ -180,10 +180,10 @@
    - 每个作用域最多 100 条，满了拒绝新增并点名“最弱”的那条；
    - ~~写入后存一份快照~~——**已下线**：写入即生效、无历史回退。
 2. **写入后自检**：写完自己读回来看一眼——跟已有条目冲突吗？这句话说得对吗？
-   **由同一个智能体读回来看一眼**（它上下文还在，不额外花钱，也不另起调用）。
+   **由同一个专家读回来看一眼**（它上下文还在，不额外花钱，也不另起调用）。
    不过关就**删掉/归档这一条并记一笔**（留着记录给人看，不悄悄扔掉）；没有快照可回退。
 3. **新陈代谢仍归代码**：确认次数、修订、合并、降权、归档这些**继续由
-   `metabolism.go` 的规则做**，不交给智能体自己判断。
+   `metabolism.go` 的规则做**，不交给专家自己判断。
 
 ### 7.3 已经定下来的
 
@@ -252,11 +252,11 @@
 - 不做技能的子文件（`references/` 等）
 - 不放开「只能动托管技能」这条边界
 - 不开放 `exec`（跑命令）能力给这个任务
-- 不让智能体翻别的会话（一次只看这一次的会话文件）
+- 不让专家翻别的会话（一次只看这一次的会话文件）
 
 ---
 
-## 10. 内置智能体的能力核对
+## 10. 内置专家的能力核对
 
 对着 `internal/agentcore/` 的现有实现核了一遍：**骨架够用，要补三样，另有一处当心。**
 
@@ -273,11 +273,11 @@
 
 ### 10.2 三处缺口（要新做）
 
-1. **`skill_write`** —— 就是第 4 节那个。不给它，智能体只能用 `write` / `edit` 去改技能文件，
+1. **`skill_write`** —— 就是第 4 节那个。不给它，专家只能用 `write` / `edit` 去改技能文件，
    那条「只能动托管技能」的边界就没了。
-2. **「记忆写入」工具** —— 第 7 节。不给它，智能体只能拿普通文件工具去动 json，
+2. **「记忆写入」工具** —— 第 7 节。不给它，专家只能拿普通文件工具去动 json，
    那几条老规矩（带原话、80 字、敏感词、100 条上限）就全没挡板。
-3. **指定模型** —— `RunBuiltinAgentTask` 现在固定用内置智能体自己绑的模型
+3. **指定模型** —— `RunBuiltinAgentTask` 现在固定用内置专家自己绑的模型
    （`builtinAgentClient`，`service/builtin_task.go:160`），**没有入口能换**。
    要按自我提升设置里那个便宜模型跑，得给这个入口加一个模型覆盖字段。
 
@@ -294,9 +294,9 @@
 
 **缺一条，这道墙就是假的。** 这是这次改动最容易踩的地方，写代码时要专门有测试钉住。
 
-### 10.4 顺带：子智能体（`task` 工具）
+### 10.4 顺带：子专家（`task` 工具）
 
-内置智能体只要开了读或写文件的能力，就会**自动带上 `task` 工具**（`run.go` 的
+内置专家只要开了读或写文件的能力，就会**自动带上 `task` 工具**（`run.go` 的
 `canDelegate()`）——能派一个小的帮手去干一件事。
 
 建议**先用着，不特意关**（会话很长时可以派一个去读一大段、把结论带回来，省 token），
@@ -318,11 +318,11 @@
 - [x] **写入日志并进「技能」页签**，不单独开页签。面板本就该简化，再开一页更乱；
       技能页签里本来就有版本记录和 diff
 - [x] **`analyze_prompt` / `write_prompt` 两个配置项删掉**。
-      它们是「一次模型调用吐 JSON」那个流程的产物，改成智能体之后这两个概念都不存在了。
+      它们是「一次模型调用吐 JSON」那个流程的产物，改成专家之后这两个概念都不存在了。
       留着只会让人在设置页填了没反应，比没有更糟
 - [x] **记忆自检不过关的记录，就记在这条记忆自己身上**（比如标一句
       「自检没过、已撤回」），不另开列表。跟「确认次数 / 最后确认时间」是同一类东西
-- [x] **记忆的「确认」归代码**，跟新陈代谢那一块一致。智能体只管「该不该记、怎么写」
+- [x] **记忆的「确认」归代码**，跟新陈代谢那一块一致。专家只管「该不该记、怎么写」
 
 ---
 
@@ -335,13 +335,13 @@
 | `internal/agentcore/tools/skillwrite.go` | `skill_write` 工具（5 条硬规则）+ `SkillReadMarks` |
 | `internal/agentcore/tools/memorywrite.go` | `memory_write` 工具（add / list / archive） |
 | `internal/selfimprove/toolstore.go` | `tools.MemoryStore` 的实现（接回记忆存储的规矩） |
-| `internal/selfimprove/learner.go` | 会话导出成文件 + 派学习智能体 + 错误哨兵 |
-| `internal/service/selfimprove_learner.go` | `selfimprove.SessionLearner` 的实现（内置智能体、只读写不跑命令） |
+| `internal/selfimprove/learner.go` | 会话导出成文件 + 派学习专家 + 错误哨兵 |
+| `internal/service/selfimprove_learner.go` | `selfimprove.SessionLearner` 的实现（内置专家、只读写不跑命令） |
 | `internal/agentcore/tools/allowedpaths_test.go` | `AllowedPaths` 的 7 个测试 |
 | `internal/agentcore/tools/skillwrite_test.go` | `skill_write` 的 8 个测试 |
 | `internal/agentcore/tools/memorywrite_test.go` | `memory_write` 的 6 个测试 |
 | `internal/selfimprove/toolstore_test.go` | 记忆适配器的 5 个测试 |
-| `internal/selfimprove/learner_test.go` | 假的学习智能体（`fakeLearner`） |
+| `internal/selfimprove/learner_test.go` | 假的学习专家（`fakeLearner`） |
 
 ### 改
 
@@ -351,10 +351,10 @@
 | `internal/agentcore/run.go` | `Spec.AllowedPaths`；`Spec.SkillWrite`；`skill_read`/`skill_write` 共享 read marks |
 | `internal/agentcore/tools/skill.go` | `skill_read` 读后打标 |
 | `internal/service/builtin_task.go` | `AllowedPaths` / `ExtraTools` / `Skills` / `SkillWrite` / **`Model` 覆盖** |
-| `internal/selfimprove/manager.go` | `processSession` 走学习智能体；`AnalyzeOne` 同；`StatusOf` 去掉待申请数 |
+| `internal/selfimprove/manager.go` | `processSession` 走学习专家；`AnalyzeOne` 同；`StatusOf` 去掉待申请数 |
 | `internal/selfimprove/types.go` | `Version.SuggestionID` → `SessionID`；删建议状态机相关类型 |
 | `internal/plugin/selfimprove/source.go` | 装 `SetSessionLearner` |
-| `internal/plugin/selfimprove/routes.go` | 删 `/suggestions`、`/suggestions/{id}/decision`、`/apply`；`/sessions/{id}/summary` 改走智能体 |
+| `internal/plugin/selfimprove/routes.go` | 删 `/suggestions`、`/suggestions/{id}/decision`、`/apply`；`/sessions/{id}/summary` 改走专家 |
 | `internal/model/config.go` | 删 `ApplyOnTimer` / `AnalyzePrompt` / `WritePrompt` / `MaxSelfImprovePromptRunes` |
 | `internal/plugin/config/selfimprove.go` | 同上（字段表、校验） |
 | `internal/handler/settings.go` | 同上（config 结构） |
@@ -392,7 +392,7 @@
 |---|---|
 | 记忆写入后的「自检」（§7.2 第 2 条） | 提示词加了自检要求；`memory_write` 加 `reason` 参数（撤回时说清为什么）；`MemoryEntry.ArchivedReason` 记录原因；记忆页签加「已撤回」小节（带原因显示，不悄悄消失） |
 | 崩溃残留清理（§5.1） | `cleanupTranscripts()` 接上：每趟 `runPass` 开头清一次 |
-| 记忆的「确认」（§11） | `memory_write` 加 `action=confirm`：同一件事又说一遍 → 确认次数 +1、多一条来源，内容不动。**由智能体自己报**（不做成代码查重）。提示词写明了 confirm / add 的区别 |
+| 记忆的「确认」（§11） | `memory_write` 加 `action=confirm`：同一件事又说一遍 → 确认次数 +1、多一条来源，内容不动。**由专家自己报**（不做成代码查重）。提示词写明了 confirm / add 的区别 |
 | 提示词两句话的条件写反了 | `ifNot` 语义反了：ProjectContext 开着才说「可以读 AGENTS.md」、AllowCreateSkill 开着才说「可以新建技能」。改成 `when`（正的语义） |
 | `memory_write` 的 add 不说 id | 返回文本带上 id（自检撤回要用它） |
 | `memory_write action=list` 不显示 id | 每行带上 id（archive / confirm 都要用它） |

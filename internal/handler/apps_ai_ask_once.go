@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/summarize"
@@ -11,17 +12,17 @@ import (
 
 // askOnce 做一次不带上下文的模型调用。
 //
-// 走的是 /btw 用的同一个摘要模型（`helper_model`），理由：它是用户显式选定的
+// 走的是 /btw 用的同一个通用辅助模型（`helper_model`），理由：它是用户显式选定的
 // "用来总结和回答的那一个"，而 agent 后端那套围绕会话运行态，绕不开会话。
-// 摘要模型缺失时直接报错——不能悄悄退回到某个 agent，那样调用方拿到的是
+// 通用辅助模型缺失时直接报错——不能悄悄退回到某个 agent，那样调用方拿到的是
 // "成功但有副作用"的结果，比失败更难查。
 func askOnce(ctx context.Context, prompt string) (string, error) {
 	if service.ConfigSummaryModelMissingFor(model.SummaryTaskAppAsk) {
-		return "", service.ErrSummaryModelNotConfigured
+		return "", livenotes.ErrSummaryModelNotConfigured
 	}
 	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAppAsk))
 	if summarizer == nil {
-		return "", service.ErrSummaryModelNotConfigured
+		return "", livenotes.ErrSummaryModelNotConfigured
 	}
 	answer, err := summarize.AskAboutContext(ctx, summarizer, appAskSystemPrompt, "", prompt, appAskMaxTokens)
 	if err != nil {
@@ -36,11 +37,11 @@ func askOnce(ctx context.Context, prompt string) (string, error) {
 // 流式在“用哪个模型、系统提示词、输出上限”上各写一份。
 func askOnceStream(ctx context.Context, prompt string, onDelta func(string) error) (string, bool, string, error) {
 	if service.ConfigSummaryModelMissingFor(model.SummaryTaskAppAsk) {
-		return "", false, "", service.ErrSummaryModelNotConfigured
+		return "", false, "", livenotes.ErrSummaryModelNotConfigured
 	}
 	summarizer := summarize.NewAISummarizer(model.ResolveHelperModelConfig(model.SummaryTaskAppAsk))
 	if summarizer == nil {
-		return "", false, "", service.ErrSummaryModelNotConfigured
+		return "", false, "", livenotes.ErrSummaryModelNotConfigured
 	}
 	answer, truncated, finishReason, err := summarize.AskAboutContextStream(
 		ctx, summarizer, appAskSystemPrompt, "", prompt, appAskMaxTokens, onDelta,

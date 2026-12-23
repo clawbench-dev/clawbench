@@ -225,7 +225,7 @@ describe('useSettingsNavigation', () => {
             replaceTopNav('agents:copy')
 
             // Depth stays 2 — the breadcrumb must not read
-            // 设置 › 源智能体 › 副本.
+            // 设置 › 源专家 › 副本.
             expect(navStack.value).toEqual(['agents', 'agents:copy'])
             expect(currentCategory.value).toBe('agents:copy')
         })

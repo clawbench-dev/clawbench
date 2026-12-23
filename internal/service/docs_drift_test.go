@@ -11,6 +11,7 @@ import (
 
 	"clawbench/internal/api"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // This file is the drift guard for numbers and table lists that the spec docs
@@ -307,7 +308,7 @@ func TestSpecDocsBackendCountMatchesRegistry(t *testing.T) {
 // section; rag_vec is created lazily on first vector write, so it does not exist
 // in a fresh database at all.
 func TestDatabaseDocListsExactlyTheRealTables(t *testing.T) {
-	setupGroupDB(t) // fresh InitDB in a temp data dir, restored on cleanup
+	testfixtures.GroupDB(t) // fresh InitDB in a temp data dir, restored on cleanup
 
 	rows, err := store.ReadDB().Query(
 		`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,

@@ -207,6 +207,7 @@ func TestPatch_RefusesEnterpriseLoginWithoutLocalPassword(t *testing.T) {
 	// Once the local password exists (the handler updates memory before
 	// writing), auth writes go through again.
 	model.SessionToken = "sha256:abc"
+	model.CookieToken = "sha256:abc"
 	require.NoError(t, Patch(map[string]any{"auth": map[string]any{"enterprise": map[string]any{"default": true}}}))
 }
 

@@ -383,6 +383,7 @@ func TestShareTarget_UnauthenticatedDoesNotWrite(t *testing.T) {
 	// configured here for "unauthenticated" to mean anything.
 	origSession := model.SessionToken
 	model.SessionToken = "test-token"
+	model.CookieToken = "test-token"
 	t.Cleanup(func() { model.SessionToken = origSession })
 
 	req := buildShareTargetRequest(t, "files", map[string]string{"a.png": "x"})

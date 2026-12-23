@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/quickaccess"
 	"clawbench/internal/store"
 )
 
@@ -15,8 +16,8 @@ import (
 func TestAssistantConclusion_IncludesAskQuestion(t *testing.T) {
 	content := `{"blocks":[
 		{"type":"text","text":"I need your choice."},
-		{"type":"tool_use","name":"AskUserQuestion","input":{"questions":[
-			{"header":"Approach","multiSelect":false,"question":"Which approach?","options":[
+		{"type":"card","id":"card-1-1","name":"ask","text":"等待你的回答","done":true,"input":{"questions":[
+			{"id":"q1","header":"Approach","multiSelect":false,"question":"Which approach?","options":[
 				{"label":"Fast","description":"quick but risky"},
 				{"label":"Safe","description":"slower"}
 			]}
@@ -142,7 +143,7 @@ func parseBlocksForTest(t *testing.T, content string) []model.ContentBlock {
 // TestQuickCommandDetails_OmitsLabel verifies only the command body is injected
 // (no "label: " prefix), so the recommendation recommends the actual command.
 func TestQuickCommandDetails_OmitsLabel(t *testing.T) {
-	items := []ChatQuickSendItem{
+	items := []quickaccess.ChatQuickSendItem{
 		{Label: "生成测试", Command: "run tests"},
 		{Label: "", Command: "  run lint  "},
 		{Label: "空命令", Command: "   "},

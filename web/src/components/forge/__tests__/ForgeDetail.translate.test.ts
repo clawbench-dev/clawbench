@@ -35,12 +35,16 @@ vi.mock('@/composables/useForge', () => ({
   }),
 }))
 
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
   useI18n: () => ({
     t: (key: string) => key,
     locale: ref('zh'),
   }),
-}))
+  }
+})
 
 vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, template: `<svg data-icon="${name}" />` })
@@ -69,6 +73,7 @@ const toastShow = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: toastShow }) }))
 
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({
     verifyFilePaths: vi.fn(),
     openFilePath: vi.fn(),
@@ -232,14 +237,14 @@ describe('ForgeDetail translation', () => {
 
   it('shows the server message when translation fails', async () => {
     mockDetail.item.value = item({ body: 'Hello body' })
-    apiPost.mockRejectedValue(new Error('还没有配置摘要模型'))
+    apiPost.mockRejectedValue(new Error('还没有配置通用辅助模型'))
 
     const w = mountDetail()
     await nextTick()
     await w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
     await nextTick()
 
-    expect(toastShow).toHaveBeenCalledWith('还没有配置摘要模型', { type: 'error', icon: 'warning' })
+    expect(toastShow).toHaveBeenCalledWith('还没有配置通用辅助模型', { type: 'error', icon: 'warning' })
     expect(w.find('.forge-translate-bar').exists()).toBe(false)
   })
 })

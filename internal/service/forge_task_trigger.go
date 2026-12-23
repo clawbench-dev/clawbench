@@ -433,11 +433,9 @@ func (t *ForgeTaskTrigger) projectBindsRepo(projectPath string, repo ForgeRepoRe
 //
 // An event is identified by both the item kind (issue vs PR) and the
 // transition, so a task can subscribe to "a new issue" without also firing for
-// "a new PR". Two spellings match:
-//   - the kind-scoped key, e.g. "issue.opened" / "pr.opened";
-//   - the bare legacy key, e.g. "opened", which matches either kind. Tasks
-//     stored before the split used bare keys, so this keeps them working
-//     without a migration.
+// "a new PR". The stored subscription is always the kind-scoped key
+// ("issue.opened" / "pr.opened"); the pre-split bare spelling was rewritten by
+// the startup migration MigrateForgeEventKeys.
 //
 // A repository-targeted event (a pipeline run) has no kind, so only the bare
 // key matches it. The kind-scoped spelling is deliberately NOT accepted: a
@@ -456,7 +454,7 @@ func eventTypeSubscribed(task *model.ScheduledTask, itemType forge.ItemType, typ
 
 	scoped := forgeEventKey(kind, string(typ))
 	for _, t := range task.EventTypeList() {
-		if t == scoped || t == string(typ) {
+		if t == scoped {
 			return true
 		}
 	}

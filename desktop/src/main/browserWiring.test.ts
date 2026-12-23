@@ -191,3 +191,34 @@ describe('the CDP driver is wired end to end', () => {
     expect(src).not.toContain("new MouseEvent")
   })
 })
+
+/**
+ * 「清除浏览数据」的接线：三个名字必须一致（preload 的通道名、主进程的
+ * handler、渲染层的可选成员），否则按钮点了什么都不会发生。
+ *
+ * 还有一条不能破：**只清浏览器分区**，不许碰 `session.defaultSession`——那里
+ * 是 ClawBench 自己的登录 Cookie，清掉等于把用户踢回登录页。
+ */
+describe('clearing browsing data is wired end to end', () => {
+  it('the main process registers the channel the preload invokes', () => {
+    const browser = readRepoFile(BROWSER)
+    const preload = readRepoFile(PRELOAD)
+    expect(browser).toContain("ipcMain.handle('native:browser-clear-data'")
+    expect(preload).toContain("ipcRenderer.invoke('native:browser-clear-data'")
+  })
+
+  it('the renderer contract declares the optional member', () => {
+    const contract = readRepoFile(CONTRACT)
+    expect(contract).toMatch(/browserClearData\?\(\)/)
+  })
+
+  it('only clears the browser partition, never the app session', () => {
+    const browser = readRepoFile(BROWSER)
+    const start = browser.indexOf("ipcMain.handle('native:browser-clear-data'")
+    expect(start).toBeGreaterThan(-1)
+    const handler = browser.slice(start, start + 900)
+    expect(handler).toContain('ses.clearStorageData')
+    expect(handler).toContain('ses.clearCache')
+    expect(handler).not.toContain('defaultSession')
+  })
+})

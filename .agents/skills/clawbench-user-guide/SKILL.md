@@ -139,7 +139,7 @@ if (meStatus !== 200) {
 用户授权边界：**可新建**演示会话/任务/文件；**只读浏览**现有会话/文件/Git 历史；**不可改**任何存量数据。
 
 - 记基线：`sqlite3 "file:$HOME/.clawbench/ClawBench.db?mode=ro&immutable=1" "select count(*) from chat_sessions;"`
-- 演示会话：会话侧栏 `[data-action=create]` → 弹「选择智能体」`.bs-overlay` → 选 Codebuddy → 发**只读型**提问（如「阅读 docs/spec/README.md 介绍模块划分，不要修改任何文件」）。只读提问能自然触发 Read 工具调用 + Markdown 回复，且不会改动仓库。
+- 演示会话：会话侧栏 `[data-action=create]` → 弹「选择专家」`.bs-overlay` → 选 Codebuddy → 发**只读型**提问（如「阅读 docs/spec/README.md 介绍模块划分，不要修改任何文件」）。只读提问能自然触发 Read 工具调用 + Markdown 回复，且不会改动仓库。
 - 收尾：删除新建会话；`git status` 比对基线。
 
 **注意**：主工作区可能有其他 agent 在跑（实测遇到），他们的会话/未提交改动会出现在截图里。构图时尽量避开，或接受它们作为背景。
@@ -287,14 +287,14 @@ localStorage.setItem('clawbench-panel.split-ratio', String(441 / 1232));
 **文件管理器**：工具栏 / 排序菜单 / 多选模式 / 网格视图 / 文件右键菜单 / 目录右键菜单 / 预览窗格 / 搜索三模式
 **文件查看器**：Markdown+TOC / 代码编辑 / 图片灯箱 / PDF / Office / 分享弹窗
 **AI 对话**：输入栏全貌 / 斜杠命令菜单 / @引用 / 附件抽屉 / 消息操作按钮 / 推荐回复 / 工具卡展开 / 权限审批 / 提问卡 / 深度思考 / 会话设置抽屉
-**AI 群聊**：建群抽屉（`+` 抽屉内单聊/群聊分段开关 + 多选 + 实例步进器 + 主持按钮 + 页脚计数）/ 主持人模式时间线（主持人皇冠 + @汇总行 + 密送卡）/ 自由模式时间线（`@` 接力）/ 群聊设置抽屉（含并发开关（自由模式）+ 自动批准；成员发言次数上限是全局设置）/ @ 成员卡（输入框附件条，含密送锁）/ 智能体设置（重新扫描列表 + 详情页：智能体从哪来、如何复制改名造角色、禁用/删除守卫）
+**AI 群聊**：建群抽屉（`+` 抽屉内单聊/群聊分段开关 + 多选 + 实例步进器 + 主持按钮 + 页脚计数）/ 主持人模式时间线（主持人皇冠 + @汇总行 + 密送卡）/ 自由模式时间线（`@` 接力）/ 群聊设置抽屉（含并发开关（自由模式）+ 自动批准；成员发言次数上限是全局设置）/ @ 成员卡（输入框附件条，含密送锁）/ 专家设置（重新扫描列表 + 详情页：专家从哪来、如何复制改名造角色、禁用/删除守卫）
 **会话**：侧栏全貌 / 搜索抽屉 / 标签过滤 / 右键菜单
 **Git**：提交列表 / 分支 / 标签 / 工作树 / diff 抽屉 / 工作区变更
 **任务**：列表 / 定时表单 / 事件表单（含事件类型勾选）/ 详情 / 执行历史
 **Forge**：动态 / 议题 / 合并 / 流水线 / 详情 / 绑定弹窗
 **终端**：标签栏 / 虚拟键工具栏 / 主题选择器 / 键位配置 / 帮助抽屉 / 快速指令
 **统计**：用量统计（含筛选与图表切换）/ 代码存量 / 代码增量
-**设置**：**20 个分类逐个出图**（其他/外观/项目/文件/聊天/智能体/终端/语音朗读/语音识别/AI 摘要/会话搜索/端口映射/GitHub GitLab 集成/技能/MCP 服务/推送通知/用量/安全/调试/关于）
+**设置**：**20 个分类逐个出图**（其他/外观/项目/文件/聊天/专家/终端/语音朗读/语音识别/辅助模型/会话搜索/端口映射/GitHub GitLab 集成/技能/MCP 服务/推送通知/用量/安全/调试/关于）
 
 ## 十、设置分类截图脚本要点
 
@@ -939,7 +939,7 @@ if Image.open(raw).size != (1170, 2532):   # CSS 390×844 × DPR 3
 | system-monitor | m-33-system-monitor | dock「数据统计」（**不在溢出菜单里时直接点**） |
 | settings-panel | m-14-settings-index | dock「设置」（**常在溢出菜单**） |
 | port-forwarding | m-32-port-forwarding | dock「端口映射」 |
-| agent-selector | m-34-agent-selector | 点 `button[title*="选择智能体"]` |
+| agent-selector | m-34-agent-selector | 点 `button[title*="选择专家"]` |
 | pc-desktop | — | 桌面专属，跳过 |
 | product_hero.en | — | 宣传图，跳过 |
 
@@ -1041,7 +1041,7 @@ sqlite3 "file:$HOME/.clawbench/ClawBench.db?mode=ro&immutable=1" \
 
 `context_state` 里 **`group_mode`** 决定模式（`"host"` / `"free"`），`host_member_id` 是主持人成员行 id，`parallelDefault` 是自由模式的并发开关。成员行查 `where group_id='<群id>'`（**展示名在 `agent_name` 列，不是 `title`**——成员行 `title` 留空；`disabled=1` 即已禁用，`agent_avatar` 非空表示该实例有自己的头像）。
 
-**多实例命名/头像**：首个实例用智能体本名 + 原头像；第 2+ 个实例取名池名（`Alice`/`Bob`…，池尽回退 `本名 序号` 且永不 `本名 1`）并生成自己的头像。
+**多实例命名/头像**：首个实例用专家本名 + 原头像；第 2+ 个实例取名池名（`Alice`/`Bob`…，池尽回退 `本名 序号` 且永不 `本名 1`）并生成自己的头像。
 
 **重要**：群会话与成员行**按项目归属**（`project_id`）。截图前必须切到该群所属的项目（`POST /api/project {path}` + reload），否则会话列表里看不到它。
 
@@ -1065,27 +1065,27 @@ sqlite3 "file:$HOME/.clawbench/ClawBench.db?mode=ro&immutable=1" \
 | 抽屉「添加成员」 | `[data-action="add-members"]` | 在**抽屉头部右侧** |
 | 群设置 | `#group-parallel`（仅自由模式）/ `#group-auto-approve`（两者） | 主持人模式只显示自动批准（无并发开关）；成员发言次数上限是全局设置，不在抽屉里 |
 | 建群入口 | `[data-action="create"]`（**共用的 `+`**） | **独立的 `[data-action="create-group"]` 已删除**——群聊改从 `+` 抽屉内的分段开关进入 |
-| 建群分段开关 | `.agent-mode-switch` / `.agent-mode-tab[data-mode="single"\|"group"]`（`.active` 为当前） | 抽屉头部右侧；**仅当可选智能体 ≥ 2 时显示** |
+| 建群分段开关 | `.agent-mode-switch` / `.agent-mode-tab[data-mode="single"\|"group"]`（`.active` 为当前） | 抽屉头部右侧；**仅当可选专家 ≥ 2 时显示** |
 | 建群抽屉 | `.agent-option`（行）/ `.agent-option-check`（复选框）/ `.agent-host-btn`（主持按钮，`.active` = 当前主持人）/ `.agent-stepper`（`− N +` 实例步进器，`.agent-stepper-count` 是数量）/ `.agent-count-hint`（页脚「已添加 N/上限 个」）/ `.agent-multi-confirm`（创建按钮） | 标题用 `.agent-header-title`（「选择群聊成员」）；主持人模式/自由模式由 `GroupModeHint` 的 `.group-mode-hint-chip` 表示（皇冠/`@`），**没有 `.agent-header-mode`** |
-| 用户称谓 | 设置 → 身份 → 我的称谓（`user.nickname`） | 智能体在群里称呼你的名字，也是加入会议时的显示名；留空则回退 `User`。@ 芯片显示它（不再显示「你」） |
-| 真实名标签 | `.real-agent-name-tag`（共享组件 `RealAgentNameTag`） | 称谓是自动名池名/`本名 序号` 时显示底层真实智能体名；消息头 `.msg-speaker-real`、成员行 `.gm-real-name`、补全行 `.completion-real-name` 都用它 |
+| 用户称谓 | 设置 → 身份 → 我的称谓（`user.nickname`） | 专家在群里称呼你的名字，也是加入会议时的显示名；留空则回退 `User`。@ 芯片显示它（不再显示「你」） |
+| 真实名标签 | `.real-agent-name-tag`（共享组件 `RealAgentNameTag`） | 称谓是自动名池名/`本名 序号` 时显示底层真实专家名；消息头 `.msg-speaker-real`、成员行 `.gm-real-name`、补全行 `.completion-real-name` 都用它 |
 | @ 成员卡 | `.chat-attachment-tags .mention-card`（名字 `.mention-card-name`，锁 `.mention-card-lock`） | 输入框附件条 |
-| 智能体设置 | `.settings-agents-index__row` / `.settings-agents-index__rescan-row`（**两行**，用 `[data-action=agent-create|agent-rescan]` 区分）/ `.settings-agents-index__name` | 进设置 → 点「智能体」分类行；详情页 `.settings-agent-detail`（两组动作：`.settings-agent-detail__selftest-btn` 自检 ×2、`.settings-agent-detail__action-btn` 复制/禁用、`.settings-agent-detail__delete-btn` 删除） |
+| 专家设置 | `.settings-agents-index__row` / `.settings-agents-index__rescan-row`（**两行**，用 `[data-action=agent-create|agent-rescan]` 区分）/ `.settings-agents-index__name` | 进设置 → 点「专家」分类行；详情页 `.settings-agent-detail`（两组动作：`.settings-agent-detail__selftest-btn` 自检 ×2、`.settings-agent-detail__action-btn` 复制/禁用、`.settings-agent-detail__delete-btn` 删除） |
 
 ### 拍法要点
 
 0. **点会话行必须点内层 `.session-item`**：外层容器是 `[data-session-id]`，`el.click()` 打在容器上**不会切会话**（无报错，只是没反应）。写法：`document.querySelector('[data-session-id="<id>"] .session-item').click()`。同理，判断「当前打开的是哪个群」不能只看 `.chat-message` 数量——先在会话列表里确认该行有 `.active`，否则会拍成上一个群。
 
-1. **建群抽屉（`group-01-create`）**：点 `[data-action="create"]` → 点 `.agent-mode-tab[data-mode="group"]` 切到群聊 → 勾选 4 个 `.agent-option` → 点其中一个行内的 `.agent-host-btn` 设为主持人 → 用 `.agent-stepper` 的 `+` 给同一智能体加第 2 个实例。自检：`.agent-option-check.checked` 数 = 4、`.agent-host-btn.active` = 1、`.agent-count-hint` 显示「已添加 5/12 个」（**4 个智能体 + 1 个额外实例 = 5，不是 4**）、`.group-mode-hint-chip` 文本为「主持人模式」。**注意**：①抽屉头部没有 `.agent-header-mode`（旧文案），模式由页脚 `.group-mode-hint-chip` 表达；②成员名取 `.agent-option-name`（`.agent-option` 的 textContent 里还含描述与标签，用 `startsWith` 会误命中）。
+1. **建群抽屉（`group-01-create`）**：点 `[data-action="create"]` → 点 `.agent-mode-tab[data-mode="group"]` 切到群聊 → 勾选 4 个 `.agent-option` → 点其中一个行内的 `.agent-host-btn` 设为主持人 → 用 `.agent-stepper` 的 `+` 给同一专家加第 2 个实例。自检：`.agent-option-check.checked` 数 = 4、`.agent-host-btn.active` = 1、`.agent-count-hint` 显示「已添加 5/12 个」（**4 个专家 + 1 个额外实例 = 5，不是 4**）、`.group-mode-hint-chip` 文本为「主持人模式」。**注意**：①抽屉头部没有 `.agent-header-mode`（旧文案），模式由页脚 `.group-mode-hint-chip` 表达；②成员名取 `.agent-option-name`（`.agent-option` 的 textContent 里还含描述与标签，用 `startsWith` 会误命中）。
 2. **主持人时间线（`group-02-host`）**：打开群 → 滚到底（历史是**倒序懒加载**，`scrollTop = scrollHeight` 反复几次才会补齐）→ 在 `.chat-message` 里按「有 `.msg-bcc` 优先、其次 `.msg-mention-summary`」打分，取**同时含 `.msg-speaker-host-tag`** 的最高分那条，`sc.scrollTop = target.offsetTop - 8`。**拍之前点开 `.msg-bcc-header` 展开密送卡**——折叠态只有一行「密送」二字，读者看不到卡里是什么；展开后气泡变高，必须**再对齐一次** `offsetTop`，否则它会被挤出视口。
 3. **自由时间线（`group-03-free`）**：打开自由群 → 同样滚到底 → 从后往前找含 `.msg-mention-summary` 或 `.msg-bcc` 的消息滚到顶。标题栏左侧的 `.group-mode-badge` 是 `@`。**图注必须按图里真实内容写**：这一条 `@` 的可能是**用户**（话权交回你），与「成员互相 @ 接力」不是一回事。
 4. **群设置抽屉**：点 `.group-avatar-stack`（Playwright `el.click()`，合成 `.click()` 对 Teleport 抽屉不可靠）→ 等 ~1.6s。**两种模式各拍一张**：主持人版有「自动批准 + 自动巡航」两项，自由版有「并发执行 + 自动批准 + 自动巡航」**三项**（`#group-parallel` 仅自由模式）。自检：`.gm-row` 数 = 成员数、每行 `.gm-model` 有模型名（上下文用量已移到聊天里的成员面板，花名册不再有 `.gm-usage`）。抽屉标题是「群聊设置」。
 5. **@ 成员卡（`group-06-mention-card`）**：**必须用 Playwright 真实输入事件**——`ta.fill('@')` 打开 `.completion-item` 菜单（群会话里成员候选排最前，池名成员带 `.completion-real-name` 标签），用 `page.$$('.completion-item')` 取句柄后 `items[1].click()`（在 `evaluate` 里点 DOM 不触发 Vue 的选中逻辑）；**再点卡片**弹出密送批注框（`.dlg-textarea`），填入内容点「确定」→ 卡片出现锁（`.mention-card-lock` / `.is-private`）；最后 `ta.fill('问题正文')`。合成 `element.click()` / 直接设 `value` **不会**弹出该菜单（同 §八 第 10 条）。自检：`.chat-attachment-tags .mention-card` 存在且 `.mention-card-name` 非空、`.mention-card-lock` 存在、`.chat-textarea` 的 value **不含** `clawbench-mention`。
-6. **智能体设置（`group-07`/`group-08`）**：说明「智能体从哪来」用。点 `.wide-dock .dock-btn[data-tab="settings"]`（**只在 settings 标签未激活时点**，否则会把它切换关闭）→ 点 `.settings-index__row`（文本以「智能体」开头）→ 拍列表（`group-07`）；再点某行 `.settings-agents-index__row` 进详情（`group-08`）。自检：`group-07` 顶部有**两行** `[data-action="agent-create"]` / `[data-action="agent-rescan"]`（批量「测试全部」入口已移除，若截到第三行说明跑的是旧产物），且 `.settings-agents-index__row` > 0；`group-08` 的 `.settings-agent-detail` 存在，底部有**两组**按钮——`.settings-agent-detail__selftest-btn`（运行集成测试 / 跑一轮真实对话）×2、`.settings-agent-detail__action-btn`（复制/禁用）×2 与 `.settings-agent-detail__delete-btn`（删除）。**详情页要滚到底**（`.settings-page__body` 的 `scrollTop = scrollHeight`），否则自检按钮与删除按钮都在视口外。
+6. **专家设置（`group-07`/`group-08`）**：说明「专家从哪来」用。点 `.wide-dock .dock-btn[data-tab="settings"]`（**只在 settings 标签未激活时点**，否则会把它切换关闭）→ 点 `.settings-index__row`（文本以「专家」开头）→ 拍列表（`group-07`）；再点某行 `.settings-agents-index__row` 进详情（`group-08`）。自检：`group-07` 顶部有**两行** `[data-action="agent-create"]` / `[data-action="agent-rescan"]`（批量「测试全部」入口已移除，若截到第三行说明跑的是旧产物），且 `.settings-agents-index__row` > 0；`group-08` 的 `.settings-agent-detail` 存在，底部有**两组**按钮——`.settings-agent-detail__selftest-btn`（运行集成测试 / 跑一轮真实对话）×2、`.settings-agent-detail__action-btn`（复制/禁用）×2 与 `.settings-agent-detail__delete-btn`（删除）。**详情页要滚到底**（`.settings-page__body` 的 `scrollTop = scrollHeight`），否则自检按钮与删除按钮都在视口外。
 
 ### 群聊专属陷阱
 
-1. **`group_mode` 键名不是 `mode`**（`ContextState` 已用 `$.mode` 存智能体模式）；查库判模式读 `group_mode`。
+1. **`group_mode` 键名不是 `mode`**（`ContextState` 已用 `$.mode` 存专家模式）；查库判模式读 `group_mode`。
 2. **完成通知卡的类名已变**：现在是 `.completion-notify-layer` / `.completion-notify`（**不是**旧的 `.completion-popover-backdrop`）。cap3.sh 的 `ov.card` 自检与清队列逻辑仍查旧类名 → **判据失效**，须自行用新类名补判，或依赖截图前 `page.reload()`（reload 仍能清空内存队列）。
 3. **群会话隐藏了单聊的模型/模式/用量控件**（`ChatInputBar.vue` 按 `isGroupSession` 隐藏）——拍群聊时底部信息行**不会**有 model/mode 选择器，这是设计而非缺陷。
 4. **`isGroupSession` 由 `session_type` 派生**，不是「名单非空」；不要靠成员数判断模式。

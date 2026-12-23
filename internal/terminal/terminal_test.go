@@ -468,9 +468,7 @@ func TestStartPTY_SetsTermEnv(t *testing.T) {
 	defer session.Close()
 
 	// Verify the command environment contains TERM and COLORTERM
-	session.mu.Lock()
-	cmd := session.cmd
-	session.mu.Unlock()
+	cmd := session.localCmd()
 
 	foundTerm := false
 	foundColorterm := false
@@ -509,9 +507,7 @@ func TestStartPTY_InitialSize(t *testing.T) {
 	defer session.Close()
 
 	// Read the PTY window size directly
-	session.mu.Lock()
-	ptmx := session.ptmx
-	session.mu.Unlock()
+	ptmx := session.localPTY()
 
 	if ptmx == nil {
 		t.Fatal("PTY file is nil")
@@ -1056,7 +1052,7 @@ func TestManager_HandleWebSocket_ResizeMessage(t *testing.T) {
 	// The PTY must actually carry the new size.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		ws, err := pty.GetsizeFull(sess.ptmx)
+		ws, err := pty.GetsizeFull(sess.localPTY())
 		if err == nil && ws.Cols == 120 && ws.Rows == 40 {
 			break
 		}
@@ -1244,7 +1240,7 @@ func TestManager_HandleWebSocket_InvalidMessage(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		ws, err := pty.GetsizeFull(sess.ptmx)
+		ws, err := pty.GetsizeFull(sess.localPTY())
 		if err == nil && ws.Cols == 90 && ws.Rows == 30 {
 			break
 		}

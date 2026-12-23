@@ -153,7 +153,7 @@ func TestServeTasks_PostEventTask(t *testing.T) {
 		"agent_id":     "coder",
 		"prompt":       "Review it",
 		"trigger_mode": "event",
-		"event_types":  "opened,commented",
+		"event_types":  "issue.opened,pr.opened",
 		// Deliberately no cron_expr.
 	})
 	req = withProjectCookie(req, env.ProjectDir)
@@ -165,7 +165,7 @@ func TestServeTasks_PostEventTask(t *testing.T) {
 	task, _ := result["task"].(map[string]any)
 	require.NotNil(t, task)
 	assert.Equal(t, "event", task["triggerMode"])
-	assert.Equal(t, "opened,commented", task["eventTypes"])
+	assert.Equal(t, "issue.opened,pr.opened", task["eventTypes"])
 	// An event task has no repository field: it always watches the project's
 	// binding, so a client-supplied scope must not be echoed back.
 	assert.NotContains(t, task, "eventRepo")
@@ -223,7 +223,7 @@ func TestServeTasks_PostEventTaskRejectsUnknownEventType(t *testing.T) {
 		"agent_id":     "coder",
 		"prompt":       "x",
 		"trigger_mode": "event",
-		"event_types":  "opened,not_a_real_event",
+		"event_types":  "issue.opened,not_a_real_event",
 	})
 	req = withProjectCookie(req, env.ProjectDir)
 	w := callHandler(plugtasks.ServeTasks, req)
@@ -606,7 +606,7 @@ func TestServeTaskByID_Executions(t *testing.T) {
 		Prompt:      "Test",
 		RepeatMode:  "unlimited",
 	}
-	_ = s.AddTask(task)
+	require.NoError(t, s.AddTask(task))
 
 	// Create a scheduled session + messages + task_execution
 	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Exec Task", "coder", "", "default", "scheduled")
@@ -1463,7 +1463,7 @@ func TestServeTaskByID_EventToCronWithoutCronRejected(t *testing.T) {
 		Prompt:      "Test",
 		RepeatMode:  "unlimited",
 		TriggerMode: "event",
-		EventTypes:  "opened",
+		EventTypes:  "issue.opened,pr.opened",
 	}
 	if err := s.AddTask(task); err != nil {
 		t.Fatalf("AddTask: %v", err)

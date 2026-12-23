@@ -48,8 +48,11 @@ func TestPluginFrontendContract(t *testing.T) {
 			"web/src/plugins/%s declares id %q; the directory name must equal the id",
 			fp.dir, fp.id)
 
+		// A plugin with a config section but no Enabled func has settings fields
+		// only (workflow today) — there is no master switch for the frontend to
+		// mirror. Section + Enabled together are what makes it a switch.
 		want := ""
-		if p.Section != "" {
+		if p.Section != "" && p.Enabled != nil {
 			want = p.Section + ".enabled"
 		}
 		assert.Equalf(t, want, fp.feature,

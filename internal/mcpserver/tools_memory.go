@@ -15,15 +15,15 @@ import (
 
 // 自我提升记忆：读写用户的长期记忆（偏好、项目固定事实、环境情况）。
 //
-// 这两条工具让**任何**走内置 MCP 的智能体（内置智能体、外部 CLI）都能在对话
+// 这两条工具让**任何**走内置 MCP 的专家（内置专家、外部 CLI）都能在对话
 // 里直接记下「以后都这么做」，而不是只靠夜间整理那一趟。写入与夜间整理共用
 // 同一套存储规则：同主题替换、每个作用域有上限、敏感内容丢弃、必须带来源。
 //
 // 两个刻意的限制：
 //   - 作用域只能是当前项目（不暴露 global 参数）：让模型挑 global，等于一次
 //     对话能改写所有项目的提示词。要升为全局由用户在面板里点。
-//   - 写入不弹确认框（用户的要求）：写错的能在「自我提升 → 记忆」里删掉，删除
-//     进回收站、保留期内可恢复。
+//   - 写入/删除需要用户确认（confirm 规则拦截，弹确认卡）：写错的能在
+//     「自我提升 → 记忆」里删掉，删除进回收站、保留期内可恢复。
 //
 // 归档（删除）走 DELETE /api/self-improve/memory/{id}?deleted_by=ai，面板上会
 // 标成「AI 删除的」，与用户自己删的区分开。
@@ -186,7 +186,7 @@ func addMemory(ctx context.Context, gw *Gateway, args MemoryWriteArgs) (MemoryWr
 			n, model.MaxMemoryContentRunes)
 	}
 	quote := strings.TrimSpace(args.Quote)
-	// 内置智能体调用时会把当前对话 id 放进 context（见 callerctx.go）；外部 CLI
+	// 内置专家调用时会把当前对话 id 放进 context（见 callerctx.go）；外部 CLI
 	// 不带它，那就必须由模型自己给出用户原话作为出处。
 	caller := callerFromContext(ctx)
 	if caller.sessionID == "" && quote == "" {
@@ -195,7 +195,7 @@ func addMemory(ctx context.Context, gw *Gateway, args MemoryWriteArgs) (MemoryWr
 	}
 
 	body := map[string]any{
-		"scope":   "project",
+		"scope":   skillScopeProject,
 		"subject": subject,
 		"content": content,
 	}

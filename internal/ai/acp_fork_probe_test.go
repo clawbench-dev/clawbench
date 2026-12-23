@@ -307,7 +307,7 @@ func TestForkSessionProbePersistsAcrossRestart(t *testing.T) {
 	t.Cleanup(func() { SetRegistryDB(origDB) })
 	SetRegistryDB(db)
 
-	_, err := db.Exec("INSERT INTO agents (id, transport) VALUES ('fork-persist', 'acp-stdio')")
+	_, err := db.Exec("INSERT INTO harnesses (id) VALUES ('fork-persist')")
 	require.NoError(t, err)
 
 	reg := resetGlobalRegistryForTest(t)
@@ -316,7 +316,7 @@ func TestForkSessionProbePersistsAcrossRestart(t *testing.T) {
 	require.Eventually(t, func() bool {
 		var probed, confirmed bool
 		if err := db.QueryRow(
-			"SELECT acp_fork_session_probed, acp_fork_session_confirmed FROM agents WHERE id = 'fork-persist'").
+			"SELECT acp_fork_session_probed, acp_fork_session_confirmed FROM harnesses WHERE id = 'fork-persist'").
 			Scan(&probed, &confirmed); err != nil {
 			return false
 		}

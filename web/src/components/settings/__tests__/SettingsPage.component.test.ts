@@ -125,7 +125,7 @@ const SettingsIndexStub = defineComponent({
 const SettingsCategoryStub = defineComponent({
   name: 'SettingsCategory',
   props: { categoryId: { default: '' } },
-  emits: ['navigate', 'back', 'deleted', 'restart-needed', 'restart-requested'],
+  emits: ['navigate', 'back', 'deleted', 'dismiss', 'restart-needed', 'restart-requested'],
   setup() { return {} },
   template: `<div class="settings-category-stub" :data-cat="String(categoryId || '')" @click="$emit('navigate', 'agents:abc')" />`,
 })
@@ -201,6 +201,15 @@ describe('SettingsPage — mount', () => {
   it('renders SettingsCategory when navStack has entries', () => {
     const wrapper = mountPage({}, { navStack: ['general'], currentCategory: 'general' })
     expect(wrapper.find('.settings-category-stub').exists()).toBe(true)
+  })
+
+  it('pops the current level when a detail drawer is dismissed', async () => {
+    const wrapper = mountPage({}, { navStack: ['agents', 'agents:abc'], currentCategory: 'agents:abc' })
+    const category = wrapper.findComponent(SettingsCategoryStub)
+    category.vm.$emit('dismiss')
+    await flushPromises()
+    expect(popNav).toHaveBeenCalledTimes(1)
+    expect(mockNavStack.value).toEqual(['agents'])
   })
 })
 
@@ -354,7 +363,7 @@ describe('SettingsPage — active toggle and back gesture', () => {
 describe('SettingsPage — deep link from theme picker (more appearance options)', () => {
   it('opens a detail deep link together with its parent list', async () => {
     // Agent drawer gear → agent detail. The detail page is a child of the
-    // agents list, so the trail must read 设置 › 智能体 › <名称> — pushing the
+    // agents list, so the trail must read 设置 › 专家 › <名称> — pushing the
     // detail alone dropped the intermediate level entirely.
     const wrapper = mountPage({}, { pendingCategory: 'agents:abc' })
     await flushPromises()
@@ -517,8 +526,8 @@ describe('SettingsPage — breadcrumbs', () => {
   })
 
   it('falls back to a distinct detail label when the agent is not found', () => {
-    // The parent crumb already says 智能体; repeating it here read
-    // 设置 › 智能体 › 智能体. Same rule as project:<id> → 项目详情.
+    // The parent crumb already says 专家; repeating it here read
+    // 设置 › 专家 › 专家. Same rule as project:<id> → 项目详情.
     mockGetAgent.mockReturnValueOnce(null)
     const wrapper = mountPage({}, { navStack: ['agents', 'agents:unknown'], currentCategory: 'agents:unknown' })
     const crumbs = wrapper.findAll('.crumb')

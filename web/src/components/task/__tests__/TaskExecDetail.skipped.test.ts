@@ -33,6 +33,7 @@ vi.mock('@/composables/useSessionIdentity.ts', () => ({
   useSessionIdentity: () => ({ continueFromExecution: vi.fn() }),
 }))
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({ openFilePath: vi.fn(), verifyFilePaths: vi.fn(), readLineTargetFromEl: () => ({}) }),
 }))
 vi.mock('@/composables/useCodeLinkPreview.ts', () => ({

@@ -7,7 +7,7 @@
          activation, so switching preserves scroll positions and only the
          visible pane ever covers the body area. -->
     <div class="stats-tab-bar">
-      <BarChart3 :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><BarChart3 :size="16" /></span>
       <!-- Horizontally scrollable strip. The three labels keep their natural
            width; a narrow panel scrolls them sideways instead of letting the
            row overflow its box (which painted the last tab on top of the
@@ -315,13 +315,22 @@ function onRefresh() {
      stay on one line. */
   flex: 0 0 auto;
   white-space: nowrap;
+  /* A tab is a tab, not the whole strip: it leaves a little air above it and
+     only rounds its top corners, so it reads as sitting in the bar instead of
+     filling it edge to edge. `align-items: stretch` on the strip keeps the
+     bottom flush with the accent line below. */
+  margin-top: var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 .stats-tab > :deep(svg) {
   flex-shrink: 0;
 }
 @media (hover: hover) {
   .stats-tab:hover {
-    background: var(--bg-tertiary);
+    /* Half the active tint (8%): a hover one step ABOVE the resting surface
+       but clearly BELOW the selected tab — --bg-tertiary measured too close
+       to the active fill in the dark themes and the two blurred together. */
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
     color: var(--text-primary);
   }
 }

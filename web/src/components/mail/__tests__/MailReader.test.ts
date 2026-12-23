@@ -19,8 +19,26 @@ vi.mock('@/composables/useMailUnread', () => ({
 
 // Handing an email to the chat goes through the shared quote bar and the shared
 // upload pipeline; both are stubbed so the test asserts WHAT was handed over.
-const composer = vi.hoisted(() => ({ openComposer: vi.fn() }))
-vi.mock('@/composables/useQuoteQuestion', () => ({ useQuoteQuestion: () => composer }))
+const composer = vi.hoisted(() => ({
+  openComposer: vi.fn(),
+  showBar: vi.fn(),
+  hideBar: vi.fn(),
+}))
+vi.mock('@/composables/useQuoteQuestion', () => ({
+  useQuoteQuestion: () => composer,
+  makeIframeQuoteShowHandler: (showBar: (...args: unknown[]) => void, source?: string) =>
+    (data: unknown, anchor: unknown) =>
+      showBar(data, { delay: 0, anchor, suppressBar: false, source }),
+}))
+const bridgeState = vi.hoisted(() => ({ opts: null as Record<string, any> | null }))
+vi.mock('@/utils/iframeSelectionQuote.ts', () => ({
+  resolveIframeWindow: async (liveIframe: () => HTMLIFrameElement | null) =>
+    liveIframe()?.contentWindow ?? null,
+  attachIframeSelectionQuoteBridge: (opts: Record<string, any>) => {
+    bridgeState.opts = opts
+    return () => {}
+  },
+}))
 const uploader = vi.hoisted(() => ({ uploadAndAttach: vi.fn(async () => {}) }))
 vi.mock('@/composables/useFileUpload', () => ({ useFileUpload: () => uploader }))
 const toastShow = vi.hoisted(() => vi.fn())
@@ -272,6 +290,40 @@ describe('MailReader', () => {
     expect(ctx.label).toBe(ctx.quote.filePath)
   })
 
+  it('tags rich-body frame quotes as mail-source and scopes hide to mail', async () => {
+    apiGet.mockResolvedValue({ message: { ...detail, bodyText: '', bodyHtml: '<p>rich body</p>' } })
+    composer.showBar.mockClear()
+    composer.hideBar.mockClear()
+    bridgeState.opts = null
+    const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
+    const wrapper = mount(MailReader, {
+      props: { messageId: 5 },
+      attachTo: document.body,
+      global: { plugins: [i18n], stubs: { Teleport: { template: '<div><slot /></div>' } } },
+    })
+    await flushPromises()
+
+    const frame = wrapper.find('iframe.mail-reader__frame')
+    expect(frame.exists()).toBe(true)
+    await frame.trigger('load')
+    await flushPromises()
+    const opts = bridgeState.opts
+    expect(opts).toBeTruthy()
+
+    opts!.show(
+      { text: 'rich selection', filePath: 'x', language: '', startLine: 0, endLine: 0 },
+      new DOMRect(0, 0, 10, 10),
+      null,
+    )
+    expect(composer.showBar).toHaveBeenCalledTimes(1)
+    expect(composer.showBar.mock.calls[0][0]).toMatchObject({ text: 'rich selection' })
+    expect(composer.showBar.mock.calls[0][1]).toMatchObject({ delay: 0, source: 'mail' })
+
+    opts!.hide()
+    expect(composer.hideBar).toHaveBeenCalledWith('mail')
+    wrapper.unmount()
+  })
+
   it('adds an attachment to the chat by re-uploading its bytes', async () => {
     apiGet.mockResolvedValue({ message: detail })
     uploader.uploadAndAttach.mockClear()
@@ -352,7 +404,7 @@ describe('MailReader', () => {
     await flushPromises()
 
     expect(toastShow).toHaveBeenCalledWith(
-      'No summary model is configured yet. Set one up in Settings.',
+      'No general helper model is configured yet. Set one up in Settings.',
       { type: 'error', icon: 'warning' },
     )
     // Nothing was rendered: the body stays the original.

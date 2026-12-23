@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/cardreq"
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/summarize"
 	"clawbench/internal/ws"
@@ -124,6 +125,10 @@ type TurnResult struct {
 	CancelReason string
 	Err          string
 	Empty        bool
+	// Asked is true when the turn emitted a question card and is therefore
+	// waiting for the user's answer. The workflow engine maps it to
+	// waiting_input; a normal completion leaves it false.
+	Asked bool
 
 	// ReceivedTerminal is true when the backend sent a terminal event
 	// (done/error). False means the event channel closed without one — the
@@ -171,6 +176,11 @@ type activeTurn struct {
 	runResult  RunResult
 	spec       TurnSpec
 	earlyFails TurnResult
+	// turnID is the id RegisterSessionTurnCancel handed out for this turn.
+	// Cards opened while it ran were stamped with this id's owner token, and
+	// finalize closes exactly those (see cancelTurnCards). Captured at start
+	// because runTurnStart unregisters the turn before finalize runs.
+	turnID uint64
 }
 
 // started reports whether the turn got as far as running the event loop. A turn
@@ -279,13 +289,21 @@ func runTurnStart(spec TurnSpec) *activeTurn {
 	// Per-turn context: lets "interrupt and send" stop just THIS turn while the
 	// caller's context stays alive for the next queued message.
 	turnCtx, turnCancel := context.WithCancel(spec.Ctx)
-	RegisterSessionTurnCancel(spec.SessionID, turnCancel)
+	turnID := RegisterSessionTurnCancel(spec.SessionID, turnCancel)
 
 	// NOTE: turnCancel is deliberately NOT deferred here. The outcome
 	// classification reads turnCtx.Err() to tell a user cancel from a normal
 	// finish, so cancelling before that read would misreport every turn as
 	// cancelled. Callers release it via activeTurn.release().
-	at := &activeTurn{turnCtx: turnCtx, turnCancel: turnCancel, spec: spec}
+	//
+	// turnID is kept on the activeTurn because the cards this turn opens carry
+	// it as their owner, and finalize needs it after the turn is unregistered.
+	at := &activeTurn{
+		turnCtx:    turnCtx,
+		turnCancel: turnCancel,
+		spec:       spec,
+		turnID:     turnID,
+	}
 
 	agentID := ResolveAgentID(spec.SessionID, spec.AgentID)
 
@@ -415,14 +433,19 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 		finalizeCh = nil
 	}
 	at.runResult = at.executor.Finalize(at.runResult, finalizeCh)
+	// The turn is over on this session, and this is the one place where that
+	// becomes true for every runTurn caller (interactive, group member,
+	// scheduler, queue/push, selftest, voice). Close the cards IT opened — see
+	// cancelTurnCards.
+	cancelTurnCards(at.turnID)
 	emitDrainEvent(at.spec.effectiveTimelineSessionID(), ai.StreamEvent{Type: contentKeyMetadata, Meta: at.runResult.Metadata})
 	// Hand the client the row's FINAL content before the terminal event.
 	//
 	// Until this existed, a client that watched a turn to the end kept its own
 	// live copy and had to reconcile it against the DB snapshot afterwards.
-	// The two copies are NOT the same shape: Finalize converts
-	// <clawbench-ask-question> spans into tool blocks and trims text, while the
-	// live copy still carries the raw span. The reconciliation compared text to
+	// The two copies are NOT the same shape: Finalize turns each ```cb-card
+	// fence into a `card` block and trims the surrounding text, while the live
+	// copy still carries the raw fence. The reconciliation compared text to
 	// guess whether the snapshot described the same reply, and when it guessed
 	// "unrelated" it prepended the DB copy — the reply rendered twice
 	// ("the text before the card repeats after it"), healed only by a session
@@ -446,6 +469,7 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	result := TurnResult{
 		CancelReason:     runResult.CancelReason,
 		ReceivedTerminal: runResult.ReceivedTerminal,
+		Asked:            runResult.Asked,
 		MsgID:            at.msgID,
 	}
 	// A reason the executor recorded on purpose passes through verbatim; only a
@@ -517,6 +541,62 @@ func (s TurnSpec) effectiveTimelineSessionID() string {
 		return s.TimelineSessionID
 	}
 	return s.SessionID
+}
+
+// cancelTurnCards closes the answerable cards the given turn opened and left
+// waiting for the user, and returns how many it closed.
+//
+// Why the turn owns this: a card's producer blocks on the user (an ACP
+// permission request, a blocking elicitation, an MCP tool confirmation), and
+// several of them register with NO deadline. When the turn that opened the card
+// ends, the caller waiting on the answer is (usually) gone — the ACP Prompt RPC
+// returned, the agent gave up on the request — so the card can only linger: the
+// session list keeps its shield lit, PendingSessionIDs keeps reporting the
+// session as waiting, and the waiter goroutine stays blocked on a channel
+// nothing will write meaningfully to. Answering it later has no effect, so
+// leaving it answerable is not a kindness, it just hides that it is already
+// dead.
+//
+// Ownership, not a session window: each card is stamped at Open time with the
+// owner token of the turn running on its session (internal/cardreq's
+// SetOwnerLookup, injected at startup as CurrentTurnOwner). A turn closes only
+// its own cards. The previous attempt used "cards of this session registered
+// after my start", which two real timings broke:
+//
+//   - A parallel group runs several members' turns at once on ONE group
+//     timeline (group_orchestrator.go runParallelGroup). A sibling that
+//     registers a card after this turn began — but in its OWN turn — fell
+//     inside the window, so the first member to finish killed the other's
+//     permission card and silently dropped its tool call. In a group chat the
+//     card's owner is the GROUP turn (registered under the group id, which is
+//     also the session id the producers register on), so a member turn's
+//     own id matches nothing and siblings never touch each other.
+//   - A card that arrives AFTER its turn ended. That is the background-task
+//     timing (e2e/specs/antigravity-background.spec.ts): the agent answers
+//     end_turn, the turn finalizes, and only then does it send
+//     session/request_permission for a task still running. No turn is running
+//     at that moment, so the card has NO owner and this function never closes
+//     it — the ACP side is still waiting on its connection's inbound context,
+//     and the user must still be able to approve the background task. Such
+//     cards end the ordinary ways: answered, expired (confirm/secret 2 min),
+//     or cancelled when the connection that waits on them dies
+//     (internal/ai/acp_client.go RequestPermission's ctx branch).
+//
+// This is why the pre-existing note in acp_client.go ("deliberately leave a
+// still-waiting permission card alone") was right, and why it only looked wrong
+// while cleanup was session-shaped: with ownership, "not mine to close" and
+// "still answerable" are the same statement again.
+//
+// Call it as the turn ends, before anything else can start on the turn's
+// session; the turn id captured at runTurnStart is what identifies our cards
+// (the registration is already cleared by then, and it would be anyway for a
+// group member row, which has no runner).
+func cancelTurnCards(turnID uint64) int {
+	owner := TurnOwnerID(turnID)
+	if owner == "" {
+		return 0
+	}
+	return cardreq.Default().CancelByOwner(owner)
 }
 
 // Turn-activity counters. TEST SEAM, not application state.

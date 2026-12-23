@@ -280,13 +280,13 @@ export interface FloatingCapsuleLabels {
  *
  * The three counter words follow Android's `floating_stat_running` /
  * `floating_stat_pending` / `floating_stat_unread` (Running / Pending / Unread,
- * 执行中 / 待审批 / 未读) so both platforms label the same thing the same way.
+ * 执行中 / 等你处理 / 未读) so both platforms label the same thing the same way.
  */
 export function floatingCapsuleLabels(locale: string): FloatingCapsuleLabels {
   if (normalizeNativeLanguage(locale) === 'zh') {
     return {
       running: '执行中',
-      pending: '待审批',
+      pending: '等你处理',
       unread: '未读',
       idle: '空闲',
       openMain: '打开主界面',
@@ -347,6 +347,10 @@ export interface ScreenshotLabels {
   copyFailed: string
   saveFailed: string
   pinFailed: string
+  /** Toast shown after the eyedropper's colour value is copied. */
+  colorCopied: string
+  /** One-line key hint under the eyedropper's value. */
+  colorHint: string
   nothingSelected: string
   permissionTitle: string
   permissionMac: string
@@ -384,6 +388,8 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
       copyFailed: '复制失败',
       saveFailed: '保存失败',
       pinFailed: '贴图失败',
+      colorCopied: '已复制颜色',
+      colorHint: 'Shift 切换格式 · C 复制',
       nothingSelected: '请先框选区域',
       permissionTitle: '无法截屏',
       permissionMac: 'ClawBench 需要「屏幕录制」权限才能截屏。请在 系统设置 → 隐私与安全性 → 屏幕录制 中勾选 ClawBench，然后重试。',
@@ -418,6 +424,8 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
     copyFailed: 'Could not copy',
     saveFailed: 'Could not save',
     pinFailed: 'Could not pin',
+    colorCopied: 'Colour copied',
+    colorHint: 'Shift: format · C: copy',
     nothingSelected: 'Select an area first',
     permissionTitle: 'Cannot capture the screen',
     permissionMac: 'ClawBench needs Screen Recording permission to take screenshots. Enable ClawBench under System Settings → Privacy & Security → Screen Recording, then try again.',
@@ -431,5 +439,85 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
     hotkeyTakenTitle: 'Shortcut unavailable',
     hotkeyTakenMessage: 'Another program already uses this combination. Choose another.',
     hotkeyInvalid: 'This shortcut cannot be used. Choose another.',
+  }
+}
+
+/**
+ * Labels for the cross-application dictation pill.
+ *
+ * The pill is a standalone document rendered outside the web page (and over
+ * another application's window), so its strings come from here like the
+ * annotation overlay's toolbar does.
+ */
+export interface CrossAppVoiceLabels {
+  /** Recording in progress. */
+  recording: string
+  /** Recognition running after the user stopped the take. */
+  transcribing: string
+  /** Hint under the status while recording. */
+  stopHint: string
+}
+
+export function crossAppVoiceLabels(locale: string): CrossAppVoiceLabels {
+  if (normalizeNativeLanguage(locale) === 'zh') {
+    return {
+      recording: '正在听写',
+      transcribing: '识别中…',
+      stopHint: '再按一次结束',
+    }
+  }
+  return {
+    recording: 'Dictating',
+    transcribing: 'Transcribing…',
+    stopHint: 'Press again to finish',
+  }
+}
+
+/** Labels for the LAN scan (`lanScan.ts`). */
+export interface LanScanLabels {
+  noInterface: string
+  /** `{cidr}` is the subnet the caller passed. */
+  invalidSubnet: string
+  /** `{cidr}` is the subnet the caller passed. */
+  foreignSubnet: string
+  busy: string
+}
+
+export function lanScanLabels(locale: string): LanScanLabels {
+  if (normalizeNativeLanguage(locale) === 'zh') {
+    return {
+      noInterface: '这台设备上没有可扫描的网卡',
+      invalidSubnet: '网段格式不对（要写成 192.168.1.0/24 这样）：{cidr}',
+      foreignSubnet: '网段 {cidr} 不是这台设备的网卡网段',
+      busy: '已有局域网扫描正在进行，请稍后再试',
+    }
+  }
+  return {
+    noInterface: 'No scannable network interface on this device',
+    invalidSubnet: 'Invalid subnet (expected something like 192.168.1.0/24): {cidr}',
+    foreignSubnet: 'Subnet {cidr} is not one of this device\'s interface subnets',
+    busy: 'A LAN scan is already running, try again later',
+  }
+}
+
+/** Labels for the connection-manager device channel (`deviceChannel.ts`). */
+export interface DeviceChannelLabels {
+  pairRejected: string
+  pairRateLimited: string
+  pairServerError: string
+}
+
+export function deviceChannelLabels(locale: string): DeviceChannelLabels {
+  if (normalizeNativeLanguage(locale) === 'zh') {
+    return {
+      pairRejected: '配对码无效或已过期',
+      pairRateLimited: '配对尝试过于频繁，请稍后再试',
+      pairServerError: '服务端暂时无法处理配对，请稍后再试',
+    }
+  }
+  return {
+    pairRejected: 'The pairing code is invalid or has expired',
+    pairRateLimited: 'Too many pairing attempts; try again later',
+    pairServerError: 'The server could not process the pairing right now; try again later',
   }
 }

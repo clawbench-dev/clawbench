@@ -8,6 +8,8 @@ import (
 
 	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
+	"clawbench/internal/cardkit"
+	"clawbench/internal/plugin/workflow"
 	"clawbench/internal/skill"
 )
 
@@ -33,13 +35,18 @@ type appDetail struct {
 
 	Capabilities []string      `json:"capabilities,omitempty"`
 	MCP          []appMCPEntry `json:"mcp,omitempty"`
-	// Agents 是这个应用自带的智能体。详情页要展示它们，用户才知道装完应用
-	// 会多出哪些专家；实际智能体仍然在 agents 表里，这里只是摘要。
+	// Agents 是这个应用自带的专家。详情页要展示它们，用户才知道装完应用
+	// 会多出哪些专家；实际专家仍然在 agents 表里，这里只是摘要。
 	Agents []appagents.Summary `json:"agents,omitempty"`
-	// AgentTools 是这些智能体请求的工具权限并集（fs.read / fs.write / exec）。
+	// Workflows 是这个应用自带的工作流摘要（只读，装完出现在流程列表里）。
+	Workflows []workflow.AppWorkflowSummary `json:"workflows,omitempty"`
+	// AgentTools 是这些专家请求的工具权限并集（fs.read / fs.write / exec）。
 	AgentTools []string `json:"agentTools,omitempty"`
 	// Cards 是这个应用声明的全部聊天卡片。一个应用可以有多张。
 	Cards []appCardEntry `json:"cards,omitempty"`
+	// ToolRenderers 是这个应用给自己 MCP 工具声明的渲染。卡片与工具渲染是
+	// 清单里分开的两段，详情页也是分开的两节列出。
+	ToolRenderers []appToolRendererEntry `json:"toolRenderers,omitempty"`
 	// Skills 是这个应用目录下 skills/ 里被平台扫到的技能。
 	//
 	// 清单里**没有**这个字段：技能是放进去就被扫到的数据
@@ -80,6 +87,24 @@ type appDetail struct {
 type appCardEntry struct {
 	apphost.Card
 	Version string `json:"version,omitempty"`
+	// Example 是模型该写的 card 块（一个 `cb-card` 围栏 + JSON），由
+	// cardkit.FormatExample 生成。详情页照它展示，作者照抄就不会写错格式——
+	// 手写示例正是上一版把标签写法教给所有人的原因。
+	Example string `json:"example,omitempty"`
+}
+
+// appToolRendererEntry 是详情页里的一条工具渲染，就是清单里声明的那四个
+// 字段。
+//
+// 这里**不去补缺省值**（`entry` 空着就是 `tool.js`、`presentation` 空着就是
+// `expand`）：详情页要给用户看的是作者在 manifest.json 里写的东西。通配展开
+// 成 `tool:<server>/*` 的归一在 `/api/apps/_renderers` 那一侧做，那是聊天渲染
+// 要用的形态，不是作者写的那份。
+type appToolRendererEntry struct {
+	Server       string   `json:"server"`
+	Tools        []string `json:"tools,omitempty"`
+	Entry        string   `json:"entry,omitempty"`
+	Presentation string   `json:"presentation,omitempty"`
 }
 
 // ServeAppDetail 返回单个应用的完整信息：GET /api/apps/<id>/detail。
@@ -129,6 +154,7 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 		Hidden:           m.Hidden,
 		Capabilities:     m.Capabilities,
 		Agents:           appagents.SummariesFor(m),
+		Workflows:        workflow.SummariesFor(m),
 		AgentTools:       appAgentTools(m),
 		Skills:           appSkillsOf(dir),
 		Command:          m.Command,
@@ -142,8 +168,13 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 	for _, s := range m.MCP {
 		d.MCP = append(d.MCP, appMCPEntry{Name: s.Name, Transport: s.Transport})
 	}
-	for _, c := range m.Cards {
+	// 示例由 cardkit 生成（唯一生成器）：TS 再写一份就会和解析器漂移。
+	specs := m.CardSpecs()
+	for i, c := range m.Cards {
 		entry := appCardEntry{Card: c}
+		if i < len(specs) {
+			entry.Example = cardkit.FormatExample(specs[i])
+		}
 		// 卡片模块的版本就是文件的修改时间；读不到就不带版本，前端仍能加载。
 		entryFile := c.Entry
 		if entryFile == "" {
@@ -153,6 +184,15 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 			entry.Version = strconv.FormatInt(info.ModTime().UnixNano(), 10)
 		}
 		d.Cards = append(d.Cards, entry)
+	}
+	// 工具渲染按清单原样带出：详情页要列"这个应用画哪些工具"，字段一个不少。
+	for _, tr := range m.ToolRenderers {
+		d.ToolRenderers = append(d.ToolRenderers, appToolRendererEntry{
+			Server:       tr.Server,
+			Tools:        tr.Tools,
+			Entry:        tr.Entry,
+			Presentation: tr.Presentation,
+		})
 	}
 	// 只有带后台的应用才会写 app.log（见 apphost.buildCommand）。
 	if m.Kind == apphost.KindHosted {

@@ -1,6 +1,6 @@
 <template>
   <div class="file-header-bar">
-    <FileText :size="14" class="panel-header-icon" />
+    <span class="panel-header-icon" aria-hidden="true"><FileText :size="16" /></span>
     <!-- Navigation cluster at the top-left: view back/forward plus in-file jump
          history. Same control set on every layout, touch included — there is no
          separate floating bar for narrow screens. -->

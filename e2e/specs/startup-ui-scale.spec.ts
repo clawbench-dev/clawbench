@@ -1,5 +1,6 @@
 import { test, expect } from '../fixtures'
 import type { Page } from '@playwright/test'
+import { projectApiFetch } from '../helpers/auth'
 
 /**
  * Startup UI-scale suggestion.
@@ -157,28 +158,46 @@ test.describe('Startup UI scale suggestion', () => {
   })
 
   test('waits for the first-run welcome panel instead of stacking on it', async ({ page }) => {
-    // The auth fixture dismisses the welcome panel for every test; re-enable it
-    // here. Init scripts run in registration order, so this one lands after the
-    // fixture's and wins.
-    await page.addInitScript(() => {
-      localStorage.removeItem('clawbench_welcome_dismissed')
+    // The welcome panel is dismissed on the SERVER (`welcome_dismissed`), so a
+    // fresh browser context (which every test gets) would otherwise not see it.
+    // Re-open it by resetting that flag, then restore it afterwards so the
+    // specs that run after this one in the same serial job stay undisturbed.
+    await projectApiFetch('/api/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ welcome_dismissed: false }),
     })
-    await reloadWithShortEdge(page, 2160)
+    try {
+      // The auth fixture still writes the legacy per-browser flag; drop it too
+      // (it is honoured as a migration fallback by the panel).
+      await page.addInitScript(() => {
+        localStorage.removeItem('clawbench_welcome_dismissed')
+      })
+      await reloadWithShortEdge(page, 2160)
 
-    // The welcome panel owns the screen first, and the scale prompt must NOT be
-    // behind/over it — two full-screen modals at once is the bug being avoided.
-    const welcome = page.locator('.welcome-overlay')
-    await expect(welcome).toBeVisible({ timeout: 20000 })
-    await expect(page.locator('.dlg-overlay')).toBeHidden()
+      // The welcome panel owns the screen first, and the scale prompt must NOT be
+      // behind/over it — two full-screen modals at once is the bug being avoided.
+      const welcome = page.locator('.welcome-overlay')
+      await expect(welcome).toBeVisible({ timeout: 20000 })
+      await expect(page.locator('.dlg-overlay')).toBeHidden()
 
-    // The panel is a two-step wizard (agents, then features), so closing it
-    // takes both steps: "Next" only advances to step 2.
-    await page.locator('.welcome-footer .btn-ok').click()
-    await expect(page.locator('.welcome-footer .btn-back')).toBeVisible()
-    await page.locator('.welcome-footer .btn-ok').click()
-    await expect(welcome).toBeHidden()
+      // The panel is a two-step wizard (agents, then features), so closing it
+      // takes both steps: "Next" only advances to step 2.
+      await page.locator('.welcome-footer .btn-ok').click()
+      await expect(page.locator('.welcome-footer .btn-back')).toBeVisible()
+      await page.locator('.welcome-footer .btn-ok').click()
+      await expect(welcome).toBeHidden()
 
-    // Closing it releases the deferred offer.
-    await expect(page.locator('.dlg-overlay')).toBeVisible({ timeout: 10000 })
+      // Closing it releases the deferred offer.
+      await expect(page.locator('.dlg-overlay')).toBeVisible({ timeout: 10000 })
+    } finally {
+      // Finishing the wizard wrote the dismissal on the server; put it back to
+      // "not dismissed" only if this test left it set, as the fixture expects.
+      await projectApiFetch('/api/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ welcome_dismissed: true }),
+      })
+    }
   })
 })

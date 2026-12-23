@@ -154,7 +154,6 @@
                 :session-id="props.sessionId"
                 :expanded-tools="props.expandedTools"
                 :block-tasks="props.blockTasks"
-                :block-ask-questions="props.blockAskQuestions"
                 :streaming="props.streaming"
                 :started-at="props.startedAt"
                 :cancelled="props.cancelled"
@@ -230,7 +229,6 @@
               :session-id="props.sessionId"
               :expanded-tools="props.expandedTools"
               :block-tasks="props.blockTasks"
-              :block-ask-questions="props.blockAskQuestions"
               :streaming="props.streaming"
               :started-at="props.startedAt"
               :cancelled="props.cancelled"
@@ -303,41 +301,82 @@
           ></div>
         </div>
       </div>
-      <!-- Card block: a tag the model wrote, rendered by the app that declared it. -->
-      <CardHost v-else-if="block.type === 'card'" :block="block" :session-id="sessionId" :read-only="readOnly" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" />
+      <!-- Card block: a card the model wrote as a `cb-card` fence, rendered by
+           the app that declared it — or by the platform's own built-in card.
+           Either the inline host (title bar + body) or, when the declaration
+           asks for `expand`, one pill whose body opens in the detail drawer —
+           the same two shapes a tool call has. -->
+      <template v-else-if="block.type === 'card'">
+        <!-- `dialog` presentation: the card pops in its session's overlay while it
+             is open, so the stream draws nothing; once it is settled / expired /
+             cancelled it leaves one line here (a pill that opens the record). -->
+        <template v-if="isDialogCard(block)">
+          <div v-if="isCardClosed(block)" class="chat-tool-call chat-run-head" :data-category="getToolIcon(block.name).category" :data-card-tag="block.name" :data-session-id="sessionId" @click.stop="openCardDetail(block, bi)">
+            <component :is="cardPillIcon(block)" :size="12" class="tool-icon" />
+            <span class="tool-name">{{ cardPillTitle(block) }}</span>
+            <span v-if="cardOutcomeText(block)" class="tool-summary">{{ cardOutcomeText(block) }}</span>
+            <CheckCircle2 :size="14" color="#22c55e" class="tool-check" />
+          </div>
+        </template>
+        <div v-else-if="isExpandCard(block)" class="chat-tool-call chat-run-head" :data-category="getToolIcon(block.name).category" :data-card-tag="block.name" :data-session-id="sessionId" @click.stop="openCardDetail(block, bi)">
+          <component :is="cardPillIcon(block)" :size="12" class="tool-icon" />
+          <span class="tool-name">{{ cardPillTitle(block) }}</span>
+          <span v-if="cardPillSummary(block)" class="tool-summary">{{ cardPillSummary(block) }}</span>
+          <CheckCircle2 :size="14" color="#22c55e" class="tool-check" />
+        </div>
+        <CardHost v-else :block="block" :session-id="sessionId" :read-only="readOnly" :task-entry="cardTaskEntry(bi)" :get-agent-backend="getAgentBackend" :get-agent-name="getAgentName" :get-agent-avatar="getAgentAvatar" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" />
+      </template>
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
-        <!-- Ask card absorbed into the merged card rendered at the anchor block -->
-        <template v-if="isSuppressedAskCard(bi)"></template>
-        <!-- AskUserQuestion / PermissionApproval: unified interactive card
-             (status strip + body in one box). A permission request that has
-             already been answered (approved or denied) drops to the normal pill
-             below — it needs no buttons and should read like any other tool
-             call. -->
-        <div v-else-if="shouldAutoExpand(block) && isUnifiedCardTool(block.name) && !isPermissionResolved(block)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
+        <!-- Workflow 「需确认」: the engine parks a node on this tool call; the
+             answer goes back through the run API, not as a chat message. -->
+        <WorkflowConfirmCard
+          v-if="isWorkflowConfirmTool(block.name)"
+          class="chat-workflow-confirm"
+          :input="block.input"
+          :output="block.output"
+          :read-only="readOnly"
+          @submitted="$emit('workflow-confirm-submitted', $event)"
+        />
+        <!-- Inline-declared tools: unified interactive card (status strip + body
+             in one box). An app's `toolRenderers[]` entry that asked for
+             `inline` draws its body with its own module; the platform has no
+             built-in inline tool declaration of its own any more (both the
+             question card and the confirmation card are `card` blocks).
+
+             `inline` is the DECLARATION's presentation, not a name list: the
+             single resolution entry in utils/renderers.ts is the only place
+             that says how a tool appears (design: 「呈现方式」「解析与优先级」). -->
+        <div v-else-if="isInlinePresentationTool(block.name)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick">
           <div class="chat-card-strip" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
             <component :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
-            <span class="tool-name">{{ unifiedCardTitle(block.name, block.input, block.display_name) }}</span>
+            <span class="tool-name">{{ toolDisplayName(block.name, block.input, block.display_name) }}</span>
+            <!-- 来源可见（设计：界面第 2 条）：应用声明的渲染标明出处，内置的不加。 -->
+            <span v-if="appToolRender(block)" class="tool-render-source-badge">{{ t('chat.cards.fromApp', { app: appToolRender(block)!.app }) }}</span>
             <span v-if="cardSummary(block)" class="tool-summary">{{ cardSummary(block) }}</span>
-            <!-- Pending spinner: only meaningful when the tool is actually answerable.
-                 Malformed AskUserQuestion input (no valid questions) can never be answered,
-                 so it renders as a done card with an invalid-format notice instead. -->
-            <LoadingIndicator v-if="askCardPending(bi, block)" class="tool-spinner" size="sm" inline />
+            <!-- Pending spinner -->
+            <LoadingIndicator v-if="!block.done" class="tool-spinner" size="sm" inline />
             <!-- Done with error: red X -->
             <XCircle v-else-if="block.status === 'error'" :size="14" color="#ef4444" class="tool-error-icon" />
             <!-- Done (success or unknown): green check -->
             <CheckCircle2 v-else :size="14" color="#22c55e" class="tool-check" />
           </div>
           <div class="chat-card-body">
-            <!-- Merged card: one body holding every question in the message. Only
-                 the anchor hosts it — a malformed/slim ask block keeps its own body
-                 (invalid-format notice / lazy input) instead of duplicating it. -->
-            <div v-if="isMergedAskAnchor(bi)" v-html="formatToolInput({ questions: mergedAskQuestions }, 'AskUserQuestion', { askKey: mergedAskKey(bi) })"></div>
-            <div v-else v-html="formatToolInput(block.input, block.name, { done: block.done, status: block.status, output: block.output, askKey: askKeyForBlock(bi, block) })"></div>
+            <!-- App modules mount through the one host. Read-only share pages
+                 keep the string fallback (they mount no modules). -->
+            <ToolRenderHost
+              v-if="!readOnly && toolBodyRender(block)"
+              :key="toolBodyRender(block)!.binding"
+              :render="toolBodyRender(block)!"
+              :item="toolRenderItem(block)"
+              :fallback-html="inlineToolFallbackHtml(block)"
+              @open-app="$emit('open-app', $event)"
+            />
+            <div v-else v-html="inlineToolFallbackHtml(block)"></div>
           </div>
         </div>
         <template v-else>
-          <div :ref="(el) => setSubagentPillRef(subagentGroupKey(bi, block), el)" class="chat-tool-call chat-run-head" :class="{ done: block.done, 'chat-tool-call-group': hasSubagentGroup(block), 'chat-tool-call-group-open': hasSubagentGroup(block) && isSubagentGroupOpen(bi, block) }" :data-category="getToolIcon(block.name).category" :data-permission-result="permissionResult(block) || undefined" :style="memberPillStyle(block)" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
+          <div :ref="(el) => setSubagentPillRef(subagentGroupKey(bi, block), el)" class="chat-tool-call chat-run-head" :class="{ done: block.done, 'chat-tool-call-group': hasSubagentGroup(block), 'chat-tool-call-group-open': hasSubagentGroup(block) && isSubagentGroupOpen(bi, block) }" :data-category="getToolIcon(block.name).category" :style="memberPillStyle(block)" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
             <!-- A team member's card wears the team glyph, exactly like the
                  member fallback group header below. Two paths render the same
                  member, so they must look identical: before this, the card
@@ -347,10 +386,9 @@
             <Users v-if="isAgentCardWithMembers(block)" :size="12" class="tool-icon" />
             <component v-else :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ isAgentCardWithMembers(block) ? agentPillTitle(block) : toolDisplayName(block.name, block.input, block.display_name) }}</span>
+            <!-- 来源可见：这一行的正文由某个应用的模块画，标明出处（内置的不加）。 -->
+            <span v-if="appToolRender(block)" class="tool-render-source-badge">{{ t('chat.cards.fromApp', { app: appToolRender(block)!.app }) }}</span>
             <span v-if="pillSummary(block)" class="tool-summary">{{ pillSummary(block) }}</span>
-            <!-- Answered permission: an explicit allowed / rejected badge, so the
-                 two read differently at a glance and without relying on hue. -->
-            <span v-if="permissionResultLabel(block)" class="permission-pill-result" :class="'is-' + permissionResult(block)">{{ permissionResultLabel(block) }}</span>
             <!-- Sub-agent: step count + expand/collapse toggle live IN the pill,
                  so the Agent call and its sub-agent work are one row instead of
                  two stacked bars showing the same name. -->
@@ -415,7 +453,6 @@
                 :session-id="props.sessionId"
                 :expanded-tools="props.expandedTools"
                 :block-tasks="props.blockTasks"
-                :block-ask-questions="props.blockAskQuestions"
                 :streaming="props.streaming"
                 :started-at="props.startedAt"
                 :cancelled="props.cancelled"
@@ -493,45 +530,11 @@
           {{ t('chat.contentBlocks.resetSession') }}
         </button>
       </div>
-      <!-- Task card(s) — simplified: click navigates to Tasks tab -->
-      <template v-else-if="block.type === 'text' && hasScheduledTasks(bi)">
-        <div v-if="getBlockHtml(bi, block)" v-html="getBlockHtml(bi, block)"></div>
-        <TaskChatCard
-          v-for="(sKey, sIdx) in scheduledTaskKeys(bi)"
-          :key="sIdx"
-          :task="blockTasks[sKey].task"
-          :loading="!!blockTasks[sKey].loading"
-          :deleted="!!blockTasks[sKey].deleted"
-          :get-agent-backend="getAgentBackend"
-          :get-agent-name="getAgentName"
-          :get-agent-avatar="getAgentAvatar"
-          @select="$emit('task-card-click', blockTasks[sKey].taskId)"
-        />
-      </template>
-      <!-- Ask question card (from <clawbench-ask-question> tag in text) — must come before generic text block.
-           The card renders whenever the block's own text parses into questions,
-           so it does not depend on the blockAskQuestions side table (which
-           loadHistory clears and a static-cache hit never refills). -->
-      <template v-else-if="block.type === 'text' && (textAskQuestions(bi, block).length > 0 || detectAskQuestionInText(block))">
-        <!-- Surrounding text (with ask-question tag stripped) -->
-        <div v-if="getBlockHtml(bi, block)" v-html="getBlockHtml(bi, block)"></div>
-        <template v-if="textAskQuestions(bi, block).length > 0 && !isSuppressedAskCard(bi)">
-          <div class="tool-detail chat-inline-card done" data-category="ask" data-tool-name="AskUserQuestion" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
-            <div class="chat-card-strip" @click.stop="$emit('toggle-tool', key(bi))">
-              <component :is="getToolIcon('AskUserQuestion').icon" :size="12" class="tool-icon" />
-              <span class="tool-name">{{ t('tool.askUser.name') }}</span>
-              <span class="tool-summary">{{ askQuestionSummary({ questions: textAskQuestions(bi, block) }) }}</span>
-              <CheckCircle2 :size="14" color="#f59e0b" class="tool-warn" />
-            </div>
-            <div class="chat-card-body">
-              <!-- Merged card: one body holding every question in the message. -->
-              <div v-if="isMergedAskAnchor(bi)" v-html="formatToolInput({ questions: mergedAskQuestions }, 'AskUserQuestion', { askKey: mergedAskKey(bi) })"></div>
-              <div v-else v-html="formatToolInput({ questions: textAskQuestions(bi, block) }, 'AskUserQuestion', { askKey: askKeyForTextBlock(bi) })"></div>
-            </div>
-          </div>
-        </template>
-      </template>
-
+      <!-- Task cards used to be a text branch here (a regex over the block text).
+           They are `card` blocks now, rendered by CardHost above. Old
+           `<scheduled-task id="42" />` tags left in stored messages get no
+           special treatment: they stay plain text (and the sanitizer strips the
+           unknown tag), see the plan's 「老消息：一律不管」. -->
       <!-- Text block with slash command badge (agent /command).
            USER MESSAGES ONLY: the badge means "this is what the user sent as a
            command". An assistant reply starting with "/tmp 已 100% 满…" (a
@@ -573,25 +576,27 @@
 import { ref, shallowRef, watch, onUnmounted, computed, onMounted, onUpdated, reactive, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import i18n from '@/i18n'
-import { handleToolAction, shouldAutoExpandTool, updateAskSubmitState, classifyAskQuestionsInput, restoreAskStatesInContainer, handleAskSupplementaryInput, handleAskSubmitShortcut } from '@/utils/renderToolDetail.ts'
-import { askCardKey } from '@/utils/askQuestionState.ts'
-import { detectAskQuestion } from '@/utils/streamPerf.ts'
-import { askItemsToInputMap } from '@/utils/askQuestion.ts'
-import { getToolIcon, toolDisplayName } from '@/utils/icons'
+import { handleToolAction } from '@/utils/renderToolDetail.ts'
+import { cardLiveStateOf } from '@/utils/cardLiveState'
+import { cardIconFor, getToolIcon, toolDisplayName } from '@/utils/icons'
+import { loadRenderers, renderersEpoch, renderersLoaded, resolveCardDecl, resolveToolRender } from '@/utils/renderers'
+import type { ToolRenderCtx } from '@/utils/renderModuleTypes'
 import { backgroundTaskLabels } from '@/utils/backgroundTaskLabels'
 import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
 import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import CardHost from '@/components/chat/CardHost.vue'
-import TaskChatCard from '@/components/chat/TaskChatCard.vue'
+import ToolRenderHost from '@/components/chat/ToolRenderHost.vue'
+import WorkflowConfirmCard from '@/components/workflow/WorkflowConfirmCard.vue'
+import { isWorkflowConfirmTool } from '@/components/workflow/confirmCard'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
 import LoginQRButton from '@/components/chat/LoginQRButton.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import RollingText from '@/components/common/RollingText.vue'
 import { renderMarkdownHtml, renderMermaidInElement } from '@/composables/useMarkdownRenderer.ts'
 import { store } from '@/stores/app.ts'
-import { getShareToolCall } from '@/share/shareMode'
+import { ensureToolCallDetail, getToolCallDetail, toolCallDetailKey } from '@/composables/useToolCallDetail.ts'
 import { appLog } from '@/utils/appLog'
 import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { useThinkingContent } from '@/composables/useThinkingContent.ts'
@@ -605,20 +610,15 @@ import { buildToolCallGroups, type ToolCallGroup } from '@/utils/toolCallGroups'
 import { isToolInterrupted } from '@/utils/toolStatus'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { recordSlowOp } from '@/utils/jankMonitor.ts'
-// Footer pill buttons (.fbtn) — the PermissionApproval card buttons share this
+// Footer pill buttons (.fbtn) — the ask card buttons share this
 // language, so the styles must be present wherever the chat surfaces render.
 import '@/assets/modal-footer-btn.css'
 import {
   isSevereWarning,
   getWarningText as getWarningTextUtil,
   getErrorSourceLabel,
-  askQuestionSummary as askQuestionSummaryUtil,
-  extractAskQuestions,
   blockKey,
   blockTaskKey as blockTaskKeyUtil,
-  buildTaskKeyIndex,
-  hasScheduledTasks as hasScheduledTasksUtil,
-  scheduledTaskKeys as scheduledTaskKeysUtil,
   extractSlashCommand,
   extractSkillCommand,
 } from '@/utils/contentBlocks.ts'
@@ -626,6 +626,8 @@ import {
 const TAG = 'ContentBlocks'
 
 const { t } = useI18n()
+/** The component root — the scope every DOM verification pass walks. */
+const contentRootRef = ref<HTMLElement | null>(null)
 
 /** Card summary with the background-task label applied (see toolCardSummary). */
 function cardSummary(block: any): string {
@@ -696,52 +698,57 @@ const cacheScope = computed(() =>
   `${store.state.projectRoot}\u0000${i18nGlobalLocale()}\u0000${blockWrapVersion.value}`,
 )
 
-// Auto-expand tools (AskUserQuestion, PermissionApproval) need input to render inline.
-// In slim format, input is absent from DB-loaded content — fetch from API automatically.
-const fetchedAutoExpandBlocks = new Set<string>()
-onMounted(() => {
-  for (let i = 0; i < props.blocks.length; i++) {
-    const block = props.blocks[i]
-    if (block.type === 'tool_use' && shouldAutoExpandTool(block.name || '')) {
-      const hasInput = block.input && Object.keys(block.input).length > 0
-      if (!hasInput && block.id && props.msgId) {
-        const cacheKey = `${block.id}:${props.msgId}`
-        if (fetchedAutoExpandBlocks.has(cacheKey)) continue
-        fetchedAutoExpandBlocks.add(cacheKey)
-        fetchToolCallInputForAutoExpand(block, props.msgId)
-      }
-    }
-  }
-})
-async function fetchToolCallInputForAutoExpand(block: any, msgId: string | number) {
-  // Session-share mode inlines tool input/output into the snapshot, so consult
-  // the provider before reaching for the authenticated detail endpoint.
-  const shared = getShareToolCall(msgId, block.id)
-  if (shared) {
-    if (shared.input && (!block.input || Object.keys(block.input).length === 0)) block.input = shared.input
-    if (shared.output && !block.output) block.output = shared.output
-    if (shared.status) block.status = shared.status
-    if (shared.done !== undefined) block.done = shared.done
-    return
-  }
-
-  try {
-    let url = `/api/ai/chat/tool-call?tool_id=${encodeURIComponent(block.id)}&message_id=${encodeURIComponent(msgId)}`
-    if (props.sessionId) url += `&session_id=${encodeURIComponent(props.sessionId)}`
-    const resp = await fetch(url)
-    if (!resp.ok) return
-    const data = await resp.json()
-    if (data.input) {
-      const input = typeof data.input === 'string' ? JSON.parse(data.input) : data.input
-      if (input && Object.keys(input).length > 0) {
-        block.input = input
-      }
-    }
-    if (data.output && !block.output) {
-      block.output = data.output
-    }
-  } catch { /* best effort */ }
+// Inline-presented tools: the body is drawn by the tool call's renderer (an
+// app's `toolRenderers[]` module that asked for `inline`), and the module reads the
+// call's input/output from `ctx.item`. Content blocks in the browser are slim —
+// they carry identity/status only — so the detail comes from the ONE loader
+// (useToolCallDetail), which the platform asks for at the two moments that
+// matter: when the block appears without its input, and (forced) the moment it
+// turns done.
+//
+// Why the moment matters: asking only when a component happened to mount left
+// an inline tool card showing its "no output" empty state for the rest of the
+// turn, and the detail only appeared after the next message rebuilt the list.
+const inlineWasRunning = new Set<string>()
+/** Whether this inline tool block still needs its detail record: yes when the
+ *  block carries no input, which is exactly the slim shape. */
+function needsToolDetail(block: any): boolean {
+  const input = block?.input
+  return !(input && typeof input === 'object' && Object.keys(input).length > 0)
 }
+function ensureInlineToolDetails(): void {
+  if (props.readOnly) return
+  const msgId = props.msgId
+  if (msgId === '' || msgId === undefined || msgId === null) return
+  for (const block of props.blocks) {
+    if (!block || block.type !== 'tool_use' || !block.id) continue
+    if (!isInlinePresentationTool(block.name || '')) continue
+    if (!needsToolDetail(block)) continue
+    const key = toolCallDetailKey(msgId, block.id)
+    if (!block.done) {
+      // Still running: a first load may return partial output; remember that so
+      // the completion below refreshes it instead of trusting the half copy.
+      inlineWasRunning.add(key)
+      void ensureToolCallDetail({ msgId, toolId: block.id, sessionId: props.sessionId })
+      continue
+    }
+    const stale = inlineWasRunning.delete(key)
+    void ensureToolCallDetail({ msgId, toolId: block.id, sessionId: props.sessionId, force: stale })
+  }
+}
+onMounted(() => {
+  // The card declarations say how a card appears; without them an `expand`
+  // card cannot even be recognised as one (its host is not mounted in the
+  // pill case, so nothing else would fetch the list).
+  if (!renderersLoaded()) loadRendererDecls()
+  ensureInlineToolDetails()
+})
+// Installing or removing an app changes the declarations: reload them so a card
+// that just became `expand` (or lost its module) re-renders in place.
+watch(renderersEpoch, () => {
+  loadRendererDecls()
+  ensureInlineToolDetails()
+})
 
 // Re-export utility functions with i18n context bound
 function getWarningText(block: any) { return getWarningTextUtil(block, t) }
@@ -761,93 +768,227 @@ const RESETABLE_REASONS = new Set(['empty', 'agent_no_run', 'agent_init_timeout'
 function isResetableReason(reason: string | undefined): boolean {
   return !!reason && RESETABLE_REASONS.has(reason)
 }
-function askQuestionSummary(input: any) { return askQuestionSummaryUtil(input) }
 
-function shouldAutoExpand(block: any) {
-  return shouldAutoExpandTool(block.name || '')
+// A card's declaration decides how it appears (`inline` body vs. `expand` pill)
+// and what its shell says (icon, title). That list is runtime data — installing
+// or removing an app changes it — so reading the cache is not reactive on its
+// own; this tick is bumped when the list arrives or is reloaded.
+const renderersTick = ref(0)
+function loadRendererDecls(): void {
+  void loadRenderers().then(() => {
+    renderersTick.value++
+    // The declarations decide which tools are `inline` at all: until they land
+    // an app-declared inline tool is indistinguishable from a plain pill, so
+    // the detail trigger has to run again now that it knows.
+    ensureInlineToolDetails()
+  })
 }
 
-/** True when the tool is AskUserQuestion (case-insensitive). */
-function isAskQuestion(name: string) {
-  return (name || '').toLowerCase() === 'askuserquestion'
-}
-
-/** True when this ask block is a LIVE ACP elicitation (the agent is blocked on
- *  the answer). Such a card posts its selection back instead of sending a chat
- *  message, so it must never be merged with other ask cards. */
-function isLiveElicitationAsk(block: any) {
-  return block?.type === 'tool_use' && isAskQuestion(block.name || '') && !!block?.input?.elicitationId
-}
-
-/** True when the tool is PermissionApproval (case-insensitive). */
-function isPermissionApproval(name: string) {
-  return (name || '').toLowerCase() === 'permissionapproval'
-}
-
-/**
- * Whether a PermissionApproval request has already been answered — approved,
- * auto-approved, or denied — so it can collapse into a normal tool pill and
- * fold into the compact tool run. Only a request still waiting for the user
- * keeps the standalone card with its buttons.
- *
- * `done` alone is not enough: cleanup/timeout marks a block done without a real
- * answer, and that must stay a card (it still shows its options). A real answer
- * always carries `output` ("Approved" / "Cancelled"), and auto-approve is the
- * other settled shape (no user answer will ever arrive).
- */
-function isPermissionResolved(block: any): boolean {
-  if (block?.type !== 'tool_use' || !isPermissionApproval(block.name || '')) return false
-  if (block.input?.autoApproved === true) return true
-  return !!(block.done && block.output)
+/** The card declaration in force for this block (an app's, else the platform's). */
+function cardDeclFor(block: any) {
+  void renderersTick.value
+  return resolveCardDecl(String(block?.name || ''))
 }
 
 /**
- * Whether a PermissionApproval was DENIED (the user rejected it).
- *
- * Denied requests collapse like approved ones, but they are not a tool
- * FAILURE: the command never ran because the user said no. They must be kept
- * out of the compact run's "N failed" count, or the row would claim a failure
- * that never happened.
+ * Whether this card is declared to appear as a pill whose body opens in the
+ * detail drawer. A share page mounts no modules and has no session to act
+ * against, so there the stored fallback text stays — exactly as before.
  */
-function isDeniedPermission(block: any): boolean {
-  if (block?.type !== 'tool_use' || !isPermissionApproval(block.name || '')) return false
-  return !!(block.done && block.output && block.status === 'error')
+function isExpandCard(block: any): boolean {
+  if (props.readOnly) return false
+  return cardDeclFor(block)?.presentation === 'expand'
 }
 
 /**
- * Result of an answered permission request, for the collapsed pill's badge:
- * `'approved'` (including auto-approved) or `'denied'`; `''` while it still
- * needs an answer (the card, not a pill, is shown then).
+ * Whether this card asks for the `dialog` presentation: it pops in its session's
+ * overlay while it is open (a blocking confirmation, a blocking form question),
+ * so the stream draws nothing until it is closed.
  */
-function permissionResult(block: any): 'approved' | 'denied' | '' {
-  if (!isPermissionResolved(block)) return ''
-  return isDeniedPermission(block) ? 'denied' : 'approved'
+function isDialogCard(block: any): boolean {
+  const declared = cardDeclFor(block)?.presentation
+  return (block?.presentation || declared) === 'dialog'
 }
 
-/** Localized badge text for a resolved permission, so an allowed request and a
- *  rejected one read differently even for someone who cannot use hue. */
-function permissionResultLabel(block: any): string {
-  const result = permissionResult(block)
-  if (result === 'denied') return t('tool.permission.denied')
-  if (result === 'approved') {
-    return block.input?.autoApproved === true ? t('tool.permission.autoApproved') : t('tool.permission.approved')
+/** The card's state: the block's own (filled from the settlement table on
+ *  history load) or the one pushed live by `card_update`. */
+function cardStateOf(block: any): string {
+  const live = cardLiveStateOf(String(block?.id || ''))
+  return String(live?.state || block?.state || '')
+}
+
+/** True once a dialog card has been settled / expired / cancelled. */
+function isCardClosed(block: any): boolean {
+  return cardStateOf(block) !== ''
+}
+
+/** The one line a closed dialog card leaves in the stream. */
+function cardOutcomeText(block: any): string {
+  switch (cardStateOf(block)) {
+    case 'settled': return t('chat.cards.outcomeAnswered')
+    case 'expired': return t('chat.cards.outcomeExpired')
+    case 'cancelled': return t('chat.cards.outcomeCancelled')
+    default: return ''
   }
-  return ''
 }
 
-/** Auto-expand interactive tools rendered as ONE unified inline card:
- *  header strip + body inside a single bordered box. AskUserQuestion and
- *  PermissionApproval share this visual language. */
-function isUnifiedCardTool(name: string) {
-  return isAskQuestion(name) || isPermissionApproval(name)
+function cardPillTitle(block: any): string {
+  return cardDeclFor(block)?.title || String(block?.name || '')
 }
 
-/** Card strip label. AskUserQuestion shows its own tool label; the permission
- *  card strip announces the request ("Permission Request") while the body
- *  details the requesting tool + target command/file. */
-function unifiedCardTitle(name: string, input: any, displayName?: string) {
-  if (isPermissionApproval(name)) return t('tool.permission.title')
-  return toolDisplayName(name, input, displayName)
+function cardPillIcon(block: any) {
+  return cardIconFor(cardDeclFor(block)?.icon)
+}
+
+/** The card's one line: the text every card block already carries. */
+function cardPillSummary(block: any): string {
+  return String(block?.summary || block?.text || '')
+}
+
+/**
+ * Open the drawer for a card declared `expand`. The drawer's body mounts the
+ * card module (CardHost in body-only mode) and its header draws the shell, so
+ * nothing but the block and the chat helpers it may need travels with it.
+ */
+function openCardDetail(block: any, bi: number): void {
+  emit('show-tool-detail', {
+    name: block.name,
+    summary: cardPillSummary(block),
+    display_name: cardDeclFor(block)?.title || '',
+    done: true,
+    status: '',
+    msgId: props.msgId,
+    blockIdx: absIdx(bi),
+    card: {
+      block,
+      sessionId: props.sessionId,
+      taskEntry: cardTaskEntry(bi),
+      icon: cardDeclFor(block)?.icon || '',
+      getAgentBackend: props.getAgentBackend,
+      getAgentName: props.getAgentName,
+      getAgentAvatar: props.getAgentAvatar,
+    },
+  })
+}
+
+/**
+ * The resolution in force for a tool call: an app's declared renderer, a
+ * built-in declaration, or null. ONE entry point (design: 「解析与优先级」) —
+ * the inline/expand decision, the body, the drawer and the source badge all
+ * read it instead of comparing tool names themselves.
+ *
+ * Reading the cache is not reactive on its own (the list arrives
+ * asynchronously and changes when an app is installed or a renderer switched
+ * off), so this ticks on `renderersTick` to make the reads tracked.
+ */
+function toolRenderFor(name: string) {
+  void renderersTick.value
+  return resolveToolRender(name)
+}
+
+/**
+ * Whether a tool call's declaration asks for an INLINE body (title bar + body
+ * right in the message stream) instead of a pill that opens the drawer.
+ *
+ * Asked of the resolution, never of a list of names: the declaration is the
+ * only place that says how something appears (design: 「呈现方式」). A `tool:`
+ * binding defaults to `expand`, so only a declaration that says `inline` lands
+ * here — today only an app that declared `presentation: "inline"` for one of
+ * its own MCP tools.
+ */
+function isInlinePresentationTool(name: string): boolean {
+  return toolRenderFor(name)?.presentation === 'inline'
+}
+
+/**
+ * The app-declared module that draws this tool call's body, or null.
+ *
+ * Used only for the "from app" source badge / pill metadata now; actual body
+ * mounting goes through ToolRenderHost.
+ */
+function appToolRender(block: any) {
+  if (props.readOnly) return null
+  const resolved = toolRenderFor(String(block?.name || ''))
+  return resolved && resolved.source !== 'builtin' ? resolved : null
+}
+
+/**
+ * The declaration that draws this tool call's body, or null.
+ *
+ * App modules and platform built-in declarations resolve to a `mount`; the
+ * host mounts both. A host that injected a custom string formatter through
+ * the existing `formatToolInput` prop (tests / compatibility seam) gets that
+ * formatter wrapped as a mount instead. Read-only share pages never mount
+ * modules, so the template checks `readOnly` before calling this.
+ */
+function toolBodyRender(block: any) {
+  const resolved = toolRenderFor(String(block?.name || ''))
+  if (!resolved || typeof resolved.mount !== 'function') return null
+  if (resolved.source !== 'builtin') return resolved
+  const formatter = props.formatToolInput as { platformDeclarationFormatter?: boolean } | undefined
+  if (formatter?.platformDeclarationFormatter) return resolved
+  // Injected formatter seam: the string renderer already delegates to the
+  // declaration's `.html` builder in production and stays the single seam in
+  // hosts that replace it.
+  return {
+    ...resolved,
+    mount: (el: HTMLElement, ctx: ToolRenderCtx) => {
+      el.innerHTML = props.formatToolInput(ctx.item.data, ctx.item.name, {
+        done: ctx.item.done,
+        status: ctx.item.status,
+        output: ctx.item.output,
+      })
+    },
+  }
+}
+
+/**
+ * The tool call's data as the UI draws it: the cached detail (which holds the
+ * input/output the API knows) layered on whatever the block already carries
+ * (live stream frames, share snapshots, interactive cards whose input rides
+ * inline on the block). Blocks are slim, so the detail is usually the only
+ * source of `output` — reading it here is reactive: the entry landing
+ * re-renders and remounts the render module.
+ */
+function resolvedToolData(block: any) {
+  const detail = props.readOnly ? undefined : getToolCallDetail(props.msgId, String(block?.id ?? ''))
+  const blockInput = block?.input && typeof block.input === 'object' ? (block.input as Record<string, unknown>) : undefined
+  const blockOutput = block?.output != null ? String(block.output) : ''
+  const detailOutput = detail && detail.state === 'ready' ? detail.output : ''
+  return {
+    input: detail?.input ?? blockInput,
+    output: blockOutput || detailOutput,
+    status: block?.status || detail?.status || '',
+    done: !!block?.done || !!detail?.done,
+    durationMs: Number(block?.duration_ms || detail?.durationMs || 0),
+  }
+}
+
+/** Fallback HTML for a tool card whose body cannot be mounted (share page / no declaration). */
+function inlineToolFallbackHtml(block: any): string {
+  const d = resolvedToolData(block)
+  return props.formatToolInput(d.input, block.name, {
+    done: d.done,
+    status: d.status,
+    output: d.output,
+  })
+}
+
+/** The tool call as a render module sees it (`ctx.item`). */
+function toolRenderItem(block: any) {
+  const d = resolvedToolData(block)
+  return {
+    kind: 'tool' as const,
+    name: String(block?.name || ''),
+    title: toolDisplayName(block?.name, d.input, block?.display_name),
+    summary: cardSummary(block),
+    data: (d.input || {}) as Record<string, unknown>,
+    output: d.output,
+    status: d.status,
+    done: d.done,
+    durationMs: d.durationMs,
+    toolCallId: String(block?.id ?? ''),
+  }
 }
 
 /**
@@ -907,27 +1048,10 @@ function isAgentCardWithMembers(block: any): boolean {
   )
 }
 
-/**
- * Whether an AskUserQuestion tool card should show its pending spinner.
- * A not-done AskUserQuestion whose input is MALFORMED (no renderable question —
- * e.g. a leftover XML fragment or junk entries) can never be answered, so it
- * renders as a done card with an invalid-format notice instead of an endless
- * spinner over an empty card. Input that is merely empty (slim/skeleton block,
- * content not yet written) keeps the spinner.
- */
-function showAskPending(block: any) {
-  if (!block || block.done) return false
-  const name = (block.name || '').toLowerCase()
-  if (name === 'askuserquestion' && classifyAskQuestionsInput(block.input) === 'malformed') return false
-  return true
-}
-
-/** Handle tool call bar click: open overlay for regular tools, toggle inline for AskUserQuestion. */
+/** Handle tool call bar click: open overlay for regular tools, toggle inline for an inline-declared one. */
 function handleToolClick(block: any, blockKeyStr: string, blockIdx: number) {
-  // AskUserQuestion stays inline — toggle expand state. An answered permission
-  // pill is a normal tool pill now, so clicking it opens the detail drawer
-  // instead (a pending request keeps the card and its no-op toggle).
-  if (shouldAutoExpand(block) && !isPermissionResolved(block)) {
+  // An inline-declared tool stays in the stream — toggle expand state.
+  if (isInlinePresentationTool(block?.name || '')) {
     emit('toggle-tool', blockKeyStr)
     return
   }
@@ -959,7 +1083,6 @@ const props = defineProps({
   sessionId: { type: String, default: '' },
   expandedTools: { type: Object as () => Record<string, any>, default: () => ({}) },
   blockTasks: { type: Object as () => Record<string, any>, default: () => ({}) },
-  blockAskQuestions: { type: Object as () => Record<string, any>, default: () => ({}) },
   streaming: { type: Boolean, default: false },
   startedAt: { type: String, default: '' },
   cancelled: { type: Boolean, default: false },
@@ -986,13 +1109,16 @@ const props = defineProps({
   // A nested instance that renders one compact tool run's members. Grouping is
   // disabled there — otherwise the run would fold itself again.
   disableToolGroups: { type: Boolean, default: false },
-  // Read-only rendering (public share page): interactive tool actions that POST
-  // back to the server (permission approval, ask-question submit, session reset,
-  // "continue" = sending a message) are suppressed — those hosts bind no
-  // `reset-session` / `send-message` listener, so rendering the button would give
-  // the reader a control that does nothing. Display-only affordances (expanding a
-  // tool, copying, opening the detail drawer, copying the login command) keep
-  // working.
+  // Read-only rendering (public share page): controls that POST back to the
+  // server are suppressed — session reset, "continue" (= sending a message), the
+  // login QR (it starts a login session on the server), the tool-detail action
+  // handlers, and the app/tool render modules (they mount only when not
+  // read-only, plus the expand cards and the tool-call detail fetch that feed
+  // them). Those hosts bind no `reset-session` / `send-message` listener and an
+  // anonymous viewer must not touch the server, so rendering the control would
+  // only give the reader something that does nothing. Display-only affordances
+  // (expanding a tool, copying, opening the detail drawer, copying the login
+  // command) keep working.
   readOnly: { type: Boolean, default: false },
   // Group-chat session: the reset-session button recycles ONE agent's connection,
   // which has no meaning on a multi-agent timeline (which member would it reset?).
@@ -1008,7 +1134,16 @@ const props = defineProps({
   role: { type: String, default: '' },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
+const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'reset-session', 'workflow-confirm-submitted'])
+
+// A live tool turns done later (the component is already mounted, so onMounted
+// never fires again): re-run the inline-detail trigger whenever the set of
+// inline tool calls or their done state changes. Sits after defineProps because
+// the getter reads `props` immediately during setup.
+watch(
+  () => props.blocks.map((b) => (b?.type === 'tool_use' && b.id ? `${b.id}:${b.done ? 1 : 0}` : '')).join('|'),
+  () => ensureInlineToolDetails(),
+)
 
 /** Command badges are a user-message affordance only (see the `role` prop). */
 const isUserMessage = computed(() => props.role === 'user')
@@ -1081,229 +1216,21 @@ function key(bi: number) {
   return blockKey(props.msgId, absIdx(bi))
 }
 
-// Key for blockTasks/blockAskQuestions lookup — prefix format used in useChatRender.ts
+// Key for blockTasks lookup — prefix format used in useChatRender.ts
 function blockTaskKey(bi: number) {
   return blockTaskKeyUtil(props.msgId, absIdx(bi))
 }
 
-// Quick check if block text contains the tag — used in v-else-if condition
-// to enter the clawbench-ask-question branch (which triggers renderTextBlock to fill blockAskQuestions).
-// The actual card UI is gated by the parsed questions being non-empty, so false
-// positives from this simple check are harmless — they just trigger a
-// renderTextBlock call that won't produce a card for non-question content.
-function detectAskQuestionInText(block: any) {
-  return block.text && block.text.includes('<clawbench-ask-question')
-}
-
 /**
- * Questions a TEXT block carries, parsed from the block's own text.
+ * The task data behind a `card` block (`name: "scheduled-task"`).
  *
- * `blockAskQuestions` (the shared side table in useChatRender) is filled by
- * renderTextBlock and is therefore only populated when the full pipeline ran
- * for this block. Two things break that:
- *
- *  - `syncSessionState` deletes every entry on each loadHistory — which the
- *    terminal `done` handler triggers immediately after a turn.
- *  - A `StaticBlockCache` hit returns the rendered HTML BEFORE renderTextBlock
- *    runs, so the table is never refilled for that block.
- *
- * A LIVE finalized bubble keeps the raw `<clawbench-ask-question>` tag in its
- * text: the backend only converts the tag into an AskUserQuestion tool block at
- * Finalize, and the converted blocks are never re-sent over the WS stream. (A
- * row loaded from the DB is already converted, which is why switching sessions
- * "fixed" the missing card — that path renders a tool block and needs no side
- * table.) So after the post-done loadHistory the live bubble had a tag, no side
- * table entry and a warm HTML cache: no card at all, until a session switch
- * replaced the live object with the converted DB row.
- *
- * Parsing from the text makes the card a function of the block itself, so no
- * side table can invalidate it. Memoized by text (a message can re-render
- * hundreds of times while streaming) and skipped while streaming, where a
- * half-written payload must not surface a card.
+ * `useChatRender.extractScheduledTasks` batch-fetches every task card block and
+ * stores it under `${msgId}-${blockIdx}-0` — the trailing index is kept from
+ * the days when one text block could carry several tags; a card block holds
+ * exactly one card, so it is always 0.
  */
-const textAskCache = new Map<string, Array<Record<string, unknown>>>()
-const TEXT_ASK_CACHE_MAX = 200
-function parseAskQuestionsFromText(text: unknown): Array<Record<string, unknown>> {
-  if (props.streaming) return []
-  if (typeof text !== 'string' || !text.includes('<clawbench-ask-question')) return []
-  const cached = textAskCache.get(text)
-  if (cached) return cached
-  const result = detectAskQuestion(text)
-  const questions = result.items.length > 0
-    ? extractAskQuestions(askItemsToInputMap(result.items))
-    : []
-  if (textAskCache.size >= TEXT_ASK_CACHE_MAX) textAskCache.clear()
-  textAskCache.set(text, questions)
-  return questions
-}
-
-/** Identity of one question, used to recognise the SAME card in two shapes. */
-function askQuestionSignature(q: Record<string, unknown>): string {
-  const options = Array.isArray(q.options)
-    ? (q.options as Array<Record<string, unknown>>).map(o => String(o?.label ?? '')).join('\u0001')
-    : ''
-  return `${q.header ?? ''}\u0000${q.question ?? ''}\u0000${options}`
-}
-
-/** Signatures of every question carried by a CONVERTED AskUserQuestion tool
- *  block in this message (the persisted shape the backend produces at
- *  Finalize). */
-const convertedAskSignatures = computed(() => {
-  const out = new Set<string>()
-  for (const b of props.blocks || []) {
-    if (b?.type !== 'tool_use' || !isAskQuestion(b.name || '')) continue
-    for (const q of extractAskQuestions(b.input)) out.add(askQuestionSignature(q))
-  }
-  return out
-})
-
-/**
- * Questions a TEXT block renders as a card, from either source: the shared
- * side table (when the full pipeline has run for this block) or the block's own
- * text. Template-facing — a single call site keeps the two sources in sync.
- *
- * Questions already present in a converted AskUserQuestion tool block of the
- * same message are dropped. Finalize converts a `<clawbench-ask-question>` text
- * block into that tool block, but the live bubble keeps the ORIGINAL text (the
- * converted blocks are never re-sent over the WS stream) — and `mergeStreamBlocks`
- * then appends the DB's tool block next to it. Both shapes describe the same
- * card, so the merged card listed every question twice until the next
- * loadHistory replaced the live bubble with the DB row. Filtering here keeps the
- * card a function of the blocks alone, so no reload is needed to dedupe.
- */
-function textAskQuestions(bi: number, block: any): Array<Record<string, unknown>> {
-  const parsed = props.blockAskQuestions[blockTaskKey(bi)]
-  let questions: Array<Record<string, unknown>> = []
-  if (parsed && Array.isArray(parsed.questions)) {
-    questions = extractAskQuestions(parsed)
-  }
-  if (questions.length === 0) questions = parseAskQuestionsFromText(block?.text)
-  if (questions.length === 0) return questions
-  const converted = convertedAskSignatures.value
-  if (converted.size === 0) return questions
-  return questions.filter(q => !converted.has(askQuestionSignature(q)))
-}
-
-// ── Multi ask-card merging ──
-// One assistant message can carry several question cards (e.g. two
-// AskUserQuestion tool calls, or a tool call plus a text <clawbench-ask-question> tag).
-// Rendered separately, each card has its own Submit that fires a message
-// immediately — answering one leaves the others stranded with no way to reply.
-// When a message has MORE THAN ONE answerable ask card we render a single merged
-// card (at the first card's position) holding every question, so the user
-// selects all answers and submits once. A message with a single ask card is
-// untouched.
-
-/** Renderable questions contributed by one block (empty when it has no ask card). */
-function askQuestionsOfBlock(bi: number, block: any): Array<Record<string, unknown>> {
-  if (block?.type === 'tool_use' && isAskQuestion(block.name || '')) {
-    return extractAskQuestions(block.input)
-  }
-  if (block?.type === 'text') {
-    return textAskQuestions(bi, block)
-  }
-  return []
-}
-
-/** True when this block's ask card is actually rendered by the template branch
- *  chain. A text block carrying BOTH a <scheduled-task> and a <clawbench-ask-question>
- *  tag hits the scheduled-task branch first, so its ask card never renders — it
- *  must not host the merged card. AskUserQuestion tool blocks always render. */
-function rendersAskCard(bi: number, block: any): boolean {
-  if (block?.type === 'tool_use') return isAskQuestion(block.name || '')
-  if (block?.type === 'text') return !hasScheduledTasks(bi)
-  return false
-}
-
-/** Local indices of blocks contributing renderable questions in THIS flat
- *  stream. Blocks rendered under a sibling sub-agent group are excluded: they
- *  render nested in a recursive instance, which performs its own merge among its
- *  own children — merging here would pull a sub-agent's question into the main
- *  agent's card. Orphans (parent id absent from this array) render flat in this
- *  stream, so they merge here like any other flat card. */
-const answerableAskIndices = computed(() => {
-  const out: number[] = []
-  const blocks = props.blocks || []
-  for (let bi = 0; bi < blocks.length; bi++) {
-    const block = blocks[bi]
-    if (isChildBlock(block)) continue
-    // A live ACP elicitation card is not mergeable: the agent is BLOCKED on its
-    // own request, and the merged card's single Submit sends one chat message
-    // for every question in it — which would leave the elicitation unanswered
-    // (and the turn hung) while also answering the other cards out of band.
-    // It always renders as its own card.
-    if (isLiveElicitationAsk(block)) continue
-    if (askQuestionsOfBlock(bi, block).length > 0) out.push(bi)
-  }
-  return out
-})
-
-/** Answerable blocks that actually render an ask card — the only valid homes for
- *  the merged card. */
-const renderableAskIndices = computed(() =>
-  answerableAskIndices.value.filter(bi => rendersAskCard(bi, props.blocks[bi])),
-)
-
-/** Merge when more than one ask card is answerable AND at least one of them
- *  actually renders (otherwise there is nowhere to host the merged card, and
- *  suppressing the rest would silently drop every question). */
-const shouldMergeAskCards = computed(() =>
-  answerableAskIndices.value.length > 1 && renderableAskIndices.value.length > 0,
-)
-
-/** Block index hosting the merged card (first renderable ask card); -1 when not merging. */
-const mergedAskAnchorIdx = computed(() =>
-  shouldMergeAskCards.value ? renderableAskIndices.value[0] : -1,
-)
-
-/** Every question across the message's ask cards, in order. */
-const mergedAskQuestions = computed(() => {
-  const out: Array<Record<string, unknown>> = []
-  for (const bi of answerableAskIndices.value) {
-    out.push(...askQuestionsOfBlock(bi, props.blocks[bi]))
-  }
-  return out
-})
-
-/** True when this block's ask card is absorbed into the merged card (render nothing). */
-function isSuppressedAskCard(bi: number): boolean {
-  return shouldMergeAskCards.value && bi !== mergedAskAnchorIdx.value && answerableAskIndices.value.includes(bi)
-}
-
-/** True when this block hosts the merged multi-question card. */
-function isMergedAskAnchor(bi: number): boolean {
-  return shouldMergeAskCards.value && bi === mergedAskAnchorIdx.value
-}
-
-/**
- * Pending spinner for an ask card. The merged card stays pending while ANY
- * contributing tool_use ask block is still awaiting an answer (text-mode
- * <clawbench-ask-question> cards are already resolved when they render, so they never keep
- * it pending). Every other card mirrors its own showAskPending — a malformed or
- * still-loading ask block keeps its own spinner/notice instead of inheriting the
- * merged card's state.
- */
-function askCardPending(bi: number, block: any): boolean {
-  if (isMergedAskAnchor(bi)) {
-    return answerableAskIndices.value.some(i => {
-      const b = props.blocks[i]
-      return b?.type === 'tool_use' && showAskPending(b)
-    })
-  }
-  return showAskPending(block)
-}
-
-// Pre-computed index: block index → sorted array of task keys.
-const taskKeyIndex = computed(() => buildTaskKeyIndex(props.msgId, props.blockTasks))
-
-// Check if a block has any tasks
-function hasScheduledTasks(bi: number) {
-  return hasScheduledTasksUtil(taskKeyIndex.value, bi)
-}
-
-// Return all task keys for a block, sorted by tag index
-function scheduledTaskKeys(bi: number) {
-  return scheduledTaskKeysUtil(taskKeyIndex.value, bi)
+function cardTaskEntry(bi: number): Record<string, any> | null {
+  return props.blockTasks[`${blockTaskKey(bi)}-0`] || null
 }
 
 /**
@@ -1325,30 +1252,6 @@ function scheduledTaskKeys(bi: number) {
  * change, not a render-side guess.
  */
 const backgroundTaskLabelByCallId = computed(() => backgroundTaskLabels(rootBlocksResolved.value))
-// ── Ask-card identity for the answer-state store ──
-//
-// The card body is rendered through `v-html`, so its selection / note /
-// submitted flag would otherwise live only in the DOM and be lost on any
-// re-render (see askQuestionState.ts). Each card therefore carries a stable
-// `data-ask-key`, and the update hook below writes the stored state back after
-// every re-render.
-//
-// The key must survive a reload. Tool cards use `block.id` — the backend's
-// `ask-<uuid>`, persisted to chat_tool_calls — which is stable. Text-mode
-// cards have no such id before the backend converts them at Finalize, so they
-// are keyed by position and, by design, do not carry answers across that
-// conversion (a re-answer of the converted card is a fresh card).
-function askKeyForBlock(bi: number, block: any): string {
-  return askCardKey(props.sessionId, 'tool', String(block?.id || `idx-${absIdx(bi)}`))
-}
-function mergedAskKey(bi: number): string {
-  // One merged card per message, anchored at its first contributing block.
-  return askCardKey(props.sessionId, 'msg', String(props.msgId || absIdx(bi)))
-}
-function askKeyForTextBlock(bi: number): string {
-  return askCardKey(props.sessionId, 'text', String(blockTaskKey(bi)))
-}
-
 // ── Sub-agent grouping (recursive) ──
 // Blocks carrying a `parent_tool_call_id` were produced by a sub-agent spawned
 // by that Agent tool call; they render nested under the Agent block instead of
@@ -1828,24 +1731,19 @@ function stableBlockKey(bi: number, block: any) {
 // into ONE row that reports the count; clicking it unfolds the run in place.
 //
 // What must never fold:
-//  * an UNANSWERED interactive card (AskUserQuestion / PermissionApproval) —
-//    the user has to answer it;
+//  * an inline-presented tool card — its body is the point;
 //  * an Agent card hosting a sub-agent group — it already has its own fold and
 //    its step count is the only sign of what the sub-agent did;
 //  * anything the member fallback group replaced with its own header.
 //
-// A PermissionApproval that has already been answered (approved or denied) is
-// NOT in that list: it is settled work like any other tool call, so it folds
-// into the run. Only requests still waiting for an answer stay standalone.
-function isFoldableTool(block: any, bi: number): boolean {
+function isFoldableTool(block: any): boolean {
   // A card is content the model wrote, not a tool call: never fold it into
   // the "N steps" run.
   if (block?.type === 'card') return false
   if (block?.type !== 'tool_use') return false
   if (isChildBlock(block)) return false
   if (memberGroupNameOf(block)) return false
-  if (isSuppressedAskCard(bi)) return false
-  if (shouldAutoExpand(block) && isUnifiedCardTool(block.name) && !isPermissionResolved(block)) return false
+  if (isInlinePresentationTool(block.name)) return false
   if (hasSubagentGroup(block)) return false
   if (getToolIcon(block.name).category === 'agent') return false
   return true
@@ -1879,9 +1777,7 @@ const toolGroups = computed(() => {
     // instead of in the row on every streamed frame.
     displayName: (block) => toolDisplayName(block.name, block.input, block.display_name),
     summarize: (block) => cardSummary(block),
-    // A denied permission carries status 'error' but is not a failure — the
-    // user rejected it, the command never ran. Keep it out of "N failed".
-    isFailure: (block) => block?.status === 'error' && !isDeniedPermission(block),
+    isFailure: (block) => block?.status === 'error',
   })
 })
 
@@ -2272,100 +2168,24 @@ function followThinkingScrollToBottom() {
 
 /** Click inside expanded tool-detail: dispatch to tool action handlers first, then fall through to generic behavior. */
 function handleToolDetailClick(event: Event) {
-  // Read-only (share) mode: never dispatch a tool action. handleToolAction can
-  // POST to the server (permission respond, ask-question submit), which an
-  // anonymous viewer must not do and which would fail anyway.
+  // Read-only (share) mode: never dispatch a tool action — a renderer's action
+  // handler can POST to the server itself, which an anonymous viewer must not
+  // do and which would fail anyway.
   if (props.readOnly) return
 
   // Try tool-specific action handler first (via data-tool-name on the .tool-detail container)
   const el = event.currentTarget as HTMLElement | null
   const toolName = el?.dataset?.toolName
   if (toolName && handleToolAction(toolName, event as any, emit as any)) {
-    if (isPermissionApproval(toolName)) settlePermissionFromClick(el, event)
     return
   }
   // Allow file-open buttons, file-path spans, commit-hash elements, and table rows to bubble
   const target = event.target as HTMLElement
-  if (target.closest('.chat-file-open-btn') || target.closest('.chat-file-path') || target.closest('a[href]') || target.closest('.chat-commit-hash, .chat-commit-open-btn') || target.closest('.chat-worktree-btn') || target.closest('tbody tr[data-row-idx]')) {
+  if (target.closest('.chat-file-open-btn') || target.closest('.chat-file-path') || target.closest('a[href]') || target.closest('.chat-commit-hash, .chat-commit-open-btn') || target.closest('.chat-worktree-btn') || target.closest('.chat-branch-name, .chat-branch-open-btn') || target.closest('tbody tr[data-row-idx]')) {
     return
   }
   event.stopPropagation()
 }
-
-/**
- * Settle the permission block the moment the user answers it, so the card
- * collapses into its pill immediately (approved → green badge, denied → red).
- *
- * The server's tool_result frame carries no `output` (toolResultPayload omits
- * it for every tool), so the live block would only ever learn `done = true` and
- * `isPermissionResolved` would stay false — the card would sit there until a
- * reload re-read the DB block, which DOES carry the output. The action handler
- * only paints the DOM, so the block itself has to be updated here.
- *
- * A failed POST leaves this optimistic state; that matches the existing
- * optimistic button text, and the next reload reconciles with the server.
- */
-function settlePermissionFromClick(cardEl: HTMLElement | null, event: Event) {
-  const btn = (event.target as HTMLElement | null)?.closest?.('.permission-btn') as HTMLElement | null
-  if (!btn) return
-  const id = cardEl?.dataset?.toolCallId
-  if (!id) return
-  const block = props.blocks.find((b) => b?.type === 'tool_use' && b.id === id)
-  if (!block) return
-  const kind = btn.dataset?.kind || ''
-  const denied = kind === 'reject_once' || kind === 'reject_always'
-  block.done = true
-  block.status = denied ? 'error' : 'success'
-  block.output = denied ? 'Cancelled' : 'Approved'
-}
-
-function handleToolDetailInput(event: Event) {
-  // Typing in the supplementary field also persists the note, so it survives a
-  // re-render (the field itself is part of the v-html body).
-  if (handleAskSupplementaryInput(event)) return
-  const target = event.target as HTMLElement
-  const askView = target.closest('.ask-question-view')
-  if (askView) {
-    updateAskSubmitState(askView)
-  }
-}
-
-/**
- * Ctrl/Cmd+Enter inside an ask card submits it, so the answer needs no reach for
- * the button. Bound on the same container as the click handler, which is what
- * scopes it to "the card the keystroke happened in" — several cards (chat list,
- * tool-detail drawer) can be on screen at once.
- *
- * Read-only (share) mode never dispatches, for the same reason
- * handleToolDetailClick bails: the emit would try to POST to an auth-protected
- * endpoint from an anonymous viewer.
- */
-function handleToolDetailKeydown(event: KeyboardEvent) {
-  if (props.readOnly) return
-  handleAskSubmitShortcut(event, emit as any)
-}
-
-// The ask-card body is rebuilt from an HTML string whenever the rendered
-// content changes (a loadHistory reload after switching tabs or backgrounding,
-// a merged-card branch flip) OR the component is remounted wholesale.
-//
-// Both paths must be covered. ChatMessageList binds :key="listKey"
-// (sessionId|msgs.length|first|last), so a message arriving — e.g. a reply that
-// landed while the app was backgrounded — remounts the entire list. onUpdated
-// does NOT fire on initial mount, and an AskUserQuestion card carries its input
-// inline (interactive tool) so nothing triggers a later update: an update-only
-// hook silently left the restored answer unapplied. Found via end-to-end
-// testing in a real browser after the update-only version passed every test.
-//
-// `restoreAskStatesInContainer` returns immediately when the subtree holds no
-// keyed card, so the streaming-frame cost is a single querySelectorAll.
-const contentRootRef = ref<HTMLElement | null>(null)
-function restoreAskStates() {
-  const root = contentRootRef.value
-  if (root) restoreAskStatesInContainer(root)
-}
-onMounted(() => nextTick(restoreAskStates))
-onUpdated(restoreAskStates)
 
 /**
  * Re-verify path/commit annotations in this component's own subtree.
@@ -2404,8 +2224,8 @@ function reverifyAnnotations() {
   if (shas.length > 0) void verifyCommitHashes([...new Set(shas)], root)
 }
 // A cache hit skips renderTextBlock, so this hook is the only thing that can
-// re-verify on the update path. onMounted covers the list-remount path, where
-// onUpdated never fires (same reason the ask-state hook above needs both).
+// Re-verify on the update path too. onMounted covers the list-remount path,
+// where onUpdated never fires.
 onMounted(() => nextTick(reverifyAnnotations))
 onUpdated(() => nextTick(reverifyAnnotations))
 
@@ -3415,7 +3235,6 @@ onUnmounted(() => {
 .chat-tool-call[data-category="agent"]    { --tool-accent: #ec4899; --tool-ink-keep: 67%; }
 .chat-tool-call[data-category="skill"]    { --tool-accent: #06b6d4; --tool-ink-keep: 56%; }
 .chat-tool-call[data-category="ask"]      { --tool-accent: #f97316; --tool-ink-keep: 60%; }
-.chat-tool-call[data-category="permission"] { --tool-accent: #eab308; --tool-ink-keep: 51%; }
 /* Not a tool category: a folded run wears it while its thinking chip streams,
    so the row takes the deep-thinking chip's own purple. */
 .chat-tool-call[data-category="thinking"] { --tool-accent: #8b5cf6; --tool-ink-keep: 74%; }
@@ -3441,6 +3260,14 @@ onUnmounted(() => {
      category reads in colour and in shape. */
   color: var(--tool-ink);
   font-size: var(--font-size-xs);
+  /* A long name (MCP wire names, sub-agent types, task titles) must stay on
+     one line: without nowrap it wrapped and made the pill two lines tall, and
+     without min-width: 0 the flex item refused to shrink below its text, so
+     the ellipsis never fired and the tail icons got pushed out of the row. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-tool-call .tool-summary {
@@ -3452,28 +3279,19 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* Answered permission pill: a small badge saying approved / denied. The two
-   outcomes must be distinguishable at a glance, so each wears its own theme
-   token (success / red) instead of the shared permission accent. */
-.chat-tool-call .permission-pill-result {
+/* ── 渲染来源徽标 ──
+   和 MCP 设置页的「来自应用」同一个视觉：accent 淡底 + 小字，不抢名字与摘要。
+   只在渲染由应用带来时出现（内置的渲染是平台自带的，不加）。 */
+.content-blocks .tool-render-source-badge {
   flex-shrink: 0;
-  padding: 0 calc(5 * var(--dp));
-  border-radius: var(--radius-full);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  line-height: 1.5;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-2xs, 11px);
+  font-weight: normal;
+  line-height: var(--line-height-normal);
   white-space: nowrap;
-  border: 1px solid transparent;
-}
-.chat-tool-call .permission-pill-result.is-approved {
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 14%, transparent);
-  border-color: color-mix(in srgb, var(--color-success) 32%, transparent);
-}
-.chat-tool-call .permission-pill-result.is-denied {
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 14%, transparent);
-  border-color: color-mix(in srgb, var(--color-red) 32%, transparent);
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 15%, transparent);
 }
 
 /* Compact tool calls: the row that replaces a whole run of tool pills. It
@@ -3890,7 +3708,7 @@ onUnmounted(() => {
   color: var(--subagent-accent);
 }
 
-/* Inline tool detail — only used by AskUserQuestion (other tools use ToolDetailDrawer) */
+/* Inline tool detail — the card body of an inline-presented tool */
 .tool-detail {
   margin: var(--space-1) 0 var(--space-2) 0;
   padding: var(--space-3) var(--space-4);
@@ -4219,10 +4037,9 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
-/* ── Unified AskUserQuestion card ──
-   Combines the old pill bar (.chat-tool-call) and the detached content box
-   (.tool-detail) into ONE bordered card: a header strip (icon + name + status)
-   sits directly above the question body inside the same container. */
+/* ── Inline tool card (a declaration that asks for `inline`) ──
+   One bordered card: a header strip (icon + name + status) sits directly above
+   the body (the app module, or the string fallback) inside the same container. */
 .content-blocks .tool-detail.chat-inline-card {
   display: flex;
   flex-direction: column;
@@ -4266,7 +4083,12 @@ onUnmounted(() => {
   font-weight: var(--font-weight-semibold);
   color: var(--tool-accent);
   font-size: var(--font-size-xs);
-  flex-shrink: 0;
+  /* Same one-line rule as the pill: the card strip's title is the tool name
+     too, so a long one wrapped here as well. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .content-blocks .tool-detail.chat-inline-card .chat-card-strip .tool-summary {
@@ -4286,32 +4108,9 @@ onUnmounted(() => {
   margin-left: auto;
 }
 
-/* App cards reuse the old scheduled-task card look: accent tint, a tinted
-   header strip and one card body — not a tool pill stacked on top of the
-   module's own header. */
-.content-blocks .card-host {
-  --tool-accent: var(--accent-color);
-  border-color: color-mix(in srgb, var(--accent-color) 30%, var(--border-color));
-  background: color-mix(in srgb, var(--accent-color) 6%, var(--bg-primary));
-}
-
-.content-blocks .card-host .chat-card-strip {
-  padding: var(--space-2) var(--space-5);
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-  border-bottom-color: color-mix(in srgb, var(--accent-color) 15%, var(--border-color));
-  color: var(--accent-color);
-  font-size: var(--font-size-sm);
-}
-
-.content-blocks .card-host .chat-card-strip .tool-name {
-  color: var(--accent-color);
-  font-size: var(--font-size-sm);
-}
-
-.content-blocks .card-host .chat-card-strip .tool-summary {
-  color: var(--text-secondary);
-}
-
+/* An app card is NOT wrapped by the platform: the module draws the whole card
+   (its own border and header). `.card-host` is only a mount point now, so no
+   accent/border/strip rules live here. */
 .content-blocks .tool-detail.chat-inline-card .chat-card-body {
   padding: var(--space-4) var(--space-5);
   overflow-y: auto;
@@ -4324,285 +4123,6 @@ onUnmounted(() => {
 
 .content-blocks .tool-detail.chat-inline-card[data-category="ask"] { --tool-accent: #f97316; }
 :root[data-theme-base="dark"] .content-blocks .tool-detail.chat-inline-card[data-category="ask"] { --tool-accent: #fb923c; }
-.content-blocks .tool-detail.chat-inline-card[data-category="permission"] { --tool-accent: #eab308; }
-:root[data-theme-base="dark"] .content-blocks .tool-detail.chat-inline-card[data-category="permission"] { --tool-accent: #fbbf24; }
-
-/* ── AskUserQuestion card ── */
-:root[data-theme-base="dark"] .content-blocks .chat-tool-call[data-category="ask"] { --tool-accent: #fb923c; }
-:root[data-theme-base="dark"] .content-blocks .chat-tool-call[data-category="permission"] { --tool-accent: #fbbf24; }
-
-.content-blocks .tool-detail .ask-question-view {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.content-blocks .tool-detail .ask-question-empty {
-  color: var(--text-muted, #999);
-  font-style: italic;
-  font-size: var(--font-size-xs);
-}
-
-.content-blocks .tool-detail .ask-question-view.ask-invalid {
-  padding: var(--space-1) 0;
-}
-
-.content-blocks .tool-detail .ask-question-view.ask-invalid .ask-question-empty {
-  color: #b45309;
-  font-style: normal;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-view.ask-invalid .ask-question-empty {
-  color: #fbbf24;
-}
-
-.content-blocks .tool-detail .ask-question-item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.content-blocks .tool-detail .ask-question-header {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: #f97316;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-header {
-  color: #fb923c;
-}
-
-.content-blocks .tool-detail .ask-question-text {
-  font-size: var(--font-size-sm);
-  color: var(--text-primary);
-  line-height: var(--line-height-normal);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-}
-
-.content-blocks .tool-detail .ask-question-options {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.content-blocks .tool-detail .ask-question-option {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: background var(--duration-base), border-color var(--duration-base);
-}
-
-@media (hover: hover) {
-  .content-blocks .tool-detail .ask-question-option:hover {
-    background: color-mix(in srgb, #f97316 6%, var(--bg-secondary));
-    border-color: color-mix(in srgb, #f97316 30%, var(--border-color));
-  }
-}
-
-.content-blocks .tool-detail .ask-question-option.selected {
-  background: color-mix(in srgb, #f97316 10%, var(--bg-secondary));
-  border-color: #f97316;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-option.selected {
-  background: color-mix(in srgb, #fb923c 12%, var(--bg-secondary));
-  border-color: #fb923c;
-}
-
-/* The indicator's shape/geometry (size, ring, dot, check) is GLOBAL — see
-   .ask-option-indicator in web/css/components.css. Only colour is per-call-site,
-   consumed by the global rule through `currentColor`. Do NOT re-declare size,
-   border or radius here: a scoped selector outranks the global class and would
-   silently desync the two states again. */
-.content-blocks .tool-detail .ask-option-indicator {
-  color: var(--text-muted, #999);
-}
-
-.content-blocks .tool-detail .ask-question-option.selected .ask-option-indicator {
-  color: #f97316;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-option.selected .ask-option-indicator {
-  color: #fb923c;
-}
-
-.content-blocks .tool-detail .ask-option-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  flex: 1;
-}
-
-.content-blocks .tool-detail .ask-option-label {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-}
-
-.content-blocks .tool-detail .ask-option-desc {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  line-height: var(--line-height-snug);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-}
-
-.content-blocks .tool-detail .ask-question-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-4);
-}
-
-.content-blocks .tool-detail .ask-question-recommend {
-  padding: calc(5 * var(--dp)) var(--space-7);
-  border: 1px solid #8b5cf6;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: #8b5cf6;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  cursor: pointer;
-  transition: background var(--duration-base), border-color var(--duration-base);
-}
-
-@media (hover: hover) {
-  .content-blocks .tool-detail .ask-question-recommend:hover {
-    background: color-mix(in srgb, #8b5cf6 10%, var(--bg-secondary));
-  }
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-recommend {
-  border-color: #a78bfa;
-  color: #a78bfa;
-}
-
-@media (hover: hover) {
-  :root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-recommend:hover {
-    background: color-mix(in srgb, #a78bfa 12%, var(--bg-secondary));
-  }
-}
-
-.content-blocks .tool-detail .ask-question-view.ask-submitted .ask-question-recommend {
-  background: #8b5cf6;
-  color: white;
-  border-color: #8b5cf6;
-  cursor: default;
-  opacity: 1;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-view.ask-submitted .ask-question-recommend {
-  background: #a78bfa;
-  border-color: #a78bfa;
-}
-
-.content-blocks .tool-detail .ask-question-submit {
-  align-self: flex-end;
-  padding: calc(5 * var(--dp)) var(--space-7);
-  border: 1px solid #f97316;
-  border-radius: var(--radius-sm);
-  background: #f97316;
-  color: white;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  cursor: pointer;
-  transition: opacity var(--duration-base), background var(--duration-base);
-}
-
-@media (hover: hover) {
-  .content-blocks .tool-detail .ask-question-submit:hover:not(:disabled) {
-    background: #ea580c;
-  }
-}
-
-.content-blocks .tool-detail .ask-question-submit:disabled {
-  opacity: var(--opacity-disabled);
-  cursor: not-allowed;
-}
-
-.content-blocks .tool-detail .ask-question-view.ask-submitted .ask-question-submit {
-  background: #16a34a;
-  border-color: #16a34a;
-  cursor: default;
-  opacity: 1;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-submit {
-  background: #fb923c;
-  border-color: #fb923c;
-}
-
-@media (hover: hover) {
-  :root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-submit:hover:not(:disabled) {
-    background: #f97316;
-  }
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .ask-question-view.ask-submitted .ask-question-submit {
-  background: #22c55e;
-  border-color: #22c55e;
-}
-
-.content-blocks .tool-detail .ask-question-supplementary {
-  display: flex;
-  flex-direction: column;
-  gap: calc(3 * var(--dp));
-}
-
-.content-blocks .tool-detail .ask-supplementary-label {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-secondary);
-}
-
-.content-blocks .tool-detail .ask-supplementary-input {
-  /* Local copy of the vertical padding so the min/max height caps below stay in
-     sync with it; the caps are 6 line boxes + padding (the auto-grow cap in
-     renderToolDetail.ts uses the same 6, and the browser clamps `height` at
-     max-height, which is what turns on the internal scrollbar past 6 lines). */
-  --ask-supp-pad-y: calc(5 * var(--dp));
-  width: 100%;
-  padding: var(--ask-supp-pad-y) var(--space-4);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-sm);
-  /* Integer line box, matching the other single-line controls (see
-     --input-line-height) — a unitless ratio rounds differently per line in
-     WebView, which would make the auto-grown height drift. */
-  line-height: var(--input-line-height);
-  font-family: inherit;
-  outline: none;
-  /* Multi-line note: Enter inserts a newline, so the box must wrap and scroll
-     internally rather than being resized by the user. */
-  resize: none;
-  overflow-y: auto;
-  min-height: calc(var(--input-line-height) + var(--ask-supp-pad-y) * 2);
-  max-height: calc(var(--input-line-height) * 6 + var(--ask-supp-pad-y) * 2);
-  transition: border-color var(--duration-base);
-  box-sizing: border-box;
-}
-
-.content-blocks .tool-detail .ask-supplementary-input::placeholder {
-  color: var(--text-muted, #999);
-  font-size: var(--font-size-xs);
-}
-
-.content-blocks .tool-detail .ask-supplementary-input:focus {
-  border-color: #f97316;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .ask-supplementary-input:focus {
-  border-color: #fb923c;
-}
 
 /* ── Grep search view ── */
 .content-blocks .tool-detail .grep-search-view {
@@ -4938,258 +4458,4 @@ onUnmounted(() => {
   line-height: var(--line-height-normal);
 }
 
-/* ── PermissionApproval card (body inside the unified inline card) ── */
-.content-blocks .tool-detail .permission-approval-view {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.content-blocks .tool-detail .permission-team-member {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-secondary);
-  margin-bottom: var(--space-2);
-}
-
-.content-blocks .tool-detail .permission-team-member__dot {
-  width: calc(8 * var(--dp));
-  height: calc(8 * var(--dp));
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.content-blocks .tool-detail .permission-tool-name {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  letter-spacing: calc(0.2 * var(--dp));
-  text-transform: uppercase;
-}
-
-.content-blocks .tool-detail .permission-tool-detail {
-  display: flex;
-  flex-direction: column;
-  /* No gap: the label is a TAB sitting directly on top of the command box.
-     A gap here would detach it from the box's top border. */
-  gap: 0;
-  min-width: 0;
-}
-
-/* The label is a TAB, not a free-floating chip: it sits directly on top of the
-   command box, flush with its left edge, rounded on top and SQUARE on the
-   bottom. It deliberately has NO bottom border — the command box's own top
-   border is its bottom edge, so all four sides of the box stay intact and the
-   label's left border lines up with the box's as one continuous line.
-   The background must be an OPAQUE mix against the surface behind the label
-   (--bg-primary is the inline card's background) — `transparent` would let the
-   card show through and break the "attached" read. */
-.content-blocks .tool-detail .permission-detail-label {
-  align-self: flex-start;
-  font-size: var(--font-size-2xs);
-  padding: 1px var(--space-3);
-  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
-  /* Must match the command box's border exactly (same mix) so the two left
-     borders read as one line. */
-  border: 1px solid color-mix(in srgb, var(--tool-accent, #eab308) 14%, var(--border-color));
-  border-bottom: none;
-  background: color-mix(in srgb, var(--tool-accent, #eab308) 16%, var(--bg-primary));
-  color: #b45309;
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: calc(0.4 * var(--dp));
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .permission-detail-label {
-  background: color-mix(in srgb, #fbbf24 18%, var(--bg-primary));
-  color: #fbbf24;
-}
-
-.content-blocks .tool-detail .permission-tool-detail code {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-normal);
-  color: var(--text-primary);
-  background: var(--bg-tertiary);
-  border: 1px solid color-mix(in srgb, var(--tool-accent, #eab308) 14%, var(--border-color));
-  /* Sharp, hard corners — terminal-like command block. */
-  border-radius: 0;
-  padding: calc(5 * var(--dp)) var(--space-4);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-}
-
-.content-blocks .tool-detail .permission-options {
-  display: flex;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-/* Permission buttons reuse the shared footer pill colour language (.fbtn /
-   .fbtn-success / .fbtn-danger from modal-footer-btn.css) but drop the pill
-   shape for a plain rounded-rect (radius matches the ask-question option
-   blocks in the same card). Only the interaction-state keep-alive stays here. */
-.content-blocks .tool-detail .permission-options .permission-btn {
-  padding: 0 calc(14 * var(--dp));
-  border-radius: var(--radius-sm);
-}
-
-/* ── Integrated button group (opt-in via .permission-btn-group) ──
-   The default .permission-options above stays as-is for any other caller; the
-   renderer adds .permission-btn-group for the permission card. One container
-   owns the frame and the outer radius; the cells own nothing, so the only lines
-   inside are the 1px dividers. The group hugs its labels (inline-flex, cells
-   sized to content) and only truncates once it would exceed the card.
-
-   MUST stay AFTER the base .permission-options .permission-btn rule above:
-   that rule sets padding + border-radius at the SAME specificity (0,4,0), so
-   only source order decides — placed earlier, the cells would silently keep a
-   6px radius and 14px padding and the group would not read as one control. */
-.content-blocks .tool-detail .permission-btn-group {
-  display: inline-flex;
-  /* Same trap as .permission-result: this is a child of the column-flex
-     .permission-approval-view, so without align-self it inherits
-     align-items: stretch, blockifies and spans the full card width — the
-     cells stay content-sized but the frame around them does not hug. */
-  align-self: flex-start;
-  /* Natural width: each cell sizes to its own label, so a short row of short
-     labels does not stretch across the whole card. `max-width: 100%` is the
-     ceiling — past it the cells shrink and truncate instead of overflowing. */
-  max-width: 100%;
-  gap: 0;
-  flex-wrap: nowrap;
-  overflow: hidden;
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--text-secondary) 40%, transparent);
-}
-
-/* Cells: no border, no radius, no background of their own — the container and
-   the .fbtn-* colour rules supply all three. */
-.content-blocks .tool-detail .permission-btn-group .permission-btn {
-  /* Size to the label, but allow shrinking (and therefore truncating) when the
-     row would exceed the container. `min-width: 0` is MANDATORY: a flex item
-     defaults to `min-width: auto`, which refuses to shrink below its content —
-     without it text-overflow never triggers and the group overflows the card. */
-  flex: 0 1 auto;
-  min-width: 0;
-  /* `display: block` (not inline-flex) + line-height is what lets
-     text-overflow: ellipsis actually apply to the label. */
-  display: block;
-  height: calc(24 * var(--dp));
-  line-height: calc(24 * var(--dp));
-  padding: 0 var(--space-5);
-  text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Smaller than the .fbtn default (--font-size-md): three labels share one
-     row here, so the row reads better a step down. */
-  font-size: var(--font-size-sm);
-  border: none;
-  border-radius: 0;
-}
-
-/* 1px divider drawn with box-shadow rather than border-left: a real border
-   would take layout space, so each cell's share of the row would differ by 1px
-   and the cells would no longer be visually even. */
-.content-blocks .tool-detail .permission-btn-group > * + * {
-  box-shadow: -1px 0 0 0 color-mix(in srgb, var(--text-secondary) 28%, transparent);
-}
-
-/* Buttons keep their normal shape; disabled buttons get the shared .fbtn
-   opacity treatment only (the JS no longer forces an extra inline opacity). */
-.content-blocks .tool-detail .permission-options .fbtn:disabled {
-  opacity: var(--opacity-muted);
-}
-
-/* After a user responds (before the SSE result re-renders the badge), the
-   picked button stays in the SAME soft-tint family as the idle interactive
-   button (baseline for alignment) — it only saturates its border, deepens its
-   tint and swaps to the Approved/Denied label. No solid fill / white text /
-   shape flip, so the picked state reads as the same button, not a different
-   one. opacity: 1 keeps it from being dimmed by the shared .fbtn:disabled
-   rule that fades the unselected siblings. */
-.content-blocks .tool-detail .permission-approval-view.permission-responded .permission-btn-allow {
-  background: color-mix(in srgb, #16a34a 28%, var(--bg-tertiary));
-  border-color: #16a34a;
-  color: #15803d;
-  opacity: 1;
-}
-
-.content-blocks .tool-detail .permission-approval-view.permission-responded .permission-btn-reject {
-  background: color-mix(in srgb, #ef4444 24%, var(--bg-tertiary));
-  border-color: #ef4444;
-  color: #b91c1c;
-  opacity: 1;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .permission-approval-view.permission-responded .permission-btn-allow {
-  background: color-mix(in srgb, #22c55e 30%, var(--bg-tertiary));
-  border-color: #22c55e;
-  color: #86efac;
-}
-
-:root[data-theme-base="dark"] .content-blocks .tool-detail .permission-approval-view.permission-responded .permission-btn-reject {
-  background: color-mix(in srgb, #f87171 26%, var(--bg-tertiary));
-  border-color: #f87171;
-  color: #fca5a5;
-}
-
-/* Settled-permission status chip. Sized to MATCH the option buttons above it —
-   same 30px height, same --font-size-md / --font-weight-medium as .fbtn — so the
-   settled state reads as the same control family rather than a small badge. */
-.content-blocks .tool-detail .permission-result {
-  /* This is a child of the column-flex .permission-approval-view. Without
-     align-self it inherits align-items: stretch, the chip blockifies and
-     stretches into a FULL-WIDTH bar (measured 600px of a 602px card) instead of
-     hugging its label. */
-  align-self: flex-start;
-  display: inline-flex;
-  /* The glyph and the label are two children, so they need an explicit gap. */
-  align-items: center;
-  gap: var(--space-4);
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-5);
-  border-radius: var(--radius-sm);
-  /* Same step down as the option cells above (they use --font-size-sm too), so
-     the settled chip and the buttons it replaced stay on one type scale. */
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  border: 1px solid transparent;
-}
-
-/* The icon must not shrink or the label would squash it. */
-.content-blocks .tool-detail .permission-result svg {
-  flex-shrink: 0;
-}
-
-.content-blocks .tool-detail .permission-result-approved {
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 12%, transparent);
-  border-color: color-mix(in srgb, var(--color-success) 35%, transparent);
-}
-
-.content-blocks .tool-detail .permission-result-denied {
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 12%, transparent);
-  border-color: color-mix(in srgb, var(--color-red) 35%, transparent);
-}
-
-/* Auto-approved renders IDENTICALLY to -approved. This reverses an earlier
-   deliberate choice (a neutral tint, so it would not read as a human decision):
-   the outcome is the same either way, and the distinct look read as a different
-   result rather than the same one. */
-.content-blocks .tool-detail .permission-result-auto-approved {
-  /* Same as -approved: the user asked for one consistent "allowed" look, and
-     the outcome is the same either way. */
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 12%, transparent);
-  border-color: color-mix(in srgb, var(--color-success) 35%, transparent);
-}
 </style>

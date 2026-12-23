@@ -121,7 +121,7 @@ const props = defineProps<{
   /** Values currently typed in the form, so a probe tests what is on screen
    *  (a key or endpoint that is not saved yet can still be verified). `null`
    *  disables the per-model probe (create mode has no id to probe with). */
-  probe: { protocol: string; baseUrl: string; apiKey: string; authMode: string } | null
+  probe: { protocol: string; baseUrl: string; apiKey: string; authMode: string; wireApi: string } | null
 }>()
 
 const emit = defineEmits<{
@@ -316,6 +316,7 @@ async function testModel(id: string) {
         baseUrl: payload.baseUrl,
         apiKey: payload.apiKey,
         authMode: payload.authMode,
+        wireApi: payload.wireApi,
       },
       // A generated token is slower than the default 10s budget.
       { timeoutMs: 45_000 },

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 )
 
 // 应用的一次流式问答。
@@ -85,7 +85,7 @@ func (s *appAskStreamWriter) done(text string, truncated bool, finishReason stri
 
 func (s *appAskStreamWriter) fail(r *http.Request, err error) {
 	msg := err.Error()
-	if errors.Is(err, service.ErrSummaryModelNotConfigured) {
+	if errors.Is(err, livenotes.ErrSummaryModelNotConfigured) {
 		msg = T(r, "SummaryModelNotConfigured")
 	}
 	// 流已经开始了，HTTP 状态码改不了；把状态码放进帧里，调用方按同一套
@@ -96,7 +96,7 @@ func (s *appAskStreamWriter) fail(r *http.Request, err error) {
 
 func appAskErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, service.ErrSummaryModelNotConfigured):
+	case errors.Is(err, livenotes.ErrSummaryModelNotConfigured):
 		return http.StatusBadRequest
 	case errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout

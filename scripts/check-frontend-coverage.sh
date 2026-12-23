@@ -234,13 +234,20 @@ if [ ! -f "$COVERAGE_JSON" ]; then
 fi
 
 # Step 2: Detect merge-base for diff coverage
+# Prefer the merge-base closest to HEAD. Local `main` can be ahead of a stale
+# `origin/main` (no network); stopping at origin/main would attribute every
+# local main commit to this branch and fail the diff gate on unrelated code.
 MERGE_BASE=""
-if git rev-parse --verify origin/main &>/dev/null; then
-  MERGE_BASE=$(git merge-base HEAD origin/main 2>/dev/null || true)
-fi
-if [ -z "$MERGE_BASE" ] && git rev-parse --verify main &>/dev/null; then
-  MERGE_BASE=$(git merge-base HEAD main 2>/dev/null || true)
-fi
+for ref in origin/main main; do
+  if git rev-parse --verify "$ref" &>/dev/null; then
+    mb=$(git merge-base HEAD "$ref" 2>/dev/null || true)
+    if [ -n "$mb" ]; then
+      if [ -z "$MERGE_BASE" ] || git merge-base --is-ancestor "$MERGE_BASE" "$mb" 2>/dev/null; then
+        MERGE_BASE="$mb"
+      fi
+    fi
+  fi
+done
 if [ -z "$MERGE_BASE" ]; then
   MERGE_BASE=$(git rev-parse HEAD~1 2>/dev/null || true)
 fi

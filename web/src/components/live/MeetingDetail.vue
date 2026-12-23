@@ -1,7 +1,7 @@
 <template>
   <div class="meeting-panel">
     <div class="meeting-header">
-      <component :is="MEETING_ICON" :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><component :is="MEETING_ICON" :size="16" /></span>
       <button class="meeting-icon-btn" type="button" :title="t('meeting.detail.back')" data-action="meeting-back" @click="emit('back')">
         <ArrowLeft :size="14" />
       </button>

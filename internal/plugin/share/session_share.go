@@ -25,11 +25,14 @@ import (
 
 	"clawbench/internal/filex"
 	"clawbench/internal/httpx"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
 	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
+	"clawbench/internal/sharestore"
+	"clawbench/internal/store"
 )
 
 // sessionShareMaxConcurrent bounds simultaneous payload assemblies.
@@ -203,7 +206,7 @@ func requireOwnedSession(w http.ResponseWriter, r *http.Request, sessionID strin
 	if !ok {
 		return false
 	}
-	info := service.GetSessionFullInfo(sessionID)
+	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 		return false
@@ -236,7 +239,7 @@ func serveSessionShareStatus(w http.ResponseWriter, r *http.Request) {
 	// here — the share payload needs them too for the anonymous viewer.
 	sessionAgent, speakers := service.ResolveSessionSpeakers(sessionID)
 	resp := sessionShareStatusResponse{Messages: messages, SessionAgent: sessionAgent, Speakers: speakers}
-	token, exists, err := service.GetSessionShareBySession(sessionID)
+	token, exists, err := sharestore.GetSessionShareBySession(sessionID)
 	if err != nil {
 		slog.Error("session share: status lookup failed", "session", sessionID, "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -245,7 +248,7 @@ func serveSessionShareStatus(w http.ResponseWriter, r *http.Request) {
 	if exists {
 		resp.Token = token
 		resp.Path = sharePathFromToken(token)
-		if share, found, err := service.GetSessionShareByToken(token); err == nil && found {
+		if share, found, err := sharestore.GetSessionShareByToken(token); err == nil && found {
 			resp.MessageCount = share.MessageCount
 			resp.SelectedIDs = share.MessageIDs
 			resp.HasPassword = share.HasPassword
@@ -289,7 +292,7 @@ func serveSessionShareCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	existingHash, existingExpires, existingFound, secErr := service.GetSessionShareSecurityBySession(req.SessionID)
+	existingHash, existingExpires, existingFound, secErr := sharestore.GetSessionShareSecurityBySession(req.SessionID)
 	if secErr != nil {
 		slog.Error("session share: existing security lookup failed", "session", req.SessionID, "err", secErr)
 		model.WriteError(w, model.Internal(secErr))
@@ -304,7 +307,7 @@ func serveSessionShareCreate(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}
-	token, _, err := service.UpsertSessionShareWithSecurity(req.SessionID, ids, passwordHash, expiresAt)
+	token, _, err := sharestore.UpsertSessionShareWithSecurity(req.SessionID, ids, passwordHash, expiresAt)
 	if err != nil {
 		slog.Error("session share: upsert failed", "session", req.SessionID, "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -331,7 +334,7 @@ func serveSessionShareRevoke(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnedSession(w, r, req.SessionID) {
 		return
 	}
-	if err := service.DeleteSessionShareBySession(req.SessionID); err != nil {
+	if err := sharestore.DeleteSessionShareBySession(req.SessionID); err != nil {
 		slog.Error("session share: revoke failed", "session", req.SessionID, "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
@@ -386,7 +389,7 @@ func serveSessionShareList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	shares, err := service.ListSessionShares(projectPath)
+	shares, err := sharestore.ListSessionShares(projectPath)
 	if err != nil {
 		slog.Error("session share: list failed", "project", projectPath, "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -453,7 +456,7 @@ func serveSessionShareRevokeOne(w http.ResponseWriter, r *http.Request, projectP
 	// Confirm the token belongs to this project before touching it. An unknown
 	// token and another project's token get the SAME 404, so neither case
 	// discloses whether the other exists.
-	owner, found, err := service.GetSessionShareProjectByToken(token)
+	owner, found, err := sharestore.GetSessionShareProjectByToken(token)
 	if err != nil {
 		slog.Error("session share: ownership lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -464,7 +467,7 @@ func serveSessionShareRevokeOne(w http.ResponseWriter, r *http.Request, projectP
 		return
 	}
 
-	if err := service.DeleteSessionShareByToken(token); err != nil {
+	if err := sharestore.DeleteSessionShareByToken(token); err != nil {
 		slog.Error("session share: revoke-by-token failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
@@ -478,14 +481,14 @@ func serveSessionShareRevokeOne(w http.ResponseWriter, r *http.Request, projectP
 // scoped by project, and a blanket delete would revoke other projects' links
 // too.
 func serveSessionShareRevokeAll(w http.ResponseWriter, projectPath string) {
-	shares, err := service.ListSessionShares(projectPath)
+	shares, err := sharestore.ListSessionShares(projectPath)
 	if err != nil {
 		slog.Error("session share: list for clear-all failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
 	}
 	for _, s := range shares {
-		if err := service.DeleteSessionShareByToken(s.Token); err != nil {
+		if err := sharestore.DeleteSessionShareByToken(s.Token); err != nil {
 			slog.Error("session share: clear-all revoke failed", "err", err)
 			model.WriteError(w, model.Internal(err))
 			return
@@ -558,7 +561,7 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 	// owner opted in (会议结果页的「分享」开关). Otherwise the token stops
 	// resolving the moment the room closes — the token is minted automatically
 	// so viewers can join, which is not the same as publishing the record.
-	if note, ok, err := service.PublicMeetingByTokenShared(token); err != nil {
+	if note, ok, err := livenotes.PublicMeetingByTokenShared(token); err != nil {
 		slog.Error("share: meta live record lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
@@ -579,7 +582,7 @@ func serveShareMeta(w http.ResponseWriter, r *http.Request, token string) {
 // writeLiveShareMeta answers a RUNNING meeting's link. Split out of
 // serveShareMeta so that function's branch count stays readable.
 func writeLiveShareMeta(w http.ResponseWriter, r *http.Request, token string, room *liveshare.Room) {
-	hash, _, hashErr := service.GetLiveNoteSharePasswordHash(token)
+	hash, _, hashErr := sharestore.GetLiveNoteSharePasswordHash(token)
 	if hashErr != nil {
 		slog.Error("share: meta live password lookup failed", "err", hashErr)
 		model.WriteError(w, model.Internal(hashErr))
@@ -588,7 +591,7 @@ func writeLiveShareMeta(w http.ResponseWriter, r *http.Request, token string, ro
 	if metaLocked(w, r, token, hash) {
 		return
 	}
-	recordShareView(r, service.ShareKindMeeting, token)
+	recordShareView(r, sharestore.ShareKindMeeting, token)
 	httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
 		Kind:         shareKindLive,
 		Title:        room.Title(),
@@ -604,8 +607,8 @@ func writeLiveShareMeta(w http.ResponseWriter, r *http.Request, token string, ro
 
 // writeArchivedMeetingMeta answers a PUBLISHED meeting record (the room is
 // gone). Same reasoning as writeLiveShareMeta.
-func writeArchivedMeetingMeta(w http.ResponseWriter, r *http.Request, token string, note service.LiveNote) {
-	hash, _, hashErr := service.GetLiveNoteSharePasswordHash(token)
+func writeArchivedMeetingMeta(w http.ResponseWriter, r *http.Request, token string, note livenotes.LiveNote) {
+	hash, _, hashErr := sharestore.GetLiveNoteSharePasswordHash(token)
 	if hashErr != nil {
 		slog.Error("share: meta meeting password lookup failed", "err", hashErr)
 		model.WriteError(w, model.Internal(hashErr))
@@ -614,7 +617,7 @@ func writeArchivedMeetingMeta(w http.ResponseWriter, r *http.Request, token stri
 	if metaLocked(w, r, token, hash) {
 		return
 	}
-	recordShareView(r, service.ShareKindMeeting, token)
+	recordShareView(r, sharestore.ShareKindMeeting, token)
 	httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
 		Kind:        shareKindLive,
 		Title:       note.Title,
@@ -628,7 +631,7 @@ func writeArchivedMeetingMeta(w http.ResponseWriter, r *http.Request, token stri
 // writeSessionShareMeta answers a conversation share's meta. Reports whether it
 // handled the token (false means "not a session share", the caller moves on).
 func writeSessionShareMeta(w http.ResponseWriter, r *http.Request, token string) bool {
-	share, ok, err := service.GetSessionShareByToken(token)
+	share, ok, err := sharestore.GetSessionShareByToken(token)
 	if err != nil {
 		slog.Error("share: meta session lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -640,9 +643,9 @@ func writeSessionShareMeta(w http.ResponseWriter, r *http.Request, token string)
 	if metaLocked(w, r, token, share.PasswordHash) {
 		return true
 	}
-	recordShareView(r, service.ShareKindSession, token)
+	recordShareView(r, sharestore.ShareKindSession, token)
 	projectName := ""
-	if info := service.GetSessionFullInfo(share.SessionID); info != nil {
+	if info := store.GetSessionFullInfo(share.SessionID); info != nil {
 		projectName = shareProjectName(info.ProjectPath)
 	}
 	httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
@@ -657,7 +660,7 @@ func writeSessionShareMeta(w http.ResponseWriter, r *http.Request, token string)
 // writeFileShareMeta answers a file/folder share's meta. Reports whether it
 // handled the token.
 func writeFileShareMeta(w http.ResponseWriter, r *http.Request, token string) bool {
-	path, name, root, fileOK, err := service.GetFileShareByToken(token)
+	path, name, root, fileOK, err := sharestore.GetFileShareByToken(token)
 	if err != nil {
 		slog.Error("share: meta file lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -666,7 +669,7 @@ func writeFileShareMeta(w http.ResponseWriter, r *http.Request, token string) bo
 	if !fileOK {
 		return false
 	}
-	hash, _, hashErr := service.GetFileSharePasswordHash(token)
+	hash, _, hashErr := sharestore.GetFileSharePasswordHash(token)
 	if hashErr != nil {
 		slog.Error("share: meta file password lookup failed", "err", hashErr)
 		model.WriteError(w, model.Internal(hashErr))
@@ -675,7 +678,7 @@ func writeFileShareMeta(w http.ResponseWriter, r *http.Request, token string) bo
 	if metaLocked(w, r, token, hash) {
 		return true
 	}
-	recordShareView(r, service.ShareKindFile, token)
+	recordShareView(r, sharestore.ShareKindFile, token)
 	// A share of a directory opens the folder listing; a share of a file
 	// opens its preview. The kind is decided from disk, not stored, so a
 	// path that changed type after the link was created still resolves to
@@ -686,7 +689,7 @@ func writeFileShareMeta(w http.ResponseWriter, r *http.Request, token string) bo
 		kind = shareKindDir
 	}
 	projectName := ""
-	if p, found, perr := service.GetFileShareProjectByToken(token); perr == nil && found {
+	if p, found, perr := sharestore.GetFileShareProjectByToken(token); perr == nil && found {
 		projectName = shareProjectName(p)
 	}
 	httpx.WriteJSON(w, http.StatusOK, shareMetaResponse{
@@ -711,7 +714,7 @@ func writeFileShareMeta(w http.ResponseWriter, r *http.Request, token string) bo
 // Revocation is checked BEFORE the conditional request: a revoked token must
 // 404 even when the caller still holds a valid ETag.
 func serveShareSessionPayload(w http.ResponseWriter, r *http.Request, token string) {
-	share, ok, err := service.GetSessionShareByToken(token)
+	share, ok, err := sharestore.GetSessionShareByToken(token)
 	if err != nil {
 		slog.Error("share: public session lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))

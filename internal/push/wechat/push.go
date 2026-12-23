@@ -9,9 +9,9 @@ import (
 )
 
 // PushSessionEvent sends a WeChat notification for a session event.
-// Only processes completed/cancelled/permission_pending statuses.
+// Only processes completed/cancelled/card_pending statuses.
 // Returns true if the notification was sent to at least one subscriber.
-func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, toolName, toolInput string) bool {
+func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, cardTitle, cardDetail string) bool {
 	if !IsStarted() || db == nil {
 		return false
 	}
@@ -31,15 +31,15 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 				preview,
 				common.ReplyHintPlain(userID, sessionID, "PushReplyHintSend"))
 		})
-	case "permission_pending":
-		detail := common.PermissionDetailText(toolName, toolInput)
+	case "card_pending":
+		detail := common.CardPendingDetailText(cardTitle, cardDetail)
 		return sendToAllSubscribers(func(userID string) string {
-			return fmt.Sprintf("%s\n%s\n%s\n\n%s\n\n---\n%s",
+			return fmt.Sprintf("%s\n%s\n%s\n\n%s\n\n%s",
 				common.T("PushActionRequired"),
 				common.LabelValuePlain(common.T("PushLabelSession"), sessionTitle),
 				common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
 				detail,
-				common.ReplyHintPlain(userID, sessionID, "PushReplyHintQueue"))
+				common.T("PushOpenAppHint"))
 		})
 	default:
 		return false

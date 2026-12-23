@@ -10,7 +10,6 @@ import (
 
 	"clawbench/internal/apphost"
 	"clawbench/internal/service"
-	"clawbench/internal/store"
 )
 
 // 应用 → 平台的一次写入通知。
@@ -96,7 +95,7 @@ func projectIDOfPath(projectPath string) int64 {
 	if strings.TrimSpace(projectPath) == "" {
 		return 0
 	}
-	id, err := store.ProjectIDForPath(projectPath)
+	id, err := service.ProjectIDForPath(projectPath)
 	if err != nil {
 		return 0
 	}

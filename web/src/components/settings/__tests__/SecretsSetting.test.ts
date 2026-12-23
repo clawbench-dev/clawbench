@@ -9,7 +9,10 @@ interface SecretMeta { name: string; description: string; updatedAt: string }
 let list: SecretMeta[] = []
 
 const apiGet = vi.fn(async () => ({ secrets: list.map(s => ({ ...s })) }))
-const apiPost = vi.fn(async (_url: string, body: any) => {
+const apiPost = vi.fn(async (url: string, body: any) => {
+  if (url === '/api/secrets/rotate-key') {
+    return { rotated: list.length }
+  }
   const meta = { name: body.name, description: body.description, updatedAt: '2026-12-16 14:32:00' }
   list.push(meta)
   return meta
@@ -200,5 +203,33 @@ describe('SecretsSetting', () => {
     expect(dialogConfirm).toHaveBeenCalledTimes(1)
     expect(apiDelete).not.toHaveBeenCalled()
     expect(wrapper.findAll('.secret-row')).toHaveLength(2)
+  })
+
+  it('rotates the master key only after the confirmation', async () => {
+    const wrapper = mountSetting()
+    await flushPromises()
+    await wrapper.find('[data-secrets-rotate-key]').trigger('click')
+    await flushPromises()
+
+    const [message, opts] = dialogConfirm.mock.calls[0]
+    expect(message).toContain('new master key')
+    expect(opts).toEqual(expect.objectContaining({
+      title: 'Rotate master key',
+      confirmText: 'Rotate master key',
+      dangerous: true,
+    }))
+    expect(apiPost).toHaveBeenCalledWith('/api/secrets/rotate-key', {})
+    expect(toastShow).toHaveBeenCalledWith('Master key rotated; 2 credentials re-encrypted')
+  })
+
+  it('does not rotate when the confirmation is declined', async () => {
+    dialogConfirm.mockResolvedValue(false)
+    const wrapper = mountSetting()
+    await flushPromises()
+    await wrapper.find('[data-secrets-rotate-key]').trigger('click')
+    await flushPromises()
+
+    expect(dialogConfirm).toHaveBeenCalledTimes(1)
+    expect(apiPost).not.toHaveBeenCalled()
   })
 })

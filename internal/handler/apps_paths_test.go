@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"clawbench/internal/apphost"
+	"clawbench/internal/dbschema"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // frontendApp 放一个纯前端应用（没有进程），可选入口页。
@@ -36,7 +38,7 @@ func TestServeAppPrefix_DispatchesEveryPlatformRoute(t *testing.T) {
 	// 自己的测试是直接调函数的，发现不了。
 	for _, route := range appPlatformRoutes {
 		method := http.MethodPost
-		if route.Path == "/api/apps/_cards" {
+		if route.Path == "/api/apps/_renderers" {
 			method = http.MethodGet
 		}
 		w := httptest.NewRecorder()
@@ -402,11 +404,11 @@ func TestAppIDFromPath(t *testing.T) {
 func TestServeAppNotify_StoresAndDeduplicates(t *testing.T) {
 	setupAppHost(t)
 	putApp(t, appHost.Registry, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["true"],"capabilities":["notify.write"]}`)
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
-	if _, err := db.Exec(service.NotificationsDDL); err != nil {
+	if _, err := db.Exec(dbschema.NotificationsDDL); err != nil {
 		t.Fatalf("notifications ddl: %v", err)
 	}
 	cleanup := store.SetDBForTest(db, db)
@@ -485,7 +487,7 @@ func TestServeAppTaskCreate_Success(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putTaskApp(t, reg, "app1", true)
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
@@ -574,11 +576,11 @@ func TestServeAppInvoke_NotifyAndChatInject(t *testing.T) {
 	_, reg := setupAppHost(t)
 	frontendApp(t, reg, `["notify.write","chat.inject"]`)
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}
-	if _, err := db.Exec(service.NotificationsDDL); err != nil {
+	if _, err := db.Exec(dbschema.NotificationsDDL); err != nil {
 		t.Fatalf("notifications ddl: %v", err)
 	}
 	cleanup := store.SetDBForTest(db, db)

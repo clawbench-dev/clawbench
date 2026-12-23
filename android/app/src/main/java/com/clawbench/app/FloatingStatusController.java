@@ -174,7 +174,7 @@ public class FloatingStatusController {
      */
     public static boolean isActiveStatus(String eventType, String status) {
         if ("session_update".equals(eventType)) {
-            return "running".equals(status) || "permission_pending".equals(status);
+            return "running".equals(status) || "card_pending".equals(status);
         }
         if ("task_update".equals(eventType)) {
             return "running".equals(status);
@@ -263,13 +263,13 @@ public class FloatingStatusController {
                     // group (pending > running > unread), so it must not stay
                     // counted unread.
                     changed |= unreadSessions.remove(id);
-                    if ("permission_pending".equals(status)) {
+                    if ("card_pending".equals(status)) {
                         changed |= pendingSessions.add(id);
                     }
                 } else if (isTerminalStatus(status)) {
                     changed = runningSessions.remove(id);
                     changed |= pendingSessions.remove(id);
-                } else if ("permission_resolved".equals(status)) {
+                } else if ("card_resolved".equals(status)) {
                     // The session is still running, so it must NOT be removed
                     // from runningSessions here.
                     changed = pendingSessions.remove(id);
@@ -491,7 +491,7 @@ public class FloatingStatusController {
                 if (id.isEmpty()) {
                     continue;
                 }
-                if (s.optBoolean("pendingApproval", false)) {
+                if (s.optBoolean("pendingCard", false)) {
                     // Pending wins over running (yellow > green), matching the
                     // panel's status-dot priority and the capsule's mutual
                     // exclusion between the running and pending groups.
@@ -569,7 +569,7 @@ public class FloatingStatusController {
     /**
      * Compute the capsule's three stats from an overview JSON object:
      * {running, pending, unread}. The groups are mutually exclusive —
-     * pendingApproval wins over running for a session that has both flags
+     * pendingCard wins over running for a session that has both flags
      * (matching the panel's yellow > green status-dot priority), and unread
      * only counts sessions that are neither running nor pending. Pure: only
      * org.json, so unit-testable with plain JUnit.

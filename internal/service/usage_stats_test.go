@@ -10,7 +10,9 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/ai"
+	dbmig "clawbench/internal/db"
 	"clawbench/internal/service"
+	"clawbench/internal/usagestats"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -111,7 +113,7 @@ func insertUsageSeed(t *testing.T, db *sql.DB, s usageSeed) {
 	}
 }
 
-func usageParams(p service.UsageParams) service.UsageParams {
+func usageParams(p usagestats.UsageParams) usagestats.UsageParams {
 	if p.Start.IsZero() {
 		p.Start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
@@ -119,7 +121,7 @@ func usageParams(p service.UsageParams) service.UsageParams {
 		p.End = time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 	}
 	if p.SortBy == "" {
-		p.SortBy = service.MetricTotal
+		p.SortBy = usagestats.MetricTotal
 	}
 	return p
 }
@@ -151,10 +153,10 @@ func TestUsageStatsTotalsAndProjectIsolation(t *testing.T) {
 		input: 5000, output: 5000, total: 10000,
 	})
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/a",
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 
@@ -170,7 +172,7 @@ func TestUsageStatsTotalsAndProjectIsolation(t *testing.T) {
 
 	// Grouped by model: glm (150 total) + deepseek (300 total), sorted by total desc.
 	require.Len(t, res.Rows, 2)
-	byModel := map[string]*service.UsageRow{}
+	byModel := map[string]*usagestats.UsageRow{}
 	for _, r := range res.Rows {
 		byModel[r.Key["model"]] = r
 	}
@@ -196,10 +198,10 @@ func TestUsageStatsCartesianDimsAndAgentJoin(t *testing.T) {
 		backend: "claude", model: "opus", createdAt: "2026-01-12 10:00:00", total: 30,
 	})
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimBackend, service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimBackend, usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	require.Len(t, res.Rows, 3)
@@ -212,15 +214,15 @@ func TestUsageStatsCartesianDimsAndAgentJoin(t *testing.T) {
 	assert.True(t, seen["claude/opus"])
 
 	// Agent dim resolves agents.name.
-	res2, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res2, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimAgent},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
-		SortBy:      service.MetricTotal,
+		Dims:        []usagestats.UsageDim{usagestats.DimAgent},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
+		SortBy:      usagestats.MetricTotal,
 	}))
 	require.NoError(t, err)
 	require.Len(t, res2.Rows, 2)
-	byAgent := map[string]*service.UsageRow{}
+	byAgent := map[string]*usagestats.UsageRow{}
 	for _, r := range res2.Rows {
 		byAgent[r.Key["agent"]] = r
 	}
@@ -238,10 +240,10 @@ func TestUsageStatsAgentFallbackToID(t *testing.T) {
 		backend: "claude", model: "opus", createdAt: "2026-01-10 10:00:00", total: 7,
 	})
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimAgent},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimAgent},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	require.Len(t, res.Rows, 1)
@@ -269,16 +271,16 @@ func TestUsageStatsAgentFilter(t *testing.T) {
 		backend: "claude", model: "opus", createdAt: "2026-01-12 10:00:00", total: 400,
 	})
 
-	base := service.UsageParams{
+	base := usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimAgent},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimAgent},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}
 
 	// One agent.
 	one := base
 	one.AgentIDs = []string{"agent-a"}
-	res, err := service.UsageStats(context.Background(), usageParams(one))
+	res, err := usagestats.UsageStats(context.Background(), usageParams(one))
 	require.NoError(t, err)
 	assert.Equal(t, int64(100), res.Totals.Total)
 	require.Len(t, res.Rows, 1)
@@ -287,13 +289,13 @@ func TestUsageStatsAgentFilter(t *testing.T) {
 	// Several agents, including a deleted one.
 	several := base
 	several.AgentIDs = []string{"agent-b", "agent-gone"}
-	res, err = service.UsageStats(context.Background(), usageParams(several))
+	res, err = usagestats.UsageStats(context.Background(), usageParams(several))
 	require.NoError(t, err)
 	assert.Equal(t, int64(600), res.Totals.Total)
 	assert.Len(t, res.Rows, 2)
 
 	// No filter → every agent, unchanged.
-	res, err = service.UsageStats(context.Background(), usageParams(base))
+	res, err = usagestats.UsageStats(context.Background(), usageParams(base))
 	require.NoError(t, err)
 	assert.Equal(t, int64(700), res.Totals.Total)
 	assert.Len(t, res.Rows, 3)
@@ -313,10 +315,10 @@ func TestUsageStatsEmptyLabelAndZeroUsageRowsIncluded(t *testing.T) {
 		backend: "claude", model: "", createdAt: "2026-01-11 10:00:00", // zero usage
 	})
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	require.Len(t, res.Rows, 1)
@@ -343,10 +345,10 @@ func TestUsageStatsTrendByDay(t *testing.T) {
 		backend: "codebuddy", model: "deepseek", createdAt: "2026-01-11 09:00:00", total: 30,
 	})
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 		Trend:       true,
 	}))
 	require.NoError(t, err)
@@ -386,11 +388,11 @@ func TestUsageStatsDurationMetric(t *testing.T) {
 		total: 0, wallMs: 5_000,
 	})
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimBackend},
-		Metrics:     []service.UsageMetric{service.MetricDuration},
-		SortBy:      service.MetricDuration,
+		Dims:        []usagestats.UsageDim{usagestats.DimBackend},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricDuration},
+		SortBy:      usagestats.MetricDuration,
 		SortDesc:    true,
 	}))
 	require.NoError(t, err)
@@ -412,10 +414,10 @@ func TestUsageStatsEmptyResult(t *testing.T) {
 	db := setupDB(t)
 	ensureAgentsTable(t, db)
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/nothing-here",
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	require.NotNil(t, res.Totals)
@@ -427,57 +429,59 @@ func TestUsageStatsValidation(t *testing.T) {
 	db := setupDB(t)
 	ensureAgentsTable(t, db)
 
-	base := service.UsageParams{
+	base := usagestats.UsageParams{
 		ProjectPath: "/p",
 		Start:       time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		End:         time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
-		SortBy:      service.MetricTotal,
+		SortBy:      usagestats.MetricTotal,
 	}
 
 	cases := []struct {
 		name string
 		want string // expected stable error code
-		mut  func(*service.UsageParams)
+		mut  func(*usagestats.UsageParams)
 	}{
-		{"missing dims", "missing_dims", func(p *service.UsageParams) { p.Dims = nil }},
-		{"invalid dim", "invalid_dim", func(p *service.UsageParams) { p.Dims = []service.UsageDim{"nope"} }},
-		{"duplicate dims", "duplicate_dim", func(p *service.UsageParams) { p.Dims = []service.UsageDim{service.DimModel, service.DimModel} }},
-		{"missing metrics", "missing_metrics", func(p *service.UsageParams) {
-			p.Dims = []service.UsageDim{service.DimModel}
+		{"missing dims", "missing_dims", func(p *usagestats.UsageParams) { p.Dims = nil }},
+		{"invalid dim", "invalid_dim", func(p *usagestats.UsageParams) { p.Dims = []usagestats.UsageDim{"nope"} }},
+		{"duplicate dims", "duplicate_dim", func(p *usagestats.UsageParams) {
+			p.Dims = []usagestats.UsageDim{usagestats.DimModel, usagestats.DimModel}
+		}},
+		{"missing metrics", "missing_metrics", func(p *usagestats.UsageParams) {
+			p.Dims = []usagestats.UsageDim{usagestats.DimModel}
 			p.Metrics = nil
 		}},
-		{"invalid sort", "invalid_sort", func(p *service.UsageParams) {
-			p.Dims = []service.UsageDim{service.DimModel}
-			p.Metrics = []service.UsageMetric{service.MetricTotal}
+		{"invalid sort", "invalid_sort", func(p *usagestats.UsageParams) {
+			p.Dims = []usagestats.UsageDim{usagestats.DimModel}
+			p.Metrics = []usagestats.UsageMetric{usagestats.MetricTotal}
 			p.SortBy = "bogus"
 		}},
-		{"end before start", "invalid_range", func(p *service.UsageParams) {
-			p.Dims = []service.UsageDim{service.DimModel}
-			p.Metrics = []service.UsageMetric{service.MetricTotal}
+		{"end before start", "invalid_range", func(p *usagestats.UsageParams) {
+			p.Dims = []usagestats.UsageDim{usagestats.DimModel}
+			p.Metrics = []usagestats.UsageMetric{usagestats.MetricTotal}
 			p.End = p.Start
 		}},
-		{"span over 370 days", "range_too_long", func(p *service.UsageParams) {
-			p.Dims = []service.UsageDim{service.DimModel}
-			p.Metrics = []service.UsageMetric{service.MetricTotal}
+		{"span over 370 days", "range_too_long", func(p *usagestats.UsageParams) {
+			p.Dims = []usagestats.UsageDim{usagestats.DimModel}
+			p.Metrics = []usagestats.UsageMetric{usagestats.MetricTotal}
 			p.End = p.Start.AddDate(1, 1, 0) // ~396 days
 		}},
-		{"more than four dims", "too_many_dims", func(p *service.UsageParams) {
+		{"more than four dims", "too_many_dims", func(p *usagestats.UsageParams) {
 			// Five entries including a duplicate: the cap must trip on count
 			// before the duplicate check, so this pins maxUsageDims (4) itself
 			// rather than accidentally passing via duplicate_dim.
-			p.Dims = []service.UsageDim{
-				service.DimProject, service.DimModel, service.DimBackend, service.DimAgent, service.DimModel,
+			p.Dims = []usagestats.UsageDim{
+				usagestats.DimProject, usagestats.DimModel, usagestats.DimBackend, usagestats.DimAgent, usagestats.DimModel,
 			}
-			p.Metrics = []service.UsageMetric{service.MetricTotal}
+			p.Metrics = []usagestats.UsageMetric{usagestats.MetricTotal}
 		}},
-		{"blank agent id", "invalid_agent", func(p *service.UsageParams) {
-			p.Dims = []service.UsageDim{service.DimModel}
-			p.Metrics = []service.UsageMetric{service.MetricTotal}
+		{"blank agent id", "invalid_agent", func(p *usagestats.UsageParams) {
+			p.Dims = []usagestats.UsageDim{usagestats.DimModel}
+			p.Metrics = []usagestats.UsageMetric{usagestats.MetricTotal}
 			p.AgentIDs = []string{"agent-a", "  "}
 		}},
-		{"too many agents", "too_many_agents", func(p *service.UsageParams) {
-			p.Dims = []service.UsageDim{service.DimModel}
-			p.Metrics = []service.UsageMetric{service.MetricTotal}
+		{"too many agents", "too_many_agents", func(p *usagestats.UsageParams) {
+			p.Dims = []usagestats.UsageDim{usagestats.DimModel}
+			p.Metrics = []usagestats.UsageMetric{usagestats.MetricTotal}
 			for range 101 {
 				p.AgentIDs = append(p.AgentIDs, "agent")
 			}
@@ -487,9 +491,9 @@ func TestUsageStatsValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := base
 			tc.mut(&p)
-			_, err := service.UsageStats(context.Background(), p)
+			_, err := usagestats.UsageStats(context.Background(), p)
 			require.Error(t, err)
-			var vErr *service.UsageStatsError
+			var vErr *usagestats.UsageStatsError
 			require.ErrorAs(t, err, &vErr, "expected validation error, got %T", err)
 			assert.Equal(t, tc.want, vErr.Code,
 				"the rejection reason must be the specific rule, not a coincidental one")
@@ -513,11 +517,11 @@ func TestUsageStatsSortByCostAsc(t *testing.T) {
 	})
 
 	// Ascending cost → cheapest (codebuddy/glm) first.
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimBackend},
-		Metrics:     []service.UsageMetric{service.MetricCost, service.MetricInput, service.MetricCredit},
-		SortBy:      service.MetricCost,
+		Dims:        []usagestats.UsageDim{usagestats.DimBackend},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricCost, usagestats.MetricInput, usagestats.MetricCredit},
+		SortBy:      usagestats.MetricCost,
 		SortDesc:    false,
 	}))
 	require.NoError(t, err)
@@ -543,10 +547,10 @@ func TestUsageStatsSurvivesSessionHardDelete(t *testing.T) {
 		input: 100, output: 50, total: 150, cacheHit: 40, cacheMiss: 10, credit: 1.5, costUSD: 0.02,
 	})
 
-	before, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	before, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	require.Equal(t, int64(150), before.Totals.Total)
@@ -561,10 +565,10 @@ func TestUsageStatsSurvivesSessionHardDelete(t *testing.T) {
 	assert.Equal(t, 1, ledgerCount, "usage ledger must survive session deletion")
 
 	// Statistics must still report the consumed usage after deletion.
-	after, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	after, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	require.NotNil(t, after.Totals)
@@ -592,10 +596,10 @@ func TestUsageStatsSurvivesPurgeDeletedData(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), sessionsPurged)
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, int64(150), res.Totals.Total, "purge must not remove usage ledger rows")
@@ -671,10 +675,10 @@ func TestUsageStatsResendAfterRewindNotDoubleCounted(t *testing.T) {
 
 	// Total = retained rewound turn (50) + original turn 1 (100) + re-send (100).
 	// No double-count: the rewound row and the re-sent row are separate records.
-	got, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	got, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/p",
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, int64(250), got.Totals.Total)
@@ -711,14 +715,14 @@ func TestUsageStatsForkDoesNotDoubleCountOnBackfill(t *testing.T) {
 	require.NoError(t, err)
 
 	// Startup backfill must not resurrect usage for the forked copy.
-	service.MigrateMetadataFromContent()
+	dbmig.MigrateMetadataFromContent()
 
-	got, err := service.UsageStats(context.Background(), service.UsageParams{
+	got, err := usagestats.UsageStats(context.Background(), usagestats.UsageParams{
 		ProjectPath: "/p",
 		Start:       time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		End:         time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(100), got.Totals.Total, "fork must not double-count usage on backfill")
@@ -783,19 +787,19 @@ func TestUsageStatsScopeAllSpansProjects(t *testing.T) {
 	ensureAgentsTable(t, db)
 	seedTwoProjects(t, db)
 
-	single, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
+	single, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
 		ProjectPath: "/a",
-		Dims:        []service.UsageDim{service.DimModel},
-		Metrics:     []service.UsageMetric{service.MetricTotal},
+		Dims:        []usagestats.UsageDim{usagestats.DimModel},
+		Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, int64(150), single.Totals.Total, "default scope stays single-project")
 	require.Len(t, single.Rows, 1)
 
-	all, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
-		Scope:   service.ScopeAll,
-		Dims:    []service.UsageDim{service.DimModel},
-		Metrics: []service.UsageMetric{service.MetricTotal},
+	all, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
+		Scope:   usagestats.ScopeAll,
+		Dims:    []usagestats.UsageDim{usagestats.DimModel},
+		Metrics: []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, int64(450), all.Totals.Total, "scope=all must span every project")
@@ -824,10 +828,10 @@ func TestUsageStatsScopeAllIncludesEmptyProjectPath(t *testing.T) {
 		input: 20, output: 5, total: 25,
 	})
 
-	all, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
-		Scope:   service.ScopeAll,
-		Dims:    []service.UsageDim{service.DimModel},
-		Metrics: []service.UsageMetric{service.MetricTotal},
+	all, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
+		Scope:   usagestats.ScopeAll,
+		Dims:    []usagestats.UsageDim{usagestats.DimModel},
+		Metrics: []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, int64(125), all.Totals.Total,
@@ -843,16 +847,16 @@ func TestUsageStatsProjectDimGroupsByProject(t *testing.T) {
 	ensureAgentsTable(t, db)
 	seedTwoProjects(t, db)
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
-		Scope:    service.ScopeAll,
-		Dims:     []service.UsageDim{service.DimProject},
-		Metrics:  []service.UsageMetric{service.MetricTotal},
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
+		Scope:    usagestats.ScopeAll,
+		Dims:     []usagestats.UsageDim{usagestats.DimProject},
+		Metrics:  []usagestats.UsageMetric{usagestats.MetricTotal},
 		SortDesc: true,
 	}))
 	require.NoError(t, err)
 
 	require.Len(t, res.Rows, 2)
-	byProject := map[string]*service.UsageRow{}
+	byProject := map[string]*usagestats.UsageRow{}
 	for _, r := range res.Rows {
 		byProject[r.Key["project"]] = r
 	}
@@ -877,10 +881,10 @@ func TestUsageStatsProjectDimEmptyBucket(t *testing.T) {
 		input: 10, output: 10, total: 20,
 	})
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
-		Scope:   service.ScopeAll,
-		Dims:    []service.UsageDim{service.DimProject},
-		Metrics: []service.UsageMetric{service.MetricTotal},
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
+		Scope:   usagestats.ScopeAll,
+		Dims:    []usagestats.UsageDim{usagestats.DimProject},
+		Metrics: []usagestats.UsageMetric{usagestats.MetricTotal},
 	}))
 	require.NoError(t, err)
 	require.Len(t, res.Rows, 1)
@@ -904,10 +908,10 @@ func TestUsageStatsScopeAllTrendKeepsProjectDim(t *testing.T) {
 		input: 10, output: 10, total: 20,
 	})
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
-		Scope:   service.ScopeAll,
-		Dims:    []service.UsageDim{service.DimProject},
-		Metrics: []service.UsageMetric{service.MetricTotal},
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
+		Scope:   usagestats.ScopeAll,
+		Dims:    []usagestats.UsageDim{usagestats.DimProject},
+		Metrics: []usagestats.UsageMetric{usagestats.MetricTotal},
 		Trend:   true,
 		TopN:    1,
 	}))
@@ -927,10 +931,10 @@ func TestUsageStatsAllFourDimsAccepted(t *testing.T) {
 	ensureAgentsTable(t, db)
 	seedTwoProjects(t, db)
 
-	res, err := service.UsageStats(context.Background(), usageParams(service.UsageParams{
-		Scope:    service.ScopeAll,
-		Dims:     []service.UsageDim{service.DimProject, service.DimModel, service.DimBackend, service.DimAgent},
-		Metrics:  []service.UsageMetric{service.MetricTotal},
+	res, err := usagestats.UsageStats(context.Background(), usageParams(usagestats.UsageParams{
+		Scope:    usagestats.ScopeAll,
+		Dims:     []usagestats.UsageDim{usagestats.DimProject, usagestats.DimModel, usagestats.DimBackend, usagestats.DimAgent},
+		Metrics:  []usagestats.UsageMetric{usagestats.MetricTotal},
 		SortDesc: true,
 	}))
 	require.NoError(t, err)
@@ -948,32 +952,32 @@ func TestUsageStatsScopeValidation(t *testing.T) {
 	db := setupDB(t)
 	ensureAgentsTable(t, db)
 
-	base := func() service.UsageParams {
-		return usageParams(service.UsageParams{
+	base := func() usagestats.UsageParams {
+		return usageParams(usagestats.UsageParams{
 			ProjectPath: "/p",
-			Dims:        []service.UsageDim{service.DimModel},
-			Metrics:     []service.UsageMetric{service.MetricTotal},
+			Dims:        []usagestats.UsageDim{usagestats.DimModel},
+			Metrics:     []usagestats.UsageMetric{usagestats.MetricTotal},
 		})
 	}
 
 	t.Run("unknown scope rejected", func(t *testing.T) {
 		p := base()
 		p.Scope = "everything"
-		_, err := service.UsageStats(context.Background(), p)
-		var vErr *service.UsageStatsError
+		_, err := usagestats.UsageStats(context.Background(), p)
+		var vErr *usagestats.UsageStatsError
 		require.ErrorAs(t, err, &vErr)
 		assert.Equal(t, "invalid_scope", vErr.Code)
 	})
 
 	t.Run("scope=all ignores a supplied project path", func(t *testing.T) {
 		p := base()
-		p.Scope = service.ScopeAll
+		p.Scope = usagestats.ScopeAll
 		p.ProjectPath = "/p"
 		// The handler blanks the path, but a direct caller may pass one; the
 		// only sane reading of "aggregate everything" is to ignore it. This
 		// must not be an error: the browser panel keeps its project cookie
 		// attached while toggling to "all projects".
-		res, err := service.UsageStats(context.Background(), p)
+		res, err := usagestats.UsageStats(context.Background(), p)
 		require.NoError(t, err)
 		require.NotNil(t, res)
 	})
@@ -981,8 +985,8 @@ func TestUsageStatsScopeValidation(t *testing.T) {
 	t.Run("empty project still rejected without scope=all", func(t *testing.T) {
 		p := base()
 		p.ProjectPath = ""
-		_, err := service.UsageStats(context.Background(), p)
-		var vErr *service.UsageStatsError
+		_, err := usagestats.UsageStats(context.Background(), p)
+		var vErr *usagestats.UsageStatsError
 		require.ErrorAs(t, err, &vErr)
 		assert.Equal(t, "missing_project", vErr.Code)
 	})
@@ -990,15 +994,15 @@ func TestUsageStatsScopeValidation(t *testing.T) {
 	t.Run("scope=all with no project path is accepted", func(t *testing.T) {
 		p := base()
 		p.ProjectPath = ""
-		p.Scope = service.ScopeAll
-		_, err := service.UsageStats(context.Background(), p)
+		p.Scope = usagestats.ScopeAll
+		_, err := usagestats.UsageStats(context.Background(), p)
 		require.NoError(t, err)
 	})
 
 	t.Run("explicit scope=project behaves like the default", func(t *testing.T) {
 		p := base()
-		p.Scope = service.ScopeProject
-		_, err := service.UsageStats(context.Background(), p)
+		p.Scope = usagestats.ScopeProject
+		_, err := usagestats.UsageStats(context.Background(), p)
 		require.NoError(t, err)
 	})
 }

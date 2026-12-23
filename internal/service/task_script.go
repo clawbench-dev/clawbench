@@ -176,8 +176,11 @@ func RunTaskScript(ctx context.Context, script string, workDir string, timeout t
 		cmd = exec.CommandContext(scriptCtx, shell, "-c", script)
 	} else {
 		// Windows fallback: ResolveLoginShell() returns empty on Windows
-		// when $SHELL is not set — use cmd.exe instead.
-		cmd = exec.CommandContext(scriptCtx, "cmd", "/C", script)
+		// when $SHELL is not set — use cmd.exe instead. The script goes over
+		// verbatim (SysProcAttr.CmdLine): Go's default escaping re-quotes it
+		// with CommandLineToArgvW rules, which cmd.exe does not undo and which
+		// turn quoted paths into literal quote characters (issue #850).
+		cmd = platform.CmdExeContext(scriptCtx, script)
 	}
 	if workDir != "" {
 		cmd.Dir = workDir

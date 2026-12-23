@@ -40,7 +40,12 @@ func parseNotifications(buf []acp.SessionNotification) []parsedMessage {
 			return
 		}
 		blocks = ai.MergeConsecutiveThinkingBlocks(blocks)
-		contentMap := map[string]any{"blocks": blocks}
+		// Mirror the real write path (session_sync.go): the stored row is the
+		// slim shape — tool input/output live in chat_tool_calls, not the
+		// content column. Serializing the full blocks here made this helper
+		// disagree with production, which is why its own "output must not be
+		// in the slim shape" assertion had been failing.
+		contentMap := map[string]any{"blocks": model.SlimBlocks(blocks)}
 		if currentRole == "assistant" {
 			contentMap["metadata"] = map[string]any{"transport": "acp-stdio"}
 		}

@@ -11,8 +11,8 @@ import (
 	"clawbench/internal/model"
 )
 
-// 身份与偏好：user.nickname（智能体怎么称呼你，会议里也用它显示名字）与
-// user.profile（一段自我描述，会注入每个智能体的系统提示词）。
+// 身份与偏好：user.nickname（专家怎么称呼你，会议里也用它显示名字）与
+// user.profile（一段自我描述，会注入每个专家的系统提示词）。
 //
 // 只碰 user 这一段：PATCH /api/config 还能改密码、TLS、端口与各类密钥，
 // 本工具绝不能长成通用的「改配置」入口（见 tools_config.go 顶部的说明）。
@@ -31,8 +31,8 @@ type userConfigView struct {
 
 // UserProfile 是身份的对外形状。
 type UserProfile struct {
-	Nickname string `json:"nickname" jsonschema:"智能体与会议怎么称呼你；空表示未设置"`
-	Profile  string `json:"profile" jsonschema:"自我介绍（角色、擅长、偏好），会注入每个智能体的系统提示词；最多 4000 字"`
+	Nickname string `json:"nickname" jsonschema:"专家与会议怎么称呼你；空表示未设置"`
+	Profile  string `json:"profile" jsonschema:"自我介绍（角色、擅长、偏好），会注入每个专家的系统提示词；最多 4000 字"`
 }
 
 // UpdateUserProfileArgs 是 update_user_profile 的参数。指针表示「是否修改」：

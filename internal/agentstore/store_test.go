@@ -20,6 +20,8 @@ func setupDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
 	require.NoError(t, err)
+	_, err = db.Exec(dbschema.HarnessesDDL)
+	require.NoError(t, err)
 	_, err = db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 	restore := store.SetDBForTest(db, db)
@@ -31,16 +33,21 @@ func setupDB(t *testing.T) *sql.DB {
 }
 
 func TestSaveAndLoadAgentRoundTrip(t *testing.T) {
-	setupDB(t)
+	db := setupDB(t)
+
+	// The capability snapshot (models) belongs to the harness, not the agent.
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "claude", Vendor: "claude", Name: "Claude",
+		Models: []model.AgentModel{{ID: "claude-sonnet", Name: "Sonnet"}},
+	}))
 
 	agent := &model.Agent{
 		ID:                 "claude-1",
 		Name:               "Claude One",
-		Backend:            "claude",
+		HarnessID:          "claude",
 		Specialty:          "coding",
 		PreferredModel:     "claude-sonnet",
 		CustomSystemPrompt: "be terse",
-		Models:             []model.AgentModel{{ID: "claude-sonnet", Name: "Sonnet"}},
 		SortOrder:          3,
 	}
 	require.NoError(t, SaveAgent(store.WriteDB(), agent))
@@ -52,9 +59,17 @@ func TestSaveAndLoadAgentRoundTrip(t *testing.T) {
 	assert.Equal(t, "Claude One", got.Name)
 	assert.Equal(t, "claude-sonnet", got.PreferredModel)
 	assert.Equal(t, "be terse", got.CustomSystemPrompt)
-	require.Len(t, got.Models, 1)
-	assert.Equal(t, "Sonnet", got.Models[0].Name)
+	assert.Equal(t, "claude", got.HarnessID)
 	assert.Equal(t, 3, got.SortOrder)
+
+	// The snapshot arrives once the harness set is in memory (the load path
+	// that composes agents and harnesses).
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
+	require.NoError(t, LoadAgentsIntoMemory())
+	a := model.GetAgent("claude-1")
+	require.NotNil(t, a)
+	require.Len(t, a.Models, 1)
+	assert.Equal(t, "Sonnet", a.Models[0].Name)
 }
 
 func TestSaveAgentUpdatesInPlace(t *testing.T) {
@@ -165,12 +180,13 @@ func TestAgentUsageCountsAreZeroWithoutSessions(t *testing.T) {
 
 func TestMarkAgentACPInitialized(t *testing.T) {
 	db := setupDB(t)
-	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "One", Backend: "claude"}))
+	require.NoError(t, model.SaveHarness(db, &model.Harness{ID: "claude", Vendor: "claude", Name: "Claude"}))
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "One", HarnessID: "claude"}))
 
 	require.NoError(t, MarkAgentACPInitialized("a1"))
 	var flag int
-	require.NoError(t, db.QueryRow("SELECT acp_initialized FROM agents WHERE id = 'a1'").Scan(&flag))
-	assert.Equal(t, 1, flag)
+	require.NoError(t, db.QueryRow("SELECT acp_initialized FROM harnesses WHERE id = 'claude'").Scan(&flag))
+	assert.Equal(t, 1, flag, "the ACP-initialized flag lives on the harness row")
 }
 
 // TestPatchPerModelConfigDefaults pins the ONE per-model map the agent still
@@ -238,8 +254,11 @@ func TestCreateCustomACPAgentValidation(t *testing.T) {
 
 	agent, err := CreateCustomACPAgent("Mine", "  my-agent --acp  ")
 	require.NoError(t, err)
-	assert.Equal(t, "my-agent --acp", agent.AcpCommand)
-	assert.Equal(t, model.CustomACPBackend, agent.Backend)
+	// The spawn command lives on the harness instance the agent points at.
+	h := model.GetHarness(agent.HarnessID)
+	require.NotNil(t, h, "a custom ACP agent must get its own harness instance")
+	assert.Equal(t, "my-agent --acp", h.AcpCommand)
+	assert.Equal(t, model.CustomACPBackend, h.Vendor)
 }
 
 func TestPatchAgentDelegates(t *testing.T) {
@@ -326,32 +345,6 @@ func TestPatchProjectAndProviderScope(t *testing.T) {
 	assert.Nil(t, loaded[0].ProviderID)
 }
 
-// TestSaveAgent_LegacyMCPPolicyKeepsItsSemantics 钉住「老格式经一次整行保存后语义
-// 不变」：mode=none 的老行不能因为一次与 MCP 无关的保存变成「全勾」。
-func TestSaveAgent_LegacyMCPPolicyKeepsItsSemantics(t *testing.T) {
-	setupDB(t)
-
-	// 一条老格式的行：全部禁用。
-	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{
-		ID: "old", Name: "Old", Backend: "claude",
-		MCPServers: model.MCPServerPolicy{Mode: model.MCPPolicyNone},
-	}))
-	loaded, err := LoadAgentsFromDB()
-	require.NoError(t, err)
-	require.Len(t, loaded, 1)
-	before := model.ServerPicked(loaded[0].MCPServers, model.BuiltinMCPServerName)
-	require.False(t, before, "老行是「全部禁用」")
-
-	// 整行再保存一次（例如刷新模型）：换算成新格式后语义必须一致。
-	require.NoError(t, SaveAgent(store.WriteDB(), loaded[0]))
-	loaded, err = LoadAgentsFromDB()
-	require.NoError(t, err)
-	require.False(t, model.ServerPicked(loaded[0].MCPServers, model.BuiltinMCPServerName),
-		"保存后仍是「全部禁用」，不能变成全勾")
-	require.NotEmpty(t, loaded[0].MCPServers.Unpicked, "老字段应被换算成显式名单")
-	require.Empty(t, loaded[0].MCPServers.Mode, "新格式不再带 mode")
-}
-
 // TestSkillAllowRoundTrip pins the per-agent skill whitelist storage: it
 // survives save/load, is canonicalized and sorted on write, and a row written
 // without it reads back as an empty list (inject nothing), never as null.
@@ -405,4 +398,33 @@ func TestDuplicateAgentCopiesSkillAllow(t *testing.T) {
 			assert.Equal(t, []string{"alpha"}, a.SkillAllow)
 		}
 	}
+}
+
+// The "already asked" flag lives on the harness row and every agent on it
+// shares the answer, so clearing it for ONE agent must be skipped while another
+// still runs there: that sibling has been asked already, and flipping the flag
+// under it sends it through the automatic probe again.
+func TestClearAgentACPInitialized_KeepsTheFlagWhileASiblingRuns(t *testing.T) {
+	db := setupDB(t)
+
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, acp_initialized)
+		VALUES ('shared', 'kimi', 'Shared', 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES
+		('gone', 'Gone', 'shared'), ('stays', 'Stays', 'shared')`)
+	require.NoError(t, err)
+
+	require.NoError(t, ClearAgentACPInitialized("gone"))
+
+	var flag int
+	require.NoError(t, db.QueryRow("SELECT acp_initialized FROM harnesses WHERE id = 'shared'").Scan(&flag))
+	assert.Equal(t, 1, flag, "a sibling still runs on this harness")
+
+	// Once that sibling is gone (the real delete path removes the row first),
+	// the LAST agent clears the flag.
+	_, err = db.Exec("DELETE FROM agents WHERE id = 'gone'")
+	require.NoError(t, err)
+	require.NoError(t, ClearAgentACPInitialized("stays"))
+	require.NoError(t, db.QueryRow("SELECT acp_initialized FROM harnesses WHERE id = 'shared'").Scan(&flag))
+	assert.Equal(t, 0, flag, "nobody is left — the next agent created here must be probed")
 }

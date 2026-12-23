@@ -198,20 +198,20 @@ func TestSDKCoverageIsClaimedOnlyWhereTested(t *testing.T) {
 	}
 }
 
-// TestTokenRouteParagraphDoesNotClaimCards 钉住"凭作用域令牌可调的端点"是一份
-// 封闭清单。
+// TestTokenRouteParagraphDoesNotClaimRenderers 钉住"凭作用域令牌可调的端点"是
+// 一份封闭清单。
 //
-// `/api/apps/_cards` 挂在 `/api/apps/` 前缀下、走登录态中间件（handler.go 的
-// register + middleware.Auth），不吃作用域令牌：应用后端只有令牌、没有 cookie，
-// 打它只会 401。它曾经被顺手写进这份名单，而这处错不会让任何东西变红——照着写
-// 的后端代码在本地一定跑不通，只能靠人读文档发现。
+// `/api/apps/_renderers` 挂在 `/api/apps/` 前缀下、走登录态中间件（handler.go
+// 的 register + middleware.Auth），不吃作用域令牌：应用后端只有令牌、没有
+// cookie，打它只会 401。它曾经被顺手写进这份名单，而这处错不会让任何东西变
+// 红——照着写的后端代码在本地一定跑不通，只能靠人读文档发现。
 //
 // 只钉一段，锚点是 `/api/apps/_self`（"我该怎么调平台"这句的开头，只要这句还在
-// 这段就还在）。段落里的行文怎么改都行，把 `_cards` 混进来才是要红的。
-func TestTokenRouteParagraphDoesNotClaimCards(t *testing.T) {
+// 这段就还在）。段落里的行文怎么改都行，把 `_renderers` 混进来才是要红的。
+func TestTokenRouteParagraphDoesNotClaimRenderers(t *testing.T) {
 	para := paragraphContaining(t, readDoc(t, docPaths.specHosted), "/api/apps/_self")
-	if strings.Contains(para, "_cards") {
-		t.Fatalf("hosted-apps.md: the app-token endpoint paragraph lists _cards, which needs a session cookie: %q", para)
+	if strings.Contains(para, "_renderers") {
+		t.Fatalf("hosted-apps.md: the app-token endpoint paragraph lists _renderers, which needs a session cookie: %q", para)
 	}
 }
 

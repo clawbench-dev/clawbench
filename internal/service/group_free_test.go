@@ -14,6 +14,7 @@ import (
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // createFreeGroup builds a free-mode group (no host) with the given members and
@@ -81,7 +82,7 @@ func freeScriptedRunner(t *testing.T, project, groupID string, script map[string
 
 // The mode marker must be written at creation and read back.
 func TestFreeGroup_ModeStoredAndRead(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-mode"
 	groupID, _ := createFreeGroup(t, project, "A", "B")
 	if got := GetGroupMode(groupID); got != GroupModeFree {
@@ -97,7 +98,7 @@ func TestFreeGroup_ModeStoredAndRead(t *testing.T) {
 
 // A host-mode group created the usual way must report host mode.
 func TestHostGroup_ModeStoredAndRead(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/host-mode"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -116,7 +117,7 @@ func TestHostGroup_ModeStoredAndRead(t *testing.T) {
 
 // A free group needs at least two members.
 func TestFreeGroup_NeedsTwoMembers(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-too-few"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -132,7 +133,7 @@ func TestFreeGroup_NeedsTwoMembers(t *testing.T) {
 // A user message with NO @-mentions makes every active member speak once, in
 // roster order.
 func TestFreeLoop_NoMentionSpeaksAllInRosterOrder(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-all"
 	groupID, byName := createFreeGroup(t, project, "A", "B", "C")
 
@@ -161,7 +162,7 @@ func TestFreeLoop_NoMentionSpeaksAllInRosterOrder(t *testing.T) {
 // A user message @-mentioning one member makes ONLY that member speak; with no
 // further mentions the relay ends.
 func TestFreeLoop_UserMentionSpeaksOnlyTarget(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-one"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -184,7 +185,7 @@ func TestFreeLoop_UserMentionSpeaksOnlyTarget(t *testing.T) {
 // A member's own @-mention relays the floor: A @s B, B speaks; B @s nobody, so
 // the relay ends.
 func TestFreeLoop_MemberMentionRelays(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-relay"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -214,7 +215,7 @@ func TestFreeLoop_MemberMentionRelays(t *testing.T) {
 // @-ed again, this loops until the script runs out (here B's second line does
 // not @, ending it). This pins the "no dedup across the whole turn" rule.
 func TestFreeLoop_AlreadySpokenMayBeMentionedAgain(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-loop"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -251,7 +252,7 @@ func TestFreeLoop_AlreadySpokenMayBeMentionedAgain(t *testing.T) {
 // would keep @-ing each other forever. This is the bound that replaced the
 // "unlimited relay" behavior.
 func TestFreeLoop_SpeechCapStopsRelay(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-cap"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -287,7 +288,7 @@ func TestFreeLoop_SpeechCapStopsRelay(t *testing.T) {
 
 	// A one-time system line announces the cap.
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "GroupDiscussionLimitReached")
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	found := 0
 	for _, m := range msgs {
 		if m.Role == "system" && strings.Contains(ExtractPlainText(m.Content), want) {
@@ -301,7 +302,7 @@ func TestFreeLoop_SpeechCapStopsRelay(t *testing.T) {
 
 // A member @-ing the human ("User") hands the floor back and ends the relay.
 func TestFreeLoop_MemberMentionsUserStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-user"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -320,7 +321,7 @@ func TestFreeLoop_MemberMentionsUserStops(t *testing.T) {
 		t.Fatalf("only A must speak before the user is named, order=%v", *order)
 	}
 	// A system line announcing the user's turn must be written.
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "GroupYourTurn")
 	found := false
 	for _, m := range msgs {
@@ -335,7 +336,7 @@ func TestFreeLoop_MemberMentionsUserStops(t *testing.T) {
 
 // A self-mention is dropped silently (no infinite self-loop).
 func TestFreeLoop_SelfMentionDropped(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-self"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -358,7 +359,7 @@ func TestFreeLoop_SelfMentionDropped(t *testing.T) {
 // An @-mention of an unknown name emits a visible system notice (and does not
 // queue anyone).
 func TestFreeLoop_UnknownMentionNotifies(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-unknown"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -376,7 +377,7 @@ func TestFreeLoop_UnknownMentionNotifies(t *testing.T) {
 	if len(*order) != 1 {
 		t.Fatalf("an unknown mention must not queue anyone, order=%v", *order)
 	}
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
+	msgs, _ := store.GetMessagesBySessionIDRaw(groupID)
 	found := false
 	for _, m := range msgs {
 		if m.Role == "system" && strings.Contains(ExtractPlainText(m.Content), "Ghost") {
@@ -390,7 +391,7 @@ func TestFreeLoop_UnknownMentionNotifies(t *testing.T) {
 
 // A user @-mentioning several members makes them speak in the order mentioned.
 func TestFreeLoop_UserMentionsMultipleInOrder(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-multi"
 	groupID, byName := createFreeGroup(t, project, "A", "B", "C")
 
@@ -424,7 +425,7 @@ func TestFreeLoop_UserMentionsMultipleInOrder(t *testing.T) {
 // through memberTurn (host prompt) and injected the user's mention body as a
 // phantom "host directive".
 func TestFreeLoop_SeedUsesFreeModePrompt(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-seed-prompt"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -469,7 +470,7 @@ func TestFreeLoop_SeedUsesFreeModePrompt(t *testing.T) {
 // tag `targets="A,B"` (a single group [A,B]); there `pending` happens to contain
 // B, so it stays green and never exercised this path.
 func TestFreeLoop_PeerMentionInLaterOuterGroupNotDuplicated(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-outer-dedup"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -502,7 +503,7 @@ func TestFreeLoop_PeerMentionInLaterOuterGroupNotDuplicated(t *testing.T) {
 // Regression: appendFreeTargets only saw the outer queue (not the current
 // group's remaining turns), so B spoke twice ([A,B,B] instead of [A,B]).
 func TestFreeLoop_PeerMentionWithinGroupNotDuplicated(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-peer-dedup"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -534,7 +535,7 @@ func TestFreeLoop_PeerMentionWithinGroupNotDuplicated(t *testing.T) {
 // A free-mode member's private note is delivered to its target on the target's
 // next turn (the same group_pending_bcc contract host mode uses).
 func TestFreeLoop_PrivateNoteDeliveredToTarget(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-note"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -566,7 +567,7 @@ func TestFreeLoop_PrivateNoteDeliveredToTarget(t *testing.T) {
 // A free-mode member's own @-mention is NOT delivered as a note to anyone else
 // (a public mention is a floor hand-off, not a private note).
 func TestFreeLoop_PublicMentionNotDeliveredAsNote(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-nonote"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -612,7 +613,7 @@ func TestFreeLoop_PublicMentionNotDeliveredAsNote(t *testing.T) {
 // A private note to an unknown target is dropped (it could never be delivered),
 // rather than stored forever in group_pending_bcc.
 func TestFreeLoop_UnknownNoteTargetNotStored(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-unknown-note"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -637,7 +638,7 @@ func TestFreeLoop_UnknownNoteTargetNotStored(t *testing.T) {
 // turn — which is the turn after it is enabled. Dropping them would silently lose
 // what someone said to it.
 func TestSetGroupMemberDisabled_KeepsAlreadyQueuedNotes(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-disable-note"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -666,7 +667,7 @@ func TestStoreRouteNotes_DropsNoteToDisabledMember(t *testing.T) {
 		{"by display name (agent mention)", func(string) string { return "B" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setupGroupDB(t)
+			testfixtures.GroupDB(t)
 			project := "/tmp/free-note-disabled"
 			groupID, byName := createFreeGroup(t, project, "A", "B")
 			disabledID := byName["B"]
@@ -695,7 +696,7 @@ func TestStoreRouteNotes_DropsNoteToDisabledMember(t *testing.T) {
 // member. This is what keeps the free-mode relay from writing a false
 // "no such member" notice about someone who is plainly in the group.
 func TestFreeGroupFromRoute_DisabledMentionIsSilentNotUnknown(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-disabled-mention"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 	if err := SetGroupMemberDisabled(groupID, byName["B"], true); err != nil {
@@ -729,7 +730,7 @@ func TestFreeGroupFromRoute_DisabledMentionIsSilentNotUnknown(t *testing.T) {
 // The same path MUST still store a note to an ACTIVE member (guard the fix does
 // not over-reject).
 func TestStoreRouteNotes_StoresNoteToActiveMemberByID(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-note-active"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 	activeID := byName["B"]
@@ -767,7 +768,7 @@ func TestBuildFreeMemberSystemPrompt(t *testing.T) {
 
 // A free group's `/cb-*` command injection runs on the FIRST speaker only.
 func TestFreeLoop_CommandInjectionOnFirstSpeakerOnly(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-cmd"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -801,7 +802,7 @@ func TestFreeLoop_CommandInjectionOnFirstSpeakerOnly(t *testing.T) {
 // A host-mode group must NOT honor human @-mentions (decision #47): the host
 // still routes.
 func TestHostMode_IgnoresHumanMention(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/host-ignores-mention"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -841,7 +842,7 @@ var _ = model.FileEntry{}
 // i.e. member B's injected context does NOT contain member A's reply, even
 // though A also spoke this round.
 func TestFreeLoop_ParallelGroupMembersDoNotSeeEachOther(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-parallel"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -885,7 +886,7 @@ func TestFreeLoop_ParallelGroupMembersDoNotSeeEachOther(t *testing.T) {
 // and that neither saw a sibling's output this round — a mere "everyone spoke"
 // check would also pass under the old sequential downgrade.
 func TestFreeLoop_ParallelWithUserRunsMembersConcurrently(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-parallel-user"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -946,7 +947,7 @@ func TestFreeLoop_ParallelWithUserRunsMembersConcurrently(t *testing.T) {
 // turn ends the round, so if User were allowed to run first the members after
 // it would be silently dropped.
 func TestFreeLoop_ParallelUserFirstStillSpeaksMembers(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-parallel-user-first"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -998,7 +999,7 @@ func TestFreeLoop_ParallelUserFirstStillSpeaksMembers(t *testing.T) {
 // at once, while the snapshot-then-launch invariant (every prompt fixed before
 // any launch) keeps the members mutually non-referencing.
 func TestFreeLoop_ParallelRespectsLaunchCap(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-parallel-cap"
 	// One more member than the cap, so batching must actually trigger.
 	names := []string{"A", "B", "C", "D"}
@@ -1092,7 +1093,7 @@ func peakConcurrencyRunner(t *testing.T, project, groupID string, script map[str
 // switch the same message is sequential — so this pins that the switch, not the
 // tag shape, decides.
 func TestFreeLoop_ParallelSwitchMergesUserMentions(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-switch-merge"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 	if err := SetGroupParallelDefault(groupID, true); err != nil {
@@ -1126,7 +1127,7 @@ func TestFreeLoop_ParallelSwitchMergesUserMentions(t *testing.T) {
 // With the switch ON and NO @-mentions, the whole active roster is one parallel
 // group (previously one SEQUENTIAL group).
 func TestFreeLoop_ParallelSwitchNoMentionRunsAllConcurrently(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-switch-all"
 	groupID, byName := createFreeGroup(t, project, "A", "B", "C")
 	if err := SetGroupParallelDefault(groupID, true); err != nil {
@@ -1156,7 +1157,7 @@ func TestFreeLoop_ParallelSwitchNoMentionRunsAllConcurrently(t *testing.T) {
 // OWN reply @-names B and C with mode="parallel", which must run them
 // concurrently regardless of the switch.
 func TestFreeLoop_ParallelSwitchOffDoesNotOverrideAgentMode(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-switch-agent"
 	groupID, byName := createFreeGroup(t, project, "A", "B", "C")
 	// Switch stays at its default (false).
@@ -1184,7 +1185,7 @@ func TestFreeLoop_ParallelSwitchOffDoesNotOverrideAgentMode(t *testing.T) {
 // With the switch OFF, the user @-naming several members stays SEQUENTIAL (the
 // long-standing behavior): the second member sees the first's output.
 func TestFreeLoop_ParallelSwitchOffUserMentionsSequential(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-switch-off"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -1215,7 +1216,7 @@ func TestFreeLoop_ParallelSwitchOffUserMentionsSequential(t *testing.T) {
 // end-to-end guard for the real defect where four duplicate instances each
 // misreported themselves.
 func TestFreeLoop_DuplicateInstancesGetDistinctOwnNames(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-dup-names"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1278,7 +1279,7 @@ func TestFreeLoop_DuplicateInstancesGetDistinctOwnNames(t *testing.T) {
 func countUserTurnLines(t *testing.T, groupID string) int {
 	t.Helper()
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "GroupYourTurn")
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("GetMessagesBySessionIDRaw: %v", err)
 	}
@@ -1296,7 +1297,7 @@ func countUserTurnLines(t *testing.T, groupID string) int {
 // reported defect: only an explicit @User used to write it, so a discussion that
 // simply wound down ended with no visible "your turn" marker.
 func TestFreeLoop_NaturalExhaustionAnnouncesUserTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-natural-turn"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -1323,7 +1324,7 @@ func TestFreeLoop_NaturalExhaustionAnnouncesUserTurn(t *testing.T) {
 // The host's end signal (no explicit @User) also returns the floor, so the line
 // must be written there too.
 func TestHostLoop_EndSignalAnnouncesUserTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/host-end-turn"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1350,7 +1351,7 @@ func TestHostLoop_EndSignalAnnouncesUserTurn(t *testing.T) {
 // Reaching the member-speech cap also returns the floor to the user (no more AI
 // may speak), so the line must be written alongside the cap notice.
 func TestFreeLoop_SpeechCapAnnouncesUserTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-cap-turn"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -1376,11 +1377,11 @@ func TestFreeLoop_SpeechCapAnnouncesUserTurn(t *testing.T) {
 // human: the relay must stop and the floor return, exactly like an @User. The
 // member that would have been @-ed next must NOT speak.
 func TestFreeLoop_MemberAskUserQuestionHandsBack(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-ask"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
-	// A's output carries an AskUserQuestion tool block AND @s B in the SAME
+	// A's output carries an ask card block AND @s B in the SAME
 	// output. Without the AskUserQuestion hand-back, B WOULD be queued by the
 	// @ and speak — so this pins that the question wins over the mention.
 	var order []string
@@ -1417,12 +1418,15 @@ func TestFreeLoop_MemberAskUserQuestionHandsBack(t *testing.T) {
 }
 
 // askQuestionBlocks builds a persisted assistant content JSON carrying an
-// AskUserQuestion tool_use block (the converted form the Finalize path writes)
+// ask card block (the converted form Finalize writes)
 // plus a text block, so memberAskedQuestion can detect the question.
 func askQuestionBlocks(text string) string {
 	b, _ := json.Marshal(map[string]any{"blocks": []any{
 		map[string]any{"type": "text", "text": text},
-		map[string]any{"type": "tool_use", "name": "AskUserQuestion", "id": "ask-test-1", "done": true},
+		map[string]any{
+			"type": "card", "id": "card-test-1", "name": "ask", "done": true,
+			"input": map[string]any{"questions": []any{map[string]any{"id": "q1", "question": "选哪个？"}}},
+		},
 	}})
 	return string(b)
 }
@@ -1430,7 +1434,7 @@ func askQuestionBlocks(text string) string {
 // A raw <clawbench-ask-question> text block (pre-conversion) must ALSO hand the
 // floor back — a conversion gap must not silently drop the hand-back.
 func TestFreeLoop_RawAskQuestionTagHandsBack(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-ask-raw"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -1469,7 +1473,7 @@ func TestFreeLoop_RawAskQuestionTagHandsBack(t *testing.T) {
 // messages — only once, after the last. A line mid-drain would falsely claim
 // the floor is free while the next queued message is about to run.
 func TestFreeLoop_QueuedMessageSuppressesMidDrainLine(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-queued-line"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -1498,7 +1502,7 @@ func TestFreeLoop_QueuedMessageSuppressesMidDrainLine(t *testing.T) {
 // timeline — it is not "your turn", so the line must NOT be written (the user
 // must read the failure first). This pins the CancelReason gate.
 func TestFreeLoop_CancelledTurnDoesNotAnnounceUserTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-cancel-line"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 
@@ -1533,7 +1537,7 @@ func TestFreeLoop_CancelledTurnDoesNotAnnounceUserTurn(t *testing.T) {
 // never written — no delivery path can resurrect it later.
 
 func TestNoteAllowed_HostModeForbidsMemberToMemberOnly(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/note-policy-host"
 	groupID, hostID, byName := createHostGroup(t, project, "A", "B")
 	o := NewGroupOrchestrator(groupID)
@@ -1563,7 +1567,7 @@ func TestNoteAllowed_HostModeForbidsMemberToMemberOnly(t *testing.T) {
 
 // A free group has no host, so no pair is forbidden.
 func TestNoteAllowed_FreeModeAllowsEveryPair(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/note-policy-free"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 	o := NewGroupOrchestrator(groupID)
@@ -1584,7 +1588,7 @@ func TestNoteAllowed_FreeModeAllowsEveryPair(t *testing.T) {
 // peer is dropped (never written), while the same member's note to the host is
 // stored and delivered on the host's next turn.
 func TestStoreRouteNotes_HostModeDropsMemberToMember(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/note-policy-store"
 	groupID, hostID, byName := createHostGroup(t, project, "A", "B")
 
@@ -1618,7 +1622,7 @@ func TestStoreRouteNotes_HostModeDropsMemberToMember(t *testing.T) {
 // The host's own notes are stamped as host-authored, so the delivery prompt
 // says "主持人密送给你" rather than the sender's display name.
 func TestStoreRouteNotes_HostNoteIsStampedAsHost(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/note-policy-hostnote"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 
@@ -1642,7 +1646,7 @@ func TestStoreRouteNotes_HostNoteIsStampedAsHost(t *testing.T) {
 // A note the user writes in a HOST-mode group is exempt from the
 // "must involve the host" rule: the human is not subject to the chair.
 func TestStoreUserNotes_HostModeUserMayBriefAnyMember(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/note-policy-user"
 	groupID, _, byName := createHostGroup(t, project, "A", "B")
 
@@ -1671,7 +1675,7 @@ func TestStoreUserNotes_HostModeUserMayBriefAnyMember(t *testing.T) {
 // the only thing that fails if storeSpeakerNotes stops passing notePolicy (or
 // passes an empty one), which would leave noteAllowed correct and unused.
 func TestHostLoop_MemberNotePolicyEnforcedEndToEnd(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/note-policy-e2e"
 	groupID, hostID, byName := createHostGroup(t, project, "A", "B")
 
@@ -1734,7 +1738,7 @@ func TestHostLoop_MemberNotePolicyEnforcedEndToEnd(t *testing.T) {
 // had no limit at all) is trimmed back to the cap by the next add, rather than
 // shrinking by one row per new note and staying over it forever.
 func TestAddPendingBcc_EvictsDownToTheCap(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-bcc-cap"
 	groupID, _ := createFreeGroup(t, project, "A", "B")
 
@@ -1755,7 +1759,7 @@ func TestAddPendingBcc_EvictsDownToTheCap(t *testing.T) {
 // The oldest notes are the ones dropped: the newest note is what the member is
 // about to read, so evicting it would lose the message that triggered the add.
 func TestAddPendingBcc_EvictsOldestFirst(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-bcc-order"
 	groupID, _ := createFreeGroup(t, project, "A", "B")
 
@@ -1778,7 +1782,7 @@ func TestAddPendingBcc_EvictsOldestFirst(t *testing.T) {
 // Empty inputs are no-ops rather than rows with a blank target, which no member
 // could ever claim and which would occupy the budget forever.
 func TestAddPendingBcc_IgnoresEmptyInputs(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-bcc-empty"
 	groupID, _ := createFreeGroup(t, project, "A", "B")
 
@@ -1796,7 +1800,7 @@ func TestAddPendingBcc_IgnoresEmptyInputs(t *testing.T) {
 // from the schedule, its seen_cursor is never advanced while disabled, so the next
 // turn after re-enabling injects everything that happened in between.
 func TestFreeLoop_DisabledMemberSkippedThenCatchesUp(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/free-disabled-catchup"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 

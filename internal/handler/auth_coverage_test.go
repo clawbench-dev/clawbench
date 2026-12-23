@@ -119,13 +119,14 @@ func TestLoginLimiter_Cleanup(t *testing.T) {
 	assert.True(t, existsRecent, "recent record should survive")
 }
 
-// --- ServeAuthCheck: CookieToken fallback ---
+// --- ServeAuthCheck: 只认 CookieToken ---
 
-func TestServeAuthCheck_CookieTokenFallback(t *testing.T) {
+// SessionToken（口令哈希）不再是合法的 cookie 值：启动时总会签发 CookieToken，
+// 读端没有回退分支。缺 CookieToken 的请求一律 401。
+func TestServeAuthCheck_NoCookieTokenMeansUnauthorized(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	// Set SessionToken but not CookieToken — should fall back to SessionToken
 	model.SessionToken = hashPassword("testpass")
 	model.CookieToken = ""
 
@@ -133,7 +134,7 @@ func TestServeAuthCheck_CookieTokenFallback(t *testing.T) {
 	withAuthCookie(req, model.SessionToken)
 
 	w := callHandler(ServeAuthCheck, req)
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
 func TestServeAuthCheck_CookieTokenPreferred(t *testing.T) {
@@ -230,6 +231,7 @@ func TestServeLogin_RemoteAddrNoPort(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = hashPassword("testpass")
+	model.CookieToken = hashPassword("testpass")
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte("testpass"), bcrypt.MinCost)
 	model.PasswordHash = bcryptHash
 	// The login limiter is process-wide: failures another test recorded for this
@@ -252,6 +254,7 @@ func TestServeLogin_RateLimiter_ResetOnSuccess(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = hashPassword("testpass")
+	model.CookieToken = hashPassword("testpass")
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte("testpass"), bcrypt.MinCost)
 	model.PasswordHash = bcryptHash
 
@@ -307,6 +310,7 @@ func TestServeLogin_CookieStaysInsecureOverTLS(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = hashPassword("testpass")
+	model.CookieToken = hashPassword("testpass")
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte("testpass"), bcrypt.MinCost)
 	model.PasswordHash = bcryptHash
 

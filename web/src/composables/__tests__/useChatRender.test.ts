@@ -14,6 +14,7 @@ vi.mock('@/composables/useMarkdownRenderer', () => ({
 }))
 
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({
     verifyFilePaths: vi.fn(),
   }),
@@ -44,8 +45,6 @@ vi.mock('@/utils/renderToolDetail', () => ({
 }))
 
 vi.mock('@/utils/streamPerf', () => ({
-  extractScheduledTaskIds: vi.fn(() => []),
-  stripScheduledTaskTags: vi.fn((t: string) => t),
   detectAskQuestion: vi.fn(() => ({ found: false })),
   stripAskQuestionTag: vi.fn((t: string) => t),
   taskChanged: vi.fn(() => false),

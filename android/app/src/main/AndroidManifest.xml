@@ -21,6 +21,10 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <!-- USB host: a serial line plugged into the phone (design §4.3). required=false
+         so a phone without OTG can still install the app; the serial feature is
+         advertised only by devices that declare the serial capability. -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Camera permission for photo upload via file chooser -->
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Microphone permission for voice input (WebView getUserMedia).
@@ -104,16 +108,21 @@
             android:stopWithTask="true"
             android:exported="false" />
 
-        <!-- Sandbox browser for testing forwarded ports — runs in separate process for Cookie/Storage isolation.
-             singleTask ensures only one instance exists; re-opening always triggers onNewIntent
-             instead of creating a new Activity (which would reload the WebView). -->
+        <!-- 浏览器页面：与主界面并列的独立一页（两个 Activity 互不覆盖，所以
+             页面里任何浮层都盖不住它——遮挡问题从根上消失）。
+             跑在主进程里：AI 的 browser_* 命令由主界面的桥接入口直接作用到这一页
+             的标签上；分进程的话这条链路要绕一圈。两个 WebView 同进程是允许的
+             （只有「同一份 WebView 数据目录被两个进程共用」才禁止）。
+             singleTask：同一时刻只留一页，再打开一个地址走 onNewIntent（不重新
+             建 Activity，也就不会重新加载网页）。 -->
         <activity
             android:name=".BrowserActivity"
-            android:process=":browser"
             android:launchMode="singleTask"
             android:theme="@style/Theme.ClawBench.Browser"
             android:taskAffinity=""
             android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:exported="false" />
 
         <!-- FileProvider for sharing camera-captured images with WebView -->

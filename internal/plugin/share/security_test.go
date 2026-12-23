@@ -10,10 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
-	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -130,7 +131,7 @@ func TestSharePassword_FileLinkGateUnlockAndSettings(t *testing.T) {
 	w = callHandler(ServeShareViews, req)
 	assertOK(t, w)
 	var viewsResp struct {
-		Views []service.ShareView `json:"views"`
+		Views []sharestore.ShareView `json:"views"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &viewsResp))
 	require.Len(t, viewsResp.Views, 1)
@@ -274,7 +275,7 @@ func TestSharePassword_MeetingLinkGate(t *testing.T) {
 	token := room.Token()
 	pid, err := store.ProjectIDForPath(env.ProjectDir)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(token, pid, "保密会议", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "保密会议", 1_700_000_000_000))
 
 	// Set a password through the unified settings endpoint.
 	req := newRequest(t, http.MethodPatch, "/api/share/settings", map[string]any{
@@ -397,7 +398,7 @@ func TestServeShareViews_ReturnsRecordedVisits(t *testing.T) {
 
 	absPath := createShareTestFile(t, env, "docs/viewed.md", "body")
 	token := createShareViaAPI(t, env, absPath)
-	require.NoError(t, service.RecordShareView(service.ShareKindFile, token, "10.0.0.7", "TestAgent/1.0"))
+	require.NoError(t, sharestore.RecordShareView(sharestore.ShareKindFile, token, "10.0.0.7", "TestAgent/1.0"))
 
 	// 非 GET → 405。
 	req := newRequest(t, http.MethodPost, "/api/share/views", nil)
@@ -435,10 +436,10 @@ func TestShareOwnershipPerKind(t *testing.T) {
 	// file
 	absPath := createShareTestFile(t, env, "docs/own2.md", "body")
 	fileToken := createShareViaAPI(t, env, absPath)
-	owned, err := shareOwnedByProject(service.ShareKindFile, fileToken, env.ProjectDir)
+	owned, err := shareOwnedByProject(sharestore.ShareKindFile, fileToken, env.ProjectDir)
 	require.NoError(t, err)
 	assert.True(t, owned)
-	owned, err = shareOwnedByProject(service.ShareKindFile, fileToken, "/other")
+	owned, err = shareOwnedByProject(sharestore.ShareKindFile, fileToken, "/other")
 	require.NoError(t, err)
 	assert.False(t, owned)
 
@@ -448,23 +449,23 @@ func TestShareOwnershipPerKind(t *testing.T) {
 	_, err = store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('sess-own', ?, 'claude', 'T')`, projectID)
 	require.NoError(t, err)
-	sessToken, _, err := service.UpsertSessionShareWithSecurity("sess-own", []int64{1}, "", nil)
+	sessToken, _, err := sharestore.UpsertSessionShareWithSecurity("sess-own", []int64{1}, "", nil)
 	require.NoError(t, err)
-	owned, err = shareOwnedByProject(service.ShareKindSession, sessToken, env.ProjectDir)
+	owned, err = shareOwnedByProject(sharestore.ShareKindSession, sessToken, env.ProjectDir)
 	require.NoError(t, err)
 	assert.True(t, owned, "会话分享的归属看会话所在项目")
-	owned, err = shareOwnedByProject(service.ShareKindSession, sessToken, "/other")
+	owned, err = shareOwnedByProject(sharestore.ShareKindSession, sessToken, "/other")
 	require.NoError(t, err)
 	assert.False(t, owned)
 
 	// meeting
 	pid, err := store.ProjectIDForPath(env.ProjectDir)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote("tok-own-meet", pid, "M", 1_700_000_000_000))
-	owned, err = shareOwnedByProject(service.ShareKindMeeting, "tok-own-meet", env.ProjectDir)
+	require.NoError(t, livenotes.StartLiveNote("tok-own-meet", pid, "M", 1_700_000_000_000))
+	owned, err = shareOwnedByProject(sharestore.ShareKindMeeting, "tok-own-meet", env.ProjectDir)
 	require.NoError(t, err)
 	assert.True(t, owned)
-	owned, err = shareOwnedByProject(service.ShareKindMeeting, "tok-own-meet", "/other")
+	owned, err = shareOwnedByProject(sharestore.ShareKindMeeting, "tok-own-meet", "/other")
 	require.NoError(t, err)
 	assert.False(t, owned)
 
@@ -475,11 +476,11 @@ func TestShareOwnershipPerKind(t *testing.T) {
 }
 
 func TestNormalizeShareKind(t *testing.T) {
-	assert.Equal(t, service.ShareKindFile, normalizeShareKind("file"))
-	assert.Equal(t, service.ShareKindFile, normalizeShareKind(" DIR "))
-	assert.Equal(t, service.ShareKindSession, normalizeShareKind("Session"))
-	assert.Equal(t, service.ShareKindMeeting, normalizeShareKind("meeting"))
-	assert.Equal(t, service.ShareKindMeeting, normalizeShareKind("live"))
+	assert.Equal(t, sharestore.ShareKindFile, normalizeShareKind("file"))
+	assert.Equal(t, sharestore.ShareKindFile, normalizeShareKind(" DIR "))
+	assert.Equal(t, sharestore.ShareKindSession, normalizeShareKind("Session"))
+	assert.Equal(t, sharestore.ShareKindMeeting, normalizeShareKind("meeting"))
+	assert.Equal(t, sharestore.ShareKindMeeting, normalizeShareKind("live"))
 	assert.Equal(t, "", normalizeShareKind("other"))
 }
 
@@ -622,7 +623,7 @@ func TestServeShareUnlock_SessionLink(t *testing.T) {
 	require.NoError(t, err)
 	hash, err := sharecore.HashPassword("sess-pass")
 	require.NoError(t, err)
-	token, _, err := service.UpsertSessionShareWithSecurity("sess-unlock", []int64{1}, hash, nil)
+	token, _, err := sharestore.UpsertSessionShareWithSecurity("sess-unlock", []int64{1}, hash, nil)
 	require.NoError(t, err)
 
 	uw, cookie := unlockShare(t, token, "sess-pass")
@@ -638,11 +639,11 @@ func TestServeShareUnlock_PublishedMeetingLink(t *testing.T) {
 
 	projectID, err := store.ProjectIDForPath(env.ProjectDir)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote("tok-unlock-meet", projectID, "已公开的会议", 1_700_000_000_000))
-	require.NoError(t, service.SetMeetingShareEnabled(projectID, "tok-unlock-meet", true))
+	require.NoError(t, livenotes.StartLiveNote("tok-unlock-meet", projectID, "已公开的会议", 1_700_000_000_000))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(projectID, "tok-unlock-meet", true))
 	hash, err := sharecore.HashPassword("meet-pass")
 	require.NoError(t, err)
-	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, "tok-unlock-meet", &hash, false, nil)
+	_, err = sharestore.UpdateShareSecurity(sharestore.ShareKindMeeting, "tok-unlock-meet", &hash, false, nil)
 	require.NoError(t, err)
 
 	uw, cookie := unlockShare(t, "tok-unlock-meet", "meet-pass")
@@ -658,7 +659,7 @@ func TestServeShareViews_AfterShareRevoked(t *testing.T) {
 
 	absPath := createShareTestFile(t, env, "docs/revoked.md", "body")
 	token := createShareViaAPI(t, env, absPath)
-	require.NoError(t, service.RecordShareView(service.ShareKindFile, token, "10.1.1.1", "UA"))
+	require.NoError(t, sharestore.RecordShareView(sharestore.ShareKindFile, token, "10.1.1.1", "UA"))
 
 	_, err := store.WriteExec(`DELETE FROM file_shares WHERE token = ?`, token)
 	require.NoError(t, err)
@@ -681,7 +682,7 @@ func TestServeSessionShareRevokeAll_ScopedToProject(t *testing.T) {
 		_, err = store.WriteExec(
 			`INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, ?, 'claude', 'T')`, id, projectID)
 		require.NoError(t, err)
-		_, _, err = service.UpsertSessionShareWithSecurity(id, []int64{1}, "", nil)
+		_, _, err = sharestore.UpsertSessionShareWithSecurity(id, []int64{1}, "", nil)
 		require.NoError(t, err)
 	}
 	// 另一个项目的一条：清空本项目不能碰它。
@@ -690,7 +691,7 @@ func TestServeSessionShareRevokeAll_ScopedToProject(t *testing.T) {
 	_, err = store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('sess-rev-other', ?, 'claude', 'T')`, otherPID)
 	require.NoError(t, err)
-	otherToken, _, err := service.UpsertSessionShareWithSecurity("sess-rev-other", []int64{1}, "", nil)
+	otherToken, _, err := sharestore.UpsertSessionShareWithSecurity("sess-rev-other", []int64{1}, "", nil)
 	require.NoError(t, err)
 
 	// 走真实路由：DELETE /api/share/session/list?all=1（清空本项目）。
@@ -699,11 +700,11 @@ func TestServeSessionShareRevokeAll_ScopedToProject(t *testing.T) {
 	w := callHandler(ServeSessionShareList, req)
 	assertOK(t, w)
 
-	mine, err := service.ListSessionShares(env.ProjectDir)
+	mine, err := sharestore.ListSessionShares(env.ProjectDir)
 	require.NoError(t, err)
 	assert.Empty(t, mine, "本项目全部会话分享都应被撤销")
 
-	_, exists, err := service.GetSessionShareByToken(otherToken)
+	_, exists, err := sharestore.GetSessionShareByToken(otherToken)
 	require.NoError(t, err)
 	assert.True(t, exists, "别的项目的分享不能被连带撤销")
 }
@@ -717,8 +718,8 @@ func TestShareMeta_ArchivedMeetingRecord(t *testing.T) {
 
 	projectID, err := store.ProjectIDForPath(env.ProjectDir)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote("tok-meta-arch", projectID, "已归档的会议", 1_700_000_000_000))
-	require.NoError(t, service.SetMeetingShareEnabled(projectID, "tok-meta-arch", true))
+	require.NoError(t, livenotes.StartLiveNote("tok-meta-arch", projectID, "已归档的会议", 1_700_000_000_000))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(projectID, "tok-meta-arch", true))
 
 	w := httptest.NewRecorder()
 	serveShareMeta(w, newRequest(t, http.MethodGet, "/api/share/tok-meta-arch/meta", nil), "tok-meta-arch")
@@ -733,7 +734,7 @@ func TestShareMeta_ArchivedMeetingRecord(t *testing.T) {
 	// 设了密码但没解锁：只回 passwordRequired，不泄露标题。
 	hash, err := sharecore.HashPassword("meet-pass")
 	require.NoError(t, err)
-	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, "tok-meta-arch", &hash, false, nil)
+	_, err = sharestore.UpdateShareSecurity(sharestore.ShareKindMeeting, "tok-meta-arch", &hash, false, nil)
 	require.NoError(t, err)
 
 	w = httptest.NewRecorder()
@@ -760,7 +761,7 @@ func TestShareMeta_SessionShareRecordsView(t *testing.T) {
 	assert.Equal(t, shareKindSession, meta.Kind)
 	assert.Positive(t, meta.MessageCount)
 
-	views, err := service.ListShareViews(service.ShareKindSession, token)
+	views, err := sharestore.ListShareViews(sharestore.ShareKindSession, token)
 	require.NoError(t, err)
 	assert.Len(t, views, 1, "打开 meta 就记一条访问")
 }

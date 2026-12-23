@@ -1018,6 +1018,89 @@ func TestAnthropic_UsageCarriesTheCacheSplit(t *testing.T) {
 	}
 }
 
+// TestAnthropic_UsageFromMessageDelta covers the gateways that report the
+// prompt counters only on the closing message_delta: they open with a
+// message_start whose usage is all zeroes (opencode's /zen/go gateway measured
+// here: start {input_tokens:0, cache_read_input_tokens:0} → delta
+// {input_tokens:192, cache_read_input_tokens:3840}). Reading message_start
+// alone left every such turn with input_tokens 0 — no context measurement and
+// no cache-hit row.
+func TestAnthropic_UsageFromMessageDelta(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, f := range []string{
+			`{"type":"message_start","message":{"id":"msg-1","model":"deepseek-v4.1-flash","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}`,
+			`{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}`,
+			`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":192,"output_tokens":30,"cache_read_input_tokens":3840,"cache_creation_input_tokens":16,"opencode":{"tokens":{"input":192,"output":30,"reasoning":24,"cache_read":3840}}}}`,
+			`{"type":"message_stop"}`,
+		} {
+			_, _ = io.WriteString(w, "data: "+f+"\n\n")
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolAnthropic, BaseURL: srv.URL, Model: "deepseek-v4.1-flash"})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{TextMessage(RoleUser, "hi")}})
+	var usage *Usage
+	for _, ev := range collectEvents(t, ch) {
+		if ev.Kind == KindUsage {
+			usage = ev.Usage
+		}
+	}
+	if usage == nil {
+		t.Fatal("expected a usage event")
+	}
+	if usage.InputTokens != 192 || usage.CacheReadTokens != 3840 || usage.CacheWriteTokens != 16 {
+		t.Fatalf("prompt counters lost: %+v", usage)
+	}
+	// Anthropic excludes the cache split from input_tokens, so the prompt is
+	// all three added up — this is what sizes the context bar.
+	if usage.PromptTotal != 192+3840+16 {
+		t.Fatalf("prompt total = %d, want input+cacheRead+cacheWrite", usage.PromptTotal)
+	}
+	// Reasoning is a breakdown of output_tokens, never an addition to it.
+	if usage.ThoughtTokens != 24 || usage.OutputTokens != 30 {
+		t.Fatalf("thought split wrong: %+v", usage)
+	}
+}
+
+// TestAnthropic_UsageStandardShapeSurvivesMessageDelta is the other half of the
+// rule: the standard shape reports the counters on message_start and repeats
+// only output_tokens on message_delta. A naive "message_delta overwrites"
+// assignment would erase the prompt counters here.
+func TestAnthropic_UsageStandardShapeSurvivesMessageDelta(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, f := range []string{
+			`{"type":"message_start","message":{"id":"msg-2","model":"claude-x","usage":{"input_tokens":9,"cache_read_input_tokens":1200,"cache_creation_input_tokens":34}}}`,
+			`{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}`,
+			`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}`,
+			`{"type":"message_stop"}`,
+		} {
+			_, _ = io.WriteString(w, "data: "+f+"\n\n")
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolAnthropic, BaseURL: srv.URL, Model: "claude-x"})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{TextMessage(RoleUser, "hi")}})
+	var usage *Usage
+	for _, ev := range collectEvents(t, ch) {
+		if ev.Kind == KindUsage {
+			usage = ev.Usage
+		}
+	}
+	if usage == nil {
+		t.Fatal("expected a usage event")
+	}
+	if usage.InputTokens != 9 || usage.CacheReadTokens != 1200 || usage.CacheWriteTokens != 34 {
+		t.Fatalf("message_delta without prompt counters must not erase message_start's: %+v", usage)
+	}
+	if usage.PromptTotal != 9+1200+34 || usage.OutputTokens != 3 {
+		t.Fatalf("usage = %+v", usage)
+	}
+}
+
 // TestOpenAI_UsageCarriesTheCacheHit covers the three field names providers use
 // for the same fact.
 func TestOpenAI_UsageCarriesTheCacheHit(t *testing.T) {
@@ -1060,6 +1143,81 @@ func TestOpenAI_UsageCarriesTheCacheHit(t *testing.T) {
 				t.Fatalf("cache read = %d, want %d", usage.CacheReadTokens, tc.want)
 			}
 		})
+	}
+}
+
+// TestOpenAI_UsageCarriesThoughtTokensAndResponseIdentity pins the rest of what
+// the provider returns and the message detail modal shows: the thinking-token
+// breakdown and the response's own id/model/finish reason. All of it was
+// parsed-and-dropped before, so the built-in agent's modal had no such rows.
+func TestOpenAI_UsageCarriesThoughtTokensAndResponseIdentity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, f := range []string{
+			`{"id":"resp-1","model":"gpt-x-2025","choices":[{"delta":{"content":"ok"}}]}`,
+			`{"id":"resp-1","model":"gpt-x-2025","choices":[{"delta":{},"finish_reason":"stop"}]}`,
+			`{"id":"resp-1","model":"gpt-x-2025","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":40,"prompt_cache_miss_tokens":20,"completion_tokens_details":{"reasoning_tokens":12}}}`,
+			`[DONE]`,
+		} {
+			_, _ = io.WriteString(w, "data: "+f+"\n\n")
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolOpenAI, BaseURL: srv.URL, Model: "m"})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{TextMessage(RoleUser, "hi")}})
+	var usage *Usage
+	for _, ev := range collectEvents(t, ch) {
+		if ev.Kind == KindUsage {
+			usage = ev.Usage
+		}
+	}
+	if usage == nil {
+		t.Fatal("expected a usage event")
+	}
+	if usage.ThoughtTokens != 12 {
+		t.Fatalf("thinking tokens = %d, want 12", usage.ThoughtTokens)
+	}
+	if usage.CacheMissTokens != 20 {
+		t.Fatalf("the provider's own miss counter must be read, got %d", usage.CacheMissTokens)
+	}
+	if usage.OutputTokens != 40 {
+		t.Fatalf("thinking tokens are a breakdown of output, not an addition to it: output = %d, want 40", usage.OutputTokens)
+	}
+	if usage.ResponseModelID != "gpt-x-2025" || usage.RequestID != "resp-1" || usage.FinishReason != "stop" {
+		t.Fatalf("response identity lost: %+v", usage)
+	}
+}
+
+// TestAnthropic_UsageCarriesResponseIdentity pins the same three fields on the
+// Anthropic protocol, where they arrive on message_start / message_delta.
+func TestAnthropic_UsageCarriesResponseIdentity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, f := range []string{
+			`{"type":"message_start","message":{"id":"msg-1","model":"claude-x-2025","usage":{"input_tokens":10}}}`,
+			`{"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}`,
+			`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}`,
+			`{"type":"message_stop"}`,
+		} {
+			_, _ = io.WriteString(w, "data: "+f+"\n\n")
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{Protocol: ProtocolAnthropic, BaseURL: srv.URL, Model: "m"})
+	ch, _ := c.Stream(context.Background(), Request{Messages: []Message{TextMessage(RoleUser, "hi")}})
+	var usage *Usage
+	for _, ev := range collectEvents(t, ch) {
+		if ev.Kind == KindUsage {
+			usage = ev.Usage
+		}
+	}
+	if usage == nil {
+		t.Fatal("expected a usage event")
+	}
+	if usage.ResponseModelID != "claude-x-2025" || usage.RequestID != "msg-1" || usage.FinishReason != "end_turn" {
+		t.Fatalf("response identity lost: %+v", usage)
 	}
 }
 

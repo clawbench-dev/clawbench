@@ -18,6 +18,7 @@ import (
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // setupAppHost 装配一个临时数据目录下的应用托管，测试结束自动清理。
@@ -641,7 +642,7 @@ func backendPort(t *testing.T, rawURL string) int {
 
 // TestServeAppInvoke_AskAndNotifyDeclared 确认两项新能力在清单里声明后能走通。
 //
-// 摘要模型在这里没配置，所以 ask 期望的是一个明确的失败（不是 403）：
+// 通用辅助模型在这里没配置，所以 ask 期望的是一个明确的失败（不是 403）：
 // "清单里没声明" 和 "声明了但平台没配好" 是两件不同的事，前者是应用的错，
 // 后者是环境的错，状态码必须能分开。
 func TestServeAppInvoke_AskAndNotifyDeclared(t *testing.T) {
@@ -792,7 +793,7 @@ func TestServeAppDelete_RejectsPathTraversal(t *testing.T) {
 	}
 }
 
-// TestServeAppAsk_MissingSummaryModelIs400 确认"没配摘要模型"报 400 而不是 500。
+// TestServeAppAsk_MissingSummaryModelIs400 确认"没配通用辅助模型"报 400 而不是 500。
 //
 // 这不是咬文嚼字：调用方是应用界面，它只能对 400 + msgKey 做出"去设置里选一个
 // 模型"的提示。报 500 时它除了"出错了"没有别的可说，而用户也无事可做。
@@ -821,7 +822,7 @@ func TestServeAppDelete_RemovesAppTasks(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "bye", `{"id":"bye","name":"Bye","kind":"frontend"}`)
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
 	}

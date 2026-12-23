@@ -24,8 +24,7 @@ func newCollectionForImport(t *testing.T) *Collection {
 		model.DataDir = oldDir
 	})
 	cfg := model.KBConfig{
-		Enabled: true, AutoInject: true, InjectTopN: 4, InjectMaxChars: 2000,
-		MaxFileMB: 50, MaxTextMB: 20, PollInterval: "20ms", EmbedBatchSize: 4,
+		Enabled: true, MaxFileMB: 50, MaxTextMB: 20, PollInterval: "20ms", EmbedBatchSize: 4,
 	}
 	require.NoError(t, Init(cfg, model.RAGConfig{VectorEnabled: false, ChunkSize: 512, ChunkOverlap: 64}))
 	col, err := CreateCollection("资料", "", ScopeGlobal, 0)

@@ -136,7 +136,7 @@ func TestMCPServersInjectedOnAllFourSessionPaths(t *testing.T) {
 	orig := model.Agents[agentID]
 	model.Agents[agentID] = &model.Agent{
 		ID: agentID, Backend: "qwen",
-		MCPServers: model.MCPServerPolicy{Mode: model.MCPPolicyAll},
+		MCPServers: model.MCPServerPolicy{},
 	}
 	t.Cleanup(func() {
 		if orig != nil {

@@ -1,6 +1,9 @@
 package service
 
-import "clawbench/internal/ai"
+import (
+	"clawbench/internal/ai"
+	"clawbench/internal/store"
+)
 
 // group_member_request.go fixes the resume signals for a group member's turn.
 //
@@ -36,4 +39,16 @@ func applyMemberResumeOverrides(req *ai.ChatRequest, externalSessionID string, i
 	// decided while Resume was still false and left the identity in the system
 	// prompt, which a resumed member turn never re-sends.
 	EnsureUserIdentityInPrompt(req)
+}
+
+// ApplyNodeResumeOverrides fixes the resume flags for a workflow node turn.
+//
+// A node session stores no chat messages (the run timeline does), so
+// BuildChatRequest's SessionHasAssistant(nodeSessionID) is false and a second
+// turn on the same node would start a brand-new CLI/ACP session — the model
+// would lose the question it just asked. Group members have the same shape and
+// are fixed by applyMemberResumeOverrides; this is the exported entry point the
+// workflow runner uses after BuildChatRequest.
+func ApplyNodeResumeOverrides(req *ai.ChatRequest, sessionID, agentID string) {
+	applyMemberResumeOverrides(req, store.GetExternalSessionID(sessionID), resolveIsACP(agentID))
 }

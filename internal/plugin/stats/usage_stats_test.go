@@ -8,7 +8,7 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/testfixtures"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -178,7 +178,7 @@ func TestServeUsageStats_DBFailureReturns500(t *testing.T) {
 
 	// Force the read pool (used by UsageStats) to fail so the aggregates query
 	// errors instead of returning data.
-	closedDB, err := service.InitInMemoryDB()
+	closedDB, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	_ = closedDB.Close()
 	cleanup := store.SetDBForTest(store.UnsafeDBForTest(), closedDB)

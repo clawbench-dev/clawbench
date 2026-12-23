@@ -4,8 +4,10 @@ import (
 	"context"
 	"log/slog"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 // cruise.go owns the SINGLE-CHAT "auto-cruise" policy: keep the AI working
@@ -116,5 +118,63 @@ func NewCruiseRunner(cfg CruiseRunnerConfig) func(attempt int, prev DrainResult)
 		emitTurnFinalize(cfg.SessionID, prev.MsgID)
 
 		return cfg.RunTurn(BuildCruiseSingleConfirmPrompt()), true
+	}
+}
+
+// DisarmCruiseOnRunEnd turns a session's auto-cruise switch back OFF when the
+// run that was cruising has ENDED — cruise is a one-shot: enable it, send one
+// message, and when that run finishes the switch is off again. Without this
+// the switch stayed on for every later message in the session until the user
+// remembered to click it off.
+//
+// It also turns off the auto-approve that enabling cruise FORCED on (the
+// one-directional hard default): leaving it on after a one-shot cruise would
+// quietly keep the session running unattended for every future turn.
+//
+// NOT a restart/shutdown interruption: that is not a finished run — the turn
+// was cut off mid-flight and restart-resume continues it. The switch must
+// survive so the resumed turn keeps cruising (a hard kill runs no code at all,
+// so the switch is still on at the next startup for the same reason).
+func DisarmCruiseOnRunEnd(sessionID string) {
+	if sessionID == "" || !store.ReadDBReady() {
+		return
+	}
+	if IsShuttingDown() || GetCancelReason(sessionID) == cancelReasonRestart {
+		slog.Info("cruise: kept on across a restart/shutdown interruption",
+			slog.String("session", sessionID))
+		return
+	}
+	if !GetSessionCruise(sessionID) {
+		return
+	}
+	_ = SetSessionCruise(sessionID, false)
+	ApplySessionAutoApprove(sessionID, false)
+}
+
+// ApplySessionAutoApprove persists the auto-approve switch for a session (fanning
+// it out to every member row of a group) and pushes it onto the live ACP
+// connections, which is where the permission handler reads it.
+//
+// Shared by the settings PATCH handlers and DisarmCruiseOnRunEnd so the two
+// cannot drift on the group fan-out.
+func ApplySessionAutoApprove(sessionID string, enabled bool) {
+	if IsGroupSession(sessionID) {
+		//nolint:errcheck,gosec // best-effort persistence; failure is non-fatal for an idempotent update
+		SetGroupAutoApprove(sessionID, enabled)
+		members, err := ListGroupMembers(sessionID)
+		if err != nil {
+			return
+		}
+		for _, m := range members {
+			if conn := ai.GetACPConnManager().GetConn(m.ID); conn != nil {
+				conn.SetAutoApprove(enabled)
+			}
+		}
+		return
+	}
+	//nolint:errcheck,gosec // best-effort persistence; failure is non-fatal for an idempotent update
+	UpdateSessionAutoApprove(sessionID, enabled)
+	if conn := ai.GetACPConnManager().GetConn(sessionID); conn != nil {
+		conn.SetAutoApprove(enabled)
 	}
 }

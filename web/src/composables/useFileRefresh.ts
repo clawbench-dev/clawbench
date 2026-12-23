@@ -32,6 +32,7 @@ import {
 import { getFileType } from '@/utils/fileType.ts'
 import { useFileEditor } from '@/composables/useFileEditor.ts'
 import { useDialog } from '@/composables/useDialog.ts'
+import { overlayScopeTargetForTab } from '@/composables/overlayScope'
 import i18n from '@/i18n'
 
 // ─── Flash state (consumed by CodePreview for code/raw files) ───
@@ -220,6 +221,7 @@ function confirmExternalReload(): Promise<boolean> {
         title: t('file.editor.externalChangeTitle'),
         confirmText: t('file.editor.reload'),
         cancelText: t('file.editor.keepChanges'),
+        scopeTarget: overlayScopeTargetForTab('view'),
     })
 }
 

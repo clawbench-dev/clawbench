@@ -481,6 +481,10 @@ defineExpose({
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
+  /* Same shape as the other tab bars: air above, rounded top corners, bottom
+     flush so the active underline stays on the bar's edge. */
+  margin-top: var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   cursor: pointer;
   transition: color var(--duration-base), border-color var(--duration-base);
   position: relative;

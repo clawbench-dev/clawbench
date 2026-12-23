@@ -38,9 +38,9 @@ describe('streaming tool-output call sites disable annotation', () => {
     const src = readWebFile('web/src/composables/useToolDetailDrawer.ts')
     // Live block: annotate only when the block is done.
     expect(src).toMatch(/formatToolOutput\(block\.output as string,[^)]*annotate: !!block\.done/)
-    // Polled detail fetch: the response's own done flag wins, the live block's
-    // is the fallback (the endpoint may not report done at all).
-    expect(src).toMatch(/annotate: finished/)
-    expect(src).toMatch(/const finished = data\.done !== undefined \? !!data\.done : !!block\.done/)
+    // Polled detail fetch: annotation follows the merged done state (the
+    // record can land while the tool is still running, and `done` only ever
+    // moves forward).
+    expect(src).toMatch(/formatToolOutput\(entry\.output, name, \{ annotate: d\.done, input: entry\.input \}\)/)
   })
 })

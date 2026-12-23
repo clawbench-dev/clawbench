@@ -26,7 +26,7 @@ func newCollectionInProjectDataDir(t *testing.T, projectPath, name string) *kb.C
 	pid, err := store.ProjectIDForPath(projectPath)
 	require.NoError(t, err)
 	id, err := st.CreateCollection(kb.Collection{
-		Name: name, Scope: kb.ScopeProject, ProjectID: pid, AutoInject: true,
+		Name: name, Scope: kb.ScopeProject, ProjectID: pid,
 	})
 	require.NoError(t, err)
 	col, err := st.GetCollection(id)

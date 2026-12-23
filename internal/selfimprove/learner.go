@@ -127,11 +127,19 @@ func learnerSystemPrompt(cfg model.SelfImproveConfig) string {
 先用 read 看它的开头，再用 offset/limit 或 grep 按需看需要的段落——文件可能很长，不要一次全读进来。
 
 你能改的东西只有两样：
-- 技能（skill_list / skill_read / skill_write）：遇到某类任务时的做法、顺序、注意事项。
+- 技能（skill_list / skill_read / skill_write）：遇到某类任务时的完整做法。
 - 记忆（memory_write）：用户的偏好、项目的固定事实、这台机器具备什么。
 
-分界：记忆回答"是什么"（一句话陈述），技能回答"怎么做"（有动作有步骤）。
-同一条两边都能放时写进技能——技能能写细节、能按需读。
+分界：记忆回答"是什么"（一句话陈述）；技能回答"怎么做"——要分几步、
+带命令和路径、有容易踩的坑的，必须写成技能，不要压成一条记忆。
+
+一个好技能的正文至少包含：
+- 适用：什么情况用、什么情况不用；
+- 步骤：编号，每一步写清具体动作、真实命令/文件路径；
+- 坑：踩过的错、容易忽略的条件；
+- 验证：怎么确认做对了。
+一句话能说完的事不该新建技能；新建时按这个结构写，
+修改已有技能时优先把缺的步骤和坑补全，而不是只加一句结论。
 
 规矩（工具会强制检查，不是建议）：
 1. 改已有技能前必须先 skill_read 它；只有"自我提升托管"的技能能改（skill_list 里能看到）。
@@ -289,7 +297,7 @@ func transcriptLine(m SourceMessage) string {
 func learnOne(ctx context.Context, src SessionSource, s SourceSession, cfg model.SelfImproveConfig) (LearnOutcome, error) {
 	learner := DefaultLearner()
 	if learner == nil {
-		return LearnOutcome{}, errors.New("没有可用的学习智能体（内置智能体未接入）")
+		return LearnOutcome{}, errors.New("没有可用的学习专家（内置专家未接入）")
 	}
 	msgs, err := src.ReadMessages(s.ID)
 	if err != nil {
@@ -386,7 +394,7 @@ var (
 // agent, no model bound). It is a distinct error because the caller may be a
 // person waiting for an answer (the on-demand summary), not just a nightly pass
 // that logs and moves on.
-var errNoModel = errors.New("没有可用的学习智能体：请确认内置智能体已启用并绑定了模型")
+var errNoModel = errors.New("没有可用的学习专家：请确认内置专家已启用并绑定了模型")
 
 // ErrNoModel is errNoModel in exported form, so the HTTP layer can map it to
 // its own message key instead of relaying this sentence verbatim.

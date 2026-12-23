@@ -9,7 +9,7 @@ import (
 
 	"clawbench/internal/store"
 
-	"clawbench/internal/ai"
+	"clawbench/internal/cardreq"
 	"clawbench/internal/service"
 
 	"github.com/stretchr/testify/assert"
@@ -52,18 +52,14 @@ func TestServeSessionsOverview_groupsAndFilters(t *testing.T) {
 	sessionB2, err := service.CreateSession(projectB, "claude", "B2", "claude", "", "default", "chat")
 	require.NoError(t, err)
 
-	mgr := ai.GetACPConnManager()
-	client := ai.NewClawBenchACPClient()
-	conn := &ai.ACPConn{}
-	conn.SetClientForTest(client)
-	conn.SetSessionMappingForTest(sessionB2, "acp-session-b2")
-	mgr.SetConnForTest(sessionB2, conn)
-	t.Cleanup(func() { mgr.CloseConn(sessionB2) })
-	key := ai.PermissionKey("acp-session-b2", "toolcall-b2")
-	client.RegisterPendingPermissionForTest(key, &ai.PendingPermissionForTest{
-		SessionID:  "acp-session-b2",
-		ToolCallID: "toolcall-b2",
+	// sessionB2 has a confirm card waiting (the card registry is the single
+	// source of the pending marker, whatever producer opened the card).
+	cardreq.Default().ResetForTest()
+	t.Cleanup(cardreq.Default().ResetForTest)
+	_, _, err = cardreq.Default().Open(cardreq.OpenRequest{
+		SessionID: sessionB2, Tag: "confirm", Title: "删除任务", Channel: "waiter",
 	})
+	require.NoError(t, err)
 
 	// Overview endpoint spans projects — no project cookie needed.
 	req := newRequest(t, http.MethodGet, "/api/ai/sessions/overview", nil)
@@ -74,14 +70,14 @@ func TestServeSessionsOverview_groupsAndFilters(t *testing.T) {
 		Projects []struct {
 			Name     string `json:"name"`
 			Sessions []struct {
-				ID              string `json:"id"`
-				Title           string `json:"title"`
-				Backend         string `json:"backend"`
-				AgentID         string `json:"agentId"`
-				Model           string `json:"model"`
-				Running         bool   `json:"running"`
-				PendingApproval bool   `json:"pendingApproval"`
-				UnreadCount     int    `json:"unreadCount"`
+				ID          string `json:"id"`
+				Title       string `json:"title"`
+				Backend     string `json:"backend"`
+				AgentID     string `json:"agentId"`
+				Model       string `json:"model"`
+				Running     bool   `json:"running"`
+				PendingCard bool   `json:"pendingCard"`
+				UnreadCount int    `json:"unreadCount"`
 			} `json:"sessions"`
 		} `json:"projects"`
 		Total int `json:"total"`
@@ -91,14 +87,14 @@ func TestServeSessionsOverview_groupsAndFilters(t *testing.T) {
 	assert.Equal(t, 3, result.Total, "A3 (read, completed) must be filtered out")
 
 	byName := map[string][]struct {
-		ID              string `json:"id"`
-		Title           string `json:"title"`
-		Backend         string `json:"backend"`
-		AgentID         string `json:"agentId"`
-		Model           string `json:"model"`
-		Running         bool   `json:"running"`
-		PendingApproval bool   `json:"pendingApproval"`
-		UnreadCount     int    `json:"unreadCount"`
+		ID          string `json:"id"`
+		Title       string `json:"title"`
+		Backend     string `json:"backend"`
+		AgentID     string `json:"agentId"`
+		Model       string `json:"model"`
+		Running     bool   `json:"running"`
+		PendingCard bool   `json:"pendingCard"`
+		UnreadCount int    `json:"unreadCount"`
 	}{}
 	for _, p := range result.Projects {
 		byName[p.Name] = p.Sessions
@@ -121,20 +117,20 @@ func TestServeSessionsOverview_groupsAndFilters(t *testing.T) {
 	bSessions := byName[projectB]
 	require.Len(t, bSessions, 2, "projectB should contain unread + pending sessions")
 	bByID := map[string]struct {
-		ID              string `json:"id"`
-		Title           string `json:"title"`
-		Backend         string `json:"backend"`
-		AgentID         string `json:"agentId"`
-		Model           string `json:"model"`
-		Running         bool   `json:"running"`
-		PendingApproval bool   `json:"pendingApproval"`
-		UnreadCount     int    `json:"unreadCount"`
+		ID          string `json:"id"`
+		Title       string `json:"title"`
+		Backend     string `json:"backend"`
+		AgentID     string `json:"agentId"`
+		Model       string `json:"model"`
+		Running     bool   `json:"running"`
+		PendingCard bool   `json:"pendingCard"`
+		UnreadCount int    `json:"unreadCount"`
 	}{}
 	for _, s := range bSessions {
 		bByID[s.ID] = s
 	}
 	assert.Greater(t, bByID["b1-session"].UnreadCount, 0, "B1 should have unread count")
-	assert.True(t, bByID[sessionB2].PendingApproval, "B2 should be pending approval")
+	assert.True(t, bByID[sessionB2].PendingCard, "B2 should be pending approval")
 	assert.Equal(t, "claude", bByID[sessionB2].Backend, "backend must be populated for row rendering")
 	assert.Equal(t, "claude", bByID[sessionB2].AgentID, "agentId must be populated for row rendering")
 

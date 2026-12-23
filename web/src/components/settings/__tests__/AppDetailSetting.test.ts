@@ -324,19 +324,62 @@ describe('多张卡片与自带技能', () => {
   it('一个应用声明多张卡片时，每一张都列出来', async () => {
     detailRef.value = hostedDetail({
       cards: [
-        { tag: 'todo', title: '待办', entry: 'card.js' },
-        { tag: 'todo-digest', title: '待办汇总', entry: 'digest.js' },
+        {
+          tag: 'todo',
+          title: '待办',
+          entry: 'card.js',
+          example: '```cb-card\n{"card":"todo","data":{"id":1}}\n```',
+        },
+        {
+          tag: 'todo-digest',
+          title: '待办汇总',
+          entry: 'digest.js',
+          example: '```cb-card\n{"card":"todo-digest","data":{}}\n```',
+        },
       ],
     })
     const w = mountPage()
     await flushPromises()
 
     const text = w.text()
-    expect(text).toContain('<todo />')
-    expect(text).toContain('<todo-digest />')
+    expect(text).toContain('todo')
+    expect(text).toContain('todo-digest')
     expect(text).toContain('digest.js')
     // 计数徽标：一眼看出声明了几张。
     expect(text).toContain('2')
+  })
+
+  it('每张卡片显示模型该写的那段卡片块（服务端给的示例原样显示，不自己拼）', async () => {
+    detailRef.value = hostedDetail({
+      cards: [
+        {
+          tag: 'todo',
+          title: '待办',
+          entry: 'card.js',
+          example: '```cb-card\n{"card":"todo","data":{"id":1}}\n```',
+        },
+      ],
+    })
+    const w = mountPage()
+    await flushPromises()
+
+    const example = w.find('.acd-carditem__example')
+    expect(example.exists()).toBe(true)
+    // 多行显示：反引号围栏和 JSON 各在一行，挤成一行就没法照抄。
+    expect(example.element.tagName).toBe('PRE')
+    expect(example.text()).toContain('```cb-card')
+    expect(example.text()).toContain('{"card":"todo","data":{"id":1}}')
+    // 旧的标签写法不该再出现。
+    expect(w.text()).not.toContain('<todo />')
+  })
+
+  it('服务端没给示例时不显示空框', async () => {
+    detailRef.value = hostedDetail({
+      cards: [{ tag: 'todo', title: '待办', entry: 'card.js' }],
+    })
+    const w = mountPage()
+    await flushPromises()
+    expect(w.find('.acd-carditem__example').exists()).toBe(false)
   })
 
   it('每张卡片都渲染一个样例，带 demo 时用 demo 的属性', async () => {
@@ -346,7 +389,7 @@ describe('多张卡片与自带技能', () => {
         title: '待办',
         entry: 'card.js',
         attributes: [{ name: 'id', required: true, type: 'number' }],
-        demo: { attributes: { id: '1' }, data: { id: 1, title: '样例' } },
+        demo: { attributes: { id: 1 }, data: { id: 1, title: '样例' } },
       }],
     })
     const w = mountPage()
@@ -358,6 +401,26 @@ describe('多张卡片与自带技能', () => {
     // 模块收到的 ctx.data 就是 demo.attributes，不是标签里随便猜的。
     expect(demo.text()).toContain('card:todo')
     expect(demo.text()).toContain('"id":1')
+  })
+
+  it('demo 里给的值原样当 ctx.data（数字就是数字，字符串就是字符串）', async () => {
+    // demo 代表"模型会写的那份 payload"，值本身就是 JSON 值，不再按声明的
+    // type 二次转换：把 1 写成 "1" 会原样传成字符串，不会悄悄猜回来。
+    detailRef.value = hostedDetail({
+      cards: [{
+        tag: 'todo',
+        title: '待办',
+        entry: 'card.js',
+        attributes: [{ name: 'id', required: true, type: 'number' }, { name: 'title', type: 'string' }],
+        demo: { attributes: { id: 2, title: '买牛奶' } },
+      }],
+    })
+    const w = mountPage()
+    await flushPromises()
+    await flushPromises()
+
+    const demo = w.find('[data-card-demo="todo"]')
+    expect(demo.text()).toContain('{"id":2,"title":"买牛奶"}')
   })
 
   it('应用没给 demo 时说明这是模块的默认渲染', async () => {

@@ -664,6 +664,37 @@ describe('onSessionEvent', () => {
     expect(mockState.runningSessionsVersion).toBe(versionBefore)
   })
 
+  // Auto-cruise is one-shot: the backend turns the switch off when the run ends.
+  // A single chat picks that up from GET /api/ai/chat, but a GROUP's cruise chip
+  // reads the member roster, which is otherwise only fetched on session switch.
+  // Without this refresh the chip would stay lit until the user switched away.
+  it('refreshes the group roster when the current GROUP session run ends', () => {
+    const { session } = createSessionInternal(ref('g1'))
+    mockIdentity.currentSessionType = 'group'
+
+    session.onSessionEvent({ session_id: 'g1', status: 'completed' })
+
+    expect(mockIdentityFns.refreshGroupRoster).toHaveBeenCalledWith('g1')
+  })
+
+  it('does not refresh the group roster for a single-chat session ending', () => {
+    const { session } = createSessionInternal(ref('c1'))
+    mockIdentity.currentSessionType = 'chat'
+
+    session.onSessionEvent({ session_id: 'c1', status: 'completed' })
+
+    expect(mockIdentityFns.refreshGroupRoster).not.toHaveBeenCalled()
+  })
+
+  it('does not refresh the group roster for another session ending', () => {
+    const { session } = createSessionInternal(ref('g1'))
+    mockIdentity.currentSessionType = 'group'
+
+    session.onSessionEvent({ session_id: 'g2', status: 'completed' })
+
+    expect(mockIdentityFns.refreshGroupRoster).not.toHaveBeenCalled()
+  })
+
   it('session running status is determined by both runningSessions Set and API running field', () => {
     // Simulates SessionDrawer's sessionsWithStatus logic:
     //   running: runningSessionIds.has(s.id) || !!s.running
@@ -1381,7 +1412,7 @@ describe('onSessionEvent', () => {
     expect(messages.value[0].cancelled).toBeUndefined()
   })
 
-  it('does NOT trigger safety net for permission_pending status', () => {
+  it('does NOT trigger safety net for card_pending status', () => {
     const loading = ref(true)
     const onDisconnectStream = vi.fn()
     const options = {
@@ -1404,9 +1435,9 @@ describe('onSessionEvent', () => {
     lastSessionOptions = options
     const session = useChatSession(options)
 
-    session.onSessionEvent({ session_id: 'current-s1', status: 'permission_pending' })
+    session.onSessionEvent({ session_id: 'current-s1', status: 'card_pending' })
 
-    // permission_pending should NOT trigger the safety net
+    // card_pending should NOT trigger the safety net
     expect(loading.value).toBe(true)
     expect(onDisconnectStream).not.toHaveBeenCalled()
   })
@@ -2419,13 +2450,13 @@ describe('loadSessionsOnce', () => {
     expect(mockState.sessionListVersion).toBeGreaterThan(before)
   })
 
-  it('bumps when a session gains pendingApproval', async () => {
-    respondWith([{ id: 's1', pendingApproval: false }], 1)
+  it('bumps when a session gains pendingCard', async () => {
+    respondWith([{ id: 's1', pendingCard: false }], 1)
     const { loadSessionsOnce } = await import('@/composables/useChatSession')
     await loadSessionsOnce()
     const before = mockState.sessionListVersion
 
-    respondWith([{ id: 's1', pendingApproval: true }], 1)
+    respondWith([{ id: 's1', pendingCard: true }], 1)
     await loadSessionsOnce()
 
     expect(mockState.sessionListVersion).toBeGreaterThan(before)
@@ -4316,42 +4347,6 @@ describe('loadHistory', () => {
     expect(loading.value).toBe(false)
   })
 
-  it('clears blockAskQuestions before updating', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({
-        sessionId: 'current-s1',
-        messages: [],
-        total: 0,
-        running: false,
-      }),
-    })
-
-    const blockAskQuestions: Record<string, any> = { key1: 'val1', key2: 'val2' }
-    const options = {
-      currentSessionId: ref('current-s1'),
-      messages: ref([]),
-      dispatch: (action: any) => { options.messages.value = chatMessageReducer(options.messages.value, action) },
-      loading: ref(false),
-      inputDisabled: ref(false),
-      blockTasks: {},
-      blockAskQuestions,
-      expandedTools: ref({}),
-      onParseAssistantContent: vi.fn(),
-      onExtractScheduledTasks: vi.fn(),
-      onRenderUpdate: vi.fn(),
-      onScrollBottom: vi.fn(),
-      onConnectStream: vi.fn(),
-        onDisconnectStream: vi.fn(),
-      onOpen: vi.fn(),
-    }
-    lastSessionOptions = options
-    const session = useChatSession(options)
-    await session.loadHistory(true, false, false)
-
-    expect(Object.keys(blockAskQuestions).length).toBe(0)
-  })
-
   it('error path: shows toast, resets switching', async () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('Network failure'))
 
@@ -4805,7 +4800,7 @@ describe('createSession', () => {
     expect(mockIdentity.currentAgentId).toBe('agent3')
   })
 
-  it('clears blockTasks and blockAskQuestions', async () => {
+  it('clears blockTasks', async () => {
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
@@ -4836,7 +4831,6 @@ describe('createSession', () => {
       })
 
     const blockTasks: Record<string, any> = { t1: 'a', t2: 'b' }
-    const blockAskQuestions: Record<string, any> = { q1: 'x', q2: 'y' }
     const options = {
       currentSessionId: ref('old'),
       messages: ref([]),
@@ -4844,7 +4838,6 @@ describe('createSession', () => {
       loading: ref(false),
       inputDisabled: ref(false),
       blockTasks,
-      blockAskQuestions,
       expandedTools: ref({}),
       onParseAssistantContent: vi.fn(),
       onExtractScheduledTasks: vi.fn(),
@@ -4859,7 +4852,6 @@ describe('createSession', () => {
     await session.createSession()
 
     expect(Object.keys(blockTasks).length).toBe(0)
-    expect(Object.keys(blockAskQuestions).length).toBe(0)
   })
 
   it('delegates to switchSession which disconnects stream', async () => {
@@ -6478,6 +6470,53 @@ describe('handleManualRefresh', () => {
     // its WS subscription re-established so live stream events reach the UI.
     expect(onResubscribeStream).toHaveBeenCalledTimes(1)
     expect(onResubscribeStream).toHaveBeenCalledWith('s1')
+
+    vi.restoreAllMocks()
+  })
+
+  it('saves the reading position before a rebuild of the same session', async () => {
+    // The reopen keeps the session id, so ChatMessageList's own save (which
+    // runs only on a session change) never fires. Without this the refetched
+    // history was shown from the top after a window switch.
+    const onBeforeRebuild = vi.fn()
+    const options = {
+      currentSessionId: ref('s1'),
+      messages: ref([]),
+      dispatch: (action: any) => { options.messages.value = chatMessageReducer(options.messages.value, action) },
+      loading: ref(false),
+      inputDisabled: ref(false),
+      blockTasks: {},
+      blockAskQuestions: {},
+      expandedTools: ref({}),
+      onParseAssistantContent: vi.fn(),
+      onExtractScheduledTasks: vi.fn(),
+      onRenderUpdate: vi.fn(),
+      onScrollBottom: vi.fn(),
+      onConnectStream: vi.fn(),
+      onDisconnectStream: vi.fn(),
+      onResubscribeStream: vi.fn(),
+      onBeforeRebuild,
+      onOpen: vi.fn(),
+    }
+    lastSessionOptions = options
+    const session = useChatSession(options)
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (String(url).includes('/api/ai/sessions')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ sessions: [{ id: 's1', running: false }], totalCount: 1 }),
+        })
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ sessionId: 's1', messages: [], total: 0, running: false }),
+      })
+    })
+
+    await session.handleManualRefresh()
+
+    expect(onBeforeRebuild).toHaveBeenCalledTimes(1)
 
     vi.restoreAllMocks()
   })

@@ -55,11 +55,11 @@ describe('extractSpeakableText', () => {
     expect(extractSpeakableText(blocks)).toBe('Hello\nworld')
   })
 
-  it('extracts questions from AskUserQuestion tool_use blocks', () => {
+  it('extracts questions from an ask card block', () => {
     const blocks = [
       {
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: {
           questions: [
             {
@@ -81,11 +81,11 @@ describe('extractSpeakableText', () => {
     expect(result).toContain('Option B — Safe but slower')
   })
 
-  it('handles string options in AskUserQuestion', () => {
+  it('handles string options in an ask card', () => {
     const blocks = [
       {
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: {
           questions: [
             {
@@ -104,8 +104,8 @@ describe('extractSpeakableText', () => {
   it('skips options with same label and description', () => {
     const blocks = [
       {
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: {
           questions: [
             {
@@ -124,7 +124,7 @@ describe('extractSpeakableText', () => {
     expect(result).not.toContain('Yes — Yes')
   })
 
-  it('ignores non-AskUserQuestion tool_use blocks', () => {
+  it('ignores ordinary tool_use blocks', () => {
     const blocks = [
       {
         type: 'tool_use',
@@ -145,8 +145,8 @@ describe('extractSpeakableText', () => {
   it('handles questions without header', () => {
     const blocks = [
       {
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: {
           questions: [
             { question: 'What is your name?' },
@@ -161,8 +161,8 @@ describe('extractSpeakableText', () => {
   it('handles questions without options', () => {
     const blocks = [
       {
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: {
           questions: [
             { question: 'Please confirm?' },
@@ -178,8 +178,8 @@ describe('extractSpeakableText', () => {
     const blocks = [
       { type: 'text', text: 'Here is a question:' },
       {
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: {
           questions: [
             { question: 'Continue?', options: ['Yes', 'No'] },
@@ -207,8 +207,8 @@ describe('extractSpeakableText', () => {
   it('handles AskUserQuestion with missing input.questions', () => {
     const blocks = [
       {
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: {},
       },
     ]
@@ -218,8 +218,8 @@ describe('extractSpeakableText', () => {
   it('handles AskUserQuestion with empty options array', () => {
     const blocks = [
       {
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: {
           questions: [
             { question: 'Proceed?', options: [] },
@@ -234,8 +234,8 @@ describe('extractSpeakableText', () => {
   it('handles object options without description', () => {
     const blocks = [
       {
-        type: 'tool_use',
-        name: 'AskUserQuestion',
+        type: 'card',
+        name: 'ask',
         input: {
           questions: [
             {
@@ -1614,7 +1614,7 @@ describe('useAutoSpeech — switching sessions stops the read-aloud', () => {
 // ── 「输出过程中朗读」：分段朗读必须跳过摘要 ─────────────────────────────
 //
 // 新模式读的是流式切出来的小段原文，不做摘要。两件事必须同时成立：
-//   1. 请求带 skipSummary（服务端因此只做非 AI 清理，不调摘要模型）；
+//   1. 请求带 skipSummary（服务端因此只做非 AI 清理，不调通用辅助模型）；
 //   2. 请求**不带** messageId —— 带着它服务端会用数据库里的整篇「最终结论」
 //      覆盖掉这一小段（ttsApplyConclusion），边输出边读就变成了整篇重读，而这
 //      一轮在流式期间还没落库。

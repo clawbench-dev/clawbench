@@ -41,7 +41,7 @@ public class FloatingStatusPanelViewTest {
 
     @Test
     public void buildGroups_groupsByProject() throws Exception {
-        String json = "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]},{\"name\":\"/projB\",\"sessions\":[{\"id\":\"s2\",\"title\":\"t2\",\"running\":false,\"pendingApproval\":true,\"unreadCount\":3}]}],\"total\":2}";
+        String json = "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]},{\"name\":\"/projB\",\"sessions\":[{\"id\":\"s2\",\"title\":\"t2\",\"running\":false,\"pendingCard\":true,\"unreadCount\":3}]}],\"total\":2}";
         List<FloatingStatusPanelView.ProjectGroup> groups =
                 FloatingStatusPanelView.buildGroups(new JSONObject(json));
 
@@ -53,7 +53,7 @@ public class FloatingStatusPanelViewTest {
         FloatingStatusPanelView.SessionItem a = groupA.sessions.get(0);
         assertEquals("s1", a.id);
         assertTrue(a.running);
-        assertFalse(a.pendingApproval);
+        assertFalse(a.pendingCard);
         assertEquals(0, a.unreadCount);
 
         FloatingStatusPanelView.ProjectGroup groupB = groups.get(1);
@@ -62,7 +62,7 @@ public class FloatingStatusPanelViewTest {
         FloatingStatusPanelView.SessionItem b = groupB.sessions.get(0);
         assertEquals("s2", b.id);
         assertFalse(b.running);
-        assertTrue(b.pendingApproval);
+        assertTrue(b.pendingCard);
         assertEquals(3, b.unreadCount);
     }
 
@@ -94,7 +94,7 @@ public class FloatingStatusPanelViewTest {
 
     @Test
     public void buildGroups_sessionNoRunning_preservesFields() throws Exception {
-        String json = "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s7\",\"title\":\"静默会话\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":2}]}],\"total\":1}";
+        String json = "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s7\",\"title\":\"静默会话\",\"running\":false,\"pendingCard\":false,\"unreadCount\":2}]}],\"total\":1}";
         List<FloatingStatusPanelView.ProjectGroup> groups =
                 FloatingStatusPanelView.buildGroups(new JSONObject(json));
 
@@ -105,14 +105,14 @@ public class FloatingStatusPanelViewTest {
         assertEquals("s7", item.id);
         assertEquals("静默会话", item.title);
         assertFalse(item.running);
-        assertFalse(item.pendingApproval);
+        assertFalse(item.pendingCard);
         assertEquals(2, item.unreadCount);
     }
 
     @Test
     public void buildGroups_nullElements_areSkipped() throws Exception {
         // null project and null session entries must be skipped, not crash.
-        String json = "{\"projects\":[null,{\"name\":\"/projA\",\"sessions\":[null,{\"id\":\"s5\",\"title\":\"t5\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]}],\"total\":2}";
+        String json = "{\"projects\":[null,{\"name\":\"/projA\",\"sessions\":[null,{\"id\":\"s5\",\"title\":\"t5\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]}],\"total\":2}";
         List<FloatingStatusPanelView.ProjectGroup> groups =
                 FloatingStatusPanelView.buildGroups(new JSONObject(json));
 
@@ -124,14 +124,14 @@ public class FloatingStatusPanelViewTest {
 
     @Test
     public void buildGroups_missingOptionalFields_defaults() throws Exception {
-        // running / pendingApproval / unreadCount omitted -> sensible defaults.
+        // running / pendingCard / unreadCount omitted -> sensible defaults.
         String json = "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s9\",\"title\":\"t9\"}]}],\"total\":1}";
         List<FloatingStatusPanelView.ProjectGroup> groups =
                 FloatingStatusPanelView.buildGroups(new JSONObject(json));
 
         FloatingStatusPanelView.SessionItem item = groups.get(0).sessions.get(0);
         assertFalse(item.running);
-        assertFalse(item.pendingApproval);
+        assertFalse(item.pendingCard);
         assertEquals(0, item.unreadCount);
     }
 
@@ -172,7 +172,7 @@ public class FloatingStatusPanelViewTest {
         // text) followed by the full path (regular secondary text).
         FloatingStatusPanelView panel = newPanel();
         String json = "{\"projects\":[{\"name\":\"/home/user/projects/clawbench\",\"sessions\":["
-                + "{\"id\":\"r\",\"title\":\"t\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}"
+                + "{\"id\":\"r\",\"title\":\"t\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}"
                 + "]}],\"total\":1}";
         panel.render(new JSONObject(json), null);
 
@@ -202,10 +202,10 @@ public class FloatingStatusPanelViewTest {
     // =====================================================
 
     private FloatingStatusPanelView.SessionItem item(boolean running,
-                                                     boolean pendingApproval,
+                                                     boolean pendingCard,
                                                      int unreadCount) {
         return new FloatingStatusPanelView.SessionItem(
-                "s", "t", running, pendingApproval, unreadCount);
+                "s", "t", running, pendingCard, unreadCount);
     }
 
     @Test
@@ -257,7 +257,7 @@ public class FloatingStatusPanelViewTest {
                 sb.append(",");
             }
             sb.append("{\"id\":\"s").append(i).append("\",\"title\":\"t").append(i)
-                    .append("\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}");
+                    .append("\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}");
         }
         sb.append("]}]}");
         return sb.toString();
@@ -399,10 +399,10 @@ public class FloatingStatusPanelViewTest {
         // "N 个会话运行中" header text remains.
         FloatingStatusPanelView panel = newPanel();
         String json = "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                + "{\"id\":\"r\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0},"
-                + "{\"id\":\"p\",\"running\":false,\"pendingApproval\":true,\"unreadCount\":0},"
-                + "{\"id\":\"b\",\"running\":true,\"pendingApproval\":true,\"unreadCount\":0},"
-                + "{\"id\":\"u\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":3}"
+                + "{\"id\":\"r\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0},"
+                + "{\"id\":\"p\",\"running\":false,\"pendingCard\":true,\"unreadCount\":0},"
+                + "{\"id\":\"b\",\"running\":true,\"pendingCard\":true,\"unreadCount\":0},"
+                + "{\"id\":\"u\",\"running\":false,\"pendingCard\":false,\"unreadCount\":3}"
                 + "]}]}";
         panel.render(new JSONObject(json), null);
 
@@ -410,7 +410,7 @@ public class FloatingStatusPanelViewTest {
         assertTrue("title bar must show the running count, got: " + texts,
                 texts.contains("执行中 1"));
         assertTrue("title bar must show the pending count, got: " + texts,
-                texts.contains("待审批 2"));
+                texts.contains("等你处理 2"));
         assertTrue("title bar must show the unread count, got: " + texts,
                 texts.contains("未读 1"));
         panel.stopBreathing();
@@ -423,7 +423,7 @@ public class FloatingStatusPanelViewTest {
         // removal. The blue dot must still be present.
         FloatingStatusPanelView panel = newPanel();
         String json = "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                + "{\"id\":\"u\",\"title\":\"未读会话\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":7}"
+                + "{\"id\":\"u\",\"title\":\"未读会话\",\"running\":false,\"pendingCard\":false,\"unreadCount\":7}"
                 + "]}]}";
         panel.render(new JSONObject(json), null);
 

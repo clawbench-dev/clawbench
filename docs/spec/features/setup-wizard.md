@@ -1,14 +1,14 @@
 # 首次访问欢迎面板（WelcomeOverlay）
 
-当前首次访问界面是 `WelcomeOverlay`：它展示已安装后端及安装入口，不是分步设置向导。Agent 通过自动发现、一键安装或手动定义写入数据库 `agents` 表。
+当前首次访问界面是 `WelcomeOverlay`：它展示已安装的智能体运行框架及安装入口，不是分步设置向导。智能体运行框架通过自动发现、一键安装或手动定义写入数据库 `harnesses` 表。**新建的智能体运行框架自带一个默认专家**（扫描插入或手动添加时由 `model.CreateDefaultAgentForHarness` 创建，名字取框架名）；已存在的框架不补建——用户删掉默认专家后不会被塞回来。卡片上若某框架仍然没有专家（老库或删掉了），一点即建一个默认专家。
 
 ## 概述
 
 `WelcomeOverlay` 是首次访问 ClawBench 时显示的欢迎遮罩，提供后端安装状态总览和安装入口：
 
-- **触发条件**：用户首次访问（`localStorage 'clawbench_welcome_dismissed'` 未设置）或通过 `clawbench-show-welcome` 自定义事件触发（`web/src/components/settings/SettingsCategory.vue`）
+- **触发条件**：服务端配置 `welcome_dismissed` 为 `false`（首次访问）或通过 `clawbench-show-welcome` 自定义事件触发（`web/src/components/settings/SettingsCategory.vue`）
 - **关闭机制**：用户点击关闭后写入 `STORAGE_KEY`，之后不再显示
-- **数据源**：实时拉取 `GET /api/backends`（全部注册后端规格）和 `GET /api/agents`（已注册 Agent）
+- **数据源**：实时拉取 `GET /api/backends`（全部注册后端规格）和 `GET /api/harnesses`（这台机器上的智能体运行框架实例：`detected` 决定卡片是不是「已扫描到」，`agentCount`/`defaultAgentId` 决定点进去是「打开对话」还是「一键创建专家」）
 
 ## 流程图
 
@@ -22,17 +22,18 @@ sequenceDiagram
 
     F->>H: GET /api/backends
     H-->>F: 全部注册后端规格 (含 install_cmd)
-    F->>H: GET /api/agents
-    H->>DB: 查询 agents 表
-    DB-->>H: 已注册 Agent 列表
-    H-->>F: agents 列表
-    F->>F: 渲染后端列表<br/>已安装项高亮 + 安装入口
+    F->>H: GET /api/harnesses
+    H->>DB: 查询 harnesses 表
+    DB-->>H: 智能体运行框架实例列表（含 detected / agentCount / defaultAgentId）
+    H-->>F: harnesses 列表
+    F->>F: 渲染智能体运行框架卡片<br/>已扫描到的高亮 + 安装入口
     Note over F: 用户点 rescan
-    F->>H: POST /api/agents/rescan
+    F->>H: POST /api/harnesses/rescan
     H->>H: RefreshAgents
     H-->>F: 刷新结果
     Note over F: 用户关闭欢迎
-    F->>F: localStorage.setItem<br/>(STORAGE_KEY, "1")
+    F->>H: PATCH /api/config<br/>{welcome_dismissed: true}
+    H->>DB: 写 config.yaml（热更新，无需重启）
 ```
 
 ### AgentInstallDialog 安装流程
@@ -66,13 +67,13 @@ sequenceDiagram
 
 - **后端检测面板**：显示 `model.GetBackendRegistry()` 里的 26 个注册后端，每项标注：
   - 后端名称 + 描述
-  - 是否已检测到 CLI（来自 `agents` 表）
+  - 是否已检测到 CLI（来自 `harnesses` 表的 `detected`）
   - 安装命令（`BackendSpec.InstallCmd`，如 `"npm install -g @anthropic-ai/claude-code"`）
   - ACP 能力（`BackendSpec.AcpCommand` 是否为空；非空即走 ACP stdio）
 - **检测期间显示加载指示器**：`GET /api/backends` 未返回前，面板显示加载态而不是空白（否则用户看到的是一个空框，会以为面板坏了）。每项也带一个小的状态 spinner，直到该后端的检测结果落定
-- **手动刷新**：`POST /api/agents/rescan` 触发 `model.RefreshAgents`（`internal/model/refresh.go`）重新扫描 PATH 中的 CLI
+- **手动刷新**：`POST /api/harnesses/rescan` 触发 `model.RefreshAgents`（`internal/model/refresh.go`）重新扫描 PATH 中的 CLI
 - **安装对话框**：`AgentInstallDialog` 同时提供两条路——「开始安装」直接在本机执行，以及命令 + 复制按钮供手动执行
-- **持久化关闭状态**：用户关闭后写入 `localStorage['clawbench_welcome_dismissed']`，下次不再自动显示
+- **持久化关闭状态**：用户点「不再提示」或走完向导后 `PATCH /api/config {welcome_dismissed: true}` 写入服务端（`config.yaml` 顶层键，热更新）。状态挂在服务端而不是浏览器，同一台服务器的**所有**客户端都会停止自动弹出。旧版的 `localStorage['clawbench_welcome_dismissed']` 仍作为迁移兜底读取（读到 `true` 时会把服务端值补写为 `true`），但不再写入
 - **事件触发重显**：`clawbench-show-welcome` 自定义事件允许设置页主动重新打开欢迎面板
 
 ### 一键安装（`POST /api/backends/{id}/install`）
@@ -90,17 +91,17 @@ sequenceDiagram
 
 ### 首次会话自动探测能力
 
-ACP 智能体的模型、思考档位、模式、斜杠命令都由它自己在握手时上报，存在 `AgentCapabilityRegistry` 并落库。新装的智能体这些全是空的，所以新建会话时选择器是空的——看起来像坏了。
+ACP 专家的模型、思考档位、模式、斜杠命令都由它自己在握手时上报，存在 `AgentCapabilityRegistry` 并落库。新装的专家这些全是空的，所以新建会话时选择器是空的——看起来像坏了。
 
-- **触发条件**：`POST /api/ai/sessions`（以及项目无会话时的隐式创建）创建一个 **ACP 且能力快照为空**的智能体的会话。
+- **触发条件**：`POST /api/ai/sessions`（以及项目无会话时的隐式创建）创建一个 **ACP 且能力快照为空**的专家的会话。
 - **动作**：后台跑 `ai.ProbeACPState`——与手动刷新完全同一条路径（临时开会话、采集、删除），写回注册表后广播 `agents_updated`，前端 `loadAgents` 重新拉取即填充。
-- **判据同源**：用 `AgentCapability.HasData()` 判断「什么都没报过」，与 GET /api/agents 决定是否展示 catalog 兜底是同一个谓词，两边不会打架。
+- **判据同源**：用 `agent.ACPInitialized || ai.HasConfirmedACPModels(agent.ID)` 判断「已经问过了」。**刻意不用 `AgentCapability.HasData()`**——它把模式 / 思考档位 / 斜杠命令也算进去，一个只报了那些、从不报模型的后端会因此停止被探测，却仍然算「没有确认过模型」，正是让聊天界面一直空转的那个缺口。
 - **不阻塞、不打扰**：响应先返回；失败静默记日志。探测会真起一个进程，未登录/无网络/冷启动慢都是常见失败，而第一条消息本来就会握手补齐——为一件用户没主动要求、也做不了什么的事弹错误框是错的。
-- **按智能体单飞去重**：连续创建三个会话不会为同一个智能体起三个进程。
+- **按专家单飞去重**：连续创建三个会话不会为同一个专家起三个进程。
 
 ### 设计要点
 
-- **WelcomeOverlay 不是向导**：当前没有"分步创建 Agent"流程——Agent 创建走 `WelcomeOverlay`（检测/一键安装）→ 自动发现的链路
+- **WelcomeOverlay 不是向导**：这一页负责「装一个智能体运行框架 → （一键）创建一个专家 → 进对话」，不在这里放 3 步表单（3 步向导在设置 → 专家 → 创建专家）；见下面「Agent 创建时机」
 - **接口边界**：安装命令直接包含在 `GET /api/backends` 的返回值中；`GET /api/agents` 的每个 agent 也带 `installCmd`（同一个 `backendInstallCmd` 实现，两处不会漂移），供设置页的「安装」按钮使用。以下 setup 端点不存在：
   - `GET /api/setup/status`
   - `POST /api/setup/models`
@@ -110,7 +111,9 @@ ACP 智能体的模型、思考档位、模式、斜杠命令都由它自己在�
   - `PiConfig` 类型（Agent 配置走 SQL `agents` 表）
   - `auth.json` / `models.json` 文件
   - 内嵌 Pi 二进制检测
-- **Agent 创建时机**：当前 Agent 创建有三种路径：
-  1. 自动发现：`model.RefreshAgents` 扫描 PATH 中的 CLI（启动时 + `rescan` 时）
-  2. 一键安装：`POST /api/backends/{id}/install` 执行内置安装命令后自动 rescan
-  3. 手动安装：用户自行在终端执行 `InstallCmd`，然后 `rescan` 触发发现
+- **Agent 创建时机**：新建智能体运行框架时自动建一个默认专家（名字取框架名，重名或被用户昵称占用时加后缀），用户主动操作后由 toast 告知（`POST /api/harnesses/rescan` 的 `createdAgents`、`POST /api/harnesses` 的 `agent`、`POST /api/backends/{id}/install` 的 `createdAgents`）。其余路径：
+  1. 智能体运行框架页（或欢迎面板）的「创建专家」：`POST /api/agents {harness_id, name}`，全默认值
+  2. 创建专家向导：选智能体运行框架 → 起名 → 高级项（`POST /api/agents` + 之后的 PATCH）
+  3. 内置的 ClawBench Agent：`spec.Builtin` 的厂商每次启动都确保有专家行（`ensureBuiltinAgents`），三条后台路径按 id 找它；它的框架不另建默认专家
+  4. 安装厂商 CLI（`POST /api/backends/{id}/install`）自动 `rescan`，扫出新框架时顺带建默认专家并在安装对话框里说明
+  - 已存在的框架不补建：用户删掉默认专家后，下次启动或扫描不会把它加回来

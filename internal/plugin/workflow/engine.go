@@ -1,0 +1,948 @@
+package workflow
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"clawbench/internal/store"
+)
+
+// engine.go 是调度循环（规格 9.2）。一次运行只有一个调度者，节点之间不互相
+// 调度；运行态读写的唯一来源是 workflow_runs + workflow_run_nodes。
+//
+// 调度器本身在一条协程里跑（drive），但节点执行在别的协程里（execute 那一步）；
+// 所有账本改动都在 drive 协程里做——执行协程只把 nodeOutcome 丢进结果 channel。
+// 所以阻塞调用（exec/stream/db 写入）都在 drive 里，账本因此不需要额外加锁。
+
+// engine 是一次运行的调度器。
+type engine struct {
+	runID        string
+	projectPath  string
+	runSessionID string
+	idx          *graphIndex
+
+	// nodeByID 是快照节点（值拷贝，改动不影响图本身）。
+	nodeByID map[string]Node
+
+	// cancel / execute 是接缝：生产走 service 的会话入口，测试可以换假实现。
+	execute func(ctx context.Context, st nodeStart) nodeOutcome
+
+	// 并发上限（规格 9.7 默认 3）。测试可以直接改。
+	concurrency int
+
+	// running 是在跑的节点（node id → 记录），jobs 收它们的结局。
+	// 两者只在 drive 协程里读写。
+	running map[string]*RunNode
+	jobs    chan nodeJob
+	// terminal 记录调度期间已经定下的终态结论（循环超限这类），收尾后照它返回。
+	terminal *runResult
+	// aborted 表示调度 ctx 被取消（暂停/终止）：在跑的节点不再写回失败，
+	// 留给调用方按暂停/取消收尾。
+	aborted      bool
+	abortedNodes []string
+
+	// mu 保护下面这些只在调度协程里读写的字段。
+	mu    sync.Mutex
+	state *runState
+}
+
+// runState 是调度期间的账本（与 state_json 一一对应）。
+type runState = RunState
+
+// newEngine 为一次运行建调度器。
+func newEngine(run *Run, projectPath, runSessionID string) *engine {
+	idx := newNodeIndex(run.Snapshot)
+	e := &engine{
+		runID:        run.ID,
+		projectPath:  projectPath,
+		runSessionID: runSessionID,
+		idx:          idx,
+		nodeByID:     make(map[string]Node, len(run.Snapshot.Nodes)),
+		concurrency:  settings().Concurrency,
+		running:      map[string]*RunNode{},
+		jobs:         make(chan nodeJob),
+	}
+	for _, n := range run.Snapshot.Nodes {
+		e.nodeByID[n.ID] = n
+	}
+	e.execute = e.executeNode
+	return e
+}
+
+// runResult 是调度循环的结局（落库前的中间态）。
+type runResult struct {
+	status RunStatus
+	errMsg string
+}
+
+// drive 从 pending/running 状态把运行推到终态或等待态。
+//
+// 返回的 status 是运行的新状态；调用方负责最终落库与 done 广播。
+func (e *engine) drive(ctx context.Context, run *Run) runResult {
+	state := e.bindState(run)
+	e.resetPending(state)
+
+	for {
+		if ctx.Err() != nil {
+			// 取消/暂停：停止启动，等在跑的收尾（不写回失败），由调用方决定结局。
+			e.aborted = true
+			e.drainRunning(run, state)
+			e.persistProgress(run, state)
+			return runResult{status: RunCancelled}
+		}
+		if e.terminal != nil {
+			return *e.terminal
+		}
+		if res, stop := e.step(ctx, run, state); stop {
+			return res
+		}
+	}
+}
+
+// bindState 把账本挂回 run 上，并返回引擎持有指针。
+//
+// newEngine 早于 LoadState 时 run.State 还是空的，之后任何路径替换了
+// run.State 都必须让引擎读到同一份。
+func (e *engine) bindState(run *Run) *runState {
+	e.mu.Lock()
+	if e.state != nil && &run.State != e.state {
+		run.State = *e.state
+	}
+	e.state = &run.State
+	e.mu.Unlock()
+	run.State.ensure()
+	return &run.State
+}
+
+// resetPending 补齐账本：全新运行时全部置 pending；继续时保留已有结论
+// （规格 9.6 只重跑 pending/interrupted/stale，已成功/已跳过的不能重跑）。
+func (e *engine) resetPending(state *runState) {
+	for _, id := range e.idx.nodeID {
+		if _, ok := state.NodeStatuses[id]; !ok || state.NodeStatuses[id] == "" {
+			state.NodeStatuses[id] = NodePending
+		}
+		if _, ok := state.Rounds[id]; !ok {
+			state.Rounds[id] = 0
+		}
+	}
+}
+
+// step 跑一拍调度。返回 (结局, 是否停止)：停止为 true 时 drive 直接返回结局。
+func (e *engine) step(ctx context.Context, run *Run, state *runState) (runResult, bool) {
+	view := e.view(state)
+	next := e.pickReady(view, state)
+	if len(next) == 0 {
+		return e.stepIdle(ctx, run, state)
+	}
+	// 补位：最多起 concurrency - 在跑数 个节点。
+	for _, nodeID := range next {
+		if len(e.running) >= e.limit() {
+			break
+		}
+		e.launch(ctx, run, state, nodeID)
+	}
+	// 等任意一个结束，推进账本。没有在跑的（launch 因写记录失败直接收尾）
+	// 就回到循环顶部重新算就绪。
+	if len(e.running) > 0 && e.collectOne(ctx, run, state) {
+		if ctx.Err() != nil {
+			// 取消入口统一在循环顶部处理。
+			return runResult{}, false
+		}
+		return e.stopResult(state), true
+	}
+	return runResult{}, false
+}
+
+// stepIdle 在没有就绪节点时推进：等在跑的收尾、级联跳过、判结束或报卡住。
+func (e *engine) stepIdle(ctx context.Context, run *Run, state *runState) (runResult, bool) {
+	if len(e.running) > 0 {
+		e.collectOne(ctx, run, state)
+		return runResult{}, false
+	}
+	if e.markSkippable(state) {
+		e.persistProgress(run, state)
+		return runResult{}, false
+	}
+	if res, end := e.tryEnd(state); end {
+		return res, true
+	}
+	// 还有节点 pending 却没有就绪的——上游失败/依赖成环等异常。
+	res, msg := e.stuckOnPending(state)
+	return runResult{status: res, errMsg: msg}, true
+}
+
+// stopResult 把「调度已停」翻译成运行状态：取消 → cancelled，否则看账本里
+// 停在等待上的节点（已经 drain 完在跑的）。
+func (e *engine) stopResult(state *runState) runResult {
+	for _, id := range e.idx.nodeID {
+		switch state.NodeStatuses[id] {
+		case NodeWaitingInput:
+			return runResult{status: RunWaitingInput}
+		case NodeWaitingApproval:
+			return runResult{status: RunWaitingApproval}
+		}
+	}
+	if e.terminal != nil {
+		// 调度期间已定下的终态（循环超限等）：收尾不改它。
+		return *e.terminal
+	}
+	// 走到这里说明调度因为终态停了（例如循环超限），按账本重新判一次结局。
+	if e.terminal != nil {
+		return *e.terminal
+	}
+	if res, end := e.tryEnd(state); end {
+		return res
+	}
+	return runResult{status: RunFailed, errMsg: "调度已停止，但没有得出结论"}
+}
+
+// nodeJob 是一次在跑的节点执行（drive 协程与执行协程之间只传这个）。
+type nodeJob struct {
+	n    Node
+	iter int
+	// row 是这次执行的节点记录；nil 表示连记录都没写进去（直接按失败收尾）。
+	row *RunNode
+	out nodeOutcome
+	// finished 只在启动失败时预填：行上已经标了失败，但仍要经 finishNode
+	// 判定出边（失败分支可能要走通）。
+	finished bool
+}
+
+// launch 起一个节点的执行协程。
+//
+// 「写节点记录 + 替换提示词」放在 drive 协程里同步做（要读账本、写库）；只有
+// 真正执行丢进协程。写记录失败就直接作为失败结局塞回结果 channel，不另开协程。
+func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID string) {
+	n := e.nodeByID[nodeID]
+	iter := state.Rounds[nodeID]
+
+	e.streamStepStart(run, n)
+
+	row, err := e.startNodeRow(n, iter, state)
+	if err != nil {
+		// 连节点记录都写不进去：这一步算失败，按失败出边处理。
+		slog.Error("workflow: start node row failed", "run", e.runID, "node", nodeID, "err", err)
+		go func() {
+			e.jobs <- nodeJob{
+				n: n, iter: iter, finished: true,
+				out: nodeOutcome{Status: NodeFailed, Error: "写节点记录失败：" + err.Error()},
+			}
+		}()
+		return
+	}
+
+	prompt, perr := e.buildNodePrompt(run, n, state)
+	if perr != nil {
+		// 变量引用不存在：直接失败，不静默替换。
+		go func() {
+			e.jobs <- nodeJob{
+				n: n, iter: iter, row: row, finished: true,
+				out: nodeOutcome{Status: NodeFailed, Error: perr.Error()},
+			}
+		}()
+		return
+	}
+	if err := updateRunNodePrompt(row.ID, row.ExecSeq, prompt); err != nil {
+		slog.Warn("workflow: write node prompt failed", "node_row", row.ID, "err", err)
+	}
+
+	st := nodeStart{
+		RunID:        e.runID,
+		RunNodeID:    row.ID,
+		ExecSeq:      row.ExecSeq,
+		Node:         n,
+		Iteration:    iter,
+		Attempt:      row.Attempt,
+		RunSessionID: e.runSessionID,
+		WorkflowName: run.WorkflowName,
+		ProjectPath:  e.projectPath,
+		Prompt:       prompt,
+		// 旧入口澄清节点在定时触发时仍然不进入交互等待（没人回答）。
+		Interactive: n.AllowQuestion && (!n.Clarify || run.Trigger != TriggerCron),
+		AutoApprove: run.Snapshot.AutoApprove,
+	}
+	e.running[nodeID] = row
+	// 先完成所有会改账本的写入，再放协程：协程只把结局塞回 channel。
+	go func() {
+		e.jobs <- nodeJob{n: n, iter: iter, row: row, out: e.execute(ctx, st)}
+	}()
+}
+
+// collectOne 等一个执行结束并推进账本，返回运行是否该停（终态 / 等待）。
+//
+// 只阻塞在结果 channel 与 ctx 上：节点执行自己有超时，取消由 ctx 唤醒。
+func (e *engine) collectOne(ctx context.Context, run *Run, state *runState) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	case job := <-e.jobs:
+		delete(e.running, job.n.ID)
+		return e.commit(run, state, job)
+	}
+}
+
+// commit 把一次执行结局写进账本，返回运行是否该停（进入等待 / 终态）。
+func (e *engine) commit(run *Run, state *runState, job nodeJob) bool {
+	// 写回前核对 exec_seq：被替换的旧执行一律丢弃。
+	if !job.finished {
+		if !e.writeBack(run, state, job) {
+			return false
+		}
+	}
+
+	waiting, res, end := e.finishNode(run, state, job.n, job.iter, job.row, job.out)
+	if end {
+		// 第一个终态结论（例如循环超限）定下这次运行的结局，后续收尾不改它。
+		e.terminal = &res
+	}
+	if !waiting && !end {
+		e.markSkippable(state)
+	}
+	e.persistProgress(run, state)
+	if end || waiting {
+		// 某个节点进入等待 / 运行该结束：不再启动新节点，等在跑的收尾。
+		e.drainRunning(run, state)
+		return true
+	}
+	return false
+}
+
+// writeBack 条件写回节点记录；返回 false 表示旧执行晚到、应丢弃。
+func (e *engine) writeBack(run *Run, state *runState, job nodeJob) bool {
+	written, err := writeBackNode(job.row.ID, job.row.ExecSeq, job.out.Status, job.out.Output, job.out.Error, job.out.MsgID)
+	if err != nil {
+		slog.Warn("workflow: write back node failed", "node_row", job.row.ID, "err", err)
+	}
+	if !written {
+		// 旧执行晚到：不更新账本、不广播。
+		e.persistProgress(run, state)
+	}
+	return written
+}
+
+// drainRunning 等在跑的节点全部收尾（账本照常推进，但不再启动新的）。
+func (e *engine) drainRunning(run *Run, state *runState) {
+	for len(e.running) > 0 {
+		job := <-e.jobs
+		delete(e.running, job.n.ID)
+		if e.aborted {
+			// 暂停/终止：先记下被中止的节点并按失败落账（直接调 drive 的取消
+			// 语义）；暂停时由 executeRun 把这些节点改回 pending。
+			e.abortedNodes = append(e.abortedNodes, job.n.ID)
+			state.NodeStatuses[job.n.ID] = NodeFailed
+			continue
+		}
+		if !job.finished && !e.writeBack(run, state, job) {
+			continue
+		}
+		_, res, end := e.finishNode(run, state, job.n, job.iter, job.row, job.out)
+		e.persistProgress(run, state)
+		if end && e.terminal == nil {
+			// 收尾阶段才出现的终态结论（例如并行的另一条回边也超限）。
+			e.terminal = &res
+		}
+	}
+}
+
+// limit 返回实际生效的并发上限（≤0 按 1 处理，避免死循环）。
+func (e *engine) limit() int {
+	if e.concurrency <= 0 {
+		return 1
+	}
+	return e.concurrency
+}
+
+// finishNode 在写回成功后更新账本、判定出边。
+func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *RunNode, out nodeOutcome) (bool, runResult, bool) {
+	// 路由标签在写回之后统一解析：执行器不一定替我们做（测试的假执行器就不做），
+	// 真实执行器的产出里标签也还在（cleanNodeOutput 只删正文、不改 Output）。
+	if len(out.Routes) == 0 && out.Output != "" {
+		out.Routes = parseRoutes(out.Output)
+	}
+	state.NodeStatuses[n.ID] = out.Status
+	state.Rounds[n.ID] = iter
+	// 提问卡片：模型提问时节点停在这里，等人回答（规格 9.5）。
+	if nodeAsked(n, run, out) {
+		return true, e.enterAskCard(run, state, n, row, out), false
+	}
+
+	// 确认点：节点成功结束且开了确认，先不判出边，等人工放行 / 打回（规格 9.5）。
+	if out.Status == NodeSucceeded && n.Confirm.Enabled {
+		return true, e.enterConfirm(run, state, n, row, out), false
+	}
+
+	switch out.Status {
+	case NodeSucceeded, NodeFailed:
+		e.countNode(state, n.ID)
+	}
+
+	// 终点节点（没有出边）不需要判定出边：它就是这一步的结论。
+	if !hasOutbound(e.idx, n.ID) {
+		e.persistProgress(run, state)
+		return false, runResult{}, false
+	}
+
+	// 成功或失败：判定出边。
+	if end, res := e.takeEdges(run, state, n, row, out); end {
+		return false, res, end
+	}
+	e.persistProgress(run, state)
+	return false, runResult{}, false
+}
+
+// takeEdges 判定并走通一个已结束节点的出边。
+//
+// 返回 (是否结束运行, 是否停在等待, 结局)。没有命中且无 default 时源节点
+// 改判失败；失败节点仍然按「没走」把出边记下来，交给下游就绪判定。
+func (e *engine) takeEdges(run *Run, state *runState, n Node, row *RunNode, out nodeOutcome) (bool, runResult) {
+	sig := edgeSignal{success: out.Status == NodeSucceeded, routes: out.Routes}
+	taken, gerr := evaluateEdges(e.idx, n.ID, sig)
+	if gerr != nil {
+		e.markNoEdgeHit(run, state, n, row, out, gerr)
+		return false, runResult{}
+	}
+
+	// 走了的边：计数、判定留痕、激活下游。
+	for _, edge := range taken {
+		if err := e.takeEdge(run, state, n, edge); err != nil {
+			return true, runResult{status: RunFailed, errMsg: err.Error()}
+		}
+	}
+	return false, runResult{}
+}
+
+// markNoEdgeHit 处理「一个出边都没命中」：源节点改判失败，出边记为没走。
+//
+// 失败本身交给结束判定（有别的分支成功完成时整体仍算成功），但把具体原因
+// （没有命中哪些标签）写进节点记录，方便用户改图。
+func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode, out nodeOutcome, gerr *GraphError) {
+	state.NodeStatuses[n.ID] = NodeFailed
+	update := `UPDATE workflow_run_nodes SET error = ? WHERE id = ? AND exec_seq = ?`
+	errMsg := out.Error + "; " + gerr.Msg
+	if out.Status == NodeSucceeded {
+		// 改判失败：把记录的状态也改过来。
+		update = `UPDATE workflow_run_nodes SET status = 'failed', error = ? WHERE id = ? AND exec_seq = ?`
+		errMsg = gerr.Msg
+	}
+	if _, err := writeExec(update, errMsg, row.ID, row.ExecSeq); err != nil {
+		slog.Warn("workflow: annotate node error failed", "err", err)
+	}
+	e.countNode(state, n.ID)
+	e.sys(run, gerr.Msg)
+	e.markNoEdgeTaken(state, n.ID)
+}
+
+// takeEdge 记录一条走了的边，可能激活下游或被循环上限拦下。
+func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) error {
+	if state.Verdicts == nil {
+		state.ensure()
+	}
+	state.Verdicts[edge.ID] = true
+	state.EdgeCounts[edge.ID]++
+
+	// 回边：超过 maxLoops → 运行失败。
+	if e.idx.isBackEdge(edge) {
+		if state.EdgeCounts[edge.ID] > edge.MaxLoops {
+			msg := fmt.Sprintf("边 %s 超过循环上限 %d 次", edge.ID, edge.MaxLoops)
+			e.sys(run, msg)
+			return &GraphError{Status: 0, Msg: msg, Issues: []Issue{{EdgeID: edge.ID, Message: msg}}}
+		}
+		// 回边激活：目标轮次 +1、状态回 pending。
+		state.Rounds[edge.To]++
+		state.NodeStatuses[edge.To] = NodePending
+	}
+
+	to, ok := e.nodeByID[edge.To]
+	if ok {
+		e.streamEdgeTaken(run, from, edge, to)
+	}
+	return nil
+}
+
+// markNoEdgeTaken 把源节点的全部出边记为没走。
+func (e *engine) markNoEdgeTaken(state *runState, nodeID string) {
+	for _, edge := range e.idx.out[nodeID] {
+		if _, ok := state.Verdicts[edge.ID]; !ok {
+			state.Verdicts[edge.ID] = false
+		}
+	}
+}
+
+// view 把账本投影成就绪判定用的视图。
+func (e *engine) view(state *runState) map[string]nodeView {
+	v := make(map[string]nodeView, len(e.idx.nodeID))
+	for _, id := range e.idx.nodeID {
+		v[id] = nodeView{status: state.NodeStatuses[id], iteration: state.Rounds[id]}
+	}
+	return v
+}
+
+// markSkippable 把「本轮已确定跳过」的节点标 skipped，直到不再变化。
+//
+// 判据（规格 8.3）：节点没有任何可能激活它的入边（canActivate 为假），
+// 或任一已结束的上游本身被跳过。跳过要向下游传播，所以反复扫到不再变化。
+// markSkippable 在「上游全部结束」之后才判：还有源在跑时，一条没走的入边
+// 不能说明分支落选（本节点可能只是还没轮到自己）。
+func (e *engine) markSkippable(state *runState) bool {
+	view := e.view(state)
+
+	skippedAny := false
+	for {
+		changed := false
+		for _, id := range e.idx.nodeID {
+			if state.NodeStatuses[id] != NodePending {
+				continue
+			}
+			// 等所有上游都结束再判：还有源在跑时，一条没走的入边只说明
+			// 「还没轮到」，不是「分支落选」。
+			if !allUpstreamSettledIn(e.idx, id, view) {
+				continue
+			}
+			skip := e.shouldSkip(state, view, id)
+			if skip {
+				e.skipNode(state, id)
+				e.streamSkippedNode(id)
+				changed = true
+				skippedAny = true
+			}
+		}
+		if !changed {
+			return skippedAny
+		}
+		view = e.view(state)
+	}
+}
+
+// shouldSkip 判断一个上游已全部结束的 pending 节点是否应标跳过。
+//
+// 与规格 8.3 的判定表一一对应：
+//   - 走过的前行入边 ≥1、无 skipped 上游 → 就绪（不跳过）；
+//   - 走过的入边 0 条 → 跳过；
+//   - 有 skipped 上游 → 跳过；
+//   - 只有环边还没判定（轮次 0 的循环入口）→ 先不跳，等回边判定。
+func (e *engine) shouldSkip(state *runState, view map[string]nodeView, id string) bool {
+	for _, edge := range e.idx.in[id] {
+		src := view[edge.From]
+		if src.status == NodeSkipped {
+			return true
+		}
+		if !src.status.IsSettled() {
+			continue
+		}
+		// 有一条走了就不跳过。源已结束却没有该边的判定（失败且没有失败分支）
+		// 按「没走」处理，继续看下一条。
+		if state.Verdicts[edge.ID] {
+			return false
+		}
+	}
+	// 源都已结束、一条都没走 → 跳过（判定表第一行）。
+	return true
+}
+
+// allUpstreamSettledIn 报告节点的所有上游是否都已结束（含被跳过）。
+func allUpstreamSettledIn(idx *graphIndex, id string, view map[string]nodeView) bool {
+	for _, edge := range idx.in[id] {
+		if !view[edge.From].status.IsSettled() {
+			return false
+		}
+	}
+	return true
+}
+
+// pickReady 返回当前可以执行的节点（P1 串行只取第一个）。
+func (e *engine) pickReady(view map[string]nodeView, state *runState) []string {
+	var ready []string
+	for _, id := range e.idx.nodeID {
+		if view[id].status != NodePending {
+			continue
+		}
+		if !e.readyThisRound(id, view, state) {
+			continue
+		}
+		if !canActivateIn(e.idx, id, state) {
+			continue
+		}
+		ready = append(ready, id)
+	}
+	return ready
+}
+
+// readyThisRound 返回「本轮该等的入边」是否已经到齐并走了至少一条。
+//
+// 入口节点恒就绪。普通节点第 0 轮等前行入边、第 N 轮等回边入边。
+func (e *engine) readyThisRound(id string, view map[string]nodeView, state *runState) bool {
+	if len(e.idx.in[id]) == 0 {
+		return true
+	}
+	round := state.Rounds[id]
+	for _, edge := range e.idx.in[id] {
+		isBack := e.idx.isBackEdge(edge)
+		// 第 0 轮的回边属于未来的循环（validateGraph 保证至少一个无入边的
+		// 入口节点，所以这一轮不需要它）；第 N 轮只等把它送回来的回边。
+		if round == 0 && isBack {
+			continue
+		}
+		if round > 0 && !isBack {
+			continue
+		}
+		src := view[edge.From]
+		if src.status == NodeSkipped {
+			return false
+		}
+		if !src.status.IsSettled() {
+			return false
+		}
+		if state.Verdicts[edge.ID] {
+			return true
+		}
+	}
+	return false
+}
+
+// canActivateIn 报告节点是否还有机会被激活（决定它会不会被跳过）。
+//
+//   - 入口节点恒可；
+//   - 轮次 0：入边里至少有一条走了，**或者还有没判定的入边**（源还没跑完，
+//     也就谈不上「分支落选」）；
+//   - 轮次 > 0（被回边激活过）：那条回边本轮走过——它才是「重新进入」。
+//
+// 真正的「落选」由 markSkippable 叠加「上游都已结束」的条件才成立。
+// **判了就取**：只要有一条入边已判定且走了，就没有落选。不能只在「这一轮
+// 该看的方向」里找：第 0 轮时那条唯一走过的入边可能偏偏是环边（二元互指
+// 的图里两条边都在环里），按方向过滤会把它排除掉，节点就被永远判成跳过。
+// canActivateIn 报告节点本轮还有没有机会被激活（决定它会不会被跳过）。
+//
+// 只看**本轮该等的入边**：第 0 轮看前行边（源在入口一侧），第 N 轮（被回边
+// 重新激活）看回边。判了就取：任何一条已判定且走了的入边都算激活；一条都
+// 没判定的入边说明源还没跑完，也就谈不上「分支落选」——交给 markSkippable
+// 的「上游都已结束」条件兜住。
+func canActivateIn(idx *graphIndex, id string, state *runState) bool {
+	if len(idx.in[id]) == 0 {
+		return true
+	}
+	round := state.Rounds[id]
+	for _, edge := range idx.in[id] {
+		if round == 0 && idx.isBackEdge(edge) {
+			continue
+		}
+		if round > 0 && !idx.isBackEdge(edge) {
+			continue
+		}
+		taken, judged := state.Verdicts[edge.ID]
+		if taken || !judged {
+			return true
+		}
+	}
+	return false
+}
+
+// streamSkippedNode 写跳过消息。
+func (e *engine) streamSkippedNode(id string) {
+	n, ok := e.nodeByID[id]
+	if !ok {
+		return
+	}
+	e.streamSkipped(&Run{SessionID: e.runSessionID}, n)
+}
+
+// skipNode 把节点标 skipped（跳过仍可被后续回边重新激活）。
+func (e *engine) skipNode(state *runState, id string) {
+	state.NodeStatuses[id] = NodeSkipped
+	e.countNode(state, id)
+	for _, edge := range e.idx.out[id] {
+		if _, ok := state.Verdicts[edge.ID]; !ok {
+			state.Verdicts[edge.ID] = false
+		}
+	}
+}
+
+// countNode 把节点计入进度分子（只增不减）。
+func (e *engine) countNode(state *runState, id string) {
+	if state.Counted[id] {
+		return
+	}
+	state.Counted[id] = true
+}
+
+// tryEnd 判断运行是否该结束（没有就绪、没有在跑）。
+//
+// 口径（规格 9.2 第 6 步）：全部节点都已有结论时才算结束。失败分两种：
+//   - 失败节点还有「失败出边走通了」的分支（恢复了流程），整体按成功结束；
+//   - 失败节点没有任何走通的失败分支，整体失败。
+func (e *engine) tryEnd(state *runState) (runResult, bool) {
+	var unsettled []string
+	failedRecovered, failed := 0, 0
+	for _, id := range e.idx.nodeID {
+		switch state.NodeStatuses[id] {
+		case NodeSucceeded, NodeSkipped:
+		case NodeFailed:
+			if e.failureBranchTaken(state, id) {
+				failedRecovered++
+			} else {
+				failed++
+			}
+		default:
+			unsettled = append(unsettled, id)
+		}
+	}
+	if len(unsettled) > 0 {
+		return runResult{}, false
+	}
+	if failed > 0 {
+		for _, id := range e.idx.nodeID {
+			if state.NodeStatuses[id] == NodeFailed && !e.failureBranchTaken(state, id) {
+				msg := fmt.Sprintf("「%s」失败且没有可走的失败分支", e.nodeByID[id].Name)
+				// 把节点自己的失败原因接上：没命中出边时那里写着「可用标签：…」，
+				// 用户只看运行错误也能知道该补哪个标签。
+				if detail := e.nodeFailureDetail(state, id); detail != "" {
+					msg += "：" + detail
+				}
+				return runResult{status: RunFailed, errMsg: msg}, true
+			}
+		}
+		return runResult{status: RunFailed, errMsg: "有节点失败且没有可走的失败分支"}, true
+	}
+	return runResult{status: RunSucceeded}, true
+}
+
+// nodeFailureDetail 读节点最新记录的错误（截断，只用于运行错误摘要）。
+func (e *engine) nodeFailureDetail(state *runState, id string) string {
+	row, err := latestRunNode(e.runID, id, state.Rounds[id])
+	if err != nil || row == nil || row.Error == "" {
+		return ""
+	}
+	return row.Error
+}
+
+// failureBranchTaken 报告失败节点是否有 when=failure（或 always）的出边走通了。
+func (e *engine) failureBranchTaken(state *runState, id string) bool {
+	for _, edge := range e.idx.out[id] {
+		if !state.Verdicts[edge.ID] {
+			continue
+		}
+		if edge.When == WhenFailure || edge.When == WhenAlways {
+			return true
+		}
+	}
+	return false
+}
+
+// stuckOnPending 处理「没有就绪、但仍有 pending 节点」的异常收尾。
+//
+// 典型场景：上游失败且没有失败出边，但下游因为「至少一条入边走了」永远
+// 不就绪。此时把它们标 skipped 再尝试结束。
+func (e *engine) stuckOnPending(state *runState) (runStatus RunStatus, msg string) {
+	for _, id := range e.idx.nodeID {
+		if state.NodeStatuses[id] == NodePending {
+			state.NodeStatuses[id] = NodeSkipped
+			e.countNode(state, id)
+		}
+	}
+	if res, end := e.tryEnd(state); end {
+		return res.status, res.errMsg
+	}
+	return RunFailed, "调度卡住：没有任何节点可以推进"
+}
+
+// buildPrompt 解析变量，得到节点的输入提示词。
+func (e *engine) buildPrompt(run *Run, n Node, state *runState) (string, error) {
+	if n.Prompt == "" {
+		return "", nil
+	}
+	outputs := make(map[string]string, len(e.idx.nodeID))
+	for _, id := range e.idx.nodeID {
+		if out, ok := latestNodeOutput(e.runID, id); ok {
+			outputs[id] = out
+		}
+	}
+	var incoming []string
+	for _, edge := range e.idx.in[n.ID] {
+		if state.Verdicts[edge.ID] {
+			incoming = append(incoming, edge.From)
+		}
+	}
+	return resolvePrompt(n.Prompt, varResolver{
+		idx:      e.idx,
+		input:    run.Input,
+		outputs:  outputs,
+		incoming: incoming,
+		manual:   run.Manual[n.ID],
+	})
+}
+
+// buildNodePrompt 在变量替换之后追加「可选标签」说明（规格 8.2 的 route 边）。
+//
+// 追加放在替换之后：{{input}} 里可能自带标签格式，替换前看不出用户写过，
+// 替换后再判重就能避免同一段说明出现两次。
+func (e *engine) buildNodePrompt(run *Run, n Node, state *runState) (string, error) {
+	prompt, err := e.buildPrompt(run, n, state)
+	if err != nil {
+		return "", err
+	}
+	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
+	return prompt, nil
+}
+
+// startNodeRow 为一次节点执行分配 exec_seq 并插入记录。
+//
+// exec_seq 取「同节点同轮的最大值 + 1」；插入后 status=running。
+func (e *engine) startNodeRow(n Node, iter int, state *runState) (*RunNode, error) {
+	prev, err := latestRunNode(e.runID, n.ID, iter)
+	if err != nil {
+		return nil, err
+	}
+	seq := 0
+	attempt := 0
+	if prev != nil {
+		seq = prev.ExecSeq + 1
+		attempt = prev.Attempt
+	}
+	row := &RunNode{
+		RunID:     e.runID,
+		NodeID:    n.ID,
+		NodeName:  n.Name,
+		NodeType:  string(n.Type),
+		AgentID:   n.AgentID,
+		Model:     n.Model,
+		Iteration: iter,
+		Attempt:   attempt,
+		ExecSeq:   seq,
+		Status:    NodeRunning,
+		SessionID: "",
+		StartedAt: now(),
+	}
+	if err := insertRunNode(row); err != nil {
+		return nil, err
+	}
+	state.NodeStatuses[n.ID] = NodeRunning
+	return row, nil
+}
+
+// touchSession 刷新会话行的 updated_at，让运行行浮到会话列表前面。
+func touchSession(sessionID string) {
+	if _, err := store.WriteExec(`UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`, sessionID); err != nil {
+		slog.Warn("workflow: touch session failed", "session", sessionID, "err", err)
+	}
+}
+
+// persistProgress 把进度冗余列与账本写回 run 行，并刷新运行会话的 updated_at。
+func (e *engine) persistProgress(run *Run, state *runState) {
+	// 结算非等待时长并判定总时长上限（规格 9.7）。等待中不累加。
+	nowT := clockNow()
+	settleActive(state, nowT)
+	if e.terminal == nil && run.Status == RunRunning && runTimedOut(state, nowT) {
+		// 只在调度仍在跑时判：等待态由 scheduleWaitTimeout 管。
+		e.terminal = &runResult{status: RunFailed, errMsg: "运行超时"}
+	}
+
+	// 快照账本：写库只读 run.State，之后调度继续改的仍是 engine 持有的那份
+	// 指针（e.state），两边保持同一份数据。
+	snapshot := *state
+	snapshot.ensure()
+	run.State = snapshot
+
+	done, skipped := 0, 0
+	for _, id := range e.idx.nodeID {
+		switch state.NodeStatuses[id] {
+		case NodeSucceeded, NodeFailed:
+			done++
+		case NodeSkipped:
+			done++
+			skipped++
+		}
+	}
+	maxRound := 0
+	for _, r := range state.Rounds {
+		if r > maxRound {
+			maxRound = r
+		}
+	}
+	cur := e.currentNodeName(state)
+	run.DoneNodes, run.SkippedNodes, run.Round, run.CurrentNode = done, skipped, maxRound, cur
+	up := runUpdate{
+		DoneNodes:    &done,
+		SkippedNodes: &skipped,
+		Round:        &maxRound,
+		CurrentNode:  &cur,
+		State:        state,
+	}
+	if err := updateRun(e.runID, up); err != nil {
+		slog.Warn("workflow: persist progress failed", "run", e.runID, "err", err)
+	}
+	// 让会话行浮到列表前面（规格 11.4）。
+	if run.SessionID != "" {
+		touchSession(run.SessionID)
+	}
+}
+
+// currentNodeName 返回当前在跑（或卡住）的节点名。
+func (e *engine) currentNodeName(state *runState) string {
+	for _, id := range e.idx.nodeID {
+		if state.NodeStatuses[id] == NodeRunning {
+			return e.nodeByID[id].Name
+		}
+	}
+	for _, id := range e.idx.nodeID {
+		s := state.NodeStatuses[id]
+		if s == NodeWaitingInput || s == NodeWaitingApproval {
+			return e.nodeByID[id].Name
+		}
+	}
+	return ""
+}
+
+// hasOutbound 报告节点是否有出边。
+func hasOutbound(idx *graphIndex, nodeID string) bool {
+	return len(idx.out[nodeID]) > 0
+}
+
+// finishEngineRun 落库终态并广播一次 done（整条运行只发一次）。
+func finishEngineRun(run *Run, res runResult) {
+	status := res.status
+	up := runUpdate{Status: &status, State: &run.State}
+	if res.errMsg != "" {
+		up.Error = &res.errMsg
+	}
+	if status.IsTerminal() {
+		fin := now()
+		up.FinishedAt = &fin
+	}
+	if err := updateRun(run.ID, up); err != nil {
+		slog.Warn("workflow: finish run failed", "run", run.ID, "err", err)
+	}
+	run.Status = res.status
+	emitRunDone(run.SessionID)
+}
+
+// emitRunDone 通知前端整条运行结束（群聊 drain 循环的 markDoneAndSendFinal 同义）。
+func emitRunDone(sessionID string) {
+	streamHooks.done(sessionID)
+}
+
+// startRunClock 让「运行总时长」从此刻起计（P1 只写账本字段）。
+func startRunClock(state *runState) {
+	state.ensure()
+	if state.WaitStartedAt == "" {
+		state.WaitStartedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+}
+
+// nodeAsked 报告这一轮是否停在提问上。
+//
+// allowQuestion 的节点一直算；入口澄清只在手动运行时算——定时跑没人回答，
+// 提问会被忽略（规格 9.5.1）。
+func nodeAsked(n Node, run *Run, out nodeOutcome) bool {
+	if n.Clarify && run != nil && run.Trigger == TriggerCron {
+		return false
+	}
+	if out.Status == NodeWaitingInput {
+		return true
+	}
+	if out.Status != NodeSucceeded || !out.Asked {
+		return false
+	}
+	return n.AllowQuestion
+}

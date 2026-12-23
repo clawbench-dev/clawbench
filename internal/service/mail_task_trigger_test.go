@@ -5,8 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // setupMailTriggerDB reuses the mail fixture (which builds InitInMemoryDB plus
@@ -14,7 +16,7 @@ import (
 // columns.
 func setupMailTriggerDB(t *testing.T) {
 	t.Helper()
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 }
 
 // insertEmailTask seeds one active email-triggered task and returns its id.
@@ -85,9 +87,9 @@ func (f *firedList) at(i int) firedMail {
 	return f.v[i]
 }
 
-func insertCachedMail(t *testing.T, accountID int64, uid uint32, subject, from string) MailMessage {
+func insertCachedMail(t *testing.T, accountID int64, uid uint32, subject, from string) mailstore.MailMessage {
 	t.Helper()
-	msgs := []MailMessage{{
+	msgs := []mailstore.MailMessage{{
 		AccountID: accountID,
 		FolderID:  1,
 		UID:       uid,
@@ -96,7 +98,7 @@ func insertCachedMail(t *testing.T, accountID int64, uid uint32, subject, from s
 		FromAddr:  from,
 		SentAt:    time.Now().Unix(),
 	}}
-	inserted, err := UpsertMailMessages(msgs)
+	inserted, err := mailstore.UpsertMailMessages(msgs)
 	if err != nil {
 		t.Fatalf("upsert message: %v", err)
 	}
@@ -113,7 +115,7 @@ func TestMailTriggerFiresOncePerMessage(t *testing.T) {
 	fired := captureMailFires(t)
 
 	msg := insertCachedMail(t, acc.ID, 1, "本周项目周报", "boss@corp.com")
-	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg})
+	evaluateMailTaskTriggers(acc.ID, "INBOX", []mailstore.MailMessage{msg})
 
 	if fired.len() != 1 {
 		t.Fatalf("expected 1 fire, got %d", fired.len())
@@ -128,7 +130,7 @@ func TestMailTriggerFiresOncePerMessage(t *testing.T) {
 
 	// The same message must not fire again, even if it is evaluated again
 	// (every sync re-reads the newest 100 headers).
-	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg})
+	evaluateMailTaskTriggers(acc.ID, "INBOX", []mailstore.MailMessage{msg})
 	if fired.len() != 1 {
 		t.Fatalf("message fired twice: %d", fired.len())
 	}
@@ -142,21 +144,21 @@ func TestMailTriggerRequiresEveryGate(t *testing.T) {
 
 	// Right subject, wrong sender → no fire (conditions are AND).
 	msg := insertCachedMail(t, acc.ID, 1, "本周项目周报", "someone@else.com")
-	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg})
+	evaluateMailTaskTriggers(acc.ID, "INBOX", []mailstore.MailMessage{msg})
 	if fired.len() != 0 {
 		t.Fatalf("expected no fire on sender mismatch, got %d", fired.len())
 	}
 
 	// Right sender, wrong subject → still no fire.
 	msg2 := insertCachedMail(t, acc.ID, 2, "广告：买一送一", "boss@corp.com")
-	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg2})
+	evaluateMailTaskTriggers(acc.ID, "INBOX", []mailstore.MailMessage{msg2})
 	if fired.len() != 0 {
 		t.Fatalf("expected no fire on subject mismatch, got %d", fired.len())
 	}
 
 	// Both match → fire.
 	msg3 := insertCachedMail(t, acc.ID, 3, "本周项目周报", "boss@corp.com")
-	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg3})
+	evaluateMailTaskTriggers(acc.ID, "INBOX", []mailstore.MailMessage{msg3})
 	if fired.len() != 1 {
 		t.Fatalf("expected one fire when all gates match, got %d", fired.len())
 	}
@@ -169,22 +171,22 @@ func TestMailTriggerBodyGate(t *testing.T) {
 	fired := captureMailFires(t)
 
 	msg := insertCachedMail(t, acc.ID, 1, "随手一封信", "a@b.com")
-	if err := SaveMailMessageBody(msg.ID, "附件是盖章后的合同扫描件", "", "…"); err != nil {
+	if err := mailstore.SaveMailMessageBody(msg.ID, "附件是盖章后的合同扫描件", "", "…"); err != nil {
 		t.Fatalf("save body: %v", err)
 	}
 	msg.BodyFetched = true
 
-	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg})
+	evaluateMailTaskTriggers(acc.ID, "INBOX", []mailstore.MailMessage{msg})
 	if fired.len() != 1 {
 		t.Fatalf("expected body gate to match, got %d fires", fired.len())
 	}
 
 	msg2 := insertCachedMail(t, acc.ID, 2, "另一封", "c@d.com")
-	if err := SaveMailMessageBody(msg2.ID, "今天天气不错", "", "…"); err != nil {
+	if err := mailstore.SaveMailMessageBody(msg2.ID, "今天天气不错", "", "…"); err != nil {
 		t.Fatalf("save body: %v", err)
 	}
 	msg2.BodyFetched = true
-	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg2})
+	evaluateMailTaskTriggers(acc.ID, "INBOX", []mailstore.MailMessage{msg2})
 	if fired.len() != 1 {
 		t.Fatalf("body gate matched a message it should not have: %d", fired.len())
 	}
@@ -197,16 +199,16 @@ func TestMailTriggerAttachmentGate(t *testing.T) {
 	fired := captureMailFires(t)
 
 	plain := insertCachedMail(t, acc.ID, 1, "没有附件", "a@b.com")
-	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{plain})
+	evaluateMailTaskTriggers(acc.ID, "INBOX", []mailstore.MailMessage{plain})
 	if fired.len() != 0 {
 		t.Fatalf("attachment gate should skip a plain message")
 	}
 
-	msgs := []MailMessage{{
+	msgs := []mailstore.MailMessage{{
 		AccountID: acc.ID, FolderID: 1, UID: 2, Subject: "带附件", FromAddr: "a@b.com",
 		SentAt: time.Now().Unix(), HasAttachments: true,
 	}}
-	inserted, err := UpsertMailMessages(msgs)
+	inserted, err := mailstore.UpsertMailMessages(msgs)
 	if err != nil || len(inserted) != 1 {
 		t.Fatalf("upsert: %v %d", err, len(inserted))
 	}
@@ -222,7 +224,7 @@ func TestMailTriggerCapsPerPass(t *testing.T) {
 	insertEmailTask(t, acc.ID, "", "", "", false)
 	fired := captureMailFires(t)
 
-	var batch []MailMessage
+	var batch []mailstore.MailMessage
 	for i := 1; i <= mailTriggerMaxPerTask+3; i++ {
 		batch = append(batch, insertCachedMail(t, acc.ID, uint32(i), "批量", "a@b.com"))
 	}
@@ -241,7 +243,7 @@ func TestMailTriggerIgnoresOtherAccountsAndFolders(t *testing.T) {
 	fired := captureMailFires(t)
 
 	msg := insertCachedMail(t, other.ID, 1, "别人的邮件", "a@b.com")
-	evaluateMailTaskTriggers(other.ID, "INBOX", []MailMessage{msg})
+	evaluateMailTaskTriggers(other.ID, "INBOX", []mailstore.MailMessage{msg})
 	if fired.len() != 0 {
 		t.Fatalf("task fired for a different account")
 	}
@@ -257,7 +259,7 @@ func TestMailTriggerBusyReleasesClaim(t *testing.T) {
 	t.Cleanup(func() { mailTaskFire = prev })
 
 	msg := insertCachedMail(t, acc.ID, 1, "一封信", "a@b.com")
-	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg})
+	evaluateMailTaskTriggers(acc.ID, "INBOX", []mailstore.MailMessage{msg})
 
 	// The claim must be released so the next pass can retry.
 	var n int

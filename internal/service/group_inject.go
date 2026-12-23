@@ -1,12 +1,15 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package service
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
-	"clawbench/internal/askquestion"
+	"clawbench/internal/cardtext"
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 // group_inject.go builds the incremental context a group member sees before it
@@ -164,18 +167,8 @@ func renderAskQuestions(speakerName string, questions []string) string {
 }
 
 // askQuestionTexts extracts the questions a persisted message put to the user,
-// rendered as readable plain text (question + options), from EITHER persisted
-// shape:
-//
-//   - a tool_use block named AskUserQuestion — the CONVERTED form
-//     postProcessBlocks writes for a well-formed payload (the normal case);
-//   - a text block still carrying the raw <clawbench-ask-question> tag — the
-//     pre-conversion form, matched so a conversion gap or an unparseable
-//     payload still surfaces the question rather than dropping it.
-//
-// Rendering reuses askquestion.PlainText (the same summary TTS and the
-// recommendation prompt use), so the injected wording cannot drift from the
-// spoken one. Non-question tool_use blocks yield nothing.
+// rendered as readable plain text (question + options), from the ask cards the
+// message carries. Non-ask cards and other block types yield nothing.
 func askQuestionTexts(content string) []string {
 	blocks, err := parseMessageBlocks(content)
 	if err != nil {
@@ -183,42 +176,32 @@ func askQuestionTexts(content string) []string {
 	}
 	var out []string
 	for _, b := range blocks {
-		switch b.Type {
-		case eventTypeToolUse:
-			if !strings.EqualFold(b.Name, "AskUserQuestion") {
-				continue
-			}
-			if items := askquestion.NormalizeInput(b.Input); len(items) > 0 {
-				if s := strings.TrimSpace(askquestion.PlainText(items)); s != "" {
-					out = append(out, s)
-				}
-			}
-		case contentKeyText:
-			for _, m := range askquestion.Extract(b.Text) {
-				if !m.Parsed {
-					continue
-				}
-				if s := strings.TrimSpace(askquestion.PlainText(m.Items)); s != "" {
-					out = append(out, s)
-				}
-			}
+		if b.ParentToolCallID != "" || b.Type != "card" || b.Name != "ask" {
+			continue
+		}
+		if s := strings.TrimSpace(cardtext.PlainText(cardtext.QuestionsFromData(b.Input))); s != "" {
+			out = append(out, s)
 		}
 	}
 	return out
 }
 
-// stripAskQuestionTags removes every parsed <clawbench-ask-question> span from a
-// text block's plain text, so the raw protocol never reaches another member (it
-// would invite imitation, the same incident the mention tags caused — decision
-// #67). The question itself is not lost: it is re-added by renderAskQuestions
-// as readable prose. An UNPARSED span is left untouched (the askquestion
-// "never drop content" contract) — it degrades to readable Markdown, which is
-// also what a member sees.
+// legacyAskOpenTagRE matches the opening / closing token of the retired
+// <clawbench-ask-question> tag that old messages still carry as plain text (no
+// migration for old tags). Stripping only the MARKUP keeps the question prose
+// readable; the raw protocol must never reach another member — it would invite
+// imitation (decision #67).
+var legacyAskOpenTagRE = regexp.MustCompile(`</?clawbench-ask-question\b[^>]*>`)
+
+// stripAskQuestionTags removes the retired <clawbench-ask-question> markup from
+// a text block's plain text, keeping its inner text. Current questions are
+// card blocks, not text; this only keeps old messages from leaking raw tags
+// into the injection.
 func stripAskQuestionTags(text string) string {
 	if !strings.Contains(text, "<clawbench-ask-question") {
 		return text
 	}
-	return askquestion.Strip(text, askquestion.Extract(text))
+	return legacyAskOpenTagRE.ReplaceAllString(text, "")
 }
 
 // appendHostDirectives renders the host's closing instructions: the PUBLIC
@@ -364,7 +347,7 @@ func participantHeader(roster []ParticipantInfo) string {
 // loading it whole made the cost of one member turn proportional to the entire
 // conversation.
 func groupInjectionTextWithRoster(groupID, selfMemberRowID string, cursor int64, names map[string]string, members []GroupMember, instruction, bcc string) (string, error) {
-	msgs, err := GetMessagesBySessionIDRawAfter(groupID, cursor)
+	msgs, err := store.GetMessagesBySessionIDRawAfter(groupID, cursor)
 	if err != nil {
 		return "", fmt.Errorf("load group timeline: %w", err)
 	}

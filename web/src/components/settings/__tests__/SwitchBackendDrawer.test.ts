@@ -1,14 +1,28 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
-const { mockCatalog } = vi.hoisted(() => ({ mockCatalog: { value: [] as Array<{ id: string; name: string; specialty: string; default_cmd: string }> } }))
+const { mockHarnesses } = vi.hoisted(() => ({
+  mockHarnesses: {
+    value: [] as Array<{ id: string; vendor: string; name: string; detected: boolean }>,
+  },
+}))
 
-// The dialog reads the installable catalogue through this composable; stub it
-// so the list is deterministic instead of depending on jsdom's fetch.
-vi.mock('@/composables/useBackendCatalog', async () => {
+// The dialog lists HARNESS instances through this composable (a vendor can have
+// several, and only an instance is a switch target). Stub it so the list is
+// deterministic instead of depending on jsdom's fetch.
+vi.mock('@/composables/useHarnesses', async () => {
   const { ref } = await import('vue')
   return {
-    useBackendCatalog: () => ({ backends: mockCatalog, loading: ref(false), load: vi.fn().mockResolvedValue(mockCatalog.value) }),
+    useHarnesses: () => ({
+      harnesses: mockHarnesses,
+      loadHarnesses: vi.fn().mockResolvedValue(mockHarnesses.value),
+      rescanHarnesses: vi.fn(),
+      createHarness: vi.fn(),
+      patchHarness: vi.fn(),
+      deleteHarness: vi.fn(),
+      refreshHarnessModels: vi.fn(),
+      loading: ref(false),
+    }),
   }
 })
 
@@ -32,29 +46,28 @@ vi.mock('@/components/common/BottomSheet.vue', () => ({
 
 import SwitchBackendDrawer from '../SwitchBackendDrawer.vue'
 
-const CATALOG = [
-  { id: 'claude', name: 'Claude Code', specialty: 'Anthropic 编码智能体', default_cmd: 'claude --acp' },
-  { id: 'kiro', name: 'Kiro', specialty: 'AWS Kiro 编码代理', default_cmd: 'kiro acp' },
+const HARNESSES = [
+  { id: 'builtin', vendor: 'builtin', name: 'ClawBench Agent', detected: true },
+  { id: 'claude', vendor: 'claude', name: 'Claude Code', detected: true },
+  { id: 'kiro', vendor: 'kiro', name: 'Kiro', detected: true },
 ]
 
-function mountDialog(props: Partial<{ open: boolean; currentBackend: string }> = {}) {
+function mountDialog(props: Partial<{ open: boolean; currentHarnessId: string }> = {}) {
   return mount(SwitchBackendDrawer, {
-    props: { open: true, currentBackend: 'claude', ...props },
+    props: { open: true, currentHarnessId: 'claude', ...props },
   })
 }
 
 describe('SwitchBackendDrawer', () => {
   beforeEach(() => {
-    mockCatalog.value = [...CATALOG]
+    mockHarnesses.value = [...HARNESSES]
   })
 
-  it('prepends the built-in backend (absent from the installable catalogue) and lists every catalogue entry', async () => {
+  it('lists every harness instance, in the server order', async () => {
     const wrapper = mountDialog()
     await flushPromises()
 
     const names = wrapper.findAll('.switch-backend-dialog__name').map(n => n.text())
-    // builtin first (registry SortOrder 0 keeps it at the top server-side too),
-    // then the catalogue in server order.
     expect(names).toEqual(['ClawBench Agent', 'Claude Code', 'Kiro'])
   })
 
@@ -86,14 +99,35 @@ describe('SwitchBackendDrawer', () => {
     await kiroRow.find('input').setValue(true)
     await wrapper.findAll('button').find(b => b.classes().includes('fbtn-primary'))!.trigger('click')
 
-    expect(wrapper.emitted('confirmed')).toEqual([[{ backend: 'kiro' }]])
+    expect(wrapper.emitted('confirmed')).toEqual([[{ harnessId: 'kiro' }]])
   })
 
-  it('disables the current backend row so the dialog cannot re-emit it', async () => {
-    const wrapper = mountDialog({ currentBackend: 'claude' })
+  it('disables the current harness row so the dialog cannot re-emit it', async () => {
+    const wrapper = mountDialog({ currentHarnessId: 'claude' })
     await flushPromises()
 
     const currentRow = wrapper.findAll('.switch-backend-dialog__row').find(r => r.text().includes('Claude Code'))!
     expect(currentRow.find('input').attributes('disabled')).toBeDefined()
+  })
+
+  // A harness whose CLI was not found cannot run anything. It stays visible (so
+  // the user knows the row exists) but must not be selectable.
+  it('shows an undetected harness but refuses to select it', async () => {
+    mockHarnesses.value = [
+      ...HARNESSES,
+      { id: 'kimi', vendor: 'kimi', name: 'Kimi', detected: false },
+    ]
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    const missingRow = wrapper.findAll('.switch-backend-dialog__row').find(r => r.text().includes('Kimi'))!
+    expect(missingRow.classes()).toContain('switch-backend-dialog__row--missing')
+    expect(missingRow.find('input').attributes('disabled')).toBeDefined()
+    expect(missingRow.text()).toContain('settings.items.harnessNotDetected')
+
+    // The confirm button stays disabled while nothing valid is picked.
+    await missingRow.find('input').trigger('change')
+    const confirm = wrapper.findAll('button').find(b => b.classes().includes('fbtn-primary'))!
+    expect(confirm.attributes('disabled')).toBeDefined()
   })
 })

@@ -126,7 +126,7 @@ describe('readPanelState / writePanelState round-trip', () => {
     expect(readPanelState('tocDockWidth')).toBe(DEFAULT_TOC_DOCK_WIDTH)
     expect(readPanelState('tocDockSide')).toBe(DEFAULT_TOC_DOCK_SIDE)
     expect(readPanelState('fmPreviewRatio')).toBe(DEFAULT_FM_PREVIEW_RATIO)
-    expect(readPanelState('sessionSidebar')).toEqual({ open: true, width: DEFAULT_SESSION_SIDEBAR_WIDTH })
+    expect(readPanelState('sessionSidebar')).toEqual({ open: false, width: DEFAULT_SESSION_SIDEBAR_WIDTH })
   })
 
   it('falls back to the default on a corrupted value', () => {
@@ -134,7 +134,7 @@ describe('readPanelState / writePanelState round-trip', () => {
     expect(readPanelState('splitRatio')).toBe(DEFAULT_RATIO)
 
     localStorage.setItem(PANEL_KEY_PREFIX + 'session-sidebar', '{not-json')
-    expect(readPanelState('sessionSidebar')).toEqual({ open: true, width: DEFAULT_SESSION_SIDEBAR_WIDTH })
+    expect(readPanelState('sessionSidebar')).toEqual({ open: false, width: DEFAULT_SESSION_SIDEBAR_WIDTH })
   })
 
   it('parses a non-1 boolean as false, NOT as the default', () => {
@@ -167,9 +167,9 @@ describe('readPanelState / writePanelState round-trip', () => {
     // parse must not hand out the registry's own constant, or a caller mutating
     // the result would corrupt every later default read.
     const a = readPanelState<{ open: boolean; width: number }>('sessionSidebar')
-    a.open = false
+    a.open = true
     a.width = 999
-    expect(readPanelState('sessionSidebar')).toEqual({ open: true, width: DEFAULT_SESSION_SIDEBAR_WIDTH })
+    expect(readPanelState('sessionSidebar')).toEqual({ open: false, width: DEFAULT_SESSION_SIDEBAR_WIDTH })
   })
 })
 

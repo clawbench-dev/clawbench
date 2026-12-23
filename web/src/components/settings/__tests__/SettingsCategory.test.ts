@@ -1,8 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { ref, reactive, nextTick, type Component } from 'vue'
-import PasswordChangeDialog from '@/components/settings/PasswordChangeDialog.vue'
+import { ref, reactive, nextTick, defineComponent, type Component } from 'vue'
 import { categoryItems, type ItemSpec } from '@/components/settings/settingsFieldMap'
 
 // Imported lazily (in beforeAll) rather than statically: the settings module
@@ -229,13 +228,13 @@ const i18n = createI18n({
       common: { ok: '确定' },
       settings: {
         needsRestart: '需重启',
-        categories: { chat: '聊天', agents: '智能体', appearance: '外观', tts: '语音', portForward: '端口映射', push: '推送', terminal: '终端', rag: 'RAG', project: '项目', files: '文件', about: '关于', android: 'Android', security: '安全', basic: '其他' },
+        categories: { chat: '聊天', agents: '专家', appearance: '外观', tts: '语音', portForward: '端口映射', push: '推送', terminal: '终端', rag: 'RAG', project: '项目', files: '文件', about: '关于', android: 'Android', security: '安全', basic: '其他' },
         // Only the interpolation key: the banner's title is asserted as a raw
         // key below (this fixture carries no copy), but the query itself must
         // render, so its wrapper has to resolve.
         search: { filteredQuery: '「{query}」' },
         items: {
-          defaultAgent: '默认智能体',
+          defaultAgent: '默认专家',
           preventScreenLock: '输出期间不锁屏',
           preventScreenLockDesc: 'AI 输出期间抑制屏幕休眠',
           swipeSession: '滑动切换会话',
@@ -287,7 +286,7 @@ const i18n = createI18n({
           summarizeBackend: '摘要方式',
           summarizeSimple: '简单',
           summarizeApi: 'API',
-          summarizeModel: '摘要模型',
+          summarizeModel: '通用辅助模型',
           apiHeader: 'API',
           apiBaseUrl: 'API地址',
           apiKey: 'API密钥',
@@ -453,7 +452,7 @@ const i18n = createI18n({
           aboutActionsSection: '操作',
           securitySection: '安全',
           debugSection: '调试',
-          summaryModelRow: '摘要模型',
+          summaryModelRow: '通用辅助模型',
           helperSceneNextStep: '下一步建议',
           helperSceneNextStepDesc: '回复完成后给出下一步可以做什么',
           helperSceneAutoRename: '会话标题',
@@ -509,11 +508,27 @@ beforeAll(async () => {
  * `true` renders the stub WITHOUT invoking the loader, so the pages that are
  * not under test stay inert. A test that asserts on a body removes its stub.
  */
+const DrawerStub = defineComponent({
+  name: 'BottomSheet',
+  props: ['open', 'title', 'size', 'auto', 'maximized'],
+  emits: ['close'],
+  template: '<div v-if="open" class="drawer-stub" :data-title="title"><slot /></div>',
+})
+
+// Models the real BottomSheet's kept-alive slot after the first open, so a
+// closed drawer still exposes its content unless the caller guarded it.
+const PersistentDrawerStub = defineComponent({
+  name: 'BottomSheet',
+  props: ['open', 'title', 'size', 'auto', 'maximized'],
+  emits: ['close'],
+  template: '<div class="drawer-stub" :data-title="title"><slot /></div>',
+})
+
 const CARD_BODY_STUBS = {
   SettingsGroupPanel: true,
   IosInstallDrawer: true,
   UpgradeDialog: true,
-  BottomSheet: true,
+  BottomSheet: DrawerStub,
   ProviderIcon: true,
   PasswordChangeDialog: true,
   ProjectsSetting: true,
@@ -749,7 +764,7 @@ describe('SettingsCategory', () => {
 
   // ─── Shared AI-summary-model status ─────────────────────
   describe('AI summary model status', () => {
-    /** 场景行：每个场景一个 label（不再是三行共用一个「摘要模型」）。*/
+    /** 场景行：每个场景一个 label（不再是三行共用一个「通用辅助模型」）。*/
     const SCENE_LABELS = ['下一步建议', '会话标题', '语音朗读摘要']
 
     function jumpRows(wrapper: ReturnType<typeof mountCategory>) {
@@ -1081,184 +1096,30 @@ describe('SettingsCategory', () => {
   })
 
   // ─── Security category ──────────────────────────────
+  // 安全页现在是自定义页（SecuritySetting.vue）：一行一个下钻入口，抽屉里才是
+  // 原面板。本文件只钉「分类路由到那一页」这一件事；页内每一行的行为在
+  // SecuritySetting.test.ts。
   describe('security category', () => {
-    it('renders changePassword as action item', () => {
+    it('routes to the security page component', () => {
       const wrapper = mountCategory('security')
-      const allItems = wrapper.findAllComponents({ name: 'SettingsItem' })
-      const item = allItems.find(i => i.props().label === '修改密码')
-      expect(item).toBeTruthy()
-      expect(item!.props().type).toBe('action')
+      expect(wrapper.findComponent({ name: 'SecuritySetting' }).exists()).toBe(true)
     })
 
-    it('clears remembered certificates from the desktop-only row', async () => {
-      mockIsAppMode.value = true
-      mockIsDesktopApp.value = true
-      const forget = vi.fn().mockResolvedValue(1)
-      ;(window as any).ClawBenchNative = {
-        isNativeApp: () => true,
-        isDesktopApp: () => true,
-        forgetTrustedCerts: forget,
-      }
-      mockDialogConfirm.mockResolvedValueOnce(true)
-      try {
-        const wrapper = mountCategory('security')
-        const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-          .find(i => i.props().label === '已信任的证书')
-        expect(item, 'the desktop shell must expose the undo row').toBeTruthy()
-        await item!.vm.$emit('click')
-        await flushPromises()
-        // Every self-signed server has to be re-accepted afterwards, so the row
-        // asks first — like every other destructive action on this page.
-        expect(mockDialogConfirm).toHaveBeenCalled()
-        expect(forget).toHaveBeenCalledTimes(1)
-        expect(mockToastShow).toHaveBeenCalled()
-      } finally {
-        delete (window as any).ClawBenchNative
-      }
-    })
+    it('forwards the search filter and the restart event to the page', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'security', searchKeys: ['changePassword'], searchQuery: '密码' },
+        global: { plugins: [i18n], stubs: { ...CARD_BODY_STUBS } },
+      })
+      const page = wrapper.findComponent({ name: 'SecuritySetting' })
+      expect(page.exists()).toBe(true)
+      expect(page.props('searchKeys')).toEqual(['changePassword'])
+      expect(page.props('searchQuery')).toBe('密码')
 
-    it('does not clear remembered certificates when the confirmation is cancelled', async () => {
-      mockIsAppMode.value = true
-      mockIsDesktopApp.value = true
-      const forget = vi.fn().mockResolvedValue(1)
-      ;(window as any).ClawBenchNative = {
-        isNativeApp: () => true,
-        isDesktopApp: () => true,
-        forgetTrustedCerts: forget,
-      }
-      mockDialogConfirm.mockResolvedValueOnce(false)
-      try {
-        const wrapper = mountCategory('security')
-        const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-          .find(i => i.props().label === '已信任的证书')
-        await item!.vm.$emit('click')
-        await flushPromises()
-        expect(forget).not.toHaveBeenCalled()
-      } finally {
-        delete (window as any).ClawBenchNative
-      }
-    })
-
-    it('hides the trusted-certificate row in the browser', () => {
-      // Android never persists the certificate answer (it re-asks every
-      // connection), and the browser has no native bridge at all — the row
-      // would be a no-op button there.
-      const wrapper = mountCategory('security')
-      const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-        .find(i => i.props().label === '已信任的证书')
-      expect(item).toBeFalsy()
-    })
-
-    it.each(['harmonyos', 'electron'] as const)('hides the trusted-certificate row when %s has no certificate store', (platform) => {
-      mockIsAppMode.value = true
-      mockIsDesktopApp.value = platform === 'electron'
-      mockIsHarmonyApp.value = platform === 'harmonyos'
-      const bridgeName = platform === 'harmonyos' ? 'ClawBenchHarmony' : 'ClawBenchNative'
-      ;(window as any)[bridgeName] = {
-        isNativeApp: () => true,
-        getHostPlatform: () => platform,
-      }
-      const wrapper = mountCategory('security')
-      try {
-        expect(wrapper.find('[data-settings-key="trustedCerts"]').exists()).toBe(false)
-        expect(wrapper.find('[data-settings-key="changePassword"]').exists()).toBe(true)
-      } finally {
-        wrapper.unmount()
-        delete (window as any)[bridgeName]
-      }
-    })
-
-    it('shows the trusted-certificate row when HarmonyOS supplies a working certificate-store method', () => {
-      mockIsAppMode.value = true
-      mockIsHarmonyApp.value = true
-      ;(window as any).ClawBenchHarmony = {
-        isNativeApp: () => true,
-        getHostPlatform: () => 'harmonyos',
-        forgetTrustedCerts: vi.fn().mockResolvedValue(0),
-      }
-      const wrapper = mountCategory('security')
-      try {
-        expect(wrapper.find('[data-settings-key="trustedCerts"]').exists()).toBe(true)
-      } finally {
-        wrapper.unmount()
-        delete (window as any).ClawBenchHarmony
-      }
-    })
-
-    it('opens password dialog when changePassword action is clicked', async () => {
-      const wrapper = mountCategory('security', { deep: true, attach: true })
-
-      // Directly set the internal showPasswordDialog state
-      const vm = wrapper.vm as any
-      vm.$.setupState.showPasswordDialog = true
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      // PasswordChangeDialog renders inside BottomSheet, which teleports to
-      // <body> — look it up there, not in the component's own subtree.
-      expect(document.body.querySelector('.bs-overlay')).toBeTruthy()
-      expect(document.body.querySelector('.password-dialog__input')).toBeTruthy()
-    })
-
-    it('closes password dialog when dialog emits close', async () => {
-      const wrapper = mountCategory('security', { deep: true, attach: true })
-
-      // Open the dialog directly
-      const vm = wrapper.vm as any
-      vm.$.setupState.showPasswordDialog = true
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      const overlay = document.body.querySelector('.bs-overlay')
-      expect(overlay).toBeTruthy()
-
-      // Click the cancel button — PasswordChangeDialog handleClose emits close,
-      // SettingsCategory flips showPasswordDialog to false, and BottomSheet
-      // v-show-hides the overlay. Scoped to THIS overlay: `body .fbtn` also
-      // matches pills left behind by earlier `attach: true` mounts, so the
-      // first one in the document was not necessarily this dialog's cancel.
-      const cancelBtn = overlay!.querySelector('.fbtn') as HTMLElement | null
-      if (cancelBtn) {
-        cancelBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-        await nextTick()
-      } else {
-        vm.$.setupState.showPasswordDialog = false
-      }
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      expect(vm.$.setupState.showPasswordDialog).toBe(false)
-    })
-
-    it('shows toast and emits restartNeeded when password changed with needsRestart=true', async () => {
-      const wrapper = mountCategory('security', { attach: true })
-
-      // Open the dialog
-      const vm = wrapper.vm as any
-      vm.$.setupState.showPasswordDialog = true
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      // Simulate successful password change
-      const dialog = wrapper.findComponent(PasswordChangeDialog)
-      if (dialog.exists()) {
-        await dialog.vm.$emit('changed', true)
-      } else {
-        // Directly invoke handlePasswordChanged
-        if (vm.$.setupState.handlePasswordChanged) {
-          vm.$.setupState.handlePasswordChanged(true)
-        }
-      }
-      await wrapper.vm.$nextTick()
-      wrapper.vm.$forceUpdate()
-      await wrapper.vm.$nextTick()
-
-      // Dialog should be closed
-      expect(vm.$.setupState.showPasswordDialog).toBe(false)
-      // Toast should show success
-      expect(mockToastShow).toHaveBeenCalled()
-      // restartNeeded should be emitted
-      expect(wrapper.emitted('restartNeeded')).toBeTruthy()
+      page.vm.$emit('restartNeeded', ['tls.cert_dir'])
+      page.vm.$emit('clearSearch')
+      await nextTick()
+      expect(wrapper.emitted('restartNeeded')![0]).toEqual([['tls.cert_dir']])
+      expect(wrapper.emitted('clearSearch')).toBeTruthy()
     })
   })
 
@@ -1297,20 +1158,15 @@ describe('SettingsCategory', () => {
 
   // ─── handleClick ──────────────────────────────
   describe('handleClick', () => {
-    it('opens password dialog when changePassword is clicked', async () => {
-      const wrapper = mountCategory('security')
-      const vm = wrapper.vm as any
-      vm.$.setupState.handleClick({ key: 'changePassword' })
-      expect(vm.$.setupState.showPasswordDialog).toBe(true)
-    })
-
-    it('calls ClawBenchNative.showServerDialog when reconfigureServer is clicked', async () => {
+    it('opens the in-app server dialog when reconfigureServer is clicked', async () => {
+      // 服务器配置走应用内弹窗（ServerSwitchDialog），不再跳原生登录页。
       const mockShowServerDialog = vi.fn()
       ;(window as any).ClawBenchNative = { showServerDialog: mockShowServerDialog }
       const wrapper = mountCategory('about')
       const vm = wrapper.vm as any
       vm.$.setupState.handleClick({ key: 'reconfigureServer' })
-      expect(mockShowServerDialog).toHaveBeenCalled()
+      expect(vm.$.setupState.serverConfigOpen).toBe(true)
+      expect(mockShowServerDialog).not.toHaveBeenCalled()
       delete (window as any).ClawBenchNative
     })
   })
@@ -1318,14 +1174,14 @@ describe('SettingsCategory', () => {
   // ─── handleUpdate edge cases ──────────────────
   describe('handleUpdate edge cases', () => {
     it('skips password update when value is empty', async () => {
-      const wrapper = mountCategory('security')
+      const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
       await vm.$.setupState.handleUpdate({ key: 'password', type: 'password', source: 'server' }, '')
       expect(mockSetServerValue).not.toHaveBeenCalled()
     })
 
     it('allows password update with real value', async () => {
-      const wrapper = mountCategory('security')
+      const wrapper = mountCategory('chat')
       const vm = wrapper.vm as any
       await vm.$.setupState.handleUpdate({ key: 'password', type: 'password', source: 'server' }, 'my-real-password')
       expect(mockSetServerValue).toHaveBeenCalled()
@@ -1363,7 +1219,7 @@ describe('SettingsCategory', () => {
       expect(wrapper.findComponent({ name: 'SettingsAgentsIndex' }).exists()).toBe(true)
     })
 
-    it('renders SettingsAgentDetail when categoryId starts with agents:', async () => {
+    it('renders SettingsAgentDetail as a drill-down page for agents:', async () => {
       const wrapper = mount(SettingsCategory, {
         props: { categoryId: 'agents:test-agent' },
         global: {
@@ -1376,6 +1232,9 @@ describe('SettingsCategory', () => {
       })
       await wrapper.vm.$nextTick()
       expect(wrapper.findComponent({ name: 'SettingsAgentDetail' }).exists()).toBe(true)
+      // 下钻页，不是抽屉：列表页不再垫在下面。
+      expect(wrapper.findComponent({ name: 'SettingsAgentsIndex' }).exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'BottomSheet' }).exists()).toBe(false)
     })
 
     it('emits deleted agents when SettingsAgentDetail emits deleted', async () => {
@@ -1405,7 +1264,6 @@ describe('SettingsCategory', () => {
         global: {
           plugins: [i18n],
           stubs: {
-            SettingsAgentsIndex: true,
             SettingsAgentDetail: { template: '<div data-test="agent-detail" @click="$emit(\'navigateReplace\', \'agents:copy\')"></div>' },
           },
         },
@@ -1415,6 +1273,145 @@ describe('SettingsCategory', () => {
 
       expect(wrapper.emitted('navigateReplace')).toBeTruthy()
       expect(wrapper.emitted('navigateReplace')![0]).toEqual(['agents:copy'])
+    })
+
+    it('forwards back from SettingsAgentDetail (stale-reference fallback)', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'agents:test-agent' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            SettingsAgentDetail: { template: '<div data-test="agent-detail" @click="$emit(\'back\')"></div>' },
+          },
+        },
+      })
+      await wrapper.vm.$nextTick()
+      await wrapper.find('[data-test="agent-detail"]').trigger('click')
+
+      // A POP to the agent list, not a push of another page.
+      expect(wrapper.emitted('back')).toBeTruthy()
+      expect(wrapper.emitted('back')![0]).toEqual(['agents'])
+    })
+
+    it('renders SettingsAgentSessions as a drill-down page', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'agentSessions:codebuddy' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            SettingsAgentsIndex: true,
+            SettingsAgentSessions: { props: ['agentId'], template: '<div data-test="agent-sessions" />' },
+          },
+        },
+      })
+      await flushPromises()
+      expect(wrapper.find('[data-test="agent-sessions"]').exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'BottomSheet' }).exists()).toBe(false)
+    })
+
+    it('renders HarnessDetailPage as a drill-down page for harnesses:', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'harnesses:claude' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            SettingsHarnessesIndex: true,
+            HarnessDetailPage: { props: ['harnessId'], template: '<div data-test="harness-detail" />' },
+          },
+        },
+      })
+      await flushPromises()
+      expect(wrapper.find('[data-test="harness-detail"]').exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'SettingsHarnessesIndex' }).exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'BottomSheet' }).exists()).toBe(false)
+    })
+
+    it('wraps project detail in a drawer over the project list', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'project:42' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            BottomSheet: DrawerStub,
+            ProjectsSetting: { template: '<div data-test="projects-list" />' },
+            ProjectDetailSetting: { props: ['projectId'], template: '<div data-test="project-detail" />' },
+          },
+        },
+      })
+      await flushPromises()
+      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+      expect(wrapper.find('.settings-category').exists()).toBe(true)
+      expect(wrapper.find('[data-test="projects-list"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="project-detail"]').exists()).toBe(true)
+      expect(drawer.props('open')).toBe(true)
+      expect(drawer.props('auto')).toBe(true)
+      expect(drawer.props('title')).toBe('settings.items.projectDetailTitle')
+      await drawer.vm.$emit('close')
+      expect(wrapper.emitted('dismiss')).toBeTruthy()
+    })
+
+    it('wraps app detail in a wide drawer over the app list', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'appcenter:todo' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            BottomSheet: DrawerStub,
+            AppCenterSetting: { template: '<div data-test="apps-list" />' },
+            AppDetailSetting: { props: ['appId'], template: '<div data-test="app-detail" />' },
+          },
+        },
+      })
+      await flushPromises()
+      const drawer = wrapper.findComponent({ name: 'BottomSheet' })
+      expect(wrapper.find('[data-test="apps-list"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="app-detail"]').exists()).toBe(true)
+      expect(wrapper.find('.settings-category').exists()).toBe(false)
+      expect(drawer.props('open')).toBe(true)
+      expect(drawer.props('size')).toBe('wide')
+      expect(drawer.props('auto')).toBe(true)
+      expect(drawer.props('maximized')).toBe(true)
+      await drawer.vm.$emit('close')
+      expect(wrapper.emitted('dismiss')).toBeTruthy()
+    })
+  })
+
+  describe('tts engine drawer', () => {
+    it('opens the tts engine panel in a drawer from its row', async () => {
+      const wrapper = mount(SettingsCategory, {
+        props: { categoryId: 'tts' },
+        global: {
+          plugins: [i18n],
+          stubs: {
+            BottomSheet: PersistentDrawerStub,
+            SettingsGroupPanel: {
+              name: 'SettingsGroupPanel',
+              props: ['config', 'showTitle'],
+              emits: ['restart-needed'],
+              template: '<div class="tts-panel-stub" />',
+            },
+          },
+        },
+      })
+      await flushPromises()
+      expect(wrapper.find('.tts-panel-stub').exists()).toBe(false)
+      const row = wrapper.findAllComponents({ name: 'SettingsItem' }).find(i => i.props('label') === 'TTS引擎')
+      expect(row).toBeTruthy()
+      row!.vm.$emit('click')
+      await nextTick()
+      const drawer = wrapper.findAllComponents({ name: 'BottomSheet' }).find(d => d.props('title') === 'TTS引擎')!
+      expect(drawer).toBeTruthy()
+      expect(drawer.props('open')).toBe(true)
+      expect(drawer.props('title')).toBe('TTS引擎')
+      expect(wrapper.find('.tts-panel-stub').exists()).toBe(true)
+      expect(wrapper.emitted('navigate')).toBeFalsy()
+
+      wrapper.findComponent({ name: 'SettingsGroupPanel' }).vm.$emit('restart-needed', ['tts.engine'])
+      expect(wrapper.emitted('restartNeeded')![0]).toEqual([['tts.engine']])
+
+      drawer.vm.$emit('close')
+      await nextTick()
+      expect(wrapper.find('.tts-panel-stub').exists()).toBe(false)
     })
   })
 
@@ -1755,7 +1752,7 @@ describe('SettingsCategory', () => {
 
     it('知识库 renders the status card plus the kb.* rows, and no master switch', async () => {
       const wrapper = mountCategory('kb')
-      for (const key of ['kb.auto_inject', 'kb.inject_top_n', 'kb.inject_max_chars', 'kb.inject_min_similarity', 'kb.max_file_mb', 'kb.max_text_mb', 'kb.poll_interval', 'kb.embed_batch_size']) {
+      for (const key of ['kb.max_file_mb', 'kb.max_text_mb', 'kb.poll_interval', 'kb.embed_batch_size']) {
         expect(wrapper.find(`[data-settings-key="${key}"]`).exists(), key).toBe(true)
       }
       // The switch itself stays in the feature manager; this page only reports
@@ -1782,6 +1779,25 @@ describe('SettingsCategory', () => {
       expect(labels).not.toContain('索引器批次大小')
     })
   })
+
+// The harness pages read the agents store: the detail drawer lists the agents
+// running on a harness and disables Delete while any exist. Nothing else on
+// those pages loads the roster, so the category watcher has to.
+describe('harnesses category loads the agent roster', () => {
+  it('loads agents when the harnesses page or a harness detail opens', async () => {
+    mockLoadAgents.mockClear()
+    mockLoadAgents.mockResolvedValue(undefined)
+
+    mountCategory('harnesses')
+    await flushPromises()
+    expect(mockLoadAgents).toHaveBeenCalled()
+
+    mockLoadAgents.mockClear()
+    mountCategory('harnesses:claude')
+    await flushPromises()
+    expect(mockLoadAgents).toHaveBeenCalled()
+  })
+})
 
 // The forge master switch moved to the Dock feature manager (功能编排): one
 // toggle there has to control BOTH the dock tab and the background feature, so
@@ -1901,7 +1917,7 @@ describe('SettingsCategory search filter', () => {
           SettingsGroupPanel: true,
           IosInstallDrawer: true,
           UpgradeDialog: true,
-          BottomSheet: true,
+          BottomSheet: DrawerStub,
           ProviderIcon: true,
           PasswordChangeDialog: true,
           ProjectsSetting: true,

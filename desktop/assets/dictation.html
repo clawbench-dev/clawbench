@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- Fixed, self-contained document: no remote content, no forms, no navigation.
+     The pill is a readout shown over ANOTHER application's window, so it must
+     paint immediately and never take focus. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>ClawBench</title>
+<style>
+  :root {
+    --bg: rgba(24, 26, 31, 0.94);
+    --text: #f2f4f8;
+    --muted: #9aa3b2;
+    --accent: #4c8dff;
+    --rec: #e5484d;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    user-select: none; -webkit-user-select: none; cursor: default;
+  }
+  body {
+    font-family: system-ui, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    display: flex; align-items: center; justify-content: center;
+  }
+  /* The window is transparent and NOT clickable (setIgnoreMouseEvents), so the
+     pill owns the whole hit area and nothing else is painted. */
+  #pill {
+    width: max-content; max-width: 100%;
+    display: flex; align-items: center; gap: 9px;
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: var(--bg);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24), 0 10px 26px rgba(0, 0, 0, 0.32);
+    color: var(--text);
+    font-size: 13px; line-height: 1.2;
+    white-space: nowrap;
+  }
+  #dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--rec); flex: none;
+    animation: pulse 1.4s ease-out infinite;
+  }
+  #dot.wave { background: var(--accent); animation: none; }
+  @keyframes pulse {
+    0% { transform: scale(0.7); opacity: 0.4; }
+    70% { transform: scale(1.5); opacity: 0; }
+    100% { opacity: 0; }
+  }
+  #label { font-weight: 500; }
+  #hint { color: var(--muted); font-size: 12px; }
+  #bars { display: flex; align-items: center; gap: 2.5px; height: 16px; }
+  #bars i {
+    width: 3px; height: 5px; border-radius: 2px; background: var(--accent);
+    animation: wave 1s ease-in-out infinite;
+  }
+  #bars i:nth-child(1) { animation-delay: 0s; }
+  #bars i:nth-child(2) { animation-delay: 0.12s; }
+  #bars i:nth-child(3) { animation-delay: 0.24s; }
+  #bars i:nth-child(4) { animation-delay: 0.36s; }
+  #bars i:nth-child(5) { animation-delay: 0.18s; }
+  @keyframes wave {
+    0%, 100% { height: 5px; opacity: 0.55; }
+    50% { height: 15px; opacity: 1; }
+  }
+</style>
+</head>
+<body>
+  <div id="pill">
+    <span id="dot" aria-hidden="true"></span>
+    <span id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+    <span id="label"></span>
+    <span id="hint"></span>
+  </div>
+  <script>
+    (function () {
+      var host = window.DictationHost || null;
+      var dot = document.getElementById('dot')
+      var bars = document.getElementById('bars')
+      var label = document.getElementById('label')
+      var hint = document.getElementById('hint')
+
+      function render(state) {
+        if (!state) return
+        var l = state.labels || {}
+        var recording = state.phase === 'recording'
+        // Recording: pulsing dot + the stop hint. Transcribing: the wave, and
+        // no hint — there is nothing left for the user to press.
+        dot.style.display = recording ? 'block' : 'none'
+        bars.style.display = recording ? 'none' : 'flex'
+        label.textContent = recording ? (l.recording || '') : (l.transcribing || '')
+        hint.textContent = recording ? (l.stopHint || '') : ''
+      }
+
+      if (!host) {
+        label.textContent = 'Dictation host is unavailable'
+        return
+      }
+      host.onState(render)
+      host.ready()
+    })()
+  </script>
+</body>
+</html>

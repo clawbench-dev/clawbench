@@ -34,7 +34,7 @@ func TestIndexerStopIsIdempotentAndTerminates(t *testing.T) {
 // nothing, and a plain text file becomes ready chunks.
 func TestIndexerProcessDocument_PendingPath(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	idx := NewIndexer(st, nil, model.KBConfig{MaxTextMB: 20}, model.RAGConfig{ChunkSize: 512, ChunkOverlap: 64})
 
@@ -64,7 +64,7 @@ func TestIndexerProcessDocument_PendingPath(t *testing.T) {
 // sentinel text, because the panel translates the code.
 func TestIndexerProcessDocument_ReportsNoText(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	idx := NewIndexer(st, nil, model.KBConfig{MaxTextMB: 20}, model.RAGConfig{ChunkSize: 512, ChunkOverlap: 64})
 
@@ -91,7 +91,7 @@ func TestIndexerProcessDocument_ReportsNoText(t *testing.T) {
 // another chunk.
 func TestIndexerProcessEmbeddings_RejectsMismatchedBatch(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "mismatch", Status: StatusReady,
@@ -124,7 +124,7 @@ func TestIndexerProcessEmbeddings_RejectsMismatchedBatch(t *testing.T) {
 // moving the recorded failure into the past rather than sleeping.
 func TestIndexerEmbeddingBackoffRecovers(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "backoff", Status: StatusReady,

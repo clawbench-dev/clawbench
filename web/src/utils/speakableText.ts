@@ -8,8 +8,8 @@
  * that mock `vue-i18n` narrowly (e.g. QuoteCard.test.ts) would then fail at
  * import with "No createI18n export is defined on the mock".
  *
- * Includes text blocks and AskUserQuestion tool_use blocks (structured
- * questions) so TTS can read the question and options.
+ * Includes text blocks and `ask` card blocks (structured questions) so TTS can
+ * read the question and options.
  */
 export function extractSpeakableText(blocks: Array<Record<string, unknown>>): string {
   const parts: string[] = []
@@ -17,7 +17,7 @@ export function extractSpeakableText(blocks: Array<Record<string, unknown>>): st
     if (b.type === 'text') {
       const t = ((b.text as string) || '').trim()
       if (t) parts.push(t)
-    } else if (b.type === 'tool_use' && b.name === 'AskUserQuestion' && (b.input as Record<string, unknown>)?.questions) {
+    } else if (b.type === 'card' && b.name === 'ask' && (b.input as Record<string, unknown>)?.questions) {
       const questions = (b.input as Record<string, unknown>).questions as Array<Record<string, unknown>>
       for (const q of questions) {
         let s = (q.question as string) || ''

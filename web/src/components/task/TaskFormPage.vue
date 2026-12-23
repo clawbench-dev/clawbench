@@ -21,8 +21,48 @@
           <div v-if="errors.name" class="form-error">{{ errors.name }}</div>
         </div>
 
-        <!-- Agent -->
+        <!-- 执行内容：一段提示词 / 一条工作流（规格 12.9）。
+             工作流任务不填智能体——由流程里的每个节点自己决定用谁。 -->
         <div class="form-group">
+          <label class="form-label">{{ t('task.form.targetKindLabel') }}</label>
+          <div class="execution-mode-cards">
+            <button
+              type="button"
+              class="execution-mode-card"
+              :class="{ active: form.targetKind !== 'workflow' }"
+              data-target-kind="prompt"
+              @click="usePromptTarget"
+            >
+              <span class="execution-mode-title">{{ t('task.form.targetKindPrompt') }}</span>
+              <span class="execution-mode-desc">{{ t('task.form.targetKindPromptDesc') }}</span>
+            </button>
+            <button
+              type="button"
+              class="execution-mode-card"
+              :class="{ active: form.targetKind === 'workflow' }"
+              data-target-kind="workflow"
+              :disabled="!workflowOptions.length"
+              @click="useWorkflowTarget"
+            >
+              <span class="execution-mode-title">{{ t('task.form.targetKindWorkflow') }}</span>
+              <span class="execution-mode-desc">{{ workflowOptions.length ? t('task.form.targetKindWorkflowDesc') : t('task.form.targetKindWorkflowEmpty') }}</span>
+            </button>
+          </div>
+          <div v-if="form.targetKind === 'workflow'" class="form-group">
+            <label class="form-label">{{ t('task.form.workflowSelect') }} <span class="required">*</span></label>
+            <MenuSelect
+              :model-value="form.workflowId"
+              :options="workflowOptions"
+              block
+              :placeholder="t('task.form.workflowSelect')"
+              @update:model-value="(v) => (form.workflowId = String(v))"
+            />
+            <div v-if="errors.workflowId" class="form-error">{{ errors.workflowId }}</div>
+          </div>
+        </div>
+
+        <!-- Agent（工作流任务不需要） -->
+        <div v-if="form.targetKind !== 'workflow'" class="form-group">
           <label class="form-label">{{ t('task.form.executeAgent') }} <span class="required">*</span></label>
           <button class="agent-display" :disabled="agentLockedByTarget" @click="openAgentSelector">
             <template v-if="form.agentId && selectedAgent">
@@ -53,7 +93,8 @@
              up in the list. The explanation has to be on the card, not in a
              hint that only appears after selecting. -->
         <div class="form-group">
-          <div class="execution-mode-cards">
+          <div v-if="form.targetKind === 'workflow'" class="form-hint">{{ t('task.form.workflowExecutionHint') }}</div>
+          <div v-else class="execution-mode-cards">
             <button
               type="button"
               class="execution-mode-card"
@@ -75,7 +116,7 @@
           </div>
         </div>
 
-        <div v-if="form.targetSessionId" class="form-group">
+        <div v-if="form.targetSessionId && form.targetKind !== 'workflow'" class="form-group">
           <label class="form-label">{{ t('task.form.targetSession') }}</label>
           <MenuSelect
             :model-value="form.targetSessionId"
@@ -223,14 +264,12 @@
           <!-- Hourly: minute only -->
           <div v-if="preset === 'hourly'" class="time-row">
             <span class="time-label">{{ t('task.form.minute') }}</span>
-            <MenuSelect v-model="minute" :options="minuteOptions" />
+            <DateTimeField v-model="runMinute" type="time" :label="t('task.form.minute')" minutes-only :clearable="false" />
           </div>
 
           <!-- Daily: hour + minute -->
           <div v-if="preset === 'daily'" class="time-row">
-            <MenuSelect v-model="hour" :options="hourOptions" />
-            <span class="time-sep">:</span>
-            <MenuSelect v-model="minute" :options="minuteStepOptions" />
+            <DateTimeField v-model="runTime" type="time" :label="t('picker.time')" :clearable="false" />
           </div>
 
           <!-- Weekly: weekday + hour + minute -->
@@ -241,9 +280,7 @@
               </button>
             </div>
             <div class="time-row mt-2">
-              <MenuSelect v-model="hour" :options="hourOptions" />
-              <span class="time-sep">:</span>
-              <MenuSelect v-model="minute" :options="minuteStepOptions" />
+              <DateTimeField v-model="runTime" type="time" :label="t('picker.time')" :clearable="false" />
             </div>
           </div>
 
@@ -255,9 +292,7 @@
             </div>
             <div v-if="monthDay >= 29" class="form-hint warning">{{ t('task.form.monthDaySkipHint') }}</div>
             <div class="time-row mt-2">
-              <MenuSelect v-model="hour" :options="hourOptions" />
-              <span class="time-sep">:</span>
-              <MenuSelect v-model="minute" :options="minuteStepOptions" />
+              <DateTimeField v-model="runTime" type="time" :label="t('picker.time')" :clearable="false" />
             </div>
           </div>
         </div>
@@ -396,10 +431,14 @@
       </div>
 
       <div class="form-section flex-fill">
-        <h3 class="section-title">{{ t('task.form.promptInfo') }}</h3>
+        <h3 class="section-title">{{ form.targetKind === 'workflow' ? t('task.form.workflowInputTitle') : t('task.form.promptInfo') }}</h3>
         <!-- Prompt -->
         <div class="form-group prompt-group">
-          <textarea class="form-textarea prompt-textarea" v-model="form.prompt" :placeholder="t('task.form.promptPlaceholder')"></textarea>
+          <textarea
+            class="form-textarea prompt-textarea"
+            v-model="form.prompt"
+            :placeholder="form.targetKind === 'workflow' ? t('task.form.workflowInputPlaceholder') : t('task.form.promptPlaceholder')"
+          ></textarea>
           <div v-if="errors.prompt" class="form-error">{{ errors.prompt }}</div>
         </div>
       </div>
@@ -433,6 +472,7 @@
 </template>
 
 <script setup>
+import DateTimeField from '@/components/common/DateTimeField.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, ChevronDown, GitBranch, Info, Save } from 'lucide-vue-next'
@@ -446,8 +486,9 @@ import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { useAgents } from '@/composables/useAgents'
 import { useTaskForm } from '@/composables/useTaskForm.ts'
+import { listWorkflows } from '@/components/workflow/api'
 import { useForgeBinding } from '@/composables/useForgeBinding'
-import { FORGE_EVENT_TRANSITIONS, FORGE_REPO_TARGETED_TRANSITIONS, expandStoredEventTypes, offeredEventValues, eventKindLabel, eventTransitionLabel, transitionOfEventKey } from '@/utils/forgeEventLabels' 
+import { FORGE_EVENT_TRANSITIONS, FORGE_REPO_TARGETED_TRANSITIONS, splitEventTypes, offeredEventValues, eventKindLabel, eventTransitionLabel, transitionOfEventKey } from '@/utils/forgeEventLabels' 
 import { eventContextTemplateText, isRepoTargetedOnly } from '@/utils/forgeEventContextVars'
 import { gateScriptVarsFor } from '@/utils/gateScriptVars'
 import { humanizeCron } from '@/utils/format.ts'
@@ -571,6 +612,37 @@ const { form, errors, formError, saving, submit: _submit, init } = useTaskForm({
   onSuccess: (taskId) => emit('saved', taskId),
 })
 
+// ── 工作流目标（规格 12.9）──
+// 只列同项目的流程：后端在触发时也校验项目归属，这里先挡一层，避免存下一个
+// 注定触发失败的任务。
+const workflows = ref([])
+const workflowOptions = computed(() => workflows.value.map((w) => ({ value: w.id, label: w.name })))
+
+async function loadWorkflows() {
+  try {
+    workflows.value = await listWorkflows()
+  } catch (err) {
+    appLog.w('TaskForm', 'load workflows failed', err)
+    workflows.value = []
+  }
+}
+
+onMounted(() => {
+  void loadWorkflows()
+})
+
+function usePromptTarget() {
+  form.value.targetKind = 'prompt'
+  form.value.workflowId = ''
+}
+
+function useWorkflowTarget() {
+  form.value.targetKind = 'workflow'
+  if (!form.value.workflowId && workflowOptions.value.length) {
+    form.value.workflowId = String(workflowOptions.value[0].value)
+  }
+}
+
 // ── Email trigger configuration ──
 // The mailbox list is global (not project-scoped), so it is loaded lazily the
 // first time the user switches to email mode.
@@ -670,13 +742,13 @@ const OFFERED_EVENT_VALUES = computed(() => offeredEventValues())
 // Keys with no checkbox (a retired or unknown subscription). They must survive
 // an edit untouched, or saving would drop something the user cannot even see.
 function unrepresentableEventKeys() {
-  return expandStoredEventTypes(form.value.eventTypes)
+  return splitEventTypes(form.value.eventTypes)
     .filter(k => !OFFERED_EVENT_VALUES.value.has(k))
 }
 
 // selectedEventTypes is a view over form.eventTypes (comma-separated).
 const selectedEventTypes = computed({
-  get: () => expandStoredEventTypes(form.value.eventTypes)
+  get: () => splitEventTypes(form.value.eventTypes)
     .filter(k => OFFERED_EVENT_VALUES.value.has(k)),
   set: (vals) => {
     // Re-append anything the UI cannot represent so it is never lost.
@@ -782,17 +854,19 @@ const triggerVars = computed(() =>
 )
 
 // ── Time option lists ──
-// MenuSelect holds a flat option array, so the generated ranges live here
-// rather than in the template's v-for. Values stay numbers to match the refs
-// (and the cron builder's arithmetic).
+// Keep the cron builder numeric; the picker uses local HH:mm or mm strings.
 const pad2 = (n) => String(n).padStart(2, '0')
-const hourOptions = Array.from({ length: 24 }, (_, h) => ({ value: h, label: pad2(h) }))
-// Hourly allows any minute; the other presets step by 5 (as the old <select>
-// did), so the two lists are deliberately different.
-const minuteOptions = Array.from({ length: 60 }, (_, m) => ({ value: m, label: pad2(m) }))
-const minuteStepOptions = Array.from({ length: 12 }, (_, i) => {
-  const m = i * 5
-  return { value: m, label: pad2(m) }
+const runTime = computed({
+  get: () => `${pad2(hour.value)}:${pad2(minute.value)}`,
+  set: value => {
+    const [h, m] = value.split(':').map(Number)
+    hour.value = h
+    minute.value = m
+  },
+})
+const runMinute = computed({
+  get: () => pad2(minute.value),
+  set: value => { minute.value = Number(value) },
 })
 const monthDayOptions = Array.from({ length: 31 }, (_, i) => ({ value: i + 1, label: String(i + 1) }))
 
@@ -861,12 +935,20 @@ function detectPreset(cron) {
   return 'custom'
 }
 
-// Validate form (delegates to composable + cron-specific check)
+// Validate form: the composable owns the shared rules (a workflow task needs
+// no agent and no prompt — only a flow), this adds the cron/event/email bits
+// that only exist in this page. Previously this function re-checked agent and
+// prompt unconditionally, which made a workflow task impossible to create:
+// the agent field is hidden in that mode and the click failed silently.
 function validateForm() {
   const e = {}
   if (!form.value.name.trim()) e.name = t('task.form.nameRequired')
-  if (!form.value.agentId) e.agentId = t('task.form.agentRequired')
-  if (!form.value.prompt.trim()) e.prompt = t('task.form.promptRequired')
+  if (form.value.targetKind === 'workflow') {
+    if (!form.value.workflowId) e.workflowId = t('task.form.workflowRequired')
+  } else {
+    if (!form.value.agentId) e.agentId = t('task.form.agentRequired')
+    if (!form.value.prompt.trim()) e.prompt = t('task.form.promptRequired')
+  }
   if (form.value.triggerMode === 'event') {
     // An event task must subscribe to at least one event type.
     if (selectedEventTypes.value.length === 0) e.eventTypes = t('task.form.eventTypesRequired')
@@ -1485,12 +1567,6 @@ onMounted(() => {
   font-weight: var(--font-weight-medium);
   color: var(--text-secondary, #4b5563);
   flex-shrink: 0;
-}
-
-.time-sep {
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary, #4b5563);
 }
 
 /* Weekday buttons */

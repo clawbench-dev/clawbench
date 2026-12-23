@@ -6,10 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
-	"time"
-	"unicode/utf8"
 
-	"clawbench/internal/model"
 	"clawbench/internal/rag"
 )
 
@@ -32,9 +29,6 @@ type SearchParams struct {
 	PoolSize  int   `json:"-"`
 	// Mode is "hybrid" (default), "fts" or "vector".
 	Mode string `json:"mode,omitempty"`
-	// AutoInjectOnly restricts the implicit collection list to collections
-	// that opted into automatic injection.
-	AutoInjectOnly bool `json:"-"`
 }
 
 // Search runs a keyword, semantic or hybrid query.
@@ -56,11 +50,7 @@ func Search(ctx context.Context, params SearchParams) (*SearchResult, error) { /
 	ids := params.CollectionIDs
 	if len(ids) == 0 {
 		var err error
-		if params.AutoInjectOnly {
-			ids, err = st.ListInjectCollectionIDs(params.ProjectID)
-		} else {
-			ids, err = st.ListCollectionIDs(params.ProjectID)
-		}
+		ids, err = st.ListCollectionIDs(params.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -270,94 +260,4 @@ func fuseRRF(vecHits, ftsHits []SearchHit, limit int) []SearchHit {
 		out[i] = e.hit
 	}
 	return out
-}
-
-// BuildContext retrieves snippets for automatic injection into one user turn.
-// It is deliberately bounded: a 1.5s budget, a small top-N, and a per-document
-// cap so one long file cannot crowd out the rest. Failures return empty, never
-// an error — a knowledge base outage must not block chat.
-func BuildContext(ctx context.Context, query string, projectID int64, cfg model.KBConfig) (string, []Ref) { //nolint:gocyclo // bounded retrieval with per-document and per-character caps
-	if !cfg.AutoInject {
-		return "", nil
-	}
-	q := strings.TrimSpace(query)
-	if utf8.RuneCountInString(q) < 2 || strings.HasPrefix(q, "/") {
-		return "", nil
-	}
-
-	topN := cfg.InjectTopN
-	if topN <= 0 {
-		topN = 4
-	}
-	maxChars := cfg.InjectMaxChars
-	if maxChars <= 0 {
-		maxChars = 2000
-	}
-
-	searchCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	defer cancel()
-	res, err := Search(searchCtx, SearchParams{
-		Query:          q,
-		ProjectID:      projectID,
-		Limit:          topN * 2,
-		PoolSize:       20,
-		AutoInjectOnly: true,
-	})
-	if err != nil || res == nil || len(res.Results) == 0 {
-		return "", nil
-	}
-
-	var refs []Ref
-	perDoc := map[int64]int{}
-	total := 0
-	for _, h := range res.Results {
-		if len(refs) >= topN {
-			break
-		}
-		// A vector-only hit below the similarity floor is likely unrelated.
-		if h.VectorScore > 0 && h.FTSScore == 0 && h.VectorScore < cfg.InjectMinSimilarity {
-			continue
-		}
-		if perDoc[h.DocumentID] >= 2 {
-			continue
-		}
-		text := strings.TrimSpace(h.ChunkText)
-		if text == "" {
-			continue
-		}
-		if total+len(text) > maxChars {
-			remain := maxChars - total
-			if remain < 200 {
-				break
-			}
-			text = truncateUTF8(text, remain)
-		}
-		perDoc[h.DocumentID]++
-		total += len(text)
-		refs = append(refs, Ref{
-			ChunkID:        h.ChunkID,
-			DocumentID:     h.DocumentID,
-			DocumentTitle:  h.DocumentTitle,
-			CollectionID:   h.CollectionID,
-			CollectionName: h.CollectionName,
-			Location:       h.Location,
-			Text:           text,
-		})
-	}
-	if len(refs) == 0 {
-		return "", nil
-	}
-
-	var b strings.Builder
-	b.WriteString("[知识库参考]\n")
-	b.WriteString("以下是系统从用户的知识库中检索到的片段，可能不完整或过时。请优先依据这些内容回答；如果与当前问题无关，请忽略。引用时请注明来源文件名。\n\n")
-	for i, r := range refs {
-		fmt.Fprintf(&b, "%d. 《%s》", i+1, r.DocumentTitle)
-		if r.Location != "" {
-			fmt.Fprintf(&b, " · %s", r.Location)
-		}
-		fmt.Fprintf(&b, "（知识库：%s）\n%s\n\n", r.CollectionName, r.Text)
-	}
-	b.WriteString("[/知识库参考]")
-	return b.String(), refs
 }

@@ -45,15 +45,14 @@ import scrollbarCss from '../../css/scrollbar.css?raw'
 // that resolve inside publicDir and would emit a copied asset URL instead.
 import shareLogoDataUri from '../../../assets/logo-64.png?inline'
 import { COPY_ICON_SVG, CHECK_ICON_SVG, COPY_FEEDBACK_MS } from '@/utils/copyButton.ts'
+// CSS 内联 / 根变量读取 / 图片内联三件事与「复制为图片」共用，收口在下面两个模块
+// （那边改动会同时影响导出文档与截图，别在任一侧再写第二份）。
+import { serializeCss, readInlineRootVars } from '@/utils/cssSerialize.ts'
+import { inlineImages, type ImageIssue } from '@/utils/inlineMedia.ts'
+
+export type { ImageIssue }
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
-
-/**
- * Max paths per `/api/file/batch-base64` request. `ServeFileBatchBase64` rejects
- * more than 50 with 400 TooManyPaths, so image inlining is chunked to stay under
- * it. (Note: the sibling `/api/file/batch-exists` limit is 100, not 50.)
- */
-const MAX_BATCH_BASE64_PATHS = 50
 
 export interface ExportOptions {
     /** Raw markdown content of the file being exported. */
@@ -72,145 +71,12 @@ export interface ExportOptions {
     isWideScreen?: boolean
 }
 
-/** One image that could not be embedded into the exported HTML. */
-export interface ImageIssue {
-    /** Image path or URL as it appears in the markdown. */
-    path: string
-    /** Machine-readable reason code (see imageIssueReasonCode). */
-    reason: string
-    /** Whether it was a skipped local file or an external URL. */
-    kind: 'skipped' | 'external'
-}
-
 export interface ExportResult {
     html: string
     skippedImages: number
     externalImages: number
     /** Per-image embed failure details. */
     issues: ImageIssue[]
-}
-
-// ─── Image inlining ────────────────────────────────────────────────────────────
-
-interface BatchBase64Result {
-    mime: string
-    data: string
-}
-
-interface BatchBase64Skipped {
-    path: string
-    reason: string
-}
-
-interface BatchBase64Response {
-    results: Record<string, BatchBase64Result>
-    skipped?: BatchBase64Skipped[]
-}
-
-/**
- * Extract image paths from /api/fs/raw/ URLs in the container DOM, call
- * batch-base64 API, and replace src with data URIs. Prefers data-full-src
- * (full-size original) over an inline thumbnail src.
- */
-async function inlineImages(container: HTMLElement): Promise<{ skipped: number; external: number; issues: ImageIssue[] }> {
-    const imgs = Array.from(container.querySelectorAll('img')) as HTMLImageElement[]
-    if (imgs.length === 0) return { skipped: 0, external: 0, issues: [] }
-
-    const issues: ImageIssue[] = []
-    let external = 0
-    const pathToImg: Map<string, HTMLImageElement[]> = new Map()
-
-    for (const img of imgs) {
-        // Prefer the original full-size URL when present (inline src may be a
-        // low-res /api/fs/thumb thumbnail); fall back to the visible src.
-        const src = img.getAttribute('data-full-src') || img.getAttribute('src') || ''
-
-        // Skip data URIs (already self-contained)
-        if (src.startsWith('data:')) continue
-
-        // External URLs (will need internet)
-        if (/^(https?:|\/\/)/i.test(src)) {
-            external++
-            issues.push({ path: src, reason: 'external', kind: 'external' })
-            continue
-        }
-
-        // Extract path from /api/fs/raw/...?t=...
-        const match = src.match(/^\/api\/fs\/raw\/(.+?)(?:\?.*)?$/)
-        if (!match) continue
-
-        let imgPath: string
-        try {
-            imgPath = decodeURIComponent(match[1])
-        } catch {
-            imgPath = match[1]
-        }
-
-        const list = pathToImg.get(imgPath)
-        if (list) list.push(img)
-        else pathToImg.set(imgPath, [img])
-    }
-
-    if (pathToImg.size === 0) return { skipped: 0, external, issues }
-
-    // Batch fetch base64. Chunked because the endpoint rejects more than
-    // MAX_BATCH_BASE64_PATHS with 400 TooManyPaths — and a document can easily
-    // reference more images than that. Un-chunked, a single oversized request
-    // failed the WHOLE batch, so every local image kept its `/api/fs/raw/...`
-    // src and showed up broken in the standalone export.
-    const paths = Array.from(pathToImg.keys())
-    let skipped = 0
-
-    const addSkipped = (path: string, reason: string) => {
-        skipped++
-        issues.push({ path, reason, kind: 'skipped' })
-    }
-
-    const applyResults = (results: BatchBase64Response['results']) => {
-        for (const [imgPath, result] of Object.entries(results || {})) {
-            const imgsForPath = pathToImg.get(imgPath)
-            if (!imgsForPath) continue
-            for (const img of imgsForPath) {
-                img.setAttribute('src', `data:${result.mime};base64,${result.data}`)
-                img.removeAttribute('data-full-src')
-            }
-            pathToImg.delete(imgPath)
-        }
-    }
-
-    for (let i = 0; i < paths.length; i += MAX_BATCH_BASE64_PATHS) {
-        const chunk = paths.slice(i, i + MAX_BATCH_BASE64_PATHS)
-        try {
-            const resp = await fetch('/api/file/batch-base64', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ paths: chunk }),
-            })
-
-            if (!resp.ok) {
-                // API failed — this chunk's images keep their original src.
-                for (const p of chunk) addSkipped(p, 'api_error')
-                continue
-            }
-
-            const data: BatchBase64Response = await resp.json()
-            applyResults(data.results)
-
-            // Remaining in this chunk are paths the server skipped. Use the
-            // server-reported reason when available.
-            const skippedByPath = new Map((data.skipped || []).map(s => [s.path, s.reason]))
-            for (const p of chunk) {
-                if (pathToImg.has(p)) addSkipped(p, skippedByPath.get(p) || 'unknown')
-            }
-        } catch {
-            // Network error — this chunk's images keep their original src.
-            for (const p of chunk) {
-                if (pathToImg.has(p)) addSkipped(p, 'network_error')
-            }
-        }
-    }
-
-    return { skipped, external, issues }
 }
 
 // ─── Mermaid error handling ────────────────────────────────────────────────────
@@ -249,186 +115,6 @@ function handleFailedMermaid(container: HTMLElement): void {
         errorDiv.appendChild(em)
         block.parentNode?.replaceChild(errorDiv, block)
     }
-}
-
-// ─── CSS serialization (hit-detection against the exported DOM) ────────────────
-
-/**
- * Is this selector one whose CSS rules matter for rendered markdown content?
- * Used as a fallback for selectors that cannot be tested against the DOM via
- * querySelectorAll (pseudo-class/element selectors throw SyntaxError).
- */
-function selectorReferencesContent(selector: string): boolean {
-    const contentTokens = [
-        '.markdown-body', '.markdown-content', '.katex', '.hljs', '.code-block',
-        '.table-block', '.table-wrap', '.chat-file-path', '.chat-file-open-btn',
-        '.chat-commit-hash', '.chat-commit-open-btn', '.lightbox', '.mermaid',
-        '.mermaid-error', '.line-flash', '.copy-flash', '.char-flash',
-        '.chat-audio-player', '.chat-audio-wrapper', '.chat-video-player',
-        '.chat-video-wrapper', '.code-line', '.line-num', '.code-text',
-        '.code-block-pre', '.toc-', '.export-lightbox',
-        // Inline zoom: the figure's own classes are generic, but the state
-        // markers only ever appear on a zoomed figure, and the toolbar buttons
-        // are named after it. Without these the exported document would ship
-        // the zoom SCRIPT but none of its styles.
-        '.image-block-wrapper', '.image-block-',
-    ]
-    return contentTokens.some(tok => selector.includes(tok))
-}
-
-/**
- * Collect CSS rules that apply to the exported DOM.
- *
- * Instead of a hand-maintained selector whitelist (which drifts out of sync with
- * component CSS), test every rule's selector against the exported container: a
- * rule is included when `container.matches(sel) || container.querySelector(sel)`
- * finds a match. This is "what you see is what you get" — any rule that styles
- * an element present in the exported document is carried over, and app chrome
- * selectors (.app-container, .header, …) are naturally excluded because those
- * elements don't exist in the exported document.
- *
- * Selectors that cannot be evaluated against the container still need handling:
- * - dynamic state pseudo-classes (:hover/:active/:focus/…) DO NOT throw in
- *   matches()/querySelector() — they just resolve against the element's live
- *   state (false in a detached/static container). We strip the state pseudo
- *   from the selector and test the base selector so those interaction rules
- *   (hover underlines, copy-button hover states, table row hover…) are kept.
- * - pseudo-elements (::before/::after) DO throw in querySelector; those fall
- *   back to selectorReferencesContent().
- *
- * :root (static layout vars), the current theme's [data-theme="..."] variable
- * block, hljs selectors and content keyframes get special handling as before.
- */
-function serializeCss(container: HTMLElement, themeId: string): string {
-    const rules: string[] = []
-
-    // Anchor the theme id at a value boundary so a prefix theme (e.g. "nord")
-    // does not also match its longer sibling ("nord-light").
-    const currentThemeRe = new RegExp(`data-theme=['"]?${escapeRegExp(themeId)}(?=['"\\s\\]]|$)`)
-
-    const isCurrentThemeBlock = (sel: string): boolean => currentThemeRe.test(sel)
-
-    // Dynamic state pseudo-classes that don't throw in matches()/querySelector()
-    // but would resolve false against a detached container are stripped below so
-    // the base rule still matches the exported element.
-
-    // Does a selector match the exported container (or any descendant)?
-    const selectorHits = (sel: string): boolean => {
-        try {
-            if (container.matches(sel)) return true
-            if (container.querySelector(sel)) return true
-        } catch {
-            // Pseudo-element selector (::before/::after) — cannot querySelector.
-            return selectorReferencesContent(sel)
-        }
-        // html/body level: the container is not <html>/<body>, but selectors
-        // like `html, body { ... }` or `html { ... }` must still apply to the
-        // exported document. Match the leading html/body part manually.
-        if (/^(:root|html|body)/.test(sel)) return true
-        // Universal / element selectors that affect typography broadly.
-        if (sel === '*' || sel === 'body *') return true
-        // State pseudo-class rules (e.g. ".markdown-body a:hover"): strip the
-        // pseudo and test the base selector against the container. A fresh
-        // (non-global) regex avoids lastIndex bleed across rules. When the base
-        // does not match (e.g. jsdom cannot match table rows inside detached
-        // subtrees) fall back to the token heuristic — the original selector
-        // still names content classes, so this keeps the rule without leaking
-        // app chrome (.app-container:hover has no content token).
-        const statePseudoRe = /:(hover|active|focus|focus-within|focus-visible|visited|checked)\b/
-        const stateMatch = sel.match(statePseudoRe)
-        if (stateMatch) {
-            const base = sel.replace(statePseudoRe, '')
-            try {
-                if (container.matches(base) || container.querySelector(base)) return true
-            } catch {
-                // The remaining selector still has pseudo-elements — token fallback.
-            }
-            return selectorReferencesContent(sel)
-        }
-        return false
-    }
-
-    for (const sheet of Array.from(document.styleSheets)) {
-        let cssRules: CSSRuleList
-        try {
-            cssRules = sheet.cssRules
-        } catch {
-            // Cross-origin stylesheet — skip (would need async fetch)
-            continue
-        }
-
-        for (const rule of Array.from(cssRules)) {
-            if (rule instanceof CSSStyleRule) {
-                const sel = rule.selectorText
-                if (
-                    sel === ':root' ||
-                    isCurrentThemeBlock(sel) ||
-                    selectorHits(sel) ||
-                    sel.includes('[data-hljs-theme') ||
-                    sel.includes('.hljs')
-                ) {
-                    let text = rule.cssText
-
-                    // hljs styles are loaded for both light + dark via
-                    // [data-hljs-theme="light"/"dark"]. The exported doc is
-                    // single-theme, so normalize the selector to the exported
-                    // base attribute so the current theme's hljs colors apply.
-                    text = text.replace(/\[data-hljs-theme=["']?light["']?\]/g, '[data-theme-base="light"]')
-                    text = text.replace(/\[data-hljs-theme=["']?dark["']?\]/g, '[data-theme-base="dark"]')
-
-                    rules.push(text)
-                }
-            } else if (rule instanceof CSSFontFaceRule) {
-                // KaTeX fonts handled separately by buildKatexFontCss (data URI
-                // embedding depends on which families the document actually uses).
-                continue
-            } else if (rule instanceof CSSKeyframesRule) {
-                const name = rule.name
-                // `line-flash` / `copy-flash` keyframes are NOT copied here: the
-                // share chrome (share-chrome.css, inlined verbatim below) already
-                // carries its own self-contained definitions, so re-serializing
-                // them from the app stylesheets would duplicate them in the export.
-                if (name.includes('char-flash') || name.includes('url-btn-spin') || name.includes('mermaid')) {
-                    rules.push(rule.cssText)
-                }
-            } else if (rule instanceof CSSMediaRule) {
-                // Include media rules that contain content-hitting rules.
-                const innerRules: string[] = []
-                for (const inner of Array.from(rule.cssRules)) {
-                    if (inner instanceof CSSStyleRule) {
-                        const sel = inner.selectorText
-                        // Same two-tier test as the top-level branch: `selectorHits`
-                        // cannot match a STATE selector (`.is-zooming` is only ever
-                        // set at runtime, so nothing in the static export carries
-                        // it), and the token fallback is what keeps those rules. The
-                        // media branch used to lack the fallback, which silently
-                        // dropped every `.is-zooming` rule — the exported document
-                        // then shipped the zoom script but no styles for the states
-                        // it toggles (invisible reset button, animated zoom steps).
-                        if (selectorHits(sel) || sel.includes('.hljs') || selectorReferencesContent(sel)) {
-                            let text = inner.cssText
-                            text = text.replace(/\[data-hljs-theme=["']?light["']?\]/g, '[data-theme-base="light"]')
-                            text = text.replace(/\[data-hljs-theme=["']?dark["']?\]/g, '[data-theme-base="dark"]')
-                            innerRules.push(text)
-                        }
-                    } else if (inner instanceof CSSKeyframesRule) {
-                        const name = inner.name
-                        // `line-flash` / `copy-flash` come from the inlined
-                        // share-chrome.css; only diff / spin / mermaid keyframes
-                        // (which live solely in app stylesheets) are re-serialized.
-                        if (name.includes('char-flash') || name.includes('diff-marker') || name.includes('url-btn-spin') || name.includes('mermaid')) {
-                            innerRules.push(inner.cssText)
-                        }
-                    }
-                }
-                if (innerRules.length > 0) {
-                    rules.push(`@media ${rule.conditionText} { ${innerRules.join(' ')} }`)
-                }
-            }
-        }
-    }
-
-    return rules.join('\n')
 }
 
 // ─── Share-style chrome (aligned with the app's /share/{token} ShareView) ───
@@ -859,7 +545,7 @@ function buildCodeBlockJs(locale: string): string {
     return `
 (function() {
     function closeAllTableMenus(except) {
-        var menus = document.querySelectorAll('.table-block-copy-menu.is-open');
+        var menus = document.querySelectorAll('.block-copy-menu.is-open');
         for (var i = 0; i < menus.length; i++) {
             if (menus[i] === except) continue;
             menus[i].classList.remove('is-open');
@@ -873,7 +559,7 @@ function buildCodeBlockJs(locale: string): string {
     // overflow:hidden cannot clip its third item. Fixed coordinates must be
     // MEASURED, not assumed: CSS zoom on <html> or a transformed ancestor moves
     // the containing-block origin AND scales the offsets, so probe both.
-    function positionTableMenu(trigger, menu) {
+    function positionBlockCopyMenu(trigger, menu) {
         var width = menu.offsetWidth;
         var height = menu.offsetHeight;
         var triggerRect = trigger.getBoundingClientRect();
@@ -900,28 +586,31 @@ function buildCodeBlockJs(locale: string): string {
     }
 
     window.addEventListener('scroll', function() {
-        var menu = document.querySelector('.table-block-copy-menu.is-open');
+        var menu = document.querySelector('.block-copy-menu.is-open');
         if (!menu) return;
         var trigger = menu.previousElementSibling;
         if (!trigger) return;
         var rect = trigger.getBoundingClientRect();
         if (rect.bottom < 0 || rect.top > window.innerHeight) { closeAllTableMenus(); return; }
-        positionTableMenu(trigger, menu);
+        positionBlockCopyMenu(trigger, menu);
     }, true);
     window.addEventListener('resize', function() {
-        var menu = document.querySelector('.table-block-copy-menu.is-open');
+        var menu = document.querySelector('.block-copy-menu.is-open');
         var trigger = menu && menu.previousElementSibling;
-        if (trigger) positionTableMenu(trigger, menu);
+        if (trigger) positionBlockCopyMenu(trigger, menu);
     });
 
     document.addEventListener('click', function(e) {
         // Close table copy menus when clicking outside
-        if (!e.target.closest('.table-block-copy-menu') && !e.target.closest('.table-block-copy-btn')) {
+        if (!e.target.closest('.block-copy-menu') && !e.target.closest('.table-block-copy-btn') && !e.target.closest('.code-block-copy-btn')) {
             closeAllTableMenus();
         }
 
         // ─── Code block buttons ───
-        var codeBtn = e.target.closest('.code-block-copy-btn, .code-block-wrap-btn');
+        // The copy button is a dropdown now (same shape as the table header's):
+        // open-copy-menu toggles it, copy-code copies. copy-image is stripped
+        // from the exported DOM — a standalone file has no rasterizer.
+        var codeBtn = e.target.closest('.code-block-copy-btn, .code-block-wrap-btn, .code-block-wrapper .block-copy-menu-item');
         if (codeBtn) {
             e.preventDefault();
             e.stopPropagation();
@@ -930,11 +619,35 @@ function buildCodeBlockJs(locale: string): string {
             var pre = wrapper.querySelector('pre');
             if (!pre) return;
             var action = codeBtn.getAttribute('data-action');
-            if (action === 'copy') {
-                if (codeBtn.classList.contains('is-copied')) return;
+            if (action === 'open-copy-menu') {
+                var cMenu = codeBtn.nextElementSibling;
+                closeAllTableMenus(cMenu);
+                var cOpen = cMenu && cMenu.classList.contains('is-open');
+                if (cMenu) {
+                    if (cOpen) {
+                        cMenu.classList.remove('is-open');
+                        cMenu.style.display = 'none';
+                        codeBtn.setAttribute('aria-expanded', 'false');
+                    } else {
+                        cMenu.classList.add('is-open');
+                        cMenu.style.display = 'block';
+                        codeBtn.setAttribute('aria-expanded', 'true');
+                        positionBlockCopyMenu(codeBtn, cMenu);
+                    }
+                }
+            } else if (action === 'copy-code') {
+                var cTrigger = wrapper.querySelector('.code-block-copy-btn');
+                if (cTrigger && cTrigger.classList.contains('is-copied')) return;
                 var code = pre.querySelector('code');
                 var text = (code || pre).textContent || '';
-                copyText(text, codeBtn);
+                if (cTrigger) copyText(text, cTrigger);
+                var cMenu = codeBtn.closest('.block-copy-menu');
+                if (cMenu) {
+                    cMenu.classList.remove('is-open');
+                    cMenu.style.display = 'none';
+                    var cTr = cMenu.previousElementSibling;
+                    if (cTr) cTr.setAttribute('aria-expanded', 'false');
+                }
             } else if (action === 'wrap') {
                 wrapper.classList.toggle('word-wrap');
                 codeBtn.classList.toggle('is-wrapped');
@@ -945,7 +658,7 @@ function buildCodeBlockJs(locale: string): string {
         }
 
         // ─── Table block buttons ───
-        var tableBtn = e.target.closest('.table-block-copy-btn, .table-block-wrap-btn, .table-block-copy-menu-item');
+        var tableBtn = e.target.closest('.table-block-copy-btn, .table-block-wrap-btn, .table-block-wrapper .block-copy-menu-item');
         if (tableBtn) {
             e.preventDefault();
             e.stopPropagation();
@@ -965,7 +678,7 @@ function buildCodeBlockJs(locale: string): string {
                         menu.classList.add('is-open');
                         menu.style.display = 'block';
                         tableBtn.setAttribute('aria-expanded', 'true');
-                        positionTableMenu(tableBtn, menu);
+                        positionBlockCopyMenu(tableBtn, menu);
                     }
                 }
             } else if (action === 'copy-md' || action === 'copy-html' || action === 'copy-tsv') {
@@ -980,7 +693,7 @@ function buildCodeBlockJs(locale: string): string {
                     text = tableToText(table);
                 }
                 copyText(text, tableBtn);
-                var menu = tableBtn.closest('.table-block-copy-menu');
+                var menu = tableBtn.closest('.block-copy-menu');
                 if (menu) {
                     menu.classList.remove('is-open');
                     menu.style.display = 'none';
@@ -1015,7 +728,7 @@ function buildCodeBlockJs(locale: string): string {
         // Menu items carry a text label as their identity (Markdown / HTML /
         // TSV) — the tint alone is their feedback; replacing the label with a
         // check would hide which format was copied.
-        if (btn.classList.contains('table-block-copy-menu-item')) {
+        if (btn.classList.contains('block-copy-menu-item')) {
             btn.classList.add('is-copied');
             setTimeout(function() { btn.classList.remove('is-copied'); }, ${feedbackMs});
             return;
@@ -1694,11 +1407,6 @@ export function buildInlineZoomJs(): string {
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
-/** Escape a string for safe use inside a RegExp. */
-function escapeRegExp(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 /** Strip a leading directory path off a path (returns the basename). */
 function baseName(p: string): string {
     const parts = p.split(/[/\\]/)
@@ -1706,39 +1414,6 @@ function baseName(p: string): string {
         if (parts[i]) return parts[i]
     }
     return p
-}
-
-/**
- * Read user-selected font stacks and the interface scale from the live <html>
- * inline style. fontConfig sets --font-ui / --font-mono on
- * documentElement.style and applyUIScale writes --ui-scale there, so none of
- * them are present in any stylesheet rule and would otherwise be lost in the
- * export.
- *
- * The scale matters for the same reason the fonts do: every length in the
- * exported document is expressed through `--dp` (= `1rem / 15`) and the root
- * font size is `calc(15px * var(--ui-scale))`, so without carrying the value
- * the export silently renders at 100% while the app the reader copied it from
- * was at 133%/150%. The stylesheet's own `--ui-scale: 1` default would win.
- *
- * Returns a CSS `:root { … }` block (empty when nothing is set).
- */
-function readInlineRootVars(): string {
-    const root = document.documentElement
-    let css = ''
-    for (const prop of ['--font-ui', '--font-mono']) {
-        const value = (root.style?.getPropertyValue(prop) || '').trim()
-        if (!value) continue
-        css += `${prop}: ${value};\n`
-    }
-    // Only when it differs from the default: at 100% the stylesheet already
-    // says 1, and emitting it would add noise to every export.
-    const scale = (root.style?.getPropertyValue('--ui-scale') || '').trim()
-    const scaleNum = Number(scale)
-    if (Number.isFinite(scaleNum) && scaleNum > 0 && scaleNum !== 1) {
-        css += `--ui-scale: ${scale};\n`
-    }
-    return css ? `:root {\n${css}}` : ''
 }
 
 // ─── Main export function ─────────────────────────────────────────────────────
@@ -1808,6 +1483,11 @@ export async function exportMarkdownToHtml(options: ExportOptions): Promise<Expo
         for (const btn of Array.from(contentEl.querySelectorAll(
             '.code-block-attach-btn, .table-block-attach-btn, .image-block-attach-btn, .image-block-open-btn'
         ))) btn.remove()
+        // 「复制为图片」只在应用内可用：独立 .html 里没有打包好的栅格化工具，
+        // 留着它就是一个点了没反应的菜单项。菜单项删掉，菜单本身不动。
+        for (const item of Array.from(contentEl.querySelectorAll('.block-copy-menu-item[data-action="copy-image"]'))) {
+            item.remove()
+        }
         for (const img of Array.from(contentEl.querySelectorAll('img[data-attach-src]'))) {
             img.removeAttribute('data-attach-src')
         }

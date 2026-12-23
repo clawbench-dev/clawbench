@@ -38,15 +38,6 @@ import {
 } from '@/utils/fixedPosition'
 
 /**
- * Width of the lane reserved for the vertical scrollbar, in CSS px.
- *
- * Mirrors the app's global scrollbar width (web/css/scrollbar.css, 10px on a
- * fine pointer). Kept as a local constant rather than read from CSS because
- * the geometry here is computed in JS, before any element exists to measure.
- */
-const SCROLLBAR_LANE_PX = 10
-
-/**
  * Compute the CSS style object for a popup menu's fixed position.
  *
  * @param rect - The getBoundingClientRect() of the anchor element
@@ -79,6 +70,15 @@ export function computeMenuStyle(
      * Default: true
      */
     scrollable?: boolean
+    /**
+     * Kept for call-site compatibility. It used to gate an unconditional
+     * 10px `paddingRight` (a dead strip on short menus — "hover highlight
+     * stops short of the border"); the width is now measured off the live
+     * element in PopupMenu.vue instead, so this flag no longer changes the
+     * computed style. PopupMenu still reads it to skip the measurement for
+     * short menus that opt out.
+     */
+    scrollbarLane?: boolean
     /**
      * The element's ACTUAL containing block, from
      * `measureFixedContainingBlock` (utils/fixedPosition.ts).
@@ -127,14 +127,7 @@ export function computeMenuStyle(
   // two edge margins; shrink it so left/right clamping alone cannot push the
   // menu past the screen edge.
   const availableWidth = Math.max(0, cssViewportWidth - edgeMargin * 2)
-  // The reserved scrollbar lane (below) is padding on a border-box, so it eats
-  // into the width the slot has to lay content out in. Adding its width back to
-  // the cap keeps the CONTENT area exactly as wide as the caller asked for —
-  // without it, a 220px menu keeps only 210px for text and right-aligned values
-  // (the context-usage popup's "1,000,000") get their last digits clipped. The
-  // sum is clamped to the viewport again so the lane can never push the menu
-  // past the edge on a narrow screen.
-  const effectiveMaxWidth = Math.min(maxWidth + SCROLLBAR_LANE_PX, availableWidth)
+  const effectiveMaxWidth = Math.min(maxWidth, availableWidth)
   // Same border-box space as effectiveMaxWidth; 0 disables the floor.
   const effectiveMinWidth = Math.min(minWidth, effectiveMaxWidth)
 
@@ -173,27 +166,28 @@ export function computeMenuStyle(
   // over-wide child from painting outside the rounded box.
   const overflow = { overflowX: 'clip' as const }
 
-  // --- Reserve a lane for the vertical scrollbar ---
-  // The app's global scrollbar is 10px wide (web/css/scrollbar.css) and, on a
-  // desktop client, it is a CLASSIC bar: it takes its width out of the box and
-  // paints over the last pixels of the content — right-aligned numbers (the
-  // context-usage popup's values, 1,000,000 in the screenshot) end up with
-  // their last digits cut away.
+  // --- Scrollbar lane ---
+  // History: this used to reserve an unconditional `paddingRight: 10px`
+  // whenever the menu scrolls itself, to keep right-aligned numbers clear of a
+  // classic scrollbar. Two things made that a bug the user reported again
+  // ("hover highlight stops short of the border"):
+  //   - since Dec 1 the popup bar is the thin 4px one (--scrollbar-popup-width,
+  //     web/css/scrollbar.css), so the 10px lane was ~2.5x too wide;
+  //   - it was reserved even for short menus that can NEVER scroll — a dead
+  //     strip on every quick-send / copy / terminal quick-command menu.
+  // The replacement is the same mechanism the chat message column uses
+  // (ChatMessageList.syncScrollbarLane): do not guess the width in CSS at all —
+  // MEASURE it on the live element via `offsetWidth - clientWidth`, which
+  // equals exactly what a classic bar took out of the box (0 on every
+  // overlay-scrollbar platform, incl. headless Chromium — verified in a real
+  // browser: custom-width webkit bars never change clientWidth there). The
+  // measurement and the compensating padding live in PopupMenu.vue, which owns
+  // the DOM; this function only stops writing the dead padding so short menus
+  // paint edge to edge.
   //
-  // `scrollbar-gutter` cannot fix this reliably: it is a no-op where the bar
-  // overlays content (headless Chromium, macOS/iOS defaults) and, worse, its
-  // `stable` value reserves the lane even when nothing scrolls — a dead strip
-  // the user explicitly did not want. So the lane is reserved unconditionally
-  // as padding instead: predictable on every engine, and the cost is only that
-  // a short menu keeps a 10px gap on its right edge.
-  //
-  // It is applied ONLY when the menu scrolls itself (`scrollable`). With
-  // `scrollable: false` the root never scrolls (the slot pins a header/footer
-  // and scrolls a region of its own), so there is no bar here to dodge and an
-  // unconditional pad would just make every app-header dropdown 10px wider.
-  const lane: Record<string, string> = scrollable
-    ? { paddingRight: `${SCROLLBAR_LANE_PX}px` }
-    : {}
+  // `scrollbarLane` stays accepted (and defaults to following `scrollable`) so
+  // existing call sites keep working, but it now only gates the MEASURED
+  // compensation in the component, not a fixed pad here.
 
   if (goBelow) {
     // Menu appears BELOW the anchor
@@ -204,7 +198,6 @@ export function computeMenuStyle(
       top: `${top}px`,
       ...horizontal,
       ...overflow,
-      ...lane,
       maxWidth: `${effectiveMaxWidth}px`,
       maxHeight: `min(${maxHeight}px, ${availableBelow / (containingBlock?.scaleY || 1)}px)`,
     }
@@ -223,7 +216,6 @@ export function computeMenuStyle(
     bottom: `${bottom}px`,
     ...horizontal,
     ...overflow,
-    ...lane,
     maxWidth: `${effectiveMaxWidth}px`,
     maxHeight: `min(${maxHeight}px, ${availableAbove / (containingBlock?.scaleY || 1)}px)`,
   }

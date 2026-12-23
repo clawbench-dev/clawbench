@@ -16,11 +16,17 @@
       </div>
 
       <div v-else class="switch-backend-dialog__list settings-scroll-list">
+        <!-- One row per HARNESS instance, not per vendor: a vendor can have
+             several (the scanned default plus user-added ones with their own
+             command), and only the instance is a real switch target. -->
         <label
           v-for="b in backends"
           :key="b.id"
           class="switch-backend-dialog__row"
-          :class="{ 'switch-backend-dialog__row--current': b.id === currentBackend }"
+          :class="{
+            'switch-backend-dialog__row--current': b.id === currentHarnessId,
+            'switch-backend-dialog__row--missing': !b.detected,
+          }"
         >
           <input
             type="radio"
@@ -28,16 +34,18 @@
             name="switch-backend"
             :value="b.id"
             :checked="selected === b.id"
-            :disabled="b.id === currentBackend"
+            :disabled="b.id === currentHarnessId || !b.detected"
             @change="selected = b.id"
           />
-          <AgentIcon :backend="b.id" size="lg" />
+          <AgentIcon :backend="b.vendor" size="lg" />
           <span class="switch-backend-dialog__text">
             <span class="switch-backend-dialog__name">{{ b.name }}</span>
-            <span v-if="b.specialty" class="switch-backend-dialog__desc">{{ b.specialty }}</span>
           </span>
-          <span v-if="b.id === currentBackend" class="switch-backend-dialog__badge">
+          <span v-if="b.id === currentHarnessId" class="switch-backend-dialog__badge">
             {{ t('settings.items.agentSwitchBackendCurrent') }}
+          </span>
+          <span v-else-if="!b.detected" class="switch-backend-dialog__badge">
+            {{ t('settings.items.harnessNotDetected') }}
           </span>
         </label>
       </div>
@@ -63,56 +71,55 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
-import { useBackendCatalog } from '@/composables/useBackendCatalog'
-import { getBackendDisplayName } from '@/utils/backendNames'
+import { useHarnesses } from '@/composables/useHarnesses'
 import '@/assets/modal-footer-btn.css'
-
-/** The in-process backend. It has no CLI to install, so `/api/backends` (the
- *  installable catalogue) leaves it out; it is still a valid switch target,
- *  and every agent in this list is named after the AI it will run on. */
-const BUILTIN_BACKEND = 'builtin'
 
 const props = defineProps<{
   open: boolean
-  currentBackend: string
+  /** The agent's current harness id — that row is shown as "current". */
+  currentHarnessId: string
   errorMessage?: string
 }>()
 
 const emit = defineEmits<{
   close: []
-  confirmed: [payload: { backend: string }]
+  confirmed: [payload: { harnessId: string }]
 }>()
 
 const { t } = useI18n()
-const { backends: catalog, loading, load } = useBackendCatalog()
+const { harnesses, loadHarnesses } = useHarnesses()
 
 const selected = ref('')
 const error = ref('')
+const loading = ref(false)
 
-const backends = computed(() => {
-  const list = catalog.value.map(b => ({ id: b.id, name: b.name, specialty: b.specialty }))
-  // The built-in agent is the server process itself: no CLI, hence absent from
-  // the catalogue. Prepend it so an agent can be moved back onto it.
-  if (!list.some(b => b.id === BUILTIN_BACKEND)) {
-    list.unshift({
-      id: BUILTIN_BACKEND,
-      name: getBackendDisplayName(BUILTIN_BACKEND),
-      specialty: t('settings.items.agentBackendBuiltinSpecialty'),
-    })
-  }
-  return list
-})
+/** Every harness instance, in the server's own order. */
+const backends = computed(() =>
+  harnesses.value.map(h => ({
+    id: h.id,
+    vendor: h.vendor,
+    name: h.name,
+    // A harness whose CLI was not found cannot run anything: it is listed (so
+    // the user can see it exists) but cannot be picked.
+    detected: h.detected,
+  })),
+)
 
 const canSubmit = computed(() => {
-  if (!selected.value || selected.value === props.currentBackend) return false
+  if (!selected.value || selected.value === props.currentHarnessId) return false
   return true
 })
 
-watch(() => props.open, (open) => {
+watch(() => props.open, async (open) => {
   if (!open) return
   error.value = props.errorMessage ?? ''
   selected.value = ''
-  void load()
+  loading.value = true
+  try {
+    await loadHarnesses(true)
+  } finally {
+    loading.value = false
+  }
 }, { immediate: true })
 
 watch(() => props.errorMessage, (msg) => {
@@ -122,7 +129,7 @@ watch(() => props.errorMessage, (msg) => {
 function submit() {
   if (!canSubmit.value) return
   error.value = ''
-  emit('confirmed', { backend: selected.value })
+  emit('confirmed', { harnessId: selected.value })
 }
 
 function handleClose() {
@@ -176,6 +183,13 @@ function handleClose() {
 .switch-backend-dialog__row--current {
   opacity: 0.55;
   cursor: default;
+}
+
+/* A harness whose CLI was not found: visible (so the user knows it is there)
+   but not selectable. */
+.switch-backend-dialog__row--missing {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .switch-backend-dialog__text {

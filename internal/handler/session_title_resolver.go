@@ -24,7 +24,7 @@ package handler
 // module works for that backend — both the external session list display and
 // the acp-load import path pick it up automatically.
 //
-// 标准输入块——会话标题模块与任意智能体后端磁盘数据结构的解耦契约。
+// 标准输入块——会话标题模块与任意专家后端磁盘数据结构的解耦契约。
 // 标题模块本身（层级顺序、截断、机器标题抑制）与后端无关；所有后端相关的
 // 部分被收敛为本接口：实现四个方法、按后端名注册，整个模块即对该后端生效
 // ——外部会话列表展示与 acp-load 导入两条路径都会自动接入。

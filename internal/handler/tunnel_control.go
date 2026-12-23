@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/tunnel"
 )
 
@@ -72,7 +72,7 @@ type controlSession struct {
 	// identical.
 	binds  *tunnel.BindRegistry
 	claims *tunnel.ClaimRegistry
-	proxy  *service.ProxyRegistry
+	proxy  *portregistry.Registry
 
 	// claimTimeout is tunnelClaimTimeout captured at construction, for the same
 	// reason as binds/claims/proxy: park() reads it on the accept-loop
@@ -120,7 +120,7 @@ func newControlSession(binding tunnel.Binding, w io.Writer, rc *http.ResponseCon
 		binding:      binding,
 		binds:        tunnelBinds,
 		claims:       tunnelClaims,
-		proxy:        service.ProxyService,
+		proxy:        portregistry.ProxyService,
 		claimTimeout: tunnelClaimTimeout,
 		w:            w,
 		rc:           rc,
@@ -383,9 +383,9 @@ func tunnelGuard() tunnel.PortGuard {
 		MainPort: model.ServerPort,
 		SSHPort:  model.ServerPort + 1,
 	}
-	if service.ProxyService != nil {
-		g.IsAllowed = service.ProxyService.IsPortAllowed
-		g.IsReserved = service.ProxyService.IsPortReserved
+	if portregistry.ProxyService != nil {
+		g.IsAllowed = portregistry.ProxyService.IsPortAllowed
+		g.IsReserved = portregistry.ProxyService.IsPortReserved
 	}
 	return g
 }
@@ -429,7 +429,7 @@ func TunnelControl(w http.ResponseWriter, r *http.Request) {
 	// Nil guard, mirroring internal/handler/ssh_info.go:117. Without a
 	// registry there is no whitelist and no way to flag a port Active, so every
 	// bind must be refused rather than silently allowed.
-	if service.ProxyService == nil {
+	if portregistry.ProxyService == nil {
 		writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "PortForwardUnavailable")
 		return
 	}

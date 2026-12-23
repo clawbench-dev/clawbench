@@ -4,17 +4,17 @@
 
 A: 支持 Linux（x86_64 / ARM64）、macOS（Apple Silicon / Intel）和 Windows（x86_64）。后端使用 Go 编写，前端为标准 Web 应用，可跨平台运行。
 
-**Q: 支持哪些 AI 后端？**
+**Q: 支持哪些智能体运行框架 ？**
 
-A: 支持 ClawBench Agent（内置）、CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN（国内版）、DeepSeek Harness、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE 二十四种后端，外部后端统一走 ACP 协议。可在 Web UI 中实时切换，会话数据隔离。需确保对应 CLI 已安装并在 PATH 中可用；内置智能体零依赖，不需要安装任何 CLI。OpenClaw 走 ACP 桥接，需要先跑起它自己的 Gateway（`openclaw gateway start`），否则桥连不上会表现为「Agent 启动超时」。
+A: 支持 ClawBench Agent（内置）、CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN（国内版）、DeepSeek Harness 、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE 二十四种后端，外部后端统一走 ACP 协议。可在 Web UI 中实时切换，会话数据隔离。需确保对应 CLI 已安装并在 PATH 中可用；内置专家零依赖，不需要安装任何 CLI。OpenClaw 走 ACP 桥接，需要先跑起它自己的 Gateway（`openclaw gateway start`），否则桥连不上会表现为「Agent 启动超时」。
 
-**Q: 如何添加新的智能体？**
+**Q: 如何添加新的专家？**
 
-A: 从欢迎屏幕安装智能体，或在 Web UI 中创建新智能体，选择 LLM 提供商、输入 API Key、验证模型、命名智能体即可。智能体配置存储在数据库中。公共规则内嵌于 Go 二进制（`commonRulesTemplate`），会自动注入到所有智能体的系统提示词中。`{{AVAILABLE_AGENTS}}` 占位符会自动替换为可用智能体列表。`/cb-chatsearch`、`/cb-task`、`/cb-usage`、`/cb-agent`、`/cb-mcp`、`/cb-user-guide` 命令按需注入。
+A: 从欢迎屏幕安装专家，或在 Web UI 中创建新专家，选择 LLM 提供商、输入 API Key、验证模型、命名专家即可。专家配置存储在数据库中。公共规则内嵌于 Go 二进制（`commonRulesTemplate`），会自动注入到所有专家的系统提示词中。`{{AVAILABLE_AGENTS}}` 占位符会自动替换为可用专家列表。原来那些 `/cb-*` 内置命令已改成内置 MCP 工具（由 AI 按需调用），用户手册作为出厂自带技能随程序发布。
 
 **Q: 是否需要配置 API Key？**
 
-A: 不需要。ClawBench 通过调用本地已装好的后端（内置的 ClawBench Agent、CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN（国内版）、DeepSeek Harness、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE 共 24 种）实现 AI 功能，凭据由这些工具自己管理；ClawBench 只在「创建智能体」时让你填 LLM 提供商的 API Key（用于标题生成、摘要等旁路能力）。个别后端需要额外前置条件——例如 OpenClaw 走 ACP 桥接，要先跑起它自己的 Gateway（`openclaw gateway start`），否则表现为「Agent 启动超时」。
+A: 不需要。ClawBench 通过调用本地已装好的后端（内置的 ClawBench Agent、CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN（国内版）、DeepSeek Harness 、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE 共 24 种）实现 AI 功能，凭据由这些工具自己管理；ClawBench 只在「创建专家」时让你填 LLM 提供商的 API Key（用于标题生成、摘要等旁路能力）。个别后端需要额外前置条件——例如 OpenClaw 走 ACP 桥接，要先跑起它自己的 Gateway（`openclaw gateway start`），否则表现为「Agent 启动超时」。
 
 **Q: TTS 语音合成可以使用本地模型吗？**
 
@@ -47,19 +47,19 @@ A: 数据存储在用户家目录下的 `~/.clawbench/` 中（Windows 为 `%USER
 
 **Q: 如何备份数据？**
 
-A: 备份 `~/.clawbench/ClawBench.db` 数据库文件即可（会话、消息、智能体、任务、分享记录都在里面）。同一目录下的 `config/`（含 `config.yaml` 与自动生成的 `auto-password`）建议一并备份，否则换机后要重新配置；项目目录里的上传文件与项目本身不在数据目录内，需要单独备份。
+A: 备份 `~/.clawbench/ClawBench.db` 数据库文件即可（会话、消息、专家、任务、分享记录都在里面）。同一目录下的 `config/`（含 `config.yaml` 与自动生成的 `auto-password`）建议一并备份，否则换机后要重新配置；项目目录里的上传文件与项目本身不在数据目录内，需要单独备份。
 
-**Q: 如何管理智能体？**
+**Q: 如何管理专家？**
 
-A: 所有智能体存储在数据库中（`agents` 表），通过欢迎面板安装或首次启动时自动发现。设置 → 智能体可进入详情页配置默认模型与头像，也可**复制**、**禁用/启用**、**删除**。
+A: 所有专家存储在数据库中（`agents` 表），通过欢迎面板安装或首次启动时自动发现。设置 → 专家可进入详情页配置默认模型与头像，也可**复制**、**禁用/启用**、**删除**。
 
-**Q: 为什么删不掉某个智能体？**
+**Q: 为什么删不掉某个专家？**
 
-A: 只要该智能体还有**会话、定时任务或仍在群里的成员关系**，删除就会被拒绝并提示剩余数量——这是为了避免留下悬空的 `agent_id`。请先清理这些内容。注意会话「**归档**」不算清理（归档是软删除、行仍在），需要在归档确认框里点「**移除**」（或会话列表长按菜单的移除项）彻底删除该行。若只是暂时不想用它，可以改用**禁用**：禁用后它从所有新建入口消失，但已有会话与任务仍可继续使用。群聊里的**禁用**也不释放成员关系（禁用只是不安排它发言）。
+A: 只要该专家还有**会话、定时任务或仍在群里的成员关系**，删除就会被拒绝并提示剩余数量——这是为了避免留下悬空的 `agent_id`。请先清理这些内容。注意会话「**归档**」不算清理（归档是软删除、行仍在），需要在归档确认框里点「**移除**」（或会话列表长按菜单的移除项）彻底删除该行。若只是暂时不想用它，可以改用**禁用**：禁用后它从所有新建入口消失，但已有会话与任务仍可继续使用。群聊里的**禁用**也不释放成员关系（禁用只是不安排它发言）。
 
 **Q: 如何让某个技能只对某个项目可见？**
 
-A: 两种办法。**放文件**：把技能放进**项目根目录**下的 `.agents/skills/`（即 `<项目路径>/.agents/skills/<技能名>/SKILL.md`）。**用设置**：在 设置 → 技能 里加一个目录或 Git 仓库，打开那一行的「**仅本项目**」开关（需要先在左上角选中那个项目），之后随时可以把开关关掉让它对所有项目可见。两种来源都只对该项目下的会话可见；**默认不自动注入**（在「设置 → 智能体 → 技能」里勾选；选中项目后，当前项目的技能会出现在那张卡片里），优先级排在「用户目录」之后。跨工具共享的 `.agents/skills`（装在用户主目录下）仍对所有项目可见。
+A: 两种办法。**放文件**：把技能放进**项目根目录**下的 `.agents/skills/`（即 `<项目路径>/.agents/skills/<技能名>/SKILL.md`）。**用设置**：在 设置 → 技能 里加一个目录或 Git 仓库，打开那一行的「**仅本项目**」开关（需要先在左上角选中那个项目），之后随时可以把开关关掉让它对所有项目可见。两种来源都只对该项目下的会话可见；**默认不自动注入**（在「设置 → 专家 → 技能」里勾选；选中项目后，当前项目的技能会出现在那张卡片里），优先级排在「用户目录」之后。跨工具共享的 `.agents/skills`（装在用户主目录下）仍对所有项目可见。
 
 **Q: 全局技能目录填 `skills` 为什么被拒？**
 
@@ -182,4 +182,4 @@ A: 默认是点对点直连，**只在同一局域网内可用**（没有 TURN�
 
 **Q: 模型提供商和「身份与偏好」是什么？**
 
-A: 模型提供商把自建 / 第三方端点登记成一条可复用的「端点 + 凭据」，智能体与摘要模型直接引用，密钥只写不回显；「身份与偏好」里的称谓与身份偏好会注入每个智能体的系统提示（改完下一轮生效），称谓同时是会议里的显示名。
+A: 模型提供商把自建 / 第三方端点登记成一条可复用的「端点 + 凭据」，专家与通用辅助模型直接引用，密钥只写不回显；「身份与偏好」里的称谓与身份偏好会注入每个专家的系统提示（改完下一轮生效），称谓同时是会议里的显示名。

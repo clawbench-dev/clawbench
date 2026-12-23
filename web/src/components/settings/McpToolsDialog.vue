@@ -71,8 +71,8 @@
               />
               <span class="mcp-tools__label">{{ tool.label }}</span>
               <code class="mcp-tools__code">{{ tool.name }}</code>
-              <span v-if="tool.dangerous" class="mcp-tools__danger">
-                {{ t('settings.items.mcpToolDanger') }}
+              <span v-if="tool.needsConfirm" class="mcp-tools__danger">
+                {{ t('settings.items.mcpToolNeedsConfirm') }}
               </span>
             </label>
           </div>
@@ -123,10 +123,13 @@ const { tools, loading, loadError, load, save: saveTools } = useMcpTools()
 /**
  * 分组展示顺序：与后端的 Groups() 一致，其他兜底组放最后。
  *
- * `browser` 必须在里面——不在的话浏览器工具会全被算进「其他」（这里查的是
- * 这张表，不是后端给的分组名），看起来就是「浏览器工具没有独立分组」。
+ * 这张表是手写的，后端 `Groups()` 里出现而这里没有的组会整组落进「其他」——
+ * 所以 `McpToolsDialog.test.ts` 有一条测试逐个比对两边（顺序也要一致）。
  */
-const GROUP_ORDER: McpToolGroup[] = ['search', 'task', 'agent', 'config', 'browser', 'other']
+const GROUP_ORDER: McpToolGroup[] = [
+    'history', 'kb', 'usage', 'task', 'workflow', 'agent', 'skill', 'memory', 'mcp',
+    'profile', 'secret', 'device', 'proxy', 'browser', 'other',
+]
 
 /** 本地草稿：工具名 → 是否勾选。保存前只改这里，不动服务端。 */
 const draft = reactive<Record<string, boolean>>({})
@@ -189,7 +192,7 @@ function selectNone() {
 
 /** 只选只读：只看 readOnly，危险工具一律不选。 */
 function selectReadOnly() {
-    for (const tool of tools.value) draft[tool.name] = tool.readOnly && !tool.dangerous
+    for (const tool of tools.value) draft[tool.name] = tool.readOnly && !tool.needsConfirm
 }
 
 async function save() {

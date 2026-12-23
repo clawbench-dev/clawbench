@@ -1,24 +1,33 @@
 import { test, expect } from '../fixtures'
 import { ChatPage } from '../pages/chat.page'
+import { ConfirmCardPage } from '../pages/confirm-card.page'
 import { restoreNonBlockingMode } from '../helpers/agent-mode'
 import { setGroupMaxSpeeches, restoreGroupMaxSpeeches } from '../helpers/group-config'
 
 /**
  * E2E for the group-chat permission approval path.
  *
- * Regression target: a group member's manual approval was silently lost. The
+ * Regression target #1: a group member's manual approval was silently lost. The
  * frontend only knows the GROUP session id (the timeline it is subscribed to
  * and the id it echoes back), but every member runs on its own ACP connection
  * keyed by the MEMBER ROW id. RespondPermission looked the connection up by the
  * group id, found none, and returned 404 — the member's turn stayed blocked on
  * its pending permission until the stall watchdog killed the connection.
  *
+ * Regression target #2: the same split after the permission request became a
+ * confirm card. The card is registered in `internal/cardreq` against
+ * `resolveTimelineSession(memberRow)` — the GROUP timeline
+ * (`internal/ai/acp_client.go` → RequestPermission) — so the dialog pops in the
+ * group's own chat panel and the answer is posted with the GROUP session id.
+ * The assertions below pin exactly that: the dialog is visible on the group
+ * timeline and the answer's sessionId IS the group id.
+ *
  * Setup: acp-mock requests permission only outside bypass mode, so the MEMBER
  * is put into Code mode (persisted on the member row's context_state and
  * applied when its turn builds its ChatRequest) while the host stays in bypass.
- * The load-bearing assertion is not just that the respond call returns 200, but
- * that the member's turn RESUMES and emits its reply text — which the mock
- * sends only AFTER the permission is resolved. Without the fix the member never
+ * The load-bearing assertion is not just that the answer returns 200, but that
+ * the member's turn RESUMES and emits its reply text — which the mock sends
+ * only AFTER the permission is resolved. Without the fix the member never
  * produces that text.
  *
  * The host and member use DIFFERENT agent ids (acp-mock / acp-mock-b): a group
@@ -85,8 +94,8 @@ test.describe.serial('group chat permission approval', () => {
     expect(setup.patchStatus).toBe(200)
 
     // Open the group from the session list and send, so the group turn runs
-    // through the real UI path (the permission card must render on the GROUP
-    // timeline, not on a hidden member session).
+    // through the real UI path (the confirm dialog must pop in the GROUP chat
+    // panel, not in a hidden member session).
     const chat = new ChatPage(page)
     await chat.openSessionList()
     const sessionDrawer = page.locator('.bs-panel.session-drawer-sheet')
@@ -98,20 +107,23 @@ test.describe.serial('group chat permission approval', () => {
 
     await chat.sendMessage('请开始讨论')
 
-    // The member blocks on a permission request; the card renders in the group
-    // timeline.
-    const permissionView = page.locator('.permission-approval-view').first()
-    await expect(permissionView).toBeVisible({ timeout: 30000 })
+    // The member blocks on a permission request. The request is a confirm card
+    // registered against the GROUP timeline, so the dialog pops in the group's
+    // own chat panel — never on the hidden member row.
+    const confirm = new ConfirmCardPage(page)
+    await confirm.waitForCard(30000)
 
-    // Approve. The response MUST be 200: before the fix the backend looked the
-    // connection up by the GROUP id, found none, and returned 404.
-    const respondResponse = page.waitForResponse(
-      (r) => r.url().includes('/api/ai/permission/respond') && r.request().method() === 'POST',
-    )
-    await page.locator('.permission-btn-allow').first().click()
-    expect((await respondResponse).status()).toBe(200)
+    // Approve. The answer MUST be 200 and MUST carry the GROUP session id: it
+    // is what the card was registered against, and the member's parked turn is
+    // only woken by a settlement of that very card.
+    const answer = await confirm.choose('Allow Once')
+    expect(answer.status).toBe(200)
+    expect(answer.body.sessionId).toBe(setup.groupId)
+    expect(answer.body.answers).toEqual([{ id: 'decision', selected: ['allow_once'] }])
 
-    await expect(permissionView).toHaveClass(/permission-responded/, { timeout: 10000 })
+    // Settled: the dialog is closed on the group panel and no chip is left.
+    await expect(confirm.card).toBeHidden({ timeout: 10000 })
+    await expect(confirm.chip).toHaveCount(0)
 
     // The member's turn RESUMES and emits the mock's reply text. The host's own
     // reply is a routing tag (no such text), so the first assistant bubble

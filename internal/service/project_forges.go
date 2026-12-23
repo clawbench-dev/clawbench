@@ -10,6 +10,7 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/forge"
+	"clawbench/internal/livenotes"
 )
 
 // ProjectForgesDDL creates the project_forges table and its indexes.
@@ -108,7 +109,7 @@ func UpsertProjectForge(pf ProjectForge) error {
 	}
 	source := pf.Source
 	if source == "" {
-		source = LiveNoteShotReasonManual
+		source = livenotes.LiveNoteShotReasonManual
 	}
 	_, err := store.WriteExec(
 		`INSERT INTO project_forges (project_id, platform, host, scheme, owner, repo, source)

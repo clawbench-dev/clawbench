@@ -16,6 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // getFreePort returns a free TCP port on localhost.
@@ -363,6 +364,9 @@ func setupTestDB(t *testing.T) *sql.DB {
 			protocol TEXT NOT NULL DEFAULT 'http',
 			direction TEXT NOT NULL DEFAULT 'forward',
 			enabled INTEGER NOT NULL DEFAULT 1,
+			target_kind TEXT NOT NULL DEFAULT 'local',
+			device_id TEXT NOT NULL DEFAULT '',
+			serial_spec TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
@@ -573,17 +577,25 @@ func TestProxyRegistry_PortPersistence_SkipsOutOfAllowedRange(t *testing.T) {
 	cleanup := store.SetDBForTest(testDB, testDB)
 	defer cleanup()
 
-	// Insert a port directly into DB that is outside the default allowed range (1024-65535)
-	_, err := testDB.Exec("INSERT INTO forwarded_ports (local_port, port, host, name, protocol) VALUES (80, 80, '', 'system', 'http')")
+	// A reverse row whose SERVER-side bind port (local_port) is outside the
+	// default allowed range (1024-65535) must be skipped.
+	_, err := testDB.Exec("INSERT INTO forwarded_ports (local_port, port, host, name, protocol, direction) VALUES (80, 80, '', 'system', 'http', 'reverse')")
 	assert.NoError(t, err)
 
-	// Create registry — port 80 should be skipped by default (ISS-186)
+	// A forward row with the same out-of-range TARGET port is fine: the server
+	// never listens on a target port, so allowed_ports does not apply to it.
+	_, err = testDB.Exec("INSERT INTO forwarded_ports (local_port, port, host, name, protocol, direction) VALUES (9922, 80, '', 'forward-target-80', 'http', 'forward')")
+	assert.NoError(t, err)
+
 	r := NewProxyRegistry(0)
 	defer r.Stop()
 
-	assert.False(t, isPortRegistered(r, 80))
+	assert.Nil(t, findPort(r, 80), "reverse mapping on a disallowed server port must be skipped")
 	ports := r.ListPorts()
-	assert.Empty(t, ports)
+	assert.Len(t, ports, 1)
+	assert.Equal(t, 80, ports[0].Port, "a forward mapping's target port is not bounded by allowed_ports")
+	assert.Equal(t, 9922, ports[0].LocalPort)
+	assert.Equal(t, model.DirectionForward, ports[0].Direction)
 }
 
 func TestProxyRegistry_PortPersistence_NoDB(t *testing.T) {
@@ -863,16 +875,24 @@ func TestProxyRegistry_UpdatePort_InvalidPort(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestProxyRegistry_UpdatePort_PortNotAllowed(t *testing.T) {
+// allowed_ports only bounds ports the SERVER listens on. A forward mapping's
+// target port is dialed, never listened on, so updating it outside the
+// whitelist must succeed.
+func TestProxyRegistry_UpdatePort_TargetOutsideAllowedRange(t *testing.T) {
 	r := newTestRegistry(t)
 	defer r.Stop()
 
 	r.SetAllowedPorts("8000-9000")
-	r.RegisterPort(8080, "", "api", "http", "")
+	_, err := r.RegisterPort(8080, "", "api", "http", "")
+	assert.NoError(t, err)
 
-	err := r.UpdatePort(8080, 80, "", "test", "http", "")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "not in the allowed range")
+	err = r.UpdatePort(8080, 80, "", "web", "http", "")
+	assert.NoError(t, err)
+
+	ports := r.ListPorts()
+	assert.Len(t, ports, 1)
+	assert.Equal(t, 80, ports[0].Port)
+	assert.Equal(t, 80, ports[0].LocalPort)
 }
 
 func TestProxyRegistry_UpdatePort_ProtocolDefault(t *testing.T) {
@@ -988,24 +1008,47 @@ func TestProxyRegistry_DefaultAllowsNonPrivilegedPorts(t *testing.T) {
 	assert.False(t, r.IsPortAllowed(1), "port 1 should NOT be allowed by default")
 }
 
-func TestProxyRegistry_RegisterPort_PrivilegedPort(t *testing.T) {
+// allowed_ports only bounds ports the server listens on (the bind port of a
+// reverse mapping). Target ports — forward or bridge — are dialed, not
+// listened on, so privileged/well-known targets such as 22/80/443 register
+// fine under the default whitelist.
+func TestProxyRegistry_RegisterPort_TargetPortOutsideAllowedRange(t *testing.T) {
 	r := newTestRegistry(t)
 	defer r.Stop()
 
-	// Port 80 should be blocked by default (ISS-186 — default is now 1024-65535)
-	_, err := r.RegisterPort(80, "", "http-server", "http", "")
-	assert.Error(t, err, "port 80 should be blocked by default")
-	assert.Contains(t, err.Error(), "not in the allowed range")
+	for _, port := range []int{22, 80, 443} {
+		_, err := r.RegisterPort(port, "", fmt.Sprintf("target-%d", port), "http", "")
+		assert.NoError(t, err, "target port %d must be registerable", port)
+		assert.False(t, r.IsPortAllowed(port), "port %d is still outside the server-side whitelist", port)
+	}
+
+	ports := r.ListPorts()
+	assert.Len(t, ports, 3)
+	for _, p := range ports {
+		assert.GreaterOrEqual(t, p.LocalPort, 1024, "privileged targets remap the forward listen port")
+	}
 }
 
-func TestProxyRegistry_RegisterPort_Port443(t *testing.T) {
+// ...and the whitelist still bounds the server-side port a reverse mapping binds.
+func TestProxyRegistry_RegisterReverse_ServerPortBoundedByAllowedPorts(t *testing.T) {
 	r := newTestRegistry(t)
 	defer r.Stop()
 
-	// Port 443 should be blocked by default (ISS-186 — default is now 1024-65535)
-	_, err := r.RegisterPort(443, "", "https-server", "https", "")
-	assert.Error(t, err, "port 443 should be blocked by default")
-	assert.Contains(t, err.Error(), "not in the allowed range")
+	// Whitelist a narrow range that neither contains the preferred port nor
+	// anything above it: allocation must fail rather than bind out of range.
+	clientPort := getFreePort(t)
+	r.SetAllowedPorts("1024-1024")
+	_, err := r.RegisterPort(clientPort, "", "local", "http", model.DirectionReverse)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "allowed")
+
+	// With the range covering the preferred port the same registration works
+	// and the server-side bind port lands inside the whitelist.
+	r.SetAllowedPorts(fmt.Sprintf("%d-%d", clientPort, clientPort+20))
+	localPort, err := r.RegisterPort(clientPort, "", "local", "http", model.DirectionReverse)
+	assert.NoError(t, err)
+	assert.GreaterOrEqual(t, localPort, clientPort)
+	assert.LessOrEqual(t, localPort, clientPort+20)
 }
 
 // ---------- RegisterPort returns localPort ----------
@@ -1905,4 +1948,412 @@ func TestCheckPortActive_DefaultDialerReachesRealListener(t *testing.T) {
 	// A port with nothing bound must report inactive rather than hang.
 	freePort := getFreePort(t)
 	assert.False(t, checkPortActive(freePort, ""), "a closed loopback port must be reported inactive")
+}
+
+// ---------- MappingInput: bridge / serial / protocol rules ----------
+
+func TestProxyRegistry_RegisterMapping_Protocols(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	// ssh and https survive normalization; unknown protocols still clamp to http.
+	sshPort := getFreePort(t)
+	_, err := r.RegisterMapping(MappingInput{Port: sshPort, Host: "", Name: "ssh-target", Protocol: "ssh"})
+	assert.NoError(t, err)
+	assert.Equal(t, "ssh", getPortProtocol(r, sshPort), "ssh must not be clamped to http")
+
+	httpsPort := getFreePort(t)
+	_, err = r.RegisterMapping(MappingInput{Port: httpsPort, Host: "", Name: "secure", Protocol: "https"})
+	assert.NoError(t, err)
+	assert.Equal(t, "https", getPortProtocol(r, httpsPort))
+
+	unknownPort := getFreePort(t)
+	_, err = r.RegisterMapping(MappingInput{Port: unknownPort, Host: "", Name: "weird", Protocol: "gopher"})
+	assert.NoError(t, err)
+	assert.Equal(t, "http", getPortProtocol(r, unknownPort), "unknown protocol clamps to http")
+}
+
+func TestProxyRegistry_RegisterMapping_BridgeRules(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	port := getFreePort(t)
+
+	// A bridge target is always reverse.
+	_, err := r.RegisterMapping(MappingInput{
+		Port: port, Host: "192.168.1.20", Name: "bridge-forward",
+		Protocol: "http", Direction: model.DirectionForward,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+	})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "reverse")
+
+	// ...and needs a device id.
+	_, err = r.RegisterMapping(MappingInput{
+		Port: port, Host: "192.168.1.20", Name: "bridge-nodevice",
+		Protocol: "http", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge,
+	})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "device id")
+
+	// Valid bridge mapping: reverse + device id.
+	localPort, err := r.RegisterMapping(MappingInput{
+		Port: port, Host: "192.168.1.20", Name: "bridge-ok",
+		Protocol: "http", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+	})
+	assert.NoError(t, err)
+
+	p := findPort(r, localPort)
+	assert.NotNil(t, p)
+	assert.Equal(t, model.TargetKindBridge, p.TargetKind)
+	assert.Equal(t, "dev-1", p.DeviceID)
+	assert.True(t, p.IsBridge())
+	assert.True(t, p.IsReverse())
+	assert.True(t, p.Active, "a bridge mapping is live as soon as the registry binds its loopback port")
+	assert.False(t, r.HasReverseProxy(localPort), "a bridge mapping must not start a reverse proxy")
+}
+
+func TestProxyRegistry_RegisterMapping_BridgeTargetPortNotWhitelisted(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	// Whitelist only a narrow server-side range around a free port; the bridge
+	// TARGET port (22) is outside it and must still register.
+	base := getFreePort(t)
+	r.SetAllowedPorts(fmt.Sprintf("%d-%d", base, base+20))
+
+	localPort, err := r.RegisterMapping(MappingInput{
+		Port: 22, Host: "192.168.1.30", Name: "bridge-ssh",
+		Protocol: "ssh", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-2",
+	})
+	assert.NoError(t, err, "allowed_ports must not bound a bridge target port")
+
+	p := findPort(r, localPort)
+	assert.NotNil(t, p)
+	assert.Equal(t, 22, p.Port)
+	assert.Equal(t, "ssh", p.Protocol)
+	assert.GreaterOrEqual(t, localPort, base)
+	assert.LessOrEqual(t, localPort, base+20, "the server-side bind port must land inside the whitelist")
+}
+
+func TestProxyRegistry_RegisterMapping_SerialRules(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	// serial without a spec is rejected.
+	_, err := r.RegisterMapping(MappingInput{
+		Port: 0, Name: "uart", Protocol: "serial", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+	})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "serial spec")
+
+	// An invalid spec (neither port nor usb, bad baud) is rejected.
+	_, err = r.RegisterMapping(MappingInput{
+		Port: 0, Name: "uart", Protocol: "serial", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+		Serial: &model.SerialSpec{Baud: 3},
+	})
+	assert.ErrorIs(t, err, model.ErrInvalidSerial)
+
+	// serial must be a bridge reverse mapping.
+	_, err = r.RegisterMapping(MappingInput{
+		Port: 0, Name: "uart", Protocol: "serial", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindLocal,
+		Serial:     &model.SerialSpec{Port: "/dev/ttyUSB0"},
+	})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "bridge")
+
+	// Valid serial mapping: Port 0 and an empty host are allowed.
+	localPort, err := r.RegisterMapping(MappingInput{
+		Port: 0, Host: "ignored", Name: "uart0", Protocol: "serial", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+		Serial: &model.SerialSpec{Port: "/dev/ttyUSB0"},
+	})
+	assert.NoError(t, err)
+
+	p := findPort(r, localPort)
+	assert.NotNil(t, p)
+	assert.Equal(t, "serial", p.Protocol)
+	assert.Equal(t, 0, p.Port, "a serial target has no TCP port")
+	assert.Equal(t, "", p.Host, "a serial target has no TCP host")
+	require.NotNil(t, p.Serial, "serial spec must be persisted on the entry")
+	assert.Equal(t, "/dev/ttyUSB0", p.Serial.Port)
+	assert.Equal(t, model.DefaultSerialBaud, p.Serial.Baud, "serial defaults are applied on registration")
+	assert.True(t, p.Active, "the server binds the loopback port of a serial bridge mapping itself")
+	assert.False(t, r.HasReverseProxy(localPort))
+
+	// A serial spec on a non-serial mapping is rejected.
+	_, err = r.RegisterMapping(MappingInput{
+		Port: getFreePort(t), Name: "http-with-serial", Protocol: "http",
+		Serial: &model.SerialSpec{Port: "/dev/ttyUSB0"},
+	})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "serial spec")
+}
+
+func TestProxyRegistry_RegisterMapping_DedupeIncludesDeviceID(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	port := getFreePort(t)
+	first, err := r.RegisterMapping(MappingInput{
+		Port: port, Host: "192.168.1.40", Name: "a", Protocol: "http",
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: "dev-a",
+	})
+	assert.NoError(t, err)
+
+	// Same host:port behind a DIFFERENT bridge is a different target.
+	second, err := r.RegisterMapping(MappingInput{
+		Port: port, Host: "192.168.1.40", Name: "b", Protocol: "http",
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: "dev-b",
+	})
+	assert.NoError(t, err)
+	assert.NotEqual(t, first, second, "same host:port on two bridges must be two mappings")
+	assert.Len(t, r.ListPorts(), 2)
+
+	// Same bridge + same target is idempotent.
+	again, err := r.RegisterMapping(MappingInput{
+		Port: port, Host: "192.168.1.40", Name: "renamed", Protocol: "https",
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: "dev-a",
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, first, again, "the same bridge target must be idempotent")
+	p := findPort(r, first)
+	assert.Equal(t, "a", p.Name, "idempotent hit must not overwrite the existing name")
+	assert.Equal(t, "http", p.Protocol)
+}
+
+func TestProxyRegistry_RegisterMapping_SerialDedupeKey(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	mk := func(device, path string) (int, error) {
+		return r.RegisterMapping(MappingInput{
+			Name: "uart", Protocol: "serial", Direction: model.DirectionReverse,
+			TargetKind: model.TargetKindBridge, DeviceID: device,
+			Serial: &model.SerialSpec{Port: path},
+		})
+	}
+
+	a1, err := mk("dev-1", "/dev/ttyUSB0")
+	assert.NoError(t, err)
+	a2, err := mk("dev-1", "/dev/ttyUSB0")
+	assert.NoError(t, err)
+	assert.Equal(t, a1, a2, "same device + same serial port is idempotent")
+
+	b, err := mk("dev-1", "/dev/ttyUSB1")
+	assert.NoError(t, err)
+	assert.NotEqual(t, a1, b, "a different serial port on the same bridge is a new mapping")
+
+	c, err := mk("dev-2", "/dev/ttyUSB0")
+	assert.NoError(t, err)
+	assert.NotEqual(t, a1, c, "the same serial port on a different bridge is a new mapping")
+	assert.Len(t, r.ListPorts(), 3)
+}
+
+func TestProxyRegistry_UpdateMapping_BridgeToSerial(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	port := getFreePort(t)
+	localPort, err := r.RegisterMapping(MappingInput{
+		Port: port, Host: "192.168.1.50", Name: "target", Protocol: "http",
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+	})
+	assert.NoError(t, err)
+
+	// Re-pointing the mapping at a serial port keeps the server-side bind port.
+	err = r.UpdateMapping(localPort, MappingInput{
+		Name: "uart", Protocol: "serial", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+		Serial: &model.SerialSpec{Port: "/dev/ttyUSB0", Baud: 9600},
+	})
+	assert.NoError(t, err)
+
+	p := findPort(r, localPort)
+	assert.NotNil(t, p)
+	assert.Equal(t, "serial", p.Protocol)
+	assert.Equal(t, 0, p.Port)
+	assert.Equal(t, "", p.Host)
+	assert.Equal(t, model.TargetKindBridge, p.TargetKind)
+	assert.Equal(t, "dev-1", p.DeviceID)
+	require.NotNil(t, p.Serial)
+	assert.Equal(t, "/dev/ttyUSB0", p.Serial.Port)
+	assert.Equal(t, 9600, p.Serial.Baud)
+
+	// An invalid update is rejected without touching the entry.
+	err = r.UpdateMapping(localPort, MappingInput{
+		Name: "uart", Protocol: "serial", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+		Serial: &model.SerialSpec{},
+	})
+	assert.ErrorIs(t, err, model.ErrInvalidSerial)
+	assert.Equal(t, "serial", findPort(r, localPort).Protocol)
+}
+
+func TestProxyRegistry_MappingPersistence_RoundTrip(t *testing.T) {
+	testDB := setupTestDB(t)
+	cleanup := store.SetDBForTest(testDB, testDB)
+	defer cleanup()
+
+	r1 := NewProxyRegistry(0)
+	bridgePort := getFreePort(t)
+	bridgeLocal, err := r1.RegisterMapping(MappingInput{
+		Port: bridgePort, Host: "192.168.1.60", Name: "bridge-ssh", Protocol: "ssh",
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindBridge, DeviceID: "dev-9",
+	})
+	assert.NoError(t, err)
+
+	serialLocal, err := r1.RegisterMapping(MappingInput{
+		Name: "uart0", Protocol: "serial", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-9",
+		Serial: &model.SerialSpec{Port: "/dev/ttyACM0", Baud: 9600, DataBits: 7, Parity: "even", StopBits: 2, Flow: "rtscts"},
+	})
+	assert.NoError(t, err)
+	r1.Stop()
+
+	// The new columns must be written.
+	var targetKind, deviceID, serialSpec string
+	assert.NoError(t, testDB.QueryRow(
+		"SELECT target_kind, device_id, serial_spec FROM forwarded_ports WHERE local_port = ?", bridgeLocal,
+	).Scan(&targetKind, &deviceID, &serialSpec))
+	assert.Equal(t, model.TargetKindBridge, targetKind)
+	assert.Equal(t, "dev-9", deviceID)
+	assert.Equal(t, "", serialSpec, "a non-serial mapping stores an empty serial_spec")
+
+	var serialRaw string
+	assert.NoError(t, testDB.QueryRow(
+		"SELECT serial_spec FROM forwarded_ports WHERE local_port = ?", serialLocal,
+	).Scan(&serialRaw))
+	assert.Contains(t, serialRaw, "/dev/ttyACM0")
+
+	// A fresh registry restores both mappings with their new fields.
+	r2 := NewProxyRegistry(0)
+	defer r2.Stop()
+
+	bp := findPort(r2, bridgeLocal)
+	assert.NotNil(t, bp, "bridge mapping must survive a restart")
+	assert.Equal(t, model.TargetKindBridge, bp.TargetKind)
+	assert.Equal(t, "dev-9", bp.DeviceID)
+	assert.Equal(t, "ssh", bp.Protocol)
+	assert.Equal(t, bridgePort, bp.Port)
+	assert.Equal(t, "192.168.1.60", bp.Host)
+	assert.Nil(t, bp.Serial)
+	assert.False(t, r2.HasReverseProxy(bridgeLocal), "a restored bridge mapping must not start a reverse proxy")
+
+	sp := findPort(r2, serialLocal)
+	assert.NotNil(t, sp, "serial mapping must survive a restart")
+	assert.Equal(t, "serial", sp.Protocol)
+	assert.Equal(t, model.TargetKindBridge, sp.TargetKind)
+	assert.Equal(t, "dev-9", sp.DeviceID)
+	require.NotNil(t, sp.Serial, "serial spec must be decoded from serial_spec")
+	assert.Equal(t, "/dev/ttyACM0", sp.Serial.Port)
+	assert.Equal(t, 9600, sp.Serial.Baud)
+	assert.Equal(t, 7, sp.Serial.DataBits)
+	assert.Equal(t, "even", sp.Serial.Parity)
+	assert.Equal(t, 2, sp.Serial.StopBits)
+	assert.Equal(t, "rtscts", sp.Serial.Flow)
+	assert.True(t, sp.Active, "a restored bridge mapping listens again")
+	assert.True(t, bp.Active, "a restored bridge mapping listens again")
+	assert.False(t, r2.HasReverseProxy(serialLocal))
+}
+
+func TestProxyRegistry_SetPortEnabled_PreservesBridgeColumns(t *testing.T) {
+	testDB := setupTestDB(t)
+	cleanup := store.SetDBForTest(testDB, testDB)
+	defer cleanup()
+
+	r := NewProxyRegistry(0)
+	defer r.Stop()
+
+	localPort, err := r.RegisterMapping(MappingInput{
+		Name: "uart0", Protocol: "serial", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-3",
+		Serial: &model.SerialSpec{Port: "/dev/ttyUSB1"},
+	})
+	assert.NoError(t, err)
+
+	assert.NoError(t, r.SetPortEnabled(localPort, false))
+	assert.NoError(t, r.SetPortEnabled(localPort, true))
+
+	var targetKind, deviceID, serialSpec string
+	assert.NoError(t, testDB.QueryRow(
+		"SELECT target_kind, device_id, serial_spec FROM forwarded_ports WHERE local_port = ?", localPort,
+	).Scan(&targetKind, &deviceID, &serialSpec))
+	assert.Equal(t, model.TargetKindBridge, targetKind)
+	assert.Equal(t, "dev-3", deviceID)
+	assert.Contains(t, serialSpec, "/dev/ttyUSB1")
+}
+
+func TestProxyRegistry_SetAllowedPorts_OnlyPrunesReverse(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	// A forward mapping whose target is outside the whitelist survives.
+	forwardTarget := getFreePort(t)
+	forwardLocal, err := r.RegisterPort(forwardTarget, "", "forward", "http", model.DirectionForward)
+	assert.NoError(t, err)
+
+	// A reverse mapping's server-side port is bounded by the whitelist.
+	reverseLocal, err := r.RegisterPort(getFreePort(t), "", "reverse", "http", model.DirectionReverse)
+	assert.NoError(t, err)
+
+	r.SetAllowedPorts(fmt.Sprintf("%d-%d", forwardLocal, forwardLocal))
+
+	assert.NotNil(t, findPort(r, forwardLocal), "a forward mapping must survive whitelist changes")
+	assert.Nil(t, findPort(r, reverseLocal), "a reverse mapping outside the whitelist must be dropped")
+}
+
+func TestProxyRegistry_BridgeAndSerial_SkipHealthCheckDial(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	serialLocal, err := r.RegisterMapping(MappingInput{
+		Name: "uart0", Protocol: "serial", Direction: model.DirectionReverse,
+		TargetKind: model.TargetKindBridge, DeviceID: "dev-1",
+		Serial: &model.SerialSpec{Port: "/dev/ttyUSB0"},
+	})
+	assert.NoError(t, err)
+
+	r.SetReverseBound(serialLocal, true)
+	r.checkAllPorts()
+	assert.True(t, findPort(r, serialLocal).Active, "checkAllPorts must not clobber a serial mapping's Active flag")
+}
+
+// TestProxyRegistry_RegisterMapping_ExplicitLocalPort: a caller-supplied
+// listening port is honored (reverse mappings bind it on the server) and is
+// refused — not silently slid to another port — when already registered or
+// outside allowed_ports.
+func TestProxyRegistry_RegisterMapping_ExplicitLocalPort(t *testing.T) {
+	r := newTestRegistry(t)
+	defer r.Stop()
+
+	p := getFreePort(t)
+	if p < 1024 {
+		t.Skipf("ephemeral port %d is privileged", p)
+	}
+	got, err := r.RegisterMapping(MappingInput{
+		Port: 5000, Host: "", Name: "fixed", Protocol: "http",
+		Direction: model.DirectionReverse, LocalPort: p,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, p, got, "the requested listening port must be used as-is")
+
+	_, err = r.RegisterMapping(MappingInput{
+		Port: 5001, Host: "", Name: "conflict", Protocol: "http",
+		Direction: model.DirectionReverse, LocalPort: p,
+	})
+	require.Error(t, err, "an already-registered local port must be refused")
+
+	_, err = r.RegisterMapping(MappingInput{
+		Port: 5002, Host: "", Name: "privileged", Protocol: "http",
+		Direction: model.DirectionReverse, LocalPort: 80,
+	})
+	require.Error(t, err, "a server listening port outside allowed_ports must be refused")
+	require.False(t, isPortRegistered(r, 80))
 }

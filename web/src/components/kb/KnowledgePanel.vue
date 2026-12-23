@@ -10,7 +10,7 @@
   >
     <div class="kb-header">
       <div class="kb-title-line">
-        <BookOpen :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><BookOpen :size="16" /></span>
         <span class="kb-title">{{ t('nav.knowledgeBase') }}</span>
         <span v-if="collections.length" class="kb-count">{{ t('kb.count', { count: collections.length }) }}</span>
       </div>
@@ -149,7 +149,6 @@
                         {{ t('kb.documents', { count: col.doc_count }) }}
                         <span v-if="col.failed_count" class="kb-col-flag is-bad">{{ t('kb.colFailed', { count: col.failed_count }) }}</span>
                         <span v-if="col.pending_count" class="kb-col-flag">{{ t('kb.colPending', { count: col.pending_count }) }}</span>
-                        <span v-if="!col.auto_inject" class="kb-col-off">{{ t('kb.autoInjectOff') }}</span>
                       </span>
                     </span>
                     <ChevronRight v-if="!split" :size="16" class="kb-col-chevron" />
@@ -229,19 +228,6 @@
                       <span class="kb-scope" :class="`kb-scope--${selected.scope}`">
                         {{ selected.scope === 'global' ? t('kb.scopeGlobal') : t('kb.scopeProject') }}
                       </span>
-                      <button
-                        type="button"
-                        class="kb-inject-chip"
-                        :class="{ 'is-off': !selected.auto_inject }"
-                        data-action="kb-toggle-auto-inject"
-                        :title="selected.auto_inject ? t('kb.autoInjectOn') : t('kb.autoInjectOff')"
-                        @click="toggleAutoInject"
-                      >
-                        <Sparkles :size="11" />
-                        <span>{{ t('kb.autoInjectShort') }}</span>
-                        <span class="kb-inject-dot" aria-hidden="true" />
-                        <span class="kb-inject-state">{{ selected.auto_inject ? t('kb.on') : t('kb.off') }}</span>
-                      </button>
                       <span v-if="selectMode" class="kb-select-count">
                         {{ t('kb.selectedCount', { count: selectedDocIds.length }) }}
                       </span>
@@ -657,7 +643,6 @@ import {
   Plus,
   RotateCw,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-vue-next'
@@ -698,7 +683,6 @@ import {
 import { appLog } from '@/utils/appLog'
 import { startKBIndexWatch } from '@/composables/useKBIndexStatus'
 import { kbAddFromURL, kbUploadText } from '@/composables/useKnowledgeBase'
-import { consumeKBPendingOpen, kbPendingOpen } from '@/utils/kbNavigation'
 import { useChatBridge } from '@/composables/useChatBridge'
 import { attachDragTargets, hasAttachDragData, readAttachDragData } from '@/utils/attachDrag'
 import { expandDataTransfer, hasOSFileDrop, type ExpandResult } from '@/utils/dropFolder'
@@ -752,7 +736,6 @@ const {
   createCollection,
   updateCollection,
   deleteCollection,
-  setAutoInject,
   addFile,
   importDirectory,
   previewDirectory,
@@ -1293,15 +1276,6 @@ async function addFromURL(): Promise<void> {
 }
 
 // ── Collection actions ──
-async function toggleAutoInject(): Promise<void> {
-  if (!selected.value) return
-  try {
-    await setAutoInject(selected.value.id, !selected.value.auto_inject)
-  } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
-  }
-}
-
 async function removeCurrent(): Promise<void> {
   const col = selected.value
   if (!col) return
@@ -1525,23 +1499,12 @@ watch(searchQuery, (q) => {
     return
   }
   searchTimer = setTimeout(() => {
-    void runSearch('fts')
+    // 逐字输入的防抖搜索不算一次引用统计（见 runSearch 的 countUsage）。
+    void runSearch('fts', { countUsage: false })
   }, 260)
 })
 
 // ── Cross-panel / project wiring ──
-// A citation sets this before switching the tab; the panel may mount after the
-// request, hence `immediate`.
-watch(
-  kbPendingOpen,
-  (req) => {
-    if (!req) return
-    consumeKBPendingOpen(req.token)
-    openDocumentById(req.documentId, req.chunkId)
-  },
-  { immediate: true },
-)
-
 // The panel stays mounted (TabPanel uses v-show), so a project switch would
 // otherwise leave the previous project's libraries on screen and 403 on add.
 watch(
@@ -2043,10 +2006,6 @@ defineExpose({
   color: var(--color-red);
 }
 
-.kb-col-off {
-  color: var(--color-orange);
-}
-
 .kb-col-chevron {
   flex: none;
   color: var(--text-muted);
@@ -2142,45 +2101,6 @@ defineExpose({
 .kb-scope--global {
   color: var(--accent-color);
   border-color: color-mix(in srgb, var(--accent-color) 40%, transparent);
-}
-
-/* Whether chat retrieval includes this collection. A property of the
-   collection, so it sits beside the scope tag rather than in the action bar. */
-.kb-inject-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex: none;
-  height: calc(17 * var(--dp));
-  padding: 0 var(--space-2);
-  border: 1px solid color-mix(in srgb, var(--accent-color) 35%, transparent);
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
-  color: var(--accent-color);
-  font-size: var(--font-size-2xs);
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.kb-inject-chip.is-off {
-  border-color: var(--border-color);
-  background: transparent;
-  color: var(--text-muted);
-}
-
-/* State reads as a dot, not a rule: a 1px vertical line at this size looks like
-   a caret left in the label. */
-.kb-inject-dot {
-  flex: none;
-  width: calc(4 * var(--dp));
-  height: calc(4 * var(--dp));
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.7;
-}
-
-.kb-inject-state {
-  opacity: 0.8;
 }
 
 .kb-main-actions {

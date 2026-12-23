@@ -22,6 +22,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
 )
@@ -56,12 +57,20 @@ type Gateway struct {
 	baseURL string
 	dataDir string
 	project string
-	client  *http.Client
+	// agentID 是「这个 MCP 子进程是给哪个专家用的」。空值表示没有身份：
+	// 回调主进程时不发身份头，主进程按「不是任何专家」处理（只按项目归属
+	// 校验，与浏览器请求同一语义）。
+	agentID string
+	// sessionID 是「这个 MCP 子进程是给哪个会话用的」（启动参数 --session-id）。
+	// 外部 CLI 每个会话一个 ACP 连接，启动的内置服务进程因此只认这一个会话；
+	// 内置专家的会话走每次调用的工具参数，入口里优先取它。
+	sessionID string
+	client    *http.Client
 }
 
-// NewGateway 创建回调客户端。project 为空时取 os.Getwd()——智能体启动
+// NewGateway 创建回调客户端。project 为空时取 os.Getwd()——专家启动
 // MCP 进程时把工作目录设成了当前项目。
-func NewGateway(baseURL, dataDir string) *Gateway {
+func NewGateway(baseURL, dataDir, agentID, sessionID string) *Gateway {
 	project, err := os.Getwd()
 	if err != nil {
 		// 拿不到工作目录只影响项目作用域，不该让整个服务起不来；
@@ -71,10 +80,12 @@ func NewGateway(baseURL, dataDir string) *Gateway {
 	}
 	jar, _ := cookiejar.New(nil)
 	return &Gateway{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		dataDir: dataDir,
-		project: project,
-		client:  &http.Client{Timeout: gatewayTimeout, Jar: jar, Transport: newGatewayTransport(baseURL, dataDir)},
+		baseURL:   strings.TrimRight(baseURL, "/"),
+		dataDir:   dataDir,
+		project:   project,
+		agentID:   agentID,
+		sessionID: sessionID,
+		client:    &http.Client{Timeout: gatewayTimeout, Jar: jar, Transport: newGatewayTransport(baseURL, dataDir)},
 	}
 }
 
@@ -253,13 +264,14 @@ func (g *Gateway) Delete(ctx context.Context, path string, out any) error {
 }
 
 // do 是所有请求的公共路径。
-func (g *Gateway) do(ctx context.Context, method, path string, body, out any) error {
+func (g *Gateway) do(ctx context.Context, method, path string, body, out any) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	// 每次请求前重读令牌文件：主进程重启会换令牌，MCP 进程是常驻的，
 	// 不重读就得跟着重启。读本地小文件的成本可以忽略。
-	token, err := ReadToken(g.dataDir)
+	tf, err := ReadTokenFile(g.dataDir)
 	if err != nil {
 		return fmt.Errorf("读取 MCP 令牌失败（主进程可能未启动）：%w", err)
 	}
+	token := tf.Token
 
 	endpoint := g.baseURL + path
 	var reqBody io.Reader
@@ -276,12 +288,39 @@ func (g *Gateway) do(ctx context.Context, method, path string, body, out any) er
 		return sanitizeErr(err, token)
 	}
 	req.Header.Set("X-ClawBench-MCP-Token", token)
+	// 身份头：主进程按它判断「这个专家能访问哪些知识库」。
+	//
+	// 空值不发——老配置、第三方服务没写 {{AGENT_ID}} 占位符都属于这种。主
+	// 进程收到不带身份头的请求时只按项目归属校验，与浏览器请求同一语义。
+	if g.agentID != "" {
+		req.Header.Set(middleware.AgentIDHeader, g.agentID)
+	}
+	// 会话头：主进程的需确认卡靠它把卡片放进正确的会话。每次调用的工具参数
+	// （内置专家注入的 clawbench_session_id）优先——同一个进程池可能被多个
+	// 会话轮流使用；没有时用启动参数里的会话（外部 CLI 一个会话一个进程）。
+	// 两者都没有就不发，主进程按「归不到会话」处理（拒绝并说明，不静默放行）。
+	sessionID := callerFromContext(ctx).sessionID
+	if sessionID == "" {
+		sessionID = g.sessionID
+	}
+	if sessionID != "" {
+		req.Header.Set(middleware.SessionIDHeader, sessionID)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if g.project != "" {
 		// 与浏览器一致：项目 cookie 的值经过 URL 编码。
-		req.AddCookie(&http.Cookie{Name: ProjectCookieName(), Value: url.QueryEscape(g.project)})
+		//
+		// 名字取令牌文件里记下的那个：主进程跑在非默认端口时 cookie 名带
+		// cb<port>_ 前缀，而 MCP 子进程只拿到 --data-dir、并不知道端口，
+		// 自己按 ProjectCookieName() 推算会推成裸名，主进程读不到项目就
+		// 一律 403 NoProjectSelected。令牌文件没有这个字段时才退回推算。
+		name := tf.ProjectCookie
+		if name == "" {
+			name = ProjectCookieName()
+		}
+		req.AddCookie(&http.Cookie{Name: name, Value: url.QueryEscape(g.project)})
 	}
 
 	resp, err := g.client.Do(req)

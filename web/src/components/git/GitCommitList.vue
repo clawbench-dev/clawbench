@@ -10,6 +10,7 @@
          control that says "which history am I reading" would be worse than
          folding a button. Everything else is a plain <button> inside it. -->
     <div v-if="searchOpen && !(commits.length === 0 && untracked) && isGit" class="drilldown-header git-search-row">
+      <span class="panel-header-icon" aria-hidden="true"><GitBranch :size="16" /></span>
       <div class="commit-search">
         <SearchInput
           ref="searchRef"
@@ -23,6 +24,9 @@
       <button class="search-cancel" @click.stop="closeSearch">{{ t('common.cancel') }}</button>
     </div>
     <div v-else-if="((isGit && !(commits.length === 0 && untracked)) || showRepoPicker)" class="drilldown-header git-toolbar">
+      <!-- 页签图标（GitBranch）：窄屏的页头只有这一行，没它就分不清是哪个页签。
+           宽屏由面板上方的页签栏显示，这里的会被全局规则隐藏。 -->
+      <span class="panel-header-icon" aria-hidden="true"><GitBranch :size="16" /></span>
       <!-- Which repository is being read. Only present when the project holds
            more than one: a single-repository project has nothing to choose and
            keeps its previous toolbar. Placed before the branch picker because
@@ -1009,21 +1013,10 @@ defineExpose({ observeList, unobserveList, commitSearch })
      measurement box. */
   flex: 1 1 auto;
   gap: var(--space-2);
-  /* The trailing inset, on the bar rather than on the row: on a wide screen
-     the left panel shows the window controls (minimise / maximise) overlaid on
-     whatever header the current tab draws, so the header has to keep that
-     corner free or the buttons render UNDER the translucent cluster (the state
-     that produced the "toolbar is covered" report). Putting it on the bar keeps
-     the reservation with the only thing that ever reaches that edge. */
+  /* The row owns its whole width: the panel's window controls moved up into the
+     panel title bar (`PanelTitleBar`), a row of their own above the panel, so
+     no header reserves a corner for them any more. */
   padding-right: 0;
-}
-
-/* Wide screen only: `.col-left--chrome` is what App.vue adds when those
-   controls are actually overlaid. Narrow / single-column layouts have nothing
-   to reserve and keep the full width. Two 26px cells, 1px apart, then the gap
-   the row already had. */
-:global(.col-left--chrome) .git-actions {
-  padding-right: calc(53 * var(--dp) + var(--space-2));
 }
 
 /* ActionBar's own overflow button, matched to the bar's buttons — a bare

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/upgrade"
 	"clawbench/internal/version"
 
 	"github.com/stretchr/testify/assert"
@@ -20,18 +20,18 @@ import (
 
 func TestServeUpgradeCheck_Success(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
-		upgradeCheckInstallDirWrit = service.CheckInstallDirWritable
-		upgradeIsDocker = service.IsDocker
+		upgradeCheckInstallDirWrit = upgrade.CheckInstallDirWritable
+		upgradeIsDocker = upgrade.IsDocker
 	}()
 
 	upgradeCheckInstallDirWrit = func() (string, error) { return "/usr/local/bin", nil }
 	upgradeIsDocker = func() bool { return false }
 
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
 	}
 	upgradeCompareVersions = func(a, b string) int {
 		if a < b {
@@ -64,11 +64,11 @@ func TestServeUpgradeCheck_Success(t *testing.T) {
 // download will only be integrity-checked.
 func TestServeUpgradeCheck_VerificationWarning(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
-		upgradeCheckInstallDirWrit = service.CheckInstallDirWritable
-		upgradeIsDocker = service.IsDocker
+		upgradeCheckInstallDirWrit = upgrade.CheckInstallDirWritable
+		upgradeIsDocker = upgrade.IsDocker
 	}()
 
 	upgradeCheckInstallDirWrit = func() (string, error) { return "/usr/local/bin", nil }
@@ -78,8 +78,8 @@ func TestServeUpgradeCheck_VerificationWarning(t *testing.T) {
 
 	const warning = "The release signature could not be verified because npm's signing keys were unreachable."
 	const issues = "signature_keys_unreachable"
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{
 			CurrentVersion:      "1.0.0",
 			LatestVersion:       "1.1.0",
 			VerificationWarning: warning,
@@ -107,15 +107,15 @@ func TestServeUpgradeCheck_VerificationWarning(t *testing.T) {
 // without affecting has_upgrade — the upgrade must remain available.
 func TestServeUpgradeCheck_DockerAdvisory(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
-		upgradeCheckInstallDirWrit = service.CheckInstallDirWritable
-		upgradeIsDocker = service.IsDocker
+		upgradeCheckInstallDirWrit = upgrade.CheckInstallDirWritable
+		upgradeIsDocker = upgrade.IsDocker
 	}()
 
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
 	}
 	upgradeCompareVersions = func(a, b string) int { return -1 }
 	upgradeIsDevBuild = func(v string) bool { return false }
@@ -136,14 +136,14 @@ func TestServeUpgradeCheck_DockerAdvisory(t *testing.T) {
 
 func TestServeUpgradeCheck_InstallDirNotWritable(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
-		upgradeCheckInstallDirWrit = service.CheckInstallDirWritable
+		upgradeCheckInstallDirWrit = upgrade.CheckInstallDirWritable
 	}()
 
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
 	}
 	upgradeCompareVersions = func(a, b string) int { return -1 }
 	upgradeIsDevBuild = func(v string) bool { return false }
@@ -168,14 +168,14 @@ func TestServeUpgradeCheck_InstallDirNotWritable(t *testing.T) {
 // would show a misleading warning with an empty dir).
 func TestServeUpgradeCheck_ProbeInconclusive(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
-		upgradeCheckInstallDirWrit = service.CheckInstallDirWritable
+		upgradeCheckInstallDirWrit = upgrade.CheckInstallDirWritable
 	}()
 
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
 	}
 	upgradeCompareVersions = func(a, b string) int { return -1 }
 	upgradeIsDevBuild = func(v string) bool { return false }
@@ -197,13 +197,13 @@ func TestServeUpgradeCheck_ProbeInconclusive(t *testing.T) {
 
 func TestServeUpgradeCheck_NoUpgrade(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
 	}()
 
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{CurrentVersion: "1.1.0", LatestVersion: "1.1.0"}, nil
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{CurrentVersion: "1.1.0", LatestVersion: "1.1.0"}, nil
 	}
 	upgradeCompareVersions = func(a, b string) int { return 0 }
 	upgradeIsDevBuild = func(v string) bool { return false }
@@ -221,13 +221,13 @@ func TestServeUpgradeCheck_NoUpgrade(t *testing.T) {
 
 func TestServeUpgradeCheck_DevBuild(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
 	}()
 
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{CurrentVersion: "dev", LatestVersion: "1.0.0"}, nil
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{CurrentVersion: "dev", LatestVersion: "1.0.0"}, nil
 	}
 	upgradeCompareVersions = func(a, b string) int { return 1 } // dev > 1.0.0 lexicographically
 	upgradeIsDevBuild = func(v string) bool { return v == "dev" }
@@ -244,9 +244,9 @@ func TestServeUpgradeCheck_DevBuild(t *testing.T) {
 }
 
 func TestServeUpgradeCheck_Error(t *testing.T) {
-	defer func() { upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo }()
+	defer func() { upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo }()
 
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
 		return nil, errors.New("registry unreachable")
 	}
 
@@ -269,8 +269,8 @@ func TestServeUpgradeCheck_MethodNotAllowed(t *testing.T) {
 
 func TestServeUpgradeStart_Success(t *testing.T) {
 	defer func() {
-		upgradeIsInProgress = service.IsUpgradeInProgress
-		upgradePerformUpgrade = service.PerformUpgrade
+		upgradeIsInProgress = upgrade.IsUpgradeInProgress
+		upgradePerformUpgrade = upgrade.PerformUpgrade
 	}()
 
 	upgradeIsInProgress = func() bool { return false }
@@ -290,7 +290,7 @@ func TestServeUpgradeStart_Success(t *testing.T) {
 }
 
 func TestServeUpgradeStart_AlreadyInProgress(t *testing.T) {
-	defer func() { upgradeIsInProgress = service.IsUpgradeInProgress }()
+	defer func() { upgradeIsInProgress = upgrade.IsUpgradeInProgress }()
 
 	upgradeIsInProgress = func() bool { return true }
 
@@ -305,7 +305,7 @@ func TestServeUpgradeStart_AlreadyInProgress(t *testing.T) {
 // service compares against the registry to decide whether the install may
 // proceed unverified.
 func TestServeUpgradeStart_PassesAcknowledgmentThrough(t *testing.T) {
-	defer func() { upgradePerformUpgrade = service.PerformUpgrade }()
+	defer func() { upgradePerformUpgrade = upgrade.PerformUpgrade }()
 
 	const issues = "signature_missing,no_integrity_hash"
 	var got string
@@ -323,7 +323,7 @@ func TestServeUpgradeStart_PassesAcknowledgmentThrough(t *testing.T) {
 // An absent body is the normal case for a fully verified release, not a
 // malformed request.
 func TestServeUpgradeStart_EmptyBodyIsAccepted(t *testing.T) {
-	defer func() { upgradePerformUpgrade = service.PerformUpgrade }()
+	defer func() { upgradePerformUpgrade = upgrade.PerformUpgrade }()
 
 	called := false
 	var got string
@@ -339,7 +339,7 @@ func TestServeUpgradeStart_EmptyBodyIsAccepted(t *testing.T) {
 }
 
 func TestServeUpgradeStart_MalformedBodyRejected(t *testing.T) {
-	defer func() { upgradePerformUpgrade = service.PerformUpgrade }()
+	defer func() { upgradePerformUpgrade = upgrade.PerformUpgrade }()
 
 	called := false
 	upgradePerformUpgrade = func(string) { called = true }
@@ -366,11 +366,11 @@ func TestServeUpgradeStart_MethodNotAllowed(t *testing.T) {
 // ── ServeUpgradeStatus ──
 
 func TestServeUpgradeStatus_Idle(t *testing.T) {
-	defer func() { upgradeGetUpgradeState = service.GetUpgradeState }()
+	defer func() { upgradeGetUpgradeState = upgrade.GetUpgradeState }()
 
-	upgradeGetUpgradeState = func() service.UpgradeState {
-		return service.UpgradeState{
-			Phase:    service.UpgradePhaseIdle,
+	upgradeGetUpgradeState = func() upgrade.UpgradeState {
+		return upgrade.UpgradeState{
+			Phase:    upgrade.UpgradePhaseIdle,
 			Progress: 0,
 			Message:  "",
 		}
@@ -389,11 +389,11 @@ func TestServeUpgradeStatus_Idle(t *testing.T) {
 }
 
 func TestServeUpgradeStatus_Downloading(t *testing.T) {
-	defer func() { upgradeGetUpgradeState = service.GetUpgradeState }()
+	defer func() { upgradeGetUpgradeState = upgrade.GetUpgradeState }()
 
-	upgradeGetUpgradeState = func() service.UpgradeState {
-		return service.UpgradeState{
-			Phase:      service.UpgradePhaseDownloading,
+	upgradeGetUpgradeState = func() upgrade.UpgradeState {
+		return upgrade.UpgradeState{
+			Phase:      upgrade.UpgradePhaseDownloading,
 			CurrentVer: "1.0.0",
 			LatestVer:  "1.1.0",
 			Progress:   50,
@@ -417,11 +417,11 @@ func TestServeUpgradeStatus_Downloading(t *testing.T) {
 }
 
 func TestServeUpgradeStatus_Failed(t *testing.T) {
-	defer func() { upgradeGetUpgradeState = service.GetUpgradeState }()
+	defer func() { upgradeGetUpgradeState = upgrade.GetUpgradeState }()
 
-	upgradeGetUpgradeState = func() service.UpgradeState {
-		return service.UpgradeState{
-			Phase: service.UpgradePhaseFailed,
+	upgradeGetUpgradeState = func() upgrade.UpgradeState {
+		return upgrade.UpgradeState{
+			Phase: upgrade.UpgradePhaseFailed,
 			Error: "Download failed: connection timeout",
 		}
 	}
@@ -439,12 +439,12 @@ func TestServeUpgradeStatus_Failed(t *testing.T) {
 }
 
 func TestServeUpgradeStatus_FailedWithErrorCode(t *testing.T) {
-	defer func() { upgradeGetUpgradeState = service.GetUpgradeState }()
+	defer func() { upgradeGetUpgradeState = upgrade.GetUpgradeState }()
 
-	upgradeGetUpgradeState = func() service.UpgradeState {
-		return service.UpgradeState{
-			Phase:     service.UpgradePhaseFailed,
-			ErrorCode: service.UpgradeErrInstallDirNotWritable,
+	upgradeGetUpgradeState = func() upgrade.UpgradeState {
+		return upgrade.UpgradeState{
+			Phase:     upgrade.UpgradePhaseFailed,
+			ErrorCode: upgrade.UpgradeErrInstallDirNotWritable,
 			Error:     "Install directory /usr/local/bin is not writable",
 		}
 	}
@@ -466,11 +466,11 @@ func TestServeUpgradeStatus_FailedWithErrorCode(t *testing.T) {
 // Object.assign (which cannot delete keys), so omitting the field on a generic
 // failure would let a stale code from a previous attempt survive a retry.
 func TestServeUpgradeStatus_ErrorCodeAlwaysPresent(t *testing.T) {
-	defer func() { upgradeGetUpgradeState = service.GetUpgradeState }()
+	defer func() { upgradeGetUpgradeState = upgrade.GetUpgradeState }()
 
-	upgradeGetUpgradeState = func() service.UpgradeState {
-		return service.UpgradeState{
-			Phase: service.UpgradePhaseFailed,
+	upgradeGetUpgradeState = func() upgrade.UpgradeState {
+		return upgrade.UpgradeState{
+			Phase: upgrade.UpgradePhaseFailed,
 			Error: "generic failure",
 			// ErrorCode intentionally empty.
 		}
@@ -521,14 +521,14 @@ func stubUpgradeSkip(t *testing.T, initial string) *string {
 
 func TestServeUpgradeCheck_ReportsSkippedVersion(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
-		upgradeCheckInstallDirWrit = service.CheckInstallDirWritable
-		upgradeIsDocker = service.IsDocker
+		upgradeCheckInstallDirWrit = upgrade.CheckInstallDirWritable
+		upgradeIsDocker = upgrade.IsDocker
 	}()
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}, nil
 	}
 	upgradeCompareVersions = func(a, b string) int { return -1 }
 	upgradeIsDevBuild = func(v string) bool { return false }
@@ -632,7 +632,7 @@ func TestServeUpgradeSkip_InvalidVersion(t *testing.T) {
 	origWrite := upgradeWriteSkippedVersion
 	defer func() { upgradeWriteSkippedVersion = origWrite }()
 	upgradeWriteSkippedVersion = func(string) (string, error) {
-		return "", service.ErrSkippedVersionInvalid
+		return "", upgrade.ErrSkippedVersionInvalid
 	}
 
 	req := newRequest(t, http.MethodPost, "/api/upgrade/skip", map[string]any{"version": strings.Repeat("9", 200)})
@@ -655,15 +655,15 @@ func TestServeUpgradeSkip_MethodNotAllowed(t *testing.T) {
 // invites a downgrade and nags on every launch.
 func TestServeUpgradeCheck_DevBuildAheadOfRegistry(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
 		upgradeIsVersionedBuild = version.IsVersionedBuild
-		upgradeCheckInstallDirWrit = service.CheckInstallDirWritable
-		upgradeIsDocker = service.IsDocker
+		upgradeCheckInstallDirWrit = upgrade.CheckInstallDirWritable
+		upgradeIsDocker = upgrade.IsDocker
 	}()
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{
 			CurrentVersion: "v0.139.0-20-g9037e1d5a-11121522",
 			LatestVersion:  "0.139.0",
 		}, nil
@@ -689,15 +689,15 @@ func TestServeUpgradeCheck_DevBuildAheadOfRegistry(t *testing.T) {
 // The same dev build, once the registry moves past it, is upgradeable again.
 func TestServeUpgradeCheck_DevBuildBehindRegistry(t *testing.T) {
 	defer func() {
-		upgradeCheckForUpgradeInfo = service.CheckForUpgradeInfo
+		upgradeCheckForUpgradeInfo = upgrade.CheckForUpgradeInfo
 		upgradeCompareVersions = version.CompareVersions
 		upgradeIsDevBuild = version.IsDevBuild
 		upgradeIsVersionedBuild = version.IsVersionedBuild
-		upgradeCheckInstallDirWrit = service.CheckInstallDirWritable
-		upgradeIsDocker = service.IsDocker
+		upgradeCheckInstallDirWrit = upgrade.CheckInstallDirWritable
+		upgradeIsDocker = upgrade.IsDocker
 	}()
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{
 			CurrentVersion: "v0.139.0-20-g9037e1d5a-11121522",
 			LatestVersion:  "0.140.0",
 		}, nil
@@ -757,8 +757,8 @@ func TestServeUpgradeStart_RefusedWhenManaged(t *testing.T) {
 func TestServeUpgradeCheck_ReportsManaged(t *testing.T) {
 	origFetch := upgradeCheckForUpgradeInfo
 	defer func() { upgradeCheckForUpgradeInfo = origFetch }()
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{CurrentVersion: "v1.0.0", LatestVersion: "v1.1.0"}, nil
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{CurrentVersion: "v1.0.0", LatestVersion: "v1.1.0"}, nil
 	}
 
 	orig := model.ManagedByEmbedder
@@ -797,8 +797,8 @@ func TestServeUpgradeCheck_IntegratedDownloadsOnlyForManaged(t *testing.T) {
 		upgradeIntegratedDownloads = origIntegrated
 	}()
 
-	upgradeCheckForUpgradeInfo = func() (*service.UpgradeInfo, error) {
-		return &service.UpgradeInfo{CurrentVersion: "v1.0.0", LatestVersion: "v1.1.0"}, nil
+	upgradeCheckForUpgradeInfo = func() (*upgrade.UpgradeInfo, error) {
+		return &upgrade.UpgradeInfo{CurrentVersion: "v1.0.0", LatestVersion: "v1.1.0"}, nil
 	}
 	upgradeCompareVersions = func(a, b string) int { return -1 }
 	upgradeIsDevBuild = func(v string) bool { return false }

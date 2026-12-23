@@ -176,14 +176,31 @@ func TestCreateTaskBodyAndCardTag(t *testing.T) {
 		require.NotContains(t, req.Body, k, "空字段 %s 不应出现在请求体里", k)
 	}
 
-	// 前端靠这个标签渲染卡片，必须原样带回来。
-	// 注意：结果文本是 json.Marshal 过的，`<` `>` 会被转义成 \u003c/\u003e，
-	// 所以要解回结构体再断言原始字符串。
+	// 前端靠这个卡片块渲染卡片，必须原样带回来：一个 cb-card 围栏 + JSON 对象。
+	// 注意：结果文本是 json.Marshal 过的，围栏里的引号会被转义，所以要解回结构体
+	// 再断言原始字符串。
 	var out struct {
 		RequiredReplyTag string `json:"required_reply_tag"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(text), &out))
-	require.Equal(t, `<scheduled-task id="11" />`, out.RequiredReplyTag)
+	require.Equal(t, "```cb-card\n{\"card\":\"scheduled-task\",\"data\":{\"id\":11}}\n```", out.RequiredReplyTag)
+}
+
+// create_task 的工具描述要教模型写 cb-card 围栏，不能再教旧的标签写法。
+func TestCreateTaskDescriptionTeachesCardBlock(t *testing.T) {
+	cs := newTaskToolClient(t, &taskFakeMain{})
+	list, err := cs.ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	for _, tool := range list.Tools {
+		if tool.Name != "create_task" {
+			continue
+		}
+		require.Contains(t, tool.Description, "cb-card")
+		require.Contains(t, tool.Description, `{"card":"scheduled-task","data":{"id":1}}`)
+		require.NotContains(t, tool.Description, `<scheduled-task`)
+		return
+	}
+	t.Fatal("create_task 不在工具列表里")
 }
 
 func TestUpdateTaskUsesPutUpdateActionWithPartialFields(t *testing.T) {

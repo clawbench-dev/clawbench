@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,12 +22,12 @@ func regenFixture(t *testing.T, ended bool, segments bool) (token string, projec
 	project = t.TempDir()
 	pid := cacheProjectID(t, project)
 	token = "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 	if ended {
-		require.NoError(t, service.EndLiveNote(token, 1_700_000_600_000))
+		require.NoError(t, livenotes.EndLiveNote(token, 1_700_000_600_000))
 	}
 	if segments {
-		seedLiveNoteSegments(t, token, pid, []service.LiveNoteSegment{
+		seedLiveNoteSegments(t, token, pid, []livenotes.LiveNoteSegment{
 			{Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "内容"},
 		})
 	}
@@ -43,12 +43,12 @@ func TestServeLiveShareNotesRegeneratePlan_MinutesCascades(t *testing.T) {
 	ServeLiveShareNotesRegeneratePlan(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	var plan service.RegenPlan
+	var plan livenotes.RegenPlan
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &plan))
-	assert.Equal(t, []service.RegenStep{
-		{Kind: service.ArtifactTranscript, Mode: service.RegenModeRender, Reason: service.RegenReasonMissing},
-		{Kind: service.ArtifactRevised, Mode: service.RegenModeModel, Reason: service.RegenReasonMissing},
-		{Kind: service.ArtifactMinutes, Mode: service.RegenModeModel, Reason: service.RegenReasonTarget},
+	assert.Equal(t, []livenotes.RegenStep{
+		{Kind: livenotes.ArtifactTranscript, Mode: livenotes.RegenModeRender, Reason: livenotes.RegenReasonMissing},
+		{Kind: livenotes.ArtifactRevised, Mode: livenotes.RegenModeModel, Reason: livenotes.RegenReasonMissing},
+		{Kind: livenotes.ArtifactMinutes, Mode: livenotes.RegenModeModel, Reason: livenotes.RegenReasonTarget},
 	}, plan.Steps)
 	assert.Nil(t, plan.Blocked)
 }
@@ -83,7 +83,7 @@ func TestServeLiveShareNotesRegenerate_StartsAndCompletes(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var resp struct {
-		Session service.MeetingRecord `json:"session"`
+		Session livenotes.MeetingRecord `json:"session"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	// The job runs on a goroutine, so the record may already have been reported
@@ -97,16 +97,16 @@ func TestServeLiveShareNotesRegenerate_StartsAndCompletes(t *testing.T) {
 		// skips (observed as a flake: expected transcript, got revised). Pin
 		// only that the step is one of this plan's, which is what the handler
 		// can be held to.
-		assert.Contains(t, []service.ArtifactKind{
-			service.ArtifactTranscript, service.ArtifactRevised, service.ArtifactMinutes,
+		assert.Contains(t, []livenotes.ArtifactKind{
+			livenotes.ArtifactTranscript, livenotes.ArtifactRevised, livenotes.ArtifactMinutes,
 		}, resp.Session.Generation.Step)
 	}
 
 	pid := cacheProjectID(t, project)
 	require.Eventually(t, func() bool {
-		record, ok, err := service.GetMeetingRecord(project, pid, token)
+		record, ok, err := livenotes.GetMeetingRecord(project, pid, token)
 		return err == nil && ok && record.Generation == nil &&
-			record.Artifacts[service.ArtifactMinutes].JobStatus == service.ArtifactJobIdle &&
+			record.Artifacts[livenotes.ArtifactMinutes].JobStatus == livenotes.ArtifactJobIdle &&
 			record.HasMinutes
 	}, 5*time.Second, 20*time.Millisecond)
 }

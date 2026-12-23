@@ -18,7 +18,6 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/ai"
-	"clawbench/internal/kb"
 	"clawbench/internal/model"
 	"clawbench/internal/push"
 	"clawbench/internal/summarize"
@@ -503,8 +502,9 @@ func (s *Scheduler) LoadTasksFromDB(projectPath string) error {
 		if task.IsEventTriggered() {
 			continue
 		}
-		// Validate agent_id against loaded agents
-		if !model.HasAgent(task.AgentID) {
+		// Validate agent_id against loaded agents. A workflow task has no agent
+		// of its own (each node carries one), so it must not be skipped here.
+		if task.TargetKind != "workflow" && !model.HasAgent(task.AgentID) {
 			// Skip registration but do NOT pause — the agent may not be loaded yet
 			// (e.g., if agents haven't been loaded yet). The task stays active in DB and
 			// will be registered on next restart when agents are available.
@@ -837,10 +837,9 @@ func (s *Scheduler) UpdateTask(task *model.ScheduledTask) error {
 //
 // An event is identified by BOTH the item kind and the transition, so "a new
 // issue" and "a new PR" are distinct triggers. Keys are "<kind>.<transition>",
-// e.g. "issue.opened", "pr.merged".
-//
-// A bare legacy key ("opened") is still accepted and matches EITHER kind, so
-// tasks stored before the split keep working without a migration.
+// e.g. "issue.opened", "pr.merged". Tasks stored before the split carried the
+// bare transition ("opened"); those are rewritten once by the startup DB
+// migration MigrateForgeEventKeys, so the matcher only knows this vocabulary.
 const (
 	forgeEventKindIssue = "issue"
 	forgeEventKindPR    = "pr"
@@ -864,40 +863,21 @@ var forgeEventTransitions = map[string][]string{
 // key (e.g. "pipeline_done") and matched only against the bare key.
 var forgeRepoTargetedTransitions = []string{"pipeline_done"}
 
-// forgeRetiredEventTypes are accepted but no longer offered.
-//
-// Empty today: pipeline_done was the last retired type and is now a real,
-// derivable event. The mechanism is kept because a future event type may need
-// to be withdrawn without invalidating tasks that already store it.
-var forgeRetiredEventTypes = []string{}
-
 // forgeEventKey builds the canonical kind-scoped subscription key.
 func forgeEventKey(kind, transition string) string { return kind + "." + transition }
 
 // validForgeEventTypes is the set of event types an event task may subscribe to:
-// every kind-scoped key, the bare legacy keys, and the repository-targeted
-// events.
+// every kind-scoped key, plus the repository-targeted events (bare by design —
+// a pipeline run belongs to no issue or PR).
 var validForgeEventTypes = func() map[string]bool {
 	out := make(map[string]bool)
 	for kind, transitions := range forgeEventTransitions {
 		for _, tr := range transitions {
 			out[forgeEventKey(kind, tr)] = true
-			// The bare form is the pre-split spelling; it stays valid so an
-			// existing task is not rejected on its next edit.
-			out[tr] = true
 		}
 	}
 	for _, tr := range forgeRepoTargetedTransitions {
 		out[tr] = true
-		// "pr.pipeline_done" was accepted while the event was retired, so a task
-		// that stored that spelling must keep validating — the editor offers no
-		// checkbox for it, and rejecting on save would strand the user with a
-		// task they cannot fix from the UI. It is NOT offered.
-		out[forgeEventKey(forgeEventKindPR, tr)] = true
-	}
-	for _, tr := range forgeRetiredEventTypes {
-		out[tr] = true
-		out[forgeEventKey(forgeEventKindPR, tr)] = true
 	}
 	return out
 }()
@@ -1053,7 +1033,7 @@ func emitTaskEvent(taskID, status, executionID, sessionID, projectPath, taskName
 				data.ResponsePreviewPlain = truncatePreview(summarize.StripMarkdown(responsePreviewRaw))
 			}
 			data.LastUserMessage, data.LastUserHasFiles = GetLastUserMessageMeta(context.Background(), sessionID)
-			data.AgentID = GetSessionAgentID(sessionID)
+			data.AgentID = store.GetSessionAgentID(sessionID)
 		}
 	}
 	// For running tasks, include task name as session title
@@ -1251,34 +1231,44 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	agent := model.GetAgent(task.AgentID)
-	if agent == nil {
-		slog.Error(
-			"agent not found for task, pausing",
-			slog.String("agent_id", task.AgentID),
-			slog.Int64("task_id", task.ID),
-			slog.String("name", task.Name),
-		)
-		s.PauseTask(task.ID)
-		return
-	}
+	// A workflow task has no agent of its own: the nodes carry their own. Skip
+	// the agent/backend checks for it (they would PauseTask on the empty
+	// agent_id), run the same pre-AI gate below, and branch after it. The
+	// branch must stay before the AI path because GetAgent runs before the
+	// gate — putting the branch after the gate would never be reached.
+	isWorkflow := task.TargetKind == "workflow"
+	var agent *model.Agent
+	var backendName string
+	if !isWorkflow {
+		agent = model.GetAgent(task.AgentID)
+		if agent == nil {
+			slog.Error(
+				"agent not found for task, pausing",
+				slog.String("agent_id", task.AgentID),
+				slog.Int64("task_id", task.ID),
+				slog.String("name", task.Name),
+			)
+			s.PauseTask(task.ID)
+			return
+		}
 
-	// An agent with no backend cannot run a turn: the backend name selects the
-	// AI implementation, the session row's backend column and every per-backend
-	// branch downstream. This used to fall back to a literal "codebuddy", which
-	// silently ran the task under an unrelated backend and wrote the resulting
-	// session under that name — the failure then looked like a codebuddy bug.
-	// Such a row should not exist; if it does, stop and say so.
-	backendName := agent.Backend
-	if backendName == "" {
-		slog.Error(
-			"task run aborted: agent has no backend",
-			slog.String("agent_id", agent.ID),
-			slog.Int64("task_id", task.ID),
-			slog.String("name", task.Name),
-		)
-		s.PauseTask(task.ID)
-		return
+		// An agent with no backend cannot run a turn: the backend name selects the
+		// AI implementation, the session row's backend column and every per-backend
+		// branch downstream. This used to fall back to a literal "codebuddy", which
+		// silently ran the task under an unrelated backend and wrote the resulting
+		// session under that name — the failure then looked like a codebuddy bug.
+		// Such a row should not exist; if it does, stop and say so.
+		backendName = agent.Backend
+		if backendName == "" {
+			slog.Error(
+				"task run aborted: agent has no backend",
+				slog.String("agent_id", agent.ID),
+				slog.Int64("task_id", task.ID),
+				slog.String("name", task.Name),
+			)
+			s.PauseTask(task.ID)
+			return
+		}
 	}
 
 	// ── Pre-AI gating script phase ───────────────────────────────────────
@@ -1358,6 +1348,14 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 			// A gate-closed run emits nothing: it is a deliberate no-op.
 			return
 		}
+	}
+
+	// Workflow tasks: the gate above has passed, so create the run and return.
+	// The run continues in the plugin's engine; SettleWorkflowTaskRun settles
+	// the execution row and the notification when it ends.
+	if isWorkflow {
+		s.startWorkflowTask(ctx, task, projectPath, triggerType)
+		return
 	}
 
 	// Where this run's conversation comes from: an existing conversation the
@@ -1542,9 +1540,7 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 		slog.Error("failed to write user message for task", slog.String("err", err.Error()))
 	}
 
-	// Knowledge base context is added AFTER the user row is written, so the
-	// transcript keeps the task's own text. It rides the prompt only.
-	promptForAI, kbRefs := withKnowledgeBaseContext(renderedPrompt, projectPath, sessionID)
+	promptForAI := renderedPrompt
 
 	// Build chat request — no session resume, standalone execution.
 	//
@@ -1604,7 +1600,6 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 		ThinkingEffort:     effectiveThinking,
 		Resume:             false,
 		ScheduledExecution: true,
-		KBRefs:             kbRefs,
 	}
 
 	// Execute AI backend (no timeout - let AI run indefinitely). ctx/cancel were
@@ -2175,7 +2170,7 @@ func truncateScriptOutput(s string, truncated bool) string {
 // taskFullColumns is the full SELECT list (28 columns + unread_count) scanned
 // by scanScheduledTask. Kept in one place so every full-row read lists the
 // columns in the same order the scanner expects.
-const taskFullColumns = `s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id,
+const taskFullColumns = `s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id, s.target_kind, s.workflow_id,
 	s.trigger_mode, s.event_types,
 	s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment, s.app_id,
 	s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
@@ -2188,7 +2183,7 @@ const taskFullColumns = `s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agen
 func scanScheduledTask(t *model.ScheduledTask, scan func(dest ...any) error) error {
 	var lastRun, nextRun, lastRead sql.NullTime
 	var hasAttachment int
-	if err := scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TargetSessionID, &t.TriggerMode, &t.EventTypes,
+	if err := scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TargetSessionID, &t.TargetKind, &t.WorkflowID, &t.TriggerMode, &t.EventTypes,
 		&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.AppID, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount); err != nil {
 		return err
 	}
@@ -2221,6 +2216,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 		if idErr != nil {
 			return nil, idErr
 		}
+
 		query = `SELECT ` + taskFullColumns + `
 			FROM scheduled_tasks s
 			LEFT JOIN projects p ON p.id = s.project_id
@@ -2236,6 +2232,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 
 	for rows.Next() {
 		var t model.ScheduledTask
+
 		if err := scanScheduledTask(&t, rows.Scan); err != nil {
 			return nil, err
 		}
@@ -2247,6 +2244,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 // GetTaskByID retrieves a single task by its ID.
 func GetTaskByID(id int64) (*model.ScheduledTask, error) {
 	var t model.ScheduledTask
+
 	row := store.ReadDB().QueryRow(
 		`SELECT `+taskFullColumns+`
 		FROM scheduled_tasks s
@@ -2267,11 +2265,11 @@ func insertTask(task *model.ScheduledTask) error {
 		return idErr
 	}
 	result, err := store.WriteExec(
-		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, script, script_timeout, session_id, target_session_id, trigger_mode, event_types,
+		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, script, script_timeout, session_id, target_session_id, target_kind, workflow_id, trigger_mode, event_types,
 			mail_account_id, mail_folder, mail_from, mail_subject, mail_body, mail_has_attachment, app_id,
 			status, repeat_mode, max_runs, next_run_at, run_count, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		projectID, task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, triggerModeOrDefault(task), task.EventTypes,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		projectID, task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, targetKindOrDefault(task), task.WorkflowID, triggerModeOrDefault(task), task.EventTypes,
 		task.MailAccountID, task.MailFolder, task.MailFrom, task.MailSubject, task.MailBody, boolInt(task.MailHasAttachment), task.AppID,
 		task.Status, task.RepeatMode, task.MaxRuns, task.NextRunAt, task.RunCount, task.CreatedAt, task.UpdatedAt,
 	)
@@ -2289,10 +2287,10 @@ func insertTask(task *model.ScheduledTask) error {
 // updateTask updates an existing task in the database.
 func updateTask(task *model.ScheduledTask) error {
 	_, err := store.WriteExec(
-		`UPDATE scheduled_tasks SET name=?, cron_expr=?, agent_id=?, prompt=?, script=?, script_timeout=?, session_id=?, target_session_id=?, trigger_mode=?, event_types=?,
+		`UPDATE scheduled_tasks SET name=?, cron_expr=?, agent_id=?, prompt=?, script=?, script_timeout=?, session_id=?, target_session_id=?, target_kind=?, workflow_id=?, trigger_mode=?, event_types=?,
 			mail_account_id=?, mail_folder=?, mail_from=?, mail_subject=?, mail_body=?, mail_has_attachment=?,
 			status=?, repeat_mode=?, max_runs=?, next_run_at=?, run_count=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
-		task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, triggerModeOrDefault(task), task.EventTypes,
+		task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, targetKindOrDefault(task), task.WorkflowID, triggerModeOrDefault(task), task.EventTypes,
 		task.MailAccountID, task.MailFolder, task.MailFrom, task.MailSubject, task.MailBody, boolInt(task.MailHasAttachment),
 		task.Status, task.RepeatMode, task.MaxRuns, task.NextRunAt, task.RunCount, task.ID,
 	)
@@ -2679,26 +2677,13 @@ func triggerModeOrDefault(task *model.ScheduledTask) string {
 	return task.TriggerMode
 }
 
-// withKnowledgeBaseContext prepends retrieved knowledge base passages to a
-// scheduled task's prompt. Kept separate from executeTask so the retrieval
-// wiring is testable without running a whole task. It also returns the refs so
-// the assistant message can carry the same citations a chat turn does.
-func withKnowledgeBaseContext(prompt, projectPath, sessionID string) (string, []ai.KBRef) {
-	if ai.IsACPSlashCommand(prompt) || !kb.Available() {
-		return prompt, nil
+// targetKindOrDefault normalizes the execution target. An empty value is the
+// schema default "prompt"; only an explicit "workflow" takes the other path.
+func targetKindOrDefault(task *model.ScheduledTask) string {
+	if task.TargetKind == "" {
+		return "prompt"
 	}
-	projectID := int64(0)
-	if id, ok, err := store.ProjectIDByPath(projectPath); err == nil && ok {
-		projectID = id
-	}
-	ctxText, refs := kb.BuildContext(context.Background(), prompt, projectID, model.ConfigInstance.KB)
-	if ctxText == "" {
-		return prompt, nil
-	}
-	slog.Info("kb: injected context into scheduled task",
-		slog.String("session_id", sessionID),
-		slog.Int("refs", len(refs)))
-	return ctxText + "\n\n" + prompt, toAIKBRefs(refs)
+	return task.TargetKind
 }
 
 // —— 应用自建任务的按归属查询 ——
@@ -2823,4 +2808,178 @@ func DeleteTasksByAppID(appID string) (int, error) {
 		sched.RemoveTask(id)
 	}
 	return len(ids), nil
+}
+
+// WorkflowTaskRequest is what the workflow plugin needs to start a run from a
+// scheduled task. The scheduler owns the task row and the execution ledger;
+// the plugin owns the workflow engine, so the two meet here instead of the
+// engine moving into internal/service (which would break the layering rule that
+// service only holds session runtime).
+type WorkflowTaskRequest struct {
+	TaskID      int64
+	TaskName    string
+	ProjectPath string
+	WorkflowID  string
+	Input       string
+	TriggerType string
+}
+
+// WorkflowTaskStart is the result of starting one workflow run: the run id, its
+// visible session id, and a cancel func wired to the scheduler's context.
+type WorkflowTaskStart struct {
+	RunID     string
+	SessionID string
+	Cancel    func()
+}
+
+// WorkflowTaskRunner starts a workflow run. It must create the run row and its
+// run session, then return immediately; the engine continues in the background.
+// Set by the workflow plugin from its init(), because the scheduler starts
+// before plugins register their routes.
+var WorkflowTaskRunner func(ctx context.Context, req WorkflowTaskRequest) (WorkflowTaskStart, error)
+
+// SetWorkflowTaskRunner installs the plugin hook. Called once at process start.
+func SetWorkflowTaskRunner(fn func(ctx context.Context, req WorkflowTaskRequest) (WorkflowTaskStart, error)) {
+	WorkflowTaskRunner = fn
+}
+
+// HasActiveWorkflowRun reports whether this task already has an unfinished
+// workflow run. taskRunning is an in-memory flag released when executeTask
+// returns, and a workflow trigger returns as soon as the run is created, so the
+// old LoadOrStore check cannot answer this question.
+func HasActiveWorkflowRun(taskID int64) bool {
+	var n int
+	err := store.ReadDB().QueryRow(
+		`SELECT COUNT(*) FROM workflow_runs
+		 WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input','waiting_approval')`,
+		fmt.Sprintf("%d", taskID),
+	).Scan(&n)
+	if err != nil {
+		// Fail closed: starting a second run is worse than skipping a tick.
+		slog.Warn("workflow task: active-run check failed", slog.Int64("task_id", taskID), slog.String("err", err.Error()))
+		return true
+	}
+	return n > 0
+}
+
+// SettleWorkflowTaskRun finishes the task execution linked to a workflow run.
+// The plugin calls it when the run reaches a terminal state; the scheduler is
+// not waiting, so this is the only place the execution row and the task
+// notification are settled.
+func SettleWorkflowTaskRun(runID, status, errMsg string) {
+	var execID, taskID int64
+	var sessionID string
+	err := store.ReadDB().QueryRow(
+		`SELECT id, task_id, session_id FROM task_executions
+		 WHERE workflow_run_id = ? ORDER BY id DESC LIMIT 1`, runID,
+	).Scan(&execID, &taskID, &sessionID)
+	if err != nil {
+		slog.Warn("workflow task: execution row not found", slog.String("run_id", runID), slog.String("err", err.Error()))
+		return
+	}
+	if _, err := store.WriteExec(`UPDATE task_executions SET status = ? WHERE id = ?`, status, execID); err != nil {
+		slog.Warn("workflow task: failed to settle execution", slog.Int64("execution_id", execID), slog.String("err", err.Error()))
+	}
+	// Pin the execution to the run's LAST assistant reply so the execution
+	// detail page has something to show. A workflow run writes many replies
+	// (one per node) into ONE session, so there is no single "this run's
+	// reply" the way a prompt task has; the last one carries the conclusion
+	// (or the judge's verdict on a failure). Without the pin the detail page
+	// renders a bare "No text output" over a run that answered at length.
+	// Fills an EMPTY pin only: the run never gets a retry pinned elsewhere,
+	// and re-pinning on a settle would overwrite a live view's anchor.
+	if sessionID != "" {
+		var lastMsgID int64
+		_ = store.ReadDB().QueryRow(
+			`SELECT id FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 0 ORDER BY id DESC LIMIT 1`,
+			sessionID,
+		).Scan(&lastMsgID)
+		pinExecutionStart(execID, lastMsgID)
+	}
+	if GlobalScheduler != nil {
+		GlobalScheduler.runningExecutions.Delete(fmt.Sprintf("%d", execID))
+	}
+	var name, projectPath string
+	_ = store.ReadDB().QueryRow(
+		`SELECT t.name, COALESCE(p.path, '') FROM scheduled_tasks t
+		 LEFT JOIN projects p ON p.id = t.project_id WHERE t.id = ?`, taskID,
+	).Scan(&name, &projectPath)
+	if errMsg != "" {
+		slog.Warn("workflow task finished with error",
+			slog.Int64("task_id", taskID), slog.String("run_id", runID), slog.String("status", status), slog.String("err", errMsg))
+	}
+	emitTaskEvent(fmt.Sprintf("%d", taskID), status, fmt.Sprintf("%d", execID), sessionID, projectPath, name)
+}
+
+// startWorkflowTask is the scheduler-side half of a workflow trigger. It records
+// the execution row, asks the plugin to create the run, links the two, and
+// returns without waiting for the run to finish.
+func (s *Scheduler) startWorkflowTask(ctx context.Context, task *model.ScheduledTask, projectPath, triggerType string) {
+	if WorkflowTaskRunner == nil {
+		// The plugin registers from init(), but a build without it (tests,
+		// nofrp-style variants) must still be honest rather than silently
+		// dropping the tick.
+		s.recordWorkflowTriggerFailure(task, triggerType, "workflow module is not ready")
+		return
+	}
+	if HasActiveWorkflowRun(task.ID) {
+		slog.Info("workflow task skipped: previous run is still active", slog.Int64("task_id", task.ID))
+		return
+	}
+
+	execID, err := AddTaskExecutionWithStatus(task.ID, "", triggerType, "running")
+	if err != nil {
+		slog.Error("workflow task: failed to create execution row", slog.Int64("task_id", task.ID), slog.String("err", err.Error()))
+		return
+	}
+
+	start, err := WorkflowTaskRunner(ctx, WorkflowTaskRequest{
+		TaskID:      task.ID,
+		TaskName:    task.Name,
+		ProjectPath: projectPath,
+		WorkflowID:  task.WorkflowID,
+		Input:       task.Prompt,
+		TriggerType: triggerType,
+	})
+	if err != nil {
+		_, _ = store.WriteExec(`UPDATE task_executions SET status = ? WHERE id = ?`, statusFailed, execID)
+		emitTaskEvent(fmt.Sprintf("%d", task.ID), statusFailed, fmt.Sprintf("%d", execID), "", projectPath, task.Name)
+		slog.Error("workflow task: start failed", slog.Int64("task_id", task.ID), slog.String("err", err.Error()))
+		s.advanceTaskAfterRun(task, true)
+		return
+	}
+
+	if _, err := store.WriteExec(
+		`UPDATE task_executions SET session_id = ?, workflow_run_id = ? WHERE id = ?`,
+		start.SessionID, start.RunID, execID,
+	); err != nil {
+		slog.Warn("workflow task: failed to link execution", slog.Int64("execution_id", execID), slog.String("err", err.Error()))
+	}
+	if start.Cancel != nil {
+		s.runningExecutions.Store(fmt.Sprintf("%d", execID), &RunningExecution{
+			ID:          fmt.Sprintf("%d", execID),
+			TaskID:      task.ID,
+			CancelFunc:  start.Cancel,
+			StartedAt:   time.Now(),
+			TriggerType: triggerType,
+			Phase:       RunningPhaseAI,
+			ExecID:      execID,
+		})
+	}
+	emitTaskEvent(fmt.Sprintf("%d", task.ID), "running", fmt.Sprintf("%d", execID), start.SessionID, projectPath, task.Name)
+	s.advanceTaskAfterRun(task, true)
+}
+
+func (s *Scheduler) recordWorkflowTriggerFailure(task *model.ScheduledTask, triggerType, msg string) {
+	execID, err := AddTaskExecutionWithStatus(task.ID, "", triggerType, statusFailed)
+	if err != nil {
+		slog.Error("workflow task: failed to record failure", slog.Int64("task_id", task.ID), slog.String("err", err.Error()))
+		return
+	}
+	// The execution row exists (the error path returned above), so its id is
+	// always the event's execution reference.
+	execIDArg := fmt.Sprintf("%d", execID)
+	emitTaskEvent(fmt.Sprintf("%d", task.ID), statusFailed, execIDArg, "", "", task.Name)
+	slog.Error("workflow task not started", slog.Int64("task_id", task.ID), slog.String("reason", msg))
+	s.advanceTaskAfterRun(task, true)
 }

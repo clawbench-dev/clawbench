@@ -123,6 +123,27 @@ func TestExecutor_BatchedContextStateFlushed(t *testing.T) {
 	assert.Len(t, executor.pendingContextPatches, 0, "pending context patches must be drained by flush")
 }
 
+func TestExecutor_PendingEffortReportKeepsNewUserPick(t *testing.T) {
+	setupExecutorDB(t)
+	sid := setupExecutorSession(t, "test-agent")
+	executor := NewSessionExecutor(context.Background(), RunConfig{
+		Mode: ModeInteractive, SessionID: sid, AgentID: "test-agent",
+	})
+	defer executor.unregisterActiveStream()
+
+	executor.persistContextStateToPending(ai.StreamEvent{
+		Type:           "thinking_effort_update",
+		ThinkingEffort: &ai.ThinkingEffortState{CurrentID: "max"},
+	})
+	PersistThinkingEffortPick(sid, "ultra", "model-a")
+	executor.flushStreamingMessage()
+
+	effort, modelID, picked := UserThinkingEffortPick(sid)
+	require.True(t, picked)
+	assert.Equal(t, "ultra", effort)
+	assert.Equal(t, "model-a", modelID)
+}
+
 // TestExecutor_FlushSkipsUnchangedContent verifies that a rate-limited flush
 // does not re-write the streaming row when the marshaled content is unchanged,
 // while a content change does write.

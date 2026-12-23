@@ -82,7 +82,7 @@ func init() {
 		Spec: model.BackendSpec{
 			LoginHint: "运行 copilot login",
 			ID:        "copilot", Backend: "copilot", DefaultCmd: "copilot", Name: "GitHub Copilot",
-			Specialty: "GitHub 官方编码智能体",
+			Specialty: "GitHub 官方编码专家",
 			// Measured: initialize advertises loadSession:true and
 			// sessionCapabilities {close, list}, so the explicit acp-load /
 			// acp-sync endpoints work and no on-disk session scanner is needed.

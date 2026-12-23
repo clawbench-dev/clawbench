@@ -27,6 +27,11 @@
         <span class="tls-panel__value">{{ formatDate(status.notAfter) }}</span>
       </div>
 
+      <div v-if="status.fingerprint" class="tls-panel__row">
+        <span class="tls-panel__label">{{ t('settings.items.tlsFingerprint') }}</span>
+        <span class="tls-panel__value tls-panel__value--wrap tls-panel__fingerprint">{{ status.fingerprint }}</span>
+      </div>
+
       <!-- Addresses that are not currently on a NIC (a fixed office IP, a DNS
            name). The machine's own addresses are always included. -->
       <div class="tls-panel__field">
@@ -115,6 +120,7 @@ import { useI18n } from 'vue-i18n'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { useDialog } from '@/composables/useDialog'
 import { appLog } from '@/utils/appLog'
+import { isTlsCertUsable, tlsCertStateKey } from '@/utils/tlsCertState'
 import '@/assets/modal-footer-btn.css'
 
 const { t } = useI18n()
@@ -131,6 +137,7 @@ interface TLSStatus {
   notAfter?: string
   httpsUrl?: string
   restartRequired?: boolean
+  fingerprint?: string
   /** Present but unusable: expired, not yet valid, or not parseable at all. */
   expired?: boolean
   notYetValid?: boolean
@@ -152,32 +159,10 @@ const deleted = ref(false)
 const restartRequired = computed(() => status.value?.restartRequired === true)
 const hosts = computed(() => status.value?.hosts ?? [])
 
-/**
- * A certificate that exists but cannot be used. The files are still there, so
- * `active` is true (HTTPS will be attempted) — but browsers reject it, and the
- * panel must not present it as a working setup.
- */
-const certInvalid = computed(
-  () =>
-    status.value?.active === true &&
-    (status.value.expired === true ||
-      status.value.notYetValid === true ||
-      status.value.unreadable === true),
-)
-
 /** Green styling / "regenerate" wording only when the cert is actually usable. */
-const certUsable = computed(() => status.value?.active === true && !certInvalid.value)
+const certUsable = computed(() => isTlsCertUsable(status.value))
 
-const certStateLabel = computed(() => {
-  const s = status.value
-  if (!s?.active) return t('settings.items.tlsStateNone')
-  if (s.expired) return t('settings.items.tlsStateExpired')
-  if (s.notYetValid) return t('settings.items.tlsStateNotYetValid')
-  if (s.unreadable) return t('settings.items.tlsStateUnreadable')
-  return s.selfSigned
-    ? t('settings.items.tlsStateSelfSigned')
-    : t('settings.items.tlsStateCA')
-})
+const certStateLabel = computed(() => t(tlsCertStateKey(status.value)))
 
 function formatDate(iso: string): string {
   const d = new Date(iso)

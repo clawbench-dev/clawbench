@@ -35,7 +35,7 @@ const i18n = createI18n({
     zh: {
       settings: {
         items: {
-          summaryModelTitle: '选择摘要模型',
+          summaryModelTitle: '选择通用辅助模型',
           summaryModelSearch: '搜索模型…',
           summaryModelNoProviders: '还没有可用的提供商，请先在「模型提供商」里添加。',
           summaryModelNoCompatibleProviders: '已配置的提供商都不是 openai / anthropic 协议，无法用于摘要。',

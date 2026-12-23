@@ -1,12 +1,16 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"clawbench/internal/lanscan"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 )
 
 // ServeProxyPorts returns the list of registered forwarded ports with health status.
@@ -17,7 +21,7 @@ func ServeProxyPorts(w http.ResponseWriter, r *http.Request) {
 	if !requireProxyRegistry(w, r) {
 		return
 	}
-	ports := service.ProxyService.ListPorts()
+	ports := portregistry.ProxyService.ListPorts()
 	writeJSON(w, http.StatusOK, map[string]any{"ports": ports})
 }
 
@@ -31,7 +35,7 @@ func ServeProxyPorts(w http.ResponseWriter, r *http.Request) {
 // panic (the panic would be a 500 recovered by middleware, not a crash, but
 // "port forwarding unavailable" is the honest answer).
 func requireProxyRegistry(w http.ResponseWriter, r *http.Request) bool {
-	if service.ProxyService == nil {
+	if portregistry.ProxyService == nil {
 		writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "PortForwardUnavailable")
 		return false
 	}
@@ -57,17 +61,23 @@ func ServeProxyPortAction(w http.ResponseWriter, r *http.Request) {
 
 func registerPort(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Port      int    `json:"port"`
-		Host      string `json:"host"`
-		Name      string `json:"name"`
-		Protocol  string `json:"protocol"`
-		Direction string `json:"direction"`
+		Port       int               `json:"port"`
+		Host       string            `json:"host"`
+		Name       string            `json:"name"`
+		Protocol   string            `json:"protocol"`
+		Direction  string            `json:"direction"`
+		TargetKind string            `json:"targetKind"`
+		DeviceID   string            `json:"deviceId"`
+		Serial     *model.SerialSpec `json:"serial"`
+		LocalPort  int               `json:"localPort"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 
-	if req.Port <= 0 || req.Port > 65535 {
+	// Port 0 is allowed through for a serial target (a serial mapping has no
+	// TCP port); whether the target shape is valid is decided by the registry.
+	if req.Port < 0 || req.Port > 65535 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidPortNumber", map[string]any{jsonKeyPort: req.Port})
 		return
 	}
@@ -76,7 +86,17 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	localPort, err := service.ProxyService.RegisterPort(req.Port, req.Host, req.Name, req.Protocol, req.Direction)
+	localPort, err := portregistry.ProxyService.RegisterMapping(portregistry.MappingInput{
+		Port:       req.Port,
+		Host:       req.Host,
+		Name:       req.Name,
+		Protocol:   req.Protocol,
+		Direction:  req.Direction,
+		TargetKind: req.TargetKind,
+		DeviceID:   req.DeviceID,
+		Serial:     req.Serial,
+		LocalPort:  req.LocalPort,
+	})
 	if err != nil {
 		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
 		return
@@ -87,12 +107,15 @@ func registerPort(w http.ResponseWriter, r *http.Request) {
 
 func updatePort(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		LocalPort int    `json:"localPort"`
-		Port      int    `json:"port"`
-		Host      string `json:"host"`
-		Name      string `json:"name"`
-		Protocol  string `json:"protocol"`
-		Direction string `json:"direction"`
+		LocalPort  int               `json:"localPort"`
+		Port       int               `json:"port"`
+		Host       string            `json:"host"`
+		Name       string            `json:"name"`
+		Protocol   string            `json:"protocol"`
+		Direction  string            `json:"direction"`
+		TargetKind string            `json:"targetKind"`
+		DeviceID   string            `json:"deviceId"`
+		Serial     *model.SerialSpec `json:"serial"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -107,7 +130,16 @@ func updatePort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := service.ProxyService.UpdatePort(req.LocalPort, req.Port, req.Host, req.Name, req.Protocol, req.Direction); err != nil {
+	if err := portregistry.ProxyService.UpdateMapping(req.LocalPort, portregistry.MappingInput{
+		Port:       req.Port,
+		Host:       req.Host,
+		Name:       req.Name,
+		Protocol:   req.Protocol,
+		Direction:  req.Direction,
+		TargetKind: req.TargetKind,
+		DeviceID:   req.DeviceID,
+		Serial:     req.Serial,
+	}); err != nil {
 		writeLocalizedError(w, r, model.Forbidden(err, "AccessDenied"))
 		return
 	}
@@ -127,7 +159,7 @@ func unregisterPortByQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := service.ProxyService.UnregisterPort(port); err != nil {
+	if err := portregistry.ProxyService.UnregisterPort(port); err != nil {
 		writeLocalizedError(w, r, model.NotFound(err, "FileNotFoundShort"))
 		return
 	}
@@ -155,7 +187,7 @@ func ServeProxySetPortEnabled(w http.ResponseWriter, r *http.Request) {
 	if !requireProxyRegistry(w, r) {
 		return
 	}
-	if err := service.ProxyService.SetPortEnabled(req.LocalPort, req.Enabled); err != nil {
+	if err := portregistry.ProxyService.SetPortEnabled(req.LocalPort, req.Enabled); err != nil {
 		writeLocalizedError(w, r, model.NotFound(err, "FileNotFoundShort"))
 		return
 	}
@@ -192,13 +224,13 @@ func ServeProxyRebind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := service.ProxyService.RebindPort(req.LocalPort, req.NewLocalPort)
+	err := portregistry.ProxyService.RebindPort(req.LocalPort, req.NewLocalPort)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]any{jsonKeyStatus: "ok", "localPort": req.NewLocalPort})
-	case errors.Is(err, service.ErrRebindPortNotFound):
+	case errors.Is(err, portregistry.ErrRebindPortNotFound):
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
-	case errors.Is(err, service.ErrRebindTargetTaken):
+	case errors.Is(err, portregistry.ErrRebindTargetTaken):
 		// Distinct status so the client can retry with a different port rather
 		// than treating it as a permanent failure.
 		writeLocalizedErrorf(w, r, http.StatusConflict, "PortAlreadyRegistered")
@@ -215,6 +247,170 @@ func ServeProxyDetect(w http.ResponseWriter, r *http.Request) {
 	if !requireProxyRegistry(w, r) {
 		return
 	}
-	ports := service.ProxyService.DetectListeningPorts()
+	ports := portregistry.ProxyService.DetectListeningPorts()
 	writeJSON(w, http.StatusOK, map[string]any{"ports": ports})
+}
+
+// lanScanRequest 是 POST /api/proxy/lan-scan 的请求体。
+//
+// Where 决定谁去扫：
+//   - "server"（默认）：服务端扫它自己所在网段，同步返回结果；
+//   - "client"：服务端没有客户端那边的网卡，所以要请一台在线客户端代扫
+//     （推 WS 事件 → 客户端交回结果，见 internal/lanscan/broker.go）。
+type lanScanRequest struct {
+	Where string `json:"where"`
+	CIDR  string `json:"cidr"`
+}
+
+// ServeProxyLanScan 扫一个网段里的局域网设备。
+// POST /api/proxy/lan-scan
+//
+// 只扫本机某张网卡所在的网段（`cidr` 空串 = 自动选中的那张）：这个东西很容易
+// 被当成「扫别人内网」的工具，所以不接受手填任意网段。这道校验由
+// lanscan.ValidateCIDR 在服务端做一遍，客户端代扫时也各自再验一遍。
+func ServeProxyLanScan(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req lanScanRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	where := req.Where
+	if where == "" {
+		where = "server"
+	}
+	switch where {
+	case "server":
+		res, err := lanscan.Scan(r.Context(), req.CIDR)
+		if errors.Is(err, lanscan.ErrScanInProgress) {
+			writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanInProgress")
+			return
+		}
+		if err != nil {
+			// lanscan's own error text is neutral English; map the known ones to
+			// the locale table instead of handing the English sentence to a
+			// Chinese UI (unknown text is passed through, never hidden).
+			if key := lanScanErrorKey(err); key != "" {
+				writeLocalizedErrorf(w, r, http.StatusBadRequest, key, map[string]any{"CIDR": lanScanErrorCIDR(err)})
+				return
+			}
+			writeLocalizedError(w, r, model.NewAppError(http.StatusBadRequest, err.Error(), err))
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	case "client":
+		res, err := lanscan.Default().Request(r.Context(), req.CIDR)
+		if err != nil {
+			writeLanScanError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	default:
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+	}
+}
+
+// writeLanScanError 把客户端代扫的失败映射成给调用方看的状态码与文本。
+//
+// 与 internal/plugin/browser 的 writeExecError 同一条理由：离线 / 超时都是
+// 409（「这次没做成，可以再试或换个做法」），不是 403——403 会被模型读成
+// 「我没权限」，于是它不再尝试，用户也看不到该做的那一步（打开客户端）。
+func writeLanScanError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, lanscan.ErrNoClient):
+		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanNoClient")
+	case errors.Is(err, lanscan.ErrTimeout):
+		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanTimeout")
+	case errors.Is(err, lanscan.ErrShuttingDown):
+		writeLocalizedErrorf(w, r, http.StatusConflict, "LanScanShuttingDown")
+	default:
+		// 客户端自己报的原因（比如「这台设备没有可扫描的网段」）：原样转达，
+		// 别吞掉——那是唯一能说明到底哪一步不对的信息。已知的 lanscan 英文
+		// 文本先映射到语言表。
+		if key := lanScanErrorKey(err); key != "" {
+			writeLocalizedErrorf(w, r, http.StatusConflict, key, map[string]any{"CIDR": lanScanErrorCIDR(err)})
+			return
+		}
+		writeLocalizedError(w, r, model.NewAppError(http.StatusConflict, err.Error(), err))
+	}
+}
+
+// lanScanErrorCIDR pulls the subnet out of a lanscan error message so the
+// localized text can still name it (the raw message carries it; the locale
+// string would otherwise lose which subnet was refused).
+func lanScanErrorCIDR(err error) string {
+	msg := err.Error()
+	for _, field := range strings.Fields(msg) {
+		if strings.Contains(field, "/") || strings.Count(field, ".") == 3 {
+			return strings.TrimRight(field, ":,")
+		}
+	}
+	return ""
+}
+
+// lanScanErrorKey maps a lanscan error to its locale key ("" when unknown, so
+// the caller can pass the original text through).
+func lanScanErrorKey(err error) string {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "no scannable network interface"):
+		return "LanScanNoInterface"
+	// The server's own lanscan says "this machine's"; the desktop and Android
+	// clients say "this device's" — both come back through this mapper.
+	case strings.Contains(msg, "interface subnets"):
+		return "LanScanForeignSubnet"
+	case strings.Contains(msg, "invalid subnet"):
+		return "LanScanInvalidSubnet"
+	case strings.Contains(msg, "only ipv4 subnets"):
+		return "LanScanOnlyIPv4"
+	case strings.Contains(msg, "a lan scan is already running"):
+		return "LanScanInProgress"
+	}
+	return ""
+}
+
+// ServeProxyLanScanResult 让客户端把扫完的结果交回来。
+// POST /api/proxy/lan-scan-result
+//
+// 登录态接口（与 /api/browser/result 同一套）：客户端扫完自己 POST 回来。
+// 不存在的 id、已过期、已经交回过，都是 404：重复提交不会让调用方收到两次。
+func ServeProxyLanScanResult(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxLanScanResultBody)
+	var res lanscan.ClientResult
+	if err := json.NewDecoder(r.Body).Decode(&res); err != nil {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+	if res.ID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+	if err := lanscan.Default().Resolve(res); err != nil {
+		writeLocalizedError(w, r, model.NotFound(err, err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// maxLanScanResultBody 是 /api/proxy/lan-scan-result 的请求体上限。
+//
+// 一次扫描最多 254 台设备 × 22 个端口，正常几十 KB；给 1MB 的余量是为了
+// 「网段里设备特别多」也能交回来，再大就是异常（或者有人往这里灌数据）。
+const maxLanScanResultBody = 1 << 20
+
+// ServeProxyLanInterfaces 列本机可扫描的网卡（网段下拉用）。
+// GET /api/proxy/lan-interfaces
+func ServeProxyLanInterfaces(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	ifaces := lanscan.Interfaces()
+	if ifaces == nil {
+		ifaces = []lanscan.Interface{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"interfaces": ifaces})
 }

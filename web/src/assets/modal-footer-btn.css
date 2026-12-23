@@ -69,6 +69,17 @@
   cursor: not-allowed;
 }
 
+/* Icon-only variant of the same pill: a single-action button that carries just
+   a glyph (the share centre's open-source / direct-link / share-to). It keeps
+   EVERYTHING from `.fbtn` — height 24, radius 12, border, fill, hover — so it
+   sits level and reads as the same family as its labelled neighbours; only the
+   width collapses around the 14px icon: square 24dp, so the 12px radius turns
+   it into the round end of the pill family rather than a second, boxy shape. */
+.fbtn-icon {
+  width: calc(24 * var(--dp));
+  padding: 0;
+}
+
 /* Primary: solid accent pill. The border is a darker shade of the accent so
    the solid button still shows a visible outline against the panel. */
 .fbtn-primary {

@@ -1,0 +1,555 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"clawbench/internal/apphost"
+	"clawbench/internal/model"
+	"clawbench/internal/store"
+
+	"github.com/stretchr/testify/require"
+)
+
+// coverage_routes_engine_test.go 覆盖 routes / appsync / engine 的剩余分支。
+
+func rawReq(t *testing.T, target, projectPath string) *http.Request {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader("{bad"))
+	r.Header.Set("Content-Type", "application/json")
+	if projectPath != "" {
+		r.AddCookie(&http.Cookie{Name: model.ScopedCookieName("clawbench_project"), Value: url.QueryEscape(projectPath)})
+	}
+	return r
+}
+
+func TestRoutes_ValidationAndMethods(t *testing.T) {
+	useRouteFixtureDB(t)
+	project := newProjectDir(t)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 创建校验。
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{"name": "  "}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{"name": "x"}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, rawReq(t, "/api/workflows", project))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+
+	// 正常创建（带描述）。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
+		"name": "流", "description": "描述", "graph": scriptGraph("a"),
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var created workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.Equal(t, "描述", created.Description)
+
+	// 空 id / 未知子路径 / 方法限制。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/", project, nil))
+	require.Equal(t, http.StatusNotFound, w.Code)
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/unknown", project, nil))
+	require.Equal(t, http.StatusNotFound, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+created.ID+"/check", project, nil))
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/run", project, nil))
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/generate-name", project, nil))
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+created.ID+"/generate-name", project, nil))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+created.ID, project, nil))
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPut, "/api/workflows", project, nil))
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	// 更新校验与保留原图。
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, project, map[string]any{"name": " "}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	badStruct := Graph{
+		Version: 1,
+		Nodes:   []Node{{ID: "a", Type: NodeTypeAgent, Name: "a", AgentID: "claude", Prompt: "p"}},
+		Edges:   []Edge{{ID: "e1", From: "a", To: "missing"}},
+	}
+	w = r.serve(t, newReq(t, http.MethodPut, "/api/workflows/"+created.ID, project, map[string]any{
+		"name": "坏图", "graph": badStruct,
+	}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, project, map[string]any{"description": "新描述"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var updated workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &updated))
+	require.Equal(t, "新描述", updated.Description)
+	require.Equal(t, 1, updated.NodeCount)
+	w = r.serve(t, newReq(t, http.MethodPut, "/api/workflows/"+created.ID, project, map[string]any{"name": "改名"}))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &updated))
+	require.Equal(t, "改名", updated.Name)
+	require.Equal(t, 1, updated.NodeCount, "PUT 不带图时保留原图")
+
+	// 删除 + 再删 404。
+	w = r.serve(t, newReq(t, http.MethodDelete, "/api/workflows/"+created.ID, project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	w = r.serve(t, newReq(t, http.MethodDelete, "/api/workflows/"+created.ID, project, nil))
+	require.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestRoutes_RunActions(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_run", ProjectID: projectID, Name: "运行", Graph: scriptGraph("a", "b")}))
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 请求体非法。
+	w := r.serve(t, rawReq(t, "/api/workflows/wf_run/run", project))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+
+	// 正常运行（脚本节点）。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_run/run", project, map[string]any{"input": "开始"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var started struct {
+		RunID     string `json:"runId"`
+		SessionID string `json:"sessionId"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &started))
+	require.NotEmpty(t, started.RunID)
+	done := waitRunSettled(t, started.RunID)
+	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
+
+	// 列表过滤与错误方法。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs?workflowId=wf_run&sessionId="+started.SessionID+"&status=succeeded,failed", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs", project, nil))
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	// 详情 / 方法限制 / 空 id。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs/", project, nil))
+	require.Equal(t, http.StatusNotFound, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID, project, nil))
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs/"+started.RunID+"/cancel", project, nil))
+	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs/"+started.RunID, project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// 终态运行上的动作都报错。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/cancel", project, nil))
+	require.Equal(t, http.StatusConflict, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/pause", project, nil))
+	require.Equal(t, http.StatusConflict, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/resume", project, nil))
+	require.Equal(t, http.StatusConflict, w.Code)
+	w = r.serve(t, rawReq(t, "/api/workflow-runs/"+started.RunID+"/answer", project))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/answer", project, map[string]any{"nodeId": "a", "answer": "x"}))
+	require.Equal(t, http.StatusConflict, w.Code)
+	w = r.serve(t, rawReq(t, "/api/workflow-runs/"+started.RunID+"/confirm", project))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/confirm", project, map[string]any{"nodeId": "a", "action": "explode"}))
+	require.Equal(t, http.StatusConflict, w.Code, "非等待确认态先报状态冲突")
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/retry", project, nil))
+	require.Equal(t, http.StatusNotFound, w.Code)
+	w = r.serve(t, rawReq(t, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/chat", project))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/chat", project, map[string]any{"message": ""}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/nodes/ghost/chat", project, map[string]any{"message": "hi"}))
+	require.Equal(t, http.StatusConflict, w.Code)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/bogus", project, nil))
+	require.Equal(t, http.StatusNotFound, w.Code)
+
+	// 暂停 → 继续。
+	pausedRun := &Run{
+		ID: "r_route_pause", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunPending,
+		ProjectID: projectID, SessionID: "s_route_pause", TotalNodes: 1,
+	}
+	require.NoError(t, insertRun(pausedRun))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+pausedRun.ID+"/pause", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	got, _ := getRun(pausedRun.ID)
+	require.Equal(t, RunPaused, got.Status)
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+pausedRun.ID+"/resume", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	done = waitRunSettled(t, pausedRun.ID)
+	require.Equal(t, RunSucceeded, done.Status)
+
+	// 取消。
+	cancelRun := &Run{
+		ID: "r_route_cancel", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunPending,
+		ProjectID: projectID, SessionID: "s_route_cancel", TotalNodes: 1,
+	}
+	require.NoError(t, insertRun(cancelRun))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+cancelRun.ID+"/cancel", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	got, _ = getRun(cancelRun.ID)
+	require.Equal(t, RunCancelled, got.Status)
+
+	// 回答问题 → 继续跑完。
+	answerRun := &Run{
+		ID: "r_route_answer", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunWaitingInput,
+		ProjectID: projectID, SessionID: "s_route_answer", TotalNodes: 1,
+	}
+	answerRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	require.NoError(t, insertRun(answerRun))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+answerRun.ID+"/answer", project, map[string]any{"nodeId": "a", "answer": "好了"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done = waitRunSettled(t, answerRun.ID)
+	require.Equal(t, RunSucceeded, done.Status)
+
+	// 确认中止。
+	abortRun := &Run{
+		ID: "r_route_abort", WorkflowID: "wf_run", Snapshot: confirmScriptGraph(2), Status: RunWaitingApproval,
+		ProjectID: projectID, SessionID: "s_route_abort", TotalNodes: 3,
+	}
+	abortRun.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingApproval, "b": NodePending}
+	require.NoError(t, insertRun(abortRun))
+	oldFind, oldUpdate := cardHooks.findCardMessage, cardHooks.updateMessageContent
+	cardHooks.findCardMessage = func(string, string) (int64, int, string, bool) { return 0, 0, "", false }
+	cardHooks.updateMessageContent = func(int, string) error { return nil }
+	t.Cleanup(func() {
+		cardHooks.findCardMessage = oldFind
+		cardHooks.updateMessageContent = oldUpdate
+	})
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+abortRun.ID+"/confirm", project, map[string]any{"nodeId": "a", "action": "explode"}))
+	require.Equal(t, http.StatusBadRequest, w.Code, "未知动作")
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+abortRun.ID+"/confirm", project, map[string]any{"nodeId": "a", "action": "abort"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	got, _ = getRun(abortRun.ID)
+	require.Equal(t, RunCancelled, got.Status)
+
+	// 单节点重试。
+	retryRun := &Run{
+		ID: "r_route_retry", WorkflowID: "wf_run", Snapshot: scriptGraph("a"), Status: RunSucceeded,
+		ProjectID: projectID, SessionID: "s_route_retry", TotalNodes: 1, DoneNodes: 1,
+	}
+	retryRun.State.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded}
+	require.NoError(t, insertRun(retryRun))
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+retryRun.ID+"/nodes/a/retry", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done = waitRunSettled(t, retryRun.ID)
+	require.Equal(t, RunSucceeded, done.Status)
+}
+
+func TestRoutes_NodeIDParsersAndErrors(t *testing.T) {
+	for _, tc := range []struct {
+		sub  string
+		id   string
+		ok   bool
+		chat bool
+	}{
+		{"nodes/a/chat", "a", true, true},
+		{"nodes/a/retry", "a", true, false},
+		{"nodes//chat", "", false, false},
+		{"nodes/a/other", "", false, false},
+		{"other", "", false, false},
+	} {
+		gotChat, okChat := nodeChatID(tc.sub)
+		require.Equal(t, tc.ok && tc.chat, okChat, "chat %q", tc.sub)
+		if okChat {
+			require.Equal(t, tc.id, gotChat)
+		}
+		gotRetry, okRetry := retryNodeID(tc.sub)
+		require.Equal(t, tc.ok && !tc.chat, okRetry, "retry %q", tc.sub)
+		if okRetry {
+			require.Equal(t, tc.id, gotRetry)
+		}
+	}
+
+	// writeWorkflowError 的各类错误形状。
+	rec := httptest.NewRecorder()
+	writeWorkflowError(rec, httptest.NewRequest(http.MethodGet, "/x", http.NoBody), nil)
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+
+	rec = httptest.NewRecorder()
+	writeWorkflowError(rec, httptest.NewRequest(http.MethodGet, "/x", http.NoBody), &GraphError{})
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Contains(t, rec.Body.String(), "details")
+
+	rec = httptest.NewRecorder()
+	writeWorkflowError(rec, httptest.NewRequest(http.MethodGet, "/x", http.NoBody), errNotFound)
+	require.Equal(t, http.StatusNotFound, rec.Code)
+
+	rec = httptest.NewRecorder()
+	writeWorkflowError(rec, httptest.NewRequest(http.MethodGet, "/x", http.NoBody), context.Canceled)
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Contains(t, rec.Body.String(), "context canceled")
+}
+
+func TestAppSync_ErrorBranches(t *testing.T) {
+	// 数据库未就绪 / nil 注册表：静默跳过。
+	oldRead := dbHooks.read
+	dbHooks.read = func() dbReader { return nil }
+	require.False(t, dbReady())
+	require.NoError(t, SyncApps(&apphost.Registry{}))
+	require.NoError(t, SyncApp(&apphost.Registry{}, "x"))
+	require.NoError(t, DeleteForApp("x"))
+	dbHooks.read = oldRead
+
+	useFixtureDB(t)
+	require.NoError(t, SyncApps(nil))
+	require.NoError(t, SyncApp(nil, "x"))
+	require.NoError(t, DeleteForApp(""))
+	require.NoError(t, DeleteForApp("unknown"))
+
+	// 清单里没声明的应用：走 DeleteForApp。
+	reg := writeApp(t, t.TempDir(), "demo-app", appWorkflowJSON)
+	require.NoError(t, SyncApp(reg, "no-such-app"))
+
+	// 文件缺失：先加载有效清单，再删掉文件。
+	appsDir := t.TempDir()
+	regFile := writeApp(t, appsDir, "demo-app", appWorkflowJSON)
+	wfPath := filepath.Join(appsDir, "demo-app", "workflows", "weekly.json")
+	require.NoError(t, os.Remove(wfPath))
+	err := SyncApp(regFile, "demo-app")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "file:")
+
+	// 文件过大（> 256KB）。
+	require.NoError(t, os.WriteFile(wfPath, []byte(`{"version":1,"nodes":[],"edges":[]}`), 0o644))
+	big := `{"version":1,"nodes":[{"id":"a","type":"script","script":"` + strings.Repeat("x", apphost.MaxAppWorkflowBytes+10) + `"}],"edges":[]}`
+	require.NoError(t, os.WriteFile(wfPath, []byte(big), 0o644))
+	err = SyncApp(regFile, "demo-app")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "larger than 256KB")
+
+	// 非法 JSON。
+	require.NoError(t, os.WriteFile(wfPath, []byte("not json"), 0o644))
+	err = SyncApp(regFile, "demo-app")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "app demo-app workflow weekly")
+
+	// 结构不合法（空图）。
+	require.NoError(t, os.WriteFile(wfPath, []byte(`{"version":1,"nodes":[],"edges":[]}`), 0o644))
+	err = SyncApp(regFile, "demo-app")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "app demo-app workflow weekly")
+
+	// SyncApps 传播错误。
+	err = SyncApps(regFile)
+	require.Error(t, err)
+}
+
+func TestEngine_BindStateAndLaunchFailures(t *testing.T) {
+	useFixtureDB(t)
+	run := &Run{ID: "r_bind", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning, TotalNodes: 1}
+	require.NoError(t, insertRun(run))
+	e := newEngine(run, "/tmp", "sess")
+	other := RunState{}
+	other.ensure()
+	other.NodeStatuses["a"] = NodeSucceeded
+	e.state = &other
+	state := e.bindState(run)
+	require.Equal(t, NodeSucceeded, state.NodeStatuses["a"])
+	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["a"])
+
+	// 写节点记录失败（表不存在）：launch 直接产出一个失败结局的 job。
+	failRun := &Run{ID: "r_launch_fail", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning, TotalNodes: 1}
+	require.NoError(t, insertRun(failRun))
+	_, err := writeExec(`DROP TABLE workflow_run_nodes`)
+	require.NoError(t, err)
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e2 := newFakeEngine(t, failRun, exec)
+	e2.jobs = make(chan nodeJob, 1)
+	e2.launch(context.Background(), failRun, &failRun.State, "a")
+	job := <-e2.jobs
+	require.True(t, job.finished)
+	require.Equal(t, NodeFailed, job.out.Status)
+	require.Contains(t, job.out.Error, "写节点记录失败")
+
+	// 变量引用不存在的节点：节点直接失败。
+	useFixtureDB(t)
+	badGraph := Graph{Version: 1, Nodes: []Node{{
+		ID: "a", Type: NodeTypeScript, Name: "a", ScriptLanguage: "shell", Script: "echo a", Prompt: "{{step:ghost}}",
+	}}}.normalized()
+	run2 := &Run{ID: "r_prompt", WorkflowID: "wf", Snapshot: badGraph, Status: RunRunning, TotalNodes: 1}
+	require.NoError(t, insertRun(run2))
+	exec2 := &fakeExec{results: map[string]nodeOutcome{}}
+	e3 := newFakeEngine(t, run2, exec2)
+	e3.jobs = make(chan nodeJob, 1)
+	e3.launch(context.Background(), run2, &run2.State, "a")
+	job = <-e3.jobs
+	require.True(t, job.finished)
+	require.Equal(t, NodeFailed, job.out.Status)
+	require.Contains(t, job.out.Error, "ghost")
+	require.Empty(t, exec2.called(), "提示词变量解析失败时不应执行节点")
+}
+
+func TestEngine_WriteBackAndDrainRunning(t *testing.T) {
+	useFixtureDB(t)
+	run := &Run{ID: "r_drain", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
+	require.NoError(t, insertRun(run))
+	e := newFakeEngine(t, run, &fakeExec{})
+	state := &run.State
+	state.ensure()
+
+	// 写回被条件 UPDATE 拦住（记录不存在）。
+	job := nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
+	require.False(t, e.writeBack(run, state, job))
+
+	// aborted：记下被中止节点并标失败。
+	e.jobs = make(chan nodeJob, 2)
+	e.running = map[string]*RunNode{"a": {ID: "x"}}
+	e.aborted = true
+	e.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "x"}, out: nodeOutcome{Status: NodeSucceeded}}
+	e.drainRunning(run, state)
+	require.Equal(t, []string{"a"}, e.abortedNodes)
+	require.Equal(t, NodeFailed, state.NodeStatuses["a"])
+
+	// 非 aborted 且 finished：走 finishNode。
+	run2 := &Run{ID: "r_drain2", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
+	require.NoError(t, insertRun(run2))
+	e2 := newFakeEngine(t, run2, &fakeExec{})
+	state2 := &run2.State
+	state2.ensure()
+	e2.jobs = make(chan nodeJob, 1)
+	e2.running = map[string]*RunNode{"a": {ID: "y"}}
+	e2.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "y"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
+	e2.drainRunning(run2, state2)
+	require.Equal(t, NodeSucceeded, state2.NodeStatuses["a"])
+
+	// 非 aborted 但 writeBack 被拦住：continue，不更新账本。
+	run3 := &Run{ID: "r_drain3", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
+	require.NoError(t, insertRun(run3))
+	e3 := newFakeEngine(t, run3, &fakeExec{})
+	state3 := &run3.State
+	state3.ensure()
+	e3.jobs = make(chan nodeJob, 1)
+	e3.running = map[string]*RunNode{"a": {ID: "z"}}
+	state3.NodeStatuses["a"] = NodePending
+	e3.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "missing", ExecSeq: 99}, out: nodeOutcome{Status: NodeSucceeded}}
+	e3.drainRunning(run3, state3)
+	require.Equal(t, NodePending, state3.NodeStatuses["a"])
+
+	// 收尾阶段才出现终态结论（回边超限）：记进 terminal。
+	loop := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent)}}
+	loop.Edges = []Edge{{ID: "e_loop", From: "a", To: "a", MaxLoops: 1}}
+	loop = loop.normalized()
+	run4 := &Run{ID: "r_drain4", WorkflowID: "wf", Snapshot: loop, Status: RunRunning}
+	run4.State.ensure()
+	run4.State.EdgeCounts = map[string]int{"e_loop": 1}
+	require.NoError(t, insertRun(run4))
+	e4 := newFakeEngine(t, run4, &fakeExec{})
+	state4 := &run4.State
+	state4.ensure()
+	e4.jobs = make(chan nodeJob, 1)
+	e4.running = map[string]*RunNode{"a": {ID: "q"}}
+	e4.jobs <- nodeJob{n: node("a", NodeTypeAgent), iter: 0, row: &RunNode{ID: "q"}, finished: true, out: nodeOutcome{Status: NodeSucceeded}}
+	e4.drainRunning(run4, state4)
+	require.NotNil(t, e4.terminal)
+	require.Equal(t, RunFailed, e4.terminal.status)
+}
+
+func TestEngine_StopResultStuckAndTryEnd(t *testing.T) {
+	useFixtureDB(t)
+	run := &Run{ID: "r_stop", WorkflowID: "wf", Snapshot: lineGraph("a", "b").normalized(), Status: RunRunning}
+	require.NoError(t, insertRun(run))
+	e := newFakeEngine(t, run, &fakeExec{})
+	state := &run.State
+	state.ensure()
+
+	state.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
+	require.Equal(t, RunWaitingInput, e.stopResult(state).status)
+	state.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingApproval, "b": NodePending}
+	require.Equal(t, RunWaitingApproval, e.stopResult(state).status)
+	e.terminal = &runResult{status: RunSucceeded}
+	state.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded, "b": NodeSucceeded}
+	require.Equal(t, RunSucceeded, e.stopResult(state).status)
+	e.terminal = nil
+	require.Equal(t, RunSucceeded, e.stopResult(state).status)
+	state.NodeStatuses = map[string]NodeStatus{"a": NodePending, "b": NodePending}
+	require.Equal(t, RunFailed, e.stopResult(state).status)
+
+	// stuckOnPending：把剩余 pending 标 skipped 后再判结束。
+	state.NodeStatuses = map[string]NodeStatus{"a": NodePending, "b": NodePending}
+	status, msg := e.stuckOnPending(state)
+	require.Equal(t, RunSucceeded, status)
+	require.Equal(t, "", msg)
+	require.Equal(t, NodeSkipped, state.NodeStatuses["a"])
+
+	// tryEnd：未结束 → false；失败节点带详情；失败分支走通算成功。
+	state.NodeStatuses = map[string]NodeStatus{"a": NodePending, "b": NodeSucceeded}
+	_, end := e.tryEnd(state)
+	require.False(t, end)
+
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 0, Status: NodeFailed, Error: "具体错误",
+	}))
+	state.NodeStatuses = map[string]NodeStatus{"a": NodeFailed, "b": NodeSucceeded}
+	res, end := e.tryEnd(state)
+	require.True(t, end)
+	require.Equal(t, RunFailed, res.status)
+	require.Contains(t, res.errMsg, "具体错误")
+
+	state.Verdicts["ea"] = true // 失败节点出边是 success 边：不算恢复
+	_, end = e.tryEnd(state)
+	require.True(t, end)
+
+	// 没有错误详情时给兜底文案。
+	useFixtureDB(t)
+	run2 := &Run{ID: "r_end2", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
+	require.NoError(t, insertRun(run2))
+	e2 := newFakeEngine(t, run2, &fakeExec{})
+	s2 := &run2.State
+	s2.ensure()
+	s2.NodeStatuses = map[string]NodeStatus{"a": NodeFailed}
+	res, end = e2.tryEnd(s2)
+	require.True(t, end)
+	require.Equal(t, RunFailed, res.status)
+	require.Contains(t, res.errMsg, "没有可走的失败分支")
+	require.Equal(t, "", e2.nodeFailureDetail(s2, "a"))
+
+	// nodeAsked 的各种组合。
+	n := Node{ID: "a", AllowQuestion: true}
+	require.False(t, nodeAsked(Node{ID: "a", Clarify: true}, &Run{Trigger: TriggerCron}, nodeOutcome{Status: NodeWaitingInput}))
+	require.True(t, nodeAsked(n, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeWaitingInput}))
+	require.True(t, nodeAsked(n, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
+	require.False(t, nodeAsked(Node{ID: "a"}, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeSucceeded, Asked: true}))
+	require.False(t, nodeAsked(n, &Run{Trigger: TriggerManual}, nodeOutcome{Status: NodeSucceeded}))
+
+	// finishEngineRun 终态写 finished_at；非终态不写。
+	finRun := &Run{ID: "r_finish_engine", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning}
+	require.NoError(t, insertRun(finRun))
+	finishEngineRun(finRun, runResult{status: RunFailed, errMsg: "失败"})
+	got, _ := getRun(finRun.ID)
+	require.Equal(t, RunFailed, got.Status)
+	require.Equal(t, "失败", got.Error)
+	require.NotEmpty(t, got.FinishedAt)
+
+	waitRun := &Run{ID: "r_finish_wait", WorkflowID: "wf", Snapshot: scriptGraph("a"), Status: RunRunning}
+	require.NoError(t, insertRun(waitRun))
+	finishEngineRun(waitRun, runResult{status: RunWaitingInput})
+	got, _ = getRun(waitRun.ID)
+	require.Equal(t, RunWaitingInput, got.Status)
+	require.Empty(t, got.FinishedAt)
+}
+
+func TestEngine_StartNodeRowPrevAndTouchSession(t *testing.T) {
+	useFixtureDB(t)
+	run := &Run{ID: "r_row", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 0, ExecSeq: 2, Attempt: 1, Status: NodeFailed}))
+	run.State.ensure()
+	e := newEngine(run, "/tmp", "sess")
+	row, err := e.startNodeRow(node("a", NodeTypeAgent), 0, &run.State)
+	require.NoError(t, err)
+	require.Equal(t, 3, row.ExecSeq)
+	require.Equal(t, 1, row.Attempt)
+	require.Equal(t, NodeRunning, run.State.NodeStatuses["a"])
+
+	// chat_sessions 不存在时 touchSession 只告警。
+	touchSession("missing-session")
+}

@@ -73,20 +73,24 @@ const (
 // BuiltinMCPServerName 是 ClawBench 内置 MCP 服务的虚拟名字。
 //
 // 它是一条「虚拟服务」：不出现在用户配置的 mcp.servers 里（不落库），但
-// 智能体的策略 names 可以包含它——用户在可选服务列表里勾选它就等于启用。
+// 专家的策略 names 可以包含它——用户在可选服务列表里勾选它就等于启用。
 // ResolveMCPServers 遇到它时动态生成 stdio 配置（指向本进程的 --mcp-server）。
 const BuiltinMCPServerName = "clawbench"
 
 // builtinServerProvider 由 mcpserver 包在 init() 里注册，返回内置服务的
 // 具体配置（可执行文件路径等）。默认返回 false——model 不能 import
 // mcpserver（会成环），所以用这个回调绕开依赖方向。
-var builtinServerProvider = func() (MCPServer, bool) { return MCPServer{}, false }
+//
+// 入参是专家 id：内置服务的启动命令里要带上「我是谁」（--agent-id），
+// 子进程回调主进程时才能按这个身份做权限判断。命令是平台生成的，模型改不
+// 了它——这正是身份可以走启动命令、却不能走工具参数的原因。
+var builtinServerProvider = func(agentID string) (MCPServer, bool) { return MCPServer{}, false }
 
 // RegisterBuiltinServer 由 mcpserver 在 init() 里调用，提供内置服务的构造。
 //
 // 必须在 ResolveMCPServers 第一次被调用之前完成——init() 满足这个时序
 // （包初始化先于 main）。未注册时内置服务不会出现，是安全的降级。
-func RegisterBuiltinServer(fn func() (MCPServer, bool)) {
+func RegisterBuiltinServer(fn func(agentID string) (MCPServer, bool)) {
 	if fn != nil {
 		builtinServerProvider = fn
 	}
@@ -111,120 +115,25 @@ func RegisterAppMCPServers(fn func() []MCPServer) {
 	appServerProvider = fn
 }
 
-// MCPPolicyMode is the LEGACY per-agent MCP policy shape.
-//
-// 方案（docs/plans/2026-12-17-agent-capability-checklist-design.md）之后，勾选
-// 状态改由 MCPServerPolicy.Picked / Unpicked 表达，三种模式不再参与判断；这里
-// 保留常量只是为了让老数据的换算函数（LegacyMode）读得懂旧字段。
-//
-// Deprecated: 新代码不要再用 Mode。
-type MCPPolicyMode string
-
-const (
-	// MCPPolicyAll enables every server in the global list.
-	MCPPolicyAll MCPPolicyMode = "all"
-	// MCPPolicyNone disables MCP entirely for the agent.
-	MCPPolicyNone MCPPolicyMode = "none"
-	// MCPPolicySelected enables only the servers named in Names.
-	MCPPolicySelected MCPPolicyMode = "selected"
-)
-
 // MCPServerPolicy is an agent's MCP checklist: which servers this agent gets.
 //
 // 判断一个服务勾没勾（见 ServerPicked）：
 //   - 在 Picked 里 → 勾上；
 //   - 在 Unpicked 里 → 取消；
 //   - 两边都不在 → 按默认表：ClawBench 内置服务、应用自带的服务、用户自己配的
-//     全局服务默认勾上（新加的服务不用写任何智能体记录就自动勾上）；扫描发现
+//     全局服务默认勾上（新加的服务不用写任何专家记录就自动勾上）；扫描发现
 //     的那一类 MCP 没有，所以全部默认勾。
-//
-// 老数据（Mode / Names）不迁移：读取时由 LegacyMode() 换算成上述语义。
 type MCPServerPolicy struct {
 	// Picked / Unpicked 是用户显式勾上 / 显式取消的服务名。
 	Picked   []string `json:"picked,omitempty"`
 	Unpicked []string `json:"unpicked,omitempty"`
-
-	// Mode / Names / BuiltinDisabled 是旧格式字段，只在读取老数据时用于换算，
-	// 保存时一律写空（见 Normalized）。
-	Mode            MCPPolicyMode `json:"mode,omitempty"`
-	Names           []string      `json:"names,omitempty"`
-	BuiltinDisabled bool          `json:"builtinDisabled,omitempty"`
 }
 
-// Normalized returns the policy with the legacy fields dropped: after one save
-// the row carries only the checklist (Picked / Unpicked).
-//
-// ⚠️ 只用于「刚收到、只有新字段」的入参（PATCH 请求体、新行）。要从一条**老格式**
-// 的行换算成新格式再落库，必须用 ToChecklist——否则老字段会被直接扔掉，
-// mode=none 的智能体一次无关保存就变成「全勾」。
+// Normalized trims, drops empties and dedupes both lists.
 func (p MCPServerPolicy) Normalized() MCPServerPolicy {
 	return MCPServerPolicy{
 		Picked:   normalizeNames(p.Picked),
 		Unpicked: normalizeNames(p.Unpicked),
-	}
-}
-
-// hasLegacyFields reports whether this policy was written before the checklist
-// shape existed (mode / names / builtinDisabled present).
-func (p MCPServerPolicy) hasLegacyFields() bool {
-	return p.Mode != "" || len(p.Names) > 0 || p.BuiltinDisabled
-}
-
-// ToChecklist converts a policy to the checklist shape, expanding the legacy
-// mode fields into explicit Picked / Unpicked entries against the servers known
-// right now (global list + app-provided + built-in).
-//
-// 这是「老数据不迁移、下次保存写成新格式」里的那一步换算：读的时候按
-// ServerPicked 换算，写的时候必须把换算结果存下来，而不是把老字段丢掉。
-// 换算是逐名字用 ServerPicked 算出来的，所以读写只有一套规则。
-//
-// 边界（与设计文档一致）：老行里「全部禁用」的智能体换算后会把**当前已知**的
-// 服务全列进 Unpicked；以后新加的服务不在名单里，仍按默认表自动勾上。
-func (p MCPServerPolicy) ToChecklist() MCPServerPolicy {
-	if !p.hasLegacyFields() {
-		return p.Normalized()
-	}
-	names := make([]string, 0, len(p.Names)+4)
-	seen := make(map[string]bool)
-	add := func(n string) {
-		if n == "" || seen[n] {
-			return
-		}
-		seen[n] = true
-		names = append(names, n)
-	}
-	for _, s := range MCPServersSnapshot() {
-		add(s.Name)
-	}
-	for _, s := range appServerProvider() {
-		add(s.Name)
-	}
-	add(BuiltinMCPServerName)
-	for _, n := range p.Names {
-		add(n)
-	}
-	out := MCPServerPolicy{}
-	for _, n := range names {
-		if ServerPicked(p, n) {
-			out.Picked = append(out.Picked, n)
-		} else {
-			out.Unpicked = append(out.Unpicked, n)
-		}
-	}
-	sort.Strings(out.Picked)
-	sort.Strings(out.Unpicked)
-	return out.Normalized()
-}
-
-// LegacyMode returns the old mode field as stored, for the reader that has to
-// convert a pre-checklist row. Empty means "the row predates the column" and is
-// read as all (the same default the old Normalized used).
-func (p MCPServerPolicy) LegacyMode() MCPPolicyMode {
-	switch p.Mode {
-	case MCPPolicyNone, MCPPolicySelected:
-		return p.Mode
-	default:
-		return MCPPolicyAll
 	}
 }
 
@@ -251,33 +160,14 @@ func normalizeNames(in []string) []string {
 // 规则（与计划文档的默认勾选表一致）：
 //  1. 显式勾上 → 勾；
 //  2. 显式取消 → 不勾；
-//  3. 两边都没写 → 老数据按旧模式换算（all = 勾、none = 不勾、selected = 看
-//     Names 里有没有它）；新数据（没有任何旧字段）一律默认勾——ClawBench 内置
-//     服务、应用自带的服务、用户配的全局服务都属于「主动加的」，新加的自动勾上。
+//  3. 两边都没写 → 默认勾——ClawBench 内置服务、应用自带的服务、用户配的全局
+//     服务都属于「主动加的」，新加的自动勾上。
 func ServerPicked(policy MCPServerPolicy, name string) bool {
 	if containsName(policy.Picked, name) {
 		return true
 	}
 	if containsName(policy.Unpicked, name) {
 		return false
-	}
-	// 旧格式：只有真的读到过旧字段时才按它换算。新行（三个旧字段全空）走默认勾。
-	if policy.hasLegacyFields() {
-		switch policy.LegacyMode() {
-		case MCPPolicyNone:
-			return false
-		case MCPPolicySelected:
-			// 内置服务在旧语义里由 BuiltinDisabled 单独控制，不看 names。
-			if name == BuiltinMCPServerName {
-				return !policy.BuiltinDisabled
-			}
-			return containsName(policy.Names, name)
-		}
-		// all：内置服务看 BuiltinDisabled，其余全勾。
-		if name == BuiltinMCPServerName && policy.BuiltinDisabled {
-			return false
-		}
-		return true
 	}
 	return true
 }
@@ -429,16 +319,91 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 	// 内置服务是虚拟的：不在用户配置里，按勾选状态决定挂不挂。它是 stdio，
 	// 永远满足传输能力门。
 	if ServerPicked(policy, BuiltinMCPServerName) {
-		if s, ok := builtinServerProvider(); ok {
+		if s, ok := builtinServerProvider(agentID); ok {
 			out = append(out, s)
 		}
+	}
+	return withAgentPlaceholder(out, agentID)
+}
+
+// ResolveMCPServersForSession is ResolveMCPServers plus the conversation the
+// servers are being started for: the built-in tool service gets
+// `--session-id`, so a callback that has to name its session (the needs-confirm
+// gate) can. External CLIs get one MCP child per session, so the argument is
+// accurate for them; the built-in agent passes the session in each tool call
+// instead (and calls ResolveMCPServers directly).
+func ResolveMCPServersForSession(sessionID, agentID string, caps MCPCapabilities) []MCPServer {
+	servers := ResolveMCPServers(agentID, caps)
+	if sessionID == "" {
+		return servers
+	}
+	out := make([]MCPServer, 0, len(servers))
+	for _, s := range servers {
+		if s.Name == BuiltinMCPServerName && !hasArg(s.Args, sessionIDFlag) {
+			args := append([]string(nil), s.Args...)
+			args = append(args, sessionIDFlag, sessionID)
+			s.Args = args
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// sessionIDFlag is the built-in MCP service's session argument (see
+// internal/mcpserver/builtin.go builtinServerArgs and cmd/server main).
+const sessionIDFlag = "--session-id"
+
+// hasArg reports whether args already carries flag (or flag=value).
+func hasArg(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag || strings.HasPrefix(a, flag+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+// AgentIDPlaceholder 是 MCP 服务参数 / 环境变量里的「专家 id」占位符。
+//
+// 第三方服务是全局共享的一条定义（不是每个专家一条），要让它们也知道
+// 「我是谁」，就在参数里写 {{AGENT_ID}}，解析时替换成真实的专家 id。
+// 不写占位符 = 不带身份 = 不做专家级限制（只按项目归属校验）——这是有意
+// 的：否则用户现有的服务配完就全挂了。
+//
+// 与 {{APP_DIR}}（internal/handler/apps.go）同一个做法。
+const AgentIDPlaceholder = "{{AGENT_ID}}"
+
+// withAgentPlaceholder 把每条服务参数与环境变量里的 {{AGENT_ID}} 替换成
+// agentID。替换发生在**解析期**，不在存储期：配置里永远存着原文。
+//
+// 返回新切片，不改入参（ResolveMCPServers 的结果可能被调用方缓存或比较）。
+func withAgentPlaceholder(servers []MCPServer, agentID string) []MCPServer {
+	if agentID == "" || len(servers) == 0 {
+		return servers
+	}
+	out := make([]MCPServer, 0, len(servers))
+	for _, s := range servers {
+		cp := s
+		if len(s.Args) > 0 {
+			cp.Args = make([]string, len(s.Args))
+			for i, a := range s.Args {
+				cp.Args[i] = strings.ReplaceAll(a, AgentIDPlaceholder, agentID)
+			}
+		}
+		if len(s.Env) > 0 {
+			cp.Env = make(map[string]string, len(s.Env))
+			for k, v := range s.Env {
+				cp.Env[k] = strings.ReplaceAll(v, AgentIDPlaceholder, agentID)
+			}
+		}
+		out = append(out, cp)
 	}
 	return out
 }
 
 // appAgentServers resolves the list for an app agent: its own app's servers
 // come FIRST, so a same-named user server cannot shadow the app's built-in one.
-// 勾选状态按 ServerPicked 判断，跟普通智能体同一套规则。
+// 勾选状态按 ServerPicked 判断，跟普通专家同一套规则。
 func appAgentServers(appID string, appServers, servers []MCPServer, policy MCPServerPolicy, caps MCPCapabilities, seen map[string]bool) []MCPServer {
 	out := make([]MCPServer, 0, len(servers)+1)
 	for _, s := range appServers {
@@ -483,7 +448,7 @@ func userServers(servers, appServers []MCPServer, policy MCPServerPolicy, caps M
 		out = append(out, s)
 	}
 	for _, s := range appServers {
-		// 老应用（没声明 agents）带来的服务对所有智能体可见，按勾选状态决定
+		// 老应用（没声明 agents）带来的服务对所有专家可见，按勾选状态决定
 		// 给不给（默认勾上，用户可取消）。
 		if seen[s.Name] || s.AppScoped || !transportAllowed(s.Transport, caps) {
 			continue
@@ -573,7 +538,7 @@ func versionServers(agent *Agent, policy MCPServerPolicy) []MCPServer {
 	// 它的配置是稳定的（同一可执行文件路径），所以只要 provider 每次返回相同
 	// 内容，版本就不会每轮抖动。
 	if ServerPicked(policy, BuiltinMCPServerName) {
-		if s, ok := builtinServerProvider(); ok {
+		if s, ok := builtinServerProvider(agent.ID); ok {
 			selected = append(selected, s)
 		}
 	}
@@ -591,7 +556,7 @@ func includeAppServerInVersion(agent *Agent, s MCPServer, policy MCPServerPolicy
 		}
 		return ServerPicked(policy, s.Name)
 	}
-	// 普通智能体：声明了 agents 的应用服务不给它；老应用的服务按勾选状态决定
+	// 普通专家：声明了 agents 的应用服务不给它；老应用的服务按勾选状态决定
 	// （跟 userServers 的过滤规则必须一致，否则取消之后版本号不变、会话不重连）。
 	return !s.AppScoped && ServerPicked(policy, s.Name)
 }
@@ -666,6 +631,31 @@ func MCPServersSnapshot() []MCPServer {
 		return snap.Servers
 	}
 	return nil
+}
+
+// MCPServerExists 报告一个 MCP 服务名现在还有没有对应的服务定义。
+//
+// 给「删掉服务后从所有专家的清单里摘掉这个名字」的清理当存在判据用（见
+// agentstore.PruneMCPServers）。三类都算存在：用户配的全局服务、应用带来的
+// 服务、以及那条虚拟的内置服务——它们都是「能勾的东西」。
+//
+// 注意这是「存在」而不是「能勾的候选」：两者不一样，技能那边有一类「该智
+// 能体原生」的技能不在候选列表里但确实存在（它自己会读），按候选判会误删。
+func MCPServerExists(name string) bool {
+	if name == BuiltinMCPServerName {
+		return true
+	}
+	for _, s := range MCPServersSnapshot() {
+		if s.Name == name {
+			return true
+		}
+	}
+	for _, s := range appServerProvider() {
+		if s.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // clone deep-copies the server so a later in-place edit of the source maps

@@ -15,6 +15,24 @@
     </button>
   </div>
   <div v-else class="settings-agent-detail">
+    <!-- Disabled state banner: the only other cue was the action button
+         flipping to "Enable", which is easy to miss on a long page. -->
+    <div
+      v-if="agent?.disabled"
+      class="settings-agent-detail__disabled-banner"
+      data-testid="agent-disabled-banner"
+      role="status"
+    >
+      <Ban :size="18" class="settings-agent-detail__disabled-banner-icon" />
+      <div class="settings-agent-detail__disabled-banner-text">
+        <div class="settings-agent-detail__disabled-banner-title">
+          {{ t('settings.items.agentDisabledBannerTitle') }}
+        </div>
+        <div class="settings-agent-detail__disabled-banner-desc">
+          {{ t('settings.items.agentDisabledBannerDesc') }}
+        </div>
+      </div>
+    </div>
     <!-- App-provided agent: its persona is owned by the app, so the page says
          where it comes from. Skills and MCP are editable like any other agent
          (the app manifest overwrites them on upgrade). -->
@@ -58,73 +76,23 @@
             {{ t('settings.items.agentAvatarChange') }}
           </button>
         </div>
-        <!-- Drill-down row: a dedicated type (like `avatar`) because the generic
-             SettingsItem has no clickable row that also shows a value — `action`
-             renders no right-hand text and `info` swallows clicks. -->
+        <!-- Drill-down row: the page's one row type for "this is a state, open
+             it to change it". A dedicated type (like `avatar`) because the
+             generic SettingsItem has no clickable row that also shows a value —
+             `action` renders no right-hand text and `info` swallows clicks.
+             Every such row renders here, so a new one cannot grow its own
+             markup: the icon tile is the row's own, the value is the state, and
+             `data-action` is what the tests and the E2E specs click. -->
         <button
           v-else-if="item.type === 'nav'"
-          class="settings-agent-detail__nav-row"
-          data-action="agent-sessions"
-          @click="emit('openSessions', agentId)"
-        >
-          <span class="settings-agent-detail__nav-text">
-            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
-            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
-          </span>
-          <span class="settings-agent-detail__nav-value">
-            {{ item.value }}
-            <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
-          </span>
-        </button>
-        <!-- Model source: one row, opens the three-way picker. The sheet owns
-             the inline provider/token forms, so this row stays a plain
-             drill-down with the current value. -->
-        <button
-          v-else-if="item.type === 'model-source'"
-          class="settings-agent-detail__model-source-row"
-          data-action="agent-model-source"
-          @click="modelSourceOpen = true"
-        >
-          <span class="settings-agent-detail__nav-text">
-            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
-            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
-          </span>
-          <span class="settings-agent-detail__nav-value">
-            {{ item.value }}
-            <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
-          </span>
-        </button>
-        <!-- Capability snapshot: read-only, so it opens a dialog. Same
-             drill-down language as `nav` (which is hardwired to sessions). -->
-        <button
-          v-else-if="item.type === 'capabilities'"
-          class="settings-agent-detail__nav-row"
-          data-action="agent-capabilities"
-          @click="openCapabilities"
-        >
-          <span class="settings-agent-detail__nav-text">
-            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
-            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
-          </span>
-          <span class="settings-agent-detail__nav-value">
-            {{ item.value }}
-            <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
-          </span>
-        </button>
-        <!-- Capability rows: MCP policy and the skill whitelist. The checklists
-             used to sit inline in their own cards and made this page very long;
-             the row now carries the state and opens the drawer. -->
-        <button
-          v-else-if="item.type === 'mcp-policy' || item.type === 'skills-policy'"
           class="settings-agent-detail__nav-row settings-agent-detail__cap-row"
           :class="{ 'settings-agent-detail__cap-row--muted': item.disabled }"
-          :data-action="item.key"
+          :data-action="item.action ?? item.key"
           :disabled="item.disabled"
-          @click="openCapabilityRow(item.key)"
+          @click="openRow(item)"
         >
-          <span class="settings-agent-detail__cap-icon">
-            <Plug v-if="item.type === 'mcp-policy'" :size="15" />
-            <Sparkles v-else :size="15" />
+          <span v-if="item.icon" class="settings-agent-detail__cap-icon">
+            <component :is="item.icon" :size="15" />
           </span>
           <span class="settings-agent-detail__nav-text">
             <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
@@ -158,6 +126,26 @@
           <LoadingIndicator size="sm" inline />
           <span class="settings-agent-detail__sync-text">{{ t('settings.items.agentBackendSyncing') }}</span>
         </div>
+        <!-- Preferred model with nothing to pick (built-in agent and no model
+             provider configured). A dedicated row because it has to carry a
+             warning mark AND lead somewhere: the generic SettingsItem row has
+             no clickable warning. -->
+        <button
+          v-else-if="item.type === 'model-missing'"
+          class="settings-agent-detail__model-missing-row"
+          data-action="agent-model-missing"
+          @click="emit('navigate', 'providers')"
+        >
+          <AlertTriangle :size="16" class="settings-agent-detail__model-missing-icon" />
+          <span class="settings-agent-detail__nav-text">
+            <span class="settings-agent-detail__nav-label">{{ item.label }}</span>
+            <span v-if="item.description" class="settings-agent-detail__nav-desc">{{ item.description }}</span>
+          </span>
+          <span class="settings-agent-detail__nav-value settings-agent-detail__model-missing-action">
+            {{ item.value }}
+            <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
+          </span>
+        </button>
         <SettingsItem
           v-else
           :label="item.label || ''"
@@ -174,16 +162,24 @@
         />
       </template>
     </SettingsCard>
-    <!-- Tool grant. Only meaningful for the built-in backend, whose tools are
-         ClawBench's own; an external CLI ships its tools and ignores this. -->
-    <SettingsCard v-if="isBuiltinBackend" :title="t('settings.items.toolPolicySection')">
-      <AgentToolPolicySection :agent="agent ?? null" />
-    </SettingsCard>
 
-    <!-- MCP policy and the per-agent skill whitelist are drill-down rows in the
-         capability card: both lists are long and were crowding the page. Each
-         opens a drawer built on the same shell (AgentCapabilityDrawer). -->
+    <!-- Per-agent capability drawers. Each is a drill-down row above; the lists
+         are long enough that rendering them inline turned this page into several
+         screens of checkboxes. -->
     <AgentMCPDrawer :open="mcpDrawerOpen" :agent="agent ?? null" @close="mcpDrawerOpen = false" />
+    <AgentKBDrawer
+      :open="kbDrawerOpen"
+      :rows="kbRows"
+      :project-path="kbProjectPath"
+      :loaded="kbLoaded"
+      :loading="kbLoading"
+      :saving="kbSaving"
+      :error="kbError"
+      :selected-count="kbSelectedCount"
+      @close="kbDrawerOpen = false"
+      @toggle="toggleKb"
+      @bulk="bulkKb"
+    />
     <AgentSkillsDrawer
       :open="skillsDrawerOpen"
       :builtin="skillBuiltin"
@@ -246,86 +242,9 @@
     <div v-if="isAppAgent" class="settings-agent-detail__uninstall-hint">
       {{ t('settings.items.agentAppUninstallHint', { app: sourceAppName }) }}
     </div>
-    <!-- Integration self-test. Runs the backend's checks against this agent's
-         real configuration and prints one row per check, so a broken setup is
-         diagnosable without reading server logs. Deliberately last: it is a
-         diagnostic, not a configuration group, and sitting above the tool /
-         MCP cards made it read as their heading. -->
-    <div class="settings-agent-detail__selftest">
-      <div class="settings-agent-detail__selftest-actions">
-        <button
-          class="fbtn settings-agent-detail__selftest-btn"
-          :disabled="selfTest.testing.value"
-          @click="handleSelfTest"
-        >
-          <Activity :size="14" class="settings-agent-detail__action-icon" />
-          <span>{{ selfTest.testing.value ? t('settings.items.agentSelfTestRunning') : t('settings.items.agentSelfTest') }}</span>
-        </button>
-        <!-- Opt-in real turn. Separate button because it costs tokens: a user
-             checking configuration should not pay for a model call. -->
-        <button
-          class="fbtn settings-agent-detail__selftest-btn"
-          :disabled="selfTest.testing.value"
-          :title="t('settings.items.agentSelfTestDeepHint')"
-          @click="handleSelfTestDeep"
-        >
-          <Zap :size="14" class="settings-agent-detail__action-icon" />
-          <span>{{ t('settings.items.agentSelfTestDeep') }}</span>
-        </button>
-      </div>
-
-      <!-- Deep run outcome: the model's own words are the proof. -->
-      <div v-if="selfTest.deepResult.value" class="settings-agent-detail__selftest-deep">
-        <div class="settings-agent-detail__selftest-deep-line">
-          {{ t('settings.items.agentSelfTestDeepReply', { reply: selfTest.deepResult.value.reply ?? '' }) }}
-        </div>
-        <div class="settings-agent-detail__selftest-deep-meta">
-          {{ t('settings.items.agentSelfTestDeepMeta', {
-            transport: selfTest.deepResult.value.transport ?? '',
-            stopReason: selfTest.deepResult.value.stopReason ?? '',
-            ms: selfTest.deepResult.value.durationMs ?? 0,
-          }) }}
-        </div>
-      </div>
-
-      <div v-if="selfTest.error.value" class="settings-agent-detail__selftest-error">
-        {{ selfTest.error.value }}
-      </div>
-
-      <!-- NOT an `v-else-if`: when a real-turn run is REFUSED, the error and
-           the static checks arrive together, and the rows are the only thing
-           that says which check blocked it. (A successful turn sets no
-           `result`, so the rows never appear for the cheap/deep mix-up that
-           made the two buttons look identical.) -->
-      <div
-        v-if="selfTest.result.value"
-        class="settings-agent-detail__selftest-result"
-        :class="{ 'settings-agent-detail__selftest-result--fail': !selfTest.result.value.ok }"
-      >
-        <div class="settings-agent-detail__selftest-summary">
-          {{ t('settings.items.agentSelfTestSummary', {
-            passed: selfTest.result.value.passed,
-            warned: selfTest.result.value.warned,
-            failed: selfTest.result.value.failed,
-          }) }}
-        </div>
-        <ul class="settings-agent-detail__selftest-list">
-          <li
-            v-for="check in selfTest.result.value.checks"
-            :key="check.key"
-            class="settings-agent-detail__selftest-check"
-            :class="`settings-agent-detail__selftest-check--${check.status}`"
-          >
-            <span class="settings-agent-detail__selftest-status">{{ selfTestStatusLabel(check.status) }}</span>
-            <span class="settings-agent-detail__selftest-key">{{ t(`settings.items.agentSelfTestCheck.${check.key}`) }}</span>
-            <span v-if="check.detail" class="settings-agent-detail__selftest-detail">{{ check.detail }}</span>
-          </li>
-        </ul>
-      </div>
-    </div>
     <SwitchBackendDrawer
       :open="switchBackendOpen"
-      :current-backend="agent?.backend ?? ''"
+      :current-harness-id="agent?.harnessId ?? ''"
       :error-message="switchBackendError"
       @close="switchBackendOpen = false"
       @confirmed="handleSwitchBackend"
@@ -364,32 +283,54 @@
       @close="modelSourceOpen = false"
       @changed="handleModelSourceChanged"
     />
-    <!-- Read-only capability snapshot. The state is read from the same
-         acpStates cache the mode/effort pickers use. -->
-    <AgentCapabilitiesDrawer
-      :open="capabilitiesOpen"
+    <!-- The rest of the configuration, one level down: the system prompt, the
+         agent-declared session defaults, the tool grant and everything that is
+         a fact about the agent rather than a setting. -->
+    <AgentSystemPromptDrawer
+      :open="systemPromptOpen"
       :agent="agent ?? null"
-      :state="capabilitiesState"
-      @close="capabilitiesOpen = false"
+      @close="systemPromptOpen = false"
+    />
+    <AgentConfigOptionsDrawer
+      :open="configOptionsOpen"
+      :options="configOptions"
+      :picks="agent?.defaultModelConfigOptions ?? {}"
+      :saving="configOptionSaving"
+      @close="configOptionsOpen = false"
+      @set="setConfigOption"
+    />
+    <AgentToolPolicyDrawer
+      :open="toolPolicyOpen"
+      :agent="agent ?? null"
+      @close="toolPolicyOpen = false"
+    />
+    <AgentAboutDrawer
+      :open="aboutOpen"
+      :agent="agent ?? null"
+      @close="aboutOpen = false"
+      @open-sessions="handleOpenSessions"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
-import { Activity, AppWindow, ArrowLeft, Ban, ChevronRight, Copy, Cpu, PackagePlus, Play, Plug, Sparkles, Trash2, UserX, Zap } from 'lucide-vue-next'
+import { computed, ref, onMounted, type Component } from 'vue'
+import { AlertTriangle, AppWindow, ArrowLeft, Ban, BookOpen, ChevronRight, Copy, Cpu, PackagePlus, Play, Plug, ShieldCheck, Sparkles, Trash2, UserX } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsItem from './SettingsItem.vue'
 import { CUSTOM_OPTION_VALUE } from './settingsFieldMap'
 import AgentMCPDrawer from './AgentMCPDrawer.vue'
+import AgentKBDrawer from './AgentKBDrawer.vue'
 import AgentSkillsDrawer from './AgentSkillsDrawer.vue'
-import AgentToolPolicySection from './AgentToolPolicySection.vue'
+import AgentSystemPromptDrawer from './AgentSystemPromptDrawer.vue'
+import AgentConfigOptionsDrawer from './AgentConfigOptionsDrawer.vue'
+import AgentToolPolicyDrawer from './AgentToolPolicyDrawer.vue'
+import AgentAboutDrawer from './AgentAboutDrawer.vue'
 import SettingsCard from './SettingsCard.vue'
 import CopyAgentDrawer from './CopyAgentDrawer.vue'
 import SwitchBackendDrawer from './SwitchBackendDrawer.vue'
 import AgentAvatarDrawer from './AgentAvatarDrawer.vue'
 import ModelSourceSheet from './ModelSourceSheet.vue'
-import AgentCapabilitiesDrawer from './AgentCapabilitiesDrawer.vue'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -397,12 +338,15 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import { bareModelId } from '@/utils/modelSelection'
 import { getBackendDisplayName } from '@/utils/backendNames'
 import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
-import { useAgents, populateACPStateFromCache, getAgentAcpState, type AgentRecord, type AcpState } from '@/composables/useAgents'
+import { useAgents, populateACPStateFromCache, type AgentRecord } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
 import { patchAgentField, patchAgentFields, useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useAgentSkills } from '@/composables/useAgentSkills'
+import { useAgentKb } from '@/composables/useAgentKb'
 import {
+  TOOL_CAP_LABEL_KEYS,
   enabledMcpCount,
+  grantedToolCaps,
   mcpServersWithApps,
 } from '@/utils/agentCapabilities'
 import type { AvatarSaveSpec } from '@/utils/avatarPolicy'
@@ -411,7 +355,6 @@ import { useHostApps } from '@/composables/useHostApps'
 import type { ModelPrice } from '@/utils/modelPrice'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
-import { useAgentSelfTest, type AgentSelfTestCheck } from '@/composables/useAgentSelfTest'
 import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
@@ -435,12 +378,17 @@ const emit = defineEmits<{
    * rather than inside a card.
    */
   openSessions: [agentId: string]
+  /**
+   * Go to another settings category (a push on the nav stack). Used by the
+   * "no model configured" warning on the preferred-model row, which leads to
+   * the model providers page.
+   */
+  navigate: [categoryId: string]
 }>()
 
 const { t } = useI18n()
 const toast = useToast()
 const dialog = useDialog()
-const selfTest = useAgentSelfTest()
 // Same refresh action the chat session sheet uses: the agent is asked for its
 // current models / thinking levels / modes, and the answer is written into the
 // shared agent cache this page's pickers read.
@@ -454,27 +402,15 @@ const copying = ref(false)
 const copyError = ref('')
 const avatarPickerOpen = ref(false)
 const installDialogOpen = ref(false)
-// Read-only capability snapshot; the dialog itself owns no state.
-const capabilitiesOpen = ref(false)
-const capabilitiesState = ref<AcpState | null>(null)
 
-/**
- * Open the capability view with a fresh snapshot.
- *
- * The agent list (which carries the capability bits) is loaded once when
- * settings opens; a probe that runs during a later turn never reaches the open
- * page. Force a re-read on open so the user does not have to reload the page.
- */
-async function openCapabilities() {
-  capabilitiesOpen.value = true
-  capabilitiesState.value = getAgentAcpState(props.agentId)
-  try {
-    await loadAgents(true)
-  } catch {
-    // A failed refresh must not block a read-only view; keep the cached copy.
-  }
-  capabilitiesState.value = getAgentAcpState(props.agentId)
-}
+// The four drill-down sheets. Each owns its own data and saving; the page only
+// keeps the open flag, so this component is a list of states + a list of
+// drawers rather than a form.
+const systemPromptOpen = ref(false)
+const configOptionsOpen = ref(false)
+const toolPolicyOpen = ref(false)
+const aboutOpen = ref(false)
+const configOptionSaving = ref(false)
 
 /**
  * Model providers the user configured in Settings → Model Providers. Fetched
@@ -538,11 +474,37 @@ const sourceAppName = computed(() => {
 // The two capability rows are drill-downs; the checklists live in drawers.
 const mcpDrawerOpen = ref(false)
 const skillsDrawerOpen = ref(false)
+const kbDrawerOpen = ref(false)
 const { getServerValue } = useSettingsConfig()
 
-function openCapabilityRow(key: string) {
-  if (key === 'mcp_policy') mcpDrawerOpen.value = true
-  else if (key === 'skills_policy') skillsDrawerOpen.value = true
+/**
+ * Open a drill-down row's sheet. One switch for every row type: the rows used
+ * to each carry their own `openX()` because each one was its own template
+ * branch, which is exactly how this page grew five copies of the same markup.
+ */
+function openRow(item: AgentItem) {
+  switch (item.key) {
+    case 'system_prompt': systemPromptOpen.value = true; break
+    case 'model_source': modelSourceOpen.value = true; break
+    case 'config_options': configOptionsOpen.value = true; break
+    case 'mcp_policy': mcpDrawerOpen.value = true; break
+    case 'skills_policy': skillsDrawerOpen.value = true; break
+    case 'kb_policy': kbDrawerOpen.value = true; break
+    case 'tool_policy': toolPolicyOpen.value = true; break
+    case 'about': aboutOpen.value = true; break
+  }
+}
+
+/**
+ * Leave for the "conversations using this agent" page.
+ *
+ * The sessions list is a page of its own (paged, cross-project), so the sheet
+ * closes first — otherwise it would sit on top of the page the user just asked
+ * for.
+ */
+function handleOpenSessions() {
+  aboutOpen.value = false
+  emit('openSessions', props.agentId)
 }
 
 const mcpServers = computed(() =>
@@ -590,6 +552,31 @@ const skillsSummary = computed(() => {
   })
 })
 
+/**
+ * 知识库清单也在这里加载（不是等抽屉打开才拉）：能力那一行要显示
+ * 「已启用 N / M」，总数必须在抽屉打开前就存在。
+ */
+const {
+  rows: kbRows,
+  projectPath: kbProjectPath,
+  loaded: kbLoaded,
+  loading: kbLoading,
+  saving: kbSaving,
+  error: kbError,
+  selectedCount: kbSelectedCount,
+  toggle: toggleKb,
+  bulk: bulkKb,
+} = useAgentKb(agent)
+
+const kbSummary = computed(() => {
+  if (kbLoading.value) return t('settings.items.agentCapabilitySkillsLoading')
+  if (!kbLoaded.value) return ''
+  return t('settings.items.kbAgentCount', {
+    selected: kbSelectedCount.value,
+    total: kbRows.value.length,
+  })
+})
+
 const switchBackendOpen = ref(false)
 const switchBackendError = ref('')
 const switchingBackend = ref(false)
@@ -602,6 +589,22 @@ const switchingBackend = ref(false)
  * loading".
  */
 const syncingBackend = ref(false)
+
+/** The agent-declared session options the config-options sheet lists. */
+const configOptions = computed(() =>
+  syncingBackend.value ? [] : getAgentAvailableConfigOptions(props.agentId),
+)
+
+/**
+ * The tool grant in words — that is the whole answer a user wants from this
+ * row ("can it run commands?"), and it reads the same closure the grant editor
+ * does, so the row and the sheet cannot disagree.
+ */
+const toolGrantSummary = computed(() => {
+  const caps = grantedToolCaps(agent.value?.toolPolicy)
+  if (caps.length === 0) return t('settings.items.agentToolPolicyNoneValue')
+  return caps.map((c) => t(TOOL_CAP_LABEL_KEYS[c] ?? 'settings.items.toolPolicyRead')).join(' / ')
+})
 
 /** The AI this agent runs on, as a product name rather than the wire id. */
 const backendDisplayName = computed(() => getBackendDisplayName(agent.value?.backend || ''))
@@ -616,19 +619,10 @@ const isDefaultAgentValue = computed(() => agent.value?.id === defaultAgentId.va
 // missing — the list starts empty, so before the fetch lands every id is absent.
 const agentMissing = computed(() => !agent.value && agentsLoaded.value)
 
-// A user-defined ACP agent (issue #557). Its backend has no registry entry, so
-// every capability comes from the agent at runtime, which is why it needs no
-// special handling beyond keeping the command field editable when it is empty.
-const isCustomAcpAgent = computed(() => agent.value?.backend === 'custom-acp')
-
-/**
- * Whether auto-discovery owns this agent's `acp_command`.
- *
- * The server computes this (`backendHasSpec`, from model.FindSpecByBackend) and
- * applies the exact same predicate in its PATCH guard, so the UI cannot offer
- * an edit the API rejects — or hide one it would accept.
- */
-const hasBackendSpec = computed(() => agent.value?.backendHasSpec === true)
+// A user-defined ACP agent (issue #557) and a spec-backed one both need to know
+// whether auto-discovery owns `acp_command` — but that question is answered in
+// the "about this agent" sheet, where the command is edited, so the two flags
+// live there (AgentAboutDrawer) instead of here.
 
 /**
  * Whether this agent's tools are ClawBench's own (the built-in backend).
@@ -647,12 +641,22 @@ interface AgentItem {
   description?: string
   /** Caveat about when an edit takes effect (see SettingsItem's `note`). */
   note?: string
-  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-source' | 'capabilities' | 'mcp-policy' | 'skills-policy'
+  /**
+   * `nav` is the page's one drill-down row type: a state on the right, an
+   * optional icon tile on the left, and a sheet behind it. Every capability /
+   * prompt / info row is a `nav` — the per-feature types this used to have
+   * (`capabilities`, `model-source`, `mcp-policy`, …) differed only in markup.
+   */
+  type: 'switch' | 'select' | 'number' | 'text' | 'info' | 'header' | 'avatar' | 'nav' | 'backend' | 'sync' | 'model-missing'
   options?: { label: string; value: unknown; groupKey?: string }[]
   warning?: string
   value?: unknown
   patchField?: string
   disabled?: boolean
+  /** `nav` rows: the icon shown in the row's tile. */
+  icon?: Component
+  /** `nav` rows: the `data-action` attribute (defaults to `key`). */
+  action?: string
 }
 
 /** Current model source: login, a custom provider, the vendor token, or none
@@ -738,14 +742,50 @@ const items = computed<AgentItem[]>(() => {
   // but ClawBench still injects this text into the first user turn as
   // `[System Instructions: …]` (and again after a compaction), so the field is
   // live for ACP agents too — it appends to what the agent already carries.
+  //
+  // A drill-down row: the prompt is a multi-line text, and once a user wrote a
+  // real one into it the inline field alone pushed the rest of this page below
+  // the fold. The row states whether anything is set.
   result.push({
-    key: 'custom_system_prompt',
+    key: 'system_prompt',
     label: t('settings.items.agentSystemPrompt'),
     description: t('settings.items.agentSystemPromptDesc'),
-    note: isAppAgent.value ? t('settings.items.agentAppManagedDesc') : t('settings.items.agentSystemPromptNote'),
-    type: isAppAgent.value ? 'info' : 'textarea',
-    warning: isAppAgent.value ? undefined : t('settings.items.agentSystemPromptWarning'),
-    patchField: isAppAgent.value ? undefined : 'custom_system_prompt',
+    type: 'nav',
+    value: a.customSystemPrompt
+      ? t('settings.items.agentSystemPromptFilled', { chars: a.customSystemPrompt.length })
+      : t('settings.items.agentSystemPromptUnset'),
+  })
+
+  // -- Usage preference: how this agent behaves when it is picked. Three
+  // switches — too little to carry a card of its own, so they close the
+  // Identity card instead.
+  result.push({
+    key: 'is_default_agent',
+    label: t('settings.items.agentIsDefault'),
+    description: t('settings.items.agentIsDefaultDesc'),
+    type: 'switch',
+  })
+
+  // New-session auto-approve default
+  result.push({
+    key: 'auto_approve',
+    label: t('settings.items.agentAutoApprove'),
+    description: t('settings.items.agentAutoApproveDesc'),
+    type: 'switch',
+    patchField: 'auto_approve',
+  })
+
+  // Scope: 仅当前项目 (only visible in the current project). The default agent
+  // cannot be scoped (the backend refuses it too), so its switch is disabled
+  // with a tooltip — mirroring the disable-default rule.
+  result.push({
+    key: 'project_scope',
+    label: t('settings.items.agentProjectOnly'),
+    description: t('settings.items.agentProjectOnlyDesc'),
+    type: 'switch',
+    patchField: 'project_scope',
+    warning: isDefaultAgentValue.value ? t('settings.items.agentCannotScopeDefault') : undefined,
+    disabled: isDefaultAgentValue.value,
   })
 
   // -- AI backend section: everything that describes the AI this agent runs
@@ -794,7 +834,9 @@ const items = computed<AgentItem[]>(() => {
     result.push({
       key: 'preferred_model',
       label: t('settings.items.agentPreferredModel'),
-      description: usingCatalogModels ? t('settings.items.agentCatalogModelsDesc') : undefined,
+      description: usingCatalogModels
+        ? t('settings.items.agentCatalogModelsDesc')
+        : t('settings.items.agentPreferredModelDesc'),
       note: usingCatalogModels ? t('settings.items.agentCatalogModelsNote') : undefined,
       type: 'select',
       options: modelChoices.map((m: { name: string; id: string; price?: ModelPrice; credits?: string; provider?: string; providerId?: number }) => ({
@@ -832,6 +874,24 @@ const items = computed<AgentItem[]>(() => {
     })
   }
 
+  // Built-in agent with nothing to pick: its models come from the model
+  // providers the user configured, so an empty list means "no provider set up
+  // yet", not "still loading". The row stays in place with a warning that leads
+  // to the provider settings page — otherwise the whole row vanishes and the
+  // page gives no clue about what is missing.
+  //
+  // Not for an ACP agent: an empty list there means the agent has not reported
+  // its models yet, and sending the user to model providers would be wrong.
+  if (!syncingBackend.value && modelChoices.length === 0 && a.builtinBackend) {
+    result.push({
+      key: 'preferred_model',
+      label: t('settings.items.agentPreferredModel'),
+      description: t('settings.items.agentPreferredModelMissingDesc'),
+      type: 'model-missing',
+      value: t('settings.items.agentPreferredModelMissingAction'),
+    })
+  }
+
   // Model source: one row, three ways to get model credentials. The sheet owns
   // the choice and the inline forms; this row only shows the current one.
   //
@@ -843,7 +903,8 @@ const items = computed<AgentItem[]>(() => {
       key: 'model_source',
       label: t('settings.items.agentModelSource'),
       description: modelSourceDescription(a),
-      type: 'model-source',
+      type: 'nav',
+      action: 'agent-model-source',
       value: modelSourceLabel(a),
     })
   }
@@ -853,9 +914,9 @@ const items = computed<AgentItem[]>(() => {
     result.push({
       key: 'preferred_thinking_effort',
       label: t('settings.items.agentPreferredThinkingEffort'),
-      // The built-in agent's levels are translated by our own client, and a
-      // model that cannot reason rejects the parameter instead of ignoring it.
-      description: a.builtinBackend ? t('settings.items.agentPreferredThinkingEffortDesc') : undefined,
+      // Shown for EVERY agent: the consequence (a model that cannot reason
+      // errors out rather than ignoring the level) is not built-in-specific.
+      description: t('settings.items.agentPreferredThinkingEffortDesc'),
       type: 'select',
       // 档位名而不是 agent 自己的英文名（xhigh / Extra high），与抽屉、
       // 底部信息条用同一份规则；认不出档位的照旧显示原名。
@@ -873,7 +934,9 @@ const items = computed<AgentItem[]>(() => {
     result.push({
       key: 'preferred_mode',
       label: t('settings.items.agentPreferredMode'),
-      description: a.builtinBackend ? t('settings.items.agentPreferredModeDesc') : undefined,
+      // Shown for EVERY agent: "a mode only narrows the tool grant" is true of
+      // ACP agents' own modes too, and it is the part users get wrong.
+      description: t('settings.items.agentPreferredModeDesc'),
       type: 'select',
       // 档位名而不是 agent 自己的英文名（Accept Edits / Bypass permissions），
       // 与抽屉、输入栏小标签用同一份规则；认不出档位的照旧显示原名。
@@ -886,94 +949,33 @@ const items = computed<AgentItem[]>(() => {
   // this agent's default model start with. Labels and choices come straight
   // from the agent, so only the boolean pair is translated.
   //
+  // One drill-down row now: the number of options is whatever the agent decides
+  // to declare, and a dozen inline pickers turned this page into its own
+  // questions. The sheet lists them all.
+  //
   // Also backend-reported, so hidden while a switch is being synced.
-  for (const opt of (syncingBackend.value ? [] : getAgentAvailableConfigOptions(a.id))) {
-    // Only the user's remembered pick counts. The value the agent reported is
-    // NOT a default we should display as selected: it is whatever the last
-    // session happened to run, and saving it silently would pin the agent's
-    // future default (issue #746).
-    const picked = a.defaultModelConfigOptions?.[opt.configId] || ''
-    if (opt.type === 'boolean') {
-      // A switch cannot express "no default configured": it would have to show
-      // false, and saving it would pin the agent's OFF forever, with no way back
-      // to "follow the agent". Three explicit choices keep the tri-state honest.
-      result.push({
-        key: `config_option:${opt.configId}`,
-        label: opt.name || opt.configId,
-        description: opt.description,
-        type: 'select',
-        options: [
-          { label: t('settings.items.agentConfigOptionUnset'), value: '' },
-          { label: t('chat.sessionSetting.on'), value: 'true' },
-          { label: t('chat.sessionSetting.off'), value: 'false' },
-        ],
-        value: picked,
-        patchField: 'preferred_config_options',
-      })
-      continue
-    }
+  const options = syncingBackend.value ? [] : getAgentAvailableConfigOptions(a.id)
+  if (options.length > 0) {
     result.push({
-      key: `config_option:${opt.configId}`,
-      label: opt.name || opt.configId,
-      description: opt.description,
-      type: 'select',
-      // The empty option is "no default configured": picking it clears the
-      // stored entry, so the agent's own default applies again.
-      options: [
-        { label: t('settings.items.agentConfigOptionUnset'), value: '' },
-        ...(opt.values || []).map((v) => ({ label: v.name || v.id, value: v.id })),
-      ],
-      value: picked,
-      patchField: 'preferred_config_options',
+      key: 'config_options',
+      label: t('settings.items.agentConfigOptionsSection'),
+      description: t('settings.items.agentConfigOptionsDesc'),
+      type: 'nav',
+      action: 'agent-config-options',
+      // Only the user's remembered pick counts. The value the agent reported is
+      // NOT a default we should display as selected: it is whatever the last
+      // session happened to run, and saving it silently would pin the agent's
+      // future default (issue #746).
+      value: t('settings.items.agentConfigOptionsCount', {
+        selected: options.filter((o) => (a.defaultModelConfigOptions?.[o.configId] || '') !== '').length,
+        total: options.length,
+      }),
     })
   }
 
-  // ACP command. Editable for any agent whose command is NOT owned by
-  // auto-discovery.
-  //
-  // For a spec-backed agent the field is read-only on purpose. Discovery owns
-  // `acp_command` there — model.RefreshAgents' syncAgentInfrastructure does
-  // `UPDATE agents SET acp_command = <spec> WHERE backend = ?`
-  // — so any edit a user made would be silently reverted on the next startup or
-  // "Rescan", including a deliberate clear. Offering an input that quietly
-  // undoes itself is worse than showing the effective value.
-  //
-  // Agents with no registry spec (a YAML-defined one like the E2E acp-mock, or
-  // a custom ACP agent) are not touched by that sync, and the API accepts the
-  // PATCH for them, so the field stays editable there.
-  if (a.acpCommand || isCustomAcpAgent.value) {
-    const editable = !hasBackendSpec.value && !isAppAgent.value
-    result.push({
-      key: 'acp_command',
-      label: t('settings.items.agentAcpCommand'),
-      description: t(
-        editable
-          ? 'settings.items.agentAcpCommandDesc'
-          : 'settings.items.agentAcpCommandDescBuiltin'
-      ),
-      // `note` (not `warning`): the latter only renders inside the textarea
-      // editor, and this caution must be visible before the user opens the
-      // field — the command runs with the server's privileges.
-      note: t('settings.items.agentAcpCommandWarning'),
-      type: editable ? 'text' : 'info',
-      patchField: editable ? 'acp_command' : undefined,
-    })
-  }
-
-  // Capability snapshot: which session/transport capabilities the backend
-  // actually has. Read-only, so it opens a dialog instead of an inline control;
-  // the row uses the same drill-down language as the session count.
-  result.push({
-    key: 'capabilities',
-    label: t('settings.items.agentCapabilities'),
-    description: t('settings.items.agentCapabilitiesDesc'),
-    type: 'capabilities',
-    value: t('settings.items.agentCapabilitiesView'),
-  })
-
-  // -- Capability section: the two per-agent checklists. They used to be their
-  // own cards with the full lists inline; both are now drill-down rows, so the
-  // page states the outcome and the drawer does the picking.
+  // -- Capability section: the per-agent checklists and the tool grant. Each
+  // used to be its own inline card; they are drill-down rows now, so the page
+  // states the outcome and the drawer does the picking.
   result.push({ key: 'header-capability', label: t('settings.items.agentSectionCapability'), type: 'header' })
 
   result.push({
@@ -982,7 +984,8 @@ const items = computed<AgentItem[]>(() => {
     description: agent.value?.mcpUnsupportedBackend === true
       ? t('settings.items.mcpAgentUnsupported')
       : t('settings.items.agentCapabilityMcpDesc'),
-    type: 'mcp-policy',
+    type: 'nav',
+    icon: Plug,
     value: mcpSummary.value,
     disabled: agent.value?.mcpUnsupportedBackend === true,
   })
@@ -991,66 +994,54 @@ const items = computed<AgentItem[]>(() => {
     key: 'skills_policy',
     label: t('settings.items.skillsAgentSection'),
     description: t('settings.items.agentCapabilitySkillsDesc'),
-    type: 'skills-policy',
+    type: 'nav',
+    icon: Sparkles,
     value: skillsSummary.value,
   })
 
-  // -- Usage preference section: how this agent behaves when it is picked,
-  // nothing about the AI that runs it.
-  result.push({ key: 'header-preference', label: t('settings.items.agentSectionPreference'), type: 'header' })
-
-  // Set as Default Agent
   result.push({
-    key: 'is_default_agent',
-    label: t('settings.items.agentIsDefault'),
-    description: t('settings.items.agentIsDefaultDesc'),
-    type: 'switch',
-  })
-
-  // New-session auto-approve default
-  result.push({
-    key: 'auto_approve',
-    label: t('settings.items.agentAutoApprove'),
-    description: t('settings.items.agentAutoApproveDesc'),
-    type: 'switch',
-    patchField: 'auto_approve',
-  })
-
-  // Scope: 仅当前项目 (only visible in the current project). The default agent
-  // cannot be scoped (the backend refuses it too), so its switch is disabled
-  // with a tooltip — mirroring the disable-default rule.
-  result.push({
-    key: 'project_scope',
-    label: t('settings.items.agentProjectOnly'),
-    description: t('settings.items.agentProjectOnlyDesc'),
-    type: 'switch',
-    patchField: 'project_scope',
-    warning: isDefaultAgentValue.value ? t('settings.items.agentCannotScopeDefault') : undefined,
-    disabled: isDefaultAgentValue.value,
-  })
-
-  // -- Information section --
-  result.push({ key: 'header-info', label: t('settings.items.agentSectionInfo'), type: 'header' })
-
-  // Usage counts: interactive sessions (archived included) and tasks bound to
-  // this agent. Both are derived server-side and gate the delete button.
-  //
-  // The session row is a DRILL-DOWN: the number alone cannot answer "which
-  // conversations?", and the answer spans projects, so it opens a paged page.
-  result.push({
-    key: 'session_count',
-    label: t('settings.items.agentSessionCountLabel'),
-    description: t('settings.items.agentSessionCountDesc'),
+    key: 'kb_policy',
+    label: t('settings.items.kbAgentSection'),
+    // 知识库是通过内置 MCP 服务访问的：后端挂不上 MCP 时这份清单不生效，
+    // 照 mcp_policy 那一行一样置灰并说明原因，否则用户会以为勾了就管用。
+    description: agent.value?.mcpUnsupportedBackend === true
+      ? t('settings.items.kbAgentUnsupported')
+      : t('settings.items.kbAgentDrawerDesc'),
     type: 'nav',
-    value: t('settings.items.agentSessionCount', { count: a.sessionCount ?? 0 }),
+    icon: BookOpen,
+    value: kbSummary.value,
+    disabled: agent.value?.mcpUnsupportedBackend === true,
   })
 
+  // Tool grant. Only meaningful for the built-in backend, whose tools are
+  // ClawBench's own; an external CLI ships its tools and ignores this. The row
+  // states the grant in words (that is the whole answer a user wants) and the
+  // grant editor itself lives in the sheet — it was a nine-control card here.
+  if (isBuiltinBackend.value) {
+    result.push({
+      key: 'tool_policy',
+      label: t('settings.items.toolPolicySection'),
+      description: t('settings.items.agentToolPolicyRowDesc'),
+      type: 'nav',
+      action: 'agent-tool-policy',
+      icon: ShieldCheck,
+      value: toolGrantSummary.value,
+    })
+  }
+
+  // -- About section: everything that is a FACT about this agent rather than a
+  // setting (usage counts, the ACP command, the capability snapshot and the
+  // self-test). Its own card — it is not a capability — and its own sheet, so
+  // none of it takes room on a page that is for editing.
+  result.push({ key: 'header-about', label: t('settings.items.agentSectionAbout'), type: 'header' })
+
   result.push({
-    key: 'task_count',
-    label: t('settings.items.agentTaskCountLabel'),
-    description: t('settings.items.agentTaskCountDesc'),
-    type: 'info',
-    value: t('settings.items.agentTaskCount', { count: a.taskCount ?? 0 }),
+    key: 'about',
+    label: t('settings.items.agentAboutSection'),
+    description: t('settings.items.agentAboutDesc'),
+    type: 'nav',
+    action: 'agent-about',
+    value: t('settings.items.agentCapabilitiesView'),
   })
 
   return result
@@ -1065,7 +1056,7 @@ const groups = computed<{ key: string; title: string; items: AgentItem[] }[]>(()
       if (cur) out.push(cur)
       cur = { key: item.key, title: item.label || '', items: [] }
     } else {
-      if (!cur) cur = { key: 'header-preference', title: t('settings.items.agentSectionPreference'), items: [] }
+      if (!cur) cur = { key: 'header-identity', title: t('settings.items.agentSectionIdentity'), items: [] }
       cur.items.push(item)
     }
   }
@@ -1101,14 +1092,8 @@ function getItemValue(item: AgentItem): unknown {
       return a.name || ''
     case 'specialty':
       return a.specialty || ''
-    case 'custom_system_prompt':
-      // The user's own text is the only prompt value stored; the shared prefix is
-      // composed at runtime and never round-trips through the client.
-      return a.customSystemPrompt || ''
     case 'backend':
       return a.backend || ''
-    case 'acp_command':
-      return a.acpCommand || ''
     default:
       return ''
   }
@@ -1158,6 +1143,27 @@ async function handleModelSourceChanged() {
   await loadProviders()
 }
 
+/**
+ * Save one agent-declared config option's default.
+ *
+ * The request is a FLAT map applied to the agent's default model (issue #746),
+ * so the changed id is merged into the current picks instead of replacing them.
+ * A whole-map write would clear every other option's default.
+ */
+async function setConfigOption(configId: string, value: string) {
+  if (!configId) return
+  const current = { ...(getAgent(props.agentId)?.defaultModelConfigOptions || {}) }
+  current[configId] = value
+  configOptionSaving.value = true
+  try {
+    await patchAgentField(props.agentId, 'preferred_config_options', current)
+  } catch {
+    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    configOptionSaving.value = false
+  }
+}
+
 async function handleUpdate(item: AgentItem, value: unknown) {
   // Handle set-as-default toggle
   if (item.key === 'is_default_agent') {
@@ -1184,23 +1190,6 @@ async function handleUpdate(item: AgentItem, value: unknown) {
     if (typed === null || typed.trim() === '') return
     try {
       await patchAgentField(props.agentId, 'preferred_model', typed.trim())
-    } catch {
-      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
-    }
-    return
-  }
-
-  // Agent-declared config options: the request is a FLAT map applied to the
-  // agent's default model (issue #746), so the changed id is merged into the
-  // current picks instead of replacing them. A whole-map write would clear
-  // every other option's default.
-  if (item.patchField === 'preferred_config_options') {
-    const configId = item.key.startsWith('config_option:') ? item.key.slice('config_option:'.length) : ''
-    if (!configId) return
-    const current = { ...(getAgent(props.agentId)?.defaultModelConfigOptions || {}) }
-    current[configId] = String(value ?? '')
-    try {
-      await patchAgentField(props.agentId, 'preferred_config_options', current)
     } catch {
       toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
     }
@@ -1299,49 +1288,21 @@ async function handleToggleDisabled() {
   }
 }
 
-/** Run the integration self-test for the agent currently on screen. */
-async function handleSelfTest() {
-  const id = agent.value?.id
-  if (!id) return
-  await selfTest.run(id)
-}
-
-/**
- * Run one REAL turn. Confirms the agent can actually answer, not just that its
- * configuration is self-consistent — but it costs tokens, so it is a separate
- * button the user has to press deliberately.
- */
-async function handleSelfTestDeep() {
-  const id = agent.value?.id
-  if (!id) return
-  await selfTest.runDeep(id)
-}
-
-/** Short label for a check status (ok / warn / fail). */
-function selfTestStatusLabel(status: AgentSelfTestCheck['status']): string {
-  switch (status) {
-    case 'ok':
-      return t('settings.items.agentSelfTestStatusOk')
-    case 'warn':
-      return t('settings.items.agentSelfTestStatusWarn')
-    default:
-      return t('settings.items.agentSelfTestStatusFail')
-  }
-}
-
 function openSwitchBackend() {
   switchBackendError.value = ''
   switchBackendOpen.value = true
 }
 
-async function handleSwitchBackend(payload: { backend: string }) {
+async function handleSwitchBackend(payload: { harnessId: string }) {
   const a = agent.value
   if (!a || switchingBackend.value) return
   switchingBackend.value = true
   switchBackendError.value = ''
   try {
+    // The dialog picks a HARNESS INSTANCE (a vendor can have several), so the
+    // request names the instance rather than the vendor.
     await apiPost(`/api/agents/${encodeURIComponent(a.id)}/switch-backend`, {
-      backend: payload.backend,
+      harness_id: payload.harnessId,
     })
     switchBackendOpen.value = false
     // The switch cleared every list the new backend reports (models, modes,
@@ -1351,7 +1312,10 @@ async function handleSwitchBackend(payload: { backend: string }) {
     // user presses refresh by hand.
     syncingBackend.value = true
     await loadAgents(true)
-    const name = getBackendDisplayName(payload.backend)
+    // The success toast names the instance the user picked (falling back to the
+    // vendor's display name when the row is gone).
+    const switched = agent.value
+    const name = switched?.name || getBackendDisplayName(switched?.backend ?? '')
     toast.show(t('settings.items.agentSwitchBackendSuccess', { backend: name }), {
       icon: 'success',
       type: 'success',
@@ -1453,12 +1417,12 @@ async function handleDelete() {
   background: var(--border-color);
 }
 
-/* Drill-down row ("conversations using this agent").
-   A real <button> (it navigates), so the UA button look has to be reset
+/* Drill-down row.
+   A real <button> (it opens a sheet), so the UA button look has to be reset
    completely — background, border, font, text-align, padding. It mirrors the
    avatar row's geometry so it sits flush with the other card rows. */
 .settings-agent-detail__nav-row,
-.settings-agent-detail__model-source-row {
+.settings-agent-detail__model-missing-row {
   display: flex;
   align-items: center;
   gap: var(--space-6);
@@ -1475,7 +1439,7 @@ async function handleDelete() {
 }
 
 .settings-agent-detail__nav-row::after,
-.settings-agent-detail__model-source-row::after {
+.settings-agent-detail__model-missing-row::after {
   content: '';
   position: absolute;
   bottom: 0;
@@ -1485,8 +1449,8 @@ async function handleDelete() {
   background: var(--border-color);
 }
 
-/* Capability drill-down rows (MCP policy / skills). Same geometry as the other
-   nav rows, plus a small icon tile so the pair reads as one group. */
+/* Every drill-down row carries an icon tile, so the whole group reads as one
+   kind of thing. */
 .settings-agent-detail__cap-row {
   gap: var(--space-4);
 }
@@ -1569,7 +1533,7 @@ async function handleDelete() {
 }
 
 .settings-agent-detail__nav-row:active,
-.settings-agent-detail__model-source-row:active {
+.settings-agent-detail__model-missing-row:active {
   background: var(--bg-tertiary);
 }
 
@@ -1607,6 +1571,21 @@ async function handleDelete() {
 .settings-agent-detail__nav-chevron {
   flex-shrink: 0;
   color: var(--text-muted);
+}
+
+/* "No model configured" row: the warning mark and the action both carry the
+   theme's yellow, matching the settings panel's other not-configured pills. */
+.settings-agent-detail__model-missing-icon {
+  flex-shrink: 0;
+  color: var(--color-yellow);
+}
+
+.settings-agent-detail__model-missing-row .settings-agent-detail__nav-label {
+  color: var(--color-yellow);
+}
+
+.settings-agent-detail__model-missing-action {
+  color: var(--color-yellow);
 }
 
 .settings-agent-detail__avatar-btn {
@@ -1648,6 +1627,42 @@ async function handleDelete() {
   margin-bottom: var(--space-2);
   font-size: var(--font-size-sm);
   color: var(--text-hint);
+}
+
+.settings-agent-detail__disabled-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(10 * var(--dp));
+  margin-bottom: var(--space-4);
+  padding: calc(11 * var(--dp)) calc(13 * var(--dp));
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 45%, var(--border-color));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-yellow) 10%, var(--bg-secondary));
+}
+
+.settings-agent-detail__disabled-banner-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--color-yellow);
+}
+
+.settings-agent-detail__disabled-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--dp));
+  min-width: 0;
+}
+
+.settings-agent-detail__disabled-banner-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-yellow);
+}
+
+.settings-agent-detail__disabled-banner-desc {
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 .settings-agent-detail__app-banner {
@@ -1711,118 +1726,6 @@ async function handleDelete() {
 .settings-agent-detail__action-icon,
 .settings-agent-detail__delete-icon {
   flex-shrink: 0;
-}
-
-/* ── Integration self-test ──────────────────────────────────────────────── */
-
-.settings-agent-detail__selftest {
-  margin-bottom: var(--space-4);
-}
-
-.settings-agent-detail__selftest-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
-.settings-agent-detail__selftest-btn {
-  flex: 0 0 auto;
-}
-
-.settings-agent-detail__selftest-deep {
-  margin-top: var(--space-4);
-  padding: var(--space-4) var(--space-6);
-  background: var(--bg-secondary);
-  border-left: 2px solid #22c55e;
-}
-
-.settings-agent-detail__selftest-deep-line {
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
-  line-height: var(--line-height-snug);
-  overflow-wrap: anywhere;
-}
-
-.settings-agent-detail__selftest-deep-meta {
-  margin-top: var(--space-2);
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
-}
-
-.settings-agent-detail__selftest-error {
-  margin-top: var(--space-4);
-  padding: var(--space-4) var(--space-6);
-  font-size: var(--font-size-md);
-  color: #ef4444;
-  background: color-mix(in srgb, #ef4444 10%, var(--bg-primary));
-}
-
-/* Status colors follow the settings panel's connectivity-test results
-   (SettingsGroupPanel: #22c55e / #f59e0b / #ef4444) rather than introducing new
-   tokens — there is no --color-warning in variables.css, and a var() with a
-   fallback silently resolves to nothing when the token is absent. */
-.settings-agent-detail__selftest-result {
-  margin-top: var(--space-4);
-  padding: var(--space-4) var(--space-6);
-  background: var(--bg-secondary);
-  border-left: 2px solid #22c55e;
-}
-
-/* A failing run is the case the user must not miss, so it changes the rail. */
-.settings-agent-detail__selftest-result--fail {
-  border-left-color: #ef4444;
-}
-
-.settings-agent-detail__selftest-summary {
-  font-size: var(--font-size-md);
-  color: var(--text-secondary);
-  margin-bottom: var(--space-3);
-}
-
-.settings-agent-detail__selftest-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.settings-agent-detail__selftest-check {
-  display: grid;
-  grid-template-columns: 3.5em 1fr;
-  gap: 0 var(--space-4);
-  font-size: var(--font-size-md);
-  line-height: var(--line-height-snug);
-}
-
-.settings-agent-detail__selftest-status {
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.settings-agent-detail__selftest-check--ok .settings-agent-detail__selftest-status {
-  color: #22c55e;
-}
-
-.settings-agent-detail__selftest-check--warn .settings-agent-detail__selftest-status {
-  color: #f59e0b;
-}
-
-.settings-agent-detail__selftest-check--fail .settings-agent-detail__selftest-status {
-  color: #ef4444;
-}
-
-.settings-agent-detail__selftest-key {
-  color: var(--text-primary);
-}
-
-/* Detail spans the full row: it explains WHY a check failed, and wrapping it
-   under the status column made long paths unreadable. */
-.settings-agent-detail__selftest-detail {
-  grid-column: 2;
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
 }
 
 </style>

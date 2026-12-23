@@ -6,7 +6,7 @@
          title on the left, an end-aligned ActionBar on the right. -->
     <div class="list-header">
       <div class="si-breadcrumb">
-        <Lightbulb :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><Lightbulb :size="16" /></span>
         <span>{{ t('nav.selfImprove') }}</span>
       </div>
       <!-- The bar takes the room the breadcrumb leaves and pushes its button to
@@ -93,7 +93,22 @@
             <div class="si-membar__text">
               <span class="si-membar__count">{{ t('selfImprove.memory.count', { n: memoryList.length }) }}</span>
               <span class="si-membar__split">{{ memorySplit }}</span>
+              <span v-if="memoryList.length" class="si-membar__size" data-memory-inject-size>{{ memoryInjectSizeText }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.memory.hint') }}</span>
+            </div>
+            <!-- 排序方式：默认顺序（服务端给的写入顺序）⇄ 最近添加（新建的在最上面）。
+                 共享分段控件 .seg，和页签那条同一副样子。 -->
+            <div class="seg si-sort" role="group" :aria-label="t('selfImprove.sort.label')">
+              <button
+                v-for="opt in memorySortOptions"
+                :key="opt.id"
+                type="button"
+                class="seg-btn"
+                :class="{ active: memorySort === opt.id }"
+                :aria-pressed="memorySort === opt.id"
+                :data-memory-sort="opt.id"
+                @click="memorySort = opt.id"
+              >{{ opt.label }}</button>
             </div>
           </div>
 
@@ -150,14 +165,14 @@
                     ></textarea>
                     <div class="si-card__actions">
                       <button
-                        class="si-litebtn is-primary"
+                        class="fbtn fbtn-primary"
                         type="button"
                         :disabled="savingMemory || !editDraft.trim() || editDraft.trim() === m.content"
                         data-action="save-memory"
                         @click.stop="saveMemory(m)"
                       >{{ t('common.save') }}</button>
                       <button
-                        class="si-litebtn"
+                        class="fbtn"
                         type="button"
                         data-action="cancel-edit-memory"
                         @click.stop="cancelEditMemory"
@@ -180,7 +195,7 @@
                     </div>
                     <div class="si-card__actions">
                       <button
-                        class="si-litebtn si-litebtn--scope"
+                        class="fbtn"
                         type="button"
                         :disabled="savingMemory"
                         :title="m.scope === 'global' ? t('selfImprove.memory.demoteHint') : t('selfImprove.memory.promoteHint')"
@@ -189,11 +204,11 @@
                         :data-target-scope="m.scope === 'global' ? 'project' : 'global'"
                         @click.stop="toggleMemoryScope(m)"
                       >
-                        <component :is="m.scope === 'global' ? Folder : Globe" :size="13" />
+                        <component :is="m.scope === 'global' ? Folder : Globe" :size="14" />
                         {{ m.scope === 'global' ? t('selfImprove.memory.demote') : t('selfImprove.memory.promote') }}
                       </button>
                       <button
-                        class="icon-btn"
+                        class="fbtn fbtn-icon"
                         type="button"
                         :disabled="savingMemory"
                         :title="t('selfImprove.memory.edit')"
@@ -204,7 +219,7 @@
                         <Pencil :size="14" />
                       </button>
                       <button
-                        class="icon-btn is-danger"
+                        class="fbtn fbtn-icon fbtn-danger"
                         type="button"
                         :disabled="savingMemory"
                         :title="t('selfImprove.memory.delete')"
@@ -243,7 +258,7 @@
               </button>
               <span class="si-memgroup__rule" aria-hidden="true"></span>
               <button
-                class="icon-btn is-danger si-memgroup__clear"
+                class="fbtn fbtn-icon fbtn-danger si-memgroup__clear"
                 type="button"
                 :disabled="clearingDeleted"
                 :title="t('selfImprove.deleted.clear')"
@@ -272,7 +287,7 @@
                 <p v-if="m.deleted_reason" class="si-memory__reason">{{ m.deleted_reason }}</p>
                 <div class="si-card__actions">
                   <button
-                    class="icon-btn"
+                    class="fbtn fbtn-icon"
                     type="button"
                     :disabled="savingMemory"
                     :title="t('selfImprove.deleted.restore')"
@@ -283,7 +298,7 @@
                     <RotateCcw :size="14" />
                   </button>
                   <button
-                    class="icon-btn is-danger"
+                    class="fbtn fbtn-icon fbtn-danger"
                     type="button"
                     :disabled="savingMemory"
                     :title="t('selfImprove.deleted.purge')"
@@ -307,6 +322,18 @@
             <div class="si-membar__text">
               <span class="si-membar__count">{{ t('selfImprove.skill.count', { n: skillGroups.length }) }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.skill.hint') }}</span>
+            </div>
+            <div class="seg si-sort" role="group" :aria-label="t('selfImprove.sort.label')">
+              <button
+                v-for="opt in skillSortOptions"
+                :key="opt.id"
+                type="button"
+                class="seg-btn"
+                :class="{ active: skillSort === opt.id }"
+                :aria-pressed="skillSort === opt.id"
+                :data-skill-sort="opt.id"
+                @click="skillSort = opt.id"
+              >{{ opt.label }}</button>
             </div>
           </div>
 
@@ -343,67 +370,43 @@
                   :key="s.name"
                   class="si-card si-card--click si-skill"
                   :data-skill="s.name"
-                  @click="beginEditSkill(s)"
+                  @click="openSkill(s)"
                 >
                   <div class="si-card__head is-static">
                     <span class="si-card__skill">{{ s.name }}</span>
                   </div>
-                  <p v-if="editingSkill !== s.name" class="si-card__body">{{ s.description || '—' }}</p>
-
-                  <div v-if="editingSkill === s.name" class="si-memory__edit" @click.stop>
-                    <label class="si-skill__edit-row">
-                      <span class="si-skill__edit-label">{{ t('selfImprove.skill.editDescLabel') }}</span>
-                      <textarea
-                        v-model="skillDescDraft"
-                        class="si-memory__input"
-                        rows="2"
-                        :maxlength="300"
-                        data-skill-desc-input
-                      ></textarea>
-                    </label>
-                    <label class="si-skill__edit-row">
-                      <span class="si-skill__edit-label">{{ t('selfImprove.skill.editNameLabel') }}</span>
-                      <input
-                        v-model="skillNameDraft"
-                        class="si-skill__input"
-                        type="text"
-                        :maxlength="64"
-                        data-skill-name-input
-                      />
-                    </label>
-                    <div class="si-card__actions">
-                      <button
-                        class="si-litebtn is-primary"
-                        type="button"
-                        :disabled="savingSkill || !skillDescDraft.trim()"
-                        data-action="save-skill"
-                        @click.stop="saveSkill(s)"
-                      >{{ t('common.save') }}</button>
-                      <button
-                        class="si-litebtn"
-                        type="button"
-                        data-action="cancel-edit-skill"
-                        @click.stop="cancelEditSkill"
-                      >
-                        {{ t('common.cancel') }}
-                      </button>
+                  <p class="si-card__body">{{ s.description || '—' }}</p>
+                  <div class="si-card__foot">
+                    <div class="si-memory__meta">
+                      <span v-if="s.updatedAt">{{ formatRelativeTime(s.updatedAt) }}</span>
                     </div>
-                  </div>
-                  <div v-else class="si-card__foot">
                     <div class="si-card__actions">
                       <button
-                        class="icon-btn"
+                        class="fbtn"
                         type="button"
                         :disabled="savingSkill"
-                        :title="t('selfImprove.skill.edit')"
-                        :aria-label="t('selfImprove.skill.edit')"
-                        data-action="edit-skill"
-                        @click.stop="startEditSkill(s)"
+                        :title="s.scope === 'global' ? t('selfImprove.skill.demoteHint') : t('selfImprove.skill.promoteHint')"
+                        :aria-label="s.scope === 'global' ? t('selfImprove.skill.demote') : t('selfImprove.skill.promote')"
+                        data-action="move-skill-scope"
+                        :data-target-scope="s.scope === 'global' ? 'project' : 'global'"
+                        @click.stop="toggleSkillScope(s)"
                       >
-                        <Pencil :size="14" />
+                        <component :is="s.scope === 'global' ? Folder : Globe" :size="14" />
+                        {{ s.scope === 'global' ? t('selfImprove.skill.demote') : t('selfImprove.skill.promote') }}
                       </button>
                       <button
-                        class="icon-btn is-danger"
+                        class="fbtn"
+                        type="button"
+                        :title="t('selfImprove.skill.openHint')"
+                        :aria-label="t('selfImprove.skill.open')"
+                        data-action="open-skill"
+                        @click.stop="openSkill(s)"
+                      >
+                        <FileText :size="14" />
+                        {{ t('selfImprove.skill.open') }}
+                      </button>
+                      <button
+                        class="fbtn fbtn-icon fbtn-danger"
                         type="button"
                         :disabled="savingSkill"
                         :title="t('selfImprove.skill.delete')"
@@ -441,7 +444,7 @@
               </button>
               <span class="si-memgroup__rule" aria-hidden="true"></span>
               <button
-                class="icon-btn is-danger si-memgroup__clear"
+                class="fbtn fbtn-icon fbtn-danger si-memgroup__clear"
                 type="button"
                 :disabled="clearingDeleted"
                 :title="t('selfImprove.deleted.clear')"
@@ -469,7 +472,7 @@
                 <p v-if="s.reason" class="si-memory__reason">{{ s.reason }}</p>
                 <div class="si-card__actions">
                   <button
-                    class="icon-btn"
+                    class="fbtn fbtn-icon"
                     type="button"
                     :disabled="savingSkill"
                     :title="t('selfImprove.deleted.restore')"
@@ -480,7 +483,7 @@
                     <RotateCcw :size="14" />
                   </button>
                   <button
-                    class="icon-btn is-danger"
+                    class="fbtn fbtn-icon fbtn-danger"
                     type="button"
                     :disabled="savingSkill"
                     :title="t('selfImprove.deleted.purge')"
@@ -515,7 +518,7 @@
         </span>
         <button
           v-if="running"
-          class="fbtn si-runbar__btn is-stop"
+          class="fbtn fbtn-danger si-runbar__btn"
           type="button"
           :disabled="stopping || !canStopRun"
           :title="canStopRun ? t('selfImprove.run.stop') : t('selfImprove.run.stopOtherProject')"
@@ -573,8 +576,8 @@
             v-for="opt in quickLimits"
             :key="opt"
             type="button"
-            class="si-rundlg__qbtn"
-            :class="{ 'is-active': runLimitDraft === opt }"
+            class="fbtn"
+            :class="{ 'fbtn-primary': runLimitDraft === opt }"
             @click="runLimitDraft = opt"
           >{{ opt === maxLimit ? t('selfImprove.run.dialog.all', { n: opt }) : opt }}</button>
         </div>
@@ -601,18 +604,21 @@ import { useI18n } from 'vue-i18n'
 import {
   Lightbulb, CheckCircle2, Trash2,
   Folder, Globe, AlertCircle,
-  Brain, Play, Pencil, Sparkles, RotateCcw, ChevronDown, Square,
+  Brain, Play, Pencil, Sparkles, RotateCcw, ChevronDown, Square, FileText,
 } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+// 卡片行里的按钮用共享的 .fbtn 药丸（不只弹窗页脚用），样式表要自己导入。
+import '@/assets/modal-footer-btn.css'
 import LastRunLine from './LastRunLine.vue'
 import WorkProgress from './WorkProgress.vue'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
 import { useDataRefresh } from '@/composables/useDataRevision'
+import { openFilePath } from '@/composables/useFilePathAnnotation'
 import { store } from '@/stores/app'
 import { appLog } from '@/utils/appLog'
 import { formatRelativeTime } from '@/utils/format'
@@ -629,12 +635,13 @@ import {
   restoreDeletedSkill,
   restoreMemory,
   moveMemoryScope,
-  updateSkill,
+  moveSkillScope,
   fetchStatusStrict,
   runNow,
   stopRun,
   setSelfImproveProjectRoot,
   updateMemory,
+  useMemoryInjectSize,
   useSelfImprove,
 } from '@/plugins/selfimprove/store'
 import type {
@@ -646,11 +653,14 @@ import type {
 import { isLiveMemory } from '@/plugins/selfimprove/types'
 import {
   groupMemories,
+  sortMemories,
+  sortSkills,
   deletedByKey,
   isStale,
   memoryKindKey,
   memoryScopeKey,
   type PanelTab,
+  type SortMode,
 } from '@/plugins/selfimprove/helpers'
 
 const props = defineProps<{ active?: boolean }>()
@@ -660,6 +670,7 @@ const { t } = useI18n()
 const toast = useToast()
 const dialog = useDialog()
 const { status, statusLoaded, running } = useSelfImprove()
+const memoryInjectSize = useMemoryInjectSize()
 const TAG = 'SelfImprove'
 
 const activeTab = ref<PanelTab>('memory')
@@ -782,6 +793,25 @@ const savingMemory = ref(false)
 /** 正在清空回收站（记忆和技能共用这一个忙碌标记） */
 const clearingDeleted = ref(false)
 
+/**
+ * 排序方式：默认（服务端给的顺序）⇄ 最近添加 / 最近改动。
+ *
+ * 只记在面板内存里，不落盘——和分组折叠一样，是「看列表时的临时整理」，
+ * 不该在下次打开时变成一个静默记住的偏好。两个页签各记各的。
+ */
+const memorySort = ref<SortMode>('default')
+const skillSort = ref<SortMode>('default')
+// 记忆按新建时间排（「最近添加」），技能只有文件改动时间（「最近改动」）——
+// 一个技能新建、被整理改过、被手改过都会往前排，所以那一侧叫「最近改动」。
+const memorySortOptions = computed(() => [
+  { id: 'default' as const, label: t('selfImprove.sort.default') },
+  { id: 'recent' as const, label: t('selfImprove.sort.recent') },
+])
+const skillSortOptions = computed(() => [
+  { id: 'default' as const, label: t('selfImprove.sort.default') },
+  { id: 'recent' as const, label: t('selfImprove.sort.recentSkill') },
+])
+
 /** The memory tab shows what is injected; archived/merged rows stay stored but hidden. */
 const liveMemories = computed(() => memoryRaw.value.filter(isLiveMemory))
 /**
@@ -792,7 +822,7 @@ const deletedMemories = computed(() =>
   memoryRaw.value.filter((e) => !!e.archived_at),
 )
 const memoryGroups = computed(() => {
-  const g = groupMemories(liveMemories.value)
+  const g = groupMemories(sortMemories(liveMemories.value, memorySort.value))
   return [
     ...(g.global.length ? [{ scope: 'global' as const, items: g.global }] : []),
     ...(g.project.length ? [{ scope: 'project' as const, items: g.project }] : []),
@@ -812,12 +842,23 @@ const memorySplit = computed(() => {
   return t('selfImprove.memory.split', { g, p: liveMemories.value.length - g })
 })
 
+/**
+ * 注入后的占用大小：服务端按真正拼进提示词的那段文本算好（字数 + 估算 token），
+ * 面板只负责显示。没有字数上限了，这一行让用户看到记忆每轮到底占多少。
+ */
+const memoryInjectSizeText = computed(() =>
+  t('selfImprove.memory.injectSize', {
+    chars: memoryInjectSize.value.chars,
+    tokens: memoryInjectSize.value.tokens,
+  }),
+)
+
 
 
 // 技能历史现在是弹窗（和记忆那边的历史弹窗对等）；面板只留「打开哪个技能」。
 
 // 两个胶囊：记忆 / 技能。原来是五个（待审 / 已同意 / 已拒绝 / 记忆 / 技能），
-// 那条审核队列没了——学习智能体边读边写，没有「待审」可言——所以这里只剩两个
+// 那条审核队列没了——学习专家边读边写，没有「待审」可言——所以这里只剩两个
 // （设计 2026-12-15 §6）。
 const tabs = computed<{ id: PanelTab; label: string }[]>(() => [
   // Same source as `si-membar__count` below the tabs: archived / merged entries
@@ -836,9 +877,10 @@ const tabs = computed<{ id: PanelTab; label: string }[]>(() => [
  */
 const skillGroups = computed<ManagedSkill[]>(() => skillList.value)
 const skillScopeGroups = computed(() => {
+  const ordered = sortSkills(skillList.value, skillSort.value)
   const g = {
-    global: skillList.value.filter((s) => s.scope === 'global'),
-    project: skillList.value.filter((s) => s.scope !== 'global'),
+    global: ordered.filter((s) => s.scope === 'global'),
+    project: ordered.filter((s) => s.scope !== 'global'),
   }
   return [
     ...(g.global.length ? [{ scope: 'global' as const, items: g.global }] : []),
@@ -846,51 +888,41 @@ const skillScopeGroups = computed(() => {
   ]
 })
 
-// ── 技能改名 / 改简介 / 删除 ─────────────────────────────────
-const editingSkill = ref('')
-const skillDescDraft = ref('')
-const skillNameDraft = ref('')
+// ── 技能：打开 / 删除 ─────────────────────────────────────────
+// 技能是一个 markdown 文件（内容多、有步骤），不做内联编辑：点卡片或「打开」
+// 直接把 SKILL.md 交给文件查看器（markdown 预览），在文件里改。
 const savingSkill = ref(false)
 
-function startEditSkill(s: ManagedSkill): void {
-  editingSkill.value = s.name
-  skillDescDraft.value = s.description
-  skillNameDraft.value = s.name
+function openSkill(s: ManagedSkill): void {
+  if (!s.path) return
+  void openFilePath(s.path, undefined, undefined, 'selfimprove')
 }
 
 /**
- * 点整张卡片也能进编辑。正在编辑的那张卡再点一次什么都不做——否则刚敲了
- * 一半的草稿会被「重新开始编辑」冲掉。
+ * 升级为全局 / 降级为项目（技能卡上的那个按钮，和记忆卡同一个规矩）。
+ *
+ * 方向由技能现在的作用域决定：项目级 → 全局，全局级 → 项目。技能目录整个搬过去，
+ * 目标作用域已有同名技能时服务端 409 拒绝，不覆盖。
  */
-function beginEditSkill(s: ManagedSkill): void {
-  if (editingSkill.value === s.name) return
-  startEditSkill(s)
-}
-
-function cancelEditSkill(): void {
-  editingSkill.value = ''
-  skillDescDraft.value = ''
-  skillNameDraft.value = ''
-}
-
-async function saveSkill(s: ManagedSkill): Promise<void> {
-  const desc = skillDescDraft.value.trim()
-  if (!desc) return
-  const nextName = skillNameDraft.value.trim()
+async function toggleSkillScope(s: ManagedSkill): Promise<void> {
+  const target = s.scope === 'global' ? 'project' : 'global'
+  if (target === 'project' && !store.state.projectRoot) {
+    toast.show(t('selfImprove.skill.demoteNoProject'), { type: 'error' })
+    return
+  }
   savingSkill.value = true
   try {
-    await updateSkill(s.name, {
-      description: desc,
-      // Only send a name when it actually changed: the server treats a name as
-      // "rename to this", and echoing the unchanged one would be a no-op move.
-      ...(nextName && nextName !== s.name ? { name: nextName } : {}),
-    })
-    toast.show(t('selfImprove.skill.saved'), { icon: 'success', type: 'success' })
-    cancelEditSkill()
+    await moveSkillScope(s.name, target)
+    toast.show(
+      t(target === 'global' ? 'selfImprove.skill.promoted' : 'selfImprove.skill.demoted'),
+      { icon: 'success', type: 'success' },
+    )
     await loadAll(true)
   } catch (e) {
-    appLog.w(TAG, 'skill update failed', e)
-    toast.show(t('selfImprove.operationFailed'), { type: 'error' })
+    appLog.w(TAG, 'move skill scope failed', e)
+    const base = t(target === 'global' ? 'selfImprove.skill.promoteFailed' : 'selfImprove.skill.demoteFailed')
+    const detail = e instanceof Error ? e.message.trim() : ''
+    toast.show(detail ? t('selfImprove.skill.withDetail', { base, detail }) : base, { type: 'error' })
   } finally {
     savingSkill.value = false
   }
@@ -907,7 +939,6 @@ async function removeSkill(s: ManagedSkill): Promise<void> {
   try {
     await deleteSkill(s.name)
     toast.show(t('selfImprove.skill.deleted'), { icon: 'success', type: 'success' })
-    if (editingSkill.value === s.name) cancelEditSkill()
     await loadAll(true)
   } catch (e) {
     appLog.w(TAG, 'skill delete failed', e)
@@ -1119,10 +1150,6 @@ function reconcileEdits(): void {
     cancelEditMemory()
     toast.show(t('selfImprove.editTargetGone'), { icon: 'warning', type: 'error' })
   }
-  if (editingSkill.value && !skillList.value.some((s) => s.name === editingSkill.value)) {
-    cancelEditSkill()
-    toast.show(t('selfImprove.editTargetGone'), { icon: 'warning', type: 'error' })
-  }
 }
 
 function refreshAll(): void {
@@ -1285,7 +1312,7 @@ function startEditMemory(m: MemoryEntry): void {
   editDraft.value = m.content
 }
 
-/** 点整张卡片也能进编辑（同 `beginEditSkill`：正在编辑时不再重置草稿）。 */
+/** 点整张卡片也能进编辑（正在编辑时不再重置草稿）。 */
 function beginEditMemory(m: MemoryEntry): void {
   if (editingMemory.value === m.id) return
   startEditMemory(m)
@@ -1583,7 +1610,7 @@ onBeforeUnmount(stopTicker)
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin-top: var(--space-3);
   padding: 0 var(--space-4) var(--space-3);
 }
@@ -1615,74 +1642,20 @@ onBeforeUnmount(stopTicker)
   margin-top: 0;
   margin-left: auto;
   padding: 0;
-  gap: var(--space-1);
+  gap: var(--space-3);
   flex-shrink: 0;
   flex-wrap: nowrap;
 }
 
-/* ── 轻量按钮 ───────────────────────────────────────────────
-   卡片里的操作按钮（采纳/丢掉、编辑/删除、看历史…）用这一档：
-   没有底色、没有描边，只有文字 + 图标，悬停才浮出一层浅底。
-   原来它们和页脚的主操作一样是实心胶囊（.fbtn），一张卡片上摆两个
-   灰块，读起来比卡片正文还重——**同一屏里主次分不开**是问题所在。
-   页脚的主操作（现在处理一遍 / 应用）仍然是 .fbtn，那里该重。 */
-.si-litebtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  height: calc(22 * var(--dp));
-  padding: 0 var(--space-4);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  box-sizing: border-box;
-  user-select: none;
-  transition: background-color var(--duration-base) ease, color var(--duration-base) ease;
-}
-
-.si-litebtn svg {
-  flex-shrink: 0;
-}
-
-.si-litebtn:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-/* 主操作也用同一档：只换文字色，不换形状。卡片里「采纳」比「丢掉」重一档
-   就够了——实心色块留在页脚那类真正的主动作上。 */
-.si-litebtn.is-primary {
-  color: var(--accent-color);
-}
-
-.si-litebtn.is-primary:hover {
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-  color: var(--accent-color);
-}
-
-/* 卡片上的「升为全局 / 降为项目」：图标 + 文字，和纯图标按钮区分开（它改的
-   是作用域，比编辑/删除更"重"一点，值得一行字）。 */
-.si-litebtn--scope {
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-2);
-  gap: var(--space-1);
-}
-
-.si-litebtn:active {
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-}
-
-.si-litebtn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
+/* ── 行内操作按钮 ───────────────────────────────────────────
+   卡片行里的按钮和分享中心的动作行用同一套语言（设计指南 §按钮）：
+   纯图标药丸 .fbtn .fbtn-icon（编辑、删除、恢复、清空），破坏性加
+   .fbtn-danger，行尾的保存/取消是普通 .fbtn 药丸；「升为全局 / 降为项目」
+   保留图标 + 文字（它改的是作用域，比编辑删除重一档），样式同样是 .fbtn。
+   原来那份本地「轻量按钮」（.si-litebtn 无底无边框）已删除——同一屏里
+   不能有两套按钮形状。
+   间距也和分享中心动作行一致（--space-3，6dp）：按钮换成药丸后边框比
+   原来的透明图标按钮更"实"，再用 --space-2/--space-1 会粘成一团。 */
 
 /* ── Badges ──────────────────────────────────────────────── */
 .si-badge {
@@ -1760,17 +1733,6 @@ onBeforeUnmount(stopTicker)
   flex-shrink: 0;
 }
 
-/* 「停止」按钮：红色描边，和主操作明显区分——它是个打断动作。 */
-.si-runbar__btn.is-stop {
-  border-color: color-mix(in srgb, var(--color-red) 55%, transparent);
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 10%, transparent);
-}
-
-.si-runbar__btn.is-stop:hover {
-  border-color: var(--color-red);
-}
-
 /* The stopwatch must not make the button jump every second. */
 .si-runbar__label {
   font-variant-numeric: tabular-nums;
@@ -1797,9 +1759,12 @@ onBeforeUnmount(stopTicker)
    quieter and leaves the cards as the only surface in the section. */
 .si-membar {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-3);
   padding: var(--space-1) var(--space-1) 0;
+  /* 窄屏上计数文字和排序控件并排放不下：让排序控件整体折到下一行，
+     而不是把计数挤成每行一个字。 */
+  flex-wrap: wrap;
 }
 
 .si-membar__text {
@@ -1822,35 +1787,10 @@ onBeforeUnmount(stopTicker)
   color: var(--text-muted);
 }
 
-/* ── 技能卡 ──────────────────────────────────────────────── */
-/* 编辑区里的两行（简介 / 名字）：标签在上、输入在下，和记忆那边「改一句话」
-   的一行文本框同一个位置、同一副样子。 */
-.si-skill__edit-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.si-skill__edit-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-
-.si-skill__input {
-  width: 100%;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-4);
-  font-size: var(--font-size-sm);
-  font-family: var(--font-mono);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  outline: none;
-}
-
-.si-skill__input:focus {
-  border-color: var(--accent-color);
+/* 排序切换：计数条右端那枚分段控件。和页签那条同一副样子（.seg），只是
+   不撑满宽度——它只有两个字，拉满会把注意力抢过计数文字。 */
+.si-sort {
+  flex-shrink: 0;
 }
 
 /* 分组标题：一个可折叠的按钮 + 一条把标题和下面列表连起来的发丝线。
@@ -1978,6 +1918,13 @@ onBeforeUnmount(stopTicker)
   white-space: nowrap;
 }
 
+.si-membar__size {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .si-memory__meta {
   display: flex;
   flex-wrap: wrap;
@@ -2073,26 +2020,12 @@ onBeforeUnmount(stopTicker)
 .si-rundlg__quick {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
-.si-rundlg__qbtn {
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-  transition: border-color var(--duration-base) ease, color var(--duration-base) ease, background var(--duration-base) ease;
-}
-
-.si-rundlg__qbtn:hover,
-.si-rundlg__qbtn.is-active {
-  border-color: var(--accent-color);
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-}
+/* 快捷数量也是共享药丸：选中项用实心强调色（和 .seg-btn.active 同一套
+   「选中即实心」的约定），未选中的是普通 .fbtn。原来那份本地小方块
+   （.si-rundlg__qbtn）是又一套形状，已删除。 */
 
 .si-rundlg__estimate {
   margin: 0;

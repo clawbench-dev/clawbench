@@ -9,6 +9,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -79,7 +80,7 @@ func InjectQueuedMessage(sessionID, queueID string) (bool, int64, error) {
 	// injected message needs no hint (injected=0). A declined injection deletes
 	// the row entirely (RequeueMaterialized), so an optimistic flag here can
 	// never leak onto a message that was never injected.
-	mergeOnly := !model.BackendMidTurnSplitsReply(GetSessionBackend(sessionID))
+	mergeOnly := !model.BackendMidTurnSplitsReply(store.GetSessionBackend(sessionID))
 	row, msgID, ok, err := ClaimByQueueIDAndMaterialize(sessionID, queueID, mergeOnly)
 	if err != nil {
 		slog.Warn("midturn: failed to claim queued message for injection",
@@ -102,7 +103,7 @@ func InjectQueuedMessage(sessionID, queueID string) (bool, int64, error) {
 	content := userTextWithAttachments(row.Content, row.Files)
 
 	res := injectMidTurn(context.Background(), row.Backend, sessionID,
-		GetSessionAgentID(sessionID), content, queueID)
+		store.GetSessionAgentID(sessionID), content, queueID)
 	if !res.Injected {
 		// Put it back so the drain loop still delivers it. Restoring (rather
 		// than leaving it materialized-but-unanswered) is what keeps a decline

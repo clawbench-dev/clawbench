@@ -38,7 +38,7 @@ func init() {
 			DefaultCmd: "cmdc",
 			AltCmd:     "commandcode",
 			Name:       "Command Code",
-			Specialty:  "持续学习编码风格的智能体",
+			Specialty:  "持续学习编码风格的专家",
 			AcpCommand: "cmdc acp",
 			// initialize advertises loadSession:true and implements session/load,
 			// so the explicit acp-load / acp-sync endpoints work.

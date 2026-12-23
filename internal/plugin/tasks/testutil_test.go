@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -22,7 +23,7 @@ type testEnv = handlertest.Env
 func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	t.Helper()
 	env, teardown := handlertest.Setup(t)
-	for _, ddl := range []string{handlertest.FullSchema, service.NotificationsDDL} {
+	for _, ddl := range []string{handlertest.FullSchema, dbschema.NotificationsDDL} {
 		_, err := store.WriteExec(ddl)
 		require.NoError(t, err)
 	}

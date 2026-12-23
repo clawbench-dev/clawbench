@@ -36,6 +36,9 @@ const PAGE_ROOTS: Array<[file: string, selector: string]> = [
   ['src/components/settings/SettingsCategory.vue', '.settings-category'],
   ['src/components/settings/SettingsAgentsIndex.vue', '.settings-agents-index'],
   ['src/components/settings/SettingsAgentDetail.vue', '.settings-agent-detail'],
+  ['src/components/settings/SettingsAgentSessions.vue', '.settings-agent-sessions'],
+  ['src/components/settings/HarnessDetailPage.vue', '.harness-detail'],
+  ['src/components/settings/SettingsHarnessesIndex.vue', '.settings-harnesses-index'],
   ['src/components/settings/VoiceprintSetting.vue', '.vp-page'],
   // DockPluginSetting is NOT a page root: it renders inside SettingsCategory's
   // `.settings-category`, which owns the surface (see

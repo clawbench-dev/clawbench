@@ -174,6 +174,25 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 				break
 			}
 		}
+	case "card":
+		// A platform-planted card block (the dialog ask card an ACP form
+		// elicitation becomes). It is a complete block on its own — no
+		// coalescing — and a repeat of the same id replaces it rather than
+		// appending a second copy.
+		if event.Card == nil {
+			return ""
+		}
+		card := *event.Card
+		if !card.Done {
+			card.Done = true
+		}
+		for i := len(*blocks) - 1; i >= 0; i-- {
+			if (*blocks)[i].Type == "card" && (*blocks)[i].ID == card.ID {
+				(*blocks)[i] = card
+				return ""
+			}
+		}
+		*blocks = append(*blocks, card)
 	case "tool_use":
 		if event.Tool != nil {
 			// A tool call ends the current reasoning. The agent went
@@ -467,14 +486,16 @@ const ToolStatusInterrupted = "interrupted"
 // may paint a green check for it. "interrupted" is a third verdict the list, the
 // detail drawer and the share page all render the same way.
 //
-// PermissionApproval is deliberately NOT closed: its card reads "approved" from
-// done, and a cancelled turn never approved anything. The frontend's own
-// cleanup paths (forceCleanupStreamingState, the stream_split reducer) make the
-// same exception, so the two sides agree.
+// No block is exempt. The old PermissionApproval exception (its card read
+// "approved" from done, so a cancelled turn had to leave it open) has no object
+// left: an ACP permission request is a confirm card in cardreq now and emits no
+// tool block at all (see acp_client.go RequestPermission), and the
+// PermissionApproval blocks still sitting in old rows are rewritten into card
+// blocks by the startup migration (internal/db MigrateInteractiveToolCards).
 func CloseUnfinishedTools(blocks []model.ContentBlock) {
 	for i := range blocks {
 		b := &blocks[i]
-		if b.Type != "tool_use" || b.Done || strings.EqualFold(b.Name, "PermissionApproval") {
+		if b.Type != "tool_use" || b.Done {
 			continue
 		}
 		b.Done = true

@@ -100,7 +100,7 @@ func TestMemoryListFiltersDeletedEntries(t *testing.T) {
 	require.Equal(t, "p1", project[0].(map[string]any)["id"])
 }
 
-// 写入：内置智能体带的对话编号自动成为记忆的来源；业务字段原样发出。
+// 写入：内置专家带的对话编号自动成为记忆的来源；业务字段原样发出。
 func TestMemoryWriteAddUsesCallerSessionAsSource(t *testing.T) {
 	host := &memoryHost{}
 	cs := newMemoryToolServer(t, host)
@@ -113,7 +113,7 @@ func TestMemoryWriteAddUsesCallerSessionAsSource(t *testing.T) {
 			"subject": "测试命令",
 			"content": "单包测试用 go test ./internal/xxx/",
 			"quote":   "就用 go test 单包跑",
-			// 内置智能体注入的隐藏参数（会被中间件摘掉）
+			// 内置专家注入的隐藏参数（会被中间件摘掉）
 			"clawbench_session_id": "sess-1",
 			"clawbench_agent_id":   "ag-2",
 		},

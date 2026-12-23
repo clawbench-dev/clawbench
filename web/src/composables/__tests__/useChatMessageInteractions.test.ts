@@ -71,13 +71,25 @@ function clickOn(el: Element): MouseEvent {
   return event
 }
 
-function mountCodeBlock(): { wrapper: HTMLElement; copyBtn: HTMLElement; wrapBtn: HTMLElement } {
+function mountCodeBlock(): {
+  wrapper: HTMLElement
+  copyBtn: HTMLElement
+  copyMenu: HTMLElement
+  copyCodeItem: HTMLElement
+  wrapBtn: HTMLElement
+} {
   const host = document.createElement('div')
   host.innerHTML = `
     <div class="code-block-wrapper word-wrap">
       <div class="code-block-header">
         <span class="code-block-header-actions">
-          <button class="code-block-copy-btn" data-action="copy" type="button">copy</button>
+          <span class="block-copy-dropdown">
+            <button class="code-block-copy-btn" data-action="open-copy-menu" aria-expanded="false" type="button">copy</button>
+            <div class="block-copy-menu" role="menu" style="display: none;">
+              <button class="block-copy-menu-item" data-action="copy-code" type="button">code</button>
+              <button class="block-copy-menu-item" data-action="copy-image" type="button">image</button>
+            </div>
+          </span>
           <button class="code-block-wrap-btn is-wrapped" data-action="wrap" type="button">wrap</button>
         </span>
       </div>
@@ -87,6 +99,8 @@ function mountCodeBlock(): { wrapper: HTMLElement; copyBtn: HTMLElement; wrapBtn
   return {
     wrapper: host.querySelector('.code-block-wrapper') as HTMLElement,
     copyBtn: host.querySelector('.code-block-copy-btn') as HTMLElement,
+    copyMenu: host.querySelector('.block-copy-menu') as HTMLElement,
+    copyCodeItem: host.querySelector('[data-action="copy-code"]') as HTMLElement,
     wrapBtn: host.querySelector('.code-block-wrap-btn') as HTMLElement,
   }
 }
@@ -97,10 +111,10 @@ function mountTable(): { copyItem: HTMLElement; table: HTMLTableElement } {
     <div class="table-block-wrapper word-wrap">
       <div class="table-block-header">
         <span class="table-block-header-actions">
-          <span class="table-block-copy-dropdown">
+          <span class="block-copy-dropdown">
             <button class="table-block-copy-btn" data-action="open-copy-menu" type="button">copy</button>
-            <div class="table-block-copy-menu is-open" role="menu">
-              <button class="table-block-copy-menu-item" data-action="copy-md" type="button">md</button>
+            <div class="block-copy-menu is-open" role="menu">
+              <button class="block-copy-menu-item" data-action="copy-md" type="button">md</button>
             </div>
           </span>
         </span>
@@ -117,7 +131,7 @@ function mountTable(): { copyItem: HTMLElement; table: HTMLTableElement } {
     </div>`
   document.body.appendChild(host)
   return {
-    copyItem: host.querySelector('.table-block-copy-menu-item') as HTMLElement,
+    copyItem: host.querySelector('.block-copy-menu-item') as HTMLElement,
     table: host.querySelector('table') as HTMLTableElement,
   }
 }
@@ -146,11 +160,24 @@ afterEach(() => {
 })
 
 describe('useChatMessageInteractions — code block header', () => {
-  it('consumes a copy-button click and copies the code text', () => {
+  it('consumes the copy-button click and opens the copy menu', () => {
     const { api } = setupComposable()
-    const { copyBtn } = mountCodeBlock()
+    const { copyBtn, copyMenu } = mountCodeBlock()
 
     const event = clickOn(copyBtn)
+
+    expect(api.handleContainerClick(event)).toBe(true)
+    expect(copyMenu.classList.contains('is-open')).toBe(true)
+    // Opening the menu is not a copy.
+    expect(copyText).not.toHaveBeenCalled()
+  })
+
+  it('copies the code text from the copy-code menu item', () => {
+    const { api } = setupComposable()
+    const { copyBtn, copyCodeItem } = mountCodeBlock()
+    clickOn(copyBtn)
+
+    const event = clickOn(copyCodeItem)
 
     expect(api.handleContainerClick(event)).toBe(true)
     expect(copyText).toHaveBeenCalledWith('fmt.Println("hi")')

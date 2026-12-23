@@ -44,15 +44,13 @@ const (
 	argNewString       = "new_string"
 	argBody            = "body"
 
-	// skillWriteMaxBodyRunes bounds the text a single patch may add. Mirrors the
-	// self-improve writer's own cap: a rule is a sentence or a short paragraph,
-	// not a document.
+	// skillWriteMaxBodyRunes bounds the text a single patch may add.
 	skillWriteMaxBodyRunes = 8000
 
-	// skillWriteDescRunes is the description budget. The skill table in the
-	// system prompt truncates a description past this, so anything longer is
-	// routing signal that can never be read.
-	skillWriteDescRunes = 60
+	// skillWriteDescRunes is the description budget, matching what the injected
+	// skill table can actually show (skill.maxInjectedDescription): a longer
+	// description is routing signal that can never be read.
+	skillWriteDescRunes = 200
 )
 
 // skillWriteNameRE is the shape of a skill name on the create path.
@@ -123,6 +121,7 @@ func (SkillWriteTool) Guidelines() []string {
 		"patch replaces ONE exact occurrence of old_string: quote it verbatim from what skill_read returned this turn.",
 		"Open a skill with skill_read before you patch it: an unread skill is refused.",
 		"Add a new rule as a new sentence or bullet inside the section it belongs to; do not restate a rule the skill already carries.",
+		"A skill is a how-to document, not a one-line note: the body needs 适用 / 步骤（编号，带真实命令和路径）/ 坑 / 验证. Patch in the missing steps rather than appending a single conclusion.",
 	}
 }
 
@@ -181,7 +180,6 @@ type skillWriteArgs struct {
 }
 
 func (t SkillWriteTool) Run(env Env, raw json.RawMessage) Result {
-	_ = env
 	var args skillWriteArgs
 	if err := decodeArgs(raw, &args); err != nil {
 		return Result{Text: err.Error(), IsError: true}
@@ -211,9 +209,9 @@ func (t SkillWriteTool) Run(env Env, raw json.RawMessage) Result {
 	}
 	var res Result
 	if action == skillActionCreate {
-		res = t.create(want, args)
+		res = t.create(env, want, args)
 	} else {
-		res = t.patch(want, args)
+		res = t.patch(env, want, args)
 	}
 	if !res.IsError && t.writes != nil {
 		t.writes.Add(1)
@@ -248,8 +246,9 @@ func (t SkillWriteTool) resolveManaged(want string) (skill.Skill, *Result) {
 	s := matches[0]
 	if !s.Source.Managed {
 		r := Result{
-			Text: fmt.Sprintf("%s is not a skill the self-improvement loop owns, so it cannot be changed. "+
-				"Only managed skills are writable; the ones listed without a source are the managed ones.",
+			Text: fmt.Sprintf("%s is not a managed skill, so it cannot be changed. "+
+				"Only managed skills (owned by the self-improvement store) are writable; "+
+				"the ones listed without a source are the managed ones.",
 				skillNameForModel(s)),
 			IsError: true,
 		}
@@ -275,7 +274,7 @@ func managedCount(list []skill.Skill) int {
 	return n
 }
 
-func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
+func (t SkillWriteTool) patch(env Env, want string, args skillWriteArgs) Result {
 	s, bad := t.resolveManaged(want)
 	if bad != nil {
 		return *bad
@@ -339,6 +338,12 @@ func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
 		return Result{Text: "that patch would break the skill: " + why, IsError: true}
 	}
 
+	if err := env.confirmChange(toolSkillWriteName, "修改技能",
+		fmt.Sprintf("技能「%s」\n旧：%s\n新：%s",
+			skillNameForModel(s), clipText(oldStr, 120), clipText(newStr, 120))); err != nil {
+		return Result{Text: "修改技能未获用户确认：" + err.Error(), IsError: true}
+	}
+
 	if why := writeSkillFile(s.Path, next, t.Writer, skillNameForModel(s)); why != "" {
 		return Result{Text: why, IsError: true}
 	}
@@ -348,7 +353,7 @@ func (t SkillWriteTool) patch(want string, args skillWriteArgs) Result {
 	}
 }
 
-func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
+func (t SkillWriteTool) create(env Env, want string, args skillWriteArgs) Result {
 	if !t.AllowCreate {
 		return Result{
 			Text:    "creating a new skill is turned off in the self-improvement settings (allow_create_skill).",
@@ -394,6 +399,9 @@ func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
 			IsError: true,
 		}
 	}
+	if why := validateSkillBodyShape(body); why != "" {
+		return Result{Text: "the new skill body is too thin: " + why, IsError: true}
+	}
 
 	// The new skill lives in the managed skills directory the caller named.
 	// Nothing is inferred from the existing skills: an empty library must still
@@ -409,6 +417,10 @@ func (t SkillWriteTool) create(want string, args skillWriteArgs) Result {
 	}
 	if _, err := os.Stat(path); err == nil {
 		return Result{Text: fmt.Sprintf("a skill named %q already exists at %s.", want, path), IsError: true}
+	}
+	if err := env.confirmChange(toolSkillWriteName, "新建技能",
+		fmt.Sprintf("技能「%s」\n简介：%s\n正文：%s", want, desc, clipText(body, 200))); err != nil {
+		return Result{Text: "新建技能未获用户确认：" + err.Error(), IsError: true}
 	}
 	if why := writeSkillFile(path, content, t.Writer, want); why != "" {
 		return Result{Text: why, IsError: true}
@@ -480,8 +492,33 @@ func writeFileAtomic(path string, data []byte) error {
 	return os.Rename(name, path)
 }
 
+// validateSkillBodyShape rejects a create body that is a one-line note rather
+// than a skill: a skill is a how-to document (适用 / 步骤 / 坑 / 验证), so it
+// needs at least a markdown heading and a numbered or bulleted step list.
+// Patches are exempt: existing skills are filled in piece by piece.
+func validateSkillBodyShape(body string) string {
+	hasHeading := false
+	hasStep := false
+	for _, line := range strings.Split(body, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "#") {
+			hasHeading = true
+		}
+		if strings.HasPrefix(t, "1.") || strings.HasPrefix(t, "1、") || strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
+			hasStep = true
+		}
+	}
+	if !hasHeading {
+		return "it has no markdown heading (## 适用 / ## 步骤 …). Write the full how-to, not a single sentence."
+	}
+	if !hasStep {
+		return "it has no steps (a numbered or bulleted list). Write the procedure someone can follow."
+	}
+	return ""
+}
+
 // validateSkillContent enforces rule 5: after a write the file must still be a
-// skill — a frontmatter block carrying name and description, and a non-empty
+// skill — ONE frontmatter block carrying name and description, and a non-empty
 // body after it.
 func validateSkillContent(content string) string {
 	if !strings.HasPrefix(content, "---") {
@@ -493,6 +530,14 @@ func validateSkillContent(content string) string {
 		return "the frontmatter is not closed: a closing --- line is missing."
 	}
 	front := rest[:end]
+	// Exactly one frontmatter block: a patch that inserted a second --- block
+	// (a new header above the old one) leaves the file with two, and the
+	// scanner reads only the first — the skill would silently keep its old
+	// description while the panel showed the new one.
+	after := strings.TrimSpace(rest[end+len("\n---"):])
+	if strings.HasPrefix(after, "---") && strings.Contains(after[3:], "\n---") {
+		return "the file has a second frontmatter block: keep exactly one --- header at the top."
+	}
 	body := strings.TrimSpace(strings.TrimPrefix(rest[end+len("\n---"):], "\n"))
 	if body == "" {
 		return "the body after the frontmatter is empty: a skill needs instructions."

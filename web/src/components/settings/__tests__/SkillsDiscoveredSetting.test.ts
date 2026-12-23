@@ -38,6 +38,7 @@ vi.mock('@/composables/useSettingsConfig', () => ({
 // passed (and that a missing path is never passed at all).
 const revealInFileManager = vi.fn(async () => true)
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   revealInFileManager: (...a: unknown[]) => revealInFileManager(...(a as [])),
   // Mirrors the real contract: mark existing paths on the container, and mark
   // unknown ones as 'none' so the caller can tell them apart.

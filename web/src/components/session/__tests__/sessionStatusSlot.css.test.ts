@@ -7,7 +7,7 @@ import { readWebFile } from '@/testUtils/readWebFile'
  * Guards for the session-row status slot and the bottom comet.
  *
  * The slot replaced `.session-item-badge`, which painted ONE blue dot for both
- * `unreadCount > 0` and `pendingApproval` — so "there is a reply" and "this is
+ * `unreadCount > 0` and `pendingCard` — so "there is a reply" and "this is
  * blocked on your approval" were the same pixels. The fix has two halves, and
  * each is guarded here because each can silently rot:
  *
@@ -396,13 +396,13 @@ describe('session status slot', () => {
 
   it('no longer paints one shared dot for two different states', () => {
     // The regression this whole change exists to prevent: a single element
-    // keyed off `unreadCount > 0 || pendingApproval`.
+    // keyed off `unreadCount > 0 || pendingCard`.
     expect(list, 'the shared badge must be gone').not.toMatch(/class="session-item-badge"/)
     expect(list, 'its keyframes should be gone too').not.toMatch(/@keyframes badge-breathe/)
     expect(
       list,
       'no element may merge unread and pending into one condition',
-    ).not.toMatch(/unreadCount\s*>\s*0\s*\|\|\s*[\w.]*pendingApproval/)
+    ).not.toMatch(/unreadCount\s*>\s*0\s*\|\|\s*[\w.]*pendingCard/)
   })
 
   it('sizes the slot so it cannot collide with the pinned wedge', () => {

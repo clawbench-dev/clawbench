@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"clawbench/internal/apphost"
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 )
 
 // 应用 → 平台的一次性问答。
@@ -28,7 +28,7 @@ import (
 //
 // btw 的语义是"就当前这场会话再问一句"：它读会话上下文、结果挂在那场会话下面、
 // 要写 btw_questions 表。这里恰恰相反——不带上下文、不落任何表。两者只是都调
-// 同一个摘要模型，不是同一件事，所以没有复用 AnswerBtwQuestion。
+// 同一个通用辅助模型，不是同一件事，所以没有复用 AnswerBtwQuestion。
 
 const (
 	// appAskMaxPrompt 是单次提问的字符上限。设限的理由不是省钱，而是让"我传了
@@ -80,7 +80,7 @@ func ServeAppAsk(w http.ResponseWriter, r *http.Request) {
 // "服务器错误"——用户无从判断该改配置还是重试。
 func writeAskError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, service.ErrSummaryModelNotConfigured):
+	case errors.Is(err, livenotes.ErrSummaryModelNotConfigured):
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SummaryModelNotConfigured")
 	case errors.Is(err, context.DeadlineExceeded):
 		writeJSON(w, http.StatusGatewayTimeout, map[string]string{

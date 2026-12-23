@@ -3,14 +3,16 @@ package service
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"clawbench/internal/i18n"
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
+	"clawbench/internal/mailwork"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 )
 
 var errNoDial = errors.New("no dial")
@@ -68,13 +70,13 @@ func TestApplyMailTemplateVars(t *testing.T) {
 
 func TestFormatMailHelpers(t *testing.T) {
 	cases := []struct {
-		msg  MailMessage
+		msg  mailstore.MailMessage
 		want string
 	}{
-		{MailMessage{FromName: "张三", FromAddr: "z@example.com"}, "张三 <z@example.com>"},
-		{MailMessage{FromAddr: "z@example.com"}, "z@example.com"},
-		{MailMessage{FromName: "张三"}, "张三"},
-		{MailMessage{}, ""},
+		{mailstore.MailMessage{FromName: "张三", FromAddr: "z@example.com"}, "张三 <z@example.com>"},
+		{mailstore.MailMessage{FromAddr: "z@example.com"}, "z@example.com"},
+		{mailstore.MailMessage{FromName: "张三"}, "张三"},
+		{mailstore.MailMessage{}, ""},
 	}
 	for _, c := range cases {
 		if got := formatMailSender(c.msg); got != c.want {
@@ -82,7 +84,7 @@ func TestFormatMailHelpers(t *testing.T) {
 		}
 	}
 
-	got := joinMailAddrs([]MailAddr{{Addr: "a@x.com"}, {Addr: ""}, {Name: "no addr"}, {Addr: "b@x.com"}})
+	got := joinMailAddrs([]mailstore.MailAddr{{Addr: "a@x.com"}, {Addr: ""}, {Name: "no addr"}, {Addr: "b@x.com"}})
 	if got != "a@x.com, b@x.com" {
 		t.Fatalf("joinMailAddrs = %q", got)
 	}
@@ -109,7 +111,7 @@ func TestContainsFold(t *testing.T) {
 }
 
 func TestMailGateBodyTruncatesAndFallsBackToSnippet(t *testing.T) {
-	msg := MailMessage{Snippet: "摘要"}
+	msg := mailstore.MailMessage{Snippet: "摘要"}
 	if got := mailGateBody(msg, ""); got != "摘要" {
 		t.Fatalf("empty body should fall back to the snippet, got %q", got)
 	}
@@ -117,7 +119,7 @@ func TestMailGateBodyTruncatesAndFallsBackToSnippet(t *testing.T) {
 	long := strings.Repeat("字", 4100)
 	got := mailGateBody(msg, long)
 	// 4000 runes of body plus the localized "truncated" marker.
-	if !strings.Contains(got, backgroundText("MailContextTruncated")) {
+	if !strings.Contains(got, i18n.BackgroundText("MailContextTruncated")) {
 		t.Fatalf("truncation marker missing: %q", got[len(got)-40:])
 	}
 	if len([]rune(got)) < 4000 {
@@ -130,7 +132,7 @@ func TestMailGateBodyTruncatesAndFallsBackToSnippet(t *testing.T) {
 }
 
 func TestMailMatchesTaskGates(t *testing.T) {
-	msg := MailMessage{
+	msg := mailstore.MailMessage{
 		Subject: "Weekly Report", FromName: "Boss", FromAddr: "boss@example.com",
 		HasAttachments: true,
 	}
@@ -156,14 +158,14 @@ func TestMailMatchesTaskGates(t *testing.T) {
 		}
 	}
 
-	noAtt := MailMessage{Subject: "x"}
+	noAtt := mailstore.MailMessage{Subject: "x"}
 	if mailMatchesTask(model.ScheduledTask{MailHasAttachment: true}, noAtt, "") {
 		t.Error("a message without attachments must not pass the attachment gate")
 	}
 }
 
 func TestClaimAndReleaseMailTrigger(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 
 	claimed, err := claimMailTrigger(1, 2)
 	if err != nil {
@@ -192,20 +194,20 @@ func TestClaimAndReleaseMailTrigger(t *testing.T) {
 }
 
 func TestEvaluateMailTaskTriggersUnknownAccount(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	// The account disappeared between the sync and the goroutine: the pass must
 	// log and return rather than panic.
-	evaluateMailTaskTriggers(999, "INBOX", []MailMessage{{ID: 1, Subject: "x"}})
+	evaluateMailTaskTriggers(999, "INBOX", []mailstore.MailMessage{{ID: 1, Subject: "x"}})
 }
 
 func TestFireMailTaskTriggersWithNoMessages(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	// No messages means no goroutine and no work.
 	FireMailTaskTriggers(1, "INBOX", nil)
 }
 
 func TestValidateEmailTaskMissingAccount(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	task := &model.ScheduledTask{TriggerMode: "email", MailAccountID: 0}
 	if err := validateEmailTask(task); err == nil {
 		t.Fatal("an email task without an account must be rejected")
@@ -222,11 +224,11 @@ func TestValidateEmailTaskMissingAccount(t *testing.T) {
 }
 
 func TestLoadMailBodyForGateCachedAndMissing(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
 	msg.BodyFetched = true
-	if err := SaveMailMessageBody(msg.ID, "缓存正文", "", "缓存正文"); err != nil {
+	if err := mailstore.SaveMailMessageBody(msg.ID, "缓存正文", "", "缓存正文"); err != nil {
 		t.Fatal(err)
 	}
 	if got := loadMailBodyForGate(msg); got != "缓存正文" {
@@ -235,19 +237,18 @@ func TestLoadMailBodyForGateCachedAndMissing(t *testing.T) {
 
 	// Not fetched and no server: the gate must yield "" so the message is
 	// skipped instead of firing on an unverifiable match.
-	unfetched := MailMessage{ID: msg.ID, AccountID: acc.ID, FolderID: msg.FolderID, UID: msg.UID}
-	prev := mailDialer
-	mailDialer = func(context.Context, mail.Account) (mail.Client, error) {
+	unfetched := mailstore.MailMessage{ID: msg.ID, AccountID: acc.ID, FolderID: msg.FolderID, UID: msg.UID}
+	restore := mailwork.SetDialerForTest(func(context.Context, mail.Account) (mail.Client, error) {
 		return nil, errNoDial
-	}
-	t.Cleanup(func() { mailDialer = prev })
+	})
+	t.Cleanup(restore)
 	if got := loadMailBodyForGate(unfetched); got != "" {
 		t.Fatalf("a failed fetch should yield an empty body, got %q", got)
 	}
 }
 
 func TestSetMailMessageFlagsFlaggedOnly(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	f := newFakeClient()
@@ -255,7 +256,7 @@ func TestSetMailMessageFlagsFlaggedOnly(t *testing.T) {
 	installFakeDialer(t, f)
 
 	flagged := true
-	got, err := SetMailMessageFlags(context.Background(), msg.ID, MailFlagPatch{Flagged: &flagged})
+	got, err := mailwork.SetMailMessageFlags(context.Background(), msg.ID, mailwork.MailFlagPatch{Flagged: &flagged})
 	if err != nil {
 		t.Fatalf("flag: %v", err)
 	}
@@ -268,49 +269,47 @@ func TestSetMailMessageFlagsFlaggedOnly(t *testing.T) {
 }
 
 func TestSetMailMessageFlagsUnknownMessage(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	seen := true
-	if _, err := SetMailMessageFlags(context.Background(), 999, MailFlagPatch{Seen: &seen}); err == nil {
+	if _, err := mailwork.SetMailMessageFlags(context.Background(), 999, mailwork.MailFlagPatch{Seen: &seen}); err == nil {
 		t.Fatal("expected not-found")
 	}
 }
 
 func TestSetMailMessageFlagsDialFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	_, msg := seedOneMessage(t, acc.ID)
-	prev := mailDialer
-	mailDialer = func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial }
-	t.Cleanup(func() { mailDialer = prev })
+	restore := mailwork.SetDialerForTest(func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial })
+	t.Cleanup(restore)
 
 	seen := true
-	if _, err := SetMailMessageFlags(context.Background(), msg.ID, MailFlagPatch{Seen: &seen}); err == nil {
+	if _, err := mailwork.SetMailMessageFlags(context.Background(), msg.ID, mailwork.MailFlagPatch{Seen: &seen}); err == nil {
 		t.Fatal("expected the dial failure to surface")
 	}
 }
 
 func TestMarkMailFolderReadUnknownFolder(t *testing.T) {
-	setupMailDB(t)
-	if err := MarkMailFolderRead(context.Background(), 999); err == nil {
+	testfixtures.MailDB(t)
+	if err := mailwork.MarkMailFolderRead(context.Background(), 999); err == nil {
 		t.Fatal("expected not-found")
 	}
 }
 
 func TestMarkMailFolderReadDialFailure(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, _ := seedOneMessage(t, acc.ID)
-	prev := mailDialer
-	mailDialer = func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial }
-	t.Cleanup(func() { mailDialer = prev })
+	restore := mailwork.SetDialerForTest(func(context.Context, mail.Account) (mail.Client, error) { return nil, errNoDial })
+	t.Cleanup(restore)
 
-	if err := MarkMailFolderRead(context.Background(), folder.ID); err == nil {
+	if err := mailwork.MarkMailFolderRead(context.Background(), folder.ID); err == nil {
 		t.Fatal("expected the dial failure to surface")
 	}
 }
 
 func TestDeleteMailMessageServerFailureKeepsRow(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
 	f := newFakeClient()
@@ -319,19 +318,19 @@ func TestDeleteMailMessageServerFailureKeepsRow(t *testing.T) {
 	f.failOn = "delete"
 	installFakeDialer(t, f)
 
-	if err := DeleteMailMessage(context.Background(), msg.ID, true); err == nil {
+	if err := mailwork.DeleteMailMessage(context.Background(), msg.ID, true); err == nil {
 		t.Fatal("expected the server rejection to surface")
 	}
-	if _, err := GetMailMessage(msg.ID); err != nil {
+	if _, err := mailstore.GetMailMessage(msg.ID); err != nil {
 		t.Fatal("a failed delete must keep the cached row")
 	}
 }
 
 func TestMoveMailMessageServerFailureKeepsRow(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	folder, msg := seedOneMessage(t, acc.ID)
-	destID, err := UpsertMailFolder(MailFolder{AccountID: acc.ID, Path: "Archive", Name: "Archive", Delimiter: "/"})
+	destID, err := mailstore.UpsertMailFolder(mailstore.MailFolder{AccountID: acc.ID, Path: "Archive", Name: "Archive", Delimiter: "/"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,53 +339,17 @@ func TestMoveMailMessageServerFailureKeepsRow(t *testing.T) {
 	f.failOn = "move"
 	installFakeDialer(t, f)
 
-	if err := MoveMailMessage(context.Background(), msg.ID, destID); err == nil {
+	if err := mailwork.MoveMailMessage(context.Background(), msg.ID, destID); err == nil {
 		t.Fatal("expected the server rejection to surface")
 	}
-	if _, err := GetMailMessage(msg.ID); err != nil {
+	if _, err := mailstore.GetMailMessage(msg.ID); err != nil {
 		t.Fatal("a failed move must keep the cached row")
 	}
 }
 
-func TestReadOutgoingAttachmentRejectsDirectoryAndOversize(t *testing.T) {
-	dir := t.TempDir()
-	if _, _, err := readOutgoingAttachment(MailOutgoingAttachment{Filename: "dir", Path: dir}); err == nil {
-		t.Fatal("a directory is not an attachment")
-	}
-
-	big := filepath.Join(dir, "big.bin")
-	f, err := os.Create(big)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Truncate(mailMaxAttachmentBytes + 1); err != nil {
-		t.Fatal(err)
-	}
-	_ = f.Close()
-	if _, _, err := readOutgoingAttachment(MailOutgoingAttachment{Filename: "big.bin", Path: big}); err == nil {
-		t.Fatal("an oversized attachment must be rejected")
-	}
-
-	small := filepath.Join(dir, "note.txt")
-	if err := os.WriteFile(small, []byte("hi"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	data, name, err := readOutgoingAttachment(MailOutgoingAttachment{Path: small})
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if string(data) != "hi" {
-		t.Fatalf("data = %q", data)
-	}
-	// An empty display name falls back to the file's base name.
-	if name != "note.txt" {
-		t.Fatalf("name = %q", name)
-	}
-}
-
 func TestSendMailUnknownAccount(t *testing.T) {
-	setupMailDB(t)
-	err := SendMail(context.Background(), MailSendRequest{
+	testfixtures.MailDB(t)
+	err := mailwork.SendMail(context.Background(), mailwork.MailSendRequest{
 		AccountID: 999, To: []string{"a@example.com"}, Text: "x",
 	})
 	if err == nil {

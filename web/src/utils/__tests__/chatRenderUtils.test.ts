@@ -4,7 +4,6 @@ import {
   markInlineSvgs,
   convertAudioLinks,
   convertVideoLinks,
-  parseAskQuestionContent,
   AUDIO_EXTENSIONS,
   VIDEO_EXTENSIONS,
   getThumbWidth,
@@ -625,87 +624,6 @@ describe('convertVideoLinks', () => {
   it('passes through HTML with no links unchanged', () => {
     const html = '<p>No links here</p>'
     expect(convertVideoLinks(html, videoProjectRoot)).toBe(html)
-  })
-})
-
-// ─── parseAskQuestionContent (native Markdown payload) ───────────────────────
-
-describe('parseAskQuestionContent', () => {
-  it('parses a native Markdown payload with header, question and options', () => {
-    const input = `**Approach**
-Which approach?
-- Option A — Fast
-- Option B — Safe`
-    const result = parseAskQuestionContent(input)
-    expect(result).not.toBeNull()
-    expect(result!.questions).toHaveLength(1)
-    expect(result!.questions[0].header).toBe('Approach')
-    expect(result!.questions[0].multiSelect).toBe(false)
-    expect(result!.questions[0].question).toBe('Which approach?')
-    expect(result!.questions[0].options).toHaveLength(2)
-    expect(result!.questions[0].options[0].label).toBe('Option A')
-    expect(result!.questions[0].options[0].description).toBe('Fast')
-  })
-
-  it('parses a checkbox list as multi-select', () => {
-    const input = `**Pick**
-Choose several
-- [ ] A
-- [x] B`
-    const result = parseAskQuestionContent(input)
-    expect(result).not.toBeNull()
-    expect(result!.questions).toHaveLength(1)
-    expect(result!.questions[0].multiSelect).toBe(true)
-    expect(result!.questions[0].options.map(o => o.label)).toEqual(['A', 'B'])
-  })
-
-  it('returns null for plain text', () => {
-    expect(parseAskQuestionContent('not a payload at all')).toBeNull()
-  })
-
-  it('returns null for empty string', () => {
-    expect(parseAskQuestionContent('')).toBeNull()
-  })
-
-  it('returns null for markup with no list', () => {
-    expect(parseAskQuestionContent('<something>else</something>')).toBeNull()
-  })
-
-  it('handles option without description', () => {
-    const input = `**Pick**
-Choose
-- Yes`
-    const result = parseAskQuestionContent(input)
-    expect(result).not.toBeNull()
-    expect(result!.questions[0].options[0].label).toBe('Yes')
-    expect(result!.questions[0].options[0].description).toBeUndefined()
-  })
-
-  // A Markdown payload is a question when it carries a list, so an option list
-  // with no prose question text still presents a choice: the bold title stands
-  // in as the card's question. A payload with no list at all is not a card.
-  it('keeps an item with options but no question text', () => {
-    const input = `**H**
-- A`
-    const result = parseAskQuestionContent(input)
-    expect(result).not.toBeNull()
-    expect(result!.questions[0].options[0].label).toBe('A')
-    expect(result!.questions[0].question).toBe('')
-  })
-
-  it('returns null for a question with no list', () => {
-    const input = `**H**
-Q?`
-    expect(parseAskQuestionContent(input)).toBeNull()
-  })
-
-  it('returns null for a payload with neither question nor options', () => {
-    expect(parseAskQuestionContent('**H**')).toBeNull()
-  })
-
-  it('returns null for a JSON payload (recovery was removed)', () => {
-    const input = '{"questions":[{"header":"Approach","multiSelect":false,"question":"Which approach?","options":[{"label":"Option A","description":"Fast"}]}]}'
-    expect(parseAskQuestionContent(input)).toBeNull()
   })
 })
 

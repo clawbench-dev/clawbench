@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/model"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,9 +28,9 @@ func TestEnsureDimensionMismatchDoesNotDeadlock(t *testing.T) {
 	st, err := newStore(filepath.Join(t.TempDir(), "kb.db"), &realLocker{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady,

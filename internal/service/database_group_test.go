@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,7 +39,7 @@ func newGroupSchemaDB(t *testing.T) {
 
 func TestChatHistoryHasAgentIDColumn(t *testing.T) {
 	newGroupSchemaDB(t)
-	cols := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	if !cols["agent_id"] {
 		t.Fatalf("chat_history.agent_id column missing (cols=%v)", cols)
 	}
@@ -46,7 +47,7 @@ func TestChatHistoryHasAgentIDColumn(t *testing.T) {
 
 func TestChatSessionsHasGroupIDColumn(t *testing.T) {
 	newGroupSchemaDB(t)
-	cols := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	if !cols["group_id"] {
 		t.Fatalf("chat_sessions.group_id column missing (cols=%v)", cols)
 	}
@@ -304,7 +305,7 @@ func TestRebuildChatHistoryRoleCheck_QueuedMigrationOrdering(t *testing.T) {
 	assert.Equal(t, 1, n, "queued rows must survive the role-check rebuild ordering")
 
 	// The dead columns are gone, and the CHECK is relaxed.
-	cols := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.False(t, cols["queued"], "queued column must be dropped by the queued migration")
 	assert.Contains(t, chatHistoryRoleSQL(t), "'system'")
 }

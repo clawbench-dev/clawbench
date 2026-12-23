@@ -48,7 +48,7 @@ public class FloatingStatusControllerTest {
 
     @Test
     public void isActiveStatus_sessionPermissionPending_true() {
-        assertTrue(FloatingStatusController.isActiveStatus("session_update", "permission_pending"));
+        assertTrue(FloatingStatusController.isActiveStatus("session_update", "card_pending"));
     }
 
     @Test
@@ -469,7 +469,7 @@ public class FloatingStatusControllerTest {
                 RuntimeEnvironment.getApplication());
         org.json.JSONObject overview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":2}"
+                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingCard\":false,\"unreadCount\":2}"
                         + "]}]}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -579,8 +579,8 @@ public class FloatingStatusControllerTest {
         // A fresh overview with two sessions re-renders the panel.
         org.json.JSONObject overview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0},"
-                        + "{\"id\":\"s2\",\"title\":\"t2\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}"
+                        + "{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0},"
+                        + "{\"id\":\"s2\",\"title\":\"t2\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}"
                         + "]}],\"total\":2}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -810,7 +810,7 @@ public class FloatingStatusControllerTest {
         ShadowLooper.runUiThreadTasks();
 
         org.json.JSONObject overview = new org.json.JSONObject(
-                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]}],\"total\":1}");
+                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]}],\"total\":1}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
 
@@ -827,7 +827,7 @@ public class FloatingStatusControllerTest {
         FloatingStatusController controller = new FloatingStatusController(
                 RuntimeEnvironment.getApplication());
         org.json.JSONObject overview = new org.json.JSONObject(
-                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]}],\"total\":1}");
+                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]}],\"total\":1}");
 
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -847,7 +847,7 @@ public class FloatingStatusControllerTest {
         controller.setAppForeground(false); // backgrounded
 
         org.json.JSONObject overview = new org.json.JSONObject(
-                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]}],\"total\":1}");
+                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]}],\"total\":1}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
 
@@ -868,7 +868,7 @@ public class FloatingStatusControllerTest {
         controller.setAppForeground(false);
 
         org.json.JSONObject overview = new org.json.JSONObject(
-                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":0}]}],\"total\":1}");
+                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":false,\"pendingCard\":false,\"unreadCount\":0}]}],\"total\":1}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
 
@@ -890,7 +890,7 @@ public class FloatingStatusControllerTest {
 
         org.json.JSONObject overview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"u\",\"title\":\"t1\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":3}"
+                        + "{\"id\":\"u\",\"title\":\"t1\",\"running\":false,\"pendingCard\":false,\"unreadCount\":3}"
                         + "]}]}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -947,7 +947,7 @@ public class FloatingStatusControllerTest {
         assertTrue(controller.isWindowShowing());
 
         org.json.JSONObject overview = new org.json.JSONObject(
-                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":2}]}],\"total\":1}");
+                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"t1\",\"running\":false,\"pendingCard\":false,\"unreadCount\":2}]}],\"total\":1}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
 
@@ -1004,7 +1004,7 @@ public class FloatingStatusControllerTest {
 
         org.json.JSONObject unreadOverview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":2}"
+                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingCard\":false,\"unreadCount\":2}"
                         + "]}],\"total\":1}");
         controller.onOverviewLoaded(unreadOverview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -1088,7 +1088,7 @@ public class FloatingStatusControllerTest {
         long requestVersion = controller.beginOverviewRequest();
         org.json.JSONObject unreadOverview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"s1\",\"title\":\"t\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":2}"
+                        + "{\"id\":\"s1\",\"title\":\"t\",\"running\":false,\"pendingCard\":false,\"unreadCount\":2}"
                         + "]}]}");
         controller.onOverviewLoaded(unreadOverview, requestVersion);
         ShadowLooper.runUiThreadTasks();
@@ -1103,7 +1103,7 @@ public class FloatingStatusControllerTest {
         // A stale snapshot (still listing s1 unread) must NOT bring it back.
         org.json.JSONObject staleOverview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"s1\",\"title\":\"t\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":2}"
+                        + "{\"id\":\"s1\",\"title\":\"t\",\"running\":false,\"pendingCard\":false,\"unreadCount\":2}"
                         + "]}]}");
         controller.onOverviewLoaded(staleOverview, requestVersion);
         ShadowLooper.runUiThreadTasks();
@@ -1234,10 +1234,10 @@ public class FloatingStatusControllerTest {
     public void computeStats_mixedOverview_groupsAreMutuallyExclusive() throws Exception {
         org.json.JSONObject overview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"r\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0},"
-                        + "{\"id\":\"p\",\"running\":false,\"pendingApproval\":true,\"unreadCount\":0},"
-                        + "{\"id\":\"b\",\"running\":true,\"pendingApproval\":true,\"unreadCount\":0},"
-                        + "{\"id\":\"u\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":3}"
+                        + "{\"id\":\"r\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0},"
+                        + "{\"id\":\"p\",\"running\":false,\"pendingCard\":true,\"unreadCount\":0},"
+                        + "{\"id\":\"b\",\"running\":true,\"pendingCard\":true,\"unreadCount\":0},"
+                        + "{\"id\":\"u\",\"running\":false,\"pendingCard\":false,\"unreadCount\":3}"
                         + "]}]}");
         int[] stats = FloatingStatusController.computeStats(overview);
         assertEquals("pure running only (pending wins for both-flag sessions)",
@@ -1273,9 +1273,9 @@ public class FloatingStatusControllerTest {
 
         org.json.JSONObject overview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"r\",\"title\":\"t\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0},"
-                        + "{\"id\":\"p\",\"title\":\"t\",\"running\":false,\"pendingApproval\":true,\"unreadCount\":0},"
-                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":5}"
+                        + "{\"id\":\"r\",\"title\":\"t\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0},"
+                        + "{\"id\":\"p\",\"title\":\"t\",\"running\":false,\"pendingCard\":true,\"unreadCount\":0},"
+                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingCard\":false,\"unreadCount\":5}"
                         + "]}]}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -1286,7 +1286,7 @@ public class FloatingStatusControllerTest {
         assertTrue("capsule must show the running count, got: " + texts,
                 texts.contains("执行中 1"));
         assertTrue("capsule must show the pending count, got: " + texts,
-                texts.contains("待审批 1"));
+                texts.contains("等你处理 1"));
         assertTrue("capsule must show the unread count, got: " + texts,
                 texts.contains("未读 1"));
         controller.destroy();
@@ -1329,7 +1329,7 @@ public class FloatingStatusControllerTest {
 
         org.json.JSONObject overview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"r\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}"
+                        + "{\"id\":\"r\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}"
                         + "]}]}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -1354,7 +1354,7 @@ public class FloatingStatusControllerTest {
         controller.setAppForeground(false); // backgrounded, no prior events
 
         org.json.JSONObject overview = new org.json.JSONObject(
-                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"T1\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]}],\"total\":1}");
+                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s1\",\"title\":\"T1\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]}],\"total\":1}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
 
@@ -1451,7 +1451,7 @@ public class FloatingStatusControllerTest {
         // Overview with an unread session (not running, unreadCount > 0).
         org.json.JSONObject overview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":2}"
+                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingCard\":false,\"unreadCount\":2}"
                         + "]}]}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -1484,7 +1484,7 @@ public class FloatingStatusControllerTest {
 
         org.json.JSONObject unreadOverview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":2}"
+                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingCard\":false,\"unreadCount\":2}"
                         + "]}]}");
         controller.onOverviewLoaded(unreadOverview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -1492,7 +1492,7 @@ public class FloatingStatusControllerTest {
         // All unread cleared.
         org.json.JSONObject readOverview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":0}"
+                        + "{\"id\":\"u\",\"title\":\"t\",\"running\":false,\"pendingCard\":false,\"unreadCount\":0}"
                         + "]}]}");
         controller.onOverviewLoaded(readOverview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -1656,16 +1656,43 @@ public class FloatingStatusControllerTest {
         ShadowSettings.setCanDrawOverlays(true);
         controller.setAppForeground(false);
 
-        controller.handleEvent("session_update", sessionEvent("permission_pending", "s1"));
+        controller.handleEvent("session_update", sessionEvent("card_pending", "s1"));
         ShadowLooper.runUiThreadTasks();
 
         FloatingStatusView capsule = capsuleOf(controller);
-        assertNotNull("permission_pending event must build the capsule", capsule);
+        assertNotNull("card_pending event must build the capsule", capsule);
         List<String> texts = collectAllTexts(capsule);
         assertTrue("capsule must show the pending count instantly, got: " + texts,
-                texts.contains("待审批 1"));
+                texts.contains("等你处理 1"));
         assertTrue("a pending session must not count as running, got: " + texts,
                 !texts.contains("执行中"));
+        controller.destroy();
+    }
+
+    @Test
+    public void handleEvent_cardResolved_clearsPendingCountInstantly() throws Exception {
+        // card_resolved is the status the server sends when a waiting card is
+        // answered / expires. It must clear the pending-approval marker while
+        // the session keeps counting as running (it is still mid-turn).
+        FloatingStatusController controller = new FloatingStatusController(
+                RuntimeEnvironment.getApplication());
+        ShadowSettings.setCanDrawOverlays(true);
+        controller.setAppForeground(false);
+
+        controller.handleEvent("session_update", sessionEvent("card_pending", "s1"));
+        ShadowLooper.runUiThreadTasks();
+        List<String> pendingTexts = collectAllTexts(capsuleOf(controller));
+        assertTrue("card_pending must count as pending, got: " + pendingTexts,
+                pendingTexts.contains("等你处理 1"));
+
+        controller.handleEvent("session_update", sessionEvent("card_resolved", "s1"));
+        ShadowLooper.runUiThreadTasks();
+
+        List<String> texts = collectAllTexts(capsuleOf(controller));
+        assertFalse("card_resolved must clear the pending count, got: " + texts,
+                texts.contains("等你处理 1"));
+        assertTrue("the session is still running after the card is resolved, got: " + texts,
+                texts.contains("执行中 1"));
         controller.destroy();
     }
 
@@ -1705,8 +1732,8 @@ public class FloatingStatusControllerTest {
 
         org.json.JSONObject overview = new org.json.JSONObject(
                 "{\"projects\":[{\"name\":\"/projA\",\"sessions\":["
-                        + "{\"id\":\"s1\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0},"
-                        + "{\"id\":\"u\",\"running\":false,\"pendingApproval\":false,\"unreadCount\":3}"
+                        + "{\"id\":\"s1\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0},"
+                        + "{\"id\":\"u\",\"running\":false,\"pendingCard\":false,\"unreadCount\":3}"
                         + "]}]}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
@@ -1732,12 +1759,12 @@ public class FloatingStatusControllerTest {
         ShadowSettings.setCanDrawOverlays(true);
         controller.setAppForeground(false);
         controller.handleEvent("session_update", sessionEvent("running", "s-running"));
-        controller.handleEvent("session_update", sessionEvent("permission_pending", "s-pending"));
+        controller.handleEvent("session_update", sessionEvent("card_pending", "s-pending"));
         ShadowLooper.runUiThreadTasks();
 
         List<String> texts = collectAllTexts(capsuleOf(controller));
         assertTrue("capsule must show one running, got: " + texts, texts.contains("执行中 1"));
-        assertTrue("capsule must show one pending, got: " + texts, texts.contains("待审批 1"));
+        assertTrue("capsule must show one pending, got: " + texts, texts.contains("等你处理 1"));
         assertTrue("capsule must not double-count the pending session, got: " + texts,
                 !texts.contains("执行中 2"));
         controller.destroy();
@@ -1763,7 +1790,7 @@ public class FloatingStatusControllerTest {
         ShadowLooper.runUiThreadTasks();
 
         org.json.JSONObject overview = new org.json.JSONObject(
-                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s-click\",\"title\":\"t\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]}],\"total\":1}");
+                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s-click\",\"title\":\"t\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]}],\"total\":1}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
 
@@ -1792,7 +1819,7 @@ public class FloatingStatusControllerTest {
         assertTrue(controller.isExpanded());
 
         org.json.JSONObject overview = new org.json.JSONObject(
-                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s-click\",\"title\":\"t\",\"running\":true,\"pendingApproval\":false,\"unreadCount\":0}]}],\"total\":1}");
+                "{\"projects\":[{\"name\":\"/projA\",\"sessions\":[{\"id\":\"s-click\",\"title\":\"t\",\"running\":true,\"pendingCard\":false,\"unreadCount\":0}]}],\"total\":1}");
         controller.onOverviewLoaded(overview, -1L);
         ShadowLooper.runUiThreadTasks();
 

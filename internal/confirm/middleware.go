@@ -11,22 +11,17 @@ import (
 
 // 确认结果返回给调用方的 HTTP 状态。
 //
-// 403 是「用户说不行」，前端与模型都把它当拒绝；其余（离线、超时、服务退出）
-// 用 409：不是权限问题，是「这次没确认成，可以再试」，模型据此决定是否
-// 重新发起，而不是以为自己没权限。
+// 403 是「用户说不行」，前端与模型都把它当拒绝；其余（离线、超时、取消、
+// 归不到会话）用 409：不是权限问题，是「这次没确认成，可以再试」，模型据此
+// 决定是否重新发起，而不是以为自己没权限。
 const (
 	statusDenied       = http.StatusForbidden
 	statusNotConfirmed = http.StatusConflict
 )
 
-var defaultBroker = NewBroker()
-
-// Default 返回进程级的确认通道。中间件与 /api/mcp/confirm 用的是同一个。
-func Default() *Broker { return defaultBroker }
-
-// Guard 是危险动作的执行前确认。
+// Guard 是需确认动作的执行前确认。
 //
-// 挂在**中间件**这一层而不是各个 handler 里：危险清单只有一份（rules.go），
+// 挂在**中间件**这一层而不是各个 handler 里：清单只有一份（rules.go），
 // 删了哪个工具都不可能忘掉拦。只对 MCP 子进程发起、且未登录的请求生效——
 //
 //   - 网页上真人自己点删除，不需要再问一遍自己；
@@ -49,8 +44,8 @@ func Guard(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		rule, danger := Match(r.Method, r.URL.Path)
-		if !danger || auth != middleware.MCPAuthValid {
+		rule, needsConfirm := Match(r.Method, r.URL.Path)
+		if !needsConfirm || auth != middleware.MCPAuthValid {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -60,16 +55,27 @@ func Guard(next http.HandlerFunc) http.HandlerFunc {
 			// 至少让用户知道动的是哪个路径，不能只有「某个操作」。
 			detail = r.Method + " " + r.URL.Path
 		}
+		sessionID, why := ResolveSession(r)
+		if sessionID == "" {
+			// 归不到会话就不弹卡、不放行：猜错会把确认弹进别人的会话里，
+			// 静默放行等于闸没了，静默拒绝不告诉模型等于让它反复重试。
+			slog.Warn("needs confirm: cannot attribute the request to a session",
+				"path", r.URL.Path, "method", r.Method, "why", why)
+			model.WriteError(w, model.NewAppError(statusNotConfirmed, "操作未执行："+ErrUnattributed.Error(), ErrUnattributed))
+			return
+		}
+
 		// tool 填 URL 路径：MCP 工具名在这个进程里看不到（工具在 MCP 子进程里），
 		// 路径是主进程唯一确定的东西，也不会误导用户。
-		err := defaultBroker.Request(r.Context(), r.URL.Path, rule.Title, detail)
+		err := defaultBroker.Request(r.Context(), sessionID, r.URL.Path, rule.Title, detail)
 		if err == nil {
-			slog.Info("mcp confirm: 用户已允许", "path", r.URL.Path, "method", r.Method)
+			slog.Info("needs confirm: user allowed", "path", r.URL.Path, "method", r.Method, "session", sessionID)
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		slog.Info("mcp confirm: 未确认，已拒绝", "path", r.URL.Path, "method", r.Method, "err", err.Error())
+		slog.Info("needs confirm: not confirmed", "path", r.URL.Path, "method", r.Method,
+			"session", sessionID, "err", err.Error())
 		code := statusNotConfirmed
 		if errors.Is(err, ErrDenied) {
 			code = statusDenied

@@ -42,12 +42,12 @@ function buildSourceBlock(body = '<tbody><tr data-row-idx="0"><td>only cell</td>
     <div class="table-block-header">
       <span class="table-block-label">Table</span>
       <span class="table-block-header-actions">
-        <span class="table-block-copy-dropdown">
+        <span class="block-copy-dropdown">
           <button class="table-block-copy-btn" data-action="open-copy-menu" aria-expanded="false"></button>
-          <div class="table-block-copy-menu" style="display: none;">
-            <button class="table-block-copy-menu-item" data-action="copy-md">MD</button>
-            <button class="table-block-copy-menu-item" data-action="copy-html">HTML</button>
-            <button class="table-block-copy-menu-item" data-action="copy-tsv">TSV</button>
+          <div class="block-copy-menu" style="display: none;">
+            <button class="block-copy-menu-item" data-action="copy-md">MD</button>
+            <button class="block-copy-menu-item" data-action="copy-html">HTML</button>
+            <button class="block-copy-menu-item" data-action="copy-tsv">TSV</button>
           </div>
         </span>
         <button class="table-block-wrap-btn is-wrapped" data-action="wrap"></button>
@@ -66,7 +66,13 @@ function buildCodeSourceBlock(): HTMLElement {
     <div class="code-block-header">
       <span class="code-block-lang">go</span>
       <span class="code-block-header-actions">
-        <button class="code-block-copy-btn" data-action="copy"></button>
+        <span class="block-copy-dropdown">
+          <button class="code-block-copy-btn" data-action="open-copy-menu" aria-expanded="false"></button>
+          <div class="block-copy-menu" style="display: none;">
+            <button class="block-copy-menu-item" data-action="copy-code">code</button>
+            <button class="block-copy-menu-item" data-action="copy-image">image</button>
+          </div>
+        </span>
         <button class="code-block-wrap-btn is-wrapped" data-action="wrap"></button>
         <button class="code-block-landscape-btn" data-action="landscape"></button>
       </span>
@@ -309,7 +315,9 @@ describe('BlockLandscape', () => {
     // Its own header travels with the clone — no second toolbar.
     expect(overlay.querySelector('.code-block-header')).not.toBeNull()
 
-    overlay.querySelector<HTMLElement>('[data-action="copy"]')!.click()
+    // The copy button is a dropdown: open it, then pick "copy code".
+    overlay.querySelector<HTMLElement>('.code-block-copy-btn')!.click()
+    overlay.querySelector<HTMLElement>('[data-action="copy-code"]')!.click()
     expect(mockCopyText).toHaveBeenCalledTimes(1)
     expect(mockCopyText.mock.calls[0][0]).toContain('fmt.Println')
 

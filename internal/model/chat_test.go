@@ -2,12 +2,17 @@ package model
 
 import (
 	"encoding/json"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
 
-func TestContentBlockToolUseMarshalSlim(t *testing.T) {
-	// tool_use blocks should serialize without input/output
+func TestContentBlockMarshalsFullAndSlimBlocksIsExplicit(t *testing.T) {
+	// A ContentBlock marshals itself in FULL — nothing is dropped behind the
+	// caller's back (an implicit slimming MarshalJSON used to strip input/output
+	// from every marshal, including the final_blocks frame that promises the
+	// finished turn). The stored shape is explicit: model.SlimBlocks.
 	block := ContentBlock{
 		Type:     "tool_use",
 		Name:     "Read",
@@ -30,7 +35,7 @@ func TestContentBlockToolUseMarshalSlim(t *testing.T) {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
 
-	// Should have slim fields
+	// Full serialization keeps everything.
 	if parsed["type"] != "tool_use" {
 		t.Errorf("expected type=tool_use, got %v", parsed["type"])
 	}
@@ -43,13 +48,109 @@ func TestContentBlockToolUseMarshalSlim(t *testing.T) {
 	if parsed["summary"] != "a.go" {
 		t.Errorf("expected summary=a.go, got %v", parsed["summary"])
 	}
-
-	// Should NOT have input/output
-	if _, ok := parsed["input"]; ok {
-		t.Error("input should not be present in slim serialization")
+	if _, ok := parsed["input"]; !ok {
+		t.Error("a full marshal must carry input")
 	}
-	if _, ok := parsed["output"]; ok {
-		t.Error("output should not be present in slim serialization")
+	if parsed["output"] != "file contents here" {
+		t.Errorf("a full marshal must carry output, got %v", parsed["output"])
+	}
+
+	// The slim shape is opt-in, and drops exactly input/output.
+	slimData, err := json.Marshal(SlimBlocks([]ContentBlock{block}))
+	if err != nil {
+		t.Fatalf("slim marshal failed: %v", err)
+	}
+	var slimList []map[string]any
+	if err := json.Unmarshal(slimData, &slimList); err != nil {
+		t.Fatalf("slim unmarshal failed: %v", err)
+	}
+	if len(slimList) != 1 {
+		t.Fatalf("slim list length = %d, want 1", len(slimList))
+	}
+	slim := slimList[0]
+	if _, ok := slim["input"]; ok {
+		t.Error("input should not be present in the slim shape")
+	}
+	if _, ok := slim["output"]; ok {
+		t.Error("output should not be present in the slim shape")
+	}
+	for _, key := range []string{"type", "name", "id", "status", "done", "summary", "file_path"} {
+		if _, ok := slim[key]; !ok {
+			t.Errorf("slim shape lost %q: %v", key, slim)
+		}
+	}
+}
+
+// The slim shape's key set is a contract: the browser's block reconciler and
+// the legacy migration detectors (`content LIKE '%"input"%'`) read it, so a key
+// that shows up here by accident changes behavior. Pin it for a block that
+// carries nothing optional.
+func TestSlimBlocksKeySetIsPinned(t *testing.T) {
+	minimal := ContentBlock{Type: "tool_use", Name: "Read", ID: "t1", Done: true, Input: map[string]any{"a": 1}, Output: "o", Queued: true, NotFoundThisRun: true}
+	data, err := json.Marshal(SlimBlocks([]ContentBlock{minimal}))
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	got := make([]string, 0, len(list[0]))
+	for k := range list[0] {
+		got = append(got, k)
+	}
+	sort.Strings(got)
+	want := []string{"done", "id", "name", "type"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("slim keys = %v, want %v", got, want)
+	}
+}
+
+// Every tool_use block is slimmed (its input/output live in chat_tool_calls);
+// every other block type is passed through unchanged — thinking text and card
+// payloads included (a card renders straight from the block and never gets a
+// chat_tool_calls row).
+func TestSlimBlocksKeepsCardPayloadAndNonToolBlocks(t *testing.T) {
+	askPrompt := ContentBlock{Type: "tool_use", Name: "AskUserQuestion", ID: "ask-1", Done: true, Input: map[string]any{"questions": []any{}}}
+	askCard := ContentBlock{
+		Type: "card", ID: "elic_1", Name: "ask", Done: true,
+		Input: map[string]any{"questions": []any{}}, CardPresentation: "dialog", CardChannel: "waiter",
+	}
+	thinking := ContentBlock{Type: "thinking", Text: "reasoning", ThinkID: "th_x", Done: true}
+	card := ContentBlock{Type: "card", ID: "card-1", Name: "todo", Input: map[string]any{"id": 1}, Text: "待办 #1", Done: true}
+	textBlock := ContentBlock{Type: "text", Text: "hello"}
+
+	data, err := json.Marshal(SlimBlocks([]ContentBlock{askPrompt, askCard, thinking, card, textBlock}))
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if len(list) != 5 {
+		t.Fatalf("slim list length = %d, want 5", len(list))
+	}
+	if _, ok := list[0]["input"]; ok {
+		t.Error("a tool_use block is slimmed: its input lives in chat_tool_calls")
+	}
+	if list[1]["presentation"] != "dialog" || list[1]["channel"] != "waiter" {
+		t.Errorf("the planted card's presentation/channel must survive: %v", list[1])
+	}
+	if _, ok := list[1]["input"]; !ok {
+		t.Error("a card block's payload must survive SlimBlocks untouched")
+	}
+	if list[2]["text"] != "reasoning" || list[2]["think_id"] != "th_x" {
+		t.Errorf("thinking block changed: %v", list[2])
+	}
+	if list[3]["text"] != "待办 #1" || list[3]["name"] != "todo" {
+		t.Errorf("card block changed: %v", list[3])
+	}
+	if _, ok := list[3]["input"]; !ok {
+		t.Error("a card block's payload must survive SlimBlocks untouched")
+	}
+	if list[4]["text"] != "hello" {
+		t.Errorf("text block changed: %v", list[4])
 	}
 }
 
@@ -194,14 +295,19 @@ func TestContentBlockInteractiveToolMarshalWithInput(t *testing.T) {
 	}
 }
 
-func TestContentBlockPermissionApprovalMarshalWithInput(t *testing.T) {
-	// PermissionApproval blocks should serialize WITH input
+// A card block serializes its payload in full (the platform card carries the
+// questions / options the renderer draws from).
+func TestContentBlockCardMarshalWithInput(t *testing.T) {
 	block := ContentBlock{
-		Type:  "tool_use",
-		Name:  "PermissionApproval",
-		ID:    "perm-456",
-		Input: map[string]any{"tool_name": "Bash", "command": "rm -rf /tmp"},
-		Done:  true,
+		Type:        "card",
+		Name:        "confirm",
+		ID:          "card-1",
+		Input:       map[string]any{"title": "删除任务", "options": []any{}},
+		Text:        "需要你确认",
+		Done:        true,
+		CardState:   "settled",
+		CardChannel: "waiter",
+		CardAnswers: []CardAnswer{{ID: "decision", Selected: []string{"allow"}}},
 	}
 
 	data, err := json.Marshal(block)
@@ -213,15 +319,20 @@ func TestContentBlockPermissionApprovalMarshalWithInput(t *testing.T) {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
-
-	// Should include input
 	if _, ok := parsed["input"]; !ok {
-		t.Error("PermissionApproval should include input in serialization")
+		t.Error("a card block must serialize its input")
+	}
+	if parsed["state"] != "settled" || parsed["channel"] != "waiter" {
+		t.Errorf("card state/channel lost: %v", parsed)
+	}
+	if _, ok := parsed["answers"]; !ok {
+		t.Error("card answers must serialize")
 	}
 }
 
-func TestContentBlockRegularToolStillSlim(t *testing.T) {
-	// Regular tool_use blocks (not interactive) should still use slim serialization
+func TestContentBlockRegularToolFullMarshalThenExplicitSlim(t *testing.T) {
+	// A regular tool_use block marshals in full; SlimBlocks is the opt-in slim
+	// shape (and it drops exactly input/output).
 	block := ContentBlock{
 		Type:   "tool_use",
 		Name:   "Read",
@@ -241,29 +352,26 @@ func TestContentBlockRegularToolStillSlim(t *testing.T) {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
 
-	// Should NOT have input/output
-	if _, ok := parsed["input"]; ok {
-		t.Error("Read tool should not include input in slim serialization")
+	if _, ok := parsed["input"]; !ok {
+		t.Error("a full marshal must include input")
 	}
-	if _, ok := parsed["output"]; ok {
-		t.Error("Read tool should not include output in slim serialization")
+	if parsed["output"] != "contents" {
+		t.Errorf("a full marshal must include output, got %v", parsed["output"])
 	}
-}
 
-func TestChatMessageUnmarshalOldFilesFormat(t *testing.T) {
-	raw := `{"role":"user","content":"hello","files":["/a.go","/b.ts"]}`
-	var msg ChatMessage
-	if err := json.Unmarshal([]byte(raw), &msg); err != nil {
-		t.Fatalf("unmarshal old format: %v", err)
+	slimData, err := json.Marshal(SlimBlocks([]ContentBlock{block}))
+	if err != nil {
+		t.Fatalf("slim marshal failed: %v", err)
 	}
-	if len(msg.Files) != 2 {
-		t.Fatalf("expected 2 files, got %d", len(msg.Files))
+	var slimList []map[string]any
+	if err := json.Unmarshal(slimData, &slimList); err != nil {
+		t.Fatalf("slim unmarshal failed: %v", err)
 	}
-	if msg.Files[0].Path != "/a.go" || msg.Files[0].IsDir != false {
-		t.Errorf("file[0] = %+v, want {Path:/a.go, IsDir:false}", msg.Files[0])
+	if _, ok := slimList[0]["input"]; ok {
+		t.Error("the slim shape must not carry input")
 	}
-	if msg.Files[1].Path != "/b.ts" || msg.Files[1].IsDir != false {
-		t.Errorf("file[1] = %+v, want {Path:/b.ts, IsDir:false}", msg.Files[1])
+	if _, ok := slimList[0]["output"]; ok {
+		t.Error("the slim shape must not carry output")
 	}
 }
 
@@ -416,22 +524,6 @@ func TestDedupeFileEntries(t *testing.T) {
 			t.Fatalf("nil must stay nil, got %+v", got)
 		}
 	})
-}
-
-func TestFileEntriesFromPaths(t *testing.T) {
-	entries := FileEntriesFromPaths([]string{"/a.go", "/b.ts"})
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 entries, got %d", len(entries))
-	}
-	if entries[0].Path != "/a.go" || entries[0].IsDir != false {
-		t.Errorf("entry[0] = %+v, want {Path:/a.go, IsDir:false}", entries[0])
-	}
-	if FileEntriesFromPaths(nil) != nil {
-		t.Error("expected nil for nil input")
-	}
-	if FileEntriesFromPaths([]string{}) != nil {
-		t.Error("expected nil for empty input")
-	}
 }
 
 func TestPathsFromFileEntries(t *testing.T) {

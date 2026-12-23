@@ -1,6 +1,9 @@
 package service
 
-import "clawbench/internal/model"
+import (
+	"clawbench/internal/model"
+	"clawbench/internal/store"
+)
 
 // SpeakerIdentity is the display identity of one message speaker: enough to
 // render an AgentIcon (backend + optional custom avatar) plus a name. It is the
@@ -46,12 +49,12 @@ type SpeakerIdentity struct {
 // public share builder must use resolveSessionSpeakersWithInfo instead, because
 // a share outlives archiving.
 func ResolveSessionSpeakers(sessionID string) (*SpeakerIdentity, map[string]SpeakerIdentity) {
-	return resolveSessionSpeakersWithInfo(GetSessionFullInfo(sessionID), sessionID)
+	return resolveSessionSpeakersWithInfo(store.GetSessionFullInfo(sessionID), sessionID)
 }
 
 // resolveSessionSpeakersWithInfo is the shared body. Callers that must accept an
 // archived session pass the result of GetSessionFullInfoAny.
-func resolveSessionSpeakersWithInfo(info *SessionInfo, sessionID string) (*SpeakerIdentity, map[string]SpeakerIdentity) {
+func resolveSessionSpeakersWithInfo(info *store.SessionInfo, sessionID string) (*SpeakerIdentity, map[string]SpeakerIdentity) {
 	if info == nil {
 		return nil, nil
 	}

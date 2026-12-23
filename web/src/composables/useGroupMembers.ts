@@ -45,7 +45,7 @@ export function useGroupMembers(currentSessionId: Ref<string>) {
   })
 
   function toIdentity(m: GroupMemberInfo): GroupSpeakerIdentity {
-    // 成员自己的头像快照优先；旧成员无快照时回退智能体头像。
+    // 成员自己的头像快照优先；旧成员无快照时回退专家头像。
     return { name: m.name, backend: m.backend, avatar: m.avatar || getAgentAvatar(m.agentId) || '', agentName: m.agentName, agentId: m.agentId }
   }
 

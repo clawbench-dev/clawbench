@@ -22,7 +22,7 @@ func TestPushSessionEvent_UnknownStatus(t *testing.T) {
 	startedManager(t, common.SubscriberInfo{UserID: "u", ContextToken: "ctx"})
 
 	assert.False(t, PushSessionEvent("s1", "running", "T", "p", "/p", "", ""),
-		"only terminal statuses and permission_pending are pushed")
+		"only terminal statuses and card_pending are pushed")
 }
 
 func TestPushTaskEvent_UnknownStatus(t *testing.T) {
@@ -41,56 +41,25 @@ func TestPushMessage_RequiresTitle(t *testing.T) {
 	assert.False(t, PushMessage("", "body"))
 }
 
-func TestFormatPermissionDetail(t *testing.T) {
+// 待确认卡的纯文本形态：浙信不渲染 Markdown，所以正文里不能有标记符号。
+func TestFormatCardPendingDetail(t *testing.T) {
 	tests := []struct {
-		name      string
-		toolName  string
-		toolInput string
-		want      []string
-		notWant   []string
+		name   string
+		title  string
+		detail string
+		want   []string
 	}{
-		{
-			name:     "tool name only",
-			toolName: "Bash",
-			want:     []string{"Bash"},
-		},
-		{
-			name:      "command extracted",
-			toolName:  "Bash",
-			toolInput: `{"command":"rm -rf /tmp/x"}`,
-			want:      []string{"Bash", "rm -rf /tmp/x"},
-		},
-		{
-			name:      "file_path extracted",
-			toolName:  "Write",
-			toolInput: `{"file_path":"/a/b.go"}`,
-			want:      []string{"Write", "/a/b.go"},
-		},
-		{
-			name:      "path fallback",
-			toolName:  "Edit",
-			toolInput: `{"path":"/c/d.go"}`,
-			want:      []string{"Edit", "/c/d.go"},
-		},
-		{
-			name:      "invalid json is ignored, name survives",
-			toolName:  "Bash",
-			toolInput: `not json`,
-			want:      []string{"Bash"},
-		},
-		{
-			name: "empty inputs",
-			want: []string{},
-		},
+		{name: "title only", title: "删除任务", want: []string{"删除任务"}},
+		{name: "title and detail", title: "删除任务", detail: "任务「每日备份」每天 18:00", want: []string{"删除任务", "每日备份"}},
+		{name: "detail only", detail: "任务「每日备份」", want: []string{"每日备份"}},
+		{name: "empty inputs", want: nil},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := common.PermissionDetailText(tt.toolName, tt.toolInput)
+			got := common.CardPendingDetailText(tt.title, tt.detail)
 			for _, w := range tt.want {
 				assert.Contains(t, got, w)
 			}
-			// WeChat renders plain text: no Markdown markers may leak through.
 			assert.NotContains(t, got, "**")
 			assert.NotContains(t, got, "`")
 		})

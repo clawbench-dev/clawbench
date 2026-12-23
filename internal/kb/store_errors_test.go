@@ -27,16 +27,13 @@ func TestClosedStore_CollectionCallsReportTheClosedHandle(t *testing.T) {
 	_, err = st.GetCollection(1)
 	require.ErrorContains(t, err, "get collection")
 
-	require.ErrorContains(t, st.UpdateCollection(1, nil, nil, nil), "update collection")
+	require.ErrorContains(t, st.UpdateCollection(1, nil, nil), "update collection")
 
 	// DeleteCollection begins a transaction first, so the failure is named after
 	// the transaction, not the delete.
 	require.ErrorContains(t, st.DeleteCollection(1), "begin delete collection")
 
 	_, err = st.ListCollectionIDs(0)
-	require.ErrorContains(t, err, "list collection ids")
-
-	_, err = st.ListInjectCollectionIDs(0)
 	require.ErrorContains(t, err, "list collection ids")
 
 	_, err = st.CollectionAccessible(1, 0)
@@ -96,7 +93,7 @@ func TestAddColumnIfMissing_NamesTheTableAndColumn(t *testing.T) {
 	require.ErrorContains(t, err, "add column no_such_table.flag")
 
 	// An existing column is a no-op, not a second ALTER (which would fail).
-	require.NoError(t, st.addColumnIfMissing("kb_collections", "auto_inject", "INTEGER NOT NULL DEFAULT 1"))
+	require.NoError(t, st.addColumnIfMissing("kb_collections", "legacy_flag", "INTEGER NOT NULL DEFAULT 1"))
 	// Dropping a column that is already gone is likewise a no-op, so the
 	// retirement migration is safe to run on every startup.
 	require.NoError(t, st.dropColumnIfExists("kb_collections", "pinned"))
@@ -246,7 +243,7 @@ func TestMissingRows_AreNotFoundNotErrors(t *testing.T) {
 	_, err = st.DeleteDocument(12345)
 	require.ErrorIs(t, err, ErrDocumentNotFound)
 
-	require.ErrorIs(t, st.UpdateCollection(12345, nil, nil, nil), ErrCollectionNotFound)
+	require.ErrorIs(t, st.UpdateCollection(12345, nil, nil), ErrCollectionNotFound)
 	require.ErrorIs(t, st.DeleteCollection(12345), ErrCollectionNotFound)
 }
 
@@ -308,7 +305,6 @@ func TestNewStore_AddsMissingColumnsToAnOlderSchema(t *testing.T) {
 		description TEXT NOT NULL DEFAULT '',
 		scope TEXT NOT NULL,
 		project_id INTEGER NOT NULL DEFAULT 0,
-		auto_inject INTEGER NOT NULL DEFAULT 0,
 		pinned INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL
@@ -320,10 +316,8 @@ func TestNewStore_AddsMissingColumnsToAnOlderSchema(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 
-	id, err := st.CreateCollection(Collection{Name: "migrated", Scope: ScopeGlobal})
+	_, err = st.CreateCollection(Collection{Name: "migrated", Scope: ScopeGlobal})
 	require.NoError(t, err)
-	autoInject := true
-	require.NoError(t, st.UpdateCollection(id, nil, nil, &autoInject))
 
 	var leftover int
 	require.NoError(t, st.db.QueryRow(

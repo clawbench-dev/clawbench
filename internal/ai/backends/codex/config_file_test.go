@@ -27,7 +27,49 @@ func setupCodexConfig(t *testing.T) (cfgPath string) {
 	orig := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
+	stubBundledCatalog(t)
 	return filepath.Join(home, ".codex", "config.toml")
+}
+
+// stubBundledCatalog feeds ApplyProvider a fixed codex catalog, so no test
+// spawns the real codex binary (absent on CI) and the generated catalog is
+// deterministic.
+func stubBundledCatalog(t *testing.T) {
+	t.Helper()
+	orig := readBundledCatalog
+	readBundledCatalog = func() (modelCatalog, error) {
+		return modelCatalog{Models: []catalogEntry{
+			testCatalogEntry("gpt-6.1-sol", 1),
+			testCatalogEntry("gpt-6-astra", 2),
+		}}, nil
+	}
+	t.Cleanup(func() { readBundledCatalog = orig })
+}
+
+// testCatalogEntry mirrors the shape of a real codex catalog entry. Base
+// instructions are not optional in practice: codex rejects a whole catalog
+// whose entries lost them and falls back to its bundled list.
+func testCatalogEntry(slug string, priority int) catalogEntry {
+	e := catalogEntry{}
+	e.setString("slug", slug)
+	e.setString("display_name", slug)
+	e.setString("description", "stub")
+	e.setString("visibility", catalogVisibilityListed)
+	e.setInt("priority", priority)
+	e.setString("base_instructions", "You are Codex.")
+	return e
+}
+
+// testProviderWithModels is testProvider with a curated model list, which is
+// what makes the provider's models a real list (`model` and the catalog are
+// only pinned for a provider that curates one).
+func testProviderWithModels(models ...string) *model.Provider {
+	p := testProvider()
+	p.Models = models
+	if len(models) > 0 {
+		p.DefaultModel = models[0]
+	}
+	return p
 }
 
 func writeConfig(t *testing.T, path, content string) {
@@ -357,24 +399,24 @@ func TestFindTopLevelKey(t *testing.T) {
 
 func TestUpsertTopLevelKey(t *testing.T) {
 	t.Run("replaces an existing key in place", func(t *testing.T) {
-		got := upsertTopLevelKey("a = 1\nmodel_provider = \"old\"\nb = 2\n", `"new"`)
+		got := upsertTopLevelKey("a = 1\nmodel_provider = \"old\"\nb = 2\n", keyModelProvider, `"new"`)
 		assert.Equal(t, "a = 1\nmodel_provider = \"new\"\nb = 2\n", got)
 	})
 
 	t.Run("inserts before the first table", func(t *testing.T) {
-		got := upsertTopLevelKey("a = 1\n[t]\nk = 2\n", `"new"`)
+		got := upsertTopLevelKey("a = 1\n[t]\nk = 2\n", keyModelProvider, `"new"`)
 		assert.Equal(t, "a = 1\nmodel_provider = \"new\"\n[t]\nk = 2\n", got)
 	})
 
 	t.Run("appends when there is no table", func(t *testing.T) {
-		got := upsertTopLevelKey("a = 1\n", `"new"`)
+		got := upsertTopLevelKey("a = 1\n", keyModelProvider, `"new"`)
 		assert.Equal(t, "a = 1\n\nmodel_provider = \"new\"", got)
 	})
 }
 
 func TestRemoveTopLevelKey(t *testing.T) {
-	assert.Equal(t, "a = 1\n", removeTopLevelKey("a = 1\nmodel_provider = \"x\"\n"))
-	assert.Equal(t, "a = 1\n", removeTopLevelKey("a = 1\n"))
+	assert.Equal(t, "a = 1\n", removeTopLevelKey("a = 1\nmodel_provider = \"x\"\n", keyModelProvider))
+	assert.Equal(t, "a = 1\n", removeTopLevelKey("a = 1\n", keyModelProvider))
 }
 
 func TestTopLevelLimit(t *testing.T) {

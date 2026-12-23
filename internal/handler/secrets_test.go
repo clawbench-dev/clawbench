@@ -162,3 +162,34 @@ func TestServeSecretSubRoutes_DeleteAndMethodErrors(t *testing.T) {
 	w = callHandler(ServeSecretSubRoutes, req)
 	assertStatus(t, w, http.StatusBadRequest)
 }
+
+func TestServeSecretRotate_ReencryptsAndReportsCount(t *testing.T) {
+	defer setupSecretsHandlerTest(t)()
+	require.NoError(t, secretstore.Create("API_KEY", "x", "value-123456"))
+	require.NoError(t, secretstore.Create("DB_PASSWORD", "y", "other-value-789"))
+
+	req := newRequest(t, http.MethodPost, "/api/secrets/rotate-key", nil)
+	w := callHandler(ServeSecretRotate, req)
+	assertStatus(t, w, http.StatusOK)
+	assert.NotContains(t, w.Body.String(), "value-123456", "the response carries no credential value")
+	assert.NotContains(t, w.Body.String(), "other-value-789")
+
+	var resp struct {
+		Rotated int `json:"rotated"`
+	}
+	decodeRespJSON(t, w.Body, &resp)
+	assert.Equal(t, 2, resp.Rotated)
+
+	// Values survive the rotation.
+	vals, err := secretstore.ResolveAll()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"API_KEY":     "value-123456",
+		"DB_PASSWORD": "other-value-789",
+	}, vals)
+
+	// Only POST.
+	req = newRequest(t, http.MethodGet, "/api/secrets/rotate-key", nil)
+	w = callHandler(ServeSecretRotate, req)
+	assertStatus(t, w, http.StatusMethodNotAllowed)
+}

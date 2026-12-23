@@ -7,20 +7,36 @@
     <BusyBar :visible="busy !== null" :label="busyLabel" />
 
     <!-- Messages -->
+    <!-- Workflow runs: the run panel (status bar + structure view + footer hint)
+         wraps the SAME message list, so node speakers render through the ordinary
+         pipeline. The run panel hides the composer's job — see the input bar's
+         `v-else-if` below — because answers to a workflow go on the cards. -->
+    <WorkflowRunPanel
+      ref="runPanelRef"
+      :session-id="identity.currentSessionId.value"
+      :active="props.active"
+      :enabled="isWorkflowSession"
+      :node-chat="workflowNode"
+      @refresh-history="onWorkflowRunStatusChanged"
+      @waiting-change="workflowWaiting = $event"
+      @open-node="openWorkflowNode"
+      @close-node="closeWorkflowNode"
+      @select-round="selectWorkflowNodeRound"
+      @run-change="workflowRun = $event"
+    >
     <ChatMessageList
       ref="messageListRef"
-      :messages="renderedMessages"
+      :messages="visibleMessages"
       :expandedTools="render.expandedTools.value"
       :blockTasks="render.blockTasks"
-      :blockAskQuestions="render.blockAskQuestions"
       :staticBlockCache="render.staticBlockCache"
       :agents="agentsList"
       :currentAgent="currentAgent"
       :isGroupSession="isGroupSession"
       :groupMembers="props.groupMembers"
       :groupMode="props.groupMode"
-      :resolveSpeaker="props.resolveGroupSpeaker"
-      :resolveSpeakerByName="props.resolveGroupSpeakerByName"
+      :resolveSpeaker="resolveSpeakerForSession"
+      :resolveSpeakerByName="resolveSpeakerByNameForSession"
       :hostMemberId="props.groupHostMemberId"
       :userNickname="userNickname"
       :currentSessionId="identity.currentSessionId.value"
@@ -39,7 +55,6 @@
       @show-metadata="showMetadata"
       @file-tag-click="handleFileTagClick"
       @quote-message="handleQuoteMessage"
-      @save-to-kb="handleSaveToKB"
       @load-more="handleLoadMore"
       @task-card-click="(taskId) => $emit('task-card-click', taskId)"
       @open-app="(appId) => $emit('open-app', appId)"
@@ -47,17 +62,12 @@
       @render-flush="handleRenderFlush"
       @resume-session="handleResumeSession"
       @reset-session="handleResetSession"
+      @workflow-confirm-submitted="onWorkflowConfirmSubmitted"
       @fork-from-message="handleForkFromMessage"
       @rewind-from-message="handleRewindFromMessage"
       @open-agent-config="(agentId) => $emit('open-agent-config', agentId)"
     />
-
-    <KBCollectionPickerDialog
-      :open="kbPickerOpen"
-      :initial-name="kbNote?.title || ''"
-      @close="kbPickerOpen = false"
-      @confirm="onKBNotePicked"
-    />
+    </WorkflowRunPanel>
 
     <!-- Session swipe indicator — floats above the message area -->
     <Transition name="session-indicator">
@@ -80,8 +90,10 @@
       </div>
     </Transition>
 
-    <!-- Plan progress panel -->
+    <!-- Plan progress panel. 工作流运行会话不显示：运行有自己的进度条与状态条，
+         节点自己的计划 chip 挤在运行底部提示下面，看着像输入框。 -->
     <PlanPanel
+      v-if="!isWorkflowSession"
       :entries="planEntries"
       :collapsed="planCollapsed"
       :has-update="planHasUpdate"
@@ -231,7 +243,7 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="agentsList.length > 0"
+      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowNode)"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="loading"
@@ -240,7 +252,7 @@
       :attachedFiles="attachedFiles"
       :quotes="stagedQuotes"
       :mentions="stagedMentions"
-      :messages="renderedMessages"
+      :messages="visibleMessages"
       :autoSpeechEnabled="autoSpeech.enabled.value"
       :freeDialogPhase="freeDialog.phase.value"
       :freeDialogTranscript="freeDialog.liveTranscript.value"
@@ -265,7 +277,8 @@
       :groupCruise="props.groupCruise"
       :groupParallelDefault="props.groupParallelDefault"
       :groupMode="props.groupMode"
-      @send="sendMessage"
+      :placeholderOverride="isWorkflowSession ? workflowInputPlaceholder : ''"
+      @send="onComposerSend"
       @schedule-send="scheduleMessage"
       @btw="handleBtw"
       @cancel="stream.cancelStream"
@@ -362,9 +375,16 @@
     :toolDone="toolDetailOverlay.done"
     :toolDuration="toolDetailOverlay.duration"
     :displayNameOverride="toolDetailOverlay.displayNameOverride"
+    :toolStale="toolDetailOverlay.stale"
+    :toolInput="toolDetailOverlay.input"
+    :toolOutput="toolDetailOverlay.output"
+    :toolCallId="toolDetailOverlay.toolCallId"
+    :activeCard="toolDetailOverlay.card"
     @close="closeToolDetailOverlay()"
     @file-open="handleFileOpenInOverlay"
     @send-message="handleToolSendMessage"
+    @task-card-click="(taskId) => $emit('task-card-click', taskId)"
+    @open-app="(appId) => $emit('open-app', appId)"
     @click="handleOverlayRetryClick"
   />
 
@@ -412,7 +432,6 @@
     :records="btwDrawerRecords"
     :expanded-tools="render.expandedTools"
     :block-tasks="render.blockTasks"
-    :block-ask-questions="render.blockAskQuestions"
     :static-block-cache="render.staticBlockCache"
   />
 
@@ -437,10 +456,14 @@
     @close="closeScheduledEdit"
     @save="handleScheduledEditSave"
   />
+
+  <!-- 需确认卡的弹出层：只弹在所属会话里（关闭不等于拒绝，卡片还在等）。 -->
+  <CardDialogOverlay v-if="identity.currentSessionId.value" :session-id="identity.currentSessionId.value" />
 </template>
 
 <script setup>
-import { ref, computed, watch, onUnmounted, onMounted, inject, provide, toRef, nextTick } from 'vue'
+import { ref, computed, watch, onUnmounted, onMounted, inject, provide, toRef, nextTick, defineAsyncComponent } from 'vue'
+import CardDialogOverlay from '@/components/chat/CardDialogOverlay.vue'
 import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
 import { looksLikeAgentAuthError } from '@/utils/agentAuthError'
@@ -451,7 +474,10 @@ import { resolveMentionDisplayName, GROUP_USER_TARGET_NAME } from '@/utils/group
 import { apiGet, apiPost, apiPatch } from '@/utils/api'
 import { gt } from '@/composables/useLocale'
 import { useTabDrawer } from '@/composables/useTabDrawer'
+import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
+
 import ChatMetadataModal from './ChatMetadataModal.vue'
+
 import ToolDetailDrawer from './ToolDetailDrawer.vue'
 import QuoteDetailDrawer from './QuoteDetailDrawer.vue'
 import BtwAnswerDrawer from './BtwAnswerDrawer.vue'
@@ -470,9 +496,21 @@ import TeamPanel from './TeamPanel.vue'
 import GroupMemberPanel from './GroupMemberPanel.vue'
 import BusyBar from '@/components/common/BusyBar.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+/**
+ * The workflow run panel is lazy: it is only rendered for `session_type ===
+ * 'workflow'`, and almost every chat is not a workflow. A static import would put
+ * the run poller in the first-screen graph for everyone.
+ */
+import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
+import { filterMessagesForNode, nodeRounds } from '@/components/workflow/nodeChat'
+import { answerQuestion, chatWithNode } from '@/components/workflow/api'
+
+const WorkflowRunPanel = defineAsyncComponent(
+  buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
+)
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
-import { formatToolOutput, revertAskSubmission } from '@/utils/renderToolDetail.ts'
+import { formatToolOutput } from '@/utils/renderToolDetail.ts'
 import { useChatStream } from '@/composables/useChatStream.ts'
 import { useChatSession, loadSessionsOnce } from '@/composables/useChatSession.ts'
 import { useSessionIdentity, getSessionId, reconcileModelSelection } from '@/composables/useSessionIdentity.ts'
@@ -485,9 +523,6 @@ import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
 import { isModelUnlisted } from '@/utils/modelSelection'
 import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import { useToast } from '@/composables/useToast.ts'
-import KBCollectionPickerDialog from '@/components/kb/KBCollectionPickerDialog.vue'
-import { kbUploadText } from '@/composables/useKnowledgeBase'
-import { startKBIndexWatch } from '@/composables/useKBIndexStatus'
 import { useFeatureFlags, useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { stopGroupMember } from '@/composables/useGroupChat'
 import { collectStopTargets } from '@/utils/chatStopTargets'
@@ -527,6 +562,7 @@ import AgentSelectorDrawer from '@/components/common/AgentSelectorDrawer.vue'
 import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
 
 import { useToolDetailDrawer } from '@/composables/useToolDetailDrawer.ts'
+import { getToolCallDetail } from '@/composables/useToolCallDetail.ts'
 
 const { t } = useI18n()
 const TAG = 'ChatPanel'
@@ -548,6 +584,11 @@ const props = defineProps({
     groupHostMemberId: { type: String, default: '' },
     resolveGroupSpeaker: { type: Function, default: null },
     resolveGroupSpeakerByName: { type: Function, default: null },
+    /** 工作流运行会话的节点发言人解析（节点会话 id → 节点名 + 智能体），由
+     *  App.vue 按 run 的节点记录构造。工作流不是群聊，群那套 resolver 查不到
+     *  节点会话，所以单独一个口子。 */
+    resolveWorkflowSpeaker: { type: Function, default: null },
+    resolveWorkflowSpeakerByName: { type: Function, default: null },
     /** The group's auto-cruise switch value (owned by App's useGroupMembers).
      *  Forwarded to ChatInputBar's session-info bar chip; the toggle is emitted
      *  back up so App owns the PATCH + roster refresh. */
@@ -781,6 +822,81 @@ const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPe
  *  controls in the message list and input bar. */
 const isGroupSession = computed(() => identity.currentSessionType.value === 'group')
 
+/** A workflow RUN session (`session_type = 'workflow'`). It renders the run panel
+ *  instead of the composer: the only way to interact is the cards in the stream,
+ *  so a text box would be a box that cannot send (spec 7.5 / 12.6). */
+const isWorkflowSession = computed(() => identity.currentSessionType.value === 'workflow')
+// 工作流运行是否停在「等你回答」（提问卡片）。
+const workflowWaiting = ref(false)
+// 当前查看的运行详情与选中的节点会话（为空 = 看整条运行）。
+const workflowRun = ref(null)
+const workflowNode = ref(null)
+
+/** 某节点历次执行的轮次列表（每轮一个节点会话）。 */
+function workflowNodeRounds(nodeId) {
+  return nodeRounds(workflowRun.value, nodeId)
+}
+
+/** 节点会话视图只显示这个节点的对话；整条运行视图显示全部消息。 */
+const visibleMessages = computed(() => {
+  if (!isWorkflowSession.value || !workflowNode.value) return renderedMessages.value
+  return filterMessagesForNode(renderedMessages.value, workflowNode.value.sessionId)
+})
+
+const workflowInputPlaceholder = computed(() => {
+  if (workflowRun.value?.status === 'waiting_input') return t('workflow.run.clarifyPlaceholder')
+  return t('workflow.run.chatPlaceholder')
+})
+
+function openWorkflowNode(payload) {
+  const rounds = workflowNodeRounds(payload.nodeId)
+  if (!rounds.length) return
+  const latest = rounds[rounds.length - 1]
+  workflowNode.value = {
+    nodeId: payload.nodeId,
+    name: payload.name,
+    sessionId: latest.sessionId,
+    iteration: latest.iteration,
+    rounds,
+  }
+  void nextTick(() => scrollBottom(true))
+}
+
+/** 在节点视图顶部切换循环轮次（历史轮次也能看、能追问）。 */
+function selectWorkflowNodeRound(sessionId) {
+  if (!workflowNode.value) return
+  const round = (workflowNode.value.rounds || []).find((r) => r.sessionId === sessionId)
+  if (!round) return
+  workflowNode.value = { ...workflowNode.value, sessionId: round.sessionId, iteration: round.iteration }
+  void nextTick(() => scrollBottom(true))
+}
+
+function closeWorkflowNode() {
+  workflowNode.value = null
+  void nextTick(() => scrollBottom(true))
+}
+
+// 切换会话时清掉节点视图与运行缓存。
+watch(
+  () => identity.currentSessionId.value,
+  () => {
+    workflowNode.value = null
+    workflowRun.value = null
+  },
+)
+
+/**
+ * 按会话类型选解析器，不能 `||` 串联：App 对群聊也总是传 resolveGroupSpeaker，
+ * 串联时工作流会话永远走群聊那一份——节点会话不在群成员名单里，返回 null，
+ * 气泡就退回 sessionSpeaker（运行会话自己，空的）⇒ 节点发言没有名字/头像。
+ */
+const resolveSpeakerForSession = computed(() =>
+  isWorkflowSession.value ? props.resolveWorkflowSpeaker : props.resolveGroupSpeaker,
+)
+const resolveSpeakerByNameForSession = computed(() =>
+  isWorkflowSession.value ? props.resolveWorkflowSpeakerByName : props.resolveGroupSpeakerByName,
+)
+
 /**
  * Who is speaking RIGHT NOW — the stop menu's list. The derivation (streaming
  * messages only, host excluded, roster name first) lives in a pure helper so it
@@ -860,9 +976,6 @@ const sessionShareOpen = ref(false)
 const sessionShareId = ref('')
 const toast = useToast()
 
-// ── Save a reply to the knowledge base ──
-const kbPickerOpen = ref(false)
-const kbNote = ref(null)
 // 任务 / 分享 master switches. A quoted task and a finished conversation stay
 // readable history; only the jump / publish entries they gate are refused while
 // the feature is off.
@@ -1063,49 +1176,6 @@ function handleQuoteMessage(msg, anchorEl) {
         // label could point at, so the snippet is the only identification.
         previewText: text,
     }, { anchorEl })
-}
-
-function handleSaveToKB(msg) {
-    if (!msg) return
-    // Same text as "quote this message": the speakable reply, without tool or
-    // thinking noise. A note made from a reply the user cannot read would be
-    // worse than no button.
-    const text = quotableMessageText(msg.role, msg.blocks, msg.content, isGroupSession.value)
-    if (!text) return
-    kbNote.value = { text, title: kbNoteTitle(text) }
-    kbPickerOpen.value = true
-}
-
-/** A stable, filesystem-safe title from the reply's first meaningful line. */
-function kbNoteTitle(text) {
-    const first = text.split('\n').map((line) => line.trim()).find(Boolean) ?? ''
-    const cleaned = first
-        .replace(/^#+\s*/, '')
-        .replace(/[\\/:*?"<>|]/g, ' ')
-        .trim()
-        .slice(0, 60)
-    return cleaned || t('chat.message.kbNoteTitle')
-}
-
-async function onKBNotePicked(collection) {
-    kbPickerOpen.value = false
-    const note = kbNote.value
-    kbNote.value = null
-    if (!note) return
-    try {
-        await kbUploadText(collection.id, `${note.title}.md`, note.text)
-        startKBIndexWatch()
-        toast.show(t('chat.message.kbNoteSaved', { name: collection.name }), {
-            type: 'success',
-            duration: 2600,
-        })
-    } catch (e) {
-        toast.show(e instanceof Error ? e.message : String(e), {
-            icon: 'warning',
-            type: 'error',
-            duration: 4000,
-        })
-    }
 }
 
 /** Remove an attached reference entry (from AttachmentTags cards or AttachDrawer
@@ -1371,7 +1441,6 @@ const session = useChatSession({
   loading,
   inputDisabled,
   blockTasks: render.blockTasks,
-  blockAskQuestions: render.blockAskQuestions,
   expandedTools: render.expandedTools,
   onParseAssistantContent: (content, opts) => render.parseAssistantContent(content, opts),
   onExtractScheduledTasks: (msgs) => render.extractScheduledTasks(msgs),
@@ -1382,9 +1451,10 @@ const session = useChatSession({
   onStreamDone: playNotificationSound,
   onEnsureStreamingPlaceholder: () => stream.ensureStreamingPlaceholder({ reuseExistingStreaming: true }),
   onResubscribeStream: (sid) => stream.resubscribe(sid),
-  // A resume-driven rebuild keeps the session id, so the list's own save (which
-  // only runs on a session change) would miss it — hand it the reading position
-  // while the old list is still mounted.
+  // A rebuild of the current session (resume return, refresh button) keeps the
+  // session id, so the list's own save — which only runs on a session change —
+  // would miss it. Hand it the reading position while the old list is still
+  // mounted; it saves it and arms the restore for the refetched history.
   onBeforeRebuild: () => messageListRef.value?.savePositionNow(),
 })
 
@@ -2061,7 +2131,8 @@ const stream = useChatStream({
     if (activeToolOverlay.value) {
       const block = findToolBlock(activeToolOverlay.value)
       if (block && block.id === toolId) {
-        fetchToolCallDetail(block.id, activeToolOverlay.value.msgId, block)
+        // force: the cached copy was fetched while the tool was still running.
+        fetchToolCallDetail(block.id, activeToolOverlay.value.msgId, block, { force: true })
       }
     }
   },
@@ -2077,7 +2148,7 @@ const stream = useChatStream({
       if (!activeToolOverlay.value) return
       const currentBlock = findToolBlock(activeToolOverlay.value)
       if (currentBlock && currentBlock.id === toolId && !currentBlock.done) {
-        fetchToolCallDetail(toolId, activeToolOverlay.value.msgId, currentBlock)
+        fetchToolCallDetail(toolId, activeToolOverlay.value.msgId, currentBlock, { force: true })
       }
     }, 3000))
   },
@@ -2225,7 +2296,11 @@ watch(
     if (!activeToolOverlay.value) return null
     const block = findToolBlock(activeToolOverlay.value)
     if (!block) return null
-    return { output: block.output, done: block.done, status: block.status, input: block.input, name: block.name, summary: block.summary, display_name: block.display_name }
+    // Blocks are slim: the tool call's output comes from the shared detail
+    // loader when the block itself carries none.
+    const detail = getToolCallDetail(activeToolOverlay.value.msgId, String(block.id ?? ''))
+    const detailOutput = detail && detail.state === 'ready' ? detail.output : ''
+    return { output: block.output || detailOutput, done: block.done, status: block.status, input: block.input, name: block.name, summary: block.summary, display_name: block.display_name }
   },
   (data) => {
     if (data === null || !toolDetailIsOpen.value) return
@@ -2254,7 +2329,7 @@ async function handleShowAgentSelector() {
   // Always open the selector, even with a single agent — a direct create
   // here would be a one-tap action that is easy to mis-tap on mobile,
   // creating an empty session. Requiring an explicit selection prevents it.
-  // 始终打开选择器（哪怕只有一个智能体）——直接创建是一键动作，
+  // 始终打开选择器（哪怕只有一个专家）——直接创建是一键动作，
   // 移动端容易误触生成空会话；强制选择可避免误建。
   identity.openAgentSelector()
 }
@@ -2319,6 +2394,13 @@ async function handleSwitchModel(model) {
     // options (and may not find a name for a level only the new model has).
     if (res?.thinkingEffortState?.availableLevels?.length > 0) {
       identity.updateAvailableThinkingEfforts(res.thinkingEffortState.availableLevels)
+    }
+    if (agentsComposable.supportsACP(identity.currentAgentId.value)) {
+      // Mirror what the server persisted for the new model: ACP clears or
+      // re-derives the pick on a model switch, and the response carries that
+      // level. Clearing unconditionally would drop a pick the server kept
+      // (deferred switch) and let the next agent report overwrite the chip.
+      identity.setThinkingEffortPick(res?.thinkingEffort || '')
     }
     applyEffortAfterModelSwitch(res, effortBefore)
     // The new model may not support every agent-declared option (codex only
@@ -2451,8 +2533,12 @@ function handleSwitchConfigOption(payload) {
 
 function handleSwitchThinkingEffort(level) {
   if (!level || level === identity.thinkingEffortState.currentId.value) return
+  const sessionId = identity.currentSessionId.value
+  const modelId = identity.currentModelId.value
+  const previousPick = identity.getThinkingEffortPick()
   const previous = identity.thinkingEffortState.currentId.value
   const previousName = identity.thinkingEffortState.currentName.value
+  identity.setThinkingEffortPick(level)
   identity.thinkingEffortState.currentId.value = level
   // Resolve and set the friendly name for display
   const levelObj = identity.thinkingEffortState.available.value.find(l => l.id === level)
@@ -2472,7 +2558,9 @@ function handleSwitchThinkingEffort(level) {
     // optimistic update — otherwise the chip keeps showing a level the next
     // turn will not run, and the chip would disagree with the agent for the
     // rest of the session.
-    if (identity.thinkingEffortState.currentId.value !== level) return // user already moved on
+    if (identity.currentSessionId.value !== sessionId || identity.currentModelId.value !== modelId ||
+        identity.getThinkingEffortPick() !== level) return // user already moved on
+    identity.setThinkingEffortPick(previousPick)
     identity.thinkingEffortState.currentId.value = previous
     identity.thinkingEffortState.currentName.value = previousName
     toast.show(
@@ -2927,6 +3015,78 @@ async function scheduleMessage(sendAtISO) {
   return true
 }
 
+/**
+ * 输入栏发送的唯一入口：工作流运行会话里的文字是在回答澄清，不是聊天消息。
+ * 普通会话照旧走 sendMessage。
+ */
+function onComposerSend(text) {
+  if (isWorkflowSession.value) {
+    void sendWorkflowAnswer(text)
+    return
+  }
+  void sendMessage(text)
+}
+
+/**
+ * 把输入框里的回答送回引擎那一轮。
+ *
+ * 复用卡片答案走的同一个接口（POST /answer）：消息由服务端写进运行会话，
+ * 节点续跑；失败时只提示，不清空输入框，用户能直接重发。
+ */
+async function sendWorkflowAnswer(text) {
+  const raw = String(text ?? '').trim()
+  if (!raw) return
+  const run = workflowRun.value
+  // 运行停在提问上：仍走 answer 接口续跑那一轮（节点会话视图/整条运行视图都一样）。
+  const waiting = currentWorkflowAnswerTarget()
+  const waitingRow = waiting
+    ? (run?.nodes ?? [])
+        .filter((n) => n.nodeId === waiting.nodeId && n.status === 'waiting_input')
+        .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
+    : null
+  const viewingWaitingNode = !workflowNode.value || (waitingRow && workflowNode.value.sessionId === waitingRow.sessionId)
+  if (run?.status === 'waiting_input' && waiting && viewingWaitingNode) {
+    try {
+      await answerQuestion(waiting.runId, waiting.nodeId, raw)
+      inputBarRef.value?.clearAll?.()
+      scrollBottom(true)
+    } catch (err) {
+      appLog.w('ChatPanel', 'workflow answer failed', err)
+      toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
+    }
+    return
+  }
+  if (!run) return
+  // 节点会话视图：像单聊一样追问该步骤的智能体；未选节点时默认找当前在跑/最近有会话的节点。
+  let targetNode = workflowNode.value
+  if (!targetNode) {
+    const latest = new Map()
+    for (const n of run.nodes ?? []) {
+      if (!n.sessionId) continue
+      const prev = latest.get(n.nodeId)
+      if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+        latest.set(n.nodeId, { nodeId: n.nodeId, name: n.nodeName || n.nodeId, sessionId: n.sessionId, status: n.status, iteration: n.iteration })
+      }
+    }
+    targetNode = [...latest.values()].find((n) => ['running', 'waiting_input', 'waiting_approval'].includes(n.status))
+      ?? [...latest.values()][0]
+      ?? null
+  }
+  if (!targetNode) {
+    toast.show(t('workflow.run.noNodeToChat'), { type: 'error', icon: 'error' })
+    return
+  }
+  try {
+    await chatWithNode(run.id, targetNode.nodeId, raw, targetNode.iteration)
+    inputBarRef.value?.clearAll?.()
+    await session.loadHistory(false, false, true)
+    scrollBottom(true)
+  } catch (err) {
+    appLog.w('ChatPanel', 'workflow node chat failed', err)
+    toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
+  }
+}
+
 async function sendMessage(text) {
     const rawText = text !== undefined ? text : (inputBarRef.value?.inputText?.trim() || '')
 
@@ -3201,16 +3361,41 @@ async function sendMessageNow(text, filePaths, files) {
     return true
 }
 
-/** Handle a tool-triggered message send (e.g. AskUserQuestion answer).
- *  If the AI stream is still running, enqueues the message for delivery after stream ends.
+/** Handle a tool-triggered message send (a tool renderer's action emits one).
+ *  If the AI stream is still running, enqueues the message for delivery after stream ends. */
+/**
+ * 工作流确认卡片处理完后刷新运行态。卡片自己已经打了接口，这里只负责让
+ * 「列表行进度 / 状态条」跟着变——运行状态不是 WS 推送的，必须重拉一次。
  *
- *  `cardKey` identifies the ask card the answer came from. Submitting an answer
- *  persists a `submitted` flag so the card still reads as answered after a
- *  reload; when the send does NOT go through that flag must be undone, or the
- *  user would be stuck with a card they can no longer answer. */
-async function handleToolSendMessage(text, cardKey) {
+ * 同时重拉一次消息：卡片是否已处理以落库的 output 为准（confirmCard.ts），
+ * 不重拉的话卡片会一直停在「等你确认」，直到切走再切回。
+ */
+function onWorkflowConfirmSubmitted() {
+    if (!runPanelRef.value) return
+    void runPanelRef.value.reload(true)
+    void session.loadHistory(false, false, true)
+}
+
+/**
+ * 运行状态变化时重放一次消息：刚切到运行会话时订阅可能还没建好，卡片/节点
+ * 气泡的 WS 事件会被丢掉。状态轮询是可靠信号，用它兜底（见 WorkflowRunPanel）。
+ */
+function onWorkflowRunStatusChanged() {
+    void session.loadHistory(false, false, true)
+}
+
+const runPanelRef = ref(null)
+
+/** 当前运行在等回答的节点：提问卡片的答案要喂回它（见 handleToolSendMessage）。 */
+function currentWorkflowAnswerTarget() {
+    return runPanelRef.value?.waitingAnswerTarget() ?? null
+}
+
+async function handleToolSendMessage(text) {
     if (!text) return
-    let delivered = true
+    // 工作流运行会话：提问卡片的答案不是聊天消息，必须送回引擎那一轮。
+    // 返回 false 表示不是卡片答案，照常走下面的聊天发送。
+    if (await routeWorkflowAskAnswer(text)) return
     if (loading.value) {
       // Shared with the normal input path: push an optimistic queue entry and
       // enqueue it. The backend's self-heal handles the session-ended race.
@@ -3226,14 +3411,29 @@ async function handleToolSendMessage(text, cardKey) {
         })
       } catch {
         /* failure already surfaced by enqueueMessage */
-        delivered = false
       }
     } else {
-      delivered = await sendMessage(text)
+      await sendMessage(text)
     }
-    // The answer never reached the backend — make the card answerable again,
-    // keeping the selection and note so retrying is one tap.
-    if (!delivered && cardKey) revertAskSubmission(cardKey)
+}
+
+/**
+ * 工作流会话里把卡片答案送回引擎。返回 true 表示已由这条路径处理。
+ *
+ * 失败时把卡片恢复成可再答（同普通发送失败的处理），并提示一句——否则卡片
+ * 已经锁死、用户不知道为什么运行还停在「等你回答」。
+ */
+async function routeWorkflowAskAnswer(text) {
+    const target = resolveWorkflowAskTarget(isWorkflowSession.value, currentWorkflowAnswerTarget(), text)
+    if (!target) return false
+    try {
+        await answerQuestion(target.runId, target.nodeId, normalizeAskAnswer(text))
+        return true
+    } catch (err) {
+        appLog.w('ChatPanel', 'workflow answer failed', err)
+        toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
+        return false
+    }
 }
 
 function scrollBottom(force = false) {

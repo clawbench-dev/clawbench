@@ -53,7 +53,7 @@ describe('createSelectState', () => {
         })
 
         it('falls back to the name table when the server sent no level', () => {
-            // 一个还没被归类的后端 / 用户自定义的 ACP 智能体：服务端给不出档位，
+            // 一个还没被归类的后端 / 用户自定义的 ACP 专家：服务端给不出档位，
             // 但名字是大家都这么叫的那一个，所以仍然有中文名。
             const state = createSelectState('mode', mockLoadPref)
             state.update('guarded', [{ id: 'guarded', name: 'Guarded' }])

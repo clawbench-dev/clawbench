@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,43 +12,15 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // setupGroupDB initializes a fresh full-schema DB for the group-store tests.
-func setupGroupDB(t *testing.T) {
-	t.Helper()
-	tmpDir := t.TempDir()
-	// The data directory deliberately does NOT live under t.TempDir(): SQLite's
-	// WAL files (and any worker an earlier test left running) can be touched
-	// while the framework walks the temp tree, and t.TempDir's own RemoveAll
-	// then fails the test with "directory not empty". CI hit this on several
-	// group tests (ubuntu and macOS). A private directory keeps that race from
-	// failing a test; cleanup is best-effort and the OS reclaims it.
-	dataDir, err := os.MkdirTemp("", "clawbench-groupdata-*")
-	if err != nil {
-		t.Fatalf("data dir: %v", err)
-	}
-	origBinDir, origDataDir := model.BinDir, model.DataDir
-	model.BinDir = tmpDir
-	model.DataDir = dataDir
-	t.Cleanup(func() {
-		model.BinDir = origBinDir
-		model.DataDir = origDataDir
-		_ = os.RemoveAll(dataDir)
-	})
-	restoreDB := store.SnapshotDBForTest()
-	t.Cleanup(restoreDB)
-	if err := InitDB(); err != nil {
-		t.Fatalf("InitDB: %v", err)
-	}
-	t.Cleanup(func() { store.Close() })
-}
-
 func TestCreateGroupAndMembers(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -124,7 +95,7 @@ func TestCreateGroupAndMembers(t *testing.T) {
 // name comes from the caller; uniqueness across a batch is assigned by
 // AddGroupMembers.
 func TestAddGroupMemberCreatesNewInstance(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/groupdedup"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -182,7 +153,7 @@ func TestAddGroupMemberCreatesNewInstance(t *testing.T) {
 // created in a single transaction, and the host pointer is written inline so it
 // is visible immediately after the call returns.
 func TestCreateGroupWithMembers(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/groupstep1"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -256,7 +227,7 @@ func TestCreateGroupWithMembers(t *testing.T) {
 // applies it, so a newly created group member behaves differently from one added
 // later despite having the same agent.
 func TestCreateGroupWithMembers_AppliesAgentAutoApproveDefault(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-autoapprove"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -303,7 +274,7 @@ func TestCreateGroupWithMembers_AppliesAgentAutoApproveDefault(t *testing.T) {
 // incorrectly removed from AddGroupMembers, leaving the add path with no
 // auto-approve initialization while the create path had it added).
 func TestAddGroupMembers_AppliesAgentAutoApproveDefault(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-add-autoapprove"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -356,7 +327,7 @@ func TestAddGroupMembers_AppliesAgentAutoApproveDefault(t *testing.T) {
 // spec is invalid (empty agent id), NOTHING is created — no half-built group
 // left behind for the user to clean up (decision #25).
 func TestCreateGroupWithMembersRollsBackOnInvalid(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/groupstep1rollback"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -422,7 +393,7 @@ func TestGroupMaxSpeechesReadsGlobal(t *testing.T) {
 // (false), and an explicit true/false must round-trip. Sequential is the
 // long-standing behavior, so an old group without the key must stay sequential.
 func TestGroupParallelDefaultRoundTrip(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-parallel"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -452,7 +423,7 @@ func TestGroupParallelDefaultRoundTrip(t *testing.T) {
 // true/false must round-trip. Cruise is opt-in, so an old group without the key
 // must stay non-cruising.
 func TestGroupCruiseRoundTrip(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-cruise"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -492,7 +463,7 @@ func TestGroupCruiseRoundTrip(t *testing.T) {
 // one call covers many groups, disabled members are excluded, group ids with no
 // speaking members are absent, and an empty input never touches the DB.
 func TestGroupMembersForGroups(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -606,7 +577,7 @@ func countMemberRows(t *testing.T, groupID string) int {
 // they are independent chat_sessions rows, so deleting only the group row would
 // orphan them forever (decision #48).
 func TestHardDeleteSession_CascadesGroupMemberRows(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -643,7 +614,7 @@ func TestHardDeleteSession_CascadesGroupMemberRows(t *testing.T) {
 // transitively through the group, and archiving them would make them eligible
 // for retention expiry (decision #48).
 func TestArchiveGroup_DoesNotArchiveMemberRows(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -676,7 +647,7 @@ func TestArchiveGroup_DoesNotArchiveMemberRows(t *testing.T) {
 // rows with a deleted_at timestamp, and a member row never gets one (decision
 // #48). updated_at is still refreshed by the toggle for activity ordering.
 func TestSetGroupMemberDisabled_RefreshesUpdatedAt(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -744,7 +715,7 @@ func TestSetGroupMemberDisabled_RefreshesUpdatedAt(t *testing.T) {
 // query must exclude session_type='group_member' outright (decision #48, the
 // double-safety half of the fix).
 func TestGetExpiredDeletedSessions_ExcludesGroupMemberRows(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -781,7 +752,7 @@ func TestGetExpiredDeletedSessions_ExcludesGroupMemberRows(t *testing.T) {
 // SetGroupAutoApprove must write every member row (and the group row), because
 // members each own the ACP connection that reads the flag (decision #61).
 func TestSetGroupAutoApprove_AppliesToAllMembers(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -821,7 +792,7 @@ func TestSetGroupAutoApprove_AppliesToAllMembers(t *testing.T) {
 // "remove the last member" had. Re-asserting an ALREADY disabled member is still
 // a no-op success (there is nothing left to lose).
 func TestSetGroupMemberDisabled_RefusesLastSpeaker(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-last"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -857,7 +828,7 @@ func TestSetGroupMemberDisabled_RefusesLastSpeaker(t *testing.T) {
 // A member id belonging to a DIFFERENT group resolves to no row: the update is a
 // documented no-op, not a "last speaker" error.
 func TestSetGroupMemberDisabled_ForeignMemberIsNoOp(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-foreign"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -877,7 +848,7 @@ func TestSetGroupMemberDisabled_ForeignMemberIsNoOp(t *testing.T) {
 }
 
 func TestSetGroupMemberDisabled_RefusesHost(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -912,7 +883,7 @@ func TestSetGroupMemberDisabled_RefusesHost(t *testing.T) {
 // The host guard is evaluated on every call, not just the first: a repeated disable
 // of the host must keep being refused (never a silent success).
 func TestSetGroupMemberDisabled_HostGuardIsStable(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -942,7 +913,7 @@ func mustListMembers(t *testing.T, groupID string) []GroupMember {
 // subprocess (hundreds of MB), and the connection pool has no ceiling, so an
 // uncapped roster can exhaust memory on a single group turn (decision #78).
 func TestCreateGroupWithMembers_RejectsTooMany(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -977,7 +948,7 @@ func TestCreateGroupWithMembers_RejectsTooMany(t *testing.T) {
 // always a NEW instance — reviving a disabled member is SetGroupMemberDisabled, which
 // does not go through this path — so a disabled member frees a slot for a new one.
 func TestAddGroupMember_CapCountsInstances(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1020,7 +991,7 @@ func TestAddGroupMember_CapCountsInstances(t *testing.T) {
 // mic in one turn (every member is its own ACP subprocess, which is exactly what
 // the cap bounds).
 func TestSetGroupMemberDisabled_EnableRespectsCap(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-enable-cap"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1086,7 +1057,7 @@ func mustMemberID(t *testing.T, groupID, agentID string) string {
 // and every member learn about the change (decisions #40/#41). It carries no
 // agent_id (it is nobody's speech) and does not count as unread.
 func TestAddGroupMember_WritesSystemEvent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1139,7 +1110,7 @@ func TestGroupMemberSystemEvents_LocalizedAtWriteTime(t *testing.T) {
 		{lang: "en", joined: "joined the discussion", disabled: "was disabled", enabled: "was enabled"},
 	} {
 		model.Language = tc.lang
-		setupGroupDB(t)
+		testfixtures.GroupDB(t)
 		project := "/tmp/grouptest-lang-" + tc.lang
 		if _, err := store.ProjectIDForPath(project); err != nil {
 			t.Fatalf("ProjectIDForPath: %v", err)
@@ -1191,7 +1162,7 @@ func TestGroupMemberSystemEvents_LocalizedAtWriteTime(t *testing.T) {
 
 // Disabling a member writes a disable system event.
 func TestSetGroupMemberDisabled_WritesSystemEvent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1233,7 +1204,7 @@ func TestSetGroupMemberDisabled_WritesSystemEvent(t *testing.T) {
 // id and text (decisions #40/#43), so the timeline updates live instead of only
 // after a reload.
 func TestAddGroupMember_BroadcastsSystemEvent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1290,7 +1261,7 @@ func TestAddGroupMember_BroadcastsSystemEvent(t *testing.T) {
 
 // Disabling a member broadcasts the disable system_message event too.
 func TestSetGroupMemberDisabled_BroadcastsSystemEvent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1335,7 +1306,7 @@ func TestSetGroupMemberDisabled_BroadcastsSystemEvent(t *testing.T) {
 // A system event must be injected into the next member's context (decision #44:
 // it counts toward the cursor) — otherwise members never learn who joined.
 func TestSystemEvent_InjectedIntoMemberContext(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1353,7 +1324,7 @@ func TestSystemEvent_InjectedIntoMemberContext(t *testing.T) {
 		t.Fatalf("AddGroupMember: %v", err)
 	}
 
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("GetMessagesBySessionIDRaw: %v", err)
 	}
@@ -1372,7 +1343,7 @@ func TestSystemEvent_InjectedIntoMemberContext(t *testing.T) {
 // Testing only the pointer would pass while the roster icon still named the old
 // host — that drift is exactly what the mirrored columns exist to prevent.
 func TestChangeGroupHost_SwapsPointerIdentityAndTimeline(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1422,7 +1393,7 @@ func TestChangeGroupHost_SwapsPointerIdentityAndTimeline(t *testing.T) {
 // timeline line (every line counts toward each member's cursor and is injected
 // into its next turn).
 func TestChangeGroupHost_IsIdempotent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1447,7 +1418,7 @@ func TestChangeGroupHost_IsIdempotent(t *testing.T) {
 // A free group has no host; promoting one would silently change its routing
 // model (and its 密送 rules), so the call is refused rather than guessed.
 func TestChangeGroupHost_RefusesFreeGroup(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1474,7 +1445,7 @@ func TestChangeGroupHost_RefusesFreeGroup(t *testing.T) {
 // A member of ANOTHER group (or an unknown id) cannot be promoted: the pointer
 // would name a row the orchestrator's roster does not contain.
 func TestChangeGroupHost_RefusesForeignMember(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1504,7 +1475,7 @@ func TestChangeGroupHost_RefusesForeignMember(t *testing.T) {
 
 // A disabled member is off the schedule, so it must not become the router.
 func TestChangeGroupHost_RefusesDisabledMember(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1533,7 +1504,7 @@ func TestChangeGroupHost_RefusesDisabledMember(t *testing.T) {
 // an ordinary member (disable-able) and the NEW one inherits the guard. Pinning
 // this catches a guard that cached the host at creation.
 func TestChangeGroupHost_MovesTheDisableGuard(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1561,7 +1532,7 @@ func TestChangeGroupHost_MovesTheDisableGuard(t *testing.T) {
 // systemMessages returns the group timeline's role='system' rows in id order.
 func systemMessages(t *testing.T, groupID string) []model.ChatMessage {
 	t.Helper()
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		t.Fatalf("GetMessagesBySessionIDRaw: %v", err)
 	}
@@ -1579,7 +1550,7 @@ func systemMessages(t *testing.T, groupID string) []model.ChatMessage {
 // timeline noise — and it counts toward every member's cursor, so it gets
 // injected into their context too.
 func TestSetGroupMemberDisabled_RepeatedDisableWritesOneEvent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1613,7 +1584,7 @@ func TestSetGroupMemberDisabled_RepeatedDisableWritesOneEvent(t *testing.T) {
 // "X 已禁用" — naming a member who was never in this group and polluting its
 // minutes.
 func TestSetGroupMemberDisabled_CrossGroupWritesNoEvent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1665,7 +1636,7 @@ func TestSetGroupMemberDisabled_CrossGroupWritesNoEvent(t *testing.T) {
 // bare base name; duplicates draw distinct pool names, so name-based routing
 // stays unambiguous ("A", "Alice", "Bob").
 func TestCreateGroupWithMembers_KeepsDuplicateAgents(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/groupdedup-create"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1724,7 +1695,7 @@ func TestCreateGroupWithMembers_KeepsDuplicateAgents(t *testing.T) {
 // earlier additions committed and returns an error — the request "fails" but
 // the roster silently changed.
 func TestAddGroupMembers_BatchCapIsAtomic(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/groupbatch"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1773,7 +1744,7 @@ func TestAddGroupMembers_BatchCapIsAtomic(t *testing.T) {
 // agent DO consume slots (the cap counts instances). A batch that would push the
 // active count over the cap is rejected as a whole.
 func TestAddGroupMembers_EverySpecConsumesSlot(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/groupbatch-dup"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1802,7 +1773,7 @@ func TestAddGroupMembers_EverySpecConsumesSlot(t *testing.T) {
 
 // Pending private notes: stored per target, delivered by id, cleared by target.
 func TestPendingBccStore(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-pendingstore"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1873,7 +1844,7 @@ func TestGroupUserTarget_ConfigDriven(t *testing.T) {
 // A nickname change migrates pending notes keyed by the old user name so an
 // undelivered note is not orphaned.
 func TestRenameUserPendingBcc(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-renamebcc"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1912,7 +1883,7 @@ func TestRenameUserPendingBcc(t *testing.T) {
 // speaker-resolution companion used by the share/RAG paths, so the empty-input,
 // dedup and multi-group paths matter.
 func TestGroupMemberSpeakersForGroups(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-speakers"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -1986,7 +1957,7 @@ func TestGroupMemberSpeakersForGroups(t *testing.T) {
 
 // ListGroupMembers 读回成员自身的头像列；GroupMembersForGroups 预览也带头像。
 func TestListGroupMembers_ReturnsAvatar(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-avatar-list"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2026,7 +1997,7 @@ func TestListGroupMembers_ReturnsAvatar(t *testing.T) {
 // per-package: a function called solely from a handler test leaves this package
 // at 0% for those lines.
 func TestSetMemberAvatar_ScopedWrite(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-set-avatar"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2086,7 +2057,7 @@ func TestSetMemberAvatar_ScopedWrite(t *testing.T) {
 // row and an ordinary chat. It gates operations that make no sense on a member
 // row (e.g. renaming a session), so the three cases matter.
 func TestIsGroupMemberSession(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-member-session"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2117,7 +2088,7 @@ func TestIsGroupMemberSession(t *testing.T) {
 // a no-op: the defensive filter drops them and the function returns without
 // touching the DB (no phantom member rows, no error).
 func TestAddGroupMembers_AllEmptySpecsNoOp(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-empty-specs"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2155,7 +2126,7 @@ func TestAddGroupMembers_AllEmptySpecsNoOp(t *testing.T) {
 //   - a malformed context_state degrades to nil usage instead of failing the
 //     whole roster.
 func TestGroupMemberContexts(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-ctx"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2205,7 +2176,7 @@ func TestGroupMemberContexts(t *testing.T) {
 // one unreadable context_state must not take down the whole roster (the sheet
 // would then show no members at all instead of one member without a chip).
 func TestGroupMemberContexts_MalformedJSONIsNotFatal(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-ctx-bad"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2228,7 +2199,7 @@ func TestGroupMemberContexts_MalformedJSONIsNotFatal(t *testing.T) {
 // requires a live ACP agent, but the guards are what a user hits in practice and
 // they must run BEFORE any backend is created.
 func TestCompactGroupMemberGuards(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-compact"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2273,7 +2244,7 @@ func TestCompactGroupMemberGuards(t *testing.T) {
 // turn owns every member connection, so compaction must be refused rather than
 // interleaving a second prompt on one ACP session.
 func TestCompactGroupMember_RejectsWhileGroupRuns(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-compact-busy"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2299,7 +2270,7 @@ func TestCompactGroupMember_RejectsWhileGroupRuns(t *testing.T) {
 // RegisterSession/promptCancel are overwritten, silently dropping the
 // compaction's events and leaving one prompt uncancellable.
 func TestGroupHasCompactingMember(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-compacting"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2351,7 +2322,7 @@ func TestGroupHasCompactingMember(t *testing.T) {
 // test's DB teardown; that launch path is EnsureConsumer's own contract (see
 // queue_reaper_test.go), so it is not re-tested through this seam.
 func TestWakeQueuedAfterCompaction(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-wake"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2379,7 +2350,7 @@ func TestWakeQueuedAfterCompaction(t *testing.T) {
 // role='system' row, rendered as a centered line and injected to members as
 // "[系统] …" — never as speech.
 func TestCompactionSystemRows(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-compact-rows"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2395,7 +2366,7 @@ func TestCompactionSystemRows(t *testing.T) {
 	writeCompactionSystemMessage(project, groupID, "Host", hostMemberID, "GroupMemberCompactionDone",
 		map[string]any{"Before": usagePercentLabel(before), "After": usagePercentLabel(after)})
 
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	require.NoError(t, err)
 	var systemRows []string
 	for _, m := range msgs {
@@ -2429,7 +2400,7 @@ func TestUsagePercentLabel(t *testing.T) {
 // speaks would otherwise grow it without limit. On overflow the OLDEST note is
 // evicted (a stale directive is less useful than the one just written).
 func TestPendingBccQueueIsBounded(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-bcc-cap"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2467,7 +2438,7 @@ func TestPendingBccQueueIsBounded(t *testing.T) {
 // the overflow DIRECTLY (bypassing addPendingBcc, which is the only writer that
 // enforces the cap) and asserts a single add brings it back to the cap.
 func TestPendingBccQueueConvergesFromOverflow(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-bcc-converge"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2510,7 +2481,7 @@ func TestPendingBccQueueConvergesFromOverflow(t *testing.T) {
 // note. An empty role (a row written before the columns existed) is left empty
 // here and rendered as the host wording by pendingBccHeader.
 func TestPendingBccStoresSenderAttribution(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gorch-bcc-sender"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2578,7 +2549,7 @@ func TestChangeGroupHost_DatabaseFailureIsNotAMembershipError(t *testing.T) {
 // Removing hides the member from every scheduling-facing listing, but keeps the
 // row (and therefore its name) so past speech in the timeline still resolves.
 func TestRemoveGroupMember_HidesFromRosterButKeepsAttribution(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-remove"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2635,7 +2606,7 @@ func TestRemoveGroupMember_HidesFromRosterButKeepsAttribution(t *testing.T) {
 
 // The host is the only router and cannot be removed.
 func TestRemoveGroupMember_RefusesHost(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-remove-host"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2651,7 +2622,7 @@ func TestRemoveGroupMember_RefusesHost(t *testing.T) {
 
 // A free group with one member cannot lose it: nobody would be left.
 func TestRemoveGroupMember_RefusesLastMember(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-remove-last"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2668,7 +2639,7 @@ func TestRemoveGroupMember_RefusesLastMember(t *testing.T) {
 
 // A foreign member id matches no row: documented no-op, not a "last member" error.
 func TestRemoveGroupMember_ForeignMemberIsNoOp(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	projectA := "/tmp/grouptest-remove-a"
 	projectB := "/tmp/grouptest-remove-b"
 	for _, p := range []string{projectA, projectB} {
@@ -2698,7 +2669,7 @@ func TestRemoveGroupMember_ForeignMemberIsNoOp(t *testing.T) {
 
 // Removal writes one system line; repeating it writes none (idempotent).
 func TestRemoveGroupMember_WritesOneSystemEvent(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-remove-event"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2735,7 +2706,7 @@ func TestRemoveGroupMember_WritesOneSystemEvent(t *testing.T) {
 
 // A disabled member is still a member and can be removed.
 func TestRemoveGroupMember_WorksOnDisabledMember(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-remove-disabled"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2759,7 +2730,7 @@ func TestRemoveGroupMember_WorksOnDisabledMember(t *testing.T) {
 // Removing a member must not free its display name for a new instance: the
 // timeline would otherwise show two different rows under the same name.
 func TestRemoveGroupMember_NameIsNotReused(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-remove-name"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2801,7 +2772,7 @@ func TestRemoveGroupMember_NameIsNotReused(t *testing.T) {
 // the group would keep rows but nobody could ever answer. Removing one of those
 // disabled members is still allowed (it does not reduce the speaking count).
 func TestRemoveGroupMember_RefusesLastSpeakerWithDisabledMembersLeft(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-remove-last-speaker"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2831,7 +2802,7 @@ func TestRemoveGroupMember_RefusesLastSpeakerWithDisabledMembersLeft(t *testing.
 // the group's identity to the next active member, or the session list keeps
 // showing the deleted member's agent icon.
 func TestRemoveGroupMember_RecomputesFreeGroupIdentity(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-remove-identity"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -2861,7 +2832,7 @@ func TestRemoveGroupMember_RecomputesFreeGroupIdentity(t *testing.T) {
 // A running turn owns every member connection; removing one would kill its
 // in-flight reply. The deletion is refused until the turn ends.
 func TestRemoveGroupMember_RefusesWhileGroupRunning(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-remove-running"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

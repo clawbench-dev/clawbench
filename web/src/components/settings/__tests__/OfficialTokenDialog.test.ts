@@ -54,7 +54,7 @@ const i18n = createI18n({
           codebuddyDomainPlaceholder: 'https://your-company.example.com',
           codebuddyDomainHint: '域名说明',
           codebuddyKeyKeep: '已保存，留空表示不修改',
-          accountApplyButton: '应用到现有智能体',
+          accountApplyButton: '应用到现有专家',
         },
       },
     },

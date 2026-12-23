@@ -56,9 +56,9 @@ const (
 	// arrived with an app); only SourceShipped sits below it.
 	SourceApp SourceKind = 6
 	// SourceShipped is a skill that ships WITH ClawBench itself
-	// ({DataDir}/shipped-skills/<version>/, extracted from the binary on
-	// startup). It is the factory default content: it ranks last of all so any
-	// skill the user installed or wrote themselves wins on a name clash.
+	// ({DataDir}/shipped-skills/, extracted from the binary on startup). It is
+	// the factory default content: it ranks last of all so any skill the user
+	// installed or wrote themselves wins on a name clash.
 	SourceShipped SourceKind = 7
 )
 
@@ -110,7 +110,7 @@ type Source struct {
 	// decides which app's agents may receive it once the app declares agents.
 	AppID string
 	// Managed marks a skill owned by the self-improvement loop
-	// ({DataDir}/self-improve/skills/...). Managed skills are the user's
+	// ({DataDir}/self-improve/skills/global/... or <project>/.clawbench/skills/...). Managed skills are the user's
 	// standing rules, curated by the loop, not an optional install. They are
 	// also the ONLY skills the loop may ever write.
 	//

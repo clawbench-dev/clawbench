@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 调用方标识的回归测试：内置智能体每次调 MCP 工具都会把当前对话与智能体
+// 调用方标识的回归测试：内置专家每次调 MCP 工具都会把当前对话与专家
 // 编号塞进参数（internal/agentcore/mcptools/tool.go 的 withCallerContext）。
 // 内置工具的参数 schema 默认 additionalProperties: false，所以这两个键会让
 // **每一次**调用都在校验阶段被拒（49 个工具全部失效）。这组测试钉住：带上
@@ -75,7 +75,7 @@ func TestCallerKeysAbsentStillWork(t *testing.T) {
 	require.Equal(t, "||plain", probeText(t, res))
 }
 
-// TestCallerKeysOnlyStillWork：只带一个键也能调（空会话或空智能体是正常情况）。
+// TestCallerKeysOnlyStillWork：只带一个键也能调（空会话或空专家是正常情况）。
 func TestCallerKeysOnlyStillWork(t *testing.T) {
 	cs := connectCallerProbe(t)
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{

@@ -70,12 +70,16 @@ const i18n = createI18n({
           helperSceneAppAskDesc: '提问',
           helperSceneMeetingMinutes: '会议纪要',
           helperSceneMeetingMinutesDesc: '纪要',
+          helperSceneSmsSummary: '短信摘要',
+          helperSceneSmsSummaryDesc: '短信',
           helperSceneSttEnhance: '语音识别增强',
           helperSceneSttEnhanceDesc: '增强',
           helperSceneTranslate: '翻译',
           helperSceneTranslateDesc: '翻译',
           helperSceneSelfImprove: '自我提升模型',
           helperSceneSelfImproveDesc: '整理',
+          helperSceneSmsSummary: '短信摘要',
+          helperSceneSmsSummaryDesc: '短信',
         },
       },
     },
@@ -93,13 +97,13 @@ describe('HelperModelSetting', () => {
     mockPatch.mockResolvedValue({})
   })
 
-  it('lists all 8 scenes, each with its own row', () => {
+  it('lists all 9 scenes, each with its own row', () => {
     const wrapper = mountPage()
     const rows = wrapper.findAll('[data-scene]')
-    expect(rows.length).toBe(8)
+    expect(rows.length).toBe(9)
     expect(rows.map((r) => r.attributes('data-scene'))).toEqual([
       'tts_summary', 'next_step', 'auto_rename', 'app_ask',
-      'meeting_minutes', 'stt_enhance', 'translate', 'self_improve',
+      'meeting_minutes', 'stt_enhance', 'translate', 'self_improve', 'sms_summary',
     ])
   })
 
@@ -117,7 +121,7 @@ describe('HelperModelSetting', () => {
       },
     }
     const wrapper = mountPage()
-    expect(wrapper.text()).toContain('已单独配 1 / 8')
+    expect(wrapper.text()).toContain('已单独配 1 / 9')
   })
 
   it('writes a scene choice under helper_model.tasks.<scene>', async () => {

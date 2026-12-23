@@ -157,7 +157,7 @@ func TestDeleteSessionProbePersistsAcrossRestart(t *testing.T) {
 	t.Cleanup(func() { SetRegistryDB(origDB) })
 	SetRegistryDB(db)
 
-	_, err := db.Exec("INSERT INTO agents (id, transport) VALUES ('cb-persist', 'acp-stdio')")
+	_, err := db.Exec("INSERT INTO harnesses (id) VALUES ('cb-persist')")
 	require.NoError(t, err)
 
 	reg := resetGlobalRegistryForTest(t)
@@ -166,7 +166,7 @@ func TestDeleteSessionProbePersistsAcrossRestart(t *testing.T) {
 	require.Eventually(t, func() bool {
 		var probed, confirmed bool
 		if err := db.QueryRow(
-			"SELECT acp_delete_session_probed, acp_delete_session_confirmed FROM agents WHERE id = 'cb-persist'").
+			"SELECT acp_delete_session_probed, acp_delete_session_confirmed FROM harnesses WHERE id = 'cb-persist'").
 			Scan(&probed, &confirmed); err != nil {
 			return false
 		}

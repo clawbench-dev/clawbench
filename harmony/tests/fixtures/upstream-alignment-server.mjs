@@ -19,7 +19,10 @@ const events = [];
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=', 'base64');
 const page = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{background:#17191d;color:#eee;font:16px sans-serif;padding:20px}button,input{display:block;margin:18px 0;padding:16px;max-width:100%}h1{font-size:22px}pre{font-size:12px;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}</style>
-<h1>HarmonyOS 0.2.12 acceptance</h1><pre id="status">Connecting</pre>
+<h1>HarmonyOS acceptance</h1>
+<p id="selection">Select these words for translation.</p>
+<button id="enable-translate">Enable selection translation</button>
+<pre id="status">Connecting</pre>
 <button id="download">Download acceptance-image.png</button>
 <button id="reload">Reload native workbench</button>
 <button id="mail">Check invalid mail feedback</button>
@@ -33,6 +36,11 @@ const acquired=await guard.acquire();
 addEventListener('pagehide',()=>guard.dispose(),{once:true});
 status.textContent='Single-tab ownership: '+acquired;
 record({type:'ready',acquired,version:await window.ClawBenchHarmony?.getAppVersion(),host:window.ClawBenchHarmony?.getHostPlatform()});
+window.__clawbenchSelectionAction=action=>record({type:'selection',action});
+document.querySelector('#enable-translate').onclick=()=>{
+  window.ClawBenchHarmony.enableSelectionTranslation();
+  record({type:'translation-enabled'});
+};
 addEventListener('clawbench-download-progress',e=>record({type:'progress',...e.detail}));
 addEventListener('clawbench-native-error',e=>record({type:'native-error',...e.detail}));
 document.querySelector('#download').onclick=()=>window.ClawBenchHarmony.downloadFileWithProgress('acceptance.png','acceptance-image.png',712);

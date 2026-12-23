@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/sharestore"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -184,7 +184,7 @@ func TestRedactPathToken(t *testing.T) {
 // output. Asserted on the real generator's output rather than a fixture, so a
 // future change to token length cannot quietly slip past the 6-char prefix.
 func TestRedactPathToken_LeavesNoUsableToken(t *testing.T) {
-	token, err := service.GenerateShareToken()
+	token, err := sharestore.GenerateShareToken()
 	require.NoError(t, err)
 	require.Len(t, token, 32)
 

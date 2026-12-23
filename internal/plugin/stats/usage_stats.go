@@ -11,7 +11,7 @@ import (
 
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/usagestats"
 )
 
 // detailKey is the JSON detail key identifying the rejected query parameter.
@@ -26,11 +26,11 @@ const detailKey = "reason"
 //
 // Split out of ServeUsageStats so the gate can be tested on its own and so the
 // handler's remaining body stays within the project's complexity budget.
-func resolveUsageScope(w http.ResponseWriter, r *http.Request, rawScope string) (service.UsageScope, string, bool) {
-	scope := service.UsageScope(rawScope)
+func resolveUsageScope(w http.ResponseWriter, r *http.Request, rawScope string) (usagestats.UsageScope, string, bool) {
+	scope := usagestats.UsageScope(rawScope)
 	projectPath := middleware.GetProjectFromCookie(r)
 	switch scope {
-	case "", service.ScopeProject:
+	case "", usagestats.ScopeProject:
 		if projectPath == "" {
 			slog.Warn("handler: ServeUsageStats — project cookie is empty",
 				slog.String("method", r.Method),
@@ -38,8 +38,8 @@ func resolveUsageScope(w http.ResponseWriter, r *http.Request, rawScope string) 
 			httpx.WriteLocalizedError(w, r, model.Forbidden(model.ErrProjectNotSet, "NoProjectSelected"))
 			return "", "", false
 		}
-		return service.ScopeProject, projectPath, true
-	case service.ScopeAll:
+		return usagestats.ScopeProject, projectPath, true
+	case usagestats.ScopeAll:
 		// Cross-project reads require an authenticated caller. A logged-in
 		// browser session may request them: it can already read every project's
 		// usage one at a time by switching projects, so the instance-wide
@@ -55,7 +55,7 @@ func resolveUsageScope(w http.ResponseWriter, r *http.Request, rawScope string) 
 		// (the browser sends it automatically on every request). Returning an
 		// empty path drops the project predicate entirely, so a stale cookie
 		// can never silently narrow an "all projects" request.
-		return service.ScopeAll, "", true
+		return usagestats.ScopeAll, "", true
 	default:
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest", map[string]any{detailKey: "scope"})
 		return "", "", false
@@ -128,19 +128,19 @@ func ServeUsageStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dims := make([]service.UsageDim, 0, 4)
+	dims := make([]usagestats.UsageDim, 0, 4)
 	for _, v := range q["dims"] {
-		dims = append(dims, service.UsageDim(v))
+		dims = append(dims, usagestats.UsageDim(v))
 	}
-	metrics := make([]service.UsageMetric, 0, 7)
+	metrics := make([]usagestats.UsageMetric, 0, 7)
 	for _, v := range q["metrics"] {
-		metrics = append(metrics, service.UsageMetric(v))
+		metrics = append(metrics, usagestats.UsageMetric(v))
 	}
 	// Empty values are dropped rather than forwarded: `agent=` is what a form
 	// control sends for "no filter", and the service rejects an empty id.
 	agentIDs := parseUsageAgentIDs(q["agent"])
 
-	params := service.UsageParams{
+	params := usagestats.UsageParams{
 		ProjectPath: projectPath,
 		Scope:       scope,
 		AgentIDs:    agentIDs,
@@ -148,7 +148,7 @@ func ServeUsageStats(w http.ResponseWriter, r *http.Request) {
 		End:         end,
 		Dims:        dims,
 		Metrics:     metrics,
-		SortBy:      service.UsageMetric(q.Get("sort")),
+		SortBy:      usagestats.UsageMetric(q.Get("sort")),
 		SortDesc:    true,
 		Trend:       q.Get("trend") == "1",
 	}
@@ -166,9 +166,9 @@ func ServeUsageStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	result, err := service.UsageStats(r.Context(), params)
+	result, err := usagestats.UsageStats(r.Context(), params)
 	if err != nil {
-		var vErr *service.UsageStatsError
+		var vErr *usagestats.UsageStatsError
 		if errors.As(err, &vErr) {
 			// Report a stable machine-readable code in detail; never surface the
 			// server's English Error() text to the UI.

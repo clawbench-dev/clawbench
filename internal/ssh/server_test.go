@@ -262,11 +262,11 @@ func TestSSHServerAuthFailure_WrongUser(t *testing.T) {
 // --- Port Forwarding Tests ---
 
 func TestSSHPortForward_AllowedButUnregisteredPortWorks(t *testing.T) {
-	// SSH tunnels only check IsPortAllowed (port range), not IsPortRegistered.
-	// Registration is for the HTTP reverse-proxy (protocol metadata), not SSH tunnels.
+	// Forward target ports are dialed, never listened on: registration is not
+	// required and allowed_ports does not apply to them.
 	portReg := newTestRegistry(t)
 	echoPort := startEchoServer(t)
-	// Deliberately do NOT register echoPort — it's in the allowed range (1024-65535)
+	// Deliberately do NOT register echoPort.
 
 	srv := testServerHelper(t, "test-password", portReg)
 	client := testSSHClient(t, srv.addr, "clawbench", "test-password")
@@ -294,19 +294,39 @@ func TestSSHPortForward_AllowedButUnregisteredPortWorks(t *testing.T) {
 	}
 }
 
-func TestSSHPortForward_DisallowedPortRejectedByTunnel(t *testing.T) {
-	// Create a registry that only allows specific ports
+// TestSSHPortForward_TargetPortOutsideAllowedRangeWorks pins the narrowed
+// whitelist: allowed_ports bounds only server listen ports (reverse mappings),
+// so a forward direct-tcpip target port outside the range is still dialed.
+func TestSSHPortForward_TargetPortOutsideAllowedRangeWorks(t *testing.T) {
 	r := portregistry.NewProxyRegistry(0)
 	r.SetAllowedPorts("3000-4000")
 	defer r.Stop()
 
+	echoPort := startEchoServer(t)
+	if r.IsPortAllowed(echoPort) {
+		t.Fatalf("test needs an echo port outside the allowed range, got %d", echoPort)
+	}
+
 	srv := testServerHelper(t, "test-password", r)
 	client := testSSHClient(t, srv.addr, "clawbench", "test-password")
 
-	// Port 9999 is outside the allowed range (3000-4000)
-	_, err := client.Dial("tcp", "127.0.0.1:9999")
-	if err == nil {
-		t.Error("expected port forwarding to be rejected for port outside allowed range")
+	conn, err := client.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", echoPort))
+	if err != nil {
+		t.Fatalf("expected port forwarding to work for target outside allowed_ports %d: %v", echoPort, err)
+	}
+	defer conn.Close()
+
+	msg := []byte("hello outside allowed_ports")
+	if _, err := conn.Write(msg); err != nil {
+		t.Fatalf("failed to write: %v", err)
+	}
+	buf := make([]byte, len(msg))
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadFull(conn, buf); err != nil {
+		t.Fatalf("failed to read: %v", err)
+	}
+	if !bytes.Equal(buf, msg) {
+		t.Errorf("echo mismatch: got %q, want %q", string(buf), string(msg))
 	}
 }
 
@@ -387,21 +407,37 @@ func TestSSHPortForward_MultiplePorts(t *testing.T) {
 	}
 }
 
-func TestSSHPortForward_DisallowedPortRejected(t *testing.T) {
-	// Create a registry that only allows specific ports
+func TestSSHPortForward_AllowedPortsBoundsOnlyServerListenPorts(t *testing.T) {
 	r := portregistry.NewProxyRegistry(0)
 	r.SetAllowedPorts("3000-4000")
 	defer r.Stop()
 
-	// RegisterPort should reject a port outside the allowed range
-	_, err := r.RegisterPort(8080, "", "outside-range", "http", "")
-	if err == nil {
-		t.Error("expected RegisterPort to reject port 8080 (outside allowed range 3000-4000)")
+	// A forward mapping's target port is outside the range but is never
+	// listened on by the server, so registration succeeds.
+	if _, err := r.RegisterPort(8080, "", "outside-range", "http", ""); err != nil {
+		t.Fatalf("forward mapping target outside allowed_ports must be accepted: %v", err)
 	}
+	foundForward := false
 	for _, p := range r.ListPorts() {
 		if p.Port == 8080 {
-			t.Error("port 8080 should not be registered since it's outside allowed range")
+			foundForward = true
 		}
+	}
+	if !foundForward {
+		t.Error("forward target port 8080 should be registered")
+	}
+
+	// A reverse mapping binds a port on the server, so its local port stays
+	// inside allowed_ports while the target port is unconstrained.
+	serverPort, err := r.RegisterMapping(portregistry.MappingInput{
+		Port: 22, Host: "", Name: "rev", Protocol: model.ProtoSSH,
+		Direction: model.DirectionReverse, TargetKind: model.TargetKindLocal,
+	})
+	if err != nil {
+		t.Fatalf("reverse mapping registration failed: %v", err)
+	}
+	if serverPort < 3000 || serverPort > 4000 {
+		t.Errorf("reverse server port %d must be inside allowed_ports 3000-4000", serverPort)
 	}
 }
 

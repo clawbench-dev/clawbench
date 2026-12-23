@@ -30,12 +30,30 @@ var (
 	// OnPermissionRespond is called when a client responds to a permission request via WS.
 	// Returns an error if the permission was not found.
 	OnPermissionRespond func(sessionID, toolCallID, optionID string, cancelled bool) error
+
+	// OnClientDisconnected is called when a client's live WebSocket goes away
+	// (tab closed, page reloaded, network dropped) — NOT on a reconnect that
+	// merely replaced the connection of a still-running page.
+	//
+	// It exists for state the client declared over HTTP but that only holds
+	// while its page is alive. The browser claim is the motivating case: it is
+	// one POST /api/browser/claim when the Browser tab mounts, and the undo
+	// (POST /api/browser/release) is fired from the panel's unmount — which a
+	// page RELOAD never delivers, because the browser cancels in-flight
+	// requests as the document goes away. The server then keeps a claim from a
+	// page that no longer exists, skips "wake a client and open the tab", and
+	// pushes the command into the void until it times out (60s, reported to the
+	// model as "timed out waiting for the browser").
+	//
+	// Wiring it to the socket makes the claim's lifetime the page's lifetime,
+	// which is what it always meant.
+	OnClientDisconnected func(clientID string)
 )
 
 // EventsHandler handles the /api/ai/events/ws WebSocket endpoint.
 // Auth is handled by middleware.Auth before this function is called.
 // Query parameter "client_id" identifies the client device (fallback: "default").
-func EventsHandler(w http.ResponseWriter, r *http.Request) {
+func EventsHandler(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	mgr := GetManager()
 	if mgr == nil {
 		http.Error(w, "events not initialized", http.StatusServiceUnavailable)
@@ -77,12 +95,6 @@ func EventsHandler(w http.ResponseWriter, r *http.Request) {
 		// Subscription rejected (e.g. limit reached) — conn already closed by Subscribe
 		return
 	}
-	// Remember where this device connected from. `browser_navigate` reads it to
-	// tell 「browser tab and server are the same machine」 from 「the tab is on
-	// another computer」 — the difference decides whether a 127.0.0.1 URL has to
-	// be port-forwarded before it can be opened. Recorded after Subscribe (not
-	// passed into it) so the signature and its test call sites stay as they are.
-	mgr.SetClientRemoteAddr(clientID, r.RemoteAddr)
 	defer func() {
 		// Connection-replace race guard: when this client reconnected, Subscribe
 		// replaced sub.conn with the NEW connection and closed this (old) one.
@@ -105,6 +117,13 @@ func EventsHandler(w http.ResponseWriter, r *http.Request) {
 		// (or the manager was reset) while this handler was connected.
 		if hub := mgr.StreamHub(); hub != nil {
 			hub.UnsubscribeAll(clientID)
+		}
+		// The page that held this connection is gone, so anything it declared
+		// over HTTP (the browser claim) is gone with it. Runs only here — i.e.
+		// only when THIS connection was still the current one — so a reconnect
+		// from a reloading page does not clear a claim the new page just made.
+		if OnClientDisconnected != nil {
+			OnClientDisconnected(clientID)
 		}
 		// Stop the async writer goroutine for this connection before returning.
 		// Events arriving after this point are buffered for reconnect replay.
@@ -234,8 +253,6 @@ func readClientMessages(mgr *Manager, conn *websocket.Conn, writeMu *sync.Mutex,
 			mgr.StreamHub().Unsubscribe(clientID, msg.SessionID)
 		case "cancel":
 			handleCancelViaWS(msg.SessionID, clientID)
-		case "permission_respond":
-			handlePermissionRespondViaWS(msg, clientID)
 		case "metrics_preference":
 			// The interval is clamped inside SetClientMetricsPreference, so a
 			// client cannot request an absurdly fast sampler. conn is passed for
@@ -278,23 +295,4 @@ func handleCancelViaWS(sessionID, clientID string) {
 		OnCancelSession(sessionID)
 	}
 	slog.Info("ws: session cancelled via WS", "session_id", sessionID, "client_id", clientID)
-}
-
-// handlePermissionRespondViaWS processes a permission_respond client message.
-func handlePermissionRespondViaWS(msg ClientMessage, clientID string) {
-	sessionID := msg.SessionID
-	toolCallID := msg.ToolCallID
-	if sessionID == "" || toolCallID == "" {
-		slog.Warn("ws: permission_respond with missing fields", "client_id", clientID, "session_id", sessionID, "tool_call_id", toolCallID)
-		return
-	}
-
-	if OnPermissionRespond != nil {
-		if err := OnPermissionRespond(sessionID, toolCallID, msg.OptionID, msg.Cancelled); err != nil {
-			slog.Warn("ws: permission_respond failed", "error", err, "client_id", clientID, "session_id", sessionID, "tool_call_id", toolCallID)
-			return
-		}
-	}
-
-	slog.Info("ws: permission responded via WS", "session_id", sessionID, "tool_call_id", toolCallID, "client_id", clientID)
 }

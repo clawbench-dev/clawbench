@@ -30,7 +30,7 @@ func withTempKB(t *testing.T) {
 		model.DataDir = oldDir
 	})
 	cfg := model.KBConfig{
-		Enabled: true, AutoInject: true, InjectTopN: 4, InjectMaxChars: 2000,
+		Enabled:   true,
 		MaxFileMB: 50, MaxTextMB: 20, PollInterval: "20ms", EmbedBatchSize: 4,
 	}
 	require.NoError(t, Init(cfg, model.RAGConfig{VectorEnabled: false, ChunkSize: 512, ChunkOverlap: 64}))
@@ -223,7 +223,7 @@ func TestDeleteDocument_AndUnavailableFacades(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnavailable)
 	_, err = CreateCollection("x", "", ScopeGlobal, 0)
 	require.ErrorIs(t, err, ErrUnavailable)
-	require.ErrorIs(t, UpdateCollection(1, nil, nil, nil), ErrUnavailable)
+	require.ErrorIs(t, UpdateCollection(1, nil, nil), ErrUnavailable)
 	_, err = CollectionAccessible(1, 0)
 	require.ErrorIs(t, err, ErrUnavailable)
 	_, err = ListCollections(0)
@@ -244,7 +244,7 @@ func TestDeleteDocument_AndUnavailableFacades(t *testing.T) {
 	_, err = Search(t.Context(), SearchParams{Query: "x"})
 	require.ErrorIs(t, err, ErrUnavailable)
 	// Best-effort helpers must not panic when the feature is off.
-	RecordDocumentUsage([]Ref{{DocumentID: 1}}, "session")
+	RecordDocumentUsage([]int64{1}, "session")
 	DeleteProjectData(1)
 	StartIndexer()
 }

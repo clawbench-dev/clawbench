@@ -10,7 +10,7 @@
         <!-- The root crumb carries the section glyph, like the task breadcrumb's
              root does — so the header still reads as "the settings panel" once
              the plain title has been replaced by the trail. -->
-        <Settings v-if="i === 0" :size="14" class="panel-header-icon" />
+        <span v-if="i === 0" class="panel-header-icon" aria-hidden="true"><Settings :size="16" /></span>
         <span>{{ crumb.label }}</span>
       </span>
     </template>

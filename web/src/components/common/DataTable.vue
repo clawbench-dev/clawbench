@@ -310,6 +310,7 @@
           <button class="dt-pop-item" type="button" @click="copyTable('html')">{{ t('tableBlock.copyHtml') }}</button>
           <button class="dt-pop-item" type="button" @click="copyTable('tsv')">{{ t('tableBlock.copyTsv') }}</button>
           <button class="dt-pop-item" type="button" @click="copyTable('csv')">{{ t('dataTable.copyCsv') }}</button>
+          <button class="dt-pop-item" data-action="copy-image" type="button" @click="copyImage">{{ t('tableBlock.copyImage') }}</button>
         </template>
 
         <template v-else-if="pop.kind === 'mode'">
@@ -914,6 +915,21 @@ function onLandscapeClick(event: MouseEvent): void {
 
 function openCopyMenu(event: MouseEvent): void {
   openPop('copy', 0, event.currentTarget as HTMLElement)
+}
+
+/**
+ * 把整张表（表头栏 + 网格，不含分页条与浮层）画成图片。
+ *
+ * 动态引入：blockImageCopy 带着 app 的 i18n 单例与 toast，静态引入会让只
+ * mock 了 vue-i18n 一部分导出的组件测试在加载阶段就炸（与 openLandscape
+ * 同一个理由）。
+ */
+async function copyImage(): Promise<void> {
+  closePop()
+  const root = rootRef.value
+  if (!root) return
+  const { copyElementAsImage } = await import('@/utils/blockImageCopy')
+  void copyElementAsImage(root, 'table')
 }
 
 /** 复制的是「当前看到的行与列」，数字保留原始写法。 */

@@ -451,3 +451,15 @@ func containsEntry(env []string, want string) bool {
 	}
 	return false
 }
+
+func TestResetLoginShellEnvCacheForTest(t *testing.T) {
+	seedShellEnvCache([]string{"CLAWBENCH_TEST_RESET=1"})
+	ResetLoginShellEnvCacheForTest()
+
+	shellEnvMu.Lock()
+	ready := shellEnvReady
+	shellEnvMu.Unlock()
+	if ready {
+		t.Fatal("reset did not clear the cached snapshot")
+	}
+}

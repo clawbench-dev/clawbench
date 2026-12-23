@@ -54,23 +54,6 @@ func TestLoadEnabledNewToolIsOnByDefault(t *testing.T) {
 	}
 }
 
-// 旧版（启用名单）文件一次性换成新格式，且**不保留旧勾选**：
-// 旧格式分不清「用户关了它」和「它是之后才加的」，照换算只会把新工具锁死。
-func TestLoadEnabledLegacyEnabledFileMigratesToAllOn(t *testing.T) {
-	dir := withDataDir(t)
-	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"enabled":["list_tasks"]}`), 0o600))
-
-	enabled, err := LoadEnabled(dir)
-	require.NoError(t, err)
-	for _, name := range toolNames() {
-		require.True(t, enabled[name], "旧格式迁移后 %s 应启用", name)
-	}
-	data, readErr := os.ReadFile(ToolsPath(dir))
-	require.NoError(t, readErr)
-	require.Contains(t, string(data), `"disabled": []`, "迁移后应改写为新格式")
-	require.NotContains(t, string(data), `"enabled"`)
-}
-
 func TestLoadEnabledIgnoresUnknownNames(t *testing.T) {
 	dir := withDataDir(t)
 	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"disabled":["list_tasks","tool_that_no_longer_exists"]}`), 0o600))
@@ -86,6 +69,32 @@ func TestLoadEnabledBrokenFileFailsLoud(t *testing.T) {
 	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{not json`), 0o600))
 	_, err := LoadEnabled(dir)
 	require.Error(t, err, "损坏的配置文件必须报错，不能静默回落默认值")
+}
+
+// EnabledSnapshot 回答「这个工具此刻能用吗」，因此**不能顺手建文件**：
+// 创建 mcp-tools.json 是工具服务启动时的事，读一眼开关的调用方（提示词拼装）
+// 不该改数据目录。
+func TestEnabledSnapshotDoesNotCreateFile(t *testing.T) {
+	dir := withDataDir(t)
+
+	enabled, err := EnabledSnapshot(dir)
+	require.NoError(t, err)
+	require.True(t, enabled["export_session"], "文件不存在按全部启用算")
+	_, statErr := os.Stat(ToolsPath(dir))
+	require.ErrorIs(t, statErr, os.ErrNotExist, "只读开关不该把默认文件写出来")
+}
+
+func TestEnabledSnapshotReadsDisabledList(t *testing.T) {
+	dir := withDataDir(t)
+	require.NoError(t, os.WriteFile(ToolsPath(dir), []byte(`{"disabled":["export_session"]}`), 0o600))
+
+	enabled, err := EnabledSnapshot(dir)
+	require.NoError(t, err)
+	require.False(t, enabled["export_session"])
+	require.True(t, enabled["query_usage"])
+
+	_, err = EnabledSnapshot("")
+	require.Error(t, err, "空数据目录必须报错")
 }
 
 func TestSaveEnabledIgnoresUnknown(t *testing.T) {
@@ -116,7 +125,7 @@ func TestServeToolsGetPut(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got ToolsResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, 60, got.TotalCount) // 41 原有工具 + 17 个 browser_* + 2 个记忆工具（list_skills、read_user_guide 已删）
+	require.Equal(t, 85, got.TotalCount) // 41 原有 + 20 browser_* + 2 记忆 + 5 知识库写 + 7 端口映射 + 3 桥接器/映射探测 + 1 skill_write + 6 工作流
 	require.Greater(t, got.EnabledCount, 0)
 
 	// PUT 3 个 → 返回同样的结构，且其中只有这 3 个 enabled。

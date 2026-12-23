@@ -9,6 +9,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // resolveConfigOptionPicks is the turn-start source of the agent's generic
@@ -16,7 +17,7 @@ import (
 // default remembered on the agent is the fallback that makes a NEW session
 // start with the user's last choice instead of the agent's own default.
 func TestResolveConfigOptionPicks_SessionPickWinsOverModelDefault(t *testing.T) {
-	db, err := InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(func() {
@@ -58,7 +59,7 @@ func TestResolveConfigOptionPicks_SessionPickWinsOverModelDefault(t *testing.T) 
 // below, and publishes an agent with the given id. Returns the agent.
 func newConfigPickFixture(t *testing.T, agentID string) *model.Agent {
 	t.Helper()
-	db, err := InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(func() {
@@ -83,7 +84,7 @@ func newConfigPickFixture(t *testing.T, agentID string) *model.Agent {
 // TestResolveConfigOptionPicks_UnknownAgentYieldsNil pins the fail-safe: a stale
 // agent id must not panic and must not invent picks.
 func TestResolveConfigOptionPicks_UnknownAgentYieldsNil(t *testing.T) {
-	db, err := InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(func() {

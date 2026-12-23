@@ -319,10 +319,10 @@ const stubs = {
   MilkdownEditor: milkdownEditorStub,
   TablePreviewBody: tablePreviewStub,
   OpenApiPreview: openApiPreviewStub,
-  ArchivePreviewBody: {
-    name: 'ArchivePreviewBody',
-    props: ['path'],
-    template: '<div class="archive-preview-stub" />',
+  ArchiveInfoBody: {
+    name: 'ArchiveInfoBody',
+    props: ['path', 'name', 'size', 'modified'],
+    template: '<div class="archive-info-stub" />',
   },
   DiffDrawer: true,
   TocDock: {
@@ -359,9 +359,9 @@ describe('FileViewer', () => {
     expect(wrapper.find('.file-viewer').exists()).toBe(true)
   })
 
-  it('renders the archive browser for archive files', () => {
+  it('renders the archive info body for archive files', () => {
     const wrapper = mountViewer({ file: { name: 'bundle.zip', path: 'bundle.zip', content: null, isArchive: true } })
-    expect(wrapper.find('.archive-preview-stub').exists()).toBe(true)
+    expect(wrapper.find('.archive-info-stub').exists()).toBe(true)
   })
 
   it('renders error bubble when file has error', () => {
@@ -1673,12 +1673,12 @@ describe('FileViewer', () => {
     })
 
     it('reports a failed translation instead of leaving a blank pane', async () => {
-      mockApiPost.mockRejectedValue(new Error('还没有配置摘要模型'))
+      mockApiPost.mockRejectedValue(new Error('还没有配置通用辅助模型'))
       const wrapper = mountViewer({ file: codeFile })
       await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
-      expect(mockToastShow).toHaveBeenCalledWith('还没有配置摘要模型', { type: 'error', icon: 'warning' })
+      expect(mockToastShow).toHaveBeenCalledWith('还没有配置通用辅助模型', { type: 'error', icon: 'warning' })
       expect(wrapper.find('.file-translate-text').exists()).toBe(false)
     })
   })

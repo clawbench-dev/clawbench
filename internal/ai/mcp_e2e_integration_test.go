@@ -42,7 +42,7 @@ func TestMCPE2E_ConfigPathInjection(t *testing.T) {
 	// snapshot), so the test needs one registered.
 	origAgents := model.Agents
 	model.Agents = map[string]*model.Agent{
-		"claude": {ID: "claude", Backend: "claude", MCPServers: model.MCPServerPolicy{Mode: model.MCPPolicyAll}},
+		"claude": {ID: "claude", Backend: "claude", MCPServers: model.MCPServerPolicy{}},
 	}
 	t.Cleanup(func() { model.Agents = origAgents })
 

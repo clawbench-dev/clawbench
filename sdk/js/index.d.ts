@@ -162,12 +162,19 @@ export interface ClawbenchClient {
   /** 把文字和/或图片放进聊天输入框（只放进去，不发送）。 */
   injectChat(text: string, files?: Array<string | { path: string }>): void
   /**
-   * 打开本应用自己的某个智能体的聊天。
+   * 打开本应用自己的某个专家的聊天。
    *
    * `agent` 可以是清单里的 id，也可以是 `app.self` 返回的 `agentId`；宿主会
    * 校验它属于当前应用。`text` 只放进输入框，不自动发送。
    */
   openChat(payload: { agent: string; text?: string }): void
+  /**
+   * 打开本应用自带的某个工作流（只读画布，可以直接运行）。
+   *
+   * `workflow` 可以是清单里的 id，也可以是 `app.self` 返回的 `workflowId`；宿主
+   * 会校验它属于当前应用。
+   */
+  openWorkflow(payload: { workflow: string } | string): void
   /**
    * 用平台的文件查看器打开一个文件（与在文件管理器里双击完全一致）。
    *
@@ -212,6 +219,7 @@ export declare function dragItem(event: DragEvent, item: ClawbenchDragItem): boo
 export declare function dragItemEnd(): void
 export declare function injectChat(text: string, files?: Array<string | { path: string }>): void
 export declare function openChat(payload: { agent: string; text?: string }): void
+export declare function openWorkflow(payload: { workflow: string } | string): void
 /** 用平台的文件查看器打开一个文件（路径相对项目根，或项目外的绝对路径）。 */
 export declare function openFile(path: string): void
 export declare function upload<T = { path: string; name: string; size: number; deduped: boolean }>(
@@ -236,6 +244,7 @@ declare const _default: {
   dragItemEnd: typeof dragItemEnd
   injectChat: typeof injectChat
   openChat: typeof openChat
+  openWorkflow: typeof openWorkflow
   openFile: typeof openFile
   upload: typeof upload
 }

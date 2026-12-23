@@ -44,26 +44,21 @@ var doStartupRecovery StartupRecovery
 // SetStartupRecovery installs the recovery hook. Passing nil disables it.
 func SetStartupRecovery(fn StartupRecovery) { doStartupRecovery = fn }
 
-// MigrationHooks carries the data migrations that cannot live in this package:
-// they read or write message content through helpers the service package owns
-// (thinking block slimming, tool-call upserts, the metadata ledger writer) or
-// depend on runtime config. The service package installs them from an init
-// function; a nil hook means the migration is skipped and recorded as done,
-// which is the correct outcome for the CLI subcommands that never had it.
+// MigrationHooks carries the two WRITE HELPERS the data migrations call back
+// into: writing the metadata ledger row and upserting a tool call live in the
+// service package (db cannot import service — that would be a cycle). They are
+// not migrations themselves; every migration body lives in this package (see
+// data_migrations.go for the ordered list). The service package installs the
+// hooks from an init function; InitDB refuses to run when one is missing.
 type MigrationHooks struct {
-	SessionShares       func() error
-	NotificationSubjs   func() error
-	BlankThinking       func() bool
-	ChatPreviews        func() bool
-	ThinkingFromContent func() bool
-	SaveMetadata        func(messageID int64, meta *ai.Metadata) error
-	UpsertToolCall      func(messageID int64, sessionID, toolID, name string, input []byte, output, status, summary string, done bool, durationMs int) error
+	SaveMetadata   func(messageID int64, meta *ai.Metadata) error
+	UpsertToolCall func(messageID int64, sessionID, toolID, name string, input []byte, output, status, summary string, done bool, durationMs int) error
 }
 
 var migrationHooks MigrationHooks
 
-// SetMigrationHooks installs the service-owned migrations. Called once from the
-// service package's init.
+// SetMigrationHooks installs the two write helpers the migrations call back into.
+// Called once from the service package's init.
 func SetMigrationHooks(h MigrationHooks) { migrationHooks = h }
 
 // missingMigrationHooks names the hooks that were not installed. InitDB refuses
@@ -72,21 +67,6 @@ func SetMigrationHooks(h MigrationHooks) { migrationHooks = h }
 // startup looked healthy.
 func missingMigrationHooks() []string {
 	var missing []string
-	if migrationHooks.SessionShares == nil {
-		missing = append(missing, "SessionShares")
-	}
-	if migrationHooks.NotificationSubjs == nil {
-		missing = append(missing, "NotificationSubjs")
-	}
-	if migrationHooks.BlankThinking == nil {
-		missing = append(missing, "BlankThinking")
-	}
-	if migrationHooks.ChatPreviews == nil {
-		missing = append(missing, "ChatPreviews")
-	}
-	if migrationHooks.ThinkingFromContent == nil {
-		missing = append(missing, "ThinkingFromContent")
-	}
 	if migrationHooks.SaveMetadata == nil {
 		missing = append(missing, "SaveMetadata")
 	}
@@ -102,51 +82,11 @@ func missingMigrationHooks() []string {
 // converting anything.
 func InstallNoopMigrationHooksForTest() {
 	SetMigrationHooks(MigrationHooks{
-		SessionShares:       func() error { return nil },
-		NotificationSubjs:   func() error { return nil },
-		BlankThinking:       func() bool { return true },
-		ChatPreviews:        func() bool { return true },
-		ThinkingFromContent: func() bool { return true },
-		SaveMetadata:        func(int64, *ai.Metadata) error { return nil },
+		SaveMetadata: func(int64, *ai.Metadata) error { return nil },
 		UpsertToolCall: func(int64, string, string, string, []byte, string, string, string, bool, int) error {
 			return nil
 		},
 	})
-}
-
-func runSessionSharesMigration() error {
-	if migrationHooks.SessionShares == nil {
-		return nil
-	}
-	return migrationHooks.SessionShares()
-}
-
-func runNotificationSubjectsMigration() error {
-	if migrationHooks.NotificationSubjs == nil {
-		return nil
-	}
-	return migrationHooks.NotificationSubjs()
-}
-
-func runBlankThinkingMigration() bool {
-	if migrationHooks.BlankThinking == nil {
-		return true
-	}
-	return migrationHooks.BlankThinking()
-}
-
-func runThinkingFromContentMigration() bool {
-	if migrationHooks.ThinkingFromContent == nil {
-		return true
-	}
-	return migrationHooks.ThinkingFromContent()
-}
-
-func runChatPreviewsMigration() bool {
-	if migrationHooks.ChatPreviews == nil {
-		return true
-	}
-	return migrationHooks.ChatPreviews()
 }
 
 func saveMetadata(messageID int64, meta *ai.Metadata) error {
@@ -187,22 +127,19 @@ const (
 	migTaskExecMessageID    = "2026-11-29_backfill_task_execution_message_id"
 	migChatPreviews         = "2026-12-02_backfill_chat_message_previews"
 	migDropChatSummaries    = "2026-12-02_drop_chat_summaries"
+	migForgeEventKeys       = "2026-12-19_forge_event_kind_scoped_keys"
+	migLegacyFilesColumn    = "2026-12-19_normalize_legacy_files_column"
+	migLiveNoteArtifactSt   = "2026-12-19_backfill_live_notes_artifacts"
+	migCardSettlements      = "2026-12-20_card_settlements"
+	// 名字里的日期是「这一版逻辑」的日期，不是功能上线的日期：上一版
+	// （2026-12-20_interactive_tool_cards）只看块里的 input，对已被
+	// migToolCallsFromContent 瘦身的老库整批放弃，而记账是「跑过一次就不再
+	// 跑」。换名让那些库重跑一遍；本迁移幂等（扫的是块里的工具名，转完就没
+	// 了），重跑安全。
+	migInteractiveToolCards = "2026-12-21_interactive_tool_cards"
+	// 把 agents 的 AI 事实搬到 harnesses 行，专家改用 harness_id。
+	migHarnessSplit = "2026-12-21_harness_split"
 )
-
-// dataMigrationNames 是上表的名字集合，供测试遍历。
-var dataMigrationNames = []string{
-	migMetadataFromContent,
-	migToolCallsFromContent,
-	migThinkingFromContent,
-	migEffortPickFlag,
-	migUsageLedgerHeal,
-	migLedgerWallClock,
-	migGroupMemberDisabled,
-	migBlankThinking,
-	migTaskExecMessageID,
-	migChatPreviews,
-	migDropChatSummaries,
-}
 
 func ensureSchemaMigrationsTable() error {
 	_, err := store.WriteExec(schemaMigrationsDDL)
@@ -235,15 +172,20 @@ func markMigrationApplied(name string) {
 // runOnce 只在 name 未记账时执行 fn。fn 返回 true 表示「本轮已完成」——包括
 // 「没有需要转换的行」和「扫描循环正常跑完但留下了按设计无法转换的行」两种
 // 情况。返回 false 表示硬失败（查询/事务错误），此时不记账，下次启动重试。
-func runOnce(name string, fn func() bool) {
+// runOnce 跑一条按名字记账的迁移，返回「这条已经完成」。
+//
+// 已经记过账的算完成；fn 返回 true 才记账；返回 false 表示没跑完（不记账，
+// 下次启动重试）。调用方据此决定能不能继续做破坏性的收尾动作。
+func runOnce(name string, fn func() bool) bool {
 	if isMigrationApplied(name) {
-		return
+		return true
 	}
 	if fn() {
 		markMigrationApplied(name)
-		return
+		return true
 	}
 	slog.Warn("migration did not complete; will retry on next start", "name", name)
+	return false
 }
 
 // ResetSchemaMigrationsForTest 清空台账，让测试能重新走迁移路径。
@@ -422,12 +364,21 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			// Existing rows can only be attributed when the agents bound to them
 			// agree on one backend; otherwise they stay unassigned and the user
 			// picks the owner the next time the account is saved.
+			//
+			// The vendor comes from the agent's HARNESS row now (the split moved
+			// agents.backend there). This backfill runs before MigrateHarnessSplit
+			// on an upgrading database, so the join falls back to the legacy
+			// agents.backend column when harnesses is still empty.
 			var agentsExists int
 			_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='agents'").Scan(&agentsExists)
 			if agentsExists > 0 {
+				vendorExpr := "a.backend"
+				if tableHasColumn("agents", "harness_id") && !tableHasColumn("agents", "backend") {
+					vendorExpr = "(SELECT h.vendor FROM harnesses h WHERE h.id = a.harness_id)"
+				}
 				if _, err := store.WriteExec(`UPDATE providers SET backend = COALESCE((
-					SELECT MIN(a.backend) FROM agents a WHERE a.provider_id = providers.id
-					HAVING COUNT(DISTINCT a.backend) = 1
+					SELECT MIN(` + vendorExpr + `) FROM agents a WHERE a.provider_id = providers.id
+					HAVING COUNT(DISTINCT ` + vendorExpr + `) = 1
 				), '') WHERE protocol = 'private'`); err != nil {
 					return fmt.Errorf("failed to backfill providers.backend: %w", err)
 				}
@@ -653,6 +604,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		for _, col := range []struct{ name, ddl string }{
 			{"session_id", "ALTER TABLE task_executions ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"},
 			{"status", "ALTER TABLE task_executions ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'"},
+			{"workflow_run_id", "ALTER TABLE task_executions ADD COLUMN workflow_run_id TEXT NOT NULL DEFAULT ''"},
 		} {
 			var hasCol int
 			_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('task_executions') WHERE name=?", col.name).Scan(&hasCol)
@@ -803,6 +755,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			script_timeout INTEGER NOT NULL DEFAULT 0,
 			session_id TEXT DEFAULT '',
 			target_session_id TEXT NOT NULL DEFAULT '',
+			-- workflow tasks: target_kind='workflow' runs a workflow instead of
+			-- a prompt; workflow_id is required in that case.
+			target_kind TEXT NOT NULL DEFAULT 'prompt',
+			workflow_id TEXT NOT NULL DEFAULT '',
 			status TEXT DEFAULT 'active',
 			repeat_mode TEXT DEFAULT 'unlimited',
 			max_runs INTEGER DEFAULT 0,
@@ -827,6 +783,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			script_stderr TEXT NOT NULL DEFAULT '',
 			script_duration_ms INTEGER NOT NULL DEFAULT 0,
 			restart_interrupted INTEGER NOT NULL DEFAULT 0,
+			-- links a task execution to the workflow run it started (empty for
+			-- prompt tasks). The workflow engine settles the row and sends the
+			-- notification, because the trigger returns before the run ends.
+			workflow_run_id TEXT NOT NULL DEFAULT '',
 			-- message_id pins this run to the assistant reply it produced. Without
 			-- it, every run in the same conversation resolves to the LATEST
 			-- assistant message, so an in-chat task's whole history shows the
@@ -1013,6 +973,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			name TEXT NOT NULL DEFAULT '',
 			protocol TEXT NOT NULL DEFAULT 'http',
 			direction TEXT NOT NULL DEFAULT 'forward',
+			target_kind TEXT NOT NULL DEFAULT 'local',
+			device_id TEXT NOT NULL DEFAULT '',
+			serial_spec TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 
@@ -1127,22 +1090,31 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 		CREATE INDEX IF NOT EXISTS idx_pending_created ON pending_events(created_at);
 
-		-- Card decisions: the latest action a user took on one card. The next
-		-- model request carries every undelivered decision as a status notice,
-		-- then marks it delivered.
-		CREATE TABLE IF NOT EXISTS card_decisions (
+		-- Card settlements: the outcome of a user's interaction with a card.
+		--   kind='answer'  — the structured answer to an answerable card
+		--                   (ask / confirm). First write wins; answers holds the
+		--                   JSON batch; state is settled / expired / cancelled.
+		--   kind='action'  — the latest action on a content card (dismiss /
+		--                   complete / reopen). verb is the action verb; later
+		--                   actions replace the row.
+		-- The next model request carries every undelivered row as a status
+		-- notice, then marks it delivered.
+		CREATE TABLE IF NOT EXISTS card_settlements (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,
 			card_id TEXT NOT NULL,
-			action TEXT NOT NULL,
+			tag TEXT NOT NULL DEFAULT '',
+			kind TEXT NOT NULL,
+			state TEXT NOT NULL DEFAULT 'settled',
+			verb TEXT NOT NULL DEFAULT '',
+			answers TEXT NOT NULL DEFAULT '',
 			title TEXT NOT NULL DEFAULT '',
-			phase TEXT NOT NULL,
 			data TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			notified_at DATETIME
 		);
-		CREATE UNIQUE INDEX IF NOT EXISTS idx_card_decision_card ON card_decisions(session_id, card_id);
-		CREATE INDEX IF NOT EXISTS idx_card_decision_pending ON card_decisions(session_id, notified_at);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_card_settlement_card ON card_settlements(session_id, card_id);
+		CREATE INDEX IF NOT EXISTS idx_card_settlement_pending ON card_settlements(session_id, notified_at);
 
 		-- DingTalk subscriber management (added 2026-07)
 		CREATE TABLE IF NOT EXISTS dingtalk_subscribers (
@@ -1261,6 +1233,19 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create tables: %w", err)
 	}
 
+	// Unified connection manager: one global device/bridge identity table
+	// (connection_devices). Old databases convert device_services rows into
+	// bridge mappings on forwarded_ports, rewrite ssh_connections.via_service_id
+	// to via_mapping_local_port, rebuild connection_devices without network_id,
+	// and drop the retired network/service/audit tables. MUST run before the DDL
+	// below: its CREATE UNIQUE INDEX names local_id, which an old table lacks.
+	if err := migrateConnectionManagerSchema(); err != nil {
+		return err
+	}
+	if _, err := store.WriteExec(dbschema.DeviceNetworkDDL); err != nil {
+		return fmt.Errorf("failed to create connection device tables: %w", err)
+	}
+
 	// Forge repo bindings (GitHub / GitLab). Defined in project_forges.go as a
 	// constant so tests share one source of truth for the schema.
 	if _, err := store.WriteExec(dbschema.ProjectForgesDDL); err != nil {
@@ -1339,11 +1324,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	).Scan(&hadStartedAt)
 
 	for col, stmt := range map[string]string{
-		"file_path": "ALTER TABLE live_notes ADD COLUMN file_path TEXT NOT NULL DEFAULT ''",
-		"revised":   "ALTER TABLE live_notes ADD COLUMN revised TEXT NOT NULL DEFAULT ''",
-		// Matches the DDL default: an untouched share has never been proofread.
-		"revise_status": "ALTER TABLE live_notes ADD COLUMN revise_status TEXT NOT NULL DEFAULT 'idle'",
-		"revise_error":  "ALTER TABLE live_notes ADD COLUMN revise_error TEXT NOT NULL DEFAULT ''",
+		"revised": "ALTER TABLE live_notes ADD COLUMN revised TEXT NOT NULL DEFAULT ''",
 		// The meeting-record columns. INTEGER, not TEXT: these are epoch
 		// milliseconds and SQLite would happily store "0" as text, which then
 		// breaks every comparison against a bound integer.
@@ -1417,43 +1398,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create live_notes indexes: %w", err)
 	}
 
-	// Backfill the artifact state table from the legacy status columns.
-	//
-	// INSERT OR IGNORE, not an upsert: once a row exists the new writers are
-	// authoritative, and re-running this on every startup must not resurrect a
-	// status the new code has since advanced. `generating` becomes
-	// failed/interrupted because the process that owned that job is gone by the
-	// time this migration runs.
-	if _, err := store.WriteExec(`
-		INSERT OR IGNORE INTO live_notes_artifacts
-		  (token, kind, job_status, error_code, error, content_at, job_at, started_at)
-		SELECT token, 'minutes',
-		       CASE status WHEN 'generating' THEN 'failed' WHEN 'failed' THEN 'failed' ELSE 'idle' END,
-		       CASE status WHEN 'generating' THEN 'interrupted' WHEN 'failed' THEN 'unknown' ELSE '' END,
-		       CASE status WHEN 'generating' THEN 'interrupted: no progress for 10 minutes' ELSE error END,
-		       CASE WHEN minutes <> '' OR file_path <> ''
-		            THEN CAST(strftime('%s', updated_at) AS INTEGER) * 1000 ELSE 0 END,
-		       CAST(strftime('%s', updated_at) AS INTEGER) * 1000,
-		       0
-		  FROM live_notes
-		 WHERE status <> 'idle' OR minutes <> ''`); err != nil {
-		return fmt.Errorf("failed to backfill live_notes_artifacts (minutes): %w", err)
-	}
-	if _, err := store.WriteExec(`
-		INSERT OR IGNORE INTO live_notes_artifacts
-		  (token, kind, job_status, error_code, error, content_at, job_at, started_at)
-		SELECT token, 'revised',
-		       CASE revise_status WHEN 'generating' THEN 'failed' WHEN 'failed' THEN 'failed' ELSE 'idle' END,
-		       CASE revise_status WHEN 'generating' THEN 'interrupted' WHEN 'failed' THEN 'unknown' ELSE '' END,
-		       CASE revise_status WHEN 'generating' THEN 'interrupted: no progress for 10 minutes' ELSE revise_error END,
-		       CASE WHEN revised <> ''
-		            THEN CAST(strftime('%s', updated_at) AS INTEGER) * 1000 ELSE 0 END,
-		       CAST(strftime('%s', updated_at) AS INTEGER) * 1000,
-		       0
-		  FROM live_notes
-		 WHERE revise_status <> 'idle' OR revised <> ''`); err != nil {
-		return fmt.Errorf("failed to backfill live_notes_artifacts (revised): %w", err)
-	}
+	// 会议产物表的旧状态回填：登记在 data_migrations.go（MigrateLiveNotesArtifactStates）。
 
 	// Migrate: session shares no longer freeze a JSON snapshot. The DDL above is
 	// a no-op on an existing database, so the probe has to run AFTER it — the
@@ -1469,7 +1414,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			"SELECT COUNT(*) FROM pragma_table_info('session_shares') WHERE name='payload'",
 		).Scan(&hasPayload)
 		if hasPayload > 0 {
-			if err := runSessionSharesMigration(); err != nil {
+			if err := migrateSessionSharesToIDOnly(); err != nil {
 				return fmt.Errorf("failed to migrate session_shares to id-only: %w", err)
 			}
 		}
@@ -1504,9 +1449,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// notifications.subject_id: the ONE subject identity column. The per-kind
 	// columns this replaced (session_id / task_id / forge_item_key /
 	// meeting_token / mail_message_id) are migrated into it and dropped here;
-	// see notification_subjects.go. The CREATE TABLE above is a no-op on an
+	// see notification_subjects_migrate.go. The CREATE TABLE above is a no-op on an
 	// existing database, which is why the column addition lives in the helper.
-	if err := runNotificationSubjectsMigration(); err != nil {
+	if err := MigrateNotificationSubjects(); err != nil {
 		return err
 	}
 	// Model providers (endpoint + credential shared by agents). Defined in
@@ -1563,6 +1508,28 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		if _, err := store.WriteExec(ddl); err != nil {
 			return fmt.Errorf("failed to create forge sync tables: %w", err)
 		}
+	}
+	// Workflow definitions, runs and per-node execution records. The graph is
+	// one JSON column (see docs/plans/2026-12-09-workflow-design.md §7).
+	for _, ddl := range []string{dbschema.WorkflowsDDL, dbschema.WorkflowRunsDDL, dbschema.WorkflowRunNodesDDL} {
+		if _, err := store.WriteExec(ddl); err != nil {
+			return fmt.Errorf("failed to create workflow tables: %w", err)
+		}
+	}
+	// workflows.source_app / source_key：应用自带的工作流的归属（老库没有这两列）。
+	// 在 DDL 之后逐列补，顺序与上面 forge_sync_state 的理由相同：新库的 CREATE
+	// TABLE 已经声明了，老库的 IF NOT EXISTS 是空操作、只能靠 pragma 判断。
+	for _, col := range []string{"source_app", "source_key"} {
+		var exists int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('workflows') WHERE name=?", col).Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec("ALTER TABLE workflows ADD COLUMN " + col + " TEXT NOT NULL DEFAULT ''"); err != nil {
+				return fmt.Errorf("failed to add workflows.%s column: %w", col, err)
+			}
+		}
+	}
+	if _, err := store.WriteExec("CREATE INDEX IF NOT EXISTS idx_workflows_source ON workflows(source_app)"); err != nil {
+		return fmt.Errorf("failed to create workflows source index: %w", err)
 	}
 	// forge_sync_state split the single `watermark` column into one cursor per
 	// item type. The split is what stops the PR half of a sync (which cannot be
@@ -1697,9 +1664,37 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to create agent tables: %w", err)
 	}
 
+	// Create the harnesses table (one row per AI harness instance). Its DDL is
+	// the source of truth for the capability columns agents no longer carry.
+	if _, err := store.WriteExec(dbschema.HarnessesDDL); err != nil {
+		return fmt.Errorf("failed to create harnesses table: %w", err)
+	}
+
 	// Create the credential vault table.
 	if _, err := store.WriteExec(dbschema.SecretsDDL); err != nil {
 		return fmt.Errorf("failed to create secrets table: %w", err)
+	}
+
+	// Saved SSH connections for the terminal's SSH tabs (installation-wide, no
+	// project scope). Credentials live in the secretstore vault, not here.
+	if _, err := store.WriteExec(dbschema.SSHConnectionsDDL); err != nil {
+		return fmt.Errorf("failed to create ssh_connections table: %w", err)
+	}
+	// P3: a saved connection may go THROUGH a bridge (via = device id,
+	// via_mapping_local_port = the port mapping that reaches the target; 0
+	// = direct dial). via_service_id (the retired device service reference) is
+	// converted by migrateConnectionManagerSchema above before this point.
+	for _, col := range []struct{ name, ddl string }{
+		{"via", "ALTER TABLE ssh_connections ADD COLUMN via TEXT NOT NULL DEFAULT ''"},
+		{"via_mapping_local_port", "ALTER TABLE ssh_connections ADD COLUMN via_mapping_local_port INTEGER NOT NULL DEFAULT 0"},
+	} {
+		var exists int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('ssh_connections') WHERE name=?", col.name).Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec(col.ddl); err != nil {
+				return fmt.Errorf("failed to add ssh_connections.%s column: %w", col.name, err)
+			}
+		}
 	}
 
 	// Schema migrations: add columns that may not exist in older databases.
@@ -1728,6 +1723,8 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// In-chat mode: the existing conversation the task posts into. Empty is
 		// the classic standalone behavior, so old rows need no backfill.
 		{"target_session_id", "ALTER TABLE scheduled_tasks ADD COLUMN target_session_id TEXT NOT NULL DEFAULT ''"},
+		{"target_kind", "ALTER TABLE scheduled_tasks ADD COLUMN target_kind TEXT NOT NULL DEFAULT 'prompt'"},
+		{"workflow_id", "ALTER TABLE scheduled_tasks ADD COLUMN workflow_id TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('scheduled_tasks') WHERE name=?", col.name).Scan(&exists)
@@ -1971,9 +1968,8 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// directory — an unrelated transcript, silently.
 	//
 	// Empty means "never taken over". It stays set after the new agent captures
-	// its own session id, so the same flag that drives the turn branch also
-	// drives the "已接管" badge; the ext id alone decides whether the rebuild is
-	// still pending.
+	// its own session id; the ext id alone decides whether the rebuild is still
+	// pending.
 	var hasAgentTakeoverFrom int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='agent_takeover_from'").Scan(&hasAgentTakeoverFrom)
 	if hasAgentTakeoverFrom == 0 {
@@ -2283,6 +2279,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		return fmt.Errorf("failed to rebuild chat_history role CHECK: %w", err)
 	}
 
+	// device_connection_events (the old connections audit table) is retired and
+	// dropped by migrateConnectionManagerSchema; no migration path reads it.
+
 	// Clean up orphaned streaming messages from previous crashes/restarts.
 	// Any message with streaming=1 at startup can never be finalized since
 	// its stream no longer exists. Mark them as cancelled so the UI shows
@@ -2364,56 +2363,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: add the ACP command column to the agents table.
-	var hasACPCommand int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_command'").Scan(&hasACPCommand)
-	if hasACPCommand == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_command TEXT NOT NULL DEFAULT ''"); err != nil {
-			return fmt.Errorf("failed to add acp_command column: %w", err)
-		}
-	}
-
-	// Migrate: add ACP capability columns to agents table for persistent storage
-	// of agent-level mode/thinking/commands/config state.
-	var hasACPMods int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_available_modes'").Scan(&hasACPMods)
-	if hasACPMods == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_modes TEXT NOT NULL DEFAULT '[]'"); err != nil {
-			return fmt.Errorf("failed to add acp_available_modes column: %w", err)
-		}
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_commands TEXT NOT NULL DEFAULT '[]'"); err != nil {
-			return fmt.Errorf("failed to add acp_available_commands column: %w", err)
-		}
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_config_options TEXT NOT NULL DEFAULT ''"); err != nil {
-			return fmt.Errorf("failed to add acp_config_options column: %w", err)
-		}
-	}
-
-	// Migrate: per-model thinking-effort levels (issue #637). Some agents
-	// (OpenCode) advertise a different level set for each model, so a single
-	// agent-level list cannot answer for a session — it only remembers whichever
-	// model reported last. Keyed by model id, the same model looks identical in
-	// every session and entry point. No data migration is possible: the retired
-	// agent-level column did not record which model its list came from.
-	var hasEffortByModelLevels int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_thinking_efforts_by_model'").Scan(&hasEffortByModelLevels)
-	if hasEffortByModelLevels == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}'"); err != nil {
-			return fmt.Errorf("failed to add acp_thinking_efforts_by_model column to agents: %w", err)
-		}
-	}
-
-	// Migrate: per-model generic config option lists (issue #746). The column is
-	// in dbschema.AgentDDL for fresh installs; existing data dirs need the ALTER, without
-	// which both the registry's UPDATE and its SELECT fail on every agent.
-	var hasExtraConfigOptions int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_extra_config_options'").Scan(&hasExtraConfigOptions)
-	if hasExtraConfigOptions == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_extra_config_options TEXT NOT NULL DEFAULT '{}'"); err != nil {
-			return fmt.Errorf("failed to add acp_extra_config_options column to agents: %w", err)
-		}
-	}
-
 	// Migrate: per-model agent-config-option picks (issue #746). Keyed by model
 	// because the option LIST is model-scoped, so a pick made under one model
 	// must not leak to another.
@@ -2422,41 +2371,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if hasPreferredConfigOptions == 0 {
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN preferred_config_options TEXT NOT NULL DEFAULT '{}'"); err != nil {
 			return fmt.Errorf("failed to add preferred_config_options column to agents: %w", err)
-		}
-	}
-
-	// Migrate: add the ACP-reported model list column. Without it the ACP model
-	// list lives only in memory, so an agent's selectable models change across a
-	// restart (CLI list before the first ACP session, ACP list after) until a new
-	// session repopulates the registry.
-	var hasACPModels int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_available_models'").Scan(&hasACPModels)
-	if hasACPModels == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_models TEXT NOT NULL DEFAULT '[]'"); err != nil {
-			return fmt.Errorf("failed to add acp_available_models column: %w", err)
-		}
-	}
-
-	// Migrate: whether the runtime has ever answered a capability probe. This is
-	// the persisted "already set up?" answer, replacing an in-memory map that
-	// reset on every restart and re-locked agents that had already answered.
-	var hasACPInitialized int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_initialized'").Scan(&hasACPInitialized)
-	if hasACPInitialized == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_initialized INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return fmt.Errorf("failed to add acp_initialized column: %w", err)
-		}
-	}
-
-	// Migrate: add ACP LoadSession/ListSessions capability columns to agents table.
-	var hasLoadSessionCol int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_load_session'").Scan(&hasLoadSessionCol)
-	if hasLoadSessionCol == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_load_session BOOLEAN NOT NULL DEFAULT false"); err != nil {
-			return fmt.Errorf("failed to add acp_load_session column: %w", err)
-		}
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_list_sessions BOOLEAN NOT NULL DEFAULT false"); err != nil {
-			return fmt.Errorf("failed to add acp_list_sessions column: %w", err)
 		}
 	}
 
@@ -2579,64 +2493,17 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: persist the agent's advertised MCP transports alongside the other
-	// capability columns. Without these, http/sse would be re-learned from
-	// scratch on every restart and the first session after a restart would send
-	// only stdio (capability unknown) even though the agent supports more.
-	for _, col := range []string{"acp_mcp_http", "acp_mcp_sse"} {
-		var has int
-		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col).Scan(&has)
-		if has == 0 {
-			if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN " + col + " BOOLEAN NOT NULL DEFAULT false"); err != nil {
-				return fmt.Errorf("failed to add %s column to agents: %w", col, err)
-			}
-		}
-	}
-
-	// Migrate: persist the probe result for session/delete (issue #707). Some
-	// agents (CodeBuddy) implement it without advertising the capability, so the
-	// Initialize advertisement cannot answer it; the probed flag records what one
-	// real request taught us and is what the permanent-delete path gates on.
-	// "probed" is stored separately so a probe that could not reach the agent
-	// never masquerades as "the method is unavailable".
-	for _, col := range []string{"acp_delete_session_probed", "acp_delete_session_confirmed"} {
-		var has int
-		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col).Scan(&has)
-		if has == 0 {
-			if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN " + col + " BOOLEAN NOT NULL DEFAULT false"); err != nil {
-				return fmt.Errorf("failed to add %s column to agents: %w", col, err)
-			}
-		}
-	}
-
-	// Migrate: persist the probe result for session/fork. sessionCapabilities.fork
-	// is an UNSTABLE field that agents omit while implementing the method (and
-	// sometimes advertise without implementing it), so the advertisement alone
-	// cannot answer it. The answer is cached per AGENT, so it must survive a
-	// restart — otherwise every launch re-probes and the cost-aware callers see
-	// "unknown" until the first session runs.
-	for _, col := range []string{"acp_fork_session_probed", "acp_fork_session_confirmed"} {
-		var has int
-		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name=?", col).Scan(&has)
-		if has == 0 {
-			if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN " + col + " BOOLEAN NOT NULL DEFAULT false"); err != nil {
-				return fmt.Errorf("failed to add %s column to agents: %w", col, err)
-			}
-		}
-	}
-
 	// Migrate: per-agent MCP policy. Stores only WHICH global servers the agent
 	// may use ({"mode":"all"|"none"|"selected","names":[...]}); the server
 	// definitions live in config.yaml so API keys stay in one place.
 	//
-	// Default is "all": the global list is empty on a fresh install, so "all"
-	// is a no-op until the user adds a server, and then every agent picks it up
-	// without the user ticking each one. An empty mode would be read as "none"
-	// and silently strip MCP, which is why the default spells out the mode.
+	// Default is the empty checklist: an empty row follows the default table
+	// (built-in, app-provided and user-configured servers on), so a fresh
+	// install picks up every server the user adds without ticking each agent.
 	var hasAgentMCPServers int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='mcp_servers'").Scan(&hasAgentMCPServers)
 	if hasAgentMCPServers == 0 {
-		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}'`); err != nil {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN mcp_servers TEXT NOT NULL DEFAULT '{}'`); err != nil {
 			return fmt.Errorf("failed to add mcp_servers column to agents: %w", err)
 		}
 	}
@@ -2697,6 +2564,19 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: per-agent knowledge-base checklist (collection ids). Default is
+	// an empty checklist, which by the default table reads as "every collection
+	// on" — the same direction as MCP: a row written before the column existed
+	// keeps behaving as it did (it could reach every collection), and a new
+	// collection is automatically reachable without touching any agent row.
+	var hasAgentKBCollections int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='kb_collections'").Scan(&hasAgentKBCollections)
+	if hasAgentKBCollections == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN kb_collections TEXT NOT NULL DEFAULT '{"picked":[],"unpicked":[]}'`); err != nil {
+			return fmt.Errorf("failed to add kb_collections column to agents: %w", err)
+		}
+	}
+
 	// Migrate: agents materialized from an installed app's manifest. The pair
 	// is the ownership key used by app upgrade/uninstall, so it must survive a
 	// backend switch (the id does too, but the pair is what the sync looks up).
@@ -2726,6 +2606,22 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// a value scopes the item to that project only.
 	if err := migrateQuickProjectScope(); err != nil {
 		return err
+	}
+
+	// Migrate: agents reference an AI harness instance (harnesses.id) instead of
+	// carrying the vendor name plus every capability column themselves. The
+	// column is in dbschema.AgentDDL for fresh installs; an existing data dir
+	// gets it here, and MigrateHarnessSplit fills it from the old backend column
+	// and moves the capability columns to harnesses.
+	var hasAgentHarnessID int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='harness_id'").Scan(&hasAgentHarnessID)
+	if hasAgentHarnessID == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN harness_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("failed to add harness_id column to agents: %w", err)
+		}
+	}
+	if _, err := store.WriteExec(dbschema.AgentHarnessIndexDDL); err != nil {
+		return fmt.Errorf("failed to create agents harness index: %w", err)
 	}
 
 	// Migrate: drop source column from agents — no longer used for agent origin tracking.
@@ -2810,76 +2706,32 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: extract metadata from chat_history.content into chat_metadata table.
-	// This is a one-time migration for existing data; new messages are saved
-	// to chat_metadata automatically via saveMetadata().
-	runOnce(migMetadataFromContent, MigrateMetadataFromContent)
-
-	// Migrate: extract tool_use input/output from chat_history.content into
-	// chat_tool_calls table and rewrite content to slim format (no input/output).
-	runOnce(migToolCallsFromContent, MigrateToolCallsFromContent)
-
-	// Migrate: rebuild chat_thinking with a seq column for incremental streaming
-	// persistence (existing single rows become seq=0). Must run BEFORE
-	// MigrateThinkingFromContent, whose inserts must match the new constraint.
+	// 结构重建类步骤（每次启动探针自查，不记账）：给 chat_thinking 补 seq 列。
+	// 必须在数据迁移里「抽思考文本」那条之前跑完，它的插入要满足新约束。
 	if err := migrateChatThinkingSeq(); err != nil {
 		return fmt.Errorf("failed to migrate chat_thinking schema: %w", err)
 	}
 
-	// Migrate: extract thinking text from chat_history.content into chat_thinking
-	// and rewrite content to slim format (think_id instead of text).
-	runOnce(migThinkingFromContent, runThinkingFromContentMigration)
-
-	// Migrate: mark already-persisted effort values as user picks. Before the
-	// per-model memory (issue #552) the same context_state slot received both
-	// explicit picks and the agent's own reported default; without this, every
-	// pre-upgrade session would be treated as "no choice" and revert to the
-	// agent's low default.
-	runOnce(migEffortPickFlag, MigrateLegacyThinkingEffortPicks)
-
-	// Migrate: heal already-written usage-ledger rows (cumulative cost, missing
-	// total_tokens, empty model, Claude/Codex cache split, group-speaker
-	// attribution, re-stamped created_at). Runs after every other migration so
-	// rows it backfills (e.g. from chat_history.content) are healed too.
-	runOnce(migUsageLedgerHeal, MigrateUsageLedger)
-
-	// Migrate: backfill the AI runtime column of already-written ledger rows
-	// (exact value from the message's embedded metadata, else derived from the
-	// message's own start/finish stamps). Runs after the healing migration so it
-	// sees the repaired created_at values — a re-stamped row would otherwise
-	// derive a runtime of hours.
-	runOnce(migLedgerWallClock, MigrateLedgerWallClock)
-
-	// Migrate: archived group MEMBER rows (the old "removed from the group"
-	// representation) become disabled rows. Runs last so it sees rows created by any
-	// earlier migration.
-	runOnce(migGroupMemberDisabled, MigrateGroupMemberDisabled)
-
-	// Migrate: drop thinking blocks whose whole content is whitespace, together
-	// with their chat_thinking rows. Models emit lone space tokens between
-	// reasoning runs; a space that landed right after a tool call used to open a
-	// block of its own, rendering as an expandable 「深度思考」chip with nothing
-	// inside. The writer is fixed, but finalized messages are never re-saved, so
-	// the existing ones must be cleaned here.
-	runOnce(migBlankThinking, runBlankThinkingMigration)
-
-	// Migrate: pin already-written task executions to the reply they produced.
-	// The history query used to fall back to "the session's newest assistant
-	// message" for unpinned rows; that guess is gone, so every row that can be
-	// resolved without guessing must be resolved here or its history entry shows
-	// nothing. Runs last: it reads the final shape of chat_history.
-	runOnce(migTaskExecMessageID, MigrateTaskExecutionMessageIDs)
-
-	// Migrate: fill chat_history.preview for assistant rows written before the
-	// column existed, so the conversation index can read the stored line
-	// instead of parsing every message body on every open.
-	runOnce(migChatPreviews, runChatPreviewsMigration)
-
-	// Migrate: drop the reading-summary table. The feature was removed: the UI
-	// always renders full text and read-aloud condenses from the message blocks
-	// with its own cache (tts_summaries). Rows are derived data, so dropping the
-	// table loses nothing that cannot be recomputed.
-	runOnce(migDropChatSummaries, dropChatSummariesTable)
+	// 全部按名字记账的数据转换迁移：名单与先后顺序统一写在 data_migrations.go。
+	// 返回值是没跑完的那几条（runOnce 已经记了日志、没记账，下次启动重试）。
+	//
+	// 两种处理：
+	//   - **harness 拆分**没跑完 → 拒绝启动。它是唯一一条「半迁移的库不能跑」的
+	//     迁移：agents.harness_id 是空的（每个专家的 Backend 变空，会话全挂），
+	//     而 agents.backend 仍是 NOT NULL 无默认值、新代码又不再写它，建/复制
+	//     专家直接失败。报错退出让人看见原因，修好后重启会重跑这条迁移。
+	//   - 其它迁移没跑完 → 跳过 dropRetiredColumns（列被删掉而数据还没搬走就是
+	//     不可恢复的丢失），本次启动照常。dropRetiredColumns 是探针自愈的，下次
+	//     启动会补上。
+	failed := runDataMigrations()
+	if harnessSplitFailed(failed) {
+		return fmt.Errorf("harness split migration did not complete; refusing to start so no data is lost")
+	}
+	if len(failed) > 0 {
+		slog.Warn("data migrations did not complete; skipping retired-column drop so no data is lost",
+			"failed", strings.Join(failed, ", "))
+		return nil
+	}
 
 	// Migrate: drop columns nothing reads or writes any more. Runs last: every
 	// earlier migration (and the title_source backfill) may still touch them.
@@ -2888,6 +2740,17 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	}
 
 	return nil
+}
+
+// harnessSplitFailed reports whether the harness split migration is among the
+// ones that did not complete this boot.
+func harnessSplitFailed(failed []string) bool {
+	for _, n := range failed {
+		if n == migHarnessSplit {
+			return true
+		}
+	}
+	return false
 }
 
 // retiredColumn is one column that no longer exists in the current DDL.
@@ -2932,10 +2795,53 @@ var retiredColumns = []retiredColumn{
 	// live_notes: the recorder writes dir_name; dir_path only ever appeared on
 	// old test rows and went stale as soon as a project was renamed.
 	{"live_notes", "dir_path"},
+	// live_notes: the pre-artifact job state. Every one of these is superseded
+	// by live_notes_artifacts (job_status / error / content_at); file_path was
+	// only where the minutes had been written, which the payload derives from
+	// the meeting folder instead. Their values are carried into the artifact
+	// table by MigrateLiveNotesArtifactStates before this pass drops them.
+	{"live_notes", "status"},
+	{"live_notes", "error"},
+	{"live_notes", "file_path"},
+	{"live_notes", "revise_status"},
+	{"live_notes", "revise_error"},
 	// voiceprint_settings: the global on/off switch is gone. Diarization is
 	// gated by the meeting's own toggle, so a second global switch had no
 	// reader left.
 	{"voiceprint_settings", "enabled"},
+	// agents: AI-side facts that moved to harnesses (MigrateHarnessSplit copies
+	// them there first; this pass drops them from the agents row, which keeps
+	// only persona and preferences). `backend` is the vendor slug whose values
+	// became harness ids; `acp_command` and the capability columns are the
+	// harness's own snapshot now.
+	{"agents", "backend"},
+	{"agents", "acp_command"},
+	{"agents", "models"},
+	{"agents", "models_auto_detected"},
+	{"agents", "thinking_effort_levels"},
+	{"agents", "acp_available_modes"},
+	{"agents", "acp_thinking_efforts_by_model"},
+	{"agents", "acp_available_commands"},
+	{"agents", "acp_available_models"},
+	{"agents", "acp_initialized"},
+	{"agents", "acp_config_options"},
+	{"agents", "acp_extra_config_options"},
+	{"agents", "acp_mcp_http"},
+	{"agents", "acp_mcp_sse"},
+	{"agents", "acp_load_session"},
+	{"agents", "acp_list_sessions"},
+	{"agents", "acp_delete_session_probed"},
+	{"agents", "acp_delete_session_confirmed"},
+	{"agents", "acp_fork_session_probed"},
+	{"agents", "acp_fork_session_confirmed"},
+	// harnesses.specialty: the vendor preset's short description was copied
+	// onto the harness row at split time but described the expert's persona,
+	// not the runnable AI. It is no longer read or written anywhere.
+	{"harnesses", "specialty"},
+	// harnesses.sort_order: the harness list is no longer drag-reorderable
+	// (the default agent created for each harness removes the need to keep
+	// favorites on top). Nothing reads or writes the column any more.
+	{"harnesses", "sort_order"},
 }
 
 func dropRetiredColumns() error {
@@ -2949,6 +2855,15 @@ func dropRetiredColumns() error {
 			  WHERE title_renamed = 1 AND title_source <> 'custom'`,
 		); err != nil {
 			return fmt.Errorf("failed to carry title_renamed into title_source: %w", err)
+		}
+	}
+	// Agents lost their `backend` column to the harness split: the old index
+	// references a column that is about to be dropped, and SQLite refuses to
+	// drop a column an index still names. The replacement index is created by
+	// the harness_id column migration above.
+	if tableHasColumn("agents", "backend") {
+		if _, err := store.WriteExec("DROP INDEX IF EXISTS idx_agents_backend"); err != nil {
+			return fmt.Errorf("failed to drop idx_agents_backend: %w", err)
 		}
 	}
 	for _, rc := range retiredColumns {
@@ -3974,9 +3889,10 @@ func migrateToolCallsForRow(msgID int64, sessionID, content string) error {
 		return nil
 	}
 
-	// Rewrite content: MarshalJSON on each block produces slim format for tool_use
+	// Rewrite content in the stored (slim) shape: tool_use blocks keep their
+	// identity/status/summary, input and output now live in chat_tool_calls.
 	newContentMap := map[string]any{
-		"blocks": contentMap.Blocks,
+		"blocks": model.SlimBlocks(contentMap.Blocks),
 	}
 	if contentMap.Meta != nil {
 		newContentMap["metadata"] = contentMap.Meta
@@ -4051,6 +3967,575 @@ func ensureMailTranslationBodyHTML() error {
 		"ALTER TABLE mail_translations ADD COLUMN body_html TEXT NOT NULL DEFAULT ''",
 	); err != nil {
 		return fmt.Errorf("failed to add mail_translations.body_html column: %w", err)
+	}
+	return nil
+}
+
+// migrateConnectionManagerSchema converts the retired "network + service"
+// connection-manager tables into the unified port-mapping model
+// (docs/plans/2026-12-22-port-mapping-bridge-unification-design.md §7.2).
+//
+// Shape migration (probe-driven, not recorded in schema_migrations): every step
+// checks sqlite_master / pragma_table_info first, so a fresh database skips it,
+// an upgrade interrupted half-way finishes on the next boot, and a second boot
+// is a no-op.
+//
+// Steps, in order:
+//  1. forwarded_ports gains target_kind / device_id / serial_spec (plus the
+//     older host / local_port / enabled / direction columns the conversion
+//     writes, so an ancient table cannot fail the INSERT).
+//  2. Each device_services row becomes a reverse bridge mapping in
+//     forwarded_ports (protocol ssh/serial; ssh target from the spec JSON with
+//     the host/port columns as fallback; serial spec converted to the current
+//     JSON keys). Identical targets share a local port and are not duplicated.
+//     The old service id → local_port map feeds step 3.
+//  3. ssh_connections.via_service_id is rewritten to via_mapping_local_port
+//     and the column is dropped by rebuilding the table (rows whose service no
+//     longer maps to a port fall back to a direct connection).
+//  4. connection_devices is rebuilt without network_id (and gains local_id
+//     when only that column is missing). The rebuild runs on a pinned
+//     connection with foreign_keys=OFF (same procedure as the chat_history
+//     role CHECK rebuild) so DROP TABLE cannot cascade away child rows.
+//  5. device_services / device_connection_events / device_networks are dropped.
+//
+// Must run BEFORE dbschema.DeviceNetworkDDL: its unique index on local_id
+// would otherwise fail against an old table that has no local_id yet.
+func migrateConnectionManagerSchema() error {
+	if !store.DBReady() {
+		return nil
+	}
+	if err := ensureForwardedPortMappingColumns(); err != nil {
+		return err
+	}
+	servicePorts, err := migrateDeviceServicesToMappings()
+	if err != nil {
+		return err
+	}
+	if err := migrateSSHConnectionsViaMapping(servicePorts); err != nil {
+		return err
+	}
+	if err := migrateConnectionDevicesDropNetwork(); err != nil {
+		return err
+	}
+	for _, tbl := range []string{"device_services", "device_connection_events", "device_networks"} {
+		if _, err := store.WriteExec("DROP TABLE IF EXISTS " + tbl); err != nil {
+			return fmt.Errorf("failed to drop retired table %s: %w", tbl, err)
+		}
+	}
+	return nil
+}
+
+// ensureForwardedPortMappingColumns adds the mapping columns later versions of
+// forwarded_ports need. A fresh database already has them from createTables; an
+// old one gets them by ALTER (the same idempotent probe pattern the other
+// forwarded_ports column migrations use further down InitDB).
+func ensureForwardedPortMappingColumns() error {
+	if !sqliteTableExists("forwarded_ports") {
+		return nil
+	}
+	cols := []struct {
+		name     string
+		ddl      string
+		backfill string
+	}{
+		{"host", "ALTER TABLE forwarded_ports ADD COLUMN host TEXT NOT NULL DEFAULT ''", ""},
+		{"local_port", "ALTER TABLE forwarded_ports ADD COLUMN local_port INTEGER", "UPDATE forwarded_ports SET local_port = port WHERE local_port IS NULL"},
+		{"enabled", "ALTER TABLE forwarded_ports ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1", ""},
+		{"direction", "ALTER TABLE forwarded_ports ADD COLUMN direction TEXT NOT NULL DEFAULT 'forward'", ""},
+		{"target_kind", "ALTER TABLE forwarded_ports ADD COLUMN target_kind TEXT NOT NULL DEFAULT 'local'", ""},
+		{"device_id", "ALTER TABLE forwarded_ports ADD COLUMN device_id TEXT NOT NULL DEFAULT ''", ""},
+		{"serial_spec", "ALTER TABLE forwarded_ports ADD COLUMN serial_spec TEXT NOT NULL DEFAULT ''", ""},
+	}
+	for _, c := range cols {
+		if tableHasColumn("forwarded_ports", c.name) {
+			continue
+		}
+		if _, err := store.WriteExec(c.ddl); err != nil {
+			return fmt.Errorf("failed to add forwarded_ports.%s column: %w", c.name, err)
+		}
+		if c.backfill != "" {
+			if _, err := store.WriteExec(c.backfill); err != nil {
+				return fmt.Errorf("failed to backfill forwarded_ports.%s: %w", c.name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// mappingTargetKey is the identity used to dedupe bridge mappings: one target
+// on one bridge is one mapping row. Mirrors the dedupe rule in
+// docs/plans/2026-12-22-port-mapping-bridge-unification-design.md §7.4.
+type mappingTargetKey struct {
+	targetKind string
+	deviceID   string
+	direction  string
+	protocol   string
+	host       string
+	port       int
+	serialSpec string
+}
+
+// migrateDeviceServicesToMappings turns every device_services row into a
+// reverse bridge mapping on forwarded_ports and returns the old service id →
+// local port map. No-op (empty map) when device_services does not exist, which
+// is the case for a fresh database.
+func migrateDeviceServicesToMappings() (map[string]int, error) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared migration flow
+	servicePorts := map[string]int{}
+	if !sqliteTableExists("device_services") {
+		return servicePorts, nil
+	}
+	svcCols := tableColumnNames("device_services")
+	if !svcCols["id"] || !svcCols["device_id"] || !svcCols["protocol"] {
+		// Not a device_services table this code knows; leave it to the DROP
+		// below rather than guessing at a SELECT that would fail at startup.
+		return servicePorts, nil
+	}
+	colOr := func(name, fallback string) string {
+		if svcCols[name] {
+			return name
+		}
+		return fallback
+	}
+	// Select raw columns only (the inner shape changed once: spec/spec_key were
+	// added later, so either may be absent).
+	query := fmt.Sprintf(
+		`SELECT id, %s, %s, %s, %s, %s, %s, %s FROM device_services ORDER BY id`,
+		colOr("device_id", "''"),
+		colOr("name", "''"),
+		colOr("protocol", "''"),
+		colOr("spec", "''"),
+		colOr("host", "''"),
+		colOr("port", "0"),
+		colOr("enabled", "1"),
+	)
+	rows, err := store.ReadDB().Query(query)
+	if err != nil {
+		return nil, fmt.Errorf("read device_services: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	type legacyService struct {
+		id             string
+		deviceID, name string
+		protocol, spec string
+		host           string
+		port, enabled  int
+	}
+	var services []legacyService
+	for rows.Next() {
+		var s legacyService
+		if err := rows.Scan(&s.id, &s.deviceID, &s.name, &s.protocol, &s.spec, &s.host, &s.port, &s.enabled); err != nil {
+			return nil, fmt.Errorf("scan device_services: %w", err)
+		}
+		services = append(services, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read device_services: %w", err)
+	}
+
+	// Existing mappings: their local ports are taken, and an identical target
+	// reuses its local port instead of inserting a duplicate row (this also
+	// makes a retry after a crash before the DROP idempotent).
+	usedPorts := map[int]bool{}
+	byTarget := map[mappingTargetKey]int{}
+	fpRows, err := store.ReadDB().Query(`SELECT local_port, COALESCE(target_kind, ''), COALESCE(device_id, ''),
+		COALESCE(direction, ''), COALESCE(protocol, ''), COALESCE(host, ''), COALESCE(port, 0), COALESCE(serial_spec, '')
+		FROM forwarded_ports WHERE local_port IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("read forwarded_ports: %w", err)
+	}
+	defer func() { _ = fpRows.Close() }()
+	for fpRows.Next() {
+		var lp int
+		var k mappingTargetKey
+		if err := fpRows.Scan(&lp, &k.targetKind, &k.deviceID, &k.direction, &k.protocol, &k.host, &k.port, &k.serialSpec); err != nil {
+			return nil, fmt.Errorf("scan forwarded_ports: %w", err)
+		}
+		usedPorts[lp] = true
+		if _, ok := byTarget[k]; !ok {
+			byTarget[k] = lp
+		}
+	}
+	if err := fpRows.Err(); err != nil {
+		return nil, fmt.Errorf("read forwarded_ports: %w", err)
+	}
+
+	nextPort := 1024
+	allocate := func() (int, error) {
+		for ; nextPort <= 65535; nextPort++ {
+			if usedPorts[nextPort] {
+				continue
+			}
+			p := nextPort
+			nextPort++
+			usedPorts[p] = true
+			return p, nil
+		}
+		return 0, fmt.Errorf("no free local port left to convert device_services")
+	}
+
+	for _, svc := range services {
+		protocol := strings.ToLower(strings.TrimSpace(svc.protocol))
+		host := svc.host
+		port := svc.port
+		serialSpec := ""
+		switch protocol {
+		case "ssh":
+			if spec := strings.TrimSpace(svc.spec); spec != "" {
+				var parsed struct {
+					Host string `json:"host"`
+					Port int    `json:"port"`
+				}
+				if err := json.Unmarshal([]byte(spec), &parsed); err == nil {
+					if strings.TrimSpace(parsed.Host) != "" {
+						host = parsed.Host
+					}
+					if parsed.Port > 0 {
+						port = parsed.Port
+					}
+				} else {
+					slog.Warn("device_services.spec is not valid JSON; falling back to its host/port columns",
+						"service_id", svc.id, "err", err)
+				}
+			}
+		case "serial":
+			serialSpec = convertLegacySerialSpec(svc.spec)
+			host, port = "", 0
+		default:
+			if protocol == "" {
+				protocol = "http"
+			}
+		}
+		key := mappingTargetKey{
+			targetKind: "bridge",
+			deviceID:   svc.deviceID,
+			direction:  "reverse",
+			protocol:   protocol,
+			host:       host,
+			port:       port,
+			serialSpec: serialSpec,
+		}
+		localPort, ok := byTarget[key]
+		if !ok {
+			p, err := allocate()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := store.WriteExec(`INSERT INTO forwarded_ports
+				(local_port, port, host, name, protocol, direction, enabled, target_kind, device_id, serial_spec)
+				VALUES(?, ?, ?, ?, ?, 'reverse', ?, 'bridge', ?, ?)`,
+				p, port, host, svc.name, protocol, svc.enabled, svc.deviceID, serialSpec); err != nil {
+				return nil, fmt.Errorf("convert device service %s to a bridge mapping: %w", svc.id, err)
+			}
+			byTarget[key] = p
+			localPort = p
+		}
+		servicePorts[svc.id] = localPort
+	}
+	return servicePorts, nil
+}
+
+// convertLegacySerialSpec rewrites a device_services serial spec JSON into the
+// model.SerialSpec shape (the old spec used snake_case data_bits/stop_bits;
+// the current one uses dataBits/stopBits and carries keepSecs). Invalid JSON is
+// kept verbatim so the value is not silently lost.
+func convertLegacySerialSpec(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var legacy struct {
+		Port        string         `json:"port"`
+		USB         *model.USBSpec `json:"usb"`
+		Baud        int            `json:"baud"`
+		DataBitsOld int            `json:"data_bits"`
+		DataBits    int            `json:"dataBits"`
+		Parity      string         `json:"parity"`
+		StopBitsOld int            `json:"stop_bits"`
+		StopBits    int            `json:"stopBits"`
+		Flow        string         `json:"flow"`
+		KeepSecs    int            `json:"keepSecs"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &legacy); err != nil {
+		slog.Warn("device_services serial spec is not valid JSON; keeping it verbatim", "err", err)
+		return trimmed
+	}
+	dataBits := legacy.DataBits
+	if dataBits == 0 {
+		dataBits = legacy.DataBitsOld
+	}
+	stopBits := legacy.StopBits
+	if stopBits == 0 {
+		stopBits = legacy.StopBitsOld
+	}
+	ser := model.SerialSpec{
+		Port:     legacy.Port,
+		USB:      legacy.USB,
+		Baud:     legacy.Baud,
+		DataBits: dataBits,
+		Parity:   legacy.Parity,
+		StopBits: stopBits,
+		Flow:     legacy.Flow,
+		KeepSecs: legacy.KeepSecs,
+	}
+	ser.Normalize()
+	encoded, err := json.Marshal(ser)
+	if err != nil {
+		return trimmed
+	}
+	return string(encoded)
+}
+
+// migrateSSHConnectionsViaMapping rewrites ssh_connections.via_service_id to
+// via_mapping_local_port (using the service id → local port map produced from
+// device_services) and rebuilds the table without the retired column. No-op
+// when ssh_connections does not exist yet (fresh database; its DDL creates the
+// new shape) or already lost via_service_id.
+func migrateSSHConnectionsViaMapping(servicePorts map[string]int) error { //nolint:gocyclo // many independent branches; splitting would obscure the migration flow
+	if !sqliteTableExists("ssh_connections") {
+		return nil
+	}
+	for _, col := range []struct{ name, ddl string }{
+		{"via", "ALTER TABLE ssh_connections ADD COLUMN via TEXT NOT NULL DEFAULT ''"},
+		{"via_mapping_local_port", "ALTER TABLE ssh_connections ADD COLUMN via_mapping_local_port INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if tableHasColumn("ssh_connections", col.name) {
+			continue
+		}
+		if _, err := store.WriteExec(col.ddl); err != nil {
+			return fmt.Errorf("failed to add ssh_connections.%s column: %w", col.name, err)
+		}
+	}
+	if !tableHasColumn("ssh_connections", "via_service_id") {
+		return nil
+	}
+
+	rows, err := store.ReadDB().Query(`SELECT id, COALESCE(via, ''), COALESCE(via_service_id, ''),
+		COALESCE(via_mapping_local_port, 0) FROM ssh_connections`)
+	if err != nil {
+		return fmt.Errorf("read ssh_connections: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	type sshConnectionRow struct {
+		id, via, serviceID string
+		localPort          int
+	}
+	var conns []sshConnectionRow
+	for rows.Next() {
+		var r sshConnectionRow
+		if err := rows.Scan(&r.id, &r.via, &r.serviceID, &r.localPort); err != nil {
+			return fmt.Errorf("scan ssh_connections: %w", err)
+		}
+		conns = append(conns, r)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read ssh_connections: %w", err)
+	}
+
+	for _, r := range conns {
+		if r.serviceID == "" {
+			continue
+		}
+		if r.localPort > 0 {
+			// Converted by an interrupted earlier pass that had not reached the
+			// rebuild yet; keep the port and let the rebuild drop the column.
+			continue
+		}
+		if p, ok := servicePorts[r.serviceID]; ok {
+			if _, err := store.WriteExec(
+				"UPDATE ssh_connections SET via_mapping_local_port = ? WHERE id = ?", p, r.id,
+			); err != nil {
+				return fmt.Errorf("rewrite ssh_connections.via_service_id for %s: %w", r.id, err)
+			}
+			continue
+		}
+		slog.Warn("ssh connection references a device service that no longer maps to a port; falling back to a direct connection",
+			"connection_id", r.id, "via_service_id", r.serviceID)
+		if _, err := store.WriteExec(
+			"UPDATE ssh_connections SET via = '', via_mapping_local_port = 0 WHERE id = ?", r.id,
+		); err != nil {
+			return fmt.Errorf("clear unmappable ssh_connections.via for %s: %w", r.id, err)
+		}
+	}
+
+	oldCols := tableColumnNames("ssh_connections")
+	var copyCols []string
+	for _, c := range []string{
+		"id", "name", "host", "port", "username", "auth", "secret_ref", "identity_file",
+		"host_key", "via", "via_mapping_local_port", "last_connected_at", "created_at", "updated_at",
+	} {
+		if oldCols[c] {
+			copyCols = append(copyCols, c)
+		}
+	}
+	if !oldCols["id"] {
+		return fmt.Errorf("ssh_connections has no id column; refusing to rebuild")
+	}
+	ddlNew, err := tableDDLForRebuild(dbschema.SSHConnectionsDDL, "ssh_connections", "ssh_connections_new")
+	if err != nil {
+		return err
+	}
+	if err := rebuildTablePinned("ssh_connections", "ssh_connections_new", ddlNew, copyCols,
+		[]string{"CREATE INDEX IF NOT EXISTS idx_ssh_connections_name ON ssh_connections(name)"}); err != nil {
+		return err
+	}
+	slog.Info("rewrote ssh_connections.via_service_id to via_mapping_local_port", slog.Int("rows", len(conns)))
+	return nil
+}
+
+// migrateConnectionDevicesDropNetwork rebuilds connection_devices without
+// network_id (dropping the retired device_networks foreign key) and adds
+// local_id when only that column is missing. No-op on a fresh database (the
+// table does not exist yet; dbschema.DeviceNetworkDDL creates the new shape).
+func migrateConnectionDevicesDropNetwork() error {
+	if !sqliteTableExists("connection_devices") {
+		return nil
+	}
+	oldCols := tableColumnNames("connection_devices")
+	if oldCols["network_id"] {
+		if !oldCols["id"] {
+			return fmt.Errorf("connection_devices has no id column; refusing to rebuild")
+		}
+		var copyCols []string
+		for _, c := range []string{
+			"id", "name", "kind", "platform", "capabilities", "credential_hash", "local_id",
+			"generation", "revoked", "last_seen_at", "created_at", "updated_at",
+		} {
+			if oldCols[c] {
+				copyCols = append(copyCols, c)
+			}
+		}
+		ddlNew, err := tableDDLForRebuild(dbschema.DeviceNetworkDDL, "connection_devices", "connection_devices_new")
+		if err != nil {
+			return err
+		}
+		if err := rebuildTablePinned("connection_devices", "connection_devices_new", ddlNew, copyCols,
+			[]string{
+				"CREATE UNIQUE INDEX IF NOT EXISTS idx_connection_devices_local ON connection_devices(local_id) WHERE local_id != ''",
+				"CREATE INDEX IF NOT EXISTS idx_connection_devices_revoked_name ON connection_devices(revoked, name)",
+			}); err != nil {
+			return err
+		}
+		slog.Info("rebuilt connection_devices without network_id")
+		return nil
+	}
+	if !oldCols["local_id"] {
+		if _, err := store.WriteExec(
+			"ALTER TABLE connection_devices ADD COLUMN local_id TEXT NOT NULL DEFAULT ''",
+		); err != nil {
+			return fmt.Errorf("failed to add connection_devices.local_id column: %w", err)
+		}
+	}
+	return nil
+}
+
+// sqliteTableExists reports whether a table exists in the connected database.
+func sqliteTableExists(table string) bool {
+	var n int
+	if err := store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", table,
+	).Scan(&n); err != nil {
+		return false
+	}
+	return n > 0
+}
+
+// tableColumnNames returns the live column set of a table (empty when absent).
+func tableColumnNames(table string) map[string]bool {
+	cols := map[string]bool{}
+	rows, err := store.ReadDB().Query("SELECT name FROM pragma_table_info(?)", table)
+	if err != nil {
+		return cols
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err == nil {
+			cols[name] = true
+		}
+	}
+	return cols
+}
+
+// tableDDLForRebuild extracts the CREATE TABLE block for table from a dbschema
+// DDL constant and renames it to newTable, so the migration rebuild follows the
+// shared schema definition instead of duplicating it.
+func tableDDLForRebuild(ddl, table, newTable string) (string, error) {
+	marker := "CREATE TABLE IF NOT EXISTS " + table + " ("
+	start := strings.Index(ddl, marker)
+	if start < 0 {
+		return "", fmt.Errorf("CREATE TABLE for %s not found in schema DDL", table)
+	}
+	rest := ddl[start+len(marker):]
+	end := strings.Index(rest, "\n);")
+	if end < 0 {
+		return "", fmt.Errorf("unterminated CREATE TABLE for %s in schema DDL", table)
+	}
+	return "CREATE TABLE " + newTable + " (" + rest[:end] + "\n)", nil
+}
+
+// rebuildTablePinned replaces table with the new DDL in one transaction on a
+// pinned write connection with foreign_keys=OFF (the procedure SQLite
+// prescribes for ALTER TABLE: with FK enforcement ON, DROP TABLE parent would
+// fire ON DELETE CASCADE on child rows), renames the new table into place and
+// recreates its indexes. Fails loudly if the copy loses rows.
+func rebuildTablePinned(table, newTable, createNewDDL string, copyCols []string, indexes []string) error {
+	if len(copyCols) == 0 {
+		return fmt.Errorf("rebuild %s: no shared columns to copy", table)
+	}
+	var rowsBefore int
+	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM " + table).Scan(&rowsBefore); err != nil {
+		return fmt.Errorf("count %s rows: %w", table, err)
+	}
+	ctx := context.Background()
+	store.WriteLock()
+	conn, err := store.WriteDBRaw().Conn(ctx)
+	if err != nil {
+		store.WriteUnlock()
+		return fmt.Errorf("acquire write connection for %s rebuild: %w", table, err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(ctx, "PRAGMA foreign_keys=ON")
+		_ = conn.Close()
+		store.WriteUnlock()
+	}()
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		return fmt.Errorf("disable foreign keys for %s rebuild: %w", table, err)
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin %s rebuild: %w", table, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, createNewDDL); err != nil {
+		return fmt.Errorf("create %s: %w", newTable, err)
+	}
+	colList := strings.Join(copyCols, ", ")
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO "+newTable+" ("+colList+") SELECT "+colList+" FROM "+table); err != nil {
+		return fmt.Errorf("copy %s rows: %w", table, err)
+	}
+	if _, err := tx.ExecContext(ctx, "DROP TABLE "+table); err != nil {
+		return fmt.Errorf("drop %s: %w", table, err)
+	}
+	if _, err := tx.ExecContext(ctx, "ALTER TABLE "+newTable+" RENAME TO "+table); err != nil {
+		return fmt.Errorf("rename %s: %w", newTable, err)
+	}
+	for _, stmt := range indexes {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("recreate %s index: %w", table, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit %s rebuild: %w", table, err)
+	}
+
+	var rowsAfter int
+	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM " + table).Scan(&rowsAfter); err != nil {
+		return fmt.Errorf("verify %s row count: %w", table, err)
+	}
+	if rowsAfter != rowsBefore {
+		return fmt.Errorf("%s rebuild lost rows: before=%d after=%d", table, rowsBefore, rowsAfter)
 	}
 	return nil
 }

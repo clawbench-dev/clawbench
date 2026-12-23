@@ -111,4 +111,18 @@ describe('Android host contract: bridge methods the frontend consumes', () => {
     // fall back to getTunnelTransport(); a hardcoded "h2" would break that.
     expect(src).toContain('BackgroundService.getActiveTunnelTransport()')
   })
+
+  it('isAppInForeground is bridged (called from useGlobalEvents on background)', () => {
+    // useGlobalEvents 的「进后台就断 WebSocket」那条规则按它判断：安卓上浏览器
+    // 是独立的一页（BrowserActivity），打开它会让主界面走 onPause，但那不是进
+    // 后台。没有这个桥，一打开浏览器页就把连接断了——服务端随即清掉浏览器认领，
+    // AI 的 browser_* 命令再没人接（服务端等 8 秒后报「没有在线的客户端」）。
+    expect(androidBridgeExposes(src, 'isAppInForeground')).toBe(true)
+  })
+
+  it('isBrowserPageOpen is bridged (the claim follows the native browser page)', () => {
+    // useBrowserPanel 的 installAndroidBrowserChannel 只在浏览器页面活着时认领：
+    // 没有这个桥就永远「没开」→ 从不认领 → AI 选中这台设备只会等一次「请开页签」。
+    expect(androidBridgeExposes(src, 'isBrowserPageOpen')).toBe(true)
+  })
 })

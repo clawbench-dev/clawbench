@@ -1,5 +1,5 @@
 <template>
-  <div class="chat-message" :class="[msg.role, { 'has-metadata': msg.role === 'assistant' && msg.metadata }]" :data-msg-key="msg.id ? 'db-' + msg.id : null" :data-streaming="msg.streaming ? 'true' : null">
+  <div ref="rootRef" class="chat-message" :class="[msg.role, { 'has-metadata': msg.role === 'assistant' && msg.metadata }]" :data-msg-key="msg.id ? 'db-' + msg.id : null" :data-streaming="msg.streaming ? 'true' : null">
 
     <div v-if="msg.role === 'system'" class="chat-system-row">
       <Megaphone class="chat-system-icon" :size="13" aria-hidden="true" />
@@ -78,7 +78,6 @@
         :sessionId="sessionId"
         :expandedTools="expandedTools"
         :blockTasks="blockTasks"
-        :blockAskQuestions="blockAskQuestions"
         :streaming="msg.streaming"
         :startedAt="msg.createdAt"
         :cancelled="msg.cancelled"
@@ -100,6 +99,7 @@
         @task-card-click="$emit('task-card-click', $event)"
         @open-app="$emit('open-app', $event)"
         @send-message="(text, cardKey) => $emit('send-message', text, cardKey)"
+        @workflow-confirm-submitted="$emit('workflow-confirm-submitted', $event)"
         @render-flush="$emit('render-flush')"
         @resume-session="$emit('resume-session', $event)"
         @reset-session="$emit('reset-session', $event)"
@@ -113,13 +113,6 @@
       <span>{{ t('chat.fileChanges.title') }}</span>
       <span class="chat-file-changes-count count-badge count-badge--md">{{ fileChanges.created.length + fileChanges.modified.length }}</span>
     </button>
-
-    <!-- Knowledge-base citations for THIS reply. The chip states how many
-         passages were prepended to the prompt; expanding it shows the exact
-         snippets. Sits INSIDE the bubble and right after the file-changes
-         banner: both are "what this turn touched", so they read as one block at
-         the bottom of the reply instead of floating on the panel background. -->
-    <ChatKBRefs v-if="msg.role === 'assistant' && kbRefs.length > 0" :refs="kbRefs" />
 
     <!-- Injected-into-running-reply marker (user bubbles only). A mid-turn
          injection that MERGED into the running reply (claude/codex: no split
@@ -247,19 +240,6 @@
         >
           <MessageSquare :size="14" />
         </button>
-        <!-- Turn a reply into knowledge. Assistant-only: a user question is
-             rarely worth keeping, and the button is meaningless without a
-             settled answer. -->
-        <button
-          v-if="msg.role === 'assistant' && kbEnabled && !readOnly && !msg.streaming && quotableText"
-          class="chat-action-btn"
-          data-action="save-to-kb"
-          :title="t('chat.message.saveToKB')"
-          :aria-label="t('chat.message.saveToKB')"
-          @click="$emit('save-to-kb', msg)"
-        >
-          <BookOpen :size="14" />
-        </button>
         <template v-if="msg.role === 'assistant'">
           <!-- 输出过程中也显示朗读按钮：「朗读时机」决定点了之后怎么读 ——
                选「输出完毕后朗读」就记下这条回复、等这轮结束再读；选「输出过程中
@@ -304,12 +284,45 @@
             </template>
           </button>
         </template>
+        <!-- Copy: opens a two-item menu (text / screenshot). The button itself
+             stays icon-only; the menu carries the wording. CopyButton runs in
+             CONTROLLED mode here — the host owns the clipboard write and the
+             check timing, because the menu decides what gets copied. -->
         <CopyButton
           v-if="canUseLocalActions && !msg.streaming && (msg.role === 'assistant' || copyableUserText)"
-          :text="copyPayload"
+          :copied="copyFlash"
           title-key="chat.message.copy"
           class="chat-action-btn"
+          aria-haspopup="menu"
+          :aria-expanded="copyMenuOpen ? 'true' : 'false'"
+          @click="openCopyMenu"
         />
+        <PopupMenu
+          :show="copyMenuOpen"
+          :target-element="copyMenuAnchor"
+          anchor="right"
+          :max-width="220"
+          :min-width="150"
+          :max-height="220"
+          :menu-items-count="2"
+          :scrollbar-lane="false"
+          @update:show="copyMenuOpen = $event"
+        >
+          <button
+            class="chat-copy-menu-item"
+            data-action="copy-text"
+            role="menuitem"
+            type="button"
+            @click="copyAsText"
+          >{{ t('chat.message.copyAsText') }}</button>
+          <button
+            class="chat-copy-menu-item"
+            data-action="copy-image"
+            role="menuitem"
+            type="button"
+            @click="copyAsImage"
+          >{{ t('chat.message.copyAsImage') }}</button>
+        </PopupMenu>
         <template v-if="msg.role === 'assistant'">
           <!-- Fork is available in group chats too: the source history is
                carried as injected background rather than copied rows, so the
@@ -367,18 +380,17 @@
 </template>
 
 <script setup>
-import { ref, inject, computed } from 'vue'
+import { ref, inject, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, BookOpen, AlarmClock } from 'lucide-vue-next'
+import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, AlarmClock } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
 import { formatCompactCount, formatCompactCredit, formatTailCost } from '@/utils/usageFormat.ts'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'
-import { parseKBRefs } from '@/utils/kbRefs.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import { extractSpeakableText } from '@/composables/useAutoSpeech.ts'
 import { extractFileChanges } from '@/utils/chatStreamUtils.ts'
-import { parseGroupRouting, stripGroupProtocolTags, GROUP_USER_TARGET_NAME, resolveMentionDisplayName, stripGoalSatisfiedTag } from '@/utils/groupRouting.ts'
-import { useFeatureFlag } from '@/composables/useFeatureFlags'
+import { parseGroupRouting, stripGroupProtocolTags, GROUP_USER_TARGET_NAME, resolveMentionDisplayName } from '@/utils/groupRouting.ts'
+import { stripEngineTags } from '@/utils/engineTags'
 import { quotableMessageText, buildMessageQuote } from '@/utils/quoteItem.ts'
 import { startQuoteDrag } from '@/utils/quoteDrag'
 import { cleanupDragGhost } from '@/utils/attachDrag'
@@ -387,12 +399,14 @@ import { useWideScreenLayout } from '@/composables/useWideScreenLayout.ts'
 import { openFilePath } from '@/composables/useFilePathAnnotation.ts'
 import { store } from '@/stores/app.ts'
 import ContentBlocks from './ContentBlocks.vue'
-import ChatKBRefs from './ChatKBRefs.vue'
 import FileAttachmentList from './FileAttachmentList.vue'
 import FileChangesDrawer from './FileChangesDrawer.vue'
 import FileDiffsDrawer from './FileDiffsDrawer.vue'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import CopyButton from '@/components/common/CopyButton.vue'
+import PopupMenu from '@/components/common/PopupMenu.vue'
+import { copyText } from '@/utils/clipboard'
+import { copyElementAsImage } from '@/utils/blockImageCopy'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import RealAgentNameTag from '@/components/common/RealAgentNameTag.vue'
@@ -404,7 +418,6 @@ const props = defineProps({
   index: Number,
   expandedTools: Object,
   blockTasks: Object,
-  blockAskQuestions: Object,
   agents: Array,
   staticBlockCache: Object,
   active: { type: Boolean, default: true },
@@ -468,9 +481,8 @@ const props = defineProps({
   userNickname: { type: String, default: GROUP_USER_TARGET_NAME },
 })
 
-defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'save-to-kb', 'open-agent-config'])
+defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'open-agent-config', 'workflow-confirm-submitted'])
 
-const kbEnabled = useFeatureFlag('kb.enabled')
 
 // Speaker for this message (null for user messages and headerless hosts).
 // Group: the member row id on the message resolves through `resolveSpeaker`.
@@ -565,7 +577,7 @@ const speakBtnRef = ref(null)
 const isForking = computed(() => props.forkingMessageId != null && String(props.forkingMessageId) === String(props.msg?.id))
 
 // Extract text content from message blocks for TTS.
-// Uses extractSpeakableText to include AskUserQuestion blocks.
+// Uses extractSpeakableText to include ask card blocks.
 const msgText = computed(() => {
   if (props.msg?.role !== 'assistant') return ''
   return extractSpeakableText(props.msg?.blocks || [])
@@ -581,14 +593,17 @@ const msgText = computed(() => {
 // single chat's reply that merely DISCUSSES the tag syntax must not be
 // truncated by a literal (unclosed) tag in its prose (regression, msg 58879).
 //
-// Single chat still removes the auto-cruise completion signal — it is a
-// self-closing, content-free tag the AI was instructed to emit, never part of
-// the reply's prose, so stripping it loses nothing (and it must not be read
-// aloud/copied/quoted). stripGoalSatisfiedTag does ONLY that; it never touches
-// mention-like prose, so 58879 cannot recur.
+// Single chat still removes the engine markers — self-closing, content-free
+// tags the AI was instructed to emit (auto-cruise completion, workflow route,
+// entry-clarification done). They are never part of the reply's prose, so
+// stripping them loses nothing (and they must not be read aloud/copied/quoted).
+// stripEngineTags only matches those exact tag names; mention-like prose is
+// untouched, so 58879 cannot recur.
 const speakableText = computed(() => {
   if (props.isGroupSession) return stripGroupProtocolTags(msgText.value)
-  return stripGoalSatisfiedTag(msgText.value)
+  // 单聊/工作流：把引擎标记都抹掉（完成信号、路由标签、入口澄清的结束标记）。
+  // 这些是给引擎看的，不该被读出来、复制走或出现在无障碍名字里。
+  return stripEngineTags(msgText.value)
 })
 
 /**
@@ -627,13 +642,6 @@ const copyableUserText = computed(() => {
   if (props.msg?.role !== 'user') return ''
   return extractSpeakableText(props.msg?.blocks || []) || (props.msg?.content || '')
 })
-
-/**
- * Knowledge-base passages this reply was grounded in. The backend stores them
- * in the message metadata, so the citation marker survives a reload. Parsing
- * (and dropping malformed entries) lives in utils/kbRefs.ts.
- */
-const kbRefs = computed(() => parseKBRefs(props.msg?.metadata?.kbRefs))
 
 /**
  * This turn's consumption, rendered inside the bubble.
@@ -906,9 +914,84 @@ function handleOpenFilePayload(payload) {
  * that can be quoted but not copied (or vice versa) is a bug.
  */
 const copyPayload = quotableText
+
+// ── Copy menu (text / screenshot) ──
+//
+// The copy button used to copy on click. It now opens a two-item menu so the
+// same control can produce either the text or a screenshot of this message.
+// CopyButton runs in CONTROLLED mode (see the template): this component owns
+// the clipboard write and the check timing, because which payload gets copied
+// depends on the menu item the user picks.
+const rootRef = ref(null)
+const copyMenuOpen = ref(false)
+const copyMenuAnchor = ref(null)
+/** True for a moment after "copy as text" — drives CopyButton's check glyph. */
+const copyFlash = ref(false)
+let copyFlashTimer = null
+
+function openCopyMenu(event) {
+  // Anchor the menu to the button that was just pressed. `event.target` may be
+  // the glyph inside it (the click bubbles from the svg), so climb to the
+  // button; `currentTarget` is unreliable here because CopyButton re-emits the
+  // native event from its own handler.
+  const target = event?.target?.closest?.('button') ?? null
+  copyMenuAnchor.value = target
+  copyMenuOpen.value = !copyMenuOpen.value
+}
+
+function flashCopied() {
+  copyFlash.value = true
+  if (copyFlashTimer) clearTimeout(copyFlashTimer)
+  copyFlashTimer = setTimeout(() => {
+    copyFlashTimer = null
+    copyFlash.value = false
+  }, 1500)
+}
+
+function copyAsText() {
+  copyMenuOpen.value = false
+  const payload = copyPayload.value
+  if (!payload) return
+  copyText(payload, flashCopied)
+}
+
+function copyAsImage() {
+  copyMenuOpen.value = false
+  const el = rootRef.value
+  if (!el) return
+  // `copyElementAsImage` MUST be called synchronously from the click (it
+  // occupies the clipboard gesture before awaiting the screenshot); it owns
+  // its own toast feedback.
+  void copyElementAsImage(el, 'message')
+}
+
+onBeforeUnmount(() => {
+  if (copyFlashTimer) clearTimeout(copyFlashTimer)
+})
 </script>
 
 <style scoped>
+/* ── Copy menu (text / screenshot) ──
+   PopupMenu teleports its content to <body>, but scoped CSS keys off the
+   data-v attribute the template stamps on these buttons, so the rules still
+   reach them. */
+.chat-copy-menu-item {
+  display: block;
+  width: 100%;
+  padding: calc(7 * var(--dp)) var(--space-5);
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chat-copy-menu-item:hover {
+  background: var(--bg-tertiary);
+}
+
 /* ── Message card (the bubble itself) ──
    The meta bar is a SIBLING of this element, so the card owns every bubble
    visual (background, radius, padding, clipping). */
@@ -1298,15 +1381,17 @@ const copyPayload = quotableText
        until it has been measured once. Message heights range from ~66px to
        several thousand (code blocks, thinking), so that guess is wildly wrong.
 
-       ChatMessageList remounts the whole list on every structural change
-       (`:key="listKey"`, which includes the message COUNT — so every send).
-       Remounting creates fresh elements, discarding the remembered heights, so
-       at that instant scrollHeight collapses to the estimate. The browser then
-       clamps scrollTop up to the shrunken maximum (the "jumps to the middle"
-       half) and followToBottom pins against that same wrong height; as the
-       browser re-measures, the ResizeObserver backstop re-pins and the view
-       lurches down again (the second half). Both hops are instant scrollTop
-       writes, so it reads as a flicker rather than a scroll.
+       The list container is torn down and rebuilt whenever a row is replaced or
+       the list shrinks (`:key="listKey"`). Remounting creates fresh elements,
+       discarding the remembered heights, so at that instant scrollHeight
+       collapses to the estimate. The browser then clamps scrollTop up to the
+       shrunken maximum (the "jumps to the middle" half) and followToBottom pins
+       against that same wrong height; as the browser re-measures, the
+       ResizeObserver backstop re-pins and the view lurches down again (the
+       second half). Both hops are instant scrollTop writes, so it reads as a
+       flicker rather than a scroll. (Sends used to hit this too, until the
+       per-row key was made stable across the id adoption — see
+       utils/chatRowIdentity.ts.)
 
        Measured on a real 20-message/12.7MB session: scrollTop 5018 → 4050
        (up 968px) → 5710 (down 1660px). Isolated to this rule — with it
@@ -1377,7 +1462,7 @@ const copyPayload = quotableText
     /* ⚠️ CONTAINMENT CLIPS INJECTED FIXED OVERLAYS. This rule is only safe
        because of the escape hatch below it — do NOT read it as "this row holds
        nothing that overflows". It does: `useCodeBlockHeader.ts` injects a
-       `position: fixed` `.table-block-copy-menu` into every markdown table at
+       `position: fixed` `.block-copy-menu` into every markdown table at
        RUNTIME, and paint containment both clips it to the row and makes the row
        its containing block. On a 1–2 row table the menu is taller than the
        table, so its last items (HTML / TSV) landed below the row's bottom edge:
@@ -1413,7 +1498,7 @@ const copyPayload = quotableText
    rows uncomposited (the ghost fix above) for the ~99.9% of the time no menu
    is open, while the containing block's origin is identical in both states —
    verified in Chromium — so the menu does not jump when this rule flips. */
-:root[data-webview-mode] .chat-message:has(.table-block-copy-menu.is-open) {
+:root[data-webview-mode] .chat-message:has(.block-copy-menu.is-open) {
     will-change: transform;
     contain: style;
 }

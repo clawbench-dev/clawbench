@@ -9,7 +9,7 @@ import (
 
 	"clawbench/internal/store"
 
-	"clawbench/internal/service"
+	"clawbench/internal/quickaccess"
 
 	_ "modernc.org/sqlite"
 )
@@ -22,7 +22,7 @@ func TestServeKeyConfig_GetEmpty(t *testing.T) {
 	w := callHandler(ServeKeyConfig, req)
 	assertStatus(t, w, http.StatusOK)
 
-	var items []service.KeyConfigItem
+	var items []quickaccess.KeyConfigItem
 	decodeRespJSON(t, w.Body, &items)
 	if len(items) != 0 {
 		t.Fatalf("expected empty, got %d items", len(items))
@@ -47,7 +47,7 @@ func TestServeKeyConfig_PutAndGet(t *testing.T) {
 	w = callHandler(ServeKeyConfig, req)
 	assertStatus(t, w, http.StatusOK)
 
-	var items []service.KeyConfigItem
+	var items []quickaccess.KeyConfigItem
 	decodeRespJSON(t, w.Body, &items)
 	if len(items) != 3 {
 		t.Fatalf("expected 3 items, got %d", len(items))
@@ -93,7 +93,7 @@ func TestServeKeyConfig_Replace(t *testing.T) {
 	w = callHandler(ServeKeyConfig, req)
 	assertStatus(t, w, http.StatusOK)
 
-	var items []service.KeyConfigItem
+	var items []quickaccess.KeyConfigItem
 	decodeRespJSON(t, w.Body, &items)
 	if len(items) != 2 {
 		t.Fatalf("expected 2 items after replace, got %d", len(items))

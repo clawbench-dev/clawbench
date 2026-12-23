@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"clawbench/internal/agentcore"
+	"clawbench/internal/agentcore/llm"
 	"clawbench/internal/ai"
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
@@ -28,12 +29,17 @@ var emitTimeout = 30 * time.Second
 // the block open — which the UI renders as a spinner with no body, and which
 // the periodic flush persists as in_progress, so a reload adopts it too.
 type translator struct {
-	reasoningOpen bool
-	// reasoningParent is the id of the task call whose sub-agent opened the
-	// current reasoning block ("" for top-level). The close event must carry
-	// the same id, or the accumulator marks another parent's block done and
-	// this one keeps spinning.
-	reasoningParent string
+	// reasoningOpen holds the parents whose reasoning block is currently open
+	// ("" for top-level, a task call id for a sub-agent). The close event must
+	// carry the same parent id, or the accumulator marks another parent's
+	// block done and this one keeps spinning.
+	//
+	// A SET, not one slot: parallel sub-agents reason interleaved, and keeping
+	// a single open parent meant every switch closed the other's block and
+	// reopened a fresh one — each child's thinking arrived as a string of
+	// fragments. Each block is now closed only by its own parent's transition
+	// (text / tool call / EventReasoningDone).
+	reasoningOpen map[string]bool
 	// locale is the UI language the budget notice is written in. Empty falls
 	// back to the product default rather than emitting a raw message id.
 	locale string
@@ -56,14 +62,10 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		})
 
 	case agentcore.EventReasoning:
-		// Reasoning from a DIFFERENT parent means the previous block was never
-		// closed (a backend that interleaves parents). Close it before opening
-		// this one so neither block is left spinning.
-		if t.reasoningOpen && t.reasoningParent != ev.ParentToolCallID {
-			t.closeReasoning(t.reasoningParent, &out)
+		if t.reasoningOpen == nil {
+			t.reasoningOpen = make(map[string]bool, 2)
 		}
-		t.reasoningOpen = true
-		t.reasoningParent = ev.ParentToolCallID
+		t.reasoningOpen[ev.ParentToolCallID] = true
 		out = append(out, ai.StreamEvent{
 			Type:             "thinking",
 			Content:          ev.Reasoning,
@@ -266,15 +268,14 @@ func (t *translator) closeReasoningBefore(ev agentcore.Event, out *[]ai.StreamEv
 }
 
 // closeReasoning closes the reasoning block belonging to parent, if one is
-// open. It is a no-op when the open block belongs to another parent: with
-// concurrent sub-agents, one agent's completion must not mark another's block
-// done.
+// open. It is a no-op when that parent has no open block: with parallel
+// sub-agents every parent keeps its own block, so one agent's completion must
+// not mark another's done — and must not chop the other's stream either.
 func (t *translator) closeReasoning(parent string, out *[]ai.StreamEvent) {
-	if !t.reasoningOpen || t.reasoningParent != parent {
+	if !t.reasoningOpen[parent] {
 		return
 	}
-	t.reasoningOpen = false
-	t.reasoningParent = ""
+	delete(t.reasoningOpen, parent)
 	*out = append(*out, ai.StreamEvent{Type: "thinking_done", ParentToolCallID: parent})
 }
 
@@ -316,32 +317,110 @@ func (t *translator) doneEvents(ev agentcore.Event) []ai.StreamEvent {
 	// It goes BEFORE the done event: the turn's terminal frame is what makes the
 	// UI finalize the reply, and a usage frame arriving after it would land on a
 	// turn the client already closed.
+	u := newTurnUsage(ev.TotalUsage)
 	if ev.WindowTokens > 0 {
 		out = append(out, ai.StreamEvent{
-			Type: "usage_update",
-			Usage: &ai.UsageState{
-				Used:         ev.ContextTokens,
-				Size:         ev.WindowTokens,
-				InputTokens:  ev.TotalUsage.InputTokens,
-				OutputTokens: ev.TotalUsage.OutputTokens,
-				TotalTokens:  ev.TotalUsage.InputTokens + ev.TotalUsage.OutputTokens,
-			},
+			Type:  "usage_update",
+			Usage: u.usageState(ev.ContextTokens, ev.WindowTokens),
 		})
 	}
-	return append(out, ai.StreamEvent{Type: "done", Meta: &ai.Metadata{
-		Transport:    "builtin",
-		StopReason:   ev.StopReason,
-		InputTokens:  ev.TotalUsage.InputTokens,
-		OutputTokens: ev.TotalUsage.OutputTokens,
-		TotalTokens:  ev.TotalUsage.InputTokens + ev.TotalUsage.OutputTokens,
-		// The cache split rides the message metadata so the ledger records what
-		// the prompt cache actually saved. Without it every built-in turn looked
-		// like a total miss (all four columns zero) even when the provider
-		// reported a hit.
-		CachedReadTokens:  ev.TotalUsage.CacheReadTokens,
-		CachedWriteTokens: ev.TotalUsage.CacheWriteTokens,
-		CacheHitTokens:    ev.TotalUsage.CacheReadTokens,
-	}})
+	return append(out, ai.StreamEvent{Type: "done", Meta: u.metadata(ev.StopReason)})
+}
+
+// turnUsage is the built-in backend's token accounting for one turn, in the
+// shape every other backend reports.
+//
+// The engine keeps the provider's raw counters per protocol: OpenAI-style
+// prompt_tokens already INCLUDES the cached part, Anthropic's input_tokens
+// does not. The ledger, the usage stats page and the context panel all read one
+// convention instead — full prompt in inputTokens, cacheHit = the cached part,
+// cacheMiss = the rest of the prompt — so the numbers are normalized here, once,
+// where the raw counters are still available. Without it a built-in turn's hit
+// rate was computed against the uncached remainder on the Anthropic protocol
+// (reading 100%) and its miss column stayed 0 in the ledger.
+type turnUsage struct {
+	// Input is the FULL prompt the provider measured, cached part included.
+	Input int
+	// Output is the provider's output count; Thought is the thinking part of it.
+	Output  int
+	Thought int
+	// CacheRead / CacheWrite are the provider's cache counters as reported.
+	CacheRead  int
+	CacheWrite int
+	// CacheHit / CacheMiss split the prompt: read from cache vs. billed fresh.
+	CacheHit  int
+	CacheMiss int
+	// Response identity, copied from the provider's response: which model
+	// actually answered, the provider's request id, and why the reply ended.
+	ResponseModelID string
+	RequestID       string
+	FinishReason    string
+}
+
+func newTurnUsage(u llm.Usage) turnUsage {
+	prompt := u.PromptSize()
+	t := turnUsage{
+		Input:           prompt,
+		Output:          u.OutputTokens,
+		Thought:         u.ThoughtTokens,
+		CacheRead:       u.CacheReadTokens,
+		CacheWrite:      u.CacheWriteTokens,
+		CacheHit:        u.CacheReadTokens,
+		ResponseModelID: u.ResponseModelID,
+		RequestID:       u.RequestID,
+		FinishReason:    u.FinishReason,
+	}
+	// The provider's own miss counter wins when it reports one (DeepSeek does);
+	// otherwise the miss is the rest of the prompt. A provider that reports no
+	// prompt size at all leaves the split unknown rather than inventing a miss
+	// count (the panel then hides the hit-rate row instead of showing a
+	// fabricated 0%).
+	switch {
+	case u.CacheMissTokens > 0:
+		t.CacheMiss = u.CacheMissTokens
+	case prompt > 0:
+		if miss := prompt - u.CacheReadTokens - u.CacheWriteTokens; miss > 0 {
+			t.CacheMiss = miss
+		}
+	}
+	return t
+}
+
+// usageState renders the turn's accounting for the usage_update frame, which is
+// what the bottom bar's context panel reads.
+func (t turnUsage) usageState(used, size int) *ai.UsageState {
+	return &ai.UsageState{
+		Used:              used,
+		Size:              size,
+		InputTokens:       t.Input,
+		OutputTokens:      t.Output,
+		TotalTokens:       t.Input + t.Output,
+		CachedReadTokens:  t.CacheRead,
+		CachedWriteTokens: t.CacheWrite,
+		ThoughtTokens:     t.Thought,
+		CacheHitTokens:    t.CacheHit,
+		CacheMissTokens:   t.CacheMiss,
+	}
+}
+
+// metadata renders the same accounting for the terminal frame, which is what
+// the message metadata (and the chat_metadata ledger) persists.
+func (t turnUsage) metadata(stopReason string) *ai.Metadata {
+	return &ai.Metadata{
+		Transport:         "builtin",
+		StopReason:        stopReason,
+		InputTokens:       t.Input,
+		OutputTokens:      t.Output,
+		TotalTokens:       t.Input + t.Output,
+		CachedReadTokens:  t.CacheRead,
+		CachedWriteTokens: t.CacheWrite,
+		ThoughtTokens:     t.Thought,
+		CacheHitTokens:    t.CacheHit,
+		CacheMissTokens:   t.CacheMiss,
+		ResponseModelID:   t.ResponseModelID,
+		RequestID:         t.RequestID,
+		FinishReason:      t.FinishReason,
+	}
 }
 
 // doneNotices renders the system lines a turn's ending needs.

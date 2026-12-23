@@ -8,6 +8,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -205,7 +206,7 @@ func TestServeAISessionUpdate_RenameMemberRowIgnored(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	title, err := service.GetSessionTitle(memberID)
+	title, err := store.GetSessionTitle(memberID)
 	require.NoError(t, err)
 	assert.Equal(t, "", title, "a member row's title must not be settable via the rename path")
 

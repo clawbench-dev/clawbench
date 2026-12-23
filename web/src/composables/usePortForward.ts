@@ -3,28 +3,35 @@ import { apiGet, apiPost, apiPut, apiDelete } from '@/utils/api'
 import { useAppMode } from './useAppMode.ts'
 import { gt } from '@/composables/useLocale'
 import { useToast } from '@/composables/useToast.ts'
-import { tunnelStatusFromPorts as tunnelStatusFromPortsUtil, buildPortUrl, isReversePort } from '@/utils/portForwardUtils.ts'
-import type { PortDirection } from '@/utils/portForwardUtils.ts'
+import { tunnelStatusFromPorts as tunnelStatusFromPortsUtil, buildPortUrl, isReversePort, isBridgePort } from '@/utils/portForwardUtils.ts'
+import type { PortDirection, ForwardedPort, SerialSpec } from '@/utils/portForwardUtils.ts'
 import { transportLabelKey } from '@/utils/tunnelTransport.ts'
 import { store } from '@/stores/app'
-import { useSessionIdentity } from './useSessionIdentity'
 import { useSettingsConfig } from './useSettingsConfig'
-import { getNative, reconnectTunnel as nativeReconnectTunnel } from '@/utils/clawbenchNative'
-import type { ClawBenchNative } from '@/utils/clawbenchNative'
+import {
+  getNative,
+  reconnectTunnel as nativeReconnectTunnel,
+  listLanInterfaces as nativeListLanInterfaces,
+  scanLanDevices as nativeScanLanDevices,
+  supportsLanScan,
+} from '@/utils/clawbenchNative'
+import type { ClawBenchNative, LanInterface, LanScanDevice } from '@/utils/clawbenchNative'
 import { appLog } from '@/utils/appLog'
 
-const TAG = 'PortForward'
-
-interface ForwardedPort {
-  port: number        // Target port (server-side for forward, client-side for reverse)
-  localPort: number   // Listening port (client-side for forward, server-side for reverse)
-  host: string
-  name: string
-  protocol: string
-  direction?: PortDirection
-  active: boolean
-  enabled: boolean
+/**
+ * Extra mapping fields beyond the original (port, host, name, protocol,
+ * direction) tuple: a bridge target (`targetKind=bridge` + the bridge's
+ * `deviceId`) or a serial spec (`protocol=serial`).
+ */
+export interface PortMappingExtra {
+  targetKind?: 'local' | 'bridge'
+  deviceId?: string
+  serial?: SerialSpec | null
+  /** Optional preferred listening port for a new mapping (0/absent = auto). */
+  localPort?: number
 }
+
+const TAG = 'PortForward'
 
 interface DetectedPort {
   port: number
@@ -141,6 +148,56 @@ const scanning = ref(false)
 // genuinely empty port table).
 const scanError = ref('')
 
+/**
+ * 装上「服务端请这台客户端代扫局域网」的事件监听。
+ *
+ * 服务端看不到客户端这边的网卡（手机在内网、服务端在公网），所以 AI 的
+ * scan_lan_devices(where=client) 会在确认之后推一条 `lan_scan_command` 过来；
+ * 这台设备扫完用鉴权过的 /api/proxy/lan-scan-result 交回。返回卸载函数。
+ */
+export function installLanScanListener(
+  onEvent: (handler: (event: string, data: unknown) => void) => () => void,
+): () => void {
+  return onEvent((event, data) => {
+    if (event !== 'lan_scan_command') return
+    const cmd = data as { id?: string; cidr?: string } | null
+    if (!cmd?.id) return
+    void answerLanScanCommand(cmd.id, cmd.cidr || '')
+  })
+}
+
+/** 扫完把结果交回服务端。交不回去也不要紧：服务端到点会报超时。 */
+async function answerLanScanCommand(id: string, cidr: string): Promise<void> {
+  try {
+    const res = await nativeScanLanDevices(cidr)
+    await apiPost('/api/proxy/lan-scan-result', { id, ok: true, result: res })
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    appLog.w(TAG, 'lan scan command failed', message)
+    try {
+      await apiPost('/api/proxy/lan-scan-result', { id, ok: false, error: message })
+    } catch {
+      // 同上：交不回去就交给服务端的超时。
+    }
+  }
+}
+
+// ── 局域网扫描（扫描抽屉的「局域网设备」段） ──────────────────────────
+//
+// 与服务端那段「服务器本机」是两件事：这里扫的是**用户手上这台设备**所在
+// 网段里的其他机器（探测在桌面/安卓/鸿蒙的原生层做，网页端做不了）。
+// 结果只留在界面上：不落库、不上报；只有用户点某一条，那一条才进服务端的
+// 映射表（并且只能以反向映射进去——见 ProxyPanelContent 的预填）。
+const lanInterfaces = ref<LanInterface[]>([])
+// 选中的网段；空串 = 由宿主自己挑（通往服务器那张网卡，挑不到就退到第一张）。
+const lanSubnet = ref('')
+const lanDevices = ref<LanScanDevice[]>([])
+const lanScanning = ref(false)
+const lanHasScanned = ref(false)
+const lanScanError = ref('')
+// 结果不完整（总时长到点，或网段比 /24 宽只扫了前 254 台）。
+const lanScanTruncated = ref(false)
+
 // Port scans probe every listening port with a TLS handshake, so a host with
 // 100+ ports can take far longer than the 10s default API timeout. The backend
 // probes in parallel and bounds each handshake, but the ceiling still needs
@@ -219,15 +276,44 @@ function ensurePortReboundListener() {
   }) as EventListener)
 }
 
-/** Returns true if any enabled port has an active backend. */
+/** Returns true if any enabled port has an active backend (bridge mappings excluded). */
 function hasActivePorts(): boolean {
-  return effectivePorts().some(p => p.enabled && p.active)
+  return effectivePorts().some(p => p.enabled && p.active && !isBridgePort(p))
 }
 
 // The app-mode flag is a module-level singleton ref, so reading it here keeps
 // the module-level helpers below (effectivePorts, tunnelStatusFromPorts) in
 // sync with the value usePortForward() exposes.
 const { isAppMode } = useAppMode()
+
+// Cold start, resume and a link tap may arrive together. Finish one registry
+// read / native bind / server re-key before the next one reads those ports.
+//
+// A single hung operation (a network call without a timeout, a native bridge
+// call that never settles) must not wedge the queue forever: every later port
+// sync would otherwise sit behind it and the UI would never recover. Each
+// operation therefore waits for its predecessor at most `timeoutMs`. If the
+// predecessor is still stuck when that expires, the new operation runs against
+// the tail instead of waiting any longer; when the stuck one eventually
+// settles the chain continues from the tail. Callers of the stuck operation
+// itself still get its real result.
+const PORT_SYNC_TIMEOUT_MS = 15_000
+let portSync: Promise<void> = Promise.resolve()
+function serializePortSync<T>(operation: () => Promise<T>, timeoutMs = PORT_SYNC_TIMEOUT_MS): Promise<T> {
+  const previous = portSync
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const wait = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs)
+    // Waiting out a hung operation must not keep the process alive once the
+    // queue has settled.
+    ;(timer as { unref?: () => void }).unref?.()
+  })
+  const result = Promise.race([previous, wait]).then(operation)
+  const tail = result.then(() => {}, () => {})
+  portSync = tail
+  void result.finally(() => clearTimeout(timer))
+  return result
+}
 
 // Single-flight state for the reachability probe. Module-scoped on purpose: it
 // protects the module-level `localReachable`, while usePortForward() is called
@@ -261,7 +347,8 @@ function effectivePorts(): ForwardedPort[] {
   return ports.value.map(p => {
     // A reverse mapping has no client-side listener to probe: its `active` flag
     // comes from the server-side bind, which is already the honest answer.
-    if (isReversePort(p)) return p
+    // A bridge mapping is bound by the server too (never by this client).
+    if (isReversePort(p) || isBridgePort(p)) return p
     const reachable = localReachable.value.get(p.localPort)
     if (reachable === undefined) return p
     return { ...p, active: reachable && p.active }
@@ -287,7 +374,6 @@ function tunnelStatusFromPorts(_hasPorts: boolean): 'ok' | 'degraded' {
  * auto-detection, and registration with Android native layer.
  */
 export function usePortForward() {
-  const { currentSessionId } = useSessionIdentity()
   // Reads `port_forward.transport` from `/api/config` for the web health gate
   // (`tunnelTransportAllowsH2()`): the server config is the only place that
   // says whether an h2 path exists when the SSH listener is off. The native
@@ -366,11 +452,16 @@ export function usePortForward() {
     }
   }
 
+  async function fetchRegisteredPorts(): Promise<ForwardedPort[]> {
+    const data = await apiGet<{ ports: ForwardedPort[] }>('/api/proxy/ports')
+    if (!Array.isArray(data?.ports)) throw new Error('Invalid port registry response')
+    return data.ports
+  }
+
   async function loadPorts(silent = false) {
     if (!silent) loading.value = true
     try {
-      const data = await apiGet<{ ports: ForwardedPort[] }>('/api/proxy/ports')
-      ports.value = data.ports || []
+      ports.value = await fetchRegisteredPorts()
       // Clear connectingPorts when backend reports a port as active.
       // In web mode this is the ONLY path (no native callback).
       // In app mode this is a safety net: the native clawbench-port-forward-result
@@ -434,8 +525,9 @@ export function usePortForward() {
         const next = new Map<number, boolean>()
         for (const p of ports.value) {
           // Reverse mappings have no local listener — probing would always fail
-          // and paint every reverse entry as tunnel-down.
-          if (!p.enabled || isReversePort(p)) continue
+          // and paint every reverse entry as tunnel-down. Bridge mappings are
+          // bound by the server as well.
+          if (!p.enabled || isReversePort(p) || isBridgePort(p)) continue
           try {
             next.set(p.localPort, (await native.testPortReachable(p.localPort)) === true)
           } catch {
@@ -582,11 +674,11 @@ export function usePortForward() {
   }
 
   /** Tear down a native forward of either direction. */
-  function removeNativeForward(localPort: number, direction?: PortDirection): void {
+  function removeNativeForward(localPort: number, direction?: PortDirection): Promise<void> {
     const native = getNative()
     const method = direction === 'reverse' ? native?.removeReverseForwardedPort : native?.removeForwardedPort
-    if (!method) return
-    Promise.resolve(method.call(native, localPort)).catch(() => {})
+    if (!method) return Promise.resolve()
+    return Promise.resolve(method.call(native, localPort)).catch(() => {})
   }
 
   /** Cancel a pending-bind watchdog (the verdict arrived, one way or another). */
@@ -671,12 +763,46 @@ export function usePortForward() {
     toast.show(gt('portForward.portUnreachable'), { icon: 'blocked', type: 'error' })
   }
 
-  async function registerPort(port: number, name?: string, protocol?: string, host?: string, direction?: PortDirection): Promise<number> {
-    const result = await apiPost<{ localPort: number }>('/api/proxy/ports', { port, host: host || '', name: name || '', protocol: protocol || 'http', direction: direction || 'forward' })
+  /**
+   * The POST/PUT body for a mapping. `targetKind` / `deviceId` are always sent
+   * so the server can tell a bridge mapping from a local one; `serial` only
+   * when a serial spec is given (JSON.stringify drops undefined anyway, but the
+   * key must not appear for non-serial mappings).
+   */
+  function buildMappingBody(port: number, host: string, name: string, protocol: string, direction: PortDirection, extra?: PortMappingExtra) {
+    const targetKind = extra?.targetKind === 'bridge' ? 'bridge' : 'local'
+    const body: Record<string, unknown> = {
+      port,
+      host,
+      name,
+      protocol,
+      direction,
+      targetKind,
+      deviceId: targetKind === 'bridge' ? (extra?.deviceId || '') : '',
+    }
+    if (extra?.serial) body.serial = extra.serial
+    if (extra?.localPort && extra.localPort > 0) body.localPort = extra.localPort
+    return body
+  }
+
+  async function registerPort(port: number, name?: string, protocol?: string, host?: string, direction?: PortDirection, extra?: PortMappingExtra): Promise<number> {
+    const { localPort, bound } = await registerAndBind(port, name, protocol, host, direction, extra)
+    return bound ?? localPort
+  }
+
+  async function registerAndBind(port: number, name?: string, protocol?: string, host?: string, direction?: PortDirection, extra?: PortMappingExtra) {
+    const result = await apiPost<{ localPort: number }>('/api/proxy/ports', buildMappingBody(port, host || '', name || '', protocol || 'http', direction || 'forward', extra))
     // PRIVILEGED PORT POLICY: localPort may differ from port when the target port is
     // privileged (< 1024) — the backend remaps it to >= 1024 for Android/non-root.
     // Do NOT change this to assume localPort === port.
     const localPort = result?.localPort ?? port
+    // A bridge mapping is bound by the server itself (and pushed over the
+    // device channel): the native layer must not try to bind it locally, and
+    // there is no local listener to wait for.
+    if (extra?.targetKind === 'bridge') {
+      checkTunnelHealth(true).catch(() => {})
+      return { localPort, bound: localPort }
+    }
     // Mark as "connecting" BEFORE calling native or awaiting anything.
     // The native clawbench-port-forward-result callback can fire at any time
     // after addForwardedPort (it runs on a background thread and dispatches
@@ -693,11 +819,7 @@ export function usePortForward() {
     // free one and re-keys the server, and the caller (a localhost-URL click)
     // must open THAT port. Android reports through the CustomEvent instead, so
     // it returns the requested port here and self-corrects on the next load.
-    let actualPort = localPort
-    if (isAppMode.value) {
-      const bound = await addNativeForward(localPort, port, host || '', direction)
-      if (bound !== null) actualPort = bound
-    }
+    const bound = isAppMode.value ? await addNativeForward(localPort, port, host || '', direction) : localPort
     // Recompute the tunnel verdict, not just the list. `tunnelStatus` is only
     // written by checkTunnelHealth(), and syncToNative() returns early when the
     // server had no enabled ports at startup — so without this the panel stayed
@@ -706,15 +828,18 @@ export function usePortForward() {
     // kept claiming it had not checked. Fire-and-forget: the caller awaits the
     // registration, not a health round-trip.
     checkTunnelHealth(true).catch(() => {})
-    return actualPort
+    return { localPort, bound }
   }
 
-  async function updatePort(localPort: number, port: number, host: string, name: string, protocol: string, direction?: PortDirection) {
-    await apiPut('/api/proxy/ports', { localPort, port, host, name, protocol, direction: direction || 'forward' })
+  async function updatePort(localPort: number, port: number, host: string, name: string, protocol: string, direction?: PortDirection, extra?: PortMappingExtra) {
+    const previous = ports.value.find(p => p.localPort === localPort)
+    const body = buildMappingBody(port, host, name, protocol, direction || 'forward', extra)
+    await apiPut('/api/proxy/ports', { localPort, ...body })
     // Re-sync native layer after update: remove old, add new with correct localPort.
     // Fire-and-forget: the caller awaits the server write, not the local bind.
-    if (isAppMode.value) {
-      removeNativeForward(localPort, direction)
+    // Bridge mappings are bound by the server, so neither side touches native.
+    if (isAppMode.value && previous?.targetKind !== 'bridge' && extra?.targetKind !== 'bridge') {
+      await removeNativeForward(localPort, previous?.direction ?? direction)
       void addNativeForward(localPort, port, host || '', direction)
     }
     await Promise.all([loadPorts(true), loadSSHInfo()])
@@ -729,7 +854,7 @@ export function usePortForward() {
     clearPendingBindTimer(localPort)
     connectingPorts.value.delete(localPort)
     connectingPorts.value = new Set(connectingPorts.value)
-    if (isAppMode.value) {
+    if (isAppMode.value && existing?.targetKind !== 'bridge') {
       removeNativeForward(localPort, existing?.direction)
     }
     await Promise.all([loadPorts(true), loadSSHInfo()])
@@ -791,15 +916,22 @@ export function usePortForward() {
   /** Enable or disable a forwarded port on the backend, then refresh the list.
    *  In app mode, also sync the native SSH tunnel so disabling actually stops
    *  forwarding (otherwise the native layer keeps counting it in the notification). */
-  async function setPortEnabled(localPort: number, enabled: boolean) {
+  async function setServerPortEnabled(localPort: number, enabled: boolean) {
     await apiPut('/api/proxy/ports/enabled', { localPort, enabled })
     await loadPorts(true)
+  }
+
+  async function setPortEnabled(localPort: number, enabled: boolean) {
+    await setServerPortEnabled(localPort, enabled)
     if (isAppMode.value) {
       const p = ports.value.find(x => x.localPort === localPort)
-      if (enabled && p) {
-        void addNativeForward(p.localPort, p.port, p.host || '', p.direction)
-      } else if (!enabled) {
-        removeNativeForward(localPort, p?.direction)
+      // Bridge mappings are bound by the server — nothing for the native layer.
+      if (p && p.targetKind !== 'bridge') {
+        if (enabled) {
+          void addNativeForward(p.localPort, p.port, p.host || '', p.direction)
+        } else {
+          removeNativeForward(localPort, p.direction)
+        }
       }
     }
     // Enabling/disabling changes which ports count toward the verdict, so the
@@ -825,35 +957,95 @@ export function usePortForward() {
     await detectPorts()
   }
 
-  async function syncToNative() {
-    if (!isAppMode.value) return
-    if (getNative()?.getCapabilities?.().tunnel === false) return
-    await loadPorts()
-    const native = getNative()
-    if (!native) return
+  // ── 局域网扫描 ──────────────────────────────────────────────────────
 
-    const enabledPorts = ports.value.filter(p => p.enabled)
-    if (enabledPorts.length === 0) {
-      // No enabled ports on server — stop the native service (avoids idle foreground
-      // service draining battery on Android; no-op on desktop).
-      native.stopBackgroundService?.()
-      return
+  /** 这台宿主能不能扫局域网（网页端不能：发不出裸 TCP、也读不到网卡）。 */
+  const lanScanSupported = computed(() => supportsLanScan())
+
+  /** 读一遍本机可扫描的网卡；没选过网段时跟宿主的自动选择对齐。 */
+  async function loadLanInterfaces() {
+    lanInterfaces.value = await nativeListLanInterfaces()
+    if (!lanSubnet.value) {
+      const def = lanInterfaces.value.find(i => i.default)
+      if (def) lanSubnet.value = def.cidr
     }
+    // 选中的网段没了（换了 Wi-Fi）就跟回默认那张。
+    if (lanSubnet.value && !lanInterfaces.value.some(i => i.cidr === lanSubnet.value)) {
+      const def = lanInterfaces.value.find(i => i.default)
+      lanSubnet.value = def ? def.cidr : ''
+    }
+  }
 
-    const enabledLocalPorts = new Set(enabledPorts.map(p => p.localPort))
+  /** 选中的网段（下拉）。空串表示让宿主自己挑。 */
+  function setLanSubnet(cidr: string) {
+    lanSubnet.value = cidr
+  }
 
-    if (typeof native.getForwardedPorts === 'function') {
-      try {
-        const current: Array<{ port?: number; host?: string; direction?: string }> = JSON.parse((await native.getForwardedPorts()) || '[]')
-        for (const item of current) {
-          const lp = item && item.port
-          if (lp && !enabledLocalPorts.has(lp)) {
-            removeNativeForward(lp, item.direction as PortDirection | undefined)
-          }
-        }
-      } catch {
-        // Ignore parse errors — reconciliation is best-effort.
+  /**
+   * 扫一遍局域网。失败只写 lanScanError，不抛出——调用方都是 @click，
+   * 抛出去就成了 unhandledrejection（与 detectPorts 同一条理由）。
+   */
+  async function scanLan() {
+    if (lanScanning.value) return
+    lanScanning.value = true
+    lanScanError.value = ''
+    try {
+      const res = await nativeScanLanDevices(lanSubnet.value)
+      lanDevices.value = res.devices || []
+      lanScanTruncated.value = res.truncated === true
+      lanHasScanned.value = true
+    } catch (e) {
+      lanDevices.value = []
+      lanScanError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      lanScanning.value = false
+    }
+  }
+
+  /**
+   * Tear down native forwards that no longer match an enabled server mapping.
+   *
+   * `native.getForwardedPorts()` lists the forwards the host currently has:
+   * Android returns `{ port, host, direction }`, HarmonyOS returns the stored
+   * `TunnelMapping`s as `{ port, targetPort, host, direction }`. Both shapes
+   * are accepted; a field the host does not report is simply not compared.
+   */
+  async function pruneNativeForwards(native: ClawBenchNative, enabled: ForwardedPort[], onlyPort?: number) {
+    if (!native.getForwardedPorts) return
+    let current: Array<{ port: number; host?: string; direction?: PortDirection; targetPort?: number }>
+    try {
+      current = JSON.parse(await native.getForwardedPorts())
+    } catch {
+      return // Older bridges can still accept individual binds.
+    }
+    if (!Array.isArray(current)) return
+    for (const item of current) {
+      if (!item?.port || (onlyPort !== undefined && item.port !== onlyPort)) continue
+      const wanted = enabled.find(p => p.localPort === item.port && (p.direction || 'forward') === (item.direction || 'forward'))
+      if (!wanted || (item.host !== undefined && (wanted.host || '127.0.0.1') !== (item.host || '127.0.0.1')) ||
+          (item.targetPort !== undefined && wanted.port !== item.targetPort)) {
+        await removeNativeForward(item.port, item.direction)
       }
+    }
+  }
+
+  function syncToNative() {
+    return serializePortSync(syncEnabledPorts)
+  }
+
+  async function syncEnabledPorts() {
+    if (!isAppMode.value) return
+    const native = getNative()
+    if (!native || native.getCapabilities?.().tunnel === false) return
+    await loadPorts()
+    // Bridge mappings are bound by the server itself (and pushed over the
+    // device channel): the native layer must never try to bind them. They are
+    // also excluded from the "is there anything to forward natively" decision.
+    const enabledPorts = ports.value.filter(p => p.enabled && p.targetKind !== 'bridge')
+    await pruneNativeForwards(native, enabledPorts)
+    if (enabledPorts.length === 0) {
+      await native.stopBackgroundService?.()
+      return
     }
 
     for (const p of enabledPorts) {
@@ -877,7 +1069,6 @@ export function usePortForward() {
     // working even if that monitor is not armed.
     await checkTunnelHealth()
   }
-
   /**
    * Fetch SSH tunnel connection info from server.
    *
@@ -1264,7 +1455,7 @@ export function usePortForward() {
     // it here too means recovery does not depend on that monitor being armed.
     // Only for an explicit `false` — `null` means "no native status", where a
     // reconnect call would be meaningless.
-    if (nativeConnected === false && ports.value.some(p => p.enabled)) {
+    if (nativeConnected === false && ports.value.some(p => p.enabled && !isBridgePort(p))) {
       // Single attempt per round: the next round is scheduled only after this
       // one settles, so a slow connect cannot stack calls on the native queue.
       await nativeReconnectTunnel()
@@ -1376,7 +1567,7 @@ export function usePortForward() {
   /** Internal helper: actually open the port in sandbox or external browser */
   function doOpen(native: ClawBenchNative | undefined, localPort: number, protocol?: string, hostArg?: string, path?: string) {
     if (native?.openInSandbox) {
-      Promise.resolve(native.openInSandbox(localPort, protocol === 'https' ? 'https' : 'http', hostArg || '', path || '', currentSessionId.value || '')).catch(() => {})
+      Promise.resolve(native.openInSandbox(localPort, protocol === 'https' ? 'https' : 'http', hostArg || '', path || '')).catch(() => {})
     } else if (native?.openInBrowser) {
       Promise.resolve(native.openInBrowser(localPort, protocol === 'https' ? 'https' : 'http', hostArg || '', path || '')).catch(() => {})
     }
@@ -1503,59 +1694,6 @@ export function usePortForward() {
     }
   }
 
-  /**
-   * Make sure a mapping the SERVER created has a local listener on this device.
-   *
-   * 服务端能自己登记一条端口映射（`browser_navigate` 打开服务端本机地址时
-   * 会这么做），但客户端本地那个监听端口只能由前端调原生桥来建——注册表里
-   * 有记录不等于这台机器上有人在听。没有这一步，地址被改写成
-   * `localhost:<端口>` 之后浏览器打开就是「拒绝连接」，跟没改写一样。
-   *
-   * 只建「当前没在听」的：先问原生桥这个端口通不通（一次桥调用，比盲建便宜，
-   * 也避免把用户手工建的监听覆盖掉）。`syncToNative()` 是同一件事的整表版本
-   * （启动、回前台时跑），这里只针对一条，因为它是在一条 AI 命令的执行路径
-   * 上——不能把整张端口表重新绑一遍。
-   *
-   * 不抛错：建不起来时浏览器那边会自己报「拒绝连接」，那是更准确的失败原因。
-   */
-  async function ensureLocalListener(localPort: number): Promise<boolean> {
-    if (!isAppMode.value) return false
-    const native = getNative()
-    if (!native) return false
-    if (typeof native.testPortReachable === 'function') {
-      try {
-        if ((await native.testPortReachable(localPort)) === true) return true
-      } catch {
-        // 探测失败就继续往下建：建不起来时浏览器会报出真实原因。
-      }
-    }
-    const mapping = ports.value.find(p => p.localPort === localPort && !isReversePort(p))
-    if (!mapping) return false
-    const bound = await addNativeForward(mapping.localPort, mapping.port, mapping.host || '', mapping.direction)
-    return bound !== null
-  }
-
-  /**
-   * Ensure a port is registered for forwarding, registering it if needed.
-   * Returns the localPort that was assigned (may differ from target port).
-   * Idempotent: if already registered with the same (port, host), returns existing localPort.
-   * If the existing port is currently disabled, it is re-enabled so the caller
-   * (e.g. the localhost URL click handler) can actually open it.
-   * Used by localhost URL click handler to auto-setup port forwarding.
-   */
-  async function ensurePortRegistered(port: number, protocol: string, host?: string): Promise<number> {
-    // Only forward mappings can satisfy a localhost URL click: a reverse entry
-    // with a matching client-side port exposes it on the SERVER, not here.
-    const existing = ports.value.find(p => p.port === port && p.host === (host || '') && !isReversePort(p))
-    if (existing) {
-      if (!existing.enabled) {
-        await setPortEnabled(existing.localPort, true)
-      }
-      return existing.localPort
-    }
-    return registerPort(port, '', protocol, host, 'forward')
-  }
-
   return {
     ports,
     detectedPorts,
@@ -1578,6 +1716,17 @@ export function usePortForward() {
     hasScanned,
     scanning,
     scanError,
+    lanInterfaces,
+    lanSubnet,
+    lanDevices,
+    lanScanning,
+    lanHasScanned,
+    lanScanError,
+    lanScanTruncated,
+    lanScanSupported,
+    loadLanInterfaces,
+    setLanSubnet,
+    scanLan,
     loadPorts,
     registerPort,
     updatePort,
@@ -1599,7 +1748,5 @@ export function usePortForward() {
     openPortWithCheck,
     openInExternalBrowser,
     reconnectPort,
-    ensurePortRegistered,
-    ensureLocalListener,
   }
 }

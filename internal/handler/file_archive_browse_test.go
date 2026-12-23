@@ -85,6 +85,8 @@ func TestServeFileArchiveListAndEntry(t *testing.T) {
 		Name      string `json:"name"`
 		Path      string `json:"path"`
 		Format    string `json:"format"`
+		Size      int64  `json:"size"`
+		Modified  string `json:"modified"`
 		Truncated bool   `json:"truncated"`
 		Entries   []struct {
 			Index int    `json:"index"`
@@ -97,6 +99,12 @@ func TestServeFileArchiveListAndEntry(t *testing.T) {
 	assert.Equal(t, "bundle.zip", listing.Path)
 	assert.Equal(t, "zip", listing.Format)
 	assert.False(t, listing.Truncated)
+	// The archive's own metadata rides on the listing response so the archive
+	// info view can show size and modified time without a second request.
+	info, statErr := os.Stat(filepath.Join(env.ProjectDir, "bundle.zip"))
+	require.NoError(t, statErr)
+	assert.Equal(t, info.Size(), listing.Size)
+	assert.NotEmpty(t, listing.Modified)
 	byName := map[string]int{}
 	for _, e := range listing.Entries {
 		byName[e.Name] = e.Index

@@ -36,6 +36,7 @@ func withSavedToken(f func()) {
 func TestAuth_NoPassword_PassThrough(t *testing.T) {
 	withSavedToken(func() {
 		model.SessionToken = ""
+		model.CookieToken = ""
 
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
@@ -176,6 +177,7 @@ func TestIsAITokenRequest(t *testing.T) {
 func TestAuth_ValidCookie_PassThrough(t *testing.T) {
 	withSavedToken(func() {
 		model.SessionToken = "valid-token"
+		model.CookieToken = "valid-token"
 
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
@@ -196,6 +198,7 @@ func TestAuth_ValidCookie_PassThrough(t *testing.T) {
 func TestAuth_InvalidCookieValue_Returns401(t *testing.T) {
 	withSavedToken(func() {
 		model.SessionToken = "valid-token"
+		model.CookieToken = "valid-token"
 
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
@@ -214,6 +217,7 @@ func TestAuth_InvalidCookieValue_Returns401(t *testing.T) {
 func TestAuth_MissingCookie_Returns401(t *testing.T) {
 	withSavedToken(func() {
 		model.SessionToken = "valid-token"
+		model.CookieToken = "valid-token"
 
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
@@ -369,6 +373,7 @@ func TestGetProjectFromCookie_MalformedEscapeFallsBackToRaw(t *testing.T) {
 func TestAuth_LocalhostWithMCPToken_PassThrough(t *testing.T) {
 	withSavedToken(func() {
 		model.SessionToken = "valid-token"
+		model.CookieToken = "valid-token"
 		middleware.SetMCPToken("mcp-token-value")
 		t.Cleanup(func() { middleware.SetMCPToken("") })
 
@@ -386,6 +391,7 @@ func TestAuth_LocalhostWithMCPToken_PassThrough(t *testing.T) {
 func TestAuth_WrongMCPToken_Returns401(t *testing.T) {
 	withSavedToken(func() {
 		model.SessionToken = "valid-token"
+		model.CookieToken = "valid-token"
 		middleware.SetMCPToken("mcp-token-value")
 		t.Cleanup(func() { middleware.SetMCPToken("") })
 

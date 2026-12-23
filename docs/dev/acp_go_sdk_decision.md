@@ -9,7 +9,7 @@
 
 ## 1. 背景与问题
 
-ClawBench 通过 ACP（Agent Client Protocol）stdio 与各 CLI 智能体通信，使用
+ClawBench 通过 ACP（Agent Client Protocol）stdio 与各 CLI 专家通信，使用
 `github.com/coder/acp-go-sdk`。使用中遇到两类上游缺陷，且观察到上游可能停维：
 
 1. **未知 `sessionUpdate` 变体被错分类**：SDK 的 `SessionUpdate.UnmarshalJSON`

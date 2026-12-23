@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/model"
 )
@@ -73,34 +72,6 @@ func TestACPConnManager_IdleScanNeverBlocksPoolOnOneConnLock(t *testing.T) {
 	}
 }
 
-// A connection busy mid-establish holds conn.mu; reading its pending-approval
-// state must neither block nor report "none" when an approval is actually
-// waiting (the atomic counter is the lock-free source of truth).
-func TestACPConnManager_GetPendingApprovalSessionIDs_DoesNotBlockOrHideBusyConn(t *testing.T) {
-	m := &ACPConnManager{conns: map[string]*ACPConn{}}
-	busy := newACPConn(nil, "busy-approval")
-	busy.client = NewClawBenchACPClient()
-	busy.client.connRef = busy
-	busy.client.RegisterPendingPermissionForTest("k1", &PendingPermissionForTest{SessionID: "acp-1", ToolCallID: "t1"})
-	busy.acpSID = "acp-1"
-	m.SetConnForTest("busy-approval", busy)
-
-	busy.mu.Lock() // a long establish holds conn.mu
-	defer busy.mu.Unlock()
-
-	done := make(chan map[string]bool, 1)
-	go func() { done <- m.GetPendingApprovalSessionIDs() }()
-	select {
-	case got := <-done:
-		assert.True(t, got["busy-approval"],
-			"a busy connection with a waiting approval must still be reported")
-	case <-time.After(2 * time.Second):
-		t.Fatal("GetPendingApprovalSessionIDs blocked on a busy connection's conn.mu")
-	}
-}
-
-// Two goroutines racing to create the same pool entry must converge on one
-// connection (the pool holds exactly one ACPConn per session key).
 func TestACPConnManager_GetOrCreateConn_SingleEntryPerSession(t *testing.T) {
 	m := &ACPConnManager{conns: map[string]*ACPConn{}}
 	m.mu.Lock()
@@ -157,21 +128,4 @@ func TestACPConnManager_GetConnByAgentID_ReturnsAliveBusyConnWithoutLock(t *test
 	case <-time.After(2 * time.Second):
 		t.Fatal("GetConnByAgentID blocked on a busy alive connection")
 	}
-}
-
-// Answering a permission request must clear the lock-free pending counter as
-// well: otherwise the overview keeps showing "approval pending" on a busy
-// connection after the user already replied.
-func TestACPClient_RespondPermissionClearsPendingCounter(t *testing.T) {
-	busy := newACPConn(nil, "busy-approval-answered")
-	client := NewClawBenchACPClient()
-	client.connRef = busy
-	busy.client = client
-	busy.acpSID = "acp-1"
-	client.RegisterPendingPermissionForTest("k1", &PendingPermissionForTest{SessionID: "acp-1", ToolCallID: "t1"})
-
-	require.Equal(t, int64(1), busy.pendingApproval.Load())
-	require.True(t, client.RespondPermission("k1", "allow-once", false))
-	require.Equal(t, int64(0), busy.pendingApproval.Load(),
-		"responding to the permission must publish the new count for lock-free readers")
 }

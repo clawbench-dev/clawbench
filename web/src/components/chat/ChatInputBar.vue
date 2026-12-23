@@ -1,26 +1,50 @@
 <template>
   <div class="chat-input-wrapper" ref="rootRef">
-    <!-- Top action bar (above input box) -->
-    <ActionBar class="chat-top-actions" ref="actionBarRef" mode="menu" v-tip>
-      <button class="chat-action-btn" data-action="session"
+    <div class="chat-composer-actions">
+    <!-- Primary session actions: the two most-used buttons, lifted out of the
+         icon row into labelled pills so they read at a glance (which one creates
+         a session, which one lists them). On a coarse pointer the labels drop
+         and the pills become squares — a phone row has no room for words.
+
+         The session-list pill disappears while the pinned sidebar is open on a
+         wide screen: the list is already on screen, so a button that opens it
+         would be pointing at itself. Narrow screens have no sidebar (they use
+         the drawer), so the pill always stays there. -->
+    <div class="chat-primary-actions">
+      <button
+        v-if="!sessionListPinned"
+        class="chat-action-btn chat-primary-pill"
+        data-action="session"
         :class="{ 'has-unread': chatUnreadCount > 0, 'has-running': chatRunning }"
         @click="$emit('open-session-tab', 'sessions')"
-        :title="t('chat.actions.actionSession')">
+        :title="t('chat.actions.actionSession')"
+        :aria-label="t('chat.actions.actionSession')"
+      >
         <List :size="14" />
+        <span class="chat-primary-pill-label">{{ t('chat.actions.actionSession') }}</span>
       </button>
-      <button class="chat-action-btn"
+      <button
+        class="chat-action-btn chat-primary-pill chat-primary-pill--create"
+        data-action="create-session"
         @click="handleCreateClick"
         @contextmenu.prevent="emit('create-session')"
         :title="t('chat.actions.actionCreate')"
-        :aria-label="t('chat.actions.actionCreate')">
+        :aria-label="t('chat.actions.actionCreate')"
+      >
         <Plus :size="14" />
+        <span class="chat-primary-pill-label">{{ t('chat.actions.actionCreate') }}</span>
       </button>
+    </div>
+    <!-- Top action bar (above input box) -->
+    <ActionBar class="chat-top-actions" ref="actionBarRef" mode="menu" v-tip>
       <button class="chat-action-btn"
+        data-action="session-search"
         @click="$emit('open-session-search')"
         :title="t('chat.actions.actionSearch')">
         <Search :size="14" />
       </button>
       <button class="chat-action-btn"
+        data-action="jump-to-message"
         @click="$emit('open-user-msg-index')"
         :title="t('chat.actions.actionJump')">
         <MessagesSquare :size="14" />
@@ -124,6 +148,7 @@
         <Trash2 :size="14" />
       </button>
     </ActionBar>
+    </div>
     <!-- Free-dialog status strip: what the microphone is hearing right now.
          Without it the mode is a black box — the transcript was collected but
          never shown, so "did it hear me?" could only be answered by waiting to
@@ -488,11 +513,14 @@ import { useVoiceInput } from '@/composables/useVoiceInput'
 import { useChatRecommendation } from '@/composables/useChatRecommendation'
 import { usePlatformDetect } from '@/composables/usePlatformDetect'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
+import { useSessionSidebar } from '@/composables/useSessionSidebar'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { ensureSkillsLoaded, skillMenuRows } from '@/composables/useSkillsState'
 import { useSelfImprove, summarizeSession, setSelfImproveProjectRoot } from '@/plugins/selfimprove/store'
 import { useChatContext } from '@/composables/useChatContext'
+import { appLog } from '@/utils/appLog'
+import { getNative } from '@/utils/clawbenchNative'
 import { setChatDraft, getChatDraft, hasChatDraft, deleteChatDraft } from '@/utils/chatDraftStore.ts'
 import { exceedsPasteLimit, pastedTextToFile } from '@/utils/pasteToAttach.ts'
 import { useCompletionMenu } from '@/composables/useCompletionMenu'
@@ -664,7 +692,7 @@ const freeDialogTitle = computed(() => {
 
 const showModeInfo = computed(() => (isACP.value || isBuiltin.value) && (availableModes.value.length > 0 || hasPreferredMode(props.currentAgentId || '')))
 
-// 思考强度的小标签：有选中的强度才出现。没有强度可选的智能体（例如只报模型、
+// 思考强度的小标签：有选中的强度才出现。没有强度可选的专家（例如只报模型、
 // 从不报 thought_level 的）currentThinkingEffort 恒为空，这一项就不渲染——不会
 // 出现一个空标签。名字走与抽屉同一份翻译（有档位用档位名，认不出显示原文）。
 const currentEffortName = computed(() => effortDisplayName(
@@ -855,6 +883,7 @@ watch(placeholderHints, () => {
 const isTextareaFocused = ref(false)
 
 const dynamicPlaceholder = computed(() => {
+  if (props.placeholderOverride) return props.placeholderOverride
   if (props.loading) return t('chat.input.placeholderQueue')
   if (isTextareaFocused.value) return t('chat.input.placeholder')
   // Unfocused & empty: cycle through hints
@@ -863,6 +892,8 @@ const dynamicPlaceholder = computed(() => {
 
 const props = defineProps({
   inputDisabled: Boolean,
+  /** 固定占位文案（工作流运行会话用它说明「这里是在回答澄清」）。空 = 用轮换提示。 */
+  placeholderOverride: { type: String, default: '' },
   loading: Boolean,
   currentFile: Object,
   currentDir: String,
@@ -1245,6 +1276,12 @@ const showQuickMenu = ref(false)
 // 所以这里加大不会溢出屏幕）。门槛直接复用 useWideScreenLayout 的 isWideScreen
 // （760 设计像素，含 UI 缩放折算），不另造断点。
 const { isWideScreen } = useWideScreenLayout()
+// The pinned session sidebar's open state: while it is on screen (wide layout
+// only — narrow screens use the drawer) the session-list pill is redundant and
+// hides itself. Read from the same composable the sidebar owns, so the two can
+// never disagree about whether the list is visible.
+const sessionSidebar = useSessionSidebar()
+const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
 const quickMenuMaxWidth = computed(() => (isWideScreen.value ? 420 : 260))
 const sendBtnRef = ref(null)
 // Schedule-send: the picker is anchored to the clock button and hands the
@@ -2256,8 +2293,8 @@ function handleCreateClick() {
   // Always open the agent selector, even with a single agent — a one-tap
   // "create" here is easy to mis-tap on mobile and would create an empty
   // session. Requiring an explicit agent selection prevents accidental
-  // session creation. 始终弹智能体选择器（哪怕只有一个智能体）——
-  // 一次误触即建空会话在移动端很容易发生，强制选择智能体可避免误建。
+  // session creation. 始终弹专家选择器（哪怕只有一个专家）——
+  // 一次误触即建空会话在移动端很容易发生，强制选择专家可避免误建。
   emit('show-agent-selector')
 }
 
@@ -2451,6 +2488,21 @@ function onPaste(e) {
   }
 
   if (files.length > 0) {
+    // Android: a clipboard image is a content:// URI, and the WebView paste
+    // hands us a zero-byte File it cannot read — uploading that saves an empty
+    // file and the image never loads. Pull the real bytes through the native
+    // bridge instead (readClipboardImage returns base64 PNG or '').
+    const allEmpty = files.every((f) => f.size === 0)
+    const native = getNative()
+    if (allEmpty && native?.readClipboardImage) {
+      lastPasteTimestamp = now
+      if (e.cancelable) e.preventDefault()
+      if (typeof e.stopPropagation === 'function') e.stopPropagation()
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+      void pasteNativeClipboardImage(native, now)
+      return
+    }
+
     lastPasteTimestamp = now
     if (e.cancelable) e.preventDefault()
     if (typeof e.stopPropagation === 'function') e.stopPropagation()
@@ -2537,6 +2589,42 @@ function dataUrlToFile(dataUrl, filename) {
 
 let lastPasteTimestamp = 0
 let pasteUploadGeneration = 0
+
+/** base64 (no data-URI prefix) → image File for the upload path. */
+function base64ImageToFile(base64, name) {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return new File([bytes], name, { type: 'image/png' })
+}
+
+/**
+ * Android clipboard image: the paste event only gave us an empty File, so ask
+ * the native bridge for the real bytes (base64 PNG) and upload those.
+ */
+async function pasteNativeClipboardImage(native, now) {
+  const generation = ++pasteUploadGeneration
+  clearTimeout(pasteOverlayTimer)
+  isPasteOver.value = true
+  try {
+    const base64 = await native.readClipboardImage()
+    if (!base64) {
+      toast.show(t('upload.unknownError'), { icon: 'warning', type: 'error' })
+      return
+    }
+    const file = base64ImageToFile(base64, `clipboard_${now}.png`)
+    await uploadAndAttach([file])
+  } catch (err) {
+    appLog.w('ChatInputBar', 'native clipboard image paste failed', err)
+    toast.show(t('upload.unknownError'), { icon: 'warning', type: 'error' })
+  } finally {
+    if (generation === pasteUploadGeneration) {
+      pasteOverlayTimer = setTimeout(() => {
+        isPasteOver.value = false
+      }, 200)
+    }
+  }
+}
 
 function dedupePasteFiles(files) {
   const seen = new Set()
@@ -3011,12 +3099,38 @@ defineExpose({
   transition: width 0.3s ease, background 0.3s ease;
 }
 
+/* ── Primary session actions (geometry) ──────────────────────────────────
+   The two most-used buttons on the composer (session list + create session)
+   sit beside the icon row rather than inside it: they are pills with a visible
+   label so "which one lists sessions, which one creates one" reads without
+   hovering. The icon row itself stays icon-only (ActionBar's contract) — these
+   are a sibling of the bar, like a toolbar's context switcher.
+
+   The FILL/colour rules live right after `.chat-action-btn` below: these
+   buttons carry that class for the row's geometry, so a rule placed before it
+   would lose on source order at equal specificity. */
+.chat-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.chat-primary-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+
 /* Top action bar (above input box, compact) */
 /* The strip is ActionBar (menu mode): it owns the layout, the "more" button and
    the label decision — buttons that do not fit are folded into that menu. Only
    the composer-specific chrome stays here. */
 .chat-top-actions {
-  padding: var(--space-1) var(--space-2) var(--space-3);
+  flex: 1;
+  min-width: 0;
+  padding: 0;
 }
 
 /* Auto-speech toggle button */
@@ -3072,6 +3186,67 @@ defineExpose({
    three declarations identical to the shared ones in components.css. */
 .chat-action-btn:active {
   background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+}
+
+/* ── Primary session pills (fill) ────────────────────────────────────────
+   Declared after `.chat-action-btn` on purpose: these buttons carry that class
+   for the row's geometry (padding, radius, font size, transitions), so an
+   equally-specific rule placed earlier would lose on source order.
+
+   Colour: the create pill is the accent one (accent text on a 12% accent tint)
+   — the same recipe `.ab button.is-primary` uses for the create entry in every
+   other header. The accent is unusable as body text in 15 of 36 themes, but
+   this is an icon + a short label on a tinted surface, and it is the ONE
+   accented control on the row. The session-list pill stays neutral (text colour
+   on a text-primary tint) so the pair reads as "one primary, one secondary".
+
+   Coarse pointers (phones/tablets): the label drops — a phone row has neither
+   hover nor room for words. The tap target grows by growing the button itself
+   (padding), NOT with a pseudo-element: `.has-unread::after` (dot) and
+   `.has-running::before` (sweep) already own both pseudo-elements on the
+   session pill. The shape is the same rounded rectangle as desktop. */
+.chat-primary-pill {
+  font-weight: var(--font-weight-semibold);
+  /* Rounded rectangle on both input types (same shape on desktop and phone);
+     a pill read as a different control from the square icon buttons beside it. */
+  border-radius: var(--radius-sm);
+  padding: calc(5 * var(--dp)) var(--space-5);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--text-primary);
+}
+.chat-primary-pill--create {
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  color: var(--accent-color);
+}
+@media (hover: hover) {
+  /* Neutral pill: one step stronger than rest, still neutral. */
+  .chat-action-btn.chat-primary-pill:hover {
+    background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+    color: var(--text-primary);
+  }
+  .chat-action-btn.chat-primary-pill--create:hover {
+    background: color-mix(in srgb, var(--accent-color) 20%, transparent);
+    color: var(--accent-color);
+  }
+}
+.chat-action-btn.chat-primary-pill:active,
+.chat-action-btn.chat-primary-pill--create:active {
+  background: color-mix(in srgb, var(--accent-color) 22%, transparent);
+}
+@media (pointer: coarse) {
+  /* Phone / tablet: the label drops, but the button KEEPS the row's height.
+     An earlier version squared these into 34dp tap targets — that grew the
+     whole composer row from 30dp to 42dp and pushed the input down, which
+     read as "the input bar got taller" rather than "the buttons got bigger".
+     The recognisable half is the fill (accent vs neutral), not the size, so
+     the geometry stays exactly as it was. The radius is the same rounded
+     rectangle as desktop — declared once on the base rule, not overridden. */
+  .chat-primary-pill {
+    padding: calc(5 * var(--dp)) var(--space-4);
+  }
+  .chat-primary-pill-label {
+    display: none;
+  }
 }
 
 

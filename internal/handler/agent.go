@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/avatar"
 	"clawbench/internal/middleware"
@@ -69,13 +71,9 @@ func isValidAgentID(id string) bool {
 	return agentIDRe.MatchString(id)
 }
 
-// ServeAgentSubRoutes handles /api/agents/* sub-routes (e.g. /api/agents/{id}/refresh-models).
+// ServeAgentSubRoutes handles /api/agents/* sub-routes (e.g. /api/agents/{id}/acp-sessions).
 func ServeAgentSubRoutes(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
-	if strings.HasSuffix(path, "/refresh-models") && r.Method == http.MethodPost {
-		ServeAgentRefreshModels(w, r)
-		return
-	}
 	if strings.HasSuffix(path, "/acp-sessions") && r.Method == http.MethodGet {
 		ServeACPSessions(w, r)
 		return
@@ -93,15 +91,17 @@ func ServeAgentSubRoutes(w http.ResponseWriter, r *http.Request) {
 		ServeAgentSkills(w, r)
 		return
 	}
+	// The per-agent knowledge-base catalog for the settings panel. Same
+	// shape and same forwarding rule as /skills above.
+	if strings.HasSuffix(path, "/kb-collections") {
+		ServeAgentKBCollections(w, r)
+		return
+	}
 	// Forwarded regardless of method so a wrong one answers 405 instead of
 	// claiming the route does not exist (same rationale as the self-test pair
 	// below).
 	if strings.HasSuffix(path, "/sessions") {
 		ServeAgentSessions(w, r)
-		return
-	}
-	if strings.HasSuffix(path, "/rescan") && r.Method == http.MethodPost {
-		serveAgentsRescan(w, r)
 		return
 	}
 	if strings.HasSuffix(path, "/reorder") && r.Method == http.MethodPut {
@@ -150,7 +150,7 @@ func serveAgentsReorder(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"success": true})
 		return
 	}
-	if err := service.ReorderAgents(req.IDs); err != nil {
+	if err := agentstore.ReorderAgents(req.IDs); err != nil {
 		slog.Error("failed to reorder agents", "error", err)
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
@@ -207,7 +207,7 @@ func ServeAgents(w http.ResponseWriter, r *http.Request) {
 // register an unknown project); an unknown project simply sees the globals,
 // which is the same as before the agent existed.
 func visibleAgentsInProject(agents []*model.Agent, projectPath string) []*model.Agent {
-	projectID, projectKnown, pidErr := store.ProjectIDByPath(projectPath)
+	projectID, projectKnown, pidErr := service.ProjectIDByPath(projectPath)
 	if pidErr != nil {
 		projectKnown = false
 	}
@@ -501,10 +501,11 @@ func resolveAgentModelLists(agents []*model.Agent, states map[string]*acpState,
 			continue
 		}
 
-		// A bound provider's models are ADDED to the resolved list, not replaced
-		// by it — see model.Agent.MergeProviderModels. The provider entries stay
-		// flagged in ProviderModels so the picker can group them by source.
-		resolved = a.MergeProviderModels(resolved)
+		// A bound provider's curated models ARE the list — see
+		// model.Agent.ApplyProviderModels: the endpoint decides what can run, and
+		// the ids the CLI announced are not on its menu. The provider entries
+		// stay flagged in ProviderModels so the picker can group them by source.
+		resolved = a.ApplyProviderModels(resolved)
 
 		// Publish the resolved list as Models.
 		//
@@ -581,6 +582,13 @@ func backendInstallCmd(backend string) string {
 }
 
 func serveAgentsGet(w http.ResponseWriter, r *http.Request) {
+	// 兜底清理：名单里可能留着已经删掉的 MCP 服务 / 技能 / 知识库。删除时的
+	// 清理（agentstore.PruneXxx）覆盖了走接口的路径，但直接改 config.yaml 删
+	// 服务、手动删技能目录这些不走接口，只有这里能兜住。
+	//
+	// 只在有人读列表时做——开销是几条查询，不值得为它开一个定时任务。
+	pruneStaleChecklists()
+
 	configMutex.RLock()
 	agents := model.GetAgentList()
 	defaultAgent := model.GetDefaultAgentID()
@@ -627,7 +635,7 @@ func serveAgentsGet(w http.ResponseWriter, r *http.Request) {
 		// writes to.
 		DefaultModelConfigOptions map[string]string `json:"defaultModelConfigOptions,omitempty"`
 	}
-	usageByAgent, usageErr := service.GetAllAgentUsage()
+	usageByAgent, usageErr := agentstore.GetAllAgentUsage()
 	if usageErr != nil {
 		// Counts are advisory (they gate a button, and deletion re-checks
 		// server-side); a failed count must not break the whole list.
@@ -664,16 +672,60 @@ func serveAgentsPost(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SourceID   string `json:"source_id"`
 		Name       string `json:"name"`
+		Specialty  string `json:"specialty"`
+		HarnessID  string `json:"harness_id"`
 		AcpCommand string `json:"acp_command"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.SourceID == "" {
-		serveAgentsCreate(w, r, req.Name, req.AcpCommand)
+	if req.SourceID != "" {
+		serveAgentsDuplicate(w, r, req.SourceID, req.Name)
 		return
 	}
-	serveAgentsDuplicate(w, r, req.SourceID, req.Name)
+	// {harness_id, name, specialty?} — the creation wizard's shape: pick the AI
+	// first, then name the agent. Everything AI-side comes from that harness.
+	if strings.TrimSpace(req.HarnessID) != "" {
+		serveAgentsCreateOnHarness(w, r, req.HarnessID, req.Name, req.Specialty)
+		return
+	}
+	serveAgentsCreate(w, r, req.Name, req.AcpCommand)
+}
+
+// serveAgentsCreateOnHarness creates an agent that runs on an EXISTING harness.
+//
+// This is the wizard's "create agent" step: the user picked a harness (step 1)
+// and named the agent (step 2); the advanced choices (skills / MCP / knowledge
+// base / tool grant) are applied afterwards through PATCH /api/agents.
+func serveAgentsCreateOnHarness(w http.ResponseWriter, r *http.Request, harnessID, name, specialty string) {
+	if name == "" || utf8.RuneCountInString(name) > 64 {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAgentName")
+		return
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	if model.GetHarness(harnessID) == nil {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+
+	created, err := agentstore.CreateAgentOnHarness(name, specialty, harnessID)
+	if err != nil {
+		slog.Error("failed to create agent on harness", "harness", harnessID, "error", err)
+		switch {
+		case errors.Is(err, agentstore.ErrAgentNameReserved):
+			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameReserved")
+		case errors.Is(err, agentstore.ErrAgentNameTaken):
+			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameTaken")
+		default:
+			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		}
+		return
+	}
+	model.AddAgent(created)
+	writeJSON(w, http.StatusOK, created)
 }
 
 // serveAgentsCreate creates a user-defined ACP agent from a spawn command
@@ -692,16 +744,16 @@ func serveAgentsCreate(w http.ResponseWriter, r *http.Request, name, acpCommand 
 	configMutex.Lock()
 	defer configMutex.Unlock()
 
-	created, err := service.CreateCustomACPAgent(name, acpCommand)
+	created, err := agentstore.CreateCustomACPAgent(name, acpCommand)
 	if err != nil {
 		slog.Error("failed to create custom acp agent", "name", name, "error", err)
 		switch {
-		case errors.Is(err, service.ErrAgentNameReserved):
+		case errors.Is(err, agentstore.ErrAgentNameReserved):
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameReserved")
-		case errors.Is(err, service.ErrAgentNameTaken):
+		case errors.Is(err, agentstore.ErrAgentNameTaken):
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameTaken")
-		case errors.Is(err, service.ErrAcpCommandRequired),
-			errors.Is(err, service.ErrAcpCommandTooLong):
+		case errors.Is(err, agentstore.ErrAcpCommandRequired),
+			errors.Is(err, agentstore.ErrAcpCommandTooLong):
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
 		default:
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -709,18 +761,11 @@ func serveAgentsCreate(w http.ResponseWriter, r *http.Request, name, acpCommand 
 		return
 	}
 
-	// Runtime-only fields, populated BEFORE publishing — same publish-then-mutate
-	// rule as the duplicate path. A custom-acp agent has no spec, so
+	// AddAgent recomputes every backend-derived field before publishing (see
+	// model.applyBackendDerived), so this path assigns none of them by hand. A
+	// custom-acp agent's backend is deliberately absent from the registry, so
 	// CanRefreshModels/ThinkingEffortLevels stay at their zero values and every
 	// capability arrives from the agent itself over ACP.
-	created.SupportsMidTurn = model.BackendSupportsMidTurn(created.Backend)
-	created.SupportsQRLogin = model.BackendSupportsQRLogin(created.Backend)
-	created.LoginHint = model.BackendLoginHint(created.Backend)
-	created.LoginCmd = model.BackendLoginCmd(created.Backend)
-	// A custom agent's backend is deliberately absent from the registry, so
-	// discovery does not own its command and the settings UI may edit it.
-	created.BackendHasSpec = model.FindSpecByBackend(created.Backend) != nil
-
 	model.AddAgent(created)
 
 	writeJSON(w, http.StatusOK, created)
@@ -736,14 +781,14 @@ func serveAgentsDuplicate(w http.ResponseWriter, r *http.Request, sourceID, name
 	configMutex.Lock()
 	defer configMutex.Unlock()
 
-	clone, err := service.DuplicateAgent(sourceID, name)
+	clone, err := agentstore.DuplicateAgent(sourceID, name)
 	if err != nil {
 		slog.Error("failed to duplicate agent", "source", sourceID, "error", err)
-		if errors.Is(err, service.ErrAgentNameReserved) {
+		if errors.Is(err, agentstore.ErrAgentNameReserved) {
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameReserved")
 			return
 		}
-		if errors.Is(err, service.ErrAgentNameTaken) {
+		if errors.Is(err, agentstore.ErrAgentNameTaken) {
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameTaken")
 			return
 		}
@@ -755,63 +800,16 @@ func serveAgentsDuplicate(w http.ResponseWriter, r *http.Request, sourceID, name
 		return
 	}
 
-	// Populate runtime-only fields BEFORE publishing. AddAgent hands the pointer
-	// to every later GetAgent/GetAgentList caller, and those readers read these
-	// fields without holding agentsMu (serveAgentsGet marshals the handed-out
-	// pointers after releasing configMutex), so assigning them afterwards would
-	// be the same publish-then-mutate race this file was fixed for elsewhere.
-	if spec := model.FindSpecByBackend(clone.Backend); spec != nil {
-		clone.BackendHasSpec = true
-		clone.SupportsQRLogin = spec.QRLoginCmd != ""
-		clone.LoginHint = spec.LoginHint
-		clone.LoginCmd = spec.LoginCmd
-		if model.CanDiscoverModels(*spec) {
-			clone.CanRefreshModels = true
-		}
-		if len(clone.ThinkingEffortLevels) == 0 && len(spec.ThinkingEffortLevels) > 0 {
-			clone.ThinkingEffortLevels = spec.ThinkingEffortLevels
-		}
-	}
-	clone.SupportsMidTurn = model.BackendSupportsMidTurn(clone.Backend)
-
-	// Add to in-memory maps for immediate reflection — last, fully formed.
+	// AddAgent recomputes every backend-derived field BEFORE publishing, so
+	// readers that hold the handed-out pointer never observe a half-populated
+	// copy. Assigning them here instead is what left a duplicate with no model
+	// source at all (the model-source row read all three answers as false).
 	model.AddAgent(clone)
 
 	writeJSON(w, http.StatusOK, clone)
 }
 
-// serveAgentsRescan handles POST /api/agents/rescan — re-runs the agent refresh
-// pipeline (detect CLIs → discover models → persist → reload memory).
-// This brings back any auto-detected agents that were accidentally deleted.
-func serveAgentsRescan(w http.ResponseWriter, r *http.Request) {
-	configMutex.Lock()
-	defer configMutex.Unlock()
-
-	// A rescan is an explicit user action, so bypass the discovery cache and
-	// re-probe every backend.
-	model.InvalidateAllDiscoveredModels()
-	if _, err := model.RefreshAgents(store.WriteDB(), model.RefreshOptions{}); err != nil {
-		slog.Error("agent rescan failed", "error", err)
-		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
-		return
-	}
-
-	// Return the current agent list (same shape as GET /api/agents), scoped to
-	// the caller's project. Without the same filter GET applies, rescan would
-	// leak every project-scoped agent (and a possibly-scoped default) to any
-	// caller — including the /cb-agent command, which is told GET only returns
-	// the current project's agents.
-	projectPath := middleware.GetProjectFromCookie(r)
-	agents := visibleAgentsInProject(model.GetAgentList(), projectPath)
-	defaultAgent := visibleDefaultAgent(model.GetDefaultAgentID(), agents, projectPath)
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"agents":       agents,
-		"defaultAgent": defaultAgent,
-	})
-}
-
-func serveAgentsDelete(w http.ResponseWriter, r *http.Request) {
+func serveAgentsDelete(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	var req struct {
 		ID string `json:"id"`
 	}
@@ -914,8 +912,27 @@ func serveAgentsDelete(w http.ResponseWriter, r *http.Request) {
 		slog.Info("closed ACP connections after agent delete", "agent", req.ID)
 	}
 
-	// Remove from in-memory maps
+	// Remove from in-memory maps. The capability record goes with it: the agent
+	// id is reused by a later re-scan, and the row's own columns were deleted
+	// with the agent, so keeping the cached record would serve the deleted
+	// backend's model list as the re-created agent's own.
+	//
+	// Forget runs BEFORE the agent leaves the map: it resolves the agent's
+	// harness through the roster, and an agent that is already gone would look
+	// like "no harness" and leave the harness's entry behind.
+	//
+	// The "already asked" flag on the harness row is cleared only when this was
+	// its LAST agent (the store decides that): a sibling still running there has
+	// been asked already, but a harness nobody runs on must not keep saying
+	// acp_initialized = 1 or the next agent created there is skipped by the
+	// automatic probe. The agent row is already deleted by now, so this goes by
+	// harness id.
+	harnessID := agent.HarnessID
+	resetAgentRuntimeState(req.ID)
 	model.DeleteAgent(req.ID)
+	if harnessID != "" && !harnessHasAnyAgent(harnessID) {
+		clearHarnessACPInitialized(harnessID)
+	}
 
 	slog.Info("agent deleted with takeover",
 		"agent", req.ID,
@@ -1034,7 +1051,19 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	}
 
 	configMutex.Lock()
-	defer configMutex.Unlock()
+	// NOT deferred: the ACP connections are closed AFTER this lock is released
+	// (closing waits for the old process to exit). `unlock` is called on every
+	// return path; the deferred call is a safety net for a future early return
+	// that forgets it (an unlock of an unlocked mutex is a no-op here only if
+	// we track it — so the deferred call checks the flag).
+	unlocked := false
+	unlock := func() {
+		if !unlocked {
+			unlocked = true
+			configMutex.Unlock()
+		}
+	}
+	defer unlock()
 
 	agent := model.GetAgent(agentID)
 	if agent == nil {
@@ -1048,7 +1077,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	// user's. The app's own page never sends these fields; this guard is for
 	// the API.
 	//
-	// 技能清单与 MCP 清单**不在此列**：它们跟普通智能体一样可改（应用清单里的
+	// 技能清单与 MCP 清单**不在此列**：它们跟普通专家一样可改（应用清单里的
 	// skills / mcp 只是初始勾选，应用升级时按清单覆盖用户的选择）。
 	if agent.SourceApp != "" {
 		for _, field := range []string{
@@ -1070,8 +1099,12 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	// the new command is published, so no concurrent turn can observe the old
 	// command and spawn a replacement.
 	closeACPConns := false
+	// Which connections to close once the lock is released: a whole harness
+	// (every agent on it) or one agent (an agent with no harness).
+	closeConnsFor := ""
+	closeAgentConns := ""
 
-	ap := service.AgentPatch{}
+	ap := agentstore.AgentPatch{}
 
 	// Validate and apply preferred_mode
 	if v, exists := patch["preferred_mode"]; exists {
@@ -1188,7 +1221,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		// One model's entry only: the read-modify-write runs in its own
 		// transaction, so another model's picks (or a concurrent session's) are
 		// never overwritten.
-		ap.ConfigOptionsForModel = &service.ConfigOptionsModelPatch{ModelID: defaultModelID, Picks: picks}
+		ap.ConfigOptionsForModel = &agentstore.ConfigOptionsModelPatch{ModelID: defaultModelID, Picks: picks}
 	}
 
 	// Validate and apply acp_command. This is what makes a user-defined ACP
@@ -1212,7 +1245,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		}
 		acpCommand, _ := v.(string)
 		acpCommand = strings.TrimSpace(acpCommand)
-		if len(acpCommand) > service.MaxAcpCommandBytes {
+		if len(acpCommand) > agentstore.MaxAcpCommandBytes {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAcpCommand")
 			return
 		}
@@ -1392,6 +1425,24 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		ap.MCPServers = &policy
 	}
 
+	// Knowledge-base checklist: which collections this agent may read and
+	// write. Same shape as the MCP checklist above, but the entries are
+	// collection IDS (a collection can be renamed; a name would break the
+	// binding).
+	if v, exists := patch["kb_collections"]; exists {
+		raw, ok := v.(map[string]any)
+		if !ok {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		policy, err := decodeKBChecklist(raw)
+		if err != nil {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		ap.KBCollections = &policy
+	}
+
 	// Tool grant (built-in backend only). Decoded from the same raw JSON the
 	// agent's own column uses, so the client sends one shape and the server
 	// stores it verbatim (after normalization).
@@ -1480,7 +1531,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			// Write path: registering an unknown project is intentional (see
 			// projectIDArg) — scoping must work even if the project has no row
 			// yet, and the read side resolves the id back through the registry.
-			projectID, pidErr := store.ProjectIDForPath(projectPath)
+			projectID, pidErr := service.ProjectIDForPath(projectPath)
 			if pidErr != nil {
 				writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 				return
@@ -1606,12 +1657,12 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	}
 
 	// Persist to database
-	if err := service.PatchAgentFields(agentID, ap); err != nil {
-		if errors.Is(err, service.ErrAgentNameReserved) {
+	if err := agentstore.PatchAgentFields(agentID, ap); err != nil {
+		if errors.Is(err, agentstore.ErrAgentNameReserved) {
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameReserved")
 			return
 		}
-		if errors.Is(err, service.ErrAgentNameTaken) {
+		if errors.Is(err, agentstore.ErrAgentNameTaken) {
 			writeLocalizedErrorf(w, r, http.StatusConflict, "AgentNameTaken")
 			return
 		}
@@ -1654,11 +1705,9 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			agent.AvatarSeed = *ap.AvatarSeed
 		}
 		if ap.CustomSystemPrompt != nil {
+			// The composed prompt is derived from this text; UpdateAgent
+			// recomposes it after this closure returns.
 			agent.CustomSystemPrompt = *ap.CustomSystemPrompt
-			// Keep the in-memory runtime prompt in step with the new text. The
-			// stored value is CustomSystemPrompt; this composition is derived and
-			// is redone from scratch on the next load.
-			agent.RuntimeSystemPrompt = model.ComposeSystemPrompt(agent.CustomSystemPrompt, agent.BuiltinBackend)
 		}
 		if ap.SortOrder != nil {
 			agent.SortOrder = *ap.SortOrder
@@ -1691,6 +1740,13 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		}
 		if ap.SkillUnpicked != nil {
 			agent.SkillUnpicked = append([]string(nil), (*ap.SkillUnpicked)...)
+		}
+		if ap.KBCollections != nil {
+			// Same slice-copy reasoning as the MCP policy above.
+			policy := *ap.KBCollections
+			policy.Picked = append([]int64(nil), policy.Picked...)
+			policy.Unpicked = append([]int64(nil), policy.Unpicked...)
+			agent.KBCollections = policy
 		}
 		if ap.ClearProjectID {
 			agent.ProjectID = nil
@@ -1725,8 +1781,30 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	// The new command is now published, so closing the old ACP connections
 	// cannot race a turn into spawning a replacement.
 	if closeACPConns {
-		ai.GetACPConnManager().CloseConnsByAgentID(agentID)
-		slog.Info("closed ACP connections", "agent", agentID, "reason", "acp command changed")
+		// A different command means a different agent program: what the old one
+		// reported (models, modes, commands) describes something that is no
+		// longer installed here, and "already asked" must not stop the new one
+		// from being asked. Same treatment as a backend switch — and the
+		// harness's persisted snapshot goes with it (it is the harness's row
+		// now, not the agent's).
+		//
+		// The command lives on the harness, so the reset covers the whole
+		// harness: every agent running on it loses the old program's answer.
+		// The connections themselves are closed AFTER the config lock is
+		// released (see closeConnsFor below): closing waits for the old process
+		// to exit, which is too long to hold that lock for.
+		if h := model.GetHarness(agent.HarnessID); h != nil {
+			resetHarnessRuntimeState(h.ID)
+			closeConnsFor = h.ID
+		} else {
+			resetAgentRuntimeState(agentID)
+			if err := agentstore.ClearHarnessSnapshot(agentID); err != nil {
+				slog.Warn("failed to clear harness snapshot", "agent", agentID, "error", err)
+			}
+			closeConnsFor = ""
+			closeAgentConns = agentID
+		}
+		slog.Info("closing ACP connections", "agent", agentID, "reason", "acp command changed")
 	}
 
 	// A cleared binding must also undo the config-file edit — but only when no
@@ -1740,6 +1818,16 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		}
 	}
 
+	// Everything the response needs is done; drop the lock before closing the
+	// old processes (close() waits for them to exit, up to 3s each).
+	unlock()
+	if closeConnsFor != "" {
+		closeHarnessConns(closeConnsFor)
+	}
+	if closeAgentConns != "" {
+		ai.GetACPConnManager().CloseConnsByAgentID(closeAgentConns)
+	}
+
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -1749,148 +1837,6 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 // the AI model itself at inference time.
 func containsPromptOverride(prompt string) bool {
 	return model.PromptLooksLikeOverride(prompt)
-}
-
-// ServeAgentRefreshModels handles POST /api/agents/{id}/refresh-models — triggers a
-// re-discovery of everything the agent offers (models, thinking levels, modes and
-// slash commands) and returns the updated model list.
-//
-// An ACP agent is refreshed by asking the AGENT itself: it is the only
-// authority for its own model list, thinking levels, modes and commands —
-// those arrive in its session/new response and in the available_commands_update
-// it pushes right after. The probe creates a throwaway session and deletes it
-// again (see ai.ProbeACPState).
-//
-// An in-process backend (the built-in agent) has no ACP connection, so it is
-// refreshed through its own ModelSource when it declares one. The built-in
-// agent declares none, which is why its refresh returns an empty list.
-//
-// The ACP branch deliberately does NOT fall back to local discovery when the
-// probe fails: that list is a guess for an agent running over ACP (ACP has no
-// client-side default-model concept), and reporting it as runnable is exactly
-// the bug the empty-list gate below exists to prevent. A failed probe is
-// reported as a failure.
-//
-// The response carries the same shape GET /api/agents reports: `models` is the
-// list resolved against the ACP models (ACP membership wins). Returning the raw
-// discovered list as `models` made a refresh silently replace an
-// ACP-authoritative list with models the running agent cannot actually execute.
-func ServeAgentRefreshModels(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
-		return
-	}
-
-	// Extract agent ID from path: /api/agents/{id}/refresh-models
-	path := strings.TrimPrefix(r.URL.Path, "/api/agents/")
-	agentID := strings.TrimSuffix(path, "/refresh-models")
-
-	if !isValidAgentID(agentID) {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
-		return
-	}
-
-	configMutex.Lock()
-	agent := model.GetAgent(agentID)
-	configMutex.Unlock()
-	if agent == nil {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
-		return
-	}
-
-	// Snapshot the agent: the probe runs a real process (seconds), and the
-	// shared pointer may be replaced by a concurrent refresh/reload meanwhile.
-	snapshot := *agent
-
-	// ACP: probe the agent itself. Held outside configMutex on purpose — the
-	// probe spawns a process and waits on RPCs; holding the config lock for that
-	// would stall every /api/agents read for the duration.
-	if agentUsesACP(&snapshot) {
-		refreshViaACPProbe(w, r, &snapshot)
-		return
-	}
-
-	// The in-process (built-in) agent: its list is derived from the provider
-	// binding, not discovered from a CLI, so it never reaches the discovery path
-	// below — that path would answer ModelDiscoveryNotSupported for it.
-	if respondWithBuiltinModels(w, r, &snapshot) {
-		return
-	}
-
-	configMutex.Lock()
-	defer configMutex.Unlock()
-
-	var models []model.AgentModel
-	canDiscover := model.HasModelSource(agent.Backend)
-
-	if canDiscover {
-		// A manual refresh must reflect the CLI's current state, not a cached
-		// answer from startup, so drop the cached entry first.
-		model.InvalidateDiscoveredModels(agent.Backend)
-		models, _ = model.DiscoverWithDetail(agent.Backend)
-	}
-
-	if len(models) == 0 {
-		// No discovery method available at all
-		if !canDiscover {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "ModelDiscoveryNotSupported")
-			return
-		}
-		// Discovery method available but returned nothing — check for specific errors
-		spec := model.FindSpecByBackend(agent.Backend)
-		if spec != nil {
-			if err := model.CheckCLIExistsErr(spec.DefaultCmd); err != nil {
-				slog.Warn("model refresh failed: CLI not available", "agent", agentID, "backend", agent.Backend, "cmd", spec.DefaultCmd, "error", err)
-				writeLocalizedErrorf(w, r, http.StatusNotFound, "CLINotFound")
-				return
-			}
-		}
-		_, reason := model.DiscoverWithDetail(agent.Backend)
-		slog.Warn("model refresh returned no models", "agent", agentID, "backend", agent.Backend, "reason", reason)
-		var detail map[string]any
-		if reason != "" {
-			detail = map[string]any{"detail": reason}
-		}
-		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "ModelDiscoveryFailed", detail)
-		return
-	}
-
-	// Update in-memory agent (regardless of ModelsAutoDetected — manual refresh
-	// always overrides). UpdateAgent publishes a copy, so persist THAT one: the
-	// `agent` pointer read earlier is the pre-update snapshot and saving it
-	// would write the old model list back to the database.
-	// The refreshed list is the persisted one; the RESPONSE is the resolved
-	// view (discovered order/names with ACP membership applied), so the client
-	// never downgrades an ACP agent's list to the raw discovery result.
-	updated := model.UpdateAgent(agentID, func(a *model.Agent) {
-		a.Models = models
-		a.ModelsAutoDetected = true
-	})
-	if updated == nil {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
-		return
-	}
-	agent = updated
-
-	// Update database
-	if err := service.SaveAgent(store.WriteDB(), agent); err != nil {
-		slog.Warn("failed to persist model refresh to DB", "agent", agentID, "error", err)
-	}
-
-	// Resolve against the cached ACP models, if any, exactly like GET /api/agents
-	// does. See resolveRefreshedModels for the gate applied on top.
-	// Resolve against the RUNTIME registry, not the agent row: agent.Models was
-	// just overwritten with the discovered list, so a membership check that
-	// read it would find every discovered model "supported" and answer with the
-	// raw list — exactly the bug this resolution exists to prevent.
-	resolved := resolveRefreshedModels(updated, models)
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		// Prices must be attached on BOTH refresh paths: the client writes these
-		// lists straight onto the agent, so a refresh that omitted them would
-		// wipe every price tag until the next /api/agents fetch.
-		"models": model.WithPrices(resolved),
-	})
 }
 
 // agentUsesACP reports whether a refresh should ask the agent over ACP. Every
@@ -1922,8 +1868,8 @@ func builtinModelRefresherFor(backendID string) (builtinModelRefresher, bool) {
 	return refresher, ok
 }
 
-// respondWithBuiltinModels answers POST /api/agents/{id}/refresh-models for an
-// in-process agent, and reports whether it handled the request.
+// respondWithBuiltinModels answers POST /api/harnesses/{id}/refresh-models for
+// an in-process harness, and reports whether it handled the request.
 //
 // The built-in agent has nothing to discover: its models are the provider
 // binding the user configured, and its backend names them without a probe. It
@@ -1957,8 +1903,8 @@ func respondWithBuiltinModels(w http.ResponseWriter, r *http.Request, agent *mod
 	return true
 }
 
-// refreshViaACPProbe answers POST /api/agents/{id}/refresh-models for an ACP
-// agent by asking the agent itself, then deleting the throwaway session.
+// refreshViaACPProbe answers POST /api/harnesses/{id}/refresh-models for an ACP
+// harness by asking the AI itself, then deleting the throwaway session.
 //
 // Writes the response in every path.
 func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Agent) {
@@ -1996,11 +1942,26 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	// the automatic one, so leaving it unmarked made a manual refresh advance
 	// nothing: the next new session probed AGAIN and flashed the mask for an
 	// agent the user had just refreshed by hand.
-	markACPInitialized(agent.ID)
+	// Record "we asked and it answered" against the right row: an agent probe
+	// marks that agent's harness, a HARNESS probe (no agent on it yet — the
+	// synthetic target built from the harness row) marks the harness itself.
+	if model.GetAgent(agent.ID) != nil {
+		markACPInitialized(agent.ID)
+	} else if h := model.GetHarness(agent.ID); h != nil {
+		markHarnessACPInitialized(h.ID)
+	}
 
 	current := model.GetAgent(agent.ID)
 	if current == nil {
-		writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
+		// A harness probe: there is no agent row to read the "discovered" list
+		// from, so take the harness's own snapshot (and keep the probe's answer
+		// usable instead of 404-ing after having spawned a process).
+		h := model.GetHarness(agent.ID)
+		if h == nil {
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
+			return
+		}
+		writeHarnessProbeResult(w, h, res, start)
 		return
 	}
 	discovered := current.Models
@@ -2017,11 +1978,11 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	if resolved == nil {
 		resolved = []model.AgentModel{}
 	}
-	// Same rule as GET /api/agents: the provider's curated models are part of
-	// the selectable set, not something the agent's own report may erase. A
-	// manual refresh used to drop them, so the binding's models vanished from
-	// the picker until the next full page load (issue #651).
-	resolved = current.MergeProviderModels(resolved)
+	// Same rule as GET /api/agents: the provider's curated models ARE the list,
+	// not something the agent's own report may erase. A manual refresh used to
+	// drop them, so the binding's models vanished from the picker until the next
+	// full page load (issue #651).
+	resolved = current.ApplyProviderModels(resolved)
 
 	// Mode/thinking/command lists ride along so the client does not need a second
 	// round trip. Built from the probe's result rather than read back from the
@@ -2056,6 +2017,70 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 
 	slog.Info("acp state probe refresh done",
 		"agent", agent.ID,
+		"models", len(resolved),
+		jsonCommands, len(res.Commands),
+		"session_deleted", res.SessionDeleted,
+		"elapsed", time.Since(start))
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models":   model.WithPrices(resolved),
+		"acpState": state,
+	})
+}
+
+// markHarnessACPInitialized records "we asked this harness and it answered" on
+// the harness row itself (and in memory), for a harness probe that has no agent
+// on it yet — markACPInitialized goes through the agent's harness_id, which
+// does not exist in that case.
+func markHarnessACPInitialized(harnessID string) {
+	if harnessID == "" {
+		return
+	}
+	if updated := model.UpdateHarness(harnessID, func(h *model.Harness) {
+		h.ACPInitialized = true
+	}); updated != nil {
+		if err := agentstore.SaveHarnessRow(updated); err != nil {
+			slog.Warn("failed to record harness acp_initialized", "harness", harnessID, "error", err)
+		}
+	}
+}
+
+// writeHarnessProbeResult answers a HARNESS ACP probe (no agent on that harness
+// yet): the resolved list comes from the harness's own snapshot and the
+// capability bits from the registry entry keyed by the harness id.
+func writeHarnessProbeResult(w http.ResponseWriter, h *model.Harness, res *ai.ACPStateProbeResult, start time.Time) {
+	var resolved []model.AgentModel
+	if len(res.Models) > 0 {
+		resolved = model.ResolveModels(h.Models, res.Models, res.CurrentModelID)
+	}
+	if resolved == nil {
+		resolved = []model.AgentModel{}
+	}
+
+	state := map[string]any{jsonCommands: res.Commands}
+	caps := &acpState{}
+	fillRuntimeCapabilities(caps, ai.GetAgentCapabilityRegistry(), h.ID)
+	state["forkSession"] = caps.ForkSession
+	state["forkSessionProbed"] = caps.ForkSessionProbed
+	state["deleteSession"] = caps.DeleteSession
+	state["deleteSessionProbed"] = caps.DeleteSessionProbed
+	state["mcpHTTP"] = caps.McpHTTP
+	state["mcpSSE"] = caps.McpSSE
+	if len(res.Modes) > 0 {
+		state["modeState"] = map[string]any{
+			"currentModeId":  res.CurrentModeID,
+			"availableModes": res.Modes,
+		}
+	}
+	if len(res.Efforts) > 0 {
+		state["thinkingEffortState"] = map[string]any{
+			"currentId":       res.CurrentEffortID,
+			"availableLevels": res.Efforts,
+		}
+	}
+
+	slog.Info("acp state probe refresh done",
+		"harness", h.ID,
 		"models", len(resolved),
 		jsonCommands, len(res.Commands),
 		"session_deleted", res.SessionDeleted,
@@ -2122,19 +2147,19 @@ func resolveRefreshedModels(agent *model.Agent, discovered []model.AgentModel) [
 		// The discovered list must not be presented as runnable over ACP, but a
 		// bound provider's models are configured, not guessed — they stay
 		// (issue #651).
-		return agent.MergeProviderModels(nil)
+		return agent.ApplyProviderModels(nil)
 	}
-	// A bound provider's models are part of the selectable set on this path too,
-	// for the same reason as GET /api/agents (issue #651): the client writes the
+	// A bound provider's models are the selectable set on this path too, for the
+	// same reason as GET /api/agents (issue #651): the client writes the
 	// response straight onto the agent, so omitting them here would drop the
 	// binding's models on every manual refresh.
 	if ml == nil {
-		return agent.MergeProviderModels(discovered)
+		return agent.ApplyProviderModels(discovered)
 	}
 	if r := model.ResolveModels(discovered, ml.Models, ml.CurrentModelID); len(r) > 0 {
-		return agent.MergeProviderModels(r)
+		return agent.ApplyProviderModels(r)
 	}
-	return agent.MergeProviderModels(discovered)
+	return agent.ApplyProviderModels(discovered)
 }
 
 // modelListStateForAgent returns the cached ACP model state for an agent, or nil
@@ -2904,6 +2929,51 @@ func stringListField(v any) ([]string, error) {
 			return nil, fmt.Errorf("expected an array of strings")
 		}
 		out = append(out, s)
+	}
+	return out, nil
+}
+
+// decodeKBChecklist parses the knowledge-base checklist payload of PATCH
+// /api/agents.
+//
+// 形状：{"picked":[1,2],"unpicked":[3]}。两个字段都是整数数组，缺省等于空。
+// 与 MCP 的清单同构，区别只在条目是知识库编号而不是名字。
+func decodeKBChecklist(raw map[string]any) (model.KBCollectionPolicy, error) {
+	for key := range raw {
+		if key != "picked" && key != "unpicked" {
+			return model.KBCollectionPolicy{}, fmt.Errorf("unknown field %q", key)
+		}
+	}
+	policy := model.KBCollectionPolicy{}
+	var err error
+	if policy.Picked, err = int64ListField(raw["picked"]); err != nil {
+		return model.KBCollectionPolicy{}, err
+	}
+	if policy.Unpicked, err = int64ListField(raw["unpicked"]); err != nil {
+		return model.KBCollectionPolicy{}, err
+	}
+	return policy.Normalized(), nil
+}
+
+// int64ListField reads a JSON array of integers, rejecting any other shape.
+// JSON numbers arrive as float64, so a fractional value is refused rather than
+// truncated: "1.5" is not a collection id and silently rounding it would point
+// the binding at a different collection.
+func int64ListField(v any) ([]int64, error) {
+	if v == nil {
+		return nil, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("expected an array of integers")
+	}
+	out := make([]int64, 0, len(list))
+	for _, item := range list {
+		n, ok := item.(float64)
+		if !ok || n != math.Trunc(n) {
+			return nil, fmt.Errorf("expected an array of integers")
+		}
+		out = append(out, int64(n))
 	}
 	return out, nil
 }

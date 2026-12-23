@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+// Loads the built-in declarations: the tool-specific summary rules
+// (AskUserQuestion / PermissionApproval / TaskUpdate) are declared there and
+// reach toolCallSummary through the leaf shell-metadata table.
+import '@/utils/renderModule'
 import {
   parseAssistantContent,
   toolCallSummary,
@@ -26,6 +30,10 @@ vi.mock('@/i18n', () => ({
       }),
     },
   },
+  // Importing the render declarations transitively reaches useSettingsConfig,
+  // which imports these two from i18n.
+  STORAGE_KEY: 'clawbench-locale',
+  setLocaleCookie: vi.fn(),
 }))
 
 vi.mock('@/composables/useLocale', () => ({
@@ -460,28 +468,8 @@ describe('toolCallSummary', () => {
     expect(toolCallSummary({ input: {} })).toBe('')
   })
 
-  it('shows header for AskUserQuestion', () => {
-    expect(toolCallSummary({
-      name: 'AskUserQuestion',
-      input: { questions: [{ header: 'Pick', question: 'Which?' }] },
-    })).toBe('Pick')
-  })
 
-  it('shows question when header is empty', () => {
-    expect(toolCallSummary({
-      name: 'AskUserQuestion',
-      input: { questions: [{ question: 'Which one?' }] },
-    })).toBe('Which one?')
-  })
 
-  it('shows full AskUserQuestion text without truncation', () => {
-    const long = 'A'.repeat(70)
-    const result = toolCallSummary({
-      name: 'AskUserQuestion',
-      input: { questions: [{ question: long }] },
-    })
-    expect(result).toBe(long)
-  })
 
   it('prefers description over file_path', () => {
     expect(toolCallSummary({
@@ -550,42 +538,9 @@ describe('toolCallSummary', () => {
     expect(toolCallSummary({ name: 'TaskUpdate', input: { status: 'in_progress', taskId: '3' } })).toBe('#3 · in_progress')
   })
 
-  it('PermissionApproval summarizes to the requested command', () => {
-    expect(toolCallSummary({
-      name: 'PermissionApproval',
-      input: {
-        toolName: 'Bash',
-        toolInput: JSON.stringify({ command: 'rm -rf /tmp/cache' }),
-        options: [],
-      },
-    })).toBe('rm -rf /tmp/cache')
-  })
 
-  it('PermissionApproval summarizes to the requested file', () => {
-    expect(toolCallSummary({
-      name: 'PermissionApproval',
-      input: {
-        toolName: 'Edit',
-        toolInput: JSON.stringify({ file_path: '/home/user/project/main.go' }),
-        options: [],
-      },
-    })).toBe('project/main.go')
-  })
 
-  it('PermissionApproval falls back to the requesting tool name', () => {
-    expect(toolCallSummary({
-      name: 'PermissionApproval',
-      input: { toolName: 'Bash', toolInput: 'not-json', options: [] },
-    })).toBe('Bash')
-    expect(toolCallSummary({
-      name: 'PermissionApproval',
-      input: { toolName: 'Bash', options: [] },
-    })).toBe('Bash')
-  })
 
-  it('PermissionApproval returns empty when nothing to summarize', () => {
-    expect(toolCallSummary({ name: 'PermissionApproval', input: {} })).toBe('')
-  })
 
   it('shows TaskUpdate completed deterministically', () => {
     expect(toolCallSummary({ name: 'TaskUpdate', input: { status: 'completed', taskId: '14' } })).toBe('#14 · completed')
@@ -617,20 +572,24 @@ describe('toolCallSummary', () => {
     expect(toolCallSummary({ name: 'TaskUpdate', input: { foo: 'bar' } })).toBe('bar')
   })
 
-  it('TaskUpdate with pre-extracted summary keeps the stored value (new-calls-only scope)', () => {
-    // DB rows written before the fix carry a random stored summary; block.summary
-    // must win so old messages are not re-derived. Same contract as Go's
-    // DB upsert (only fresh calls run ExtractSummary).
+  it('declared TaskUpdate summary outranks a stored block.summary (覆盖顺序)', () => {
+    // 覆盖顺序 (design 「覆盖顺序」): the declaration's summary rule runs BEFORE
+    // block.summary. Tools without a declared rule still keep the stored value.
     expect(toolCallSummary({
       name: 'TaskUpdate',
       summary: 'in_progress',
       input: { status: 'in_progress', taskId: '3' },
-    })).toBe('in_progress')
+    })).toBe('#3 · in_progress')
     expect(toolCallSummary({
       name: 'TaskUpdate',
       summary: '3',
       input: { status: 'in_progress', taskId: '3' },
-    })).toBe('3')
+    })).toBe('#3 · in_progress')
+    expect(toolCallSummary({
+      name: 'Bash',
+      summary: 'stored summary',
+      input: { command: 'ls' },
+    })).toBe('stored summary')
   })
 
   it('shows first value regardless of length', () => {

@@ -69,6 +69,8 @@
       :open="agentSelectorDrawer.effectiveOpen.value"
       :multiple="creatingGroup"
       :group-mode="creatingGroup"
+      :workflow-mode="creatingWorkflow"
+      :workflow-busy="startingWorkflow"
       :allow-instances="creatingGroup"
       :max-instances="creatingGroup ? store.state.groupMaxMembers : 0"
       :show-mode-switch="true"
@@ -77,7 +79,7 @@
       :host-active-label="t('group.hostActiveLabel')"
       :host-badge="t('group.host')"
       :confirm-label="t('group.createGroup')"
-      :title="creatingGroup ? t('group.selectMembers') : t('session.selectAgent')"
+      :title="pickerTitle"
       :show-agent-actions="!creatingGroup"
       :default-badge="t('chat.sessionSetting.defaultBadge')"
       :set-default-title="t('session.setAsDefaultAgent')"
@@ -86,6 +88,8 @@
       @switch-mode="handleSwitchMode"
       @update:host-id="v => groupHostId = v"
       @select="handleAgentPicked"
+      @pick-workflow="handleWorkflowPicked"
+      @create-workflow="handleCreateWorkflow"
     />
   </div>
 </template>
@@ -100,6 +104,9 @@ import SessionListTabs from '@/components/session/SessionListTabs.vue'
 import SessionListHeader from '@/components/session/SessionListHeader.vue'
 import AgentSelectorDrawer from '@/components/common/AgentSelectorDrawer.vue'
 import { useAgents } from '@/composables/useAgents'
+import { useSessionIdentity } from '@/composables/useSessionIdentity'
+import { useToast } from '@/composables/useToast'
+import { startRun as startWorkflowRun } from '@/components/workflow/api'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { store } from '@/stores/app.ts'
@@ -112,7 +119,11 @@ const props = defineProps({
   currentAgentId: String,
 })
 
-const emit = defineEmits(['close', 'select', 'create', 'create-group', 'archive', 'destroy', 'open-session-search', 'pin'])
+const emit = defineEmits([
+  'close', 'select', 'create', 'create-group', 'archive', 'destroy', 'open-session-search', 'pin',
+  /** 想新建流程：宿主打开「工作流」页签的模板选择。 */
+  'create-workflow',
+])
 
 const { isWideScreen } = useWideScreenLayout()
 
@@ -123,6 +134,8 @@ const listRef = ref(null)
 // is rendered in the BottomSheet footer, outside the list's scroll area.
 const activeTab = ref('project')
 const { loadAgents } = useAgents()
+const sessionIdentity = useSessionIdentity()
+const toast = useToast()
 const agentSelectorDrawer = useTabDrawer('chat', { autoRestore: false })
 
 const sessionCount = computed(() => store.state.sessionCount)
@@ -135,11 +148,12 @@ async function openAgentSelector() {
   // Always open the selector, even with a single agent — a direct create
   // is a one-tap action easily mis-tapped on mobile, creating an empty
   // session. Requiring an explicit selection prevents accidental creation.
-  // 始终打开选择器（哪怕只有一个智能体）——直接创建是一键动作，
+  // 始终打开选择器（哪怕只有一个专家）——直接创建是一键动作，
   // 移动端容易误触生成空会话；强制选择可避免误建。
   // Start on the single-chat tab (defensive: a stale group flag must not leak
   // into this open).
   creatingGroup.value = false
+  creatingWorkflow.value = false
   groupHostId.value = ''
   agentSelectorDrawer.open()
 }
@@ -147,6 +161,7 @@ async function openAgentSelector() {
 async function handleCreateClick() {
   await loadAgents()
   creatingGroup.value = false
+  creatingWorkflow.value = false
   groupHostId.value = ''
   agentSelectorDrawer.open()
 }
@@ -164,13 +179,60 @@ function createSession(agentId) {
 const creatingGroup = ref(false)
 // The host agent id chosen inline via the row dot (group mode only).
 const groupHostId = ref('')
+// 工作流模式：抽屉里列流程而不是智能体。与 creatingGroup 互斥（同一个分段开关）。
+const creatingWorkflow = ref(false)
+// 起运行的那几百毫秒里禁掉列表，避免连点起两次。
+const startingWorkflow = ref(false)
+
+const pickerTitle = computed(() => {
+  if (creatingWorkflow.value) return t('workflow.list.pickTitle')
+  return creatingGroup.value ? t('group.selectMembers') : t('session.selectAgent')
+})
 
 // The user flipped the segmented switch inside the picker. Leaving group mode
 // must also drop the host (a host only exists for a group), and entering it
 // starts fresh. The picker clears its own member buffer on the mode change.
 function handleSwitchMode(mode) {
   creatingGroup.value = mode === 'group'
+  creatingWorkflow.value = mode === 'workflow'
   groupHostId.value = ''
+}
+
+/**
+ * 选中一条流程：起一次运行，然后直接进入那条运行会话。
+ *
+ * 运行本身就是一条普通会话，所以和新建单聊一样只是切会话；失败（比如流程
+ * 里还有没选智能体的节点）时抽屉留着不动，用 toast 说清原因，用户能换一条
+ * 或者去「新建流程」里补配置。
+ */
+async function handleWorkflowPicked(workflowId) {
+  if (!workflowId || startingWorkflow.value) return
+  startingWorkflow.value = true
+  try {
+    const { sessionId } = await startWorkflowRun(workflowId, '')
+    if (!sessionId) return
+    creatingWorkflow.value = false
+    agentSelectorDrawer.close()
+    bottomSheetRef.value?.close()
+    await sessionIdentity.switchSession(sessionId)
+    sessionIdentity.openChatPanel()
+  } catch (e) {
+    // 服务端会把「哪个节点没配好」放在 details 里；优先说那条，别只报
+    // 「graph validation failed」。
+    const details = e && typeof e === 'object' ? e.details : undefined
+    const first = Array.isArray(details) ? details.find((d) => d && d.message)?.message : ''
+    toast.show(first || (e instanceof Error ? e.message : String(e)), { type: 'error', icon: 'warning', duration: 6000 })
+  } finally {
+    startingWorkflow.value = false
+  }
+}
+
+/** 「新建流程」：关掉抽屉，宿主打开工作流页签并直接弹模板选择。 */
+function handleCreateWorkflow() {
+  creatingWorkflow.value = false
+  agentSelectorDrawer.close()
+  bottomSheetRef.value?.close()
+  emit('create-workflow')
 }
 
 // Closing the picker (cancel or confirm) must also leave group mode, otherwise
@@ -181,6 +243,7 @@ function handleAgentSelectorOpen(v) {
     return
   }
   creatingGroup.value = false
+  creatingWorkflow.value = false
   groupHostId.value = ''
   agentSelectorDrawer.close()
 }

@@ -65,7 +65,7 @@ func newConfigToolEnv(t *testing.T, cfg map[string]any, agents []map[string]any)
 		case r.URL.Path == "/api/apps" && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string]any{"apps": env.apps})
 		case r.URL.Path == "/api/agents" && r.Method == http.MethodPatch:
-			// 修改智能体只有这一个端点，id 在 body 里；路径必须是精确的
+			// 修改专家只有这一个端点，id 在 body 里；路径必须是精确的
 			// /api/agents，写错成 /api/agents/{id} 时下面的 default 分支会 404。
 			var body map[string]any
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
@@ -87,7 +87,7 @@ func newConfigToolEnv(t *testing.T, cfg map[string]any, agents []map[string]any)
 	t.Cleanup(srv.Close)
 
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok-config"))
-	env.gw = NewGateway(srv.URL, dir)
+	env.gw = NewGateway(srv.URL, dir, "", "")
 	return env
 }
 
@@ -408,7 +408,7 @@ func TestUpdateMCPServersPatchErrorSaysUnchanged(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok-config"))
-	gw := NewGateway(srv.URL, dir)
+	gw := NewGateway(srv.URL, dir, "", "")
 
 	_, res := callConfigTool(t, gw, "update_mcp_servers", map[string]any{
 		"servers": []any{map[string]any{"name": "x", "transport": "stdio", "command": "true"}},
@@ -468,7 +468,7 @@ func TestUpdateMCPServersFailsBeforeWriteOnGetError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok-config"))
-	gw := NewGateway(srv.URL, dir)
+	gw := NewGateway(srv.URL, dir, "", "")
 
 	_, res := callConfigTool(t, gw, "update_mcp_servers", map[string]any{
 		"servers": []any{map[string]any{"name": "x", "transport": "stdio", "command": "true"}},
@@ -477,7 +477,7 @@ func TestUpdateMCPServersFailsBeforeWriteOnGetError(t *testing.T) {
 	require.Zero(t, patches, "GET 失败时绝不能发 PATCH")
 }
 
-// ── 智能体策略 ───────────────────────────────────────────────────
+// ── 专家策略 ───────────────────────────────────────────────────
 
 func sampleAgents() []map[string]any {
 	return []map[string]any{
@@ -514,7 +514,7 @@ func TestGetAgentMCPPolicyBuiltinUnpicked(t *testing.T) {
 	require.Equal(t, []any{"clawbench"}, out["policy"].(map[string]any)["unpicked"])
 }
 
-// 应用自带的智能体不再是特例：它也默认含内置服务，跟普通智能体一样。
+// 应用自带的专家不再是特例：它也默认含内置服务，跟普通专家一样。
 func TestGetAgentMCPPolicyAppAgentHasBuiltinToo(t *testing.T) {
 	agents := sampleAgents()
 	agents[0]["sourceApp"] = "todo-app"
@@ -530,7 +530,7 @@ func TestGetAgentMCPPolicyUnknownAgent(t *testing.T) {
 	_, res := callConfigTool(t, env.gw, "get_agent_mcp_policy", map[string]any{"agent_id": "nope"})
 	require.True(t, res.IsError)
 	body, _ := json.Marshal(res.Content)
-	require.Contains(t, string(body), "找不到智能体")
+	require.Contains(t, string(body), "找不到专家")
 	require.Contains(t, string(body), "list_agents")
 }
 
@@ -648,67 +648,4 @@ func TestGetAgentMCPPolicyCountsAppServers(t *testing.T) {
 	require.False(t, res2.IsError)
 	require.ElementsMatch(t, []any{"fs", "remote", "clawbench"}, out2["allowed_servers"],
 		"a plain agent must not see an app-scoped server")
-}
-
-// TestMCPPolicyToChecklistExpandsLegacyModes 钉住老格式（mode / names /
-// builtinDisabled）换算成勾选清单的规则：老智能体行里没有 picked/unpicked，
-// 不换算就会让 get_agent_mcp_policy 报出与主进程相反的可用清单。
-func TestMCPPolicyToChecklistExpandsLegacyModes(t *testing.T) {
-	known := []string{"fs", "remote", BuiltinServerName}
-
-	t.Run("all：全部勾上", func(t *testing.T) {
-		got := mcpPolicy{Mode: "all"}.toChecklist(known)
-		require.ElementsMatch(t, known, got.Picked)
-		require.Empty(t, got.Unpicked)
-	})
-
-	t.Run("none：全部取消", func(t *testing.T) {
-		got := mcpPolicy{Mode: "none"}.toChecklist(known)
-		require.Empty(t, got.Picked)
-		require.ElementsMatch(t, known, got.Unpicked)
-	})
-
-	t.Run("selected：只勾名单里的 + 内置（除非显式关掉）", func(t *testing.T) {
-		got := mcpPolicy{Mode: "selected", Names: []string{"remote"}}.toChecklist(known)
-		require.ElementsMatch(t, []string{"remote", BuiltinServerName}, got.Picked)
-		require.ElementsMatch(t, []string{"fs"}, got.Unpicked)
-	})
-
-	t.Run("selected + builtinDisabled：内置也不勾", func(t *testing.T) {
-		got := mcpPolicy{Mode: "selected", Names: []string{"remote"}, BuiltinDisabled: true}.toChecklist(known)
-		require.ElementsMatch(t, []string{"remote"}, got.Picked)
-		require.ElementsMatch(t, []string{"fs", BuiltinServerName}, got.Unpicked)
-	})
-
-	t.Run("all + builtinDisabled：只关内置", func(t *testing.T) {
-		got := mcpPolicy{Mode: "all", BuiltinDisabled: true}.toChecklist(known)
-		require.ElementsMatch(t, []string{"fs", "remote"}, got.Picked)
-		require.ElementsMatch(t, []string{BuiltinServerName}, got.Unpicked)
-	})
-
-	t.Run("清单形态原样保留（只去重去空白）", func(t *testing.T) {
-		got := mcpPolicy{Picked: []string{" fs ", "fs"}, Unpicked: []string{"remote", " "}}.toChecklist(known)
-		require.Equal(t, []string{"fs"}, got.Picked)
-		require.Equal(t, []string{"remote"}, got.Unpicked)
-	})
-
-	t.Run("老格式里 names 出现但 known 里没有的名字也参与换算", func(t *testing.T) {
-		// 老行可能记着当时存在、现在已删掉的服务名：换算不能把它悄悄变成「取消」。
-		got := mcpPolicy{Mode: "selected", Names: []string{"gone"}}.toChecklist([]string{"fs"})
-		require.ElementsMatch(t, []string{"gone"}, got.Picked)
-		require.ElementsMatch(t, []string{"fs"}, got.Unpicked)
-	})
-}
-
-// TestLegacyPickedRules 直接钉 legacyPicked 的判定（与主进程 ServerPicked 同口径）。
-func TestLegacyPickedRules(t *testing.T) {
-	require.False(t, legacyPicked(mcpPolicy{Mode: "none"}, "fs"))
-	require.False(t, legacyPicked(mcpPolicy{Mode: "selected", Names: []string{"fs"}}, "remote"))
-	require.True(t, legacyPicked(mcpPolicy{Mode: "selected", Names: []string{"fs"}}, "fs"))
-	require.True(t, legacyPicked(mcpPolicy{Mode: "selected"}, BuiltinServerName))
-	require.False(t, legacyPicked(mcpPolicy{Mode: "selected", BuiltinDisabled: true}, BuiltinServerName))
-	require.False(t, legacyPicked(mcpPolicy{Mode: "all", BuiltinDisabled: true}, BuiltinServerName))
-	require.True(t, legacyPicked(mcpPolicy{Mode: "all"}, "fs"))
-	require.True(t, legacyPicked(mcpPolicy{Mode: ""}, "fs"), "空 mode 按 all 处理")
-	require.True(t, legacyPicked(mcpPolicy{Mode: "everything"}, "fs"), "未知 mode 按 all 处理")
 }

@@ -23,6 +23,8 @@ func setupTestDBForAgents(t *testing.T) *sql.DB {
 	db.SetMaxOpenConns(1)
 
 	// Use the production DDL so the fixture cannot drift from the real schema.
+	_, err = db.Exec(dbschema.HarnessesDDL)
+	require.NoError(t, err)
 	_, err = db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 

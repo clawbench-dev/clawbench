@@ -1,4 +1,10 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+// The first case pays the one-off module-import cost of the real markdown pipeline
+// (~4-5 s on an idle machine, more under parallel load), so it carries its own
+// explicit timeout budget rather than relying on vitest's 5 s default. The module
+// is imported once for the whole file (no resetModules between cases): resetting
+// modules forced every case to re-pay that import and pushed the file past the
+// default timeout whenever the suite ran in parallel.
+import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { ref, reactive, nextTick } from 'vue'
@@ -91,8 +97,6 @@ vi.mock('@/utils/streamPerf.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/utils/streamPerf.ts')>()
   return {
     ...actual,
-    extractScheduledTaskIds: () => [],
-    stripScheduledTaskTags: (s: string) => s,
     detectAskQuestion: () => ({ found: false, items: [], matches: [], reasons: [] }),
     stripAskQuestionTag: (s: string) => s,
     taskChanged: () => false,
@@ -120,10 +124,6 @@ beforeEach(() => {
   appState.homeDir = '/home/x'
 })
 
-afterEach(() => {
-  vi.resetModules()
-})
-
 describe('premise: rendered HTML depends on projectRoot', () => {
   it('same text renders differently under the repo root vs its worktree root', async () => {
     const { renderTextBlock } = await setup()
@@ -135,7 +135,7 @@ describe('premise: rendered HTML depends on projectRoot', () => {
     expect(underMain).not.toBe(underWorktree)
     expect(underMain).toContain('data-file-path=".worktrees/feat/src/a.ts"')
     expect(underWorktree).toContain('data-file-path="src/a.ts"')
-  })
+  }, 20_000)
 })
 
 describe('StaticBlockCache key ignores projectRoot (the hazard)', () => {
@@ -164,7 +164,7 @@ describe('projectRoot watcher invalidates the cache', () => {
     await nextTick() // watchers flush on the microtask queue by default
 
     expect(staticBlockCache.get('4242', 0, TEXT)).toBeUndefined()
-  })
+  }, 20_000)
 
   it('re-renders with the NEW project root after the switch', async () => {
     const { renderTextBlock, staticBlockCache } = await setup()
@@ -185,7 +185,7 @@ describe('projectRoot watcher invalidates the cache', () => {
     // The user must see the worktree-relative annotation, not the stale one.
     expect(served).toContain('data-file-path="src/a.ts"')
     expect(served).not.toContain('data-file-path=".worktrees/feat/src/a.ts"')
-  })
+  }, 20_000)
 
   it('keeps entries when an unrelated state field changes', async () => {
     const { renderTextBlock, staticBlockCache } = await setup()
@@ -200,7 +200,7 @@ describe('projectRoot watcher invalidates the cache', () => {
     await nextTick()
 
     expect(staticBlockCache.get('4242', 0, TEXT)).toBe(html)
-  })
+  }, 20_000)
 
   it('does not clear on session switch (the retention this fix must preserve)', async () => {
     const { useChatRender } = await import('@/composables/useChatRender.ts')
@@ -220,7 +220,7 @@ describe('projectRoot watcher invalidates the cache', () => {
     // Session switches must NOT drop the cache — that retention is the whole
     // point of removing the old `clear()` here.
     expect(staticBlockCache.get('4242', 0, TEXT)).toBe(html)
-  })
+  }, 20_000)
 })
 
 /**

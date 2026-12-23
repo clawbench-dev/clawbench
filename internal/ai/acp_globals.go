@@ -72,15 +72,20 @@ func SetSessionModeIDGetter(fn func(clawbenchSID string) string) {
 	getSessionModeID = fn
 }
 
-// onPermissionStateChange is called when a pending permission request is added or resolved.
-// Set by the application startup via SetPermissionStateChangeCallback.
-var onPermissionStateChange = func(clawbenchSID string, pending bool, toolName string, toolInput string) {}
+// resolveTimelineSession maps the session an ACP connection is keyed by onto the
+// session the user actually looks at. In a group chat a member runs on its own
+// hidden member row; everything the UI shows (the confirm card, its settlement,
+// the notification) belongs to the group timeline instead.
+//
+// Set by the application startup via SetTimelineSessionResolver; the identity
+// function until then (single chat, tests).
+var resolveTimelineSession = func(clawbenchSID string) string { return clawbenchSID }
 
-// SetPermissionStateChangeCallback sets the callback invoked when a permission
-// approval state changes for a session. Must be called once during startup by
-// the service layer (avoids circular import between ai and service/ws packages).
-func SetPermissionStateChangeCallback(fn func(clawbenchSID string, pending bool, toolName string, toolInput string)) {
-	onPermissionStateChange = fn
+// SetTimelineSessionResolver installs the group-aware resolver.
+func SetTimelineSessionResolver(fn func(clawbenchSID string) string) {
+	if fn != nil {
+		resolveTimelineSession = fn
+	}
 }
 
 // onBackgroundTurn, when set, consumes a turn the AGENT started on its own

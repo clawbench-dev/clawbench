@@ -272,6 +272,7 @@ import {
 import { usePwaInstall } from '@/composables/usePwaInstall'
 import { useDesktopDownload } from '@/composables/useDesktopDownload'
 import { useAgents } from '@/composables/useAgents'
+import { apiPost } from '@/utils/api'
 import { useBackendCatalog, type BackendInfo } from '@/composables/useBackendCatalog'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import {
@@ -291,7 +292,15 @@ import SegmentedTabs from './common/SegmentedTabs.vue'
 import { appLog } from '@/utils/appLog'
 import { downloadByUrl } from '@/utils/download'
 
-const STORAGE_KEY = 'clawbench_welcome_dismissed'
+/**
+ * The legacy dismissal key. Dismissal is now recorded on the SERVER
+ * (`welcome_dismissed` in config.yaml, echoed by GET /api/config) so every
+ * client of one server shares it — one client closing the panel must not make
+ * another device show it again. This old local key is still READ (a device that
+ * dismissed before the move should not see the panel again) but is never
+ * written any more.
+ */
+const LEGACY_STORAGE_KEY = 'clawbench_welcome_dismissed'
 
 /** The one backend that ships inside the server process. */
 const BUILTIN_BACKEND = 'builtin'
@@ -312,7 +321,7 @@ const desktopDownload = useDesktopDownload()
 const { rescanAgents } = useAgents()
 const { backends, load: loadCatalog } = useBackendCatalog()
 const { preset: currentPreset, applyPreset } = useDockPlugins()
-const { patchConfig } = useSettingsConfig()
+const { patchConfig, serverConfig } = useSettingsConfig()
 const toast = useToast()
 const visible = ref(false)
 const step = ref<1 | 2>(1)
@@ -327,20 +336,21 @@ const detectedBackends = ref<Set<string>>(new Set())
 const showIosSheet = ref(false)
 const selectedBackend = ref<BackendInfo | null>(null)
 const rescanning = ref(false)
+/** Vendor id whose one-click agent creation is in flight ( = none). */
+const creatingAgentFor = ref('')
 const loading = ref(true)
 const filter = ref<string>('all')
 const query = ref('')
 let unregisterBack: (() => void) | null = null
 
 /**
- * backend id → the first installed agent id for it.
+ * vendor id → the harness instance reported for it.
  *
- * The card is a backend, but starting a chat needs an agent row. A backend can
- * have several agents (copies); the first one is the one the user sees at the
- * top of every picker, so it is the least surprising target. Plain Map: it is
- * read on click only, never rendered.
+ * The card is a VENDOR (the catalogue lists vendors); what the panel needs to
+ * know is whether that vendor has a harness on this machine, and if so whether
+ * any agent runs on it. Plain Map: read on click only, never rendered.
  */
-let agentByBackend = new Map<string, string>()
+let harnessByVendor = new Map<string, { id: string; agentCount: number; defaultAgentId?: string }>()
 
 const installedCount = computed(() =>
   backends.value.filter(b => detectedBackends.value.has(b.id)).length,
@@ -396,38 +406,50 @@ const showInstallSection = computed(() => pwaInstall.showPwaInstall.value || pwa
 async function loadBackends() {
   loading.value = true
   try {
-    const [, agentsResp] = await Promise.all([
+    // The data source is GET /api/harnesses: a scan records which AI is on this
+    // machine, so "installed" means "a harness for this vendor was detected",
+    // NOT "an agent row exists" (scanning no longer creates agents).
+    const [, harnessResp] = await Promise.all([
       loadCatalog(),
-      fetch('/api/agents'),
+      fetch('/api/harnesses'),
     ])
-    if (agentsResp.ok) {
-      const data = await agentsResp.json()
-      const raw = data.agents || data
-      const list = (Array.isArray(raw) ? raw : []) as Array<{ id?: string; backend?: string; name?: string; specialty?: string }>
+    if (harnessResp.ok) {
+      const data = await harnessResp.json() as {
+        harnesses?: Array<{ id: string; vendor: string; name?: string; detected: boolean; agentCount?: number; defaultAgentId?: string }>
+      }
       const detected = new Set<string>()
-      const byBackend = new Map<string, string>()
-      for (const a of list) {
-        const backend = a.backend || a.id
-        if (!backend) continue
-        detected.add(backend)
-        if (a.id && !byBackend.has(backend)) byBackend.set(backend, a.id)
+      const byVendor = new Map<string, { id: string; agentCount: number; defaultAgentId?: string }>()
+      let builtinName = ''
+      for (const h of data.harnesses || []) {
+        if (!h.vendor) continue
+        // One vendor can have several harnesses; the card is per vendor, so the
+        // first DETECTED instance answers for it. A vendor the user added by
+        // hand counts even if the scan never found its CLI, but an undetected
+        // row must never be the card's target: clicking it would create an
+        // agent on a harness whose CLI is not on this machine.
+        if (h.detected && !byVendor.has(h.vendor)) {
+          byVendor.set(h.vendor, { id: h.id, agentCount: h.agentCount ?? 0, defaultAgentId: h.defaultAgentId })
+        }
+        if (h.detected) detected.add(h.vendor)
+        // The built-in card is synthesised (it is not in the installable
+        // catalogue) and needs the harness's own display name.
+        if (h.vendor === BUILTIN_BACKEND && h.name) builtinName = h.name
       }
       detectedBackends.value = detected
-      agentByBackend = byBackend
+      harnessByVendor = byVendor
 
-      // The built-in agent is NOT in the catalogue: that catalogue lists
-      // backends with a CLI to install, and the built-in agent IS the server
-      // process. It is still an agent the user can chat with, so the welcome
+      // The built-in harness is NOT in the catalogue: that catalogue lists
+      // vendors with a CLI to install, and the built-in one IS the server
+      // process. It is still a harness the user can chat with, so the welcome
       // list shows it — synthesised here rather than in the server's catalogue,
-      // which every other surface (Settings › Agents) reads as "installable
-      // backends".
+      // which every other surface (Settings › Harness) reads as "installable
+      // vendors".
       if (detected.has(BUILTIN_BACKEND) && !backends.value.some((b) => b.id === BUILTIN_BACKEND)) {
-        const agent = list.find((a) => (a.backend || a.id) === BUILTIN_BACKEND)
         backends.value = [
           {
             id: BUILTIN_BACKEND,
-            name: agent?.name || 'ClawBench Agent',
-            specialty: agent?.specialty || '',
+            name: builtinName || 'ClawBench Agent',
+            specialty: '',
             default_cmd: '',
           },
           ...backends.value,
@@ -452,14 +474,55 @@ function open() {
   // card and its actual state is a mix of the three — pre-selecting the
   // recommended one for it would turn "Start" into a reset, so nothing is
   // selected and pressing it changes nothing.
-  const firstRun = localStorage.getItem(STORAGE_KEY) !== 'true'
+  const firstRun = !isDismissed()
   const current = currentPreset.value
   selectedPreset.value = firstRun ? 'standard' : current === 'custom' ? null : current
   visible.value = true
 }
 
+/**
+ * Has the first-run panel been dismissed? Server state is the authority; the
+ * legacy local key only keeps a device that dismissed before the move from
+ * seeing the panel one more time.
+ */
+function isDismissed(): boolean {
+  return serverConfig.value.welcome_dismissed === true || legacyDismissed()
+}
+
+/**
+ * Record the dismissal on the server so the OTHER clients of this server stop
+ * showing the panel. Best-effort: a failed write only means the panel can
+ * appear again on the next launch, never that the user is stuck behind it.
+ */
+async function markDismissed() {
+  if (serverConfig.value.welcome_dismissed === true) return
+  try {
+    await patchConfig({ welcome_dismissed: true })
+  } catch (err) {
+    appLog.w(TAG, 'failed to record welcome dismissal on the server', err)
+  }
+}
+
+function legacyDismissed(): boolean {
+  try {
+    return localStorage.getItem(LEGACY_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
 function show() {
-  if (localStorage.getItem(STORAGE_KEY) === 'true') return
+  // Dismissal lives on the server (`welcome_dismissed`). Wait for the config to
+  // land before deciding: showing the panel while the value is still unknown is
+  // what would re-open it on a device after another client already closed it.
+  // initializeApp awaits loadConfig() before startup calls show().
+  if (serverConfig.value.welcome_dismissed === undefined) return
+  if (isDismissed()) {
+    // This device dismissed before the state moved to the server: mirror it up
+    // once so the OTHER clients of this server stop showing the panel too.
+    if (legacyDismissed() && serverConfig.value.welcome_dismissed !== true) void markDismissed()
+    return
+  }
   open()
 }
 
@@ -468,9 +531,9 @@ function close() {
 }
 
 function dontShowAgain() {
-  localStorage.setItem(STORAGE_KEY, 'true')
   visible.value = false
   emit('dismissed')
+  void markDismissed()
 }
 
 async function rescan() {
@@ -491,15 +554,53 @@ function startInstall(b: BackendInfo) {
   selectedBackend.value = b
 }
 
-function onBackendClick(b: BackendInfo) {
+async function onBackendClick(b: BackendInfo) {
   if (isInstalled(b)) {
-    const agentId = agentByBackend.get(b.id)
-    if (!agentId) return
-    visible.value = false
-    emit('startChat', agentId)
+    const h = harnessByVendor.get(b.id)
+    if (!h) return
+    // A detected harness may have NO agent on it: scanning no longer creates
+    // agents. One click creates one with all-default values (the same call the
+    // Harness page's "create agent" makes) and drops the user straight into the
+    // chat — the welcome panel is the first run, so a 3-step wizard has no
+    // business here.
+    if (h.defaultAgentId) {
+      visible.value = false
+      emit('startChat', h.defaultAgentId)
+      return
+    }
+    await createDefaultAgent(b, h.id)
     return
   }
   if (canInstall(b)) startInstall(b)
+}
+
+/**
+ * Create an agent on a detected-but-empty harness and open a chat with it.
+ *
+ * The name comes from the vendor's display name, made unique by the server
+ * (a 409 just means the user already has one by that name — then the panel
+ * re-reads the list and the card turns into "open chat" on the next render).
+ */
+async function createDefaultAgent(b: BackendInfo, harnessId: string) {
+  if (creatingAgentFor.value) return
+  creatingAgentFor.value = b.id
+  try {
+    const created = await apiPost<{ id?: string }>('/api/agents', {
+      harness_id: harnessId,
+      name: b.name,
+    })
+    if (created?.id) {
+      visible.value = false
+      emit('startChat', created.id)
+    }
+  } catch (err) {
+    appLog.w(TAG, 'create agent from welcome failed', err)
+    // Whatever went wrong (a taken name, a server hiccup), re-read so the panel
+    // shows the truth instead of a stale card.
+    await loadBackends()
+  } finally {
+    creatingAgentFor.value = ''
+  }
 }
 
 /**
@@ -615,8 +716,8 @@ async function finish() {
     // without this the only way to stop it opening on every launch was the
     // small "don't show again" link, and each later launch then pre-selected a
     // preset for a layout the user had already customised.
-    localStorage.setItem(STORAGE_KEY, 'true')
     visible.value = false
+    await markDismissed()
   } catch (err) {
     appLog.e(TAG, `failed to apply preset ${selectedPreset.value}`, err)
     toast.show(t('welcomeInfo.presetFailed'), { icon: 'warning', type: 'error' })

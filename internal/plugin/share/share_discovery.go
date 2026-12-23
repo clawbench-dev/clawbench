@@ -38,9 +38,9 @@ import (
 	"strconv"
 	"strings"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
 	"clawbench/internal/store"
 )
@@ -84,7 +84,7 @@ func shareProjectNameForMeeting(token string) string {
 	if !model.FeaturePolicy.ShareShowProjectName {
 		return ""
 	}
-	pid, ok, err := service.LiveNoteProjectID(token)
+	pid, ok, err := livenotes.LiveNoteProjectID(token)
 	if err != nil || !ok {
 		return ""
 	}

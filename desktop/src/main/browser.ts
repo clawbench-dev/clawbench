@@ -18,7 +18,7 @@
  * enforces the same rules on its own tag: the renderer's checks are the first
  * line, not the only one.
  */
-import { app, clipboard, Menu, MenuItem, session, shell, type Session, type WebContents } from 'electron'
+import { app, clipboard, ipcMain, Menu, MenuItem, session, shell, type Session, type WebContents } from 'electron'
 import {
   BROWSER_PARTITION,
   applyForcedGuestPreferences,
@@ -55,6 +55,26 @@ export function installBrowserPartitionRules(): void {
   ses.on('will-download', (event, item) => {
     event.preventDefault()
     record('I', TAG, `download refused: ${item.getURL()}`)
+  })
+
+  // 「清除浏览数据」：清掉这个分区自己的 Cookie / 本地存储 / 缓存。
+  //
+  // 渲染层拿不到 `session`（它在主进程），所以由这里做。**只清浏览器分区**，
+  // 不碰 `session.defaultSession`——那里面是 ClawBench 自己的登录 Cookie，
+  // 清掉等于把用户踢回登录页。
+  ipcMain.handle('native:browser-clear-data', async () => {
+    try {
+      await ses.clearStorageData({
+        storages: ['cookies', 'localstorage', 'indexdb', 'cachestorage', 'serviceworkers'],
+      })
+      await ses.clearCache()
+      await ses.clearAuthCache()
+      record('I', TAG, 'browser data cleared')
+      return true
+    } catch (err) {
+      record('W', TAG, `clear data failed: ${String(err)}`)
+      return false
+    }
   })
 
   // Only http/https. This runs for every request in the partition, including

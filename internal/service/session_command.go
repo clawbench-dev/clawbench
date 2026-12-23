@@ -142,6 +142,36 @@ func scanDingTalkSessionInfos(rows *sql.Rows) []DingTalkSessionInfo {
 	return results
 }
 
+// EnqueueCardAnswerMessage delivers an answer to the model's ask card (the
+// card's "message" channel): the answer becomes an ordinary user message
+// through the same send entry a typed message uses, so it starts a turn when
+// the session is idle and queues when one is running. A group session goes
+// through its orchestrator, exactly like POST /api/ai/queue.
+//
+// The wording is assembled by internal/cardtext from the card's questions and
+// the validated answer batch.
+func EnqueueCardAnswerMessage(sessionID, content string) error {
+	if strings.TrimSpace(content) == "" || sessionID == "" {
+		return nil
+	}
+	info := store.GetSessionFullInfo(sessionID)
+	if info == nil {
+		return fmt.Errorf("session %s not found", sessionID)
+	}
+	if IsGroupSession(sessionID) {
+		_, err := EnqueueGroupMessage(sessionID, content, nil, "")
+		return err
+	}
+	_, _, err := EnqueueAndMaybeStart(EnqueueStartConfig{
+		SessionID:   sessionID,
+		ProjectPath: info.ProjectPath,
+		BackendName: info.Backend,
+		AgentID:     ResolveAgentID(sessionID, ""),
+		Message:     content,
+	})
+	return err
+}
+
 // SendMessageToSessionFromDingTalk sends a message to a non-running session from DingTalk.
 func SendMessageToSessionFromDingTalk(sessionID, message string, files []model.FileEntry) error {
 	return sendMessageToSessionFromPush(sessionID, message, files)
@@ -163,7 +193,7 @@ func SendMessageToSessionFromWeChat(sessionID, message string, files []model.Fil
 // Push backends need ProjectPath to place a downloaded IM attachment in the
 // session's own .clawbench/uploads/ directory.
 func GetSessionInfoForPush(sessionID string) (DingTalkSessionInfo, error) {
-	info := GetSessionFullInfo(sessionID)
+	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
 		return DingTalkSessionInfo{}, fmt.Errorf("session %s not found", sessionID)
 	}
@@ -184,7 +214,7 @@ func GetSessionInfoForPush(sessionID string) (DingTalkSessionInfo, error) {
 // An empty message with files is valid: a bare file sent from IM carries no
 // text, and the execution engine injects the attachment path into the prompt.
 func sendMessageToSessionFromPush(sessionID, message string, files []model.FileEntry) error {
-	info := GetSessionFullInfo(sessionID)
+	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
 		return fmt.Errorf("session %s not found", sessionID)
 	}
@@ -666,7 +696,7 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 // naming it after one caller invited exactly the gap where /api/ai/queue ran a
 // host-only single-agent turn for a group (review B3).
 func EnqueueGroupMessage(sessionID, message string, files []model.FileEntry, queueID string) (started bool, err error) {
-	info := GetSessionFullInfo(sessionID)
+	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
 		return false, fmt.Errorf("session %s not found", sessionID)
 	}
@@ -775,6 +805,11 @@ func handleSessionPanic(cfg LaunchConfig, sessionID string) {
 		// Retire the runner and cancel its context together, so the session is
 		// not left running with nothing to cancel it.
 		FinishSessionRun(sessionID)
+		// The run ended here (the panic unwound the drain loop before any of its
+		// terminal exits), so auto-cruise must not stay armed: nothing would ever
+		// run a confirmation round for it again, and the next message would
+		// silently cruise.
+		DisarmCruiseOnRunEnd(sessionID)
 		emitDrainEvent(sessionID, ai.StreamEvent{Type: eventTypeError, Error: aiInternalErrorMessage, Reason: ai.ReasonPanic})
 		// A producer waiting on this message's outcome (an in-chat scheduled
 		// run) would otherwise block forever: the panic skips the normal
@@ -903,9 +938,6 @@ func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResu
 	agentID := ResolveAgentID(cfg.SessionID, cfg.AgentID)
 
 	var opts []ChatRequestOption
-	if !ai.IsACPSlashCommand(cfg.Message) {
-		opts = append(opts, WithKBInjection())
-	}
 	// Bound the replayed history just before this turn's own user row. Launchers
 	// that materialized the row pass its id; the rest (restart resume, reaper)
 	// only know that the newest row IS that message, so the fallback reads it

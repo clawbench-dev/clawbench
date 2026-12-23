@@ -6,8 +6,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 )
 
 // TestDuplicateAgent_CopiesConfigOptionPicks pins that a duplicated agent keeps
@@ -20,22 +20,22 @@ import (
 func TestDuplicateAgent_CopiesConfigOptionPicks(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "codebuddy", Name: "Codebuddy", Backend: "codebuddy",
 		PreferredConfigOptions: map[string]map[string]string{
 			"custom-local:deepseek-v4.1-flash": {"sandbox": "false", "multitask": "false"},
 		},
 	}))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 	t.Cleanup(func() { model.Agents = map[string]*model.Agent{} })
 
-	clone, err := service.DuplicateAgent("codebuddy", "Codebuddy Copy")
+	clone, err := agentstore.DuplicateAgent("codebuddy", "Codebuddy Copy")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"sandbox": "false", "multitask": "false"},
 		clone.ConfigOptionsForModel("custom-local:deepseek-v4.1-flash"))
 
 	// It must survive the round trip, not just exist in memory.
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	var found *model.Agent
 	for _, a := range agents {

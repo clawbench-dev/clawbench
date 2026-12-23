@@ -25,6 +25,15 @@
   animation: modal-fadeOut 0.25s ease forwards;
 }
 
+/* Scoped overlays are mounted inside their owning panel/column instead of
+   <body>; absolute positioning bounds the mask to that element. The panel
+   itself clips (overflow: hidden) and isolates stacking. */
+.modal-overlay.modal-overlay--scoped,
+.bs-overlay.bs-overlay-wide-auto.bs-overlay--scoped {
+  position: absolute;
+  inset: 0;
+}
+
 /* ── Card ── */
 .modal-dialog,
 .bs-panel.bs-wide-auto {
@@ -204,6 +213,20 @@
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* The body scrolls its content; it must never SQUASH a child to fit it.
+   Both bodies are flex columns with the default `flex-shrink: 1`, so a plain
+   block child (flex-basis: auto = its own content height) taller than the
+   body got shrunk to the body height while its content kept painting past
+   the box. A page root that paints the page surface and stretches with
+   `min-height: 100%` then painted only the visible half: on a phone the
+   agent settings page's lower half fell through to the panel's
+   `--bg-secondary` (2026-12-20). Letting children keep their height makes the
+   body scroll instead, which is what `.bs-body` / `.modal-body` are for. */
+.bs-panel > .bs-body > *,
+.modal-body > * {
+  flex-shrink: 0;
 }
 
 /* ── Footer ── */

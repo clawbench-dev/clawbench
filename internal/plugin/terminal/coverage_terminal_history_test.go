@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 	"clawbench/internal/terminal"
 
@@ -21,7 +20,7 @@ func TestServeTerminalHistory_StoreFailuresAreInternalErrors(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	_, err := service.RecordTerminalCommand("git status", "")
+	_, err := terminal.RecordTerminalCommand("git status", "")
 	require.NoError(t, err)
 
 	// Hiding the table makes every one of the four operations fail the same way.
@@ -112,12 +111,12 @@ func TestServeTerminalHistoryByID_DeleteMissingIDStillSucceeds(t *testing.T) {
 
 	// The row that DID exist is still there afterwards: a missing id must not
 	// clear the table.
-	_, err := service.RecordTerminalCommand("echo keep me", "")
+	_, err := terminal.RecordTerminalCommand("echo keep me", "")
 	require.NoError(t, err)
 	w = callHandler(ServeTerminalHistory, newRequest(t, http.MethodGet, "/api/terminal/history", nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	var items []service.TerminalCommand
+	var items []terminal.TerminalCommand
 	decodeRespJSON(t, w.Body, &items)
 	require.Len(t, items, 1)
 	assert.Equal(t, "echo keep me", items[0].Command)

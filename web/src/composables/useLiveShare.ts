@@ -23,6 +23,7 @@ import {
 } from '@/share/liveControl'
 import { useLiveNotes } from './useLiveNotes'
 import { useDialog } from './useDialog'
+import { overlayScopeTargetForTab } from '@/composables/overlayScope'
 import { useMeetingShots, _resetMeetingShotsForTest } from './useMeetingShots'
 import { useMeetingRecorder } from './useMeetingRecorder'
 import { useInkBoard } from '@/share/useInkBoard'
@@ -205,6 +206,7 @@ async function askThenLeave(endMeeting: () => Promise<void>): Promise<void> {
     confirmText: i18n.global.t('meeting.stage.leaveRefresh'),
     cancelText: i18n.global.t('meeting.stage.leaveStay'),
     dangerous: true,
+    scopeTarget: overlayScopeTargetForTab('live'),
   })
   if (!ok) return
   // End it properly instead of letting the socket drop mid-recording: the

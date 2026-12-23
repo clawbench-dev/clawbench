@@ -1964,6 +1964,61 @@ describe('verifyFilePaths', () => {
     vi.unstubAllGlobals()
   })
 
+  it('turns a missing path chip that is really a branch name into a branch chip', async () => {
+    // `feature/login` is shaped like a relative path, so the path annotator
+    // claims it and verification finds nothing on disk. It is a branch, not a
+    // dead file — the branch layer stamped data-branch-name for exactly this
+    // hand-off.
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ results: { 'feature/login': 'none' } }),
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const container = document.createElement('div')
+    container.innerHTML = '<code class="chat-file-path" data-file-path="feature/login" data-branch-name="feature/login">feature/login</code>'
+
+    await verifyFilePaths(['feature/login'], container)
+
+    const el = container.querySelector('code')!
+    expect(el.classList.contains('chat-branch-name')).toBe(true)
+    expect(el.classList.contains('chat-file-path')).toBe(false)
+    expect(el.classList.contains('chat-file-path-inert')).toBe(false)
+    expect(el.getAttribute('data-branch-name')).toBe('feature/login')
+    expect(el.hasAttribute('data-file-path')).toBe(false)
+    expect(el.getAttribute('data-path-type')).toBeNull()
+    // The dead path's open button is gone, and the branch gets its own icon
+    // button instead (same affordance the other chips carry).
+    expect(container.querySelector('.chat-file-open-btn')).toBeNull()
+    const btn = el.nextElementSibling as HTMLElement | null
+    expect(btn?.tagName).toBe('BUTTON')
+    expect(btn?.classList.contains('chat-branch-open-btn')).toBe(true)
+    expect(btn?.getAttribute('data-branch-name')).toBe('feature/login')
+    expect(btn?.querySelector('svg')).not.toBeNull()
+
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps a path chip that IS a real file even when a branch has the same name', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ results: { 'feature/login': 'file' } }),
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const container = document.createElement('div')
+    container.innerHTML = '<span class="chat-file-path" data-file-path="feature/login" data-branch-name="feature/login">feature/login</span>'
+
+    await verifyFilePaths(['feature/login'], container)
+
+    const el = container.querySelector('span')!
+    expect(el.classList.contains('chat-file-path')).toBe(true)
+    expect(el.classList.contains('chat-branch-name')).toBe(false)
+    expect(el.getAttribute('data-path-type')).toBe('file')
+
+    vi.unstubAllGlobals()
+  })
+
   it('makes a verified-missing <a> non-navigable but keeps its text', async () => {
     // The <a> case is the one the issue reported as "clicking says the file
     // does not exist": the element kept its href, so it still navigated. It

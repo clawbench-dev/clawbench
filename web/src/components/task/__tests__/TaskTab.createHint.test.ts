@@ -5,9 +5,13 @@ import { mount } from '@vue/test-utils'
 
 // TaskTab resolves its fallback copy through useI18n, so the suite must provide
 // the composable (sibling task suites mock it the same way).
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
   useI18n: () => ({ t: (key: string) => key }),
-}))
+  }
+})
 
 // Child pages are irrelevant to the "+" gating logic under test; stub them so
 // the assertions can look at a single, stable marker element.

@@ -63,6 +63,14 @@ export interface ServerListSchema {
    */
   tunnelTransport: TransportPreference
   /**
+   * Browser storage carried over from the previous origin when the shell
+   * changed the server's scheme (http → https after a certificate was
+   * generated). Written right before the navigation and consumed by the next
+   * page load of that origin (see originState.ts). `null` when nothing is
+   * waiting — which is the normal state.
+   */
+  pendingOriginState: { origin: string; data: Record<string, string> } | null
+  /**
    * Whether the one-time move to the HTTP/2 transport has run.
    *
    * The default changed for every install, including one that explicitly picked
@@ -134,6 +142,15 @@ export interface ServerListSchema {
   screenshotHotkeyEnabled: boolean
   /** Last directory a screenshot was saved to, so the dialog reopens there. */
   screenshotSaveDir: string
+  /**
+   * Stable per-install device ID the desktop reports on the connection
+   * manager's device channel (`/api/connections/device/ws?local_id=…`). The
+   * server registers/updates this desktop as a native bridge from the login
+   * session cookie, so there is no pairing code or credential any more.
+   * Generated on first use and kept so the server recognises the same device
+   * across restarts; only the main process reads it.
+   */
+  deviceLocalId: string
 }
 
 const defaults: ServerListSchema = {
@@ -146,6 +163,7 @@ const defaults: ServerListSchema = {
   theme: DEFAULT_THEME_ID,
   language: '',
   tunnelTransport: 'h2',
+  pendingOriginState: null,
   tunnelTransportMigratedToH2: false,
   windowBounds: null,
   windowMaximized: false,
@@ -158,6 +176,7 @@ const defaults: ServerListSchema = {
   screenshotHotkey: DEFAULT_SCREENSHOT_HOTKEY,
   screenshotHotkeyEnabled: true,
   screenshotSaveDir: '',
+  deviceLocalId: '',
 }
 
 let store: Store<ServerListSchema> | null = null

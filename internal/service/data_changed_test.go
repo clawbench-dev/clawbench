@@ -80,7 +80,7 @@ func TestNonTerminalSessionEventDoesNotAnnounceDataChanged(t *testing.T) {
 	calls := captureDataChanged(t)
 
 	service.EmitSessionEvent(sid, "running", false)
-	service.EmitSessionEvent(sid, ws.StatusPermissionPending, false, "Bash", `{}`)
+	service.EmitSessionEvent(sid, ws.StatusCardPending, false, "card-req-1", "删除任务", "任务「每日备份」")
 
 	if len(*calls) != 0 {
 		t.Fatalf("a running turn must not ask pages to refetch, got %d calls", len(*calls))

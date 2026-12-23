@@ -3,8 +3,6 @@ package summarize
 import (
 	"regexp"
 	"strings"
-
-	"clawbench/internal/askquestion"
 )
 
 // Pre-compiled regexes for StripMarkdown.
@@ -118,14 +116,6 @@ func StripMarkdownStats(text string) (cleaned string, originalRunes, keptRunes i
 	// and subsequent patterns can match the unescaped characters.
 	text = reBackslashEscape.ReplaceAllString(text, "$1")
 
-	// Phase 1: Preserve <clawbench-ask-question> structured question content.
-	// These contain questions/options that should be spoken aloud.
-	// Parsing is delegated to internal/askquestion, so TTS understands the same
-	// payloads the UI does (unclosed tags, option attributes, the plural
-	// <options> wrapper). An unparseable payload falls back to stripping its
-	// tags, so raw XML is never spoken.
-	text = replaceAskQuestions(text)
-
 	// Phase 2: Remove block-level elements. Closed fences first; any ``` left
 	// afterwards is an unclosed fence (streaming truncation), whose tail to the
 	// end is dropped so a half-open code block never leaks its contents.
@@ -217,41 +207,4 @@ func stripInlineCode(text string) string {
 		}
 		return ""
 	})
-}
-
-// replaceAskQuestions converts every <clawbench-ask-question> block into spoken text.
-//
-// Parsing is delegated to internal/askquestion, so TTS understands the same
-// payloads the UI does (unclosed tags, option attributes, the plural <options>
-// wrapper). A parsed payload becomes a plain-language summary; an unparseable
-// one keeps its inner text with the tags stripped, so raw XML is never spoken.
-//
-// A tag inside a code block is not located here; the code-block phase of
-// StripMarkdown removes it wholesale.
-func replaceAskQuestions(text string) string {
-	matches := askquestion.Extract(text)
-	if len(matches) == 0 {
-		return text
-	}
-	var b strings.Builder
-	prev := 0
-	for _, m := range matches {
-		if m.Start < prev || m.End > len(text) {
-			continue
-		}
-		b.WriteString(text[prev:m.Start])
-		if m.Parsed {
-			b.WriteString(askquestion.PlainText(m.Items))
-		} else {
-			b.WriteString(stripXMLTags(m.Raw))
-		}
-		prev = m.End
-	}
-	b.WriteString(text[prev:])
-	return b.String()
-}
-
-// stripXMLTags removes all XML/HTML tags from text.
-func stripXMLTags(text string) string {
-	return reXMLTag.ReplaceAllString(text, "")
 }

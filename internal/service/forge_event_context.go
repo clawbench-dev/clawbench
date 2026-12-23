@@ -8,6 +8,7 @@ import (
 	"clawbench/internal/textutil"
 
 	"clawbench/internal/forge"
+	"clawbench/internal/i18n"
 )
 
 // eventContextText localizes one forge event-context string.
@@ -18,7 +19,7 @@ import (
 // (web/src/utils/forgeEventContextVars.ts) so the preview and the actually
 // injected prompt can no longer disagree.
 func eventContextText(messageID string) string {
-	return backgroundText(messageID)
+	return i18n.BackgroundText(messageID)
 }
 
 // eventContextLabel resolves a variable's display label from its i18n key.

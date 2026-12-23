@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -35,7 +35,7 @@ func TestServeLiveShareNoteFiles_RejectsForeignToken(t *testing.T) {
 	other := projPath("/proj/files-other")
 	otherID, err := store.ProjectIDForPath(other)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(fileTestToken, otherID, "别人的会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(fileTestToken, otherID, "别人的会", 1_700_000_000_000))
 
 	w := httptest.NewRecorder()
 	ServeLiveShareNoteFiles(w, liveReq(t, http.MethodPost, "/api/live-share/notes/files", project, map[string]any{
@@ -51,7 +51,7 @@ func TestServeLiveShareNoteFiles_StoresIntervalsAndSkipsBadEntries(t *testing.T)
 	project := projPath("/proj/files-store")
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(fileTestToken, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(fileTestToken, pid, "周会", 1_700_000_000_000))
 
 	w := httptest.NewRecorder()
 	ServeLiveShareNoteFiles(w, liveReq(t, http.MethodPost, "/api/live-share/notes/files", project, map[string]any{
@@ -87,7 +87,7 @@ func TestServeShareLiveNotes_RedactsFilePathsForViewers(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.RecordLiveNoteFiles(context.Background(), room.Token(), pid, []service.LiveNoteFile{
+	require.NoError(t, livenotes.RecordLiveNoteFiles(context.Background(), room.Token(), pid, []livenotes.LiveNoteFile{
 		{Owner: "host", Path: "/home/someone/secret/dir/notes.md", OpenedAt: 1000, ClosedAt: 9000},
 	}))
 
@@ -108,7 +108,7 @@ func TestServeLiveShareNoteFiles_RejectsOversizedBatch(t *testing.T) {
 	project := projPath("/proj/files-batch")
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(fileTestToken, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(fileTestToken, pid, "周会", 1_700_000_000_000))
 
 	files := make([]map[string]any, liveNoteFilesMaxBatch+1)
 	for i := range files {

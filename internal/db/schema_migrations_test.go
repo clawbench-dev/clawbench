@@ -88,7 +88,7 @@ func TestInitDB_DataMigrationsAreGatedByLedger(t *testing.T) {
 	// LIFO：store.Close 先于 withTempDataDir 注册的 DataDir 还原、再于 TempDir 清理。
 	t.Cleanup(store.Close)
 
-	// 第一次启动：空库，4 个迁移无待转换行 → 全部记账。
+	// 第一次启动：空库，每个迁移都无待转换行 → 全部记账。
 	require.NoError(t, InitDB(true))
 	for _, name := range dataMigrationNames {
 		assert.True(t, IsMigrationApplied(name), "空库首启也应记账: %s", name)
@@ -117,7 +117,7 @@ func TestInitDBRefusesWithoutHooks(t *testing.T) {
 	err := InitDB()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "migration hooks not installed")
-	assert.Contains(t, err.Error(), "ThinkingFromContent", "the message must name what is missing")
+	assert.Contains(t, err.Error(), "SaveMetadata", "the message must name what is missing")
 }
 
 // TestInitDBRefusesServerStartWithoutRecovery guards the same rule for the

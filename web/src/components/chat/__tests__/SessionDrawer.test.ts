@@ -103,6 +103,8 @@ const mockAgents = {
       id: 'claude',
       name: 'Claude',
       backend: 'claude',
+      // The refresh goes to the HARNESS the agent runs on.
+      harnessId: 'h-claude',
       models: [
         { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', default: true },
         { id: 'claude-opus-4-5', name: 'Claude Opus 4.5', default: false },
@@ -653,7 +655,7 @@ describe('SessionDrawer', () => {
     const wrapper = mountDrawer()
     await wrapper.vm.handleRefresh()
 
-    expect(apiPost).toHaveBeenCalledWith('/api/agents/claude/refresh-models', {}, { timeoutMs: 180000 })
+    expect(apiPost).toHaveBeenCalledWith('/api/harnesses/h-claude/refresh-models', {}, { timeoutMs: 180000 })
     expect(mockApplyRefreshedModelList).toHaveBeenCalledWith('claude', newModels)
   })
 

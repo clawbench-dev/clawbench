@@ -100,6 +100,19 @@ describe('click-time model switch wiring', () => {
     )
   })
 
+  it('mirrors the server\'s persisted effort pick after a model switch', () => {
+    const body = fnBody('async function handleSwitchModel')
+    // ACP clears or re-derives the pick on a model switch; the response
+    // carries that level. An unconditional clear would drop a pick the server
+    // kept (deferred switch) and let the next agent report overwrite the chip.
+    expect(body, 'must not clear the pick unconditionally').not.toMatch(
+      /setThinkingEffortPick\(\s*''\s*\)/,
+    )
+    expect(body, 'must record the level the server resolved').toMatch(
+      /setThinkingEffortPick\([^)]*thinkingEffort/,
+    )
+  })
+
   it('applies the resolved effort after a successful switch', () => {
     // Issue #552: the effort is model-scoped, so a switch can silently move it
     // (OpenCode reports "low" for most models). The server resolves the new

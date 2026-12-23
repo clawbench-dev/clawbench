@@ -238,7 +238,7 @@ func TestPushSessionEvent_PermissionPending(t *testing.T) {
 	SetManager(mgr)
 	defer SetManager(nil)
 
-	PushSessionEvent("s1", "permission_pending", "Title", "Preview", "/path", "Bash", "")
+	PushSessionEvent("s1", "card_pending", "Title", "Preview", "/path", "Bash", "")
 }
 
 func TestPushTaskEvent_Failed(t *testing.T) {
@@ -406,67 +406,23 @@ func TestTruncateForDingTalk_CJK(t *testing.T) {
 	}
 }
 
-func TestFormatPermissionDetail(t *testing.T) {
+func TestFormatCardPendingDetail(t *testing.T) {
 	tests := []struct {
-		name      string
-		toolName  string
-		toolInput string
-		want      string
+		name   string
+		title  string
+		detail string
+		want   string
 	}{
-		{
-			name:      "empty toolName and toolInput",
-			toolName:  "",
-			toolInput: "",
-			want:      "",
-		},
-		{
-			name:      "only toolName",
-			toolName:  "Bash",
-			toolInput: "",
-			want:      "**操作**：Bash\n\n",
-		},
-		{
-			name:      "toolName with command",
-			toolName:  "Bash",
-			toolInput: `{"command":"rm -rf /tmp/test"}`,
-			want:      "**操作**：Bash\n\n**命令**：`rm -rf /tmp/test`\n\n",
-		},
-		{
-			name:      "toolName with file_path",
-			toolName:  "Read",
-			toolInput: `{"file_path":"/home/user/main.go"}`,
-			want:      "**操作**：Read\n\n**文件**：`/home/user/main.go`\n\n",
-		},
-		{
-			name:      "toolName with path instead of file_path",
-			toolName:  "Read",
-			toolInput: `{"path":"/home/user/main.go"}`,
-			want:      "**操作**：Read\n\n**文件**：`/home/user/main.go`\n\n",
-		},
-		{
-			name:      "toolName with both command and file_path",
-			toolName:  "Bash",
-			toolInput: `{"command":"cat foo.txt","file_path":"/home/user/foo.txt"}`,
-			want:      "**操作**：Bash\n\n**命令**：`cat foo.txt`\n\n**文件**：`/home/user/foo.txt`\n\n",
-		},
-		{
-			name:      "invalid JSON toolInput",
-			toolName:  "Bash",
-			toolInput: "not-json",
-			want:      "**操作**：Bash\n\n",
-		},
-		{
-			name:      "toolInput with no command or file_path",
-			toolName:  "Bash",
-			toolInput: `{"timeout":30}`,
-			want:      "**操作**：Bash\n\n",
-		},
+		{name: "empty", title: "", detail: "", want: ""},
+		{name: "only title", title: "删除任务", detail: "", want: "**待确认**：删除任务\n\n"},
+		{name: "title and detail", title: "删除任务", detail: "任务「每日备份」每天 18:00", want: "**待确认**：删除任务\n\n任务「每日备份」每天 18:00\n\n"},
+		{name: "only detail", title: "", detail: "任务「每日备份」", want: "任务「每日备份」\n\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := common.PermissionDetailMarkdown(tt.toolName, tt.toolInput)
+			got := common.CardPendingDetailMarkdown(tt.title, tt.detail)
 			if got != tt.want {
-				t.Errorf("common.PermissionDetailMarkdown(%q, %q) = %q, want %q", tt.toolName, tt.toolInput, got, tt.want)
+				t.Errorf("common.CardPendingDetailMarkdown(%q, %q) = %q, want %q", tt.title, tt.detail, got, tt.want)
 			}
 		})
 	}

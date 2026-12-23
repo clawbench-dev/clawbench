@@ -60,17 +60,14 @@
         </select>
       </div>
 
-      <!-- Native picker on purpose: the browser/WebView already ships a
-           localized date-time UI, and re-implementing a calendar would add a
-           second interaction language for the same choice. -->
-      <input
+      <DateTimeField
         v-else
         v-model="absolute"
         type="datetime-local"
         class="schedule-input"
         :min="minValue"
         :max="maxValue"
-        :aria-label="t('chat.schedule.modeAbsolute')"
+        :label="t('chat.schedule.modeAbsolute')"
       />
 
       <!-- Always show the concrete instant: "90 分钟" is easy to misread, the
@@ -101,6 +98,7 @@
 </template>
 
 <script setup>
+import DateTimeField from '@/components/common/DateTimeField.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PopupMenu from '@/components/common/PopupMenu.vue'
@@ -358,7 +356,7 @@ function confirm() {
 }
 
 .schedule-amount:focus,
-.schedule-input:focus,
+:deep(.schedule-input):focus,
 .schedule-unit:focus {
   outline: none;
   border-color: var(--accent-color, #0066cc);
@@ -378,7 +376,7 @@ function confirm() {
   min-height: calc(24 * var(--dp));
 }
 
-.schedule-input {
+:deep(.schedule-input) {
   width: 100%;
   box-sizing: border-box;
   padding: calc(6 * var(--dp)) var(--space-2);

@@ -17,10 +17,54 @@
         <CheckCircle2 v-else :size="14" color="#22c55e" class="tool-detail-status" />
       </div>
     </template>
-    <div class="tool-detail-body" ref="bodyRef" @click="handleBodyClick" @input="handleBodyInput" @keydown="handleBodyKeydown" @mousedown="onTableMouseDown" @touchstart.passive="onTableTouchStart">
-      <div v-html="toolInputHtml"></div>
-      <!-- Tool output section -->
-      <div v-if="toolOutputHtml" class="tool-output-section tool-content-wrap word-wrap">
+    <div class="tool-detail-body" @click="handleBodyClick" @mousedown="onTableMouseDown" @touchstart.passive="onTableTouchStart">
+      <!-- 来源可见：正文由某个应用的模块画时，先说明是谁的渲染。
+           内置工具的渲染是平台自带的，不显示这一行。 -->
+      <div v-if="show && appRender" class="tool-render-source" data-tool-render-source>
+        {{ $t('chat.cards.rendererSource', { app: appRender.app }) }}
+      </div>
+      <!-- The detail shown is the best the API has given us but it disagrees
+           with the finished state (or the row is missing after retries): say
+           so instead of passing it off as the final result. -->
+      <div v-if="toolStale" class="tool-detail-stale">{{ $t('chat.contentBlocks.detailsStale') }}</div>
+      <!-- A card declared `expand`: the body is the card module, mounted here
+           through the same host the chat uses (CardHost in body-only mode), so
+           the theme / locale remount, the capability bridge and the fallback
+           behave exactly as they do inline. The shell — icon, name, summary,
+           duration, status — is the header above, drawn by the platform. -->
+      <CardHost
+        v-if="show && activeCard"
+        :key="cardKey"
+        :block="activeCard.block"
+        :session-id="activeCard.sessionId"
+        :task-entry="activeCard.taskEntry"
+        :get-agent-backend="activeCard.getAgentBackend"
+        :get-agent-name="activeCard.getAgentName"
+        :get-agent-avatar="activeCard.getAgentAvatar"
+        body-only
+        @task-card-click="$emit('task-card-click', $event)"
+        @open-app="$emit('open-app', $event)"
+      />
+      <!-- A tool body is drawn through the ONE host: a built-in declaration's
+           mount adapter and an app's `toolRenderers[]` module follow the same
+           path. The shell — icon, name, summary, duration, status — is the
+           header above, drawn by the platform. No declaration / no mount /
+           share mode / not-yet-fetched input keeps the string fallback. -->
+      <ToolRenderHost
+        v-else-if="show && toolBodyRender"
+        :key="'input-' + toolBodyRender.binding"
+        :render="toolBodyRender"
+        :item="toolRenderItem"
+        part="input"
+        :fallback-html="toolInputHtml"
+        @open-app="$emit('open-app', $event)"
+      />
+      <div v-else v-html="toolInputHtml"></div>
+      <!-- Tool output section. An app module draws the whole body (it gets the
+           output in `ctx.item.output`), so the platform's output section would
+           just duplicate it. A declared tool's result body also mounts through
+           the host (`mountOutput`), keeping the annotation flow intact. -->
+      <div v-if="toolOutputHtml && !appRender" class="tool-output-section tool-content-wrap word-wrap">
         <div class="tool-output-header">
           <span class="tool-output-label">output</span>
           <span v-if="toolStatus === 'error'" class="tool-output-status tool-output-error">error</span>
@@ -33,7 +77,18 @@
             <button class="tool-content-wrap-btn is-wrapped" data-action="wrap" data-content-selector=".tool-output-body" type="button" :title="$t('toolDetailBlock.wrapOn')" :aria-label="$t('toolDetailBlock.wrapOn')" v-html="WRAP_ICON_SVG" />
           </span>
         </div>
-        <div class="tool-output-body" v-html="toolOutputHtml"></div>
+        <div class="tool-output-body">
+          <ToolRenderHost
+            v-if="toolOutputRender"
+            :key="'output-' + toolOutputRender.binding"
+            :render="toolOutputRender"
+            :item="toolRenderItem"
+            part="output"
+            :fallback-html="toolOutputHtml"
+            @open-app="$emit('open-app', $event)"
+          />
+          <div v-else v-html="toolOutputHtml"></div>
+        </div>
       </div>
     </div>
   </BottomSheet>
@@ -48,14 +103,18 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUpdated, nextTick, inject } from 'vue'
+import { computed, ref, onMounted, inject, watch } from 'vue'
 import { CheckCircle2, CircleSlash, XCircle } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import TableRowModal from '@/components/common/TableRowModal.vue'
-import { getToolIcon, toolDisplayName } from '@/utils/icons'
+import CardHost from '@/components/chat/CardHost.vue'
+import ToolRenderHost from '@/components/chat/ToolRenderHost.vue'
+import { cardIconFor, getToolIcon, toolDisplayName } from '@/utils/icons'
 import { formatDuration } from '@/utils/format.ts'
-import { handleToolAction, handleToolContentHeaderClick, COPY_ICON_SVG, WRAP_ICON_SVG, updateAskSubmitState, restoreAskStatesInContainer, handleAskSupplementaryInput, handleAskSubmitShortcut } from '@/utils/renderToolDetail.ts'
+import { loadRenderers, renderersEpoch, renderersLoaded, resolveToolRender } from '@/utils/renderers'
+import { isShareMode } from '@/share/shareMode'
+import { handleToolAction, handleToolContentHeaderClick, COPY_ICON_SVG, WRAP_ICON_SVG } from '@/utils/renderToolDetail.ts'
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
 import { store } from '@/stores/app.ts'
 import { useTableRowExpand } from '@/composables/useTableRowExpand.ts'
@@ -73,12 +132,32 @@ const props = defineProps({
   toolDone: { type: Boolean, default: true },
   toolDuration: { type: Number, default: 0 },
   displayNameOverride: { type: String, default: '' },
+  toolStale: { type: Boolean, default: false },
+  // Set when the body is a card module rather than rendered HTML: a card block
+  // whose declaration says `expand` opens here (see useToolDetailDrawer).
+  activeCard: { type: Object, default: null },
+  // What a tool renderer needs to build `ctx.item`: the input object and the raw
+  // output text (the drawer only holds the rendered HTML too).
+  toolInput: { type: Object, default: () => ({}) },
+  toolOutput: { type: String, default: '' },
+  toolCallId: { type: String, default: '' },
 })
 
-const emit = defineEmits(['close', 'file-open', 'send-message'])
+const emit = defineEmits(['close', 'file-open', 'send-message', 'task-card-click', 'open-app'])
 
 const category = computed(() => getToolIcon(props.toolName).category)
-const headerIcon = computed(() => getToolIcon(props.toolName).icon)
+// A card's icon is named in its declaration (`clock` / the generic card glyph),
+// not looked up by tool name — the same source the inline card uses.
+const headerIcon = computed(() =>
+  props.activeCard ? cardIconFor(props.activeCard.icon) : getToolIcon(props.toolName).icon,
+)
+// Opening a DIFFERENT card while the drawer stays open must mount the new
+// module: the host keeps an already-mounted body (it only mounts on fold/unfold),
+// so the identity of the card has to reach it as a key.
+const cardKey = computed(() => {
+  const block = props.activeCard?.block
+  return String(block?.id ?? block?.name ?? '')
+})
 const displayName = computed(() => {
   if (props.displayNameOverride) return props.displayNameOverride
   if (props.toolSubagentType) {
@@ -90,6 +169,79 @@ const displayName = computed(() => {
   // (toolDisplayName applies the same agent-family rule as the card strip.)
   return toolDisplayName(props.toolName)
 })
+
+// ── App-declared tool renderers ──
+// The declaration list is runtime data (it arrives asynchronously and changes
+// when an app is installed or a renderer switched off), so the reads below are
+// tracked through this tick and re-evaluated when it moves.
+const renderersTick = ref(0)
+function reloadRendererDecls() {
+  void loadRenderers().then(() => {
+    renderersTick.value++
+  })
+}
+onMounted(() => {
+  if (!renderersLoaded()) reloadRendererDecls()
+})
+watch(renderersEpoch, reloadRendererDecls)
+
+/**
+ * The resolution in force for this tool (built-in or app module), or null.
+ *
+ * Share pages mount no modules at all, exactly like the card host: they keep
+ * the platform-rendered string fallback.
+ */
+const resolvedRender = computed(() => {
+  void renderersTick.value
+  if (isShareMode()) return null
+  return resolveToolRender(props.toolName)
+})
+
+/** The app-declared module, when the declaration comes from an app. */
+const appRender = computed(() => {
+  const resolved = resolvedRender.value
+  return resolved && resolved.source !== 'builtin' ? resolved : null
+})
+
+const hasToolInput = computed(() => {
+  const input = props.toolInput
+  return !!input && typeof input === 'object' && Object.keys(input).length > 0
+})
+const hasToolOutput = computed(() => props.toolOutput !== '')
+
+/** The declaration whose body should mount, or null for the string fallback. */
+const toolBodyRender = computed(() => {
+  const resolved = resolvedRender.value
+  if (!resolved || typeof resolved.mount !== 'function') return null
+  // Built-in tools need real input before mounting (loading / empty states
+  // keep the platform string computed by useToolDetailDrawer); an app module
+  // keeps its previous behaviour of mounting even before the lazy fetch lands.
+  if (!appRender.value && !hasToolInput.value) return null
+  return resolved
+})
+
+const toolOutputRender = computed(() => {
+  const resolved = resolvedRender.value
+  if (!resolved || typeof resolved.mountOutput !== 'function') return null
+  if (!appRender.value && !hasToolOutput.value) return null
+  return resolved
+})
+
+/** The tool call as the module sees it (`ctx.item`). */
+const toolRenderItem = computed(() => ({
+  kind: 'tool',
+  name: props.toolName,
+  title: displayName.value,
+  summary: props.toolSummary,
+  data: props.toolInput || {},
+  // Lazy: the drawer fetches the result after opening, so this starts empty and
+  // the host remounts the module once it lands.
+  output: props.toolOutput,
+  status: props.toolStatus,
+  done: props.toolDone,
+  durationMs: props.toolDuration,
+  toolCallId: props.toolCallId,
+}))
 
 const { handleLocalhostUrlClick } = useLocalhostUrlClickHandler()
 const { tableRowModal, closeTableRowModal, tableRowPrev, tableRowNext, handleTableRowClick, onTableMouseDown, onTableTouchStart } = useTableRowExpand()
@@ -140,35 +292,6 @@ async function handleBodyClick(event) {
   }
   event.stopPropagation()
 }
-
-function handleBodyInput(event) {
-  // Typing in the supplementary field also persists the note, so it survives a
-  // re-render (the field itself is part of the v-html body).
-  if (handleAskSupplementaryInput(event)) return
-  const askView = event.target.closest('.ask-question-view')
-  if (askView) updateAskSubmitState(askView)
-}
-
-/**
- * Ctrl/Cmd+Enter submits the ask card the keystroke happened in. Scoped to the
- * card (not "the open drawer") so it stays correct when the chat list shows the
- * same card behind the sheet.
- */
-function handleBodyKeydown(event) {
-  handleAskSubmitShortcut(event, emit)
-}
-
-// The ask-card body is rebuilt from an HTML string whenever toolInputHtml
-// changes, which discards the user's selection / note / submitted flag. Re-apply
-// the stored answer after every update — and on mount too, since the drawer is
-// mounted fresh each time it is opened (onUpdated does not fire on initial
-// mount). The helper returns immediately when the body holds no keyed card.
-const bodyRef = ref(null)
-function restoreAskStates() {
-  if (bodyRef.value) restoreAskStatesInContainer(bodyRef.value)
-}
-onMounted(() => nextTick(restoreAskStates))
-onUpdated(restoreAskStates)
 
 </script>
 
@@ -248,6 +371,18 @@ onUpdated(restoreAskStates)
   font-weight: var(--font-weight-semibold);
 }
 
+/* Shown when the detail is the best the API gave us but is known to be
+   incomplete (stale after retries, or a 404 that left older content on screen). */
+.tool-detail-stale {
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary, #6b7280);
+  background: color-mix(in srgb, var(--color-yellow) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 35%, transparent);
+}
+
 .tool-detail-duration {
   flex-shrink: 0;
   font-size: var(--font-size-2xs);
@@ -269,6 +404,19 @@ onUpdated(restoreAskStates)
   line-height: var(--line-height-normal);
   flex: 1;
   cursor: default;
+}
+
+/* 来源行：正文（含结果）由某个应用的模块画时，正文上方一行出处。
+   与 MCP 设置页「来自应用」同一档调子：muted 小字，不抢内容。 */
+.tool-render-source {
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-color);
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Tint the bottom sheet header with tool accent color */
@@ -1685,395 +1833,6 @@ onUpdated(restoreAskStates)
   overflow-wrap: break-word;
   flex: 1;
   min-width: 0;
-}
-
-/* AskUserQuestion */
-.tool-detail-body .ask-question-view {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-normal);
-}
-.tool-detail-body .ask-question-empty {
-  color: var(--text-muted);
-  font-style: italic;
-}
-.tool-detail-body .ask-question-item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  background: var(--bg-tertiary);
-  border-radius: 0;
-}
-.tool-detail-body .ask-question-header {
-  font-size: var(--font-size-2xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: calc(0.5 * var(--dp));
-}
-.tool-detail-body .ask-question-text {
-  color: var(--text-primary);
-  font-weight: var(--font-weight-medium);
-}
-.tool-detail-body .ask-question-options {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.tool-detail-body .ask-question-option {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-xs);
-  cursor: pointer;
-  border: 1px solid var(--border-color);
-  transition: background var(--duration-base), border-color var(--duration-base);
-}
-@media (hover: hover) {
-  .tool-detail-body .ask-question-option:hover {
-    background: color-mix(in srgb, var(--accent-color) 5%, transparent);
-    border-color: color-mix(in srgb, var(--accent-color) 30%, var(--border-color));
-  }
-}
-.tool-detail-body .ask-question-option.selected {
-  background: color-mix(in srgb, var(--accent-color) 8%, transparent);
-  border-color: var(--accent-color);
-}
-/* Shape/geometry is GLOBAL — see .ask-option-indicator in web/css/components.css.
-   Only colour lives here, consumed by the global rule via `currentColor`. Do not
-   re-declare size/border/radius: a scoped selector outranks the global class. */
-.tool-detail-body .ask-option-indicator {
-  color: var(--text-muted);
-}
-.tool-detail-body .ask-question-option.selected .ask-option-indicator {
-  color: var(--accent-color);
-}
-.tool-detail-body .ask-option-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-.tool-detail-body .ask-option-label {
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
-}
-.tool-detail-body .ask-option-desc {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-.tool-detail-body .ask-question-supplementary {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
-}
-.tool-detail-body .ask-supplementary-label {
-  font-size: var(--font-size-2xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: calc(0.5 * var(--dp));
-}
-.tool-detail-body .ask-supplementary-input {
-  /* Local copy of the vertical padding so the min/max height caps below stay in
-     sync with it; the caps are 6 line boxes + padding (the auto-grow cap in
-     renderToolDetail.ts uses the same 6, and the browser clamps `height` at
-     max-height, which is what turns on the internal scrollbar past 6 lines). */
-  --ask-supp-pad-y: var(--space-3);
-  width: 100%;
-  padding: var(--ask-supp-pad-y) var(--space-4);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-xs);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-size: var(--font-size-sm);
-  /* Integer line box, matching the other single-line controls (see
-     --input-line-height) — a unitless ratio rounds differently per line in
-     WebView, which would make the auto-grown height drift. */
-  line-height: var(--input-line-height);
-  font-family: inherit;
-  outline: none;
-  /* Multi-line note: Enter inserts a newline, so the box must wrap and scroll
-     internally rather than being resized by the user. */
-  resize: none;
-  overflow-y: auto;
-  min-height: calc(var(--input-line-height) + var(--ask-supp-pad-y) * 2);
-  max-height: calc(var(--input-line-height) * 6 + var(--ask-supp-pad-y) * 2);
-  transition: border-color var(--duration-base);
-  box-sizing: border-box;
-}
-.tool-detail-body .ask-supplementary-input:focus {
-  border-color: var(--accent-color);
-}
-.tool-detail-body .ask-supplementary-input::placeholder {
-  color: var(--text-muted);
-}
-.tool-detail-body .ask-question-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-4);
-}
-
-.tool-detail-body .ask-question-recommend {
-  padding: var(--space-3) var(--space-7);
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--accent-color);
-  background: transparent;
-  color: var(--accent-color);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  cursor: pointer;
-  transition: opacity var(--duration-base), background var(--duration-base);
-}
-
-@media (hover: hover) {
-  .tool-detail-body .ask-question-recommend:hover {
-    background: color-mix(in srgb, var(--accent-color) 8%, transparent);
-  }
-}
-
-.tool-detail-body .ask-question-view.ask-submitted .ask-question-recommend {
-  background: var(--accent-color);
-  color: white;
-  border-color: var(--accent-color);
-  cursor: default;
-  opacity: 1;
-}
-
-.tool-detail-body .ask-question-submit {
-  align-self: flex-end;
-  padding: var(--space-3) var(--space-7);
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--accent-color);
-  background: var(--accent-color);
-  color: white;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  cursor: pointer;
-  transition: opacity var(--duration-base);
-}
-.tool-detail-body .ask-question-submit:disabled {
-  opacity: var(--opacity-disabled);
-  cursor: not-allowed;
-}
-@media (hover: hover) {
-  .tool-detail-body .ask-question-submit:not(:disabled):hover {
-    opacity: var(--opacity-hover);
-  }
-}
-
-/* PermissionApproval */
-.tool-detail-body .permission-approval-view {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-normal);
-}
-.tool-detail-body .permission-tool-name {
-  font-weight: var(--font-weight-semibold);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  letter-spacing: calc(0.2 * var(--dp));
-  text-transform: uppercase;
-}
-.tool-detail-body .permission-tool-detail {
-  display: flex;
-  flex-direction: column;
-  /* No gap: the label is a TAB sitting directly on top of the command box. */
-  gap: 0;
-  min-width: 0;
-}
-/* The label is a TAB, not a free-floating chip: flush with the box's left edge,
-   rounded on top, SQUARE on the bottom, and with NO bottom border — the command
-   box's own top border is its bottom edge, so all four sides of the box stay
-   intact. The background is an opaque mix against the sheet surface
-   (--bg-secondary) so the "attached" read survives; `transparent` would not. */
-.tool-detail-body .permission-detail-label {
-  align-self: flex-start;
-  font-size: var(--font-size-2xs);
-  padding: 1px var(--space-3);
-  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
-  /* Literal red, not var(--tool-accent): the accent is set on
-     .tool-detail-header, which is a separate slot and does NOT inherit into the
-     body. Must match the command box's border exactly so the two left borders
-     read as one continuous line. */
-  border: 1px solid color-mix(in srgb, #ef4444 14%, var(--border-color));
-  border-bottom: none;
-  background: color-mix(in srgb, #ef4444 12%, var(--bg-secondary));
-  color: #dc2626;
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: calc(0.4 * var(--dp));
-  text-transform: uppercase;
-  white-space: nowrap;
-  line-height: var(--line-height-normal);
-}
-:root[data-theme-base="dark"] .tool-detail-body .permission-detail-label {
-  background: color-mix(in srgb, #f87171 14%, var(--bg-secondary));
-  color: #fca5a5;
-}
-.tool-detail-body .permission-tool-detail code {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-normal);
-  color: var(--text-primary);
-  background: var(--bg-tertiary);
-  border: 1px solid color-mix(in srgb, var(--tool-accent, #ef4444) 14%, var(--border-color));
-  /* Sharp, hard corners — terminal-like command block. */
-  border-radius: 0;
-  padding: calc(5 * var(--dp)) var(--space-4);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-}
-.tool-detail-body .permission-options {
-  display: flex;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-/* Buttons reuse the .fbtn colour language from modal-footer-btn.css but drop
-   the pill shape for a plain rounded-rect (same 6px as the card's ask-question
-   blocks). Only the interaction-state keep-alive stays here. */
-.tool-detail-body .permission-options .permission-btn {
-  padding: 0 calc(14 * var(--dp));
-  border-radius: var(--radius-sm);
-}
-
-/* ── Integrated button group (opt-in via .permission-btn-group) ──
-   MUST stay AFTER the base .permission-options .permission-btn rule above:
-   that rule sets padding + border-radius at the SAME specificity (0,3,0), so
-   only source order decides. One container owns the frame and the outer
-   radius; the cells own nothing, so the only lines inside are the dividers. */
-.tool-detail-body .permission-btn-group {
-  display: inline-flex;
-  /* Same trap as .permission-result: this is a child of the column-flex
-     .permission-approval-view, so without align-self it inherits
-     align-items: stretch, blockifies and spans the full card width — the
-     cells stay content-sized but the frame around them does not hug. */
-  align-self: flex-start;
-  /* Natural width: each cell sizes to its own label. `max-width: 100%` is the
-     ceiling — past it the cells shrink and truncate instead of overflowing. */
-  max-width: 100%;
-  gap: 0;
-  flex-wrap: nowrap;
-  overflow: hidden;
-  border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--text-secondary) 40%, transparent);
-}
-.tool-detail-body .permission-btn-group .permission-btn {
-  /* Size to the label, but allow shrinking (and therefore truncating) when the
-     row would exceed the container. `min-width: 0` is MANDATORY: a flex item
-     defaults to `min-width: auto`, which refuses to shrink below its content —
-     without it text-overflow never triggers and the group overflows the panel. */
-  flex: 0 1 auto;
-  min-width: 0;
-  /* `display: block` (not inline-flex) + line-height is what lets
-     text-overflow: ellipsis actually apply to the label. */
-  display: block;
-  height: calc(24 * var(--dp));
-  line-height: calc(24 * var(--dp));
-  padding: 0 var(--space-5);
-  text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Smaller than the .fbtn default (--font-size-md): three labels share one
-     row here, so the row reads better a step down. */
-  font-size: var(--font-size-sm);
-  border: none;
-  border-radius: 0;
-}
-/* 1px divider via box-shadow rather than border-left: a real border would take
-   layout space, so each cell's share of the row would differ by 1px and the
-   cells would no longer be visually even. */
-.tool-detail-body .permission-btn-group > * + * {
-  box-shadow: -1px 0 0 0 color-mix(in srgb, var(--text-secondary) 28%, transparent);
-}
-.tool-detail-body .permission-options .fbtn:disabled {
-  opacity: var(--opacity-muted);
-}
-/* Picked button stays in the same soft-tint family as the idle interactive
-   button (baseline for alignment) — border saturates, tint deepens, label
-   swaps to Approved/Denied. opacity: 1 keeps it from being dimmed by the
-   shared .fbtn:disabled rule that fades the unselected siblings. */
-.tool-detail-body .permission-approval-view.permission-responded .permission-btn-allow {
-  background: color-mix(in srgb, #16a34a 28%, var(--bg-tertiary));
-  border-color: #16a34a;
-  color: #15803d;
-  opacity: 1;
-}
-.tool-detail-body .permission-approval-view.permission-responded .permission-btn-reject {
-  background: color-mix(in srgb, #ef4444 24%, var(--bg-tertiary));
-  border-color: #ef4444;
-  color: #b91c1c;
-  opacity: 1;
-}
-:root[data-theme-base="dark"] .tool-detail-body .permission-approval-view.permission-responded .permission-btn-allow {
-  background: color-mix(in srgb, #22c55e 30%, var(--bg-tertiary));
-  border-color: #22c55e;
-  color: #86efac;
-}
-:root[data-theme-base="dark"] .tool-detail-body .permission-approval-view.permission-responded .permission-btn-reject {
-  background: color-mix(in srgb, #f87171 26%, var(--bg-tertiary));
-  border-color: #f87171;
-  color: #fca5a5;
-}
-
-/* Permission/ask question categories for overlay header */
-.tool-detail-header[data-category="permission"] { --tool-accent: #ef4444; }
-:root[data-theme-base="dark"] .tool-detail-header[data-category="permission"] { --tool-accent: #f87171; }
-
-/* Settled-permission status chip. Sized to MATCH the option buttons above it —
-   same 24px height, same --font-size-sm / --font-weight-medium as .fbtn. */
-.tool-detail-body .permission-result {
-  /* Child of the column-flex .permission-approval-view: without align-self it
-     inherits align-items: stretch, blockifies and becomes a full-width bar. */
-  align-self: flex-start;
-  display: inline-flex;
-  /* The glyph and the label are two children, so they need an explicit gap. */
-  align-items: center;
-  gap: var(--space-4);
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-5);
-  border-radius: var(--radius-sm);
-  /* Same step down as the option cells above (they use --font-size-sm too), so
-     the settled chip and the buttons it replaced stay on one type scale. */
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  border: 1px solid transparent;
-}
-
-/* The icon must not shrink or the label would squash it. */
-.tool-detail-body .permission-result svg {
-  flex-shrink: 0;
-}
-
-.tool-detail-body .permission-result-approved {
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 12%, transparent);
-  border-color: color-mix(in srgb, var(--color-success) 35%, transparent);
-}
-
-.tool-detail-body .permission-result-denied {
-  color: var(--color-red);
-  background: color-mix(in srgb, var(--color-red) 12%, transparent);
-  border-color: color-mix(in srgb, var(--color-red) 35%, transparent);
-}
-
-/* Auto-approved renders IDENTICALLY to -approved — this reverses an earlier
-   deliberate neutral tint. See ContentBlocks.vue for why. */
-.tool-detail-body .permission-result-auto-approved {
-  /* Same as -approved: the user asked for one consistent "allowed" look, and
-     the outcome is the same either way. */
-  color: var(--color-success);
-  background: color-mix(in srgb, var(--color-success) 12%, transparent);
-  border-color: color-mix(in srgb, var(--color-success) 35%, transparent);
 }
 
 /* Tool output status badge (for Write/Edit etc. that return short status) */

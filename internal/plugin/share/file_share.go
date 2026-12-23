@@ -28,8 +28,9 @@ import (
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
-	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
+	"clawbench/internal/sharestore"
+	"clawbench/internal/store"
 )
 
 // shareDocSegment is the URL path segment that serves a shared HTML document
@@ -241,7 +242,7 @@ func serveShareCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	name := filepath.Base(absPath)
 
-	existingHash, existingExpires, existingFound, secErr := service.GetFileShareSecurityByPath(absPath)
+	existingHash, existingExpires, existingFound, secErr := sharestore.GetFileShareSecurityByPath(absPath)
 	if secErr != nil {
 		slog.Error("share: existing security lookup failed", "path", absPath, "err", secErr)
 		model.WriteError(w, model.Internal(secErr))
@@ -261,7 +262,7 @@ func serveShareCreate(w http.ResponseWriter, r *http.Request) {
 	// alongside the confinement root. Empty (no cookie) parks the share on the 0
 	// sentinel, which no project's list matches — the fail-closed direction: it
 	// stays reachable by its own link but is not disclosed in any drawer.
-	token, _, err := service.UpsertFileShareWithSecurity(absPath, name, resolveShareRoot(r, absPath), middleware.GetProjectFromCookie(r), passwordHash, expiresAt)
+	token, _, err := sharestore.UpsertFileShareWithSecurity(absPath, name, resolveShareRoot(r, absPath), middleware.GetProjectFromCookie(r), passwordHash, expiresAt)
 	if err != nil {
 		slog.Error("share: upsert failed", "path", absPath, "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -289,7 +290,7 @@ func serveShareStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, _, exists, err := service.GetFileShareByPath(absPath)
+	token, _, exists, err := sharestore.GetFileShareByPath(absPath)
 	if err != nil {
 		slog.Error("share: status lookup failed", "path", absPath, "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -299,7 +300,7 @@ func serveShareStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, shareResponse{})
 		return
 	}
-	hash, expires, _, secErr := service.GetFileShareSecurityByPath(absPath)
+	hash, expires, _, secErr := sharestore.GetFileShareSecurityByPath(absPath)
 	if secErr != nil {
 		slog.Error("share: status security lookup failed", "path", absPath, "err", secErr)
 		model.WriteError(w, model.Internal(secErr))
@@ -322,7 +323,7 @@ func serveShareRevoke(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := service.DeleteFileShareByPath(absPath); err != nil {
+	if err := sharestore.DeleteFileShareByPath(absPath); err != nil {
 		slog.Error("share: revoke failed", "path", absPath, "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
@@ -367,7 +368,7 @@ func serveShareList(w http.ResponseWriter, r *http.Request) {
 	// sentinel and matches only unattributable shares.
 	projectPath := middleware.GetProjectFromCookie(r)
 
-	shares, err := service.ListFileShares(projectPath)
+	shares, err := sharestore.ListFileShares(projectPath)
 	if err != nil {
 		slog.Error("share: list failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -426,7 +427,7 @@ func serveShareRevokeByToken(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.All:
 		// One-click clear: revoke every share link of THIS project only.
-		if err := service.DeleteAllFileShares(projectPath); err != nil {
+		if err := sharestore.DeleteAllFileShares(projectPath); err != nil {
 			slog.Error("share: delete-all failed", "err", err)
 			model.WriteError(w, model.Internal(err))
 			return
@@ -449,7 +450,7 @@ func serveShareRevokeByToken(w http.ResponseWriter, r *http.Request) {
 // indistinguishable. An unknown token and a foreign token therefore get the SAME
 // 404, so neither discloses whether the other exists.
 func serveShareRevokeOneByToken(w http.ResponseWriter, r *http.Request, projectPath, token string) {
-	owner, found, err := service.GetFileShareProjectByToken(token)
+	owner, found, err := sharestore.GetFileShareProjectByToken(token)
 	if err != nil {
 		slog.Error("share: ownership lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -459,7 +460,7 @@ func serveShareRevokeOneByToken(w http.ResponseWriter, r *http.Request, projectP
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "ShareNotFound")
 		return
 	}
-	if err := service.DeleteFileShareByToken(token); err != nil {
+	if err := sharestore.DeleteFileShareByToken(token); err != nil {
 		slog.Error("share: revoke-by-token failed", "err", err)
 		model.WriteError(w, model.Internal(err))
 		return
@@ -624,7 +625,7 @@ func ServeSharePublic(w http.ResponseWriter, r *http.Request) {
 	// The stored name is unused: /download derives its filename from the
 	// resolved target so that ?path= downloads a referenced file under its own
 	// name rather than the shared file's.
-	absPath, _, shareRoot, exists, err := service.GetFileShareByToken(token)
+	absPath, _, shareRoot, exists, err := sharestore.GetFileShareByToken(token)
 	if err != nil {
 		slog.Error("share: public token lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
@@ -635,7 +636,7 @@ func ServeSharePublic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	hash, _, hashErr := service.GetFileSharePasswordHash(token)
+	hash, _, hashErr := sharestore.GetFileSharePasswordHash(token)
 	if hashErr != nil {
 		slog.Error("share: public password lookup failed", "err", hashErr)
 		model.WriteError(w, model.Internal(hashErr))
@@ -1391,9 +1392,9 @@ func shareDiscoveryFor(token string) (shareDiscovery, bool) {
 	}
 	// Conversation next, mirroring serveShareMeta: the two token spaces are
 	// distinct, so the order only matters for clarity.
-	if s, ok, err := service.GetSessionShareByToken(token); err == nil && ok {
+	if s, ok, err := sharestore.GetSessionShareByToken(token); err == nil && ok {
 		projectName := ""
-		if info := service.GetSessionFullInfo(s.SessionID); info != nil {
+		if info := store.GetSessionFullInfo(s.SessionID); info != nil {
 			projectName = shareProjectName(info.ProjectPath)
 		}
 		return shareDiscovery{
@@ -1405,13 +1406,13 @@ func shareDiscoveryFor(token string) (shareDiscovery, bool) {
 			DownloadAllowed: model.FeaturePolicy.ShareAllowDownload,
 		}, true
 	}
-	if path, name, root, ok, err := service.GetFileShareByToken(token); err == nil && ok {
+	if path, name, root, ok, err := sharestore.GetFileShareByToken(token); err == nil && ok {
 		kind := shareKindFile
 		if shareIsFolderShare(path, root) {
 			kind = shareKindDir
 		}
 		projectName := ""
-		if p, found, perr := service.GetFileShareProjectByToken(token); perr == nil && found {
+		if p, found, perr := sharestore.GetFileShareProjectByToken(token); perr == nil && found {
 			projectName = shareProjectName(p)
 		}
 		return shareDiscovery{Token: token, Title: name, Kind: kind, ProjectName: projectName, DownloadAllowed: model.FeaturePolicy.ShareAllowDownload}, true

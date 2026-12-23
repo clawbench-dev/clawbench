@@ -3,7 +3,7 @@
     <!-- Standard drill-down header, matching every other detail page. -->
     <div class="forge-detail-header">
       <div class="forge-detail-leading">
-        <component v-if="headerIcon" :is="headerIcon" :size="14" class="panel-header-icon" />
+        <span v-if="headerIcon" class="panel-header-icon" aria-hidden="true"><component :is="headerIcon" :size="16" /></span>
         <button class="forge-back" @click="emit('back')">
           <ChevronLeft :size="18" />
           <span>{{ t('forge.pipeline.detail.back') }}</span>

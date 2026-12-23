@@ -9,6 +9,51 @@
 
 export const BUILTIN_MCP_NAME = 'clawbench'
 
+/** Capability identifiers, mirroring model.CapFSRead / CapFSWrite / CapExec. */
+export const CAP_FS_READ = 'fs.read'
+export const CAP_FS_WRITE = 'fs.write'
+export const CAP_EXEC = 'exec'
+
+/**
+ * Sub-agents running at the same time when the agent's `maxParallelSubagents`
+ * is left empty. Mirrors `model.DefaultParallelSubagents` on the server.
+ *
+ * The settings field reads it for its placeholder AND its description, so the
+ * number the user is shown can only change in one place — the previous
+ * hard-coded "4" in the template would have kept promising 4 after the server
+ * default moved.
+ */
+export const DEFAULT_PARALLEL_SUBAGENTS = 4
+
+export interface ToolPolicyLike {
+  allow?: string[]
+}
+
+/**
+ * The tool capabilities actually granted, with the closure the server applies.
+ *
+ * Mirrored here (rather than only on the server) because three separate places
+ * ask the same question: the grant editor's tick boxes, its "N granted" footer
+ * and the settings page's summary row. Two of them saying "write" while the
+ * third says "read" was possible before this lived in one function.
+ */
+export function grantedToolCaps(policy: ToolPolicyLike | null | undefined): string[] {
+  const have = new Set(policy?.allow ?? [])
+  if (have.has(CAP_EXEC)) {
+    have.add(CAP_FS_WRITE)
+    have.add(CAP_FS_READ)
+  }
+  if (have.has(CAP_FS_WRITE)) have.add(CAP_FS_READ)
+  return [CAP_FS_READ, CAP_FS_WRITE, CAP_EXEC].filter((c) => have.has(c))
+}
+
+/** i18n key of each tool capability's label (in grant order). */
+export const TOOL_CAP_LABEL_KEYS: Record<string, string> = {
+  [CAP_FS_READ]: 'settings.items.toolPolicyRead',
+  [CAP_FS_WRITE]: 'settings.items.toolPolicyWrite',
+  [CAP_EXEC]: 'settings.items.toolPolicyExec',
+}
+
 export interface McpServerRow {
   name: string
   transport: string
@@ -22,10 +67,6 @@ export interface McpServerRow {
 export interface McpChecklist {
   picked?: string[]
   unpicked?: string[]
-  /** 旧格式字段，只用来读老数据（换算规则见 ServerPicked）。 */
-  mode?: string
-  names?: string[]
-  builtinDisabled?: boolean
 }
 
 export interface McpPolicyAgent {
@@ -44,29 +85,12 @@ export interface McpPolicyAgent {
  *   2. 显式取消 → 不勾；
  *   3. 两边都没写 → 默认勾（ClawBench 内置、应用自带、你主动加的全局服务都算
  *      「主动加的」，新加的自动勾上）。
- *
- * 旧数据（mode / names / builtinDisabled）按原语义换算：all = 全勾、none = 全不勾、
- * selected = 只勾 names 里的。
  */
 export function isMcpServerEnabled(agent: McpPolicyAgent | null | undefined, name: string): boolean {
   const c = agent?.mcpServers
   if ((c?.picked ?? []).includes(name)) return true
   if ((c?.unpicked ?? []).includes(name)) return false
-  if (isLegacyChecklist(c)) {
-    const mode = c?.mode === 'none' || c?.mode === 'selected' ? c.mode : 'all'
-    if (mode === 'none') return false
-    // 内置服务在旧语义里由 builtinDisabled 单独控制，不看 mode / names。
-    if (name === BUILTIN_MCP_NAME) return c?.builtinDisabled !== true
-    if (mode === 'selected') return (c?.names ?? []).includes(name)
-    return true
-  }
   return true
-}
-
-/** 这一行是否还带着旧格式字段（换算用）。新数据三个字段都是空的。 */
-export function isLegacyChecklist(c: McpChecklist | null | undefined): boolean {
-  if (!c) return false
-  return Boolean(c.mode) || (c.names?.length ?? 0) > 0 || c.builtinDisabled === true
 }
 
 /**
@@ -93,8 +117,8 @@ export interface McpAppSource {
  * The full checklist candidate list for one agent: built-in + global servers +
  * app-provided servers visible to this agent.
  *
- * 应用归属规则与后端一致：声明了 agents 的应用，它的 MCP 服务只给该应用的智能体；
- * 没声明 agents 的老应用，它的服务进全局清单，对所有智能体可见。
+ * 应用归属规则与后端一致：声明了 agents 的应用，它的 MCP 服务只给该应用的专家；
+ * 没声明 agents 的老应用，它的服务进全局清单，对所有专家可见。
  */
 export function mcpServersWithApps(
   raw: unknown,
@@ -104,7 +128,7 @@ export function mcpServersWithApps(
   const rows = mcpServerRows(raw)
   const seen = new Set(rows.map((r) => r.name))
   for (const app of apps) {
-    // 应用智能体只拿自己应用的 MCP 服务（后端 appAgentServers 就是这么过滤的）：
+    // 应用专家只拿自己应用的 MCP 服务（后端 appAgentServers 就是这么过滤的）：
     // 老应用（没声明 agents）的服务对它也无效，列出来就是个永远不生效的勾选框。
     if (sourceApp && app.id !== sourceApp) continue
     const scoped = (app.agents?.length ?? 0) > 0

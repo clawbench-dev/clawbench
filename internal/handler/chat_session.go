@@ -13,11 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/cardreq"
+
 	"clawbench/internal/ai"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
-	"clawbench/internal/store"
 )
 
 // overviewSession is one row of the cross-project overview response.
@@ -32,7 +33,7 @@ type overviewSession struct {
 	Model             string                     `json:"model"`
 	SessionType       string                     `json:"sessionType,omitempty"`
 	Running           bool                       `json:"running"`
-	PendingApproval   bool                       `json:"pendingApproval"`
+	PendingCard       bool                       `json:"pendingCard"`
 	UnreadCount       int                        `json:"unreadCount"`
 	UpdatedAt         time.Time                  `json:"updatedAt"`
 	GroupMembers      []model.GroupMemberPreview `json:"groupMembers,omitempty"`
@@ -78,7 +79,7 @@ func ServeSessionsOverview(w http.ResponseWriter, r *http.Request) {
 	// that is what the client's lookup sees.
 	callerProject := middleware.GetProjectFromCookie(r)
 	groups, groupIDs, total := buildOverviewGroups(sessions, runningSet,
-		ai.GetACPConnManager().GetPendingApprovalSessionIDs(), callerProject)
+		cardreq.Default().PendingSessionIDs(), callerProject)
 	// A project whose directory is gone cannot be opened, so it has no place in
 	// this list: its sessions would be dead rows the user can only stare at.
 	// Dropping the card keeps the overview to projects that actually exist —
@@ -149,7 +150,7 @@ func buildOverviewGroups(sessions []model.ChatSession, runningSet, pendingSet ma
 			Model:             s.Model,
 			SessionType:       s.SessionType,
 			Running:           running,
-			PendingApproval:   pending,
+			PendingCard:       pending,
 			UnreadCount:       s.UnreadCount,
 			UpdatedAt:         s.UpdatedAt,
 		})
@@ -226,11 +227,13 @@ func decorateSessionRows(sessions []model.ChatSession, projectPath string) {
 	for _, id := range runningIDs {
 		runningSet[id] = true
 	}
-	// Batch-check pending approval state from ACP connection pool
-	pendingApprovalSet := ai.GetACPConnManager().GetPendingApprovalSessionIDs()
+	// Batch-check pending answerable cards (a confirm card waiting for the user):
+	// the card registry is the single source for every producer (MCP tool
+	// confirmations, ACP permission requests, future blocking questions).
+	pendingCardSet := cardreq.Default().PendingSessionIDs()
 	for i := range sessions {
 		sessions[i].Running = runningSet[sessions[i].ID]
-		sessions[i].PendingApproval = pendingApprovalSet[sessions[i].ID]
+		sessions[i].PendingCard = pendingCardSet[sessions[i].ID]
 	}
 	attachSessionTags(sessions)
 	attachGroupMembers(sessions)
@@ -256,7 +259,7 @@ func ServeProjectSessions(w http.ResponseWriter, r *http.Request) {
 		model.WriteError(w, model.NewAppError(http.StatusBadRequest, "path is required", nil))
 		return
 	}
-	if _, ok, err := store.ProjectIDByPath(projectPath); err != nil {
+	if _, ok, err := service.ProjectIDByPath(projectPath); err != nil {
 		model.WriteError(w, model.Internal(fmt.Errorf("failed to resolve project")))
 		return
 	} else if !ok {
@@ -1189,25 +1192,7 @@ func applySessionTags(sessionID string, tags []service.SessionTagRef) error {
 // switch dead (decision #61). SetGroupAutoApprove writes every member row plus
 // the group row; the live member connections are synced here.
 func applyAutoApprove(sessionID string, enabled bool) {
-	if service.IsGroupSession(sessionID) {
-		//nolint:errcheck,gosec // best-effort persistence; failure is non-fatal for an idempotent update
-		service.SetGroupAutoApprove(sessionID, enabled)
-		members, err := service.ListGroupMembers(sessionID)
-		if err != nil {
-			return
-		}
-		for _, m := range members {
-			if conn := ai.GetACPConnManager().GetConn(m.ID); conn != nil {
-				conn.SetAutoApprove(enabled)
-			}
-		}
-		return
-	}
-	//nolint:errcheck,gosec // best-effort persistence; failure is non-fatal for an idempotent update
-	service.UpdateSessionAutoApprove(sessionID, enabled)
-	if conn := ai.GetACPConnManager().GetConn(sessionID); conn != nil {
-		conn.SetAutoApprove(enabled)
-	}
+	service.ApplySessionAutoApprove(sessionID, enabled)
 }
 
 // applySessionCruise persists the auto-cruise switch.

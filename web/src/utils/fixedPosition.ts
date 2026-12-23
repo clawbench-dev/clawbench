@@ -110,9 +110,9 @@ export function measureFixedContainingBlock(el: HTMLElement): FixedContainingBlo
   //
   // `probe.className = ''` also removed the element's OWN classes, and that is
   // a silent measurement bug: `position: fixed` on every floating surface comes
-  // FROM a class (`.table-block-copy-menu`, `.popup-menu`), so a stripped clone
+  // FROM a class (`.block-copy-menu`, `.popup-menu`), so a stripped clone
   // degrades to a static box in normal flow. Measured in Chromium against
-  // `.table-block-copy-menu`: `probePosition: "static"`, and the "block" came
+  // `.block-copy-menu`: `probePosition: "static"`, and the "block" came
   // out as `{left: 30, top: 30, right: 830, bottom: 30}` — a zero-height line
   // box at the parent's content edge instead of the viewport. Every caller that
   // fed those numbers back placed its menu at `left: -140px, top: 27`.

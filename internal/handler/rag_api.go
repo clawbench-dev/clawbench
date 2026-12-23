@@ -3,18 +3,22 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"clawbench/internal/store"
-
+	"clawbench/internal/cardsettle"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
 	"clawbench/internal/service"
+	"clawbench/internal/sessionexport"
 )
 
 // normalizeCursorTime converts a frontend cursor timestamp to the format SQLite
@@ -258,49 +262,202 @@ func ServeRAGMessageIndexStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ServeRAGSession handles GET /api/rag/session?id=<id> — get all messages in a session.
-// Project isolation: remote requires the project cookie; a local AI token may omit it for cross-project access.
-func ServeRAGSession(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodGet) {
+// ServeRAGSessionExport handles POST /api/rag/session-export — writes one
+// session's full transcript to a text file under <project>/.clawbench/exports/
+// and returns its path, size and message count.
+//
+// The file carries the text of every message plus each tool call's input and
+// output (tool detail lives in chat_tool_calls, not in chat_history.content).
+// Thinking is deliberately left out. The content never travels back through the
+// model's context — the caller gets a path and reads the file with its own
+// read/grep tools.
+//
+// Every message is headed by its message_id, the same id a search returns, so
+// the caller can grep the file for the hit it already found.
+//
+// Archived sessions are exportable on purpose: archiving keeps every message,
+// and search still returns those sessions.
+func ServeRAGSessionExport(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
 
-	// Remote requests require the project cookie; a local AI token may omit it.
+	// 远程请求要求项目 cookie；本机 AI 令牌可以不带（与 /api/rag/search 同一条规则）。
 	projectPath := middleware.GetProjectFromCookie(r)
 	if projectPath == "" && !middleware.IsAITokenRequest(r) {
 		writeLocalizedError(w, r, model.Forbidden(model.ErrProjectNotSet, "NoProjectSelected"))
 		return
 	}
 
-	sessionID := r.URL.Query().Get("id")
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SessionIdRequired")
 		return
 	}
-
-	// Verify the session belongs to the authenticated project (skip for AI-token global access)
-	if projectPath != "" {
-		if sessionProject := service.GetSessionProjectPath(sessionID); sessionProject != projectPath {
-			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
-			return
-		}
+	// 会话 id 会成为文件名：生成的 id 是 UUID，但一个带路径分隔符的 id 会把文件
+	// 写到 exports 目录外，所以在这里挡一下。
+	if strings.ContainsAny(sessionID, `/\`) || sessionID == "." || sessionID == ".." {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidPath")
+		return
 	}
 
-	messages, err := service.GetMessagesBySessionID(sessionID)
-	if err != nil {
+	// 项目归属用「含归档」的版本：归档会话也要能导出。
+	sessionProject := service.GetSessionProjectPathIncludeArchived(sessionID)
+	if sessionProject == "" {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
+		return
+	}
+	if projectPath != "" && sessionProject != projectPath {
+		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return
+	}
+	// 这里也要含归档的版本：GetSessionInfo 会过滤归档，标题就拿不到了。
+	info := service.GetSessionFullInfoAny(sessionID)
+	if info == nil {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "SessionNotFound")
 		return
 	}
 
-	if messages == nil {
-		messages = []model.ChatMessage{}
+	messages, err := service.GetMessagesBySessionID(sessionID)
+	if err != nil {
+		writeLocalizedError(w, r, model.Internal(fmt.Errorf("load session messages: %w", err)))
+		return
+	}
+	// 存入的卡片块不带结果（card_settlements 才是权威），不回填的话导出的每张
+	// 卡都写着「等待中」、答案全丢：与聊天历史接口走同一条回填。
+	messages = cardsettle.AnnotateCardStates(sessionID, messages)
+	ids := make([]int64, 0, len(messages))
+	for i := range messages {
+		ids = append(ids, messages[i].ID)
+	}
+	records, err := service.GetToolCallsByMessageIDs(ids)
+	if err != nil {
+		writeLocalizedError(w, r, model.Internal(fmt.Errorf("load session tool calls: %w", err)))
+		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"session_id": sessionID,
-		"messages":   messages,
-		"total":      len(messages),
+	// 群消息的说话人记在 agent_id 上，解析成成员名字写进消息头。
+	var speakers map[string]string
+	if service.IsGroupSession(sessionID) {
+		byGroup, speakersErr := service.GroupMemberSpeakersForGroups([]string{sessionID})
+		if speakersErr != nil {
+			slog.Warn("rag: failed to load group speakers for session export", "err", speakersErr)
+		} else {
+			speakers = byGroup[sessionID]
+		}
+	}
+
+	calls := make([]sessionexport.ToolCall, 0, len(records))
+	for _, rec := range records {
+		calls = append(calls, sessionexport.ToolCall{
+			MessageID:  rec.MessageID,
+			ToolID:     rec.ToolID,
+			Name:       rec.Name,
+			Input:      string(rec.Input),
+			Output:     rec.Output,
+			Status:     rec.Status,
+			Done:       rec.Done,
+			DurationMs: rec.DurationMs,
+		})
+	}
+
+	text := sessionexport.Render(messages, sessionexport.Options{
+		SessionID:  sessionID,
+		Title:      info.Title,
+		Backend:    info.Backend,
+		ExportedAt: time.Now(),
+		Speakers:   speakers,
+		ToolCalls:  calls,
 	})
+
+	// 目标目录永远是「当前项目」：调用方的工作目录就是它，写到别处读不到。
+	targetDir := projectPath
+	if targetDir == "" {
+		targetDir = sessionProject
+	}
+	dir := filepath.Join(targetDir, ".clawbench", "exports")
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		writeLocalizedError(w, r, model.Internal(fmt.Errorf("create export dir: %w", err)))
+		return
+	}
+	path, err := writeSessionExportFile(dir, sessionID+".txt", text)
+	if err != nil {
+		writeLocalizedError(w, r, model.Internal(fmt.Errorf("write session export: %w", err)))
+		return
+	}
+	pruneSessionExports(dir, sessionExportKeep)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":          path,
+		"message_count": len(messages),
+		"byte_size":     len(text),
+	})
+}
+
+// sessionExportKeep 是 exports 目录里保留的文件数。同一个会话重复导出会覆盖
+// 同名文件，但不同会话会越堆越多，所以每次导出后顺手删掉最旧的。
+const sessionExportKeep = 20
+
+// writeSessionExportFile 先写临时文件再改名：避免读的一方看到半个文件。
+func writeSessionExportFile(dir, name, text string) (string, error) {
+	tmp, err := os.CreateTemp(dir, ".export-*")
+	if err != nil {
+		return "", err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.WriteString(text); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return "", err
+	}
+	dest := filepath.Join(dir, name)
+	if err := os.Rename(tmpName, dest); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+// pruneSessionExports 只保留最近 keep 个 .txt 导出文件（按修改时间）。
+// 清理失败一律跳过：删旧文件失败不该让一次成功的导出变成 500。
+func pruneSessionExports(dir string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type exportFile struct {
+		name string
+		mod  time.Time
+	}
+	files := make([]exportFile, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".txt") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, exportFile{name: e.Name(), mod: info.ModTime()})
+	}
+	if len(files) <= keep {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
+	for _, f := range files[keep:] {
+		_ = os.Remove(filepath.Join(dir, f.name))
+	}
 }
 
 // ServeRAGRebuild handles POST /api/rag/rebuild — starts an asynchronous index
@@ -407,7 +564,7 @@ func ServeRAGStatus(w http.ResponseWriter, r *http.Request) {
 	embedderHealthy := rag.EmbedderHealthy()
 
 	// Progress counters — combined queries to reduce round trips
-	totalMessages, indexedMessages, err := store.MessageIndexCounts()
+	totalMessages, indexedMessages, err := service.MessageIndexCounts()
 	if err != nil {
 		slog.Warn("rag: failed to count messages", slog.String("err", err.Error()))
 	}

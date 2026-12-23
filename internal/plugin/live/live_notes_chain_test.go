@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,8 +24,8 @@ func chainFixture(t *testing.T) (token string, pid int64, project string) {
 	project = t.TempDir()
 	pid = cacheProjectID(t, project)
 	token = "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, chainFixtureTitle, 1_700_000_000_000))
-	seedLiveNoteSegments(t, token, pid, []service.LiveNoteSegment{
+	require.NoError(t, livenotes.StartLiveNote(token, pid, chainFixtureTitle, 1_700_000_000_000))
+	seedLiveNoteSegments(t, token, pid, []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "内容"},
 	})
 	return token, pid, project
@@ -47,18 +47,17 @@ func TestRunArtifactChain_RecordsEveryArtifactState(t *testing.T) {
 	withSummaryModel(t, srv.URL)
 
 	token, pid, project := chainFixture(t)
-	runArtifactChain(token, pid, project, "周会", service.PlanForInitialJob(), false)
+	runArtifactChain(token, pid, project, "周会", livenotes.PlanForInitialJob(), false)
 
-	states, err := service.ArtifactStatesForToken(token)
+	states, err := livenotes.ArtifactStatesForToken(token)
 	require.NoError(t, err)
-	for _, kind := range service.ArtifactKinds {
-		assert.Equal(t, service.ArtifactJobIdle, states[kind].JobStatus, kind)
+	for _, kind := range livenotes.ArtifactKinds {
+		assert.Equal(t, livenotes.ArtifactJobIdle, states[kind].JobStatus, kind)
 		assert.NotZero(t, states[kind].ContentAt, kind)
 	}
-	note, ok, err := service.GetLiveNote(token)
+	note, ok, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, service.LiveNotesStatusReady, note.Status)
 	assert.Contains(t, note.Minutes, "## 概要")
 }
 
@@ -70,19 +69,19 @@ func TestRunArtifactChain_StrictStopsAtFailedStep(t *testing.T) {
 	withSummaryModel(t, srv.URL)
 
 	token, pid, project := chainFixture(t)
-	plan := []service.RegenStep{
-		{Kind: service.ArtifactRevised, Mode: service.RegenModeModel, Reason: service.RegenReasonTarget},
-		{Kind: service.ArtifactMinutes, Mode: service.RegenModeModel, Reason: service.RegenReasonDownstream},
+	plan := []livenotes.RegenStep{
+		{Kind: livenotes.ArtifactRevised, Mode: livenotes.RegenModeModel, Reason: livenotes.RegenReasonTarget},
+		{Kind: livenotes.ArtifactMinutes, Mode: livenotes.RegenModeModel, Reason: livenotes.RegenReasonDownstream},
 	}
 	runArtifactChain(token, pid, project, "周会", plan, true)
 
-	states, err := service.ArtifactStatesForToken(token)
+	states, err := livenotes.ArtifactStatesForToken(token)
 	require.NoError(t, err)
-	assert.Equal(t, service.ArtifactJobFailed, states[service.ArtifactRevised].JobStatus)
-	assert.Equal(t, service.ArtifactErrModel, states[service.ArtifactRevised].ErrorCode)
-	assert.Equal(t, service.ArtifactJobIdle, states[service.ArtifactMinutes].JobStatus,
+	assert.Equal(t, livenotes.ArtifactJobFailed, states[livenotes.ArtifactRevised].JobStatus)
+	assert.Equal(t, livenotes.ArtifactErrModel, states[livenotes.ArtifactRevised].ErrorCode)
+	assert.Equal(t, livenotes.ArtifactJobIdle, states[livenotes.ArtifactMinutes].JobStatus,
 		"a strict chain must not run the next step after a failure")
-	note, ok, err := service.GetLiveNote(token)
+	note, ok, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Empty(t, note.Minutes)
@@ -102,18 +101,18 @@ func TestRunArtifactChain_NonStrictFallsBackToRawTranscript(t *testing.T) {
 	withSummaryModel(t, srv.URL)
 
 	token, pid, project := chainFixture(t)
-	plan := []service.RegenStep{
-		{Kind: service.ArtifactRevised, Mode: service.RegenModeModel, Reason: service.RegenReasonTarget},
-		{Kind: service.ArtifactMinutes, Mode: service.RegenModeModel, Reason: service.RegenReasonDownstream},
+	plan := []livenotes.RegenStep{
+		{Kind: livenotes.ArtifactRevised, Mode: livenotes.RegenModeModel, Reason: livenotes.RegenReasonTarget},
+		{Kind: livenotes.ArtifactMinutes, Mode: livenotes.RegenModeModel, Reason: livenotes.RegenReasonDownstream},
 	}
 	runArtifactChain(token, pid, project, "周会", plan, false)
 
-	states, err := service.ArtifactStatesForToken(token)
+	states, err := livenotes.ArtifactStatesForToken(token)
 	require.NoError(t, err)
-	assert.Equal(t, service.ArtifactJobFailed, states[service.ArtifactRevised].JobStatus)
-	assert.Equal(t, service.ArtifactJobIdle, states[service.ArtifactMinutes].JobStatus)
-	assert.Greater(t, states[service.ArtifactMinutes].ContentAt, int64(0))
-	note, ok, err := service.GetLiveNote(token)
+	assert.Equal(t, livenotes.ArtifactJobFailed, states[livenotes.ArtifactRevised].JobStatus)
+	assert.Equal(t, livenotes.ArtifactJobIdle, states[livenotes.ArtifactMinutes].JobStatus)
+	assert.Greater(t, states[livenotes.ArtifactMinutes].ContentAt, int64(0))
+	note, ok, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Contains(t, note.Minutes, "## 概要", "the minutes must use the raw transcript when the proofread fails")
@@ -141,7 +140,7 @@ func TestCancelLiveNoteJob_SettlesActiveArtifactsWithoutFailure(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runArtifactChain(token, pid, project, "周会", service.PlanForInitialJob(), false)
+		runArtifactChain(token, pid, project, "周会", livenotes.PlanForInitialJob(), false)
 	}()
 
 	select {
@@ -157,10 +156,10 @@ func TestCancelLiveNoteJob_SettlesActiveArtifactsWithoutFailure(t *testing.T) {
 		t.Fatal("the chain did not return after cancellation")
 	}
 
-	states, err := service.ArtifactStatesForToken(token)
+	states, err := livenotes.ArtifactStatesForToken(token)
 	require.NoError(t, err)
-	assert.Equal(t, service.ArtifactJobIdle, states[service.ArtifactTranscript].JobStatus)
-	assert.Equal(t, service.ArtifactJobIdle, states[service.ArtifactRevised].JobStatus)
-	assert.Equal(t, service.ArtifactJobIdle, states[service.ArtifactMinutes].JobStatus)
-	assert.Empty(t, states[service.ArtifactRevised].ErrorCode, "cancelling is not a failure")
+	assert.Equal(t, livenotes.ArtifactJobIdle, states[livenotes.ArtifactTranscript].JobStatus)
+	assert.Equal(t, livenotes.ArtifactJobIdle, states[livenotes.ArtifactRevised].JobStatus)
+	assert.Equal(t, livenotes.ArtifactJobIdle, states[livenotes.ArtifactMinutes].JobStatus)
+	assert.Empty(t, states[livenotes.ArtifactRevised].ErrorCode, "cancelling is not a failure")
 }

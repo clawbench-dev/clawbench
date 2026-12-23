@@ -1,9 +1,8 @@
 import { ref, onUnmounted, watch, type Ref } from 'vue'
 import { appLog } from '@/utils/appLog'
 import { useGlobalEvents } from './useGlobalEvents'
-import { appendThinkingDelta, findLastBlockOfType, isAskQuestionTool, isElicitationRequest, closeToolAsInterrupted, type ContentBlock } from '@/utils/chatStreamUtils.ts'
+import { appendThinkingDelta, findLastBlockOfType, type ContentBlock } from '@/utils/chatStreamUtils.ts'
 import type { ChatStreamEventData } from '@/utils/chatStreamUtils.ts'
-import { ToolUseWatchdog } from '@/utils/toolUseWatchdog'
 
 const TAG = 'TaskExecStream'
 
@@ -41,23 +40,6 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
   /** Session this instance currently holds a subscription for. */
   let subscribedSid: string | null = null
 
-  const ASK_CARD_FALLBACK_MS = 30000
-  // Fallback for a native AskUserQuestion card only — see shouldArmAskFallback.
-  const toolUseWatchdog = new ToolUseWatchdog()
-
-  // A native AskUserQuestion never receives a tool_result (the answer arrives as
-  // a chat message), so its card needs a fallback or it spins for the rest of the
-  // execution. A live elicitation (AskUserQuestion with an elicitationId) is
-  // exempt: the agent is blocked on that RPC and `done` only arrives once the
-  // user answers — see isElicitationRequest.
-  //
-  // Every other tool either reports completion or is closed by the execution's
-  // terminal path, so silence must not become a verdict: a long build that emits
-  // no progress for 30s was shown as 已中断 and then flipped to success.
-  function shouldArmAskFallback(name?: unknown, input?: unknown): boolean {
-    return isAskQuestionTool(name as string | undefined) && !isElicitationRequest(input)
-  }
-
   const { onEvent, sendWsMessage, connected } = useGlobalEvents()
 
   function ensureStreamingMsg(): StreamingMsg {
@@ -73,15 +55,10 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
     return streamingMsg.value
   }
 
-  function clearToolUseTimeouts() {
-    toolUseWatchdog.clearAll()
-  }
-
   function stopPreview() {
     const sid = sessionId.value
     if (sid) sendWsMessage({ type: 'unsubscribe', session_id: sid })
     subscribedSid = null
-    clearToolUseTimeouts()
     isStreaming.value = false
     if (streamingMsg.value) {
       delete streamingMsg.value.streaming
@@ -172,7 +149,6 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
             if (data.file_path !== undefined) existing.file_path = data.file_path
             if (data.duration_ms !== undefined) existing.duration_ms = data.duration_ms
           }
-          toolUseWatchdog.clear(data.id)
         } else {
           if (existing) {
             if (data.input && Object.keys(data.input).length > 0) existing.input = data.input
@@ -181,17 +157,6 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
             if (data.summary !== undefined) existing.summary = data.summary
             if (data.display_name !== undefined) existing.display_name = data.display_name
             if (data.file_path !== undefined) existing.file_path = data.file_path
-            // Progress event: keep the tool running. Only the ask card's own
-            // fallback is armed (see shouldArmAskFallback).
-            if (shouldArmAskFallback(existing.name, existing.input)) {
-              toolUseWatchdog.start(data.id, ASK_CARD_FALLBACK_MS, () => {
-                if (!existing.done) {
-                  // Stalled is not finished — see closeToolAsInterrupted.
-                  appLog.w(TAG, `ask card ${data.id} still open after ${ASK_CARD_FALLBACK_MS}ms, closing it`)
-                  closeToolAsInterrupted(existing)
-                }
-              })
-            }
           } else {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any -- tool_use block shape is dynamic
             const newBlock: any = {
@@ -203,15 +168,6 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
             if (data.display_name) newBlock.display_name = data.display_name
             if (data.file_path) newBlock.file_path = data.file_path
             blocks.push(newBlock)
-            if (shouldArmAskFallback(data.name, data.input)) {
-              toolUseWatchdog.start(data.id, ASK_CARD_FALLBACK_MS, () => {
-                if (!newBlock.done) {
-                  // Stalled is not finished — see closeToolAsInterrupted.
-                  appLog.w(TAG, `ask card ${data.id} still open after ${ASK_CARD_FALLBACK_MS}ms, closing it`)
-                  closeToolAsInterrupted(newBlock)
-                }
-              })
-            }
           }
         }
         break
@@ -230,7 +186,6 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
           existing.done = true
           if (data.duration_ms !== undefined) existing.duration_ms = data.duration_ms
         }
-        toolUseWatchdog.clear(data.id)
         break
       }
 
@@ -242,8 +197,7 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
       }
 
       case 'done': {
-        clearToolUseTimeouts()
-        stopPreview()
+            stopPreview()
         onComplete?.()
         break
       }

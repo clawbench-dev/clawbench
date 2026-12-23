@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	dbmig "clawbench/internal/db"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
@@ -46,7 +47,7 @@ func TestMigrateLegacyThinkingEffortPicks(t *testing.T) {
 		"already", `{"thinkingEffort":{"currentId":"high","userPicked":true}}`)
 	require.NoError(t, err)
 
-	assert.True(t, service.MigrateLegacyThinkingEffortPicks())
+	assert.True(t, dbmig.MigrateLegacyThinkingEffortPicks())
 
 	effort, _, ok := service.UserThinkingEffortPick("pick")
 	assert.True(t, ok, "a picker-written value must become a user pick")
@@ -64,7 +65,7 @@ func TestMigrateLegacyThinkingEffortPicks(t *testing.T) {
 	require.NotNil(t, state)
 
 	// Idempotent: a second run finds nothing to do.
-	assert.True(t, service.MigrateLegacyThinkingEffortPicks())
+	assert.True(t, dbmig.MigrateLegacyThinkingEffortPicks())
 }
 
 // TestMigrateLegacyThinkingEffortPicks_PreservesOtherKeys pins that the rewrite
@@ -77,7 +78,7 @@ func TestMigrateLegacyThinkingEffortPicks_PreservesOtherKeys(t *testing.T) {
 		"mixed", `{"mode":{"currentModeId":"plan"},"thinkingEffort":{"currentId":"max"},"cruise":true,"usage":{"used":1234,"size":200000}}`)
 	require.NoError(t, err)
 
-	assert.True(t, service.MigrateLegacyThinkingEffortPicks())
+	assert.True(t, dbmig.MigrateLegacyThinkingEffortPicks())
 
 	state := service.GetContextState("mixed")
 	require.NotNil(t, state)
@@ -110,7 +111,7 @@ func TestMigrateLegacyThinkingEffortPicks_MalformedRowDoesNotBlock(t *testing.T)
 		"valid-pick", `{"thinkingEffort":{"currentId":"max"}}`)
 	require.NoError(t, err)
 
-	require.True(t, service.MigrateLegacyThinkingEffortPicks(),
+	require.True(t, dbmig.MigrateLegacyThinkingEffortPicks(),
 		"a malformed row must not abort the whole migration")
 
 	effort, _, ok := service.UserThinkingEffortPick("valid-pick")
@@ -132,7 +133,7 @@ func TestMigrateLegacyThinkingEffortPicks_AgentReportedEmptyLevelsStaysUnpicked(
 		"empty-id", `{"thinkingEffort":{"currentId":""}}`)
 	require.NoError(t, err)
 
-	require.True(t, service.MigrateLegacyThinkingEffortPicks())
+	require.True(t, dbmig.MigrateLegacyThinkingEffortPicks())
 	_, _, ok := service.UserThinkingEffortPick("empty-id")
 	assert.False(t, ok, "an empty legacy currentId must not become a user pick")
 }

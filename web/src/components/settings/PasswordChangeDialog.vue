@@ -111,6 +111,7 @@ import { Eye, EyeOff } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { useTabPanelScope } from '@/composables/tabPanelScope'
 import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
@@ -127,6 +128,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { active: panelActive } = useTabPanelScope()
 
 const currentPassword = ref('')
 const newPassword = ref('')
@@ -157,7 +159,7 @@ watch(() => props.open, (v) => {
   if (v) {
     unregisterBack = registerBackHandler({
       id: 'password-change-dialog',
-      canGoBack: () => !submitting.value,
+      canGoBack: () => panelActive.value && !submitting.value,
       goBack: () => handleClose(),
       // Must outrank BottomSheet's own handler (`PRIORITY_OVERLAY + seq *
       // 0.001`, see drawerStack.ts). Equal priority would be decided by
@@ -309,8 +311,15 @@ function handleClose() {
 }
 
 /** BottomSheet finished its leave animation and asks to close. Block the
- *  close while a submit is in flight (re-open instantly instead). */
+ *  close while a submit is in flight (re-open instantly instead) — except when
+ *  the owning tab panel is inactive: that is the scope's forced dismissal, and
+ *  re-opening there would leave the dialog to pop back up on tab return. */
 function onModalClose() {
+  if (!panelActive.value) {
+    innerOpen.value = false
+    emit('close')
+    return
+  }
   if (submitting.value) {
     innerOpen.value = false
     nextTick(() => { innerOpen.value = true })

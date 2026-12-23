@@ -18,6 +18,7 @@
 
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer.ts'
 import { annotateFilePaths } from '@/composables/useFilePathAnnotation.ts'
+import { annotateBranchNames } from '@/composables/useBranchAnnotation.ts'
 import { annotateBareUrls } from '@/composables/useUrlAnnotation.ts'
 import { dirName, joinPath, splitPath, isAbsolutePath, normalizeSlashes } from '@/utils/path.ts'
 import { escapeHtml } from '@/utils/html.ts'
@@ -265,5 +266,10 @@ export function buildMarkdownPreviewDom(
         homeDir,
     })
 
-    return { html: annotatedHtml, detectedPaths }
+    // Branch names, same as the chat pipeline: a string identical to one of the
+    // project's branches becomes a chip that opens 项目历史 on it. Runs after
+    // the path pass so a chip already claimed by a path stays a path.
+    const { html: branchHtml } = annotateBranchNames(annotatedHtml, { projectRoot })
+
+    return { html: branchHtml, detectedPaths }
 }

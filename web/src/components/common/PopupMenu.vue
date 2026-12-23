@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="menu-fade" @after-leave="emit('after-leave')">
-      <div v-if="show" ref="menuEl" class="popup-menu" :class="{ 'popup-menu--app': appSurface }" role="menu" :style="menuStyle" @click.stop="onContentClick">
+      <div v-if="show" ref="menuEl" class="popup-menu" :class="{ 'popup-menu--app': appSurface }" role="menu" :style="[menuStyle, laneStyle]" @click.stop="onContentClick">
         <slot />
       </div>
     </Transition>
@@ -19,7 +19,7 @@ function nextMenuSeq() {
 </script>
 
 <script setup>
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { computeMenuStyle } from '@/utils/popupMenuPosition'
 import { measureFixedContainingBlock } from '@/utils/fixedPosition'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
@@ -51,6 +51,14 @@ const props = defineProps({
    * on outside click / the trigger / Escape only.
    */
   closeOnClick: { type: Boolean, default: true },
+  /**
+   * 是否在右侧预留 10px 的滚动条通道（见 utils/popupMenuPosition.ts 的 `lane`）。
+   * 默认跟随 `appSurface`（能自己滚的菜单就要留通道）。
+   *
+   * 传 `false` 给**短菜单**：只有两项、永远滚不起来的菜单不需要通道，那条
+   * padding 会让菜单项的 hover 底色差 10px 铺不满（用户反馈的「底色没有通栏」）。
+   */
+  scrollbarLane: { type: Boolean, default: undefined },
 })
 
 const emit = defineEmits(['update:show', 'after-leave'])
@@ -62,6 +70,75 @@ function onContentClick() {
 // Reactive style — updated manually so we can react to DOM geometry changes
 // (scroll, resize) that Vue's computed cannot track.
 const menuStyle = ref({})
+
+/**
+ * The scrollbar's layout cost, compensated on the right edge.
+ *
+ * The root IS the scrollport for scrollable menus (inline `overflow-y: auto`
+ * from computeMenuStyle). On engines with a CLASSIC scrollbar the bar takes its
+ * width out of the box, so right-aligned content ends flush against it — that
+ * was once compensated with an unconditional 10px paddingRight, which became
+ * its own bug: since the popup bar went thin (4px, --scrollbar-popup-width)
+ * the pad was ~2.5x too wide, and short menus that can never scroll kept a
+ * dead strip that cut the item hover highlight short of the border.
+ *
+ * The replacement is the mechanism the chat message column uses
+ * (ChatMessageList.syncScrollbarLane): `offsetWidth - clientWidth` measured on
+ * the live element equals EXACTLY what the bar took out of the box — 0 on
+ * overlay-scrollbar platforms (macOS/iOS, most Android WebViews, headless
+ * Chromium: verified in a real browser that custom-width webkit bars never
+ * change clientWidth) and the real width where the bar is classic. No width is
+ * written anywhere, so every platform gets the right value by construction.
+ *
+ * The compensation runs AFTER positioning: the strip is written as an inline
+ * `padding-right` and never participates in maxWidth/positioning math, so a
+ * long menu on a classic-scrollbar platform trades 4-10px of row width for the
+ * bar (content ellipsises a hair earlier) instead of every menu in the app
+ * carrying a permanent gap.
+ *
+ * Short menus may opt out via `scrollbarLane: false` (the message copy menu
+ * does) — though with measurement the opt-out is now nearly moot: the value is
+ * 0 unless the menu actually scrolls.
+ */
+const measuredLane = ref(0)
+
+let laneObserver = null
+
+function syncMeasuredLane() {
+  const el = menuEl.value
+  if (!el) { measuredLane.value = 0; return }
+  // `offsetWidth - clientWidth` = borders + scrollbar (clientWidth excludes the
+  // border but includes padding). The root carries a 1px border, so subtract it
+  // or the compensation would add 2px of dead strip on every platform.
+  const cs = getComputedStyle(el)
+  const borders = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0)
+  const lane = el.offsetWidth - el.clientWidth - borders
+  measuredLane.value = lane > 0 ? lane : 0
+}
+
+function observeLane() {
+  laneObserver?.disconnect()
+  laneObserver = null
+  const el = menuEl.value
+  if (!el) return
+  syncMeasuredLane()
+  if (typeof ResizeObserver === 'undefined') return
+  laneObserver = new ResizeObserver(() => syncMeasuredLane())
+  laneObserver.observe(el)
+}
+
+function unobserveLane() {
+  laneObserver?.disconnect()
+  laneObserver = null
+  measuredLane.value = 0
+}
+
+/** Inline right-edge compensation, applied to the menu element. */
+const laneStyle = computed(() => {
+  if (props.appSurface) return {} // root never scrolls; no bar to dodge
+  if (props.scrollbarLane === false) return {} // caller opted out
+  return measuredLane.value > 0 ? { paddingRight: `${measuredLane.value}px` } : {}
+})
 
 /** The rendered menu element; measured to find its containing block. */
 const menuEl = ref(null)
@@ -107,6 +184,7 @@ function updatePosition() {
     menuItemsCount: props.menuItemsCount,
     anchor: props.anchor,
     scrollable: !props.appSurface,
+    scrollbarLane: props.scrollbarLane,
     containingBlock,
   })
   // Sanity gate: a measured containing block must place the menu INSIDE the
@@ -124,6 +202,7 @@ function updatePosition() {
       menuItemsCount: props.menuItemsCount,
       anchor: props.anchor,
       scrollable: !props.appSurface,
+      scrollbarLane: props.scrollbarLane,
     })
     return
   }
@@ -247,6 +326,10 @@ function schedulePosition() {
   requestAnimationFrame(() => {
     if (!props.show) return // may have been closed already
     updatePosition()
+    // The scrollbar lane can only be measured once the box is laid out at its
+    // final size (maxHeight/maxWidth just changed): before that the bar may not
+    // exist yet. The observer then keeps it in sync as content or size changes.
+    observeLane()
   })
 }
 
@@ -256,6 +339,7 @@ watch(() => props.show, (val) => {
     bindOpenListeners()
   } else {
     unbindOpenListeners()
+    unobserveLane()
   }
 })
 
@@ -343,6 +427,7 @@ onBeforeUnmount(() => {
     releaseEscape = null
   }
   unbindOpenListeners()
+  unobserveLane()
 })
 </script>
 

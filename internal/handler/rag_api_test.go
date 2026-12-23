@@ -7,11 +7,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/cardsettle"
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
 	"clawbench/internal/service"
@@ -158,77 +161,252 @@ func TestServeRAGMessage_Found(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// ---------- ServeRAGSession ----------
+// ---------- ServeRAGSessionExport ----------
 
-func TestServeRAGSession_MissingID(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-
-	req := newRequest(t, http.MethodGet, "/api/rag/session", nil)
-	req = withProjectCookie(req, env.ProjectDir)
-	w := callHandlerWithAuth(ServeRAGSession, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
-func TestServeRAGSession_NotFound(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-
-	// Nonexistent session — project ownership check fails (session not found)
-	req := newRequest(t, http.MethodGet, "/api/rag/session?id=nonexistent", nil)
-	req = withProjectCookie(req, env.ProjectDir)
-	w := callHandlerWithAuth(ServeRAGSession, req)
-	// Returns 403 because session doesn't belong to this project (doesn't exist)
-	assert.Equal(t, http.StatusForbidden, w.Code)
-}
-
-func TestServeRAGSession_Found(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-
-	// Create a session and add messages
-	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test Session", "", "", "default", "chat")
-	require.NoError(t, err)
-	_, err = service.AddChatMessage(env.ProjectDir, "claude", sid, "user", "hello", nil, false, "NewSession")
-	require.NoError(t, err)
-
-	req := newRequest(t, http.MethodGet, "/api/rag/session?id="+sid, nil)
-	req = withProjectCookie(req, env.ProjectDir)
-	w := callHandlerWithAuth(ServeRAGSession, req)
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var result map[string]any
-	err = json.Unmarshal(w.Body.Bytes(), &result)
-	require.NoError(t, err)
-	assert.Equal(t, sid, result["session_id"])
-	msgs, ok := result["messages"].([]any)
-	assert.True(t, ok, "messages should be an array")
-	assert.NotEmpty(t, msgs)
-}
-
-func TestServeRAGSession_CrossProjectDenied(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-
-	// Create a session in the test project
-	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test Session", "", "", "default", "chat")
-	require.NoError(t, err)
-
-	// Try to access it with a different project cookie
-	req := newRequest(t, http.MethodGet, "/api/rag/session?id="+sid, nil)
-	req = withProjectCookie(req, "/other/project/path")
-	w := callHandlerWithAuth(ServeRAGSession, req)
-	assert.Equal(t, http.StatusForbidden, w.Code)
-}
-
-func TestServeRAGSession_RemoteNoProjectDenied(t *testing.T) {
+func TestServeRAGSessionExport_MethodNotAllowed(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	req := newRequest(t, http.MethodGet, "/api/rag/session?id=some-session", nil)
+	req := newRequest(t, http.MethodGet, "/api/rag/session-export", nil)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+func TestServeRAGSessionExport_RemoteNoProjectDenied(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": "some-session"})
 	// Default RemoteAddr is 192.0.2.1 (non-localhost)
-	w := callHandlerWithAuth(ServeRAGSession, req)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
 	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestServeRAGSessionExport_EmptySessionID(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": "   "})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestServeRAGSessionExport_CrossProjectDenied(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test Session", "", "", "default", "chat")
+	require.NoError(t, err)
+
+	// Try to export it with a different project cookie
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": sid})
+	req = withProjectCookie(req, "/other/project/path")
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestServeRAGSessionExport_SessionNotFound(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": "no-such-session"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	assert.Equal(t, http.StatusNotFound, w.Code, "漏了会话 id 传错时要给 404，不该说成无权访问")
+}
+
+func TestServeRAGSessionExport_RejectsPathLikeSessionID(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	// 会话 id 会成为文件名，带路径分隔符的一律拒绝，不能把文件写到 exports 外。
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": "../../etc/passwd"})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// exportSessionFixture 建一个会话、两条消息和一条带明细的工具调用，返回会话 id
+// 与助手消息的 id。
+func exportSessionFixture(t *testing.T, projectDir string) (sid string, toolMsgID int64) {
+	t.Helper()
+	sid, err := service.CreateSession(projectDir, "claude", "导出测试", "", "", "default", "chat")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage(projectDir, "claude", sid, "user", "为什么崩了", nil, false, "NewSession")
+	require.NoError(t, err)
+	toolMsgID, err = service.AddChatMessage(projectDir, "claude", sid, "assistant",
+		`{"blocks":[`+
+			`{"type":"thinking","think_id":"th_1"},`+
+			`{"type":"text","text":"先查日志"},`+
+			`{"type":"tool_use","id":"tc_1","name":"bash","done":true,"status":"success","input":{},"output":""}]}`,
+		nil, false, "")
+	require.NoError(t, err)
+	require.NoError(t, service.UpsertToolCall(toolMsgID, sid, "tc_1", "bash",
+		json.RawMessage(`{"command":"tail -n 5 app.log"}`), "panic: nil pointer", "success", "", true, 1240))
+	return sid, toolMsgID
+}
+
+func TestServeRAGSessionExport_WritesTranscriptFile(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, toolMsgID := exportSessionFixture(t, env.ProjectDir)
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": sid})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var result struct {
+		Path         string `json:"path"`
+		MessageCount int    `json:"message_count"`
+		ByteSize     int    `json:"byte_size"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	wantPath := filepath.Join(env.ProjectDir, ".clawbench", "exports", sid+".txt")
+	require.Equal(t, wantPath, result.Path)
+	require.Equal(t, 2, result.MessageCount)
+
+	data, err := os.ReadFile(wantPath)
+	require.NoError(t, err)
+	require.Equal(t, len(data), result.ByteSize)
+	text := string(data)
+
+	// 正文与工具明细都在文件里，工具明细来自 chat_tool_calls。
+	require.Contains(t, text, "为什么崩了")
+	require.Contains(t, text, "先查日志")
+	require.Contains(t, text, fmt.Sprintf("[message_id=%d]", toolMsgID))
+	require.Contains(t, text, `{"command":"tail -n 5 app.log"}`)
+	require.Contains(t, text, "panic: nil pointer")
+	// 思考过程不导出。
+	require.NotContains(t, text, "th_1")
+
+	info, err := os.Stat(wantPath)
+	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "导出文件不该对其他用户可读")
+	}
+}
+
+func TestServeRAGSessionExport_ArchivedSessionStillExports(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, _ := exportSessionFixture(t, env.ProjectDir)
+	require.NoError(t, service.ArchiveSession(env.ProjectDir, "claude", sid))
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": sid})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	data, err := os.ReadFile(filepath.Join(env.ProjectDir, ".clawbench", "exports", sid+".txt"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "先查日志")
+}
+
+func TestServeRAGSessionExport_OverwritesSameSessionFile(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, _ := exportSessionFixture(t, env.ProjectDir)
+	for range 2 {
+		req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": sid})
+		req = withProjectCookie(req, env.ProjectDir)
+		w := callHandlerWithAuth(ServeRAGSessionExport, req)
+		require.Equal(t, http.StatusOK, w.Code)
+	}
+
+	entries, err := os.ReadDir(filepath.Join(env.ProjectDir, ".clawbench", "exports"))
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "同一会话重复导出应覆盖同名文件，不该越导越多")
+}
+
+func TestServeRAGSessionExport_LocalhostCrossProject(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, _ := exportSessionFixture(t, env.ProjectDir)
+
+	// 本机 AI 令牌、无项目 cookie：跨项目访问放行，文件落在会话所在项目里。
+	model.CookieToken = "instance-key"
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": sid})
+	req.RemoteAddr = "127.0.0.1:12345"
+	withAIToken(req)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var result struct {
+		Path string `json:"path"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.FileExists(t, result.Path)
+}
+
+// 导出的对话里已答的卡片要显示答案：存进库的卡片块不带结果（card_settlements
+// 才是权威），导出前不回填的话每张卡都写着「等待中」、答案全丢。
+func TestServeRAGSessionExport_CardsShowRecordedAnswers(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, err := service.CreateSession(env.ProjectDir, "claude", "导出卡片", "", "", "default", "chat")
+	require.NoError(t, err)
+	// The block is stored exactly as a real turn stores it: no state, no answers.
+	_, err = service.AddChatMessage(env.ProjectDir, "claude", sid, "assistant",
+		`{"blocks":[{"type":"card","id":"card-ask-9","name":"ask","channel":"message",`+
+			`"input":{"questions":[{"id":"q1","header":"方案选择","question":"选哪个","multiSelect":false,`+
+			`"options":[{"label":"方案 A"},{"label":"方案 B"}]}]},"text":"等待你的回答"}]}`,
+		nil, false, "")
+	require.NoError(t, err)
+	settled, err := cardsettle.SettleCardAnswer(sid, "card-ask-9", "ask", "提问",
+		[]model.CardAnswer{{ID: "q1", Selected: []string{"方案 B"}}}, "settled")
+	require.NoError(t, err)
+	require.True(t, settled)
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": sid})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	data, err := os.ReadFile(filepath.Join(env.ProjectDir, ".clawbench", "exports", sid+".txt"))
+	require.NoError(t, err)
+	text := string(data)
+	require.Contains(t, text, "card: ask")
+	require.Contains(t, text, "方案选择")
+	require.Contains(t, text, "A: 方案 B", "导出的卡片必须带用户答了什么")
+	require.NotContains(t, text, "等待中", "已答的卡片不该还写着等待中")
+}
+
+func TestPruneSessionExports_KeepsNewest(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	for i := range 25 {
+		path := filepath.Join(dir, fmt.Sprintf("s%02d.txt", i))
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+		mod := base.Add(time.Duration(i) * time.Minute)
+		require.NoError(t, os.Chtimes(path, mod, mod))
+	}
+	// 非 .txt 文件不参与清理。
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "keep.log"), []byte("x"), 0o600))
+
+	pruneSessionExports(dir, 20)
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	var txts []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".txt") {
+			txts = append(txts, e.Name())
+		}
+	}
+	require.Len(t, txts, 20, "只保留最近 20 个")
+	for _, gone := range []string{"s00.txt", "s01.txt", "s02.txt", "s03.txt", "s04.txt"} {
+		require.NotContains(t, txts, gone)
+	}
+	require.Contains(t, txts, "s24.txt")
+	require.Contains(t, txts, "s05.txt")
+	require.FileExists(t, filepath.Join(dir, "keep.log"))
 }
 
 func TestServeRAGMessage_CrossProjectDenied(t *testing.T) {
@@ -363,23 +541,6 @@ func TestServeRAGMessage_LocalhostCrossProject(t *testing.T) {
 	req.RemoteAddr = "127.0.0.1:12345"
 	withAIToken(req)
 	w := callHandlerWithAuth(ServeRAGMessage, req)
-	assert.Equal(t, http.StatusOK, w.Code)
-}
-
-func TestServeRAGSession_LocalhostCrossProject(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-
-	// Create a session and add messages
-	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test Session", "", "", "default", "chat")
-	require.NoError(t, err)
-
-	// Local AI token, no project cookie — should succeed (cross-project access)
-	model.CookieToken = "instance-key"
-	req := newRequest(t, http.MethodGet, "/api/rag/session?id="+sid, nil)
-	req.RemoteAddr = "127.0.0.1:12345"
-	withAIToken(req)
-	w := callHandlerWithAuth(ServeRAGSession, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 

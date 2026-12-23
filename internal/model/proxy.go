@@ -25,10 +25,20 @@ type ForwardedPort struct {
 	LocalPort int    `json:"localPort"` // Listening port (see Direction)
 	Host      string `json:"host"`      // Target host (see Direction; empty = 127.0.0.1)
 	Name      string `json:"name"`      // User-friendly name (e.g. "Vite Dev Server")
-	Protocol  string `json:"protocol"`  // "http" or "https" (default: "http")
+	Protocol  string `json:"protocol"`  // http | https | ssh | serial (default: "http")
 	Direction string `json:"direction"` // "forward" (default) or "reverse"
-	Active    bool   `json:"active"`    // Whether the mapping is currently live
-	Enabled   bool   `json:"enabled"`   // User-controlled enable/disable; disabled stops forwarding
+	// TargetKind is "local" (the client; existing behavior) or "bridge" (a
+	// registered bridge device the server streams to). Empty values are local.
+	TargetKind string      `json:"targetKind,omitempty"`
+	DeviceID   string      `json:"deviceId,omitempty"`
+	Serial     *SerialSpec `json:"serial,omitempty"`
+	Active     bool        `json:"active"`  // Whether the mapping is currently live
+	Enabled    bool        `json:"enabled"` // User-controlled enable/disable; disabled stops forwarding
+}
+
+// IsBridge reports whether the far end of this mapping is a bridge device.
+func (p *ForwardedPort) IsBridge() bool {
+	return p.TargetKind == TargetKindBridge && p.DeviceID != ""
 }
 
 // NormalizeDirection maps any input to a valid direction, defaulting to

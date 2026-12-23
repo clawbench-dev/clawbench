@@ -8,7 +8,8 @@ import (
 
 	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/ai"
-	"clawbench/internal/askquestion"
+	"clawbench/internal/cardkit"
+	"clawbench/internal/cardtext"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
@@ -554,15 +555,52 @@ func TestBuildBuiltinHistory_ReplaysQuestionCardsAsText(t *testing.T) {
 		t.Fatalf("a card must replay as a tag block, not as prose, got %q", text)
 	}
 	for _, want := range []string{
-		"<clawbench-ask-question>",
-		"**这份 PPT 给谁看**",
-		"- 你自己讲课用 — 当提词板",
-		"- 发给学员",
-		"</clawbench-ask-question>",
+		"```cb-card",
+		`"card":"ask"`,
+		`"header":"这份 PPT 给谁看"`,
+		`"label":"你自己讲课用"`,
+		`"description":"当提词板"`,
+		`"label":"发给学员"`,
 	} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("the card must replay in the tag format, missing %q in %q", want, text)
+			t.Fatalf("the card must replay as the ask card block, missing %q in %q", want, text)
 		}
+	}
+}
+
+// A persisted ask card block (the current shape) replays as the same cb-card
+// fence, at the point in the turn where it was written, and never as a tool call.
+func TestBuildBuiltinHistory_ReplaysAskCardBlock(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{
+			{"type": "text", "text": "这条得你先定。"},
+			{
+				"type": "card", "id": "card-9-1", "name": "ask", "text": "等待你的回答", "done": true,
+				"input": map[string]any{"questions": []any{
+					map[string]any{
+						"id": "q1", "question": "选哪个？", "multiSelect": false,
+						"options": []any{map[string]any{"label": "甲"}, map[string]any{"label": "乙"}},
+					},
+				}},
+			},
+		},
+	})
+	if _, err := AddChatMessage("/tmp/p", "builtin", "s-card-block", roleAssistant, string(content), nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	got := buildBuiltinHistory("s-card-block", 0, builtinSummary{})
+	if len(got) != 1 {
+		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
+	}
+	if tools := segmentTools(got[0]); len(tools) != 0 {
+		t.Fatalf("an ask card must not become a tool call, got %+v", tools)
+	}
+	text := segmentText(got[0])
+	if !strings.Contains(text, "```cb-card") || !strings.Contains(text, `"question":"选哪个？"`) {
+		t.Fatalf("the ask card block must replay as a fence, got %q", text)
 	}
 }
 
@@ -587,8 +625,11 @@ func TestBuildBuiltinHistory_ReplayedCardParsesBack(t *testing.T) {
 	}
 
 	text := segmentText(buildBuiltinHistory("s-card2", 0, builtinSummary{})[0])
-	matches := askquestion.Extract(text)
-	items := askquestion.AllItems(matches)
+	matches := cardkit.Extract(text)
+	if len(matches) != 1 || !matches[0].Parsed {
+		t.Fatalf("the replayed card must parse back through cardkit, got %+v (%q)", matches, text)
+	}
+	items := cardtext.QuestionsFromData(matches[0].Attrs)
 	if len(items) != 1 {
 		t.Fatalf("the replayed card must parse back as one question, got %d (%q)", len(items), text)
 	}

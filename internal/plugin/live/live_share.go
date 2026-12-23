@@ -24,10 +24,12 @@ import (
 	"clawbench/internal/textutil"
 
 	"clawbench/internal/httpx"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 	"clawbench/internal/ws"
 
@@ -236,7 +238,7 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 		// every meeting in a project carry the identical title and told the
 		// reader nothing. Date it instead; the summary model replaces this
 		// placeholder once the minutes exist (service.GenerateLiveNotesTitle).
-		opts.title = service.PlaceholderMeetingTitle(time.Now())
+		opts.title = livenotes.PlaceholderMeetingTitle(time.Now())
 	}
 	return opts
 }
@@ -257,7 +259,7 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 		}
 		sharePasswordHash = hash
 	}
-	if opts.ttlDays != nil && !service.ValidShareTTLDays(*opts.ttlDays) {
+	if opts.ttlDays != nil && !sharestore.ValidShareTTLDays(*opts.ttlDays) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}
@@ -315,7 +317,7 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 		ScreenEnabled: room.ScreenEnabled(),
 		Transport:     room.Transport(),
 		Priority:      room.Priority(),
-		Turn:          turnInfoForRoom(room),
+		Turn:          turnInfoForRoom(room, requestPageHost(r)),
 	}
 	if room.UseRelay() {
 		cfg := room.LiveKit()
@@ -409,7 +411,7 @@ func applyLiveShareStartingState(
 		sec := pendingShareSecurityValue{passwordHash: sharePasswordHash}
 		if opts.ttlDays != nil {
 			sec.expiresSet = true
-			sec.expiresAt = service.ShareExpiryForDays(*opts.ttlDays)
+			sec.expiresAt = sharestore.ShareExpiryForDays(*opts.ttlDays)
 		}
 		pendingShareSecurity.Store(room.Token(), sec)
 	}
@@ -597,13 +599,13 @@ func startLiveMeetingRecord(token, projectPath string, room *liveshare.Room) int
 	}
 	// Meetings have no type: what the room happens to carry at this instant is
 	// not a property of the record, and it can change a second later.
-	if startErr := service.StartLiveNote(token, projectID, room.Title(), time.Now().UnixMilli()); startErr != nil {
+	if startErr := livenotes.StartLiveNote(token, projectID, room.Title(), time.Now().UnixMilli()); startErr != nil {
 		slog.Warn("liveshare: meeting record start failed", "err", startErr)
 		return projectID
 	}
 	// The create form's choice, stored before the row existed.
 	if split, _ := pendingDiarize.LoadAndDelete(token); split == true {
-		if err := service.SetMeetingDiarizeEnabled(projectID, token, true); err != nil {
+		if err := livenotes.SetMeetingDiarizeEnabled(projectID, token, true); err != nil {
 			slog.Warn("liveshare: set diarize failed", "err", err)
 		}
 	}
@@ -618,7 +620,7 @@ func startLiveMeetingRecord(token, projectPath string, room *liveshare.Room) int
 			h := sec.passwordHash
 			hashPtr = &h
 		}
-		if _, err := service.UpdateShareSecurity(service.ShareKindMeeting, token, hashPtr, sec.expiresSet, sec.expiresAt); err != nil {
+		if _, err := sharestore.UpdateShareSecurity(sharestore.ShareKindMeeting, token, hashPtr, sec.expiresSet, sec.expiresAt); err != nil {
 			slog.Warn("liveshare: apply link security failed", "err", err)
 		}
 	}
@@ -962,7 +964,7 @@ func LiveShareSignalWS(w http.ResponseWriter, r *http.Request) {
 		ViewerID: viewer.ID,
 		Name:     viewer.Name,
 	})
-	joined, err := joinedViewerMessage(room, viewer)
+	joined, err := joinedViewerMessage(room, viewer, requestPageHost(r))
 	if err != nil {
 		// Relay token signing failed. Refuse the join rather than sending a
 		// frame that tells the page "you are in" while nothing can reach it.
@@ -1071,7 +1073,7 @@ func detachViewer(room *liveshare.Room, viewer *liveshare.Viewer) {
 // signed. Sending a `joined` frame without its relay info would leave the page
 // waiting for an offer that never comes, which reads as "stuck on connecting"
 // with no explanation.
-func joinedViewerMessage(room *liveshare.Room, viewer *liveshare.Viewer) (liveshare.ViewerMessage, error) {
+func joinedViewerMessage(room *liveshare.Room, viewer *liveshare.Viewer, pageHost string) (liveshare.ViewerMessage, error) {
 	msg := liveshare.ViewerMessage{
 		Type:          liveshare.MsgJoined,
 		ViewerID:      viewer.ID,
@@ -1089,7 +1091,7 @@ func joinedViewerMessage(room *liveshare.Room, viewer *liveshare.Viewer) (livesh
 		ControlEnabled: room.ControlEnabled(),
 		Transport:      room.Transport(),
 		Priority:       room.Priority(),
-		Turn:           turnInfoForRoom(room),
+		Turn:           turnInfoForRoom(room, pageHost),
 		// The roster rides the `joined` frame: the new viewer needs its own id
 		// before it can mark "you" in the list, and a second frame would only
 		// be a race to see which arrives first.
@@ -1610,13 +1612,13 @@ func sanitizeLiveViewerName(raw string) string {
 // share that was still running when the publisher vanished likewise ends with
 // the meeting, not at an invented later time.
 func closeLiveNoteIntervals(token string, now int64) {
-	if err := service.EndLiveNote(token, now); err != nil {
+	if err := livenotes.EndLiveNote(token, now); err != nil {
 		slog.Warn("liveshare: close meeting record failed", "err", err)
 	}
-	if err := service.CloseOpenLiveNoteFiles(token, now); err != nil {
+	if err := livenotes.CloseOpenLiveNoteFiles(token, now); err != nil {
 		slog.Warn("liveshare: close open files failed", "err", err)
 	}
-	if err := service.CloseOpenLiveNoteScreenShare(token, now); err != nil {
+	if err := livenotes.CloseOpenLiveNoteScreenShare(token, now); err != nil {
 		slog.Warn("liveshare: close open screen share failed", "err", err)
 	}
 }
@@ -1631,7 +1633,7 @@ func finalizeLiveNotes(token string, projectID int64, projectPath string) {
 	now := time.Now().UnixMilli()
 	closeLiveNoteIntervals(token, now)
 
-	note, exists, err := service.GetLiveNote(token)
+	note, exists, err := livenotes.GetLiveNote(token)
 	if err != nil || !exists {
 		return
 	}
@@ -1643,12 +1645,12 @@ func finalizeLiveNotes(token string, projectID int64, projectPath string) {
 	// Both archives are optional: a meeting may have chat but no files, or
 	// files but no chat (AI 听记 off). The folder is created only when one of
 	// them actually has something to put in it.
-	files, filesErr := service.ListLiveNoteFiles(token, 0)
+	files, filesErr := livenotes.ListLiveNoteFiles(token, 0)
 	if filesErr != nil {
 		slog.Warn("liveshare: list meeting files failed", "err", filesErr)
 		files = nil
 	}
-	messages, chatErr := service.ListLiveNoteChat(token, 0)
+	messages, chatErr := livenotes.ListLiveNoteChat(token, 0)
 	if chatErr != nil {
 		slog.Warn("liveshare: list meeting chat failed", "err", chatErr)
 		messages = nil
@@ -1657,18 +1659,18 @@ func finalizeLiveNotes(token string, projectID int64, projectPath string) {
 		return
 	}
 
-	paths, err := service.EnsureMeetingDir(token, projectID, projectPath, note.Title, startedAt)
+	paths, err := livenotes.EnsureMeetingDir(token, projectID, projectPath, note.Title, startedAt)
 	if err != nil {
 		slog.Warn("liveshare: meeting archive folder unavailable", "err", err)
 		return
 	}
 	if len(files) > 0 {
-		if _, err := service.ArchiveLiveNoteFiles(paths, projectPath, files, time.UnixMilli(startedAt)); err != nil {
+		if _, err := livenotes.ArchiveLiveNoteFiles(paths, projectPath, files, time.UnixMilli(startedAt)); err != nil {
 			slog.Warn("liveshare: archive meeting files failed", "err", err)
 		}
 	}
 	if len(messages) > 0 {
-		if _, err := service.WriteLiveNoteChatFile(paths, messages); err != nil {
+		if _, err := livenotes.WriteLiveNoteChatFile(paths, messages); err != nil {
 			slog.Warn("liveshare: write chat archive failed", "err", err)
 		}
 	}
@@ -1703,7 +1705,7 @@ const liveMeetingStaleAfter = 12 * time.Hour
 //
 // Returns a stop function for tests and shutdown.
 func StartLiveShareReaper() func() {
-	if closed, err := service.CloseOrphanedLiveNotes(time.Now().UnixMilli()); err != nil {
+	if closed, err := livenotes.CloseOrphanedLiveNotes(time.Now().UnixMilli()); err != nil {
 		slog.Warn("liveshare: close orphaned meetings failed", "err", err)
 	} else if closed > 0 {
 		slog.Info("liveshare: closed meetings orphaned by the previous run", "meetings", closed)
@@ -1736,7 +1738,7 @@ func StartLiveShareReaper() func() {
 				}
 				if now.Sub(lastMeetingSweep) >= liveMeetingSweepInterval {
 					lastMeetingSweep = now
-					closed, err := service.CloseStaleLiveNotes(now.Add(-liveMeetingStaleAfter).UnixMilli())
+					closed, err := livenotes.CloseStaleLiveNotes(now.Add(-liveMeetingStaleAfter).UnixMilli())
 					if err != nil {
 						slog.Warn("liveshare: close stale meetings failed", "err", err)
 					} else if closed > 0 {

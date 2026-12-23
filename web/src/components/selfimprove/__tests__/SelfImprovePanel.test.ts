@@ -19,7 +19,7 @@ vi.mock('lucide-vue-next', () => {
     'ChevronDown', 'Folder', 'Globe', 'RotateCcw', 'LoaderCircle', 'UploadCloud',
     'AlertCircle', 'Clock', 'RefreshCw', 'RotateCw', 'CheckCircle2',
     'Brain', 'Play', 'Pencil', 'LoaderCircle', 'ChevronDown', 'RotateCcw', 'Globe', 'Folder', 'X', 'Square',
-    'Stethoscope',
+    'Stethoscope', 'FileText',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))
 })
@@ -36,14 +36,16 @@ const statusLoaded = ref(true)
 const memories = ref<MemoryEntry[]>([])
 const skills = ref<ManagedSkill[]>([])
 const deletedSkills = ref<DeletedSkill[]>([])
+/** 注入后的占用大小（服务端算好的），面板只显示。 */
+const injectSize = ref({ chars: 0, tokens: 0 })
 
 const runNow = vi.fn()
 const stopRun = vi.fn().mockResolvedValue({ stopped: true })
 const moveMemoryScope = vi.fn()
+const moveSkillScope = vi.fn()
 const updateMemory = vi.fn()
 const deleteMemory = vi.fn().mockResolvedValue(undefined)
 const setSelfImproveProjectRoot = vi.fn()
-const updateSkill = vi.fn()
 const deleteSkill = vi.fn().mockResolvedValue(undefined)
 const restoreMemory = vi.fn().mockResolvedValue(undefined)
 const restoreDeletedSkill = vi.fn().mockResolvedValue(undefined)
@@ -106,14 +108,15 @@ vi.mock('@/plugins/selfimprove/store', () => {
     clearDeletedSkills: (...args: unknown[]) => clearDeletedSkills(...args),
     purgeDeletedMemory: (...args: unknown[]) => purgeDeletedMemory(...args),
     purgeDeletedSkill: (...args: unknown[]) => purgeDeletedSkill(...args),
-    updateSkill: (...a: unknown[]) => updateSkill(...a),
     deleteSkill: (...a: unknown[]) => deleteSkill(...a),
     runNow: (...args: unknown[]) => runNow(...args),
     stopRun: (...args: unknown[]) => stopRun(...args),
     moveMemoryScope: (...args: unknown[]) => moveMemoryScope(...args),
+    moveSkillScope: (...args: unknown[]) => moveSkillScope(...args),
     updateMemory: (...args: unknown[]) => updateMemory(...args),
     deleteMemory: (...args: unknown[]) => deleteMemory(...args),
     setSelfImproveProjectRoot: (...args: unknown[]) => setSelfImproveProjectRoot(...args),
+    useMemoryInjectSize: () => injectSize,
   }
 })
 
@@ -124,6 +127,9 @@ const confirm = vi.fn().mockResolvedValue(true)
 vi.mock('@/composables/useDialog', () => ({ useDialog: () => ({ confirm }) }))
 
 vi.mock('@/stores/app', () => ({ store: { state: reactive({ projectRoot: '/proj/a' }) } }))
+
+const openFilePath = vi.fn().mockResolvedValue(true)
+vi.mock('@/composables/useFilePathAnnotation', () => ({ openFilePath: (...a: unknown[]) => openFilePath(...a) }))
 
 import SelfImprovePanel from '../SelfImprovePanel.vue'
 import { bumpDataRevision, resetDataRevisionForTest } from '@/composables/useDataRevision'
@@ -190,6 +196,7 @@ beforeEach(() => {
   skills.value = []
   memories.value = []
   deletedSkills.value = []
+  injectSize.value = { chars: 0, tokens: 0 }
   storeState.value.running = false
   statusLoaded.value = true
   nextMemories.length = 0
@@ -206,6 +213,18 @@ function setRunning(on: boolean): void {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('SelfImprovePanel', () => {
+  it('记忆页签显示注入后的占用大小（字数 + 估算 token）', async () => {
+    memories.value = [mem({ id: 'm1' })]
+    injectSize.value = { chars: 512, tokens: 180 }
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    const el = w.find('[data-memory-inject-size]')
+    expect(el.exists()).toBe(true)
+    expect(el.text()).toContain('512')
+    expect(el.text()).toContain('180')
+  })
+
   it('「记忆」胶囊只数真正生效的条目，归档/合并过的不算', async () => {
     // The API hands back archived and merged rows too — 「删除」 is an archive,
     // so they stay stored. They are not injected and the list below the tabs
@@ -362,29 +381,64 @@ describe('SelfImprovePanel', () => {
     expect(w.find('[data-skill="global-one"]').text()).not.toContain('最近改动')
   })
 
-  it('改技能简介调用 updateSkill，改名时才带上 name', async () => {
-    updateSkill.mockResolvedValue(skill({}))
-    skills.value = [skill({ name: 'clawbench-dev', description: '旧简介' })]
+  it('技能卡只读：点卡片或「打开」走文件查看器打开 SKILL.md，没有内联编辑', async () => {
+    skills.value = [skill({ name: 'clawbench-dev', description: '旧简介', path: '/data/self-improve/skills/p1/clawbench-dev/SKILL.md' })]
     const w = mountPanel()
     await flushPromises()
     await tabNext(w, 1)
 
-    await w.find('[data-action="edit-skill"]').trigger('click')
-    await flushPromises()
-    await w.find('[data-skill-desc-input]').setValue('新简介')
-    await w.find('[data-action="save-skill"]').trigger('click')
-    await flushPromises()
-    expect(updateSkill).toHaveBeenCalledWith('clawbench-dev', { description: '新简介' })
+    // 没有内联编辑入口
+    expect(w.find('[data-action="edit-skill"]').exists()).toBe(false)
+    expect(w.find('[data-skill-desc-input]').exists()).toBe(false)
+    expect(w.find('[data-skill-name-input]').exists()).toBe(false)
 
-    // Renaming sends the new name as well.
-    updateSkill.mockClear()
-    await w.find('[data-action="edit-skill"]').trigger('click')
+    await w.find('[data-action="open-skill"]').trigger('click')
     await flushPromises()
-    await w.find('[data-skill-desc-input]').setValue('新简介')
-    await w.find('[data-skill-name-input]').setValue('renamed')
-    await w.find('[data-action="save-skill"]').trigger('click')
+    expect(openFilePath).toHaveBeenCalledWith('/data/self-improve/skills/p1/clawbench-dev/SKILL.md', undefined, undefined, 'selfimprove')
+
+    openFilePath.mockClear()
+    await w.find('[data-skill="clawbench-dev"] .si-card__body').trigger('click')
     await flushPromises()
-    expect(updateSkill).toHaveBeenCalledWith('clawbench-dev', { description: '新简介', name: 'renamed' })
+    expect(openFilePath).toHaveBeenCalledTimes(1)
+  })
+
+  it('项目级技能卡显示「升为全局」，点它调用 moveSkillScope(name, global)', async () => {
+    skills.value = [skill({ name: 'clawbench-dev', scope: 'project' })]
+    moveSkillScope.mockResolvedValue(skill({ name: 'clawbench-dev', scope: 'global' }))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    const btn = w.find('[data-skill="clawbench-dev"] [data-action="move-skill-scope"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('升为全局')
+    await btn.trigger('click')
+    await flushPromises()
+    expect(moveSkillScope).toHaveBeenCalledWith('clawbench-dev', 'global')
+  })
+
+  it('全局级技能卡显示「降为项目」，点它调用 moveSkillScope(name, project)', async () => {
+    skills.value = [skill({ name: 'release', scope: 'global' })]
+    moveSkillScope.mockResolvedValue(skill({ name: 'release', scope: 'project' }))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    const btn = w.find('[data-skill="release"] [data-action="move-skill-scope"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('降为项目')
+    await btn.trigger('click')
+    await flushPromises()
+    expect(moveSkillScope).toHaveBeenCalledWith('release', 'project')
+  })
+
+  it('技能升降失败时给出失败原因（不静默）', async () => {
+    skills.value = [skill({ name: 'clawbench-dev', scope: 'project' })]
+    moveSkillScope.mockRejectedValue(new Error('目标作用域里已经有同名技能'))
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+    await w.find('[data-skill="clawbench-dev"] [data-action="move-skill-scope"]').trigger('click')
+    await flushPromises()
+    expect(toastShow).toHaveBeenCalledWith(expect.stringContaining('升级失败'), expect.anything())
   })
 
   it('删除技能先二次确认', async () => {
@@ -747,20 +801,20 @@ describe('SelfImprovePanel · 审查回归', () => {
     w.unmount()
   })
 
-  it('刷新后正在编辑的条目仍在 ⇒ 保留草稿', async () => {
-    skills.value = [skill({ name: 'clawbench-dev', description: '旧简介' })]
+  it('刷新后正在编辑的记忆仍在 ⇒ 保留草稿', async () => {
+    memories.value = [mem({ id: 'm1', content: '旧的一句话' })]
     const w = mountPanel()
     await flushPromises()
-    await tabNext(w, 1)
-    await w.find('[data-action="edit-skill"]').trigger('click')
-    await w.find('[data-skill-desc-input]').setValue('我正在改的简介')
+    await tabNext(w, 0)
+    await w.find('[data-memory-id="m1"] [data-action="edit-memory"]').trigger('click')
+    await w.find('[data-memory-edit-input]').setValue('我正在改的一句话')
 
     bumpDataRevision('selfimprove')
     await flushPromises()
 
-    const input = w.find('[data-skill-desc-input]')
+    const input = w.find('[data-memory-edit-input]')
     expect(input.exists()).toBe(true)
-    expect((input.element as HTMLTextAreaElement).value).toBe('我正在改的简介')
+    expect((input.element as HTMLTextAreaElement).value).toBe('我正在改的一句话')
     expect(toastShow).not.toHaveBeenCalledWith(expect.stringContaining('已退出编辑'), expect.anything())
     w.unmount()
   })
@@ -852,14 +906,15 @@ describe('SelfImprovePanel · 审查回归', () => {
     expect((w.find('[data-memory-edit-input]').element as HTMLTextAreaElement).value).toBe('改了一半')
   })
 
-  it('点整张技能卡片进入编辑', async () => {
-    skills.value = [skill({ name: 'clawbench-dev', description: '旧简介' })]
+  it('点整张技能卡片打开 SKILL.md 查看器', async () => {
+    skills.value = [skill({ name: 'clawbench-dev', description: '旧简介', path: '/data/self-improve/skills/p1/clawbench-dev/SKILL.md' })]
     const w = mountPanel()
     await flushPromises()
     await tabNext(w, 1)
+    openFilePath.mockClear()
     await w.find('[data-skill="clawbench-dev"] .si-card__body').trigger('click')
     await flushPromises()
-    expect(w.find('[data-skill-desc-input]').exists()).toBe(true)
+    expect(openFilePath).toHaveBeenCalledWith('/data/self-improve/skills/p1/clawbench-dev/SKILL.md', undefined, undefined, 'selfimprove')
   })
 
   it('点分组标题折叠 / 展开该组的列表', async () => {
@@ -888,10 +943,11 @@ describe('SelfImprovePanel · 审查回归', () => {
 //
 // The panel's cards used to be three stacked bands (subject / meta / a row of
 // two text buttons), which is why the list read as flat strips. The row's
-// actions are now the shared 24dp icon buttons (`.icon-btn`), the destructive
-// one wearing the shared danger variant, and the card's sentence gets a body
-// slot of its own. jsdom has no CSS engine, so the shape is pinned by reading
-// the source.
+// actions are now icon-only pills from the shared `.fbtn` family
+// (`.fbtn-icon`), the destructive one wearing `.fbtn-danger` — the same
+// button language as the share centre's action row — and the card's sentence
+// gets a body slot of its own. jsdom has no CSS engine, so the shape is
+// pinned by reading the source.
 describe('SelfImprovePanel · 视觉契约', () => {
   async function panelSource(): Promise<string> {
     const { readFileSync } = await import('node:fs')
@@ -899,14 +955,18 @@ describe('SelfImprovePanel · 视觉契约', () => {
     return readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
   }
 
-  it('每张卡片上的编辑 / 删除是纯图标按钮，且删除用共享的危险色', async () => {
+  it('每张卡片上的编辑 / 删除是纯图标药丸，且删除用共享的危险色', async () => {
     const src = await panelSource()
     // Both actions appear twice (memory tab + skill tab), and each of them
-    // must be an icon button without visible text. Delete wears the shared
-    // `.is-danger` recipe (red at rest — on a touch screen there is no hover
-    // to reveal it), not a local colour of its own.
-    expect(src.match(/class="icon-btn"\s*[^>]*data-action="edit-(?:memory|skill)"/g) ?? []).toHaveLength(2)
-    expect(src.match(/class="icon-btn is-danger"\s*[^>]*data-action="delete-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // must be an icon-only button from the shared pill family — the same
+    // `.fbtn .fbtn-icon` the share centre's action row uses (design-guide
+    // §按钮). Delete wears the shared `.fbtn-danger` pill (red at rest — on a
+    // touch screen there is no hover to reveal it), not a local colour.
+    expect(src.match(/class="fbtn fbtn-icon"\s*[^>]*data-action="edit-memory"/g) ?? []).toHaveLength(1)
+    expect(src.match(/class="fbtn fbtn-icon fbtn-danger"\s*[^>]*data-action="delete-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // 技能没有内联编辑：卡片上只有「打开」和「删除」
+    expect(src).not.toContain('data-action="edit-skill"')
+    expect(src).not.toContain('data-skill-desc-input')
     // No visible label left on them: the icon is the only thing in the button.
     expect(src).not.toMatch(/Pencil[^>]*\/>\s*\{\{ t\('selfImprove\.(?:memory|skill)\.edit'\)/)
     expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.(?:memory|skill)\.delete'\)/)
@@ -914,6 +974,9 @@ describe('SelfImprovePanel · 视觉契约', () => {
     // screen readers — the title is the only explanation left.
     expect(src).toMatch(/:title="t\('selfImprove\.memory\.edit'\)"/)
     expect(src).toMatch(/:aria-label="t\('selfImprove\.memory\.delete'\)"/)
+    // No local button shape may come back.
+    expect(src).not.toContain('class="si-litebtn')
+    expect(src).not.toMatch(/^\.icon-btn \{/m)
   })
 
   it('卡片正文有自己的槽位，整句不再被压成一行省略号', async () => {
@@ -932,12 +995,12 @@ describe('SelfImprovePanel · 视觉契约', () => {
     expect(rule).not.toMatch(/border:/)
   })
 
-  it('回收站：恢复与清空也是纯图标按钮，清空用共享危险色', async () => {
+  it('回收站：恢复与清空也是纯图标药丸，清空用共享危险色', async () => {
     const src = await panelSource()
-    // Restore is an icon button with no visible label on both deleted lists.
-    expect(src.match(/class="icon-btn"\s*[^>]*data-action="restore-(?:memory|skill)"/g) ?? []).toHaveLength(2)
-    // Clearing the whole deleted block is destructive: same shared red recipe.
-    expect(src.match(/class="icon-btn is-danger si-memgroup__clear"/g) ?? []).toHaveLength(2)
+    // Restore is an icon-only pill with no visible label on both deleted lists.
+    expect(src.match(/class="fbtn fbtn-icon"\s*[^>]*data-action="restore-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    // Clearing the whole deleted block is destructive: same shared danger pill.
+    expect(src.match(/class="fbtn fbtn-icon fbtn-danger si-memgroup__clear"/g) ?? []).toHaveLength(2)
     expect(src).not.toMatch(/RotateCcw[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.restore'\)/)
     expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.clear'\)/)
   })
@@ -977,10 +1040,9 @@ describe('SelfImprovePanel · 视觉契约', () => {
     // The guard lives in the handler so a second click on the card being
     // edited cannot wipe half-typed text.
     expect(src).toMatch(/function beginEditMemory\(m: MemoryEntry\): void \{\s*\n\s*if \(editingMemory\.value === m\.id\) return/)
-    expect(src).toMatch(/function beginEditSkill\(s: ManagedSkill\): void \{\s*\n\s*if \(editingSkill\.value === s\.name\) return/)
     // The icon buttons and the editor must stop the click from bubbling back
     // into the card (otherwise "delete" would open the editor instead).
-    for (const action of ['edit-memory', 'delete-memory', 'edit-skill', 'delete-skill']) {
+    for (const action of ['edit-memory', 'delete-memory', 'open-skill', 'delete-skill']) {
       expect(src).toMatch(new RegExp(`data-action="${action}"\\s*\\n\\s*@click\\.stop=`))
     }
   })
@@ -1138,10 +1200,82 @@ describe('SelfImprovePanel · 回收站单条彻底删除', () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const src = readFileSync(resolve(__dirname, '../SelfImprovePanel.vue'), 'utf-8')
-    expect(src.match(/class="icon-btn is-danger"\s*[^>]*data-action="purge-(?:memory|skill)"/g) ?? []).toHaveLength(2)
+    expect(src.match(/class="fbtn fbtn-icon fbtn-danger"\s*[^>]*data-action="purge-(?:memory|skill)"/g) ?? []).toHaveLength(2)
     // 没有可见文字：图标是按钮里唯一的东西（title/aria-label 说明它）。
     expect(src).not.toMatch(/Trash2[^>]*\/>\s*\{\{ t\('selfImprove\.deleted\.purge'\)/)
     expect(src).toMatch(/:title="t\('selfImprove\.deleted\.purge'\)"/)
     expect(src).toMatch(/:aria-label="t\('selfImprove\.deleted\.purge'\)"/)
+  })
+})
+
+describe('SelfImprovePanel · 排序方式切换', () => {
+  it('记忆页签默认保持服务端顺序，切「最近添加」后新建的排到最前面', async () => {
+    memories.value = [
+      mem({ id: 'old', subject: '旧条目', created_at: '2026-01-01T00:00:00Z' }),
+      mem({ id: 'new', subject: '新条目', created_at: '2026-12-20T00:00:00Z' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+
+    const order = () => w.findAll('[data-memory-id]').map((el) => el.attributes('data-memory-id'))
+    expect(order()).toEqual(['old', 'new'])
+
+    await w.find('[data-memory-sort="recent"]').trigger('click')
+    await flushPromises()
+    expect(order()).toEqual(['new', 'old'])
+    // 切回默认顺序要还原（不是一次性排序）。
+    await w.find('[data-memory-sort="default"]').trigger('click')
+    await flushPromises()
+    expect(order()).toEqual(['old', 'new'])
+  })
+
+  it('排序只在分组内生效，全局组仍在前', async () => {
+    memories.value = [
+      mem({ id: 'p-old', scope: 'project', created_at: '2026-01-01T00:00:00Z' }),
+      mem({ id: 'g-new', scope: 'global', project_id: 0, created_at: '2026-12-20T00:00:00Z' }),
+      mem({ id: 'p-new', scope: 'project', created_at: '2026-12-10T00:00:00Z' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    await w.find('[data-memory-sort="recent"]').trigger('click')
+    await flushPromises()
+
+    expect(w.findAll('[data-memory-scope]').map((g) => g.attributes('data-memory-scope')))
+      .toEqual(['global', 'project'])
+    expect(w.findAll('[data-memory-id]').map((el) => el.attributes('data-memory-id')))
+      .toEqual(['g-new', 'p-new', 'p-old'])
+  })
+
+  it('技能页签也有排序切换，按 SKILL.md 的改动时间排', async () => {
+    skills.value = [
+      skill({ name: 'older', updatedAt: '2026-01-01T00:00:00Z' }),
+      skill({ name: 'newer', updatedAt: '2026-12-20T00:00:00Z' }),
+    ]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 1)
+
+    const order = () => w.findAll('[data-skill]').map((el) => el.attributes('data-skill'))
+    expect(order()).toEqual(['older', 'newer'])
+
+    await w.find('[data-skill-sort="recent"]').trigger('click')
+    await flushPromises()
+    expect(order()).toEqual(['newer', 'older'])
+  })
+
+  it('两个页签的排序状态各自独立', async () => {
+    memories.value = [mem({ id: 'm1' })]
+    skills.value = [skill({ name: 's1' })]
+    const w = mountPanel()
+    await flushPromises()
+    await tabNext(w, 0)
+    await w.find('[data-memory-sort="recent"]').trigger('click')
+    await flushPromises()
+    await tabNext(w, 1)
+
+    expect(w.find('[data-skill-sort="recent"]').classes()).not.toContain('active')
+    expect(w.find('[data-skill-sort="default"]').classes()).toContain('active')
   })
 })

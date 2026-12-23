@@ -6,7 +6,7 @@ import (
 	"clawbench/internal/symwalk"
 )
 
-// 遍历本身在 internal/symwalk，内置智能体的 glob / grep 用同一份实现。
+// 遍历本身在 internal/symwalk，内置专家的 glob / grep 用同一份实现。
 // 这里只保留本包的名字和策略：文件管理器按「目标是否在配置的根目录下」
 // 决定能不能进一个链接目录，和列表页拒绝进入越界链接的口径一致。
 //

@@ -23,7 +23,6 @@ func TestSelfImprove_DefaultsAndPresence(t *testing.T) {
 	assert.Equal(t, 5, s.MaxSkillWrites)
 	assert.Equal(t, 20, s.MaxSessionsPerRun)
 	assert.True(t, s.MemoryInjectEnabled)
-	assert.Equal(t, 1500, s.MemoryInjectLimit)
 	assert.Equal(t, 100, s.MemoryMaxEntries)
 	assert.Equal(t, 2, s.PromoteMinProjects)
 	assert.Equal(t, 200, s.RejectedKeep)
@@ -42,7 +41,7 @@ func TestSelfImprove_DefaultsAndPresence(t *testing.T) {
 }
 
 func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
-	cfg := &model.Config{SelfImprove: model.SelfImproveConfig{Enabled: true, Interval: "24h", At: "03:00", MaxDuration: "30m", CatchUp: true, MaxInputTokens: 100, MaxSkillWrites: 5, PromoteMinProjects: 2, RejectedKeep: 200, MemoryInjectEnabled: true, MemoryInjectLimit: 1500, MemoryMaxEntries: 100}}
+	cfg := &model.Config{SelfImprove: model.SelfImproveConfig{Enabled: true, Interval: "24h", At: "03:00", MaxDuration: "30m", CatchUp: true, MaxInputTokens: 100, MaxSkillWrites: 5, PromoteMinProjects: 2, RejectedKeep: 200, MemoryInjectEnabled: true, MemoryMaxEntries: 100}}
 	patch := map[string]any{
 		"self_improve": map[string]any{
 			"enabled":               false,
@@ -64,7 +63,6 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 			"max_sessions_per_run":  float64(30),
 			"project_context":       false,
 			"memory_inject_enabled": false,
-			"memory_inject_limit":   float64(900),
 			"memory_max_entries":    float64(40),
 		},
 	}
@@ -89,7 +87,6 @@ func TestSelfImprove_ApplyRoundTrip(t *testing.T) {
 	assert.Equal(t, 30, s.MaxSessionsPerRun)
 	assert.False(t, s.ProjectContext, "the round trip carries the switch in both directions")
 	assert.False(t, s.MemoryInjectEnabled)
-	assert.Equal(t, 900, s.MemoryInjectLimit)
 	assert.Equal(t, 40, s.MemoryMaxEntries)
 
 	// A retired key (the old self_improve.model) is simply ignored: it is not a

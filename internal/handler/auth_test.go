@@ -37,6 +37,7 @@ func TestServeAuthCheck(t *testing.T) {
 		defer teardown()
 
 		model.SessionToken = hashPassword("testpass")
+		model.CookieToken = hashPassword("testpass")
 
 		req := newRequest(t, http.MethodGet, "/api/auth/check", nil)
 		withAuthCookie(req, model.SessionToken)
@@ -51,6 +52,7 @@ func TestServeAuthCheck(t *testing.T) {
 		defer teardown()
 
 		model.SessionToken = hashPassword("testpass")
+		model.CookieToken = hashPassword("testpass")
 
 		req := newRequest(t, http.MethodGet, "/api/auth/check", nil)
 		// No cookie added
@@ -65,6 +67,7 @@ func TestServeAuthCheck(t *testing.T) {
 		defer teardown()
 
 		model.SessionToken = hashPassword("testpass")
+		model.CookieToken = hashPassword("testpass")
 
 		req := newRequest(t, http.MethodGet, "/api/auth/check", nil)
 		withAuthCookie(req, "wrong-token-value")
@@ -144,6 +147,7 @@ func TestServeAuthCheck(t *testing.T) {
 		defer teardown()
 
 		model.SessionToken = hashPassword("testpass")
+		model.CookieToken = hashPassword("testpass")
 
 		req := newRequest(t, http.MethodGet, "/api/auth/check", nil)
 		req.RemoteAddr = "127.0.0.1:54321"
@@ -206,6 +210,7 @@ func TestServeLogin(t *testing.T) {
 		defer teardown()
 
 		model.SessionToken = hashPassword("testpass")
+		model.CookieToken = hashPassword("testpass")
 		bcryptHash, err := bcrypt.GenerateFromPassword([]byte("testpass"), bcrypt.MinCost)
 		assert.NoError(t, err)
 		model.PasswordHash = bcryptHash
@@ -225,6 +230,7 @@ func TestServeLogin(t *testing.T) {
 
 		// PasswordHash is nil — should reject login (no insecure SHA-256 fallback)
 		model.SessionToken = hashPassword("testpass")
+		model.CookieToken = hashPassword("testpass")
 		model.PasswordIsSHA256 = false
 		model.PasswordHash = nil
 
@@ -241,6 +247,7 @@ func TestServeLogin(t *testing.T) {
 		defer teardown()
 
 		model.SessionToken = hashPassword("testpass")
+		model.CookieToken = hashPassword("testpass")
 		bcryptHash, _ := bcrypt.GenerateFromPassword([]byte("testpass"), bcrypt.MinCost)
 		model.PasswordHash = bcryptHash
 
@@ -260,6 +267,7 @@ func TestServeLogin(t *testing.T) {
 		defer teardown()
 
 		model.SessionToken = hashPassword("testpass")
+		model.CookieToken = hashPassword("testpass")
 		bcryptHash, _ := bcrypt.GenerateFromPassword([]byte("testpass"), bcrypt.MinCost)
 		model.PasswordHash = bcryptHash
 
@@ -309,6 +317,7 @@ func TestServeLogin_SHA256StoredPassword(t *testing.T) {
 	// The login limiter is process-wide and keyed by IP: failures recorded by an
 	// earlier test (same remote address) would answer 429 here.
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = true
 	model.PasswordHash = nil
 
@@ -328,6 +337,7 @@ func TestServeLogin_SHA256StoredPassword_WrongPassword(t *testing.T) {
 	password := "correct-sha256-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = true
 	model.PasswordHash = nil
 
@@ -346,6 +356,7 @@ func TestServeLogin_RateLimiting(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = hashPassword("testpass")
+	model.CookieToken = hashPassword("testpass")
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte("testpass"), bcrypt.MinCost)
 	model.PasswordHash = bcryptHash
 
@@ -375,6 +386,7 @@ func TestServeLogin_RateLimiting_SuccessUnblocks(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = hashPassword("testpass")
+	model.CookieToken = hashPassword("testpass")
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte("testpass"), bcrypt.MinCost)
 	model.PasswordHash = bcryptHash
 
@@ -411,6 +423,7 @@ func TestAuth_WatchDir_RequiresAuth(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = hashPassword("secret")
+	model.CookieToken = hashPassword("secret")
 
 	req := newRequest(t, http.MethodGet, "/api/watch-dir", nil)
 	w := callHandlerWithAuth(ServeRoots, req)
@@ -423,6 +436,7 @@ func TestAuth_WatchDir_PassWithValidCookie(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = hashPassword("secret")
+	model.CookieToken = hashPassword("secret")
 
 	req := newRequest(t, http.MethodGet, "/api/watch-dir", nil)
 	withAuthCookie(req, model.SessionToken)
@@ -438,6 +452,7 @@ func TestAuth_Project_RequiresAuth(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = hashPassword("secret")
+	model.CookieToken = hashPassword("secret")
 
 	req := newRequest(t, http.MethodGet, "/api/project", nil)
 	w := callHandlerWithAuth(ServeProjectSet, req)
@@ -450,6 +465,7 @@ func TestAuth_Project_PassWithValidCookie(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = hashPassword("secret")
+	model.CookieToken = hashPassword("secret")
 
 	req := newRequest(t, http.MethodGet, "/api/project", nil)
 	withAuthCookie(req, model.SessionToken)

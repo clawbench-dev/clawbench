@@ -4,6 +4,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"clawbench/internal/cardkit"
 )
 
 // AgentModel represents a model option for an agent.
@@ -46,8 +48,13 @@ type AgentModelSources struct {
 }
 
 type Agent struct {
-	ID                   string       `json:"id"`
-	Name                 string       `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// HarnessID is the harnesses row this agent runs on (an AI harness
+	// instance). It is the ONLY persisted AI-side fact on the agent: the
+	// vendor, the ACP command and the capability snapshot are read from that
+	// row and derived into the fields below at load time.
+	HarnessID            string       `json:"harnessId"`
 	Specialty            string       `json:"specialty"`
 	Backend              string       `json:"backend"`
 	Models               []AgentModel `json:"models"`
@@ -348,13 +355,21 @@ type Agent struct {
 	// not require ticking every agent.
 	MCPServers MCPServerPolicy `json:"mcpServers"`
 
+	// KBCollections is this agent's knowledge-base checklist — which
+	// collections it may read and write.
+	//
+	// 存的是知识库编号（不是名字：知识库可以改名）。零值 = 两份名单都空，
+	// 按默认表读作「全勾」（见 CollectionPicked），所以新建的知识库自动对
+	// 所有专家生效。
+	KBCollections KBCollectionPolicy `json:"kbCollections"`
+
 	// SkillAllow is the set of skills this agent explicitly TICKED (canonical
 	// names). It is the "勾上" half of the per-agent skill checklist; the other
 	// half is SkillUnpicked.
 	//
 	// 勾没勾的判定（见 skill 包的 picked）：在 SkillAllow 里 → 勾；在
 	// SkillUnpicked 里 → 不勾；两边都没写 → 按默认表（ClawBench 自带、应用自带、
-	// 你主动加的默认勾上；扫描发现的默认不勾）。所以新加的技能不用写任何智能体
+	// 你主动加的默认勾上；扫描发现的默认不勾）。所以新加的技能不用写任何专家
 	// 记录就自动勾上，扫描发现的那一类要手动勾。
 	//
 	// The agent's own native skills are never injected and never need an entry —
@@ -716,6 +731,26 @@ var (
 func ReplaceAgents(m map[string]*Agent, list []*Agent) {
 	agentsMu.Lock()
 	defer agentsMu.Unlock()
+	// The list holds the same pointers as the map, so deriving both would do
+	// each agent twice (and each derive is ~20 locked registry lookups). Walk
+	// the map once and cover any entry that is in the list only.
+	derived := make(map[string]struct{}, len(m))
+	for _, a := range m {
+		if a == nil {
+			continue
+		}
+		a.applyBackendDerived()
+		derived[a.ID] = struct{}{}
+	}
+	for _, a := range list {
+		if a == nil {
+			continue
+		}
+		if _, ok := derived[a.ID]; ok {
+			continue
+		}
+		a.applyBackendDerived()
+	}
 	Agents = m
 	AgentList = list
 }
@@ -746,6 +781,10 @@ func UpdateAgent(id string, fn func(*Agent)) *Agent {
 	}
 	updated := *old
 	fn(&updated)
+	// The edit may have changed the backend (or the prompt the composed prompt
+	// is built from), so the backend-derived fields are recomputed here rather
+	// than by each caller. See applyBackendDerived.
+	updated.applyBackendDerived()
 	Agents[id] = &updated
 	for i, a := range AgentList {
 		if a.ID == id {
@@ -824,8 +863,12 @@ func SetDefaultAgentID(id string) {
 
 // AddAgent inserts an agent into the map and appends it to the ordered list.
 func AddAgent(a *Agent) {
+	if a == nil {
+		return
+	}
 	agentsMu.Lock()
 	defer agentsMu.Unlock()
+	a.applyBackendDerived()
 	Agents[a.ID] = a
 	AgentList = append(AgentList, a)
 }
@@ -869,46 +912,36 @@ func SortAgentsByOrder(agents []*Agent) {
 
 // commonRulesTemplate is the built-in system prompt prepended to all agents.
 // Backticks are represented as «» placeholders and replaced in BuildCommonPrompt.
-// Tag names are written as literal angle brackets — they are markup, not code
-// spans, and wrapping them in backticks made models emit `clawbench-ask-question`,
-// which no parser accepts.
+// The ask card's example block comes from cardkit (the same FormatExample the
+// card page and the tests use) and replaces askCardExampleToken at build time,
+// so the shape taught here can never drift from the shape the platform reads.
 var commonRulesTemplate = `## User Interaction (Highest Priority)
 
-ALL questions, confirmations, choices, and option presentations MUST use <clawbench-ask-question> tags. Plain text questions are FORBIDDEN.
+ALL questions, confirmations, choices, and option presentations MUST be an «ask» card block. Plain text questions are FORBIDDEN.
 
-What counts as a question: anything that expects a user response — direct questions, confirmations ("Is this OK?"), option presentations, implicit questions ("Let me know if…"), trailing yes/no checks, parameter solicitations. If the user needs to respond, use structured format.
+What counts as a question: anything that expects a user response — direct questions, confirmations ("Is this OK?"), option presentations, implicit questions ("Let me know if…"), trailing yes/no checks, parameter solicitations. If the user needs to respond, use a structured card.
 
-Format: ONE question per tag, with native Markdown inside. No attributes, no JSON.
+Format: ONE fenced code block whose language is «cb-card» and whose content is one JSON object: card "ask", data { questions: [...] }. Each question has an «id» (stable within the block), the «question» text, optional «header» (a short heading), optional «options» (each with «label» and optional «description»), and optional «multiSelect» for a checkbox list. A question without options is a free-text question.
 
-Single choice — a plain list:
-<clawbench-ask-question>
-**Approach**
-Which approach do you prefer?
-- Option A — Fast but less safe
-- Option B — Safe but slower
-</clawbench-ask-question>
-
-Multiple choice — a checkbox list («[ ]»):
-<clawbench-ask-question>
-**Which features should I enable?**
-- [ ] Syntax highlighting — color-code tokens for readability
-- [ ] Word wrap — break long lines at viewport edge
-</clawbench-ask-question>
+@@ASK_CARD_EXAMPLE@@
 
 Rules:
-- One tag = one question. For several questions, emit several tags.
-- «**bold**» on its own line is the card title (optional).
-- Any other non-list line is the question text.
-- Each «- item» is an option with a title and, after « — », a brief description explaining what it means or when it applies. A title alone is rarely enough for an informed choice.
-- If an option title is bold, put the description's « — » after the closing «**», never inside it, so the whole bold phrase stays the title. A « — » inside the bold run is part of the title, not the separator.
-- A checkbox list («- [ ]») means multiple choice; a plain list means single choice.
+- One entry in «questions» = one question; several questions go in one block.
+- Give every question a distinct «id» (for example q1, q2). Options in one question must have distinct labels.
+- Put a recommended option first and end its label with "(Recommended)".
+- An option label is the value the user answers with — keep it short and self-contained; explain the tradeoff in «description».
+- Omit «options» when the user should type their own answer.
+- If a question ends up skipped (no selection, no free text), continue without it, do not ask it again, and do not treat the skip as permission.
 
-If the payload is malformed the tag is stripped and its text is rendered as
-Markdown, so ALWAYS keep the question readable as plain Markdown.
-
-An ask-question card is NOT a tool call: write the tags above in your reply. Never call a tool for a question.
+An ask card is NOT a tool call: write the block above in your reply. Never call a tool for a question.
 
 Exception: pure informational statements needing zero user response may be plain text.
+
+## Browser Tools
+
+The built-in «browser_*» tools drive the browser tab inside the USER's client (their desktop or phone) so they can watch what you do. That browser runs on the user's machine, so «127.0.0.1» / «localhost» there means the user's computer, not the server. Use «browser_*» only when the goal is to show a page to the user or operate a page on their side.
+
+To verify a page you are developing (check layout, click through a flow, take a screenshot), do NOT use «browser_*»: use a headless browser MCP that runs on the server (Playwright, agent-browser), which reaches the server's «127.0.0.1» directly. If the user really wants to see a server-local page in their own browser, first add a port mapping in the port mapping panel and open the mapped local port — «browser_*» never maps ports automatically.
 
 ## Media Generation
 
@@ -932,7 +965,7 @@ When you produce a media file (image / audio / video):
 // cannot exist. Production evidence: 42 hallucinated AskUserQuestion calls and
 // 33 calls to the tag name `clawbench-ask-question`, all of which rendered as a
 // failed "提问 ✕" card before the model corrected itself.
-var acpAskToolGuardTemplate = `NEVER call the AskUserQuestion tool — it fails in headless CLI. Always use <clawbench-ask-question> tags.`
+var acpAskToolGuardTemplate = `NEVER call the AskUserQuestion tool — it fails in headless CLI. Always write an ask card block instead.`
 
 // builtinRulesTemplate is the base prompt for the in-process agent only.
 //
@@ -984,8 +1017,10 @@ You have hands. Most "should I check this?" questions are one tool call away —
 - Unsure about a fact, a path, a config value or the code's current state? Go read it. Unsure whether it runs? Go run it. Never replace one read or one command with "please confirm".
 - The project's rules file (AGENTS.md) is already in your context. Follow it; when it conflicts with what the user just said, the user wins.`
 
-// mediaRulesTemplate is injected into the system prompt only when the user
-// message carries file attachments (uploaded files or attached project files).
+// mediaRulesTemplate is injected into the system prompt when the user message
+// carries file attachments (uploaded files or attached project files) — and on
+// EVERY turn of the built-in agent, whose system prompt is re-sent in full each
+// turn and must therefore be identical between attachment and text-only turns.
 // Uses same «» placeholder convention as commonRulesTemplate.
 var mediaRulesTemplate = `## Media File Handling
 
@@ -1000,10 +1035,18 @@ func bt(s string) string {
 	return s
 }
 
+// askCardExampleToken is replaced in BuildCommonPrompt by the ask card's
+// canonical cb-card example from cardkit.FormatExample.
+const askCardExampleToken = "@@ASK_CARD_EXAMPLE@@" //nolint:gosec // not a credential: template placeholder replaced at prompt-build time
+
 // BuildCommonPrompt generates the shared system prompt prepended to all agents
 // from the built-in rules template.
 func BuildCommonPrompt() string {
-	return strings.TrimSpace(bt(commonRulesTemplate))
+	prompt := bt(commonRulesTemplate)
+	if spec, ok := cardkit.Get("ask"); ok {
+		prompt = strings.Replace(prompt, askCardExampleToken, cardkit.FormatExample(spec), 1)
+	}
+	return strings.TrimSpace(prompt)
 }
 
 // BuildACPAskToolGuard generates the warning that only external agents get:
@@ -1019,8 +1062,9 @@ func BuildBuiltinPrompt() string {
 	return strings.TrimSpace(builtinRulesTemplate)
 }
 
-// BuildMediaPrompt generates the media handling rules injected only when
-// the user message carries file attachments.
+// BuildMediaPrompt generates the media handling rules: injected when the user
+// message carries file attachments, and unconditionally for the built-in agent
+// (see service.appendMediaPrompt's call site).
 func BuildMediaPrompt() string {
 	return strings.TrimSpace(bt(mediaRulesTemplate))
 }

@@ -33,11 +33,11 @@ function overview(...sessions: unknown[]): unknown {
 
 describe('countRunning / countPending / countUnread', () => {
   it('keeps the three groups mutually exclusive when a session is both', () => {
-    // The server reports `running: true` AND `pendingApproval: true` for a
+    // The server reports `running: true` AND `pendingCard: true` for a
     // session blocked on a permission prompt. Pending wins (yellow > green), so
     // that session must appear in the pending count ONLY — otherwise the capsule
     // would show the same session twice and the totals would not add up.
-    const payload = overview({ id: 's1', running: true, pendingApproval: true })
+    const payload = overview({ id: 's1', running: true, pendingCard: true })
     expect(countRunning(payload)).toBe(0)
     expect(countPending(payload)).toBe(1)
     expect(countUnread(payload)).toBe(0)
@@ -48,7 +48,7 @@ describe('countRunning / countPending / countUnread', () => {
     // session here would put a blue dot on something already shown green.
     const payload = overview(
       { id: 'a', running: true },
-      { id: 'b', pendingApproval: true },
+      { id: 'b', pendingCard: true },
       { id: 'c', unreadCount: 2 },
       { id: 'd', unreadCount: 0 },
     )
@@ -269,13 +269,13 @@ describe('releaseLooksLost', () => {
 })
 
 describe('trayTooltip', () => {
-  const words = { running: '执行中', pending: '待审批', unread: '未读', idle: '空闲' }
+  const words = { running: '执行中', pending: '等你处理', unread: '未读', idle: '空闲' }
 
   it('lists only the non-zero counters', () => {
     // The tray is the fallback surface when the capsule is hidden: it has to say
     // the same thing, in one line, without three zeros of noise.
     expect(trayTooltip({ running: 2, pending: 0, unread: 0 }, words)).toBe('执行中 2')
-    expect(trayTooltip({ running: 2, pending: 1, unread: 3 }, words)).toBe('执行中 2 · 待审批 1 · 未读 3')
+    expect(trayTooltip({ running: 2, pending: 1, unread: 3 }, words)).toBe('执行中 2 · 等你处理 1 · 未读 3')
   })
 
   it('falls back to the idle word when nothing is active', () => {

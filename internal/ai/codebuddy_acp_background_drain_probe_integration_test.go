@@ -17,9 +17,9 @@ import (
 // CodeBuddy 后台续轮（background_drain）承接探针 — issue #644
 // ===========================================================================
 //
-// 目的：验证「智能体自己发起的那一轮」真的能被宿主接住。
+// 目的：验证「专家自己发起的那一轮」真的能被宿主接住。
 //
-// 背景：后台任务（run_in_background 命令 / 分离的子智能体）结束时，CodeBuddy
+// 背景：后台任务（run_in_background 命令 / 分离的子专家）结束时，CodeBuddy
 // 会在**空闲会话**上自己开一轮：先发 session_info_update（_meta 带
 // codebuddy.ai/unsolicitedTurn，reason=background_drain），随后发内容帧，最后
 // 发非标准的 session_end。宿主若不接，这一整轮的所有帧都会命中

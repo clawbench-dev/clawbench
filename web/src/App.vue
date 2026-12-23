@@ -138,17 +138,19 @@
             @collapse="onSplitCollapse"
           >
             <template #left>
-              <div class="col-left" :class="{ 'col-left--chrome': isWideScreen }" v-show="isWideScreen || activeTab !== 'chat'" @pointerdown="onLeftPanePointerDown" @focusin="setActivePane('left')">
-                <!-- Shared head cells over the panel's own header row: the two
-                     window controls on the right. The middle is whatever header
-                     the current view renders — including drill-down pages — so
-                     there is ONE row, not two, and the controls cannot be
-                     covered. The section icon is NOT drawn here: each header
-                     owns its own leading glyph (see .panel-header-icon).
-                     Wide screens only. -->
-                <div v-if="isWideScreen" class="panel-head">
-                  <PanelWindowControls />
-                </div>
+              <div class="col-left" v-show="isWideScreen || activeTab !== 'chat'" @pointerdown="onLeftPanePointerDown" @focusin="setActivePane('left')">
+                <!-- 页签栏（宽屏才有）：当前页签的图标 + 名称居中 + 最小化 / 最大化。
+                     它是一条独立的窄行（26dp，比下面的页头矮一截），所以页签自己的
+                     页头（高度 36dp 的那条）完整拥有自己那一行，不再需要往右让出
+                     窗口控制的位置，也不会因为页头换了高度就错位。 -->
+                <PanelTitleBar
+                  :title="panelTitleBar.title"
+                  :icon="panelTitleBar.icon"
+                  :image="panelTitleBar.image"
+                />
+                <!-- TabPanel 是 absolute inset:0，贴着这一块走 —— 页签栏之下、
+                     面板内容之上。 -->
+                <div class="col-left-body">
                 <!-- File Manager Tab (directory browsing only) -->
                 <TabPanel tabId="browse" :activeTab="leftPanelActive" :noHeader="true">
                   <div class="browse-panel">
@@ -179,6 +181,18 @@
 
                 <!-- File View Tab (opened file preview) -->
                 <TabPanel tabId="view" :activeTab="leftPanelActive" :noHeader="true">
+                  <!-- Lives inside the view tab scope so leaving the tab hides
+                       and closes the teleported dialog (TabPanel scope). -->
+                  <ShareLinkDialog
+                    :open="shareLinkOpen"
+                    :file="currentFile"
+                    @close="shareLinkOpen = false"
+                  />
+                  <FileDetailsDrawer
+                    :file="currentFile"
+                    :open="detailsDrawer.effectiveOpen.value && fileNav.overlayOpen.value"
+                    @close="detailsDrawer.close()"
+                  />
                   <div class="view-panel">
                     <FileOverlay
                       v-if="fileNav.overlayOpen.value"
@@ -227,7 +241,7 @@
                            empty state's title floated with no baseline and no
                            bottom border. -->
                       <div class="view-empty-header">
-                        <FileText :size="14" class="panel-header-icon" />
+                        <span class="panel-header-icon" aria-hidden="true"><FileText :size="16" /></span>
                         <div class="view-empty-tabs" role="tablist">
                           <button
                             type="button"
@@ -374,15 +388,18 @@
                     :active="panelIsActive(hostAppTabId(app.id))"
                     @inject-chat="onHostAppInjectChat"
                     @open-chat="onHostAppOpenChat"
+                    @open-workflow="onHostAppOpenWorkflow"
                     @open-file="onHostAppOpenFile"
                     @runtime-changed="loadHostApps"
                   />
                 </TabPanel>
+                </div>
               </div>
             </template>
 
             <template #right>
-              <div class="col-right" v-show="isWideScreen || activeTab === 'chat'" @pointerdown="setActivePane('right')" @focusin="setActivePane('right')">
+              <OverlayScopeProvider :target="rightPaneEl">
+              <div class="col-right" ref="rightPaneEl" data-overlay-scope v-show="isWideScreen || activeTab === 'chat'" @pointerdown="setActivePane('right')" @focusin="setActivePane('right')">
                 <div class="col-right-chat">
                   <div class="chat-panel-row">
                   <!-- Chat column: title bar + chat panel. Keeping the title
@@ -492,7 +509,7 @@
                     </button>
                   </div>
                   <!-- Chat Tab (title bar is now the shared one above) -->
-                  <TabPanel class="chat-tab-panel" noHeader tabId="chat" :activeTab="chatActive">
+                  <TabPanel class="chat-tab-panel" noHeader tabId="chat" :activeTab="chatActive" :overlay-scope="false">
                     <ChatPanelContent
                       ref="chatPanelContentRef"
                       :active="isWideScreen || activeTab === 'chat'"
@@ -506,6 +523,7 @@
                       :group-cruise="groupCruise"
                       :resolve-group-speaker="resolveGroupSpeaker"
                       :resolve-group-speaker-by-name="resolveGroupSpeakerByName"
+                      :resolve-workflow-speaker="resolveWorkflowSpeaker"
                       @open="switchTab('chat')"
                       @task-card-click="onTaskCardClick"
                       @open-app="onOpenApp"
@@ -544,6 +562,7 @@
                   </div>
                 </div>
               </div>
+              </OverlayScopeProvider>
             </template>
           </SplitView>
 
@@ -576,18 +595,6 @@
       <ProjectDialog
         :open="projectDialogOpen"
         @close="projectDialogOpen = false"
-      />
-
-      <ShareLinkDialog
-        :open="shareLinkOpen"
-        :file="currentFile"
-        @close="shareLinkOpen = false"
-      />
-
-      <FileDetailsDrawer
-        :file="currentFile"
-        :open="detailsDrawer.effectiveOpen.value && fileNav.overlayOpen.value"
-        @close="detailsDrawer.close()"
       />
 
       <!-- Quote question floating bar (shared by narrow and wide layouts).
@@ -626,6 +633,7 @@
            message can be quoted into a different conversation). -->
       <SessionPickerDialog
         :open="sessionPickerOpen"
+        :scope-target="pickerScopeTarget"
         :mode="pickerIntent"
         @select="confirmTarget({ kind: 'session', id: $event })"
         @select-and-open="confirmTarget({ kind: 'session', id: $event }, { openAfter: true })"
@@ -641,15 +649,13 @@
       <TranslateSheet
         :open="!!quoteQuestion.nativeTranslateText.value"
         :text="quoteQuestion.nativeTranslateText.value"
-        @close="quoteQuestion.nativeTranslateText.value = ''"
+        :scope-target="quoteQuestion.nativeTranslateScopeTarget.value"
+        @close="closeTranslateSheet"
       />
 
       <!-- MCP 危险动作确认：只展示队首请求，答复后自动弹下一条 -->
-      <McpToolConfirmDialog />
 
-      <!-- AI 索要缺失凭证：打码输入，值直接进凭证库 -->
-      <SecretRequestDialog />
-
+      <OverlayScopeProvider :target="rightPaneEl">
       <!-- Session drawer — bound to chat tab, auto-closes when leaving chat -->
       <SessionDrawer
         ref="sessionDrawerRef"
@@ -661,6 +667,7 @@
         @select="handleSessionSelect"
         @create="handleSessionCreate"
         @create-group="handleGroupCreate"
+        @create-workflow="handleWorkflowCreate"
         @archive="handleSessionArchive"
         @destroy="handleSessionDestroy"
         @open-session-search="sessionSearchDrawer.open()"
@@ -685,6 +692,7 @@
         @close="acpSessionDrawer.close()"
         @select="handleAcpSessionSelect"
       />
+      </OverlayScopeProvider>
 
       <!-- Bottom dock (tab bar). Hidden while the soft keyboard is open: on a
            mobile browser the fixed layout keeps full height, so the dock would
@@ -847,7 +855,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, provide, nextTick, type CSSProperties } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, provide, nextTick, type CSSProperties, type Component, type Ref } from 'vue'
 import { appLog, setLogCaptureEnabled, stopFlushTimer } from '@/utils/appLog'
 import { jankMark } from '@/utils/jankMonitor'
 import { setAuthRedirectEnabled } from '@/utils/authExpiry'
@@ -857,18 +865,18 @@ import { hasOpenDrawer } from '@/utils/drawerStack'
 import { resolveThemeId, applyThemeAttributes, buildThemePalette, isDarkTheme } from '@/utils/themeMeta'
 import { applyWallpaper, applyWallpaperScrim, resolvePanelOpacity, currentThemeIsDark, resolveWallpaperUrl, resolveActiveFile, isBingFirstImagePending, setWallpaperFromPath, isWaveActive, resolveWallpaperMode, resolveAnimatedStyleId, resolveBingStatus, type WallpaperMode } from '@/utils/themeBackground'
 import { useDockOverflow } from '@/composables/useDockOverflow'
-import { closeAllTableBlockMenus } from '@/composables/useCodeBlockHeader'
+import { closeAllBlockCopyMenus } from '@/composables/useCodeBlockHeader'
 import { useI18n } from 'vue-i18n'
 import { useSettingsConfig, applyEffectiveUIScale, getZoomedViewport, toFixedCSS, startSystemThemeWatcher, applyStoredTheme } from '@/composables/useSettingsConfig'
 import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt'
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
+import { Boxes, MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
-import PanelWindowControls from './components/common/PanelWindowControls.vue'
+import PanelTitleBar from './components/common/PanelTitleBar.vue'
 import EmptyState from './components/common/EmptyState.vue'
 import FileOverlay from './components/file/FileOverlay.vue'
 import InertPathPicker from './components/file/InertPathPicker.vue'
@@ -895,6 +903,7 @@ import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import CompletionPopover from './components/common/CompletionPopover.vue'
 import CommitDetailPopover from './components/git/CommitDetailPopover.vue'
 import DialogOverlay from './components/common/DialogOverlay.vue'
+import OverlayScopeProvider from './components/common/OverlayScopeProvider.vue'
 import UploadConflictDialog from './components/common/UploadConflictDialog.vue'
 import SessionDrawer from './components/session/SessionDrawer.vue'
 import SessionSidebar from './components/session/SessionSidebar.vue'
@@ -909,10 +918,6 @@ import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
 import TranslateSheet from './components/common/TranslateSheet.vue'
-import McpToolConfirmDialog from './components/McpToolConfirmDialog.vue'
-import SecretRequestDialog from './components/SecretRequestDialog.vue'
-import { parseConfirmRequest, useMcpConfirm } from './composables/useMcpConfirm'
-import { parseSecretRequest, useSecretRequest } from './composables/useSecretRequest'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
@@ -946,7 +951,7 @@ import { useTerminalKeyboard } from './composables/useTerminalKeyboard.ts'
 import { useChatKeyboard } from './composables/useChatKeyboard.ts'
 import { useSoftKeyboard } from './composables/useSoftKeyboard.ts'
 import { useVisualViewportInset } from './composables/useVisualViewportInset.ts'
-import { usePortForward } from './composables/usePortForward.ts'
+import { usePortForward, installLanScanListener } from './composables/usePortForward.ts'
 import { useMeetingHistory } from './composables/useMeetingHistory.ts'
 import { useTerminalStatus } from './composables/useTerminalStatus.ts'
 import { useFileWatch } from './composables/useFileWatch.ts'
@@ -959,14 +964,20 @@ import { removeRecentFile, useRecentFiles } from './composables/useRecentFiles'
 import { initLocalLinkGuard } from './composables/useLocalLinkGuard'
 import { installDragClickGuard } from './utils/dragClickGuard'
 import { installInertPathClick } from './utils/inertPathClick'
+import { installBranchChipClick, openBranchInHistory } from './utils/branchChipClick'
+import { warmBranchCache } from './composables/useBranchAnnotation.ts'
 import { useLocalhostUrlClickHandler } from './composables/useLocalhostAnnotation'
 import { installExternalLinkClick } from './utils/externalLinkClick'
 import { closeInertPathPicker } from './composables/useInertPathPicker'
+import { closeCommitDetailPopover } from './composables/useCommitDetailPopover'
 import { openFilePath } from './composables/useFilePathAnnotation'
 import { parseLineRanges, flattenLineNumbers } from './utils/lineRanges.ts'
 import { refreshCurrentFile } from './composables/useFileRefresh.ts'
 import { flashElement } from './utils/domFlash'
 import { useGlobalEvents, plainPreview, type ServerEvent, type ForgeEventIdentity } from './composables/useGlobalEvents'
+import { applyCardUpdate } from '@/utils/cardLiveState'
+import { dropPendingCard } from '@/composables/useCardPending'
+import { installAndroidBrowserChannel } from './composables/useBrowserPanel'
 import { eventKindLabel, unreadReasonLabel } from './utils/forgeEventLabels'
 
 /** Payload carried by a server event (see useGlobalEvents). */
@@ -976,6 +987,7 @@ import ConnectionOverlay from './components/common/ConnectionOverlay.vue'
 import { useUpgrade } from './composables/useUpgrade'
 import { useEdgeSwipeBack } from './composables/useEdgeSwipeBack'
 import { handleBackNavigation, canNavigateBack, requestExitConfirm, canNavigateBackOverlay, handleBackNavigationOverlay } from './composables/useBackHandler'
+import { getLastOverlayScopeTarget, installOverlayScopeTracker } from './composables/overlayScope'
 import { useNavigationContext } from './composables/useNavigationContext'
 import { setPendingSettingsCategory } from './composables/useSettingsNavigation'
 import { requestOpen as requestOpenUsageMeter } from './composables/useUsageMeter'
@@ -995,7 +1007,6 @@ import {
 } from './composables/useProjectPanel.ts'
 import { openPendingSessionWhenReady, armPendingOpenSession, clearPendingOpenSession } from './composables/usePendingSessionOpen.ts'
 import { markSessionRead } from '@/utils/sessionRead.ts'
-import { localizedToolName } from '@/utils/toolNames'
 import { registerChatPanelVisibility, markVisibleSessionRead } from '@/composables/sessionReadGate.ts'
 import { setLayoutProjectRoot } from './utils/panelState'
 import { guardStartupWithSplash } from './composables/useStartupGuard.ts'
@@ -1031,6 +1042,7 @@ import {
   setActivePane,
   resolveActivePaneOnEnter,
   switchLeftTab,
+  showDockTab,
   setSplitRatio,
   setLeftCollapsed,
   setChatCollapsed,
@@ -1053,7 +1065,9 @@ import {
   dockTabTitleKey,
   dockTabs,
   isDockPluginAvailable,
+  isExternalDockSurface,
   resolveDockBadge,
+  resolveDockIcon,
   resolveDockTitle,
   runDockOnClick,
   shouldLeaveUnavailableDockTab,
@@ -1427,6 +1441,27 @@ const dockLifecycle = useDockLifecycle()
 
 const chatActive = computed(() => (isWideScreen.value ? 'chat' : activeTab.value))
 const leftPanelActive = computed(() => (isWideScreen.value ? leftTab.value : activeTab.value))
+
+/**
+ * 左栏顶部那条页签栏（`PanelTitleBar`）要显示的内容：当前页签的图标与名称。
+ *
+ * 插件页签与左栏按钮同源 —— 图标先看有没有运行期覆盖态，标题先看运行期标题
+ * 再看清单里的 titleKey；运行期应用用它清单里的应用名与图片图标，和左栏按钮
+ * 以及它自己的面板头一致。所以同一个页签在三个地方不会显示成三个名字。
+ */
+const panelTitleBar = computed<{ title: string; icon?: Component; image?: string }>(() => {
+  const tab = leftTab.value
+  const app = hostAppByTabId(tab)
+  if (app) {
+    // 应用没配图片图标时退回 Boxes —— 和它自己面板头里的兜底是同一个字形，
+    // 否则宽屏下标题栏是空的（面板头里的那副本已被全局规则隐藏）。
+    return { title: app.name, image: app.icon || undefined, icon: app.icon ? undefined : Boxes }
+  }
+  return {
+    title: dockTabTitle(tab),
+    icon: resolveDockIcon(tab) ?? dockTabIcon(tab) ?? FolderOpen,
+  }
+})
 const panelIsActive = (tabId: string) =>
   isWideScreen.value ? leftTab.value === tabId : activeTab.value === tabId
 
@@ -1509,9 +1544,9 @@ function onHostAppInjectChat(payload: { text?: string; files?: string[] } | null
 /**
  * 应用页面请求「打开某个专家的聊天」。
  *
- * 只允许打开这个应用自己的智能体：页面拿到的 agent 引用可能来自 app.self，
+ * 只允许打开这个应用自己的专家：页面拿到的 agent 引用可能来自 app.self，
  * 也可能被改过，所以按 sourceApp 再校验一次，避免一个应用把用户带到任意
- * 智能体上。停用的不打开。
+ * 专家上。停用的不打开。
  */
 async function onHostAppOpenChat(payload: { appId?: string; agent?: string; text?: string } | null): Promise<void> {
   const appId = typeof payload?.appId === 'string' ? payload.appId : ''
@@ -1541,6 +1576,26 @@ async function onHostAppOpenChat(payload: { appId?: string; agent?: string; text
  * 不存在，再取内容、开查看器。source 传 `app` 让导航层记下"从哪个页签跳来的"，
  * 查看器里的返回按钮因此能回到应用，而不是掉到文件管理器。
  */
+/**
+ * 应用页面请求打开它自带的某个流程。
+ *
+ * 归属校验：只认这个应用清单里声明的流程（清单 key 或平台流程 id），避免一个
+ * 应用把用户带到任意流程上。打开的是流程页签里的只读画布（可以直接运行）。
+ */
+function onHostAppOpenWorkflow(payload: { appId?: string; workflow?: string } | null): void {
+  const appId = typeof payload?.appId === 'string' ? payload.appId : ''
+  const ref = typeof payload?.workflow === 'string' ? payload.workflow : ''
+  if (!appId || !ref) return
+  const app = hostApps.value.find((a) => a.id === appId)
+  const wf = app?.workflows?.find((w) => w.id === ref || w.workflowId === ref)
+  if (!wf) {
+    toast.show(t('hostApps.openWorkflowMissing'), { icon: 'warning', type: 'error', duration: 3000 })
+    return
+  }
+  showDockTab('workflow')
+  requestOpenWorkflow(wf.workflowId)
+}
+
 function onHostAppOpenFile(payload: { path?: string } | null): void {
   const path = typeof payload?.path === 'string' ? payload.path : ''
   if (!path.trim()) return
@@ -1853,7 +1908,9 @@ function switchTab(tab: string, force = false) {
     // restore a tab programmatically on cold start / project switch, where
     // expanding would override a column the user had hidden.
     setLeftCollapsed(false)
+    const previous = leftTab.value
     switchLeftTab(tab)
+    if (leftTab.value !== previous) dismissRootTransientOverlays()
     return
   }
   // Directory jumps must still run the browse activation side effects even
@@ -1863,12 +1920,12 @@ function switchTab(tab: string, force = false) {
   activeTab.value = tab
   // Auto-close all drawers not belonging to the new tab
   onTabSwitch(tab)
-  // The inert-path picker is deliberately NOT tab-scoped (an inert chip can be
-  // clicked in any tab, so gating it on one tab id would hide the panel
-  // elsewhere). Closing it on every tab switch is the replacement for that
-  // scoping: a picker left open would otherwise float over the new panel, since
-  // BottomSheet teleports to <body>.
-  closeInertPathPicker()
+  // Root-level transient overlays (session picker, translate sheet, inert-path
+  // picker, commit detail card) are outside any TabPanel's provide scope, so
+  // they must be dismissed explicitly on a real tab switch. Called here and in
+  // the wide branch below, NOT from a watcher on `currentPanelTab`: layout
+  // transitions also change that computed and must not close user overlays.
+  dismissRootTransientOverlays()
   // Plugin-specific "load on open" work lives in each plugin.ts. `enter` is
   // idempotent and owes the previous tab its `onLeave`, so the two call sites
   // (this one and the wide layout's side effects) cannot double-run or skip it.
@@ -2104,7 +2161,9 @@ provide('toast', toast)
 const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, downloadSpeed, cancelDownload } = useDownloadProgress()
 
 const sessionIdentity = useSessionIdentity()
-const { getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
+const { getAgent, getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
+import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
+import { requestNewWorkflow, requestOpenWorkflow } from '@/components/workflow/newRequest'
 
 /**
  * "The chat panel just became visible showing the current session" ⇒ mark it
@@ -2174,6 +2233,28 @@ const {
   refresh: refreshGroupMembers,
 } = useGroupMembers(sessionIdentity.currentSessionId)
 const isGroupSession = computed(() => sessionIdentity.currentSessionType.value === 'group')
+
+/**
+ * 工作流运行会话的发言人：消息上的 `agentId` 是节点会话 id，群成员名单里没有
+ * 它，只能按 run 的节点记录映射成「节点名 + 智能体」（见 components/workflow/
+ * speakers.ts）。非工作流会话返回 null，什么都不解析。
+ */
+const workflowSpeakerResolver = computed(() => {
+  const sid = sessionIdentity.currentSessionId.value
+  if (sessionIdentity.currentSessionType.value !== 'workflow' || !sid) return null
+  return createWorkflowSpeakerResolver(sid, (agentId) => {
+    const agent = getAgent(agentId)
+    return {
+      backend: agent ? getAgentBackend(agentId) : '',
+      avatar: agent ? getAgentAvatar(agentId) : '',
+      name: agent ? getAgentName(agentId) : agentId,
+    }
+  })
+})
+
+function resolveWorkflowSpeaker(speakerId: string) {
+  return workflowSpeakerResolver.value ? workflowSpeakerResolver.value(speakerId) : null
+}
 // Auto-approve for the group's member sheet. The ref is the shared session
 // identity state (loaded from the group session's GET /api/ai/chat response,
 // which the backend keeps in sync with the member rows — decision #61).
@@ -2462,6 +2543,8 @@ useFileWatch({
 })
 
 const fileNav = useFileNavStack()
+/** Right-pane element: overlay scope target for chat/session overlays. */
+const rightPaneEl = ref(null) as Ref<HTMLElement | null>
 const fileEditor = useFileEditor()
 
 // The meeting timeline used to learn about files only from openFile(), which a
@@ -2574,41 +2657,49 @@ const removeTaskHandler = onEvent((event, data) => {
     }
 })
 
+// AI 要动浏览器而当时没人开着浏览器页签：服务端会请一台在线的客户端把页签
+// 打开（browser_open_tab）。切到浏览器页签，面板挂载后自己会认领——用户不用
+// 先去点那个页签。
+//
+// 安卓上不再有那个页签（内置浏览器在那边永远不出现，见 plugin 的
+// `externalSurface`）：改成打开原生浏览器页面，命令通道由
+// `installAndroidBrowserChannel` 装的那条负责。
+const removeBrowserOpenTabHandler = onEvent((event) => {
+    if (event !== 'browser_open_tab') return
+    if (tabBlocked('browser')) return
+    if (isExternalDockSurface('browser')) {
+        openAndroidBrowserPage()
+        return
+    }
+    switchTab('browser')
+})
+
+/** 安卓：打开原生浏览器页面（拿不到桥时什么也不做）。 */
+function openAndroidBrowserPage(): void {
+    try {
+        const native = getNative() as unknown as { openBrowserPage?: () => Promise<void> } | undefined
+        if (typeof native?.openBrowserPage !== 'function') return
+        void Promise.resolve(native.openBrowserPage()).catch(() => {})
+    } catch {
+        // 老壳没有这个方法：忽略。
+    }
+}
+
+const removeCardUpdateHandler = onEvent((event, data) => {
+    if (event !== 'card_update') return
+    applyCardUpdate(data)
+    // 卡片结清了：把它从该会话的待答列表里拿掉（弹层据此收起）。
+    const payload = (data || {}) as Record<string, unknown>
+    if (typeof payload.session_id === 'string' && typeof payload.card_id === 'string') {
+        dropPendingCard(payload.session_id, payload.card_id)
+    }
+})
+
 // 一轮 AI 结束（或托管应用报告自己的数据变了）：通知所有"按项目取数"的界面。
 //
 // 不按"AI 具体改了什么"分类：它可能直接打应用自己的接口、也可能用 shell 改
 // 文件，平台都看不到。给一个粗粒度的"这个项目可能变了"，页面自己决定重取
-// 什么。别的事件（running / permission_pending）不发，避免边流边刷。
-// MCP 危险动作确认：AI 要删除任务 / 智能体、发邮件、改配置等动作前，后端先推
-// 一条 mcp_tool_confirm，用户允许后才执行。重放事件也入队——那是本次会话里真实
-// 待答复的请求（没答复就没人执行），不能当历史忽略。去重由 useMcpConfirm 负责。
-const removeMcpConfirmHandler = onEvent((event, data) => {
-    if (event !== 'mcp_tool_confirm') return
-    const req = parseConfirmRequest(data)
-    if (req) useMcpConfirm().enqueue(req)
-})
-
-// AI 索要缺失凭证：后端推 secret_request，界面弹打码输入卡片。
-const removeSecretRequestHandler = onEvent((event, data) => {
-    if (event !== 'secret_request') return
-    const d = (data || {}) as Record<string, unknown>
-    if (d.expired === true) {
-        useSecretRequest().close(typeof d.id === 'string' ? d.id : '')
-        return
-    }
-    const req = parseSecretRequest(data)
-    if (req) useSecretRequest().enqueue(req)
-})
-
-// AI 要动浏览器而当时没人开着浏览器页签：服务端会请一台在线的客户端把页签
-// 打开（browser_open_tab）。切到浏览器页签，面板挂载后自己会认领——用户不用
-// 先去点那个页签。
-const removeBrowserOpenTabHandler = onEvent((event) => {
-    if (event !== 'browser_open_tab') return
-    if (tabBlocked('browser')) return
-    switchTab('browser')
-})
-
+// 什么。别的事件（running / card_pending）不发，避免边流边刷。
 const removeDataChangedHandler = onEvent((event, data) => {
     if (event !== 'data_changed') return
     const payload = (data || {}) as Record<string, unknown>
@@ -2630,7 +2721,7 @@ useDataRefresh(['project'], () => {
 //
 // 事件覆盖与浏览器/桌面系统通知**完全对齐**（见 useGlobalEvents 的
 // showEventBrowserNotification），使同一事件在页面聚焦与失焦时都有一致的提醒：
-//   session_update  completed / cancelled / permission_pending
+//   session_update  completed / cancelled / card_pending
 //   task_update     running / completed / failed / cancelled
 //   forge_event     opened / closed / merged / reopened / commented / pipeline_done
 //   app_notification  托管应用写的一条通知（标题与正文由应用提供）
@@ -2644,7 +2735,7 @@ useDataRefresh(['project'], () => {
 const completionPopover = useCompletionPopover()
 
 /** 各事件类型允许弹通知的状态集合。不在集合内的一律忽略。 */
-const SESSION_NOTIFY_STATUSES = ['completed', 'cancelled', 'permission_pending']
+const SESSION_NOTIFY_STATUSES = ['completed', 'cancelled', 'card_pending']
 const TASK_NOTIFY_STATUSES = ['running', 'completed', 'failed', 'cancelled']
 
 /**
@@ -2656,7 +2747,7 @@ const TASK_NOTIFY_STATUSES = ['running', 'completed', 'failed', 'cancelled']
 const SESSION_STATUS_META: Record<string, { label: string; tone: 'success' | 'danger' | 'warning' | 'info' }> = {
     completed: { label: 'chat.push.sessionCompleted', tone: 'success' },
     cancelled: { label: 'chat.push.sessionCancelled', tone: 'warning' },
-    permission_pending: { label: 'chat.push.actionRequired', tone: 'info' },
+    card_pending: { label: 'chat.push.actionRequired', tone: 'info' },
 }
 const TASK_STATUS_META: Record<string, { label: string; tone: 'success' | 'danger' | 'warning' | 'info' }> = {
     running: { label: 'chat.push.taskStarted', tone: 'info' },
@@ -2800,10 +2891,9 @@ function handleCompletionEvent(event: string, data: ServerEventData, skipReplay 
     if (chatPanelVisible && sessionId === sessionIdentity.currentSessionId.value) return
 
     // 正文与系统通知用同一份纯文本：同一事件不该因为页面是否聚焦而读起来不同。
-    // permission_pending 的 response_preview 为空，用工具名代替（同系统通知）。
-    // 工具名要显示本地化标题：用户看到的是「执行命令」，不是线名 "Bash"。
-    const body = status === 'permission_pending'
-        ? localizedToolName(data.tool_name || '')
+    // card_pending 的 response_preview 为空，用卡片标题代替（同系统通知）。
+    const body = status === 'card_pending'
+        ? (data.card_title || '')
         : (plainPreview(data) || data.session_title || '')
     // 跨项目才显示项目信息：本项目不加（用户知道自己在哪）。它回答
     // "这事不在你正看的项目里"，是点击前的关键判断依据。
@@ -2904,6 +2994,9 @@ const terminalRequestedCwd = ref<string | null>(null)
 // A command handed to the terminal panel by the chat panel (the auth_required
 // banner's "run in terminal" action). Cleared by the panel once it has sent it.
 const terminalPendingCommand = ref<string | null>(null)
+// A serial mapping the port-mapping panel asked to open as a terminal tab.
+// Cleared by the terminal panel once it has handled it (serial-handled).
+const terminalPendingSerial = ref<{ localPort: number; name?: string } | null>(null)
 
 // Terminal keyboard height for detecting when soft keyboard is open in terminal tab.
 // Detection is driven by useTerminalViewport (the terminal container
@@ -2934,6 +3027,7 @@ const chatKeyboardActive = computed(() => chatActive.value === 'chat' && chatKey
 // the dock's visibility; App.vue is never unmounted in practice, but the
 // teardown keeps the composable safe to unit test and hot-reload.
 const { isSoftKeyboardOpen, install: installSoftKeyboard, uninstall: uninstallSoftKeyboard } = useSoftKeyboard()
+onMounted(() => installOverlayScopeTracker())
 onMounted(() => installSoftKeyboard())
 // The mail unread poller is a plugin background resource now; useDockLifecycle
 // starts/stops it with mail's visibility and server-feature availability.
@@ -2971,6 +3065,7 @@ function installQuoteSelectionBridge(
     __clawbenchSelectionAction?: (action: string) => void
   }
   w.__clawbenchSelectionAction = (action: string) => qq.handleNativeSelectionAction(action)
+  getNative()?.enableSelectionTranslation?.()
   quoteSelectionBridgeInstalled = true
   return true
 }
@@ -3002,6 +3097,7 @@ function onQuoteBarSend(text: string, opts?: { pickTarget?: boolean }) {
  * 选区在下一趟检查里会被认出来并跳过，不会把条又弹回来。
  */
 function onQuoteBarTranslate(text: string) {
+  quoteQuestion.nativeTranslateScopeTarget.value = getLastOverlayScopeTarget()
   quoteQuestion.nativeTranslateText.value = text
   quoteQuestion.hideBar()
 }
@@ -3024,11 +3120,31 @@ setOpenSessionHandler((sessionId) => {
   switchTab('chat')
   handleSessionSelect(sessionId)
 })
-const { pickerOpen: sessionPickerOpen } = usePendingTarget()
+const { pickerOpen: sessionPickerOpen, pickerScopeTarget } = usePendingTarget()
 // `deliver` (a payload is waiting) vs `choose` (naming a destination for a
 // draft still being composed). The picker uses it to drop the "add and open"
 // arrow, which has no meaning when nothing is being delivered.
 const pickerIntent = usePickerIntent()
+
+// Root-level transient overlays are outside any TabPanel's provide scope, so
+// real tab switches dismiss them explicitly (called from `switchTab`, for both
+// the narrow `activeTab` branch and the wide `leftTab` branch). Keep this out
+// of a `currentPanelTab` watcher: layout transitions (narrow↔wide) change that
+// computed without the user leaving the surface they were on. Root prompts that
+// intentionally span tabs (project dialog, upgrade prompt, meeting stage) are
+// deliberately not in this list. QuoteQuestionBar is also left alone: it is
+// pinned while composing a comment and closes itself on outside pointerdown.
+function closeTranslateSheet() {
+  quoteQuestion.nativeTranslateText.value = ''
+  quoteQuestion.nativeTranslateScopeTarget.value = null
+}
+function dismissRootTransientOverlays() {
+  cancelTarget()
+  quoteQuestion.nativeTranslateText.value = ''
+  quoteQuestion.nativeTranslateScopeTarget.value = null
+  closeInertPathPicker()
+  closeCommitDetailPopover()
+}
 const sessionDrawerRef = ref<InstanceType<typeof SessionDrawer> | null>(null)
 const sessionSidebarRef = ref<InstanceType<typeof SessionSidebar> | null>(null)
 const chatPanelContentRef = ref<InstanceType<typeof ChatPanelContent> | null>(null)
@@ -3107,6 +3223,12 @@ async function handleSessionCreate(agentId: string) {
   }
   sessionSidebar.addSessionLocally(session)
   sessionIdentity.sessionDrawer.close()
+}
+
+/** 抽屉里选「新建流程」：打开工作流页签，并让它直接弹出模板选择。 */
+function handleWorkflowCreate() {
+  showDockTab('workflow')
+  requestNewWorkflow()
 }
 
 // handleGroupCreate creates a group with the chosen host and members in one
@@ -3206,6 +3328,7 @@ async function handleRenameSession() {
   const newTitle = await searchConfirmDialog.prompt(
     gt('chat.sessionRename.prompt'),
     {
+      scopeTarget: rightPaneEl.value,
       title: gt('chat.sessionRename.title'),
       value: current,
       placeholder: gt('chat.sessionRename.placeholder'),
@@ -3228,7 +3351,7 @@ async function handleResumeFromSearch(session: SessionSearchResult) {
   const title = session.session_title || gt('sessionSearch.untitledSession')
   const confirmed = await searchConfirmDialog.confirm(
     gt('sessionSearch.resumeConfirm', { title }),
-    { title: gt('sessionSearch.resume'), confirmText: gt('common.confirm') }
+    { scopeTarget: rightPaneEl.value, title: gt('sessionSearch.resume'), confirmText: gt('common.confirm') }
   )
   if (!confirmed) return
   try {
@@ -3259,6 +3382,7 @@ async function handleDestroyFromSearch(session: SessionSearchResult) {
   const confirmed = await searchConfirmDialog.confirm(
     gt('sessionSearch.destroyConfirm', { title }),
     {
+      scopeTarget: rightPaneEl.value,
       title: gt('sessionSearch.destroy'),
       confirmText: gt('common.confirm'),
     }
@@ -3389,6 +3513,7 @@ function registerAppEventListeners() {
   window.addEventListener('open-directory-from-context', handleOpenDirectoryFromEvent)
   window.addEventListener('close-file-overlay', handleOverlayClose)
   window.addEventListener('open-port-forward-settings', handleOpenPortForwardSettings)
+  window.addEventListener('clawbench-open-terminal-serial', handleOpenTerminalSerial)
   window.addEventListener('navigate-to-commit', handleNavigateToCommit)
   window.addEventListener('attach-to-chat', playQuoteEmitAnimation)
   window.addEventListener('clawbench-open-session', handleOpenSession)
@@ -3445,6 +3570,23 @@ function registerAppEventListeners() {
     syncToNative().catch(() => {})
   })
 
+  // 安卓：从原生浏览器页面回来，直接落回聊天界面。
+  //
+  // 那边点「回到 ClawBench」/ 系统返回键回来时，用户想看的是对话——不该还停在
+  // 某个左栏页签上。只有「从浏览器页面回来」这一次（light）才这么做，从别的
+  // App 切回来不动（那是用户离开时的位置）。
+  onAppResume(({ light }) => {
+    if (!light) return
+    if (!isExternalDockSurface('browser')) return
+    if (isWideScreen.value) {
+      // 宽屏：聊天本来就一直在右边，收起左栏把整屏还给对话。
+      setLeftCollapsed(true)
+      setActivePane(PANE_RIGHT)
+      return
+    }
+    switchTab('chat')
+  })
+
   // Tell the desktop shell the notification-click listeners above are live.
   // Until this fires, a clicked notification is deferred by the main process
   // rather than sent into a page that has no listener yet — the page's
@@ -3470,6 +3612,7 @@ function unregisterAppEventListeners() {
   window.removeEventListener('open-directory-from-context', handleOpenDirectoryFromEvent)
   window.removeEventListener('close-file-overlay', handleOverlayClose)
   window.removeEventListener('open-port-forward-settings', handleOpenPortForwardSettings)
+  window.removeEventListener('clawbench-open-terminal-serial', handleOpenTerminalSerial)
   window.removeEventListener('navigate-to-commit', handleNavigateToCommit)
   window.removeEventListener('attach-to-chat', playQuoteEmitAnimation)
   window.removeEventListener('clawbench-open-session', handleOpenSession)
@@ -3514,8 +3657,19 @@ async function initializeApp() {
 
   // 2. Infrastructure — global events, rendering, config
   initGlobalEvents()
+  // 安卓：内置浏览器页签不再出现（externalSurface），所以 AI 的浏览器命令要由
+  // 主界面这条通道接住——认领这台设备、监听命令、被请开页签时打开原生页面。
+  if (isExternalDockSurface('browser')) {
+    stopAndroidBrowserChannel = installAndroidBrowserChannel(onEvent, openAndroidBrowserPage)
+  }
+  // AI 的 scan_lan_devices(where=client) 会推一条 lan_scan_command 过来：这台设备
+  // 扫自己所在网段，再用 /api/proxy/lan-scan-result 交回。只有能扫的宿主才接。
+  stopLanScanListener = installLanScanListener(onEvent)
   loadTasks()
-  loadConfig()
+  // Awaited: the welcome panel's show() below reads the server-side dismissal
+  // (`welcome_dismissed`) out of this snapshot — deciding before it lands would
+  // pop the panel again on a device whose sibling client already closed it.
+  await loadConfig()
   // Preload custom fonts (Settings → Appearance → 自定义字体目录) so terminals,
   // the file viewer and mermaid pick up a stored custom selection on cold start.
   import('@/utils/customFonts').then(m => m.loadCustomFonts()).catch(() => {})
@@ -4022,6 +4176,16 @@ const {
 /** Uninstaller for the plugin-declared window listeners (see onMounted). */
 let uninstallPluginDeeplinks: (() => void) | null = null
 
+/**
+ * 安卓浏览器命令通道的卸载句柄（见 initializeApp 里的
+ * `installAndroidBrowserChannel`）。主界面卸载时要摘掉，否则命令回调留在
+ * 已经拆掉的那棵树上。
+ */
+let stopAndroidBrowserChannel: (() => void) | null = null
+
+/** 局域网代扫命令的卸载句柄（见 initializeApp 的 installLanScanListener）。 */
+let stopLanScanListener: (() => void) | null = null
+
 const dockPanelHost: DockPanelHostContext = {
   get projectPath() { return store.state.projectRoot },
   get isWideScreen() { return isWideScreen.value },
@@ -4042,6 +4206,8 @@ const dockPanelExtras: DockPanelHostExtrasContext = {
     clearCwd: () => { terminalRequestedCwd.value = null },
     get pendingCommand() { return terminalPendingCommand.value },
     clearCommand: () => { terminalPendingCommand.value = null },
+    get pendingSerial() { return terminalPendingSerial.value },
+    clearSerial: () => { terminalPendingSerial.value = null },
     get platformUnsupported() { return isPlatformUnsupported.value },
   },
   task: {
@@ -4170,8 +4336,13 @@ const visibleDockTabs = computed(() =>
 // Left-dock tabs rendered through the generic DockPanelHost. Browse and view
 // keep their explicit panels because they are core and need the file manager's
 // large prop surface; every other plugin supplies its panel in dock.ts.
+//
+// A plugin that declares `externalSurface()` (安卓的浏览器：入口指向原生页面)
+// 不在这里挂面板——挂上就把「网页盖在页签上」那套内置浏览器又露出来了。
 const genericDockTabs = computed(() =>
-  DOCK_TABS.map((tab) => tab.id).filter((id) => id !== 'browse' && id !== 'view'),
+  DOCK_TABS.map((tab) => tab.id).filter(
+    (id) => id !== 'browse' && id !== 'view' && !isExternalDockSurface(id),
+  ),
 )
 
 // Responsive dock overflow — ResizeObserver drives inline promotion
@@ -4394,6 +4565,9 @@ function activateDockTab(tab: string) {
   // A plugin may contribute work beyond switching. Runs first: the panel reads
   // that request on activation.
   runDockOnClick(tab, dockPanelHost, dockPanelExtras)
+  // 安卓的浏览器入口指向原生页面（externalSurface）：点它就只是打开那一页，
+  // 不切到内置浏览器页签——那一个在安卓上永远不该再出现。
+  if (isExternalDockSurface(tab)) return
   switchTab(tab)
 }
 
@@ -4870,8 +5044,8 @@ function handleOverflowOutsideClick(e: MouseEvent) {
     wideOverflowMenuOpen.value = false
   }
   // Close any open table block copy menus (dropdowns injected into markdown)
-  if (!target?.closest('.table-block-copy-menu') && !target?.closest('.table-block-copy-btn')) {
-    closeAllTableBlockMenus()
+  if (!target?.closest('.block-copy-menu') && !target?.closest('.table-block-copy-btn') && !target?.closest('.code-block-copy-btn')) {
+    closeAllBlockCopyMenus()
   }
 }
 
@@ -4880,6 +5054,20 @@ function handleOverflowOutsideClick(e: MouseEvent) {
 
 function handleOpenTerminal(cwd?: string | null) {
     terminalRequestedCwd.value = cwd || null
+    switchTab('terminal')
+}
+
+/**
+ * The port-mapping panel asked to open a serial mapping as a terminal tab
+ * ("开终端" on a serial row). The terminal panel is lazily mounted (and may
+ * not exist at all when the tab is hidden), so the hand-off goes through the
+ * dock plugin extras like requestedCwd / pendingCommand do.
+ */
+function handleOpenTerminalSerial(event: Event) {
+    const detail = (event as CustomEvent<{ localPort?: number; name?: string }>).detail
+    if (!detail?.localPort) return
+    if (!visibleDockTabs.value.includes('terminal')) return
+    terminalPendingSerial.value = { localPort: detail.localPort, name: detail.name || '' }
     switchTab('terminal')
 }
 
@@ -5195,9 +5383,12 @@ function playQuoteEmitAnimation(e?: Event) {
 // The forge badge is scoped to the project's bound repository, so it must be
 // re-derived when the project changes — otherwise the previous project's count
 // would linger over a panel showing a different repository.
-watch(() => store.state.projectRoot, () => {
+watch(() => store.state.projectRoot, (root) => {
     void refreshForgeUnread()
     void refreshForgePlatform()
+    // Branch-name chips are decided while rendering, and rendering is sync —
+    // the branch list has to be in hand before the first message paints.
+    if (root) void warmBranchCache(root)
 })
 
 onMounted(async () => {
@@ -5623,6 +5814,8 @@ function handleCtrlG(e: KeyboardEvent) {
      // stopImmediatePropagation, so a same-node listener still runs). Ordering
      // is asserted by inertPathClickWiring.test.ts.
      stopInertPathClick = installInertPathClick()
+     // Branch-name chips: opens 项目历史 on that branch (read-only view).
+     stopBranchChipClick = installBranchChipClick((branch) => openBranchInHistory(branch, switchTab))
      // External links are rendered as spans (see markedConfig.link), so a tap
      // has to be handled here. Independent of the two layers above — it keys on
      // a class, not on preventDefault — but registered after them so a drag
@@ -5644,6 +5837,7 @@ function handleCtrlG(e: KeyboardEvent) {
 let stopLocalLinkGuard: (() => void) | null = null
 let stopDragClickGuard: (() => void) | null = null
 let stopInertPathClick: (() => void) | null = null
+let stopBranchChipClick: (() => void) | null = null
 let stopExternalLinkClick: (() => void) | null = null
 
 onUnmounted(() => {
@@ -5653,6 +5847,8 @@ onUnmounted(() => {
     stopDragClickGuard = null
     stopInertPathClick?.()
     stopInertPathClick = null
+    stopBranchChipClick?.()
+    stopBranchChipClick = null
     stopExternalLinkClick?.()
     stopExternalLinkClick = null
     activeLineScrollCancel?.()
@@ -5660,9 +5856,12 @@ onUnmounted(() => {
     stopWideDockResize()
     removeTaskHandler()
     removeBrowserOpenTabHandler()
+    stopAndroidBrowserChannel?.()
+    stopAndroidBrowserChannel = null
+    stopLanScanListener?.()
+    stopLanScanListener = null
     removeDataChangedHandler()
-    removeMcpConfirmHandler()
-    removeSecretRequestHandler()
+    removeCardUpdateHandler()
     removeCompletionHandler()
     completionPopover.reset()
     disposeAndroidBackPress()
@@ -5716,12 +5915,11 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-/* The empty state's own header row. It carries the row geometry itself: the
-   wide-screen chrome rule in components.css is scoped to `.col-left--chrome`,
-   which only exists on wide screens — narrow screens render the same panel
-   without it, and a header that leaned on that rule sat flush against the panel
-   edge with no surface or divider. The horizontal inset comes from the shared
-   `--panel-header-pad-x` token rule. */
+/* The empty state's own header row carries the same geometry as the shared
+   panel-header rule in components.css (height, surface, divider; the horizontal
+   inset comes from the shared `--panel-header-pad-x` token rule). It keeps its
+   own copy so the empty state's title cannot float with no baseline and no
+   bottom border if that shared list ever changes. */
 .view-empty-header {
   display: flex;
   align-items: center;
@@ -5927,32 +6125,27 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* Fallback window controls: a panel whose current state has no header (empty
-   file viewer, non-repo history, no mail account) still needs the three
-   buttons. Sits at the panel's top-right in the same 36px band a header would
-   occupy; components.css hides it as soon as the ACTIVE panel renders its own
-   cluster. */
-/* The shared head cell sits ON the panel's own header row (no second row).
-   It is an overlay so it survives drill-down pages, which replace the header
-   content but keep the same row. Pointer events pass through the empty middle;
-   only the controls take clicks (PanelWindowControls sets its own
-   `pointer-events: auto`). */
-.panel-head {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 5;
-    height: var(--header-height);
-    pointer-events: none;
-    user-select: none;
-}
-
 /* Wide-screen split panes — positioned ancestors for the absolute TabPanels */
 .col-left,
 .col-right {
     position: relative;
     height: 100%;
+}
+/* Overlays scoped to the right pane are mounted inside it; isolate their
+   stacking context so they cannot paint over the app header/split divider. */
+.col-right {
+    isolation: isolate;
+}
+/* 左栏是「页签栏（宽屏）+ 面板内容」两行：页签栏 flex:none，下面这一块吃掉剩下
+   的高度并当 TabPanel 的定位祖先。窄屏没有页签栏，这一块照旧占满整栏。 */
+.col-left {
+    display: flex;
+    flex-direction: column;
+}
+.col-left-body {
+    position: relative;
+    flex: 1;
+    min-height: 0;
 }
 .col-right {
     display: flex;

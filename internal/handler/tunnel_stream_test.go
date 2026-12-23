@@ -16,7 +16,7 @@ import (
 
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/tunnel"
 
 	"github.com/stretchr/testify/assert"
@@ -40,8 +40,8 @@ func setupTunnelTest(t *testing.T) (string, func()) {
 	env, teardown := setupTestEnv(t)
 	_ = env
 
-	origProxy := service.ProxyService
-	service.ProxyService = service.NewProxyRegistry(0) // default allowed_ports = 1024-65535
+	origProxy := portregistry.ProxyService
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0) // default allowed_ports = 1024-65535
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/tunnel/stream", middleware.Auth(TunnelStream))
@@ -54,8 +54,8 @@ func setupTunnelTest(t *testing.T) (string, func()) {
 
 	cleanup := func() {
 		server.Close()
-		service.ProxyService.Stop()
-		service.ProxyService = origProxy
+		portregistry.ProxyService.Stop()
+		portregistry.ProxyService = origProxy
 		teardown()
 	}
 	return server.URL, cleanup
@@ -182,9 +182,9 @@ func TestTunnelStream_NilProxyServiceIsUnavailable(t *testing.T) {
 	url, cleanup := setupTunnelTest(t)
 	defer cleanup()
 
-	orig := service.ProxyService
-	service.ProxyService = nil
-	defer func() { service.ProxyService = orig }()
+	orig := portregistry.ProxyService
+	portregistry.ProxyService = nil
+	defer func() { portregistry.ProxyService = orig }()
 
 	req, err := http.NewRequest(http.MethodPost, streamURL(url, "127.0.0.1", 8080), bytes.NewReader(nil))
 	require.NoError(t, err)
@@ -196,18 +196,30 @@ func TestTunnelStream_NilProxyServiceIsUnavailable(t *testing.T) {
 		"without a registry there is no whitelist, so the stream must be refused")
 }
 
-func TestTunnelStream_DisallowedPortIsForbidden(t *testing.T) {
+// TestTunnelStream_TargetPortOutsideAllowedRangeIsDialed pins the narrowed
+// whitelist: allowed_ports bounds only server listen ports (reverse mappings),
+// so a forward target port outside the range is still dialed.
+func TestTunnelStream_TargetPortOutsideAllowedRangeIsDialed(t *testing.T) {
 	url, cleanup := setupTunnelTest(t)
 	defer cleanup()
 
-	service.ProxyService.SetAllowedPorts("3000-4000")
+	portregistry.ProxyService.SetAllowedPorts("3000-4000")
+	echoPort := startTunnelEchoServer(t)
+	require.False(t, portregistry.ProxyService.IsPortAllowed(echoPort),
+		"test needs an echo port outside the configured allowed range")
 
-	req, err := http.NewRequest(http.MethodPost, streamURL(url, "127.0.0.1", 9999), bytes.NewReader(nil))
-	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
+	pw, resp := openTunnelStream(t, http.DefaultClient, streamURL(url, "127.0.0.1", echoPort))
 	defer resp.Body.Close()
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	msg := []byte("outside allowed_ports")
+	_, err := pw.Write(msg)
+	require.NoError(t, err)
+	buf := make([]byte, len(msg))
+	_, err = io.ReadFull(resp.Body, buf)
+	require.NoError(t, err)
+	assert.Equal(t, msg, buf)
+	_ = pw.Close()
 }
 
 func TestTunnelStream_InvalidPortIsBadRequest(t *testing.T) {
@@ -401,40 +413,56 @@ func TestTunnelStream_MultipleConcurrentStreams(t *testing.T) {
 //
 // If someone later adds a host allowlist, the second case fails; if someone
 // removes the port check, the first does. Neither change can pass silently.
-func TestTunnelStream_HostIsUnconstrainedButPortIsTheBoundary(t *testing.T) {
+// TestTunnelStream_HostAndPortAreUnconstrained: neither the host nor the
+// target port is checked here (allowed_ports only bounds server listen ports).
+// A non-loopback local interface address with a freshly closed port is used:
+// the server must still attempt the dial and fail it as 502, not refuse it
+// as 403.
+func TestTunnelStream_HostAndPortAreUnconstrained(t *testing.T) {
 	url, cleanup := setupTunnelTest(t)
 	defer cleanup()
 
-	// The canonical cloud metadata address. It is deliberately used as a
-	// non-loopback host to prove the host is not constrained.
-	const metadataHost = "169.254.169.254"
+	// Use a real non-loopback local interface address with a port we just
+	// closed, so the dial fails fast and deterministically everywhere. A
+	// public metadata address (169.254.169.254:80) is a bad probe: on cloud
+	// runners it is actually live and answers 200, which made this test
+	// environment-dependent.
+	host := nonLoopbackIPv4(t)
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	require.NoError(t, err)
+	closedPort := ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
 
-	t.Run("disallowed port is refused before dialing", func(t *testing.T) {
-		// Port 80 is outside the default 1024-65535 whitelist. The 403 must come
-		// from the port guard, so the server never dials the metadata host.
-		req, err := http.NewRequest(http.MethodPost, streamURL(url, metadataHost, 80), bytes.NewReader(nil))
-		require.NoError(t, err)
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusForbidden, resp.StatusCode,
-			"a disallowed port must be refused regardless of the host")
-	})
+	client := &http.Client{Timeout: tunnelDialTimeout + 5*time.Second}
+	req, err := http.NewRequest(http.MethodPost, streamURL(url, host, closedPort), bytes.NewReader(nil))
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode,
+		"a non-loopback host must reach the dial (502), not be refused as 403")
+}
 
-	t.Run("allowed port on a non-loopback host is dialed", func(t *testing.T) {
-		// Port 8080 is inside the whitelist. The host is not: the server must
-		// still attempt the dial and fail it as 502, which is the positive proof
-		// that no host allowlist exists. The dial is bounded by
-		// tunnelDialTimeout, so the client waits a little past it.
-		client := &http.Client{Timeout: tunnelDialTimeout + 5*time.Second}
-		req, err := http.NewRequest(http.MethodPost, streamURL(url, metadataHost, 8080), bytes.NewReader(nil))
-		require.NoError(t, err)
-		resp, err := client.Do(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusBadGateway, resp.StatusCode,
-			"an allowed port on a non-loopback host must reach the dial (502), proving the host is unconstrained")
-	})
+// nonLoopbackIPv4 returns an IPv4 address assigned to a local interface that
+// is neither loopback nor link-local, so a host allowlist limited to loopback
+// would reject it.
+func nonLoopbackIPv4(t *testing.T) string {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	require.NoError(t, err)
+	for _, a := range addrs {
+		ipnet, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip := ipnet.IP.To4()
+		if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+			continue
+		}
+		return ip.String()
+	}
+	t.Skip("no non-loopback IPv4 interface available")
+	return ""
 }
 
 // TestTunnelStream_RequestIsDuplexAndResponseHasNoContentLength pins the wire
@@ -792,7 +820,7 @@ func TestTunnelStream_RegisteredPortWorks(t *testing.T) {
 	defer cleanup()
 
 	echoPort := startTunnelEchoServer(t)
-	_, err := service.ProxyService.RegisterPort(echoPort, "", "echo", "http", "")
+	_, err := portregistry.ProxyService.RegisterPort(echoPort, "", "echo", "http", "")
 	require.NoError(t, err)
 
 	pw, resp := openTunnelStream(t, http.DefaultClient, streamURL(url, "127.0.0.1", echoPort))

@@ -114,7 +114,7 @@ func TestUpdateUserProfilePatchErrorSaysUnchanged(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	gw := NewGateway(srv.URL, dir)
+	gw := NewGateway(srv.URL, dir, "", "")
 	session := connectProfileTools(t, gw)
 
 	msg := callErr(t, session, "update_user_profile", map[string]any{"nickname": "阿泽"})

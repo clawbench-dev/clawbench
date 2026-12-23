@@ -104,7 +104,7 @@ const contentType = computed(() => webhookContentType(props.format))
 
 const isGet = computed(() => props.method.toUpperCase() === 'GET')
 const urlHasPlaceholder = computed(() =>
-  /\{\{\s*(title|body|project_name|project_path)\s*\}\}/.test(props.url),
+  /\{\{\s*(title|body|sms_summary|project_name|project_path)\s*\}\}/.test(props.url),
 )
 
 // Kept out of the template: a literal "{{title}}" inside an interpolation
@@ -112,6 +112,7 @@ const urlHasPlaceholder = computed(() =>
 const placeholderDocs = computed(() => [
   { name: '{{title}}', desc: t('settings.items.webhookPhTitle') },
   { name: '{{body}}', desc: t('settings.items.webhookPhBody') },
+  { name: '{{sms_summary}}', desc: t('settings.items.webhookPhSmsSummary') },
   { name: '{{project_name}}', desc: t('settings.items.webhookPhProjectName') },
   { name: '{{project_path}}', desc: t('settings.items.webhookPhProjectPath') },
 ])
@@ -119,6 +120,7 @@ const placeholderDocs = computed(() => [
 const sampleValues = computed<WebhookTemplateValues>(() => ({
   title: t('settings.items.webhookPreviewTitle'),
   body: t('settings.items.webhookPreviewBody'),
+  sms_summary: t('settings.items.webhookPreviewSmsSummary'),
   project_name: t('settings.items.webhookPreviewProjectName'),
   project_path: t('settings.items.webhookPreviewProjectPath'),
 }))

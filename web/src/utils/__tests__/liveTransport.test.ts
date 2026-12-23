@@ -111,7 +111,7 @@ describe('actualTransportFromStats', () => {
         { id: 't1', type: 'transport', selectedCandidatePairId: 'p1' },
         { id: 'p1', type: 'candidate-pair', state: 'succeeded', localCandidateId: 'c1' },
         { id: 'p2', type: 'candidate-pair', state: 'succeeded', localCandidateId: 'c2' },
-        { id: 'c1', type: 'local-candidate', protocol: 'tcp', candidateType: 'relay' },
+        { id: 'c1', type: 'local-candidate', protocol: 'udp', relayProtocol: 'tcp', candidateType: 'relay' },
         { id: 'c2', type: 'local-candidate', protocol: 'udp', candidateType: 'host' },
       ]),
     )
@@ -123,11 +123,61 @@ describe('actualTransportFromStats', () => {
       stats([
         { id: 'p1', type: 'candidate-pair', state: 'succeeded', localCandidateId: 'c1' },
         { id: 'p2', type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'c2' },
-        { id: 'c1', type: 'local-candidate', protocol: 'tcp', candidateType: 'relay' },
+        { id: 'c1', type: 'local-candidate', protocol: 'udp', relayProtocol: 'tcp', candidateType: 'relay' },
         { id: 'c2', type: 'local-candidate', protocol: 'udp', candidateType: 'host' },
       ]),
     )
     expect(out).toEqual({ protocol: 'udp', relayed: false })
+  })
+
+  it('reads relayProtocol on a relay candidate, not protocol', () => {
+    // A TURN-relayed candidate reports protocol: 'udp' for the server's own hop
+    // to the peer, even when the browser reached the relay over TCP. Reading
+    // `protocol` labelled every TCP-relayed connection "UDP 中转" and, since it
+    // disagreed with a TCP preference, permanently "已降级".
+    const out = actualTransportFromStats(
+      stats([
+        { id: 'p1', type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'c1' },
+        {
+          id: 'c1',
+          type: 'local-candidate',
+          protocol: 'udp',
+          relayProtocol: 'tcp',
+          candidateType: 'relay',
+        },
+      ]),
+    )
+    expect(out).toEqual({ protocol: 'tcp', relayed: true })
+  })
+
+  it('reports a relay candidate with a UDP relay hop as udp relayed', () => {
+    const out = actualTransportFromStats(
+      stats([
+        { id: 'p1', type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'c1' },
+        {
+          id: 'c1',
+          type: 'local-candidate',
+          protocol: 'udp',
+          relayProtocol: 'udp',
+          candidateType: 'relay',
+        },
+      ]),
+    )
+    expect(out).toEqual({ protocol: 'udp', relayed: true })
+  })
+
+  it('reports unknown when a relay candidate carries no relayProtocol', () => {
+    // Safari / WebKit does not report relayProtocol ("FIXME: Support
+    // relayProtocol"). Falling back to `protocol` there would answer 'udp' for
+    // every relay candidate — the very wrong answer this function avoids. The
+    // callers substitute the attempt label for 'unknown'.
+    const out = actualTransportFromStats(
+      stats([
+        { id: 'p1', type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'c1' },
+        { id: 'c1', type: 'local-candidate', protocol: 'udp', candidateType: 'relay' },
+      ]),
+    )
+    expect(out).toEqual({ protocol: 'unknown', relayed: true })
   })
 
   it('reports unknown when there is no candidate pair yet', () => {

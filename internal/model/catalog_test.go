@@ -630,13 +630,14 @@ func TestCatalogOutputLimitForModel(t *testing.T) {
 
 	// The same model id can appear under several providers (a BYOK endpoint has
 	// no catalog entry of its own). The lookup is by id alone and takes the
-	// largest limit: callers use it as a ceiling, and over-asking is the error
-	// that breaks a request.
+	// SMALLEST limit: the value is a ceiling for a request, and asking for more
+	// than an endpoint serves is a hard 400 — the same reason the context window
+	// takes the minimum.
 	ReplaceCatalog(&Catalog{Providers: map[string]CatalogProvider{
 		"p1": {ID: "p1", Models: []CatalogModel{{ID: "shared", Output: 8000}}},
 		"p2": {ID: "p2", Models: []CatalogModel{{ID: "shared", Output: 32000}}},
 	}})
-	if got := CatalogOutputLimitForModel("shared"); got != 32000 {
-		t.Fatalf("shared = %d, want the largest published limit 32000", got)
+	if got := CatalogOutputLimitForModel("shared"); got != 8000 {
+		t.Fatalf("shared = %d, want the smallest published limit 8000", got)
 	}
 }

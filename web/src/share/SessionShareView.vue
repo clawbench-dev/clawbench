@@ -119,8 +119,7 @@
                 :index="i"
                 :expanded-tools="expandedTools"
                 :block-tasks="blockTasks"
-                :block-ask-questions="blockAskQuestions"
-                :agents="[]"
+                      :agents="[]"
                 :static-block-cache="staticBlockCache"
                 :active="false"
                 :is-last-message="i === messages.length - 1"
@@ -213,6 +212,7 @@
       :toolDone="toolDetailOverlay.done"
       :toolDuration="toolDetailOverlay.duration"
       :displayNameOverride="toolDetailOverlay.displayNameOverride"
+      :toolStale="toolDetailOverlay.stale"
       @close="closeOverlay"
       @file-open="() => {}"
       @click="handleOverlayRetryClick"
@@ -712,7 +712,7 @@ const chatRender = useChatRender({
   mentionScope,
   resolveMentionTarget,
 })
-const { expandedTools, blockTasks, blockAskQuestions, staticBlockCache, toggleToolDetail } = chatRender
+const { expandedTools, blockTasks, staticBlockCache, toggleToolDetail } = chatRender
 
 // ── Provides mirrored from TaskExecDetail (the other standalone chat host) ──
 // getAgentBackend/getAgentName are synthesized from the snapshot instead of

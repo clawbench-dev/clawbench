@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
 	script_timeout INTEGER NOT NULL DEFAULT 0,
 	session_id TEXT,
 	target_session_id TEXT NOT NULL DEFAULT '',
+	target_kind TEXT NOT NULL DEFAULT 'prompt',
+	workflow_id TEXT NOT NULL DEFAULT '',
 	trigger_mode TEXT NOT NULL DEFAULT 'cron',
 	event_types TEXT NOT NULL DEFAULT '',
 	mail_account_id INTEGER NOT NULL DEFAULT 0,
@@ -1898,7 +1900,7 @@ func TestAddRemoveRunningExecution(t *testing.T) {
 func eventTask(name string) *model.ScheduledTask {
 	return &model.ScheduledTask{
 		ProjectPath: "/proj", Name: name, CronExpr: "", AgentID: "agent1",
-		Prompt: "analyze", TriggerMode: "event", EventTypes: "closed,merged",
+		Prompt: "analyze", TriggerMode: "event", EventTypes: "issue.closed,pr.closed,pr.merged",
 		RepeatMode: "unlimited",
 	}
 }
@@ -1918,7 +1920,7 @@ func TestAddTask_EventTaskNeedsNoCron(t *testing.T) {
 	got, err := service.GetTaskByID(task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "event", got.TriggerMode)
-	assert.Equal(t, "closed,merged", got.EventTypes)
+	assert.Equal(t, "issue.closed,pr.closed,pr.merged", got.EventTypes)
 	assert.True(t, got.IsEventTriggered())
 }
 
@@ -1936,7 +1938,7 @@ func TestAddTask_EventTaskRejectsUnknownEventType(t *testing.T) {
 	s := service.NewScheduler()
 
 	task := eventTask("bad")
-	task.EventTypes = "closed,bogus"
+	task.EventTypes = "issue.closed,bogus"
 	assert.Error(t, s.AddTask(task), "an unknown event type must be rejected")
 }
 
@@ -1976,13 +1978,13 @@ func TestUpdateTask_EventTaskNeedsNoCron(t *testing.T) {
 	task := eventTask("event-task")
 	require.NoError(t, s.AddTask(task))
 
-	task.EventTypes = "opened"
+	task.EventTypes = "issue.opened,pr.opened"
 	task.Prompt = "updated"
 	require.NoError(t, s.UpdateTask(task), "updating an event task must not parse cron")
 
 	got, err := service.GetTaskByID(task.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "opened", got.EventTypes)
+	assert.Equal(t, "issue.opened,pr.opened", got.EventTypes)
 	assert.Equal(t, "updated", got.Prompt)
 }
 
@@ -2000,7 +2002,7 @@ func TestUpdateTask_SwitchingCronToEventDropsCronEntry(t *testing.T) {
 
 	task.TriggerMode = "event"
 	task.CronExpr = ""
-	task.EventTypes = "closed"
+	task.EventTypes = "issue.closed,pr.closed"
 	require.NoError(t, s.UpdateTask(task))
 
 	got, err := service.GetTaskByID(task.ID)

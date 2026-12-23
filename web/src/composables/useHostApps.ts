@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { apiDelete, apiGet, apiPatch, apiPost, apiPostForm } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
-import { invalidateCardSpecs } from '@/utils/cardSpecs'
+import { invalidateRenderers } from '@/utils/renderers'
 
 const TAG = 'HostApps'
 
@@ -75,6 +75,8 @@ export interface HostApp {
    * installing the app adds; the actual agents live in the agents table.
    */
   agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string; welcome?: string }>
+  /** Workflows the app ships: read-only, appear in the workflow list after install. */
+  workflows?: Array<{ id: string; workflowId: string; name: string; description?: string }>
   /** Union of the tool grants the app's agents request (fs.read / fs.write / exec). */
   agentTools?: string[]
 }
@@ -162,9 +164,9 @@ export function loadHostApps(): Promise<void> {
       broken.value = all.filter((a): a is BrokenHostApp => !!a.broken)
       lastError.value = null
       loaded.value = true
-      // Card declarations live in the same manifests; a newly installed or
-      // removed card app must be visible without a page reload.
-      invalidateCardSpecs()
+      // Renderer declarations live in the same manifests; a newly installed or
+      // removed app must be visible without a page reload.
+      invalidateRenderers()
     } catch (err) {
       lastError.value = err instanceof Error ? err.message : String(err)
       appLog.w(TAG, `load failed: ${lastError.value}`)
@@ -388,11 +390,34 @@ export interface HostAppCard {
   /**
    * 详情页预览用的样例数据。没有它，靠 readPath 取数的卡片在预览里只能
    * 显示自己的失败态；有它就能直接渲染成聊天里的样子。
+   *
+   * `attributes` 是 JSON 值（不是字符串）：它就是模型会写的那份 `data`，
+   * 所以 `{"id": 1}` 里的 1 是数字。
    */
   demo?: {
-    attributes?: Record<string, string>
+    attributes?: Record<string, unknown>
     data?: unknown
   }
+  /**
+   * 模型该写的那段 `cb-card` 围栏块示例，由 Go 侧 cardkit.FormatExample 生成
+   * （清单里没有这个字段）。详情页直接显示它。
+   */
+  example?: string
+  /** 呈现方式：`inline`（缺省）/ `expand`。详情页只用来显示。 */
+  presentation?: string
+}
+
+/**
+ * 应用详情里的一条工具渲染，就是清单 `toolRenderers[]` 的那四个字段原文。
+ * 字段与后端 appDetail.ToolRenderers 对齐。
+ */
+export interface HostAppToolRenderer {
+  server: string
+  /** 留空或 `["*"]` 表示这个服务下所有工具。 */
+  tools?: string[]
+  entry?: string
+  /** `expand`（缺省）/ `inline`——这里给的是作者写的那份，不补缺省值。 */
+  presentation?: string
 }
 
 export interface HostAppDetail {
@@ -408,12 +433,16 @@ export interface HostAppDetail {
   hidden?: boolean
   capabilities?: string[]
   mcp?: Array<{ name: string; transport: string }>
-  /** 这个应用自带的智能体；详情页也要展示，不能只在列表里出现。 */
+  /** 这个应用自带的专家；详情页也要展示，不能只在列表里出现。 */
   agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string; welcome?: string }>
-  /** 这些智能体请求的工具权限并集。 */
+  /** Workflows the app ships: read-only, appear in the workflow list after install. */
+  workflows?: Array<{ id: string; workflowId: string; name: string; description?: string }>
+  /** 这些专家请求的工具权限并集。 */
   agentTools?: string[]
   /** 这个应用声明的全部聊天卡片。一个应用可以有多张。 */
   cards?: HostAppCard[]
+  /** 这个应用给自己 MCP 工具声明的渲染（清单 `toolRenderers[]`）。 */
+  toolRenderers?: HostAppToolRenderer[]
   /**
    * 从应用目录 skills/ 里扫到的技能。
    *

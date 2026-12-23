@@ -1,5 +1,5 @@
 <template>
-  <!-- 应用已经没了（删掉、或者目录被手动移走）。和智能体详情页同一条规矩：
+  <!-- 应用已经没了（删掉、或者目录被手动移走）。和专家详情页同一条规矩：
        深层链接和导航栈里可能残留一个已不存在的 id，不能渲染成一张空白页。 -->
   <div v-if="missing" class="acd acd--missing">
     <Boxes :size="32" class="acd__missing-icon" />
@@ -103,7 +103,7 @@
       <p v-if="detail.runtime.lastError" class="acd-reason">{{ detail.runtime.lastError }}</p>
     </SettingsCard>
 
-    <!-- ── 自带的智能体 ── -->
+    <!-- ── 自带的专家 ── -->
     <SettingsCard v-if="detail?.agents?.length" :title="t('appCenter.detail.agents')">
       <template #actions>
         <span class="acd-count">{{ detail.agents.length }}</span>
@@ -130,6 +130,31 @@
           <span class="acd-note">{{ t('appCenter.detail.agentTools') }}</span>
           <span v-for="tool in detail.agentTools" :key="tool" class="acd-chip">{{ tool }}</span>
         </div>
+      </div>
+    </SettingsCard>
+
+    <!-- ── 自带的工作流 ── -->
+    <SettingsCard v-if="detail?.workflows?.length" :title="t('appCenter.detail.workflows')">
+      <template #actions>
+        <span class="acd-count">{{ detail.workflows.length }}</span>
+      </template>
+      <div class="acd-block acd-block--plain">
+        <p class="acd-note">{{ t('appCenter.detail.workflowsHint') }}</p>
+        <button
+          v-for="w in detail.workflows"
+          :key="w.id"
+          type="button"
+          class="acd-agent acd-agent--link"
+          :title="t('appCenter.detail.openWorkflow')"
+          @click="openWorkflow(w.workflowId)"
+        >
+          <Network :size="20" class="acd-agent__avatar acd-agent__avatar--default" />
+          <div class="acd-agent__body">
+            <div class="acd-agent__name">{{ w.name }}</div>
+            <p v-if="w.description" class="acd-agent__desc">{{ w.description }}</p>
+          </div>
+          <ChevronRight :size="14" class="acd-agent__chevron" />
+        </button>
       </div>
     </SettingsCard>
 
@@ -173,17 +198,55 @@
         <p class="acd-note">{{ t('appCenter.detail.cardsHint') }}</p>
         <div v-for="c in detail.cards" :key="c.tag" class="acd-carditem">
           <div class="acd-carditem__head">
-            <code class="acd-carditem__tag">&lt;{{ c.tag }} /&gt;</code>
+            <code class="acd-carditem__tag">{{ c.tag }}</code>
             <span v-if="c.title" class="acd-carditem__title">{{ c.title }}</span>
+            <span class="acd-carditem__presentation">{{ presentationLabel(c.presentation) }}</span>
             <span v-if="c.entry" class="acd-carditem__entry">{{ c.entry }}</span>
             <span class="acd-carditem__demo">{{ t('appCenter.detail.cardDemoBadge') }}</span>
           </div>
+          <!-- 模型要写的那个卡片块。示例由服务端 cardkit 生成（清单里没有这个
+               字段），照抄它就不会写出无效格式——这里手工写一份必然会漂。 -->
+          <pre v-if="c.example" class="acd-carditem__example">{{ c.example }}</pre>
           <CardDemoPreview
             :app="detail.id"
             :card="c"
             :kind="detail.kind"
             :capabilities="detail.capabilities"
           />
+        </div>
+      </div>
+    </SettingsCard>
+
+    <!-- ── 工具渲染 ──
+         这些是应用给自己 MCP 工具声明的正文渲染（清单 toolRenderers[]）。
+         每条一个开关：关掉 = 聊天里那条工具退回平台默认渲染。开关是这台设备
+         上的界面偏好（localConfig.disabledRenderers），不写回清单也不写进
+         config.yaml——所以卸载应用后这些行自然消失，关掉的那条仍在列表里
+         （能再打开）。 -->
+    <SettingsCard v-if="detail?.toolRenderers?.length" :title="t('appCenter.detail.toolRenderers')">
+      <template #actions>
+        <span class="acd-count">{{ detail.toolRenderers.length }}</span>
+      </template>
+      <div class="acd-block acd-block--plain">
+        <p class="acd-note">{{ t('appCenter.detail.toolRenderersHint') }}</p>
+        <div v-for="tr in detail.toolRenderers" :key="rendererRowKey(tr)" class="acd-carditem">
+          <div class="acd-carditem__head">
+            <code class="acd-carditem__tag">{{ tr.server }} / {{ rendererToolsLabel(tr) }}</code>
+            <span class="acd-carditem__presentation">{{ presentationLabel(tr.presentation) }}</span>
+            <span v-if="tr.entry" class="acd-carditem__entry">{{ tr.entry }}</span>
+            <label class="settings-item__switch acd-switch-cell acd-renderer__switch">
+              <input
+                type="checkbox"
+                class="settings-item__switch-input"
+                :checked="rendererEnabled(tr)"
+                :title="t('appCenter.detail.rendererSwitch')"
+                :aria-label="t('appCenter.detail.rendererSwitch')"
+                :data-renderer-switch="rendererRowKey(tr)"
+                @change="toggleRenderer(tr, ($event.target as HTMLInputElement).checked)"
+              />
+              <span class="settings-item__switch-track"></span>
+            </label>
+          </div>
         </div>
       </div>
     </SettingsCard>
@@ -265,12 +328,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Boxes, ChevronRight } from 'lucide-vue-next'
+import { ArrowLeft, Boxes, ChevronRight, Network } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
 import CardDemoPreview from './CardDemoPreview.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
+import { showDockTab } from '@/composables/useWideScreenLayout'
+import { requestOpenWorkflow } from '@/components/workflow/newRequest'
 import {
   deleteHostApp,
   loadHostAppDetail,
@@ -280,7 +345,9 @@ import {
   stopHostApp,
   useHostApps,
   type HostAppDetail,
+  type HostAppToolRenderer,
 } from '@/composables/useHostApps'
+import { isRendererDisabled, setRendererDisabled, toolBinding } from '@/utils/renderers'
 import '@/assets/modal-footer-btn.css'
 
 /**
@@ -377,6 +444,51 @@ const commandText = computed(() => {
   const cmd = detail.value?.command
   return cmd?.length ? cmd.join(' ') : '—'
 })
+
+// ── 工具渲染：呈现方式与开关 ──
+
+/** 呈现方式的说法：卡片缺省 inline，工具缺省 expand（设计「呈现方式」）。 */
+function presentationLabel(value?: string): string {
+  return value === 'expand'
+    ? t('appCenter.detail.presentationExpand')
+    : t('appCenter.detail.presentationInline')
+}
+
+/** 一条声明覆盖的工具：留空或 `["*"]` 就是该服务下所有工具。 */
+function rendererToolsLabel(tr: HostAppToolRenderer): string {
+  const tools = (tr.tools || []).filter((x) => x && x.trim())
+  if (tools.length === 0 || tools.includes('*')) return '*'
+  return tools.join(', ')
+}
+
+/** 这一行在界面与解析侧共用的 key（也用作绑定的来源）。 */
+function rendererRowKey(tr: HostAppToolRenderer): string {
+  return `${tr.server}/${rendererToolsLabel(tr)}`
+}
+
+/**
+ * 这一条声明对应的绑定。
+ *
+ * 解析侧按 `tool:<server>/<tool>` 与 `tool:<server>/*` 索引，所以一条声明的
+ * 开关要落到它覆盖的每一个绑定上——通配声明就是 `tool:<server>/*` 一个，
+ * 点名两条就是那两个。
+ */
+function rendererBindings(tr: HostAppToolRenderer): string[] {
+  const tools = (tr.tools || []).filter((x) => x && x.trim())
+  const list = tools.length === 0 ? ['*'] : tools
+  return list.map((tool) => toolBinding(tr.server, tool))
+}
+
+/** 开关读的是本地偏好：关掉的那条在列表里仍在，只是不参与解析。 */
+function rendererEnabled(tr: HostAppToolRenderer): boolean {
+  return rendererBindings(tr).every((b) => !isRendererDisabled(b))
+}
+
+function toggleRenderer(tr: HostAppToolRenderer, on: boolean): void {
+  // 一关一开都落实到本地配置（localStorage），同时推进 renderersEpoch，
+  // 聊天那边不用刷新页面就重新判定。
+  for (const binding of rendererBindings(tr)) setRendererDisabled(binding, !on)
+}
 
 const envRows = computed(() => {
   const env = detail.value?.env
@@ -489,6 +601,13 @@ async function onDelete(): Promise<void> {
 watch(() => props.appId, () => { void refreshAll() }, { immediate: true })
 
 onMounted(() => { void refreshAll() })
+
+/** 打开应用自带的工作流：切到流程页签并直接进它的画布（只读，可运行）。 */
+function openWorkflow(workflowId: string) {
+  if (!workflowId) return
+  showDockTab('workflow')
+  requestOpenWorkflow(workflowId)
+}
 </script>
 
 <style scoped>
@@ -754,6 +873,20 @@ onMounted(() => { void refreshAll() })
   color: var(--text-primary);
 }
 
+/* 模型要写的那段卡片块示例。多行、保留空白：反引号围栏挤成一行就没法照抄了。 */
+.acd-carditem__example {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs, 11px);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre;
+  overflow-x: auto;
+}
+
 .acd-carditem__title {
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
@@ -763,6 +896,22 @@ onMounted(() => { void refreshAll() })
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs, 11px);
   color: var(--text-muted);
+}
+
+/* 呈现方式（内联 / 胶囊）：和条目名同一行的一个小标签。 */
+.acd-carditem__presentation {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+  color: var(--accent-color);
+  font-size: var(--font-size-2xs, 11px);
+  line-height: var(--line-height-normal);
+  white-space: nowrap;
+}
+
+/* 开关贴在条目最右边：这一行左边是「服务 / 工具」，右边就是能不能关。 */
+.acd-renderer__switch {
+  margin-left: auto;
 }
 
 .acd-agent {

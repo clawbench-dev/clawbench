@@ -62,7 +62,7 @@
 }
 
 /* ─── Copy dropdown trigger (copy icon + chevron) ─── */
-.table-block-copy-dropdown {
+.block-copy-dropdown {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -141,9 +141,9 @@
    both `.table-block-wrapper` and the chat bubble (`.msg-card`) clip overflow —
    an absolutely-positioned menu had its third item (Copy TSV) cut off on short
    tables. Fixed escapes the clip chain; the opening click positions it against
-   the trigger (see positionTableMenu in useCodeBlockHeader.ts). No top/right
+   the trigger (see positionBlockCopyMenu in useCodeBlockHeader.ts). No top/right
    here — the inline style is authoritative. */
-.table-block-copy-menu {
+.block-copy-menu {
     position: fixed;
     z-index: 100;
     min-width: calc(140 * var(--dp));
@@ -155,7 +155,7 @@
     overflow: hidden;
 }
 
-.table-block-copy-menu-item {
+.block-copy-menu-item {
     display: block;
     width: 100%;
     padding: calc(7 * var(--dp)) var(--space-6);
@@ -168,14 +168,14 @@
     white-space: nowrap;
 }
 
-.table-block-copy-menu-item:hover {
+.block-copy-menu-item:hover {
     background: var(--bg-tertiary);
 }
 
 /* The menu item's tint comes from css/copy-button.css (it is listed there with
    the other copy buttons). Its label stays put — the text IS the format
    identity — so only the weight bump belongs here. */
-.table-block-copy-menu-item.is-copied {
+.block-copy-menu-item.is-copied {
     font-weight: var(--font-weight-medium);
 }
 
@@ -397,21 +397,21 @@
     background: rgba(255, 255, 255, 0.1);
 }
 
-.chat-message.user .table-block-copy-menu {
+.chat-message.user .block-copy-menu {
     /* 复制菜单 position:fixed，浮在气泡之上，保留深色实底可读性更好。 */
     background: rgba(0, 0, 0, 0.75);
     border-color: rgba(255, 255, 255, 0.15);
 }
 
-.chat-message.user .table-block-copy-menu-item {
+.chat-message.user .block-copy-menu-item {
     color: rgba(255, 255, 255, 0.9);
 }
 
-.chat-message.user .table-block-copy-menu-item:hover {
+.chat-message.user .block-copy-menu-item:hover {
     background: rgba(255, 255, 255, 0.1);
 }
 
-.chat-message.user .table-block-copy-menu-item.is-copied {
+.chat-message.user .block-copy-menu-item.is-copied {
     color: #ffffff;
 }
 

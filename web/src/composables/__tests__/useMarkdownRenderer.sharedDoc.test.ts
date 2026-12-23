@@ -61,6 +61,7 @@ vi.mock('@/composables/useWorktreeAnnotation.ts', () => ({
   },
 }))
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
+  registerWorktreeCacheClearter: () => {},
   annotateFilePathsIn: (doc: Document) => {
     seenDocs.push(doc)
     return ['/proj/a.ts']

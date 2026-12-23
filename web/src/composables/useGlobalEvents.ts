@@ -14,7 +14,7 @@ import { forgeTargetItemKey } from '@/composables/useForge'
 import type { ForgeTarget } from '@/composables/useForgeNavigation'
 import { getNative } from '@/utils/clawbenchNative'
 import { appLog } from '@/utils/appLog'
-import { localizedToolName } from '@/utils/toolNames'
+
 import { storageGet, storageSet } from '@/utils/safeStorage'
 
 // Event types from server
@@ -45,7 +45,11 @@ export interface ServerEvent {
         // Lets a notification click scroll to that message, not just the
         // session bottom (terminal statuses only; absent when none qualified).
         message_id?: number
-        tool_name?: string
+        // The waiting card (card_pending / card_resolved): its id, the title
+        // the notification shows, and the one-line detail under it.
+        card_id?: string
+        card_title?: string
+        card_detail?: string
         project_path?: string
         // chat_stream events (e.g. user_message) carry a ChatStreamData body:
         // { session_id, event_type, payload }. These are optional and loose —
@@ -140,7 +144,6 @@ type ClientMessage =
     | { type: 'subscribe'; session_id: string }
     | { type: 'unsubscribe'; session_id: string }
     | { type: 'cancel'; session_id: string }
-    | { type: 'permission_respond'; session_id: string; tool_call_id: string; option_id: string; cancelled: boolean }
     // Declares interest in server-pushed system-resource metrics. The server
     // only samples while at least one client declares `metrics_enabled`, and at
     // the fastest interval any of them asked for.
@@ -640,7 +643,7 @@ function connect(opts?: { resumed?: boolean }) {
 
                 // Browser notification: when page is not focused, show browser
                 // notification for terminal events (completed/cancelled/failed/
-                // permission_pending). Replayed events are caught-up history
+                // card_pending). Replayed events are caught-up history
                 // and never notify.
                 showEventBrowserNotification(msg.event!, msg.data, true)
 
@@ -658,7 +661,7 @@ function connect(opts?: { resumed?: boolean }) {
                 // Only update for terminal-state events that are persisted server-side
                 if (msg.id) {
                     const status = (msg.data as Record<string, unknown>)?.status as string | undefined
-                    const isTerminal = (msg.event === 'session_update' && (status === 'completed' || status === 'cancelled' || status === 'permission_pending'))
+                    const isTerminal = (msg.event === 'session_update' && (status === 'completed' || status === 'cancelled' || status === 'card_pending'))
                         || (msg.event === 'task_update' && (status === 'completed' || status === 'failed' || status === 'cancelled'))
                     if (isTerminal) {
                         lastSeenEventId = msg.id
@@ -966,7 +969,7 @@ function handleMeetingEvent(data: ServerEvent['data']): void {
  * session_update:
  *   completed:          title=SessionCompleted, alert=responsePreview || SessionCompleted
  *   cancelled:          title=SessionCancelled, alert=responsePreview || SessionCancelled
- *   permission_pending: title=ActionRequired,  alert=toolName || ActionRequired
+ *   card_pending:       title=ActionRequired,  alert=cardTitle || ActionRequired
  *
  * task_update:
  *   running:            title=TaskStarted,     alert=taskName
@@ -1021,12 +1024,7 @@ function showEventBrowserNotification(event: string, data: ServerEvent['data'], 
 
     if (event === 'session_update') {
         const status = data.status
-        if (status !== 'completed' && status !== 'cancelled' && status !== 'permission_pending') return
-
-        const toolName = data.tool_name || ''
-        // Same localized label as the chat card strip — the notification must
-        // not show a different (raw wire) name for the same tool.
-        const toolLabel = localizedToolName(toolName)
+        if (status !== 'completed' && status !== 'cancelled' && status !== 'card_pending') return
 
         // Default title/alert per status
         if (status === 'completed') {
@@ -1036,9 +1034,9 @@ function showEventBrowserNotification(event: string, data: ServerEvent['data'], 
             title = gt('chat.push.sessionCancelled')
             alert_ = plainPreview(data) || gt('chat.push.sessionCancelled')
         } else {
-            // permission_pending
+            // card_pending — a card is waiting for the user in that session
             title = gt('chat.push.actionRequired')
-            alert_ = toolLabel || gt('chat.push.actionRequired')
+            alert_ = data.card_title || gt('chat.push.actionRequired')
         }
 
         // Click: navigate to the session
@@ -1223,7 +1221,7 @@ export function useGlobalEvents() {
     // reconnecting a connection that the OS will just kill again.
     // In browser mode, keep WS alive on background so that browser
     // notifications can be shown for terminal events (completed/cancelled/
-    // permission_pending/failed). Desktop browsers keep WS alive in background.
+    // card_pending/failed). Desktop browsers keep WS alive in background.
     //
     // The Electron shell reports isNativeApp() === true (it is a native host),
     // but it must be treated like a desktop browser, NOT like Android: its
@@ -1275,17 +1273,37 @@ export function useGlobalEvents() {
     // own state from it (the overlay timer, the chat session reopen), and
     // skipping it was how a double resume signal used to leave the overlay
     // counting down against a socket that was never going to change.
-    function resyncForeground() {
+    function resyncForeground(info?: { light?: boolean }) {
         const now = Date.now()
+        // One question, the same one the liveness tick asks — plus, when the
+        // passive signals all say "fine", one round trip to prove it. Asked
+        // ONCE here, before the light branch: the light path needs the same
+        // verdict ("OPEN and fresh" is exactly `probe`), and asking it here is
+        // what keeps this function from reading `readyState` itself.
+        const failure = socketFailure(now, true)
+        // 从浏览器页面回来：连接一直活着（网页只是被另一页盖住），只做一次
+        // 存活探测就够——重新拨号会白等一轮握手，用户感觉是「切回来卡一下」。
+        // 但 `clawbench-foreground` 这条广播照发：它必须在**每次**进入前台时发，
+        // 别的 composable 靠它同步自己的状态（overlay 计时器、会话重开），漏发
+        // 就是之前那个「计时器对着一条不会变的 socket 倒数」的 bug。
+        //
+        // `failure === 'probe'` 而不是自己比 `readyState`：轻量恢复只对「开着
+        // 且不静默」的连接生效；socket 已死 / 在静默 / 握手卡住都落到下面的
+        // 完整路径去重拨。
+        if (info?.light && failure === 'probe') {
+            probeAlive(() => {
+                appLog.w('GlobalEvents', 'resume(light): probe timed out — reconnecting')
+                connect()
+            })
+            window.dispatchEvent(new CustomEvent('clawbench-foreground'))
+            return
+        }
         const mobileApp = isAppMode.value && !isDesktopApp.value
         // Always clear the sticky disabled flag (set by the background branch)
         // and any stale attempt count left by backgrounded reconnect attempts
         // the OS killed. Must run on every foreground entry.
         reconnect.reset(mobileApp ? { baseDelay: RESUME_RECONNECT_BASE_DELAY_MS } : undefined)
 
-        // One question, the same one the liveness tick asks — plus, when the
-        // passive signals all say "fine", one round trip to prove it.
-        const failure = socketFailure(now, true)
         // Logged BEFORE acting, and with the state it was judged on: the
         // decision (keep / probe / redial) is only meaningful next to whether
         // there was a socket at all and in what state.
@@ -1314,6 +1332,17 @@ export function useGlobalEvents() {
             resyncForeground()
         } else {
             if (isAppMode.value && !isDesktopApp.value) {
+                // 安卓上浏览器是**独立的一页**（BrowserActivity）：打开它会让主
+                // 界面走 onPause，visibilitychange 跟着变 hidden，但那不是进后台
+                // ——网页只是被另一页盖住，事件一条没丢。照旧规则断连的代价很
+                // 实在：服务端把浏览器认领清掉（认领的生命周期就是这条连接），
+                // AI 的 browser_* 命令再没人接，等 8 秒后报「没有在线的客户端」。
+                // 所以断之前先问原生壳一句「整个 App 还在前台吗」。
+                if (appStillInFront()) {
+                    appLog.i('GlobalEvents', `visibilitychange → ${document.visibilityState},`
+                        + ' but the app is still in front (browser page) — keeping the socket')
+                    return
+                }
                 // App mode: disconnect WebSocket on background.
                 // Disable reconnect to prevent the onclose handler from
                 // scheduling reconnects while backgrounded (the OS will
@@ -1333,6 +1362,20 @@ export function useGlobalEvents() {
             }
             // Browser mode (and the Electron shell): keep WS alive so
             // background/minimized notifications still arrive.
+        }
+    }
+
+    /**
+     * 整个 App 还在前台吗（主界面被浏览器页面盖住也算在前台）。
+     *
+     * 只有安卓壳有这个能力（`isAppInForeground`）；老壳、桌面壳、纯浏览器一律
+     * 按「不是」处理，走原来的规则。
+     */
+    function appStillInFront(): boolean {
+        try {
+            return getNative()?.isAppInForeground?.() === true
+        } catch {
+            return false
         }
     }
 

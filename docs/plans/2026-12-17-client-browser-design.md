@@ -15,7 +15,7 @@
 | `<webview>` 标签 | Electron 提供的页面元素，长得像 iframe，但里面是独立的一整个网页、独立存储分区。**打开主窗口的 `webviewTag` 开关后才能用** |
 | 浏览器 | 就是这个 `<webview>`，用自己的存储分区，和 ClawBench 应用本身不共享 Cookie |
 | 页签 | 左栏的「浏览器」页签（前端插件 `browser`），里面是工具条 + `<webview>` 元素 |
-| MCP | Model Context Protocol，智能体调外部工具的标准协议。本项目自带一个叫 `clawbench` 的内置 MCP 服务（`clawbench --mcp-server`），内置智能体和走 ACP 的第三方 CLI 都能拿到它的工具 |
+| MCP | Model Context Protocol，专家调外部工具的标准协议。本项目自带一个叫 `clawbench` 的内置 MCP 服务（`clawbench --mcp-server`），内置专家和走 ACP 的第三方 CLI 都能拿到它的工具 |
 | 快照 | 把当前页面上「能点的、能填的」元素整理成一份带编号的清单（业界叫 accessibility snapshot / aria snapshot）。模型读文字就够，不必每次看图 |
 | ref | 快照里每个元素的编号（如 `r7`），后面的点击/输入用它指代元素 |
 
@@ -35,7 +35,7 @@
 
 ```mermaid
 sequenceDiagram
-    participant AI as 智能体（内置 / 第三方 CLI）
+    participant AI as 专家（内置 / 第三方 CLI）
     participant MCP as clawbench --mcp-server
     participant S as 服务端（主进程）
     participant W as 渲染层（浏览器页签里的 <webview>）
@@ -141,7 +141,7 @@ elements:
 ## 谁算「浏览器主人」
 
 - 浏览器只有一份（一个桌面窗口一个）。页签打开时前端调 `POST /api/browser/claim {client_id}` 认领，关页签时 `release`。
-- 后来者认领即接管，前任收到 `browser_owner_changed` 事件，界面提示「已被另一台设备接管」——本地 `<webview>` 保留，但 AI 不再往它发命令。
+- 后来者认领即接管，前任收到 `browser_owner_changed` 事件，界面提示「已被另一台设备接管」——本地 `<webview>` 保留，但 AI 不再往它发命令。（**这条已被五期推翻**：多客户端之后不再有接管，见 [`docs/plans/2026-12-21-browser-multi-client-design.md`](2026-12-21-browser-multi-client-design.md)。）
 - 没有主人（没开页签、或客户端离线）→ 工具立刻返回明确错误：「没有客户端打开浏览器页签，请让用户在桌面客户端打开它」。**不排队等**（和确认通道「人不在线就直接拒绝」一致）。
 - 命令串行：同一时刻只放一条命令在飞，后来的排队，避免两个会话同时点同一个页面。
 - 不按「发消息的那台设备」找人：第三方 CLI 的工具调用不带会话 id，而且用户可能用手机发消息、浏览器开在桌面上。按「谁开着页签」找，只有这一个答案。
@@ -221,7 +221,7 @@ elements:
 ## 明确不做
 
 - 服务端 / 无头浏览器：要往服务端塞一个 Chromium，跟「一个二进制、不开 cgo」冲突，而且用户看不见。
-- 任意 JS 执行（`browser_eval`）：那等于给模型一个能用该浏览器登录态发任意请求的入口，能力远超「点一点页面」。真需要时单独讨论，且必须过确认闸。
+- 任意 JS 执行：**一期不做，现已补上 `browser_evaluate`**（在**页面里**跑模型给的脚本，只交 JSON 能表示的值、封顶 8000 字、不附快照；靠工具开关控制，**不过确认闸**——`/api/browser/exec` 是所有动作共用的路径，按路径拦会把点按钮也变成确认题）。**仍不做**的是 Playwright 的 `browser_run_code_unsafe`（在工具进程里跑任意代码）：我们这边没有 `page` 对象，抄要另造一套等价 API，且等于把客户端进程（渲染层的 `ClawBenchNative` 桥 / 主进程的 Node）交给模型。细节见 [`docs/spec/features/client-browser.md`](../spec/features/client-browser.md)。
 - 共享 ClawBench 应用本身的 Cookie / 登录态。
 - 手机端一期不做（屏幕小、看不到并排，WebView 的驱动能力另算）。
 - 不为「应用能不能造 `<webview>`」做隔离层：应用同页执行是既成事实，隔离它需要把应用页面搬回沙箱，那是另一件事。

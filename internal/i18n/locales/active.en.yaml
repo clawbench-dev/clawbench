@@ -43,7 +43,7 @@ SynthesizeFailed: Speech synthesis failed, please retry later
 # still localized (the voice should read the user's language).
 TTSPreviewDefaultSample: Hello, this is a speech synthesis test
 TTSSpeakerSaysPrefix: "{{.Name}} says: "
-BackendCreateFailed: "Failed to create AI backend: {{.Error}}"
+BackendCreateFailed: "Failed to create a Harness: {{.Error}}"
 StreamStartFailed: "Failed to start streaming: {{.Error}}"
 # Shown in the warning when the built-in agent has no model provider. It names
 # both steps in the order that actually fixes it: a fresh install has no provider
@@ -80,6 +80,20 @@ AccessDenied: Access denied
 TerminalDisabled: Terminal feature is disabled
 TerminalError: Terminal error
 TerminalCwdInvalid: Terminal working directory is invalid
+TerminalSSHUnreachable: Cannot reach the host (network down, port closed, or wrong address)
+TerminalSSHAuthFailed: Login rejected — wrong user name or password
+TerminalSSHKeyInvalid: The private key cannot be used (bad format or passphrase-protected)
+TerminalSSHHandshakeFailed: SSH handshake failed (not an SSH service, or the network is too slow)
+TerminalSSHSessionEnded: This SSH session has ended
+TerminalSSHSessionFailed: Could not create the SSH session
+TerminalSSHSessionLimit: Terminal session limit reached
+TerminalSSHHostKeyChanged: This machine's host fingerprint has changed — please confirm
+TerminalSSHEgressOffline: That device is offline, so the internal target cannot be reached
+TerminalSSHEgressRefused: The device could not dial the target (host down or wrong port)
+TerminalSSHEgressUnsupported: That device cannot carry streams, so it cannot be used as an exit
+TerminalSerialDeviceOffline: That device is offline, so the serial port cannot be opened
+TerminalSerialUnsupported: That device does not support serial ports
+TerminalSerialRefused: The serial port could not be opened (busy, missing, or no permission)
 Unauthorized: unauthorized
 InvalidPath: invalid path
 PathTraversal: path traversal detected
@@ -95,7 +109,7 @@ ProjectHasRunningSessions: the project has running sessions; stop them before de
 ProjectRenameHasRunningSessions: the project has running sessions; stop them before changing its path
 CannotDeleteCurrentProject: cannot delete the project currently open
 ShareNotFound: share not found
-SummaryModelNotConfigured: The helper model is not configured
+SummaryModelNotConfigured: The general helper model is not configured
 BtwQuestionRequired: a question is required after /btw
 BtwFailed: failed to answer the side question
 NoUserMessagesToSummarize: no user messages to summarize
@@ -172,6 +186,7 @@ InvalidModeForAgent: Invalid mode for this agent
 InvalidConfigOption: Invalid config option for this agent
 AgentNameTaken: An agent with this name already exists
 AgentNameReserved: This name conflicts with the group-chat user name
+HarnessNameTaken: A harness with this name already exists
 UserNicknameTaken: This name is already used by an agent
 InvalidUserNickname: Invalid name (1-32 characters, no quotes, angle brackets, commas or control characters)
 InvalidUserProfile: Profile is too long (at most {{.Max}} characters)
@@ -193,7 +208,7 @@ CannotScopeDefaultAgent: The default agent cannot be limited to one project
 ProviderNotFound: Model provider not found
 ProviderNameTaken: A model provider with this name already exists
 ProviderInUse: This model provider is still referenced by agents; unbind it first
-ProviderUsedBySummary: This model provider is used by the AI summary model; pick another one in AI Summary first
+ProviderUsedBySummary: This model provider is used by the general helper model; pick another one in Helper Models first
 ProviderInvalid: "Invalid model provider: {{.Reason}}"
 ProviderUnsupported: Agent {{.Backend}} does not support the {{.Protocol}} protocol
 ProviderProtocolConflict: "These agents do not support this protocol: {{.Agents}}"
@@ -222,7 +237,9 @@ PushTaskCancelled: Task cancelled
 PushTaskStarted: Task started
 PushSessionCompleted: Session completed
 PushSessionCancelled: Session cancelled
-PushActionRequired: Action requires approval
+PushActionRequired: Needs your confirmation
+PushLabelCard: Confirmation
+PushOpenAppHint: Open ClawBench to confirm this card
 # Probe used by the Webhook channel's connectivity test. The receiver gets the
 # same payload shape as a real notification.
 PushWebhookTestTitle: Webhook test notification
@@ -393,7 +410,6 @@ PushSetupNoPermission: This account or organization cannot create bots. Ask an o
 PushSetupOrgRestricted: This organization restricts creating apps/bots. Create or switch to another organization in the DingTalk mobile app first (creating one must be done by you — the program cannot do it), then scan again.
 PushSetupReasonHint: ' (DingTalk said: {{.Reason}})'
 NotFound: Not found
-PermissionNotFound: No pending permission request found
 ACPSessionNotFound: ACP session no longer exists on the agent side
 ForkPrefix: "🔀 "
 InvalidForkPoint: Invalid fork point — message not found, not a user or assistant message, or still streaming
@@ -533,6 +549,24 @@ BrowserDisabled: the browser feature is disabled
 BrowserNoClient: no client is connected. Ask the user to open ClawBench in the desktop or Android client and try again
 BrowserTimeout: timed out waiting for the browser. The step may already have run — call browser_snapshot first to see the current page before retrying
 BrowserShuttingDown: the server is shutting down; the action was cancelled
+LanScanNoClient: no client is connected. Ask the user to open ClawBench in the desktop or Android client and try again
+LanScanTimeout: timed out waiting for the client to finish scanning. Try again, or scan directly from the client's own panel
+LanScanShuttingDown: the server is shutting down; the action was cancelled
+LanScanInProgress: "A LAN scan is already running, try again later"
+LanScanNoInterface: "The device has no scannable network interface"
+LanScanForeignSubnet: "Subnet {{.CIDR}} is not one of the executing device's interface subnets"
+LanScanInvalidSubnet: "Invalid subnet (expected something like 192.168.1.0/24): {{.CIDR}}"
+LanScanOnlyIPv4: "Only IPv4 subnets are supported: {{.CIDR}}"
+ConnectionCredentialShownOnce: This credential is shown only once; store it safely
+ConnectionDeviceProbeFailed: The device could not reach the target
+ConnectionDeviceDisconnected: The device connection was closed
+ConnectionDeviceNoReply: The device did not reply in time
+ConnectionDeviceWaitTimeout: Timed out waiting for the device
+ConnectionDeviceTestFailed: The device could not complete the test
+ConnectionDefaultDeviceName: Client device
+ConnectionDefaultConnectorName: Bridge
+ConnectionDeviceLacksCapability: "This device does not support that operation ({{.Capability}})"
+ConnectionScanBusy: "A scan is already running on this device; try again when it finishes"
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name
@@ -667,12 +701,12 @@ MailAttachmentTooLarge: An attachment cannot exceed {{.MaxMB}} MB
 MailUnsupportedAddress: The part of the address before @ contains non-ASCII characters and this mail server cannot carry that, so the message cannot be sent
 MailSyncBusy: This mailbox is already syncing
 MailTranslateBadLang: That target language is not supported
-MailTranslateNoModel: No helper model is configured yet — set one up in Settings
+MailTranslateNoModel: No general helper model is configured yet — set one up in Settings
 MailTranslateNoBody: This message has no body to translate
 MailTranslateTooLong: This message is too large to translate
 MailTranslateFailed: Translation failed. Try again in a moment.
 TranslateBadLang: That target language is not supported
-TranslateNoModel: No helper model is configured yet — set one up in Settings
+TranslateNoModel: No general helper model is configured yet — set one up in Settings
 TranslateEmptyText: There is nothing to translate
 TranslateTooLong: The content is too large to translate
 TranslateFailed: Translation failed. Try again in a moment.
@@ -744,3 +778,62 @@ ReservedSecretName: This is a system environment variable name and cannot be use
 InvalidSecretValue: The credential value cannot be empty or contain NUL characters
 SecretNameExists: A credential with this name already exists
 SecretNotFound: This credential does not exist
+# Credential request card (the masked input card secret_request shows in its own session)
+SecretRequestTitle: Credential needed
+
+# Ask card answers (server-assembled user message)
+AskAnswerPrefix: "Answer: "
+AskAnswerJoin: ", "
+AskSupplementaryPrefix: "Additional: "
+AskQuestionFallback: "Question"
+
+# Confirm card (before an MCP tool call or an ACP permission request)
+CardConfirmAllow: Allow
+CardConfirmDeny: Deny
+CardPermissionRequestTitle: Permission request
+CardDialogPendingChip: "{count} cards waiting for you"
+CardDialogClose: Later
+# Blocking form question (ACP): the dialog / notification title when none is given
+CardAskDialogTitle: Question
+
+# Card outcome (read-only fallback text on a shared page)
+CardOutcomeAnswered: Answered
+CardOutcomeExpired: Expired
+CardOutcomeCancelled: Cancelled
+
+# Card fallback text (shown when a card cannot be drawn)
+CardAskFallback: Waiting for your answer
+CardConfirmFallback: Needs your confirmation
+ConnectionConnectorPageTitle: "Bridge download · ClawBench"
+ConnectionConnectorPageHeading: "Bridge"
+ConnectionConnectorPageIntro: "The bridge runs on an always-on machine inside the network you want to reach and dials this ClawBench server itself. No inbound port is opened in that network, and the server can sit on a private address."
+ConnectionConnectorPageDownloadHeading: "Download"
+ConnectionConnectorPageChecking: "Checking what this server can offer…"
+ConnectionConnectorPagePairHeading: "Pair it after downloading"
+ConnectionConnectorPagePairStep1: "In ClawBench, open the Port mapping page and press “Add bridge” to generate a one-time pairing code."
+ConnectionConnectorPagePairStep2: "Put the binary on an always-on machine inside that network and run:"
+ConnectionConnectorPagePairCommand: |
+  ./clawbench-bridge pair --server "the server URL" --code "pairing code"
+  ./clawbench-bridge run
+ConnectionConnectorPagePairNote: "The pairing code is short-lived and single-use. The bridge answers only what is addressed to its own device ID: a TCP reachability test for a mapping target, or a scan of the subnet its own interfaces are on."
+ConnectionConnectorPageTlsHeading: "The server is HTTPS (self-signed certificate)"
+ConnectionConnectorPageTlsIntro: "The bridge verifies the server certificate against system trust by default. For a self-signed server, compare the fingerprint once and pin it:"
+ConnectionConnectorPageTlsCommand: |
+  ./clawbench-bridge fingerprint --server https://your-server
+  # compare it field by field with the SHA-256 certificate fingerprint in ClawBench settings → Security
+  ./clawbench-bridge pair --server https://your-server --code "pairing code" --fingerprint "AA:BB:…"
+ConnectionConnectorPageTlsNote: "A mismatched fingerprint is refused outright — nothing is trusted silently. A new server certificate has to be compared again."
+ConnectionConnectorPageClientHeading: "Desktop / mobile clients"
+ConnectionConnectorPageClientNote: "Desktop and mobile clients register themselves as bridges automatically when opened — no pairing code needed: the server records them from the login session plus the client's stable local ID, and the channel follows the session."
+ConnectionConnectorPageSecurityHeading: "Security boundary"
+ConnectionConnectorPageSecurityNote: "The bridge offers no remote desktop, runs no arbitrary command, and does not open a whole subnet by default. It only accepts commands for mapping targets. Revoking an independent bridge in ClawBench invalidates the old credential immediately."
+ConnectionConnectorPageNoAsset: "This server has no downloadable bridge build. Ask the administrator to put the platform binary under bridge/ in the data directory."
+ConnectionConnectorPageDownloadLink: "Download the {platform} bridge"
+ConnectionConnectorPageListFailed: "Could not fetch the list of downloadable builds."
+ConnectionConnectorPageBytes: "{size} bytes"
+BridgeSerialBusy: Serial port busy
+BridgeDeviceOffline: Device offline
+BridgeTargetMissing: Target missing
+BridgeMappingDisabled: Mapping disabled
+BridgeStreamOverflow: Too many concurrent streams
+BridgeInternal: Internal error

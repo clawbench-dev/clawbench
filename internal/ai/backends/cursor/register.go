@@ -42,7 +42,7 @@ func init() {
 			// is the unambiguous name and the ACP command uses it for the same
 			// reason.
 			DefaultCmd: "cursor-agent",
-			Name:       "Cursor", Specialty: "Cursor 官方编码智能体",
+			Name:       "Cursor", Specialty: "Cursor 官方编码专家",
 			AcpCommand:     "cursor-agent acp",
 			ACPLoadSession: true, // initialize advertises loadSession:true
 			InstallCmd:     "curl https://cursor.com/install -fsS | bash",

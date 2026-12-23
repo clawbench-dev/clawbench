@@ -10,7 +10,7 @@ import (
 
 	"clawbench/internal/filex"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/sharestore"
 )
 
 // ServeFileRename handles file and directory rename operations.
@@ -71,7 +71,7 @@ func ServeFileRename(w http.ResponseWriter, r *http.Request) {
 
 	// Renaming moves the file — a share pointing at the old path would break
 	// (the link references a path that no longer exists). Revoke it.
-	if err := service.DeleteFileSharesUnderPath(absOld); err != nil {
+	if err := sharestore.DeleteFileSharesUnderPath(absOld); err != nil {
 		slog.Warn("rename: cleanup of file shares failed", "path", absOld, "err", err)
 	}
 
@@ -178,7 +178,7 @@ func ServeFileDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Revoke any public share links pointing at the deleted file/directory.
-	if err := service.DeleteFileSharesUnderPath(absPath); err != nil {
+	if err := sharestore.DeleteFileSharesUnderPath(absPath); err != nil {
 		slog.Warn("delete: cleanup of file shares failed", "path", absPath, "err", err)
 	}
 
@@ -363,7 +363,7 @@ func ServeFileMove(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Moving changes the path — revoke any share pointing at the source path.
-	if err := service.DeleteFileSharesUnderPath(srcAbsPath); err != nil {
+	if err := sharestore.DeleteFileSharesUnderPath(srcAbsPath); err != nil {
 		slog.Warn("move: cleanup of file shares failed", "path", srcAbsPath, "err", err)
 	}
 

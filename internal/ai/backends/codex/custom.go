@@ -1,11 +1,55 @@
 package codex
 
 import (
+	"encoding/json"
+	"strings"
+
+	acp "github.com/coder/acp-go-sdk"
+
 	"clawbench/internal/ai"
 	"clawbench/internal/ai/backends"
 	"clawbench/internal/ai/backends/claude"
 	"clawbench/internal/model"
 )
+
+// codexACPAdapterID is the package name of the codex-acp adapter. Only that
+// adapter understands `_meta.terminal_output_delta`; a different command
+// configured under the codex backend (an older or third-party ACP adapter) must
+// not receive an extension it never negotiated.
+const codexACPAdapterID = "@agentclientprotocol/codex-acp"
+
+// clientCapabilitiesMeta advertises the Codex terminal-output extension to the
+// codex-acp adapter only.
+//
+// With ACP v1 AIR enabled, codex-acp 2.16.1 omits command output in both live
+// turns and replay unless the client requests deltas
+// (clientCapabilities._meta.terminal_output_delta = true). The flag is a
+// request-time declaration — the Initialize response has not arrived yet, so
+// there is no agentCapabilities to read — and it is scoped to the adapter that
+// implements it by looking at the agent's resolved ACP command.
+func clientCapabilitiesMeta(agent *model.Agent) acp.Meta {
+	if !usesCodexACPAdapter(agent) {
+		return nil
+	}
+	return acp.Meta{"terminal_output_delta": json.RawMessage(`true`)}
+}
+
+// usesCodexACPAdapter reports whether the agent's ACP command runs codex-acp.
+// An empty command resolves through the backend spec (syncAgentInfrastructure
+// writes that value onto built-in agents), so the spec's command is the
+// fallback for records that have not been synced yet.
+func usesCodexACPAdapter(agent *model.Agent) bool {
+	if agent == nil {
+		return false
+	}
+	cmd := strings.TrimSpace(agent.AcpCommand)
+	if cmd == "" {
+		if spec := model.FindSpecByBackend(agent.Backend); spec != nil {
+			cmd = spec.AcpCommand
+		}
+	}
+	return strings.Contains(cmd, codexACPAdapterID)
+}
 
 func init() {
 	backends.Register(&backends.BackendPlugin{
@@ -39,8 +83,11 @@ func init() {
 		// extension (_session/steering). It emits no echo boundary, so the
 		// injection MERGES into the running reply (no split).
 		Behavior: &ai.ACPBehavior{
-			ParseToolCall:       ParseACPToolCall,
-			ParseToolCallUpdate: ParseACPToolCallUpdate,
+			ClientCapabilitiesMeta:     clientCapabilitiesMeta,
+			ParseToolCall:              ParseACPToolCall,
+			ParseToolCallUpdate:        ParseACPToolCallUpdate,
+			NewToolOutputMerger:        newToolOutputMerger,
+			NewSessionToolOutputMerger: newSessionToolOutputMerger,
 			// codex-acp shares claude's _meta.quota shape (same bridge stack).
 			ExtractMeta: claude.ExtractMeta,
 		},

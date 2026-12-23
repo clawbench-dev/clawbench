@@ -10,7 +10,7 @@ import (
 	"os/exec"
 	"syscall"
 
-	"clawbench/internal/service"
+	"clawbench/internal/upgrade"
 )
 
 func launchSentinel() (*exec.Cmd, error) {
@@ -26,7 +26,7 @@ func launchSentinel() (*exec.Cmd, error) {
 	// route is the manager's own shim on PATH. Restarting through it is correct:
 	// it resolves to the build that is installed now, which is exactly the one
 	// the user asked for. An in-place upgrade must keep using ResolveSelfBinary.
-	exe, err := service.ResolveRestartBinary()
+	exe, err := upgrade.ResolveRestartBinary()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get executable path: %w", err)
 	}

@@ -1,12 +1,15 @@
 import { ref } from 'vue'
 import { apiPost } from '@/utils/api'
-import { getNative } from '@/utils/clawbenchNative'
+import { getNative, getNativeHostPlatform } from '@/utils/clawbenchNative'
 import { appLog } from '@/utils/appLog'
 import {
   appendErrorsToSnapshot,
+  buildAriaSnapshotScript,
   buildSnapshotScript,
   clickScript,
   drainErrorsScript,
+  evaluateScript,
+  formatAriaSnapshot,
   formatSnapshot,
   highlightScript,
   findScript,
@@ -34,11 +37,6 @@ export interface BrowserCommand {
   id: string
   name: string
   args?: Record<string, unknown>
-}
-
-/** 服务端推来的「你被接管了」事件。 */
-export interface BrowserOwnerChanged {
-  reason: string
 }
 
 /** 客户端 id（与 WS 连接用同一个）。 */
@@ -71,6 +69,100 @@ export interface WebviewElement extends HTMLElement {
   getWebContentsId?(): number
 }
 
+/**
+ * 安卓上「网页活在原生浏览器页面里」时用的替身视图。
+ *
+ * 主界面里已经没有浏览器页签（内置那个在安卓上永远不出现），面板不挂载时
+ * `currentWebview` 是空的，但 AI 的 browser_* 命令仍要能跑：网页在原生那一页
+ * 里，标签由它自己管。这个替身把命令层用到的几个方法转给原生桥（标签 id 传空
+ * 串——原生那边认不得就落到当前标签），于是注入脚本、截图、导航这些逻辑一行
+ * 都不用改。
+ *
+ * 只有浏览器页面真开着、并且桥上有那几个方法时才返回（老壳 / 页面没开时返回
+ * null，命令照旧报「还没准备好」）。
+ */
+function androidNativeWebview(): WebviewElement | null {
+  let native: {
+    browserEval?: (tabId: string, reqId: string, code: string) => void
+    browserCapture?: (tabId: string, reqId: string) => void
+    browserLoad?: (tabId: string, url: string) => void
+    browserGoBack?: (tabId: string) => void
+    browserReload?: (tabId: string) => void
+    browserState?: (tabId: string) => string
+  } | undefined
+  try {
+    native = getNative() as unknown as typeof native
+  } catch {
+    return null
+  }
+  if (!native || typeof native.browserEval !== 'function') return null
+
+  // 原生交回结果走 window.__clawbenchBrowserResult（由 androidBrowserBridge 装）。
+  const pending = new Map<string, (v: unknown) => void>()
+  let seq = 0
+  const ask = (send: (reqId: string) => void): Promise<Record<string, unknown>> =>
+    new Promise((resolve) => {
+      const reqId = `a${++seq}`
+      pending.set(reqId, resolve as (v: unknown) => void)
+      const w = window as unknown as {
+        __clawbenchBrowserResult?: (id: string, payload: unknown) => void
+      }
+      const prev = w.__clawbenchBrowserResult
+      w.__clawbenchBrowserResult = (id, payload) => {
+        const cb = pending.get(id)
+        if (cb) {
+          pending.delete(id)
+          cb(payload)
+          return
+        }
+        prev?.(id, payload)
+      }
+      try {
+        send(reqId)
+      } catch {
+        pending.delete(reqId)
+        resolve({ ok: false, error: '原生桥调用失败' })
+      }
+    })
+
+  const state = () => {
+    try {
+      const raw = native?.browserState?.('') ?? '{}'
+      return JSON.parse(raw) as { url?: string; title?: string }
+    } catch {
+      return {}
+    }
+  }
+
+  const shim = {
+    loadURL: (url: string) => {
+      native?.browserLoad?.('', url)
+      return Promise.resolve()
+    },
+    executeJavaScript: async (code: string) => {
+      const res = await ask((id) => native?.browserEval?.('', id, code))
+      if (res.ok === false) throw new Error(String(res.error ?? 'executeJavaScript failed'))
+      return res.value
+    },
+    goBack: () => native?.browserGoBack?.(''),
+    goForward: () => {},
+    reload: () => native?.browserReload?.(''),
+    canGoBack: () => false,
+    canGoForward: () => false,
+    getURL: () => state().url ?? '',
+    getTitle: () => state().title ?? '',
+    capturePage: async () => {
+      const res = await ask((id) => native?.browserCapture?.('', id))
+      if (res.ok === false || !res.image) throw new Error(String(res.error ?? '截图失败'))
+      const dataUrl = `data:image/jpeg;base64,${String(res.image)}`
+      return { toDataURL: () => dataUrl }
+    },
+    insertCSS: async () => '',
+    addEventListener: () => {},
+  }
+  return shim as unknown as WebviewElement
+}
+
 /** 当前页签是否被这台设备认领着（认领成功后置 true）。 */
 const claimed = ref(false)
 /** 有 AI 命令正在执行（界面上那盏灯亮）。 */
@@ -80,7 +172,6 @@ const lastError = ref('')
 
 let currentWebview: WebviewElement | null = null
 let unregisterCommand: (() => void) | null = null
-let unregisterOwnerChanged: (() => void) | null = null
 
 /**
  * 桌面端（有 CDP 驱动桥）还是安卓端（只有 executeJavaScript）。
@@ -101,36 +192,6 @@ function guestIdOf(webview: WebviewElement): number {
     return typeof webview.getWebContentsId === 'function' ? webview.getWebContentsId() : 0
   } catch {
     return 0
-  }
-}
-
-/**
- * 打开 `http://localhost:<端口>` 之前，先确保这台机器上真的有人在听那个端口。
- *
- * 服务端会把「服务端本机地址」改写成客户端本地端口（见
- * internal/plugin/browser/loopback.go），但映射记录只是注册表里的一行——
- * 客户端本地那个监听要由原生桥建。没有这一步，浏览器打开就是「拒绝连接」。
- *
- * 只在地址确实是本机地址时做；失败不打断导航（浏览器自己会报出更准确的原因）。
- */
-async function ensureLocalPortFor(url: string): Promise<void> {
-  let port: number
-  try {
-    const u = new URL(url)
-    if (u.hostname !== 'localhost' && u.hostname !== '127.0.0.1' && u.hostname !== '[::1]') return
-    port = Number(u.port)
-  } catch {
-    return
-  }
-  if (!port) return
-  try {
-    const { usePortForward } = await import('@/composables/usePortForward')
-    const { ensureLocalListener, loadPorts } = usePortForward()
-    // 列表可能还没加载过（服务端刚登记的那条不在里面），先拉一次。
-    await loadPorts(true)
-    await ensureLocalListener(port)
-  } catch (err) {
-    appLog.w(TAG, `ensureLocalPortFor(${port}) failed`, err)
   }
 }
 
@@ -179,12 +240,30 @@ export function isClaimed(): boolean {
   return claimed.value
 }
 
+/**
+ * 这台设备的显示名与平台（认领时一起报给服务端）。
+ *
+ * 多台设备同时开着浏览器页签时，AI 与用户靠名字分清是哪一台：桌面端是
+ * 主机名、安卓是机型（桥上的 `getDeviceName`，可选）。老壳没有那个成员时
+ * 名字留空，服务端用 client_id 前 8 位兜底——分得清，只是不好念。
+ */
+export function deviceIdentity(): { label: string; platform: string } {
+  let label: string
+  try {
+    label = String(getNative()?.getDeviceName?.() ?? '').trim()
+  } catch {
+    label = ''
+  }
+  return { label, platform: getNativeHostPlatform() }
+}
+
 /** 认领浏览器（页签打开 / 挂载完成时调一次）。 */
 export async function claimBrowser(): Promise<void> {
   const id = clientId()
   if (!id) return
+  const { label, platform } = deviceIdentity()
   try {
-    await apiPost('/api/browser/claim', { client_id: id })
+    await apiPost('/api/browser/claim', { client_id: id, label, platform })
     claimed.value = true
     lastError.value = ''
   } catch (err) {
@@ -193,23 +272,52 @@ export async function claimBrowser(): Promise<void> {
   }
 }
 
-/** 放弃认领（页签关掉 / 页面卸载）。 */
-export async function releaseBrowser(): Promise<void> {
+/**
+ * 放弃认领（页签被关掉 / 组件被拆掉）。
+ *
+ * 请求带 `keepalive`：页面离开时（刷新 / 关页）这条请求仍然要送得出去——
+ * 普通 fetch 会随文档销毁被浏览器取消。页面离开的那一下由面板的 `pagehide`
+ * 监听调用本函数（Vue 的卸载钩子在那两个场景根本不跑）。
+ *
+ * 服务端还有一道兜底：客户端 WebSocket 一断就自动清掉它的认领
+ * （`ws.OnClientDisconnected`，见 cmd/server/main.go）。两条一起用：
+ * socket 先断的情况由服务端清，socket 还没断页面就已经走了的情况由这里清。
+ */
+export function releaseBrowser(): void {
   const id = clientId()
   claimed.value = false
   if (!id) return
   try {
-    await apiPost('/api/browser/release', { client_id: id })
+    void fetch('/api/browser/release', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: id }),
+      keepalive: true,
+    })
+      .then((resp) => {
+        // 失败要留个痕迹：服务端有 socket 兜底，但排查时「这条请求到底有没有
+        // 送到」是第一个要问的问题，静默吞掉就少一个线索。
+        if (!resp.ok) appLog.d(TAG, `release answered ${resp.status}`)
+      })
+      .catch((err: unknown) => {
+        // 页面已经在走了，这条请求的成败没人等：服务端的 socket 断开兜底会接手。
+        appLog.d(TAG, 'release failed (ignored)', err)
+      })
   } catch (err) {
-    appLog.d(TAG, 'release failed (ignored)', err)
+    // fetch 本身抛（极少见）：同样交给服务端的兜底。
+    appLog.d(TAG, 'release threw (ignored)', err)
   }
 }
 
-/** 读一次服务端状态（面板挂载时对齐一次：谁在认领）。 */
+/** 读一次服务端状态（面板挂载时对齐一次：这台设备在不在开着页签的名单里）。 */
 export async function refreshState(): Promise<void> {
   try {
-    const res = await (await fetch('/api/browser/state')).json() as { owner?: string }
-    claimed.value = !!res.owner && res.owner === clientId()
+    const res = await (await fetch('/api/browser/state')).json() as {
+      clients?: Array<{ client_id?: string; tab_open?: boolean }>
+    }
+    const me = clientId()
+    const mine = (res.clients ?? []).find((c) => c.client_id === me)
+    claimed.value = !!mine?.tab_open
   } catch {
     // 状态读不到不影响使用：认领会自己再发一次。
   }
@@ -258,18 +366,35 @@ async function ensureErrorCollector(webview: WebviewElement): Promise<void> {
   }
 }
 
-/** 取一次快照（执行注入脚本），顺带把页面报的错误附在末尾。 */
+/**
+ * 取一次快照（执行注入脚本），顺带把页面报的错误附在末尾。
+ *
+ * 桌面端走无障碍树（`snapshotTree`）：整页元素都看得到、带层级和状态。
+ * 安卓端仍是老那套「自己列 10 类元素」的快照——安卓的 WebView 拿不到
+ * 无障碍树，页面里的脚本也读不到它（那是给读屏软件的，不给页面）。
+ */
 async function snapshot(webview: WebviewElement): Promise<string> {
-  const raw = await webview.executeJavaScript(buildSnapshotScript(200, 2000))
-  const snap = raw as Parameters<typeof formatSnapshot>[0]
-  let text = formatSnapshot(snap)
+  const text = driverBridge()?.browserAction
+    ? await snapshotTree(webview)
+    : formatSnapshot(await webview.executeJavaScript(buildSnapshotScript(200, 2000)) as Parameters<typeof formatSnapshot>[0])
+  return appendPageErrors(webview, text)
+}
+
+/** 桌面端的快照：无障碍树（照 Playwright 的规则生成）。 */
+async function snapshotTree(webview: WebviewElement): Promise<string> {
+  const raw = await webview.executeJavaScript(buildAriaSnapshotScript(200, 2000)) as Parameters<typeof formatAriaSnapshot>[0]
+  return formatAriaSnapshot(raw)
+}
+
+/** 把页面里攒的报错附到快照末尾（读不到就当没有）。 */
+async function appendPageErrors(webview: WebviewElement, text: string): Promise<string> {
   try {
     const drained = await webview.executeJavaScript(drainErrorsScript()) as { errors?: string[] }
-    text = appendErrorsToSnapshot(text, drained?.errors ?? [])
+    return appendErrorsToSnapshot(text, drained?.errors ?? [])
   } catch {
     // 读不到错误列表不影响快照本身。
+    return text
   }
-  return text
 }
 
 /** 一条要交给主进程执行的动作（字段名与 Desktop 的 BrowserAction 对齐）。 */
@@ -312,6 +437,90 @@ async function notePendingDialog(webview: WebviewElement): Promise<string> {
 }
 
 /**
+ * 安卓原生的标签接口（面板不挂载时用它）。
+ *
+ * 只有浏览器页面开着、并且桥上有那三个新方法时才返回——老壳没有它们，
+ * 那时仍是「标签管理不可用」。
+ */
+function androidTabBridge(): {
+  browserTabs?: () => string
+  browserTabSwitch?: (tabId: string) => void
+  browserNewTab?: (url: string) => string
+  browserCloseTab?: (tabId: string) => void
+} | undefined {
+  try {
+    const native = getNative() as unknown as
+      | {
+          browserTabs?: () => string
+          browserTabSwitch?: (tabId: string) => void
+          browserNewTab?: (url: string) => string
+          browserCloseTab?: (tabId: string) => void
+        }
+      | undefined
+    if (!native) return undefined
+    if (typeof native.browserTabs !== 'function') return undefined
+    return native
+  } catch {
+    return undefined
+  }
+}
+
+/** 安卓上的标签命令（数据在原生浏览器页面里，不在前端面板里）。 */
+async function runAndroidTabCommand(
+  cmd: BrowserCommand,
+  bridge: {
+    browserTabs?: () => string
+    browserTabSwitch?: (tabId: string) => void
+    browserNewTab?: (url: string) => string
+    browserCloseTab?: (tabId: string) => void
+  },
+): Promise<{ ok: boolean; text: string; error: string }> {
+  const text = (key: string) => String(cmd.args?.[key] ?? '')
+  const listTabs = (): BrowserTabInfo[] => {
+    try {
+      const raw = bridge.browserTabs?.() ?? '[]'
+      const parsed = JSON.parse(raw) as BrowserTabInfo[]
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  switch (cmd.name) {
+    case 'tabs':
+      return { ok: true, text: formatTabList(listTabs()), error: '' }
+    case 'tab': {
+      const tabId = text('tab_id')
+      if (!tabId) return { ok: false, text: '', error: '要传 tab_id（browser_tabs 里列出的编号）' }
+      if (!listTabs().some((t) => t.id === tabId)) {
+        return { ok: false, text: '', error: `没有编号为 ${tabId} 的标签（先用 browser_tabs 看看有哪些）` }
+      }
+      bridge.browserTabSwitch?.(tabId)
+      return { ok: true, text: `已切到标签 ${tabId}`, error: '' }
+    }
+    case 'new_tab': {
+      const url = text('url')
+      if (url && !/^https?:\/\//i.test(url)) {
+        return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
+      }
+      const tabId = String(bridge.browserNewTab?.(url) ?? '')
+      if (!tabId) return { ok: false, text: '', error: '新开标签失败（安卓上要先打开浏览器页面）' }
+      return { ok: true, text: `已新开标签 ${tabId}`, error: '' }
+    }
+    case 'close_tab': {
+      const tabId = text('tab_id')
+      if (!tabId) return { ok: false, text: '', error: '要传 tab_id（browser_tabs 里列出的编号）' }
+      if (!listTabs().some((t) => t.id === tabId)) {
+        return { ok: false, text: '', error: `没有编号为 ${tabId} 的标签（先用 browser_tabs 看看有哪些）` }
+      }
+      bridge.browserCloseTab?.(tabId)
+      return { ok: true, text: `已关掉标签 ${tabId}\n${formatTabList(listTabs())}`, error: '' }
+    }
+    default:
+      return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }
+  }
+}
+
+/**
  * 把标签列表排成模型读的文字。
  *
  * 与快照同一个风格（`url:` / `title:` 那种一行一个字段），但标签列表要短：
@@ -332,6 +541,15 @@ function formatTabList(tabs: BrowserTabInfo[]): string {
 async function runTabCommand(
   cmd: BrowserCommand,
 ): Promise<{ ok: boolean; text: string; error: string }> {
+  // 安卓：面板不挂载时标签命令走原生桥。
+  //
+  // 安卓上主界面里已经没有浏览器页签（内置那个永远不出现），所以 AI 调
+  // browser_tabs / browser_tab / browser_new_tab 时前端那一套 tabBridge 根本
+  // 没登记。标签数据的主人是原生浏览器页面，直接问它就行。
+  const androidBridge = androidTabBridge()
+  if (!tabBridge && androidBridge) {
+    return runAndroidTabCommand(cmd, androidBridge)
+  }
   if (!tabBridge) {
     return { ok: false, text: '', error: '浏览器页签还没准备好（标签管理不可用）' }
   }
@@ -359,7 +577,6 @@ async function runTabCommand(
       if (url && !/^https?:\/\//i.test(url)) {
         return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
       }
-      if (url) await ensureLocalPortFor(url)
       const res = tabBridge.open(url || undefined)
       if (!res.ok) return { ok: false, text: '', error: res.error || '新开标签失败' }
       const webview = await waitForWebview(500)
@@ -403,7 +620,10 @@ async function runCommand(
   if (cmd.name === 'tabs' || cmd.name === 'tab' || cmd.name === 'new_tab' || cmd.name === 'close_tab') {
     return runTabCommand(cmd)
   }
-  const webview = currentWebview
+  // 安卓：主界面里已经没有浏览器页签，面板不挂载时 currentWebview 是空的。
+  // 网页其实活在原生浏览器页面里，用一块只转发到原生桥的「替身视图」顶上，
+  // 命令执行层（注入脚本 / 截图 / 导航）一行都不用改。
+  const webview = currentWebview ?? androidNativeWebview()
   if (!webview) return { ok: false, text: '', error: '浏览器页签还没准备好' }
   if (driverBridge()?.browserAction) {
     return runCommandDesktop(webview, cmd)
@@ -416,7 +636,6 @@ async function runCommand(
         if (!/^https?:\/\//i.test(url)) {
           return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
         }
-        await ensureLocalPortFor(url)
         await webview.loadURL(url)
         await settle(webview)
         await ensureErrorCollector(webview)
@@ -522,6 +741,16 @@ async function runCommand(
       }
       case 'dialog':
         return { ok: false, text: '', error: '这个动作只有桌面客户端能做（安卓上拿不到网页的弹窗）' }
+      case 'evaluate': {
+        // 安卓（与回退路径）：页面里同步跑。拿不到 Promise 的结果，所以脚本
+        // 里碰到 thenable 会自己回一句「只支持同步脚本」，不返回一个 {} 骗模型。
+        const raw = await webview.executeJavaScript(
+          evaluateScript(String(cmd.args?.function ?? ''), String(cmd.args?.ref ?? '')),
+        )
+        const res = raw as { ok?: boolean; text?: string; error?: string }
+        if (res?.ok === false) return { ok: false, text: '', error: res.error || '脚本执行出错' }
+        return { ok: true, text: String(res?.text ?? ''), error: '' }
+      }
       default:
         return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }
     }
@@ -564,13 +793,31 @@ async function runCommandDesktop(
   const args = (cmd.args ?? {}) as Record<string, unknown>
   const text = (key: string) => String(args[key] ?? '')
 
+  // 必须兜住：这条路上有一半是「在页面里跑脚本」（快照、错误收集器），
+  // 脚本抛错就变成 reject。handleCommand 只有 try/finally 没有 catch，于是
+  // 异常变成未处理的 rejection、postResult 不跑、模型干等 30 秒拿到一句
+  // 「timed out waiting for the browser」——什么都没告诉他。
+  // （`runCommand` 那条脚本路径本来就有这个 catch，这里对齐。）
+  try {
+    return await runDesktopSwitch(webview, cmd, args, text)
+  } catch (err) {
+    return { ok: false, text: '', error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/** 桌面端的动作分派（外层只负责把异常兜成一句失败结果）。 */
+async function runDesktopSwitch(
+  webview: WebviewElement,
+  cmd: BrowserCommand,
+  args: Record<string, unknown>,
+  text: (key: string) => string,
+): Promise<{ ok: boolean; text: string; error: string; image?: string }> {
   switch (cmd.name) {
     case 'navigate': {
       const url = text('url')
       if (!/^https?:\/\//i.test(url)) {
         return { ok: false, text: '', error: '只允许打开 http 或 https 网址' }
       }
-      await ensureLocalPortFor(url)
       const r = await runViaDriver(webview, { kind: 'navigate', url })
       if (!r.ok) return r
       await settle(webview)
@@ -665,6 +912,17 @@ async function runCommandDesktop(
       await settle(webview, 200)
       return { ok: true, text: await snapshotWithDialog(webview), error: '' }
     }
+    case 'evaluate': {
+      // 脚本表达式由 evaluateScript 拼好（含 awaitPromise，桌面端能等 Promise）。
+      // 这个工具是「取值」用的：不附快照——一张快照足够把上下文撑满，而模型
+      // 想要页面就自己调 browser_snapshot。
+      const r = await runViaDriver(webview, {
+        kind: 'evaluate',
+        expression: evaluateScript(text('function'), text('ref'), { awaitPromise: true }),
+      })
+      if (!r.ok) return r
+      return { ok: true, text: r.text, error: '' }
+    }
     default:
       return { ok: false, text: '', error: `不认识的动作 ${cmd.name}` }
   }
@@ -725,30 +983,90 @@ export async function handleCommand(cmd: BrowserCommand): Promise<void> {
 /**
  * 装上 WS 事件监听（面板挂载时调）。
  *
- * 两个事件：`browser_command`（要执行的命令）与 `browser_owner_changed`
- * （另一台设备接管了浏览器）。返回一个卸载函数。
+ * 只监听一个事件：`browser_command`（要执行的命令）。多台设备可以同时开着
+ * 浏览器页签，谁也接管不了谁，所以不再有「被接管」那条通知。返回一个卸载
+ * 函数。
  */
 export function installBrowserListeners(
   onEvent: (handler: (event: string, data: unknown) => void) => () => void,
 ): () => void {
   unregisterCommand?.()
-  unregisterOwnerChanged?.()
   unregisterCommand = onEvent((event, data) => {
     if (event !== 'browser_command') return
     const cmd = data as BrowserCommand
     if (cmd?.id) void handleCommand(cmd)
   })
-  unregisterOwnerChanged = onEvent((event, data) => {
-    if (event !== 'browser_owner_changed') return
-    claimed.value = false
-    lastError.value = '已被另一台设备接管，AI 的操作不会再到这台设备上。'
-    appLog.i(TAG, 'owner changed', data)
-  })
   return () => {
     unregisterCommand?.()
-    unregisterOwnerChanged?.()
     unregisterCommand = null
-    unregisterOwnerChanged = null
+  }
+}
+
+/**
+ * 安卓：面板不挂载时也要能接 AI 的浏览器命令。
+ *
+ * 安卓上主界面里已经没有浏览器页签（内置那个永远不出现），而 AI 的 browser_*
+ * 命令仍然要落到原生浏览器页面上。这条通道由主界面装一次：
+ *  - 认领这台设备（服务端据此把命令推过来）——**只在原生浏览器页面活着时**；
+ *  - 监听 browser_command（结果由 `runCommand` 的安卓替身视图执行）；
+ *  - 服务端请开页签（browser_open_tab）时打开原生浏览器页面。
+ *
+ * 只有桥上有 `openBrowserPage`（即真安卓壳）时才会装上——桌面端与纯浏览器
+ * 里由浏览器面板自己那条路负责。
+ */
+export function installAndroidBrowserChannel(
+  onEvent: (handler: (event: string, data: unknown) => void) => () => void,
+  openPage: () => void,
+): () => void {
+  const uninstall = installBrowserListeners(onEvent)
+  const unregisterOpenTab = onEvent((event) => {
+    if (event !== 'browser_open_tab') return
+    try {
+      openPage()
+    } catch (err) {
+      appLog.w(TAG, 'openBrowserPage from browser_open_tab failed', err)
+    }
+  })
+
+  /** 原生浏览器页面此刻活着吗（老壳没有这个桥：按「没开」处理）。 */
+  const pageOpen = (): boolean => {
+    try {
+      return getNative()?.isBrowserPageOpen?.() === true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * 认领对齐：页开着就认领，页没了就释放。
+   *
+   * 早先这里是「通道一装上就认领」——App 启动、浏览器页根本没开，这台手机
+   * 却已经在服务端的名单里；AI 选中它之后每条命令都落空（`notReady`），
+   * 用户不把浏览器页呼到前台就操作不了。判据只能是原生那一页还活着。
+   *
+   * 三个时机各对齐一次：
+   *  - 通道装上（主界面重载后浏览器页可能还活着）；
+   *  - 原生推来 `browser_page_state`（浏览器页开 / 关）；
+   *  - `clawbench-reconnect`（服务端在 socket 一断就清掉认领，见
+   *    ws.OnClientDisconnected；断一次之后不补回来 AI 的命令永远推不过来）。
+   */
+  const syncClaim = (): void => {
+    if (pageOpen()) {
+      void claimBrowser()
+      return
+    }
+    // 页面没了就别占着名单——AI 选了它会白等一次「请开页签」。
+    if (claimed.value) releaseBrowser()
+  }
+
+  window.addEventListener('browser_page_state', syncClaim)
+  window.addEventListener('clawbench-reconnect', syncClaim)
+  syncClaim()
+  return () => {
+    window.removeEventListener('browser_page_state', syncClaim)
+    window.removeEventListener('clawbench-reconnect', syncClaim)
+    unregisterOpenTab()
+    uninstall()
   }
 }
 

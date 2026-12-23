@@ -45,7 +45,7 @@ ClawBench 内置 RAG 历史记忆系统。系统持续把聊天消息分块写�
 聊天消息 → Indexer → 文本提取 → 分块 → SQLite chat_chunks + FTS5
                                       └→ OpenAI 兼容 Embedding → vec0
 
-AI 智能体 → RAG API（HTTP）→ RRF 混合检索 → 历史片段
+AI 专家 → RAG API（HTTP）→ RRF 混合检索 → 历史片段
 ```
 
 所有 RAG 数据都保存在 `<data-dir>/ClawBench.db`。系统不会创建 `rag.duckdb` 或独立向量数据库。

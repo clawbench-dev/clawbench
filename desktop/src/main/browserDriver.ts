@@ -494,6 +494,30 @@ async function runActionInner(
         }
         return { ok: true, text: res.ref || '', error: '' }
       }
+      case 'evaluate': {
+        // 脚本由渲染层拼好（evaluateScript）：它自己把结果转成 {ok,text,error}
+        // 并处理「序列化不了 / 太长 / DOM 节点」这些事，这里只负责跑。
+        // `awaitPromise`：模型给的脚本可能是 async 的（等接口回来再取数）。
+        const res = (await send(id, 'Runtime.evaluate', {
+          expression: action.expression,
+          returnByValue: true,
+          awaitPromise: true,
+        })) as {
+          result?: { value?: { ok?: boolean; text?: string; error?: string } }
+          exceptionDetails?: { text?: string; exception?: { description?: string } }
+        }
+        if (res.exceptionDetails) {
+          // 语法错误：exceptionDetails.text 只有一句 "Uncaught"，真正的原因
+          // （第几行、什么错）在 exception.description 里。
+          const why = res.exceptionDetails.exception?.description || res.exceptionDetails.text || '页面脚本执行出错'
+          return { ok: false, text: '', error: '脚本执行出错：' + why }
+        }
+        const out = res.result?.value
+        if (!out || typeof out !== 'object') {
+          return { ok: false, text: '', error: '脚本没有返回结果（脚本必须是表达式或函数）' }
+        }
+        return { ok: out.ok !== false, text: String(out.text ?? ''), error: String(out.error ?? '') }
+      }
       case 'wait': {
         const outcome = await waitForTarget(0, action, {
           evaluate: (expr) => evaluate<unknown>(id, expr),

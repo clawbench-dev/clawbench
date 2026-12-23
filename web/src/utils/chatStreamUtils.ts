@@ -13,7 +13,6 @@
 import type { FileEntry } from '@/utils/fileAttachmentUtils'
 import { extractPlainText } from '@/utils/userMsgIndexUtils'
 import { TOOL_STATUS_INTERRUPTED } from '@/utils/toolStatus'
-import { extractAskMatches, stripAskMatches } from '@/utils/askQuestion'
 
 /** A content block within a chat message (text, thinking, tool_use, error, warning). */
 export interface ContentBlock {
@@ -331,18 +330,6 @@ export function isFileModifyingTool(name?: string | null): boolean {
 }
 
 /**
- * Whether a tool name denotes the PermissionApproval card (case-insensitive).
- *
- * The card is recognised by name in several places (this cleanup, the
- * accumulator's CloseUnfinishedTools); an exact comparison would treat a
- * lowercase report as an ordinary tool and paint a green check on a card that
- * was never approved.
- */
-export function isPermissionApprovalTool(name?: string | null): boolean {
-  return (name || '').toLowerCase() === 'permissionapproval'
-}
-
-/**
  * Close a tool block whose result this view will never see, marking it
  * `interrupted` instead of pretending it succeeded.
  *
@@ -352,13 +339,10 @@ export function isPermissionApprovalTool(name?: string | null): boolean {
  * watched finish is exactly what made the transcript claim 已完成 while the
  * detail drawer still said 执行中. A real tool_result arriving later overwrites
  * both fields, so stamping this optimistically is safe.
- *
- * PermissionApproval is exempt: its card reads `done` as "approved", and none of
- * these paths approved anything.
  */
 export function closeToolAsInterrupted<T extends object>(block: T): void {
   const b = block as T & { type?: string; name?: string; done?: boolean; status?: string; output?: string }
-  if (b.type !== 'tool_use' || isPermissionApprovalTool(b.name)) return
+  if (b.type !== 'tool_use') return
   b.done = true
   if (!b.status) b.status = TOOL_STATUS_INTERRUPTED
   if (isGarbageOutput(b.output)) b.output = ''
@@ -375,35 +359,6 @@ export const SUBAGENT_TOOL_NAMES = new Set(['task', 'agent', 'subagent', 'sub ag
 /** Whether a tool name denotes a sub-agent call (case-insensitive). */
 export function isSubagentToolName(name?: string): boolean {
   return !!name && SUBAGENT_TOOL_NAMES.has(name.toLowerCase())
-}
-
-/**
- * Whether a tool name denotes the native AskUserQuestion card.
- *
- * It is the ONE tool that never receives a tool_result: the answer travels back
- * as a chat message, so the agent never reports completion for the call itself
- * and its block stays `done: false` for the rest of the turn. Every other tool
- * either reports a result or is closed by the turn's terminal path — silence
- * from those is NOT evidence that they stopped (see useChatStream's tool_use
- * handler), which is why only this one gets a fallback.
- */
-export function isAskQuestionTool(name?: string): boolean {
-  return (name || '').toLowerCase() === 'askuserquestion'
-}
-
-/**
- * Whether a tool block is a live ACP elicitation (`elicitation/create`).
- *
- * Such a block renders as the AskUserQuestion card and the agent BLOCKS on the
- * RPC until the user answers it. Its `done` therefore means "answered / expired",
- * never "the tool went silent" — so the generic 30s tool watchdog must leave it
- * alone. Marking it done flipped the card to its read-only form, every option
- * click was dropped, and the agent sat blocked until the server's 30-minute
- * timeout (issue #676).
- */
-export function isElicitationRequest(input?: unknown): boolean {
-  const id = (input as { elicitationId?: unknown } | null | undefined)?.elicitationId
-  return typeof id === 'string' && id !== ''
 }
 
 /**
@@ -511,9 +466,7 @@ export function forceCleanupStreamingState(
     if (holdsCompleteTurn) streamingMsg._finalizedLocally = true
     else delete streamingMsg._finalizedLocally
     // Mark all unfinished tool_use blocks as interrupted so the spinner stops
-    // without claiming a success. Exception: PermissionApproval blocks require
-    // user interaction — marking them done without a real result makes the card
-    // appear "Approved" when it's actually stuck (no user response received).
+    // without claiming a success.
     if (streamingMsg.blocks) {
       for (const block of streamingMsg.blocks) {
         if (block.type === 'tool_use') closeToolAsInterrupted(block)
@@ -730,41 +683,6 @@ export function finalizeStreamingForDrain(
   callbacks.onExtractScheduledTasks?.(messages)
 }
 
-/**
- * Determine whether a failed tool call detail fetch should be retried.
- *
- * During streaming, tool call data may not yet be persisted to the DB (404),
- * or the msgId may point to a stale message. Instead of showing an error
- * immediately, we retry up to maxRetries times with a short delay.
- *
- * Pure function — no Vue reactivity dependencies.
- */
-export function shouldRetryToolFetch(
-  httpStatus: number,
-  retryCount: number,
-  overlayOpen: boolean,
-  maxRetries: number = 3,
-): boolean {
-  return httpStatus === 404 && retryCount < maxRetries && overlayOpen
-}
-
-/**
- * Resolve the effective message ID for a tool detail fetch retry.
- *
- * After loadHistory replaces the messages array, the live block may have
- * a different (correct) msgId. If the live block is found, use the overlay's
- * current msgId; otherwise fall back to the original msgId.
- *
- * Pure function — no Vue reactivity dependencies.
- */
-export function resolveEffectiveMsgId(
-  liveBlock: ContentBlock | undefined,
-  overlayMsgId: number | string | undefined,
-  originalMsgId: number | string,
-): number | string {
-  return liveBlock ? (overlayMsgId ?? originalMsgId) : originalMsgId
-}
-
 // ─────────────────────────────────────────────────────────────
 // chatMessageReducer — single write channel for the messages array.
 //
@@ -796,7 +714,7 @@ export type ChatMessageAction =
   // A queued message started its own turn: the reply that was streaming is now
   // complete (the backend only emits `done` when the whole drain loop exits).
   | { type: 'ws_queue_drain' }
-  | { type: 'ws_user_message'; data: { messageId?: number; content?: string; files?: FileEntry[]; senderClientId?: string; queueId?: string; backend?: string; injected?: boolean; source?: string } }
+  | { type: 'ws_user_message'; data: { messageId?: number; content?: string; files?: FileEntry[]; senderClientId?: string; queueId?: string; backend?: string; injected?: boolean; source?: string; speakerId?: string } }
   // A role='system' timeline row (group membership change) written by the
   // backend. Deduped by DB id so a duplicate delivery renders once.
   | { type: 'ws_system_message'; data: { messageId?: number; content?: string } }
@@ -815,6 +733,9 @@ export type ChatMessageAction =
   | { type: 'ws_content_reset'; messageId?: number }
   | { type: 'ws_tool_use'; messageId?: number; data: ToolUseEventData }
   | { type: 'ws_tool_result'; messageId?: number; data: ToolUseEventData }
+  // A card block the platform planted mid-turn (the dialog ask card a blocking
+  // ACP form becomes): appended to the owning message by id.
+  | { type: 'ws_card'; messageId?: number; block: ContentBlock }
   | { type: 'ws_metadata'; messageId?: number; metadata: Record<string, unknown> }
   | { type: 'ws_warning'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; loginHint?: string; backend?: string; loginQR?: boolean }
   // ── DB rebuild (loadHistory) ──
@@ -860,29 +781,13 @@ function joinTextBlocks(blocks: ContentBlock[]): string {
 }
 
 /**
- * The text as Finalize leaves it, for containment comparisons only.
+ * Normalize whitespace for text containment comparisons.
  *
- * Finalize turns a `<clawbench-ask-question>` text block into an
- * AskUserQuestion tool block: the tag span is removed from the stored text and
- * the rest is TrimSpace'd. The live bubble keeps the RAW tag, so comparing the
- * two verbatim says "unrelated" whenever a tag sits anywhere but the very end of
- * the reply — a message with two ask cards puts the first tag in the middle of
- * the joined text. mergeStreamBlocks then found no overlap, fell through to the
- * "DB prefix is a genuine prefix" branch and PREPENDED the whole DB copy on top
- * of the live one: the reply rendered twice, which reads as "the text before the
- * card is repeated after it" (msg 76392).
- *
- * Strip the spans the same way the backend does (parsed span → gone, unparsed →
- * its inner text) and drop all whitespace, so both sides describe the same
- * reply: removing a span leaves the newlines that surrounded it behind on the
- * live side, while the DB's per-block TrimSpace has already eaten them. The raw
- * text is still what gets rendered and what the seam trim operates on.
+ * Text blocks may be trimmed independently when finalized or loaded, so
+ * whitespace is not a reliable signal when matching the same streamed reply.
  */
 function comparableReplyText(text: string): string {
-  const stripped = text.includes('<clawbench-ask-question')
-    ? stripAskMatches(text, extractAskMatches(text))
-    : text
-  return stripped.replace(/\s+/g, '')
+  return text.replace(/\s+/g, '')
 }
 
 /**
@@ -1311,8 +1216,19 @@ function syncThinkingDoneFromDb(dbBlocks: ContentBlock[], liveBlocks: ContentBlo
  * text stacked below" whenever a snapshot arrived while the placeholder held
  * little or no content.
  */
+/**
+ * 带稳定 id 的非文本块：工具调用（tool_use）与卡片（card）。
+ *
+ * 同一个块从「实时流」和「DB 快照」两侧看过来各有一份，合并时必须按 id 认成
+ * 同一个，否则卡片会被渲染两遍——模型写的提问卡就是 `card` 块（问一次、答一次
+ * 的那张），重复一份会让人以为问了两遍。
+ */
+function isIdentifiedBlock(b: ContentBlock): boolean {
+  return (b.type === 'tool_use' || b.type === 'card') && !!b.id
+}
+
 function mergeOrderedBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[], takeDbText: boolean): ContentBlock[] {
-  const liveToolIds = new Set(liveBlocks.filter((b) => b.type === 'tool_use' && b.id).map((b) => b.id))
+  const liveToolIds = new Set(liveBlocks.filter(isIdentifiedBlock).map((b) => b.id))
   const liveHasThinking = liveBlocks.some((b) => b.type === 'thinking')
   const spans = dbTextSpans(dbBlocks)
   const emittedText = new Set<number>()
@@ -1360,7 +1276,7 @@ function mergeOrderedBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[]
       if (takeDbText && !emittedText.has(i)) extras.push({ block: b, dbIndex: i })
       return
     }
-    if (b.type === 'tool_use' && b.id && liveToolIds.has(b.id)) return
+    if (isIdentifiedBlock(b) && liveToolIds.has(b.id)) return
     if (b.type === 'thinking' && liveHasThinking) return
     extras.push({ block: b, dbIndex: i })
   })
@@ -1424,10 +1340,8 @@ function mergeStreamBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[])
 
   const dbText = joinTextBlocks(dbBlocks)
   const liveText = joinTextBlocks(liveBlocks)
-  // Both cases below ask "does one text cover the other". Ask on the Finalize
-  // shape, not the raw one: the DB copy has its ask-question spans removed, so
-  // a raw comparison breaks at every tag and hands a same-reply pair to case 2
-  // (which prepends a second copy of the whole reply).
+  // Both cases below ask "does one text cover the other". Compare without
+  // whitespace so independently trimmed text blocks still match the same reply.
   const dbCmp = comparableReplyText(dbText)
   const liveCmp = comparableReplyText(liveText)
 
@@ -1461,7 +1375,7 @@ function mergeStreamBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[])
   // Case 3 — no overlap and the DB has no non-text history live lacks: the DB
   // flush is stale/unrelated. Do not merge.
   const dbLiveMissingTool = dbBlocks.some(
-    (b) => b.type === 'tool_use' && b.id && !liveBlocks.some((l) => l.type === 'tool_use' && l.id === b.id),
+    (b) => isIdentifiedBlock(b) && !liveBlocks.some((l) => l.type === b.type && l.id === b.id),
   )
   let overlap = 0
   if (dbText && liveText) {
@@ -1494,11 +1408,11 @@ function mergeStreamBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[])
   // mergeOrderedBlocks (cases 0/1) has always filtered on liveToolIds; this
   // path did not.
   const liveToolIDs = new Set(
-    liveBlocks.filter((b) => b.type === 'tool_use' && b.id).map((b) => b.id as string),
+    liveBlocks.filter(isIdentifiedBlock).map((b) => b.id as string),
   )
   const copy = dbBlocks
     .filter((b) => !(b.type === 'thinking' && b.think_id && liveThinkIDs.has(b.think_id as string)))
-    .filter((b) => !(b.type === 'tool_use' && b.id && liveToolIDs.has(b.id as string)))
+    .filter((b) => !(isIdentifiedBlock(b) && liveToolIDs.has(b.id as string)))
     .map((b) => ({ ...b }))
   if (overlap > 0) {
     let remaining = overlap
@@ -2019,8 +1933,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
       if (before) {
         delete before.streaming
         // Unfinished tool blocks belong to the completed half: close them as
-        // interrupted so their spinners stop without claiming success
-        // (PermissionApproval excluded — see forceCleanupStreamingState).
+        // interrupted so their spinners stop without claiming success.
         if (before.blocks) {
           for (const block of before.blocks) {
             if (block.type === 'tool_use') closeToolAsInterrupted(block)
@@ -2094,6 +2007,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
         ...(remoteQueueId ? { _remoteQueueId: remoteQueueId } : {}),
         ...(data.injected ? { injected: true } : {}),
         ...(data.source ? { source: data.source } : {}),
+        ...(data.speakerId ? { agentId: data.speakerId } : {}),
         seq: nextClientSeq(),
       } as ChatMessage)
       sortMessages(state)
@@ -2132,10 +2046,8 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
     }
     case 'ws_final_blocks': {
       // The server has persisted this turn and is handing over the row's final
-      // content. Adopt it verbatim: the live copy and the DB row are the same
-      // reply in different shapes (the live one still carries raw
-      // <clawbench-ask-question> spans), and comparing those shapes by text is
-      // what used to render the reply twice.
+      // content. Adopt it verbatim: this is the authoritative finalized shape
+      // for the reply and its card/tool blocks.
       //
       // Resolve by id against ANY assistant message, not just a streaming one:
       // a group member's stream_finalize can land before this frame, and the
@@ -2353,6 +2265,15 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
         block.done = true
         if (data.duration_ms !== undefined) block.duration_ms = data.duration_ms
       }
+      return state
+    }
+    case 'ws_card': {
+      const sm = resolveStreamingMsg(state, action.messageId)
+      if (!sm) return state
+      const blocks = sm.blocks!
+      const existing = blocks.find((b) => b.type === 'card' && b.id === action.block.id)
+      if (existing) Object.assign(existing, action.block)
+      else blocks.push({ ...action.block })
       return state
     }
     case 'ws_metadata': {

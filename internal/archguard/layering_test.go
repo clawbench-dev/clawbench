@@ -72,20 +72,10 @@ var pluginSharedPackages = []string{
 // lookup, skill markdown). They are candidates for a follow-up cleanup, not
 // patterns to copy.
 var handlerStoreAllowlist = map[string]string{
-	"internal/handler/handler.go":             "project id lookup for the per-request plumbing (ProjectIDByPath)",
-	"internal/handler/agent.go":               "agent table reads for the settings/agent list endpoints",
-	"internal/handler/agent_install.go":       "install discovery reads agent state directly",
-	"internal/handler/agent_selftest_deep.go": "self-test reads tool-call rows for the deep check",
-	"internal/handler/apps_backend_common.go": "hosted-app backend resolves its project scope",
-	"internal/handler/chat.go":                "chat endpoints read session metadata before delegating",
-	"internal/handler/chat_session.go":        "session CRUD reads/writes store rows",
-	"internal/handler/message_clusters.go":    "cluster cache read/write",
-	"internal/handler/project.go":             "project registry is a store-level concept",
-	"internal/handler/rag_api.go":             "RAG index status query",
-	"internal/handler/session_move.go":        "moving a session needs a transactional store read",
-	"internal/handler/session_resume.go":      "resume reads the last session row",
-	"internal/handler/session_sync.go":        "sync compares client and server rows",
-	"internal/handler/skills.go":              "skill markdown rows",
+	"internal/handler/agent.go":          "agent table reads for the settings/agent list endpoints",
+	"internal/handler/agent_install.go":  "install discovery reads agent state directly",
+	"internal/handler/session_resume.go": "resume reads the last session row",
+	"internal/handler/session_sync.go":   "sync compares client and server rows",
 }
 
 // pluginAllowlist freezes the handful of cross-plugin imports that existed

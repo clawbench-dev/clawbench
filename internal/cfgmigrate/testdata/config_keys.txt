@@ -1,4 +1,4 @@
-config_version: 2
+config_version: 5
 app_idle_stop_minutes
 appearance.bing.copyright
 appearance.bing.file
@@ -89,12 +89,8 @@ helper_model.provider_id
 helper_model.tasks.model
 helper_model.tasks.provider_id
 host
-kb.auto_inject
 kb.embed_batch_size
 kb.enabled
-kb.inject_max_chars
-kb.inject_min_similarity
-kb.inject_top_n
 kb.max_file_mb
 kb.max_text_mb
 kb.poll_interval
@@ -177,7 +173,6 @@ self_improve.max_input_tokens
 self_improve.max_sessions_per_run
 self_improve.max_skill_writes
 self_improve.memory_inject_enabled
-self_improve.memory_inject_limit
 self_improve.memory_max_entries
 self_improve.project_context
 self_improve.promote_min_projects
@@ -329,3 +324,7 @@ wechat.base_url
 wechat.bot_id
 wechat.bot_token
 wechat.user_id
+welcome_dismissed
+workflow.concurrency
+workflow.cron_wait_timeout_min
+workflow.run_timeout_min

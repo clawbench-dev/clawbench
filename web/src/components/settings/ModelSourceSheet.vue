@@ -36,7 +36,7 @@
         </button>
       </template>
 
-      <!-- ── 智能体侧登录：先教怎么登录 ────────────────────────────────── -->
+      <!-- ── 专家侧登录：先教怎么登录 ────────────────────────────────── -->
       <template v-else-if="view === 'login'">
         <p class="ms-lead">{{ t('settings.items.agentModelSourceLoginDesc') }}</p>
         <div class="ms-block">
@@ -367,7 +367,7 @@ async function saveCustom() {
     })
     await apply(created.id)
     // 刚加完一个提供商：通用辅助模型若还空着就提醒一次（说清它是什么、
-    // 影响哪些功能、每个场景都能单独配）。这条路径（设置 → 智能体 → 智能体
+    // 影响哪些功能、每个场景都能单独配）。这条路径（设置 → 专家 → 专家
     // 详情 → 添加模型来源）是新用户最常走的，不能只有 ProviderSetting 那一页弹。
     maybeRemindHelperModel(serverConfig, t, () => emit('changed'))
   } catch (err) {

@@ -3,7 +3,7 @@ package service
 import (
 	"testing"
 
-	"clawbench/internal/db"
+	dbmig "clawbench/internal/db"
 
 	"clawbench/internal/store"
 
@@ -65,7 +65,7 @@ func TestMigrateTaskExecutionMessageIDs_BackfillsOnlyTheUnambiguousCase(t *testi
 	// A script-gated run has no session at all and must be skipped.
 	noSessionExec := insertExecution(t, "", 0)
 
-	assert.True(t, db.MigrateTaskExecutionMessageIDs())
+	assert.True(t, dbmig.MigrateTaskExecutionMessageIDs())
 
 	assert.Equal(t, soloReply, pinnedMessageIDOf(t, soloExec), "the only reply of the only run must be pinned")
 	assert.Zero(t, pinnedMessageIDOf(t, multiExec), "a session with several replies must stay unresolved")
@@ -84,13 +84,13 @@ func TestMigrateTaskExecutionMessageIDs_IsIdempotent(t *testing.T) {
 	reply := insertAssistantReply(t, "s-again", `{"blocks":[{"type":"text","text":"结论"}]}`)
 	execID := insertExecution(t, "s-again", 0)
 
-	require.True(t, db.MigrateTaskExecutionMessageIDs())
+	require.True(t, dbmig.MigrateTaskExecutionMessageIDs())
 	assert.Equal(t, reply, pinnedMessageIDOf(t, execID))
 
 	// A second reply arrives afterwards. The row is already pinned, so the
 	// migration must leave it alone even though the session is now ambiguous.
 	insertAssistantReply(t, "s-again", `{"blocks":[{"type":"text","text":"后来的"}]}`)
-	require.True(t, db.MigrateTaskExecutionMessageIDs())
+	require.True(t, dbmig.MigrateTaskExecutionMessageIDs())
 	assert.Equal(t, reply, pinnedMessageIDOf(t, execID))
 }
 
@@ -98,9 +98,9 @@ func TestMigrateTaskExecutionMessageIDs_IsIdempotent(t *testing.T) {
 // migration must pin it rather than treat the row as empty. An empty string is
 // the only "nothing to show" case.
 func TestMessageContentHasBlocks(t *testing.T) {
-	assert.True(t, db.MessageContentHasBlocksForTest(`{"blocks":[{"type":"text","text":"结论"}]}`))
-	assert.False(t, db.MessageContentHasBlocksForTest(`{"blocks":[]}`))
-	assert.True(t, db.MessageContentHasBlocksForTest("不是 JSON 的历史内容"),
+	assert.True(t, dbmig.MessageContentHasBlocksForTest(`{"blocks":[{"type":"text","text":"结论"}]}`))
+	assert.False(t, dbmig.MessageContentHasBlocksForTest(`{"blocks":[]}`))
+	assert.True(t, dbmig.MessageContentHasBlocksForTest("不是 JSON 的历史内容"),
 		"unparseable content is still a visible reply")
-	assert.False(t, db.MessageContentHasBlocksForTest(""))
+	assert.False(t, dbmig.MessageContentHasBlocksForTest(""))
 }

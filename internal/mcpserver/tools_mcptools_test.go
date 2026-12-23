@@ -49,7 +49,7 @@ func newMCPToolsHost(t *testing.T) (*mcpToolsHost, *Gateway) {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
-	return h, NewGateway(srv.URL, dir)
+	return h, NewGateway(srv.URL, dir, "", "")
 }
 
 func (h *mcpToolsHost) payload() map[string]any {
@@ -58,8 +58,8 @@ func (h *mcpToolsHost) payload() map[string]any {
 		enabled[n] = true
 	}
 	tools := []any{
-		map[string]any{"name": "list_tasks", "label": "列出定时任务", "group": "task", "readOnly": true, "dangerous": false, "bytes": 120, "enabled": enabled["list_tasks"]},
-		map[string]any{"name": "delete_task", "label": "删除定时任务", "group": "task", "readOnly": false, "dangerous": true, "bytes": 140, "enabled": enabled["delete_task"]},
+		map[string]any{"name": "list_tasks", "label": "列出定时任务", "group": "task", "readOnly": true, "needsConfirm": false, "bytes": 120, "enabled": enabled["list_tasks"]},
+		map[string]any{"name": "delete_task", "label": "删除定时任务", "group": "task", "readOnly": false, "needsConfirm": true, "bytes": 140, "enabled": enabled["delete_task"]},
 	}
 	count := 0
 	for _, t := range tools {

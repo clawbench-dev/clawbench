@@ -221,12 +221,9 @@ const SURFACES: Surface[] = [
   },
   {
     name: 'proxy port scan',
-    file: 'src/components/proxy/ProxyPanelContent.vue',
+    file: 'src/components/proxy/ProxyScanDrawer.vue',
     skeleton: '.port-scan-loading--skeleton',
-    row: '.port-scan-item',
-    // The rows sit inside `.port-scan-results` (2dp) which the placeholder does
-    // not; `.port-scan-content` (10dp) is shared and cancels out.
-    extra: 2,
+    row: '.scan-group-head',
   },
   {
     name: 'task tab fallback',

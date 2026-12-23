@@ -88,8 +88,6 @@ const i18n = createI18n({
         projectGroup: 'This project',
         scopeGlobal: 'Global',
         scopeProject: 'Project',
-        autoInjectOn: 'Used in chat',
-        autoInjectOff: 'Not used in chat',
         documents: '{count} files',
         emptyDocuments: 'No files',
         emptyDocumentsDesc: 'Add one',
@@ -243,8 +241,8 @@ describe('KnowledgePanel', () => {
       if (url === '/api/kb/collections') {
         return {
           collections: [
-            { id: 1, name: 'Policies', description: '', scope: 'global', auto_inject: true, doc_count: 2, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
-            { id: 2, name: 'Notes', description: '', scope: 'project', auto_inject: true, doc_count: 2, failed_count: 1, pending_count: 0, created_at: '', updated_at: '' },
+            { id: 1, name: 'Policies', description: '', scope: 'global', doc_count: 2, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
+            { id: 2, name: 'Notes', description: '', scope: 'project', doc_count: 2, failed_count: 1, pending_count: 0, created_at: '', updated_at: '' },
           ],
         }
       }
@@ -519,8 +517,8 @@ describe('KnowledgePanel', () => {
       if (url === '/api/kb/collections') {
         return {
           collections: [
-            { id: 1, name: 'Policies', description: '', scope: 'global', auto_inject: true, doc_count: 1, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
-            { id: 2, name: 'Notes', description: '', scope: 'project', auto_inject: true, doc_count: 2, failed_count: 1, pending_count: 0, created_at: '', updated_at: '' },
+            { id: 1, name: 'Policies', description: '', scope: 'global', doc_count: 1, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
+            { id: 2, name: 'Notes', description: '', scope: 'project', doc_count: 2, failed_count: 1, pending_count: 0, created_at: '', updated_at: '' },
           ],
         }
       }
@@ -650,7 +648,6 @@ describe('KnowledgePanel', () => {
       name: 'Renamed',
       description: '',
       scope: 'project',
-      auto_inject: true,
       doc_count: 2,
       failed_count: 1,
       pending_count: 0,
@@ -736,7 +733,7 @@ describe('KnowledgePanel', () => {
       if (url === '/api/kb/collections') {
         return {
           collections: [
-            { id: 2, name: 'Notes', description: '', scope: 'project', auto_inject: true, doc_count: 2, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
+            { id: 2, name: 'Notes', description: '', scope: 'project', doc_count: 2, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
           ],
         }
       }
@@ -774,8 +771,8 @@ describe('KnowledgePanel', () => {
       if (url === '/api/kb/collections') {
         return {
           collections: [
-            { id: 1, name: 'Beta', description: '', scope: 'global', auto_inject: true, doc_count: 0, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
-            { id: 2, name: 'Alpha', description: '', scope: 'global', auto_inject: true, doc_count: 0, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
+            { id: 1, name: 'Beta', description: '', scope: 'global', doc_count: 0, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
+            { id: 2, name: 'Alpha', description: '', scope: 'global', doc_count: 0, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' },
           ],
         }
       }
@@ -822,7 +819,7 @@ describe('KnowledgePanel', () => {
   it('filters documents by tag', async () => {
     h.apiGet.mockImplementation(async (url: string) => {
       if (url === '/api/kb/collections') {
-        return { collections: [{ id: 2, name: 'Notes', description: '', scope: 'project', auto_inject: true, doc_count: 2, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' }] }
+        return { collections: [{ id: 2, name: 'Notes', description: '', scope: 'project', doc_count: 2, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' }] }
       }
       if (url.startsWith('/api/kb/documents')) {
         return { documents: [doc(1, { tags: '制度, 报销' }), doc(2, { tags: '产品' })] }
@@ -845,7 +842,7 @@ describe('KnowledgePanel', () => {
   it('offers to re-add a deleted file from its source', async () => {
     h.apiGet.mockImplementation(async (url: string) => {
       if (url === '/api/kb/collections') {
-        return { collections: [{ id: 2, name: 'Notes', description: '', scope: 'project', auto_inject: true, doc_count: 1, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' }] }
+        return { collections: [{ id: 2, name: 'Notes', description: '', scope: 'project', doc_count: 1, failed_count: 0, pending_count: 0, created_at: '', updated_at: '' }] }
       }
       if (url.startsWith('/api/kb/documents')) {
         return { documents: [doc(1, { source_path: '/p/a.md' })] }

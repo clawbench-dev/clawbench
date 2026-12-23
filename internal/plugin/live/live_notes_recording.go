@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"clawbench/internal/httpx"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
 )
 
@@ -52,7 +52,7 @@ type liveRecordingSession struct {
 
 // sealRecording is the container-closing step, a variable so tests can drive
 // the handler without a real MediaRecorder stream.
-var sealRecording = service.SealLiveNoteRecording
+var sealRecording = livenotes.SealLiveNoteRecording
 
 var (
 	liveRecordingMu       sync.Mutex
@@ -127,7 +127,7 @@ func ServeLiveShareNoteRecording(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := query.Get("recordingId")
-	if !service.ValidLiveNoteRecordingID(id) {
+	if !livenotes.ValidLiveNoteRecordingID(id) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}
@@ -177,22 +177,22 @@ func ServeLiveShareNoteRecording(w http.ResponseWriter, r *http.Request) {
 // answering the request itself when the meeting is gone or its folder cannot be
 // created. Split out of the handler because both failures are "log and return
 // 500-ish", which is what pushed the handler over the complexity budget.
-func liveRecordingMeetingDir(w http.ResponseWriter, r *http.Request, token string, projectID int64, projectPath string) (service.LiveNotesPaths, bool) {
-	note, exists, err := service.GetLiveNote(token)
+func liveRecordingMeetingDir(w http.ResponseWriter, r *http.Request, token string, projectID int64, projectPath string) (livenotes.LiveNotesPaths, bool) {
+	note, exists, err := livenotes.GetLiveNote(token)
 	if err != nil {
 		slog.Error("live notes: recording meeting lookup failed", "err", err)
 		model.WriteError(w, model.Internal(err))
-		return service.LiveNotesPaths{}, false
+		return livenotes.LiveNotesPaths{}, false
 	}
 	if !exists {
 		http.NotFound(w, r)
-		return service.LiveNotesPaths{}, false
+		return livenotes.LiveNotesPaths{}, false
 	}
-	paths, err := service.EnsureMeetingDir(token, projectID, projectPath, note.Title, note.StartedAt)
+	paths, err := livenotes.EnsureMeetingDir(token, projectID, projectPath, note.Title, note.StartedAt)
 	if err != nil {
 		slog.Warn("live notes: meeting folder unavailable for recording", "err", err)
 		model.WriteError(w, model.Internal(err))
-		return service.LiveNotesPaths{}, false
+		return livenotes.LiveNotesPaths{}, false
 	}
 	return paths, true
 }
@@ -224,7 +224,7 @@ func readRecordingChunk(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 // stream, not a server failure, and the caller answers it without the
 // internal-error envelope. Every other non-200 status has an error attached.
 func appendLiveRecordingChunk(
-	paths service.LiveNotesPaths,
+	paths livenotes.LiveNotesPaths,
 	token, id string,
 	seq int,
 	at int64,
@@ -245,10 +245,10 @@ func appendLiveRecordingChunk(
 		if len(liveRecordingSessions) >= liveNoteRecordingMaxSessions {
 			return "", 0, 0, http.StatusTooManyRequests, errors.New("too many recording sessions")
 		}
-		if err := service.EnsureLiveNoteRecordingDir(paths); err != nil {
+		if err := livenotes.EnsureLiveNoteRecordingDir(paths); err != nil {
 			return "", 0, 0, http.StatusInternalServerError, err
 		}
-		name := service.LiveNoteRecordingFileName(at, id)
+		name := livenotes.LiveNoteRecordingFileName(at, id)
 		// O_EXCL: a leftover file with the same name means this id was already
 		// used, and appending to it would mix two recordings.
 		path := filepath.Join(paths.Dir, name)
@@ -268,7 +268,7 @@ func appendLiveRecordingChunk(
 	if seq > sess.nextSeq {
 		return "", 0, 0, http.StatusConflict, nil
 	}
-	if sess.bytes+int64(len(chunk)) > service.LiveNoteRecordingMaxBytes {
+	if sess.bytes+int64(len(chunk)) > livenotes.LiveNoteRecordingMaxBytes {
 		delete(liveRecordingSessions, key)
 		return "", 0, 0, http.StatusRequestEntityTooLarge, errors.New("recording too large")
 	}
@@ -320,7 +320,7 @@ func ServeLiveShareNoteRecordingFinish(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !service.ValidLiveNoteRecordingID(body.RecordingID) {
+	if !livenotes.ValidLiveNoteRecordingID(body.RecordingID) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "BadRequest")
 		return
 	}

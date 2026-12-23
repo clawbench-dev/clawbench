@@ -16,6 +16,13 @@ import "clawbench/internal/plugins"
 func MountTerminalRoutes(m plugins.Mount) {
 	// Terminal (interactive web terminal with PTY + WebSocket + xterm.js)
 	m.Auth("/api/terminal/ws", TerminalWebSocket)
+	m.Auth("/api/terminal/ssh/connect", ServeSSHConnect)
+	m.Auth("/api/terminal/serial/connect", ServeSerialConnect)
+	// Saved SSH connections (P2): installation-wide records, no project scope.
+	m.Auth("/api/ssh-connections", ServeSSHConnections)
+	m.Auth("/api/ssh-connections/", ServeSSHConnectionByID)
+	m.Auth("/api/ssh-connections/import-preview", ServeSSHConfigImportPreview)
+	m.Auth("/api/ssh-connections/import", ServeSSHConfigImport)
 	m.Auth("/api/terminal/status", TerminalStatus)
 	m.Auth("/api/terminal/close", TerminalClose)
 	m.Auth("/api/terminal/quick-commands", ServeQuickCommands)

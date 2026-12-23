@@ -26,7 +26,7 @@
           alt=""
           aria-hidden="true"
         />
-        <Boxes v-else :size="14" class="panel-header-icon" aria-hidden="true" />
+        <span v-else class="panel-header-icon" aria-hidden="true"><Boxes :size="16" /></span>
         <span class="host-app-heading-name" :title="app.name">{{ app.name }}</span>
       </div>
     </ActionBar>
@@ -240,10 +240,11 @@ const emit = defineEmits<{
   (e: 'runtime-changed'): void
   /** 应用请求把文字/图片放进聊天输入框（不发送）。 */
   (e: 'inject-chat', payload: { text: string; files: string[] }): void
-  /** 应用请求打开它自己的某个智能体的聊天。 */
+  /** 应用请求打开它自己的某个专家的聊天。 */
   (e: 'open-chat', payload: { appId: string; agent: string; text: string }): void
   /** 应用请求用平台的文件查看器打开一个文件。 */
   (e: 'open-file', payload: { path: string }): void
+  (e: 'open-workflow', payload: { appId: string; workflow: string }): void
 }>()
 
 const { t, locale } = useI18n()
@@ -459,8 +460,8 @@ function buildHostBridge(appId: string): Record<string, unknown> {
       if (!text.trim() && !files.length) return
       emitInjectChat(text, files)
     },
-    // 应用页面请求打开自己的某个智能体。只带应用 id + 清单里的 key 或平台
-    // agent id；真正的归属校验在 App.vue（它能看到完整的智能体列表）。
+    // 应用页面请求打开自己的某个专家。只带应用 id + 清单里的 key 或平台
+    // agent id；真正的归属校验在 App.vue（它能看到完整的专家列表）。
     openChat: (payload: { agent?: string; text?: string }) => {
       const agent = typeof payload?.agent === 'string' ? payload.agent : ''
       if (!agent) return
@@ -475,6 +476,12 @@ function buildHostBridge(appId: string): Record<string, unknown> {
       setPendingItemDrag(useAppScopedItem(itemEntryFromPayload(payload?.item), appId))
     },
     dragItemEnd: () => setPendingItemDrag(null),
+    // 应用页面请求打开它自带的某个流程（只读画布）。归属校验在 App.vue。
+    openWorkflow: (payload: { workflow?: string }) => {
+      const workflow = typeof payload?.workflow === 'string' ? payload.workflow : ''
+      if (!workflow) return
+      emit('open-workflow', { appId, workflow })
+    },
     // 应用请求"用平台查看器打开这个文件"。
     //
     // 与 openChat 同一条路子：真正能打开什么由主界面决定（它持有项目路径、
@@ -919,15 +926,20 @@ defineExpose({
   color: var(--text-primary);
 }
 
-/* 应用自带图标是图片：和左栏按钮同一个 16dp 方块。图片比同尺寸的字形看起来
-   小一圈，所以比 14dp 的 lucide 大一号（应用中心列表 32dp / 26dp 是同一个
-   比例）。 */
+/* 应用自带图标是图片：和所有页签的页头标识同一枚圆形淡底徽章——26dp 圆底、
+   16dp 图片（比同页其它 14dp 的工具图标大一圈），和 `panel-header-icon` 的
+   几何一致。 */
 .host-app-heading-icon {
   flex: 0 0 auto;
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
+  /* Same circular accent tile as every other tab's header glyph
+     (`panel-header-icon`): 26dp tile, 16dp picture inside. */
+  box-sizing: border-box;
+  width: calc(26 * var(--dp));
+  height: calc(26 * var(--dp));
+  padding: calc(5 * var(--dp));
   object-fit: contain;
-  border-radius: var(--radius-sm);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
 
 .host-app-heading-name {

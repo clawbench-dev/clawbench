@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package mcpserver
 
 import (
@@ -14,14 +15,14 @@ import (
 	"clawbench/internal/model"
 )
 
-// 智能体管理工具：列表、查看、创建（克隆 / 自定义 ACP）、修改、删除、两级自检。
+// 专家管理工具：列表、查看、创建（克隆 / 自定义 ACP）、修改、删除、两级自检。
 //
 // 与旧的 /cb-agent 斜杠命令相比，这里把「怎么调接口」固化在工具里：项目作用域
 // 由 Gateway 带上的 cookie 决定，模型不再需要拼 base URL、令牌或 cookie。
 //
 // 两条安全边界：
 //   - 删除是危险动作。本文件只做实现，执行前的用户确认由主进程统一拦截。
-//   - 创建后必须自检。新建出来的智能体「看起来建好了」和「真能用」在没有自检
+//   - 创建后必须自检。新建出来的专家「看起来建好了」和「真能用」在没有自检
 //     之前完全一样，所以工具描述里明确要求模型接着调 self_test_agent；若自检
 //     失败，模型必须如实报告，而不是宣称成功。
 
@@ -31,27 +32,33 @@ func init() {
 
 // ── 共享响应结构 ──
 
-// ToolPolicyView 是内置智能体工具授权的可读形状（与 model.ToolPolicy 的
+// ToolPolicyView 是内置专家工具授权的可读形状（与 model.ToolPolicy 的
 // JSON 字段一致）。零值表示什么工具都不给。
 type ToolPolicyView struct {
-	Allow             []string `json:"allow"`
-	MaxRounds         int      `json:"maxRounds,omitempty"`
-	MaxToolCalls      int      `json:"maxToolCalls,omitempty"`
-	MaxSubagents      int      `json:"maxSubagents,omitempty"`
-	BashTimeoutSec    int      `json:"bashTimeoutSec,omitempty"`
-	RestrictToWorkDir bool     `json:"restrictToWorkDir,omitempty"`
+	Allow        []string `json:"allow"`
+	MaxRounds    int      `json:"maxRounds,omitempty"`
+	MaxToolCalls int      `json:"maxToolCalls,omitempty"`
+	MaxSubagents int      `json:"maxSubagents,omitempty"`
+	// MaxParallelSubagents 是同时跑几个子专家（0 = 默认 4）；与
+	// MaxSubagents 不同：那个是总数上限（超了拒绝），这个是并发上限（超了排队）。
+	MaxParallelSubagents int  `json:"maxParallelSubagents,omitempty"`
+	BashTimeoutSec       int  `json:"bashTimeoutSec,omitempty"`
+	RestrictToWorkDir    bool `json:"restrictToWorkDir,omitempty"`
 }
 
-// agentRecord 是 GET /api/agents 里单个智能体的原始记录，只保留工具需要的字段。
+// agentRecord 是 GET /api/agents 里单个专家的原始记录，只保留工具需要的字段。
 // 模型价格、ACP 缓存、派生能力位由前端消费，这里不取。
 //
 // 注意：列表里的 agent 是 model.Agent 的嵌入包装，字段名走 model.Agent 的
 // json tag（驼峰 preferredModel），不是 PATCH body 的下划线名。
 type agentRecord struct {
-	ID                      string `json:"id"`
-	Name                    string `json:"name"`
-	Specialty               string `json:"specialty"`
-	Backend                 string `json:"backend"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Specialty string `json:"specialty"`
+	Backend   string `json:"backend"`
+	// HarnessID is the harness instance the agent runs on. The model list and
+	// every capability bit belong to that row, so a refresh targets it.
+	HarnessID               string `json:"harnessId"`
 	Transport               string `json:"transport"`
 	AcpCommand              string `json:"acpCommand"`
 	PreferredModel          string `json:"preferredModel"`
@@ -67,16 +74,16 @@ type agentRecord struct {
 	Default    bool   `json:"-"`
 	ProjectID  *int64 `json:"projectId"`
 	ProviderID *int64 `json:"providerId"`
-	// SourceApp 非空表示这是应用自带的智能体：应用清单里的 skills / mcp 只是
-	// 它的初始勾选；之后跟普通智能体一样按同一张清单判断（见 model.ServerPicked）。
+	// SourceApp 非空表示这是应用自带的专家：应用清单里的 skills / mcp 只是
+	// 它的初始勾选；之后跟普通专家一样按同一张清单判断（见 model.ServerPicked）。
 	SourceApp  string    `json:"sourceApp"`
 	MCPServers mcpPolicy `json:"mcpServers"`
-	// SkillAllow 是这个智能体显式勾上的技能名；SkillUnpicked 是显式取消的。
+	// SkillAllow 是这个专家显式勾上的技能名；SkillUnpicked 是显式取消的。
 	// 两边都没写的技能按来源默认表判断（ClawBench 自带、应用自带、用户主动加
 	// 的默认勾上；扫描发现的默认不勾）。
 	SkillAllow    []string `json:"skillAllow"`
 	SkillUnpicked []string `json:"skillUnpicked"`
-	// ToolPolicy 是内置智能体的工具授权；外部 CLI 忽略它。
+	// ToolPolicy 是内置专家的工具授权；外部 CLI 忽略它。
 	ToolPolicy ToolPolicyView `json:"toolPolicy"`
 	// AvatarStyle 只用来告诉模型「头像是什么风格」；头像原始 SVG 不返回。
 	AvatarStyle string `json:"avatarStyle"`
@@ -98,7 +105,7 @@ type agentListResponse struct {
 	DefaultAgent string        `json:"defaultAgent"`
 }
 
-// fetchAgentList 拉一次列表，供列表工具与「按 id 找智能体」共用。
+// fetchAgentList 拉一次列表，供列表工具与「按 id 找专家」共用。
 func fetchAgentList(ctx context.Context, gw *Gateway) (agentListResponse, error) {
 	var list agentListResponse
 	if err := gw.Get(ctx, "/api/agents", &list); err != nil {
@@ -112,7 +119,7 @@ func fetchAgentList(ctx context.Context, gw *Gateway) (agentListResponse, error)
 	return list, nil
 }
 
-// errAgentNotFound 按 id 找不到智能体时的统一文案。带上可用 id 列表，
+// errAgentNotFound 按 id 找不到专家时的统一文案。带上可用 id 列表，
 // 模型能据此自己改正，不必再猜一次。
 func errAgentNotFound(list agentListResponse, id string) error {
 	ids := make([]string, 0, len(list.Agents))
@@ -121,15 +128,15 @@ func errAgentNotFound(list agentListResponse, id string) error {
 	}
 	sort.Strings(ids)
 	if len(ids) == 0 {
-		return fmt.Errorf("当前项目中找不到智能体 %q（当前项目没有任何可见的智能体，先用 list_agents 确认）", id)
+		return fmt.Errorf("当前项目中找不到专家 %q（当前项目没有任何可见的专家，先用 list_agents 确认）", id)
 	}
-	return fmt.Errorf("当前项目中找不到智能体 %q（可用：%s；先用 list_agents 确认 id）", id, strings.Join(ids, ", "))
+	return fmt.Errorf("当前项目中找不到专家 %q（可用：%s；先用 list_agents 确认 id）", id, strings.Join(ids, ", "))
 }
 
-// fetchAgentByID 按 id 找智能体，找不到时用统一文案。
+// fetchAgentByID 按 id 找专家，找不到时用统一文案。
 //
 // 没有「按 id 单查」的接口，列表端点已按当前项目过滤，正是模型视角下可见的
-// 那一批。本包多个模块（智能体工具、MCP 策略工具）都靠它，只此一份实现，
+// 那一批。本包多个模块（专家工具、MCP 策略工具）都靠它，只此一份实现，
 // 免得同一件事出现两套错误文案。
 func fetchAgentByID(ctx context.Context, gw *Gateway, id string) (agentRecord, error) {
 	if strings.TrimSpace(id) == "" {
@@ -151,11 +158,11 @@ func fetchAgentByID(ctx context.Context, gw *Gateway, id string) (agentRecord, e
 
 // AgentSummary 是列表和写操作返回给模型的精简信息：能定位、能辨认即可。
 type AgentSummary struct {
-	ID             string   `json:"id" jsonschema:"智能体 ID，后续工具都靠它"`
+	ID             string   `json:"id" jsonschema:"专家 ID，后续工具都靠它"`
 	Name           string   `json:"name" jsonschema:"显示名"`
 	Backend        string   `json:"backend" jsonschema:"后端类型（如 codebuddy、claude、builtin、custom-acp）"`
-	Models         []string `json:"models,omitempty" jsonschema:"该智能体可用的模型 ID 列表"`
-	PreferredModel string   `json:"preferredModel,omitempty" jsonschema:"默认模型，空表示由智能体自己决定"`
+	Models         []string `json:"models,omitempty" jsonschema:"该专家可用的模型 ID 列表"`
+	PreferredModel string   `json:"preferredModel,omitempty" jsonschema:"默认模型，空表示由专家自己决定"`
 	Disabled       bool     `json:"disabled" jsonschema:"是否已停用（停用后不出现在任何新建入口）"`
 }
 
@@ -176,8 +183,8 @@ type listAgentsArgs struct{}
 
 // AgentListResult 是 list_agents 的返回值。
 type AgentListResult struct {
-	Agents       []AgentSummary `json:"agents" jsonschema:"当前项目可见的智能体"`
-	DefaultAgent string         `json:"defaultAgent,omitempty" jsonschema:"默认智能体的 ID"`
+	Agents       []AgentSummary `json:"agents" jsonschema:"当前项目可见的专家"`
+	DefaultAgent string         `json:"defaultAgent,omitempty" jsonschema:"默认专家的 ID"`
 }
 
 func toolListAgents(srv *mcp.Server, gw *Gateway) {
@@ -206,30 +213,30 @@ func toolListAgents(srv *mcp.Server, gw *Gateway) {
 
 // GetAgentArgs 是 get_agent 的参数。
 type GetAgentArgs struct {
-	AgentID string `json:"agent_id" jsonschema:"智能体 ID，先从 list_agents 取得"`
+	AgentID string `json:"agent_id" jsonschema:"专家 ID，先从 list_agents 取得"`
 }
 
 // AgentDetail 是 get_agent 的返回值：比列表多出用户可改的配置项，
 // 但不含头像原始数据、模型价格与派生能力位。
 type AgentDetail struct {
-	ID                      string         `json:"id" jsonschema:"智能体 ID"`
+	ID                      string         `json:"id" jsonschema:"专家 ID"`
 	Name                    string         `json:"name" jsonschema:"显示名"`
 	Specialty               string         `json:"specialty,omitempty" jsonschema:"专长描述"`
 	Backend                 string         `json:"backend" jsonschema:"后端类型"`
 	Transport               string         `json:"transport" jsonschema:"传输方式：acp-stdio 或 in-process"`
-	AcpCommand              string         `json:"acpCommand,omitempty" jsonschema:"ACP 启动命令（仅自定义 ACP 智能体可改）"`
+	AcpCommand              string         `json:"acpCommand,omitempty" jsonschema:"ACP 启动命令（仅自定义 ACP 专家可改）"`
 	Models                  []string       `json:"models,omitempty" jsonschema:"可用模型 ID"`
 	PreferredModel          string         `json:"preferredModel,omitempty" jsonschema:"默认模型"`
-	PreferredMode           string         `json:"preferredMode,omitempty" jsonschema:"默认 ACP 模式，空表示用智能体默认"`
+	PreferredMode           string         `json:"preferredMode,omitempty" jsonschema:"默认 ACP 模式，空表示用专家默认"`
 	PreferredThinkingEffort string         `json:"preferredThinkingEffort,omitempty" jsonschema:"默认思考深度"`
 	CustomSystemPrompt      string         `json:"customSystemPrompt,omitempty" jsonschema:"用户追加的系统提示词"`
 	Disabled                bool           `json:"disabled" jsonschema:"是否已停用"`
-	Default                 bool           `json:"default" jsonschema:"是否为默认智能体（默认智能体不能删除、不能停用、不能限定项目）"`
+	Default                 bool           `json:"default" jsonschema:"是否为默认专家（默认专家不能删除、不能停用、不能限定项目）"`
 	ProjectScoped           bool           `json:"projectScoped" jsonschema:"是否只在本项目可见"`
 	ProviderID              *int64         `json:"providerId,omitempty" jsonschema:"绑定的模型提供商 ID；空表示不绑定"`
 	SkillAllow              []string       `json:"skillAllow" jsonschema:"显式勾上的技能名（注入系统提示词）"`
 	SkillUnpicked           []string       `json:"skillUnpicked" jsonschema:"显式取消的技能名"`
-	ToolPolicy              ToolPolicyView `json:"toolPolicy" jsonschema:"内置智能体的工具授权；外部 CLI 忽略"`
+	ToolPolicy              ToolPolicyView `json:"toolPolicy" jsonschema:"内置专家的工具授权；外部 CLI 忽略"`
 	AvatarStyle             string         `json:"avatarStyle,omitempty" jsonschema:"头像风格；空表示默认"`
 	HasAvatar               bool           `json:"hasAvatar" jsonschema:"是否设置过头像（原始图片不返回）"`
 }
@@ -291,14 +298,14 @@ func toolGetAgent(srv *mcp.Server, gw *Gateway) {
 // 两者都不传或都传时直接报错，不替模型猜。服务端不接受客户端指定 backend，
 // 所以这里也没有 backend 参数。
 type CreateAgentArgs struct {
-	Name       string `json:"name" jsonschema:"新智能体的显示名，全局唯一"`
-	SourceID   string `json:"source_id,omitempty" jsonschema:"克隆形态：被克隆的智能体 ID（来自 list_agents），克隆会继承它的后端、命令与模型"`
+	Name       string `json:"name" jsonschema:"新专家的显示名，全局唯一"`
+	SourceID   string `json:"source_id,omitempty" jsonschema:"克隆形态：被克隆的专家 ID（来自 list_agents），克隆会继承它的后端、命令与模型"`
 	AcpCommand string `json:"acp_command,omitempty" jsonschema:"自定义 ACP 形态：启动其 ACP 服务端的命令，如 trae acp；按空格拆分，不支持引号"`
 }
 
 // CreateAgentResult 是 create_agent 的返回值。
 type CreateAgentResult struct {
-	Agent    AgentSummary `json:"agent" jsonschema:"新建的智能体"`
+	Agent    AgentSummary `json:"agent" jsonschema:"新建的专家"`
 	NextStep string       `json:"nextStep" jsonschema:"下一步必须做的事"`
 }
 
@@ -318,7 +325,7 @@ func toolCreateAgent(srv *mcp.Server, gw *Gateway) {
 		acpCommand := strings.TrimSpace(args.AcpCommand)
 		if (sourceID == "") == (acpCommand == "") {
 			return nil, nil, fmt.Errorf(
-				"必须且只能选择一种创建方式：克隆已有智能体传 source_id，创建自定义 ACP 智能体传 acp_command",
+				"必须且只能选择一种创建方式：克隆已有专家传 source_id，创建自定义 ACP 专家传 acp_command",
 			)
 		}
 
@@ -347,39 +354,40 @@ func toolCreateAgent(srv *mcp.Server, gw *Gateway) {
 // 其余沿用当前值（主进程的 PATCH 是整份替换，合并必须在这里做，否则改一个
 // 字段会把预算和沙箱开关一起清零）。
 type ToolPolicyPatch struct {
-	Allow             *[]string `json:"allow,omitempty" jsonschema:"授予的能力：fs.read / fs.write / exec；exec 隐含另外两项"`
-	MaxRounds         *int      `json:"maxRounds,omitempty" jsonschema:"每回合最多几轮模型往返，0 = 不限"`
-	MaxToolCalls      *int      `json:"maxToolCalls,omitempty" jsonschema:"每回合最多几次工具调用，0 = 不限"`
-	MaxSubagents      *int      `json:"maxSubagents,omitempty" jsonschema:"每回合最多几个子智能体，0 = 不限"`
-	BashTimeoutSec    *int      `json:"bashTimeoutSec,omitempty" jsonschema:"单条命令超时（秒），0 = 默认"`
-	RestrictToWorkDir *bool     `json:"restrictToWorkDir,omitempty" jsonschema:"true = 文件工具只能在工作目录内"`
+	Allow                *[]string `json:"allow,omitempty" jsonschema:"授予的能力：fs.read / fs.write / exec；exec 隐含另外两项"`
+	MaxRounds            *int      `json:"maxRounds,omitempty" jsonschema:"每回合最多几轮模型往返，0 = 不限"`
+	MaxToolCalls         *int      `json:"maxToolCalls,omitempty" jsonschema:"每回合最多几次工具调用，0 = 不限"`
+	MaxSubagents         *int      `json:"maxSubagents,omitempty" jsonschema:"每回合最多几个子专家，0 = 不限"`
+	MaxParallelSubagents *int      `json:"maxParallelSubagents,omitempty" jsonschema:"最多几个子专家同时跑，超出的排队；0 = 默认 4"`
+	BashTimeoutSec       *int      `json:"bashTimeoutSec,omitempty" jsonschema:"单条命令超时（秒），0 = 默认"`
+	RestrictToWorkDir    *bool     `json:"restrictToWorkDir,omitempty" jsonschema:"true = 文件工具只能在工作目录内"`
 }
 
 // UpdateAgentArgs 是 update_agent 的参数。指针字段表示「是否修改」：
 // nil 表示不改，非 nil 表示写入该值（包括空串、false）。
 type UpdateAgentArgs struct {
-	AgentID                 string           `json:"agent_id" jsonschema:"要修改的智能体 ID"`
+	AgentID                 string           `json:"agent_id" jsonschema:"要修改的专家 ID"`
 	Name                    *string          `json:"name,omitempty" jsonschema:"新显示名，全局唯一"`
 	Specialty               *string          `json:"specialty,omitempty" jsonschema:"专长描述"`
-	PreferredModel          *string          `json:"preferred_model,omitempty" jsonschema:"默认模型，须为 models 里的 id；空串交给智能体决定"`
-	PreferredMode           *string          `json:"preferred_mode,omitempty" jsonschema:"默认 ACP 模式，必须是该智能体上报过的模式"`
+	PreferredModel          *string          `json:"preferred_model,omitempty" jsonschema:"默认模型，须为 models 里的 id；空串交给专家决定"`
+	PreferredMode           *string          `json:"preferred_mode,omitempty" jsonschema:"默认 ACP 模式，必须是该专家上报过的模式"`
 	PreferredThinkingEffort *string          `json:"preferred_thinking_effort,omitempty" jsonschema:"默认思考深度（low / medium / high），须为支持的等级"`
 	CustomSystemPrompt      *string          `json:"custom_system_prompt,omitempty" jsonschema:"用户追加的系统提示词"`
-	AcpCommand              *string          `json:"acp_command,omitempty" jsonschema:"ACP 启动命令，仅自定义 ACP 智能体（backend=custom-acp）可改；内置后端改会报错"`
-	Disabled                *bool            `json:"disabled,omitempty" jsonschema:"是否停用；默认智能体不能停用"`
+	AcpCommand              *string          `json:"acp_command,omitempty" jsonschema:"ACP 启动命令，仅自定义 ACP 专家（backend=custom-acp）可改；内置后端改会报错"`
+	Disabled                *bool            `json:"disabled,omitempty" jsonschema:"是否停用；默认专家不能停用"`
 	AutoApprove             *bool            `json:"auto_approve,omitempty" jsonschema:"新会话是否默认自动批准工具调用"`
-	ProjectScope            *bool            `json:"project_scope,omitempty" jsonschema:"true 只在本项目可见，false 恢复全局；默认智能体不能限定"`
+	ProjectScope            *bool            `json:"project_scope,omitempty" jsonschema:"true 只在本项目可见，false 恢复全局；默认专家不能限定"`
 	SortOrder               *int             `json:"sort_order,omitempty" jsonschema:"排序号，0 起，越小越靠前"`
 	SkillAllow              *[]string        `json:"skill_allow,omitempty" jsonschema:"显式勾上的技能名（完整替换）；未在两份名单里的按来源默认表"`
 	SkillUnpicked           *[]string        `json:"skill_unpicked,omitempty" jsonschema:"显式取消的技能名（完整替换）"`
-	ToolPolicy              *ToolPolicyPatch `json:"tool_policy,omitempty" jsonschema:"内置智能体的工具授权；只改传了的字段，其余保持当前值"`
+	ToolPolicy              *ToolPolicyPatch `json:"tool_policy,omitempty" jsonschema:"内置专家的工具授权；只改传了的字段，其余保持当前值"`
 	ProviderID              *int64           `json:"provider_id,omitempty" jsonschema:"绑定的模型提供商 ID（先用 list_model_providers 查）；0 表示解绑"`
 	Avatar                  *string          `json:"avatar,omitempty" jsonschema:"头像原始 SVG 或 data:image URI；一般让用户在设置页挑选，不要自己画"`
 }
 
 // UpdateAgentResult 是 update_agent 的返回值。
 type UpdateAgentResult struct {
-	Agent    AgentDetail `json:"agent" jsonschema:"修改后的智能体（含技能白名单与工具授权）"`
+	Agent    AgentDetail `json:"agent" jsonschema:"修改后的专家（含技能白名单与工具授权）"`
 	NextStep string      `json:"nextStep" jsonschema:"下一步建议"`
 }
 
@@ -546,10 +554,12 @@ func mergeToolPolicy(cur ToolPolicyView, patch ToolPolicyPatch) (map[string]any,
 	maxRounds := pickInt(patch.MaxRounds, cur.MaxRounds)
 	maxToolCalls := pickInt(patch.MaxToolCalls, cur.MaxToolCalls)
 	maxSubagents := pickInt(patch.MaxSubagents, cur.MaxSubagents)
+	maxParallel := pickInt(patch.MaxParallelSubagents, cur.MaxParallelSubagents)
 	bashTimeoutSec := pickInt(patch.BashTimeoutSec, cur.BashTimeoutSec)
 	for name, v := range map[string]int{
 		"maxRounds": maxRounds, "maxToolCalls": maxToolCalls,
-		"maxSubagents": maxSubagents, "bashTimeoutSec": bashTimeoutSec,
+		"maxSubagents": maxSubagents, "maxParallelSubagents": maxParallel,
+		"bashTimeoutSec": bashTimeoutSec,
 	} {
 		if v < 0 {
 			return nil, fmt.Errorf("tool_policy.%s 不能为负数", name)
@@ -560,12 +570,13 @@ func mergeToolPolicy(cur ToolPolicyView, patch ToolPolicyPatch) (map[string]any,
 		restrict = *patch.RestrictToWorkDir
 	}
 	return map[string]any{
-		"allow":             allow,
-		"maxRounds":         maxRounds,
-		"maxToolCalls":      maxToolCalls,
-		"maxSubagents":      maxSubagents,
-		"bashTimeoutSec":    bashTimeoutSec,
-		"restrictToWorkDir": restrict,
+		"allow":                allow,
+		"maxRounds":            maxRounds,
+		"maxToolCalls":         maxToolCalls,
+		"maxSubagents":         maxSubagents,
+		"maxParallelSubagents": maxParallel,
+		"bashTimeoutSec":       bashTimeoutSec,
+		"restrictToWorkDir":    restrict,
 	}, nil
 }
 
@@ -580,14 +591,14 @@ func pickInt(v *int, fallback int) int {
 
 // DeleteAgentArgs 是 delete_agent 的参数。
 type DeleteAgentArgs struct {
-	AgentID string `json:"agent_id" jsonschema:"要删除的智能体 ID"`
+	AgentID string `json:"agent_id" jsonschema:"要删除的专家 ID"`
 }
 
 // DeleteAgentResult 是 delete_agent 的返回值。
 type DeleteAgentResult struct {
-	Deleted            string `json:"deleted" jsonschema:"已删除的智能体 ID"`
-	ReplacementAgentID string `json:"replacementAgentId" jsonschema:"接管其会话的默认智能体 ID"`
-	ReplacementName    string `json:"replacementName" jsonschema:"接管其会话的默认智能体名称"`
+	Deleted            string `json:"deleted" jsonschema:"已删除的专家 ID"`
+	ReplacementAgentID string `json:"replacementAgentId" jsonschema:"接管其会话的默认专家 ID"`
+	ReplacementName    string `json:"replacementName" jsonschema:"接管其会话的默认专家名称"`
 	Sessions           int    `json:"sessions" jsonschema:"被转交的会话数"`
 	Tasks              int    `json:"tasks" jsonschema:"被转交的定时任务数"`
 	Groups             int    `json:"groups" jsonschema:"被转交的群成员关系数"`
@@ -620,7 +631,7 @@ func toolDeleteAgent(srv *mcp.Server, gw *Gateway) {
 
 // SelfTestArgs 是两个自检工具共用的参数。
 type SelfTestArgs struct {
-	AgentID string `json:"agent_id" jsonschema:"要自检的智能体 ID"`
+	AgentID string `json:"agent_id" jsonschema:"要自检的专家 ID"`
 }
 
 // SelfTestCheck 是一项自检结果。
@@ -632,11 +643,11 @@ type SelfTestCheck struct {
 
 // SelfTestResult 是 self_test_agent 的返回值。
 type SelfTestResult struct {
-	AgentID string          `json:"agentId" jsonschema:"被测智能体 ID"`
+	AgentID string          `json:"agentId" jsonschema:"被测专家 ID"`
 	OK      bool            `json:"ok" jsonschema:"是否没有失败项（warn 不算失败）"`
 	Passed  int             `json:"passed" jsonschema:"通过项数"`
 	Failed  int             `json:"failed" jsonschema:"失败项数"`
-	Warned  int             `json:"warned" jsonschema:"警告项数（降级但可用，如 ACP 智能体首轮前尚未上报模型）"`
+	Warned  int             `json:"warned" jsonschema:"警告项数（降级但可用，如 ACP 专家首轮前尚未上报模型）"`
 	Checks  []SelfTestCheck `json:"checks" jsonschema:"逐项结果"`
 }
 
@@ -645,7 +656,7 @@ type DeepSelfTestDeep struct {
 	Reply      string `json:"reply,omitempty" jsonschema:"模型的实际回复"`
 	Transport  string `json:"transport,omitempty" jsonschema:"实际使用的传输方式（来自落库的元数据）"`
 	StopReason string `json:"stopReason,omitempty" jsonschema:"停止原因，如 end_turn"`
-	Model      string `json:"model,omitempty" jsonschema:"本轮实际请求的模型，空表示交给智能体决定"`
+	Model      string `json:"model,omitempty" jsonschema:"本轮实际请求的模型，空表示交给专家决定"`
 	DurationMs int64  `json:"durationMs" jsonschema:"耗时（毫秒）"`
 }
 
@@ -660,6 +671,11 @@ type DeepSelfTestResult struct {
 // agentSubPath 拼出带转义 id 的子资源路径，避免 id 里的 / 或 % 破坏路由。
 func agentSubPath(id, suffix string) string {
 	return "/api/agents/" + url.PathEscape(id) + suffix
+}
+
+// harnessSubPath 同 agentSubPath，针对 /api/harnesses 下的实例子资源。
+func harnessSubPath(id, suffix string) string {
+	return "/api/harnesses/" + url.PathEscape(id) + suffix
 }
 
 func toolSelfTest(srv *mcp.Server, gw *Gateway) {

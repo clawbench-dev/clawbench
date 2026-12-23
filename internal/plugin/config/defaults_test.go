@@ -274,13 +274,7 @@ func TestConfigDefaults_KnowledgeBase(t *testing.T) {
 	if !cfg.KB.Enabled {
 		t.Fatalf("KB master switch must default to true: %+v", cfg.KB)
 	}
-	if cfg.KB.AutoInject {
-		t.Fatalf("KB auto-inject must default to false (opt-in): %+v", cfg.KB)
-	}
-	if cfg.KB.InjectTopN != 4 || cfg.KB.InjectMaxChars != 2000 {
-		t.Fatalf("unexpected injection defaults: %+v", cfg.KB)
-	}
-	if cfg.KB.InjectMinSimilarity != 0.35 || cfg.KB.MaxFileMB != 50 || cfg.KB.MaxTextMB != 20 {
+	if cfg.KB.MaxFileMB != 50 || cfg.KB.MaxTextMB != 20 {
 		t.Fatalf("unexpected numeric defaults: %+v", cfg.KB)
 	}
 	if cfg.KB.PollInterval != "2s" || cfg.KB.EmbedBatchSize != 16 {
@@ -290,8 +284,8 @@ func TestConfigDefaults_KnowledgeBase(t *testing.T) {
 	// An explicit false must survive: the presence map is what distinguishes
 	// "user turned it off" from "section omitted".
 	cfg = model.Config{}
-	ApplyDefaults(&cfg, map[string]bool{"kb.enabled": true, "kb.auto_inject": true})
-	if cfg.KB.Enabled || cfg.KB.AutoInject {
+	ApplyDefaults(&cfg, map[string]bool{"kb.enabled": true})
+	if cfg.KB.Enabled {
 		t.Fatalf("explicit false was overwritten: %+v", cfg.KB)
 	}
 }

@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package service
 
 import (
@@ -49,9 +50,9 @@ type groupMemberResult struct {
 	// delivered, and the group turn reported a clean finish (auto-cruise kept
 	// running confirmation rounds against an account that cannot answer).
 	AbnormalReason string
-	// AskedQuestion is set when this turn's output carried an AskUserQuestion
-	// card (the converted tool_use form, or a raw <clawbench-ask-question> text
-	// block). A member asking the user a question is addressing the human, so
+	// AskedQuestion is set when this turn's output carried an ask card (the
+	// `card` block the model's cb-card fence became, or a legacy
+	// <clawbench-ask-question> text block). A member asking the user a question is addressing the human, so
 	// the relay stops and the floor returns to the user — exactly like an
 	// explicit @User hand-back. Only ever set on a clean turn.
 	AskedQuestion bool
@@ -102,11 +103,6 @@ type GroupOrchestrator struct {
 	// bookkeeping itself. A fresh orchestrator is built per turn, so it starts
 	// false.
 	firstTurnDone bool
-	// kbOnce injects knowledge base context into exactly ONE member turn per
-	// user round — the first non-host speaker. sync.Once keeps that true when a
-	// parallel group starts several members at the same time. A fresh
-	// orchestrator is built per drained message, so it naturally resets.
-	kbOnce sync.Once
 	// userMessage is the drained user message's literal text. In free mode it
 	// carries the initial @-mentions that seed the relay queue; host mode
 	// ignores it (humans never route in host mode, decision #47).
@@ -277,7 +273,7 @@ func NewGroupOrchestrator(groupID string) *GroupOrchestrator {
 // GetSessionProjectPathAnyPath is a small helper so the orchestrator can resolve
 // the project path (empty if the session is gone).
 func GetSessionProjectPathAnyPath(sessionID string) string {
-	p, _ := GetSessionProjectPathAny(sessionID)
+	p, _ := store.GetSessionProjectPathAny(sessionID)
 	return p
 }
 
@@ -340,9 +336,16 @@ func RunGroupTurnDrain(ctx context.Context, groupID string, msgID int64, row Que
 	// for the NEXT turn to misread as its own outcome. A `defer` would let that
 	// ordering be silently destroyed by a later refactor.
 	turnCtx, turnCancel := context.WithCancel(ctx)
-	RegisterSessionTurnCancel(groupID, turnCancel)
+	groupTurnID := RegisterSessionTurnCancel(groupID, turnCancel)
 
 	res := o.runLoop(turnCtx, groupID)
+	// Every card the members opened during this group turn carries the GROUP
+	// turn's owner token (the producers register on the group timeline), so the
+	// group turn is what closes them — a member's own turn cleanup only matches
+	// its own id and leaves siblings' cards alone (see run_turn.go
+	// cancelTurnCards). Closed before the unregister so the owner is still the
+	// one on record if anything reads it.
+	cancelTurnCards(groupTurnID)
 	UnregisterSessionTurnCancel(groupID)
 
 	// Translate the group-level cancel reason into the result the drain loop
@@ -1862,7 +1865,7 @@ func (o *GroupOrchestrator) countGoalSatisfied(active []GroupMember, floor int64
 // anything written at or before floor, so a per-round reader is not fooled by an
 // earlier round's output.
 func (o *GroupOrchestrator) memberOutputAfter(groupID, memberID string, floor int64) string {
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		return ""
 	}
@@ -2283,7 +2286,7 @@ func (o *GroupOrchestrator) freeMemberPromptFromRoster(members []GroupMember, na
 // decision / @-mentions. There is no separate host variant: the host is just a
 // member row.
 func (o *GroupOrchestrator) lastMemberOutput(groupID, memberID string) string {
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		return ""
 	}
@@ -2296,22 +2299,24 @@ func (o *GroupOrchestrator) lastMemberOutput(groupID, memberID string) string {
 }
 
 // memberAskedQuestion reports whether a member's most recent assistant speech
-// carried an AskUserQuestion card. A member asking the user a question is
-// addressing the human, so the group loop hands the floor back (see
-// groupMemberResult.AskedQuestion). Two persisted shapes count, because the
-// question may not have been converted yet:
+// carried an ask card. A member asking the user a question is addressing the
+// human, so the group loop hands the floor back (see
+// groupMemberResult.AskedQuestion). Two persisted shapes count:
 //
-//   - a tool_use block named AskUserQuestion — the CONVERTED form produced by
-//     postProcessBlocks on the Finalize path (the normal case);
-//   - a text block still carrying the raw <clawbench-ask-question> tag — the
-//     pre-conversion form, matched so a conversion gap cannot silently drop the
-//     hand-back.
+//   - a `card` block named `ask` — the model wrote a cb-card fence and
+//     ConvertCardBlocks turned it into a card (the normal case);
+//   - a text block still carrying the legacy <clawbench-ask-question> tag —
+//     retired and never converted, matched so an old row cannot silently drop
+//     the hand-back.
+//
+// A question from a sub-agent (ParentToolCallID set) is not the member asking
+// the user.
 //
 // The read is on the speaker's OWN persisted output (like lastMemberOutput),
 // never on an injected prompt, so a member merely QUOTING the tag in prose
 // cannot trigger it for another speaker.
 func memberAskedQuestion(groupID, memberID string) bool {
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	if err != nil {
 		return false
 	}
@@ -2325,7 +2330,7 @@ func memberAskedQuestion(groupID, memberID string) bool {
 			return false
 		}
 		for _, b := range blocks {
-			if b.Type == eventTypeToolUse && strings.EqualFold(b.Name, "AskUserQuestion") {
+			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" {
 				return true
 			}
 			if b.Type == contentKeyText && strings.Contains(b.Text, "<clawbench-ask-question") {
@@ -2384,21 +2389,6 @@ func advanceCursorOnSuccess(memberID string, preH int64, res groupMemberResult) 
 	SetMemberCursor(memberID, preH)
 }
 
-// kbOptions returns the knowledge base injection option for exactly one member
-// turn per user round. The host is skipped: its turn only routes speakers, so
-// retrieved passages would be spent on a decision that never reaches the user.
-func (o *GroupOrchestrator) kbOptions(memberID string) []ChatRequestOption {
-	if memberID == o.hostMemberID() {
-		return nil
-	}
-	inject := false
-	o.kbOnce.Do(func() { inject = true })
-	if !inject {
-		return nil
-	}
-	return []ChatRequestOption{WithKBQuery(o.userMessage)}
-}
-
 // buildMemberTurnSpec assembles the TurnSpec for one member (or host) turn.
 //
 // Extracted from defaultRunner so the wiring can be unit-tested without running
@@ -2409,9 +2399,9 @@ func (o *GroupOrchestrator) buildMemberTurnSpec(ctx context.Context, groupID str
 	project := o.project
 	agentID := ResolveAgentID(turn.MemberRowID, "")
 	backend := groupBackend(turn.MemberRowID)
-	req := BuildChatRequest(turn.Prompt, turn.MemberRowID, project, backend, agentID, "", "", "", resolveFileDir(project), false, o.kbOptions(turn.MemberRowID)...)
+	req := BuildChatRequest(turn.Prompt, turn.MemberRowID, project, backend, agentID, "", "", "", resolveFileDir(project), false)
 	// Fix the chat_history-derived resume signals for a member row.
-	applyMemberResumeOverrides(&req, GetExternalSessionID(turn.MemberRowID), resolveIsACP(agentID))
+	applyMemberResumeOverrides(&req, store.GetExternalSessionID(turn.MemberRowID), resolveIsACP(agentID))
 	return TurnSpec{
 		Ctx:               ctx,
 		Mode:              ModeInteractive,
@@ -2473,7 +2463,7 @@ var emitGroupMemberFinalize = func(groupID string, msgID int64) {
 // --- small helpers ---
 
 func groupBackend(sessionID string) string {
-	if info := GetSessionFullInfo(sessionID); info != nil {
+	if info := store.GetSessionFullInfo(sessionID); info != nil {
 		return info.Backend
 	}
 	return ""
@@ -2836,7 +2826,7 @@ func RunGroupDrainLoop(runCtx context.Context, groupID, projectPath string, firs
 	RunDrainLoop(DrainConfig{
 		SessionID:   groupID,
 		ProjectPath: projectPath,
-		BackendName: GetSessionBackend(groupID),
+		BackendName: store.GetSessionBackend(groupID),
 		ExecuteRunWithMessage: func(msgID int64, row QueuedRow) DrainResult {
 			return runGroupTurnDrainFn(runCtx, groupID, msgID, row, nil)
 		},
@@ -2925,6 +2915,9 @@ func recoverGroupDrainPanic(groupID string) {
 			slog.Any("panic", r),
 			slog.String("stack", string(debug.Stack())))
 		FinishSessionRun(groupID)
+		// The run ended here (the panic unwound the drain loop before any of its
+		// terminal exits), so auto-cruise must not stay armed.
+		DisarmCruiseOnRunEnd(groupID)
 		emitDrainEvent(groupID, ai.StreamEvent{
 			Type:   eventTypeError,
 			Error:  aiInternalErrorMessage,

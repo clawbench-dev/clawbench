@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted, type Ref } from 'vue'
-import { closeAllTableBlockMenus, handleCodeBlockClick, handleTableBlockClick } from '@/composables/useCodeBlockHeader.ts'
+import { closeAllBlockCopyMenus, handleCodeBlockClick, handleTableBlockClick } from '@/composables/useCodeBlockHeader.ts'
 import { useTableRowExpand } from '@/composables/useTableRowExpand.ts'
 import { useDoubleClickCopy, type LinkHandler } from '@/composables/useDoubleClickCopy.ts'
 import { useTextSelectionActive } from '@/composables/useTextSelection.ts'
@@ -140,8 +140,8 @@ export function useChatMessageInteractions(options?: ChatMessageInteractionsOpti
    */
   function onDocumentClickForMenus(event: MouseEvent): void {
     const target = event.target as Element | null
-    if (target?.closest?.('.table-block-copy-menu') || target?.closest?.('.table-block-copy-btn')) return
-    closeAllTableBlockMenus()
+    if (target?.closest?.('.block-copy-menu') || target?.closest?.('.table-block-copy-btn') || target?.closest?.('.code-block-copy-btn')) return
+    closeAllBlockCopyMenus()
   }
 
   onMounted(() => {

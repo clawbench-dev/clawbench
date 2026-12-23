@@ -10,6 +10,7 @@ import (
 
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 // Fork/rewind sessions copy conversation history into ClawBench's own DB but
@@ -137,9 +138,9 @@ func BuildForkContextWithOptions(sessionID string, o ForkContextOptions) string 
 		err      error
 	)
 	if o.IncludeStreaming {
-		messages, err = GetMessagesBySessionIDRawIncludingStreaming(sessionID)
+		messages, err = store.GetMessagesBySessionIDRawIncludingStreaming(sessionID)
 	} else {
-		messages, err = GetMessagesBySessionIDRaw(sessionID)
+		messages, err = store.GetMessagesBySessionIDRaw(sessionID)
 	}
 	if err != nil || len(messages) == 0 {
 		return ""
@@ -195,9 +196,9 @@ func RenderGroupForkContext(groupID string, cutoff int64, o ForkContextOptions) 
 		err  error
 	)
 	if o.IncludeStreaming {
-		msgs, err = GetMessagesBySessionIDRawIncludingStreaming(groupID)
+		msgs, err = store.GetMessagesBySessionIDRawIncludingStreaming(groupID)
 	} else {
-		msgs, err = GetMessagesBySessionIDRaw(groupID)
+		msgs, err = store.GetMessagesBySessionIDRaw(groupID)
 	}
 	if err != nil || len(msgs) == 0 {
 		return ""

@@ -5,6 +5,7 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // withTestAgents registers a temporary agent map for the duration of the test.
@@ -20,7 +21,7 @@ func withTestAgents(t *testing.T, agents map[string]*model.Agent) {
 // unused pool name, and " 1" is never produced. A second batch continues the
 // ordinal (monotonic, never reusing a taken pool name).
 func TestAddGroupMembers_AssignsUniqueNames(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-names"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -61,7 +62,7 @@ func TestAddGroupMembers_AssignsUniqueNames(t *testing.T) {
 // does not free its ordinal, because the member row is never deleted (the count
 // includes it). A later add continues past the disabled ordinal.
 func TestAddGroupMembers_OrdinalNotReusedAfterDisable(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-names-reuse"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -102,7 +103,7 @@ func TestAddGroupMembers_OrdinalNotReusedAfterDisable(t *testing.T) {
 // fallback: if the derived name collides with the reserved user nickname, the
 // ordinal is advanced until unique.
 func TestAddGroupMembers_NameCollisionWithUserNickname(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-names-collide"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -181,7 +182,7 @@ func assertNames(t *testing.T, got []string, want ...string) {
 // TestCreateGroupWithMembers_DuplicateHostTakesFirstInstance pins D4: when the
 // host agent appears several times, the host pointer is the FIRST instance.
 func TestCreateGroupWithMembers_DuplicateHostTakesFirstInstance(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/group-host-first"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)

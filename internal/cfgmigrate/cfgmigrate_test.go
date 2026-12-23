@@ -318,6 +318,29 @@ func TestCleanWebDAV(t *testing.T) {
 	dav := raw["webdav"].(map[string]any)
 	assert.NotContains(t, dav, "username")
 	assert.Equal(t, "/srv", dav["root"])
+	// 配了目录却没写 enabled 的老配置：补 enabled: false，升级不会把共享
+	// 悄悄打开。读配置的代码因此只需要看 enabled 一个字段。
+	assert.Equal(t, false, dav["enabled"])
+}
+
+func TestCleanWebDAV_PinsOldShareOff(t *testing.T) {
+	t.Run("root without enabled becomes an explicit off", func(t *testing.T) {
+		raw := map[string]any{"webdav": map[string]any{"root": "/srv"}}
+		assert.True(t, cleanWebDAV(raw))
+		assert.Equal(t, false, raw["webdav"].(map[string]any)["enabled"])
+	})
+
+	t.Run("an explicit enabled is never touched", func(t *testing.T) {
+		raw := map[string]any{"webdav": map[string]any{"root": "/srv", "enabled": true}}
+		assert.False(t, cleanWebDAV(raw))
+		assert.Equal(t, true, raw["webdav"].(map[string]any)["enabled"])
+	})
+
+	t.Run("no root means no pin", func(t *testing.T) {
+		raw := map[string]any{"webdav": map[string]any{}}
+		assert.False(t, cleanWebDAV(raw))
+		assert.NotContains(t, raw["webdav"].(map[string]any), "enabled")
+	})
 }
 
 func TestCleanPush(t *testing.T) {
@@ -446,6 +469,49 @@ func TestCleanRAGEnabled(t *testing.T) {
 	rag := raw["rag"].(map[string]any)
 	assert.NotContains(t, rag, "enabled")
 	assert.Equal(t, false, rag["vector_enabled"])
+}
+
+// kb 的四个自动注入键随「聊天自动注入」一起退休：自动注入整套已移除，
+// 知识库检索改由专家自己调 MCP 工具完成。
+func TestCleanKBInjectKeys(t *testing.T) {
+	raw := map[string]any{
+		"kb": map[string]any{
+			"enabled":               true,
+			"auto_inject":           true,
+			"inject_top_n":          float64(4),
+			"inject_max_chars":      float64(2000),
+			"inject_min_similarity": 0.35,
+			"max_file_mb":           float64(50),
+		},
+	}
+	require.True(t, Clean(raw))
+	kb := raw["kb"].(map[string]any)
+	for _, key := range []string{"auto_inject", "inject_top_n", "inject_max_chars", "inject_min_similarity"} {
+		assert.NotContains(t, kb, key, "%s 应被清洗掉", key)
+	}
+	// 其余 kb 键与其它段不受影响。
+	assert.Equal(t, true, kb["enabled"])
+	assert.EqualValues(t, 50, kb["max_file_mb"])
+	assert.False(t, Clean(raw), "清洗过一次后再跑不应再改")
+}
+
+// 记忆注入不再有字数上限：老配置里的 memory_inject_limit 要删掉，
+// 其余 self_improve 键原样保留。
+func TestCleanSelfImproveMemoryInjectLimit(t *testing.T) {
+	raw := map[string]any{
+		"self_improve": map[string]any{
+			"enabled":               true,
+			"memory_inject_enabled": true,
+			"memory_inject_limit":   float64(1500),
+			"memory_max_entries":    float64(100),
+		},
+	}
+	require.True(t, Clean(raw))
+	si := raw["self_improve"].(map[string]any)
+	assert.NotContains(t, si, "memory_inject_limit")
+	assert.Equal(t, true, si["memory_inject_enabled"])
+	assert.EqualValues(t, 100, si["memory_max_entries"])
+	assert.False(t, Clean(raw), "清洗过一次后再跑不应再改")
 }
 
 func TestCleanDeadSections(t *testing.T) {

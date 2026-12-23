@@ -276,7 +276,11 @@ async function openSession(item: AgentSessionEntry) {
 </script>
 
 <style scoped>
+/* 下钻页的页面根：和专家详情 / 智能体运行框架详情同一档 —— 共享页面底色与 8dp 内缩。 */
 .settings-agent-sessions {
+  padding: var(--space-4);
+  background: var(--panel-page-bg);
+  min-height: 100%;
   padding-bottom: var(--space-8);
 }
 

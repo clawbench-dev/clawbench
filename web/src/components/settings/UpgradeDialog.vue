@@ -5,7 +5,7 @@
        keeps it above the whole app. -->
   <Teleport to="body">
     <Transition name="ug-fade">
-      <div v-if="visible" class="ug-overlay">
+      <div v-if="dialogVisible" class="ug-overlay">
         <div class="ug-panel">
         <!-- Header -->
         <div class="ug-header">
@@ -154,6 +154,7 @@ import { useI18n } from 'vue-i18n'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { useUpgrade, ERR_INSTALL_DIR_NOT_WRITABLE, ERR_SELF_PATH_UNRESOLVED, ERR_RESTART_FAILED, ERR_UNVERIFIED_NOT_CONFIRMED } from '@/composables/useUpgrade'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import { useTabPanelScope } from '@/composables/tabPanelScope'
 import '@/assets/modal-footer-btn.css'
 
 const visible = ref(false)
@@ -161,6 +162,14 @@ let unregisterBack: (() => void) | null = null
 defineExpose({ show })
 
 const { t } = useI18n()
+// The settings-page instance lives inside a TabPanel: leaving the tab must hide
+// and close it. The App-root instance has no scope (always active) and keeps
+// showing upgrade progress globally.
+const { active: panelActive } = useTabPanelScope()
+const dialogVisible = computed(() => visible.value && panelActive.value)
+watch([visible, panelActive], ([shown, active]) => {
+  if (shown && !active) visible.value = false
+}, { flush: 'post', immediate: true })
 const {
   state, checking, hasUpgrade, isInProgress, isRestarting, isCompleted, isFailed,
   installWritable, installDir, isDocker, verificationWarning, checkUpgrade, startUpgrade, releaseNotesUrl,
@@ -237,10 +246,10 @@ function close() {
 
 // Register back handler when dialog opens (only if canClose), unregister on close
 watch(visible, (v) => {
-  if (v) {
+  if (v && panelActive.value) {
     unregisterBack = registerBackHandler({
       id: 'upgrade-dialog',
-      canGoBack: () => visible.value && canClose.value,
+      canGoBack: () => visible.value && panelActive.value && canClose.value,
       goBack: () => close(),
       priority: PRIORITY_OVERLAY,
     })

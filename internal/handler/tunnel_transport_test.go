@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,16 +18,16 @@ import (
 func withTunnelTransport(t *testing.T, transport string) {
 	t.Helper()
 	origCfg := model.ConfigInstance
-	origProxy := service.ProxyService
+	origProxy := portregistry.ProxyService
 	t.Cleanup(func() {
 		model.ConfigInstance = origCfg
-		if service.ProxyService != nil && service.ProxyService != origProxy {
-			service.ProxyService.Stop()
+		if portregistry.ProxyService != nil && portregistry.ProxyService != origProxy {
+			portregistry.ProxyService.Stop()
 		}
-		service.ProxyService = origProxy
+		portregistry.ProxyService = origProxy
 	})
 
-	service.ProxyService = service.NewProxyRegistry(0)
+	portregistry.ProxyService = portregistry.NewProxyRegistry(0)
 	cfg := model.Config{}
 	cfg.PortForward.Transport = transport
 	model.ConfigInstance = cfg

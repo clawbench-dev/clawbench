@@ -2,6 +2,30 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
+// Per-device preferences carried over from the previous origin.
+//
+// When the shell changes the server's scheme (http → https after a certificate
+// is generated) the window moves to a new origin, and Chromium keys
+// localStorage by origin — without this the app looks like a fresh install
+// (theme, dock layout and the dismissed welcome panel all reset). The main
+// process captured the old origin's entries before navigating; this runs at
+// document start, BEFORE the page's own bootstrap scripts read anything, and
+// only fills keys that are missing on the new origin.
+try {
+  // The origin is passed explicitly: at document start the webContents URL is
+  // not guaranteed to be readable from the main process yet, while
+  // `location.origin` is always the address being loaded.
+  const raw = ipcRenderer.sendSync('native:take-origin-state', window.location.origin)
+  const snapshot = JSON.parse(String(raw || '{}')) as Record<string, unknown>
+  for (const [key, value] of Object.entries(snapshot)) {
+    if (typeof value !== 'string') continue
+    if (window.localStorage.getItem(key) === null) window.localStorage.setItem(key, value)
+  }
+} catch {
+  // No snapshot (the normal case), blocked storage or an old main process:
+  // nothing to restore.
+}
+
 // Notification clicks arrive from the main process over IPC. The renderer
 // listens for window CustomEvents (App.vue), NOT for IPC — so forward each
 // channel into a CustomEvent, mirroring what the Android shell does with
@@ -61,6 +85,19 @@ ipcRenderer.on('clawbench-close-action-changed', (_e, detail: unknown) => {
   window.dispatchEvent(new CustomEvent('clawbench-close-action-changed', { detail }))
 })
 
+// The OS-level voice hotkey was pressed while another application had focus.
+// `phase` is 'start' or 'stop' — the global key is a toggle (see
+// main/crossAppVoice.ts), so the page drives the existing voice pipeline
+// between the two.
+ipcRenderer.on('clawbench-voice-hotkey', (_e, detail: unknown) => {
+  window.dispatchEvent(new CustomEvent('clawbench-voice-hotkey', { detail }))
+})
+
+// The OS refused to bind the configured shortcut (another program owns it).
+ipcRenderer.on('clawbench-voice-global-failed', (_e, detail: unknown) => {
+  window.dispatchEvent(new CustomEvent('clawbench-voice-global-failed', { detail }))
+})
+
 contextBridge.exposeInMainWorld('ClawBenchNative', {
   // sync
   isNativeApp: () => true,
@@ -71,6 +108,12 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   // no notification can ever arrive — the exact opposite of the point of the
   // desktop shell. See useAppMode / useGlobalEvents.
   isDesktopApp: () => true,
+  // The machine's name, used to tell this device apart from the others when
+  // several of them have the browser tab open. Optional in the page's bridge
+  // interface: an older shell without it just shows the client id prefix.
+  getDeviceName: () => {
+    try { return ipcRenderer.sendSync('native:get-device-name') } catch { return '' }
+  },
   // Tells the main process that the page's notification-click listeners are
   // registered. Until then a clicked notification is deferred instead of being
   // sent to a page that would drop it.
@@ -137,6 +180,38 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
       enabled: boolean
       fallbackHotkey?: string
     }>,
+  // ── Cross-application voice dictation (Windows) ──────────────────────────
+  // The shell owns the OS-level hotkey and the typing into other windows; the
+  // page only reports its settings and hands over the finished transcript.
+  setCrossAppVoiceEnabled: (enabled: boolean) =>
+    ipcRenderer.invoke('native:cross-app-voice-enabled-set', enabled) as Promise<{
+      ok: boolean
+      error?: string
+      accelerator?: string
+    }>,
+  setCrossAppVoiceShortcut: (shortcut: string) =>
+    ipcRenderer.invoke('native:cross-app-voice-shortcut-set', shortcut) as Promise<{
+      ok: boolean
+      error?: string
+      accelerator?: string
+    }>,
+  getCrossAppVoiceState: () =>
+    ipcRenderer.invoke('native:cross-app-voice-state-get') as Promise<{
+      enabled: boolean
+      shortcut: string
+      accelerator: string
+      supported: boolean
+    }>,
+  sendCrossAppVoiceText: (text: string) =>
+    ipcRenderer.invoke('native:cross-app-voice-text', text) as Promise<{
+      ok: boolean
+      error?: string
+    }>,
+  // What a cross-app take is doing, so the pill over the other window can show
+  // it (recording / transcribing / idle).
+  setCrossAppVoicePhase: (phase: string) => {
+    ipcRenderer.send('native:cross-app-voice-phase', phase)
+  },
   /**
    * Arm or release the global screenshot hotkey. Off leaves the manual
    * 立即截图 action working; it only stops the app from owning the key.
@@ -205,6 +280,9 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
     ipcRenderer.invoke('native:browser-detach', guestId) as Promise<boolean>,
   browserDialog: (guestId: number) =>
     ipcRenderer.invoke('native:browser-dialog', guestId) as Promise<{ type: string; message: string } | null>,
+  // 「清除浏览数据」：清掉浏览器分区自己的 Cookie / 存储 / 缓存（主进程做，
+  // 渲染层拿不到 session）。只清那个分区，不碰应用自己的登录态。
+  browserClearData: () => ipcRenderer.invoke('native:browser-clear-data') as Promise<boolean>,
   // The desktop shell DOES have a splash overlay (a native WebContentsView
   // floating above the app while it connects and boots — see main/splash.ts).
   // App.vue already calls this on every initialization exit path, so wiring it
@@ -298,6 +376,14 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   removeReverseForwardedPort: (s: number) => invoke('native:remove-reverse-forwarded-port', s),
   reconnectTunnel: () => invoke('native:reconnect-tunnel'),
   reconnectTunnelAsync: () => invoke('native:reconnect-tunnel'),
+  // 局域网扫描：列网卡（网段下拉）与扫一个网段。
+  listLanInterfaces: () => invoke('native:list-lan-interfaces'),
+  scanLanDevices: (cidr: string) => invoke('native:scan-lan', cidr),
+  // 连接管理：把本机登记为设备（一次性配对码）、查状态、解除配对。
+  devicePair: (code: string, name: string) => invoke('native:device-pair', code, name),
+  deviceStatus: () => invoke('native:device-status'),
+  deviceUnpair: () => invoke('native:device-unpair'),
+  deviceReconnect: () => invoke('native:device-reconnect'),
   downloadFile: (path: string) => invoke('native:download-file', path),
   downloadFileWithProgress: (path: string, fileName: string, downloadId: number) =>
     invoke('native:download-file-with-progress', path, fileName, downloadId),
@@ -305,7 +391,7 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   downloadUrl: (url: string, fileName: string) => invoke('native:download-url', url, fileName),
   downloadBlob: (b64: string, fileName: string) => invoke('native:download-blob', b64, fileName),
   openInBrowser: (port: number, protocol: string, host: string, path: string) => invoke('native:open-in-browser', port, protocol, host, path),
-  openInSandbox: (port: number, protocol: string, host: string, path: string, sessionId?: string) => invoke('native:open-in-sandbox', port, protocol, host, path, sessionId),
+  openInSandbox: (port: number, protocol: string, host: string, path: string) => invoke('native:open-in-sandbox', port, protocol, host, path),
   startLogCapture: () => invoke('native:start-log-capture'),
   stopLogCapture: () => invoke('native:stop-log-capture'),
   shareText: (text: string) => invoke('native:share-text', text),
@@ -313,6 +399,9 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   // (only media/display-capture are allowed), so paste in the terminal has to go
   // through the main process. Without it Shift+Insert could never read anything.
   readClipboardText: () => invoke('native:read-clipboard-text') as Promise<string>,
+  // Write side for images: 「复制为截图」 puts a PNG on the clipboard. Text goes
+  // through shareText; an image needs the main process (ClipboardItem).
+  writeClipboardImage: (base64Png: string) => invoke('native:write-clipboard-image', base64Png),
   shareFile: (path: string, mime: string) => invoke('native:share-file', path, mime),
   shareFiles: (paths: string, mimes: string) => invoke('native:share-files', paths, mimes),
   openExternalUrl: (url: string) => invoke('native:open-external-url', url),

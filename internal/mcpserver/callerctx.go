@@ -7,9 +7,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// 调用方标识（哪一次对话、哪个智能体）的处理。
+// 调用方标识（哪一次对话、哪个专家）的处理。
 //
-// 内置智能体调 MCP 工具时，会把这两个标识塞进工具参数里
+// 内置专家调 MCP 工具时，会把这两个标识塞进工具参数里
 // （internal/agentcore/mcptools/tool.go 的 withCallerContext），供应用服务端
 // 做审计归属。但内置工具的参数 schema 是 SDK 按 Go 结构体生成的，默认
 // additionalProperties: false —— 两个多出来的键让**每一次**工具调用都在校验
@@ -18,7 +18,7 @@ import (
 //	validating "arguments": validating root: unexpected additional properties
 //	["clawbench_agent_id" "clawbench_session_id"]
 //
-// 也就是内置智能体手里 49 个内置工具全部失效（外部 CLI 不注入这两个键，不受
+// 也就是内置专家手里 49 个内置工具全部失效（外部 CLI 不注入这两个键，不受
 // 影响，所以一直没暴露）。
 //
 // 修法：在内置 MCP 服务端加一层接收中间件，在 SDK 校验之前把两个键摘掉；顺手
@@ -95,7 +95,7 @@ func stripCallerKeys(raw json.RawMessage) (json.RawMessage, callerInfo) {
 }
 
 // rawJSONString 取一个 JSON 字符串的值；不是字符串时返回空串（隐藏参数的值
-// 由内置智能体注入，一定是字符串，这里只是不信任模型自己写的参数）。
+// 由内置专家注入，一定是字符串，这里只是不信任模型自己写的参数）。
 func rawJSONString(raw json.RawMessage) string {
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {

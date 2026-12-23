@@ -28,26 +28,36 @@ import (
 	// Registers every backend sub-package for its init() side effect.
 	// Generated: add a backend by creating its directory, then
 	// go generate ./internal/ai/backends/all
+	"clawbench/internal/agentstore"
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
+	"clawbench/internal/bootmigrate"
+	"clawbench/internal/cardreq"
 	"clawbench/internal/cfgmigrate"
 	"clawbench/internal/cfgwrite"
 	"clawbench/internal/cli"
 	"clawbench/internal/confirm"
+	"clawbench/internal/deviceaccess"
+	"clawbench/internal/filewatch"
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
 	"clawbench/internal/kb"
+	"clawbench/internal/lanscan"
 	"clawbench/internal/liveturn"
 	"clawbench/internal/mcp"
 	"clawbench/internal/mcpserver"
+	"clawbench/internal/metricspusher"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
+	"clawbench/internal/permguard"
 	"clawbench/internal/platform"
 	pluginall "clawbench/internal/plugin/all"
+	plugbrowser "clawbench/internal/plugin/browser"
 	pluginconfig "clawbench/internal/plugin/config"
 	pluglive "clawbench/internal/plugin/live"
 	plugstats "clawbench/internal/plugin/stats"
 	"clawbench/internal/plugins"
+	"clawbench/internal/portregistry"
 	"clawbench/internal/push/common"
 	"clawbench/internal/push/dingtalk"
 	"clawbench/internal/push/feishu"
@@ -62,6 +72,8 @@ import (
 	"clawbench/internal/startup"
 	"clawbench/internal/stt"
 	"clawbench/internal/summarize"
+	"clawbench/internal/upgrade"
+	"clawbench/internal/uploadcleanup"
 	"clawbench/internal/version"
 	"clawbench/internal/wallpaper"
 	"clawbench/internal/ws"
@@ -207,7 +219,7 @@ func agentForPush(agentID string) *model.Agent {
 	if agentID == "" {
 		return nil
 	}
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	if err != nil {
 		return nil
 	}
@@ -876,6 +888,15 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Parse CLI flags
 	cliPort := 0
 	cliDataDir := ""
+	// cliAgentID 只在 --mcp-server 模式下有意义：它说「这个 MCP 子进程是给
+	// 哪个专家用的」，由内置服务的启动命令传进来（见
+	// internal/mcpserver/builtin.go 的 builtinServerArgs）。空值 = 不带身份，
+	// 回调主进程时不发身份头，权限按「不是任何专家」处理（与浏览器同）。
+	cliAgentID := ""
+	// cliSessionID 只在 --mcp-server 模式下有意义：这个 MCP 子进程是给哪个
+	// 会话用的（外部 CLI 一个会话一个进程）。空值 = 不知道会话，需确认卡会按
+	// 「归不到会话」拒绝，不猜。
+	cliSessionID := ""
 	// cliHost is "" when --host was not given, which must stay distinguishable
 	// from an explicit empty value: "" means "keep whatever config.yaml says"
 	// (0.0.0.0 by default), not "bind nowhere".
@@ -891,6 +912,12 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 		if arg == "--host" && i+1 < len(os.Args[1:]) {
 			cliHost = os.Args[i+2]
+		}
+		if arg == "--agent-id" && i+1 < len(os.Args[1:]) {
+			cliAgentID = os.Args[i+2]
+		}
+		if arg == "--session-id" && i+1 < len(os.Args[1:]) {
+			cliSessionID = os.Args[i+2]
 		}
 	}
 	// Managed mode: the desktop shell owns this process (it starts it, holds
@@ -920,14 +947,14 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		model.DataDir = filepath.Join(homeDir, ".clawbench")
 	}
 
-	// --mcp-server：以 stdio 跑 MCP 服务端，由智能体启动。
+	// --mcp-server：以 stdio 跑 MCP 服务端，由专家启动。
 	//
 	// 必须在任何数据库、端口、实例锁之前分派：MCP 子进程只读令牌文件、
 	// 回调主进程，自己不开库、不监听端口、不拿 .instance.lock——否则会和
 	// 主进程抢同一个数据目录（一个数据目录只能跑一个服务）。
 	if hasFlag("--mcp-server") {
 		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-		if err := mcpserver.Run(context.Background(), model.DataDir); err != nil {
+		if err := mcpserver.Run(context.Background(), model.DataDir, cliAgentID, cliSessionID); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
@@ -953,9 +980,44 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		os.Exit(runGenerateCert())
 	}
 
-	// Warn about legacy BinDir layout if detected
-	if cliDataDir == "" {
-		startup.CheckLegacyLayout(model.BinDir, model.DataDir)
+	// One server per data directory. Acquired HERE — before the file
+	// conversions below and before the config is read — because those rewrite
+	// the data directory: a second instance that is about to be refused must
+	// not be doing that to the live one's directory. Two instances sharing one
+	// do not merely fight over the port — they corrupt each other: startup
+	// reads a streaming=1 row as proof that the previous process died mid-turn,
+	// so the second instance rewrites the first one's in-flight reply into
+	// "cancelled + server restarted" and starts a duplicate turn. The user then
+	// sees a finished bubble while the still-running turn keeps the stop button
+	// and the session-list animation alive. Refuse to start instead.
+	//
+	// The wait covers a RESTART: build.sh launches the new process as soon as
+	// the port is free, which happens before the outgoing process finishes
+	// draining, so the lock is briefly still held. A genuine second instance
+	// still fails, just after the window.
+	instanceLock, lockErr := platform.AcquireInstanceLock(model.DataDir, instanceLockWait)
+	if lockErr != nil {
+		if errors.Is(lockErr, platform.ErrDataDirInUse) {
+			slog.Error("refusing to start: another ClawBench instance is using this data directory",
+				slog.String("data_dir", model.DataDir),
+				slog.Duration("waited", instanceLockWait),
+				slog.String("hint", "stop the running instance, or start this one with a different --data-dir"))
+		} else {
+			slog.Error("refusing to start: cannot lock the data directory",
+				slog.String("data_dir", model.DataDir),
+				slog.String("err", lockErr.Error()))
+		}
+		os.Exit(1)
+	}
+	defer instanceLock.Release()
+
+	// Start-up file conversions: legacy data-dir layout move, master key file
+	// format, app manifest card spelling. Must run after the lock (they rewrite
+	// the data directory) and before the config is read (the legacy layout move
+	// is what puts an old config in the new place). See internal/bootmigrate.
+	if err := bootmigrate.RunFiles(model.BinDir, model.DataDir, cliDataDir == ""); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1) //nolint:gocritic // process exit releases the flock; the failure path intentionally skips deferred teardown
 	}
 
 	// Record the running binary's path under the data directory.
@@ -967,7 +1029,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// touched by npm, so this record stays valid. Best-effort: a failure only
 	// degrades the upgrade path, which is why startup continues.
 	if exe, exeErr := os.Executable(); exeErr == nil {
-		if writeErr := service.WriteSelfPath(exe); writeErr != nil {
+		if writeErr := upgrade.WriteSelfPath(exe); writeErr != nil {
 			slog.Warn("failed to record self-path", "error", writeErr)
 		}
 	} else {
@@ -1003,7 +1065,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// config_version; a failure only logs — the server still starts with
 		// whatever the typed unmarshal produced below.
 		if !cfgmigrate.IsClean(rawConfigMap) {
-			if cfgmigrate.Clean(rawConfigMap) {
+			if bootmigrate.CleanConfig(rawConfigMap) {
 				if werr := cfgwrite.WriteRaw(rawConfigMap); werr != nil {
 					slog.Warn("config cleanup could not be written back; old keys stay on disk",
 						"path", configPath, "err", werr)
@@ -1105,16 +1167,16 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	summarize.MaxSummarizeRunes = cfg.TTS.MaxSummarizeRunes
 	summarize.AutoJunkRatio = cfg.Summarize.AutoJunkRatio
 
-	// ClawBench 自己那份 Node.js（一键安装脚本装的、或点「安装智能体」时自动
+	// ClawBench 自己那份 Node.js（一键安装脚本装的、或点「安装专家」时自动
 	// 装的）放在固定目录里，不走 shell 启动文件。下面那步只把 shell 里的目录
-	// 追加在后面，这里放到最前面：装好的智能体 CLI 是按这份 Node 解析的，
+	// 追加在后面，这里放到最前面：装好的专家 CLI 是按这份 Node 解析的，
 	// 让更旧的系统 Node 抢先会在启动时报语法错误。目录不存在时什么也不做。
 	// 必须在 InheritUserPath 之前：那个函数按「当前 PATH 里有没有」去重。
 	platform.PrependManagedNodePath()
 
-	// 智能体装进 ClawBench 自己的 npm 前缀（$CLAWBENCH_HOME/npm），不走系统
+	// 专家装进 ClawBench 自己的 npm 前缀（$CLAWBENCH_HOME/npm），不走系统
 	// 全局前缀——那是 root 拥有的目录，普通用户 npm install -g 直接 EACCES。
-	// 这里把它放到 PATH 更前面（后调用的 prepend 排在最前），因为老版本把智能体
+	// 这里把它放到 PATH 更前面（后调用的 prepend 排在最前），因为老版本把专家
 	// 装进了私有 Node 的 bin 目录：重装到新前缀后必须让新的一份赢，否则用户
 	// 升级了却还在跑旧二进制。目录不存在时什么也不做。
 	platform.PrependManagedNpmPath()
@@ -1124,7 +1186,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 服务端经常不是从终端启动的（桌面图标、systemd、容器外的守护进程），
 	// 那样的 PATH 里没有用户自己装的东西：一键安装脚本把 Node.js 放在
 	// ~/.local/share/clawbench，nvm 也是从 .bashrc 里加的。不补的话，
-	// 欢迎界面点「安装」会报「未检测到 npm」，装完的智能体也探测不到。
+	// 欢迎界面点「安装」会报「未检测到 npm」，装完的专家也探测不到。
 	//
 	// 后台跑：读 shell 启动文件可能要一两秒，不能拖住启动；正常情况下等用户
 	// 打开网页、点按钮时早就合并完了。已有的 PATH 项位置不变，只往后追加。
@@ -1187,15 +1249,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	slog.SetDefault(slog.New(multiHandler))
 	slog.Info("server starting")
 
-	// 出厂自带技能：嵌在二进制里，启动时解到 {数据目录}/shipped-skills/<版本>/。
-	// 用户手册也是从这里出去的：它在编译前被生成成一个出厂技能（见
-	// internal/cmd/genshippedskills），不再有单独的手册解压逻辑。
-	if dir, ssErr := skill.ExtractShippedSkills(model.DataDir, version.Get()); ssErr != nil {
-		slog.Warn("failed to extract shipped skills", "error", ssErr)
-	} else {
-		slog.Info("shipped skills extracted", "dir", dir)
-	}
-
 	// Ensure $SHELL reflects the user's login shell (from /etc/passwd).
 	// On Debian/Ubuntu, $SHELL may be /bin/sh (dash) when started from
 	// non-login contexts (systemd, cron, nohup), but AI CLI tools read
@@ -1243,33 +1296,19 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 	}
 
-	// One server per data directory. Two instances sharing one do not merely
-	// fight over the port — they corrupt each other: startup reads a
-	// streaming=1 row as proof that the previous process died mid-turn, so the
-	// second instance rewrites the first one's in-flight reply into
-	// "cancelled + server restarted" and starts a duplicate turn. The user then
-	// sees a finished bubble while the still-running turn keeps the stop button
-	// and the session-list animation alive. Refuse to start instead.
+	// 出厂自带技能：嵌在二进制里，启动时解到 {数据目录}/shipped-skills/（目录名
+	// 固定、不带版本号，版本写在目录里的 .version 文件）。
+	// 用户手册也是从这里出去的：它在编译前被生成成一个出厂技能（见
+	// internal/cmd/genshippedskills），不再有单独的手册解压逻辑。
 	//
-	// The wait covers a RESTART: build.sh launches the new process as soon as
-	// the port is free, which happens before the outgoing process finishes
-	// draining, so the lock is briefly still held. A genuine second instance
-	// still fails, just after the window.
-	instanceLock, lockErr := platform.AcquireInstanceLock(model.DataDir, instanceLockWait)
-	if lockErr != nil {
-		if errors.Is(lockErr, platform.ErrDataDirInUse) {
-			slog.Error("refusing to start: another ClawBench instance is using this data directory",
-				slog.String("data_dir", model.DataDir),
-				slog.Duration("waited", instanceLockWait),
-				slog.String("hint", "stop the running instance, or start this one with a different --data-dir"))
-		} else {
-			slog.Error("refusing to start: cannot lock the data directory",
-				slog.String("data_dir", model.DataDir),
-				slog.String("err", lockErr.Error()))
-		}
-		os.Exit(1) //nolint:gocritic // nothing is open yet: no defer would run meaningfully
+	// AFTER the lock, not before: the extractor stages and swaps a shared tree
+	// (and clears leftovers from an interrupted run), which a second instance
+	// that is about to be refused must not be doing to the live one's directory.
+	if dir, ssErr := skill.ExtractShippedSkills(model.DataDir, version.Get()); ssErr != nil {
+		slog.Warn("failed to extract shipped skills", "error", ssErr)
+	} else {
+		slog.Info("shipped skills extracted", "dir", dir)
 	}
-	defer instanceLock.Release()
 
 	// Record the PID only after the lock: before it, another process owns this
 	// data directory and a PID file would point a future recovery at the wrong
@@ -1279,6 +1318,20 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		slog.Warn("failed to write server.pid", slog.String("err", pidErr.Error()))
 	} else {
 		defer cleanupPID()
+	}
+
+	// 数据目录权限收紧：凭证库、config.yaml（模型 API key、密码哈希）、cookie
+	// 令牌、SSH 主机密钥都在这个目录里。早期写入路径在默认 umask（0002）下留下
+	// 了 0755/0644 的文件，任何同机账号都能读。这里统一收到仅本人可读写，并且
+	// 只要发现过宽的权限就打一条告警——宽松本身就是要让人知道的事。
+	if changes := permguard.Harden(model.DataDir); len(changes) > 0 {
+		tightened := make([]string, 0, len(changes))
+		for _, c := range changes {
+			tightened = append(tightened, fmt.Sprintf("%s (%s -> %s)", c.Path, c.From, c.To))
+		}
+		slog.Warn("data directory permissions were wider than owner-only and have been tightened",
+			slog.String("data_dir", model.DataDir),
+			slog.Any("tightened", tightened))
 	}
 
 	// Initialize SQLite database (runFromServer=true: clean up orphaned streaming messages)
@@ -1299,7 +1352,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	ai.CleanupOrphans()
 
 	// Inject external session ID getter for ResumeSession recovery
-	ai.SetExternalSessionIDGetter(service.GetExternalSessionID)
+	ai.SetExternalSessionIDGetter(store.GetExternalSessionID)
 
 	// Inject the clearer for the same column: when the agent answers that it no
 	// longer has a session (e.g. an in-memory session lost with the backend
@@ -1326,23 +1379,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// whole point of the separate predicate (decision #73).
 	ai.GetACPConnManager().SetSessionRunningChecker(service.IsSessionRunningForSweep)
 
-	// Inject permission state change callback (emits WS event on approval state change).
-	//
-	// The id handed in is the ACP connection's clawbench session — for a group
-	// member that is the hidden MEMBER row (each member owns its own connection,
-	// decision #61). A member row has no title, is absent from the session list,
-	// and opening it shows an empty standalone agent chat, so any id leaving the
-	// backend toward the UI must be resolved to the group timeline first. This
-	// callback feeds the WS broadcast (browser/Android notification navigation),
-	// the pending-events buffer and the notification log, so resolving here fixes
-	// all three at once.
-	ai.SetPermissionStateChangeCallback(func(clawbenchSID string, pending bool, toolName string, toolInput string) {
-		status := "permission_resolved"
-		if pending {
-			status = "permission_pending"
-		}
-		service.EmitSessionEvent(service.ResolveGroupTimelineID(clawbenchSID), status, false, toolName, toolInput)
-	})
+	// ACP 权限请求的确认卡要落在用户在看的那个会话上：群聊成员的连接挂在隐藏的
+	// 成员行上（映射成群会话），工作流节点的连接挂在隐藏的节点会话行上（映射成
+	// 运行会话），弹层、结算记录与通知才都对着同一个 id。
+	ai.SetTimelineSessionResolver(service.ResolveTimelineSessionID)
 
 	// Inject the consumer for turns the AGENT starts on its own (CodeBuddy
 	// background_drain: a background task finished and the CLI opens a new turn
@@ -1371,11 +1411,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	}
 	defer kb.Shutdown()
 	defer service.StopSessionCleanupWorker()
-	defer service.StopUploadCleanupWorker()
+	defer uploadcleanup.StopUploadCleanupWorker()
 	defer service.StopUsageMeterWorker()
 	defer service.StopQueueReaper()
-	defer service.StopBingWallpaperWorker()
-	defer service.StopMetricsPusher()
+	defer wallpaper.StopBingWallpaperWorker()
+	defer metricspusher.StopMetricsPusher()
 	// A pending in-app QR sign-in owns a child process; stop it with the server
 	// so it does not outlive the state that describes it.
 	defer service.ShutdownAgentQRLogins()
@@ -1551,7 +1591,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Start upload retention cleanup. Off by default: it deletes files, so it
 	// only runs when the user opted in. Even then it never touches a file a
 	// message still references.
-	service.StartUploadCleanupWorker(cfg)
+	uploadcleanup.StartUploadCleanupWorker(cfg)
 
 	// Start the usage-meter worker. Its tick is a no-op while no quota is
 	// configured; it exists so a rule that is already past its baseline at
@@ -1598,7 +1638,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// shouldCreateProxyRegistry, which now always answers true.
 	var sshServerRef *ssh.Server
 	if shouldCreateProxyRegistry(cfg) {
-		proxyService := service.NewProxyRegistry(port)
+		proxyService := portregistry.NewProxyRegistry(port)
 		// Always apply config — empty AllowedPorts means "allow all ports"
 		proxyService.SetAllowedPorts(cfg.PortForward.AllowedPorts)
 
@@ -1611,7 +1651,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			sshPort = port + 1
 		}
 		proxyService.SetReservedPorts(reservedPortsFor(port, sshPort)...)
-		service.ProxyService = proxyService
+		portregistry.ProxyService = proxyService
 		defer proxyService.Stop()
 	}
 
@@ -1688,7 +1728,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// the forwards ride the always-on main HTTP server instead, so nothing
 	// listens on 20001 at all (see ApplyDefaults / shouldListenSSH).
 	if shouldListenSSH(cfg) {
-		sshServerRef = ssh.NewServer(cfg.PortForward, port, cfg.Password, service.ProxyService)
+		sshServerRef = ssh.NewServer(cfg.PortForward, port, cfg.Password, portregistry.ProxyService)
 		startSSHServer(sshServerRef)
 		defer func() { sshServerRef.Close() }()
 	}
@@ -1804,13 +1844,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// one of the maxLiveRooms slots forever.
 	pluglive.StartLiveShareReaper()
 
-	if err := service.InitFileWatcher(); err != nil {
+	if err := filewatch.InitFileWatcher(); err != nil {
 		slog.Warn(
 			"file watcher not available, auto-refresh disabled",
 			slog.String("err", err.Error()),
 		)
 	} else {
-		defer service.StopFileWatcher()
+		defer filewatch.StopFileWatcher()
 	}
 
 	// Initialize WS event manager
@@ -1867,7 +1907,12 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 	}
 	ws.OnCancelSession = service.CancelSession
-	ws.OnPermissionRespond = service.RespondPermission
+	// A page that goes away (reload, close, network drop) takes its browser
+	// claim with it. Without this the claim outlives the page: the server skips
+	// "wake a client and open the tab" and pushes the command to a page that
+	// no longer exists, so the model waits out the full 60s timeout instead of
+	// the tab simply opening.
+	ws.OnClientDisconnected = plugbrowser.Default().Release
 
 	// Inject DB context state usage fallback into StreamHub (breaks import cycle).
 	// Both UsageStatePersist and ContextStateUsage are type aliases of ai.UsageState,
@@ -1897,14 +1942,43 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 
 	// Push system-resource metrics over WS while (and only while) a client
 	// declares interest. Started after ws.InitManager so GetManager is non-nil.
-	service.StartMetricsPusher()
+	metricspusher.StartMetricsPusher()
 
 	// MCP 危险动作的确认通道：退出时让等待中的确认立刻返回「服务端正在退出」，
 	// 而不是让 MCP 进程干等到 2 分钟超时。
 	defer confirm.Default().Close()
+	// 凭证请求卡也登记在同一张表里（secretrequest 只取消自己开的那几张卡；
+	// 表的关闭由上面的 confirm.Broker.Close 负责，这里不重复关）。defer 是后进
+	// 先出，所以这个先跑：卡片按自己所属的会话取消，再关整张表。
 	defer secretrequest.Default().Close()
+	// 确认卡要落在「它所属的那个会话」里：会话归属按 请求头 > 该专家唯一在跑
+	// 的会话 > 主进程唯一在跑的会话 三条来源算，归不到就拒绝（见 confirm/attribution.go）。
+	confirm.SetSessionExists(func(sessionID string) bool {
+		_, ok := service.GetSessionProjectPathAny(sessionID)
+		return ok
+	})
+	// 卡片登记时记下「开它的那一回合」：回合收尾只按这个归属收自己的卡，
+	// 并行群聊里成员的卡不会被兄弟成员收走，回合结束后才到的权限请求（后台
+	// 任务）没有归属、留给用户答（见 internal/cardreq 与 service.cancelTurnCards）。
+	cardreq.SetOwnerLookup(service.CurrentTurnOwner)
+	confirm.SetRunningSessionsLookup(service.RunningSessionsForConfirm)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
+	// 改知识库是危险动作：弹窗要说出动的是哪个库、哪份文档，而不是只给路径。
+	confirm.SetKBCollectionLookup(func(id int64) (string, bool) {
+		c, err := kb.GetCollection(id)
+		if err != nil || c == nil {
+			return "", false
+		}
+		return c.Name, true
+	})
+	confirm.SetKBDocumentLookup(func(id int64) (string, bool) {
+		d, err := kb.GetDocument(id)
+		if err != nil || d == nil {
+			return "", false
+		}
+		return d.Title, true
+	})
 	// 改 MCP 服务列表是整段替换，确认弹窗要能说出这次会删掉哪个服务。
 	confirm.SetMCPServerNamesLookup(func() []string {
 		servers := model.MCPServersSnapshot()
@@ -1913,6 +1987,29 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			names = append(names, s.Name)
 		}
 		return names
+	})
+	// 内置工具开关同样是整表替换（模型每次把还启用的几十个名字一起发来），确认弹窗
+	// 要跟当前生效的开关做差分，才说得出这次开了/关了哪个（见 confirm.detail）。
+	// EnabledSnapshot 只读不建文件；读不出来返回 nil，弹窗退回只说规模。
+	confirm.SetMCPToolSwitchesLookup(func() map[string]bool {
+		enabled, err := mcpserver.EnabledSnapshot(model.DataDir)
+		if err != nil {
+			return nil
+		}
+		return enabled
+	})
+	// 删除一条端口映射是危险动作：弹窗要说出删的是哪条（名字 + 目标主机）。
+	// 查不到映射（并发删除）时弹窗退回 localPort，不影响拦截本身。
+	confirm.SetPortMappingLookup(func(localPort int) (model.ForwardedPort, bool) {
+		if portregistry.ProxyService == nil {
+			return model.ForwardedPort{}, false
+		}
+		for _, p := range portregistry.ProxyService.ListPorts() {
+			if p.LocalPort == localPort {
+				return p, true
+			}
+		}
+		return model.ForwardedPort{}, false
 	})
 
 	mux := http.NewServeMux()
@@ -1926,16 +2023,16 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Wire up the upgrade service functions
 	// upgradeShutdownFunc: just graceful shutdown, no sentinel.
 	// The upgrade-replace subprocess handles restarting after replacing the binary.
-	service.SetUpgradeShutdownFunc(selfSignalInterrupt)
-	service.SetUpgradeIsSupervised(handler.IsRunningUnderSupervisor)
+	upgrade.SetUpgradeShutdownFunc(selfSignalInterrupt)
+	upgrade.SetUpgradeIsSupervised(handler.IsRunningUnderSupervisor)
 
 	// upgradeRestartFunc: restart without replacing the binary. Used by the
 	// version short-circuit when the wanted binary is already on disk.
 	// Reuses the config-restart path (supervisor-aware sentinel).
-	service.SetUpgradeRestartFunc(makeRestartFunc(selfSignalInterrupt))
+	upgrade.SetUpgradeRestartFunc(makeRestartFunc(selfSignalInterrupt))
 
 	// Clean up stale temp directories from previous upgrade attempts
-	service.CleanStaleUpgradeTempDirs()
+	upgrade.CleanStaleUpgradeTempDirs()
 
 	// Wire up the hot-reload reconfigure function for config PATCH.
 	// Called by applyHotReloadGlobals() after each successful patch.
@@ -1944,9 +2041,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Wire up the Bing wallpaper worker: the handler persists fetch outcomes
 	// (it owns the config mutex + YAML writer) and can request an immediate
 	// fetch when the user hits "sync now".
-	service.SetPersistBingStateFn(handler.PersistBingWallpaperState)
-	handler.SetTriggerBingSyncFunc(service.TriggerBingSync)
-	service.StartBingWallpaperWorker()
+	wallpaper.SetPersistBingStateFn(handler.PersistBingWallpaperState)
+	handler.SetTriggerBingSyncFunc(wallpaper.TriggerBingSync)
+	wallpaper.StartBingWallpaperWorker()
 
 	// Usage meter notification state lives in config.yaml, which the handler
 	// owns (configMutex + atomic YAML write); the service only computes.
@@ -1973,6 +2070,31 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		return id, ok && err == nil
 	})
 	skill.StartGitSyncWorker()
+
+	// 技能清单清理：每次扫描之后把「已经不存在于任何来源的技能名」从所有
+	// 专家的技能清单里摘掉。技能没有单一删除入口（目录 / Git 仓库 / 市场
+	// 三条路），扫描是它们唯一的共同终点。
+	skill.RegisterSkillPruner(func(exists func(string) bool) {
+		if _, err := agentstore.PruneSkillNames(exists); err != nil {
+			slog.Warn("skill: prune agent skill checklists failed", "err", err)
+		}
+	})
+	// 项目技能也算「存在」：它们会被写进 skill_allow，但不在全局技能表里。
+	// 没有这个回调，清理会把用户的项目技能勾选当垃圾删掉。
+	skill.RegisterProjectPathsForPrune(func() []string {
+		items, err := service.ListAllProjects()
+		if err != nil {
+			slog.Warn("skill: list projects for checklist cleanup failed", "err", err)
+			return nil
+		}
+		paths := make([]string, 0, len(items))
+		for _, it := range items {
+			if it.Path != "" {
+				paths = append(paths, it.Path)
+			}
+		}
+		return paths
+	})
 
 	// Protocols is assigned below, once `scheme` is known: it must enable
 	// HTTP/1.1 explicitly (the WebSocket endpoints need http.Hijacker, which
@@ -2163,6 +2285,11 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// before the replacement can start. The deferred Close still runs and
 		// is a no-op (closeOnce).
 		releaseSSHPortOnShutdown()
+		lanscan.Default().Close()
+		// Wake every device-broker waiter (probe/scan/stream handshakes) now,
+		// not at the HTTP drain timeout: a shutdown must not leave a request
+		// hanging on a device channel that is about to die with the process.
+		deviceaccess.DefaultBroker().Close()
 		// Release the embedded meeting TCP relay listener as well: it is
 		// normally bound only while a meeting is in progress, but a restart
 		// while one is running must not leave the port held by the outgoing
@@ -2438,7 +2565,7 @@ func hotReloadReconfigure(port int) {
 	service.ReconfigureSessionCleanup(cfg)
 
 	// --- Upload cleanup: apply a changed retention policy without a restart ---
-	service.ReconfigureUploadCleanup(cfg)
+	uploadcleanup.ReconfigureUploadCleanup(cfg)
 
 	// --- Usage meter: recreate the worker so a changed rule is evaluated now ---
 	// The worker itself is unconditional (its tick no-ops when no quota is set);
@@ -2834,10 +2961,10 @@ func newTTSSummarizer(cfg model.Config) summarize.Summarizer {
 // (internal/handler/tunnel_control.go tunnelGuard). mainPort stays reserved
 // unconditionally. SetReservedPorts drops p <= 0, so 0 is safe to pass.
 func reserveSSHPorts(mainPort, sshPort int) {
-	if service.ProxyService == nil {
+	if portregistry.ProxyService == nil {
 		return
 	}
-	service.ProxyService.SetReservedPorts(reservedPortsFor(mainPort, sshPort)...)
+	portregistry.ProxyService.SetReservedPorts(reservedPortsFor(mainPort, sshPort)...)
 }
 
 // startSSHServer publishes and starts an already-created SSH tunnel server.
@@ -2900,8 +3027,8 @@ func hotReloadSSH(cfg model.Config, port int) {
 	// predicate (shouldCreateProxyRegistry), which is now unconditionally true;
 	// this guard is kept as a cheap nil check so the h2 handlers can never see
 	// a nil registry after a hot-reload.
-	if service.ProxyService == nil && shouldCreateProxyRegistry(cfg) {
-		service.ProxyService = service.NewProxyRegistry(port)
+	if portregistry.ProxyService == nil && shouldCreateProxyRegistry(cfg) {
+		portregistry.ProxyService = portregistry.NewProxyRegistry(port)
 		slog.Info("hot-reload: proxy registry created (transport now needs it)")
 	}
 	// The allowed-port whitelist is shared by both transports, so it is
@@ -2909,8 +3036,8 @@ func hotReloadSSH(cfg model.Config, port int) {
 	// below. (Creating the registry above without applying it would leave
 	// NewProxyRegistry's 1024-65535 fallback in force instead of the configured
 	// range.)
-	if service.ProxyService != nil {
-		service.ProxyService.SetAllowedPorts(cfg.PortForward.AllowedPorts)
+	if portregistry.ProxyService != nil {
+		portregistry.ProxyService.SetAllowedPorts(cfg.PortForward.AllowedPorts)
 	}
 
 	// The transport decides whether an SSH listener should exist at all. It is
@@ -2938,7 +3065,7 @@ func hotReloadSSH(cfg model.Config, port int) {
 		// SSH was disabled (or its listener failed to bind) — start it. The
 		// registry already exists (created above if missing); do not create
 		// another.
-		startSSHServer(ssh.NewServer(cfg.PortForward, port, cfg.Password, service.ProxyService))
+		startSSHServer(ssh.NewServer(cfg.PortForward, port, cfg.Password, portregistry.ProxyService))
 		slog.Info("hot-reload: SSH tunnel enabled")
 		return
 	}
@@ -2946,7 +3073,7 @@ func hotReloadSSH(cfg model.Config, port int) {
 	if sshRef.Port() != newPort {
 		// Port changed — close old server, start new one.
 		sshRef.Close()
-		startSSHServer(ssh.NewServer(cfg.PortForward, port, cfg.Password, service.ProxyService))
+		startSSHServer(ssh.NewServer(cfg.PortForward, port, cfg.Password, portregistry.ProxyService))
 		slog.Info("hot-reload: SSH tunnel restarted on new port", slog.Int("port", newPort))
 		return
 	}

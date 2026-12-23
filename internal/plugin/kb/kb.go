@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/filex"
 	"clawbench/internal/httpx"
 	"clawbench/internal/kb"
@@ -197,6 +198,11 @@ func kbQueryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 
 // kbRequireCollectionAccess checks that the collection is visible from the
 // current project.
+//
+// 当请求来自带身份的 MCP 子进程（内置服务启动命令里的 --agent-id）时，还要
+// 过该专家的知识库勾选清单：它没勾的库一律拒绝。不带身份头的请求（浏览器、
+// 没写 {{AGENT_ID}} 的第三方服务）保持原样，只按项目归属校验——把浏览器也
+// 拦掉会让知识库面板直接不可用。
 func kbRequireCollectionAccess(w http.ResponseWriter, r *http.Request, collectionID int64) bool {
 	pid := kbProjectID(r)
 	ok, err := kb.CollectionAccessible(collectionID, pid)
@@ -208,10 +214,75 @@ func kbRequireCollectionAccess(w http.ResponseWriter, r *http.Request, collectio
 		writeKBError(w, r, kb.ErrAccessDenied)
 		return false
 	}
+	if !kbAgentAllows(r, collectionID) {
+		writeKBError(w, r, kb.ErrAccessDenied)
+		return false
+	}
 	return true
 }
 
-// ServeKBCollections handles /api/kb/collections (GET list, POST create,
+// kbAgentAllows reports whether the calling agent's knowledge-base checklist
+// has this collection on.
+//
+// 没有身份头时返回 true（不做专家级限制）。有身份但专家已不存在时返回
+// false：一个指向已删除专家的请求不该有权限。
+func kbAgentAllows(r *http.Request, collectionID int64) bool {
+	agentID, ok := middleware.MCPAgentID(r)
+	if !ok {
+		return true
+	}
+	agent := model.GetAgent(agentID)
+	if agent == nil {
+		return false
+	}
+	return model.CollectionPicked(agent.KBCollections, collectionID)
+}
+
+// kbAgentCollectionFilter returns the subset of ids the calling agent may use.
+//
+// 没有身份头时原样返回。带身份时逐条过清单——给「列表」与「搜索」用：列表
+// 不把没勾的库显示给模型（少让它猜 id），搜索时 collection_ids 为空则只搜
+// 它勾上的那些库。
+func kbAgentCollectionFilter(r *http.Request, ids []int64) []int64 {
+	agentID, ok := middleware.MCPAgentID(r)
+	if !ok {
+		return ids
+	}
+	agent := model.GetAgent(agentID)
+	if agent == nil {
+		return nil
+	}
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if model.CollectionPicked(agent.KBCollections, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// kbFilterCollections 把知识库列表收窄到调用方专家勾上的那些。
+//
+// 没有身份头时原样返回。带身份但专家已不存在时返回空——一个指向已删除
+// 专家的请求不该看到任何库（与 kbAgentAllows 的 fail-closed 一致）。
+func kbFilterCollections(r *http.Request, cols []kb.Collection) []kb.Collection {
+	agentID, ok := middleware.MCPAgentID(r)
+	if !ok {
+		return cols
+	}
+	agent := model.GetAgent(agentID)
+	if agent == nil {
+		return nil
+	}
+	out := make([]kb.Collection, 0, len(cols))
+	for _, c := range cols {
+		if model.CollectionPicked(agent.KBCollections, c.ID) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // PATCH ?id= update, DELETE ?id= remove).
 func ServeKBCollections(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,gocyclo // one resource, four methods
 	switch r.Method {
@@ -222,6 +293,9 @@ func ServeKBCollections(w http.ResponseWriter, r *http.Request) { //nolint:gocog
 			writeKBError(w, r, err)
 			return
 		}
+		// 带身份的 MCP 回调只看到它勾上的库：列表里不出现没勾的库，模型就
+		// 不会拿着一个 id 去猜（真正的拦截在 kbRequireCollectionAccess）。
+		cols = kbFilterCollections(r, cols)
 		if cols == nil {
 			cols = []kb.Collection{}
 		}
@@ -282,7 +356,6 @@ func ServeKBCollections(w http.ResponseWriter, r *http.Request) { //nolint:gocog
 		var body struct {
 			Name        *string `json:"name"`
 			Description *string `json:"description"`
-			AutoInject  *bool   `json:"auto_inject"`
 		}
 		if !httpx.DecodeJSON(w, r, &body) {
 			return
@@ -295,7 +368,7 @@ func ServeKBCollections(w http.ResponseWriter, r *http.Request) { //nolint:gocog
 			}
 			body.Name = &name
 		}
-		if err := kb.UpdateCollection(id, body.Name, body.Description, body.AutoInject); err != nil {
+		if err := kb.UpdateCollection(id, body.Name, body.Description); err != nil {
 			writeKBError(w, r, err)
 			return
 		}
@@ -317,6 +390,12 @@ func ServeKBCollections(w http.ResponseWriter, r *http.Request) { //nolint:gocog
 		if err := kb.DeleteCollection(id); err != nil {
 			writeKBError(w, r, err)
 			return
+		}
+		// 库删掉了，编号要从所有专家的知识库清单里摘掉：否则它一直留着，
+		// 以后新建的库万一拿到同一个编号，旧勾选会套到新库上。
+		if _, perr := agentstore.PruneKBCollections(kb.CollectionExists); perr != nil {
+			slog.Warn("kb: prune agent checklists after delete failed",
+				slog.Int64("collection_id", id), slog.String("err", perr.Error()))
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{fieldDeleted: true})
 
@@ -765,14 +844,34 @@ func ServeKBSearch(w http.ResponseWriter, r *http.Request) {
 		CollectionIDs []int64 `json:"collection_ids"`
 		Limit         int     `json:"limit"`
 		Mode          string  `json:"mode"`
+		// SessionID is the conversation this search belongs to. The MCP tool
+		// fills it when it knows one (the built-in agent does); a panel search
+		// leaves it empty and the usage row simply has no conversation.
+		SessionID string `json:"session_id,omitempty"`
+		// CountUsage=false 表示这次搜索不记引用统计。缺省为 true：MCP 工具与
+		// 面板的「回车/按钮」搜索都该算一次；只有面板逐字输入的防抖搜索会
+		// 传 false——打一个词会触发好几次，每次都记会把「被引用」刷上天。
+		CountUsage *bool `json:"count_usage,omitempty"`
 	}
 	if !httpx.DecodeJSON(w, r, &body) {
 		return
 	}
 	pid := kbProjectID(r)
+	agentScoped, ids, allowed := kbSearchScope(r, pid, body.CollectionIDs)
+	if !allowed {
+		writeKBError(w, r, kb.ErrAccessDenied)
+		return
+	}
+	if agentScoped && len(ids) == 0 {
+		// 带身份的专家一个库都没勾（或者传进来的 id 全都没勾上）：不能把
+		// 空列表交给 kb.Search——那里「空 = 搜全部可见库」，等于把权限反过
+		// 来。直接返回空结果。
+		httpx.WriteJSON(w, http.StatusOK, &kb.SearchResult{Mode: kb.SearchModeFTS})
+		return
+	}
 	res, err := kb.Search(r.Context(), kb.SearchParams{
 		Query:         body.Query,
-		CollectionIDs: body.CollectionIDs,
+		CollectionIDs: ids,
 		ProjectID:     pid,
 		Limit:         body.Limit,
 		Mode:          body.Mode,
@@ -781,7 +880,62 @@ func ServeKBSearch(w http.ResponseWriter, r *http.Request) {
 		writeKBError(w, r, err)
 		return
 	}
+	// 引用统计：面板手动搜一次、专家经 MCP 搜一次，各算一次命中。
+	// 面板搜索没有对话，会话 id 留空；MCP 调用方带的对话 id 记在 session_id。
+	// 逐字输入的防抖搜索显式传 count_usage=false，不重复计数。
+	if body.CountUsage == nil || *body.CountUsage {
+		kb.RecordDocumentUsage(hitDocumentIDs(res), strings.TrimSpace(body.SessionID))
+	}
 	httpx.WriteJSON(w, http.StatusOK, res)
+}
+
+// kbSearchScope 算出这次搜索该搜哪些库。
+//
+// 返回 agentScoped（这次请求带专家身份吗）、ids（收窄后的库列表）与
+// allowed（显式传进来的 id 是否全部合法）。
+//
+// 不带身份：ids 原样返回（kb.Search 自己会校验它们是否属于当前项目）。
+// 带身份：
+//   - 传了 id → 逐个查该专家的清单，有一个没勾上就整体拒绝（403），不静默
+//     忽略——静默忽略会让模型以为搜了、实际只搜了一部分；
+//   - 没传 id → 收窄成「该专家勾上的 ∩ 当前项目可见」。
+func kbSearchScope(r *http.Request, pid int64, requested []int64) (agentScoped bool, ids []int64, allowed bool) {
+	if _, ok := middleware.MCPAgentID(r); !ok {
+		return false, requested, true
+	}
+	if len(requested) > 0 {
+		for _, id := range requested {
+			if !kbAgentAllows(r, id) {
+				return true, nil, false
+			}
+		}
+		return true, requested, true
+	}
+	// 没传 id：从「当前项目可见的库」里挑出它勾上的那些。
+	visible, err := kb.ListCollectionIDs(pid)
+	if err != nil {
+		// 查不动可见库：不能当成「没有可搜的库」返回成功（那会让模型以为
+		// 「知识库里没有相关内容」并据此下结论），报错让它知道是检索失败。
+		return true, nil, false
+	}
+	return true, kbAgentCollectionFilter(r, visible), true
+}
+
+// hitDocumentIDs 取本次搜索结果里的文档 id（去重后按首次出现顺序）。
+func hitDocumentIDs(res *kb.SearchResult) []int64 {
+	if res == nil || len(res.Results) == 0 {
+		return nil
+	}
+	seen := make(map[int64]bool, len(res.Results))
+	out := make([]int64, 0, len(res.Results))
+	for _, h := range res.Results {
+		if h.DocumentID <= 0 || seen[h.DocumentID] {
+			continue
+		}
+		seen[h.DocumentID] = true
+		out = append(out, h.DocumentID)
+	}
+	return out
 }
 
 // ServeKBReindex handles POST /api/kb/reindex. Body:
@@ -801,6 +955,13 @@ func ServeKBReindex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Kind == "vector" {
+		// 重置整个向量索引是全局动作（所有项目、所有库），没有「按库」的语义。
+		// 带身份的 MCP 回调不该能触发它：它越过了「这个专家勾没勾这个库」
+		// 这层判断。浏览器（不带身份头）照常可用。
+		if _, ok := middleware.MCPAgentID(r); ok {
+			writeKBError(w, r, kb.ErrAccessDenied)
+			return
+		}
 		if err := kb.ResetVectorIndex(); err != nil {
 			writeKBError(w, r, err)
 			return
@@ -823,6 +984,9 @@ func ServeKBReindex(w http.ResponseWriter, r *http.Request) {
 			writeKBError(w, r, err)
 			return
 		}
+		// 带身份的 MCP 回调只能重建它勾上的库：否则它能把没勾的库一起重建
+		// （改了那些库的索引状态），等于绕过了清单。
+		ids = kbAgentCollectionFilter(r, ids)
 		// Nothing visible here means nothing to rebuild. Passing the empty
 		// slice through is still safe (the store reads it as "no collections"),
 		// but returning early keeps the response honest instead of accepting a

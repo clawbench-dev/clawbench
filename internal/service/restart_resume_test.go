@@ -11,6 +11,7 @@ import (
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // restart_resume_test.go covers the "a restart interrupted this turn, resume it"
@@ -24,7 +25,7 @@ import (
 // hand-rolled fixture would drift; InitDB is the production DDL.
 func setupRestartResumeDB(t *testing.T) {
 	t.Helper()
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 	// The resume window is a config-driven global that main.go assigns at
@@ -505,7 +506,7 @@ func TestResumeOneSafely_PanicDoesNotStopTheRest(t *testing.T) {
 	var mu sync.Mutex
 	var statuses []string
 	origEmitWS := emitTerminalWSOnly
-	emitTerminalWSOnly = func(_ string, status string, _ bool) {
+	emitTerminalWSOnly = func(_ string, status string, _ bool, _ ...string) {
 		mu.Lock()
 		statuses = append(statuses, status)
 		mu.Unlock()
@@ -1207,7 +1208,7 @@ func TestResumeInterruptedSession_SystemWriteFailureReleasesClaim(t *testing.T) 
 	var mu sync.Mutex
 	var statuses []string
 	origEmitWS := emitTerminalWSOnly
-	emitTerminalWSOnly = func(_ string, status string, _ bool) {
+	emitTerminalWSOnly = func(_ string, status string, _ bool, _ ...string) {
 		mu.Lock()
 		statuses = append(statuses, status)
 		mu.Unlock()

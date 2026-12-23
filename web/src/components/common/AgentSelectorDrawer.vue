@@ -3,34 +3,90 @@
     <template #header>
       <!-- Group-creation mode reads as a group, not a single agent: the header
            glyph is the same Users mark the session list uses for group
-           sessions, so the two surfaces stay one system. -->
-      <Users v-if="groupMode" :size="16" class="bs-header-icon" />
+           sessions, so the two surfaces stay one system. Workflow mode reads
+           as a flow for the same reason. -->
+      <Network v-if="workflowMode" :size="16" class="bs-header-icon" />
+      <Users v-else-if="groupMode" :size="16" class="bs-header-icon" />
       <Bot v-else :size="16" class="bs-header-icon" />
       <span class="bs-header-title agent-header-title">{{ title }}</span>
-      <!-- Single vs group creation share this one page; the segmented control
-           on the right flips between them. Shown whenever at least one agent is
-           selectable: a group needs two MEMBERS, but instances of the SAME agent
-           count as separate members (allowInstances), so a single installed
-           agent can still form a two-instance group via the row's "+" stepper.
-           Only the empty list hides the switch — there is nothing to build a
-           group from. @click.stop is required — the whole .bs-header is a close
-           target (BottomSheet's own click handler). -->
+      <!-- Single vs group vs workflow creation share this one page; the
+           segmented control on the right flips between them. Shown whenever at
+           least one agent is selectable: a group needs two MEMBERS, but
+           instances of the SAME agent count as separate members
+           (allowInstances), so a single installed agent can still form a
+           two-instance group via the row's "+" stepper. Only the empty list
+           hides the switch — there is nothing to build a group from (workflow
+           mode always shows it, so the way back stays reachable). @click.stop is
+           required — the whole .bs-header is a close target (BottomSheet's own
+           click handler). -->
       <SegmentedTabs
-        v-if="showModeSwitch && selectableAgents.length > 0"
+        v-if="showModeSwitch && (workflowMode || selectableAgents.length > 0)"
         class="agent-mode-slot"
-        :model-value="groupMode ? 'group' : 'single'"
+        :model-value="workflowMode ? 'workflow' : groupMode ? 'group' : 'single'"
         :options="[
           { value: 'single', label: t('session.singleChat') },
           { value: 'group', label: t('session.groupChat') },
+          { value: 'workflow', label: t('session.workflowChat') },
         ]"
-        @update:model-value="(v: string) => emit('switch-mode', v as 'single' | 'group')"
+        @update:model-value="(v: string) => emit('switch-mode', v as 'single' | 'group' | 'workflow')"
       />
     </template>
-    <div class="agent-list">
+
+    <!-- Workflow mode: pick an existing flow (starts a run) or start a new one.
+         A run is just a session, so this sits where "pick an agent" sits. -->
+    <div v-if="workflowMode" class="wf-pick">
+      <button class="wf-pick-row wf-pick-create" type="button" data-action="workflow-pick-create" @click="emit('create-workflow')">
+        <span class="wf-pick-icon is-create"><Plus :size="15" /></span>
+        <span class="wf-pick-main">
+          <span class="wf-pick-name">{{ t('workflow.list.pickCreate') }}</span>
+          <span class="wf-pick-desc">{{ t('workflow.list.pickCreateDesc') }}</span>
+        </span>
+        <ChevronRight :size="14" class="wf-pick-arrow" />
+      </button>
+
+      <PanelSkeleton v-if="workflowsLoading" variant="list" :rows="4" :meta="true" :label="t('common.loading')" />
+      <template v-else>
+        <button
+          v-for="wf in workflows"
+          :key="wf.id"
+          type="button"
+          class="wf-pick-row"
+          :data-workflow-id="wf.id"
+          :disabled="workflowBusy"
+          @click="handlePickWorkflow(wf.id)"
+        >
+          <span class="wf-pick-icon"><Network :size="15" /></span>
+          <span class="wf-pick-main">
+            <span class="wf-pick-name">{{ wf.name }}</span>
+            <span class="wf-pick-desc">{{ wf.description || t('workflow.list.noDescription') }}</span>
+            <span class="wf-pick-meta">{{ t('workflow.list.nodeCount', { n: wf.nodeCount }) }}</span>
+          </span>
+          <ChevronRight :size="14" class="wf-pick-arrow" />
+        </button>
+        <div v-if="workflows.length === 0" class="wf-pick-empty">
+          <p class="wf-pick-empty-title">{{ t('workflow.list.empty') }}</p>
+          <p class="wf-pick-empty-desc">{{ t('workflow.list.emptyDesc') }}</p>
+        </div>
+      </template>
+    </div>
+
+    <template v-else>
+      <!-- Search: one box for every picker surface (new session, group members,
+           fork, task executor). Matches name, specialty, backend and the source
+           app's display name — the same fields a row shows. Sticky so it stays
+           put while a long list scrolls underneath. -->
+      <div class="agent-search-row">
+        <SearchInput
+          v-model="query"
+          :placeholder="t('session.searchAgentPlaceholder')"
+        />
+      </div>
+      <div class="agent-list">
       <PanelSkeleton v-if="agentsLoading" variant="list" :rows="8" :meta="false" :label="t('common.loading')" />
       <div v-else-if="selectableAgents.length === 0" class="agent-list-empty">{{ t('chat.messageList.noAgentsTitle') }}</div>
+      <div v-else-if="filteredAgents.length === 0" class="agent-list-empty">{{ t('session.agentNoMatch', { query: query.trim() }) }}</div>
       <div
-        v-for="(agent, idx) in selectableAgents"
+        v-for="(agent, idx) in filteredAgents"
         :key="agent.id"
         class="agent-option"
         :class="{ selected: isSelected(agent.id), 'agent-option-active': listNav.activeIndex.value === idx }"
@@ -117,7 +173,8 @@
           <Settings :size="14" />
         </button>
       </div>
-    </div>
+      </div>
+    </template>
     <!-- Confirm is a plain footer pill (the shared .fbtn language), not a
          full-width bar: .bs-footer already right-aligns its content, so the
          button hugs the trailing edge like every other drawer confirm. -->
@@ -164,18 +221,20 @@
 
 <script setup lang="ts">
 import { ref, watch, inject, computed } from 'vue'
-import { Bot, Star, Settings, Check, Crown, Users, Plus, Minus, AlertTriangle } from 'lucide-vue-next'
+import { Bot, Star, Settings, Check, Crown, Users, Plus, Minus, AlertTriangle, ChevronRight, Network } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import GroupModeHint from '@/components/common/GroupModeHint.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
+import { listWorkflows, type WorkflowSummary } from '@/components/workflow/api'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
 import { useAgents } from '@/composables/useAgents'
 import { useHostApps } from '@/composables/useHostApps'
 import { setPendingSettingsCategory } from '@/composables/useSettingsNavigation'
+import SearchInput from '@/components/common/SearchInput.vue'
 // The confirm button uses the shared .fbtn language; import it directly rather
 // than relying on BottomSheet happening to load it (design-guide rule).
 import '@/assets/modal-footer-btn.css'
@@ -197,6 +256,11 @@ const props = withDefaults(defineProps<{
   /** Group-creation mode: each SELECTED row grows a "host" radio dot so the
    *  user picks the host inline, in the same list as the members. */
   groupMode?: boolean
+  /** Workflow mode: the body lists flows instead of agents. Picking one starts
+   *  a run (a run IS a session), "new flow" hands back to the workflow tab. */
+  workflowMode?: boolean
+  /** A run is starting: disable the flow rows so a double click cannot start two. */
+  workflowBusy?: boolean
   /** The currently chosen host agent id (groupMode only). */
   hostId?: string
   /** Tooltip/label for the host button when the row is NOT the host. */
@@ -232,6 +296,8 @@ const props = withDefaults(defineProps<{
   confirmLabel: 'OK',
   showAgentActions: true,
   groupMode: false,
+  workflowMode: false,
+  workflowBusy: false,
   hostId: '',
   hostLabel: 'Host',
   hostActiveLabel: 'Host',
@@ -247,8 +313,12 @@ const emit = defineEmits<{
   (e: 'update:modelValue', agentId: string | string[]): void
   (e: 'update:hostId', agentId: string): void
   (e: 'select', agentId: string | string[]): void
-  /** User flipped the single/group segmented switch (create page only). */
-  (e: 'switch-mode', mode: 'single' | 'group'): void
+  /** User flipped the single/group/workflow segmented switch (create page only). */
+  (e: 'switch-mode', mode: 'single' | 'group' | 'workflow'): void
+  /** A flow was picked: the host starts a run and opens its session. */
+  (e: 'pick-workflow', workflowId: string): void
+  /** "New flow" was picked: the host opens the workflow tab's template picker. */
+  (e: 'create-workflow'): void
 }>()
 
 const { selectableAgents, loadAgents, isDefaultAgent, getAgentDefaultModelName, setDefaultAgent } = useAgents()
@@ -262,6 +332,42 @@ function sourceAppName(id: string): string {
 // Guard against accidental clicks right after opening the agent selector
 let openTime = 0
 const agentsLoading = ref(false)
+
+// Workflow mode: flows shown instead of agents. Loaded lazily (only when the
+// mode is actually shown) so opening the agent picker never waits on it.
+const workflows = ref<WorkflowSummary[]>([])
+const workflowsLoading = ref(false)
+
+async function loadWorkflowsForPicker() {
+  workflowsLoading.value = true
+  try {
+    workflows.value = await listWorkflows()
+  } catch {
+    // 列表拉不到时给出空态（下面有「新建流程」入口），不挡创建会话。
+    workflows.value = []
+  } finally {
+    workflowsLoading.value = false
+  }
+}
+
+function handlePickWorkflow(workflowId: string) {
+  if (Date.now() - openTime < 400) return
+  // 关抽屉由调用方决定：起运行失败（流程还没配完）时要留在原地让人换一条。
+  emit('pick-workflow', workflowId)
+}
+
+/** Search text for the picker. Filters what is rendered AND what ↑/↓ walks. */
+const query = ref('')
+const filteredAgents = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return selectableAgents.value
+  return selectableAgents.value.filter(a =>
+    (a.name || '').toLowerCase().includes(q)
+    || (a.specialty || '').toLowerCase().includes(q)
+    || (a.backend || '').toLowerCase().includes(q)
+    || (a.sourceApp ? sourceAppName(a.sourceApp).toLowerCase().includes(q) : false),
+  )
+})
 
 // selectedIds is the live multi-select buffer. In single mode it mirrors the
 // string modelValue; in multiple mode it is the working array until confirm.
@@ -426,8 +532,8 @@ function defaultModelName(agentId: string): string {
 
 // ── Keyboard ↑/↓ + Enter navigation over the agent list ──
 const listNav = useListNav({
-  getCount: () => selectableAgents.value.length,
-  onConfirm: (idx) => handleSelect(selectableAgents.value[idx].id),
+  getCount: () => filteredAgents.value.length,
+  onConfirm: (idx) => handleSelect(filteredAgents.value[idx].id),
   scrollSelector: '.agent-list .agent-option',
 })
 // Document-level keys so navigation works regardless of where focus is inside the drawer
@@ -435,6 +541,7 @@ useListKeys({ isOpen: () => props.open, nav: listNav })
 
 
 watch(selectableAgents, () => listNav.reset())
+watch(query, () => listNav.reset())
 
 // Single ↔ group switch on the shared create page: the member buffer and the
 // keyboard highlight belong to the OLD mode, so both are cleared. Re-arm the
@@ -446,10 +553,21 @@ watch(() => props.groupMode, () => {
   openTime = Date.now()
 })
 
+// Entering workflow mode: reload the flow list (it may have changed since the
+// drawer was last opened) and re-arm the touch guard.
+watch(() => props.workflowMode, (on) => {
+  listNav.reset()
+  openTime = Date.now()
+  if (on) void loadWorkflowsForPicker()
+})
+
 // Auto-reset touch guard and preload agents when drawer opens
 watch(() => props.open, async (val) => {
   if (val) {
     openTime = Date.now()
+    // A fresh open starts from the full list: a leftover query from the last
+    // pick would silently hide rows (and could make the picker look empty).
+    query.value = ''
     // Seed the multi-select buffer from the incoming modelValue.
     if (props.multiple) {
       selectedIds.value = Array.isArray(props.modelValue) ? [...props.modelValue] : []
@@ -461,11 +579,19 @@ watch(() => props.open, async (val) => {
     } finally {
       agentsLoading.value = false
     }
+    if (props.workflowMode) void loadWorkflowsForPicker()
   }
 }, { immediate: true })
 </script>
 
 <style scoped>
+.agent-search-row {
+  /* Same gutter as a row (.agent-option has 8dp horizontal padding) so the
+     pill lines up with the text column below it. */
+  padding: var(--space-4) var(--space-4);
+  flex-shrink: 0;
+}
+
 .agent-list {
   display: flex;
   flex-direction: column;
@@ -832,4 +958,111 @@ watch(() => props.open, async (val) => {
 /* Confirm button: shape/colour come from the shared .fbtn / .fbtn-primary
    language (modal-footer-btn.css). Nothing to declare here — a scoped override
    would out-specify the shared rules and silently re-diverge. */
+
+/* ── Workflow mode: flows instead of agents ── */
+.wf-pick {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.wf-pick-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: none;
+  border-bottom: 1px solid var(--border-color, #e5e5e5);
+  border-radius: 0;
+  background: none;
+  cursor: pointer;
+  transition: background var(--duration-base);
+  text-align: left;
+}
+
+.wf-pick-row:last-of-type {
+  border-bottom: none;
+}
+
+@media (hover: hover) {
+  .wf-pick-row:hover {
+    background: var(--bg-secondary, #f8f9fa);
+  }
+
+  .wf-pick-row:hover .wf-pick-name {
+    color: var(--accent-color, #0066cc);
+  }
+}
+
+.wf-pick-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+  border-radius: calc(8 * var(--dp));
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--accent-color);
+}
+
+.wf-pick-icon.is-create {
+  background: var(--bg-secondary, #f8f9fa);
+  color: var(--text-secondary, #666);
+  border: 1px dashed var(--border-color, #e5e5e5);
+}
+
+.wf-pick-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wf-pick-name {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-pick-desc {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted, #999);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-pick-meta {
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted, #999);
+}
+
+.wf-pick-arrow {
+  flex: none;
+  color: var(--text-muted, #999);
+  opacity: 0.6;
+}
+
+.wf-pick-empty {
+  padding: var(--space-4);
+  text-align: center;
+}
+
+.wf-pick-empty-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
+
+.wf-pick-empty-desc {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--text-muted, #999);
+}
 </style>

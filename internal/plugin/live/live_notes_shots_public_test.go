@@ -13,8 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/sharecore"
+	"clawbench/internal/sharestore"
 	"clawbench/internal/store"
 )
 
@@ -29,14 +30,14 @@ func realPNG(t *testing.T, w, h int) []byte {
 
 // uploadShot stores one frame through the real handler and returns the row the
 // server created (its id is what every read path addresses).
-func uploadShot(t *testing.T, project, token string, body []byte) service.LiveNoteShot {
+func uploadShot(t *testing.T, project, token string, body []byte) livenotes.LiveNoteShot {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	ServeLiveShareNoteShot(rec, shotUpload(t, project, map[string]string{
 		"token": token, "clientShotId": "c1", "reason": "manual", "at": "1700000001000",
 	}, body))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	var shot service.LiveNoteShot
+	var shot livenotes.LiveNoteShot
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &shot))
 	return shot
 }
@@ -323,10 +324,10 @@ func TestServeShareLiveNoteShotImage_ArchivedRecordGate(t *testing.T) {
 	// 公开但设了密码：没解锁 → 401。
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.SetMeetingShareEnabled(projectID, token, true))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(projectID, token, true))
 	hash, err := sharecore.HashPassword("meet-pass")
 	require.NoError(t, err)
-	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, token, &hash, false, nil)
+	_, err = sharestore.UpdateShareSecurity(sharestore.ShareKindMeeting, token, &hash, false, nil)
 	require.NoError(t, err)
 
 	rec = httptest.NewRecorder()
@@ -367,10 +368,10 @@ func TestServeShareLiveNotes_ArchivedRecordGate(t *testing.T) {
 
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.SetMeetingShareEnabled(projectID, token, true))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(projectID, token, true))
 	hash, err := sharecore.HashPassword("meet-pass")
 	require.NoError(t, err)
-	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, token, &hash, false, nil)
+	_, err = sharestore.UpdateShareSecurity(sharestore.ShareKindMeeting, token, &hash, false, nil)
 	require.NoError(t, err)
 
 	rec = httptest.NewRecorder()
@@ -419,13 +420,13 @@ func TestLiveShareSignal_ViewerBlockedByPassword(t *testing.T) {
 	token := room.Token()
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(token, projectID, "有密码的会议", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, projectID, "有密码的会议", 1_700_000_000_000))
 	// 发布者在线，房间是活的（否则会先在 404 那一步返回）。
 	room.SetPublisher(&recordingSink{})
 
 	hash, err := sharecore.HashPassword("meet-pass")
 	require.NoError(t, err)
-	_, err = service.UpdateShareSecurity(service.ShareKindMeeting, token, &hash, false, nil)
+	_, err = sharestore.UpdateShareSecurity(sharestore.ShareKindMeeting, token, &hash, false, nil)
 	require.NoError(t, err)
 
 	// 没带解锁 cookie：观众被拦在 401。

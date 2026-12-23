@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"context"
 	"os/exec"
 	"sync/atomic"
 
@@ -34,7 +35,15 @@ func setProcessGroup(cmd *exec.Cmd) *atomic.Bool {
 	return &killed
 }
 
-// shellCommand returns the interpreter and its "run this string" flag.
-func shellCommand() (string, string) {
-	return "cmd.exe", "/C"
+// shellCmd 构造"用平台 shell 跑一段命令字符串"的命令。
+//
+// Windows 上走 platform.CmdExeContext：命令行经 SysProcAttr.CmdLine 原样
+// 交给 cmd.exe。默认的 exec.CommandContext(ctx, "cmd.exe", "/C", command)
+// 会按 CommandLineToArgvW 规则重新转义整个字符串，而 cmd.exe 不认那套规则
+// ——带引号的路径会变成带字面引号的目录名（issue #850）。
+//
+// setProcessGroup 里的 HideWindow 与它叠加没问题：这里只设 SysProcAttr.CmdLine，
+// HideWindow 只在 SysProcAttr 为 nil 时新建，两边都不覆盖对方。
+func shellCmd(ctx context.Context, command string) *exec.Cmd {
+	return platform.CmdExeContext(ctx, command)
 }

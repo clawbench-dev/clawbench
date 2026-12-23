@@ -2,10 +2,10 @@
 package mail
 
 import (
+	"clawbench/internal/mailwork"
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/config"
 	"clawbench/internal/plugins"
-	"clawbench/internal/service"
 )
 
 // Register 把邮件功能登记进注册表。
@@ -21,7 +21,7 @@ func Register() {
 		ConfigFields: config.Fields("mail"),
 		// 后台收信。worker 每个周期也会自己看开关（第二道防线），这里的
 		// Start/Stop 让"关掉"真的不占一个常驻 goroutine。
-		Start: func(model.Config) { service.StartMailSyncWorker() },
-		Stop:  service.StopMailSyncWorker,
+		Start: func(model.Config) { mailwork.StartMailSyncWorker() },
+		Stop:  mailwork.StopMailSyncWorker,
 	})
 }

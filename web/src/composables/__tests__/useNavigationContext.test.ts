@@ -293,6 +293,12 @@ describe('useNavigationContext', () => {
       expect(surfaceToTab('share')).toBe('share')
     })
 
+    it('映射 selfimprove 为 selfimprove', () => {
+      // The self-improvement panel's skill cards open SKILL.md in the viewer;
+      // Back must land on the skill list, not on whatever tab preceded it.
+      expect(surfaceToTab('selfimprove')).toBe('selfimprove')
+    })
+
     it('未知 surface 返回 null 而不是静默回退到 chat', () => {
       expect(surfaceToTab('unknown')).toBeNull()
       expect(surfaceToTab('')).toBeNull()

@@ -273,6 +273,11 @@ type RunResult struct {
 	CancelReason string
 	// Empty is true if the AI produced no content blocks.
 	Empty bool
+	// Asked is true when this turn emitted a question card (the model used the
+	// ask-question tag and the interactive conversion produced a card). The
+	// workflow engine uses it to move the node into waiting_input instead of
+	// treating the turn as a normal completion.
+	Asked bool
 	// ReceivedTerminal is true if a "done" or "error" event was received from
 	// the backend. False indicates the channel closed without a terminal event,
 	// which typically means the CLI process crashed (OOM, SIGKILL).
@@ -317,6 +322,9 @@ type SessionExecutor struct {
 	blocks           []model.ContentBlock
 	responseMetadata *ai.Metadata
 	receivedTerminal bool
+	// asked records that the turn emitted a question card. Set by
+	// postProcessBlocks (interactive mode only) and copied to RunResult.Asked.
+	asked bool
 	// terminalReason is why the backend ended the turn when it did not end on
 	// its own (a done event's Reason). Empty for an ordinary completion. It
 	// becomes a warning block so the reply is not presented as whole.
@@ -1097,7 +1105,7 @@ func (e *SessionExecutor) refreshCardIDPrefix() {
 }
 
 // postProcessBlocks applies finalize post-processing on blocks:
-// clawbench-ask-question conversion, rejected-tool removal, thinking-block merging,
+// declared-card conversion, rejected-tool removal, thinking-block merging,
 // terminal thinking completion, and terminal tool completion.
 // Shared by buildResult and Finalize to prevent divergence.
 // NOTE: persistToolCalls must be called separately after Finalize
@@ -1115,10 +1123,17 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 		blocks = ai.ConvertCardBlocks(blocks, e.cardIDPrefix)
 	}
 
-	// Ask-question detection (interactive mode only)
+	// Ask detection (interactive mode only): a turn that produced an
+	// answerable ask card is waiting for the user's answer. The workflow engine
+	// maps it to waiting_input instead of treating the turn as a completion.
+	// A card written by a sub-agent is not the main answer asking the user.
 	if e.cfg.Mode == ModeInteractive {
-		if ai.StringsContainsAnyBlock(blocks, "<clawbench-ask-question") {
-			blocks = ai.ConvertAskQuestionBlocks(blocks)
+		for i := range blocks {
+			b := &blocks[i]
+			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" { //nolint:goconst // card type name, not a config constant
+				e.asked = true
+				break
+			}
 		}
 	}
 
@@ -1147,7 +1162,7 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 // done=false in the table even though the row is now settled — and the detail
 // drawer, the only reader of that table, would spin forever on it. The same
 // pass persists the blocks that only exist after conversion
-// (ConvertAskQuestionBlocks mints ask-* blocks the event loop never saw).
+// (ConvertCardBlocks mints card-N-M blocks the event loop never saw).
 func (e *SessionExecutor) persistToolCalls(blocks []model.ContentBlock) {
 	if e.cfg.StreamingMessageID <= 0 || e.timelineSID() == "" {
 		return
@@ -1192,7 +1207,7 @@ func (e *SessionExecutor) buildResult(receivedTerminal bool, wallStart time.Time
 	// GenMs is the denominator for output speed; Finalize turns it into
 	// TokensPerSecond once late usage frames have been drained.
 	e.responseMetadata.GenMs = int(e.genMs)
-	if extID := GetExternalSessionID(e.cfg.SessionID); extID != "" {
+	if extID := store.GetExternalSessionID(e.cfg.SessionID); extID != "" {
 		e.responseMetadata.SessionID = extID
 	}
 
@@ -1229,6 +1244,7 @@ func (e *SessionExecutor) buildResult(receivedTerminal bool, wallStart time.Time
 		ReceivedTerminal: receivedTerminal,
 		CancelReason:     cancelReason,
 		Empty:            empty,
+		Asked:            e.asked,
 		Blocks:           blocks,
 		Metadata:         e.responseMetadata,
 		WallMs:           wallMs,
@@ -1255,7 +1271,7 @@ func (e *SessionExecutor) captureExternalSessionID(externalID string) {
 	if externalID == "" {
 		return
 	}
-	existingExtID := GetExternalSessionID(e.cfg.SessionID)
+	existingExtID := store.GetExternalSessionID(e.cfg.SessionID)
 	if existingExtID == "" {
 		if err := UpdateExternalSessionID(e.cfg.SessionID, externalID); err != nil {
 			slog.Error("failed to save external session ID",
@@ -1468,7 +1484,7 @@ func (e *SessionExecutor) flushPendingContextState() {
 	if len(e.pendingContextPatches) == 0 {
 		return
 	}
-	PatchContextStateMerge(e.cfg.SessionID, e.pendingContextPatches)
+	patchContextStateMerge(e.cfg.SessionID, e.pendingContextPatches, true)
 	e.pendingContextPatches = make(map[string]string)
 }
 
@@ -1737,7 +1753,7 @@ func (e *SessionExecutor) resetForSplitLocked(newMessageID int64) {
 // finalized assistant message. Caller holds e.mu.
 func (e *SessionExecutor) buildSplitContentLocked() string {
 	blocks := e.postProcessBlocks(e.blocks, true)
-	// Mirror Finalize: ConvertAskQuestionBlocks creates ask-* tool blocks that
+	// Mirror Finalize: ConvertCardBlocks creates card blocks that
 	// the normal upsert path never saw, and CloseUnfinishedTools closed the tools
 	// this half will never see a result for — persist the whole set against the
 	// "before" row, or the completed half renders a question as plain text after
@@ -1860,7 +1876,11 @@ func (e *SessionExecutor) flushStreamingLocked(includeThinking bool) {
 		}
 		serializedBlocks = append(serializedBlocks, b)
 	}
-	contentMap := map[string]any{contentKeyBlocks: serializedBlocks}
+	// Stored (slim) shape: the executor accumulates full blocks for the live
+	// turn, but chat_history keeps tool input/output in chat_tool_calls. The
+	// slim conversion is explicit (model.SlimBlocks) — ContentBlock marshals
+	// itself in full, so nothing is dropped by accident.
+	contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(serializedBlocks)}
 	if e.responseMetadata != nil {
 		contentMap[contentKeyMetadata] = e.responseMetadata
 	}
@@ -1895,9 +1915,9 @@ func (e *SessionExecutor) flushStreamingLocked(includeThinking bool) {
 	}
 }
 
-// injectSessionMetadata populates ACP mode, thinking effort, transport, and model
+// injectSessionMetadata populates mode, thinking effort, transport, and model
 // into the response metadata from session-level state.
-func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
+func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	// Metadata may be absent: a backend that reports none leaves responseMetadata
 	// nil, and every field below is a plain assignment into it. Callers therefore
 	// must not be required to synthesize an empty struct, and this function is a
@@ -1913,6 +1933,34 @@ func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
 			meta.ThinkingEffort = s.Effort.CurrentID
 		}
 	}
+	// The built-in agent has no ACP connection, so the cache above is always
+	// empty for it and both rows stayed blank in the message detail modal. The
+	// turn's own request already carries the mode and effort it actually ran
+	// with (BuildChatRequest resolved pick > session > agent default), so that
+	// is the truthful source — it describes what this turn did rather than what
+	// the session happens to have stored now.
+	//
+	// Filled only when still empty: an ACP agent can change its own mode during
+	// a turn (a tool that leaves plan mode), and its reported value is newer
+	// than the one the request carried.
+	if meta.Mode == "" && e.cfg.ChatRequest.Mode != "" {
+		meta.Mode = e.cfg.ChatRequest.Mode
+	}
+	if meta.ThinkingEffort == "" && e.cfg.ChatRequest.ThinkingEffort != "" {
+		meta.ThinkingEffort = e.cfg.ChatRequest.ThinkingEffort
+	}
+	// One more source for the built-in agent: the scheduled-task path builds its
+	// own request and carries no mode at all, so it would still read blank. A
+	// built-in turn narrows the grant with exactly this value (ToolPolicy.ForMode,
+	// with the agent's default standing in for "unspecified"), so naming it
+	// describes what the turn really ran with. ACP agents are deliberately left
+	// alone here — their mode comes from the connection, and guessing the
+	// agent's preferred mode would claim something the turn never applied.
+	if meta.Mode == "" {
+		if agent := model.GetAgent(e.cfg.AgentID); agent != nil && agent.BuiltinBackend {
+			meta.Mode = agent.EffectiveModeID()
+		}
+	}
 	meta.Transport = ""
 	if agent := model.GetAgent(e.cfg.AgentID); agent != nil {
 		meta.Transport = agent.DeriveTransport()
@@ -1922,13 +1970,19 @@ func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
 		meta.Model = sessionModel
 	}
 
-	if extID := GetExternalSessionID(e.cfg.SessionID); extID != "" {
+	if extID := store.GetExternalSessionID(e.cfg.SessionID); extID != "" {
 		meta.SessionID = extID
 	}
 }
 
 // buildContentJSON serializes blocks and metadata into the DB content format,
 // handling empty-response warnings and cancellation markers.
+//
+// The returned content is the PERSISTED shape (model.SlimBlocks: tool input and
+// output live in chat_tool_calls); the returned blocks stay complete, because
+// the caller hands them to the WS terminal path / result. The two are different
+// on purpose — the slim conversion is spelled out here instead of hiding in a
+// MarshalJSON, so neither side can be changed by accident.
 func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result RunResult, meta *ai.Metadata) (string, []model.ContentBlock) {
 	// Interrupt: the user redirected the turn ("interrupt and send"), they did
 	// not abandon it. Persist whatever was produced WITHOUT the cancelled badge —
@@ -1946,7 +2000,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 				Reason: ai.ReasonEmpty,
 			})
 		}
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta}
 		blocksJSON, _ := json.Marshal(contentMap)
 		return string(blocksJSON), blocks
 	}
@@ -1954,7 +2008,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 	// User-initiated cancel: just mark cancelled, never add a warning block.
 	// The frontend renders a clean "cancelled" badge — no alarming warning needed.
 	if result.CancelReason == cancelReasonUser {
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta, statusCancelled: true}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta, statusCancelled: true}
 		blocksJSON, _ := json.Marshal(contentMap)
 		return string(blocksJSON), blocks
 	}
@@ -1964,7 +2018,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 	// badge — the user stopped one voice, not the discussion — and stamp
 	// `stopped` so the bubble says "已停止发言" instead of "已取消".
 	if result.CancelReason == cancelReasonMemberStop {
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta, contentKeyStopped: true}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta, contentKeyStopped: true}
 		blocksJSON, _ := json.Marshal(contentMap)
 		return string(blocksJSON), blocks
 	}
@@ -1978,7 +2032,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 			Text:   "Server restarted, AI response interrupted",
 			Reason: ai.ReasonRestart,
 		})
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta, statusCancelled: true}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta, statusCancelled: true}
 		blocksJSON, _ := json.Marshal(contentMap)
 		return string(blocksJSON), blocks
 	}
@@ -1995,7 +2049,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 			errMsg, reason = "AI returned no content", ai.ReasonEmpty
 		}
 		blocks = append(blocks, model.ContentBlock{Type: blockTypeWarning, Text: errMsg, Reason: reason})
-		contentMap := map[string]any{contentKeyBlocks: blocks, contentKeyMetadata: meta}
+		contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), contentKeyMetadata: meta}
 		if e.ctx.Err() == context.Canceled {
 			contentMap[statusCancelled] = true
 		}
@@ -2003,7 +2057,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 		return string(blocksJSON), blocks
 	}
 
-	contentMap := map[string]any{contentKeyBlocks: blocks, "metadata": meta}
+	contentMap := map[string]any{contentKeyBlocks: model.SlimBlocks(blocks), "metadata": meta}
 	if e.ctx.Err() == context.Canceled {
 		contentMap["cancelled"] = true
 	} else if e.ctx.Err() == context.DeadlineExceeded {
@@ -2020,7 +2074,7 @@ func (e *SessionExecutor) buildContentJSON(blocks []model.ContentBlock, result R
 			Reason: e.terminalReason,
 		})
 	}
-	contentMap[contentKeyBlocks] = blocks
+	contentMap[contentKeyBlocks] = model.SlimBlocks(blocks)
 	blocksJSON, _ := json.Marshal(contentMap)
 	return string(blocksJSON), blocks
 }
@@ -2107,11 +2161,6 @@ func (e *SessionExecutor) drainAndPersistCancelledMetadata(eventCh <-chan ai.Str
 	if meta == nil || msgID <= 0 {
 		return
 	}
-	// This path never reaches Finalize, so the citation refs must be stamped
-	// here too; otherwise an abandoned turn loses the sources it consulted.
-	if len(e.cfg.ChatRequest.KBRefs) > 0 {
-		meta.KBRefs = e.cfg.ChatRequest.KBRefs
-	}
 	// buildResult never ran on this path, so nothing has stamped the runtime.
 	// Without it a cancelled turn — which can have run for minutes — records
 	// wall_ms = 0 and silently disappears from the runtime statistics.
@@ -2127,6 +2176,10 @@ func (e *SessionExecutor) drainAndPersistCancelledMetadata(eventCh <-chan ai.Str
 		meta.TokensPerSecond = rate
 	}
 	PersistSessionTokenRate(e.cfg.SessionID, meta)
+	// Same session-level fields the normal path stamps (mode, effort, transport,
+	// model). Without them a cancelled turn's message detail modal showed those
+	// rows blank while the identical turn that finished showed them.
+	e.injectSessionMetadata(meta)
 	if err := SaveMetadata(msgID, meta); err != nil {
 		slog.Warn("failed to save cancelled turn metadata",
 			slog.Int64("msg_id", msgID), slog.String("err", err.Error()))
@@ -2177,9 +2230,10 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// Apply the same post-processing as buildResult.
 	// buildResult runs postProcessBlocks on a local copy of e.blocks,
 	// but Finalize uses e.blocks directly (for drained events) — so the
-	// conversion must be applied here too, otherwise DB stores the original
-	// unconverted blocks and the frontend renders clawbench-ask-question as plain text
-	// instead of an interactive card.
+	// conversion must be applied here too, otherwise the DB stores the original
+	// unconverted blocks (a `cb-card` fence still as plain text, no `card` block
+	// at all) and the frontend renders the fence as a code block instead of the
+	// card it declares.
 	donePost := ft.phase("post_process")
 	blocks = e.postProcessBlocks(blocks, result.CancelReason == "")
 
@@ -2190,12 +2244,6 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	e.persistToolCalls(blocks)
 
 	e.injectSessionMetadata(responseMetadata)
-	// The knowledge base passages were retrieved while building the request,
-	// before the turn ran. Copy them onto the message metadata so the citation
-	// marker survives a reload (the WS metadata event carries this same value).
-	if responseMetadata != nil && len(e.cfg.ChatRequest.KBRefs) > 0 {
-		responseMetadata.KBRefs = e.cfg.ChatRequest.KBRefs
-	}
 	donePost()
 
 	// Output speed for this turn. GenMs was measured by the event loop (only
@@ -2300,6 +2348,7 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	result.Blocks = blocks
 	result.Metadata = responseMetadata
 	result.MsgID = msgID
+	result.Asked = e.asked
 
 	// The reply was split at a mid-turn injection, so the user is provably
 	// looking at this session. The split re-anchored last_read_at for the

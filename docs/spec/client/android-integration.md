@@ -94,7 +94,7 @@ flowchart LR
   - 关键 API：`setNativePushEnabled(boolean)`（总开关）、`getTrustAllSSLContext()`（给 PendingEventsWorker 共享 TLS）、`postEventNotificationFromWorker(ctx, eventType, data)`（跨进程触发通知）
   - **服务重建后须重新采纳 WebView**：BackgroundService 在无端口需转发时会被停止、下次添加端口时重建，而 `webViewRef` 唯一写入点是 `MainActivity.setupWebView()`（只在 Activity 创建时跑一次）。服务重建时 Activity 与 WebView 都还在，那条路径不会重跑，于是 `webViewRef` 恒为 null，`notifyPortForwardResult()` 里 `if (webView != null)` 静默跳过派发——前端收不到 `clawbench-port-forward-result`，状态灯停在探测阶段的红色（端口其实一直是通的），直到用户手动刷新（直接走 `loadPorts`，绕过这条死路）才变绿。修法是在 `onCreate` 里从存活的 Activity 重新采纳 WebView（Activity 通常比 Service 活得久）
 - **PendingEventsWorker**：WS 不可达时由 WorkManager 周期调度，通过 HTTP `GET /api/ai/events/pending?after=...` 拉取漏发事件，作为离线通知回退
-- **原生通知的已读门控（NativeNotificationPolicy）**：原生通知通道没有"已读"概念，也不消费服务端的 `replayed` 标记，因此已读消息会被反复弹通知（issue #495）。三条通知路径（live WS / WS replay / HTTP pending）原先各自内联判断且互相漂移，现收敛为一个纯策略类 `NativeNotificationPolicy`：读取服务端的 `suppress_notification` 标记、HTTP pending 路径补空游标守卫（对齐 Web 端）、`permission_pending` 在客户端也**永不被抑制**（漏弹审批会静默卡住会话，重弹只多一次点击）。**游标推进与是否通知解耦**：被抑制的事件仍必须推进游标，否则会被永久重复拉取；且 `advancesCursor` 谓词必须与服务端 `IsNotifiableEvent` 逐条对齐（服务端只持久化 completed/failed/cancelled，客户端的 running 会让游标指向不存在的行 → 离线期间的完成事件永远无法恢复）
+- **原生通知的已读门控（NativeNotificationPolicy）**：原生通知通道没有"已读"概念，也不消费服务端的 `replayed` 标记，因此已读消息会被反复弹通知（issue #495）。三条通知路径（live WS / WS replay / HTTP pending）原先各自内联判断且互相漂移，现收敛为一个纯策略类 `NativeNotificationPolicy`：读取服务端的 `suppress_notification` 标记、HTTP pending 路径补空游标守卫（对齐 Web 端）、`card_pending` 在客户端也**永不被抑制**（漏弹审批会静默卡住会话，重弹只多一次点击）。**游标推进与是否通知解耦**：被抑制的事件仍必须推进游标，否则会被永久重复拉取；且 `advancesCursor` 谓词必须与服务端 `IsNotifiableEvent` 逐条对齐（服务端只持久化 completed/failed/cancelled，客户端的 running 会让游标指向不存在的行 → 离线期间的完成事件永远无法恢复）
 - **BootCompletedReceiver**：设备开机后恢复 BackgroundService + 调度 PendingEventsWorker
 - **OemUtils**：厂商 ROM 适配（自启动白名单 / 后台保活 / 电池优化白名单）
 - **SharedCacheUtils**：跨进程共享缓存
@@ -106,8 +106,8 @@ flowchart LR
 - **前台/恢复信号桥**：`onPause` 调 `window.__setAppForeground(false)`、`onResume` 调 `window.__clawbenchAppResume()`（均为 `evaluateJavascript` 注入的全局函数，非 `@JavascriptInterface` 方法；前端 `useAppForeground` **无条件**安装它们）。两者语义不同且都必须有：`__setAppForeground` 只报告前台**状态**，在状态未跳变时是 no-op；`__clawbenchAppResume` 是**无条件**的恢复信号，驱动当前会话重同步。之所以不能只靠状态跳变——WebView 在暂停期间被冻结，`onPause` 的 JS 调用可能整个丢失，此时状态仍是 `true`、跳变永不发生，重同步会被静默跳过（「恢复不刷新、切走再切回才好」的根因）。这两个全局**必须由前端创建**：宿主只负责调用（且调用侧也带 `typeof === 'function'` 守卫），若前端也只在"已存在时才安装"，双方互等即形成死锁、桥永远不生效
 - **自动登录**：Android 通过 `AndroidNative.getPassword()` Bridge 获取密码自动登录，配合 `setSSHPassword(savedPwd)` 设置 SSH 密码
 - **自签名证书按地址记住，只确认一次**：连接自建 HTTPS 服务器时证书校验失败会弹原生「信任并继续」。这条确认现在**持久化**（`CertificateTrust`，prefs `trusted_cert_origins`，按 origin 记：scheme+host+port，`wss`/`ws` 折到对应 http origin），因此冷启动、重连、失败重试都不会再问同一个地址；只有没见过的地址才弹。此前它只存在 `sslCertTrustedByUser` 一个内存布尔里，每次连接都被清零，等于每次都要重新确认。WebView 的 `onReceivedSslError` 同时查内存标志与这份记录（WebView 不共享 OkHttp 的信任，重启后标志为 false，只能靠记录放行）。从服务器列表删除某台服务器时一并删掉它的记录——地址背后可能已经换了机器，重新添加时应再确认一次
-- **桌面悬浮状态窗**：`FloatingStatusView`（原生 `FrameLayout` 胶囊 + `TYPE_APPLICATION_OVERLAY`）在 App 进入后台时于系统桌面实时展示会话状态。数据源复用 `BackgroundService` 的原生 WebSocket 通道（`session_update` / `chat_stream` 事件），无需额外连接。胶囊展示实时统计（执行中/待审批/未读计数）；**无任务且无未读时隐藏悬浮窗**——空闲状态没有任何值得展示的信息，常驻只会造成干扰。执行中状态用旋转加载指示器而非呼吸绿点。**点击胶囊展开为分组会话列表面板**（`FloatingStatusPanelView`，280dp 宽），面板标题栏复用胶囊统计内容，正文从 `GET /api/ai/sessions/overview` 拉取按项目分组的会话列表——每行显示状态点（黄色待审批 > 绿色运行中 > 蓝色未读的固定优先级）、省略标题和红色未读徽章，点击行通过深链（session id + project path）跳转到对应会话。项目分组头显示项目名+路径。面板高度跟随内容自适应并限幅屏幕。`FloatingStatusController` 负责事件→UI 状态映射、自动显隐状态机（前台隐藏、后台有任务/未读出现、内容清空即隐藏）、展开/收起切换、拖动贴边与位置持久化。未读按会话 id 集合跟踪（overview 全量重建 + 事件增量增删：completed 记为未读——实时广播的 `has_new_messages` 恒为 false，不能作为依据；`read`/running 移除），使「是否空闲」的判定精确到最后一个未读被读掉的那一刻。overview 响应带**版本门控**：请求发出时记录状态版本，响应回来若版本已变（期间有事件改动过集合）则整份丢弃并强制重新拉取——陈旧快照既不能清掉刚启动的会话（会中途隐藏），也不能重新加回刚被读掉的会话（会让已消失的未读复活）。计划任务不在 overview 内，单独用 `runningTasks` 跟踪，避免被 overview 清空导致任务中途隐藏。需 Manifest 声明 `SYSTEM_ALERT_WINDOW` 权限，Settings 提供开关和权限申请流程
-- **Live Updates 实时状态（灵动岛）**：`LiveUpdateManager` 把会话状态作为 Android 16 的实时更新通知（Live Updates）——状态栏显示单行状态胶囊（iOS 灵动岛的 Android 对应物），锁屏和通知抽屉展示默认展开、不可折叠的卡片。状态栏胶囊只显示一组互斥摘要（待审批 > 未读完成会话 > 运行中，按紧急度取最高者，全空时移除通知保持状态栏干净）；展开卡片始终显示三组完整计数（执行中/待审批/未读），标签走 string 资源支持 i18n。数据源与悬浮窗共享同一份 `/api/ai/sessions/overview` 快照（WS 连接和事件时由 service 喂给两个消费者），`computeStats` 委托给 `FloatingStatusController` 复用三个纯 overview 解析器，保证胶囊与悬浮窗数字永远一致。事件驱动刷新有合并窗口（`THROTTLE_MS`）避免 session_update 突发触发多次 notify。Live Updates 是独立于悬浮窗的开关（Settings 提供"灵动岛/实时状态"开关，默认开），Bridge 通过 `setLiveUpdateEnabled` / `isLiveUpdateEnabled` 控制并持久化；开启时会维持原生 WS 保活。需要系统「实时更新」通知权限，Bridge 提供 `canPostPromoted` 检测和 `openLiveUpdateSettings` 跳转授权，系统不支持时回退为普通常驻通知
+- **桌面悬浮状态窗**：`FloatingStatusView`（原生 `FrameLayout` 胶囊 + `TYPE_APPLICATION_OVERLAY`）在 App 进入后台时于系统桌面实时展示会话状态。数据源复用 `BackgroundService` 的原生 WebSocket 通道（`session_update` / `chat_stream` 事件），无需额外连接。胶囊展示实时统计（执行中/等你处理/未读计数）；**无任务且无未读时隐藏悬浮窗**——空闲状态没有任何值得展示的信息，常驻只会造成干扰。执行中状态用旋转加载指示器而非呼吸绿点。**点击胶囊展开为分组会话列表面板**（`FloatingStatusPanelView`，280dp 宽），面板标题栏复用胶囊统计内容，正文从 `GET /api/ai/sessions/overview` 拉取按项目分组的会话列表——每行显示状态点（黄色等你处理 > 绿色运行中 > 蓝色未读的固定优先级）、省略标题和红色未读徽章，点击行通过深链（session id + project path）跳转到对应会话。项目分组头显示项目名+路径。面板高度跟随内容自适应并限幅屏幕。`FloatingStatusController` 负责事件→UI 状态映射、自动显隐状态机（前台隐藏、后台有任务/未读出现、内容清空即隐藏）、展开/收起切换、拖动贴边与位置持久化。未读按会话 id 集合跟踪（overview 全量重建 + 事件增量增删：completed 记为未读——实时广播的 `has_new_messages` 恒为 false，不能作为依据；`read`/running 移除），使「是否空闲」的判定精确到最后一个未读被读掉的那一刻。overview 响应带**版本门控**：请求发出时记录状态版本，响应回来若版本已变（期间有事件改动过集合）则整份丢弃并强制重新拉取——陈旧快照既不能清掉刚启动的会话（会中途隐藏），也不能重新加回刚被读掉的会话（会让已消失的未读复活）。计划任务不在 overview 内，单独用 `runningTasks` 跟踪，避免被 overview 清空导致任务中途隐藏。需 Manifest 声明 `SYSTEM_ALERT_WINDOW` 权限，Settings 提供开关和权限申请流程
+- **Live Updates 实时状态（灵动岛）**：`LiveUpdateManager` 把会话状态作为 Android 16 的实时更新通知（Live Updates）——状态栏显示单行状态胶囊（iOS 灵动岛的 Android 对应物），锁屏和通知抽屉展示默认展开、不可折叠的卡片。状态栏胶囊只显示一组互斥摘要（等你处理 > 未读完成会话 > 运行中，按紧急度取最高者，全空时移除通知保持状态栏干净）；展开卡片始终显示三组完整计数（执行中/等你处理/未读），标签走 string 资源支持 i18n。数据源与悬浮窗共享同一份 `/api/ai/sessions/overview` 快照（WS 连接和事件时由 service 喂给两个消费者），`computeStats` 委托给 `FloatingStatusController` 复用三个纯 overview 解析器，保证胶囊与悬浮窗数字永远一致。事件驱动刷新有合并窗口（`THROTTLE_MS`）避免 session_update 突发触发多次 notify。Live Updates 是独立于悬浮窗的开关（Settings 提供"灵动岛/实时状态"开关，默认开），Bridge 通过 `setLiveUpdateEnabled` / `isLiveUpdateEnabled` 控制并持久化；开启时会维持原生 WS 保活。需要系统「实时更新」通知权限，Bridge 提供 `canPostPromoted` 检测和 `openLiveUpdateSettings` 跳转授权，系统不支持时回退为普通常驻通知
 - **全量国际化**：Android 原生 UI 全面 i18n——`strings.xml` 英文默认 + `values-zh` 中文镜像（108 key 对齐），`MainActivity` 21 处硬编码中文（登录/连接错误、SSL 对话框、文件选择器、splash）抽到 `R.string`，`BackgroundService` 16 处通知文字同样抽离。语言跟随三层保障：App 内 `setLanguage` bridge 持久化到 prefs > cookie 读取 > 系统 locale；悬浮窗 locale 即时刷新（`onConfigurationChanged` → `controller.onLocaleChanged()`）
 - **APK 单二进制部署**：`build.sh --android` → Gradle assembleRelease → APK 复制到 `internal/frontend/dist/assets/clawbench-android.apk`（`build.sh`）→ Go `//go:embed all:dist` 打包进二进制（`internal/frontend/embed.go`）→ 运行时 `GET /api/apk` 端点读取
 
@@ -127,13 +127,16 @@ flowchart LR
 | `log(level, tag, msg)` | 三参数统一日志（level=d/i/w/e） |
 | `isNativeApp()` | 检测是否在原生环境（与 `window.top` 双保险） |
 | `getPendingNavigation()` | 获取挂起导航（启动恢复） |
-| `downloadBlob(name, base64)` | 保存 Blob 到本地 |
+| `downloadBlob(name, base64)` | 保存 Blob 到本地（API 29+ 走 MediaStore 的 Downloads 集合，直接 open 公共目录会 EACCES） |
+| `writeClipboardImage(base64Png)` | 把一张 PNG 放进系统剪贴板：「复制为截图」的安卓出口。写的是 FileProvider 的 `content://` URI（系统给粘贴方临时读权限），返回 `false` 时前端降级落盘，不假报成功 |
+| `readClipboardImage()` | 把剪贴板上的图片读成 base64 PNG（没有图片返回 `""`）。WebView 的 `paste` 事件对 `content://` 图片只能交出 0 字节的 File，聊天输入框靠它拿到真实字节再上传 |
 | `getServerList()` / `saveServer()` / `removeServer()` | 持久化多服务器列表与凭据 |
 | `getTunnelTransportH2Enabled()` | 读取本地 h2 兜底偏好（`tunnel_transport_h2_enabled`，缺省 true=HTTP/2）；服务端 `transport` 读不到时才用它 |
 | `setTunnelTransportH2Enabled(enabled)` | 写入本地 h2 开关偏好（仅写偏好，下次重连生效） |
 | `getTunnelTransport()` | 返回当前传输偏好：开关开启为 `h2`，否则 `ssh`（展示回退值） |
 | `getActiveTunnelTransport()` | 返回**当前生效**的传输：有 live h2 会话时为 `h2`，否则为空串（前端据此回退到 `getTunnelTransport()`） |
 | `setKeepScreenOn(boolean)` | 配合 Web Wake Lock 控制原生屏幕常亮 |
+| `isBrowserPageOpen()` | 原生浏览器页面（`BrowserActivity`）此刻活着吗——安卓端「这台设备开着浏览器页签」的认领判据（`useBrowserPanel` 的 `installAndroidBrowserChannel` 按它认领 / 释放）。页开 / 关时原生推 `browser_page_state` 事件（`{ detail: { open: boolean } }`）让前端立即对齐 |
 | `getTheme()` / `setTheme(themeId)` | 读取/设置完整主题 ID（如 `nord`、`github-dark`），持久化到 SharedPreferences；`applyThemeColors()` 将各主题映射到原生状态栏、导航栏和 splash 覆盖层颜色 |
 
 ### Java 端关键模块
@@ -152,7 +155,7 @@ flowchart LR
 | `SharedCacheUtils` | 跨进程缓存 |
 | `ClawBenchApp` | Application 初始化 |
 | `FloatingStatusView` | 桌面悬浮胶囊 View（状态映射 + 旋转加载指示器 + 拖动贴边 + 收缩正圆动画） |
-| `FloatingStatusContentView` | 胶囊/面板标题栏共享的统计内容行（logo + 执行中/待审批/未读计数，计数为 0 时整组隐藏） |
+| `FloatingStatusContentView` | 胶囊/面板标题栏共享的统计内容行（logo + 执行中/等你处理/未读计数，计数为 0 时整组隐藏） |
 | `FloatingStatusPanelView` | 点击胶囊展开的分组会话列表面板：解析 overview JSON、状态点优先级、未读徽章、点击行回调 |
 | `FloatingStatusController` | 悬浮窗状态机：事件映射、自动显隐、展开/收起、位置持久化、overview 拉取调度、locale 变更即时刷新 |
 | `LiveUpdateManager` | Android 16 实时更新通知：状态栏状态胶囊 + 默认展开卡片、三组计数、事件节流合并、无内容自动移除 |

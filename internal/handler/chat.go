@@ -17,7 +17,7 @@ import (
 	"strings"
 	"sync"
 
-	"clawbench/internal/store"
+	"clawbench/internal/cardsettle"
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
@@ -223,6 +223,11 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 
 		totalCount := 0
 		messages, totalCount, err := service.GetChatHistoryPaged(projectPath, sessionBackend, sessionID, limit, beforeID)
+		if err == nil {
+			// Answerable card blocks carry no state in storage; the settlement
+			// table is the authority. Fill it into the response.
+			messages = cardsettle.AnnotateCardStates(sessionID, messages)
+		}
 		// Use cached session info from earlier lookup, or fetch if not yet available
 		// (e.g. when session was found via GetLatestSessionID or newly created).
 		// This avoids an extra DB query for the common case of switching to an existing session.
@@ -255,7 +260,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		// session's context_state so the frontend's toggle reflects the persisted
 		// truth on load.
 		sessionCruise := service.GetSessionCruise(sessionID)
-		running := service.IsSessionRunning(sessionID)
+		running := service.IsSessionRunning(sessionID) || service.IsWorkflowRunSessionRunning(sessionID)
 
 		// Session-scoped capability snapshot (mode / thinking effort / models /
 		// plan / usage / commands), shared with the member-context endpoint so
@@ -313,7 +318,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	// (the session's owning project), which overrides the cookie project for ownership
 	// verification. Only an exact match with the session's own project is accepted, so
 	// this cannot be used to bypass access control.
-	if qp := store.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
 		if sp := service.GetSessionProjectPath(sessionID); sp != "" && sp == qp {
 			// The session belongs to the requested project. Switch the working
 			// project to the session's owner so every subsequent write (user
@@ -727,6 +732,9 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 				// Retire the runner and cancel its context in one step, so the
 				// session cannot be left running with nothing to cancel it.
 				service.FinishSessionRun(sessionID)
+				// The run ended here (the panic unwound the drain loop before any of
+				// its terminal exits), so auto-cruise must not stay armed.
+				service.DisarmCruiseOnRunEnd(sessionID)
 				// Emit error event to WS clients
 				ws.EmitToSession(sessionID, ai.StreamEvent{Type: "error", Error: "AI internal error, please retry", Reason: ai.ReasonPanic})
 				// Push cancelled notification — panic is a terminal state
@@ -789,13 +797,8 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 
-		// Build the first chat request. Knowledge base snippets are injected
-		// only here (not on the retry/confirm requests below), so a recovered
-		// turn does not carry the same retrieved context twice.
+		// Build the first chat request.
 		var firstOpts []service.ChatRequestOption
-		if !ai.IsACPSlashCommand(req.Message) {
-			firstOpts = append(firstOpts, service.WithKBInjection())
-		}
 		// The current message is already persisted (msgID above), so the
 		// self-hosted backend's replayed history must stop just before it —
 		// otherwise the prompt reaches the model twice.
@@ -1043,9 +1046,10 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 	// The built-in agent always consults context_state: its registry answer
 	// carries a derived default selection, which would otherwise look like a
 	// real per-session choice and mask the one the user persisted.
+	ctxState := service.GetContextState(sessionID)
 	if st.Mode == nil || modeStateHasNoSelection(st.Mode) || st.Effort == nil || st.Usage == nil ||
 		st.ConfigOptions != nil || isBuiltinAgent(sessionAgentID) {
-		if ctxState := service.GetContextState(sessionID); ctxState != nil {
+		if ctxState != nil {
 			// The per-session record wins over the agent-level registry for the
 			// parts it covers. The registry is keyed by AGENT and shared by every
 			// session of that agent, so it knows which options exist but not
@@ -1082,29 +1086,6 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 				}
 				st.Mode = &merged
 			}
-			// Restore the effort when the user picked it — OR when nothing else
-			// describes this session. The userPicked guard exists so an agent's
-			// own per-model default (OpenCode reports "low" for most models) is
-			// not presented as the user's choice (issue #552). A group MEMBER row
-			// is the case where the distinction does not apply: a member turn
-			// writes the agent's reported level and never sets userPicked, so a
-			// strict guard made the thinking tab permanently unavailable for
-			// every member. The stored level is still what that member's next
-			// turn will run, so showing it is accurate.
-			if ctxState.ThinkingEffort != nil &&
-				(ctxState.ThinkingEffort.UserPicked || service.IsGroupMemberSession(sessionID)) {
-				// Same re-derivation as the mode list above, for the same
-				// reason: a list persisted before the effort table existed
-				// carries no level, and the drawer would then show the agent's
-				// raw ids ("xhigh") for a session restored from disk.
-				restored := *ctxState.ThinkingEffort
-				if tb := model.GetAgent(sessionAgentID); tb != nil {
-					for i := range restored.AvailableLevels {
-						restored.AvailableLevels[i].Level = model.EffortLevel(tb.Backend, restored.AvailableLevels[i].ID)
-					}
-				}
-				st.Effort = &restored
-			}
 			if st.Usage == nil && ctxState.Usage != nil {
 				st.Usage = ctxState.Usage
 			}
@@ -1116,7 +1097,38 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 			}
 		}
 	}
+	if ctxState != nil {
+		st.Effort = restoreSessionViewEffort(sessionID, sessionAgentID, st.Effort, ctxState.ThinkingEffort)
+	}
 	return st
+}
+
+func restoreSessionViewEffort(sessionID, agentID string, cached any, stored *service.ThinkingEffortPersist) any {
+	// Group member drawers also need agent-reported levels to show the options
+	// before the member has an active connection.
+	if stored == nil || (!stored.UserPicked && !service.IsGroupMemberSession(sessionID)) {
+		return cached
+	}
+	restored := *stored
+	if stored.UserPicked {
+		// A live session can report its default while the user's pick is pending.
+		// Keep the stored selection and show the live list when one is available.
+		if live, ok := cached.(*ai.ThinkingEffortState); ok && live != nil && len(live.AvailableLevels) > 0 {
+			restored.AvailableLevels = make([]service.ThinkingEffortDef, 0, len(live.AvailableLevels))
+			for _, level := range live.AvailableLevels {
+				restored.AvailableLevels = append(restored.AvailableLevels, service.ThinkingEffortDef{
+					ID: level.ID, Name: level.Name, Level: level.Level,
+				})
+			}
+		}
+	}
+	// Re-derive the display level for snapshots saved by older versions.
+	if agent := model.GetAgent(agentID); agent != nil {
+		for i := range restored.AvailableLevels {
+			restored.AvailableLevels[i].Level = model.EffortLevel(agent.Backend, restored.AvailableLevels[i].ID)
+		}
+	}
+	return &restored
 }
 
 // applyConfigOptionPicks overlays the session's stored picks onto the list of
@@ -1293,9 +1305,6 @@ func buildChatRequestFromQueue(qMsg model.QueuedMessage, msgID int64, sessionID,
 	// invite the two paths to drift again.
 	hasAttachments := len(qMsg.FilePaths) > 0 || len(qMsg.Files) > 0
 	var opts []service.ChatRequestOption
-	if !ai.IsACPSlashCommand(qMsg.Text) {
-		opts = append(opts, service.WithKBInjection())
-	}
 	opts = append(opts, service.WithCurrentMessageID(msgID))
 	if len(qMsg.Files) > 0 {
 		opts = append(opts, service.WithTurnFiles(qMsg.Files))
@@ -1472,7 +1481,7 @@ func MarkChatRead(w http.ResponseWriter, r *http.Request) {
 	// Verify the session belongs to the requesting project. Support marking an
 	// external project's session read: ?project_path= (the session's owning
 	// project) overrides the cookie project; only an exact match is accepted.
-	if qp := store.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
+	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
 		if sp := service.GetSessionProjectPath(sessionID); sp == "" || sp != qp {
 			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
 			return

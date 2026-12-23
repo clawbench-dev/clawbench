@@ -137,6 +137,7 @@ func TestServeConfigPassword_WrongPw(t *testing.T) {
 	password := "correct-password1"
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	model.SessionToken = "sometoken"
+	model.CookieToken = "sometoken"
 	model.PasswordHash = bcryptHash
 	model.PasswordIsSHA256 = false
 	model.ConfigInstance = model.Config{}
@@ -160,6 +161,7 @@ func TestServeConfigPassword_SHA256WrongPw(t *testing.T) {
 	password := "correct-password1"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = true
 	model.PasswordHash = nil
 	model.ConfigInstance = model.Config{}
@@ -180,6 +182,7 @@ func TestServeConfigPassword_NilPwHash(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = "sometoken"
+	model.CookieToken = "sometoken"
 	model.PasswordIsSHA256 = false
 	model.PasswordHash = nil
 	model.ConfigInstance = model.Config{}

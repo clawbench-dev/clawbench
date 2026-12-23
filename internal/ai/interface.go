@@ -30,10 +30,20 @@ type ChatRequest struct {
 	// before the prompt like mode/effort, so a pick made while the agent was
 	// busy takes effect on the next turn instead of being lost. Ids the agent
 	// does not advertise for the model now running are skipped.
-	ConfigOptions          map[string]string
-	Resume                 bool   // If true, resume an existing session instead of creating new
-	ScheduledExecution     bool   // If true, this is a task execution — skill-level anti-recursion block
-	HasAttachments         bool   // If true, the user message carries file attachments (triggers media rules injection)
+	ConfigOptions      map[string]string
+	Resume             bool // If true, resume an existing session instead of creating new
+	ScheduledExecution bool // If true, this is a task execution — skill-level anti-recursion block
+	HasAttachments     bool // If true, the user message carries file attachments (triggers media rules injection)
+	// BuiltinBackend records that this turn runs on the in-process built-in
+	// agent, decided ONCE when the request is built.
+	//
+	// It exists so the per-turn rules that depend on it (always inject the
+	// system prompt, always carry the media rules) read the same answer instead
+	// of each re-deriving it — from the session's backend name in one place and
+	// from the agent row in another, which can disagree after a takeover or on a
+	// hand-built request. False for a hand-built request that did not set it:
+	// ShouldInjectSystemPrompt falls back to the agent lookup then.
+	BuiltinBackend         bool
 	AssistantMessageCount  int    // Number of finalized assistant messages in the session (0 for new sessions). Used for logging and periodic summary logic.
 	HasConversationHistory bool   // True if the session has any messages in DB (user + assistant, finalized + streaming). Drives shouldNewSessionFallback: true blocks silent fallback to NewSession on recovery failure (amnesia prevention). Differs from AssistantMessageCount: a session with only an in-flight user prompt has AssistantMessageCount=0 but HasConversationHistory=true.
 	ForkContext            string // Formatted history from parent session, injected on fork's first message so the AI has context
@@ -43,11 +53,6 @@ type ChatRequest struct {
 	// Backend-native forks set it — their happy path resumes the agent's own
 	// fork, and injecting the text as well would duplicate the history.
 	ForkContextOnFreshSession bool
-	// KBRefs are the knowledge-base passages prepended to Prompt. The executor
-	// copies them into the assistant message metadata so the bubble can show
-	// what the reply was grounded in, and let the reader reopen the sources
-	// after a reload. Empty means this turn did not consult the knowledge base.
-	KBRefs []KBRef
 	// Compacted marks the turn that follows a context compaction (auto or a
 	// user-issued /compact). Compaction rewrites the conversation into a summary,
 	// so the injected system prompt may no longer be in context; this forces a
@@ -188,9 +193,18 @@ type HistoryToolCall struct {
 // On the first message (!Resume): always inject.
 // On resume: inject every N assistant turns (configured via chat.system_prompt_interval),
 // and always on the turn right after a context compaction — see ChatRequest.Compacted.
+//
+// The built-in (in-process) agent is always true: it has no agent-side session
+// that could already hold the system prompt, so every one of its turns sends the
+// whole thing. That also keeps the identity section where it belongs — in the
+// system prompt — instead of being moved into the user message on every resumed
+// turn, which duplicated it AND changed the prefix the provider had cached.
 func (r ChatRequest) ShouldInjectSystemPrompt() bool {
 	if r.SystemPrompt == "" {
 		return false
+	}
+	if r.isBuiltin() {
+		return true
 	}
 	if !r.Resume {
 		return true
@@ -208,18 +222,15 @@ func (r ChatRequest) ShouldInjectSystemPrompt() bool {
 	return r.AssistantMessageCount > 0 && r.AssistantMessageCount%interval == 0
 }
 
-// KBRef is one knowledge-base passage retrieved for a turn. It rides the
-// assistant message metadata so the chat bubble can show which documents the
-// reply was grounded in and let the reader reopen the exact snippets later.
-type KBRef struct {
-	// ChunkID is optional: messages written before it existed have none, and
-	// their citation opens the document without highlighting a passage.
-	ChunkID        int64  `json:"chunkId,omitempty"`
-	DocumentID     int64  `json:"documentId"`
-	DocumentTitle  string `json:"documentTitle"`
-	CollectionName string `json:"collectionName,omitempty"`
-	Location       string `json:"location,omitempty"`
-	Text           string `json:"text"`
+// isBuiltin reports whether this turn runs on the in-process agent. The field
+// BuildChatRequest set wins; a hand-built request (the scheduler builds its own,
+// tests build bare ones) falls back to the agent row.
+func (r ChatRequest) isBuiltin() bool {
+	if r.BuiltinBackend {
+		return true
+	}
+	a := model.GetAgent(r.AgentID)
+	return a != nil && a.BuiltinBackend
 }
 
 // Metadata contains additional information about the AI response
@@ -228,14 +239,10 @@ type Metadata struct {
 	ThinkingEffort string `json:"thinkingEffort,omitempty"` // Thinking effort level (e.g., "low", "medium", "high")
 	Transport      string `json:"transport,omitempty"`      // Backend transport: "acp-stdio" or "in-process" (derived from the agent)
 	Model          string `json:"model,omitempty"`
-	// KBRefs are the knowledge-base passages prepended to this turn's prompt.
-	// Empty means the turn did not consult the knowledge base. Persisted with
-	// the message so the citation marker survives a reload.
-	KBRefs       []KBRef `json:"kbRefs,omitempty"`
-	InputTokens  int     `json:"inputTokens,omitempty"`
-	OutputTokens int     `json:"outputTokens,omitempty"`
-	DurationMs   int     `json:"durationMs,omitempty"` // CLI self-reported duration
-	WallMs       int     `json:"wallMs,omitempty"`     // Backend wall-clock duration (time from ExecuteStream start to finalization)
+	InputTokens    int    `json:"inputTokens,omitempty"`
+	OutputTokens   int    `json:"outputTokens,omitempty"`
+	DurationMs     int    `json:"durationMs,omitempty"` // CLI self-reported duration
+	WallMs         int    `json:"wallMs,omitempty"`     // Backend wall-clock duration (time from ExecuteStream start to finalization)
 	// GenMs is how long the backend actually spent STREAMING the model's output
 	// (content/thinking deltas), with tool execution and other waiting removed.
 	// WallMs answers "how long did the turn take"; this answers "how long was
@@ -759,7 +766,7 @@ type UsageState struct {
 
 // StreamEvent represents a single event in the streaming output
 type StreamEvent struct {
-	Type    string // "content", "thinking", "metadata", "done", "error", "tool_use", "tool_result", "queue_drain", "queue_inject", "queue_cancel", "queue_added", "session_capture", "mode_update", "config_update", "config_options_update", "commands_update", "thinking_effort_update", "plan_update", "model_list_update", "usage_update", "user_message", "system_message", "stream_start", "replay_done", "content_reset"
+	Type    string // "content", "thinking", "metadata", "done", "error", "tool_use", "tool_result", "card", "queue_drain", "queue_inject", "queue_cancel", "queue_added", "session_capture", "mode_update", "config_update", "config_options_update", "commands_update", "thinking_effort_update", "plan_update", "model_list_update", "usage_update", "user_message", "system_message", "stream_start", "replay_done", "content_reset"
 	Content string // Incremental text (Type=content, Type=thinking) or captured session ID (Type=session_capture)
 	// ThinkID is the stable identity of a thinking block, set on Type=thinking
 	// from the moment the block opens (see AccumulateBlock, which mints it and
@@ -789,10 +796,16 @@ type StreamEvent struct {
 	Backend string
 	// LoginQR is true when that backend also declares an in-app QR sign-in
 	// (BackendSpec.QRLoginCmd). Only set together with LoginCmd.
-	LoginQR        bool
-	Meta           *Metadata              // Metadata (Type=metadata)
-	Error          string                 // Error message (Type=error)
-	Tool           *ToolCall              // Tool call info (Type=tool_use, Type=tool_result)
+	LoginQR bool
+	Meta    *Metadata // Metadata (Type=metadata)
+	Error   string    // Error message (Type=error)
+	Tool    *ToolCall // Tool call info (Type=tool_use, Type=tool_result)
+	// Card is set on a "card" event: a card block the platform planted mid-turn
+	// (the dialog ask card a blocking ACP form elicitation becomes). The
+	// executor appends it to the message's blocks (AccumulateBlock) so it is
+	// persisted with the turn and replayed from history, and rides the wire as
+	// its own JSON so a live client renders it without a reload.
+	Card           *model.ContentBlock
 	QueueEvent     *QueueEventData        // Queue data (Type=queue_drain, queue_inject, queue_cancel)
 	Mode           *ModeState             // Mode state (Type=mode_update)
 	Config         *ConfigOptionState     // Config option state (Type=config_update)
@@ -823,12 +836,16 @@ type StreamEvent struct {
 	QueueReordered            *QueueReorderedData // The queue's manual order changed (Type=queue_reordered)
 	StreamStart               *StreamStartData    // Stream start (Type=stream_start) — carries streaming message DB id
 	// Blocks is set on a "final_blocks" event: the turn's FINAL content, exactly
-	// what Finalize wrote to the row (thinking text included; only the persisted
-	// copy is slimmed). It is emitted after Finalize and before the terminal
-	// event, so a client can ADOPT the server's copy instead of reconciling its
-	// live text against the DB snapshot by string comparison — the reconciliation
-	// is what rendered a reply twice when the two shapes disagreed (ask-question
-	// spans live vs converted blocks in the DB). See runTurnFinalize.
+	// what Finalize wrote to the row — thinking text in full, tool_use blocks in
+	// the SLIM shape (model.SlimBlocks: name/status/done/summary, no
+	// input/output; those live in chat_tool_calls and reach the browser through
+	// the tool-detail loader). The frame builder in internal/ws applies
+	// SlimBlocks, so the row and the frame stay one shape. It is emitted after
+	// Finalize and before the terminal event, so a client can ADOPT the server's
+	// copy instead of reconciling its live text against the DB snapshot by
+	// string comparison — the reconciliation is what rendered a reply twice when
+	// the two shapes disagreed (ask-question spans live vs converted blocks in
+	// the DB). See runTurnFinalize.
 	Blocks []model.ContentBlock
 	// StreamFinish is set on a "stream_finalize" event: ONE producer turn has
 	// ended and its streaming bubble should be finalized, WITHOUT ending the
@@ -970,9 +987,11 @@ type ToolCall struct {
 	Done   bool   // Whether the tool call input is complete
 	// Queued marks a call that has been announced with its final arguments but
 	// has NOT started: it is waiting for an earlier call of the same batch to
-	// finish. Only the built-in agent runs batches sequentially and can know
-	// this; ACP backends report a call when it is already running, so they
-	// leave it false. The UI paints such a card as waiting rather than running.
+	// finish (a sequential batch), or — in a concurrent batch of sub-agents —
+	// for a sub-agent concurrency slot to free up. Only the built-in agent runs
+	// its own batches and can know this; ACP backends report a call when it is
+	// already running, so they leave it false. The UI paints such a card as
+	// waiting rather than running.
 	Queued bool
 	// DurationMs is the wall-clock execution time in milliseconds.
 	// Injected by SessionExecutor when the tool completes; backend parsers
@@ -1035,6 +1054,9 @@ type UserMessageData struct {
 	// this conversation ("in-chat" mode). Empty when the user typed it here.
 	// Mirrors chat_history.source so the bubble can say where it came from.
 	Source string `json:"source,omitempty"`
+	// SpeakerID attributes a user message to a workflow node session (node chat
+	// / answer cards), so live node views can filter it without a reload.
+	SpeakerID string `json:"speakerId,omitempty"`
 }
 
 // QueueReorderedData announces the new manual order of a session's queue.

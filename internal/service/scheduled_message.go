@@ -128,7 +128,7 @@ func AddScheduledMessage(projectPath, backend, sessionID, content string, files 
 	}
 	// GetSessionFullInfo already filters archived sessions, which is exactly the
 	// rule here: an archived conversation cannot accept new messages.
-	if GetSessionFullInfo(sessionID) == nil {
+	if store.GetSessionFullInfo(sessionID) == nil {
 		return 0, ErrScheduledSessionUnavailable
 	}
 	projectID, err := store.ProjectIDForPath(projectPath)
@@ -442,10 +442,10 @@ func deliverScheduledMessage(row ScheduledMessageRow, now time.Time) {
 		finishScheduledMessage(row.ID, ScheduledStatusCancelled, ScheduledReasonExpired)
 		return
 	}
-	info := GetSessionFullInfo(row.SessionID)
+	info := store.GetSessionFullInfo(row.SessionID)
 	if info == nil {
 		reason := ScheduledReasonSessionMissing
-		if _, exists := GetSessionProjectPathAny(row.SessionID); exists {
+		if _, exists := store.GetSessionProjectPathAny(row.SessionID); exists {
 			reason = ScheduledReasonSessionArchived
 		}
 		finishScheduledMessage(row.ID, ScheduledStatusCancelled, reason)

@@ -344,7 +344,7 @@ L14 的 participant 改名 `ClawBenchNative`，L19 的调用箭头文字与 L25 
 
 **① 这份文档讲什么**
 
-AI 后端抽象层——AIBackend 接口、双传输（CLI/ACP）、18 个后端注册、ACP 连接管理、工具调用、斜杠命令、压缩检测、子智能体归组、Skill 注入。
+AI 后端抽象层——AIBackend 接口、双传输（CLI/ACP）、18 个后端注册、ACP 连接管理、工具调用、斜杠命令、压缩检测、子专家归组、Skill 注入。
 
 主要章节：流程图、#后端选择与传输分流、#ACP 连接与执行流程、#LoadSession 异步回放流程、功能与设计要点、#功能清单、#设计要点
 
@@ -368,7 +368,7 @@ AI 后端抽象层——AIBackend 接口、双传输（CLI/ACP）、18 个后端
 
 聊天核心流程——消息发送、流式推送、排队机制、运行中插话、引用/附件、摘要/推荐、自动续接、自动巡航、ask-question 解析、分叉/回溯。
 
-主要章节：流程图、#请求链路：从用户发消息到 AI 开始执行、#唯一 turn 实现：三入口共用、#WebSocket 推送链路：流式事件到前端渲染、#ACP 权限审批流程、#子智能体内容分组链路、功能与设计要点、#功能清单
+主要章节：流程图、#请求链路：从用户发消息到 AI 开始执行、#唯一 turn 实现：三入口共用、#WebSocket 推送链路：流式事件到前端渲染、#ACP 权限审批流程、#子专家内容分组链路、功能与设计要点、#功能清单
 
 **② 有没有引用了已经不存在的文件或函数**
 
@@ -906,11 +906,11 @@ Web 终端——后端 PTY + xterm.js 渲染，WebSocket 双向传输。覆盖�
 #### `docs/spec/features/usage-stats.md`
 
 - **行数**：83 ｜ **类别**：规格（权威）
-- **标题**：智能体用量统计
+- **标题**：专家用量统计
 
 **① 这份文档讲什么**
 
-智能体用量统计——把 ACP `_meta` 归一化后按行写入 `chat_metadata` 台账，服务端按维度/时间窗聚合，前端用环形图/柱状/饼/趋势呈现。覆盖用量行独立台账（去级联外键、冗余项目与维度列）、一轮多次模型调用必须逐次累加（CodeBuddy 按 `codebuddy.ai/messageId` 去重求和）、`cost_usd` 存增量 / `cost_session_total` 存累计、`total ≥ input+output` 下界、群聊用量归发言者、以及 `scope=all` 的跨项目语义。
+专家用量统计——把 ACP `_meta` 归一化后按行写入 `chat_metadata` 台账，服务端按维度/时间窗聚合，前端用环形图/柱状/饼/趋势呈现。覆盖用量行独立台账（去级联外键、冗余项目与维度列）、一轮多次模型调用必须逐次累加（CodeBuddy 按 `codebuddy.ai/messageId` 去重求和）、`cost_usd` 存增量 / `cost_session_total` 存累计、`total ≥ input+output` 下界、群聊用量归发言者、以及 `scope=all` 的跨项目语义。
 
 **② 有没有引用了已经不存在的文件或函数**
 
@@ -995,7 +995,7 @@ Web 终端——后端 PTY + xterm.js 渲染，WebSocket 双向传输。覆盖�
 
 **① 这份文档讲什么**
 
-零配置启动、DB-backed Agent 与双传输后端、模型发现注册表、自定义 ACP 智能体与项目 id 化。
+零配置启动、DB-backed Agent 与双传输后端、模型发现注册表、自定义 ACP 专家与项目 id 化。
 
 主要章节：流程图、#启动时自动发现流程、#模型来源与解析、功能与设计要点、#功能清单、#设计要点、迁移台账（schema_migrations）
 
@@ -1649,7 +1649,7 @@ Git 提交历史、分支管理、标签、工作树、Diff 抽屉，以及单�
 
 AI 群聊的两种模式（主持人/自由）、自动巡航、@ 成员卡与密送、成员管理、上下文压缩与通知。
 
-主要章节：1. 两种模式、2. 智能体从哪来、#2.1 自动扫描：装了什么 CLI，就有什么智能体、#2.2 复制智能体：造出「有角色设定」的成员、#2.3 在设置里管理智能体、#2.4 一句话总结、3. 建群、4. 群界面
+主要章节：1. 两种模式、2. 专家从哪来、#2.1 自动扫描：装了什么 CLI，就有什么专家、#2.2 复制专家：造出「有角色设定」的成员、#2.3 在设置里管理专家、#2.4 一句话总结、3. 建群、4. 群界面
 
 **② 有没有引用了已经不存在的文件或函数**
 
@@ -1775,9 +1775,9 @@ PWA 安装（Chrome + iOS Safari 手动添加）与 APK 下载入口（设置 �
 
 **① 这份文档讲什么**
 
-全部设置分类的逐项说明，含项目、外观、文件、聊天、智能体、技能、终端、语音朗读、语音识别、AI 摘要、会话搜索、端口映射、GitHub/GitLab 集成、推送通知、安全、调试、关于。
+全部设置分类的逐项说明，含项目、外观、文件、聊天、专家、技能、终端、语音朗读、语音识别、AI 摘要、会话搜索、端口映射、GitHub/GitLab 集成、推送通知、安全、调试、关于。
 
-主要章节：项目、外观、文件、聊天、智能体、#添加内置列表之外的智能体（自定义 ACP）、#集成测试（自检）、技能
+主要章节：项目、外观、文件、聊天、专家、#添加内置列表之外的专家（自定义 ACP）、#集成测试（自检）、技能
 
 **② 有没有引用了已经不存在的文件或函数**
 
@@ -1917,7 +1917,7 @@ issue #340「跨厂商换模型」的能力探测记录与落地方案，结论�
 #### `docs/dev/acp_system_prompt_injection.md`
 
 - **行数**：217 ｜ **类别**：开发探针记录
-- **标题**：各 ACP 智能体的「系统提示词注入」支持面调研
+- **标题**：各 ACP 专家的「系统提示词注入」支持面调研
 
 **① 这份文档讲什么**
 
@@ -3152,11 +3152,11 @@ AI 群聊的 A–M 基线 + N/O 阶段的实施计划（编排器、成员存储
 #### `docs/plans/2026-10-10-agent-disable-and-delete-guard-design.md`
 
 - **行数**：287 ｜ **类别**：实施计划（历史）
-- **标题**：智能体：会话/任务计数、删除守卫、禁用
+- **标题**：专家：会话/任务计数、删除守卫、禁用
 
 **① 这份文档讲什么**
 
-智能体的会话/任务计数展示、删除守卫（有会话/任务/群成员关系时返回 409 `AgentInUse`）与 `agents.disabled` 禁用开关（被禁用者从所有新建入口隐藏，默认智能体不可禁用）。
+专家的会话/任务计数展示、删除守卫（有会话/任务/群成员关系时返回 409 `AgentInUse`）与 `agents.disabled` 禁用开关（被禁用者从所有新建入口隐藏，默认专家不可禁用）。
 
 **② 有没有引用了已经不存在的文件或函数**
 
@@ -3171,11 +3171,11 @@ AI 群聊的 A–M 基线 + N/O 阶段的实施计划（编排器、成员存储
 #### `docs/plans/2026-10-10-group-duplicate-agents-design.md`
 
 - **行数**：228 ｜ **类别**：实施计划（历史）
-- **标题**：群聊支持同一智能体多实例（临时称谓）设计
+- **标题**：群聊支持同一专家多实例（临时称谓）设计
 
 **① 这份文档讲什么**
 
-允许同一智能体在一个群里加入多份实例——新增 `chat_sessions.agent_name` 列并回填、用 `validateGroupSpecs` 替代去重、成员上限提到 12、实例命名走内置英文名池并给第 2 个及以后实例分配专属头像。
+允许同一专家在一个群里加入多份实例——新增 `chat_sessions.agent_name` 列并回填、用 `validateGroupSpecs` 替代去重、成员上限提到 12、实例命名走内置英文名池并给第 2 个及以后实例分配专属头像。
 
 **② 有没有引用了已经不存在的文件或函数**
 
@@ -3190,15 +3190,15 @@ AI 群聊的 A–M 基线 + N/O 阶段的实施计划（编排器、成员存储
 #### `docs/plans/2026-10-10-group-member-identity-plan.md`
 
 - **行数**：1097 ｜ **类别**：实施计划（历史）
-- **标题**：群成员身份：内置英文名池 + 按名生成头像 + 真实智能体名披露
+- **标题**：群成员身份：内置英文名池 + 按名生成头像 + 真实专家名披露
 
 **① 这份文档讲什么**
 
-群成员身份方案——内置英文名池（Alice/Bob…）作为同智能体多实例的显示名、每人一个 DiceBear 头像落 `agent_avatar`、真实智能体名在气泡里以小标签披露；含 Phase A–E 的后端、前端、i18n、e2e 任务分解。
+群成员身份方案——内置英文名池（Alice/Bob…）作为同专家多实例的显示名、每人一个 DiceBear 头像落 `agent_avatar`、真实专家名在气泡里以小标签披露；含 Phase A–E 的后端、前端、i18n、e2e 任务分解。
 
 **② 有没有引用了已经不存在的文件或函数**
 
-主体已落地（`group_name_pool.go` + `group_instances_test.go`、`speaker_identity.go` 的 `SpeakerIdentity.AgentName`、`SetMemberAvatar`、`/api/group/member-avatars` 路由、`lazyAvatar.ts` 的 `generateAvatarSvg`、`useGroupChat.ts` 的 `generateMemberAvatars`、`group-realAgent` i18n 键、e2e `group-member-identity.spec.ts` 都在），但文档给出的若干代码签名已过期：Task A1 的 `nextPoolName(used map[string]bool)` 实为 `nextPoolName(used, reserved map[string]bool)`（后来加了「真名预留」）；Task B3 的 `speakerFromMember(m, includeAvatar bool)` 实为 `speakerFromMember(m)`；Task B4 的 `SetMemberAvatar` 实际返回 `(int64, error)` 而非 `error`；文档「决策表」中「所有新成员按成员名生成头像、忽略并覆盖智能体原头像」一行已被文档顶部 2026-10-11 变更说明标注过时（现只有第 2 个及以后实例生成），但决策表正文未同步；行号引用（`group_store.go:126-154/688-711/766-790`、`database.go:1201-1223`）已漂移。
+主体已落地（`group_name_pool.go` + `group_instances_test.go`、`speaker_identity.go` 的 `SpeakerIdentity.AgentName`、`SetMemberAvatar`、`/api/group/member-avatars` 路由、`lazyAvatar.ts` 的 `generateAvatarSvg`、`useGroupChat.ts` 的 `generateMemberAvatars`、`group-realAgent` i18n 键、e2e `group-member-identity.spec.ts` 都在），但文档给出的若干代码签名已过期：Task A1 的 `nextPoolName(used map[string]bool)` 实为 `nextPoolName(used, reserved map[string]bool)`（后来加了「真名预留」）；Task B3 的 `speakerFromMember(m, includeAvatar bool)` 实为 `speakerFromMember(m)`；Task B4 的 `SetMemberAvatar` 实际返回 `(int64, error)` 而非 `error`；文档「决策表」中「所有新成员按成员名生成头像、忽略并覆盖专家原头像」一行已被文档顶部 2026-10-11 变更说明标注过时（现只有第 2 个及以后实例生成），但决策表正文未同步；行号引用（`group_store.go:126-154/688-711/766-790`、`database.go:1201-1223`）已漂移。
 
 **③ 建议怎么改**
 
@@ -3304,11 +3304,11 @@ AI 群聊的 A–M 基线 + N/O 阶段的实施计划（编排器、成员存储
 #### `docs/plans/2026-10-19-mcp-config-design.md`
 
 - **行数**：818 ｜ **类别**：实施计划（历史）
-- **标题**：统一 MCP 配置（全局定义 + 按智能体启用）设计
+- **标题**：统一 MCP 配置（全局定义 + 按专家启用）设计
 
 **① 这份文档讲什么**
 
-统一 MCP 配置——全局 `config.yaml` 的 `mcp.servers` + 按智能体的启用策略（all/none/selected），仅 ACP 传输生效，按能力位过滤。
+统一 MCP 配置——全局 `config.yaml` 的 `mcp.servers` + 按专家的启用策略（all/none/selected），仅 ACP 传输生效，按能力位过滤。
 
 **② 有没有引用了已经不存在的文件或函数**
 
@@ -3762,7 +3762,7 @@ AI 群聊的 A–M 基线 + N/O 阶段的实施计划（编排器、成员存储
 #### `docs/superpowers/specs/2026-08-02-grok-build-backend-design.md`
 
 - **行数**：142 ｜ **类别**：实施计划（历史）
-- **标题**：Grok Build 智能体适配设计
+- **标题**：Grok Build 专家适配设计
 
 **① 这份文档讲什么**
 

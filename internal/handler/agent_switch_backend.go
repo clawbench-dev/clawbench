@@ -26,7 +26,10 @@ func serveAgentSwitchBackend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Backend    string `json:"backend"`
+		Backend string `json:"backend"`
+		// HarnessID names one specific instance (a vendor can have several);
+		// Backend names a vendor and lands on its default instance.
+		HarnessID  string `json:"harness_id"`
 		AcpCommand string `json:"acp_command"`
 	}
 	if !decodeJSON(w, r, &req) {
@@ -44,6 +47,7 @@ func serveAgentSwitchBackend(w http.ResponseWriter, r *http.Request) {
 	updated, err := service.SwitchAgentBackend(r.Context(), service.SwitchBackendInput{
 		AgentID:    agentID,
 		Backend:    req.Backend,
+		HarnessID:  req.HarnessID,
 		AcpCommand: req.AcpCommand,
 	})
 	if err != nil {
@@ -58,5 +62,11 @@ func serveAgentSwitchBackend(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// The probe bookkeeping lives in this package, not in the service: the
+	// service cleared the persisted capability and the registry record, and this
+	// drops what the handler remembers about the OLD backend's probe (a failure
+	// message naming its login command, a leftover in-flight slot, the attempt
+	// counter the client keys its dismissal on).
+	resetAutoProbeBookkeeping(agentID)
 	writeJSON(w, http.StatusOK, updated)
 }

@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { getLastOverlayScopeTarget } from '@/composables/overlayScope'
 import { useSessionIdentity } from '@/composables/useSessionIdentity.ts'
 import type { CreatedSession } from '@/composables/useSessionIdentity.ts'
 import { useChatContext } from '@/composables/useChatContext.ts'
@@ -87,6 +88,8 @@ export function setOpenSessionHandler(fn: (sessionId: string) => void) {
 
 const pickerOpen = ref(false)
 const pending = ref<PendingRequest | null>(null)
+/** Panel/column the picker should be scoped to; null = global. */
+const pickerScopeTarget = ref<HTMLElement | null>(null)
 
 /**
  * Why the picker is open.
@@ -207,6 +210,7 @@ export function requestTarget(request: PendingRequest, opts: RequestTargetOption
 function openPicker(request: PendingRequest): void {
   pickerIntent.value = 'deliver'
   pending.value = request
+  pickerScopeTarget.value = getLastOverlayScopeTarget()
   pickerOpen.value = true
 }
 
@@ -220,6 +224,7 @@ function openPicker(request: PendingRequest): void {
 export function chooseTarget(): void {
   pickerIntent.value = 'choose'
   pending.value = null
+  pickerScopeTarget.value = getLastOverlayScopeTarget()
   pickerOpen.value = true
 }
 
@@ -249,12 +254,13 @@ function fallBackToPicker(request: PendingRequest): void {
 
 /** The request awaiting a choice, for the dialog to render against. */
 export function usePendingTarget() {
-  return { pickerOpen, pending }
+  return { pickerOpen, pending, pickerScopeTarget }
 }
 
 export function cancelTarget() {
   pickerOpen.value = false
   pending.value = null
+  pickerScopeTarget.value = null
   pickerIntent.value = 'deliver'
 }
 
@@ -429,6 +435,7 @@ export async function dispatchToTarget(target: SessionTarget, request: PendingRe
 export async function confirmTarget(target: SessionTarget, opts: { openAfter?: boolean } = {}): Promise<void> {
   if (pickerIntent.value === 'choose') {
     pickerOpen.value = false
+    pickerScopeTarget.value = null
     pickerIntent.value = 'deliver'
     if (target.kind === 'session') {
       const identity = useSessionIdentity()
@@ -459,6 +466,7 @@ export async function confirmTarget(target: SessionTarget, opts: { openAfter?: b
   const request = pending.value
   pickerOpen.value = false
   pending.value = null
+  pickerScopeTarget.value = null
   if (!request) return
   if (opts.openAfter) request.openAfter = true
   await dispatchToTarget(target, request)

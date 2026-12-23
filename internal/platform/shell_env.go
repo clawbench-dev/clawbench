@@ -235,6 +235,13 @@ func InheritUserPath() {
 	slog.Debug("user shell PATH entries appended", slog.Any("dirs", added))
 }
 
+// ResetLoginShellEnvCacheForTest clears the cached snapshot. Test-only: it lets
+// a test that swaps SHELL/HOME observe its fake shell instead of a snapshot
+// warmed by an earlier test in the same process.
+func ResetLoginShellEnvCacheForTest() {
+	resetLoginShellEnvCache()
+}
+
 // resetLoginShellEnvCache clears the cached snapshot. Test-only.
 func resetLoginShellEnvCache() {
 	shellEnvMu.Lock()

@@ -10,11 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/db"
+	dbmig "clawbench/internal/db"
 
 	"clawbench/internal/store"
 
 	"clawbench/internal/model"
+	"clawbench/internal/quickaccess"
+	"clawbench/internal/testfixtures"
 	_ "modernc.org/sqlite"
 
 	"github.com/stretchr/testify/assert"
@@ -319,7 +321,7 @@ func TestSchema_SessionTypeColumnExists(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "session_type", "chat_sessions should have session_type column")
 }
 
@@ -346,10 +348,10 @@ func TestSchema_RetiredColumnsAreDropped(t *testing.T) {
 		"agents":        {"icon", "command", "transport", "acp_available_thinking_efforts"},
 		"chat_sessions": {"transport", "title_renamed"},
 		"chat_metadata": {"transport"},
-		"live_notes":    {"dir_path"},
+		"live_notes":    {"dir_path", "status", "error", "file_path", "revise_status", "revise_error"},
 	}
 	for table, cols := range want {
-		got := getTableColumns(t, store.UnsafeDBForTest(), table)
+		got := testfixtures.TableColumns(t, store.UnsafeDBForTest(), table)
 		for _, col := range cols {
 			assert.NotContains(t, got, col, "%s.%s must be dropped", table, col)
 		}
@@ -391,7 +393,7 @@ func TestSchema_TitleRenamedCarriedIntoTitleSource(t *testing.T) {
 		"SELECT title_source FROM chat_sessions WHERE id = 'renamed'",
 	).Scan(&source))
 	assert.Equal(t, "custom", source)
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.NotContains(t, columns, "title_renamed")
 }
 
@@ -412,7 +414,7 @@ func TestSchema_TitleSourceColumnExists(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "title_source", "chat_sessions should have title_source column")
 }
 
@@ -513,7 +515,7 @@ func TestSchema_AwaitingUserAtMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "awaiting_user_at",
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "awaiting_user_at",
 		"the migration must re-add the column to a pre-existing database")
 
 	var isNull int
@@ -580,7 +582,7 @@ func TestSchema_DisabledColumnAndMemberConversion(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "disabled",
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "disabled",
 		"the migration must re-add the column to a pre-existing database")
 
 	var archived, disabled int
@@ -644,7 +646,7 @@ func TestSchema_SortOrderMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "sort_order")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions"), "sort_order")
 
 	// Every migrated row is left at the default 0, so the unpinned rows fall
 	// back to newest-first while the pinned row leads the pinned block.
@@ -696,7 +698,7 @@ func TestSchema_TitleSourceMigration_Idempotent(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "title_source")
 }
 
@@ -737,7 +739,7 @@ func TestSchema_CompletedAtMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_history"), "completed_at")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history"), "completed_at")
 
 	// The legacy row must keep the old semantics: completed_at is NULL, so the
 	// unread query falls back to created_at and the reply reads as unread.
@@ -795,7 +797,7 @@ func TestSchema_InjectedColumnMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "chat_history"), "injected")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history"), "injected")
 
 	// A legacy row must read back as injected=0 (a normal message).
 	msgs, err := GetMessagesBySessionID("legacy-inj")
@@ -824,7 +826,7 @@ func TestSchema_CompletedAtMigration_Idempotent(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.True(t, columns["completed_at"], "completed_at must survive repeated migrations")
 }
 
@@ -866,7 +868,7 @@ func TestSchema_PushSubscribersLastSessionID(t *testing.T) {
 	defer store.Close()
 
 	for _, tbl := range tables {
-		cols := getTableColumns(t, store.UnsafeDBForTest(), tbl)
+		cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), tbl)
 		assert.Contains(t, cols, "last_session_id",
 			"%s must regain last_session_id (the sticky push target)", tbl)
 	}
@@ -895,7 +897,7 @@ func TestSchema_PushSubscribersLastSessionID_Idempotent(t *testing.T) {
 	defer store.Close()
 
 	for _, tbl := range []string{"dingtalk_subscribers", "feishu_subscribers", "wechat_subscribers"} {
-		cols := getTableColumns(t, store.UnsafeDBForTest(), tbl)
+		cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), tbl)
 		assert.True(t, cols["last_session_id"],
 			"%s.last_session_id must survive repeated migrations", tbl)
 	}
@@ -932,7 +934,7 @@ func TestSchema_WeChatSubscribersContextToken(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	cols := getTableColumns(t, store.UnsafeDBForTest(), "wechat_subscribers")
+	cols := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "wechat_subscribers")
 	assert.True(t, cols["context_token"],
 		"wechat_subscribers must regain context_token (outbound push needs it after a restart)")
 
@@ -961,7 +963,7 @@ func TestSchema_TaskExecutionsColumns(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "task_executions")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "task_executions")
 	assert.Contains(t, columns, "session_id", "task_executions should have session_id column")
 	assert.Contains(t, columns, "status", "task_executions should have status column")
 	assert.NotContains(t, columns, "content", "task_executions should NOT have content column")
@@ -988,26 +990,6 @@ func TestSchema_NewIndexes(t *testing.T) {
 }
 
 // getTableColumns returns a set of column names for the given table.
-func getTableColumns(t *testing.T, db *sql.DB, table string) map[string]bool {
-	t.Helper()
-	rows, err := db.Query("PRAGMA table_info('" + table + "')")
-	assert.NoError(t, err)
-	defer rows.Close()
-
-	cols := make(map[string]bool)
-	for rows.Next() {
-		var cid int
-		var name, typ string
-		var notNull int
-		var dfltVal sql.NullString
-		var pk int
-		assert.NoError(t, rows.Scan(&cid, &name, &typ, &notNull, &dfltVal, &pk))
-		cols[name] = true
-	}
-	assert.NoError(t, rows.Err())
-	return cols
-}
-
 func TestSchema_SummariesTableIsGone(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
@@ -1023,7 +1005,7 @@ func TestSchema_SummariesTableIsGone(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "summaries")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "summaries")
 	assert.Empty(t, columns, "the reading-summary table must not exist (feature removed)")
 }
 
@@ -1039,10 +1021,10 @@ func TestDropChatSummariesTable(t *testing.T) {
 	if _, err := sqlDB.Exec(`CREATE TABLE summaries (id INTEGER PRIMARY KEY, summary TEXT)`); err != nil {
 		t.Fatalf("create legacy summaries table: %v", err)
 	}
-	if !db.DropChatSummariesTableForTest() {
+	if !dbmig.DropChatSummariesTableForTest() {
 		t.Fatal("dropChatSummariesTable returned false")
 	}
-	columns := getTableColumns(t, sqlDB, "summaries")
+	columns := testfixtures.TableColumns(t, sqlDB, "summaries")
 	assert.Empty(t, columns, "the legacy summaries table must be dropped")
 }
 
@@ -1061,7 +1043,7 @@ func TestSchema_TTSSummariesNewSchema(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
 	assert.Contains(t, columns, "message_id", "tts_summaries should have message_id column")
 	assert.Contains(t, columns, "tts_summary", "tts_summaries should have tts_summary column")
 	assert.NotContains(t, columns, "cache_key", "tts_summaries should NOT have cache_key column (old schema)")
@@ -1101,7 +1083,7 @@ func TestMigrateAddsExternalMessageID(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.Contains(t, columns, "external_message_id", "chat_history should have external_message_id column")
 }
 
@@ -1156,7 +1138,7 @@ func TestMigrateQueuedMessagesToOwnTable(t *testing.T) {
 		defer store.Close()
 
 		// The columns are gone from chat_history...
-		columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+		columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 		assert.NotContains(t, columns, "queue_id", "chat_history.queue_id must be dropped")
 		assert.NotContains(t, columns, "queued", "chat_history.queued must be dropped")
 
@@ -1201,13 +1183,13 @@ func TestMigrateQueuedMessagesToOwnTable(t *testing.T) {
 		require.NoError(t, InitDB())
 		defer store.Close()
 
-		columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+		columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 		assert.NotContains(t, columns, "queue_id", "new chat_history must not have queue_id")
 		assert.NotContains(t, columns, "queued", "new chat_history must not have queued")
 
 		// The dedicated table exists and enforces the (session_id, queue_id)
 		// identity key the queue API addresses rows by.
-		qColumns := getTableColumns(t, store.UnsafeDBForTest(), "queued_messages")
+		qColumns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "queued_messages")
 		assert.Contains(t, qColumns, "queue_id")
 		assert.Contains(t, qColumns, "session_id")
 	})
@@ -1228,7 +1210,7 @@ func TestMigrateQueuedMessagesToOwnTable(t *testing.T) {
 		require.NoError(t, InitDB())
 		defer store.Close()
 
-		columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+		columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 		assert.NotContains(t, columns, "queue_id")
 		assert.NotContains(t, columns, "queued")
 	})
@@ -1271,7 +1253,7 @@ func TestInitDB_UpgradesLegacyChatMetadata(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_metadata")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_metadata")
 	for _, col := range []string{"project_id", "backend", "agent_id", "clawbench_session_id"} {
 		assert.Contains(t, columns, col, "chat_metadata should have %s after upgrade", col)
 	}
@@ -1882,7 +1864,7 @@ func TestGetTTSSummary_NotFound(t *testing.T) {
 	_, teardown := setupTestDBForTTS(t)
 	defer teardown()
 
-	summary, found := GetTTSSummaryByMessageID(9999)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(9999)
 	assert.Equal(t, "", summary)
 	assert.False(t, found)
 }
@@ -1891,10 +1873,10 @@ func TestGetTTSSummary_Found(t *testing.T) {
 	_, teardown := setupTestDBForTTS(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(1, "hello world")
+	err := quickaccess.SaveTTSSummaryByMessageID(1, "hello world")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(1)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(1)
 	assert.Equal(t, "hello world", summary)
 	assert.True(t, found)
 }
@@ -1903,10 +1885,10 @@ func TestGetTTSSummary_FailedEntry(t *testing.T) {
 	_, teardown := setupTestDBForTTS(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(2, "raw text")
+	err := quickaccess.SaveTTSSummaryByMessageID(2, "raw text")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(2)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(2)
 	assert.Equal(t, "raw text", summary)
 	assert.True(t, found)
 }
@@ -1915,13 +1897,13 @@ func TestSaveTTSSummary_Upsert(t *testing.T) {
 	_, teardown := setupTestDBForTTS(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(3, "version 1")
+	err := quickaccess.SaveTTSSummaryByMessageID(3, "version 1")
 	assert.NoError(t, err)
 
-	err = SaveTTSSummaryByMessageID(3, "version 2")
+	err = quickaccess.SaveTTSSummaryByMessageID(3, "version 2")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(3)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(3)
 	assert.True(t, found)
 	assert.Equal(t, "version 2", summary)
 }
@@ -1932,7 +1914,7 @@ func TestGetChatQuickSend_Empty(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	items, err := GetChatQuickSend("")
+	items, err := quickaccess.GetChatQuickSend("")
 	assert.NoError(t, err)
 	assert.Nil(t, items)
 }
@@ -1941,11 +1923,11 @@ func TestAddChatQuickSend_Single(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	id, err := AddChatQuickSend("▶️ 继续", "继续", "")
+	id, err := quickaccess.AddChatQuickSend("▶️ 继续", "继续", "")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), id)
 
-	items, err := GetChatQuickSend("")
+	items, err := quickaccess.GetChatQuickSend("")
 	assert.NoError(t, err)
 	assert.Len(t, items, 1)
 	assert.Equal(t, int64(1), items[0].ID)
@@ -1958,15 +1940,15 @@ func TestAddChatQuickSend_MultipleAutoIncrement(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	id1, _ := AddChatQuickSend("继续", "继续", "")
-	id2, _ := AddChatQuickSend("提交", "提交", "")
-	id3, _ := AddChatQuickSend("调试", "调试", "")
+	id1, _ := quickaccess.AddChatQuickSend("继续", "继续", "")
+	id2, _ := quickaccess.AddChatQuickSend("提交", "提交", "")
+	id3, _ := quickaccess.AddChatQuickSend("调试", "调试", "")
 
 	assert.Equal(t, int64(1), id1)
 	assert.Equal(t, int64(2), id2)
 	assert.Equal(t, int64(3), id3)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 3)
 	// sort_order auto-increments
 	assert.Equal(t, 0, items[0].SortOrder)
@@ -1978,12 +1960,12 @@ func TestUpdateChatQuickSend(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "")
+	quickaccess.AddChatQuickSend("继续", "继续", "")
 
-	err := UpdateChatQuickSend(1, "▶️ 继续", "请继续", "")
+	err := quickaccess.UpdateChatQuickSend(1, "▶️ 继续", "请继续", "")
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 1)
 	assert.Equal(t, "▶️ 继续", items[0].Label)
 	assert.Equal(t, "请继续", items[0].Command)
@@ -1993,7 +1975,7 @@ func TestUpdateChatQuickSend_Nonexistent(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	err := UpdateChatQuickSend(999, "x", "y", "")
+	err := quickaccess.UpdateChatQuickSend(999, "x", "y", "")
 	assert.NoError(t, err)
 }
 
@@ -2001,13 +1983,13 @@ func TestDeleteChatQuickSend(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "")
-	AddChatQuickSend("提交", "提交", "")
+	quickaccess.AddChatQuickSend("继续", "继续", "")
+	quickaccess.AddChatQuickSend("提交", "提交", "")
 
-	err := DeleteChatQuickSend(1)
+	err := quickaccess.DeleteChatQuickSend(1)
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 1)
 	assert.Equal(t, "提交", items[0].Label)
 }
@@ -2016,7 +1998,7 @@ func TestDeleteChatQuickSend_Nonexistent(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	err := DeleteChatQuickSend(999)
+	err := quickaccess.DeleteChatQuickSend(999)
 	assert.NoError(t, err)
 }
 
@@ -2024,15 +2006,15 @@ func TestReorderChatQuickSend(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "") // id=1, sort_order=0
-	AddChatQuickSend("提交", "提交", "") // id=2, sort_order=1
-	AddChatQuickSend("调试", "调试", "") // id=3, sort_order=2
+	quickaccess.AddChatQuickSend("继续", "继续", "") // id=1, sort_order=0
+	quickaccess.AddChatQuickSend("提交", "提交", "") // id=2, sort_order=1
+	quickaccess.AddChatQuickSend("调试", "调试", "") // id=3, sort_order=2
 
 	// Reverse order: 3, 2, 1
-	err := ReorderChatQuickSend([]int64{3, 2, 1})
+	err := quickaccess.ReorderChatQuickSend([]int64{3, 2, 1})
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 3)
 	assert.Equal(t, "调试", items[0].Label)
 	assert.Equal(t, 0, items[0].SortOrder)
@@ -2046,12 +2028,12 @@ func TestReorderChatQuickSend_EmptyIDs(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "")
+	quickaccess.AddChatQuickSend("继续", "继续", "")
 
-	err := ReorderChatQuickSend([]int64{})
+	err := quickaccess.ReorderChatQuickSend([]int64{})
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 1)
 }
 
@@ -2059,15 +2041,15 @@ func TestReorderChatQuickSend_PartialIDs(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("继续", "继续", "") // id=1
-	AddChatQuickSend("提交", "提交", "") // id=2
-	AddChatQuickSend("调试", "调试", "") // id=3
+	quickaccess.AddChatQuickSend("继续", "继续", "") // id=1
+	quickaccess.AddChatQuickSend("提交", "提交", "") // id=2
+	quickaccess.AddChatQuickSend("调试", "调试", "") // id=3
 
 	// Only reorder the first two
-	err := ReorderChatQuickSend([]int64{2, 1})
+	err := quickaccess.ReorderChatQuickSend([]int64{2, 1})
 	assert.NoError(t, err)
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, items, 3)
 	// 提交(2)→sort=0, 继续(1)→sort=1, 调试(3) still has sort=2 from original
 	assert.Equal(t, "提交", items[0].Label)
@@ -2079,14 +2061,14 @@ func TestGetChatQuickSend_OrderedBySortOrder(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	AddChatQuickSend("A", "a", "") // sort=0
-	AddChatQuickSend("B", "b", "") // sort=1
-	AddChatQuickSend("C", "c", "") // sort=2
+	quickaccess.AddChatQuickSend("A", "a", "") // sort=0
+	quickaccess.AddChatQuickSend("B", "b", "") // sort=1
+	quickaccess.AddChatQuickSend("C", "c", "") // sort=2
 
 	// Reorder to C, A, B
-	ReorderChatQuickSend([]int64{3, 1, 2})
+	quickaccess.ReorderChatQuickSend([]int64{3, 1, 2})
 
-	items, _ := GetChatQuickSend("")
+	items, _ := quickaccess.GetChatQuickSend("")
 	assert.Equal(t, "C", items[0].Label)
 	assert.Equal(t, "A", items[1].Label)
 	assert.Equal(t, "B", items[2].Label)
@@ -2099,19 +2081,19 @@ func TestGetChatQuickSend_ProjectScope(t *testing.T) {
 	defer teardown()
 
 	// Global item + two project-scoped items
-	_, _ = AddChatQuickSend("全局", "global cmd", "")
-	_, _ = AddChatQuickSend("项目A", "a cmd", "/proj/a")
-	_, _ = AddChatQuickSend("项目B", "b cmd", "/proj/b")
+	_, _ = quickaccess.AddChatQuickSend("全局", "global cmd", "")
+	_, _ = quickaccess.AddChatQuickSend("项目A", "a cmd", "/proj/a")
+	_, _ = quickaccess.AddChatQuickSend("项目B", "b cmd", "/proj/b")
 
 	// Global context returns only global items
-	global, err := GetChatQuickSend("")
+	global, err := quickaccess.GetChatQuickSend("")
 	assert.NoError(t, err)
 	assert.Len(t, global, 1)
 	assert.Equal(t, "全局", global[0].Label)
 	assert.False(t, global[0].ProjectOnly)
 
 	// Project A sees global + its own, but not project B's
-	projA, err := GetChatQuickSend("/proj/a")
+	projA, err := quickaccess.GetChatQuickSend("/proj/a")
 	assert.NoError(t, err)
 	assert.Len(t, projA, 2)
 	labels := []string{projA[0].Label, projA[1].Label}
@@ -2129,22 +2111,22 @@ func TestUpdateChatQuickSend_ScopeChange(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	id, err := AddChatQuickSend("全局", "g", "")
+	id, err := quickaccess.AddChatQuickSend("全局", "g", "")
 	assert.NoError(t, err)
 
 	// Move to project scope
-	assert.NoError(t, UpdateChatQuickSend(id, "项目", "p", "/proj/x"))
+	assert.NoError(t, quickaccess.UpdateChatQuickSend(id, "项目", "p", "/proj/x"))
 
-	global, _ := GetChatQuickSend("")
+	global, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, global, 0)
 
-	proj, _ := GetChatQuickSend("/proj/x")
+	proj, _ := quickaccess.GetChatQuickSend("/proj/x")
 	assert.Len(t, proj, 1)
 	assert.True(t, proj[0].ProjectOnly)
 
 	// Move back to global
-	assert.NoError(t, UpdateChatQuickSend(id, "全局", "g", ""))
-	global2, _ := GetChatQuickSend("")
+	assert.NoError(t, quickaccess.UpdateChatQuickSend(id, "全局", "g", ""))
+	global2, _ := quickaccess.GetChatQuickSend("")
 	assert.Len(t, global2, 1)
 	assert.False(t, global2[0].ProjectOnly)
 }
@@ -2164,7 +2146,7 @@ func TestSchema_ForwardedPortsColumns(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
 	assert.Contains(t, columns, "local_port", "forwarded_ports should have local_port column")
 	assert.Contains(t, columns, "port", "forwarded_ports should have port column")
 	assert.Contains(t, columns, "host", "forwarded_ports should have host column")
@@ -2222,7 +2204,7 @@ func TestSchema_ForwardedPortsMigration_DirectionColumn(t *testing.T) {
 	defer store.Close()
 
 	// Step 3: Column added.
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
 	assert.Contains(t, columns, "direction", "direction column should exist after migration")
 
 	// Step 4: Existing rows preserved and defaulted to forward.
@@ -2258,7 +2240,7 @@ func TestSchema_ForwardedPortsMigration_HostColumn(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify host column exists after migration
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
 	assert.Contains(t, columns, "host", "host column should exist after migration")
 
 	store.Close()
@@ -2532,7 +2514,7 @@ func TestSchema_ForwardedPortsMigration_HostColumnFromOldSchema(t *testing.T) {
 	defer store.Close()
 
 	// Step 3: Verify host column was added
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forwarded_ports")
 	assert.Contains(t, columns, "host", "host column should exist after migration")
 	assert.Contains(t, columns, "local_port", "local_port column should exist after migration")
 
@@ -2592,7 +2574,7 @@ func TestGetTTSSummaryByMessageID_NotFound(t *testing.T) {
 	teardown := setupTestDBForNewTTSSummaries(t)
 	defer teardown()
 
-	summary, found := GetTTSSummaryByMessageID(42)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(42)
 	assert.Equal(t, "", summary)
 	assert.False(t, found)
 }
@@ -2601,10 +2583,10 @@ func TestSaveTTSSummaryByMessageID_AndGet(t *testing.T) {
 	teardown := setupTestDBForNewTTSSummaries(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(123, "TTS summary for message 123")
+	err := quickaccess.SaveTTSSummaryByMessageID(123, "TTS summary for message 123")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(123)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(123)
 	assert.Equal(t, "TTS summary for message 123", summary)
 	assert.True(t, found)
 }
@@ -2613,13 +2595,13 @@ func TestSaveTTSSummaryByMessageID_Upsert(t *testing.T) {
 	teardown := setupTestDBForNewTTSSummaries(t)
 	defer teardown()
 
-	err := SaveTTSSummaryByMessageID(456, "version 1")
+	err := quickaccess.SaveTTSSummaryByMessageID(456, "version 1")
 	assert.NoError(t, err)
 
-	err = SaveTTSSummaryByMessageID(456, "version 2")
+	err = quickaccess.SaveTTSSummaryByMessageID(456, "version 2")
 	assert.NoError(t, err)
 
-	summary, found := GetTTSSummaryByMessageID(456)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(456)
 	assert.Equal(t, "version 2", summary)
 	assert.True(t, found)
 }
@@ -2658,14 +2640,14 @@ func TestInitDB_TTSSummariesMigrationFromOldSchema(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify new schema: should have message_id column, not cache_key
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
 	assert.Contains(t, columns, "message_id", "tts_summaries should have message_id column after migration")
 	assert.NotContains(t, columns, "cache_key", "tts_summaries should NOT have cache_key column after migration")
 
 	// Verify the new API works
-	err = SaveTTSSummaryByMessageID(100, "post-migration summary")
+	err = quickaccess.SaveTTSSummaryByMessageID(100, "post-migration summary")
 	assert.NoError(t, err)
-	summary, found := GetTTSSummaryByMessageID(100)
+	summary, found := quickaccess.GetTTSSummaryByMessageID(100)
 	assert.True(t, found)
 	assert.Equal(t, "post-migration summary", summary)
 
@@ -2688,7 +2670,7 @@ func TestInitDB_TTSSummariesFreshInstall(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify new schema: should have message_id column
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "tts_summaries")
 	assert.Contains(t, columns, "message_id", "tts_summaries should have message_id column on fresh install")
 	assert.Contains(t, columns, "tts_summary", "tts_summaries should have tts_summary column on fresh install")
 
@@ -2802,7 +2784,7 @@ func TestSchema_DropHistoryDeletedColumn_FromOldSchema(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify deleted column exists before migration
-	columns := getTableColumns(t, oldDB, "chat_history")
+	columns := testfixtures.TableColumns(t, oldDB, "chat_history")
 	assert.Contains(t, columns, "deleted", "deleted column should exist before migration")
 
 	oldDB.Close()
@@ -2813,7 +2795,7 @@ func TestSchema_DropHistoryDeletedColumn_FromOldSchema(t *testing.T) {
 	defer store.Close()
 
 	// Step 3: Verify deleted column is gone
-	columns = getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns = testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.NotContains(t, columns, "deleted", "deleted column should be dropped after migration")
 
 	// Step 4: Verify all message data is preserved
@@ -2848,7 +2830,7 @@ func TestSchema_DropHistoryDeletedColumn_Idempotent(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify deleted column does not exist
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.NotContains(t, columns, "deleted")
 
 	store.Close()
@@ -2858,7 +2840,7 @@ func TestSchema_DropHistoryDeletedColumn_Idempotent(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns = getTableColumns(t, store.UnsafeDBForTest(), "chat_history")
+	columns = testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_history")
 	assert.NotContains(t, columns, "deleted", "deleted column should still not exist after second InitDB")
 }
 
@@ -2958,15 +2940,15 @@ func TestSchema_UpgradePreProjectScopeQuickCommands(t *testing.T) {
 	require.NoError(t, InitDB(true), "upgrade from an old database must not abort startup")
 	defer store.Close()
 
-	sessions := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	sessions := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, sessions, "archived", "archived must be added before createTables indexes it")
 	assert.Contains(t, sessions, "session_type", "session_type must be added before createTables indexes it")
 
-	execs := getTableColumns(t, store.UnsafeDBForTest(), "task_executions")
+	execs := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "task_executions")
 	assert.Contains(t, execs, "session_id", "session_id must be added before createTables indexes it")
 	assert.Contains(t, execs, "status", "status must be added before createTables indexes it")
 
-	quick := getTableColumns(t, store.UnsafeDBForTest(), "terminal_quick_commands")
+	quick := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "terminal_quick_commands")
 	assert.Contains(t, quick, "project_id", "project_id must be added before createTables indexes it")
 	assert.NotContains(t, quick, "project_path", "the legacy path column must be gone after conversion")
 }
@@ -3103,7 +3085,7 @@ func TestSchema_RenameSessionDeletedToArchived(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify deleted column exists before migration
-	columns := getTableColumns(t, oldDB, "chat_sessions")
+	columns := testfixtures.TableColumns(t, oldDB, "chat_sessions")
 	assert.Contains(t, columns, "deleted", "deleted column should exist before migration")
 	assert.NotContains(t, columns, "archived")
 
@@ -3115,7 +3097,7 @@ func TestSchema_RenameSessionDeletedToArchived(t *testing.T) {
 	defer store.Close()
 
 	// Step 3: Verify archived column exists and deleted is gone
-	columns = getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	columns = testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
 	assert.Contains(t, columns, "archived", "archived column should exist after migration")
 	assert.NotContains(t, columns, "deleted", "deleted column should be renamed after migration")
 
@@ -3183,7 +3165,7 @@ func TestGetQuickCommands_Empty(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Nil(t, cmds)
 }
@@ -3192,11 +3174,11 @@ func TestAddQuickCommand(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	id, err := AddQuickCommand("▶️ Run", "go test ./...", false, true, "")
+	id, err := quickaccess.AddQuickCommand("▶️ Run", "go test ./...", false, true, "")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), id)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 1)
 	assert.Equal(t, "▶️ Run", cmds[0].Label)
@@ -3209,11 +3191,11 @@ func TestAddQuickCommand_Hidden(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	id, err := AddQuickCommand("Secret", "secret-cmd", true, false, "")
+	id, err := quickaccess.AddQuickCommand("Secret", "secret-cmd", true, false, "")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1), id)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 1)
 	// Note: The Hidden field may not be correctly stored due to arg ordering
@@ -3226,14 +3208,14 @@ func TestAddQuickCommand_AutoExecuteClearsPrevious(t *testing.T) {
 	defer teardown()
 
 	// Add first auto_execute command
-	_, err := AddQuickCommand("Run 1", "cmd1", false, true, "")
+	_, err := quickaccess.AddQuickCommand("Run 1", "cmd1", false, true, "")
 	assert.NoError(t, err)
 
 	// Add second auto_execute command — should clear the first
-	_, err = AddQuickCommand("Run 2", "cmd2", false, true, "")
+	_, err = quickaccess.AddQuickCommand("Run 2", "cmd2", false, true, "")
 	assert.NoError(t, err)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 2)
 
@@ -3257,21 +3239,21 @@ func TestAutoExecute_InsertClearsOthers(t *testing.T) {
 	defer teardown()
 
 	// Insert task A with auto_execute=true
-	idA, err := AddQuickCommand("Command A", "cmd-a", false, true, "")
+	idA, err := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
 	assert.NoError(t, err)
 	assert.True(t, idA > 0)
 
 	// Verify A has auto_execute=true
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	assert.Len(t, cmds, 1)
 	assert.True(t, cmds[0].AutoExecute, "first command should have auto_execute=true after insert")
 
 	// Insert task B with auto_execute=true — should clear A's auto_execute
-	idB, err := AddQuickCommand("Command B", "cmd-b", false, true, "")
+	idB, err := quickaccess.AddQuickCommand("Command B", "cmd-b", false, true, "")
 	assert.NoError(t, err)
 	assert.True(t, idB > 0)
 
-	cmds, _ = GetQuickCommands("")
+	cmds, _ = quickaccess.GetQuickCommands("")
 	assert.Len(t, cmds, 2)
 
 	// Find A and B by ID and verify only B has auto_execute=true
@@ -3292,15 +3274,15 @@ func TestAutoExecute_UpdateClearsOthers(t *testing.T) {
 	defer teardown()
 
 	// Insert task A with auto_execute=true
-	idA, err := AddQuickCommand("Command A", "cmd-a", false, true, "")
+	idA, err := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
 	assert.NoError(t, err)
 
 	// Insert task B with auto_execute=false
-	idB, err := AddQuickCommand("Command B", "cmd-b", false, false, "")
+	idB, err := quickaccess.AddQuickCommand("Command B", "cmd-b", false, false, "")
 	assert.NoError(t, err)
 
 	// Verify A has auto_execute=true
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	for _, c := range cmds {
 		if c.ID == idA {
 			assert.True(t, c.AutoExecute, "command A should have auto_execute=true")
@@ -3308,10 +3290,10 @@ func TestAutoExecute_UpdateClearsOthers(t *testing.T) {
 	}
 
 	// Update B to auto_execute=true — should clear A's auto_execute
-	err = UpdateQuickCommand(idB, "Command B", "cmd-b", false, true, "")
+	err = quickaccess.UpdateQuickCommand(idB, "Command B", "cmd-b", false, true, "")
 	assert.NoError(t, err)
 
-	cmds, _ = GetQuickCommands("")
+	cmds, _ = quickaccess.GetQuickCommands("")
 	for _, c := range cmds {
 		if c.ID == idA {
 			assert.False(t, c.AutoExecute, "command A should have auto_execute=false after B is updated to auto_execute=true")
@@ -3329,14 +3311,14 @@ func TestAutoExecute_InsertFalseDoesNotClear(t *testing.T) {
 	defer teardown()
 
 	// Insert task A with auto_execute=true
-	idA, err := AddQuickCommand("Command A", "cmd-a", false, true, "")
+	idA, err := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
 	assert.NoError(t, err)
 
 	// Insert task B with auto_execute=false — should NOT clear A's auto_execute
-	_, err = AddQuickCommand("Command B", "cmd-b", false, false, "")
+	_, err = quickaccess.AddQuickCommand("Command B", "cmd-b", false, false, "")
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	assert.Len(t, cmds, 2)
 
 	for _, c := range cmds {
@@ -3353,15 +3335,15 @@ func TestAutoExecute_UpdateFalseDoesNotClear(t *testing.T) {
 	defer teardown()
 
 	// Insert A with auto_execute=true and B with auto_execute=true (clears A)
-	idA, _ := AddQuickCommand("Command A", "cmd-a", false, true, "")
-	idB, _ := AddQuickCommand("Command B", "cmd-b", false, true, "")
+	idA, _ := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
+	idB, _ := quickaccess.AddQuickCommand("Command B", "cmd-b", false, true, "")
 
 	// Now B has auto_execute=true, A has auto_execute=false
 	// Update B to auto_execute=false — should NOT affect A
-	err := UpdateQuickCommand(idB, "Command B", "cmd-b-updated", false, false, "")
+	err := quickaccess.UpdateQuickCommand(idB, "Command B", "cmd-b-updated", false, false, "")
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	for _, c := range cmds {
 		if c.ID == idA {
 			assert.False(t, c.AutoExecute, "command A should still have auto_execute=false")
@@ -3379,14 +3361,14 @@ func TestAutoExecute_UpdateSelfTrueNoOp(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	idA, _ := AddQuickCommand("Command A", "cmd-a", false, true, "")
-	AddQuickCommand("Command B", "cmd-b", false, false, "")
+	idA, _ := quickaccess.AddQuickCommand("Command A", "cmd-a", false, true, "")
+	quickaccess.AddQuickCommand("Command B", "cmd-b", false, false, "")
 
 	// Update A (already auto_execute=true) to auto_execute=true again
-	err := UpdateQuickCommand(idA, "Command A Updated", "cmd-a-upd", false, true, "")
+	err := quickaccess.UpdateQuickCommand(idA, "Command A Updated", "cmd-a-upd", false, true, "")
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	autoExecCount := 0
 	for _, c := range cmds {
 		if c.AutoExecute {
@@ -3406,15 +3388,15 @@ func TestAutoExecute_ReorderValidIDs(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	id1, _ := AddQuickCommand("A", "a", false, false, "") // sort_order=0
-	id2, _ := AddQuickCommand("B", "b", false, false, "") // sort_order=1
-	id3, _ := AddQuickCommand("C", "c", false, false, "") // sort_order=2
+	id1, _ := quickaccess.AddQuickCommand("A", "a", false, false, "") // sort_order=0
+	id2, _ := quickaccess.AddQuickCommand("B", "b", false, false, "") // sort_order=1
+	id3, _ := quickaccess.AddQuickCommand("C", "c", false, false, "") // sort_order=2
 
 	// Reverse order
-	err := ReorderQuickCommands([]int64{id3, id2, id1})
+	err := quickaccess.ReorderQuickCommands([]int64{id3, id2, id1})
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	assert.Equal(t, "C", cmds[0].Label)
 	assert.Equal(t, 0, cmds[0].SortOrder)
 	assert.Equal(t, "B", cmds[1].Label)
@@ -3429,12 +3411,12 @@ func TestAutoExecute_ReorderEmptyIDs(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("A", "a", false, true, "")
+	quickaccess.AddQuickCommand("A", "a", false, true, "")
 
-	err := ReorderQuickCommands([]int64{})
+	err := quickaccess.ReorderQuickCommands([]int64{})
 	assert.NoError(t, err)
 
-	cmds, _ := GetQuickCommands("")
+	cmds, _ := quickaccess.GetQuickCommands("")
 	assert.Len(t, cmds, 1)
 	assert.True(t, cmds[0].AutoExecute, "auto_execute should be preserved after empty reorder")
 }
@@ -3443,12 +3425,12 @@ func TestUpdateQuickCommand(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("Old Label", "old cmd", false, false, "")
+	quickaccess.AddQuickCommand("Old Label", "old cmd", false, false, "")
 
-	err := UpdateQuickCommand(1, "New Label", "new cmd", true, true, "")
+	err := quickaccess.UpdateQuickCommand(1, "New Label", "new cmd", true, true, "")
 	assert.NoError(t, err)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 1)
 	assert.Equal(t, "New Label", cmds[0].Label)
@@ -3461,7 +3443,7 @@ func TestUpdateQuickCommand_Nonexistent(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	err := UpdateQuickCommand(999, "x", "y", false, false, "")
+	err := quickaccess.UpdateQuickCommand(999, "x", "y", false, false, "")
 	assert.NoError(t, err)
 }
 
@@ -3469,13 +3451,13 @@ func TestDeleteQuickCommand(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("A", "a", false, false, "")
-	AddQuickCommand("B", "b", false, false, "")
+	quickaccess.AddQuickCommand("A", "a", false, false, "")
+	quickaccess.AddQuickCommand("B", "b", false, false, "")
 
-	err := DeleteQuickCommand(1)
+	err := quickaccess.DeleteQuickCommand(1)
 	assert.NoError(t, err)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 1)
 	assert.Equal(t, "B", cmds[0].Label)
@@ -3485,7 +3467,7 @@ func TestDeleteQuickCommand_Nonexistent(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	err := DeleteQuickCommand(999)
+	err := quickaccess.DeleteQuickCommand(999)
 	assert.NoError(t, err)
 }
 
@@ -3493,14 +3475,14 @@ func TestReorderQuickCommands(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("A", "a", false, false, "") // id=1, sort=0
-	AddQuickCommand("B", "b", false, false, "") // id=2, sort=1
-	AddQuickCommand("C", "c", false, false, "") // id=3, sort=2
+	quickaccess.AddQuickCommand("A", "a", false, false, "") // id=1, sort=0
+	quickaccess.AddQuickCommand("B", "b", false, false, "") // id=2, sort=1
+	quickaccess.AddQuickCommand("C", "c", false, false, "") // id=3, sort=2
 
-	err := ReorderQuickCommands([]int64{3, 2, 1})
+	err := quickaccess.ReorderQuickCommands([]int64{3, 2, 1})
 	assert.NoError(t, err)
 
-	cmds, err := GetQuickCommands("")
+	cmds, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, cmds, 3)
 	assert.Equal(t, "C", cmds[0].Label)
@@ -3515,7 +3497,7 @@ func TestReorderChatQuickSend_EmptyList(t *testing.T) {
 	teardown := setupTestDBForQuickSend(t)
 	defer teardown()
 
-	err := ReorderChatQuickSend([]int64{})
+	err := quickaccess.ReorderChatQuickSend([]int64{})
 	assert.NoError(t, err)
 }
 
@@ -3525,17 +3507,17 @@ func TestGetQuickCommands_ProjectScope(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	_, _ = AddQuickCommand("全局", "global", false, false, "")
-	_, _ = AddQuickCommand("项目A", "a", false, false, "/proj/a")
-	_, _ = AddQuickCommand("项目B", "b", false, false, "/proj/b")
+	_, _ = quickaccess.AddQuickCommand("全局", "global", false, false, "")
+	_, _ = quickaccess.AddQuickCommand("项目A", "a", false, false, "/proj/a")
+	_, _ = quickaccess.AddQuickCommand("项目B", "b", false, false, "/proj/b")
 
-	global, err := GetQuickCommands("")
+	global, err := quickaccess.GetQuickCommands("")
 	assert.NoError(t, err)
 	assert.Len(t, global, 1)
 	assert.Equal(t, "全局", global[0].Label)
 	assert.False(t, global[0].ProjectOnly)
 
-	projA, err := GetQuickCommands("/proj/a")
+	projA, err := quickaccess.GetQuickCommands("/proj/a")
 	assert.NoError(t, err)
 	assert.Len(t, projA, 2)
 	for _, c := range projA {
@@ -3551,15 +3533,15 @@ func TestQuickCommand_AutoExecutePerProject(t *testing.T) {
 	defer teardown()
 
 	// One auto-execute command per scope (global, /proj/a, /proj/b) can coexist.
-	_, err := AddQuickCommand("全局自动", "g", false, true, "")
+	_, err := quickaccess.AddQuickCommand("全局自动", "g", false, true, "")
 	assert.NoError(t, err)
-	_, err = AddQuickCommand("A自动", "a", false, true, "/proj/a")
+	_, err = quickaccess.AddQuickCommand("A自动", "a", false, true, "/proj/a")
 	assert.NoError(t, err)
-	_, err = AddQuickCommand("B自动", "b", false, true, "/proj/b")
+	_, err = quickaccess.AddQuickCommand("B自动", "b", false, true, "/proj/b")
 	assert.NoError(t, err)
 
 	// Global scope has exactly one auto-execute (the global one).
-	global, _ := GetQuickCommands("")
+	global, _ := quickaccess.GetQuickCommands("")
 	globalAuto := 0
 	for _, c := range global {
 		if c.AutoExecute {
@@ -3570,7 +3552,7 @@ func TestQuickCommand_AutoExecutePerProject(t *testing.T) {
 
 	// Each project's own rows have exactly one auto-execute.
 	for _, proj := range []string{store.NormalizeProjectPath("/proj/a"), store.NormalizeProjectPath("/proj/b")} {
-		cmds, _ := GetQuickCommands(proj)
+		cmds, _ := quickaccess.GetQuickCommands(proj)
 		scopedAuto := 0
 		for _, c := range cmds {
 			if c.ProjectPath == proj && c.AutoExecute {
@@ -3586,10 +3568,10 @@ func TestQuickCommand_AutoExecuteScopedClear(t *testing.T) {
 	defer teardown()
 
 	// Two auto-execute commands in the same project: the newer one wins.
-	_, _ = AddQuickCommand("A", "a", false, true, "/proj/a")
-	id2, _ := AddQuickCommand("B", "b", false, true, "/proj/a")
+	_, _ = quickaccess.AddQuickCommand("A", "a", false, true, "/proj/a")
+	id2, _ := quickaccess.AddQuickCommand("B", "b", false, true, "/proj/a")
 
-	cmds, _ := GetQuickCommands("/proj/a")
+	cmds, _ := quickaccess.GetQuickCommands("/proj/a")
 	for _, c := range cmds {
 		if c.ID == id2 {
 			assert.True(t, c.AutoExecute)
@@ -3599,8 +3581,8 @@ func TestQuickCommand_AutoExecuteScopedClear(t *testing.T) {
 	}
 
 	// Adding a global auto-execute must NOT clear project A's auto-execute.
-	_, _ = AddQuickCommand("全局", "g", false, true, "")
-	projACmds, _ := GetQuickCommands("/proj/a")
+	_, _ = quickaccess.AddQuickCommand("全局", "g", false, true, "")
+	projACmds, _ := quickaccess.GetQuickCommands("/proj/a")
 	scopedAuto := 0
 	for _, c := range projACmds {
 		if c.ProjectPath == store.NormalizeProjectPath("/proj/a") && c.AutoExecute {
@@ -3616,9 +3598,9 @@ func TestReorderQuickCommands_EmptyIDs(t *testing.T) {
 	teardown := setupTestDBForQuickCommands(t)
 	defer teardown()
 
-	AddQuickCommand("A", "a", false, false, "")
+	quickaccess.AddQuickCommand("A", "a", false, false, "")
 
-	err := ReorderQuickCommands([]int64{})
+	err := quickaccess.ReorderQuickCommands([]int64{})
 	assert.NoError(t, err)
 }
 
@@ -3640,10 +3622,10 @@ func TestInitDB_CreatesAgentTables(t *testing.T) {
 	defer store.Close()
 
 	// Verify agents table was created by AgentDDL
-	tables := getTableColumns(t, store.UnsafeDBForTest(), "agents")
+	tables := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "agents")
 	assert.Contains(t, tables, "id", "agents table should exist with id column")
 	assert.Contains(t, tables, "name", "agents table should exist with name column")
-	assert.Contains(t, tables, "backend", "agents table should exist with backend column")
+	assert.Contains(t, tables, "harness_id", "agents table should exist with harness_id column")
 	assert.Contains(t, tables, "disabled", "agents table should include the disabled column")
 }
 
@@ -3708,7 +3690,7 @@ func TestSchema_AgentDisabledMigration_FromOldSchema(t *testing.T) {
 	assert.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "agents")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "agents")
 	assert.Contains(t, columns, "disabled", "disabled column should exist after migration")
 
 	// The pre-existing row must survive and default to enabled.
@@ -3717,16 +3699,18 @@ func TestSchema_AgentDisabledMigration_FromOldSchema(t *testing.T) {
 		QueryRow("SELECT disabled FROM agents WHERE id = 'legacy'").Scan(&disabled))
 	assert.Equal(t, 0, disabled, "pre-existing agents must default to enabled after migration")
 
-	// acp_initialized is added to an already-populated table by its own ALTER, and
-	// this is the only test that starts from a schema WITHOUT that column — so it
-	// is the only thing proving the migration runs at all. Keeping the column in
-	// the fixture above would make the pragma check pass and skip the ALTER.
-	assert.Contains(t, columns, "acp_initialized", "acp_initialized column should exist after migration")
-	var acpInitialized int
+	// The harness split: the legacy row's vendor became a harness row, the agent
+	// points at it, and the AI-side columns are gone from the agents table.
+	assert.Contains(t, columns, "harness_id", "harness_id column should exist after migration")
+	assert.NotContains(t, columns, "backend", "the legacy backend column is dropped by the harness split")
+	var harnessID string
 	require.NoError(t, store.UnsafeDBForTest().
-		QueryRow("SELECT acp_initialized FROM agents WHERE id = 'legacy'").Scan(&acpInitialized))
-	assert.Equal(t, 0, acpInitialized,
-		"an existing agent must default to NOT initialized, so it gets probed once")
+		QueryRow("SELECT harness_id FROM agents WHERE id = 'legacy'").Scan(&harnessID))
+	assert.Equal(t, "claude", harnessID, "the legacy backend value becomes the harness id")
+	var vendor string
+	require.NoError(t, store.UnsafeDBForTest().
+		QueryRow("SELECT vendor FROM harnesses WHERE id = 'claude'").Scan(&vendor))
+	assert.Equal(t, "claude", vendor, "the split creates one harness per vendor")
 
 	// Idempotent: a second InitDB must not error on the already-present column.
 	assert.NoError(t, InitDB())
@@ -3742,7 +3726,7 @@ func TestReorderQuickCommands_DBNotInitialized(t *testing.T) {
 	cleanup := store.SetDBForTest(closedDB, closedDB)
 	defer cleanup()
 
-	err = ReorderQuickCommands([]int64{1, 2})
+	err = quickaccess.ReorderQuickCommands([]int64{1, 2})
 	assert.Error(t, err, "reorder should fail when DB is closed")
 }
 
@@ -3849,7 +3833,7 @@ func TestMigrateToolCallsFromContent_ExtractsToolCalls(t *testing.T) {
 	msgID, _ := res.LastInsertId()
 
 	// Run migration
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	// Verify chat_tool_calls row was created
 	var count int
@@ -3919,7 +3903,7 @@ func TestMigrateToolCallsFromContent_MultipleToolUseBlocks(t *testing.T) {
 	assert.NoError(t, err)
 	msgID, _ := res.LastInsertId()
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	// Should have 3 tool call records
 	var count int
@@ -3963,8 +3947,8 @@ func TestMigrateToolCallsFromContent_Idempotent(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Run migration twice
-	db.MigrateToolCallsFromContent()
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	// Should still have exactly 1 tool call record (not duplicated)
 	var count int
@@ -3991,7 +3975,7 @@ func TestMigrateToolCallsFromContent_SkipsSlimFormat(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	// Should not create any tool call records (content is already slim)
 	var count int
@@ -4014,7 +3998,7 @@ func TestMigrateToolCallsFromContent_SkipsUserMessages(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	var count int
 	store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4040,7 +4024,7 @@ func TestMigrateToolCallsFromContent_SkipsStreamingMessages(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	var count int
 	store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4062,7 +4046,7 @@ func TestMigrateToolCallsFromContent_NoToolUseBlocks(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	var count int
 	store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4091,7 +4075,7 @@ func TestMigrateToolCallsFromContent_MoreThanOneBatch(t *testing.T) {
 		assert.NoError(t, err)
 	}
 
-	db.MigrateToolCallsFromContent()
+	dbmig.MigrateToolCallsFromContent()
 
 	var count int
 	err = store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4328,7 +4312,7 @@ func TestReorderChatQuickSend_DBNotInitialized(t *testing.T) {
 	cleanup := store.SetDBForTest(closedDB, closedDB)
 	defer cleanup()
 
-	err = ReorderChatQuickSend([]int64{1, 2})
+	err = quickaccess.ReorderChatQuickSend([]int64{1, 2})
 	assert.Error(t, err, "reorder should fail when DB is closed")
 }
 
@@ -4529,7 +4513,7 @@ func TestGetQuickSendCommands(t *testing.T) {
 	_, err = store.UnsafeDBForTest().Exec("INSERT INTO chat_quick_send (label, command, sort_order) VALUES ('提交', '提交', 1)")
 	assert.NoError(t, err)
 
-	commands := GetQuickSendCommands()
+	commands := quickaccess.GetQuickSendCommands()
 	assert.Len(t, commands, 2)
 	assert.Equal(t, "继续", commands[0])
 	assert.Equal(t, "提交", commands[1])
@@ -4539,7 +4523,7 @@ func TestGetQuickSendCommands_Empty(t *testing.T) {
 	teardown := setupTestDBForClusters(t)
 	defer teardown()
 
-	commands := GetQuickSendCommands()
+	commands := quickaccess.GetQuickSendCommands()
 	assert.Nil(t, commands)
 }
 
@@ -4561,7 +4545,7 @@ func TestSchema_ProjectForgesTableExists(t *testing.T) {
 	assert.NoError(t, err)
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "project_forges")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "project_forges")
 	for _, col := range []string{"id", "project_id", "platform", "host", "owner", "repo", "source", "created_at", "updated_at"} {
 		assert.True(t, columns[col], "project_forges should have %s column", col)
 	}
@@ -4610,7 +4594,7 @@ func TestSchema_ForgeItemsCommentsBaselinedMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forge_items")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forge_items")
 	assert.Contains(t, columns, "comments_baselined",
 		"the migration must add comments_baselined to an existing database")
 
@@ -4686,7 +4670,7 @@ func TestSchema_ProjectForgesSchemeMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "project_forges")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "project_forges")
 	assert.Contains(t, columns, "scheme",
 		"the migration must add scheme to an existing database")
 
@@ -4723,7 +4707,7 @@ func TestSchema_ProjectForgesSchemeMigrationIsIdempotent(t *testing.T) {
 	require.NoError(t, os.MkdirAll(model.DataDir, 0o755))
 	for i := range 3 {
 		require.NoError(t, InitDB(), "InitDB must succeed on run %d", i+1)
-		columns := getTableColumns(t, store.UnsafeDBForTest(), "project_forges")
+		columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "project_forges")
 		assert.Contains(t, columns, "scheme")
 		store.Close()
 	}
@@ -4759,7 +4743,7 @@ func TestSchema_FileSharesRootColumnExists(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "file_shares")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "file_shares")
 	assert.Contains(t, columns, "root", "file_shares should have root column")
 }
 
@@ -4799,7 +4783,7 @@ func TestSchema_FileSharesRootMigration_AddsColumnToLegacyTable(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "file_shares")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "file_shares")
 	assert.Contains(t, columns, "root")
 
 	// The pre-existing row survives and reads back an empty root.
@@ -4856,7 +4840,7 @@ func TestSchema_ScriptColumnMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "scheduled_tasks")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "scheduled_tasks")
 	assert.Contains(t, columns, "script", "script column must be restored")
 	assert.Contains(t, columns, "script_timeout", "script_timeout column must be restored")
 
@@ -4879,7 +4863,7 @@ func TestSchema_ScriptColumnMigration(t *testing.T) {
 	).Scan(&colsBefore))
 	require.NoError(t, InitDB())
 	require.NoError(t, InitDB())
-	columns = getTableColumns(t, store.UnsafeDBForTest(), "scheduled_tasks")
+	columns = testfixtures.TableColumns(t, store.UnsafeDBForTest(), "scheduled_tasks")
 	assert.Contains(t, columns, "script")
 	assert.Contains(t, columns, "script_timeout")
 
@@ -4951,7 +4935,7 @@ func TestSchema_ForgeSyncStatePerTypeWatermarkMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "forge_sync_state")
+	columns := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "forge_sync_state")
 	assert.Contains(t, columns, "issue_watermark",
 		"the migration must rename the old watermark column")
 	assert.NotContains(t, columns, "watermark",
@@ -5046,7 +5030,7 @@ func TestSchema_UpgradeHalfConvertedProjectPath(t *testing.T) {
 	require.NoError(t, InitDB(true), "upgrade from a half-converted database must not abort startup")
 	defer store.Close()
 
-	meta := getTableColumns(t, store.UnsafeDBForTest(), "chat_metadata")
+	meta := testfixtures.TableColumns(t, store.UnsafeDBForTest(), "chat_metadata")
 	assert.Contains(t, meta, "project_id", "the id column must survive the conversion")
 	assert.NotContains(t, meta, "project_path", "the legacy path column must be dropped")
 
@@ -5087,7 +5071,7 @@ func TestSchema_ProviderDeploymentColumnMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "providers"), "deployment")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "providers"), "deployment")
 
 	providers, err := ListProviders()
 	require.NoError(t, err)
@@ -5125,7 +5109,10 @@ func TestSchema_ProviderBackendBackfill(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := res.LastInsertId()
 	require.NoError(t, err)
-	_, err = raw.Exec("INSERT INTO agents (id, name, backend, provider_id) VALUES ('a1', 'Cursor', 'cursor', ?)", pid)
+	// The agent's vendor lives on its harness row now.
+	_, err = raw.Exec("INSERT INTO harnesses (id, vendor, name) VALUES ('cursor', 'cursor', 'Cursor')")
+	require.NoError(t, err)
+	_, err = raw.Exec("INSERT INTO agents (id, name, harness_id, provider_id) VALUES ('a1', 'Cursor', 'cursor', ?)", pid)
 	require.NoError(t, err)
 	// A row nobody binds stays unassigned.
 	_, err = raw.Exec("INSERT INTO providers (name, protocol, api_key) VALUES ('Orphan', 'private', 'k')")
@@ -5182,7 +5169,7 @@ func TestSchema_QueuedMessageSortOrderMigration(t *testing.T) {
 	require.NoError(t, InitDB())
 	defer store.Close()
 
-	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "queued_messages"), "sort_order")
+	assert.Contains(t, testfixtures.TableColumns(t, store.UnsafeDBForTest(), "queued_messages"), "sort_order")
 
 	msgs, err := GetQueuedMessages("s1")
 	require.NoError(t, err)

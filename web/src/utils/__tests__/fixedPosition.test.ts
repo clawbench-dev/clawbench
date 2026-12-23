@@ -166,7 +166,7 @@ describe('measureFixedContainingBlock', () => {
  * The probe CLONES the element to inherit its containing block. It must keep the
  * element's own class list: `position: fixed` — the very property that makes the
  * measurement meaningful — comes FROM a class on every floating surface
- * (`.table-block-copy-menu`, `.popup-menu`).
+ * (`.block-copy-menu`, `.popup-menu`).
  *
  * Regression (ISS-286): the clone did `probe.className = ''` to strip the
  * `<Transition>` enter/leave classes (those declare a `transform` transition,
@@ -210,18 +210,18 @@ describe('probe keeps the element’s own classes (ISS-286)', () => {
 
   it('keeps the positioning class that makes the probe fixed', () => {
     const el = makeEl({})
-    el.className = 'table-block-copy-menu'
+    el.className = 'block-copy-menu'
     const classes = classesOfProbe(el)
-    expect(classes, 'the probe must carry the element’s own class').toContain('table-block-copy-menu')
+    expect(classes, 'the probe must carry the element’s own class').toContain('block-copy-menu')
   })
 
   it('strips <Transition> enter/leave classes from the probe', () => {
     // These declare a transform transition; leaving them on makes the probe its
     // own containing block, which is the bug the stripping exists for.
     const el = makeEl({})
-    el.className = 'table-block-copy-menu menu-fade-enter-active'
+    el.className = 'block-copy-menu menu-fade-enter-active'
     const classes = classesOfProbe(el)
-    expect(classes).toContain('table-block-copy-menu')
+    expect(classes).toContain('block-copy-menu')
     expect(classes).not.toContain('menu-fade-enter-active')
   })
 
@@ -241,9 +241,9 @@ describe('probe keeps the element’s own classes (ISS-286)', () => {
     // `enter` / `leave` appear in ordinary names. Over-matching here would
     // silently drop a positioning class and reintroduce ISS-286 by another road.
     const el = makeEl({})
-    el.className = 'table-block-copy-menu is-entered center-leaving'
+    el.className = 'block-copy-menu is-entered center-leaving'
     const classes = classesOfProbe(el)
-    expect(classes).toEqual(['table-block-copy-menu', 'is-entered', 'center-leaving'])
+    expect(classes).toEqual(['block-copy-menu', 'is-entered', 'center-leaving'])
   })
 })
 

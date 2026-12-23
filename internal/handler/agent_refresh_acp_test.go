@@ -9,18 +9,32 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// acpRefreshFixture registers an ACP agent and clears its capability state, so
-// the refresh path can be exercised without spawning a real agent process.
-func acpRefreshFixture(t *testing.T, agent *model.Agent) {
+// acpRefreshFixture registers an ACP agent on its own HARNESS (the refresh
+// endpoint moved there: the model list and the capability snapshot belong to
+// the harness row) and clears its capability state, so the refresh path can be
+// exercised without spawning a real agent process.
+//
+// Returns the harness id the test should post to.
+func acpRefreshFixture(t *testing.T, agent *model.Agent) string {
 	t.Helper()
 	if agent.Transport == "" {
 		agent.Transport = "acp-stdio"
 	}
+	harnessID := "h-" + agent.ID
+	agent.HarnessID = harnessID
+	h := &model.Harness{
+		ID: harnessID, Vendor: agent.Backend, Name: agent.Name,
+		AcpCommand: agent.AcpCommand, Detected: true,
+		Models: agent.Models,
+	}
+	require.NoError(t, model.SaveHarness(store.WriteDB(), h))
+	model.AddHarness(h)
 	model.Agents[agent.ID] = agent
 	model.AgentList = append(model.AgentList, agent)
 	model.RegisterModelSource(model.StaticSource(agent.Backend, "", nil))
@@ -33,7 +47,9 @@ func acpRefreshFixture(t *testing.T, agent *model.Agent) {
 		reg.UpdateModes(agent.ID, nil)
 		reg.UpdateThinkingEfforts(agent.ID, nil)
 		reg.UpdateCommands(agent.ID, nil)
+		model.DeleteHarness(harnessID)
 	})
+	return harnessID
 }
 
 // A refresh on an ACP agent must ask the agent (not the CLI discovery
@@ -51,7 +67,7 @@ func TestAgentRefreshModels_ACPProbesAgentAndReturnsState(t *testing.T) {
 		AcpCommand: "claude --acp",
 		Models:     []model.AgentModel{{ID: "cli-a", Name: "CLI A"}, {ID: "cli-b", Name: "CLI B"}},
 	}
-	acpRefreshFixture(t, agent)
+	harnessID := acpRefreshFixture(t, agent)
 	// The refresh answer carries the capability bits too: otherwise the
 	// capabilities view keeps the snapshot loaded with the page.
 	reg := ai.GetAgentCapabilityRegistry()
@@ -78,9 +94,9 @@ func TestAgentRefreshModels_ACPProbesAgentAndReturnsState(t *testing.T) {
 	})
 	defer restore()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/acp-refresh/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/"+harnessID+"/refresh-models", nil)
 	req = withProjectCookie(req, env.ProjectDir)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	var resp struct {
@@ -140,16 +156,16 @@ func TestAgentRefreshModels_ACPEmptyProbeDoesNotFallBackToCLI(t *testing.T) {
 		AcpCommand: "claude --acp",
 		Models:     []model.AgentModel{{ID: "cli-a", Name: "CLI A"}},
 	}
-	acpRefreshFixture(t, agent)
+	harnessID := acpRefreshFixture(t, agent)
 
 	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
 		return &ai.ACPStateProbeResult{SessionDeleted: true}, nil
 	})
 	defer restore()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/acp-empty/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/"+harnessID+"/refresh-models", nil)
 	req = withProjectCookie(req, env.ProjectDir)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	var resp struct {
@@ -172,16 +188,16 @@ func TestAgentRefreshModels_ACPProbeFailureIsReported(t *testing.T) {
 		AcpCommand: "claude --acp",
 		Models:     []model.AgentModel{{ID: "cli-a", Name: "CLI A"}},
 	}
-	acpRefreshFixture(t, agent)
+	harnessID := acpRefreshFixture(t, agent)
 
 	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
 		return nil, errors.New("agent did not start")
 	})
 	defer restore()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/acp-broken/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/"+harnessID+"/refresh-models", nil)
 	req = withProjectCookie(req, env.ProjectDir)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -206,7 +222,7 @@ func TestAgentRefreshModels_ACPRequiresProject(t *testing.T) {
 		Backend:    "claude",
 		AcpCommand: "claude --acp",
 	}
-	acpRefreshFixture(t, agent)
+	harnessID := acpRefreshFixture(t, agent)
 
 	probed := false
 	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
@@ -215,23 +231,29 @@ func TestAgentRefreshModels_ACPRequiresProject(t *testing.T) {
 	})
 	defer restore()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/acp-noproject/refresh-models", nil)
-	w := callHandler(ServeAgentRefreshModels, req)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/"+harnessID+"/refresh-models", nil)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.False(t, probed, "no project means no cwd, so nothing may be spawned")
 }
 
-// A CLI-transport agent must keep using discovery — the probe would spawn an
-// agent process the user never asked for.
+// A harness with NO ACP command must keep using local discovery — the probe
+// would spawn an agent process the user never asked for. (The switch is the
+// harness's own acp_command now, not an agent's transport field.)
 func TestAgentRefreshModels_CLITransportDoesNotProbe(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
-	// codebuddy has an AcpCommand in some registries but transport "cli" here.
-	cb := model.Agents["codebuddy"]
-	require.NotNil(t, cb)
-	cb.Transport = "cli"
-	t.Cleanup(func() { cb.Transport = "" })
+	// A harness with no spawn command: only local discovery can answer.
+	require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+		ID: "cli-only", Vendor: "codebuddy", Name: "CLI Only", Detected: true,
+		AcpCommand: "",
+	}))
+	model.AddHarness(&model.Harness{
+		ID: "cli-only", Vendor: "codebuddy", Name: "CLI Only", Detected: true,
+		AcpCommand: "",
+	})
+	t.Cleanup(func() { model.DeleteHarness("cli-only") })
 
 	probed := false
 	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
@@ -246,9 +268,9 @@ func TestAgentRefreshModels_CLITransportDoesNotProbe(t *testing.T) {
 	}
 	defer func() { model.DiscoverWithDetail = origDiscover }()
 
-	req := newRequest(t, http.MethodPost, "/api/agents/codebuddy/refresh-models", nil)
+	req := newRequest(t, http.MethodPost, "/api/harnesses/cli-only/refresh-models", nil)
 	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeAgentRefreshModels, req)
+	w := callHandler(ServeHarnessSubRoutes, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.False(t, probed)

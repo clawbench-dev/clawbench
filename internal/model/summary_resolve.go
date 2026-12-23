@@ -14,7 +14,9 @@ func ResolveHelperModelConfig(task SummaryTask) HelperModelConfig {
 	if own := taskBinding(task); own.ProviderID != nil {
 		return HelperModelConfig{ProviderID: own.ProviderID, Model: own.Model}
 	}
-	return ConfigInstance.HelperModel
+	general := ConfigInstance.HelperModel
+	general.Tasks = nil
+	return general
 }
 
 // taskBinding returns this task's own entry, or the zero value when it has none.

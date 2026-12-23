@@ -11,6 +11,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -115,7 +116,7 @@ func TestServeSessionRewind_SuccessTruncatesAndResetsSession(t *testing.T) {
 
 	// Simulate a stale AI-side mapping that must be cleared.
 	require.NoError(t, service.UpdateExternalSessionID(sessionID, "ext-stale-session"))
-	assert.Equal(t, "ext-stale-session", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "ext-stale-session", store.GetExternalSessionID(sessionID))
 
 	// Inject a fake ACP connection into the pool. NewACPConnForTest is used
 	// (rather than a bare &ai.ACPConn{}) because GetCachedStateByClawbenchSID
@@ -158,7 +159,7 @@ func TestServeSessionRewind_SuccessTruncatesAndResetsSession(t *testing.T) {
 	assert.Equal(t, "A1", msgs[1].Content)
 
 	// External session mapping cleared.
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 
 	// The rewind destroys the ACP connection, which is the ONLY place plan
 	// progress lives (it is never persisted to the DB — no plan table, and
@@ -247,7 +248,7 @@ func TestServeSessionRewind_NothingToRewind(t *testing.T) {
 	w := callHandler(ServeSessionRewind, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
-	assert.Equal(t, "ext-keep", service.GetExternalSessionID(sessionID),
+	assert.Equal(t, "ext-keep", store.GetExternalSessionID(sessionID),
 		"a no-op rewind must not clear the AI-side mapping")
 }
 

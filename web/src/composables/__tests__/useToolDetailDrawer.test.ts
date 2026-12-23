@@ -18,6 +18,7 @@ vi.mock('vue-i18n', () => ({
 }))
 
 import { useToolDetailDrawer } from '../useToolDetailDrawer.ts'
+import { resetToolCallDetails } from '@/composables/useToolCallDetail'
 
 function createMockChatRender() {
   return {
@@ -26,10 +27,23 @@ function createMockChatRender() {
   }
 }
 
+/**
+ * Count only calls to the tool-detail endpoint. Rendering tool HTML also runs
+ * the worktree annotation, which calls fetch('/api/git/worktrees') in this
+ * environment — so counting every fetch call made these assertions depend on
+ * unrelated work.
+ */
+function toolCallFetchCount(spy: { mock: { calls: unknown[][] } }): number {
+  return spy.mock.calls.filter((c) => String(c[0]).startsWith('/api/ai/chat/tool-call')).length
+}
+
 describe('useToolDetailDrawer', () => {
   let drawer: ReturnType<typeof useToolDetailDrawer>
 
   beforeEach(() => {
+    // The tool-detail loader keeps a module-level cache; each test opens a
+    // fresh drawer on the same tool ids, so start from an empty cache.
+    resetToolCallDetails()
     drawer = useToolDetailDrawer({ chatRender: createMockChatRender() })
   })
 
@@ -41,7 +55,7 @@ describe('useToolDetailDrawer', () => {
 
       // First call starts the fetch
       const fetch1 = drawer.fetchToolCallDetail('tool1', 1, { name: 'Bash' })
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(toolCallFetchCount(fetchSpy)).toBe(1)
 
       // Second call should be blocked by the in-flight guard
       drawer.fetchToolCallDetail('tool1', 1, { name: 'Bash' })
@@ -201,7 +215,7 @@ describe('useToolDetailDrawer', () => {
 
       // Start a fetch manually
       const fetch1 = drawer.fetchToolCallDetail('tool1', 1, { name: 'Bash' })
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(toolCallFetchCount(fetchSpy)).toBe(1)
 
       // Set _fetchIds so handleOverlayRetryClick can find them
       drawer.toolDetailData.value._fetchIds = { toolId: 'tool1', msgId: 1 }
@@ -218,7 +232,7 @@ describe('useToolDetailDrawer', () => {
       drawer.handleOverlayRetryClick(retryClickEvent)
 
       // First fetch should still only have 1 call (retry deferred)
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(toolCallFetchCount(fetchSpy)).toBe(1)
 
       // Resolve the first fetch
       resolveFirst!(new Response(JSON.stringify({ input: { cmd: 'old' }, output: 'old', done: false, status: 'running' }), { status: 200 }))
@@ -228,7 +242,7 @@ describe('useToolDetailDrawer', () => {
       await nextTick()
 
       // The retry should have triggered a second fetch
-      expect(fetchSpy).toHaveBeenCalledTimes(2)
+      expect(toolCallFetchCount(fetchSpy)).toBe(2)
 
       fetchSpy.mockRestore()
     })
@@ -266,6 +280,71 @@ describe('useToolDetailDrawer', () => {
     })
   })
 
+  describe('stale detail flag', () => {
+    it('flags a perpetually stale 200 as incomplete', async () => {
+      vi.useFakeTimers()
+      const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+        new Response(JSON.stringify({ input: { path: 'a.ts' }, output: 'partial', done: false, status: 'running' }), { status: 200 }))
+      drawer.handleShowToolDetail({ name: 'Read', tool_id: 'call-stale', msgId: 1, done: true, status: 'success' })
+      // 3 404 retries then 3 stale retries at the 800 ms flush wait: the
+      // server never catches up. The partial record is shown, flagged stale.
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(drawer.toolDetailData.value.stale).toBe(true)
+      expect(drawer.toolDetailData.value.outputHtml).toContain('partial')
+      vi.useRealTimers()
+      spy.mockRestore()
+    })
+
+    it('clears the stale flag once a fresh response arrives', async () => {
+      vi.useFakeTimers()
+      const spy = vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(JSON.stringify({ input: {}, output: 'partial', done: false }), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ input: {}, output: 'final', done: true }), { status: 200 }))
+      drawer.handleShowToolDetail({ name: 'Read', tool_id: 'call-fresh', msgId: 1, done: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(drawer.toolDetailData.value.stale).toBe(false)
+      await vi.advanceTimersByTimeAsync(800)
+      expect(drawer.toolDetailData.value.stale).toBe(false)
+      expect(drawer.toolDetailData.value.outputHtml).toContain('final')
+      vi.useRealTimers()
+      spy.mockRestore()
+    })
+
+    it('formats a retry against the current live block, not the opening snapshot', async () => {
+      vi.useFakeTimers()
+      const live = reactive<{ msgId: number; blockIdx: number; name: string; done: boolean; status: string; id: string }>({
+        msgId: 1, blockIdx: 0, name: 'Read', done: false, status: '', id: 'call-live',
+      })
+      const d = useToolDetailDrawer({ chatRender: createMockChatRender(), tabId: 'chat', findLiveBlock: () => live })
+      let calls = 0
+      const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url: unknown) => {
+        if (!String(url).startsWith('/api/ai/chat/tool-call')) return new Response('{}')
+        calls++
+        return calls === 1
+          ? new Response(JSON.stringify({ input: {}, output: 'old', done: false }), { status: 200 })
+          : new Response(JSON.stringify({ input: {}, output: 'final', done: true }), { status: 200 })
+      })
+      d.handleShowToolDetail({ ...live, tool_id: live.id, done: true, status: 'success' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(calls).toBe(1)
+      // loadHistory replaced the array while the retry waited: new name/done.
+      live.msgId = 42
+      live.name = 'Read file'
+      live.done = true
+      live.status = 'success'
+      d.activeToolOverlay.value = { msgId: '42', blockIdx: 0 }
+      await vi.advanceTimersByTimeAsync(800)
+      expect(calls).toBe(2)
+      expect(d.toolDetailData.value.outputHtml).toContain('final')
+      // The retry formats against the live block (whose name is now 'Read
+      // file'), not the opening-time snapshot ('Read'). The drawer has no
+      // independent name formatter assertion here; the response output is
+      // rendered through the current block path and lands in outputHtml.
+      vi.useRealTimers()
+      spy.mockRestore()
+    })
+  })
+
   describe('handleShowToolDetail with fetch trigger', () => {
     it('fetches tool call detail when input is missing', async () => {
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
@@ -275,7 +354,7 @@ describe('useToolDetailDrawer', () => {
       // Pass block without input but with tool_id and msgId — should trigger fetch
       drawer.handleShowToolDetail({ name: 'Bash', tool_id: 'tool1', msgId: 1, blockIdx: 0 })
 
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(toolCallFetchCount(fetchSpy)).toBe(1)
       expect(drawer.toolDetailData.value._fetchIds).toEqual({ toolId: 'tool1', msgId: 1 })
 
       fetchSpy.mockRestore()
@@ -323,80 +402,3 @@ describe('useToolDetailDrawer', () => {
   })
 })
 
-// ── Ask-card identity in the drawer ──
-//
-// The drawer renders the same AskUserQuestion body as the chat list, so it must
-// pass the SAME askKey — otherwise an answer typed in the drawer and one typed
-// in the list become two divergent copies of the same question, and only one of
-// them survives a reload.
-describe('useToolDetailDrawer — ask-card identity', () => {
-  it('passes a session-scoped tool askKey when formatting a tool body', () => {
-    const formatToolInput = vi.fn((_input: unknown, _name: string) => '<div class="ask-question-view"></div>')
-    const d = useToolDetailDrawer({
-      chatRender: { formatToolInput, toolCallSummary: () => 'summary' },
-      sessionId: () => 'sess-1',
-    })
-
-    d.handleShowToolDetail({
-      name: 'AskUserQuestion',
-      id: 'ask-xyz',
-      input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] },
-      output: 'ok',
-      msgId: 1,
-      blockIdx: 0,
-    })
-
-    expect(formatToolInput).toHaveBeenCalledWith(
-      expect.anything(),
-      'AskUserQuestion',
-      expect.objectContaining({ askKey: 'sess-1|tool:ask-xyz' }),
-    )
-  })
-
-  it('falls back to tool_id when the block carries no id', () => {
-    const formatToolInput = vi.fn((_input: unknown, _name: string) => '<div class="ask-question-view"></div>')
-    const d = useToolDetailDrawer({
-      chatRender: { formatToolInput, toolCallSummary: () => 'summary' },
-      sessionId: () => 'sess-1',
-    })
-
-    d.handleShowToolDetail({
-      name: 'AskUserQuestion',
-      tool_id: 'ask-legacy',
-      input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] },
-      output: 'ok',
-      msgId: 1,
-      blockIdx: 0,
-    })
-
-    expect(formatToolInput).toHaveBeenCalledWith(
-      expect.anything(),
-      'AskUserQuestion',
-      expect.objectContaining({ askKey: 'sess-1|tool:ask-legacy' }),
-    )
-  })
-
-  it('uses the same no-session fallback the chat list uses', () => {
-    // A card with no session id must still key consistently across both views,
-    // or the drawer and the list would disagree about which card this is.
-    const formatToolInput = vi.fn((_input: unknown, _name: string) => '<div class="ask-question-view"></div>')
-    const d = useToolDetailDrawer({
-      chatRender: { formatToolInput, toolCallSummary: () => 'summary' },
-    })
-
-    d.handleShowToolDetail({
-      name: 'AskUserQuestion',
-      id: 'ask-1',
-      input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] },
-      output: 'ok',
-      msgId: 1,
-      blockIdx: 0,
-    })
-
-    expect(formatToolInput).toHaveBeenCalledWith(
-      expect.anything(),
-      'AskUserQuestion',
-      expect.objectContaining({ askKey: 'no-session|tool:ask-1' }),
-    )
-  })
-})

@@ -1,0 +1,845 @@
+package workflow
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+)
+
+// store.go 管三张表：workflows / workflow_runs / workflow_run_nodes。
+//
+// 写一律走 store.WriteExec（全进程一把写锁），读走 store.ReadDB（WAL 下不
+// 阻塞写）。运行态只有一份，就在这三张表里，内存里不另存副本（规格第 6 节）。
+
+// sqlScanner 覆盖 *sql.Row 与 *sql.Rows 共有的 Scan。
+type sqlScanner interface {
+	Scan(dest ...any) error
+}
+
+// Workflow 是 workflows 的一行。Graph 已解析（含默认值补齐）。
+type Workflow struct {
+	ID          string
+	ProjectID   int64
+	Name        string
+	Description string
+	Graph       Graph
+	// SourceApp / SourceKey 非空表示这条流程来自托管应用（source_key 是清单里的
+	// 工作流 id）。应用自带的流程是全局的（project_id=0）、只读，卸载时收回。
+	SourceApp string
+	SourceKey string
+	CreatedAt string
+	UpdatedAt string
+}
+
+// Run 是 workflow_runs 的一行。
+type Run struct {
+	ID           string
+	WorkflowID   string
+	WorkflowName string
+	ProjectID    int64
+	Snapshot     Graph
+	State        RunState
+	Input        string
+	Status       RunStatus
+	WaitReason   string
+	Trigger      string
+	TriggerRef   string
+	SessionID    string
+	TotalNodes   int
+	DoneNodes    int
+	SkippedNodes int
+	CurrentNode  string
+	Round        int
+	Error        string
+	StartedAt    string
+	FinishedAt   string
+	UpdatedAt    string
+
+	// ProjectPath 是运行所属项目的路径（内存字段，不落库——由 project_id 反查）。
+	ProjectPath string
+	// Manual 是待拼进下一轮提示词的人工补充（打回意见 / 回答），不落库；P3
+	// 接持久化时挪进 state_json。
+	Manual map[string]string
+}
+
+// RunNode 是 workflow_run_nodes 的一行。
+type RunNode struct {
+	ID     string `json:"id"`
+	RunID  string `json:"runId"`
+	NodeID string `json:"nodeId"`
+	// NodeName / SessionID 是前端建「节点会话 id → 发言人」映射的键，必须有。
+	NodeName    string     `json:"nodeName"`
+	NodeType    string     `json:"nodeType"`
+	AgentID     string     `json:"agentId"`
+	Model       string     `json:"model"`
+	Iteration   int        `json:"iteration"`
+	Attempt     int        `json:"attempt"`
+	ExecSeq     int        `json:"execSeq"`
+	Status      NodeStatus `json:"status"`
+	SessionID   string     `json:"sessionId"`
+	MessageID   int64      `json:"messageId"`
+	InputPrompt string     `json:"inputPrompt"`
+	Output      string     `json:"output"`
+	Error       string     `json:"error"`
+	StartedAt   string     `json:"startedAt"`
+	FinishedAt  string     `json:"finishedAt"`
+}
+
+// State 是 state_json 的引擎账本（规格 7.2：边计数、返工计数、已计数节点、
+// 边判定留痕）。
+type RunState struct {
+	// EdgeCounts 是每条边被走了几次（回边上限用它）。
+	EdgeCounts map[string]int `json:"edgeCounts,omitempty"`
+	// Reworks 是每个打回目标的返工次数。
+	Reworks map[string]int `json:"reworks,omitempty"`
+	// Counted 是已计入进度分子的节点（只增不减，规格 10.1）。
+	Counted map[string]bool `json:"counted,omitempty"`
+	// Verdicts 是每条边最近一次的判定（走了/没走），就绪判定读它。
+	Verdicts map[string]bool `json:"verdicts,omitempty"`
+	// Rounds 是每个节点当前轮次（回边重新激活 +1）。
+	Rounds map[string]int `json:"rounds,omitempty"`
+	// NodeStatuses 是每个节点当前状态（与最新记录一致；引擎用它算就绪）。
+	NodeStatuses map[string]NodeStatus `json:"nodeStatuses,omitempty"`
+	// WaitStartedAt 是进入当前 waiting_* 的时刻（空 = 不在等待）。
+	WaitStartedAt string `json:"waitStartedAt,omitempty"`
+	// ActiveSec 是已累计的非等待执行秒数（运行总时长上限用，规格 9.7）。
+	ActiveSec int `json:"activeSec,omitempty"`
+	// ActiveStartedAt 是当前这段 active 计时的起点（结算后刷新）。
+	ActiveStartedAt string `json:"activeStartedAt,omitempty"`
+	// InputEmitted 表示运行输入那条用户消息已经写过（放行 / 打回后重进调度
+	// 不能再写一遍）。
+	InputEmitted bool `json:"inputEmitted,omitempty"`
+	// AskCounts 是每个节点已经问过几次（规格 9.5：一个节点最多问一次，
+	// 回答后必须完成，不允许连续追问）。
+	AskCounts map[string]int `json:"askCounts,omitempty"`
+}
+
+func (s *RunState) ensure() {
+	if s.EdgeCounts == nil {
+		s.EdgeCounts = map[string]int{}
+	}
+	if s.Reworks == nil {
+		s.Reworks = map[string]int{}
+	}
+	if s.Counted == nil {
+		s.Counted = map[string]bool{}
+	}
+	if s.Verdicts == nil {
+		s.Verdicts = map[string]bool{}
+	}
+	if s.Rounds == nil {
+		s.Rounds = map[string]int{}
+	}
+	if s.NodeStatuses == nil {
+		s.NodeStatuses = map[string]NodeStatus{}
+	}
+	if s.AskCounts == nil {
+		s.AskCounts = map[string]int{}
+	}
+}
+
+// now 返回统一的入库时间格式（UTC RFC3339）。
+func now() string { return time.Now().UTC().Format(time.RFC3339) }
+
+// newID 生成带前缀的行 id。
+func newID(prefix string) string {
+	return prefix + "_" + randomHex(12)
+}
+
+// ---------------------------------------------------------------------------
+// workflows
+// ---------------------------------------------------------------------------
+
+const workflowCols = `id, project_id, name, description, graph_json, source_app, source_key, created_at, updated_at`
+
+// insertWorkflow 新建一行流程。
+func insertWorkflow(w *Workflow) error {
+	ts := now()
+	w.CreatedAt, w.UpdatedAt = ts, ts
+	gj, err := marshalGraph(w.Graph)
+	if err != nil {
+		return err
+	}
+	_, err = writeExec(
+		`INSERT INTO workflows (`+workflowCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.ProjectID, w.Name, w.Description, gj, w.SourceApp, w.SourceKey, ts, ts,
+	)
+	return err
+}
+
+// updateWorkflow 整体保存一张图（单行更新）。
+func updateWorkflow(id string, name, description string, g Graph) error {
+	gj, err := marshalGraph(g)
+	if err != nil {
+		return err
+	}
+	res, err := writeExec(
+		`UPDATE workflows SET name = ?, description = ?, graph_json = ?, updated_at = ? WHERE id = ?`,
+		name, description, gj, now(), id,
+	)
+	if err != nil {
+		return err
+	}
+	return requireOneRow(res)
+}
+
+// getWorkflow 读一行流程。不存在返回 (nil, nil)。
+func getWorkflow(id string) (*Workflow, error) {
+	row := readDB().QueryRow(`SELECT `+workflowCols+` FROM workflows WHERE id = ?`, id)
+	return scanWorkflow(row)
+}
+
+// listWorkflows 按项目列流程，最近更新的在前。
+//
+// 应用自带的工作流（source_app 非空）是全局的：每个项目都列出来。
+func listWorkflows(projectID int64) ([]*Workflow, error) {
+	rows, err := readDB().Query(
+		`SELECT `+workflowCols+` FROM workflows WHERE project_id = ? OR source_app <> '' ORDER BY updated_at DESC, id`,
+		projectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []*Workflow
+	for rows.Next() {
+		w, err := scanWorkflow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// deleteWorkflow 删一行流程。运行记录不删（规格 12.2：「已运行的记录会保留」）。
+func deleteWorkflow(id string) error {
+	res, err := writeExec(`DELETE FROM workflows WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	return requireOneRow(res)
+}
+
+func scanWorkflow(s sqlScanner) (*Workflow, error) {
+	var w Workflow
+	var gj string
+	err := s.Scan(&w.ID, &w.ProjectID, &w.Name, &w.Description, &gj, &w.SourceApp, &w.SourceKey, &w.CreatedAt, &w.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	g, perr := parseGraph([]byte(gj))
+	if perr != nil {
+		return nil, fmt.Errorf("workflow %s: %w", w.ID, perr)
+	}
+	w.Graph = g
+	return &w, nil
+}
+
+// ---------------------------------------------------------------------------
+// workflow_runs
+// ---------------------------------------------------------------------------
+
+const runCols = `id, workflow_id, workflow_name, project_id, snapshot_json, state_json, input, status,
+	wait_reason, trigger, trigger_ref, session_id, total_nodes, done_nodes, skipped_nodes,
+	current_node, round, error, started_at, finished_at, updated_at`
+
+// insertRun 写一行运行。
+func insertRun(r *Run) error {
+	sj, err := marshalGraph(r.Snapshot)
+	if err != nil {
+		return err
+	}
+	stmt, err := marshalState(&r.State)
+	if err != nil {
+		return err
+	}
+	ts := now()
+	if r.StartedAt == "" {
+		r.StartedAt = ts
+	}
+	r.UpdatedAt = ts
+	_, err = writeExec(
+		`INSERT INTO workflow_runs (`+runCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, r.WorkflowID, r.WorkflowName, r.ProjectID, sj, stmt, r.Input, string(r.Status),
+		r.WaitReason, r.Trigger, r.TriggerRef, r.SessionID, r.TotalNodes, r.DoneNodes, r.SkippedNodes,
+		r.CurrentNode, r.Round, r.Error, r.StartedAt, r.FinishedAt, r.UpdatedAt,
+	)
+	return err
+}
+
+// getRun 读一行运行。不存在返回 (nil, nil)。
+func getRun(id string) (*Run, error) {
+	row := readDB().QueryRow(`SELECT `+runCols+` FROM workflow_runs WHERE id = ?`, id)
+	return scanRun(row)
+}
+
+// runBrief 是「最近一次运行」的摘要（列表卡片用）：状态、进度、开始时间。
+type runBrief struct {
+	Status     string `json:"status"`
+	DoneNodes  int    `json:"doneNodes"`
+	TotalNodes int    `json:"totalNodes"`
+	StartedAt  string `json:"startedAt"`
+}
+
+// latestRuns 取每个流程最近一次运行，按 workflow_id 索引。
+//
+// SQLite 的裸列语义：查询里只有一个 max() 聚合时，其余裸列取自那一行，
+// 所以一条语句就能拿到「每组最新一行」。
+func latestRuns(projectID int64) (map[string]runBrief, error) {
+	rows, err := readDB().Query(
+		`SELECT workflow_id, status, done_nodes, total_nodes, started_at, MAX(started_at)
+		 FROM workflow_runs WHERE project_id = ? GROUP BY workflow_id`,
+		projectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]runBrief{}
+	for rows.Next() {
+		var wfID string
+		var b runBrief
+		var started, latest string
+		if err := rows.Scan(&wfID, &b.Status, &b.DoneNodes, &b.TotalNodes, &started, &latest); err != nil {
+			return nil, err
+		}
+		b.StartedAt = started
+		out[wfID] = b
+	}
+	return out, rows.Err()
+}
+
+// runFilter 是运行列表的过滤条件。
+type runFilter struct {
+	ProjectID  *int64
+	WorkflowID string
+	SessionID  string
+	Statuses   []RunStatus
+	Limit      int
+}
+
+// listRuns 列运行，最近开始的在前。
+func listRuns(f runFilter) ([]*Run, error) {
+	q := `SELECT ` + runCols + ` FROM workflow_runs WHERE 1=1`
+	var args []any
+	if f.ProjectID != nil {
+		q += ` AND project_id = ?`
+		args = append(args, *f.ProjectID)
+	}
+	if f.WorkflowID != "" {
+		q += ` AND workflow_id = ?`
+		args = append(args, f.WorkflowID)
+	}
+	if f.SessionID != "" {
+		q += ` AND session_id = ?`
+		args = append(args, f.SessionID)
+	}
+	if len(f.Statuses) > 0 {
+		q += ` AND status IN (` + placeholders(len(f.Statuses)) + `)`
+		for _, s := range f.Statuses {
+			args = append(args, string(s))
+		}
+	}
+	q += ` ORDER BY started_at DESC, id`
+	if f.Limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, f.Limit)
+	}
+	rows, err := readDB().Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []*Run
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// runUpdate 是一次运行行的增量更新（只写非零字段）。
+type runUpdate struct {
+	Status       *RunStatus
+	Input        *string
+	WaitReason   *string
+	CurrentNode  *string
+	Round        *int
+	Error        *string
+	FinishedAt   *string
+	TotalNodes   *int
+	DoneNodes    *int
+	SkippedNodes *int
+	State        *RunState
+}
+
+// updateRun 按 runUpdate 更新一行；只有状态允许的调用方才会走到这里。
+func updateRun(id string, u runUpdate) error {
+	sets := []string{"updated_at = ?"}
+	args := []any{now()}
+	if u.Status != nil {
+		sets = append(sets, "status = ?")
+		args = append(args, string(*u.Status))
+	}
+	if u.Input != nil {
+		sets = append(sets, "input = ?")
+		args = append(args, *u.Input)
+	}
+	if u.WaitReason != nil {
+		sets = append(sets, "wait_reason = ?")
+		args = append(args, *u.WaitReason)
+	}
+	if u.CurrentNode != nil {
+		sets = append(sets, "current_node = ?")
+		args = append(args, *u.CurrentNode)
+	}
+	if u.Round != nil {
+		sets = append(sets, "round = ?")
+		args = append(args, *u.Round)
+	}
+	if u.Error != nil {
+		sets = append(sets, "error = ?")
+		args = append(args, *u.Error)
+	}
+	if u.FinishedAt != nil {
+		sets = append(sets, "finished_at = ?")
+		args = append(args, *u.FinishedAt)
+	}
+	if u.TotalNodes != nil {
+		sets = append(sets, "total_nodes = ?")
+		args = append(args, *u.TotalNodes)
+	}
+	if u.DoneNodes != nil {
+		sets = append(sets, "done_nodes = ?")
+		args = append(args, *u.DoneNodes)
+	}
+	if u.SkippedNodes != nil {
+		sets = append(sets, "skipped_nodes = ?")
+		args = append(args, *u.SkippedNodes)
+	}
+	if u.State != nil {
+		sj, err := marshalState(u.State)
+		if err != nil {
+			return err
+		}
+		sets = append(sets, "state_json = ?")
+		args = append(args, sj)
+	}
+	args = append(args, id)
+	_, err := writeExec(`UPDATE workflow_runs SET `+joinComma(sets)+` WHERE id = ?`, args...)
+	return err
+}
+
+// setRunStatusIf 是带前置状态的条件更新（状态机守卫）。
+// 返回是否真的更新了一行——false 表示前端拿到的状态已经变了（409）。
+func setRunStatusIf(runID string, from []RunStatus, to RunStatus, extra runUpdate) (bool, error) {
+	// status 单独写在这里（不经过 runUpdate.Status）：目标状态是必填参数，
+	// 而 runUpdate 里那个指针只有 updateRun 用。
+	sets := []string{"status = ?", "updated_at = ?"}
+	args := []any{string(to), now()}
+	apply := func(col string, v any) { sets = append(sets, col+" = ?"); args = append(args, v) }
+	if extra.WaitReason != nil {
+		apply("wait_reason", *extra.WaitReason)
+	}
+	if extra.CurrentNode != nil {
+		apply("current_node", *extra.CurrentNode)
+	}
+	if extra.Round != nil {
+		apply("round", *extra.Round)
+	}
+	if extra.Error != nil {
+		apply("error", *extra.Error)
+	}
+	if extra.FinishedAt != nil {
+		apply("finished_at", *extra.FinishedAt)
+	}
+	if extra.DoneNodes != nil {
+		apply("done_nodes", *extra.DoneNodes)
+	}
+	if extra.SkippedNodes != nil {
+		apply("skipped_nodes", *extra.SkippedNodes)
+	}
+	if extra.State != nil {
+		sj, err := marshalState(extra.State)
+		if err != nil {
+			return false, err
+		}
+		apply("state_json", sj)
+	}
+	q := `UPDATE workflow_runs SET ` + joinComma(sets) + ` WHERE id = ? AND status IN (` + placeholders(len(from)) + `)`
+	args = append(args, runID)
+	for _, f := range from {
+		args = append(args, string(f))
+	}
+	res, err := writeExec(q, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// activeRunsForTask 返回某定时任务下未结束的运行（规格 7.4：再触发被跳过）。
+func activeRunsForTask(triggerRef string) (int, error) {
+	var n int
+	err := readDB().QueryRow(
+		`SELECT COUNT(*) FROM workflow_runs WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
+		triggerRef,
+	).Scan(&n)
+	return n, err
+}
+
+// markRunningRunsInterrupted 在启动时把 running 的运行标 interrupted（规格 9.6）。
+func markRunningRunsInterrupted() (int64, error) {
+	res, err := writeExec(
+		`UPDATE workflow_runs SET status = 'interrupted', updated_at = ? WHERE status = 'running'`,
+		now(),
+	)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if n > 0 {
+		// 正在跑的节点记录也标 interrupted。
+		if _, err := writeExec(
+			`UPDATE workflow_run_nodes SET status = 'interrupted', finished_at = ? WHERE status IN ('running','waiting_input','waiting_approval')`,
+			now(),
+		); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+func scanRun(s sqlScanner) (*Run, error) {
+	var r Run
+	var snap, stmt string
+	err := s.Scan(&r.ID, &r.WorkflowID, &r.WorkflowName, &r.ProjectID, &snap, &stmt, &r.Input, &r.Status,
+		&r.WaitReason, &r.Trigger, &r.TriggerRef, &r.SessionID, &r.TotalNodes, &r.DoneNodes, &r.SkippedNodes,
+		&r.CurrentNode, &r.Round, &r.Error, &r.StartedAt, &r.FinishedAt, &r.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	g, perr := parseGraph([]byte(snap))
+	if perr != nil {
+		return nil, fmt.Errorf("run %s snapshot: %w", r.ID, perr)
+	}
+	r.Snapshot = g
+	st, serr := unmarshalState(stmt)
+	if serr != nil {
+		return nil, fmt.Errorf("run %s state: %w", r.ID, serr)
+	}
+	r.State = st
+	return &r, nil
+}
+
+// ---------------------------------------------------------------------------
+// workflow_run_nodes
+// ---------------------------------------------------------------------------
+
+const runNodeCols = `id, run_id, node_id, node_name, node_type, agent_id, model, iteration, attempt,
+	exec_seq, status, session_id, message_id, input_prompt, output, error, started_at, finished_at`
+
+// insertRunNode 写一条节点记录。
+func insertRunNode(n *RunNode) error {
+	if n.ID == "" {
+		n.ID = newID("wfn")
+	}
+	_, err := writeExec(
+		`INSERT INTO workflow_run_nodes (`+runNodeCols+`) VALUES (`+placeholders(18)+`)`,
+		n.ID, n.RunID, n.NodeID, n.NodeName, n.NodeType, n.AgentID, n.Model, n.Iteration, n.Attempt,
+		n.ExecSeq, string(n.Status), n.SessionID, n.MessageID, n.InputPrompt, n.Output, n.Error,
+		n.StartedAt, n.FinishedAt,
+	)
+	return err
+}
+
+// latestRunNode 读某节点某轮的最新一条记录。
+func latestRunNode(runID, nodeID string, iteration int) (*RunNode, error) {
+	row := readDB().QueryRow(
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes WHERE run_id = ? AND node_id = ? AND iteration = ? ORDER BY exec_seq DESC LIMIT 1`,
+		runID, nodeID, iteration,
+	)
+	return scanRunNode(row)
+}
+
+// latestNodeOutput 取某节点最新一条**非 stale** 且成功的产出（{{step:id}} 用，规格 8.6）。
+func latestNodeOutput(runID, nodeID string) (string, bool) {
+	var out string
+	err := readDB().QueryRow(
+		`SELECT output FROM workflow_run_nodes
+		  WHERE run_id = ? AND node_id = ? AND status = 'succeeded' AND output != ''
+		  ORDER BY iteration DESC, exec_seq DESC LIMIT 1`,
+		runID, nodeID,
+	).Scan(&out)
+	if err != nil {
+		return "", false
+	}
+	return out, true
+}
+
+// listRunNodes 列某次运行的全部节点记录（详情页/结构视图）。
+func listRunNodes(runID string) ([]*RunNode, error) {
+	rows, err := readDB().Query(
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes WHERE run_id = ? ORDER BY iteration, started_at, exec_seq, node_id`,
+		runID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []*RunNode
+	for rows.Next() {
+		n, err := scanRunNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// writeBackNode 是执行结束时的一次条件更新（规格 9.3）。
+//
+// 只有 exec_seq 与当前记录一致、且状态仍是「执行中/等提问/等确认」时才写。
+// 受影响行数为 0 表示这次执行已经被替换（超时、重试、人工继续），调用方必须
+// 丢弃结果，更不能广播。
+func writeBackNode(nodeRowID string, execSeq int, status NodeStatus, output, errMsg string, messageID int64) (bool, error) {
+	res, err := writeExec(
+		`UPDATE workflow_run_nodes
+		    SET status = ?, output = ?, error = ?, message_id = ?, finished_at = ?
+		  WHERE id = ? AND exec_seq = ? AND status IN ('running','waiting_input','waiting_approval')`,
+		string(status), output, errMsg, messageID, now(), nodeRowID, execSeq,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// updateRunNodePrompt 在节点开始前写入替换后的提示词（追溯用）。
+func updateRunNodePrompt(nodeRowID string, execSeq int, prompt string) error {
+	_, err := writeExec(
+		`UPDATE workflow_run_nodes SET input_prompt = ? WHERE id = ? AND exec_seq = ?`,
+		prompt, nodeRowID, execSeq,
+	)
+	return err
+}
+
+// setRunNodeSession 记录节点会话 id 与运行会话里那条消息 id。
+func setRunNodeSession(nodeRowID string, execSeq int, sessionID string, messageID int64) error {
+	_, err := writeExec(
+		`UPDATE workflow_run_nodes SET session_id = ?, message_id = ? WHERE id = ? AND exec_seq = ?`,
+		sessionID, messageID, nodeRowID, execSeq,
+	)
+	return err
+}
+
+// markNodesStale 把某些节点的当前轮记录标 stale（打回时用，规格 8.5）。
+func markNodesStale(runID string, nodeIDs []string, iteration int) error {
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	q := `UPDATE workflow_run_nodes SET status = 'stale' WHERE run_id = ? AND node_id IN (` + placeholders(len(nodeIDs)) + `) AND iteration = ? AND status != 'stale'`
+	args := []any{runID}
+	for _, id := range nodeIDs {
+		args = append(args, id)
+	}
+	args = append(args, iteration)
+	_, err := writeExec(q, args...)
+	return err
+}
+
+// resetNodesPending 把某些节点回 pending（打回/继续时用）。
+func resetNodesPending(runID string, nodeIDs []string, iteration int) error {
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	q := `UPDATE workflow_run_nodes SET status = 'pending' WHERE run_id = ? AND node_id IN (` + placeholders(len(nodeIDs)) + `) AND iteration = ? AND status NOT IN ('stale','succeeded')`
+	args := []any{runID}
+	for _, id := range nodeIDs {
+		args = append(args, id)
+	}
+	args = append(args, iteration)
+	_, err := writeExec(q, args...)
+	return err
+}
+
+// latestNodeWithSession 取某节点最新一条带会话 id 的记录（追问/继续对话用）。
+func latestNodeWithSession(runID, nodeID string) (*RunNode, error) {
+	row := readDB().QueryRow(
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes
+		  WHERE run_id = ? AND node_id = ? AND session_id != ''
+		  ORDER BY iteration DESC, exec_seq DESC LIMIT 1`,
+		runID, nodeID,
+	)
+	return scanRunNode(row)
+}
+
+// nodeRowWithSession 取某节点指定轮次（iteration=nil 取最新）带会话的记录。
+func nodeRowWithSession(runID, nodeID string, iteration *int) (*RunNode, error) {
+	if iteration == nil {
+		return latestNodeWithSession(runID, nodeID)
+	}
+	row := readDB().QueryRow(
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes
+		  WHERE run_id = ? AND node_id = ? AND iteration = ? AND session_id != ''
+		  ORDER BY exec_seq DESC LIMIT 1`,
+		runID, nodeID, *iteration,
+	)
+	return scanRunNode(row)
+}
+
+// allNodeSessions 返回某次运行用过的全部节点会话（去重；暂停/取消时全部尝试取消）。
+func allNodeSessions(runID string) ([]string, error) {
+	rows, err := readDB().Query(
+		`SELECT DISTINCT session_id FROM workflow_run_nodes WHERE run_id = ? AND session_id != ''`,
+		runID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			return nil, err
+		}
+		out = append(out, sid)
+	}
+	return out, rows.Err()
+}
+
+// markRunningNodesFailed 把仍在 running 的节点记录标失败（取消收尾用）。
+func markRunningNodesFailed(runID string) {
+	if _, err := writeExec(
+		`UPDATE workflow_run_nodes SET status = 'failed', error = '已取消', finished_at = ? WHERE run_id = ? AND status = 'running'`,
+		now(), runID,
+	); err != nil {
+		slog.Warn("workflow: mark running nodes failed", "run", runID, "err", err)
+	}
+}
+
+// resetRunningNodesPending 把运行中节点的记录状态回 pending（暂停时用）。
+func resetRunningNodesPending(runID string) {
+	if _, err := writeExec(
+		`UPDATE workflow_run_nodes SET status = 'pending', finished_at = '' WHERE run_id = ? AND status = 'running'`,
+		runID,
+	); err != nil {
+		slog.Warn("workflow: reset running nodes failed", "run", runID, "err", err)
+	}
+}
+
+// activeRunIDsForWorkflow 返回某流程所有未结束的运行 id（删除流程前取消）。
+func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
+	rows, err := readDB().Query(
+		`SELECT id FROM workflow_runs WHERE workflow_id = ? AND status IN ('pending','running','waiting_input','waiting_approval','interrupted','paused')`,
+		workflowID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// nodesWithSession 返回某次运行里所有用过的节点会话（取消用，规格 9.6）。
+func nodesWithSession(runID string) ([]*RunNode, error) {
+	rows, err := readDB().Query(
+		`SELECT `+runNodeCols+` FROM workflow_run_nodes WHERE run_id = ? AND session_id != '' AND status IN ('running','waiting_input','waiting_approval')`,
+		runID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []*RunNode
+	for rows.Next() {
+		n, err := scanRunNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+func scanRunNode(s sqlScanner) (*RunNode, error) {
+	var n RunNode
+	var status string
+	err := s.Scan(&n.ID, &n.RunID, &n.NodeID, &n.NodeName, &n.NodeType, &n.AgentID, &n.Model, &n.Iteration, &n.Attempt,
+		&n.ExecSeq, &status, &n.SessionID, &n.MessageID, &n.InputPrompt, &n.Output, &n.Error, &n.StartedAt, &n.FinishedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	n.Status = NodeStatus(status)
+	return &n, nil
+}
+
+// ---------------------------------------------------------------------------
+// 小工具
+// ---------------------------------------------------------------------------
+
+// requireOneRow 把「UPDATE/DELETE 没命中」转成 not found。
+func requireOneRow(res sql.Result) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+var errNotFound = errors.New("not found")
+
+func placeholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	s := "?"
+	for i := 1; i < n; i++ {
+		s += ", ?"
+	}
+	return s
+}
+
+func joinComma(parts []string) string {
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += ", "
+		}
+		out += p
+	}
+	return out
+}

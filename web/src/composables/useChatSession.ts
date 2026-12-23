@@ -7,6 +7,7 @@ import { onAppResume } from '@/composables/useAppForeground'
 import { useAppMode } from '@/composables/useAppMode'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { appLog } from '@/utils/appLog'
+import { refreshPendingCards } from '@/composables/useCardPending'
 import { beginHeavyOp, endHeavyOp, jankMark } from '@/utils/jankMonitor'
 import { reportCancelRoundTrip } from '@/utils/cancelRoundTrip'
 
@@ -38,7 +39,7 @@ let _sessionsLoadPromise: Promise<void> | null = null
  * Signature of the per-session unread/pending badges from the last completed
  * load, used to decide whether `sessionListVersion` must be bumped.
  *
- * Rows render their own `unreadCount`/`pendingApproval`, so a change to either
+ * Rows render their own `unreadCount`/`pendingCard`, so a change to either
  * must refresh the list even when the aggregate unread count is unchanged
  * (one session read while another becomes unread). `null` means "no completed
  * load yet", which forces a bump on the first one.
@@ -105,9 +106,9 @@ export async function loadSessionsOnce(): Promise<void> {
       const res = await fetch('/api/ai/sessions')
       if (res.ok) {
         const data = await res.json()
-        const sessions: Array<{ running?: boolean; unreadCount?: number; pendingApproval?: boolean; id: string }> = data.sessions || []
+        const sessions: Array<{ running?: boolean; unreadCount?: number; pendingCard?: boolean; id: string }> = data.sessions || []
         const unreadCount = sessions.filter(s =>
-          (s.unreadCount! > 0 || s.pendingApproval) && s.id !== identity.currentSessionId.value
+          (s.unreadCount! > 0 || s.pendingCard) && s.id !== identity.currentSessionId.value
         ).length
         // Capture the previous values before writing, so we can tell whether
         // anything actually changed.
@@ -125,7 +126,7 @@ export async function loadSessionsOnce(): Promise<void> {
         // session marked read while another becomes unread. Comparing only the
         // total would leave those badges stale.
         const badgeSignature = sessions
-          .map(s => `${s.id}:${s.unreadCount || 0}:${s.pendingApproval ? 1 : 0}`)
+          .map(s => `${s.id}:${s.unreadCount || 0}:${s.pendingCard ? 1 : 0}`)
           .join(',')
         const badgesChanged = badgeSignature !== _lastBadgeSignature
         _lastBadgeSignature = badgeSignature
@@ -173,7 +174,6 @@ export interface UseChatSessionOptions {
   loading: Ref<boolean>
   inputDisabled: Ref<boolean>
   blockTasks: Record<string, unknown>
-  blockAskQuestions: Record<string, unknown>
   expandedTools: Ref<Record<string, boolean>>
   /** Parses an assistant row's content JSON into blocks. `liveStreaming` marks a
    *  row belonging to a turn that is still running, whose `done` flags are
@@ -194,10 +194,12 @@ export interface UseChatSessionOptions {
    *  return) that must repair a server-side-dropped subscription needs this
    *  force re-subscribe instead. */
   onResubscribeStream?: (sessionId: string) => void
-  /** Called right before a resume-driven rebuild of the CURRENT session, while
-   *  the old list is still on screen. The owner saves the reading position here
+  /** Called at the start of every rebuild of the CURRENT session (the refresh
+   *  button and the resume-driven reopen), while the old list is still on
+   *  screen. The owner saves the reading position AND arms the restore here
    *  (ChatMessageList only saves on a session change, and a rebuild keeps the
-   *  id), so the rebuilt list returns the reader to where they were. */
+   *  id), so the rebuilt list returns the reader to where they were instead of
+   *  the top. */
   onBeforeRebuild?: () => void
 }
 
@@ -209,7 +211,6 @@ export function useChatSession(options: UseChatSessionOptions) {
     loading,
     inputDisabled,
     blockTasks,
-    blockAskQuestions,
     expandedTools,
     onParseAssistantContent,
     onExtractScheduledTasks,
@@ -336,7 +337,6 @@ export function useChatSession(options: UseChatSessionOptions) {
     if (!sameCore) {
       expandedTools.value = {}
     }
-    Object.keys(blockAskQuestions).forEach(k => delete blockAskQuestions[k])
     const parsed = parseMessages(rawMsgs, onParseAssistantContent, isRunning)
 
     // Merge DB rows into the current array via the reducer (single write
@@ -415,9 +415,22 @@ export function useChatSession(options: UseChatSessionOptions) {
       }
     }
     syncModelFromData(currentAgentId.value, sessionData.modelId as string)
-    syncThinkingEffortFromData(
-      (sessionData.thinkingEffortState as Record<string, unknown>)?.currentId as string || '',
-      !!(sessionData.thinkingEffortState as Record<string, unknown>)?.userPicked,
+    const thinkingState = sessionData.thinkingEffortState as {
+      currentId?: string
+      userPicked?: boolean
+      modelId?: string
+      availableLevels?: Parameters<typeof updateAvailableThinkingEfforts>[0]
+    } | undefined
+    // A pick belongs to the model it was made under. When the server returns a
+    // pick stored for another model, do not present it as this model's choice;
+    // fall back to this model's default instead.
+    const pickModelId = thinkingState?.modelId || currentModelId.value
+    const pickApplies = !thinkingState?.userPicked || pickModelId === currentModelId.value
+    reconcileThinkingEffort(
+      pickApplies ? thinkingState?.currentId || '' : '',
+      thinkingState?.availableLevels || [],
+      currentAgentId.value, pickApplies ? pickModelId : currentModelId.value,
+      pickApplies && !!thinkingState?.userPicked,
     )
     syncModeFromData(
       (sessionData.modeState as Record<string, unknown>)?.currentModeId as string || '',
@@ -432,10 +445,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     if (modeState && (modeState.availableModes as Array<unknown>)?.length > 0) {
       updateAvailableModes(modeState.availableModes as Array<{id: string; name: string}>)
     }
-    const thinkingState = sessionData.thinkingEffortState as Record<string, unknown> | undefined
-    if (thinkingState && (thinkingState.availableLevels as Array<unknown>)?.length > 0) {
-      updateAvailableThinkingEfforts(thinkingState.availableLevels as Array<{id: string; name: string}>)
-    } else if (sessionData.agentId) {
+    if (!thinkingState?.availableLevels?.length && sessionData.agentId) {
       // Fallback: agent config (e.g. OpenCode/Kimi ACP don't expose thought_level)
       const agentLevels = getAgentThinkingEffortLevels(sessionData.agentId as string)
       if (agentLevels.length > 0) {
@@ -513,16 +523,6 @@ export function useChatSession(options: UseChatSessionOptions) {
     )
     currentModelId.value = modelId
     currentModelName.value = modelName
-  }
-
-  // Helper: sync thinking effort from server data.
-  //
-  // `userPicked` distinguishes the user's own choice from the agent's per-model
-  // default (issue #552). Only the former is authoritative; for the latter the
-  // remembered pick for this model wins, because that is what the next turn
-  // will run (see reconcileThinkingEffort).
-  function syncThinkingEffortFromData(thinkingEffortFromServer: string, userPicked: boolean) {
-    reconcileThinkingEffort(thinkingEffortFromServer, [], currentAgentId.value, currentModelId.value, userPicked)
   }
 
   function syncModeFromData(modeIdFromServer?: string, availableModes?: Array<{id: string; name: string}>) {
@@ -1057,9 +1057,16 @@ export function useChatSession(options: UseChatSessionOptions) {
   // us on the next resume that fires. Tracking it here would mean a second
   // listener on the same signal, disagreeing with the first whenever the dedupe
   // swallowed a round trip.
-  const removeForegroundReadListener = onAppResume(({ afterHide }) => {
+  const removeForegroundReadListener = onAppResume(({ afterHide, light }) => {
     const sid = currentSessionId.value
     if (!sid) return
+    if (light) {
+      // 从浏览器页面回来：网页没被冻结、事件没丢，不重建会话（重建是最重的
+      // 那一步，正是「切回来不跟手」的来源）。只刷一下未读与运行态。
+      void markVisibleSessionRead(sid, { onMarked: () => { void loadSessionsOnce() } })
+      void loadSessionsOnce().catch(() => {})
+      return
+    }
     if (isAppMode.value && !isDesktopApp.value) {
       // switchSession (inside reopenCurrentSession) already awaits
       // markSessionRead before loadSessionsOnce, so the badge clears in the
@@ -1100,11 +1107,9 @@ export function useChatSession(options: UseChatSessionOptions) {
       // bubble, so a returning reader keeps their place; a finished session
       // shows the newest reply once, rebuilt, instead of filling in later.
       if (afterHide && !wasRunning) {
-        // switchSession restores a saved reading position on the way in, but a
-        // resume never saves one (ChatMessageList only does that on a session
-        // change): hand it the current place so the rebuild does not park the
-        // reader at the bottom (issue #580).
-        onBeforeRebuild?.()
+        // The reading position is saved by reopenCurrentSession itself (it also
+        // arms the restore), so the rebuild returns the reader to where they
+        // were instead of parking them at the top or the bottom (#580, #805).
         await reopenCurrentSession().catch(() => {})
         // The set this branch decided on may be stale (a turn that ended while
         // hidden leaves its entry behind when the terminal event is dropped), so
@@ -1168,9 +1173,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     // message array must also clear "how far back we loaded". While null,
     // hasMore is false and loadMore cannot fire against the empty window.
     oldestLoadedId.value = null
-    // Clear stale blockAskQuestions from previous session
     Object.keys(blockTasks).forEach(k => delete blockTasks[k])
-    Object.keys(blockAskQuestions).forEach(k => delete blockAskQuestions[k])
     // Reset the previous agent's model list to the ACP-reported view: an ACP
     // agent's discovered list is a guess the backend withholds until the agent
     // reports its own models. Must run BEFORE clearing currentAgentId so the
@@ -1261,6 +1264,11 @@ export function useChatSession(options: UseChatSessionOptions) {
   async function reopenCurrentSession() {
     const sid = currentSessionId.value
     if (!sid) return
+    // The rebuild keeps the session id, so the list's own save (which runs only
+    // on a session change) would miss it — hand it the reading position while
+    // the old list is still mounted. It also arms the restore, so the refetched
+    // history returns the reader to where they were instead of the top.
+    onBeforeRebuild?.()
     await switchSession(sid)
     // The user may have switched sessions while the reload was in flight.
     // resubscribe() sends a real unsubscribe for whatever is currently
@@ -1319,7 +1327,6 @@ export function useChatSession(options: UseChatSessionOptions) {
     lastMessageSnapshot = ''
     expandedTools.value = {}
     Object.keys(blockTasks).forEach(k => delete blockTasks[k])
-    Object.keys(blockAskQuestions).forEach(k => delete blockAskQuestions[k])
     clearSessionIdentity()
     // Bump loadHistorySeq to invalidate any in-flight loadHistory (e.g.
     // polling) so its recovery path cannot re-populate stale messages while
@@ -1579,13 +1586,16 @@ export function useChatSession(options: UseChatSessionOptions) {
         // running event and would create it; this covers the gap.
         onEnsureStreamingPlaceholder?.()
       }
-    } else if (data.status === 'permission_pending' || data.status === 'permission_resolved') {
-      // Permission approval state changed — reload sessions to update dot indicators
+    } else if (data.status === 'card_pending' || data.status === 'card_resolved') {
+      // A card started or stopped waiting for this session: reload the session
+      // list (its pending shield) and, when it is the session on screen, the
+      // pending card snapshot the dialog overlay renders.
       if (permissionDebounce) clearTimeout(permissionDebounce)
       permissionDebounce = setTimeout(() => {
         permissionDebounce = null
         loadSessionsOnce()
       }, 300)
+      if (sid && sid === currentSessionId.value) void refreshPendingCards(sid)
     } else if (data.status === 'read') {
       // The session was marked read from another client. This is a pure unread
       // count refresh — it must NOT remove the session from runningSessions
@@ -1593,6 +1603,15 @@ export function useChatSession(options: UseChatSessionOptions) {
       loadSessionsOnce()
     } else {
       if (sid) { runningSessions.value.delete(sid); runningSessionsVersion.value++ }
+      // Auto-cruise is one-shot: the backend turns the switch back OFF when the
+      // run ends (service.DisarmCruiseOnRunEnd). A single chat picks that up
+      // through the loadHistory below (cruise rides GET /api/ai/chat), but a
+      // GROUP's cruise chip reads the member roster (useGroupMembers), which is
+      // only fetched on session switch — so without this refresh the chip would
+      // stay lit until the user switched away and back.
+      if (sid && sid === currentSessionId.value && currentSessionType.value === 'group') {
+        refreshGroupRosterIfRegistered(sid)
+      }
       // A rewind truncated this session's history in place — either from this
       // client (which already cleared the plan in rewindSession) or from
       // another one. Plan progress is not persisted: it lived only on the ACP

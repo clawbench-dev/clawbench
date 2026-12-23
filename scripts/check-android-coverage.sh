@@ -38,7 +38,29 @@ cd "$ROOT_DIR"
 if [ "$SKIP_TEST" = false ]; then
   echo "==> Running Android tests with coverage..."
   cd "$ANDROID_DIR"
-  JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64} ./gradlew jacocoTestReport 2>&1
+  (
+    export JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}
+    if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
+      exec ./gradlew jacocoTestReport 2>&1
+    fi
+
+    gradle_log=$(mktemp)
+    trap 'rm -f -- "$gradle_log"' EXIT
+    gradle_status=0
+    ./gradlew jacocoTestReport 2>&1 | tee "$gradle_log" || gradle_status=$?
+    if (( gradle_status != 0 )); then
+      # Gradle reports the failing URL in several shapes (with or without the
+      # host, inside a wrapped line, with `Could not GET ... Received status
+      # code 429`), so match any Maven Central success/repo URL near a 429.
+      if ! grep -Eqi "(repo\.maven\.apache\.org|maven2).*(429|too many requests)" "$gradle_log" &&
+         ! grep -Eqi "(429|too many requests).*(repo\.maven\.apache\.org|maven2)" "$gradle_log"; then
+        exit "$gradle_status"
+      fi
+      echo "::warning::Maven Central returned HTTP 429; retrying the Android coverage build once in 30 seconds"
+      sleep 30
+      ./gradlew jacocoTestReport 2>&1
+    fi
+  )
   cd "$ROOT_DIR"
   echo ""
 else
@@ -55,13 +77,20 @@ if [ ! -f "$JACOCO_XML" ]; then
 fi
 
 # Step 2: Detect merge-base for diff coverage
+# Prefer the merge-base closest to HEAD. Local `main` can be ahead of a stale
+# `origin/main` (no network); stopping at origin/main would attribute every
+# local main commit to this branch and fail the diff gate on unrelated code.
 MERGE_BASE=""
-if git rev-parse --verify origin/main &>/dev/null; then
-  MERGE_BASE=$(git merge-base HEAD origin/main 2>/dev/null || true)
-fi
-if [ -z "$MERGE_BASE" ] && git rev-parse --verify main &>/dev/null; then
-  MERGE_BASE=$(git merge-base HEAD main 2>/dev/null || true)
-fi
+for ref in origin/main main; do
+  if git rev-parse --verify "$ref" &>/dev/null; then
+    mb=$(git merge-base HEAD "$ref" 2>/dev/null || true)
+    if [ -n "$mb" ]; then
+      if [ -z "$MERGE_BASE" ] || git merge-base --is-ancestor "$MERGE_BASE" "$mb" 2>/dev/null; then
+        MERGE_BASE="$mb"
+      fi
+    fi
+  fi
+done
 if [ -z "$MERGE_BASE" ]; then
   MERGE_BASE=$(git rev-parse HEAD~1 2>/dev/null || true)
 fi

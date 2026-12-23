@@ -45,15 +45,14 @@ const i18n = createI18n({
       settings: {
         items: {
           mcpAgentSection: 'MCP 服务',
-          mcpAgentUnsupported: '该智能体不支持 MCP',
-          mcpAgentTransportUnsupported: '该智能体不支持 {transport} 型',
+          mcpAgentUnsupported: '该专家不支持 MCP',
+          mcpAgentTransportUnsupported: '该专家不支持 {transport} 型',
           mcpAgentSlowStart: '首次对话可能拿不到工具',
           mcpBuiltIn: '内置',
           mcpAgentDrawerDesc: '选择服务',
           mcpAgentAppDrawerDesc: '由应用提供',
-          mcpAgentLegacyModeHint: '旧版设置',
           mcpAgentAppOverwriteHint: '改完下次应用升级会被清单覆盖',
-          mcpAgentCount: '已启用 {enabled} / {total} 个服务',
+          mcpAgentCount: '已启用 {enabled} / {total}',
           mcpAgentSearchPlaceholder: '搜索服务名称…',
           mcpAgentNoneMatch: '没有匹配「{query}」的服务。',
           capFilterAll: '全部',
@@ -109,7 +108,7 @@ describe('AgentMCPDrawer', () => {
       { id: 'a', backend: 'some-new-agent', mcpUnsupportedBackend: true, mcpServers: {} },
       [{ name: 'x', transport: 'stdio' }],
     )
-    expect(wrapper.text()).toContain('该智能体不支持 MCP')
+    expect(wrapper.text()).toContain('该专家不支持 MCP')
     expect(wrapper.find('.cap-filter').exists()).toBe(false)
     expect(boxes(wrapper)).toHaveLength(0)
   })
@@ -178,40 +177,6 @@ describe('AgentMCPDrawer', () => {
     })
   })
 
-  it('converts a legacy "only selected" row before changing it', async () => {
-    // 老数据 mode=selected names=['a']：只有 a 和内置服务开着。改任意一项时必须
-    // 先把当前状态换算成两份名单，否则保存后其余服务会被按默认勾上。
-    const wrapper = mountDrawer(
-      { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'selected', names: ['a'] } },
-      [{ name: 'a', transport: 'stdio' }, { name: 'b', transport: 'stdio' }],
-    )
-    expect(wrapper.text()).toContain('旧版设置')
-    // a / b / clawbench
-    expect((boxes(wrapper)[1].element as HTMLInputElement).checked).toBe(false)
-
-    await boxes(wrapper)[1].setValue(true)
-    expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
-      picked: ['a', 'b', 'clawbench'],
-      unpicked: [],
-    })
-  })
-
-  it('converts a legacy builtinDisabled flag when toggling the built-in row', async () => {
-    const wrapper = mountDrawer(
-      { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'all', builtinDisabled: true } },
-      [{ name: 'x', transport: 'stdio' }],
-    )
-    const rows = wrapper.findAll('.cap-row')
-    const builtinBox = rows[rows.length - 1].find('input[type="checkbox"]')
-    expect((builtinBox.element as HTMLInputElement).checked).toBe(false)
-
-    await builtinBox.setValue(true)
-    expect(mockPatchAgentField).toHaveBeenLastCalledWith('agent-1', 'mcp_servers', {
-      picked: ['clawbench', 'x'],
-      unpicked: [],
-    })
-  })
-
   it('disables and grays out an SSE server on a backend that rejects SSE', () => {
     // Such a backend fails session/new outright on an sse server, so a tick that
     // cannot work must not be tickable. Flag-driven, not backend-id-driven.
@@ -229,7 +194,7 @@ describe('AgentMCPDrawer', () => {
     expect((list[1].element as HTMLInputElement).disabled).toBe(true)
     expect((list[2].element as HTMLInputElement).disabled).toBe(false)
     expect(wrapper.findAll('.cap-row--off')).toHaveLength(1)
-    expect(wrapper.text()).toContain('该智能体不支持 sse 型')
+    expect(wrapper.text()).toContain('该专家不支持 sse 型')
   })
 
   it('does not disable SSE on a backend that supports it', () => {
@@ -345,7 +310,7 @@ describe('AgentMCPDrawer', () => {
       [{ name: 'x', transport: 'stdio' }],
     )
     // x + 内置 clawbench：默认都开着
-    expect(wrapper.text()).toContain('已启用 2 / 2 个服务')
+    expect(wrapper.text()).toContain('已启用 2 / 2')
   })
 })
 
@@ -353,7 +318,7 @@ describe('AgentMCPDrawer', () => {
  * 源码守卫：模板里不能出现**裸的 `<template>`**（不带任何指令的那种）。
  *
  * 裸 `<template>` 会被 Vue 编译成 HTML 原生 template 元素，其内容是惰性的，
- * 浏览器里整块区域不渲染（真实故障：智能体详情页的「MCP 服务」卡片变成空白，
+ * 浏览器里整块区域不渲染（真实故障：专家详情页的「MCP 服务」卡片变成空白，
  * 单选按钮和勾选列表全消失）。而 Vue Test Utils 按组件树查找元素，照样能
  * 「找到」这些节点，所以单测全绿也发现不了。
  */

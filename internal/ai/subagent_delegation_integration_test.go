@@ -17,11 +17,11 @@ import (
 )
 
 // ===========================================================================
-// 子智能体委派关联调研 — codebuddy / claude / codex（结论型探针）
+// 子专家委派关联调研 — codebuddy / claude / codex（结论型探针）
 // ===========================================================================
 //
-// 目标：调研三个智能体如何做子智能体（委派），以及它们的 text / thinking /
-// 工具调用在 wire 上与"哪个外层委派工具"关联——为"把子智能体输出内联到主流程
+// 目标：调研三个专家如何做子专家（委派），以及它们的 text / thinking /
+// 工具调用在 wire 上与"哪个外层委派工具"关联——为"把子专家输出内联到主流程
 // 并关联渲染"提供实测依据。
 //
 // 实测背景（2026-09-08，codex 会话 c006d204 实证 + ACP 桥源码比对）：
@@ -34,11 +34,11 @@ import (
 //   - claude-acp（NativeSubagentRuntime）对 Task/Agent 工具（带
 //     `_meta.claudeCode.subagent:true`）发 `subagent_spawned {subagentSessionId,
 //     name, task}` / `subagent_state_update`，子内容改标 sessionId=child 推送。
-//   - codebuddy --acp 子智能体会话落在会话目录 subagents/agent-*.jsonl
+//   - codebuddy --acp 子专家会话落在会话目录 subagents/agent-*.jsonl
 //     （list_sessions.go 显式跳过该目录）。
 //
 // 探针形态（结论型，不空转）：
-//   - 真驱动：提示词要求智能体委派一个子智能体做最小任务。
+//   - 真驱动：提示词要求专家委派一个子专家做最小任务。
 //   - 窗口 dump：把 wire 事件按"委派锚点"（_meta.codex.subagent / Agent/Task 工具 /
 //     codebuddy 子会话产物）开→收窗口 dump，记录窗口内出现的 text/thinking/工具调用
 //     与可提取的关联字段。

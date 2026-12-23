@@ -31,6 +31,8 @@ func setupInChatTaskTables(t *testing.T, db *sql.DB) {
 			script_timeout INTEGER NOT NULL DEFAULT 0,
 			session_id TEXT DEFAULT '',
 			target_session_id TEXT NOT NULL DEFAULT '',			app_id TEXT NOT NULL DEFAULT '',
+			target_kind TEXT NOT NULL DEFAULT 'prompt',
+			workflow_id TEXT NOT NULL DEFAULT '',
 
 			trigger_mode TEXT NOT NULL DEFAULT 'cron',
 			event_types TEXT NOT NULL DEFAULT '',

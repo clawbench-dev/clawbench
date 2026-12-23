@@ -677,11 +677,13 @@ func TestBuildProviderEnv_OpenCodeKeepsForeignNamespace(t *testing.T) {
 	}
 }
 
-// Merging must leave exactly one default: `resolved` is already normalised (it
-// carries the session's current model), while the provider entries carry their
-// own flag. Two defaults would make a frontend `find(m => m.default)` fallback
-// move a session off the model it is actually running (issue #651 review).
-func TestMergeProviderModels_KeepsSingleDefault(t *testing.T) {
+// A bound provider's curated list is the whole list: the ids the agent's own
+// discovery reported are dropped, because the endpoint does not serve them.
+// Leaving them in the picker is what let codex answer `modelNotFound` for an
+// id it never announced. Exactly one default survives: the resolved list's pick
+// when the provider offers that id, else the provider's own default
+// (issue #651 review).
+func TestApplyProviderModels_KeepsSingleDefault(t *testing.T) {
 	pid := int64(652)
 	ReplaceProviders([]*Provider{{
 		ID: 652, Name: "GW", Protocol: ProviderProtocolOpenAI,
@@ -696,7 +698,7 @@ func TestMergeProviderModels_KeepsSingleDefault(t *testing.T) {
 		{ID: "clawbench-openai/m1", Name: "m1"},
 	}
 
-	merged := agent.MergeProviderModels(resolved)
+	merged := agent.ApplyProviderModels(resolved)
 	require := func(cond bool, format string, args ...any) {
 		if !cond {
 			t.Fatalf(format, args...)
@@ -712,10 +714,38 @@ func TestMergeProviderModels_KeepsSingleDefault(t *testing.T) {
 	require(defaults == 1, "exactly one default, got %d", defaults)
 }
 
+// The provider's list replaces the resolved one: nothing outside the curated
+// list may appear, and a resolved pick the provider does not offer cannot
+// become the default.
+func TestApplyProviderModels_DropsIdsTheProviderDoesNotOffer(t *testing.T) {
+	pid := int64(654)
+	ReplaceProviders([]*Provider{{
+		ID: 654, Name: "GW", Protocol: ProviderProtocolOpenAI,
+		BaseURL: "https://gw.example/v1", APIKey: "k",
+		Models: []string{"gpt-6.1-sol", "gpt-6.3-astra"}, DefaultModel: "gpt-6.1-sol",
+	}})
+	t.Cleanup(func() { ReplaceProviders(nil) })
+
+	agent := &Agent{ID: "drop-foreign-agent", Backend: "codex", ProviderID: &pid}
+	got := agent.ApplyProviderModels([]AgentModel{
+		{ID: "deepseek-v4-flash", Name: "DeepSeek-V4-Flash", Default: true},
+		{ID: "deepseek-v4-pro", Name: "DeepSeek-V4-Pro"},
+	})
+	if len(got) != 2 {
+		t.Fatalf("got %v, want only the provider's two models", got)
+	}
+	if got[0].ID != "gpt-6.1-sol" || got[1].ID != "gpt-6.3-astra" {
+		t.Fatalf("got %v, want the provider's order", got)
+	}
+	if !got[0].Default || got[1].Default {
+		t.Fatalf("default = %q only, want the provider's default model", got[0].ID)
+	}
+}
+
 // A bound provider supplies models even when the agent's own discovery found
 // nothing — the chat drawer reads this channel, so bailing out on an empty CLI
 // list would hide them (issue #651 review).
-func TestMergeProviderModels_WorksWithEmptyResolvedList(t *testing.T) {
+func TestApplyProviderModels_WorksWithEmptyResolvedList(t *testing.T) {
 	pid := int64(653)
 	ReplaceProviders([]*Provider{{
 		ID: 653, Name: "GW", Protocol: ProviderProtocolOpenAI,
@@ -724,7 +754,7 @@ func TestMergeProviderModels_WorksWithEmptyResolvedList(t *testing.T) {
 	t.Cleanup(func() { ReplaceProviders(nil) })
 
 	agent := &Agent{ID: "merge-empty-agent", Backend: "opencode", ProviderID: &pid}
-	merged := agent.MergeProviderModels(nil)
+	merged := agent.ApplyProviderModels(nil)
 	if len(merged) != 1 || merged[0].ID != "clawbench-openai/m1" {
 		t.Fatalf("merged = %v, want the provider model", merged)
 	}

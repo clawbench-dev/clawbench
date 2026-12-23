@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // background_turn_test.go covers the service half of issue #644: a turn the
@@ -34,7 +35,7 @@ func insertBackgroundTurnSession(t *testing.T, sessionID string) {
 }
 
 func TestRunBackgroundTurn_PersistsAgentInitiatedTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 
@@ -76,7 +77,7 @@ func TestRunBackgroundTurn_PersistsAgentInitiatedTurn(t *testing.T) {
 // session is idle. If a user turn claimed it first, the adopted turn must not
 // open a second placeholder on the same timeline.
 func TestRunBackgroundTurn_SkipsWhenSessionBusy(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 
@@ -110,7 +111,7 @@ func TestRunBackgroundTurn_SkipsWhenSessionBusy(t *testing.T) {
 // hidden connection binding, so its background turn must land on the GROUP
 // timeline and carry the speaker, or the user would never see it.
 func TestRunBackgroundTurn_GroupMemberWritesToGroupTimeline(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 
@@ -149,7 +150,7 @@ func TestRunBackgroundTurn_GroupMemberWritesToGroupTimeline(t *testing.T) {
 // runner under the GROUP id, so the member-row claim would succeed and inject
 // this turn into the middle of a discussion.
 func TestRunBackgroundTurn_SkipsWhileGroupDiscussionRuns(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 
@@ -188,7 +189,7 @@ func TestRunBackgroundTurn_SkipsWhileGroupDiscussionRuns(t *testing.T) {
 // agent started. The turn must end (not wait for its backstop timeout) and the
 // partial content must be finalized rather than left streaming.
 func TestRunBackgroundTurn_CancelledTurnClosesBubble(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 
@@ -256,7 +257,7 @@ func TestRunBackgroundTurn_CancelledTurnClosesBubble(t *testing.T) {
 // TestRunBackgroundTurn_EmptyTurnLeavesNoBubble: an announcement that closes
 // without producing anything must not leave a blank assistant bubble behind.
 func TestRunBackgroundTurn_EmptyTurnLeavesNoBubble(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 
@@ -290,7 +291,7 @@ func TestRunBackgroundTurn_EmptyTurnLeavesNoBubble(t *testing.T) {
 // TestRunBackgroundTurn_ReleasesRouteWhenSessionGone: an archived/deleted
 // session must not leak the stream route the AI layer opened.
 func TestRunBackgroundTurn_ReleasesRouteWhenSessionGone(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 
@@ -312,7 +313,7 @@ func TestRunBackgroundTurn_ReleasesRouteWhenSessionGone(t *testing.T) {
 // process exits before it produces anything — the next startup then labels that
 // orphan as a second restart interruption. One restart, two warning bubbles.
 func TestRunBackgroundTurn_DropsWhileShuttingDown(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 
@@ -351,7 +352,7 @@ func TestRunBackgroundTurn_DropsWhileShuttingDown(t *testing.T) {
 // not enough — the first frame can take arbitrarily long, and shutdown may begin
 // during that wait. The row must not be persisted after it.
 func TestRunBackgroundTurn_DropsWhenShutdownStartsWhileWaiting(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	cleanupAllSessionState()
 	t.Cleanup(cleanupAllSessionState)
 

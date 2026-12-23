@@ -6,7 +6,7 @@
 
 ## 一句话
 
-把 ClawBench 现有的平台接口逐步变成 MCP 工具，让智能体不用记命令、不用拼参数；删除、发邮件、改配置这类危险动作，执行前由用户点一下确认。
+把 ClawBench 现有的平台接口逐步变成 MCP 工具，让专家不用记命令、不用拼参数；删除、发邮件、改配置这类危险动作，执行前由用户点一下确认。
 
 范围已经从「替代 8 条斜杠命令」扩到「整个平台的接口」，所以文件名和标题都不再叫 `builtin-mcp-tools`。
 
@@ -45,7 +45,7 @@
 ## 整体结构
 
 ```
-智能体（Codex / Claude Code / 内置智能体等）
+专家（Codex / Claude Code / 内置专家等）
    │  按 MCP 配置启动我们的程序，两者用管道说话
    ▼
 clawbench --mcp-server        （新增的启动模式，很薄，只转发）
@@ -94,13 +94,13 @@ srv.Run(ctx, &mcp.StdioTransport{})
 
 令牌的唯一用途是证明「你是自己人」。只有请求从网络端口进来时才需要它——端口对谁都开。
 
-管道只存在于我们自己启动的进程和智能体之间，别人插不进来，所以没有要证明的对象。
+管道只存在于我们自己启动的进程和专家之间，别人插不进来，所以没有要证明的对象。
 
 ## 为什么里面那段必须有令牌
 
-`--mcp-server` 这个进程是**智能体启动的**，它启动时并没有连着主进程。它要回调主进程，只能自己发起，而自己发起就只有网络端口可走。端口对谁都开，所以必须证明身份。
+`--mcp-server` 这个进程是**专家启动的**，它启动时并没有连着主进程。它要回调主进程，只能自己发起，而自己发起就只有网络端口可走。端口对谁都开，所以必须证明身份。
 
-这个矛盾绕不开：MCP 的规矩是智能体启动服务端，而「主进程启动它」才能自动给凭证——二者只能选一个。选前者是为了让外部智能体也能接。
+这个矛盾绕不开：MCP 的规矩是专家启动服务端，而「主进程启动它」才能自动给凭证——二者只能选一个。选前者是为了让外部专家也能接。
 
 ## 令牌怎么统一到 SDK 那套
 
@@ -108,13 +108,13 @@ srv.Run(ctx, &mcp.StdioTransport{})
 
 **必须改的一处**：有效期。SDK 那套是 10 分钟（`TokenTTL = 10 * time.Minute`），理由是应用调用都是秒级往返。MCP 进程是常驻的，10 分钟会让它每隔十分钟哑一次。改成 12 小时，与 `model.AITokenTTL` 同量级。
 
-**落盘这件事省不掉**：SDK 能 10 分钟一换，是因为「用户点开应用」那一刻平台在场，可以当场发牌。MCP 进程是智能体启动的，平台不在场，它只能启动时自己去读。
+**落盘这件事省不掉**：SDK 能 10 分钟一换，是因为「用户点开应用」那一刻平台在场，可以当场发牌。MCP 进程是专家启动的，平台不在场，它只能启动时自己去读。
 
 ```
 主进程启动
   └─ 生成钥匙，写进 {数据目录}/mcp-gateway.key（权限 0600）
 
-智能体启动 MCP 进程
+专家启动 MCP 进程
   └─ 启动第一件事：读该文件拿钥匙
        └─ 每次回调主进程都带上
             └─ 主进程校验：来自本机 + 钥匙正确 + 范围合法
@@ -144,7 +144,7 @@ MCP 那个薄壳完全不用改。工具调用本来就转发到主进程，主�
   → 点拒绝 → 回「用户拒绝执行」
 ```
 
-确认逻辑只在主进程一处，跟 MCP 协议无关。内置智能体和外部智能体走同一条路。
+确认逻辑只在主进程一处，跟 MCP 协议无关。内置专家和外部专家走同一条路。
 
 ### 不依赖模型自觉
 
@@ -173,7 +173,7 @@ MCP 那个薄壳完全不用改。工具调用本来就转发到主进程，主�
 
 权限系统解决的是「给了危险能力之后怎么限制」。确认弹窗解决的是同一个问题，而且更直观：每次都能看到 AI 到底要干什么。
 
-权限表还要回答「哪个智能体能干什么」，那是多用户、多智能体分工才需要的。现在没有这个需求。
+权限表还要回答「哪个专家能干什么」，那是多用户、多专家分工才需要的。现在没有这个需求。
 
 还有一条更关键：**权限系统挡不住模型误判**。你说「看看有哪些任务」，它顺手把过期的删了——只要用户有权限，权限系统就放行。确认弹窗每次都问，反而能拦住。
 
@@ -193,7 +193,7 @@ MCP 那个薄壳完全不用改。工具调用本来就转发到主进程，主�
 |---|---|
 | `list_mcp_servers` / `update_mcp_servers` | MCP 服务列表 |
 | `list_model_providers` / `update_model_provider` | 模型提供商 |
-| `get_agent_settings` / `update_agent_settings` | 智能体设置 |
+| `get_agent_settings` / `update_agent_settings` | 专家设置 |
 
 实现上仍然走那个大接口，但**工具只填自己那一段，其余字段原样抄回来**。这样即便模型被诱导，它也没有能改别的工具。
 
@@ -242,14 +242,14 @@ MCP 那个薄壳完全不用改。工具调用本来就转发到主进程，主�
 | 任务 | 3 | `list_tasks`、`get_task` | 一 |
 | 邮件 | 6 | `list_emails`、`get_email`、`search_emails` | 一 |
 | 知识库 | 5 | `search_kb_docs`、`get_doc` | 一 |
-| 智能体 | 4 | `list_agents`、`get_agent` | 一 |
+| 专家 | 4 | `list_agents`、`get_agent` | 一 |
 | Git | 5 | `git_log`、`git_diff`、`git_status` | 一 |
 | 文件 | 5 | `read_file`、`list_dir`、`search_in_files` | 一 |
 | 技能 | 2 | ~~`list_skills`~~（**已删除**） | 一 |
 | 任务写入 | 2 | `create_task`、`update_task` | 二 |
 | 邮件写入 | 4 | `draft_email`、`send_email`、`archive_email` | 二 |
 | 知识库写入 | 3 | `create_collection`、`import_doc` | 二 |
-| 智能体写入 | 2 | `create_agent`、`update_agent` | 二 |
+| 专家写入 | 2 | `create_agent`、`update_agent` | 二 |
 | Git 写入 | 4 | `git_checkout`、`git_pull` | 二 |
 
 | 文件写入 | 3 | `write_file`、`rename_file` | 二 |
@@ -257,9 +257,9 @@ MCP 那个薄壳完全不用改。工具调用本来就转发到主进程，主�
 | 删除类 | 5 | `delete_task`、`delete_agent`、`delete_email`、`delete_file`、`delete_doc` | 三 |
 
 > **`list_skills` 已从方案中删除（2026-12-13）。** 它把每个已发现技能的
-> name/description/**绝对路径**原样发给每一个智能体，等于让「智能体 → 技能」
-> 白名单失效：智能体看得到全部技能，就能按路径读到没给它勾的那些。技能的自动
-> 清单与读取改由内置智能体的 `skill_list` / `skill_read` 提供（遵守白名单），
+> name/description/**绝对路径**原样发给每一个专家，等于让「专家 → 技能」
+> 白名单失效：专家看得到全部技能，就能按路径读到没给它勾的那些。技能的自动
+> 清单与读取改由内置专家的 `skill_list` / `skill_read` 提供（遵守白名单），
 > 人看的列表仍是设置页技能页与 `GET /api/skills`。其余技能来源工具
 > （`update_skill_dirs` / `update_skill_repos` / `refresh_skills`）保留。
 
@@ -285,7 +285,7 @@ MCP 那个薄壳完全不用改。工具调用本来就转发到主进程，主�
 
 现有 8 条：`/cb-agent`、`/cb-chatsearch`、`/cb-kbsearch`、`/cb-mcp`、`/cb-task`、`/cb-todo`、`/cb-usage`、`/cb-user-guide`。
 
-- **`/btw`**：它和这 8 条挨在同一个菜单里（`web/src/components/chat/ChatInputBar.vue:1164` 附近），但走的是另一套机制（ClawBench 自己用摘要模型回答，不问会话的智能体）。必须单独摘出来保留。
+- **`/btw`**：它和这 8 条挨在同一个菜单里（`web/src/components/chat/ChatInputBar.vue:1164` 附近），但走的是另一套机制（ClawBench 自己用摘要模型回答，不问会话的专家）。必须单独摘出来保留。
 - **`#skill`**：`processCommandInjection`（`internal/handler/skill_command.go:155`）同时分派 `/cb-*` 和 `#技能名`，删命令时别把这层分派整个删掉。
 
 ## 要改的地方
@@ -303,7 +303,7 @@ MCP 那个薄壳完全不用改。工具调用本来就转发到主进程，主�
 **复用**
 
 - `internal/mcp`：已有 MCP 客户端，服务端协议部分的 JSON-RPC 词汇可参照
-- `internal/agentcore/mcptools`：已有 MCP 工具到内置智能体工具的适配层
+- `internal/agentcore/mcptools`：已有 MCP 工具到内置专家工具的适配层
 - `internal/apphost/token.go`：令牌签发与校验
 
 **删除**（精确清单）
@@ -394,7 +394,7 @@ e2e：
 基础设施必须先定，工具才能并行：
 
 1. **一个 agent 做基础设施**：Go 升级、SDK 引入、服务端骨架、令牌、工具注册表。这一步定下「工具怎么声明、怎么回调主进程」的样板。
-2. **多个 agent 并行做工具**：按模块切（检索/知识库/用量、任务、智能体、文件/Git、邮件、配置）。每个 agent 只碰自己的工具文件，不碰骨架。
+2. **多个 agent 并行做工具**：按模块切（检索/知识库/用量、任务、专家、文件/Git、邮件、配置）。每个 agent 只碰自己的工具文件，不碰骨架。
 3. **一个 agent 做前端**：确认弹窗 + 删菜单项。
 4. **最后一个人整合**：删旧命令、跑全量测试、验证。
 
@@ -408,7 +408,7 @@ e2e：
 
 - `BackendSpec.MCPUnsupported`（`internal/model/discovery.go:145`）标出是哪 4 个
 - `BackendSupportsMCP`（`internal/model/mcp.go:154`）供运行时查询
-- 刷新智能体列表时算成 `agent.MCPUnsupportedBackend`（`internal/model/refresh.go:672`）
-- 前端设置页据此显示「该智能体不支持 MCP，配置不会生效」（`web/src/components/settings/AgentMCPSection.vue:12`）
+- 刷新专家列表时算成 `agent.MCPUnsupportedBackend`（`internal/model/refresh.go:672`）
+- 前端设置页据此显示「该专家不支持 MCP，配置不会生效」（`web/src/components/settings/AgentMCPSection.vue:12`）
 
 **一个已知缺口**：这个提示只在设置页的 MCP 配置区，聊天界面里没有。删了斜杠命令后，用户在这 4 个后端的会话里会觉得「AI 突然不会用了」，界面上没有任何解释。要不要在聊天里补一句，等删命令那一步再看。

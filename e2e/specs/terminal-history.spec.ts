@@ -35,7 +35,7 @@ test.describe('Terminal command history', () => {
    * and expecting `.qc-content` waits forever.
    */
   async function openDrawer(page: import('@playwright/test').Page) {
-    await page.locator('.terminal-tab-add[data-action="quick-commands"]').click()
+    await page.locator('.terminal-toolbar [data-action="quick-commands"]').click()
     await page.locator('.quick-send-item').last().click()
     await expect(page.locator('.qc-content')).toBeVisible({ timeout: 5000 })
   }

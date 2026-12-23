@@ -3,6 +3,7 @@ package skill
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,27 +12,49 @@ import (
 	"clawbench/internal/model"
 )
 
-func TestExtractShippedSkills_CreatesVersionDirAndPrunesOld(t *testing.T) {
+func TestExtractShippedSkills_FixedDirAndMigratesOldLayout(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Cleanup(func() { SetShippedSkillsDir("") })
 
-	oldDir := filepath.Join(dataDir, shippedBaseDir, "old-version")
+	// The previous layout was shipped-skills/<version>/: it must be replaced,
+	// not left beside the new tree.
+	oldDir := filepath.Join(dataDir, shippedBaseDir, "v0.1.0")
 	require.NoError(t, os.MkdirAll(oldDir, 0o755))
 
 	dir, err := ExtractShippedSkills(dataDir, "v1.2.3")
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(dataDir, shippedBaseDir, "v1.2.3"), dir)
+	assert.Equal(t, filepath.Join(dataDir, shippedBaseDir), dir)
 	assert.Equal(t, dir, ShippedSkillsDir())
+	assert.NotContains(t, dir, "v1.2.3",
+		"the directory name must not carry the version: it lands in every skill's prompt path")
 
 	_, statErr := os.Stat(dir)
-	require.NoError(t, statErr, "extracted version dir exists")
+	require.NoError(t, statErr, "extracted dir exists")
 	_, oldErr := os.Stat(oldDir)
-	assert.True(t, os.IsNotExist(oldErr), "previous version dir is pruned")
+	assert.True(t, os.IsNotExist(oldErr), "the old version subdirectory is gone")
 
-	// Re-extracting the same version replaces it instead of failing.
+	version, err := os.ReadFile(filepath.Join(dir, shippedVersionFile))
+	require.NoError(t, err)
+	assert.Equal(t, "v1.2.3", strings.TrimSpace(string(version)))
+
+	// Re-extracting the same version keeps the same path and leaves the tree
+	// alone (a restart must not look like a source change to the scanner).
+	info, err := os.Stat(dir)
+	require.NoError(t, err)
 	dir2, err := ExtractShippedSkills(dataDir, "v1.2.3")
 	require.NoError(t, err)
 	assert.Equal(t, dir, dir2)
+	info2, err := os.Stat(dir2)
+	require.NoError(t, err)
+	assert.Equal(t, info.ModTime(), info2.ModTime())
+
+	// A new version replaces the content in place, still at the same path.
+	dir3, err := ExtractShippedSkills(dataDir, "v1.2.4")
+	require.NoError(t, err)
+	assert.Equal(t, dir, dir3)
+	version, err = os.ReadFile(filepath.Join(dir, shippedVersionFile))
+	require.NoError(t, err)
+	assert.Equal(t, "v1.2.4", strings.TrimSpace(string(version)))
 }
 
 func TestSafeShippedVersion_SanitizesPathCharacters(t *testing.T) {
@@ -165,7 +188,7 @@ func TestSkillPicked_CanonicalNameMatching(t *testing.T) {
 	assert.False(t, SkillPicked(Skill{Name: " My-Skill ", Source: Source{Kind: SourceShipped}}, agent))
 }
 
-// 出厂技能解包的错误路径：空 dataDir 直接拒；父目录建不出来也报错。
+// 出厂技能解包的错误路径：空 dataDir 直接拒；目录建不出来也报错。
 func TestExtractShippedSkills_Errors(t *testing.T) {
 	t.Cleanup(func() { SetShippedSkillsDir("") })
 
@@ -184,24 +207,57 @@ func TestExtractShippedSkills_Errors(t *testing.T) {
 	assert.Empty(t, ShippedSkillsDir())
 }
 
-// 旧的临时目录（.tmp-*）不会被当成版本目录扫出来，也不会被 prune 误删。
-func TestExtractShippedSkills_IgnoresTempDirs(t *testing.T) {
+// A crash mid-extract leaves a .old backup or a .tmp-shipped-* dir beside the
+// real tree. The next extract must clean up after it and still install the
+// fixed directory; nothing under the temp name may be served.
+func TestExtractShippedSkills_RecoversFromInterruptedExtract(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Cleanup(func() { SetShippedSkillsDir("") })
 
-	parent := filepath.Join(dataDir, shippedBaseDir)
-	require.NoError(t, os.MkdirAll(filepath.Join(parent, ".tmp-leftover"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(parent, "keep-file"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(parent, "a-file"), []byte("x"), 0o644))
+	final := filepath.Join(dataDir, shippedBaseDir)
+	require.NoError(t, os.MkdirAll(final, 0o755))
+	require.NoError(t, os.MkdirAll(final+".old", 0o755))
+	leftover := filepath.Join(dataDir, ".tmp-shipped-123")
+	require.NoError(t, os.MkdirAll(leftover, 0o755))
 
 	dir, err := ExtractShippedSkills(dataDir, "v2")
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(parent, "v2"), dir)
+	assert.Equal(t, final, dir)
+	assert.Equal(t, final, ShippedSkillsDir())
 
-	_, statErr := os.Stat(filepath.Join(parent, ".tmp-leftover"))
-	assert.NoError(t, statErr, "点开头的临时目录不动")
-	_, keepErr := os.Stat(filepath.Join(parent, "keep-file"))
-	assert.True(t, os.IsNotExist(keepErr), "旧版本目录被清掉")
-	_, fileErr := os.Stat(filepath.Join(parent, "a-file"))
-	assert.NoError(t, fileErr, "非目录项不动")
+	_, oldErr := os.Stat(final + ".old")
+	assert.True(t, os.IsNotExist(oldErr), "stale backup is removed")
+	_, tmpErr := os.Stat(leftover)
+	assert.True(t, os.IsNotExist(tmpErr), "stale temp dir is removed")
+}
+
+// The fast path (same version already extracted) must clean up leftovers too.
+//
+// It returns before touching the tree — that is what keeps a restart from
+// changing the tree's mtime — but a run killed AFTER the swap left a
+// shipped-skills.old copy beside a perfectly good tree, and one killed DURING
+// staging left a .tmp-shipped-* dir. Returning early on the fast path left both
+// there forever, which is exactly the crash-loop pile-up the cleanup exists to
+// prevent.
+func TestExtractShippedSkills_FastPathStillCleansLeftovers(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Cleanup(func() { SetShippedSkillsDir("") })
+
+	// First run: a good tree at the fixed path.
+	final, err := ExtractShippedSkills(dataDir, "v2")
+	require.NoError(t, err)
+
+	// Simulate leftovers from an interrupted run of the SAME version.
+	require.NoError(t, os.MkdirAll(final+".old", 0o755))
+	leftover := filepath.Join(dataDir, ".tmp-shipped-999")
+	require.NoError(t, os.MkdirAll(leftover, 0o755))
+
+	dir, err := ExtractShippedSkills(dataDir, "v2")
+	require.NoError(t, err)
+	assert.Equal(t, final, dir)
+
+	_, oldErr := os.Stat(final + ".old")
+	assert.True(t, os.IsNotExist(oldErr), "the fast path must still drop a stale backup")
+	_, tmpErr := os.Stat(leftover)
+	assert.True(t, os.IsNotExist(tmpErr), "the fast path must still drop a stale staging dir")
 }

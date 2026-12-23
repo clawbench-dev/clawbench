@@ -1,7 +1,7 @@
 <template>
-  <Teleport to="body">
-    <Transition name="dlg">
-      <div v-if="dlg.state.value.visible" ref="overlayRef" class="dlg-overlay" :style="{ zIndex: 3000 }" tabindex="-1" @click.self="handleOverlayClick" @keydown.escape="handleCancel" @keydown.enter="handleKeyEnter">
+  <Teleport :to="teleportTarget">
+    <Transition name="dlg" @after-leave="onAfterLeave">
+      <div v-if="dlg.state.value.visible" ref="overlayRef" class="dlg-overlay" :class="{ 'dlg-overlay--scoped': scoped }" :style="{ zIndex: 3000 }" tabindex="-1" @click.self="handleOverlayClick" @keydown.escape="handleCancel" @keydown.enter="handleKeyEnter">
         <div class="dlg-box">
           <div v-if="dlg.state.value.title" class="dlg-title">
             <span class="dlg-title-icon">
@@ -84,7 +84,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Info, MessageSquareText, Sparkles } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -93,6 +93,7 @@ import '@/assets/modal-footer-btn.css'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
 import { useSelectAllDeleteRecovery } from '@/composables/useSelectAllDeleteRecovery'
 import { appLog } from '@/utils/appLog'
+import { isOverlayScopeAttached } from '@/composables/overlayScope'
 
 const { t } = useI18n()
 const dlg = useDialog()
@@ -101,6 +102,36 @@ const inputRef = ref<HTMLTextAreaElement | HTMLInputElement | null>(null)
 const overlayRef = ref<HTMLElement | null>(null)
 const extraPrimed = ref(false)
 const generating = ref(false)
+// The element the overlay is mounted into. `visible` turning false does NOT
+// remove the overlay from the screen immediately — the leave transition keeps
+// it mounted for its whole duration. Reading the target straight off the dialog
+// state made that closing overlay follow `useDialog.resolve()`, which clears
+// `scopeTarget` in the same tick as `visible` (and any caller clearing it
+// early): the Teleport then re-parented the fading overlay into <body>, where
+// the unscoped `position: fixed; inset: 0` rule covered the whole viewport for
+// the length of the fade — the "confirm box flashes full-screen as it closes"
+// bug. So freeze the target for as long as the overlay is on screen and drop
+// it only after the leave has finished.
+const liveTarget = computed(() => {
+  const el = dlg.state.value.scopeTarget
+  return isOverlayScopeAttached(el) ? el : null
+})
+const scopedTarget = ref<HTMLElement | null>(null)
+watch(
+  [() => dlg.state.value.visible, liveTarget],
+  ([visible, el]) => {
+    if (visible) scopedTarget.value = el
+  },
+  { immediate: true },
+)
+const scoped = computed(() => !!scopedTarget.value)
+const teleportTarget = computed(() => scopedTarget.value ?? 'body')
+
+function onAfterLeave() {
+  // A new dialog opened while the old one was leaving reuses this element; its
+  // own scope is already latched and must not be dropped here.
+  if (!dlg.state.value.visible) scopedTarget.value = null
+}
 let unregisterBack: (() => void) | null = null
 
 // Android WebView: deleting the whole selection (which `select()` below creates)
@@ -225,6 +256,13 @@ onBeforeUnmount(() => {
   z-index: var(--z-modal);
   padding: 0 var(--space-8);
   outline: none;
+}
+
+/* Scoped dialog: mounted inside its owning panel/column; the mask stays
+   inside that element instead of covering the whole viewport. */
+.dlg-overlay.dlg-overlay--scoped {
+  position: absolute;
+  inset: 0;
 }
 
 .dlg-box {

@@ -59,6 +59,9 @@ func withVisionSetup(t *testing.T, helperURL, helperModel string, vision bool) {
 	pid := int64(1)
 	model.ReplaceProviders([]*model.Provider{{
 		ID: pid, Name: "Test", Protocol: model.ProviderProtocolOpenAI,
+		// Every fake endpoint in this file speaks chat completions; a provider
+		// that names no wire API is called on the Responses endpoint instead.
+		WireAPI: model.ProviderWireChat,
 		BaseURL: helperURL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
 	}})
 	model.ConfigInstance.HelperModel.ProviderID = &pid
@@ -142,6 +145,7 @@ func TestServePDFPageText_HelperTextOnlyFallsBackToProviderVisionModel(t *testin
 		ID:           pid,
 		Name:         "Vision Provider",
 		Protocol:     model.ProviderProtocolOpenAI,
+		WireAPI:      model.ProviderWireChat,
 		BaseURL:      vision.URL,
 		APIKey:       "k",
 		AuthMode:     model.ProviderAuthAuto,

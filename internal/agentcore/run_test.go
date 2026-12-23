@@ -1108,6 +1108,54 @@ func TestRun_ReplaysThinkingWithToolCalls(t *testing.T) {
 	}
 }
 
+// TestRun_ReplaysSignatureWithoutSummary pins the same round-trip for a model
+// that exposes no readable summary: the block has no text, only the provider's
+// signature (the Responses API's encrypted reasoning payload). Dropping the part
+// because its text is empty leaves the next round unable to send the block back,
+// which is what a store=false multi-round turn requires.
+func TestRun_ReplaysSignatureWithoutSummary(t *testing.T) {
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		func(llm.Request) []llm.Event {
+			return []llm.Event{
+				{Kind: llm.KindReasoningSignature, Signature: `{"id":"rs_1","encrypted_content":"CIPHER"}`},
+				{Kind: llm.KindToolCallStart, ToolCall: &llm.ToolCall{ID: "c1", Name: "read"}},
+				{Kind: llm.KindToolCallDelta, ToolCall: &llm.ToolCall{Arguments: `{"path":"a.txt"}`}},
+				{Kind: llm.KindDone},
+			}
+		},
+		textRound("done"),
+	}}
+
+	spec := Spec{
+		Client:  client,
+		Prompt:  "hi",
+		WorkDir: t.TempDir(),
+		Policy:  model.ToolPolicy{Allow: []string{model.CapFSRead}}.Normalized(),
+	}
+	collect(t, Run(context.Background(), spec))
+
+	if client.roundCount() < 2 {
+		t.Fatalf("expected a second round, got %d", client.roundCount())
+	}
+	var found *llm.Thinking
+	for _, m := range client.request(1).Messages {
+		if m.Role != llm.RoleAssistant {
+			continue
+		}
+		for _, p := range m.Parts {
+			if p.Thinking != nil {
+				found = p.Thinking
+			}
+		}
+	}
+	if found == nil {
+		t.Fatal("a reasoning block with only a signature must still be replayed")
+	}
+	if found.Text != "" || found.Signature != `{"id":"rs_1","encrypted_content":"CIPHER"}` {
+		t.Fatalf("thinking = %+v, want the signature preserved with no text", *found)
+	}
+}
+
 // TestRun_SkillToolsIgnoreTheCapabilitySet pins the wiring that makes a
 // sandboxed agent still usable: skill_list/skill_read are declared from
 // Spec.Skills, NOT from Policy. An agent with every capability switched off must

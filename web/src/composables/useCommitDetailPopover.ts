@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { useOverlayForm } from './useOverlayForm.ts'
+import { getLastOverlayScopeTarget, overlayScopeTargetOf } from '@/composables/overlayScope'
 
 /**
  * One changed file in a commit, as returned by /api/git/commit-detail.
@@ -46,6 +47,8 @@ export interface CommitDetailPopoverState {
     status: CommitDetailStatus
     detail: CommitDetail | null
     form: CommitDetailForm
+    /** Panel/column the triggering chip lives in; null = global. */
+    scopeTarget?: HTMLElement | null
 }
 
 /**
@@ -60,6 +63,7 @@ export const commitDetailState = reactive<CommitDetailPopoverState>({
     status: 'loading',
     detail: null,
     form: 'card',
+    scopeTarget: null,
 })
 
 /** Recently opened commits, so re-opening the same chip is instant. */
@@ -121,6 +125,7 @@ export function closeCommitDetailPopover(): void {
     commitDetailState.detail = null
     commitDetailState.status = 'loading'
     commitDetailState.form = 'card'
+    commitDetailState.scopeTarget = null
 }
 
 async function loadDetail(sha: string): Promise<void> {
@@ -204,6 +209,7 @@ export function prefetchCommitDetail(sha: string): void {
 export function openCommitDetailPopover(anchorEl: HTMLElement, sha: string): void {
     commitDetailState.visible = true
     commitDetailState.anchorEl = anchorEl
+    commitDetailState.scopeTarget = overlayScopeTargetOf(anchorEl) ?? getLastOverlayScopeTarget()
     commitDetailState.sha = sha
     // Same decision the file quick-preview makes (useOverlayForm): a floating
     // card where there is room beside the chip, a drawer where there is not.

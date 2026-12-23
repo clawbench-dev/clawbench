@@ -49,10 +49,14 @@ vi.mock('@/i18n', () => ({
 // terminal events the user already saw in the foreground.
 const mockUpdateLastSeenEventId = vi.fn()
 const mockDismissEventNotification = vi.fn()
+// 安卓壳新增的「整个 App 还在前台吗」——默认没有这个方法（老壳 / 桌面壳），
+// 需要它的用例自己改这个函数。
+const mockIsAppInForeground = vi.fn<() => boolean | undefined>(() => undefined)
 vi.mock('@/utils/clawbenchNative', () => ({
     getNative: () => ({
         updateLastSeenEventId: (...args: unknown[]) => mockUpdateLastSeenEventId(...args),
         dismissEventNotification: (...args: unknown[]) => mockDismissEventNotification(...args),
+        isAppInForeground: () => mockIsAppInForeground(),
     }),
 }))
 
@@ -182,6 +186,8 @@ describe('useGlobalEvents', () => {
         mockPlayImmediateNotificationSound.mockReset()
         mockUpdateLastSeenEventId.mockReset()
         mockDismissEventNotification.mockReset()
+        mockIsAppInForeground.mockReset()
+        mockIsAppInForeground.mockReturnValue(undefined)
         mockToastShow.mockReset()
         _resetMeetingVisibilityForTest()
         appModeState.value = false  // Default to browser mode
@@ -596,6 +602,26 @@ describe('useGlobalEvents', () => {
             expect(ws.readyState).toBe(MockWebSocket.CLOSED)
         })
 
+        it('keeps the socket when the app is still in front (Android browser page covers the WebView)', () => {
+            // 安卓上浏览器是独立的一页（BrowserActivity）：打开它会让主界面走
+            // onPause、visibilitychange 变 hidden，但整个 App 还在前台。照旧规则
+            // 断连的代价：服务端清掉浏览器认领，AI 的 browser_* 命令再没人接。
+            appModeState.value = true
+            desktopAppState.value = false
+            mockIsAppInForeground.mockReturnValue(true)
+            events.init()
+            const ws = connectAndGetWs()
+
+            Object.defineProperty(document, 'visibilityState', {
+                value: 'hidden',
+                writable: true,
+                configurable: true,
+            })
+            document.dispatchEvent(new Event('visibilitychange'))
+
+            expect(ws.readyState).toBe(MockWebSocket.OPEN)
+        })
+
         it('should reconnect on foreground after background', () => {
             appModeState.value = true  // App mode for disconnect behavior
             events.init()
@@ -819,6 +845,54 @@ describe('useGlobalEvents', () => {
 
             expect(getLatestWs()).toBe(ws)
             expect(ws.readyState).toBe(MockWebSocket.OPEN)
+        })
+
+        it('still emits clawbench-foreground on a light resume from the browser page', () => {
+            // 「从浏览器页面回来」那次是轻量恢复：不重新拨号，但前台广播必须照发
+            // ——别的 composable 靠它同步自己的状态（overlay 计时器、会话重开）。
+            events.init()
+            const ws = connectAndGetWs()
+            expect(events.wsStatus.value).toBe('connected')
+
+            let foregroundEvents = 0
+            const onForeground = () => { foregroundEvents++ }
+            window.addEventListener('clawbench-foreground', onForeground)
+            try {
+                // 轻量恢复：回调收到 { light: true }（测试里的 mock 把参数丢掉了，
+                // 这里直接按真实签名调一次）。
+                for (const cb of [...resumeListeners]) {
+                    (cb as unknown as (info?: { light?: boolean }) => void)({ light: true })
+                }
+            } finally {
+                window.removeEventListener('clawbench-foreground', onForeground)
+            }
+
+            expect(foregroundEvents).toBe(1)
+            // 轻量恢复不该把还活着的 socket 换掉。
+            expect(getLatestWs()).toBe(ws)
+            expect(ws.readyState).toBe(MockWebSocket.OPEN)
+        })
+
+        it('light resume redials when the socket is silent instead of probing a dead one', () => {
+            // The light branch asks the SAME classifier as every other resume
+            // path. A socket that is OPEN locally but has gone silent is not
+            // "alive" — probing it would cost PROBE_TIMEOUT_MS and then redial
+            // anyway, and it would make the light path a second liveness
+            // detector (see singleLivenessCheck.test.ts).
+            vi.useFakeTimers()
+            events.init()
+            const ws = connectAndGetWs()
+            vi.setSystemTime(Date.now() + MESSAGE_STALE * 2)
+
+            for (const cb of [...resumeListeners]) {
+                (cb as unknown as (info?: { light?: boolean }) => void)({ light: true })
+            }
+
+            // Redialled immediately — no probe was put on the wire.
+            const rebuilt = getLatestWs()
+            expect(rebuilt).not.toBe(ws)
+            expect(ws.readyState).toBe(MockWebSocket.CLOSED)
+            vi.useRealTimers()
         })
 
         it('re-arms a socket that died while backgrounded in browser mode too', () => {
@@ -1349,7 +1423,7 @@ describe('useGlobalEvents', () => {
             expect(mockShowBrowserNotification).toHaveBeenCalledTimes(1)
         })
 
-        it('shows browser notification for permission_pending with the localized tool name', () => {
+        it('shows browser notification for card_pending with the card title', () => {
             vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
             vi.spyOn(document, 'hasFocus').mockReturnValue(false)
 
@@ -1358,15 +1432,14 @@ describe('useGlobalEvents', () => {
                 type: 'event',
                 id: nextId(),
                 event: 'session_update',
-                data: { session_id: 's3', status: 'permission_pending', tool_name: 'Bash' },
+                data: { session_id: 's3', status: 'card_pending', card_id: 'card-req-1', card_title: '删除任务' },
             })
 
             expect(mockShowBrowserNotification).toHaveBeenCalledTimes(1)
-            // i18n is mocked to echo the key, so this proves the body went
-            // through the name table instead of rendering the raw wire name.
+            // 正文是卡片的标题（通知要说清是哪一张卡在等人）。
             expect(mockShowBrowserNotification).toHaveBeenCalledWith(
                 'chat.push.actionRequired',
-                expect.objectContaining({ body: 'tool.name.bash' })
+                expect.objectContaining({ body: '删除任务' })
             )
         })
 
@@ -1463,7 +1536,7 @@ describe('useGlobalEvents', () => {
             )
         })
 
-        it('uses default i18n body for permission_pending without tool_name', () => {
+        it('uses default i18n body for card_pending without a card title', () => {
             vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
             vi.spyOn(document, 'hasFocus').mockReturnValue(false)
 
@@ -1472,11 +1545,11 @@ describe('useGlobalEvents', () => {
                 type: 'event',
                 id: nextId(),
                 event: 'session_update',
-                data: { session_id: 's3', status: 'permission_pending' },
+                data: { session_id: 's3', status: 'card_pending' },
             })
 
             expect(mockShowBrowserNotification).toHaveBeenCalledTimes(1)
-            // title = ActionRequired, body = ActionRequired (no tool_name)
+            // title = ActionRequired, body = ActionRequired (no card title)
             expect(mockShowBrowserNotification).toHaveBeenCalledWith(
                 'chat.push.actionRequired',
                 expect.objectContaining({ body: 'chat.push.actionRequired' })
@@ -1528,7 +1601,7 @@ describe('useGlobalEvents', () => {
 
             const ws = connectAndGetWs()
             ws.receive({ type: 'event', id: nextId(), event: 'session_update', data: { status: 'running' } })
-            ws.receive({ type: 'event', id: nextId(), event: 'session_update', data: { status: 'permission_resolved' } })
+            ws.receive({ type: 'event', id: nextId(), event: 'session_update', data: { status: 'card_resolved' } })
 
             expect(mockShowBrowserNotification).not.toHaveBeenCalled()
         })

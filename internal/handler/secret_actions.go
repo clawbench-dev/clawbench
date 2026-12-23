@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"clawbench/internal/agentcore/tools"
+	"clawbench/internal/confirm"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/secretredact"
@@ -79,6 +80,23 @@ func serveSecretTool(w http.ResponseWriter, r *http.Request, toolName string, ne
 		return
 	}
 
+	// 会话归属（只对 secret_request 需要）：卡片要弹在这次调用所属的那个会话
+	// 里，规则与需确认卡完全同一套（请求头 > 该专家唯一在跑的会话 > 主进程
+	// 唯一在跑的会话）。归不到就不弹、不猜，把原因交给模型——猜错会把一张要
+	// 凭证的卡片塞进别人的会话，而静默不弹会让模型以为用户在装傻。
+	sessionID := ""
+	if toolName == secrettools.ToolRequest {
+		var why string
+		sessionID, why = confirm.ResolveSession(r)
+		if sessionID == "" {
+			slog.Warn("secret request: cannot attribute the request to a session",
+				"path", r.URL.Path, "why", why)
+			model.WriteError(w, model.NewAppError(
+				http.StatusConflict, secretrequest.ErrUnattributed.Error(), secretrequest.ErrUnattributed))
+			return
+		}
+	}
+
 	values, err := secretstore.ResolveAll()
 	if err != nil {
 		slog.Error("secret tool: failed to load credentials", slog.String("tool", toolName), slog.String("error", err.Error()))
@@ -108,13 +126,14 @@ func serveSecretTool(w http.ResponseWriter, r *http.Request, toolName string, ne
 		})
 		return
 	}
-	res := tool.Run(tools.Env{Ctx: r.Context(), Root: root}, raw)
+	res := tool.Run(tools.Env{Ctx: r.Context(), Root: root, SessionID: sessionID}, raw)
 	writeJSON(w, http.StatusOK, secretToolResponse{Text: res.Text, IsError: res.IsError})
 }
 
 // ServeSecretRequestRespond handles POST /api/secrets/request/respond — the UI
-// answers the credential input card. On save the value is written straight to
-// the vault; the waiting tool only learns the outcome, never the value.
+// answers the credential card waiting in its session. On save the value is
+// written straight to the vault; the card is settled with a value-free answer
+// and the waiting tool only learns the outcome, never the value.
 func ServeSecretRequestRespond(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return

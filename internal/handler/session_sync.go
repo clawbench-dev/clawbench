@@ -52,7 +52,9 @@ func groupLoadSessionReplay(client *ai.ClawBenchACPClient) []replayMessage {
 				toolCalls = append(toolCalls, b)
 			}
 		}
-		contentMap := map[string]any{strBlocks: blocks}
+		// Stored (slim) shape: tool input/output go to chat_tool_calls, not the
+		// content row. Explicit because ContentBlock marshals itself in full.
+		contentMap := map[string]any{strBlocks: model.SlimBlocks(blocks)}
 		if currentRole == strAssistant {
 			contentMap["metadata"] = map[string]any{jsonTransport: transportACP}
 		}
@@ -178,7 +180,7 @@ func stripSystemInstructions(t string) (string, bool) {
 // 返回实际插入条数。
 func persistReplayMessages(sessionID, projectPath, backend string, messages []replayMessage) int {
 	// Resolved once, outside the loop: every message belongs to the same project.
-	projectID, err := store.ProjectIDForPath(projectPath)
+	projectID, err := service.ProjectIDForPath(projectPath)
 	if err != nil {
 		slog.Error("handler: cannot resolve project for replay messages", "error", err)
 		return 0
@@ -261,7 +263,7 @@ func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 	// 校验会话归属当前项目，并读取 external_session_id
 	// The session stores a project id, so resolve the caller's project to
 	// compare ids (a renamed directory must not break the ownership check).
-	callerProjectID, idErr := store.ProjectIDForPath(projectPath)
+	callerProjectID, idErr := service.ProjectIDForPath(projectPath)
 	if idErr != nil {
 		model.WriteError(w, model.Internal(idErr))
 		return

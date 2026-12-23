@@ -808,9 +808,9 @@ describe('SettingsItem', () => {
         type: 'multi-select',
         modelValue: [],
         options: agents,
-        allOptionLabel: '全部智能体',
+        allOptionLabel: '全部专家',
       })
-      expect(wrapper.find('.settings-item__value').text()).toBe('全部智能体')
+      expect(wrapper.find('.settings-item__value').text()).toBe('全部专家')
     })
 
     // The sheet is a BottomSheet (teleported + gated on `open`); stub it to a
@@ -822,7 +822,7 @@ describe('SettingsItem', () => {
           type: 'multi-select',
           modelValue,
           options: agents,
-          allOptionLabel: '全部智能体',
+          allOptionLabel: '全部专家',
         },
         global: {
           plugins: [i18n],
@@ -836,7 +836,7 @@ describe('SettingsItem', () => {
       const rows = wrapper.findAll('.settings-item__option')
       // The row sits above the agent rows and is not checked while a subset is
       // selected.
-      expect(rows[0].text()).toContain('全部智能体')
+      expect(rows[0].text()).toContain('全部专家')
       expect(rows[0].find('.settings-item__option-check').exists()).toBe(false)
 
       await rows[0].trigger('click')
@@ -847,6 +847,36 @@ describe('SettingsItem', () => {
       const wrapper = mountMulti([])
       const allRow = wrapper.findAll('.settings-item__option')[0]
       expect(allRow.find('.settings-item__option-check').exists()).toBe(true)
+    })
+
+    it('offers a search box that narrows the rows by label', async () => {
+      const wrapper = mountMulti(['a'])
+      const vm = wrapper.vm as any
+      expect(vm.$.setupState.showSearch).toBe(true)
+      vm.$.setupState.searchQuery = 'agent b'
+      await nextTick()
+      expect(vm.$.setupState.filteredRenderOptions.map((o: any) => o.value)).toEqual(['b'])
+      // The search does not touch the selection.
+      expect(wrapper.emitted('update:modelValue')).toBeFalsy()
+    })
+
+    it('shows the no-match line when the search hides every row', async () => {
+      const wrapper = mountMulti([])
+      const vm = wrapper.vm as any
+      vm.$.setupState.searchQuery = 'zzz'
+      await nextTick()
+      expect(vm.$.setupState.filteredRenderOptions).toEqual([])
+      expect(wrapper.find('.settings-item__option-empty').exists()).toBe(true)
+    })
+
+    it('keeps the plain single select free of a search box', () => {
+      const wrapper = mountItem({
+        type: 'select',
+        modelValue: 'a',
+        options: agents,
+      })
+      const vm = wrapper.vm as any
+      expect(vm.$.setupState.showSearch).toBe(false)
     })
 
     it('closes the picker from the footer and reports the end of editing', async () => {
@@ -1431,9 +1461,10 @@ describe('SettingsItem — date', () => {
   })
 
   it('keeps the old value when the picker is cleared', async () => {
-    // An empty native date input yields "". Emitting it would send an empty
-    // anchor_date, which the server rejects — the row would look edited but
-    // stay unchanged, with no explanation.
+    // An empty date yields ""; emitting it would send an empty anchor_date,
+    // which the server rejects — the row would look edited but stay unchanged.
+    // The date editor has no Clear button at all, and an empty value is not
+    // confirmable, so the old anchor stays.
     const w = mountItem({ type: 'date', modelValue: '2026-10-14' })
     await w.find('.settings-item').trigger('click')
     await nextTick()
@@ -1443,6 +1474,54 @@ describe('SettingsItem — date', () => {
     await w.find('.settings-item__editor-confirm').trigger('click')
 
     expect(w.emitted('update:modelValue')).toBeUndefined()
+  })
+
+  it('picks a date through the calendar popup and emits it on confirm', async () => {
+    const w = mountItem({ type: 'date', modelValue: '2026-10-14' })
+    await w.find('.settings-item').trigger('click')
+    await nextTick()
+
+    // Open the calendar via the field itself (real user path), then click a day
+    // and confirm inside the teleported dialog.
+    await w.find('.picker-field').trigger('click')
+    await nextTick()
+    const panel = document.body.querySelector<HTMLElement>('.picker-panel')!
+    expect(panel).toBeTruthy()
+    expect(panel.querySelector('.picker-actions button')?.textContent).not.toBe('清除')
+    const day = panel.querySelector<HTMLButtonElement>('[data-date="2026-10-20"]')!
+    day.click()
+    await nextTick()
+    const buttons = panel.querySelectorAll<HTMLButtonElement>('.picker-actions:last-child button')
+    expect(buttons[buttons.length - 1].disabled).toBe(false)
+    buttons[buttons.length - 1].click()
+    await nextTick()
+    await w.find('.settings-item__editor-confirm').trigger('click')
+
+    expect(w.emitted('update:modelValue')?.[0]).toEqual(['2026-10-20'])
+  })
+
+  it('clears the time half via the wheel popup but never the date half', async () => {
+    const w = mountItem({ type: 'datetime', modelValue: '2026-10-14T09:30:00' })
+    await w.find('.settings-item').trigger('click')
+    await nextTick()
+    const fields = w.findAll('.picker-field')
+    expect(fields).toHaveLength(2)
+    await fields[1].trigger('click')
+    await nextTick()
+    const panel = document.body.querySelector<HTMLElement>('.picker-panel')!
+    panel.querySelector<HTMLButtonElement>('.picker-actions button')!.click()
+    await nextTick()
+    await w.find('.settings-item__editor-confirm').trigger('click')
+
+    expect(w.emitted('update:modelValue')?.[0]).toEqual(['2026-10-14'])
+    // The date half has no clear button in its own popup.
+    const w2 = mountItem({ type: 'datetime', modelValue: '2026-10-14T09:30:00' })
+    await w2.find('.settings-item').trigger('click')
+    await nextTick()
+    await w2.findAll('.picker-field')[0].trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('.picker-panel .picker-actions button')?.textContent).not.toBe('清除')
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
   })
 
   it('uses the date editor, not the free-text one', async () => {

@@ -49,19 +49,13 @@ export interface CrossProjectSession {
   agentName?: string
   /** Custom avatar SVG for exactly those unresolvable agents (see agentName). */
   agentAvatar?: string
-  /**
-   * Display name of the agent this session was taken over FROM (its agent was
-   * deleted and the default agent inherited it). Empty/absent = never taken
-   * over; drives the "已接管" badge.
-   */
-  agentTakeoverFrom?: string
   model?: string
   /** 'group' for a group-chat session; drives the group row rendering. */
   sessionType?: string
   /** Active-member preview for a group row (see model.GroupMemberPreview). */
   groupMembers?: GroupMemberPreview[]
   running: boolean
-  pendingApproval: boolean
+  pendingCard: boolean
   unreadCount: number
   updatedAt: string
 }
@@ -72,7 +66,7 @@ export interface GroupMemberPreview {
   agentId: string
   name: string
   backend: string
-  /** 成员自身头像 SVG（agent_avatar）；缺失时 AvatarStack 回退智能体头像。 */
+  /** 成员自身头像 SVG（agent_avatar）；缺失时 AvatarStack 回退专家头像。 */
   avatar?: string
   /** The group host; the row's mode chip is derived from its presence. */
   isHost?: boolean
@@ -130,15 +124,14 @@ function toSession(raw: Record<string, unknown>): CrossProjectSession {
     agentName: raw.agentName ? String(raw.agentName) : undefined,
     agentAvatar: raw.agentAvatar ? String(raw.agentAvatar) : undefined,
     // Field-by-field mapping: anything the server adds must be listed here or it
-    // silently disappears in this pane (the badge did exactly that).
-    agentTakeoverFrom: raw.agentTakeoverFrom ? String(raw.agentTakeoverFrom) : undefined,
+    // silently disappears in this pane.
     model: raw.model ? String(raw.model) : undefined,
     sessionType: raw.sessionType ? String(raw.sessionType) : undefined,
     groupMembers: Array.isArray(raw.groupMembers)
       ? (raw.groupMembers as GroupMemberPreview[])
       : undefined,
     running: !!raw.running,
-    pendingApproval: !!raw.pendingApproval,
+    pendingCard: !!raw.pendingCard,
     unreadCount: Number(raw.unreadCount ?? 0),
     updatedAt: String(raw.updatedAt ?? ''),
   }

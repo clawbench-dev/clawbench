@@ -10,7 +10,9 @@ import (
 	"clawbench/internal/grouprouting"
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 	"clawbench/internal/summarize"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,7 +74,7 @@ func runCruiseLoop(t *testing.T, sessionID string, first DrainResult, rounds []D
 // TestCruiseRunner_DisabledStops verifies that with the switch OFF the runner
 // refuses to continue immediately.
 func TestCruiseRunner_DisabledStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-off"
 	sid := cruiseTestSession(t, project)
 
@@ -94,7 +96,7 @@ func TestCruiseRunner_DisabledStops(t *testing.T) {
 // CONFIRMATION round (attempt>1) declared the goal met, the runner stops and
 // writes the cruise-complete system line.
 func TestCruiseRunner_PreviousConfirmSatisfiedStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-satisfied"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))
@@ -112,7 +114,7 @@ func TestCruiseRunner_PreviousConfirmSatisfiedStops(t *testing.T) {
 	assert.Equal(t, 0, calls, "no further turn after a satisfied confirmation")
 
 	// The "task confirmed complete" line must be written.
-	msgs, err := GetMessagesBySessionIDRaw(sid)
+	msgs, err := store.GetMessagesBySessionIDRaw(sid)
 	require.NoError(t, err)
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "CruiseSatisfied", map[string]any{"Rounds": 1})
 	found := false
@@ -128,7 +130,7 @@ func TestCruiseRunner_PreviousConfirmSatisfiedStops(t *testing.T) {
 // at the boundary: attempt==1 with prev.GoalSatisfied=true must NOT stop — the
 // runner runs a confirmation round instead.
 func TestCruiseRunner_UserTurnTagIgnoredEvenWhenSatisfied(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-usertag"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))
@@ -159,7 +161,7 @@ func TestCruiseRunner_UserTurnTagIgnoredEvenWhenSatisfied(t *testing.T) {
 // TestCruiseRunner_CapStops verifies the round budget: once GetGroupMaxSpeeches()
 // confirmation rounds have run, the runner stops and writes the cap line.
 func TestCruiseRunner_CapStops(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-cap"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))
@@ -180,7 +182,7 @@ func TestCruiseRunner_CapStops(t *testing.T) {
 	assert.False(t, ok, "the round cap must stop the loop")
 	assert.Equal(t, 0, calls)
 
-	msgs, err := GetMessagesBySessionIDRaw(sid)
+	msgs, err := store.GetMessagesBySessionIDRaw(sid)
 	require.NoError(t, err)
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "CruiseMaxRounds")
 	found := false
@@ -196,7 +198,7 @@ func TestCruiseRunner_CapStops(t *testing.T) {
 // confirmation round: the "checking" line is written, the previous bubble is
 // finalized, and the confirmation turn runs.
 func TestCruiseRunner_WritesConfirmingLineAndRunsTurn(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-single-confirm"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))
@@ -222,7 +224,7 @@ func TestCruiseRunner_WritesConfirmingLineAndRunsTurn(t *testing.T) {
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, int64(42), finalized, "the previous turn's bubble must be finalized")
 
-	msgs, err := GetMessagesBySessionIDRaw(sid)
+	msgs, err := store.GetMessagesBySessionIDRaw(sid)
 	require.NoError(t, err)
 	want := i18n.T(i18n.LocalizerForLocale(model.Language), "CruiseConfirming")
 	n := 0
@@ -335,7 +337,7 @@ func TestCruiseLoop_UserTurnTagDoesNotEndOnFirstAttempt(t *testing.T) {
 // dequeue never clears it, so the loop reaching the retire re-check with the
 // mark still set is the production shape.
 func TestCruiseLoop_StaleWakeDoesNotRepeatSatisfiedLine(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/cruise-stale-wake"
 	sid := cruiseTestSession(t, project)
 	require.NoError(t, SetSessionCruise(sid, true))
@@ -431,4 +433,117 @@ func TestTerminalFailureIsNotACleanFinish(t *testing.T) {
 		[]model.ContentBlock{{Type: blockTypeWarning, Text: "crashed", Reason: ai.ReasonBackendExit}})
 	assert.Equal(t, ai.ReasonBackendExit, resumable)
 	assert.True(t, shouldRetryTurn(resumable))
+}
+
+// TestCruiseLoop_DisarmsCruiseWhenRunEnds pins the ONE-SHOT contract: a run that
+// cruised turns the switch — and the auto-approve that enabling it forced on —
+// back OFF the moment the run ends, so the next message in the session is an
+// ordinary turn.
+func TestCruiseLoop_DisarmsCruiseWhenRunEnds(t *testing.T) {
+	testfixtures.GroupDB(t)
+	project := "/tmp/cruise-disarm"
+	sid := cruiseTestSession(t, project)
+	require.NoError(t, SetSessionCruise(sid, true))
+	require.NoError(t, UpdateSessionAutoApprove(sid, true))
+
+	_, created := TryClaimSessionRun(sid)
+	require.True(t, created)
+	defer FinishSessionRun(sid)
+
+	hook := NewCruiseRunner(CruiseRunnerConfig{
+		Ctx:         context.Background(),
+		SessionID:   sid,
+		ProjectPath: project,
+		RunTurn: func(string) DrainResult {
+			return DrainResult{MsgID: 2, GoalSatisfied: true}
+		},
+	})
+	RunDrainLoop(DrainConfig{
+		SessionID:            sid,
+		ProjectPath:          project,
+		CruiseContinue:       hook,
+		MarkDoneAndSendFinal: func(ai.StreamEvent) {},
+	}, DrainResult{MsgID: 1})
+
+	assert.False(t, GetSessionCruise(sid), "cruise must turn itself off when the run ends")
+	assert.False(t, GetSessionAutoApprove(sid), "the auto-approve cruise forced on must go off with it")
+}
+
+// TestCruiseDisarm_KeptAcrossRestartShutdown pins the one exception: an
+// interruption (graceful shutdown / crash) is NOT a finished run — restart-resume
+// continues the turn, and that resumed turn must still cruise. The switch has to
+// survive, or the "it kept working after a restart" promise breaks.
+func TestCruiseDisarm_KeptAcrossRestartShutdown(t *testing.T) {
+	testfixtures.GroupDB(t)
+	project := "/tmp/cruise-restart-keep"
+	sid := cruiseTestSession(t, project)
+	require.NoError(t, SetSessionCruise(sid, true))
+	require.NoError(t, UpdateSessionAutoApprove(sid, true))
+
+	prev := ResetShuttingDownForTest()
+	require.False(t, prev, "setup: the package must not already be marked as shutting down")
+	t.Cleanup(func() { ResetShuttingDownForTest() })
+
+	// A restart records the cancel reason on the session before cancelling.
+	SetCancelReason(sid, cancelReasonRestart)
+	t.Cleanup(func() { GetAndClearCancelReason(sid) })
+	MarkShuttingDown()
+
+	DisarmCruiseOnRunEnd(sid)
+
+	assert.True(t, GetSessionCruise(sid), "a restart-interrupted run must keep cruise on for the resumed turn")
+	assert.True(t, GetSessionAutoApprove(sid), "auto-approve must survive the restart too")
+}
+
+// TestCruiseDisarm_KeptForRestartCancelReason pins the reason check on its own:
+// even before the shutdown flag is consulted, a turn whose cancel reason is
+// "restart" is an interruption, not a finished run.
+func TestCruiseDisarm_KeptForRestartCancelReason(t *testing.T) {
+	testfixtures.GroupDB(t)
+	project := "/tmp/cruise-restart-reason"
+	sid := cruiseTestSession(t, project)
+	require.NoError(t, SetSessionCruise(sid, true))
+
+	SetCancelReason(sid, cancelReasonRestart)
+	t.Cleanup(func() { GetAndClearCancelReason(sid) })
+
+	DisarmCruiseOnRunEnd(sid)
+
+	assert.True(t, GetSessionCruise(sid), "cancel reason restart must keep cruise on")
+}
+
+// TestCruiseDisarm_UserCancelStillDisarms: a user pressing stop ends the run for
+// good, so cruise goes off there too (only restart/shutdown keeps it).
+func TestCruiseDisarm_UserCancelStillDisarms(t *testing.T) {
+	testfixtures.GroupDB(t)
+	project := "/tmp/cruise-user-cancel"
+	sid := cruiseTestSession(t, project)
+	require.NoError(t, SetSessionCruise(sid, true))
+
+	SetCancelReason(sid, cancelReasonUser)
+	t.Cleanup(func() { GetAndClearCancelReason(sid) })
+
+	DisarmCruiseOnRunEnd(sid)
+
+	assert.False(t, GetSessionCruise(sid), "a user cancel ends the run; cruise must go off")
+}
+
+// TestCruiseDisarm_GroupSessionDisarms fans the disarm out to a group the same
+// way the switch is set: the group row AND every member row lose auto-approve.
+func TestCruiseDisarm_GroupSessionDisarms(t *testing.T) {
+	testfixtures.GroupDB(t)
+	project := "/tmp/cruise-disarm-group"
+	groupID, hostID, err := CreateGroup(project, "G", "codebuddy", "agent-host", "Host")
+	require.NoError(t, err)
+	memberID, err := AddGroupMember(project, groupID, "claude", "agent-a", "A")
+	require.NoError(t, err)
+	require.NoError(t, SetSessionCruise(groupID, true))
+	require.NoError(t, SetGroupAutoApprove(groupID, true))
+
+	DisarmCruiseOnRunEnd(groupID)
+
+	assert.False(t, GetSessionCruise(groupID), "group cruise must turn itself off when the run ends")
+	for _, id := range []string{groupID, hostID, memberID} {
+		assert.False(t, GetSessionAutoApprove(id), "auto-approve must be off on row %s", id)
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 // group_member_compact.go lets the user compact ONE group member's context.
@@ -308,7 +309,7 @@ func runMemberCompact(ctx context.Context, groupID, memberID, agentID string) (r
 	// group timeline), so the usual resume signals must come from its external
 	// session id — exactly what a member turn does. Without this the command
 	// would open a BRAND NEW agent session and compact an empty context.
-	applyMemberResumeOverrides(&req, GetExternalSessionID(memberID), true)
+	applyMemberResumeOverrides(&req, store.GetExternalSessionID(memberID), true)
 
 	be, err := newBackendForAgent(backend, agentID)
 	if err != nil {
@@ -348,7 +349,7 @@ func consumeCompactEvent(memberID string, ev ai.StreamEvent) error {
 	case "usage_update", "mode_update", "thinking_effort_update":
 		PersistContextStateFromEvent(memberID, ev)
 	case "session_capture":
-		if ev.Content != "" && GetExternalSessionID(memberID) == "" {
+		if ev.Content != "" && store.GetExternalSessionID(memberID) == "" {
 			if uerr := UpdateExternalSessionID(memberID, ev.Content); uerr != nil {
 				slog.Warn("group compact: persist external session id failed", "member", memberID, "err", uerr)
 			}

@@ -606,8 +606,8 @@ func TestRenderMentionsReadable_NoTagKeepsText(t *testing.T) {
 // A member's AskUserQuestion card (converted tool_use form — the normal case)
 // must reach the OTHER members as readable text with a directional label, so
 // they know it is a question awaiting the USER, not discussion to join.
-func TestBuildMemberInjection_IncludesAskQuestionToolUse(t *testing.T) {
-	content := `{"blocks":[{"type":"tool_use","name":"AskUserQuestion","id":"ask-1","done":true,"input":{"questions":[{"header":"方案","question":"用哪个方案？","options":[{"label":"A","description":"快"},{"label":"B","description":"稳"}]}]}}]}`
+func TestBuildMemberInjection_IncludesAskCard(t *testing.T) {
+	content := `{"blocks":[{"type":"card","id":"card-1-1","name":"ask","text":"等待你的回答","done":true,"input":{"questions":[{"id":"q1","header":"方案","question":"用哪个方案？","options":[{"label":"A","description":"快"},{"label":"B","description":"稳"}]}]}}]}`
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-a", Content: content},
 	}
@@ -630,7 +630,7 @@ func TestBuildMemberInjection_IncludesAskQuestionToolUse(t *testing.T) {
 // plain-text extraction yields "" for it, so before this it was skipped whole
 // and the other members never learned a question was asked.
 func TestBuildMemberInjection_QuestionOnlyMessageStillInjected(t *testing.T) {
-	content := `{"blocks":[{"type":"tool_use","name":"AskUserQuestion","id":"ask-1","done":true,"input":{"questions":[{"header":"方案","question":"用哪个方案？","options":[{"label":"A"}]}]}}]}`
+	content := `{"blocks":[{"type":"card","id":"card-1-1","name":"ask","text":"等待你的回答","done":true,"input":{"questions":[{"id":"q1","header":"方案","question":"用哪个方案？","options":[{"label":"A"}]}]}}]}`
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-a", Content: content},
 	}
@@ -643,11 +643,11 @@ func TestBuildMemberInjection_QuestionOnlyMessageStillInjected(t *testing.T) {
 	}
 }
 
-// The pre-conversion form (raw <clawbench-ask-question> tag still in a text
-// block — a conversion gap or an unparseable payload) must ALSO surface the
-// question, and the raw tag itself must never reach another member (they would
-// imitate the protocol — the mention-tag incident, decision #67).
-func TestBuildMemberInjection_RawAskTagRenderedNotLeaked(t *testing.T) {
+// A retired <clawbench-ask-question> tag left in an old message is plain text
+// now. The markup must still never reach another member (they would imitate
+// the protocol — the mention-tag incident, decision #67), but it is not
+// labeled as a card question any more.
+func TestBuildMemberInjection_LegacyAskTagIsPlainText(t *testing.T) {
 	raw := "我想确认一下：\n<clawbench-ask-question>\n**用哪个方案？**\n- A — 快\n- B — 稳\n</clawbench-ask-question>"
 	msgs := []model.ChatMessage{
 		{ID: 2, Role: "assistant", AgentID: "row-a", Content: assistantText(raw)},
@@ -657,10 +657,10 @@ func TestBuildMemberInjection_RawAskTagRenderedNotLeaked(t *testing.T) {
 		t.Fatalf("the raw ask tag must never leak into a member's context: %q", got)
 	}
 	if !strings.Contains(got, "用哪个方案？") {
-		t.Fatalf("the question must still be injected: %q", got)
+		t.Fatalf("the inner text must still be injected: %q", got)
 	}
-	if !strings.Contains(got, "向用户提问") {
-		t.Fatalf("the question must carry the directional label: %q", got)
+	if strings.Contains(got, "向用户提问") {
+		t.Fatalf("a retired tag is not a card question: %q", got)
 	}
 	if !strings.Contains(got, "我想确认一下") {
 		t.Fatalf("the surrounding prose must survive: %q", got)

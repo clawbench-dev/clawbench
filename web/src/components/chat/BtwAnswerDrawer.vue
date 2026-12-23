@@ -34,7 +34,6 @@
           :index="0"
           :expanded-tools="expandedTools"
           :block-tasks="blockTasks"
-          :block-ask-questions="blockAskQuestions"
           :agents="[]"
           :static-block-cache="staticBlockCache"
           :active="false"
@@ -47,7 +46,6 @@
           :index="1"
           :expanded-tools="expandedTools"
           :block-tasks="blockTasks"
-          :block-ask-questions="blockAskQuestions"
           :agents="[]"
           :static-block-cache="staticBlockCache"
           :active="false"
@@ -103,7 +101,6 @@ const props = defineProps({
    *  the bubbles go through the exact same pipeline as chat messages. */
   expandedTools: { type: Object, default: () => ({}) },
   blockTasks: { type: Object, default: () => ({}) },
-  blockAskQuestions: { type: Object, default: () => ({}) },
   staticBlockCache: { type: Object, default: () => ({}) },
 })
 

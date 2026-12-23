@@ -42,7 +42,7 @@ func init() {
 			Backend:    "openclaw",
 			DefaultCmd: "openclaw",
 			Name:       "OpenClaw",
-			Specialty:  "网关式通用智能体",
+			Specialty:  "网关式通用专家",
 			// `openclaw acp` starts the ACP stdio bridge (stdout is JSON-RPC).
 			AcpCommand: "openclaw acp",
 			// The bridge advertises loadSession and implements session/load

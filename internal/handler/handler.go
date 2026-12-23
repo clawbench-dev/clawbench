@@ -14,7 +14,6 @@ import (
 	"clawbench/internal/plugins"
 	"clawbench/internal/proxy"
 	"clawbench/internal/service"
-	"clawbench/internal/store"
 	"clawbench/internal/ws"
 )
 
@@ -232,7 +231,7 @@ func agentVisibleInProject(agent *model.Agent, projectPath string) bool {
 	if agent.ProjectID == nil {
 		return true // global
 	}
-	projectID, ok, err := store.ProjectIDByPath(projectPath)
+	projectID, ok, err := service.ProjectIDByPath(projectPath)
 	if err != nil || !ok {
 		return false
 	}
@@ -459,7 +458,8 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/project", ServeProjectSet)
 	register("/api/ai/chat", AIChat)
 	register("/api/cards/act", ServeCardAct)
-	register("/api/cards/decisions", ServeCardDecisions)
+	register("/api/cards/pending", ServeCardPending)
+	register("/api/cards/answer", ServeCardAnswer)
 	register("/api/ai/chat/cancel", CancelChat)
 	register("/api/ai/chat/quote", UpdateChatQuoteNote)
 	register("/api/ai/chat/read", MarkChatRead)
@@ -506,8 +506,6 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/group/settings", ServeGroupSettings)
 	register("/api/ai/chat/tool-call", ServeToolCallDetail)
 	register("/api/ai/chat/thinking", ServeThinkingDetail)
-	register("/api/ai/permission/respond", ServePermissionRespond)
-	register("/api/ai/elicitation/respond", ServeElicitationRespond)
 	register("/api/upload/file", UploadFile)
 	register("/api/upload/check", UploadCheck)
 	register("/api/upload/recent", UploadRecent)
@@ -525,6 +523,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/skills", ServeSkills)
 	register("/api/skills/refresh", ServeSkillsRefresh)
 	register("/api/skills/rescan", ServeSkillsRescan)
+	register("/api/skills/write", ServeSkillsWrite)
 	register("/api/skills/project-repos", ServeSkillsProjectRepos)
 	register("/api/skills/project-dirs", ServeSkillsProjectDirs)
 
@@ -574,9 +573,16 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register(legacyLocalFilePrefix, ServeLocalFile)
 	register("/api/agents", ServeAgents)
 	register("/api/agents/", ServeAgentSubRoutes)
+	// Harness instances: one row per runnable AI (vendor + ACP command + the
+	// capability snapshot). Agents point at one through harness_id; scanning
+	// creates harnesses, not agents (docs/plans/2026-12-21-harness-split-design.md).
+	register("/api/harnesses", ServeHarnesses)
+	register("/api/harnesses/", ServeHarnessSubRoutes)
 	// 凭证管理（值只写不读，列表只返回名称与用途）。
 	register("/api/secrets", ServeSecrets)
 	register("/api/secrets/", ServeSecretSubRoutes)
+	// 轮换主密钥：换一把新密钥并把全部凭证重新加密，旧密钥文件里不再留旧钥匙。
+	register("/api/secrets/rotate-key", ServeSecretRotate)
 	// 缺凭证时向用户索要：界面填完直接把值写进凭证库，只把结果交回等待方。
 	register("/api/secrets/request/respond", ServeSecretRequestRespond)
 	// 内置 MCP 服务的凭证工具桥接（仅接受 MCP 令牌，值不出主进程）。
@@ -587,7 +593,6 @@ func RegisterRoutes(mux *http.ServeMux) {
 
 	// MCP 工具的确认回答：人在界面上点按钮，走普通登录鉴权（不是 MCP 令牌）。
 	// 危险动作清单与卡点都在 internal/confirm。
-	register("/api/mcp/confirm", confirm.Handler)
 	// 工具级开关：浏览器勾选哪些 MCP 工具暴露给模型。走普通登录态。
 	register("/api/mcp/tools", mcpserver.ServeTools)
 	// Model providers: definitions + presets + connectivity probe.
@@ -614,7 +619,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/rag/search", ServeRAGSearch)
 	register("/api/rag/message", ServeRAGMessage)
 	register("/api/rag/message-index-status", ServeRAGMessageIndexStatus)
-	register("/api/rag/session", ServeRAGSession)
+	register("/api/rag/session-export", ServeRAGSessionExport)
 	register("/api/rag/status", ServeRAGStatus)
 	register("/api/rag/rebuild", ServeRAGRebuild)
 	register("/api/rag/rebuild/status", ServeRAGRebuildStatus)
@@ -663,6 +668,25 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/proxy/ports/enabled", ServeProxySetPortEnabled)
 	register("/api/proxy/ports/rebind", ServeProxyRebind)
 	register("/api/proxy/detect", ServeProxyDetect)
+	// LAN device scan. `where=server` scans from the server itself (same network
+	// as the server); `where=client` asks an online client to scan the network
+	// the SERVER cannot see, which costs a WS round trip — see internal/lanscan.
+	register("/api/proxy/lan-scan", ServeProxyLanScan)
+	register("/api/proxy/lan-scan-result", ServeProxyLanScanResult)
+	register("/api/proxy/lan-interfaces", ServeProxyLanInterfaces)
+	// Bridge devices and mapping targets. Device identities are
+	// installation-wide; target/tests are keyed by the mapping's local port.
+	register("/api/connections/devices", ServeConnectionDevices)
+	register("/api/connections/devices/reconnect", ServeConnectionDeviceReconnect)
+	registerRaw("/api/connections/device/heartbeat", ServeConnectionDeviceHeartbeat)
+	registerRaw("/api/connections/device/ws", ServeConnectionDeviceWS)
+	register("/api/connections/test", ServeConnectionTest)
+	register("/api/connections/scan", ServeConnectionScan)
+	register("/api/connections/pairing-codes", ServeConnectionPairingCode)
+	registerPublic("/api/connections/pair", ServeConnectionPair)
+	registerPublic("/api/connections/bridge/release", ServeConnectorRelease)
+	registerPublic("/api/connections/bridge/download", ServeConnectorDownload)
+	registerPublic("/bridge/", ServeConnectorDownloadPage)
 	// CORS proxy for Swagger UI "Try it out" — forwards API requests to avoid CORS issues
 	register("/api/openapi-proxy", proxy.ServeCORSProxy)
 

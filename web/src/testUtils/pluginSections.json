@@ -52,6 +52,10 @@
     {
       "id": "webdav",
       "section": "webdav"
+    },
+    {
+      "id": "workflow",
+      "section": "workflow"
     }
   ]
 }

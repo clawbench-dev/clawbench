@@ -56,35 +56,26 @@ const themeId = ref<string>(
 const themeBase = computed<'dark' | 'light'>(() => (isDarkTheme(themeId.value) ? 'dark' : 'light'))
 
 /**
- * Sample tag attributes. An explicit demo wins; without one we still try to
- * make a plausible payload from the declared attribute names/types, so simple
- * cards (title/count/date) preview even when the author didn't write a demo.
+ * Sample card data: `demo.attributes` as-is when the author wrote one, and a
+ * plausible guess from the declared attribute names/types otherwise, so simple
+ * cards (title/count/date) preview even without a demo.
+ *
+ * The demo values are already JSON values (they are what the model would write
+ * into `data`), so nothing is coerced any more: a `number` attribute declared
+ * in the manifest and `"id": 1` in the demo means the module gets the number 1,
+ * exactly as it would in a chat. Coercing was what a string-only demo needed.
  */
 function demoAttributes(): Record<string, unknown> {
-  const declared = new Map((props.card.attributes || []).map((a) => [a.name, a]))
-  const raw: Record<string, string> = {}
-  if (props.card.demo?.attributes) {
-    Object.assign(raw, props.card.demo.attributes)
-  } else {
-    for (const attr of props.card.attributes || []) {
-      const name = attr.name.toLowerCase()
-      if (attr.type === 'number' || name === 'id' || name.endsWith('id')) raw[attr.name] = '1'
-      else if (name.includes('total') || name.includes('count')) raw[attr.name] = '8'
-      else if (name.includes('done') || name.includes('finish')) raw[attr.name] = '5'
-      else if (name.includes('date') || name.includes('time')) raw[attr.name] = '2026-01-01'
-      else if (name.includes('url') || name.includes('link')) raw[attr.name] = 'https://example.com'
-      else raw[attr.name] = t('appCenter.detail.cardDemoSampleValue')
-    }
-  }
-  // 和聊天里一致：number 类型的属性在 ctx.data 里是数字，不是字符串。
+  if (props.card.demo?.attributes) return { ...props.card.demo.attributes }
   const out: Record<string, unknown> = {}
-  for (const [name, value] of Object.entries(raw)) {
-    if (declared.get(name)?.type === 'number') {
-      const n = Number(value)
-      out[name] = Number.isFinite(n) ? n : value
-    } else {
-      out[name] = value
-    }
+  for (const attr of props.card.attributes || []) {
+    const name = attr.name.toLowerCase()
+    if (attr.type === 'number' || name === 'id' || name.endsWith('id')) out[attr.name] = 1
+    else if (name.includes('total') || name.includes('count')) out[attr.name] = 8
+    else if (name.includes('done') || name.includes('finish')) out[attr.name] = 5
+    else if (name.includes('date') || name.includes('time')) out[attr.name] = '2026-01-01'
+    else if (name.includes('url') || name.includes('link')) out[attr.name] = 'https://example.com'
+    else out[attr.name] = t('appCenter.detail.cardDemoSampleValue')
   }
   return out
 }
@@ -122,6 +113,7 @@ function buildContext(): CardContext {
       isVisible: () => true,
       onVisible: () => () => {},
       act: async () => {},
+      answer: async () => {},
       dataChanged: () => {},
       onDataChange: () => () => {},
       onTheme: (fn) => {
@@ -236,10 +228,10 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
 }
 
+/* No frame of the preview's own: a card module draws the whole card (border
+   included), so wrapping it here would draw the card twice — the same rule
+   the chat's CardHost follows. */
 .card-demo__mount {
-  border: 0.5px solid var(--border-color);
-  border-radius: var(--radius-md, 8px);
-  background: var(--bg-primary);
   overflow: hidden;
 }
 </style>

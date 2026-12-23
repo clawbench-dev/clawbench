@@ -18,6 +18,7 @@ vi.mock('@/composables/useDialog', () => ({
 }))
 
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({ openFilePath }),
 }))
 

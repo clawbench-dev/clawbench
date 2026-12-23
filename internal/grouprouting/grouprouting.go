@@ -19,7 +19,7 @@
 // <clawbench-bcc> concept, folded into this tag). The tag body is the CONTENT
 // (it used to live AFTER the tag in the old <clawbench-speaker> design).
 //
-// Contract (mirrors internal/askquestion): detect-then-parse; an unparseable
+// Contract: detect-then-parse; an unparseable
 // tag is NEVER stripped — Raw is returned so the caller keeps the original text
 // visible. Parse failure degrades at the orchestrator; it never loses content.
 //

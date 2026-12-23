@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/require"
@@ -24,11 +24,11 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	env, teardown := handlertest.Setup(t)
 	// forge 的绑定与事件表；都在接口的读写路径上。
 	for _, ddl := range []string{
-		service.ProjectForgesDDL,
-		service.ForgeItemsDDL,
-		service.ForgeSyncStateDDL,
-		service.ForgeEventDDL,
-		service.ForgePipelineRunsDDL,
+		dbschema.ProjectForgesDDL,
+		dbschema.ForgeItemsDDL,
+		dbschema.ForgeSyncStateDDL,
+		dbschema.ForgeEventDDL,
+		dbschema.ForgePipelineRunsDDL,
 	} {
 		_, err := store.WriteExec(ddl)
 		require.NoError(t, err)

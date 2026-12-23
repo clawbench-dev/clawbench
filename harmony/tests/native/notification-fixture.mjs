@@ -64,11 +64,11 @@ const server = http.createServer(async (request, response) => {
     const event = {
       type: 'event', event: 'session_update', id: `evt_901_${++nextEvent}`,
       data: {
-        status: approval ? 'permission_pending' : 'completed',
+        status: approval ? 'card_pending' : 'completed',
         session_id: approval ? 'fixture-approval' : 'fixture-reply',
         session_title: 'Notification fixture', project_path: '/fixture',
         response_preview_plain: 'Background reply delivered',
-        tool_name: 'Confirm notification fixture'
+        card_title: 'Confirm notification fixture'
       }
     };
     events.push({ id: event.id, status: event.data.status, receivers: sockets.clients.size });

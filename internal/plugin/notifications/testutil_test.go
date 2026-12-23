@@ -5,8 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/require"
@@ -21,7 +21,7 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	env, teardown := handlertest.Setup(t)
 	// 完整生产 schema（通知的来源探测要查 chat_sessions / scheduled_tasks）
 	// 加上通知自己的表。
-	for _, ddl := range []string{handlertest.FullSchema, service.NotificationsDDL} {
+	for _, ddl := range []string{handlertest.FullSchema, dbschema.NotificationsDDL} {
 		_, err := store.WriteExec(ddl)
 		require.NoError(t, err)
 	}

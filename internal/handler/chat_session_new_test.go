@@ -16,14 +16,17 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/testfixtures"
+
+	"clawbench/internal/cardreq"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// ── PendingApproval annotation on ServeSessions GET ────────────────────────
+// ── PendingCard annotation on ServeSessions GET ────────────────────────
 
-func TestServeSessions_Get_AnnotatesPendingApprovalFromACP(t *testing.T) {
+func TestServeSessions_Get_AnnotatesPendingCardFromCardRegistry(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -33,21 +36,14 @@ func TestServeSessions_Get_AnnotatesPendingApprovalFromACP(t *testing.T) {
 	sessionB, err := service.CreateSession(env.ProjectDir, "claude", "B", "claude", "", "default", "chat")
 	require.NoError(t, err)
 
-	// Inject an ACP connection for sessionA with a pending permission entry.
-	mgr := ai.GetACPConnManager()
-	client := ai.NewClawBenchACPClient()
-	conn := &ai.ACPConn{}
-	conn.SetClientForTest(client)
-	conn.SetSessionMappingForTest(sessionA, "acp-session-a")
-	mgr.SetConnForTest(sessionA, conn)
-	t.Cleanup(func() { mgr.CloseConn(sessionA) })
-
-	// Register pending permission keyed on the ACP session ID
-	key := ai.PermissionKey("acp-session-a", "toolcall-x")
-	client.RegisterPendingPermissionForTest(key, &ai.PendingPermissionForTest{
-		SessionID:  "acp-session-a",
-		ToolCallID: "toolcall-x",
+	// A confirm card waiting on sessionA (the registry is the single source for
+	// every producer: MCP tool confirmations and ACP permission requests).
+	cardreq.Default().ResetForTest()
+	t.Cleanup(cardreq.Default().ResetForTest)
+	_, _, err = cardreq.Default().Open(cardreq.OpenRequest{
+		SessionID: sessionA, Tag: "confirm", Title: "删除任务", Channel: "waiter",
 	})
+	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodGet, "/api/ai/sessions", nil)
 	req = withProjectCookie(req, env.ProjectDir)
@@ -65,11 +61,11 @@ func TestServeSessions_Get_AnnotatesPendingApprovalFromACP(t *testing.T) {
 	for _, s := range result.Sessions {
 		byID[s.ID] = s
 	}
-	assert.True(t, byID[sessionA].PendingApproval, "sessionA should have PendingApproval=true")
-	assert.False(t, byID[sessionB].PendingApproval, "sessionB should have PendingApproval=false")
+	assert.True(t, byID[sessionA].PendingCard, "sessionA should have PendingCard=true")
+	assert.False(t, byID[sessionB].PendingCard, "sessionB should have PendingCard=false")
 }
 
-func TestServeSessions_Get_NoPendingApprovalsReturnsFalse(t *testing.T) {
+func TestServeSessions_Get_NoPendingCardsReturnsFalse(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
@@ -88,7 +84,7 @@ func TestServeSessions_Get_NoPendingApprovalsReturnsFalse(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Len(t, result.Sessions, 1)
 	assert.Equal(t, sessionID, result.Sessions[0].ID)
-	assert.False(t, result.Sessions[0].PendingApproval)
+	assert.False(t, result.Sessions[0].PendingCard)
 }
 
 // ── ArchiveSession: ACP connection close on ACP-transport sessions ──────────
@@ -350,7 +346,7 @@ func TestArchiveSession_CountErrorFallsBackToSoftArchive(t *testing.T) {
 	// Force the read pool (used by GetFinalizedMessageCount) to fail. The write
 	// pool stays healthy, so ArchiveSession's UPDATE/HardDeleteSession would
 	// succeed if the empty-session branch were wrongly taken.
-	closedDB, err := service.InitInMemoryDB()
+	closedDB, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	_ = closedDB.Close()
 	cleanup := store.SetDBForTest(store.UnsafeDBForTest(), closedDB)
@@ -605,7 +601,7 @@ func TestServeAISessionUpdate_Title(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertOK(t, w)
 
-	got, err := service.GetSessionTitle(sessionID)
+	got, err := store.GetSessionTitle(sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, "My Custom Session Name", got)
 }
@@ -626,11 +622,11 @@ func TestServeAISessionUpdate_WhitespaceTitleIgnored(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertOK(t, w)
 
-	got, err := service.GetSessionTitle(sessionID)
+	got, err := store.GetSessionTitle(sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, "Original Title", got, "whitespace-only title must be ignored")
 
-	renamed, err := service.GetSessionTitleRenamed(sessionID)
+	renamed, err := store.GetSessionTitleRenamed(sessionID)
 	require.NoError(t, err)
 	assert.False(t, renamed, "whitespace-only title must not latch title_renamed")
 }
@@ -650,7 +646,7 @@ func TestServeAISessionUpdate_TitleMarksRenamed(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertOK(t, w)
 
-	renamed, err := service.GetSessionTitleRenamed(sessionID)
+	renamed, err := store.GetSessionTitleRenamed(sessionID)
 	require.NoError(t, err)
 	assert.True(t, renamed, "manual rename must mark the title custom")
 
@@ -658,7 +654,7 @@ func TestServeAISessionUpdate_TitleMarksRenamed(t *testing.T) {
 	_, err = service.AddChatMessage(env.ProjectDir, "claude", sessionID, "user", "this is a long first message", nil, false, "NewSession")
 	require.NoError(t, err)
 
-	got, err := service.GetSessionTitle(sessionID)
+	got, err := store.GetSessionTitle(sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, "User Chosen Name", got)
 }
@@ -689,18 +685,18 @@ func TestServeAISessionUpdate_TitleViaBodySessionID(t *testing.T) {
 	w := callHandler(ServeAISessionUpdate, req)
 	assertOK(t, w)
 
-	gotTarget, err := service.GetSessionTitle(target)
+	gotTarget, err := store.GetSessionTitle(target)
 	require.NoError(t, err)
 	assert.Equal(t, "Renamed Target", gotTarget, "body sessionId must win over the cookie")
 
-	gotOther, err := service.GetSessionTitle(other)
+	gotOther, err := store.GetSessionTitle(other)
 	require.NoError(t, err)
 	assert.Equal(t, "New Session 2", gotOther, "the cookie's session must be untouched")
 
 	// And the target's first message must not overwrite the rename.
 	_, err = service.AddChatMessage(env.ProjectDir, "claude", target, "user", "first message", nil, false, "NewSession")
 	require.NoError(t, err)
-	gotTarget, err = service.GetSessionTitle(target)
+	gotTarget, err = store.GetSessionTitle(target)
 	require.NoError(t, err)
 	assert.Equal(t, "Renamed Target", gotTarget)
 }
@@ -1030,7 +1026,7 @@ func TestNewUnnamedSessionTitle_DBFailureFallsBackToUnnumbered(t *testing.T) {
 	defer teardown()
 
 	// Force the read pool (used by NextSessionNumber) to fail.
-	closedDB, err := service.InitInMemoryDB()
+	closedDB, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	_ = closedDB.Close()
 	cleanup := store.SetDBForTest(store.UnsafeDBForTest(), closedDB)

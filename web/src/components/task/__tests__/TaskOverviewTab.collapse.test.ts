@@ -51,6 +51,7 @@ vi.mock('@/components/common/AgentIcon.vue', () => ({
 const { mockOpenFilePath } = vi.hoisted(() => ({ mockOpenFilePath: vi.fn() }))
 
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({
     verifyFilePaths: vi.fn(),
     openFilePath: mockOpenFilePath,

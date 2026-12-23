@@ -354,8 +354,15 @@ function sessionSidebarCodec(def: SessionSidebarState): Pick<PanelEntry<SessionS
   }
 }
 
+/**
+ * The pinned session sidebar starts CLOSED: a fresh view is just the chat, and
+ * the user opts into the session list by clicking the button in the chat title
+ * bar (data-action="open-session-sidebar"). Same reasoning as
+ * DEFAULT_LEFT_COLLAPSED: the first screen should be the conversation, not
+ * chrome.
+ */
 const DEFAULT_SESSION_SIDEBAR: SessionSidebarState = {
-  open: true,
+  open: false,
   width: DEFAULT_SESSION_SIDEBAR_WIDTH,
 }
 

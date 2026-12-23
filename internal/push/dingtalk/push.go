@@ -27,9 +27,9 @@ func truncateForDingTalk(text string) string {
 }
 
 // PushSessionEvent sends a DingTalk push notification for a session event.
-// Only processes completed/cancelled/permission_pending statuses.
+// Only processes completed/cancelled/card_pending statuses.
 // Returns true if the notification was sent to at least one subscriber.
-func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, toolName, toolInput string) bool {
+func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, cardTitle, cardDetail string) bool {
 	if !IsStarted() || db == nil {
 		return false
 	}
@@ -52,16 +52,17 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 				preview,
 				"\n\n---\n"+common.ReplyHint(userID, sessionID, "PushReplyHintSend"))
 		})
-	case "permission_pending":
+	case "card_pending":
+		// 一张等用户确认/作答的卡片：只提示，不带回复命令——IM 里答不了它。
 		title = common.T("PushActionRequired")
-		detail := common.PermissionDetailMarkdown(toolName, toolInput)
+		detail := common.CardPendingDetailMarkdown(cardTitle, cardDetail)
 		return sendToAllSubscribers(title, func(userID string) string {
-			return fmt.Sprintf("### %s\n%s\n\n%s\n\n%s%s",
+			return fmt.Sprintf("### %s\n%s\n\n%s\n\n%s\n\n%s",
 				title,
 				common.LabelValue(common.T("PushLabelSession"), sessionTitle),
 				common.LabelValue(common.T("PushLabelProject"), projectPath),
 				detail,
-				"\n\n---\n"+common.ReplyHint(userID, sessionID, "PushReplyHintQueue"))
+				common.T("PushOpenAppHint"))
 		})
 	default:
 		return false

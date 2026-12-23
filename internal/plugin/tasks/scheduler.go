@@ -15,6 +15,34 @@ import (
 	"clawbench/internal/service"
 )
 
+// target_kind 的两种取值。写成常量是因为「缺省是 prompt、非这两种一律拒绝」
+// 这条规则在 POST 与 PUT 两条路径上各出现一次，散落的字面量最容易改漏一处。
+const (
+	targetKindPrompt   = "prompt"
+	targetKindWorkflow = "workflow"
+)
+
+// ensureWorkflowTarget validates a workflow binding for a task: the workflow
+// must exist and belong to the same project. Cross-project binding is refused
+// at save time so a task can never run another project's graph.
+func ensureWorkflowTarget(projectPath, workflowID string) error {
+	if strings.TrimSpace(workflowID) == "" {
+		return fmt.Errorf("workflow is required")
+	}
+	var workflowProjectID int64
+	if err := store.ReadDB().QueryRow(`SELECT project_id FROM workflows WHERE id = ?`, workflowID).Scan(&workflowProjectID); err != nil {
+		return fmt.Errorf("workflow not found")
+	}
+	projectID, err := store.ProjectIDForPath(projectPath)
+	if err != nil {
+		return err
+	}
+	if workflowProjectID != projectID {
+		return fmt.Errorf("workflow belongs to another project")
+	}
+	return nil
+}
+
 // ServeTasks handles GET (list) and POST (create) for tasks.
 func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocognit // multi-method task list handler: one switch arm per verb plus enrichment, splitting would scatter the shared validation
 	projectPath, ok := httpx.RequireProject(w, r)
@@ -73,6 +101,10 @@ func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocog
 			// ("in-chat" mode). Empty keeps the standalone behavior (one new
 			// session per run).
 			TargetSessionID string `json:"target_session_id"`
+			// TargetKind selects what a run executes: "prompt" (default) or
+			// "workflow". A workflow task has no agent of its own; the nodes do.
+			TargetKind string `json:"target_kind"`
+			WorkflowID string `json:"workflow_id"`
 			// Email trigger (trigger_mode == "email"): the watched mailbox and
 			// the substring gates. Every non-empty gate must match.
 			MailAccountID     int64  `json:"mail_account_id"`
@@ -99,22 +131,41 @@ func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocog
 				req.AgentID = sessAgent
 			}
 		}
-		if req.Name == "" || req.AgentID == "" || req.Prompt == "" {
+		req.TargetKind = strings.TrimSpace(req.TargetKind)
+		if req.TargetKind == "" {
+			req.TargetKind = targetKindPrompt
+		}
+		if req.TargetKind != targetKindPrompt && req.TargetKind != targetKindWorkflow {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskTargetKindInvalid")
+			return
+		}
+		if req.Name == "" {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskFieldsRequired")
 			return
 		}
-		// Server-side fallback for the disabled-agent picker filter: a new task
-		// must not be created on an agent the user disabled (only affects
-		// creation — existing tasks keep running so they can be cleaned up).
-		if a := model.GetAgent(req.AgentID); a != nil && a.Disabled {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "AgentDisabled")
+		if req.TargetKind == targetKindWorkflow {
+			if err := ensureWorkflowTarget(projectPath, req.WorkflowID); err != nil {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": http.StatusBadRequest})
+				return
+			}
+		} else if req.AgentID == "" || req.Prompt == "" {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskFieldsRequired")
 			return
 		}
-		// Same fallback for project scope: a project-only agent from another
-		// project must not be used for a NEW task in this project.
-		if a := model.GetAgent(req.AgentID); a != nil && !agentVisibleInProject(a, projectPath) {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "AgentNotInProject")
-			return
+		if req.TargetKind == targetKindPrompt {
+			// Server-side fallback for the disabled-agent picker filter: a new task
+			// must not be created on an agent the user disabled (only affects
+			// creation — existing tasks keep running so they can be cleaned up).
+			if a := model.GetAgent(req.AgentID); a != nil && a.Disabled {
+				httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "AgentDisabled")
+				return
+			}
+			// Same fallback for project scope: a project-only agent from another
+			// project must not be used for a NEW task in this project.
+			if a := model.GetAgent(req.AgentID); a != nil && !agentVisibleInProject(a, projectPath) {
+				httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "AgentNotInProject")
+				return
+			}
 		}
 		if req.TriggerMode == "" {
 			req.TriggerMode = "cron"
@@ -163,6 +214,8 @@ func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocog
 			MaxRuns:           req.MaxRuns,
 			SessionID:         req.SessionID,
 			TargetSessionID:   req.TargetSessionID,
+			TargetKind:        req.TargetKind,
+			WorkflowID:        req.WorkflowID,
 			TriggerMode:       req.TriggerMode,
 			EventTypes:        req.EventTypes,
 			MailAccountID:     req.MailAccountID,
@@ -312,6 +365,10 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 			// Script: nil leaves the binding alone, "" clears it (back to one
 			// new session per run).
 			TargetSessionID *string `json:"target_session_id"`
+			// TargetKind / WorkflowID are pointers for the same partial-update
+			// reason as Script: nil leaves the binding alone.
+			TargetKind *string `json:"target_kind"`
+			WorkflowID *string `json:"workflow_id"`
 			// TriggerMode is "cron" or "event"; empty means "leave unchanged".
 			TriggerMode string `json:"trigger_mode"`
 			// EventTypes configures an event-triggered task. The watched
@@ -588,6 +645,26 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 				if sessAgent != "" {
 					task.AgentID = sessAgent
 				}
+			}
+		}
+
+		if req.TargetKind != nil {
+			task.TargetKind = strings.TrimSpace(*req.TargetKind)
+		}
+		if task.TargetKind == "" {
+			task.TargetKind = targetKindPrompt
+		}
+		if task.TargetKind != targetKindPrompt && task.TargetKind != targetKindWorkflow {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskTargetKindInvalid")
+			return
+		}
+		if req.WorkflowID != nil {
+			task.WorkflowID = *req.WorkflowID
+		}
+		if task.TargetKind == targetKindWorkflow {
+			if err := ensureWorkflowTarget(projectPath, task.WorkflowID); err != nil {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": http.StatusBadRequest})
+				return
 			}
 		}
 

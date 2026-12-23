@@ -6,6 +6,7 @@
  * synchronous Android @JavascriptInterface and an asynchronous Electron
  * ipcRenderer.invoke both work under `await`.
  */
+import i18n from '@/i18n'
 import type { ForgeTarget } from '@/composables/useForgeNavigation'
 
 /**
@@ -42,13 +43,56 @@ export interface NativeCapabilities {
   clipboard?: boolean
   systemBrowser?: boolean
   volumeKeys?: boolean
+  /**
+   * 这台宿主能做局域网扫描（桌面 / 安卓 / 鸿蒙能，网页不能）。
+   *
+   * 老壳没有这一位：调用方用 supportsLanScan() 兜底（有方法就算能）。
+   */
+  lanScan?: boolean
   backgroundDelivery?: 'while-process-running'
+}
+
+/** 一张可扫描的网卡（与服务端/桌面/安卓/鸿蒙同一份 JSON 字段）。 */
+export interface LanInterface {
+  name: string
+  ip: string
+  cidr: string
+  default: boolean
+}
+
+export interface LanScanPort {
+  port: number
+  /** http | https | other */
+  protocol: string
+}
+
+export interface LanScanDevice {
+  ip: string
+  ports: LanScanPort[]
+}
+
+export interface LanScanResult {
+  subnet: string
+  scanned: number
+  truncated: boolean
+  elapsed_ms: number
+  devices: LanScanDevice[]
 }
 
 /** Full bridge contract shared by Android and Electron. */
 export interface ClawBenchNative {
   getHostPlatform?(): NativeHostPlatform
   getCapabilities?(): NativeCapabilities
+  /**
+   * 这台设备的显示名：桌面端是主机名（`os.hostname()`），安卓是机型
+   * （`Build.MANUFACTURER + Build.MODEL`）。
+   *
+   * 给浏览器认领用：多台设备同时开着浏览器页签时，AI 与用户靠它分清是哪一台
+   * （`browser_clients` 的清单里显示的就是它）。可选——老壳没有它时用
+   * client_id 前 8 位兜底，列表里仍分得清。同步成员：认领是一次 POST，值必须
+   * 当场就有。
+   */
+  getDeviceName?(): string
   /**
    * Injects one pointer/key event into the local desktop (remote control).
    *
@@ -87,6 +131,11 @@ export interface ClawBenchNative {
   browserDetach?(guestId: number): Promise<boolean>
   /** 页面上正等着的弹窗（没有则 null）。 */
   browserDialog?(guestId: number): Promise<{ type: string; message: string } | null>
+  /**
+   * 清除浏览数据：清掉浏览器分区的 Cookie / 本地存储 / 缓存（主进程做）。
+   * 可选：老壳没有它时前端只清本机的历史。
+   */
+  browserClearData?(): Promise<boolean>
   /** Whether this client can inject input at all. */
   remoteControlSupported?(): Promise<boolean> | boolean
   /**
@@ -116,6 +165,17 @@ export interface ClawBenchNative {
   takeSystemAudio?(): Promise<string> | string
   // Sync (preload / JS-interface local values)
   isNativeApp(): boolean
+  /**
+   * 安卓：整个 App 是不是还在前台（主界面被浏览器页面盖住也算在前台）。
+   *
+   * 前端「进后台就断 WebSocket」那条规则按它判断：安卓上浏览器是独立的一页
+   * （BrowserActivity），打开它会让主界面走 onPause，但那不是用户离开了
+   * ClawBench——网页只是被另一页盖住。照旧规则断连会让服务端清掉浏览器认领，
+   * AI 的 browser_* 命令就没人接了。
+   *
+   * 可选：老壳没有它，按「主界面 onPause 就是进后台」的老规则处理。
+   */
+  isAppInForeground?(): boolean
   /**
    * True only in the Electron desktop shell (Android returns false/undefined).
    * Both hosts report isNativeApp() === true, so this is what distinguishes
@@ -200,6 +260,7 @@ export interface ClawBenchNative {
    *
    * Optional so an older APK (no bridge method) degrades to the in-page copy.
    */
+  enableSelectionTranslation?(): void
   showSelectionMenu?(
     text: string,
     left: number, top: number, right: number, bottom: number,
@@ -298,6 +359,33 @@ export interface ClawBenchNative {
     /** Armed on the default key because the saved binding was taken. */
     fallbackHotkey?: string
   }> | { hotkey: string; registered: boolean; enabled?: boolean; fallbackHotkey?: string }
+  /**
+   * Desktop only (Windows): dictating into ANY application, not just this one.
+   *
+   * The shell registers the configured voice shortcut as an OS-level hotkey
+   * while another window has focus, and types the transcript into whatever
+   * window the user is in. Off leaves the in-app dictation untouched.
+   */
+  setCrossAppVoiceEnabled?(enabled: boolean): Promise<{ ok: boolean; error?: string; accelerator?: string }> | void
+  /** The configured voice shortcut, so the OS-level binding follows it. */
+  setCrossAppVoiceShortcut?(shortcut: string): Promise<{ ok: boolean; error?: string; accelerator?: string }> | void
+  getCrossAppVoiceState?(): Promise<{
+    enabled: boolean
+    shortcut: string
+    accelerator: string
+    supported: boolean
+  }> | { enabled: boolean; shortcut: string; accelerator: string; supported: boolean }
+  /** The finished transcript, typed into the focused window of another app. */
+  sendCrossAppVoiceText?(text: string): Promise<{ ok: boolean; error?: string }> | void
+  /** Report what a cross-app take is doing, so the pill can show it. */
+  setCrossAppVoicePhase?(phase: 'idle' | 'recording' | 'transcribing'): void
+  /**
+   * The OS-level voice hotkey was pressed. `start` begins a take, `stop` ends
+   * it — the global key is a toggle, because the OS reports only the press.
+   */
+  onVoiceHotkey?(cb: (detail: { phase: 'start' | 'stop' }) => void): () => void
+  /** The OS refused to bind the configured shortcut (taken by another program). */
+  onVoiceGlobalFailed?(cb: (detail: { accelerator: string }) => void): () => void
   /**
    * Desktop only: a transparent, always-on-top window over the shared display,
    * so annotation is drawn on the real screen instead of a preview.
@@ -411,7 +499,25 @@ export interface ClawBenchNative {
   /** HarmonyOS reports permission/delivery state separately from the server's push preference. */
   getNativePushStatus?(): Promise<string>
   readClipboardText?(): Promise<string> | string
+  /**
+   * Read the image on the system clipboard as base64 PNG, or "" when there is
+   * none. Android only: a WebView `paste` event can only hand the page an empty
+   * File for a content:// clipboard image, so the bytes come through here.
+   */
+  readClipboardImage?(): Promise<string> | string
   writeClipboardText?(text: string): Promise<void> | void
+  /**
+   * Put a PNG on the system clipboard (base64, no data-URI prefix).
+   *
+   * Desktop: the main process writes it with Electron's
+   * `clipboard.write([ClipboardItem])`. Android: MainActivity writes a
+   * content:// URI backed by the app's FileProvider (the only portable way to
+   * put an image on Android's clipboard) and returns true/false. A `false`
+   * return means the write failed — the caller must not claim success and
+   * falls back to saving the file. HarmonyOS does not implement it yet.
+   * Optional — an older shell without it degrades to saving.
+   */
+  writeClipboardImage?(base64Png: string): Promise<boolean | void> | boolean | void
   /**
    * Forget every self-signed certificate the desktop shell remembered for a
    * server, so the next connection asks again. Resolves with how many entries
@@ -481,6 +587,36 @@ export interface ClawBenchNative {
   removeReverseForwardedPort?(serverPort: number): Promise<void>
   reconnectTunnel(): Promise<boolean>
   reconnectTunnelAsync(): Promise<void>
+  /**
+   * 局域网扫描：列本机可扫描的网卡（桌面 / 鸿蒙返回数组，安卓返回 JSON 字符串）。
+   * 选填——老壳没有它，调用方按「这台宿主不能扫」处理。
+   */
+  listLanInterfaces?(): Promise<LanInterface[] | string> | LanInterface[] | string
+  /**
+   * 局域网扫描：扫一个网段。桌面 / 鸿蒙是 Promise 形态（直接给出结果对象）。
+   * 选填，与 scanLanDevicesAsync 二选一。
+   */
+  scanLanDevices?(cidr: string): Promise<LanScanResult | string> | LanScanResult | string
+  /**
+   * 安卓的异步形态：立刻返回，扫完调 `window.__clawbenchLanScanResult(reqId, payload)`。
+   * 扫一次最多 15 秒，不能阻塞 JavaBridge 线程（与 reconnectTunnelAsync 同一理由）。
+   */
+  scanLanDevicesAsync?(cidr: string, reqId: string): void
+  /**
+   * 连接管理：把本机登记为一个设备（一次性配对码来自服务端）。
+   * 凭据只保存在宿主本地（桌面主进程 / 安卓私有偏好），渲染层拿不到。
+   * 桌面端返回 Promise；安卓的 @JavascriptInterface 同步返回 JSON 字符串。
+   * 选填——老壳没有它。
+   */
+  devicePair?(code: string, name: string): Promise<unknown> | unknown
+  /**
+   * 安卓的异步形态：立刻返回，配对结束后调
+   * `window.__clawbenchDevicePairResult(reqId, payload)`。
+   */
+  devicePairAsync?(code: string, name: string, reqId: string): void
+  deviceStatus?(): Promise<unknown> | unknown
+  deviceUnpair?(): Promise<void> | void
+  deviceReconnect?(): Promise<void> | void
   /** Download a project file (legacy, no progress). */
   downloadFile(path: string): Promise<void>
   /**
@@ -505,7 +641,22 @@ export interface ClawBenchNative {
   downloadUrl(url: string, fileName: string): Promise<void>
   downloadBlob(base64: string, fileName: string): Promise<void>
   openInBrowser(port: number, protocol: string, host: string, path: string): Promise<void>
-  openInSandbox(port: number, protocol: string, host: string, path: string, sessionId?: string): Promise<void>
+  openInSandbox(port: number, protocol: string, host: string, path: string): Promise<void>
+  /**
+   * 安卓端：打开「浏览器页面」（独立的一页），不带地址就是空标签。
+   *
+   * 可选：老版本安卓壳没有它——那时仍走主界面里盖网页的老路（浏览器面板
+   * 还在，功能不丢）。
+   */
+  openBrowserPage?(): Promise<void>
+  /**
+   * 安卓端：原生浏览器页面（`BrowserActivity`）此刻活着吗。
+   *
+   * 认领（「这台设备开着浏览器页签」）的唯一判据。可选：老壳没有它——按
+   * 「没开」处理，宁可等一次「请开页签」也不要让 AI 选中一台没有浏览器页的
+   * 设备、每条命令都回 notReady。
+   */
+  isBrowserPageOpen?(): boolean
   startLogCapture(): Promise<void>
   stopLogCapture(): Promise<void>
   shareText(text: string): Promise<void>
@@ -737,4 +888,292 @@ export function reconnectTunnel(): Promise<boolean> {
     }
     resolve(false)
   })
+}
+
+// ── 局域网扫描（端口映射面板的「局域网设备」段） ──────────────────────
+
+/** 等安卓扫完的上限：客户端自己最多扫 15 秒，回传再留点余量。 */
+const LAN_SCAN_TIMEOUT_MS = 25_000
+
+/** 扫完一次的结果全局回调名（安卓 / 鸿蒙的异步形态用）。 */
+const LAN_SCAN_CALLBACK_NAME = '__clawbenchLanScanResult'
+
+let lanScanSeq = 0
+const lanScanCallbacks = new Map<string, (payload: unknown) => void>()
+
+function nextLanScanID(): string {
+  const nonce = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `ls${nonce}-${++lanScanSeq}`
+}
+
+function dispatchLanScanResult(id: string, payload: unknown): void {
+  lanScanCallbacks.get(id)?.(payload)
+}
+
+function registerLanScanDispatcher(): void {
+  const w = window as unknown as Record<string, unknown>
+  if (typeof w[LAN_SCAN_CALLBACK_NAME] !== 'function') {
+    w[LAN_SCAN_CALLBACK_NAME] = dispatchLanScanResult
+  }
+}
+
+/**
+ * 这台宿主能不能做局域网扫描。
+ *
+ * 网页端不能（浏览器发不出裸 TCP、也读不到网卡），所以入口还在但置灰；
+ * 老壳没有 lanScan 能力位时，有方法就算能。
+ */
+export function supportsLanScan(): boolean {
+  const native = getNative()
+  if (!native) return false
+  const flag = native.getCapabilities?.().lanScan
+  if (flag !== undefined) return flag === true
+  return typeof native.scanLanDevices === 'function' || typeof native.scanLanDevicesAsync === 'function'
+}
+
+function normalizeInterfaces(raw: unknown): LanInterface[] {
+  let value = raw
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return []
+    }
+  }
+  // 安卓早期形态是 {"interfaces":[...]}；现在三端都直接给数组，两种都认。
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const wrapped = (value as { interfaces?: unknown }).interfaces
+    if (Array.isArray(wrapped)) value = wrapped
+  }
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is LanInterface =>
+    !!item && typeof item === 'object' && typeof (item as LanInterface).cidr === 'string')
+}
+
+/** 列本机可扫描的网卡；宿主不支持或读不到时返回空数组。 */
+export async function listLanInterfaces(): Promise<LanInterface[]> {
+  const native = getNative()
+  if (!native?.listLanInterfaces) return []
+  try {
+    return normalizeInterfaces(await native.listLanInterfaces())
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 把宿主交回的扫描结果解开。
+ *
+ * 安卓走 {"ok":true,"result":{...}} 信封（失败时 ok:false + error）；桌面与鸿蒙
+ * 直接给结果对象（失败时 Promise 自己 reject）。三种都认。
+ */
+function unwrapScanResult(payload: unknown): LanScanResult {
+  let value = payload
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      throw new Error(i18n.global.t('nativeBridge.scanResultMalformed'))
+    }
+  }
+  if (!value || typeof value !== 'object') throw new Error(i18n.global.t('nativeBridge.scanResultMalformed'))
+  const obj = value as { ok?: boolean; error?: string; result?: unknown }
+  if (obj.ok === false) throw new Error(obj.error || i18n.global.t('nativeBridge.scanFailed'))
+  const inner = obj.ok === true && obj.result ? obj.result : obj
+  const result = inner as LanScanResult
+  if (!Array.isArray(result.devices)) throw new Error(i18n.global.t('nativeBridge.scanResultMalformed'))
+  return result
+}
+
+/** 扫一个网段（空串 = 宿主自动选中的那张网卡）。 */
+export function scanLanDevices(cidr: string): Promise<LanScanResult> {
+  return new Promise<LanScanResult>((resolve, reject) => {
+    const native = getNative()
+    if (!native) {
+      reject(new Error(i18n.global.t('nativeBridge.scanUnsupported')))
+      return
+    }
+    if (typeof native.scanLanDevices === 'function') {
+      let result: unknown
+      try {
+        result = native.scanLanDevices(cidr)
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)))
+        return
+      }
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        ;(result as Promise<unknown>)
+          .then((value) => {
+            try {
+              resolve(unwrapScanResult(value))
+            } catch (e) {
+              reject(e instanceof Error ? e : new Error(String(e)))
+            }
+          })
+          .catch((e) => reject(e instanceof Error ? e : new Error(String(e))))
+        return
+      }
+      try {
+        resolve(unwrapScanResult(result))
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)))
+      }
+      return
+    }
+    if (typeof native.scanLanDevicesAsync === 'function') {
+      const reqId = nextLanScanID()
+      let settled = false
+      registerLanScanDispatcher()
+      const done = (payload: unknown) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        lanScanCallbacks.delete(reqId)
+        try {
+          resolve(unwrapScanResult(payload))
+        } catch (e) {
+          reject(e instanceof Error ? e : new Error(String(e)))
+        }
+      }
+      lanScanCallbacks.set(reqId, done)
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        lanScanCallbacks.delete(reqId)
+        reject(new Error(i18n.global.t('nativeBridge.scanTimeout')))
+      }, LAN_SCAN_TIMEOUT_MS)
+      try {
+        native.scanLanDevicesAsync(cidr, reqId)
+      } catch (e) {
+        settled = true
+        clearTimeout(timer)
+        lanScanCallbacks.delete(reqId)
+        reject(e instanceof Error ? e : new Error(String(e)))
+      }
+      return
+    }
+    reject(new Error(i18n.global.t('nativeBridge.scanUnsupported')))
+  })
+}
+
+// ── 连接管理：把本机登记为设备 ──────────────────────────────────────
+//
+// 桌面端是 Promise 形态；安卓的 @JavascriptInterface 只能同步返回，所以它给
+// JSON 字符串（配对成功 {"ok":true,"deviceId":"…"}、失败 {"ok":false,"error":"…"}）。
+// 这里统一成同一套 Promise 接口，面板不关心宿主是哪一个。
+
+/** 这台宿主能不能把本机登记为一个设备。网页端不能。 */
+export function supportsDevicePairing(): boolean {
+  const native = getNative()
+  return !!native && (typeof native.devicePair === 'function' || typeof native.devicePairAsync === 'function')
+}
+
+/** 把宿主同步返回的 JSON 字符串 / 对象解开；已经是对象就原样返回。 */
+function unwrapNativeJSON(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    return null
+  }
+}
+
+/** 配对完成的全局回调名（安卓的异步形态用）。 */
+const DEVICE_PAIR_CALLBACK_NAME = '__clawbenchDevicePairResult'
+
+let devicePairSeq = 0
+const devicePairCallbacks = new Map<string, (payload: unknown) => void>()
+
+function nextDevicePairID(): string {
+  const nonce = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return `dp${nonce}-${++devicePairSeq}`
+}
+
+function dispatchDevicePairResult(id: string, payload: unknown): void {
+  devicePairCallbacks.get(id)?.(payload)
+}
+
+function registerDevicePairDispatcher(): void {
+  const w = window as unknown as Record<string, unknown>
+  if (typeof w[DEVICE_PAIR_CALLBACK_NAME] !== 'function') {
+    w[DEVICE_PAIR_CALLBACK_NAME] = dispatchDevicePairResult
+  }
+}
+
+/** 用一次性配对码把本机登记为设备，返回稳定的设备 ID。 */
+export async function pairNativeDevice(code: string, name: string): Promise<{ deviceId: string }> {
+  const native = getNative()
+  if (!native) throw new Error(i18n.global.t('nativeBridge.devicePairUnsupported'))
+  let raw: unknown
+  if (typeof native.devicePair === 'function') {
+    raw = await native.devicePair(code, name)
+  } else if (typeof native.devicePairAsync === 'function') {
+    // 安卓的异步形态：配对是网络往返（最多 20 秒），不能在 JavaBridge 线程上等。
+    raw = await new Promise<unknown>((resolve, reject) => {
+      const reqId = nextDevicePairID()
+      let settled = false
+      registerDevicePairDispatcher()
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        devicePairCallbacks.delete(reqId)
+        reject(new Error(i18n.global.t('nativeBridge.pairFailed')))
+      }, 60000)
+      devicePairCallbacks.set(reqId, (payload) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        devicePairCallbacks.delete(reqId)
+        resolve(payload)
+      })
+      try {
+        native.devicePairAsync!(code, name, reqId)
+      } catch (e) {
+        settled = true
+        clearTimeout(timer)
+        devicePairCallbacks.delete(reqId)
+        reject(e instanceof Error ? e : new Error(String(e)))
+      }
+    })
+  } else {
+    throw new Error(i18n.global.t('nativeBridge.devicePairUnsupported'))
+  }
+  const parsed = unwrapNativeJSON(raw) as { ok?: boolean; deviceId?: string; error?: string } | null
+  if (!parsed || typeof parsed !== 'object' || !parsed.deviceId) {
+    throw new Error(parsed && typeof parsed.error === 'string' ? parsed.error : i18n.global.t('nativeBridge.pairFailed'))
+  }
+  if (parsed.ok === false) {
+    throw new Error(parsed.error || i18n.global.t('nativeBridge.pairFailed'))
+  }
+  return { deviceId: parsed.deviceId }
+}
+
+/** 本机的设备配对状态；未配对返回 null。 */
+export async function nativeDeviceStatus(): Promise<{ deviceId: string; connected: boolean } | null> {
+  const native = getNative()
+  if (!native?.deviceStatus) return null
+  const raw = await native.deviceStatus()
+  const parsed = unwrapNativeJSON(raw) as { deviceId?: string; connected?: boolean } | null
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.deviceId !== 'string' || !parsed.deviceId) {
+    return null
+  }
+  return { deviceId: parsed.deviceId, connected: parsed.connected === true }
+}
+
+/** 解除本机配对（服务端那条设备记录仍需在 ClawBench 里撤销）。 */
+export async function unpairNativeDevice(): Promise<void> {
+  const native = getNative()
+  if (!native?.deviceUnpair) return
+  await native.deviceUnpair()
+}
+
+/** 重新连接设备命令通道（桌面端在服务器地址变化后需要）。 */
+export async function reconnectNativeDevice(): Promise<void> {
+  const native = getNative()
+  if (!native?.deviceReconnect) return
+  await native.deviceReconnect()
 }

@@ -4,9 +4,9 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,11 +16,13 @@ import (
 	"clawbench/internal/store"
 
 	"clawbench/internal/ai"
-	"clawbench/internal/askquestion"
+	"clawbench/internal/cardtext"
+	"clawbench/internal/chatcontent"
 	"clawbench/internal/model"
 	"clawbench/internal/projectdoc"
 	"clawbench/internal/push"
 	"clawbench/internal/push/common"
+	"clawbench/internal/quickaccess"
 	"clawbench/internal/summarize"
 	"clawbench/internal/ws"
 )
@@ -50,9 +52,10 @@ const responsePreviewMaxRunes = model.ResponsePreviewMaxRunes
 const previewAssistantContentLimit = 20
 
 // EmitSessionEvent broadcasts a session_update event to connected clients.
-// toolName and toolInput are optional and only used for "permission_pending" status.
-func EmitSessionEvent(sessionID, status string, hasNewMessages bool, toolNameAndInput ...string) {
-	emitSessionEvent(sessionID, status, hasNewMessages, true, true, toolNameAndInput...)
+// cardInfo is optional and only used for the card statuses (card_pending /
+// card_resolved): card id, title, detail.
+func EmitSessionEvent(sessionID, status string, hasNewMessages bool, cardInfo ...string) {
+	emitSessionEvent(sessionID, status, hasNewMessages, true, true, cardInfo...)
 }
 
 // EmitSessionEventWSOnly broadcasts a session_update event to connected clients
@@ -61,8 +64,8 @@ func EmitSessionEvent(sessionID, status string, hasNewMessages bool, toolNameAnd
 // EmitSessionPushNotification, but still needs the global WS broadcast so every
 // client (including ones that missed the stream-level "done" event) can clear the
 // session's running flag.
-func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool) {
-	emitSessionEvent(sessionID, status, hasNewMessages, false, true)
+func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool, cardInfo ...string) {
+	emitSessionEvent(sessionID, status, hasNewMessages, false, true, cardInfo...)
 }
 
 // emitSessionEvent is EmitSessionEvent with explicit push/broadcast control.
@@ -73,7 +76,7 @@ func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool) {
 // is true). CancelSession turns the broadcast OFF when it loses the terminal guard
 // (the goroutine already broadcast "completed"), so clients never see a stale
 // "cancelled" overwriting a terminal "completed".
-func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled bool, wsBroadcastEnabled bool, toolNameAndInput ...string) {
+func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled bool, wsBroadcastEnabled bool, cardInfo ...string) {
 	mgr := ws.GetManager()
 
 	// The notification record must happen even with no manager to broadcast to
@@ -92,7 +95,7 @@ func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled
 	// re-emitted terminal event is deduped by the notifications table's UNIQUE
 	// event_id (the same identity pending_events uses).
 	eventID := ws.GenerateEventID()
-	data := buildSessionEventData(sessionID, status, hasNewMessages, toolNameAndInput...)
+	data := buildSessionEventData(sessionID, status, hasNewMessages, cardInfo...)
 	responsePreviewRaw := data.ResponsePreview
 
 	// Notification-center log. Gated on pushEnabled only, so the WS-only echo
@@ -146,7 +149,7 @@ func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled
 // buildSessionEventData assembles the session_update payload shared by the
 // notification record and the WS broadcast. Extracted so the two cannot drift
 // and so the record can be built without a WS manager in scope.
-func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNameAndInput ...string) *ws.SessionUpdateData {
+func buildSessionEventData(sessionID, status string, hasNewMessages bool, cardInfo ...string) *ws.SessionUpdateData {
 	data := &ws.SessionUpdateData{
 		SessionID:      sessionID,
 		Status:         status,
@@ -154,7 +157,7 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 	}
 
 	// Include session title and project path for push notifications
-	if title, err := GetSessionTitle(sessionID); err == nil && title != "" {
+	if title, err := store.GetSessionTitle(sessionID); err == nil && title != "" {
 		data.SessionTitle = title
 	}
 
@@ -172,18 +175,21 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 		// Include the last user message so clients can show it alongside the reply
 		data.LastUserMessage, data.LastUserHasFiles = GetLastUserMessageMeta(context.Background(), sessionID)
 		// Include the agent so clients can render the backend icon
-		data.AgentID = GetSessionAgentID(sessionID)
+		data.AgentID = store.GetSessionAgentID(sessionID)
 	}
 
-	// Include toolName and toolInput for permission_pending events
-	if status == "permission_pending" && len(toolNameAndInput) > 0 {
-		data.ToolName = toolNameAndInput[0]
-		if len(toolNameAndInput) > 1 {
-			data.ToolInput = toolNameAndInput[1]
+	// The waiting card's identity and wording for the card statuses
+	if (status == ws.StatusCardPending || status == ws.StatusCardResolved) && len(cardInfo) > 0 {
+		data.CardID = cardInfo[0]
+		if len(cardInfo) > 1 {
+			data.CardTitle = cardInfo[1]
+		}
+		if len(cardInfo) > 2 {
+			data.CardDetail = cardInfo[2]
 		}
 	}
 
-	data.ProjectPath = GetSessionProjectPath(sessionID)
+	data.ProjectPath = store.GetSessionProjectPath(sessionID)
 	return data
 }
 
@@ -192,7 +198,7 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 // If the push succeeds, the pending event is removed to avoid a duplicate
 // Android notification when the app comes back online.
 func pushSessionEvent(sessionID, status string, msg ws.ServerMessage, data *ws.SessionUpdateData, responsePreviewRaw string) {
-	if push.SessionEvent(sessionID, status, data.SessionTitle, responsePreviewRaw, data.ProjectPath, data.ToolName, data.ToolInput) {
+	if push.SessionEvent(sessionID, status, data.SessionTitle, responsePreviewRaw, data.ProjectPath, data.CardTitle, data.CardDetail) {
 		_ = DeletePendingEvent(msg.ID)
 	}
 }
@@ -327,11 +333,11 @@ func EmitTurnAnsweredNotification(sessionID string) {
 // push to DingTalk/Feishu (deleting the pending event when the push lands, so
 // the Android replay does not notify the same answer twice).
 func pushSessionTerminal(sessionID, status string) {
-	title, err := GetSessionTitle(sessionID)
+	title, err := store.GetSessionTitle(sessionID)
 	if err != nil {
 		title = ""
 	}
-	projectPath := GetSessionProjectPath(sessionID)
+	projectPath := store.GetSessionProjectPath(sessionID)
 	var responsePreviewRaw string
 	var messageID int64
 	if status == statusCompleted {
@@ -537,6 +543,24 @@ var IsSessionRunning = isRunnerRegistered
 
 // GetRunningSessionIDs returns all currently running session IDs in a single call.
 // This avoids N separate mutex acquisitions when checking running state for multiple sessions.
+// RunningSessionsForConfirm returns the sessions currently running a turn,
+// optionally filtered to one agent (agentID == "" means any). The needs-confirm
+// gate uses it to attribute an MCP request that carries no session id: one
+// candidate can be attributed, several cannot.
+func RunningSessionsForConfirm(agentID string) []string {
+	ids := GetRunningSessionIDs()
+	if agentID == "" {
+		return ids
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if store.GetSessionAgentID(id) == agentID {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func GetRunningSessionIDs() []string {
 	return runningRunnerIDs()
 }
@@ -808,6 +832,29 @@ func CurrentTurnID(sessionID string) (uint64, bool) {
 		return 0, false
 	}
 	return r.turn.id, true
+}
+
+// TurnOwnerID renders a turn id as the opaque owner token that cards record
+// (internal/cardreq.SetOwnerLookup / CancelByOwner). Zero means "no turn" and
+// has no token.
+func TurnOwnerID(turnID uint64) string {
+	if turnID == 0 {
+		return ""
+	}
+	return strconv.FormatUint(turnID, 10)
+}
+
+// CurrentTurnOwner returns the owner token of the turn running right now on
+// sessionID, or "" when no turn is registered there. This is the lookup the
+// card registry calls at Open time (injected at startup): a card is stamped
+// with the turn that was running when it was registered, and only that turn's
+// cleanup closes it.
+func CurrentTurnOwner(sessionID string) string {
+	id, ok := CurrentTurnID(sessionID)
+	if !ok {
+		return ""
+	}
+	return TurnOwnerID(id)
 }
 
 // InterruptSessionTurnIfCurrent stops the turn identified by expectedTurnID,
@@ -1100,7 +1147,7 @@ func triggerPostTurnRecommendation(ctx context.Context, sessionID string) {
 	if !store.ReadDBReady() {
 		return
 	}
-	messages, err := GetMessagesBySessionIDRaw(sessionID)
+	messages, err := store.GetMessagesBySessionIDRaw(sessionID)
 	if err != nil || len(messages) == 0 {
 		return
 	}
@@ -1113,7 +1160,7 @@ func triggerPostTurnRecommendation(ctx context.Context, sessionID string) {
 	if lastAssistant == nil {
 		return
 	}
-	projectPath := GetSessionProjectPath(sessionID)
+	projectPath := store.GetSessionProjectPath(sessionID)
 	if blocks, err := rawAssistantBlocks(ctx, lastAssistant.ID, lastAssistant.Content); err == nil && len(blocks) > 0 {
 		// The session's ctx is cancelled as soon as the handler goroutine
 		// returns; the recommendation legitimately outlives the reply stream, so
@@ -1147,15 +1194,10 @@ func rawAssistantBlocks(ctx context.Context, messageID int64, viewContent string
 	return parseMessageBlocks(content)
 }
 
-// parseMessageBlocks unmarshals message content into its ContentBlock array.
+// parseMessageBlocks unmarshals message content into its ContentBlock array
+// (see chatcontent.ParseBlocks).
 func parseMessageBlocks(content string) ([]model.ContentBlock, error) {
-	var parsed struct {
-		Blocks []model.ContentBlock `json:"blocks"`
-	}
-	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
-		return nil, err
-	}
-	return parsed.Blocks, nil
+	return chatcontent.ParseBlocks(content)
 }
 
 // triggerChatRecommendation generates a next-step recommendation (推荐回复) after
@@ -1332,32 +1374,17 @@ func assistantConclusionFromBlocks(sessionID string, blocks []model.ContentBlock
 	return conclusion
 }
 
-// askQuestionText renders any AskUserQuestion cards in the assistant blocks as
-// plain text so the recommendation prompt can reference the options. Covers
-// both the <clawbench-ask-question> tag form (parsed out of text blocks) and the
-// converted AskUserQuestion tool_use form. Sub-agent blocks are skipped: their
-// cards are not the main agent's question.
+// askQuestionText renders the ask cards in the assistant blocks as plain text so
+// the recommendation prompt can reference the options. Sub-agent blocks are
+// skipped: their cards are not the main agent's question.
 func askQuestionText(blocks []model.ContentBlock) string {
-	var items []askquestion.Item
-	for _, b := range blocks {
-		if b.ParentToolCallID != "" {
-			continue
-		}
-		switch b.Type {
-		case eventTypeToolUse:
-			if strings.EqualFold(b.Name, "AskUserQuestion") {
-				items = append(items, askquestion.NormalizeInput(b.Input)...)
-			}
-		case contentKeyText:
-			items = append(items, askquestion.AllItems(askquestion.Extract(b.Text))...)
-		}
-	}
-	if len(items) == 0 {
+	qs := cardtext.AskQuestions(blocks)
+	if len(qs) == 0 {
 		return ""
 	}
 	var out strings.Builder
 	out.WriteString("\n[AI asks the user to choose]\n")
-	for _, q := range items {
+	for _, q := range qs {
 		if q.Question != "" {
 			out.WriteString("Question: " + q.Question + "\n")
 		}
@@ -1378,7 +1405,7 @@ func askQuestionText(blocks []model.ContentBlock) string {
 // quickCommandList returns the quick-send command bodies available for a
 // project, so the recommendation can suggest the actual command to run.
 func quickCommandList(projectPath string) []string {
-	items, err := GetChatQuickSend(projectPath)
+	items, err := quickaccess.GetChatQuickSend(projectPath)
 	if err != nil {
 		slog.Debug("chat recommendation: failed to load quick commands", slog.String("project", projectPath), slog.String("err", err.Error()))
 		return nil
@@ -1389,7 +1416,7 @@ func quickCommandList(projectPath string) []string {
 // quickCommandDetails extracts just the command body from each item, omitting
 // the label, so the recommendation recommends the command itself rather than
 // its title.
-func quickCommandDetails(items []ChatQuickSendItem) []string {
+func quickCommandDetails(items []quickaccess.ChatQuickSendItem) []string {
 	commands := make([]string, 0, len(items))
 	for _, it := range items {
 		if cmd := strings.TrimSpace(it.Command); cmd != "" {
@@ -1404,186 +1431,3 @@ func quickCommandDetails(items []ChatQuickSendItem) []string {
 // the voice-input enhancer, the live-notes background and the self-improvement
 // review, and internal/selfimprove cannot import internal/service (service
 // imports it). One shared reader keeps them from disagreeing.
-
-// RespondPermission delivers a user's approval/rejection response to a pending
-// ACP permission request. Extracted from the HTTP handler so it can be called
-// from both the WS handler and the HTTP endpoint.
-func RespondPermission(sessionID, toolCallID, optionID string, cancelled bool) error {
-	// Resolve ClawBench session ID → ACP session ID via agent ID
-	agentID := GetSessionAgentID(sessionID)
-	if agentID == "" {
-		return fmt.Errorf("session not found: %s", sessionID)
-	}
-
-	// The frontend sends the permissionBlockID (prefixed with "perm_") as
-	// toolCallId. Strip the prefix to recover the original ACP tool call ID
-	// used in PermissionKey.
-	toolCallID = stripPermissionBlockPrefix(toolCallID)
-
-	mgr := ai.GetACPConnManager()
-
-	// Group fallback: in a group the frontend only knows the GROUP session id
-	// (that is the timeline it is subscribed to and the id it echoes back), but
-	// every member runs on its own ACP connection keyed by the MEMBER ROW id.
-	// The group row itself never runs a turn, so there is no connection under
-	// the group id — probe the members for the one holding this tool call.
-	// Without this, a group approval finds nothing, returns not-found (HTTP
-	// 404), and the member's turn stays blocked on its pending permission until
-	// the stall watchdog or a user cancel.
-	if GetSessionType(sessionID) == groupSessionType {
-		if respondGroupPermission(mgr, sessionID, toolCallID, optionID, cancelled) {
-			slog.Info("permission respond: user responded to group member permission request",
-				"group_id", sessionID, "tool_call_id", toolCallID,
-				"option_id", optionID, "cancelled", cancelled)
-			return nil
-		}
-		slog.Warn("permission respond: no pending permission found",
-			"session_id", sessionID, "tool_call_id", toolCallID)
-		return fmt.Errorf("no pending permission found for session %s, tool %s", sessionID, toolCallID)
-	}
-
-	// Single-agent path: the session's own connection owns the request.
-	conn := mgr.GetConn(sessionID)
-	if conn == nil {
-		return fmt.Errorf("session not running: %s", sessionID)
-	}
-	client := conn.GetClient()
-	if client == nil {
-		return fmt.Errorf("session not running: %s", sessionID)
-	}
-
-	// We need the ACP session ID to construct the permission key.
-	acpSessionID := conn.AcpSID()
-	if acpSessionID == "" {
-		return fmt.Errorf("ACP session not found: %s", sessionID)
-	}
-
-	key := ai.PermissionKey(acpSessionID, toolCallID)
-
-	ok := client.RespondPermission(key, optionID, cancelled)
-	if !ok {
-		slog.Warn(
-			"permission respond: no pending permission found",
-			"session_id", sessionID,
-			"tool_call_id", toolCallID,
-		)
-		return fmt.Errorf("no pending permission found for session %s, tool %s", sessionID, toolCallID)
-	}
-
-	slog.Info(
-		"permission respond: user responded to permission request",
-		"session_id", sessionID,
-		"tool_call_id", toolCallID,
-		"option_id", optionID,
-		"cancelled", cancelled,
-	)
-
-	return nil
-}
-
-// RespondElicitation delivers the user's answer to a pending ACP form
-// elicitation (the blocking `elicitation/create` request an agent such as
-// OpenCode uses for its question tool — see ai.ClawBenchACPClient.
-// UnstableCreateElicitation). The elicitation id is generated by the ACP layer
-// and is unique per request, so it alone identifies the pending call; the
-// session id only decides which connection to look at.
-func RespondElicitation(sessionID, elicitationID string, content map[string]any) error {
-	if elicitationID == "" {
-		return fmt.Errorf("elicitation id is empty")
-	}
-	mgr := ai.GetACPConnManager()
-
-	// Group fallback, same reasoning as RespondPermission: the frontend only
-	// knows the GROUP session id, but the member row owns the connection.
-	if GetSessionType(sessionID) == groupSessionType {
-		if respondGroupElicitation(mgr, sessionID, elicitationID, content) {
-			return nil
-		}
-		return fmt.Errorf("no pending elicitation found for group %s", sessionID)
-	}
-
-	conn := mgr.GetConn(sessionID)
-	if conn == nil {
-		return fmt.Errorf("session not running: %s", sessionID)
-	}
-	client := conn.GetClient()
-	if client == nil {
-		return fmt.Errorf("session not running: %s", sessionID)
-	}
-	if !client.RespondElicitation(elicitationID, content) {
-		return fmt.Errorf("no pending elicitation: %s", elicitationID)
-	}
-	slog.Info("elicitation respond: user answered",
-		"session_id", sessionID, "elicitation_id", elicitationID, "fields", len(content))
-	return nil
-}
-
-// respondGroupElicitation finds the member connection holding the pending
-// elicitation. The id is unique, so at most one member matches.
-func respondGroupElicitation(mgr *ai.ACPConnManager, groupID, elicitationID string, content map[string]any) bool {
-	members, err := ListGroupMembers(groupID)
-	if err != nil {
-		return false
-	}
-	for _, m := range members {
-		conn := mgr.GetConn(m.ID)
-		if conn == nil {
-			continue
-		}
-		client := conn.GetClient()
-		if client == nil {
-			continue
-		}
-		if !client.HasPendingElicitation(elicitationID) {
-			continue
-		}
-		if client.RespondElicitation(elicitationID, content) {
-			return true
-		}
-	}
-	return false
-}
-
-// stripPermissionBlockPrefix removes the "perm_" prefix the ACP layer adds to
-// the PermissionApproval card's block id, recovering the ACP tool call id used
-// as part of PermissionKey.
-func stripPermissionBlockPrefix(toolCallID string) string {
-	const prefix = "perm_"
-	if strings.HasPrefix(toolCallID, prefix) {
-		return toolCallID[len(prefix):]
-	}
-	return toolCallID
-}
-
-// respondGroupPermission locates the member whose connection holds the pending
-// request and answers it. The tool call id is unique per turn, so at most one
-// member matches; every other member's connection is left untouched.
-func respondGroupPermission(mgr *ai.ACPConnManager, groupID, toolCallID, optionID string, cancelled bool) bool {
-	members, err := ListGroupMembers(groupID)
-	if err != nil {
-		return false
-	}
-	for _, m := range members {
-		conn := mgr.GetConn(m.ID)
-		if conn == nil {
-			continue
-		}
-		client := conn.GetClient()
-		if client == nil {
-			continue
-		}
-		acpSessionID := conn.AcpSID()
-		if acpSessionID == "" {
-			continue
-		}
-		key := ai.PermissionKey(acpSessionID, toolCallID)
-		// Only answer the connection that actually owns this tool call.
-		if !client.HasPendingPermission(key) {
-			continue
-		}
-		if client.RespondPermission(key, optionID, cancelled) {
-			return true
-		}
-	}
-	return false
-}

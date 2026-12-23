@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
+	"clawbench/internal/mailwork"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 )
 
 // appendInboxHeader adds one unseen message to the fake INBOX and keeps the
@@ -64,7 +67,7 @@ func waitForFires(t *testing.T, fired *firedList, want int) {
 // the first sync is history, a read-elsewhere message is not news, and a
 // non-inbox folder is not "new mail".
 func TestSyncMailAccount_NotifiesOnlyNewUnseenInboxMail(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
@@ -74,7 +77,7 @@ func TestSyncMailAccount_NotifiesOnlyNewUnseenInboxMail(t *testing.T) {
 	installFakeDialer(t, f)
 
 	// First pass: the initial window is history, not a notification.
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("first sync: %v", err)
 	}
 	if rows := mailNotifications(t); len(rows) != 0 {
@@ -83,7 +86,7 @@ func TestSyncMailAccount_NotifiesOnlyNewUnseenInboxMail(t *testing.T) {
 
 	// A read-elsewhere message arrives: cached, but must not notify.
 	appendInboxHeader(f, "INBOX", 2, "已经读过", true, time.Now())
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
 	if rows := mailNotifications(t); len(rows) != 0 {
@@ -94,7 +97,7 @@ func TestSyncMailAccount_NotifiesOnlyNewUnseenInboxMail(t *testing.T) {
 	appendInboxHeader(f, "INBOX", 3, "季度报告", false, time.Now().Add(time.Minute))
 	// A new message in Sent is not incoming mail.
 	appendInboxHeader(f, "Sent", 4, "我发出的", false, time.Now().Add(time.Minute))
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("third sync: %v", err)
 	}
 
@@ -125,7 +128,7 @@ func TestSyncMailAccount_NotifiesOnlyNewUnseenInboxMail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("subjectId %q is not a message id: %v", n.SubjectID, err)
 	}
-	if err := DeleteMailMessageRow(msgID); err != nil {
+	if err := mailstore.DeleteMailMessageRow(msgID); err != nil {
 		t.Fatalf("delete message: %v", err)
 	}
 	MarkMissingSources(rows)
@@ -139,18 +142,18 @@ func TestSyncMailAccount_NotifiesOnlyNewUnseenInboxMail(t *testing.T) {
 // LastSeenUID at 0, so a "LastSeenUID == 0 means first sync" test would treat
 // the first message ever received as history and never announce it.
 func TestSyncMailAccount_NotifiesFirstMailInAnInitiallyEmptyInbox(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	acc := newTestAccount(t)
 	f := newFakeClient()
 	seedFolder(f, "INBOX", mail.SpecialUseInbox)
 	seedMessages(f, 0, time.Now())
 	installFakeDialer(t, f)
 
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("empty sync: %v", err)
 	}
 	appendInboxHeader(f, "INBOX", 1, "第一封邮件", false, time.Now())
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
 
@@ -180,7 +183,7 @@ func TestSyncMailAccount_UIDValidityResetDoesNotNotify(t *testing.T) {
 	installFakeDialer(t, f)
 
 	// First pass: history, so neither a notification nor a trigger.
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("first sync: %v", err)
 	}
 	if rows := mailNotifications(t); len(rows) != 0 {
@@ -193,7 +196,7 @@ func TestSyncMailAccount_UIDValidityResetDoesNotNotify(t *testing.T) {
 	seedMessages(f, 1, time.Now())
 	f.status["INBOX"] = mail.Status{Messages: 1, Unseen: 1, UIDNext: 2, UIDValidity: 2}
 
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("resync: %v", err)
 	}
 
@@ -208,14 +211,14 @@ func TestSyncMailAccount_UIDValidityResetDoesNotNotify(t *testing.T) {
 	}
 
 	// The cache itself is still rebuilt from the new UIDVALIDITY window.
-	folder, err := GetMailFolderByPath(acc.ID, "INBOX")
+	folder, err := mailstore.GetMailFolderByPath(acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if folder.UIDValidity != 2 {
 		t.Fatalf("folder UIDVALIDITY = %d, want the new 2", folder.UIDValidity)
 	}
-	msgs, err := ListMailMessages(MailMessageFilter{FolderID: folder.ID, Limit: 10})
+	msgs, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folder.ID, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +230,7 @@ func TestSyncMailAccount_UIDValidityResetDoesNotNotify(t *testing.T) {
 	// must still reach the trigger hook, so the "nothing fired" assertion above
 	// is not just observing a hook that nothing ever reaches.
 	appendInboxHeader(f, "INBOX", 2, "真正的新邮件", false, time.Now().Add(time.Minute))
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("third sync: %v", err)
 	}
 	waitForFires(t, fired, 1)
@@ -240,7 +243,7 @@ func TestSyncMailAccount_UIDValidityResetDoesNotNotify(t *testing.T) {
 // mail.notify off the same new mail syncs and counts as unread, but produces
 // no notification and no push.
 func TestSyncMailAccount_MailNotifySwitchSilences(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	model.ConfigInstance.Mail.Notify = false
 	acc := newTestAccount(t)
 	f := newFakeClient()
@@ -248,11 +251,11 @@ func TestSyncMailAccount_MailNotifySwitchSilences(t *testing.T) {
 	seedMessages(f, 1, time.Now().Add(-time.Hour))
 	installFakeDialer(t, f)
 
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("first sync: %v", err)
 	}
 	appendInboxHeader(f, "INBOX", 2, "新的邮件", false, time.Now())
-	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
+	if _, err := mailwork.SyncMailAccount(context.Background(), acc.ID); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
 
@@ -261,11 +264,11 @@ func TestSyncMailAccount_MailNotifySwitchSilences(t *testing.T) {
 	}
 	// The message itself is still cached: the switch silences the alert, it
 	// does not stop fetching.
-	folder, err := GetMailFolderByPath(acc.ID, "INBOX")
+	folder, err := mailstore.GetMailFolderByPath(acc.ID, "INBOX")
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := ListMailMessages(MailMessageFilter{FolderID: folder.ID, Limit: 10})
+	msgs, err := mailstore.ListMailMessages(mailstore.MailMessageFilter{FolderID: folder.ID, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +280,7 @@ func TestSyncMailAccount_MailNotifySwitchSilences(t *testing.T) {
 // TestRenderMailNotification_BatchesSeveralMessages guards the wording of a
 // batch: a count in the title, and one Markdown bullet per message in the body.
 func TestRenderMailNotification_BatchesSeveralMessages(t *testing.T) {
-	msgs := []MailMessage{
+	msgs := []mailstore.MailMessage{
 		{ID: 2, Subject: "最新一封", FromName: "Carol", SentAt: 200},
 		{ID: 1, Subject: "较早一封", FromName: "Dave", SentAt: 100},
 	}
@@ -297,7 +300,7 @@ func TestRenderMailNotification_BatchesSeveralMessages(t *testing.T) {
 // A single message shares the same headline as a batch, so a mail alert reads
 // like the task notices instead of leading with the raw subject.
 func TestRenderMailNotification_SingleUsesFixedTitle(t *testing.T) {
-	title, body := renderMailNotification([]MailMessage{
+	title, body := renderMailNotification([]mailstore.MailMessage{
 		{ID: 1, Subject: "周报", FromName: "Carol", Snippet: "本周进展"},
 	})
 	if want := mailNotifyT("MailNotifyTitle"); title != want {
@@ -314,9 +317,9 @@ func TestRenderMailNotification_SingleUsesFixedTitle(t *testing.T) {
 // A large batch must not produce a wall of text: the list stops and the
 // remainder is reported.
 func TestRenderMailNotification_TruncatesLongList(t *testing.T) {
-	msgs := make([]MailMessage, 0, mailNotifyMaxListItems+3)
+	msgs := make([]mailstore.MailMessage, 0, mailNotifyMaxListItems+3)
 	for i := range mailNotifyMaxListItems + 3 {
-		msgs = append(msgs, MailMessage{ID: int64(100 - i), Subject: "s"})
+		msgs = append(msgs, mailstore.MailMessage{ID: int64(100 - i), Subject: "s"})
 	}
 	_, body := renderMailNotification(msgs)
 	if strings.Count(body, "\n- ")+1 != mailNotifyMaxListItems+1 {
@@ -331,14 +334,14 @@ func TestRenderMailNotification_TruncatesLongList(t *testing.T) {
 // delivered in the same second) must fall back to the higher row id instead of
 // whatever order the sync happened to return.
 func TestNotifyNewInboxMail_NewestTieBreaksOnID(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	origEnabled, origNotify := model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify
 	model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify = true, true
 	t.Cleanup(func() {
 		model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify = origEnabled, origNotify
 	})
 
-	notifyNewInboxMail(1, mail.Folder{Path: "INBOX", SpecialUse: mail.SpecialUseInbox}, []MailMessage{
+	notifyNewInboxMail(1, mail.Folder{Path: "INBOX", SpecialUse: mail.SpecialUseInbox}, []mailstore.MailMessage{
 		{ID: 5, Subject: "较早", FromName: "", FromAddr: "a@example.com", SentAt: 100},
 		{ID: 7, Subject: "较新", FromName: "", FromAddr: "b@example.com", SentAt: 100},
 	}, false)
@@ -355,14 +358,14 @@ func TestNotifyNewInboxMail_NewestTieBreaksOnID(t *testing.T) {
 // A batch where every message was read elsewhere is not news: nothing may be
 // stored, and no title/body is rendered for it.
 func TestNotifyNewInboxMail_AllSeenIsNotNews(t *testing.T) {
-	setupMailDB(t)
+	testfixtures.MailDB(t)
 	origEnabled, origNotify := model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify
 	model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify = true, true
 	t.Cleanup(func() {
 		model.ConfigInstance.Mail.Enabled, model.ConfigInstance.Mail.Notify = origEnabled, origNotify
 	})
 
-	notifyNewInboxMail(1, mail.Folder{Path: "INBOX"}, []MailMessage{
+	notifyNewInboxMail(1, mail.Folder{Path: "INBOX"}, []mailstore.MailMessage{
 		{ID: 3, Subject: "已在手机上读过", Seen: true},
 	}, false)
 
@@ -374,7 +377,7 @@ func TestNotifyNewInboxMail_AllSeenIsNotNews(t *testing.T) {
 // The sender line falls back to the address when the display name is missing,
 // and is omitted when the message carries neither.
 func TestRenderMailNotification_SenderFallbacks(t *testing.T) {
-	_, body := renderMailNotification([]MailMessage{
+	_, body := renderMailNotification([]mailstore.MailMessage{
 		{ID: 1, Subject: "主题", FromName: "", FromAddr: "only@example.com"},
 	})
 	if !strings.Contains(body, "- 主题") {
@@ -384,7 +387,7 @@ func TestRenderMailNotification_SenderFallbacks(t *testing.T) {
 		t.Errorf("body = %q, want the address when the name is empty", body)
 	}
 
-	title, body := renderMailNotification([]MailMessage{{ID: 2}})
+	title, body := renderMailNotification([]mailstore.MailMessage{{ID: 2}})
 	if want := mailNotifyT("MailNotifyTitle"); title != want {
 		t.Errorf("title = %q, want %q", title, want)
 	}
@@ -394,7 +397,7 @@ func TestRenderMailNotification_SenderFallbacks(t *testing.T) {
 
 	// A batch names every subject in the body, so the placeholder is used
 	// there too.
-	_, body = renderMailNotification([]MailMessage{{ID: 3}, {ID: 2}})
+	_, body = renderMailNotification([]mailstore.MailMessage{{ID: 3}, {ID: 2}})
 	if !strings.Contains(body, mailNotifyT("MailNotifyNoSubject")) {
 		t.Errorf("batch body = %q, want the no-subject placeholder", body)
 	}

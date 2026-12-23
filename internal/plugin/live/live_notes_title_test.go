@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -101,7 +101,7 @@ func meetingTitleServer(t *testing.T, title string) (*httptest.Server, *bool) {
 
 // runMinutesJob creates a meeting under `title`, runs the detached minutes job
 // to completion, and returns the stored record.
-func runMinutesJob(t *testing.T, title string) (project string, note service.LiveNote) {
+func runMinutesJob(t *testing.T, title string) (project string, note livenotes.LiveNote) {
 	t.Helper()
 	setupLiveNotesDB(t)
 	resetLiveRegistry(t)
@@ -111,7 +111,7 @@ func runMinutesJob(t *testing.T, title string) (project string, note service.Liv
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "确认发版计划",
 	})
 	require.NoError(t, err)
@@ -122,11 +122,11 @@ func runMinutesJob(t *testing.T, title string) (project string, note service.Liv
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	require.Eventually(t, func() bool {
-		n, ok, err := service.GetLiveNote(room.Token())
-		return err == nil && ok && n.Status == service.LiveNotesStatusReady
+		n, ok, err := livenotes.GetLiveNote(room.Token())
+		return err == nil && ok && strings.TrimSpace(n.Minutes) != ""
 	}, 10*time.Second, 20*time.Millisecond, "the background job must finish")
 
-	note, ok, err := service.GetLiveNote(room.Token())
+	note, ok, err := livenotes.GetLiveNote(room.Token())
 	require.NoError(t, err)
 	require.True(t, ok)
 	return project, note
@@ -136,7 +136,7 @@ func TestMinutesJobNamesAnUnnamedMeeting(t *testing.T) {
 	srv, titleAsked := meetingTitleServer(t, "发版评审：上线前的取舍")
 	withSummaryModel(t, srv.URL)
 
-	placeholder := service.PlaceholderMeetingTitle(time.Now())
+	placeholder := livenotes.PlaceholderMeetingTitle(time.Now())
 	project, note := runMinutesJob(t, placeholder)
 
 	assert.True(t, *titleAsked, "the summary model must be asked for a name")
@@ -144,7 +144,7 @@ func TestMinutesJobNamesAnUnnamedMeeting(t *testing.T) {
 
 	// The minutes file is written AFTER the rename, so its heading carries the
 	// real name rather than "11-01 17:35".
-	raw, err := os.ReadFile(filepath.Join(service.MeetingDirPath(project, note.DirName), "minutes.md"))
+	raw, err := os.ReadFile(filepath.Join(livenotes.MeetingDirPath(project, note.DirName), "minutes.md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "# 发版评审：上线前的取舍")
 }
@@ -195,12 +195,12 @@ func TestMinutesJobKeepsARenameMadeWhileItRuns(t *testing.T) {
 	resetLiveRegistry(t)
 
 	project := t.TempDir()
-	placeholder := service.PlaceholderMeetingTitle(time.Now())
+	placeholder := livenotes.PlaceholderMeetingTitle(time.Now())
 	room, err := LiveRegistry.Create(projPath(project), placeholder)
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "确认发版计划",
 	})
 	require.NoError(t, err)
@@ -217,15 +217,15 @@ func TestMinutesJobKeepsARenameMadeWhileItRuns(t *testing.T) {
 	}
 
 	// The user renames the meeting while the model is still answering.
-	require.NoError(t, service.SetMeetingTitle(pid, room.Token(), "发版评审"))
+	require.NoError(t, livenotes.SetMeetingTitle(pid, room.Token(), "发版评审"))
 	release()
 
 	require.Eventually(t, func() bool {
-		n, ok, err := service.GetLiveNote(room.Token())
-		return err == nil && ok && n.Status == service.LiveNotesStatusReady
+		n, ok, err := livenotes.GetLiveNote(room.Token())
+		return err == nil && ok && strings.TrimSpace(n.Minutes) != ""
 	}, 10*time.Second, 20*time.Millisecond, "the background job must finish")
 
-	note, ok, err := service.GetLiveNote(room.Token())
+	note, ok, err := livenotes.GetLiveNote(room.Token())
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "发版评审", note.Title,

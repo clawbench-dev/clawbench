@@ -22,6 +22,7 @@ import (
 
 	plugforge "clawbench/internal/plugin/forge"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -173,6 +174,7 @@ func TestServeConfig_Get_Unauthorized(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = "test-token"
+	model.CookieToken = "test-token"
 
 	req := newRequest(t, http.MethodGet, "/api/config", nil)
 	w := callHandler(middleware.Auth(ServeConfig), req)
@@ -642,6 +644,36 @@ func TestServeConfig_Patch_SessionSortRecent(t *testing.T) {
 	assert.True(t, result.Chat.SessionSortRecent, "the switch must be part of GET /api/config")
 }
 
+// welcome_dismissed round-trips through PATCH /api/config and is echoed by GET
+// so every client of this server shares one answer to "has the first-run panel
+// been dismissed?". It is a hot field: no restart may be requested.
+func TestServeConfig_Patch_WelcomeDismissed(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	model.ConfigInstance = model.Config{}
+
+	body := `{"welcome_dismissed":true}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, model.ConfigInstance.WelcomeDismissed,
+		"welcome_dismissed must be applied to ConfigInstance")
+	assert.NotContains(t, w.Body.String(), `"needs_restart":true`)
+
+	getReq := newRequest(t, http.MethodGet, "/api/config", nil)
+	getW := callHandler(ServeConfig, getReq)
+	assertOK(t, getW)
+	var result struct {
+		WelcomeDismissed bool `json:"welcome_dismissed"`
+	}
+	require.NoError(t, json.Unmarshal(getW.Body.Bytes(), &result))
+	assert.True(t, result.WelcomeDismissed, "GET /api/config must echo welcome_dismissed")
+}
+
 // The window must reach the client, otherwise the settings row renders empty
 // even though the server honors it.
 func TestServeConfig_Get_ExposesRecentProjectCardsWindow(t *testing.T) {
@@ -674,7 +706,7 @@ func TestServeConfig_Patch_UserNicknameCollidesWithAgent(t *testing.T) {
 	cfg := model.Config{}
 	cfg.User.Nickname = "User"
 	model.ConfigInstance = cfg
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{ID: "claude", Name: "老板", Backend: "claude"}))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{ID: "claude", Name: "老板", Backend: "claude"}))
 
 	body := `{"user":{"nickname":"老板"}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
@@ -2427,6 +2459,7 @@ func TestServeConfigPassword_WithAutoPasswordFile(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -2491,6 +2524,7 @@ func TestServeConfigPassword_RemoteAddrNoPort(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash

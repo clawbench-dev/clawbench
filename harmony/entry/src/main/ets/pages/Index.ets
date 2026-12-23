@@ -1,4 +1,9 @@
-import { common } from '@kit.AbilityKit';
+import { PhotoCaptureView } from './PhotoCaptureView';
+import { SandboxView, SandboxSession } from './SandboxView';
+import { BrowserSessionApi } from '../services/BrowserSessionApi';
+import { BrowserTab, EmbeddedBrowser } from '../services/EmbeddedBrowser';
+import { BrowserFrame, hiddenFrame, browserUrl, loopbackUrl } from '../models/BrowserPolicy';
+import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
 import { util } from '@kit.ArkTS';
 import { window, KeyboardAvoidMode } from '@kit.ArkUI';
@@ -23,6 +28,8 @@ import { ScreenCaptureService } from '../services/ScreenCaptureService';
 import { FilePickerService } from '../services/FilePickerService';
 import { ShareImportService } from '../services/ShareImportService';
 import { TunnelService } from '../services/TunnelService';
+import { LanScanService } from '../services/LanScanService';
+import { DeviceChannelService } from '../services/DeviceChannelService';
 
 interface BridgeRequest {
   id: number;
@@ -66,7 +73,7 @@ struct Index {
   private ignoreSavedCredentials: boolean = false;
   private credentialQueue: Promise<void> = Promise.resolve();
   private backInFlight: boolean = false;
-  private lastBack: number = 0;
+  private lastUnhandledBack: number = 0;
   private mainWindow?: window.Window;
   private updateWindowInsets = (): void => this.updateSafeInsets();
   private files?: FileTransferService;
@@ -78,6 +85,8 @@ struct Index {
   private clipboard?: ClipboardService;
   private media?: MediaPermissionService;
   private capture?: ScreenCaptureService;
+  @State private cameraVisible: boolean = false;
+  private photoResult?: (jpeg?: ArrayBuffer) => void;
   private filePicker?: FilePickerService;
   private nativeReady: boolean = false;
   private rendererReady: boolean = false;
@@ -89,6 +98,16 @@ struct Index {
   private shareImport?: ShareImportService;
   private shareDialog: boolean = false;
   private tunnels?: TunnelService;
+  private lanScan: LanScanService = new LanScanService();
+  private deviceChannel: DeviceChannelService = new DeviceChannelService();
+  @State private browserTabs: BrowserTab[] = [];
+  @State private browserFrame: BrowserFrame = hiddenFrame();
+  private browser: EmbeddedBrowser = new EmbeddedBrowser(
+    (tabs) => this.browserTabs = tabs, (frame) => this.browserFrame = frame,
+    (state) => this.emitNativeEvent('browser_state', state),
+    (key, scale) => this.getUIContext().getComponentSnapshot().get(key, { scale }));
+  @State private sandboxVisible: boolean = false;
+  @State private sandbox: SandboxSession | undefined = undefined;
 
   aboutToAppear(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
@@ -109,6 +128,7 @@ struct Index {
     this.webDownloads = undefined;
     this.downloadDelegate = undefined;
     this.notifications.destroy();
+    this.deviceChannel.stop();
     this.tunnels?.shutdown();
     this.activePassword = '';
     this.notificationEpoch++;
@@ -133,7 +153,7 @@ struct Index {
       await this.store.init(this.context());
       this.clipboard = new ClipboardService(this.context());
       this.media = new MediaPermissionService(this.context());
-      this.filePicker = new FilePickerService(this.context());
+      this.filePicker = new FilePickerService(this.context(), (current) => this.openPhotoCapture(current));
       this.shareImport = ShareImportService.get(this.context());
       this.shareImport.onChange(() => this.handleShareImport());
       this.capture = new ScreenCaptureService(async (origin: string): Promise<boolean> => {
@@ -149,6 +169,7 @@ struct Index {
       });
       await this.notifications.init(this.context());
       this.notifications.setForeground(this.foreground);
+      await this.deviceChannel.init(this.context());
       this.tunnels = new TunnelService(this.context(), async (origin: string): Promise<string> => {
         if (origin !== this.activeUrl || !this.showWeb) {
           throw new Error('Tunnel server changed');
@@ -186,10 +207,37 @@ struct Index {
     }
   }
 
+  private async openPhotoCapture(current: () => boolean): Promise<ArrayBuffer | undefined> {
+    const permissions = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(this.context(), ['ohos.permission.CAMERA']);
+    if (!current() || !this.foreground) return undefined;
+    if (permissions.authResults[0] !== abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
+      this.getUIContext().getPromptAction().showToast({ message: this.store.language === 'en' ?
+        'Camera permission is required to take a photo' : '拍照需要相机权限' });
+      return undefined;
+    }
+    return new Promise<ArrayBuffer | undefined>((resolve) => {
+      this.photoResult = resolve;
+      this.cameraVisible = true;
+    });
+  }
+
+  private finishPhotoCapture(jpeg?: ArrayBuffer): void {
+    this.cameraVisible = false;
+    const resolve = this.photoResult;
+    this.photoResult = undefined;
+    resolve?.(jpeg);
+  }
+
   private disposePageServices(): void {
+    this.lastUnhandledBack = 0;
+    this.browser.dispose();
+    this.sandboxVisible = false;
+    this.sandbox = undefined;
+    if (this.cameraVisible) this.finishPhotoCapture();
     this.documentId++;
     this.rendererReady = false;
     this.volumeKeyMode = false;
+    this.selectionTranslationEnabled = false;
     this.files?.dispose();
     this.files = undefined;
     this.logger?.dispose();
@@ -420,22 +468,25 @@ struct Index {
         return;
       }
       await this.store.setActive(address);
-      const raw = await this.context().resourceManager.getRawFileContent('harmony-bootstrap.js');
-      const systemBars = await this.context().resourceManager.getRawFileContent('system-bars.js');
-      const selectionMenu = await this.context().resourceManager.getRawFileContent('selection-menu.js');
-      const chatKeyboard = await this.context().resourceManager.getRawFileContent('chat-keyboard.js');
+      const resources = this.context().resourceManager;
+      const scripts = await Promise.all([
+        resources.getRawFileContent('harmony-bootstrap.js'),
+        resources.getRawFileContent('system-bars.js'),
+        resources.getRawFileContent('selection-menu.js'),
+        resources.getRawFileContent('chat-keyboard.js')
+      ]);
       if (id !== this.connectionId) {
         return;
       }
       this.channelId = util.generateRandomUUID(true);
-      this.bootstrapScript = new util.TextDecoder().decodeWithStream(raw).replace('__HARMONY_CONFIG__',
+      this.bootstrapScript = new util.TextDecoder().decodeWithStream(scripts[0]).replace('__HARMONY_CONFIG__',
         JSON.stringify({
           origin: address, channel: this.channelId, language: this.store.language,
           theme: this.store.theme, version: APP_VERSION
-        })) + '\n' + new util.TextDecoder().decodeWithStream(systemBars) +
-        '\n' + new util.TextDecoder().decodeWithStream(selectionMenu) +
-        '\n' + new util.TextDecoder().decodeWithStream(chatKeyboard);
+        })) + '\n' + scripts.slice(1).map((script: Uint8Array) =>
+          new util.TextDecoder().decodeWithStream(script)).join('\n');
       this.activeUrl = address;
+      await this.deviceChannel.startIfPaired(address);
       this.loginTargetUrl = address;
       this.activePassword = password;
       await this.notifications.bind(address, this.store.language, this.foreground);
@@ -634,6 +685,11 @@ struct Index {
       this.controller.setDownloadDelegate(delegate);
     }
     this.logger = new NativeLogService(this.activeUrl, [this.activePassword]);
+    // Let the device channel write into the same client log (it had an empty
+    // logger stub, so its connect/error lines were silently dropped).
+    DeviceChannelService.setLogSink((level: string, tag: string, message: string) => {
+      this.logger?.log(level, tag, message);
+    });
     ports[0].onMessageEvent((message: webview.WebMessage) => {
       if (typeof message !== 'string' || message.length > 12 * 1024 * 1024 ||
           generation !== this.connectionId || document !== this.documentId) {
@@ -703,6 +759,21 @@ struct Index {
     const current = (): boolean => document === this.documentId && this.showWeb &&
       isTrustedAppUrl(this.controller.getUrl(), this.activeUrl);
     switch (request.method) {
+      case 'browserLoad':
+      case 'browserShow':
+      case 'browserHide':
+      case 'browserCloseTab':
+      case 'browserGoBack':
+      case 'browserGoForward':
+      case 'browserReload':
+      case 'browserStop':
+      case 'browserFind':
+      case 'browserEval':
+      case 'browserCapture':
+        if (request.method === 'browserCapture' && (!this.foreground || this.sandboxVisible || this.cameraVisible)) {
+          return '{"ok":false,"error":"notVisible"}';
+        }
+        return this.browser.invoke(request.method, arg(0), arg(1), request.args[2] === 'true', request.args[3] === 'true');
       case 'getServerList':
         return JSON.stringify(JSON.stringify(this.store.servers));
       case 'getServerUrl':
@@ -763,6 +834,9 @@ struct Index {
           if (current()) {
             await this.store.remove(url, this.ignoreSavedCredentials);
             clearServerCookies(url);
+            // The device channel belongs to the server it was paired with: a
+            // deleted active server must not keep answering commands.
+            if (this.activeUrl === url) this.deviceChannel.stop();
           }
         });
         this.credentialQueue = remove;
@@ -827,7 +901,9 @@ struct Index {
       case 'openInSandbox': {
         let port = numericArg(0);
         let host = arg(2).toLowerCase();
-        const forwarded = ['', 'localhost', '127.0.0.1', '[::1]', '::1', '0.0.0.0'].includes(host);
+        // The port panel passes the remote target host even when the local listener was rebound.
+        const forwarded = ['', 'localhost', '127.0.0.1', '[::1]', '::1', '0.0.0.0'].includes(host) ||
+          this.tunnels?.hasForwardedPort(port);
         if (forwarded) {
           host = '127.0.0.1';
         }
@@ -841,8 +917,18 @@ struct Index {
         if (!current() || !this.foreground) {
           throw new Error('Page changed before opening the browser');
         }
-        // The OS browser has independent cookies/storage and never receives this application's bridge.
-        await this.openExternal(portBrowserUrl(port, arg(1), host, arg(3)));
+        const url = portBrowserUrl(port, arg(1), host, arg(3));
+        if (request.method === 'openInSandbox' && loopbackUrl(url)) {
+          if (this.sandbox) this.sandbox.open(url);
+          else this.sandbox = new SandboxSession(url);
+          this.sandbox.sessionId = arg(4);
+          this.sandbox.api = new BrowserSessionApi(this.activeUrl, current);
+          this.sandbox.sent = (id: string) =>
+            this.emitNativeEvent('clawbench-open-session', JSON.stringify({ sessionId: id }));
+          this.sandboxVisible = true;
+        } else {
+          await this.openExternal(url);
+        }
         break;
       }
       case 'downloadFileWithProgress':
@@ -874,6 +960,9 @@ struct Index {
       case 'writeClipboardText':
         await this.clipboard!.write(arg(0));
         break;
+      case 'enableSelectionTranslation':
+        this.selectionTranslationEnabled = true;
+        return 'null';
       case 'showSelectionMenu':
         await this.showSelectionMenu(selectionText(arg(0)), current);
         break;
@@ -932,6 +1021,27 @@ struct Index {
         break;
       case 'forgetForwardedPorts':
         await this.tunnels!.forgetForwardedPorts();
+        break;
+      case 'listLanInterfaces':
+        return JSON.stringify(await this.lanScan.listInterfaces());
+      case 'scanLanDevices':
+        return JSON.stringify(await this.lanScan.scan(arg(0)));
+      case 'devicePair': {
+        const deviceId = await this.deviceChannel.pair(this.activeUrl, arg(0), arg(1));
+        return JSON.stringify({ ok: true, deviceId });
+      }
+      case 'deviceStatus': {
+        const deviceId = await this.deviceChannel.deviceId();
+        if (!deviceId) return JSON.stringify(null);
+        return JSON.stringify({ deviceId, connected: this.deviceChannel.isConnected() });
+      }
+      case 'deviceUnpair':
+        await this.deviceChannel.unpair();
+        break;
+      case 'deviceReconnect':
+        // Pass the active server so the reconnect still honours "only talk to
+        // the paired server" (an argument-less call would bypass the check).
+        this.deviceChannel.restart(this.activeUrl);
         break;
       case 'getPendingNavigation':
         return JSON.stringify(this.notifications.takePendingNavigation());
@@ -1012,6 +1122,8 @@ struct Index {
     }
   }
 
+  private selectionTranslationEnabled: boolean = false;
+
   private async showSelectionMenu(text: string, isCurrent: () => boolean): Promise<void> {
     const en = this.store.language === 'en';
     try {
@@ -1080,6 +1192,11 @@ struct Index {
   }
 
   private foregroundChanged(): void {
+    this.browser.foreground(this.foreground);
+    if (!this.foreground) {
+      this.lastUnhandledBack = 0;
+      if (this.cameraVisible) this.finishPhotoCapture();
+    }
     this.notifications.setForeground(this.foreground);
     this.tunnels?.setForeground(this.foreground);
     if (this.foreground) {
@@ -1109,6 +1226,20 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.cameraVisible) {
+      this.lastUnhandledBack = 0;
+      this.finishPhotoCapture();
+      return true;
+    }
+    if (this.sandboxVisible) {
+      this.lastUnhandledBack = 0;
+      this.sandbox?.back();
+      return true;
+    }
+    if (this.browser.back()) {
+      this.lastUnhandledBack = 0;
+      return true;
+    }
     if (!this.showWeb && this.connecting) {
       this.showConnection(nativeMessage('cancelled', this.store.language));
       return true;
@@ -1119,37 +1250,51 @@ struct Index {
     if (this.backInFlight) {
       return true;
     }
+    void this.dispatchBackPress();
+    return true;
+  }
+
+  private async dispatchBackPress(): Promise<void> {
     this.backInFlight = true;
     const generation = this.connectionId;
     const document = this.documentId;
     const loginEpoch = this.loginEpoch;
     const controller = this.showWeb ? this.controller : this.loginController;
     const wasWeb = this.showWeb;
-    const current = (): boolean => generation === this.connectionId && document === this.documentId &&
+    const current = (): boolean => this.foreground && generation === this.connectionId && document === this.documentId &&
       loginEpoch === this.loginEpoch && wasWeb === this.showWeb;
+    // An explicit false confirms the web app's exit prompt; null means no listener answered.
     const script = wasWeb ? `(() => {
-      window.__clawbenchBackHandled = false;
+      window.__clawbenchBackHandled = null;
       window.dispatchEvent(new CustomEvent('clawbench-back-press'));
-      return window.__clawbenchBackHandled === true;
+      return window.__clawbenchBackHandled;
     })()` : 'window.__clawbenchLoginBack()';
-    controller.runJavaScript(script).then((result: string) => {
-      if (!current() || result === 'true') {
+    try {
+      let result: string = '';
+      try {
+        result = await controller.runJavaScript(script);
+      } catch (_) {
+        if (!wasWeb) return;
+      }
+      if (!current()) return;
+      if (result === 'true') {
+        this.lastUnhandledBack = 0;
         return;
       }
-      if (!wasWeb) {
-        this.context().terminateSelf();
-      } else if (Date.now() - this.lastBack < 2000) {
-        this.showConnection();
+      const now = Date.now();
+      if (!wasWeb || result === 'false' || now - this.lastUnhandledBack < 2000) {
+        this.lastUnhandledBack = 0;
+        await this.context().terminateSelf();
       } else {
-        this.lastBack = Date.now();
-        this.getUIContext().getPromptAction().showToast({ message: nativeMessage('back_again', this.store.language) });
+        this.lastUnhandledBack = now;
+        this.getUIContext().getPromptAction().showToast({
+          message: nativeMessage('back_again_to_exit', this.store.language)
+        });
       }
-    }).catch(() => {
-      if (current()) {
-        this.showConnection();
-      }
-    }).finally(() => this.backInFlight = false);
-    return true;
+    } catch (_) {
+    } finally {
+      this.backInFlight = false;
+    }
   }
 
   build() {
@@ -1227,13 +1372,21 @@ struct Index {
             .editMenuOptions({
               onCreateMenu: (items: TextMenuItem[]): TextMenuItem[] => {
                 const en = this.store.language === 'en';
-                return items.concat([
+                const actions: TextMenuItem[] = [
                   { id: TextMenuItemId.of('clawbench-quote'), content: en ? 'Quote' : '引用' },
                   { id: TextMenuItemId.of('clawbench-comment'), content: en ? 'Discuss' : '讨论' },
                   { id: TextMenuItemId.of('clawbench-search-file'), content: en ? 'Find file' : '搜索文件' }
-                ]);
+                ];
+                if (this.selectionTranslationEnabled) {
+                  actions.push({ id: TextMenuItemId.of('clawbench-translate'), content: en ? 'Translate' : '翻译' });
+                }
+                return items.concat(actions);
               },
               onMenuItemClick: (item: TextMenuItem): boolean => {
+                if (this.selectionTranslationEnabled && item.id.equals(TextMenuItemId.of('clawbench-translate'))) {
+                  this.emitNativeEvent('clawbench-selection-action', JSON.stringify({ action: 'translate' }));
+                  return true;
+                }
                 for (const action of ['quote', 'comment', 'search-file']) {
                   if (item.id.equals(TextMenuItemId.of('clawbench-' + action))) {
                     this.emitNativeEvent('clawbench-selection-action', JSON.stringify({ action }));
@@ -1244,6 +1397,68 @@ struct Index {
               }
             })
             .width('100%').height('100%')
+          ForEach(this.browserTabs, (tab: BrowserTab) => {
+            Web({ src: tab.initialUrl, controller: tab.controller, renderMode: RenderMode.SYNC_RENDER })
+              .id(tab.key)
+              .javaScriptAccess(true).domStorageAccess(true).fileAccess(false).mixedMode(MixedMode.All).zoomAccess(true)
+              .multiWindowAccess(false).allowWindowOpenMethod(false)
+              .onControllerAttached(() => { tab.attached = true; })
+              .onLoadIntercept((event) => {
+                if (!event || !event.data.isMainFrame() || browserUrl(event.data.getRequestUrl())) return false;
+                this.browser.failed(tab, 'schemeNotAllowed');
+                return true;
+              })
+              .onPageBegin((event) => {
+                if (event) this.browser.started(tab, event.url);
+              })
+              .onNavigationEntryCommitted((event) => {
+                if (event.isMainFrame && browserUrl(event.url)) {
+                  tab.url = event.url;
+                  this.browser.publish(tab);
+                }
+              })
+              .onPageEnd((event) => {
+                if (event && browserUrl(event.url)) tab.url = event.url;
+                tab.loading = false;
+                this.browser.publish(tab);
+              })
+              .onTitleReceive((event) => {
+                tab.title = event?.title.slice(0, 512) || '';
+                this.browser.publish(tab);
+              })
+              .onFaviconReceived((event) => {
+                if (event) void this.browser.icon(tab, event.favicon);
+              })
+              .onSearchResultReceive((event) => {
+                if (!event?.isDoneCounting || !tab.query) return;
+                tab.findCount = event.numberOfMatches > 0 ?
+                  `${event.activeMatchOrdinal + 1}/${event.numberOfMatches}` : '0';
+                this.browser.publish(tab);
+              })
+              .onErrorReceive((event) => {
+                if (event?.request.isMainFrame()) this.browser.failed(tab, 'loadFailed');
+              })
+              .onPermissionRequest((event) => event?.request.deny())
+              .width(this.browserFrame.id ? this.getUIContext().px2vp(this.browserFrame.w) : '100%')
+              .height(this.browserFrame.id ? this.getUIContext().px2vp(this.browserFrame.h) : '100%')
+              .position({ x: `${this.browserFrame.x}px`, y: `${this.browserFrame.y}px` })
+              .visibility(this.browserFrame.id === tab.id ? Visibility.Visible : Visibility.Hidden)
+          }, (tab: BrowserTab) => tab.key)
+          if (this.sandbox) {
+            SandboxView({
+              session: this.sandbox,
+              active: this.foreground && this.sandboxVisible,
+              english: this.store.language === 'en',
+              external: (url: string) => this.openExternal(url),
+              leave: (close: boolean) => {
+                this.sandboxVisible = false;
+                if (close) this.sandbox?.close();
+              }
+            }).visibility(this.sandboxVisible ? Visibility.Visible : Visibility.Hidden)
+          }
+          if (this.cameraVisible) {
+            PhotoCaptureView({ english: this.store.language === 'en', finish: (jpeg?: ArrayBuffer) => this.finishPhotoCapture(jpeg) })
+          }
           if (!this.pageReady) {
             Column({ space: 16 }) {
               LoadingProgress().width(32).height(32).color('#8DA9E8')

@@ -151,6 +151,12 @@ type oaDelta struct {
 }
 
 type oaStreamChunk struct {
+	// ID and Model identify the response that is being streamed. Both ride
+	// every chunk; they are what the message detail modal shows as the request
+	// id and the model that actually answered (a gateway may route to a
+	// different model than the one requested).
+	ID      string `json:"id"`
+	Model   string `json:"model"`
 	Choices []struct {
 		Delta        oaDelta `json:"delta"`
 		FinishReason string  `json:"finish_reason"`
@@ -172,7 +178,19 @@ type oaUsage struct {
 	} `json:"prompt_tokens_details"`
 	// DeepSeek and several gateways report it at the top level instead.
 	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
-	CachedTokens         int `json:"cached_tokens"`
+	// DeepSeek also reports the complementary counter directly. When present it
+	// is preferred over deriving the miss from the prompt: the two agree on a
+	// well-behaved gateway, and the explicit number is what the provider itself
+	// billed as uncached.
+	PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
+	CachedTokens          int `json:"cached_tokens"`
+	// Reasoning tokens: OpenAI nests them under completion_tokens_details,
+	// DeepSeek and Kimi report the same key. They are a SUBSET of
+	// completion_tokens, so they are carried as a separate counter and never
+	// added to the output total.
+	CompletionTokensDetails *struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
 }
 
 // openAIPromptCacheKey returns the cache key to send, or "" when the endpoint
@@ -186,6 +204,16 @@ func openAIPromptCacheKey(baseURL, sessionID string) string {
 		return ""
 	}
 	return sessionID
+}
+
+// reasoningTokens reads the provider's thinking-token count. Zero means the
+// provider did not report one, which is the honest value for a model that does
+// not think or a gateway that drops the field.
+func reasoningTokens(u *oaUsage) int {
+	if u == nil || u.CompletionTokensDetails == nil {
+		return 0
+	}
+	return u.CompletionTokensDetails.ReasoningTokens
 }
 
 // cachedPromptTokens reads the provider's cache-hit count from whichever field
@@ -535,6 +563,16 @@ type openAIStreamState struct {
 	// index: the name arrives once and the arguments arrive in pieces.
 	seenCall map[int]bool
 	usage    *Usage
+	// responseID / responseModel are the provider's own identifiers for this
+	// response, carried onto the usage event so the message detail modal can
+	// show what answered. They arrive on every chunk; the first non-empty value
+	// wins so a gateway that omits them on later chunks does not blank them.
+	responseID    string
+	responseModel string
+	// finishReason is the provider's last reported reason ("stop", "length",
+	// "tool_calls", ...). Reported so the modal shows why the reply ended
+	// instead of only whether it was truncated.
+	finishReason string
 	// sawContent records that the model produced text; a stream that produced
 	// nothing at all is a distinct failure (ErrNoOutput).
 	sawContent bool
@@ -558,10 +596,18 @@ func (c *openAIClient) consumeStreamChunk(ctx context.Context, ch chan<- Event, 
 			InputTokens:     chunk.Usage.PromptTokens,
 			OutputTokens:    chunk.Usage.CompletionTokens,
 			CacheReadTokens: cachedPromptTokens(chunk.Usage),
+			CacheMissTokens: chunk.Usage.PromptCacheMissTokens,
+			ThoughtTokens:   reasoningTokens(chunk.Usage),
 			// prompt_tokens already includes the cached tokens, so it IS the
 			// prompt size.
 			PromptTotal: chunk.Usage.PromptTokens,
 		}
+	}
+	if st.responseID == "" && chunk.ID != "" {
+		st.responseID = chunk.ID
+	}
+	if st.responseModel == "" && chunk.Model != "" {
+		st.responseModel = chunk.Model
 	}
 	return st.consumeDelta(ctx, ch, chunk)
 }
@@ -605,7 +651,22 @@ func (c *openAIClient) finishStream(ctx context.Context, ch chan<- Event, st *op
 		return
 	}
 	if st.usage != nil {
+		// The response identity rides the usage event: it is the only event that
+		// carries per-round accounting, and these fields describe the response
+		// that accounting came from.
+		st.usage.ResponseModelID = st.responseModel
+		st.usage.RequestID = st.responseID
+		st.usage.FinishReason = st.finishReason
 		emit(ctx, ch, Event{Kind: KindUsage, Usage: st.usage})
+	} else if st.responseModel != "" || st.responseID != "" || st.finishReason != "" {
+		// A provider that reported no token counts still identified the
+		// response: report that much, or the modal shows nothing at all for a
+		// turn whose accounting the gateway omitted.
+		emit(ctx, ch, Event{Kind: KindUsage, Usage: &Usage{
+			ResponseModelID: st.responseModel,
+			RequestID:       st.responseID,
+			FinishReason:    st.finishReason,
+		}})
 	}
 	if !sawDone && !st.truncated {
 		// The connection closed with no [DONE], no finish_reason=length and no
@@ -639,6 +700,9 @@ func (c *openAIClient) finishStream(ctx context.Context, ch chan<- Event, st *op
 // reports false when an event could not be delivered.
 func (st *openAIStreamState) consumeDelta(ctx context.Context, ch chan<- Event, chunk oaStreamChunk) bool {
 	for _, choice := range chunk.Choices {
+		if choice.FinishReason != "" {
+			st.finishReason = choice.FinishReason
+		}
 		if choice.FinishReason == "length" {
 			st.truncated = true
 		}

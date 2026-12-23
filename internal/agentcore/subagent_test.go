@@ -128,11 +128,13 @@ func TestSubagent_FreshContextAndNarrowedPolicy(t *testing.T) {
 		textRound("parent answer"),
 	}}
 	terminal, _ := collect(t, Run(context.Background(), Spec{
-		Client:    client,
-		Prompt:    "hi",
-		WorkDir:   t.TempDir(),
-		SessionID: "s1",
-		Policy:    model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		Client:             client,
+		Prompt:             "hi",
+		WorkDir:            t.TempDir(),
+		SessionID:          "s1",
+		PromptParts:        []llm.Part{{Image: &llm.Image{MediaType: "image/png", Data: []byte("parent image")}}},
+		PriorContextTokens: 900_000,
+		Policy:             model.ToolPolicy{Allow: []string{model.CapFSRead}},
 	}))
 	if terminal.Kind != EventDone {
 		t.Fatalf("expected done, got %v (%v)", terminal.Kind, terminal.Err)
@@ -147,6 +149,23 @@ func TestSubagent_FreshContextAndNarrowedPolicy(t *testing.T) {
 	}
 	if got := child.Messages[0].Parts[0].Text; got != "find the file" {
 		t.Fatalf("the child's prompt must be the task prompt, got %q", got)
+	}
+	for _, msg := range child.Messages {
+		for _, part := range msg.Parts {
+			if part.Image != nil {
+				t.Fatal("the child must not inherit the parent's prompt image")
+			}
+		}
+	}
+	childRun := (&taskTool{r: &runner{spec: Spec{
+		PriorContextTokens: 900_000,
+		PromptParts:        []llm.Part{{Image: &llm.Image{MediaType: "image/png", Data: []byte("parent image")}}},
+	}}}).childSpec("find the file", 1)
+	if childRun.PriorContextTokens != 0 {
+		t.Fatalf("the child must not inherit the parent's context measurement, got %d", childRun.PriorContextTokens)
+	}
+	if len(childRun.PromptParts) != 0 {
+		t.Fatalf("the child must not inherit the parent's prompt parts, got %d", len(childRun.PromptParts))
 	}
 	if !strings.Contains(child.System, "<role>") || !strings.Contains(strings.ToLower(child.System), "sub-agent") {
 		t.Fatalf("the child's system prompt must carry the sub-agent role, got %q", child.System)

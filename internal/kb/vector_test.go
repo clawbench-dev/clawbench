@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"clawbench/internal/model"
 	"clawbench/internal/rag"
 
 	"github.com/stretchr/testify/require"
@@ -15,9 +14,9 @@ import (
 
 func TestVectorIndexLifecycle(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady,
@@ -87,12 +86,12 @@ func TestHybridSearchWithEmbedder(t *testing.T) {
 	srv := newFakeEmbedServer(t)
 
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	mu.Lock()
 	globalEmbedder = rag.NewEmbeddingClient(srv.URL, "test-model", "")
 	mu.Unlock()
 
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "handbook.md", ContentHash: "h", Status: StatusReady,
@@ -124,9 +123,9 @@ func TestHybridSearchWithEmbedder(t *testing.T) {
 
 func TestEnsureDimensionMismatchResetsVectors(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady,

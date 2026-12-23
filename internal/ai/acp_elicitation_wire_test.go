@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/cardreq"
+
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -239,7 +241,10 @@ func TestElicitationSchemaWithoutTypeReachesClient(t *testing.T) {
 	agentToClientR, agentToClientW := io.Pipe()
 	_, clientToAgentW := io.Pipe()
 
+	cardreq.Default().ResetForTest()
+	defer cardreq.Default().ResetForTest()
 	client := NewClawBenchACPClient()
+	client.connRef = &ACPConn{clawbenchSID: "sid-wire"}
 	ch := make(chan StreamEvent, 8)
 	client.RegisterSession("acp-sess-1", ch)
 	defer client.UnregisterSession("acp-sess-1")
@@ -262,22 +267,29 @@ func TestElicitationSchemaWithoutTypeReachesClient(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no card: the filter did not normalize the schema")
 	}
-	if card.Tool == nil || card.Tool.Name != "AskUserQuestion" {
+	if card.Type != "card" || card.Card == nil || card.Card.Name != "ask" {
 		t.Fatalf("event = %+v, want the ask card", card)
 	}
 	var payload struct {
 		Questions []struct {
+			ID      string `json:"id"`
 			Options []struct {
-				Value string `json:"value"`
+				Label string `json:"label"`
 			} `json:"options"`
 		} `json:"questions"`
 	}
-	if err := json.Unmarshal([]byte(card.Tool.Input), &payload); err != nil {
+	if err := json.Unmarshal(mustJSONBytes(card.Card.Input), &payload); err != nil {
 		t.Fatalf("card input is not JSON: %v", err)
 	}
-	if len(payload.Questions) != 1 || len(payload.Questions[0].Options) != 2 {
-		t.Fatalf("questions = %+v, want one question with two options", payload.Questions)
+	if len(payload.Questions) != 1 || payload.Questions[0].ID != "q0" || len(payload.Questions[0].Options) != 2 {
+		t.Fatalf("questions = %+v, want one property-named question with two options", payload.Questions)
 	}
+}
+
+// mustJSONBytes round-trips a payload map to its JSON form.
+func mustJSONBytes(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
 }
 
 // OpenCode's MCP schema layer describes numbers as ["number","integer"]. The

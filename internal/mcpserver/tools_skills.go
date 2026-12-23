@@ -2,7 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -10,13 +12,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// 技能：来源目录、Git 仓库、已发现列表，以及手动同步/重扫。
+// 技能：来源目录、Git 仓库、已发现列表，手动同步/重扫，以及写技能内容。
 //
 // 写入分两种范围（scope）：
 //   - global：所有项目可见，目录走 PATCH /api/config 的 skills.dirs，
 //     仓库走同一接口的 skills.repos；
 //   - project：只对当前项目生效，走 PUT /api/skills/project-dirs 与
 //     /api/skills/project-repos（作用域由 Gateway 带上的项目 cookie 决定）。
+//
+// 技能内容（SKILL.md）的写入是另一件事：skill_write 走 POST /api/skills/write，
+// 主进程那边执行的就是内置专家自带的那个 SkillWriteTool（规则只有一份）。
 //
 // 仓库令牌不进工具参数：列表只回报「有没有配」，私有仓库的令牌让用户在设置页
 // 填写（令牌一旦作为工具参数传进来就会留在聊天记录里）。编辑其它字段时主进程
@@ -79,6 +84,66 @@ func toolsSkills(srv *mcp.Server, gw *Gateway) {
 	toolUpdateSkillDirs(srv, gw)
 	toolUpdateSkillRepos(srv, gw)
 	toolRefreshSkills(srv, gw)
+	toolSkillWrite(srv, gw)
+}
+
+// SkillWriteArgs 是 skill_write 的参数。字段名与含义跟内置专家自带的那个
+// skill_write（internal/agentcore/tools/skillwrite.go）一一对应：主进程就是拿
+// 这份 JSON 直接喂给那个工具的，所以这里多一行少一行都会对不上。
+type SkillWriteArgs struct {
+	Name        string `json:"name" jsonschema:"技能名，照技能清单里的名字原样填"`
+	Action      string `json:"action,omitempty" jsonschema:"patch（默认，局部替换）或 create（新建一条技能）"`
+	OldString   string `json:"old_string,omitempty" jsonschema:"patch 用：要替换的原文，必须与文件内容逐字一致且只出现一次"`
+	NewString   string `json:"new_string,omitempty" jsonschema:"patch 用：替换后的文字"`
+	Description string `json:"description,omitempty" jsonschema:"create 用：一句话说明什么时候用这个技能（最多 200 字）"`
+	Body        string `json:"body,omitempty" jsonschema:"create 用：技能正文（markdown，要有标题和步骤）"`
+}
+
+// SkillWriteResult 是 skill_write 的返回值。
+type SkillWriteResult struct {
+	OK      bool   `json:"ok" jsonschema:"是否写入成功"`
+	Message string `json:"message,omitempty" jsonschema:"结果说明（工具自己的原话）"`
+}
+
+func toolSkillWrite(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "skill_write",
+		Description: "Create or patch a managed skill. Only skills owned by the self-improvement store can be changed: " +
+			"a skill the user wrote, a git checkout or a market install is refused. " +
+			"action=patch (default) replaces ONE exact occurrence of old_string with new_string — quote it verbatim " +
+			"from the skill's current content. action=create makes a new skill and needs name, description and body; " +
+			"it is only offered when the setting allows it. After the write the file must still be a skill " +
+			"(frontmatter with name and description, non-empty body). " +
+			"Requires UI confirmation (403 = declined, 409 = timed out/away).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args SkillWriteArgs) (*mcp.CallToolResult, any, error) {
+		var out struct {
+			OK      bool   `json:"ok"`
+			Message string `json:"message"`
+		}
+		if err := gw.Post(ctx, "/api/skills/write", args, &out); err != nil {
+			return nil, nil, skillWriteGatewayErr(err)
+		}
+		res, err := textResult(SkillWriteResult{OK: out.OK, Message: out.Message})
+		return res, nil, err
+	})
+}
+
+// skillWriteGatewayErr 把主进程拒绝的原因原样交给模型：400 是工具自己写的
+// 拒绝理由（名字不存在、不是托管技能、old_string 不唯一、写坏了格式……），
+// 模型要照着它改；403/409 是确认卡被拒绝或没等到确认。
+func skillWriteGatewayErr(err error) error {
+	var ge *GatewayError
+	if errors.As(err, &ge) {
+		switch ge.Status {
+		case http.StatusBadRequest:
+			return errors.New(ge.Message)
+		case http.StatusForbidden:
+			return fmt.Errorf("the user declined the skill write: %s", ge.Message)
+		case http.StatusConflict:
+			return fmt.Errorf("the skill write was not confirmed (timed out or the user was away): %s", ge.Message)
+		}
+	}
+	return err
 }
 
 func toolUpdateSkillDirs(srv *mcp.Server, gw *Gateway) {

@@ -32,7 +32,7 @@ export function useSwipeSession(options: UseSwipeSessionOptions) {
   const { currentSessionId, switchSession } = options
 
   // Cached session list
-  interface SessionMeta { id: string; title: string; unreadCount?: number; pendingApproval?: boolean }
+  interface SessionMeta { id: string; title: string; unreadCount?: number; pendingCard?: boolean }
   let sessionCache: SessionMeta[] = []
   let sessionCacheTime = 0
   const CACHE_TTL = 3000 // 3 seconds
@@ -66,7 +66,7 @@ export function useSwipeSession(options: UseSwipeSessionOptions) {
         id: s.id,
         title: s.title || gt('session.unnamed'),
         unreadCount: s.unreadCount || 0,
-        pendingApproval: !!s.pendingApproval,
+        pendingCard: !!s.pendingCard,
       }))
       sessionCacheTime = now
       updatePosition(sessionCache)
@@ -124,7 +124,7 @@ export function useSwipeSession(options: UseSwipeSessionOptions) {
   async function jumpToNextUnread(): Promise<string | null> {
     const sessions = await fetchSessions()
     if (sessions.length === 0) return null
-    const isUnread = (s: SessionMeta) => (s.unreadCount || 0) > 0 || s.pendingApproval
+    const isUnread = (s: SessionMeta) => (s.unreadCount || 0) > 0 || s.pendingCard
     const startIdx = sessions.findIndex(s => s.id === currentSessionId.value)
     const start = startIdx >= 0 ? startIdx : 0
     for (let offset = 1; offset <= sessions.length; offset++) {

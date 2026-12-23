@@ -22,7 +22,7 @@ import android.widget.TextView;
  * (FloatingStatusView) and the expanded panel's title bar
  * (FloatingStatusPanelView).
  *
- * Layout: {@code logo | (green dot + "执行中 N") | (yellow dot + "待审批 N") |
+ * Layout: {@code logo | (green dot + "执行中 N") | (yellow dot + "等你处理 N") |
  * (blue dot + "未读 N")}. Each group is an item (dot + label) and is hidden
  * entirely when its count is 0; the running group's arc spins while any
  * session is running. Session titles are intentionally not shown.

@@ -1077,6 +1077,49 @@ func TestMapACPSessionUpdate_ToolCall(t *testing.T) {
 	assertNoMoreACPEvents(ch, t)
 }
 
+func TestMapACPSessionUpdate_TerminalToolCall(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		frame  string
+		status string
+		output string
+	}{
+		{
+			name:   "Codex image view sends only a completed tool_call",
+			frame:  `{"sessionUpdate":"tool_call","toolCallId":"item-1","kind":"read","title":"View Image /project/fixture.png","status":"completed","rawInput":{"path":"/project/fixture.png"},"content":[{"type":"content","content":{"type":"resource_link","name":"/project/fixture.png","uri":"/project/fixture.png"}}]}`,
+			status: "success",
+		},
+		{
+			name:   "standalone failed tool call retains its output",
+			frame:  `{"sessionUpdate":"tool_call","toolCallId":"item-1","kind":"read","title":"Read image","status":"failed","rawInput":{"path":"/project/fixture.png"},"rawOutput":"file not found"}`,
+			status: "error",
+			output: "file not found",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var update acp.SessionUpdate
+			require.NoError(t, json.Unmarshal([]byte(tt.frame), &update))
+			conn := NewACPConnForTest(&model.Agent{ID: "test", Backend: "codex"}, "sid")
+			ch := make(chan StreamEvent, 4)
+
+			mapACPSessionUpdate(update, ch, context.Background(), conn, nil)
+
+			events := drainACPEvents(ch, 2)
+			require.Len(t, events, 2)
+			assert.Equal(t, "thinking_done", events[0].Type)
+			assert.Equal(t, "tool_use", events[1].Type)
+			require.NotNil(t, events[1].Tool)
+			assert.Equal(t, "Read", events[1].Tool.Name)
+			assert.True(t, events[1].Tool.Done)
+			assert.Equal(t, tt.status, events[1].Tool.Status)
+			assert.Equal(t, tt.output, events[1].Tool.Output)
+			assert.Contains(t, events[1].Tool.Input, "/project/fixture.png")
+			assert.False(t, conn.toolInFlight.Load())
+			assertNoMoreACPEvents(ch, t)
+		})
+	}
+}
+
 // --- mapACPSessionUpdate ToolCallUpdate tests ---
 
 func TestMapACPSessionUpdate_ToolCallUpdate_Completed(t *testing.T) {

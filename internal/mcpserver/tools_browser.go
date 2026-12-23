@@ -3,6 +3,10 @@ package mcpserver
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
+	"net"
+	"net/url"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -95,7 +99,16 @@ type browserNewTabArgs struct {
 	URL string `json:"url,omitempty" jsonschema:"可选：新标签要打开的网址（http 或 https）。不填就开一个空白标签"`
 }
 
+type browserEvaluateArgs struct {
+	Function string `json:"function" jsonschema:"() => { /* code */ } 或 (element) => { /* code */ }（传了 ref 时函数会收到那个元素）。必须是一个表达式或函数，语句块不行"`
+	Ref      string `json:"ref,omitempty" jsonschema:"可选：快照里元素的编号（例如 r7）。传了就把它作为第一个参数交给函数"`
+}
+
 // browserExec 把一条命令交给主进程中转，等客户端执行完。
+//
+// 发给哪台设备由主进程决定（这次会话选中的那台；只有一台在线时就是它）。
+// 选中的那台离线、或者多台在线却还没选过，主进程回 409 并在文本里列出
+// 可用设备，模型据此重选或去问用户。
 func browserExec(ctx context.Context, gw *Gateway, name string, args any) (browserExecResponse, error) {
 	var out browserExecResponse
 	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
@@ -105,20 +118,106 @@ func browserExec(ctx context.Context, gw *Gateway, name string, args any) (brows
 	return out, err
 }
 
+// browserNavigateError 给 browser_navigate 的失败补一句原因提示。
+//
+// 模型常拿这套工具去「验证自己刚写的页面」：开的是服务端本机地址
+// （127.0.0.1 / localhost），可浏览器在用户客户端里跑，那个地址是用户这台
+// 机器的，打不开。原始报错只有 ERR_CONNECTION_REFUSED，模型看不出是这么
+// 回事，会反复重试。这里只在回环地址失败时补一句，别的情况原样返回。
+func browserNavigateError(rawURL string, err error) error {
+	if err == nil || !isLoopbackURL(rawURL) {
+		return err
+	}
+	return fmt.Errorf("%w（提示：%s 是用户客户端那台机器的本机地址，不是服务端。"+
+		"要验证服务端上的页面，请改用 Playwright 这类跑在服务端的无头浏览器 MCP；"+
+		"若确实要让用户看到这个页面，先在端口映射面板建一条映射再用映射后的端口）", err, rawURL)
+}
+
+// isLoopbackURL 报告网址的主机是不是回环地址（127.0.0.0/8、::1、localhost）。
+func isLoopbackURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// browserClients 列出当前可用的客户端（browser_clients）。
+func browserClients(ctx context.Context, gw *Gateway) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Get(ctx, "/api/browser/clients", &out)
+	return out, err
+}
+
+// browserUseClient 把这次会话的目标定为某台设备（browser_use_client）。
+func browserUseClient(ctx context.Context, gw *Gateway, client string) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/select", map[string]any{"client": client}, &out)
+	return out, err
+}
+
+type browserUseClientArgs struct {
+	Client string `json:"client" jsonschema:"客户端编号（browser_clients 里列出的短编号）或名字"`
+}
+
 func toolsBrowser(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "browser_clients",
+		Description: "List the clients that can run the browser: short id, name (the machine's hostname / " +
+			"phone model), platform, and whether the Browser tab is open. The browser lives in the user's " +
+			"client, and several clients can be connected at once. Call this first when you need to know " +
+			"which client to drive, or to offer the user a choice (write an ask card whose options are " +
+			"these clients' names). With exactly one client connected there is nothing to choose — the " +
+			"other browser tools already go to it. Read-only.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ browserEmptyArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserClients(ctx, gw)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_use_client",
+		Description: "Pick which client the browser tools drive in THIS conversation. Every later browser " +
+			"tool goes to that client until you pick another one. Pass the short id or the name from " +
+			"browser_clients. If the picked client has no Browser tab open the server asks it to open one " +
+			"when the next command runs. With several clients connected and none picked, browser tools " +
+			"refuse rather than guess (clicking buttons on the wrong machine is not recoverable).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserUseClientArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserUseClient(ctx, gw, args.Client)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
 	addTool(srv, &mcp.Tool{
 		Name: "browser_navigate",
 		Description: "Open a URL in the user's browser tab and return the page snapshot. " +
-			"The browser runs in the user's client; if no client has the Browser tab open the server asks a " +
-			"connected client to open it automatically (so the user sees the page). It only fails when no " +
-			"client is connected at all. Only http and https are allowed. " +
-			"A 127.0.0.1 / localhost URL is treated as a service on the SERVER: when the browser tab runs on " +
-			"another machine the server registers a port mapping and opens the client's local port instead " +
-			"(a port that cannot be mapped is refused with the reason).",
+			"Use this to SHOW a page to the user in their own browser, not to verify a page you are " +
+			"developing: the browser runs in the user's client, so a page served on the server is not " +
+			"reachable from here without a port mapping — to check layout, click through a flow or take a " +
+			"screenshot of a page you are building, use a headless browser MCP (Playwright, agent-browser) " +
+			"which runs on the server and reaches 127.0.0.1 directly. " +
+			"If the target client has no Browser tab open the server " +
+			"asks it to open one automatically (so the user sees the page). Which client is the target: " +
+			"the one browser_use_client picked for this conversation, or the only connected one. It only " +
+			"fails when no client is connected at all. Only http and https are allowed. " +
+			"The URL is opened as-is in the client: 127.0.0.1 / localhost refers to the user's own machine, " +
+			"so a service that only listens on the server is not reachable this way until the user adds a " +
+			"port mapping for it in the port mapping panel (there is no automatic mapping).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserNavigateArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "navigate", map[string]any{"url": args.URL})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, browserNavigateError(args.URL, err)
 		}
 		res, err := textResult(map[string]any{keyText: out.Text})
 		return res, nil, err
@@ -138,10 +237,15 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 
 	addTool(srv, &mcp.Tool{
 		Name: "browser_snapshot",
-		Description: "Read the current page without changing it: url, title, visible text, and a numbered list " +
-			"of the interactive elements (links, buttons, inputs). The numbers (refs) are what browser_click and " +
-			"browser_type take. Every action tool already returns a fresh snapshot, so you only need this to " +
-			"look again after something changed on its own.",
+		Description: "Read the current page without changing it: url, title, then a tree of the page. " +
+			"On desktop the tree is an accessibility tree: nested lines like `- button \"提交\" [ref=r3]`, " +
+			"with roles, names and states ([selected] [checked] [disabled] [expanded] [level=2]), " +
+			"the link target (/url:) and input hints (/placeholder:). The `[ref=rN]` numbers are what " +
+			"browser_click and browser_type take. The whole page is listed, not just what fits the " +
+			"screen (capped at 200 actionable elements + 800 lines + 2000 chars of text; the tree " +
+			"ends with a note when it was cut short). On Android the snapshot is a flat list instead " +
+			"(the WebView cannot expose an accessibility tree). Every action tool already returns a " +
+			"fresh snapshot, so you only need this to look again after something changed on its own.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ browserEmptyArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "snapshot", nil)
 		if err != nil {
@@ -343,6 +447,20 @@ func browserCloseTab(ctx context.Context, gw *Gateway, tabID string) (browserExe
 	return out, err
 }
 
+// browserEvaluate 在页面里跑一段模型给的脚本（browser_evaluate）。
+func browserEvaluate(ctx context.Context, gw *Gateway, code, ref string) (browserExecResponse, error) {
+	payload := map[string]any{"function": code}
+	if ref != "" {
+		payload[keyRef] = ref
+	}
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		keyName: "evaluate",
+		keyArgs: payload,
+	}, &out)
+	return out, err
+}
+
 func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "browser_hover",
@@ -474,6 +592,28 @@ func initBrowserExtraTools(srv *mcp.Server, gw *Gateway) {
 			"becomes active. Closing the last tab leaves a blank tab instead of an empty panel.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserTabArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserCloseTab(ctx, gw, args.TabID)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
+		Name: "browser_evaluate",
+		Description: "Run a JavaScript expression in the page and return its value as JSON text. " +
+			"`function` is a string: `() => { ... }` or `(element) => { ... }` (pass `ref` to have the " +
+			"element handed to the function; it is looked up by the snapshot's ref). " +
+			"Use it to read data the snapshot does not carry (attributes, computed styles, app state) " +
+			"or to do one step the other tools cannot. It must be an expression or a function — a " +
+			"statement block is a SyntaxError. On desktop an async function / returned promise is " +
+			"awaited; on Android only synchronous scripts work (await the condition with browser_wait " +
+			"first). Only JSON-representable values come back — a DOM node is described in words, a " +
+			"circular structure is an error. The result is capped at 8000 characters and the call does " +
+			"NOT return a snapshot (call browser_snapshot if you want to look at the page). " +
+			"Scripts run with the site's own cookies and login state.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserEvaluateArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserEvaluate(ctx, gw, args.Function, args.Ref)
 		if err != nil {
 			return nil, nil, err
 		}

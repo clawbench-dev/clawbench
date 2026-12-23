@@ -27,6 +27,7 @@ func TestServeConfigPassword_Success(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -64,6 +65,7 @@ func TestServeConfigPassword_WrongCurrentPassword(t *testing.T) {
 	password := "correct-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -88,6 +90,7 @@ func TestServeConfigPassword_EmptyFields(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = "sometoken"
+	model.CookieToken = "sometoken"
 	model.ConfigInstance = model.Config{}
 
 	req := newRequest(t, http.MethodPost, "/api/config/password", map[string]string{
@@ -111,6 +114,7 @@ func TestServeConfigPassword_TooShort(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -139,6 +143,7 @@ func TestServeConfigPassword_SHA256StoredPassword(t *testing.T) {
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	hashStr := hex.EncodeToString(hash[:])
 	model.SessionToken = hashStr
+	model.CookieToken = hashStr
 	model.PasswordIsSHA256 = true
 	model.PasswordHash = nil // No bcrypt when stored as SHA-256
 	model.ConfigInstance = model.Config{}
@@ -173,6 +178,7 @@ func TestServeConfigPassword_SHA256StoredPassword_WrongCurrent(t *testing.T) {
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	hashStr := hex.EncodeToString(hash[:])
 	model.SessionToken = hashStr
+	model.CookieToken = hashStr
 	model.PasswordIsSHA256 = true
 	model.PasswordHash = nil
 	model.ConfigInstance = model.Config{}
@@ -203,6 +209,7 @@ func TestServeConfigPassword_InvalidJSON(t *testing.T) {
 	defer teardown()
 
 	model.SessionToken = "sometoken"
+	model.CookieToken = "sometoken"
 	req := httptest.NewRequest(http.MethodPost, "/api/config/password", http.NoBody)
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
@@ -218,6 +225,7 @@ func TestServeConfigPassword_RateLimited(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -250,6 +258,7 @@ func TestServeConfig_Get_HasPassword(t *testing.T) {
 
 	// With password set
 	model.SessionToken = "sometoken"
+	model.CookieToken = "sometoken"
 	req := newRequest(t, http.MethodGet, "/api/config", nil)
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
@@ -280,6 +289,7 @@ func TestServeConfigPassword_TooLong(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -349,6 +359,7 @@ func TestServeConfigPassword_WriteFailure(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -391,6 +402,7 @@ func TestServeConfigPassword_NoLetter(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -418,6 +430,7 @@ func TestServeConfigPassword_NoDigit(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -445,6 +458,7 @@ func TestServeConfigPassword_Boundary32(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -476,6 +490,7 @@ func TestServeConfigPassword_ClearsAutoGeneratedMarker(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -515,6 +530,7 @@ func TestServeConfig_Get_PasswordAutoGenerated(t *testing.T) {
 
 	model.ConfigInstance = model.Config{}
 	model.SessionToken = "sometoken"
+	model.CookieToken = "sometoken"
 	origAuto := model.PasswordIsAutoGenerated
 	defer func() { model.PasswordIsAutoGenerated = origAuto }()
 
@@ -551,6 +567,7 @@ func TestServeConfigPassword_AutoGenerated_SkipsCurrentPassword(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -588,6 +605,7 @@ func TestServeConfigPassword_UserPassword_StillRequiresCurrent(t *testing.T) {
 	password := "test-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
 	model.SessionToken = hex.EncodeToString(hash[:])
+	model.CookieToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = false
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	model.PasswordHash = bcryptHash
@@ -629,6 +647,7 @@ func TestServeConfigPassword_EnterpriseKeepsLocalPassword(t *testing.T) {
 	})
 
 	model.SessionToken = "sometoken"
+	model.CookieToken = "sometoken"
 	model.ConfigInstance = model.Config{}
 	model.ConfigInstance.Auth.Enterprise.Enabled = true
 

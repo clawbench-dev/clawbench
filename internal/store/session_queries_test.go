@@ -50,8 +50,8 @@ func TestNormalizeSessionTypeFilter(t *testing.T) {
 func TestSessionTypeFilterTypes(t *testing.T) {
 	// "all" is the user-visible set (chat + group), NOT everything: hidden
 	// group_member and task executions stay out.
-	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup}, SessionTypeFilterTypes("all"))
-	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup}, SessionTypeFilterTypes("bogus"))
+	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup, SessionTypeWorkflow}, SessionTypeFilterTypes("all"))
+	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup, SessionTypeWorkflow}, SessionTypeFilterTypes("bogus"))
 	// Each concrete filter selects exactly one type — the three are mutually
 	// exclusive ("chat" no longer drags group chats in with it).
 	assert.Equal(t, []string{SessionTypeChat}, SessionTypeFilterTypes("chat"))
@@ -816,8 +816,8 @@ func TestSearchSessionsByTitle_ExcludesDeleted(t *testing.T) {
 // both describe exactly {chat, group}, and the "all" type filter must select
 // that same set (the Go/SQL agreement the query builders rely on).
 func TestVisibleSessionTypes_MatchClause(t *testing.T) {
-	assert.Equal(t, "'chat', 'group'", VisibleSessionTypeInClause)
-	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup}, visibleSessionTypes)
+	assert.Equal(t, "'chat', 'group', 'workflow'", VisibleSessionTypeInClause)
+	assert.Equal(t, []string{SessionTypeChat, SessionTypeGroup, SessionTypeWorkflow}, visibleSessionTypes)
 
 	// The clause must be the quoted form of the Go slice, in the same order.
 	quoted := "'" + strings.Join(visibleSessionTypes, "', '") + "'"

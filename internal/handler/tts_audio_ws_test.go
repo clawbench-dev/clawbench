@@ -13,7 +13,7 @@ import (
 
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/ttsjob"
 
 	"github.com/coder/websocket"
 )
@@ -199,9 +199,9 @@ func TestTTSAudioWS_ProtocolStreaming(t *testing.T) {
 	// Register a streaming TTS job (jobId must be lowercase hex like real SHA-256 prefix)
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	job := service.RegisterStreamingTTSJob("deadbeef1234", cancel)
-	defer service.UnregisterTTSJob("deadbeef1234")
-	defer service.CloseTTSJobDone("deadbeef1234")
+	job := ttsjob.RegisterStreamingTTSJob("deadbeef1234", cancel)
+	defer ttsjob.UnregisterTTSJob("deadbeef1234")
+	defer ttsjob.CloseTTSJobDone("deadbeef1234")
 
 	conn := connectTTSWS(t, server.URL, "")
 	defer conn.CloseNow()
@@ -213,7 +213,7 @@ func TestTTSAudioWS_ProtocolStreaming(t *testing.T) {
 	}
 
 	// Send phase events
-	service.SendTTSEvent("deadbeef1234", service.TTSEvent{Type: "phase", Phase: "summarizing"})
+	ttsjob.SendTTSEvent("deadbeef1234", ttsjob.TTSEvent{Type: "phase", Phase: "summarizing"})
 
 	// Read the phase message
 	data := readWSMessage(t, conn)
@@ -252,7 +252,7 @@ func TestTTSAudioWS_ProtocolStreaming(t *testing.T) {
 
 	// Close AudioCh and send result (matching the real goroutine lifecycle)
 	close(job.AudioCh)
-	service.SendTTSEvent("deadbeef1234", service.TTSEvent{
+	ttsjob.SendTTSEvent("deadbeef1234", ttsjob.TTSEvent{
 		Type:      "result",
 		AudioPath: ".clawbench/generated/tts/deadbeef1234.mp3",
 		Summary:   "test summary",
@@ -281,9 +281,9 @@ func TestTTSAudioWS_ResultError(t *testing.T) {
 
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	job := service.RegisterStreamingTTSJob("cafebabe5678", cancel)
-	defer service.UnregisterTTSJob("cafebabe5678")
-	defer service.CloseTTSJobDone("cafebabe5678")
+	job := ttsjob.RegisterStreamingTTSJob("cafebabe5678", cancel)
+	defer ttsjob.UnregisterTTSJob("cafebabe5678")
+	defer ttsjob.CloseTTSJobDone("cafebabe5678")
 
 	conn := connectTTSWS(t, server.URL, "")
 	defer conn.CloseNow()
@@ -295,7 +295,7 @@ func TestTTSAudioWS_ResultError(t *testing.T) {
 
 	// Close AudioCh and send error result
 	close(job.AudioCh)
-	service.SendTTSEvent("cafebabe5678", service.TTSEvent{
+	ttsjob.SendTTSEvent("cafebabe5678", ttsjob.TTSEvent{
 		Type:             "result",
 		SynthesizeFailed: true,
 		SynthesizeError:  "synthesis failed",
@@ -321,9 +321,9 @@ func TestTTSAudioWS_ClientDisconnect(t *testing.T) {
 
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_ = service.RegisterStreamingTTSJob("baddcafe9012", cancel)
-	defer service.UnregisterTTSJob("baddcafe9012")
-	defer service.CloseTTSJobDone("baddcafe9012")
+	_ = ttsjob.RegisterStreamingTTSJob("baddcafe9012", cancel)
+	defer ttsjob.UnregisterTTSJob("baddcafe9012")
+	defer ttsjob.CloseTTSJobDone("baddcafe9012")
 
 	conn := connectTTSWS(t, server.URL, "")
 
@@ -340,7 +340,7 @@ func TestTTSAudioWS_ClientDisconnect(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 
 	// Verify the job's cancel was called (read goroutine calls CancelTTSJob on disconnect)
-	_, ok := service.GetTTSJob("baddcafe9012")
+	_, ok := ttsjob.GetTTSJob("baddcafe9012")
 	_ = ok // job may or may not still exist depending on timing
 }
 
@@ -360,8 +360,8 @@ func TestTTSAudioWS_TerminalFrameDeliveredAfterJobDone(t *testing.T) {
 
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	job := service.RegisterStreamingTTSJob("feedface1234", cancel)
-	defer service.UnregisterTTSJob("feedface1234")
+	job := ttsjob.RegisterStreamingTTSJob("feedface1234", cancel)
+	defer ttsjob.UnregisterTTSJob("feedface1234")
 
 	conn := connectTTSWS(t, server.URL, "")
 	defer conn.CloseNow()
@@ -376,8 +376,8 @@ func TestTTSAudioWS_TerminalFrameDeliveredAfterJobDone(t *testing.T) {
 	// ordering produced by ttsRunJob: close(AudioCh), then SendTTSEvent(result),
 	// with CloseTTSJobDone deferred.
 	close(job.AudioCh)
-	service.CloseTTSJobDone("feedface1234")
-	service.SendTTSEvent("feedface1234", service.TTSEvent{
+	ttsjob.CloseTTSJobDone("feedface1234")
+	ttsjob.SendTTSEvent("feedface1234", ttsjob.TTSEvent{
 		Type:             "result",
 		SynthesizeFailed: true,
 		SynthesizeError:  "edge-tts: websocket handshake failed (status 403 Forbidden)",

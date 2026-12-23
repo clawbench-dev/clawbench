@@ -1,5 +1,19 @@
 <template>
   <div class="forge-panel">
+    <!-- 空状态（没选项目 / 还没绑定仓库）也保留页头行：窄屏时这一行是这个页签
+         唯一的图标与名字来源；宽屏由面板上方的页签栏显示同一个图标与名字，页头里
+         的图标会被全局规则隐藏（见 css/components.css 的 panel-header-icon）。 -->
+    <div
+      v-if="!projectPath || (!items.isBound.value && !items.loading.value)"
+      class="forge-header forge-header--state"
+      data-role="forge-state-header"
+    >
+      <span class="forge-header-title">
+        <span class="panel-header-icon" aria-hidden="true"><component :is="forgeHeaderIcon" :size="16" /></span>
+        <span>{{ t(forgeTabTitleKey(forgePlatform)) }}</span>
+      </span>
+    </div>
+
     <!-- Unbound / no-project states: the shared empty state, with the way out
          as its action. -->
     <div v-if="!projectPath" class="forge-state">
@@ -77,7 +91,7 @@
              sits outside its ActionBar. -->
         <div class="forge-header">
           <span class="forge-header-title">
-            <component :is="forgeHeaderIcon" :size="14" class="panel-header-icon" />
+            <span class="panel-header-icon" aria-hidden="true"><component :is="forgeHeaderIcon" :size="16" /></span>
             <button
               v-if="items.binding.value"
               ref="repoBadgeRef"
@@ -1272,6 +1286,10 @@ function formatTime(iso: string): string {
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   position: relative;
+  /* Same shape as the stats tab bar: a little air above, rounded top corners,
+     bottom flush with the bar so the active underline stays on its edge. */
+  margin-top: var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 /* The tab bar is a fixed-height strip, so a label that does not fit must be
    ellipsised rather than wrapped — wrapping would clip it mid-line. The icon
@@ -1287,7 +1305,9 @@ function formatTime(iso: string): string {
 }
 @media (hover: hover) {
   .forge-tab:hover {
-    background: var(--bg-tertiary);
+    /* Half the active tint (8%), same recipe as the stats tab bar: hover must
+       sit clearly below the selected fill, not next to it. */
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
     color: var(--text-primary);
   }
 }

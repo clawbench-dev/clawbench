@@ -46,9 +46,12 @@ export function shortCwd(cwd: string | undefined | null): string {
 /**
  * Determine if the reconnect button should be shown based on error code.
  * terminal_disabled means the feature is turned off — no point reconnecting.
+ * ssh_session_ended means the remote shell is gone: reconnecting would be a
+ * fresh SSH login, not a reattach, so the button would lie about what it does.
  */
 export function canReconnect(errorCode: string | undefined | null): boolean {
   if (errorCode === 'terminal_disabled' || errorCode === 'platform_unsupported') return false
+  if (errorCode === 'ssh_session_ended') return false
   return true
 }
 

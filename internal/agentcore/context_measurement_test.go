@@ -30,6 +30,84 @@ func usageRound(text string, promptTokens int) func(llm.Request) []llm.Event {
 	}
 }
 
+// TestRun_UsageCarriesTheRestOfTheProvidersReport pins that everything the
+// provider reports survives the engine's per-round accumulation: thinking
+// tokens, the responding model, the request id and the finish reason. The
+// engine used to sum only input/output/cache, so the message detail modal had
+// nothing to show for a built-in turn.
+func TestRun_UsageCarriesTheRestOfTheProvidersReport(t *testing.T) {
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		func(llm.Request) []llm.Event {
+			return []llm.Event{
+				{Kind: llm.KindText, Text: "ok"},
+				{Kind: llm.KindUsage, Usage: &llm.Usage{
+					InputTokens: 100, OutputTokens: 40, PromptTotal: 100,
+					CacheReadTokens: 60, CacheWriteTokens: 5, ThoughtTokens: 12,
+					ResponseModelID: "gpt-x-2025", RequestID: "resp-1", FinishReason: "stop",
+				}},
+				{Kind: llm.KindDone},
+			}
+		},
+	}}
+
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "hi",
+		WorkDir:       t.TempDir(),
+		ContextWindow: 1000,
+	}))
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected done, got %v (%v)", terminal.Kind, terminal.Err)
+	}
+	u := terminal.TotalUsage
+	if u.ThoughtTokens != 12 {
+		t.Fatalf("thinking tokens dropped: %+v", u)
+	}
+	if u.ResponseModelID != "gpt-x-2025" || u.RequestID != "resp-1" || u.FinishReason != "stop" {
+		t.Fatalf("response identity dropped: %+v", u)
+	}
+}
+
+// TestRun_UsageIdentityKeepsTheLastRound pins that the identity fields describe
+// the LAST round, not the first: a gateway may route round 1 to one model and
+// round 2 to another, and the modal must name the one that wrote the reply.
+func TestRun_UsageIdentityKeepsTheLastRound(t *testing.T) {
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		func(llm.Request) []llm.Event {
+			return []llm.Event{
+				{Kind: llm.KindUsage, Usage: &llm.Usage{
+					InputTokens: 10, PromptTotal: 10, ResponseModelID: "first-model", RequestID: "r1",
+				}},
+				{Kind: llm.KindToolCallStart, ToolCall: &llm.ToolCall{ID: "c1", Name: "no_such_tool"}},
+				{Kind: llm.KindDone},
+			}
+		},
+		func(llm.Request) []llm.Event {
+			return []llm.Event{
+				{Kind: llm.KindText, Text: "done"},
+				{Kind: llm.KindUsage, Usage: &llm.Usage{
+					InputTokens: 20, PromptTotal: 20, ResponseModelID: "second-model", RequestID: "r2",
+				}},
+				{Kind: llm.KindDone},
+			}
+		},
+	}}
+
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client:        client,
+		Prompt:        "hi",
+		WorkDir:       t.TempDir(),
+		ContextWindow: 1000,
+	}))
+	u := terminal.TotalUsage
+	if u.ResponseModelID != "second-model" || u.RequestID != "r2" {
+		t.Fatalf("identity must describe the last round, got %+v", u)
+	}
+	if u.InputTokens != 30 {
+		t.Fatalf("counters must still sum across rounds, got %d", u.InputTokens)
+	}
+}
+
 // TestRun_ContextTokensUsesMeasuredPrompt pins the fix for the reported defect:
 // the panel showed 45% of a 1,000,000-token window for a session the provider
 // was already rejecting at 1,049,910 tokens, because the number was a

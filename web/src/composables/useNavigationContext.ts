@@ -5,7 +5,7 @@ import type { FileScrollEntry } from '@/utils/fileScrollCache'
 // directory in the file manager, and Back must return to the terminal. It needs
 // no SURFACE_TAB entry — surfaceToTab() already resolves it through PANEL_TABS,
 // which lists every panel tab id (terminal included).
-export type NavigationSurface = 'chat' | 'task' | 'file' | 'browse' | 'history' | 'forge' | 'terminal' | 'settings' | 'proxy' | 'notifications' | 'live' | 'share' | 'app'
+export type NavigationSurface = 'chat' | 'task' | 'file' | 'browse' | 'history' | 'forge' | 'terminal' | 'settings' | 'proxy' | 'notifications' | 'live' | 'share' | 'app' | 'selfimprove'
 
 export interface NavigationOrigin {
   surface: NavigationSurface
@@ -113,6 +113,10 @@ const SURFACE_TAB = new Map<NavigationSurface, string>([
   // a link, and Back must land on the share list rather than on an unrelated
   // panel.
   ['share', 'share'],
+  // The self-improvement panel: its skill cards open SKILL.md in the viewer,
+  // and Back must land on the skill list rather than on whatever tab preceded
+  // it. The tab id is the dock plugin id, so the map carries it explicitly.
+  ['selfimprove', 'selfimprove'],
 ])
 
 /** Tab ids that are already panel identifiers, so they map to themselves. */

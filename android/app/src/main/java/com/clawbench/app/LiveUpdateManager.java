@@ -27,7 +27,7 @@ import org.json.JSONObject;
  * then running sessions. When nothing is left the notification is removed
  * so the status bar stays clean until the next session becomes active. The
  * expanded card always shows the counts for all three groups — "执行中 2 ·
- * 待审批 0 · 未读 3" — with the status-bar chip rendering the short
+ * 等你处理 0 · 未读 3" — with the status-bar chip rendering the short
  * single-group line (contentTitle) and the expanded-by-default card showing
  * the full breakdown (contentText / BigTextStyle). Labels are loaded from
  * string resources for i18n.
@@ -159,7 +159,7 @@ public class LiveUpdateManager {
             return;
         }
         boolean active = FloatingStatusController.isActiveStatus(eventType, status);
-        boolean pending = "permission_pending".equals(status);
+        boolean pending = "card_pending".equals(status);
         boolean terminal = "completed".equals(status) || "cancelled".equals(status)
                 || "failed".equals(status);
         if (active) {
@@ -170,7 +170,7 @@ public class LiveUpdateManager {
         } else if (terminal) {
             runningSessions.remove(sessionId);
             pendingSessions.remove(sessionId);
-        } else if ("permission_resolved".equals(status)) {
+        } else if ("card_resolved".equals(status)) {
             pendingSessions.remove(sessionId);
         }
         // Event-driven path can only update running/pending; unread stays as
@@ -282,7 +282,7 @@ public class LiveUpdateManager {
      * repeated here. The remaining groups are always shown (including zeros),
      * each prefixed with a colored dot emoji mirroring the floating capsule's
      * colored dots: 🟢 running, 🟡 pending approval, 🔵 unread. E.g. with a
-     * chip of "🟢 执行中 2" the card reads "🟡 待审批 0 · 🔵 未读 3". The caller
+     * chip of "🟢 执行中 2" the card reads "🟡 等你处理 0 · 🔵 未读 3". The caller
      * removes the chip before this when every count is 0. Labels and the
      * joiner are injected for i18n. Pure: only primitives.
      */

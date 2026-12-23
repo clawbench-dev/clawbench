@@ -190,7 +190,7 @@ Claude 的扩展几乎全部通过规范的 `_meta` 字段，数量很少：
 | `session/update._meta["_claude/origin"]` | usage_update 上标记消息来源 |
 | `session/update._meta.claudeCode.toolName` | 工具名（对应 CodeBuddy 的 `codebuddy.ai/toolName`） |
 | `session/update._meta.claudeCode.toolResponse` | 工具结构化响应 |
-| `session/update._meta.claudeCode.parentToolUseId` | 子智能体父工具调用 ID（对应 CodeBuddy 的 `parentToolCallId`） |
+| `session/update._meta.claudeCode.parentToolUseId` | 子专家父工具调用 ID（对应 CodeBuddy 的 `parentToolCallId`） |
 | `_meta.terminal_info` / `terminal_output` | 终端输出（需客户端广告 `terminal_output`） |
 
 ### 4.3 `_meta.claudeCode.options`（`session/new` 透传）
@@ -235,7 +235,7 @@ Claude 和 CodeBuddy 的扩展面**没有交集**，任何接入都必须按 bac
 | 运行中插话 | `session/steer`（裸 JSON-RPC） | 并发 `session/prompt`（标准） |
 | 读取原始 SDK 消息 | 无 | `_claude/sdkMessage`（需广告 `emitRawSDKMessages`） |
 | 终端输出流 | `terminal_output_chunk`（非标准 update） | `_meta.terminal_output`（标准 update + meta） |
-| 子智能体归属 | `codebuddy.ai/parentToolCallId`（扁平） | `claudeCode.parentToolUseId`（嵌套） |
+| 子专家归属 | `codebuddy.ai/parentToolCallId`（扁平） | `claudeCode.parentToolUseId`（嵌套） |
 | 工具名 | `codebuddy.ai/toolName` | `claudeCode.toolName` |
 
 > ClawBench 现有的 `internal/ai/acp_meta_claude.go` 已经处理了 Claude 的 `_meta.quota.token_count`，但**未**处理 `claudeCode.toolName` / `parentToolUseId` / `_claude/origin` / `terminal_output`。

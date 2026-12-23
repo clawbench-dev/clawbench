@@ -88,7 +88,7 @@ describe('chat compositing boundary (Android WebView GPU ghost)', () => {
         // Only the :has(.is-open) escape rule may carry it.
         const escapeDecl =
           src
-            .match(/:root\[data-webview-mode\]\s+\.chat-message:has\(\.table-block-copy-menu\.is-open\)\s*\{([^}]*)\}/)?.[1]
+            .match(/:root\[data-webview-mode\]\s+\.chat-message:has\(\.block-copy-menu\.is-open\)\s*\{([^}]*)\}/)?.[1]
             ?.match(/will-change/g)?.length ?? 0
         if (count !== escapeDecl) offenders.push(`${file} (unexpected will-change)`)
       } else {

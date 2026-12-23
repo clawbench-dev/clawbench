@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/skill"
 	"clawbench/internal/store"
 
@@ -46,14 +46,22 @@ func setupAgentSkillEnv(t *testing.T) {
 		{ID: "them", Backend: "them", NativeSkillsDirs: []string{other}},
 	}
 
-	me := &model.Agent{ID: "me", Name: "Me", Backend: "me"}
-	them := &model.Agent{ID: "them", Name: "Them", Backend: "them"}
+	// Each agent runs on a harness of its own vendor (the vendor is no longer
+	// an agents column — the skill grouping reads it off the harness).
+	for _, vendor := range []string{"me", "them"} {
+		require.NoError(t, model.SaveHarness(store.WriteDB(), &model.Harness{
+			ID: vendor, Vendor: vendor, Name: vendor,
+		}))
+	}
+	me := &model.Agent{ID: "me", Name: "Me", HarnessID: "me"}
+	them := &model.Agent{ID: "them", Name: "Them", HarnessID: "them"}
 	// Persist them like production agents and publish from the DB, so the PATCH
 	// path is exercised end to end (a handler that only mutates the in-memory
 	// copy would otherwise look correct).
-	require.NoError(t, service.SaveAgent(store.WriteDB(), me))
-	require.NoError(t, service.SaveAgent(store.WriteDB(), them))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), me))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), them))
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(store.ReadDB()))
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	writeHandlerSkill(t, own, "builtin-one")
 	writeHandlerSkill(t, other, "theirs")
@@ -170,7 +178,7 @@ func TestServeAgentSkills_PatchNormalizesWhitelist(t *testing.T) {
 	// The value must survive a DB round-trip, not just the in-memory publish:
 	// agentstore and model.refresh are two separate loaders, and missing either
 	// one is silent.
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 	stored := model.GetAgent("me")
 	require.NotNil(t, stored)
 	assert.Equal(t, []string{"theirs", "user-skill"}, stored.SkillAllow)
@@ -213,7 +221,7 @@ func TestServeAgentSkills_UnknownAgent(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// 应用带的技能对所有智能体生效（filterByAllow 直接放行），所以智能体详情里
+// 应用带的技能对所有专家生效（filterByAllow 直接放行），所以专家详情里
 // 这一行必须是"已选中且锁定"：显示成未勾选等于告诉用户它没生效。
 func TestServeAgentSkills_AppSkillIsSelectedAndLocked(t *testing.T) {
 	defer setupAgentTestEnv(t)()
@@ -290,7 +298,7 @@ func TestServeAgentSkills_PatchUnpickedPersistsAndStopsInjection(t *testing.T) {
 
 	// The value must survive a DB round-trip: agentstore and model.refresh are
 	// two separate loaders, and missing either one is silent.
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 	stored := model.GetAgent("me")
 	require.NotNil(t, stored)
 	assert.Equal(t, []string{"user-skill"}, stored.SkillUnpicked)

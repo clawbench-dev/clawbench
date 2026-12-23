@@ -13,7 +13,6 @@ vi.mock('@/i18n', () => ({
 
 import {
   splitEventTypes,
-  expandStoredEventTypes,
   offeredEventValues,
   parseEventKey,
   eventChips,
@@ -58,37 +57,6 @@ describe('splitEventTypes', () => {
   })
 })
 
-describe('expandStoredEventTypes', () => {
-  it('keeps kind-scoped keys as-is', () => {
-    expect(expandStoredEventTypes('issue.opened,pr.merged')).toEqual(['issue.opened', 'pr.merged'])
-  })
-
-  it('expands a bare key to every kind that supports the transition', () => {
-    // `opened` exists for both kinds; `merged` is PR-only.
-    expect(expandStoredEventTypes('opened').sort()).toEqual(['issue.opened', 'pr.opened'])
-    expect(expandStoredEventTypes('merged')).toEqual(['pr.merged'])
-  })
-
-  it('keeps an unrecognized key verbatim rather than dropping it', () => {
-    expect(expandStoredEventTypes('bogus')).toEqual(['bogus'])
-  })
-
-  it('keeps a repository-targeted transition BARE', () => {
-    // pipeline_done is offered without a kind prefix, and the backend matches it
-    // that way. Expanding it to "pipeline.pipeline_done" would produce a key the
-    // backend never matches, so the checkbox would silently stop working.
-    expect(expandStoredEventTypes('pipeline_done')).toEqual(['pipeline_done'])
-  })
-
-  it('does not expand a repository-targeted transition into a kind-scoped key', () => {
-    // Guard against a regression where pipeline_done is added to
-    // FORGE_EVENT_TRANSITIONS as a pseudo-kind.
-    const expanded = expandStoredEventTypes('pipeline_done')
-    expect(expanded).not.toContain('pipeline.pipeline_done')
-    expect(expanded).not.toContain('repo.pipeline_done')
-  })
-})
-
 describe('offeredEventValues', () => {
   it('contains every kind-scoped transition plus the bare repository events', () => {
     const offered = offeredEventValues()
@@ -111,17 +79,23 @@ describe('parseEventKey', () => {
     expect(parseEventKey('pr.merged')).toEqual({ kind: 'pr', transition: 'merged' })
   })
 
-  it('treats a bare key as transition-only', () => {
-    expect(parseEventKey('opened')).toEqual({ kind: '', transition: 'opened' })
+  it('treats a bare key (a repository-targeted event) as transition-only', () => {
+    expect(parseEventKey('pipeline_done')).toEqual({ kind: '', transition: 'pipeline_done' })
   })
 })
 
 describe('eventChips', () => {
-  it('renders a legacy bare key as one chip per matching kind', () => {
-    const chips = eventChips('opened')
-    expect(chips.map(c => c.key).sort()).toEqual(['issue.opened', 'pr.opened'])
+  it('renders a kind-scoped key with its kind prefix', () => {
+    const chips = eventChips('issue.opened')
+    expect(chips.map(c => c.key)).toEqual(['issue.opened'])
+    expect(chips[0].kind).toBe('issue')
     // Labels come from i18n (mocked to the key).
     expect(chips[0].label).toBe('task.form.eventOpened')
+  })
+
+  it('keeps an unknown key verbatim so a retired subscription still shows up', () => {
+    const chips = eventChips('bogus')
+    expect(chips.map(c => c.key)).toEqual(['bogus'])
   })
 
   it('returns no chips for an empty subscription', () => {

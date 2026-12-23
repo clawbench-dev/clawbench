@@ -60,7 +60,7 @@
                  点进去才知道。没有简介的（多数脚手架应用）不显示空行。 -->
             <p v-if="!item.broken && item.description" class="ac-desc">{{ item.description }}</p>
 
-            <!-- 这个应用带的智能体：装之前就能看到会多出哪些专家，以及它们
+            <!-- 这个应用带的专家：装之前就能看到会多出哪些专家，以及它们
                  请求了什么工具权限。 -->
             <div v-if="!item.broken && item.agents?.length" class="ac-agents">
               <span class="ac-agents__label">{{ t('settings.items.appAgentsCount', { count: item.agents.length }) }}</span>
@@ -206,7 +206,7 @@ const { apps, broken, loading, appsDir, isHidden, reload } = useHostApps()
 
 /**
  * 进详情页。由 SettingsCategory 接过去压一层导航栈——应用中心自己不做路由，
- * 它和智能体列表同一个形状：列表页只负责"往外发一个 id"。
+ * 它和专家列表同一个形状：列表页只负责"往外发一个 id"。
  */
 const emit = defineEmits<{ (e: 'open', appId: string): void }>()
 

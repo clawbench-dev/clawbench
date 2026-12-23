@@ -110,17 +110,17 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	}
 	// Meeting records are project-scoped and deleted with the project, so the
 	// schema has to exist here even for tests that never touch a meeting.
-	if _, err = db.Exec(service.LiveNotesDDL); err != nil {
+	if _, err = db.Exec(dbschema.LiveNotesDDL); err != nil {
 		t.Fatalf("failed to create live notes tables: %v", err)
 	}
 	// The speaker-split table is keyed by token and deleted with the project,
 	// but it lives in its own DDL constant, so LiveNotesDDL alone misses it.
-	if _, err = db.Exec(service.LiveNoteDiarizationDDL); err != nil {
+	if _, err = db.Exec(dbschema.LiveNoteDiarizationDDL); err != nil {
 		t.Fatalf("failed to create live notes diarization table: %v", err)
 	}
 	// Terminal command history — same reasoning: project-scoped rows are purged
 	// with the project, so the table must exist for project-delete tests too.
-	if _, err = db.Exec(service.TerminalHistoryDDL); err != nil {
+	if _, err = db.Exec(dbschema.TerminalHistoryDDL); err != nil {
 		t.Fatalf("failed to create terminal command history table: %v", err)
 	}
 	if _, err = db.Exec(dbschema.SecretsDDL); err != nil {
@@ -224,6 +224,8 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 			script_timeout INTEGER NOT NULL DEFAULT 0,
 			session_id TEXT,
 			target_session_id TEXT NOT NULL DEFAULT '',
+			target_kind TEXT NOT NULL DEFAULT 'prompt',
+			workflow_id TEXT NOT NULL DEFAULT '',
 			trigger_mode TEXT NOT NULL DEFAULT 'cron',
 			event_types TEXT NOT NULL DEFAULT '',
 			mail_account_id INTEGER NOT NULL DEFAULT 0,
@@ -258,6 +260,7 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 			script_stdout TEXT NOT NULL DEFAULT '',
 			script_stderr TEXT NOT NULL DEFAULT '',
 			script_duration_ms INTEGER NOT NULL DEFAULT 0,
+			workflow_run_id TEXT NOT NULL DEFAULT '',
 			message_id INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
@@ -371,6 +374,22 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 		);
 		CREATE INDEX IF NOT EXISTS idx_tool_calls_message ON chat_tool_calls(message_id);
 		CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON chat_tool_calls(session_id, created_at DESC);
+		CREATE TABLE IF NOT EXISTS card_settlements (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			card_id TEXT NOT NULL,
+			tag TEXT NOT NULL DEFAULT '',
+			kind TEXT NOT NULL,
+			state TEXT NOT NULL DEFAULT 'settled',
+			verb TEXT NOT NULL DEFAULT '',
+			answers TEXT NOT NULL DEFAULT '',
+			title TEXT NOT NULL DEFAULT '',
+			data TEXT NOT NULL DEFAULT '',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			notified_at DATETIME
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_card_settlement_card ON card_settlements(session_id, card_id);
+		CREATE INDEX IF NOT EXISTS idx_card_settlement_pending ON card_settlements(session_id, notified_at);
 		CREATE TABLE IF NOT EXISTS chat_thinking (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			message_id INTEGER NOT NULL REFERENCES chat_history(id) ON DELETE CASCADE,
@@ -469,37 +488,40 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 			error_msg TEXT NOT NULL DEFAULT '',
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		);
-	` + service.NotificationsDDL + `
+	` + dbschema.NotificationsDDL + `
 	`)
 	if err != nil {
 		t.Fatalf("failed to create tables: %v", err)
 	}
 
 	// Create agent store tables
-	if _, err := db.Exec(service.AgentDDL); err != nil {
+	if _, err := db.Exec(dbschema.HarnessesDDL); err != nil {
+		t.Fatalf("failed to create harnesses table: %v", err)
+	}
+	if _, err := db.Exec(dbschema.AgentDDL); err != nil {
 		t.Fatalf("failed to create agent tables: %v", err)
 	}
 
 	// Create file share tables
-	if _, err := db.Exec(service.FileSharesDDL); err != nil {
+	if _, err := db.Exec(dbschema.FileSharesDDL); err != nil {
 		t.Fatalf("failed to create file share tables: %v", err)
 	}
 
 	// Create conversation (session) share tables
-	if _, err := db.Exec(service.SessionSharesDDL); err != nil {
+	if _, err := db.Exec(dbschema.SessionSharesDDL); err != nil {
 		t.Fatalf("failed to create session share tables: %v", err)
 	}
-	if _, err := db.Exec(service.ShareViewsDDL); err != nil {
+	if _, err := db.Exec(dbschema.ShareViewsDDL); err != nil {
 		t.Fatalf("failed to create share views table: %v", err)
 	}
 
 	// Create /btw side-question table (production DDL, so it cannot drift)
-	if _, err := db.Exec(service.BtwQuestionsDDL); err != nil {
+	if _, err := db.Exec(dbschema.BtwQuestionsDDL); err != nil {
 		t.Fatalf("failed to create btw_questions table: %v", err)
 	}
 
 	// Create forge binding + sync tables
-	for _, ddl := range []string{service.ProjectForgesDDL, service.ForgeItemsDDL, service.ForgeSyncStateDDL, service.ForgeEventDDL, service.ForgePipelineRunsDDL} {
+	for _, ddl := range []string{dbschema.ProjectForgesDDL, dbschema.ForgeItemsDDL, dbschema.ForgeSyncStateDDL, dbschema.ForgeEventDDL, dbschema.ForgePipelineRunsDDL} {
 		if _, err := db.Exec(ddl); err != nil {
 			t.Fatalf("failed to create forge tables: %v", err)
 		}

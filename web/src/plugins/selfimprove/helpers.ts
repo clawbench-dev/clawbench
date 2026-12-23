@@ -1,4 +1,5 @@
 import type {
+  ManagedSkill,
   MemoryEntry,
   MemoryKind,
   MemoryScope,
@@ -53,4 +54,37 @@ export function groupMemories(items: MemoryEntry[]): { global: MemoryEntry[]; pr
     global: items.filter((m) => m.scope === 'global'),
     project: items.filter((m) => m.scope !== 'global'),
   }
+}
+
+/**
+ * How a list is ordered. 'default' keeps whatever order the server sent (the
+ * order things were written), 'recent' puts the newest first so a fresh entry
+ * is at the top of its group instead of buried at the bottom.
+ */
+export type SortMode = 'default' | 'recent'
+
+function timeOf(value?: string | null): number {
+  if (!value) return 0
+  const t = new Date(value).getTime()
+  return Number.isNaN(t) ? 0 : t
+}
+
+/**
+ * Order memories for display. 'recent' = newly added first (created_at desc);
+ * a missing/unreadable timestamp sorts last. Stable, so equal stamps keep the
+ * server's order.
+ */
+export function sortMemories(items: MemoryEntry[], mode: SortMode): MemoryEntry[] {
+  if (mode !== 'recent') return items
+  return [...items].sort((a, b) => timeOf(b.created_at) - timeOf(a.created_at))
+}
+
+/**
+ * Order skills for display. 'recent' = most recently changed first (the
+ * SKILL.md mtime the server reports as updatedAt); skills without a readable
+ * timestamp sort last.
+ */
+export function sortSkills(items: ManagedSkill[], mode: SortMode): ManagedSkill[] {
+  if (mode !== 'recent') return items
+  return [...items].sort((a, b) => timeOf(b.updatedAt) - timeOf(a.updatedAt))
 }

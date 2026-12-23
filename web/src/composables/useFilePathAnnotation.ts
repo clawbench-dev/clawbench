@@ -13,6 +13,7 @@ import { store } from '@/stores/app.ts'
 import { gt } from '@/composables/useLocale'
 import { isShareMode } from '@/share/shareMode'
 import { clearCommitHashCache } from '@/composables/useCommitHashAnnotation.ts'
+import { clearBranchCache, branchOpenButtonHtml } from '@/composables/useBranchAnnotation.ts'
 import { EXTERNAL_LINK_CLASS } from '@/utils/externalLinkNode.ts'
 import { isAnnotationSkipped } from '@/utils/annotationScope.ts'
 import type { NavigationSurface } from '@/composables/useNavigationContext'
@@ -1161,6 +1162,41 @@ async function drainBatch(): Promise<void> {
 }
 
 /**
+ * Hand a path chip that is really a branch name over to the branch layer.
+ *
+ * Branch names are routinely shaped like relative paths (`feature/foo`,
+ * `release/1.2`), so the file-path annotator claims them — in a `<code>` body
+ * outright — and verification then finds no such file. That is not a missing
+ * file, it is a branch: `annotateBranchNamesIn` stamps `data-branch-name` on
+ * such a chip, and this is where the hand-off completes once the path has been
+ * verified as absent. A chip whose path DOES exist keeps its path behaviour
+ * (this function is only reached for a 'none' result).
+ *
+ * Returns true when the element was converted, so the caller skips the
+ * missing-path marking.
+ */
+function handoutToBranchChip(el: Element): boolean {
+    // An <a> carries an href to somewhere real; leave it as a path.
+    if (el.tagName === 'A') return false
+    const branch = el.getAttribute('data-branch-name')
+    if (!branch) return false
+    el.classList.remove('chat-file-path', 'code-file-path', INERT_PATH_CLASS)
+    el.classList.add('chat-branch-name')
+    el.removeAttribute('data-file-path')
+    el.removeAttribute('data-fallback-path')
+    el.removeAttribute('data-external')
+    el.removeAttribute('data-line-start')
+    el.removeAttribute('data-line-end')
+    el.removeAttribute('data-line-ranges')
+    el.setAttribute('title', gt('git.branchView.chipTitle', { branch }))
+    // The path chip's open button was already torn down by the caller (there is
+    // no file to open); give the branch chip its own trailing icon button, the
+    // same affordance every other annotation chip carries.
+    el.insertAdjacentHTML('afterend', branchOpenButtonHtml(branch))
+    return true
+}
+
+/**
  * Verify which file paths actually exist on the server.
  * For non-existent paths with a data-fallback-path, swap to the fallback
  * (if it exists) instead of removing the annotation entirely.
@@ -1297,6 +1333,9 @@ export async function verifyFilePaths(paths: string[], containerEl: HTMLElement)
             btn.remove()
         })
         containerEl.querySelectorAll(`.chat-file-path[data-file-path="${CSS.escape(path)}"], .code-file-path[data-file-path="${CSS.escape(path)}"]`).forEach(el => {
+            // Not a path at all — a branch name the path annotator claimed (see
+            // handoutToBranchChip). It must not become a dead-path chip.
+            if (handoutToBranchChip(el)) return
             el.classList.add(INERT_PATH_CLASS)
             el.setAttribute('data-path-type', 'none')
             el.setAttribute('title', gt('file.toast.fileRemovedSearchable'))
@@ -1356,6 +1395,7 @@ export function clearVerifiedCache(): void {
     pendingPaths = []
     batchInFlight = null
     clearCommitHashCache()
+    clearBranchCache()
     _clearWorktreeCache?.()
 }
 

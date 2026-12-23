@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 )
@@ -34,7 +35,7 @@ func TestWriteAskError(t *testing.T) {
 		err  error
 		want int
 	}{
-		{service.ErrSummaryModelNotConfigured, http.StatusBadRequest},
+		{livenotes.ErrSummaryModelNotConfigured, http.StatusBadRequest},
 		{context.DeadlineExceeded, http.StatusGatewayTimeout},
 		{errors.New("boom"), http.StatusBadGateway},
 	}
@@ -52,7 +53,7 @@ func TestAskOnceRequiresSummaryModel(t *testing.T) {
 	model.ConfigInstance.HelperModel = model.HelperModelConfig{}
 	t.Cleanup(func() { model.ConfigInstance.HelperModel = prev })
 
-	if _, err := askOnce(context.Background(), "hi"); !errors.Is(err, service.ErrSummaryModelNotConfigured) {
+	if _, err := askOnce(context.Background(), "hi"); !errors.Is(err, livenotes.ErrSummaryModelNotConfigured) {
 		t.Fatalf("err = %v, want ErrSummaryModelNotConfigured", err)
 	}
 }

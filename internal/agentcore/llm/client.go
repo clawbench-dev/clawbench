@@ -1,9 +1,10 @@
 // Package llm is the model client used by the built-in agent.
 //
 // It is deliberately small: one streaming call per model round, tool-call
-// support, and the two wire formats ClawBench's provider table can express
-// (OpenAI chat completions and Anthropic messages). Everything else — the tool
-// loop, budgets, path confinement — lives one level up in agentcore.
+// support, and the wire formats ClawBench's provider table can express (OpenAI
+// chat completions, the OpenAI Responses API, and Anthropic messages).
+// Everything else — the tool loop, budgets, path confinement — lives one level
+// up in agentcore.
 //
 // It does NOT reuse internal/summarize. That package is a one-shot text
 // summarizer: no streaming, no tool calls, and its request shape is fixed. The
@@ -25,6 +26,14 @@ import (
 const (
 	ProtocolOpenAI    = "openai"
 	ProtocolAnthropic = "anthropic"
+)
+
+// OpenAI wire APIs. "responses" is /v1/responses (what Codex speaks natively and
+// what a Codex-oriented gateway serves); "chat" is /v1/chat/completions, which
+// most compatible gateways implement. The values match model.ProviderWire*.
+const (
+	WireAPIResponses = "responses"
+	WireAPIChat      = "chat"
 )
 
 // Role is a message author.
@@ -272,6 +281,23 @@ type Usage struct {
 	OutputTokens     int
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// ThoughtTokens is the part of OutputTokens the model spent thinking.
+	// Providers that report it (OpenAI's completion_tokens_details
+	// .reasoning_tokens, DeepSeek, Kimi) nest it INSIDE the output count, so
+	// this is a breakdown of OutputTokens, never an addition to it. Anthropic
+	// does not report it separately and leaves it zero.
+	ThoughtTokens int
+	// CacheMissTokens is the prompt portion the provider billed as UNCACHED,
+	// when it reports that counter itself (DeepSeek's prompt_cache_miss_tokens).
+	// Zero means the provider did not say, and the caller derives the miss from
+	// the prompt size minus the cache counters instead.
+	CacheMissTokens int
+	// Response identity, copied from the provider's response so the message
+	// detail modal can show what actually answered. These are NOT counters:
+	// they describe the response and are overwritten, never summed.
+	ResponseModelID string
+	RequestID       string
+	FinishReason    string
 	// PromptTotal is the whole prompt the provider measured for this request:
 	// fresh input PLUS whatever it served from (or wrote to) its prompt cache.
 	//
@@ -318,6 +344,14 @@ type Client interface {
 type Config struct {
 	// Protocol is ProtocolOpenAI or ProtocolAnthropic.
 	Protocol string
+	// WireAPI picks the endpoint an OpenAI-protocol provider is called on:
+	// WireAPIResponses for /v1/responses, WireAPIChat (or empty) for
+	// /v1/chat/completions. It mirrors model.Provider.WireAPI, so the provider
+	// row's own setting decides, and it is ignored for other protocols.
+	//
+	// Empty means chat: that is the wire format every OpenAI-compatible gateway
+	// serves, so a caller that says nothing keeps the behavior it always had.
+	WireAPI string
 	// BaseURL is the configured base (a bare host, a partial base ending in
 	// /v1, or the full endpoint). It is normalized per protocol.
 	BaseURL string
@@ -363,10 +397,22 @@ const (
 // ErrUnsupportedProtocol is returned for a protocol this package cannot speak.
 var ErrUnsupportedProtocol = errors.New("llm: unsupported protocol")
 
+// usesResponsesAPI reports whether an OpenAI-protocol provider is called on the
+// Responses endpoint. Anything other than "responses" (including empty) means
+// chat completions, so an unstated preference keeps the historical behavior
+// rather than silently moving a working agent to an endpoint its gateway may
+// not serve.
+func usesResponsesAPI(wireAPI string) bool {
+	return strings.EqualFold(strings.TrimSpace(wireAPI), WireAPIResponses)
+}
+
 // New builds a client for cfg.
 func New(cfg Config) (Client, error) {
 	switch strings.ToLower(strings.TrimSpace(cfg.Protocol)) {
 	case ProtocolOpenAI:
+		if usesResponsesAPI(cfg.WireAPI) {
+			return newRetryClient(newResponsesClient(cfg), cfg), nil
+		}
 		return newRetryClient(newOpenAIClient(cfg), cfg), nil
 	case ProtocolAnthropic:
 		return newRetryClient(newAnthropicClient(cfg), cfg), nil

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- lucide 图标 bot：图形数据抄自项目的 lucide-vue-next
+     （Web 前端用的是同一套图标），两端形状保持一致——不再自己手绘。
+     描边风格照 lucide 默认（stroke-width 2、圆头圆角），颜色由 ImageView 的 tint 决定。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 12 8 V 4 H 8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 6 8 h 12 a 2 2 0 0 1 2 2 v 8 a 2 2 0 0 1 -2 2 h -12 a 2 2 0 0 1 -2 -2 v -8 a 2 2 0 0 1 2 -2 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 2 14 h 2" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 20 14 h 2" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 15 13 v 2" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 9 13 v 2" />
+</vector>

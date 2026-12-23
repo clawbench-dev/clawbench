@@ -1809,7 +1809,15 @@ describe('transport attempts and fallback', () => {
       state: 'succeeded',
       localCandidateId: 'c1',
     })
-    pc.statsReport.set('c1', { id: 'c1', type: 'local-candidate', protocol: 'tcp', candidateType: 'relay' })
+    pc.statsReport.set('c1', {
+      id: 'c1',
+      type: 'local-candidate',
+      // The shape a real browser reports for a TCP-relayed candidate: the
+      // server's own hop to the peer is UDP, the browser→relay hop is TCP.
+      protocol: 'udp',
+      relayProtocol: 'tcp',
+      candidateType: 'relay',
+    })
     pc.connectionState = 'connected'
     pc.onconnectionstatechange?.()
 

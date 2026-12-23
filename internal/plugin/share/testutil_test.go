@@ -6,11 +6,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
 	"clawbench/internal/liveshare"
 	"clawbench/internal/model"
 	"clawbench/internal/plugin/live"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/require"
@@ -33,11 +33,11 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	// FeaturePolicy 是零值，创建链接会被拒成 409。
 	// 分享自己的表：链接、会话分享、会议纪要（会议链接会落到这里）。
 	for _, ddl := range []string{
-		service.FileSharesDDL,
-		service.SessionSharesDDL,
-		service.ShareViewsDDL,
-		service.LiveNotesDDL,
-		service.NotificationsDDL,
+		dbschema.FileSharesDDL,
+		dbschema.SessionSharesDDL,
+		dbschema.ShareViewsDDL,
+		dbschema.LiveNotesDDL,
+		dbschema.NotificationsDDL,
 		chatSessionsDDL,
 	} {
 		_, err := store.WriteExec(ddl)
@@ -94,7 +94,7 @@ func projPath(p string) string { return model.NormalizeProjectPath(p) }
 func setupLiveNotesDB(t *testing.T) *sql.DB {
 	t.Helper()
 	_, teardown := setupTestEnv(t)
-	for _, ddl := range []string{service.LiveNotesDDL, service.NotificationsDDL} {
+	for _, ddl := range []string{dbschema.LiveNotesDDL, dbschema.NotificationsDDL} {
 		_, err := store.WriteExec(ddl)
 		require.NoError(t, err)
 	}
@@ -433,5 +433,5 @@ const chatSessionsDDL = `
 			error_msg TEXT NOT NULL DEFAULT '',
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		);
-	` + service.NotificationsDDL + `
+	` + dbschema.NotificationsDDL + `
 `

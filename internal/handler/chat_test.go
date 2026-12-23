@@ -333,15 +333,17 @@ func TestAccumulateBlock_TextFlushedBeforeToolUse(t *testing.T) {
 }
 
 func TestBlocksSerialization(t *testing.T) {
-	// Verify that blocks can be serialized to JSON and deserialized correctly
-	// Note: tool_use blocks serialize in slim format (no input/output)
+	// Verify that blocks survive the storage round-trip: DB rows hold the slim
+	// shape (model.SlimBlocks — no tool input/output, those live in
+	// chat_tool_calls). ContentBlock itself marshals in full; the slim form is
+	// explicit.
 	blocks := []model.ContentBlock{
 		{Type: "thinking", Text: "Analyzing..."},
 		{Type: "tool_use", Name: "Read", ID: "t1", Summary: "main.go", FilePath: "/src/main.go", Input: map[string]any{"file_path": "/src/main.go"}},
 		{Type: "text", Text: "Here is the result."},
 	}
 
-	data, err := json.Marshal(map[string]any{"blocks": blocks})
+	data, err := json.Marshal(map[string]any{"blocks": model.SlimBlocks(blocks)})
 	if err != nil {
 		t.Fatalf("failed to marshal: %v", err)
 	}
@@ -378,8 +380,8 @@ func TestBlocksSerialization(t *testing.T) {
 }
 
 func TestBlocksSerialization_RoundTrip(t *testing.T) {
-	// Verify blocks survive a full serialize → DB store → deserialize cycle
-	// Note: tool_use blocks serialize in slim format (no input/output)
+	// Verify blocks survive a full serialize → DB store → deserialize cycle in
+	// the slim (stored) shape.
 	original := []model.ContentBlock{
 		{Type: "thinking", Text: "Deep thought"},
 		{Type: "tool_use", Name: "Bash", ID: "toolu_1", Summary: "ls -la", Input: map[string]any{"command": "ls -la"}},
@@ -387,7 +389,7 @@ func TestBlocksSerialization_RoundTrip(t *testing.T) {
 	}
 
 	// Serialize (as handler does for DB storage)
-	data, _ := json.Marshal(map[string]any{"blocks": original})
+	data, _ := json.Marshal(map[string]any{"blocks": model.SlimBlocks(original)})
 	content := string(data)
 
 	// Deserialize (as frontend does when loading from DB)
@@ -542,14 +544,14 @@ func TestServeSessions_Post_ExplicitTitleIsLocked(t *testing.T) {
 	sessionID, _ := result["sessionId"].(string)
 	require.NotEmpty(t, sessionID)
 
-	renamed, err := service.GetSessionTitleRenamed(sessionID)
+	renamed, err := store.GetSessionTitleRenamed(sessionID)
 	require.NoError(t, err)
 	assert.True(t, renamed, "explicit POST title must be locked")
 
 	_, err = service.AddChatMessage(env.ProjectDir, "codebuddy", sessionID, "user", "first message text", nil, false, "NewSession")
 	require.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sessionID)
+	title, err := store.GetSessionTitle(sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, "Chosen By Caller", title)
 }
@@ -571,14 +573,14 @@ func TestServeSessions_Post_GeneratedTitleNotLocked(t *testing.T) {
 	sessionID, _ := result["sessionId"].(string)
 	require.NotEmpty(t, sessionID)
 
-	renamed, err := service.GetSessionTitleRenamed(sessionID)
+	renamed, err := store.GetSessionTitleRenamed(sessionID)
 	require.NoError(t, err)
 	assert.False(t, renamed, "generated placeholder title must stay auto-titlable")
 
 	_, err = service.AddChatMessage(env.ProjectDir, "codebuddy", sessionID, "user", "auto generated title", nil, false, "NewSession")
 	require.NoError(t, err)
 
-	title, err := service.GetSessionTitle(sessionID)
+	title, err := store.GetSessionTitle(sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, "auto generated title", title)
 }
@@ -681,7 +683,7 @@ func TestServeSessions_Post_CustomTitleAndBackend(t *testing.T) {
 
 	// Verify session title in DB
 	sessionID, _ := result["sessionId"].(string)
-	title, err := service.GetSessionTitle(sessionID)
+	title, err := store.GetSessionTitle(sessionID)
 	assert.NoError(t, err)
 	assert.Equal(t, "My Custom Session", title)
 }
@@ -2634,7 +2636,7 @@ func TestPiSessionCapture_PersistedToDB(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify external ID is empty initially (populated by session_capture)
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 
 	// Simulate what the handler does on session_capture event for Pi:
 	// The handler checks `backendName == "pi"` && event.Content != ""
@@ -2644,7 +2646,7 @@ func TestPiSessionCapture_PersistedToDB(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify it was persisted
-	got := service.GetExternalSessionID(sessionID)
+	got := store.GetExternalSessionID(sessionID)
 	assert.Equal(t, piExtID, got, "external session ID should be persisted for Pi backend")
 }
 
@@ -2665,12 +2667,12 @@ func TestPiSessionCapture_NotOverwritten(t *testing.T) {
 
 	// Attempt to overwrite (handler skips this because existingExtID != "")
 	// Simulate by checking the condition the handler uses
-	existingExtID := service.GetExternalSessionID(sessionID)
+	existingExtID := store.GetExternalSessionID(sessionID)
 	assert.Equal(t, "pi-sess-first", existingExtID)
 	// The handler would NOT call UpdateExternalSessionID again — the condition
 	// `if existingExtID == ""` is false.
 	// We verify the current value is intact.
-	assert.Equal(t, "pi-sess-first", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "pi-sess-first", store.GetExternalSessionID(sessionID))
 }
 
 // TestPiMetadataSessionID_PersistedToDB verifies that when a Pi metadata event
@@ -2684,7 +2686,7 @@ func TestPiMetadataSessionID_PersistedToDB(t *testing.T) {
 	assert.NoError(t, err)
 
 	// CreateSession initializes external_session_id to empty
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 
 	// Simulate what the handler does on metadata event for Pi:
 	// The handler checks `backendName == "pi"` && event.Meta.SessionID != ""
@@ -2693,7 +2695,7 @@ func TestPiMetadataSessionID_PersistedToDB(t *testing.T) {
 	err = service.UpdateExternalSessionID(sessionID, metaSessionID)
 	assert.NoError(t, err)
 
-	assert.Equal(t, metaSessionID, service.GetExternalSessionID(sessionID))
+	assert.Equal(t, metaSessionID, store.GetExternalSessionID(sessionID))
 }
 
 // TestPiSessionCapture_OtherBackendsIgnored verifies that session_capture
@@ -2811,13 +2813,13 @@ func TestCodexSessionCapture_PersistedToDB(t *testing.T) {
 	assert.NoError(t, err)
 
 	// CreateSession initializes external_session_id to empty
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 
 	threadID := "thread_xyz789"
 	err = service.UpdateExternalSessionID(sessionID, threadID)
 	assert.NoError(t, err)
 
-	assert.Equal(t, threadID, service.GetExternalSessionID(sessionID))
+	assert.Equal(t, threadID, store.GetExternalSessionID(sessionID))
 }
 
 // ============================================================================
@@ -2857,13 +2859,13 @@ func TestOpenCodeSessionCapture_PersistedToDB(t *testing.T) {
 	assert.NoError(t, err)
 
 	// CreateSession initializes external_session_id to empty
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 
 	sesID := "ses_oc_abc123"
 	err = service.UpdateExternalSessionID(sessionID, sesID)
 	assert.NoError(t, err)
 
-	assert.Equal(t, sesID, service.GetExternalSessionID(sessionID))
+	assert.Equal(t, sesID, store.GetExternalSessionID(sessionID))
 }
 
 // ============================================================================
@@ -3726,10 +3728,10 @@ func TestSessionCapture_OverwritesDefault(t *testing.T) {
 	assert.NoError(t, err)
 
 	// CreateSession initializes external_session_id to empty string
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 
 	// Simulate handler condition: existingExtID == "" → overwrite
-	existingExtID := service.GetExternalSessionID(sessionID)
+	existingExtID := store.GetExternalSessionID(sessionID)
 	assert.Equal(t, "", existingExtID)
 
 	// Handler would call UpdateExternalSessionID because condition is true
@@ -3737,7 +3739,7 @@ func TestSessionCapture_OverwritesDefault(t *testing.T) {
 	err = service.UpdateExternalSessionID(sessionID, piExtID)
 	assert.NoError(t, err)
 
-	assert.Equal(t, piExtID, service.GetExternalSessionID(sessionID),
+	assert.Equal(t, piExtID, store.GetExternalSessionID(sessionID),
 		"session_capture should set the CLI-assigned ID")
 }
 
@@ -3757,12 +3759,12 @@ func TestSessionCapture_DoesNotOverwriteCLIAssignedID(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Now simulate a second session_capture: handler checks condition
-	existingExtID := service.GetExternalSessionID(sessionID)
+	existingExtID := store.GetExternalSessionID(sessionID)
 	// Condition: existingExtID == "" → false → handler skips the update
 	assert.NotEqual(t, "", existingExtID)
 
 	// The handler would NOT call UpdateExternalSessionID — verify value is unchanged
-	assert.Equal(t, firstID, service.GetExternalSessionID(sessionID),
+	assert.Equal(t, firstID, store.GetExternalSessionID(sessionID),
 		"subsequent session_capture should NOT overwrite CLI-assigned ID")
 }
 
@@ -3777,11 +3779,11 @@ func TestSessionCapture_EmptyContentSkipped(t *testing.T) {
 	assert.NoError(t, err)
 
 	// external_session_id is empty initially
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 
 	// Simulate: handler sees event.Content == "" → skips UpdateExternalSessionID
 	// (We verify by checking the value is still empty)
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID),
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID),
 		"empty Content should not trigger update")
 }
 
@@ -3796,10 +3798,10 @@ func TestMetadataEvent_OverwritesDefault(t *testing.T) {
 	assert.NoError(t, err)
 
 	// external_session_id is empty initially
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID))
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID))
 
 	// Simulate metadata event: handler checks condition (existingExtID == "")
-	existingExtID := service.GetExternalSessionID(sessionID)
+	existingExtID := store.GetExternalSessionID(sessionID)
 	assert.Equal(t, "", existingExtID)
 
 	// Condition is true → handler calls UpdateExternalSessionID
@@ -3807,7 +3809,7 @@ func TestMetadataEvent_OverwritesDefault(t *testing.T) {
 	err = service.UpdateExternalSessionID(sessionID, metaSessionID)
 	assert.NoError(t, err)
 
-	assert.Equal(t, metaSessionID, service.GetExternalSessionID(sessionID))
+	assert.Equal(t, metaSessionID, store.GetExternalSessionID(sessionID))
 }
 
 // TestMetadataEvent_DoesNotOverwriteSessionCaptureID verifies that when
@@ -3827,13 +3829,13 @@ func TestMetadataEvent_DoesNotOverwriteSessionCaptureID(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Simulate metadata event: handler checks condition
-	existingExtID := service.GetExternalSessionID(sessionID)
+	existingExtID := store.GetExternalSessionID(sessionID)
 	assert.NotEqual(t, "", existingExtID)
 	// Condition: existingExtID == "" → FALSE
 	// → handler skips UpdateExternalSessionID
 
 	// Verify the session_capture value is preserved
-	assert.Equal(t, captureID, service.GetExternalSessionID(sessionID),
+	assert.Equal(t, captureID, store.GetExternalSessionID(sessionID),
 		"metadata event should NOT overwrite session_capture value")
 }
 
@@ -3848,7 +3850,7 @@ func TestMetadataEvent_EmptySessionIDSkipped(t *testing.T) {
 
 	// Handler has `if event.Meta.SessionID != ""` — empty → skip
 	// Verify external_session_id remains empty
-	assert.Equal(t, "", service.GetExternalSessionID(sessionID),
+	assert.Equal(t, "", store.GetExternalSessionID(sessionID),
 		"empty Meta.SessionID should not trigger update")
 }
 
@@ -3897,7 +3899,7 @@ func TestBuildChatRequest_ContinuedSessionUsesExternalSessionID(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify continued session inherits external_session_id
-	assert.Equal(t, "pi-cli-session-abc", service.GetExternalSessionID(contSessionID),
+	assert.Equal(t, "pi-cli-session-abc", store.GetExternalSessionID(contSessionID),
 		"continued session should inherit external_session_id from source")
 
 	// buildChatRequest for the continued session should use the inherited external_session_id
@@ -4206,7 +4208,7 @@ func TestGetExternalSessionID_ACPVsCLI(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify: ACP session's external_session_id differs from clawbench UUID
-	gotACP := service.GetExternalSessionID(acpSessionID)
+	gotACP := store.GetExternalSessionID(acpSessionID)
 	assert.Equal(t, acpExtID, gotACP, "ACP session external_session_id should be the ACP session ID")
 	assert.NotEqual(t, acpSessionID, gotACP, "ACP session external_session_id should differ from clawbench UUID")
 
@@ -4215,7 +4217,7 @@ func TestGetExternalSessionID_ACPVsCLI(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify: CLI session's external_session_id is empty initially
-	gotCLI := service.GetExternalSessionID(cliSessionID)
+	gotCLI := store.GetExternalSessionID(cliSessionID)
 	assert.Equal(t, "", gotCLI, "CLI session external_session_id should be empty initially")
 }
 

@@ -13,20 +13,12 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"clawbench/internal/cardkit"
+	"clawbench/internal/cardreq"
+	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
 )
-
-// pendingPermission tracks an in-flight permission request that is
-// waiting for the user's response via the HTTP API.
-type pendingPermission struct {
-	SessionID  string
-	ToolCallID string
-	ToolName   string
-	ToolInput  string // JSON-encoded raw input
-	Options    []acp.PermissionOption
-	Ch         chan acp.RequestPermissionResponse
-}
 
 // ClawBenchACPClient implements the acp.Client interface to handle
 // callbacks from ACP agents. It converts ACP session updates to
@@ -44,12 +36,12 @@ type ClawBenchACPClient struct {
 	pumps               map[string]*sessionPump
 	backgroundWork      map[string]*promptBackgroundWork
 	expectTaskFollowup  bool
-	trackFiniteCommands bool                          // enabled by the native Antigravity handshake
-	commands            []acp.AvailableCommand        // cached from available_commands_update
-	pendingPermission   map[string]*pendingPermission // PermissionKey → pending request
+	trackFiniteCommands bool                   // enabled by the native Antigravity handshake
+	commands            []acp.AvailableCommand // cached from available_commands_update
 	// pendingElicitations tracks blocking `elicitation/create` requests (see
-	// acp_elicitation.go). Keyed by the card block id, which is unique per
-	// request and is what the frontend posts back.
+	// acp_elicitation.go). Keyed by the ask card id ("elic_…"), which is the
+	// card's id in cardreq — the registry owns the wait and the answer comes in
+	// through the ordinary answer endpoint.
 	pendingElicitations map[string]*pendingElicitation
 	// activeSessionID is the ACP session id of the turn currently streaming on
 	// this connection. Elicitation requests carry no session id in the typed SDK
@@ -130,7 +122,6 @@ func NewClawBenchACPClient() *ClawBenchACPClient {
 		backgroundWork:      make(map[string]*promptBackgroundWork),
 		sessionRoutes:       make(map[string]chan<- StreamEvent),
 		pumps:               make(map[string]*sessionPump),
-		pendingPermission:   make(map[string]*pendingPermission),
 		pendingElicitations: make(map[string]*pendingElicitation),
 		debouncers:          make(map[string]*toolCallDebouncer),
 		terminals:           make(map[string]*terminalSession),
@@ -201,7 +192,13 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 	}
 	c.backgroundWork[acpSessionID] = work
 	c.activeSessionID = acpSessionID
-	c.debouncers[acpSessionID] = newToolCallDebouncerWithSink(ch, pump.push, c.connRef)
+	// A new turn begins for this session: drop the previous turn's per-session
+	// merge state before installing the new route (do not flush the old
+	// debouncer — its route may already be gone; UnregisterSession owns that).
+	if prev, ok := c.debouncers[acpSessionID]; ok && prev.mergeOutput.StartTurn != nil {
+		prev.mergeOutput.StartTurn(acpSessionID)
+	}
+	c.debouncers[acpSessionID] = newToolCallDebouncerWithSinkForSession(acpSessionID, ch, pump.push, c.connRef)
 	// Reset the tool-input cache for this session at the start of each turn: a
 	// tool_call always precedes its permission request within the same turn, so
 	// stale entries from earlier turns are dead weight on a long-lived
@@ -218,14 +215,21 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 // UnregisterSession removes the StreamEvent channel for an ACP session.
 // Must be called after the Prompt for this session completes.
 //
-// Pending permission requests are deliberately NOT cancelled here: a prompt
-// turn can end while a permission request is still pending (observed when the
-// agent ends its turn right after issuing session/request_permission — an ACP
-// protocol violation). Cancelling on unregister would make the frontend
-// approval card un-respondable ("no pending permission found"), stranding the
-// user. The permission is kept so the user can still approve/reject; it is
-// cleaned up automatically when the agent connection dies (RequestPermission's
-// ctx is the SDK inboundCtx, which is cancelled on connection shutdown).
+// A permission card that is still waiting for the user is NOT closed here.
+// The card is closed by OWNERSHIP, not per producer: a card records the turn
+// that opened it (internal/cardreq's SetOwnerLookup), and that turn closes it
+// when it ends (internal/service/run_turn.go cancelTurnCards →
+// cardreq.CancelByOwner). Doing it per producer here is exactly how the
+// permission card slipped through before: several producers register cards and
+// only one of them has this function on its path.
+//
+// A request that reaches the card registry AFTER its turn already ended gets
+// NO owner, so no turn cleanup will ever close it — and that is deliberate:
+// the ACP side is still waiting for the answer on this connection's inbound
+// context (a background task the agent is running after it answered end_turn),
+// so the user must still be able to approve or reject it. Such a card ends by
+// being answered, expiring, or the ctx cancellation in RequestPermission when
+// the connection goes away.
 func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
 	// The pump is drained OUTSIDE the client lock: draining can wait for the
 	// consumer, and holding c.mu through that would block every other session's
@@ -267,14 +271,25 @@ func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
 	// ended. Leaving it blocked would keep the handler alive and
 	// pendingElicitations > 0 — which disables the stall watchdog for the rest
 	// of the connection's life.
-	c.cancelElicitationsLocked(acpSessionID)
+	closedCards := c.cancelElicitationsLocked(acpSessionID)
 
-	// Flush and remove debouncer
+	// Flush and remove debouncer. The turn is over, so drop any per-session
+	// output-merge state as well (the next turn starts from a clean table
+	// instead of waiting for the agent to send a user_message_chunk).
 	if deb, ok := c.debouncers[acpSessionID]; ok {
 		deb.flushAll()
+		if deb.mergeOutput.StartTurn != nil {
+			deb.mergeOutput.StartTurn(acpSessionID)
+		}
 		delete(c.debouncers, acpSessionID)
 	}
 	c.mu.Unlock()
+
+	// Close the ask cards outside the lock: cancelling writes a settlement row
+	// and broadcasts a WS event, neither of which belongs under c.mu.
+	for _, ref := range closedCards {
+		cardreq.Default().Cancel(ref.sessionID, ref.cardID)
+	}
 }
 
 // GetCommands returns the cached available commands from the last session/new.
@@ -300,6 +315,15 @@ func (c *ClawBenchACPClient) GetAndClearLoadSessionBuf() []acp.SessionNotificati
 	buf := c.loadSessionBuf
 	c.loadSessionBuf = nil
 	c.loadSessionBufMu.Unlock()
+	// Replay can span more than one session (the buffer is drained whole), so
+	// the merger is keyed per notification session id: one shared stream
+	// would let two sessions' identical toolCallIds collide.
+	merge := newSessionToolOutputMerger(c.connRef)
+	if merge.Apply != nil {
+		for i := range buf {
+			buf[i].Update = merge.Apply(string(buf[i].SessionId), buf[i].Update)
+		}
+	}
 	return buf
 }
 
@@ -498,7 +522,10 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 	// session/request_permission, so RequestPermission reads it back from here
 	// to render the approval card's command/file detail. Done after the
 	// replay guard so LoadSession replay frames do not populate the cache with
-	// historical inputs.
+	// historical inputs, and BEFORE the output merger runs (inside
+	// mapACPSessionUpdateTo): the merger only rewrites rawOutput, and this
+	// cache must hold the raw wire rawInput, keyed by (session, toolCallId)
+	// exactly as the permission request will look it up.
 	c.cacheToolInput(n.SessionId, n.Update)
 
 	var relay chan<- StreamEvent
@@ -673,7 +700,7 @@ func (c *ClawBenchACPClient) mergeAndSyncCommands(acpCmds []acp.AvailableCommand
 				}
 				infos = append(infos, info)
 			}
-			GetAgentCapabilityRegistry().UpdateCommands(agentID, infos)
+			GetAgentCapabilityRegistry().UpdateCommands(agentID, infos, c.connRef.CapabilityOrigin())
 		}
 	}
 }
@@ -757,7 +784,7 @@ func firstAllowOptionID(options []acp.PermissionOption) acp.PermissionOptionId {
 // The ACP SDK dispatches inbound requests on dedicated goroutines, so blocking
 // here is safe — it won't deadlock the transport.
 //
-//nolint:gocyclo // RequestPermission has many branches (no-options / known-tool / default / cancelled / allowed) that are clearer inline than factored out
+//nolint:gocyclo,gocognit // RequestPermission has many branches (no-options / known-tool / default / cancelled / allowed) that are clearer inline than factored out
 func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	if len(p.Options) == 0 {
 		return acp.RequestPermissionResponse{
@@ -767,7 +794,6 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 
 	toolCallID := string(p.ToolCall.ToolCallId)
 	sessionID := string(p.SessionId)
-	key := PermissionKey(sessionID, toolCallID)
 
 	// Extract tool info for the frontend card
 	title, _ := p.ToolCall.Title.Value()
@@ -792,48 +818,34 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 		toolInput = c.cachedToolInput(sessionID, toolCallID)
 	}
 
-	pp := &pendingPermission{
-		SessionID:  sessionID,
-		ToolCallID: toolCallID,
-		ToolName:   toolName,
-		ToolInput:  toolInput,
-		Options:    p.Options,
-		Ch:         make(chan acp.RequestPermissionResponse, 1),
-	}
-	// Register the pending permission
-	c.mu.Lock()
-	c.pendingPermission[key] = pp
-	// Get the stream channel to emit the tool_use event
-	ch, ok := c.sessionRoutes[sessionID]
-	c.mu.Unlock()
-	c.syncConnPendingApproval()
-
-	if !ok {
-		// No active stream (e.g. an async/background wake-up after the turn
-		// ended). Interactive approval needs a stream to push the card, but
-		// auto-approve does not — grant it instead of cancelling. There is no
-		// card and no timeline row on this path, so the log line below is the
-		// only record of the approval.
-		c.mu.Lock()
-		delete(c.pendingPermission, key)
-		c.mu.Unlock()
-		c.syncConnPendingApproval()
-		if c.connRef != nil && c.connRef.IsAutoApprove() {
-			if optionID := firstAllowOptionID(p.Options); optionID != "" {
-				slog.Info(
-					"acp: auto-approving permission request (no active stream)",
-					"session_id", sessionID,
-					"tool_call_id", toolCallID,
-					"tool_name", toolName,
-					"option_id", string(optionID),
-				)
-				return acp.RequestPermissionResponse{
-					Outcome: acp.NewRequestPermissionOutcomeSelected(optionID),
-				}, nil
-			}
+	// 自动批准：直接选第一个允许选项，不发卡片。这是唯一不需要人和不需要流的
+	// 路径，所以放在发卡之前（它什么都不发，也就没有「已结清的记录卡」）。
+	if c.connRef != nil && c.connRef.IsAutoApprove() {
+		if allowOptionID := firstAllowOptionID(p.Options); allowOptionID != "" {
+			slog.Info(
+				"acp: auto-approving permission request",
+				"session_id", sessionID,
+				"tool_call_id", toolCallID,
+				"tool_name", toolName,
+				"option_id", string(allowOptionID),
+			)
+			return acp.RequestPermissionResponse{
+				Outcome: acp.NewRequestPermissionOutcomeSelected(allowOptionID),
+			}, nil
 		}
+		// No allow option found — fall through to the interactive card flow
 		slog.Warn(
-			"acp: permission request cancelled, no active stream",
+			"acp: auto-approve mode but no allow option found, falling back to interactive",
+			"session_id", sessionID,
+			"tool_call_id", toolCallID,
+		)
+	}
+
+	// 需确认卡需要一个会话归属：它在那个会话的聊天面板里弹出。连接所属的
+	// clawbench 会话在群聊里是隐藏的成员行，所以先映射到用户在看的那个会话。
+	if c.connRef == nil || c.connRef.clawbenchSID == "" {
+		slog.Warn(
+			"acp: permission request with no session, cancelling",
 			"session_id", sessionID,
 			"tool_call_id", toolCallID,
 			"tool_name", toolName,
@@ -842,235 +854,93 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 			Outcome: acp.NewRequestPermissionOutcomeCancelled(),
 		}, nil
 	}
+	cardSession := resolveTimelineSession(c.connRef.clawbenchSID)
 
-	// Emit a tool_use event for the PermissionApproval card in the AI message
-	// Use a unique ID for the PermissionApproval card so the frontend
-	// creates a separate block instead of merging with the original tool call.
-	// ACP agents reuse the same toolCallId in RequestPermission (per protocol),
-	// which would cause the frontend to merge the PermissionApproval into the
-	// original tool_use block (e.g. ExitPlanMode) and never show the approval card.
-	permissionBlockID := "perm_" + toolCallID
-	approvalInput := map[string]any{
-		"session_id":   sessionID,
-		"toolCallId":   toolCallID,
-		"permissionId": permissionBlockID,
-		"toolName":     toolName,
-		"toolInput":    toolInput,
-		"options":      p.Options,
+	// 确认卡数据：标题是工具名，正文说清这条命令/文件是什么；选项原样用 agent
+	// 给的（OptionId 是不透明令牌，答回来时对回去）。
+	loc := i18n.LocalizerForLocale(model.Language)
+	cardTitle := toolName
+	if cardTitle == "" {
+		cardTitle = i18n.T(loc, "CardPermissionRequestTitle")
 	}
-	// Agent Team attribution: when a team member asks for permission, CodeBuddy
-	// stamps the member on the toolCall's _meta (NOT the request's). Without it
-	// concurrent members' approval cards are indistinguishable.
-	// See docs/dev/codebuddy_acp_team_integration.md §1.5.
-	backendID := ""
-	if c.connRef != nil {
-		backendID = c.connRef.BackendID()
+	detail := permissionDetailText(toolInput)
+	if detail == "" {
+		detail = cardTitle
 	}
-	if member := permissionAttribution(backendID, PatchMetaAny(p.ToolCall.Meta)); member != nil {
-		approvalInput["teamMember"] = member
-	}
-
-	// Check autoApprove mode — if enabled, mark the event
-	// and auto-select the first allow option instead of waiting for user.
-	isAutoApprove := false
-	if c.connRef != nil {
-		isAutoApprove = c.connRef.IsAutoApprove()
-	}
-	if isAutoApprove {
-		approvalInput["autoApproved"] = true
-	}
-
-	inputJSON, _ := json.Marshal(approvalInput)
-
-	forwardACPEvent(ch, StreamEvent{
-		Type: "tool_use",
-		Tool: &ToolCall{
-			Name:  "PermissionApproval",
-			ID:    permissionBlockID,
-			Input: string(inputJSON),
-			Done:  false,
-		},
-	})
-
-	// Auto-approve branch: immediately select the first allow option
-	if isAutoApprove {
-		allowOptionID := firstAllowOptionID(p.Options)
-		if allowOptionID != "" {
-			slog.Info(
-				"acp: auto-approving permission request",
-				"session_id", sessionID,
-				"tool_call_id", toolCallID,
-				"tool_name", toolName,
-				"option_id", string(allowOptionID),
-			)
-			// Remove from pending map — responding immediately
-			c.mu.Lock()
-			delete(c.pendingPermission, key)
-			c.mu.Unlock()
-			c.syncConnPendingApproval()
-
-			// Emit tool_result to mark the PermissionApproval as done
-			forwardACPEvent(ch, StreamEvent{
-				Type: "tool_result",
-				Tool: &ToolCall{
-					ID:     permissionBlockID,
-					Done:   true,
-					Status: "success",
-					Output: "Auto-Approved",
-				},
-			})
-
-			return acp.RequestPermissionResponse{
-				Outcome: acp.NewRequestPermissionOutcomeSelected(allowOptionID),
-			}, nil
+	options := make([]any, 0, len(p.Options)+1)
+	hasReject := false
+	for _, o := range p.Options {
+		opt := map[string]any{"id": string(o.OptionId), "label": o.Name}
+		if k := permissionOptionKind(o.Kind); k != "" {
+			opt["kind"] = k
 		}
-		// No allow option found — fall through to normal interactive flow
+		if o.Kind == acp.PermissionOptionKindRejectOnce || o.Kind == acp.PermissionOptionKindRejectAlways {
+			hasReject = true
+		}
+		options = append(options, opt)
+	}
+	if !hasReject {
+		// 没有拒绝项时补一个：卡片必须有「不」的出口，否则用户只能沉默到超时。
+		options = append(options, map[string]any{
+			"id": "deny", "label": i18n.T(loc, "CardConfirmDeny"), "kind": "reject_once",
+		})
+	}
+	data := map[string]any{"title": cardTitle, "detail": detail, "options": options}
+	// The id carries the member as well as the agent's tool call id: a group
+	// timeline session holds several members' connections, and tool call ids
+	// are only unique inside one agent process (see permissionCardID).
+	cardID := permissionCardID(c.connRef.clawbenchSID, toolCallID)
+	_, outCh, openErr := cardreq.Default().Open(cardreq.OpenRequest{
+		SessionID:      cardSession,
+		CardID:         cardID,
+		Tag:            "confirm",
+		Title:          cardTitle,
+		Detail:         detail,
+		Data:           data,
+		Channel:        cardkit.ChannelWaiter,
+		OwnerSessionID: c.connRef.clawbenchSID,
+	})
+	if openErr != nil {
 		slog.Warn(
-			"acp: auto-approve mode but no allow option found, falling back to interactive",
-			"session_id", sessionID,
-			"tool_call_id", toolCallID,
+			"acp: could not open the permission card, cancelling",
+			"session_id", cardSession,
+			"card_id", cardID,
+			"err", openErr,
 		)
+		return acp.RequestPermissionResponse{
+			Outcome: acp.NewRequestPermissionOutcomeCancelled(),
+		}, nil
 	}
 
 	slog.Info(
-		"acp: permission request pending user response",
-		"session_id", sessionID,
-		"tool_call_id", toolCallID,
+		"acp: permission request waiting on a confirm card",
+		"session_id", cardSession,
+		"card_id", cardID,
 		"tool_name", toolName,
 	)
 
-	// Notify frontend that this session has a pending approval
-	if c.connRef != nil {
-		// clawbenchSID is immutable after construction, safe to read without lock.
-		csid := c.connRef.clawbenchSID
-		onPermissionStateChange(csid, true, toolName, toolInput)
-	}
-
-	// Block until user responds or context is cancelled
 	select {
-	case resp := <-pp.Ch:
-		c.mu.Lock()
-		delete(c.pendingPermission, key)
-		c.mu.Unlock()
-		c.syncConnPendingApproval()
-
-		// Notify frontend that this session's pending approval was resolved
-		if c.connRef != nil {
-			// clawbenchSID is immutable after construction, safe to read without lock.
-			csid := c.connRef.clawbenchSID
-			onPermissionStateChange(csid, false, "", "")
+	case res := <-outCh:
+		if res.State == cardreq.StateSettled && len(res.Answers) > 0 && len(res.Answers[0].Selected) == 1 {
+			optionID := acp.PermissionOptionId(res.Answers[0].Selected[0])
+			// 只认 agent 真的给过的选项：一张对不上的卡（同 id 的旧请求）不是答案。
+			for _, o := range p.Options {
+				if o.OptionId == optionID {
+					return acp.RequestPermissionResponse{
+						Outcome: acp.NewRequestPermissionOutcomeSelected(optionID),
+					}, nil
+				}
+			}
 		}
-
-		// Emit tool_result to mark the PermissionApproval as done
-		resultStatus := "success"
-		resultOutput := "Approved"
-		if resp.Outcome.Cancelled != nil {
-			resultStatus = "error"
-			resultOutput = "Cancelled"
-		}
-		forwardACPEvent(ch, StreamEvent{
-			Type: "tool_result",
-			Tool: &ToolCall{
-				ID:     permissionBlockID,
-				Done:   true,
-				Status: resultStatus,
-				Output: resultOutput,
-			},
-		})
-
-		return resp, nil
+		return acp.RequestPermissionResponse{
+			Outcome: acp.NewRequestPermissionOutcomeCancelled(),
+		}, nil
 	case <-ctx.Done():
-		c.mu.Lock()
-		delete(c.pendingPermission, key)
-		c.mu.Unlock()
-		c.syncConnPendingApproval()
+		cardreq.Default().Cancel(cardSession, cardID)
 		return acp.RequestPermissionResponse{
 			Outcome: acp.NewRequestPermissionOutcomeCancelled(),
 		}, ctx.Err()
 	}
-}
-
-// RegisterPendingPermissionForTest injects a pending permission entry for testing.
-// Production code must not use this.
-func (c *ClawBenchACPClient) RegisterPendingPermissionForTest(key string, pp *PendingPermissionForTest) {
-	c.mu.Lock()
-	c.pendingPermission[key] = &pendingPermission{
-		SessionID:  pp.SessionID,
-		ToolCallID: pp.ToolCallID,
-		Ch:         make(chan acp.RequestPermissionResponse, 1),
-	}
-	c.mu.Unlock()
-	c.syncConnPendingApproval()
-}
-
-// PendingPermissionForTest is the test-visible version of pendingPermission.
-type PendingPermissionForTest struct {
-	SessionID  string
-	ToolCallID string
-}
-
-// syncConnPendingApproval publishes len(pendingPermission) on the owning
-// connection's atomic counter so lock-free readers (overview) can tell a busy
-// connection still has an approval waiting without taking any lock.
-func (c *ClawBenchACPClient) syncConnPendingApproval() {
-	if c == nil || c.connRef == nil {
-		return
-	}
-	c.mu.Lock()
-	n := int64(len(c.pendingPermission))
-	c.mu.Unlock()
-	c.connRef.pendingApproval.Store(n)
-}
-
-// PendingPermissionCount reports how many permission requests are currently
-// awaiting a response, across all sessions on this client. It takes c.mu, and
-// is only called from paths that do not hold any ACPConn lock (the overview
-// scan reads it after snatching a conn reference).
-func (c *ClawBenchACPClient) PendingPermissionCount() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.pendingPermission)
-}
-
-// HasPendingPermission reports whether a permission request is currently
-// awaiting a response under key (see PermissionKey). The group-chat approval
-// path uses it to find which member's connection owns a given tool call: the
-// frontend only knows the group session id, so the service layer probes each
-// active member's client by key to locate the owner.
-func (c *ClawBenchACPClient) HasPendingPermission(key string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_, ok := c.pendingPermission[key]
-	return ok
-}
-
-// RespondPermission delivers a user's response to a pending permission request.
-// Called by the HTTP handler when the frontend submits the user's choice.
-// Returns false if no pending request was found for this key.
-func (c *ClawBenchACPClient) RespondPermission(key string, optionID string, cancelled bool) bool {
-	c.mu.Lock()
-	pp, ok := c.pendingPermission[key]
-	if !ok {
-		c.mu.Unlock()
-		return false
-	}
-	delete(c.pendingPermission, key)
-	c.mu.Unlock()
-	// Publish the new count before waking the runner: lock-free readers
-	// (overview) must not keep seeing a stale "approval pending" once the
-	// user answered.
-	c.syncConnPendingApproval()
-
-	if cancelled {
-		pp.Ch <- acp.RequestPermissionResponse{
-			Outcome: acp.NewRequestPermissionOutcomeCancelled(),
-		}
-	} else {
-		pp.Ch <- acp.RequestPermissionResponse{
-			Outcome: acp.NewRequestPermissionOutcomeSelected(acp.PermissionOptionId(optionID)),
-		}
-	}
-	return true
 }
 
 // isPathAllowed checks that the given path is absolute and under an allowed root.

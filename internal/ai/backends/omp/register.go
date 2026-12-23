@@ -24,7 +24,7 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "omp",
 		Spec: model.BackendSpec{
-			LoginHint: "在终端运行 omp，在 TUI 里输入 /login 添加提供商密钥；也可以给这个智能体绑定一个可用的模型提供商",
+			LoginHint: "在终端运行 omp，在 TUI 里输入 /login 添加提供商密钥；也可以给这个专家绑定一个可用的模型提供商",
 			// `omp` with no arguments opens the TUI, where /login manages provider
 			// keys. OMP has no one-shot `login` subcommand.
 			LoginCmd: "omp",

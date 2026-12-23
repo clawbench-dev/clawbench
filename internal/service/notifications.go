@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/model"
 	"clawbench/internal/ws"
 )
 
@@ -39,31 +40,16 @@ import (
 // forge_item_key / meeting_token / mail_message_id) are migrated into it and
 // dropped, so a new kind needs no schema change. See notification_subjects.go.
 
-// Notification kinds. Kept as constants so the writer and the API filter agree.
+// Notification kinds, re-exported from internal/model: the start-up migration
+// of the old per-kind subject columns (internal/db) needs them too.
 const (
-	NotificationKindSession = "session"
-	NotificationKindTask    = "task"
-	NotificationKindForge   = "forge"
-	// NotificationKindUsage is a usage-meter threshold crossing. Unlike the
-	// other three it has no subject row to navigate to: clicking it opens the
-	// meter itself (wide screen) or the settings page (narrow screen).
-	NotificationKindUsage = "usage"
-	// NotificationKindMeeting is one thing that happened in a running meeting:
-	// a remote-control request, a viewer joining, a member starting to share a
-	// screen, or the post-meeting minutes finishing. It has no session: the
-	// meeting is identified by its share token (live_notes.token), which is
-	// what the click opens.
-	NotificationKindMeeting = "meeting"
-	// NotificationKindMail is newly arrived inbox mail. Its subject is the
-	// cached mail_messages row, so the click opens that message in the mail
-	// panel. Unlike forge/meeting it carries no project: a mailbox belongs to
-	// the person, not to a repository.
-	NotificationKindMail = "mail"
-	// NotificationKindApp is one entry written by a hosted app on behalf of the
-	// user (see internal/apphost). It has no local subject row: the app owns
-	// its own domain, and the notification is only a log line the user asked
-	// the app to leave. Declared like forge/usage so it is never probed.
-	NotificationKindApp = "app"
+	NotificationKindSession = model.NotificationKindSession
+	NotificationKindTask    = model.NotificationKindTask
+	NotificationKindForge   = model.NotificationKindForge
+	NotificationKindUsage   = model.NotificationKindUsage
+	NotificationKindMeeting = model.NotificationKindMeeting
+	NotificationKindMail    = model.NotificationKindMail
+	NotificationKindApp     = model.NotificationKindApp
 )
 
 // AppNotificationEventType 是应用写通知时的 WS 事件名。
@@ -420,7 +406,7 @@ func notificationEventBody(data *ws.SessionUpdateData) string {
 }
 
 // RecordSessionNotification logs a session terminal event (completed /
-// cancelled / permission_pending).
+// cancelled / card_pending).
 //
 // eventID is the emit site's own WS event id (the same one stored in
 // pending_events), NOT a freshly minted one: that is what makes the UNIQUE
@@ -443,19 +429,19 @@ func RecordSessionNotification(eventID, sessionID, status string, data *ws.Sessi
 
 	// A group MEMBER row is an internal connection binding (no title, hidden
 	// from the session list). Its ACP connection is keyed by the member id, so
-	// the permission_pending callback in cmd/server/main.go reaches this with a
-	// MEMBER id — and clicking such a row in the log opened an empty standalone
+	// the card registry reaches this with a MEMBER id — and clicking such a row
+	// in the log opened an empty standalone
 	// "Claude" chat instead of the group. Log the group timeline, which is what
 	// the user actually sees and can navigate to.
 	sessionID = ResolveGroupTimelineID(sessionID)
 
 	projectID := int64(0)
-	if path := GetSessionProjectPath(sessionID); path != "" {
+	if path := store.GetSessionProjectPath(sessionID); path != "" {
 		if id, err := store.ProjectIDForPath(path); err == nil {
 			projectID = id
 		}
 	}
-	title, err := GetSessionTitle(sessionID)
+	title, err := store.GetSessionTitle(sessionID)
 	if err != nil {
 		title = ""
 	}
@@ -467,19 +453,19 @@ func RecordSessionNotification(eventID, sessionID, status string, data *ws.Sessi
 		Body:      notificationEventBody(data),
 		ProjectID: projectID,
 		SubjectID: sessionID,
-		AgentID:   GetSessionAgentID(sessionID),
+		AgentID:   store.GetSessionAgentID(sessionID),
 	}
 	StoreNotification(rec)
 }
 
 // isNotifiableSessionStatus mirrors the set that raises a popup / system
-// notification: completed, cancelled, permission_pending. Kept as a local
+// notification: completed, cancelled, card_pending. Kept as a local
 // predicate (rather than reusing IsNotifiableEvent, which also matches
 // user_message chat-stream events and reads a different data shape) so the
 // notification log's coverage is stated in one place.
 func isNotifiableSessionStatus(status string) bool {
 	switch status {
-	case statusCompleted, statusCancelled, ws.StatusPermissionPending:
+	case statusCompleted, statusCancelled, ws.StatusCardPending:
 		return true
 	default:
 		return false

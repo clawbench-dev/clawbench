@@ -17,7 +17,7 @@
 | D1 | `/cat` 语义 | 改名为 `/show`，只回**最后一条 AI 回复**（不列历史、不读文件） |
 | D2 | `/new` 目标项目 | **必须显式指定**：序号（来自 `/new` 自己的全量项目列表）或**完整路径** |
 | D3 | `/new` 目录名匹配 | **不做**（已明确删除，避免歧义与同名冲突） |
-| D4 | `/new` 的 agent | **默认智能体**（`resolveDefaultAgentForProject` 的 scope-aware 解析） |
+| D4 | `/new` 的 agent | **默认专家**（`resolveDefaultAgentForProject` 的 scope-aware 解析） |
 | D5 | `/new` 是否带首条消息 | **只建空会话**，忽略命令后的其他文本 |
 | D6 | `/stop` 语义 | **停会话并清空队列**（`CancelSession` + `ClearQueuedMessages` + `queue_cancel`） |
 | D7 | `/show` 内容边界 | **仅最后一条 AI 回复**，不附元信息 |
@@ -1009,7 +1009,7 @@ PushNewListUsage: '用法：/new 1'
 PushNewProjectNotFound: 未找到该项目（只支持完整路径或列表序号）。发送 /new 查看项目列表。
 PushNewProjectOutOfRange: 项目序号超出范围（共 {{.Count}} 个），发送 /new 查看列表。
 PushNewProjectMissingDir: '⚠️ 该项目的目录已不存在，会话已创建但可能无法执行。'
-PushNewNoAgent: 该项目下没有可用的智能体。
+PushNewNoAgent: 该项目下没有可用的专家。
 ```
 
 `active.en.yaml`（同位置）：
@@ -1443,7 +1443,7 @@ git commit -m "feat(feishu): handle /show /stop /new commands"
 用法：/new 1
 ```
 
-`/new 1` 在第 1 个项目下用默认智能体新建一个空会话，并自动切换为你的当前会话——
+`/new 1` 在第 1 个项目下用默认专家新建一个空会话，并自动切换为你的当前会话——
 之后直接发消息就会进入这个新会话。也可以用完整路径：`/new /path/to/project-a`。
 
 > 只支持**序号**和**完整路径**；不支持只写目录名（同名目录无法区分）。

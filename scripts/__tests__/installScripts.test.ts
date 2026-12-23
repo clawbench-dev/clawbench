@@ -160,6 +160,94 @@ describe('install.ps1', () => {
     const src = readFileSync(INSTALL_PS1, 'utf8')
     expect(src).toContain("[Environment]::SetEnvironmentVariable('Path', (($parts + $Dir) -join ';'), 'User')")
   })
+
+  /** 非注释行（注释里提到 Invoke-WebRequest / WebClient 不算真正的调用）。 */
+  function codeLines(src: string): { no: number; line: string }[] {
+    return src
+      .split('\n')
+      .map((line, i) => ({ line, no: i + 1 }))
+      .filter(({ line }) => !/^\s*#/.test(line))
+  }
+
+  it('开场 banner 在任何网络调用之前就打印出来（issue #845）', () => {
+    // 以前第一条输出是「检查网络」那步的 Write-Step，而那行要等镜像 ping
+    // 回来才出现。网络不通时用户面对的是一个完全静默的窗口，分不清是脚本在
+    // 跑还是卡死了。banner 必须在 param 块之后、任何网络调用之前，且是顶层
+    // 语句（缩进就说明它被塞进了某个函数里，开场根本不会执行到）。
+    const src = readFileSync(INSTALL_PS1, 'utf8')
+    const lines = src.split('\n')
+    const bannerNo = lines.findIndex((l) => l.includes('ClawBench 安装脚本开始执行'))
+    expect(bannerNo, '脚本里没有开场 banner').toBeGreaterThan(-1)
+    expect(lines[bannerNo], '开场 banner 必须是顶层语句，不能缩进在函数里').toMatch(/^Write-Host /)
+    const paramNo = lines.findIndex((l) => /^param\(/.test(l))
+    expect(paramNo, '脚本里没有 param 块').toBeGreaterThan(-1)
+    expect(bannerNo, 'banner 必须在 param 块之后').toBeGreaterThan(paramNo)
+
+    const netNo = codeLines(src).findIndex(({ line }) =>
+      /Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpWebRequest/.test(line),
+    )
+    expect(netNo, '脚本里找不到任何网络调用').toBeGreaterThan(-1)
+    const firstNetLine = codeLines(src)[netNo].no
+    expect(bannerNo + 1, 'banner 必须早于第一个网络调用').toBeLessThan(firstNetLine)
+  })
+
+  it('每个 Invoke-WebRequest / Invoke-RestMethod 都带 -TimeoutSec', () => {
+    // 无超时的网络调用在网络不通时无限期挂住，窗口零输出 —— 就是 issue #845。
+    const src = readFileSync(INSTALL_PS1, 'utf8')
+    const calls = codeLines(src).filter(({ line }) => /Invoke-WebRequest|Invoke-RestMethod/.test(line))
+    const offenders = calls.filter(({ line }) => !/-TimeoutSec\b/.test(line))
+    expect(
+      offenders.map(({ no, line }) => `${no}: ${line.trim()}`),
+      '这些网络调用没有超时，网络不通时会无限期挂住',
+    ).toEqual([])
+    // 确实有几个调用被扫到了（避免「一个都没有」时假通过）
+    expect(calls.length).toBeGreaterThanOrEqual(4)
+    expect(src).toMatch(/Invoke-RestMethod -Uri \$indexUrl -UseBasicParsing -TimeoutSec 30/)
+    expect(src).toMatch(/Invoke-WebRequest -Uri "\$NpmRegistry\/-\/ping" -UseBasicParsing -TimeoutSec 8/)
+  })
+
+  it('文件下载自己设了超时，不再用无超时的 WebClient.DownloadFile', () => {
+    const src = readFileSync(INSTALL_PS1, 'utf8')
+    // WebClient.DownloadFile 既没有超时也没有进度：30MB 的 Node.js 包在慢网络
+    // 下就是一整段零输出，网络不通则永远挂住。不许回来。
+    const downloadFile = codeLines(src).filter(({ line }) => /\.DownloadFile\s*\(/.test(line))
+    expect(
+      downloadFile.map(({ no, line }) => `${no}: ${line.trim()}`),
+      'WebClient.DownloadFile 无超时无进度，不能再用',
+    ).toEqual([])
+    // 替代品：HttpWebRequest，两处超时都要设（连接/响应 + 读字节）
+    expect(src).toContain('function Save-WithProgress([string]$Uri, [string]$OutFile, [int]$TimeoutSec)')
+    expect(src).toMatch(/\$request\.Timeout\s*=\s*\$TimeoutSec \* 1000/)
+    expect(src).toMatch(/\$request\.ReadWriteTimeout\s*=\s*\$TimeoutSec \* 1000/)
+    // 下载入口都要走它，且带上超时参数
+    const usages = codeLines(src).filter(({ line }) => /Save-WithProgress -Uri/.test(line))
+    expect(usages.length).toBeGreaterThanOrEqual(2)
+    for (const { no, line } of usages) {
+      expect(line, `${no} 行的下载调用没带 -TimeoutSec`).toContain('-TimeoutSec $DownloadTimeoutSec')
+    }
+  })
+
+  it('下载过程有进度输出，下载不完整要报错', () => {
+    // 用户至少要能看出「在动」。$ProgressPreference 是 SilentlyContinue，
+    // Invoke-WebRequest 自带的进度条不出现，所以进度只能自己按字节数打。
+    const src = readFileSync(INSTALL_PS1, 'utf8')
+    const match = src.match(/function Save-WithProgress[\s\S]*?\n\}/)
+    expect(match, '脚本里没有 Save-WithProgress 函数').not.toBeNull()
+    const body = match![0]
+    expect(body).toMatch(/Write-Host[^\n]*已下载/)
+    expect(body).toContain('MB')
+    expect(body).toMatch(/\$read \+= \$n/)
+    // 半截 zip 不能当成功：ContentLength 已知却没收全就抛错
+    expect(body).toContain('下载不完整')
+  })
+
+  it('下载失败时把 URL 和等了多久一起说清楚', () => {
+    // 只有一句「下载失败」时，用户不知道是镜像的问题还是自己网络的问题，
+    // 也不知道该等多久。失败文案里必须带 URL 与等待时长。
+    const src = readFileSync(INSTALL_PS1, 'utf8')
+    expect(src).toContain('超时 $DownloadTimeoutSec 秒）：$url')
+    expect(src).toMatch(/\$waited = \[int\]\(\(\[DateTime\]::UtcNow - \$downloadStart\)\.TotalSeconds\)/)
+  })
 })
 
 describe('landing 站点发布这两个脚本', () => {

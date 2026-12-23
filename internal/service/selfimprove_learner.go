@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/agentcore"
 	"clawbench/internal/agentcore/tools"
+	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
 	"clawbench/internal/selfimprove"
 )
@@ -42,7 +43,7 @@ const selfImproveDefaultContextWindow = 128_000
 // compaction off.
 func selfImproveModelWindow(modelOverride string) int {
 	if strings.TrimSpace(modelOverride) == "" {
-		if agent := model.GetAgent(BuiltinAgentID); agent != nil {
+		if agent := model.GetAgent(builtintask.BuiltinAgentID); agent != nil {
 			modelOverride = agent.DefaultModelID()
 		}
 	}
@@ -85,7 +86,7 @@ func NewSelfImproveLearner() selfimprove.SessionLearner { return SelfImproveLear
 // Learn runs one learning pass over one conversation.
 func (SelfImproveLearnerAdapter) Learn(ctx context.Context, spec selfimprove.LearnSpec) (selfimprove.LearnOutcome, error) {
 	var w writes
-	task := BuiltinAgentTask{
+	task := builtintask.BuiltinAgentTask{
 		SystemPrompt: spec.SystemPrompt,
 		Prompt:       spec.Prompt,
 		WorkDir:      spec.WorkDir,
@@ -127,7 +128,7 @@ func (SelfImproveLearnerAdapter) Learn(ctx context.Context, spec selfimprove.Lea
 	task.SkillWriteMaxWrites = siCfg.MaxSkillWrites
 	task.ContextWindow = selfImproveMaxInputTokens(siCfg.MaxInputTokens, selfImproveModelWindow(task.Model))
 
-	text, res, err := RunBuiltinAgentTaskStats(ctx, task, countWrites(&w))
+	text, res, err := builtintask.RunBuiltinAgentTaskStats(ctx, task, countWrites(&w))
 	if err != nil {
 		return selfimprove.LearnOutcome{Error: err.Error()}, err
 	}

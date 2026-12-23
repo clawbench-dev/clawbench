@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- lucide 图标 globe：图形数据抄自项目的 lucide-vue-next（Web 前端用的是同一套
+     图标，浏览器页签的页签图标就是它）。新标签页顶上那个大图标用它——以前是一个
+     写死的字母 "C"（那是 Chrome 的商标记号，我们不需要）。
+     描边风格照 lucide 默认（stroke-width 2、圆头圆角），颜色由 ImageView 的 tint 决定。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 2 12 a 10 10 0 1 0 20 0 a 10 10 0 1 0 -20 0 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 12 2 a 14.5 14.5 0 0 0 0 20 a 14.5 14.5 0 0 0 0 -20" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 2 12 h 20" />
+</vector>

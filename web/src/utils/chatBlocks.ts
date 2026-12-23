@@ -5,6 +5,8 @@
 import { tailPath } from '@/utils/path.ts'
 import { extractPlainText } from '@/utils/userMsgIndexUtils'
 import { TOOL_STATUS_INTERRUPTED } from '@/utils/toolStatus'
+import { resolveToolShellMeta } from '@/utils/toolShellMeta'
+import type { ToolSummaryBlock } from '@/utils/renderModuleTypes.ts'
 
 /** Options for parseAssistantContent. */
 export interface ParseAssistantContentOptions {
@@ -133,56 +135,25 @@ export function parseAssistantContent(content: string, opts?: ParseAssistantCont
 
 /**
  * Generate a human-readable summary for a tool call block.
- * Uses a priority chain: description > file_path > command > pattern > query > url > skill > prompt > path > src_path+dst_path > firstVal
+ *
+ * Priority (design: 「覆盖顺序」): the declaration's `summary` rule → the
+ * backend's pre-extracted `block.summary` → the generic field chain
+ * (description > file_path > command > pattern > query > url > skill > prompt
+ * > path > src_path+dst_path > firstVal).
  * File paths keep their last two segments (mirroring Go ExtractSummary) so
  * same-named files stay distinguishable in a one-line pill.
  * Shows full content — no artificial truncation.
  */
-export function toolCallSummary(block: { input?: Record<string, unknown>; name?: string; summary?: string }): string {
-  // Prefer pre-extracted summary from slim SSE/DB (avoids reading input)
+export function toolCallSummary(block: ToolSummaryBlock): string {
+  // 1. The declaration's own rule (a card module or an app renderer states what
+  //    it needs from the input; e.g. TaskUpdate builds "#id · status").
+  const declared = block?.name ? resolveToolShellMeta(block.name)?.summary?.(block) : undefined
+  if (declared) return declared
+  // 2. Prefer pre-extracted summary from slim SSE/DB (avoids reading input)
   if (block.summary) return block.summary
-  // Fallback: compute from input (old data or interactive tools)
+  // 3. Fallback: compute from input (old data or interactive tools)
   if (!block.input || typeof block.input !== 'object' || Array.isArray(block.input)) return ''
   const name = (block.name || '').toLowerCase()
-  if (name === 'askuserquestion' && Array.isArray(block.input.questions) && block.input.questions.length > 0) {
-    const q = block.input.questions[0]
-    const header = q.header || ''
-    const question = q.question || ''
-    if (header) return header
-    return question
-  }
-  // PermissionApproval input wraps the underlying tool request:
-  // { toolName: 'Bash', toolInput: '{"command":"..."}', options: [...] }.
-  // Summarize to the requested command / file / tool so the card strip shows
-  // WHAT the agent wants to run instead of a junk fallback (permissionId etc).
-  if (name === 'permissionapproval') {
-    const raw = block.input.toolInput
-    if (typeof raw === 'string' && raw) {
-      try {
-        const parsed = JSON.parse(raw)
-        if (parsed && typeof parsed.command === 'string' && parsed.command) return parsed.command
-        if (parsed && (typeof parsed.file_path === 'string' && parsed.file_path)) return tailPath(parsed.file_path)
-      } catch { /* non-JSON — fall through */ }
-    }
-    if (typeof block.input.toolName === 'string' && block.input.toolName) return block.input.toolName
-    return ''
-  }
-  // Mirror the Go ExtractSummary TaskUpdate special case (internal/ai/tool_meta.go):
-  // TaskUpdate input is {status, taskId} with no subject/description, so derive a
-  // deterministic "#<taskId> · <status>" label. Optional subject/description
-  // overrides still win.
-  if (name === 'taskupdate') {
-    const subject = block.input.subject
-    const description = block.input.description
-    if (typeof subject === 'string' && subject) return subject
-    if (typeof description === 'string' && description) return description
-    const taskId = block.input.taskId
-    const status = block.input.status
-    if (typeof taskId === 'string' && taskId) {
-      if (typeof status === 'string' && status) return `#${taskId} · ${status}`
-      return `#${taskId}`
-    }
-  }
   if (block.input.description) return block.input.description as string
   const obj = block.input
   if (obj.file_path) return tailPath(obj.file_path as string)

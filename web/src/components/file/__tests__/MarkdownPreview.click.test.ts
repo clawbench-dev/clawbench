@@ -14,6 +14,10 @@ const { openFilePath, closePreview, handleDblClick, pipelineHtml } = vi.hoisted(
   handleDblClick: vi.fn(),
   pipelineHtml: { value: '' },
 }))
+const showBar = vi.hoisted(() => vi.fn())
+const dblCopyOptions = vi.hoisted(() => ({
+  onCopy: null as ((target: EventTarget | null, text: string) => void) | null,
+}))
 
 vi.mock('@/composables/useMarkdownRenderer.ts', () => ({
   renderMermaidInElement: vi.fn().mockResolvedValue(undefined),
@@ -24,14 +28,18 @@ vi.mock('@/composables/usePlatformDetect.ts', () => ({
 }))
 
 vi.mock('@/composables/useDoubleClickCopy.ts', () => ({
-  useDoubleClickCopy: () => ({ handleDblClick }),
+  useDoubleClickCopy: (opts: { onCopy?: (target: EventTarget | null, text: string) => void }) => {
+    dblCopyOptions.onCopy = opts.onCopy ?? null
+    return { handleDblClick }
+  },
 }))
 
 vi.mock('@/composables/useQuoteQuestion.ts', () => ({
-  useQuoteQuestion: () => ({ showBar: vi.fn() }),
+  useQuoteQuestion: () => ({ showBar }),
 }))
 
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({
     verifyFilePaths: vi.fn(),
     resolveRelativePath: vi.fn((href) => href),
@@ -129,6 +137,8 @@ describe('MarkdownPreview path clicks', () => {
     openFilePath.mockReset()
     closePreview.mockReset()
     handleDblClick.mockReset()
+    showBar.mockClear()
+    dblCopyOptions.onCopy = null
     pipelineHtml.value = ''
   })
 
@@ -256,6 +266,50 @@ describe('MarkdownPreview path clicks', () => {
 
     expect(opened).toEqual(['/repo/docs/guide.md'])
     expect(openFilePath).not.toHaveBeenCalled()
+  })
+
+  it('tags double-click quotes from code lines and blocks as file-source', async () => {
+    pipelineHtml.value = '<p data-source-line="7">paragraph text</p>'
+    const wrapper = mount(MarkdownPreview, {
+      props: {
+        file: { path: '/project/README.md', content: 'paragraph text' },
+        viewMode: 'rendered',
+      },
+      global: {
+        plugins: [i18n],
+        stubs: { TableRowModal: true, PreviewSearchBar: true, CodeLinkPreview: true },
+      },
+    })
+    await nextTick()
+    expect(dblCopyOptions.onCopy).toBeTruthy()
+
+    // Code-line path: line numbers and language come from the rendered DOM.
+    const body = wrapper.find('.markdown-body').element
+    const codeLine = document.createElement('span')
+    codeLine.className = 'code-line'
+    codeLine.setAttribute('data-line', '4')
+    const pre = document.createElement('pre')
+    pre.setAttribute('data-language', 'ts')
+    pre.appendChild(codeLine)
+    body.appendChild(pre)
+    dblCopyOptions.onCopy!(codeLine, 'code text')
+    expect(showBar).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: 'code text', filePath: '/project/README.md', language: 'ts', startLine: 4, endLine: 4,
+      }),
+      { source: 'file' },
+    )
+
+    // Block path: the source-line annotation is the only anchor.
+    const paragraph = wrapper.find('.markdown-body p').element
+    dblCopyOptions.onCopy!(paragraph, 'paragraph text')
+    expect(showBar).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: 'paragraph text', filePath: '/project/README.md', language: '', startLine: 7, endLine: 7,
+      }),
+      { source: 'file' },
+    )
+    wrapper.unmount()
   })
 })
 

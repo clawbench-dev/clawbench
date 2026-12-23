@@ -378,6 +378,20 @@ export function isDockPluginAvailable(id: string): boolean {
   return resolveDockPlugin(id)?.available?.() ?? true
 }
 
+/**
+ * 这个页签在这台机器上是不是「有自己的另一套界面」。
+ *
+ * 为 true 时宿主**不把它当页签**：左栏不画它的按钮、也不挂它的面板（面板一挂
+ * 就会把「网页盖在页签上」那套又露出来）。入口本身还在——安卓端的「浏览器」
+ * 是底部导航里的一个按钮，点它走 {@link runDockOnClick} 打开原生页面。
+ *
+ * 安卓浏览器是唯一的例子：那边有独立的原生浏览器页面，主界面里的内置浏览器
+ * 不该再被看见（用户的原话：永远不再看到内置的那个浏览器）。
+ */
+export function isExternalDockSurface(id: string): boolean {
+  return resolveDockPlugin(id)?.externalSurface?.() === true
+}
+
 /** Whether the host should leave the tab when it becomes unavailable. */
 export function shouldLeaveUnavailableDockTab(id: string): boolean {
   return resolveDockPlugin(id)?.leaveWhenUnavailable?.() ?? true

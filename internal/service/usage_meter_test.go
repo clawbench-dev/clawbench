@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"github.com/stretchr/testify/assert"
@@ -43,7 +44,7 @@ func setUsageMeterRuleRaw(t *testing.T, rule model.UsageMeterConfig) {
 // exercises the notification path must create them itself.
 func ensureNotificationTables(t *testing.T, db *sql.DB) {
 	t.Helper()
-	_, err := db.Exec(service.NotificationsDDL)
+	_, err := db.Exec(dbschema.NotificationsDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS pending_events (

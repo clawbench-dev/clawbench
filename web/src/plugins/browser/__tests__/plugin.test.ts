@@ -23,6 +23,7 @@ async function browserPlugin() {
 describe('browser dock plugin availability', () => {
   afterEach(() => {
     setNative(undefined)
+    delete (window as unknown as { ClawBenchHarmony?: NativeShape }).ClawBenchHarmony
     _resetBrowserOpenForTest()
     vi.clearAllMocks()
   })
@@ -37,6 +38,16 @@ describe('browser dock plugin availability', () => {
     setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {} })
     const plugin = await browserPlugin()
     expect(plugin.available()).toBe(true)
+  })
+
+  it('uses the same HarmonyOS bridge and capability as the browser panel', async () => {
+    const host = window as unknown as { ClawBenchHarmony?: NativeShape }
+    host.ClawBenchHarmony = { isNativeApp: () => true }
+    const plugin = await browserPlugin()
+    expect(plugin.available()).toBe(false)
+    host.ClawBenchHarmony.browserShow = () => {}
+    expect(plugin.available()).toBe(true)
+    expect((await import('@/utils/androidBrowserBridge')).isAndroidBrowserHost()).toBe(true)
   })
 
   it('is NOT available in a plain browser (no native bridge)', async () => {
@@ -91,6 +102,33 @@ describe('browser dock plugin availability', () => {
   })
 })
 
+describe('browser entry on Android points at the native page', () => {
+  afterEach(() => {
+    setNative(undefined)
+    vi.clearAllMocks()
+  })
+
+  it('declares an external surface on Android, so the built-in tab never shows', async () => {
+    // 安卓有独立的原生浏览器页面：主界面里那套内置浏览器不该再出现
+    // （用户的原话：永远不再看到内置的那个浏览器）。
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {} })
+    const plugin = await browserPlugin()
+    expect(plugin.externalSurface?.()).toBe(true)
+  })
+
+  it('does NOT declare one on the desktop shell (the tab IS the browser there)', async () => {
+    setNative({ isDesktopApp: () => true })
+    const plugin = await browserPlugin()
+    expect(plugin.externalSurface?.()).toBe(false)
+  })
+
+  it('does not declare one in a plain browser', async () => {
+    setNative(undefined)
+    const plugin = await browserPlugin()
+    expect(plugin.externalSurface?.()).toBe(false)
+  })
+})
+
 describe('browser deeplink (port mapping → open in browser tab)', () => {
   const deeplink = async () => {
     const plugin = await browserPlugin()
@@ -142,5 +180,49 @@ describe('browser deeplink (port mapping → open in browser tab)', () => {
     )
     expect(switchTab).not.toHaveBeenCalled()
     expect(takeBrowserRequest()).toBeNull()
+  })
+})
+
+describe('browser entry onClick on Android opens the native page', () => {
+  type AndroidNative = NativeShape & { openBrowserPage?: () => unknown }
+
+  afterEach(() => {
+    setNative(undefined)
+    vi.clearAllMocks()
+  })
+
+  it('calls openBrowserPage on Android instead of switching tabs', async () => {
+    const openBrowserPage = vi.fn(() => Promise.resolve())
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {}, openBrowserPage } as AndroidNative)
+    const plugin = await browserPlugin()
+    plugin.onClick?.()
+    expect(openBrowserPage).toHaveBeenCalledTimes(1)
+  })
+
+  it('does nothing on desktop', async () => {
+    const openBrowserPage = vi.fn()
+    setNative({ isDesktopApp: () => true, openBrowserPage } as AndroidNative)
+    const plugin = await browserPlugin()
+    plugin.onClick?.()
+    expect(openBrowserPage).not.toHaveBeenCalled()
+  })
+
+  it('ignores old shells without openBrowserPage', async () => {
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {} })
+    const plugin = await browserPlugin()
+    expect(() => plugin.onClick?.()).not.toThrow()
+  })
+
+  it('swallows a rejecting or throwing openBrowserPage', async () => {
+    const rejecting = vi.fn(() => Promise.reject(new Error('nope')))
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {}, openBrowserPage: rejecting } as AndroidNative)
+    const plugin = await browserPlugin()
+    plugin.onClick?.()
+    await Promise.resolve()
+    expect(rejecting).toHaveBeenCalled()
+
+    const throwing = vi.fn(() => { throw new Error('sync boom') })
+    setNative({ isNativeApp: () => true, isDesktopApp: () => false, browserShow: () => {}, openBrowserPage: throwing } as AndroidNative)
+    expect(() => plugin.onClick?.()).not.toThrow()
   })
 })

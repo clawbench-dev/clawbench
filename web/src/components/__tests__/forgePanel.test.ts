@@ -156,7 +156,7 @@ function makeI18n() {
     locale: 'en',
     messages: {
       en: {
-        nav: { refresh: 'Refresh' },
+        nav: { refresh: 'Refresh', forgeGithub: 'Forge', forgeGitlab: 'Forge', forgeGitea: 'Forge' },
         file: { header: { quoteInChat: 'Quote in chat' } },
         forge: {
           type: { issues: 'Issues', prs: 'Pull Requests', pipelines: 'Pipelines' },
@@ -326,6 +326,9 @@ describe('ForgePanelContent', () => {
     })
     expect(wrapper.text()).toContain('Which project?')
     expect(wrapper.text()).toContain('Choose a project')
+    // 空状态也带页头行：窄屏上它是这个页签唯一的图标与名字来源。
+    expect(wrapper.find('.forge-header--state').exists()).toBe(true)
+    expect(wrapper.find('.forge-header--state .panel-header-icon').exists()).toBe(true)
   })
 
   it('emits request-project when the choose-project option is clicked', async () => {
@@ -345,6 +348,9 @@ describe('ForgePanelContent', () => {
     await new Promise(r => setTimeout(r, 0))
     expect(wrapper.text()).toContain('Which repository?')
     expect(wrapper.text()).toContain('Bind a repository')
+    // 没绑定仓库的空状态同样保留页头行（图标 + 页签名）。
+    expect(wrapper.find('.forge-header--state').exists()).toBe(true)
+    expect(wrapper.find('.forge-header--state .panel-header-icon').exists()).toBe(true)
   })
 
   it('renders the item list when bound', async () => {

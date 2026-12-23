@@ -343,22 +343,70 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-// ServeSkillAction edits or deletes one managed skill:
-//   - PATCH  /api/self-improve/skills/{name}  {"name":"新名字","description":"新简介"}
+// ServeSkillAction deletes or moves one managed skill:
 //   - DELETE /api/self-improve/skills/{name}
+//   - POST   /api/self-improve/skills/{name}/scope  {"scope":"global"|"project"}
 //
-// The name in the path is the CURRENT directory name (the identity suggestions
-// use). PATCH may rename it; the response carries the skill as it now is.
+// The name in the path is the CURRENT directory name (the identity the panel
+// and the loop use). A skill has no inline rename/description edit any more:
+// it is a markdown file, so the panel opens SKILL.md in the file viewer and
+// the file itself is the editor.
 //
-// Unlike memory, delete is a real removal: a skill is a file the user can see
-// in the skill list, and the panel has no "archived skills" view to restore
-// from. The UI confirms first.
-func ServeSkillAction(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodPatch, http.MethodDelete) {
+// The scope move mirrors the memory card's 升为全局 / 降为项目: a move, not a
+// copy; `scope` is the TARGET, which also fixes the source (to global takes
+// the project's copy, to project takes the global one).
+//
+// Delete is not a purge: the skill leaves the list and injection at once but
+// stays on disk in 回收站 for the retention window, where it can be restored.
+// The UI confirms first.
+func ServeSkillAction(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/skills/"), "/")
+	name, action, hasSlash := strings.Cut(rest, "/")
+	if hasSlash {
+		if action != "scope" || name == "" {
+			writeErr(w, http.StatusNotFound, "接口不存在")
+			return
+		}
+		if !httpx.RequireMethod(w, r, http.MethodPost) {
+			return
+		}
+		var body struct {
+			Scope string `json:"scope"`
+		}
+		if !httpx.DecodeJSON(w, r, &body) {
+			return
+		}
+		target := core.Scope(strings.TrimSpace(body.Scope))
+		if target != core.ScopeGlobal && target != core.ScopeProject {
+			writeErr(w, http.StatusBadRequest, "scope 只能是 global 或 project")
+			return
+		}
+		pid := projectID(r)
+		if target == core.ScopeProject && pid <= 0 {
+			writeErr(w, http.StatusBadRequest, "当前目录不是项目，无法降为项目技能")
+			return
+		}
+		moved, err := core.MoveManagedSkillScope(name, pid, target)
+		if err != nil {
+			switch {
+			case errors.Is(err, core.ErrSkillNotFound):
+				writeErr(w, http.StatusNotFound, "这个技能不存在")
+			case errors.Is(err, core.ErrSkillScopeConflict):
+				writeErr(w, http.StatusConflict, "目标作用域里已经有同名技能")
+			case errors.Is(err, core.ErrSkillNeedsProject):
+				writeErr(w, http.StatusBadRequest, "当前目录不是项目，无法在作用域之间搬移这个技能")
+			default:
+				writeSkillErr(w, err)
+			}
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, moved)
 		return
 	}
-	name := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/self-improve/skills/"), "/")
-	if name == "" || strings.Contains(name, "/") {
+	if !httpx.RequireMethod(w, r, http.MethodDelete) {
+		return
+	}
+	if name == "" {
 		writeErr(w, http.StatusNotFound, "接口不存在")
 		return
 	}
@@ -372,28 +420,11 @@ func ServeSkillAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.Method == http.MethodDelete {
-		if delErr := core.DeleteManagedSkill(scope, pid, name, core.DeletedByUser, ""); delErr != nil {
-			writeSkillErr(w, delErr)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+	if delErr := core.DeleteManagedSkill(scope, pid, name, core.DeletedByUser, ""); delErr != nil {
+		writeSkillErr(w, delErr)
 		return
 	}
-
-	var body struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	}
-	if !httpx.DecodeJSON(w, r, &body) {
-		return
-	}
-	updated, err := core.EditManagedSkill(scope, pid, name, body.Name, body.Description)
-	if err != nil {
-		writeSkillErr(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, updated)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // findManagedSkill locates a managed skill by its directory name across the
@@ -418,15 +449,12 @@ func findManagedSkill(name string, pid int64) (core.Scope, int64, bool, error) {
 	return "", 0, false, nil
 }
 
-// writeSkillErr maps a skill edit/delete failure: a vanished skill is 404, a
-// name collision is 409 (the form should say the name is taken), anything else
-// is a client error.
+// writeSkillErr maps a skill delete failure: a vanished skill is 404, anything
+// else is a client error.
 func writeSkillErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, core.ErrSkillNotFound):
 		writeErr(w, http.StatusNotFound, "这个技能不存在")
-	case errors.Is(err, core.ErrSkillNameTaken):
-		writeErr(w, http.StatusConflict, "已经有同名技能了")
 	default:
 		writeErr(w, http.StatusConflict, err.Error())
 	}
@@ -511,7 +539,28 @@ func ServeMemory(w http.ResponseWriter, r *http.Request) {
 	if project == nil {
 		project = []core.MemoryEntry{}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"global": global, "project": project})
+	// The injected block size: computed from the same render the prompt gets,
+	// so the panel shows what actually reaches the model each turn.
+	liveGlobal := liveEntries(global)
+	liveProject := liveEntries(project)
+	chars, tokens := core.InjectedMemorySize(liveGlobal, liveProject)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"global":        global,
+		"project":       project,
+		"inject_chars":  chars,
+		"inject_tokens": tokens,
+	})
+}
+
+// liveEntries filters out archived / merged entries: only those are injected.
+func liveEntries(list []core.MemoryEntry) []core.MemoryEntry {
+	out := make([]core.MemoryEntry, 0, len(list))
+	for _, e := range list {
+		if e.Live() {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // serveMemoryCreate writes one memory: POST /api/self-improve/memory.

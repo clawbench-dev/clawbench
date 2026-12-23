@@ -10,6 +10,7 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
 )
 
@@ -193,12 +194,12 @@ func AnswerBtwQuestion(ctx context.Context, sessionID, question string) (BtwQues
 	}
 
 	anchorID := lastMessageID(sessionID)
-	projectPath := GetSessionProjectPath(sessionID)
+	projectPath := store.GetSessionProjectPath(sessionID)
 
 	// Resolved before the call so a failed question still names the model that
 	// was meant to answer it. An agent with no provider/model cannot run at
 	// all, so the row records the failure instead of leaving a silent blank.
-	agent := model.GetAgent(BuiltinAgentID)
+	agent := model.GetAgent(builtintask.BuiltinAgentID)
 	modelName := ""
 	if agent != nil {
 		modelName = agent.DefaultModelID()
@@ -212,7 +213,7 @@ func AnswerBtwQuestion(ctx context.Context, sessionID, question string) (BtwQues
 		prompt = history + question
 	}
 
-	answer, err := RunBuiltinAgentTask(ctx, BuiltinAgentTask{
+	answer, err := builtintask.RunBuiltinAgentTask(ctx, builtintask.BuiltinAgentTask{
 		Prompt:       prompt,
 		SystemPrompt: btwSystemPromptFor(sessionID),
 		// No WorkDir and no Policy: the zero policy means the model is declared

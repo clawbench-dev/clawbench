@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -339,6 +340,10 @@ type providerTestRequest struct {
 	BaseURL  string `json:"baseUrl"`
 	APIKey   string `json:"apiKey"`
 	AuthMode string `json:"authMode"`
+	// WireAPI is included because it picks the endpoint: a provider switched to
+	// Chat Completions but still saved as Responses would otherwise be probed at
+	// the address the user just moved away from.
+	WireAPI string `json:"wireApi"`
 }
 
 // serveProviderTest is a diagnostic, never a validation gate: the outcome is
@@ -373,6 +378,11 @@ func serveProviderTest(w http.ResponseWriter, r *http.Request) {
 	if req.AuthMode != "" && !model.ValidAuthMode(strings.ToLower(strings.TrimSpace(req.AuthMode))) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ProviderInvalid",
 			map[string]any{jsonKeyReason: "unknown auth mode " + req.AuthMode})
+		return
+	}
+	if req.WireAPI != "" && !model.ValidWireAPI(strings.ToLower(strings.TrimSpace(req.WireAPI))) {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ProviderInvalid",
+			map[string]any{jsonKeyReason: "unknown wire api " + req.WireAPI})
 		return
 	}
 	target := *p
@@ -425,6 +435,9 @@ func applyProviderTestOverrides(p *model.Provider, req providerTestRequest) {
 	if v := strings.TrimSpace(req.AuthMode); v != "" {
 		p.AuthMode = strings.ToLower(v)
 	}
+	if v := strings.TrimSpace(req.WireAPI); v != "" {
+		p.WireAPI = strings.ToLower(v)
+	}
 }
 
 // applyProviderAuth sets the credential header this provider's protocol and
@@ -463,6 +476,11 @@ func applyProviderAuth(req *http.Request, p *model.Provider) {
 // add latency and cost to every click.
 const providerProbePrompt = "Reply with the single word: ok"
 
+// providerResponsesPath is the OpenAI Responses API endpoint. Kept here next to
+// the probe that uses it: the agent core/client resolver has its own copy in
+// its own package.
+const providerResponsesPath = "/v1/responses"
+
 // providerChatProbeTimeout bounds one model test. Generous compared with the
 // catalog probe because this one waits for a generated token, and a reasoning
 // model can take several seconds before its first output.
@@ -488,7 +506,11 @@ func probeProviderModel(ctx context.Context, p *model.Provider, modelID string) 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", resp.StatusCode, elapsed, providerProbeError(resp.StatusCode, body)
 	}
-	return clipProbeText(providerReplyText(body), 120), resp.StatusCode, elapsed, nil
+	reply, err := providerProbeReply(body)
+	if err != nil {
+		return "", resp.StatusCode, elapsed, err
+	}
+	return clipProbeText(reply, 120), resp.StatusCode, elapsed, nil
 }
 
 func buildProviderProbeRequest(ctx context.Context, p *model.Provider, modelID string) (*http.Request, error) {
@@ -512,6 +534,23 @@ func buildProviderProbeRequest(ctx context.Context, p *model.Provider, modelID s
 			"generationConfig": map[string]any{"maxOutputTokens": 16},
 		}
 	default:
+		if p.WireAPI == model.ProviderWireResponses {
+			// A provider set to the Responses API is probed there. Several
+			// Codex-oriented gateways serve ONLY /v1/responses (they answer
+			// /chat/completions with 404), so testing them on chat reported a
+			// dead provider while every real turn worked.
+			//
+			// stream is not optional: some gateways reject a non-streamed
+			// Responses request outright ("stream_required").
+			endpoint = summarize.BuildEndpointURL(p.BaseURL, providerResponsesPath)
+			payload = map[string]any{
+				jsonModel: modelID,
+				"input":   providerProbePrompt,
+				"stream":  true,
+				"store":   false,
+			}
+			break
+		}
 		endpoint = summarize.BuildEndpointURL(p.BaseURL, summarize.OpenAIChatCompletionsPath)
 		// No max_tokens: the o-series and gpt-5 models reject it outright
 		// ("Unsupported parameter"), which would fail a perfectly working
@@ -575,8 +614,9 @@ func isGeminiVersionPath(path string) bool {
 }
 
 // providerReplyText pulls the assistant text out of any of the three response
-// shapes. An empty answer is not an error — a model capped at a few tokens can
-// legitimately return nothing — so callers must not treat "" as a failure.
+// shapes, plus a Responses object that ignored stream=true. An empty answer is
+// not an error — a model capped at a few tokens can legitimately return
+// nothing — so callers must not treat "" as a failure.
 func providerReplyText(body []byte) string {
 	var payload struct {
 		Choices []struct {
@@ -594,6 +634,12 @@ func providerReplyText(body []byte) string {
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
+		// A Responses object: output[].content[].text (type "output_text").
+		Output []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"output"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return ""
@@ -610,37 +656,91 @@ func providerReplyText(body []byte) string {
 			out.WriteString(part.Text)
 		}
 	}
+	for _, item := range payload.Output {
+		for _, c := range item.Content {
+			out.WriteString(c.Text)
+		}
+	}
 	return strings.TrimSpace(out.String())
 }
 
-// providerProbeError turns a non-2xx body into a one-line cause. The envelope
-// differs by vendor ({"error":{"message":…}} for OpenAI/Anthropic/Gemini,
-// {"error":"…"} and {"message":…} for gateways), so all three are tried before
-// falling back to the raw body — inventing a message would hide the reason the
-// user is trying to read.
+// providerProbeReply pulls the model's answer out of a probe response, whichever
+// shape the endpoint answered in.
+//
+// Most endpoints answer with one JSON object (chat completions, Anthropic,
+// Gemini, or a Responses endpoint that ignored stream=true). A Responses
+// endpoint may instead answer with an SSE stream — several Codex-oriented
+// gateways accept ONLY streaming and reject a non-streamed request — and the
+// answer then arrives as output_text deltas. An error inside the stream is
+// reported as an error: the HTTP status was 200, so nothing else would surface
+// the reason.
+func providerProbeReply(body []byte) (string, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return "", nil
+	}
+	if trimmed[0] == '{' {
+		if text := providerReplyText(trimmed); text != "" {
+			return text, nil
+		}
+		if msg := providerErrorMessage(trimmed); msg != "" {
+			return "", fmt.Errorf("HTTP 200: %s", clipProbeText(msg, 300))
+		}
+		return "", nil
+	}
+	var text strings.Builder
+	failure := ""
+	// sawDelta records that the answer already arrived as deltas. A gateway that
+	// sends both (deltas AND the finished output on the closing object) would
+	// otherwise have its answer repeated.
+	sawDelta := false
+	for _, line := range strings.Split(string(body), "\n") {
+		payload, ok := strings.CutPrefix(strings.TrimSpace(line), "data:")
+		if !ok {
+			continue
+		}
+		payload = strings.TrimSpace(payload)
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		var frame struct {
+			Type     string          `json:"type"`
+			Delta    string          `json:"delta"`
+			Response json.RawMessage `json:"response"`
+		}
+		if json.Unmarshal([]byte(payload), &frame) != nil {
+			continue
+		}
+		switch frame.Type {
+		case "response.output_text.delta":
+			sawDelta = true
+			text.WriteString(frame.Delta)
+		case "response.completed", "response.incomplete":
+			// A gateway that sends no deltas carries the whole answer on the
+			// closing object.
+			if !sawDelta && len(frame.Response) > 0 {
+				text.WriteString(providerReplyText(frame.Response))
+			}
+		case "error", "response.failed":
+			if msg := providerErrorMessage([]byte(payload)); msg != "" {
+				failure = msg
+			}
+		}
+	}
+	if s := strings.TrimSpace(text.String()); s != "" {
+		return s, nil
+	}
+	if failure != "" {
+		return "", fmt.Errorf("HTTP 200: %s", clipProbeText(failure, 300))
+	}
+	return "", nil
+}
+
+// providerProbeError turns a non-2xx body into a one-line cause. The vendor's
+// own sentence is used when there is one; otherwise the raw body, so an HTML
+// error page is still visible.
 func providerProbeError(status int, body []byte) error {
-	var payload struct {
-		Error   json.RawMessage `json:"error"`
-		Message string          `json:"message"`
-	}
-	msg := ""
-	if json.Unmarshal(body, &payload) == nil {
-		if len(payload.Error) > 0 {
-			var asObject struct {
-				Message string `json:"message"`
-			}
-			var asString string
-			switch {
-			case json.Unmarshal(payload.Error, &asObject) == nil && asObject.Message != "":
-				msg = asObject.Message
-			case json.Unmarshal(payload.Error, &asString) == nil:
-				msg = asString
-			}
-		}
-		if msg == "" {
-			msg = payload.Message
-		}
-	}
+	msg := providerErrorMessage(body)
 	if msg == "" {
 		msg = strings.TrimSpace(string(body))
 	}
@@ -648,6 +748,44 @@ func providerProbeError(status int, body []byte) error {
 		msg = http.StatusText(status)
 	}
 	return fmt.Errorf("HTTP %d: %s", status, clipProbeText(msg, 300))
+}
+
+// providerErrorMessage reads the vendor's own error sentence out of a response
+// body. The envelope differs by vendor ({"error":{"message":…}} for
+// OpenAI/Anthropic/Gemini, {"error":"…"} and {"message":…} for gateways, and
+// {"response":{"error":{"message":…}}} for a failed Responses object), so every
+// shape is tried. An empty result means no message could be found — inventing
+// one would hide the reason the user is trying to read.
+func providerErrorMessage(body []byte) string {
+	var payload struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+		// A failed Responses object carries its error one level down.
+		Response *struct {
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return ""
+	}
+	if len(payload.Error) > 0 {
+		var asObject struct {
+			Message string `json:"message"`
+		}
+		var asString string
+		switch {
+		case json.Unmarshal(payload.Error, &asObject) == nil && asObject.Message != "":
+			return asObject.Message
+		case json.Unmarshal(payload.Error, &asString) == nil && asString != "":
+			return asString
+		}
+	}
+	if payload.Response != nil && payload.Response.Error != nil && payload.Response.Error.Message != "" {
+		return payload.Response.Error.Message
+	}
+	return payload.Message
 }
 
 // clipProbeText collapses whitespace and truncates, so an HTML error page or a

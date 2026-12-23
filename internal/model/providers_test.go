@@ -258,6 +258,50 @@ func TestProviderEnvVersion_ChangesWithDeclaredModels(t *testing.T) {
 	}
 }
 
+// A config-file backend gets the provider's default model and its generated
+// catalog written into the file, and codex reads that file once at startup.
+// Editing the model list must therefore respawn the connection: without it the
+// live process kept serving model/list from the previous catalog, which is the
+// "picker shows one model, codex sends another" failure.
+func TestProviderEnvVersion_ChangesWithConfigFileModels(t *testing.T) {
+	ReplaceProviders([]*Provider{{
+		ID: 1, Name: "A", Protocol: ProviderProtocolOpenAI,
+		BaseURL: "https://a", APIKey: "k1", AuthMode: ProviderAuthAuto,
+		Models: []string{"m1"}, DefaultModel: "m1",
+	}})
+	pid := int64(1)
+	agent := &Agent{ID: "configfile-models-agent", Backend: "codex", ProviderID: &pid}
+	ReplaceAgents(map[string]*Agent{agent.ID: agent}, []*Agent{agent})
+	t.Cleanup(func() {
+		ReplaceProviders(nil)
+		ReplaceAgents(nil, nil)
+	})
+
+	first := ProviderEnvVersion(agent.ID)
+	if first == "" {
+		t.Fatal("expected a fingerprint")
+	}
+
+	ReplaceProviders([]*Provider{{
+		ID: 1, Name: "A", Protocol: ProviderProtocolOpenAI,
+		BaseURL: "https://a", APIKey: "k1", AuthMode: ProviderAuthAuto,
+		Models: []string{"m1", "m2"}, DefaultModel: "m1",
+	}})
+	if ProviderEnvVersion(agent.ID) == first {
+		t.Fatal("adding a curated model must change the fingerprint for a config-file backend")
+	}
+
+	before := ProviderEnvVersion(agent.ID)
+	ReplaceProviders([]*Provider{{
+		ID: 1, Name: "A", Protocol: ProviderProtocolOpenAI,
+		BaseURL: "https://a", APIKey: "k1", AuthMode: ProviderAuthAuto,
+		Models: []string{"m1", "m2"}, DefaultModel: "m2",
+	}})
+	if ProviderEnvVersion(agent.ID) == before {
+		t.Fatal("changing the provider's default model must change the fingerprint")
+	}
+}
+
 func TestValidDeployment(t *testing.T) {
 	cases := []struct {
 		deployment string

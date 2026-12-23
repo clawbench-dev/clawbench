@@ -11,7 +11,10 @@ export class FilePickerService {
   private capturedFiles: string[] = [];
   private epoch: number = 0;
 
-  constructor(context: common.UIAbilityContext) {
+  private fallbackPhoto: (current: () => boolean) => Promise<ArrayBuffer | undefined>;
+
+  constructor(context: common.UIAbilityContext, fallbackPhoto: (current: () => boolean) => Promise<ArrayBuffer | undefined>) {
+    this.fallbackPhoto = fallbackPhoto;
     this.context = context;
   }
 
@@ -21,7 +24,8 @@ export class FilePickerService {
       event.result.handleFileList([]);
       return;
     }
-    const plan = filePickerPlan(event.fileSelector.getAcceptType(), event.fileSelector.isCapture(),
+    const raw = event.fileSelector.getMimeTypes();
+    const plan = filePickerPlan(raw.length ? raw : event.fileSelector.getAcceptType(), event.fileSelector.isCapture(),
       mode === FileSelectorMode.FileOpenMultipleMode);
     await this.gate.select(event.result, isCurrent, (): Promise<string[]> => this.pick(plan, isCurrent),
       plan.maxSelectNumber);
@@ -72,11 +76,25 @@ export class FilePickerService {
         cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK,
         saveUri: uri
       };
-      const result = await cameraPicker.pick(this.context,
-        [video ? cameraPicker.PickerMediaType.VIDEO : cameraPicker.PickerMediaType.PHOTO], profile);
-      if (result.resultCode !== 0 || result.resultUri !== uri || epoch !== this.epoch || !isCurrent()) {
-        return [];
+      try {
+        const result = await cameraPicker.pick(this.context,
+          [video ? cameraPicker.PickerMediaType.VIDEO : cameraPicker.PickerMediaType.PHOTO], profile);
+        if (result.resultCode !== 0 || result.resultUri !== uri) return [];
+      } catch (_) {
+        // A cancelled picker resolves with a result code. Only a failure to
+        // launch/use the system picker should offer the in-app still camera.
+        const current = (): boolean => epoch === this.epoch && isCurrent();
+        if (video || !current()) return [];
+        const jpeg = await this.fallbackPhoto(current);
+        if (!jpeg || !current()) return [];
+        const output = await fileIo.open(path, fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+        try {
+          if (await fileIo.write(output.fd, jpeg) !== jpeg.byteLength) return [];
+        } finally {
+          await fileIo.close(output);
+        }
       }
+      if (epoch !== this.epoch || !isCurrent()) return [];
       this.capturedFiles.push(path);
       return [uri];
     } finally {

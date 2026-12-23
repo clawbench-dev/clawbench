@@ -2,7 +2,7 @@
 
 ## 概述
 
-通知中心把所有**已发生的事件**汇聚成一张**可回溯的日志**：会话完成 / 取消 / 待审批、任务开始 / 完成 / 失败 / 取消、仓库（GitHub/GitLab）六类动态、用量提醒、会议里的五件事（远程控制请求 / 成员加入 / 成员共享屏幕 / 纪要生成成功 / 失败）、新邮件，都记一行，按时间倒序排列，可按项目 / 类型 / 时间段筛选。它回答的问题是「**过去发生过什么**」。
+通知中心把所有**已发生的事件**汇聚成一张**可回溯的日志**：会话完成 / 取消 / 等你处理、任务开始 / 完成 / 失败 / 取消、仓库（GitHub/GitLab）六类动态、用量提醒、会议里的五件事（远程控制请求 / 成员加入 / 成员共享屏幕 / 纪要生成成功 / 失败）、新邮件，都记一行，按时间倒序排列，可按项目 / 类型 / 时间段筛选。它回答的问题是「**过去发生过什么**」。
 
 这与既有的三个角标（会话未读、任务未读、仓库未读）**刻意分工**：角标回答「**现在有什么要处理**」，是即时、可清零的状态；通知中心回答「发生过什么」，是只追加、不可清零（除手动清空）的历史。二者是两组独立的数，**互不联动**——通知中心既没有角标，也没有已读/未读概念（见下文「设计要点」）。它是此前「完成弹窗 / 系统通知 / IM 推送」这三条**瞬时**通道之外的**持久**通道：那三条推送完即消失（`pending_events` 是回放日志，推送成功即删、有 TTL），通知中心则留痕。
 
@@ -12,7 +12,7 @@
 
 ```mermaid
 flowchart TD
-    A["会话事件<br/>completed / cancelled / permission_pending"] --> S["StoreNotification<br/>（独立门控）"]
+    A["会话事件<br/>completed / cancelled / card_pending"] --> S["StoreNotification<br/>（独立门控）"]
     B["任务事件<br/>running / completed / failed / cancelled"] --> S
     C["仓库事件<br/>opened / merged / commented / pipeline_done …"] --> S
     F["用量提醒<br/>over / full"] --> S
@@ -22,7 +22,7 @@ flowchart TD
     D --> E["保留策略：30 天 且 最多 500 条"]
 ```
 
-写入路径分别挂在会话终态（`pushSessionTerminal`，正常完成与排队逐条通知的共同出口）与会话状态事件（`emitSessionEvent`，覆盖 cancelled / permission_pending）、任务事件（`emitTaskEvent`）、仓库事件（`ForgeNotificationRecorder` sink，与现有 dispatcher / 任务触发并列注册）、用量提醒（`usage_meter`）、会议事件（`EmitMeetingEvent`，见 `docs/spec/features/live-share.md` 的「会议通知」）、新邮件（`notifyNewInboxMail`，见 `docs/spec/features/mail.md` 的「新邮件提醒」）。每处都以 `event_id` 作 `INSERT OR IGNORE` 去重键。
+写入路径分别挂在会话终态（`pushSessionTerminal`，正常完成与排队逐条通知的共同出口）与会话状态事件（`emitSessionEvent`，覆盖 cancelled / card_pending）、任务事件（`emitTaskEvent`）、仓库事件（`ForgeNotificationRecorder` sink，与现有 dispatcher / 任务触发并列注册）、用量提醒（`usage_meter`）、会议事件（`EmitMeetingEvent`，见 `docs/spec/features/live-share.md` 的「会议通知」）、新邮件（`notifyNewInboxMail`，见 `docs/spec/features/mail.md` 的「新邮件提醒」）。每处都以 `event_id` 作 `INSERT OR IGNORE` 去重键。
 
 ### 读取：单表查询 + 源存在性探测
 

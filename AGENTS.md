@@ -22,6 +22,8 @@ npm test                                # Vitest
 
 **20000 是主服务端口**：本地实验一律 `--data-dir /tmp/<临时目录>` 并换个端口；绝不杀 20000 及其后代进程树（按 `/proc` 树判定，不是 `pgrep -f` 模糊匹配——`clawbench --acp` 派生的 vitest/build/worker 都在树里）。
 
+**绝不擅自重启服务**：`./build.sh --restart` / `--restart-skip-build` 以及任何停掉、拉起 20000 端口的动作，**必须先问用户并得到明确同意**。改完代码只编译（`go build` / `npm run build`），把「需要重启才生效」告诉用户，由他决定何时重启。用户点名「用 build.sh --restart 重新编译启动」的那一次算授权，**只覆盖那一次**，不代表之后每一轮都能自己重启（重启会掐断正在跑的会话）。
+
 ## 五条硬约束
 
 **1. 不用 cgo。** 所有产物 `CGO_ENABLED=0`，发布流水线和 `build.sh` 都是。SQLite 用 `modernc.org/sqlite`，FTS5 已编入，代码里没有 `import "C"`。开了 cgo 产物就不再只由我们的代码决定——issue #719 就是这么来的（linux 版在无 AVX 的 CPU 上启动即崩，Go 侧信息全正常）。要新增 cgo 依赖先在 issue 说清理由并改本节。代价：纯 Go 域名解析绕开 NSS，`.local` 和只靠 NSS 插件解析的内网地址会解析不到。
@@ -50,17 +52,18 @@ npm test                                # Vitest
 
 **AI 后端**在 `internal/ai/` + `backends/`（26 个后端子包）。改之前**必读** [`docs/spec/core/ai-backend.md`](docs/spec/core/ai-backend.md)（77KB，是这个项目最复杂的一块）。四条最容易踩：MCP 注入有**四条**建会话路径（new/load/resume/SyncLoadSession），漏一条表现为「进程重启后工具消失」；**不做帧级内容去重**（wire 上「重试」和「模型又输出一遍」字节相同，误删过真实内容，已整体移除）；后端差异用**能力位**表达，不要写 `if backend == "xxx"`；ACP 连接缓存用 leaf lock `stateMu`，**绝不在 RPC 期间持有**。
 
-**内置智能体**在 `internal/agentcore/` + `ai/backends/builtin/`（进程内实现，不走 CLI 也不走 ACP）。**完整设计见 [`docs/plans/2026-11-16-builtin-agent-design.md`](docs/plans/2026-11-16-builtin-agent-design.md)，改之前先读**——权限模型、路径边界、上下文压缩全在里面，最易改错的三条：权限按能力位而非工具白名单（「只读 bash」靠命令白名单挡不住）；**零值 = 全关**（漏配必须 fail closed，与外部后端默认全权限相反）；未授权的工具**根本不声明给模型**。
+**内置专家**在 `internal/agentcore/` + `ai/backends/builtin/`（进程内实现，不走 CLI 也不走 ACP）。**完整设计见 [`docs/plans/2026-11-16-builtin-agent-design.md`](docs/plans/2026-11-16-builtin-agent-design.md)，改之前先读**——权限模型、路径边界、上下文压缩全在里面，最易改错的三条：权限按能力位而非工具白名单（「只读 bash」靠命令白名单挡不住）；**零值 = 全关**（漏配必须 fail closed，与外部后端默认全权限相反）；未授权的工具**根本不声明给模型**。
 
 **市场**在 `internal/market/`（新包，只依赖 `model` / `cfgwrite` / `apphost` / `skill`，**不能引 handler**；handler 侧只有 `internal/handler/markets.go` 做鉴权与参数校验）。职责只有「发现 + 安装 + 来源账本」：装完仍落在 `mcp.servers` / 技能目录 / 应用目录，写配置必须走 `cfgwrite` 加锁，不要自己读文件再写。新增一种源类型 = 新适配器 + 在 `registry.go` 的类型表登记；不做「猜类型」兜底，认不出直接拒绝。
 
 **应用托管**在 `internal/apphost/` + `internal/handler/apps*.go`，前端在 `useHostApps` / `HostAppFrame` / `plugins/appcenter`。应用是**运行期数据**（数据目录里的清单），不是插件；**页面由平台从应用目录发出、与主界面同页渲染（不再用 iframe）**，**切走不拆页面**（切回来还是原来那一份），所以多个应用会同时活着——每个应用一份自己的 `window` / `document` 替身（`web/src/utils/appScope.ts`），`clawbench` / `__clawbenchHostApp` / `__clawbenchAppId` 与整篇文档的查询各是各的；**别把 `props.active` 接回重挂逻辑**。样式注入前由平台加作用域（`web/src/utils/styleScope.ts`），脚本包函数作用域（重复挂载不冲突）。改页面协议只改 `sdk/js/client.js`，再跑 `./scripts/sync-app-sdk.sh` 生成平台内置副本（过期测试会红）。应用能力只有一个来源：`internal/apphost` 的能力表（`capabilities.go`），新增能力只改表和它的执行器，SDK 覆盖与文档对照都有测试。**只有前端一个 SDK（`sdk/js`）**：应用后端不再有 SDK，它就是一个普通 HTTP 服务，照 [`hosted-apps-dev/docs/backend-go.md`](hosted-apps-dev/docs/backend-go.md) 用标准库写；`hosted-apps-dev/todo-app` 是那份写法的可运行范本，`capabilities_sdk_test.go` 钉住 `sdk/go` 不许回来。规格见 [`docs/spec/features/hosted-apps.md`](docs/spec/features/hosted-apps.md)，开发教程（含示例、随 npm 包一起发）见 [`hosted-apps-dev/docs/`](hosted-apps-dev/docs/README.md)。
 
 **前后端镜像对**（改一侧必须同步另一侧，否则同一段文本前后端解析不一致）：
-- `internal/askquestion/` ↔ `web/src/utils/askQuestion.ts`
 - `internal/grouprouting/` ↔ `web/src/utils/groupRouting.ts`
 
-两侧由共享语料 `testdata/parity_corpus.json` 双向固化，有测试钉住。
+两侧由共享语料 `internal/grouprouting/testdata/parity_corpus.json` 双向固化，有测试钉住（`internal/grouprouting/parity_test.go` 与 `web/src/utils/__tests__/groupRoutingParity.test.ts`）。原有的 `internal/askquestion/` ↔ `web/src/utils/askQuestion.ts` 这对已删除（提问现在是 `card` 块）。
+
+**浏览器双端特性清单**（桌面端 `web/src/components/browser/BrowserPanel.vue` ↔ 安卓端 `BrowserActivity.java` + `activity_browser.xml`）：**加浏览器功能两端都要做，并登记进 `testdata/browser-parity.json`**。清单是单一事实来源，`browserParity.test.ts`（Vitest）与 `BrowserParityTest.java`（JUnit）各钉一遍：标为 `both` 的特性两端都必须有入口（缺一端即红），两端的菜单项与菜单快捷操作必须全部登记，只在单端有的要写进 `desktopOnly` / `androidOnly` 并说明理由。
 
 **前端**：`web/src/`，无 Vue Router，基于抽屉的单页布局，单一 `reactive()` store。**同一时刻只允许一个标签页跑应用**（`useSingleTab.ts` 选举，第二标签页只显示阻塞屏）——服务端按 `client_id` 键控 WS 订阅槽，两标签页会互顶 socket（实测 17 分钟 1402 次重连）。合入口径、平台判定（HOST / INPUT / VIEWPORT 三条正交轴，**没有 `isPC`**）见 [`docs/spec/client/frontend-architecture.md`](docs/spec/client/frontend-architecture.md)。
 
@@ -88,7 +91,7 @@ npm test                                # Vitest
 
 **改 `config.yaml` 的字段名 / 删字段必须走 `internal/cfgmigrate`。** 配置项不再有读路径兼容分支，老用户的老键全靠启动时一次性清洗：先在 `Clean` 里加规则把旧名搬走或删掉，再把 `ConfigVersion` 加一，然后 `GEN_CONFIG_SNAPSHOT=1 go test ./internal/cfgmigrate/ -run TestConfigKeysSnapshot_Generator` 更新 `testdata/config_keys.txt`，最后同步 `docs/user-guide/configuration.md` 里 `config_version` 的值。漏一步 `TestConfigKeysSnapshot` 就会红（它钉着「快照版本 = ConfigVersion = 文档版本」和「键集合没变」三件事），生成器也会拒绝在「有键消失但没升版本号」时改写快照。只新增字段不需要升版本号，重生成快照即可。详见 [`docs/plans/2026-12-16-config-key-cleanup-design.md`](docs/plans/2026-12-16-config-key-cleanup-design.md)。
 
-**`internal/service` 只放会话运行时。** 建库与迁移在 `internal/db`（DDL 在 `internal/dbschema`），自升级在 `internal/upgrade`，端口注册表在 `internal/portregistry`，用量查询在 `internal/usagestats`，邮件/智能体/快捷命令的存储分别是 `internal/mailstore`、`internal/agentstore`、`internal/quickaccess`。往 `service` 加文件前先问一句：它碰不碰 `runTurn`、`SessionExecutor` 或 ws 广播？不碰就开新包。
+**`internal/service` 只放会话运行时。** 建库与迁移在 `internal/db`（DDL 在 `internal/dbschema`），自升级在 `internal/upgrade`，端口注册表在 `internal/portregistry`，用量查询在 `internal/usagestats`，邮件/专家/快捷命令的存储分别是 `internal/mailstore`、`internal/agentstore`、`internal/quickaccess`。往 `service` 加文件前先问一句：它碰不碰 `runTurn`、`SessionExecutor` 或 ws 广播？不碰就开新包。
 
 **依赖方向由 `internal/archguard` 钉住**（`go test ./internal/archguard/`，扫描生产代码的 import，测试文件不受约束）：`internal/service` 不许引 handler / plugin / plugins / api / middleware；插件之间只许引 `internal/plugin/config` 与 `internal/plugins` 接口包（`internal/plugin/all` 是注册表，天然例外）；`handler` 不许新增对 `internal/store` 的直接依赖。现有违规登记在 `layering_test.go` 的白名单里，**白名单只能删不能加**——要加必须在这一行旁边的注释里写清理由。新功能默认开新包，不要往 `internal/service` 里继续堆文件。
 

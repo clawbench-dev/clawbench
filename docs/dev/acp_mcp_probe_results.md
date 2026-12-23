@@ -1,6 +1,6 @@
 # ACP `mcpServers` 注入实测结论（2026-10-19）
 
-> 关联 issue：[#558](https://github.com/clawbench-dev/clawbench/issues/558)（设置里加 MCP 配置：统一管理 + 可按智能体配置）
+> 关联 issue：[#558](https://github.com/clawbench-dev/clawbench/issues/558)（设置里加 MCP 配置：统一管理 + 可按专家配置）
 > 探针：`internal/ai/acp_mcp_probe_integration_test.go` + `internal/ai/testdata/mcp_probe_server.mjs`
 > 漂移守卫：`internal/ai/mcp_probe_table_test.go`（无 build tag，CI 常规 `go test ./internal/ai/` 即跑）
 
@@ -99,7 +99,7 @@ qoder 的 MCP 工具调用需要用户批准；探针不自动批准时整轮挂
 ### 5. 三个后端接受字段但完全忽略
 
 dsh / deepseek / pi：`session/new` 不报错，但工具从未出现（两轮都试过）。
-对这三个后端注入 `mcpServers` 是**静默无效**的，UI 上应明确标注「该智能体不支持」，
+对这三个后端注入 `mcpServers` 是**静默无效**的，UI 上应明确标注「该专家不支持」，
 而不是让用户以为配置生效了。
 
 ## 恢复路径（`session/resume` / `session/load`）
@@ -169,7 +169,7 @@ hermes 无法判定：它的 baseline 会话本身就时好时坏（异步挂载
   可能是 Electron 引擎在无头环境的限制，需要单独排查。
 - **多 server 并发注入**（一次传 3~5 个）未测。**启动失败行为已测**，见下节。
 - **CLI 传输侧完全没测**：CLI 后端没有 `mcpServers` 参数，只能改各自配置文件，
-  同一个智能体在 CLI 模式下配置不生效，产品上需要说明。
+  同一个专家在 CLI 模式下配置不生效，产品上需要说明。
 
 ## 启动失败行为（`TestACP_MCPProbeFailure`）
 
@@ -188,7 +188,7 @@ hermes 无法判定：它的 baseline 会话本身就时好时坏（异步挂载
 三条结论：
 
 1. **没有后端因为坏 server 让 `session/new` 失败** —— 全部静默跳过。
-   「一个写错的 command 锁死所有智能体」的担心不成立。
+   「一个写错的 command 锁死所有专家」的担心不成立。
 2. **坏 server 不毒化同一会话的好 server** —— 6/7 TOLERANT。hermes 的
    DEGRADED 与它已知的异步挂载不稳定一致。
 3. **「永不响应」会拖慢建会话 30~80 秒，且无任何提示**。这是这次探针发现的

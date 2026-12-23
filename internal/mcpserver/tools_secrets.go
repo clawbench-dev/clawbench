@@ -9,7 +9,7 @@ import (
 // 凭证工具：给第三方 CLI 使用。真正的替换、请求与命令执行都在主进程里完成，
 // MCP 子进程只传参数、收脱敏后的文本；真实凭证值不经过这里。
 //
-// 工具名与内置智能体的工具一致（secret_list / secret_http / secret_run），
+// 工具名与内置专家的工具一致（secret_list / secret_http / secret_run），
 // 两边的说明也保持一致，避免同一个能力在不同后端说法不同。
 
 func init() {

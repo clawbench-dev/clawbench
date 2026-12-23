@@ -1,6 +1,9 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
+	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -9,11 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
+	"clawbench/internal/selfimprove"
+	"clawbench/internal/service"
 	"clawbench/internal/skill"
-	"clawbench/internal/store"
 )
 
 // skills.go exposes the cross-agent skill discovery state and a manual sync
@@ -278,7 +283,7 @@ func ServeSkillsRefresh(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		id, err := store.ProjectIDForPath(projectPath)
+		id, err := service.ProjectIDForPath(projectPath)
 		if err != nil || id <= 0 {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 			return
@@ -337,6 +342,75 @@ func ServeSkillsRescan(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// maxSkillsWriteBody bounds POST /api/skills/write. 工具自己把一次写入限在
+// 8000 字以内（skillWriteMaxBodyRunes），这里只用来挡住明显过大的请求体。
+const maxSkillsWriteBody = 256 << 10
+
+// ServeSkillsWrite handles POST /api/skills/write — the endpoint behind the
+// built-in MCP tool skill_write.
+//
+// The work is done by the SAME tool the built-in agent itself carries
+// (internal/agentcore/tools.SkillWriteTool): "only managed skills", "old_string
+// must match exactly once", "the file must still be a valid skill afterwards"
+// are hard rules that live in exactly one place. This handler only hands the
+// request over — writing a second copy of those checks here is how the two
+// paths end up disagreeing.
+//
+// The request body IS that tool's argument object (name / action / old_string /
+// new_string / description / body); a refusal comes back as 400 with the
+// tool's own sentence in `error`, which the model can act on.
+func ServeSkillsWrite(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSkillsWriteBody)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+
+	// 作用域与内置专家那条路同一口径：能解析出当前项目就写项目作用域，否则
+	// 写全局作用域（两者都在托管技能目录里，见 internal/selfimprove/skills.go）。
+	projectPath := middleware.GetProjectFromCookie(r)
+	var projectID int64
+	if strings.TrimSpace(projectPath) != "" {
+		id, pidErr := service.ProjectIDForPath(projectPath)
+		if pidErr != nil || id <= 0 {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+			return
+		}
+		projectID = id
+	}
+	scope := selfimprove.ScopeProject
+	if projectID <= 0 {
+		scope = selfimprove.ScopeGlobal
+	}
+
+	siCfg := model.ConfigInstance.SelfImprove
+	res := (tools.SkillWriteTool{
+		// 与夜间整理同一张技能表：只有托管技能能写，用户自己的、Git 装的、
+		// 市场装的一律在工具里被拒。
+		Lookup:      selfimprove.SkillLookupFor(projectID),
+		Writer:      tools.SkillWriter{Announce: func(line string) { slog.Info("skills: " + line) }},
+		AllowCreate: siCfg.AllowCreateSkill,
+		CreateDir:   selfimprove.ManagedScopeDir(scope, projectID),
+		// ReadMarks 留空：那条「先用 skill_read 读一遍」的记号只属于内置专家
+		// 自己的一次回合；MCP 这条路上没有 skill_read 工具，规则 3（old_string
+		// 必须逐字且唯一匹配）照样生效。
+	}).Run(tools.Env{Ctx: r.Context(), Root: projectPath}, raw)
+
+	if res.IsError {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": res.Text})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"message": res.Text,
+		"display": res.Display,
+	})
+}
+
 // PersistSkillSyncState records the git sync worker's outcome in config. It is
 // injected into the worker via skill.SetPersistSyncStateFn so the skill package
 // never has to import this one.
@@ -390,10 +464,10 @@ func skillReposPatch(repos []model.SkillRepo) []any {
 // callers then fall back to the global view rather than failing the request.
 // It is read-only on purpose (ProjectIDByPath): a GET must not create rows.
 func projectIDForPath(projectPath string) (int64, bool) {
-	if projectPath == "" || !store.ReadDBReady() {
+	if projectPath == "" || !service.ReadDBReady() {
 		return 0, false
 	}
-	id, known, err := store.ProjectIDByPath(projectPath)
+	id, known, err := service.ProjectIDByPath(projectPath)
 	if err != nil || !known || id <= 0 {
 		return 0, false
 	}
@@ -442,7 +516,7 @@ func ServeSkillsProjectRepos(w http.ResponseWriter, r *http.Request) {
 	}
 	// Registering on demand is deliberate: this is a write, and an
 	// unregistered path would otherwise make the feature silently unusable.
-	projectID, err := store.ProjectIDForPath(projectPath)
+	projectID, err := service.ProjectIDForPath(projectPath)
 	if err != nil || projectID <= 0 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return
@@ -514,7 +588,7 @@ func ServeSkillsProjectDirs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	projectID, err := store.ProjectIDForPath(projectPath)
+	projectID, err := service.ProjectIDForPath(projectPath)
 	if err != nil || projectID <= 0 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return

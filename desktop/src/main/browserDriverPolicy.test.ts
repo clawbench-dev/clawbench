@@ -16,7 +16,7 @@ describe('needsAttach', () => {
   })
 
   it('real input and page queries do need it', () => {
-    for (const kind of ['click', 'type', 'press', 'scroll', 'hover', 'select', 'find', 'wait', 'dialog'] as const) {
+    for (const kind of ['click', 'type', 'press', 'scroll', 'hover', 'select', 'find', 'wait', 'dialog', 'evaluate'] as const) {
       expect(needsAttach(kind)).toBe(true)
     }
   })
@@ -114,7 +114,8 @@ describe('BrowserAction shapes', () => {
       { kind: 'select', ref: 'r2', values: ['a'] },
       { kind: 'wait', mode: 'text', text: 'x' },
       { kind: 'dialog', accept: false },
+      { kind: 'evaluate', expression: '() => 1' },
     ]
-    expect(acts.map((a) => a.kind)).toEqual(['navigate', 'click', 'select', 'wait', 'dialog'])
+    expect(acts.map((a) => a.kind)).toEqual(['navigate', 'click', 'select', 'wait', 'dialog', 'evaluate'])
   })
 })

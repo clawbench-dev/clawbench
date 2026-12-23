@@ -9,6 +9,7 @@ import { annotateMediaBlocksIn } from '@/utils/mediaBlockFactory.ts'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout.ts'
 import { annotateFilePathsIn } from '@/composables/useFilePathAnnotation.ts'
 import { annotateCommitHashesIn } from '@/composables/useCommitHashAnnotation.ts'
+import { annotateBranchNamesIn } from '@/composables/useBranchAnnotation.ts'
 import { annotateWorktreePathsIn } from '@/composables/useWorktreeAnnotation.ts'
 import { annotateLocalhostUrlsIn } from '@/composables/useLocalhostAnnotation.ts'
 import { annotateBareUrlsIn } from '@/composables/useUrlAnnotation.ts'
@@ -29,6 +30,8 @@ export interface MarkdownRenderOptions {
     skipEnhancements?: boolean
     /** 跳过KaTeX渲染，流式模式用（公式可能不完整）。默认false */
     skipKatex?: boolean
+    /** Label for web citation markers whose source URLs were not sent with the chat text. */
+    webCitationLabel?: string
     /** 图片路径修复函数，MarkdownPreview 用 */
     fixImagePaths?: (html: string) => string
     /**
@@ -41,6 +44,17 @@ export interface MarkdownRenderOptions {
      * 真正的图片照常加载。判定与改写共用 `isLocalMediaSrc`（`utils/mediaSrc.ts`）。
      */
     unresolvedLocalImages?: boolean
+}
+
+const WEB_CITATION = /\uE200cite(?:\uE202turn\d+[a-z]+\d+)+\uE201/g
+
+function renderWebCitations(doc: Document, label: string): void {
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.nodeValue?.includes('\uE200cite') || node.parentElement?.closest('code, pre, a, .katex')) continue
+        // The turn IDs are opaque. Keep the citation visible without guessing a URL.
+        node.nodeValue = node.nodeValue.replace(WEB_CITATION, () => `[${label}]`)
+    }
 }
 
 /** renderMarkdown 返回的检测结果，供调用方做异步 verify */
@@ -275,7 +289,7 @@ function stripMathPlaceholders(html: string, mathEntries: MathEntry[]): string {
 const DOMPURIFY_ADD_TAGS = ['math', 'button']
 // `columnalign` / `columnspacing` come from KaTeX's MathML matrix and cases
 // output; without them the columns lose alignment.
-const DOMPURIFY_ADD_ATTR = ['data-action', 'aria-label', 'title', 'data-file-path', 'data-fallback-path', 'data-line-start', 'data-line-end', 'data-line-ranges', 'data-commit-sha', 'data-worktree-path', 'data-url', 'data-port', 'data-protocol', 'data-path', 'data-table-idx', 'data-row-idx', 'data-href', 'columnalign', 'columnspacing']
+const DOMPURIFY_ADD_ATTR = ['data-action', 'aria-label', 'title', 'data-file-path', 'data-fallback-path', 'data-line-start', 'data-line-end', 'data-line-ranges', 'data-commit-sha', 'data-worktree-path', 'data-branch-name', 'data-url', 'data-port', 'data-protocol', 'data-path', 'data-table-idx', 'data-row-idx', 'data-href', 'columnalign', 'columnspacing']
 // Attributes whose values are never URLs. The URI policy would otherwise strip
 // them: SVG `d` is path geometry, the two MathML ones are table layout.
 const DOMPURIFY_ADD_URI_SAFE_ATTR = ['d', 'columnalign', 'columnspacing']
@@ -311,6 +325,7 @@ export function renderMarkdown(
         wrapTables = true,
         skipEnhancements = false,
         skipKatex,
+        webCitationLabel,
         fixImagePaths,
         unresolvedLocalImages = false,
     } = options
@@ -397,6 +412,7 @@ export function renderMarkdown(
     // keeps that attribute out of the sanitizer's allow-list entirely.
     {
         const doc = new DOMParser().parseFromString(html, 'text/html')
+        if (webCitationLabel && html.includes('\uE200cite')) renderWebCitations(doc, webCitationLabel)
         // An image embed aimed at a non-image file (an .html page the AI just
         // rendered, a .pdf…) can never decode: the <img> fires `error` and the
         // fallback paints "failed to load". Downgrade it to a plain link here,
@@ -452,6 +468,12 @@ export function renderMarkdown(
 
         const shas = annotateCommitHashesIn(annotateDoc)
         detectedSHAs = shas
+
+        // Branch names LAST of the reference annotators: a chip already claimed
+        // by the path/commit pass keeps its meaning, and a path chip whose text
+        // is a branch name is only handed over to the branch layer by
+        // verifyFilePaths once the path turns out not to exist.
+        annotateBranchNamesIn(annotateDoc, { projectRoot })
 
         annotateLocalhostUrlsIn(annotateDoc)
 

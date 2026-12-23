@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **64 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **67 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -17,7 +17,7 @@ RAG：同一数据库文件，独立连接池
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | 会话 UUID |
 | project_id | INTEGER | NOT NULL | — | 项目 id（逻辑关联 `projects.id`） |
-| backend | TEXT | NOT NULL | — | AI 后端名称 |
+| backend | TEXT | NOT NULL | — | 智能体运行框架名称 |
 | title | TEXT | NOT NULL | — | 会话显示标题 |
 | agent_id | TEXT | | `''` | 关联的 Agent |
 | agent_source | TEXT | | `'default'` | Agent 来源 |
@@ -27,8 +27,8 @@ RAG：同一数据库文件，独立连接池
 | group_id | TEXT | | `''` | 所属群会话 id（仅 `group_member` 行非空）；索引 `idx_sessions_group(group_id, session_type)` |
 | archived | INTEGER | NOT NULL | `0` | 归档标记（归档会话默认不在列表显示）。**群成员行不用它表示"离开"**——那是 `disabled`。删除也会置 1（见 `deleted_at`） |
 | deleted_at | DATETIME | | NULL | **软删除时间戳**。非空＝用户已删除：列表/搜索都排除、不能恢复，`SessionCleanupWorker` 到期后物理清理。归档行保持 NULL（永久保留）。两者共用 `archived=1` 让所有"可见会话"查询天然排除已删除行 |
-| disabled | INTEGER | NOT NULL | `0` | **群成员行专用**（`session_type='group_member'`）：禁用该成员。只影响调度（不安排该成员发言），成员行、上下文窗口与历史全部保留；启用是一次普通置位，`seen_cursor` 在禁用期间不推进，故启用后下一轮注入禁用期间的全部积压。与 `archived` 正交：旧的"移除成员"（`archived=1`）由一次性迁移 `MigrateGroupMemberDisabled` 转成 `disabled=1`。**注意与 `agents.disabled` 同名不同义**：那个是智能体全局禁用（从所有新建入口消失），这个是单个群里的成员禁用，两者互不影响 |
-| removed | INTEGER | NOT NULL | `0` | **群成员行专用**：成员已被移出群聊（删除）。行**保留**是因为 `chat_history.agent_id` 指向它——删行会让历史发言失去发言人名字与头像；所有花名册/调度查询都必须过滤 `removed=0`，只有发言人归属解析（`ListGroupMembersIncludingRemoved` / `GroupMemberSpeakersForGroups` / `ResolveSessionSpeakers`）包含它。与 `disabled` 正交且单向：重新添加同一智能体会创建新实例 |
+| disabled | INTEGER | NOT NULL | `0` | **群成员行专用**（`session_type='group_member'`）：禁用该成员。只影响调度（不安排该成员发言），成员行、上下文窗口与历史全部保留；启用是一次普通置位，`seen_cursor` 在禁用期间不推进，故启用后下一轮注入禁用期间的全部积压。与 `archived` 正交：旧的"移除成员"（`archived=1`）由一次性迁移 `MigrateGroupMemberDisabled` 转成 `disabled=1`。**注意与 `agents.disabled` 同名不同义**：那个是专家全局禁用（从所有新建入口消失），这个是单个群里的成员禁用，两者互不影响 |
+| removed | INTEGER | NOT NULL | `0` | **群成员行专用**：成员已被移出群聊（删除）。行**保留**是因为 `chat_history.agent_id` 指向它——删行会让历史发言失去发言人名字与头像；所有花名册/调度查询都必须过滤 `removed=0`，只有发言人归属解析（`ListGroupMembersIncludingRemoved` / `GroupMemberSpeakersForGroups` / `ResolveSessionSpeakers`）包含它。与 `disabled` 正交且单向：重新添加同一专家会创建新实例 |
 | last_read_at | DATETIME | | — | 最后阅读时间 |
 | awaiting_user_at | DATETIME | | — | **群会话专用**：最后一轮已结束、发言权已交回用户且用户尚未读。**是标记不是水位线** —— 交回时置位、`UpdateLastRead` 清空；群未读因此是 0/1（"群在等我"），不按成员发言条数累加（见 `unreadCountSubquery`）。非群会话恒为 NULL |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
@@ -36,8 +36,8 @@ RAG：同一数据库文件，独立连接池
 | source_session_id | TEXT | | `NULL` | 派生来源。三种写入方共用：分叉/任务续接写源会话 ID，ACP 载入写标记串 `acp:{acpSessionId}`（非会话 ID，消费时须跳过该前缀）。部分索引 `idx_sessions_source_session ... WHERE source_session_id IS NOT NULL` |
 | auto_approve | INTEGER | NOT NULL | `0` | 自动批准模式 |
 | context_state | TEXT | | `''` | 会话级上下文状态 JSON（模式、思考档位等）。drain/续接路径靠它避免回落到默认值 |
-| agent_name | TEXT | NOT NULL | `''` | **群成员行的显示名（权威快照）**：首个实例=智能体本名，重复实例=名池名（池尽回退 `本名 序号`）。非成员行留空；成员行的 `title` 留空 |
-| agent_avatar | TEXT | NOT NULL | `''` | **群成员行自身的头像 SVG 快照**（前端 DiceBear 按成员名从角色子集固定风格生成，带柔和底色）。仅同一智能体的第 2+ 个实例写入（用于区分副本）；第 1 个/唯一实例留空，回退智能体头像 |
+| agent_name | TEXT | NOT NULL | `''` | **群成员行的显示名（权威快照）**：首个实例=专家本名，重复实例=名池名（池尽回退 `本名 序号`）。非成员行留空；成员行的 `title` 留空 |
+| agent_avatar | TEXT | NOT NULL | `''` | **群成员行自身的头像 SVG 快照**（前端 DiceBear 按成员名从角色子集固定风格生成，带柔和底色）。仅同一专家的第 2+ 个实例写入（用于区分副本）；第 1 个/唯一实例留空，回退专家头像 |
 | compacted | INTEGER | NOT NULL | `0` | 上下文刚被压缩：下一轮需重注入系统提示（`MarkSessionCompacted`） |
 | title_source | TEXT | NOT NULL | `''` | 标题来源等级：`''`/`placeholder`(0) < `auto`(1) < `custom`(2)。自动改名按此等级决定能否覆盖（`titleSourceRank`） |
 | pinned | INTEGER | NOT NULL | `0` | 置顶标记（排序第一优先） |
@@ -60,7 +60,7 @@ UNIQUE：`(backend, id)`
 | preview | TEXT | NOT NULL | `''` | 助手回复的一行预览（会话索引用，写入时从结论抽取并截断；用户/系统消息为空） |
 | files | TEXT | | — | 附件 JSON |
 | session_id | TEXT | | — | 逻辑关联 `chat_sessions.id`（**无 DB 外键**，见下） |
-| backend | TEXT | NOT NULL | `'claude'` | AI 后端名称 |
+| backend | TEXT | NOT NULL | `'claude'` | 智能体运行框架名称 |
 | agent_id | TEXT | | `''` | **群聊发言人成员行 id**（非 agent id；普通会话留空）。前端据此解析发言人头像/名字并判定主持人发言 |
 | injected | INTEGER | NOT NULL | `0` | 1=该用户消息被**并入正在生成的回复**（运行中插话，合并式后端）而非另起一回合；前端据此在气泡上显示「回复已并入上一轮」 |
 | streaming | INTEGER | NOT NULL | `0` | 1=正在流式输出 |
@@ -111,7 +111,7 @@ UNIQUE：`(backend, id)`
 | outcome | TEXT | | `''` | 结果 |
 | agent_phase | TEXT | | `''` | 代理阶段 |
 | project_id | INTEGER | | `0` | 冗余：项目 id（会话删除后统计仍可用） |
-| backend | TEXT | | `''` | 冗余：AI 后端名称 |
+| backend | TEXT | | `''` | 冗余：智能体运行框架名称 |
 | agent_id | TEXT | | `''` | 冗余：代理 ID（agent 维度兜底） |
 | clawbench_session_id | TEXT | | `''` | 冗余：ClawBench 会话 ID |
 | cost_session_total | REAL | | `0` | **原始累计值**：agent 自报的会话累计成本（ACP `usage_update.cost` 语义就是运行总计）。留它是为了下一轮（即使跨重启）能对它做差 |
@@ -237,45 +237,156 @@ UNIQUE：`(message_id)`
 
 索引：`idx_executions_session(session_id)`、`idx_executions_task(task_id, created_at DESC)`
 
-### agents（AI 代理）
+### workflows（工作流定义）
+
+图（节点 + 连线 + 画布坐标）存成一列 JSON：保存是单行更新，运行时快照是拷贝，给节点加字段不需要迁移。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | `wf_` 前缀 |
+| project_id | INTEGER | NOT NULL | `0` | 所属项目（逻辑关联 `projects.id`，无 DB 外键） |
+| name | TEXT | NOT NULL | — | 流程名 |
+| description | TEXT | NOT NULL | `''` | 描述 |
+| graph_json | TEXT | NOT NULL | — | `{version, nodes, edges}`；节点/边字段见 `internal/plugin/workflow/types.go` |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | |
+
+索引：`idx_workflows_project(project_id, updated_at DESC)`
+
+### workflow_runs（工作流运行）
+
+一次运行一行。`snapshot_json` 在启动时冻结整张图（之后改流程不影响这次运行）；进度列是冗余，供会话列表直接展示、不必数节点。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | `wfr_` 前缀 |
+| workflow_id | TEXT | NOT NULL | — | 所属流程（逻辑关联 `workflows.id`） |
+| workflow_name | TEXT | NOT NULL | `''` | 流程名快照 |
+| project_id | INTEGER | NOT NULL | `0` | 所属项目 |
+| snapshot_json | TEXT | NOT NULL | — | 启动时冻结的图 |
+| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、返工计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数 |
+| input | TEXT | NOT NULL | `''` | 手动运行或定时任务传入的输入 |
+| status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / cancelled / interrupted |
+| wait_reason | TEXT | NOT NULL | `''` | 等待原因（展示用） |
+| trigger | TEXT | NOT NULL | `'manual'` | manual / cron / event |
+| trigger_ref | TEXT | NOT NULL | `''` | 触发来源：定时任务 id 等 |
+| session_id | TEXT | NOT NULL | `''` | 运行会话（`chat_sessions.id`，会话列表里那一行） |
+| total_nodes | INTEGER | NOT NULL | `0` | 进度分母（快照节点数） |
+| done_nodes | INTEGER | NOT NULL | `0` | 进度分子（成功 + 跳过 + 失败，只增不减） |
+| skipped_nodes | INTEGER | NOT NULL | `0` | 其中跳过的节点数 |
+| current_node | TEXT | NOT NULL | `''` | 当前执行/等待的节点名 |
+| round | INTEGER | NOT NULL | `0` | 循环轮次 |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
+| started_at | DATETIME | | CURRENT_TIMESTAMP | |
+| finished_at | TEXT | NOT NULL | `''` | 终态时间 |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | |
+
+索引：`idx_wf_runs_workflow(workflow_id, started_at DESC)`、`idx_wf_runs_session(session_id)`、`idx_wf_runs_trigger(trigger_ref, status)`
+
+### workflow_run_nodes（节点执行记录）
+
+一次节点执行一行。`exec_seq` 是写回围栏：超时 / 重试 / 重启续跑替换掉的旧执行，结果晚到时条件 UPDATE 会拦住，不覆盖新结果。打回时旧记录标 `stale` 而不是删除。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | `wfn_` 前缀 |
+| run_id | TEXT | NOT NULL | — | 所属运行（逻辑关联 `workflow_runs.id`） |
+| node_id | TEXT | NOT NULL | — | 图里的节点 id |
+| node_name | TEXT | NOT NULL | `''` | 节点名快照（打回后改名也能对上） |
+| node_type | TEXT | NOT NULL | `'agent'` | agent / script |
+| agent_id | TEXT | NOT NULL | `''` | 执行它的智能体 |
+| model | TEXT | NOT NULL | `''` | 模型覆盖 |
+| iteration | INTEGER | NOT NULL | `0` | 第几轮（回边激活 +1） |
+| attempt | INTEGER | NOT NULL | `0` | 第几次尝试（重试） |
+| exec_seq | INTEGER | NOT NULL | `0` | 同一节点同一轮内的执行序号（写回围栏） |
+| status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / skipped / stale / interrupted |
+| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行，不存消息） |
+| message_id | INTEGER | NOT NULL | `0` | 这次执行在运行会话里写下的助手消息 id |
+| input_prompt | TEXT | NOT NULL | `''` | 替换变量后的提示词 |
+| output | TEXT | NOT NULL | `''` | 节点产出（正文） |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
+| started_at | DATETIME | NOT NULL | `''` | |
+| finished_at | DATETIME | NOT NULL | `''` | |
+
+索引：`idx_wf_run_nodes_run(run_id, node_id, iteration)`、`idx_wf_run_nodes_session(session_id)`
+
+### agents（专家）
+
+一个专家只保留**人设与偏好**：它跑在哪个智能体运行框架（`harness_id`）由一列表达，模型列表 / ACP 命令 / 能力位都在那一行（见 `harnesses`）。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | Agent 标识符 |
 | name | TEXT | NOT NULL | — | 显示名称 |
 | specialty | TEXT | NOT NULL | `''` | 专长描述 |
-| backend | TEXT | NOT NULL | — | AI 后端 |
+| harness_id | TEXT | NOT NULL | `''` | 该专家跑的智能体运行框架（`harnesses.id`）。模型、ACP 命令、能力位都由这一行派生 |
 | thinking_effort | TEXT | NOT NULL | `''` | 默认思考力度 |
-| thinking_effort_levels | TEXT | NOT NULL | `'[]'` | 可选力度等级 JSON |
 | preferred_mode | TEXT | NOT NULL | `''` | 首选模式 |
 | preferred_model | TEXT | NOT NULL | `''` | 首选模型 |
 | preferred_thinking_effort | TEXT | NOT NULL | `''` | 首选思考力度 |
+| preferred_config_options | TEXT | NOT NULL | `'{}'` | 每模型对「高级」选项的默认取值 JSON（issue #746） |
 | custom_system_prompt | TEXT | NOT NULL | `''` | 用户自定义提示词 |
 | avatar | TEXT | NOT NULL | `''` | 用户头像：DiceBear SVG 原文或上传图片的 `data:image/...` URI（空＝用内置图标）；写入前经 `internal/avatar.Validate` 校验 |
 | avatar_style | TEXT | NOT NULL | `''` | 生成头像所用的 DiceBear 风格 id（上传图片/旧头像为空）；供选择器重新打开同一格 |
 | avatar_seed | TEXT | NOT NULL | `''` | 生成头像所用的种子（上传图片/旧头像为空） |
-| models | TEXT | NOT NULL | `'[]'` | 可用模型列表 JSON |
-| models_auto_detected | INTEGER | NOT NULL | `0` | 自动检测模型标记 |
 | sort_order | INTEGER | NOT NULL | `0` | 排序顺序 |
-| acp_command | TEXT | NOT NULL | `''` | ACP 命令 |
-| acp_available_modes | TEXT | NOT NULL | `'[]'` | ACP 可用模式 JSON |
-| acp_available_commands | TEXT | NOT NULL | `'[]'` | ACP 可用命令 JSON |
-| acp_available_models | TEXT | NOT NULL | `'[]'` | ACP 上报的模型列表 JSON（重启后仍可见） |
-| acp_config_options | TEXT | NOT NULL | `''` | ACP 配置选项 |
-| acp_mcp_http | INTEGER | NOT NULL | `0` | 该 agent 是否支持 ACP MCP over HTTP |
-| acp_mcp_sse | INTEGER | NOT NULL | `0` | 该 agent 是否支持 ACP MCP over SSE |
 | auto_approve | INTEGER | NOT NULL | `0` | 自动批准 |
 | disabled | INTEGER | NOT NULL | `0` | 已禁用：从所有**新建**入口（新建会话/任务/群成员）隐藏，服务端兜底拒绝；已有会话/任务不受影响 |
 | project_id | INTEGER | | `NULL` | 项目作用域：`NULL`=全局可见；值=仅在该 `projects.id` 项目可见（设置列表 + 所有新建入口）。只拦新建，不追溯已有会话/任务 |
-| mcp_servers | TEXT | NOT NULL | `'{"mode":"all","names":[]}'` | 每 agent 的 MCP 勾选清单（`model.MCPServerPolicy`，`{picked, unpicked}`）。**只存清单不存定义**——定义在 `config.yaml` 的 `mcp.servers`，密钥只存一处。两边都没写的服务按默认表勾上；老数据的 `mode`/`names`/`builtinDisabled` 读取时换算，保存时写新格式 |
+| provider_id | INTEGER | | `NULL` | 绑定的模型提供商（`providers.id`）。凭据留在专家这一侧 |
+| mcp_servers | TEXT | NOT NULL | `'{}'` | 每 agent 的 MCP 勾选清单（`model.MCPServerPolicy`，`{picked, unpicked}`）。**只存清单不存定义**——定义在 `config.yaml` 的 `mcp.servers`，密钥只存一处。两边都没写的服务按默认表勾上（旧的 `mode`/`names`/`builtinDisabled` 形状已删除，不再读取） |
+| tool_policy | TEXT | NOT NULL | `'{"allow":[]}'` | 内置专家的工具授权（`model.ToolPolicy`）；空＝不给工具 |
+| tool_policy_custom | INTEGER | NOT NULL | `0` | 1 = 用户改过三项工具授权，应用同步不得覆盖 |
 | skill_allow | TEXT | NOT NULL | `'[]'` | 每 agent 显式勾上的技能名（canonical）；与 `skill_unpicked` 一起决定注入 |
 | skill_unpicked | TEXT | NOT NULL | `'[]'` | 每 agent 显式取消的技能名；两边都没写的按来源默认表 |
+| kb_collections | TEXT | NOT NULL | `'{"picked":[],"unpicked":[]}'` | 每 agent 的知识库勾选清单（`model.KBCollectionPolicy`，条目是知识库编号）。两边都没写按默认表**勾上**（所以新建的库自动对所有专家生效）。**它同时是权限**：经 MCP 工具访问知识库时按这份清单拦（见 `docs/spec/features/knowledge-base.md` 的「按专家绑定」）；浏览器请求不带身份，不受限制 |
+| skip_project_context | INTEGER | NOT NULL | `0` | 1 = 不注入 AGENTS.md / CLAUDE.md（仅内置专家） |
+| source_app | TEXT | NOT NULL | `''` | 由哪个已安装应用物化而来；空＝普通专家 |
+| source_key | TEXT | NOT NULL | `''` | 应用清单里的专家 id |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
-| acp_load_session | BOOLEAN | NOT NULL | `false` | 支持加载会话 |
-| acp_list_sessions | BOOLEAN | NOT NULL | `false` | 支持列出会话 |
 
-索引：`idx_agents_backend(backend)`、`idx_agents_sort(sort_order)`
+索引：`idx_agents_harness(harness_id)`、`idx_agents_sort(sort_order)`、`idx_agents_source(source_app, source_key)`（部分唯一）
+
+### harnesses（智能体运行框架）
+
+一个 **智能体运行框架** 是这台机器上可运行的一套 AI：厂商、ACP 启动命令、上次扫描是否找到它的 CLI，以及 ACP 握手答出来的能力快照。
+
+两种来源：扫描按 PATH 探测，**一个厂商一行**（id 就是厂商 id）；手动添加的是自己写启动命令的那种（id 为 `custom-acp-<8hex>`，`vendor = custom-acp`）。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 智能体运行框架标识（扫出来的＝厂商 id，手动添加的＝`custom-acp-<8hex>`） |
+| vendor | TEXT | NOT NULL | — | 厂商（`BackendSpec.Backend`，如 `claude`、`custom-acp`） |
+| name | TEXT | NOT NULL | — | 显示名 |
+| acp_command | TEXT | NOT NULL | `''` | ACP 启动命令（能力来自厂商 spec，自建智能体运行框架由用户填） |
+| detected | INTEGER | NOT NULL | `0` | 上次扫描是否在这台机器上找到该厂商的 CLI |
+| models | TEXT | NOT NULL | `'[]'` | 模型列表 JSON（自动发现或 ACP 上报） |
+| models_auto_detected | INTEGER | NOT NULL | `0` | 1 = 模型列表由自动发现管理 |
+| thinking_effort_levels | TEXT | NOT NULL | `'[]'` | 可选思考力度等级 JSON |
+| acp_available_modes | TEXT | NOT NULL | `'[]'` | ACP 可用模式 JSON |
+| acp_thinking_efforts_by_model | TEXT | NOT NULL | `'{}'` | 每模型思考力度等级 JSON（issue #637） |
+| acp_available_commands | TEXT | NOT NULL | `'[]'` | ACP 可用命令 JSON |
+| acp_available_models | TEXT | NOT NULL | `'[]'` | ACP 上报的模型列表 JSON（重启后仍可见） |
+| acp_initialized | INTEGER | NOT NULL | `0` | 1 = 已答过一次能力探针（`session/new` 成功），无论是否返回模型 |
+| acp_config_options | TEXT | NOT NULL | `''` | ACP 配置选项 |
+| acp_extra_config_options | TEXT | NOT NULL | `'{}'` | 每模型通用选项清单 JSON（issue #746） |
+| acp_mcp_http | INTEGER | NOT NULL | `0` | 支持 ACP MCP over HTTP |
+| acp_mcp_sse | INTEGER | NOT NULL | `0` | 支持 ACP MCP over SSE |
+| acp_load_session | INTEGER | NOT NULL | `0` | 支持加载会话 |
+| acp_list_sessions | INTEGER | NOT NULL | `0` | 支持列出会话 |
+| acp_delete_session_probed | INTEGER | NOT NULL | `0` | `session/delete` 探针拿到过回答（issue #707） |
+| acp_delete_session_confirmed | INTEGER | NOT NULL | `0` | `session/delete` 确实可用（即使未声明） |
+| acp_fork_session_probed | INTEGER | NOT NULL | `0` | `session/fork` 探针拿到过回答 |
+| acp_fork_session_confirmed | INTEGER | NOT NULL | `0` | `session/fork` 确实可用（即使未声明） |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
+
+索引：`idx_harnesses_vendor(vendor)`
+
+`name` 在应用层保证唯一（设置列表与专家的「跑在哪个智能体运行框架」都只显示名字，重名就分不清）。改 `acp_command` 时该行的能力快照（`models`、`acp_*`、`acp_initialized`）会被清空：旧程序答出来的东西描述的是已经不在的命令。列表按 `id` 排序（没有 `sort_order` 列——框架列表不支持拖拽排序；曾在的 `sort_order` 列由 `dropRetiredColumns` 在老库上删除）。
+
+**新建的框架自带一个默认专家**：扫描插入框架行（`syncOrInsertHarness`）或手动添加（`POST /api/harnesses`）时调用 `model.CreateDefaultAgentForHarness` 建一个 agent（名字取框架名，与现有专家重名或被用户昵称占用时加 ` 2`、` 3`… 后缀，`sort_order` 排在专家列表末尾）。内置厂商（`BackendSpec.Builtin`）不另建——它自己的 `builtin` 专家由 `ensureBuiltinAgents` 确保。只有「新建框架」这一刻才建：已存在的框架如果用户删掉了默认专家，不会被补回。
 
 ### projects（项目注册表）
 
@@ -479,13 +590,8 @@ UNIQUE：`(session_id, tag_id)`
 | token | TEXT | PRIMARY KEY | — | 会议 token（房间在内存里，故无外键） |
 | project_id | INTEGER | NOT NULL | 0 | 发布端项目 |
 | title | TEXT | NOT NULL | `''` | 会议标题 |
-| status | TEXT | NOT NULL | `idle` | `idle` / `generating` / `ready` / `failed` |
-| minutes | TEXT | NOT NULL | `''` | 生成的 Markdown 纪要 |
-| error | TEXT | NOT NULL | `''` | 失败原因（仅 `failed`） |
-| file_path | TEXT | NOT NULL | `''` | 纪要 Markdown 在项目内的落盘路径 |
+| minutes | TEXT | NOT NULL | `''` | 生成的 Markdown 纪要（**内容**；任务状态在 `live_notes_artifacts`） |
 | revised | TEXT | NOT NULL | `''` | 校对版转写（结合项目上下文修正听写错误与专有名词） |
-| revise_status | TEXT | NOT NULL | `idle` | 校对阶段状态 |
-| revise_error | TEXT | NOT NULL | `''` | 校对失败原因 |
 | started_at | INTEGER | NOT NULL | 0 | 会议开始（Unix 毫秒，**服务端时钟**） |
 | ended_at | INTEGER | NOT NULL | 0 | 会议结束；0 表示还在进行 |
 | dir_name | TEXT | NOT NULL | `''` | 会议目录**名**（不是路径）；空表示还没有产物 |
@@ -785,23 +891,31 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 
 索引：`idx_pending_created(created_at)`、`idx_pending_event_id UNIQUE(event_id)`、`idx_pending_expires(expires_at)`
 
-### card_decisions（卡片动作）
+### card_settlements（卡片结算）
 
-用户对一张聊天卡片做过什么。同一张卡只保留最新一条；`notified_at` 为空表示还没随下一轮请求告诉模型。
+用户对一张卡片的交互结果，两类共表（按 `kind` 区分）：
+
+- `kind='answer'`：可作答卡片（提问 `ask` / 需确认 `confirm`）的结构化答案，**先写者胜**（`INSERT OR IGNORE`）；`state` 记 `settled` / `expired` / `cancelled`，`answers` 是答案批次 JSON。
+- `kind='action'`：内容卡片的动作（`verb` = `dismiss` / `complete` / `reopen`），同一张卡只保留最新一条；`data` 是动作附加数据。
+
+`notified_at` 为空表示还没随下一轮请求告诉模型。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
 | session_id | TEXT | NOT NULL | — | 所属会话 |
 | card_id | TEXT | NOT NULL | — | 卡片块 id |
-| action | TEXT | NOT NULL | — | 卡片类型（如 `scheduled-task`） |
+| tag | TEXT | NOT NULL | `''` | 卡片类型（如 `ask`、`confirm`、`scheduled-task`） |
+| kind | TEXT | NOT NULL | — | `answer` / `action` |
+| state | TEXT | NOT NULL | `'settled'` | `settled` / `expired` / `cancelled` |
+| verb | TEXT | NOT NULL | `''` | action 行动词（`dismiss` / `complete` / `reopen`）；answer 行为 `answer` |
+| answers | TEXT | NOT NULL | `''` | 答案批次 JSON（`[{id, selected, custom}]`） |
 | title | TEXT | NOT NULL | `''` | 卡片标题，回执里用 |
-| phase | TEXT | NOT NULL | — | 当前阶段（目前只有 `dismissed`） |
 | data | TEXT | NOT NULL | `''` | 动作附加数据 JSON |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | notified_at | DATETIME | | — | 已随请求投递的时间；空=待投递 |
 
-索引：`idx_card_decision_card UNIQUE(session_id, card_id)`、`idx_card_decision_pending(session_id, notified_at)`
+索引：`idx_card_settlement_card UNIQUE(session_id, card_id)`、`idx_card_settlement_pending(session_id, notified_at)`
 
 ### dingtalk_subscribers（钉钉订阅者）
 
@@ -896,14 +1010,19 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
-| local_port | INTEGER | PRIMARY KEY | — | 本地端口 |
-| port | INTEGER | NOT NULL | — | 远程端口 |
-| host | TEXT | NOT NULL | `''` | 远程主机 |
-| name | TEXT | NOT NULL | `''` | 端口名称 |
-| protocol | TEXT | NOT NULL | `'http'` | 协议 |
-| direction | TEXT | NOT NULL | `'forward'` | forward（`ssh -L`）/ reverse（`ssh -R`）。老行一律 forward |
+| local_port | INTEGER | PRIMARY KEY | — | 本地/监听端口（全实例唯一键） |
+| port | INTEGER | NOT NULL | — | 目标端口；`serial` 目标没有 TCP 端口，固定 0 |
+| host | TEXT | NOT NULL | `''` | 目标主机（空 = 127.0.0.1）；serial 目标为空串 |
+| name | TEXT | NOT NULL | `''` | 映射显示名 |
+| protocol | TEXT | NOT NULL | `'http'` | `http` / `https` / `ssh` / `serial` |
+| direction | TEXT | NOT NULL | `'forward'` | `forward`（服务端拨号，ssh -L）/ `reverse`（服务端监听、对端拨号，ssh -R） |
+| target_kind | TEXT | NOT NULL | `'local'` | 反向映射对端：`local`（本机客户端）/ `bridge`（某台桥接器，服务端监听并经设备通道直推） |
+| device_id | TEXT | NOT NULL | `''` | `target_kind=bridge` 时的桥接器稳定设备 id（逻辑关联 `connection_devices.id`） |
+| serial_spec | TEXT | NOT NULL | `''` | `protocol=serial` 时的串口规格 JSON（`port` / `usb{vid,pid,serial}` / `baud` / `dataBits` / `parity` / `stopBits` / `flow` / `keepSecs`） |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | enabled | INTEGER | NOT NULL | `1` | 是否启用 |
+
+> 映射作用域固定全局（无 `project_id`）。老库迁移：`device_services` 行一次性转成 `target_kind=bridge` 的反向映射，`host`/`port` 合并进原表。
 
 ### terminal_quick_commands（终端快捷命令）
 
@@ -961,7 +1080,7 @@ UNIQUE：`(type, key_id)`
 
 ### providers（模型提供商）
 
-用户配置的端点 + 凭据，智能体通过 `agents.provider_id` 引用。定义集中在一行（与 `mcp.servers` 同一取舍：轮换密钥只改一处），智能体只存引用。`api_key` 只写不读回（接口只返回 `hasKey`）。
+用户配置的端点 + 凭据，专家通过 `agents.provider_id` 引用。定义集中在一行（与 `mcp.servers` 同一取舍：轮换密钥只改一处），专家只存引用。`api_key` 只写不读回（接口只返回 `hasKey`）。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
@@ -1107,7 +1226,7 @@ UNIQUE：`(type, key_id)`
 
 ### secrets（凭证库）
 
-用户存的 API key、数据库密码这类凭证。`value` 只存密文（AES-256-GCM，主密钥是数据目录下的 `secret.key`，权限 0600）——接口与界面都只回元数据、从不回显值；执行层注入时才解密。密文由 `internal/secretstore` 加解密，不是数据库层的加密。详见[凭证管理](features/credential-vault.md)。
+用户存的 API key、数据库密码这类凭证。`value` 只存密文（AES-256-GCM，主密钥是数据目录下的 `secret.key`，权限 0600，数据目录启动时收紧为 0700）——接口与界面都只回元数据、从不回显值；执行层注入时才解密。密文由 `internal/secretstore` 加解密，不是数据库层的加密。详见[凭证管理](features/credential-vault.md)。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
@@ -1121,14 +1240,60 @@ UNIQUE：`(type, key_id)`
 
 按名字记账，保证数据转换类迁移只跑一次。**名字一旦发布不得再改**——改了等于让所有已升级的库重跑一次全表扫描。
 
+每条具名迁移的名字、函数与先后顺序唯一登记在 `internal/db/data_migrations.go` 的 `dataMigrations`；启动时的全部向后兼容转换（旧目录布局搬移、主密钥文件格式、config.yaml 清洗、数据库迁移）由 `internal/bootmigrate` 这一个入口按固定顺序触发。
+
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | name | TEXT | PRIMARY KEY | — | 迁移名（含日期，便于阅读） |
 | applied_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 应用时间 |
 
+### ssh_connections（已保存的 SSH 连接）
+
+Web 终端 SSH 标签的连接记录。**安装实例全局**（没有 `project_id`）：一处保存，切项目也都在，与设备/网络记录同一口径。凭据本体**不在这张表**——`secret_ref` 指向 `secrets` 表里的一条（AES-256-GCM 密文，名 `SSH_CONN_<ID>`），接口只写不回显；删连接时一并删凭据。`host_key` 是首次连上记下的主机指纹（TOFU，`ssh.SHA256` 形式），之后不一致就拒绝并要用户确认；空串 = 从未连过。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 随机 16 字节 hex |
+| name | TEXT | NOT NULL | — | 显示名，不要求唯一 |
+| host | TEXT | NOT NULL | — | 目标主机名或 IP |
+| port | INTEGER | NOT NULL | `22` | 目标端口 |
+| username | TEXT | NOT NULL | — | 登录用户名 |
+| auth | TEXT | NOT NULL | `'password'` | `password` / `key`（决定凭据怎么解释） |
+| secret_ref | TEXT | NOT NULL | `''` | `secrets.name`，空 = 没存凭据 |
+| identity_file | TEXT | NOT NULL | `''` | 服务端上的私钥文件路径（导入 `~/.ssh/config` 时带进来） |
+| host_key | TEXT | NOT NULL | `''` | TOFU 指纹（`SHA256:…`），空 = 从未连过 |
+| via | TEXT | NOT NULL | `''` | 旧版经设备出口（已废弃，保留空列） |
+| via_mapping_local_port | INTEGER | NOT NULL | `0` | 经哪条映射出口：0 = 直连；非 0 = 连 `127.0.0.1:<该端口>` 的桥接器映射 |
+| last_connected_at | DATETIME | | — | 最近一次连上的时间 |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
+
+索引 `idx_ssh_connections_name (name)`。详见[终端](features/terminal.md)与 `docs/plans/2026-12-21-ssh-terminal-anywhere-design.md`。
+
+### connection_devices（桥接器设备）
+
+稳定桥接器身份（服务器本机 / 桌面 / 手机客户端自动登记为 `kind=native`，独立部署的桥接器经配对码登记为 `kind=connector`）。`id` 由服务端随机生成，**不是** WebSocket `client_id`；`local_id` 是原生客户端自带的稳定本机 ID，唯一部分索引 `idx_connection_devices_local`（`WHERE local_id != ''`），独立桥接器为空串、身份靠 `credential_hash`。`credential_hash` 只存一次性颁发凭据的 SHA-256，明文只在颁发时返回一次。在线状态由进程内 `deviceaccess.Broker` 的活动命令通道决定，`last_seen_at` 只记录最近联系。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | 稳定设备 id |
+| name | TEXT | NOT NULL | — | 显示名 |
+| kind | TEXT | NOT NULL，CHECK (kind IN ('native','connector')) | — | `native` 自动登记、不可撤销；`connector` 独立桥接器、可撤销 |
+| platform | TEXT | NOT NULL | `''` | 平台标识（如 `linux-amd64`） |
+| capabilities | TEXT | NOT NULL | `'[]'` | 能力位 JSON 数组（闭合集合 `tcp_probe` / `lan_scan` / `tcp_stream` / `serial`） |
+| credential_hash | TEXT | NOT NULL | `''` | 凭据 SHA-256（不返回给界面/日志；native 行为空串） |
+| local_id | TEXT | NOT NULL | `''` | 原生客户端稳定本机 ID（唯一部分索引忽略空串） |
+| generation | INTEGER | NOT NULL | `1` | 撤销时加一，旧代次立即失效 |
+| revoked | INTEGER | NOT NULL | `0` | 1 = 已撤销 |
+| last_seen_at | DATETIME | | NULL | 最近联系时间 |
+| created_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 最后修改时间 |
+
+> 已随「端口映射收编」移除的表：`device_networks`、`device_services`、`device_connection_events`。老库启动时由 `schema_init.migrateConnectionManagerSchema` 把 `device_services` 行转换成 `forwarded_ports` 的桥接器反向映射、把 `ssh_connections.via_service_id` 迁成 `via_mapping_local_port`、重建 `connection_devices` 去掉 `network_id`，再 `DROP TABLE` 这三张表。
+
 ## 外键级联汇总
 
-**数据库外键只有四条**（`PRAGMA foreign_keys=ON` 生效）：
+**数据库外键只有三条**（`PRAGMA foreign_keys=ON` 生效）：
 
 | 子表列 | 父表 | ON DELETE | 类型 |
 |---|---|---|---|
@@ -1153,6 +1318,8 @@ UNIQUE：`(type, key_id)`
 | chat_sessions.group_id（成员行） | chat_sessions.id（群行） | 删除群时应用层级联硬删成员行 |
 | group_pending_bcc.group_id | chat_sessions.id | 逻辑关联（无外键） |
 | session_tag_links.session_id | chat_sessions.id | 逻辑关联（无外键；只有 tag_id 有 FK） |
+| forwarded_ports.device_id | connection_devices.id | 逻辑关联（`target_kind=bridge` 的映射指向桥接器） |
+| ssh_connections.via_mapping_local_port | forwarded_ports.local_port | 逻辑关联（0 = 直连） |
 | 各项目作用域表.project_id | projects.id | 逻辑关联（无外键；`project_id=0` 哨兵需可表示，故不声明 FK） |
 
 > **关于 `agent_api_keys`**：该表曾在旧版本存在（加密存储 agent 的 API Key），随 BYOK 改为运行时路由后被移除。`AgentDDL` 里的 `CREATE TABLE` 已删除，但**没有对应的 DROP 迁移**——老库里仍会残留这张表（列与数据都在），只是代码既不读也不写。全新安装不会有它。见到它属于历史遗留，可直接 `DROP TABLE agent_api_keys`。
@@ -1177,7 +1344,7 @@ UNIQUE：`(type, key_id)`
 | embedding_dim | INTEGER | NOT NULL | `0` | 嵌入维度 |
 | needs_resegment | INTEGER | NOT NULL | `0` | 待重新分词（分词器升级后置位） |
 | project_id | INTEGER | NOT NULL | `0` | 项目 id（0＝无法归属） |
-| backend | TEXT | NOT NULL | — | AI 后端 |
+| backend | TEXT | NOT NULL | — | Harness |
 | role | TEXT | NOT NULL | — | 消息角色 |
 | agent_id | TEXT | NOT NULL | `''` | 群聊发言人成员行 id |
 | created_at | DATETIME | NOT NULL | — | 创建时间 |
@@ -1223,7 +1390,6 @@ CREATE VIRTUAL TABLE rag_vec USING vec0(
 | description | TEXT | NOT NULL | `''` | 说明 |
 | scope | TEXT | NOT NULL, CHECK(scope IN ('global','project')) | — | 归属级别 |
 | project_id | INTEGER | NOT NULL | `0` | 项目级归属；全局库为 0 |
-| auto_inject | INTEGER | NOT NULL | `1` | 是否参与聊天自动检索 |
 | created_at | DATETIME | NOT NULL | — | |
 | updated_at | DATETIME | NOT NULL | — | |
 
@@ -1733,6 +1899,9 @@ erDiagram
         TEXT name
         TEXT protocol
         TEXT direction
+        TEXT target_kind
+        TEXT device_id
+        TEXT serial_spec
         DATETIME created_at
         INTEGER enabled
     }

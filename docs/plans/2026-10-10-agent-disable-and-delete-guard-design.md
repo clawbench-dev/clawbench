@@ -1,10 +1,10 @@
-# 智能体：会话/任务计数、删除守卫、禁用
+# 专家：会话/任务计数、删除守卫、禁用
 
 日期：2026-10-10
 
 ## 背景与目标
 
-当前删除智能体只删 `agents` 表那一行（`internal/service/agent_store.go:245-253`），
+当前删除专家只删 `agents` 表那一行（`internal/service/agent_store.go:245-253`），
 对 `chat_sessions` / `scheduled_tasks` 完全不做处理——因为两者都只按 `agent_id`
 字符串约定关联，**没有任何外键**（`internal/service/database.go:428` 的
 `chat_sessions.agent_id` 是普通 `TEXT DEFAULT ''`）。结果是会话与任务被留下，
@@ -12,11 +12,11 @@
 
 本次要做三件事：
 
-1. **信息组展示计数**：智能体配置面板「信息」区新增「会话数（含归档）」与
-   「使用该智能体的任务数」两项。
-2. **删除守卫**：删除智能体前必须确保其所有会话、任务（以及群成员关系）都已
+1. **信息组展示计数**：专家配置面板「信息」区新增「会话数（含归档）」与
+   「使用该专家的任务数」两项。
+2. **删除守卫**：删除专家前必须确保其所有会话、任务（以及群成员关系）都已
    不存在；否则拒绝删除。
-3. **禁用开关**：删除按钮旁新增「禁用 / 启用」开关按钮；被禁用的智能体不再出现
+3. **禁用开关**：删除按钮旁新增「禁用 / 启用」开关按钮；被禁用的专家不再出现
    在**任何新建入口**（新建会话、新建任务、群聊加成员）。
 
 ## 已确认的产品决策
@@ -24,8 +24,8 @@
 | # | 决策 | 取值 |
 |---|------|------|
 | D1 | 删除语义 | **阻止删除**：只要还有会话/任务/群成员关系就拒绝并提示，用户先自行清理 |
-| D2 | 隐藏范围 | **所有新建入口**：新建会话、新建任务、群聊添加成员都看不到被禁用的智能体 |
-| D3 | 默认智能体 | **不可禁用**（与不可删除一致） |
+| D2 | 隐藏范围 | **所有新建入口**：新建会话、新建任务、群聊添加成员都看不到被禁用的专家 |
+| D3 | 默认专家 | **不可禁用**（与不可删除一致） |
 | D4 | 禁用按钮形态 | **开关式**：未禁用显示「禁用」，禁用后同位置显示「启用」，可反复切换 |
 | D5 | 删除被阻止时的交互 | **可点但拦截**：按钮可点，弹出提示「请先删除所有会话和任务」，不执行删除 |
 | D6 | 计数范围 | 会话 = 该 agent **参与**的会话：1:1 聊天（`session_type='chat'`，含归档）+ 它作为**活跃成员**参与的群聊（`session_type='group_member'` 且 `archived=0`）。任务执行自动产生的 `scheduled` 会话**不计入**（任务单独计数，避免「删任务只归档其会话 → 计数永不清零」的死锁） |
@@ -143,7 +143,7 @@ if sessions > 0 || tasks > 0 || memberships > 0 {
 }
 ```
 
-顺序：默认智能体检查 → 存在性检查 → **新增用量检查** → 关闭 ACP 连接 →
+顺序：默认专家检查 → 存在性检查 → **新增用量检查** → 关闭 ACP 连接 →
 删除。守卫必须在关闭 ACP 连接之前，否则被拒绝的删除会误杀连接。
 
 ### PATCH /api/agents — 禁用开关
@@ -167,7 +167,7 @@ if v, exists := patch["disabled"]; exists {
 
 ### 服务端兜底（D8，必做）
 
-前端过滤是主防线，但服务端也应对「向禁用智能体新建会话 / 新建任务」做兜底：
+前端过滤是主防线，但服务端也应对「向禁用专家新建会话 / 新建任务」做兜底：
 `handler/chat_session.go` 的 POST 与 `handler/scheduler.go` 的 POST 在建会话/任务
 时，若目标 agent 处于 disabled，返回 400 + `msgKey=AgentDisabled`。这样即使老
 客户端或竞态也拦得住。
@@ -207,7 +207,7 @@ if v, exists := patch["disabled"]; exists {
 
 - 未禁用：图标 + 文案 `agentDisable`，点击 → `patchAgentField(id,'disabled',true)`
 - 已禁用：文案 `agentEnable`，点击 → `patchAgentField(id,'disabled',false)`
-- 默认智能体：按钮禁用（`disabled` 属性 + 提示），与删除的默认智能体拦截一致
+- 默认专家：按钮禁用（`disabled` 属性 + 提示），与删除的默认专家拦截一致
 
 `patchAgentField`（`useSettingsConfig.ts:622-637`）的 `fieldMap` 增加
 `disabled: 'disabled'`；`AgentRecord` 增加 `disabled?: boolean`。
@@ -228,7 +228,7 @@ const selectableAgents = computed(() => agents.value.filter(a => !a.disabled))
 `chat.messageList.noAgentsTitle` 提示。
 
 注意：群聊**成员列表**（`useGroupMembers` / `GroupMemberStack`）与**已存在会话**
-的头像仍应显示被禁用的智能体（禁用只影响「新建」，不影响历史）。
+的头像仍应显示被禁用的专家（禁用只影响「新建」，不影响历史）。
 
 ## 国际化
 
@@ -243,7 +243,7 @@ const selectableAgents = computed(() => agents.value.filter(a => !a.disabled))
 - `agentSessionCount` — 会话数（含归档）
 - `agentTaskCount` — 任务数
 - `agentDisable` / `agentEnable` / `agentDisabledBadge`（可选）
-- `agentDeleteBlocked` — 「请先删除该智能体的所有会话和任务」
+- `agentDeleteBlocked` — 「请先删除该专家的所有会话和任务」
 - `agentCannotDisableDefault`（若需要额外提示）
 
 ## 测试
@@ -254,16 +254,16 @@ const selectableAgents = computed(() => agents.value.filter(a => !a.disabled))
   边界）；`PatchAgentFields` 的 disabled 往返；`SaveAgent` 的 disabled 往返
   （防刷新模型静默重置）；`TestAgentSchemaMatchesProduction` 更新期望列。
 - `handler/agent_test.go`：DELETE 守卫（有会话 / 有任务 / 有群成员 各返回 409
-  `AgentInUse`，无则 200）；PATCH disabled 成功、默认智能体被拒；GET 附带
+  `AgentInUse`，无则 200）；PATCH disabled 成功、默认专家被拒；GET 附带
   `sessionCount`/`taskCount`。
 - 迁移测试：旧库（无 `disabled` 列）升级后 `ALTER TABLE` 生效。
 
 **前端**
 - `useAgents.test.ts`：`disabled` 字段解析、`selectableAgents` 过滤。
-- `AgentSelectorDrawer.test.ts`：禁用智能体不出现在列表中（含源码守卫钉住
+- `AgentSelectorDrawer.test.ts`：禁用专家不出现在列表中（含源码守卫钉住
   渲染用的是 `selectableAgents` 而非 `agents`）。
 - `SettingsAgentDetail.test.ts`：计数渲染、禁用开关切换调用 PATCH、
-  默认智能体开关禁用、删除被计数拦截（不弹确认框）、后端 409 拦截。
+  默认专家开关禁用、删除被计数拦截（不弹确认框）、后端 409 拦截。
 
 **E2E（可选）**：禁用 → 新建会话选择器中消失 → 启用后恢复。
 

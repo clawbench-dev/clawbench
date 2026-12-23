@@ -92,8 +92,11 @@ func (c *ClawBenchACPClient) CreateTerminal(ctx context.Context, req acp.CreateT
 		cmd = exec.CommandContext(cmdCtx, shell, "-c", req.Command)
 	} else {
 		// Windows fallback: ResolveLoginShell() returns empty on Windows
-		// when $SHELL is not set — use cmd.exe instead.
-		cmd = exec.CommandContext(cmdCtx, "cmd", "/C", req.Command)
+		// when $SHELL is not set — use cmd.exe instead. The command goes over
+		// verbatim (SysProcAttr.CmdLine): Go's default escaping re-quotes it
+		// with CommandLineToArgvW rules, which cmd.exe does not undo and which
+		// turn quoted paths into literal quote characters (issue #850).
+		cmd = platform.CmdExeContext(cmdCtx, req.Command)
 	}
 	cmd.Dir = c.resolveTerminalCwd(req)
 	appendTerminalEnv(cmd, req.Env)

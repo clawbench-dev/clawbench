@@ -6,28 +6,18 @@
     <div v-if="readOnly" class="card-host-plain">{{ fallbackText }}</div>
     <div v-else-if="specsReady && !spec" class="card-host-plain">{{ fallbackText }}</div>
 
-    <div v-else class="tool-detail chat-inline-card card-host" data-category="card">
-    <div
-      class="chat-card-strip"
-      role="button"
-      tabindex="0"
-      :aria-expanded="open"
-      @click="toggle"
-      @keydown.enter.prevent="toggle"
-      @keydown.space.prevent="toggle"
-    >
-      <component :is="cardIcon" :size="12" class="tool-icon" />
-      <span class="tool-name">{{ title }}</span>
-      <span v-if="summary" class="tool-summary">{{ summary }}</span>
-      <ChevronUp v-if="open" :size="12" class="card-host-chevron" />
-      <ChevronDown v-else :size="12" class="card-host-chevron" />
-    </div>
+    <!-- The module draws the WHOLE card — frame, header and body. The platform
+         contributes a mount point and the failure/loading text, nothing else:
+         a card module already ships its own border and title, so wrapping it
+         in a platform strip + card frame rendered the same card twice.
 
-    <div v-if="open" class="chat-card-body card-host-body">
+         Both surfaces are the same mount: the message stream (an `inline`
+         card) and the detail drawer's body (an `expand` card, `bodyOnly`) —
+         the drawer's own header is that surface's shell, not ours. -->
+    <div v-else class="card-host" :class="{ 'card-host-body-only': bodyOnly }" :data-card-tag="action">
       <div v-if="failed" class="card-host-state">{{ fallbackText }}</div>
       <div v-else-if="!mounted" class="card-host-state">{{ t('chat.cards.loading') }}</div>
       <div ref="containerRef" class="card-host-mount"></div>
-      </div>
     </div>
   </div>
 </template>
@@ -41,20 +31,22 @@
  * directly. The trade-off is that a broken module can affect the page, so
  * every call into it is wrapped and a failure degrades to the stored text.
  *
- * Cards are EXPANDED by default: the content is the point, and a collapsed
- * row reads like a tool call. The reader can still fold one away.
+ * Cards are ALWAYS expanded: the content is the point. There is no fold control
+ * and no shell of the platform's — the module draws the whole card, and this
+ * host only owns the mount point plus the fallback text a broken or missing
+ * module falls back to.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Box, ChevronDown, ChevronUp, Clock } from 'lucide-vue-next'
 import { useUiScale } from '@/composables/useUiScale'
 import { isDarkTheme } from '@/utils/themeMeta'
-import { cardSpecsEpoch, cardSpecsLoaded, getCardSpec, loadCardSpecs } from '@/utils/cardSpecs'
-import { invalidateCardDecisions } from '@/utils/cardDecisions'
+import { renderersEpoch, renderersLoaded, getCardSpec, loadRenderers } from '@/utils/renderers'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { cardHasCapability, createCardCapabilities } from '@/utils/cardCapabilities'
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
 import { createAppTransport } from '@/utils/appTransport'
+import { builtinCardFor, type BuiltinCardContext, type BuiltinTaskEntry } from '@/utils/builtinCards'
+import { cardLiveStateOf } from '@/utils/cardLiveState'
 
 interface CardBlock {
   id?: string
@@ -62,6 +54,12 @@ interface CardBlock {
   input?: Record<string, unknown>
   text?: string
   summary?: string
+  /** Answerable cards: "" while open, else settled / expired / cancelled. */
+  state?: string
+  /** Answerable cards: the recorded answer batch (history assembly). */
+  answers?: Array<{ id: string; selected: string[]; custom?: string }>
+  /** Answerable cards: where an answer goes (message / waiter / record). */
+  channel?: string
   [key: string]: unknown
 }
 
@@ -69,6 +67,21 @@ const props = defineProps<{
   block: CardBlock
   sessionId?: string
   readOnly?: boolean
+  /**
+   * This card's task data (one `blockTasks` entry), for the built-in task
+   * card. The platform fetches it in batch after the turn settles, so it
+   * arrives after the block does — hence the prop plus the watcher below.
+   */
+  taskEntry?: BuiltinTaskEntry | null
+  getAgentBackend?: (agentId: string) => string
+  getAgentName?: (agentId: string) => string
+  getAgentAvatar?: (agentId: string) => string
+  /**
+   * Draw the body alone, with no title bar and no fold control: the host is
+   * then the body of the detail drawer, whose own header already carries the
+   * shell (icon, name, summary, status, duration).
+   */
+  bodyOnly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -78,9 +91,10 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n()
 const uiScale = useUiScale()
+/** Captured during setup: `getCurrentInstance()` is empty in later callbacks. */
+const hostInstance = getCurrentInstance()
 
-const open = ref(true)
-const specsReady = ref(cardSpecsLoaded())
+const specsReady = ref(renderersLoaded())
 const specsVersion = ref(0)
 const failed = ref(false)
 const mounted = ref(false)
@@ -95,16 +109,33 @@ let themeListeners: Array<(theme: 'dark' | 'light') => void> = []
 let mountToken = 0
 
 const action = computed(() => String(props.block.name || ''))
-const spec = computed(() => {
+const appSpec = computed(() => {
   void specsVersion.value
-  void cardSpecsEpoch.value
+  void renderersEpoch.value
   return getCardSpec(action.value)
 })
+/** The platform's own declaration for this tag, if it has one. */
+const builtinSpec = computed(() => builtinCardFor(action.value))
+/**
+ * Built-in cards are drawn by the platform: no app directory, no module file,
+ * nothing to fetch. An app that declares the same tag still wins (the plan's
+ * 「解析与优先级」), so this only takes over when the tag belongs to no app.
+ */
+const isBuiltin = computed(() => !!builtinSpec.value && (!appSpec.value || appSpec.value.app === 'builtin'))
+/** The declaration in force, whichever side it came from. */
+const spec = computed(() => (isBuiltin.value ? builtinSpec.value : appSpec.value))
 const title = computed(() => String(props.block.summary || '') || spec.value?.title || action.value)
-const cardIcon = computed(() => (spec.value?.icon === 'clock' ? Clock : Box))
 const cardId = computed(() => String(props.block.id || ''))
 const fallbackText = computed(() => String(props.block.text || action.value))
-const summary = computed(() => (open.value ? '' : fallbackText.value))
+
+/**
+ * What the card knows about its outcome: a live `card_update` event wins over
+ * the state history assembly filled into the block (both describe the same
+ * settlement row; the live one simply arrived later).
+ */
+const liveCard = computed(() => cardLiveStateOf(cardId.value))
+const cardState = computed(() => liveCard.value?.state || String(props.block.state || ''))
+const cardAnswers = computed(() => liveCard.value?.answers || props.block.answers || [])
 
 const themeId = ref<string>(
   typeof document === 'undefined' ? 'light' : document.documentElement.dataset.theme || 'light',
@@ -117,6 +148,58 @@ const transport = createAppTransport({
   locale: () => locale.value,
 })
 
+/**
+ * What a built-in card's `mount` gets. Separate from `CardContext` on purpose:
+ * a built-in card has no app, no capabilities and no backend bridge — it is a
+ * platform component, so it only gets its own data plus the chat helpers it
+ * needs (agent lookup and the jump action).
+ */
+function buildBuiltinContext(): BuiltinCardContext {
+  return {
+    data: (props.block.input || {}) as Record<string, unknown>,
+    taskEntry: props.taskEntry || {},
+    getAgentBackend: props.getAgentBackend || (() => ''),
+    getAgentName: props.getAgentName || (() => ''),
+    getAgentAvatar: props.getAgentAvatar || (() => ''),
+    select: (taskId: number) => {
+      if (Number.isFinite(taskId)) emit('task-card-click', taskId)
+    },
+    state: cardState.value,
+    answers: cardAnswers.value,
+    channel: String(props.block.channel || ''),
+    readOnly: !!props.readOnly,
+    answer: answerCard,
+    // Lend our app context: a component tree mounted with `render()` gets an
+    // empty one, so `useI18n()` inside the card would throw.
+    appContext: hostInstance?.appContext,
+  }
+}
+
+/**
+ * Submit an answer batch for this card. The server validates the batch against
+ * the declaration and settles it once (first write wins); the `card_update`
+ * broadcast then turns every open view read-only. A 409 propagates with its
+ * status so the card module can say "already settled".
+ */
+async function answerCard(answers: Array<{ id: string; selected: string[]; custom?: string }>): Promise<void> {
+  if (props.readOnly || !props.sessionId || !cardId.value) throw new Error('card is not answerable here')
+  const resp = await fetch('/api/cards/answer', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Locale': locale.value },
+    body: JSON.stringify({
+      sessionId: props.sessionId,
+      cardId: cardId.value,
+      answers,
+    }),
+  })
+  if (!resp.ok) {
+    const err = new Error(`HTTP ${resp.status}`) as Error & { status?: number }
+    err.status = resp.status
+    throw err
+  }
+}
+
 function buildContext(): CardContext {
   const details = (props.block.input || {}) as Record<string, unknown>
   return {
@@ -128,6 +211,8 @@ function buildContext(): CardContext {
       title: title.value,
       brief: fallbackText.value,
       details,
+      state: cardState.value,
+      answers: cardAnswers.value,
     },
     theme: themeBase.value,
     locale: locale.value,
@@ -159,6 +244,7 @@ function buildContext(): CardContext {
         }
       },
       act: act,
+      answer: answerCard,
       // 卡片改了应用的数据（完成一条待办等）：告诉同一个应用的其它视图
       // （左栏页面）重新取数。数据在应用后端，平台只转发"变了"这件事。
       dataChanged: () => {
@@ -199,7 +285,6 @@ async function act(verb: string, payload?: Record<string, unknown>): Promise<voi
     }),
   })
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-  invalidateCardDecisions(props.sessionId)
 }
 
 
@@ -249,13 +334,20 @@ async function mountModule(): Promise<void> {
   mounted.value = false
   el.textContent = ''
   try {
-    const version = s.version ? `?v=${encodeURIComponent(s.version)}` : ''
-    const mod: CardModule = await loadCardModule(
-      `/api/apps/${encodeURIComponent(s.app)}/ui/${s.entry || 'card.js'}${version}`,
-    )
-    if (token !== mountToken || !open.value) return
-    if (typeof mod.mount !== 'function') throw new Error('card module has no mount()')
-    cleanup = mod.mount(el, buildContext())
+    if (isBuiltin.value) {
+      // The module is already in the bundle: nothing to fetch, mount it now.
+      const builtin = builtinSpec.value
+      if (!builtin) throw new Error('built-in card has no mount()')
+      cleanup = builtin.mount(el, buildBuiltinContext())
+    } else {
+      const version = s.version ? `?v=${encodeURIComponent(s.version)}` : ''
+      const mod: CardModule = await loadCardModule(
+        `/api/apps/${encodeURIComponent(s.app)}/ui/${s.entry || 'card.js'}${version}`,
+      )
+      if (token !== mountToken) return
+      if (typeof mod.mount !== 'function') throw new Error('card module has no mount()')
+      cleanup = mod.mount(el, buildContext())
+    }
     mounted.value = true
   } catch {
     if (token !== mountToken) return
@@ -282,23 +374,10 @@ function unmountModule(): void {
   if (containerRef.value) containerRef.value.textContent = ''
 }
 
-function toggle(): void {
-  if (props.readOnly) return
-  open.value = !open.value
-  if (!open.value) {
-    unmountModule()
-    return
-  }
-  void nextTick(() => {
-    if (spec.value) void mountModule()
-  })
-}
-
 function onTasksChanged(): void {
   // Only cards fed by the task list depend on it; every other card must not
   // remount on every task-list poll.
   if (spec.value?.dataSource !== 'task') return
-  if (!open.value) return
   unmountModule()
   void nextTick(() => void mountModule())
 }
@@ -311,7 +390,7 @@ function onThemeChange(ev: Event): void {
   for (const fn of themeListeners) fn(themeBase.value)
 }
 
-// The spec list is fetched asynchronously. A card opened before it arrives
+// The spec list is fetched asynchronously. A card rendered before it arrives
 // must mount once the declaration shows up, or it would sit on "loading"
 // forever.
 watch(spec, (s) => {
@@ -319,18 +398,18 @@ watch(spec, (s) => {
     unmountModule()
     return
   }
-  if (open.value && !mounted.value && !failed.value) {
+  if (!mounted.value && !failed.value) {
     void nextTick(() => void mountModule())
   }
 })
 
 // A newly installed or edited card app invalidates the declarations. Reload
-// them and re-mount an open card with the new module.
-watch(cardSpecsEpoch, () => {
-  void loadCardSpecs().then(() => {
+// them and re-mount the card with the new module.
+watch(renderersEpoch, () => {
+  void loadRenderers().then(() => {
     specsReady.value = true
     specsVersion.value++
-    if (open.value && spec.value) {
+    if (spec.value) {
       unmountModule()
       void nextTick(() => void mountModule())
     }
@@ -340,20 +419,38 @@ watch(cardSpecsEpoch, () => {
 // Locale changes alter the module's copy; re-mounting is cheap and keeps the
 // module contract free of a translator.
 watch(locale, () => {
-  if (open.value && spec.value) {
+  if (spec.value) {
     unmountModule()
     void nextTick(() => void mountModule())
   }
 })
 
+// A built-in card's data is fetched in batch after the turn settles and then
+// kept fresh by the task poller: the entry arrives (and changes) after the
+// block does, so re-mount or the card stays on "加载中" forever. Only built-in
+// cards read this prop — an app module fetches its own data through readCard().
+watch(() => props.taskEntry, () => {
+  if (!isBuiltin.value) return
+  unmountModule()
+  void nextTick(() => void mountModule())
+}, { deep: true })
+
+// An answerable card's outcome changing (a live card_update, or the block's
+// state arriving) redraws a built-in card read-only.
+watch([cardState, cardAnswers], () => {
+  if (!isBuiltin.value || !spec.value) return
+  unmountModule()
+  void nextTick(() => void mountModule())
+})
+
 onMounted(() => {
   window.addEventListener('clawbench-theme-change', onThemeChange)
   window.addEventListener('clawbench-tasks-changed', onTasksChanged)
-  if (open.value && spec.value && !props.readOnly) {
+  if (spec.value && !props.readOnly) {
     void nextTick(() => void mountModule())
   }
   if (!specsReady.value) {
-    void loadCardSpecs().then(() => {
+    void loadRenderers().then(() => {
       specsReady.value = true
       specsVersion.value++
     })
@@ -379,20 +476,6 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.card-host {
-  overflow: hidden;
-}
-
-.card-host-chevron {
-  flex: none;
-  margin-left: auto;
-  opacity: 0.6;
-}
-
-.card-host-body {
-  min-height: 40px;
-}
-
 .card-host-state {
   padding: var(--space-3, 6px) 0;
   font-size: var(--font-size-sm, 0.875rem);

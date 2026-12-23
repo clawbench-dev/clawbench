@@ -37,10 +37,14 @@ vi.mock('@/composables/useForge', () => ({
   useForgeItemPipelines: () => mockItemPipelines,
 }))
 
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
   useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) =>
     params && 'count' in params ? `${key}:${params.count}` : key }),
-}))
+  }
+})
 
 vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, template: `<svg data-icon="${name}" />` })
@@ -66,6 +70,7 @@ vi.mock('@/composables/useMarkdownRenderer', () => ({
   renderMarkdown: () => ({ html: '', detectedPaths: [], detectedSHAs: [] }),
 }))
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({
     verifyFilePaths: vi.fn(),
     openFilePath: vi.fn(),

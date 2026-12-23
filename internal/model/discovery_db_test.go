@@ -27,44 +27,60 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 	db.SetMaxOpenConns(1)
 
 	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS agents (
+		CREATE TABLE IF NOT EXISTS harnesses (
 			id TEXT PRIMARY KEY,
+			vendor TEXT NOT NULL,
 			name TEXT NOT NULL,
-			icon TEXT NOT NULL DEFAULT '',
 			specialty TEXT NOT NULL DEFAULT '',
-			backend TEXT NOT NULL,
-			command TEXT NOT NULL DEFAULT '',
-			thinking_effort TEXT NOT NULL DEFAULT '',
-			thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
-			preferred_mode TEXT NOT NULL DEFAULT '',
-			preferred_model TEXT NOT NULL DEFAULT '',
-			preferred_thinking_effort TEXT NOT NULL DEFAULT '',
-			preferred_config_options TEXT NOT NULL DEFAULT '{}',
-			system_prompt TEXT NOT NULL DEFAULT '',
-			custom_system_prompt TEXT NOT NULL DEFAULT '',
-			avatar TEXT NOT NULL DEFAULT '',
-			avatar_style TEXT NOT NULL DEFAULT '',
-			avatar_seed TEXT NOT NULL DEFAULT '',
+			acp_command TEXT NOT NULL DEFAULT '',
+			detected INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0,
 			models TEXT NOT NULL DEFAULT '[]',
 			models_auto_detected INTEGER NOT NULL DEFAULT 0,
-			sort_order INTEGER NOT NULL DEFAULT 0,
-			transport TEXT NOT NULL DEFAULT 'cli',
-			acp_command TEXT NOT NULL DEFAULT '',
+			thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
 			acp_available_modes TEXT NOT NULL DEFAULT '[]',
-			acp_available_thinking_efforts TEXT NOT NULL DEFAULT '[]',
+			acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
 			acp_available_commands TEXT NOT NULL DEFAULT '[]',
 			acp_available_models TEXT NOT NULL DEFAULT '[]',
 			acp_initialized INTEGER NOT NULL DEFAULT 0,
 			acp_config_options TEXT NOT NULL DEFAULT '',
 			acp_extra_config_options TEXT NOT NULL DEFAULT '{}',
+			acp_mcp_http INTEGER NOT NULL DEFAULT 0,
+			acp_mcp_sse INTEGER NOT NULL DEFAULT 0,
+			acp_load_session INTEGER NOT NULL DEFAULT 0,
+			acp_list_sessions INTEGER NOT NULL DEFAULT 0,
+			acp_delete_session_probed INTEGER NOT NULL DEFAULT 0,
+			acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,
+			acp_fork_session_probed INTEGER NOT NULL DEFAULT 0,
+			acp_fork_session_confirmed INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS idx_harnesses_vendor ON harnesses(vendor);
+		CREATE TABLE IF NOT EXISTS agents (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			specialty TEXT NOT NULL DEFAULT '',
+			harness_id TEXT NOT NULL DEFAULT '',
+			thinking_effort TEXT NOT NULL DEFAULT '',
+			preferred_mode TEXT NOT NULL DEFAULT '',
+			preferred_model TEXT NOT NULL DEFAULT '',
+			preferred_thinking_effort TEXT NOT NULL DEFAULT '',
+			preferred_config_options TEXT NOT NULL DEFAULT '{}',
+			custom_system_prompt TEXT NOT NULL DEFAULT '',
+			avatar TEXT NOT NULL DEFAULT '',
+			avatar_style TEXT NOT NULL DEFAULT '',
+			avatar_seed TEXT NOT NULL DEFAULT '',
+			sort_order INTEGER NOT NULL DEFAULT 0,
 			auto_approve INTEGER NOT NULL DEFAULT 0,
 			disabled INTEGER NOT NULL DEFAULT 0,
 			project_id INTEGER DEFAULT NULL,
 			provider_id INTEGER DEFAULT NULL,
-			mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',
+			mcp_servers TEXT NOT NULL DEFAULT '{}',
 			tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',
 			skill_allow TEXT NOT NULL DEFAULT '[]',
 			skill_unpicked TEXT NOT NULL DEFAULT '[]',
+			kb_collections TEXT NOT NULL DEFAULT '{"picked":[],"unpicked":[]}',
 			source_app TEXT NOT NULL DEFAULT '',
 			source_key TEXT NOT NULL DEFAULT '',
 			tool_policy_custom INTEGER NOT NULL DEFAULT 0,
@@ -72,7 +88,7 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
-		CREATE INDEX IF NOT EXISTS idx_agents_backend ON agents(backend);
+		CREATE INDEX IF NOT EXISTS idx_agents_harness ON agents(harness_id);
 		CREATE INDEX IF NOT EXISTS idx_agents_sort ON agents(sort_order);
 	`)
 	require.NoError(t, err)
@@ -118,10 +134,12 @@ func TestLoadAgentsIntoMemoryFromDB_SortsBySortOrder(t *testing.T) {
 
 	// Inserted in an order that differs from both id and sort_order so the test
 	// distinguishes "as inserted", "by id" and "by sort_order".
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, sort_order) VALUES
-		('b', 'B', 'x', 0),
-		('a', 'A', 'x', 2),
-		('c', 'C', 'x', 1)`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name) VALUES ('hx', 'x', 'X')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id, sort_order) VALUES
+		('b', 'B', 'hx', 0),
+		('a', 'A', 'hx', 2),
+		('c', 'C', 'hx', 1)`)
 	require.NoError(t, err)
 
 	require.NoError(t, LoadAgentsIntoMemoryFromDB(db))
@@ -154,9 +172,13 @@ func TestLoadAgentsIntoMemoryFromDB_SetsSupportsQRLogin(t *testing.T) {
 	withBackendSpec(t, BackendSpec{Backend: "qr-backend", QRLoginCmd: "x login --qr=png", LoginHint: "运行 x login", LoginCmd: "x login"})
 	withBackendSpec(t, BackendSpec{Backend: "plain-backend"})
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES
-		('qr', 'QR', 'qr-backend'),
-		('plain', 'Plain', 'plain-backend')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name) VALUES
+		('hqr', 'qr-backend', 'QR'),
+		('hplain', 'plain-backend', 'Plain')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES
+		('qr', 'QR', 'hqr'),
+		('plain', 'Plain', 'hplain')`)
 	require.NoError(t, err)
 	require.NoError(t, LoadAgentsIntoMemoryFromDB(db))
 
@@ -203,8 +225,8 @@ func TestRefreshAgents_ReportsPresentCLIs(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
 
-	// A backend that only exists in the database still counts as present.
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES ('known', 'Known', 'db-only-backend')`)
+	// A vendor that only exists in the database still counts as present.
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name) VALUES ('db-only', 'db-only-backend', 'DB only')`)
 	require.NoError(t, err)
 
 	result, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
@@ -229,18 +251,64 @@ func TestRefreshAgents_InsertsAgentsForPresentBackends(t *testing.T) {
 	result, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
 	require.NoError(t, err)
 
-	assert.Contains(t, result.InsertedAgents, backendID)
+	assert.Contains(t, result.InsertedHarnesses, backendID,
+		"a newly detected vendor gets a harness row")
+	assert.NotContains(t, result.InsertedAgents, backendID,
+		"the default agent is reported in CreatedDefaultAgents, not InsertedAgents")
 
 	var count int
-	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = ?", backendID).Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM harnesses WHERE id = ?", backendID).Scan(&count))
 	assert.Equal(t, 1, count)
+	// The new harness is born with a default agent pointing at it, named after
+	// the harness.
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE harness_id = ?", backendID).Scan(&count))
+	assert.Equal(t, 1, count, "a newly detected vendor's harness is born with a default agent")
+	var name string
+	require.NoError(t, db.QueryRow("SELECT name FROM agents WHERE harness_id = ?", backendID).Scan(&name))
+	assert.Equal(t, "Refresh Test", name)
+	assert.NotEmpty(t, result.CreatedDefaultAgents, "the created agent id is reported")
+
+	// The built-in vendor keeps its own ensured agent (this product's own
+	// in-process agent, addressed by id from three background paths) and gets
+	// NO second default agent.
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = 'builtin'").Scan(&count))
+	assert.Equal(t, 1, count, "the built-in agent must exist on a fresh install")
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE harness_id = 'builtin'").Scan(&count))
+	assert.Equal(t, 1, count, "the built-in harness must not gain a second default agent")
 }
 
-func TestRefreshAgents_DoesNotDuplicateExistingAgents(t *testing.T) {
+// A harness that already exists is never given a default agent on a later scan:
+// the default is created only at the moment the harness is born, so deleting it
+// stays deleted.
+func TestRefreshAgents_ExistingHarnessGetsNoDefaultAgent(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, command) VALUES ('dup', 'Custom Name', 'dup-backend', '/my/own/path')`)
+	const backendID = "refresh-existing-harness"
+	restore := isolateModelSources(t)
+	defer restore()
+	RegisterModelSource(StaticSource(backendID, "", []AgentModel{{ID: "m1", Name: "M1"}}))
+	withBackendSpec(t, BackendSpec{ID: backendID, Backend: backendID, DefaultCmd: "definitely-not-a-real-cli-xyz", Name: "Existing", NoCLI: true})
+
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name) VALUES (?, ?, ?)`, backendID, backendID, "Existing")
+	require.NoError(t, err)
+
+	result, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+	assert.NotContains(t, result.InsertedHarnesses, backendID)
+
+	var count int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM agents WHERE harness_id = ?", backendID).Scan(&count))
+	assert.Equal(t, 0, count, "an existing harness must not be given a default agent again")
+}
+
+func TestRefreshAgents_DoesNotDuplicateExistingHarnesses(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+
+	// A harness row the user already has: the scan must keep its name and must
+	// not add a second row for the same vendor.
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, acp_command) VALUES ('dup', 'dup-backend', 'Custom Name', '/my/own/path')`)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
@@ -250,19 +318,22 @@ func TestRefreshAgents_DoesNotDuplicateExistingAgents(t *testing.T) {
 	result, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
 	require.NoError(t, err)
 
-	assert.NotContains(t, result.InsertedAgents, "dup")
+	assert.NotContains(t, result.InsertedHarnesses, "dup")
 
-	var name, command string
-	require.NoError(t, db.QueryRow("SELECT name, command FROM agents WHERE id = 'dup'").Scan(&name, &command))
-	assert.Equal(t, "Custom Name", name, "a user-renamed agent must not be renamed back")
-	assert.Equal(t, "/my/own/path", command, "a user-set command must not be overwritten")
+	var name string
+	require.NoError(t, db.QueryRow("SELECT name FROM harnesses WHERE id = 'dup'").Scan(&name))
+	assert.Equal(t, "Custom Name", name, "a user-renamed harness must not be renamed back")
+
+	var count int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM harnesses WHERE vendor = 'dup-backend'").Scan(&count))
+	assert.Equal(t, 1, count, "an existing vendor must not get a second harness")
 }
 
 func TestRefreshAgents_SyncsACPCommandFromSpec(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, transport, acp_command) VALUES ('acp', 'ACP', 'acp-backend', 'cli', '')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, acp_command) VALUES ('acp', 'acp-backend', 'ACP', '')`)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
@@ -273,7 +344,7 @@ func TestRefreshAgents_SyncsACPCommandFromSpec(t *testing.T) {
 	require.NoError(t, err)
 
 	var acpCommand string
-	require.NoError(t, db.QueryRow("SELECT acp_command FROM agents WHERE id = 'acp'").Scan(&acpCommand))
+	require.NoError(t, db.QueryRow("SELECT acp_command FROM harnesses WHERE id = 'acp'").Scan(&acpCommand))
 	assert.Equal(t, "acp-server --stdio", acpCommand, "a newly available ACP command must be recorded")
 }
 
@@ -281,19 +352,19 @@ func TestRefreshAgents_ClearsRemovedACPCommand(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, transport, acp_command) VALUES ('gone', 'Gone', 'gone-backend', 'acp-stdio', 'old-acp')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, acp_command) VALUES ('gone', 'gone-backend', 'Gone', 'old-acp')`)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
 	defer restore()
-	// No AcpCommand: the spec withdraws ACP for this backend.
+	// No AcpCommand: the spec withdraws ACP for this vendor.
 	withBackendSpec(t, BackendSpec{ID: "gone", Backend: "gone-backend", DefaultCmd: "definitely-not-a-real-cli-xyz", Name: "Gone", NoCLI: true})
 
 	_, err = RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
 	require.NoError(t, err)
 
 	var acpCommand string
-	require.NoError(t, db.QueryRow("SELECT acp_command FROM agents WHERE id = 'gone'").Scan(&acpCommand))
+	require.NoError(t, db.QueryRow("SELECT acp_command FROM harnesses WHERE id = 'gone'").Scan(&acpCommand))
 	assert.Empty(t, acpCommand, "a removed ACP command must be cleared, not left stale")
 }
 
@@ -302,7 +373,7 @@ func TestRefreshAgents_PersistsDiscoveredModelsForAutoManagedAgents(t *testing.T
 	isolateAgentGlobals(t)
 
 	// models_auto_detected = 1 means "discovery owns this list".
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected) VALUES ('auto', 'Auto', 'disc', '[]', 1)`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected) VALUES ('disc', 'disc', 'Disc', '[]', 1)`)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
@@ -318,7 +389,7 @@ func TestRefreshAgents_PersistsDiscoveredModelsForAutoManagedAgents(t *testing.T
 	assert.Contains(t, result.ModelRefreshedBackends, "disc")
 
 	var modelsJSON string
-	require.NoError(t, db.QueryRow("SELECT models FROM agents WHERE id = 'auto'").Scan(&modelsJSON))
+	require.NoError(t, db.QueryRow("SELECT models FROM harnesses WHERE id = 'disc'").Scan(&modelsJSON))
 	assert.Contains(t, modelsJSON, "model-1")
 	assert.Contains(t, modelsJSON, "model-2")
 }
@@ -328,8 +399,8 @@ func TestRefreshAgents_DoesNotOverwriteUserModels(t *testing.T) {
 	isolateAgentGlobals(t)
 
 	// models_auto_detected = 0 with a non-empty list means the user chose these.
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected)
-		VALUES ('user', 'User', 'disc2', '[{"id":"my-model","name":"My Model","default":true}]', 0)`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected)
+		VALUES ('disc2', 'disc2', 'Disc2', '[{"id":"my-model","name":"My Model","default":true}]', 0)`)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
@@ -340,7 +411,7 @@ func TestRefreshAgents_DoesNotOverwriteUserModels(t *testing.T) {
 	require.NoError(t, err)
 
 	var modelsJSON string
-	require.NoError(t, db.QueryRow("SELECT models FROM agents WHERE id = 'user'").Scan(&modelsJSON))
+	require.NoError(t, db.QueryRow("SELECT models FROM harnesses WHERE id = 'disc2'").Scan(&modelsJSON))
 	assert.Contains(t, modelsJSON, "my-model")
 	assert.NotContains(t, modelsJSON, "discovered", "a user-defined model list must never be replaced by discovery")
 }
@@ -349,7 +420,7 @@ func TestRefreshAgents_SkipDiscoveryLeavesModelsAlone(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected) VALUES ('auto', 'Auto', 'disc3', '[]', 1)`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected) VALUES ('disc3', 'disc3', 'Disc3', '[]', 1)`)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
@@ -360,7 +431,7 @@ func TestRefreshAgents_SkipDiscoveryLeavesModelsAlone(t *testing.T) {
 	require.NoError(t, err)
 
 	var modelsJSON string
-	require.NoError(t, db.QueryRow("SELECT models FROM agents WHERE id = 'auto'").Scan(&modelsJSON))
+	require.NoError(t, db.QueryRow("SELECT models FROM harnesses WHERE id = 'disc3'").Scan(&modelsJSON))
 	assert.Equal(t, "[]", modelsJSON, "SkipDiscovery must not probe or persist models")
 }
 
@@ -377,7 +448,7 @@ func TestRefreshAgents_DiscoveryBackendsNarrowsProbes(t *testing.T) {
 	isolateAgentGlobals(t)
 
 	for _, id := range []string{"probed", "skipped"} {
-		_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected) VALUES (?, ?, ?, '[]', 1)`, id, id, id)
+		_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected) VALUES (?, ?, ?, '[]', 1)`, id, id, id)
 		require.NoError(t, err)
 	}
 
@@ -404,7 +475,7 @@ func TestRefreshAgents_DiscoveryBackendsNarrowsProbes(t *testing.T) {
 		"only the named backend may be probed; probing the rest is the 18s the install path triggered")
 
 	var skippedModels string
-	require.NoError(t, db.QueryRow("SELECT models FROM agents WHERE id = 'skipped'").Scan(&skippedModels))
+	require.NoError(t, db.QueryRow("SELECT models FROM harnesses WHERE id = 'skipped'").Scan(&skippedModels))
 	assert.Equal(t, "[]", skippedModels, "an unprobed backend's list must be left untouched")
 }
 
@@ -412,8 +483,11 @@ func TestRefreshAgents_LoadsAgentsIntoMemory(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, custom_system_prompt, thinking_effort_levels)
-		VALUES ('mem', 'Memory', 'mem-backend', 'be terse', '["low","high"]')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, thinking_effort_levels)
+		VALUES ('mem-h', 'mem-backend', 'Mem', '["low","high"]')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id, custom_system_prompt)
+		VALUES ('mem', 'Memory', 'mem-h', 'be terse')`)
 	require.NoError(t, err)
 
 	result, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
@@ -472,8 +546,8 @@ backend: yaml-nm-backend
 	require.NoError(t, err)
 
 	var autoDetected int
-	require.NoError(t, db.QueryRow("SELECT models_auto_detected FROM agents WHERE id = 'yaml-nomodels'").Scan(&autoDetected))
-	assert.Equal(t, 1, autoDetected, "a YAML agent that declares no models should be discoverable")
+	require.NoError(t, db.QueryRow("SELECT models_auto_detected FROM harnesses WHERE vendor = 'yaml-nm-backend'").Scan(&autoDetected))
+	assert.Equal(t, 1, autoDetected, "a YAML harness that declares no models should be discoverable")
 }
 
 // ---------------------------------------------------------------------------
@@ -517,7 +591,7 @@ avatar: "<svg><script>alert(1)</script></svg>"
 func TestLoadYamlAgents_NeverOverwritesExisting(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES ('yaml-existing', 'User Name', 'b')`)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('yaml-existing', 'User Name', 'b')`)
 	require.NoError(t, err)
 
 	agentsDir := filepath.Join(t.TempDir(), "agents")
@@ -537,49 +611,39 @@ func TestLoadYamlAgents_MissingDirectoryIsNotAnError(t *testing.T) {
 	assert.Empty(t, LoadYamlAgents(db, t.TempDir()))
 }
 
-// A user-defined ACP agent's command must survive the discovery sync. This is
-// the entire reason CustomACPBackend exists: syncAgentInfrastructure rewrites
-// acp_command (and transport) for every row whose backend matches a registered
-// spec, so a custom agent that borrowed a built-in backend id would have its
+// A user-defined ACP harness's command must survive the discovery sync. This is
+// the entire reason CustomACPBackend exists: syncHarnessInfrastructure rewrites
+// acp_command for every harness whose vendor matches a registered spec, so a
+// custom harness that borrowed a built-in vendor id would have its
 // user-supplied command replaced on the next rescan or startup.
-func TestCustomACPAgent_CommandSurvivesDiscoverySync(t *testing.T) {
+func TestCustomACPHarness_CommandSurvivesDiscoverySync(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
 	const customCmd = "/opt/my-tool acp --stdio"
 	_, err := db.Exec(
-		`INSERT INTO agents (id, name, backend, transport, acp_command) VALUES (?, ?, ?, ?, ?)`,
-		"custom-1", "My Tool", CustomACPBackend, "acp-stdio", customCmd,
+		`INSERT INTO harnesses (id, vendor, name, acp_command) VALUES (?, ?, ?, ?)`,
+		"custom-1", CustomACPBackend, "My Tool", customCmd,
 	)
 	require.NoError(t, err)
 
-	// syncAgentInfrastructure is the function RefreshAgents runs per spec. Run
-	// it for EVERY registered spec, exactly as a real refresh would — using the
-	// same COUNT(*) query so a backend with no row is a no-op rather than an
-	// error.
+	// syncHarnessInfrastructure is the function RefreshAgents runs per spec.
+	// Run it for EVERY registered spec, exactly as a real refresh would.
 	for _, spec := range GetBackendRegistry() {
-		var count int
-		var existingAcpCommand string
-		require.NoError(t, db.QueryRow(
-			"SELECT COUNT(*), COALESCE(acp_command, '') FROM agents WHERE backend = ?",
-			spec.Backend,
-		).Scan(&count, &existingAcpCommand))
-		if count == 0 {
-			continue
-		}
-		syncAgentInfrastructure(db, spec, existingAcpCommand)
+		syncHarnessInfrastructure(db, spec)
 	}
 
 	var gotCmd string
 	require.NoError(t, db.QueryRow(
-		"SELECT acp_command FROM agents WHERE id = 'custom-1'",
+		"SELECT acp_command FROM harnesses WHERE id = 'custom-1'",
 	).Scan(&gotCmd))
-	assert.Equal(t, customCmd, gotCmd, "the discovery sync must not touch a custom ACP agent's command")
+	assert.Equal(t, customCmd, gotCmd, "the discovery sync must not touch a custom ACP harness's command")
 }
 
-// The counter-case: a row carrying a REGISTERED backend id IS overwritten by the
-// same sync. Pinning both directions is what makes the test above meaningful —
-// without it, a sync that silently did nothing at all would also pass.
-func TestRegisteredBackend_CommandIsOverwrittenByDiscoverySync(t *testing.T) {
+// The counter-case: a harness carrying a REGISTERED vendor id IS overwritten by
+// the same sync. Pinning both directions is what makes the test above
+// meaningful — without it, a sync that silently did nothing at all would also
+// pass.
+func TestRegisteredVendor_CommandIsOverwrittenByDiscoverySync(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
 	spec := FindSpecByBackend("claude")
@@ -587,24 +651,19 @@ func TestRegisteredBackend_CommandIsOverwrittenByDiscoverySync(t *testing.T) {
 	require.NotEmpty(t, spec.AcpCommand)
 
 	_, err := db.Exec(
-		`INSERT INTO agents (id, name, backend, transport, acp_command) VALUES (?, ?, ?, ?, ?)`,
-		"claude", "Claude", "claude", "acp-stdio", "/my/own/claude --acp",
+		`INSERT INTO harnesses (id, vendor, name, acp_command) VALUES (?, ?, ?, ?)`,
+		"claude", "claude", "Claude", "/my/own/claude --acp",
 	)
 	require.NoError(t, err)
 
-	var existingAcpCommand string
-	require.NoError(t, db.QueryRow(
-		"SELECT COALESCE(acp_command, '') FROM agents WHERE backend = ?",
-		spec.Backend,
-	).Scan(&existingAcpCommand))
-	require.True(t, syncAgentInfrastructure(db, *spec, existingAcpCommand))
+	syncHarnessInfrastructure(db, *spec)
 
 	var gotCmd string
 	require.NoError(t, db.QueryRow(
-		"SELECT acp_command FROM agents WHERE id = 'claude'",
+		"SELECT acp_command FROM harnesses WHERE id = 'claude'",
 	).Scan(&gotCmd))
 	assert.Equal(t, spec.AcpCommand, gotCmd,
-		"a registered backend's command is discovery-owned — this is why custom agents must not reuse one")
+		"a registered vendor's command is discovery-owned — this is why custom harnesses must not reuse one")
 }
 
 // ---------------------------------------------------------------------------
@@ -684,9 +743,13 @@ func TestComposeSystemPrompt_AskToolNameOnlyForExternalAgents(t *testing.T) {
 	builtinPrompt := ComposeSystemPrompt("", true)
 	assert.NotContains(t, builtinPrompt, "AskUserQuestion",
 		"naming the tool in the in-process prompt is what made the model call it")
-	assert.Contains(t, builtinPrompt, "An ask-question card is NOT a tool call")
-	assert.Contains(t, builtinPrompt, "<clawbench-ask-question>",
-		"the tag is still the only correct way to ask")
+	assert.Contains(t, builtinPrompt, "An ask card is NOT a tool call")
+	assert.Contains(t, builtinPrompt, `"card":"ask"`,
+		"the ask card block is the only correct way to ask")
+	assert.NotContains(t, builtinPrompt, "<clawbench-ask-question>",
+		"the retired tag must not be taught")
+	assert.NotContains(t, builtinPrompt, "cb-card\n{\"card\":\"confirm\"",
+		"the platform-only confirm card must not be taught")
 
 	externalPrompt := ComposeSystemPrompt("", false)
 	assert.Contains(t, externalPrompt, "NEVER call the AskUserQuestion tool",
@@ -700,7 +763,7 @@ func TestComposeSystemPrompt_AskToolNameOnlyForExternalAgents(t *testing.T) {
 func TestLoadAgentsFromDBRows_PreferredModeRoundTrip(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, preferred_mode, preferred_thinking_effort, custom_system_prompt)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id, preferred_mode, preferred_thinking_effort, custom_system_prompt)
 		VALUES ('claude', 'Claude', 'claude', 'code', 'high', 'my custom instructions')`)
 	require.NoError(t, err)
 
@@ -730,7 +793,7 @@ func TestLoadAgentsFromDBRows_PreferredModeRoundTrip(t *testing.T) {
 func TestLoadAgentsFromDBRows_ConfigOptionPicksRoundTrip(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, preferred_config_options)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id, preferred_config_options)
 		VALUES ('codebuddy', 'Codebuddy', 'codebuddy', '{"m1":{"sandbox":"false","multitask":"false"}}')`)
 	require.NoError(t, err)
 
@@ -752,15 +815,17 @@ func TestLoadAgentsFromDBRows_ConfigOptionPicksRoundTrip(t *testing.T) {
 func TestLoadAgentsFromDBRows_ToleratesEmptyJSONColumns(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, thinking_effort_levels)
-		VALUES ('empty', 'Empty', 'b', '', '')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, thinking_effort_levels)
+		VALUES ('empty', 'b', 'Empty', '', '')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('empty', 'Empty', 'empty')`)
 	require.NoError(t, err)
 
-	agents, err := loadAgentsFromDBRows(db)
-	require.NoError(t, err)
-	require.Len(t, agents, 1)
-	assert.Nil(t, agents[0].Models)
-	assert.Nil(t, agents[0].ThinkingEffortLevels)
+	require.NoError(t, LoadAgentsIntoMemoryFromDB(db))
+	a := GetAgent("empty")
+	require.NotNil(t, a)
+	assert.Nil(t, a.Models)
+	assert.Nil(t, a.ThinkingEffortLevels)
 }
 
 // TestLoadAgentsFromDBRows_DisabledRoundTrip pins that the disabled flag
@@ -815,7 +880,7 @@ func TestLoadAgentsFromDBRows_AvatarProvenanceRoundTrip(t *testing.T) {
 func TestLoadAgentsFromDBRows_MalformedDisabledErrors(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, disabled) VALUES ('bad', 'Bad', 'b', 'not-an-int')`)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id, disabled) VALUES ('bad', 'Bad', 'b', 'not-an-int')`)
 	require.NoError(t, err)
 
 	_, err = loadAgentsFromDBRows(db)
@@ -830,9 +895,9 @@ func TestLoadAgentsFromDBRows_MalformedDisabledErrors(t *testing.T) {
 func TestLoadAgentsFromDBRows_ProjectScopeRoundTrip(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, project_id) VALUES ('scoped', 'Scoped', 'b', 42)`)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id, project_id) VALUES ('scoped', 'Scoped', 'b', 42)`)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO agents (id, name, backend, project_id) VALUES ('global', 'Global', 'b', NULL)`)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id, project_id) VALUES ('global', 'Global', 'b', NULL)`)
 	require.NoError(t, err)
 
 	agents, err := loadAgentsFromDBRows(db)
@@ -852,14 +917,16 @@ func TestLoadAgentsFromDBRows_ProjectScopeRoundTrip(t *testing.T) {
 // Infrastructure sync helper
 // ---------------------------------------------------------------------------
 
-func TestSyncAgentInfrastructure_NoChangeReturnsFalse(t *testing.T) {
+func TestSyncHarnessInfrastructure_NoChangeIsNoOp(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, transport, acp_command) VALUES ('same', 'Same', 'b', 'acp-stdio', 'cmd')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, acp_command) VALUES ('same', 'b', 'Same', 'cmd')`)
 	require.NoError(t, err)
 
-	updated := syncAgentInfrastructure(db, BackendSpec{Backend: "b", AcpCommand: "cmd"}, "cmd")
+	syncHarnessInfrastructure(db, BackendSpec{Backend: "b", AcpCommand: "cmd", Name: "Same"})
 
-	assert.False(t, updated, "no drift means no write")
+	var got string
+	require.NoError(t, db.QueryRow("SELECT acp_command FROM harnesses WHERE id = 'same'").Scan(&got))
+	assert.Equal(t, "cmd", got, "no drift means the command is untouched")
 }
 
 // ---------------------------------------------------------------------------
@@ -903,7 +970,7 @@ func TestDiscoverAndPersistModels_SkipsBackendWithNoModels(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected) VALUES ('a', 'A', 'empty-disc', '[]', 1)`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected) VALUES ('empty-disc', 'empty-disc', 'A', '[]', 1)`)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
@@ -914,7 +981,7 @@ func TestDiscoverAndPersistModels_SkipsBackendWithNoModels(t *testing.T) {
 
 	assert.NotContains(t, updated, "empty-disc", "a backend that discovered nothing must not be reported as updated")
 	var modelsJSON string
-	require.NoError(t, db.QueryRow("SELECT models FROM agents WHERE id = 'a'").Scan(&modelsJSON))
+	require.NoError(t, db.QueryRow("SELECT models FROM harnesses WHERE id = 'empty-disc'").Scan(&modelsJSON))
 	assert.Equal(t, "[]", modelsJSON, "the existing list must be left alone")
 }
 
@@ -923,8 +990,8 @@ func TestDiscoverAndPersistModels_SkipsUserManagedAgents(t *testing.T) {
 	isolateAgentGlobals(t)
 
 	// models_auto_detected = 0: the user owns this list.
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected)
-		VALUES ('u', 'U', 'disc-user', '[{"id":"mine","name":"Mine"}]', 0)`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected)
+		VALUES ('disc-user', 'disc-user', 'U', '[{"id":"mine","name":"Mine"}]', 0)`)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
@@ -935,7 +1002,7 @@ func TestDiscoverAndPersistModels_SkipsUserManagedAgents(t *testing.T) {
 
 	assert.Empty(t, updated, "a user-managed agent must not be updated by discovery")
 	var modelsJSON string
-	require.NoError(t, db.QueryRow("SELECT models FROM agents WHERE id = 'u'").Scan(&modelsJSON))
+	require.NoError(t, db.QueryRow("SELECT models FROM harnesses WHERE id = 'disc-user'").Scan(&modelsJSON))
 	assert.Contains(t, modelsJSON, "mine")
 	assert.NotContains(t, modelsJSON, "theirs")
 }
@@ -957,10 +1024,10 @@ func TestRefreshAgents_FreshInsertReceivesDiscoveredModels(t *testing.T) {
 	isolateAgentGlobals(t)
 
 	const backendID = "fresh-install"
-	// This is exactly the row shape step 1 writes for a newly detected backend:
-	// empty models, flag 0 (saveAgentToDB leaves ModelsAutoDetected false).
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected)
-		VALUES (?, 'Fresh Install', ?, '[]', 0)`, backendID, backendID)
+	// This is exactly the row shape step 1 writes for a newly detected vendor:
+	// empty models, flag 0 (NewHarnessForSpec leaves ModelsAutoDetected false).
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected)
+		VALUES (?, ?, 'Fresh Install', '[]', 0)`, backendID, backendID)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
@@ -974,12 +1041,9 @@ func TestRefreshAgents_FreshInsertReceivesDiscoveredModels(t *testing.T) {
 	require.NoError(t, err)
 
 	var modelsJSON string
-	require.NoError(t, db.QueryRow("SELECT models FROM agents WHERE id = ?", backendID).Scan(&modelsJSON))
-	assert.Contains(t, modelsJSON, "fresh-1", "a newly inserted agent must get the models discovered in the same refresh")
+	require.NoError(t, db.QueryRow("SELECT models FROM harnesses WHERE id = ?", backendID).Scan(&modelsJSON))
+	assert.Contains(t, modelsJSON, "fresh-1", "a newly inserted harness must get the models discovered in the same refresh")
 	assert.Contains(t, modelsJSON, "fresh-2")
-
-	require.Contains(t, Agents, backendID)
-	assert.NotEmpty(t, Agents[backendID].Models, "the in-memory agent must expose the discovered models")
 }
 
 // An empty list with flag 0 carries no user intent, so discovery may fill it.
@@ -991,8 +1055,8 @@ func TestRefreshAgents_EmptyListWithFlagZeroIsFilled(t *testing.T) {
 
 	// An empty list with flag 0 carries no user intent — it is the state of a
 	// row nobody has populated yet, so discovery may fill it.
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected)
-		VALUES ('empty-flag0', 'Empty', 'fill-me', '[]', 0)`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected)
+		VALUES ('fill-me', 'fill-me', 'Empty', '[]', 0)`)
 	require.NoError(t, err)
 
 	restore := isolateModelSources(t)
@@ -1003,7 +1067,7 @@ func TestRefreshAgents_EmptyListWithFlagZeroIsFilled(t *testing.T) {
 	require.NoError(t, err)
 
 	var modelsJSON string
-	require.NoError(t, db.QueryRow("SELECT models FROM agents WHERE id = 'empty-flag0'").Scan(&modelsJSON))
+	require.NoError(t, db.QueryRow("SELECT models FROM harnesses WHERE id = 'fill-me'").Scan(&modelsJSON))
 	assert.Contains(t, modelsJSON, "found")
 }
 
@@ -1014,9 +1078,11 @@ func TestRefreshAgents_SyncsThinkingEffortLevels(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
 
-	// An agent with a stale, non-empty level list.
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, thinking_effort_levels)
-		VALUES ('levels', 'Levels', 'levels-backend', '["low"]')`)
+	// A harness with a stale, non-empty level list.
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, thinking_effort_levels)
+		VALUES ('levels', 'levels-backend', 'Levels', '["low"]')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('levels-agent', 'Levels', 'levels')`)
 	require.NoError(t, err)
 
 	withBackendSpec(t, BackendSpec{
@@ -1029,11 +1095,11 @@ func TestRefreshAgents_SyncsThinkingEffortLevels(t *testing.T) {
 	require.NoError(t, err)
 
 	var levelsJSON string
-	require.NoError(t, db.QueryRow("SELECT thinking_effort_levels FROM agents WHERE id = 'levels'").Scan(&levelsJSON))
+	require.NoError(t, db.QueryRow("SELECT thinking_effort_levels FROM harnesses WHERE id = 'levels'").Scan(&levelsJSON))
 	assert.Contains(t, levelsJSON, "high", "the spec's new level must reach the DB")
 
-	require.Contains(t, Agents, "levels")
-	assert.Equal(t, []string{"low", "medium", "high"}, Agents["levels"].ThinkingEffortLevels)
+	require.Contains(t, Agents, "levels-agent")
+	assert.Equal(t, []string{"low", "medium", "high"}, Agents["levels-agent"].ThinkingEffortLevels)
 }
 
 // A backend with no spec-declared levels must not have its column clobbered.
@@ -1041,15 +1107,15 @@ func TestRefreshAgents_DoesNotClearLevelsWithoutSpec(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, thinking_effort_levels)
-		VALUES ('keep', 'Keep', 'no-spec-backend', '["xhigh"]')`)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, thinking_effort_levels)
+		VALUES ('keep', 'no-spec-backend', 'Keep', '["xhigh"]')`)
 	require.NoError(t, err)
 
 	_, err = RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
 	require.NoError(t, err)
 
 	var levelsJSON string
-	require.NoError(t, db.QueryRow("SELECT thinking_effort_levels FROM agents WHERE id = 'keep'").Scan(&levelsJSON))
+	require.NoError(t, db.QueryRow("SELECT thinking_effort_levels FROM harnesses WHERE id = 'keep'").Scan(&levelsJSON))
 	assert.Contains(t, levelsJSON, "xhigh", "an absent spec must not wipe the stored levels")
 }
 
@@ -1070,7 +1136,7 @@ func TestDiscoverAndPersistModels_RunsProbesConcurrently(t *testing.T) {
 	for i := range n {
 		backend := fmt.Sprintf("slow-probe-%d", i)
 		// 先插一个空 models、flag=0 的 agent，让 discovery 有行可写。
-		_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected)
+		_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected)
 			VALUES (?, ?, ?, '[]', 0)`, backend, backend, backend)
 		require.NoError(t, err)
 		RegisterModelSource(PluginSource(backend, func() ([]AgentModel, string) {
@@ -1101,7 +1167,7 @@ func TestStartModelDiscoveryAsync_PersistsAndReloads(t *testing.T) {
 	isolateAgentGlobals(t)
 
 	const backend = "async-probe"
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected)
 		VALUES (?, ?, ?, '[]', 0)`, backend, backend, backend)
 	require.NoError(t, err)
 	// 第二个参数是 CLI 命令：留空表示该 backend 无 CLI（mock/ACP-only），
@@ -1119,16 +1185,15 @@ func TestStartModelDiscoveryAsync_PersistsAndReloads(t *testing.T) {
 
 	var modelsJSON string
 	require.NoError(t, db.QueryRow(
-		`SELECT models FROM agents WHERE backend = ?`, backend,
+		`SELECT models FROM harnesses WHERE vendor = ?`, backend,
 	).Scan(&modelsJSON))
 	assert.Contains(t, modelsJSON, "m1", "发现的模型必须已落库")
 
-	// 内存必须已重载：Agents 是 map[string]*Agent，按 agent id 索引；这里
-	// agent id == backend。
-	require.NotNil(t, GetAgent(backend), "agent 应已在内存中")
-	assert.True(t, slices.ContainsFunc(GetAgent(backend).Models,
+	// 内存必须已重载：harnesses 按 id 索引。
+	require.NotNil(t, GetHarness(backend), "harness 应已在内存中")
+	assert.True(t, slices.ContainsFunc(GetHarness(backend).Models,
 		func(m AgentModel) bool { return m.ID == "m1" }),
-		"内存里的 agent 必须带上刚发现的模型")
+		"内存里的 harness 必须带上刚发现的模型")
 }
 
 // TestStartModelDiscoveryAsync_UsesInjectedLock 断言注入的锁被用来包裹内存重载，
@@ -1140,7 +1205,7 @@ func TestStartModelDiscoveryAsync_UsesInjectedLock(t *testing.T) {
 	isolateAgentGlobals(t)
 
 	const backend = "lock-probe"
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, models, models_auto_detected)
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, models, models_auto_detected)
 		VALUES (?, ?, ?, '[]', 0)`, backend, backend, backend)
 	require.NoError(t, err)
 	RegisterModelSource(StaticSource(backend, "", []AgentModel{{ID: "m1", Name: "M1"}}))
@@ -1154,9 +1219,9 @@ func TestStartModelDiscoveryAsync_UsesInjectedLock(t *testing.T) {
 	var hadAgentBeforeLock bool
 	var hasAgentAfterLock bool
 	lock := func(fn func()) {
-		hadAgentBeforeLock = GetAgent(backend) != nil
+		hadAgentBeforeLock = GetHarness(backend) != nil
 		fn()
-		hasAgentAfterLock = GetAgent(backend) != nil
+		hasAgentAfterLock = GetHarness(backend) != nil
 	}
 
 	done := make(chan struct{})
@@ -1168,7 +1233,7 @@ func TestStartModelDiscoveryAsync_UsesInjectedLock(t *testing.T) {
 		t.Fatal("异步发现未在 5s 内完成")
 	}
 	assert.False(t, hadAgentBeforeLock,
-		"进入锁时不应已有 agent——否则重载发生在锁外")
+		"进入锁时不应已有 harness——否则重载发生在锁外")
 	assert.True(t, hasAgentAfterLock,
 		"重载必须在锁内完成（否则与 handler 读 Agents 竞争）")
 }
@@ -1213,7 +1278,7 @@ func TestLoadAgentsFromDBRows_MCPServersDefaultIsAll(t *testing.T) {
 func TestLoadAgentsFromDBRows_MalformedMCPPolicyFallsBackToAll(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend, mcp_servers)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id, mcp_servers)
 		VALUES ('a1', 'A1', 'claude', 'not json')`)
 	require.NoError(t, err)
 
@@ -1301,8 +1366,8 @@ func TestLoadAgentsIntoMemoryFromDB_KeepsAppSource(t *testing.T) {
 	isolateAgentGlobals(t)
 
 	_, err := db.Exec(`INSERT INTO agents
-		(id, name, backend, source_app, source_key, tool_policy_custom)
-		VALUES ('app.demo.butler', 'Butler', 'x', 'demo', 'butler', 1)`)
+		(id, name, harness_id, source_app, source_key, tool_policy_custom)
+		VALUES ('app.demo.butler', 'Butler', 'hx', 'demo', 'butler', 1)`)
 	require.NoError(t, err)
 
 	require.NoError(t, LoadAgentsIntoMemoryFromDB(db))
@@ -1311,4 +1376,88 @@ func TestLoadAgentsIntoMemoryFromDB_KeepsAppSource(t *testing.T) {
 	assert.Equal(t, "demo", a.SourceApp)
 	assert.Equal(t, "butler", a.SourceKey)
 	assert.True(t, a.ToolPolicyCustom)
+}
+
+// Fresh install: the built-in agent exists, is not disabled, and carries the
+// built-in vendor so the three background paths can resolve it.
+func TestRefreshAgents_EnsuresTheBuiltinAgentOnAFreshInstall(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+
+	_, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+
+	a := GetAgent("builtin")
+	require.NotNil(t, a, "a fresh install must have the built-in agent")
+	assert.Equal(t, "ClawBench Agent", a.Name)
+	assert.Equal(t, "builtin", a.Backend)
+	assert.Equal(t, "builtin", a.HarnessID)
+	assert.False(t, a.Disabled)
+	assert.True(t, a.BuiltinBackend, "the in-process flag is derived from the vendor spec")
+}
+
+// A user who deletes the built-in agent gets it back on the next start: that is
+// the documented contract of builtintask.BuiltinAgentID and the pre-split
+// behavior (the vendor is NoCLI, so the scan always saw it as present). The
+// user's off switch is disabling the agent, not deleting it.
+func TestRefreshAgents_RestoresADeletedBuiltinAgent(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+
+	_, err := RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+	require.NotNil(t, GetAgent("builtin"))
+
+	// The user deletes it (row and memory).
+	_, err = db.Exec("DELETE FROM agents WHERE id = 'builtin'")
+	require.NoError(t, err)
+	DeleteAgent("builtin")
+	require.Nil(t, GetAgent("builtin"))
+
+	_, err = RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+	require.NotNil(t, GetAgent("builtin"), "the built-in agent is ensured on every start")
+	assert.Equal(t, "builtin", GetAgent("builtin").HarnessID)
+
+	// A user who DISABLED it keeps it disabled: the row exists, so nothing is
+	// re-created and the disabled flag is left alone.
+	_, err = db.Exec("UPDATE agents SET disabled = 1 WHERE id = 'builtin'")
+	require.NoError(t, err)
+	_, err = RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+	assert.True(t, GetAgent("builtin").Disabled, "a disabled built-in agent must stay disabled")
+}
+
+// The name-uniqueness rule reads the in-memory harness list, which is only
+// loaded at the end of a refresh — so the scan must load it FIRST. Without that
+// the check is a no-op on the startup path, which is the one that runs at every
+// boot.
+func TestRefreshAgents_AvoidsAnExistingHarnessNameAtStartup(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+	resetHarnessGlobals(t)
+
+	// A hand-added instance already carries the vendor's display name, and
+	// memory is EMPTY here (a cold start).
+	_, err := db.Exec(`INSERT INTO harnesses (id, vendor, name, detected)
+		VALUES ('claude-manual', 'claude', 'Claude Code', 1)`)
+	require.NoError(t, err)
+
+	withBackendSpec(t, BackendSpec{
+		ID: "claude-scan", Backend: "claude-scan", DefaultCmd: "no-such-cli", Name: "Claude Code", NoCLI: true,
+	})
+	// A second vendor whose name does not collide, to prove the scan still works.
+	withBackendSpec(t, BackendSpec{
+		ID: "other-scan", Backend: "other-scan", DefaultCmd: "no-such-cli-2", Name: "Other", NoCLI: true,
+	})
+
+	_, err = RefreshAgents(db, RefreshOptions{SkipDiscovery: true})
+	require.NoError(t, err)
+
+	names := map[string]int{}
+	for _, h := range GetHarnessList() {
+		names[h.Name]++
+	}
+	assert.Equal(t, 1, names["Claude Code"], "the scanned default must not duplicate a hand-added name")
+	assert.Equal(t, 1, names["Other"], "an unrelated vendor keeps its own name")
 }

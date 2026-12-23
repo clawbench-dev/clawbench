@@ -1167,16 +1167,18 @@ func TestRefactor_GlobalSetters(t *testing.T) {
 		assert.False(t, getSessionAutoApprove("other"))
 	})
 
-	t.Run("SetPermissionStateChangeCallback", func(t *testing.T) {
-		orig := onPermissionStateChange
-		defer func() { onPermissionStateChange = orig }()
+	t.Run("SetTimelineSessionResolver", func(t *testing.T) {
+		orig := resolveTimelineSession
+		defer func() { resolveTimelineSession = orig }()
 
-		called := false
-		SetPermissionStateChangeCallback(func(sid string, pending bool, toolName string, toolInput string) {
-			called = true
+		SetTimelineSessionResolver(func(sid string) string {
+			if sid == "member" {
+				return "group"
+			}
+			return sid
 		})
-		onPermissionStateChange("test", true, "WriteTextFile", "")
-		assert.True(t, called)
+		assert.Equal(t, "group", resolveTimelineSession("member"))
+		assert.Equal(t, "other", resolveTimelineSession("other"))
 	})
 }
 

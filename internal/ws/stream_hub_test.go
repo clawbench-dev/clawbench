@@ -301,6 +301,23 @@ func TestStreamEventToPayload_Content(t *testing.T) {
 	assert.Equal(t, "hello", m["content"])
 }
 
+// A platform-planted card block rides the wire as its own JSON: the client
+// appends it to the owning message, and the same shape is what the history row
+// stores.
+func TestStreamEventToPayload_Card(t *testing.T) {
+	block := &model.ContentBlock{
+		Type: "card", ID: "elic_1", Name: "ask", Done: true,
+		Input:            map[string]any{"questions": []any{}},
+		CardPresentation: "dialog",
+		CardChannel:      "waiter",
+	}
+	payload := StreamEventToPayload(ai.StreamEvent{Type: "card", Card: block})
+	got, ok := payload.(*model.ContentBlock)
+	assert.True(t, ok, "the card block itself is the payload")
+	assert.Equal(t, "elic_1", got.ID)
+	assert.Equal(t, "dialog", got.CardPresentation)
+}
+
 func TestStreamEventToPayload_Thinking(t *testing.T) {
 	payload := StreamEventToPayload(ai.StreamEvent{Type: "thinking", Content: "thought"})
 	m, ok := payload.(map[string]string)
@@ -401,6 +418,52 @@ func TestStreamEventToPayload_Done(t *testing.T) {
 	payload := StreamEventToPayload(ai.StreamEvent{Type: "done"})
 	_, ok := payload.(map[string]any)
 	assert.True(t, ok)
+}
+
+// The final_blocks frame hands the client the finished turn in the SLIM block
+// shape: a tool_use block carries identity/status only (its input/output live in
+// chat_tool_calls and are fetched by the tool-detail loader), so a turn with
+// dozens of large tool results cannot balloon the frame. Interactive blocks keep
+// their input inline, and thinking text is sent in full.
+func TestStreamEventToPayload_FinalBlocksIsSlim(t *testing.T) {
+	payload := StreamEventToPayload(ai.StreamEvent{
+		Type: "final_blocks",
+		Blocks: []model.ContentBlock{
+			{
+				Type: "tool_use", Name: "Read", ID: "t1", Done: true, Status: "success",
+				Input: map[string]any{"file_path": "/a.go"}, Output: "very long output",
+			},
+			{
+				Type: "card", ID: "elic-1", Name: "ask", Done: true,
+				Input:            map[string]any{"questions": []any{}},
+				CardPresentation: "dialog", CardChannel: "waiter",
+			},
+			{Type: "thinking", Text: "reasoning", ThinkID: "th_x", Done: true},
+		},
+	})
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+
+	var body struct {
+		Blocks []map[string]any `json:"blocks"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &body))
+	require.Len(t, body.Blocks, 3)
+
+	if _, ok := body.Blocks[0]["input"]; ok {
+		t.Error("final_blocks must not carry a tool call's input — it lives in chat_tool_calls")
+	}
+	if _, ok := body.Blocks[0]["output"]; ok {
+		t.Error("final_blocks must not carry a tool call's output — it lives in chat_tool_calls")
+	}
+	assert.Equal(t, "t1", body.Blocks[0]["id"], "the block must stay identifiable")
+	assert.Equal(t, true, body.Blocks[0]["done"])
+
+	if _, ok := body.Blocks[1]["input"]; !ok {
+		t.Error("a card block keeps its payload inline")
+	}
+	assert.Equal(t, "dialog", body.Blocks[1]["presentation"], "a card block rides in full")
+	assert.Equal(t, "reasoning", body.Blocks[2]["text"], "thinking text rides along in full")
 }
 
 func TestStreamEventToPayload_ReplayDone(t *testing.T) {

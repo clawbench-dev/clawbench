@@ -182,7 +182,7 @@ func TestSkillWrite_CreateRequiresAllowCreate(t *testing.T) {
 		"name":        "deploy",
 		"action":      "create",
 		"description": "Ship it.",
-		"body":        "# Steps\n\n- run it\n",
+		"body":        "# Steps\n\n## 步骤\n\n1. run it\n",
 	}))
 	if !res.IsError || !strings.Contains(res.Text, "allow_create_skill") {
 		t.Fatalf("create must be refused when not offered, got %q", res.Text)
@@ -281,6 +281,50 @@ func TestValidateSkillContent_ReportsEachFailure(t *testing.T) {
 				t.Fatalf("validateSkillContent = %q, want it to mention %q", got, c.want)
 			}
 		})
+	}
+}
+
+// A created skill must be a how-to document, not a one-line note: the body
+// needs a markdown heading and at least one step. Patches are exempt.
+func TestValidateSkillBodyShape_RejectsAOneLineNote(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"one sentence", "产物必须输出到 .clawbench-web/", "no markdown heading"},
+		{"heading but no step", "## 适用\n改界面时用。", "no steps"},
+		{"full how-to", "## 适用\n改界面时用。\n\n## 步骤\n\n1. 先看清单。\n2. 再改。", ""},
+		{"bulleted steps", "# 改法\n\n- 先看清单\n- 再改", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := validateSkillBodyShape(c.body)
+			if c.want == "" {
+				if got != "" {
+					t.Fatalf("a proper body must pass, got %q", got)
+				}
+				return
+			}
+			if !strings.Contains(got, c.want) {
+				t.Fatalf("validateSkillBodyShape = %q, want it to mention %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A patch that inserts a second --- block (a new header above the old one)
+// must be refused: the scanner reads only the first block, so the skill would
+// keep its old description while the panel showed the new one.
+func TestValidateSkillContent_RejectsASecondFrontmatterBlock(t *testing.T) {
+	dup := "---\nname: x\ndescription: new\n---\n\n---\nname: x\ndescription: old\n---\n\n# body\n"
+	if got := validateSkillContent(dup); !strings.Contains(got, "second frontmatter") {
+		t.Fatalf("a doubled frontmatter must be refused, got %q", got)
+	}
+	// A horizontal rule after the frontmatter is not a second block.
+	hr := "---\nname: x\ndescription: y\n---\n\n# body\n\n---\n\nmore\n"
+	if got := validateSkillContent(hr); got != "" {
+		t.Fatalf("a horizontal rule is not a second frontmatter, got %q", got)
 	}
 }
 

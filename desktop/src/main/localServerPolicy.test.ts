@@ -51,14 +51,29 @@ describe('chooseEmbeddedPort', () => {
 })
 
 describe('reservedPortsForEmbedded', () => {
-  it('lists the ports of saved servers, including implicit ones', () => {
+  it('lists the ports of saved servers on this machine, including implicit ones', () => {
     const ports = reservedPortsForEmbedded([
-      'https://192.168.1.10:8443',
-      'http://nas.local',
-      'https://example.com',
+      'https://127.0.0.1:8443',
+      'http://localhost',
+      'https://[::1]',
       'not a url',
     ])
     expect(ports.sort((a, b) => a - b)).toEqual([80, 443, 8443])
+  })
+
+  it('ignores rows on other machines — only this machine can collide with the embedded server', () => {
+    // The bug this pins: saving a remote server on the default port (20000)
+    // reserved that port number, so the embedded server walked to 20001 — a new
+    // origin, so theme, dock layout and the dismissed welcome panel all looked
+    // reset after switching servers and back.
+    expect(reservedPortsForEmbedded(['http://192.168.1.10:20000', 'https://example.com:20000'])).toEqual([])
+    expect(reservedPortsForEmbedded(['http://192.168.1.10:20000'], ['10.0.0.5'])).toEqual([])
+  })
+
+  it('still reserves loopback rows and rows naming this machine\'s own interface', () => {
+    expect(reservedPortsForEmbedded(['http://127.0.0.1:20000', 'http://localhost:20000'])).toEqual([20000])
+    expect(reservedPortsForEmbedded(['http://192.168.1.5:20000'], ['192.168.1.5'])).toEqual([20000])
+    expect(reservedPortsForEmbedded(['http://[::1]:20000'])).toEqual([20000])
   })
 })
 

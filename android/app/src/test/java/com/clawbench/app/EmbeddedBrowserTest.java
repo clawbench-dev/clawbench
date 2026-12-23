@@ -188,7 +188,7 @@ public class EmbeddedBrowserTest {
         final String[] captured = new String[1];
         MainActivity a = new MainActivity() {
             @Override
-            void dispatchBrowserResult(String reqId, String payloadJson) {
+            public void dispatchBrowserResult(String reqId, String payloadJson) {
                 captured[0] = payloadJson;
             }
         };
@@ -203,7 +203,7 @@ public class EmbeddedBrowserTest {
         final String[] captured = new String[1];
         MainActivity a = new MainActivity() {
             @Override
-            void dispatchBrowserResult(String reqId, String payloadJson) {
+            public void dispatchBrowserResult(String reqId, String payloadJson) {
                 captured[0] = payloadJson;
             }
         };
@@ -258,18 +258,18 @@ public class EmbeddedBrowserTest {
         final List<String> results = new ArrayList<>();
 
         @Override
-        FrameLayout browserRootContainer() {
+        public FrameLayout browserRootContainer() {
             if (root == null) root = new FrameLayout(this);
             return root;
         }
 
         @Override
-        void dispatchBrowserState(String stateJson) {
+        public void dispatchBrowserState(String stateJson) {
             states.add(stateJson);
         }
 
         @Override
-        void dispatchBrowserResult(String reqId, String payloadJson) {
+        public void dispatchBrowserResult(String reqId, String payloadJson) {
             results.add(payloadJson);
         }
     }

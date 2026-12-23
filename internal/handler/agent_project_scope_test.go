@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/model"
 	plugtasks "clawbench/internal/plugin/tasks"
 	"clawbench/internal/service"
@@ -134,7 +135,7 @@ func TestAgentDelete_TakeoverTargetRespectsProjectScope(t *testing.T) {
 
 	// A global agent project B can see: this must become the takeover target.
 	helper := &model.Agent{ID: "global-helper", Name: "GlobalHelper", Backend: "claude"}
-	require.NoError(t, service.SaveAgent(store.WriteDB(), helper))
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), helper))
 	model.AddAgent(helper)
 
 	_, err = store.UnsafeDBForTest().Exec(
@@ -330,40 +331,50 @@ func TestServeSessions_Post_DefaultFallbackRespectsScope(t *testing.T) {
 		"the scope-aware default fallback must skip an agent scoped to another project")
 }
 
-// TestServeAgentsRescan_FiltersByProjectScope verifies POST /api/agents/rescan
-// returns the same project-filtered list as GET (it previously leaked every
-// scoped agent).
-func TestServeAgentsRescan_FiltersByProjectScope(t *testing.T) {
+// TestServeAgentsRescanIsGone pins that rescanning is no longer an AGENT
+// action: it moved to /api/harnesses/rescan (a scan creates harnesses, not
+// agents). Leaving the old path alive would let a client create agents by
+// scanning, which the split removed on purpose.
+func TestServeAgentsRescanIsGone(t *testing.T) {
 	defer setupAgentTestEnv(t)()
-
-	projA := "/tmp/agent-rescan-a"
-	projB := "/tmp/agent-rescan-b"
-	idA, err := store.ProjectIDForPath(projA)
-	require.NoError(t, err)
-	_, err = store.ProjectIDForPath(projB)
-	require.NoError(t, err)
-
-	scoped := model.Agents["claude"]
-	scoped.ProjectID = &idA
-	model.Agents["claude"] = scoped
-	for i, a := range model.AgentList {
-		if a.ID == "claude" {
-			model.AgentList[i] = scoped
-		}
-	}
-	// The scope must ALSO be in the DB: rescan reloads the roster from disk, so
-	// an in-memory-only edit is wiped before the response is built.
-	_, err = store.WriteExec("UPDATE agents SET project_id = ? WHERE id = 'claude'", idA)
-	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodPost, "/api/agents/rescan", nil)
 	req = withAuthCookie(req, model.SessionToken)
-	req = withProjectCookie(req, projB)
+	req = withProjectCookie(req, "/tmp/agent-rescan-b")
 	w := callHandler(ServeAgentSubRoutes, req)
+	assert.Equal(t, http.StatusNotFound, w.Code, "rescanning is a harness action now")
+}
+
+// TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgentsForExistingHarnesses
+// pins what a scan does now: it re-probes every vendor CLI and reports the
+// HARNESS list. A newly inserted harness gets a default agent (that is the
+// "born with an expert" rule), but an EXISTING harness is never given an agent
+// — the fixture's two harnesses already have one each, so the roster is
+// unchanged. The built-in agent is ensured on every start because three
+// background paths address it by id.
+func TestHarnessesRescan_ReturnsHarnessesAndCreatesNoAgents(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	before := map[string]bool{}
+	for _, a := range model.GetAgentList() {
+		before[a.ID] = true
+	}
+
+	req := newRequest(t, http.MethodPost, "/api/harnesses/rescan", nil)
+	req = withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeHarnessSubRoutes, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	ids := agentIDsFromList(t, w.Body.Bytes())
-	assert.False(t, ids["claude"], "rescan must not leak an agent scoped to another project")
-	assert.True(t, ids["codebuddy"], "global agents must still appear in rescan")
+
+	var resp harnessesResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.NotEmpty(t, resp.Harnesses, "a rescan reports the harness list")
+	for _, a := range model.GetAgentList() {
+		if a.ID == "builtin" {
+			continue
+		}
+		assert.True(t, before[a.ID],
+			"scanning must not create agents for existing harnesses (%s appeared)", a.ID)
+	}
 }
 
 // scopeAgentToOtherProject swaps the in-memory roster to a single agent scoped

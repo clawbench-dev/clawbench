@@ -87,7 +87,7 @@ func TestToolsSearchRegisteredAll(t *testing.T) {
 		got[tool.Name] = tool
 	}
 	want := []string{
-		"search_conversations", "list_projects", "get_message", "get_session", "search_sessions",
+		"search_conversations", "list_projects", "get_message", "export_session", "search_sessions",
 		"search_knowledge_base", "list_kb_collections", "list_kb_documents", "query_usage",
 	}
 	require.Len(t, listed.Tools, len(want), "工具清单不能多也不能少")
@@ -248,24 +248,59 @@ func TestGetMessage(t *testing.T) {
 	require.Equal(t, []string{"GET /api/rag/message"}, fg.seen)
 }
 
-func TestGetSessionTruncates(t *testing.T) {
-	cs, _ := newToolsTestServer(t, map[string]http.HandlerFunc{
-		"/api/rag/session": func(w http.ResponseWriter, r *http.Request) {
-			require.Equal(t, "s1", r.URL.Query().Get("id"))
-			_, _ = w.Write([]byte(`{"session_id":"s1","total":3,"messages":[
-				{"id":1,"role":"user","content":"一","createdAt":"2026-12-01T00:00:00Z"},
-				{"id":2,"role":"assistant","content":"二","createdAt":"2026-12-01T00:00:01Z"},
-				{"id":3,"role":"user","content":"三","createdAt":"2026-12-01T00:00:02Z"}]}`))
+func TestExportSession(t *testing.T) {
+	cs, fg := newToolsTestServer(t, map[string]http.HandlerFunc{
+		"/api/rag/session-export": func(w http.ResponseWriter, r *http.Request) {
+			require.Equal(t, http.MethodPost, r.Method, "session-export 是 POST")
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			require.Equal(t, "s1", body["session_id"])
+			// 导出文件写在当前项目里，项目 cookie 必须带着。
+			_, err := r.Cookie(ProjectCookieName())
+			require.NoError(t, err)
+			_, _ = w.Write([]byte(`{"path":"/p/.clawbench/exports/s1.txt","message_count":184,"byte_size":3120445}`))
 		},
 	})
-	out, err := callToolJSON(t, cs, "get_session", map[string]any{"session_id": "s1", "limit": 2})
+	out, err := callToolJSON(t, cs, "export_session", map[string]any{"session_id": "s1"})
 	require.NoError(t, err)
-	require.EqualValues(t, 3, out["total"])
-	require.Equal(t, true, out["truncated"])
-	msgs := out["messages"].([]any)
-	require.Len(t, msgs, 2)
-	require.Equal(t, "一", msgs[0].(map[string]any)["content"])
-	require.Equal(t, "二", msgs[1].(map[string]any)["content"])
+	require.Equal(t, "/p/.clawbench/exports/s1.txt", out["path"])
+	require.EqualValues(t, 184, out["message_count"])
+	require.EqualValues(t, 3120445, out["byte_size"])
+	// 会话内容不进上下文：回来的只有路径、规模与几条查找提示。
+	require.Len(t, out, 4)
+	hints := out["hints"].([]any)
+	require.NotEmpty(t, hints)
+	require.Contains(t, hints[1], "[message_id=", "提示里要有可直接照抄的 grep 记号")
+	require.Contains(t, hints[2], "---- tool: ")
+	require.Equal(t, []string{"POST /api/rag/session-export"}, fg.seen)
+
+	before := len(fg.seen)
+	_, err = callToolJSON(t, cs, "export_session", map[string]any{"session_id": "   "})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "session_id must not be empty")
+	require.Len(t, fg.seen, before, "空 session_id 不该打到主进程")
+}
+
+func TestSearchSessionsEmptyQueryBrowsesRecent(t *testing.T) {
+	cs, _ := newToolsTestServer(t, map[string]http.HandlerFunc{
+		"/api/rag/session-search": func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			require.Equal(t, "", body["q"], "空查询要原样发空串，主进程据此走浏览态")
+			require.Equal(t, "archived", body["archived"])
+			require.Equal(t, "oldest", body["sort"])
+			_, _ = w.Write([]byte(`{"mode":"recent","total":1,"sessions":[
+				{"session_id":"s1","session_title":"上周的讨论","session_type":"chat","project_path":"/p",
+				 "created_at":"2026-12-01T00:00:00Z","match_count":0,"chunks":[]}]}`))
+		},
+	})
+	out, err := callToolJSON(t, cs, "search_sessions", map[string]any{
+		"archived": "archived", "sort": "oldest",
+	})
+	require.NoError(t, err)
+	hits := out["hits"].([]any)
+	require.Len(t, hits, 1)
+	require.Equal(t, "上周的讨论", hits[0].(map[string]any)["session_title"])
 }
 
 func TestSearchSessions(t *testing.T) {
@@ -316,8 +351,10 @@ func TestSearchKnowledgeBase(t *testing.T) {
 	require.Equal(t, "制度", hit["collection_name"])
 	require.Equal(t, "p.12", hit["location"])
 	require.Equal(t, "年假 15 天", hit["passage"])
-	// 内部 id 和分数不下发。
-	for _, k := range []string{"chunk_id", "document_id", "collection_id", "score"} {
+	// document_id 要留着：模型拿它去 delete_kb_document / 引用统计；
+	// 其余内部字段与分数不下发。
+	require.EqualValues(t, 7, hit["document_id"])
+	for _, k := range []string{"chunk_id", "collection_id", "score"} {
 		require.NotContains(t, hit, k)
 	}
 }
@@ -326,7 +363,7 @@ func TestListKBCollectionsAndDocuments(t *testing.T) {
 	cs, _ := newToolsTestServer(t, map[string]http.HandlerFunc{
 		"/api/kb/collections": func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"collections":[
-				{"id":3,"name":"制度","scope":"project","doc_count":4,"failed_count":1,"auto_inject":true,"pinned":false}]}`))
+				{"id":3,"name":"制度","scope":"project","doc_count":4,"failed_count":1}]}`))
 		},
 		"/api/kb/documents": func(w http.ResponseWriter, r *http.Request) {
 			require.Equal(t, "3", r.URL.Query().Get("collection_id"))

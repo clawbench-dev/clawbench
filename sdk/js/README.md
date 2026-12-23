@@ -17,7 +17,8 @@ ClawBench 应用页面用的浏览器 SDK：让应用页面调用平台能力（
 - `hosted-apps-dev/docs/` — 从建目录、写清单、写后端、写卡片，到打包安装。从 `docs/README.md` 读起
 - `hosted-apps-dev/AGENTS.md` — 写应用之前先读的规约（让 AI 写时一并交给它）
 - `hosted-apps-dev/scaffold/` — 复制走就能跑的最小应用
-- `hosted-apps-dev/todo-app/` — 带后端、页面、卡片、智能体、MCP 的完整样例
+- `hosted-apps-dev/todo-app/` — 带后端、页面、卡片、专家、MCP 的完整样例
+- `hosted-apps-dev/expert-app/` — 纯前端样例：一个应用带多个专家（各有提示词、技能、工具权限）
 
 路径在 `node_modules/@xulongzhe/clawbench-app-sdk/` 下。
 
@@ -78,7 +79,7 @@ getClient(): ClawbenchClient
 - `upload`：把一张图片传给平台（需要 `file.upload` 能力）。按内容哈希命名、落到项目的 `.clawbench/uploads/`，返回 `{ path, name, size, deduped }`；只接受 PNG / JPEG / GIF / WebP，单张上限 2MB。
 - `injectChat`：把文字和/或图片放进聊天输入框，**不发送**。`files` 是 `upload` 返回的路径。
 - `dragItem` / `dragItemEnd`：在页面自己的 `dragstart` 里把一条内容写成拖拽载荷（`{ title, subtitle, text, images }`），落到聊天区是一张附件卡片。`images` 只能用 `upload()` 返回的路径。
-- `openChat`：打开本应用自己的某个智能体的聊天（`{ agent, text }`），`text` 只放进输入框、不自动发送。
+- `openChat`：打开本应用自己的某个专家的聊天（`{ agent, text }`），`text` 只放进输入框、不自动发送。
 - `openFile`：用平台的文件查看器打开一个文件（路径相对项目根，或项目外的绝对路径）。
 - `getContext` / `onContext`：拿宿主环境（`theme`、`themeBase`、`themeValue`、`locale`、`uiScale`）。`getContext` 同步返回缓存；`onContext` 注册即回调一次，返回取消订阅函数。`theme` 是解析后的主题 id（如 `gruvbox-dark`），`themeBase` 只是 `dark` / `light`。
 - `onDataChange` / `dataChanged`：AI 完成一轮对话或同一应用的其它视图改过数据时，宿主会通知 `onDataChange` 的回调重新取数；自己改了数据就调 `dataChanged()` 让别的视图刷新。

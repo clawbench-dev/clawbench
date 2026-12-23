@@ -5,7 +5,7 @@
          main way to find a link again ("which conversations did I share?"). -->
     <div class="share-header">
       <div class="share-breadcrumb">
-        <Share2 :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><Share2 :size="16" /></span>
         <span>{{ t('nav.share') }}</span>
         <span v-if="items.length > 0" class="share-count">{{ t('shareCenter.count', { count: items.length }) }}</span>
       </div>
@@ -60,7 +60,7 @@
       <div v-else-if="errorText" class="share-hint share-hint--error">
         <AlertTriangle class="empty-state__icon" />
         <span>{{ errorText }}</span>
-        <button class="share-retry" type="button" @click="reload">{{ t('common.retry') }}</button>
+        <button class="fbtn" type="button" @click="reload">{{ t('common.retry') }}</button>
       </div>
 
       <EmptyState
@@ -188,7 +188,11 @@
                  action twice. The share button degrades to copying on hosts
                  without a sheet, which is where the remaining copy lives.
                  普通行而不是 ActionBar：ActionBar 的 bar 模式把每个按钮钉成
-                 24px 方块（.ab--bar 规则），带文字的按钮会被压扁重叠。 -->
+                 24px 方块（.ab--bar 规则），带文字的按钮会被压扁重叠。
+                 一行全是共享的 .fbtn 药丸，单动作只带图标的用 .fbtn-icon：
+                 同高同圆角同边框，只是宽度收成 24dp 方形。整行都是图标，不给
+                 某一个按钮单独配文字——那样又会读成两种形状。含义全靠 title
+                 （悬停提示）与 aria-label 承载，所以每个按钮都必须有。 -->
             <div class="share-actions" role="toolbar">
               <!-- Open the THING, not the link: the file/folder in the viewer,
                    the conversation in chat, the meeting record in its panel.
@@ -197,7 +201,7 @@
                    nothing left to land on. -->
               <button
                 v-if="canOpenSource(item)"
-                class="icon-btn"
+                class="fbtn fbtn-icon"
                 type="button"
                 data-action="open-source"
                 :title="t(sourceLabelKey(item))"
@@ -210,7 +214,7 @@
                 <component :is="MEETING_ICON" v-else :size="14" />
               </button>
               <button
-                class="fbtn"
+                class="fbtn fbtn-icon"
                 type="button"
                 data-action="open-page"
                 :title="t('shareCenter.openPage')"
@@ -218,10 +222,9 @@
                 @click="openLink"
               >
                 <ExternalLink :size="14" />
-                {{ t('shareCenter.openPageShort') }}
               </button>
               <button
-                class="fbtn"
+                class="fbtn fbtn-icon"
                 type="button"
                 data-action="share-settings"
                 :title="t('shareCenter.securityTitle')"
@@ -229,7 +232,6 @@
                 @click="openSecurity(item)"
               >
                 <Lock :size="14" />
-                {{ t('shareCenter.securityTitle') }}
               </button>
               <!-- The page link and the file itself are two different URLs, and
                    "I want to download it directly" is a different intent from
@@ -242,7 +244,7 @@
                    openable — the switch governs the bytes, not the preview. -->
               <button
                 v-if="item.kind === 'file' && !item.sourceGone && allowDownload && !item.hasPassword"
-                class="icon-btn"
+                class="fbtn fbtn-icon"
                 type="button"
                 data-action="copy-direct"
                 :title="t('shareCenter.copyDirectLink')"
@@ -256,7 +258,7 @@
                    复制按钮，再来一个就是同一个动作两遍。 -->
               <button
                 v-if="canShare"
-                class="icon-btn"
+                class="fbtn fbtn-icon"
                 type="button"
                 :title="t('shareCenter.shareTo')"
                 :aria-label="t('shareCenter.shareTo')"
@@ -266,7 +268,7 @@
                 <Share2 :size="14" />
               </button>
               <button
-                class="fbtn"
+                class="fbtn fbtn-icon"
                 type="button"
                 data-action="mail"
                 :title="t('shareCenter.mail')"
@@ -274,13 +276,12 @@
                 @click="sendByMail(item)"
               >
                 <Mail :size="14" />
-                {{ t('shareCenter.mail') }}
               </button>
               <!-- Meetings have no "revoke": the link IS the record. Unpublishing
                    is the closest thing, and it only affects the post-meeting
                    link — a running room stays joinable. -->
               <button
-                class="fbtn fbtn-danger"
+                class="fbtn fbtn-icon fbtn-danger"
                 type="button"
                 data-action="revoke"
                 :title="t('shareCenter.revoke')"
@@ -288,7 +289,6 @@
                 @click="revokeOne(item)"
               >
                 <Trash2 :size="14" />
-                {{ t('shareCenter.revoke') }}
               </button>
             </div>
           </div>
@@ -976,16 +976,6 @@ watch(
   color: var(--color-red);
 }
 
-.share-retry {
-  padding: var(--space-3) calc(14 * var(--dp));
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color, #dee2e6);
-  background: var(--bg-tertiary, #f0f0f0);
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-md);
-  cursor: pointer;
-}
-
 .share-list {
   display: flex;
   flex-direction: column;
@@ -1222,32 +1212,10 @@ watch(
   gap: 2px;
 }
 
-/* 图标式小按钮：只有一个动作、不需要文字（复制、刷新、打开来源、直链、分享到其他应用）。
-   与文字按钮区分：文字按钮是 .fbtn，两者高度一致，混排在同一行不会跳。 */
-.icon-btn {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(24 * var(--dp));
-  height: calc(24 * var(--dp));
-  padding: 0;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.icon-btn:hover:not(:disabled) {
-  border-color: var(--accent-color);
-  color: var(--text-primary);
-}
-
-.icon-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
+/* 这一行里的图标按钮（打开来源、复制直链、分享到其他应用）用的是共享药丸的
+   图标变体 .fbtn-icon，不再有本地副本：本地那份带 1px 边框的方块和旁边的
+   药丸是两套形状，截图里一眼就能看出来。访问记录的刷新按钮走全站统一的
+   `.icon-btn`（css/components.css）。 */
 
 .share-row-views {
   display: flex;

@@ -1,61 +1,117 @@
-# 代理注册表
+# 代理注册表（端口映射）
 
-代理注册表（ProxyRegistry）管理端口转发端口的注册、健康检查和自动检测。它是**两种传输共用的白名单 / 保留端口 / `SetReverseBound` 面**：SSH 通道（`internal/ssh/server.go`）与 HTTP/2 流隧道（`POST /api/tunnel/stream` 与 `/api/tunnel/control`，见 [SSH 隧道](ssh-tunnel.md) 的「h2 流隧道」）都经它判定端口是否允许、是否保留，以及反向映射的 `Active` 状态。它解决了一个关键问题：隧道在 TCP 层面转发，但后端 Web 服务（如数据库管理界面、API 文档）依赖 HTTP Host 头做虚拟主机路由，TCP 转发后 Host 仍是 `localhost`，导致虚拟主机后端无法正确响应。反向代理通过重写 Host 头解决了这个问题。
+代理注册表（`ProxyRegistry`，进程内单例 `portregistry.ProxyService`）管理全部端口映射：注册、分配监听端口、健康检查、`allowed_ports` 白名单与保留端口判定，以及按映射类型驱动转发。
 
-## 流程图
+一条映射有两个维度决定谁在哪里监听、谁去拨目标：
 
-### 反向代理请求流程
+| 维度 | 取值 | 含义 |
+|---|---|---|
+| `direction` | `forward`（`ssh -L`） | 客户端本地监听；服务端按客户端请求去拨目标（h2 `/api/tunnel/stream?host=&port=` 或 SSH `direct-tcpip`） |
+| | `reverse`（`ssh -R`） | **服务端在 `127.0.0.1:{localPort}` 监听**；连进来后交给对端去拨其本机目标 |
+| `targetKind` | `local`（默认） | 反向的对端是本机客户端：客户端经隧道自行申请绑定（SSH `tcpip-forward` / h2 控制流 `bind` + 客户端认领），服务端只负责配对转发 |
+| | `bridge` | 反向的对端是某台已登记桥接器（`deviceId`）：**服务端自己绑端口**，接受连接后经设备命令通道直推 `stream_open`，字节双向搬运 |
 
-```mermaid
-sequenceDiagram
-    participant 浏览器
-    participant 反向代理
-    participant 目标服务
+`protocol` 为 `http` / `https` / `ssh` / `serial`（未知值归 `http`）。`port` / `localPort` / `host` 的含义随方向翻转（见 [SSH 隧道](ssh-tunnel.md) 的方向语义表）；`serial` 目标没有 TCP host/port（`port` 固定 0）。映射作用域固定全局（无 `project_id`）。
 
-    浏览器->>反向代理: 请求 localhost:localPort
-    Note over 反向代理: Host: localhost:localPort
-    反向代理->>反向代理: 重写 Host 为目标地址
-    反向代理->>目标服务: 请求（正确的 Host）
-    目标服务-->>反向代理: 响应
-    反向代理-->>浏览器: 转发响应
-```
+## 一条映射的规则
 
-### 端口映射流程
+- **创建**：全部由用户手动创建（没有自动补建；`browser_navigate`、地址栏、聊天 localhost 链接的自动建映射早已移除），常驻直到手动删除。
+- **校验**（`MappingInput` → `normalizeMappingInput`）：
+  - `targetKind=bridge` 必须 `direction=reverse` 且 `deviceId` 非空；`targetKind=local` 忽略 `deviceId`。
+  - `protocol=serial` 必须是 `direction=reverse` + `targetKind=bridge`，且带合法串口规格（`port` 路径或安卓 `usb{vid,pid,serial}`，波特率 50–4000000、数据位 5–8、校验 none/even/odd、停止位 1/2、流控 none/rtscts/xonxoff）；缺省值 115200 8N1 none、保持 60 秒。带 `serial` 但协议不是 serial 直接拒绝。
+  - 去重身份：`(direction, targetKind, deviceId, port, host)`，serial 再拼串口目标 `Key()`（不同桥接器上的同一 `host:port` 是两条不同目标）。重复提交返回已分配的 `localPort`（不改名称与协议）。
+- **监听端口分配**：正向偏用目标端口；反向由 `allocateServerPort` bind-then-close 探测 OS，跳过保留端口（服务端主 HTTP 端口与 SSH 端口），并必须落在 `allowed_ports` 内，否则拒绝创建。正向映射改目标端口时可能改分配 `localPort`；反向 `localPort` 固定不动。客户端本地端口被占时经 `POST /api/proxy/ports/rebind` 回写新端口。新增时请求体可用 `localPort` 指定监听端口（0=自动）：已注册、越出 `allowed_ports`（仅反向）、命中保留端口或无法绑定时直接报错，不会自动改分配。
+- **`allowed_ports` 只管服务端自己监听的端口**：反向映射的 `localPort`（本机反向、桥接器反向、串口映射一致）。正向目标端口与桥接器目标端口只是被拨号，不受白名单限制。`SetAllowedPorts` 会把越界的反向映射直接移除；隧道侧 `tunnel.PortGuard.ReverseBindDenied` 与 SSH `reverseBindAllowed` 在绑定前再做一次白名单 + 保留端口检查。
+- **`active`**：正向 = 服务端探测目标可连；本机反向 = 服务端监听端口是否已被隧道客户端绑定（`SetReverseBound`）；桥接器映射 = 服务端自己的 loopback 监听器是否在跑（`startBridgeLocked` / `stopBridgeLocked`）。
+- **`enabled`**：用户启停；停用即停转发（条目保留）。
 
-```mermaid
-flowchart TD
-    A[SSH 隧道转发端口] --> B{目标端口 < 1024?}
-    B -->|是| C[映射到 1024+ 端口]
-    B -->|否| D[保持原端口]
-    C --> E[注册到 ProxyRegistry]
-    D --> E
-    E --> F[健康检查]
-    F --> G[前端展示可用端口]
-```
+## 转发实现
 
-## 功能与设计要点
+### 正向与「对端 = 本机」的反向（走隧道）
 
-### 功能清单
+- 正向：客户端本地监听，每 accept 一条连接就开一条隧道流（`POST /api/tunnel/stream?host=&port=` 或 SSH `direct-tcpip`），服务端拨目标并中继。非 localhost 目标的转发会额外起 HTTP 反向代理重写 `Host` 头（仅正向 local 目标）。
+- 本机反向：客户端经隧道申请绑定服务端端口（SSH `tcpip-forward` / h2 控制流 `bind` + 令牌认领）；服务端监听并由隧道转给该客户端去拨目标。h2 保留「挂起 + 单次 token + 客户端认领」。
+- 两条隧道共用同一份白名单 / 保留端口 / `SetReverseBound` 面，详见 [SSH 隧道](ssh-tunnel.md)。
 
-- **反向代理与 Host 重写**：将浏览器请求的 `Host: localhost:port` 重写为目标服务的原始 Host，解决虚拟主机后端在 SSH 隧道场景下的路由问题。**仅用于正向映射（ssh -L）的非 localhost 目标**
-- **端口注册与生命周期管理**：转发的端口注册到 ProxyRegistry，统一管理创建、销毁和查询。前端可以获取所有可用端口的列表
-- **方向感知（forward / reverse）**：每条映射带 `direction` 字段。`forward`（默认，ssh -L）由客户端监听、服务器拨号目标；`reverse`（ssh -R）由服务器绑定 loopback、回连客户端拨号本机目标。`port`/`localPort`/`host` 的含义随方向翻转，详见 `ssh-tunnel.md` 的方向语义表
-- **特权端口自动映射**：目标端口 < 1024 时自动映射到 1024+ 范围，兼容 Android 和非 root 环境——这些环境无法绑定特权端口
-- **注册表恒创建**：创建条件由 `cmd/server/proxy_registry_gate.go` 的 `shouldCreateProxyRegistry` 决定，现为 `return true`（两种传输共用同一份白名单 / 保留端口面）。`port_forward.transport` 现在是**真正的服务端开关**（`ssh` | `h2`，默认 `h2`）：`ssh` 时创建 SSH 监听器并让 h2 端点返回 503 `TunnelTransportDisabled`，`h2` 时**完全不监听** SSH 端口、转发只走 `/api/tunnel/*`；客户端从 `/api/ssh/info` 的 `transport` 字段跟随。已废弃的 `both` 会被归一为 `h2`。详见 [SSH 隧道](ssh-tunnel.md) 的「传输方式」。创建注册表是**无副作用**的：只起一个 5s 健康检查 goroutine 并从 DB 恢复端口行，不绑任何端口（监听是 SSH server 的职责，由 transport 决定）。
-- **反向映射的服务器端口分配**：`allocateServerPort` 在 registry 分配阶段 bind-then-close 探测 OS 并跳过保留端口（ClawBench 自身 HTTP 端口与 SSH 端口，经 `SetReservedPorts` 登记）。**改选只能发生在此阶段**——SSH bind 阶段改绑会破坏客户端按请求端口匹配 `forwarded-tcpip` 通道的约定
-- **健康检查**：定期检查转发端口的可用性，不可用的端口自动标记。前端只展示可用的端口，避免用户点击后才发现服务不可达。**反向条目完全跳过拨号探测**：目标在客户端，且拨服务器自身监听端口恒为真，其 `active` 由 `SetReverseBound` 在 `tcpip-forward` 成功/释放时驱动
-- **端口自动检测**：`/api/proxy/detect` 端点扫描常用端口，发现可用的开发服务。用户不需要记住端口号。探测**并行**执行并有全局并发上限——端口多时串行探测会累加超时（单端口最坏 3s，111 个端口远超前端 10s 请求超时），请求被 abort 后 UI 静默渲染成"未检测到可转发的端口"，与"真的没有端口"完全无法区分。前端也必须捕获扫描错误并展示，不能让它变成静默的空结果
-- **CORS 代理**：`/api/openapi-proxy` 端点为 Swagger UI 的"Try it out"功能转发 API 请求，绕过浏览器 CORS 限制。仅转发 HTTP/HTTPS 请求，过滤 hop-by-hop 头部。生产环境可设置 `AllowLocalProxy=false` 阻止对私有 IP 的请求（防 SSRF），DNS 重绑定攻击在 TCP dial 阶段二次校验
-### 设计要点
+### 桥接器映射（服务端自己绑 + 直推设备通道）
 
-- **Host 重写是核心价值**：没有 Host 重写，通过 SSH 隧道访问虚拟主机后端（如 `admin.example.com`）会得到 404——浏览器发送的 Host 是 `localhost:port`，后端不认识这个 Host。反向代理将 Host 改回目标地址，问题迎刃而解
-- **白名单必须按方向取字段**：`SetAllowedPorts` 裁剪时，正向比的是 `port`（服务器暴露的目标端口），反向比的是 `localPort`（服务器绑定的端口）。统一用 `port` 会让反向条目的越界判断测到客户端侧端口——看着生效，实则判错了对象
-- **保留端口里主 HTTP 端口恒在、SSH 端口按需加入**：`reservedPortsFor(mainPort, sshPort)` 恒含 `mainPort`（反向绑定 20000 会让客户端拆掉隧道赖以运行的服务器本身），SSH 端口仅在 SSH 启用时加入。`sshPort == 0` 表示「无 SSH 端口需保护」，**不**展开为 `mainPort+1`——h2 隧道的守卫（`internal/handler/tunnel_control.go` 的 `tunnelGuard`）已硬拒 `mainPort+1`，此处再展开会与「SSH 未启用」的事实矛盾
-- **`reallocateLocalPort` 只对正向生效**：正向的 `localPort` 是客户端监听端口，目标端口变化时可以跟着改；反向的 `localPort` 是服务器绑定端口，客户端目标变化时移动它等于静默改绑另一个服务器端口
-- **特权端口映射对 Android 必要**：Android 没有 root 权限，无法绑定 1024 以下端口。自动映射到高端口号后，SSH 隧道在 Android 上也能转发 80/443 端口的服务
-- **默认端口剥离**：重写 Host 时按 HTTP 规范剥离默认端口号（80 for HTTP, 443 for HTTPS），避免 `backend:80` 这样的非规范 Host 导致后端匹配失败
-- **面板刷新按「打开」而非「挂载」触发**：端口映射面板由 `v-show` 保活，挂载不等于打开，因此自动刷新挂在 `active` prop 上（`immediate` 覆盖记忆面板恢复的初始态）。刷新轮（`refreshPortForward` → `checkTunnelHealth(silent)`）同时更新端口列表、隧道判定与传输方式行；`silent` 保留已渲染行不闪 loading 占位，`refreshing` 刻意与 `loading` 分离（后者会把列表清成占位），并有单飞守卫防双击与轮询叠轮
-- **问题横幅门控在「有启用映射」上**：隧道 `disconnected` / `degraded` 的红色 / 黄色横幅只在 `ports.some(p => p.enabled)` 时显示——**没有任何端口需要转发时 `disconnected` 是刻意的空闲态**（Android 后台服务在无端口可转发时会按设计自行停止），此时报「隧道未连接…请检查网络」是冗余 + 误导（旁边空状态已说「暂无端口」）。判据与 `syncToNative` 的省电逻辑完全一致
-- **支持自签名证书**：HTTPS 目标跳过证书验证——开发环境常用自签名证书，严格验证会阻断转发
-- **探测目标恒为 loopback，超时必须按此收紧**：探测只连本机端口，真实握手是亚毫秒级，因此建连/握手超时收到 500ms 而非通用的秒级——保留宽超时会让"端口很多"再次退化成超时。并行度与全局并发都要有界：单请求内并行探测，同时用信号量封顶全局并发，避免 N 个并发请求各自扇出
-- **CORS 代理是开发便利工具**：Swagger UI 的"Try it out"从浏览器直接请求后端 API，但本地开发服务通常没有 CORS 头。CORS 代理在服务端转发请求，让用户在预览界面内直接测试 API。默认允许本地地址（`AllowLocalProxy=true`），生产环境应关闭
+- 服务端 `net.Listen("127.0.0.1", localPort)`（只绑回环，不暴露到局域网），监听器起来后 `active=true`。
+- 每 accept 一条 TCP 连接：经 `deviceaccess.Broker.OpenStream` 向 `deviceId` 发 `stream_open`（目标 `host`/`port` 或串口参数来自映射本身），桥接器拨号回 `stream_ready` 后双向搬运字节；流受设备通道额度背压。设备流并发上限每设备 64、全局 512。
+- 端口不可用时不静默断：接受连接后写**一行固定格式的错误行**再立刻关闭：
+
+  ```text
+  !CLAWBENCH! {"code":"serial_busy","message":"串口被占用"}
+  ```
+
+  `code` 是闭合集合：`serial_busy`（串口被占用）/ `device_offline`（设备不在线）/ `target_missing`（映射不存在或目标缺失）/ `mapping_disabled`（映射已停用）/ `stream_overflow`（并发流过多）/ `internal`（内部错误）；`message` 是给人看的中文句子。前缀 `!CLAWBENCH! ` 定死，程序按前缀识别。
+
+### 串口映射（`protocol=serial`）
+
+- 形态固定：`direction=reverse` + `targetKind=bridge` + 合法 `serial` 规格，服务端在 `127.0.0.1:{localPort}` 监听，连进来经桥接器打开串口并搬运原始字节。
+- **独占一条连接**：同一时刻只服务一个客户端；第二条连接接受后立即回错误行 `serial_busy` 再关闭（不排队、不共享）。
+- **断开后保持打开 `keepSecs`（默认 60 秒）**：服务端保留那条设备流不关，窗口内新客户端接入同一流（复用已打开的串口，避免动 DTR 让单片机复位）；期间设备来的字节进有界环形缓冲（64KB，超出丢最旧），新客户端连上时先补发；超时无人用才真正关流。
+- 终端里的串口标签经 `POST /api/terminal/serial/connect`（body `{local_port}`）连 `127.0.0.1:<local_port>`，像普通 TCP 客户端一样读写原始字节（无 shell/回显/光标控制）。
+- 测试映射：`POST /api/connections/test` 对串口映射返回 400（没有 TCP 目标）。
+
+## 健康检查与端口探测
+
+- **健康检查**：注册表启动 5 秒循环检查转发端口；正向探测目标可用性，本机反向跳过拨号（由 `SetReverseBound` 驱动），桥接器映射由自身监听器驱动。
+- **端口自动检测**：`GET /api/proxy/detect` 并行探测常用端口（有界并发 + 收紧超时，单请求内并行 + 信号量封顶全局并发），返回监听端口及协议/进程信息，供 UI 扫描抽屉展示；探测失败必须展示错误而非静默空结果。
+- **服务端本机监听端口**：`GET /api/proxy/detect`；**局域网扫描**见下。
+
+## 路由一览
+
+| 路由 | 说明 |
+|---|---|
+| `GET/POST/PUT/DELETE /api/proxy/ports` | 列表 / 新增 / 更新 / 删除（DELETE `?port=<localPort>`）；请求体含 `direction` / `targetKind` / `deviceId` / `serial` / `localPort`（可选） |
+| `PUT /api/proxy/ports/enabled` | 启停（`{localPort, enabled}`） |
+| `POST /api/proxy/ports/rebind` | 改绑本地监听端口（`{localPort, newLocalPort}`） |
+| `GET /api/proxy/detect` | 服务端本机监听端口检测 |
+| `POST /api/proxy/lan-scan` | 扫描某台机器所在网段（`{where: server\|client, cidr}`） |
+| `POST /api/proxy/lan-scan-result` | 客户端交回代扫结果 |
+| `GET /api/proxy/lan-interfaces` | 本机可扫描的网卡 |
+| `GET/POST/DELETE /api/connections/*` | 桥接器列表/配对码/配对/扫描/测试/设备通道/下载，见 [连接管理](../features/connection-manager.md) |
+
+## 局域网设备扫描
+
+端口映射面板的扫描抽屉按来源分两段：**服务器本机**（`GET /api/proxy/detect`）与**本机所在网段**（`/api/proxy/lan-scan`）；桥接器卡片展开区里的扫描是另一件事：`POST /api/connections/scan`（`{device_id, cidr?}`）请**那台桥接器**扫它自己的网段。
+
+**只做 TCP 连接探测**：从网卡算出网段（`a.b.c.0/24`），对每个地址并发试一批常见端口（`internal/lanscan/ports.go` 固定清单，四端共享语料 `internal/lanscan/testdata/ports_corpus.json`），连上即认为那台设备开着这个服务；不在已知非 HTTP 表里的端口再做一次 TLS 握手分 http / https。总时长封顶 15 秒，到点返回部分结果并标 `truncated`；宽于 /24 的网段只打前 254 台。
+
+**谁去扫**（`POST /api/proxy/lan-scan` 的 `where`）：
+
+| `where` | 谁执行 | 路径 |
+|---|---|---|
+| `server`（默认） | 服务端自己（`lanscan.Scan`） | 同步返回 |
+| `client` | 一台在线客户端 | 推 WS 事件 `lan_scan_command` → 客户端扫 → `POST /api/proxy/lan-scan-result` 交回；等待上限 30 秒 |
+
+桥接器扫描（`POST /api/connections/scan`）只派发给指定的那台设备（不替代可选在线客户端），设备需声明 `lan_scan` 能力；同一时刻全局与每设备各只允许一轮（`deviceaccess.ScanGate`），并发请求 409。设备自行校验网段属于其网卡（`lanscan.ValidateCIDR` 等）。
+
+**只允许本机某张网卡的网段**：不接受手填任意网段。扫描结果只留在界面上（不落库、不缓存）；用户点候选只预填建映射表单（反向；服务器本机预填 local，桥接器候选预填该桥接器 + ip + port），已映射的候选置灰不可点。
+
+**四端各一份实现 + 一份共享语料**：
+
+| 端 | 实现 | 测试 |
+|---|---|---|
+| 服务端 | `internal/lanscan/` | `go test ./internal/lanscan/` |
+| 桌面 | `desktop/src/main/lanScan.ts` | `desktop/src/main/lanScan.test.ts` |
+| 安卓 | `LanScan.java` | `LanScanTest.java` |
+| 鸿蒙 | `models/LanScanPolicy.ts` + `services/LanScanService.ets` | `harmony/tests/lan-scan.test.mjs` |
+
+已知端差异：鸿蒙端没有「对已连上的 socket 继续做 TLS 握手」的原语，除已知非 HTTP 端口外一律记 http（其余三端分 https）。AI 侧的 `scan_lan_devices` 工具走 `POST /api/proxy/lan-scan`（每次要用户确认）；`scan_device_network` 走 `POST /api/connections/scan`。
+
+## 前端（端口映射面板）
+
+- 左栏只有「端口映射」页签（「设备与服务」页签已删除）；页签恒定显示，隧道相关部分（传输方式行、隧道状态横幅、正向与「本机反向」映射）按隧道可用性隐藏，桥接器列表与桥接器映射不依赖隧道。
+- 页内两个独立 Tab：**桥接器**（默认）/ **映射**，各带数量；没有「最近操作」审计区块（审计已去掉）。
+- **桥接器 Tab**：列出原生客户端（自动登记、无撤销）与独立桥接器（可撤销）；顶部动作生成配对码 / 桥接器下载页 `/bridge/`。卡片可展开：能力位、扫描这台桥接器所在局域网（离线/无 `lan_scan` 时提示并禁用）、扫描结果摘要 + 「查看结果」抽屉、已有映射（最多列 3 条 + 「等 N 条」）、重连（`POST /api/connections/devices/reconnect`，断开当前通道令客户端重拨）/ 撤销（仅独立桥接器）。
+- **映射 Tab**：添加映射、扫描服务器本机 / 本机网段、清空全部；映射行显示方向、对端（经哪台桥接器，离线标红）、协议、状态、串口「独占 1 条 · 保持 Ns」；操作 打开（仅正向；串口是开终端）/ 复制服务器侧地址（反向）/ 重连 / 启停 / 编辑 / 测试（仅正向与桥接 TCP）/ 删除。作用域不展示。
+- **扫描结果抽屉**：顶部搜索（IP/端口，服务器本机还搜进程名）+「只看未映射」；按设备分组默认折叠；端口是 chip 网格，已映射置灰；每设备默认 24 个 chip、默认 12 台设备，超出给「显示全部 / 其余」；计数行常驻；结果 `truncated` 显示提示。
+- **添加映射表单顺序**：方向 →（反向）对端 本机/某台桥接器 → 选桥接器时选目标 → 协议 http/https/ssh/serial →（serial）串口路径/USB、波特率/数据位/校验/停止位/流控/保持秒数（显示独占与复位提示）→ 反向映射时的服务端监听端口（可选，留空自动分配；填了被占用/越界/保留端口报错）→ 名字；编辑时方向与本地端口锁定。
+
+## 其它
+
+- **CORS 代理**：`/api/openapi-proxy` 为 Swagger UI "Try it out" 转发 API 请求，绕过浏览器 CORS；仅转发 HTTP/HTTPS、过滤 hop-by-hop 头；生产可设 `AllowLocalProxy=false` 阻止私有 IP（防 SSRF），DNS 重绑定在 TCP dial 阶段二次校验。
+- **支持自签名证书**：HTTPS 目标跳过证书校验（开发环境常见自签名证书）。
+- **传输方式**是服务端配置项（`port_forward.transport`，默认 `h2`）：`ssh` 时监听 SSH 端口并让 h2 端点 503；`h2` 时不监听 SSH 端口、转发走主端口。客户端从 `/api/ssh/info` 的 `transport` 跟随。详见 [SSH 隧道](ssh-tunnel.md)。
+- **面板刷新**按「打开」而非「挂载」触发（`v-show` 保活）；问题横幅只在有启用映射时显示（无映射时 `disconnected` 是刻意的空闲态）。

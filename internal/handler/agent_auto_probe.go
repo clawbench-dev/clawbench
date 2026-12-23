@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/ws"
 )
 
@@ -88,6 +88,29 @@ func autoProbeAttemptNo(agentID string) int {
 	autoProbeMu.Lock()
 	defer autoProbeMu.Unlock()
 	return autoProbeAttempt[agentID]
+}
+
+// resetAutoProbeBookkeeping forgets everything remembered about this agent's probes.
+//
+// Called when the agent's identity changes under us — its backend was switched,
+// its ACP command was edited, or it was deleted. What is remembered describes
+// the agent that WAS: a failure message naming the previous backend's login
+// command would otherwise stay on the new one until a probe succeeds, and a
+// leftover "in flight" slot would keep the waiting mask up for an agent that
+// will never report again.
+//
+// The in-flight slot is cleared too: a probe still running belongs to the old
+// backend and its result is dropped by the capability registry (see
+// AgentCapabilityRegistry.attributeWrite), so nothing would ever clear the slot.
+func resetAutoProbeBookkeeping(agentID string) {
+	if agentID == "" {
+		return
+	}
+	autoProbeMu.Lock()
+	delete(autoProbeLastError, agentID)
+	delete(autoProbeInFlight, agentID)
+	delete(autoProbeAttempt, agentID)
+	autoProbeMu.Unlock()
 }
 
 // maybeAutoProbeAgentState starts a background capability probe when the agent
@@ -216,6 +239,71 @@ func maybeAutoProbeAgentState(agent *model.Agent, projectPath string) {
 	}()
 }
 
+// clearACPInitialized forgets that the runtime was ever asked, in both the
+// persistent row and the in-memory record — the mirror image of
+// markACPInitialized, for when the agent's ACP surface changes (a different
+// command, a different backend).
+//
+// Without it the automatic probe skips the new runtime as "already asked", and
+// the pickers stay empty until a real turn happens.
+func clearACPInitialized(agentID string) {
+	if agentID == "" {
+		return
+	}
+	if err := agentstore.ClearAgentACPInitialized(agentID); err != nil {
+		slog.Warn("failed to clear acp_initialized", "agent", agentID, "error", err)
+	}
+	model.UpdateAgent(agentID, func(a *model.Agent) {
+		a.ACPInitialized = false
+	})
+}
+
+// clearHarnessACPInitialized clears the "already asked" flag on one harness row.
+//
+// The delete path uses this directly: the agent row is already gone by then, so
+// the by-agent entry point cannot resolve its harness. Without it the flag
+// stays 1 on a harness whose last agent was deleted, and the next agent created
+// there is skipped by the automatic probe.
+func clearHarnessACPInitialized(harnessID string) {
+	if harnessID == "" {
+		return
+	}
+	if err := agentstore.ClearHarnessACPInitializedByID(harnessID); err != nil {
+		slog.Warn("failed to clear harness acp_initialized", "harness", harnessID, "error", err)
+	}
+}
+
+// harnessHasAnyAgent reports whether any agent still points at this harness.
+func harnessHasAnyAgent(harnessID string) bool {
+	for _, a := range model.GetAgentList() {
+		if a != nil && a.HarnessID == harnessID {
+			return true
+		}
+	}
+	return false
+}
+
+// resetAgentRuntimeState drops everything the OLD runtime of this agent left
+// behind: its reported capability (models, modes, thinking levels, commands),
+// the probe bookkeeping (failure message, in-flight slot, attempt counter) and
+// the "already asked" flag.
+//
+// One helper because the three belong together: every path that changes which
+// AI the agent runs on needs all of them, and a caller that remembers two out of
+// three leaves a different stale answer behind. `switch-backend` does its own
+// version of this (it re-points the agent at another harness, so nothing on the
+// old one is cleared — the snapshot there describes that harness, and a sibling
+// may still be running on it), so this covers the paths that swap the agent
+// program in place.
+func resetAgentRuntimeState(agentID string) {
+	if agentID == "" {
+		return
+	}
+	ai.GetAgentCapabilityRegistry().Forget(agentID)
+	resetAutoProbeBookkeeping(agentID)
+	clearACPInitialized(agentID)
+}
+
 // markACPInitialized records that the runtime ANSWERED a capability probe —
 // whether or not it returned any models — in both the persistent row and the
 // in-memory record.
@@ -234,8 +322,16 @@ func markACPInitialized(agentID string) {
 	delete(autoProbeLastError, agentID)
 	autoProbeMu.Unlock()
 
-	if err := service.MarkAgentACPInitialized(agentID); err != nil {
+	if err := agentstore.MarkAgentACPInitialized(agentID); err != nil {
 		slog.Warn("failed to record acp_initialized", "agent", agentID, "error", err)
+	}
+	// The flag belongs to the HARNESS row now, so the in-memory harness must be
+	// updated too: agent.ACPInitialized is DERIVED from it on every publish
+	// (applyBackendDerived), so flipping only the agent would be overwritten.
+	if a := model.GetAgent(agentID); a != nil && a.HarnessID != "" {
+		model.UpdateHarness(a.HarnessID, func(h *model.Harness) {
+			h.ACPInitialized = true
+		})
 	}
 	// The API answers from memory, not from a per-request DB read.
 	model.UpdateAgent(agentID, func(a *model.Agent) {

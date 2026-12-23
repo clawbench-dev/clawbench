@@ -67,7 +67,6 @@ const i18n = createI18n({
       common: { cancel: '取消', close: '关闭' },
       settings: {
         items: {
-          mcpDesc: '全局 MCP 服务',
           mcpEmpty: '还没有配置',
           mcpName: '名称',
           mcpCommand: '命令',
@@ -76,6 +75,8 @@ const i18n = createI18n({
           mcpUrl: '地址',
           mcpHeaders: '请求头',
           mcpAdd: '添加服务',
+          mcpEdit: '修改',
+          mcpSave: '保存修改',
           mcpImport: '从 JSON 导入',
           mcpImportTitle: '从 JSON 导入 MCP 服务',
           mcpImportHint: '粘贴配置',
@@ -97,6 +98,8 @@ const i18n = createI18n({
           mcpTest: '测试',
           mcpTesting: '测试中…',
           mcpTestHint: '真实连接一次',
+          marketUpdate: '更新',
+          marketUpdating: '更新中…',
           mcpFromAppBadge: '来自应用',
           mcpFromAppSummary: '由「{app}」提供',
           mcpSearchPlaceholder: '搜索服务名称…',
@@ -286,12 +289,12 @@ describe('MCPSetting', () => {
       { name: 'a', transport: 'stdio', command: 'node' },
       { name: 'b', transport: 'stdio', command: 'node' },
     ])
-    // The row now has two buttons (test, remove); target the remove one by its
-    // label rather than by position.
+    // The row's action buttons are icon-only (.fbtn-icon); target the remove
+    // one by its data attribute, not by a label that no longer exists.
     const row = wrapper.findAll('.mcp-row')[0]
-    const removeBtn = row.findAll('button').find((b) => b.text().includes('删除'))
-    expect(removeBtn, 'the remove button must be present').toBeTruthy()
-    await removeBtn!.trigger('click')
+    const removeBtn = row.find('[data-mcp-remove]')
+    expect(removeBtn.exists(), 'the remove button must be present').toBe(true)
+    await removeBtn.trigger('click')
 
     expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
       { name: 'b', transport: 'stdio', command: 'node' },
@@ -319,6 +322,119 @@ describe('MCPSetting', () => {
     await openAddDrawer(wrapper)
     await wrapper.find('input[placeholder="命令"]').setValue('node')
     expect(addSubmit(wrapper).attributes('disabled')).toBeDefined()
+  })
+
+  // 每一行都要能改：先前只有「测试」「删除」，改一个参数只能删掉重配一遍。
+  it('offers an edit button on every configured server', () => {
+    const wrapper = mountSetting([
+      { name: 'a', transport: 'stdio', command: 'node' },
+      { name: 'b', transport: 'http', url: 'https://x/mcp' },
+    ])
+    for (const row of wrapper.findAll('.mcp-row')) {
+      expect(row.find('[data-mcp-edit]').exists(), 'each row needs an edit button').toBe(true)
+    }
+  })
+
+  // 行里的动作（修改 / 测试 / 删除，有更新时再加一个）只放图标：带字的药丸在
+  // 窄屏上把整行挤出去过（截图里文字被切掉）。含义靠 title 与 aria-label，两者
+  // 都不能省——省了就只剩一个猜不出含义的图形。
+  it('renders the row actions as icon-only buttons that still name themselves', () => {
+    const wrapper = mountSetting([{ name: 'alpha', transport: 'stdio', command: 'node' }])
+    const row = wrapper.findAll('.mcp-row')[0]
+    const expectations: Array<[string, string]> = [
+      ['[data-mcp-edit]', '修改'],
+      ['[data-mcp-test]', '测试'],
+      ['[data-mcp-remove]', '删除'],
+    ]
+    for (const [selector, label] of expectations) {
+      const btn = row.find(selector)
+      expect(btn.exists(), `${selector} must exist`).toBe(true)
+      expect(btn.classes(), `${selector} must use the icon-only pill`).toContain('fbtn-icon')
+      expect(btn.text(), `${selector} must carry no visible text`).toBe('')
+      expect(btn.attributes('aria-label')).toBe(label)
+      expect(btn.attributes('title'), `${selector} needs a tooltip hint`).toBeTruthy()
+    }
+  })
+
+  // 删除是破坏性动作，要和设置页其它删除按钮一样带红色家族（.fbtn-danger），
+  // 否则四个长得一样的灰图标里分不出哪一个是删掉配置。
+  it('marks the remove action as destructive', () => {
+    const wrapper = mountSetting([{ name: 'alpha', transport: 'stdio', command: 'node' }])
+    expect(wrapper.find('[data-mcp-remove]').classes()).toContain('fbtn-danger')
+  })
+
+  it('opens the form prefilled and replaces the edited entry in place', async () => {
+    const wrapper = mountSetting([
+      { name: 'alpha', transport: 'stdio', command: 'node', args: ['a.js'], env: { KEY: 'v1' } },
+      { name: 'beta', transport: 'stdio', command: 'node' },
+    ])
+    await wrapper.findAll('.mcp-row')[0].find('[data-mcp-edit]').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    // 表单带出原值（环境变量还原成「每行一个 K=V」），标题和提交按钮是「修改」。
+    expect((wrapper.find('input[placeholder="名称"]').element as HTMLInputElement).value).toBe('alpha')
+    expect((wrapper.find('input[placeholder="命令"]').element as HTMLInputElement).value).toBe('node')
+    expect((wrapper.find('input[placeholder="参数"]').element as HTMLInputElement).value).toBe('a.js')
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('KEY=v1')
+    expect(wrapper.text()).toContain('保存修改')
+
+    await wrapper.find('input[placeholder="参数"]').setValue('b.js --flag')
+    await wrapper.find('textarea').setValue('KEY=v2\nOTHER=v3')
+    const saveBtn = wrapper.findAll('button').filter((b) => b.text().includes('保存修改')).pop()
+    await saveBtn!.trigger('click')
+    await flushPromises()
+
+    // 位置不变，其余服务原样带上（接口是整体替换）。
+    expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
+      {
+        name: 'alpha',
+        transport: 'stdio',
+        command: 'node',
+        args: ['b.js', '--flag'],
+        env: { KEY: 'v2', OTHER: 'v3' },
+      },
+      { name: 'beta', transport: 'stdio', command: 'node' },
+    ])
+  })
+
+  it('edits an http server keeping its headers, and can rename it', async () => {
+    const wrapper = mountSetting([
+      { name: 'remote', transport: 'http', url: 'https://x/mcp', headers: { Authorization: 'Bearer t' } },
+    ])
+    await wrapper.findAll('.mcp-row')[0].find('[data-mcp-edit]').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect((wrapper.find('input[placeholder="地址"]').element as HTMLInputElement).value).toBe('https://x/mcp')
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('Authorization=Bearer t')
+
+    await wrapper.find('input[placeholder="名称"]').setValue('renamed')
+    const saveBtn = wrapper.findAll('button').filter((b) => b.text().includes('保存修改')).pop()
+    await saveBtn!.trigger('click')
+    await flushPromises()
+
+    // 改名是替换原条目，不是再加一条。
+    expect(mockSetServerValue).toHaveBeenCalledWith('mcp.servers', [
+      {
+        name: 'renamed',
+        transport: 'http',
+        url: 'https://x/mcp',
+        headers: { Authorization: 'Bearer t' },
+      },
+    ])
+  })
+
+  it('keeps the edited draft open when the save is rejected', async () => {
+    mockSetServerValue.mockRejectedValueOnce(new Error('mcp.servers[0].url must start with http'))
+    const wrapper = mountSetting([{ name: 'remote', transport: 'http', url: 'https://x/mcp' }])
+    await wrapper.findAll('.mcp-row')[0].find('[data-mcp-edit]').trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.find('input[placeholder="地址"]').setValue('ftp://x/mcp')
+    const saveBtn = wrapper.findAll('button').filter((b) => b.text().includes('保存修改')).pop()
+    await saveBtn!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('must start with http')
+    expect((wrapper.find('input[placeholder="地址"]').element as HTMLInputElement).value).toBe('ftp://x/mcp')
   })
 
   // Import path: the pasted list is merged into the stored one and saved in a
@@ -412,6 +528,24 @@ describe('MCPSetting layout guard', () => {
     const body = ruleBody('.mcp-textarea')
     expect(/height\s*:\s*auto/.test(body)).toBe(true)
   })
+
+  it('lets the server row head wrap instead of pushing buttons out of the card', () => {
+    // 名字 + 传输方式 + 版本徽章 + 四个动作按钮，窄屏一行放不下；药丸自带
+    // flex-shrink: 0，不折行就只能溢出卡片（截图里按钮文字被裁掉）。jsdom
+    // 没有布局，所以钉住这条声明本身。
+    const body = ruleBody('.mcp-row-head')
+    expect(body, '.mcp-row-head rule must exist').not.toBe('')
+    expect(/(^|[\s;])flex-wrap\s*:\s*wrap/.test(body), '.mcp-row-head must allow wrapping').toBe(true)
+  })
+
+  it('keeps the action buttons in one wrapping group', () => {
+    // 四个按钮要作为一个整体贴右、整体折行；拆成四个散落的 flex 项会在折行时
+    // 分成两半（比如只剩删除按钮孤零零挂在第二行）。
+    const body = ruleBody('.mcp-row-actions')
+    expect(body, '.mcp-row-actions rule must exist').not.toBe('')
+    expect(/(^|[\s;])flex-wrap\s*:\s*wrap/.test(body), '.mcp-row-actions must allow wrapping').toBe(true)
+    expect(/(^|[\s;])margin-left\s*:\s*auto/.test(body), 'the group sits flush right').toBe(true)
+  })
 })
 
 // ── Test button ──────────────────────────────────────────────────────────
@@ -424,9 +558,7 @@ describe('MCPSetting test button', () => {
   })
 
   function testBtn(wrapper: ReturnType<typeof mountSetting>) {
-    return wrapper.findAll('.mcp-row')[0]
-      .findAll('button')
-      .find((b) => b.text().includes('测试') || b.text().includes('Test'))
+    return wrapper.findAll('.mcp-row')[0].find('[data-mcp-test]')
   }
 
   it('probes the named server and sends the WHOLE list', async () => {
@@ -536,8 +668,8 @@ describe('MCPSetting test button', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.findAll('.mcp-test-result')).toHaveLength(1)
 
-    const removeBtn = wrapper.findAll('.mcp-row')[0].findAll('button').find((b) => b.text().includes('删除'))
-    await removeBtn!.trigger('click')
+    const removeBtn = wrapper.findAll('.mcp-row')[0].find('[data-mcp-remove]')
+    await removeBtn.trigger('click')
     await wrapper.vm.$nextTick()
 
     // The save was issued with the remaining server only.

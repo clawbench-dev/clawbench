@@ -31,10 +31,11 @@ import { appLog } from '@/utils/appLog'
 import { acquireMic, classifyMicError, describeMicError, logMicEnv } from '@/utils/micCapture'
 import {
   createVoiceTarget,
-  findChatVoiceTarget,
+  findChatComposer,
   findVoiceTarget,
   removeVoiceText,
   textBeforeTarget,
+  voiceSurfaceVisible,
   writeVoiceText,
   type VoiceTarget,
 } from '@/utils/voiceTarget'
@@ -48,6 +49,7 @@ import {
   type VoiceTuning,
 } from '@/utils/audioTuning'
 import { PCM_SAMPLE_RATE, PcmStreamer, encodeWav } from '@/utils/pcmCapture'
+import { getNative } from '@/utils/clawbenchNative'
 import i18n from '@/i18n'
 
 export type VoiceInputState = 'idle' | 'recording' | 'transcribing' | 'done'
@@ -55,10 +57,11 @@ export type VoiceInputState = 'idle' | 'recording' | 'transcribing' | 'done'
 /**
  * Where this recording's text is going.
  *
- *   'field'  — into a live input/textarea at the caret
- *   'buffer' — nowhere to type; the capsule owns it
+ *   'field'    — into a live input/textarea at the caret
+ *   'buffer'   — nowhere to type; the capsule owns it
+ *   'external' — another application's window, typed in by the desktop shell
  */
-export type VoiceInputMode = 'idle' | 'field' | 'buffer'
+export type VoiceInputMode = 'idle' | 'field' | 'buffer' | 'external'
 
 // Module-level singleton refs (mirrors useAutoSpeech pattern).
 const state = ref<VoiceInputState>('idle')
@@ -75,12 +78,32 @@ let ws: WebSocket | null = null
 let mediaStream: MediaStream | null = null
 // The field this recording writes into, or null for the capsule path.
 let target: VoiceTarget | null = null
+/**
+ * This take's text goes to another application (typed in by the desktop shell)
+ * rather than into a field or the capsule.
+ *
+ * Set by `startExternal()`, cleared as soon as the take is wrapped up. The
+ * recognized text is NOT written anywhere while recording: the streaming
+ * engine revises its partials, and typing a partial into another program would
+ * type the same sentence again on every revision. It is typed once, when the
+ * engine settles.
+ */
+let external = false
 // Text already in the input box when recording started; transcripts are
 // composed as prefix + recognized text.
 let voicePrefix = ''
 // Set by stop() so a socket that is still connecting does not start capturing
 // after the user has already released the button. Reset on every start().
 let stopRequested = false
+/**
+ * A start is waiting on the microphone (permission prompt / device open).
+ *
+ * `state` stays 'idle' during that await, so without this flag a second start
+ * request — an auto-repeated hotkey, a double-click on the mic button — went
+ * straight through and opened a SECOND capture, and a third, and so on: the
+ * page ended up with dozens of live microphones and frozen for seconds.
+ */
+let starting = false
 // Set by cancel(): this take is being thrown away. A recorder that was already
 // stopped still fires `onstop`, and an upload may already be in flight, so
 // every completion path checks this before writing anything back.
@@ -285,6 +308,17 @@ export function useVoiceInput() {
   }
 
   /**
+   * Starts dictation whose text goes to ANOTHER application.
+   *
+   * The desktop shell pressed the OS-level hotkey while a different window had
+   * focus, so there is no field of ours to write into: the text is typed into
+   * that window by the shell once the engine has settled (see `external`).
+   */
+  async function startExternal() {
+    await begin(null, '', true)
+  }
+
+  /**
    * Starts dictation wherever the caret is.
    *
    * This is the global shortcut's entry point: a writable field takes the
@@ -296,10 +330,22 @@ export function useVoiceInput() {
    * when that answer is "nothing".
    */
   async function startGlobal() {
-    const t = findVoiceTarget() ?? findChatVoiceTarget()
-    if (t) {
-      await begin(t, textBeforeTarget(t))
+    const focused = findVoiceTarget()
+    if (focused) {
+      await begin(focused, textBeforeTarget(focused))
       return
+    }
+    const chat = findChatComposer()
+    if (voiceSurfaceVisible(chat)) {
+      // Take the caret as well as the words: the user is about to press Enter
+      // to send, and that only works when the box holds focus. Focus first so
+      // the target captures the caret the composer actually ends up with.
+      chat.focus()
+      const t = createVoiceTarget(chat)
+      if (t) {
+        await begin(t, textBeforeTarget(t))
+        return
+      }
     }
     // Nothing to type into. A transcript already waiting in the capsule is
     // continued rather than overwritten — losing dictated text because the
@@ -307,8 +353,9 @@ export function useVoiceInput() {
     await begin(null, draftPending.value ? inputText.value : '')
   }
 
-  async function begin(t: VoiceTarget | null, prefix: string) {
-    if (state.value !== 'idle') return
+  async function begin(t: VoiceTarget | null, prefix: string, forExternal = false) {
+    // One start at a time: see `starting`.
+    if (starting || state.value !== 'idle') return
     // Cleared before the microphone opens: `stop()` may arrive while we are
     // still waiting for permission, and that release must not be forgotten.
     stopRequested = false
@@ -316,7 +363,10 @@ export function useVoiceInput() {
     // A draft set aside by an earlier field run comes back first, so it can be
     // continued (buffer) or set aside again (field) instead of being dropped.
     restoreHeldDraft()
-    if (!t && !prefix && draftPending.value) prefix = inputText.value
+    // A take aimed at another application starts from nothing: continuing a
+    // capsule draft would type yesterday's unsent words into someone else's
+    // window. The draft stays in the capsule (restored above) for the user.
+    if (!t && !prefix && !forExternal && draftPending.value) prefix = inputText.value
     error.value = ''
     // Nothing configured means there is nowhere to send the audio. Say so before
     // asking for the microphone: recording a clip that can only fail is worse
@@ -338,58 +388,66 @@ export function useVoiceInput() {
       })
       return
     }
+    starting = true
     try {
-      // Re-read the tuning on every start: the microphone constraints are baked
-      // into the stream at open time, so a setting changed while nothing was
-      // recording must be picked up here rather than at page load.
-      tuning = readVoiceTuning(settings.serverConfig.value as Record<string, unknown> | undefined)
-      mediaStream = await acquireMic({ audio: buildMicConstraints(tuning) })
-    } catch (e) {
-      // "Permission refused" and "the device did not start" need different
-      // advice, so they get different messages.
-      fail(i18n.global.t(classifyMicError(e) === 'denied' ? 'chat.voice.micDenied' : 'chat.voice.micUnavailable'))
-      appLog.e('VoiceInput', `getUserMedia failed ${describeMicError(e)}`)
-      void logMicEnv('VoiceInput')
-      return
-    }
+      try {
+        // Re-read the tuning on every start: the microphone constraints are baked
+        // into the stream at open time, so a setting changed while nothing was
+        // recording must be picked up here rather than at page load.
+        tuning = readVoiceTuning(settings.serverConfig.value as Record<string, unknown> | undefined)
+        mediaStream = await acquireMic({ audio: buildMicConstraints(tuning) })
+      } catch (e) {
+        // "Permission refused" and "the device did not start" need different
+        // advice, so they get different messages.
+        fail(i18n.global.t(classifyMicError(e) === 'denied' ? 'chat.voice.micDenied' : 'chat.voice.micUnavailable'))
+        appLog.e('VoiceInput', `getUserMedia failed ${describeMicError(e)}`)
+        void logMicEnv('VoiceInput')
+        return
+      }
 
-    // Released or cancelled while the microphone was still starting (a quick
-    // tap, or a slide-off during the wait): start nothing, or the recorder
-    // would run forever with no one holding the key.
-    if (stopRequested || cancelled) {
-      stopRequested = false
-      stopMediaStream()
-      return
-    }
+      // Released or cancelled while the microphone was still starting (a quick
+      // tap, or a slide-off during the wait): start nothing, or the recorder
+      // would run forever with no one holding the key.
+      if (stopRequested || cancelled) {
+        stopRequested = false
+        stopMediaStream()
+        return
+      }
 
-    // Talking over read-aloud is a barge-in, the same rule as sending a text
-    // message (#761, ChatPanelContent) and speaking in free-dialog mode. The
-    // reply being read out has been interrupted, so stop it and drop its queue
-    // rather than play under the user's own voice and into the microphone.
-    // Done only once the microphone is actually open: a key pressed and
-    // released without recording must not cut the playback. Free-dialog
-    // records through its own loop, never through `begin()`, so its VAD
-    // barge-in stays the only stop on that path.
-    useAutoSpeech().stopAudio()
+      // Talking over read-aloud is a barge-in, the same rule as sending a text
+      // message (#761, ChatPanelContent) and speaking in free-dialog mode. The
+      // reply being read out has been interrupted, so stop it and drop its queue
+      // rather than play under the user's own voice and into the microphone.
+      // Done only once the microphone is actually open: a key pressed and
+      // released without recording must not cut the playback. Free-dialog
+      // records through its own loop, never through `begin()`, so its VAD
+      // barge-in stays the only stop on that path.
+      useAutoSpeech().stopAudio()
 
-    // A new recording starts fresh — never echo transcriptions from earlier
-    // recordings (appendText would otherwise pile them up). `prefix` carries
-    // whatever the user already typed, so dictation appends to it instead of
-    // wiping the input box.
-    target = t
-    mode.value = t ? 'field' : 'buffer'
-    targetEl.value = t?.el ?? null
-    heldDraft = t && draftPending.value ? inputText.value : ''
-    draftPending.value = false
-    voicePrefix = prefix
-    if (!t) inputText.value = prefix
+      // A new recording starts fresh — never echo transcriptions from earlier
+      // recordings (appendText would otherwise pile them up). `prefix` carries
+      // whatever the user already typed, so dictation appends to it instead of
+      // wiping the input box.
+      target = t
+      // The `external` flag is the mode's own copy for the paths that run after
+      // the state machine has already moved on (`completeTarget`, `cancel`).
+      external = forExternal
+      mode.value = t ? 'field' : forExternal ? 'external' : 'buffer'
+      targetEl.value = t?.el ?? null
+      heldDraft = t && draftPending.value ? inputText.value : ''
+      draftPending.value = false
+      voicePrefix = prefix
+      if (!t) inputText.value = prefix
 
-    if (usePcmStreaming()) {
-      startStreaming()
-    } else if (needsWavUpload()) {
-      startWavRecording()
-    } else {
-      startNonStreaming()
+      if (usePcmStreaming()) {
+        startStreaming()
+      } else if (needsWavUpload()) {
+        startWavRecording()
+      } else {
+        startNonStreaming()
+      }
+    } finally {
+      starting = false
     }
   }
 
@@ -506,9 +564,56 @@ export function useVoiceInput() {
       restoreHeldDraft()
       return
     }
+    if (external) {
+      // Typed into the other application by the shell. The text is never left
+      // in the capsule: the user was writing somewhere else and expects to see
+      // it there. If the shell refuses (the ClawBench window took focus back),
+      // the text stays in the capsule so it is not lost.
+      const text = inputText.value.trim()
+      external = false
+      mode.value = 'idle'
+      targetEl.value = null
+      if (!text) return
+      void sendExternal(text)
+      return
+    }
     mode.value = 'buffer'
     draftPending.value = inputText.value.trim() !== ''
     if (!draftPending.value) mode.value = 'idle'
+  }
+
+  /**
+   * Hand a finished transcript to the desktop shell, which types it into the
+   * focused window of another application.
+   *
+   * A refusal (the user alt-tabbed back into ClawBench, or the injector could
+   * not type) falls back to the capsule: the words were spoken and paid for,
+   * so they must be somewhere the user can copy them from.
+   */
+  async function sendExternal(text: string): Promise<void> {
+    const native = getNative()
+    if (typeof native?.sendCrossAppVoiceText !== 'function') {
+      keepAsDraft(text)
+      return
+    }
+    try {
+      const res = await native.sendCrossAppVoiceText(text)
+      if (res && res.ok !== false) {
+        inputText.value = ''
+        draftPending.value = false
+        return
+      }
+      keepAsDraft(text)
+    } catch {
+      keepAsDraft(text)
+    }
+  }
+
+  /** Leaves the transcript in the capsule, where it can be copied out. */
+  function keepAsDraft(text: string): void {
+    inputText.value = text
+    draftPending.value = true
+    mode.value = 'buffer'
   }
 
   /** Puts a set-aside capsule transcript back in front of the user. */
@@ -697,7 +802,6 @@ export function useVoiceInput() {
     state.value = 'idle'
     completeTarget()
   }
-
   async function stop() {
     stopRequested = true
     // One take, one hand-over. A release and the overlay's stop button both
@@ -795,6 +899,7 @@ export function useVoiceInput() {
       removeVoiceText(target)
       target = null
     }
+    external = false
     targetEl.value = null
     draftPending.value = false
     mode.value = 'idle'
@@ -890,6 +995,7 @@ export function useVoiceInput() {
     start,
     startAt,
     startGlobal,
+    startExternal,
     stop,
     cancel,
     consumeTarget,

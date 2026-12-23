@@ -286,6 +286,7 @@ import SplitDivider from '@/components/common/SplitDivider.vue'
 import { readAppliedUIScale } from '@/utils/uiScale'
 import { store } from '@/stores/app.ts'
 import { consumePendingCommitNav, pendingCommitNav, consumePendingManageNavigation, pendingManageView } from '@/composables/useCommitNavigation.ts'
+import { pendingBranch, consumePendingBranchNav } from '@/composables/useBranchNavigation.ts'
 import { useDiffNavigation } from '@/composables/useDiffNavigation.ts'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 import { shouldShowFullLoading } from '@/utils/gitFileHistory'
@@ -468,6 +469,33 @@ async function onChangeBranch(name) {
   divergence.value = emptyDivergence()
   currentView.value = 'commits'
   await Promise.all([loadProjectHistory(), loadDivergence()])
+}
+
+/**
+ * Apply a "show me this branch" request from a branch-name chip.
+ *
+ * The chip can live in any markdown surface (chat, file preview, task detail),
+ * so the click layer only stores the branch name and switches tabs; this panel
+ * turns it into the read-only branch view. Returns false when there was no
+ * request, so callers can fall through to their normal entry logic.
+ */
+async function applyPendingBranch() {
+  if (props.mode !== 'project') return false
+  const name = consumePendingBranchNav()
+  if (!name) return false
+  // The chip names a branch of the PROJECT repository, but this panel may be
+  // reading a nested one — its branch list would not contain it.
+  if (gitRepo.value) {
+    gitRepo.value = ''
+    repoCurrentBranch.value = ''
+  }
+  await loadBranches()
+  const isCurrent = name === currentBranch.value
+  // A branch deleted since the chip was rendered: switching would ask for a
+  // ref that no longer exists. Leaving the panel where it is beats an error.
+  if (!isCurrent && branches.value.length > 0 && !branches.value.some(b => b.name === name)) return true
+  await onChangeBranch(isCurrent ? '' : name)
+  return true
 }
 
 // ─── Divergence from the upstream ──────────────────────────────────────────
@@ -738,6 +766,15 @@ watch(pendingManageView, async (pending) => {
   }
 })
 
+// Watch for branch-view requests from a branch-name chip (chat, file preview…).
+// The tab switch and this request are set in the same click, so the request can
+// arrive before or after this component mounts — hence both this watcher and
+// the onMounted check below.
+watch(pendingBranch, async (name) => {
+  if (!name) return
+  await applyPendingBranch()
+})
+
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
 
 // When tab becomes active, check if git state changed or pending navigation
@@ -751,6 +788,11 @@ watch(() => props.active, async (nowActive) => {
   // Check for pending manage-view navigation (from branch badge click)
   if (consumePendingManageNavigation()) {
     currentView.value = 'manage'
+    return
+  }
+
+  // A branch-name chip asked for its branch (chat / file preview / task).
+  if (await applyPendingBranch()) {
     return
   }
 
@@ -828,6 +870,11 @@ onMounted(async () => {
     if (shouldShowFullLoading(commits.value, error.value)) {
       await loadProjectHistory()
     }
+    return
+  }
+
+  // A branch-name chip asked for its branch.
+  if (await applyPendingBranch()) {
     return
   }
 
@@ -942,30 +989,6 @@ onMounted(async () => {
   min-width: 0;
 }
 
-/* The file-list pane of the in-panel split must NOT reserve the wide-screen
-   window-control corner — but only while the diff pane sits beside it.
-
-   `.col-left--chrome .tab-panel .drilldown-header` (css/components.css)
-   reserves two control widths on the right of EVERY drilldown header, because
-   App.vue overlays the minimise/maximise cluster on the panel's own header.
-   That cluster sits at the RIGHT EDGE of the left column:
-     - two panes side by side → the cluster lands over the DIFF pane's
-       header, so the FILE LIST's header is one column to the left of it and
-       needs no reservation. Reserving one left a strip of bare header where
-       the eye expects the buttons flush against the divider.
-     - the list alone on screen (no file picked yet, or a narrow panel) →
-       the cluster lands over the LIST's own header, so the reservation must
-       stay, or the buttons render under the translucent cluster.
-
-   The override therefore lives ONLY inside the split's container query (see
-   the `@container git-history-detail` block below) and not here: outside the
-   query the shared chrome reservation stands.
-
-   Round-2 bug note: an unconditional rule at this point (`.ghs-files >
-   .drilldown-header { padding-right: … }`) cancelled the reservation in the
-   full-bleed states too, and the refresh button rendered under the cluster.
-   Do not re-add one. */
-
 /* Narrow / file mode: exactly one pane visible, the original drill-down. */
 .git-history-detail.show-files .ghs-diff,
 .git-history-detail.show-diff .ghs-files {
@@ -1021,25 +1044,6 @@ onMounted(async () => {
   .git-history-detail.is-project-mode.no-diff-selected .ghs-diff,
   .git-history-detail.is-project-mode.no-diff-selected .ghs-divider {
     display: none;
-  }
-
-  /* Two panes are side by side here, so the window-control overlay (App.vue
-     `.panel-head`) lands over the DIFF pane's header at the panel's right
-     edge — NOT over the file list's header one column to the left. The list
-     therefore gives back the reservation the shared chrome rule makes on
-     every drilldown header (css/components.css); keeping it left a strip of
-     bare header before the divider (reported with a screenshot).
-
-     Inside this query, exactly and only when the two panes share the panel:
-     the default above keeps the reservation for the full-bleed states (no
-     file picked yet, narrow panel), where the cluster DOES sit over the
-     list's header.
-
-     Specificity: this selector (0,4,0) beats the shared chrome rule's
-     `.col-left--chrome .tab-panel .drilldown-header` (0,3,0), so no
-     `!important` is needed — and it must stay that way. */
-  .git-history-detail.is-project-mode .ghs-files > .drilldown-header {
-    padding-right: var(--panel-header-pad-x);
   }
 
   .git-history-detail.is-project-mode.no-diff-selected .ghs-files {

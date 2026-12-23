@@ -30,7 +30,7 @@ public class NativeNotificationPolicyTest {
     public void terminalSessionStatusesAreNotifiable() {
         assertTrue(NativeNotificationPolicy.isNotifiableSessionStatus("completed"));
         assertTrue(NativeNotificationPolicy.isNotifiableSessionStatus("cancelled"));
-        assertTrue(NativeNotificationPolicy.isNotifiableSessionStatus("permission_pending"));
+        assertTrue(NativeNotificationPolicy.isNotifiableSessionStatus("card_pending"));
     }
 
     @Test
@@ -38,6 +38,27 @@ public class NativeNotificationPolicyTest {
         assertFalse(NativeNotificationPolicy.isNotifiableSessionStatus("running"));
         assertFalse(NativeNotificationPolicy.isNotifiableSessionStatus("read"));
         assertFalse(NativeNotificationPolicy.isNotifiableSessionStatus(""));
+    }
+
+    /**
+     * card_resolved is the approval card's counterpart to "read": a dismissal
+     * cue, never a notification. The server sends it WS-only
+     * (service.EmitCardResolved) when a card is answered/expired/cancelled, so
+     * it must not raise a notification of its own and must not move the cursor
+     * either — it is never written to pending_events, and advancing to an id the
+     * server cannot resolve leaves GetPendingEvents returning an empty list.
+     */
+    @Test
+    public void cardResolvedNeverNotifiesAndNeverAdvancesCursor() {
+        assertFalse("card_resolved must not raise a notification",
+                NativeNotificationPolicy.isNotifiableSessionStatus("card_resolved"));
+        assertFalse(NativeNotificationPolicy.isNotifiableEvent("session_update", "card_resolved"));
+        assertFalse(NativeNotificationPolicy.shouldNotifyLive(
+                "session_update", "card_resolved", false, false));
+        assertFalse(NativeNotificationPolicy.shouldNotifyFromBacklog(
+                "evt_123", "session_update", "card_resolved", false));
+        assertFalse("card_resolved is WS-only, so it must not move the cursor",
+                NativeNotificationPolicy.advancesCursor("session_update", "card_resolved"));
     }
 
     @Test
@@ -84,7 +105,7 @@ public class NativeNotificationPolicyTest {
     }
 
     /**
-     * permission_pending is exempt from BOTH suppression flags.
+     * card_pending is exempt from BOTH suppression flags.
      *
      * It is an approval request still blocking the session, not a reply to read:
      * the server's read gate exempts it, and a replayed one is at most ~10s old
@@ -96,23 +117,23 @@ public class NativeNotificationPolicyTest {
     public void permissionPendingAlwaysNotifies() {
         assertTrue("approval prompt must survive the read gate",
                 NativeNotificationPolicy.shouldNotifyLive(
-                        "session_update", "permission_pending", false, true));
+                        "session_update", "card_pending", false, true));
         assertTrue("a ~10s-old replayed approval prompt is still pending",
                 NativeNotificationPolicy.shouldNotifyLive(
-                        "session_update", "permission_pending", true, false));
+                        "session_update", "card_pending", true, false));
         assertTrue("and with no flags at all",
                 NativeNotificationPolicy.shouldNotifyLive(
-                        "session_update", "permission_pending", false, false));
+                        "session_update", "card_pending", false, false));
     }
 
     @Test
     public void permissionPendingNotifiesFromBacklogWithCursor() {
         assertTrue(NativeNotificationPolicy.shouldNotifyFromBacklog(
-                "evt_123", "session_update", "permission_pending", false));
+                "evt_123", "session_update", "card_pending", false));
     }
 
     /**
-     * A fresh client suppresses the whole backlog — including permission_pending.
+     * A fresh client suppresses the whole backlog — including card_pending.
      *
      * This mirrors the web client exactly (useGlobalEvents.fetchPendingEvents
      * advances the cursor and returns on an empty cursor). It is safe because the
@@ -123,9 +144,9 @@ public class NativeNotificationPolicyTest {
     @Test
     public void freshClientSuppressesPermissionPendingBacklogToo() {
         assertFalse(NativeNotificationPolicy.shouldNotifyFromBacklog(
-                "", "session_update", "permission_pending", false));
+                "", "session_update", "card_pending", false));
         assertFalse(NativeNotificationPolicy.shouldNotifyFromBacklog(
-                null, "session_update", "permission_pending", false));
+                null, "session_update", "card_pending", false));
     }
 
     @Test
@@ -184,7 +205,7 @@ public class NativeNotificationPolicyTest {
         // Persisted → may advance.
         assertTrue(NativeNotificationPolicy.advancesCursor("session_update", "completed"));
         assertTrue(NativeNotificationPolicy.advancesCursor("session_update", "cancelled"));
-        assertTrue(NativeNotificationPolicy.advancesCursor("session_update", "permission_pending"));
+        assertTrue(NativeNotificationPolicy.advancesCursor("session_update", "card_pending"));
         assertTrue(NativeNotificationPolicy.advancesCursor("task_update", "completed"));
         assertTrue(NativeNotificationPolicy.advancesCursor("task_update", "failed"));
         assertTrue(NativeNotificationPolicy.advancesCursor("task_update", "cancelled"));

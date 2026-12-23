@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,14 @@ const (
 
 	blockStart = "# >>> clawbench provider (managed by ClawBench) >>>"
 	blockEnd   = "# <<< clawbench provider (managed by ClawBench) <<<"
+
+	// Top-level keys ClawBench pins while a provider is bound. `model` and
+	// `model_catalog_json` are pinned because a file that still names a previous
+	// gateway's model and catalog made every turn leave with the wrong model
+	// (see model_catalog.go).
+	keyModelProvider = "model_provider"
+	keyModel         = "model"
+	keyModelCatalog  = "model_catalog_json"
 )
 
 // configStateMu serializes the sidecar. Applies and restores of different
@@ -60,12 +69,29 @@ type fileState struct {
 	Backup                string `json:"backup"`
 	OriginalModelProvider string `json:"originalModelProvider"`
 	HadModelProvider      bool   `json:"hadModelProvider"`
+	// The two keys ClawBench pins besides model_provider: `model` and
+	// `model_catalog_json`. Applied* holds the raw right-hand side written last
+	// time, so the next bind can tell "still ours" from "changed by somebody
+	// else since" (the same reasoning as the file-wins rule for model_provider).
+	OriginalModel        string `json:"originalModel,omitempty"`
+	HadModel             bool   `json:"hadModel,omitempty"`
+	AppliedModel         string `json:"appliedModel,omitempty"`
+	OriginalModelCatalog string `json:"originalModelCatalog,omitempty"`
+	HadModelCatalog      bool   `json:"hadModelCatalog,omitempty"`
+	AppliedModelCatalog  string `json:"appliedModelCatalog,omitempty"`
 }
 
 // ApplyProvider writes the provider into codex's config.toml.
 //
 // The secret is referenced through env_key, never written to disk.
-func ApplyProvider(p *model.Provider) error {
+//
+// Besides the managed provider block and the top-level `model_provider`, two
+// more top-level keys are pinned while the binding exists: `model` (the
+// provider's default, so codex does not start a session on the model a
+// previous configuration left behind) and `model_catalog_json` (the catalog
+// listing the provider's models — see model_catalog.go). Both are recorded and
+// put back on restore.
+func ApplyProvider(p *model.Provider) error { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	paths := model.ProviderConfigPaths("codex")
 	if len(paths) == 0 {
 		return fmt.Errorf("codex config path unavailable")
@@ -77,35 +103,40 @@ func ApplyProvider(p *model.Provider) error {
 		return fmt.Errorf("read codex config: %w", err)
 	}
 	content := string(original)
+	body := stripManagedBlock(content)
 
 	configStateMu.Lock()
 	state, err := loadState()
+	configStateMu.Unlock()
 	if err != nil {
-		configStateMu.Unlock()
 		// Proceed no further: without the sidecar we cannot record what the
 		// user had, and writing the file first would leave it pointing at a
 		// provider that can never be restored.
 		return fmt.Errorf("load codex config state: %w", err)
 	}
 	prev, hadState := state[path]
-	configStateMu.Unlock()
 
-	// Read the value the file holds NOW rather than trusting the sidecar alone.
+	_, curProvider, hadProvider := findTopLevelKey(body, keyModelProvider)
+	_, curModel, hadModel := findTopLevelKey(body, keyModel)
+	_, curCatalog, hadCatalog := findTopLevelKey(body, keyModelCatalog)
+
+	// Read the values the file holds NOW rather than trusting the sidecar alone.
 	// Another tool (or a hand edit) may have repointed model_provider after our
 	// last apply, and that newer value — not the one we recorded back then — is
 	// what unbinding has to put back. Keeping the old record made "bind again,
 	// then unbind" overwrite the user's edit with a stale original.
-	_, current, hadKey := findTopLevelKey(stripManagedBlock(content), "model_provider")
+	var origProvider string
+	var hadOrigProvider bool
 	switch {
-	case hadKey && tomlValueIsManagedProvider(current):
+	case hadProvider && tomlValueIsManagedProvider(curProvider):
 		// Still our own value: what the user had is in the sidecar, or — when
 		// that record is gone — in the pristine backup.
-		if !hadState {
-			if value, had, ok := originalModelProviderFromBackup(path); ok {
-				prev = fileState{OriginalModelProvider: value, HadModelProvider: had}
-			} else {
-				prev = fileState{}
-			}
+		if hadState {
+			origProvider, hadOrigProvider = prev.OriginalModelProvider, prev.HadModelProvider
+		} else if value, had, ok := originalModelProviderFromBackup(path); ok {
+			origProvider, hadOrigProvider = value, had
+		} else {
+			origProvider, hadOrigProvider = "", false
 		}
 	default:
 		// The file holds a value ClawBench did not write, so THAT is the
@@ -114,17 +145,74 @@ func ApplyProvider(p *model.Provider) error {
 		// Stored as the raw right-hand side (quotes included): restore writes it
 		// back verbatim, so stripping the quotes here produced a bare
 		// `model_provider = deepseek`, which TOML rejects.
-		prev = fileState{OriginalModelProvider: current, HadModelProvider: hadKey}
+		origProvider, hadOrigProvider = curProvider, hadProvider
 	}
 
-	next := upsertTopLevelKey(stripManagedBlock(content), tomlString(managedProviderKey))
+	// `model` is ours only while it still holds what we wrote last time.
+	origModel, hadOrigModel := curModel, hadModel
+	if hadState && prev.AppliedModel != "" && curModel == prev.AppliedModel {
+		origModel, hadOrigModel = prev.OriginalModel, prev.HadModel
+	}
+	// `model_catalog_json` is recognized by the path we own, so a stale or lost
+	// sidecar still leaves the user's own catalog value in place — and one of
+	// ours without a record is dropped rather than "restored" to itself.
+	origCatalog, hadOrigCatalog := curCatalog, hadCatalog
+	if tomlValueIsOurCatalog(curCatalog) {
+		origCatalog, hadOrigCatalog = "", false
+		if hadState && prev.AppliedModelCatalog == curCatalog {
+			origCatalog, hadOrigCatalog = prev.OriginalModelCatalog, prev.HadModelCatalog
+		}
+	}
+
+	defaultModel := providerDefaultModel(p)
+	appliedModel := ""
+	appliedCatalog := ""
+	next := upsertTopLevelKey(body, keyModelProvider, tomlString(managedProviderKey))
+	if defaultModel != "" {
+		appliedModel = tomlString(defaultModel)
+		next = upsertTopLevelKey(next, keyModel, appliedModel)
+	} else if hadModel && hadState && prev.AppliedModel != "" && curModel == prev.AppliedModel {
+		// The provider curates no models any more: a pin only we wrote is stale,
+		// so the user's own value goes back rather than a model nobody serves.
+		next = restoreTopLevelValue(next, keyModel, origModel, hadOrigModel)
+	}
+	if defaultModel != "" {
+		if catalogPath, ok := writeCatalogForProvider(p); ok {
+			appliedCatalog = tomlString(catalogPath)
+			next = upsertTopLevelKey(next, keyModelCatalog, appliedCatalog)
+		}
+	} else {
+		if hadCatalog && tomlValueIsOurCatalog(curCatalog) {
+			next = restoreTopLevelValue(next, keyModelCatalog, origCatalog, hadOrigCatalog)
+		}
+		removeProviderCatalog()
+	}
 	next = strings.TrimRight(next, "\n")
 	if next != "" {
 		next += "\n\n"
 	}
 	next += providerBlock(p)
 
+	entry := prev
+	entry.OriginalModelProvider, entry.HadModelProvider = origProvider, hadOrigProvider
+	entry.OriginalModel, entry.HadModel = origModel, hadOrigModel
+	entry.OriginalModelCatalog, entry.HadModelCatalog = origCatalog, hadOrigCatalog
+	entry.AppliedModel, entry.AppliedModelCatalog = appliedModel, appliedCatalog
+
 	if next == content {
+		// The file already matches. The record may still be incomplete (a
+		// sidecar from before the two extra keys existed, or a lost one), and
+		// leaving it that way would make restore treat our own values as the
+		// user's — hence the write before returning.
+		if entry != prev || !hadState {
+			state[path] = entry
+			configStateMu.Lock()
+			err = saveState(state)
+			configStateMu.Unlock()
+			if err != nil {
+				return err
+			}
+		}
 		return nil // already applied
 	}
 
@@ -133,14 +221,14 @@ func ApplyProvider(p *model.Provider) error {
 		if berr != nil {
 			return berr
 		}
-		prev.Backup = backup
+		entry.Backup = backup
 	}
 	// Record the original state BEFORE rewriting the file. If the sidecar
 	// cannot be written, nothing has been changed yet; the other order leaves
 	// config.toml pointing at a provider whose original value was never
 	// recorded. (A state entry without a managed block is harmless: restore
 	// would just put the original value back.)
-	state[path] = prev
+	state[path] = entry
 	configStateMu.Lock()
 	err = saveState(state)
 	configStateMu.Unlock()
@@ -152,7 +240,7 @@ func ApplyProvider(p *model.Provider) error {
 
 // RestoreProvider removes ClawBench's managed block and puts the original
 // top-level value back. A no-op when ClawBench never touched the file.
-func RestoreProvider() error {
+func RestoreProvider() error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	paths := model.ProviderConfigPaths("codex")
 	if len(paths) == 0 {
 		return nil
@@ -192,9 +280,26 @@ func RestoreProvider() error {
 	//
 	// The managed block is stripped regardless: it declares a provider table
 	// that is about to disappear.
-	if _, current, hasKey := findTopLevelKey(next, "model_provider"); hasKey &&
+	if _, current, hasKey := findTopLevelKey(next, keyModelProvider); hasKey &&
 		tomlValueIsManagedProvider(current) {
 		next = restoreModelProviderKey(next, path, prev, hadState)
+	}
+	// The pinned `model` goes back only when the file still holds the id we
+	// wrote: another tool may have chosen a model since, and that choice is
+	// newer than our record. A lost sidecar leaves it alone, because without the
+	// record there is no way to tell our value from the user's own — unlike
+	// model_provider it carries no marker, and unlike the catalog below it is
+	// not a path only we would ever write.
+	if _, current, hasKey := findTopLevelKey(next, keyModel); hasKey && hadState &&
+		prev.AppliedModel != "" && current == prev.AppliedModel {
+		next = restoreTopLevelValue(next, keyModel, prev.OriginalModel, prev.HadModel)
+	}
+	// The catalog is recognized by the path we own rather than by a recorded
+	// value: it is ours whenever it points at our own file, so a stale or lost
+	// sidecar still cleans it up.
+	if _, current, hasKey := findTopLevelKey(next, keyModelCatalog); hasKey &&
+		tomlValueIsOurCatalog(current) {
+		next = restoreTopLevelValue(next, keyModelCatalog, prev.OriginalModelCatalog, prev.HadModelCatalog)
 	}
 	if next != string(content) {
 		if err := model.WriteFileAtomic(path, []byte(next)); err != nil {
@@ -202,6 +307,9 @@ func RestoreProvider() error {
 		}
 		slog.Info("restored codex config file", slog.String("path", path))
 	}
+	// The generated catalog is ours alone; dropping the binding leaves nothing
+	// that reads it.
+	removeProviderCatalog()
 	if !hadState {
 		return nil
 	}
@@ -220,18 +328,27 @@ func RestoreProvider() error {
 func restoreModelProviderKey(next, path string, prev fileState, hadState bool) string {
 	switch {
 	case hadState && prev.HadModelProvider:
-		return upsertTopLevelKey(next, prev.OriginalModelProvider)
+		return upsertTopLevelKey(next, keyModelProvider, prev.OriginalModelProvider)
 	case hadState:
-		return removeTopLevelKey(next)
+		return removeTopLevelKey(next, keyModelProvider)
 	}
 	// No sidecar record (corrupt, deleted, or a different data dir). The
 	// backups are the only surviving record of the user's value; without a
 	// usable one, drop the key rather than leave it dangling at the managed
 	// provider.
 	if value, had, ok := originalModelProviderFromBackup(path); ok && had {
-		return upsertTopLevelKey(next, value)
+		return upsertTopLevelKey(next, keyModelProvider, value)
 	}
-	return removeTopLevelKey(next)
+	return removeTopLevelKey(next, keyModelProvider)
+}
+
+// restoreTopLevelValue writes an original value back verbatim, or drops the key
+// when the user never had one.
+func restoreTopLevelValue(next, key, original string, had bool) string {
+	if had {
+		return upsertTopLevelKey(next, key, original)
+	}
+	return removeTopLevelKey(next, key)
 }
 
 // originalModelProviderFromBackup recovers the user's top-level model_provider
@@ -262,7 +379,16 @@ func originalModelProviderFromBackup(path string) (value string, had bool, ok bo
 
 func unquoteTomlString(v string) string {
 	if len(v) >= 2 {
-		if (v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'') {
+		if v[0] == '"' && v[len(v)-1] == '"' {
+			// Basic strings escape backslashes and quotes; on Windows a path
+			// written by tomlString contains `\\`, so a plain trim would not
+			// match the path we wrote when restoring the key.
+			if s, err := strconv.Unquote(v); err == nil {
+				return s
+			}
+			return v[1 : len(v)-1]
+		}
+		if v[0] == '\'' && v[len(v)-1] == '\'' {
 			return v[1 : len(v)-1]
 		}
 	}
@@ -282,10 +408,24 @@ func unquoteTomlString(v string) string {
 // our own id and cannot contain the '#' that would be needed to tell a comment
 // apart from a '#' inside the value.
 func tomlValueIsManagedProvider(raw string) bool {
+	return unquoteTomlString(stripTomlComment(raw)) == managedProviderKey
+}
+
+// tomlValueIsOurCatalog reports whether a raw `model_catalog_json = <raw>`
+// right-hand side points at the catalog ClawBench generates.
+func tomlValueIsOurCatalog(raw string) bool {
+	return unquoteTomlString(stripTomlComment(raw)) == modelCatalogPath()
+}
+
+// stripTomlComment cuts a trailing `# comment` off a raw right-hand side. The
+// equivalence this serves is "does the value still read as ours": the values
+// compared are ClawBench's own (a provider key, an absolute path), neither of
+// which can contain the '#' that separates the value from a comment.
+func stripTomlComment(raw string) string {
 	if i := strings.IndexByte(raw, '#'); i >= 0 {
 		raw = raw[:i]
 	}
-	return unquoteTomlString(strings.TrimSpace(raw)) == managedProviderKey
+	return strings.TrimSpace(raw)
 }
 
 // providerBlock renders the managed TOML block. The secret is referenced
@@ -358,10 +498,9 @@ func findTopLevelKey(content, key string) (lineIndex int, value string, found bo
 	return -1, "", false
 }
 
-// upsertTopLevelKey writes the top-level model_provider assignment, replacing
-// an existing one in place.
-func upsertTopLevelKey(content, value string) string {
-	key := "model_provider"
+// upsertTopLevelKey writes a top-level assignment, replacing an existing one in
+// place.
+func upsertTopLevelKey(content, key, value string) string {
 	lines := strings.Split(content, "\n")
 	limit := topLevelLimit(lines)
 	if idx, _, found := findTopLevelKey(content, key); found {
@@ -374,9 +513,9 @@ func upsertTopLevelKey(content, value string) string {
 	return strings.Join(insert, "\n")
 }
 
-// removeTopLevelKey drops the top-level model_provider assignment.
-func removeTopLevelKey(content string) string {
-	idx, _, found := findTopLevelKey(content, "model_provider")
+// removeTopLevelKey drops a top-level assignment.
+func removeTopLevelKey(content, key string) string {
+	idx, _, found := findTopLevelKey(content, key)
 	if !found {
 		return content
 	}

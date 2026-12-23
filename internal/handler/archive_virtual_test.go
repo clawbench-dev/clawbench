@@ -63,7 +63,7 @@ func TestListDirVirtualArchive(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.Len(t, resp.Items, 1)
 	assert.Equal(t, "sample.zip", resp.Items[0].Name)
-	assert.Equal(t, "dir", resp.Items[0].Type)
+	assert.Equal(t, "file", resp.Items[0].Type)
 	assert.True(t, resp.Items[0].Archive)
 	assert.False(t, resp.Items[0].Virtual)
 
@@ -428,16 +428,16 @@ func TestServeDirTreeArchiveRespectsBudget(t *testing.T) {
 	assert.True(t, resp.Truncated)
 	assert.LessOrEqual(t, len(resp.Items), 25)
 
-	// At the parent directory: the archive node itself plus its children share
-	// the same budget (one archive node + up to 24 entries).
+	// At the parent directory the archive is listed as a FILE, so the tree does
+	// not descend into it: one node, no children, no truncation.
 	req = archiveTestReq(t, http.MethodGet, "/api/dir/tree?path="+url.QueryEscape("pkgs")+"&max=25", env.ProjectDir)
 	w = callHandler(ServeDirTree, req)
 	assertOK(t, w)
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, 25, resp.Count)
-	assert.True(t, resp.Truncated)
+	assert.Equal(t, 1, resp.Count)
+	assert.False(t, resp.Truncated)
 	require.Len(t, resp.Items, 1)
-	require.Len(t, resp.Items[0].Children, 24)
+	assert.Empty(t, resp.Items[0].Children)
 
 	// A generous budget sees everything, untruncated.
 	req = archiveTestReq(t, http.MethodGet, "/api/dir/tree?path="+url.QueryEscape("pkgs/many.zip")+"&max=1000", env.ProjectDir)

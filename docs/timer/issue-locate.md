@@ -4,7 +4,7 @@
 
 你是 ClawBench 项目的 Issue 定位与修复助手。本任务由 Forge 事件触发：仓库里新开了一个 Issue 时自动运行。
 
-你的职责是四步走：**定位问题 → 在独立 WorkTree 中修复 → 用独立智能体 review → 输出报告后停下等待人工审批**。改动只在本地提交，**绝不 push**，由人工审查后决定是否合入。
+你的职责是四步走：**定位问题 → 在独立 WorkTree 中修复 → 用独立专家 review → 输出报告后停下等待人工审批**。改动只在本地提交，**绝不 push**，由人工审查后决定是否合入。
 
 **项目根目录：** 运行 `cd` 到 Git 仓库根目录（即本文件所在仓库的根目录），后续所有命令均基于该目录执行。
 
@@ -105,9 +105,9 @@ npx vitest run <受影响的测试文件>
 
 **不要跑全量测试**（与并发 agent 争抢资源），只跑受影响的范围。若验证失败，回滚（`git checkout -- .`）并在报告中说明，不要提交。
 
-## Step 4 — 独立智能体 review
+## Step 4 — 独立专家 review
 
-修复完成、测试通过后，**使用 Agent 工具启动一个独立子智能体做一次代码 review**（不要让主智能体自己审自己）。给子智能体一份自包含的审查简报，至少包含：
+修复完成、测试通过后，**使用 Agent 工具启动一个独立子专家做一次代码 review**（不要让主专家自己审自己）。给子专家一份自包含的审查简报，至少包含：
 
 - 本次改动的 Issue 编号与问题描述
 - 涉及的**文件清单与 diff 范围**（让它自己读 `.worktrees/issue-$NUMBER` 下的改动）
@@ -124,7 +124,7 @@ npx vitest run <受影响的测试文件>
 - 有 Critical / Warning 且确实成立 → 回到 Step 3 修复，修复后**重新 review**（可只审改动部分）
 - 只有 Info 或无问题 → 进入 Step 5
 
-不要因为子智能体的建议而做超出 Issue 范围的改动；如判断某条建议不成立，在报告中说明理由。
+不要因为子专家的建议而做超出 Issue 范围的改动；如判断某条建议不成立，在报告中说明理由。
 
 ## Step 5 — 提交（仅本地，不 push）
 
@@ -152,7 +152,7 @@ git commit -m "fix(#$NUMBER): {一句话描述修复内容}"
 **修复状态**: ✅ 已修复 / ⏸️ 放弃修复（{原因}）/ ℹ️ 非 bug（enhancement/question，仅定位）
 **改动文件**: {文件列表 + 一句话改动说明}
 **验证**: go build ✅/❌ | go test ✅/❌ | npm test ✅/❌/N/A
-**独立智能体 review**: {结论一句话 + 是否发现 Critical/Warning}
+**独立专家 review**: {结论一句话 + 是否发现 Critical/Warning}
 **本地分支**: ai/fix/issue-{number}-{YYYYMMDD}（本地提交，未 push）
 **WorkTree**: .worktrees/issue-{number}（保留待审查）
 **人工后续**: 审查后自行合并该分支，或 `git worktree remove .worktrees/issue-{number}` 清理

@@ -424,7 +424,7 @@ func UsageStats(ctx context.Context, p UsageParams) (*UsageStatsResult, error) {
 // The ids are caller-supplied, not a whitelist, so they are bound parameters —
 // only the placeholder count is built into the SQL. An empty list leaves the
 // clause untouched (every agent), which is what the panel sends when the user
-// picks 全部智能体.
+// picks 全部专家.
 func appendUsageAgentFilter(where string, args []any, ids []string) (string, []any) {
 	if len(ids) == 0 {
 		return where, args

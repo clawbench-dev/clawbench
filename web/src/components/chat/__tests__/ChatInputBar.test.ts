@@ -1631,7 +1631,10 @@ describe('ChatInputBar', () => {
 
   it('session button emits open-session-tab', async () => {
     const wrapper = mountBar()
-    const sessionBtn = wrapper.find('.chat-action-btn')
+    // Anchored on the data-action hook, not position: the create pill sits
+    // before the session pill now, so `.chat-action-btn` first() is the wrong
+    // button.
+    const sessionBtn = wrapper.find('[data-action="session"]')
     await sessionBtn.trigger('click')
     expect(wrapper.emitted('open-session-tab')).toBeTruthy()
   })
@@ -1742,7 +1745,7 @@ describe('ChatInputBar', () => {
 
   it('create button contextmenu emits create-session', async () => {
     const wrapper = mountBar()
-    const plusBtn = wrapper.findAll('.chat-action-btn')[1]
+    const plusBtn = wrapper.find('[data-action="create-session"]')
     await plusBtn.trigger('contextmenu.prevent')
     expect(wrapper.emitted('create-session')).toBeTruthy()
   })
@@ -1938,20 +1941,14 @@ describe('ChatInputBar', () => {
 
   it('user-msg-index button emits open-user-msg-index', async () => {
     const wrapper = mountBar()
-    const buttons = wrapper.findAll('.chat-action-btn')
-    // Fourth button in the action group is the user-msg-index button
-    // (List, Plus, Search, MessagesSquare, ...)
-    const indexBtn = buttons[3]
+    const indexBtn = wrapper.find('[data-action="jump-to-message"]')
     await indexBtn.trigger('click')
     expect(wrapper.emitted('open-user-msg-index')).toBeTruthy()
   })
 
   it('session search button emits open-session-search', async () => {
     const wrapper = mountBar()
-    const buttons = wrapper.findAll('.chat-action-btn')
-    // Third button in the action group is the session search button
-    // (List, Plus, Search, ...)
-    const searchBtn = buttons[2]
+    const searchBtn = wrapper.find('[data-action="session-search"]')
     await searchBtn.trigger('click')
     expect(wrapper.emitted('open-session-search')).toBeTruthy()
   })
@@ -2079,14 +2076,14 @@ describe('ChatInputBar', () => {
   it('session button has-unread class when chatUnreadCount > 0', async () => {
     const wrapper = mountBar({ chatUnreadCount: 5 })
     await wrapper.vm.$nextTick()
-    const sessionBtn = wrapper.find('.chat-action-btn')
+    const sessionBtn = wrapper.find('[data-action="session"]')
     expect(sessionBtn.classes()).toContain('has-unread')
   })
 
   it('session button has-running class when chatRunning', async () => {
     const wrapper = mountBar({ chatRunning: true })
     await wrapper.vm.$nextTick()
-    const sessionBtn = wrapper.find('.chat-action-btn')
+    const sessionBtn = wrapper.find('[data-action="session"]')
     expect(sessionBtn.classes()).toContain('has-running')
   })
 
@@ -3593,7 +3590,7 @@ describe('ChatInputBar', () => {
     })
 
     it('stays hidden when the agent offers no levels and nothing is selected', () => {
-      // 一个只有模型、没有强度选择的智能体：这个标签不该凭空出现。
+      // 一个只有模型、没有强度选择的专家：这个标签不该凭空出现。
       const wrapper = mountBar({ currentModelName: 'gpt-4', currentAgentId: 'kimi' })
       expect(wrapper.find('.session-info-effort').exists()).toBe(false)
       wrapper.unmount()
@@ -4492,6 +4489,39 @@ describe('ChatInputBar', () => {
 
       expect(preventDefault).toHaveBeenCalled()
       expect(mockUploadAndAttach).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ type: 'image/png' })]))
+    })
+
+    it('reads the real bytes through the native bridge when a pasted image File is empty', async () => {
+      // Android hands a content:// clipboard image to the page as a zero-byte
+      // File; uploading it saves an empty png that never renders. The native
+      // readClipboardImage bridge supplies the actual bytes.
+      const wrapper = mountBar()
+      const textarea = wrapper.find('.chat-textarea')
+      const preventDefault = vi.fn()
+      const emptyFile = new File([], 'image.png', { type: 'image/png' })
+      const clipboardData = {
+        items: [{ kind: 'file', getAsFile: () => emptyFile }],
+        getData: vi.fn(),
+      }
+      const prevNative = (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative
+      ;(window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative = {
+        isNativeApp: () => true,
+        readClipboardImage: () => 'iVBORw0KGgo=',
+      }
+      try {
+        const event = new Event('paste', { bubbles: true, cancelable: true })
+        Object.assign(event, { clipboardData, preventDefault })
+        textarea.element.dispatchEvent(event)
+        await flushPromises()
+
+        expect(mockUploadAndAttach).toHaveBeenCalledTimes(1)
+        const uploaded = mockUploadAndAttach.mock.calls[0][0][0] as File
+        expect(uploaded.type).toBe('image/png')
+        expect(uploaded.size).toBe(8)
+      } finally {
+        if (prevNative === undefined) delete (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative
+        else (window as unknown as { ClawBenchNative?: unknown }).ClawBenchNative = prevNative
+      }
     })
   })
 

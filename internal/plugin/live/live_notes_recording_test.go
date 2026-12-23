@@ -16,8 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 )
 
 // resetLiveRecordings drops the in-memory session table between tests: it is a
@@ -116,7 +116,7 @@ func TestServeLiveShareNoteRecording_AppendsOrderedChunks(t *testing.T) {
 	assert.Equal(t, 3, retried.NextSeq)
 
 	require.Contains(t, last.FileName, "recording/")
-	body, err := os.ReadFile(filepath.Join(service.MeetingDirPath(project, mustMeetingDir(t, token)), last.FileName))
+	body, err := os.ReadFile(filepath.Join(livenotes.MeetingDirPath(project, mustMeetingDir(t, token)), last.FileName))
 	require.NoError(t, err)
 	assert.Equal(t, "header-one-two", string(body))
 
@@ -143,7 +143,7 @@ func TestServeLiveShareNoteRecording_AppendsOrderedChunks(t *testing.T) {
 	// second finish (session already gone) must not try again.
 	require.Len(t, sealedPaths, 1)
 	assert.Equal(t,
-		filepath.Join(service.MeetingDirPath(project, mustMeetingDir(t, token)), last.FileName),
+		filepath.Join(livenotes.MeetingDirPath(project, mustMeetingDir(t, token)), last.FileName),
 		sealedPaths[0])
 }
 
@@ -273,7 +273,7 @@ func TestServeLiveShareNoteRecording_RejectsBadID(t *testing.T) {
 
 func mustMeetingDir(t *testing.T, token string) string {
 	t.Helper()
-	name, err := service.MeetingDirName(token)
+	name, err := livenotes.MeetingDirName(token)
 	require.NoError(t, err)
 	require.NotEmpty(t, name)
 	return name
@@ -365,14 +365,14 @@ func TestServeLiveShareNoteRecording_RefusesToReuseAnExistingFile(t *testing.T) 
 	project := recordingProject(t)
 	token := createShotMeeting(t, project)
 
-	_, err := service.EnsureMeetingDir(token, mustProjectID(t, project), project, "发版评审", 1_700_000_000_000)
+	_, err := livenotes.EnsureMeetingDir(token, mustProjectID(t, project), project, "发版评审", 1_700_000_000_000)
 	require.NoError(t, err)
 	dirName := mustMeetingDir(t, token)
-	recDir := filepath.Join(service.MeetingDirPath(project, dirName), service.LiveNoteRecordingDirName)
+	recDir := filepath.Join(livenotes.MeetingDirPath(project, dirName), livenotes.LiveNoteRecordingDirName)
 	require.NoError(t, os.MkdirAll(recDir, 0o755))
 	// The name the handler will build for at=1700000001000.
-	name := service.LiveNoteRecordingFileName(1_700_000_001_000, "rec-dup")
-	require.NoError(t, os.WriteFile(filepath.Join(service.MeetingDirPath(project, dirName), name), []byte("old"), 0o644))
+	name := livenotes.LiveNoteRecordingFileName(1_700_000_001_000, "rec-dup")
+	require.NoError(t, os.WriteFile(filepath.Join(livenotes.MeetingDirPath(project, dirName), name), []byte("old"), 0o644))
 
 	w := httptest.NewRecorder()
 	ServeLiveShareNoteRecording(w, recordingUpload(t, project, token, "rec-dup", 0, []byte("new")))

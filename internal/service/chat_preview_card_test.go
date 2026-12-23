@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/cardsettle"
 	"clawbench/internal/service"
 )
 
@@ -36,43 +37,46 @@ func TestChatMessagePreview(t *testing.T) {
 	}
 }
 
-// --- card decisions ---------------------------------------------------------
+// --- card settlements -------------------------------------------------------
 
-const cardDecisionsDDL = `
-CREATE TABLE IF NOT EXISTS card_decisions (
+const cardSettlementsDDL = `
+CREATE TABLE IF NOT EXISTS card_settlements (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	session_id TEXT NOT NULL,
 	card_id TEXT NOT NULL,
-	action TEXT NOT NULL,
+	tag TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL,
+	state TEXT NOT NULL DEFAULT 'settled',
+	verb TEXT NOT NULL DEFAULT '',
+	answers TEXT NOT NULL DEFAULT '',
 	title TEXT NOT NULL DEFAULT '',
-	phase TEXT NOT NULL,
 	data TEXT NOT NULL DEFAULT '',
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	notified_at DATETIME
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_card_decision_card ON card_decisions(session_id, card_id);
-CREATE INDEX IF NOT EXISTS idx_card_decision_pending ON card_decisions(session_id, notified_at);`
+CREATE UNIQUE INDEX IF NOT EXISTS idx_card_settlement_card ON card_settlements(session_id, card_id);
+CREATE INDEX IF NOT EXISTS idx_card_settlement_pending ON card_settlements(session_id, notified_at);`
 
-func setupCardDecisions(t *testing.T) {
+func setupCardSettlements(t *testing.T) {
 	t.Helper()
 	db := setupDB(t)
-	_, err := db.Exec(cardDecisionsDDL)
+	_, err := db.Exec(cardSettlementsDDL)
 	require.NoError(t, err)
 }
 
-func TestRecordAndReadCardDecisions(t *testing.T) {
-	setupCardDecisions(t)
+func TestRecordAndReadCardActions(t *testing.T) {
+	setupCardSettlements(t)
 
-	require.NoError(t, service.RecordCardDecision("s1", "card-a", "accept", "Proposal", "done",
+	require.NoError(t, cardsettle.RecordCardAction("s1", "card-a", "proposal", "Proposal", "dismiss",
 		map[string]any{"reason": "looks good"}))
-	require.NoError(t, service.RecordCardDecision("s1", "card-b", "dismiss", "", "done", nil))
+	require.NoError(t, cardsettle.RecordCardAction("s1", "card-b", "scheduled-task", "", "complete", nil))
 
-	got, err := service.GetCardDecisions("s1")
+	got, err := cardsettle.GetCardSettlements("s1")
 	require.NoError(t, err)
 	if len(got) != 2 {
-		t.Fatalf("decisions = %+v, want 2", got)
+		t.Fatalf("settlements = %+v, want 2", got)
 	}
-	if got["card-a"].Action != "accept" || got["card-a"].Title != "Proposal" {
+	if got["card-a"].Tag != "proposal" || got["card-a"].Verb != "dismiss" || got["card-a"].Title != "Proposal" {
 		t.Fatalf("card-a = %+v", got["card-a"])
 	}
 	if got["card-a"].Data["reason"] != "looks good" {
@@ -80,48 +84,51 @@ func TestRecordAndReadCardDecisions(t *testing.T) {
 	}
 
 	// A second action on the same card replaces the first.
-	require.NoError(t, service.RecordCardDecision("s1", "card-a", "reject", "Proposal v2", "done", nil))
-	got, err = service.GetCardDecisions("s1")
+	require.NoError(t, cardsettle.RecordCardAction("s1", "card-a", "proposal", "Proposal v2", "complete", nil))
+	got, err = cardsettle.GetCardSettlements("s1")
 	require.NoError(t, err)
-	if got["card-a"].Action != "reject" || got["card-a"].Title != "Proposal v2" {
+	if got["card-a"].Verb != "complete" || got["card-a"].Title != "Proposal v2" {
 		t.Fatalf("card-a after update = %+v", got["card-a"])
 	}
 
 	// Another session is not affected.
-	other, err := service.GetCardDecisions("s2")
+	other, err := cardsettle.GetCardSettlements("s2")
 	require.NoError(t, err)
 	if len(other) != 0 {
-		t.Fatalf("s2 decisions = %+v, want none", other)
+		t.Fatalf("s2 settlements = %+v, want none", other)
 	}
 }
 
-func TestTakeCardNoticesReportsOncePerDecision(t *testing.T) {
-	setupCardDecisions(t)
+func TestTakeCardNoticesReportsOncePerAction(t *testing.T) {
+	setupCardSettlements(t)
 
-	require.NoError(t, service.RecordCardDecision("s1", "card-a", "accept", "Proposal", "done", nil))
-	require.NoError(t, service.RecordCardDecision("s1", "card-b", "dismiss", "", "done", nil))
+	require.NoError(t, cardsettle.RecordCardAction("s1", "card-a", "proposal", "Proposal", "dismiss", nil))
+	require.NoError(t, cardsettle.RecordCardAction("s1", "card-b", "scheduled-task", "", "complete", nil))
 
-	notice := service.TakeCardNotices("s1")
-	if !strings.Contains(notice, "accept") || !strings.Contains(notice, "dismiss") {
-		t.Fatalf("notice = %q, want both actions", notice)
+	notice := cardsettle.TakeCardNotices("s1")
+	if !strings.Contains(notice, "proposal") || !strings.Contains(notice, "dismissed") {
+		t.Fatalf("notice = %q, want the dismissed action", notice)
+	}
+	if !strings.Contains(notice, "scheduled-task") || !strings.Contains(notice, "completed") {
+		t.Fatalf("notice = %q, want the completed action", notice)
 	}
 	if !strings.Contains(notice, `"Proposal"`) {
 		t.Fatalf("notice = %q, want the card title", notice)
 	}
 
-	// Delivered decisions are not repeated.
-	if again := service.TakeCardNotices("s1"); again != "" {
+	// Delivered settlements are not repeated.
+	if again := cardsettle.TakeCardNotices("s1"); again != "" {
 		t.Fatalf("second notice = %q, want empty", again)
 	}
 
 	// A new action on an already-delivered card becomes pending again.
-	require.NoError(t, service.RecordCardDecision("s1", "card-a", "reopen", "", "done", nil))
-	if notice := service.TakeCardNotices("s1"); !strings.Contains(notice, "reopen") {
+	require.NoError(t, cardsettle.RecordCardAction("s1", "card-a", "proposal", "", "reopen", nil))
+	if notice := cardsettle.TakeCardNotices("s1"); !strings.Contains(notice, "reopened") {
 		t.Fatalf("notice after re-record = %q", notice)
 	}
 
 	// A session with nothing recorded has nothing to report.
-	if got := service.TakeCardNotices("s2"); got != "" {
+	if got := cardsettle.TakeCardNotices("s2"); got != "" {
 		t.Fatalf("empty session notice = %q", got)
 	}
 }

@@ -1,7 +1,9 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"clawbench/internal/textutil"
@@ -9,7 +11,8 @@ import (
 	"clawbench/internal/agentcore"
 	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/ai"
-	"clawbench/internal/askquestion"
+	"clawbench/internal/cardtext"
+	"clawbench/internal/mcpserver"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -77,7 +80,7 @@ func buildBuiltinHistoryWithBudget(sessionID string, beforeMessageID int64, summ
 	if sessionID == "" {
 		return nil
 	}
-	messages, err := GetMessagesBySessionIDRaw(sessionID)
+	messages, err := store.GetMessagesBySessionIDRaw(sessionID)
 	if err != nil || len(messages) == 0 {
 		return nil
 	}
@@ -217,7 +220,7 @@ func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, su
 // count uses the same rule as the replay itself, so the two cannot disagree
 // about what "a turn" is.
 func countReplayableTurns(sessionID string, anchorID int64) int {
-	messages, err := GetMessagesBySessionIDRaw(sessionID)
+	messages, err := store.GetMessagesBySessionIDRaw(sessionID)
 	if err != nil || len(messages) == 0 {
 		return 0
 	}
@@ -322,7 +325,7 @@ func builtinToolCalls(messages []model.ChatMessage, capPayloads bool) (map[int64
 //
 // Sub-agent blocks are skipped: the child's voice is not the parent's, and its
 // report already rides the task result.
-func assistantSegments(content string, calls map[string]ai.HistoryToolCall, cards map[string]string) []ai.HistorySegment {
+func assistantSegments(content string, calls map[string]ai.HistoryToolCall, cards map[string]string) []ai.HistorySegment { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
 	blocks, ok := parseContentBlocks(content)
 	if !ok {
 		// Legacy row: plain text, no blocks, no order to preserve.
@@ -366,6 +369,15 @@ func assistantSegments(content string, calls map[string]ai.HistoryToolCall, card
 			if t := strings.TrimSpace(b.Text); t != "" {
 				addText(t)
 			}
+		case "card":
+			// An ask card replays as the cb-card fence it was written as, at the
+			// point the model asked it: a prose paraphrase reads as a second,
+			// conflicting example and got imitated.
+			if b.Name == "ask" {
+				if note := cardtext.FenceBlock(cardtext.QuestionsFromData(b.Input)); note != "" {
+					addText(note)
+				}
+			}
 		case eventTypeToolUse:
 			if note, isCard := cards[b.ID]; isCard {
 				// A card is not a callable tool here (see builtinToolCalls); it
@@ -395,50 +407,18 @@ func isCardToolName(name string) bool {
 	return strings.EqualFold(name, "AskUserQuestion") || strings.EqualFold(name, "PermissionApproval")
 }
 
-// cardAsText renders a stored question card as the <clawbench-ask-question>
-// block the model is told to emit.
-//
-// PermissionApproval carries another tool's request rather than a question, so
-// it degrades to nothing: the surrounding prose already says what was approved.
-//
-// A card whose stored fields do not describe a question (no options at all)
-// cannot be expressed as a tag — the parser only accepts a payload that carries
-// a list — so it falls back to a plain line rather than emitting a block the
-// model could never legally produce.
+// cardAsText renders a stored legacy question card (an AskUserQuestion row in
+// chat_tool_calls, from before the ask card replaced it) as the cb-card fence
+// the prompt teaches, so the model's history shows the question it asked in the
+// shape it now writes. PermissionApproval carries another tool's request rather
+// than a question, so it degrades to nothing: the surrounding prose already
+// says what was approved.
 func cardAsText(input []byte) string {
 	var payload map[string]any
 	if err := json.Unmarshal(input, &payload); err != nil {
 		return ""
 	}
-	items := askquestion.NormalizeInput(payload)
-	if len(items) == 0 {
-		return ""
-	}
-	renderable := true
-	for _, it := range items {
-		if len(it.Options) == 0 {
-			renderable = false
-			break
-		}
-	}
-	if renderable {
-		return askquestion.Markdown(items)
-	}
-	lines := make([]string, 0, len(items))
-	for _, it := range items {
-		text := strings.TrimSpace(it.Question)
-		if h := strings.TrimSpace(it.Header); h != "" {
-			if text == "" || text == h {
-				text = h
-			} else {
-				text = h + ": " + text
-			}
-		}
-		if text != "" {
-			lines = append(lines, text)
-		}
-	}
-	return strings.Join(lines, "\n")
+	return cardtext.FenceBlock(cardtext.QuestionsFromData(payload))
 }
 
 // childToolCallIDs collects the ids of tool calls that belong to a sub-agent,
@@ -678,6 +658,83 @@ const builtinHistoryFallbackTokens = 40000
 // added here.
 func builtinHistoryEnabled(backendName string) bool {
 	return isBuiltinBackend(backendName)
+}
+
+// builtinRecoveryPointerText is the line telling the model where the folded
+// turns still live.
+//
+// It is written for the MODEL, in English, and never shown to a user: it rides
+// the prompt, which is transient (the persisted user row is Message).
+//
+// The wording pins three things on purpose:
+//   - the original is an ARCHIVE, the summary is the current state — otherwise
+//     a model reads old text back and overrules a decision made after it;
+//   - the coverage is "through message_id=<id>", i.e. exactly what the summary
+//     stands for, not the whole session;
+//   - do not read the export whole: it can be hundreds of KB, and pulling it
+//     back in refills the window and triggers another compaction (which would
+//     write this same pointer again).
+const builtinRecoveryPointerText = "[This conversation was compacted: the messages through message_id=%d are represented by the summary above instead of being replayed. They are not deleted — the full transcript is still stored as session_id=%s. If the summary dropped an exact detail you need (a path, a command, a line of output), call export_session with that session_id and grep the file it writes; do not read the whole file back, and treat the summary as the current state.]"
+
+// builtinRecoveryPointer returns the line to prepend to this turn's prompt when
+// an earlier compaction folded turns away, or "" when there is nothing to point
+// at.
+//
+// A compaction summary is lossy: it says "the parser was rewritten" where the
+// original said which function. The folded turns themselves are NOT gone —
+// chat_history and chat_tool_calls still hold every message and every tool
+// input/output; only the replay skips them. export_session writes that
+// transcript to a text file whose message headers carry the same message_id a
+// search returns, so the model can grep straight back to a folded turn.
+//
+// The model does not know the session id, nor how far the summary reaches, so
+// code tells it. Four conditions, each of which would turn the pointer into a
+// misleading one:
+//   - no summary, or a summary without a boundary: nothing was folded;
+//   - the agent cannot obtain export_session (its MCP policy unpicked the
+//     built-in server, or the tool switch turned the tool off): a pointer at a
+//     tool that is not declared makes the model loop on failed calls;
+//   - the session id is empty: nothing to name;
+//   - the /compact turn itself: no model round runs there (see the call site).
+//
+// Sub-agents never see this line for free: they do not go through
+// BuildChatRequest (agentcore builds their prompt from the parent's Spec) and
+// the database has no record of them — pointing at a session id from inside a
+// sub-agent would export the PARENT conversation and pass it off as its own.
+func builtinRecoveryPointer(sessionID string, prior builtinSummary, agentID string) string {
+	if sessionID == "" || prior.Text == "" || prior.UpToMessageID <= 0 {
+		return ""
+	}
+	if !exportSessionAvailable(agentID) {
+		return ""
+	}
+	return fmt.Sprintf(builtinRecoveryPointerText, prior.UpToMessageID, sessionID)
+}
+
+// exportSessionAvailable reports whether this agent can actually call
+// export_session right now.
+//
+// Both gates matter, because the tool is attached in two steps: the agent's MCP
+// policy decides whether the built-in (clawbench) server is mounted at all
+// (builtin/backend.go attachMCP → model.ResolveMCPServers), and the tool-level
+// switch decides whether the server registers export_session (mcpserver.Run →
+// registerAll). Either one off and the tool does not exist for this model.
+//
+// Any failure to read the switches counts as "not available": the MCP server
+// refuses to start on a broken switch file, so there would be no such tool.
+func exportSessionAvailable(agentID string) bool {
+	agent := model.GetAgent(agentID)
+	if agent == nil || !model.BackendSupportsMCP(agent.Backend) {
+		return false
+	}
+	if !model.ServerPicked(agent.MCPServers, model.BuiltinMCPServerName) {
+		return false
+	}
+	enabled, err := mcpserver.EnabledSnapshot(model.DataDir)
+	if err != nil {
+		return false
+	}
+	return enabled["export_session"]
 }
 
 // compile-time reference so an unused-import failure cannot hide a future

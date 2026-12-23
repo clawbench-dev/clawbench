@@ -1,11 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Desktop mode toggle -->
+<!-- lucide 图标 monitor：图形数据抄自项目的 lucide-vue-next
+     （Web 前端用的是同一套图标），两端形状保持一致——不再自己手绘。
+     描边风格照 lucide 默认（stroke-width 2、圆头圆角），颜色由 ImageView 的 tint 决定。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="#8b949e"
-        android:pathData="M21,2H3c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h7l-2,3v1h8v-1l-2,-3h7c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM21,14H3V4h18v10z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 4 3 h 16 a 2 2 0 0 1 2 2 v 10 a 2 2 0 0 1 -2 2 h -16 a 2 2 0 0 1 -2 -2 v -10 a 2 2 0 0 1 2 -2 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 8 21 L 16 21" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8b949e"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 12 17 L 12 21" />
 </vector>

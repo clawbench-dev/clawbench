@@ -8,7 +8,7 @@
          show nothing at all). The tab bar takes over as the header as soon as a
          session exists — never both, so the one-row rule still holds. -->
     <div v-if="platformUnsupported || tabs.length === 0" class="terminal-empty-header">
-      <TerminalIcon :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><TerminalIcon :size="16" /></span>
       <span class="terminal-empty-title">{{ t('terminal.title') }}</span>
     </div>
 
@@ -21,8 +21,8 @@
     />
 
     <!-- Empty state when all tabs are closed -->
+    <template v-else-if="tabs.length === 0">
     <EmptyState
-      v-else-if="tabs.length === 0"
       :icon="TerminalIcon"
       :title="t('terminal.noSessions')"
       :desc="t('terminal.noSessionsDesc')"
@@ -35,10 +35,64 @@
       </template>
     </EmptyState>
 
+    <!-- Empty state extras: recent connections (one-click reconnect) + quick
+         actions. Same state as the EmptyState above (no tabs, platform OK). -->
+    <div class="terminal-empty-extras" data-role="empty-extras">
+      <section class="terminal-empty-section">
+        <h3 class="terminal-empty-heading">{{ t('terminal.emptyRecentTitle') }}</h3>
+        <p v-if="recentConnections.length === 0" class="terminal-empty-hint">{{ t('terminal.emptyRecentEmpty') }}</p>
+        <div v-else class="terminal-recent-list">
+          <button
+            v-for="r in recentConnections"
+            :key="r.kind + ':' + r.id"
+            type="button"
+            class="terminal-recent-row"
+            data-action="recent-connect"
+            :data-id="r.id"
+            :disabled="!!recentBusyId"
+            @click="connectRecent(r)"
+          >
+            <span class="terminal-recent-icon" :class="'is-' + r.kind">
+              <ArrowLeftRightIcon v-if="r.kind === 'ssh'" :size="14" />
+              <CableIcon v-else :size="14" />
+            </span>
+            <span class="terminal-recent-text">
+              <span class="terminal-recent-name">{{ r.name }}</span>
+              <span class="terminal-recent-meta">{{ r.target }}</span>
+            </span>
+            <LoadingIndicator v-if="recentBusyId === r.kind + ':' + r.id" size="sm" inline />
+          </button>
+        </div>
+      </section>
+
+      <section class="terminal-empty-section">
+        <h3 class="terminal-empty-heading">{{ t('terminal.emptyQuickTitle') }}</h3>
+        <div class="terminal-quick-grid">
+          <button type="button" class="terminal-quick-btn" data-action="quick-new-ssh" @click="openSshDialog">
+            <ArrowLeftRightIcon :size="16" />
+            <span>{{ t('terminal.emptyQuickSsh') }}</span>
+          </button>
+          <button type="button" class="terminal-quick-btn" data-action="quick-new-serial" @click="openSerialDialog">
+            <CableIcon :size="16" />
+            <span>{{ t('terminal.emptyQuickSerial') }}</span>
+          </button>
+          <button type="button" class="terminal-quick-btn" data-action="quick-manage-ssh" @click="openSshManage">
+            <SettingsIcon :size="16" />
+            <span>{{ t('terminal.emptyQuickManage') }}</span>
+          </button>
+          <button type="button" class="terminal-quick-btn" data-action="quick-local" @click="handleCreateTab">
+            <TerminalIcon :size="16" />
+            <span>{{ t('terminal.emptyQuickLocal') }}</span>
+          </button>
+        </div>
+      </section>
+    </div>
+    </template>
+
     <template v-else>
     <!-- Tab bar (replaces old header) -->
     <div class="terminal-tab-bar" @mousedown="onBarMouseDown">
-      <TerminalIcon :size="14" class="panel-header-icon" />
+      <span class="panel-header-icon" aria-hidden="true"><TerminalIcon :size="16" /></span>
       <div class="terminal-tab-list">
         <div
           v-for="tab in tabs"
@@ -48,7 +102,10 @@
           :data-session-id="tab.sessionId || ''"
           @click="handleTabClick(tab.id)"
         >
-          <span class="terminal-tab-title" :title="tab.cwd">{{ tab.title }}</span>
+          <span v-if="tab.kind === 'ssh'" class="terminal-tab-kind" :title="t('terminal.sshMenuLabel')">
+            <ArrowLeftRightIcon :size="11" />
+          </span>
+          <span class="terminal-tab-title" :title="tab.cwd || tab.sshTarget">{{ tab.title }}</span>
           <span
             v-if="tab.hasUnread && tab.id !== activeTabId"
             class="terminal-tab-unread-dot"
@@ -64,40 +121,53 @@
         data-action="new-tab"
         :class="{ disabled: !canCreateMore }"
         :disabled="!canCreateMore"
-        @click="handleCreateTab"
+        @click="openAddMenu($event)"
         :title="canCreateMore ? t('terminal.newTab') : t('terminal.tabLimitReached')"
       >
         <PlusIcon :size="14" />
       </button>
-      <template v-if="!isTouchPrimary">
       <button
-        v-if="cwdProbeSupported === true"
-        class="terminal-tab-add"
-        data-action="open-current-dir"
-        @click="openCurrentDirInFileManager"
-        :title="t('terminal.openCurrentDir')"
+        class="terminal-tab-conn"
+        data-action="conn-list"
+        @click="openConnList($event)"
+        :title="t('terminal.connListButton')"
+        :aria-label="t('terminal.connListButton')"
       >
-        <FolderOpenIcon :size="14" />
+        <ServerIcon :size="14" />
       </button>
-      <button
-        class="terminal-tab-add"
-        data-action="theme"
-        @click="openThemeMenu"
-        :title="t('terminal.theme')"
-      >
-        <PaletteIcon :size="14" />
-      </button>
-      <button
-        class="terminal-tab-add"
-        data-action="quick-commands"
-        ref="cmdBtnTopRef"
-        @click="openCommands"
-        :title="t('terminal.quickCommands')"
-      >
-        <ZapIcon :size="14" />
-      </button>
-      </template>
     </div>
+
+    <!-- New-tab menu: a local shell on the server, or an SSH connection to any
+         machine the server can reach. Anchored on the "+" button. -->
+    <PopupMenu
+      v-model:show="showAddMenu"
+      :target-element="addMenuTarget"
+      :max-width="220"
+      :menu-items-count="3"
+      anchor="right"
+    >
+      <button class="add-menu-item" data-action="new-local-tab" @click="handleCreateTab">
+        <TerminalIcon :size="14" class="add-menu-icon" />
+        <span class="add-menu-text">
+          <span>{{ t('terminal.localMenuLabel') }}</span>
+          <small>{{ t('terminal.localMenuHint') }}</small>
+        </span>
+      </button>
+      <button class="add-menu-item" data-action="new-ssh-tab" @click="openSshDialog">
+        <ArrowLeftRightIcon :size="14" class="add-menu-icon" />
+        <span class="add-menu-text">
+          <span>{{ t('terminal.sshMenuLabel') }}</span>
+          <small>{{ t('terminal.sshMenuHint') }}</small>
+        </span>
+      </button>
+      <button class="add-menu-item" data-action="new-serial-tab" @click="openSerialDialog">
+        <CableIcon :size="14" class="add-menu-icon" />
+        <span class="add-menu-text">
+          <span>{{ t('terminal.serialMenuLabel') }}</span>
+          <small>{{ t('terminal.serialMenuHint') }}</small>
+        </span>
+      </button>
+    </PopupMenu>
 
     <!-- Upload progress for files dropped onto the terminal (shared state with
          the file manager, which is never visible at the same time). Renders
@@ -127,11 +197,26 @@
           <span>{{ t('terminal.rebuilding') }}</span>
         </div>
 
-        <!-- Error overlay (per-tab) -->
-        <div v-if="tab.id === activeTabId && isTabError(tab)" class="terminal-error-overlay">
-          <p>{{ getTabErrorMessage(tab) }}</p>
-          <button v-if="isTabCanReconnect(tab)" class="terminal-reconnect-btn" @click="handleReconnect(tab)">{{ t('terminal.reconnect') }}</button>
-        </div>
+        <!-- Error overlay (per-tab). The shared EmptyState — glyph + title +
+             reason + the shared pill, the same shape as the mail list's
+             failure state — over an opaque panel surface. This used to be the
+             one "broken" surface in the app that looked nothing like the
+             others: a lone white line and a self-styled button on a black
+             veil. -->
+        <EmptyState
+          v-if="tab.id === activeTabId && isTabError(tab)"
+          class="terminal-error-overlay"
+          :icon="UnplugIcon"
+          :title="t('terminal.errorTitle')"
+          :desc="getTabErrorMessage(tab)"
+        >
+          <template v-if="isTabCanReconnect(tab)" #action>
+            <button class="fbtn fbtn-primary" data-action="terminal-reconnect" @click="handleReconnect(tab)">
+              <RefreshCwIcon :size="14" />
+              <span>{{ t('terminal.reconnect') }}</span>
+            </button>
+          </template>
+        </EmptyState>
 
         <!-- Gesture hint overlay -->
         <Transition name="gesture-hint">
@@ -149,11 +234,14 @@
       <DropOverlay :visible="terminalFileDrop.dropActive.value" :label="t('chat.attach.dropToUpload')" />
     </div>
 
-    <!-- Virtual key toolbar -->
-    <div class="terminal-toolbar" v-show="isTouchPrimary" @mousedown="onBarMouseDown">
-      <!-- Symbol bar (toggleable, above main toolbar) -->
+    <!-- Bottom toolbar. ONE row on both layouts: the function buttons are
+         always here (desktop has no other place for them any more — the tab
+         bar keeps only "+"), while the virtual-key strip is touch-only and
+         takes the left end of the same row. -->
+    <div class="terminal-toolbar" @mousedown="onBarMouseDown">
+      <!-- Symbol bar (toggleable, above main toolbar; touch only) -->
       <Transition name="symbol-bar">
-        <div v-if="showSymbolBar" class="symbol-bar">
+        <div v-if="isTouchPrimary && showSymbolBar" class="symbol-bar">
           <div class="scroll-wrapper" :class="{ 'scroll-fade-left': symbolBarScrollFade.left, 'scroll-fade-right': symbolBarScrollFade.right }">
             <div ref="symbolBarScrollRef" class="symbol-bar-scroll" @scroll="updateSymbolBarScrollFade">
               <button v-for="sym in selectedSymbols" :key="sym.id" class="toolbar-btn btn-symbol" @click="handleSymbolClick(sym.char!)">{{ sym.label }}</button>
@@ -164,47 +252,61 @@
 
       <!-- Main toolbar row -->
       <div class="main-toolbar-row">
-        <button class="toolbar-btn modifier gesture-toggle btn-func" :class="{ active: gestures.mode.value === 'gesture', 'mode-selection': gestures.mode.value === 'selection' }" @click="handleModeCycle" @contextmenu.prevent :title="t('terminal.modes')">
-          <EyeIcon v-if="gestures.mode.value === 'browse'" :size="14" />
-          <HandIcon v-else-if="gestures.mode.value === 'gesture'" :size="14" />
-          <TextCursorInputIcon v-else :size="14" />
-        </button>
-        <button class="toolbar-btn modifier gesture-toggle btn-func" :class="{ active: showSymbolBar }" @click="toggleSymbolBar()" @contextmenu.prevent :title="t('terminal.symbols')">
-          <OmegaIcon :size="14" />
-        </button>
-        <ActionBar ref="toolbarScrollRef" class="toolbar-scroll" mode="scroll" :gap="0" v-tip>
-          <button
-            v-for="def in visibleKeys"
-            :key="def.id"
-            class="toolbar-btn"
-            :class="toolbarBtnClass(def)"
-            @click="handleToolbarKeyClick(def)"
-            @contextmenu.prevent
-            :title="def.label"
-          >
-            <template v-if="def.id === 'shift_tab'"><span class="shift-tab-label">Shift</span><span class="shift-tab-label">Tab</span></template>
-            <template v-else>{{ def.label }}</template>
+        <!-- Touch-only: interaction mode + symbol bar toggle. On desktop there
+             are no virtual keys for either of them to govern. -->
+        <template v-if="isTouchPrimary">
+          <button class="toolbar-btn modifier gesture-toggle btn-func" :class="{ active: gestures.mode.value === 'gesture', 'mode-selection': gestures.mode.value === 'selection' }" @click="handleModeCycle" @contextmenu.prevent :title="t('terminal.modes')">
+            <EyeIcon v-if="gestures.mode.value === 'browse'" :size="14" />
+            <HandIcon v-else-if="gestures.mode.value === 'gesture'" :size="14" />
+            <TextCursorInputIcon v-else :size="14" />
           </button>
-          <!-- Quick commands / theme / settings buttons -->
+          <button class="toolbar-btn modifier gesture-toggle btn-func" :class="{ active: showSymbolBar }" @click="toggleSymbolBar()" @contextmenu.prevent :title="t('terminal.symbols')">
+            <OmegaIcon :size="14" />
+          </button>
+        </template>
+        <ActionBar ref="toolbarScrollRef" class="toolbar-scroll" mode="scroll" :gap="0" v-tip>
+          <!-- Virtual keys: touch only (desktop types on the real keyboard). -->
+          <template v-if="isTouchPrimary">
+            <button
+              v-for="def in visibleKeys"
+              :key="def.id"
+              class="toolbar-btn"
+              :class="toolbarBtnClass(def)"
+              @click="handleToolbarKeyClick(def)"
+              @contextmenu.prevent
+              :title="def.label"
+            >
+              <template v-if="def.id === 'shift_tab'"><span class="shift-tab-label">Shift</span><span class="shift-tab-label">Tab</span></template>
+              <template v-else>{{ def.label }}</template>
+            </button>
+          </template>
+          <!-- Function buttons: BOTH layouts (input / quick commands / open
+               current directory / theme / help). Key config is touch-only —
+               it edits the virtual-key strip, which desktop does not have. -->
           <div class="key-group btn-func-group">
-            <button ref="clipboardBtnRef" class="toolbar-btn btn-action btn-func" @click="openInput" :title="t('terminal.input')">
+            <button ref="clipboardBtnRef" class="toolbar-btn btn-action btn-func" data-action="input" @click="openInput" :title="t('terminal.input')">
               <PenLineIcon :size="14" />
             </button>
-            <button ref="cmdBtnRef" class="toolbar-btn btn-action btn-func" @click="openCommands" :title="t('terminal.quickCommands')">
+            <button ref="cmdBtnRef" class="toolbar-btn btn-action btn-func" data-action="quick-commands" @click="openCommands" :title="t('terminal.quickCommands')">
               <ZapIcon :size="14" />
             </button>
-            <button v-if="cwdProbeSupported === true" class="toolbar-btn btn-action btn-func" @click="openCurrentDirInFileManager" :title="t('terminal.openCurrentDir')">
-              <FolderOpenIcon :size="14" />
-            </button>
-            <button class="toolbar-btn btn-action btn-func" @click="openThemeMenu" :title="t('terminal.theme')">
+            <!-- The live cwd is a LOCAL PTY property: an SSH tab has no local
+                 process to probe, so hide the button there too (the server-side
+                 cwdProbeSupported capability is global, not per-tab). -->
+            <template v-if="cwdProbeSupported === true && !isSshTab">
+              <button v-if="!isSerialTab" class="toolbar-btn btn-action btn-func" data-action="open-current-dir" @click="openCurrentDirInFileManager" :title="t('terminal.openCurrentDir')">
+                <FolderOpenIcon :size="14" />
+              </button>
+            </template>
+            <button class="toolbar-btn btn-action btn-func" data-action="theme" @click="openThemeMenu" :title="t('terminal.theme')">
               <PaletteIcon :size="14" />
             </button>
-            <!-- Settings button (always present) -->
-            <button class="toolbar-btn btn-action btn-func" @click="keyConfigDrawer.open()" :title="t('terminal.keyConfigTitle')">
+            <!-- Settings button (touch only: configures the virtual keys) -->
+            <button v-if="isTouchPrimary" class="toolbar-btn btn-action btn-func" data-action="key-config" @click="keyConfigDrawer.open()" :title="t('terminal.keyConfigTitle')">
               <KeyboardIcon :size="14" />
             </button>
             <!-- Help button -->
-            <button class="toolbar-btn btn-action btn-func" @click="helpDrawer.open()" :title="t('terminal.helpTitle')">
+            <button class="toolbar-btn btn-action btn-func" data-action="help" @click="helpDrawer.open()" :title="t('terminal.helpTitle')">
               <CircleHelpIcon :size="14" />
             </button>
           </div>
@@ -213,8 +315,46 @@
     </div>
     </template>
 
+    <!-- Connection-list menu (anchored on the tab bar's server button). Mounted
+         OUTSIDE the v-else branch: the empty state's quick actions also open
+         the connect dialogs / manager, so these must exist with or without a
+         tab open. -->
+    <ConnectionListMenu
+      :show="showConnList"
+      :target-element="connListTarget"
+      @update:show="showConnList = $event"
+      @connected="onConnectionListConnected"
+      @new-ssh="openSshDialog"
+      @new-serial="openSerialDialog"
+      @manage-ssh="openSshManage"
+    />
+
+    <!-- SSH connect dialog (P1: connect only, nothing saved) -->
+    <SshConnectDialog
+      :open="showSshDialog"
+      :cols="activeTab?.xterm?.cols ?? 80"
+      :rows="activeTab?.xterm?.rows ?? 24"
+      @close="showSshDialog = false"
+      @connected="onSshConnected"
+      @manage="openSshManage"
+    />
+
+    <!-- SSH connection manager drawer (list + create / edit / test / delete / import) -->
+    <SshConnectionsDrawer
+      :open="showSshManage"
+      @close="showSshManage = false"
+      @changed="onSshConnectionsChanged"
+    />
+
+    <!-- Serial connect dialog (a UART on a device, shown raw in a tab) -->
+    <SerialConnectDialog
+      :open="showSerialDialog"
+      @close="showSerialDialog = false"
+      @connected="onSerialConnected"
+    />
+
     <!-- Quick commands popup -->
-    <PopupMenu v-model:show="showCommands" :target-element="isTouchPrimary ? cmdBtnRef : cmdBtnTopRef" :max-width="commandsMenuMaxWidth" :max-height="440" :menu-items-count="visibleCommands.length + 1">
+    <PopupMenu v-model:show="showCommands" :target-element="cmdBtnRef" :max-width="commandsMenuMaxWidth" :max-height="440" :menu-items-count="visibleCommands.length + 1">
       <div class="quick-send-title">{{ t('terminal.quickCommands') }}</div>
       <button v-for="cmd in visibleCommands" :key="cmd.id" class="quick-send-item" @click="executeCommand(cmd)">
         <span class="qs-label">{{ cmd.label }}</span>
@@ -310,6 +450,10 @@
 import { ref, computed, watch, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@xterm/xterm/css/xterm.css'
+// The empty-state and error-overlay actions are `.fbtn` pills; this panel
+// draws them itself (the create-session and reconnect buttons), so it loads
+// their stylesheet rather than relying on some other panel being mounted.
+import '@/assets/modal-footer-btn.css'
 
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -321,8 +465,14 @@ import KeyConfigDrawer from '@/components/terminal/KeyConfigDrawer.vue'
 import TerminalInputDrawer from '@/components/terminal/TerminalInputDrawer.vue'
 import TerminalHelpDrawer from '@/components/terminal/TerminalHelpDrawer.vue'
 import TerminalTabMenu from '@/components/terminal/TerminalTabMenu.vue'
+import SshConnectDialog from '@/components/terminal/SshConnectDialog.vue'
+import SerialConnectDialog from '@/components/terminal/SerialConnectDialog.vue'
+import SshConnectionsDrawer from '@/components/terminal/SshConnectionsDrawer.vue'
+import ConnectionListMenu from '@/components/terminal/ConnectionListMenu.vue'
 import { useTerminalTabs, type TerminalTab } from '@/composables/useTerminalTabs'
 import { readTerminalTabs, saveTerminalTabs } from '@/utils/terminalProjectTabs'
+import { readRecentConnections, rememberRecentConnection, type RecentConnection } from '@/utils/terminalRecentConnections'
+import { connectSshById, connectSerialMapping } from '@/utils/terminalConnect'
 import { detectDangerousCommand, type DangerKind } from '@/utils/dangerousCommand'
 import type { Terminal as TerminalType, ITheme } from '@xterm/xterm'
 import { copyText, readClipboardText } from '@/utils/clipboard.ts'
@@ -375,19 +525,22 @@ import {
   lightTheme,
 } from '@/utils/terminalThemes'
 
-import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon } from 'lucide-vue-next'
+import { Zap as ZapIcon, Hand as HandIcon, Omega as OmegaIcon, Plus as PlusIcon, MoreVertical as MoreVerticalIcon, SquareTerminal as TerminalIcon, Keyboard as KeyboardIcon, PenLine as PenLineIcon, Eye as EyeIcon, TextCursorInput as TextCursorInputIcon, Palette as PaletteIcon, CircleHelp as CircleHelpIcon, Settings as SettingsIcon, Sun, Moon, FolderOpen as FolderOpenIcon, Unplug as UnplugIcon, RefreshCw as RefreshCwIcon, ArrowLeftRight as ArrowLeftRightIcon, Cable as CableIcon, Server as ServerIcon } from 'lucide-vue-next'
 const props = defineProps<{
   requestedCwd?: string | null
   active?: boolean
   platformUnsupported?: boolean
   /** A command to type + submit once a shell is connected (auth banner action). */
   pendingCommand?: string | null
+  /** A serial mapping the port-mapping panel asked to open as a serial tab. */
+  pendingSerial?: { localPort: number; name?: string } | null
 }>()
 
 const emit = defineEmits<{
   open: []
   'cwd-handled': []
   'command-handled': []
+  'serial-handled': []
 }>()
 
 const { t } = useI18n()
@@ -461,7 +614,6 @@ const showCommands = ref(false)
 const { isWideScreen } = useWideScreenLayout()
 const commandsMenuMaxWidth = computed(() => (isWideScreen.value ? 420 : 260))
 const cmdBtnRef = ref<HTMLElement | null>(null)
-const cmdBtnTopRef = ref<HTMLElement | null>(null)
 const clipboardBtnRef = ref<HTMLElement | null>(null)
 const showSymbolBar = ref(false)
 const rebuildingTabId = ref<string | null>(null)
@@ -499,6 +651,17 @@ const showTabMenu = ref(false)
 const tabMenuTarget = ref<HTMLElement | null>(null)
 const tabMenuTabId = ref<string | null>(null)
 const tabMenuCwd = ref('')
+
+// New-tab menu + SSH connect dialog (SSH tabs, P1: connect only)
+const showAddMenu = ref(false)
+const addMenuTarget = ref<HTMLElement | null>(null)
+const showConnList = ref(false)
+const connListTarget = ref<HTMLElement | null>(null)
+const showSshDialog = ref(false)
+const showSshManage = ref(false)
+const showSerialDialog = ref(false)
+const recentConnections = ref<RecentConnection[]>(readRecentConnections())
+const recentBusyId = ref('')
 
 // Symbol bar — config-driven
 const { selectedKeys, selectedSymbols, fetchConfig: fetchKeyConfig } = useKeyConfig()
@@ -564,12 +727,17 @@ function handleModeCycle() {
 // cols/rows are sent as query params so the PTY starts at the correct size
 // instead of the default 80×24 — TUI apps (vim, claude, htop) then render
 // full-size from the start without waiting for fit()+resize.
-function getWsUrl(cwd?: string, cols?: number, rows?: number) {
+function getWsUrl(cwd?: string, cols?: number, rows?: number, kind?: 'local' | 'ssh' | 'serial') {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
   const params: string[] = []
   if (cwd) params.push(`cwd=${encodeURIComponent(cwd)}`)
   if (cols && cols > 0) params.push(`cols=${cols}`)
   if (rows && rows > 0) params.push(`rows=${rows}`)
+  // `kind=ssh` / `kind=serial` tells the server this tab is reattaching to a
+  // remote session: if that session is gone, answer ssh_session_ended instead
+  // of starting a local shell on the server. Omitted for local tabs.
+  if (kind === 'ssh') params.push('kind=ssh')
+  if (kind === 'serial') params.push('kind=serial')
   const query = params.length ? `?${params.join('&')}` : ''
   return `${proto}//${location.host}/api/terminal/ws${query}`
 }
@@ -1000,6 +1168,16 @@ const tabManager = useTerminalTabs(getWsUrl, {
 
 const { tabs, activeTabId, activeTab } = tabManager
 
+// An SSH tab has no local PTY, so the two toolbar actions that read the local
+// process (open the shell's live cwd, drop-files-to-upload into it) do not
+// apply. The server-side cwdProbeSupported capability says nothing about this:
+// it is one value for the whole server, while kind is per tab.
+const isSshTab = computed(() => activeTab.value?.kind === 'ssh')
+// A serial tab has no local PTY either, so it degrades exactly like an SSH one
+// (no live cwd probe, no drop-to-upload). Kept separate from isSshTab so the
+// ssh-specific guards keep their own name and the tab-kind icon stays ssh-only.
+const isSerialTab = computed(() => activeTab.value?.kind === 'serial')
+
 /**
  * Record this project's tabs on every change that matters.
  *
@@ -1043,6 +1221,8 @@ const terminalFileDrop = useTerminalFileDrop({
 const terminalDropHandlers = computed(() => {
   if (cwdProbeSupported.value !== true) return {}
   if (props.platformUnsupported) return {}
+  if (isSshTab.value) return {}
+  if (isSerialTab.value) return {}
   return {
     dragenter: terminalFileDrop.onDragEnter,
     dragover: terminalFileDrop.onDragOver,
@@ -1319,9 +1499,28 @@ function isTabCanReconnect(tab: TerminalTab): boolean {
   return canReconnectUtil(tab.session.errorCode as unknown as string)
 }
 
+// errcode → i18n key for SSH failures. Kept here (not in the pure util) because
+// the strings live in the locale files. The connect dialog keeps its own copy
+// for the pre-tab failures it shows inline.
+const SSH_ERROR_KEYS: Record<string, string> = {
+  ssh_unreachable: 'terminal.sshUnreachable',
+  ssh_auth_failed: 'terminal.sshAuthFailed',
+  ssh_key_invalid: 'terminal.sshKeyInvalid',
+  ssh_handshake_failed: 'terminal.sshHandshakeFailed',
+  ssh_session_ended: 'terminal.sshSessionEnded',
+  ssh_session_failed: 'terminal.sshSessionFailed',
+  session_limit: 'terminal.sshSessionLimit',
+}
+
 function getTabErrorMessage(tab: TerminalTab): string {
+  const code = tab.session.errorCode as unknown as string
+  // SSH failures arrive with a machine-readable code and an English Go error.
+  // The tab shows its own localized sentence for those (the connect dialog has
+  // the same mapping), falling back to the server text for anything unknown.
+  const sshKey = SSH_ERROR_KEYS[code]
+  if (sshKey) return t(sshKey)
   return errorDisplayMessageUtil(
-    tab.session.errorCode as unknown as string,
+    code,
     tab.session.errorMessage as unknown as string,
     t('terminal.websocketFailed'),
   )
@@ -1470,6 +1669,7 @@ function handleTabClick(tabId: string) {
 }
 
 function handleCreateTab() {
+  showAddMenu.value = false
   if (props.platformUnsupported) return
   if (!canCreateMore.value) return
   // Default new tab uses project root (empty cwd), not current directory
@@ -1489,6 +1689,151 @@ function handleCreateTab() {
       }).catch(() => { /* error shown via overlay */ })
     }
   })
+}
+
+// New-tab menu: anchored on the "+" button.
+function openAddMenu(event: Event) {
+  event.stopPropagation()
+  if (props.platformUnsupported) return
+  if (!canCreateMore.value) return
+  addMenuTarget.value = (event.currentTarget as HTMLElement)
+  showAddMenu.value = true
+}
+
+function openSerialDialog() {
+  showAddMenu.value = false
+  showConnList.value = false
+  showSerialDialog.value = true
+}
+
+function openSshDialog() {
+  showAddMenu.value = false
+  showConnList.value = false
+  showSshDialog.value = true
+}
+
+/** Open the SSH connection manager (list + create / edit / test / delete / import). */
+function openSshManage() {
+  showAddMenu.value = false
+  showConnList.value = false
+  showSshDialog.value = false
+  showSshManage.value = true
+}
+
+/** Open the saved-connections menu (anchored on the tab bar's server button). */
+function openConnList(event: Event) {
+  event.stopPropagation()
+  connListTarget.value = (event.currentTarget as HTMLElement)
+  showConnList.value = true
+}
+
+/** Remember a successful connect so the empty state can offer one-click reconnect. */
+function rememberRecent(recent?: Parameters<typeof rememberRecentConnection>[0]) {
+  if (!recent) return
+  recentConnections.value = rememberRecentConnection(recent)
+}
+
+// The saved list changed in the manager drawer: the connect dialog re-reads it
+// the next time it opens (it loads on open), so nothing to do but remember it.
+function onSshConnectionsChanged() {
+  // no-op: SshConnectDialog.loadSaved() runs on every open
+}
+
+/**
+ * A connect succeeded on the server and handed back a session id: open a tab
+ * that attaches to it. The tab is an ordinary terminal tab from here on — it
+ * just carries the session kind so a reconnect to a dead session is refused by
+ * the server instead of opening a local shell, and so the PTY-only toolbar
+ * actions are hidden for it.
+ */
+async function openConnectedSessionTab(
+  kind: 'ssh' | 'serial',
+  sessionId: string,
+  title: string,
+) {
+  if (!canCreateMore.value) {
+    // The server already dialed and registered this session; dropping it here
+    // would leave an orphan shell nobody can reach (idle_timeout defaults to
+    // 0 = never). Close it explicitly before telling the user.
+    fetch(`/api/terminal/close?session=${encodeURIComponent(sessionId)}`, { method: 'POST' }).catch(() => {})
+    toast.show(t('terminal.tabLimitReached'), { icon: 'warning', type: 'error', duration: 2500 })
+    return
+  }
+  const tab = tabManager.createTab('', {
+    sessionId,
+    title,
+    kind,
+    ...(kind === 'ssh' ? { sshTarget: title } : {}),
+  })
+  await nextTick()
+  const container = tabContainerRefs.get(tab.id)
+  if (container && !tab.container) {
+    mountTabToContainer(tab, container)
+  }
+  try { tab.fitAddon?.fit() } catch { /* ignore */ }
+  if ((tab.session.connectionState as unknown as string) === 'disconnected') {
+    tab.session.connect().then(() => {
+      tabManager.syncTabSessionId(tab.id)
+      focusTerminalOnDesktop()
+    }).catch(() => { /* error shown via overlay */ })
+  }
+}
+
+/** The server dialed the SSH host and gave us a session id. */
+async function onSshConnected(payload: {
+  sessionId: string
+  title: string
+  recent?: Parameters<typeof rememberRecentConnection>[0]
+}) {
+  showSshDialog.value = false
+  rememberRecent(payload.recent)
+  await openConnectedSessionTab('ssh', payload.sessionId, payload.title)
+}
+
+// A serial tab: the session is already open on the server (the dialog posted to
+// /api/terminal/serial/connect), so this only creates the tab and attaches.
+async function onSerialConnected(payload: {
+  sessionId: string
+  title: string
+  recent?: Parameters<typeof rememberRecentConnection>[0]
+}) {
+  showSerialDialog.value = false
+  rememberRecent(payload.recent)
+  await openConnectedSessionTab('serial', payload.sessionId, payload.title)
+}
+
+/** A connection picked from the connection-list menu (already connected). */
+async function onConnectionListConnected(payload: {
+  kind: 'ssh' | 'serial'
+  sessionId: string
+  title: string
+  recent: Parameters<typeof rememberRecentConnection>[0]
+}) {
+  rememberRecent(payload.recent)
+  await openConnectedSessionTab(payload.kind, payload.sessionId, payload.title)
+}
+
+/** One-click reconnect from the empty state's recent list. */
+async function connectRecent(r: RecentConnection) {
+  if (recentBusyId.value) return
+  recentBusyId.value = r.kind + ':' + r.id
+  try {
+    const res = r.kind === 'ssh'
+      ? await connectSshById(r.id, r.target.split(':')[0] || r.name)
+      : await connectSerialMapping(r.mappingLocalPort ?? 0, r.name)
+    recentConnections.value = rememberRecentConnection({
+      kind: r.kind,
+      id: r.id,
+      name: r.name,
+      target: r.target,
+      ...(r.kind === 'serial' ? { mappingLocalPort: r.mappingLocalPort } : {}),
+    })
+    await openConnectedSessionTab(r.kind, res.sessionId, res.title)
+  } catch (e) {
+    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    recentBusyId.value = ''
+  }
 }
 
 // Tab three-dot menu
@@ -1768,6 +2113,42 @@ watch(
   () => { void runPendingCommand() },
 )
 
+// ── Serial mapping handed over by the port-mapping panel ─────────────────────
+// The server already listens on the mapping's local port; opening the tab is
+// the same handshake the serial dialog does (post /api/terminal/serial/connect
+// for a session id, then attach a serial-kind tab).
+let runningPendingSerial = false
+async function openPendingSerial() {
+  const req = props.pendingSerial
+  if (!req || !req.localPort || runningPendingSerial || props.platformUnsupported) return
+  runningPendingSerial = true
+  try {
+    await nextTick()
+    const title = req.name || t('terminal.serialDialogTitle')
+    const res = await connectSerialMapping(req.localPort, title)
+    const recent: Omit<RecentConnection, 'ts'> = {
+      kind: 'serial',
+      id: String(req.localPort),
+      name: title,
+      target: `127.0.0.1:${req.localPort}`,
+      mappingLocalPort: req.localPort,
+    }
+    rememberRecent(recent)
+    await openConnectedSessionTab('serial', res.sessionId, res.title)
+  } catch (e) {
+    toast.show(e instanceof Error ? e.message : t('terminal.serialRefused'), { icon: 'warning', type: 'error', duration: 3000 })
+  } finally {
+    runningPendingSerial = false
+    emit('serial-handled')
+  }
+}
+
+watch(
+  () => props.pendingSerial,
+  () => { void openPendingSerial() },
+  { immediate: true },
+)
+
 // Theme observer
 let themeObserver: MutationObserver | null = null
 
@@ -1887,6 +2268,147 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   color: var(--text-secondary);
 }
 
+/* Empty state extras: recent connections (one-click reconnect) + quick actions.
+   Sits under the EmptyState block; the EmptyState itself takes the free height
+   (is-fill), so this block is pinned to the bottom with its own inset. */
+.terminal-empty-extras {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-4) var(--space-8) var(--space-8);
+  border-top: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
+  max-width: calc(520 * var(--dp));
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.terminal-empty-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.terminal-empty-heading {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.terminal-empty-hint {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.terminal-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.terminal-recent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .terminal-recent-row:hover:not(:disabled) {
+    background: var(--bg-tertiary);
+    border-color: color-mix(in srgb, var(--accent-color) 40%, var(--border-color));
+  }
+}
+
+.terminal-recent-row:disabled { cursor: default; opacity: 0.7; }
+
+.terminal-recent-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  color: var(--accent-color);
+}
+
+.terminal-recent-icon.is-serial {
+  background: color-mix(in srgb, var(--color-orange) 14%, transparent);
+  color: var(--color-orange);
+}
+
+.terminal-recent-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.terminal-recent-name {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-recent-meta {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(150 * var(--dp)), 1fr));
+  gap: var(--space-3);
+}
+
+.terminal-quick-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.terminal-quick-btn svg { flex-shrink: 0; color: var(--text-muted); }
+
+@media (hover: hover) {
+  .terminal-quick-btn:hover {
+    background: color-mix(in srgb, var(--accent-color) 10%, transparent);
+    border-color: color-mix(in srgb, var(--accent-color) 45%, var(--border-color));
+  }
+  .terminal-quick-btn:hover svg { color: var(--accent-color); }
+}
+
 /* Tab bar */
 .terminal-tab-bar {
   display: flex;
@@ -1931,7 +2453,10 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-3) 0 var(--space-5);
-  border-radius: 0;
+  /* Same shape as the stats / forge tab bars: air above, rounded top corners,
+     bottom flush with the bar so the active accent stays on the bar's edge. */
+  margin-top: var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   cursor: pointer;
   flex-shrink: 0;
   transition: background var(--duration-fast) ease;
@@ -1942,7 +2467,8 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
 
 @media (hover: hover) {
   .terminal-tab:hover {
-    background: var(--bg-tertiary);
+    /* Well below the active tint (12%), same recipe as the other tab bars. */
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
   }
 }
 
@@ -1959,6 +2485,19 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+}
+
+/* SSH tabs carry a small icon so they are told apart from local shells at a
+   glance (the title is already user@host, but a long host can be clipped). */
+.terminal-tab-kind {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.terminal-tab.active .terminal-tab-kind {
+  color: var(--accent-color);
 }
 
 .terminal-tab.active .terminal-tab-title {
@@ -2046,6 +2585,35 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   opacity: var(--opacity-disabled);
   cursor: not-allowed;
 }
+
+/* Connection-list button: right of "+" in the tab bar. Same row geometry as
+   the "+" (stretch to the bar height) so the two icons line up. The "+" keeps
+   its right margin; this one takes the right margin instead so the pair sits
+   flush and the bar ends with a single inset. */
+.terminal-tab-conn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28 * var(--dp));
+  align-self: stretch;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0 var(--space-3) 0 0;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .terminal-tab-conn:hover {
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+    color: var(--text-primary);
+  }
+}
+
+.terminal-tab-conn:active { transform: scale(0.9); }
 
 /* 冗余覆盖已移除：.terminal-tab-add 默认即主题色 */
 
@@ -2164,42 +2732,30 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   opacity: 0;
 }
 
+/* Error overlay: the shared EmptyState over an opaque panel surface. The
+   surface is `--panel-page-bg` — the same one every other tab's empty state
+   sits on — not a dark veil: the copy is themed tokens, so a black backdrop
+   would make light-theme text unreadable. `position: absolute` + inset fills
+   the terminal container; the component's own flex centres the block. */
 .terminal-error-overlay {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.8);
-  color: #fff;
   z-index: 10;
-  padding: var(--space-8);
-  text-align: center;
+  background: var(--panel-page-bg);
 }
 
-.terminal-prompt-actions {
-  display: flex;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-  justify-content: center;
+/* The glyph wears the error dialect of the empty-state glyph: red at full
+   opacity — the subdued "nothing here yet" look would read as a placeholder,
+   not a failure (same recipe as the proxy panel's `.port-scan-error`). */
+.terminal-error-overlay :deep(.empty-state__icon) {
+  color: var(--color-red);
+  opacity: 1;
 }
 
-.terminal-reconnect-btn {
-  margin-top: var(--space-6);
-  padding: var(--space-3) var(--space-7);
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: #fff;
-  cursor: pointer;
-  font-size: var(--font-size-md);
-}
-
-@media (hover: hover) {
-  .terminal-reconnect-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
-  }
+/* Server reasons carry URLs, paths and process output: break anywhere instead
+   of pushing the block wider than the pane. */
+.terminal-error-overlay :deep(.empty-state__desc) {
+  overflow-wrap: anywhere;
 }
 
 /* Toolbar styles (unchanged) */
@@ -2460,4 +3016,25 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
 .theme-picker-status { padding: var(--space-5) var(--space-6); text-align: center; color: var(--text-muted); font-size: var(--font-size-sm); }
 .theme-picker-error { display: flex; flex-direction: column; gap: var(--space-4); align-items: center; }
 .theme-retry-btn { padding: var(--space-2) var(--space-6); border: 1px solid var(--border-color); border-radius: var(--radius-xs); background: transparent; color: var(--text-primary); cursor: pointer; font-size: var(--font-size-sm); }
+
+/* New-tab menu (unscoped: PopupMenu teleports to body). Two entries: a local
+   shell or an SSH connection; each carries a one-line hint. */
+.add-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+}
+.add-menu-item:hover { background: var(--bg-tertiary, rgba(0, 0, 0, 0.05)); }
+.add-menu-icon { flex-shrink: 0; margin-top: 2px; color: var(--text-muted); }
+.add-menu-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.add-menu-text small { color: var(--text-muted); font-size: var(--font-size-2xs); line-height: 1.4; }
 </style>

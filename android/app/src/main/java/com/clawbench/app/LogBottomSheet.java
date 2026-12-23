@@ -6,27 +6,19 @@ import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,54 +27,37 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public class LogBottomSheet extends BottomSheetDialogFragment {
 
     private static final SimpleDateFormat TIME_FORMAT = new SimpleDateFormat("HH:mm:ss", Locale.ROOT);
     private static final SimpleDateFormat TIME_FORMAT_MILLIS = new SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT);
-    private static final int MAX_SEND_LENGTH = 10000;
 
     private RecyclerView recyclerView;
     private TextView emptyView;
-    private EditText messageInput;
-    private View btnSend;
     private LogAdapter adapter;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
 
     private char currentFilter = '\0'; // '\0' = all
-    private String currentSessionId;
-    private String serverUrl;
-    private String allCookies;
 
     // Selected log entry sequence numbers (unique identity, unlike timestamps which can collide)
     private final Set<Long> selectedSeqs = new HashSet<>();
 
-    private static final int COLOR_SELECTION = 0x1F58a6ff; // ~12% alpha accent blue for selection
+    /** 日志面板的配色：跟着 Web 的主题走（见 BrowserActivity.applyThemeColors）。 */
+    private ThemePalette palette = null;
+
+    /** 视图根节点，主题变化时重刷用（onDestroyView 里清掉）。 */
+    private View rootView = null;
+
+    /** 选中行的底色：主题强调色混 12% 不透明（与网页里的选中态同一套）。 */
+    private int selectionColor() {
+        return FloatingThemeColors.accentTint(palette != null ? palette.accent : 0xFF58a6ff);
+    }
     private Runnable refreshRunnable;
     private static final long REFRESH_INTERVAL_MS = 500;
-    private Toast loadingToast;
 
     public static LogBottomSheet newInstance() {
         return new LogBottomSheet();
-    }
-
-    @Override
-    public void onCreate(@Nullable Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        // Get credentials from BrowserActivity's in-memory store.
-        // BrowserActivity already called getAndClear() in onCreate() to minimize
-        // SharedPreferences exposure window, so we must not read from prefs again.
-        if (getActivity() instanceof BrowserActivity) {
-            BrowserSessionCredentials.Creds creds = ((BrowserActivity) getActivity()).getSessionCredentials();
-            if (creds != null) {
-                currentSessionId = creds.sessionId;
-                serverUrl = creds.serverUrl;
-                allCookies = creds.allCookies;
-            }
-        }
     }
 
     @Nullable
@@ -91,42 +66,25 @@ public class LogBottomSheet extends BottomSheetDialogFragment {
         return inflater.inflate(R.layout.bottom_sheet_log, container, false);
     }
 
-    @NonNull
-    @Override
-    public android.app.Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-        android.app.Dialog dialog = super.onCreateDialog(savedInstanceState);
-        // Ensure keyboard pushes up the bottom sheet instead of covering the input
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
-        return dialog;
-    }
-
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
+        rootView = view;
         recyclerView = view.findViewById(R.id.logRecyclerView);
         emptyView = view.findViewById(R.id.logEmptyView);
-        messageInput = view.findViewById(R.id.messageInput);
+        // 优先用浏览器页面当前用的主题（它可能来自 Intent / 广播，比本进程读
+        // 偏好更准），拿不到才回落到偏好。
+        String hostTheme = getThemeIdFromHost();
+        palette = (hostTheme != null && !hostTheme.isEmpty())
+                ? ThemePalette.forId(hostTheme)
+                : ThemePalette.current(requireContext());
+        applyThemeColors(view);
 
         adapter = new LogAdapter();
         LinearLayoutManager layoutManager = new LinearLayoutManager(requireContext());
         recyclerView.setLayoutManager(layoutManager);
         recyclerView.setAdapter(adapter);
-
-        // Clear input button
-        ImageView btnClearInput = view.findViewById(R.id.btnClearInput);
-        btnClearInput.setOnClickListener(v -> messageInput.setText(""));
-        btnSend = view.findViewById(R.id.btnSendToSession);
-        messageInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                btnClearInput.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
-                updateSendButton();
-            }
-        });
 
         // Filter chips with visual selection
         TextView filterAll = view.findViewById(R.id.filterAll);
@@ -173,15 +131,8 @@ public class LogBottomSheet extends BottomSheetDialogFragment {
             refreshList(true); // force refresh to update selection styles
         });
 
-        // Send to session: send selected if any, otherwise send all
-        btnSend.setOnClickListener(v -> {
-            List<BrowserLogBuffer.Entry> selected = getSelectedEntries();
-            List<BrowserLogBuffer.Entry> toSend = selected.isEmpty() ? getFilteredEntries() : selected;
-            if (toSend.isEmpty()) return;
-            String desc = messageInput.getText().toString().trim();
-            String content = formatEntriesWithDescription(desc, toSend);
-            showSessionPicker(content);
-        });
+        // Copy: 选中的日志（没选就全部）放进剪贴板
+        view.findViewById(R.id.btnCopyLog).setOnClickListener(v -> copyLogs());
 
         refreshList();
 
@@ -216,15 +167,55 @@ public class LogBottomSheet extends BottomSheetDialogFragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        rootView = null;
         if (refreshRunnable != null) {
             uiHandler.removeCallbacks(refreshRunnable);
         }
-        if (loadingToast != null) {
-            loadingToast.cancel();
-            loadingToast = null;
+    }
+
+    /**
+     * 把主题配色刷到日志面板自己的控件上。
+     *
+     * 布局里的 @color/browser_* 是 gruvbox-dark 的死值，不刷的话浅色主题下
+     * 这块会是一整片深色。
+     */
+    private void applyThemeColors(View root) {
+        if (palette == null || root == null) return;
+        root.setBackgroundColor(palette.bgSecondary);
+
+        int[] titles = {R.id.filterAll, R.id.filterLog};
+        for (int id : titles) {
+            View v = root.findViewById(id);
+            if (v instanceof TextView) ((TextView) v).setTextColor(palette.textSecondary);
         }
-        // Use shutdown() instead of shutdownNow() to allow in-flight HTTP requests to complete
-        networkExecutor.shutdown();
+        View filterError = root.findViewById(R.id.filterError);
+        if (filterError instanceof TextView) ((TextView) filterError).setTextColor(palette.error);
+        View filterWarn = root.findViewById(R.id.filterWarn);
+        if (filterWarn instanceof TextView) ((TextView) filterWarn).setTextColor(palette.warning);
+
+        View empty = root.findViewById(R.id.logEmptyView);
+        if (empty instanceof TextView) ((TextView) empty).setTextColor(palette.textHint);
+
+        View selectAll = root.findViewById(R.id.btnSelectAll);
+        if (selectAll instanceof TextView) ((TextView) selectAll).setTextColor(palette.accent);
+        View clear = root.findViewById(R.id.btnClearLog);
+        if (clear instanceof TextView) ((TextView) clear).setTextColor(palette.textSecondary);
+        View copy = root.findViewById(R.id.btnCopyLog);
+        if (copy instanceof TextView) ((TextView) copy).setTextColor(palette.accent);
+
+        View title = root.findViewById(R.id.logTitle);
+        if (title instanceof TextView) ((TextView) title).setTextColor(palette.textPrimary);
+
+        View icon = root.findViewById(R.id.logTitleIcon);
+        if (icon instanceof android.widget.ImageView) {
+            ((android.widget.ImageView) icon).setImageTintList(
+                    android.content.res.ColorStateList.valueOf(palette.textSecondary));
+        }
+        // 分隔线：与 --border-color 同值（主题里就是 bg-tertiary）
+        for (int id : new int[]{R.id.logHandle, R.id.logBottomDivider}) {
+            View v = root.findViewById(id);
+            if (v != null) v.setBackgroundColor(palette.bgTertiary);
+        }
     }
 
     private void updateFilterChips(TextView all, TextView error, TextView warn, TextView log) {
@@ -274,318 +265,57 @@ public class LogBottomSheet extends BottomSheetDialogFragment {
         return selected;
     }
 
+    /**
+     * 把日志行拼成纯文本（一行一条），给「复制」用。
+     *
+     * 以前这里还会包一层 ```log 代码块、并截到 10000 字——那是给「发送到会话」
+     * 用的（Markdown 里得是代码块）。现在只复制到剪贴板，纯文本更合适。
+     */
     private String formatEntries(List<BrowserLogBuffer.Entry> entries) {
         StringBuilder sb = new StringBuilder();
-        sb.append("```log\n");
         for (BrowserLogBuffer.Entry e : entries) {
             sb.append(String.format(Locale.ROOT, "%s %c/%s: %s\n",
                     TIME_FORMAT_MILLIS.format(new Date(e.ts)), e.level, e.tag, e.msg));
         }
-        sb.append("```");
-        // Truncate if exceeding max length
-        if (sb.length() > MAX_SEND_LENGTH) {
-            sb.setLength(MAX_SEND_LENGTH);
-            sb.append("\n... (truncated)");
-        }
-        return sb.toString();
+        return sb.toString().trim();
     }
 
-    private String formatEntriesWithDescription(String description, List<BrowserLogBuffer.Entry> entries) {
-        StringBuilder sb = new StringBuilder();
-        if (!description.isEmpty()) {
-            sb.append(description).append("\n\n");
+    /** 从宿主页面取它当前用的主题 id；取不到返回 null。 */
+    private String getThemeIdFromHost() {
+        android.app.Activity host = getActivity();
+        if (host instanceof BrowserActivity) {
+            return ((BrowserActivity) host).getCurrentThemeId();
         }
-        sb.append(formatEntries(entries));
-        return sb.toString();
+        return null;
     }
 
     /**
-     * Fetch session list from server and show a picker dialog.
-     * Default selection is the current session.
+     * 面板开着时主题变了：按传进来的主题 id 刷一遍颜色。
+     *
+     * 由 {@link BrowserActivity} 收到主题变化广播后调用。主题 id 是那边传过来
+     * 的，不在这里读偏好——偏好是异步落盘的，刚写进去的新值不保证马上读得到。
+     *
+     * @param themeId 新的主题 id；null 或空表示没拿到，保持原样不动
      */
-    private void showSessionPicker(String content) {
-        if (serverUrl == null || serverUrl.isEmpty() || allCookies.isEmpty()) {
-            AppLog.w("LogBottomSheet", "No session credentials: url=" + serverUrl);
-            Toast.makeText(requireContext(), R.string.browser_log_no_session, Toast.LENGTH_SHORT).show();
+    void refreshTheme(String themeId) {
+        if (!isAdded()) return;
+        if (themeId == null || themeId.isEmpty()) return;
+        palette = ThemePalette.forId(themeId);
+        if (rootView != null) applyThemeColors(rootView);
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    /** 复制日志：选中了几条就复制那几条，一条都没选就复制当前筛选下的全部。 */
+    private void copyLogs() {
+        List<BrowserLogBuffer.Entry> selected = getSelectedEntries();
+        List<BrowserLogBuffer.Entry> toCopy = selected.isEmpty() ? getFilteredEntries() : selected;
+        if (toCopy.isEmpty()) {
+            Toast.makeText(requireContext(), R.string.browser_log_empty, Toast.LENGTH_SHORT).show();
             return;
         }
-
-        // Show loading toast while fetching
-        if (loadingToast != null) loadingToast.cancel();
-        loadingToast = Toast.makeText(requireContext(), R.string.browser_log_loading_sessions, Toast.LENGTH_SHORT);
-        loadingToast.show();
-
-        try {
-        networkExecutor.execute(() -> {
-            try {
-                String url = serverUrl + "/api/ai/sessions?limit=50";
-                URL urlObj = new URL(url);
-                HttpURLConnection conn = (HttpURLConnection) urlObj.openConnection();
-                try {
-                    conn.setRequestMethod("GET");
-                    conn.setRequestProperty("Cookie", allCookies);
-                    conn.setConnectTimeout(5000);
-                    conn.setReadTimeout(5000);
-
-                    // Only trust self-signed certs for localhost
-                    if (conn instanceof javax.net.ssl.HttpsURLConnection) {
-                        String host = urlObj.getHost();
-                        SSLHelper.setupTrustAll((javax.net.ssl.HttpsURLConnection) conn, host);
-                    }
-
-                    int code = conn.getResponseCode();
-                    if (code != 200) {
-                        AppLog.w("LogBottomSheet", "Fetch sessions failed: HTTP " + code);
-                        uiHandler.post(() -> {
-                            if (!isAdded()) return;
-                            if (loadingToast != null) loadingToast.cancel();
-                            Toast.makeText(requireContext(), R.string.browser_log_send_failed, Toast.LENGTH_SHORT).show();
-                        });
-                        return;
-                    }
-
-                    // Read response
-                    java.io.BufferedReader reader = new java.io.BufferedReader(
-                            new java.io.InputStreamReader(conn.getInputStream(), "UTF-8"));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        sb.append(line);
-                    }
-
-                    org.json.JSONObject json = new org.json.JSONObject(sb.toString());
-                    org.json.JSONArray arr = json.optJSONArray("sessions");
-                    if (arr == null || arr.length() == 0) {
-                        uiHandler.post(() -> {
-                            if (!isAdded()) return;
-                            Toast.makeText(requireContext(), R.string.browser_log_no_session, Toast.LENGTH_SHORT).show();
-                        });
-                        return;
-                    }
-
-                    // Parse sessions
-                    List<String> ids = new ArrayList<>();
-                    List<String> titles = new ArrayList<>();
-                    List<Boolean> running = new ArrayList<>();
-                    int defaultIndex = 0;
-                    for (int i = 0; i < arr.length(); i++) {
-                        org.json.JSONObject s = arr.getJSONObject(i);
-                        String id = s.optString("id", "");
-                        String title = s.optString("title", "");
-                        boolean isRunning = s.optBoolean("running", false);
-                        if (id.isEmpty()) continue;
-
-                        ids.add(id);
-                        titles.add(title.isEmpty() ? id : title);
-                        running.add(isRunning);
-
-                        if (id.equals(currentSessionId)) {
-                            defaultIndex = ids.size() - 1;
-                        }
-                    }
-
-                    if (ids.isEmpty()) {
-                        uiHandler.post(() -> {
-                            if (!isAdded()) return;
-                            Toast.makeText(requireContext(), R.string.browser_log_no_session, Toast.LENGTH_SHORT).show();
-                        });
-                        return;
-                    }
-
-                    int finalDefaultIndex = defaultIndex;
-                    List<String> finalIds = ids;
-                    List<String> finalTitles = titles;
-                    List<Boolean> finalRunning = running;
-
-                    uiHandler.post(() -> {
-                        if (!isAdded()) return;
-                        if (loadingToast != null) loadingToast.cancel();
-                        showSessionPickerDialog(finalIds, finalTitles, finalRunning, finalDefaultIndex, content);
-                    });
-
-                } finally {
-                    conn.disconnect();
-                }
-            } catch (Exception e) {
-                AppLog.e("LogBottomSheet", "Failed to fetch sessions", e);
-                uiHandler.post(() -> {
-                    if (!isAdded()) return;
-                    Toast.makeText(requireContext(), R.string.browser_log_send_failed, Toast.LENGTH_SHORT).show();
-                });
-            }
-        });
-        } catch (java.util.concurrent.RejectedExecutionException e) {
-            AppLog.w("LogBottomSheet", "Executor shut down, send cancelled");
-        }
-    }
-
-    /**
-     * Show custom dark-themed session picker dialog with RecyclerView.
-     */
-    private void showSessionPickerDialog(List<String> ids, List<String> titles, List<Boolean> running, int defaultIndex, String content) {
-        Context ctx = getContext();
-        if (ctx == null) return;
-
-        // Use AlertDialog with custom view for reliable dark theme
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(ctx, R.style.Theme_ClawBench_Browser);
-        View dialogView = LayoutInflater.from(ctx).inflate(R.layout.dialog_session_picker, null);
-        builder.setView(dialogView);
-
-        android.app.AlertDialog dialog = builder.create();
-        // Set a dim rounded-corner background behind the dialog to separate it from the BottomSheet
-        // Must match the content's corner radius (12dp + 1dp border = 13dp) to avoid black bleed-through
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawableResource(R.drawable.bg_dialog_window);
-        }
-
-        int[] selectedIdx = {defaultIndex};
-
-        RecyclerView sessionList = dialogView.findViewById(R.id.sessionList);
-        sessionList.setLayoutManager(new LinearLayoutManager(ctx));
-        sessionList.setAdapter(new SessionAdapter(ids, titles, running, defaultIndex, idx -> selectedIdx[0] = idx));
-
-        // Add dividers between session items
-        int dividerColor = ContextCompat.getColor(ctx, R.color.browser_dialog_border);
-        sessionList.addItemDecoration(new RecyclerView.ItemDecoration() {
-            private final android.graphics.Paint paint = new android.graphics.Paint();
-
-            {
-                paint.setColor(dividerColor);
-                paint.setStyle(android.graphics.Paint.Style.FILL);
-            }
-
-            @Override
-            public void onDrawOver(@NonNull android.graphics.Canvas c, @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
-                int left = parent.getPaddingLeft();
-                int right = parent.getWidth() - parent.getPaddingRight();
-                for (int i = 0; i < parent.getChildCount(); i++) {
-                    View child = parent.getChildAt(i);
-                    int pos = parent.getChildAdapterPosition(child);
-                    if (pos != RecyclerView.NO_POSITION && pos < parent.getAdapter().getItemCount() - 1) {
-                        float y = child.getBottom();
-                        c.drawRect(left, y, right, y + 1, paint);
-                    }
-                }
-            }
-        });
-
-        // Constrain RecyclerView height to prevent dialog from growing too tall
-        int maxListHeight = (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.4);
-        sessionList.post(() -> {
-            if (sessionList.getHeight() > maxListHeight) {
-                ViewGroup.LayoutParams clp = sessionList.getLayoutParams();
-                clp.height = maxListHeight;
-                sessionList.setLayoutParams(clp);
-            }
-        });
-
-        // Cancel button
-        dialogView.findViewById(R.id.btnCancel).setOnClickListener(v -> dialog.dismiss());
-
-        // Confirm button with loading state
-        View btnConfirm = dialogView.findViewById(R.id.btnConfirm);
-        btnConfirm.setOnClickListener(v -> {
-            // Disable button to prevent double-send
-            btnConfirm.setEnabled(false);
-            btnConfirm.setAlpha(0.5f);
-            String targetId = ids.get(selectedIdx[0]);
-            sendToSession(targetId, content, () -> {
-                // Re-enable on failure (success dismisses the dialog)
-                if (dialog.isShowing()) {
-                    btnConfirm.setEnabled(true);
-                    btnConfirm.setAlpha(1f);
-                }
-            });
-            messageInput.setText("");
-            // Dismiss dialog after initiating send (async, can't wait for result)
-            dialog.dismiss();
-        });
-
-        dialog.show();
-
-        // Set width after show() so window is available
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setLayout(
-                    (int) (ctx.getResources().getDisplayMetrics().widthPixels * 0.88),
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-    }
-
-    private void sendToSession(String targetSessionId, String content, Runnable onFailure) {
-        try {
-        networkExecutor.execute(() -> {
-            try {
-                String url = serverUrl + "/api/ai/chat?session_id=" + URLEncoder.encode(targetSessionId, "UTF-8");
-                org.json.JSONObject body = new org.json.JSONObject();
-                body.put("message", content);
-                byte[] data = body.toString().getBytes("UTF-8");
-
-                URL urlObj = new URL(url);
-                HttpURLConnection conn = (HttpURLConnection) urlObj.openConnection();
-                try {
-                    conn.setRequestMethod("POST");
-                    conn.setRequestProperty("Content-Type", "application/json");
-                    conn.setRequestProperty("Cookie", allCookies);
-                    conn.setConnectTimeout(5000);
-                    conn.setReadTimeout(5000);
-                    conn.setDoOutput(true);
-
-                    // Only trust self-signed certs for localhost
-                    if (conn instanceof javax.net.ssl.HttpsURLConnection) {
-                        String host = urlObj.getHost();
-                        SSLHelper.setupTrustAll((javax.net.ssl.HttpsURLConnection) conn, host);
-                    }
-
-                    java.io.OutputStream os = conn.getOutputStream();
-                    os.write(data);
-                    os.flush();
-                    os.close();
-
-                    int code = conn.getResponseCode();
-                    // Drain response body to avoid connection pool leaks
-                    try (java.io.InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream()) {
-                        if (is != null) { byte[] drain = new byte[1024]; while (is.read(drain) != -1) {} }
-                    } catch (java.io.IOException ignored) {}
-                    if (code == 200) {
-                        uiHandler.post(() -> {
-                            if (!isAdded()) return;
-                            Toast.makeText(requireContext(), R.string.browser_log_send_success, Toast.LENGTH_SHORT).show();
-                            // Hide BrowserActivity (not close) and navigate to the target session
-                            if (getActivity() instanceof BrowserActivity) {
-                                ((BrowserActivity) getActivity()).navigateBackToMain(targetSessionId);
-                            }
-                        });
-                    } else if (code == 401 || code == 403) {
-                        AppLog.w("LogBottomSheet", "Auth expired: HTTP " + code);
-                        uiHandler.post(() -> {
-                            if (!isAdded()) return;
-                            Toast.makeText(requireContext(), R.string.browser_log_auth_expired, Toast.LENGTH_SHORT).show();
-                            if (onFailure != null) onFailure.run();
-                        });
-                    } else {
-                        AppLog.w("LogBottomSheet", "Send failed: HTTP " + code);
-                        uiHandler.post(() -> {
-                            if (!isAdded()) return;
-                            Toast.makeText(requireContext(), R.string.browser_log_send_failed, Toast.LENGTH_SHORT).show();
-                            if (onFailure != null) onFailure.run();
-                        });
-                    }
-                } finally {
-                    conn.disconnect();
-                }
-            } catch (Exception e) {
-                AppLog.e("LogBottomSheet", "Send to session failed", e);
-                uiHandler.post(() -> {
-                    if (!isAdded()) return;
-                    Toast.makeText(requireContext(), R.string.browser_log_send_failed, Toast.LENGTH_SHORT).show();
-                    if (onFailure != null) onFailure.run();
-                });
-            }
-        });
-        } catch (java.util.concurrent.RejectedExecutionException e) {
-            AppLog.w("LogBottomSheet", "Executor shut down, send cancelled");
-            if (onFailure != null) onFailure.run();
-        }
+        ClipboardManager clipboard = (ClipboardManager) requireContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("log", formatEntries(toCopy)));
+        Toast.makeText(requireContext(), R.string.browser_log_copied, Toast.LENGTH_SHORT).show();
     }
 
     private void refreshList() {
@@ -609,8 +339,6 @@ public class LogBottomSheet extends BottomSheetDialogFragment {
             }
         }
 
-        updateSendButton();
-
         // Auto-scroll to bottom when new entries arrive and user is already at the bottom
         if (filtered.size() > oldCount && recyclerView.getLayoutManager() instanceof LinearLayoutManager) {
             LinearLayoutManager lm = (LinearLayoutManager) recyclerView.getLayoutManager();
@@ -619,18 +347,6 @@ public class LogBottomSheet extends BottomSheetDialogFragment {
                 recyclerView.scrollToPosition(filtered.size() - 1);
             }
         }
-    }
-
-    /**
-     * Update send button enabled state: gray out when no message AND no selected logs.
-     */
-    private void updateSendButton() {
-        if (btnSend == null) return;
-        boolean hasMessage = messageInput.getText().length() > 0;
-        boolean hasSelected = !selectedSeqs.isEmpty();
-        boolean enabled = hasMessage || hasSelected;
-        btnSend.setEnabled(enabled);
-        btnSend.setAlpha(enabled ? 1.0f : 0.3f);
     }
 
     // --- RecyclerView Adapter ---
@@ -690,12 +406,12 @@ public class LogBottomSheet extends BottomSheetDialogFragment {
             tv.setText(text);
 
             boolean isSelected = selectedSeqs.contains(entry.seq);
-            tv.setBackgroundColor(isSelected ? COLOR_SELECTION : 0x00000000);
+            tv.setBackgroundColor(isSelected ? selectionColor() : 0x00000000);
 
             switch (entry.level) {
-                case 'E': tv.setTextColor(ContextCompat.getColor(requireContext(), R.color.browser_log_error)); break;
-                case 'W': tv.setTextColor(ContextCompat.getColor(requireContext(), R.color.browser_log_warn)); break;
-                default:  tv.setTextColor(ContextCompat.getColor(requireContext(), R.color.browser_icon_tint)); break;
+                case 'E': tv.setTextColor(palette.error); break;
+                case 'W': tv.setTextColor(palette.warning); break;
+                default:  tv.setTextColor(palette.textSecondary); break;
             }
 
             tv.setOnClickListener(v -> {
@@ -726,98 +442,6 @@ public class LogBottomSheet extends BottomSheetDialogFragment {
         class ViewHolder extends RecyclerView.ViewHolder {
             ViewHolder(TextView itemView) {
                 super(itemView);
-            }
-        }
-    }
-
-    // --- Session Picker Adapter ---
-
-    private class SessionAdapter extends RecyclerView.Adapter<SessionAdapter.ViewHolder> {
-
-        private final List<String> ids;
-        private final List<String> titles;
-        private int selectedPos;
-        private final java.util.function.IntConsumer onSelect;
-
-        SessionAdapter(List<String> ids, List<String> titles, List<Boolean> running, int defaultPos, java.util.function.IntConsumer onSelect) {
-            this.ids = ids;
-            this.titles = titles;
-            this.selectedPos = defaultPos;
-            this.onSelect = onSelect;
-        }
-
-        @NonNull
-        @Override
-        public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            android.widget.LinearLayout row = new android.widget.LinearLayout(parent.getContext());
-            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            row.setPadding(20, 18, 20, 18);
-
-            // Session icon
-            android.widget.ImageView icon = new android.widget.ImageView(parent.getContext());
-            int iconSize = (int) (20 * parent.getContext().getResources().getDisplayMetrics().density);
-            android.widget.LinearLayout.LayoutParams iconLp = new android.widget.LinearLayout.LayoutParams(iconSize, iconSize);
-            iconLp.setMarginEnd(12);
-            icon.setLayoutParams(iconLp);
-            icon.setImageResource(R.drawable.ic_chat);
-            icon.setImageTintList(android.content.res.ColorStateList.valueOf(
-                    ContextCompat.getColor(parent.getContext(), R.color.browser_icon_tint)));
-            icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-
-            // Title text
-            TextView tv = new TextView(parent.getContext());
-            tv.setTextSize(14);
-            tv.setTextColor(ContextCompat.getColor(parent.getContext(), R.color.browser_url_text));
-            tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            tv.setSingleLine(true);
-            android.widget.LinearLayout.LayoutParams tvLp = new android.widget.LinearLayout.LayoutParams(
-                    0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            tv.setLayoutParams(tvLp);
-
-            row.addView(icon);
-            row.addView(tv);
-
-            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
-                    RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT);
-            row.setLayoutParams(lp);
-
-            return new ViewHolder(row, tv);
-        }
-
-        @Override
-        public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
-            holder.title.setText(titles.get(position));
-
-            // Selection: background color only, no radio dot
-            boolean isSelected = position == selectedPos;
-            holder.row.setBackgroundColor(isSelected ?
-                    ContextCompat.getColor(holder.row.getContext(), R.color.browser_dialog_item_selected) : 0x00000000);
-
-            holder.row.setOnClickListener(v -> {
-                int pos = holder.getAdapterPosition();
-                if (pos == RecyclerView.NO_POSITION) return;
-                int oldPos = selectedPos;
-                selectedPos = pos;
-                notifyItemChanged(oldPos);
-                notifyItemChanged(selectedPos);
-                onSelect.accept(selectedPos);
-            });
-        }
-
-        @Override
-        public int getItemCount() {
-            return ids.size();
-        }
-
-        class ViewHolder extends RecyclerView.ViewHolder {
-            final android.widget.LinearLayout row;
-            final TextView title;
-
-            ViewHolder(android.widget.LinearLayout row, TextView title) {
-                super(row);
-                this.row = row;
-                this.title = title;
             }
         }
     }

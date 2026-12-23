@@ -527,7 +527,8 @@ func TestRescanAfterInstall_ProbesOnlyInstalledBackend(t *testing.T) {
 		return models
 	}
 
-	require.True(t, rescanAfterInstall("claude"), "the rescan must succeed for a registered backend")
+	_, ok := rescanAfterInstall("claude")
+	require.True(t, ok, "the rescan must succeed for a registered backend")
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -554,6 +555,7 @@ func TestRescanAfterInstall_NarrowProbeStillRefreshesAgents(t *testing.T) {
 	}
 	model.DiscoverModels = func(string) []model.AgentModel { return nil }
 
-	require.True(t, rescanAfterInstall("claude"))
+	_, ok := rescanAfterInstall("claude")
+	require.True(t, ok)
 	assert.LessOrEqual(t, probed, 1, "at most the installed backend may be probed")
 }

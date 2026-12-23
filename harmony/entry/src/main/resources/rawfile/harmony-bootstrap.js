@@ -89,11 +89,13 @@
   let nextId = 0;
   const pending = new Map();
   const queue = new Map();
+  // The mobile panel reads browserState synchronously when switching tabs.
+  const browserStates = new Map();
   const nativeEvents = new Set(['clawbench-download-progress', 'clawbench-native-notification-status',
     'clawbench-open-session', 'clawbench-open-task', 'clawbench-open-forge',
     'clawbench-open-usage-meter', 'clawbench-open-meeting', 'clawbench-open-mail', 'clawbench-native-error',
     'clawbench-selection-action', 'clawbench-volume-key', 'clawbench-share-imported',
-    'clawbench-port-rebound']);
+    'clawbench-port-rebound', 'browser_state']);
   function invoke(method, ...args) {
     return new Promise((resolve, reject) => {
       if (closed || pending.size >= 64) {
@@ -108,7 +110,7 @@
       }, ['downloadBlob', 'shareFile', 'shareFiles', 'shareText', 'readClipboardText',
         'showSelectionMenu', 'setNativePushEnabled', 'reconnectTunnel', 'reconnectTunnelAsync',
         'addForwardedPort', 'addReverseForwardedPort', 'openExternalUrl', 'openInBrowser',
-        'openInSandbox'].includes(method) ? 300000 : 20000);
+        'openInSandbox', 'scanLanDevices', 'devicePair'].includes(method) ? 300000 : 20000);
       pending.set(id, { resolve, reject, timer });
       const message = JSON.stringify({ id, method, args: args.map(arg => JSON.stringify(arg)) });
       if (port) port.postMessage(message);
@@ -133,7 +135,12 @@
       if (response.event) {
         if (!nativeEvents.has(response.event) || !response.detail ||
             typeof response.detail !== 'object' || Array.isArray(response.detail)) return;
-        if (response.event === 'clawbench-selection-action') {
+        if (response.event === 'browser_state') {
+          const id = response.detail.tabId;
+          if (!browserStates.has(id)) return;
+          browserStates.set(id, JSON.stringify(response.detail));
+          window.dispatchEvent(new CustomEvent(response.event, { detail: response.detail }));
+        } else if (response.event === 'clawbench-selection-action') {
           window.__clawbenchSelectionAction?.(response.detail.action);
         } else if (response.event === 'clawbench-volume-key') {
           window.__onVolumeKey?.(response.detail.direction);
@@ -156,6 +163,12 @@
     queue.forEach(message => port.postMessage(message));
     queue.clear();
   });
+  function browserResult(method, tabId, reqId, ...args) {
+    const finish = result => {
+      if (!closed) window.__clawbenchBrowserResult?.(reqId, result);
+    };
+    void invoke(method, tabId, ...args).then(finish, error => finish({ ok: false, error: error.message }));
+  }
   const bridge = {
     isNativeApp: () => true,
     isDesktopApp: () => false,
@@ -177,6 +190,7 @@
       clipboard: true,
       systemBrowser: true,
       volumeKeys: true,
+      lanScan: true,
       backgroundDelivery: 'while-process-running'
     }),
     getLanguage: () => config.language,
@@ -191,6 +205,17 @@
       void invoke('setAppearance', config.language, config.theme).catch(() => {});
     },
     getAppVersion: async () => config.version,
+    browserLoad: (tabId, url) => {
+      if (!browserStates.has(tabId)) browserStates.set(tabId, '{}');
+      fire('browserLoad', tabId, url);
+    },
+    browserCloseTab: tabId => {
+      browserStates.delete(tabId);
+      fire('browserCloseTab', tabId);
+    },
+    browserState: tabId => browserStates.get(tabId) || '{}',
+    browserEval: (tabId, reqId, code) => browserResult('browserEval', tabId, reqId, code),
+    browserCapture: (tabId, reqId) => browserResult('browserCapture', tabId, reqId),
     // Authentication remains in the native host; remote pages never receive saved passwords.
     getPassword: async () => '',
     setSSHPassword: password => {
@@ -233,9 +258,22 @@
         }));
       });
     },
+    enableSelectionTranslation: () => fire('enableSelectionTranslation'),
     showSelectionMenu: (...args) => fire('showSelectionMenu', ...args),
     openSession: sessionId => fire('openSession', sessionId),
     dismissEventNotification: (taskId, sessionId) => fire('dismissEventNotification', taskId, sessionId)
+  };
+  for (const method of ['browserShow', 'browserHide', 'browserGoBack', 'browserGoForward',
+    'browserReload', 'browserStop']) {
+    bridge[method] = (...args) => fire(method, ...args);
+  }
+  // The argument list is fixed by the shared panel (tabId, query, backwards,
+  // repeat); omit absent optional flags so the native side keeps its defaults.
+  bridge.browserFind = (tabId, query, backwards, repeat) => {
+    const args = [tabId, query];
+    if (typeof backwards === 'boolean') args.push(backwards);
+    if (typeof repeat === 'boolean') args.push(repeat);
+    fire('browserFind', ...args);
   };
   for (const method of ['getServerList', 'getSavedServerConfig', 'getServerUrl',
     'saveServer', 'saveServerNamed', 'removeServer', 'connectToServer',
@@ -246,7 +284,9 @@
     'getForwardedPorts', 'isTunnelConnected', 'testPortReachable', 'getTunnelError', 'getTunnelErrorType',
     'getTunnelTransport', 'getActiveTunnelTransport', 'getTunnelTransportH2Enabled',
     'setTunnelTransportH2Enabled', 'reconnectTunnel', 'reconnectTunnelAsync', 'addForwardedPort',
-    'addReverseForwardedPort', 'removeForwardedPort', 'removeReverseForwardedPort', 'forgetForwardedPorts']) {
+    'addReverseForwardedPort', 'removeForwardedPort', 'removeReverseForwardedPort', 'forgetForwardedPorts',
+    'listLanInterfaces', 'scanLanDevices', 'devicePair', 'deviceStatus', 'deviceUnpair',
+    'deviceReconnect']) {
     bridge[method] = (...args) => invoke(method, ...args);
   }
   // Report every external-app/browser failure once, including rejected links;
@@ -270,8 +310,20 @@
     }
     pending.clear();
     queue.clear();
+    browserStates.clear();
     port?.close();
   }, { once: true });
-  // Only a frontend with explicit HarmonyOS support reads this name.
   Object.defineProperty(window, 'ClawBenchHarmony', { value: bridge, configurable: false });
+  // The v0.156.0 browser plugin checks this name directly, even though the
+  // panel itself uses getNative(). Keep server management on the real bridge.
+  if (!('ClawBenchNative' in window)) {
+    Object.defineProperty(window, 'ClawBenchNative', {
+      value: Object.freeze({
+        isNativeApp: bridge.isNativeApp,
+        isDesktopApp: bridge.isDesktopApp,
+        getHostPlatform: bridge.getHostPlatform,
+        browserShow: bridge.browserShow
+      })
+    });
+  }
 })();

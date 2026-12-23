@@ -1,6 +1,6 @@
 // todo-app 自带的 MCP 服务：把待办暴露成 5 个工具（列出、新建、查看、切换、删除）。
 //
-// 它由智能体按应用清单启动（stdio），不跟应用页面同一个进程。工具调用走平台
+// 它由专家按应用清单启动（stdio），不跟应用页面同一个进程。工具调用走平台
 // 的应用代理（/api/apps/todo-app/...），因此：
 //   - 待办应用没启动时，代理回 409，这里先调 /start 再重试一次；
 //   - 应用没安装时，代理回 404 "app not found"，换成一句人能读懂的话；
@@ -419,8 +419,8 @@ func friendly(err error) error {
 // readCardPrompt 取清单里给 cb-todo 作用域声明的卡片提示。
 //
 // 与主进程 cardkit 同一来源（应用自己的 manifest.json），新建待办后原样交给
-// 模型，前端才能把 <todo id="..." /> 渲染成卡片。清单现在用 cards 数组；旧的
-// 单张 card 写法仍然读，避免样例回退时静默失效。
+// 模型，前端才能把提示里的 cb-card 围栏块渲染成卡片。清单现在用 cards 数组；
+// 旧的单张 card 写法仍然读，避免样例回退时静默失效。
 func readCardPrompt(appDir string) string {
 	raw, err := os.ReadFile(filepath.Join(appDir, "manifest.json"))
 	if err != nil {
@@ -450,7 +450,7 @@ func readCardPrompt(appDir string) string {
 
 // ── MCP stdio 协议 ────────────────────────────────────────────────
 //
-// 只实现智能体用到的几个方法：initialize、ping、tools/list、tools/call。
+// 只实现专家用到的几个方法：initialize、ping、tools/list、tools/call。
 // 消息是换行分隔的 JSON-RPC，stdin 一行一条、stdout 一行一条。
 
 type rpcRequest struct {
@@ -569,19 +569,27 @@ func (s *server) listTodos(ctx context.Context, id json.RawMessage) rpcResponse 
 		resp.Todos = []todo{}
 	}
 	out := map[string]any{"todos": resp.Todos}
-	// The progress card carries its numbers in the tag attributes, so the tool
-	// can hand the model an exact tag instead of asking it to count.
+	// The progress card carries its numbers in the block's data, so the tool
+	// can hand the model an exact card block instead of asking it to count.
 	done := 0
 	for _, t := range resp.Todos {
 		if t.Done {
 			done++
 		}
 	}
-	out["card_prompt"] = fmt.Sprintf(
-		"如果用户在问进度或完成情况，输出：<todo-stats total=\"%d\" done=\"%d\" />",
-		len(resp.Todos), done,
-	)
+	out["card_prompt"] = "如果用户在问进度或完成情况，输出：" + cardBlock("todo-stats", map[string]any{
+		"total": len(resp.Todos),
+		"done":  done,
+	})
 	return toolJSON(id, out)
+}
+
+// cardBlock renders a cb-card fenced block: the shape the platform reads as a
+// card. The payload is built with json.Marshal, so the JSON is valid whatever
+// the numbers are.
+func cardBlock(card string, data map[string]any) string {
+	raw, _ := json.Marshal(map[string]any{"card": card, "data": data})
+	return "```cb-card\n" + string(raw) + "\n```"
 }
 
 func (s *server) createTodo(ctx context.Context, id json.RawMessage, args json.RawMessage) rpcResponse {

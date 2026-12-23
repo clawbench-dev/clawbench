@@ -1,72 +1,65 @@
+import type { Component } from 'vue'
 import { localizedToolName } from './toolNames'
+import { bareToolNameOfBinding, renderDecls, resolveToolShellMeta, type ToolShellMeta } from './renderModule'
 import {
-  // Tool icons
-  Eye, PenLine, FilePenLine, SquareTerminal, Terminal, Search, Folder,
-  Globe, Bot, Sparkles, MessageSquarePlus, Plus, Pencil,
-  CircleDot, ListChecks, ListTodo, Target,
-  FileText, Compass, CheckCircle2, FolderSync, Monitor,
-  Users, MessageSquare, Send, Save, Camera, Wrench,
-  ShieldAlert, GitBranch,
-  // `Image` shadows the DOM constructor inside this module — alias it.
-  Image as ImageIcon,
+  // Card shell icons (a declared card picks one of these by name)
+  Box, Clock,
   // Fallback
   Wrench as WrenchFallback,
-  // Thinking
-  Brain,
 } from 'lucide-vue-next'
 
 /**
  * Tool icon mapping: tool name -> { icon: LucideComponent, category: string }
  * Category values drive the CSS color system via [data-category] selectors in ContentBlocks.vue
+ *
+ * DERIVED, not hand-written: every entry comes from the `icon` / `category`
+ * fields of the built-in render declarations in `web/src/chatRenderers/*`
+ * (design: 「内置渲染模块」). A new built-in tool gets its icon from its own
+ * declaration; there is no second table to update here.
  */
-export const TOOL_ICONS: Record<string, { icon: typeof Wrench; category: string }> = {
-  'Read':              { icon: Eye,              category: 'file' },
-  'Write':             { icon: PenLine,          category: 'file' },
-  'Edit':              { icon: FilePenLine,      category: 'file' },
-  'Bash':              { icon: SquareTerminal,   category: 'bash' },
-  'Grep':              { icon: Search,           category: 'search' },
-  'Glob':              { icon: Folder,           category: 'search' },
-  'WebSearch':         { icon: Globe,            category: 'search' },
-  'WebFetch':          { icon: Globe,            category: 'search' },
-  'Agent':             { icon: Bot,              category: 'agent' },
-  'Task':              { icon: Bot,              category: 'agent' },  // ACP generic Task = sub-agent delegation
-  'Skill':             { icon: Sparkles,         category: 'skill' },
-  'AskUserQuestion':   { icon: MessageSquarePlus, category: 'ask' },
-  'TaskCreate':        { icon: Plus,             category: 'task' },
-  'TaskUpdate':        { icon: Pencil,           category: 'task' },
-  'TaskList':          { icon: ListChecks,       category: 'task' },
-  'TaskGet':           { icon: CircleDot,        category: 'task' },
-  'TaskStop':          { icon: Target,           category: 'task' },
-  'TaskOutput':        { icon: FileText,         category: 'task' },
-  'EnterPlanMode':     { icon: Compass,          category: 'plan' },
-  'ExitPlanMode':      { icon: CheckCircle2,     category: 'plan' },
-  'LS':                { icon: Folder,           category: 'file' },
-  'PowerShell':        { icon: Terminal,         category: 'bash' },
-  'SendMessage':       { icon: Send,             category: 'agent' },
-  'NotebookEdit':      { icon: FilePenLine,      category: 'file' },
-  'TodoWrite':         { icon: ListTodo,         category: 'task' },
-  'LSP':               { icon: Sparkles,         category: 'skill' },
-  'ImageGen':          { icon: Camera,           category: 'skill' },
-  'ViewImage':         { icon: ImageIcon,        category: 'file' },
-  'EnterWorktree':     { icon: FolderSync,       category: 'plan' },
-  'LeaveWorktree':     { icon: FolderSync,       category: 'plan' },
-  'ComputerUse':       { icon: Monitor,          category: 'agent' },
-  'TeamCreate':        { icon: Users,            category: 'agent' },
-  'TeamDelete':        { icon: Users,            category: 'agent' },
-  'WeChatReply':       { icon: MessageSquare,    category: 'agent' },
-  'WeComReply':        { icon: MessageSquare,    category: 'agent' },
-  'save_memory':       { icon: Save,             category: 'skill' },
-  'DeepThink':        { icon: Brain,           category: 'skill' },
-  'StructuredOutput':  { icon: FileText,         category: 'file' },
-  'SkillManage':       { icon: Sparkles,         category: 'skill' },
-  'Monitor':           { icon: Monitor,          category: 'bash' },
-  'PermissionApproval':{ icon: ShieldAlert,      category: 'permission' },
-  'MultiEdit':         { icon: FilePenLine,      category: 'file' },
-  'TodoRead':          { icon: ListChecks,       category: 'task' },
-  'Git':               { icon: GitBranch,        category: 'bash' },
+export interface ToolIconEntry {
+  icon: Component
+  category: string
 }
 
-export const FALLBACK_TOOL_ICON = { icon: WrenchFallback, category: 'fallback' }
+export const TOOL_ICONS: Record<string, ToolIconEntry> = {}
+
+export const FALLBACK_TOOL_ICON: ToolIconEntry = { icon: WrenchFallback, category: 'fallback' }
+
+/**
+ * One entry object per declaration, so `getToolIcon(name)` and
+ * `TOOL_ICONS[name]` return the SAME object (the lookup is memoized by
+ * reference; components rely on the stable identity).
+ */
+const ENTRY_BY_META = new WeakMap<ToolShellMeta, ToolIconEntry>()
+
+function iconEntryOf(meta: ToolShellMeta): ToolIconEntry {
+  let entry = ENTRY_BY_META.get(meta)
+  if (!entry) {
+    entry = { icon: meta.icon ?? FALLBACK_TOOL_ICON.icon, category: meta.category || 'fallback' }
+    ENTRY_BY_META.set(meta, entry)
+  }
+  return entry
+}
+
+for (const decl of renderDecls()) {
+  for (const binding of decl.bindings) {
+    const name = bareToolNameOfBinding(binding)
+    if (!name) continue
+    TOOL_ICONS[name] = iconEntryOf(decl)
+  }
+}
+
+/**
+ * The header icon of a declared card, by its `icon` name.
+ *
+ * A card names an icon instead of carrying one; a name the platform does not
+ * know falls back to the generic card glyph rather than to an empty slot. The
+ * one source for both hosts (the inline card and the detail drawer's header).
+ */
+export function cardIconFor(iconName?: string) {
+  return iconName === 'clock' ? Clock : Box
+}
 
 /**
  * Known Agent sub-type names that should use the Agent icon/category.
@@ -90,26 +83,15 @@ export function isAgentFamilyToolName(name?: string): boolean {
   return !!name && AGENT_FAMILY_NAMES.has(name.toLowerCase())
 }
 
-/**
- * Lowercased tool name → entry, built once at module load.
- *
- * `getToolIcon` is called from the chat template several times per tool block
- * per render pass. The previous implementation ran `Object.entries(TOOL_ICONS)
- * .find(...)` on every call: it allocated a 42-element array and lowercased
- * both sides for each entry. On a 241-block message that alone measured 404ms
- * of self time (2.1% of the whole main thread) over a 19s window.
- */
-const TOOL_ICON_BY_LOWER_NAME = new Map<string, { icon: typeof Wrench; category: string }>(
-  Object.entries(TOOL_ICONS).map(([k, v]) => [k.toLowerCase(), v]),
-)
-
 /** Look up tool icon by name (case-insensitive), with Agent sub-type fallback */
 export function getToolIcon(name: string) {
   const safeName = name || ''
   if (!safeName) return FALLBACK_TOOL_ICON
+  // Ask the declaration first (design: the declaration owns the shell metadata);
+  // any name without one falls back to the Agent sub-type rule then the wrench.
+  const meta = resolveToolShellMeta(safeName)
+  if (meta) return iconEntryOf(meta)
   const lower = safeName.toLowerCase()
-  const entry = TOOL_ICON_BY_LOWER_NAME.get(lower)
-  if (entry) return entry
   // Unrecognized name that is a known Agent sub-type → use Agent icon/category
   if (AGENT_SUBTYPE_NAMES.has(lower)) {
     return TOOL_ICONS['Agent']
@@ -127,13 +109,18 @@ export { TASK_TOOL_TITLE_KEYS } from './toolNames'
 
 /**
  * Return the display name for a tool call block.
- * For Agent/Task calls with a subagent_type, show the sub-agent name
- * (PascalCased) instead of the generic "Agent".
+ *
+ * Priority (design: 「覆盖顺序」): the declaration's `title` rule → the
+ * pre-extracted `display_name` on the block → the built-in name table →
+ * the raw wire name. Agent-family tools state their own subagent-type rule as
+ * the declaration's title, so it is part of the first step.
  */
 export function toolDisplayName(name: string, input?: Record<string, unknown>, displayName?: string): string {
+  const safeName = name || ''
+  const declared = safeName ? resolveToolShellMeta(safeName)?.title?.(input) : ''
+  if (declared) return declared
   // Prefer pre-extracted display_name from slim SSE/DB
   if (displayName) return displayName
-  const safeName = name || ''
   const lower = safeName.toLowerCase()
   // Agent-family tools: show the sub-agent type instead of the generic label.
   // OpenCode 2.x uses `subagent` + an `agent` input field (v1/Claude use `task`/

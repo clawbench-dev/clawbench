@@ -22,6 +22,7 @@ import (
 	"clawbench/internal/plugin/tasks"
 	"clawbench/internal/plugin/terminal"
 	"clawbench/internal/plugin/webdav"
+	"clawbench/internal/plugin/workflow"
 )
 
 // RegisterAll 把全部内置功能登记进注册表。
@@ -41,4 +42,5 @@ func RegisterAll(port int) {
 	selfimprove.Register()
 	pdftrans.Register()
 	browser.Register()
+	workflow.Register()
 }

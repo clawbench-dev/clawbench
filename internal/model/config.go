@@ -158,10 +158,14 @@ type Config struct {
 	// notifications, auto-continue) can localize the strings they persist.
 	// The frontend keeps it in sync on every locale change — see
 	// web/src/composables/useSettingsConfig.ts.
-	Language   string `yaml:"language"`
-	LogDir     string // always <DataDir>/logs; not configurable via yaml
-	LogMaxDays int    `yaml:"log_max_days"`
-	TLS        struct {
+	Language string `yaml:"language"`
+	// WelcomeDismissed 记录首次访问的欢迎面板（WelcomeOverlay）是否已被关闭过。
+	// 放在服务端而不是浏览器 localStorage，是为了让同一台服务器的所有客户端
+	// 共享这一状态：一个客户端关掉之后，别的设备不该再弹一遍。
+	WelcomeDismissed bool   `yaml:"welcome_dismissed"`
+	LogDir           string // always <DataDir>/logs; not configurable via yaml
+	LogMaxDays       int    `yaml:"log_max_days"`
+	TLS              struct {
 		CertDir string `yaml:"cert_dir"` // Directory containing HTTPS cert/key files; presence of valid files enables HTTPS
 	} `yaml:"tls"`
 	Fonts struct {
@@ -300,7 +304,7 @@ type Config struct {
 	// 需要精细设置。想验证回收是否生效请直接跑测试，不要靠调这个值。
 	AppIdleStopMinutes int              `yaml:"app_idle_stop_minutes"`
 	RAG                RAGConfig        `yaml:"rag"`         // RAG history memory configuration
-	KB                 KBConfig         `yaml:"kb"`          // Knowledge base (collections, file indexing, auto-inject)
+	KB                 KBConfig         `yaml:"kb"`          // Knowledge base (collections, file indexing)
 	Terminal           TerminalConfig   `yaml:"terminal"`    // Interactive web terminal configuration
 	DingTalk           DingTalkConfig   `yaml:"dingtalk"`    // DingTalk enterprise bot push notifications
 	Feishu             FeishuConfig     `yaml:"feishu"`      // Feishu (飞书) enterprise bot push notifications
@@ -328,7 +332,8 @@ type Config struct {
 	PdfTrans PdfTransConfig `yaml:"pdftrans"`
 	// Browser 是客户端内嵌浏览器页签的总开关（AI 通过内置 MCP 的
 	// browser_* 工具驱动它）。默认开，见 internal/plugin/config/browser.go。
-	Browser BrowserConfig `yaml:"browser"`
+	Browser  BrowserConfig  `yaml:"browser"`
+	Workflow WorkflowConfig `yaml:"workflow"` // Workflow engine limits (concurrency, run timeout, cron wait timeout)
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -440,12 +445,12 @@ type SelfImproveConfig struct {
 
 	// Memory injection. Enabled defaults to true (memory is the point of the
 	// feature), but the master switch still gates everything.
+	//
+	// There is no injection length cap: every live entry is injected, and
+	// MemoryMaxEntries bounds how many can be stored.
 	MemoryInjectEnabled bool `yaml:"memory_inject_enabled"`
-	// MemoryInjectLimit caps the injected block per scope, in runes. It is a
-	// hard bound: the block is sent on EVERY turn.
-	MemoryInjectLimit int `yaml:"memory_inject_limit"`
-	// MemoryMaxEntries caps stored entries per scope. Beyond the injection
-	// limit extra entries are never used, so the store stays small and exact.
+	// MemoryMaxEntries caps stored entries per scope. Beyond it new writes are
+	// refused, so the store stays small and exact.
 	MemoryMaxEntries int `yaml:"memory_max_entries"`
 	// DeleteRetentionDays is how long a deleted memory or skill stays listed
 	// as "已删除" before it is really thrown away. One window for both: a
@@ -1218,16 +1223,6 @@ type RAGConfig struct {
 // one place to change the model. Chunk size/overlap are also shared with RAG.
 type KBConfig struct {
 	Enabled bool `yaml:"enabled"` // Master switch (default: true)
-	// AutoInject prepends retrieved snippets to each user turn. Per-collection
-	// toggles refine this; this is the global switch. Opt-in: default false.
-	AutoInject bool `yaml:"auto_inject"` // default: false
-	// InjectTopN caps how many chunks are prepended per turn.
-	InjectTopN int `yaml:"inject_top_n"` // default: 4
-	// InjectMaxChars caps the total characters of injected snippets.
-	InjectMaxChars int `yaml:"inject_max_chars"` // default: 2000
-	// InjectMinSimilarity drops vector-only hits below this cosine similarity.
-	// FTS hits are not thresholded (a term matched by definition).
-	InjectMinSimilarity float64 `yaml:"inject_min_similarity"` // default: 0.35
 	// MaxFileMB caps the size of a file added to a collection.
 	MaxFileMB int `yaml:"max_file_mb"` // default: 50
 	// MaxTextMB caps the extracted text kept per document (longer text is
@@ -1456,7 +1451,7 @@ func PersistCookieToken(token string) {
 	if DataDir == "" {
 		return
 	}
-	_ = os.MkdirAll(DataDir, 0o755) // best-effort: if this fails, WriteFile will also fail
+	_ = os.MkdirAll(DataDir, 0o700) // best-effort: if this fails, WriteFile will also fail
 	path := filepath.Join(DataDir, "cookie-token")
 	if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
 		// Non-fatal: cookie will simply not survive restart; user re-logs in.
@@ -1665,4 +1660,16 @@ func (c *Config) SetForgePlatform(host, platform string) {
 		c.Forge.Platforms = make(map[string]string)
 	}
 	c.Forge.Platforms[host] = platform
+}
+
+// WorkflowConfig 是工作流引擎的运行上限（workflow.concurrency 等）。
+//
+// 这些值决定引擎怎么跑，不是某个设备的显示偏好，所以只放服务端配置。
+type WorkflowConfig struct {
+	// Concurrency 是同时执行的节点数上限。
+	Concurrency int `yaml:"concurrency"`
+	// RunTimeoutMin 是单次运行的总时长上限（分钟）；只统计非等待时间。
+	RunTimeoutMin int `yaml:"run_timeout_min"`
+	// CronWaitTimeoutMin 是定时触发时停在提问/确认上的最长时间（分钟）。
+	CronWaitTimeoutMin int `yaml:"cron_wait_timeout_min"`
 }

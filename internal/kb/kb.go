@@ -877,7 +877,6 @@ func CreateCollection(name, description, scope string, projectID int64) (*Collec
 		Description: description,
 		Scope:       scope,
 		ProjectID:   projectID,
-		AutoInject:  true,
 	})
 	if err != nil {
 		return nil, err
@@ -885,12 +884,12 @@ func CreateCollection(name, description, scope string, projectID int64) (*Collec
 	return st.GetCollection(id)
 }
 
-func UpdateCollection(id int64, name, description *string, autoInject *bool) error {
+func UpdateCollection(id int64, name, description *string) error {
 	st := currentStore()
 	if st == nil {
 		return ErrUnavailable
 	}
-	return st.UpdateCollection(id, name, description, autoInject)
+	return st.UpdateCollection(id, name, description)
 }
 
 func CollectionAccessible(id, projectID int64) (bool, error) {
@@ -958,6 +957,42 @@ func ListCollectionIDs(projectID int64) ([]int64, error) {
 	return st.ListCollectionIDs(projectID)
 }
 
+// AllCollectionIDs returns every collection id in the database, regardless of
+// scope. Used by the per-agent checklist cleanup (a deleted collection must be
+// dropped from every agent's list, not only the ones in the current project).
+func AllCollectionIDs() ([]int64, error) {
+	st := currentStore()
+	if st == nil {
+		return nil, ErrUnavailable
+	}
+	return st.AllCollectionIDs()
+}
+
+// CollectionExists 报告一个知识库编号现在还在不在。
+//
+// 给「删库后从专家清单里摘掉这个编号」的清理当存在判据用（见
+// agentstore.PruneKBCollections）。
+//
+// ⚠️ **不能把「查不到」当成「不存在」**：知识库功能被关掉（`kb.enabled=false`）
+// 或库初始化失败时 `currentStore()` 是 nil，所有编号都查不到——照「不存在」
+// 处理会把每个专家的清单清空，而空清单按默认表读作「全部勾上」，等于把一
+// 个被明确取消的库重新放开给那个专家（权限反向放开）。
+//
+// 所以查库失败时返回 true（保守地当作「还在」）：清理是 best-effort，这次清
+// 不掉就留着，下次能查的时候再清。
+func CollectionExists(id int64) bool {
+	ids, err := AllCollectionIDs()
+	if err != nil {
+		return true
+	}
+	for _, v := range ids {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
 func GetDocument(id int64) (*Document, error) {
 	st := currentStore()
 	if st == nil {
@@ -998,14 +1033,15 @@ func SetDocumentTags(id int64, tags string) error {
 	return st.SetDocumentTags(id, tags)
 }
 
-// RecordDocumentUsage records which documents were cited in one chat turn.
-// Best-effort: usage tracking must never fail the turn.
-func RecordDocumentUsage(refs []Ref, sessionID string) {
+// RecordDocumentUsage records that one search returned these documents.
+// Best-effort: usage tracking must never fail the search. sessionID is empty
+// for a panel search (no conversation behind it).
+func RecordDocumentUsage(documentIDs []int64, sessionID string) {
 	st := currentStore()
 	if st == nil {
 		return
 	}
-	_ = st.RecordDocumentUsage(refs, sessionID)
+	_ = st.RecordDocumentUsage(documentIDs, sessionID)
 }
 
 // ListDocumentUsage returns citation counts for one collection.

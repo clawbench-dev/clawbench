@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -1109,13 +1110,19 @@ func TestSetProcessGroup_Cancel(t *testing.T) {
 	}
 }
 
-// TestShellCommand pins the interpreter: the tool declares "/bin/sh -c" in its
+// TestShellCmd pins the interpreter: the tool declares "/bin/sh -c" in its
 // spec, so a different interpreter here would make that description a lie.
-func TestShellCommand(t *testing.T) {
+func TestShellCmd(t *testing.T) {
 	requirePOSIX(t)
-	shell, flag := shellCommand()
-	if shell != "/bin/sh" || flag != "-c" {
-		t.Fatalf("got %q %q, want /bin/sh -c", shell, flag)
+	cmd := shellCmd(context.Background(), "echo hi")
+	want := []string{"/bin/sh", "-c", "echo hi"}
+	if len(cmd.Args) != len(want) {
+		t.Fatalf("got %q, want %q", cmd.Args, want)
+	}
+	for i := range want {
+		if cmd.Args[i] != want[i] {
+			t.Fatalf("got %q, want %q", cmd.Args, want)
+		}
 	}
 }
 
@@ -1163,4 +1170,16 @@ func mustCompile(t *testing.T, pattern string) *regexp.Regexp {
 		t.Fatalf("compile %q: %v", pattern, err)
 	}
 	return re
+}
+
+func TestClipText(t *testing.T) {
+	if got := clipText("  hello  ", 10); got != "hello" {
+		t.Fatalf("short text = %q, want trimmed input", got)
+	}
+	if got := clipText("hello world", 5); got != "hello…" {
+		t.Fatalf("clipped text = %q, want %q", got, "hello…")
+	}
+	if got := clipText("你好世界", 2); got != "你好…" {
+		t.Fatalf("clipped multibyte text = %q, want %q", got, "你好…")
+	}
 }

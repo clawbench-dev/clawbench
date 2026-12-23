@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"clawbench/internal/cardkit"
 )
 
 // --- canDiscoverModels internal tests ---
@@ -56,18 +58,36 @@ func TestBuildCommonPrompt_ReturnsContent(t *testing.T) {
 	assert.NotContains(t, result, "Media File Handling")
 }
 
-// The ask-question rules must tell the model where the description separator
-// goes relative to a bold option title. Without it the model bolds the whole
-// "label — gloss" phrase and then adds " — explanation", and the parser used to
-// split on the inner dash, truncating the label to "**A" (message 52484).
-func TestBuildCommonPrompt_AskOptionSeparatorRule(t *testing.T) {
+// The ask-card rules must teach the cb-card form (the shape cardkit reads),
+// carry the cardkit-generated example, and never mention the retired tag.
+func TestBuildCommonPrompt_AskCardRules(t *testing.T) {
 	result := BuildCommonPrompt()
-	assert.Contains(t, result, "never inside it, so the whole bold phrase stays the title")
-	assert.Contains(t, result, "inside the bold run is part of the title")
+	for _, want := range []string{
+		"ask",
+		"cb-card",
+		`"card":"ask"`,
+		"questions",
+		"multiSelect",
+		"NOT a tool call",
+		"skipped",
+	} {
+		assert.Contains(t, result, want)
+	}
+	assert.NotContains(t, result, "<clawbench-ask-question>", "the retired tag must not be taught")
 	// The «» placeholders are an internal encoding; leaking one into the
 	// rendered prompt would reach the model verbatim.
 	assert.NotContains(t, result, "«")
 	assert.NotContains(t, result, "»")
+
+	// The example in the prompt must be a block the platform actually accepts.
+	matches := cardkit.Extract(result)
+	found := false
+	for _, m := range matches {
+		if m.Tag == "ask" && m.Parsed {
+			found = true
+		}
+	}
+	assert.Truef(t, found, "the prompt's ask card example does not parse through cardkit:\n%s", result)
 }
 
 func TestBuildMediaPrompt_ReturnsContent(t *testing.T) {
@@ -126,6 +146,20 @@ func TestBuildCommonPrompt_MediaEmbedRules(t *testing.T) {
 	// An absolute path works (the render layer serves it via ?target=), so the
 	// prompt must not forbid what the implementation supports.
 	assert.NotContains(t, prompt, "No absolute paths")
+}
+
+// The shared prompt must tell every agent what the client-side browser tools are
+// for and where to verify a page instead: browser_* drives the user's own
+// browser (127.0.0.1 there is the user's machine), so verifying a page under
+// development belongs to a server-side headless browser MCP (Playwright).
+func TestBuildCommonPrompt_BrowserToolsRule(t *testing.T) {
+	prompt := BuildCommonPrompt()
+	assert.Contains(t, prompt, "## Browser Tools")
+	assert.Contains(t, prompt, "browser_*")
+	assert.Contains(t, prompt, "USER's client")
+	assert.Contains(t, prompt, "Playwright")
+	assert.Contains(t, prompt, "port mapping")
+	assert.Contains(t, prompt, "do NOT use", "the rule must forbid browser_* for verifying a page")
 }
 
 // The built-in agent has to be told to settle things itself before it asks.

@@ -143,6 +143,8 @@ export interface ManagedSkill {
   projectId: number
   path: string
   description: string
+  /** 最近一次改动 SKILL.md 的时间（文件 mtime）；读不到就没有这个字段。 */
+  updatedAt?: string
 }
 
 /** 已经被删除、还在保留期里的技能（对应记忆那边的「回收站」）。 */

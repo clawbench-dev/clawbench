@@ -41,6 +41,13 @@ describe('DownloadProgressBar', () => {
     expect(wrapper.find('.transfer-progress-value').attributes('title')).toBe('512 B / 2.0 KB')
   })
 
+  it('does not animate before the first byte count arrives', () => {
+    const wrapper = mountBar()
+    const bar = wrapper.find('.transfer-progress-fill')
+    expect(bar.classes()).not.toContain('transfer-progress-fill--indeterminate')
+    expect(bar.attributes('style')).toContain('width: 0%')
+  })
+
   it('runs indeterminately when the server sent no Content-Length', () => {
     const wrapper = mountBar({ received: 512, total: 0 })
     const bar = wrapper.find('.transfer-progress-fill')

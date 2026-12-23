@@ -7,6 +7,7 @@
     <string name="download_description">ClawBench 文件下载</string>
     <!-- Browser sandbox -->
     <string name="browser_back">返回主界面</string>
+    <string name="browser_back_to_app">返回主应用</string>
     <string name="browser_refresh">刷新</string>
     <string name="browser_page_back">后退</string>
     <string name="browser_no_history">没有更多历史记录</string>
@@ -25,6 +26,7 @@
     <!-- Browser sandbox - new features -->
     <string name="browser_forward">前进</string>
     <string name="browser_desktop_mode">桌面模式</string>
+    <string name="browser_mobile_mode">移动端模式</string>
     <string name="browser_find_in_page">查找</string>
     <string name="browser_console_log">日志</string>
     <string name="browser_more">更多</string>
@@ -36,25 +38,70 @@
     <string name="browser_log_filter_warn">警告</string>
     <string name="browser_log_filter_log">日志</string>
     <string name="browser_log_empty">暂无日志</string>
+    <string name="browser_log_copy">复制</string>
+    <string name="browser_log_copy_hint">复制选中的日志，不选则复制全部</string>
     <string name="browser_log_copied">已复制到剪贴板</string>
-    <string name="browser_log_send_to_session">发送到会话</string>
     <string name="browser_log_select_all">全选</string>
     <string name="browser_log_deselect_all">取消全选</string>
     <string name="browser_log_clear">清空</string>
-    <string name="browser_log_send_message_hint">输入描述信息…</string>
-    <string name="browser_log_send">发送</string>
-    <string name="browser_log_pick_session">选择会话</string>
-    <string name="browser_log_loading_sessions">加载会话列表…</string>
-    <string name="browser_log_send_success">已发送到会话</string>
-    <string name="browser_log_send_failed">发送失败</string>
-    <string name="browser_log_no_session">未连接会话，无法发送</string>
-    <string name="browser_log_auth_expired">会话已过期，请重新打开浏览器</string>
     <string name="browser_tunnel_waiting">正在等待隧道连接…</string>
     <string name="browser_tunnel_failed">隧道连接失败，请检查网络</string>
+    <string name="browser_new_tab">新建标签</string>
+    <string name="browser_tab_close">关闭标签</string>
+    <string name="browser_tab_untitled">新标签页</string>
+    <string name="browser_ai_working">AI 正在操作页面</string>
+    <string name="browser_find_prev">上一个</string>
+    <string name="browser_find_next">下一个</string>
+    <string name="browser_find_close">关闭查找</string>
+    <string name="browser_find_count">第 %1$s 个，共 %2$s 个</string>
+    <string name="browser_exit">回到 ClawBench</string>
+    <string name="browser_home">首页</string>
+    <string name="browser_search_hint">搜索或输入网址</string>
+    <string name="browser_clear_input">清空输入</string>
+    <string name="browser_newtab_continue">继续使用此标签页</string>
+    <string name="browser_newtab_continue_more">查看更多</string>
+    <string name="browser_share">分享</string>
+    <string name="browser_edit">编辑</string>
+    <string name="browser_bookmarks">书签</string>
+    <string name="browser_bookmark_add">收藏本页</string>
+    <string name="browser_bookmark_remove">取消收藏</string>
+    <string name="browser_bookmark_added">已收藏</string>
+    <string name="browser_bookmark_removed">已取消收藏</string>
+    <string name="browser_bookmarks_empty">还没有书签</string>
+    <string name="browser_recent_closed">最近打开的标签页</string>
+    <string name="browser_recent_closed_empty">没有最近关闭的标签页</string>
+    <string name="browser_tab_search_hint">搜索标签页</string>
+    <string name="browser_tab_search_empty">没有匹配的标签页</string>
+    <string name="browser_stop">停止</string>
+    <string name="browser_tabs">标签页</string>
+    <string name="browser_close_all_tabs">关闭全部</string>
+    <string name="browser_done">完成</string>
+    <string name="browser_new_tab_action">打开新标签页</string>
+    <string name="browser_new_tab_plus">＋</string>
+    <string name="browser_menu">菜单</string>
+    <string name="browser_history">历史记录</string>
+    <string name="browser_history_clear">清空</string>
+    <string name="browser_history_empty">还没有历史记录</string>
+    <string name="browser_newtab_search_hint">搜索或输入网址</string>
+    <string name="browser_newtab_sites">常用站点</string>
+    <string name="browser_newtab_recent">最近访问</string>
+    <string name="browser_load_failed">这个网址打不开</string>
+    <string name="browser_retry">重试</string>
+    <string name="browser_tab_share">分享链接</string>
+    <string name="browser_link_copy">复制链接</string>
+    <string name="browser_link_new_tab">在新标签打开</string>
+    <string name="browser_image_copy">复制图片地址</string>
+    <string name="browser_link_copied">已复制</string>
+    <string name="browser_tab_limit">最多 %1$d 个标签</string>
+    <string name="browser_suggest_search">搜索：%1$s</string>
+    <string name="browser_suggest_kind_search">搜索</string>
+    <string name="browser_suggest_kind_history">历史记录</string>
+    <string name="browser_desktop_mode_on">已开启桌面模式</string>
+    <string name="browser_desktop_mode_off">已关闭桌面模式</string>
     <string name="press_again_to_exit">再按一次退出应用</string>
     <!-- Floating status window -->
     <string name="floating_stat_running">执行中 %1$d</string>
-    <string name="floating_stat_pending">待审批 %1$d</string>
+    <string name="floating_stat_pending">等你处理 %1$d</string>
     <string name="floating_stat_unread">未读 %1$d</string>
     <string name="session_untitled">(无标题)</string>
     <!-- Main activity: connection / login errors -->
@@ -104,7 +151,7 @@
     <string name="notif_channel_live_update">会话状态</string>
     <string name="notif_channel_live_update_desc">在锁屏和状态栏持续展示的会话进行状态</string>
     <string name="live_update_running">执行中</string>
-    <string name="live_update_pending">待审批</string>
+    <string name="live_update_pending">等你处理</string>
     <string name="live_update_unread">未读</string>
     <string name="live_update_joiner"> · </string>
     <string name="notif_ports_mapped">%1$d 个端口映射</string>
@@ -149,4 +196,10 @@
     <string name="selection_action_comment">讨论</string>
     <string name="selection_action_search_file">搜索文件</string>
     <string name="selection_action_translate">翻译</string>
+    <!-- 连接管理设备通道 -->
+    <string name="device_pair_no_server">没有服务器地址</string>
+    <string name="device_pair_empty_code">配对码为空</string>
+    <string name="device_pair_rejected">配对码无效或已过期（HTTP %1$d）</string>
+    <string name="device_pair_failed">配对失败</string>
+    <string name="lan_scan_busy">已有局域网扫描正在进行，请稍后再试</string>
 </resources>

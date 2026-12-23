@@ -240,6 +240,17 @@ export function _pendingCaptureForTest(): PendingCapture | null {
   return pending
 }
 
+/**
+ * Whether a screen share is publishing right now.
+ *
+ * Read by the cross-app dictation path, which also has to turn off background
+ * throttling while a take runs: restoring it on stop must not undo a running
+ * share's setting, so that side has to know.
+ */
+export function isPublishingActive(): boolean {
+  return publishing
+}
+
 /** Test seam: declare a pending source without going through IPC. */
 export function _setPendingCaptureForTest(v: PendingCapture | null): void {
   pending = v

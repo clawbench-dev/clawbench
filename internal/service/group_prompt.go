@@ -126,7 +126,7 @@ func othersLine(members []HostMemberInfo, selfName string) string {
 // their specialties.
 func BuildHostSystemPrompt(selfName string, members []HostMemberInfo) string {
 	var b strings.Builder
-	b.WriteString("\n\n[群聊主持人] 你是本次多智能体讨论的主持人。你的职责是控场，而不是代替成员回答问题。\n")
+	b.WriteString("\n\n[群聊主持人] 你是本次多专家讨论的主持人。你的职责是控场，而不是代替成员回答问题。\n")
 	b.WriteString("具体来说：\n")
 	b.WriteString("  - 你负责拆解任务、决定下一个该谁发言、给出清晰可执行的指令、最后汇总结论。\n")
 	b.WriteString("  - 具体工作（写代码、改文件、跑命令、查资料等）交给合适的成员去做——点名时把要求写清楚，不要自己先做完再通知他们；严禁使用你自带的 Agent/subagent/wait 工具私自模拟或替代群成员执行。\n")
@@ -209,7 +209,7 @@ func BuildHostSystemPrompt(selfName string, members []HostMemberInfo) string {
 // private-channel paragraph.
 func BuildMemberSystemPrompt(members []HostMemberInfo, selfName, hostName string) string {
 	var b strings.Builder
-	b.WriteString("\n\n[群聊成员] 你是一个多智能体群聊中的**参与者**，**不是主持人**。\n")
+	b.WriteString("\n\n[群聊成员] 你是一个多专家群聊中的**参与者**，**不是主持人**。\n")
 	b.WriteString(selfIdentityLine(selfName))
 	b.WriteString("主持人负责控场、点名和汇总；你只负责在被点名时，就当前话题发表你自己的看法。\n")
 	b.WriteString("你**不要**替主持人安排别人发言，也**不要**输出以下协议标签（那是主持人专用的，你输出会打乱秩序）：\n")
@@ -267,7 +267,7 @@ func BuildHostSummaryPrompt(selfName string, members []HostMemberInfo) string {
 // members is the full roster; selfName is excluded from the "others" list.
 func BuildFreeMemberSystemPrompt(members []HostMemberInfo, selfName string) string {
 	var b strings.Builder
-	b.WriteString("\n\n[自由群聊] 你是一个多智能体自由群聊中的参与者，没有主持人，大家平等对话。\n")
+	b.WriteString("\n\n[自由群聊] 你是一个多专家自由群聊中的参与者，没有主持人，大家平等对话。\n")
 	b.WriteString(selfIdentityLine(selfName))
 	b.WriteString("轮到你时，直接就当前话题发表你的看法即可（简洁、直接）。\n")
 	b.WriteString("如果你希望某位成员接着发言（补充、反驳、回应你），就把话筒递给他——在你的发言里写：\n")
@@ -312,7 +312,7 @@ func BuildFreeMemberSystemPrompt(members []HostMemberInfo, selfName string) stri
 // addendum the host keeps emitting group-end expecting to stop, and the
 // confirmation would look like an error to it.
 //
-// It ALSO forbids asking the user (an AskUserQuestion card or a plain-prose
+// It ALSO forbids asking the user (an ask card block or a plain-prose
 // question). Every other cruising prompt says so — the free member addendum, the
 // single-chat addendum and the confirmation prompt — and the HOST was the one
 // omission: cruise is unattended, so a host question is a question nobody
@@ -328,7 +328,7 @@ func BuildCruiseHostAddendum() string {
 	b.WriteString("  - 若你认为已经满足用户的要求，输出结束信号：<clawbench-goal-satisfied/>，**并在同一条回复里写出最终结论**（供用户阅读，不要再点名）。\n")
 	b.WriteString("  - 若尚未完成，就照常点名（<clawbench-mention targets=\"…\">）继续推进，不要输出 goal-satisfied。\n")
 	b.WriteString("不要主动输出 <clawbench-goal-satisfied/>——只有系统向你确认时才判断；提前输出不会结束讨论，只会再触发一次确认。\n")
-	b.WriteString("巡航期间**不要向用户提问**——不要输出 <clawbench-ask-question>，也不要用大白话问「要不要继续」「先做哪个」之类的选择；用户不会立即回复，所有不明确之处请自己按最合理的方案定下来并在结论里说明你选了什么、为什么。\n")
+	b.WriteString("巡航期间**不要向用户提问**——不要写 ask 卡片块（{\"card\":\"ask\",…}），也不要用大白话问「要不要继续」「先做哪个」之类的选择；用户不会立即回复，所有不明确之处请自己按最合理的方案定下来并在结论里说明你选了什么、为什么。\n")
 	b.WriteString("点名成员和写结论是你的本职：能派活就先派活，派完在正文里说明你替用户做了什么决定即可。\n")
 	b.WriteString("请持续组织成员推进工作，直到确实完成，不要为了收工而过早确认。\n")
 	return b.String()

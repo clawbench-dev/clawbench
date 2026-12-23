@@ -140,8 +140,7 @@ func (bt BashTool) Run(env Env, raw json.RawMessage) Result {
 
 	// Kill the whole process group on cancel: a shell script spawns children
 	// that inherit the pipes, and killing only the leader leaves them running.
-	shell, flag := shellCommand()
-	cmd := exec.CommandContext(ctx, shell, flag, args.Command)
+	cmd := shellCmd(ctx, args.Command)
 	cmd.Dir = env.Root
 	if envVars := bt.secretEnv(); len(envVars) > 0 {
 		cmd.Env = append(os.Environ(), envVars...)

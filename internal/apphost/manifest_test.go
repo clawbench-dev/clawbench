@@ -179,7 +179,7 @@ func validCardManifest() *Manifest {
 			Title:       "定时任务",
 			Fallback:    "已创建定时任务 #{{id}}",
 			Attributes:  []CardAttribute{{Name: "id", Required: true, Type: "number"}},
-			Prompt:      `After creating a task emit <scheduled-task id="task-id" />`,
+			Prompt:      "After creating a task emit:\n```cb-card\n{\"card\":\"scheduled-task\",\"data\":{\"id\":1}}\n```",
 			PromptScope: "command:cb-task",
 			DataSource:  "task",
 		}},
@@ -210,6 +210,12 @@ func TestManifestValidateCard(t *testing.T) {
 		{"属性类型必须合法", func(m *Manifest) { m.Cards[0].Attributes[0].Type = "bool" }, "unknown type"},
 		{"隐藏但没有卡片被拒绝", func(m *Manifest) { m.Cards = nil; m.Hidden = true }, "hidden requires"},
 		{"卡片模块必须是 js", func(m *Manifest) { m.Cards[0].Entry = "card.html" }, ".js module"},
+		// 模块路径原本没有任何越界检查（install.go 的 safeArchiveName 只管
+		// 压缩包条目名）——这是新增的校验，与 toolRenderers 的 entry 同一套。
+		{"卡片模块不许绝对路径", func(m *Manifest) { m.Cards[0].Entry = "/tmp/card.js" }, "relative path inside the app"},
+		{"卡片模块不许跳出应用目录", func(m *Manifest) { m.Cards[0].Entry = "../other/card.js" }, "relative path inside the app"},
+		{"卡片模块不许反斜杠", func(m *Manifest) { m.Cards[0].Entry = `lib\card.js` }, "relative path inside the app"},
+		{"卡片呈现方式必须合法", func(m *Manifest) { m.Cards[0].Presentation = "drawer" }, "presentation"},
 		{"readPath 必须带 id 占位", func(m *Manifest) { m.Cards[0].ReadPath = "/api/todos" }, "{{id}}"},
 	}
 	for _, c := range cases {
@@ -241,6 +247,14 @@ func TestManifestCardSpec(t *testing.T) {
 	}
 	if len(spec.Attributes) != 1 || spec.Attributes[0].Type != "number" || !spec.Attributes[0].Required {
 		t.Fatalf("attributes = %+v", spec.Attributes)
+	}
+	// 卡片的呈现方式缺省是 inline（工具的缺省 expand 在 ToolRenderers 里）。
+	if spec.Presentation != "inline" {
+		t.Fatalf("default card presentation = %q, want inline", spec.Presentation)
+	}
+	m.Cards[0].Presentation = "expand"
+	if got, _ := m.CardSpec(); got.Presentation != "expand" {
+		t.Fatalf("explicit card presentation = %q, want expand", got.Presentation)
 	}
 
 	plain := &Manifest{ID: "x", Name: "X", Kind: KindFrontend}
@@ -416,29 +430,12 @@ func TestManifestCardErrorNamesTheIndex(t *testing.T) {
 	}
 }
 
-// 旧的单张写法必须继续能装：升级平台不该让已经装好的应用装不回去。
-func TestManifestAcceptsLegacySingleCard(t *testing.T) {
-	raw := `{"id":"old","name":"旧写法","kind":"frontend",
-		"card":{"tag":"old-card","title":"旧","prompt":"p","promptScope":"always"}}`
-	var m Manifest
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
-		t.Fatalf("旧的 card 写法被当成未知字段: %v", err)
-	}
-	if err := m.Validate(); err != nil {
-		t.Fatalf("旧写法校验失败: %v", err)
-	}
-	if len(m.Cards) != 1 || m.Cards[0].Tag != "old-card" {
-		t.Fatalf("旧写法没有并进 Cards: %+v", m.Cards)
-	}
-	if m.LegacyCard != nil {
-		t.Error("并进 Cards 之后必须清掉 LegacyCard，否则后续读取会看到两份")
-	}
-}
+// 卡片清单只能用 `"cards": [...]` 声明；旧的单张 `"card"` 写法已删除
+// （清单解析带 DisallowUnknownFields，带上它会被当成未知字段拒绝）。
 
 // 预览样例是给详情页直接渲染的，写错不会有人当场发现——安装时就挡住。
 func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
+	minID := 1
 	base := func(demo *CardDemo) *Manifest {
 		return &Manifest{
 			ID:   "demo",
@@ -450,7 +447,7 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 				Prompt:      "p",
 				PromptScope: "always",
 				Attributes: []CardAttribute{
-					{Name: "id", Required: true, Type: "number"},
+					{Name: "id", Required: true, Type: "number", Min: &minID},
 					{Name: "note", Type: "string"},
 				},
 				Demo: demo,
@@ -458,7 +455,7 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 		}
 	}
 
-	if err := base(&CardDemo{Attributes: map[string]string{"id": "1", "note": "示例"}}).Validate(); err != nil {
+	if err := base(&CardDemo{Attributes: demoAttrs(`{"id":1,"note":"示例"}`)}).Validate(); err != nil {
 		t.Fatalf("合法的预览样例被拒绝: %v", err)
 	}
 
@@ -467,9 +464,13 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 		demo *CardDemo
 		want string
 	}{
-		{"缺少必填属性", &CardDemo{Attributes: map[string]string{"note": "x"}}, "id is required"},
-		{"多写了没声明的属性", &CardDemo{Attributes: map[string]string{"id": "1", "extra": "x"}}, "not a declared attribute"},
-		{"数字属性不是正整数", &CardDemo{Attributes: map[string]string{"id": "zero"}}, "positive integer"},
+		{"缺少必填属性", &CardDemo{Attributes: demoAttrs(`{"note":"x"}`)}, "id is required"},
+		{"多写了没声明的属性", &CardDemo{Attributes: demoAttrs(`{"id":1,"extra":"x"}`)}, "not a declared attribute"},
+		// 值的判定与聊天载荷同一个实现：声明了 min: 1，0 就出界。
+		{"数字属性低于下界", &CardDemo{Attributes: demoAttrs(`{"id":0}`)}, "must be at least 1"},
+		{"数字属性被写成字符串", &CardDemo{Attributes: demoAttrs(`{"id":"3"}`)}, "must be an integer"},
+		{"数字属性被写成小数", &CardDemo{Attributes: demoAttrs(`{"id":1.5}`)}, "must be an integer"},
+		{"字符串属性被写成数字", &CardDemo{Attributes: demoAttrs(`{"id":1,"note":5}`)}, "must be a string"},
 	}
 	for _, tc := range cases {
 		err := base(tc.demo).Validate()
@@ -479,12 +480,43 @@ func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
 	}
 }
 
+// 没声明边界时 number 是任意整数：0 不该被拒（计数就是 0 起步），边界只在
+// 声明了的时候生效。这正是早先「done: 0 被当成非法」那条 bug 的边界。
+func TestManifestCardDemoNumberWithoutBoundsAcceptsZero(t *testing.T) {
+	m := &Manifest{
+		ID:   "demo",
+		Name: "预览",
+		Kind: KindFrontend,
+		Cards: []Card{{
+			Tag:         "counter-card",
+			Title:       "计数",
+			Prompt:      "p",
+			PromptScope: "always",
+			Attributes:  []CardAttribute{{Name: "count", Required: true, Type: "number"}},
+			Demo:        &CardDemo{Attributes: demoAttrs(`{"count":0}`)},
+		}},
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("没有下界的 number 应当接受 0: %v", err)
+	}
+}
+
+// demoAttrs builds the preview payload the way a manifest writes it: JSON
+// values, so a number attribute stays a number.
+func demoAttrs(raw string) map[string]json.RawMessage {
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		panic(err)
+	}
+	return out
+}
+
 // demo 是清单里的新字段，必须能通过 DisallowUnknownFields 的解析。
 func TestManifestDecodesCardDemo(t *testing.T) {
 	raw := `{"id":"demo","name":"预览","kind":"frontend","cards":[{
 		"tag":"demo-card","title":"预览卡","prompt":"p","promptScope":"always",
 		"attributes":[{"name":"id","required":true,"type":"number"}],
-		"demo":{"attributes":{"id":"1"},"data":{"id":1,"title":"样例"}}
+		"demo":{"attributes":{"id":1},"data":{"id":1,"title":"样例"}}
 	}]}`
 	var m Manifest
 	dec := json.NewDecoder(strings.NewReader(raw))
@@ -495,7 +527,7 @@ func TestManifestDecodesCardDemo(t *testing.T) {
 	if err := m.Validate(); err != nil {
 		t.Fatalf("校验失败: %v", err)
 	}
-	if m.Cards[0].Demo == nil || m.Cards[0].Demo.Attributes["id"] != "1" {
+	if m.Cards[0].Demo == nil || string(m.Cards[0].Demo.Attributes["id"]) != "1" {
 		t.Fatalf("demo 没有解出来: %+v", m.Cards[0].Demo)
 	}
 	if !strings.Contains(string(m.Cards[0].Demo.Data), `"title":"样例"`) {
@@ -504,22 +536,16 @@ func TestManifestDecodesCardDemo(t *testing.T) {
 }
 
 // 两种写法同时出现是错：作者以为自己多加了一张，实际是不确定的合并。
-func TestManifestRejectsCardAndCardsTogether(t *testing.T) {
-	raw := `{"id":"both","name":"两种都写","kind":"frontend",
-		"cards":[{"tag":"new-card","title":"新","prompt":"p","promptScope":"always"}],
+// 旧的单张 `card` 写法已删除：清单解析带 DisallowUnknownFields，带上它直接
+// 报未知字段，不再并进 Cards。
+func TestManifestRejectsLegacySingleCard(t *testing.T) {
+	raw := `{"id":"old","name":"旧写法","kind":"frontend",
 		"card":{"tag":"old-card","title":"旧","prompt":"p","promptScope":"always"}}`
 	var m Manifest
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
-		t.Fatal(err)
-	}
-	err := m.Validate()
-	if err == nil {
-		t.Fatal("同时写 card 和 cards 应当被拒绝")
-	}
-	if !strings.Contains(err.Error(), "not both") {
-		t.Fatalf("报错没说清冲突: %v", err)
+	if err := dec.Decode(&m); err == nil {
+		t.Fatal("旧的单张 card 写法应被当成未知字段拒绝")
 	}
 }
 
@@ -779,5 +805,124 @@ func TestManifestSupervisedDefault(t *testing.T) {
 	}
 	if frontend.Supervised() {
 		t.Fatal("frontend apps have no process to supervise")
+	}
+}
+
+func appWithWorkflows(ws ...AppWorkflow) *Manifest {
+	return &Manifest{ID: "a", Name: "A", Kind: KindFrontend, Workflows: ws}
+}
+
+func TestManifestWorkflowsValidation(t *testing.T) {
+	base := func() AppWorkflow {
+		return AppWorkflow{
+			ID:    "weekly-report",
+			Name:  "周报整理",
+			Graph: json.RawMessage(`{"version":1,"nodes":[{"id":"n1","type":"script","script":"echo hi"}],"edges":[]}`),
+		}
+	}
+
+	if err := appWithWorkflows(base()).Validate(); err != nil {
+		t.Fatalf("valid workflow rejected: %v", err)
+	}
+
+	// 非法 id（大写、下划线、空）都应被拒绝。
+	for _, bad := range []string{"Weekly", "weekly_report", "", "-x", "x-"} {
+		w := base()
+		w.ID = bad
+		if err := appWithWorkflows(w).Validate(); err == nil {
+			t.Errorf("workflow id %q should be rejected", bad)
+		}
+	}
+
+	// 应用内 id 不能重复。
+	dup := base()
+	dup.Name = "另一个"
+	if err := appWithWorkflows(base(), dup).Validate(); err == nil {
+		t.Error("duplicate workflow id should be rejected")
+	}
+
+	// 名字必填、长度有上限。
+	noName := base()
+	noName.Name = "  "
+	if err := appWithWorkflows(noName).Validate(); err == nil {
+		t.Error("empty workflow name should be rejected")
+	}
+	longName := base()
+	longName.Name = strings.Repeat("长", maxWorkflowNameRunes+1)
+	if err := appWithWorkflows(longName).Validate(); err == nil {
+		t.Error("overlong workflow name should be rejected")
+	}
+
+	// file 与 graph 二选一。
+	both := base()
+	both.File = "workflows/w.json"
+	if err := appWithWorkflows(both).Validate(); err == nil {
+		t.Error("file and graph together should be rejected")
+	}
+	neither := base()
+	neither.Graph = nil
+	if err := appWithWorkflows(neither).Validate(); err == nil {
+		t.Error("missing both file and graph should be rejected")
+	}
+
+	// file 必须留在应用目录里。
+	for _, bad := range []string{"../x.json", "/abs.json", `a\\b.json`, "a//b.json"} {
+		w := base()
+		w.Graph = nil
+		w.File = bad
+		if err := appWithWorkflows(w).Validate(); err == nil {
+			t.Errorf("workflow file %q should be rejected", bad)
+		}
+	}
+
+	// 内联图必须是 JSON 对象。
+	arr := base()
+	arr.Graph = json.RawMessage(`[1,2]`)
+	if err := appWithWorkflows(arr).Validate(); err == nil {
+		t.Error("non-object inline graph should be rejected")
+	}
+
+	// 数量上限。
+	many := make([]AppWorkflow, 0, maxAppWorkflows+1)
+	for i := 0; i <= maxAppWorkflows; i++ {
+		w := base()
+		w.ID = "wf-" + strings.Repeat("x", i+1)
+		many = append(many, w)
+	}
+	if err := appWithWorkflows(many...).Validate(); err == nil {
+		t.Error("more than the workflow cap should be rejected")
+	}
+}
+
+func TestManifestWorkflowsFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "workflows", "weekly.json"), []byte(`{"version":1,"nodes":[],"edges":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := appWithWorkflows(AppWorkflow{ID: "weekly", Name: "周报", File: "workflows/weekly.json"})
+	if err := m.Validate(); err != nil {
+		t.Fatalf("valid manifest rejected: %v", err)
+	}
+	if err := m.ValidateFiles(dir); err != nil {
+		t.Fatalf("valid workflow file rejected: %v", err)
+	}
+
+	// 文件不存在。
+	missing := appWithWorkflows(AppWorkflow{ID: "weekly", Name: "周报", File: "workflows/nope.json"})
+	if err := missing.ValidateFiles(dir); err == nil {
+		t.Error("missing workflow file should be rejected")
+	}
+
+	// 内容不是 JSON 对象。
+	if err := os.WriteFile(filepath.Join(dir, "workflows", "bad.json"), []byte(`[1]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	badJSON := appWithWorkflows(AppWorkflow{ID: "weekly", Name: "周报", File: "workflows/bad.json"})
+	if err := badJSON.ValidateFiles(dir); err == nil {
+		t.Error("non-object workflow file should be rejected")
 	}
 }

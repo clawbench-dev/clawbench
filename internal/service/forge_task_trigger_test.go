@@ -62,8 +62,8 @@ func TestForgeTaskTrigger_FiresMatchingTask(t *testing.T) {
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg }, nil)
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
 		return []model.ScheduledTask{
-			forgeTriggerTask(1, "commented"),
-			forgeTriggerTask(2, "opened"), // not subscribed to commented
+			forgeTriggerTask(1, "issue.commented,pr.commented"),
+			forgeTriggerTask(2, "issue.opened,pr.opened"), // not subscribed to commented
 		}, nil
 	})
 	tr.SetFireForTest(func(taskID int64, _ service.ForgeQueuedEvent) bool {
@@ -91,9 +91,9 @@ func TestForgeTaskTrigger_FiresMatchingTask(t *testing.T) {
 // usable: pipeline_done is now a real, derivable event, so it IS offered.
 //
 // It is offered in its BARE form only. A pipeline belongs to the repository,
-// not to a PR, so "pr.pipeline_done" stays accepted (a task that stored that
-// spelling while the event was retired must not be rejected on its next edit)
-// but is not presented as a checkbox.
+// not to a PR; "pr.pipeline_done" (accepted while the event was retired) was
+// rewritten to the bare form by the startup migration MigrateForgeEventKeys
+// and is no longer accepted here.
 func TestForgePipelineEventTypeIsOffered(t *testing.T) {
 	offered := service.OfferedForgeEventTypesForTest()
 	assert.Contains(t, offered, "pipeline_done", "the repository-level event must be offered")
@@ -102,9 +102,8 @@ func TestForgePipelineEventTypeIsOffered(t *testing.T) {
 
 	// Bare form is valid (the offered one).
 	assert.NoError(t, service.ValidateEventSubscription("pipeline_done"))
-	// The legacy PR-scoped spelling stays valid so an existing task survives an
-	// edit, since the editor renders no checkbox to remove it.
-	assert.NoError(t, service.ValidateEventSubscription("pr.pipeline_done"))
+	// The retired PR-scoped spelling is gone: the startup migration rewrites it.
+	assert.Error(t, service.ValidateEventSubscription("pr.pipeline_done"))
 	// An issue can never have a pipeline.
 	assert.Error(t, service.ValidateEventSubscription("issue.pipeline_done"))
 
@@ -148,7 +147,7 @@ func TestForgeTaskTrigger_PipelineDoesNotFireIssueOrPRTask(t *testing.T) {
 	cfg := fullNotifyConfig()
 	bindProjectRepo(t, triggerRepo())
 
-	for _, subscribed := range []string{"issue.opened", "pr.opened", "commented"} {
+	for _, subscribed := range []string{"issue.opened", "pr.opened", "issue.commented,pr.commented"} {
 		t.Run(subscribed, func(t *testing.T) {
 			var fired int
 			var mu sync.Mutex
@@ -293,13 +292,8 @@ func TestValidateEventSubscription_KindScopedKeys(t *testing.T) {
 	valid := []string{
 		"issue.opened", "pr.opened", "pr.merged", "issue.commented",
 		"issue.opened,pr.merged",
-		"opened", // bare legacy key still accepted
 		// The repository-level pipeline event, in its offered bare form.
 		"pipeline_done",
-		// The PR-scoped spelling predates the bare form and stays accepted so an
-		// existing task is not rejected on its next edit (the editor renders no
-		// checkbox for it).
-		"pr.pipeline_done",
 	}
 	for _, v := range valid {
 		assert.NoError(t, service.ValidateEventSubscription(v), "expected %q to be valid", v)
@@ -308,6 +302,8 @@ func TestValidateEventSubscription_KindScopedKeys(t *testing.T) {
 	invalid := []string{
 		"issue.merged",        // an issue can never be merged
 		"issue.pipeline_done", // issues have no CI
+		"pr.pipeline_done",    // rewritten to the bare form at startup
+		"opened",              // pre-split spelling: rewritten at startup
 		"bogus.opened",
 		"pr.bogus",
 	}
@@ -373,46 +369,34 @@ func TestForgeTaskTrigger_SplitsIssueAndPR(t *testing.T) {
 	}
 }
 
-// TestForgeTaskTrigger_BareLegacyKeyMatchesBothKinds verifies backward
-// compatibility: a task stored before the split carries the bare key "opened",
-// which must keep matching both issues and PRs without a migration.
-func TestForgeTaskTrigger_BareLegacyKeyMatchesBothKinds(t *testing.T) {
+// A task whose subscription still carries the pre-split bare key does not
+// match anything: the startup migration MigrateForgeEventKeys rewrites those
+// rows, and the matcher only knows the kind-scoped vocabulary.
+func TestForgeTaskTrigger_BareKeyNoLongerMatches(t *testing.T) {
 	cfg := fullNotifyConfig()
 	bindProjectRepo(t, triggerRepo())
-	prItem := triggerItem(2)
-	prItem.Type = forge.ItemTypeChangeRequest
 
-	for _, tc := range []struct {
-		name string
-		item forge.Item
-	}{
-		{"bare key matches an issue", triggerItem(1)},
-		{"bare key matches a PR", prItem},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var fired []int64
-			var mu sync.Mutex
-			tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg }, nil)
-			tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-				return []model.ScheduledTask{forgeTriggerTask(1, "opened")}, nil
-			})
-			tr.SetFireForTest(func(taskID int64, _ service.ForgeQueuedEvent) bool {
-				mu.Lock()
-				fired = append(fired, taskID)
-				mu.Unlock()
-				return true
-			})
+	var fired []int64
+	var mu sync.Mutex
+	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg }, nil)
+	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
+		return []model.ScheduledTask{forgeTriggerTask(1, "opened")}, nil
+	})
+	tr.SetFireForTest(func(taskID int64, _ service.ForgeQueuedEvent) bool {
+		mu.Lock()
+		fired = append(fired, taskID)
+		mu.Unlock()
+		return true
+	})
 
-			tr.HandleChange(context.Background(), triggerRepo(), tc.item,
-				forge.Change{Type: forge.EventOpened, Number: tc.item.Number})
+	tr.HandleChange(context.Background(), triggerRepo(), triggerItem(1),
+		forge.Change{Type: forge.EventOpened, Number: 1})
 
-			require.Eventually(t, func() bool {
-				mu.Lock()
-				defer mu.Unlock()
-				return len(fired) == 1
-			}, 2*time.Second, 10*time.Millisecond)
-		})
-	}
+	require.Never(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(fired) > 0
+	}, 200*time.Millisecond, 10*time.Millisecond, "a bare key must not match after the migration")
 }
 
 // TestForgeTaskTrigger_DebounceIsPerKind verifies the debounce key includes the
@@ -456,7 +440,7 @@ func TestForgeTaskTrigger_KillSwitchSuppresses(t *testing.T) {
 
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg }, nil)
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(int64, service.ForgeQueuedEvent) bool { fired++; return true })
 
@@ -475,7 +459,7 @@ func TestForgeTaskTrigger_SelfAuthoredSuppressed(t *testing.T) {
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg },
 		func(service.ForgeRepoRef) string { return "alice" })
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(int64, service.ForgeQueuedEvent) bool { fired++; return true })
 
@@ -499,7 +483,7 @@ func TestForgeTaskTrigger_SelfAuthoredCommentOnOthersItemSuppressed(t *testing.T
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg },
 		func(service.ForgeRepoRef) string { return "ai-bot" })
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(int64, service.ForgeQueuedEvent) bool { fired++; return true })
 
@@ -520,7 +504,7 @@ func TestForgeTaskTrigger_ExternalAuthorFires(t *testing.T) {
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg },
 		func(service.ForgeRepoRef) string { return "bot-account" })
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(int64, service.ForgeQueuedEvent) bool { fired++; return true })
 
@@ -540,7 +524,7 @@ func TestForgeTaskTrigger_UnknownIdentityDoesNotSuppress(t *testing.T) {
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg },
 		func(service.ForgeRepoRef) string { return "" })
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(int64, service.ForgeQueuedEvent) bool { fired++; return true })
 
@@ -561,7 +545,7 @@ func TestForgeTaskTrigger_DebounceCollapsesBurst(t *testing.T) {
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg }, nil)
 	tr.SetDebounceWindowForTest(time.Hour) // effectively "only the first fires"
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(int64, service.ForgeQueuedEvent) bool {
 		mu.Lock()
@@ -626,7 +610,7 @@ func TestForgeTaskTrigger_QueueDropsNothingWhileRunning(t *testing.T) {
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg }, nil)
 	tr.SetDebounceWindowForTest(0) // disable debounce so every event is offered
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(taskID int64, _ service.ForgeQueuedEvent) bool {
 		mu.Lock()
@@ -685,7 +669,7 @@ func TestForgeTaskTrigger_ProjectBoundToOtherRepoIgnoresEvent(t *testing.T) {
 
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg }, nil)
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(int64, service.ForgeQueuedEvent) bool { fired++; return true })
 
@@ -706,7 +690,7 @@ func TestForgeTaskTrigger_UnboundProjectNeverFires(t *testing.T) {
 
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg }, nil)
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(int64, service.ForgeQueuedEvent) bool { fired++; return true })
 
@@ -748,7 +732,7 @@ func TestForgeTaskTrigger_RetriesWhileTaskBusy(t *testing.T) {
 
 	tr := service.NewForgeTaskTrigger(nil, func() model.Config { return cfg }, nil)
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
-		return []model.ScheduledTask{forgeTriggerTask(1, "commented")}, nil
+		return []model.ScheduledTask{forgeTriggerTask(1, "issue.commented,pr.commented")}, nil
 	})
 	tr.SetFireForTest(func(int64, service.ForgeQueuedEvent) bool {
 		mu.Lock()
@@ -790,8 +774,8 @@ func TestForgeTaskTrigger_DebounceIsPerEventType(t *testing.T) {
 	tr.SetDebounceWindowForTest(time.Hour) // only the first of each type fires
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
 		return []model.ScheduledTask{
-			forgeTriggerTask(1, "closed"),
-			forgeTriggerTask(2, "commented"),
+			forgeTriggerTask(1, "issue.closed,pr.closed"),
+			forgeTriggerTask(2, "issue.commented,pr.commented"),
 		}, nil
 	})
 	tr.SetFireForTest(func(_ int64, ev service.ForgeQueuedEvent) bool {
@@ -833,9 +817,9 @@ func TestForgeTaskTrigger_FiresAllMatchingTasks(t *testing.T) {
 	tr.SetDebounceWindowForTest(0)
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
 		return []model.ScheduledTask{
-			forgeTriggerTask(1, "commented"),
-			forgeTriggerTask(2, "commented"),
-			forgeTriggerTask(3, "commented"),
+			forgeTriggerTask(1, "issue.commented,pr.commented"),
+			forgeTriggerTask(2, "issue.commented,pr.commented"),
+			forgeTriggerTask(3, "issue.commented,pr.commented"),
 		}, nil
 	})
 	tr.SetFireForTest(func(taskID int64, _ service.ForgeQueuedEvent) bool {
@@ -875,9 +859,9 @@ func TestForgeTaskTrigger_OneEventFiresEachTaskOnce(t *testing.T) {
 	tr.SetDebounceWindowForTest(0)
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
 		return []model.ScheduledTask{
-			forgeTriggerTask(1, "commented"),
-			forgeTriggerTask(2, "commented"),
-			forgeTriggerTask(3, "commented"),
+			forgeTriggerTask(1, "issue.commented,pr.commented"),
+			forgeTriggerTask(2, "issue.commented,pr.commented"),
+			forgeTriggerTask(3, "issue.commented,pr.commented"),
 		}, nil
 	})
 	tr.SetFireForTest(func(taskID int64, _ service.ForgeQueuedEvent) bool {
@@ -924,9 +908,9 @@ func TestForgeTaskTrigger_MixedSubscriptionsFireOnlySubscribed(t *testing.T) {
 	tr.SetDebounceWindowForTest(0)
 	tr.SetListTasksForTest(func() ([]model.ScheduledTask, error) {
 		return []model.ScheduledTask{
-			forgeTriggerTask(1, "commented"),
-			forgeTriggerTask(2, "commented"),
-			forgeTriggerTask(3, "opened"), // not subscribed
+			forgeTriggerTask(1, "issue.commented,pr.commented"),
+			forgeTriggerTask(2, "issue.commented,pr.commented"),
+			forgeTriggerTask(3, "issue.opened,pr.opened"), // not subscribed
 		}, nil
 	})
 	tr.SetFireForTest(func(taskID int64, _ service.ForgeQueuedEvent) bool {

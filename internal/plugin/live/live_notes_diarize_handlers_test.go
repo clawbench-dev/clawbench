@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 	"clawbench/internal/voiceprint"
 )
@@ -31,8 +31,8 @@ func diarizeEnv(t *testing.T) (token, project string) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token = "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	_, err = service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	_, err = livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		resetDiarizeJobs()
@@ -225,7 +225,7 @@ func TestRunDiarizeSplitsAChannel(t *testing.T) {
 	require.NoError(t, os.WriteFile(voiceprint.PyannotePath(), []byte("m"), 0o644))
 
 	token, project := diarizeEnv(t)
-	_, dirPath, ok, err := service.MeetingDiarizeTarget(token)
+	_, dirPath, ok, err := livenotes.MeetingDiarizeTarget(token)
 	require.NoError(t, err)
 	require.True(t, ok)
 
@@ -238,11 +238,11 @@ func TestRunDiarizeSplitsAChannel(t *testing.T) {
 
 	// Two transcript lines that the split should relabel.
 	pid := mustProjectID(t, project)
-	_, err = service.AppendLiveNoteSegment(context.Background(), token, pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), token, pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "张三", StartedAt: 1_700_000_000_000, DurationMS: 4000, Text: "第一句",
 	})
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), token, pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), token, pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "张三", StartedAt: 1_700_000_004_000, DurationMS: 4000, Text: "第二句",
 	})
 	require.NoError(t, err)
@@ -268,10 +268,10 @@ done
 
 	require.NoError(t, runDiarize(token))
 
-	labels, err := service.LiveNoteChannelLabels(token)
+	labels, err := livenotes.LiveNoteChannelLabels(token)
 	require.NoError(t, err)
 	assert.Equal(t, "张三", labels["mic"], "the pre-split label is remembered")
-	assert.True(t, service.HasLiveNoteDiarization(token), "the split must be recorded")
+	assert.True(t, livenotes.HasLiveNoteDiarization(token), "the split must be recorded")
 }
 
 // TestStartDiarizeRunsTheJobInTheBackground covers the job lifecycle: the state
@@ -286,7 +286,7 @@ func TestStartDiarizeRunsTheJobInTheBackground(t *testing.T) {
 	require.NoError(t, os.WriteFile(voiceprint.PyannotePath(), []byte("m"), 0o644))
 
 	token, project := diarizeEnv(t)
-	_, dirPath, ok, err := service.MeetingDiarizeTarget(token)
+	_, dirPath, ok, err := livenotes.MeetingDiarizeTarget(token)
 	require.NoError(t, err)
 	require.True(t, ok)
 	audioDir := filepath.Join(dirPath, "audio")
@@ -295,7 +295,7 @@ func TestStartDiarizeRunsTheJobInTheBackground(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(audioDir, "mic.webm"), wav, 0o644))
 
 	pid := mustProjectID(t, project)
-	_, err = service.AppendLiveNoteSegment(context.Background(), token, pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), token, pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "张三", StartedAt: 1_700_000_000_000, DurationMS: 4000, Text: "第一句",
 	})
 	require.NoError(t, err)
@@ -355,7 +355,7 @@ func TestMaybeDiarizeAfterEndOnlyStartsWhenAsked(t *testing.T) {
 	}
 
 	// Enabled but the model is missing: it logs and does nothing.
-	require.NoError(t, service.SetMeetingDiarizeEnabled(mustProjectID(t, project), token, true))
+	require.NoError(t, livenotes.SetMeetingDiarizeEnabled(mustProjectID(t, project), token, true))
 	maybeDiarizeAfterEnd(token)
 	if st := diarizeJob(token); st.Running {
 		t.Fatalf("no model must not start a pass: %+v", st)
@@ -411,7 +411,7 @@ func TestStartLiveMeetingRecordAppliesTheParkedChoice(t *testing.T) {
 	t.Cleanup(func() { _ = waitForNoArtifactJob(room.Token(), time.Second) })
 	assert.Equal(t, mustProjectID(t, project), pid)
 
-	enabled, err := service.MeetingDiarizeEnabled(room.Token())
+	enabled, err := livenotes.MeetingDiarizeEnabled(room.Token())
 	require.NoError(t, err)
 	assert.True(t, enabled, "the parked choice must land on the meeting row")
 	if _, still := pendingDiarize.Load(room.Token()); still {

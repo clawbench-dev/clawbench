@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/agentstore"
 	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,7 +22,7 @@ import (
 func setupSyncEnv(t *testing.T) (*apphost.Registry, string) {
 	t.Helper()
 
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 
@@ -36,16 +38,21 @@ func setupSyncEnv(t *testing.T) (*apphost.Registry, string) {
 		model.ReplaceAgents(origMap, origAgents)
 	})
 
+	// The default agent runs on a harness; the app agent clones that harness id.
+	require.NoError(t, model.SaveHarness(db, &model.Harness{
+		ID: "codebuddy", Vendor: "codebuddy", Name: "Codebuddy",
+		AcpCommand: "codebuddy --acp",
+		Models:     []model.AgentModel{{ID: "glm-5", Name: "GLM 5", Default: true}},
+	}))
+	require.NoError(t, model.LoadHarnessesIntoMemoryFromDB(db))
 	def := &model.Agent{
 		ID:             "codebuddy",
 		Name:           "Default",
-		Backend:        "codebuddy",
-		AcpCommand:     "codebuddy --acp",
-		Models:         []model.AgentModel{{ID: "glm-5", Name: "GLM 5", Default: true}},
+		HarnessID:      "codebuddy",
 		PreferredModel: "glm-5",
 		ToolPolicy:     model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}, MaxRounds: 7},
 	}
-	require.NoError(t, service.SaveAgent(db, def))
+	require.NoError(t, agentstore.SaveAgent(db, def))
 	model.ReplaceAgents(map[string]*model.Agent{def.ID: def}, []*model.Agent{def})
 	model.SetDefaultAgentID(def.ID)
 
@@ -96,6 +103,7 @@ func TestSyncApp_CreatesAndUpdates(t *testing.T) {
 	assert.Equal(t, "Todo Helper", agent.Name)
 	assert.Equal(t, "keeps the list", agent.Specialty)
 	assert.Equal(t, "Keep the list tidy.", agent.CustomSystemPrompt)
+	assert.Equal(t, "codebuddy", agent.HarnessID, "the app agent runs on the default agent's harness")
 	assert.Equal(t, "codebuddy", agent.Backend, "execution config is cloned from the default agent")
 	assert.Equal(t, "glm-5", agent.PreferredModel)
 	assert.Equal(t, "todo", agent.SourceApp)
@@ -357,6 +365,47 @@ func TestSync_PropagatesAppError(t *testing.T) {
 	require.Error(t, appagents.Sync(reg))
 }
 
+// TestSyncAppOnInstall_EnablesDeclaredAgents: a (re)install turns every agent
+// the manifest declares back on, no matter what disabled it — the user's
+// switch or an earlier missing/broken manifest. A plain rescan leaves it off
+// (disabled is user-owned), and an agent the manifest no longer declares stays
+// off.
+func TestSyncAppOnInstall_EnablesDeclaredAgents(t *testing.T) {
+	reg, appsDir := setupSyncEnv(t)
+	writeApp(t, reg, appsDir, todoManifest, map[string]string{"prompts/helper.md": "x"})
+	require.NoError(t, appagents.SyncApp(reg, "todo"))
+
+	// The user turned the agent off by hand; the app-list rescan must not
+	// override that.
+	require.NoError(t, agentstore.SetAgentDisabled("app.todo.helper", true))
+	model.UpdateAgent("app.todo.helper", func(a *model.Agent) { a.Disabled = true })
+	require.NoError(t, appagents.Sync(reg))
+	assert.True(t, model.GetAgent("app.todo.helper").Disabled, "a rescan must not override the user's switch")
+
+	require.NoError(t, appagents.SyncAppOnInstall(reg, "todo"))
+	assert.False(t, model.GetAgent("app.todo.helper").Disabled, "a reinstall turns it back on")
+	var disabled int
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT disabled FROM agents WHERE id = ?", "app.todo.helper").Scan(&disabled))
+	assert.Equal(t, 0, disabled, "the enabled state must be persisted")
+
+	// An agent the manifest dropped is disabled by the scan; reinstalling a
+	// manifest that still lacks it must not revive it.
+	withTwo := `{"id":"todo","name":"Todo","kind":"frontend","agents":[
+	  {"id":"helper","name":"Todo Helper","prompt":"x"},
+	  {"id":"gone","name":"Gone","prompt":"x"}]}`
+	writeApp(t, reg, appsDir, withTwo, map[string]string{"prompts/helper.md": "x"})
+	require.NoError(t, appagents.SyncAppOnInstall(reg, "todo"))
+	require.NotNil(t, model.GetAgent("app.todo.gone"))
+
+	writeApp(t, reg, appsDir, todoManifest, map[string]string{"prompts/helper.md": "x"})
+	require.NoError(t, appagents.SyncApp(reg, "todo"))
+	require.True(t, model.GetAgent("app.todo.gone").Disabled)
+
+	require.NoError(t, appagents.SyncAppOnInstall(reg, "todo"))
+	assert.True(t, model.GetAgent("app.todo.gone").Disabled, "an agent the app no longer declares stays off")
+}
+
 // TestDisableOrphan_DefaultAgent: the default agent can never be disabled by a
 // manifest change; the sync must surface that instead of leaving a default that
 // silently stops working.
@@ -372,4 +421,11 @@ func TestDisableOrphan_DefaultAgent(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "default agent")
 	assert.False(t, model.GetAgent("app.todo.helper").Disabled)
+}
+
+func TestSyncAppOnInstall_NilRegistryAndUnknownApp(t *testing.T) {
+	require.NoError(t, appagents.SyncAppOnInstall(nil, "todo"))
+
+	reg, _ := setupSyncEnv(t)
+	require.NoError(t, appagents.SyncAppOnInstall(reg, "does-not-exist"))
 }

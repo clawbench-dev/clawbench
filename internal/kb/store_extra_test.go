@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -27,7 +28,7 @@ func vecEntry(t *testing.T, st *Store, docID int64, vector ...float64) ChunkEmbe
 // or a library whose vectors were cleared would skip the rebuild.
 func TestHasEmbeddings_TableAloneDoesNotCount(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 
 	require.False(t, st.HasEmbeddings(), "a fresh store embeds nothing")
@@ -49,7 +50,7 @@ func TestHasEmbeddings_TableAloneDoesNotCount(t *testing.T) {
 // written as garbage rows that only fail at query time.
 func TestSaveEmbeddings_RejectsInvalidVectors(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程", "")
 
@@ -106,7 +107,7 @@ func TestStore_VectorSchemaEdges(t *testing.T) {
 // to rebuild again.
 func TestStore_ResetVectorRecreatesImmediately(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程", "")
 	require.NoError(t, st.SaveEmbeddings([]ChunkEmbedding{vecEntry(t, st, docID, 1, 0, 0)}))
@@ -141,10 +142,10 @@ func TestStore_CollectionGuards(t *testing.T) {
 	_, err := st.CreateCollection(Collection{Name: "x", Scope: "invalid"})
 	require.ErrorIs(t, err, ErrInvalidScope)
 
-	require.ErrorIs(t, st.UpdateCollection(9999, nil, nil, nil), ErrCollectionNotFound)
+	require.ErrorIs(t, st.UpdateCollection(9999, nil, nil), ErrCollectionNotFound)
 	require.ErrorIs(t, st.DeleteCollection(9999), ErrCollectionNotFound)
 
-	id, err := st.CreateCollection(Collection{Name: "项目库", Scope: ScopeProject, ProjectID: 7, AutoInject: true})
+	id, err := st.CreateCollection(Collection{Name: "项目库", Scope: ScopeProject, ProjectID: 7})
 	require.NoError(t, err)
 	// A global collection is flattened to project 0 so it is visible everywhere.
 	globalID, err := st.CreateCollection(Collection{Name: "全局", Scope: ScopeGlobal, ProjectID: 9})
@@ -167,7 +168,7 @@ func TestStore_CollectionGuards(t *testing.T) {
 // a miss must be (nil, nil) and a hit must carry the full row.
 func TestFindDocumentByHash_EmptyAndMissing(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程", "")
 
@@ -187,7 +188,7 @@ func TestFindDocumentByHash_EmptyAndMissing(t *testing.T) {
 // panel opens the document at the top.
 func TestListChunksAndWindow_Defaults(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "w", Status: StatusReady,
@@ -244,11 +245,11 @@ func TestListChunksAndWindow_Defaults(t *testing.T) {
 // the whole document, and usage counts are per collection.
 func TestDocumentProgressAndUsage(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程", "")
 	otherID := seedDoc(t, st, colID, "b.txt", "差旅标准", "")
-	otherCol, err := st.CreateCollection(Collection{Name: "d", Scope: ScopeGlobal, AutoInject: true})
+	otherCol, err := st.CreateCollection(Collection{Name: "d", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	foreignID := seedDoc(t, st, otherCol, "c.txt", "无关", "")
 
@@ -267,14 +268,15 @@ func TestDocumentProgressAndUsage(t *testing.T) {
 	}
 	require.True(t, found)
 
-	// Usage is counted per collection and ignores blank session ids.
-	require.NoError(t, st.RecordDocumentUsage([]Ref{{DocumentID: otherID}, {DocumentID: foreignID}}, "s1"))
-	require.NoError(t, st.RecordDocumentUsage([]Ref{{DocumentID: otherID}}, "  "))
+	// Usage is counted per collection. A blank session id is still recorded —
+	// a panel search has no conversation behind it.
+	require.NoError(t, st.RecordDocumentUsage([]int64{otherID, foreignID}, "s1"))
+	require.NoError(t, st.RecordDocumentUsage([]int64{otherID}, "  "))
 	usage, err := st.DocumentUsage(colID)
 	require.NoError(t, err)
 	require.Len(t, usage, 1)
 	require.Equal(t, otherID, usage[0].DocumentID)
-	require.Equal(t, 1, usage[0].Count)
+	require.Equal(t, 2, usage[0].Count)
 }
 
 // TestStore_ReopenKeepsEmbeddingWidth: the width is read back from the chunks
@@ -284,7 +286,7 @@ func TestStore_ReopenKeepsEmbeddingWidth(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kb.db")
 	st, err := NewStoreForTest(path)
 	require.NoError(t, err)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID := seedDoc(t, st, colID, "a.txt", "报销流程", "")
 	require.NoError(t, st.SaveEmbeddings([]ChunkEmbedding{vecEntry(t, st, docID, 1, 0, 0, 0)}))
@@ -305,7 +307,7 @@ func TestStore_ReopenKeepsEmbeddingWidth(t *testing.T) {
 // nothing.
 func TestStore_SearchReportsBadEmbeddings(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 
 	_, err = st.SearchVector(nil, 10, []int64{colID})
@@ -329,7 +331,7 @@ func TestStore_SearchReportsBadEmbeddings(t *testing.T) {
 // agreement: projectID <= 0 is documented as the installation-wide count.
 func TestStatsForProject_FallsBackToGlobal(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	seedDoc(t, st, colID, "a.txt", "报销流程", "")
 
@@ -340,6 +342,44 @@ func TestStatsForProject_FallsBackToGlobal(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, global, scoped)
 	}
+}
+
+// 老库（自动注入时代建的）还带着 auto_inject 列，启动时必须被摘掉，而且
+// 摘掉之后列表/详情照常能读——否则升级后的第一次打开就会报 no such column。
+func TestStore_OpensLegacyAutoInjectSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kb.db")
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = raw.Exec(`CREATE TABLE kb_collections (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		scope TEXT NOT NULL,
+		project_id INTEGER NOT NULL DEFAULT 0,
+		auto_inject INTEGER NOT NULL DEFAULT 1,
+		created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL
+	)`)
+	require.NoError(t, err)
+	_, err = raw.Exec(`INSERT INTO kb_collections (name, scope, project_id, auto_inject, created_at, updated_at)
+		VALUES ('老库', 'global', 0, 1, datetime('now'), datetime('now'))`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	st, err := NewStoreForTest(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+
+	var leftover int
+	require.NoError(t, st.db.QueryRow(
+		"SELECT COUNT(*) FROM pragma_table_info('kb_collections') WHERE name = 'auto_inject'",
+	).Scan(&leftover))
+	require.Zero(t, leftover, "the retired auto_inject column must be dropped on startup")
+
+	cols, err := st.ListCollections(0)
+	require.NoError(t, err)
+	require.Len(t, cols, 1)
+	require.Equal(t, "老库", cols[0].Name)
 }
 
 // TestStore_DropColumnIfExists: the pinned column is removed on every start.

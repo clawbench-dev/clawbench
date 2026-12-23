@@ -25,6 +25,9 @@ export interface ToolPolicy {
   maxToolCalls?: number
   /** Sub-agent budget per turn (0 = unlimited). */
   maxSubagents?: number
+  /** Sub-agents running at the same time (0 = server default, 4). The rest
+   *  of a batch waits for a slot instead of being refused. */
+  maxParallelSubagents?: number
   /** Per-command timeout in seconds (0 = server default). */
   bashTimeoutSec?: number
   /**
@@ -39,10 +42,11 @@ export interface ToolPolicy {
   restrictToWorkDir?: boolean
 }
 
-/** Capability identifiers, mirroring model.CapFSRead / CapFSWrite / CapExec. */
-export const CAP_FS_READ = 'fs.read'
-export const CAP_FS_WRITE = 'fs.write'
-export const CAP_EXEC = 'exec'
+// The capability identifiers live with the rest of the per-agent capability
+// facts (utils/agentCapabilities), so the grant editor, its summary row and
+// the settings page read one copy. Re-exported here because this module is
+// where the tool-policy type is declared.
+export { CAP_EXEC, CAP_FS_READ, CAP_FS_WRITE } from '@/utils/agentCapabilities'
 
 
 // ───────────────────────────────────────────────────────────
@@ -79,6 +83,12 @@ export interface AgentRecord {
   id: string
   name: string
   backend: string
+  /**
+   * The Harness this agent runs on (harnesses.id). The vendor above, the ACP
+   * command, the model list and every capability bit are DERIVED from that row
+   * by the server; this id is the agent's only AI-side field.
+   */
+  harnessId?: string
   command?: string
   specialty?: string
   models?: Array<{ id: string; name: string; default: boolean; price?: ModelPrice; credits?: string; provider?: string; providerId?: number }>
@@ -172,15 +182,17 @@ export interface AgentRecord {
   skillAllow?: string[]
   skillUnpicked?: string[]
   /**
-   * Per-agent MCP checklist: picked / unpicked names. Legacy rows may still
-   * carry mode / names / builtinDisabled; the server converts them on read.
+   * Per-agent knowledge-base checklist: collection ids explicitly ticked and
+   * explicitly unticked. An id in neither list follows the default table
+   * (ticked), so a knowledge base added later reaches every agent.
+   */
+  kbCollections?: { picked?: number[]; unpicked?: number[] }
+  /**
+   * Per-agent MCP checklist: picked / unpicked names.
    */
   mcpServers?: {
     picked?: string[]
     unpicked?: string[]
-    mode?: string
-    names?: string[]
-    builtinDisabled?: boolean
   }
   /**
    * Do not inject the project's AGENTS.md / CLAUDE.md into this agent's system
@@ -271,7 +283,22 @@ let loadPromise: Promise<void> | null = null
 // group member add). Disabled agents are filtered out here so every picker
 // (AgentSelectorDrawer) hides them from one place. Existing sessions/tasks
 // keep their disabled agent — this only gates creation.
-const selectableAgents = computed(() => agents.value.filter(a => !a.disabled))
+//
+// A built-in agent with no usable model is hidden as well: its models come
+// from the model providers the user configured, so with none configured it can
+// not run a turn and picking it would only produce a dead session. Other
+// backends keep their old behaviour — an ACP agent whose list has not been
+// reported yet is "unknown", not "unusable".
+const selectableAgents = computed(() =>
+  agents.value.filter(a => !a.disabled && !(a.builtinBackend && !hasUsableModel(a))),
+)
+
+/** Whether the picker can offer at least one model for this agent. */
+function hasUsableModel(a: AgentRecord): boolean {
+  return (a.models?.length ?? 0) > 0
+    || (a.catalogModels?.length ?? 0) > 0
+    || (a.providerModels?.length ?? 0) > 0
+}
 
 // Whether the agent list has been fetched successfully. The list starts empty,
 // so "id not in list" is ambiguous between "not loaded yet" and "deleted" —
@@ -1085,9 +1112,16 @@ export interface AgentDeleteResult {
     replacementName: string
 }
 
-/** Rescan all agents (re-run CLI discovery pipeline). */
+/**
+ * Rescan: re-probe every vendor CLI.
+ *
+ * The scan is a HARNESS action now (`POST /api/harnesses/rescan`) — it records
+ * which AIs are on this machine and no longer creates agents. The agent list is
+ * re-read afterwards because a scan can refresh the capability snapshot the
+ * agents derive their model lists from.
+ */
 async function rescanAgents(): Promise<void> {
-    await apiPost('/api/agents/rescan', {}, { timeoutMs: 60_000 })
+    await apiPost('/api/harnesses/rescan', {}, { timeoutMs: 60_000 })
     await loadAgents(true)
 }
 

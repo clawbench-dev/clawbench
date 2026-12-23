@@ -108,7 +108,7 @@ import okhttp3.Response;
  * - Proper back navigation within WebView
  * - SSL error handling with user confirmation
  */
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends AppCompatActivity implements BrowserHost {
 
     private static final String PREFS_NAME = "clawbench_prefs";
     private static final String KEY_SERVER_URL = "server_url";
@@ -154,7 +154,8 @@ public class MainActivity extends AppCompatActivity {
     EmbeddedBrowser embeddedBrowser;
 
     /** 根布局（网页视图要加到这里，位置按前端报来的空白区设）。 */
-    FrameLayout browserRootContainer() {
+    @Override
+    public FrameLayout browserRootContainer() {
         View root = findViewById(android.R.id.content);
         if (root instanceof FrameLayout) return (FrameLayout) root;
         return null;
@@ -567,6 +568,11 @@ public class MainActivity extends AppCompatActivity {
         // without waiting for the WebView to load and syncToNative() to fire.
         restoreBackgroundServiceIfNeeded();
 
+        // Connection manager: this phone is a bridge automatically once a
+        // login session exists. Start the channel for the active server (it
+        // waits for the session cookie when the user is not signed in yet).
+        DeviceChannel.startIfPaired(this, prefs.getString(KEY_SERVER_URL, ""));
+
         setupWebView();
 
         // Auto-connect if there's a saved URL (user has configured before).
@@ -951,6 +957,9 @@ public class MainActivity extends AppCompatActivity {
 
         // Register WebView reference with BackgroundService for safe UI callbacks
         BackgroundService.updateWebViewRef(webView);
+        // 前端页面登记处：原生要把浏览器结果 / 状态送进这个页面时找它（不再经过
+        // 会被任意实例清空的 MainActivity.instance）。
+        FrontendBridge.register(webView);
 
         // WebView client for navigation and error handling
         webView.setWebViewClient(new ClawBenchWebViewClient());
@@ -1182,50 +1191,12 @@ public class MainActivity extends AppCompatActivity {
     /**
      * Determine the download file name.
      * Priority: Content-Disposition header > URL path (without query params) > "download".
+     *
+     * 解析与清洗只有一份：{@link BrowserDownloads#fileNameFrom}（浏览器页面那条
+     * 路也用它）。这里只是转发——两份实现迟早会漂移（一边清了 `..` 另一边没清）。
      */
     private String getDownloadFileName(String url, String contentDisposition) {
-        // 1. Try Content-Disposition header (sent by server with attachment; filename="...")
-        if (contentDisposition != null && !contentDisposition.isEmpty()) {
-            // Parse filename*= (RFC 5987) first, then filename=
-            String name = parseContentDispositionFilename(contentDisposition);
-            if (name != null && !name.isEmpty()) return name;
-        }
-        // 2. Fallback: extract from URL path, stripping query parameters
-        String decoded = Uri.decode(url);
-        // Remove query string and fragment
-        int queryIdx = decoded.indexOf('?');
-        if (queryIdx >= 0) decoded = decoded.substring(0, queryIdx);
-        int fragmentIdx = decoded.indexOf('#');
-        if (fragmentIdx >= 0) decoded = decoded.substring(0, fragmentIdx);
-        int lastSlash = decoded.lastIndexOf('/');
-        if (lastSlash >= 0 && lastSlash < decoded.length() - 1) {
-            return decoded.substring(lastSlash + 1);
-        }
-        return "download";
-    }
-
-    /**
-     * Parse filename from Content-Disposition header.
-     * Supports: filename="..." and filename*=UTF-8''... (RFC 5987)
-     */
-    private String parseContentDispositionFilename(String contentDisposition) {
-        // Try filename*= (RFC 5987 encoded) first
-        java.util.regex.Matcher extMatcher = java.util.regex.Pattern.compile(
-                "filename\\*\\s*=\\s*(?:UTF-8|utf-8)''(.+?)(?:\\s*;|$)")
-                .matcher(contentDisposition);
-        if (extMatcher.find()) {
-            try {
-                return java.net.URLDecoder.decode(extMatcher.group(1), "UTF-8");
-            } catch (Exception ignored) {}
-        }
-        // Then try filename="..."
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
-                "filename\\s*=\\s*\"?([^\";]+)\"?")
-                .matcher(contentDisposition);
-        if (matcher.find()) {
-            return matcher.group(1).trim();
-        }
-        return null;
+        return BrowserDownloads.fileNameFrom(url, contentDisposition);
     }
 
     /** How long an APK download may take before we give up waiting. */
@@ -1726,6 +1697,9 @@ public class MainActivity extends AppCompatActivity {
         // language from a cookie scoped to this server URL, so KEY_SERVER_URL
         // must already be set for splash text to follow the in-app language.
         prefs.edit().putString(KEY_SERVER_URL, url).apply();
+        // Switching server: drop a channel that belongs to the previous server
+        // (and reconnect only if this one is the paired server).
+        DeviceChannel.onServerChanged(this, url);
         // Always mirror the active server's password into the tunnel's slot —
         // including an empty value, which clears a previous server's password
         // instead of letting the tunnel authenticate with the wrong one.
@@ -3001,8 +2975,22 @@ public class MainActivity extends AppCompatActivity {
         splashScreen = null;
         destroyWebView();
         cleanupSharedCacheDir();
-        instance = null; // Clear static reference to prevent memory leak / stale access
+        // 只清自己那一个：另一个实例的销毁不能把这个实例的静态引用清掉
+        // （清了之后 BrowserActivity 的浏览器结果就送不出去）。
+        clearInstanceIfSelf(this);
+        AppLog.i(TAG, "MainActivity: onDestroy — instance cleared=" + (instance == null));
         super.onDestroy();
+    }
+
+    /**
+     * `onDestroy` 里清静态实例引用：只有当前登记的就是这一个实例时才清。
+     *
+     * 以前无条件 `instance = null`——另一个实例的销毁会把这个实例的引用一起
+     * 清掉，读 `MainActivity.instance` 的地方（浏览器结果回传、服务回调）就
+     * 悄悄落空了。包级可见：单测要调。
+     */
+    static void clearInstanceIfSelf(MainActivity self) {
+        if (self != null && instance == self) instance = null;
     }
 
     /**
@@ -3038,6 +3026,7 @@ public class MainActivity extends AppCompatActivity {
         webView = null;
         webViewConnected = false;
         BackgroundService.updateWebViewRef(null);
+        FrontendBridge.unregister(view);
         try {
             // Gives the page a chance to run its own unload handlers (the guard
             // releases the lock on pagehide). When the navigation does not get
@@ -3098,6 +3087,9 @@ public class MainActivity extends AppCompatActivity {
         isForeground = true;
         AppLog.i(TAG, "MainActivity: onResume — isForeground=true, webViewConnected="
                 + webViewConnected);
+        // 主界面回到前台：上一次「正在打开浏览器页」的标记已经用不上了（正常路径
+        // 上由那一页的 onResume 清，这里兜住「那次 startActivity 没成」的情况）。
+        BrowserActivity.clearLaunching();
         resumeWebView();
         if (embeddedBrowser != null) embeddedBrowser.resume();
         notifyFrontendAppForeground(true);
@@ -3174,16 +3166,38 @@ public class MainActivity extends AppCompatActivity {
      *
      * Best-effort: no-op when the WebView isn't ready or JS is unavailable.
      */
+    /**
+     * 刚刚是不是从浏览器页面（{@link BrowserActivity}）回来的。
+     *
+     * 从浏览器页面回来与「从别的 App / 后台回来」不是一回事：前者网页只是
+     * 被另一页盖住、没被系统冻结，事件一条没丢，不需要整套重新同步（重建会话、
+     * 重连文件监视、探测连接……）——那正是「切回主界面不跟手」的原因。
+     */
+    private boolean resumedFromBrowserPage = false;
+
+    /** 浏览器页面把「我要回去了」告诉主界面（见 BrowserActivity.navigateBackToMain）。 */
+    void markResumedFromBrowserPage() {
+        resumedFromBrowserPage = true;
+    }
+
     void notifyFrontendAppResume() {
+        // 标记要先读、先清，再判 webView：早退那一次（页面还在加载 / 渲染进程
+        // 崩过）如果不消费掉，后面用户真的从后台回来时会被当成「从浏览器页面
+        // 回来」走轻量分支，消息列表和文件状态停在旧内容直到手动刷新。
+        final boolean light = resumedFromBrowserPage;
+        resumedFromBrowserPage = false;
         if (webView == null || !webViewConnected) {
             AppLog.w(TAG, "notifyFrontendAppResume skipped — webView=" + (webView != null)
-                    + " connected=" + webViewConnected);
+                    + " connected=" + webViewConnected + " light=" + light);
             return;
         }
-        AppLog.i(TAG, "notifyFrontendAppResume dispatched");
+        // 从浏览器页面回来的那一次只做轻量同步（检查连接活着 + 刷未读）：
+        // 网页没被冻结、事件没丢，整套重同步只会让界面卡一下。
+        AppLog.i(TAG, "notifyFrontendAppResume dispatched (light=" + light + ")");
         try {
             webView.evaluateJavascript(
-                    "if (typeof window.__clawbenchAppResume === 'function') window.__clawbenchAppResume()",
+                    "if (typeof window.__clawbenchAppResume === 'function')"
+                            + " window.__clawbenchAppResume(" + (light ? "{ light: true }" : "") + ")",
                     null);
         } catch (Exception e) {
             AppLog.w(TAG, "MainActivity: notifyFrontendAppResume failed", e);
@@ -3231,20 +3245,9 @@ public class MainActivity extends AppCompatActivity {
      * 带网址/标题/能否前进后退/加载中。网页视图在原生这边，只有这里能知道
      * 它现在在哪儿，所以状态由这里往外推，而不是前端去问。
      */
-    void dispatchBrowserState(String stateJson) {
-        if (stateJson == null) stateJson = "{}";
-        final String detail = stateJson;
-        runOnUiThread(() -> {
-            WebView wv = webView;
-            if (wv == null || isFinishing() || isDestroyed()) return;
-            try {
-                wv.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('browser_state', { detail: " + detail + " }))",
-                        null);
-            } catch (Exception e) {
-                AppLog.d(TAG, "dispatchBrowserState failed", e);
-            }
-        });
+    @Override
+    public void dispatchBrowserState(String stateJson) {
+        FrontendBridge.dispatchBrowserState(stateJson);
     }
 
     /**
@@ -3254,22 +3257,9 @@ public class MainActivity extends AppCompatActivity {
      * 这一条路，没法直接 resolve 一个 Promise，所以约定一个全局函数
      * `window.__clawbenchBrowserResult(reqId, payload)`，由前端建好。
      */
-    void dispatchBrowserResult(String reqId, String payloadJson) {
-        if (reqId == null) return;
-        final String id = jsString(reqId);
-        final String payload = payloadJson == null ? "{}" : payloadJson;
-        runOnUiThread(() -> {
-            WebView wv = webView;
-            if (wv == null || isFinishing() || isDestroyed()) return;
-            try {
-                wv.evaluateJavascript(
-                        "if (typeof window.__clawbenchBrowserResult === 'function')"
-                                + " window.__clawbenchBrowserResult(" + id + ", " + payload + ")",
-                        null);
-            } catch (Exception e) {
-                AppLog.d(TAG, "dispatchBrowserResult failed", e);
-            }
-        });
+    @Override
+    public void dispatchBrowserResult(String reqId, String payloadJson) {
+        FrontendBridge.dispatchBrowserResult(reqId, payloadJson);
     }
 
     /** 把一个字符串写成 JS 字面量（转义引号与反斜杠，别让网址把脚本拼坏）。 */
@@ -4069,6 +4059,24 @@ public class MainActivity extends AppCompatActivity {
         }
 
         /**
+         * 这台手机的显示名（厂商 + 机型），给浏览器认领当名字用：多台设备同时
+         * 开着浏览器页签时，AI 与用户靠它分清是哪一台。
+         */
+        @JavascriptInterface
+        public String getDeviceName() {
+            try {
+                String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+                String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+                if (maker.isEmpty()) return model;
+                if (model.isEmpty()) return maker;
+                if (model.toLowerCase().startsWith(maker.toLowerCase())) return model;
+                return maker + " " + model;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /**
          * Readiness of the phone's own speech engine: {@code ready},
          * {@code initializing} or {@code unavailable}. The first call starts
          * initialization; it never blocks.
@@ -4156,6 +4164,20 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public boolean isNativeApp() {
             return true;
+        }
+
+        /**
+         * 整个 App 是不是还在前台（主界面被浏览器页面盖住也算在前台）。
+         *
+         * 前端「进后台就断 WebSocket」那条规则按它判断：安卓上浏览器是**独立
+         * 的一页**（{@link BrowserActivity}），打开它会让主界面走 onPause，但那
+         * 不等于用户离开了 ClawBench——网页只是被另一页盖住，事件一条没丢。照
+         * 旧规则断连会让服务端把浏览器认领清掉（认领的生命周期就是这条连接），
+         * AI 的 browser_* 命令就没人接了（服务端等 8 秒后报「没有在线的客户端」）。
+         */
+        @JavascriptInterface
+        public boolean isAppInForeground() {
+            return isForeground || BrowserActivity.isInForeground();
         }
 
         // ── Screen sharing (桌面共享) ────────────────────────────────────────
@@ -4248,6 +4270,44 @@ public class MainActivity extends AppCompatActivity {
                 return text != null ? text.toString() : "";
             } catch (Exception e) {
                 AppLog.w(TAG, "readClipboardText failed", e);
+                return "";
+            }
+        }
+
+        /**
+         * Read the image on the system clipboard and return it as base64 PNG, or
+         * "" when the clipboard has no readable image.
+         *
+         * Android copies images as a content:// URI, and a WebView `paste` event
+         * hands the page a zero-byte File it cannot resolve — the upload then
+         * saves an empty file and the image never renders. Reading the URI's
+         * bytes here and encoding them is the only reliable bridge back to JS.
+         */
+        @JavascriptInterface
+        public String readClipboardImage() {
+            try {
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip()) return "";
+                ClipData clip = cm.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return "";
+                ClipData.Item item = clip.getItemAt(0);
+                if (item == null) return "";
+                Uri uri = item.getUri();
+                if (uri == null && item.getIntent() != null) uri = item.getIntent().getData();
+                if (uri == null) return "";
+                try (InputStream is = activity.getContentResolver().openInputStream(uri)) {
+                    if (is == null) return "";
+                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                        if (out.size() > 32 * 1024 * 1024) return "";
+                    }
+                    return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                }
+            } catch (Exception e) {
+                AppLog.w(TAG, "readClipboardImage failed", e);
                 return "";
             }
         }
@@ -4591,6 +4651,24 @@ public class MainActivity extends AppCompatActivity {
             return activity.prefs.getString(KEY_SERVER_URL, "");
         }
 
+        // ── 浏览器页面的转发 ────────────────────────────────────────────────
+        //
+        // 网页现在在独立的一页（BrowserActivity）里，这一组 @JavascriptInterface
+        // 入口把前端的请求转给当前活着的那一页。页面没开着时这些请求是空操作
+        // （前端那边会看到「没准备好」，而不是报错）。
+
+        /**
+         * 当前活着的那一页（没开着就是 null）。
+         *
+         * 页面没开着时这些入口回落到主界面自己盖的那块网页（老路径）——前端
+         * 点「浏览器」页签时面板仍然挂在这里，直接不显示就是「点开一片空白」。
+         */
+        private BrowserActivity currentBrowserPage() {
+            BrowserActivity page = BrowserActivity.current();
+            if (page == null || page.isFinishing() || page.isDestroyed()) return null;
+            return page;
+        }
+
         // ── 内嵌浏览器页签（左栏「浏览器」）───────────────────────────────
         //
         // 安卓的 WebView 里放不了另一个 WebView，所以页签的界面还是前端那一套
@@ -4604,14 +4682,20 @@ public class MainActivity extends AppCompatActivity {
         /** 显示某个标签的网页视图；rectJson = {x,y,w,h,dpr}（CSS 像素）。 */
         @JavascriptInterface
         public void browserShow(String tabId, String rectJson) {
-            activity.runOnUiThread(() -> activity.browser().show(tabId, rectJson));
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.showTab(tabId, rectJson);
+                else activity.browser().show(tabId, rectJson);
+            });
         }
 
         /** 藏起来（切走页签、关掉页签）。 */
         @JavascriptInterface
         public void browserHide() {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.hide();
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.hideTabs();
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.hide();
             });
         }
 
@@ -4619,21 +4703,29 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserCloseTab(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.closeTab(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.closeTabById(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.closeTab(tabId);
             });
         }
 
         /** 载入一个网址（只认 http/https）。 */
         @JavascriptInterface
         public void browserLoad(String tabId, String url) {
-            activity.runOnUiThread(() -> activity.browser().load(tabId, url));
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.loadInTab(tabId, url);
+                else activity.browser().load(tabId, url);
+            });
         }
 
         /** 停止加载（刷新按钮在加载中变成「停止」）。 */
         @JavascriptInterface
         public void browserStop(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.stopLoading(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.stopTab(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.stopLoading(tabId);
             });
         }
 
@@ -4641,7 +4733,9 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserFind(String tabId, String query) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.findInPage(tabId, query);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.findInTab(tabId, query);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.findInPage(tabId, query);
             });
         }
 
@@ -4649,7 +4743,9 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserReload(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.reload(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.reloadTab(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.reload(tabId);
             });
         }
 
@@ -4657,7 +4753,9 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserGoBack(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.goBack(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.goBackTab(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.goBack(tabId);
             });
         }
 
@@ -4665,13 +4763,17 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void browserGoForward(String tabId) {
             activity.runOnUiThread(() -> {
-                if (activity.embeddedBrowser != null) activity.embeddedBrowser.forward(tabId);
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.goForwardTab(tabId);
+                else if (activity.embeddedBrowser != null) activity.embeddedBrowser.forward(tabId);
             });
         }
 
         /** 读一次某个标签的当前状态（JSON），给前端对齐用。 */
         @JavascriptInterface
         public String browserState(String tabId) {
+            BrowserActivity page = currentBrowserPage();
+            if (page != null) return page.tabStateJson(tabId);
             EmbeddedBrowser b = activity.embeddedBrowser;
             return b == null ? "{}" : b.stateJson(tabId);
         }
@@ -4679,13 +4781,64 @@ public class MainActivity extends AppCompatActivity {
         /** 在某个标签的网页里跑一段脚本；结果经 `__clawbenchBrowserResult` 交回。 */
         @JavascriptInterface
         public void browserEval(String tabId, String reqId, String code) {
-            activity.runOnUiThread(() -> activity.browser().eval(tabId, reqId, code));
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.evalInTab(tabId, reqId, code);
+                else activity.browser().eval(tabId, reqId, code);
+            });
         }
 
         /** 截一张某个标签网页的图（JPEG base64）；结果同上。 */
         @JavascriptInterface
         public void browserCapture(String tabId, String reqId) {
-            activity.runOnUiThread(() -> activity.browser().capture(tabId, reqId));
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.captureTab(tabId, reqId);
+                else activity.browser().capture(tabId, reqId);
+            });
+        }
+
+        /**
+         * 全部标签的列表（JSON 数组）。
+         *
+         * 安卓上主界面里已经不再有浏览器页签（内置那个永远不出现），所以 AI 的
+         * 标签命令要有一条**不经过前端面板**的路：这一页自己就是标签数据的主人。
+         */
+        @JavascriptInterface
+        public String browserTabs() {
+            BrowserActivity page = currentBrowserPage();
+            return page == null ? "[]" : page.tabsJson();
+        }
+
+        /** 切到某个标签（AI 的 browser_tab）。 */
+        @JavascriptInterface
+        public void browserTabSwitch(String tabId) {
+            activity.runOnUiThread(() -> {
+                BrowserActivity page = currentBrowserPage();
+                if (page != null) page.switchToTab(tabId);
+            });
+        }
+
+        /** 新开一个标签（AI 的 browser_new_tab）；返回新标签的 id，没开成返回空串。 */
+        @JavascriptInterface
+        public String browserNewTab(String url) {
+            final String[] out = {""};
+            final java.util.concurrent.CountDownLatch latch =
+                    new java.util.concurrent.CountDownLatch(1);
+            activity.runOnUiThread(() -> {
+                try {
+                    BrowserActivity page = currentBrowserPage();
+                    if (page != null) out[0] = page.newTabFromAi(url);
+                } finally {
+                    latch.countDown();
+                }
+            });
+            try {
+                latch.await(1, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return out[0];
         }
 
         /**
@@ -4789,17 +4942,17 @@ public class MainActivity extends AppCompatActivity {
         }
 
         /**
-         * Open a forwarded port in the sandbox browser (BrowserActivity).
-         * Runs in a separate process for full Cookie/Storage isolation from the main app.
-         * Called from the port forwarding panel "open" button (preferred over openInBrowser).
+         * 在浏览器页面（{@link BrowserActivity}）里打开一个端口映射。
          *
-         * BrowserActivity uses singleTask launchMode, so if an instance already exists,
-         * Android brings it to the foreground and calls onNewIntent instead of creating
-         * a new Activity (which would reload the WebView).
+         * 与主界面同一个进程（不再有 Cookie 隔离——浏览器要看的本来就是用户自己那些
+         * 服务）。singleTask：页面已经开着时系统会把它提到前台并走 onNewIntent，
+         * 不新建 Activity（也就不会重新加载网页）。
+         *
+         * 端口映射面板的「打开」按钮走这里（优先于 openInBrowser）。
          */
         @JavascriptInterface
         public void openInSandbox(int port, String protocol, String host, String path, String sessionId) {
-            AppLog.i(TAG, "openInSandbox: port=" + port + ", protocol=" + protocol + ", host=" + host + ", path=" + path + ", sessionId=" + sessionId);
+            AppLog.i(TAG, "openInSandbox: port=" + port + ", protocol=" + protocol + ", host=" + host + ", path=" + path);
             activity.runOnUiThread(() -> {
                 String scheme = "https".equalsIgnoreCase(protocol) ? "https" : "http";
                 Intent intent = new Intent(activity, BrowserActivity.class);
@@ -4807,21 +4960,12 @@ public class MainActivity extends AppCompatActivity {
                 intent.putExtra("protocol", scheme);
                 intent.putExtra("host", host != null ? host : "");
                 intent.putExtra("path", path != null ? path : "");
-
-                // Pass session credentials securely via SharedPreferences (not Intent extras)
-                String sUrl = activity.prefs.getString(KEY_SERVER_URL, "");
-                String allCookies = null;
-                if (!sUrl.isEmpty()) {
-                    CookieManager.getInstance().flush();
-                    allCookies = CookieManager.getInstance().getCookie(sUrl);
-                }
-
-                // Write credentials to cross-process holder before launching
-                BrowserSessionCredentials.set(activity,
-                        sessionId != null ? sessionId : "",
-                        sUrl != null ? sUrl : "",
-                        allCookies != null ? allCookies : "");
-
+                // 主题随 Intent 带过去：保证打开那一刻就是 Web 现在的主题（偏好是
+                // 异步落盘的，刚写进去的值不保证读得到）。
+                intent.putExtra(BrowserActivity.EXTRA_THEME, ThemePalette.current(activity).id);
+                // 接下来这一下 onPause 是被浏览器页盖住，不是进后台：先打个招呼，
+                // 前端就不会把 WebSocket 断掉（断了服务端清掉浏览器认领）。
+                BrowserActivity.markLaunching();
                 activity.startActivity(intent);
             });
         }
@@ -4830,6 +4974,35 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void openInSandbox(int port, String protocol, String host, String path) {
             openInSandbox(port, protocol, host, path, null);
+        }
+
+        /**
+         * 打开浏览器页面（独立的一页），不带地址就是空标签。
+         *
+         * 前端点左栏「浏览器」页签时调它：安卓上浏览器是独立的一页（两个并列
+         * Activity），不是在主界面里盖一块网页——那样网页永远盖在所有浮层之上。
+         */
+        @JavascriptInterface
+        public void openBrowserPage() {
+            activity.runOnUiThread(() -> {
+                Intent intent = new Intent(activity, BrowserActivity.class);
+                intent.putExtra(BrowserActivity.EXTRA_THEME, ThemePalette.current(activity).id);
+                // 同上：这一下 onPause 不是进后台，别让前端断 WebSocket。
+                BrowserActivity.markLaunching();
+                activity.startActivity(intent);
+            });
+        }
+
+        /**
+         * 原生浏览器页面（{@link BrowserActivity}）此刻活着吗。
+         *
+         * 前端「这台设备开着浏览器页签」的认领判据：页没开就不认领，AI 选中
+         * 这台设备时服务端会先请它开页（browser_open_tab），而不是把命令推给
+         * 一台没有浏览器页的设备、每条都回 notReady。
+         */
+        @JavascriptInterface
+        public boolean isBrowserPageOpen() {
+            return currentBrowserPage() != null;
         }
 
         /**
@@ -4902,6 +5075,159 @@ public class MainActivity extends AppCompatActivity {
             } catch (Exception e) {
                 AppLog.e(TAG, "reconnectTunnelAsync: failed", e);
             }
+        }
+
+        /**
+         * 连接管理：把本机登记为一个设备（配对码来自服务端）。
+         *
+         * 同步阻塞调用（网络往返最多 20 秒）。凭据只写进本机私有偏好
+         * （clawbench_device），不返回给页面；返回 {"ok":true,"deviceId":"…"}
+         * 或 {"ok":false,"error":"…"}。
+         */
+        @JavascriptInterface
+        public String devicePair(String code, String name) {
+            try {
+                String deviceId = DeviceChannel.pair(activity,
+                        activity.prefs.getString(KEY_SERVER_URL, ""), code, name);
+                return new org.json.JSONObject().put("ok", true).put("deviceId", deviceId).toString();
+            } catch (Exception e) {
+                try {
+                    return new org.json.JSONObject().put("ok", false)
+                            .put("error", e.getMessage() == null ? activity.userLangString(R.string.device_pair_failed) : e.getMessage()).toString();
+                } catch (org.json.JSONException ignored) {
+                    return "{\"ok\":false,\"error\":\"pair failed\"}";
+                }
+            }
+        }
+
+        /**
+         * 连接管理：异步配对（与 scanLanDevicesAsync 同一条理由——配对是
+         * 网络往返，最多 20 秒，不能在 JavaBridge 线程上等，那会连累所有 JS
+         * 桥调用）。立刻返回，配对结束后调
+         * `window.__clawbenchDevicePairResult(reqId, payload)`，payload 是
+         * {"ok":true,"deviceId":"…"} 或 {"ok":false,"error":"…"}。
+         */
+        @JavascriptInterface
+        public void devicePairAsync(String code, String name, String reqId) {
+            final String id = reqId == null ? "" : reqId;
+            final String pairCode = code == null ? "" : code;
+            final String pairName = name == null ? "" : name;
+            try {
+                new Thread(() -> {
+                    String payload;
+                    try {
+                        String deviceId = DeviceChannel.pair(activity,
+                                activity.prefs.getString(KEY_SERVER_URL, ""), pairCode, pairName);
+                        payload = new org.json.JSONObject().put("ok", true).put("deviceId", deviceId).toString();
+                    } catch (Exception e) {
+                        String msg = e.getMessage() == null
+                                ? activity.userLangString(R.string.device_pair_failed) : e.getMessage();
+                        try {
+                            payload = new org.json.JSONObject().put("ok", false).put("error", msg).toString();
+                        } catch (org.json.JSONException ignored) {
+                            payload = "{\"ok\":false,\"error\":\"pair failed\"}";
+                        }
+                    }
+                    postDevicePairResult(id, payload);
+                }, "device-pair").start();
+            } catch (RuntimeException | Error e) {
+                postDevicePairResult(id, "{\"ok\":false,\"error\":\"pair failed\"}");
+            }
+        }
+
+        private void postDevicePairResult(String id, String payload) {
+            activity.runOnUiThread(() -> {
+                try {
+                    android.webkit.WebView wv = activity.webView;
+                    if (wv != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                        wv.evaluateJavascript(
+                                "window.__clawbenchDevicePairResult && window.__clawbenchDevicePairResult("
+                                        + org.json.JSONObject.quote(id) + "," + payload + ")", null);
+                    }
+                } catch (Exception e) {
+                    AppLog.d(TAG, "devicePairAsync: callback failed", e);
+                }
+            });
+        }
+
+        /** 连接管理：本机桥接通道是否可用及其稳定 local_id；没有服务器时返回 null。 */
+        @JavascriptInterface
+        public String deviceStatus() {
+            if (!DeviceChannel.hasServer(activity)) return null;
+            try {
+                return new org.json.JSONObject()
+                        .put("deviceId", DeviceChannel.deviceId(activity))
+                        .put("connected", DeviceChannel.isConnected())
+                        .toString();
+            } catch (org.json.JSONException e) {
+                return null;
+            }
+        }
+
+        /** 连接管理：清掉本机设备通道记录（下次连接会以新的 local_id 自动登记）。 */
+        @JavascriptInterface
+        public void deviceUnpair() {
+            DeviceChannel.unpair(activity);
+        }
+
+        /** 连接管理：重新连接设备命令通道（只连当前激活的服务端）。 */
+        @JavascriptInterface
+        public void deviceReconnect() {
+            DeviceChannel.onServerChanged(activity, activity.prefs.getString(KEY_SERVER_URL, ""));
+        }
+
+        /**
+         * 局域网扫描：列本机可扫描的网卡（网段下拉用）。
+         * 只在本地读网卡列表，不联网，可以同步返回。
+         * 返回 {"interfaces":[{name, ip, cidr, default}]}。
+         */
+        @JavascriptInterface
+        public String listLanInterfaces() {
+            return LanScan.listInterfacesJson();
+        }
+
+        /**
+         * 局域网扫描（异步）。
+         * 扫一次最多 15 秒，不能在 JavaBridge 线程上等——那会连累所有 JS 桥调用
+         * （与 testPortReachable 同一条理由）。扫完调
+         * `window.__clawbenchLanScanResult(reqId, payload)`，payload 是
+         * {"ok":true,"result":{...}} 或 {"ok":false,"error":"..."}。
+         */
+        @JavascriptInterface
+        public void scanLanDevicesAsync(String cidr, String reqId) {
+            final String id = reqId == null ? "" : reqId;
+            if (!LanScan.tryBeginScan()) {
+                postLanScanResult(id, LanScan.busyScanJson(activity.userLangString(R.string.lan_scan_busy)));
+                return;
+            }
+            final String target = cidr == null ? "" : cidr;
+            try {
+                new Thread(() -> {
+                    try {
+                        postLanScanResult(id, LanScan.scanJson(target));
+                    } finally {
+                        LanScan.finishScan();
+                    }
+                }, "lan-scan").start();
+            } catch (RuntimeException | Error e) {
+                LanScan.finishScan();
+                postLanScanResult(id, "{\"ok\":false,\"error\":\"scan failed\"}");
+            }
+        }
+
+        private void postLanScanResult(String id, String payload) {
+            activity.runOnUiThread(() -> {
+                try {
+                    android.webkit.WebView wv = activity.webView;
+                    if (wv != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                        wv.evaluateJavascript(
+                                "window.__clawbenchLanScanResult && window.__clawbenchLanScanResult("
+                                        + org.json.JSONObject.quote(id) + "," + payload + ")", null);
+                    }
+                } catch (Exception e) {
+                    AppLog.d(TAG, "scanLanDevicesAsync: callback failed", e);
+                }
+            });
         }
 
         /**
@@ -5000,6 +5326,24 @@ public class MainActivity extends AppCompatActivity {
             new Thread(() -> {
                 try {
                     byte[] data = android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT);
+                    String mimeType = mimeTypeFor(fileName);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        // Scoped storage: opening a path under public Downloads with
+                        // the File API fails with EACCES regardless of permissions,
+                        // so contribute the file through a MediaStore row instead.
+                        ContentResolver cr = activity.getContentResolver();
+                        Uri sink = createDownloadFile(cr, fileName, mimeType);
+                        try (OutputStream os = cr.openOutputStream(sink, "w")) {
+                            if (os == null) throw new IOException("no output stream for " + sink);
+                            os.write(data);
+                        } catch (Exception e) {
+                            deleteDownloadFile(cr, sink);
+                            throw e;
+                        }
+                        publishDownloadFile(cr, sink);
+                        return;
+                    }
+
                     java.io.File outDir = new java.io.File(
                             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ClawBench");
                     if (!outDir.exists()) outDir.mkdirs();
@@ -5012,13 +5356,6 @@ public class MainActivity extends AppCompatActivity {
                     // notification and the file appears in the Downloads app.
                     try {
                         DownloadManager dm = (DownloadManager) activity.getSystemService(Context.DOWNLOAD_SERVICE);
-                        // Infer MIME type from file extension (simple extraction, not URL parsing)
-                        int dot = fileName.lastIndexOf('.');
-                        String ext = (dot >= 0 && dot < fileName.length() - 1)
-                                ? fileName.substring(dot + 1).toLowerCase() : "";
-                        String mimeType = android.webkit.MimeTypeMap.getSingleton()
-                                .getMimeTypeFromExtension(ext);
-                        if (mimeType == null) mimeType = "application/octet-stream";
                         dm.addCompletedDownload(fileName, activity.getString(R.string.download_description),
                                 true, mimeType, outFile.getAbsolutePath(), data.length,
                                 true /* show notification */);
@@ -5038,6 +5375,48 @@ public class MainActivity extends AppCompatActivity {
                             Toast.makeText(activity, R.string.download_failed, Toast.LENGTH_SHORT).show());
                 }
             }).start();
+        }
+
+        /**
+         * Put a PNG on the system clipboard (base64, no data-URI prefix).
+         *
+         * Called by「复制为截图」(web/src/utils/imageClipboard.ts) so a message
+         * screenshot can be pasted into any app. Android's clipboard has no
+         * "write bitmap" API: the portable form is a content:// URI backed by
+         * our FileProvider, and the system grants the pasting app temporary
+         * read access through that URI. The file lives in the shared cache dir
+         * and is overwritten on every copy (cleaned up in onDestroy).
+         *
+         * @return true when the clipboard was written; the JS side then falls
+         *         back to saving the file instead of claiming success.
+         */
+        @JavascriptInterface
+        public boolean writeClipboardImage(String base64Png) {
+            if (base64Png == null || base64Png.isEmpty()) return false;
+            try {
+                byte[] data = Base64.decode(base64Png, Base64.DEFAULT);
+                if (data.length == 0) return false;
+                // Not the shared cache dir: onDestroy wipes that, which would
+                // break a paste that happens after the activity was recreated.
+                File dir = new File(activity.getFilesDir(), "clipboard");
+                if (!dir.exists()) dir.mkdirs();
+                File file = new File(dir, "clipboard-image.png");
+                try (FileOutputStream fos = new FileOutputStream(file)) {
+                    fos.write(data);
+                }
+                Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                        activity, activity.getPackageName() + ".fileprovider", file);
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) return false;
+                ClipData clip = new ClipData(
+                        new android.content.ClipDescription("ClawBench image", new String[]{"image/png"}),
+                        new ClipData.Item(uri));
+                cm.setPrimaryClip(clip);
+                return true;
+            } catch (Exception e) {
+                AppLog.w(TAG, "writeClipboardImage failed", e);
+                return false;
+            }
         }
 
         /**
@@ -5571,7 +5950,7 @@ public class MainActivity extends AppCompatActivity {
         /**
          * Sync the last seen event ID cursor from the WebView WS to
          * SharedPreferences. Called by the frontend when it receives a
-         * terminal-state event (completed/cancelled/failed/permission_pending)
+         * terminal-state event (completed/cancelled/failed/card_pending)
          * while the app is in the foreground. This prevents the native WS
          * fetchPendingEvents() from re-delivering already-seen events when
          * the app switches to background.
@@ -5713,7 +6092,15 @@ public class MainActivity extends AppCompatActivity {
                     .putString(KEY_THEME_ACCENT, accent != null ? accent : "")
                     .apply();
             // Apply theme to native views (splash overlay, status/nav bar)
-            activity.runOnUiThread(() -> activity.applyThemeColors());
+            activity.runOnUiThread(() -> {
+                activity.applyThemeColors();
+                // 主题变化走广播通知浏览器页面（页面开着时也能立刻换色）——
+                // 偏好是异步落盘的，刚写进去的值不保证马上读得到。
+                Intent themeIntent = new Intent(BrowserActivity.ACTION_THEME_CHANGED);
+                themeIntent.setPackage(activity.getPackageName());
+                themeIntent.putExtra(BrowserActivity.EXTRA_THEME, id);
+                activity.sendBroadcast(themeIntent);
+            });
         }
 
         /**
@@ -5916,6 +6303,9 @@ public class MainActivity extends AppCompatActivity {
                 // The tunnel may still be holding the deleted server's password
                 // in memory; clear it so a running service cannot keep using it.
                 BackgroundService.setPassword(this, "");
+                // The device channel belongs to the server it was paired with: a
+                // deleted active server must not keep answering commands.
+                DeviceChannel.onServerChanged(this, "");
             }
             editor.apply();
         } catch (Exception e) {

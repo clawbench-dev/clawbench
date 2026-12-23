@@ -249,7 +249,7 @@ func EnsureConsumer(sessionID string) bool {
 		return false
 	}
 
-	info := GetSessionFullInfo(sessionID)
+	info := store.GetSessionFullInfo(sessionID)
 	if info == nil {
 		// Session row is gone or archived — nothing to run against. The
 		// archived case is already filtered in SQL, so this is a race with

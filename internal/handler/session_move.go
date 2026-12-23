@@ -9,7 +9,6 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/service"
-	"clawbench/internal/store"
 )
 
 // Errors of a re-bind request (issue #685), mapped to distinct statuses so the
@@ -93,11 +92,11 @@ func moveSessionToProject(sessionID, projectPath string) error {
 // would leave every following request for that conversation failing with
 // AccessDenied, i.e. a conversation that can never be opened again.
 func resolveMoveTarget(projectPath string) (string, int64, error) {
-	canon := store.NormalizeProjectPath(projectPath)
+	canon := service.NormalizeProjectPath(projectPath)
 	if canon == "" {
 		return "", 0, errMoveTargetInvalid
 	}
-	targetID, registered, err := store.ProjectIDByPath(canon)
+	targetID, registered, err := service.ProjectIDByPath(canon)
 	if err != nil {
 		return "", 0, err
 	}

@@ -3,11 +3,12 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * The terminal toolbar only exists on touch devices and its tool group lives in
- * a horizontally scrolling strip, so a mount test would need the whole terminal
- * stack. These guards pin the wiring instead: the strip is what gets measured
- * (a strip that fits shows everything, one that scrolls fades its edges), and
- * every icon in the tool group carries a tooltip.
+ * The terminal toolbar's tool group lives in a horizontally scrolling strip, so
+ * a mount test would need the whole terminal stack. These guards pin the wiring
+ * instead: the strip is what gets measured (a strip that fits shows everything,
+ * one that scrolls fades its edges), and every icon in the tool group carries a
+ * tooltip. The toolbar itself is on BOTH layouts now — only the virtual-key
+ * strip (keys, symbol bar, mode toggle, key config) is touch-only.
  */
 describe('terminal toolbar names', () => {
   const vue = readFileSync(resolve(__dirname, '../TerminalPanelContent.vue'), 'utf8')

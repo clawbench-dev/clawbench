@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // Group unread is one item per TURN, not one per member speech.
@@ -50,7 +51,7 @@ func awaitingOf(t *testing.T, groupID string) bool {
 // Three members speaking during one turn must produce ONE unread item, not
 // three — and none at all until the turn hands the floor back.
 func TestGroupUnread_MemberSpeechesDoNotCountIndividually(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gunread-members"
 	groupID, hostID, byName := createHostGroup(t, project, "A", "B")
 
@@ -87,7 +88,7 @@ func TestGroupUnread_MemberSpeechesDoNotCountIndividually(t *testing.T) {
 // A turn that ends in a cancel or an error does NOT hand the floor back: the
 // user must read the failure first, so no unread item is raised for it.
 func TestGroupUnread_CancelledTurnDoesNotRaiseUnread(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gunread-cancel"
 	groupID, hostID, _ := createHostGroup(t, project, "A")
 
@@ -110,7 +111,7 @@ func TestGroupUnread_CancelledTurnDoesNotRaiseUnread(t *testing.T) {
 // must raise the unread item — the only difference from a normal turn is which
 // system line announces it.
 func TestGroupUnread_CruiseSatisfiedRaisesUnread(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gunread-cruise"
 	groupID, hostID, byName := createHostGroup(t, project, "A")
 	enableCruise(t, groupID)
@@ -138,7 +139,7 @@ func TestGroupUnread_CruiseSatisfiedRaisesUnread(t *testing.T) {
 // The overview path shares the subquery and must agree with the list, including
 // the group branch.
 func TestGroupUnread_OverviewAgreesWithList(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gunread-overview"
 	groupID, hostID, _ := createHostGroup(t, project, "A")
 
@@ -176,7 +177,7 @@ func TestGroupUnread_OverviewAgreesWithList(t *testing.T) {
 // member messages, the group would keep notifying for a turn the user already
 // read.
 func TestGroupUnread_PendingEventSuppressedAfterRead(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gunread-pending"
 	groupID, hostID, _ := createHostGroup(t, project, "A")
 
@@ -218,7 +219,7 @@ func TestGroupUnread_PendingEventSuppressedAfterRead(t *testing.T) {
 // guard. Verified by mutation: deleting that clause leaves every other test
 // green, so without this one the guard could be dropped silently.
 func TestGroupUnread_MidDrainDoesNotRaiseBadge(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gunread-drain"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -297,7 +298,7 @@ func TestGroupUnread_MidDrainDoesNotRaiseBadge(t *testing.T) {
 //
 // Verified by mutation: dropping `o.memberSpeeches > 0` makes this fail.
 func TestGroupUnread_SilentTurnDoesNotRaiseBadge(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/gunread-silent"
 	groupID, byName := createFreeGroup(t, project, "A", "B")
 

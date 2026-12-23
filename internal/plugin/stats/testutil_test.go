@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/require"
@@ -29,7 +29,7 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	t.Helper()
 	env, teardown := handlertest.Setup(t)
 	// 完整生产 schema 之外，用量统计的查询还 LEFT JOIN agents。
-	for _, ddl := range []string{handlertest.FullSchema, service.AgentDDL} {
+	for _, ddl := range []string{handlertest.FullSchema, dbschema.AgentDDL} {
 		_, err := store.WriteExec(ddl)
 		require.NoError(t, err)
 	}

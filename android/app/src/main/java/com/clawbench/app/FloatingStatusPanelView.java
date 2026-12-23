@@ -36,9 +36,9 @@ import java.util.function.BiConsumer;
  * unreadCount > 0. Tapping a row invokes the onSessionClick callback.
  *
  * Status dots follow a fixed priority (yellow > green > blue):
- *   - PENDING  (yellow): pendingApproval, regardless of running/unread
- *   - RUNNING  (green):  running && !pendingApproval — the ring-arc spins
- *   - UNREAD   (blue):   !running && !pendingApproval && unreadCount > 0
+ *   - PENDING  (yellow): pendingCard, regardless of running/unread
+ *   - RUNNING  (green):  running && !pendingCard — the ring-arc spins
+ *   - UNREAD   (blue):   !running && !pendingCard && unreadCount > 0
  *   - NONE:     no dot
  * The decision is the static pure function statusDotKind(SessionItem) so it
  * is unit-testable without an Android framework.
@@ -141,15 +141,15 @@ public class FloatingStatusPanelView extends FrameLayout {
         public final String id;
         public final String title;
         public final boolean running;
-        public final boolean pendingApproval;
+        public final boolean pendingCard;
         public final int unreadCount;
 
         public SessionItem(String id, String title, boolean running,
-                           boolean pendingApproval, int unreadCount) {
+                           boolean pendingCard, int unreadCount) {
             this.id = id;
             this.title = title;
             this.running = running;
-            this.pendingApproval = pendingApproval;
+            this.pendingCard = pendingCard;
             this.unreadCount = unreadCount;
         }
     }
@@ -199,7 +199,7 @@ public class FloatingStatusPanelView extends FrameLayout {
                             s.optString("id", ""),
                             s.optString("title", ""),
                             s.optBoolean("running", false),
-                            s.optBoolean("pendingApproval", false),
+                            s.optBoolean("pendingCard", false),
                             s.optInt("unreadCount", 0)));
                 }
             }
@@ -217,7 +217,7 @@ public class FloatingStatusPanelView extends FrameLayout {
      * no dot.
      */
     public static StatusDotKind statusDotKind(SessionItem s) {
-        if (s.pendingApproval) {
+        if (s.pendingCard) {
             return StatusDotKind.PENDING;
         }
         if (s.running) {
@@ -350,7 +350,7 @@ public class FloatingStatusPanelView extends FrameLayout {
         int unreadCount = 0;
         for (ProjectGroup g : groups) {
             for (SessionItem s : g.sessions) {
-                if (s.pendingApproval) {
+                if (s.pendingCard) {
                     pendingCount++;
                 } else if (s.running) {
                     runningCount++;

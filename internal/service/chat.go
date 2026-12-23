@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"clawbench/internal/chatcontent"
 	"clawbench/internal/dbschema"
 
 	"clawbench/internal/store"
@@ -260,15 +260,9 @@ func GetConversationIndex(sessionID string) ([]model.ChatMessage, error) {
 }
 
 // truncateIndexText caps text at maxRunes, appending an ellipsis when anything
-// was cut. Operates on runes so multi-byte characters are never split.
+// was cut (see chatcontent.TruncateRunes).
 func truncateIndexText(text string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	if utf8.RuneCountInString(text) <= maxRunes {
-		return text
-	}
-	return string([]rune(text)[:maxRunes]) + "…"
+	return chatcontent.TruncateRunes(text, maxRunes)
 }
 
 // GetMessageContent returns the plain text content of a message by its ID,
@@ -332,40 +326,6 @@ func GetMessagesBySessionID(sessionID string) ([]model.ChatMessage, error) {
 	}
 	defer rows.Close()
 	return scanMessages(rows, sessionID)
-}
-
-// GetMessagesBySessionIDRaw fetches all finalized messages for a session by
-// session_id alone. It is the streaming-free variant used by callers that must
-// not see an in-flight row (fork context injection, summary-free history).
-func GetMessagesBySessionIDRaw(sessionID string) ([]model.ChatMessage, error) {
-	return getMessagesBySessionIDRaw(sessionID, false)
-}
-
-// GetMessagesBySessionIDRawIncludingStreaming is GetMessagesBySessionIDRaw plus
-// the session's in-flight replies (streaming=1).
-//
-// Only the "/btw" side question wants this: it is asked WHILE the agent is
-// replying, and the user's question is usually about the reply being written
-// ("what does that mean?"). Every other caller must keep the finalized-only
-// view — a fork/rewind point is a completed position in the conversation, and a
-// half-written reply injected as history would be indistinguishable from a
-// finished answer.
-func GetMessagesBySessionIDRawIncludingStreaming(sessionID string) ([]model.ChatMessage, error) {
-	return getMessagesBySessionIDRaw(sessionID, true)
-}
-
-func getMessagesBySessionIDRaw(sessionID string, includeStreaming bool) ([]model.ChatMessage, error) {
-	const base = "SELECT " + chatMessageColumns + " FROM chat_history WHERE session_id = ?"
-	query := base + " AND streaming = 0 ORDER BY id ASC"
-	if includeStreaming {
-		query = base + " ORDER BY id ASC"
-	}
-	rows, err := store.ReadDB().Query(query, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanChatMessageRows(rows, sessionID)
 }
 
 // GetFinalizedMessageIDs returns the ids of a session's finalized messages, in
@@ -452,32 +412,6 @@ func scanRawMessages(rows *sql.Rows, queryErr error, sessionID string) ([]model.
 	return messages, rows.Err()
 }
 
-// GetMessagesBySessionIDRawAfter is GetMessagesBySessionIDRaw restricted to
-// messages with id > afterID.
-//
-// It exists for the group-chat INJECTION path, which only ever consumes the
-// rows after the speaker's seen_cursor: loading the whole timeline and then
-// discarding everything <= cursor made the cost of a member turn proportional
-// to the group's ENTIRE history (each row carries a full content JSON), and a
-// single turn runs this query up to four times per speaker. The predicate is
-// index-friendly (idx_history_session_id leads with session_id, and rowid order
-// matches id order for an INTEGER PRIMARY KEY), so the difference grows with
-// the conversation instead of staying flat.
-//
-// Callers that genuinely need the whole history (fork context, share payload)
-// must keep using GetMessagesBySessionIDRaw.
-func GetMessagesBySessionIDRawAfter(sessionID string, afterID int64) ([]model.ChatMessage, error) {
-	rows, err := store.ReadDB().Query(
-		"SELECT "+chatMessageColumns+" FROM chat_history WHERE session_id = ? AND streaming = 0 AND id > ? ORDER BY id ASC",
-		sessionID, afterID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanChatMessageRows(rows, sessionID)
-}
-
 // GetAssistantRawContents returns the raw (unmodified) content JSON of the
 // most recent finalized assistant messages in a session, newest first
 // (ORDER BY id DESC LIMIT previewAssistantContentLimit). Callers that need the
@@ -531,198 +465,26 @@ func GetAssistantRawContentsWithIDs(sessionID string) ([]AssistantRawContent, er
 	return contents, nil
 }
 
-// unmarshalFilesJSON deserializes a files JSON column value, supporting both
-// old format ["path1","path2"] and new format [{"path":"...","isDir":true/false}].
+// unmarshalFilesJSON deserializes a files JSON column value ([{"path":"...","isDir":true/false}]).
 func unmarshalFilesJSON(raw string) []model.FileEntry {
 	var entries []model.FileEntry
 	if err := json.Unmarshal([]byte(raw), &entries); err == nil {
 		return entries
 	}
-	// Fallback: old []string format
-	var paths []string
-	if err := json.Unmarshal([]byte(raw), &paths); err == nil {
-		return model.FileEntriesFromPaths(paths)
-	}
 	return nil
 }
-
-// ExtractPlainText extracts plain text from message content, handling every
-// storage format the system has produced. Content is stored in several shapes
-// depending on the source (normal chat vs ACP session sync/replay) and on
-// historical bugs that embedded raw JSON into text fields, so this function
-// must not assume a single format.
-//
-// Recognized shapes:
-//   - Plain text (e.g. "hello world") → returned unchanged.
-//   - Block-format JSON ({"blocks":[{"type":"text","text":"..."}]}) → text of
-//     all text blocks joined with "\n\n". The frontend extractPlainText joins
-//     with a space for single-line previews — both valid for their contexts.
-//   - Nested dirty data: a text block whose text field is itself a JSON string
-//     (e.g. an ACP notification JSON or a content array serialized into text).
-//     Recursively unwraps until real text is found.
-//   - Bare content-array JSON ([{"type":"text","text":"..."}]).
-//   - ACP notification wrapper ({"content":{"text":"hi","type":"text"},...,
-//     "sessionUpdate":"user_message_chunk"}).
-//
-// Returns the original content unchanged for plain text or unrecognized JSON;
-// returns "" for recognized wrappers (blocks/array/ACP notification) that
-// carry no extractable text, so callers can distinguish "no content" from
-// "not a wrapper" — matching the frontend extractPlainText semantics.
-func ExtractPlainText(content string) string {
-	if content == "" {
-		return content
-	}
-	trimmed := strings.TrimSpace(content)
-	if trimmed == "" {
-		return content
-	}
-	// Fast path: not JSON at all → plain text.
-	if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
-		return content
-	}
-
-	var raw any
-	if json.Unmarshal([]byte(trimmed), &raw) != nil {
-		return content
-	}
-	text := extractTextFromValue(raw, 0)
-	if strings.TrimSpace(text) != "" {
-		return text
-	}
-	if isKnownContentWrapper(raw) {
-		return ""
-	}
-	return content
-}
-
-// isKnownContentWrapper reports whether the decoded JSON is a content wrapper
-// owned by this system: a blocks array, a bare content array, an ACP
-// notification, or a standalone content block.
-func isKnownContentWrapper(v any) bool {
-	switch val := v.(type) {
-	case []any:
-		return true
-	case map[string]any:
-		_, hasBlocks := val["blocks"]
-		_, hasSessionUpdate := val["sessionUpdate"]
-		_, hasText := val["text"]
-		return hasBlocks || hasSessionUpdate || hasText
-	default:
-		return false
-	}
-}
-
-// maxUnwrapDepth caps recursive unwrapping of nested JSON serializations.
-// Real dirty data is ≤2–3 levels deep; the cap degrades pathologically nested
-// JSON gracefully instead of recursing unboundedly.
-const maxUnwrapDepth = 8
 
 // jsonNull is the string form of the JSON null literal. Columns holding a JSON
 // blob written by json.Marshal of a nil slice render as "null"; callers compare
 // against this constant to treat that as an absent/empty value.
 const jsonNull = "null"
 
-// extractTextFromValue recursively walks decoded JSON and pulls out the first
-// meaningful text it can find, unwrapping known wrapper shapes:
-//
-//   - a JSON object with a "blocks" array (block-format content);
-//   - a JSON object with "content" + "sessionUpdate" (an ACP notification that
-//     was accidentally stored as text — historical dirty data);
-//   - a JSON object with a "text" key (content-block text, possibly itself a
-//     nested JSON string);
-//   - a JSON array whose elements are text blocks / strings.
-//
-// This mirrors the block semantics of the rest of the system: only "text"
-// content is meaningful for user-facing plain text; thinking/tool_use blocks
-// are skipped.
-//
-//nolint:gocognit // recursive JSON unwrap enumerates wrapper shapes by design
-func extractTextFromValue(v any, depth int) string {
-	if depth > maxUnwrapDepth {
-		return ""
-	}
-	switch val := v.(type) {
-	case string:
-		// A string may itself be an embedded JSON serialization (historical
-		// dirty data). Unwrap it (propagating depth so the cap actually caps);
-		// otherwise return as-is.
-		trimmed := strings.TrimSpace(val)
-		if trimmed != "" && (strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")) {
-			var inner any
-			if json.Unmarshal([]byte(trimmed), &inner) == nil {
-				if nested := extractTextFromValue(inner, depth+1); strings.TrimSpace(nested) != "" {
-					return nested
-				}
-			}
-		}
-		return val
-	case map[string]any:
-		// 1. {"blocks":[...]} — standard block content.
-		if blocks, ok := val["blocks"]; ok {
-			if arr, isArr := blocks.([]any); isArr {
-				return joinExtractedTexts(extractTextsFromArray(arr, depth))
-			}
-		}
-		// 2. ACP notification wrapper: {"content":{"text":"hi","type":"text"},...}.
-		//    Historical bug stored the whole ACP notification JSON as text.
-		if _, isAcp := val["sessionUpdate"]; isAcp {
-			if contentVal, ok := val[contentKeyContent]; ok {
-				if s := extractTextFromValue(contentVal, depth+1); s != "" {
-					return s
-				}
-			}
-		}
-		// 3. {"text":"..."} — a content block serialized by itself, or a text
-		//    field inside a wrapper that wasn't matched above.
-		if textVal, ok := val["text"]; ok {
-			if s := extractTextFromValue(textVal, depth+1); s != "" {
-				return s
-			}
-		}
-		// 4. {"type":"text","text":"..."} maps already handled by #3; other
-		//    object shapes (e.g. metadata) yield nothing.
-		return ""
-	case []any:
-		return joinExtractedTexts(extractTextsFromArray(val, depth))
-	default:
-		return ""
-	}
-}
-
-// extractTextsFromArray extracts text from each element of a JSON array,
-// honoring the same "text only" semantics as block rendering. Each element may
-// be a content block ({"type":"text","text":"..."}), a plain string, or a
-// nested wrapper.
-func extractTextsFromArray(arr []any, depth int) []string {
-	var texts []string
-	for _, el := range arr {
-		switch elem := el.(type) {
-		case map[string]any:
-			typ, _ := elem["type"].(string)
-			if typ != "" && typ != "text" {
-				// thinking/tool_use/warning blocks don't carry user text.
-				continue
-			}
-			if s := extractTextFromValue(elem, depth+1); s != "" {
-				texts = append(texts, s)
-			}
-		case string:
-			if s := extractTextFromValue(elem, depth+1); s != "" {
-				texts = append(texts, s)
-			}
-		default:
-			if s := extractTextFromValue(el, depth+1); s != "" {
-				texts = append(texts, s)
-			}
-		}
-	}
-	return texts
-}
-
-// joinExtractedTexts joins multiple extracted texts with the same separator the
-// rest of the system uses for multi-block content.
-func joinExtractedTexts(texts []string) string {
-	return strings.Join(texts, "\n\n")
+// ExtractPlainText extracts plain text from message content in any storage
+// shape (plain text, block JSON, bare array, ACP wrapper, nested dirty JSON).
+// The implementation lives in internal/chatcontent so the start-up data
+// migration and the runtime derive text the same way.
+func ExtractPlainText(content string) string {
+	return chatcontent.ExtractPlainText(content)
 }
 
 // AddChatMessage adds a message to the chat history for a given project path,
@@ -1796,30 +1558,6 @@ func UpdateLastRead(sessionID string) {
 	EmitSessionEventWSOnly(sessionID, "read", false)
 }
 
-// GetSessionBackend returns the backend of a session, or empty string if not found or archived.
-func GetSessionBackend(sessionID string) string {
-	var backend string
-	err := store.ReadDB().QueryRow("SELECT backend FROM chat_sessions WHERE id = ? AND archived = 0", sessionID).Scan(&backend)
-	if err != nil {
-		return ""
-	}
-	return backend
-}
-
-// GetSessionProjectPath returns the project path of a session, or empty string if not found.
-func GetSessionProjectPath(sessionID string) string {
-	var projectPath string
-	err := store.ReadDB().QueryRow(
-		`SELECT COALESCE(p.path, '') FROM chat_sessions s
-		   LEFT JOIN projects p ON p.id = s.project_id
-		  WHERE s.id = ? AND s.archived = 0`, sessionID,
-	).Scan(&projectPath)
-	if err != nil {
-		return ""
-	}
-	return projectPath
-}
-
 // SessionLookupOutcome classifies a project-path lookup so callers can tell a
 // missing session from a failing database.
 type SessionLookupOutcome int
@@ -1857,23 +1595,6 @@ func LookupSessionProjectPathActive(sessionID string) (string, SessionLookupOutc
 	default:
 		return "", SessionLookupError
 	}
-}
-
-// GetSessionProjectPathIncludeArchived returns the project path of a session
-// regardless of archived status, or empty string if not found. Used by
-// read-only lookups that must work for archived sessions too (e.g. session
-// search's lazy first-message preview).
-func GetSessionProjectPathIncludeArchived(sessionID string) string {
-	var projectPath string
-	err := store.ReadDB().QueryRow(
-		`SELECT COALESCE(p.path, '') FROM chat_sessions s
-		   LEFT JOIN projects p ON p.id = s.project_id
-		  WHERE s.id = ?`, sessionID,
-	).Scan(&projectPath)
-	if err != nil {
-		return ""
-	}
-	return projectPath
 }
 
 // GetLatestSessionID returns the ID and backend of the most recently updated chat session
@@ -2594,78 +2315,6 @@ func GetSessionFirstMessage(sessionID string) (*FirstMessage, error) {
 	return &msg, nil
 }
 
-// GetSessionTitle returns the title of an active (non-archived) session.
-func GetSessionTitle(sessionID string) (string, error) {
-	var title string
-	err := store.ReadDB().QueryRow("SELECT title FROM chat_sessions WHERE id = ? AND archived = 0", sessionID).Scan(&title)
-	if err != nil {
-		return "", err
-	}
-	return title, nil
-}
-
-// GetSessionTitleRenamed reports whether the session title was set manually by
-// the user (title_source='custom'), which suppresses first-message
-// auto-titling. Derived from title_source, the source of truth.
-func GetSessionTitleRenamed(sessionID string) (bool, error) {
-	var source string
-	err := store.ReadDB().QueryRow("SELECT COALESCE(title_source, '') FROM chat_sessions WHERE id = ?", sessionID).Scan(&source)
-	if err != nil {
-		return false, err
-	}
-	return source == TitleSourceCustom, nil
-}
-
-// GetSessionTitlesBatch fetches titles for multiple sessions in a single query.
-func GetSessionTitlesBatch(sessionIDs []string) (map[string]string, error) {
-	if len(sessionIDs) == 0 {
-		return map[string]string{}, nil
-	}
-
-	placeholders := ""
-	args := make([]any, len(sessionIDs))
-	for i, id := range sessionIDs {
-		if i > 0 {
-			placeholders += ","
-		}
-		placeholders += "?"
-		args[i] = id
-	}
-
-	rows, err := store.ReadDB().Query("SELECT id, title FROM chat_sessions WHERE id IN ("+placeholders+") AND archived = 0", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	titles := make(map[string]string, len(sessionIDs))
-	for rows.Next() {
-		var id, title string
-		if err := rows.Scan(&id, &title); err != nil {
-			continue
-		}
-		if title != "" {
-			titles[id] = title
-		}
-	}
-	return titles, rows.Err()
-}
-
-// SessionInfo contains session metadata for the chat view.
-type SessionInfo struct {
-	Title       string
-	Backend     string
-	AgentID     string
-	Model       string
-	AutoApprove bool
-	ProjectPath string // populated by GetSessionFullInfo only
-	// SessionType is the raw chat_sessions.session_type ('chat' / 'group' /
-	// 'scheduled' / 'group_member'), COALESCEd to '' when NULL. Carried on the
-	// same snapshot as the rest so a caller that must branch on it does not need
-	// a second query — and cannot see a different row between the two reads.
-	SessionType string
-}
-
 // ContextState holds persisted session context info (mode, thinking effort, usage)
 // for restoring display after server restart. Stored as JSON in chat_sessions.context_state.
 type ContextState struct {
@@ -2764,7 +2413,7 @@ func PersistContextStateFromEvent(sessionID string, event ai.StreamEvent) {
 		return
 	}
 	if patches := buildContextStatePatch(event); len(patches) > 0 {
-		PatchContextStateMerge(sessionID, patches)
+		patchContextStateMerge(sessionID, patches, true)
 	}
 }
 
@@ -2873,6 +2522,10 @@ func SaveContextState(sessionID string, state *ContextState) {
 // If the column is empty/NULL, json_set operates on a fresh '{}' object.
 // Best-effort: errors are logged but not returned.
 func PatchContextStateMerge(sessionID string, patches map[string]string) {
+	patchContextStateMerge(sessionID, patches, false)
+}
+
+func patchContextStateMerge(sessionID string, patches map[string]string, fromStream bool) {
 	if sessionID == "" || len(patches) == 0 {
 		return
 	}
@@ -2899,6 +2552,20 @@ func PatchContextStateMerge(sessionID string, patches map[string]string) {
 	query := "UPDATE chat_sessions SET context_state = json_set(CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END"
 	args := []any{}
 	for key, val := range patches {
+		if fromStream && key == "thinkingEffort" {
+			// Check for a user pick at the write itself: the session can receive
+			// a new pick while an older agent report is waiting for its flush.
+			// The json_type guard keeps json_patch from replacing a non-object
+			// stored value (dirty/legacy row) — that would drop the other fields
+			// of the stored pick AND lose this update's currentId.
+			query += `, '$.thinkingEffort', CASE
+				WHEN json_type(NULLIF(context_state, ''), '$.thinkingEffort') = 'object'
+					AND json_extract(NULLIF(context_state, ''), '$.thinkingEffort.userPicked') = 1
+				THEN json_patch(json_extract(context_state, '$.thinkingEffort'), json_remove(json(?), '$.currentId'))
+				ELSE json(?) END`
+			args = append(args, val, val)
+			continue
+		}
 		query += fmt.Sprintf(", '$.%s', json(?)", key)
 		args = append(args, val)
 	}
@@ -3472,8 +3139,8 @@ func UserThinkingEffortPick(sessionID string) (effortID, modelID string, ok bool
 
 // GetSessionInfo fetches session metadata (title, backend, agent_id, model)
 // in a single query instead of separate queries.
-func GetSessionInfo(sessionID string) (*SessionInfo, error) {
-	info := &SessionInfo{}
+func GetSessionInfo(sessionID string) (*store.SessionInfo, error) {
+	info := &store.SessionInfo{}
 	err := store.ReadDB().QueryRow(
 		`SELECT title, backend, agent_id, model
 		 FROM chat_sessions WHERE id = ? AND archived = 0`,
@@ -3483,69 +3150,6 @@ func GetSessionInfo(sessionID string) (*SessionInfo, error) {
 		return nil, err
 	}
 	return info, nil
-}
-
-// GetSessionFullInfo fetches all session metadata including project_path in a single query.
-// This replaces the common pattern of calling GetSessionBackend + GetSessionProjectPath +
-// GetSessionInfo (3 separate PK lookups on the same row) with a single query.
-// Returns nil if the session is not found or archived.
-func GetSessionFullInfo(sessionID string) *SessionInfo {
-	return sessionFullInfo(sessionID, false)
-}
-
-// GetSessionFullInfoAny is GetSessionFullInfo WITHOUT the archived filter.
-//
-// A conversation share outlives archiving (archiving keeps every message), and
-// the public payload builder runs without a project cookie, so it has no other
-// way to learn the project root. Ownership checks must NOT use this — they go
-// through requireOwnedSession, which keeps rejecting archived sessions.
-func GetSessionFullInfoAny(sessionID string) *SessionInfo {
-	return sessionFullInfo(sessionID, true)
-}
-
-func sessionFullInfo(sessionID string, includeArchived bool) *SessionInfo {
-	info := &SessionInfo{}
-	query := `SELECT s.backend, COALESCE(p.path, ''), s.title, s.agent_id, s.model, s.auto_approve, COALESCE(s.session_type, '')
-		   FROM chat_sessions s
-		   LEFT JOIN projects p ON p.id = s.project_id
-		  WHERE s.id = ?`
-	if !includeArchived {
-		query += " AND s.archived = 0"
-	}
-	err := store.ReadDB().QueryRow(query, sessionID).
-		Scan(&info.Backend, &info.ProjectPath, &info.Title, &info.AgentID, &info.Model, &info.AutoApprove, &info.SessionType)
-	if err != nil {
-		return nil
-	}
-	return info
-}
-
-// GetSessionProjectPathAny returns a session's project_path whether or not the
-// session is archived, plus whether the session exists at all.
-//
-// This exists for ownership/attribution checks that must still work on an
-// archived session: GetSessionFullInfo filters archived=0, so using it to
-// resolve "which project owns this session" would silently degrade to an empty
-// path for an archived row (which is how a tag could get filed under no project
-// at all and become unreachable).
-func GetSessionProjectPathAny(sessionID string) (string, bool) {
-	var projectPath string
-	err := store.ReadDB().QueryRow(
-		`SELECT COALESCE(p.path, '') FROM chat_sessions s
-		   LEFT JOIN projects p ON p.id = s.project_id
-		  WHERE s.id = ?`, sessionID,
-	).Scan(&projectPath)
-	if err != nil {
-		return "", false
-	}
-	return projectPath, true
-}
-
-// GetSessionAgentID returns the agent_id of an active (non-archived) session.
-func GetSessionAgentID(sessionID string) string {
-	var agentID string
-	store.ReadDB().QueryRow("SELECT agent_id FROM chat_sessions WHERE id = ? AND archived = 0", sessionID).Scan(&agentID)
-	return agentID
 }
 
 // SessionHasAssistant checks if a session already has finalized assistant replies (for Claude --resume).
@@ -3877,7 +3481,7 @@ func GetLiveRunStates(sessionID string) []ws.LiveStreamState {
 	// A group turn registers its runner under the GROUP id (RunGroupTurnDrain
 	// registers there, not per member row), so one check on the session id
 	// covers every concurrent member stream on that timeline.
-	if len(states) > 0 && !IsSessionRunning(sessionID) {
+	if len(states) > 0 && !IsSessionRunning(sessionID) && !IsWorkflowRunSessionRunning(sessionID) {
 		return nil
 	}
 
@@ -3939,6 +3543,44 @@ func queryLiveStreamRows(sessionID string) []ws.LiveStreamState {
 		return nil
 	}
 	return states
+}
+
+// isWorkflowRunSessionRunning reports whether a workflow RUN session still has
+// an active node turn. A workflow turn registers its runner under the hidden
+// NODE session id, not the run timeline id — without this check
+// GetLiveRunStates treated every workflow run as dead and dropped the
+// subscribe-time stream_start recovery (the permission card only appeared
+// after switching away and back).
+func IsWorkflowRunSessionRunning(runSessionID string) bool {
+	if runSessionID == "" || !store.ReadDBReady() {
+		return false
+	}
+	if GetSessionType(runSessionID) != "workflow" {
+		return false
+	}
+	rows, err := store.ReadDB().Query(
+		`SELECT n.session_id FROM workflow_run_nodes n
+		   JOIN workflow_runs r ON r.id = n.run_id
+		  WHERE r.session_id = ? AND n.status = 'running' AND n.session_id != ''`,
+		runSessionID,
+	)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			continue
+		}
+		if IsSessionRunning(sid) {
+			return true
+		}
+	}
+	if rows.Err() != nil {
+		return false
+	}
+	return false
 }
 
 // UpdateMessageContent updates the content of a specific message by its ID.
@@ -4036,19 +3678,6 @@ func ConsumeSessionCompacted(sessionID string) bool {
 		return false
 	}
 	return affected == 1
-}
-
-// GetExternalSessionID returns the external session ID for a ClawBench session.
-func GetExternalSessionID(sessionID string) string {
-	if !store.ReadDBReady() {
-		return ""
-	}
-	var externalID string
-	err := store.ReadDB().QueryRow("SELECT external_session_id FROM chat_sessions WHERE id = ?", sessionID).Scan(&externalID)
-	if err != nil {
-		return ""
-	}
-	return externalID
 }
 
 // HardDeleteSession removes a session and all its associated data regardless

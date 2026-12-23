@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
 import en from '@/i18n/locales/en'
@@ -12,8 +12,13 @@ const { mockCopyText, mockToastShow } = vi.hoisted(() => ({
   mockToastShow: vi.fn(),
 }))
 
+const { mockCopyElementAsImage } = vi.hoisted(() => ({ mockCopyElementAsImage: vi.fn() }))
+
 vi.mock('@/utils/clipboard', () => ({ copyText: mockCopyText }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: mockToastShow }) }))
+// 「复制为图片」是动态引入的（见 DataTable.vue 的 copyImage）——这个 mock 让
+// 测试能断言它收到了整张表的根元素。
+vi.mock('@/utils/blockImageCopy', () => ({ copyElementAsImage: mockCopyElementAsImage }))
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
@@ -197,6 +202,24 @@ describe('DataTable', () => {
     const text = String(mockCopyText.mock.calls.at(-1)?.[0])
     expect(text).toContain('| region | q1 | q2 |')
     expect(text).toContain('| East | 10 | 20 |')
+    wrapper.unmount()
+  })
+
+  it('copies the table as an image from the header menu', async () => {
+    mockCopyElementAsImage.mockClear()
+    mockCopyText.mockClear()
+    const wrapper = mountTable(NUMERIC_HEADERS, NUMERIC_ROWS)
+    await wrapper.find('.dt-copy-btn').trigger('click')
+    const item = wrapper.findAll('.dt-pop-item').find(node => node.text().includes('Copy as image'))
+    expect(item).toBeTruthy()
+    await item!.trigger('click')
+    await flushPromises()
+
+    expect(mockCopyElementAsImage).toHaveBeenCalledTimes(1)
+    const [el, kind] = mockCopyElementAsImage.mock.calls[0]
+    expect((el as HTMLElement).classList.contains('dt')).toBe(true)
+    expect(kind).toBe('table')
+    expect(mockCopyText).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

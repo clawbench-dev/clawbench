@@ -5,15 +5,15 @@ import (
 	"net/http"
 	"strings"
 
-	"clawbench/internal/service"
+	"clawbench/internal/drawio"
 )
 
 // Package-level function variables for testability (same pattern as upgrade.go).
 var (
-	drawioGetStatus    = service.GetDrawioStatus
-	drawioStartInstall = service.StartDrawioInstall
-	drawioIsReady      = service.DrawioReady
-	drawioInstallFrom  = service.InstallDrawioFromReader
+	drawioGetStatus    = drawio.GetDrawioStatus
+	drawioStartInstall = drawio.StartDrawioInstall
+	drawioIsReady      = drawio.DrawioReady
+	drawioInstallFrom  = drawio.InstallDrawioFromReader
 )
 
 // drawioUploadMaxBytes caps the uploaded archive. The real file is ~48MB; the
@@ -76,7 +76,7 @@ func ServeDrawioUpload(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = file.Close() }()
 
 	if err := drawioInstallFrom(file, header.Size); err != nil {
-		if errors.Is(err, service.ErrDrawioInstallBusy) {
+		if errors.Is(err, drawio.ErrDrawioInstallBusy) {
 			writeJSON(w, http.StatusConflict, drawioGetStatus())
 			return
 		}
@@ -100,7 +100,7 @@ func ServeDrawioAsset(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 		return
 	}
-	prefix := service.DrawioBasePath()
+	prefix := drawio.DrawioBasePath()
 	if !strings.HasPrefix(r.URL.Path, prefix) || !drawioIsReady() {
 		http.NotFound(w, r)
 		return
@@ -109,5 +109,5 @@ func ServeDrawioAsset(w http.ResponseWriter, r *http.Request) {
 	// they can be cached hard. drawio ships fixed filenames (app.min.js), so
 	// without this a version bump would keep serving the old editor from cache.
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	http.StripPrefix(prefix, http.FileServer(http.Dir(service.DrawioInstallDir()))).ServeHTTP(w, r)
+	http.StripPrefix(prefix, http.FileServer(http.Dir(drawio.DrawioInstallDir()))).ServeHTTP(w, r)
 }

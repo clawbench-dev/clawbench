@@ -5,6 +5,7 @@
   <BottomSheet
     v-if="state.visible && state.form === 'sheet'"
     :open="state.visible"
+    :scope-target="state.scopeTarget"
     auto
     size="wide"
     panel-class="commit-detail-sheet-panel"

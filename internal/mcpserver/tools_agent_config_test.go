@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newAgentConfigSession 注册智能体工具与「智能体相关全局配置」工具。
+// newAgentConfigSession 注册专家工具与「专家相关全局配置」工具。
 func newAgentConfigSession(t *testing.T, host *agentHost) *mcp.ClientSession {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, WriteTokenFile(dir, host.srv.URL, "tok-agent"))
-	gw := NewGateway(host.srv.URL, dir)
+	gw := NewGateway(host.srv.URL, dir, "", "")
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "clawbench", Version: "test"}, nil)
 	toolsAgent(srv, gw)
@@ -193,7 +193,7 @@ func TestRefreshAgentModels(t *testing.T) {
 		switch {
 		case method == http.MethodGet && path == "/api/agents":
 			return agentListPayload()
-		case method == http.MethodPost && path == "/api/agents/codebuddy/refresh-models":
+		case method == http.MethodPost && path == "/api/harnesses/codebuddy/refresh-models":
 			return map[string]any{"models": []any{
 				map[string]any{"id": "gpt-5"}, map[string]any{"id": "claude-4"},
 			}}

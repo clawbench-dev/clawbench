@@ -126,7 +126,7 @@ backends.Register(&backends.BackendPlugin{
         DefaultCmd: "cmdc",
         AltCmd:     "commandcode",
         Name:       "Command Code",
-        Specialty:  "持续学习编码风格的智能体",
+        Specialty:  "持续学习编码风格的专家",
         AcpCommand: "cmdc acp",      // 三平台通用
         ACPLoadSession: true,        // initialize 广告 loadSession:true
         InstallCmd: "npm i -g command-code",

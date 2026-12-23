@@ -93,7 +93,7 @@ describe('floatingCapsuleLabels', () => {
   it('returns Chinese wording for zh locales', () => {
     const l = floatingCapsuleLabels('zh-CN')
     expect(l.running).toBe('执行中')
-    expect(l.pending).toBe('待审批')
+    expect(l.pending).toBe('等你处理')
     expect(l.unread).toBe('未读')
     expect(l.idle).toBe('空闲')
   })

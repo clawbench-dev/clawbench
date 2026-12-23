@@ -6,6 +6,7 @@
        language chips, translated text and copy. -->
   <BottomSheet
     :open="open"
+    :scope-target="scopeTarget"
     auto
     size="wide"
     :title="t('quoteBar.translate')"
@@ -67,7 +68,7 @@
  * menu cannot host arbitrary content. Target languages, busy state, language
  * chips and failure caption all live here.
  */
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, type PropType } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Languages } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
@@ -81,6 +82,8 @@ import { translationTargets, NATIVE_LANG_LABELS } from '@/utils/textLanguage'
 const props = defineProps({
   open: Boolean,
   text: { type: String, default: '' },
+  /** Panel/column to scope the sheet to; undefined = nearest scope, null = global. */
+  scopeTarget: { type: Object as PropType<HTMLElement | null>, default: undefined },
 })
 const emit = defineEmits(['close'])
 

@@ -113,6 +113,26 @@
         />
         <span class="agent-tools__desc">{{ t('settings.items.toolPolicyMaxSubagentsDesc') }}</span>
       </label>
+      <!-- Concurrency, not a total: a sub-agent past this cap waits for a slot
+           instead of being refused. Unlike the other budgets its empty value is
+           a number (4), because each running sub-agent is its own model stream
+           and an unbounded fan-out meets the provider's rate limit head-on. -->
+      <label class="agent-tools__budget">
+        <span class="agent-tools__name">{{ t('settings.items.toolPolicyMaxParallelSubagents') }}</span>
+        <input
+          type="number"
+          min="0"
+          step="1"
+          inputmode="numeric"
+          :value="props.agent?.toolPolicy?.maxParallelSubagents || ''"
+          :placeholder="String(DEFAULT_PARALLEL_SUBAGENTS)"
+          :disabled="saving"
+          @change="saveBudget('maxParallelSubagents', $event)"
+        />
+        <span class="agent-tools__desc">
+          {{ t('settings.items.toolPolicyMaxParallelSubagentsDesc', { n: DEFAULT_PARALLEL_SUBAGENTS }) }}
+        </span>
+      </label>
     </div>
 
     <!-- Project context files. Stated as the permission ("read AGENTS.md")
@@ -148,6 +168,7 @@ import { AlertCircle, AlertTriangle } from 'lucide-vue-next'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { CAP_EXEC, CAP_FS_READ, CAP_FS_WRITE } from '@/composables/useAgents'
 import type { ToolPolicy } from '@/composables/useAgents'
+import { DEFAULT_PARALLEL_SUBAGENTS, grantedToolCaps } from '@/utils/agentCapabilities'
 import { appLog } from '@/utils/appLog'
 
 /** Only the fields this section reads; the settings page passes its agent record. */
@@ -172,16 +193,7 @@ const saving = ref(false)
  * checkbox must become checked and locked in the same frame, not after a
  * network round-trip during which it would still look unticked.
  */
-const granted = computed<string[]>(() => {
-  const allow = props.agent?.toolPolicy?.allow ?? []
-  const have = new Set(allow)
-  if (have.has(CAP_EXEC)) {
-    have.add(CAP_FS_WRITE)
-    have.add(CAP_FS_READ)
-  }
-  if (have.has(CAP_FS_WRITE)) have.add(CAP_FS_READ)
-  return [CAP_FS_READ, CAP_FS_WRITE, CAP_EXEC].filter((c) => have.has(c))
-})
+const granted = computed<string[]>(() => grantedToolCaps(props.agent?.toolPolicy))
 
 const capabilityRows = computed(() => [
   {
@@ -240,7 +252,10 @@ async function save(nextAllow: string[]) {
  * a partial object would rely on the server's "missing means leave alone"
  * behaviour, which is exactly what drops the other budget.
  */
-async function saveBudget(field: 'maxRounds' | 'maxToolCalls' | 'maxSubagents', event: Event) {
+async function saveBudget(
+  field: 'maxRounds' | 'maxToolCalls' | 'maxSubagents' | 'maxParallelSubagents',
+  event: Event,
+) {
   const input = event.target as HTMLInputElement
   const stored = props.agent?.toolPolicy?.[field] ?? 0
   if (!props.agent || saving.value) {

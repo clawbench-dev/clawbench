@@ -122,18 +122,18 @@ function count(session: Record<string, unknown>, key: string): number {
 
 /** Running and NOT awaiting approval — pending wins, so the groups stay disjoint. */
 export function countRunning(overview: unknown): number {
-  return sessionsOf(overview).filter((s) => flag(s, 'running') && !flag(s, 'pendingApproval')).length
+  return sessionsOf(overview).filter((s) => flag(s, 'running') && !flag(s, 'pendingCard')).length
 }
 
-/** Awaiting approval (permission_pending). */
+/** Awaiting the user (a card is waiting: the `card_pending` session status). */
 export function countPending(overview: unknown): number {
-  return sessionsOf(overview).filter((s) => flag(s, 'pendingApproval')).length
+  return sessionsOf(overview).filter((s) => flag(s, 'pendingCard')).length
 }
 
 /** Finished sessions with unread messages: neither running nor pending. */
 export function countUnread(overview: unknown): number {
   return sessionsOf(overview).filter(
-    (s) => !flag(s, 'running') && !flag(s, 'pendingApproval') && count(s, 'unreadCount') > 0,
+    (s) => !flag(s, 'running') && !flag(s, 'pendingCard') && count(s, 'unreadCount') > 0,
   ).length
 }
 

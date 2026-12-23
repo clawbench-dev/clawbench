@@ -75,9 +75,13 @@ describe('screenshot picker document', () => {
     expect(html).toContain('id="width"')
     expect(html).toMatch(/addEventListener\(\s*'wheel'/)
     expect(html).toContain('id="brushCursor"')
-    // The circle under the pointer shows the size before the stroke is made.
+    // The circle under the pointer shows the size before the stroke is made,
+    // with a small cross at its centre so the exact point is visible.
     expect(html).toContain('updateBrushCursor')
     expect(html).toContain('showWidthHud')
+    expect(html).toMatch(/#brushCursor::before,\s*#brushCursor::after \{[^}]*background: #fff/)
+    expect(html).toMatch(/#brushCursor::before \{[^}]*height: 1px/)
+    expect(html).toMatch(/#brushCursor::after \{[^}]*width: 1px/)
   })
 
   it('paints the mosaic as a brush stroke, not a rectangle', () => {
@@ -112,14 +116,390 @@ describe('screenshot picker document', () => {
     expect(html).toMatch(/#bar button \{[^}]*height: 24px/)
     expect(html).toMatch(/#bar svg \{[^}]*width: 14px/)
     expect(html).toMatch(/\.swatch \{[^}]*width: 14px/)
+    // Square, tight corners: a pill bar reads as a toy next to the
+    // straight-edged selection it belongs to.
+    expect(html).toMatch(/#bar \{[^}]*border-radius: 3px/)
+    expect(html).toMatch(/#bar button \{[^}]*border-radius: 2px/)
   })
 
-  it('lets a placed text annotation be dragged', () => {
-    expect(html).toContain('function textAt(')
-    expect(html).toContain('function moveText(')
-    expect(html).toContain("mode = 'textMoving'")
+  it('lets every placed annotation be dragged, not only text', () => {
+    expect(html).toContain('function annotationAt(')
+    expect(html).toContain('function moveAnnotation(')
+    expect(html).toContain("mode = 'movingAnnotation'")
+    expect(html).toContain('function hitAnnotation(')
+    expect(html).toContain('function boundsOf(')
     // The hit box must use the same font as the painted text.
     expect(html).toContain('function textFont(')
+  })
+
+  it('wraps a committed text annotation by character, like the editor', () => {
+    // A Chinese sentence has no spaces, so it arrives as one token; the first
+    // version only broke tokens that followed another token and painted the
+    // whole paragraph as a single row running off the picture.
+    expect(html).toContain('const breakByChar = (segment)')
+    expect(html).toContain('lines.push(breakByChar(')
+  })
+
+  it('stops the arrow shaft short of the tip so the point stays sharp', () => {
+    expect(html).toContain('const shaft = head * 0.6')
+    expect(html).toMatch(/ctx\.lineTo\(a\.x2 - Math\.cos\(angle\) \* shaft/)
+  })
+
+  it('picks the colour under the pointer with a magnified preview', () => {
+    expect(html).toContain('id="pik"')
+    expect(html).toContain('id="pikCanvas"')
+    expect(html).toContain('function updatePicker(')
+    expect(html).toContain('function formatColor(')
+    expect(html).toContain('function copyPickedColor(')
+    // The sampled pixel comes from the frozen picture, not the dimmed canvas.
+    expect(html).toContain('preparePicker()')
+    expect(html).toContain('imageSmoothingEnabled = false')
+    // Shift switches the format, C copies the value.
+    expect(html).toContain("e.key === 'Shift' && picked")
+    expect(html).toContain("e.key === 'c' || e.key === 'C'")
+    // The eyedropper belongs to the pointer tool and to the region only.
+    expect(html).toContain("tool !== 'select' || !inside(p)")
+    expect(html).toContain("if (next !== 'select') hidePicker()")
+  })
+
+  it('changes a hovered annotation with the wheel, the brush when off one', () => {
+    expect(html).toContain('function adjustAnnotationWeight(')
+    expect(html).toContain('adjustAnnotationWeight(targetEl,')
+    // The brush path is still there for the empty area.
+    expect(html).toContain('setLineWidth(lineWidth + (e.deltaY < 0 ? 1 : -1)')
+  })
+
+  it('shows a hover cue on the element under the pointer', () => {
+    expect(html).toContain('id="hoverBox"')
+    expect(html).toContain('function updateHoverBox(')
+    expect(html).toContain('hoverIndex = hit ? hit.index : -1')
+  })
+
+  it('lets a picked shape or text be stretched by its handles, not freehand ink', () => {
+    expect(html).toContain('id="elBox"')
+    expect(html).toContain('function selectAnnotation(')
+    expect(html).toContain('function resizeAnnotation(')
+    expect(html).toContain("mode = 'resizingAnnotation'")
+    expect(html).toContain("const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text'])")
+    // All eight handles must exist: the resize dies silently without them.
+    for (const eh of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+      expect(html, `missing element handle ${eh}`).toContain(`data-eh="${eh}"`)
+    }
+    // Pen and mosaic strokes have no box to stretch.
+    expect(html).toContain("elBox.classList.toggle('plain', !RESIZABLE.has(a.type))")
+    // The handles are hidden for those, so nothing looks draggable that is not.
+    expect(html).toMatch(/#elBox\.plain \.ehandle \{[^}]*display: none/)
+    // Both overlay boxes must be click-through, or they would swallow the
+    // press that is meant for the drawing surface underneath.
+    expect(html).toMatch(/#elBox \{[^}]*pointer-events: none/)
+    expect(html).toMatch(/#hoverBox \{[^}]*pointer-events: none/)
+    // A small round dot, smaller and lighter than the region's 9px square
+    // handles: the region's own handles stay the heavy ones, the element's
+    // read as secondary. Hovering one brings it up to full weight.
+    const eh = /\n      \.ehandle \{([^}]*)\}/.exec(html)
+    expect(eh, 'missing .ehandle').toBeTruthy()
+    expect(eh![0]).toMatch(/width: 7px/)
+    expect(eh![0]).toMatch(/height: 7px/)
+    expect(eh![0]).toMatch(/border-radius: 50%/)
+    expect(eh![0]).toMatch(/background: rgba\(255, 255, 255, 0\.6\)/)
+    expect(eh![0]).toMatch(/border: 1px solid rgba\(77, 163, 255, 0\.75\)/)
+    expect(html).toMatch(/\.ehandle:hover \{[^}]*background: #fff/)
+    // The region's handles are unchanged: solid white squares, full strength.
+    const handle = /\.handle \{[^}]*\}/.exec(html)
+    expect(handle, 'missing .handle').toBeTruthy()
+    expect(handle![0]).toMatch(/width: 9px/)
+    expect(handle![0]).toMatch(/background: #fff/)
+    expect(handle![0]).toMatch(/border: 1px solid var\(--accent\)/)
+  })
+
+  it('drops the pick when a drawing tool starts and clears stale indices', () => {
+    // The handles sit above the stage, so a leftover pick would swallow the
+    // first press of the new shape.
+    expect(html).toContain("if (next !== 'select') deselectAnnotation()")
+    expect(html).toContain('if (selectedIndex >= annotations.length) selectedIndex = -1')
+    // A lost pointer must end the gesture instead of leaving it live — and
+    // end it properly: a half-drawn shape cleared, a zero-size region dropped.
+    expect(html).toContain("addEventListener('pointercancel'")
+    expect(html).toContain("addEventListener('lostpointercapture'")
+    const end = /function endGesture\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(end, 'missing endGesture').toBeTruthy()
+    expect(end![0]).toContain('current = null')
+    expect(end![0]).toContain('sel = sel && sel.w >= 4 && sel.h >= 4 ? sel : null')
+    expect(end![0]).toContain('placeBar()')
+    // Ending the gesture means the drag is really over: without these the
+    // pointer would keep dragging on the next move.
+    expect(end![0]).toContain('drag = null')
+    expect(end![0]).toContain("mode = 'idle'")
+  })
+
+  it('never loops forever on a character wider than the wrap width', () => {
+    // A single huge glyph in a narrow box left `cut` at 0, pushed an empty
+    // line and looped forever — the whole picker froze.
+    expect(html).toMatch(/let cut = Math\.max\(1,\s*chars\.length - 1\)/)
+  })
+
+  it('keeps the region resize handles above a picked element', () => {
+    // A picked element that fills the region puts its box exactly on the
+    // region's. Two things keep both sets of handles reachable: the region's
+    // sit above (`z-index`), and the element's are inset inside its box.
+    expect(html).toMatch(/#sel\s*\{[^}]*z-index:\s*4/)
+    // Inset, not centred on the border: a centred handle would sit under the
+    // region's own handle and could not be grabbed. All eight must be inset —
+    // one that is not drags the box edge onto the region's handle. A 7px dot
+    // inset 5px: the offsets are 5px in from each edge, minus the 7px size.
+    const insets = {
+      nw: '5px 0 0 5px',
+      n: '5px 0 0 -3.5px',
+      ne: '5px 0 0 -12px',
+      e: '-3.5px 0 0 -12px',
+      se: '-12px 0 0 -12px',
+      s: '-12px 0 0 -3.5px',
+      sw: '-12px 0 0 5px',
+      w: '-3.5px 0 0 5px',
+    }
+    for (const [eh, margin] of Object.entries(insets)) {
+      expect(html, `handle ${eh} is not inset`).toMatch(
+        new RegExp(`\\.ehandle\\[data-eh='${eh}'\\] \\{[^}]*margin: ${margin}`),
+      )
+    }
+    // A box too small for eight inset dots (they need ~31px) moves them
+    // OUTSIDE the border: on the border they would sit under the region's own
+    // handle, and inset they would pile on top of each other.
+    expect(html).toContain("elBox.classList.toggle('tiny', boxW < 32 || b.h < 32)")
+    const outsets = {
+      nw: '-12px 0 0 -12px',
+      n: '-12px 0 0 -3.5px',
+      ne: '-12px 0 0 5px',
+      e: '-3.5px 0 0 5px',
+      se: '5px 0 0 5px',
+      s: '5px 0 0 -3.5px',
+      sw: '5px 0 0 -12px',
+      w: '-3.5px 0 0 -12px',
+    }
+    for (const [eh, margin] of Object.entries(outsets)) {
+      expect(html, `tiny handle ${eh} is not outside the border`).toMatch(
+        new RegExp(`#elBox\\.tiny \\.ehandle\\[data-eh='${eh}'\\] \\{[^}]*margin: ${margin}`),
+      )
+    }
+  })
+
+  it('hides the hover cue as soon as an element is picked', () => {
+    // Without a mouse move after the click the cue stayed on screen next to
+    // the dashed box.
+    const sel = /function selectAnnotation\(index\) \{[\s\S]*?\n        \}/.exec(html)
+    const desel = /function deselectAnnotation\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(sel, 'missing selectAnnotation').toBeTruthy()
+    expect(desel, 'missing deselectAnnotation').toBeTruthy()
+    expect(sel![0]).toContain('updateHoverBox()')
+    expect(desel![0]).toContain('updateHoverBox()')
+  })
+
+  it('ignores a second press while a gesture is in flight', () => {
+    // The capture redirects the press to the stage; the "press outside the
+    // region" branch would then wipe every annotation.
+    const down = /stage\.addEventListener\('pointerdown'[\s\S]*?\n        \}\)/.exec(html)
+    expect(down, 'missing the stage pointerdown listener').toBeTruthy()
+    expect(down![0]).toContain('if (drag) return')
+  })
+
+  it('only changes an element with the wheel under the pointer tool', () => {
+    // With a drawing tool the wheel is the brush size, even when the pointer
+    // happens to rest on something already drawn.
+    const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
+    expect(wheel, 'missing the wheel listener').toBeTruthy()
+    expect(wheel![0]).toContain("const hit = tool === 'select' && sel && inside(at) ? annotationAt(at) : null")
+  })
+
+  it('changes the PICKED element with the wheel, wherever the pointer is', () => {
+    // The pick is the user's statement of what they are working on, and the
+    // pointer drifts off it all the time. Before this the wheel went back to
+    // the brush as soon as the pointer left the element, so a picked element
+    // could only be resized with the pointer parked on top of it.
+    // A drawing tool being active does not cancel the pick: the wheel still
+    // changes the picked element, and only falls back to the brush when
+    // nothing is picked.
+    const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
+    expect(wheel, 'missing the wheel listener').toBeTruthy()
+    expect(wheel![0]).toContain('const picked = sel ? annotations[selectedIndex] : null')
+    expect(wheel![0]).not.toContain("tool === 'select' && sel ? annotations[selectedIndex]")
+    expect(wheel![0]).toContain('const targetEl = picked || (hit ? hit.a : null)')
+    // One branch for both, so the picked element wins over the hovered one and
+    // the brush path is still reached on empty space.
+    expect(wheel![0]).toContain('if (targetEl) {')
+    expect(wheel![0]).not.toContain('if (hit) {')
+    expect(wheel![0]).toContain('adjustAnnotationWeight(targetEl,')
+    expect(wheel![0]).toContain('setLineWidth(lineWidth + (e.deltaY < 0 ? 1 : -1)')
+  })
+
+  it('sizes a picked text box by its wrap column, so the handle follows the pointer', () => {
+    const box = /function updateElBox\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(box, 'missing updateElBox').toBeTruthy()
+    expect(box![0]).toContain('boxW = Math.max(b.w, Math.min(a.maxWidth || b.w, right0 - b.x))')
+  })
+
+  it('never inverts a resize clamp on an element thinner than the minimum', () => {
+    // A straight horizontal arrow has b.h === 0; `bottom - MIN` is then above
+    // `top0`, and a bare clamp returned the inverted bound — the element
+    // jumped 8px OUT of the region.
+    const fn = /function resizeAnnotation\(p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing resizeAnnotation').toBeTruthy()
+    expect(fn![0]).toContain('clamp(b.y + dy, top0, Math.max(top0, bottom - MIN))')
+    expect(fn![0]).toContain('clamp(b.x + dx, left0, Math.max(left0, right - MIN))')
+    expect(fn![0]).toContain('clamp(b.y + b.h + dy, Math.min(bottom0, top + MIN), bottom0)')
+    expect(fn![0]).toContain('clamp(b.x + b.w + dx, Math.min(right0, left + MIN), right0)')
+  })
+
+  it('refuses a text drag that would overflow the region, unless it already did', () => {
+    const fn = /function resizeAnnotation\(p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing resizeAnnotation').toBeTruthy()
+    // Refusing the whole drag means putting all four fields back.
+    expect(fn![0]).toContain('if (textOverflowsRegion(a) && !originOverflowed)')
+    expect(fn![0]).toContain('a.maxWidth = o.maxWidth')
+    expect(fn![0]).toContain('a.size = o.size')
+    // Whether it overflowed BEFORE the drag is measured from the origin
+    // geometry, not from the live one.
+    expect(fn![0]).toContain('const originOverflowed = textOverflowsRegion({')
+  })
+
+  it('does not undo in the middle of a gesture', () => {
+    // pop() would re-point drag.index at a different element and the rest of
+    // the drag would move THAT one.
+    const fn = /function undo\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing undo').toBeTruthy()
+    expect(fn![0]).toContain('if (drag || annotations.length === 0) return')
+  })
+
+  it('returns from the wheel branch after changing an element', () => {
+    // Without the return the wheel would change the element AND the brush.
+    const wheel = /'wheel',[\s\S]*?\n        \)/.exec(html)
+    expect(wheel, 'missing the wheel listener').toBeTruthy()
+    const branch = /if \(targetEl\) \{[\s\S]*?return\n\s*\}/.exec(wheel![0])
+    expect(branch, 'the wheel branch must return after adjustAnnotationWeight').toBeTruthy()
+    expect(branch![0]).toContain('adjustAnnotationWeight(targetEl,')
+    // The brush path must still be there for the empty area.
+    expect(wheel![0]).toContain('setLineWidth(lineWidth + (e.deltaY < 0 ? 1 : -1)')
+  })
+
+  it('refuses to grow a text block past the region bottom', () => {
+    // Silently accepting an overflowing block would clip its last lines out of
+    // the exported picture — and a wheel that does nothing looks broken, so
+    // the size is restored and the caller told the change was refused.
+    const wheel = /function adjustAnnotationWeight\(a, delta\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(wheel, 'missing adjustAnnotationWeight').toBeTruthy()
+    expect(wheel![0]).toContain('const overflowedBefore = textOverflowsRegion(a)')
+    expect(wheel![0]).toContain('if (delta > 0 && !overflowedBefore && textOverflowsRegion(a))')
+    expect(wheel![0]).toContain('a.size = before')
+    // Shrinking is never refused, and an already-overflowing block may grow.
+    expect(wheel![0]).not.toContain('fitTextToRegion')
+  })
+
+  it('never shrinks the font just because the wrap column changed', () => {
+    // A horizontal handle drag only moves the wrap width. Shrinking the font
+    // to make the block fit silently changed the text the user typed.
+    expect(html).not.toContain('fitTextToRegion')
+    const fn = /function resizeAnnotation\(p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing resizeAnnotation').toBeTruthy()
+    expect(fn![0]).not.toContain('Math.floor(a.size')
+  })
+
+  it('measures text overflow from the annotation, not from a throwaway copy', () => {
+    // A `{ ...a }` copy used to be passed to the memoised bounds: it missed
+    // every time and re-wrapped the text on every pointer move.
+    const fn = /function textOverflowsRegion\(a\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing textOverflowsRegion').toBeTruthy()
+    expect(fn![0]).toContain('const box = textBounds(a, ink.getContext(\'2d\'))')
+    expect(fn![0]).toContain('return box.y + box.h > sel.y + sel.h + 0.5')
+  })
+
+  it('never paints the overlay boxes into the exported picture', () => {
+    const fn = /function exportDataUrl\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(fn, 'missing exportDataUrl').toBeTruthy()
+    expect(fn![0]).not.toContain('elBox')
+    expect(fn![0]).not.toContain('hoverBox')
+    expect(fn![0]).toMatch(/ctx\.drawImage\(\s*ink/)
+  })
+
+  it('batches repaints to one per frame instead of one per pointer event', () => {
+    // A 120Hz mouse reports several moves inside one frame; each handler used
+    // to repaint immediately, so dragging a region redrew three full-screen
+    // layers per visible frame. The scheduled runs collapse into one.
+    expect(html).toContain('function scheduleFrame(')
+    expect(html).toContain('function scheduleInk(')
+    expect(html).toContain('const pendingPaints = new Set()')
+    expect(html).toContain('for (const run of runs) run()')
+    // A direct call must drop itself from the queue, or the same paint would
+    // run twice in one frame.
+    expect(html).toMatch(/function drawInk\(\) \{\s*pendingPaints\.delete\(drawInk\)/)
+    expect(html).toMatch(/function drawDim\(\) \{\s*pendingPaints\.delete\(drawDim\)/)
+    // The drag path schedules instead of painting inline.
+    const move = /window\.addEventListener\('pointermove'[\s\S]*?\n        \}\)/.exec(html)
+    expect(move, 'missing the pointermove listener').toBeTruthy()
+    expect(move![0]).not.toContain('drawDim()')
+    expect(move![0]).not.toContain('drawInk()')
+    expect(move![0]).toContain('scheduleInk()')
+    // Freehand drawing repaints through the scheduler too.
+    const draw = /function updateDraw\(p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(draw, 'missing updateDraw').toBeTruthy()
+    expect(draw![0]).toContain('scheduleInk()')
+  })
+
+  it('masks the area outside the region with boxes, not a full-screen canvas', () => {
+    // Repainting a full-screen canvas on every move was the most expensive
+    // part of dragging the region.
+    expect(html).not.toContain('<canvas id="dim">')
+    for (const id of ['dimTop', 'dimBottom', 'dimLeft', 'dimRight']) {
+      expect(html, `missing ${id}`).toContain(`id="${id}"`)
+    }
+    expect(html).toMatch(/\.dimBox \{[^}]*background: rgba\(0, 0, 0, 0\.45\)/)
+    const dim = /function drawDim\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(dim, 'missing drawDim').toBeTruthy()
+    // Four boxes around the hole: the selection stays clear.
+    expect(dim![0]).toContain('dimTop.style.height')
+    expect(dim![0]).toContain('dimRight.style.left')
+    // The ink canvas is still the only canvas to resize.
+    expect(html).toContain('for (const canvas of [ink])')
+  })
+
+  it('samples the eyedropper once per frame and only when the pixel changed', () => {
+    // 81 pixels read back from the GPU plus 81 cell fills, several times per
+    // frame, was the hover cost.
+    expect(html).toContain('function paintPicker(')
+    const pick = /function updatePicker\(e, p\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(pick, 'missing updatePicker').toBeTruthy()
+    expect(pick![0]).toContain('scheduleFrame(paintPicker)')
+    expect(pick![0]).not.toContain('getImageData')
+    const paint = /function paintPicker\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(paint, 'missing paintPicker').toBeTruthy()
+    expect(paint![0]).toContain('if (key !== pickSampleKey)')
+    expect(paint![0]).toContain('pickSampleKey = key')
+    // Hiding drops a queued repaint, or the box would come back for one frame.
+    const hide = /function hidePicker\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(hide, 'missing hidePicker').toBeTruthy()
+    expect(hide![0]).toContain('pendingPaints.delete(paintPicker)')
+  })
+
+  it('rejects far-away strokes before walking their segments', () => {
+    // Hit testing runs for every annotation on every pointer move; a long
+    // stroke has hundreds of segments.
+    const hit = /function hitAnnotation\(a, p, ctx\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(hit, 'missing hitAnnotation').toBeTruthy()
+    const stroke = /if \(a\.type === 'pen' \|\| a\.type === 'mosaic'\) \{[\s\S]*?\n          \}/.exec(hit![0])
+    expect(stroke, 'missing the stroke branch').toBeTruthy()
+    expect(stroke![0]).toContain('const box = boundsOf(a, ctx)')
+    expect(stroke![0]).toContain('p.x < box.x - pad')
+    // The bounding box is memoised too, keyed by point count and brush width.
+    expect(html).toContain('const penBoundsCache = new WeakMap()')
+    expect(html).toContain('const sig = `${a.points.length}|${a.width}`')
+  })
+
+  it('takes its toolbar icons from the project icon set', () => {
+    // The document is loaded outside the bundle, so the shape data is copied
+    // from lucide-vue-next rather than hand-drawn; the mosaic tool has no
+    // equivalent and is a filled checkerboard.
+    expect(html).toContain('lucide-vue-next')
+    expect(html).toMatch(/data-tool="select"[\s\S]*?M4\.037 4\.688/)
+    expect(html).toMatch(/data-action="pin"[\s\S]*?M12 17v5/)
+    expect(html).toContain('class="checker"')
   })
 
   it('uses icon-only action buttons', () => {

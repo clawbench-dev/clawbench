@@ -22,6 +22,9 @@ test.describe('Chat drop overlay — leaves the column', () => {
     chat = new ChatPage(page)
     nav = new NavigationPage(page)
     await nav.switchToChat()
+    // The sidebar ships closed and the drag-over-the-sidebar case needs it on
+    // screen; open it the way a user does.
+    await chat.showSessionSidebar()
     await page.waitForTimeout(800)
   })
 

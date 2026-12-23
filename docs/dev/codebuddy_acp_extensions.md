@@ -332,7 +332,7 @@ static isInternalStreamingUpdate(u) { ... }
 
 `requestId`、`messageId`、`messageRequestId`、`promptRequestId`、`conversationId`、`conversationRequestId`、`llmMessageId`、`userMessageId`、`toolCallId`、`modelRequestId`、`traceId`、`traceparent`、`userId`、`expertId`、`sessionId`、`newSessionId`、`parentSessionId`
 
-### 6.2 Agent / 子智能体 / Team
+### 6.2 Agent / 子专家 / Team
 
 `agentPhase`、`agentColor`、`agent`、`isSubagent`、`isSubAgent`、`subagentType`、`parentToolCallId`、`isBackground`、`mainAgent`、`multitask`、`isTeamMember`、`memberEvent`、`memberName`、`memberHistoryItemId`、`teamUpdate`、`teamResumeIntent`、`delegateTool`、`delegateToolsChanged`、`workflowRunId`、`workflowStatus`、`workflowPhase`、`workflowPhaseCount`、`workflowName`、`workflowError`、`workflowEventKind`、`workflowAgentCount`、`workflowAgentKey`、`workflowAgentLabel`、`workflowAgentPhase`、`workflowAgentTokens`、`workflowAgentError`、`workflowCachedCount`
 

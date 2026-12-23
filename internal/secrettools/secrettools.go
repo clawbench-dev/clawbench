@@ -34,10 +34,14 @@ const (
 	ToolRequest = "secret_request"
 )
 
-// Requester blocks until the user answers the credential prompt. Implemented by
+// Requester blocks until the user answers the credential card. Implemented by
 // *secretrequest.Broker; an interface so tests can drive outcomes directly.
+//
+// sessionID is the conversation the card has to appear in (tools.Env.SessionID);
+// an empty one means "cannot attribute", and the requester refuses instead of
+// guessing.
 type Requester interface {
-	Request(ctx context.Context, name, description, reason string) (secretrequest.Outcome, error)
+	Request(ctx context.Context, sessionID, name, description, reason string) (secretrequest.Outcome, error)
 }
 
 const (
@@ -643,7 +647,7 @@ func (t requestTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 		ctx = context.Background()
 	}
 
-	outcome, err := t.requester.Request(ctx, name, description, reason)
+	outcome, err := t.requester.Request(ctx, env.SessionID, name, description, reason)
 	if err != nil {
 		return secretRequestFailure(name, err)
 	}
@@ -663,6 +667,10 @@ func secretRequestFailure(name string, err error) tools.Result {
 		return tools.Result{Text: fmt.Sprintf("Credential %s already exists; you can use it as $%s.", name, name)}
 	case errors.Is(err, secretrequest.ErrNoClient):
 		return tools.Result{Text: fmt.Sprintf("Cannot ask the user for credential %s: %v.", name, err), IsError: true}
+	case errors.Is(err, secretrequest.ErrUnattributed):
+		return tools.Result{Text: fmt.Sprintf("Cannot ask the user for credential %s: %v", name, err), IsError: true}
+	case errors.Is(err, secretrequest.ErrCancelled):
+		return tools.Result{Text: fmt.Sprintf("The request for credential %s was cancelled.", name), IsError: true}
 	case errors.Is(err, secretrequest.ErrTimeout):
 		return tools.Result{Text: fmt.Sprintf("Timed out waiting for the user to provide credential %s.", name), IsError: true}
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

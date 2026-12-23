@@ -146,7 +146,7 @@ describe('TaskFormPage event type grouping', () => {
     expect(prCount).toBe(5)
   })
 
-  // ── Legacy (pre-split) subscriptions ──
+  // ── Stored subscriptions ──
 
   function checkedValues(wrapper: ReturnType<typeof mountForm>) {
     return wrapper.findAll('.event-type-group input[type=checkbox]')
@@ -154,29 +154,18 @@ describe('TaskFormPage event type grouping', () => {
       .map(i => (i.element as HTMLInputElement).value)
   }
 
-  it('shows a legacy bare key as checked under every kind it matches', () => {
-    // Regression: a task stored as "opened" showed ZERO boxes ticked, because
-    // the model held bare keys while the checkboxes use scoped values.
-    formRef.value.eventTypes = 'opened'
+  it('ticks the boxes matching a stored kind-scoped subscription', () => {
+    formRef.value.eventTypes = 'issue.opened,pr.merged'
     const wrapper = mountForm()
-    // The backend treats bare "opened" as "either kind", so both must be shown.
-    expect(checkedValues(wrapper)).toEqual(['issue.opened', 'pr.opened'])
+    expect(checkedValues(wrapper)).toEqual(['issue.opened', 'pr.merged'])
   })
 
-  it('maps a bare key that only one kind supports to just that kind', () => {
-    formRef.value.eventTypes = 'merged'
-    const wrapper = mountForm()
-    expect(checkedValues(wrapper)).toEqual(['pr.merged'])
-  })
-
-  it('does not silently drop a legacy subscription when another box is toggled', async () => {
+  it('does not silently drop a stored subscription when another box is toggled', async () => {
     // Regression: the old setter wrote vals.join(','), so ticking one box
-    // rewrote "opened,closed" to just the new value and lost the rest.
-    formRef.value.eventTypes = 'opened,closed'
+    // rewrote the whole list to just the new value and lost the rest.
+    formRef.value.eventTypes = 'issue.closed,pr.closed'
     const wrapper = mountForm()
     const boxes = wrapper.findAll('.event-type-group input[type=checkbox]')
-    // Tick issue.commented on top of the expanded legacy selection. Use
-    // setValue so Vue's v-model actually observes the change.
     const commented = boxes.find(i => (i.element as HTMLInputElement).value === 'issue.commented')!
     await commented.setValue(true)
     const stored = formRef.value.eventTypes.split(',').map((x: string) => x.trim()).sort()
@@ -187,13 +176,16 @@ describe('TaskFormPage event type grouping', () => {
   })
 
   it('preserves an unrecognized stored key it cannot render', async () => {
-    // A retired/unknown key has no checkbox; an edit must not erase it.
-    formRef.value.eventTypes = 'opened,some_future_event'
+    // A retired/unknown key has no checkbox; an edit must not erase it. The
+    // pre-split bare spelling is one of those — the backend migration rewrites
+    // it at startup, and until then it is kept verbatim rather than dropped.
+    formRef.value.eventTypes = 'issue.opened,some_future_event,opened'
     const wrapper = mountForm()
     const boxes = wrapper.findAll('.event-type-group input[type=checkbox]')
     const commented = boxes.find(i => (i.element as HTMLInputElement).value === 'issue.commented')!
     await commented.setValue(true)
     expect(formRef.value.eventTypes).toContain('some_future_event')
+    expect(formRef.value.eventTypes).toContain('opened')
   })
 })
 

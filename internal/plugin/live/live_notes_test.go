@@ -19,8 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/dbschema"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
 	"clawbench/internal/stt"
 
@@ -41,6 +42,16 @@ func (s *stubSTT) Transcribe(context.Context, io.Reader, string) (string, error)
 	return s.text, s.err
 }
 
+// artifactSettled reports whether the artifact row for kind finished with
+// content: the artifact table is the only place job state lives.
+func artifactSettled(t *testing.T, token string, kind livenotes.ArtifactKind) bool {
+	t.Helper()
+	states, err := livenotes.ArtifactStatesForToken(token)
+	require.NoError(t, err)
+	st := livenotes.NormalizeArtifactState(states[kind], 0)
+	return st.JobStatus == livenotes.ArtifactJobIdle && st.ContentAt > 0
+}
+
 func setupLiveNotesDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
@@ -48,18 +59,18 @@ func setupLiveNotesDB(t *testing.T) *sql.DB {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(store.ProjectsDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(service.LiveNotesDDL)
+	_, err = db.Exec(dbschema.LiveNotesDDL)
 	require.NoError(t, err)
-	_, err = db.Exec(service.ShareViewsDDL)
+	_, err = db.Exec(dbschema.ShareViewsDDL)
 	require.NoError(t, err)
 	// Deleting a meeting also removes its diarization rows; production creates
 	// this table in InitDB, so the fixture must mirror that schema.
-	_, err = db.Exec(service.LiveNoteDiarizationDDL)
+	_, err = db.Exec(dbschema.LiveNoteDiarizationDDL)
 	require.NoError(t, err)
 	// Meeting events are recorded in the notification log (the durable half of
 	// a meeting notification), so the schema has to be there for any test that
 	// drives a meeting socket.
-	_, err = db.Exec(service.NotificationsDDL)
+	_, err = db.Exec(dbschema.NotificationsDDL)
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(cleanup)
@@ -132,7 +143,7 @@ func TestServeLiveShareNoteSegment_StoresTranscribedSegment(t *testing.T) {
 	assert.Greater(t, resp["id"], float64(0))
 	assert.Equal(t, 1, stub.calls)
 
-	segments, err := service.ListLiveNoteSegments(room.Token(), 0)
+	segments, err := livenotes.ListLiveNoteSegments(room.Token(), 0)
 	require.NoError(t, err)
 	require.Len(t, segments, 1)
 	assert.Equal(t, "大家好", segments[0].Text)
@@ -181,7 +192,7 @@ func TestServeLiveShareNoteSegment_ArchiveSkipsTranscription(t *testing.T) {
 	w := httptest.NewRecorder()
 	ServeLiveShareNoteSegment(w, notesUpload(t, project, map[string]string{
 		"token":     room.Token(),
-		"channel":   service.LiveNoteMixChannel,
+		"channel":   livenotes.LiveNoteMixChannel,
 		"startedAt": "1700000000000",
 		"archive":   "1",
 	}, []byte("audio")))
@@ -191,9 +202,9 @@ func TestServeLiveShareNoteSegment_ArchiveSkipsTranscription(t *testing.T) {
 	// duplicate of the per-channel lines with the labels lost.
 	assert.Equal(t, 0, stub.calls)
 
-	dirName, err := service.MeetingDirName(room.Token())
+	dirName, err := livenotes.MeetingDirName(room.Token())
 	require.NoError(t, err)
-	audioDir := service.LiveNotesPathsIn(service.MeetingDirPath(project, dirName)).Audio
+	audioDir := livenotes.LiveNotesPathsIn(livenotes.MeetingDirPath(project, dirName)).Audio
 	entries, err := os.ReadDir(audioDir)
 	require.NoError(t, err)
 	// .gitignore keeps the binary audio out of the repository; the segment is
@@ -241,19 +252,19 @@ func TestServeLiveNotesAudioMerge_PublishesMergedFiles(t *testing.T) {
 	// one channel the merge deliberately publishes just meeting.webm (the two
 	// would be the same audio).
 	upload("viewer:2", "1700000000000", false)
-	upload(service.LiveNoteMixChannel, "1700000000000", true)
+	upload(livenotes.LiveNoteMixChannel, "1700000000000", true)
 
 	w := httptest.NewRecorder()
 	ServeLiveNotesAudioMerge(w, liveReq(t, http.MethodPost, "/api/live-share/notes/audio/merge", project,
 		map[string]string{"token": room.Token()}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	dirName, err := service.MeetingDirName(room.Token())
+	dirName, err := livenotes.MeetingDirName(room.Token())
 	require.NoError(t, err)
-	dir := service.MeetingDirPath(project, dirName)
+	dir := livenotes.MeetingDirPath(project, dirName)
 	assert.FileExists(t, filepath.Join(dir, "audio", "mic.webm"))
 	assert.FileExists(t, filepath.Join(dir, "audio", "viewer-2.webm"))
-	assert.FileExists(t, filepath.Join(dir, "audio", service.LiveNoteMeetingAudioFile))
+	assert.FileExists(t, filepath.Join(dir, "audio", livenotes.LiveNoteMeetingAudioFile))
 
 	var resp struct {
 		OK        bool               `json:"ok"`
@@ -261,7 +272,7 @@ func TestServeLiveNotesAudioMerge_PublishesMergedFiles(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.True(t, resp.OK)
-	assert.Equal(t, filepath.Join(dir, "audio", service.LiveNoteMeetingAudioFile), resp.Artifacts.AudioMeeting)
+	assert.Equal(t, filepath.Join(dir, "audio", livenotes.LiveNoteMeetingAudioFile), resp.Artifacts.AudioMeeting)
 	// The segments are gone: the user opens one recording, not a folder of them.
 	// The count is the channel recordings — the merged file is not a channel.
 	assert.Equal(t, 2, resp.Artifacts.AudioFiles)
@@ -358,19 +369,19 @@ func TestServeShareLiveNotes_RecordOutlivesRoom(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	const token = "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "发版评审", 1_700_000_000_000))
-	_, err = service.AppendLiveNoteSegment(context.Background(), token, pid, service.LiveNoteSegment{
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "发版评审", 1_700_000_000_000))
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), token, pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: 1000, DurationMS: 2000, Text: "你好",
 	})
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteChat(token, pid, service.LiveNoteChatMessage{
+	_, err = livenotes.AppendLiveNoteChat(token, pid, livenotes.LiveNoteChatMessage{
 		ClientID: "c1", Speaker: "小明", Text: "早", At: 1_700_000_001_000,
 	})
 	require.NoError(t, err)
-	require.NoError(t, service.SetLiveNoteMinutes(token, pid, "发版评审", service.LiveNotesStatusReady, "# 纪要", "", ""))
-	require.NoError(t, service.SetLiveNoteRevise(token, pid, service.LiveNotesStatusReady, "[00:00] 我：你好", ""))
-	require.NoError(t, service.EndLiveNote(token, 1_700_000_060_000))
-	require.NoError(t, service.SetMeetingShareEnabled(pid, token, true))
+	require.NoError(t, livenotes.SetLiveNoteMinutes(token, pid, "发版评审", "# 纪要"))
+	require.NoError(t, livenotes.SetLiveNoteRevised(token, "[00:00] 我：你好"))
+	require.NoError(t, livenotes.EndLiveNote(token, 1_700_000_060_000))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(pid, token, true))
 
 	// No room: exactly the state after the publisher ended the meeting.
 	require.Nil(t, LiveRegistry.Get(token))
@@ -407,8 +418,8 @@ func TestServeShareLiveNotes_LiveRoomIgnoresShareSwitch(t *testing.T) {
 	require.NoError(t, err)
 	room, err := LiveRegistry.Create(project, "会议")
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote(room.Token(), pid, "会议", 1_700_000_000_000))
-	require.NoError(t, service.SetMeetingShareEnabled(pid, room.Token(), false))
+	require.NoError(t, livenotes.StartLiveNote(room.Token(), pid, "会议", 1_700_000_000_000))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(pid, room.Token(), false))
 
 	w := httptest.NewRecorder()
 	ServeShareLiveNotes(w, httptest.NewRequest(http.MethodGet, "/api/share/x/notes", http.NoBody), room.Token())
@@ -430,13 +441,13 @@ func TestServeShareLiveNotes_PollOmitsRecordExtras(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	const token = "fedcba9876543210fedcba9876543210"
-	require.NoError(t, service.StartLiveNote(token, pid, "会议", 1_700_000_000_000))
-	_, err = service.AppendLiveNoteChat(token, pid, service.LiveNoteChatMessage{
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "会议", 1_700_000_000_000))
+	_, err = livenotes.AppendLiveNoteChat(token, pid, livenotes.LiveNoteChatMessage{
 		ClientID: "c1", Speaker: "小明", Text: "早", At: 1_700_000_001_000,
 	})
 	require.NoError(t, err)
-	require.NoError(t, service.SetLiveNoteRevise(token, pid, service.LiveNotesStatusReady, "[00:00] 我：你好", ""))
-	require.NoError(t, service.SetMeetingShareEnabled(pid, token, true))
+	require.NoError(t, livenotes.SetLiveNoteRevised(token, "[00:00] 我：你好"))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(pid, token, true))
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/share/x/notes?since=0", http.NoBody)
@@ -460,11 +471,11 @@ func TestServeShareLiveNotes_HiddenRecordIs404(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	const token = "00112233445566778899aabbccddeeff"
-	require.NoError(t, service.StartLiveNote(token, pid, "旧会议", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "旧会议", 1_700_000_000_000))
 	// Published FIRST, then hidden: the flag update filters hidden = 0, so the
 	// order matters. This keeps the 404 below attributable to `hidden` alone
 	// rather than to the share switch being off by default.
-	require.NoError(t, service.SetMeetingShareEnabled(pid, token, true))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(pid, token, true))
 	_, err = db.Exec(`UPDATE live_notes SET hidden = 1 WHERE token = ?`, token)
 	require.NoError(t, err)
 
@@ -485,7 +496,7 @@ func TestServeShareLiveNotes_ReturnsSegmentsForLiveRoom(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "system", Speaker: "系统声音", StartedAt: 1000, DurationMS: 9000, Text: "你好",
 	})
 	require.NoError(t, err)
@@ -499,7 +510,7 @@ func TestServeShareLiveNotes_ReturnsSegmentsForLiveRoom(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.Len(t, resp.Segments, 1)
 	assert.Equal(t, "你好", resp.Segments[0].Text)
-	assert.Equal(t, service.LiveNotesStatusIdle, resp.Minutes.Status)
+	assert.Equal(t, livenotes.LiveNotesStatusIdle, resp.Minutes.Status)
 }
 
 func TestServeLiveShareNotesMinutes_EmptyTranscriptStaysIdle(t *testing.T) {
@@ -513,7 +524,7 @@ func TestServeLiveShareNotesMinutes_EmptyTranscriptStaysIdle(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	// The row exists (a segment was stored) but the transcript was cleaned out.
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", StartedAt: 1, Text: "x",
 	})
 	require.NoError(t, err)
@@ -527,7 +538,7 @@ func TestServeLiveShareNotesMinutes_EmptyTranscriptStaysIdle(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var resp liveNotesMinutesPayload
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, service.LiveNotesStatusIdle, resp.Status)
+	assert.Equal(t, livenotes.LiveNotesStatusIdle, resp.Status)
 }
 
 func TestServeLiveShareNotesMinutes_ReadyIsIdempotent(t *testing.T) {
@@ -540,11 +551,11 @@ func TestServeLiveShareNotesMinutes_ReadyIsIdempotent(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", StartedAt: 1, Text: "内容",
 	})
 	require.NoError(t, err)
-	require.NoError(t, service.SetLiveNoteMinutes(room.Token(), pid, "", service.LiveNotesStatusReady, "## 概要", "", ""))
+	require.NoError(t, livenotes.SetLiveNoteMinutes(room.Token(), pid, "", "## 概要"))
 
 	w := httptest.NewRecorder()
 	ServeLiveShareNotesMinutes(w, liveReq(t, http.MethodPost, "/api/live-share/notes/minutes", project, map[string]any{"token": room.Token()}))
@@ -552,7 +563,7 @@ func TestServeLiveShareNotesMinutes_ReadyIsIdempotent(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	var resp liveNotesMinutesPayload
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, service.LiveNotesStatusReady, resp.Status)
+	assert.Equal(t, livenotes.LiveNotesStatusReady, resp.Status)
 	assert.Equal(t, "## 概要", resp.Markdown)
 }
 
@@ -582,11 +593,11 @@ func TestServeLiveShareNotes_ReturnsSegmentsAndMinutes(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: 1_000, Text: "第一句",
 	})
 	require.NoError(t, err)
-	require.NoError(t, service.SetLiveNoteMinutes(room.Token(), pid, "周会", service.LiveNotesStatusReady, "## 概要", "", "/p/x.md"))
+	require.NoError(t, livenotes.SetLiveNoteMinutes(room.Token(), pid, "周会", "## 概要"))
 
 	w := httptest.NewRecorder()
 	ServeLiveShareNotes(w, liveReq(t, http.MethodGet, "/api/live-share/notes?token="+room.Token()+"&since=0", project, nil))
@@ -597,9 +608,11 @@ func TestServeLiveShareNotes_ReturnsSegmentsAndMinutes(t *testing.T) {
 	assert.Equal(t, "周会", resp.Title)
 	require.Len(t, resp.Segments, 1)
 	assert.Equal(t, "第一句", resp.Segments[0].Text)
-	assert.Equal(t, service.LiveNotesStatusReady, resp.Minutes.Status)
+	assert.Equal(t, livenotes.LiveNotesStatusReady, resp.Minutes.Status)
 	assert.Equal(t, "## 概要", resp.Minutes.Markdown)
-	assert.Equal(t, "/p/x.md", resp.Minutes.FilePath, "the publisher may see where the file went")
+	// The file path is not a stored column: it is reported when the minutes file
+	// really exists in the meeting folder, and omitted otherwise.
+	assert.Empty(t, resp.Minutes.FilePath)
 }
 
 func TestServeLiveShareNotes_RejectsWrongMethod(t *testing.T) {
@@ -723,7 +736,7 @@ func TestServeLiveShareNoteSegment_RecordOwnershipAuthorizesUpload(t *testing.T)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "口述", time.Now().UnixMilli()))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "口述", time.Now().UnixMilli()))
 
 	prev := stt.Current()
 	stt.SetCurrent(&stubSTT{text: "你好"})
@@ -738,7 +751,7 @@ func TestServeLiveShareNoteSegment_RecordOwnershipAuthorizesUpload(t *testing.T)
 	}, []byte("audio")))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	require.NoError(t, err)
 	require.Len(t, segments, 1)
 	assert.Equal(t, "你好", segments[0].Text)
@@ -859,7 +872,7 @@ func TestServeLiveShareNotesMinutes_GeneratesInBackground(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "确认发布计划",
 	})
 	require.NoError(t, err)
@@ -870,19 +883,21 @@ func TestServeLiveShareNotesMinutes_GeneratesInBackground(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var resp liveNotesMinutesPayload
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, service.LiveNotesStatusGenerating, resp.Status)
+	assert.Equal(t, livenotes.LiveNotesStatusGenerating, resp.Status)
 
 	require.Eventually(t, func() bool {
-		note, ok, err := service.GetLiveNote(room.Token())
-		return err == nil && ok && note.Status == service.LiveNotesStatusReady
+		note, ok, err := livenotes.GetLiveNote(room.Token())
+		return err == nil && ok && strings.Contains(note.Minutes, "确认发布计划")
 	}, 10*time.Second, 20*time.Millisecond, "background job must finish")
 
-	note, _, err := service.GetLiveNote(room.Token())
+	note, _, err := livenotes.GetLiveNote(room.Token())
 	require.NoError(t, err)
 	assert.Contains(t, note.Minutes, "确认发布计划")
 	assert.Equal(t, "周会", note.Title)
-	require.NotEmpty(t, note.FilePath, "minutes must be written into the project")
-	body, err := os.ReadFile(note.FilePath)
+	assert.True(t, artifactSettled(t, room.Token(), livenotes.ArtifactMinutes), "the minutes artifact must be settled")
+	written := livenotes.LiveNotesPathsIn(livenotes.MeetingDirPath(project, note.DirName)).Minutes
+	require.NotEmpty(t, written, "minutes must be written into the project")
+	body, err := os.ReadFile(written)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "## 概要")
 }
@@ -901,17 +916,16 @@ func TestGenerateLiveNotesMinutes_BackgroundFailureMarksFailed(t *testing.T) {
 
 	pid, err := store.ProjectIDForPath("/proj/a")
 	require.NoError(t, err)
-	require.NoError(t, service.SetLiveNoteMinutes("tok-fail", pid, "", service.LiveNotesStatusGenerating, "", "", ""))
+	require.NoError(t, livenotes.SetLiveNoteMinutes("tok-fail", pid, "", ""))
 
-	generateLiveNotesArtifactsForTest(t, "tok-fail", pid, t.TempDir(), "", []service.LiveNoteSegment{
+	generateLiveNotesArtifactsForTest(t, "tok-fail", pid, t.TempDir(), "", []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_000, Text: "内容"},
 	})
 
-	note, ok, err := service.GetLiveNote("tok-fail")
+	states, err := livenotes.ArtifactStatesForToken("tok-fail")
 	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, service.LiveNotesStatusFailed, note.Status)
-	assert.NotEmpty(t, note.Error)
+	assert.Equal(t, livenotes.ArtifactJobFailed, states[livenotes.ArtifactMinutes].JobStatus)
+	assert.NotEmpty(t, states[livenotes.ArtifactMinutes].Error)
 }
 
 // The account nickname is read at generation time and handed to the summariser
@@ -940,9 +954,9 @@ func TestGenerateLiveNotesArtifacts_NamesTheUser(t *testing.T) {
 
 	pid, err := store.ProjectIDForPath("/proj/nick")
 	require.NoError(t, err)
-	require.NoError(t, service.SetLiveNoteMinutes("tok-nick", pid, "", service.LiveNotesStatusGenerating, "", "", ""))
+	require.NoError(t, livenotes.SetLiveNoteMinutes("tok-nick", pid, "", ""))
 
-	generateLiveNotesArtifactsForTest(t, "tok-nick", pid, t.TempDir(), "", []service.LiveNoteSegment{
+	generateLiveNotesArtifactsForTest(t, "tok-nick", pid, t.TempDir(), "", []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_000, Text: "我来负责发版"},
 		{Channel: "viewer:v1", Speaker: "观众 1", StartedAt: 2_000, Text: "好的"},
 	})
@@ -1067,7 +1081,7 @@ func TestServeLiveShareNotesMinutes_WritesThreeArtifactsAndSummarisesTheProofrea
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "确认科劳本奇发布计划",
 	})
 	require.NoError(t, err)
@@ -1078,27 +1092,27 @@ func TestServeLiveShareNotesMinutes_WritesThreeArtifactsAndSummarisesTheProofrea
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	require.Eventually(t, func() bool {
-		note, ok, err := service.GetLiveNote(room.Token())
-		return err == nil && ok && note.Status == service.LiveNotesStatusReady
+		note, ok, err := livenotes.GetLiveNote(room.Token())
+		return err == nil && ok && note.Revised != ""
 	}, 10*time.Second, 20*time.Millisecond, "background job must finish")
 
-	note, _, err := service.GetLiveNote(room.Token())
+	note, _, err := livenotes.GetLiveNote(room.Token())
 	require.NoError(t, err)
-	assert.Equal(t, service.LiveNotesStatusReady, note.ReviseStatus)
+	assert.True(t, artifactSettled(t, room.Token(), livenotes.ArtifactRevised), "the revised artifact must be settled")
 	assert.Equal(t, "[00:00] 我：确认ClawBench发布计划", note.Revised)
 	require.NotEmpty(t, note.DirName)
 
-	raw, err := os.ReadFile(filepath.Join(service.MeetingDirPath(project, note.DirName), "transcript.vtt"))
+	raw, err := os.ReadFile(filepath.Join(livenotes.MeetingDirPath(project, note.DirName), "transcript.vtt"))
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "确认科劳本奇发布计划", "the raw transcript keeps what the ASR heard")
 	assert.True(t, strings.HasPrefix(string(raw), "WEBVTT\n"), "the raw transcript is WebVTT, not Markdown")
 	assert.Contains(t, string(raw), "<v 我>", "the voice span carries the speaker")
 
-	revised, err := os.ReadFile(filepath.Join(service.MeetingDirPath(project, note.DirName), "transcript-revised.md"))
+	revised, err := os.ReadFile(filepath.Join(livenotes.MeetingDirPath(project, note.DirName), "transcript-revised.md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(revised), "ClawBench")
 
-	minutes, err := os.ReadFile(filepath.Join(service.MeetingDirPath(project, note.DirName), "minutes.md"))
+	minutes, err := os.ReadFile(filepath.Join(livenotes.MeetingDirPath(project, note.DirName), "minutes.md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(minutes), "## 概要")
 	assert.Contains(t, string(minutes), "[transcript-revised.md](transcript-revised.md)")
@@ -1135,7 +1149,7 @@ func TestServeLiveShareNotesMinutes_ProofreadFailureFallsBackToRaw(t *testing.T)
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "内容",
 	})
 	require.NoError(t, err)
@@ -1146,17 +1160,19 @@ func TestServeLiveShareNotesMinutes_ProofreadFailureFallsBackToRaw(t *testing.T)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	require.Eventually(t, func() bool {
-		note, ok, err := service.GetLiveNote(room.Token())
-		return err == nil && ok && note.Status == service.LiveNotesStatusReady
+		note, ok, err := livenotes.GetLiveNote(room.Token())
+		return err == nil && ok && strings.Contains(note.Minutes, "## 概要")
 	}, 10*time.Second, 20*time.Millisecond, "minutes must still be produced")
 
-	note, _, err := service.GetLiveNote(room.Token())
+	states, err := livenotes.ArtifactStatesForToken(room.Token())
 	require.NoError(t, err)
-	assert.Equal(t, service.LiveNotesStatusFailed, note.ReviseStatus)
-	assert.NotEmpty(t, note.ReviseError)
+	assert.Equal(t, livenotes.ArtifactJobFailed, states[livenotes.ArtifactRevised].JobStatus)
+	assert.NotEmpty(t, states[livenotes.ArtifactRevised].Error)
+	note, _, err := livenotes.GetLiveNote(room.Token())
+	require.NoError(t, err)
 	assert.Contains(t, note.Minutes, "## 概要")
 
-	_, err = os.Stat(filepath.Join(service.MeetingDirPath(project, note.DirName), "transcript-revised.md"))
+	_, err = os.Stat(filepath.Join(livenotes.MeetingDirPath(project, note.DirName), "transcript-revised.md"))
 	assert.True(t, os.IsNotExist(err), "a failed proofread writes no revised file")
 }
 
@@ -1186,7 +1202,7 @@ func TestServeLiveShareNotesMinutes_SkipsProofreadWhenDisabled(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "内容",
 	})
 	require.NoError(t, err)
@@ -1197,13 +1213,13 @@ func TestServeLiveShareNotesMinutes_SkipsProofreadWhenDisabled(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	require.Eventually(t, func() bool {
-		note, ok, err := service.GetLiveNote(room.Token())
-		return err == nil && ok && note.Status == service.LiveNotesStatusReady
+		note, ok, err := livenotes.GetLiveNote(room.Token())
+		return err == nil && ok && strings.Contains(note.Minutes, "## 概要")
 	}, 10*time.Second, 20*time.Millisecond, "minutes must be produced without proofreading")
 
-	note, _, err := service.GetLiveNote(room.Token())
+	note, _, err := livenotes.GetLiveNote(room.Token())
 	require.NoError(t, err)
-	assert.NotEqual(t, service.LiveNotesStatusReady, note.ReviseStatus)
+	assert.Empty(t, note.Revised, "no proofread pass means no proofread text")
 	assert.Contains(t, note.Minutes, "## 概要")
 
 	mu.Lock()
@@ -1232,13 +1248,13 @@ func TestParseLiveNoteMillis(t *testing.T) {
 }
 
 func TestLiveNotesStartTime_UsesEarliestTimestamp(t *testing.T) {
-	assert.Equal(t, int64(2_000), liveNotesStartTime([]service.LiveNoteSegment{
+	assert.Equal(t, int64(2_000), liveNotesStartTime([]livenotes.LiveNoteSegment{
 		{StartedAt: 5_000}, {StartedAt: 0}, {StartedAt: 2_000},
 	}).UnixMilli())
 
 	// No usable timestamp at all: fall back to "now" rather than 1970.
 	now := time.Now()
-	got := liveNotesStartTime([]service.LiveNoteSegment{{StartedAt: 0}, {StartedAt: -1}})
+	got := liveNotesStartTime([]livenotes.LiveNoteSegment{{StartedAt: 0}, {StartedAt: -1}})
 	assert.WithinDuration(t, now, got, time.Minute)
 }
 
@@ -1257,21 +1273,21 @@ func TestGenerateLiveNotesMinutes_FileWriteFailureStillStoresMinutes(t *testing.
 
 	pid, err := store.ProjectIDForPath("/proj/a")
 	require.NoError(t, err)
-	require.NoError(t, service.SetLiveNoteMinutes("tok-nofile", pid, "", service.LiveNotesStatusGenerating, "", "", ""))
+	require.NoError(t, livenotes.SetLiveNoteMinutes("tok-nofile", pid, "", ""))
 
 	// A regular file as the "project path" makes MkdirAll fail.
 	blocker := filepath.Join(t.TempDir(), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o644))
 
-	generateLiveNotesArtifactsForTest(t, "tok-nofile", pid, blocker, "", []service.LiveNoteSegment{
+	generateLiveNotesArtifactsForTest(t, "tok-nofile", pid, blocker, "", []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_000, Text: "内容"},
 	})
 
-	note, ok, err := service.GetLiveNote("tok-nofile")
+	note, ok, err := livenotes.GetLiveNote("tok-nofile")
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, service.LiveNotesStatusReady, note.Status)
-	assert.Empty(t, note.FilePath, "no file means no path, not a failed generation")
+	assert.True(t, artifactSettled(t, "tok-nofile", livenotes.ArtifactMinutes),
+		"a failed file write still completes the minutes artifact")
 	assert.Contains(t, note.Minutes, "## 概要")
 }
 
@@ -1321,7 +1337,7 @@ func TestServeLiveShareNotes_DatabaseFailureIsServerError(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", StartedAt: 1_000, Text: "内容",
 	})
 	require.NoError(t, err)
@@ -1341,7 +1357,7 @@ func TestServeShareLiveNotes_DatabaseFailureIsServerError(t *testing.T) {
 	require.NoError(t, err)
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = service.AppendLiveNoteSegment(context.Background(), room.Token(), pid, service.LiveNoteSegment{
+	_, err = livenotes.AppendLiveNoteSegment(context.Background(), room.Token(), pid, livenotes.LiveNoteSegment{
 		Channel: "mic", StartedAt: 1_000, Text: "内容",
 	})
 	require.NoError(t, err)
@@ -1406,8 +1422,8 @@ func TestServeLiveNotesSessions_ListsTheProjectsRecords(t *testing.T) {
 	require.NoError(t, err)
 
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(paths.Minutes, []byte("MINUTES"), 0o644))
 
@@ -1416,7 +1432,7 @@ func TestServeLiveNotesSessions_ListsTheProjectsRecords(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var body struct {
-		Sessions []service.MeetingRecord `json:"sessions"`
+		Sessions []livenotes.MeetingRecord `json:"sessions"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Len(t, body.Sessions, 1)
@@ -1433,14 +1449,14 @@ func TestServeLiveNotesSessions_ListsMeetingsWithoutArtifacts(t *testing.T) {
 	project := t.TempDir()
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	require.NoError(t, service.StartLiveNote("0123456789abcdef0123456789abcdef", pid, "空会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote("0123456789abcdef0123456789abcdef", pid, "空会", 1_700_000_000_000))
 
 	rec := httptest.NewRecorder()
 	ServeLiveNotesSessions(rec, liveNotesProjectRequest(t, "/api/live-share/notes/sessions", project))
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	var body struct {
-		Sessions []service.MeetingRecord `json:"sessions"`
+		Sessions []livenotes.MeetingRecord `json:"sessions"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Len(t, body.Sessions, 1)
@@ -1455,8 +1471,8 @@ func TestServeLiveNotesArtifact_ServesByTokenAndRejectsUnknown(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(paths.Minutes, []byte("MINUTES"), 0o644))
 
@@ -1493,14 +1509,14 @@ func TestServeLiveNotesShare_TogglesTheFlag(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 
 	// Default off — the record is not published just because it exists.
 	rec := httptest.NewRecorder()
 	ServeLiveNotesSessions(rec, liveNotesProjectRequest(t, "/api/live-share/notes/sessions?token="+token, project))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var got struct {
-		Session service.MeetingRecord `json:"session"`
+		Session livenotes.MeetingRecord `json:"session"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.False(t, got.Session.ShareEnabled)
@@ -1516,7 +1532,7 @@ func TestServeLiveNotesShare_TogglesTheFlag(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.True(t, got.Session.ShareEnabled)
 
-	enabled, err := service.MeetingShareEnabled(token)
+	enabled, err := livenotes.MeetingShareEnabled(token)
 	require.NoError(t, err)
 	assert.True(t, enabled)
 
@@ -1529,7 +1545,7 @@ func TestServeLiveNotesShare_TogglesTheFlag(t *testing.T) {
 	ServeLiveNotesShare(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	enabled, err = service.MeetingShareEnabled(token)
+	enabled, err = livenotes.MeetingShareEnabled(token)
 	require.NoError(t, err)
 	assert.False(t, enabled)
 }
@@ -1544,7 +1560,7 @@ func TestServeLiveNotesShare_RejectsForeignRecord(t *testing.T) {
 	pid, err := store.ProjectIDForPath(owner)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions/share?token="+token, other)
 	req.Method = http.MethodPatch
@@ -1554,7 +1570,7 @@ func TestServeLiveNotesShare_RejectsForeignRecord(t *testing.T) {
 	ServeLiveNotesShare(rec, req)
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 
-	enabled, err := service.MeetingShareEnabled(token)
+	enabled, err := livenotes.MeetingShareEnabled(token)
 	require.NoError(t, err)
 	assert.False(t, enabled, "a rejected request must not have changed the flag")
 }
@@ -1569,8 +1585,8 @@ func TestServeLiveNotesShare_RejectsMissingProjectAndBadBody(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	require.NoError(t, service.SetMeetingShareEnabled(pid, token, true))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.SetMeetingShareEnabled(pid, token, true))
 
 	t.Run("missing project", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPatch,
@@ -1591,7 +1607,7 @@ func TestServeLiveNotesShare_RejectsMissingProjectAndBadBody(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
 	})
 
-	enabled, err := service.MeetingShareEnabled(token)
+	enabled, err := livenotes.MeetingShareEnabled(token)
 	require.NoError(t, err)
 	assert.True(t, enabled, "a rejected request must not change the flag")
 }
@@ -1611,8 +1627,8 @@ func TestServeLiveNotesDelete_RemovesRecordAndFolder(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(paths.Minutes, []byte("MINUTES"), 0o644))
 
@@ -1624,7 +1640,7 @@ func TestServeLiveNotesDelete_RemovesRecordAndFolder(t *testing.T) {
 
 	_, err = os.Stat(paths.Dir)
 	assert.True(t, os.IsNotExist(err), "the folder goes with the record")
-	_, exists, err := service.GetLiveNote(token)
+	_, exists, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	assert.False(t, exists)
 }
@@ -1637,14 +1653,14 @@ func TestServeLiveNotesDelete_RefusesWhilePublishingOrGenerating(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 
 	// A live room wins over everything: the meeting is still happening.
 	room, err := LiveRegistry.Create(projPath(project), "周会")
 	require.NoError(t, err)
 	t.Cleanup(func() { LiveRegistry.Delete(room.Token()) })
 	_ = room
-	require.NoError(t, service.StartLiveNote(room.Token(), pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(room.Token(), pid, "周会", 1_700_000_000_000))
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions?token="+room.Token(), project)
 	req.Method = http.MethodDelete
@@ -1653,7 +1669,8 @@ func TestServeLiveNotesDelete_RefusesWhilePublishingOrGenerating(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, rec.Code)
 
 	// A running minutes job would recreate the folder seconds later.
-	require.NoError(t, service.SetLiveNoteMinutes(token, pid, "周会", service.LiveNotesStatusGenerating, "", "", ""))
+	_, err = livenotes.ClaimArtifactJob(token, []livenotes.ArtifactKind{livenotes.ArtifactMinutes}, 0)
+	require.NoError(t, err)
 	req = liveNotesProjectRequest(t, "/api/live-share/notes/sessions?token="+token, project)
 	req.Method = http.MethodDelete
 	// Pin the language so the assertion below can compare the translated text:
@@ -1677,15 +1694,11 @@ func TestServeLiveNotesDelete_AllowsDeletingAnInterruptedGeneration(t *testing.T
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	require.NoError(t, service.SetLiveNoteMinutes(token, pid, "周会", service.LiveNotesStatusGenerating, "", "", ""))
-	_, err = store.WriteExec(`UPDATE live_notes SET updated_at = ? WHERE token = ?`,
-		time.Now().Add(-11*time.Minute).UTC().Format("2006-01-02 15:04:05"), token)
-	require.NoError(t, err)
-	// The artifact table is the delete guard's authority now; age its heartbeat
-	// too so the test still models a job whose process died 11 minutes ago.
-	_, err = store.WriteExec(`UPDATE live_notes_artifacts SET job_at = ? WHERE token = ? AND kind = ?`,
-		time.Now().Add(-11*time.Minute).UnixMilli(), token, service.ArtifactMinutes)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	// A job whose process died 11 minutes ago: the artifact row is still marked
+	// running, but its heartbeat is old.
+	_, err = livenotes.ClaimArtifactJob(token, []livenotes.ArtifactKind{livenotes.ArtifactMinutes},
+		time.Now().Add(-11*time.Minute).UnixMilli())
 	require.NoError(t, err)
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions?token="+token, project)
@@ -1694,7 +1707,7 @@ func TestServeLiveNotesDelete_AllowsDeletingAnInterruptedGeneration(t *testing.T
 	ServeLiveNotesSessions(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	_, exists, err := service.GetLiveNote(token)
+	_, exists, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	assert.False(t, exists)
 }
@@ -1717,8 +1730,8 @@ func TestServeLiveNotesClear_RemovesEverythingItCanAndReportsTheRest(t *testing.
 		"0123456789abcdef0123456789abcdef",
 		"fedcba9876543210fedcba9876543210",
 	} {
-		require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000+int64(i)))
-		paths, dirErr := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000+int64(i))
+		require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000+int64(i)))
+		paths, dirErr := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000+int64(i))
 		require.NoError(t, dirErr)
 		require.NoError(t, os.WriteFile(paths.Minutes, []byte("MINUTES"), 0o644))
 		folders = append(folders, paths.Dir)
@@ -1728,7 +1741,7 @@ func TestServeLiveNotesClear_RemovesEverythingItCanAndReportsTheRest(t *testing.
 	room, err := LiveRegistry.Create(projPath(project), "进行中的会")
 	require.NoError(t, err)
 	t.Cleanup(func() { LiveRegistry.Delete(room.Token()) })
-	require.NoError(t, service.StartLiveNote(room.Token(), pid, "进行中的会", 1_700_000_100_000))
+	require.NoError(t, livenotes.StartLiveNote(room.Token(), pid, "进行中的会", 1_700_000_100_000))
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions/all", project)
 	req.Method = http.MethodDelete
@@ -1748,7 +1761,7 @@ func TestServeLiveNotesClear_RemovesEverythingItCanAndReportsTheRest(t *testing.
 		_, statErr := os.Stat(dir)
 		assert.True(t, os.IsNotExist(statErr), "the folder goes with the record")
 	}
-	_, exists, err := service.GetLiveNote(room.Token())
+	_, exists, err := livenotes.GetLiveNote(room.Token())
 	require.NoError(t, err)
 	assert.True(t, exists, "a meeting that is still running survives a clear-all")
 }
@@ -1763,8 +1776,9 @@ func TestServeLiveNotesClear_SkipsAMeetingWhoseArtifactsAreGenerating(t *testing
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	require.NoError(t, service.SetLiveNoteMinutes(token, pid, "周会", service.LiveNotesStatusGenerating, "", "", ""))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	_, err = livenotes.ClaimArtifactJob(token, []livenotes.ArtifactKind{livenotes.ArtifactMinutes}, 0)
+	require.NoError(t, err)
 
 	req := liveNotesProjectRequest(t, "/api/live-share/notes/sessions/all", project)
 	req.Method = http.MethodDelete
@@ -1779,7 +1793,7 @@ func TestServeLiveNotesClear_SkipsAMeetingWhoseArtifactsAreGenerating(t *testing
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	assert.Equal(t, 0, body.Deleted)
 	assert.Equal(t, 1, body.Skipped)
-	_, exists, err := service.GetLiveNote(token)
+	_, exists, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	assert.True(t, exists)
 }
@@ -1795,7 +1809,7 @@ func TestServeLiveNotesClear_AlsoRemovesHiddenRows(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "旧记录", 0))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "旧记录", 0))
 	_, err = store.WriteExec(`UPDATE live_notes SET hidden = 1 WHERE token = ?`, token)
 	require.NoError(t, err)
 
@@ -1810,7 +1824,7 @@ func TestServeLiveNotesClear_AlsoRemovesHiddenRows(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	assert.Equal(t, 1, body.Deleted)
-	_, exists, err := service.GetLiveNote(token)
+	_, exists, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	assert.False(t, exists)
 }
@@ -1825,8 +1839,8 @@ func TestServeLiveNotesRename_UpdatesTheRecordTitle(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "11-01 17:35", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "11-01 17:35", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "11-01 17:35", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "11-01 17:35", 1_700_000_000_000)
 	require.NoError(t, err)
 	dirName := filepath.Base(paths.Dir)
 
@@ -1838,13 +1852,13 @@ func TestServeLiveNotesRename_UpdatesTheRecordTitle(t *testing.T) {
 	// The response carries the refreshed record: the caller redraws its header
 	// from it instead of re-reading the record itself.
 	var body struct {
-		Session service.MeetingRecord `json:"session"`
+		Session livenotes.MeetingRecord `json:"session"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	assert.Equal(t, token, body.Session.Token)
 	assert.Equal(t, "发版评审", body.Session.Title, "the stored title is trimmed")
 
-	record, exists, err := service.GetMeetingRecord(project, pid, token)
+	record, exists, err := livenotes.GetMeetingRecord(project, pid, token)
 	require.NoError(t, err)
 	require.True(t, exists)
 	assert.Equal(t, "发版评审", record.Title)
@@ -1863,7 +1877,7 @@ func TestServeLiveNotesRename_RejectsBlankAndOverlongTitles(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 
 	for name, title := range map[string]string{
 		"blank":    "   ",
@@ -1894,7 +1908,7 @@ func TestServeLiveNotesRename_UnknownOrForeignTokenIs404(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 
 	// Well-formed but unknown.
 	w := httptest.NewRecorder()
@@ -1911,7 +1925,7 @@ func TestServeLiveNotesRename_UnknownOrForeignTokenIs404(t *testing.T) {
 		"/api/live-share/notes/sessions?token="+token, other, map[string]string{"title": "别的会"}))
 	assert.Equal(t, http.StatusNotFound, w.Code)
 
-	record, exists, err := service.GetMeetingRecord(project, pid, token)
+	record, exists, err := livenotes.GetMeetingRecord(project, pid, token)
 	require.NoError(t, err)
 	require.True(t, exists)
 	assert.Equal(t, "周会", record.Title, "a refused rename must not touch the row")
@@ -1925,7 +1939,7 @@ func TestServeLiveShareNoteChat_IsIdempotentAndReadable(t *testing.T) {
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 
 	post := func(id, text string) int64 {
 		t.Helper()
@@ -1955,8 +1969,8 @@ func TestServeLiveShareNoteChat_IsIdempotentAndReadable(t *testing.T) {
 		"/api/live-share/notes/sessions/chat?token="+token, project))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var body struct {
-		Messages []service.LiveNoteChatMessage `json:"messages"`
-		Count    int                           `json:"count"`
+		Messages []livenotes.LiveNoteChatMessage `json:"messages"`
+		Count    int                             `json:"count"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Len(t, body.Messages, 2, "a retried message must not duplicate")
@@ -2058,8 +2072,8 @@ func TestServeLiveNotesList_ServesOneRecordByToken(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(paths.Minutes, []byte("MINUTES"), 0o644))
 
@@ -2069,8 +2083,8 @@ func TestServeLiveNotesList_ServesOneRecordByToken(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	var body struct {
-		Session  service.MeetingRecord   `json:"session"`
-		Sessions []service.MeetingRecord `json:"sessions"`
+		Session  livenotes.MeetingRecord   `json:"session"`
+		Sessions []livenotes.MeetingRecord `json:"sessions"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	assert.Equal(t, token, body.Session.Token)
@@ -2135,7 +2149,7 @@ func TestServeLiveNotesArtifact_NoFolderIs404(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "空会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "空会", 1_700_000_000_000))
 
 	w := httptest.NewRecorder()
 	ServeLiveNotesArtifact(w, liveNotesProjectRequest(t,
@@ -2151,9 +2165,9 @@ func TestServeLiveNotesArtifact_MissingFileIs404(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 	// The folder exists (audio was recorded) but the minutes were never written.
-	_, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	_, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 
 	w := httptest.NewRecorder()
@@ -2199,8 +2213,8 @@ func TestServeLiveNotesArtifact_ReadFailureIs500(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(paths.Minutes, []byte("MINUTES"), 0o000))
 	t.Cleanup(func() { _ = os.Chmod(paths.Minutes, 0o644) })
@@ -2276,7 +2290,7 @@ func TestServeLiveNotesDelete_RefusesEscapingFolderIs500(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 	_, err := store.WriteExec(`UPDATE live_notes SET dir_name = ? WHERE token = ?`, "../escape", token)
 	require.NoError(t, err)
 
@@ -2286,7 +2300,7 @@ func TestServeLiveNotesDelete_RefusesEscapingFolderIs500(t *testing.T) {
 	ServeLiveNotesSessions(w, req)
 	assertErrorKey(t, w, http.StatusInternalServerError, "")
 
-	_, exists, err := service.GetLiveNote(token)
+	_, exists, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	assert.True(t, exists, "a refused delete must not remove the record")
 }
@@ -2458,7 +2472,7 @@ func TestServeLiveShareNoteFiles_ClampsClosedAtToOpenedAt(t *testing.T) {
 		}}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	files, err := service.ListLiveNoteFiles(room.Token(), 0)
+	files, err := livenotes.ListLiveNoteFiles(room.Token(), 0)
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	assert.Equal(t, int64(5000), files[0].OpenedAt)
@@ -2551,7 +2565,7 @@ func TestServeLiveNotesAudioMerge_NothingRecordedIsOK(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "空会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "空会", 1_700_000_000_000))
 
 	w := httptest.NewRecorder()
 	ServeLiveNotesAudioMerge(w, liveReq(t, http.MethodPost, "/api/live-share/notes/audio/merge", project,
@@ -2577,8 +2591,8 @@ func TestServeLiveNotesAudioMerge_CorruptSegmentIs500(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(paths.Audio, "1700000000000-mic.webm"), []byte("not webm"), 0o644))
 
@@ -2612,7 +2626,7 @@ func TestServeLiveShareNotesMinutes_SegmentLookupFailureIs500(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 	dropTable(t, "live_notes_segments")
 
 	w := httptest.NewRecorder()
@@ -2694,8 +2708,8 @@ func TestPersistLiveNoteAudio_WriteFailureIsSwallowed(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	// MkdirAll on an existing directory succeeds, so EnsureMeetingDir still
 	// passes; the write inside it is what fails.
@@ -2707,23 +2721,23 @@ func TestPersistLiveNoteAudio_WriteFailureIsSwallowed(t *testing.T) {
 
 func TestLiveNoteMinutesContext_ScreenSectionIsAppended(t *testing.T) {
 	started := time.UnixMilli(1_700_000_000_000)
-	screens := []service.LiveNoteScreenShare{{Sharer: "host", SharerName: "主持人", StartedAt: 1_700_000_100_000}}
-	files := []service.LiveNoteFile{{Path: "/proj/a/main.go", OpenedAt: 1_700_000_050_000}}
-	info := service.LiveNoteMeetingInfo{StartedAt: started.UnixMilli(), ProjectPath: "/proj/a"}
+	screens := []livenotes.LiveNoteScreenShare{{Sharer: "host", SharerName: "主持人", StartedAt: 1_700_000_100_000}}
+	files := []livenotes.LiveNoteFile{{Path: "/proj/a/main.go", OpenedAt: 1_700_000_050_000}}
+	info := livenotes.LiveNoteMeetingInfo{StartedAt: started.UnixMilli(), ProjectPath: "/proj/a"}
 
 	// No screens: the file timeline alone, with no trailing separator.
-	onlyFiles := service.LiveNoteMinutesContext{Info: info, Files: files}.PromptSection()
+	onlyFiles := livenotes.LiveNoteMinutesContext{Info: info, Files: files}.PromptSection()
 	require.NotEmpty(t, onlyFiles)
 	assert.NotContains(t, onlyFiles, "屏幕共享")
 
 	// Both: one block for each, a blank line apart.
-	both := service.LiveNoteMinutesContext{Info: info, Files: files, Screens: screens}.PromptSection()
+	both := livenotes.LiveNoteMinutesContext{Info: info, Files: files, Screens: screens}.PromptSection()
 	assert.Contains(t, both, "屏幕共享")
 	assert.Contains(t, both, "\n\n", "the two timelines are separate blocks")
 	assert.Greater(t, len(both), len(onlyFiles))
 
 	// Screens only (no files opened): still a usable block.
-	onlyScreens := service.LiveNoteMinutesContext{Info: info, Screens: screens}.PromptSection()
+	onlyScreens := livenotes.LiveNoteMinutesContext{Info: info, Screens: screens}.PromptSection()
 	assert.Contains(t, onlyScreens, "屏幕共享")
 }
 
@@ -2733,20 +2747,20 @@ func TestLiveNoteMinutesContext_ScreenSectionIsAppended(t *testing.T) {
 func TestWriteLiveNotesMinutes_CountsChannelRecordings(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "audio"), 0o755))
-	for _, name := range []string{"1-mic.webm", "1-viewer-2.webm", service.LiveNoteMeetingAudioFile} {
+	for _, name := range []string{"1-mic.webm", "1-viewer-2.webm", livenotes.LiveNoteMeetingAudioFile} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "audio", name), []byte("a"), 0o644))
 	}
 	// Not a recording: the .gitignore keeps the binary audio out of the repo.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "audio", ".gitignore"), []byte("*\n"), 0o644))
 
-	paths := service.LiveNotesPathsIn(dir)
+	paths := livenotes.LiveNotesPathsIn(dir)
 	written := writeLiveNotesMinutes(paths, "周会", time.UnixMilli(1_700_000_000_000), "## 概要")
 	require.Equal(t, paths.Minutes, written)
 
 	body, err := os.ReadFile(written)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "2", "two channel recordings, not three and not one")
-	assert.Contains(t, string(body), service.LiveNoteMeetingAudioFile, "the merged track is linked")
+	assert.Contains(t, string(body), livenotes.LiveNoteMeetingAudioFile, "the merged track is linked")
 }
 
 // breakNotesFolder makes the meeting folder unusable on every platform.
@@ -2774,7 +2788,7 @@ func TestWriteLiveNotesMinutes_UnwritableFolderReturnsEmptyPath(t *testing.T) {
 		t.Skip("permission bits do not apply to root")
 	}
 	dir := t.TempDir()
-	paths := service.LiveNotesPathsIn(dir)
+	paths := livenotes.LiveNotesPathsIn(dir)
 	breakNotesFolder(t, dir)
 
 	assert.Empty(t, writeLiveNotesMinutes(paths, "周会", time.UnixMilli(1_700_000_000_000), "## 概要"))
@@ -2819,8 +2833,8 @@ func TestServeLiveShareNotesMinutes_MarkGeneratingFailureIs500(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	_, err := service.AppendLiveNoteSegment(context.Background(), token, pid, service.LiveNoteSegment{
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	_, err := livenotes.AppendLiveNoteSegment(context.Background(), token, pid, livenotes.LiveNoteSegment{
 		Channel: "mic", StartedAt: 1_000, Text: "内容",
 	})
 	require.NoError(t, err)
@@ -2842,10 +2856,10 @@ func TestServeLiveShareNoteSegment_AppendFailureIs500(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 	// The folder is created first: EnsureMeetingDir reuses the recorded name
 	// without writing, so only the transcription row's write can fail below.
-	_, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	_, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 
 	prev := stt.Current()
@@ -2887,21 +2901,20 @@ func TestGenerateLiveNotesArtifacts_UnwritableFolderStillStoresMinutes(t *testin
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	breakNotesFolder(t, paths.Dir)
 
-	generateLiveNotesArtifactsForTest(t, token, pid, project, "周会", []service.LiveNoteSegment{
+	generateLiveNotesArtifactsForTest(t, token, pid, project, "周会", []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_000, Text: "内容"},
 	})
 
-	note, ok, err := service.GetLiveNote(token)
+	note, ok, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, service.LiveNotesStatusReady, note.Status)
+	assert.True(t, artifactSettled(t, token, livenotes.ArtifactMinutes))
 	assert.Contains(t, note.Minutes, "## 概要")
-	assert.Empty(t, note.FilePath, "no file means no path, not a failed generation")
 	_, statErr := os.Stat(paths.Transcript)
 	assert.True(t, os.IsNotExist(statErr), "the transcript write failed and was only a warning")
 }
@@ -2923,14 +2936,14 @@ func TestGenerateLiveNotesArtifacts_SurvivesNotesWriteFailure(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	seedLiveNoteSegments(t, token, pid, []service.LiveNoteSegment{
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	seedLiveNoteSegments(t, token, pid, []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_000, Text: "内容"},
 	})
 	breakWrites(t, project)
 
 	// The job must return, not panic or block, on a database that cannot write.
-	runArtifactChain(token, pid, project, "周会", service.PlanForInitialJob(), false)
+	runArtifactChain(token, pid, project, "周会", livenotes.PlanForInitialJob(), false)
 }
 
 // A failing summariser plus a failing write: the failure still has to be
@@ -2948,13 +2961,13 @@ func TestGenerateLiveNotesArtifacts_FailedMinutesWithBrokenWrite(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	seedLiveNoteSegments(t, token, pid, []service.LiveNoteSegment{
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	seedLiveNoteSegments(t, token, pid, []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_000, Text: "内容"},
 	})
 	breakWrites(t, project)
 
-	runArtifactChain(token, pid, project, "周会", service.PlanForInitialJob(), false)
+	runArtifactChain(token, pid, project, "周会", livenotes.PlanForInitialJob(), false)
 }
 
 func TestServeLiveNotesDelete_ProjectLookupFailureIs500(t *testing.T) {
@@ -2986,15 +2999,15 @@ func TestGenerateLiveNotesArtifacts_MergesRecordedSegments(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	// A real MediaRecorder segment starts with the EBML magic; the merge
 	// validates it even on the single-segment (rename) path.
 	segment := filepath.Join(paths.Audio, "1700000000000-mic.webm")
 	require.NoError(t, os.WriteFile(segment, append([]byte{0x1A, 0x45, 0xDF, 0xA3}, []byte("audio")...), 0o644))
 
-	generateLiveNotesArtifactsForTest(t, token, pid, project, "周会", []service.LiveNoteSegment{
+	generateLiveNotesArtifactsForTest(t, token, pid, project, "周会", []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "内容"},
 	})
 
@@ -3018,19 +3031,19 @@ func TestGenerateLiveNotesArtifacts_SurvivesCorruptAudio(t *testing.T) {
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
-	paths, err := service.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	paths, err := livenotes.EnsureMeetingDir(token, pid, project, "周会", 1_700_000_000_000)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(paths.Audio, "1700000000000-mic.webm"), []byte("not webm"), 0o644))
 
-	generateLiveNotesArtifactsForTest(t, token, pid, project, "周会", []service.LiveNoteSegment{
+	generateLiveNotesArtifactsForTest(t, token, pid, project, "周会", []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "内容"},
 	})
 
-	note, ok, err := service.GetLiveNote(token)
+	_, ok, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, service.LiveNotesStatusReady, note.Status)
+	assert.True(t, artifactSettled(t, token, livenotes.ArtifactMinutes))
 }
 
 // The file and screen timelines are context, not content: losing either is a
@@ -3049,37 +3062,37 @@ func TestGenerateLiveNotesArtifacts_SurvivesTimelineLookupFailures(t *testing.T)
 	project := t.TempDir()
 	pid := cacheProjectID(t, project)
 	token := "0123456789abcdef0123456789abcdef"
-	require.NoError(t, service.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(token, pid, "周会", 1_700_000_000_000))
 	dropTable(t, "live_notes_files")
 	dropTable(t, "live_notes_screen")
 
-	generateLiveNotesArtifactsForTest(t, token, pid, project, "周会", []service.LiveNoteSegment{
+	generateLiveNotesArtifactsForTest(t, token, pid, project, "周会", []livenotes.LiveNoteSegment{
 		{Channel: "mic", Speaker: "我", StartedAt: 1_700_000_000_000, Text: "内容"},
 	})
 
-	note, ok, err := service.GetLiveNote(token)
+	note, ok, err := livenotes.GetLiveNote(token)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, service.LiveNotesStatusReady, note.Status)
+	assert.True(t, artifactSettled(t, token, livenotes.ArtifactMinutes))
 	assert.Contains(t, note.Minutes, "## 概要")
 }
 
 // generateLiveNotesArtifactsForTest runs the initial chain over the given
 // segments. The production chain reads segments from the database (the ASR
 // step may replace them), so the fixture has to store them first.
-func generateLiveNotesArtifactsForTest(t *testing.T, token string, projectID int64, projectPath, title string, segments []service.LiveNoteSegment) {
+func generateLiveNotesArtifactsForTest(t *testing.T, token string, projectID int64, projectPath, title string, segments []livenotes.LiveNoteSegment) {
 	t.Helper()
 	seedLiveNoteSegments(t, token, projectID, segments)
-	runArtifactChain(token, projectID, projectPath, title, service.PlanForInitialJob(), false)
+	runArtifactChain(token, projectID, projectPath, title, livenotes.PlanForInitialJob(), false)
 }
 
 // seedLiveNoteSegments stores the fixture transcript. Tests that deliberately
 // break the write pool must call this BEFORE breakWrites: the chain reads the
 // segments from the database, unlike the old in-memory function.
-func seedLiveNoteSegments(t *testing.T, token string, projectID int64, segments []service.LiveNoteSegment) {
+func seedLiveNoteSegments(t *testing.T, token string, projectID int64, segments []livenotes.LiveNoteSegment) {
 	t.Helper()
 	for _, seg := range segments {
-		_, err := service.AppendLiveNoteSegment(context.Background(), token, projectID, seg)
+		_, err := livenotes.AppendLiveNoteSegment(context.Background(), token, projectID, seg)
 		require.NoError(t, err)
 	}
 }
@@ -3088,8 +3101,8 @@ func seedLiveNoteSegments(t *testing.T, token string, projectID int64, segments 
 // points at 会议设置 → 纪要输出上限 for this one, while "model" points at the
 // provider. Getting this wrong sends the user to the wrong settings page.
 func TestArtifactErrorCode_MapsBudget(t *testing.T) {
-	err := errors.Join(service.ErrLiveNotesBudget, errors.New("max_tokens=1200"))
-	assert.Equal(t, service.ArtifactErrBudget, artifactErrorCode(service.ArtifactMinutes, err))
+	err := errors.Join(livenotes.ErrLiveNotesBudget, errors.New("max_tokens=1200"))
+	assert.Equal(t, livenotes.ArtifactErrBudget, artifactErrorCode(livenotes.ArtifactMinutes, err))
 }
 
 // TestSameProjectPath pins the two spellings of one directory. macOS reports
@@ -3124,7 +3137,7 @@ func TestStartLiveMeetingRecord_PersistsCreateTimeDiarize(t *testing.T) {
 
 	got := startLiveMeetingRecord(room.Token(), project, room)
 	require.Equal(t, pid, got)
-	on, err := service.MeetingDiarizeEnabled(room.Token())
+	on, err := livenotes.MeetingDiarizeEnabled(room.Token())
 	require.NoError(t, err)
 	assert.True(t, on, "the switch must be on before any audio arrives")
 }

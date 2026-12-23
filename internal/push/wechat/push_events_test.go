@@ -17,8 +17,7 @@ func pushedTexts(bodies []map[string]any) []string {
 }
 
 // Every session terminal state has its own wording: a cancelled run must not be
-// reported as completed, and a permission prompt must point at the queue
-// command rather than the send command.
+// reported as completed, and a waiting card must announce itself.
 func TestPushSessionEvent_CoversEveryStatus(t *testing.T) {
 	cases := []struct {
 		status string
@@ -26,7 +25,7 @@ func TestPushSessionEvent_CoversEveryStatus(t *testing.T) {
 	}{
 		{"completed", "PushSessionCompleted"},
 		{"cancelled", "PushSessionCancelled"},
-		{"permission_pending", "PushActionRequired"},
+		{"card_pending", "PushActionRequired"},
 	}
 
 	for _, tc := range cases {
@@ -50,23 +49,23 @@ func TestPushSessionEvent_CoversEveryStatus(t *testing.T) {
 	}
 }
 
-// A permission prompt carries the tool name and the reply hint that queues a
-// message — the user cannot answer it from the notification otherwise.
-func TestPushSessionEvent_PermissionPromptCarriesToolAndQueueHint(t *testing.T) {
+// 待确认卡的提示带卡片标题与详情，并让用户回应用里确认——IM 里答不了这张卡，
+// 所以正文里没有回复命令。
+func TestPushSessionEvent_CardPendingPromptCarriesTitleAndDetail(t *testing.T) {
 	defer setupPushMode("wechat")()
 	startedManager(t, common.SubscriberInfo{UserID: "u", ContextToken: "ctx"})
 	mgr, bodies := newSendServer(t, `{"ret":0}`)
 	SetManager(mgr)
 
-	if !PushSessionEvent("abcdef1234567890", "permission_pending", "会话", "", "/p", "Bash", `{"command":"ls"}`) {
-		t.Fatal("permission prompt must be delivered")
+	if !PushSessionEvent("abcdef1234567890", "card_pending", "会话", "", "/p", "删除任务", "任务「每日备份」") {
+		t.Fatal("card pending prompt must be delivered")
 	}
 
 	texts := pushedTexts(*bodies)
 	if len(texts) != 1 {
 		t.Fatalf("want one message, got %d", len(texts))
 	}
-	for _, want := range []string{"Bash", "ls"} {
+	for _, want := range []string{"删除任务", "任务「每日备份」", common.T("PushOpenAppHint")} {
 		if !strings.Contains(texts[0], want) {
 			t.Fatalf("body %q must carry %q", texts[0], want)
 		}

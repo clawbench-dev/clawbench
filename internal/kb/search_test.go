@@ -13,13 +13,13 @@ import (
 // setTestGlobals installs a store as the package's active one for the duration
 // of a test. The KB lifecycle functions are process-global by design (one
 // knowledge base per server), so tests must install and restore them.
-func setTestGlobals(t *testing.T, st *Store, cfg model.KBConfig) {
+func setTestGlobals(t *testing.T, st *Store) {
 	t.Helper()
 	mu.Lock()
 	oldStore, oldEmb, oldCfg, oldRAG := globalStore, globalEmbedder, globalCfg, globalRAG
 	globalStore = st
 	globalEmbedder = nil
-	globalCfg = cfg
+	globalCfg = model.KBConfig{}
 	globalRAG = model.RAGConfig{ChunkSize: 512, ChunkOverlap: 64}
 	mu.Unlock()
 	t.Cleanup(func() {
@@ -50,11 +50,11 @@ func seedDoc(t *testing.T, st *Store, colID int64, title, text, location string)
 	return docID
 }
 
-func TestSearchFTSAndContext(t *testing.T) {
+func TestSearchFTS(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{AutoInject: true, InjectTopN: 2, InjectMaxChars: 500, InjectMinSimilarity: 0.35})
+	setTestGlobals(t, st)
 
-	colID, err := st.CreateCollection(Collection{Name: "公司制度", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "公司制度", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	seedDoc(t, st, colID, "员工手册.pdf", "公司的报销流程是先提交申请，再等财务审批。", "第 12 页")
 
@@ -80,65 +80,13 @@ func TestSearchFTSAndContext(t *testing.T) {
 	require.Equal(t, "员工手册.pdf", res.Results[0].DocumentTitle)
 	require.Equal(t, "第 12 页", res.Results[0].Location)
 	require.NotEmpty(t, res.Results[0].MatchPositions)
-
-	ctxText, refs := BuildContext(context.Background(), "报销流程是什么", 0, model.KBConfig{
-		AutoInject: true, InjectTopN: 2, InjectMaxChars: 500, InjectMinSimilarity: 0.35,
-	})
-	require.NotEmpty(t, ctxText)
-	require.Contains(t, ctxText, "[知识库参考]")
-	require.Contains(t, ctxText, "员工手册.pdf")
-	require.Contains(t, ctxText, "第 12 页")
-	require.NotEmpty(t, refs)
-}
-
-func TestBuildContextSkipsShortAndSlashQueries(t *testing.T) {
-	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{AutoInject: true, InjectTopN: 2, InjectMaxChars: 500})
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
-	require.NoError(t, err)
-	seedDoc(t, st, colID, "a.txt", "知识库内容", "")
-
-	cfg := model.KBConfig{AutoInject: true, InjectTopN: 2, InjectMaxChars: 500}
-	text, refs := BuildContext(context.Background(), "a", 0, cfg)
-	require.Empty(t, text)
-	require.Empty(t, refs)
-
-	text, refs = BuildContext(context.Background(), "/compact", 0, cfg)
-	require.Empty(t, text)
-	require.Empty(t, refs)
-
-	// AutoInject off means no retrieval at all.
-	text, refs = BuildContext(context.Background(), "知识库内容", 0, model.KBConfig{AutoInject: false})
-	require.Empty(t, text)
-	require.Empty(t, refs)
-}
-
-func TestBuildContextRespectsAutoInjectFlag(t *testing.T) {
-	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{AutoInject: true, InjectTopN: 2, InjectMaxChars: 500})
-
-	onID, err := st.CreateCollection(Collection{Name: "参与", Scope: ScopeGlobal, AutoInject: true})
-	require.NoError(t, err)
-	offID, err := st.CreateCollection(Collection{Name: "不参与", Scope: ScopeGlobal, AutoInject: false})
-	require.NoError(t, err)
-
-	seedDoc(t, st, onID, "公开.txt", "蓝色鲸鱼的生活习性", "")
-	seedDoc(t, st, offID, "私密.txt", "红色鲸鱼的内部记录", "")
-
-	text, refs := BuildContext(context.Background(), "鲸鱼", 0, model.KBConfig{
-		AutoInject: true, InjectTopN: 4, InjectMaxChars: 500,
-	})
-	require.NotEmpty(t, text)
-	require.Contains(t, text, "公开.txt")
-	require.NotContains(t, text, "私密.txt")
-	require.Len(t, refs, 1)
 }
 
 func TestSearchRejectsForeignCollection(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{AutoInject: true})
+	setTestGlobals(t, st)
 
-	otherID, err := st.CreateCollection(Collection{Name: "别人的", Scope: ScopeProject, ProjectID: 99, AutoInject: true})
+	otherID, err := st.CreateCollection(Collection{Name: "别人的", Scope: ScopeProject, ProjectID: 99})
 	require.NoError(t, err)
 
 	_, err = Search(context.Background(), SearchParams{
@@ -151,7 +99,7 @@ func TestSearchRejectsForeignCollection(t *testing.T) {
 
 func TestSearchEmptyQuery(t *testing.T) {
 	st := newTestStore(t)
-	setTestGlobals(t, st, model.KBConfig{})
+	setTestGlobals(t, st)
 	res, err := Search(context.Background(), SearchParams{Query: "   ", ProjectID: 0})
 	require.NoError(t, err)
 	require.Empty(t, res.Results)

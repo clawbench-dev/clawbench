@@ -7,9 +7,9 @@ import (
 
 	"clawbench/internal/filex"
 	"clawbench/internal/httpx"
+	"clawbench/internal/mailwork"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 )
 
 // maxMailAttachPaths bounds one staging request. The composer is a single
@@ -73,13 +73,13 @@ func ServeMailAttachments(w http.ResponseWriter, r *http.Request) {
 		absPaths = append(absPaths, abs)
 	}
 
-	atts, err := service.StageMailAttachments(absPaths)
+	atts, err := mailwork.StageMailAttachments(absPaths)
 	if err != nil {
 		writeMailError(w, r, err)
 		return
 	}
 	if atts == nil {
-		atts = []service.MailStagedAttachment{}
+		atts = []mailwork.MailStagedAttachment{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "attachments": atts})
 }
@@ -97,7 +97,7 @@ func materializeArchiveEntry(w http.ResponseWriter, r *http.Request, archiveAbs,
 		case errors.Is(err, filex.ErrArchiveEntryNotFound):
 			httpx.WriteLocalizedError(w, r, model.NotFound(nil, "FileNotFoundShort"))
 		case errors.Is(err, filex.ErrArchiveExtractLimit):
-			writeMailError(w, r, service.ErrMailAttachmentTooLarge)
+			writeMailError(w, r, mailwork.ErrMailAttachmentTooLarge)
 		default:
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "ArchiveInvalid")
 		}

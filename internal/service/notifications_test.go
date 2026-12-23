@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -36,7 +37,7 @@ func setupNotificationsDB(t *testing.T) (*sql.DB, func()) {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL DEFAULT ''
 		);
-	` + NotificationsDDL)
+	` + dbschema.NotificationsDDL)
 	require.NoError(t, err)
 	return db, func() { db.Close() }
 }

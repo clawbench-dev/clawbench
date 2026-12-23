@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"clawbench/internal/filewatch"
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 
 	"github.com/coder/websocket"
 )
@@ -34,7 +34,7 @@ const (
 	// Watch accounting: each connection holds one watch on the browsed
 	// directory, one on the open file's parent, and one per distinct parent
 	// directory of its registered media paths (capped per client at
-	// service.MaxMediaWatchPaths). Watches are refcounted across connections, so
+	// filewatch.MaxMediaWatchPaths). Watches are refcounted across connections, so
 	// the process-wide total is bounded by the number of DISTINCT directories
 	// referenced — at most maxWatchClients*(2+MaxMediaWatchPaths) in the worst
 	// case, but far fewer in practice since clients share the same tree.
@@ -71,7 +71,7 @@ type fileWatchMessage struct {
 }
 
 // fileWatchServerMsg is a server → client control message. Event frames are
-// marshaled straight from service.WatchEvent instead (it already carries
+// marshaled straight from filewatch.WatchEvent instead (it already carries
 // {"type","path"}), so the frontend sees the same shape it did over SSE.
 type fileWatchServerMsg struct {
 	Type     string `json:"type"`
@@ -145,15 +145,15 @@ func resolveWatchPaths(projectPath, dirRel, fileRel string) (dirAbs, fileAbs str
 // the project root. Joining an absolute path would silently watch the wrong
 // file (ValidatePath joins, so "/tmp/a.png" became "<project>/tmp/a.png").
 //
-// The list is capped at service.MaxMediaWatchPaths; each distinct parent
+// The list is capped at filewatch.MaxMediaWatchPaths; each distinct parent
 // directory costs one inotify watch, so an unbounded list would let one client
 // exhaust the process-wide limit.
 func resolveWatchMediaPaths(projectPath string, rels []string) []string {
 	if len(rels) == 0 {
 		return nil
 	}
-	if len(rels) > service.MaxMediaWatchPaths {
-		rels = rels[:service.MaxMediaWatchPaths]
+	if len(rels) > filewatch.MaxMediaWatchPaths {
+		rels = rels[:filewatch.MaxMediaWatchPaths]
 	}
 	out := make([]string, 0, len(rels))
 	seen := make(map[string]struct{}, len(rels))
@@ -219,7 +219,7 @@ func FileWatchWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fw := service.GlobalFileWatcher
+	fw := filewatch.GlobalFileWatcher
 	if fw == nil {
 		writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "FileWatcherNotAvailable")
 		return
@@ -320,7 +320,7 @@ func readWatchWSMessages(
 	ctx context.Context,
 	conn *websocket.Conn,
 	writeMu *sync.Mutex,
-	fw *service.FileWatcher,
+	fw *filewatch.FileWatcher,
 	clientID, projectPath string,
 	cancel context.CancelFunc,
 ) {

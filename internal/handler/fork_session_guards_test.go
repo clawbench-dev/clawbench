@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"clawbench/internal/service"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,7 +110,7 @@ func TestServeForkSession_UntitledSourceUsesFallbackTitle(t *testing.T) {
 	w := callHandler(ServeForkSession, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	msgs, err := service.GetMessagesBySessionIDRaw(decodeForkSessionID(t, w))
+	msgs, err := store.GetMessagesBySessionIDRaw(decodeForkSessionID(t, w))
 	require.NoError(t, err)
 	require.Len(t, msgs, 1)
 	assert.NotEmpty(t, msgs[0].Content, "the notice must still name a subject")

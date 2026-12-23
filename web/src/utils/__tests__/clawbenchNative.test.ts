@@ -189,3 +189,132 @@ describe('clawbenchNative tunnel transport bridge', () => {
     expect(await getNative()?.getTunnelTransportH2Enabled?.()).toBeUndefined()
   })
 })
+
+describe('局域网扫描（lan scan）桥接封装', () => {
+  it('supportsLanScan 认能力位；没有能力位时看有没有方法', async () => {
+    const mod = await import('../clawbenchNative')
+    expect(mod.supportsLanScan()).toBe(false) // 网页端：没有原生桥
+
+    setNative({ isNativeApp: () => true, getCapabilities: () => ({ lanScan: true }) })
+    expect(mod.supportsLanScan()).toBe(true)
+    setNative({ isNativeApp: () => true, getCapabilities: () => ({ lanScan: false }) })
+    expect(mod.supportsLanScan()).toBe(false)
+
+    // 老壳没有能力位：有方法就算能。
+    setNative({ isNativeApp: () => true, getCapabilities: () => ({}), scanLanDevices: () => ({}) })
+    expect(mod.supportsLanScan()).toBe(true)
+  })
+
+  it('listLanInterfaces 认同数组、认 JSON 字符串、也认 {"interfaces":[]} 的老形态', async () => {
+    const mod = await import('../clawbenchNative')
+    const list = [{ name: 'eth0', ip: '192.168.1.5', cidr: '192.168.1.0/24', default: true }]
+
+    setNative({ isNativeApp: () => true, listLanInterfaces: async () => list })
+    expect(await mod.listLanInterfaces()).toEqual(list)
+
+    setNative({ isNativeApp: () => true, listLanInterfaces: () => JSON.stringify(list) })
+    expect(await mod.listLanInterfaces()).toEqual(list)
+
+    setNative({ isNativeApp: () => true, listLanInterfaces: () => JSON.stringify({ interfaces: list }) })
+    expect(await mod.listLanInterfaces()).toEqual(list)
+
+    // 读不出来就是空数组（调用方据此显示「没有可扫描的网卡」），不抛。
+    setNative({ isNativeApp: () => true, listLanInterfaces: async () => { throw new Error('boom') } })
+    expect(await mod.listLanInterfaces()).toEqual([])
+
+    delete (window as any).ClawBenchNative
+    expect(await mod.listLanInterfaces()).toEqual([])
+  })
+
+  it('scanLanDevices 走 Promise 形态（桌面 / 鸿蒙）', async () => {
+    const mod = await import('../clawbenchNative')
+    const result = { subnet: '192.168.1.0/24', scanned: 254, truncated: false, elapsed_ms: 5, devices: [] }
+    setNative({ isNativeApp: () => true, scanLanDevices: async () => result })
+    expect(await mod.scanLanDevices('192.168.1.0/24')).toEqual(result)
+
+    // 鸿蒙那侧回来的是 JSON 字符串，照样解开。
+    setNative({ isNativeApp: () => true, scanLanDevices: async () => JSON.stringify(result) })
+    expect(await mod.scanLanDevices('')).toEqual(result)
+
+    delete (window as any).ClawBenchNative
+  })
+
+  it('scanLanDevices 走安卓异步回调：认 {ok:true,result} 信封与 {ok:false,error}', async () => {
+    const mod = await import('../clawbenchNative')
+    const result = { subnet: '192.168.1.0/24', scanned: 254, truncated: false, elapsed_ms: 5, devices: [] }
+
+    let captured: { cidr: string; reqId: string } | null = null
+    setNative({
+      isNativeApp: () => true,
+      scanLanDevicesAsync: (cidr: string, reqId: string) => {
+        captured = { cidr, reqId }
+        // 模拟原生层扫完回调：拿到的 reqId 必须原样回来。
+        setTimeout(() => {
+          ;(window as any).__clawbenchLanScanResult?.(reqId, JSON.stringify({ ok: true, result }))
+        }, 0)
+      },
+    })
+    expect(await mod.scanLanDevices('192.168.1.0/24')).toEqual(result)
+    expect(captured!.cidr).toBe('192.168.1.0/24')
+    expect(captured!.reqId).toBeTruthy()
+
+    delete (window as any).__clawbenchLanScanResult
+    setNative({
+      isNativeApp: () => true,
+      scanLanDevicesAsync: (_cidr: string, reqId: string) => {
+        setTimeout(() => {
+          ;(window as any).__clawbenchLanScanResult?.(reqId, JSON.stringify({ ok: false, error: '网段不对' }))
+        }, 0)
+      },
+    })
+    await expect(mod.scanLanDevices('nope')).rejects.toThrow('网段不对')
+
+    delete (window as any).ClawBenchNative
+    await expect(mod.scanLanDevices('')).rejects.toThrow()
+  })
+
+  it('并发扫描分别接收自己的回调结果', async () => {
+    const mod = await import('../clawbenchNative')
+    const resultA = { subnet: '192.168.1.0/24', scanned: 254, truncated: false, elapsed_ms: 5, devices: [] }
+    const resultB = { subnet: '10.0.0.0/24', scanned: 254, truncated: false, elapsed_ms: 6, devices: [] }
+    const requests = new Map<string, string>()
+    setNative({
+      isNativeApp: () => true,
+      scanLanDevicesAsync: (cidr: string, reqId: string) => requests.set(reqId, cidr),
+    })
+
+    const first = mod.scanLanDevices('192.168.1.0/24')
+    const second = mod.scanLanDevices('10.0.0.0/24')
+    const entries = [...requests.entries()]
+    expect(entries).toHaveLength(2)
+    expect(entries[0][0]).not.toBe(entries[1][0])
+
+    const callback = (window as any).__clawbenchLanScanResult
+    callback(entries[1][0], JSON.stringify({ ok: true, result: resultB }))
+    callback(entries[0][0], JSON.stringify({ ok: true, result: resultA }))
+    await expect(first).resolves.toEqual(resultA)
+    await expect(second).resolves.toEqual(resultB)
+    delete (window as any).ClawBenchNative
+  })
+
+  it('过期的回调（id 对不上）被忽略，不会把结果给到下一次调用', async () => {
+    const mod = await import('../clawbenchNative')
+    const result = { subnet: '10.0.0.0/24', scanned: 254, truncated: false, elapsed_ms: 5, devices: [] }
+
+    let reqId = ''
+    setNative({
+      isNativeApp: () => true,
+      scanLanDevicesAsync: (_cidr: string, id: string) => {
+        reqId = id
+        setTimeout(() => {
+          ;(window as any).__clawbenchLanScanResult?.('stale-id', JSON.stringify({ ok: true, result: { devices: [{ ip: '1.2.3.4', ports: [] }] } }))
+          ;(window as any).__clawbenchLanScanResult?.(id, JSON.stringify({ ok: true, result }))
+        }, 0)
+      },
+    })
+
+    expect(await mod.scanLanDevices('10.0.0.0/24')).toEqual(result)
+    expect(reqId).toBeTruthy()
+    delete (window as any).ClawBenchNative
+  })
+})

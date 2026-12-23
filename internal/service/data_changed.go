@@ -63,7 +63,7 @@ func BroadcastDataChanged(projectPath, scope, appID, sessionID string) {
 }
 
 // turnTerminalStatus reports whether a session status ends a turn. Only then
-// is it worth telling pages to look again; "running" and "permission_pending"
+// is it worth telling pages to look again; "running" and "card_pending"
 // mean the turn is still in flight.
 func turnTerminalStatus(status string) bool {
 	switch status {

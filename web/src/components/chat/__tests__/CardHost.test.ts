@@ -5,16 +5,18 @@ import { nextTick } from 'vue'
 
 const state = vi.hoisted(() => ({
   spec: null as null | Record<string, unknown>,
+  decl: null as null | { title: string; icon: string; presentation: string },
   module: null as null | { mount: (el: HTMLElement, ctx: any) => void | (() => void) },
   loaded: [] as string[],
   decisions: {} as Record<string, Record<string, unknown>>,
 }))
 
-vi.mock('@/utils/cardSpecs', () => ({
-  cardSpecsEpoch: { value: 0 },
-  cardSpecsLoaded: () => true,
-  loadCardSpecs: () => Promise.resolve({}),
+vi.mock('@/utils/renderers', () => ({
+  renderersEpoch: { value: 0 },
+  renderersLoaded: () => true,
+  loadRenderers: () => Promise.resolve(new Map()),
   getCardSpec: () => state.spec,
+  resolveCardDecl: () => state.decl,
 }))
 
 vi.mock('@/utils/cardModule', () => ({
@@ -22,11 +24,6 @@ vi.mock('@/utils/cardModule', () => ({
     state.loaded.push(url)
     return state.module ? Promise.resolve(state.module) : Promise.reject(new Error('no module'))
   },
-}))
-
-vi.mock('@/utils/cardDecisions', () => ({
-  loadCardDecisions: () => Promise.resolve(state.decisions),
-  invalidateCardDecisions: vi.fn(),
 }))
 
 vi.mock('@/composables/useUiScale', () => ({
@@ -50,7 +47,7 @@ function mountCard(block: Record<string, unknown> = {}, readOnly = false) {
       block: {
         type: 'card',
         id: 'card-1',
-        name: 'scheduled-task',
+        name: 'todo',
         input: { id: 42 },
         text: 'Task #42 created',
         ...block,
@@ -67,7 +64,7 @@ function mountCard(block: Record<string, unknown> = {}, readOnly = false) {
 
 describe('CardHost', () => {
   beforeEach(() => {
-    state.spec = { tag: 'scheduled-task', app: 'task-card', title: 'Scheduled task', entry: 'card.js', dataSource: 'task' }
+    state.spec = { tag: 'todo', app: 'task-card', title: 'Scheduled task', entry: 'card.js', dataSource: 'task' }
     state.module = { mount: vi.fn(() => vi.fn()) }
     state.loaded = []
     state.decisions = {}
@@ -77,32 +74,42 @@ describe('CardHost', () => {
     vi.unstubAllGlobals()
   })
 
-  it('is expanded by default and mounts the module', async () => {
+  it('is always expanded and mounts the module right away', async () => {
     const wrapper = mountCard()
     await flushPromises()
 
-    expect(wrapper.find('.chat-card-strip').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.card-host-mount').exists()).toBe(true)
     expect(state.loaded).toEqual(['/api/apps/task-card/ui/card.js'])
     expect(state.module!.mount).toHaveBeenCalledTimes(1)
     const [el, ctx] = vi.mocked(state.module!.mount).mock.calls[0] as [HTMLElement, any]
     expect(el).toBe(wrapper.find('.card-host-mount').element)
     expect(ctx.data).toEqual({ id: 42 })
-    expect(ctx.card.action).toBe('scheduled-task')
+    expect(ctx.card.action).toBe('todo')
     expect(ctx.card.brief).toBe('Task #42 created')
   })
 
-  it('unmounts the module when collapsed and remounts when expanded', async () => {
+  it('adds no shell of its own: the module draws the whole card', async () => {
+    // A card module already ships its own border and title. Wrapping it in a
+    // platform strip + card frame drew the same card twice, so the host is a
+    // mount point and nothing else.
     const cleanup = vi.fn()
     state.module = { mount: vi.fn(() => cleanup) }
     const wrapper = mountCard()
     await flushPromises()
 
-    await wrapper.find('.chat-card-strip').trigger('click')
-    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
+    expect(wrapper.find('.chat-card-body').exists()).toBe(false)
+    expect(wrapper.find('.card-host-chevron').exists()).toBe(false)
+    // No platform frame around the mount point either.
+    expect(wrapper.find('.card-host').classes()).not.toContain('chat-inline-card')
+    expect(wrapper.find('.card-host').classes()).not.toContain('tool-detail')
 
-    await wrapper.find('.chat-card-strip').trigger('click')
+    // Clicking the host must not unmount the module or drop it from the DOM.
+    await wrapper.find('.card-host').trigger('click')
     await flushPromises()
-    expect(state.module!.mount).toHaveBeenCalledTimes(2)
+    expect(cleanup).not.toHaveBeenCalled()
+    expect(wrapper.find('.card-host-mount').exists()).toBe(true)
+    expect(state.module!.mount).toHaveBeenCalledTimes(1)
   })
 
   it('degrades to the stored text when no app declares the tag', () => {
@@ -137,16 +144,18 @@ describe('CardHost', () => {
     wrapper.unmount()
   })
 
-  it('has no dismiss control — a card can only be collapsed', async () => {
+  it('has no dismiss control, no fold control and no platform strip', async () => {
     const wrapper = mountCard()
     await flushPromises()
     expect(wrapper.find('.card-host-dismiss').exists()).toBe(false)
-    expect(wrapper.find('.card-host-chevron').exists()).toBe(true)
+    expect(wrapper.find('.card-host-chevron').exists()).toBe(false)
+    expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
+    expect(wrapper.find('.card-host-mount').exists()).toBe(true)
   })
 
   it('reads a hosted card through its readPath', async () => {
     state.spec = {
-      tag: 'scheduled-task', app: 'todo-app', kind: 'hosted',
+      tag: 'todo', app: 'todo-app', kind: 'hosted',
       readPath: '/api/todos/{{id}}', entry: 'card.js',
     }
     let captured: any
@@ -225,7 +234,7 @@ describe('CardHost', () => {
 
   it('reads a hosted card through its readPath', async () => {
     state.spec = {
-      tag: 'scheduled-task', app: 'todo-app', kind: 'hosted',
+      tag: 'todo', app: 'todo-app', kind: 'hosted',
       readPath: '/api/todos/{{id}}', entry: 'card.js',
     }
     let captured: any
@@ -295,5 +304,65 @@ describe('CardHost 数据变化', () => {
     expect(dataRevision(appDataScope('todo-app'))).toBe(1)
     // 别的应用不该被带上。
     expect(dataRevision(appDataScope('other-app'))).toBe(0)
+  })
+})
+
+// ── 内置卡片：平台自己画的（没有应用目录、没有模块文件）──
+describe('CardHost 内置卡片', () => {
+  beforeEach(() => {
+    state.spec = null
+    state.module = null
+    state.loaded = []
+    state.decisions = {}
+  })
+
+  it('scheduled-task 的卡片即使清单里没有应用声明，也画成 TaskChatCard', async () => {
+    const wrapper = mount(CardHost, {
+      props: {
+        block: { type: 'card', id: 'c1', name: 'scheduled-task', input: { id: 42 }, text: '已创建定时任务 #42' },
+        sessionId: 's1',
+        taskEntry: { taskId: 42, task: { id: 42, name: '每天备份', cronExpr: '0 9 * * *', status: 'active', runCount: 1, runningCount: 0, repeatMode: 'unlimited', maxRuns: 0 }, loading: false, deleted: false },
+      },
+      global: { plugins: [i18n], stubs: { Box: LucideStub, ChevronUp: LucideStub, ChevronDown: LucideStub, Clock: LucideStub } },
+    })
+    await flushPromises()
+    await flushPromises()
+
+    // 内置卡不走应用的模块加载：一个 HTTP 请求都不该发。
+    expect(state.loaded).toEqual([])
+    expect(wrapper.find('.scheduled-task-card').exists()).toBe(true)
+    expect(wrapper.text()).toContain('每天备份')
+    wrapper.unmount()
+  })
+
+  it('内置卡的点击冒成 task-card-click，带任务 id', async () => {
+    const wrapper = mount(CardHost, {
+      props: {
+        block: { type: 'card', id: 'c1', name: 'scheduled-task', input: { id: 42 }, text: '已创建定时任务 #42' },
+        sessionId: 's1',
+        taskEntry: { taskId: 42, task: { id: 42, name: '每天备份', cronExpr: '0 9 * * *', status: 'active', runCount: 1, runningCount: 0, repeatMode: 'unlimited', maxRuns: 0 }, loading: false, deleted: false },
+      },
+      global: { plugins: [i18n], stubs: { Box: LucideStub, ChevronUp: LucideStub, ChevronDown: LucideStub, Clock: LucideStub } },
+    })
+    await flushPromises()
+    await flushPromises()
+
+    await wrapper.find('.scheduled-task-card').trigger('click')
+    expect(wrapper.emitted('task-card-click')?.[0]).toEqual([42])
+    wrapper.unmount()
+  })
+
+  it('分享页（readOnly）内置卡也只显示兜底文本', async () => {
+    const wrapper = mount(CardHost, {
+      props: {
+        block: { type: 'card', id: 'c1', name: 'scheduled-task', input: { id: 42 }, text: '已创建定时任务 #42' },
+        sessionId: 's1',
+        readOnly: true,
+      },
+      global: { plugins: [i18n], stubs: { Box: LucideStub, ChevronUp: LucideStub, ChevronDown: LucideStub, Clock: LucideStub } },
+    })
+    await flushPromises()
+    expect(wrapper.find('.card-host-plain').text()).toBe('已创建定时任务 #42')
+    expect(wrapper.find('.scheduled-task-card').exists()).toBe(false)
   })
 })

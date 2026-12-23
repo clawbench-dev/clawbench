@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"clawbench/internal/model"
-
 	"github.com/stretchr/testify/require"
 )
 
@@ -296,7 +294,7 @@ func TestSanitizeFileName(t *testing.T) {
 // network; it must be a fetch failure that names the address.
 func TestAddDocumentFromURL_OfflineIsAFetchFailure(t *testing.T) {
 	col := newCollectionForImport(t)
-	setTestGlobals(t, currentStore(), model.KBConfig{})
+	setTestGlobals(t, currentStore())
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := srv.URL
@@ -311,7 +309,7 @@ func TestAddDocumentFromURL_OfflineIsAFetchFailure(t *testing.T) {
 // into a metadata-service request.
 func TestAddDocumentFromURL_RedirectToPrivateIsRefused(t *testing.T) {
 	col := newCollectionForImport(t)
-	setTestGlobals(t, currentStore(), model.KBConfig{})
+	setTestGlobals(t, currentStore())
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)

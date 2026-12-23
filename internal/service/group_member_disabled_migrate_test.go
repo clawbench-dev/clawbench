@@ -3,16 +3,17 @@ package service
 import (
 	"testing"
 
-	"clawbench/internal/db"
+	dbmig "clawbench/internal/db"
 
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // MigrateGroupMemberDisabled converts the legacy "removed member" representation
 // (archived=1 on a group_member row) into the reversible disabled flag, and must
 // leave every other archived row alone.
 func TestMigrateGroupMemberDisabled(t *testing.T) {
-	setupGroupDB(t)
+	testfixtures.GroupDB(t)
 	project := "/tmp/grouptest-disabled-migration"
 	if _, err := store.ProjectIDForPath(project); err != nil {
 		t.Fatalf("ProjectIDForPath: %v", err)
@@ -44,7 +45,7 @@ func TestMigrateGroupMemberDisabled(t *testing.T) {
 		t.Fatalf("ArchiveSession: %v", err)
 	}
 
-	if !db.MigrateGroupMemberDisabled() {
+	if !dbmig.MigrateGroupMemberDisabled() {
 		t.Fatal("migration must report success")
 	}
 
@@ -81,7 +82,7 @@ func TestMigrateGroupMemberDisabled(t *testing.T) {
 	}
 
 	// Idempotent: a second run changes nothing.
-	if !db.MigrateGroupMemberDisabled() {
+	if !dbmig.MigrateGroupMemberDisabled() {
 		t.Fatal("second run must report success")
 	}
 	if err := store.ReadDB().QueryRow("SELECT archived, disabled FROM chat_sessions WHERE id = ?", legacyID).Scan(&archived, &disabled); err != nil {

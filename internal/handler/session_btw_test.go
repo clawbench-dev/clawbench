@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 
@@ -76,24 +77,27 @@ func withBtwAgent(t *testing.T, baseURL string) {
 	const providerID = int64(91)
 	model.ReplaceProviders([]*model.Provider{{
 		ID: providerID, Name: "btw-test", Protocol: model.ProviderProtocolOpenAI,
+		// The fake endpoint speaks chat completions; a provider that names no
+		// wire API is called on the Responses endpoint instead.
+		WireAPI: model.ProviderWireChat,
 		BaseURL: baseURL, APIKey: "k", Models: []string{"btw-model"}, DefaultModel: "btw-model",
 	}})
 	t.Cleanup(func() { model.ReplaceProviders(nil) })
 
-	prevAgent, hadAgent := model.Agents[service.BuiltinAgentID]
+	prevAgent, hadAgent := model.Agents[builtintask.BuiltinAgentID]
 	prevMap := model.Agents
 	if model.Agents == nil {
 		model.Agents = map[string]*model.Agent{}
 	}
 	pid := providerID
-	model.Agents[service.BuiltinAgentID] = &model.Agent{
-		ID: service.BuiltinAgentID, Name: "ClawBench Agent",
+	model.Agents[builtintask.BuiltinAgentID] = &model.Agent{
+		ID: builtintask.BuiltinAgentID, Name: "ClawBench Agent",
 		Backend: "builtin", BuiltinBackend: true,
 		ProviderID: &pid, PreferredModel: "btw-model",
 	}
 	t.Cleanup(func() {
 		if hadAgent {
-			prevMap[service.BuiltinAgentID] = prevAgent
+			prevMap[builtintask.BuiltinAgentID] = prevAgent
 			model.Agents = prevMap
 			return
 		}
@@ -119,12 +123,12 @@ func TestServeBtwQuestion_NoBuiltinAgentStillRecords(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
-	prevAgent, hadAgent := model.Agents[service.BuiltinAgentID]
+	prevAgent, hadAgent := model.Agents[builtintask.BuiltinAgentID]
 	prevMap := model.Agents
 	model.Agents = map[string]*model.Agent{}
 	t.Cleanup(func() {
 		if hadAgent {
-			prevMap[service.BuiltinAgentID] = prevAgent
+			prevMap[builtintask.BuiltinAgentID] = prevAgent
 		}
 		model.Agents = prevMap
 	})

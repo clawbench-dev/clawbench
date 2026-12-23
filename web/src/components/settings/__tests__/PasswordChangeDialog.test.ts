@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
 import { mount, VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { nextTick, defineComponent, h, ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 
 // Mock apiPost before importing the component
@@ -9,6 +9,7 @@ vi.mock('@/utils/api', () => ({
 }))
 
 import PasswordChangeDialog from '@/components/settings/PasswordChangeDialog.vue'
+import TabPanel from '@/components/common/TabPanel.vue'
 import { apiPost } from '@/utils/api'
 
 // PasswordChangeDialog renders inside BottomSheet which teleports its overlay
@@ -602,5 +603,55 @@ describe('PasswordChangeDialog', () => {
 
     // Clean up
     getState(w).submitting = false
+  })
+
+  it('closes instead of reopening when its owning tab goes inactive while submitting', async () => {
+    vi.mocked(apiPost).mockImplementation(() => new Promise(() => {}))
+    const activeTab = ref('settings')
+    const open = ref(true)
+    const Host = defineComponent({
+      setup() {
+        return { activeTab, open }
+      },
+      render() {
+        return h(TabPanel, { tabId: 'settings', activeTab: activeTab.value }, () => [
+          h(PasswordChangeDialog, {
+            open: open.value,
+            onClose: () => { open.value = false },
+          }),
+        ])
+      },
+    })
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    wrapper = mount(Host, {
+      attachTo: host,
+      global: { stubs: globalStubs, plugins: [i18n] },
+    })
+    await nextTick()
+    const dialog = wrapper.findComponent(PasswordChangeDialog)
+    const s = getState(dialog)
+    s.currentPassword = 'old-password'
+    s.newPassword = 'newpass1'
+    s.confirmPassword = 'newpass1'
+    await nextTick()
+
+    void s.submit()
+    await nextTick()
+    expect(s.submitting).toBe(true)
+
+    activeTab.value = 'chat'
+    await nextTick()
+    await nextTick()
+    expect(open.value).toBe(false)
+    expect(dialog.emitted('close')).toBeTruthy()
+
+    // Returning to the settings tab must not bring the aborted dialog back.
+    activeTab.value = 'settings'
+    await nextTick()
+    await nextTick()
+    expect(($('.bs-overlay') as HTMLElement | null)?.style.display).toBe('none')
+
+    s.submitting = false
   })
 })

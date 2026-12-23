@@ -14,141 +14,99 @@ import (
 	"clawbench/internal/skill"
 )
 
-// 技能的手工编辑与删除 —— 记忆那边对应的是 EditMemory / ArchiveMemory。
+// 技能的删除与回收站 —— 记忆那边对应的是 ArchiveMemory。
 //
-// 为什么要有：记忆的每一条都能「改一句话」「删除」，技能却只能看历史。两个
-// 页签既然对等（记忆看记忆、技能看技能），卡片上的动作也该对等。
-//
-// 这里只碰托管技能（ManagedSkillsRoot 之下），改动立即生效，没有历史版本
-// 也不提供回退。
+// 技能卡片不再提供改名 / 改简介：技能是一个 markdown 文件，内容多，直接在
+// 文件里改（面板上的「打开」跳到文件查看器）。这里只碰托管技能
+// （ManagedSkillsRoot 之下），删除立即生效，保留期内可恢复。
 
 // ErrSkillNotFound means the named managed skill does not exist (or was deleted).
 var ErrSkillNotFound = errors.New("selfimprove: skill not found")
-
-// ErrSkillNameTaken means a rename would collide with an existing skill.
-var ErrSkillNameTaken = errors.New("selfimprove: skill name already used")
 
 // ErrSkillRestoreConflict means a live skill with that name already exists,
 // so restoring the deleted one would overwrite it.
 var ErrSkillRestoreConflict = errors.New("selfimprove: skill restore conflict")
 
-// EditManagedSkill updates a skill's description and/or its directory name.
-//
-//   - description: the frontmatter `description` (what the injected skill table
-//     shows). The body is left byte-for-byte untouched.
-//   - name: a NEW directory name, i.e. a rename. Empty = keep the current name.
-func EditManagedSkill(scope Scope, projectID int64, name, newName, description string) (ManagedSkill, error) {
-	path, current, err := readManagedSkillForEdit(scope, projectID, name)
-	if err != nil {
-		return ManagedSkill{}, err
-	}
-	newName = strings.TrimSpace(newName)
-	if newName != "" && newName != name {
-		if err := validateSkillRename(scope, projectID, newName); err != nil {
-			return ManagedSkill{}, err
-		}
-	}
-	if desc := strings.TrimSpace(description); desc != "" {
-		next, editErr := replaceFrontmatterDescription(current, desc)
-		if editErr != nil {
-			return ManagedSkill{}, editErr
-		}
-		current = next
-	}
-	// Renaming moves the directory, so the frontmatter `name:` has to follow:
-	// the scanner reads the NAME from the frontmatter, and a file whose name
-	// and directory disagree is warned about and (for the slash-command menu)
-	// unusable. Without this the renamed skill would vanish from the list.
-	if newName != "" && newName != name {
-		next, editErr := replaceFrontmatterName(current, newName)
-		if editErr != nil {
-			return ManagedSkill{}, editErr
-		}
-		current = next
-	}
+// ErrSkillScopeConflict means the target scope already has a skill with that
+// name, so moving this one over would overwrite it.
+var ErrSkillScopeConflict = errors.New("selfimprove: skill name already used in the target scope")
 
-	if err := writeFileAtomic(path, []byte(current)); err != nil {
-		return ManagedSkill{}, err
-	}
-	if newName != "" && newName != name {
-		if err := renameManagedSkill(scope, projectID, name, newName); err != nil {
-			return ManagedSkill{}, err
-		}
-		name = newName
-	}
-	skill.Global().Invalidate()
-	return readManagedSkillEntry(scope, projectID, name)
-}
+// ErrSkillNeedsProject means a scope move needed a registered project (demote
+// to a project, or promote from one) and the caller has none.
+var ErrSkillNeedsProject = errors.New("selfimprove: skill scope move needs a project")
 
-// readManagedSkillForEdit resolves the skill file and its current content.
-func readManagedSkillForEdit(scope Scope, projectID int64, name string) (path, content string, err error) {
-	if !managedSkillNameRE.MatchString(name) {
-		return "", "", fmt.Errorf("invalid skill name %q", name)
-	}
-	p, err := ManagedSkillPath(scope, projectID, name)
-	if err != nil {
-		return "", "", err
-	}
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", "", ErrSkillNotFound
-		}
-		return "", "", err
-	}
-	return p, string(raw), nil
-}
-
-// validateSkillRename rejects a new name that is malformed or already taken.
-func validateSkillRename(scope Scope, projectID int64, newName string) error {
-	if !managedSkillNameRE.MatchString(newName) {
-		return fmt.Errorf("invalid skill name %q", newName)
-	}
-	target, err := ManagedSkillPath(scope, projectID, newName)
-	if err != nil {
-		return err
-	}
-	if _, statErr := os.Stat(target); statErr == nil {
-		return ErrSkillNameTaken
-	}
-	return nil
-}
-
-func readManagedSkillEntry(scope Scope, projectID int64, name string) (ManagedSkill, error) {
+// skillDirFor resolves the skill directory for callers that already validated
+// the name. A project scope whose directory cannot be resolved (no project
+// path) is an error, never filepath.Dir("") — that is ".", the process CWD,
+// and deleting or moving that would be catastrophic.
+func skillDirFor(scope Scope, projectID int64, name string) (string, error) {
 	path, err := ManagedSkillPath(scope, projectID, name)
 	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(path), nil
+}
+
+// MoveManagedSkillScope moves one managed skill between 项目 and 全局, keeping
+// its directory (the SKILL.md body is untouched; only the scope folder changes).
+//
+// It is a move, not a copy: the skill leaves its old scope folder, so the same
+// name does not appear twice (once in each scope) with one copy silently
+// drifting from the other. The direction is decided by the target: moving to
+// global takes the project's copy, moving to project takes the global one.
+// A same-named skill already in the target scope is refused rather than
+// overwritten.
+func MoveManagedSkillScope(name string, projectID int64, target Scope) (ManagedSkill, error) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+	if !managedSkillNameRE.MatchString(name) {
+		return ManagedSkill{}, fmt.Errorf("invalid skill name %q", name)
+	}
+	if target != ScopeGlobal && target != ScopeProject {
+		return ManagedSkill{}, fmt.Errorf("unknown scope %q", target)
+	}
+	if projectID <= 0 {
+		return ManagedSkill{}, ErrSkillNeedsProject
+	}
+	var srcScope Scope
+	if target == ScopeGlobal {
+		srcScope = ScopeProject
+	} else {
+		srcScope = ScopeGlobal
+	}
+	srcDir, err := skillDirFor(srcScope, projectID, name)
+	if err != nil {
 		return ManagedSkill{}, err
 	}
-	raw, err := os.ReadFile(path)
+	dstDir, err := skillDirFor(target, projectID, name)
 	if err != nil {
+		return ManagedSkill{}, err
+	}
+	if _, err = os.Stat(srcDir); err != nil {
 		if os.IsNotExist(err) {
 			return ManagedSkill{}, ErrSkillNotFound
 		}
 		return ManagedSkill{}, err
 	}
-	_, desc, _ := parseSkillFrontmatter(string(raw))
-	return ManagedSkill{
-		Name:        name,
-		Scope:       scope,
-		ProjectID:   projectID,
-		Path:        path,
-		Description: desc,
-	}, nil
-}
-
-// renameManagedSkill moves the skill directory to the new name.
-func renameManagedSkill(scope Scope, projectID int64, from, to string) error {
-	fromDir := filepath.Dir(mustSkillPath(scope, projectID, from))
-	toDir := filepath.Dir(mustSkillPath(scope, projectID, to))
-	if err := os.Rename(fromDir, toDir); err != nil {
-		return fmt.Errorf("重命名技能失败：%w", err)
+	if _, err = os.Stat(dstDir); err == nil {
+		return ManagedSkill{}, ErrSkillScopeConflict
 	}
-	return nil
-}
+	if err = os.MkdirAll(filepath.Dir(dstDir), 0o755); err != nil {
+		return ManagedSkill{}, fmt.Errorf("移动技能失败：%w", err)
+	}
+	if err = os.Rename(srcDir, dstDir); err != nil {
+		return ManagedSkill{}, fmt.Errorf("移动技能失败：%w", err)
+	}
+	skill.Global().Invalidate()
 
-func mustSkillPath(scope Scope, projectID int64, name string) string {
-	p, _ := ManagedSkillPath(scope, projectID, name)
-	return p
+	skills, err := ListManagedSkills(projectID)
+	if err != nil {
+		return ManagedSkill{}, err
+	}
+	for _, s := range skills {
+		if s.Name == name && s.Scope == target {
+			return s, nil
+		}
+	}
+	return ManagedSkill{}, ErrSkillNotFound
 }
 
 // DeletedSkill records one deleted managed skill: what it was and when it went.
@@ -187,8 +145,11 @@ func DeleteManagedSkill(scope Scope, projectID int64, name string, by DeletedBy,
 	if !managedSkillNameRE.MatchString(name) {
 		return fmt.Errorf("invalid skill name %q", name)
 	}
-	dir := filepath.Dir(mustSkillPath(scope, projectID, name))
-	if _, err := os.Stat(dir); err != nil {
+	dir, err := skillDirFor(scope, projectID, name)
+	if err != nil {
+		return err
+	}
+	if _, err = os.Stat(dir); err != nil {
 		if os.IsNotExist(err) {
 			return ErrSkillNotFound
 		}
@@ -327,7 +288,10 @@ func RestoreSkill(scope Scope, projectID int64, name string) error {
 		}
 		return err
 	}
-	dst := filepath.Dir(mustSkillPath(scope, projectID, name))
+	dst, err := skillDirFor(scope, projectID, name)
+	if err != nil {
+		return err
+	}
 	if _, statErr := os.Stat(dst); statErr == nil {
 		return ErrSkillRestoreConflict
 	}
@@ -521,127 +485,4 @@ func ClearDeletedSkills(projectID int64) (int, error) {
 		skill.Global().Invalidate()
 	}
 	return removed, nil
-}
-
-// replaceFrontmatterDescription rewrites only the `description:` line of the
-// frontmatter, leaving every other byte of the file alone.
-//
-// It is line-based on purpose: a YAML round trip would reorder or reformat the
-// frontmatter (and could drop keys it does not know about), i.e. a description
-// edit would silently rewrite the user's file.
-func replaceFrontmatterDescription(content, description string) (string, error) {
-	if !strings.HasPrefix(content, "---") {
-		return "", errors.New("技能文件缺少 frontmatter，无法改简介")
-	}
-	afterOpen := content[3:]
-	closeIdx := strings.Index(afterOpen, "\n---")
-	if closeIdx < 0 {
-		return "", errors.New("技能文件的 frontmatter 没有结尾，无法改简介")
-	}
-	fm := afterOpen[:closeIdx]
-	rest := afterOpen[closeIdx:]
-
-	lines := strings.Split(fm, "\n")
-	replaced := false
-	for i, l := range lines {
-		if strings.HasPrefix(strings.TrimSpace(l), "description:") {
-			lines[i] = "description: " + yamlScalar(description)
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		// No description line: append one so the edit still lands (the scanner
-		// requires the key, so the skill would otherwise stay invisible).
-		lines = append(lines, "description: "+yamlScalar(description))
-	}
-	out := strings.Join(lines, "\n") + rest
-	return "---" + out, nil
-}
-
-// replaceFrontmatterName rewrites only the `name:` line of the frontmatter,
-// leaving every other byte alone — same line-based rule as the description
-// rewrite above.
-func replaceFrontmatterName(content, name string) (string, error) {
-	if !strings.HasPrefix(content, "---") {
-		return "", errors.New("技能文件缺少 frontmatter，无法改名")
-	}
-	afterOpen := content[3:]
-	closeIdx := strings.Index(afterOpen, "\n---")
-	if closeIdx < 0 {
-		return "", errors.New("技能文件的 frontmatter 没有结尾，无法改名")
-	}
-	fm := afterOpen[:closeIdx]
-	rest := afterOpen[closeIdx:]
-
-	lines := strings.Split(fm, "\n")
-	replaced := false
-	for i, l := range lines {
-		if strings.HasPrefix(strings.TrimSpace(l), "name:") {
-			lines[i] = "name: " + yamlScalar(name)
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		lines = append(lines, "name: "+yamlScalar(name))
-	}
-	return "---" + strings.Join(lines, "\n") + rest, nil
-}
-
-// yamlScalar quotes a description for a `key: value` line. Values that YAML
-// would misread (leading punctuation, a colon followed by a space, a quote) are
-// double-quoted with the quote and backslash escaped.
-func yamlScalar(s string) string {
-	needsQuote := s == "" ||
-		strings.ContainsAny(s, ":#\"'") ||
-		strings.HasPrefix(s, "- ") ||
-		strings.HasPrefix(s, "? ") ||
-		strings.HasPrefix(s, "[") ||
-		strings.HasPrefix(s, "{") ||
-		strings.HasPrefix(s, "*") ||
-		strings.HasPrefix(s, "&") ||
-		strings.HasPrefix(s, "!") ||
-		strings.HasPrefix(s, "|") ||
-		strings.HasPrefix(s, ">") ||
-		strings.HasPrefix(s, "%") ||
-		strings.HasPrefix(s, "@") ||
-		strings.HasPrefix(s, "`")
-	if !needsQuote {
-		return s
-	}
-	escaped := strings.ReplaceAll(s, `\`, `\\`)
-	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-	return `"` + escaped + `"`
-}
-
-// parseSkillFrontmatter reads the name and description out of a SKILL.md.
-//
-// It is a line scan rather than a YAML round trip for the same reason
-// replaceFrontmatterDescription is: the file must not be reformatted. A buffer
-// without frontmatter reports ok=false instead of empty strings, so "the file
-// has no description" and "the file is broken" stay distinguishable.
-func parseSkillFrontmatter(content string) (name, description string, ok bool) {
-	if !strings.HasPrefix(content, "---") {
-		return "", "", false
-	}
-	afterOpen := content[3:]
-	closeIdx := strings.Index(afterOpen, "\n---")
-	if closeIdx < 0 {
-		return "", "", false
-	}
-	for _, l := range strings.Split(afterOpen[:closeIdx], "\n") {
-		t := strings.TrimSpace(l)
-		switch {
-		case strings.HasPrefix(t, "name:"):
-			name = strings.Trim(strings.TrimSpace(t[len("name:"):]), `"'`)
-		case strings.HasPrefix(t, "description:"):
-			v := strings.TrimSpace(t[len("description:"):])
-			v = strings.Trim(v, `"'`)
-			v = strings.ReplaceAll(v, `\"`, `"`)
-			v = strings.ReplaceAll(v, `\\`, `\`)
-			description = v
-		}
-	}
-	return name, description, true
 }

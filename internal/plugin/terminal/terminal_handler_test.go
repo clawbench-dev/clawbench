@@ -13,7 +13,7 @@ import (
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
-	"clawbench/internal/service"
+	"clawbench/internal/quickaccess"
 	"clawbench/internal/terminal"
 
 	"github.com/stretchr/testify/assert"
@@ -32,6 +32,7 @@ func TestTerminalStatusRouteRequiresAuth(t *testing.T) {
 	})
 
 	model.SessionToken = "test-token"
+	model.CookieToken = "test-token"
 	SetTerminalManager(nil)
 
 	mux := http.NewServeMux()
@@ -333,7 +334,7 @@ func TestServeQuickCommands_ListEmpty(t *testing.T) {
 	w := callHandler(ServeQuickCommands, req)
 	assertOK(t, w)
 
-	var items []service.QuickCommand
+	var items []quickaccess.QuickCommand
 	decodeRespJSON(t, w.Body, &items)
 	assert.NotNil(t, items, "should return empty array, not nil")
 	assert.Empty(t, items)
@@ -386,16 +387,16 @@ func TestServeQuickCommands_ListWithItems(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	_, err := service.AddQuickCommand("Build", "go build ./...", false, false, "")
+	_, err := quickaccess.AddQuickCommand("Build", "go build ./...", false, false, "")
 	require.NoError(t, err)
-	_, err = service.AddQuickCommand("Test", "go test ./...", false, true, "")
+	_, err = quickaccess.AddQuickCommand("Test", "go test ./...", false, true, "")
 	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodGet, "/api/terminal/quick-commands", nil)
 	w := callHandler(ServeQuickCommands, req)
 	assertOK(t, w)
 
-	var items []service.QuickCommand
+	var items []quickaccess.QuickCommand
 	decodeRespJSON(t, w.Body, &items)
 	assert.Len(t, items, 2)
 }
@@ -415,13 +416,13 @@ func TestServeQuickCommands_ListFiltersByProjectCookie(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	_, _ = service.AddQuickCommand("全局", "g", false, false, "")
-	_, _ = service.AddQuickCommand("项目A", "a", false, false, "/proj/a")
+	_, _ = quickaccess.AddQuickCommand("全局", "g", false, false, "")
+	_, _ = quickaccess.AddQuickCommand("项目A", "a", false, false, "/proj/a")
 
 	req := newRequest(t, http.MethodGet, "/api/terminal/quick-commands", nil)
 	w := callHandler(ServeQuickCommands, req)
 	assertOK(t, w)
-	var global []service.QuickCommand
+	var global []quickaccess.QuickCommand
 	decodeRespJSON(t, w.Body, &global)
 	assert.Len(t, global, 1)
 	assert.Equal(t, "全局", global[0].Label)
@@ -429,7 +430,7 @@ func TestServeQuickCommands_ListFiltersByProjectCookie(t *testing.T) {
 	req = withProjectCookie(newRequest(t, http.MethodGet, "/api/terminal/quick-commands", nil), "/proj/a")
 	w = callHandler(ServeQuickCommands, req)
 	assertOK(t, w)
-	var proj []service.QuickCommand
+	var proj []quickaccess.QuickCommand
 	decodeRespJSON(t, w.Body, &proj)
 	assert.Len(t, proj, 2)
 }
@@ -453,9 +454,9 @@ func TestServeQuickCommands_CreateProjectOnlyWithCookie(t *testing.T) {
 	w := callHandler(ServeQuickCommands, req)
 	assert.Equal(t, http.StatusCreated, w.Code)
 
-	global, _ := service.GetQuickCommands("")
+	global, _ := quickaccess.GetQuickCommands("")
 	assert.Len(t, global, 0)
-	proj, _ := service.GetQuickCommands("/proj/y")
+	proj, _ := quickaccess.GetQuickCommands("/proj/y")
 	assert.Len(t, proj, 1)
 	assert.True(t, proj[0].ProjectOnly)
 }
@@ -466,7 +467,7 @@ func TestServeQuickCommandByID_Update(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	id, err := service.AddQuickCommand("Old", "old cmd", false, false, "")
+	id, err := quickaccess.AddQuickCommand("Old", "old cmd", false, false, "")
 	require.NoError(t, err)
 
 	body := map[string]any{
@@ -484,7 +485,7 @@ func TestServeQuickCommandByID_Delete(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	id, err := service.AddQuickCommand("Delete", "rm -rf /", false, false, "")
+	id, err := quickaccess.AddQuickCommand("Delete", "rm -rf /", false, false, "")
 	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodDelete, "/api/terminal/quick-commands/"+fmt.Sprint(id), nil)
@@ -496,7 +497,7 @@ func TestServeQuickCommandByID_UpdateProjectOnlyWithoutCookie(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	id, _ := service.AddQuickCommand("Old", "old", false, false, "")
+	id, _ := quickaccess.AddQuickCommand("Old", "old", false, false, "")
 
 	body := map[string]any{"label": "项目", "command": "cmd", "project_only": true}
 	req := newRequest(t, http.MethodPut, "/api/terminal/quick-commands/"+fmt.Sprint(id), body)
@@ -508,16 +509,16 @@ func TestServeQuickCommandByID_UpdateProjectOnlyWithCookie(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	id, _ := service.AddQuickCommand("Old", "old", false, false, "")
+	id, _ := quickaccess.AddQuickCommand("Old", "old", false, false, "")
 
 	body := map[string]any{"label": "项目", "command": "cmd", "project_only": true}
 	req := withProjectCookie(newRequest(t, http.MethodPut, "/api/terminal/quick-commands/"+fmt.Sprint(id), body), "/proj/w")
 	w := callHandler(ServeQuickCommandByID, req)
 	assertOK(t, w)
 
-	global, _ := service.GetQuickCommands("")
+	global, _ := quickaccess.GetQuickCommands("")
 	assert.Len(t, global, 0)
-	proj, _ := service.GetQuickCommands("/proj/w")
+	proj, _ := quickaccess.GetQuickCommands("/proj/w")
 	assert.Len(t, proj, 1)
 	assert.True(t, proj[0].ProjectOnly)
 }
@@ -593,7 +594,7 @@ func TestServeTerminalHistory_ListEmpty(t *testing.T) {
 	w := callHandler(ServeTerminalHistory, req)
 	assertOK(t, w)
 
-	var items []service.TerminalCommand
+	var items []terminal.TerminalCommand
 	decodeRespJSON(t, w.Body, &items)
 	assert.NotNil(t, items, "should return empty array, not nil")
 	assert.Empty(t, items)
@@ -603,14 +604,14 @@ func TestServeTerminalHistory_ListAfterRecord(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	_, err := service.RecordTerminalCommand("git status", "")
+	_, err := terminal.RecordTerminalCommand("git status", "")
 	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodGet, "/api/terminal/history", nil)
 	w := callHandler(ServeTerminalHistory, req)
 	assertOK(t, w)
 
-	var items []service.TerminalCommand
+	var items []terminal.TerminalCommand
 	decodeRespJSON(t, w.Body, &items)
 	require.Len(t, items, 1)
 	assert.Equal(t, "git status", items[0].Command)
@@ -621,16 +622,16 @@ func TestServeTerminalHistory_SearchQuery(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	_, err := service.RecordTerminalCommand("git status", "")
+	_, err := terminal.RecordTerminalCommand("git status", "")
 	require.NoError(t, err)
-	_, err = service.RecordTerminalCommand("ls -la", "")
+	_, err = terminal.RecordTerminalCommand("ls -la", "")
 	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodGet, "/api/terminal/history?q=git", nil)
 	w := callHandler(ServeTerminalHistory, req)
 	assertOK(t, w)
 
-	var items []service.TerminalCommand
+	var items []terminal.TerminalCommand
 	decodeRespJSON(t, w.Body, &items)
 	require.Len(t, items, 1)
 	assert.Equal(t, "git status", items[0].Command)
@@ -640,14 +641,14 @@ func TestServeTerminalHistory_Clear(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	_, err := service.RecordTerminalCommand("git status", "")
+	_, err := terminal.RecordTerminalCommand("git status", "")
 	require.NoError(t, err)
 
 	req := newRequest(t, http.MethodDelete, "/api/terminal/history", nil)
 	w := callHandler(ServeTerminalHistory, req)
 	assertOK(t, w)
 
-	items, err := service.ListTerminalCommands("", "", 10)
+	items, err := terminal.ListTerminalCommands("", "", 10)
 	require.NoError(t, err)
 	assert.Empty(t, items)
 }
@@ -665,9 +666,9 @@ func TestServeTerminalHistoryByID_Delete(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	_, err := service.RecordTerminalCommand("git status", "")
+	_, err := terminal.RecordTerminalCommand("git status", "")
 	require.NoError(t, err)
-	items, err := service.ListTerminalCommands("", "", 10)
+	items, err := terminal.ListTerminalCommands("", "", 10)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 
@@ -675,7 +676,7 @@ func TestServeTerminalHistoryByID_Delete(t *testing.T) {
 	w := callHandler(ServeTerminalHistoryByID, req)
 	assertOK(t, w)
 
-	items, err = service.ListTerminalCommands("", "", 10)
+	items, err = terminal.ListTerminalCommands("", "", 10)
 	require.NoError(t, err)
 	assert.Empty(t, items)
 }
@@ -715,7 +716,7 @@ func TestServeTerminalHistoryByID_Sync(t *testing.T) {
 	decodeRespJSON(t, w.Body, &result)
 	assert.Equal(t, float64(2), result["added"], "both lines of the controlled history file must be imported")
 
-	items, err := service.ListTerminalCommands("", "", 10)
+	items, err := terminal.ListTerminalCommands("", "", 10)
 	require.NoError(t, err)
 	assert.Len(t, items, 2)
 }

@@ -16,7 +16,8 @@
 // switch. App-owned fields (persona, skills, MCP, and the three tool grants
 // until the user touches them) are overwritten on every sync; user-owned fields
 // (backend, provider, model, effort, auto-approve, disabled, project scope,
-// budgets) are never touched.
+// budgets) are never touched by a sync. A (re)install is the one exception:
+// SyncAppOnInstall turns every agent the app declares back on.
 package appagents
 
 import (
@@ -79,8 +80,10 @@ func Sync(reg *apphost.Registry) error {
 
 	// Anything with a source pair that is no longer desired belongs to an app
 	// that was removed by hand or broke. Disable it rather than delete it: the
-	// conversations that reference it still open, and a repair (fix the
-	// manifest, restore the directory) brings it back on the next scan.
+	// conversations that reference it still open, and reinstalling the app
+	// brings it back (SyncAppOnInstall). A plain rescan does not re-enable it:
+	// disabled is user-owned, so the scan cannot tell "the user turned it off"
+	// from "the app was missing last time".
 	for _, a := range model.GetAgentList() {
 		if a.SourceApp == "" || installed[a.SourceApp] {
 			continue
@@ -128,6 +131,38 @@ func SyncApp(reg *apphost.Registry, appID string) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// SyncAppOnInstall reconciles one app as part of an install or reinstall.
+//
+// On top of SyncApp it turns ON every agent the app declares, whatever
+// disabled it: the user's switch or an earlier broken/missing manifest. A
+// (re)install is an explicit reset of the app's agents, so the two are not
+// told apart. Agents the manifest no longer declares stay disabled — the app
+// does not provide them.
+func SyncAppOnInstall(reg *apphost.Registry, appID string) error {
+	if err := SyncApp(reg, appID); err != nil {
+		return err
+	}
+	if reg == nil {
+		return nil
+	}
+	m, ok := reg.Get(appID)
+	if !ok {
+		return nil
+	}
+	for i := range m.Agents {
+		a := findBySource(appID, m.Agents[i].ID)
+		if a == nil || !a.Disabled {
+			continue
+		}
+		if err := agentstore.SetAgentDisabled(a.ID, false); err != nil {
+			return err
+		}
+		model.UpdateAgent(a.ID, func(x *model.Agent) { x.Disabled = false })
+		slog.Info("app agent enabled on install", "agent", a.ID, "app", appID)
 	}
 	return nil
 }
@@ -182,18 +217,18 @@ func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, sk
 	policy.Allow = append([]string(nil), manifestTools.Allow...)
 	policy = policy.Normalized()
 
+	// The app agent runs on the SAME HARNESS as the default agent (design #15):
+	// the vendor, ACP command, model list and capability snapshot are that
+	// harness row's, not the agent's. Only the persona and the app's grants are
+	// set here; everything AI-side is derived from the harness at load time.
 	agent := &model.Agent{
 		ID:                      id,
 		Name:                    a.Name,
 		Specialty:               a.Description,
-		Backend:                 def.Backend,
-		AcpCommand:              def.AcpCommand,
+		HarnessID:               def.HarnessID,
 		ProviderID:              def.ProviderID,
-		Models:                  append([]model.AgentModel(nil), def.Models...),
-		ModelsAutoDetected:      def.ModelsAutoDetected,
 		PreferredModel:          def.PreferredModel,
 		ThinkingEffort:          def.ThinkingEffort,
-		ThinkingEffortLevels:    append([]string(nil), def.ThinkingEffortLevels...),
 		PreferredThinkingEffort: def.PreferredThinkingEffort,
 		AutoApprove:             def.AutoApprove,
 		CustomSystemPrompt:      prompt,
@@ -205,15 +240,15 @@ func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, sk
 		SkillUnpicked:           skillsOff,
 		SourceApp:               m.ID,
 		SourceKey:               a.ID,
-		BuiltinBackend:          def.BuiltinBackend,
 	}
-	agent.RuntimeSystemPrompt = model.ComposeSystemPrompt(prompt, agent.BuiltinBackend)
 
 	if err := agentstore.SaveAgent(store.WriteDB(), agent); err != nil {
 		return err
 	}
+	// AddAgent recomputes the backend-derived fields (including the composed
+	// prompt) before publishing, so nothing has to be assigned here.
 	model.AddAgent(agent)
-	slog.Info("app agent created", "agent", agent.ID, "app", m.ID, "backend", agent.Backend)
+	slog.Info("app agent created", "agent", agent.ID, "app", m.ID, "harness", agent.HarnessID)
 	return nil
 }
 
@@ -266,7 +301,6 @@ func updateAgent(existing *model.Agent, a *apphost.AppAgent, prompt, av string, 
 		if mergedTools != nil {
 			x.ToolPolicy = *mergedTools
 		}
-		x.RuntimeSystemPrompt = model.ComposeSystemPrompt(prompt, x.BuiltinBackend)
 	})
 	// 勾选清单真的变了：注入缓存只按 agentID+projectPath 存，不自动感知清单变化，
 	// 必须显式清一次，否则已缓存的会话继续按旧勾选跑。
@@ -312,6 +346,11 @@ func DeleteForApp(appID string) error {
 		if a.SupportsACP() {
 			ai.GetACPConnManager().CloseConnsByAgentID(a.ID)
 		}
+		// The cached capability record outlives the row; a re-install reuses
+		// the id, so it must not be served as the new agent's model list.
+		// Dropped BEFORE the agent leaves the roster, which is where Forget
+		// resolves its harness from.
+		ai.GetAgentCapabilityRegistry().Forget(a.ID)
 		model.DeleteAgent(a.ID)
 		slog.Info("app agent deleted with app", "agent", a.ID, "app", appID)
 	}
@@ -397,9 +436,9 @@ func canonicalSkills(names []string) []string {
 
 // mcpPolicy builds the MCP checklist the manifest implies for one agent.
 //
-// 清单里的 mcp[] 只是这个智能体的初始勾选：点名的勾上，同一个应用里没点名的
+// 清单里的 mcp[] 只是这个专家的初始勾选：点名的勾上，同一个应用里没点名的
 // 取消（应用自带的资源默认勾上，不取消就会全给）。应用之外的资源（ClawBench
-// 内置、用户自己配的全局服务）不写进名单，走默认表——跟普通智能体一样。
+// 内置、用户自己配的全局服务）不写进名单，走默认表——跟普通专家一样。
 //
 // 每次应用同步（安装 / 升级 / 列表刷新）都按清单重写，用户改过的选择会被覆盖，
 // 这是既定规则（界面有提示）。
@@ -423,7 +462,7 @@ func mcpPolicy(m *apphost.Manifest, a *apphost.AppAgent) model.MCPServerPolicy {
 //
 // 清单里的 skills 只是初始勾选：点名的勾上，应用目录里没点名的技能取消（应用
 // 自带的技能默认勾上）。应用之外的技能（ClawBench 自带、你主动加的、扫描发现的）
-// 不写进名单，走默认表——跟普通智能体一样。
+// 不写进名单，走默认表——跟普通专家一样。
 func skillChecklist(a *apphost.AppAgent, appDir string) (picked, unpicked []string) {
 	declared := make(map[string]bool, len(a.Skills))
 	for _, n := range canonicalSkills(a.Skills) {

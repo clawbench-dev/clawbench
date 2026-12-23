@@ -286,6 +286,29 @@ function portOf(url: string): number {
 }
 
 /**
+ * This machine's non-loopback IPv4 addresses.
+ *
+ * Fed to `reservedPortsForEmbedded` so a saved row naming one of them
+ * (`http://192.168.1.5:20000` on this very laptop) still reserves its port,
+ * while a row pointing at another machine does not. A failure here just means
+ * fewer reservations, never a failed start.
+ */
+function localInterfaceAddresses(): string[] {
+  try {
+    const out: string[] = []
+    for (const addrs of Object.values(os.networkInterfaces())) {
+      for (const a of addrs ?? []) {
+        const family = String(a.family)
+        if (family === 'IPv4' || family === '4') out.push(a.address)
+      }
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+/**
  * Ports worth probing for a server left running by a previous launch.
  *
  * The recorded address is first (that is where it was last seen); the preferred
@@ -657,11 +680,13 @@ export async function startEmbeddedServer(): Promise<string> {
 
   const store = getStore()
   const preferred = Number(store.get(EMBEDDED_PORT_KEY)) || EMBEDDED_DEFAULT_PORT
-  // Only the user's own rows can collide with ours. The built-in server's own
-  // address is never in this list (adoptLegacyEmbeddedEntry removed it), so its
-  // preferred port stays usable — browser storage is keyed by origin, and a
-  // moving port looks like a fresh install.
-  const reserved = reservedPortsForEmbedded(store.get('servers').map((s) => s.url))
+  // Only the user's own rows can collide with ours, and only the ones that
+  // point at THIS machine: a remote server on port 20000 is on another host and
+  // does not conflict at all, while reserving its port used to push us off our
+  // own default port (a new origin — every local preference looked reset).
+  // The built-in server's own address is never in this list
+  // (adoptLegacyEmbeddedEntry removed it), so its preferred port stays usable.
+  const reserved = reservedPortsForEmbedded(store.get('servers').map((s) => s.url), localInterfaceAddresses())
 
   // A server still alive here could not be adopted: it is not answering on any
   // candidate port, or its health probe failed. With the shared data directory

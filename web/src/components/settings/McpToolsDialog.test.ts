@@ -53,14 +53,21 @@ const i18n = createI18n({
           mcpToolsLoadFailed: 'load failed',
           mcpToolsSaveFailed: 'Save failed: {reason}',
           mcpToolsSelected: '{count} tools selected',
-          mcpToolDanger: 'Dangerous',
+          mcpToolNeedsConfirm: 'Needs confirmation',
           mcpToolGroup: {
-            search: 'Search',
-            task: 'Tasks',
+            history: 'Conversation history',
+            kb: 'Knowledge base',
+            usage: 'Usage & cost',
+            task: 'Scheduled tasks',
             agent: 'Agents',
-            config: 'Config',
+            skill: 'Skills',
+            memory: 'Memory',
+            mcp: 'MCP servers & tool switches',
+            profile: 'Profile',
+            secret: 'Credentials',
+            device: 'Devices & connections',
+            proxy: 'Port mapping',
             browser: 'Browser automation',
-            todo: 'Todos',
             other: 'Other',
           },
         },
@@ -73,10 +80,10 @@ function tool(name: string, over: Record<string, unknown> = {}) {
   return {
     name,
     label: name,
-    group: 'search',
+    group: 'history',
     description: '',
     readOnly: true,
-    dangerous: false,
+    needsConfirm: false,
     bytes: 100,
     enabled: false,
     ...over,
@@ -87,7 +94,7 @@ const payload = {
   tools: [
     tool('search_sessions', { label: '搜索会话', enabled: true }),
     tool('list_projects', { label: '列出项目', readOnly: false, enabled: true }),
-    tool('delete_task', { label: '删除任务', group: 'task', readOnly: false, dangerous: true, enabled: false }),
+    tool('delete_task', { label: '删除任务', group: 'task', readOnly: false, needsConfirm: true, enabled: false }),
   ],
   enabledCount: 2,
   totalCount: 3,
@@ -110,7 +117,7 @@ describe('McpToolsDialog', () => {
     apiGet.mockResolvedValue(structuredClone(payload))
   })
 
-  it('打开时拉取列表并渲染五组之一（实际用到的）与危险标记', async () => {
+  it('打开时拉取列表并渲染五组之一（实际用到的）与需确认标记', async () => {
     const wrapper = mountDialog()
     // 初始 open=true 时 watch 不会触发（未 immediate）；与真实用法一致：
     // 弹窗先挂载为关闭，用户点开后变 true。这里显式走一遍开→关→开。
@@ -122,7 +129,7 @@ describe('McpToolsDialog', () => {
     expect(apiGet).toHaveBeenCalledWith('/api/mcp/tools')
     expect(wrapper.text()).toContain('搜索会话')
     expect(wrapper.text()).toContain('delete_task')
-    expect(wrapper.text()).toContain('Dangerous')
+    expect(wrapper.text()).toContain('Needs confirmation')
     expect(wrapper.text()).toContain('2 tools selected')
   })
 
@@ -182,7 +189,7 @@ describe('McpToolsDialog', () => {
     const heads = wrapper.findAll('.mcp-tools__group-top input[type="checkbox"]')
     expect(heads).toHaveLength(2)
 
-    // search 组两个都启用 → 组头选中；task 组未启用 → 未选中
+    // history 组两个都启用 → 组头选中；task 组未启用 → 未选中
     expect((heads[0].element as HTMLInputElement).checked).toBe(true)
     expect((heads[1].element as HTMLInputElement).checked).toBe(false)
 
@@ -191,7 +198,7 @@ describe('McpToolsDialog', () => {
     await nextTick()
     expect(wrapper.text()).toContain('3 tools selected')
 
-    // 取消 search 组 → 整组两个都取消，只剩 delete_task
+    // 取消 history 组 → 整组两个都取消，只剩 delete_task
     await heads[0].setValue(false)
     await nextTick()
     expect(wrapper.text()).toContain('1 tools selected')
@@ -238,7 +245,7 @@ describe('McpToolsDialog', () => {
     expect(wrapper.emitted('close')).toBeFalsy()
   })
 
-  it('只选只读：危险工具与可写工具都不选', async () => {
+  it('只选只读：需确认工具与可写工具都不选', async () => {
     const wrapper = mountDialog()
     // 初始 open=true 时 watch 不会触发（未 immediate）；与真实用法一致：
     // 弹窗先挂载为关闭，用户点开后变 true。这里显式走一遍开→关→开。
@@ -250,7 +257,7 @@ describe('McpToolsDialog', () => {
     await roBtn.trigger('click')
     await nextTick()
 
-    // 只有 search_sessions 是 readOnly && 非危险
+    // 只有 search_sessions 是 readOnly && 非需确认
     expect(wrapper.text()).toContain('1 tools selected')
   })
 
@@ -272,7 +279,7 @@ describe('McpToolsDialog', () => {
     apiGet.mockResolvedValueOnce({ tools: [{ name: 'delete_task' }], enabledCount: 0, totalCount: 1 })
     const { load, tools } = useMcpTools()
     await load()
-    expect(tools.value[0]).toMatchObject({ name: 'delete_task', enabled: false, dangerous: false, readOnly: false })
+    expect(tools.value[0]).toMatchObject({ name: 'delete_task', enabled: false, needsConfirm: false, readOnly: false })
     // 后端不会缺 group（缺元数据启动即 panic），兜底统一归「其他」
     expect(tools.value[0].group).toBe('other')
   })
@@ -379,6 +386,26 @@ describe('the group order stays in step with the backend', () => {
 
   it('has a label for every group key (a missing key renders the raw key)', () => {
     const candidates = [process.cwd(), join(process.cwd(), '..'), join(process.cwd(), 'web')]
+    let registry = ''
+    for (const base of candidates) {
+      try {
+        registry = readFileSync(join(base, 'internal/mcpserver/registry.go'), 'utf8')
+        break
+      } catch {
+        // try the next root
+      }
+    }
+    const groupsFn = registry.match(/func Groups\(\) \[\]string \{\s*return \[\]string\{([^}]*)\}/)
+    expect(groupsFn, 'Groups() must be found in registry.go').not.toBeNull()
+    // 组名从后端的 Groups() 现取，不在测试里手抄一份 key 列表：手抄的那份会
+    // 一直检查已经删掉的旧键，而新加的组缺文案却没人发现。
+    const keys = groupsFn![1]
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .map((x) => x.replace(/^Group/, '').replace(/^"|"$/g, '').toLowerCase())
+    expect(keys.length).toBeGreaterThan(0)
+
     for (const locale of ['zh.ts', 'en.ts']) {
       let src = ''
       for (const base of candidates) {
@@ -391,7 +418,7 @@ describe('the group order stays in step with the backend', () => {
       }
       const block = src.match(/mcpToolGroup: \{([^}]*)\}/)
       expect(block, `mcpToolGroup block in ${locale}`).not.toBeNull()
-      for (const key of ['search', 'task', 'agent', 'config', 'browser', 'other']) {
+      for (const key of [...keys, 'other']) {
         expect(block![1], `${locale} mcpToolGroup.${key}`).toMatch(new RegExp(`\\b${key}:`))
       }
     }

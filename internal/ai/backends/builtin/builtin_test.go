@@ -266,6 +266,55 @@ func TestBuildSpec_RequestsAnOutputBudget(t *testing.T) {
 	}
 }
 
+// TestBuildSpec_OutputBudgetUsesTheProviderRow pins which of the conflicting
+// catalog numbers a turn requests. The same model id is published by providers
+// whose limits disagree; the turn must ask the provider it is calling, or the
+// endpoint refuses the request (opencode.ai answered 400001 to max_tokens
+// 1048576 against its own 384000 limit).
+func TestBuildSpec_OutputBudgetUsesTheProviderRow(t *testing.T) {
+	if model.Agents == nil {
+		model.Agents = map[string]*model.Agent{}
+	}
+	prevProviders := model.ListProviders()
+	model.ReplaceProviders([]*model.Provider{
+		{
+			ID: 1, Name: "called", Protocol: model.ProviderProtocolAnthropic,
+			BaseURL: "http://127.0.0.1:1", APIKey: "k", PresetID: "opencode-go",
+			Models: []string{"test-model"}, DefaultModel: "test-model",
+		},
+		{
+			ID: 2, Name: "other", Protocol: model.ProviderProtocolAnthropic,
+			BaseURL: "http://127.0.0.1:2", APIKey: "k", PresetID: "digitalocean",
+			Models: []string{"test-model"}, DefaultModel: "test-model",
+		},
+	})
+	t.Cleanup(func() { model.ReplaceProviders(prevProviders) })
+
+	model.ReplaceCatalog(&model.Catalog{Providers: map[string]model.CatalogProvider{
+		"opencode-go":  {ID: "opencode-go", Models: []model.CatalogModel{{ID: "test-model", Output: 384000}}},
+		"digitalocean": {ID: "digitalocean", Models: []model.CatalogModel{{ID: "test-model", Output: 1048576}}},
+	}})
+	t.Cleanup(func() { model.ReplaceCatalog(nil) })
+
+	const id = "builtin-budget-provider-test"
+	pid := int64(1)
+	model.Agents[id] = &model.Agent{
+		ID: id, Backend: BackendID, BuiltinBackend: true,
+		ProviderID: &pid, PreferredModel: "test-model",
+		ToolPolicy: model.ToolPolicy{Allow: []string{model.CapFSRead}},
+	}
+	defer delete(model.Agents, id)
+
+	spec, err := buildSpec(ai.ChatRequest{AgentID: id, Prompt: "hi"})
+	if err != nil {
+		t.Fatalf("buildSpec: %v", err)
+	}
+	if spec.MaxOutputTokens != 384000 {
+		t.Fatalf("max_tokens = %d, want the called provider's 384000 (not the 1048576 another provider publishes)",
+			spec.MaxOutputTokens)
+	}
+}
+
 // TestOutputBudget pins the max_tokens the built-in agent requests.
 //
 // Leaving it unset (the old behavior) hands the choice to the provider, whose

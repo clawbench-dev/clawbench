@@ -1,5 +1,4 @@
 import { test, expect } from '../fixtures'
-import { ChatPage } from '../pages/chat.page'
 import { writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -8,20 +7,14 @@ import { tmpdir } from 'node:os'
  * Knowledge base, end to end through the real UI + real Go backend:
  *
  *   create collection → upload → index → search → duplicate/unsupported errors
- *   → reindex → per-document delete → chat with/without auto-injection
- *   → citation chip + source expansion → reload persistence → delete collection
+ *   → reindex → per-document delete → folder import → delete collection
  *
  * The server config has RAG disabled, so indexing stays on the keyword path —
- * that is the intended degraded mode, not a failure. The chat turn uses the
- * real ACP mock agent, so the citation metadata travels the same path a real
- * reply does.
+ * that is the intended degraded mode, not a failure.
  */
 test.describe('Knowledge base end to end', () => {
-  test('full panel flow, chat citations and persistence', async ({ page }) => {
+  test('full panel flow: upload, search, reindex, delete', async ({ page }) => {
     test.setTimeout(180_000)
-
-    const chat = new ChatPage(page)
-    await chat.waitForIdle()
 
     const stamp = `${process.pid}-${Date.now()}`
     const colName = `E2E制度-${stamp}`
@@ -48,7 +41,6 @@ test.describe('Knowledge base end to end', () => {
     writeFileSync(join(dirPath, `skip-${stamp}.png`), 'png')
 
     let collectionId = ''
-    let sessionId = ''
 
     // The dock's active tab click TOGGLES the left column, and opening a chat
     // session can leave the column collapsed. Make "show me the KB panel"
@@ -97,15 +89,6 @@ test.describe('Knowledge base end to end', () => {
         }
       } catch {
         // Cleanup is best effort; a failed delete must not hide the real result.
-      }
-      if (sessionId) {
-        try {
-          await page.evaluate(async (sid) => {
-            await fetch(`/api/share/session?session_id=${encodeURIComponent(sid)}`, { method: 'DELETE' })
-          }, sessionId)
-        } catch {
-          // Best effort.
-        }
       }
       rmSync(workDir, { recursive: true, force: true })
       rmSync(dirPath, { recursive: true, force: true })
@@ -264,99 +247,6 @@ test.describe('Knowledge base end to end', () => {
 
         const doc = page.locator('.kb-doc').filter({ hasText: mainName })
         await expect(doc.locator('.kb-status')).toHaveClass(/kb-status--(fts|ready)/, { timeout: 30000 })
-      })
-
-      await test.step('turn on the global auto-injection switch', async () => {
-        // kb.auto_inject is opt-in (default off); the per-collection toggle only
-        // refines it, so the global switch must be on before either branch below
-        // can prove anything about the per-collection gate.
-        const status = await page.evaluate(async () => {
-          const resp = await fetch('/api/config', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ kb: { auto_inject: true } }),
-          })
-          return resp.status
-        })
-        expect(status).toBe(200)
-      })
-
-      await test.step('with auto-injection off, a reply carries no citation marker', async () => {
-        await page.locator('[data-action="kb-toggle-auto-inject"]').click()
-        await expect(page.locator('[data-action="kb-toggle-auto-inject"]')).toHaveClass(/is-off/)
-
-        await chat.createSessionWithAgent('acp-mock')
-        await expect(chat.textarea).toBeVisible({ timeout: 10000 })
-        await chat.sendAndAwaitACPReply('报销流程是什么', 45000)
-
-        const last = chat.getLastAssistantMessage()
-        await expect(last.locator('[data-action="toggle-kb-refs"]')).toHaveCount(0)
-      })
-
-      await test.step('with auto-injection on, the reply cites the knowledge base', async () => {
-        await openKBPanel()
-        await page.locator('.kb-col').filter({ hasText: colName }).click()
-        await page.locator('[data-action="kb-toggle-auto-inject"]').click()
-        await expect(page.locator('[data-action="kb-toggle-auto-inject"]')).not.toHaveClass(/is-off/)
-
-        await chat.sendAndAwaitACPReply('再问一次：报销流程是什么', 45000)
-
-        const last = chat.getLastAssistantMessage()
-        const chip = last.locator('[data-action="toggle-kb-refs"]')
-        await expect(chip).toBeVisible({ timeout: 30000 })
-        await expect(chip).toContainText(/参考了知识库|Referenced/)
-
-        await chip.click()
-        const sources = last.locator('.chat-kb-ref')
-        await expect(sources).toHaveCount(1)
-        await expect(sources.first().locator('.chat-kb-ref-title')).toContainText(mainName)
-        await expect(sources.first().locator('.chat-kb-ref-text')).toContainText('财务审批')
-        await expect(sources.first().locator('.chat-kb-ref-location')).not.toBeEmpty()
-      })
-
-      await test.step('the citation survives a full page reload', async () => {
-        sessionId = await page.evaluate(async () => {
-          const resp = await fetch('/api/ai/sessions')
-          if (!resp.ok) return ''
-          const data = await resp.json()
-          return ((data.sessions || []) as Array<{ id: string }>)[0]?.id || ''
-        })
-        expect(sessionId).not.toBe('')
-
-        await page.reload()
-        await expect(chat.textarea).toBeVisible({ timeout: 20000 })
-        await page.waitForFunction(() => !!(window as any).__clawbench?.switchSession)
-        await page.evaluate(async (sid) => {
-          await (window as any).__clawbench.switchSession(sid)
-        }, sessionId)
-        await expect(chat.textarea).toBeVisible({ timeout: 15000 })
-
-        const chip = page.locator('.chat-message.assistant [data-action="toggle-kb-refs"]').last()
-        await expect(chip).toBeVisible({ timeout: 30000 })
-        await chip.click()
-        await expect(page.locator('.chat-message.assistant .chat-kb-ref').last()).toContainText(mainName)
-      })
-
-      await test.step('a public share link does not leak the knowledge base snippets', async () => {
-        const share = await page.evaluate(async (sid) => {
-          const resp = await fetch('/api/share/session', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sessionId: sid }),
-          })
-          if (!resp.ok) return { token: '' }
-          return (await resp.json()) as { token?: string }
-        }, sessionId)
-        expect(share.token).toBeTruthy()
-
-        const sharePage = await page.context().newPage()
-        try {
-          await sharePage.goto(`/share/${share.token}`)
-          await expect(sharePage.locator('.chat-message.assistant').first()).toBeVisible({ timeout: 30000 })
-          await expect(sharePage.locator('[data-action="toggle-kb-refs"]')).toHaveCount(0)
-        } finally {
-          await sharePage.close()
-        }
       })
 
       await test.step('delete the collection from the panel', async () => {

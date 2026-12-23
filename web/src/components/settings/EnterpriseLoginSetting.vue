@@ -241,6 +241,13 @@ interface OidcForm {
   claim_title: string
 }
 
+const emit = defineEmits<{
+  close: []
+  /** The configuration was saved successfully (the drawer's page refreshes the
+   *  summary row from it). */
+  saved: []
+}>()
+
 const { t } = useI18n()
 
 // The literal placeholder, kept out of the message so vue-i18n never parses
@@ -388,6 +395,7 @@ async function save() {
     }, { timeoutMs: 20_000 })
     applyConfig(data)
     message.value = { kind: 'ok', text: t('settings.items.entSaved') }
+    emit('saved')
   } catch (e) {
     message.value = { kind: 'error', text: errorText(e) }
   } finally {

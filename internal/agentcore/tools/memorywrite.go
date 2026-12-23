@@ -184,7 +184,6 @@ type memoryWriteArgs struct {
 }
 
 func (t MemoryWriteTool) Run(env Env, raw json.RawMessage) Result {
-	_ = env
 	if t.Store == nil {
 		return Result{Text: "记忆存储未就绪（自我提升的数据目录没有初始化）。", IsError: true}
 	}
@@ -198,13 +197,13 @@ func (t MemoryWriteTool) Run(env Env, raw json.RawMessage) Result {
 	}
 	switch action {
 	case memoryActionAdd:
-		return t.add(args)
+		return t.add(env, args)
 	case "list":
 		return t.list()
 	case memoryActionArchive:
-		return t.archive(args)
+		return t.archive(env, args)
 	case memoryActionConfirm:
-		return t.confirm(args)
+		return t.confirm(env, args)
 	default:
 		return Result{
 			Text:    fmt.Sprintf("unknown action %q: use add, list, archive or confirm.", action),
@@ -227,7 +226,7 @@ func (t MemoryWriteTool) list() Result {
 	}
 }
 
-func (t MemoryWriteTool) add(args memoryWriteArgs) Result {
+func (t MemoryWriteTool) add(env Env, args memoryWriteArgs) Result {
 	subject := strings.TrimSpace(args.Subject)
 	content := strings.TrimSpace(args.Content)
 	quote := strings.TrimSpace(args.Quote)
@@ -276,6 +275,10 @@ func (t MemoryWriteTool) add(args memoryWriteArgs) Result {
 	if err := t.Store.Check(fact); err != nil {
 		return Result{Text: err.Error(), IsError: true}
 	}
+	if err := env.confirmChange(toolMemoryWriteName, "写入记忆",
+		fmt.Sprintf("主题：%s\n内容：%s\n原话：%s", subject, content, clipText(quote, 120))); err != nil {
+		return Result{Text: "写入记忆未获用户确认：" + err.Error(), IsError: true}
+	}
 	id, err := t.Store.Add(fact)
 	if err != nil {
 		return Result{Text: err.Error(), IsError: true}
@@ -289,10 +292,18 @@ func (t MemoryWriteTool) add(args memoryWriteArgs) Result {
 	}
 }
 
-func (t MemoryWriteTool) archive(args memoryWriteArgs) Result {
+func (t MemoryWriteTool) archive(env Env, args memoryWriteArgs) Result {
 	id := strings.TrimSpace(args.ID)
 	if id == "" {
 		return Result{Text: "id is required for archive: take it from memory_write action=list.", IsError: true}
+	}
+	reason := strings.TrimSpace(args.Reason)
+	if reason == "" {
+		reason = "（未说明原因）"
+	}
+	if err := env.confirmChange(toolMemoryWriteName, "删除记忆",
+		fmt.Sprintf("记忆 %s\n原因：%s", id, clipText(reason, 120))); err != nil {
+		return Result{Text: "删除记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	if err := t.Store.Archive(t.Scope, t.ProjectID, id, strings.TrimSpace(args.Reason)); err != nil {
 		return Result{Text: err.Error(), IsError: true}
@@ -307,7 +318,7 @@ func (t MemoryWriteTool) archive(args memoryWriteArgs) Result {
 // "this is new" (add) and "this is different" (add replaces the same subject).
 // A confirmation changes NO content: a memory that turned out wrong is a
 // revise, not a confirm.
-func (t MemoryWriteTool) confirm(args memoryWriteArgs) Result {
+func (t MemoryWriteTool) confirm(env Env, args memoryWriteArgs) Result {
 	id := strings.TrimSpace(args.ID)
 	if id == "" {
 		return Result{Text: "id is required for confirm: take it from memory_write action=list.", IsError: true}
@@ -320,6 +331,10 @@ func (t MemoryWriteTool) confirm(args memoryWriteArgs) Result {
 			Text:    "quote is required for confirm: the user's own words from the message that said it again.",
 			IsError: true,
 		}
+	}
+	if err := env.confirmChange(toolMemoryWriteName, "确认记忆",
+		fmt.Sprintf("记忆 %s\n原话：%s", id, clipText(quote, 120))); err != nil {
+		return Result{Text: "确认记忆未获用户确认：" + err.Error(), IsError: true}
 	}
 	if err := t.Store.Confirm(t.Scope, t.ProjectID, id, t.SessionID, quote, args.MessageID); err != nil {
 		return Result{Text: err.Error(), IsError: true}

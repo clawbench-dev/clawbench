@@ -152,10 +152,10 @@ describe('NotificationsPanelContent', () => {
     expect(w.text()).toContain('Second')
   })
 
-  it('uses the shield icon for the pending-approval event chip', () => {
+  it('uses the shield icon for the waiting-card event chip', () => {
     // Approval/permission UI is unified on the shield glyph — the pending chip
     // used to be an AlertTriangle, which read as a generic error.
-    items.value = [notif({ id: 1, eventType: 'permission_pending' })]
+    items.value = [notif({ id: 1, eventType: 'card_pending' })]
     const w = mountPanel()
     expect(w.find('.nc-meta .evt .icon-ShieldAlert').exists()).toBe(true)
     expect(w.find('.nc-meta .evt .icon-AlertTriangle').exists()).toBe(false)
@@ -668,7 +668,7 @@ describe('NotificationsPanelContent', () => {
     // falls back to `currentColor` (invisible against the card).
     items.value = [
       notif({ id: 1, eventType: 'failed' }),
-      notif({ id: 2, eventType: 'permission_pending' }),
+      notif({ id: 2, eventType: 'card_pending' }),
       notif({ id: 3, eventType: 'completed' }),
       notif({ id: 4, kind: 'forge', eventType: 'merged' }),
       notif({ id: 5, kind: 'task', eventType: 'running' }),

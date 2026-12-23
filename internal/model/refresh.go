@@ -36,12 +36,14 @@
 package model
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
@@ -73,8 +75,16 @@ type RefreshResult struct {
 	PresentCLIs map[string]bool
 	// DiscoveredModels is the freshly probed model list per backend.
 	DiscoveredModels map[string][]AgentModel
-	// InsertedAgents lists agent IDs created by this refresh.
+	// InsertedAgents lists agent IDs created by this refresh (YAML-defined
+	// agents and the built-in agent).
 	InsertedAgents []string
+	// InsertedHarnesses lists harness IDs created by this refresh's scan.
+	InsertedHarnesses []string
+	// CreatedDefaultAgents lists the agents created as the default expert of a
+	// harness that this refresh just inserted (one per new harness, except the
+	// built-in vendor, whose agent is InsertedAgents' built-in row). Callers
+	// use it to tell the user "a default agent was created for X".
+	CreatedDefaultAgents []string
 	// ModelRefreshedBackends lists the backends whose discovered model list was
 	// written to at least one agent row. Named for backends, not agent IDs,
 	// because one probe covers every agent of that backend.
@@ -106,10 +116,31 @@ func RefreshAgents(db dbutil.Writer, opts RefreshOptions) (*RefreshResult, error
 		DiscoveredModels: make(map[string][]AgentModel),
 	}
 
-	// Step 1: CLI detection and agent insertion.
-	present, inserted := detectAndInsertAgents(db)
+	// Load the harness set FIRST: the scan (step 1) and the YAML loader (step 2)
+	// ask `UniqueHarnessName` whether a name is already taken, and that reads
+	// the in-memory list. Without this it is empty at startup (memory is only
+	// loaded at step 4), so the collision check would be a no-op on the one path
+	// that runs at every boot.
+	if err := LoadHarnessesIntoMemoryFromDB(db); err != nil {
+		return result, err
+	}
+
+	// Step 1: CLI detection and harness insertion. A scan records what AI is on
+	// this machine; it no longer creates agents for the vendors it finds (that
+	// is an explicit user action now).
+	//
+	// The one exception is the BUILT-IN vendor: its agent is not something a
+	// scan discovered, it is this product's own in-process agent, and three
+	// background features address it by that id (/btw, the nightly
+	// self-improvement pass, live notes). Without the row a fresh install has no
+	// agent at all and those paths answer "the built-in agent is not installed".
+	// A `spec.Builtin` vendor is therefore ensured to have its agent row, which
+	// is what the pre-split scan did as well.
+	present, insertedHarnesses, createdDefaults := detectAndInsertHarnesses(db)
 	result.PresentCLIs = present
-	result.InsertedAgents = inserted
+	result.InsertedHarnesses = insertedHarnesses
+	result.CreatedDefaultAgents = createdDefaults
+	result.InsertedAgents = append(result.InsertedAgents, ensureBuiltinAgents(db)...)
 
 	// Step 2: YAML-defined agents.
 	if opts.ConfigDir != "" {
@@ -151,27 +182,27 @@ func RefreshAgents(db dbutil.Writer, opts RefreshOptions) (*RefreshResult, error
 	return result, nil
 }
 
-// syncThinkingEffortLevels writes each agent's spec-declared thinking effort
+// syncThinkingEffortLevels writes each harness's spec-declared thinking effort
 // levels to the database. The values are derived, never user-set, so overwriting
 // is safe.
 func syncThinkingEffortLevels(db dbutil.Writer) {
-	rows, err := db.Query("SELECT id, backend FROM agents")
+	rows, err := db.Query("SELECT id, vendor FROM harnesses")
 	if err != nil {
-		slog.Warn("failed to query agents for thinking effort levels", "error", err)
+		slog.Warn("failed to query harnesses for thinking effort levels", "error", err)
 		return
 	}
-	type ref struct{ id, backend string }
+	type ref struct{ id, vendor string }
 	var refs []ref
 	for rows.Next() {
 		var r ref
-		if err := rows.Scan(&r.id, &r.backend); err == nil {
+		if err := rows.Scan(&r.id, &r.vendor); err == nil {
 			refs = append(refs, r)
 		}
 	}
 	_ = rows.Close()
 
 	for _, r := range refs {
-		spec := FindSpecByBackend(r.backend)
+		spec := FindSpecByBackend(r.vendor)
 		if spec == nil || len(spec.ThinkingEffortLevels) == 0 {
 			continue
 		}
@@ -179,51 +210,70 @@ func syncThinkingEffortLevels(db dbutil.Writer) {
 		if err != nil {
 			continue
 		}
-		if _, err := db.Exec("UPDATE agents SET thinking_effort_levels = ? WHERE id = ?",
+		if _, err := db.Exec("UPDATE harnesses SET thinking_effort_levels = ? WHERE id = ?",
 			string(levelsJSON), r.id); err != nil {
 			slog.Warn("failed to update thinking_effort_levels", "id", r.id, "error", err)
 		}
 	}
 }
 
-// detectAndInsertAgents probes PATH for every registered backend, inserts an
-// agent for each newly present one, and syncs spec-derived infrastructure fields
-// (acp_command) on existing records.
+// detectAndInsertHarnesses probes PATH for every registered vendor, inserts a
+// default harness for each newly present one, and syncs spec-derived
+// infrastructure fields (acp_command) on the vendor's existing harness rows.
 //
-// Returns the set of present backends and the IDs of inserted agents.
+// Every newly inserted harness (except the built-in vendor, whose agent is
+// ensureBuiltinAgents' own row) gets a default agent created with it — see
+// CreateDefaultAgentForHarness. Only the moment a harness is born creates one:
+// an existing harness is never given a replacement if the user deleted its
+// default agent.
 //
-// A per-backend failure is logged and skipped rather than aborting the refresh:
-// one unreadable row must not stop the other backends from being detected.
-func detectAndInsertAgents(db dbutil.Writer) (map[string]bool, []string) {
+// Returns the set of present vendors, the IDs of inserted harnesses, and the
+// IDs of the default agents created for them.
+func detectAndInsertHarnesses(db dbutil.Writer) (map[string]bool, []string, []string) {
 	registry := GetBackendRegistry()
 	presence := probeBackendPresence(registry)
 
 	present := make(map[string]bool, len(registry))
 	var inserted []string
+	var createdAgents []string
 
 	for i, spec := range registry {
 		if presence[i] {
 			present[spec.Backend] = true
 		}
-		if id, ok := syncOrInsertAgent(db, spec, presence[i]); ok {
-			inserted = append(inserted, id)
+		if h, ok := syncOrInsertHarness(db, spec, presence[i]); ok {
+			inserted = append(inserted, h.ID)
+			if spec.Builtin {
+				// The built-in vendor's agent is ensureBuiltinAgents' row, created
+				// below with the spec's own id. A second default agent would make
+				// the built-in harness carry two experts on a fresh install.
+				continue
+			}
+			// The harness row is not in memory yet (the reload is step 4), so
+			// create the default agent straight from the freshly built struct.
+			if a, err := CreateDefaultAgentForHarness(db, h); err != nil {
+				slog.Warn("failed to create default agent for new harness", "harness", h.ID, "error", err)
+			} else {
+				createdAgents = append(createdAgents, a.ID)
+				slog.Info("auto-created default agent", "harness", h.ID, "agent", a.ID)
+			}
 		}
 	}
 
-	// Backends with DB records but no registry entry (wizard-created, YAML-only)
-	// are still "present" from the caller's perspective.
-	rows, err := db.Query("SELECT DISTINCT backend FROM agents")
+	// Vendors with DB records but no registry entry (custom-acp, YAML-only) are
+	// still "present" from the caller's perspective.
+	rows, err := db.Query("SELECT DISTINCT vendor FROM harnesses")
 	if err != nil {
-		return present, inserted
+		return present, inserted, createdAgents
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var backend string
-		if err := rows.Scan(&backend); err == nil {
-			present[backend] = true
+		var vendor string
+		if err := rows.Scan(&vendor); err == nil {
+			present[vendor] = true
 		}
 	}
-	return present, inserted
+	return present, inserted, createdAgents
 }
 
 // probeBackendPresence checks PATH for every registered backend in parallel.
@@ -236,98 +286,209 @@ func probeBackendPresence(registry []BackendSpec) []bool {
 		wg.Add(1)
 		go func(i int, spec BackendSpec) {
 			defer wg.Done()
-			presence[i] = spec.NoCLI ||
-				CheckCLIExists(spec.DefaultCmd) ||
-				(spec.AltCmd != "" && CheckCLIExists(spec.AltCmd))
+			presence[i] = VendorCLIPresent(spec)
 		}(i, spec)
 	}
 	wg.Wait()
 	return presence
 }
 
-// syncOrInsertAgent reconciles one backend with the database: an existing record
-// gets its spec-derived infrastructure fields synced, a newly present backend
-// gets a fresh agent row. It reports the inserted agent ID, if any.
-func syncOrInsertAgent(db dbutil.Writer, spec BackendSpec, exists bool) (string, bool) {
+// syncOrInsertHarness reconciles one vendor with the harnesses table: every
+// existing harness of that vendor gets its `detected` flag rewritten and its
+// spec-derived acp_command synced; a vendor with NO harness yet gets a default
+// one when its CLI is on PATH. It reports the inserted harness, if any.
+func syncOrInsertHarness(db dbutil.Writer, spec BackendSpec, present bool) (*Harness, bool) {
+	detected := 0
+	if present {
+		detected = 1
+	}
+	// The `detected` flag is per harness row: every instance of this vendor
+	// reflects whether the vendor's CLI was found.
+	if _, err := db.Exec("UPDATE harnesses SET detected = ? WHERE vendor = ?", detected, spec.Backend); err != nil {
+		slog.Warn("failed to update harness detected flag", "vendor", spec.Backend, "error", err)
+		return nil, false
+	}
+	syncHarnessInfrastructure(db, spec)
+
 	var count int
-	var existingAcpCommand string
-	err := db.QueryRow(
-		"SELECT COUNT(*), COALESCE(acp_command, '') FROM agents WHERE backend = ?",
-		spec.Backend,
-	).Scan(&count, &existingAcpCommand)
-	if err != nil {
-		slog.Warn("failed to query agents table", "backend", spec.Backend, "error", err)
-		return "", false
+	if err := db.QueryRow("SELECT COUNT(*) FROM harnesses WHERE vendor = ?", spec.Backend).Scan(&count); err != nil {
+		slog.Warn("failed to query harnesses table", "vendor", spec.Backend, "error", err)
+		return nil, false
+	}
+	if count > 0 || !present {
+		return nil, false
 	}
 
-	if count > 0 {
-		if syncAgentInfrastructure(db, spec, existingAcpCommand) {
-			slog.Info("synced agent infrastructure from backend spec", "backend", spec.Backend)
+	h := NewHarnessForSpec(spec)
+	h.Detected = present
+	if err := SaveHarness(db, h); err != nil {
+		slog.Warn("failed to insert discovered harness", "vendor", spec.ID, "error", err)
+		return nil, false
+	}
+	slog.Info("auto-inserted harness", "vendor", spec.ID)
+	return h, true
+}
+
+// ensureBuiltinAgents creates the agent row for every vendor whose spec says
+// Builtin (today only the in-process ClawBench Agent).
+//
+// The built-in agent is NOT something a scan discovered: it is this product's
+// own agent, implemented in-process, and three background paths address it by
+// its id — /btw (internal/service/btw.go), the nightly self-improvement pass
+// (internal/service/selfimprove_learner.go) and live notes
+// (internal/livenotes). Scanning no longer creates agents for detected CLIs,
+// but without this row a fresh install has NO agent at all and those paths
+// answer "the built-in agent is not installed".
+//
+// Deliberately idempotent and only-if-absent: the row is created with the
+// spec's own id, which is what BuiltinAgentID names. A user who deletes it gets
+// it back on the next start, which is the documented contract of
+// builtintask.BuiltinAgentID ("the agent row exists — it is auto-created on
+// startup … or the user deleted it") and what the pre-split scan did. The
+// user's off switch for the built-in agent is disabling it, not deleting it.
+func ensureBuiltinAgents(db dbutil.Writer) []string {
+	var inserted []string
+	for _, spec := range GetBackendRegistry() {
+		if !spec.Builtin {
+			continue
 		}
-		return "", false
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = ?", spec.ID).Scan(&count); err != nil {
+			slog.Warn("failed to probe builtin agent row", "id", spec.ID, "error", err)
+			continue
+		}
+		if count > 0 {
+			continue
+		}
+		// The harness the scanner just ensured for this vendor. Without one the
+		// agent would point nowhere and derive no backend at all.
+		//
+		// Read from the table, not the in-memory set: the scanner wrote the row
+		// in step 1 and memory is only reloaded at the end of this function.
+		var harnessID string
+		if err := db.QueryRow(
+			"SELECT id FROM harnesses WHERE vendor = ? ORDER BY id ASC LIMIT 1",
+			spec.Backend,
+		).Scan(&harnessID); err != nil || harnessID == "" {
+			slog.Warn("builtin agent skipped: no harness for vendor", "vendor", spec.Backend, "error", err)
+			continue
+		}
+		agent := &Agent{
+			ID:        spec.ID,
+			Name:      spec.Name,
+			Specialty: spec.Specialty,
+			HarnessID: harnessID,
+		}
+		if err := saveAgentToDB(db, agent); err != nil {
+			slog.Warn("failed to insert builtin agent", "id", spec.ID, "error", err)
+			continue
+		}
+		inserted = append(inserted, agent.ID)
+		slog.Info("auto-inserted builtin agent", "id", spec.ID)
 	}
+	return inserted
+}
 
-	if !exists {
-		return "", false
+// CreateDefaultAgentForHarness creates the default agent for a harness that was
+// just inserted (scan, install rescan, or the manual "add harness" endpoint).
+//
+// The agent is the minimum: a name (the harness display name, uniquified
+// against existing agents and the user nickname), the harness reference, and an
+// append sort_order. Everything else is the DDL default — the same shape the
+// creation wizard produces with only a name filled in.
+//
+// Called ONLY at the moment the harness is born. An existing harness whose
+// default agent the user deleted is never given a replacement (that is why the
+// scan does not "ensure one per harness" the way ensureBuiltinAgents does).
+func CreateDefaultAgentForHarness(db dbutil.Writer, h *Harness) (*Agent, error) {
+	if h == nil || h.ID == "" {
+		return nil, fmt.Errorf("create default agent: empty harness")
 	}
-
 	agent := &Agent{
-		ID:        spec.ID,
-		Name:      spec.Name,
-		Specialty: spec.Specialty,
-		Backend:   spec.Backend,
-	}
-	if spec.AcpCommand != "" {
-		agent.AcpCommand = spec.AcpCommand
+		ID:        newDefaultAgentID(),
+		Name:      uniqueDefaultAgentName(db, h.Name),
+		HarnessID: h.ID,
+		SortOrder: nextAgentSortOrderDB(db),
 	}
 	if err := saveAgentToDB(db, agent); err != nil {
-		slog.Warn("failed to insert discovered agent", "backend", spec.ID, "error", err)
-		return "", false
+		return nil, err
 	}
-	slog.Info("auto-inserted agent", "backend", spec.ID)
-	return agent.ID, true
+	return agent, nil
 }
 
-// syncAgentInfrastructure updates the fields derived from a BackendSpec when they
-// drift. User-customized name and command are deliberately left alone.
-func syncAgentInfrastructure(db dbutil.Writer, spec BackendSpec, existingAcpCommand string) bool {
-	updates := map[string]interface{}{}
-
-	// Sync acp_command in both directions: a newly added ACP command must be
-	// recorded, and a removed one must be cleared so a stale value cannot make
-	// the agent advertise ACP support it no longer has.
-	if spec.AcpCommand != existingAcpCommand {
-		updates["acp_command"] = spec.AcpCommand
+// newDefaultAgentID mints "<agent>-<8hex>": the random suffix keeps two
+// creations in the same millisecond apart (same shape as agentstore's copy ids).
+func newDefaultAgentID() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		panic("default agent id: crypto/rand.Read failed: " + err.Error())
 	}
-
-	if len(updates) == 0 {
-		return false
-	}
-
-	setClauses := make([]string, 0, len(updates))
-	args := make([]interface{}, 0, len(updates)+1)
-	for _, col := range sortedKeys(updates) {
-		setClauses = append(setClauses, col+" = ?")
-		args = append(args, updates[col])
-	}
-	args = append(args, spec.Backend)
-
-	if _, err := db.Exec("UPDATE agents SET "+strings.Join(setClauses, ", ")+" WHERE backend = ?", args...); err != nil {
-		slog.Warn("failed to sync agent infrastructure", "backend", spec.Backend, "error", err)
-		return false
-	}
-	return true
+	return "agent-" + hex.EncodeToString(b)
 }
 
-// sortedKeys returns map keys in a stable order, so generated SQL and its
-// argument list do not vary between runs.
-func sortedKeys(m map[string]interface{}) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+// uniqueDefaultAgentName returns name if no agent uses it and it is not the
+// reserved user nickname, else the first "name 2", "name 3", … that is free.
+func uniqueDefaultAgentName(db dbutil.Writer, name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "Agent"
 	}
-	sort.Strings(keys)
-	return keys
+	taken := func(candidate string) bool {
+		if candidate == userNicknameOrFallback() {
+			return true
+		}
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM agents WHERE name = ?", candidate).Scan(&count); err != nil {
+			// Treat an unreadable table as "taken" so the write is not made
+			// with a name that may collide.
+			return true
+		}
+		return count > 0
+	}
+	if !taken(name) {
+		return name
+	}
+	for i := 2; i < 1000; i++ {
+		candidate := fmt.Sprintf("%s %d", name, i)
+		if !taken(candidate) {
+			return candidate
+		}
+	}
+	return name
+}
+
+// userNicknameOrFallback mirrors agentstore's group user target: the trimmed
+// configured nickname, else the shipped default. Duplicated here because
+// agentstore imports model (not the other way round).
+func userNicknameOrFallback() string {
+	if n := strings.TrimSpace(UserNickname); n != "" {
+		return n
+	}
+	return DefaultUserNickname
+}
+
+// nextAgentSortOrderDB returns one past the highest current agents.sort_order
+// so a newly created default agent lands at the end of the list.
+func nextAgentSortOrderDB(db dbutil.Writer) int {
+	var maxOrder sql.NullInt64
+	if err := db.QueryRow("SELECT MAX(sort_order) FROM agents").Scan(&maxOrder); err != nil || !maxOrder.Valid {
+		return 0
+	}
+	return int(maxOrder.Int64) + 1
+}
+
+// syncHarnessInfrastructure updates the fields derived from a BackendSpec when
+// they drift on the vendor's harness rows. User-defined commands (custom-acp)
+// and renamed harnesses are left alone: this only touches acp_command, and only
+// for vendor rows whose command is the spec's own.
+func syncHarnessInfrastructure(db dbutil.Writer, spec BackendSpec) {
+	if _, err := db.Exec(
+		"UPDATE harnesses SET acp_command = ?, name = CASE WHEN name = '' THEN ? ELSE name END "+
+			"WHERE vendor = ? AND acp_command <> ?",
+		spec.AcpCommand, spec.Name, spec.Backend, spec.AcpCommand,
+	); err != nil {
+		slog.Warn("failed to sync harness infrastructure", "vendor", spec.Backend, "error", err)
+	}
 }
 
 // maxConcurrentProbes 限制同时运行的探针数。每个 CLI 探针会 fork 一个进程
@@ -335,7 +496,7 @@ func sortedKeys(m map[string]interface{}) []string {
 const maxConcurrentProbes = 4
 
 // discoverAndPersistModels probes every backend that has a model source and
-// writes the result to the agents whose model list is auto-managed.
+// writes the result to the HARNESS rows whose model list is auto-managed.
 //
 // Two row shapes are written:
 //
@@ -388,8 +549,8 @@ func discoverAndPersistModels(db dbutil.Writer, backends []string) (map[string][
 			continue
 		}
 		res, err := db.Exec(
-			`UPDATE agents SET models = ?, models_auto_detected = 1
-			 WHERE backend = ? AND (models_auto_detected = 1 OR models IS NULL OR models = '[]' OR models = 'null')`,
+			`UPDATE harnesses SET models = ?, models_auto_detected = 1
+			 WHERE vendor = ? AND (models_auto_detected = 1 OR models IS NULL OR models = '[]' OR models = 'null')`,
 			string(modelsJSON), r.backend,
 		)
 		if err != nil {
@@ -453,23 +614,11 @@ func StartModelDiscoveryAsync(db dbutil.Writer, withAgentsLock func(func()), onC
 }
 
 // saveAgentToDB inserts a minimal agent record.
+//
+// It writes ONLY the agent's own columns. The capability snapshot (models,
+// thinking effort levels, acp_command) belongs to the harness row now — see
+// SaveHarness.
 func saveAgentToDB(db dbutil.Writer, agent *Agent) error {
-	// Prices are derived from the weekly catalog snapshot and must not outlive
-	// it; see model.WithPrices.
-	modelsJSON, err := json.Marshal(WithoutPrices(agent.Models))
-	if err != nil {
-		return err
-	}
-	// json.Marshal(nil slice) yields "null"; normalize so queries matching on
-	// '[]' see a consistent value.
-	if string(modelsJSON) == "null" {
-		modelsJSON = []byte("[]")
-	}
-	levelsJSON, err := json.Marshal(agent.ThinkingEffortLevels)
-	if err != nil {
-		return err
-	}
-
 	autoApprove := 0
 	if agent.AutoApprove {
 		autoApprove = 1
@@ -479,9 +628,8 @@ func saveAgentToDB(db dbutil.Writer, agent *Agent) error {
 		disabled = 1
 	}
 	// Store the checklist (picked / unpicked) only: a brand-new agent has no
-	// explicit choices, which means "按默认表全部勾上". ToChecklist (not
-	// Normalized) so a legacy row's mode fields are expanded, never dropped.
-	mcpServersJSON, err := json.Marshal(agent.MCPServers.ToChecklist())
+	// explicit choices, which means "按默认表全部勾上".
+	mcpServersJSON, err := json.Marshal(agent.MCPServers.Normalized())
 	if err != nil {
 		return err
 	}
@@ -493,17 +641,17 @@ func saveAgentToDB(db dbutil.Writer, agent *Agent) error {
 		return err
 	}
 
-	_, err = db.Exec(`INSERT INTO agents (id, name, specialty, backend,
-		thinking_effort, thinking_effort_levels,
+	_, err = db.Exec(`INSERT INTO agents (id, name, specialty, harness_id,
+		thinking_effort,
 		preferred_mode, preferred_model, preferred_thinking_effort,
-		custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected, sort_order,
-		acp_command, auto_approve, disabled, provider_id,
+		custom_system_prompt, avatar, avatar_style, avatar_seed, sort_order,
+		auto_approve, disabled, provider_id,
 		mcp_servers, tool_policy, skip_project_context)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		agent.ID, agent.Name, agent.Specialty, agent.Backend,
-		agent.ThinkingEffort, string(levelsJSON), agent.PreferredMode, agent.PreferredModel, agent.PreferredThinkingEffort,
-		agent.CustomSystemPrompt, agent.Avatar, agent.AvatarStyle, agent.AvatarSeed, string(modelsJSON), agent.ModelsAutoDetected, agent.SortOrder,
-		agent.AcpCommand, autoApprove, disabled, agent.ProviderID,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		agent.ID, agent.Name, agent.Specialty, agent.HarnessID,
+		agent.ThinkingEffort, agent.PreferredMode, agent.PreferredModel, agent.PreferredThinkingEffort,
+		agent.CustomSystemPrompt, agent.Avatar, agent.AvatarStyle, agent.AvatarSeed, agent.SortOrder,
+		autoApprove, disabled, agent.ProviderID,
 		string(mcpServersJSON), toolPolicyJSON, skipProjectContextArg(agent.SkipProjectContext))
 	return err
 }
@@ -544,7 +692,7 @@ type yamlAgent struct {
 //
 // Existing records are never overwritten: YAML is a bootstrap, not a sync source.
 // Returns the IDs of inserted agents.
-func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
+func LoadYamlAgents(db dbutil.Writer, configDir string) []string { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	agentsDir := filepath.Join(configDir, "agents")
 	entries, err := os.ReadDir(agentsDir)
 	if err != nil {
@@ -566,7 +714,7 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 		}
 
 		var ya yamlAgent
-		if err := yaml.Unmarshal(data, &ya); err != nil {
+		if err = yaml.Unmarshal(data, &ya); err != nil {
 			slog.Warn("failed to parse agent yaml", "file", entry.Name(), "error", err)
 			continue
 		}
@@ -583,7 +731,7 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 		}
 
 		var count int
-		if err := db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = ?", ya.ID).Scan(&count); err != nil {
+		if err = db.QueryRow("SELECT COUNT(*) FROM agents WHERE id = ?", ya.ID).Scan(&count); err != nil {
 			slog.Warn("failed to query agents table", "id", ya.ID, "error", err)
 			continue
 		}
@@ -591,13 +739,22 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 			continue
 		}
 
+		// YAML names a VENDOR (it predates harness instances). Resolve it to
+		// that vendor's harness, creating a default one when the vendor has
+		// none yet — the YAML escape hatch is for agents whose backend has no
+		// registry entry (e.g. the acp-mock used by E2E tests).
+		harnessID, err := ensureHarnessForVendor(db, ya.Backend, ya.AcpCommand, ya.Name, ya.Models)
+		if err != nil {
+			slog.Warn("failed to ensure harness for yaml agent", "id", ya.ID, "backend", ya.Backend, "error", err)
+			continue
+		}
+
 		agent := &Agent{
 			ID:                      ya.ID,
 			Name:                    ya.Name,
 			Specialty:               ya.Specialty,
-			Backend:                 ya.Backend,
+			HarnessID:               harnessID,
 			ThinkingEffort:          ya.ThinkingEffort,
-			ThinkingEffortLevels:    ya.ThinkingEffortLevels,
 			PreferredMode:           ya.PreferredMode,
 			PreferredModel:          ya.PreferredModel,
 			PreferredThinkingEffort: ya.PreferredThinkingEffort,
@@ -605,11 +762,7 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 			Avatar:                  ya.Avatar,
 			AvatarStyle:             ya.AvatarStyle,
 			AvatarSeed:              ya.AvatarSeed,
-			AcpCommand:              ya.AcpCommand,
-			Models:                  ya.Models,
 			SortOrder:               ya.SortOrder,
-			// A YAML agent that declares no models is opting into discovery.
-			ModelsAutoDetected: len(ya.Models) == 0,
 		}
 		if err := saveAgentToDB(db, agent); err != nil {
 			slog.Warn("failed to insert yaml agent", "id", ya.ID, "error", err)
@@ -621,6 +774,43 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 	return inserted
 }
 
+// ensureHarnessForVendor resolves a vendor name to a harness ID, creating a
+// default harness row when the vendor has none yet. The YAML fields that
+// describe the AI (acp_command, models) land on that harness, since they are no
+// longer the agent's own columns.
+func ensureHarnessForVendor(db dbutil.Writer, vendor, acpCommand, name string, models []AgentModel) (string, error) {
+	if h := DefaultHarnessForVendor(vendor); h != nil {
+		return h.ID, nil
+	}
+	spec := FindSpecByBackend(vendor)
+	h := &Harness{
+		ID:         vendor,
+		Vendor:     vendor,
+		Name:       name,
+		AcpCommand: acpCommand,
+		Models:     models,
+		// A YAML agent that declares no models is opting into discovery.
+		ModelsAutoDetected: len(models) == 0,
+	}
+	if spec != nil {
+		if h.Name == "" {
+			h.Name = spec.Name
+		}
+		if h.AcpCommand == "" {
+			h.AcpCommand = spec.AcpCommand
+		}
+	}
+	// A YAML agent names a vendor, not an instance: the row it gets is the
+	// vendor's default one, and a second vendor row must not collide with an
+	// existing name in the pickers.
+	h.Name = UniqueHarnessName(h.Name, h.ID)
+	if err := SaveHarness(db, h); err != nil {
+		return "", err
+	}
+	AddHarness(h)
+	return h.ID, nil
+}
+
 // LoadAgentsIntoMemoryFromDB loads agents from the database into the global
 // Agents map and AgentList, then populates the runtime-only fields that are not
 // persisted: CanRefreshModels, SupportsMidTurn, ThinkingEffortLevels
@@ -629,6 +819,12 @@ func LoadYamlAgents(db dbutil.Writer, configDir string) []string {
 // The new map is built completely before assignment so a concurrent reader never
 // observes an empty agent set (ISS-302).
 func LoadAgentsIntoMemoryFromDB(db dbutil.Reader) error {
+	// Harnesses first: applyBackendDerived copies each agent's capability
+	// snapshot (models, acp_command, thinking levels, ACP probe bits) out of
+	// its harness row, so the harness set must be current before the agents.
+	if err := LoadHarnessesIntoMemoryFromDB(db); err != nil {
+		return err
+	}
 	agents, err := loadAgentsFromDBRows(db)
 	if err != nil {
 		return err
@@ -644,42 +840,81 @@ func LoadAgentsIntoMemoryFromDB(db dbutil.Reader) error {
 	newAgentsMap := make(map[string]*Agent, len(agents))
 
 	for _, agent := range agents {
-		if spec := FindSpecByBackend(agent.Backend); spec != nil {
-			agent.CanRefreshModels = HasModelSource(agent.Backend)
-			agent.SupportsQRLogin = spec.QRLoginCmd != ""
-			agent.LoginHint = spec.LoginHint
-			agent.LoginCmd = spec.LoginCmd
-			agent.ModelSources = AgentModelSources{
-				Login:    spec.LoginHint != "" || spec.LoginCmd != "" || spec.QRLoginCmd != "",
-				Custom:   BackendSupportsCustomProvider(agent.Backend),
-				Official: spec.OfficialToken,
-			}
-			agent.OfficialTokenName = BackendOfficialTokenName(agent.Backend)
-			agent.OfficialTokenProtocol = BackendOfficialTokenProtocol(agent.Backend)
-			agent.BackendHasSpec = true
-			agent.BuiltinBackend = spec.Builtin
-			if len(agent.ThinkingEffortLevels) == 0 && len(spec.ThinkingEffortLevels) > 0 {
-				agent.ThinkingEffortLevels = spec.ThinkingEffortLevels
-			}
-		}
-		agent.Transport = agent.DeriveTransport()
-		agent.SupportsMidTurn = BackendSupportsMidTurn(agent.Backend)
-		agent.MCPUnsupportedBackend = !BackendSupportsMCP(agent.Backend)
-		agent.MCPRejectsSSE = BackendRejectsMCPTransport(agent.Backend, "sse")
-		agent.MCPAttachesAsync = BackendMCPAttachesAsync(agent.Backend)
-		agent.ListSessionsOmitsEmptyTitle = BackendListSessionsOmitsEmptyTitle(agent.Backend)
-		agent.ProviderProtocols = SupportedProtocols(agent.Backend)
-		agent.ProviderKeyOnly = BackendIsKeyOnly(agent.Backend)
-		agent.ProviderConfigBackend = ProviderUsesConfigFile(agent.Backend)
-		agent.ProviderConfigDirBackend = ProviderUsesConfigDir(agent.Backend)
-		agent.ProviderConfigSecretInFile = ProviderConfigSecretInFile(agent.Backend)
-		agent.ProviderConfigPath = ProviderConfigDisplayPath(agent.Backend, agent.ID)
-		agent.RuntimeSystemPrompt = ComposeSystemPrompt(agent.CustomSystemPrompt, agent.BuiltinBackend)
+		agent.applyBackendDerived()
 		newAgentsMap[agent.ID] = agent
 	}
 
 	ReplaceAgents(newAgentsMap, agents)
 	return nil
+}
+
+// applyBackendDerived recomputes every field that is a property of the agent's
+// CURRENT backend rather than of the agent itself.
+//
+// These facts (what the backend can sign in with, which protocols it accepts,
+// whether a provider binding writes a config file, whether a model list can be
+// refreshed, how the transport is reached …) used to be assigned in one place —
+// the load path — and copied by hand in the two others that put an agent into
+// memory. Every copy was incomplete: a switched agent kept the previous
+// backend's "model source" answers, and a duplicated one had none at all.
+//
+// So the assignment lives here, and the three in-memory entry points (AddAgent,
+// UpdateAgent, ReplaceAgents) call it: whatever path changes the backend, the
+// derived fields follow without anyone having to remember them.
+//
+// Must not call back into the agents registry (the callers hold agentsMu). All
+// inputs are the backend registries, which take their own locks.
+func (a *Agent) applyBackendDerived() {
+	if a == nil {
+		return
+	}
+	// Step 1: the capability snapshot is a property of the HARNESS the agent
+	// points at, not of the agent itself. Fill the fields readers use
+	// (Backend / AcpCommand / Models / ThinkingEffortLevels / ACPInitialized)
+	// from the harness row, so every reader of agent.Models keeps working
+	// unchanged.
+	//
+	// An agent whose harness_id points nowhere (a dangling reference after a
+	// harness was deleted, or an agent inserted before the harness existed)
+	// keeps whatever it already had on the struct.
+	if h := GetHarness(a.HarnessID); h != nil {
+		a.Backend = h.Vendor
+		a.AcpCommand = h.AcpCommand
+		a.Models = h.Models
+		a.ModelsAutoDetected = h.ModelsAutoDetected
+		a.ThinkingEffortLevels = h.ThinkingEffortLevels
+		a.ACPInitialized = h.ACPInitialized
+	}
+	spec := FindSpecByBackend(a.Backend)
+	a.BackendHasSpec = spec != nil
+	a.BuiltinBackend = spec != nil && spec.Builtin
+	a.CanRefreshModels = HasModelSource(a.Backend)
+	a.SupportsQRLogin = BackendSupportsQRLogin(a.Backend)
+	a.LoginHint = BackendLoginHint(a.Backend)
+	a.LoginCmd = BackendLoginCmd(a.Backend)
+	a.ModelSources = AgentModelSources{
+		Login:    a.LoginHint != "" || a.LoginCmd != "" || a.SupportsQRLogin,
+		Custom:   BackendSupportsCustomProvider(a.Backend),
+		Official: spec != nil && spec.OfficialToken,
+	}
+	a.OfficialTokenName = BackendOfficialTokenName(a.Backend)
+	a.OfficialTokenProtocol = BackendOfficialTokenProtocol(a.Backend)
+	if spec != nil && len(a.ThinkingEffortLevels) == 0 && len(spec.ThinkingEffortLevels) > 0 {
+		a.ThinkingEffortLevels = spec.ThinkingEffortLevels
+	}
+	a.Transport = a.DeriveTransport()
+	a.SupportsMidTurn = BackendSupportsMidTurn(a.Backend)
+	a.MCPUnsupportedBackend = !BackendSupportsMCP(a.Backend)
+	a.MCPRejectsSSE = BackendRejectsMCPTransport(a.Backend, "sse")
+	a.MCPAttachesAsync = BackendMCPAttachesAsync(a.Backend)
+	a.ListSessionsOmitsEmptyTitle = BackendListSessionsOmitsEmptyTitle(a.Backend)
+	a.ProviderProtocols = SupportedProtocols(a.Backend)
+	a.ProviderKeyOnly = BackendIsKeyOnly(a.Backend)
+	a.ProviderConfigBackend = ProviderUsesConfigFile(a.Backend)
+	a.ProviderConfigDirBackend = ProviderUsesConfigDir(a.Backend)
+	a.ProviderConfigSecretInFile = ProviderConfigSecretInFile(a.Backend)
+	a.ProviderConfigPath = ProviderConfigDisplayPath(a.Backend, a.ID)
+	a.RuntimeSystemPrompt = ComposeSystemPrompt(a.CustomSystemPrompt, a.BuiltinBackend)
 }
 
 // ComposeSystemPrompt builds the runtime prompt from the built-in agent base,
@@ -726,14 +961,14 @@ func ComposeSystemPrompt(customPrompt string, builtin bool) string {
 // only in service.LoadAgentsFromDB, which has no production callers. Missing a
 // column here silently drops it on the next reload.
 func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
-	rows, err := db.Query(`SELECT id, name, specialty, backend,
-		thinking_effort, thinking_effort_levels,
+	rows, err := db.Query(`SELECT id, name, specialty, harness_id,
+		thinking_effort,
 		preferred_mode, preferred_model, preferred_thinking_effort,
-		custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected, sort_order,
-		acp_command, auto_approve, disabled, project_id,
+		custom_system_prompt, avatar, avatar_style, avatar_seed, sort_order,
+		auto_approve, disabled, project_id,
 		provider_id, preferred_config_options, mcp_servers, tool_policy,
-		skill_allow, skill_unpicked, skip_project_context, acp_initialized,
-		source_app, source_key, tool_policy_custom
+		skill_allow, skill_unpicked, skip_project_context,
+		source_app, source_key, tool_policy_custom, kb_collections
 		FROM agents ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -754,26 +989,23 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 // scanAgentRow reads one agent row, including the JSON-encoded columns.
 func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 	agent := &Agent{}
-	var modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON string
-	var skillAllowJSON, skillUnpickedJSON string
-	var autoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
+	var configOptionsJSON, mcpServersJSON, toolPolicyJSON string
+	var skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON string
+	var autoApprove, disabled, skipProjectContext, toolPolicyCustom int
 	var projectID, providerID sql.NullInt64
 
 	if err := rows.Scan(&agent.ID, &agent.Name, &agent.Specialty,
-		&agent.Backend, &agent.ThinkingEffort, &levelsJSON,
+		&agent.HarnessID, &agent.ThinkingEffort,
 		&agent.PreferredMode, &agent.PreferredModel, &agent.PreferredThinkingEffort,
-		&agent.CustomSystemPrompt, &agent.Avatar, &agent.AvatarStyle, &agent.AvatarSeed, &modelsJSON, &autoDetected,
-		&agent.SortOrder, &agent.AcpCommand, &autoApprove, &disabled, &projectID,
+		&agent.CustomSystemPrompt, &agent.Avatar, &agent.AvatarStyle, &agent.AvatarSeed,
+		&agent.SortOrder, &autoApprove, &disabled, &projectID,
 		&providerID, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
-		&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext, &acpInitialized,
-		&agent.SourceApp, &agent.SourceKey, &toolPolicyCustom); err != nil {
+		&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext,
+		&agent.SourceApp, &agent.SourceKey, &toolPolicyCustom, &kbCollectionsJSON); err != nil {
 		return nil, err
 	}
 
-	agent.ACPInitialized = acpInitialized == 1
 	agent.ToolPolicyCustom = toolPolicyCustom == 1
-
-	agent.ModelsAutoDetected = autoDetected == 1
 	agent.AutoApprove = autoApprove == 1
 	agent.Disabled = disabled == 1
 	agent.SkipProjectContext = skipProjectContext == 1
@@ -786,7 +1018,7 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		agent.ProviderID = &id
 	}
 
-	decodeAgentColumns(agent, modelsJSON, levelsJSON, configOptionsJSON, mcpServersJSON)
+	decodeAgentColumns(agent, "", "", configOptionsJSON, mcpServersJSON)
 	agent.ToolPolicy = DecodeToolPolicy(toolPolicyJSON)
 	// Unreadable whitelist degrades to "inject nothing" — the safe direction for
 	// a value that copies text into every system prompt.
@@ -800,6 +1032,15 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		var names []string
 		if err := json.Unmarshal([]byte(skillUnpickedJSON), &names); err == nil {
 			agent.SkillUnpicked = NormalizeSkillNames(names)
+		}
+	}
+	// Unreadable knowledge-base checklist keeps the zero value (empty), which
+	// by the default table means "every collection on" — same direction as the
+	// MCP policy above.
+	if kbCollectionsJSON != "" && kbCollectionsJSON != "null" {
+		var policy KBCollectionPolicy
+		if err := json.Unmarshal([]byte(kbCollectionsJSON), &policy); err == nil {
+			agent.KBCollections = policy.Normalized()
 		}
 	}
 	return agent, nil

@@ -21,7 +21,7 @@ func init() {
 			Backend:    "hermes",
 			DefaultCmd: "hermes",
 			Name:       "Hermes Agent",
-			Specialty:  "NousResearch 通用智能体",
+			Specialty:  "NousResearch 通用专家",
 			// `hermes acp` starts the ACP stdio server (stdout reserved for
 			// JSON-RPC; logs go to stderr).
 			AcpCommand: "hermes acp",

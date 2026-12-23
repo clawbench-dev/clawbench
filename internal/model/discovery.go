@@ -297,6 +297,25 @@ func CheckCLIExists(cmd string) bool {
 	return false
 }
 
+// VendorCLIPresent reports whether this machine has a vendor's CLI, using the
+// same predicate the scan uses: a NoCLI vendor (the in-process built-in) is
+// always present, and a vendor with an alternate binary name counts when
+// EITHER name resolves.
+//
+// One helper because two places ask the question — the scan (which writes
+// harnesses.detected) and the "add a harness" endpoint (which stamps a new
+// row) — and they must not disagree: a row created as "not detected" is
+// disabled in the wizard and in the harness picker until the next scan.
+func VendorCLIPresent(spec BackendSpec) bool {
+	if spec.NoCLI {
+		return true
+	}
+	if CheckCLIExistsErr(spec.DefaultCmd) == nil {
+		return true
+	}
+	return spec.AltCmd != "" && CheckCLIExistsErr(spec.AltCmd) == nil
+}
+
 // CheckCLIExistsErr returns an error describing why the CLI is not available,
 // or nil if the CLI is available. This is used for more specific error reporting.
 // It is a variable so it can be overridden in tests.

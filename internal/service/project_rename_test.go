@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -171,14 +172,6 @@ func mkProjectDir(t *testing.T) string {
 // not cause false mismatches when comparing a test-constructed path against the
 // value the DB stored after RenameProjectData's own (non-idempotent on some
 // platforms) normalization. Both sides resolve to the same real directory.
-func resolveCanon(t *testing.T, p string) string {
-	t.Helper()
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
-}
-
 func TestRenameProjectData_FollowsProjectScopeData(t *testing.T) {
 	setupProjectDeleteDB(t)
 	oldPath := mkProjectDir(t)
@@ -205,7 +198,7 @@ func TestRenameProjectData_FollowsProjectScopeData(t *testing.T) {
 
 	var storedPath string
 	require.NoError(t, store.ReadDB().QueryRow("SELECT path FROM projects WHERE id = ?", id).Scan(&storedPath))
-	assert.Equal(t, resolveCanon(t, newPath), resolveCanon(t, storedPath))
+	assert.Equal(t, testfixtures.ResolveCanon(t, newPath), testfixtures.ResolveCanon(t, storedPath))
 
 	// The path→id cache was invalidated on both sides: the new path resolves to
 	// the same id and the old path is no longer a registered project.
@@ -318,7 +311,7 @@ func TestRenameProjectData_NormalizesTargetPath(t *testing.T) {
 
 	var storedPath string
 	require.NoError(t, store.ReadDB().QueryRow("SELECT path FROM projects WHERE id = ?", id).Scan(&storedPath))
-	assert.Equal(t, resolveCanon(t, target), resolveCanon(t, storedPath))
+	assert.Equal(t, testfixtures.ResolveCanon(t, target), testfixtures.ResolveCanon(t, storedPath))
 }
 
 func TestRenameProjectData_InvalidTargetDoesNotSurfaceAsPathExists(t *testing.T) {

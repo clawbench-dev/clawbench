@@ -6,7 +6,7 @@ import (
 	"clawbench/internal/model"
 )
 
-// 首个实例保留智能体本名，其余实例取名池名。
+// 首个实例保留专家本名，其余实例取名池名。
 func TestAssignMemberNames_MultiInstanceAllUsePool(t *testing.T) {
 	specs := []GroupMemberSpec{
 		{AgentID: "a"}, {AgentID: "a"}, {AgentID: "a"},
@@ -24,7 +24,7 @@ func TestAssignMemberNames_MultiInstanceAllUsePool(t *testing.T) {
 	}
 }
 
-// 单实例（本批次只有一个、且组内此前没有）保留智能体本名。
+// 单实例（本批次只有一个、且组内此前没有）保留专家本名。
 func TestAssignMemberNames_LoneInstanceKeepsBase(t *testing.T) {
 	specs := []GroupMemberSpec{{AgentID: "a"}}
 	assignMemberNames(specs, nil, nil)
@@ -74,7 +74,7 @@ func TestAssignMemberNames_PoolExhaustedFallsBack(t *testing.T) {
 	}
 }
 
-// 真实智能体本名不会被池名抢占，且与 specs 顺序无关：本批中真名 "Alice" 的
+// 真实专家本名不会被池名抢占，且与 specs 顺序无关：本批中真名 "Alice" 的
 // 单实例，即使另有一组重复实例先取池名，也仍保留 "Alice"，池跳过它。
 func TestAssignMemberNames_ReservesSpecBaseNames(t *testing.T) {
 	withTestAgents(t, map[string]*model.Agent{
@@ -102,7 +102,7 @@ func TestAssignMemberNames_ReservesSpecBaseNames(t *testing.T) {
 	}
 }
 
-// 群内已存在的智能体本名同样被池预留：即使该 agent 的成员名是池名（其本名不在
+// 群内已存在的专家本名同样被池预留：即使该 agent 的成员名是池名（其本名不在
 // taken 中），新批次取池名时也绝不取走它的本名。
 func TestAssignMemberNames_ReservesExistingAgentBase(t *testing.T) {
 	withTestAgents(t, map[string]*model.Agent{

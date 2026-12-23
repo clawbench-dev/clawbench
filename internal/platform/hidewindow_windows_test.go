@@ -11,7 +11,7 @@ import (
 // TestHideWindow_SetsHideFlag 钉住 Windows 上"藏掉子进程控制台窗口"这个开关。
 //
 // Windows 给每个"控制台程序"配一个黑窗口，而 ClawBench 启动的子进程（ACP
-// 智能体、Bash 工具、git、ffmpeg、npm…）输出要么走管道要么写日志，那个窗口
+// 专家、Bash 工具、git、ffmpeg、npm…）输出要么走管道要么写日志，那个窗口
 // 里什么也不会显示——用户看到的就是"凭空闪一下黑框"。
 //
 // HideWindow 是唯一能压掉它的开关（CreateProcess 的 STARTF_USESHOWWINDOW +

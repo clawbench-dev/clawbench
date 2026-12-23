@@ -128,4 +128,9 @@ type ManagedSkill struct {
 	ProjectID       int64  `json:"projectId"`
 	Path            string `json:"path"`
 	Description     string `json:"description"`
+	// UpdatedAt is when SKILL.md was last written (its file mtime): created,
+	// patched by the loop, or edited by hand. A skill has no other timestamp,
+	// so this is what the panel's 「最近改动」 sort orders by. Absent when the
+	// file could not be stat'ed.
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 }

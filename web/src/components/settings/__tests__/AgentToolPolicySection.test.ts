@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import AgentToolPolicySection from '@/components/settings/AgentToolPolicySection.vue'
+import { DEFAULT_PARALLEL_SUBAGENTS } from '@/utils/agentCapabilities'
 
 const patchAgentField = vi.fn()
 
@@ -41,6 +42,7 @@ function mountSection(toolPolicy?: {
     maxRounds?: number
     maxToolCalls?: number
     maxSubagents?: number
+    maxParallelSubagents?: number
     restrictToWorkDir?: boolean
 }) {
     return mount(AgentToolPolicySection, {
@@ -59,9 +61,27 @@ function outsideSwitch(wrapper: ReturnType<typeof mount>) {
     return checkboxFor(wrapper, 'settings.items.toolPolicyOutside')
 }
 
-/** The budget inputs, in template order: rounds, tool calls, sub-agents. */
+/** The budget inputs, in template order: rounds, tool calls, sub-agents, sub-agents at once. */
 function budgetInputs(wrapper: ReturnType<typeof mount>) {
     return wrapper.findAll('.agent-tools__budget input[type="number"]')
+}
+
+/**
+ * The budget input whose label is t(labelKey).
+ *
+ * Looked up by label rather than by position: the order in the template is not
+ * the field's identity, and an index silently points at a different budget the
+ * moment someone inserts a row (or renames this one). Same reason
+ * `checkboxFor` above looks its rows up by label.
+ */
+function budgetInputFor(wrapper: ReturnType<typeof mount>, labelKey: string) {
+    const rows = wrapper.findAll('.agent-tools__budget')
+    for (const row of rows) {
+        if (row.text().includes(labelKey)) {
+            return row.find('input[type="number"]')
+        }
+    }
+    throw new Error(`no budget row for ${labelKey}`)
 }
 
 describe('AgentToolPolicySection', () => {
@@ -181,6 +201,21 @@ describe('AgentToolPolicySection', () => {
             allow: ['fs.read'],
             maxRounds: 40,
             maxSubagents: 6,
+        })
+    })
+
+    it('saves the sub-agent concurrency cap with the whole policy', async () => {
+        const wrapper = mountSection({ allow: ['fs.read'], maxRounds: 40 })
+        const input = budgetInputFor(wrapper, 'settings.items.toolPolicyMaxParallelSubagents')
+        // Unset means the server default, so the placeholder names it instead
+        // of claiming "unlimited": there is no unlimited fan-out.
+        expect((input.element as HTMLInputElement).placeholder).toBe(String(DEFAULT_PARALLEL_SUBAGENTS))
+        await input.setValue('2')
+
+        expect(patchAgentField).toHaveBeenCalledWith('builtin', 'tool_policy', {
+            allow: ['fs.read'],
+            maxRounds: 40,
+            maxParallelSubagents: 2,
         })
     })
 

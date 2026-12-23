@@ -6,7 +6,6 @@ import { gt } from '@/composables/useLocale'
 import { buildSendChannels, dedupeFiles, type FileEntry } from '@/utils/fileAttachmentUtils'
 import type { ChatMessageAction } from '@/utils/chatStreamUtils.ts'
 import { isSubagentToolName, closeToolAsInterrupted } from '@/utils/chatStreamUtils.ts'
-import { clearAskStatesByPrefix, askSessionPrefix } from '@/utils/askQuestionState.ts'
 import { addQueued, clearQueue, getQueue, removeQueued, removeQueuedMany, setQueueOrder, updateQueuedText } from '@/composables/useMessageQueue.ts'
 import type { ForkTarget } from '@/composables/useChatSession.ts'
 
@@ -532,9 +531,6 @@ export function useSessionManager(options: UseSessionManagerOptions) {
     // The session no longer exists — drop its attachment snapshot too so it
     // can't be resurrected by a future switch back to the same id.
     _restoreInputState.cleanupDraft?.(archivedId)
-    // Same for the per-card ask answers: keyed per card, they would otherwise
-    // accumulate for every archived session.
-    clearAskStatesByPrefix(askSessionPrefix(archivedId))
   }
 
   /** Delete a specific session — it leaves the list immediately and cannot be recovered. */
@@ -568,8 +564,6 @@ export function useSessionManager(options: UseSessionManagerOptions) {
     deleteDraft(destroyedId)
     // Drop the attachment snapshot for the destroyed session.
     _restoreInputState.cleanupDraft?.(destroyedId)
-    // ...and its per-card ask answers (see archiveCurrentSession).
-    clearAskStatesByPrefix(askSessionPrefix(destroyedId))
   }
 
   /** Continue a task execution as a new chat session. */

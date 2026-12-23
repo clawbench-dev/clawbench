@@ -10,6 +10,7 @@ import (
 
 	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
+	"clawbench/internal/plugin/workflow"
 )
 
 // 安装入口不是应用能力：能力是应用调平台，方向相反。这里是登录用户在设置里给
@@ -95,7 +96,7 @@ func commitAppInstall(w http.ResponseWriter, r *http.Request, staged *apphost.St
 			})
 			return
 		}
-		// 新装时 agent 建不出来（多半是清单里的智能体和已有重名）：目录已回滚，
+		// 新装时 agent 建不出来（多半是清单里的专家和已有重名）：目录已回滚，
 		// 按「给的东西不对」报 400；其余（磁盘、权限）才是 500。
 		if isNewInstallAgentSync(err) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: err.Error()})
@@ -147,11 +148,21 @@ func commitApp(ctx context.Context, staged *apphost.Staged) (string, bool, error
 		return "", false, err
 	}
 
-	// Materialize the agents the manifest declares. SyncApp is the authority on
-	// name collisions and the default AI, so a new install that cannot create
-	// its agents is rolled back; an upgrade keeps the new directory (the old one
-	// is already gone) and the next app-list scan retries.
-	if err := appagents.SyncApp(appHost.Registry, staged.ID); err != nil {
+	// Materialize the agents the manifest declares. SyncAppOnInstall is the
+	// authority on name collisions and the default AI, and a (re)install also
+	// turns on every agent the app declares — disabled or not, whatever
+	// disabled it. A new install that cannot create its agents is rolled back;
+	// an upgrade keeps the new directory (the old one is already gone) and the
+	// next app-list scan retries.
+	if err := appagents.SyncAppOnInstall(appHost.Registry, staged.ID); err != nil {
+		if !staged.Replaced {
+			_ = appHost.Registry.Remove(staged.ID)
+			return "", false, &newInstallSyncErr{err: err}
+		}
+		return staged.Name, true, &agentSyncErr{err: err}
+	}
+	// 应用自带的工作流同样在这里落库：图不合法（结构错误）时与智能体同样处理。
+	if err := workflow.SyncApp(appHost.Registry, staged.ID); err != nil {
 		if !staged.Replaced {
 			_ = appHost.Registry.Remove(staged.ID)
 			return "", false, &newInstallSyncErr{err: err}

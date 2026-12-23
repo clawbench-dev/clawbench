@@ -15,7 +15,7 @@ import (
 
 // TestRunMissingTokenFile 确认令牌文件不存在时报错清晰。
 func TestRunMissingTokenFile(t *testing.T) {
-	err := Run(context.Background(), t.TempDir())
+	err := Run(context.Background(), t.TempDir(), "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "请先启动 ClawBench 主服务")
 }
@@ -85,7 +85,7 @@ func TestEnabledToolEndToEnd(t *testing.T) {
 		"/api/conversation-projects": map[string]any{"projects": []any{}},
 	})
 	require.NoError(t, WriteTokenFile(dir, host.URL, "tok-e2e"))
-	gw := NewGateway(host.URL, dir)
+	gw := NewGateway(host.URL, dir, "", "")
 
 	s := connectSession(t, gw, map[string]bool{"list_projects": true})
 	res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_projects"})
@@ -104,7 +104,7 @@ func TestToolFailureIsReported(t *testing.T) {
 	t.Cleanup(host.Close)
 	require.NoError(t, WriteTokenFile(dir, host.URL, "secret-tok"))
 
-	gw := NewGateway(host.URL, dir)
+	gw := NewGateway(host.URL, dir, "", "")
 	s := connectSession(t, gw, map[string]bool{"list_projects": true})
 
 	res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_projects"})

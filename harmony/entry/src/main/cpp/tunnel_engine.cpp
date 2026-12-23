@@ -802,6 +802,8 @@ void ForwardLoop(const std::shared_ptr<State>& state, const std::shared_ptr<Mapp
             std::thread(ForwardConnection, state, mapping, accepted).detach();
         } catch (...) { close(accepted); }
     }
+    close(listener.release());
+    mapping->complete(true);
 }
 void ReverseSsh(const std::shared_ptr<State>& state, const std::shared_ptr<Mapping>& mapping)
 {
@@ -997,11 +999,21 @@ Json Run(const Json& command, uint64_t epoch)
         } catch (...) { return {{"ok", true}, {"reachable", false}}; }
     }
     if (method == "remove") {
-        std::lock_guard<std::mutex> lock(state->mutex);
-        const auto found = state->mappings.find(key);
-        if (found != state->mappings.end()) {
-            found->second->live = false;
+        std::shared_ptr<Mapping> removed;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            const auto found = state->mappings.find(key);
+            if (found == state->mappings.end()) return {{"ok", true}};
+            removed = found->second;
+            removed->live = false;
             state->mappings.erase(found);
+        }
+        // A replacement bind can immediately follow this RPC. Wait until the
+        // accept loop has released its socket before reporting removal.
+        if (direction == "forward") {
+            std::unique_lock<std::mutex> lock(removed->mutex);
+            if (!removed->ready.wait_for(lock, std::chrono::seconds(2), [&] { return removed->settled; }))
+                throw Failure("network", "Local listener close timed out");
         }
         return {{"ok", true}};
     }
@@ -1024,6 +1036,8 @@ Json Run(const Json& command, uint64_t epoch)
     if (direction == "forward") {
         Descriptor listener(socket(AF_INET, SOCK_STREAM, 0));
         if (listener.fd < 0) throw Failure("network", "Local listener allocation failed");
+        const int reuse = 1;
+        setsockopt(listener.fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
         NonBlocking(listener.fd);
         sockaddr_in address{};
         address.sin_family = AF_INET;

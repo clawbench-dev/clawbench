@@ -349,3 +349,40 @@ func TestGenerateMeetingTitle_SimpleBackendIsRejected(t *testing.T) {
 		t.Fatal("expected an error for a non-LLM backend")
 	}
 }
+
+func TestGenerateWorkflowName_OpenAI(t *testing.T) {
+	var capturedBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		capturedBody = string(body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"**检查并修复代码**"}}]}`))
+	}))
+	defer srv.Close()
+
+	s := NewOpenAI(srv.URL, "key", "gpt-4o-mini")
+	name, err := GenerateWorkflowName(context.Background(), s, "名称：旧名\n节点：\n- 检查\n- 修复", "zh")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if name != "检查并修复代码" {
+		t.Fatalf("unexpected name: %q", name)
+	}
+	if !strings.Contains(capturedBody, "BEGIN WORKFLOW DEFINITION") || !strings.Contains(capturedBody, "名称：旧名") {
+		t.Fatalf("expected wrapped workflow definition in payload, got: %s", capturedBody)
+	}
+}
+
+func TestGenerateWorkflowName_EmptyDefinition(t *testing.T) {
+	s := NewOpenAI("http://127.0.0.1:0", "key", "")
+	if _, err := GenerateWorkflowName(context.Background(), s, "   ", "zh"); err == nil {
+		t.Fatal("expected error for empty workflow definition")
+	}
+}
+
+func TestGenerateWorkflowName_UnsupportedBackend(t *testing.T) {
+	_, err := GenerateWorkflowName(context.Background(), NewSimple(), "名称：x", "zh")
+	if err == nil || !strings.Contains(err.Error(), "does not support") {
+		t.Fatalf("expected unsupported backend error, got %v", err)
+	}
+}

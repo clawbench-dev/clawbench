@@ -1,11 +1,7 @@
 <template>
   <!-- Global MCP server list. One definition shared by every ACP agent; which
-       agents may use it is a per-agent policy, configured on the agent page.
-       CLI transport is unaffected: it has no mcpServers parameter and reads its
-       own config file, so the hint below says so. -->
+       agents may use it is a per-agent policy, configured on the agent page. -->
   <div class="mcp-setting">
-    <div class="mcp-hint">{{ t('settings.items.mcpDesc') }}</div>
-
     <!-- Which markets are connected, and the door into them. The manual form
          below stays: the market only fills the same fields for you. -->
     <MarketSection
@@ -66,6 +62,14 @@
         <div class="mcp-row-head">
           <span class="mcp-name">{{ srv.name }}</span>
           <span class="mcp-badge">{{ t('settings.items.mcpFromAppBadge') }}</span>
+          <!-- 只读徽标：这个服务的工具已有应用提供的聊天渲染。
+               渲染属于应用，不在这—页改（开关在应用详情页）。 -->
+          <span
+            v-if="hasAppRenderer(srv.name)"
+            class="mcp-badge mcp-badge--render"
+            data-mcp-renderer-badge
+            :title="t('settings.items.mcpAppRendererHint')"
+          >{{ t('settings.items.mcpAppRendererBadge') }}</span>
           <span class="mcp-transport">{{ srv.transport }}</span>
         </div>
         <div class="mcp-summary">
@@ -83,34 +87,56 @@
               ? t('settings.items.marketUpdateAvailable', { version: updateOf(srv.name) })
               : t('settings.items.marketUpdateAvailableNoVersion') }}
           </span>
-          <!-- Only the server that a market source installed can be updated;
-               the ledger is what knows where it came from. -->
-          <button
-            v-if="updateOf(srv.name)"
-            class="fbtn mcp-update-btn"
-            :disabled="updatingName !== null"
-            data-mcp-update-action
-            @click="updateServer(srv)"
-          >
-            <component :is="updatingName === srv.name ? LoaderCircle : CircleArrowUp" :size="14" :class="{ 'mcp-spin': updatingName === srv.name }" />
-            {{ updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate') }}
-          </button>
-          <!-- Test runs the real MCP handshake (initialize + tools/list), which
-               is the only check that distinguishes a working server from one
-               that merely starts. Saving a definition does not prove it works. -->
-          <button
-            class="fbtn mcp-test-btn"
-            :disabled="testingName !== null"
-            :title="t('settings.items.mcpTestHint')"
-            @click="testServer(srv)"
-          >
-            <component :is="testingName === srv.name ? LoaderCircle : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
-            {{ testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest') }}
-          </button>
-          <button class="fbtn" @click="removeServer(srv)">
-            <Trash2 :size="14" />
-            {{ t('settings.items.mcpRemove') }}
-          </button>
+          <!-- 行里的动作按钮一律纯图标（.fbtn-icon）：名称、传输方式、版本徽章
+               已经把这一行说满了，再挂几个带字的药丸在窄屏上必然溢出。含义由
+               title / aria-label 承载。整组放进 .mcp-row-actions：挤不下时整组
+               一起折到下一行，而不是拆散成一排散按钮。 -->
+          <div class="mcp-row-actions">
+            <!-- Only the server that a market source installed can be updated;
+                 the ledger is what knows where it came from. -->
+            <button
+              v-if="updateOf(srv.name)"
+              class="fbtn fbtn-icon mcp-update-btn"
+              :disabled="updatingName !== null"
+              :title="updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate')"
+              :aria-label="updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate')"
+              data-mcp-update-action
+              @click="updateServer(srv)"
+            >
+              <component :is="updatingName === srv.name ? LoaderCircle : CircleArrowUp" :size="14" :class="{ 'mcp-spin': updatingName === srv.name }" />
+            </button>
+            <button
+              class="fbtn fbtn-icon"
+              :title="t('settings.items.mcpEdit')"
+              :aria-label="t('settings.items.mcpEdit')"
+              data-mcp-edit
+              @click="openEdit(srv)"
+            >
+              <Pencil :size="14" />
+            </button>
+            <!-- Test runs the real MCP handshake (initialize + tools/list), which
+                 is the only check that distinguishes a working server from one
+                 that merely starts. Saving a definition does not prove it works. -->
+            <button
+              class="fbtn fbtn-icon mcp-test-btn"
+              :disabled="testingName !== null"
+              :title="testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTestHint')"
+              :aria-label="testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest')"
+              data-mcp-test
+              @click="testServer(srv)"
+            >
+              <component :is="testingName === srv.name ? LoaderCircle : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
+            </button>
+            <button
+              class="fbtn fbtn-icon fbtn-danger"
+              :title="t('settings.items.mcpRemove')"
+              :aria-label="t('settings.items.mcpRemove')"
+              data-mcp-remove
+              @click="removeServer(srv)"
+            >
+              <Trash2 :size="14" />
+            </button>
+          </div>
         </div>
         <div class="mcp-summary">{{ describe(srv) }}</div>
         <div
@@ -137,8 +163,8 @@
       @close="addDrawer.close()"
     >
       <template #header>
-        <Plus :size="16" class="bs-header-icon" />
-        <span class="bs-header-title">{{ t('settings.items.mcpAdd') }}</span>
+        <component :is="editingName ? Pencil : Plus" :size="16" class="bs-header-icon" />
+        <span class="bs-header-title">{{ editingName ? t('settings.items.mcpEdit') : t('settings.items.mcpAdd') }}</span>
       </template>
 
       <div class="mcp-add">
@@ -180,7 +206,7 @@
       <template #footer>
         <button class="fbtn" @click="addDrawer.close()">{{ t('common.cancel') }}</button>
         <button class="fbtn fbtn-primary" :disabled="!canAdd || saving" @click="addServer">
-          {{ t('settings.items.mcpAdd') }}
+          {{ editingName ? t('settings.items.mcpSave') : t('settings.items.mcpAdd') }}
         </button>
       </template>
     </BottomSheet>
@@ -203,15 +229,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
+import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Pencil, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
 import { useMcpTools } from '@/composables/useMcpTools'
 import { useHostApps } from '@/composables/useHostApps'
+import { loadRenderers, renderersEpoch, renderersLoaded, serverHasAppRenderer } from '@/utils/renderers'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import McpImportDialog from '@/components/settings/McpImportDialog.vue'
 import McpToolsDialog from '@/components/settings/McpToolsDialog.vue'
@@ -270,7 +297,7 @@ const appServers = computed(() =>
 )
 
 /**
- * 搜索框：只按名字过滤，和智能体抽屉里的搜索一致。
+ * 搜索框：只按名字过滤，和专家抽屉里的搜索一致。
  *
  * 全局页原先没有搜索，一百来个服务只能靠眼睛找；现在三处列表用同一套
  * "输入即缩小范围"的行为（见 useCapabilityFilter 的同名约定）。
@@ -281,6 +308,28 @@ const matchesName = (name: string) => !needle.value || name.toLowerCase().includ
 
 const filteredServers = computed(() => servers.value.filter((s) => matchesName(s.name)))
 const filteredAppServers = computed(() => appServers.value.filter((s) => matchesName(s.name)))
+
+/**
+ * 哪些服务的工具已经有应用提供的渲染（只读徽标）。
+ *
+ * 渲染清单（`/api/apps/_renderers`）随装/卸应用变化，是运行时数据，所以这里
+ * 也需要一个 tick 让读缓存的判断变成可追踪的。只读：渲染属于应用，开关在
+ * 应用详情页。
+ */
+const renderersTick = ref(0)
+function refreshRenderers(): void {
+  void loadRenderers().then(() => {
+    renderersTick.value++
+  })
+}
+onMounted(() => {
+  if (!renderersLoaded()) refreshRenderers()
+})
+watch(renderersEpoch, refreshRenderers)
+function hasAppRenderer(server: string): boolean {
+  void renderersTick.value
+  return serverHasAppRenderer(server)
+}
 
 const draft = reactive({
   name: '',
@@ -299,9 +348,50 @@ const draft = reactive({
  */
 const addDrawer = useTabDrawer('settings', { autoRestore: false })
 
+/**
+ * 正在改的服务名；null 表示抽屉是「添加」表单。
+ *
+ * 编辑和新增共用同一个抽屉/表单：字段完全一样，差别只是打开时先填上原值、
+ * 保存时把原条目就地替换掉。
+ */
+const editingName = ref<string | null>(null)
+
+/** 抽屉关掉后回到「添加」状态，下次点添加不会带着上次编辑的名字。 */
+function resetDraft() {
+  editingName.value = null
+  draft.name = ''
+  draft.transport = 'stdio'
+  draft.command = ''
+  draft.args = ''
+  draft.url = ''
+  draft.env = ''
+  draft.headers = ''
+}
+
 function openAdd() {
   error.value = ''
+  resetDraft()
   addDrawer.open()
+}
+
+function openEdit(srv: McpServer) {
+  error.value = ''
+  resetDraft()
+  editingName.value = srv.name
+  draft.name = srv.name
+  draft.transport = srv.transport
+  draft.command = srv.command ?? ''
+  draft.args = (srv.args ?? []).join(' ')
+  draft.url = srv.url ?? ''
+  draft.env = kvLines(srv.env)
+  draft.headers = kvLines(srv.headers)
+  addDrawer.open()
+}
+
+/** kvLines 把环境变量 / 请求头还原成表单里的「每行一个 K=V」。 */
+function kvLines(map: Record<string, string> | undefined): string {
+  if (!map) return ''
+  return Object.entries(map).map(([k, v]) => `${k}=${v}`).join('\n')
 }
 
 /** parseKV reads "K=V" lines into a map. Blank lines and lines without "=" are
@@ -364,16 +454,15 @@ async function addServer() {
     if (headers) srv.headers = headers
   }
 
-  await save([...servers.value, srv])
+  // 改名时按打开抽屉时记下的那个名字定位：列表里换掉原条目、位置不动。
+  const next = editingName.value === null
+    ? [...servers.value, srv]
+    : servers.value.map((s) => (s.name === editingName.value ? srv : s))
+  await save(next)
   if (!error.value) {
-    draft.name = ''
-    draft.command = ''
-    draft.args = ''
-    draft.url = ''
-    draft.env = ''
-    draft.headers = ''
-    // 成功了就收起来：用户回到列表，看见新加的那一行。失败则留在抽屉里，
+    // 成功了就收起来：用户回到列表，看见新加/改好的那一行。失败则留在抽屉里，
     // 错误就显示在表单下方（服务端会点名是哪一个字段）。
+    resetDraft()
     addDrawer.close()
   }
 }
@@ -618,10 +707,17 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: var(--space-4);
+  /* 名字 + 传输方式 + 版本徽章 + 几个动作按钮，窄屏（手机、分屏）挤不下：
+     折行而不是把按钮挤出卡片。药丸自带 flex-shrink: 0，所以折行是唯一出路。 */
+  flex-wrap: wrap;
 }
 .mcp-name {
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
+  /* A market-installed name can be long and has no break opportunity inside it;
+     without this it would push the row wider than the card. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .mcp-transport {
   font-size: var(--font-size-sm);
@@ -631,12 +727,22 @@ onMounted(() => {
   padding: 0 var(--space-2);
 }
 .mcp-row-head .fbtn {
-  /* The first button after the name/transport takes the slack, so the action
-   * pair sits flush right. */
+  /* The built-in row has a single action button as a direct child; it takes the
+   * slack so the button sits flush right. The user rows put their buttons in
+   * .mcp-row-actions, which carries the auto margin itself. */
   margin-left: auto;
 }
-/* The second button in the pair must not re-apply the auto margin. */
-.mcp-row-head .fbtn + .fbtn {
+/* All the row's actions as one unit, flush right, wrapping as a group when the
+ * row is too narrow for name + transport + badge + buttons. */
+.mcp-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.mcp-row-actions .fbtn {
+  /* Inside the group the auto margin is the group's job, not each button's. */
   margin-left: 0;
 }
 /* 「内置」小徽章：accent 淡底，小字，不抢服务名。 */
@@ -647,6 +753,11 @@ onMounted(() => {
   background: color-mix(in srgb, var(--accent-color) 15%, transparent);
   border-radius: var(--radius-sm);
   padding: 0 var(--space-2);
+}
+/* 「工具渲染」徽标：同样的调子，但它是只读提示——别让人以为能点。 */
+.mcp-badge--render {
+  cursor: default;
+  font-size: var(--font-size-2xs, 11px);
 }
 /* 内置服务的工具启用比例条。 */
 .mcp-progress {

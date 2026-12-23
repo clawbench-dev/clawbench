@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
 	"clawbench/internal/store"
+	"clawbench/internal/testfixtures"
 )
 
 // Relay configuration endpoints.
@@ -22,7 +22,7 @@ import (
 
 func withLiveSFUTestDB(t *testing.T) {
 	t.Helper()
-	db, err := service.InitInMemoryDB()
+	db, err := testfixtures.InMemoryDB()
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(func() {

@@ -78,7 +78,7 @@ func WriteSkippedUpgradeVersion(version string) (string, error) {
 	if model.DataDir == "" {
 		return "", errors.New("data directory is not configured")
 	}
-	if err := os.MkdirAll(model.DataDir, 0o755); err != nil {
+	if err := os.MkdirAll(model.DataDir, 0o700); err != nil {
 		return "", fmt.Errorf("failed to create data dir: %w", err)
 	}
 	path := filepath.Join(model.DataDir, upgradeSkipFileName)

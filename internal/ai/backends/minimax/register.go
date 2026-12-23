@@ -28,7 +28,7 @@ func init() {
 		Spec: model.BackendSpec{
 			LoginHint: "运行 mcode login",
 			ID:        "minimax", Backend: "minimax", DefaultCmd: "mcode", Name: "MiniMax Code",
-			Specialty: "MiniMax 官方编码智能体",
+			Specialty: "MiniMax 官方编码专家",
 			// Measured: initialize advertises loadSession:true plus
 			// sessionCapabilities {list, fork, resume, close}, and
 			// promptCapabilities {image:true, audio:false, embeddedContext:false}.

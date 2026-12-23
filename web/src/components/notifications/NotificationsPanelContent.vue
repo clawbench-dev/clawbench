@@ -3,7 +3,7 @@
     <!-- Header: mirrors TaskListPage's .list-header (breadcrumb + icon buttons). -->
     <ActionBar class="list-header" mode="menu" size="header" v-tip>
       <div class="notif-breadcrumb">
-        <Inbox :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><Inbox :size="16" /></span>
         <span>{{ t('nav.notifications') }}</span>
       </div>
       <RefreshButton

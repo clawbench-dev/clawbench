@@ -8,6 +8,7 @@ import (
 
 	"clawbench/internal/i18n"
 	"clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/ws"
 )
@@ -48,7 +49,7 @@ const (
 // The switch is `mail.notify`, deliberately independent of `mail.enabled`:
 // turning mail off stops syncing entirely, while this only silences the alert.
 // With it off the sync, the unread badge and the mail panel all keep working.
-func notifyNewInboxMail(accountID int64, folder mail.Folder, inserted []MailMessage, firstSync bool) {
+func notifyNewInboxMail(accountID int64, folder mail.Folder, inserted []mailstore.MailMessage, firstSync bool) {
 	if firstSync || len(inserted) == 0 || !model.ConfigInstance.Mail.Enabled || !model.ConfigInstance.Mail.Notify {
 		return
 	}
@@ -56,7 +57,7 @@ func notifyNewInboxMail(accountID int64, folder mail.Folder, inserted []MailMess
 		return
 	}
 
-	fresh := make([]MailMessage, 0, len(inserted))
+	fresh := make([]mailstore.MailMessage, 0, len(inserted))
 	for _, m := range inserted {
 		// A message already flagged \Seen was read elsewhere (phone, webmail,
 		// another device) between arrival and this sync. It is not news.
@@ -148,7 +149,7 @@ func isInboxFolder(f mail.Folder) bool {
 // move into the body as a Markdown list (the IM backends render the body as
 // Markdown; the notification card and the native alerts take it as text, where
 // "- " bullets still read fine).
-func renderMailNotification(msgs []MailMessage) (title, body string) {
+func renderMailNotification(msgs []mailstore.MailMessage) (title, body string) {
 	if len(msgs) > 1 {
 		title = mailNotifyT("MailNotifyManyTitle", map[string]any{"Count": len(msgs)})
 	} else {
@@ -199,7 +200,7 @@ func renderMailNotification(msgs []MailMessage) (title, body string) {
 }
 
 // mailNotifyT localizes one string for the notification. Same reasoning as
-// liveNoteT: the producer runs on a background goroutine with no HTTP request.
+// livenotes.LiveNoteT: the producer runs on a background goroutine with no HTTP request.
 func mailNotifyT(key string, data ...map[string]any) string {
 	return i18n.T(i18n.LocalizerForLocale(model.Language), key, data...)
 }

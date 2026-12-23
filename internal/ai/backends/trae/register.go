@@ -38,7 +38,7 @@ func init() {
 			// Its vendor-issued token is a third model source (see BackendSpec.OfficialToken).
 			OfficialToken: true,
 			ID:            "trae", Backend: "trae", DefaultCmd: "traecli", Name: "TRAE",
-			Specialty:  "字节 TRAE 企业版编码智能体",
+			Specialty:  "字节 TRAE 企业版编码专家",
 			AcpCommand: TraeACPCommand,
 			// initialize advertises loadSession:true (measured), so the
 			// explicit acp-load endpoint works.

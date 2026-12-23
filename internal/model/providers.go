@@ -70,7 +70,7 @@ type Provider struct {
 	Name     string `json:"name"`
 	Protocol string `json:"protocol"`
 	// Kind separates a user-configured service from the backend's own token.
-	// Empty on legacy rows is normalized to "custom".
+	// Empty is allowed and means the same as "custom".
 	Kind     string `json:"kind,omitempty"`
 	BaseURL  string `json:"baseUrl"`
 	APIKey   string `json:"-"`
@@ -292,10 +292,21 @@ func ProviderEnvVersion(agentID string) string {
 		return ""
 	}
 	declared := ""
-	if spec, ok := providerEnvSpec(backendOf(agentID)); ok && spec.InlineConfigEnv != "" {
-		declared = strings.Join(p.Models, ",")
-		if agent := GetAgent(agentID); agent != nil {
-			declared += "\x00" + agent.PreferredModel
+	if spec, ok := providerEnvSpec(backendOf(agentID)); ok {
+		switch {
+		case spec.InlineConfigEnv != "":
+			declared = strings.Join(p.Models, ",")
+			if agent := GetAgent(agentID); agent != nil {
+				declared += "\x00" + agent.PreferredModel
+			}
+		case spec.ConfigOnly && spec.ConfigFileTarget != "":
+			// A config-file backend has the provider's default model and its
+			// generated model catalog written into the file (codex: `model` and
+			// `model_catalog_json`), and the process reads that file once at
+			// startup — so editing the model list without respawning left a live
+			// connection running the previous list, exactly like the inline
+			// config case above.
+			declared = p.DefaultModel + "\x00" + strings.Join(p.Models, ",")
 		}
 	}
 	// Deployment is part of the fingerprint because it becomes an environment

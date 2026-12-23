@@ -3,7 +3,6 @@
  * These have no Vue reactivity dependencies and can be tested in isolation.
  */
 
-import { parseAskQuestionXML } from '@/utils/xmlParser.ts'
 // `isLocalMediaSrc` is the ONE classifier for "this media src is a file we have
 // to serve ourselves". The streaming render asks the same question when it
 // decides whether to park an image destination (`parkUnresolvedImagesIn`), so
@@ -375,17 +374,6 @@ export function convertVideoLinks(html: string, projectRoot?: string): string {
     }
     return match
   })
-}
-
-/**
- * Parse ask-question content from XML format.
- *
- * Delegates to the canonical parser (`@/utils/askQuestion.ts`). Returns null if
- * parsing fails or no valid questions were found. The content may include the
- * <clawbench-ask-question> wrapper or be a bare payload.
- */
-export function parseAskQuestionContent(rawContent: string): { questions: Array<Record<string, unknown>> } | null {
-  return parseAskQuestionXML(rawContent) as { questions: Array<Record<string, unknown>> } | null
 }
 
 /** Export audio/video extensions for testing */

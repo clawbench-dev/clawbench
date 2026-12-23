@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"clawbench/internal/service"
+	"clawbench/internal/livenotes"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,8 +23,8 @@ func TestServeLiveNotesClear_JobLookupFailureSkipsEveryRow(t *testing.T) {
 
 	first := "0123456789abcdef0123456789abcde1"
 	second := "0123456789abcdef0123456789abcde2"
-	require.NoError(t, service.StartLiveNote(first, pid, "第一条", 1_700_000_000_000))
-	require.NoError(t, service.StartLiveNote(second, pid, "第二条", 1_700_000_001_000))
+	require.NoError(t, livenotes.StartLiveNote(first, pid, "第一条", 1_700_000_000_000))
+	require.NoError(t, livenotes.StartLiveNote(second, pid, "第二条", 1_700_000_001_000))
 
 	// ArtifactJobActive wraps its scan error, and a missing table is the one fault
 	// that hits EVERY row: nothing can be judged, so nothing may be deleted and
@@ -48,7 +48,7 @@ func TestServeLiveNotesClear_JobLookupFailureSkipsEveryRow(t *testing.T) {
 	assert.Equal(t, 2, body.Skipped, "both rows are reported as left behind")
 
 	for _, token := range []string{first, second} {
-		_, exists, getErr := service.GetLiveNote(token)
+		_, exists, getErr := livenotes.GetLiveNote(token)
 		require.NoError(t, getErr)
 		assert.True(t, exists, "the clear must not delete a row it could not check")
 	}

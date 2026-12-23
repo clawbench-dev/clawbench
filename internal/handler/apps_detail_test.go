@@ -293,7 +293,7 @@ func TestServeAppDetail_MultipleCardsAndSkills(t *testing.T) {
 		"cards":[
 			{"tag":"todo","title":"待办","prompt":"p","promptScope":"always","fallback":"待办 #{{id}}",
 			 "attributes":[{"name":"id","required":true,"type":"number"}],
-			 "demo":{"attributes":{"id":"1"},"data":{"id":1,"title":"样例"}}},
+			 "demo":{"attributes":{"id":1},"data":{"id":1,"title":"样例"}}},
 			{"tag":"todo-digest","title":"汇总","prompt":"p","promptScope":"always","fallback":"汇总"}
 		]
 	}`
@@ -326,7 +326,7 @@ func TestServeAppDetail_MultipleCardsAndSkills(t *testing.T) {
 		t.Errorf("卡片标签 = %q/%q", got.Cards[0].Tag, got.Cards[1].Tag)
 	}
 	// 详情页直接拿 demo 渲染样例；模块版本用于给 URL 加 ?v=，避免跑旧缓存。
-	if got.Cards[0].Demo == nil || got.Cards[0].Demo.Attributes["id"] != "1" {
+	if got.Cards[0].Demo == nil || string(got.Cards[0].Demo.Attributes["id"]) != "1" {
 		t.Fatalf("demo 没带出来: %+v", got.Cards[0].Demo)
 	}
 	if len(got.Cards[0].Demo.Data) == 0 {
@@ -334,6 +334,15 @@ func TestServeAppDetail_MultipleCardsAndSkills(t *testing.T) {
 	}
 	if got.Cards[0].Version == "" {
 		t.Error("卡片版本应当来自模块文件的修改时间")
+	}
+	// 示例是 card 块的唯一生成器产出的：一个 cb-card 围栏 + JSON，
+	// 详情页照抄它就不会写出坏格式（上一版手写的是旧标签写法）。
+	if !strings.Contains(got.Cards[0].Example, "```cb-card\n") ||
+		!strings.Contains(got.Cards[0].Example, `{"card":"todo","data":{"id":1}}`) {
+		t.Errorf("卡片示例 = %q", got.Cards[0].Example)
+	}
+	if !strings.Contains(got.Cards[1].Example, `"card":"todo-digest"`) {
+		t.Errorf("没有属性的卡片示例 = %q", got.Cards[1].Example)
 	}
 	if len(got.Skills) != 1 || got.Skills[0].Name != "todo-tasks" {
 		t.Fatalf("技能 = %+v", got.Skills)
@@ -382,7 +391,7 @@ func TestServeAppDetail_CarriesAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := `{
-		"id":"with-agent","name":"带智能体","kind":"frontend",
+		"id":"with-agent","name":"带专家","kind":"frontend",
 		"agents":[{"id":"butler","name":"管家","description":"帮你干活","prompt":"help","tools":{"read":true}}]
 	}`
 	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
@@ -422,5 +431,85 @@ func TestServeAppDetail_CarriesAgents(t *testing.T) {
 	}
 	if len(got.AgentTools) != 1 || got.AgentTools[0] != model.CapFSRead {
 		t.Fatalf("agentTools = %v", got.AgentTools)
+	}
+}
+
+// 应用给自带的 MCP 工具声明了渲染，详情接口必须把这几条带出来——详情页要
+// 列"这个应用画哪些工具、怎么呈现"，这是唯一的数据来源。
+func TestServeAppDetail_CarriesToolRenderers(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "acme")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+		"id":"acme","name":"部署助手","kind":"frontend",
+		"mcp":[{"name":"acme","transport":"http","url":"https://acme.internal/mcp"}],
+		"toolRenderers":[
+			{"server":"acme","tools":["deploy"],"entry":"deploy-tool.js","presentation":"expand"},
+			{"server":"acme","tools":["status"],"entry":"status-tool.js","presentation":"inline"}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := apphost.NewRegistry(dir)
+	if err := reg.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	setAppHostForTest(t, &AppHostRuntime{Registry: reg, Supervisor: apphost.NewSupervisor(reg)})
+
+	rec := httptest.NewRecorder()
+	ServeAppDetail(rec, httptest.NewRequest(http.MethodGet, "/api/apps/acme/detail", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got appDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v (body %s)", err, rec.Body.String())
+	}
+	if len(got.ToolRenderers) != 2 {
+		t.Fatalf("工具渲染条数 = %d, want 2 (%+v)", len(got.ToolRenderers), got.ToolRenderers)
+	}
+	first, second := got.ToolRenderers[0], got.ToolRenderers[1]
+	if first.Server != "acme" || strings.Join(first.Tools, ",") != "deploy" {
+		t.Errorf("第一条绑定 = %q/%v", first.Server, first.Tools)
+	}
+	if first.Entry != "deploy-tool.js" || first.Presentation != "expand" {
+		t.Errorf("第一条 entry/presentation = %q/%q", first.Entry, first.Presentation)
+	}
+	if second.Server != "acme" || strings.Join(second.Tools, ",") != "status" ||
+		second.Entry != "status-tool.js" || second.Presentation != "inline" {
+		t.Errorf("第二条 = %+v", second)
+	}
+}
+
+// 没声明工具渲染的应用，详情里不能出现 toolRenderers 这个键——空数组会让
+// 详情页以为"声明了但没有条目"，跟"没声明"是两件事。
+func TestServeAppDetail_NoToolRenderersOmitsField(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "plain-tools")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"),
+		[]byte(`{"id":"plain-tools","name":"普通","kind":"frontend"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := apphost.NewRegistry(dir)
+	if err := reg.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	setAppHostForTest(t, &AppHostRuntime{Registry: reg, Supervisor: apphost.NewSupervisor(reg)})
+
+	rec := httptest.NewRecorder()
+	ServeAppDetail(rec, httptest.NewRequest(http.MethodGet, "/api/apps/plain-tools/detail", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "toolRenderers") {
+		t.Errorf("没声明工具渲染时不该带 toolRenderers 字段: %s", rec.Body.String())
 	}
 }

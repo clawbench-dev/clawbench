@@ -36,7 +36,7 @@
 | O3 | #51 成员失败复用 `failTurn` | `group_orchestrator.go:158` 仅 `slog.Warn` |
 | O4 | #55 群聊跳过摘要推荐 | `session_executor.go:1672` 无群判断 |
 | O5 | #56 回退轮转 + 连续失败收尾 | 回退轮转曾恒选第一个；无失败计数。**已修**：`pickFallbackMember`（轮转）+ `hostFailures`/`parseFailures` 计数 |
-| O6 | #50 智能体重名收敛 | `agent_store.go` 无 `AgentNameTaken` |
+| O6 | #50 专家重名收敛 | `agent_store.go` 无 `AgentNameTaken` |
 | O7 | #57 归档/销毁群关成员连接 | `chat_session.go` 只 `CloseConn(群行 id)` |
 | O8 | #52/#74 隐藏回溯入口 + 拒绝 fork 群 | 前端未隐藏 rewind；`ServeForkSession` 无群守卫（`ForkSession` 硬编码 `'chat'`） |
 | O9 | #59 发言中高亮 | 无 `activeSpeaker`/`isSpeaking` |
@@ -65,9 +65,9 @@
 
 ## 1. 目标
 
-让用户创建一个"群"，把多个已配置的智能体（可跨后端，如 CodeBuddy + Claude Code + Codex）加进去，然后就同一话题进行**多智能体辩论式群聊**：
+让用户创建一个"群"，把多个已配置的专家（可跨后端，如 CodeBuddy + Claude Code + Codex）加进去，然后就同一话题进行**多专家辩论式群聊**：
 
-- 有一个**主持人**（一个被指定为主持人、同时是群成员的普通智能体）控场，决定下一个该谁发言、给它什么指令；
+- 有一个**主持人**（一个被指定为主持人、同时是群成员的普通专家）控场，决定下一个该谁发言、给它什么指令；
 - 成员**轮次间共享上下文**——每个成员发言时能看到其他成员此前的发言文本；**v1 一轮内按顺序依次发言**（后者可见前者本轮内容），同轮并行留作 v2；
 - **人类可随时介入**：@ 某成员或打断纠偏，立即抢占；
 - 循环在主持人发出结束信号 / 达到最大轮数 / 人类打断时停止；
@@ -81,7 +81,7 @@
 |---|---|---|
 | 1 | 交互模型 | 广播并行 + 轮次间共享上下文（非纯并行、非轮流） |
 | 2 | 轮次推进 | 主持人控场，AI 决定发言者 |
-| 3 | 主持人形态 | **就是一个普通智能体**，被指定为"主持人" |
+| 3 | 主持人形态 | **就是一个普通专家**，被指定为"主持人" |
 | 4 | 路由表达 | **结构化标签**（复用 `internal/askquestion` 模式），解析失败回退轮转 |
 | 5 | 群与现有会话 | **现有会话不可升级为群**（群只能新建） |
 | 6 | 成员变动 | 创建后**可增删成员**（建群时只定主持人）；新增成员首次发言由系统注入群历史"补课" |
@@ -108,7 +108,7 @@
 | 27 | 建群后加成员 | 头像条尾部 `+` → **多选抽屉**（扩展 `AgentSelectorDrawer` 支持多选） |
 | 28 | 群标题 | **建群时不提供输入框**（抽屉只留成员列表）；后端用**主持人名**占位（"XX 的群聊"），首条消息后 auto-title 接管 |
 | 29 | 删成员 | 历史发言**保留并标记"已离场"**（灰显，与"离线"共用视觉）；主持人不再选它 |
-| 30 | 成员角色 | **不做群内角色设置**，成员人设完全来自智能体自身的描述与提示词 |
+| 30 | 成员角色 | **不做群内角色设置**，成员人设完全来自专家自身的描述与提示词 |
 | 31 | 最大轮数 | **默认 10，可在群设置里改**（存群行 `context_state`） |
 | 32 | 最终汇总 | **结束时主持人产出总结**（结束信号或达上限都产出） |
 | 33 | 指定主持人方式 | **已勾选行内的「主持」胶囊按钮**（皇冠 + 文字，位于原默认星标位置）；**勾选第一个成员时自动成为主持人**（可改，同一时刻仅一个） |
@@ -128,7 +128,7 @@
 | 47 | 人类 @ 成员 | **v1 不做**。人类一律排队，想指定发言人时由**主持人**下一轮自行决定；不引入第二套路由入口 |
 | 48 | 群删除/归档的成员行 | **删除→级联硬删成员行**；**归档→只归档群行，成员行不动**（传递性隐藏，避免 `archived` 列同时表示"已离场"与"群已归档"）；`RemoveGroupMember` **刷新 `updated_at`**（防保留期把"离场"当"过期"硬删） |
 | 49 | 新成员"补课" | **全量注入**（现状）：新成员 `seen_cursor=0` → 首次发言注入全部群历史 |
-| 50 | 智能体重名 | **全局禁止**：收敛到单一函数 `AgentNameTaken(name, excludeID)`，由 `SaveAgent`（创建/复制）与 `PatchAgentFields`（改名）调用；命中即**报错**（含复制路径）。仅比对**其他 id**，否则内置后端重注册会自我拒绝 |
+| 50 | 专家重名 | **全局禁止**：收敛到单一函数 `AgentNameTaken(name, excludeID)`，由 `SaveAgent`（创建/复制）与 `PatchAgentFields`（改名）调用；命中即**报错**（含复制路径）。仅比对**其他 id**，否则内置后端重注册会自我拒绝 |
 | 51 | 成员失败呈现 | **完全复用单聊 `failTurn`**（warning block、`role='assistant'`、带成员归属 `SpeakerID`）；不在群路径另造 `role='system'` 错误消息 |
 | 52 | 群聊回溯（rewind） | **v1 不支持**：前端群会话**隐藏回溯入口**（成员游标单调递增，回溯会致成员失忆） |
 | 53 | 主持人可否更换 | **不可换、不可移除**：建群时指定即固定；`SetGroupHostMember` 仅创建路径使用，不暴露端点 |
@@ -273,13 +273,13 @@
 
 ### 4.5 成员身份演进（2026-10-10，以本小节为准）
 
-**显示名存放（修订决策 #36）**：成员展示名不再复用 `title`，改存专用列 **`agent_name`**——`title` 是会话标题语义，成员行借用属"一列两用"；独立列让"成员显示名"有唯一权威归属，读取端（`speakerFromMember`）不再回退 `agents.name`，改智能体名不追溯改写群历史发言在分享/导出里的名字。
+**显示名存放（修订决策 #36）**：成员展示名不再复用 `title`，改存专用列 **`agent_name`**——`title` 是会话标题语义，成员行借用属"一列两用"；独立列让"成员显示名"有唯一权威归属，读取端（`speakerFromMember`）不再回退 `agents.name`，改专家名不追溯改写群历史发言在分享/导出里的名字。
 
-**重复实例命名（内置英文名池）**：同一智能体的**首个实例保留智能体本名**（`Claude`）；**重复实例（第 2 个及以后）从代码内置的英文名池 `groupNamePool` 取第一个未占用的名字**（`Alice`/`Bob`/…，见 `internal/service/group_name_pool.go`）；**池耗尽时回退 `本名 序号`**（`Claude 2`、`Claude 3`……，永不出现 `Claude 1`）。**已存在的实例不被改名**（名字是历史快照），故跨批次再加实例时先前那个保持原名、只有新实例取名池名。取名时避开群内其它成员名与用户保留名；池名**永不取**与本批次任一实例本名、或群内已有智能体本名相同的名字（**真名预留**，与顺序无关，真实智能体名恒被保留），保证按名路由唯一。名池**刻意不可配置、无设置 UI**（英文 token 语言中性，且不与路由协议保留字符冲突）。
+**重复实例命名（内置英文名池）**：同一专家的**首个实例保留专家本名**（`Claude`）；**重复实例（第 2 个及以后）从代码内置的英文名池 `groupNamePool` 取第一个未占用的名字**（`Alice`/`Bob`/…，见 `internal/service/group_name_pool.go`）；**池耗尽时回退 `本名 序号`**（`Claude 2`、`Claude 3`……，永不出现 `Claude 1`）。**已存在的实例不被改名**（名字是历史快照），故跨批次再加实例时先前那个保持原名、只有新实例取名池名。取名时避开群内其它成员名与用户保留名；池名**永不取**与本批次任一实例本名、或群内已有专家本名相同的名字（**真名预留**，与顺序无关，真实专家名恒被保留），保证按名路由唯一。名池**刻意不可配置、无设置 UI**（英文 token 语言中性，且不与路由协议保留字符冲突）。
 
-**成员头像**：`chat_sessions` 新增 **`agent_avatar` 列**，存成员**自身**的头像 SVG 快照——前端 DiceBear 按成员名生成、随机风格、经 `POST /api/group/member-avatars` 落库，使公开分享页（无 DiceBear 运行时）能渲染同一图标。`speakerFromMember` **优先成员头像**（`m.Avatar`），缺失时回退智能体头像。**存量群不回填**，只在建群/加成员时生成。
+**成员头像**：`chat_sessions` 新增 **`agent_avatar` 列**，存成员**自身**的头像 SVG 快照——前端 DiceBear 按成员名生成、随机风格、经 `POST /api/group/member-avatars` 落库，使公开分享页（无 DiceBear 运行时）能渲染同一图标。`speakerFromMember` **优先成员头像**（`m.Avatar`），缺失时回退专家头像。**存量群不回填**，只在建群/加成员时生成。
 
-**真实智能体名披露**：`SpeakerIdentity` 新增 **`agentName`**（底层真实智能体名）——当成员显示名（池名/序号名）≠ 实时智能体名时非空。前端在消息的「头像 + 称谓」之后，仅当 `agentName != name` 时以弱化样式 `.msg-speaker-real` 显示。分享/导出走同一 `SpeakerIdentity`，与 App 内自动一致。
+**真实专家名披露**：`SpeakerIdentity` 新增 **`agentName`**（底层真实专家名）——当成员显示名（池名/序号名）≠ 实时专家名时非空。前端在消息的「头像 + 称谓」之后，仅当 `agentName != name` 时以弱化样式 `.msg-speaker-real` 显示。分享/导出走同一 `SpeakerIdentity`，与 App 内自动一致。
 
 **主持人成员行 id 存群行 `context_state`**（`host_member_id`）——**读取须用专门的 reader**（`ContextState`（`chat.go:2200`）只认 `Mode`/`ThinkingEffort`/`Usage`，不含 `maxRounds`/`host_member_id`）。需新增 `GetGroupHostMember(groupID)` / `GetGroupMaxRounds(groupID)`（用 `json_extract` 或独立解析），见 §10 #31 与计划 E1。
 
@@ -455,7 +455,7 @@ Claude（代码编写与推理）、CodeBuddy（全栈开发助手）、Grok（x
 - **首个勾选自动成为主持人、可改**（决策 #33）：勾选第一个成员时自动把它设为主持人（省一次点击、且"选完就能建"）；之后点其他行的「主持」按钮即改选，**同一时刻只有一个主持人**。取消勾选当前主持人 → 主持人清空；若此时仍有其他成员，下一个勾选会重新自动指定。一个成员都没勾选时无主持人，底部「创建群聊」按钮**禁用**。
 - **主持控件放在原「默认星标」的位置**（决策 #33）：用**皇冠 + 「主持」文字**的胶囊按钮，而非不显眼的小圆点——用户必须一眼看出它是"选主持人"的动作。加成员模式下不显示该控件。
 - **不提供群名输入框**（决策 #28）：抽屉只留成员列表；后端用主持人名占位（"XX 的群聊"），首条消息后 auto-title 接管。
-- **成员不做群内角色设置**（决策 #30）：成员在群里的"人设"完全来自它作为智能体自身的描述与提示词。
+- **成员不做群内角色设置**（决策 #30）：成员在群里的"人设"完全来自它作为专家自身的描述与提示词。
 
 **抽屉内三种行状态**（建群模式）：
 
@@ -474,7 +474,7 @@ Claude（代码编写与推理）、CodeBuddy（全栈开发助手）、Grok（x
 
 - **入口**：群会话顶部头像条**尾部一个 `+`**，点击打开多选 `AgentSelectorDrawer`（加成员模式），一次可勾多个、确认后批量加入。
 - **扩展 `AgentSelectorDrawer` 支持多选**：加 `multiple` prop + `v-model` 数组 + checkbox 行 + 选中不自动关闭；单选模式（单聊入口）行为不变。列表行（`AgentIcon` + 名字 + 专业 + 后端标签 + 默认徽章）直接复用。
-- **成员展示名/头像/颜色**：展示名存成员行 **`agent_name` 列**（决策 #36 修订）；头像存 **`agent_avatar` 列**（成员自身 DiceBear 快照，缺失回退智能体头像，见 §4.5）；颜色复用 `AgentIcon` + `teamMemberColor.ts`（与 `TeamPanel.vue` 同款）。
+- **成员展示名/头像/颜色**：展示名存成员行 **`agent_name` 列**（决策 #36 修订）；头像存 **`agent_avatar` 列**（成员自身 DiceBear 快照，缺失回退专家头像，见 §4.5）；颜色复用 `AgentIcon` + `teamMemberColor.ts`（与 `TeamPanel.vue` 同款）。
 
 ### 删成员
 
@@ -694,7 +694,7 @@ B2 提示词（计划 565 行）让**发结束标签那一轮**自己写结论�
 **修（已写入 §5.1）**：结束信号路径——**发标签那轮即汇总，不再另跑**；达上限路径——**额外跑一次**主持人（提示词变体：只写结论、不输出路由标签、不解析其标签）。§6 旧"可选"措辞已作废。
 
 **C-3 — 群发送链路从未接到编排器。**
-设计 §8 说"复用 `/api/ai/chat` 由编排器接管；或新增 `/api/group/chat`"，G1 定义了 `POST /api/group/chat`，F2 定义了 `RunGroupTurn`——但**没有任何 Task** (a) 让 `AIChat`（`handler/chat.go:30`）把群会话委派给编排器，或 (b) 让前端 `sendMessage`（现发 `/api/ai/chat`）改发 `/api/group/chat`。照现状，往群里发消息会跑一次**普通单智能体回合**（用群行）或打到**永不调用的端点**。
+设计 §8 说"复用 `/api/ai/chat` 由编排器接管；或新增 `/api/group/chat`"，G1 定义了 `POST /api/group/chat`，F2 定义了 `RunGroupTurn`——但**没有任何 Task** (a) 让 `AIChat`（`handler/chat.go:30`）把群会话委派给编排器，或 (b) 让前端 `sendMessage`（现发 `/api/ai/chat`）改发 `/api/group/chat`。照现状，往群里发消息会跑一次**普通单专家回合**（用群行）或打到**永不调用的端点**。
 **修**：明确二选一并加 Task：**方案 A（推荐）** 在 `AIChat` 的 POST 分支判断 `session_type='group'` → 委派 `RunGroupTurn`；前端不改。方案 B 前端按会话类型选端点。**须显式写入 G1/F2**。
 
 **C-4 — A3 的测试文件有两个 Go 包声明。**
@@ -780,7 +780,7 @@ C2 的片段（plan 780/786/798）读 `spec.SpeakerID` 并构造 `RunConfig{Spea
 - 附：F0b 的 Files 把 `RunConfig` 误标在 `run_turn.go`（实际 `session_executor.go:197`）；commit 漏 `session_executor.go`。
 
 **R-2（四轮 C-3 修复暴露）— G1 无法交付委派：`handler/chat.go` 不在 Files/commit 中。**
-G1 body 要求改 `AIChat`（`handler/chat.go:30`），但 Files/commit 无此文件 ⇒ 照片段实现则**群发送静默走普通单智能体回合**（C-3 回归原状）。
+G1 body 要求改 `AIChat`（`handler/chat.go:30`），但 Files/commit 无此文件 ⇒ 照片段实现则**群发送静默走普通单专家回合**（C-3 回归原状）。
 **修**：G1 Files/commit 加入 `internal/handler/chat.go`。已改计划 G1。
 
 **R-3（四轮 N-3 修复暴露）— A3 改 `insertChatMessageTx` 签名，漏了第二个调用者。**
@@ -1023,7 +1023,7 @@ G1 body 要求改 `AIChat`（`handler/chat.go:30`），但 Files/commit 无此�
 - **建群时是否指定主持人决定模式**：指定了 → 主持人模式（`mode="host"`）；未指定 → 自由聊天模式（`mode="free"`）。
 - **不可中途切换**（#F1）。
 - **显式存储**（#F2）：群行 `context_state` 增 `group_mode` 字段（`"host"` | `"free"`）。建群时一次性写入，之后只读。
-  - **键名必须是 `group_mode` 而非 `mode`**：`ContextState`（`chat.go:2233`）已用 `$.mode` 存持久化的智能体模式（`ModeStatePersist`），共用键名会让 `GetContextState` 对群行反序列化失败（`cannot unmarshal string into ... ModeStatePersist`）——free 模式 E2E 实测抓到这个冲突。
+  - **键名必须是 `group_mode` 而非 `mode`**：`ContextState`（`chat.go:2233`）已用 `$.mode` 存持久化的专家模式（`ModeStatePersist`），共用键名会让 `GetContextState` 对群行反序列化失败（`cannot unmarshal string into ... ModeStatePersist`）——free 模式 E2E 实测抓到这个冲突。
   - 判定读 `group_mode`；`host_member_id` 仅在 `group_mode="host"` 时要求非空。
   - 数据损坏（`group_mode` 缺失）时回退为 host 模式（开发阶段不兼容旧群，故无迁移）。
 - **群行身份字段**（#F3）：自由模式群用**第一个成员**填充 `backend`（NOT NULL）与 `agent_id`（列表图标）；标题占位 `"群聊"`（首条消息后 auto-title 接管）。不碰 schema。
@@ -1035,7 +1035,7 @@ G1 body 要求改 `AIChat`（`handler/chat.go:30`），但 Files/commit 无此�
   - 公开指派/提及：`<clawbench-mention targets="A,B">给他们的内容</clawbench-mention>`
   - 密送：`<clawbench-mention targets="C" private>只有 C 能看到的内容</clawbench-mention>`
   - 结束信号：`<clawbench-group-end/>` 不变。
-- **targets 取值**（#F5）：智能体写**成员显示名**（LLM 不知道行 id）；用户侧写**成员行 id**。解析器两个都试（先按 id 精确匹配成员行，再按名字匹配）。
+- **targets 取值**（#F5）：专家写**成员显示名**（LLM 不知道行 id）；用户侧写**成员行 id**。解析器两个都试（先按 id 精确匹配成员行，再按名字匹配）。
 - **内容从"标签之后"移入"标签体内"**。旧 `Before` 语义（标签前的背景文本）保留为"标签外的其余文本"。
 - **不兼容旧名**（#F14）：老群的 `<clawbench-speaker>` / `<clawbench-bcc>` 历史消息会退化成裸文本显示。开发阶段可接受。
 - **前后端镜像**：`internal/grouprouting` 与 `web/src/utils/groupRouting.ts` 同步改，parity corpus 更新。

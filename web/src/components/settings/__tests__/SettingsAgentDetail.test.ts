@@ -57,10 +57,15 @@ vi.mock('vue-i18n', async (importOriginal) => {
     t: (key: string, params?: any) => {
       const map: Record<string, string> = {
         'settings.items.agentPreferredModel': 'Preferred Model',
+        'settings.items.agentPreferredModelDesc': 'The model new sessions start with',
+        'settings.items.agentPreferredModelMissingDesc': 'No model is available yet',
+        'settings.items.agentPreferredModelMissingAction': 'Set up',
         'settings.items.agentModelsGroupProvider': 'Model provider',
         'settings.items.agentModelsGroupAgent': 'Agent defaults',
         'settings.items.agentPreferredThinkingEffort': 'Thinking Effort',
+        'settings.items.agentPreferredThinkingEffortDesc': 'Only models that support reasoning honor this',
         'settings.items.agentPreferredMode': 'Preferred Mode',
+        'settings.items.agentPreferredModeDesc': 'Mode new sessions start in',
         'settings.items.agentAutoApprove': 'Auto-Approve by Default',
         'settings.items.agentAutoApproveDesc': 'New sessions use this',
         'settings.items.agentProjectOnly': 'Only This Project',
@@ -78,7 +83,19 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentSystemPromptDesc': 'Custom system prompt',
         'settings.items.agentSystemPromptNote': 'May not apply mid-session',
         'settings.items.agentSystemPromptWarning': 'Warning',
+        'settings.items.agentSystemPromptFilled': `${params?.chars ?? 0} characters`,
+        'settings.items.agentSystemPromptUnset': 'Not set',
+        'settings.items.agentConfigOptionsSection': 'Session defaults',
+        'settings.items.agentConfigOptionsDesc': 'Defaults for the agent options',
+        'settings.items.agentConfigOptionsCount': `${params?.selected ?? 0} of ${params?.total ?? 0} set`,
+        'settings.items.agentToolPolicyRowDesc': 'What this agent may read, write and run',
+        'settings.items.agentToolPolicyNoneValue': 'No tools granted',
+        'settings.items.agentAboutSection': 'About this agent',
+        'settings.items.agentAboutDesc': 'Counts, launch command, capability bits and the self-test',
+        'settings.items.toolPolicyRead': 'Read files',
+        'settings.items.toolPolicyWrite': 'Write files',
         'settings.items.agentSectionInfo': 'Info',
+        'settings.items.agentSectionAbout': 'About',
         'settings.items.agentSectionBackend': 'AI backend',
         'settings.items.agentBackendChange': 'Change',
         'settings.items.agentBackendSyncing': 'Fetching models and modes from the new backend',
@@ -108,7 +125,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentSectionCapability': 'Capabilities',
         'settings.items.agentCapabilityMcpDesc': 'Which global MCP services this agent may use',
         'settings.items.agentCapabilityMcpUnsupported': 'Not supported',
-        'settings.items.mcpAgentCount': `${params?.enabled ?? 0} of ${params?.total ?? 0} services enabled`,
+        'settings.items.mcpAgentCount': `${params?.enabled ?? 0} of ${params?.total ?? 0} enabled`,
         'settings.items.agentCapabilitySkillsDesc': 'Ticked skills are written into the prompt',
         'settings.items.agentCapabilitySkills': `${params?.selected ?? 0} of ${params?.total ?? 0} enabled`,
         'settings.items.agentCapabilitySkillsLoading': 'Loading…',
@@ -139,6 +156,9 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentEnable': 'Enable',
         'settings.items.agentDisabledToast': 'Agent disabled',
         'settings.items.agentEnabledToast': 'Agent enabled',
+        'settings.items.agentDisabledBadge': 'Disabled',
+        'settings.items.agentDisabledBannerTitle': 'This agent is disabled',
+        'settings.items.agentDisabledBannerDesc': 'Hidden from new-session pickers',
         'settings.items.agentCannotDisableDefault': 'The default agent cannot be disabled',
         'settings.items.agentNotFound': 'Agent not found or already removed',
         'settings.items.agentNotFoundHint': 'It may have been deleted.',
@@ -267,6 +287,8 @@ const baseAgent = {
   name: 'Test Agent',
   specialty: 'coding',
   backend: 'claude',
+  // The refresh goes to the HARNESS the agent runs on (agents only point at it).
+  harnessId: 'h-claude',
   transport: 'acp-stdio',
   models: [{ id: 'model-1', name: 'Model 1', default: true }],
   preferredModel: 'model-1',
@@ -344,55 +366,82 @@ describe('SettingsAgentDetail', () => {
     expect(items.length).toBeGreaterThan(0)
   })
 
-  it('renders the capabilities entry and refreshes the snapshot when opened', async () => {
-    // The page loaded a stale snapshot: fork not probed yet.
-    mockAcpState.value = {
-      loadSession: true,
-      listSessions: true,
-      forkSession: false,
-      forkSessionProbed: false,
-      deleteSession: false,
-      deleteSessionProbed: true,
-      mcpHTTP: true,
-      mcpSSE: false,
-    }
-    // Opening the dialog forces a fresh /api/agents read; simulate the probe
-    // having settled in the meantime.
-    mockLoadAgents.mockImplementation(async () => {
-      mockAcpState.value = {
-        loadSession: true,
-        listSessions: true,
-        forkSession: true,
-        forkSessionProbed: true,
-        deleteSession: false,
-        deleteSessionProbed: true,
-        mcpHTTP: true,
-        mcpSSE: false,
-      }
-    })
-
+  it('renders the about row and opens the about sheet', async () => {
     const wrapper = mountDetail()
     await flushPromises()
 
-    const row = wrapper.find('[data-action="agent-capabilities"]')
+    const row = wrapper.find('[data-action="agent-about"]')
     expect(row.exists()).toBe(true)
     await row.trigger('click')
     await flushPromises()
 
-    expect(mockLoadAgents).toHaveBeenCalledWith(true)
+    const drawer = wrapper.findComponent({ name: 'AgentAboutDrawer' })
+    expect(drawer.exists()).toBe(true)
+    expect(drawer.props('open')).toBe(true)
+  })
 
-    const dialog = wrapper.findComponent({ name: 'AgentCapabilitiesDrawer' })
-    expect(dialog.exists()).toBe(true)
-    expect(dialog.props('open')).toBe(true)
+  // "Which conversations?" is answered by a page of its own (paged, across
+  // projects), so the sheet has to close before the page navigation it asks
+  // for — otherwise the sheet would sit on top of the destination.
+  it('closes the about sheet and navigates when the session row is clicked', async () => {
+    const wrapper = mountDetail()
+    await wrapper.find('[data-action="agent-about"]').trigger('click')
+    await flushPromises()
 
-    // Probe-confirmed bits render as supported / unsupported; the drawer is
-    // to <body>, so query there. The fork bit must come from the
-    // refreshed snapshot, not the stale one the page started with.
-    expect(document.body.querySelector('[data-capability="fork"] .agent-caps__status')?.textContent).toContain('Supported')
-    expect(document.body.querySelector('[data-capability="delete"] .agent-caps__status')?.textContent).toContain('Not supported')
-    expect(document.body.querySelector('[data-capability="mcp-sse"] .agent-caps__status')?.textContent).toContain('Not supported')
+    const drawer = wrapper.findComponent({ name: 'AgentAboutDrawer' })
+    drawer.vm.$emit('openSessions')
+    await wrapper.vm.$nextTick()
 
-    wrapper.unmount()
+    expect(wrapper.findComponent({ name: 'AgentAboutDrawer' }).props('open')).toBe(false)
+    expect(wrapper.emitted('openSessions')).toEqual([['test-agent']])
+  })
+
+  // ─── Drill-down rows ─────────────────────────────────────────────
+  // The page states a value and opens a sheet; the sheet does the configuring.
+  // Each of these rows has to open its own sheet and show a state that agrees
+  // with it (the sheets' contents are covered by their own tests).
+  it('states the system prompt and opens its sheet', async () => {
+    const wrapper = mountDetail({ customSystemPrompt: 'be brief' })
+    const row = wrapper.find('[data-action="system_prompt"]')
+    expect(row.exists()).toBe(true)
+    // The row states how much has been written; the sheet is where it is edited.
+    expect(row.text()).toContain('8 characters')
+
+    await row.trigger('click')
+    expect(wrapper.findComponent({ name: 'AgentSystemPromptDrawer' }).props('open')).toBe(true)
+  })
+
+  it('says the system prompt is unset when nothing is stored', () => {
+    const wrapper = mountDetail({ customSystemPrompt: '' })
+    expect(wrapper.find('[data-action="system_prompt"]').text())
+      .toContain('Not set')
+  })
+
+  it('summarises the tool grant for the built-in agent and opens the grant sheet', async () => {
+    const wrapper = mountDetail({
+      builtinBackend: true,
+      toolPolicy: { allow: ['fs.read', 'fs.write'] },
+    })
+    const row = wrapper.find('[data-action="agent-tool-policy"]')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('Read files')
+    expect(row.text()).toContain('Write files')
+
+    await row.trigger('click')
+    expect(wrapper.findComponent({ name: 'AgentToolPolicyDrawer' }).props('open')).toBe(true)
+  })
+
+  it('says no tools are granted for an empty policy', () => {
+    const wrapper = mountDetail({ builtinBackend: true, toolPolicy: { allow: [] } })
+    expect(wrapper.find('[data-action="agent-tool-policy"]').text())
+      .toContain('No tools granted')
+  })
+
+  // The tool grant is ClawBench's own; an external CLI ships its tools, so the
+  // row must not appear at all for one.
+  it('has no tool-policy row for an external agent', () => {
+    const wrapper = mountDetail({ builtinBackend: false })
+    expect(wrapper.find('[data-action="agent-tool-policy"]').exists()).toBe(false)
   })
 
   // ─── Capability card (MCP policy + skill whitelist) ──────────────
@@ -430,7 +479,7 @@ describe('SettingsAgentDetail', () => {
     await flushPromises()
 
     // x + built-in clawbench: both on under the default table.
-    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('2 of 2 services enabled')
+    expect(wrapper.find('[data-action="mcp_policy"]').text()).toContain('2 of 2 enabled')
     expect(wrapper.find('[data-action="skills_policy"]').text()).toContain('1 of 2 enabled')
 
     await wrapper.find('[data-action="mcp_policy"]').trigger('click')
@@ -451,9 +500,9 @@ describe('SettingsAgentDetail', () => {
   })
 
   // ─── Identity card leads the page ──────────────
-  // Avatar, identity (name/specialty) and the system prompt were three separate
-  // groups; they are now one leading "Identity" card. The avatar row must live
-  // INSIDE that first card (so it sits with the name), not as a standalone block.
+  // Avatar, identity (name/specialty) and the usage switches form the leading
+  // "Identity" card. The avatar row must live INSIDE it (so it sits with the
+  // name), not as a standalone block.
   describe('identity card', () => {
     it('leads the page with the Identity card', () => {
       const wrapper = mountDetail()
@@ -468,30 +517,31 @@ describe('SettingsAgentDetail', () => {
       expect(firstCard.find('.settings-agent-detail__avatar-row').exists()).toBe(true)
     })
 
-    it('groups the name, specialty and system prompt into the Identity card', () => {
+    it('groups the name, specialty and the usage switches into the Identity card', () => {
       const wrapper = mountDetail()
       const firstCard = wrapper.findAll('.settings-card')[0]
       const labels = firstCard.findAllComponents({ name: 'SettingsItem' }).map(it => it.props('label'))
       expect(labels).toContain('Name')
       expect(labels).toContain('Specialty')
-      expect(labels).toContain('System Prompt')
+      // The three preference switches no longer carry a card of their own.
+      expect(labels).toContain('Auto-Approve by Default')
+      expect(labels).toContain('Only This Project')
     })
 
-    // The system prompt is the one field whose edit may NOT reach a session
-    // already in progress: some backends (ACP, and CLI backends without a
-    // --system-prompt flag) only inject it at session start or after a
-    // compaction. The field carries a note so the user is not surprised.
-    it('passes the mid-session caveat note to the System Prompt field', () => {
+    // The system prompt is a drill-down row now: the page states whether
+    // anything is set and the sheet is where it is written.
+    it('carries the system prompt as a drill-down row, not an inline field', () => {
       const wrapper = mountDetail()
-      const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-        .find(it => it.props('label') === 'System Prompt')
-      expect(item, 'System Prompt item must exist').toBeTruthy()
-      expect(item!.props('note')).toBe('May not apply mid-session')
+      const row = wrapper.find('[data-action="system_prompt"]')
+      expect(row.exists()).toBe(true)
+      const items = wrapper.findAllComponents({ name: 'SettingsItem' })
+      expect(items.find(it => it.props('label') === 'System Prompt')).toBeUndefined()
     })
 
-    it('does not put the caveat note on unrelated fields', () => {
+    it('does not put a caveat note on unrelated fields', () => {
       // A blanket note would be wrong: model/transport/name apply to the next
-      // turn. Only the system prompt carries this caveat.
+      // turn. Only the system prompt carries this caveat, and it carries it
+      // inside its own sheet now.
       const wrapper = mountDetail()
       const nameItem = wrapper.findAllComponents({ name: 'SettingsItem' })
         .find(it => it.props('label') === 'Name')
@@ -505,12 +555,76 @@ describe('SettingsAgentDetail', () => {
       expect(headers).not.toContain('Advanced')
     })
 
-    it('orders the cards Identity → AI backend → Preference → Info', () => {
+    it('keeps exactly four cards: Identity → AI backend → Capabilities → About', () => {
+      // The page is a short list of states with sheets behind it; the About card
+      // is its own group (facts about the agent are not a capability).
       const wrapper = mountDetail()
       const headers = wrapper.findAll('.settings-card__header').map(h => h.text())
-      expect(headers.indexOf('AI backend')).toBeGreaterThan(headers.indexOf('Identity'))
-      expect(headers.indexOf('Preference')).toBeGreaterThan(headers.indexOf('AI backend'))
-      expect(headers.indexOf('Info')).toBeGreaterThan(headers.indexOf('Preference'))
+      expect(headers).toEqual(['Identity', 'AI backend', 'Capabilities', 'About'])
+    })
+
+    it('puts the about row in its own card, not in the capability one', () => {
+      const wrapper = mountDetail()
+      const aboutCard = wrapper.findAll('.settings-card')
+        .find(card => card.find('.settings-card__header').text() === 'About')
+      expect(aboutCard, 'About card must exist').toBeTruthy()
+      const row = aboutCard!.find('[data-action="agent-about"]')
+      expect(row.exists()).toBe(true)
+      // The label still names the thing; the card title is the short word.
+      expect(row.text()).toContain('About this agent')
+      expect(row.text()).toContain('Counts, launch command, capability bits and the self-test')
+      expect(row.text()).toContain('View')
+
+      const capCard = wrapper.findAll('.settings-card')
+        .find(card => card.find('.settings-card__header').text() === 'Capabilities')
+      expect(capCard!.find('[data-action="agent-about"]').exists()).toBe(false)
+    })
+
+    // The icon tile is the capability group's own mark: the four capability
+    // rows share it, every other row on the page is a plain settings row.
+    it('shows the icon tile on capability rows only', () => {
+      mockAvailableModes.value = [{ id: 'acceptEdits', name: 'Accept Edits' }]
+      const wrapper = mountDetail({
+        thinkingEffortLevels: ['low', 'high'],
+        acpCommand: 'claude --acp',
+      })
+      const capCard = wrapper.findAll('.settings-card')
+        .find(card => card.find('.settings-card__header').text() === 'Capabilities')!
+      const capRows = capCard.findAll('.settings-agent-detail__nav-row')
+      expect(capRows.length).toBeGreaterThan(0)
+      for (const row of capRows) {
+        expect(row.find('.settings-agent-detail__cap-icon').exists(),
+          `capability row ${row.attributes('data-action')} must keep its icon tile`).toBe(true)
+      }
+
+      // Rows outside the capability card (system prompt, model source, about)
+      // start flush with the page's other settings rows.
+      const outside = wrapper.findAll('.settings-agent-detail__nav-row')
+        .filter(row => !capCard.element.contains(row.element))
+      expect(outside.length).toBeGreaterThan(0)
+      for (const row of outside) {
+        expect(row.find('.settings-agent-detail__cap-icon').exists(),
+          `row ${row.attributes('data-action')} must not have an icon tile`).toBe(false)
+      }
+    })
+
+    // The consequence an effort level carries ("a model that cannot reason
+    // errors out rather than ignoring it") and the "a mode only narrows the tool
+    // grant" rule both apply to every backend, not just the built-in one.
+    it('explains thinking effort and preferred mode for every agent', () => {
+      mockAvailableModes.value = [{ id: 'acceptEdits', name: 'Accept Edits' }]
+      const wrapper = mountDetail({
+        thinkingEffortLevels: ['low', 'high'],
+        builtinBackend: false,
+      })
+      const items = wrapper.findAllComponents({ name: 'SettingsItem' })
+      const effort = items.find(it => it.props('label') === 'Thinking Effort')
+      expect(effort, 'Thinking Effort row must exist').toBeTruthy()
+      expect(effort!.props('description')).toBe('Only models that support reasoning honor this')
+
+      const mode = items.find(it => it.props('label') === 'Preferred Mode')
+      expect(mode, 'Preferred Mode row must exist').toBeTruthy()
+      expect(mode!.props('description')).toBe('Mode new sessions start in')
     })
   })
 
@@ -553,15 +667,13 @@ describe('SettingsAgentDetail', () => {
   })
 
   it('renders the command row once the agent has an ACP command', () => {
+    // The ACP command lives inside the "about this agent" sheet now (its own
+    // tests cover the editable / read-only split), so the page no longer gains
+    // a row for it.
     const wrapper1 = mountDetail()
-    const count1 = wrapper1.findAllComponents({ name: 'SettingsItem' }).length
-
-    const wrapper2 = mountDetail({ acpCommand: 'claude --acp' })
-    const count2 = wrapper2.findAllComponents({ name: 'SettingsItem' }).length
-
-    // An ACP agent gains the acp_command row; the transport select is gone for
-    // every agent, so the command row is the only difference.
-    expect(count2).toBeGreaterThan(count1)
+    const rowCount = (w: ReturnType<typeof mountDetail>) =>
+      w.findAll('.settings-agent-detail__nav-row').length
+    expect(rowCount(wrapper1)).toBe(rowCount(mountDetail({ acpCommand: 'claude --acp' })))
   })
 
   it('never renders a transport select (one path per agent)', () => {
@@ -596,90 +708,9 @@ describe('SettingsAgentDetail', () => {
     expect(count2).toBeGreaterThan(0)
   })
 
-  // The custom system prompt is NOT the agent's own prompt: ClawBench still
-  // prepends it to the first user turn as `[System Instructions: …]` for ACP
-  // backends, so an ACP agent must keep an editable field. It used to be shown
-  // as read-only info for every ACP agent after the CLI transport was removed.
-  it('keeps the System Prompt editable for an ACP agent', () => {
-    const wrapper = mountDetail({ acpCommand: 'grok agent stdio', backend: 'grok' })
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find(it => it.props('label') === 'System Prompt')
-
-    expect(item, 'System Prompt item must exist').toBeTruthy()
-    expect(item!.props('type')).toBe('textarea')
-    expect(item!.props('description')).toBe('Custom system prompt')
-    expect(item!.props('note')).toBe('May not apply mid-session')
-  })
-
   it('loads agents on mount', () => {
     mountDetail()
     expect(mockLoadAgents).toHaveBeenCalledWith(true)
-  })
-
-  // ─── Editable ACP command (issue #557) ─────────
-
-  it('renders a built-in ACP command as read-only info', () => {
-    // Discovery owns this column for a spec-backed agent: model.RefreshAgents
-    // rewrites acp_command and transport from the BackendSpec on every rescan
-    // and startup, so an editable input would silently revert. Showing the
-    // effective value as info is the honest UI.
-    const wrapper = mountDetail({ acpCommand: 'claude --acp', backend: 'claude', backendHasSpec: true })
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'ACP Command')
-
-    expect(item).toBeDefined()
-    expect(item!.props('type')).toBe('info')
-    expect(item!.props('type')).not.toBe('text')
-  })
-
-  it('renders a custom agent\'s ACP command as an editable text row', () => {
-    const wrapper = mountDetail({ acpCommand: 'trae acp', backend: 'custom-acp', backendHasSpec: false })
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'ACP Command')
-
-    expect(item).toBeDefined()
-    expect(item!.props('type')).toBe('text')
-  })
-
-  it('keeps the ACP command row for a custom agent whose command is empty', () => {
-    // A custom agent always shows the row, even before its command is set:
-    // without it there would be no way to make the agent runnable.
-    const wrapper = mountDetail({ backend: 'custom-acp', acpCommand: '', backendHasSpec: false })
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'ACP Command')
-
-    expect(item).toBeDefined()
-    expect(item!.props('type')).toBe('text')
-  })
-
-  it('keeps a spec-less ACP agent\'s command editable (e.g. a YAML-defined agent)', () => {
-    // acp-mock-style agents have no registry entry, so discovery never rewrites
-    // their command and the API accepts the PATCH — the row must stay editable.
-    const wrapper = mountDetail({ acpCommand: 'acp-mock-bin', backend: 'acp-mock', backendHasSpec: false })
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'ACP Command')
-
-    expect(item).toBeDefined()
-    expect(item!.props('type')).toBe('text')
-  })
-
-  it('hides the ACP command row for an agent that has no command and no custom backend', () => {
-    const wrapper = mountDetail({ acpCommand: '', backend: 'claude' })
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'ACP Command')
-
-    expect(item).toBeUndefined()
-  })
-
-  it('shows the trust caution as a always-visible note', () => {
-    // The command runs with the server's privileges, so the caution must be
-    // readable BEFORE the user opens the editor — `warning` only renders inside
-    // it, which is why this asserts on `note`.
-    const wrapper = mountDetail({ acpCommand: 'x acp', backendHasSpec: true })
-    const item = wrapper.findAllComponents({ name: 'SettingsItem' })
-      .find((it: any) => it.props('label') === 'ACP Command')
-
-    expect(item!.props('note')).toBeTruthy()
   })
 
   it('renders container div', () => {
@@ -820,6 +851,19 @@ describe('SettingsAgentDetail', () => {
       expect(btns.some(b => b.text() === 'Enable')).toBe(true)
     })
 
+    it('shows a prominent banner when the agent is disabled', () => {
+      const wrapper = mountDetail({ disabled: true })
+      const banner = wrapper.find('[data-testid="agent-disabled-banner"]')
+      expect(banner.exists()).toBe(true)
+      expect(banner.text()).toContain('This agent is disabled')
+      expect(banner.text()).toContain('Hidden from new-session pickers')
+    })
+
+    it('does not show the disabled banner for an enabled agent', () => {
+      const wrapper = mountDetail({ disabled: false })
+      expect(wrapper.find('[data-testid="agent-disabled-banner"]').exists()).toBe(false)
+    })
+
     it('patches disabled=true when toggled on', async () => {
       mockDefaultAgentId.value = 'other-agent'
       const wrapper = mountDetail({ disabled: false })
@@ -914,51 +958,6 @@ describe('SettingsAgentDetail', () => {
       })
 
       expect(mockLoadAgents).toHaveBeenCalledWith(true)
-    })
-  })
-
-  // ─── Usage counts (Information section) ──────────────────────────────
-  describe('usage counts', () => {
-    // SettingsItem is stubbed, so the TASK count rides on the stub's model-value
-    // prop. The SESSION count is a drill-down row now (a dedicated `nav` type,
-    // not a SettingsItem), so it is read from its rendered value.
-    function countValues(wrapper: ReturnType<typeof mountDetail>): string[] {
-      return wrapper.findAllComponents({ name: 'SettingsItem' })
-        .map(s => s.props('modelValue') as string)
-    }
-    function sessionRowText(wrapper: ReturnType<typeof mountDetail>): string {
-      return wrapper.find('[data-action="agent-sessions"] .settings-agent-detail__nav-value').text()
-    }
-
-    it('renders session and task counts from the agent record', () => {
-      const wrapper = mountDetail({ sessionCount: 4, taskCount: 2 })
-      expect(sessionRowText(wrapper)).toContain('4 sessions')
-      expect(countValues(wrapper)).toContain('2 tasks')
-    })
-
-    it('renders zero counts when the fields are absent', () => {
-      const wrapper = mountDetail()
-      expect(sessionRowText(wrapper)).toContain('0 sessions')
-      expect(countValues(wrapper)).toContain('0 tasks')
-    })
-
-    // The row exists so the number can be interrogated: a count with no way to
-    // see WHICH conversations is exactly what the issue reported.
-    it('emits openSessions with the agent id when the session row is clicked', async () => {
-      const wrapper = mountDetail({ sessionCount: 4 })
-      await wrapper.find('[data-action="agent-sessions"]').trigger('click')
-      expect(wrapper.emitted('openSessions')).toBeTruthy()
-      expect(wrapper.emitted('openSessions')![0]).toEqual(['test-agent'])
-    })
-
-    // The task count is NOT drillable: tasks have their own page and the issue
-    // asked only about conversations. Guards against the row being made
-    // clickable by accident when the session row was introduced.
-    it('leaves the task count as a plain info row', () => {
-      const wrapper = mountDetail({ taskCount: 2 })
-      const taskItem = wrapper.findAllComponents({ name: 'SettingsItem' })
-        .find(s => s.props('label') === 'Tasks')
-      expect(taskItem?.props('type')).toBe('info')
     })
   })
 
@@ -1084,6 +1083,63 @@ describe('SettingsAgentDetail', () => {
         .find((it: any) => it.props('label') === 'Preferred Model')
       const options = item!.props('options') as Array<{ groupKey?: string }>
       expect(options[0].groupKey).toBeUndefined()
+    })
+
+    it('explains what the field is for on every agent (not only the catalog fallback)', () => {
+      const wrapper = mountDetail({
+        models: [{ id: 'cli-a', name: 'CLI A', default: true }],
+      })
+      const item = wrapper.findAllComponents({ name: 'SettingsItem' })
+        .find((it: any) => it.props('label') === 'Preferred Model')
+      expect(item!.props('description')).toBe('The model new sessions start with')
+    })
+
+    it('keeps the catalog caveat as the description while the list is still the fallback', () => {
+      const wrapper = mountDetail({
+        models: [],
+        catalogModels: [{ id: 'cat-a', name: 'Catalog A', default: true }],
+      })
+      const item = wrapper.findAllComponents({ name: 'SettingsItem' })
+        .find((it: any) => it.props('label') === 'Preferred Model')
+      expect(item!.props('description')).toBe('settings.items.agentCatalogModelsDesc')
+    })
+  })
+
+  // ─── Built-in agent with no model configured ───────────────
+  describe('preferred model with no model available', () => {
+    it('shows a warning row that leads to the model providers page', async () => {
+      const wrapper = mountDetail({
+        builtinBackend: true,
+        models: [],
+        catalogModels: [],
+        providerModels: [],
+      })
+      const row = wrapper.find('[data-action="agent-model-missing"]')
+      expect(row.exists()).toBe(true)
+      expect(row.text()).toContain('Preferred Model')
+      expect(row.text()).toContain('No model is available yet')
+      expect(row.find('.settings-agent-detail__model-missing-icon').exists()).toBe(true)
+
+      await row.trigger('click')
+      expect(wrapper.emitted('navigate')).toEqual([['providers']])
+    })
+
+    it('does not show it once the agent has a model to pick', () => {
+      const wrapper = mountDetail({
+        builtinBackend: true,
+        models: [{ id: 'p1:gpt-4o', name: 'gpt-4o', default: true, provider: 'MiniMax', providerId: 1 }],
+      })
+      expect(wrapper.find('[data-action="agent-model-missing"]').exists()).toBe(false)
+      expect(wrapper.findAllComponents({ name: 'SettingsItem' })
+        .find((it: any) => it.props('label') === 'Preferred Model')).toBeTruthy()
+    })
+
+    // An ACP agent with an empty list is waiting for the agent to report its
+    // models — sending the user to model providers would point at the wrong
+    // thing entirely.
+    it('is not shown for an external agent whose list is still empty', () => {
+      const wrapper = mountDetail({ models: [], catalogModels: [], providerModels: [] })
+      expect(wrapper.find('[data-action="agent-model-missing"]').exists()).toBe(false)
     })
   })
 
@@ -1280,140 +1336,6 @@ describe('SettingsAgentDetail', () => {
     })
   })
 
-  // ─── Integration self-test ─────────────────────
-
-  it('runs the self-test for the agent on screen', async () => {
-    const wrapper = mountDetail()
-    await wrapper.find('.settings-agent-detail__selftest-btn').trigger('click')
-
-    expect(mockSelfTestRun).toHaveBeenCalledWith('test-agent')
-  })
-
-  it('renders one row per check with its status label', async () => {
-    mockSelfTestState.result.value = {
-      agentId: 'test-agent',
-      ok: false,
-      passed: 1,
-      warned: 1,
-      failed: 1,
-      checks: [
-        { key: 'enabled', status: 'ok' },
-        { key: 'transport', status: 'warn', detail: 'Effective transport: cli' },
-        { key: 'models', status: 'fail', detail: 'No models available' },
-      ],
-    }
-    const wrapper = mountDetail()
-    await wrapper.vm.$nextTick()
-
-    const rows = wrapper.findAll('.settings-agent-detail__selftest-check')
-    expect(rows).toHaveLength(3)
-
-    // The status label is what a user scans for, so assert it per row rather
-    // than just counting elements.
-    expect(rows[0].find('.settings-agent-detail__selftest-status').text()).toBe('OK')
-    expect(rows[1].find('.settings-agent-detail__selftest-status').text()).toBe('WARN')
-    expect(rows[2].find('.settings-agent-detail__selftest-status').text()).toBe('FAIL')
-
-    // Each row must carry its own status class: that class is what colors the
-    // label, so losing it would leave a "FAIL" that looks identical to "OK".
-    expect(rows[0].classes()).toContain('settings-agent-detail__selftest-check--ok')
-    expect(rows[1].classes()).toContain('settings-agent-detail__selftest-check--warn')
-    expect(rows[2].classes()).toContain('settings-agent-detail__selftest-check--fail')
-
-    // A failure must also be visible in the container styling, not just the text.
-    expect(wrapper.find('.settings-agent-detail__selftest-result--fail').exists()).toBe(true)
-
-    // Details explain WHY, so they must reach the DOM.
-    expect(wrapper.text()).toContain('Effective transport: cli')
-    expect(wrapper.text()).toContain('No models available')
-  })
-
-  it('does not mark a passing run as failing', async () => {
-    mockSelfTestState.result.value = {
-      agentId: 'test-agent', ok: true, passed: 2, warned: 0, failed: 0,
-      checks: [{ key: 'enabled', status: 'ok' }, { key: 'transport', status: 'ok' }],
-    }
-    const wrapper = mountDetail()
-    await wrapper.vm.$nextTick()
-
-    expect(wrapper.find('.settings-agent-detail__selftest-result--fail').exists()).toBe(false)
-    expect(wrapper.text()).toContain('2 passed, 0 warning(s), 0 failed')
-  })
-
-  it('shows the request error when the self-test call fails', async () => {
-    mockSelfTestState.error.value = 'Agent not found'
-    const wrapper = mountDetail()
-    await wrapper.vm.$nextTick()
-
-    expect(wrapper.find('.settings-agent-detail__selftest-error').text()).toBe('Agent not found')
-    expect(wrapper.find('.settings-agent-detail__selftest-result').exists()).toBe(false)
-  })
-
-  it('shows the blocking checks alongside a REFUSED deep run', async () => {
-    // A refusal is a static-check failure: the error says the turn did not run,
-    // and the rows say which check stopped it. Both must be on screen — but the
-    // composable only populates `result` in that case, never on a successful
-    // turn (see useAgentSelfTest: a passing turn must not print 12 green rows).
-    mockSelfTestState.error.value = 'The configuration checks failed; fix them before running a real turn.'
-    mockSelfTestState.result.value = {
-      agentId: 'test-agent', ok: false, passed: 1, warned: 0, failed: 1,
-      checks: [{ key: 'acp_command', status: 'fail', detail: 'Executable "nope" was not found' }],
-    }
-    const wrapper = mountDetail()
-    await wrapper.vm.$nextTick()
-
-    expect(wrapper.find('.settings-agent-detail__selftest-error').exists()).toBe(true)
-    // Both must be on screen: the error says "it did not run", the row says why.
-    const result = wrapper.find('.settings-agent-detail__selftest-result')
-    expect(result.exists()).toBe(true)
-    expect(result.text()).toContain('Executable "nope" was not found')
-    expect(result.find('.settings-agent-detail__selftest-check--fail').exists()).toBe(true)
-  })
-
-  it('disables the button while a run is in flight', async () => {
-    mockSelfTestState.testing.value = true
-    const wrapper = mountDetail()
-
-    const btn = wrapper.find('.settings-agent-detail__selftest-btn')
-    expect(btn.attributes('disabled')).toBeDefined()
-    expect(btn.text()).toBe('Testing…')
-  })
-
-  it('runs a real turn from the deep button', async () => {
-    const wrapper = mountDetail()
-    const buttons = wrapper.findAll('.settings-agent-detail__selftest-btn')
-    expect(buttons).toHaveLength(2)
-
-    await buttons[1].trigger('click')
-    expect(mockSelfTestRunDeep).toHaveBeenCalledWith('test-agent')
-    // The cheap run must not also fire — the two are deliberately separate.
-    expect(mockSelfTestRun).not.toHaveBeenCalled()
-  })
-
-  it('shows the model reply and turn metadata after a deep run', async () => {
-    mockSelfTestState.deepResult.value = {
-      reply: 'Hello! I am a mock ACP agent.',
-      transport: 'acp-stdio',
-      stopReason: 'end_turn',
-      durationMs: 4123,
-    }
-    const wrapper = mountDetail()
-    await wrapper.vm.$nextTick()
-
-    const deep = wrapper.find('.settings-agent-detail__selftest-deep')
-    expect(deep.exists()).toBe(true)
-    // The reply is the proof the agent actually answered, so it must be shown.
-    expect(deep.text()).toContain('Hello! I am a mock ACP agent.')
-    expect(deep.text()).toContain('acp-stdio')
-    expect(deep.text()).toContain('end_turn')
-    expect(deep.text()).toContain('4123ms')
-  })
-
-  it('hides the deep block when no deep run has happened', () => {
-    const wrapper = mountDetail()
-    expect(wrapper.find('.settings-agent-detail__selftest-deep').exists()).toBe(false)
-  })
-
   // ─── Provider binding failures ─────────────────
 
   // The built-in agent's list spans every configured provider, so the preferred-
@@ -1543,7 +1465,7 @@ describe('SettingsAgentDetail', () => {
     // conflict on the protocol, why the provider is invalid, or that the
     // summary model already uses it. "Save failed" hides all of it.
     mockApiPatch.mockRejectedValue(
-      new Error('openai 提供商不能用于只读 anthropic 协议的后端（冲突智能体：A、B）'),
+      new Error('openai 提供商不能用于只读 anthropic 协议的后端（冲突专家：A、B）'),
     )
     const wrapper = mountDetail({ providerProtocols: ['anthropic'] })
 
@@ -1554,7 +1476,7 @@ describe('SettingsAgentDetail', () => {
       expect.objectContaining({ id: 'test-agent', provider_id: 5 }),
     )
     expect(mockToastShow).toHaveBeenCalledWith(
-      'openai 提供商不能用于只读 anthropic 协议的后端（冲突智能体：A、B）',
+      'openai 提供商不能用于只读 anthropic 协议的后端（冲突专家：A、B）',
       expect.objectContaining({ type: 'error' }),
     )
   })
@@ -1594,9 +1516,10 @@ describe('SettingsAgentDetail', () => {
 
 
 // Agent-declared config options (issue #746) are the defaults new sessions on
-// this agent's default model start with. The request is a FLAT map, so the
-// changed id must be merged into the current picks — a replace would clear every
-// other option's default.
+// this agent's default model start with. They are a drill-down row + sheet now
+// (the number of options is the agent's call), and the request is a FLAT map,
+// so the changed id must be merged into the current picks — a replace would
+// clear every other option's default.
 describe('SettingsAgentDetail — agent config option defaults', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -1610,31 +1533,35 @@ describe('SettingsAgentDetail — agent config option defaults', () => {
     ]
   })
 
-  it('renders each option with the remembered default', () => {
+  it('states how many options are set and opens the sheet', async () => {
     const wrapper = mountDetail({ defaultModelConfigOptions: { 'fast-mode': 'on' } })
-    const items = wrapper.findAllComponents({ name: 'SettingsItem' })
+    const row = wrapper.find('[data-action="agent-config-options"]')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('1 of 2 set')
 
-    const select = items.find((it: any) => it.props('label') === 'Fast mode')
-    expect(select).toBeTruthy()
-    expect(select!.props('modelValue')).toBe('on')
-    // The empty option is "follow the agent's own default" (issue #746).
-    expect((select!.props('options') as Array<{ value: string }>).map(o => o.value)).toEqual(['', 'off', 'on'])
+    await row.trigger('click')
+    const drawer = wrapper.findComponent({ name: 'AgentConfigOptionsDrawer' })
+    expect(drawer.props('open')).toBe(true)
+    // The sheet lists every option the agent declared — one row each, none of
+    // them inline on the page any more.
+    expect(drawer.props('options')).toHaveLength(2)
+    expect(drawer.props('picks')).toEqual({ 'fast-mode': 'on' })
+    expect(wrapper.findAllComponents({ name: 'SettingsItem' })
+      .find((it: any) => it.props('label') === 'Fast mode')).toBeUndefined()
+  })
 
-    const toggle = items.find((it: any) => it.props('label') === 'Fast toggle')
-    expect(toggle).toBeTruthy()
-    // A tri-state select, not a switch: "no default configured" must be
-    // expressible, otherwise saving would pin the agent's OFF forever.
-    expect(toggle!.props('type')).toBe('select')
-    expect((toggle!.props('options') as Array<{ value: string }>).map(o => o.value)).toEqual(['', 'true', 'false'])
-    expect(toggle!.props('modelValue')).toBe('')
+  it('has no row when the agent declares no options', () => {
+    mockConfigOptions.value = []
+    const wrapper = mountDetail()
+    expect(wrapper.find('[data-action="agent-config-options"]').exists()).toBe(false)
   })
 
   it('patches the changed id merged into the existing picks', async () => {
     const wrapper = mountDetail({ defaultModelConfigOptions: { 'fast-mode': 'on', 'other-opt': 'x' } })
-    const items = wrapper.findAllComponents({ name: 'SettingsItem' })
-    const toggle = items.find((it: any) => it.props('label') === 'Fast toggle')
+    await wrapper.find('[data-action="agent-config-options"]').trigger('click')
+    const drawer = wrapper.findComponent({ name: 'AgentConfigOptionsDrawer' })
 
-    toggle!.vm.$emit('update:modelValue', 'true')
+    drawer.vm.$emit('set', 'fast-toggle', 'true')
     await flushPromises()
 
     expect(mockPatchAgentField).toHaveBeenCalledWith('test-agent', 'preferred_config_options', {
@@ -1684,7 +1611,7 @@ describe('SettingsAgentDetail — preference refresh', () => {
     await wrapper.find('.refresh-btn').trigger('click')
     await flushPromises()
 
-    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/refresh-models', {}, { timeoutMs: 180000 })
+    expect(mockApiPost).toHaveBeenCalledWith('/api/harnesses/h-claude/refresh-models', {}, { timeoutMs: 180000 })
     expect(mockApplyRefreshedModelList).toHaveBeenCalledWith('test-agent', models)
     expect(mockToastShow).toHaveBeenCalledWith('Refreshed models, thinking levels, modes and slash commands', expect.any(Object))
   })
@@ -1737,7 +1664,7 @@ describe('SettingsAgentDetail — AI backend card', () => {
     expect(row.find('[data-action="agent-switch-backend"]').exists()).toBe(true)
   })
 
-  it('keeps model, mode, thinking effort and the ACP command inside the AI backend card', () => {
+  it('keeps model, mode and thinking effort inside the AI backend card', () => {
     mockAvailableModes.value = [{ id: 'acceptEdits', name: 'Accept Edits' }]
     const wrapper = mountDetail({
       acpCommand: 'claude --acp',
@@ -1747,13 +1674,15 @@ describe('SettingsAgentDetail — AI backend card', () => {
     const backendCard = cardByTitle(wrapper, 'AI backend')
     expect(backendCard, 'AI backend card must exist').toBeTruthy()
     expect(itemLabels(backendCard!)).toEqual(expect.arrayContaining([
-      'Preferred Model', 'Preferred Mode', 'Thinking Effort', 'ACP Command',
+      'Preferred Model', 'Preferred Mode', 'Thinking Effort',
     ]))
+    // The ACP command is not a picker: it states a fact about the backend and
+    // is edited inside the "about this agent" sheet.
+    expect(itemLabels(backendCard!)).not.toContain('ACP Command')
 
-    // …and they left the usage-preference card.
-    const prefCard = cardByTitle(wrapper, 'Preference')
-    expect(prefCard, 'preference card must exist').toBeTruthy()
-    expect(itemLabels(prefCard!)).not.toContain('Preferred Model')
+    // There is no separate usage-preference card any more: its three switches
+    // close the Identity card instead.
+    expect(cardByTitle(wrapper, 'Preference')).toBeUndefined()
   })
 
   it('probes the new backend after a switch and hides the stale rows meanwhile', async () => {
@@ -1764,12 +1693,12 @@ describe('SettingsAgentDetail — AI backend card', () => {
       url.includes('switch-backend') ? Promise.resolve({}) : refreshPending)
 
     const wrapper = mountDetail()
-    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { backend: 'kiro' })
+    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { harnessId: 'kiro' })
     await flushPromises()
 
     // The switch landed; the probe is still in flight, so the rows that show
     // the new backend's lists give way to the status row.
-    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { backend: 'kiro' })
+    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { harness_id: 'kiro' })
     expect(wrapper.find('.settings-agent-detail__sync-row').exists()).toBe(true)
     expect(itemLabels(cardByTitle(wrapper, 'AI backend')!)).not.toContain('Preferred Model')
 
@@ -1789,11 +1718,11 @@ describe('SettingsAgentDetail — AI backend card', () => {
     mockApiPost.mockResolvedValue({})
 
     const wrapper = mountDetail()
-    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { backend: 'kiro' })
+    wrapper.findComponent({ name: 'SwitchBackendDrawer' }).vm.$emit('confirmed', { harnessId: 'kiro' })
     await flushPromises()
 
     expect(mockApiPost).toHaveBeenCalledTimes(1)
-    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { backend: 'kiro' })
+    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { harness_id: 'kiro' })
     expect(wrapper.find('.settings-agent-detail__sync-row').exists()).toBe(false)
   })
 })

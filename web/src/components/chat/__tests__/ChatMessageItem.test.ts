@@ -20,6 +20,7 @@ vi.mock('@/composables/useDoubleClickCopy', () => ({
 }))
 
 vi.mock('@/composables/useFilePathAnnotation', () => ({
+  registerWorktreeCacheClearter: () => {},
   useFilePathAnnotation: () => ({ openFilePath: vi.fn() }),
   openFilePath: vi.fn(),
 }))
@@ -75,6 +76,12 @@ vi.mock('@/utils/clipboard', () => ({
   copyText: vi.fn((_text: string, cb?: () => void) => cb?.()),
 }))
 
+// 截图入口：只断言它被调到了这条消息的根元素上；像素/剪贴板由各自的测试覆盖。
+const { copyElementAsImage } = vi.hoisted(() => ({ copyElementAsImage: vi.fn() }))
+vi.mock('@/utils/blockImageCopy', () => ({
+  copyElementAsImage,
+}))
+
 vi.mock('@/stores/app', () => ({
   store: { state: { projectRoot: '/home/user/project' } },
 }))
@@ -125,20 +132,14 @@ const i18n = createI18n({
           expandFull: '展开',
           collapse: '收起',
           copy: '复制',
+          copyAsText: '复制为文本',
+          copyAsImage: '复制为截图',
           readAloud: '朗读',
           speaking: '正在朗读',
           viewDetails: '详情',
           creditUsed: '本次消耗 {value} 积分',
           costUsed: '本次花费 {value}',
           tokenUsed: '输入 {input} / 输出 {output}',
-          kbRefs: {
-            summary: '参考了知识库 · {count} 段',
-            summaryOne: '参考了知识库 · {count} 段',
-            from: '来自 {name}',
-            untitled: '未命名文档',
-            expand: '查看来源片段',
-            collapse: '收起来源片段',
-          },
         },
         contentBlocks: { cancelled: '已中断' },
         pending: { queuing: '排队中', mergedIntoPrev: '回复已并入上一轮' },
@@ -733,9 +734,28 @@ describe('ChatMessageItem', () => {
     beforeEach(async () => {
       const { copyText } = await import('@/utils/clipboard')
       copyText.mockClear()
+      copyElementAsImage.mockClear()
     })
 
-    it('copies the full speakable text (all text blocks, not just the last one)', async () => {
+    /** The menu is a PopupMenu (teleported to <body>), so it is not in the wrapper. */
+    function menuItem(action: string): HTMLElement | null {
+      return document.body.querySelector<HTMLElement>(`.chat-copy-menu-item[data-action="${action}"]`)
+    }
+
+    it('opens a menu instead of copying on the first click', async () => {
+      const { copyText } = await import('@/utils/clipboard')
+      const wrapper = createWrapper({
+        msg: { id: 'cm1', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Copy me' }], streaming: false },
+      })
+      await wrapper.find('button[aria-label="复制"]').trigger('click')
+      // Opening the menu is NOT a copy any more.
+      expect(copyText).not.toHaveBeenCalled()
+      expect(menuItem('copy-text')).not.toBeNull()
+      expect(menuItem('copy-image')).not.toBeNull()
+      wrapper.unmount()
+    })
+
+    it('copies the full speakable text from the copy-as-text item', async () => {
       const { copyText } = await import('@/utils/clipboard')
       const wrapper = createWrapper({
         msg: {
@@ -750,9 +770,25 @@ describe('ChatMessageItem', () => {
           ],
         },
       })
-      const btn = wrapper.find('button[aria-label="复制"]')
-      await btn.trigger('click')
+      await wrapper.find('button[aria-label="复制"]').trigger('click')
+      menuItem('copy-text')!.click()
+      await wrapper.vm.$nextTick()
       expect(copyText).toHaveBeenCalledWith('First paragraph\nConclusion', expect.any(Function))
+      wrapper.unmount()
+    })
+
+    it('captures this message from the copy-as-image item', async () => {
+      const wrapper = createWrapper({
+        msg: { id: 'ci1', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Shot me' }], streaming: false },
+      })
+      await wrapper.find('button[aria-label="复制"]').trigger('click')
+      menuItem('copy-image')!.click()
+      await wrapper.vm.$nextTick()
+      expect(copyElementAsImage).toHaveBeenCalledTimes(1)
+      const [el, kind] = copyElementAsImage.mock.calls[0]
+      expect((el as HTMLElement).classList.contains('chat-message')).toBe(true)
+      expect(kind).toBe('message')
+      wrapper.unmount()
     })
 
     it('does not copy and shows no copied state when there is no copyable text', async () => {
@@ -760,10 +796,15 @@ describe('ChatMessageItem', () => {
       const wrapper = createWrapper({
         msg: { id: 'cp3', role: 'assistant', content: '', blocks: [{ type: 'thinking', text: 'thought', done: true }], streaming: false },
       })
+      // An assistant row always keeps the button (the screenshot item is still
+      // useful); the TEXT item must not copy an empty payload or flash a check.
       const btn = wrapper.find('button[aria-label="复制"]')
       await btn.trigger('click')
+      menuItem('copy-text')!.click()
+      await wrapper.vm.$nextTick()
       expect(copyText).not.toHaveBeenCalled()
       expect(btn.classes()).not.toContain('is-copied')
+      wrapper.unmount()
     })
   })
 
@@ -894,13 +935,15 @@ describe('ChatMessageItem', () => {
   })
 
   describe('copy feedback state', () => {
-    it('shows copied state after copy then resets after timeout', async () => {
+    it('shows copied state after copying the text, then resets after timeout', async () => {
       vi.useFakeTimers()
       const wrapper = createWrapper({
         msg: { id: 'cf1', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Copy me' }], streaming: false },
       })
       const btn = wrapper.find('button[aria-label="复制"]')
       await btn.trigger('click')
+      document.body.querySelector<HTMLElement>('.chat-copy-menu-item[data-action="copy-text"]')!.click()
+      await wrapper.vm.$nextTick()
       expect(btn.classes()).toContain('is-copied')
       // Feedback is a glyph swap (shared CopyButton), never a text label —
       // a label would widen the button inside the fixed meta bar.
@@ -910,21 +953,7 @@ describe('ChatMessageItem', () => {
       await wrapper.vm.$nextTick()
       expect(btn.classes()).not.toContain('is-copied')
       expect(btn.find('.lucide-copy').exists()).toBe(true)
-      vi.useRealTimers()
-    })
-
-    it('does not copy again while already in copied state', async () => {
-      vi.useFakeTimers()
-      const { copyText } = await import('@/utils/clipboard')
-      copyText.mockClear()
-      const wrapper = createWrapper({
-        msg: { id: 'cf2', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Copy me twice' }], streaming: false },
-      })
-      const btn = wrapper.find('button[aria-label="复制"]')
-      await btn.trigger('click')
-      expect(copyText).toHaveBeenCalledTimes(1)
-      await btn.trigger('click')
-      expect(copyText).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
       vi.useRealTimers()
     })
   })
@@ -1066,6 +1095,8 @@ describe('ChatMessageItem', () => {
         },
       })
       await wrapper.find('button[aria-label="复制"]').trigger('click')
+      document.body.querySelector<HTMLElement>('.chat-copy-menu-item[data-action="copy-text"]')!.click()
+      await wrapper.vm.$nextTick()
       expect(copyText).toHaveBeenCalledWith('the actual message body', expect.any(Function))
       // The friendly time is rendered right next to the button — it must never
       // be the copied payload.
@@ -1244,9 +1275,10 @@ describe('ChatMessageItem — sessionId reaches ContentBlocks', () => {
  * Why it must not come back: with `contain-intrinsic-size: auto 240px`, an
  * offscreen message's height is a GUESS (240px) until the browser measures it
  * once, and that measurement is remembered per ELEMENT. ChatMessageList
- * remounts the whole list whenever `listKey` changes — and listKey includes the
- * message count, so EVERY send remounts it. Fresh elements lose the remembered
- * heights, scrollHeight collapses to the 240px estimate, the browser clamps
+ * remounts the whole list whenever `listKey` changes (a row replaced / the list
+ * shrank — and, before the row key became stable across id adoption, EVERY
+ * send). Fresh elements lose the remembered heights, scrollHeight collapses to
+ * the 240px estimate, the browser clamps
  * scrollTop up to the shrunken maximum, followToBottom pins against that wrong
  * height, and the ResizeObserver backstop re-pins once the real heights land —
  * two instant jumps, i.e. the "flicker to the middle then to the bottom" report.
@@ -1310,21 +1342,6 @@ describe('ChatMessageItem — quote message button', () => {
     expect(wrapper.emitted('quote-message')![0][0]).toMatchObject({ id: 42, role: 'assistant' })
   })
 
-  it('emits save-to-kb for an assistant reply', async () => {
-    const wrapper = createWrapper({ msg: assistantMsg, index: 0, active: true })
-    const btn = wrapper.find('[data-action="save-to-kb"]')
-    expect(btn.exists()).toBe(true)
-
-    await btn.trigger('click')
-
-    expect(wrapper.emitted('save-to-kb')![0][0]).toMatchObject({ id: 42, role: 'assistant' })
-  })
-
-  it('does not offer save-to-kb on a user message', () => {
-    const wrapper = createWrapper({ msg: userMsg, index: 0, active: true })
-    expect(wrapper.find('[data-action="save-to-kb"]').exists()).toBe(false)
-  })
-
   it('passes the pressed button as the second argument so the bar can anchor to it', async () => {
     // The floating quote bar parks at the top of the page when it has no anchor,
     // which for a message at the bottom of a long transcript is nowhere near the
@@ -1363,94 +1380,5 @@ describe('ChatMessageItem — quote message button', () => {
     })
     const btn = wrapper.findAll('button').find(b => b.attributes('aria-label') === 'quoteBar.quoteMessage')
     expect(btn).toBeUndefined()
-  })
-})
-
-describe('ChatMessageItem — knowledge-base citations', () => {
-  const withRefs = {
-    id: 77,
-    role: 'assistant',
-    content: 'answer',
-    blocks: [{ type: 'text', text: 'answer' }],
-    metadata: {
-      kbRefs: [
-        {
-          documentId: 7,
-          documentTitle: 'handbook.md',
-          collectionName: '制度',
-          location: 'L1-L3',
-          text: '报销流程：先提交申请。',
-        },
-      ],
-    },
-  }
-
-  it('shows the citation chip INSIDE the bubble and expands to the snippet', async () => {
-    const wrapper = createWrapper({ msg: withRefs, index: 0, active: true })
-
-    const toggle = wrapper.find('[data-action="toggle-kb-refs"]')
-    expect(toggle.exists()).toBe(true)
-    expect(wrapper.find('.msg-card .chat-kb-refs').exists()).toBe(true)
-    expect(toggle.text()).toContain('参考了知识库 · 1 段')
-
-    await toggle.trigger('click')
-    expect(wrapper.find('.chat-kb-ref-title').text()).toBe('handbook.md')
-    expect(wrapper.find('.chat-kb-ref-location').text()).toBe('第 1–3 行')
-    expect(wrapper.find('.chat-kb-ref-text').text()).toBe('报销流程：先提交申请。')
-  })
-
-  it('sits after the file-changes banner inside the same bubble', () => {
-    const wrapper = createWrapper({
-      msg: {
-        ...withRefs,
-        id: 81,
-        blocks: [
-          { type: 'text', text: 'answer' },
-          { type: 'tool_use', id: 't1', name: 'Write', done: true, input: { file_path: '/p/a.md' } },
-        ],
-      },
-      index: 0,
-      active: true,
-    })
-
-    const card = wrapper.find('.msg-card')
-    const order = Array.from(card.element.children).map((el) => el.className)
-    const banner = order.findIndex((c) => c.includes('chat-file-changes-banner'))
-    const refs = order.findIndex((c) => c.includes('chat-kb-refs'))
-    expect(banner).toBeGreaterThanOrEqual(0)
-    expect(refs).toBeGreaterThan(banner)
-  })
-
-  it('renders no chip when the turn had no refs', () => {
-    const wrapper = createWrapper({
-      msg: { id: 78, role: 'assistant', content: 'answer', blocks: [{ type: 'text', text: 'answer' }], metadata: {} },
-      index: 0,
-      active: true,
-    })
-    expect(wrapper.find('[data-action="toggle-kb-refs"]').exists()).toBe(false)
-  })
-
-  it('renders no chip on a user message even if metadata carries refs', () => {
-    const wrapper = createWrapper({
-      msg: { ...withRefs, id: 79, role: 'user' },
-      index: 0,
-      active: true,
-    })
-    expect(wrapper.find('[data-action="toggle-kb-refs"]').exists()).toBe(false)
-  })
-
-  it('drops malformed refs instead of showing an empty source card', () => {
-    const wrapper = createWrapper({
-      msg: {
-        id: 80,
-        role: 'assistant',
-        content: 'answer',
-        blocks: [{ type: 'text', text: 'answer' }],
-        metadata: { kbRefs: [{ documentTitle: 'no text' }, null] },
-      },
-      index: 0,
-      active: true,
-    })
-    expect(wrapper.find('[data-action="toggle-kb-refs"]').exists()).toBe(false)
   })
 })

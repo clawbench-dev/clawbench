@@ -1506,7 +1506,7 @@ func TestQueueOwnership_OrphanedSessionIsRejected(t *testing.T) {
 	defer service.ClearQueuedMessages(sessionID)
 
 	// Sanity: the session really does resolve to "" (the bypass precondition).
-	require.Equal(t, "", service.GetSessionProjectPath(sessionID),
+	require.Equal(t, "", store.GetSessionProjectPath(sessionID),
 		"an orphaned session must resolve to an empty project path")
 
 	// Enqueue from a normal project cookie: must be forbidden, not accepted.
@@ -1681,7 +1681,7 @@ func TestAIChat_GroupClawbenchCommandKeepsTimelineClean(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	// The persisted user message is the literal command, not a rendered template.
-	msgs, err := service.GetMessagesBySessionIDRaw(groupID)
+	msgs, err := store.GetMessagesBySessionIDRaw(groupID)
 	require.NoError(t, err)
 	found := false
 	for _, m := range msgs {

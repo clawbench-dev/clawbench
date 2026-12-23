@@ -114,6 +114,7 @@ import { useToast } from '@/composables/useToast'
 import { createVoiceTarget, writeVoiceText } from '@/utils/voiceTarget'
 import { formatVoiceShortcut, isShortcutCaptureActive, matchesVoiceShortcut } from '@/utils/voiceShortcut'
 import { copyText } from '@/utils/clipboard'
+import { getNative } from '@/utils/clawbenchNative'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -128,6 +129,7 @@ const {
   configured,
   startGlobal,
   startAt,
+  startExternal,
   stop,
   cancel,
   discardDraft: discardVoiceDraft,
@@ -160,6 +162,21 @@ const elapsedText = computed(() => {
 watch(voiceState, (s) => {
   if (s === 'recording') startTicker()
   else stopTicker()
+})
+
+/**
+ * Keep the desktop shell's pill in step with what this take is doing.
+ *
+ * The pill lives over ANOTHER application's window, so the shell has to be told
+ * — it cannot see our state. Only an external take reports: an in-app dictation
+ * already has its own pill/capsule on screen, and a second indicator over
+ * another window would be noise.
+ */
+watch([voiceState, voiceMode], ([s, m]) => {
+  const phase = m === 'external' && (s === 'recording' || s === 'transcribing') ? s : 'idle'
+  try {
+    getNative()?.setCrossAppVoicePhase?.(phase)
+  } catch { /* older shell without the channel */ }
 })
 
 /* ── mini pill (caret mode) ───────────────────────────────────────── */
@@ -384,6 +401,49 @@ function inTerminal(): boolean {
   return !!el?.closest?.('.xterm')
 }
 
+/**
+ * The OS-level voice hotkey fired while ANOTHER application had focus.
+ *
+ * The desktop shell owns the global key and forwards each press here; the key
+ * is a toggle there (the OS reports only the press, see
+ * desktop/src/main/crossAppVoice.ts), so this decides from the live state
+ * whether that press means start or stop. Doing it on this side is what keeps
+ * the two from drifting: a take that failed to start, or a release that never
+ * came, is visible here and nowhere else.
+ */
+function onCrossAppHotkey(e: Event) {
+  const phase = (e as CustomEvent<{ phase?: string }>).detail?.phase
+  // 'inApp' is the single press right after focus returned to ClawBench, where
+  // the OS key was still bound and the page never saw the key itself. That one
+  // is an ordinary in-app dictation (into the focused field).
+  if (phase !== 'toggle' && phase !== 'inApp') return
+  const running = voiceState.value === 'recording' || voiceState.value === 'transcribing'
+  // Toggle in both cases. The shell's key has no release event at all, and even
+  // the in-app one may lose its release (the OS captured the press): with a
+  // start-only branch a take whose release never arrived could not be stopped
+  // by pressing again — `begin()` refuses while a take is running.
+  if (running) {
+    void stop()
+    return
+  }
+  if (phase === 'inApp') {
+    if (isShortcutCaptureActive() || inTerminal()) return
+    void startGlobal()
+    return
+  }
+  void startExternal()
+}
+
+/** The shell could not bind the configured key (another program owns it). */
+function onCrossAppGlobalFailed(e: Event) {
+  const accelerator = (e as CustomEvent<{ accelerator?: string }>).detail?.accelerator ?? ''
+  toast.show(t('chat.voice.globalShortcutTaken', { key: accelerator || shortcutLabel.value }), {
+    icon: 'warning',
+    type: 'error',
+    duration: 6000,
+  })
+}
+
 function onKeyDown(e: KeyboardEvent) {
   // The settings page is recording a new binding: those keys belong to it, and
   // its Esc must only cancel the recording, not a take.
@@ -505,6 +565,10 @@ onMounted(() => {
   document.addEventListener('focusout', onFocusOut, true)
   window.visualViewport?.addEventListener('resize', reposition)
   window.visualViewport?.addEventListener('scroll', reposition)
+  // The desktop shell's OS-level voice hotkey (dictating into another app) and
+  // its refusal to bind the configured key.
+  window.addEventListener('clawbench-voice-hotkey', onCrossAppHotkey)
+  window.addEventListener('clawbench-voice-global-failed', onCrossAppGlobalFailed)
   placeCapsule()
 })
 
@@ -521,6 +585,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('focusout', onFocusOut, true)
   window.visualViewport?.removeEventListener('resize', reposition)
   window.visualViewport?.removeEventListener('scroll', reposition)
+  window.removeEventListener('clawbench-voice-hotkey', onCrossAppHotkey)
+  window.removeEventListener('clawbench-voice-global-failed', onCrossAppGlobalFailed)
   cleanupFabPointer()
   stopTicker()
   if (followTimer) { clearInterval(followTimer); followTimer = null }

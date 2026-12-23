@@ -1,15 +1,50 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package mcpserver
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"net/http"
 	"strconv"
 
+	"clawbench/internal/cardkit"
 	"clawbench/internal/textutil"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// taskCardTag 是"建好的任务在回复里长成一张卡"用的内置卡片 tag。
+//
+// 规格由平台给（internal/cardkit 的内置表），不在任何应用清单里；这里只
+// 认这个 tag，不重复声明属性。
+const taskCardTag = "scheduled-task"
+
+// taskCardBlock 生成一条任务的卡片块：一个 cb-card 围栏，内容是 cardkit
+// 认得的那个 JSON 对象。JSON 用 json.Marshal 拼，id 不靠字符串拼接，避免
+// 转义写错。
+func taskCardBlock(id int64) string {
+	raw, _ := json.Marshal(map[string]any{
+		"card": taskCardTag,
+		"data": map[string]any{"id": id},
+	})
+	return "```" + cardkit.FenceLanguage + "\n" + string(raw) + "\n```"
+}
+
+// builtinTaskCardSpec 取平台注册表里那条内置规格。规格由 cardkit 自己登记
+// （App 是内置哨兵值），这里只是查，不重复声明属性。
+func builtinTaskCardSpec() cardkit.Spec {
+	spec, ok := cardkit.Get(taskCardTag)
+	if !ok {
+		// 查不到只可能是内置表丢了这条卡。写死一份最小形状，好过给模型一个
+		// 空 tag 的示例。边界与内置表那条一致：任务 id 是正数（min: 1）。
+		minID := 1
+		return cardkit.Spec{
+			Tag:        taskCardTag,
+			Attributes: []cardkit.Attr{{Name: "id", Required: true, Type: cardkit.AttrNumber, Min: &minID}},
+		}
+	}
+	return spec
+}
 
 // 定时任务与 Forge 绑定的工具模块。
 //
@@ -30,7 +65,7 @@ type taskSummary struct {
 	TriggerMode   string `json:"trigger_mode" jsonschema:"触发方式：cron / event / email"`
 	Cron          string `json:"cron,omitempty" jsonschema:"5 段式 cron 表达式（仅 cron 任务）"`
 	EventTypes    string `json:"event_types,omitempty" jsonschema:"订阅的仓库事件（仅 event 任务）"`
-	AgentID       string `json:"agent_id,omitempty" jsonschema:"执行任务的智能体 id"`
+	AgentID       string `json:"agent_id,omitempty" jsonschema:"执行任务的专家 id"`
 	Prompt        string `json:"prompt,omitempty" jsonschema:"传给 AI 的提示词"`
 	Enabled       bool   `json:"enabled" jsonschema:"是否可运行（只有在 status 为 active 时才为 true）"`
 	Status        string `json:"status" jsonschema:"任务状态：active / paused / completed"`
@@ -212,7 +247,7 @@ func registerGetTask(srv *mcp.Server, gw *Gateway) {
 
 type createTaskArgs struct {
 	Name              string `json:"name" jsonschema:"任务名（必填）"`
-	AgentID           string `json:"agent_id" jsonschema:"执行任务的智能体 id（必填，从 list_agents 取）"`
+	AgentID           string `json:"agent_id" jsonschema:"执行任务的专家 id（必填，从 list_agents 取）"`
 	Prompt            string `json:"prompt" jsonschema:"每次执行传给 AI 的提示词（必填）"`
 	TriggerMode       string `json:"trigger_mode,omitempty" jsonschema:"触发方式：cron（默认）/ event / email"`
 	CronExpr          string `json:"cron_expr,omitempty" jsonschema:"5 段式 cron 表达式，服务器本地时区；cron 任务必填，非法时返回 400"`
@@ -231,18 +266,22 @@ type createTaskArgs struct {
 
 type createTaskResult struct {
 	Task taskSummary `json:"task" jsonschema:"新建的任务"`
-	// CardTag 提醒模型把卡片标签输出到回复里——前端靠它渲染任务卡片。
-	RequiredReplyTag string `json:"required_reply_tag" jsonschema:"必须在回复中原样输出这段标签，前端靠它渲染任务卡片"`
+	// RequiredReplyTag 是"必须在回复里原样输出"的卡片块（cb-card 围栏 + JSON），
+	// 前端靠它渲染任务卡片。
+	RequiredReplyTag string `json:"required_reply_tag" jsonschema:"必须在回复中原样输出这段 cb-card 围栏代码块，前端靠它渲染任务卡片"`
 }
 
 func registerCreateTask(srv *mcp.Server, gw *Gateway) {
+	// 描述的示例用 cardkit.FormatExample 生成：规范形状只有一处写，改格式不用
+	// 回来改这段提示词。
+	example := cardkit.FormatExample(builtinTaskCardSpec())
 	addTool(srv, &mcp.Tool{
 		Name: "create_task",
 		Description: "新建一个定时任务（cron / event / email）。\n" +
 			"- event：创建前必须先调用 get_forge_binding；未绑定仓库的事件任务永远不会触发，此时让用户先绑定而不是创建一个不跑的任务。事件任务忽略 repeat_mode / max_runs。\n" +
 			"- cron：不要建 `* * * * *` 这类极高频任务，除非用户确认。\n" +
 			"- email：只对配置之后新到的邮件生效。\n" +
-			"创建成功后必须在回复中原样输出 `<scheduled-task id=\"<任务id>\" />`（换成实际 id），前端靠它渲染任务卡片。",
+			"创建成功后必须在回复中原样输出一个 `" + cardkit.FenceLanguage + "` 围栏代码块（把示例里的 id 换成实际的任务 id），前端靠它渲染任务卡片，形状如下：\n" + example,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args createTaskArgs) (*mcp.CallToolResult, any, error) {
 		body := map[string]any{
 			"name":     args.Name,
@@ -280,7 +319,7 @@ func registerCreateTask(srv *mcp.Server, gw *Gateway) {
 		}
 		res, err := textResult(createTaskResult{
 			Task:             toTaskSummary(resp.Task),
-			RequiredReplyTag: fmt.Sprintf(`<scheduled-task id="%d" />`, resp.Task.ID),
+			RequiredReplyTag: taskCardBlock(resp.Task.ID),
 		})
 		return res, nil, err
 	})
@@ -296,7 +335,7 @@ func registerCreateTask(srv *mcp.Server, gw *Gateway) {
 type updateTaskArgs struct {
 	ID            int64   `json:"id" jsonschema:"任务 id"`
 	Name          *string `json:"name,omitempty" jsonschema:"新任务名；空串视为不修改"`
-	AgentID       *string `json:"agent_id,omitempty" jsonschema:"新的执行智能体 id；空串视为不修改"`
+	AgentID       *string `json:"agent_id,omitempty" jsonschema:"新的执行专家 id；空串视为不修改"`
 	Prompt        *string `json:"prompt,omitempty" jsonschema:"新的提示词；空串视为不修改"`
 	CronExpr      *string `json:"cron_expr,omitempty" jsonschema:"新的 5 段式 cron 表达式；空串视为不修改"`
 	TriggerMode   *string `json:"trigger_mode,omitempty" jsonschema:"新的触发方式：cron / event / email；空串视为不修改"`

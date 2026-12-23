@@ -254,9 +254,10 @@ func TestFilePath_RoutesByPrefix(t *testing.T) {
 	require.NoError(t, os.MkdirAll(LocalDir(), 0o755))
 	require.NoError(t, os.MkdirAll(BingDir(), 0o755))
 
-	themeRoot, ok := FilePath("background.png")
-	require.True(t, ok)
-	assert.Equal(t, filepath.Join(dir, "theme", "background.png"), themeRoot)
+	// Unprefixed names (the removed single-file theme-root layout) resolve to
+	// nothing: only the local and Bing galleries are managed.
+	_, ok := FilePath("background.png")
+	assert.False(t, ok)
 
 	local, ok := FilePath("local-123-abc.jpg")
 	require.True(t, ok)
@@ -406,8 +407,8 @@ func TestReconcileLocalGallery(t *testing.T) {
 
 	require.NoError(t, WriteAtomic(LocalDir(), "local-keep-a.png", []byte("x")))
 	require.NoError(t, WriteAtomic(LocalDir(), "local-orphan-b.png", []byte("x")))
-	// Non-gallery files must never be swept.
-	require.NoError(t, WriteAtomic(ThemeDir(), "background.png", []byte("x")))
+	// Files outside the gallery must never be swept.
+	require.NoError(t, WriteAtomic(ThemeDir(), "unrelated.png", []byte("x")))
 	require.NoError(t, WriteAtomic(BingDir(), "bing-20260910.jpg", []byte("x")))
 
 	removed := ReconcileLocalGallery([]string{"local-keep-a.png"})
@@ -415,7 +416,7 @@ func TestReconcileLocalGallery(t *testing.T) {
 	assert.Equal(t, []string{"local-orphan-b.png"}, removed)
 	assert.FileExists(t, filepath.Join(LocalDir(), "local-keep-a.png"))
 	assert.NoFileExists(t, filepath.Join(LocalDir(), "local-orphan-b.png"))
-	assert.FileExists(t, filepath.Join(ThemeDir(), "background.png"), "legacy wallpaper must stay")
+	assert.FileExists(t, filepath.Join(ThemeDir(), "unrelated.png"), "files outside the gallery must stay")
 	assert.FileExists(t, filepath.Join(BingDir(), "bing-20260910.jpg"), "bing cache must stay")
 }
 

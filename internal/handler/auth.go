@@ -146,12 +146,13 @@ func ServeAuthCheck(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	// Use CookieToken (cryptographically random) if available; fall back
-	// to SessionToken for backward compatibility during migration.
-	// (ISS-117, ISS-131, ISS-183)
+	// The cookie is checked against CookieToken — the random token startup
+	// issues whenever a password is configured. SessionToken (the password
+	// hash) is never a valid cookie value.
 	validateToken := model.CookieToken
 	if validateToken == "" {
-		validateToken = model.SessionToken
+		writeLocalizedError(w, r, model.Unauthorized(nil))
+		return
 	}
 	token, err := r.Cookie(model.ScopedCookieName(model.SessionCookie))
 	if err != nil || token == nil || subtle.ConstantTimeCompare([]byte(token.Value), []byte(validateToken)) != 1 {

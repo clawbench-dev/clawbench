@@ -149,10 +149,14 @@
         @request-close="handleDrawioRequestClose"
       />
 
-      <!-- Archive container: list entries and preview text / images inside -->
-      <ArchivePreviewBody
+      <!-- Archive: show the archive itself first (size, time, download), with
+           an explicit button to browse its contents. -->
+      <ArchiveInfoBody
         v-else-if="isArchive"
         :path="file.path"
+        :name="file.name"
+        :size="file.size"
+        :modified="file.modified"
       />
 
       <!-- Too large -->
@@ -411,7 +415,7 @@ const DrawioViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: (
 import DrawioExportDialog from './DrawioExportDialog.vue'
 import MarkdownPreview from './MarkdownPreview.vue'
 import TablePreviewBody from './TablePreviewBody.vue'
-import ArchivePreviewBody from './ArchivePreviewBody.vue'
+import ArchiveInfoBody from './ArchiveInfoBody.vue'
 import PreviewSearchBar from './PreviewSearchBar.vue'
 const CodeMirrorViewer = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./CodeMirrorViewer.vue') }))
 const MilkdownEditor = defineAsyncComponent(buildAsyncComponentOptions({ loader: () => import('./MilkdownEditor.vue') }))

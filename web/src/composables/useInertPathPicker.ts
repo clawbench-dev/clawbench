@@ -1,4 +1,5 @@
 import { reactive, readonly } from 'vue'
+import { getLastOverlayScopeTarget } from '@/composables/overlayScope'
 import type { NavigationSurface } from '@/composables/useNavigationContext'
 import { TRAILING_LINE_REF_RE } from '@/utils/lineRanges.ts'
 
@@ -27,6 +28,8 @@ export interface InertPathPickerState {
   lineRanges?: string
   /** Surface the click came from, forwarded to `openFilePath`. */
   source?: NavigationSurface
+  /** Panel/column the picker should be scoped to; null = global. */
+  scopeTarget?: HTMLElement | null
 }
 
 const _state = reactive<InertPathPickerState>({
@@ -37,6 +40,7 @@ const _state = reactive<InertPathPickerState>({
   lineEnd: undefined,
   lineRanges: undefined,
   source: undefined,
+  scopeTarget: null,
 })
 
 /** Read-only state for the panel component. */
@@ -51,6 +55,7 @@ export function _resetInertPathPickerForTesting(): void {
   _state.lineEnd = undefined
   _state.lineRanges = undefined
   _state.source = undefined
+  _state.scopeTarget = null
 }
 
 /**
@@ -95,6 +100,7 @@ export function openInertPathPicker(detail: {
   lineEnd?: number
   lineRanges?: string
   source?: NavigationSurface
+  scopeTarget?: HTMLElement | null
 }): void {
   const query = deriveSearchQuery(detail.path)
   if (!query) return
@@ -105,6 +111,7 @@ export function openInertPathPicker(detail: {
   _state.lineEnd = detail.lineEnd
   _state.lineRanges = detail.lineRanges
   _state.source = detail.source
+  _state.scopeTarget = detail.scopeTarget !== undefined ? detail.scopeTarget : getLastOverlayScopeTarget()
   _state.open = true
 }
 
@@ -117,6 +124,7 @@ export function closeInertPathPicker(): void {
   _state.lineEnd = undefined
   _state.lineRanges = undefined
   _state.source = undefined
+  _state.scopeTarget = null
 }
 
 /**

@@ -85,6 +85,7 @@ var all = []*Feature{
 	SelfImprove,
 	PdfTrans,
 	Browser,
+	Workflow,
 }
 
 // All 返回全部功能的配置声明，顺序与 all 一致。

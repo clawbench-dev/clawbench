@@ -12,7 +12,10 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/builtintask"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,7 +29,7 @@ import (
 // stop covering the "no tools" contract.
 func withBtwAgent(t *testing.T, baseURL string) {
 	t.Helper()
-	withBuiltinAgent(t, baseURL, model.ToolPolicy{})
+	testfixtures.WithBuiltinAgent(t, baseURL, model.ToolPolicy{})
 }
 
 // sseAnswer is a one-round SSE reply in the OpenAI streaming format, which is
@@ -141,7 +144,7 @@ func TestAnswerBtwQuestion_EmptyQuestion(t *testing.T) {
 func TestAnswerBtwQuestion_ModelNotConfigured(t *testing.T) {
 	_, cleanup := setupRecommendTest(t)
 	defer cleanup()
-	withAgentMap(t)
+	testfixtures.WithAgentMap(t)
 
 	// No agent row at all: there is no endpoint to ask.
 	_, err := AnswerBtwQuestion(context.Background(), "sess", "why?")
@@ -158,9 +161,9 @@ func TestAnswerBtwQuestion_ModelNotConfigured(t *testing.T) {
 func TestAnswerBtwQuestion_AgentWithoutProvider(t *testing.T) {
 	_, cleanup := setupRecommendTest(t)
 	defer cleanup()
-	withAgentMap(t)
-	model.Agents[BuiltinAgentID] = &model.Agent{
-		ID: BuiltinAgentID, Name: "Btw No Provider", Backend: builtinAgentBackendID,
+	testfixtures.WithAgentMap(t)
+	model.Agents[builtintask.BuiltinAgentID] = &model.Agent{
+		ID: builtintask.BuiltinAgentID, Name: "Btw No Provider", Backend: builtintask.BuiltinAgentID,
 	}
 
 	_, err := AnswerBtwQuestion(context.Background(), "sess-noprovider", "why?")
@@ -417,7 +420,7 @@ func TestAnswerBtwQuestion_ModelFailure(t *testing.T) {
 		t.Fatal("expected error on model failure")
 	}
 	assert.False(t, errors.Is(err, ErrBtwEmptyQuestion))
-	assert.False(t, errors.Is(err, ErrSummaryModelNotConfigured))
+	assert.False(t, errors.Is(err, livenotes.ErrSummaryModelNotConfigured))
 }
 
 // BuildBtwContext must reuse the fork compressor: oversized assistant entries

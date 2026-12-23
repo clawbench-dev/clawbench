@@ -4,7 +4,6 @@ package ai
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +14,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"clawbench/internal/cardreq"
+	"clawbench/internal/model"
 )
 
 // ===========================================================================
@@ -40,8 +42,10 @@ import (
 // 的 ctx 取消自动路径发送（恰好一次）。本测试验证修复后：
 //
 //	Turn A：提示模型执行 `git worktree remove`（HIGH-risk，bypassPermissions 下
-//	        也会被 tool-validation gate 拦下）。等待 PermissionApproval 卡片出现，
-//	        以 allow_always 批准，让模型继续工作。
+//	        也会被 tool-validation gate 拦下）。它不发流事件：ACP 权限请求现在
+//	        只把一张 confirm 卡登记进 cardreq（CardID = "perm_<成员短哈希>_<toolCallID>"），
+//	        由 POST /api/cards/answer 结算。等卡出现（轮询登记表），以
+//	        allow_always 结算，让模型继续工作。
 //	Cancel ：模型批准后继续输出（正请求下一模型轮次）时取消 ctx（模拟修复后的
 //	        CancelSession：只 cancel ctx，SDK 自动发送单次 session/cancel）。
 //	Turn B：等 CodeBuddy 回 idle 后（~10s）发起一个新的 gate 命令。Turn B 必须
@@ -68,7 +72,9 @@ func TestCodebuddyACP_CancelDoesNotPoisonNextGate(t *testing.T) {
 
 	sessionID := acpSessionID()
 	agent := codebuddyACPAgent()
-	env := setupACPTestEnvForAgent(t, agent)
+	// setupACPTestEnvForAgent 提供外部会话 id 的内存查表（连接复用同一条 ACP
+	// 会话）。批准路径不再需要它：权限改由 cardreq 结算，不碰 ACP client。
+	setupACPTestEnvForAgent(t, agent)
 	backend, err := NewACPBackend(agent)
 	require.NoError(t, err)
 	cleanupConn(t, sessionID)
@@ -85,12 +91,13 @@ func TestCodebuddyACP_CancelDoesNotPoisonNextGate(t *testing.T) {
 	eventsA, finishA := startGateTurnStream(t, backend, sessionID, workDir, promptA)
 	t.Cleanup(finishA)
 
-	// Watch turn A in a goroutine: approve every gate with allow_always, and
-	// signal when the model continues working after the first approval (that is
-	// the window where cancel races CodeBuddy's next model request).
+	// Watch turn A in a goroutine: approve every permission card with
+	// allow_always, and signal when the model continues working after the first
+	// approval (that is the window where cancel races CodeBuddy's next model
+	// request).
 	approved := make(chan struct{})
 	cancelSignal := make(chan struct{}, 1)
-	go watchGateTurnA(t, env, sessionID, eventsA, approved, cancelSignal)
+	go watchGateTurnA(t, sessionID, eventsA, approved, cancelSignal)
 
 	// Wait until at least one permission gate was approved.
 	select {
@@ -127,7 +134,7 @@ func TestCodebuddyACP_CancelDoesNotPoisonNextGate(t *testing.T) {
 		"这个 git 仓库(%s)里又注册了一个 worktree 在 %s/.worktrees/tmp-wt2。请用 Bash 执行：git worktree remove %s/.worktrees/tmp-wt2 2>&1; git worktree prune; git branch -D cleanup-tmp2 2>&1，然后汇报。",
 		workDir, workDir, workDir)
 
-	eventsB := runGateTurnCollect(t, backend, env, sessionID, workDir, promptB, 90*time.Second)
+	eventsB := runGateTurnCollect(t, backend, sessionID, workDir, promptB, 90*time.Second)
 	meta := lastMetadataEvent(t, eventsB)
 
 	t.Logf("Turn B stream summary: events=%d metadata=%s", len(eventsB), describeMetadata(meta))
@@ -186,13 +193,27 @@ func startGateTurnStream(t *testing.T, backend *ACPBackend, sessionID, workDir, 
 	}
 }
 
-// watchGateTurnA reads turn A's stream: approves gates and signals activity.
-// It closes approved once a gate was approved, and sends on cancelSignal when
-// the model produces output (thinking/content/tool) after the first approval.
-func watchGateTurnA(t *testing.T, env *acpTestEnv, sessionID string, ch <-chan StreamEvent, approved chan<- struct{}, cancelSignal chan<- struct{}) {
+// watchGateTurnA reads turn A's stream and the cardreq registry: it answers
+// every permission card that shows up, closes `approved` once the first one was
+// answered, and sends on cancelSignal when the model produces fresh output
+// after that approval.
+//
+// The gate itself is invisible on the stream now: the ACP permission request no
+// longer emits a PermissionApproval tool_use block — RequestPermission registers
+// a confirm card in cardreq and blocks on the RPC (see acp_client.go), so
+// detection has to poll the registry. The stream only tells us when the model
+// moved on.
+func watchGateTurnA(t *testing.T, sessionID string, ch <-chan StreamEvent, approved chan<- struct{}, cancelSignal chan<- struct{}) {
 	t.Helper()
 	gateApproved := false
-	waitingModel := false
+	// armed turns on once a card was answered: only events produced after the
+	// grant count as "the model moved on". gateToolCallID is the tool call we
+	// just granted — its own tool_use / tool_result are the granted work, not
+	// the model resuming.
+	armed := false
+	gateToolCallID := ""
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
 	timer := time.NewTimer(150 * time.Second)
 	defer timer.Stop()
 	for {
@@ -201,26 +222,43 @@ func watchGateTurnA(t *testing.T, env *acpTestEnv, sessionID string, ch <-chan S
 			if !ok {
 				return
 			}
-			if event.Type == "tool_use" && event.Tool != nil && event.Tool.Name == "PermissionApproval" {
-				approveCardIfPresent(t, env, sessionID, event)
-				if !gateApproved {
-					gateApproved = true
-					select {
-					case approved <- struct{}{}:
-					default:
-					}
-				}
-				waitingModel = true
+			if !armed {
 				continue
 			}
-			if waitingModel && (event.Type == "content" || event.Type == "thinking" ||
-				(event.Type == "tool_use" && event.Tool != nil && event.Tool.Name != "PermissionApproval") ||
-				(event.Type == "tool_result" && event.Tool != nil && event.Tool.Name != "PermissionApproval")) {
+			if (event.Type == "tool_use" || event.Type == "tool_result") &&
+				event.Tool != nil && event.Tool.ID == gateToolCallID {
+				continue
+			}
+			if event.Type == "content" || event.Type == "thinking" ||
+				(event.Type == "tool_use" && event.Tool != nil) ||
+				(event.Type == "tool_result" && event.Tool != nil) {
 				select {
 				case cancelSignal <- struct{}{}:
 				default:
 				}
 				return
+			}
+		case <-ticker.C:
+			cardID, optionID := approvePendingPermissionCard(t, sessionID)
+			if cardID == "" {
+				continue
+			}
+			// Events already sitting in the channel were produced BEFORE the
+			// answer reached the agent (the gate tool's own tool_use, trailing
+			// text chunks). Dropping them keeps cancelSignal meaning "output
+			// produced after the permission was granted".
+			if !drainEvents(ch) {
+				return
+			}
+			gateToolCallID = permissionCardToolCallID(cardID)
+			armed = true
+			t.Logf("approved permission card %s with option %q", cardID, optionID)
+			if !gateApproved {
+				gateApproved = true
+				select {
+				case approved <- struct{}{}:
+				default:
+				}
 			}
 		case <-timer.C:
 			return
@@ -228,34 +266,75 @@ func watchGateTurnA(t *testing.T, env *acpTestEnv, sessionID string, ch <-chan S
 	}
 }
 
-// approveCardIfPresent approves a PermissionApproval tool_use event if present.
-func approveCardIfPresent(t *testing.T, env *acpTestEnv, sessionID string, event StreamEvent) {
+// drainEvents discards whatever is buffered on ch right now. It reports false
+// when the channel is already closed.
+func drainEvents(ch <-chan StreamEvent) bool {
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return false
+			}
+		default:
+			return true
+		}
+	}
+}
+
+// approvePendingPermissionCard answers the oldest pending permission card of the
+// session with its allow_always option (falling back to allow_once) and returns
+// the answered card id plus the option it used. Empty card id means there was
+// nothing to answer.
+//
+// The card is a plain confirm card in cardreq — the same one the chat panel shows
+// and POST /api/cards/answer settles — with CardID "perm_<member hash>_<toolCallID>".
+func approvePendingPermissionCard(t *testing.T, sessionID string) (string, string) {
 	t.Helper()
-	if event.Type != "tool_use" || event.Tool == nil || event.Tool.Name != "PermissionApproval" {
-		return
+	for _, card := range cardreq.Default().PendingBySession(sessionID) {
+		if card.Tag != "confirm" || !strings.HasPrefix(card.CardID, "perm_") {
+			continue
+		}
+		optionID := allowOptionIDOf(card)
+		if optionID == "" {
+			t.Logf("permission card %s offers no allow option: %v", card.CardID, card.Data["options"])
+			continue
+		}
+		if err := cardreq.Default().Settle(sessionID, card.CardID, []model.CardAnswer{
+			{ID: "decision", Selected: []string{optionID}},
+		}); err != nil {
+			// Already settled / cancelled by someone else.
+			t.Logf("settle permission card %s: %v", card.CardID, err)
+			continue
+		}
+		return card.CardID, optionID
 	}
-	var input struct {
-		ToolCallID string `json:"toolCallId"`
+	return "", ""
+}
+
+// allowOptionIDOf picks the option id to answer a permission card with:
+// the agent's own allow_always option, else its allow_once one. The option ids
+// are the agent's opaque ACP OptionIds passed through to the card, and
+// RequestPermission only honours an id the agent offered.
+func allowOptionIDOf(card cardreq.PendingCard) string {
+	options, _ := card.Data["options"].([]any)
+	allowOnce := ""
+	for _, raw := range options {
+		opt, _ := raw.(map[string]any)
+		id, _ := opt["id"].(string)
+		kind, _ := opt["kind"].(string)
+		if id == "" {
+			continue
+		}
+		switch kind {
+		case "allow_always":
+			return id
+		case "allow_once":
+			if allowOnce == "" {
+				allowOnce = id
+			}
+		}
 	}
-	_ = json.Unmarshal([]byte(event.Tool.Input), &input)
-	toolCallID := strings.TrimPrefix(event.Tool.ID, "perm_")
-	if input.ToolCallID != "" {
-		toolCallID = input.ToolCallID
-	}
-	mgr := GetACPConnManager()
-	conn := mgr.GetConn(sessionID)
-	if conn == nil {
-		t.Logf("approve: no conn yet for session %s", sessionID)
-		return
-	}
-	client := conn.GetClient()
-	acpSID := conn.AcpSID()
-	if client == nil || acpSID == "" {
-		t.Logf("approve: no client/acpSID yet (sid=%q)", acpSID)
-		return
-	}
-	ok := client.RespondPermission(PermissionKey(acpSID, toolCallID), "allow_always", false)
-	t.Logf("approved gate tool=%s ok=%v", toolCallID, ok)
+	return allowOnce
 }
 
 // CancelSessionViaACP replicates service.CancelSession's ACP-side effect after
@@ -279,8 +358,8 @@ func CancelSessionViaACP(t *testing.T, sessionID string) {
 var activeTestCancels sync.Map
 
 // runGateTurnCollect drives a gate-triggering prompt and collects events,
-// auto-approving any PermissionApproval card with allow_always.
-func runGateTurnCollect(t *testing.T, backend *ACPBackend, env *acpTestEnv, sessionID, workDir, prompt string, timeout time.Duration) []StreamEvent {
+// answering any permission card the turn opens with its allow_always option.
+func runGateTurnCollect(t *testing.T, backend *ACPBackend, sessionID, workDir, prompt string, timeout time.Duration) []StreamEvent {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -293,6 +372,8 @@ func runGateTurnCollect(t *testing.T, backend *ACPBackend, env *acpTestEnv, sess
 	require.NoError(t, err)
 
 	var events []StreamEvent
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
@@ -302,8 +383,9 @@ func runGateTurnCollect(t *testing.T, backend *ACPBackend, env *acpTestEnv, sess
 				return events
 			}
 			events = append(events, event)
-			if event.Type == "tool_use" && event.Tool != nil && event.Tool.Name == "PermissionApproval" {
-				approveCardIfPresent(t, env, sessionID, event)
+		case <-ticker.C:
+			if cardID, optionID := approvePendingPermissionCard(t, sessionID); cardID != "" {
+				t.Logf("turn B: approved permission card %s with option %q", cardID, optionID)
 			}
 		case <-timer.C:
 			t.Log("runGateTurnCollect: timeout waiting for channel close")

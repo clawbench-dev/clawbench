@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 
@@ -18,11 +19,11 @@ import (
 func setupTakeoverDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db := setupDB(t)
-	_, err := db.Exec(service.AgentDDL)
+	_, err := db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO projects (id, path) VALUES (1, '/tmp/takeover')`)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO agents (id, name, backend) VALUES ('claude', 'Claude', 'claude')`)
+	_, err = db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('claude', 'Claude', 'claude')`)
 	require.NoError(t, err)
 	return db
 }
@@ -90,7 +91,7 @@ func TestDeleteAgentWithTakeover_RebindsSessionState(t *testing.T) {
 // member row alone would leave the group naming a deleted agent.
 func TestDeleteAgentWithTakeover_RecomputesGroupIdentity(t *testing.T) {
 	db := setupTakeoverDB(t)
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES ('other', 'Other', 'claude')`)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('other', 'Other', 'claude')`)
 	require.NoError(t, err)
 
 	// Host mode: g1's host is m1 (the deleted agent).
@@ -580,7 +581,7 @@ func TestDeleteAgentWithTakeover_ToleratesOrphanGroup(t *testing.T) {
 // actually write.
 func TestDeleteAgentWithTakeover_RecomputesGroupFromFirstMember(t *testing.T) {
 	db := setupTakeoverDB(t)
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES ('other', 'Other', 'claude')`)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('other', 'Other', 'claude')`)
 	require.NoError(t, err)
 
 	// Free mode (no host pointer). The group row mirrors "other", but the FIRST
@@ -726,7 +727,7 @@ func TestDeleteAgentWithTakeover_ClosedDatabaseIsAnError(t *testing.T) {
 // blanket UPDATE skips reaches the identity read.
 func TestDeleteAgentWithTakeover_GroupIdentityReadFailureIsWrapped(t *testing.T) {
 	db := setupTakeoverDB(t)
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES ('other', 'Other', 'claude')`)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('other', 'Other', 'claude')`)
 	require.NoError(t, err)
 
 	_, err = db.Exec(`
@@ -754,7 +755,7 @@ func TestDeleteAgentWithTakeover_GroupIdentityReadFailureIsWrapped(t *testing.T)
 // group pointing at an agent that no longer exists).
 func TestDeleteAgentWithTakeover_GroupIdentityWriteFailureIsWrapped(t *testing.T) {
 	db := setupTakeoverDB(t)
-	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES ('other', 'Other', 'claude')`)
+	_, err := db.Exec(`INSERT INTO agents (id, name, harness_id) VALUES ('other', 'Other', 'claude')`)
 	require.NoError(t, err)
 
 	// The group row names "other" while its first member is the deleted agent,

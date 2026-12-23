@@ -174,6 +174,7 @@ test.describe.serial('Move session to another project', () => {
     await page.goto('/')
     const chat = new ChatPage(page)
     await expect(chat.textarea).toBeVisible({ timeout: 20000 })
+    await chat.showSessionSidebar()
 
     // Scoped to `.session-row`: the moved conversation legitimately shows up
     // in the "other projects" cards afterwards, and that strip carries the same
@@ -229,6 +230,7 @@ test.describe.serial('Move session to another project', () => {
     await page.goto('/')
     const chat = new ChatPage(page)
     await expect(chat.textarea).toBeVisible({ timeout: 20000 })
+    await chat.showSessionSidebar()
 
     // The group row offers the move entry too (groups move as a whole; only
     // task executions are excluded).

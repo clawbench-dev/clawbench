@@ -25,8 +25,8 @@ import (
 	"time"
 
 	"clawbench/internal/httpx"
+	"clawbench/internal/livenotes"
 	"clawbench/internal/platform"
-	"clawbench/internal/service"
 	"clawbench/internal/sharecore"
 	"clawbench/internal/voiceprint"
 )
@@ -86,7 +86,7 @@ func ServeLiveNotesDiarize(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		enabled, err := service.MeetingDiarizeEnabled(token)
+		enabled, err := livenotes.MeetingDiarizeEnabled(token)
 		if err != nil {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
@@ -94,7 +94,7 @@ func ServeLiveNotesDiarize(w http.ResponseWriter, r *http.Request) {
 		// The labels from before any split, so the reader can put the transcript
 		// back the way it was. Keyed by channel because that is what the cue id
 		// carries (a display name can be renamed; the channel cannot).
-		channels, err := service.LiveNoteChannelLabels(token)
+		channels, err := livenotes.LiveNoteChannelLabels(token)
 		if err != nil {
 			slog.Warn("live notes: channel labels failed", "err", err)
 			channels = map[string]string{}
@@ -107,7 +107,7 @@ func ServeLiveNotesDiarize(w http.ResponseWriter, r *http.Request) {
 			// Whether a split actually landed. `enabled` cannot answer that: it
 			// is the "run this after the meeting ends" switch, which is read once
 			// when the recording is merged and means nothing afterwards.
-			"split": service.HasLiveNoteDiarization(token),
+			"split": livenotes.HasLiveNoteDiarization(token),
 		})
 	case http.MethodPatch:
 		var body struct {
@@ -120,8 +120,8 @@ func ServeLiveNotesDiarize(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusServiceUnavailable, "VoiceprintModelMissing")
 			return
 		}
-		if err := service.SetMeetingDiarizeEnabled(projectID, token, body.Enabled); err != nil {
-			if errors.Is(err, service.ErrMeetingNotFound) {
+		if err := livenotes.SetMeetingDiarizeEnabled(projectID, token, body.Enabled); err != nil {
+			if errors.Is(err, livenotes.ErrMeetingNotFound) {
 				http.NotFound(w, r)
 				return
 			}
@@ -167,7 +167,7 @@ var diarizeAfterEndDelay = 20 * time.Second
 
 // maybeDiarizeAfterEnd starts the job when the meeting asked for it.
 func maybeDiarizeAfterEnd(token string) {
-	enabled, err := service.MeetingDiarizeEnabled(token)
+	enabled, err := livenotes.MeetingDiarizeEnabled(token)
 	if err != nil || !enabled {
 		return
 	}
@@ -216,14 +216,14 @@ func startDiarize(token string) {
 }
 
 func runDiarize(token string) error {
-	_, dirPath, ok, err := service.MeetingDiarizeTarget(token)
+	_, dirPath, ok, err := livenotes.MeetingDiarizeTarget(token)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return errors.New("meeting has no folder")
 	}
-	channels, err := service.LiveNoteAudioFiles(token, dirPath)
+	channels, err := livenotes.LiveNoteAudioFiles(token, dirPath)
 	if err != nil {
 		return err
 	}
@@ -282,13 +282,13 @@ type diarizeOutcome struct {
 }
 
 // diarizeChannel splits one channel and rewrites its lines.
-func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) (diarizeOutcome, error) {
+func diarizeChannel(token, dirPath string, ch livenotes.LiveNoteChannelFile) (diarizeOutcome, error) {
 	// The merged file starts at the channel's first segment, not at the meeting
 	// start; spans are only comparable to transcript lines once that is known.
 	// The file list already resolved it from the merge's own origin, which is
 	// more exact than the first transcript row.
 	if ch.BaseAt <= 0 {
-		ch.BaseAt = service.LiveNoteChannelBaseAt(token, ch.Channel)
+		ch.BaseAt = livenotes.LiveNoteChannelBaseAt(token, ch.Channel)
 	}
 	src := filepath.Join(dirPath, "audio", ch.File)
 	if _, err := os.Stat(src); err != nil {
@@ -331,13 +331,13 @@ func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) (diar
 	// Re-runs derive names from the pre-split label, never from the previous
 	// run's output: otherwise "张三 2" becomes "张三 2 2".
 	base := ""
-	if _, oldBase, ok, loadErr := service.LoadLiveNoteDiarization(token, ch.Channel); loadErr == nil && ok {
+	if _, oldBase, ok, loadErr := livenotes.LoadLiveNoteDiarization(token, ch.Channel); loadErr == nil && ok {
 		base = oldBase
 	}
 	if base == "" {
-		base, _ = service.LiveNoteChannelSpeaker(token, ch.Channel)
+		base, _ = livenotes.LiveNoteChannelSpeaker(token, ch.Channel)
 	}
-	if saveErr := service.SaveLiveNoteDiarization(token, ch.Channel, base, res); saveErr != nil {
+	if saveErr := livenotes.SaveLiveNoteDiarization(token, ch.Channel, base, res); saveErr != nil {
 		return diarizeOutcome{}, saveErr
 	}
 	// Same PCM the precheck used: reading the file again can only disagree
@@ -345,7 +345,7 @@ func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) (diar
 	// both decisions: who is the user, and which clusters are the same person
 	// split apart. Neither changes the stored diarization result.
 	names, groups := analyzeClusters(pcm, diarizeSampleRate, res)
-	changed, speakers, relabelErr := service.RelabelLiveNoteChannel(
+	changed, speakers, relabelErr := livenotes.RelabelLiveNoteChannel(
 		token, ch.Channel, base, ch.BaseAt, res, names, groups)
 	if relabelErr != nil {
 		return diarizeOutcome{}, relabelErr
@@ -367,34 +367,34 @@ func rerenderTranscriptAfterSplit(token, dirPath string) error {
 	if !waitForNoArtifactJob(token, 30*time.Minute) {
 		return errors.New("another generation is still running; run the split again when it finishes")
 	}
-	segments, err := service.ListLiveNoteSegments(token, 0)
+	segments, err := livenotes.ListLiveNoteSegments(token, 0)
 	if err != nil {
 		return err
 	}
-	files, filesErr := service.ListLiveNoteFiles(token, 0)
+	files, filesErr := livenotes.ListLiveNoteFiles(token, 0)
 	if filesErr != nil {
 		slog.Warn("live notes: list files failed after split", "err", filesErr)
 	}
-	screens, screenErr := service.ListLiveNoteScreenShares(token)
+	screens, screenErr := livenotes.ListLiveNoteScreenShares(token)
 	if screenErr != nil {
 		slog.Warn("live notes: list screen shares failed after split", "err", screenErr)
 	}
-	body := service.BuildLiveNotesVTT(segments, files, screens)
+	body := livenotes.BuildLiveNotesVTT(segments, files, screens)
 	if strings.TrimSpace(body) == "" {
-		return service.ErrLiveNotesEmpty
+		return livenotes.ErrLiveNotesEmpty
 	}
-	paths := service.LiveNotesPathsIn(dirPath)
+	paths := livenotes.LiveNotesPathsIn(dirPath)
 	if old, readErr := os.ReadFile(paths.Transcript); readErr == nil && string(old) == body {
 		return nil
 	}
-	if _, err := service.WriteLiveNotesRawTranscript(paths, segments, files, screens); err != nil {
+	if _, err := livenotes.WriteLiveNotesRawTranscript(paths, segments, files, screens); err != nil {
 		return err
 	}
 	// content_at is what tells an open 转写 tab that the file moved: without the
 	// bump it keeps the copy it already read. Bumping it also marks the proofread
 	// transcript and the minutes stale, which is exactly right — they were
 	// generated from the old names.
-	return service.SetArtifactSucceeded(token, service.ArtifactTranscript, time.Now().UnixMilli(), 0)
+	return livenotes.SetArtifactSucceeded(token, livenotes.ArtifactTranscript, time.Now().UnixMilli(), 0)
 }
 
 // waitForNoArtifactJob blocks until no artifact job holds the meeting. A false
@@ -403,7 +403,7 @@ func rerenderTranscriptAfterSplit(token, dirPath string) error {
 func waitForNoArtifactJob(token string, limit time.Duration) bool {
 	deadline := time.Now().Add(limit)
 	for {
-		running, err := service.MeetingArtifactJobRunning(token)
+		running, err := livenotes.MeetingArtifactJobRunning(token)
 		if err != nil {
 			slog.Warn("live notes: artifact job state lookup failed", "err", err)
 			return false
@@ -497,7 +497,7 @@ func analyzeClusters(pcm []byte, rate int, res voiceprint.DiarizeResult) (map[in
 			}
 		}
 		if best >= 0 && bestScore >= voiceprint.Threshold(voiceprint.Sensitivity()) {
-			names[best] = service.LiveNotesSelfSpeaker()
+			names[best] = livenotes.LiveNotesSelfSpeaker()
 			protected = best
 		}
 	}

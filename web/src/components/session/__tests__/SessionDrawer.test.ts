@@ -50,9 +50,9 @@ const {
   },
   AgentSelectorDrawerStub: {
     name: 'AgentSelectorDrawer',
-    props: ['title', 'multiple', 'groupMode', 'hostId', 'confirmLabel', 'showModeSwitch'],
-    emits: ['switch-mode', 'select', 'update:hostId', 'update:open'],
-    template: '<div class="agent-selector-drawer-stub" :data-title="title" :data-multiple="String(multiple)" :data-group-mode="String(groupMode)" :data-host-id="hostId" :data-show-mode-switch="String(showModeSwitch)" />',
+    props: ['title', 'multiple', 'groupMode', 'workflowMode', 'hostId', 'confirmLabel', 'showModeSwitch'],
+    emits: ['switch-mode', 'select', 'update:hostId', 'update:open', 'pick-workflow', 'create-workflow'],
+    template: '<div class="agent-selector-drawer-stub" :data-title="title" :data-multiple="String(multiple)" :data-group-mode="String(groupMode)" :data-workflow-mode="String(workflowMode)" :data-host-id="hostId" :data-show-mode-switch="String(showModeSwitch)" />',
     methods: { preload: vi.fn(), open: vi.fn(), close: vi.fn() },
   },
   SessionListStub: {
@@ -86,6 +86,19 @@ vi.mock('@/composables/useWideScreenLayout', async () => {
 vi.mock('@/utils/format', () => ({
   formatRelativeTime: (d: string) => d || 'now',
 }))
+
+// 工作流模式在抽屉里直接起运行并切会话，这两个依赖都换成桩，避免测试真发请求。
+const { mockStartWorkflowRun, mockSwitchSession, mockOpenChatPanel, mockToastShow } = vi.hoisted(() => ({
+  mockStartWorkflowRun: vi.fn(),
+  mockSwitchSession: vi.fn(),
+  mockOpenChatPanel: vi.fn(),
+  mockToastShow: vi.fn(),
+}))
+vi.mock('@/components/workflow/api', () => ({ startRun: mockStartWorkflowRun }))
+vi.mock('@/composables/useSessionIdentity', () => ({
+  useSessionIdentity: () => ({ switchSession: mockSwitchSession, openChatPanel: mockOpenChatPanel }),
+}))
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: mockToastShow }) }))
 
 // Stub child components
 vi.mock('@/components/common/BottomSheet.vue', () => ({ default: BottomSheetStub }))
@@ -189,7 +202,7 @@ describe('SessionDrawer', () => {
       wrapper.findComponent(SessionListHeaderStub).vm.$emit('create')
       await nextTick()
       // Direct create would be a one-tap mis-tap risk on mobile; the selector
-      // must open even with one agent. 即使只有一个智能体也必须弹选择器，
+      // must open even with one agent. 即使只有一个专家也必须弹选择器，
       // 避免一键误触直接建空会话。
       expect(wrapper.emitted('create')).toBeUndefined()
       expect(wrapper.vm.agentSelectorDrawer.isOpen.value).toBe(true)
@@ -213,6 +226,62 @@ describe('SessionDrawer', () => {
       expect(selector.attributes('data-title')).toBe('group.selectMembers')
       expect(selector.attributes('data-multiple')).toBe('true')
       expect(selector.attributes('data-group-mode')).toBe('true')
+    })
+
+    it('switches to workflow mode and starts a run for a picked flow', async () => {
+      mockStartWorkflowRun.mockResolvedValue({ runId: 'run_1', sessionId: 's_run' })
+      const wrapper = mountDrawer()
+      await nextTick()
+      const selector = wrapper.findComponent(AgentSelectorDrawerStub)
+
+      selector.vm.$emit('switch-mode', 'workflow')
+      await nextTick()
+      const el = wrapper.find('.agent-selector-drawer-stub')
+      expect(el.attributes('data-title')).toBe('workflow.list.pickTitle')
+      expect(el.attributes('data-workflow-mode')).toBe('true')
+      // 工作流模式不是多选：没有成员缓冲，也没有 host。
+      expect(el.attributes('data-multiple')).toBe('false')
+      expect(el.attributes('data-host-id')).toBe('')
+
+      selector.vm.$emit('pick-workflow', 'wf_1')
+      await flushPromises()
+      expect(mockStartWorkflowRun).toHaveBeenCalledWith('wf_1', '')
+      expect(mockSwitchSession).toHaveBeenCalledWith('s_run')
+      expect(mockOpenChatPanel).toHaveBeenCalled()
+      // 选完要回到单聊，否则下次打开又被当成工作流模式。
+      expect(wrapper.find('.agent-selector-drawer-stub').attributes('data-workflow-mode')).toBe('false')
+    })
+
+    it('keeps the picker open and reports why when the run cannot start', async () => {
+      mockStartWorkflowRun.mockRejectedValue(new Error('节点「执行」还没有选择智能体'))
+      const wrapper = mountDrawer()
+      await nextTick()
+      const selector = wrapper.findComponent(AgentSelectorDrawerStub)
+      selector.vm.$emit('switch-mode', 'workflow')
+      await nextTick()
+
+      selector.vm.$emit('pick-workflow', 'wf_1')
+      await flushPromises()
+      expect(mockToastShow).toHaveBeenCalledWith(
+        '节点「执行」还没有选择智能体',
+        expect.objectContaining({ type: 'error' }),
+      )
+      expect(mockSwitchSession).not.toHaveBeenCalled()
+      // 抽屉留在原地，用户能换一条流程。
+      expect(wrapper.find('.agent-selector-drawer-stub').attributes('data-workflow-mode')).toBe('true')
+    })
+
+    it('forwards "new flow" to the host and leaves workflow mode', async () => {
+      const wrapper = mountDrawer()
+      await nextTick()
+      const selector = wrapper.findComponent(AgentSelectorDrawerStub)
+      selector.vm.$emit('switch-mode', 'workflow')
+      await nextTick()
+
+      selector.vm.$emit('create-workflow')
+      await nextTick()
+      expect(wrapper.emitted('create-workflow')).toHaveLength(1)
+      expect(wrapper.find('.agent-selector-drawer-stub').attributes('data-workflow-mode')).toBe('false')
     })
 
     it('clears the host when the switch flips back to single', async () => {
@@ -340,7 +409,7 @@ describe('SessionDrawer', () => {
       await wrapper.vm.openAgentSelector()
       await nextTick()
       // Direct create would be a one-tap mis-tap risk on mobile; the selector
-      // must open even with one agent. 即使只有一个智能体也必须弹选择器。
+      // must open even with one agent. 即使只有一个专家也必须弹选择器。
       expect(wrapper.emitted('create')).toBeUndefined()
       expect(wrapper.vm.agentSelectorDrawer.isOpen.value).toBe(true)
     })

@@ -50,6 +50,8 @@ func visionAgent(t *testing.T, baseURL string, canRead bool) string {
 	prev := model.GetProvider(72)
 	model.ReplaceProviders([]*model.Provider{{
 		ID: 72, Name: "vision-test", Protocol: model.ProviderProtocolOpenAI,
+		// The fake endpoint speaks chat completions (see withProvider).
+		WireAPI: model.ProviderWireChat,
 		BaseURL: baseURL, APIKey: "k",
 		Models: []string{"vision-model"}, DefaultModel: "vision-model",
 	}})

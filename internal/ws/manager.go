@@ -17,18 +17,11 @@ import (
 
 // ClientSubscription tracks a single client's WS connection state.
 type ClientSubscription struct {
-	mu       sync.Mutex
-	conn     *websocket.Conn
-	writeMu  *sync.Mutex // shared with EventsHandler for serialized writes
-	clientID string      // identifies the client device (for logging)
-	locale   string      // user's preferred locale (for i18n)
-	// remoteAddr is where this subscription's WebSocket connected from
-	// ("127.0.0.1:53702"), recorded once by SetClientRemoteAddr right after
-	// Subscribe. It is the ONLY way to tell whether the browser tab is running
-	// on the same machine as the server — `browser_navigate` needs that to know
-	// whether a 127.0.0.1 URL has to be port-forwarded first. Empty when the
-	// handler never recorded it (tests, or a subscription made directly).
-	remoteAddr  string
+	mu          sync.Mutex
+	conn        *websocket.Conn
+	writeMu     *sync.Mutex // shared with EventsHandler for serialized writes
+	clientID    string      // identifies the client device (for logging)
+	locale      string      // user's preferred locale (for i18n)
 	lastActive  time.Time
 	eventBuffer []ServerMessage
 	bufferStart time.Time
@@ -125,26 +118,6 @@ func NewManagerForTest() *Manager {
 	}
 	mgr.hub = NewStreamHub(mgr)
 	return mgr
-}
-
-// SeedSubscriptionForTest registers a bare subscription (no socket) for
-// clientID so tests can exercise the bookkeeping around it — most of all the
-// remote address that `browser_navigate` reads to tell a same-machine client
-// from one on another computer. Do not use in production.
-func SeedSubscriptionForTest(m *Manager, clientID, remoteAddr string) {
-	if m == nil || clientID == "" {
-		return
-	}
-	m.mu.Lock()
-	sub, ok := m.subscriptions[clientID]
-	if !ok {
-		sub = &ClientSubscription{clientID: clientID}
-		m.subscriptions[clientID] = sub
-	}
-	m.mu.Unlock()
-	sub.mu.Lock()
-	sub.remoteAddr = remoteAddr
-	sub.mu.Unlock()
 }
 
 func InitManager() {
@@ -393,44 +366,6 @@ func (m *Manager) ConnectedClientIDs() []string {
 	}
 	m.mu.Unlock()
 	return ids
-}
-
-// SetClientRemoteAddr records where this client's WebSocket connected from.
-//
-// Called once by EventsHandler right after Subscribe. Kept off the Subscribe
-// signature so the twenty-odd test call sites do not have to change; a client
-// whose handler never called this simply reads back "" (see
-// ClientRemoteAddr), which callers must treat as "unknown", not "same machine".
-func (m *Manager) SetClientRemoteAddr(clientID, addr string) {
-	m.mu.Lock()
-	sub, ok := m.subscriptions[clientID]
-	m.mu.Unlock()
-	if !ok {
-		return
-	}
-	sub.mu.Lock()
-	sub.remoteAddr = addr
-	sub.mu.Unlock()
-}
-
-// ClientRemoteAddr reports the remote address this client's WebSocket
-// connected from ("127.0.0.1:53702"), or "" when it is not known.
-//
-// Used by `browser_navigate` to decide whether a 127.0.0.1 URL needs a port
-// forward at all: when the browser runs on the server's own machine the
-// address already means the right thing. A disconnected subscription keeps the
-// address it last connected from — the broker rejects offline owners before
-// ever asking.
-func (m *Manager) ClientRemoteAddr(clientID string) string {
-	m.mu.Lock()
-	sub, ok := m.subscriptions[clientID]
-	m.mu.Unlock()
-	if !ok {
-		return ""
-	}
-	sub.mu.Lock()
-	defer sub.mu.Unlock()
-	return sub.remoteAddr
 }
 
 // BroadcastEvent sends an event to all connected clients, or buffers for replay.

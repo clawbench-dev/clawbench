@@ -46,7 +46,7 @@ export function useTableRowExpand() {
     // figure header view button, so the Lightbox handler opens it), or a
     // path/commit/worktree annotation (so touch taps on those reach the
     // preview / commit / worktree handlers instead of opening the row modal).
-    if (target.closest('a, button, [contenteditable], input, select, textarea, .image-block-view-btn, .chat-file-path, .chat-file-open-btn, .chat-commit-hash, .chat-commit-open-btn, .chat-worktree-btn')) return false
+    if (target.closest('a, button, [contenteditable], input, select, textarea, .image-block-view-btn, .chat-file-path, .chat-file-open-btn, .chat-commit-hash, .chat-commit-open-btn, .chat-worktree-btn, .chat-branch-name, .chat-branch-open-btn')) return false
     const tr = target.closest('tbody tr[data-row-idx]')
     if (!tr || isTableDragClick(event)) return false
     event.preventDefault()

@@ -24,7 +24,14 @@ import (
 // skills/tts/session/webdav/push/port_forward/forge/summarize）。
 // 版本 2：删除早已不在 Config 里的整段（proxy/ssh/frp/notification/log_dir）、
 // summarize 的旧端点键、skills.enabled、appearance 的旧壁纸键、rag.enabled。
-const ConfigVersion = 2
+// 版本 3：删除 kb 的自动注入键（auto_inject / inject_top_n / inject_max_chars /
+// inject_min_similarity）——知识库改由专家经 MCP 自行检索，框架不再注入。
+// 版本 4：给「配了 webdav.root 却没写过 enabled」的老配置补写 enabled: false。
+// 那次升级把 webdav 的默认开关改成了开，若不在清洗时钉住，升级会把一个本来
+// 没开的共享悄悄打开。
+// 版本 5：删除 self_improve.memory_inject_limit——记忆注入不再有字数上限，
+// 所有生效记忆都进提示词（面板里另显示注入后的占用大小）。
+const ConfigVersion = 5
 
 // ConfigVersionKey 是 config.yaml 顶层的版本键。
 const ConfigVersionKey = "config_version"
@@ -61,6 +68,8 @@ var cleaners = []func(map[string]any) bool{
 	cleanAppearance,
 	cleanDeadSections,
 	cleanRAGEnabled,
+	cleanKBInjectKeys,
+	cleanSelfImproveMemoryInjectLimit,
 }
 
 // Clean 把 raw（整份 config.yaml 解析出来的 map）清洗成当前写法，返回是否
@@ -454,17 +463,29 @@ func cleanTTS(raw map[string]any) bool {
 	return changed
 }
 
-// cleanWebDAV 删掉固定用户名（现在由常量提供）。
+// cleanWebDAV 删掉固定用户名（现在由常量提供），并给「配过目录却没写 enabled」
+// 的老配置补一条 enabled: false。
+//
+// 后一条是升级兼容：webdav 的默认开关是开，而老版本里只写 root 意味着没开共享。
+// 不在清洗时钉住，升级就会把一个本来没开的共享悄悄打开（等于把目录暴露到网络上），
+// 而读配置的代码只认一种写法——一条显式的 enabled: false 之后无需任何分支。
 func cleanWebDAV(raw map[string]any) bool {
 	dav := section(raw, "webdav")
 	if dav == nil {
 		return false
 	}
+	changed := false
 	if _, ok := dav["username"]; ok {
 		delete(dav, "username")
-		return true
+		changed = true
 	}
-	return false
+	// root 非空就算「配过目录」——与默认值函数历史上的判据一致（它比的就是
+	// 未裁剪的 Root == ""），不要在这里 TrimSpace：纯空白的 root 以前也算配过。
+	if _, hasEnabled := dav["enabled"]; !hasEnabled && toString(dav["root"]) != "" {
+		dav["enabled"] = false
+		changed = true
+	}
+	return changed
 }
 
 // cleanPush: dingtalk.enabled / feishu.enabled 推导进 push_mode，然后删掉。
@@ -653,13 +674,48 @@ func cleanRAGEnabled(raw map[string]any) bool {
 	return false
 }
 
+// cleanKBInjectKeys 删掉 kb 段的四个自动注入键。
+//
+// 自动注入整套已移除：知识库检索改由专家自己调 MCP 工具完成，框架不再把
+// 片段拼进 prompt，这四个键没有任何代码读取。
+func cleanKBInjectKeys(raw map[string]any) bool {
+	kb := section(raw, "kb")
+	if kb == nil {
+		return false
+	}
+	changed := false
+	for _, key := range []string{"auto_inject", "inject_top_n", "inject_max_chars", "inject_min_similarity"} {
+		if _, ok := kb[key]; ok {
+			delete(kb, key)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// cleanSelfImproveMemoryInjectLimit 删掉已退休的 memory_inject_limit 键。
+//
+// 记忆注入不再有字数上限：所有生效中的记忆都进提示词，条数上限由
+// memory_max_entries 在写入时把关。
+func cleanSelfImproveMemoryInjectLimit(raw map[string]any) bool {
+	si := section(raw, "self_improve")
+	if si == nil {
+		return false
+	}
+	if _, ok := si["memory_inject_limit"]; ok {
+		delete(si, "memory_inject_limit")
+		return true
+	}
+	return false
+}
+
 // deadSections 是早已从 Config 里删除、但老 config.yaml 里还留着的整段。
 //
 // 它们没有任何代码读取，解析时被静默忽略——留着只会让人以为还能配。
 var deadSections = []string{"proxy", "ssh", "frp", "notification", "log_dir"}
 
 // cleanDeadSections 删掉上面那些废弃的整段，以及 skills.enabled（自动注入
-// 已改为每个智能体的白名单，没有全局开关）。
+// 已改为每个专家的白名单，没有全局开关）。
 func cleanDeadSections(raw map[string]any) bool {
 	changed := false
 	for _, key := range deadSections {

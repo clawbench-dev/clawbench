@@ -29,9 +29,9 @@ func newTestStore(t *testing.T) *Store {
 func TestCollectionScoping(t *testing.T) {
 	st := newTestStore(t)
 
-	globalID, err := st.CreateCollection(Collection{Name: "全局库", Scope: ScopeGlobal, AutoInject: true})
+	globalID, err := st.CreateCollection(Collection{Name: "全局库", Scope: ScopeGlobal})
 	require.NoError(t, err)
-	projectID, err := st.CreateCollection(Collection{Name: "项目库", Scope: ScopeProject, ProjectID: 7, AutoInject: true})
+	projectID, err := st.CreateCollection(Collection{Name: "项目库", Scope: ScopeProject, ProjectID: 7})
 	require.NoError(t, err)
 
 	// No project: only global collections.
@@ -65,7 +65,7 @@ func TestCollectionScoping(t *testing.T) {
 
 func TestDocumentLifecycleAndFTS(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal})
 	require.NoError(t, err)
 
 	docID, err := st.AddDocument(Document{
@@ -151,7 +151,7 @@ func TestDocumentLifecycleAndFTS(t *testing.T) {
 
 func TestDeleteCollectionCascades(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "临时", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "临时", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID,
@@ -181,7 +181,7 @@ func TestDeleteCollectionCascades(t *testing.T) {
 
 func TestResetDocumentForReindex(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady})
 	require.NoError(t, err)
@@ -208,7 +208,7 @@ func TestResetDocumentForReindex(t *testing.T) {
 
 func TestStats(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusReady, SizeBytes: 2048,
@@ -238,7 +238,7 @@ func TestStatsForProject(t *testing.T) {
 	// One global collection, one owned by project 7, one by project 8. Each
 	// holds a single ready document with one chunk.
 	add := func(name string, scope string, projectID int64, hash string) {
-		colID, err := st.CreateCollection(Collection{Name: name, Scope: scope, ProjectID: projectID, AutoInject: true})
+		colID, err := st.CreateCollection(Collection{Name: name, Scope: scope, ProjectID: projectID})
 		require.NoError(t, err)
 		docID, err := st.AddDocument(Document{
 			CollectionID: colID, Title: name + ".txt", ContentHash: hash, Status: StatusReady, SizeBytes: 100,
@@ -288,7 +288,7 @@ func TestStatsForProject(t *testing.T) {
 
 func TestResetStuckDocuments(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusExtracting})
 	require.NoError(t, err)
@@ -301,25 +301,23 @@ func TestResetStuckDocuments(t *testing.T) {
 
 func TestUpdateCollection(t *testing.T) {
 	st := newTestStore(t)
-	id, err := st.CreateCollection(Collection{Name: "旧名", Scope: ScopeGlobal, AutoInject: true})
+	id, err := st.CreateCollection(Collection{Name: "旧名", Scope: ScopeGlobal})
 	require.NoError(t, err)
 
 	name := "新名"
 	desc := "说明"
-	auto := false
-	require.NoError(t, st.UpdateCollection(id, &name, &desc, &auto))
+	require.NoError(t, st.UpdateCollection(id, &name, &desc))
 	col, err := st.GetCollection(id)
 	require.NoError(t, err)
 	require.Equal(t, "新名", col.Name)
 	require.Equal(t, "说明", col.Description)
-	require.False(t, col.AutoInject)
 
-	require.NoError(t, st.UpdateCollection(id, nil, nil, nil))
+	require.NoError(t, st.UpdateCollection(id, nil, nil))
 }
 
 func TestDocumentTimestampsAdvance(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{CollectionID: colID, Title: "a.txt", ContentHash: "h", Status: StatusPending})
 	require.NoError(t, err)
@@ -336,9 +334,9 @@ func TestDocumentTimestampsAdvance(t *testing.T) {
 
 func TestDeleteProjectData(t *testing.T) {
 	st := newTestStore(t)
-	projectCol, err := st.CreateCollection(Collection{Name: "项目库", Scope: ScopeProject, ProjectID: 7, AutoInject: true})
+	projectCol, err := st.CreateCollection(Collection{Name: "项目库", Scope: ScopeProject, ProjectID: 7})
 	require.NoError(t, err)
-	globalCol, err := st.CreateCollection(Collection{Name: "全局库", Scope: ScopeGlobal, AutoInject: true})
+	globalCol, err := st.CreateCollection(Collection{Name: "全局库", Scope: ScopeGlobal})
 	require.NoError(t, err)
 
 	ids, err := st.DeleteProjectData(7)
@@ -373,7 +371,7 @@ func TestLoadEmbeddingDimOnReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kb.db")
 	st, err := NewStoreForTest(path)
 	require.NoError(t, err)
-	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "c", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{CollectionID: colID, Title: "a", ContentHash: "h", Status: StatusReady})
 	require.NoError(t, err)
@@ -414,8 +412,6 @@ func TestClosedStoreErrors(t *testing.T) {
 	require.Error(t, err)
 	_, err = st.ListDocuments(1)
 	require.Error(t, err)
-	_, err = st.ListInjectCollectionIDs(0)
-	require.Error(t, err)
 	_, err = st.DeleteDocument(1)
 	require.Error(t, err)
 	require.Error(t, st.DeleteCollection(1))
@@ -430,7 +426,7 @@ func TestClosedStoreErrors(t *testing.T) {
 
 func TestCollectionHealthCounts(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal})
 	require.NoError(t, err)
 
 	add := func(hash string) int64 {
@@ -469,7 +465,7 @@ func TestCollectionHealthCounts(t *testing.T) {
 
 func TestChunkWindow(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID,
@@ -518,7 +514,7 @@ func TestChunkWindow(t *testing.T) {
 
 func TestDocumentProgress(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID,
@@ -540,7 +536,7 @@ func TestDocumentProgress(t *testing.T) {
 	require.Zero(t, progress[0].ChunkCount)
 
 	// An unrelated collection's documents do not leak in.
-	other, err := st.CreateCollection(Collection{Name: "别的", Scope: ScopeGlobal, AutoInject: true})
+	other, err := st.CreateCollection(Collection{Name: "别的", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	progress, err = st.DocumentProgress(other)
 	require.NoError(t, err)
@@ -618,7 +614,7 @@ func TestMoveDocument(t *testing.T) {
 
 func TestDocumentTags(t *testing.T) {
 	st := newTestStore(t)
-	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal, AutoInject: true})
+	colID, err := st.CreateCollection(Collection{Name: "手册", Scope: ScopeGlobal})
 	require.NoError(t, err)
 	docID, err := st.AddDocument(Document{
 		CollectionID: colID, Title: "a.md", Ext: ".md", ContentHash: "h", Status: StatusPending,
@@ -649,16 +645,15 @@ func TestDocumentUsage(t *testing.T) {
 	doc, err := AddDocumentFromPath(col.ID, file)
 	require.NoError(t, err)
 
-	// One row per turn, deduped within the turn.
-	RecordDocumentUsage([]Ref{{DocumentID: doc.ID}, {DocumentID: doc.ID}}, "s1")
-	RecordDocumentUsage([]Ref{{DocumentID: doc.ID}}, "s2")
-	// No session id → ignored.
-	RecordDocumentUsage([]Ref{{DocumentID: doc.ID}}, "")
+	// One row per search, deduped within it. A panel search has no session.
+	RecordDocumentUsage([]int64{doc.ID, doc.ID}, "s1")
+	RecordDocumentUsage([]int64{doc.ID}, "s2")
+	RecordDocumentUsage([]int64{doc.ID}, "")
 
 	usage, err := ListDocumentUsage(col.ID)
 	require.NoError(t, err)
 	require.Len(t, usage, 1)
 	require.Equal(t, doc.ID, usage[0].DocumentID)
-	require.Equal(t, 2, usage[0].Count)
+	require.Equal(t, 3, usage[0].Count)
 	require.False(t, usage[0].LastUsed.IsZero())
 }

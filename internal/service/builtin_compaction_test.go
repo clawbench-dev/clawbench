@@ -14,7 +14,9 @@ import (
 	"testing"
 
 	"clawbench/internal/ai"
+	"clawbench/internal/builtintask"
 	"clawbench/internal/model"
+	"clawbench/internal/testfixtures"
 )
 
 // TestBuiltinSummaryFromCompaction_RecordsTheFoldedTurnOnly pins the boundary a
@@ -146,11 +148,11 @@ func TestBuiltinTurn_RecordsCumulativeUsage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	withBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
+	testfixtures.WithBuiltinAgent(t, srv.URL, model.ToolPolicy{Allow: []string{model.CapFSRead}})
 
 	backend := newBuiltinBackendForTest()
 	ch, err := backend.ExecuteStream(context.Background(), ai.ChatRequest{
-		AgentID: BuiltinAgentID,
+		AgentID: builtintask.BuiltinAgentID,
 		Prompt:  "read a.txt",
 		WorkDir: root,
 	})

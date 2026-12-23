@@ -150,8 +150,13 @@ describe('chat pane collapse affordance', () => {
     expect(controls).toContain("t('nav.restorePanel')")
 
     const app = readWebFile(APP)
-    expect(app).toMatch(/<div v-if="isWideScreen" class="panel-head">/)
-    expect(app).toContain('<PanelWindowControls />')
+    // It is the panel's own title bar — a row of its own above the panel
+    // (`PanelTitleBar`), not an overlay on the panel's header — and the bar is
+    // what hosts the controls.
+    expect(app).toContain('<PanelTitleBar')
+    const titleBar = readWebFile('src/components/common/PanelTitleBar.vue')
+    expect(titleBar).toContain('v-if="isWideScreen"')
+    expect(titleBar).toContain('<PanelWindowControls />')
 
     // No panel header owns a copy any more.
     const header = readWebFile('src/components/file/FileHeader.vue')

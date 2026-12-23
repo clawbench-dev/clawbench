@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,60 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 技能的手工编辑 / 删除 —— 记忆那侧对应的测试在 memory_test.go 里。
-
-func TestEditManagedSkill_DescriptionOnly(t *testing.T) {
-	useTempDataDir(t)
-	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "旧简介", "# 开发约定\n\n## 测试\n\n- 跑测试前先评估成本\n")
-	require.NoError(t, err)
-	_, before, err := ReadManagedSkill(ScopeProject, 4, "dev")
-	require.NoError(t, err)
-
-	got, err := EditManagedSkill(ScopeProject, 4, "dev", "", "新简介：这个项目的开发约定")
-	require.NoError(t, err)
-	assert.Equal(t, "新简介：这个项目的开发约定", got.Description)
-
-	_, after, err := ReadManagedSkill(ScopeProject, 4, "dev")
-	require.NoError(t, err)
-	assert.Contains(t, after, "description: 新简介：这个项目的开发约定")
-	// The body is byte-identical: only the description line changed.
-	assert.Contains(t, after, "## 测试\n\n- 跑测试前先评估成本")
-	assert.NotEqual(t, before, after)
-}
-
-func TestEditManagedSkill_RenameMovesSkill(t *testing.T) {
-	useTempDataDir(t)
-	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n\n## 测试\n")
-	require.NoError(t, err)
-
-	got, err := EditManagedSkill(ScopeProject, 4, "dev", "dev-rules", "")
-	require.NoError(t, err)
-	assert.Equal(t, "dev-rules", got.Name)
-
-	// Old name is gone, new name exists …
-	_, _, err = ReadManagedSkill(ScopeProject, 4, "dev")
-	assert.Error(t, err)
-	_, content, err := ReadManagedSkill(ScopeProject, 4, "dev-rules")
-	require.NoError(t, err)
-	assert.Contains(t, content, "## 测试")
-
-	// A rename must not land on top of an existing skill.
-	_, err = CreateManagedSkill(ScopeProject, 4, "other", "别的", "# 别的\n")
-	require.NoError(t, err)
-	_, err = EditManagedSkill(ScopeProject, 4, "dev-rules", "other", "")
-	assert.ErrorIs(t, err, ErrSkillNameTaken)
-}
-
-func TestEditManagedSkill_RejectsBadName(t *testing.T) {
-	useTempDataDir(t)
-	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
-	require.NoError(t, err)
-
-	_, err = EditManagedSkill(ScopeProject, 4, "dev", "../escape", "")
-	assert.Error(t, err)
-	_, err = EditManagedSkill(ScopeProject, 4, "missing", "", "x")
-	assert.ErrorIs(t, err, ErrSkillNotFound)
-}
+// 技能的删除与回收站 —— 记忆那侧对应的测试在 memory_test.go 里。
 
 func TestDeleteManagedSkill_LeavesListButStaysRestorable(t *testing.T) {
 	useTempDataDir(t)
@@ -126,45 +72,6 @@ func TestPurgeDeletedSkills_OnlyPastTheWindow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, removed)
 	assert.Empty(t, ListDeletedSkills(4))
-}
-
-func TestReplaceFrontmatterDescription_KeepsOtherKeys(t *testing.T) {
-	in := "---\nname: dev\ndescription: 旧\ntags: [a, b]\n---\n\n# 标题\n"
-	out, err := replaceFrontmatterDescription(in, "新：简介")
-	require.NoError(t, err)
-	assert.Contains(t, out, `description: 新：简介`)
-	assert.Contains(t, out, "tags: [a, b]", "unknown frontmatter keys are left alone")
-	assert.Contains(t, out, "# 标题", "body untouched")
-	// Quoting: a colon inside the value must not break the YAML line.
-	assert.True(t, strings.Contains(out, `description: "新：简介"`) || strings.Contains(out, `description: 新：简介`))
-}
-
-// TestEditManagedSkill_RenameUpdatesFrontmatterName: the scanner reads a
-// skill's NAME from the frontmatter, so a rename that only moved the directory
-// would make the skill vanish from the list (name != dir → warned and treated
-// as unusable for the slash-command menu).
-func TestEditManagedSkill_RenameUpdatesFrontmatterName(t *testing.T) {
-	useTempDataDir(t)
-	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n")
-	require.NoError(t, err)
-
-	got, err := EditManagedSkill(ScopeProject, 4, "dev", "dev-rules", "")
-	require.NoError(t, err)
-	assert.Equal(t, "dev-rules", got.Name)
-
-	_, content, err := ReadManagedSkill(ScopeProject, 4, "dev-rules")
-	require.NoError(t, err)
-	assert.Contains(t, content, "name: dev-rules")
-
-	// And it is listed under the new name.
-	skills, err := ListManagedSkills(4)
-	require.NoError(t, err)
-	names := make([]string, 0, len(skills))
-	for _, s := range skills {
-		names = append(names, s.Name)
-	}
-	assert.Contains(t, names, "dev-rules")
-	assert.NotContains(t, names, "dev")
 }
 
 func TestRestoreSkill_ConflictWhenNameTaken(t *testing.T) {
@@ -239,10 +146,7 @@ func TestListManagedSkills_DirNameIsIdentity(t *testing.T) {
 	assert.Equal(t, "deploy-dir", skills[0].Name)
 	assert.Equal(t, "other-name", skills[0].FrontmatterName)
 
-	// PATCH / DELETE address the skill by its directory name.
-	got, err := EditManagedSkill(ScopeProject, 4, skills[0].Name, "", "新简介")
-	require.NoError(t, err)
-	assert.Equal(t, "deploy-dir", got.Name)
+	// DELETE addresses the skill by its directory name.
 	require.NoError(t, DeleteManagedSkill(ScopeProject, 4, skills[0].Name, DeletedByUser, ""))
 	deleted := ListDeletedSkills(4)
 	require.Len(t, deleted, 1)
@@ -280,4 +184,46 @@ func TestPurgeDeletedSkill_UnknownIsNotFound(t *testing.T) {
 	assert.ErrorIs(t, PurgeDeletedSkill(ScopeProject, 4, "nope"), ErrSkillNotFound)
 	// 非法名字也是 not found，不会去删别的路径。
 	assert.ErrorIs(t, PurgeDeletedSkill(ScopeProject, 4, "../escape"), ErrSkillNotFound)
+}
+
+// MoveManagedSkillScope: a project skill moves into the global tree and back,
+// the directory is the same skill (body untouched), and a same-named skill in
+// the target scope is refused rather than overwritten.
+func TestMoveManagedSkillScope_RoundTrip(t *testing.T) {
+	useTempDataDir(t)
+	_, err := CreateManagedSkill(ScopeProject, 4, "dev", "开发约定", "# 开发约定\n\n## 步骤\n\n1. 跑测试\n")
+	require.NoError(t, err)
+
+	// 升为全局：项目目录里没了，全局目录里有。
+	moved, err := MoveManagedSkillScope("dev", 4, ScopeGlobal)
+	require.NoError(t, err)
+	assert.Equal(t, ScopeGlobal, moved.Scope)
+	assert.Equal(t, int64(0), moved.ProjectID)
+	assert.Contains(t, moved.Path, filepath.Join("self-improve", "skills", "global"))
+	_, _, err = ReadManagedSkill(ScopeProject, 4, "dev")
+	assert.Error(t, err, "a move, not a copy")
+
+	// 降为项目：搬回项目目录。
+	back, err := MoveManagedSkillScope("dev", 4, ScopeProject)
+	require.NoError(t, err)
+	assert.Equal(t, ScopeProject, back.Scope)
+	assert.Equal(t, int64(4), back.ProjectID)
+	_, content, err := ReadManagedSkill(ScopeProject, 4, "dev")
+	require.NoError(t, err)
+	assert.Contains(t, content, "1. 跑测试")
+
+	// 目标作用域已有同名技能：拒绝，不覆盖。
+	_, err = CreateManagedSkill(ScopeGlobal, 0, "dev", "全局的那份", "# 全局的那份\n")
+	require.NoError(t, err)
+	_, err = MoveManagedSkillScope("dev", 4, ScopeGlobal)
+	assert.ErrorIs(t, err, ErrSkillScopeConflict)
+	_, content, err = ReadManagedSkill(ScopeGlobal, 0, "dev")
+	require.NoError(t, err)
+	assert.Contains(t, content, "全局的那份")
+
+	// 不存在的技能 / 没有项目：各自的错误。
+	_, err = MoveManagedSkillScope("nope", 4, ScopeGlobal)
+	assert.ErrorIs(t, err, ErrSkillNotFound)
+	_, err = MoveManagedSkillScope("dev", 0, ScopeGlobal)
+	assert.ErrorIs(t, err, ErrSkillNeedsProject)
 }

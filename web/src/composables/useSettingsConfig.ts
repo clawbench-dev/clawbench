@@ -337,6 +337,36 @@ const legacyKeys: Record<string, {
       } catch { /* not in app mode */ }
     },
   },
+  /**
+   * 全局听写（桌面端，Windows）：在别的应用里按录音快捷键也能语音输入。
+   *
+   * The shell owns the OS-level key, so this row only writes. The refusal case
+   * (another program already owns the combination) is surfaced as a toast
+   * instead of silently leaving the switch on: the feature looks on but does
+   * nothing outside ClawBench, which is the one state a user cannot diagnose.
+   */
+  crossAppVoice: {
+    key: '',
+    format: 'raw',
+    sideEffect(value: boolean) {
+      try {
+        const pending = getNative()?.setCrossAppVoiceEnabled?.(!!value)
+        if (pending && typeof pending.then === 'function') {
+          void pending
+            .then((result) => {
+              if (!result || result.ok !== false) return
+              if (result.error === 'unsupported') {
+                useToast().show(
+                  i18n.global.t('settings.items.crossAppVoiceUnsupported'),
+                  { type: 'error', icon: 'warning' },
+                )
+              }
+            })
+            .catch(() => { /* older shell without the channel */ })
+        }
+      } catch { /* not in app mode */ }
+    },
+  },
   liveUpdate: {
     key: '',
     format: 'raw',
@@ -420,7 +450,7 @@ const legacyKeys: Record<string, {
 }
 
 /** Read initial value from prefixed key (falls back to legacy key, then default) */
-function readLocalValue(settingsKey: string, defaultValue: string | boolean | number | null): string | boolean | number | null {
+function readLocalValue(settingsKey: string, defaultValue: LocalValue): LocalValue {
   // Try our own prefixed key first (canonical location after migration)
   try {
     const saved = localStorage.getItem(LOCAL_PREFIX + settingsKey)
@@ -521,7 +551,10 @@ export function getUIScale(): number {
  */
 export { toFixedCSS, getZoomedViewport } from '@/utils/viewportCoords'
 
-const localDefaults: Record<string, string | boolean | number | null> = {
+/** A local (per-device) preference value. Arrays exist for list-shaped ones. */
+type LocalValue = string | boolean | number | null | string[]
+
+const localDefaults: Record<string, LocalValue> = {
   theme: 'auto',
   terminalTheme: 'auto',
   locale: 'zh',
@@ -535,6 +568,13 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   // installed, and a tablet with a good Chinese voice should not change what a
   // desktop hears.
   systemSpeech: false,
+  /**
+   * 全局听写（桌面端，Windows）：在别的应用里按录音快捷键也能语音输入。
+   *
+   * Off by default: it takes over a key SYSTEM-WIDE, which is a bigger promise
+   * than an in-app shortcut and should be opted into rather than discovered.
+   */
+  crossAppVoice: false,
   showHidden: false,
   wordWrap: true,
   // Markdown tables start wrapped unless the user turned the default off
@@ -564,6 +604,16 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   // On by default: a long turn otherwise becomes a wall of full-width pills.
   // Per device: it is purely how this screen draws a transcript.
   compactToolCalls: true,
+  // Renderers the reader switched off (设计：每条渲染一个开关). Holds the
+  // resolved bindings — `tool:acme/deploy`, `tool:acme/*` — and the store is
+  // what the resolver consults, so switching one off falls back to the next
+  // level (app → built-in → JSON). Empty = every declaration in force.
+  //
+  // Per device and never in config.yaml: which renderers a reader wants is how
+  // this screen draws a transcript, not how the server behaves. The switches
+  // live on the app detail page (`AppDetailSetting.vue`), not in the settings
+  // panel, so this key has no row in settingsFieldMap.
+  disabledRenderers: [],
   // Mobile / touch devices: whether pressing Enter on the keyboard submits the
   // message directly (设置 → 聊天 → 消息). Off by default so Enter inserts a
   // newline and users tap the send button (or press Ctrl/Cmd+Enter on an
@@ -702,7 +752,7 @@ const localDefaults: Record<string, string | boolean | number | null> = {
 }
 
 // Build reactive local config from legacy localStorage + defaults
-const localConfig = reactive<Record<string, string | boolean | number | null>>({})
+const localConfig = reactive<Record<string, LocalValue>>({})
 for (const key of Object.keys(localDefaults)) {
   localConfig[key] = readLocalValue(key, localDefaults[key])
 }
@@ -753,7 +803,7 @@ async function adoptScreenshotHotkeyFromNative(): Promise<
 /** Set a local config value, persisting to both prefixed and legacy localStorage keys. */
 export function setLocalConfig(
   key: string,
-  value: string | boolean | number | null,
+  value: LocalValue,
   opts: { sideEffect?: boolean } = {},
 ) {
   localConfig[key] = value
@@ -810,12 +860,7 @@ const serverDefaults: Record<string, unknown> = {
   'share.enabled': true,
   'kb.enabled': true,
   // Knowledge-base index tuning. Mirrors model.ApplyDefaults — the rows used to
-  // have no UI at all, so these are the first values anyone sees. Auto-inject is
-  // opt-in (default off), so a fresh install never prepends snippets silently.
-  'kb.auto_inject': false,
-  'kb.inject_top_n': 4,
-  'kb.inject_max_chars': 2000,
-  'kb.inject_min_similarity': 0.35,
+  // have no UI at all, so these are the first values anyone sees.
   'kb.max_file_mb': 50,
   'kb.max_text_mb': 20,
   'kb.poll_interval': '2s',
@@ -1370,6 +1415,26 @@ export function useSettingsConfig() {
     syncCloseActionToNative()
     // Adopt (or push) the screenshot hotkey the shell actually registered
     void syncScreenshotHotkeyToNative()
+    // Push the voice shortcut + the cross-app switch to the shell (Windows only
+    // feature; the shell answers 'unsupported' elsewhere and does nothing).
+    syncCrossAppVoiceToNative()
+  }
+
+  /**
+   * Mirror the cross-app dictation settings into the desktop shell.
+   *
+   * The shell owns the OS-level key, so it needs both the switch and the
+   * binding the user configured (`stt.shortcut_key`) — the two together decide
+   * whether anything is bound at all. Pushing on every config load keeps a
+   * shortcut changed here and a shortcut restored from another device in step.
+   */
+  function syncCrossAppVoiceToNative() {
+    const native = getNative()
+    if (typeof native?.setCrossAppVoiceEnabled !== 'function') return
+    try {
+      native.setCrossAppVoiceShortcut?.(String(getServerValue('stt.shortcut_key') ?? 'F9'))
+      void native.setCrossAppVoiceEnabled?.(!!localConfig.crossAppVoice)
+    } catch { /* not in app mode */ }
   }
 
   async function patchConfig(changes: Record<string, unknown>): Promise<{ needsRestart: boolean; changedColdFields: string[]; warnings: string[] }> {

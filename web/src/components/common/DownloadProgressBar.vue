@@ -57,7 +57,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const indeterminate = computed(() => props.total <= 0)
+const indeterminate = computed(() => props.total <= 0 && props.received > 0)
 
 const pct = computed(() => {
   if (props.total <= 0) return 0

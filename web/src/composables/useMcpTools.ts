@@ -9,7 +9,22 @@ import { appLog } from '@/utils/appLog'
  * 全部由服务端给出）；前端只在后端字段缺失时用下面的本地兜底表。
  */
 
-export type McpToolGroup = 'search' | 'task' | 'agent' | 'config' | 'browser' | 'other'
+export type McpToolGroup =
+    | 'history'
+    | 'kb'
+    | 'usage'
+    | 'task'
+    | 'workflow'
+    | 'agent'
+    | 'skill'
+    | 'memory'
+    | 'mcp'
+    | 'profile'
+    | 'secret'
+    | 'device'
+    | 'proxy'
+    | 'browser'
+    | 'other'
 
 export interface McpTool {
     name: string
@@ -17,7 +32,7 @@ export interface McpTool {
     group: McpToolGroup
     description: string
     readOnly: boolean
-    dangerous: boolean
+    needsConfirm: boolean
     bytes: number
     enabled: boolean
 }
@@ -51,7 +66,7 @@ export function normalizeTool(raw: Record<string, unknown>): McpTool | null {
         group,
         description: typeof raw.description === 'string' ? raw.description : '',
         readOnly: raw.readOnly === true,
-        dangerous: raw.dangerous === true,
+        needsConfirm: raw.needsConfirm === true,
         bytes: typeof raw.bytes === 'number' ? raw.bytes : 0,
         enabled: raw.enabled === true,
     }

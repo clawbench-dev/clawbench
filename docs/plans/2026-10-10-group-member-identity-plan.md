@@ -1,17 +1,17 @@
-# 群成员身份：内置英文名池 + 按名生成头像 + 真实智能体名披露
+# 群成员身份：内置英文名池 + 按名生成头像 + 真实专家名披露
 
-> **变更说明（2026-10-11）**：命名规则**已回到本计划原始设计**——**首个实例保留智能体本名**（`Claude`）；**重复实例（第 2 个及以后）取名池名**（`Alice`/`Bob`…）；池耗尽回退 `本名 序号`（从 2 起）。以本节与 `docs/spec/features/group-chat.md`、`internal/service/group_store.go` 的 `assignMemberNames` 为准。（中途曾短暂改为「多实例时全部取名池名」，现已回退。）
+> **变更说明（2026-10-11）**：命名规则**已回到本计划原始设计**——**首个实例保留专家本名**（`Claude`）；**重复实例（第 2 个及以后）取名池名**（`Alice`/`Bob`…）；池耗尽回退 `本名 序号`（从 2 起）。以本节与 `docs/spec/features/group-chat.md`、`internal/service/group_store.go` 的 `assignMemberNames` 为准。（中途曾短暂改为「多实例时全部取名池名」，现已回退。）
 >
-> **头像规则**：只有**同一智能体被添加多次**时才生成成员头像——**第 2 个及以后**的实例各生成一个（用于区分副本），**第 1 个/群内唯一实例不生成**，保留智能体自身头像。下文 §头像 与决策表中「所有新成员都按名生成、忽略并覆盖智能体原头像」为**过时描述**，以本节与 `docs/spec/features/group-chat.md`、`web/src/composables/useGroupChat.ts` 的 `generateMemberAvatars` 为准。
+> **头像规则**：只有**同一专家被添加多次**时才生成成员头像——**第 2 个及以后**的实例各生成一个（用于区分副本），**第 1 个/群内唯一实例不生成**，保留专家自身头像。下文 §头像 与决策表中「所有新成员都按名生成、忽略并覆盖专家原头像」为**过时描述**，以本节与 `docs/spec/features/group-chat.md`、`web/src/composables/useGroupChat.ts` 的 `generateMemberAvatars` 为准。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 让群聊里同一个智能体的多个实例各自拥有唯一称谓（内置英文名池）与各自生成的头像（按名做种子、落库），并在消息里显示该成员底层的真实智能体名。
+**Goal:** 让群聊里同一个专家的多个实例各自拥有唯一称谓（内置英文名池）与各自生成的头像（按名做种子、落库），并在消息里显示该成员底层的真实专家名。
 
 **Architecture:**
-- **命名**：`assignMemberNames` 改为——第一个实例保留智能体本名；重复实例（第 2 个及以后）从**代码内置的英文名池**里取第一个未占用的名字；池耗尽则回退现行 `本名 + 序号`。名池不做配置、无设置 UI。
-- **头像**：`chat_sessions` 新增 `agent_avatar` 列（仅群成员行有意义）。前端用 DiceBear（随机风格 + 成员名种子）生成 SVG，经新端点写回。后端 `speakerFromMember` **优先**成员自己的头像，缺失时回退智能体头像。**存量群不回填**——只在建群/加成员时生成。
-- **真实名**：`SpeakerIdentity` 增加 `agentName`（底层智能体名），前端在消息的「头像 + 称谓」之后、当称谓 ≠ 真实名时，以弱化样式显示真实名。分享/导出走同一 `SpeakerIdentity`，自动一致。
+- **命名**：`assignMemberNames` 改为——第一个实例保留专家本名；重复实例（第 2 个及以后）从**代码内置的英文名池**里取第一个未占用的名字；池耗尽则回退现行 `本名 + 序号`。名池不做配置、无设置 UI。
+- **头像**：`chat_sessions` 新增 `agent_avatar` 列（仅群成员行有意义）。前端用 DiceBear（随机风格 + 成员名种子）生成 SVG，经新端点写回。后端 `speakerFromMember` **优先**成员自己的头像，缺失时回退专家头像。**存量群不回填**——只在建群/加成员时生成。
+- **真实名**：`SpeakerIdentity` 增加 `agentName`（底层专家名），前端在消息的「头像 + 称谓」之后、当称谓 ≠ 真实名时，以弱化样式显示真实名。分享/导出走同一 `SpeakerIdentity`，自动一致。
 
 **Tech Stack:** Go（`internal/service`、`internal/handler`、`internal/store`、SQLite）、Vue 3 + TS（`web/src`）、DiceBear（`@dicebear/core`）、Vitest、Playwright。
 
@@ -22,10 +22,10 @@
 | 项 | 决策 |
 |---|---|
 | 名池来源 | **代码内置英文名列表**，不可配置、无设置 UI |
-| 名池适用范围 | **只喂重复实例**（第 2 个及以后）；第一个实例保留智能体本名 |
+| 名池适用范围 | **只喂重复实例**（第 2 个及以后）；第一个实例保留专家本名 |
 | 池耗尽回退 | `本名 + 序号`（如 `Claude 2`） |
 | 名池唯一性 | 组内全局唯一，且避开用户称谓 / 已有成员名 |
-| 头像来源 | **所有新成员**按成员名生成；**忽略并覆盖**智能体原头像 |
+| 头像来源 | **所有新成员**按成员名生成；**忽略并覆盖**专家原头像 |
 | 头像风格 | **随机**，建成员时定一次并**冻结进 SVG**（落库） |
 | 头像落库 | 新增 `chat_sessions.agent_avatar` 列；分享/导出读同一份 |
 | 存量群 | **不回填**（旧群成员保持旧头像；旧群称谓不变） |
@@ -570,7 +570,7 @@ Expected: PASS。
 
 ```bash
 git add internal/service/speaker_identity.go internal/service/speaker_identity_test.go
-git commit -m "feat(group): 发言人身份携带真实智能体名，成员头像优先于智能体头像"
+git commit -m "feat(group): 发言人身份携带真实专家名，成员头像优先于专家头像"
 ```
 
 ### Task B4: `SetMemberAvatar` + 新端点 + 成员列表响应
@@ -764,9 +764,9 @@ export interface GroupMemberInfo {
   agentId: string
   name: string
   backend: string
-  /** 成员自身的头像 SVG（agent_avatar）；空 = 回退到智能体头像。 */
+  /** 成员自身的头像 SVG（agent_avatar）；空 = 回退到专家头像。 */
   avatar: string
-  /** 底层真实智能体名；与 name 相同时也带回，供 UI 判定是否披露。 */
+  /** 底层真实专家名；与 name 相同时也带回，供 UI 判定是否披露。 */
   agentName: string
   left: boolean
   isHost: boolean
@@ -784,7 +784,7 @@ export async function setMemberAvatars(groupId: string, avatars: { memberId: str
   function resolveSpeaker(memberRowId: string): { name: string; backend: string; avatar: string; agentName: string } | null {
     const m = byId.value.get(memberRowId)
     if (!m) return null
-    // 成员自己的头像快照优先；旧成员无快照时回退智能体头像。
+    // 成员自己的头像快照优先；旧成员无快照时回退专家头像。
     return { name: m.name, backend: m.backend, avatar: m.avatar || getAgentAvatar(m.agentId) || '', agentName: m.agentName }
   }
 
@@ -932,7 +932,7 @@ const stackMembers = computed(() =>
 - [ ] **Step 2: `GroupMemberStack` 类型加 avatar** — `GroupMemberPreview` 接口
 
 ```ts
-  /** 成员自身头像 SVG（agent_avatar）；缺失时 AvatarStack 回退智能体头像。 */
+  /** 成员自身头像 SVG（agent_avatar）；缺失时 AvatarStack 回退专家头像。 */
   avatar?: string
 ```
 
@@ -958,7 +958,7 @@ git commit -m "feat(group): 头像堆叠与成员行改用成员自身头像"
 
 ---
 
-## Phase D — 消息显示真实智能体名
+## Phase D — 消息显示真实专家名
 
 ### Task D1: `agentName` 透传 + 消息渲染 + i18n
 
@@ -1009,7 +1009,7 @@ Expected: FAIL。
 }
 ```
 
-- [ ] **Step 4: i18n** — `zh.ts` 的 `group:` 段加 `realAgent: '真实智能体'`；`en.ts` 加 `realAgent: 'Agent'`（若无该段则置于 `group` 下）。
+- [ ] **Step 4: i18n** — `zh.ts` 的 `group:` 段加 `realAgent: '真实专家'`；`en.ts` 加 `realAgent: 'Agent'`（若无该段则置于 `group` 下）。
 
 - [ ] **Step 5: resolver 透传 `agentName`** — app 侧 `useGroupMembers` 已在 C1 返回；share 侧 `SessionShareView.vue` / `SessionShareDialog.vue`：
 
@@ -1024,7 +1024,7 @@ Expected: PASS。
 
 ```bash
 git add web/src/components/chat/ChatMessageItem.vue web/src/i18n/locales/zh.ts web/src/i18n/locales/en.ts web/src/share/SessionShareView.vue web/src/components/session/SessionShareDialog.vue web/src/components/chat/__tests__/ChatMessageItem.test.ts
-git commit -m "feat(group): 消息在称谓后显示真实智能体名"
+git commit -m "feat(group): 消息在称谓后显示真实专家名"
 ```
 
 ---
@@ -1093,4 +1093,4 @@ git commit -m "docs(group): 同步成员命名/头像/真实名披露"
 4. **头像安全**——新端点必须过 `avatarSVGLooksSafe`（存储型 XSS 汇，且回放到公开分享页）。
 5. **分享一致性**——头像落库后，`ResolveSessionSpeakers(true)` 的 `speakerFromMember` 读 `m.Avatar`，公开分享页无需 DiceBear。
 6. **AI 路由按名**——池名是纯英文 token，安全且组内唯一，群提示词（`BuildHostSystemPrompt`/`BuildMemberSystemPrompt`）自动带上新名，无需改动。
-7. **改智能体名**——`speakerFromMember` 的名字取成员快照（`agent_name`），改智能体名不影响历史；但 `agentName` 是**实时**智能体名，改名后真实名尾标会变（可接受）。
+7. **改专家名**——`speakerFromMember` 的名字取成员快照（`agent_name`），改专家名不影响历史；但 `agentName` 是**实时**专家名，改名后真实名尾标会变（可接受）。

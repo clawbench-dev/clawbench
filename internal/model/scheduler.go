@@ -62,6 +62,13 @@ type ScheduledTask struct {
 	// SessionID is the session of the task's MOST RECENT execution. It is
 	// written by the executor and is not a configuration field.
 	SessionID string `json:"sessionId,omitempty"`
+	// TargetKind selects what one run executes: "prompt" (the classic AI turn)
+	// or "workflow" (create a workflow run instead). Empty is treated as
+	// "prompt" by the scheduler.
+	TargetKind string `json:"targetKind,omitempty"`
+	// WorkflowID is the workflow to run when TargetKind is "workflow". It must
+	// belong to the same project; the task form validates that at save time.
+	WorkflowID string `json:"workflowId,omitempty"`
 	// TargetSessionID binds the task to an existing conversation ("in-chat"
 	// mode). When set, every run posts its prompt into that session instead of
 	// creating a "⏰ <task name>" session, so the runs share the conversation's

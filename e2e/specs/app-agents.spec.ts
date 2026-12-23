@@ -106,7 +106,7 @@ test.describe.serial('App-provided agents', () => {
       await page.locator('.dock-overflow-item').filter({ hasText: /settings|设置/i }).first().click()
     }
     await expect(page.locator('.settings-page')).toBeVisible({ timeout: 15000 })
-    await page.locator('.settings-index__row').filter({ hasText: /agent|智能体/i }).first().click()
+    await page.locator('.settings-index__row').filter({ hasText: /agent|专家/i }).first().click()
     await expect(page.locator('.settings-agents-index__row').first()).toBeVisible({ timeout: 10000 })
     await page.locator('.settings-agents-index__row').filter({ hasText: '文案专家' }).first().click()
 
@@ -165,7 +165,7 @@ test.describe.serial('App-provided agents', () => {
     await page.locator('.settings-index__row').filter({ hasText: /app center|应用中心/i }).first().click()
     const row = page.locator('.ac-row[data-app-id="expert-app"]')
     await expect(row).toBeVisible({ timeout: 10000 })
-    await expect(row).toContainText(/2 (个智能体|agents)/)
+    await expect(row).toContainText(/2 (个专家|agents)/)
     await expect(row).toContainText(/读取文件|Read files/)
     await expect(row).toContainText('文案专家')
 

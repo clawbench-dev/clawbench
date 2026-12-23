@@ -8,8 +8,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * In-memory circular buffer for console log entries captured by BrowserActivity.
- * Independent from AppLog's static buffer to avoid cross-process conflicts
- * (BrowserActivity runs in :browser process).
+ * Independent from AppLog's static buffer so the console panel's own cap/clear
+ * never touches the app-wide log.
  *
  * Uses ArrayDeque for O(1) head removal instead of ArrayList's O(n).
  */

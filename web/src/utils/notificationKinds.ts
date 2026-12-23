@@ -85,7 +85,7 @@ function runChipLabels(completedKey: string, cancelledKey: string): Record<strin
   return {
     completed: completedKey,
     cancelled: cancelledKey,
-    permission_pending: 'notifications.event.permissionPending',
+    card_pending: 'notifications.event.cardPending',
     running: 'notifications.event.taskRunning',
     failed: 'notifications.event.taskFailed',
   }
@@ -94,14 +94,14 @@ function runChipLabels(completedKey: string, cancelledKey: string): Record<strin
 const RUN_TONE_BY_EVENT = {
   failed: 'danger',
   cancelled: 'danger',
-  permission_pending: 'warning',
+  card_pending: 'warning',
   running: 'info',
 }
 
 const RUN_ICON_BY_EVENT = {
   failed: X,
   cancelled: X,
-  permission_pending: ShieldAlert,
+  card_pending: ShieldAlert,
 }
 
 export const NOTIFICATION_SPECS = {
@@ -212,7 +212,7 @@ export const NOTIFICATION_SPECS = {
     tone: 'success',
     toneByEvent: {
       // A remote-control request is the one meeting event that needs an
-      // answer, so it reads like permission_pending rather than a completion.
+      // answer, so it reads like card_pending rather than a completion.
       control_request: 'warning',
       minutes_failed: 'danger',
       transcript_failed: 'danger',

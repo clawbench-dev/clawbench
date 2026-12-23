@@ -5,8 +5,10 @@
 // text — the task list, the task overview and the task form — so the mapping
 // lives here rather than being duplicated per component.
 //
-// A bare key ("opened") is the pre-split legacy spelling and matches either
-// kind; it renders without a kind prefix.
+// Only the repository-targeted events (pipeline_done) are stored bare; every
+// item event carries its kind prefix. The pre-split bare spelling ("opened")
+// is rewritten to the kind-scoped keys at startup by the backend migration, so
+// nothing on the wire carries it any more.
 import i18n from '@/i18n'
 
 /** Canonical transitions offered per item kind, in display order. */
@@ -54,40 +56,6 @@ export function splitEventTypes(raw: string | undefined | null): string[] {
     return raw.split(',').map(s => s.trim()).filter(Boolean)
 }
 
-/**
- * Expand a stored subscription into the keys the checkboxes represent.
- *
- * A bare key is the pre-split spelling. The backend treats it as "either kind",
- * so it maps to EVERY kind that supports that transition (bare `opened` means
- * both issue.opened and pr.opened; bare `merged` means pr.merged only). An
- * unrecognized key is kept verbatim rather than dropped, so a retired
- * subscription survives an edit untouched.
- *
- * A repository-targeted transition (pipeline_done) is the exception: it is
- * offered BARE, so it must pass through unchanged. Expanding it to
- * "pipeline.pipeline_done" would produce a key the backend never matches, and
- * the checkbox would silently stop working.
- */
-export function expandStoredEventTypes(raw: string | undefined | null): string[] {
-    const out: string[] = []
-    for (const key of splitEventTypes(raw)) {
-        if (key.includes('.')) {
-            out.push(key)
-            continue
-        }
-        if (FORGE_REPO_TARGETED_TRANSITIONS.includes(key)) {
-            out.push(key)
-            continue
-        }
-        const kinds = Object.entries(FORGE_EVENT_TRANSITIONS)
-            .filter(([, transitions]) => transitions.includes(key))
-            .map(([kind]) => kind)
-        if (kinds.length === 0) out.push(key)
-        else for (const kind of kinds) out.push(`${kind}.${key}`)
-    }
-    return out
-}
-
 /** Every value the form checkboxes can represent. */
 export function offeredEventValues(): Set<string> {
     return new Set([
@@ -99,8 +67,9 @@ export function offeredEventValues(): Set<string> {
 }
 
 /**
- * Split a kind-scoped key into its parts for display. A bare legacy key has no
- * kind; it is returned as a transition with an empty kind.
+ * Split a kind-scoped key into its parts for display. A repository-targeted
+ * event is stored bare, so it has no kind: it comes back as a transition with
+ * an empty kind.
  */
 export function parseEventKey(key: string): { kind: string; transition: string } {
     const dot = key.indexOf('.')
@@ -202,16 +171,16 @@ export interface EventChip {
 }
 
 /**
- * Turn a stored subscription into display chips. Legacy bare keys produce a
- * chip per matching kind so "opened" shows both "Issues · Opened" and
- * "Pull requests · Opened" — which is what the backend will actually match.
+ * Turn a stored subscription into display chips. Every item event carries its
+ * kind prefix ("issue.opened"); an unknown key is kept verbatim so a retired
+ * subscription still shows up.
  *
  * A repository-targeted transition keeps its bare key (the backend matches it
  * that way) but is labelled with the "repo" pseudo-kind so the UI can group it
  * under its own heading instead of showing an unlabelled chip.
  */
 export function eventChips(raw: string | undefined | null): EventChip[] {
-    return expandStoredEventTypes(raw).map(key => {
+    return splitEventTypes(raw).map(key => {
         const { kind, transition } = parseEventKey(key)
         const displayKind = !kind && FORGE_REPO_TARGETED_TRANSITIONS.includes(transition)
             ? 'repo'

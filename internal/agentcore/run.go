@@ -53,7 +53,7 @@ type Spec struct {
 	// 对话的真实编号。只用于把「哪一次对话在调这个工具」传给工具（MCP 工具把
 	// 它转给应用服务端，审计要记到对话）。
 	ClawbenchSessionID string
-	// AgentID 是这次回合的智能体 id，和 ClawbenchSessionID 一起作为调用方身份。
+	// AgentID 是这次回合的专家 id，和 ClawbenchSessionID 一起作为调用方身份。
 	AgentID string
 	// WorkDir confines every file path the tools touch.
 	WorkDir string
@@ -114,6 +114,10 @@ type Spec struct {
 	// may make (0 = unlimited). It backs the self_improve.max_skill_writes
 	// setting; the tool refuses further writes once the budget is spent.
 	SkillWriteMaxWrites int
+	// Confirm, when set, asks the user to approve a change before a mutating
+	// tool (skill_write / memory_write) applies it. Nil means the run has no
+	// interactive user to ask — the self-improvement pass writes directly.
+	Confirm tools.Confirmer
 	// ToolNotes explains tools that could not be attached, one line each (for
 	// example an MCP server that failed to start). They reach the model so a
 	// missing capability is explained rather than silently absent.
@@ -487,11 +491,28 @@ type runner struct {
 	messages  []llm.Message
 	toolList  []tools.Tool
 	toolIndex map[string]tools.Tool
+	// subagentSlots holds the fan-out decision for the calls of the batch being
+	// executed, keyed by tool-call id: a positive value is the reserved ordinal
+	// (1-based), 0 is a refusal by the per-turn cap.
+	//
+	// The decision is made by the batch scheduler BEFORE any tool goroutine
+	// starts (reserveSubagentSlots), because a slot taken inside the goroutine
+	// is first-come-first-served and the loser would be whoever lost a
+	// scheduling race. Written only on the scheduler goroutine, read-only
+	// afterwards from the task goroutines — the goroutine start is the happens-
+	// before edge, so no lock is needed.
+	subagentSlots map[string]int
 	// skillReadMarks is the run's "which skills did skill_read open" set, shared
 	// by skill_read (which marks) and skill_write (which refuses an unmarked
 	// skill). One per run: a mark from another turn must not count.
 	skillReadMarks *tools.SkillReadMarks
-	usage          llm.Usage
+	// The run's own spend ledger. Written by this run's model rounds AND by
+	// every sub-agent it spawns, which reports from its own goroutine — so
+	// every write and read goes through addUsage / usageTotal under usageMu.
+	// A bare `+=` here lost one report's numbers whenever two parallel
+	// children finished at the same moment.
+	usageMu sync.Mutex
+	usage   llm.Usage
 	// measured is the prompt size the provider reported for the last model
 	// round, and measuredAt is how many messages r.messages held when that
 	// round was sent. Together they are the anchor the context size is computed
@@ -596,13 +617,6 @@ const emptyRoundNudge = "Your previous reply contained no message to the user an
 	"Continue the user's task now: either take the next step with a tool call, " +
 	"or, if the task is already finished, state the result in your reply."
 
-// roundsExhausted reports whether the per-turn round budget has been spent. A
-// budget of zero means unlimited.
-func (r *runner) roundsExhausted() bool {
-	limit := r.spec.Policy.Rounds()
-	return limit > 0 && r.spec.Budget.Rounds() >= limit
-}
-
 // toolCallsExhausted reports whether the per-turn tool-call budget has been
 // spent. A budget of zero means unlimited.
 func (r *runner) toolCallsExhausted() bool {
@@ -650,10 +664,10 @@ func (r *runner) run(ctx context.Context) {
 	r.compactIfNeeded(runCtx, system)
 
 	for {
-		if !r.beginRound(runCtx, system) {
+		round, ok := r.beginRound(runCtx, system)
+		if !ok {
 			return
 		}
-		round := r.spec.Budget.AddRound()
 
 		out, err := r.runModelRound(runCtx, system, true, round)
 		if err != nil {
@@ -761,6 +775,7 @@ func (r *runner) toolEnv(ctx context.Context) tools.Env {
 		// 调用方身份：MCP 工具把它带给服务端（审计要记到对话）。
 		SessionID: r.spec.ClawbenchSessionID,
 		AgentID:   r.spec.AgentID,
+		Confirm:   r.spec.Confirm,
 	}
 }
 
@@ -836,8 +851,13 @@ func (r *runner) stopReason() string {
 	return ""
 }
 
-// beginRound decides whether the turn can run another model round. It reports
-// false when the turn ended here.
+// beginRound decides whether the turn can run another model round, and
+// RESERVES that round's number (1-based) in the same step.
+//
+// The reservation is atomic (TurnBudget.TakeRound) because parallel sub-agents
+// share one ledger: checking "is the cap spent?" and then counting the round
+// as two steps lets every child in flight pass the check, and the turn
+// overshoots MaxRounds by up to the number of concurrent children.
 //
 // It absorbs messages injected while the previous round was running — before
 // the next model request, the only point at which the turn can see them — and
@@ -847,17 +867,28 @@ func (r *runner) stopReason() string {
 // spent: the cap exists to stop runaway TOOL loops, and a human typing is not
 // one. `closed` keeps the hand-off round from running twice when a message
 // arrives during it.
-func (r *runner) beginRound(ctx context.Context, system string) bool {
+//
+// It reports ok=false when the turn ended here.
+func (r *runner) beginRound(ctx context.Context, system string) (int, bool) {
 	if ctx.Err() != nil {
 		r.finishCancelled()
-		return false
+		return 0, false
 	}
 	injected := r.absorbInjections()
-	if injected || r.closed || !r.roundsExhausted() {
-		return true
+	// Both of these rounds run ABOVE the cap on purpose, so they take a number
+	// without asking the budget.
+	if injected || r.closed {
+		return r.spec.Budget.AddRound(), true
+	}
+	if round, ok := r.spec.Budget.TakeRound(r.spec.Policy.Rounds()); ok {
+		return round, true
 	}
 	r.closed = true
-	return !r.finishWithClosing(ctx, StopMaxRounds, system)
+	if r.finishWithClosing(ctx, StopMaxRounds, system) {
+		return 0, false
+	}
+	// A message arrived during the hand-off round: it gets its own round.
+	return r.spec.Budget.AddRound(), true
 }
 
 // finishAfterAnswer handles a round that made no tool calls. It reports whether
@@ -947,6 +978,39 @@ func (r *runner) continueTruncated(out roundOutput) bool {
 		"round", r.spec.Budget.Rounds(), "continuation", r.truncations)
 	r.messages = append(r.messages, llm.TextMessage(llm.RoleUser, truncationNudge))
 	return true
+}
+
+// addUsage folds one spend report into the turn's ledger.
+//
+// The lock is what makes parallel sub-agents safe: each child reports its
+// total from its own goroutine, and with several in flight two reports can
+// land at the same instant. The identity fields (model that answered, request
+// id, finish reason) are "last named wins", same as before.
+func (r *runner) addUsage(u llm.Usage) {
+	r.usageMu.Lock()
+	defer r.usageMu.Unlock()
+	r.usage.InputTokens += u.InputTokens
+	r.usage.OutputTokens += u.OutputTokens
+	r.usage.CacheReadTokens += u.CacheReadTokens
+	r.usage.CacheWriteTokens += u.CacheWriteTokens
+	r.usage.CacheMissTokens += u.CacheMissTokens
+	r.usage.ThoughtTokens += u.ThoughtTokens
+	if u.ResponseModelID != "" {
+		r.usage.ResponseModelID = u.ResponseModelID
+	}
+	if u.RequestID != "" {
+		r.usage.RequestID = u.RequestID
+	}
+	if u.FinishReason != "" {
+		r.usage.FinishReason = u.FinishReason
+	}
+}
+
+// usageTotal returns a copy of the turn's spend ledger.
+func (r *runner) usageTotal() llm.Usage {
+	r.usageMu.Lock()
+	defer r.usageMu.Unlock()
+	return r.usage
 }
 
 // recordMeasured stores the provider's own count for the request it just
@@ -1367,10 +1431,11 @@ func (a *roundAccumulator) apply(ev llm.Event, r *runner) error {
 
 	case llm.KindUsage:
 		if ev.Usage != nil {
-			r.usage.InputTokens += ev.Usage.InputTokens
-			r.usage.OutputTokens += ev.Usage.OutputTokens
-			r.usage.CacheReadTokens += ev.Usage.CacheReadTokens
-			r.usage.CacheWriteTokens += ev.Usage.CacheWriteTokens
+			// The identity is not a counter: the LAST round that named a model
+			// wins. A gateway may route round 1 to one model and round 2 to
+			// another, and the message's "what answered" should be the one
+			// that wrote the reply the user reads.
+			r.addUsage(*ev.Usage)
 			// The provider's own count for THIS request: the anchor every later
 			// context-size number is computed from. Recorded before the turn's
 			// reply is appended, so the anchor indexes the messages the provider
@@ -1456,7 +1521,11 @@ func (a *roundAccumulator) result(round int) roundOutput {
 		}
 	}
 	var thinking *llm.Thinking
-	if a.reasoning.Len() > 0 {
+	if a.reasoning.Len() > 0 || a.signature != "" {
+		// The signature alone is worth keeping: a Responses reasoning item whose
+		// summary came back empty (a model asked not to summarize) still has an
+		// encrypted payload, and without it the next round of a store=false turn
+		// cannot send the block back.
 		thinking = &llm.Thinking{Text: a.reasoning.String(), Signature: a.signature}
 	}
 	return roundOutput{calls: a.calls, texts: a.texts, thinking: thinking, truncated: a.truncated}
@@ -1729,7 +1798,7 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	// conversation is rewritten: the kept tail is assembled from copies below, so
 	// after the rewrite the replayed messages are no longer identifiable by
 	// position.
-	through, throughID := r.historyBoundary(historySnapshot, folded)
+	through, throughID := r.historyBoundary(historySnapshot, recent, folded)
 
 	// The new summary replaces the old one. In the tool-results-only path the
 	// old summary sits at the front of `recent` as well, and leaving it there
@@ -1782,17 +1851,12 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 // inside history, or — for the tool-results-only path — history is a prefix of
 // the conversation). Whatever history is not in that run was folded, so the
 // boundary is "history messages still present in the conversation after the
-// summary", counted by identity. history must be the snapshot taken before
-// compactOnce touched r.messages.
-func (r *runner) historyBoundary(history []llm.Message, toolResultsOnly bool) (int, int64) {
-	kept := r.keptHistoryCount(history)
-	if kept < len(history) {
-		// Part of the replayed history is gone, so the summary stands for it. The
-		// last one folded is the message right before the first one kept.
-		idx := kept - 1
-		return idx, r.historyIDAt(idx)
+// summary", counted by identity. history is the snapshot taken before compactOnce
+// touched r.messages, and kept is the tail that survives verbatim (recent).
+func (r *runner) historyBoundary(history, kept []llm.Message, toolResultsOnly bool) (int, int64) {
+	if len(history) == 0 {
+		return -1, 0
 	}
-	// Every replayed turn is still in the conversation.
 	if toolResultsOnly {
 		// A fold inside one stored turn cannot be expressed as a turn boundary:
 		// every message of that turn carries the SAME id, so claiming coverage
@@ -1801,8 +1865,45 @@ func (r *runner) historyBoundary(history []llm.Message, toolResultsOnly bool) (i
 		// summary call but never drops content.
 		return -1, 0
 	}
-	// The whole history was folded into the summary.
-	return len(history) - 1, r.historyIDAt(len(history) - 1)
+	// Read the boundary off the KEPT tail, not off the front of r.messages: at
+	// this point the conversation still holds every replayed message (the rewrite
+	// happens after this call), so presence in r.messages says nothing about what
+	// was folded. Only the surviving tail separates a folded turn from a kept one.
+	//
+	// Comparing POSITIONS against the front of r.messages instead (r.messages[i]
+	// vs history[i]) was wrong whenever a prior summary led the conversation: that
+	// synthetic message shifts the history by one, so the very first comparison
+	// failed, the boundary came out as "nothing was folded", the caller stored a
+	// summary with no boundary, and the next turn replayed the entire transcript
+	// and compacted it again. Every turn then paid a summarizer call, and the
+	// summary could never shrink the conversation.
+	folded := len(history)
+	for i := range kept {
+		if idx := messageIndex(history, &kept[i]); idx >= 0 {
+			folded = idx
+			break
+		}
+	}
+	if folded == 0 {
+		// Every replayed turn is still in the kept tail: the summary describes
+		// none of them, so claiming any as covered would drop content.
+		return -1, 0
+	}
+	idx := folded - 1
+	return idx, r.historyIDAt(idx)
+}
+
+// messageIndex returns the position of m in history by IDENTITY, or -1.
+//
+// Identity rather than equality: two turns can carry the same text, and only the
+// element itself says whether compaction kept it.
+func messageIndex(history []llm.Message, m *llm.Message) int {
+	for i := range history {
+		if &history[i] == m {
+			return i
+		}
+	}
+	return -1
 }
 
 // historyPrefix returns the messages at the front of the conversation that this
@@ -1829,25 +1930,6 @@ func (r *runner) historyPrefix() []llm.Message {
 		return nil
 	}
 	return r.messages[base : base+n]
-}
-
-// keptHistoryCount counts the replayed turns still present at the FRONT of the
-// conversation.
-//
-// A prefix is the only possibility: everything compaction keeps is a suffix of
-// the old conversation, so the kept tail either starts with history messages or
-// starts after all of them. Anything else means a rewrite happened in between,
-// and then nothing about the history is claimable — which is the safe answer,
-// because a wrong boundary drops content.
-func (r *runner) keptHistoryCount(history []llm.Message) int {
-	kept := 0
-	for kept < len(history) && kept < len(r.messages) {
-		if &r.messages[kept] != &history[kept] {
-			break
-		}
-		kept++
-	}
-	return kept
 }
 
 // historyIDAt returns the caller-supplied id of history message i, or 0.
@@ -2038,31 +2120,84 @@ func (r *runner) batchParallelSafe(calls []llm.ToolCall) bool {
 // keeps "waiting" from looking like "running".
 func (r *runner) announceQueuedCalls(calls []llm.ToolCall) {
 	for _, c := range calls {
-		r.emit(Event{
-			Kind:       EventToolArgs,
-			ToolCallID: c.ID,
-			ToolName:   c.Name,
-			ToolInput:  c.Arguments,
-			ToolQueued: true,
-		})
+		r.announceQueuedCall(c)
 	}
 }
 
-// runBatchConcurrently executes a batch of read-only calls at once.
+// announceQueuedCall is announceQueuedCalls for one call: a sub-agent that is
+// waiting for a concurrency slot is queued for the same reason, and its card
+// must look the same.
+func (r *runner) announceQueuedCall(c llm.ToolCall) {
+	r.emit(Event{
+		Kind:       EventToolArgs,
+		ToolCallID: c.ID,
+		ToolName:   c.Name,
+		ToolInput:  c.Arguments,
+		ToolQueued: true,
+	})
+}
+
+// runBatchConcurrently executes a batch of parallel-safe calls at once.
 //
 // Results keep the model's order — the next model round must see one result per
 // call, and the clients pair them by id but the conversation reads better in
 // request order. Each call emits its own events as it runs, so the UI shows the
 // calls finishing out of order, which is what actually happened.
+//
+// Sub-agent (`task`) calls are the one kind that is CAPPED (see
+// Policy.ParallelSubagents): each running child holds a model stream of its
+// own, so an unbounded fan-out meets the provider's rate limit head-on. The
+// calls past the cap wait their turn — announced as queued, exactly like the
+// calls of a sequential batch — and start as a slot frees. Nothing here is
+// refused: the per-turn COUNT cap (MaxSubagents) is what refuses.
 func (r *runner) runBatchConcurrently(env tools.Env, calls []llm.ToolCall) []*llm.ToolResult {
 	results := make([]*llm.ToolResult, len(calls))
 	var wg sync.WaitGroup
-	for i, c := range calls {
+	start := func(run func()) {
 		wg.Add(1)
-		go func(i int, c llm.ToolCall) {
+		go func() {
 			defer wg.Done()
-			results[i] = r.executeTool(env, c)
-		}(i, c)
+			run()
+		}()
+	}
+
+	// Everything that is not a sub-agent starts at once, as it always has.
+	var tasks []int
+	for i, c := range calls {
+		if c.Name == taskToolName {
+			tasks = append(tasks, i)
+			continue
+		}
+		start(func() { results[i] = r.executeToolSafely(env, c) })
+	}
+	if len(tasks) == 0 {
+		wg.Wait()
+		return results
+	}
+
+	// Which calls may become sub-agents — and which child ordinal each gets —
+	// is decided here, in the order the model wrote them, before a single task
+	// goroutine runs. See reserveSubagentSlots.
+	r.reserveSubagentSlots(calls, tasks)
+
+	// The calls beyond the cap are WAITING, not running: say so up front, so
+	// their cards show the brief instead of an empty spinner until a slot
+	// frees. The queued flag is cleared by the call's own args event, which
+	// executeTool emits the moment it really starts.
+	limit := r.spec.Policy.ParallelSubagents()
+	for _, i := range tasks[min(limit, len(tasks)):] {
+		r.announceQueuedCall(calls[i])
+	}
+	// A slot is taken before the goroutine starts, so the waiting ones stay
+	// parked in request order and never pile up as blocked goroutines.
+	slots := make(chan struct{}, limit)
+	for _, i := range tasks {
+		c := calls[i]
+		slots <- struct{}{}
+		start(func() {
+			defer func() { <-slots }()
+			results[i] = r.executeToolSafely(env, c)
+		})
 	}
 	wg.Wait()
 	return results
@@ -2072,6 +2207,26 @@ func (r *runner) runBatchConcurrently(env tools.Env, calls []llm.ToolCall) []*ll
 // budget is spent, so nothing further in this batch can run.
 func batchTerminated(results []*llm.ToolResult) bool {
 	return len(results) > 0 && results[len(results)-1].Terminate
+}
+
+// executeToolSafely runs one call of a CONCURRENT batch, turning a panic into
+// that call's error result instead of an outage.
+//
+// Run's own recover covers the goroutine that drives the loop; a batch's calls
+// run on goroutines of their own, and nothing recovers on those. This agent
+// lives inside the ClawBench process, so an unrecovered panic in a tool — and
+// `task` is now by far the largest body of code that runs there — would be an
+// outage for every other session and feature. The recovery mirrors
+// executeTool's result shape, and refuseTool's args+end pair closes the card.
+func (r *runner) executeToolSafely(env tools.Env, c llm.ToolCall) (res *llm.ToolResult) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			slog.Error("agentcore: panic in concurrent tool call",
+				"tool", c.Name, "call", c.ID, "panic", rec, "stack", string(debug.Stack()))
+			res = r.refuseTool(c, fmt.Sprintf("The tool %q crashed: %v", c.Name, rec))
+		}
+	}()
+	return r.executeTool(env, c)
 }
 
 // executeTool runs one call and reports it to the UI before and after.
@@ -2238,7 +2393,7 @@ func closingPrompt(reason string) string {
 		return "Your replies kept hitting the model's output limit before the tool calls were complete, " +
 			"so none of them ran this turn. Reply to the user in a few sentences: what you have actually " +
 			"completed, what is still missing, and how the work should be split into smaller steps " +
-			"(for example one sub-agent at a time). Do not claim anything you did not actually do."
+			"(shorter prompts, and no more than one tool call per reply). Do not claim anything you did not actually do."
 	}
 	limit := "step budget for this turn"
 	if reason == StopMaxToolCalls {
@@ -2340,7 +2495,7 @@ func (r *runner) finish(reason string, limit int) {
 		Truncated:     r.lastTruncated,
 		Rounds:        r.spec.Budget.Rounds(),
 		ToolCalls:     r.spec.Budget.ToolCalls(),
-		TotalUsage:    r.usage,
+		TotalUsage:    r.usageTotal(),
 		Summary:       r.summary,
 		ContextTokens: used,
 		WindowTokens:  window,

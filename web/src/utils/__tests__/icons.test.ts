@@ -6,12 +6,12 @@ describe('TOOL_ICONS', () => {
   it('has an entry for every known tool name', () => {
     const expectedTools = [
       'Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'WebSearch', 'WebFetch',
-      'Agent', 'Task', 'Skill', 'AskUserQuestion', 'TaskCreate', 'TaskUpdate',
+      'Agent', 'Task', 'Skill', 'TaskCreate', 'TaskUpdate',
       'TaskList', 'TaskGet', 'TaskStop', 'TaskOutput', 'EnterPlanMode', 'ExitPlanMode',
       'LS', 'PowerShell', 'SendMessage', 'NotebookEdit', 'TodoWrite', 'LSP',
       'ImageGen', 'EnterWorktree', 'LeaveWorktree', 'ComputerUse', 'TeamCreate',
       'TeamDelete', 'WeChatReply', 'WeComReply', 'save_memory', 'DeepThink',
-      'StructuredOutput', 'SkillManage', 'Monitor', 'PermissionApproval',
+      'StructuredOutput', 'SkillManage', 'Monitor',
       'MultiEdit', 'TodoRead', 'Git',
     ]
     for (const name of expectedTools) {
@@ -131,8 +131,14 @@ describe('toolDisplayName', () => {
     expect(toolDisplayName('mcp__acme__deploy')).toBe('mcp__acme__deploy')
   })
 
-  it('returns displayName when provided', () => {
-    expect(toolDisplayName('Agent', undefined, 'Explore Agent')).toBe('Explore Agent')
+  it('prefers the declared title over a provided displayName', () => {
+    // 覆盖顺序 (design 「覆盖顺序」): the declaration's title rule runs first.
+    withLocale('en', () => {
+      expect(toolDisplayName('Agent', undefined, 'Explore Agent')).toBe('Agent')
+      expect(toolDisplayName('Read', undefined, 'Custom')).toBe('Read file')
+    })
+    // A tool with no declaration still falls back to the pre-extracted name.
+    expect(toolDisplayName('mcp__acme__deploy', undefined, 'Custom')).toBe('Custom')
   })
 
   it('PascalCases the subagent_type for Agent calls', () => {
@@ -149,7 +155,7 @@ describe('toolDisplayName', () => {
     expect(toolDisplayName('Sub Agent', { agent: 'explore' })).toBe('Explore')
     // No type reported → the localized Agent label, never the raw "subagent".
     withLocale('en', () => expect(toolDisplayName('subagent', {})).toBe('Agent'))
-    withLocale('zh', () => expect(toolDisplayName('subagent', {})).toBe('智能体'))
+    withLocale('zh', () => expect(toolDisplayName('subagent', {})).toBe('专家'))
   })
 
   it('ignores subagent_type for non-Agent/Task tools', () => {
@@ -167,8 +173,11 @@ describe('toolDisplayName', () => {
     expect(toolDisplayName('task', { subagent_type: 'plan' })).toBe('Plan')
   })
 
-  it('prefers displayName over subagent_type', () => {
-    expect(toolDisplayName('Agent', { subagent_type: 'explore' }, 'Custom')).toBe('Custom')
+  it('the declared title rule outranks displayName (Agent subagent_type)', () => {
+    // The subagent-type rule is part of Agent's declared title, so it runs
+    // before the backend's display_name (design 「覆盖顺序」).
+    expect(toolDisplayName('Agent', { subagent_type: 'explore' }, 'Custom')).toBe('Explore')
+    expect(toolDisplayName('TaskOutput', undefined, 'Custom')).toBe('View background task output')
   })
 
   it('returns the localized generic label when input has no subagent_type', () => {
@@ -177,8 +186,8 @@ describe('toolDisplayName', () => {
       expect(toolDisplayName('Agent', { other: 'value' })).toBe('Agent')
     })
     withLocale('zh', () => {
-      expect(toolDisplayName('Agent', {})).toBe('智能体')
-      expect(toolDisplayName('Agent', { other: 'value' })).toBe('智能体')
+      expect(toolDisplayName('Agent', {})).toBe('专家')
+      expect(toolDisplayName('Agent', { other: 'value' })).toBe('专家')
     })
   })
 
@@ -238,9 +247,11 @@ describe('toolDisplayName', () => {
       })
     })
 
-    it('keeps an explicit display_name override', () => {
+    it('lets the declared task title outrank an explicit display_name', () => {
       withLocale('en', () => {
-        expect(toolDisplayName('TaskOutput', undefined, 'Custom')).toBe('Custom')
+        expect(toolDisplayName('TaskOutput', undefined, 'Custom')).toBe('View background task output')
+        // An undeclared name still shows the provided display_name.
+        expect(toolDisplayName('mcp__acme__deploy', undefined, 'Custom')).toBe('Custom')
       })
     })
 

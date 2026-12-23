@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"clawbench/internal/apphost"
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -322,6 +323,10 @@ func TestMarketInstallAppFailureWritesNoLedger(t *testing.T) {
 		version TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL DEFAULT '',
 		installed_at INTEGER NOT NULL, checked_at INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (kind, local_key))`); err != nil {
+		t.Fatal(err)
+	}
+	// 装应用会同步应用自带的工作流，这一步要读写 workflows 表。
+	if _, err := store.WriteExec(dbschema.WorkflowsDDL); err != nil {
 		t.Fatal(err)
 	}
 	srv := fakeAppIndex(t)

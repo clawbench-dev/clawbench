@@ -39,14 +39,11 @@ func IsAITokenRequest(r *http.Request) bool {
 }
 
 // sessionToken returns the token a valid "clawbench_session" cookie must match.
-// CookieToken (cryptographically random) is preferred; SessionToken is the
-// legacy fallback kept for backward compatibility during migration.
-// (ISS-117, ISS-131, ISS-183)
+// Startup always issues CookieToken (a random token, decoupled from the
+// password hash) when a password is configured, so this is the only value the
+// cookie can be checked against.
 func sessionToken() string {
-	if model.CookieToken != "" {
-		return model.CookieToken
-	}
-	return model.SessionToken
+	return model.CookieToken
 }
 
 // IsAuthenticated reports whether the request carries a valid session cookie
@@ -65,6 +62,9 @@ func IsAuthenticated(r *http.Request) bool {
 		return true
 	}
 	validateToken := sessionToken()
+	if validateToken == "" {
+		return false
+	}
 	cookie, err := r.Cookie(model.ScopedCookieName(model.SessionCookie))
 	return err == nil && cookie != nil &&
 		subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(validateToken)) == 1

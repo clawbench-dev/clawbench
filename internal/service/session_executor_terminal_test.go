@@ -94,7 +94,7 @@ func TestSessionExecutor_DoneMetadataReachesLedger(t *testing.T) {
 func TestSessionExecutor_SystemMessageIsPersisted(t *testing.T) {
 	executor, sid := newTerminalTestExecutor(t)
 
-	const notice = "本轮已达到 100 轮模型往返上限，智能体已提前收尾。"
+	const notice = "本轮已达到 100 轮模型往返上限，专家已提前收尾。"
 	runTerminalEvents(executor, []ai.StreamEvent{
 		{Type: "content", Content: "partial answer"},
 		{Type: "system_message", SystemMessage: &ai.SystemMessageData{Content: notice}},
