@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -31,9 +32,15 @@ func TestRunner_ScriptNodeOutcomes(t *testing.T) {
 	require.Equal(t, NodeSucceeded, out.Status)
 	require.Contains(t, out.Output, "hello-run")
 
-	// 失败（退出码非 0 + stderr）。
+	// 失败（退出码非 0 + stderr）。Windows 下回退到 cmd.exe，语法不同。
+	failScript := "echo bad >&2; exit 3"
+	timeoutScript := "sleep 3"
+	if runtime.GOOS == "windows" {
+		failScript = "echo bad 1>&2 & exit 3"
+		timeoutScript = "ping -n 4 127.0.0.1 >nul"
+	}
 	out = e.runScriptNode(context.Background(), nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: "echo bad >&2; exit 3", TimeoutSec: 5},
+		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: failScript, TimeoutSec: 5},
 		RunSessionID: "sess", ProjectPath: t.TempDir(),
 	})
 	require.Equal(t, NodeFailed, out.Status)
@@ -52,7 +59,7 @@ func TestRunner_ScriptNodeOutcomes(t *testing.T) {
 
 	// 超时。
 	out = e.runScriptNode(context.Background(), nodeStart{
-		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: "sleep 3", TimeoutSec: 1},
+		Node:         Node{ID: "a", Name: "a", Type: NodeTypeScript, ScriptLanguage: "shell", Script: timeoutScript, TimeoutSec: 1},
 		RunSessionID: "sess", ProjectPath: t.TempDir(),
 	})
 	require.Equal(t, NodeFailed, out.Status)

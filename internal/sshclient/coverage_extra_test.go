@@ -19,7 +19,9 @@ func TestDialValidationAndDefaultPort(t *testing.T) {
 	if err == nil {
 		t.Fatal("default port dial should fail on localhost")
 	}
-	if !errors.Is(err, ErrUnreachable) && !errors.Is(err, ErrHandshake) {
+	// Some runners (Windows) already have an SSH daemon on 22, which answers
+	// with ErrAuth instead of refusing the connection.
+	if !errors.Is(err, ErrUnreachable) && !errors.Is(err, ErrHandshake) && !errors.Is(err, ErrAuth) {
 		t.Fatalf("default port dial = %v", err)
 	}
 }
