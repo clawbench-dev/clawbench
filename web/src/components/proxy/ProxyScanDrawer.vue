@@ -15,51 +15,11 @@
     </template>
 
     <div class="port-scan-content">
-      <!-- Mode 1/2: server host / this host's subnet -->
-      <div v-if="mode !== 'bridge'" class="port-scan-segments">
-        <button
-          type="button"
-          class="port-scan-segment"
-          :class="{ active: mode === 'server' }"
-          data-action="scan-segment-server"
-          @click="$emit('switch-mode', 'server')"
-        >{{ t('proxy.scanTabServer') }}</button>
-        <button
-          type="button"
-          class="port-scan-segment"
-          :class="{ active: mode === 'lan' }"
-          :disabled="!lanSupported"
-          :title="lanSupported ? '' : t('proxy.lanScanUnsupported')"
-          data-action="scan-segment-lan"
-          @click="$emit('switch-mode', 'lan')"
-        >{{ t('proxy.scanTabLan') }}</button>
-      </div>
-
       <div class="scan-hint" data-role="scan-hint">{{ modeHint }}</div>
-
-      <!-- LAN network selector (LAN mode only) -->
-      <div v-if="mode === 'lan' && lanSupported" class="lan-scan-bar">
-        <label class="lan-scan-label">{{ t('proxy.lanInterfaceLabel') }}</label>
-        <select class="port-add-select lan-scan-select" :value="lanSubnet" @change="onSubnetChange">
-          <option v-for="i in lanInterfaces" :key="i.cidr" :value="i.cidr">
-            {{ i.name }} — {{ i.ip }} ({{ i.cidr }})
-          </option>
-        </select>
-      </div>
 
       <!-- Scanning skeleton -->
       <div v-if="busy" class="port-scan-loading port-scan-loading--skeleton">
         <PanelSkeleton variant="list" :rows="6" :meta="true" :label="busyLabel" />
-      </div>
-
-      <!-- LAN unsupported / no interfaces -->
-      <div v-else-if="mode === 'lan' && !lanSupported" class="port-scan-empty port-scan-hint">
-        <Info class="empty-state__icon" />
-        <span>{{ t('proxy.lanScanUnsupported') }}</span>
-      </div>
-      <div v-else-if="mode === 'lan' && lanInterfaces.length === 0" class="port-scan-empty port-scan-hint">
-        <Info class="empty-state__icon" />
-        <span>{{ t('proxy.lanScanNoInterfaces') }}</span>
       </div>
 
       <!-- Error -->
@@ -159,7 +119,7 @@ import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
-import { ChevronDown, CircleAlert, Info, Search } from 'lucide-vue-next'
+import { ChevronDown, CircleAlert, Search } from 'lucide-vue-next'
 
 /** Per-device port chips shown before the "show all" link. */
 const PORT_CHUNK = 24
@@ -172,7 +132,7 @@ const { t } = useI18n()
 
 const props = defineProps({
   open: { type: Boolean, default: false },
-  /** 'server' (server host) | 'lan' (this host's subnet) | 'bridge' (a bridge's scan result). */
+  /** 'server' (ports on the server host) | 'lan' (the server's own subnet) | 'bridge' (a bridge's scan result). */
   mode: { type: String, default: 'server' },
   mappings: { type: Array, default: () => [] },
   bridgeId: { type: String, default: '' },
@@ -182,15 +142,12 @@ const props = defineProps({
   detectedPorts: { type: Array, default: () => [] },
   scanning: { type: Boolean, default: false },
   scanError: { type: String, default: '' },
-  lanSupported: { type: Boolean, default: false },
   lanScanning: { type: Boolean, default: false },
   lanScanError: { type: String, default: '' },
-  lanInterfaces: { type: Array, default: () => [] },
-  lanSubnet: { type: String, default: '' },
   lanDevices: { type: Array, default: () => [] },
   lanScanTruncated: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close', 'rescan', 'switch-mode', 'pick', 'subnet-change'])
+const emit = defineEmits(['close', 'rescan', 'pick'])
 
 const query = ref('')
 const onlyUnmapped = ref(false)
@@ -218,7 +175,7 @@ const drawerTitle = computed(() => {
 })
 
 const rescanTitleKey = computed(() => {
-  if (props.mode === 'lan') return 'proxy.lanScanRescan'
+  if (props.mode === 'lan') return 'proxy.serverScanLanButton'
   if (isBridgeMode.value) return 'proxy.bridgeScanAgain'
   return 'proxy.rescan'
 })
@@ -368,10 +325,6 @@ function pick(group, p) {
     protocol: p.protocol,
     bridgeId: props.bridgeId,
   })
-}
-
-function onSubnetChange(event) {
-  emit('subnet-change', event.target.value)
 }
 
 function resetView(keepOpenFirst = true) {
@@ -699,79 +652,10 @@ const emptyText = computed(() => {
   text-align: center;
 }
 
-/* 扫描抽屉的两个分段（服务器本机 / 本机所在网段） */
-.port-scan-segments {
-  display: flex;
-  gap: var(--space-2);
-  flex-shrink: 0;
-}
-
-.port-scan-segment {
-  flex: 1;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary, #f8f9fa);
-  color: var(--text-secondary, #666);
-  font-size: var(--font-size-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all var(--duration-base);
-}
-
-.port-scan-segment.active {
-  border-color: var(--accent-color, #0066cc);
-  color: var(--accent-color, #0066cc);
-  font-weight: var(--font-weight-semibold);
-}
-
-.port-scan-segment:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
-
-/* 局域网段：网段下拉 */
-.lan-scan-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-shrink: 0;
-}
-
-.lan-scan-label {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary, #666);
-  flex-shrink: 0;
-}
-
-.lan-scan-select {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-}
-
 .lan-scan-truncated {
   font-size: var(--font-size-2xs);
   color: var(--text-muted, #999);
   line-height: 1.4;
 }
 
-.port-add-select {
-  width: 100%;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-lg);
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #1a1a1a);
-  font-family: inherit;
-  cursor: pointer;
-  box-sizing: border-box;
-}
-
-.port-add-select:focus {
-  outline: none;
-  border-color: var(--accent-color, #0066cc);
-}
 </style>
