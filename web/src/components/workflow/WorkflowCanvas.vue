@@ -32,6 +32,7 @@ import { appLog } from '@/utils/appLog'
 import { getWideScreenState, toggleChatPane } from '@/composables/useWideScreenLayout'
 import { useDialog } from '@/composables/useDialog'
 import { useTabPanelScope } from '@/composables/tabPanelScope'
+import { hasOpenDrawer } from '@/utils/drawerStack'
 import { useToast } from '@/composables/useToast'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
@@ -470,12 +471,27 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
   if (locked.value) return
-  const tag = (e.target as HTMLElement)?.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  // 删除/退格键只在该敲「删节点」的时候算数：焦点在输入框 / 代码编辑器（CodeMirror
+  // 的 contenteditable）里时，退格是删字，绝不能拿去删节点；有确认框或抽屉开着
+  // 时同理（抽屉里的编辑器文字流回 window 监听时 target 常常已经不是输入框本身）。
   if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedNodeId.value || selectedEdgeId.value)) {
+    if (isEditableKeyTarget(e.target)) return
+    if (dialog.state.value.visible || hasOpenDrawer.value) return
     e.preventDefault()
     deleteSelected()
   }
+}
+
+/** 键盘事件的目标是不是「正在输入文字」的控件：输入框 / 文本域 / 下拉框 / 任何可编辑区。 */
+function isEditableKeyTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  // CodeMirror 把焦点放在 .cm-content（contenteditable）上；jsdom 没有
+  // isContentEditable 属性，所以还要认 closest('.cm-content')。
+  if (el.isContentEditable) return true
+  return !!(el.closest && el.closest('.cm-content'))
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
