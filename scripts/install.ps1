@@ -230,6 +230,13 @@ function Get-NodeVersion([string]$Exe) {
   return $null
 }
 
+function Download-Node([string]$Url, [string]$Destination) {
+  Write-Info "下载地址：$Url"
+  # 只在下载大文件时显示 PowerShell 的进度条，其余探活请求保持安静。
+  $ProgressPreference = 'Continue'
+  Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -TimeoutSec 600
+}
+
 if (Test-Path (Join-Path $NodeDir 'node.exe')) {
   $nodeExe = Join-Path $NodeDir 'node.exe'
   $npmCmd = Join-Path $NodeDir 'npm.cmd'
@@ -300,19 +307,20 @@ if (-not $nodeExe) {
   try {
     $zip = Join-Path $tmp $file
     try {
-      (New-Object System.Net.WebClient).DownloadFile($url, $zip)
+      Download-Node $url $zip
     } catch {
       if ($MirrorBase -ne $MirrorAlt) {
-        Write-Info '镜像下载失败，换官方源重试'
+        Write-Warn "镜像下载失败：$($_.Exception.Message)，换官方源重试"
         $MirrorBase = $MirrorAlt
         $url = "$MirrorBase/$version/$file"
-        (New-Object System.Net.WebClient).DownloadFile($url, $zip)
+        Download-Node $url $zip
       } else {
         throw
       }
     }
 
     # 校验和能拿到就校验；拿不到不阻断（镜像偶尔抽风）
+    Write-Info '校验 Node.js 安装包...'
     $expected = $null
     try {
       $sums = (Invoke-WebRequest -Uri "$MirrorBase/$version/SHASUMS256.txt" -UseBasicParsing -TimeoutSec 30).Content
@@ -328,6 +336,7 @@ if (-not $nodeExe) {
       if ($expected -ne $actual) { Fail 'Node.js 安装包校验失败（下载不完整），请重试' }
     }
 
+    Write-Info '解压 Node.js 安装包...'
     Expand-Archive -Path $zip -DestinationPath $tmp -Force
     $inner = Join-Path $tmp "node-$version-win-$nodeArch"
     if (-not (Test-Path $inner)) { Fail '解压后没找到 Node.js 目录' }
@@ -391,9 +400,13 @@ if ($FixedVersion) {
 }
 New-Item -ItemType Directory -Path $NpmPrefix -Force | Out-Null
 
+Write-Info "npm 下载源：$NpmRegistry（下面会显示请求及重试日志）"
 & $npmCmd install -g $npmSpec `
   --prefix $NpmPrefix `
   --registry $NpmRegistry `
+  --loglevel verbose `
+  --fetch-retries 1 `
+  --fetch-timeout 300000 `
   --no-fund `
   --no-audit
 
