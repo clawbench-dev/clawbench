@@ -26,7 +26,7 @@ import (
 func adoptForBackstop(t *testing.T, sessionID string) *ACPConn {
 	t.Helper()
 	release := make(chan struct{})
-	SetBackgroundTurnCallback(func(_ string, _ <-chan StreamEvent, _ func()) {
+	SetBackgroundTurnCallback(func(_ context.Context, _ string, _ <-chan StreamEvent, _ func()) {
 		<-release
 	})
 	t.Cleanup(func() {

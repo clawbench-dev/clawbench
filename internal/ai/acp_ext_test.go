@@ -430,13 +430,10 @@ func TestSessionEnd_DebouncerFlushedBeforeTerminal(t *testing.T) {
 	c := NewClawBenchACPClient()
 	c.connRef = &ACPConn{clawbenchSID: "cb-1"}
 
-	ch := make(chan StreamEvent, 16)
-	c.mu.Lock()
-	c.sessionRoutes["acp-1"] = ch
-	c.debouncers["acp-1"] = newToolCallDebouncer(ch, c.connRef)
-	turn := &backgroundTurn{ch: ch, route: ch, requestID: "req-1"}
-	c.backgroundTurns["acp-1"] = &adoptedTurnBox{box: [1]*backgroundTurn{turn}}
-	c.mu.Unlock()
+	turn, ok := c.beginBackgroundTurn("acp-1", "req-1")
+	require.True(t, ok)
+	defer c.releaseBackgroundRoute("acp-1", turn)
+	ch := turn.ch
 
 	// Buffer a non-terminal tool_call_update in the debouncer, then close the
 	// turn: only an update is debounced (an initial tool_call flushes at once).

@@ -740,14 +740,17 @@ func tryClaimSessionRun(sessionID string) (ctx context.Context, created bool) {
 	if !created {
 		return ctx, false
 	}
+	announceSessionRun(sessionID)
+	return ctx, true
+}
 
+func announceSessionRun(sessionID string) {
 	// Reset the terminal-push guard so a new run of the same session can push again.
 	terminalPushDone.Delete(sessionID)
 
 	// Emit event so frontends know the session started running
 	EmitSessionEvent(sessionID, "running", false)
 
-	return ctx, true
 }
 
 // RegisterSessionCancel makes a caller-owned execution cancellable by recording
@@ -786,8 +789,9 @@ func UnregisterSessionCancel(sessionID string) {
 // rather than in its own map, so "which turn is running" and "is this session
 // running" cannot disagree.
 type sessionTurn struct {
-	id     uint64
-	cancel context.CancelFunc
+	id       uint64
+	cancel   context.CancelFunc
+	userStop func()
 }
 
 // turnSeq hands out the turn ids. Monotonic, never reused.
@@ -797,10 +801,14 @@ var turnSeq atomic.Uint64
 // and returns its id. Overwrites any previous turn's entry (only one turn runs
 // at a time).
 func RegisterSessionTurnCancel(sessionID string, cancel context.CancelFunc) uint64 {
+	return registerSessionTurnCancel(sessionID, cancel, nil)
+}
+
+func registerSessionTurnCancel(sessionID string, cancel context.CancelFunc, userStop func()) uint64 {
 	id := turnSeq.Add(1)
 	registryMu.Lock()
 	if r, ok := registry[sessionID]; ok {
-		r.turn = &sessionTurn{id: id, cancel: cancel}
+		r.turn = &sessionTurn{id: id, cancel: cancel, userStop: userStop}
 	}
 	// No runner means no execution to interrupt. Creating a runner here would
 	// register a session whose ctx/cancel are nil: IsSessionRunning would report
@@ -911,6 +919,9 @@ func InterruptSessionTurnIfCurrent(sessionID string, expectedTurnID uint64) bool
 		// still clear the queue rather than being treated as a redirect).
 		slog.Info("interrupt: turn already had a cancel reason; keeping it",
 			"session", sessionID)
+	}
+	if t.userStop != nil {
+		t.userStop()
 	}
 	t.cancel()
 	return true
@@ -1028,7 +1039,7 @@ func CancelSession(sessionID string) bool {
 	// registry does NOT mean no turn is running — the goroutine here keeps
 	// writing to the DB for a while. To wait for that, use the package-level
 	// turnInFlightCount in run_turn.go (beginTurn), not this registry.
-	runner, ok := takeRunner(sessionID)
+	runner, ok := takeRunner(sessionID, true)
 	if !ok {
 		// Not running — already cancelled (idempotent).
 		return true
@@ -1066,6 +1077,11 @@ func CancelSession(sessionID string) bool {
 	// next turn's permission gate (msg 43596: next turn spuriously resolved
 	// as cancelled / outcome=CANCELLED).
 	sessionCancelReasons.Store(sessionID, "user")
+	// A turn can also be waiting on an autonomous ACP reply with no prompt
+	// RPC in flight. Its user-stop handler owns that notification.
+	if runner.turn != nil && runner.turn.userStop != nil {
+		runner.turn.userStop()
+	}
 	// NOTE: do NOT clear queued messages here — the goroutine's RunDrainLoop
 	// cancel branch collects the queueIDs, clears them and emits queue_cancel
 	// itself. Clearing first would lose the queue_cancel event.
@@ -1107,7 +1123,7 @@ func CancelSession(sessionID string) bool {
 // Used when the WS client has disconnected and we want to stop the AI goroutine
 // to prevent zombie processes.
 func ForceCancelSession(sessionID string) {
-	runner, ok := takeRunner(sessionID)
+	runner, ok := takeRunner(sessionID, true)
 	if !ok {
 		return
 	}

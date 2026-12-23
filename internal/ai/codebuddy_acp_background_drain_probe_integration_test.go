@@ -3,6 +3,7 @@
 package ai
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -204,7 +205,7 @@ func TestCodebuddyACP_BackgroundDrain_AdoptedAsTurn(t *testing.T) {
 	// but everything up to the callback (announcement parsing, route opening,
 	// frame routing, session_end detection) is the real code path.
 	adopted := make(chan *backgroundDrainRecorder, 4)
-	SetBackgroundTurnCallback(func(sid string, events <-chan StreamEvent, end func()) {
+	SetBackgroundTurnCallback(func(_ context.Context, sid string, events <-chan StreamEvent, end func()) {
 		rec := &backgroundDrainRecorder{sid: sid, finished: make(chan struct{})}
 		select {
 		case adopted <- rec:

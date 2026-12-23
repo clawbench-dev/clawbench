@@ -1,6 +1,9 @@
 package ai
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // ---------------------------------------------------------------------------
 // Global function variables — set by the application startup to break
@@ -52,6 +55,21 @@ func SetAutoApproveGetter(fn func(clawbenchSID string) bool) {
 	getSessionAutoApprove = fn
 }
 
+var (
+	getBackgroundDetach = func(string) bool { return false }
+	getSessionCruise    = func(string) bool { return false }
+)
+
+// SetBackgroundDetachGetter installs the session-type policy at startup.
+func SetBackgroundDetachGetter(fn func(clawbenchSID string) bool) {
+	getBackgroundDetach = fn
+}
+
+// SetSessionCruiseGetter installs the live cruise-state lookup at startup.
+func SetSessionCruiseGetter(fn func(clawbenchSID string) bool) {
+	getSessionCruise = fn
+}
+
 // getSessionModeID is the global function for looking up the mode a session was
 // last running, from its persisted context_state.
 //
@@ -101,19 +119,19 @@ func SetTimelineSessionResolver(fn func(clawbenchSID string) string) {
 // back to the previous drop behavior.
 var (
 	backgroundTurnMu sync.RWMutex
-	onBackgroundTurn func(clawbenchSID string, events <-chan StreamEvent, end func())
+	onBackgroundTurn func(handoff context.Context, clawbenchSID string, events <-chan StreamEvent, end func())
 )
 
 // SetBackgroundTurnCallback registers the consumer for agent-initiated turns.
 // Must be called once during startup, before any agent connection is spawned.
-func SetBackgroundTurnCallback(fn func(clawbenchSID string, events <-chan StreamEvent, end func())) {
+func SetBackgroundTurnCallback(fn func(handoff context.Context, clawbenchSID string, events <-chan StreamEvent, end func())) {
 	backgroundTurnMu.Lock()
 	onBackgroundTurn = fn
 	backgroundTurnMu.Unlock()
 }
 
 // backgroundTurnHandler returns the registered consumer, or nil.
-func backgroundTurnHandler() func(string, <-chan StreamEvent, func()) {
+func backgroundTurnHandler() func(context.Context, string, <-chan StreamEvent, func()) {
 	backgroundTurnMu.RLock()
 	defer backgroundTurnMu.RUnlock()
 	return onBackgroundTurn

@@ -306,13 +306,14 @@ func newSyncReplayConn(t *testing.T, agent *model.Agent, buf []acp.SessionNotifi
 func TestHistorySyncWaitsForActiveTurn(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
+	ai.GetACPConnManager() // its sweeper must not start inside the bubble
 	synctest.Test(t, func(t *testing.T) {
 		const sid = "sync-waits"
 		run, ok := service.TryClaimSessionRun(sid)
 		require.True(t, ok)
 		acquired := make(chan func(), 1)
 		go func() {
-			_, release, err := claimHistorySync(t.Context(), sid)
+			_, release, err := claimHistorySync(t.Context(), sid, sid)
 			if err == nil {
 				acquired <- release
 			}
@@ -326,6 +327,73 @@ func TestHistorySyncWaitsForActiveTurn(t *testing.T) {
 		release()
 		require.False(t, service.IsSessionRunning(sid))
 	})
+}
+
+func TestHistorySyncWaitsForDetachedTaskUntilRequestCancelled(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+	synctest.Test(t, func(t *testing.T) {
+		const sid = "sync-detached-task"
+		client := ai.NewClawBenchACPClient()
+		mgr := ai.GetACPConnManager()
+		conn := ai.NewACPConnForTest(&model.Agent{ID: "fixture"}, sid)
+		conn.SetClientForTest(client)
+		mgr.SetConnForTest(sid, conn)
+		defer mgr.CloseConn(sid)
+		client.RegisterSession("s", make(chan ai.StreamEvent, 1))
+		require.NoError(t, client.SessionUpdate(t.Context(), acp.SessionNotification{
+			SessionId: "s",
+			Update: acp.SessionUpdate{SessionInfoUpdate: &acp.SessionSessionInfoUpdate{
+				Meta: acptest.PatchMeta(map[string]any{
+					"clawbench/backgroundEvent": map[string]any{"id": "shell", "kind": "shell", "state": "started"},
+				}),
+			}},
+		}))
+		client.UnregisterSession("s")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			_, release, err := claimHistorySync(ctx, sid, sid)
+			if release != nil {
+				release()
+			}
+			result <- err
+		}()
+		synctest.Wait()
+		require.Empty(t, result)
+		require.False(t, service.IsSessionRunning(sid), "sync must leave the runner available while it waits")
+		cancel()
+		require.ErrorIs(t, <-result, context.Canceled)
+	})
+}
+
+// Losing the connection to someone else after claiming the session synced
+// nothing. That must not reach the user as a completed reply, and a message
+// that was queued meanwhile still needs a consumer.
+func TestHistorySyncLosingTheConnectionIsNotACompletion(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	sid, err := service.CreateSession(env.ProjectDir, "claude", "Test", "", "", "default", "chat")
+	require.NoError(t, err)
+	mgr := ai.GetACPConnManager()
+	conn := ai.NewACPConnForTest(&model.Agent{ID: "fixture"}, sid)
+	conn.SetClientForTest(ai.NewClawBenchACPClient())
+	mgr.SetConnForTest(sid, conn)
+	defer mgr.CloseConn(sid)
+	release, ok := conn.ReserveHistorySync()
+	require.True(t, ok)
+	defer release()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_, _, err = claimHistorySync(ctx, sid, sid)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.False(t, service.IsSessionRunning(sid))
+	var completed int
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM notifications WHERE subject_id = ? AND event_type = 'completed'", sid).Scan(&completed))
+	require.Zero(t, completed)
 }
 
 func TestServeACPSyncSession_CancellationPreservesHistory(t *testing.T) {
@@ -393,7 +461,7 @@ func TestServeACPSyncSession_CancellationPreservesHistory(t *testing.T) {
 func TestHistorySyncAlreadyCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, release, err := claimHistorySync(ctx, "sync-already-canceled")
+	_, release, err := claimHistorySync(ctx, "sync-already-canceled", "sync-already-canceled")
 	require.ErrorIs(t, err, context.Canceled)
 	require.Nil(t, release)
 	require.False(t, service.IsSessionRunning("sync-already-canceled"))

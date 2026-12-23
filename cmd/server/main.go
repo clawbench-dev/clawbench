@@ -1362,6 +1362,8 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 
 	// Inject auto-approve getter for ACP permission auto-approval
 	ai.SetAutoApproveGetter(service.GetSessionAutoApprove)
+	ai.SetBackgroundDetachGetter(service.SessionDetachesBackgroundWork)
+	ai.SetSessionCruiseGetter(service.GetSessionCruise)
 
 	// Inject session mode getter so a respawned ACP connection starts from the
 	// mode the session last ran instead of no mode at all (a fresh conn's

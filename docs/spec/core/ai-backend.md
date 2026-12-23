@@ -4,11 +4,17 @@ ClawBench 支持多种 AI 工具，每种工具的调用方式、输出格式各
 
 ## ACP 后台任务与自动续答
 
-ClawBench 在初始化时声明 AIR 扩展能力 `asyncTasks`。支持该扩展的适配器通过 `session/update` 发送 `async_task_spawned`，用 `asyncTaskId` 标识每个任务。对应的 `async_task_state_update` 在 `completed`、`failed` 或 `stopped` 时结束该任务。任务可以并发，活动任务和回合共用原会话的消息通道；历史回放中的旧事件跳过生命周期处理。
+ClawBench 在初始化时声明 AIR 扩展能力 `asyncTasks`。普通单聊的连接还声明 `backgroundSubagents`，会话类型在每次连接建立时确定。支持 AIR 的适配器通过 `session/update` 发送 `async_task_spawned`，用 `asyncTaskId` 标识每个任务。对应的 `async_task_state_update` 在 `completed`、`failed` 或 `stopped` 时结束该任务。任务可以并发，已知任务在连接上跨回合跟踪，历史回放中的旧事件跳过生命周期处理。
 
-如果子任务结束会触发自动验收，适配器可在初始化响应的 `agentCapabilities._meta["clawbench/asyncTaskFollowup"]` 声明 `true`。Claude Agent ACP 原生提供此行为，ClawBench 按握手身份识别。自动回合通过 `taskType: "turn"` 启动，有自己的任务 ID。子任务从前台回复中分离后，ClawBench 等待自动回合结束，将期间的审批、工具调用和答复送回原会话。只报告后台任务的适配器可以在最后一个任务结束时收尾。
+自动回合通过 `taskType: "turn"` 启动，有自己的任务 ID。普通单聊在 `end_turn` 时释放前台回合，并在其未结束的任务卡片上记录 `still running in background`。若自动回合已在原通道开始，先等该回合结束。其余自动回合使用独立通道，等旧运行结清（取消原因、排队消息和终态事件都已处理）后将保序缓冲的帧持久化为新助手消息，等待没有时限。自动回合收到终态就让出通道，后台任务接连完成时，后一个自动回合可以立即开始，各回合按开始顺序写入。新用户回合先取得会话时，通道归用户回合，此前收到的帧仍单独成为一条消息。
 
-CodeBuddy 的 `background_drain` 和 AIR 的独立自动回合复用主动续答通道。原生 Antigravity 通过有限时命令的执行状态和后续回复保留前台通道。连接池跳过仍有消息通道的连接；手动同步历史会等待当前执行结束，再回放外部记录。**CodeBuddy 在后台任务运行期间不发任何生命周期事件**，宿主只能等到任务完成时的 `background_drain` 公告；因此声明 `BackendSpec.ACPUnsolicitedTurns` 的后端不按普通 5 分钟窗口回收，而是保留 60 分钟——进程一旦被回收，CLI 内存里的完成通知随之丢失，续轮永远不会来，resume 也不会补发。
+工作流节点、群成员、定时任务和巡航中的单聊保留等待。发到现有单聊里的定时任务按回复结算，承载它的回合通过 `ChatRequest.AwaitBackground` 同样等待，会话里的其他回合不受影响。任务结束会触发自动验收的适配器可在初始化响应的 `agentCapabilities._meta["clawbench/asyncTaskFollowup"]` 声明 `true`，Claude Agent ACP 的这一能力由握手身份识别。巡航在 `end_turn` 时读取当前开关，若本轮启动了后台子智能体则等待一个自动回合结束。子智能体没有结束信号，因此一轮启动多个时，第一个汇报后就可能继续。
+
+CodeBuddy 的 `background_drain` 和 AIR 的独立自动回合复用主动续答通道。原生 Antigravity 通过有限时命令的执行状态和后续回复保留前台通道。连接池跳过有消息通道或已知后台任务的连接。手动同步历史会等当前执行、已知后台任务和已接管自动回合都结束，再替换连接并回放外部记录；没有结束信号的后台子智能体不在其列，会被同步中断。
+
+CodeBuddy 在后台任务运行期间没有生命周期事件，声明 `BackendSpec.ACPUnsolicitedTurns` 的连接使用 60 分钟回收窗口。Claude Agent ACP 的后台子智能体同样没有 AIR 任务生命周期，启动信号是 `tool_call_update._meta.claudeCode.toolResponse.isAsync: true`。AIR 的工具更新可能省略 `toolName`、`parentToolUseId` 等未变化的键，因此连接按 `toolCallId` 记住父子关系，避免已脱离子智能体的更新混进后续回复。后台子智能体和自动回合发起的权限请求不归属当时登记的回合，那个回合结束不会取消它们的审批卡，只有用户作答、适配器撤回或连接断开才会关闭。只有实际收到启动信号的连接使用 60 分钟窗口。进程回收后，CLI 内存中的续答通知无法通过 resume 补发。
+
+用户停止仍拥有通道的自动回合时，ClawBench 在后续 `session/prompt` 之前写出一次 `session/cancel`，保留连接和独立后台任务，并像停止普通回合一样丢弃停止时已排队的消息。处于 `session/prompt` RPC 内的取消仍由 SDK 发送。回合在等待自己的后台工作时被停止，只有连接上没有更早的后台任务才会终止进程。
 
 ## 流程图
 

@@ -33,7 +33,12 @@ type ChatRequest struct {
 	ConfigOptions      map[string]string
 	Resume             bool // If true, resume an existing session instead of creating new
 	ScheduledExecution bool // If true, this is a task execution — skill-level anti-recursion block
-	HasAttachments     bool // If true, the user message carries file attachments (triggers media rules injection)
+	// AwaitBackground keeps the turn open until the background work it started
+	// has reported back. A task posted into a chat is settled by this turn, so
+	// the turn must not end before the work it launched. (ScheduledExecution is
+	// not set for those: it also changes what the agent is told.)
+	AwaitBackground bool
+	HasAttachments  bool // If true, the user message carries file attachments (triggers media rules injection)
 	// BuiltinBackend records that this turn runs on the in-process built-in
 	// agent, decided ONCE when the request is built.
 	//

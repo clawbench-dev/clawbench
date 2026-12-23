@@ -2810,7 +2810,7 @@ func RunGroupDrainLoop(runCtx context.Context, groupID, projectPath string, firs
 	markDoneAndSendFinal := func(event ai.StreamEvent) {
 		// Clear running BEFORE the terminal event so a loadHistory triggered by
 		// "done" cannot see running=true and reconnect in a loop.
-		SetSessionRunning(groupID, false, true)
+		defer ConcludeSessionRun(runCtx, groupID)()
 		ws.EmitToSession(groupID, event)
 		if event.Type == "done" {
 			if !EmitSessionPushNotification(groupID, statusCompleted) {
