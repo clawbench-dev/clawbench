@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   PROBE_PORTS, NON_HTTP_PORTS, MAX_ADDRESSES,
   ipToInt, intToIp, netmaskToPrefix, cidrOf, normalizeCidr, subnetAddresses,
-  markDefault, resolveScanCidr, classifyPort, scanHosts, scanLan
+  markDefault, resolveScanCidr, resolveAllScanCidrs, classifyPort, scanHosts, scanLan
 } from '../entry/src/main/ets/models/LanScanPolicy.ts';
 
 function corpusPorts() {
@@ -182,6 +182,32 @@ test('scanLan：走一遍完整入口（空网段 → 默认网卡）', async ()
     concurrency: 16
   });
   assert.equal(res.subnet, '192.168.1.0/24');
+  assert.deepEqual(res.subnets, ['192.168.1.0/24']);
   assert.equal(res.scanned, 254);
   assert.deepEqual(res.devices, []);
+});
+
+test('scanLan：空网段扫所有网卡并合并结果', async () => {
+  const list = [
+    iface('eth0', '192.168.1.5', '192.168.1.0/30', true),
+    iface('wg0', '10.8.0.2', '10.8.0.0/30')
+  ];
+  const res = await scanLan('', list, {
+    dial: async (host, port) => port === 80 && (host === '192.168.1.2' || host === '10.8.0.2'),
+    probe: async () => false
+  });
+  assert.equal(res.subnet, '192.168.1.0/30');
+  assert.deepEqual(res.subnets, ['192.168.1.0/30', '10.8.0.0/30']);
+  assert.equal(res.scanned, 4);
+  assert.deepEqual(res.devices.map((d) => d.ip), ['10.8.0.2', '192.168.1.2']);
+});
+
+test('resolveAllScanCidrs：默认网卡排第一并去重', () => {
+  const list = [
+    iface('docker0', '172.17.0.1', '172.17.0.0/16'),
+    iface('eth0', '192.168.1.5', '192.168.1.0/24', true),
+    iface('wg0', '10.8.0.2', '10.8.0.0/24')
+  ];
+  assert.deepEqual(resolveAllScanCidrs(list), ['192.168.1.0/24', '172.17.0.0/16', '10.8.0.0/24']);
+  assert.throws(() => resolveAllScanCidrs([]), /no scannable network interface/);
 });

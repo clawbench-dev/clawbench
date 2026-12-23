@@ -196,7 +196,7 @@ type scanServerPortsResult struct {
 
 type scanLanDevicesArgs struct {
 	Where string `json:"where,omitempty" jsonschema:"由谁去扫：server（默认，服务端自己所在的网段）或 client（一台在线客户端所在的网段）"`
-	CIDR  string `json:"cidr,omitempty" jsonschema:"网段，例如 192.168.1.0/24；空 = 自动选中的那张网卡的网段。必须是某张网卡所在网段，不接受任意网段"`
+	CIDR  string `json:"cidr,omitempty" jsonschema:"网段，例如 192.168.1.0/24；空 = 这台设备所有网卡所在的网段（结果合并）。必须是某张网卡所在网段，不接受任意网段"`
 }
 
 func toolsProxy(srv *mcp.Server, gw *Gateway) { //nolint:gocognit,gocyclo // many independent branches; splitting would scatter the shared validation flow
@@ -452,9 +452,10 @@ func toolsProxy(srv *mcp.Server, gw *Gateway) { //nolint:gocognit,gocyclo // man
 	addTool(srv, &mcp.Tool{
 		Name: "scan_lan_devices",
 		Description: "Scan a local network for devices (TCP connect probe on a fixed list of common ports). " +
-			"`where=server` scans the network the server is on; `where=client` asks an online client to scan the " +
-			"network the server cannot see (the client's own LAN) — that needs the ClawBench app open. Only a subnet " +
-			"one of the machine's own NICs is on is allowed, never an arbitrary range. The user is asked to confirm " +
+			"`where=server` scans every subnet the server's own NICs are on; `where=client` asks an online client to scan " +
+			"every subnet of its own NICs (the network the server cannot see) — that needs the ClawBench app open. " +
+			"Leave `cidr` empty to scan all of them (merged), or pass one subnet a NIC of that machine is on — " +
+			"never an arbitrary range. The user is asked to confirm " +
 			"before every scan (403 = declined, 409 = no client / timeout). Returns devices with the ports they " +
 			"answered on; a `truncated` result means the time budget ran out or the subnet is wider than /24. " +
 			"To expose a discovered device through a mapping, add a REVERSE mapping (target_kind=local for a client, " +

@@ -13045,15 +13045,15 @@ paths:
       operationId: proxyLanScan
       description: |
         请求体：`{where, cidr}`。
-        - `where=server`（默认）：服务端扫自己所在网段，同步返回；
-        - `where=client`：请一台在线客户端代扫它所在网段（服务端看不到客户端的网卡），
+        - `where=server`（默认）：服务端扫自己所有网卡所在的网段，同步返回；
+        - `where=client`：请一台在线客户端代扫它所有网卡所在的网段（服务端看不到客户端的网卡），
           服务端推 WS 事件 `lan_scan_command`，客户端扫完 POST `/api/proxy/lan-scan-result` 交回。
 
-        `cidr` 必须是某张网卡的网段（空串 = 自动选中的那张）；不接受手填任意网段。
+        `cidr` 必须是某张网卡的网段（空串 = 这台设备的所有网卡所在网段）；不接受手填任意网段。
 
-        响应体：`{subnet, scanned, truncated, elapsed_ms, devices:[{ip, ports:[{port, protocol}]}]}`，
-        `protocol` 为 `http` / `https` / `other`；`truncated` 为 true 表示总时长到点或网段超过
-        254 台，结果不完整。
+        响应体：`{subnet, subnets?, scanned, truncated, elapsed_ms, devices:[{ip, ports:[{port, protocol}]}]}`，
+        `subnets` 列出实际扫过的网段（`subnet` 保留第一个），`protocol` 为 `http` / `https` / `other`；
+        `truncated` 为 true 表示总时长到点或网段超过 254 台，结果不完整。
       responses:
         "200":
           description: 扫描结果

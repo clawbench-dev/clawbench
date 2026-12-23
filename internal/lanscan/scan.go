@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -53,6 +54,7 @@ type Device struct {
 // 同样字段的对象，前端只认这份字段名。
 type Result struct {
 	Subnet    string   `json:"subnet"`
+	Subnets   []string `json:"subnets,omitempty"`
 	Scanned   int      `json:"scanned"`
 	Truncated bool     `json:"truncated"`
 	ElapsedMs int64    `json:"elapsed_ms"`
@@ -63,7 +65,8 @@ var ErrScanInProgress = errors.New("a LAN scan is already running, try again lat
 
 var scanGate = make(chan struct{}, 1)
 
-// Scan 扫一个网段（必须是本机某张网卡的网段，空串 = 自动选中的那张）。
+// Scan 扫本机的局域网：cidr 为空 = 依次扫本机所有网卡所在的网段（结果合并），
+// cidr 非空 = 只扫该网段（必须是本机某张网卡的网段）。
 // 同一进程只允许一轮扫描，避免多轮各自启动 256 个探测任务而叠加资源占用。
 //
 // 只做 TCP 连接探测：连上即认为这台设备开着这个服务，不做 ping、不做 mDNS。
@@ -74,26 +77,123 @@ func Scan(ctx context.Context, cidr string) (Result, error) {
 	default:
 		return Result{}, ErrScanInProgress
 	}
-	valid, err := ValidateCIDR(cidr)
+	targets, err := scanTargets(cidr)
 	if err != nil {
 		return Result{}, err
 	}
-	hosts, err := subnetAddresses(valid)
-	if err != nil {
-		return Result{}, err
+	budgetCtx, cancel := context.WithTimeout(ctx, totalBudget)
+	defer cancel()
+	var out Result
+	for _, target := range targets {
+		mergeResult(&out, scanOne(budgetCtx, target))
 	}
-	truncated := false
-	if len(hosts) > maxAddresses {
-		hosts = hosts[:maxAddresses]
-		truncated = true
+	return out, nil
+}
+
+// scanTarget 是一个要扫的网段及它要打的地址。
+type scanTarget struct {
+	subnet string
+	hosts  []string
+	// truncated 为 true 表示网段比 /24 宽、地址被裁到前 maxAddresses 个。
+	truncated bool
+}
+
+// scanTargets 把请求解析成要扫的网段列表：空 cidr = 本机所有网卡网段
+// （自动选中的那张排第一），否则校验后只扫那一个。
+func scanTargets(cidr string) ([]scanTarget, error) {
+	var subnets []string
+	if strings.TrimSpace(cidr) == "" {
+		subnets = AllCIDRs()
+		if len(subnets) == 0 {
+			return nil, errors.New("no scannable network interface on this machine")
+		}
+	} else {
+		valid, err := ValidateCIDR(cidr)
+		if err != nil {
+			return nil, err
+		}
+		subnets = []string{valid}
 	}
-	res, err := scanHosts(ctx, valid, hosts, Ports(), dialTCP, tlsProbe)
-	if err != nil {
-		return Result{}, err
+	out := make([]scanTarget, 0, len(subnets))
+	for _, subnet := range subnets {
+		hosts, err := subnetAddresses(subnet)
+		if err != nil {
+			return nil, err
+		}
+		truncated := false
+		if len(hosts) > maxAddresses {
+			hosts = hosts[:maxAddresses]
+			truncated = true
+		}
+		out = append(out, scanTarget{subnet: subnet, hosts: hosts, truncated: truncated})
 	}
+	return out, nil
+}
+
+// scanOne 扫一个网段。Subnet 写本次网段的 CIDR。
+func scanOne(ctx context.Context, target scanTarget) Result {
+	res, _ := scanHosts(ctx, target.subnet, target.hosts, Ports(), dialTCP, tlsProbe)
 	// 地址被裁掉时，即使没到总时长上限也要告诉调用方「没扫全」。
-	res.Truncated = res.Truncated || truncated
-	return res, nil
+	res.Truncated = res.Truncated || target.truncated
+	return res
+}
+
+// mergeResult 把一个网段的结果并进总结果：设备按 ip 去重合并端口，
+// scanned 相加，truncated 取或；Subnets 记实际扫的网段，Subnet 保留第一个。
+func mergeResult(out *Result, res Result) {
+	if res.Subnet != "" && !containsString(out.Subnets, res.Subnet) {
+		out.Subnets = append(out.Subnets, res.Subnet)
+	}
+	if out.Subnet == "" {
+		out.Subnet = res.Subnet
+	}
+	out.Scanned += res.Scanned
+	out.Truncated = out.Truncated || res.Truncated
+	out.ElapsedMs += res.ElapsedMs
+	if len(res.Devices) == 0 {
+		return
+	}
+	if len(out.Devices) == 0 {
+		out.Devices = res.Devices
+		return
+	}
+	byIP := make(map[string]int, len(out.Devices))
+	for i, d := range out.Devices {
+		byIP[d.IP] = i
+	}
+	for _, d := range res.Devices {
+		if idx, ok := byIP[d.IP]; ok {
+			out.Devices[idx].Ports = mergePorts(out.Devices[idx].Ports, d.Ports)
+			continue
+		}
+		byIP[d.IP] = len(out.Devices)
+		out.Devices = append(out.Devices, d)
+	}
+	sort.Slice(out.Devices, func(i, j int) bool {
+		return binaryAddr(net.ParseIP(out.Devices[i].IP)) < binaryAddr(net.ParseIP(out.Devices[j].IP))
+	})
+}
+
+func mergePorts(a, b []Port) []Port {
+	seen := make(map[int]bool, len(a))
+	for _, p := range a {
+		seen[p.Port] = true
+	}
+	for _, p := range b {
+		if !seen[p.Port] {
+			a = append(a, p)
+		}
+	}
+	return a
+}
+
+func containsString(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
 }
 
 // subnetAddresses 列出一个网段里要打的地址：去掉网络号与广播地址
