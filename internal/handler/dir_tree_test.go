@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -133,4 +134,38 @@ func TestServeDirTree_RejectsFile(t *testing.T) {
 	withProjectCookie(req, env.ProjectDir)
 	w := callHandler(ServeDirTree, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// A project-EXTERNAL absolute directory (the file manager browses those) must
+// load: the bulk tree is used by tree mode's expand-all probe, and it used to
+// trim the leading slash off an absolute path and resolve it inside the
+// project (so list mode worked and tree mode showed "failed to load").
+func TestServeDirTree_ExternalAbsolutePath(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	createTestFile(t, env.WatchDir, "outside/sub/a.txt", "x")
+
+	req := newRequest(t, http.MethodGet,
+		"/api/dir/tree?path="+url.QueryEscape(filepath.Join(env.WatchDir, "outside")), nil)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeDirTree, req)
+	assertOK(t, w)
+
+	var out dirTreeResp
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.Len(t, out.Items, 1)
+	assert.Equal(t, "sub", out.Items[0].Name)
+	require.Len(t, out.Items[0].Children, 1)
+	assert.Equal(t, "a.txt", out.Items[0].Children[0].Name)
+}
+
+// An absolute path outside every configured root stays forbidden.
+func TestServeDirTree_ExternalOutsideRootsForbidden(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	req := newRequest(t, http.MethodGet, "/api/dir/tree?path="+url.QueryEscape("/etc"), nil)
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeDirTree, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }
