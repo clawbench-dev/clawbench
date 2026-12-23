@@ -1,10 +1,14 @@
 <template>
   <div class="srv-card" data-server-card>
     <div class="srv-head">
-      <span class="srv-icon" aria-hidden="true"><Server :size="14" /></span>
+      <span class="srv-icon" aria-hidden="true"><Server :size="20" /></span>
+      <span
+        class="srv-state-dot"
+        :title="t('proxy.bridgeOnline')"
+        :aria-label="t('proxy.bridgeOnline')"
+      ></span>
       <span class="srv-name">{{ t('proxy.serverCardTitle') }}</span>
       <span class="srv-pill kind">{{ t('proxy.serverCardKind') }}</span>
-      <span class="srv-pill state ok">{{ t('proxy.bridgeOnline') }}</span>
     </div>
 
     <div class="srv-body">
@@ -161,8 +165,9 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  row-gap: var(--space-3);
   width: 100%;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-5);
   color: var(--text-primary, #1a1a1a);
   text-align: left;
   flex-wrap: wrap;
@@ -174,10 +179,20 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: calc(18 * var(--dp));
-  height: calc(18 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   border-radius: var(--radius-xs);
-  color: var(--color-blue, #2563eb);
+  color: var(--accent-color, #0066cc);
+}
+
+/* The server host is always reachable from this panel; the green dot mirrors
+   the online dot on a bridge card (no text label). */
+.srv-state-dot {
+  flex-shrink: 0;
+  width: calc(8 * var(--dp));
+  height: calc(8 * var(--dp));
+  border-radius: 50%;
+  background: var(--color-green, #22c55e);
 }
 
 .srv-name {
@@ -203,11 +218,6 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   color: var(--color-blue, #2563eb);
 }
 
-.srv-pill.state.ok {
-  background: color-mix(in srgb, var(--color-green, #16a34a) 12%, transparent);
-  color: var(--color-green, #16a34a);
-}
-
 .srv-pill.mono {
   font-family: var(--font-mono);
 }
@@ -215,10 +225,10 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
 .srv-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
   padding: 0 var(--space-5) var(--space-5);
   border-top: 1px solid var(--border-color, #e5e5e5);
-  padding-top: var(--space-3);
+  padding-top: var(--space-4);
 }
 
 .srv-row {

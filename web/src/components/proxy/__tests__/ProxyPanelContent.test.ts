@@ -409,9 +409,19 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const text = cards[0].text()
     expect(text).toContain('办公室开发机')
     expect(text).toContain('桥接器')
-    expect(text).toContain('在线')
     expect(cards[1].text()).toContain('Clawbench 客户端')
-    expect(cards[1].text()).toContain('离线')
+    // Online/offline is a dot (green/red) whose words live in title + aria-label,
+    // not a text pill in the card header.
+    const heads = w.findAll('.bridge-head')
+    expect(heads[0].text()).not.toContain('在线')
+    expect(heads[1].text()).not.toContain('离线')
+    const dot = (i: number) => cards[i].find('.bridge-state-dot')
+    expect(dot(0).classes()).toContain('on')
+    expect(dot(0).attributes('title')).toBe('在线')
+    expect(dot(0).attributes('aria-label')).toBe('在线')
+    expect(dot(1).classes()).not.toContain('on')
+    expect(dot(1).attributes('title')).toBe('离线')
+    expect(dot(1).attributes('aria-label')).toBe('离线')
     // The old verbose kind label and the desktop/mobile text pills are gone.
     expect(cards[1].text()).not.toContain('自动 · 已连接客户端')
     expect(cards[1].text()).not.toContain('移动端')
@@ -506,13 +516,37 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(w.find('[data-action="bridge-empty-add"]').exists()).toBe(true)
   })
 
-  it('shortens the device id in the bridge header and keeps the full hash in the title', async () => {
+  it('shows the full device id (CSS ellipsis, not a JS slice) with the same id in the title', async () => {
     const w = mountPanel()
     await flushPromises()
     await openBridgesTab(w)
     const id = w.find('.bridge-id')
-    expect(id.text().length).toBeLessThan(16)
+    expect(id.text()).toBe('br-conn')
+    expect(id.text()).not.toContain('…')
     expect(id.attributes('title')).toBe('br-conn')
+  })
+
+  it('puts the add-bridge and download buttons in a fixed footer, not above the list', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+    const footer = w.find('[data-pane="bridges"] + .proxy-footer, .proxy-footer')
+    expect(footer.exists()).toBe(true)
+    expect(footer.find('[data-action="bridge-add"]').exists()).toBe(true)
+    expect(footer.find('[data-action="bridge-download"]').exists()).toBe(true)
+    // Neither button sits inside the scrollable pane any more.
+    expect(w.find('[data-pane="bridges"] [data-action="bridge-add"]').exists()).toBe(false)
+    expect(w.find('[data-pane="bridges"] [data-action="bridge-download"]').exists()).toBe(false)
+  })
+
+  it('renders the server card state as a dot with no text pill', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    const head = w.find('.srv-head')
+    expect(head.find('.srv-state-dot').exists()).toBe(true)
+    expect(head.find('.srv-state-dot').attributes('title')).toBe('在线')
+    expect(head.text()).not.toContain('在线')
+    expect(head.text()).not.toContain('离线')
   })
 
   it('shows bridge cards expanded by default and lets a header collapse one', async () => {

@@ -1,13 +1,18 @@
 <template>
   <div class="bridge-card" :class="{ open: expanded, offline: !bridge.online }" :data-bridge-id="bridge.id">
     <button type="button" class="bridge-head" data-action="bridge-toggle" @click="$emit('toggle', bridge.id)">
-      <span class="bridge-icon" :class="{ on: bridge.online }" :data-kind="kindClass" aria-hidden="true">
-        <component :is="kindIcon" :size="14" />
+      <span class="bridge-icon" :data-kind="kindClass" aria-hidden="true">
+        <component :is="kindIcon" :size="20" />
       </span>
+      <span
+        class="bridge-state-dot"
+        :class="{ on: bridge.online }"
+        :title="bridge.online ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline')"
+        :aria-label="bridge.online ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline')"
+      ></span>
       <span class="bridge-name">{{ bridge.name }}</span>
       <span class="bridge-pill kind">{{ bridge.kind === 'connector' ? t('proxy.bridgeKindConnector') : t('proxy.bridgeKindNative') }}</span>
-      <span class="bridge-pill state" :class="{ ok: bridge.online }">{{ bridge.online ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline') }}</span>
-      <span class="bridge-id" :title="bridge.id">{{ shortId }}</span>
+      <span class="bridge-id" :title="bridge.id">{{ bridge.id }}</span>
       <ChevronDown :size="14" class="bridge-chev" :class="{ open: expanded }" />
     </button>
 
@@ -104,12 +109,6 @@ const props = defineProps({
 
 defineEmits(['toggle', 'scan', 'viewResult', 'reconnect', 'revoke'])
 
-/** Short device id for the card header — the full hash lives in the title. */
-const shortId = computed(() => {
-  const id = String(props.bridge?.id || '')
-  return id.length > 12 ? id.slice(0, 8) + '…' : id
-})
-
 /** Capability bits shown to the user in their own language; unknown bits pass through. */
 function capabilityLabel(c) {
   switch (c) {
@@ -186,19 +185,15 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   background: var(--bg-secondary, #f8f9fa);
   border: 1px solid var(--border-color, #e5e5e5);
   overflow: hidden;
-  transition: border-color var(--duration-base) ease;
-}
-
-.bridge-card.offline {
-  border-color: color-mix(in srgb, var(--color-red, #ef4444) 30%, var(--border-color, #e5e5e5));
 }
 
 .bridge-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  row-gap: var(--space-3);
   width: 100%;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-5) var(--space-5);
   border: none;
   background: transparent;
   color: var(--text-primary, #1a1a1a);
@@ -208,26 +203,32 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   font-family: inherit;
 }
 
-/* Type icon at the far left of the card header: colored while online, muted
-   while offline (the offline border already carries the warning). */
+/* Type icon at the far left of the card header: the kind is told by the glyph
+   (desktop / mobile / router), not by its colour — every card icon uses the
+   same accent colour. */
 .bridge-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: calc(18 * var(--dp));
-  height: calc(18 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   border-radius: var(--radius-xs);
-  color: var(--text-muted, #999);
-  transition: color var(--duration-base) ease;
+  color: var(--accent-color, #0066cc);
 }
 
-.bridge-icon.on {
-  color: var(--color-blue, #2563eb);
+/* Online / offline is a plain dot (green = online, red = offline); the words
+   stay in the title / aria-label instead of a text pill. */
+.bridge-state-dot {
+  flex-shrink: 0;
+  width: calc(8 * var(--dp));
+  height: calc(8 * var(--dp));
+  border-radius: 50%;
+  background: var(--color-red, #ef4444);
 }
 
-.bridge-icon[data-kind="router"].on {
-  color: var(--color-purple, #7c3aed);
+.bridge-state-dot.on {
+  background: var(--color-green, #22c55e);
 }
 
 .bridge-name {
@@ -251,11 +252,6 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
 .bridge-pill.kind {
   background: color-mix(in srgb, var(--color-purple, #7c3aed) 12%, transparent);
   color: var(--color-purple, #7c3aed);
-}
-
-.bridge-pill.state.ok {
-  background: color-mix(in srgb, var(--color-green, #16a34a) 12%, transparent);
-  color: var(--color-green, #16a34a);
 }
 
 .bridge-pill.mono {
@@ -286,10 +282,10 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
 .bridge-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
   padding: 0 var(--space-5) var(--space-5);
   border-top: 1px solid var(--border-color, #e5e5e5);
-  padding-top: var(--space-3);
+  padding-top: var(--space-4);
 }
 
 .bridge-row {
