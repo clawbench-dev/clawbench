@@ -42,9 +42,7 @@
         :model-value="activeTab"
         :tabs="tabItems"
         @select="activeTab = $event"
-      >
-        <template #icon><PortForwardIcon :size="16" /></template>
-      </PanelTabBar>
+      ></PanelTabBar>
 
       <div class="proxy-scroll">
         <!-- App mode: tunnel status banners -->
