@@ -231,6 +231,15 @@ describe('bridge: built-in server IPC', () => {
   it('answers "null" in a build without a built-in server', () => {
     expect(invoke('native:get-embedded-server')).toBe('null')
   })
+
+  it('registers the start / restart / probe channels the switcher invokes', () => {
+    // The in-app switcher's built-in server row calls all three through the
+    // preload; a missing handler is a runtime "No handler registered" that no
+    // type checker can see.
+    expect(handlers.has('native:start-embedded-server')).toBe(true)
+    expect(handlers.has('native:restart-embedded-server')).toBe(true)
+    expect(handlers.has('native:probe-server-online')).toBe(true)
+  })
 })
 
 describe('bridge: native notification IPC', () => {
