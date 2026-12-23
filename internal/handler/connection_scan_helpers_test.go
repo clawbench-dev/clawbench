@@ -9,9 +9,13 @@ import (
 	"github.com/coder/websocket"
 )
 
-func timeNowPlusSeconds() time.Time { return time.Now().Add(2 * time.Second) }
+//nolint:unparam // 参数固定为 2/5 只是当前所有调用点的取值，签名保留以便逐处调整
+func timeNowPlusSeconds(s int) time.Time { return time.Now().Add(time.Duration(s) * time.Second) }
+
 func timeNowAfter(t time.Time) bool { return time.Now().After(t) }
-func sleepMillis()                  { time.Sleep(5 * time.Millisecond) }
+
+//nolint:unparam // 同上：参数保留，调用点各自传值
+func sleepMillis(ms int) { time.Sleep(time.Duration(ms) * time.Millisecond) }
 
 // answerOneScan reads one scan command from the device WS connection and
 // replies with a fixed scan result.

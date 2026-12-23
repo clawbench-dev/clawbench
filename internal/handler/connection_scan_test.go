@@ -76,12 +76,12 @@ func TestConnectionScanRequiresExplicitOnlineDeviceAndNeverSubstitutes(t *testin
 	// Online device: the command is dispatched to that exact device and its
 	// answer is returned (the test plays the device over its WS channel).
 	conn := dialDeviceWS(t, credential)
-	deadline := timeNowPlusSeconds()
+	deadline := timeNowPlusSeconds(2)
 	for !deviceaccess.DefaultBroker().IsOnline(withScan.ID) {
 		if timeNowAfter(deadline) {
 			t.Fatal("device session did not attach")
 		}
-		sleepMillis()
+		sleepMillis(5)
 	}
 	go answerOneScan(t, conn)
 
@@ -104,12 +104,12 @@ func TestConnectionScanRefusesWhileOneIsRunning(t *testing.T) {
 	dev, credential, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"lan_scan"})
 	require.NoError(t, err)
 	conn := dialDeviceWS(t, credential)
-	deadline := timeNowPlusSeconds()
+	deadline := timeNowPlusSeconds(2)
 	for !deviceaccess.DefaultBroker().IsOnline(dev.ID) {
 		if timeNowAfter(deadline) {
 			t.Fatal("device session did not attach")
 		}
-		sleepMillis()
+		sleepMillis(5)
 	}
 
 	// Hold the gate as if a scan were running, then ask for another one.
@@ -138,12 +138,12 @@ func TestConnectionScanLocalizesDeviceError(t *testing.T) {
 	dev, credential, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"lan_scan"})
 	require.NoError(t, err)
 	conn := dialDeviceWS(t, credential)
-	deadline := timeNowPlusSeconds()
+	deadline := timeNowPlusSeconds(2)
 	for !deviceaccess.DefaultBroker().IsOnline(dev.ID) {
 		if timeNowAfter(deadline) {
 			t.Fatal("device session did not attach")
 		}
-		sleepMillis()
+		sleepMillis(5)
 	}
 	// Answer the scan with a foreign-subnet error (the connector's own wording).
 	go func() {
@@ -390,12 +390,12 @@ func TestConnectionDeviceInterfacesRoundTrip(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, capReq.Code)
 
 	conn := dialDeviceWS(t, credential)
-	deadline := timeNowPlusSeconds()
+	deadline := timeNowPlusSeconds(2)
 	for !deviceaccess.DefaultBroker().IsOnline(withCap.ID) {
 		if timeNowAfter(deadline) {
 			t.Fatal("device session did not attach")
 		}
-		sleepMillis()
+		sleepMillis(5)
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
