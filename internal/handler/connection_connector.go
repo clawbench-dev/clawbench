@@ -8,11 +8,14 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"clawbench/internal/model"
+	"clawbench/internal/platform/source"
+	"clawbench/internal/version"
 )
 
 // connectorAsset describes one platform build available for download.
@@ -52,6 +55,37 @@ func connectorDownloadFilename(platform string) string {
 		return "clawbench-bridge.exe"
 	}
 	return "clawbench-bridge"
+}
+
+// connectorReleaseRepo is the GitHub repository whose releases carry the
+// standalone bridge assets (see release.yml's build-bridges job).
+const connectorReleaseRepo = "clawbench-dev/clawbench"
+
+// connectorReleaseAssetName maps a local build filename to the published
+// release asset name for a tag: the tag is inserted before the extension
+// (clawbench-bridge-windows-amd64 + v1.2.3 → clawbench-bridge-windows-amd64-v1.2.3.exe).
+func connectorReleaseAssetName(filename, tag string) string {
+	if filename == "" || tag == "" {
+		return ""
+	}
+	ext := filepath.Ext(filename)
+	return strings.TrimSuffix(filename, ext) + "-" + tag + ext
+}
+
+// connectorRemoteURLs returns the candidate download URLs for a platform's
+// published release asset (mirror-first in mainland China, direct GitHub
+// elsewhere — the same policy as every other download). nil when the build
+// matches no release tag (dev builds) or the platform is unknown.
+func connectorRemoteURLs(platform, tag string) []string {
+	filename, ok := connectorPlatformFiles()[platform]
+	if !ok || tag == "" {
+		return nil
+	}
+	asset := connectorReleaseAssetName(filename, tag)
+	if asset == "" {
+		return nil
+	}
+	return source.ReleaseURLs(connectorReleaseRepo, tag, asset)
 }
 
 // connectorPlatforms exposed for tests (kept as a helper so the table stays the
@@ -124,11 +158,19 @@ func sha256File(path string) (string, error) {
 
 // ServeConnectorRelease reports which connector builds this server can hand
 // out. Public: it holds no user data and the download page needs it before
-// login. A missing asset is reported as available=false, never as a fake link.
+// login.
+//
+// A build present on this server is served locally (source=local, url points
+// at the download endpoint). A platform without a local file falls back to the
+// published GitHub release asset for this server's version (source=github,
+// url is the first candidate — the mirror in mainland China, direct GitHub
+// elsewhere); it is only omitted when the running version matches no release
+// tag (dev builds), never as a 404 link.
 func ServeConnectorRelease(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
+	tag := version.ReleaseTag(version.Get())
 	assets := []map[string]any{}
 	for _, p := range connectorPlatforms {
 		if asset, ok := connectorAssetFor(p.Platform); ok {
@@ -137,6 +179,18 @@ func ServeConnectorRelease(w http.ResponseWriter, r *http.Request) {
 				"filename": asset.Filename,
 				"size":     asset.Size,
 				"sha256":   asset.SHA256,
+				"source":   "local",
+				"url":      "/api/connections/bridge/download?platform=" + url.QueryEscape(asset.Platform),
+			})
+			continue
+		}
+		if urls := connectorRemoteURLs(p.Platform, tag); len(urls) > 0 {
+			assets = append(assets, map[string]any{
+				"platform": p.Platform,
+				"filename": connectorReleaseAssetName(connectorPlatformFiles()[p.Platform], tag),
+				"source":   "github",
+				"url":      urls[0],
+				"urls":     urls,
 			})
 		}
 	}
@@ -252,13 +306,16 @@ fetch('/api/connections/bridge/release').then(function(r){return r.json()}).then
     row.style.marginTop = '8px';
     var link = document.createElement('a');
     link.className = 'dl';
-    link.href = '/api/connections/bridge/download?platform=' + encodeURIComponent(a.platform);
+    link.href = a.url || ('/api/connections/bridge/download?platform=' + encodeURIComponent(a.platform));
     link.textContent = CONNECTOR_PAGE_TEXT.downloadLink.replace('{platform}', a.platform);
     row.appendChild(link);
     var meta = document.createElement('div');
     meta.className = 'muted';
     meta.style.marginTop = '6px';
-    meta.textContent = a.filename + ' · ' + CONNECTOR_PAGE_TEXT.bytes.replace('{size}', a.size) + ' · SHA256: ' + a.sha256;
+    var parts = [a.filename];
+    if (a.size) parts.push(CONNECTOR_PAGE_TEXT.bytes.replace('{size}', a.size));
+    if (a.sha256) parts.push('SHA256: ' + a.sha256);
+    meta.textContent = parts.join(' · ');
     row.appendChild(meta);
     box.appendChild(row);
   });

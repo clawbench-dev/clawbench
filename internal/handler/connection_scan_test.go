@@ -14,6 +14,7 @@ import (
 	"clawbench/internal/deviceaccess"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/version"
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
@@ -284,4 +285,70 @@ func TestConnectorDownloadFilenameIsSameAcrossPlatforms(t *testing.T) {
 		assert.Equal(t, "clawbench-bridge", connectorDownloadFilename(p), p)
 	}
 	assert.Equal(t, "clawbench-bridge.exe", connectorDownloadFilename("windows-amd64"))
+}
+
+// TestConnectorReleaseFallsBackToGitHubMirrorWhenNoLocalFile: a platform with
+// no local build points at the published release asset (through the GitHub
+// mirror candidates) instead of disappearing, while a local build keeps its
+// local download URL. A dev build matches no release tag, so it still lists
+// only what is present locally.
+func TestConnectorReleaseFallsBackToGitHubMirrorWhenNoLocalFile(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	origDataDir := model.DataDir
+	model.DataDir = t.TempDir()
+	defer func() { model.DataDir = origDataDir }()
+	prevVersion := version.Version
+	t.Cleanup(func() { version.Version = prevVersion })
+
+	// Dev build: no tag → no remote fallback, no local files → empty.
+	version.Version = ""
+	rec := callHandler(ServeConnectorRelease, newRequest(t, http.MethodGet, "/api/connections/bridge/release", nil))
+	var empty struct {
+		Assets []map[string]any `json:"assets"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &empty))
+	assert.Empty(t, empty.Assets)
+
+	// Release build with one local platform: that one is local, the other four
+	// fall back to the GitHub release URLs for the same tag.
+	version.Version = "v9.9.9"
+	dir := filepath.Join(model.DataDir, "bridge")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "clawbench-bridge-linux-amd64"), []byte("linux-bin"), 0o755))
+
+	rec = callHandler(ServeConnectorRelease, newRequest(t, http.MethodGet, "/api/connections/bridge/release", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var manifest struct {
+		Assets []struct {
+			Platform string   `json:"platform"`
+			Filename string   `json:"filename"`
+			Source   string   `json:"source"`
+			URL      string   `json:"url"`
+			URLs     []string `json:"urls"`
+		} `json:"assets"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
+	require.Len(t, manifest.Assets, len(connectorPlatforms))
+	byPlatform := map[string]int{}
+	for i, a := range manifest.Assets {
+		byPlatform[a.Platform] = i
+		assert.NotEmpty(t, a.URL, a.Platform)
+		if a.Source == "github" {
+			assert.NotEmpty(t, a.URLs, a.Platform)
+		}
+	}
+	local := manifest.Assets[byPlatform["linux-amd64"]]
+	assert.Equal(t, "local", local.Source)
+	assert.Equal(t, "/api/connections/bridge/download?platform=linux-amd64", local.URL)
+
+	win := manifest.Assets[byPlatform["windows-amd64"]]
+	assert.Equal(t, "github", win.Source)
+	assert.Equal(t, "clawbench-bridge-windows-amd64-v9.9.9.exe", win.Filename)
+	// Every candidate carries the published asset path; the mirror prefix may
+	// or may not be in front of it depending on the machine's region.
+	for _, u := range win.URLs {
+		assert.Contains(t, u, "github.com/clawbench-dev/clawbench/releases/download/v9.9.9/clawbench-bridge-windows-amd64-v9.9.9.exe")
+	}
+	assert.Equal(t, win.URLs[0], win.URL)
 }

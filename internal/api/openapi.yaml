@@ -15550,10 +15550,15 @@ paths:
     get:
       tags: [Connections]
       summary: 列出当前服务端可下载的桥接器程序
-      description: 公开接口；只返回数据目录下实际存在的构建（platform / filename / size / sha256），缺失的平台不会出现在列表里。
+      description: |
+        公开接口。本地存在的构建返回 `source=local`、`url=/api/connections/bridge/download?platform=…`
+        及 `filename / size / sha256`；本地缺失的平台回退到当前服务端版本对应的 GitHub Release
+        资产（`source=github`、`url` 为首选地址——国内优先镜像前缀，海外直连 github.com，`urls`
+        为全部候选、按尝试顺序），文件名带发布版本号（如 `clawbench-bridge-linux-amd64-v1.2.3`）。
+        开发构建没有对应 tag、本地又没有文件时，该平台不出现（绝不返回假链接）。
       security: []
       responses:
-        "200": { description: "`{assets:[{platform, filename, size, sha256}]}`" }
+        "200": { description: "`{assets:[{platform, filename, source, url, urls?, size?, sha256?}]}`" }
   /api/connections/bridge/download:
     get:
       tags: [Connections]
