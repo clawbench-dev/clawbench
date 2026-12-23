@@ -333,6 +333,8 @@ export default {
     hideLeftPane: 'Hide left panel',
     hideChat: 'Hide chat area',
     showChat: 'Show chat area',
+    // Short label painted vertically on the collapsed-chat rail (App.vue).
+    chatLabel: 'Chat',
     minimizePanel: 'Minimize panel',
     maximizePanel: 'Maximize panel',
     restorePanel: 'Restore panel',

@@ -567,7 +567,7 @@
           </SplitView>
 
           <!-- Collapsed-chat rail. When the chat pane is hidden it is
-               `display:none`, so this 24px strip at the right edge is the ONLY
+               `display:none`, so this 30px strip at the right edge is the ONLY
                thing left of it — and therefore the only way back. Keeping a
                sliver (rather than a floating button) is what makes the pane
                read as "pushed aside" instead of "gone": it preserves the
@@ -583,6 +583,13 @@
           >
             <span class="chat-rail-icon">
               <MessageSquare />
+              <span
+                class="chat-rail-label"
+                :class="chatRailLabelIsCjk ? 'chat-rail-label--stack' : 'chat-rail-label--sideways'"
+              >
+                <template v-if="chatRailLabelIsCjk"><span v-for="(ch, i) in chatRailLabelChars" :key="i">{{ ch }}</span></template>
+                <template v-else>{{ chatRailLabel }}</template>
+              </span>
               <span v-if="store.state.chatUnreadCount > 0" class="count-badge chat-rail-badge">{{ formatBadgeCount(store.state.chatUnreadCount) }}</span>
             </span>
           </button>
@@ -1107,6 +1114,16 @@ import './assets/dock.css'
 const isAuthenticated = ref<boolean | null>(null)
 const { t } = useI18n()
 const TAG = 'ClawBench'
+
+// Label painted vertically on the collapsed-chat rail (see `.chat-rail-label`).
+// CJK characters are stacked one per line with flex, NOT with
+// `writing-mode: vertical-rl`: some Chromium builds collapse CJK vertical text
+// to a few px tall and overlap the glyphs (missing vertical font metrics).
+// Latin text lies sideways instead. `t()` tracks the active locale, so the
+// label updates when the language is switched.
+const chatRailLabel = computed(() => t('nav.chatLabel'))
+const chatRailLabelChars = computed(() => Array.from(chatRailLabel.value.trim()))
+const chatRailLabelIsCjk = computed(() => /[\u3400-\u9fff]/.test(chatRailLabel.value))
 
 // Arm the global 401→/login redirect only once the user is authenticated.
 // The mount-time /api/me check (isAuthenticated still null) and the login
@@ -6386,7 +6403,7 @@ onUnmounted(() => {
     display: none;
 }
 
-/* Collapsed-chat rail — the 24px strip left at the right edge when the chat
+/* Collapsed-chat rail — the 30px strip left at the right edge when the chat
    pane is hidden. It replaces a floating restore button: a rail keeps the
    boundary the user just collapsed, so the pane reads as "pushed aside"
    rather than "gone", and it leaves room for the unread count.
@@ -6394,8 +6411,9 @@ onUnmounted(() => {
    Positioned over `.content-area` (the SplitView already fills it, and the
    right pane is `display:none`), so it occupies the exact edge the chat pane
    used to sit on. `--dp`-based width so it follows the interface scale, but
-   capped: the rail is a target, not content, and 24px is already narrow — at
-   2× it must not eat 48px of the editor.
+   capped: the rail is a target, not content, and 30px is still narrow — at
+   2× it must not eat 60px of the editor. (24dp was too cramped once the
+   vertical pane label went in.)
 
    Colour follows the same recipe as the divider handles: mix `--text-primary`
    into the pane colour instead of assuming `--bg-tertiary` differs from
@@ -6406,7 +6424,7 @@ onUnmounted(() => {
     right: 0;
     bottom: 0;
     z-index: 4;
-    width: min(calc(24 * var(--dp)), 30px);
+    width: min(calc(30 * var(--dp)), 36px);
     padding: 0;
     display: flex;
     align-items: center;
@@ -6418,29 +6436,77 @@ onUnmounted(() => {
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
     transition: background var(--duration-base), color var(--duration-base);
+    /* "Raised" edge: a soft shadow spilling left over the panel plus a 1px
+       inner highlight on the left rim make the strip read as a surface sitting
+       in front of the pane, not a flat painted band. The highlight is a tint of
+       the theme's own text colour (not a fixed white) so it works on all 36
+       themes and both bases; the shadow is the same recipe the modals use. */
+    box-shadow:
+        inset 1px 0 0 color-mix(in srgb, var(--text-primary) 10%, transparent),
+        calc(-2 * var(--dp)) 0 calc(10 * var(--dp)) color-mix(in srgb, #000 22%, transparent);
+}
+/* Light bases: black at 22% on a near-white pane reads as a smudge, so halve
+   it and keep the rim highlight (it is the light theme's own text colour). */
+[data-theme-base="light"] .chat-rail {
+    box-shadow:
+        inset 1px 0 0 color-mix(in srgb, var(--text-primary) 8%, transparent),
+        calc(-2 * var(--dp)) 0 calc(10 * var(--dp)) color-mix(in srgb, #000 10%, transparent);
 }
 /* The icon sits at the vertical centre, where the eye lands, and stays put
    when the badge appears — the badge is absolutely positioned around it
-   instead of joining the flex flow. */
+   instead of joining the flex flow. The column layout stacks the vertical
+   label under the glyph. */
 .chat-rail-icon {
     position: relative;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: calc(6 * var(--dp));
 }
 .chat-rail-icon svg {
+    flex: none;
     width: calc(16 * var(--dp));
     height: calc(16 * var(--dp));
 }
+/* Vertical pane label: "聊天" / "Chat".
+   CJK: stacked one character per line with flex (`.chat-rail-label--stack`)
+   instead of `writing-mode: vertical-rl` — some Chromium builds collapse CJK
+   vertical text to a few px tall and overlap the glyphs (missing vertical font
+   metrics), which is what made the label unreadable. One character per line
+   renders identically everywhere.
+   Latin: `sideways` lays the whole word on its side, the conventional vertical
+   label for a Latin script. */
+.chat-rail-label {
+    flex: none;
+    font-size: calc(11 * var(--dp));
+    line-height: 1;
+    color: inherit;
+}
+.chat-rail-label--stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(2 * var(--dp));
+}
+.chat-rail-label--stack span {
+    display: block;
+    line-height: 1;
+}
+.chat-rail-label--sideways {
+    writing-mode: vertical-rl;
+    text-orientation: sideways;
+    letter-spacing: calc(0.5 * var(--dp));
+}
 /* Unread count above the icon, centred inside the rail.
-   The rail is only 24px wide and flush against the viewport edge, so neither of
+   The rail is only 30px wide and flush against the viewport edge, so neither of
    the dock's conventions works here: hanging the badge off the icon's right
    (`right: -6dp`, what `.dock-badge-count` does) would clip it against the
    window edge, and growing it leftwards would spill over the panel content the
    rail sits next to. Stacking it above the icon keeps every part of the
    affordance inside the rail — which is also why the padding is tightened:
-   the widest case ("99+") is 25px at the shared `.count-badge` metrics and must
-   fit in 24. */
+   the widest case ("99+") is 25px at the shared `.count-badge` metrics and has
+   to fit in the rail. */
 .chat-rail-badge {
     position: absolute;
     left: 50%;
@@ -6464,12 +6530,12 @@ onUnmounted(() => {
 }
 
 /* The rail is an overlay on the content area's right edge, so the pane under
-   it must give up exactly that width — otherwise the rail covers the last 24px
+   it must give up exactly that width — otherwise the rail covers the last 30px
    of whatever the left pane is showing (a file list's rightmost column, a
    terminal's last characters). Padding (not a smaller SplitView) keeps the
    divider geometry untouched while the chat pane is hidden. */
 .content-area.has-chat-rail {
-    padding-right: min(calc(24 * var(--dp)), 30px);
+    padding-right: min(calc(30 * var(--dp)), 36px);
 }
 
 /* VS Code activity-bar style active highlight: faint translucent theme tint
