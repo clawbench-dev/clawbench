@@ -376,6 +376,33 @@ describe('overlay scope — interaction tracker for root singletons', () => {
     expect(getLastOverlayScopeTarget()).toBeNull()
   })
 
+  it('treats the quote bar as a global surface, so a picker opened from it mounts at body', () => {
+    // The bar is teleported to <body> above every pane. Something opened from
+    // it (its 发送到 row) must NOT be scoped into the panel the selection was
+    // made in: that panel is its own stacking context under the bar, so the
+    // scoped picker would paint behind the bar instead of over it.
+    installOverlayScopeTracker()
+    const scope = document.createElement('div')
+    scope.dataset.overlayScope = ''
+    scope.dataset.testScope = 'panel'
+    const inside = document.createElement('button')
+    scope.appendChild(inside)
+    document.body.appendChild(scope)
+
+    const bar = document.createElement('div')
+    bar.className = 'quote-question-bar'
+    bar.dataset.testScope = 'bar'
+    const action = document.createElement('button')
+    bar.appendChild(action)
+    document.body.appendChild(bar)
+
+    inside.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(getLastOverlayScopeTarget()).toBe(scope)
+
+    action.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(getLastOverlayScopeTarget()).toBeNull()
+  })
+
   it('root upload-conflict prompt records the last interaction scope', async () => {
     installOverlayScopeTracker()
     const scope = document.createElement('div')

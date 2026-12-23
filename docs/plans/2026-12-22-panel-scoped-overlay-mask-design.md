@@ -92,6 +92,8 @@
   - 捕获阶段监听 `pointerdown` / `focusin`；
   - 目标在 `[data-overlay-scope]` 内 → 记住该作用域；
   - 目标不在作用域内、且位于顶栏或全局浮层（`data-overlay-global` / `.header` / 全局弹窗壳）→ 清空为全局；
+  - 引用浮条（`.quote-question-bar`）本身也当全局浮层：它挂在 `<body>`、层级 2400，从它点出的
+    选择框 / 翻译窗必须同样挂到 `<body>`，否则会被限定进当前面板的层叠上下文、反而压在浮条下面；
   - 目标在面板内打开的下拉菜单等（挂在 body 的 `PopupMenu` 等）→ 保持上一次作用域。
 - 这些根级共享弹窗在打开时记录目标元素到各自的状态里，再把 `:scope-target` 传给外壳。
 - `InertPathPicker` / `CommitDetailPopover` 优先从触发元素（路径 chip / 提交号锚点）向上找 `[data-overlay-scope]`，更准确。
