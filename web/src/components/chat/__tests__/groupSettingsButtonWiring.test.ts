@@ -30,7 +30,7 @@ describe('group settings entry in the session info bar', () => {
   it('renders the entry inside the session-info bar, not the action bar', () => {
     const src = readWebFile(BAR)
 
-    const infoOpen = src.indexOf('<div class="chat-session-info">')
+    const infoOpen = src.indexOf('class="chat-session-info"')
     expect(infoOpen, '.chat-session-info must exist').toBeGreaterThan(-1)
     const infoClose = src.indexOf('</div>', src.indexOf('session-info-settings', infoOpen))
     const infoBlock = src.slice(infoOpen, infoClose)
