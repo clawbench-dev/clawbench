@@ -1026,6 +1026,9 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/common/__tests__/wrapCheck.css.test.ts` | 菜单「该项当前是开的」勾选 `.wrap-check` 全局唯一、两个菜单共用同一 class |
 | `components/chat/__tests__/quickSendMenuStickyTitle.css.test.ts` | 快捷发送 / 快捷指令弹层标题 `.quick-send-title` 在 `components.css` 全局声明（sticky + 不透明 `--bg-secondary` + `z-index`），两个宿主不得各自重声明，且两个菜单的 `:max-height` 一致且 ≥400 |
 | `components/common/__tests__/modalFooterBtn.theme.css.test.ts` | `.fbtn` 深色主题前景提亮 |
+| `components/workflow/__tests__/workflowRunningMotion.css.test.ts` | 工作流运行中节点（全景图 `.wf-node` 与结构视图 `.wf-structure-row`）共用同一套扫光+脉动：全局 `workflow-running.css` 只声明一次（`.wf-running-surface` / `.wf-running-sheen`）、两处挂同一类、组件不得自建 keyframes、`prefers-reduced-motion` 下停 |
+| `components/workflow/__tests__/workflowRunningMotion.test.ts` | 运行中行挂 `.wf-running-surface` + `.wf-running-sheen`，其它状态（pending / succeeded / failed）不挂 |
+| `components/workflow/__tests__/workflowStatusStyles.test.ts` | 「已执行」节点（成功 / 失败 / 跳过）在全景图 `.wf-node` 与结构视图 `.wf-structure-row` 两处同形：淡色底配方只在全局 `workflow-status.css` 声明一次（混进 `--bg-secondary`，不铺半透明色）、两处都配对上状态图标（对勾 / 叉）、待执行与运行中不挂完成图标 |
 | `components/workflow/__tests__/workflowConfirmDialogs.test.ts` | 工作流的三个确认（未保存离开 / 删除流程 / 删除节点或连线）走 `useDialog().confirm()` 而不是 `ModalDialog`；三选一靠 `confirmText` + `extraText`，说明行靠 `hint`；全仓「body 摘掉 header/footer 后只剩文案」的 `ModalDialog` 判定为确认框误用 |
 | `components/live/__tests__/meetingFooterButtons.test.ts` | 会议页脚动作条与任务动作条逐声明一致（`padding` / `background` / `border-top` / `flex-shrink`）、页脚里只能用 `.fbtn`（不得回退 `.meeting-btn`）、每个组件自己 import `modal-footer-btn.css` |
 | `components/live/__tests__/meetingFormParity.test.ts` | 创建会议与会中「会议管理」是同一套表单：原语只在 `assets/meeting-form.css` 声明一次（组件不得各写一份）、画面都是 `CaptureSourceGrid`（含「不共享」格子，不得回退屏幕勾选框）、摄像头/麦克风都是 `DeviceChoiceGrid`、分组标题都是 `meeting.create.av`、勾选行都是 `.meeting-check`；会中 tab 页不得给 `.live-panel__body.live-dialog` 设 `max-width`/`width`/`margin`（内容随面板宽度铺满） |

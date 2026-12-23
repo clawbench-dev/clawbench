@@ -17,13 +17,6 @@
     </div>
 
     <div class="wf-structure-progress">
-      <div class="wf-progress-bar">
-        <div
-          class="wf-progress-fill"
-          :class="{ indeterminate: active }"
-          :style="active ? {} : { width: percent + '%' }"
-        ></div>
-      </div>
       <span class="wf-progress-text">{{ progress.done }}/{{ progress.total }}</span>
     </div>
 
@@ -41,16 +34,37 @@
         v-for="row in rows"
         :key="row.nodeId"
         class="wf-structure-row"
-        :class="{ 'is-clickable': !!row.sessionId }"
+        :class="{ 'is-clickable': !!row.sessionId, 'wf-running-surface': row.status === 'running' }"
         :data-status="row.status"
         @click="openNode(row)"
       >
+        <i v-if="row.status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
         <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
         <div class="wf-structure-row-main">
           <div class="wf-structure-row-title">
             <span class="wf-structure-row-name">{{ row.name }}</span>
             <span v-if="row.iteration > 0" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
-            <span class="wf-structure-row-status">{{ t(`workflow.status.${runStatusKey(row.status)}`) }}</span>
+            <span class="wf-structure-row-status">
+            <CheckCircle2
+              v-if="row.status === 'succeeded'"
+              class="wf-status-icon"
+              :data-tone="runStatusTone(row.status)"
+              :size="12"
+            />
+            <XCircle
+              v-else-if="row.status === 'failed'"
+              class="wf-status-icon"
+              :data-tone="runStatusTone(row.status)"
+              :size="12"
+            />
+            <CircleMinus
+              v-else-if="row.status === 'skipped'"
+              class="wf-status-icon"
+              :data-tone="runStatusTone(row.status)"
+              :size="12"
+            />
+            {{ t(`workflow.status.${runStatusKey(row.status)}`) }}
+          </span>
           </div>
           <div class="wf-structure-row-meta">
             <span v-if="row.agentId">{{ row.agentId }}</span>
@@ -95,6 +109,9 @@
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import '@/assets/workflow-running.css'
+import '@/assets/workflow-status.css'
+import { CheckCircle2, CircleMinus, XCircle } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
 import { formatDuration } from '@/utils/format'
 import RunGraph from './RunGraph.vue'
@@ -140,7 +157,6 @@ interface Row {
 
 const progress = computed(() => computeProgress(props.run))
 const okCount = computed(() => Math.max(0, progress.value.done - progress.value.skipped - progress.value.failed))
-const percent = computed(() => (progress.value.total ? Math.round((progress.value.done / progress.value.total) * 100) : 0))
 
 const showCancel = computed(() => props.active || props.run.status === 'paused')
 const showResume = computed(() => props.run.status === 'interrupted' || props.run.status === 'paused')
@@ -328,43 +344,6 @@ async function retry(nodeId: string) {
   gap: var(--space-2);
 }
 
-.wf-progress-bar {
-  flex: 1;
-  height: calc(4 * var(--dp));
-  border-radius: var(--radius-full);
-  background: var(--bg-hover);
-  overflow: hidden;
-  position: relative;
-}
-
-.wf-progress-fill {
-  height: 100%;
-  background: var(--accent-color);
-  transition: width var(--duration-slow);
-}
-
-.wf-progress-fill.indeterminate {
-  width: 35%;
-  animation: wf-indeterminate 1.4s ease-in-out infinite;
-}
-
-@keyframes wf-indeterminate {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(300%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wf-progress-fill.indeterminate {
-    animation: none;
-    width: 100%;
-    opacity: 0.4;
-  }
-}
-
 .wf-progress-text {
   font-size: var(--font-size-xs);
   color: var(--text-muted);
@@ -478,6 +457,12 @@ async function retry(nodeId: string) {
   font-size: calc(10 * var(--dp));
   color: var(--text-muted);
   flex: none;
+}
+
+.wf-structure-row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
 }
 
 .wf-structure-row-meta {

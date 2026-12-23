@@ -1,6 +1,7 @@
 <template>
   <Handle type="target" :position="Position.Left" class="wf-handle wf-handle-in" />
-  <div class="wf-node" :class="[`wf-node--${type}`, `is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError }]">
+  <div class="wf-node" :class="[`wf-node--${type}`, `is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError, 'wf-running-surface': status === 'running' }]">
+    <i v-if="status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
     <div class="wf-node-head">
       <component :is="type === 'script' ? TerminalSquare : Bot" class="wf-node-icon" :size="13" />
       <span class="wf-node-name">{{ data.name || t('workflow.node.untitled') }}</span>
@@ -15,6 +16,9 @@
         <span class="wf-node-agent-name">{{ data.scriptLanguage === 'python' ? 'Python' : 'Shell' }}</span>
       </span>
       <span v-if="status && status !== 'pending'" class="wf-node-status" :data-tone="runStatusTone(status)">
+        <CheckCircle2 v-if="status === 'succeeded'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
+        <XCircle v-else-if="status === 'failed'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
+        <CircleMinus v-else-if="status === 'skipped'" class="wf-status-icon" :data-tone="runStatusTone(status)" :size="12" />
         {{ t(`workflow.status.${runStatusKey(status)}`) }}
       </span>
       <Lock v-if="data.confirm?.enabled" class="wf-node-badge" :size="11" :title="t('workflow.node.confirmEnabled')" />
@@ -42,7 +46,9 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
-import { Bot, Lock, MessageCircleQuestion, TerminalSquare } from 'lucide-vue-next'
+import '@/assets/workflow-running.css'
+import '@/assets/workflow-status.css'
+import { Bot, CheckCircle2, CircleMinus, Lock, MessageCircleQuestion, TerminalSquare, XCircle } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useAgents } from '@/composables/useAgents'
 import { runStatusKey, runStatusTone } from './api'
@@ -182,6 +188,9 @@ function avatarOf(id: string) {
 
 .wf-node-status {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
   padding: 0 4px;
   border-radius: var(--radius-xs);
   background: var(--bg-hover);

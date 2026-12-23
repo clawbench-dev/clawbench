@@ -1,0 +1,45 @@
+/* ==========================================================================
+   Workflow 已执行节点的状态外观 — 成功 / 失败在「运行全景图的节点」和
+   「结构视图的节点行」两处同形：淡色底 + 同色边框 + 状态图标（对勾 / 叉）。
+
+   两处宿主类名不同（.wf-node / .wf-structure-row），所以选择器在这里各写
+   一条、配方共用；组件自己的 scoped 块只留基础几何与边框色（design-guide
+   红线 2：共享类必须全局、只声明一处）。
+
+   底色用 color-mix 混进 --bg-secondary（不透明），不直接铺半透明色：半透明
+   底在壁纸 / 浅色主题下会透出底下的颜色，读作两种不同的绿。
+   ========================================================================== */
+
+/* 优先级要压过组件 scoped 里的基规则（`.wf-node[data-v-…] { background: var(--bg-secondary) }`
+   与这里同权重，而 scoped 规则在打包顺序上更靠后）。重复一次宿主类是最省事的
+   写法，不引入 !important，也不把配方复制进两个 scoped 块。 */
+.wf-node.is-succeeded.is-succeeded,
+.wf-structure-row.wf-structure-row[data-status='succeeded'] {
+    background: color-mix(in srgb, var(--color-success, #2f9e44) 12%, var(--bg-secondary));
+}
+
+.wf-node.is-failed.is-failed,
+.wf-structure-row.wf-structure-row[data-status='failed'] {
+    background: color-mix(in srgb, var(--color-danger, #d33) 12%, var(--bg-secondary));
+}
+
+/* 跳过的不算「执行过」：保持虚线 + 变淡（各处原有的削弱规则），只补底色区分。 */
+.wf-node.is-skipped.is-skipped,
+.wf-structure-row.wf-structure-row[data-status='skipped'] {
+    background: color-mix(in srgb, var(--text-muted) 8%, var(--bg-secondary));
+}
+
+/* 状态图标：颜色跟状态走，尺寸按 --dp。 */
+.wf-status-icon {
+    flex: none;
+    width: calc(12 * var(--dp));
+    height: calc(12 * var(--dp));
+}
+
+.wf-status-icon[data-tone='ok'] {
+    color: var(--color-success, #2f9e44);
+}
+
+.wf-status-icon[data-tone='bad'] {
+    color: var(--color-danger, #d33);
+}

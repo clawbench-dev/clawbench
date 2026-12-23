@@ -1,0 +1,69 @@
+/* ==========================================================================
+   Workflow 运行中动效 — 「这个节点正在执行」的唯一一套动效语言。
+
+   两个消费方必须一致：
+   1. 运行全景图里的节点卡片（WorkflowNode.vue，由 RunGraph.vue 传 runStatus）
+   2. 结构视图的节点行（RunStructure.vue）
+
+   所以宿主类与扫光带的几何、keyframes 只在这里声明一次（design-guide 红线
+   2：共享类必须全局、只声明一处），两个组件只挂类、不各写一份。
+
+   - .wf-running-surface：宿主。脉动一圈警示色光晕（box-shadow 只变光晕，
+     不改尺寸，不会让相邻节点或列表行跳动）+ 为扫光提供 position 包含块与
+     裁剪。同时承载「正在跑」的状态文字/状态点仍在，动效是第二通道而不是
+     唯一通道 —— 所以它尊重 prefers-reduced-motion（见文件末尾）。
+   - .wf-running-sheen：扫光带。纯装饰，aria-hidden，不接指针事件。
+   ========================================================================== */
+
+.wf-running-surface {
+    position: relative;
+    overflow: hidden;
+    animation: wf-running-glow 1.6s ease-in-out infinite;
+}
+
+@keyframes wf-running-glow {
+    0%, 100% {
+        box-shadow: 0 0 0 0 transparent;
+    }
+    50% {
+        box-shadow: 0 0 0 calc(3 * var(--dp)) color-mix(in srgb, var(--color-warning, #e08a00) 38%, transparent);
+    }
+}
+
+/* 带子宽 40%（相对宿主），沿自身宽度平移：起点完全在左外、终点在右外，
+   循环时两端都不可见，所以没有可见的「跳回」。 */
+.wf-running-sheen {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 40%;
+    pointer-events: none;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        color-mix(in srgb, var(--color-warning, #e08a00) 28%, transparent),
+        transparent
+    );
+    transform: translateX(-120%);
+    animation: wf-running-sheen 1.8s ease-in-out infinite;
+}
+
+@keyframes wf-running-sheen {
+    from {
+        transform: translateX(-120%);
+    }
+    to {
+        transform: translateX(380%);
+    }
+}
+
+/* 状态点/状态文字已经表达了「正在跑」，冻结动效不会丢信息。 */
+@media (prefers-reduced-motion: reduce) {
+    .wf-running-surface {
+        animation: none;
+    }
+    .wf-running-sheen {
+        animation: none;
+    }
+}

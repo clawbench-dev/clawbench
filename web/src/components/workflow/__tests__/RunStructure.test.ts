@@ -71,3 +71,13 @@ describe('RunStructure retry hint', () => {
     expect(wrapper.find('.field-help').exists()).toBe(false)
   })
 })
+
+describe('RunStructure progress', () => {
+  // 进度条删掉了：运行中它只是个与真实进度无关的滑动块，旁边已有计数与分解文案。
+  it('keeps the numeric count but draws no progress bar', () => {
+    const wrapper = mountStructure('running')
+    expect(wrapper.find('.wf-progress-text').text()).toBe('0/1')
+    expect(wrapper.find('.wf-progress-bar').exists()).toBe(false)
+    expect(wrapper.find('.wf-progress-fill').exists()).toBe(false)
+  })
+})
