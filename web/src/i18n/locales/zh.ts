@@ -8182,6 +8182,8 @@ export default {
       saving: '保存中…',
       run: '运行',
       fitView: '适应窗口',
+      showMinimap: '显示小地图',
+      hideMinimap: '收起小地图',
       loadFailed: '流程加载失败',
       runReadonly: '运行中，画布只读',
       appReadonly: '来自应用，只读',
