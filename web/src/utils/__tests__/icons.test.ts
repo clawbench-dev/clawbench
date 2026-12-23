@@ -10,7 +10,7 @@ describe('TOOL_ICONS', () => {
       'TaskList', 'TaskGet', 'TaskStop', 'TaskOutput', 'EnterPlanMode', 'ExitPlanMode',
       'LS', 'PowerShell', 'SendMessage', 'NotebookEdit', 'TodoWrite', 'LSP',
       'ImageGen', 'EnterWorktree', 'LeaveWorktree', 'ComputerUse', 'TeamCreate',
-      'TeamDelete', 'WeChatReply', 'WeComReply', 'save_memory', 'DeepThink',
+      'TeamDelete', 'WeChatReply', 'WeComReply', 'save_memory', 'DeepThink', 'ContextCompaction',
       'StructuredOutput', 'SkillManage', 'Monitor', 'PermissionApproval',
       'MultiEdit', 'TodoRead', 'Git',
     ]

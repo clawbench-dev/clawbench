@@ -37,12 +37,15 @@ import (
 //     rawOutput carrying {trigger, preTokens, postTokens, durationMs}.
 //     Older adapters instead emitted an agent_message_chunk reading
 //     "Compacting completed."; that path is kept for them.
+//     When the client advertises JetBrains AIR (ClawBench does, for async
+//     tasks), adapter 0.119 drops BOTH the toolName and the rawOutput and
+//     stamps `_meta.jetbrains.air.contextCompaction` instead.
 //     NOTE: the boundary is also accompanied by a usage_update with used=0.
 //     That is NOT used as a signal — a genuine empty context reports the same
 //     shape (which is why IsCompactionUsageDrop excludes used=0).
 //
 //   - Codex agent-acp (ACP): the same tool call shape but WITHOUT any _meta,
-//     so only the title identifies it.
+//     so only the title identifies it (AIR clients also get the AIR _meta).
 //
 //   - OpenCode (ACP): NO signal at all — no tool call, no _meta, no text
 //     notice. Only the usage collapse is visible. This is the backend
@@ -139,6 +142,24 @@ func IsCompactionToolCall(name, title string) bool {
 // the compaction pseudo-tool. Kept as a named constant so the narrowness of the
 // match is visible at the definition rather than buried in a comparison.
 const compactionToolCallTitle = "Compact conversation"
+
+// CompactionToolName is the canonical name of the compaction pseudo-tool. Both
+// adapters report it with kind=think, so without a name of its own it fell
+// through to the kind table and was shown as "DeepThink".
+const CompactionToolName = "ContextCompaction"
+
+// isCompactionToolFrame reports whether a tool_call / tool_call_update frame is
+// the agent reporting a context compaction, by tool name, title, or the AIR
+// `_meta.jetbrains.air.contextCompaction` key. The AIR key is the only one
+// claude-agent-acp repeats on its updates for an AIR client.
+func isCompactionToolFrame(meta map[string]any, title string) bool {
+	if IsCompactionToolCall(extractMetaToolName(meta), title) {
+		return true
+	}
+	jetbrains, _ := meta["jetbrains"].(map[string]any)
+	air, _ := jetbrains["air"].(map[string]any)
+	return air["contextCompaction"] != nil
+}
 
 // IsCompactionUsageDrop reports whether a usage transition looks like a
 // compaction: the context occupancy fell sharply while the window size stayed

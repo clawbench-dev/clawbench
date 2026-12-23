@@ -240,7 +240,7 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 		// title "Compact conversation" + _meta.claudeCode.toolName="compact";
 		// codex-acp sends the same title with NO _meta. Detected here (the
 		// opening frame) because that is where both agents carry the title.
-		reportCompactionToolCall(conn, ch, extractMetaToolName(MetaAny(tc.Meta)), tc.Title)
+		reportCompactionToolCall(conn, ch, MetaAny(tc.Meta), tc.Title)
 		// Envelope frames (openclaw: "tool_call: id: web_fetch, args: {...}")
 		// precede the real frame for the same tool under a different
 		// toolCallId. Drop them entirely: a card named "tool_call" is noise,
@@ -306,7 +306,7 @@ func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit
 		// carries the same name/title and gets another attempt. Placed before
 		// the debouncer because the debouncer's terminal path breaks out of
 		// the switch.
-		reportCompactionToolCall(conn, ch, extractMetaToolName(tcuMeta), tcuTitle)
+		reportCompactionToolCall(conn, ch, tcuMeta, tcuTitle)
 
 		// Track in-flight tool state from the status regardless of debouncing,
 		// so the stall watchdog knows whether a tool is still executing.
@@ -1436,14 +1436,14 @@ func muxSend(ch chan<- StreamEvent, conn *ACPConn, ev StreamEvent) {
 // full channel is retried by the next frame of the same tool call.
 //
 // The retry only actually works for claude: its tool_call_update frames repeat
-// _meta.claudeCode.toolName. codex-acp sends exactly ONE update and it carries
-// neither title nor _meta (verified 2026-10-18), so there is nothing to retry
-// with — codex is covered by the usage-drop path instead (19898 -> 4891).
-func reportCompactionToolCall(conn *ACPConn, ch chan<- StreamEvent, name, title string) {
+// the identifying _meta (see isCompactionToolFrame). codex-acp sends exactly
+// ONE update; without an AIR _meta it may carry neither title nor _meta, in
+// which case codex is covered by the usage-drop path instead (19898 -> 4891).
+func reportCompactionToolCall(conn *ACPConn, ch chan<- StreamEvent, meta map[string]any, title string) {
 	if conn == nil || conn.compactReported.Load() {
 		return
 	}
-	if !IsCompactionToolCall(name, title) {
+	if !isCompactionToolFrame(meta, title) {
 		return
 	}
 	if tryForwardACPEvent(ch, compactDetectedEvent("acp_tool")) {

@@ -6,7 +6,7 @@ import {
   CircleDot, ListChecks, ListTodo, Target,
   FileText, Compass, CheckCircle2, FolderSync, Monitor,
   Users, MessageSquare, Send, Save, Camera, Wrench,
-  ShieldAlert, GitBranch,
+  ShieldAlert, GitBranch, Minimize2,
   // `Image` shadows the DOM constructor inside this module — alias it.
   Image as ImageIcon,
   // Fallback
@@ -57,6 +57,7 @@ export const TOOL_ICONS: Record<string, { icon: typeof Wrench; category: string 
   'WeComReply':        { icon: MessageSquare,    category: 'agent' },
   'save_memory':       { icon: Save,             category: 'skill' },
   'DeepThink':        { icon: Brain,           category: 'skill' },
+  'ContextCompaction': { icon: Minimize2,        category: 'task' },
   'StructuredOutput':  { icon: FileText,         category: 'file' },
   'SkillManage':       { icon: Sparkles,         category: 'skill' },
   'Monitor':           { icon: Monitor,          category: 'bash' },
