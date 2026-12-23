@@ -1201,6 +1201,43 @@ function syncThinkingDoneFromDb(dbBlocks: ContentBlock[], liveBlocks: ContentBlo
 }
 
 /**
+ * Close live tool calls the DB already knows are finished.
+ *
+ * The tool counterpart of syncThinkingDoneFromDb. A tool_result that never
+ * reached this client (hidden page, dropped socket) is recovered by reloading
+ * history, but the merge keeps the LIVE copy of a call both sides hold, so the
+ * stale `done: false` survived the very reload meant to repair it and the row
+ * kept spinning until the turn ended. Observed on a ~55s context compaction
+ * that finished while the page was in the background.
+ *
+ * Matched by tool id and only ever moves forward (running → done).
+ */
+function syncToolDoneFromDb(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[]): void {
+  const finished = new Map<string, ContentBlock>()
+  for (const db of dbBlocks) {
+    if (db.type === 'tool_use' && db.id && db.done) finished.set(db.id, db)
+  }
+  if (finished.size === 0) return
+  for (const lb of liveBlocks) {
+    if (lb.type !== 'tool_use' || !lb.id || lb.done) continue
+    const db = finished.get(lb.id)
+    if (!db) continue
+    lb.done = true
+    delete lb.queued
+    if (db.name) lb.name = db.name
+    if (db.status !== undefined) lb.status = db.status
+    if (db.duration_ms !== undefined) lb.duration_ms = db.duration_ms
+    if (db.summary) lb.summary = db.summary
+    if (db.output) lb.output = db.output
+    if (db.display_name) lb.display_name = db.display_name
+    if (db.file_path) lb.file_path = db.file_path
+    if (db.parent_tool_call_id) lb.parent_tool_call_id = db.parent_tool_call_id
+    if (db.member_name) lb.member_name = db.member_name
+    if (db.member_color) lb.member_color = db.member_color
+  }
+}
+
+/**
  * Order-preserving merge of the DB flushed blocks into the live blocks.
  *
  * The result is built in LIVE order — a live block is never relocated — with
@@ -1337,6 +1374,7 @@ function mergeStreamBlocks(dbBlocks: ContentBlock[], liveBlocks: ContentBlock[])
   // live alone", which is exactly when a switch-back loses the prefix.
   adoptThinkingMarkers(dbBlocks, liveBlocks)
   syncThinkingDoneFromDb(dbBlocks, liveBlocks)
+  syncToolDoneFromDb(dbBlocks, liveBlocks)
 
   const dbText = joinTextBlocks(dbBlocks)
   const liveText = joinTextBlocks(liveBlocks)

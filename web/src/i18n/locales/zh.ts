@@ -4102,6 +4102,7 @@ export default {
       weComReply: '回复企业微信',
       saveMemory: '保存记忆',
       deepThink: '深度思考',
+      contextCompaction: '压缩上下文',
       structuredOutput: '结构化输出',
       skillManage: '管理技能',
       monitor: '后台监控',

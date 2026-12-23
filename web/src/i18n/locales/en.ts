@@ -4092,6 +4092,7 @@ export default {
       weComReply: 'Reply on WeCom',
       saveMemory: 'Save memory',
       deepThink: 'Thinking',
+      contextCompaction: 'Compact context',
       structuredOutput: 'Structured output',
       skillManage: 'Manage skills',
       monitor: 'Background monitor',
