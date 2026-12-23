@@ -96,7 +96,7 @@ describe('usePortForward: 局域网扫描', () => {
         expect(again.usePortForward().lanScanSupported.value).toBe(false)
     })
 
-    it('loadLanInterfaces 读出网卡，并默认选中标了 default 的那张', async () => {
+    it('loadLanInterfaces 读出网卡，网段默认保持空串（= 扫本机所有网卡）', async () => {
         setNative({ isNativeApp: () => true, listLanInterfaces: async () => INTERFACES })
         const { usePortForward } = await import('@/composables/usePortForward')
         const pf = usePortForward()
@@ -104,7 +104,7 @@ describe('usePortForward: 局域网扫描', () => {
         await pf.loadLanInterfaces()
 
         expect(pf.lanInterfaces.value).toHaveLength(2)
-        expect(pf.lanSubnet.value).toBe('192.168.1.0/24')
+        expect(pf.lanSubnet.value).toBe('')
     })
 
     it('用户选过的网段不会被默认值覆盖', async () => {
@@ -118,7 +118,7 @@ describe('usePortForward: 局域网扫描', () => {
         expect(pf.lanSubnet.value).toBe('10.8.0.0/24')
     })
 
-    it('换 Wi-Fi 后原网段没了，就跟回默认那张', async () => {
+    it('换 Wi-Fi 后原网段没了，就回落到「所有网卡」', async () => {
         setNative({ isNativeApp: () => true, listLanInterfaces: async () => INTERFACES })
         const { usePortForward } = await import('@/composables/usePortForward')
         const pf = usePortForward()
@@ -126,7 +126,7 @@ describe('usePortForward: 局域网扫描', () => {
         pf.setLanSubnet('172.16.0.0/24')
         await pf.loadLanInterfaces()
 
-        expect(pf.lanSubnet.value).toBe('192.168.1.0/24')
+        expect(pf.lanSubnet.value).toBe('')
     })
 
     it('scanLan 把结果放进状态（含 Devices 与 truncated）', async () => {

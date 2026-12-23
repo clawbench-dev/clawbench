@@ -179,3 +179,70 @@ func TestScanRejectsForeignSubnet(t *testing.T) {
 	_, err := Scan(context.Background(), "8.8.8.0/24")
 	assert.Error(t, err)
 }
+
+// TestScanTargetsEmptyCIDRMeansEveryInterface 钉住「空 cidr = 扫本机所有网卡」：
+// 每个网卡网段各成一个目标，自动选中的那张排第一。
+func TestScanTargetsEmptyCIDRMeansEveryInterface(t *testing.T) {
+	want := AllCIDRs()
+	targets, err := scanTargets("")
+	if len(want) == 0 {
+		assert.Error(t, err, "没有网卡时要报错")
+		return
+	}
+	require.NoError(t, err)
+	require.Len(t, targets, len(want))
+	for i := range want {
+		assert.Equal(t, want[i], targets[i].subnet)
+	}
+}
+
+// TestScanTargetsExplicitCIDRIsSingleTarget 钉住「给了 cidr 就只扫它」。
+func TestScanTargetsExplicitCIDRIsSingleTarget(t *testing.T) {
+	cidrs := AllCIDRs()
+	if len(cidrs) == 0 {
+		t.Skip("本机没有可扫描网卡")
+	}
+	targets, err := scanTargets(cidrs[len(cidrs)-1])
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	assert.Equal(t, cidrs[len(cidrs)-1], targets[0].subnet)
+
+	_, err = scanTargets("8.8.8.0/24")
+	assert.Error(t, err, "不是本机网卡的网段仍然被拒")
+}
+
+// TestMergeResultMergesDevicesAndTotals 钉住多网段结果的合并：同 ip 的端口合并去重、
+// scanned 相加、truncated 取或、Subnets 记全部网段、Subnet 保留第一个。
+func TestMergeResultMergesDevicesAndTotals(t *testing.T) {
+	var out Result
+	mergeResult(&out, Result{
+		Subnet:    "192.168.1.0/24",
+		Scanned:   3,
+		ElapsedMs: 10,
+		Devices: []Device{
+			{IP: "192.168.1.10", Ports: []Port{{Port: 80, Protocol: "http"}}},
+			{IP: "192.168.1.20", Ports: []Port{{Port: 22, Protocol: "other"}}},
+		},
+	})
+	mergeResult(&out, Result{
+		Subnet:    "10.8.0.0/24",
+		Scanned:   5,
+		Truncated: true,
+		ElapsedMs: 20,
+		Devices: []Device{
+			{IP: "192.168.1.10", Ports: []Port{{Port: 80, Protocol: "http"}, {Port: 443, Protocol: "https"}}},
+			{IP: "10.8.0.2", Ports: []Port{{Port: 8080, Protocol: "http"}}},
+		},
+	})
+	assert.Equal(t, "192.168.1.0/24", out.Subnet)
+	assert.Equal(t, []string{"192.168.1.0/24", "10.8.0.0/24"}, out.Subnets)
+	assert.Equal(t, 8, out.Scanned)
+	assert.True(t, out.Truncated)
+	assert.Equal(t, int64(30), out.ElapsedMs)
+	require.Len(t, out.Devices, 3)
+	// Devices are sorted by IP and the same IP keeps one merged port list.
+	assert.Equal(t, "10.8.0.2", out.Devices[0].IP)
+	assert.Equal(t, "192.168.1.10", out.Devices[1].IP)
+	assert.Len(t, out.Devices[1].Ports, 2)
+	assert.Equal(t, 443, out.Devices[1].Ports[1].Port)
+}

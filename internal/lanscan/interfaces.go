@@ -133,6 +133,31 @@ func DefaultCIDR() string {
 	return ""
 }
 
+// AllCIDRs 返回本机所有可扫描网卡的网段（去重，自动选中的那张排最前）。
+// 空切片表示没有可扫的网卡。
+func AllCIDRs() []string {
+	ifaces := Interfaces()
+	out := make([]string, 0, len(ifaces))
+	seen := map[string]bool{}
+	for _, iface := range ifaces {
+		if iface.Default {
+			if !seen[iface.CIDR] {
+				seen[iface.CIDR] = true
+				out = append(out, iface.CIDR)
+			}
+			break
+		}
+	}
+	for _, iface := range ifaces {
+		if seen[iface.CIDR] {
+			continue
+		}
+		seen[iface.CIDR] = true
+		out = append(out, iface.CIDR)
+	}
+	return out
+}
+
 // ValidateCIDR 报告 cidr 是不是本机某张网卡的网段，返回规范化后的写法。
 //
 // 只允许扫本机某张网卡所在的网段：这个东西很容易被当成「扫别人内网」的工具，

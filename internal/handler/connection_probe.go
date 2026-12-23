@@ -73,7 +73,7 @@ func ServeConnectionTest(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 			return
 		}
 		if !device.HasCapability("tcp_probe") {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability", map[string]any{"Capability": "tcp_probe"})
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability", map[string]any{"Capability": capabilityLabel(r, "tcp_probe")})
 			return
 		}
 		if !deviceaccess.DefaultBroker().IsOnline(mapping.DeviceID) {

@@ -277,6 +277,26 @@ public final class LanScan {
         throw new IllegalArgumentException("subnet " + cidr + " is not one of this device's interface subnets");
     }
 
+    /**
+     * 本机所有可扫描网卡的网段（自动选中的那张排第一），去重；没有网卡时抛错。
+     */
+    static List<String> resolveAllScanCidrs(List<Iface> ifaces) {
+        String def = null;
+        for (Iface it : ifaces) {
+            if (it.def) {
+                def = it.cidr;
+                break;
+            }
+        }
+        if (def == null) throw new IllegalArgumentException("no scannable network interface on this device");
+        List<String> out = new ArrayList<>();
+        out.add(def);
+        for (Iface it : ifaces) {
+            if (!out.contains(it.cidr)) out.add(it.cidr);
+        }
+        return out;
+    }
+
     /** 评估一个端口的协议分类：已知非 HTTP → other，否则看 TLS 握手。 */
     static String classifyPort(int port, boolean tlsOk) {
         for (int p : NON_HTTP_PORTS) {
@@ -497,20 +517,86 @@ public final class LanScan {
     }
 
     /**
-     * 扫一个网段（空串 = 自动选中的那张网卡），返回 {"ok":true,"result":{...}}
-     * 或 {"ok":false,"error":"..."}。
+     * 扫本机局域网：空串 = 依次扫本机所有网卡所在的网段（结果合并），
+     * 否则只扫该网段（必须是本机某张网卡的网段）。
+     * 返回 {"ok":true,"result":{...}} 或 {"ok":false,"error":"..."}。
      */
     static String scanJson(String cidr) {
         try {
-            String subnet = resolveScanCidr(cidr == null ? "" : cidr, listInterfaces());
-            List<String> all = subnetAddresses(subnet);
-            boolean truncatedBySize = all.size() > MAX_ADDRESSES;
-            List<String> hosts = truncatedBySize ? new ArrayList<>(all.subList(0, MAX_ADDRESSES)) : all;
-            JSONObject res = scanHosts(subnet, hosts, PROBE_PORTS, TCP_DIAL, TLS_PROBE, TOTAL_BUDGET_MS, CONCURRENCY);
-            if (truncatedBySize) res.put("truncated", true);
+            List<Iface> ifaces = listInterfaces();
+            List<String> subnets = new ArrayList<>();
+            if (cidr == null || cidr.trim().isEmpty()) {
+                subnets.addAll(resolveAllScanCidrs(ifaces));
+            } else {
+                subnets.add(resolveScanCidr(cidr, ifaces));
+            }
+            long started = System.currentTimeMillis();
+            long deadline = started + TOTAL_BUDGET_MS;
+            JSONArray devices = new JSONArray();
+            List<String> ips = new ArrayList<>();
+            Map<String, List<JSONObject>> found = new HashMap<>();
+            int scanned = 0;
+            boolean truncated = false;
+            JSONArray subnetsJson = new JSONArray();
+            for (String subnet : subnets) {
+                List<String> all = subnetAddresses(subnet);
+                boolean truncatedBySize = all.size() > MAX_ADDRESSES;
+                List<String> hosts = truncatedBySize ? new ArrayList<>(all.subList(0, MAX_ADDRESSES)) : all;
+                long budget = deadline - System.currentTimeMillis();
+                if (budget <= 0) {
+                    truncated = true;
+                    break;
+                }
+                JSONObject res = scanHosts(subnet, hosts, PROBE_PORTS, TCP_DIAL, TLS_PROBE, budget, CONCURRENCY);
+                scanned += res.optInt("scanned");
+                truncated = truncated || res.optBoolean("truncated") || truncatedBySize;
+                subnetsJson.put(subnet);
+                JSONArray devs = res.optJSONArray("devices");
+                if (devs == null) continue;
+                for (int i = 0; i < devs.length(); i++) {
+                    JSONObject d = devs.getJSONObject(i);
+                    String ip = d.getString("ip");
+                    JSONArray ports = d.getJSONArray("ports");
+                    List<JSONObject> list = found.get(ip);
+                    if (list == null) {
+                        list = new ArrayList<>();
+                        found.put(ip, list);
+                        ips.add(ip);
+                    }
+                    for (int j = 0; j < ports.length(); j++) {
+                        JSONObject p = ports.getJSONObject(j);
+                        int port = p.getInt("port");
+                        boolean dup = false;
+                        for (JSONObject existing : list) {
+                            if (existing.getInt("port") == port) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup) list.add(p);
+                    }
+                }
+            }
+            Collections.sort(ips, (a, b) -> Long.compare(ipToLong(a), ipToLong(b)));
+            for (String ip : ips) {
+                List<JSONObject> list = found.get(ip);
+                if (list == null || list.isEmpty()) continue;
+                Collections.sort(list, (a, b) -> Integer.compare(a.optInt("port"), b.optInt("port")));
+                JSONObject dev = new JSONObject();
+                dev.put("ip", ip);
+                dev.put("ports", new JSONArray(list));
+                devices.put(dev);
+            }
+            JSONObject result = new JSONObject();
+            result.put("subnet", subnets.isEmpty() ? "" : subnets.get(0));
+            result.put("subnets", subnetsJson);
+            result.put("scanned", scanned);
+            result.put("truncated", truncated);
+            result.put("elapsed_ms", System.currentTimeMillis() - started);
+            result.put("devices", devices);
             JSONObject root = new JSONObject();
             root.put("ok", true);
-            root.put("result", res);
+            root.put("result", result);
             return root.toString();
         } catch (Exception e) {
             JSONObject root = new JSONObject();

@@ -567,6 +567,10 @@ ConnectionDefaultDeviceName: Client device
 ConnectionDefaultConnectorName: Bridge
 ConnectionDeviceLacksCapability: "This device does not support that operation ({{.Capability}})"
 ConnectionScanBusy: "A scan is already running on this device; try again when it finishes"
+CapabilityTcpProbe: Port probe
+CapabilityLanScan: LAN scan
+CapabilityTcpStream: Port forward
+CapabilitySerial: Serial
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
 WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
 WebDAVListingName: Name
