@@ -7150,7 +7150,7 @@ export default {
     noSessions: '暂无终端会话',
     noSessionsDesc: '新建一个会话，直接在项目目录里操作。',
     unreadOutput: '有新输出',
-    createSession: '创建会话',
+    createSession: '创建本地会话',
     keyConfigTitle: '工具栏配置',
     clipboard: '剪贴板',
     input: '输入',

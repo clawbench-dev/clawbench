@@ -7126,7 +7126,7 @@ export default {
     noSessions: 'No terminal sessions',
     noSessionsDesc: 'Create a session to work directly in the project directory.',
     unreadOutput: 'New output',
-    createSession: 'Create Session',
+    createSession: 'Create Local Session',
     keyConfigTitle: 'Toolbar Config',
     clipboard: 'Clipboard',
     input: 'Input',
