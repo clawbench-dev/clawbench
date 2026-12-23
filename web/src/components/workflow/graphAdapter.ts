@@ -275,6 +275,24 @@ export function isBackEdgeFromEdges(
   return false
 }
 
+/**
+ * 同一对节点之间同方向只允许一条边（A→B 只有一条；B→A 是另一条）。
+ * 返回多出来的那些边（第一条保留，之后同向的都算重复）。
+ */
+export function duplicateDirectedEdges(
+  edges: Array<{ id: string; from: string; to: string }>,
+): Array<{ id: string; from: string; to: string; firstId: string }> {
+  const first = new Map<string, string>()
+  const out: Array<{ id: string; from: string; to: string; firstId: string }> = []
+  for (const e of edges) {
+    const key = `${e.from}->${e.to}`
+    const prev = first.get(key)
+    if (prev) out.push({ ...e, firstId: prev })
+    else first.set(key, e.id)
+  }
+  return out
+}
+
 /** 目标在上游 = 这条边是回边（spec 8.4 「目标能走回源」的近似：源是目标的祖先）。 */
 export function isBackEdge(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
   if (edge.from === edge.to) return true

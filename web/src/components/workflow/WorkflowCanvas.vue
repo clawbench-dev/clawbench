@@ -63,6 +63,7 @@ import {
   isBackEdge as computeIsBackEdge,
   newEdgeId,
   ancestorsOf,
+  duplicateDirectedEdges,
   type FlowNodeData,
 } from './graphAdapter'
 
@@ -388,8 +389,26 @@ function addNode(type: NodeType) {
   markDirty()
 }
 
+/**
+ * 同一对节点之间同方向只允许一条边（A→B 只能有一条；B→A 是另一条）。
+ * 画线时挡住，免得反复拖出多条挤在一起的线——判定看 live 的 edges，连完就有。
+ */
+function hasEdgeBetween(source: string, target: string): boolean {
+  return edges.value.some((e) => e.source === source && e.target === target)
+}
+
+/** 传给 Vue Flow：拖线悬停时就不让落在已有同向边的节点上。 */
+function isValidConnection(conn: Connection): boolean {
+  if (!conn.source || !conn.target) return false
+  return !hasEdgeBetween(conn.source, conn.target)
+}
+
 function onConnect(conn: Connection) {
   if (locked.value || !conn.source || !conn.target) return
+  if (hasEdgeBetween(conn.source, conn.target)) {
+    toast.show(t('workflow.canvas.duplicateEdge'), { type: 'error', icon: 'error', duration: 3000 })
+    return
+  }
   const id = newEdgeId()
   const edge: Edge = {
     id,
@@ -510,6 +529,16 @@ async function collectIssues(): Promise<CheckIssue[]> {
   const hasIncoming = new Set(graph.edges.map((e) => e.to))
   if (!graph.nodes.some((n) => !hasIncoming.has(n.id))) {
     out.push({ message: t('workflow.check.noEntry'), kind: 'structure' })
+  }
+  // 同一对节点同方向只允许一条边：画布挡了拖线，但旧图/导入数据也可能带重复的，
+  // 在本地检查里也报一次，别等到保存被服务端打回才知道。
+  for (const d of duplicateDirectedEdges(graph.edges)) {
+    out.push({
+      nodeId: d.from,
+      edgeId: d.id,
+      message: t('workflow.check.duplicateEdge', { from: nodeName(d.from), to: nodeName(d.to) }),
+      kind: 'structure',
+    })
   }
   // Clientside structure checks let the error badges show before saving; the
   // server re-checks and returns the authoritative list on save/check.
@@ -862,6 +891,7 @@ function onDrop(e: DragEvent) {
           :delete-key-code="null"
           :min-zoom="0.2"
           :max-zoom="2"
+          :is-valid-connection="isValidConnection"
           class="wf-vueflow"
           @connect="onConnect"
           @node-click="onNodeClick"

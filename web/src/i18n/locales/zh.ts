@@ -8206,6 +8206,7 @@ export default {
       refresh: '刷新',
       autoApprove: '自动同意审批',
       autoApproveHint: '打开后，流程里的专家遇到权限申请会自动同意，不再卡在审批上',
+      duplicateEdge: '这两个节点之间已经有同方向的连线了，要改就去点那条线',
       refreshDirtyConfirm: '刷新会丢掉还没保存的修改，确定继续吗？',
     },
     check: {
@@ -8215,6 +8216,7 @@ export default {
       structure: '结构',
       config: '配置',
       noEntry: '至少需要一个入口节点（没有入边的节点）',
+      duplicateEdge: '从「{from}」到「{to}」已经有连线了，同一对节点之间只能有一条同方向的线',
       missingAgent: '「{name}」还没选专家',
       missingPrompt: '「{name}」的提示词是空的',
       missingScript: '「{name}」的脚本是空的',
