@@ -147,7 +147,13 @@ func ValidateIdentityFile(path string) error {
 	if err != nil {
 		// A path that does not exist yet is still rejected unless it is inside
 		// ~/.ssh by its lexical form — the connect attempt then fails cleanly.
-		resolved = filepath.Clean(abs)
+		// Resolve the parent directory so a symlinked root (macOS /var →
+		// /private/var for t.TempDir()) still compares against realSSH.
+		if dir, dirErr := filepath.EvalSymlinks(filepath.Dir(abs)); dirErr == nil {
+			resolved = filepath.Join(dir, filepath.Base(abs))
+		} else {
+			resolved = filepath.Clean(abs)
+		}
 	}
 	if resolved != filepath.Join(realSSH, filepath.Base(resolved)) {
 		return fmt.Errorf("%w: identity_file must be inside %s", ErrInvalid, sshDir)
