@@ -132,6 +132,7 @@ sequenceDiagram
 - **Grok Build 走 ACP**：`grok agent stdio`。CLI（streaming-json）通道已随整体 CLI 传输一起移除
 - **ACP 终端命令执行（`terminal/create`）**：Agent 声明 Terminal 能力后，会把命令委托给宿主执行，ClawBench 用 `os/exec` 创建终端会话并按 `terminal/output` 回传。命令的**实际内容可能被拆在 `Command` 与 `Args` 两处**——Kimi ACP 发 `command=/bin/bash` + `args=["-c", <真实命令>]`，只取 `Command` 去包 login shell 会执行一个立即退出 0 的裸交互 shell，工具调用因此报告成功而命令从未运行。因此 `Args` 非空时原样执行 `command + args`，为空时才回退 login shell 包装（兼容 Claude Code 风格）。日志同时记录 `Args`，否则「command=/bin/bash」会掩盖真正执行的内容，线上难以定位
 - **OPENCODE_PERMISSION 注入**：OpenCode 的 ACP 连接自动注入 `OPENCODE_PERMISSION` 环境变量，将默认需人工审批的三个权限（文件读取、文件写入、命令执行）转为自动通过——防止 OpenCode 子 Agent 在无人值守的任务场景中因权限审批而挂起
+- **OpenCode 免费模型开关**：OpenCode v2 把后台服务的环境变量存在 `service.json` 的 `env` 里，`opencode acp` 自带进程内服务，不会读取它。ClawBench 每次启动 ACP 进程时从该文件转发 `OPENCODE_DISABLE_FREE_MODELS`，让模型列表与用户自己的 OpenCode 一致。只转发这一个变量——启动钩子的环境排在模型提供商之后，转发整张表会让其中的 API Key 覆盖智能体绑定的提供商
 - **ACP ListSessions 磁盘扫描回退**：对于不支持 ACP `session/list` RPC 的后端（如 CodeBuddy），系统回退到磁盘扫描枚举会话。每个后端在 `init()` 时注册自己的磁盘扫描函数（`ListSessionsFromDiskFn`），`ACPConnManager` 的 `ListSessions` 方法优先尝试 RPC，失败时回退到磁盘扫描
 - **Codex 项目级会话发现**：Codex 的 ACP `session/list` 第一页会与磁盘扫描结果合并（`CODEX_HOME/sessions` 下的 `rollout-*.jsonl`，上限 10k 文件 / 200 结果，只读 session_meta 头），按 `sessionId` 去重、`updatedAt` 排序。ACP 列表失败时纯磁盘扫描兜底，恢复抽屉隐藏无标题会话——让 Codex 历史会话跨项目可靠恢复
 - **ACP EnsureAlive**：仅确保 ACP 连接存活，不创建或恢复会话。用于 `ListSessions` 等不需要会话上下文的场景
