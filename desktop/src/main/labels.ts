@@ -334,6 +334,7 @@ export interface ScreenshotLabels {
   arrow: string
   pen: string
   text: string
+  number: string
   mosaic: string
   undo: string
   /** Label for the brush-width control and the wheel HUD. */
@@ -384,6 +385,7 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
       arrow: '箭头',
       pen: '画笔',
       text: '文字',
+      number: '编号',
       mosaic: '马赛克',
       undo: '撤销',
       brushSize: '粗细',
@@ -424,6 +426,7 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
     arrow: 'Arrow',
     pen: 'Pen',
     text: 'Text',
+    number: 'Number',
     mosaic: 'Mosaic',
     undo: 'Undo',
     brushSize: 'Size',

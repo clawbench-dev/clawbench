@@ -24,8 +24,17 @@ function readAsset(name: string): string {
 describe('screenshot picker document', () => {
   const html = readAsset('screenshot.html')
 
+  it('shows which colour swatch is selected', () => {
+    // `#bar button { border: none }` used to beat the bare `.swatch` rule, so
+    // the selected colour had no visible cue at all.
+    expect(html).toContain('#bar button.swatch {')
+    expect(html).toContain('#bar button.swatch.on {')
+    expect(html).toMatch(/#bar button\.swatch\.on \{[^}]*box-shadow:/)
+    expect(html).toMatch(/#bar button\.swatch\.on \{[^}]*var\(--accent\)/)
+  })
+
   it('offers the Snipaste tool set', () => {
-    for (const tool of ['select', 'rect', 'ellipse', 'arrow', 'pen', 'text', 'mosaic']) {
+    for (const tool of ['select', 'rect', 'ellipse', 'arrow', 'pen', 'text', 'number', 'mosaic']) {
       expect(html, `missing tool ${tool}`).toContain(`data-tool="${tool}"`)
     }
   })
@@ -82,6 +91,39 @@ describe('screenshot picker document', () => {
     expect(html).toMatch(/#brushCursor::before,\s*#brushCursor::after \{[^}]*background: #fff/)
     expect(html).toMatch(/#brushCursor::before \{[^}]*height: 1px/)
     expect(html).toMatch(/#brushCursor::after \{[^}]*width: 1px/)
+  })
+
+  it('drops a numbered badge per click with an increasing counter', () => {
+    // Snipaste-style numbered circles: one click = the next number (1, 2, 3…),
+    // used to tell the reader the step order.
+    expect(html).toContain('data-tool="number"')
+    // The icon draws a circled 1 (a bare vertical stroke read as a switch).
+    expect(html).toMatch(/data-tool="number"[\s\S]{0,200}M10 10l2\.5-2\.5v10/)
+    expect(html).toContain('let nextNumber = 1')
+    expect(html).toContain("type: 'number'")
+    expect(html).toContain('number: nextNumber++')
+    expect(html).toContain("a.type === 'number'")
+    // The badge is a filled circle with the number centred in white.
+    expect(html).toContain('ctx.arc(cx, cy, r, 0, Math.PI * 2)')
+    // The wheel resizes the badge itself (both the disc and the digit).
+    expect(html).toContain("if (a.type === 'number') {")
+    expect(html).toContain('const nr = clamp(r + delta, 6, 200)')
+    // Undo gives the number back instead of leaving a gap.
+    expect(html).toContain('function syncNextNumber()')
+    const undoFn = /function undo\(\) \{[\s\S]*?\n        \}/.exec(html)
+    expect(undoFn, 'missing undo').toBeTruthy()
+    expect(undoFn![0]).toContain('syncNextNumber()')
+    // The ink is centred, not the em box ('middle' left 7 visibly high).
+    expect(html).toContain('actualBoundingBoxAscent')
+    expect(html).toContain("ctx.textBaseline = 'alphabetic'")
+    expect(html).toContain('cy + (asc - desc) / 2')
+    expect(html).toContain('const text = String(a.number)')
+    // Its hit test is the circle (not the bounding square), so it stays easy
+    // to grab without blocking whatever is in the square's corners.
+    expect(html).toContain('Math.hypot(p.x - cx, p.y - cy) <= r')
+    // The n shortcut selects it, and the badge is resizable/re-grabbable.
+    expect(html).toContain("n: 'number'")
+    expect(html).toContain("new Set(['rect', 'ellipse', 'arrow', 'text', 'number'])")
   })
 
   it('paints the mosaic as a brush stroke, not a rectangle', () => {
@@ -185,7 +227,7 @@ describe('screenshot picker document', () => {
     expect(html).toContain('function selectAnnotation(')
     expect(html).toContain('function resizeAnnotation(')
     expect(html).toContain("mode = 'resizingAnnotation'")
-    expect(html).toContain("const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text'])")
+    expect(html).toContain("const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text', 'number'])")
     // All eight handles must exist: the resize dies silently without them.
     for (const eh of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
       expect(html, `missing element handle ${eh}`).toContain(`data-eh="${eh}"`)
