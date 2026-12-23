@@ -15,7 +15,8 @@
         <template v-if="run">
           <span class="wf-run-meta">· {{ t('workflow.run.steps', { done: progress.done, total: progress.total }) }}</span>
           <span v-if="run.round > 0" class="wf-run-meta">· {{ t('workflow.run.round', { n: run.round + 1 }) }}</span>
-          <span v-if="progress.skipped > 0" class="wf-run-meta">· {{ t('workflow.run.skippedCount', { n: progress.skipped }) }}</span>
+          <span v-if="run.currentNode" class="wf-run-meta">· {{ run.currentNode }}</span>
+          <span class="wf-run-meta wf-run-breakdown">· {{ breakdownText }}</span>
         </template>
         <span v-else-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
       </template>
@@ -27,7 +28,6 @@
         v-if="run"
         class="wf-run-structure"
         :run="run"
-        :active="isActive && run.status !== 'paused'"
         @refresh="reload"
         @open-node="onOpenNode"
       />
@@ -48,10 +48,12 @@
  * 列表，并通过默认插槽把现有的消息区放进来。节点发言靠 speaker（节点会话
  * id）归属，由 App.vue 注入的 `resolveWorkflowSpeaker` 解析——这里不碰消息渲染。
  *
- * 本组件只负责三件事：
- *  - 吸顶状态条（进度、等待状态、结构视图入口）
+ * 本组件只负责两件事：
+ *  - 吸顶状态条：状态、进度、轮次、当前节点与成功/跳过/失败/待执行明细的唯一出处
  *  - 结构视图（RunStructure，静默轮询）
- *  - 底部「输入框位置」的提示：工作流会话不能打字，能做的交互都在卡片上
+ *
+ * 底部操作栏（会话列表入口、等待/暂停提示、停止 / 继续 / 取消运行按钮）是
+ * 独立的 WorkflowRunFooter，由宿主挂在输入框下面。
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -64,7 +66,6 @@ import { useRunPolling } from './useRunPolling'
 import {
   computeProgress,
   getRunBySession,
-  isActiveRun,
   runStatusKey,
   runStatusTone,
   type WorkflowRun,
@@ -173,8 +174,18 @@ watch(
 
 const status = computed(() => run.value?.status ?? 'pending')
 const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, failed: 0, pending: 0 }))
-const isActive = computed(() => (run.value ? isActiveRun(run.value.status) : false))
 const isWaiting = computed(() => run.value?.status === 'waiting_input' || run.value?.status === 'waiting_approval')
+
+/** 状态栏里的进度明细：成功/跳过/失败/待执行，只在这一处显示。 */
+const breakdownText = computed(() =>
+  t('workflow.run.breakdown', {
+    ok: okCount.value,
+    skipped: progress.value.skipped,
+    failed: progress.value.failed,
+    pending: progress.value.pending,
+  }),
+)
+const okCount = computed(() => Math.max(0, progress.value.done - progress.value.skipped - progress.value.failed))
 
 const statusLabel = computed(() => {
   if (!run.value) return resolveError.value ? t('workflow.run.loadFailed') : t('workflow.run.loading')
@@ -213,6 +224,7 @@ defineExpose({ run, reload, waitingAnswerTarget })
   top: 0;
   z-index: 4;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   flex: none;
