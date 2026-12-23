@@ -65,8 +65,10 @@ describe('workflow canvas header', () => {
   it('separates the title from the action block visually', () => {
     const decls = rule(canvasSfc, 'wf-header-toolbar')
     expect(decls, '.wf-header-toolbar rule must exist').not.toBe('')
-    expect(decls).toMatch(/border:\s*1px solid var\(--border-color/)
-    expect(decls).toMatch(/background:\s*var\(--bg-secondary\)/)
+    // 只有一条竖线分隔：不要外框、不要底色。
+    expect(decls).toMatch(/border-left:\s*1px solid var\(--border-color/)
+    expect(decls).not.toMatch(/(^|[^-])border:/)
+    expect(decls).not.toMatch(/background:/)
   })
 
   it('floats node creation as a round ＋ button on the canvas, outside the ActionBar', () => {
@@ -88,6 +90,14 @@ describe('workflow canvas header', () => {
     expect(decls![1]).toMatch(/top:/)
     expect(decls![1]).toMatch(/left:/)
     expect(decls![1]).toMatch(/border-radius:\s*var\(--radius-full\)/)
+  })
+
+  it('keeps the add button below the inspector panel so they never overlap', () => {
+    // 窄屏时右侧面板是覆盖层（z-index: 6）。悬浮按钮的层级要更低，否则会盖到面板上。
+    const fab = canvasSfc.match(/\.wf-add-fab\s*\{([^}]*)\}/)![1]
+    const overlay = canvasSfc.match(/\.wf-inspector-slot\.is-overlay\s*\{([^}]*)\}/)![1]
+    const z = (css: string) => Number(css.match(/z-index:\s*(\d+)/)![1])
+    expect(z(fab)).toBeLessThan(z(overlay))
   })
 
   it('never uses the translucent --bg-hover on an opaque surface (it turns the button see-through)', () => {
