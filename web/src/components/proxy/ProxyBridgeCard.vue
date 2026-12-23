@@ -1,7 +1,9 @@
 <template>
   <div class="bridge-card" :class="{ open: expanded, offline: !bridge.online }" :data-bridge-id="bridge.id">
     <button type="button" class="bridge-head" data-action="bridge-toggle" @click="$emit('toggle', bridge.id)">
-      <span class="bridge-dot" :class="{ on: bridge.online }" aria-hidden="true" />
+      <span class="bridge-icon" :class="{ on: bridge.online }" :data-kind="kindClass" aria-hidden="true">
+        <component :is="kindIcon" :size="14" />
+      </span>
       <span class="bridge-name">{{ bridge.name }}</span>
       <span class="bridge-pill kind">{{ bridge.kind === 'connector' ? t('proxy.bridgeKindConnector') : t('proxy.bridgeKindNative') }}</span>
       <span class="bridge-pill state" :class="{ ok: bridge.online }">{{ bridge.online ? t('proxy.bridgeOnline') : t('proxy.bridgeOffline') }}</span>
@@ -13,7 +15,7 @@
       <!-- 1. Capabilities -->
       <div class="bridge-row">
         <span class="bridge-label">{{ t('proxy.bridgeCapabilities') }}</span>
-        <span v-for="c in bridge.capabilities || []" :key="c" class="bridge-pill mono">{{ c }}</span>
+        <span v-for="c in bridge.capabilities || []" :key="c" class="bridge-pill mono" :title="c">{{ capabilityLabel(c) }}</span>
         <span v-if="!(bridge.capabilities || []).length" class="bridge-hint">{{ t('proxy.bridgeNoCapabilities') }}</span>
       </div>
 
@@ -49,27 +51,27 @@
         <div v-else class="bridge-hint">{{ t('proxy.bridgeScanNoDevices') }}</div>
       </template>
 
-      <!-- 4. Mappings already pointing at this bridge -->
-      <div class="bridge-row bridge-used">
+      <!-- 4. Mappings already pointing at this bridge: the whole row hides when
+           there are none (an empty "已有映射：还没有" is just noise). -->
+      <div v-if="usedMappings.length" class="bridge-row bridge-used">
         <span class="bridge-label">{{ t('proxy.bridgeUsedMappings') }}</span>
-        <template v-if="usedMappings.length">
-          <span v-for="m in usedMappings.slice(0, 3)" :key="m.localPort" class="bridge-used-item">
-            <span class="bridge-pill mono">{{ m.localPort }}</span>
-            <span class="bridge-hint">{{ m.name || t('proxy.unnamedMapping') }}</span>
-          </span>
-          <span v-if="usedMappings.length > 3" class="bridge-hint">{{ t('proxy.bridgeMoreMappings', { count: usedMappings.length - 3 }) }}</span>
-        </template>
-        <span v-else class="bridge-hint">{{ t('proxy.bridgeNoMappings') }}</span>
+        <span v-for="m in usedMappings.slice(0, 3)" :key="m.localPort" class="bridge-used-item">
+          <span class="bridge-pill mono">{{ m.localPort }}</span>
+          <span class="bridge-hint">{{ m.name || t('proxy.unnamedMapping') }}</span>
+        </span>
+        <span v-if="usedMappings.length > 3" class="bridge-hint">{{ t('proxy.bridgeMoreMappings', { count: usedMappings.length - 3 }) }}</span>
       </div>
 
-      <!-- 5. Actions: reconnect works for every bridge; only standalone bridges
-           can be revoked (native entries re-register from their own login session). -->
-      <div class="bridge-actions">
+      <!-- 5. Actions: reconnect only for an online bridge (an offline one has no
+           channel to drop — it dials back on its own); only standalone bridges
+           can be revoked (native entries re-register from their login session). -->
+      <div v-if="bridge.online || bridge.kind === 'connector'" class="bridge-actions">
         <button
+          v-if="bridge.online"
           type="button"
           class="fbtn"
           data-action="bridge-reconnect"
-          :disabled="!bridge.online"
+          :title="t('proxy.bridgeReconnectHint')"
           @click="$emit('reconnect', bridge)"
         >{{ t('proxy.bridgeReconnect') }}</button>
         <button
@@ -79,7 +81,6 @@
           data-action="bridge-revoke"
           @click="$emit('revoke', bridge)"
         >{{ t('proxy.bridgeRevoke') }}</button>
-        <span v-else class="bridge-hint">{{ t('proxy.bridgeNativeNotRevocable') }}</span>
       </div>
     </div>
   </div>
@@ -88,7 +89,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown } from 'lucide-vue-next'
+import { ChevronDown, Router, Monitor, Smartphone } from 'lucide-vue-next'
 
 const { t } = useI18n()
 
@@ -107,6 +108,38 @@ defineEmits(['toggle', 'scan', 'viewResult', 'reconnect', 'revoke'])
 const shortId = computed(() => {
   const id = String(props.bridge?.id || '')
   return id.length > 12 ? id.slice(0, 8) + '…' : id
+})
+
+/** Capability bits shown to the user in their own language; unknown bits pass through. */
+function capabilityLabel(c) {
+  switch (c) {
+    case 'tcp_probe': return t('proxy.bridgeCapTcpProbe')
+    case 'lan_scan': return t('proxy.bridgeCapLanScan')
+    case 'tcp_stream': return t('proxy.bridgeCapTcpStream')
+    case 'serial': return t('proxy.bridgeCapSerial')
+    default: return String(c)
+  }
+}
+
+/**
+ * The card's type icon, sitting at the far left of the header in place of the
+ * old dot + "Desktop/Mobile" text pills. A standalone connector is a bridge
+ * (router); an auto-registered client has no connector platform, so its
+ * reported platform decides desktop vs mobile.
+ */
+const kindIcon = computed(() => {
+  if (props.bridge?.kind === 'connector') return Router
+  const p = String(props.bridge?.platform || '').toLowerCase()
+  if (p.startsWith('android') || p.startsWith('harmonyos') || p.startsWith('ios')) return Smartphone
+  return Monitor
+})
+
+/** Icon flavour name for the `data-kind` attribute (tests / styling hooks). */
+const kindClass = computed(() => {
+  if (props.bridge?.kind === 'connector') return 'router'
+  const p = String(props.bridge?.platform || '').toLowerCase()
+  if (p.startsWith('android') || p.startsWith('harmonyos') || p.startsWith('ios')) return 'mobile'
+  return 'desktop'
 })
 
 const scanning = computed(() => props.scan?.status === 'busy')
@@ -175,17 +208,26 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   font-family: inherit;
 }
 
-.bridge-dot {
-  width: calc(8 * var(--dp));
-  height: calc(8 * var(--dp));
-  border-radius: 50%;
+/* Type icon at the far left of the card header: colored while online, muted
+   while offline (the offline border already carries the warning). */
+.bridge-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  background: #9ca3af;
+  width: calc(18 * var(--dp));
+  height: calc(18 * var(--dp));
+  border-radius: var(--radius-xs);
+  color: var(--text-muted, #999);
+  transition: color var(--duration-base) ease;
 }
 
-.bridge-dot.on {
-  background: var(--color-green, #22c55e);
-  box-shadow: 0 0 calc(4 * var(--dp)) color-mix(in srgb, var(--color-green, #22c55e) 40%, transparent);
+.bridge-icon.on {
+  color: var(--color-blue, #2563eb);
+}
+
+.bridge-icon[data-kind="router"].on {
+  color: var(--color-purple, #7c3aed);
 }
 
 .bridge-name {

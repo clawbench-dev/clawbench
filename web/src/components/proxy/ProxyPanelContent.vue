@@ -133,8 +133,20 @@
           </div>
         </div>
 
-        <!-- Two independent tabs: bridges (default) / mappings -->
+        <!-- Three independent tabs: server (default) / bridges / mappings -->
         <div class="seg proxy-tabs" id="pmTabs" role="tablist">
+          <button
+            type="button"
+            class="seg-btn proxy-tab"
+            role="tab"
+            :class="{ active: activeTab === 'server' }"
+            :aria-selected="activeTab === 'server'"
+            data-tab="server"
+            data-action="proxy-tab-server"
+            @click="activeTab = 'server'"
+          >
+            <span>{{ t('proxy.tabServer') }}</span>
+          </button>
           <button
             type="button"
             class="seg-btn proxy-tab"
@@ -163,8 +175,21 @@
           </button>
         </div>
 
-        <!-- ═══ Tab 1: bridges ═══ -->
-        <div v-if="activeTab === 'bridges'" class="proxy-pane" data-pane="bridges">
+        <!-- ═══ Tab 1: server ═══ -->
+        <div v-if="activeTab === 'server'" class="proxy-pane" data-pane="server">
+          <ProxyServerCard
+            :ports-scan="serverPortsScan"
+            :lan-scan="serverLanScan"
+            :mappings="ports"
+            @scan-ports="scanServerPorts"
+            @scan-lan="scanServerLan"
+            @view-ports="openServerPortsResult"
+            @view-lan="openServerLanResult"
+          />
+        </div>
+
+        <!-- ═══ Tab 2: bridges ═══ -->
+        <div v-else-if="activeTab === 'bridges'" class="proxy-pane" data-pane="bridges">
           <div class="proxy-action-row">
             <button type="button" class="fbtn fbtn-primary" data-action="bridge-add" @click="openPairModal">
               {{ t('proxy.addBridge') }}
@@ -178,15 +203,8 @@
               {{ t('proxy.bridgeDownloadPage') }}
             </button>
           </div>
-          <!-- Hints only when there is a list to explain: the empty state below
-               already carries the explanation, and three stacked paragraphs on
-               an empty pane push the one button off the first screen. -->
-          <template v-if="bridges.length > 0">
-            <div class="proxy-hint">{{ t('proxy.bridgesAutoHint') }}</div>
-            <div class="proxy-hint">{{ t('proxy.bridgesHint') }}</div>
-            <div class="proxy-hint">{{ t('proxy.bridgesExpandHint') }}</div>
-          </template>
-
+          <!-- No intro paragraphs above the list: the bridge card, the add
+               button and the empty state already say what they do. -->
           <div v-if="bridgesLoading && bridges.length === 0" class="proxy-skeleton">
             <PanelSkeleton variant="list" :rows="3" :meta="true" :label="t('common.loading')" />
           </div>
@@ -220,15 +238,12 @@
           </EmptyState>
         </div>
 
-        <!-- ═══ Tab 2: mappings ═══ -->
+        <!-- ═══ Tab 3: mappings ═══ -->
         <div v-else class="proxy-pane" data-pane="maps">
           <div class="proxy-hint">{{ t('proxy.mapsHint') }}</div>
           <div class="proxy-action-row">
             <button type="button" class="fbtn fbtn-primary" data-action="maps-add" @click="openAddForm">
               {{ t('proxy.addMapping') }}
-            </button>
-            <button type="button" class="fbtn" data-action="maps-scan" @click="handleOpenScan">
-              {{ t('proxy.scanMappings') }}
             </button>
             <button
               type="button"
@@ -299,18 +314,13 @@
         :detected-ports="detectedPorts"
         :scanning="scanning"
         :scan-error="scanError"
-        :lan-supported="lanScanSupported"
-        :lan-scanning="lanScanning"
-        :lan-scan-error="lanScanError"
-        :lan-interfaces="lanInterfaces"
-        :lan-subnet="lanSubnet"
-        :lan-devices="lanDevices"
-        :lan-scan-truncated="lanScanTruncated"
+        :lan-scanning="serverLanScan.status === 'busy'"
+        :lan-scan-error="serverLanScan.status === 'error' ? (serverLanScan.error || '') : ''"
+        :lan-devices="serverLanResult?.devices || []"
+        :lan-scan-truncated="serverLanResult?.truncated === true"
         @close="scanDrawer.close()"
         @rescan="handleRescan"
-        @switch-mode="switchScanMode"
         @pick="handleScanPick"
-        @subnet-change="setLanSubnet"
       />
 
       <!-- Add / edit mapping modal -->
@@ -338,6 +348,7 @@ import { XCircle, AlertTriangle, Info, Plus, Lock, Smartphone, ChevronDown, Cabl
 import { ref, computed, reactive, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProxyPortItem from './ProxyPortItem.vue'
+import ProxyServerCard from './ProxyServerCard.vue'
 import ProxyBridgeCard from './ProxyBridgeCard.vue'
 import ProxyScanDrawer from './ProxyScanDrawer.vue'
 import ProxyMapFormModal from './ProxyMapFormModal.vue'
@@ -371,11 +382,9 @@ const props = defineProps({
 
 const {
   ports, detectedPorts, loading, refreshing, sshInfo, sshInfoResolved, tunnelStatus, tunnelChecking, tunnelError, tunnelErrorType,
-  activeTransport, transportAllowsH2, localReachable, scanning, hasScanned, scanError,
-  registerPort, updatePort, unregisterPort, unregisterAllPorts, setPortEnabled, detectPorts, rescanPorts,
+  activeTransport, transportAllowsH2, localReachable, scanning, scanError,
+  registerPort, updatePort, unregisterPort, unregisterAllPorts, setPortEnabled, detectPorts,
   checkTunnelHealth, refreshPortForward, transportAnnotation, openPortWithCheck, reconnectPort,
-  lanInterfaces, lanSubnet, lanDevices, lanScanning, lanScanError, lanScanTruncated, lanScanSupported,
-  loadLanInterfaces, setLanSubnet, scanLan,
 } = usePortForward()
 
 const { isNativeApp, isAndroidApp, isWebApp } = usePlatformDetect()
@@ -429,7 +438,7 @@ const installContext = computed(() => sshInstallHint({
 }))
 
 // ── Tabs ──────────────────────────────────────────────────────────────────
-const activeTab = ref('bridges')
+const activeTab = ref('server')
 
 // ── Bridges (GET /api/connections/devices) ────────────────────────────────
 const bridges = ref([])
@@ -563,25 +572,69 @@ async function loadPortsSafe() {
   }
 }
 
+// ── Server card (the single "server host" entry) ──────────────────────────
+/** { status: 'idle'|'busy'|'done'|'error', error?, ports? } */
+const serverPortsScan = reactive({ status: 'idle', error: '', ports: [] })
+/** { status: 'idle'|'busy'|'done'|'error', error?, result? } */
+const serverLanScan = reactive({ status: 'idle', error: '', result: null })
+const serverLanResult = computed(() =>
+  serverLanScan.status === 'done' ? serverLanScan.result : null)
+
+async function scanServerPorts() {
+  if (serverPortsScan.status === 'busy') return
+  serverPortsScan.status = 'busy'
+  serverPortsScan.error = ''
+  try {
+    await detectPorts()
+    if (scanError.value) {
+      serverPortsScan.status = 'error'
+      serverPortsScan.error = scanError.value
+      serverPortsScan.ports = []
+      return
+    }
+    serverPortsScan.ports = [...detectedPorts.value]
+    serverPortsScan.status = 'done'
+  } catch (e) {
+    serverPortsScan.status = 'error'
+    serverPortsScan.error = e instanceof Error ? e.message : String(e)
+  }
+}
+
+async function scanServerLan() {
+  if (serverLanScan.status === 'busy') return
+  serverLanScan.status = 'busy'
+  serverLanScan.error = ''
+  try {
+    // Empty cidr: the server picks its default interface by itself.
+    const res = await apiPost('/api/proxy/lan-scan', { where: 'server' }, { timeoutMs: 60_000 })
+    serverLanScan.result = res || { devices: [] }
+    serverLanScan.status = 'done'
+  } catch (e) {
+    serverLanScan.status = 'error'
+    serverLanScan.error = e instanceof Error ? e.message : String(e)
+  }
+}
+
 // ── Scan drawer ───────────────────────────────────────────────────────────
 const scanDrawer = useTabDrawer('proxy')
 const scanMode = ref('server')
 const scanBridgeId = ref('')
 
-function handleOpenScan() {
+function openServerPortsResult() {
+  if (serverPortsScan.status !== 'done') return
+  // Render the card's own result, not the composable's global `detectedPorts`
+  // (a background refresh must not silently change what the drawer shows).
+  detectedPorts.value = [...serverPortsScan.ports]
   scanMode.value = 'server'
   scanBridgeId.value = ''
   scanDrawer.open()
-  if (!hasScanned.value && !scanning.value) {
-    void detectPorts()
-  }
 }
 
-function switchScanMode(mode) {
-  if (mode === 'lan' && !lanScanSupported.value) return
-  scanMode.value = mode
+function openServerLanResult() {
+  if (serverLanScan.status !== 'done') return
+  scanMode.value = 'lan'
   scanBridgeId.value = ''
-  if (mode === 'lan') void startLanScan({ first: true })
+  scanDrawer.open()
 }
 
 function openBridgeResult(id) {
@@ -590,25 +643,16 @@ function openBridgeResult(id) {
   scanDrawer.open()
 }
 
-async function startLanScan({ first }) {
-  if (lanScanning.value) return
-  if (first || lanInterfaces.value.length === 0) {
-    await loadLanInterfaces()
-  }
-  if (lanInterfaces.value.length === 0) return
-  await scanLan()
-}
-
 function handleRescan() {
   if (scanMode.value === 'bridge') {
     if (scanBridgeId.value) void scanBridge(scanBridgeId.value)
     return
   }
   if (scanMode.value === 'lan') {
-    void startLanScan({ first: false })
+    void scanServerLan()
     return
   }
-  void rescanPorts()
+  void scanServerPorts()
 }
 
 /** A scanned candidate was clicked: prefill the add-mapping form. */

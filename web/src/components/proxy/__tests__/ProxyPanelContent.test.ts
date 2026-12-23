@@ -5,12 +5,16 @@ import { reactive, ref } from 'vue'
 import zh from '@/i18n/locales/zh'
 
 /**
- * Port mapping panel — the merged "Bridges / Mappings" page.
+ * Port mapping panel — the "Server / Bridges / Mappings" page.
  *
- * The panel owns two tabs: bridges (from GET /api/connections/devices, with
- * per-bridge LAN scans) and mappings (from the usePortForward composable). These
- * tests pin the contract the design fixes:
- *   - the tab bar is always present, bridges is the default;
+ * The panel owns three tabs: server (one always-on card that scans the server
+ * host's ports via GET /api/proxy/detect and the server's own subnet via
+ * POST /api/proxy/lan-scan {where:'server'}), bridges (from
+ * GET /api/connections/devices, with per-bridge LAN scans) and mappings (from
+ * the usePortForward composable). These tests pin the contract the design fixes:
+ *   - the tab bar is always present and lands on server;
+ *   - the server card expands to two side-by-side scan buttons, and the
+ *     mappings tab has no scan entry any more;
  *   - bridge cards expand and only standalone (connector) bridges can be revoked;
  *   - the scan drawer groups by device, shows mapped chips disabled and prefills
  *     the add-mapping form on a click;
@@ -143,6 +147,7 @@ vi.mock('lucide-vue-next', () => {
     'XCircle', 'AlertTriangle', 'Info', 'Plus', 'Search', 'Lock', 'Smartphone', 'ChevronDown',
     'Cable', 'Server', 'CircleAlert', 'Settings', 'Trash2', 'Pencil', 'Copy', 'Check',
     'Link2', 'Network', 'RefreshCw', 'RotateCw', 'RotateCcw', 'Box', 'ExternalLink',
+    'Router', 'Monitor',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))
 })
@@ -188,6 +193,11 @@ function mountPanel() {
   })
 }
 
+async function openBridgesTab(wrapper: ReturnType<typeof mountPanel>) {
+  await wrapper.find('[data-tab="bridges"]').trigger('click')
+  await flushPromises()
+}
+
 async function openMapsTab(wrapper: ReturnType<typeof mountPanel>) {
   await wrapper.find('[data-tab="maps"]').trigger('click')
   await flushPromises()
@@ -213,21 +223,27 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
       if (url === '/api/connections/devices') return { devices: bridges }
       return {}
     })
+    mockDetectPorts.mockImplementation(async () => {
+      const data = await apiGet<{ ports: any[] }>('/api/proxy/detect', { timeoutMs: 60_000 })
+      state.detectedPorts.value = data?.ports || []
+      state.scanError.value = ''
+    })
     apiPost.mockResolvedValue({ ok: true, reachable: true, result: { devices: [] } })
     apiDelete.mockResolvedValue({ ok: true })
     mockConfirm.mockResolvedValue(true)
   })
 
   // ── Tabs ────────────────────────────────────────────────────────────────
-  it('shows the two tabs with counts and lands on bridges by default', async () => {
+  it('shows the three tabs with counts and lands on server by default', async () => {
     state.ports.value = [forwardMapping, bridgeMapping]
     const w = mountPanel()
     await flushPromises()
 
-    expect(w.find('[data-tab="bridges"]').classes()).toContain('active')
+    expect(w.find('[data-tab="server"]').classes()).toContain('active')
     expect(w.find('[data-tab="bridges"]').text()).toContain('2')
     expect(w.find('[data-tab="maps"]').text()).toContain('2')
-    expect(w.find('[data-pane="bridges"]').exists()).toBe(true)
+    expect(w.find('[data-pane="server"]').exists()).toBe(true)
+    expect(w.find('[data-pane="bridges"]').exists()).toBe(false)
     expect(w.find('[data-pane="maps"]').exists()).toBe(false)
   })
 
@@ -240,10 +256,101 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(w.find('.proxy-port-item').exists()).toBe(true)
   })
 
+  // ── Server card ─────────────────────────────────────────────────────────
+  it('keeps the server card always open (no collapse) with its capabilities and two scan buttons', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.find('.srv-body').exists()).toBe(true)
+    // No collapse affordance at all: the card header is not a button and has no chevron.
+    expect(w.find('[data-action="server-toggle"]').exists()).toBe(false)
+    expect(w.find('.srv-head').element.tagName).not.toBe('BUTTON')
+    expect(w.find('.srv-chev').exists()).toBe(false)
+    // The server icon sits at the far left of the header.
+    const head = w.find('.srv-head').element as HTMLElement
+    expect(head.firstElementChild?.className).toContain('srv-icon')
+    expect(w.find('.srv-body').text()).toContain('扫描本机端口')
+    expect(w.find('.srv-body').text()).toContain('局域网扫描')
+    expect(w.find('[data-action="server-scan-ports"]').exists()).toBe(true)
+    expect(w.find('[data-action="server-scan-lan"]').exists()).toBe(true)
+    // The server card has no revoke / reconnect actions.
+    expect(w.find('[data-action="server-revoke"]').exists()).toBe(false)
+    expect(w.find('[data-action="server-reconnect"]').exists()).toBe(false)
+  })
+
+  it('scans the server host ports through GET /api/proxy/detect and opens the drawer', async () => {
+    apiGet.mockImplementation(async (url: string) => {
+      if (url === '/api/connections/devices') return { devices: bridges }
+      if (url === '/api/proxy/detect') return { ports: [{ port: 5173, protocol: 'http', processName: 'vite' }] }
+      return {}
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="server-scan-ports"]').trigger('click')
+    await flushPromises()
+    expect(apiGet).toHaveBeenCalledWith('/api/proxy/detect', expect.anything())
+    expect(w.find('.srv-summary').text()).toContain('1')
+    await w.find('[data-action="server-view-ports"]').trigger('click')
+    await flushPromises()
+    // The drawer opens in server mode and lists the scanned port as a chip.
+    expect(w.find('.scan-chip').text()).toContain('5173')
+  })
+
+  it('scans the server subnet through POST /api/proxy/lan-scan {where: server}', async () => {
+    apiPost.mockImplementation(async (url: string) => {
+      if (url === '/api/proxy/lan-scan') {
+        return { subnet: '192.168.1.0/24', scanned: 254, truncated: false, elapsed_ms: 12, devices: [
+          { ip: '192.168.1.20', ports: [{ port: 80, protocol: 'http' }, { port: 443, protocol: 'https' }] },
+        ] }
+      }
+      return { ok: true }
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="server-scan-lan"]').trigger('click')
+    await flushPromises()
+    expect(apiPost).toHaveBeenCalledWith('/api/proxy/lan-scan', { where: 'server' }, expect.anything())
+    expect(w.find('.srv-summary').text()).toContain('1 台设备')
+    await w.find('[data-action="server-view-lan"]').trigger('click')
+    await flushPromises()
+    const chips = w.findAll('[data-action="scan-chip"]')
+    expect(chips.length).toBe(2)
+    await chips[0].trigger('click')
+    await flushPromises()
+    expect(w.find('.map-form').exists()).toBe(true)
+    expect((w.find('[data-role="direction"]').element as HTMLSelectElement).value).toBe('reverse')
+    expect((w.find('[data-role="host"]').element as HTMLInputElement).value).toBe('192.168.1.20')
+    expect((w.find('[data-role="port"]').element as HTMLInputElement).value).toBe('80')
+  })
+
+  it('lists only forward mappings in the server card "used mappings" row', async () => {
+    state.ports.value = [forwardMapping, bridgeMapping]
+    const w = mountPanel()
+    await flushPromises()
+    const used = w.find('.srv-used')
+    expect(used.exists()).toBe(true)
+    expect(used.text()).toContain('5173')
+    expect(used.text()).not.toContain('8080')
+
+    // Reverse-only mappings hide the row entirely.
+    state.ports.value = [bridgeMapping]
+    const w2 = mountPanel()
+    await flushPromises()
+    expect(w2.find('.srv-used').exists()).toBe(false)
+  })
+
+  it('removes the scan entry from the mappings tab', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await openMapsTab(w)
+    expect(w.find('[data-action="maps-scan"]').exists()).toBe(false)
+    expect(w.find('[data-pane="maps"]').text()).not.toContain('扫描')
+  })
+
   // ── Bridges ─────────────────────────────────────────────────────────────
   it('loads bridges from /api/connections/devices and labels kind/online', async () => {
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     expect(apiGet).toHaveBeenCalledWith('/api/connections/devices')
     const cards = w.findAll('.bridge-card')
     expect(cards).toHaveLength(2)
@@ -251,8 +358,70 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(text).toContain('办公室开发机')
     expect(text).toContain('桥接器')
     expect(text).toContain('在线')
-    expect(cards[1].text()).toContain('自动 · 已连接客户端')
+    expect(cards[1].text()).toContain('Clawbench 客户端')
     expect(cards[1].text()).toContain('离线')
+    // The old verbose kind label and the desktop/mobile text pills are gone.
+    expect(cards[1].text()).not.toContain('自动 · 已连接客户端')
+    expect(cards[1].text()).not.toContain('移动端')
+    expect(cards[1].text()).not.toContain('桌面端')
+    // Each card header starts with a type icon (far left), not a text label.
+    const head = cards[1].find('.bridge-head').element as HTMLElement
+    expect(head.firstElementChild?.className).toContain('bridge-icon')
+    expect(head.querySelector('.bridge-dot')).toBeNull()
+  })
+
+  it('picks the card type icon from the bridge kind and platform, at the far left of the header', async () => {
+    apiGet.mockImplementation(async (url: string) => {
+      if (url === '/api/connections/devices') {
+        return {
+          devices: [
+            { id: 'desk-1', name: '工作台', kind: 'native', platform: 'linux-x64', capabilities: ['tcp_probe'], online: true, revoked: false, generation: 1, localId: 'l-d' },
+            { id: 'win-desk', name: 'Windows', kind: 'native', platform: 'win32-x64', capabilities: ['tcp_probe'], online: true, revoked: false, generation: 1, localId: 'l-w' },
+            { id: 'phone-1', name: '手机', kind: 'native', platform: 'android-arm64', capabilities: ['tcp_probe'], online: true, revoked: false, generation: 1, localId: 'l-p' },
+            { id: 'harmony-1', name: '鸿蒙机', kind: 'native', platform: 'harmonyos', capabilities: ['tcp_probe'], online: true, revoked: false, generation: 1, localId: 'l-h' },
+            { id: 'conn-1', name: '独立机', kind: 'connector', platform: 'linux-amd64', capabilities: ['tcp_probe'], online: true, revoked: false, generation: 1 },
+          ],
+        }
+      }
+      return {}
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+    const kindOf = (i: number) => w.findAll('.bridge-card')[i].find('.bridge-icon')
+    expect(kindOf(0).attributes('data-kind')).toBe('desktop')
+    expect(kindOf(0).find('.Monitor').exists()).toBe(true)
+    expect(kindOf(1).attributes('data-kind')).toBe('desktop')
+    expect(kindOf(2).attributes('data-kind')).toBe('mobile')
+    expect(kindOf(2).find('.Smartphone').exists()).toBe(true)
+    expect(kindOf(3).attributes('data-kind')).toBe('mobile')
+    // A standalone connector is a Bridge (router), regardless of its platform.
+    expect(kindOf(4).attributes('data-kind')).toBe('router')
+    expect(kindOf(4).find('.Router').exists()).toBe(true)
+  })
+
+  it('shows the bridge tab as "clients / bridges"', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.find('[data-tab="bridges"]').text()).toContain('客户端 / 桥接器')
+  })
+
+  it('shows capability bits in Chinese (localized) rather than raw identifiers', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+    await w.find('.bridge-head').trigger('click')
+    const body = w.find('.bridge-body').text()
+    expect(body).toContain('端口探测')
+    expect(body).toContain('局域网扫描')
+    expect(body).toContain('端口转发')
+    expect(body).toContain('串口')
+    expect(body).not.toContain('tcp_probe')
+    expect(body).not.toContain('lan_scan')
+    expect(body).not.toContain('tcp_stream')
+    // The raw identifier stays in the title tooltip.
+    const pill = w.find('.bridge-body .bridge-pill.mono')
+    expect(pill.attributes('title')).toBe('tcp_probe')
   })
 
   it('opens the bridge download page through the external-link helper', async () => {
@@ -262,6 +431,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     vi.mocked(openExternalUrl).mockImplementation((url: string) => { opened.push(url) })
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     const btn = w.find('[data-action="bridge-download"]')
     expect(btn.exists()).toBe(true)
     await btn.trigger('click')
@@ -278,6 +448,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     expect(w.find('[data-pane="bridges"] .empty-state').exists()).toBe(true)
     // The explanation lives in the empty state, not in three stacked hints.
     expect(w.findAll('[data-pane="bridges"] .proxy-hint').length).toBe(0)
@@ -287,23 +458,67 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
   it('shortens the device id in the bridge header and keeps the full hash in the title', async () => {
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     const id = w.find('.bridge-id')
     expect(id.text().length).toBeLessThan(16)
     expect(id.attributes('title')).toBe('br-conn')
   })
 
-  it('expands a bridge card to show capabilities and its scan controls', async () => {
+  it('expands a bridge card to show localized capabilities and its scan controls', async () => {
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     expect(w.find('.bridge-body').exists()).toBe(false)
     await w.find('.bridge-head').trigger('click')
     expect(w.find('.bridge-body').exists()).toBe(true)
-    expect(w.find('.bridge-body').text()).toContain('lan_scan')
+    expect(w.find('.bridge-body').text()).toContain('局域网扫描')
+  })
+
+  it('hides the "used mappings" row while this bridge has no mappings', async () => {
+    // forwardMapping only (targetKind=local), so br-conn has none.
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+    await w.find('.bridge-head').trigger('click')
+    const body = w.find('.bridge-body')
+    expect(body.find('.bridge-used').exists()).toBe(false)
+    expect(body.text()).not.toContain('已有映射')
+    expect(body.text()).not.toContain('还没有')
+
+    // With a mapping pointing at the bridge the row comes back and lists it.
+    state.ports.value = [bridgeMapping]
+    localStorage.removeItem('clawbench-proxy-bridges-expanded')
+    const w2 = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w2)
+    await w2.find('.bridge-head').trigger('click')
+    const used = w2.find('.bridge-body .bridge-used')
+    expect(used.exists()).toBe(true)
+    expect(used.text()).toContain('8080')
+  })
+
+  it('drops the stale "cannot be revoked" sentence and hides reconnect while offline', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+    // Connector (online): reconnect shown, no stale sentence.
+    await w.find('.bridge-head').trigger('click')
+    const connBody = w.find('.bridge-body')
+    expect(connBody.find('[data-action="bridge-reconnect"]').exists()).toBe(true)
+    expect(connBody.text()).not.toContain('不可撤销')
+    expect(connBody.text()).not.toContain('删不掉')
+
+    // Native (offline): no reconnect button and no stale sentence.
+    await w.findAll('.bridge-head')[1].trigger('click')
+    const offlineBody = w.findAll('.bridge-body')[1]
+    expect(offlineBody.find('[data-action="bridge-reconnect"]').exists()).toBe(false)
+    expect(offlineBody.text()).not.toContain('不可撤销')
   })
 
   it('disables scanning for an offline bridge and explains why', async () => {
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     // Second card is the offline native one.
     await w.findAll('.bridge-head')[1].trigger('click')
     const body = w.findAll('.bridge-body')[0]
@@ -320,6 +535,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     await w.find('.bridge-head').trigger('click')
     await w.find('[data-action="bridge-scan"]').trigger('click')
     await flushPromises()
@@ -331,6 +547,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
   it('lets standalone bridges be revoked after confirmation, and never native ones', async () => {
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     await w.find('.bridge-head').trigger('click')
     const revoke = w.find('[data-action="bridge-revoke"]')
     expect(revoke.exists()).toBe(true)
@@ -338,12 +555,12 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     expect(apiDelete).toHaveBeenCalledWith('/api/connections/devices?device_id=br-conn')
 
-    // Native bridge: no revoke button, explains it is not revocable.
+    // Native bridge: no revoke button, and the old "cannot be revoked" sentence is gone.
     // The first card stayed expanded; the second body is the native one.
     await w.findAll('.bridge-head')[1].trigger('click')
     const nativeBody = w.findAll('.bridge-body')[1]
     expect(nativeBody.find('[data-action="bridge-revoke"]').exists()).toBe(false)
-    expect(nativeBody.text()).toContain('不可撤销')
+    expect(nativeBody.text()).not.toContain('不可撤销')
   })
 
   it('reconnects a bridge through POST /api/connections/devices/reconnect', async () => {
@@ -353,6 +570,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     await w.find('.bridge-head').trigger('click')
     const btn = w.find('[data-action="bridge-reconnect"]')
     expect(btn.exists()).toBe(true)
@@ -360,12 +578,11 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     expect(apiPost).toHaveBeenCalledWith('/api/connections/devices/reconnect', { device_id: 'br-conn' })
 
-    // Native entries also have Reconnect (offline → disabled) and no Revoke.
+    // Offline native entry: the reconnect button is hidden (nothing to drop —
+    // it dials back by itself when it comes online) and no Revoke.
     await w.findAll('.bridge-head')[1].trigger('click')
     const nativeBody = w.findAll('.bridge-body')[1]
-    const nativeReconnect = nativeBody.find('[data-action="bridge-reconnect"]')
-    expect(nativeReconnect.exists()).toBe(true)
-    expect(nativeReconnect.attributes('disabled')).toBeDefined()
+    expect(nativeBody.find('[data-action="bridge-reconnect"]').exists()).toBe(false)
     expect(nativeBody.find('[data-action="bridge-revoke"]').exists()).toBe(false)
   })
 
@@ -400,6 +617,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     await w.find('[data-action="bridge-add"]').trigger('click')
     await flushPromises()
     await w.find('[data-action="pair-generate"]').trigger('click')
@@ -424,6 +642,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     })
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     await w.find('[data-action="bridge-add"]').trigger('click')
     await flushPromises()
     await w.find('[data-action="pair-generate"]').trigger('click')
@@ -610,28 +829,21 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
   })
 
   // ── Scan drawer ─────────────────────────────────────────────────────────
-  it('prefills a reverse local mapping from a LAN scan candidate', async () => {
-    state.lanScanSupported.value = true
-    state.lanInterfaces.value = [{ name: 'wlan0', ip: '192.168.1.10', cidr: '192.168.1.0/24' }]
-    state.lanDevices.value = [{ ip: '192.168.1.20', ports: [{ port: 80, protocol: 'http' }, { port: 443, protocol: 'https' }] }]
+  it('has no mode switcher inside the scan drawer: the opener decides the mode', async () => {
+    apiGet.mockImplementation(async (url: string) => {
+      if (url === '/api/connections/devices') return { devices: bridges }
+      if (url === '/api/proxy/detect') return { ports: [{ port: 5173, protocol: 'http', processName: 'vite' }] }
+      return {}
+    })
     const w = mountPanel()
     await flushPromises()
-    await openMapsTab(w)
-    await w.find('[data-action="maps-scan"]').trigger('click')
+    await w.find('[data-action="server-scan-ports"]').trigger('click')
     await flushPromises()
-    // Server segment by default; switch to the LAN segment.
-    await w.find('[data-action="scan-segment-lan"]').trigger('click')
+    await w.find('[data-action="server-view-ports"]').trigger('click')
     await flushPromises()
-    // Only the first group is expanded by default.
-    const chips = w.findAll('[data-action="scan-chip"]')
-    expect(chips.length).toBe(2)
-    await chips[0].trigger('click')
-    await flushPromises()
-    // The add form opened prefilled: reverse + local + host 192.168.1.20 + port 80.
-    expect(w.find('.map-form').exists()).toBe(true)
-    expect((w.find('[data-role="direction"]').element as HTMLSelectElement).value).toBe('reverse')
-    expect((w.find('[data-role="host"]').element as HTMLInputElement).value).toBe('192.168.1.20')
-    expect((w.find('[data-role="port"]').element as HTMLInputElement).value).toBe('80')
+    expect(w.find('[data-action="scan-segment-server"]').exists()).toBe(false)
+    expect(w.find('[data-action="scan-segment-lan"]').exists()).toBe(false)
+    expect(w.find('[data-role="scan-hint"]').text()).toContain('扫服务器本机')
   })
 
   it('marks already-mapped scan chips disabled and groups by device', async () => {
@@ -652,6 +864,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     state.ports.value = [bridgeMapping]
     const w = mountPanel()
     await flushPromises()
+    await openBridgesTab(w)
     await w.find('.bridge-head').trigger('click')
     await w.find('[data-action="bridge-scan"]').trigger('click')
     await flushPromises()
