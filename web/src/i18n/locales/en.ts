@@ -8170,6 +8170,8 @@ export default {
       saving: 'Saving…',
       run: 'Run',
       fitView: 'Fit view',
+      showMinimap: 'Show minimap',
+      hideMinimap: 'Hide minimap',
       loadFailed: 'Failed to load the flow',
       runReadonly: 'Running — the canvas is read-only',
       appReadonly: 'From an app — read-only',

@@ -16,11 +16,13 @@ import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch, ty
 import { useI18n } from 'vue-i18n'
 import { VueFlow, useVueFlow, type Connection, type Edge, type Node } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
-import { Controls } from '@vue-flow/controls'
+import { Controls, ControlButton } from '@vue-flow/controls'
+import { MiniMap } from '@vue-flow/minimap'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
-import { ArrowLeft, Bot, ListChecks, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, TerminalSquare, X } from 'lucide-vue-next'
+import '@vue-flow/minimap/dist/style.css'
+import { ArrowLeft, Bot, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, TerminalSquare, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import PopupMenu from '@/components/common/PopupMenu.vue'
@@ -153,6 +155,8 @@ const selectedNodeId = ref<string | null>(null)
 const selectedEdgeId = ref<string | null>(null)
 /** 没选中任何东西时，用户点边缘把手手动拉出空面板。 */
 const inspectorPinned = ref(false)
+/** 小地图默认收起：按钮在右下角缩放控件那一列的最下面，点一下展开、再点收起。 */
+const showMinimap = ref(false)
 const hasSelection = computed(() => !!(selectedEdgeId.value || selectedNodeId.value))
 const showInspector = computed(() => hasSelection.value || inspectorPinned.value)
 function closeInspector() {
@@ -831,7 +835,27 @@ function onDrop(e: DragEvent) {
           @node-drag-stop="onNodeMoved"
         >
           <Background :gap="18" :size="1" />
-          <Controls position="bottom-right" :show-interactive="false" />
+          <Controls position="bottom-right" :show-interactive="false">
+            <ControlButton
+              class="wf-minimap-toggle"
+              :class="{ active: showMinimap }"
+              :title="showMinimap ? t('workflow.canvas.hideMinimap') : t('workflow.canvas.showMinimap')"
+              :aria-label="showMinimap ? t('workflow.canvas.hideMinimap') : t('workflow.canvas.showMinimap')"
+              :aria-pressed="showMinimap"
+              data-action="workflow-minimap-toggle"
+              @click="showMinimap = !showMinimap"
+            >
+              <MapIcon :size="12" />
+            </ControlButton>
+          </Controls>
+          <MiniMap
+            v-if="showMinimap"
+            class="wf-minimap"
+            position="bottom-right"
+            :width="180"
+            :height="120"
+            pannable
+          />
         </VueFlow>
       </div>
 
@@ -1236,5 +1260,30 @@ function onDrop(e: DragEvent) {
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   fill: var(--text-secondary);
+}
+
+:deep(.wf-minimap-toggle.active) {
+  color: var(--accent-color);
+  fill: var(--accent-color);
+}
+
+/* 小地图贴在右下角控件那一列的左边、底边齐平：控件面板固定离边 15px，一列
+   宽 26px + 左右边框 2px，再空一个 --space-2。 */
+:deep(.wf-minimap.vue-flow__minimap) {
+  margin: 0;
+  right: calc(15px + 28px + var(--space-2));
+  bottom: 15px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+:deep(.wf-minimap .vue-flow__minimap-node) {
+  fill: var(--text-muted);
+}
+
+:deep(.wf-minimap .vue-flow__minimap-mask) {
+  fill: color-mix(in srgb, var(--bg-primary) 62%, transparent);
 }
 </style>
