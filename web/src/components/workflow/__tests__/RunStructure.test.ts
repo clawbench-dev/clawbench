@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import RunStructure from '@/components/workflow/RunStructure.vue'
+import { readWebFile } from '@/testUtils/readWebFile'
 
 vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
@@ -113,7 +112,7 @@ describe('RunStructure row layout', () => {
     expect(main.find('.wf-structure-row-actions').exists()).toBe(false)
     expect(main.find('.wf-structure-row-output').text()).toContain('一段很长的节点输出文本')
     // 行的方向是纵向堆叠，正文才能拿满宽度
-    const rowRule = readFileSync(join(process.cwd(), 'src/components/workflow/RunStructure.vue'), 'utf8')
+    const rowRule = readWebFile('src/components/workflow/RunStructure.vue')
       .match(/\.wf-structure-row \{[\s\S]*?\}/)?.[0] ?? ''
     expect(rowRule).toContain('flex-direction: column')
   })
@@ -121,7 +120,7 @@ describe('RunStructure row layout', () => {
   // 卡片之间要留出呼吸感（10dp），卡片内的「进入会话 / 重跑」按钮要抬到
   // 28dp 高、12dp 字，不再是被挤扁的小碎块。
   it('gives the cards breathing room and the inline buttons a 28dp touch height', () => {
-    const sfc = readFileSync(join(process.cwd(), 'src/components/workflow/RunStructure.vue'), 'utf8')
+    const sfc = readWebFile('src/components/workflow/RunStructure.vue')
     const listRule = sfc.match(/\.wf-structure-list \{[\s\S]*?\}/)?.[0] ?? ''
     const smallBtnRule = sfc.match(/\.wf-structure-btn-small \{[\s\S]*?\}/)?.[0] ?? ''
 

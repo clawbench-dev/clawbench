@@ -112,6 +112,8 @@ func (e *engine) runScriptNode(ctx context.Context, st nodeStart) nodeOutcome {
 }
 
 // runAgentNode 执行智能体节点。
+//
+//nolint:gocyclo // 建会话 → 领执行权 → 跑一轮 → 映射结局，顺序流程；拆分会让多段 defer/上下文传递变形
 func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	agentID := st.Node.AgentID
 	backend := backendForAgent(agentID)
