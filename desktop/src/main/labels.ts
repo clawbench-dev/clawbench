@@ -364,6 +364,13 @@ export interface ScreenshotLabels {
   hotkeyTakenTitle: string
   hotkeyTakenMessage: string
   hotkeyInvalid: string
+  /** Hint while the pointer is picking a window / a control inside it. */
+  pickWindowHint: string
+  pickElementHint: string
+  /** Toolbar button that (re)starts element picking inside the picked window. */
+  pickElement: string
+  /** No window under the pointer (the desktop itself). */
+  pickNothing: string
 }
 
 /** Resolve the screenshot strings from a raw locale string. */
@@ -403,6 +410,10 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
       hotkeyTakenTitle: '快捷键不可用',
       hotkeyTakenMessage: '这个组合已被其他程序占用，请换一个。',
       hotkeyInvalid: '这个快捷键无法使用，请换一个。',
+      pickWindowHint: '移到窗口上单击选中 · Tab 选控件 · Esc 取消',
+      pickElementHint: '单击选中控件 · Tab 换窗口 · Esc 取消',
+      pickElement: '选控件',
+      pickNothing: '这里没有窗口',
     }
   }
   return {
@@ -439,6 +450,10 @@ export function screenshotLabels(locale: string): ScreenshotLabels {
     hotkeyTakenTitle: 'Shortcut unavailable',
     hotkeyTakenMessage: 'Another program already uses this combination. Choose another.',
     hotkeyInvalid: 'This shortcut cannot be used. Choose another.',
+    pickWindowHint: 'Click a window to select it · Tab for controls · Esc to cancel',
+    pickElementHint: 'Click a control to select it · Tab for another window · Esc to cancel',
+    pickElement: 'Pick controls',
+    pickNothing: 'No window here',
   }
 }
 

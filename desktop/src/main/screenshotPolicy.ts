@@ -274,3 +274,213 @@ export function zoomedPinSize(
   }
   return { width: Math.max(1, width), height: Math.max(1, height) }
 }
+
+// ── Window and control picking ─────────────────────────────────────────────
+//
+// The picker overlay covers the whole display, so the window and the control
+// under the pointer can only come from the OS (see main/remoteControl.ts's
+// probe helpers). The helper replies carry PHYSICAL screen pixels, while the
+// page works in CSS pixels of the captured display; these types and the
+// conversion below are the one place that boundary is crossed.
+
+/** A rectangle in physical screen pixels, as the helper reports it. */
+export interface ScreenRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/** The window found under a screen point. */
+export interface ProbedWindow {
+  handle: number
+  title: string
+  class: string
+  pid: number
+  rect: ScreenRect
+}
+
+/** One control found inside a probed window. */
+export interface ProbedElement {
+  name: string
+  role: string
+  rect: ScreenRect
+}
+
+/** A rectangle in the picker page's CSS pixels. */
+export interface PageRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+function finiteNumber(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+function parseScreenRect(raw: unknown): ScreenRect | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const left = finiteNumber(r.left)
+  const top = finiteNumber(r.top)
+  const width = finiteNumber(r.width)
+  const height = finiteNumber(r.height)
+  if (left === null || top === null || width === null || height === null) return null
+  if (width <= 0 || height <= 0) return null
+  return { left, top, width, height }
+}
+
+/**
+ * Decode the `result.window` of a probe-window reply.
+ *
+ * Returns null for anything malformed — a reply from an older helper, a
+ * refusal, or a window the platform could not describe (the desktop, an
+ * elevated window) all read the same: "no window here".
+ */
+export function parseProbedWindow(result: unknown): ProbedWindow | null {
+  if (!result || typeof result !== 'object') return null
+  const w = (result as Record<string, unknown>).window
+  if (!w || typeof w !== 'object') return null
+  const win = w as Record<string, unknown>
+  const rect = parseScreenRect(win.rect)
+  const handle = finiteNumber(win.handle)
+  if (!rect || handle === null || handle <= 0) return null
+  return {
+    handle,
+    title: typeof win.title === 'string' ? win.title : '',
+    class: typeof win.class === 'string' ? win.class : '',
+    pid: finiteNumber(win.pid) ?? 0,
+    rect,
+  }
+}
+
+/** Decode the `result.elements` of a probe-elements reply (bad entries dropped). */
+export function parseProbedElements(result: unknown): ProbedElement[] {
+  if (!result || typeof result !== 'object') return []
+  const raw = (result as Record<string, unknown>).elements
+  if (!Array.isArray(raw)) return []
+  const out: ProbedElement[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const el = item as Record<string, unknown>
+    const rect = parseScreenRect(el.rect)
+    if (!rect) continue
+    out.push({
+      name: typeof el.name === 'string' ? el.name : '',
+      role: typeof el.role === 'string' ? el.role : '',
+      rect,
+    })
+  }
+  return out
+}
+
+/**
+ * The captured display's rectangle in physical pixels, for converting the
+ * helper's screen coordinates into the page's CSS pixels.
+ *
+ * `bounds` is the display Electron reports (DIP); multiplied by the scale
+ * factor it covers the same physical pixels the captured frame does. That is
+ * the same conversion `capturedDisplayBounds()` does for remote control.
+ */
+export function capturedDisplayPhysicalRect(
+  bounds: RectLike,
+  scaleFactor: number,
+): ScreenRect {
+  const scale = scaleFactor > 0 ? scaleFactor : 1
+  return {
+    left: Math.round(bounds.x * scale),
+    top: Math.round(bounds.y * scale),
+    width: Math.max(1, Math.round(bounds.width * scale)),
+    height: Math.max(1, Math.round(bounds.height * scale)),
+  }
+}
+
+/**
+ * Convert a physical screen rectangle to the picker page's CSS pixels and
+ * clamp it to the page.
+ *
+ * Clamping matters: a window can overhang the captured display (another
+ * monitor, a window dragged half off screen). A box outside the page would
+ * draw nothing visible and a click on it would select an off-screen region.
+ */
+export function screenRectToPage(
+  rect: ScreenRect,
+  display: ScreenRect,
+  pageWidth: number,
+  pageHeight: number,
+): PageRect | null {
+  if (display.width <= 0 || display.height <= 0) return null
+  if (pageWidth <= 0 || pageHeight <= 0) return null
+  const sx = pageWidth / display.width
+  const sy = pageHeight / display.height
+  const x1 = Math.min(pageWidth, Math.max(0, (rect.left - display.left) * sx))
+  const y1 = Math.min(pageHeight, Math.max(0, (rect.top - display.top) * sy))
+  const x2 = Math.min(pageWidth, Math.max(0, (rect.left + rect.width - display.left) * sx))
+  const y2 = Math.min(pageHeight, Math.max(0, (rect.top + rect.height - display.top) * sy))
+  const w = x2 - x1
+  const h = y2 - y1
+  if (w < 2 || h < 2) return null
+  return { x: x1, y: y1, w, h }
+}
+
+/**
+ * Convert a picker page point (CSS pixels) to physical screen pixels — the
+ * coordinate space the window probe takes.
+ */
+export function pagePointToScreen(
+  x: number,
+  y: number,
+  display: ScreenRect,
+  pageWidth: number,
+  pageHeight: number,
+): { x: number; y: number } {
+  if (pageWidth <= 0 || pageHeight <= 0) return { x: display.left, y: display.top }
+  const px = display.left + (Math.min(pageWidth, Math.max(0, x)) * display.width) / pageWidth
+  const py = display.top + (Math.min(pageHeight, Math.max(0, y)) * display.height) / pageHeight
+  return { x: Math.round(px), y: Math.round(py) }
+}
+
+/**
+ * The smallest element under the pointer, or null.
+ *
+ * "Smallest" because controls nest (a row contains a button contains a
+ * text run): the innermost one under the cursor is the one the user is
+ * pointing at. Ties on size break by list order, which is the tree order.
+ */
+export function smallestElementAt(elements: ProbedElement[], x: number, y: number): number {
+  let best = -1
+  let bestArea = Infinity
+  for (let i = 0; i < elements.length; i += 1) {
+    const r = elements[i].rect
+    if (x < r.left || y < r.top || x >= r.left + r.width || y >= r.top + r.height) continue
+    const area = r.width * r.height
+    if (area < bestArea) {
+      bestArea = area
+      best = i
+    }
+  }
+  return best
+}
+
+/**
+ * Where the "picked window" label goes so it stays on the page: above the box
+ * when there is room, below it otherwise, horizontally clamped.
+ */
+export function labelPosition(
+  box: PageRect,
+  labelWidth: number,
+  labelHeight: number,
+  pageWidth: number,
+  pageHeight: number,
+): { left: number; top: number } {
+  const gap = 6
+  const above = box.y - labelHeight - gap
+  const top = above >= 4 ? above : box.y + box.h + gap
+  const left = Math.min(
+    Math.max(4, box.x),
+    Math.max(4, pageWidth - labelWidth - 4),
+  )
+  const clampedTop = Math.max(4, Math.min(top, pageHeight - labelHeight - 4))
+  return { top: clampedTop, left }
+}

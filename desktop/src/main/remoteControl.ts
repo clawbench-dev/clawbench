@@ -92,8 +92,13 @@ export function _grantBoundsForTest(): DisplayBounds | null {
 }
 
 let child: ChildProcessWithoutNullStreams | null = null
+/** One helper reply: `ok` for every request, `result` for the probe commands. */
+export interface HelperReply {
+  ok: boolean
+  result?: unknown
+}
 /** Replies arrive in request order, so a FIFO is enough to correlate them. */
-let pending: Array<(ok: boolean) => void> = []
+let pending: Array<(reply: HelperReply) => void> = []
 let buffer = ''
 
 const TAG = 'RemoteControl'
@@ -140,10 +145,10 @@ function ensureHelper(): ChildProcessWithoutNullStreams | null {
       const resolve = pending.shift()
       if (resolve) {
         try {
-          const res = JSON.parse(line) as { ok?: boolean }
-          resolve(res.ok === true)
+          const res = JSON.parse(line) as { ok?: unknown; result?: unknown }
+          resolve({ ok: res.ok === true, result: res.result })
         } catch {
-          resolve(false)
+          resolve({ ok: false })
         }
       }
       nl = buffer.indexOf('\n')
@@ -154,7 +159,7 @@ function ensureHelper(): ChildProcessWithoutNullStreams | null {
     // hanging forever.
     const waiters = pending
     pending = []
-    for (const w of waiters) w(false)
+    for (const w of waiters) w({ ok: false })
     child = null
     buffer = ''
   })
@@ -188,7 +193,7 @@ function resetHelper(): void {
   buffer = ''
   const waiters = pending
   pending = []
-  for (const w of waiters) w(false)
+  for (const w of waiters) w({ ok: false })
   if (!proc) return
   try {
     proc.stdin.end()
@@ -199,6 +204,43 @@ function resetHelper(): void {
 }
 
 /**
+ * Send one request line to the helper and wait for its reply.
+ *
+ * The helper answers in request order, so a FIFO correlates them. A helper that
+ * stops answering is dropped rather than left half-used: positional correlation
+ * cannot survive a hole in the queue (see `resetHelper`).
+ */
+function sendHelperRequest(
+  payload: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<HelperReply> {
+  const proc = ensureHelper()
+  if (!proc) return Promise.resolve({ ok: false })
+  const line = JSON.stringify(payload)
+  return new Promise<HelperReply>((resolve) => {
+    let settled = false
+    const finish = (reply: HelperReply) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(reply)
+    }
+    const timer = setTimeout(() => {
+      record('W', TAG, `input helper did not answer within ${timeoutMs}ms — restarting it`)
+      resetHelper()
+    }, timeoutMs)
+    pending.push(finish)
+    try {
+      proc.stdin.write(line + '\n')
+    } catch {
+      const i = pending.indexOf(finish)
+      if (i >= 0) pending.splice(i, 1)
+      finish({ ok: false })
+    }
+  })
+}
+
+/**
  * Applies one event.
  *
  * Returns false when the helper is missing or rejected the event (typically
@@ -206,30 +248,39 @@ function resetHelper(): void {
  * stops answering (see EVENT_TIMEOUT_MS).
  */
 export async function applyRemoteControlEvent(ev: RemoteControlEvent): Promise<boolean> {
-  const proc = ensureHelper()
-  if (!proc) return false
-  const line = JSON.stringify(ev)
-  return new Promise<boolean>((resolve) => {
-    let settled = false
-    const finish = (ok: boolean) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(ok)
-    }
-    const timer = setTimeout(() => {
-      record('W', TAG, `input helper did not answer within ${EVENT_TIMEOUT_MS}ms — restarting it`)
-      resetHelper()
-    }, EVENT_TIMEOUT_MS)
-    pending.push(finish)
-    try {
-      proc.stdin.write(line + '\n')
-    } catch {
-      const i = pending.indexOf(finish)
-      if (i >= 0) pending.splice(i, 1)
-      finish(false)
-    }
-  })
+  const reply = await sendHelperRequest(ev as unknown as Record<string, unknown>, EVENT_TIMEOUT_MS)
+  return reply.ok
+}
+
+/**
+ * How long a desktop probe may take. Longer than an injected event: walking a
+ * big window's control tree crosses into another process once per property,
+ * and the OS can pause a busy window's provider.
+ */
+export const PROBE_TIMEOUT_MS = 5000
+
+/**
+ * Ask the helper which window sits under a screen point (physical pixels).
+ *
+ * `excludeHwnd` is the screenshot picker overlay's own window handle: the
+ * picker covers the whole display, so its window is always the topmost hit and
+ * must be skipped. Only THAT window is excluded — not the whole process — so
+ * the app's main window is still a normal pick target.
+ */
+export async function probeWindowAt(
+  x: number,
+  y: number,
+  excludeHwnd: number,
+): Promise<HelperReply> {
+  return sendHelperRequest(
+    { kind: 'probe-window', x: Math.round(x), y: Math.round(y), exclude_hwnd: excludeHwnd },
+    PROBE_TIMEOUT_MS,
+  )
+}
+
+/** Ask the helper for the controls inside a window (UI Automation). */
+export async function probeWindowElements(handle: number): Promise<HelperReply> {
+  return sendHelperRequest({ kind: 'probe-elements', hwnd: handle }, PROBE_TIMEOUT_MS)
 }
 
 /**
