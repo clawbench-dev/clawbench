@@ -91,22 +91,41 @@ describe('chat title bar session-sidebar re-open button', () => {
   })
 })
 
-describe('chat title bar narrow-screen session list button', () => {
-  // 窄屏没有常驻侧栏；工作流运行会话又把输入栏整块藏掉（会话列表的那个胶囊
-  // 按钮跟着没了），所以标题栏自己补一个同功能的入口：打开会话抽屉。
-  it('renders on narrow screens only and opens the shared session drawer', () => {
-    const src = readWebFile('src/App.vue')
+describe('workflow run footer carries the session-list pill', () => {
+  // 工作流运行会话把输入栏整块藏掉（会话列表的那个胶囊按钮跟着没了），
+  // 所以底部操作栏自己给一个同功能的入口：打开会话抽屉。之前它在标题栏
+  // 右边，现在照定时任务详情页的底部操作栏来，用共享的 .fbtn 胶囊。
+  it('renders the session-list pill in the run footer', () => {
+    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
     const start = src.indexOf('data-action="open-session-list"')
     expect(start).toBeGreaterThan(-1)
     const btnStart = src.lastIndexOf('<button', start)
     const btnEnd = src.indexOf('</button>', start)
     const block = src.slice(btnStart, btnEnd)
 
-    expect(block).toContain('v-if="!isWideScreen"')
-    expect(block).toContain('@click.stop="sessionIdentity.openSessionTab()"')
+    // 按钮在底部操作栏里（不是状态条），且是共享胶囊而不是自造的一套。
+    const footerStart = src.indexOf('class="wf-run-footer"')
+    expect(footerStart).toBeGreaterThan(-1)
+    expect(start).toBeGreaterThan(footerStart)
+    expect(block).toContain('class="fbtn')
+    expect(block).toContain(`@click="$emit('open-session-list')"`)
     expect(block).toContain(`:title="t('chat.actions.actionSession')"`)
     expect(block).toContain(`:aria-label="t('chat.actions.actionSession')"`)
     expect(block).toContain('<List')
-    expect(src).toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
+  })
+
+  it('wires the pill to the shared session drawer, and keeps pause/resume on the shared pills', () => {
+    const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
+    expect(panel).toContain(`@open-session-list="identity.openSessionTab()"`)
+
+    const src = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    expect(src).toContain('import \'@/assets/modal-footer-btn.css\'')
+    expect(src).toMatch(/class="fbtn fbtn-primary"\s+data-action="workflow-run-resume"/)
+    expect(src).toMatch(/class="fbtn fbtn-danger"\s+data-action="workflow-run-pause"/)
+
+    // 标题栏右边那个临时入口已经删掉，也不再引入只为它用的图标。
+    const app = readWebFile('src/App.vue')
+    expect(app).not.toContain('data-action="open-session-list"')
+    expect(app).not.toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 })

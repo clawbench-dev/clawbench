@@ -37,8 +37,20 @@
       <slot />
     </div>
 
-    <!-- 底部：状态提示 + 始终可用的停止 / 继续入口 -->
+    <!-- 底部：会话列表胶囊 + 状态提示 + 始终可用的停止 / 继续入口。
+         外观照定时任务详情页的底部操作栏（.detail-actions + .fbtn 胶囊）。 -->
     <div v-if="enabled" class="wf-run-footer" data-role="workflow-run-footer">
+      <button
+        class="fbtn"
+        data-action="open-session-list"
+        :title="t('chat.actions.actionSession')"
+        :aria-label="t('chat.actions.actionSession')"
+        @click="$emit('open-session-list')"
+      >
+        <List :size="14" />
+        <span class="action-text">{{ t('chat.actions.actionSession') }}</span>
+      </button>
+      <span class="wf-run-footer-hint">
       <template v-if="waitingHint">
         <MessageCircleQuestion v-if="isWaiting" :size="14" class="wf-run-footer-icon" />
         <span class="wf-run-footer-text">{{ waitingHint }}</span>
@@ -60,15 +72,16 @@
       <template v-else>
         <span class="wf-run-footer-text">{{ t('workflow.run.noRun') }}</span>
       </template>
+      </span>
       <button
         v-if="showContinue"
-        class="wf-run-footer-btn wf-run-footer-btn-primary"
+        class="fbtn fbtn-primary"
         data-action="workflow-run-resume"
         @click="resume"
       >{{ t('workflow.run.resume') }}</button>
       <button
         v-if="showStop"
-        class="wf-run-footer-btn wf-run-footer-btn-stop"
+        class="fbtn fbtn-danger"
         data-action="workflow-run-pause"
         @click="pause"
       >{{ t('workflow.run.pause') }}</button>
@@ -91,8 +104,9 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ArrowLeft, MessageCircleQuestion } from 'lucide-vue-next'
+import { AlertTriangle, ArrowLeft, List, MessageCircleQuestion } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import '@/assets/modal-footer-btn.css'
 import { appLog } from '@/utils/appLog'
 import { store } from '@/stores/app'
 import RunStructure from './RunStructure.vue'
@@ -144,6 +158,7 @@ const emit = defineEmits<{
   'waiting-change': [boolean]
   'open-node': [payload: { nodeId: string; name: string }]
   'close-node': []
+  'open-session-list': [],
   'run-change': [run: WorkflowRun | null]
 }>()
 
@@ -429,23 +444,22 @@ defineExpose({ run, reload, waitingAnswerTarget })
 
 .wf-run-footer {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   flex: none;
-  /* The footer occupies the composer's slot in run sessions (the overview has
-     no input box), so its content must share the composer's gutter: on a wide
-     pane the message column and the composer island are centred on the reading
-     measure, and a full-bleed strip put its hint text at the pane's left edge
-     and the stop button at the right edge — both floating outside the content
-     column (reported as a wide-screen mismatch). The token floors at
-     --space-4, the inset this footer always had, so narrow panes are
-     unchanged. Guarded by chatContentMeasure.css.test.ts. */
+  /* Same bar as the task detail page's .detail-actions: one row of .fbtn pills
+     above a top border that scrolls horizontally instead of wrapping.
+     Guarded by chatContentMeasure.css.test.ts (composer gutter) and
+     footerScroll.test.ts (nowrap scroller). */
   padding: var(--space-3) var(--chat-content-gutter);
   border-top: 1px solid var(--border-color);
-  background: var(--bg-secondary);
+  background: var(--bg-primary, #ffffff);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
-  min-height: calc(30 * var(--dp));
+  flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .wf-run-footer-icon {
@@ -453,8 +467,26 @@ defineExpose({ run, reload, waitingAnswerTarget })
   color: var(--color-warning, #e08a00);
 }
 
+/* The hint takes the slack between the session pill and the action pills; it is
+   the only shrinkable child and must not push the buttons off the row. */
+.wf-run-footer-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 .wf-run-footer-text {
   color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.action-text {
+  line-height: 1;
 }
 
 .wf-run-node-back {
@@ -471,28 +503,4 @@ defineExpose({ run, reload, waitingAnswerTarget })
   flex: none;
 }
 
-.wf-run-footer-btn-stop {
-  margin-left: auto;
-  border-color: var(--color-danger, #d33);
-  background: transparent;
-  color: var(--color-danger, #d33);
-}
-
-.wf-run-footer-btn-primary {
-  margin-left: auto;
-  border-color: var(--accent-color);
-  background: var(--accent-color);
-  color: #fff;
-}
-
-.wf-run-footer-btn {
-  margin-left: auto;
-  border: 1px solid var(--accent-color);
-  background: var(--accent-color);
-  color: #fff;
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-xs);
-  padding: 2px var(--space-3);
-  cursor: pointer;
-}
 </style>
