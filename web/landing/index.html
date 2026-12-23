@@ -945,6 +945,16 @@ docker run -d --restart unless-stopped -p 20000:20000 -v clawbench-data:/data gh
       <a href="https://github.com/clawbench-dev/clawbench/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
       <a href="https://github.com/clawbench-dev/clawbench/issues" target="_blank" rel="noopener" data-i18n="foot.issues">反馈</a>
     </nav>
+    <!-- 桥接器下载：给内网设备做端口映射用的独立小程序，不是常用功能，
+         所以只放在页脚、用最轻的一行小字，不占下载区的位置。 -->
+    <p class="footer-bridge" data-role="bridge-downloads">
+      <span data-i18n="foot.bridge">桥接器（内网设备端口映射）：</span>
+      <a data-asset="clawbench-bridge-windows-amd64" data-ext="exe" data-mirror="1" href="https://github.com/clawbench-dev/clawbench/releases/latest">Windows</a>
+      <a data-asset="clawbench-bridge-darwin-arm64" data-ext="" data-mirror="1" href="https://github.com/clawbench-dev/clawbench/releases/latest">macOS ARM</a>
+      <a data-asset="clawbench-bridge-darwin-amd64" data-ext="" data-mirror="1" href="https://github.com/clawbench-dev/clawbench/releases/latest">macOS Intel</a>
+      <a data-asset="clawbench-bridge-linux-amd64" data-ext="" data-mirror="1" href="https://github.com/clawbench-dev/clawbench/releases/latest">Linux x64</a>
+      <a data-asset="clawbench-bridge-linux-arm64" data-ext="" data-mirror="1" href="https://github.com/clawbench-dev/clawbench/releases/latest">Linux ARM64</a>
+    </p>
   </div>
 </footer>
 
