@@ -131,19 +131,6 @@
       </div>
     </ModalDialog>
 
-    <ModalDialog
-      :open="deleteOpen"
-      :title="t('workflow.list.deleteTitle')"
-      @close="deleteOpen = false"
-    >
-      <p class="workflow-delete-text">{{ t('workflow.list.deleteConfirm', { name: deleteTarget?.name || '' }) }}</p>
-      <p class="workflow-delete-hint">{{ t('workflow.list.deleteHint') }}</p>
-      <template #footer>
-        <button class="fbtn" @click="deleteOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-danger" :disabled="busy" @click="submitDelete">{{ t('common.delete') }}</button>
-      </template>
-    </ModalDialog>
-
     <Teleport to="body">
       <div
         v-if="menu.visible"
@@ -213,8 +200,6 @@ const creating = ref(false)
 const busy = ref(false)
 
 const pickerOpen = ref(false)
-const deleteOpen = ref(false)
-const deleteTarget = ref<WorkflowSummary | null>(null)
 
 const menu = ref({ visible: false, x: 0, y: 0, target: null as WorkflowSummary | null })
 
@@ -398,20 +383,22 @@ async function startDuplicate() {
   }
 }
 
-function startDelete() {
-  deleteTarget.value = menuTarget.value
+async function startDelete() {
+  const target = menuTarget.value
   closeMenu()
-  deleteOpen.value = true
-}
-
-async function submitDelete() {
-  const target = deleteTarget.value
   if (!target) return
+  const ok = await dialog.confirm(t('workflow.list.deleteConfirm', { name: target.name }), {
+    title: t('workflow.list.deleteTitle'),
+    hint: t('workflow.list.deleteHint'),
+    confirmText: t('common.delete'),
+    cancelText: t('common.cancel'),
+    dangerous: true,
+  })
+  if (!ok) return
   busy.value = true
   try {
     await deleteWorkflow(target.id)
     items.value = items.value.filter((w) => w.id !== target.id)
-    deleteOpen.value = false
   } catch (err) {
     appLog.w(TAG, 'delete failed', err)
   } finally {
@@ -807,24 +794,5 @@ defineExpose({ reload: load })
 .workflow-rename-input {
   width: calc(100% - 2 * var(--space-4));
   margin: var(--space-3) var(--space-4);
-}
-
-.workflow-delete-text,
-.workflow-delete-hint {
-  margin: 0;
-  padding: 0 var(--space-4);
-  font-size: var(--font-size-sm);
-}
-
-.workflow-delete-text {
-  padding-top: var(--space-3);
-  color: var(--text-primary);
-}
-
-.workflow-delete-hint {
-  margin-top: var(--space-2);
-  padding-bottom: var(--space-3);
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
 }
 </style>
