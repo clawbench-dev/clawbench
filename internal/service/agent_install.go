@@ -376,13 +376,7 @@ func isSafeProbeBase(s string) bool {
 // are pipelines (`curl -fsSL … | bash`), and splitting those by hand would be a
 // second, divergent implementation of the command syntax.
 func runAgentInstallCommand(ctx context.Context, command string) (string, error) {
-	var cmd *exec.Cmd
-	if shell := platform.ResolveLoginShell(); shell != "" {
-		cmd = exec.CommandContext(ctx, shell, "-c", command)
-	} else {
-		// Windows without $SHELL: cmd.exe is the only guaranteed interpreter.
-		cmd = exec.CommandContext(ctx, "cmd", "/C", command)
-	}
+	cmd := agentInstallShellCommand(ctx, command)
 	cmd.Env = os.Environ()
 	// No stdin: an installer that decides to prompt (npm asking for a login)
 	// must fail fast instead of blocking until the timeout.
