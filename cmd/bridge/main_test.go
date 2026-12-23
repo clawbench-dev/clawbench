@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -130,7 +131,7 @@ func TestSaveLoadConfigRoundTripAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("config permissions = %v, want 0600", info.Mode().Perm())
 	}
 	got, err := loadConfig()
@@ -203,7 +204,7 @@ func TestCmdPairSavesConfigAgainstServer(t *testing.T) {
 	}))
 	defer srv.Close()
 	path := filepath.Join(t.TempDir(), "config.json")
-	t.Setenv("CLAWBENCH_CONNECTOR_CONFIG", path)
+	t.Setenv("CLAWBENCH_BRIDGE_CONFIG", path)
 
 	if err := cmdPair([]string{"--server", srv.URL, "--code", "ABCD", "--name", "office"}); err != nil {
 		t.Fatalf("cmdPair: %v", err)
@@ -226,7 +227,7 @@ func TestCmdStatusAcceptsValidCredential(t *testing.T) {
 	}))
 	defer srv.Close()
 	path := filepath.Join(t.TempDir(), "config.json")
-	t.Setenv("CLAWBENCH_CONNECTOR_CONFIG", path)
+	t.Setenv("CLAWBENCH_BRIDGE_CONFIG", path)
 	if err := saveConfig(config{Server: srv.URL, DeviceID: "dev-1", Credential: "cred"}); err != nil {
 		t.Fatalf("saveConfig: %v", err)
 	}

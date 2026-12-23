@@ -422,3 +422,10 @@ func TestDisableOrphan_DefaultAgent(t *testing.T) {
 	assert.Contains(t, err.Error(), "default agent")
 	assert.False(t, model.GetAgent("app.todo.helper").Disabled)
 }
+
+func TestSyncAppOnInstall_NilRegistryAndUnknownApp(t *testing.T) {
+	require.NoError(t, appagents.SyncAppOnInstall(nil, "todo"))
+
+	reg, _ := setupSyncEnv(t)
+	require.NoError(t, appagents.SyncAppOnInstall(reg, "does-not-exist"))
+}

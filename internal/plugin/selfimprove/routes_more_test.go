@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,7 +49,12 @@ var seededProjectPath string
 func useTestDB(t *testing.T) {
 	t.Helper()
 	useTempDataDir(t)
-	seededProjectPath = model.NormalizeProjectPath(filepath.Join(model.DataDir, "proj-one"))
+	// Create the project dir before canonicalizing: on Windows EvalSymlinks
+	// only resolves an existing path, so a later mkdir (CreateManagedSkill)
+	// would change the canonical form and the seeded row would no longer match.
+	projectDir := filepath.Join(model.DataDir, "proj-one")
+	require.NoError(t, os.MkdirAll(projectDir, 0o755))
+	seededProjectPath = model.NormalizeProjectPath(projectDir)
 	t.Cleanup(func() { seededProjectPath = "" })
 	// Project-scoped skills live in <project>/.clawbench/skills, so the core
 	// package needs the id → path lookup installed.

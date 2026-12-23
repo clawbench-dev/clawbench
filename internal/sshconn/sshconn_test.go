@@ -278,6 +278,7 @@ func TestValidateIdentityFileBoundedToSSHDir(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	ok := []string{
 		"",
@@ -311,6 +312,7 @@ func TestValidateIdentityFileRejectsSymlinkOutOfSSHDir(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	outside := filepath.Join(home, "real_key")
 	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {

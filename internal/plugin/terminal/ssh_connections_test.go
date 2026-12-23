@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"clawbench/internal/model"
@@ -30,13 +31,14 @@ func setupSSHConnEnv(t *testing.T) {
 	home := t.TempDir()
 	require.NoError(t, os.MkdirAll(home+"/.ssh", 0o700))
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 }
 
 // sshKeyPath returns a path inside the test HOME's ~/.ssh (the only place
 // identity_file may point at).
 func sshKeyPath(t *testing.T) string {
 	t.Helper()
-	return os.Getenv("HOME") + "/.ssh/id_ed25519"
+	return filepath.Join(os.Getenv("HOME"), ".ssh", "id_ed25519")
 }
 
 func TestServeSSHConnections_CreateThenList(t *testing.T) {

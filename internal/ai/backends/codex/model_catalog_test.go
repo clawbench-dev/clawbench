@@ -148,7 +148,7 @@ func TestApplyProvider_PinsProviderModelAndCatalog(t *testing.T) {
 
 	got := readConfig(t, cfg)
 	assert.Contains(t, got, `model = "gpt-6.1-sol"`, "codex must start on a model the provider serves")
-	assert.Contains(t, got, `model_catalog_json = "`+modelCatalogPath()+`"`)
+	assert.Contains(t, got, `model_catalog_json = `+tomlString(modelCatalogPath()))
 	assert.NotContains(t, got, "deepseek-v4-flash")
 	_, err := os.Stat(modelCatalogPath())
 	assert.NoError(t, err, "the catalog the key points at must exist")

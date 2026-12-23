@@ -1,0 +1,221 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { nextTick, ref } from 'vue'
+import WorkflowList from '@/components/workflow/WorkflowList.vue'
+import type { WorkflowSummary } from '@/components/workflow/api'
+
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
+    useI18n: () => ({
+      t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key),
+    }),
+  }
+})
+
+const {
+  mockListWorkflows,
+  mockCreateWorkflow,
+  mockDeleteWorkflow,
+  mockDuplicateWorkflow,
+  mockRenameWorkflow,
+  mockGenerateWorkflowName,
+  mockPrompt,
+  mockToastShow,
+} = vi.hoisted(() => ({
+  mockListWorkflows: vi.fn(),
+  mockCreateWorkflow: vi.fn(),
+  mockDeleteWorkflow: vi.fn(),
+  mockDuplicateWorkflow: vi.fn(),
+  mockRenameWorkflow: vi.fn(),
+  mockGenerateWorkflowName: vi.fn(),
+  mockPrompt: vi.fn(),
+  mockToastShow: vi.fn(),
+}))
+
+vi.mock('@/components/workflow/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/workflow/api')>()
+  return {
+    ...actual,
+    listWorkflows: mockListWorkflows,
+    createWorkflow: mockCreateWorkflow,
+    deleteWorkflow: mockDeleteWorkflow,
+    duplicateWorkflow: mockDuplicateWorkflow,
+    renameWorkflow: mockRenameWorkflow,
+    generateWorkflowName: mockGenerateWorkflowName,
+  }
+})
+
+vi.mock('@/composables/useAgents', () => ({
+  useAgents: () => ({
+    getAgent: (id: string) => (id === 'codebuddy' ? { id } : undefined),
+    getAgentName: (id: string) => (id === 'codebuddy' ? 'CodeBuddy' : id),
+    defaultAgentId: ref('codebuddy'),
+    selectableAgents: ref([{ id: 'codebuddy', name: 'CodeBuddy' }]),
+  }),
+}))
+
+vi.mock('@/composables/useDialog', () => ({
+  useDialog: () => ({ prompt: mockPrompt }),
+}))
+
+vi.mock('@/composables/useToast', () => ({
+  useToast: () => ({ show: mockToastShow }),
+}))
+
+vi.mock('@/composables/useSettingsConfig', () => ({
+  useSettingsConfig: () => ({ serverConfig: ref({}) }),
+}))
+
+function summary(overrides: Partial<WorkflowSummary> = {}): WorkflowSummary {
+  return {
+    id: 'wf-1',
+    name: 'Review flow',
+    description: 'Checks a diff',
+    nodeCount: 3,
+    edgeCount: 2,
+    agents: ['codebuddy', 'ghost-agent'],
+    updatedAt: '2026-12-23T00:00:00Z',
+    ...overrides,
+  }
+}
+
+const wrappers: VueWrapper[] = []
+function mountList(attachTo?: HTMLElement): VueWrapper {
+  const wrapper = attachTo ? mount(WorkflowList, { attachTo }) : mount(WorkflowList)
+  wrappers.push(wrapper)
+  return wrapper
+}
+
+function menuItems(): HTMLElement[] {
+  return Array.from(document.body.querySelectorAll('.context-menu-item')) as HTMLElement[]
+}
+
+function menuItem(key: string): HTMLElement {
+  return menuItems().find((el) => el.textContent?.includes(key)) as HTMLElement
+}
+
+describe('WorkflowList', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockListWorkflows.mockResolvedValue([])
+    mockPrompt.mockResolvedValue(null)
+  })
+
+  afterEach(() => {
+    for (const wrapper of wrappers.splice(0)) wrapper.unmount()
+  })
+
+  it('renders the header icon, title, count and workflow cards', async () => {
+    mockListWorkflows.mockResolvedValue([
+      summary(),
+      summary({
+        id: 'wf-2',
+        name: 'App flow',
+        description: '',
+        sourceApp: 'app-x',
+        lastRun: { status: 'running', doneNodes: 1, totalNodes: 4, startedAt: '2026-12-23T00:00:00Z' },
+      }),
+      summary({
+        id: 'wf-3',
+        name: 'Failed flow',
+        lastRun: { status: 'failed', doneNodes: 2, totalNodes: 2, startedAt: '2026-12-23T00:00:00Z' },
+      }),
+    ])
+    const wrapper = mountList()
+    await flushPromises()
+
+    // 头部图标必须是 span 包着 svg（面板头部几何对齐的契约）。
+    const icon = wrapper.find('.wf-list-header .panel-header-icon')
+    expect(icon.exists()).toBe(true)
+    expect(icon.find('svg').exists()).toBe(true)
+    expect(wrapper.find('.workflow-list-title').text()).toBe('workflow.list.title')
+    expect(wrapper.find('.wf-list-count').text()).toContain('workflow.list.count')
+
+    const cards = wrapper.findAll('.workflow-card')
+    expect(cards).toHaveLength(3)
+    expect(cards[0].find('.workflow-card-name').text()).toBe('Review flow')
+    expect(cards[0].find('.wf-fact-agents').text()).toContain('CodeBuddy')
+    expect(cards[0].find('.wf-fact-agents').text()).toContain('ghost-agent')
+    expect(cards[1].find('.wf-app-badge').exists()).toBe(true)
+    expect(cards[1].find('.workflow-card-run').attributes('data-tone')).toBe('running')
+    expect(cards[1].find('.workflow-card-run-label').text()).toContain('1/4')
+    expect(cards[2].find('.workflow-card-run').attributes('data-tone')).toBe('bad')
+
+    await cards[0].trigger('click')
+    expect(wrapper.emitted('open')).toEqual([['wf-1']])
+  })
+
+  it('shows the empty state and creates a workflow from a template', async () => {
+    mockListWorkflows.mockResolvedValue([])
+    mockCreateWorkflow.mockResolvedValue(summary({ id: 'wf-new', name: 'New flow' }))
+    const wrapper = mountList(document.body)
+    await flushPromises()
+
+    expect(wrapper.find('.workflow-cards').exists()).toBe(false)
+    await wrapper.find('[data-action="workflow-new"]').trigger('click')
+    await nextTick()
+    const templateBtn = document.body.querySelector('[data-template="blank"]') as HTMLElement
+    expect(templateBtn).not.toBeNull()
+    templateBtn.click()
+    await flushPromises()
+    expect(mockCreateWorkflow).toHaveBeenCalled()
+    expect(wrapper.emitted('created')).toEqual([['wf-new']])
+  })
+
+  it('falls back to the empty state when loading fails', async () => {
+    mockListWorkflows.mockRejectedValue(new Error('boom'))
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.find('.workflow-cards').exists()).toBe(false)
+    expect(wrapper.find('.workflow-new-btn').exists()).toBe(true)
+  })
+
+  it('duplicates and deletes from the card context menu', async () => {
+    mockListWorkflows.mockResolvedValue([summary()])
+    mockDuplicateWorkflow.mockResolvedValue(summary({ id: 'wf-copy', name: 'Copy' }))
+    mockDeleteWorkflow.mockResolvedValue(undefined)
+    const wrapper = mountList(document.body)
+    await flushPromises()
+
+    await wrapper.find('.workflow-card-more').trigger('click')
+    await nextTick()
+    expect(menuItems().some((el) => el.textContent?.includes('workflow.list.duplicate'))).toBe(true)
+    menuItem('workflow.list.duplicate').click()
+    await flushPromises()
+    expect(mockDuplicateWorkflow).toHaveBeenCalledWith('wf-1', expect.any(String))
+    expect(wrapper.findAll('.workflow-card')).toHaveLength(2)
+
+    await wrapper.findAll('.workflow-card-more')[1].trigger('click')
+    await nextTick()
+    menuItem('common.delete').click()
+    await nextTick()
+    const confirm = document.body.querySelector('.fbtn-danger') as HTMLElement
+    expect(confirm).not.toBeNull()
+    confirm.click()
+    await flushPromises()
+    expect(mockDeleteWorkflow).toHaveBeenCalledWith('wf-1')
+    expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
+  })
+
+  it('renames through the dialog prompt and reloads via exposed method', async () => {
+    mockListWorkflows.mockResolvedValue([summary()])
+    mockPrompt.mockResolvedValue('Renamed flow')
+    mockRenameWorkflow.mockResolvedValue(undefined)
+    const wrapper = mountList(document.body)
+    await flushPromises()
+
+    await wrapper.find('.workflow-card-more').trigger('click')
+    await nextTick()
+    menuItem('common.rename').click()
+    await flushPromises()
+    expect(mockRenameWorkflow).toHaveBeenCalledWith('wf-1', 'Renamed flow')
+    expect(wrapper.find('.workflow-card-name').text()).toBe('Renamed flow')
+
+    mockListWorkflows.mockResolvedValue([summary({ id: 'wf-9', name: 'Fresh' })])
+    await (wrapper.vm as unknown as { reload: () => Promise<void> }).reload()
+    await flushPromises()
+    expect(wrapper.find('.workflow-card-name').text()).toBe('Fresh')
+  })
+})

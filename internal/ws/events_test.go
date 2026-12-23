@@ -488,6 +488,19 @@ func TestEventsHandler_ReplacedConnectionDoesNotReportDisconnect(t *testing.T) {
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return mgr.IsClientConnected("swap-client") },
 		2*time.Second, 20*time.Millisecond)
+	// Capture the first connection's identity: waiting only for "sub.conn != nil"
+	// would pass immediately, before the second connection replaced it, and
+	// closing the first while it is still current is a genuine disconnect.
+	mgr.mu.Lock()
+	firstSub := mgr.subscriptions["swap-client"]
+	var firstConn *websocket.Conn
+	if firstSub != nil {
+		firstSub.mu.Lock()
+		firstConn = firstSub.conn
+		firstSub.mu.Unlock()
+	}
+	mgr.mu.Unlock()
+	require.NotNil(t, firstConn)
 
 	// 同一个 client_id 再连一条：Subscribe 会替换并关掉第一条。
 	second, _, err := websocket.Dial(ctx, url, nil)
@@ -502,7 +515,7 @@ func TestEventsHandler_ReplacedConnectionDoesNotReportDisconnect(t *testing.T) {
 		}
 		sub.mu.Lock()
 		defer sub.mu.Unlock()
-		return sub.conn != nil
+		return sub.conn != nil && sub.conn != firstConn
 	}, 2*time.Second, 20*time.Millisecond)
 	_ = first.Close(websocket.StatusNormalClosure, "replaced")
 
