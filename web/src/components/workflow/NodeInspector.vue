@@ -284,9 +284,12 @@
           :rows="promptVars"
           :disabled="readonly"
           @insert="(token: string) => promptEditorRef?.insertText(token)"
+          @help="openVarHelp"
         />
       </template>
     </CodeEditorModal>
+
+    <PromptVarHelpDialog :open="varHelpOpen" :row="varHelpRow" @close="varHelpOpen = false" />
   </aside>
 </template>
 
@@ -306,7 +309,8 @@ import DefaultableSelect from './DefaultableSelect.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import CodeEditorModal from '@/components/common/CodeEditorModal.vue'
-import PromptVarList from './PromptVarList.vue'
+import PromptVarList, { type PromptVarRow } from './PromptVarList.vue'
+import PromptVarHelpDialog from './PromptVarHelpDialog.vue'
 import FieldHelp from './FieldHelp.vue'
 import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
 import '@/assets/modal-footer-btn.css'
@@ -451,6 +455,19 @@ const kbSummary = computed(() => {
 
 const INPUT_VAR_LABEL = '{{input}}'
 const PREV_VAR_LABEL = '{{prev}}'
+const NOW_VAR_LABEL = '{{now}}'
+const ROUND_VAR_LABEL = '{{round}}'
+const TRIGGER_VAR_LABEL = '{{trigger}}'
+const PROJECT_VAR_LABEL = '{{project.path}}'
+
+// ── 变量说明弹窗（点变量清单任意一行打开） ──
+const varHelpOpen = ref(false)
+const varHelpRow = ref<PromptVarRow | null>(null)
+
+function openVarHelp(row: PromptVarRow) {
+  varHelpRow.value = row
+  varHelpOpen.value = true
+}
 
 // ── 脚本编辑（独立弹窗） ──
 const scriptEditorOpen = ref(false)
@@ -489,19 +506,21 @@ const modelOptions = computed(() => {
 })
 
 /**
- * 变量清单：本次输入 / 上一步产出 / 每个前序节点，同一种行。
- * 「已用到」直接从提示词里比对，用到的行打勾。
+ * 变量清单：本次输入 / 上一步产出 / 每个前序节点 / 当前时间 / 第几轮 / 触发方式，
+ * 同一种行。「已用到」直接从提示词里比对，用到的行打勾。
  */
-const promptVars = computed(() => {
+const promptVars = computed((): PromptVarRow[] => {
   const text = props.node.prompt || ''
-  const rows = [
+  const rows: PromptVarRow[] = [
     {
+      kind: 'input',
       token: INPUT_VAR_LABEL,
       desc: t('workflow.node.varInputDesc'),
       hint: t('workflow.node.varInputHint'),
       used: text.includes(INPUT_VAR_LABEL),
     },
     {
+      kind: 'prev',
       token: PREV_VAR_LABEL,
       desc: t('workflow.node.varPrevDesc'),
       hint: t('workflow.node.varPrevHint'),
@@ -511,12 +530,44 @@ const promptVars = computed(() => {
   for (const n of props.prevNodes) {
     const token = `{{step:${n.id}}}`
     rows.push({
+      kind: 'step',
       token,
+      name: n.name,
       desc: t('workflow.node.varStepDesc', { name: n.name }),
       hint: t('workflow.node.varStepTitle', { hint: t('workflow.node.varStepHint'), name: n.name }),
       used: text.includes(token),
     })
   }
+  rows.push(
+    {
+      kind: 'now',
+      token: NOW_VAR_LABEL,
+      desc: t('workflow.node.varNowDesc'),
+      hint: t('workflow.node.varNowHint'),
+      used: text.includes(NOW_VAR_LABEL),
+    },
+    {
+      kind: 'round',
+      token: ROUND_VAR_LABEL,
+      desc: t('workflow.node.varRoundDesc'),
+      hint: t('workflow.node.varRoundHint'),
+      used: text.includes(ROUND_VAR_LABEL),
+    },
+    {
+      kind: 'trigger',
+      token: TRIGGER_VAR_LABEL,
+      desc: t('workflow.node.varTriggerDesc'),
+      hint: t('workflow.node.varTriggerHint'),
+      used: text.includes(TRIGGER_VAR_LABEL),
+    },
+    {
+      kind: 'project',
+      token: PROJECT_VAR_LABEL,
+      desc: t('workflow.node.varProjectDesc'),
+      hint: t('workflow.node.varProjectHint'),
+      used: text.includes(PROJECT_VAR_LABEL),
+    },
+  )
   return rows
 })
 
