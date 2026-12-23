@@ -62,10 +62,11 @@ func permissionOptionKind(kind acp.PermissionOptionKind) string {
 	return ""
 }
 
-// permissionDetailText renders what the agent wants to do in one line: the
-// command it would run, or the file it would touch, falling back to the raw
-// input (trimmed). The card's detail is a sentence the user reads before
-// answering, so the actionable field beats a JSON dump.
+// permissionDetailText renders what the agent wants to do: the command it would
+// run, or the file it would touch, falling back to the raw input (trimmed). The
+// card's detail is what the user reads before answering, so the actionable
+// field beats a JSON dump — and the whole value is shown (the dialog renders
+// Markdown and scrolls), not a 120-rune preview cut.
 func permissionDetailText(toolInput string) string {
 	if strings.TrimSpace(toolInput) == "" {
 		return ""
@@ -73,16 +74,20 @@ func permissionDetailText(toolInput string) string {
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(toolInput), &parsed); err == nil {
 		if cmd, _ := parsed["command"].(string); strings.TrimSpace(cmd) != "" {
-			return truncateRunes(strings.TrimSpace(cmd), 120)
+			return truncateRunes(strings.TrimSpace(cmd), permissionDetailMaxRunes)
 		}
 		for _, key := range []string{"file_path", "path", "url", "pattern"} {
 			if v, _ := parsed[key].(string); strings.TrimSpace(v) != "" {
-				return truncateRunes(strings.TrimSpace(v), 120)
+				return truncateRunes(strings.TrimSpace(v), permissionDetailMaxRunes)
 			}
 		}
 	}
-	return truncateRunes(strings.TrimSpace(toolInput), 120)
+	return truncateRunes(strings.TrimSpace(toolInput), permissionDetailMaxRunes)
 }
+
+// permissionDetailMaxRunes is the sanity bound on the permission card body;
+// the dialog scrolls, so the full command is normally shown.
+const permissionDetailMaxRunes = 4000
 
 // truncateRunes cuts s to at most n runes, marking the cut.
 func truncateRunes(s string, n int) string {

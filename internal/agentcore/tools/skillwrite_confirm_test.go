@@ -65,6 +65,37 @@ func TestSkillWrite_AsksUserBeforePatch(t *testing.T) {
 	}
 }
 
+// TestSkillWriteCreate_DetailCarriesTheWholeBody pins that the confirm card
+// body is not cut to a short preview: the user approves a skill by reading its
+// Markdown body in the dialog (which renders Markdown and scrolls), so cutting
+// it at 200 runes hid exactly the part being approved.
+func TestSkillWriteCreate_DetailCarriesTheWholeBody(t *testing.T) {
+	createDir := filepath.Join(t.TempDir(), "managed")
+	tool := SkillWriteTool{Lookup: staticLookup(), AllowCreate: true, CreateDir: createDir}
+	body := "## 步骤\n\n" + strings.Repeat("一条很长的步骤说明。", 60) + "\n\n- 最后一步"
+	args := mustArgs(t, map[string]any{
+		"name": "long-skill", "action": "create",
+		"description": "A long skill",
+		"body":        body,
+	})
+	confirmer := &recordingConfirmer{allow: true}
+	res := tool.Run(Env{SessionID: "sess-4", Confirm: confirmer}, args)
+	if res.IsError {
+		t.Fatalf("create must succeed when allowed, got %q", res.Text)
+	}
+	if len(confirmer.calls) != 1 {
+		t.Fatalf("expected one confirm request, got %d", len(confirmer.calls))
+	}
+	detail := confirmer.calls[0].detail
+	if !strings.Contains(detail, "## 步骤") || !strings.Contains(detail, "最后一步") {
+		t.Fatalf("the card body must carry the whole Markdown body, got %q", detail)
+	}
+	// Field lines are blank-line separated: Markdown renders one field per block.
+	if !strings.Contains(detail, "\n\n正文：\n\n") {
+		t.Fatalf("the body field must start its own Markdown block, got %q", detail)
+	}
+}
+
 // TestSkillWriteCreate_AsksUserBeforeCreating pins the same gate on create: a
 // refusal must not leave a half-created skill directory behind.
 func TestSkillWriteCreate_AsksUserBeforeCreating(t *testing.T) {

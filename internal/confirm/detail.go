@@ -13,8 +13,10 @@ import (
 	"clawbench/internal/model"
 )
 
-// maxDetailRunes 控制弹窗里一行描述的长度；太长用户读不完，等于没写。
-const maxDetailRunes = 120
+// maxDetailRunes 控制弹窗正文的长度上限。弹窗现在按 Markdown 渲染并可滚动，
+// 所以正文给足（技能正文、记忆内容要能整段看完）；这个值只防止一次异常请求把
+// 卡片撑成一个巨大的文档。它曾是 120（一行预览），那会把 Markdown 截在中间。
+const maxDetailRunes = 8000
 
 // taskLookup 由 main 注入为 service.GetTaskByID。用函数变量而不是直接引用
 // service：describe 只是装饰，任何查询失败都必须退化成「任务 #id」，
@@ -366,7 +368,7 @@ func describeMCPToolSwitches(r *http.Request) string { //nolint:gocyclo // many 
 	return strings.Join(parts, "；")
 }
 
-// joinToolNames 列工具名，超过 6 个就收成「等 N 个」，让差分本身不被 120 字截断吃掉。
+// joinToolNames 列工具名，超过 6 个就收成「等 N 个」，让差分本身保持可读。
 func joinToolNames(names []string) string {
 	const maxShown = 6
 	if len(names) > maxShown {

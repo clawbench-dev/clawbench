@@ -170,7 +170,7 @@ type Env struct {
 }
 
 // clipText trims and clips s to max runes, appending an ellipsis when cut.
-// Used for the one-line previews in confirmation cards.
+// Used for the previews in confirmation cards (see confirmDetailMaxRunes).
 func clipText(s string, limit int) string {
 	r := []rune(strings.TrimSpace(s))
 	if len(r) <= limit {
@@ -178,6 +178,13 @@ func clipText(s string, limit int) string {
 	}
 	return string(r[:limit]) + "…"
 }
+
+// confirmDetailMaxRunes is the sanity bound on one free-text field in a
+// confirmation card's body. The dialog renders the body as Markdown and
+// scrolls, so it carries the full text (a skill body may be 8000 runes); this
+// bound only keeps a runaway argument from making the card enormous. It used to
+// be 120 runes — a one-line preview, which cut the Markdown off mid-document.
+const confirmDetailMaxRunes = 8000
 
 // Confirmer asks the user to allow one change before it is applied.
 // Implemented by *confirm.Broker; an interface so this package stays a leaf.

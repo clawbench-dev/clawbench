@@ -121,6 +121,31 @@ func TestCardPendingDetail_DegenerateInputs(t *testing.T) {
 	}
 }
 
+// A card body is now the full Markdown (up to 8000 runes): the IM push only
+// points at the waiting card, so it repeats a clipped preview instead of the
+// whole document.
+func TestCardPendingDetail_ClipsLongDetailForPush(t *testing.T) {
+	long := strings.Repeat("很长的正文。", 200)
+	if got := len([]rune(clipCardDetail(long))); got != cardDetailPushMaxRunes+1 {
+		t.Errorf("clipCardDetail length = %d, want %d (cap + ellipsis)", got, cardDetailPushMaxRunes+1)
+	}
+	if !strings.HasSuffix(clipCardDetail(long), "…") {
+		t.Error("clipped detail must end with an ellipsis")
+	}
+	md := CardPendingDetailMarkdown("新建技能", long)
+	plain := CardPendingDetailText("新建技能", long)
+	if len([]rune(md)) > cardDetailPushMaxRunes+40 {
+		t.Errorf("markdown push body is too long: %d runes", len([]rune(md)))
+	}
+	if len([]rune(plain)) > cardDetailPushMaxRunes+40 {
+		t.Errorf("plain push body is too long: %d runes", len([]rune(plain)))
+	}
+	// Short details pass through untouched (no ellipsis added).
+	if got := clipCardDetail("任务「每日备份」"); got != "任务「每日备份」" {
+		t.Errorf("short detail changed: %q", got)
+	}
+}
+
 // HandleIncomingText must answer a message that has nowhere to go, without
 // delivering it anywhere.
 func TestHandleIncomingText_NoTargetIsAnswered(t *testing.T) {
