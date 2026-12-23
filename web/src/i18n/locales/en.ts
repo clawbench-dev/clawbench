@@ -8262,6 +8262,7 @@ export default {
       notBackEdge: 'This edge is a loop only when it points upstream; otherwise it does not count.',
       delete: 'Delete connection',
       deleteTitle: 'Delete connection',
+      deleteConfirm: 'Delete this connection?',
     },
     run: {
       structure: 'Structure',

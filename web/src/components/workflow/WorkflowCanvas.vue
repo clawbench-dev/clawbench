@@ -22,7 +22,6 @@ import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import { ArrowLeft, ListChecks, Pencil, Play, RefreshCw, Save, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import ModalDialog from '@/components/common/ModalDialog.vue'
 import { appLog } from '@/utils/appLog'
 import { getWideScreenState, toggleChatPane } from '@/composables/useWideScreenLayout'
 import { useDialog } from '@/composables/useDialog'
@@ -368,20 +367,26 @@ function onEdgeChanged() {
 }
 
 
-const confirmDeleteOpen = ref(false)
 const confirmDeleteText = computed(() =>
   selectedEdgeId.value
-    ? t('workflow.edge.deleteTitle')
+    ? t('workflow.edge.deleteConfirm')
     : t('workflow.node.deleteConfirm', { name: selectedNodeData.value?.name || '' }),
 )
 
-function deleteSelected() {
+async function deleteSelected() {
   if (locked.value) return
   if (!selectedNodeId.value && !selectedEdgeId.value) return
-  confirmDeleteOpen.value = true
+  const ok = await dialog.confirm(confirmDeleteText.value, {
+    title: selectedEdgeId.value ? t('workflow.edge.deleteTitle') : t('workflow.node.deleteTitle'),
+    confirmText: t('common.delete'),
+    cancelText: t('common.cancel'),
+    dangerous: true,
+  })
+  if (!ok) return
+  applyDeleteSelected()
 }
 
-function confirmDelete() {
+function applyDeleteSelected() {
   if (selectedEdgeId.value) {
     removeEdges([selectedEdgeId.value])
     selectedEdgeId.value = null
@@ -389,7 +394,6 @@ function confirmDelete() {
     removeNodes([selectedNodeId.value])
     selectedNodeId.value = null
   }
-  confirmDeleteOpen.value = false
   markDirty()
 }
 
@@ -601,32 +605,31 @@ async function refreshCanvas() {
 }
 
 // ── Leave guard ──
-const leaveDialogOpen = ref(false)
-
-function requestBack() {
-  if (dirty.value && !locked.value) {
-    leaveDialogOpen.value = true
+// Three-way save / discard / cancel goes through the shared confirm dialog's
+// `extraText` slot (the second destructive action behind a two-step click) —
+// the same shape the file editors use, instead of a ModalDialog with a header
+// and footer for one line of text.
+async function requestBack() {
+  if (!dirty.value || locked.value) {
+    emit('back')
     return
   }
-  emit('back')
-}
-
-function cancelLeave() {
-  leaveDialogOpen.value = false
-}
-
-function leaveWithoutSaving() {
-  leaveDialogOpen.value = false
-  suppressDirty = true
-  dirty.value = false
-  emit('back')
-}
-
-async function saveAndLeave() {
-  if (await save()) {
-    leaveDialogOpen.value = false
-    emit('back')
+  const choice = await dialog.confirm(t('workflow.canvas.unsavedDesc'), {
+    title: t('workflow.canvas.unsavedTitle'),
+    confirmText: t('common.save'),
+    cancelText: t('common.cancel'),
+    extraText: t('workflow.canvas.discard'),
+    extraPrimedText: t('common.confirm'),
+    onExtraAction: () => {
+      suppressDirty = true
+      dirty.value = false
+    },
+  })
+  if (choice === true) {
+    if (await save()) emit('back')
+    return
   }
+  if (choice === null) emit('back')
 }
 
 // ── Drag & drop from the palette (future-proof; the rail today is click-only) ──
@@ -770,23 +773,6 @@ function onDrop(e: DragEvent) {
       @locate="locateIssue"
     />
 
-    <!-- Unsaved-changes guard -->
-    <ModalDialog :open="leaveDialogOpen" :title="t('workflow.canvas.unsavedTitle')" @close="leaveDialogOpen = false">
-      <p class="wf-dialog-text">{{ t('workflow.canvas.unsavedDesc') }}</p>
-      <template #footer>
-        <button class="fbtn" @click="cancelLeave">{{ t('common.cancel') }}</button>
-        <button class="fbtn" data-action="workflow-discard" @click="leaveWithoutSaving">{{ t('workflow.canvas.discard') }}</button>
-        <button class="fbtn fbtn-primary" data-action="workflow-save-leave" :disabled="saving" @click="saveAndLeave">{{ t('common.save') }}</button>
-      </template>
-    </ModalDialog>
-
-    <ModalDialog :open="confirmDeleteOpen" :title="t('workflow.node.deleteTitle')" @close="confirmDeleteOpen = false">
-      <p class="wf-dialog-text">{{ confirmDeleteText }}</p>
-      <template #footer>
-        <button class="fbtn" @click="confirmDeleteOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-danger" data-action="workflow-delete-confirm" @click="confirmDelete">{{ t('common.delete') }}</button>
-      </template>
-    </ModalDialog>
   </div>
 </template>
 
@@ -992,12 +978,6 @@ function onDrop(e: DragEvent) {
   line-height: 1.6;
 }
 
-.wf-dialog-text {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  font-size: var(--font-size-sm);
-  color: var(--text-primary);
-}
 
 /* Vue Flow's dark surfaces come from CSS variables; keep node/edge chrome on
    the app's own tokens instead of the library's default greys. */

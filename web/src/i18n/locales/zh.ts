@@ -8274,6 +8274,7 @@ export default {
       notBackEdge: '这条线指向上游时才是回边；否则不参与循环。',
       delete: '删除连线',
       deleteTitle: '删除连线',
+      deleteConfirm: '确定删除这条连线？',
     },
     run: {
       structure: '结构视图',
