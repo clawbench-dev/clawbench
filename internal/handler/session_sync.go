@@ -219,7 +219,7 @@ func persistReplayMessages(sessionID, projectPath, backend string, messages []re
 // ACP 连接强制 LoadSession 回放，按 external messageId 增量合并外部新增消息到
 // 当前会话，已存在消息保持不变。返回新增条数。
 //
-//nolint:gocyclo // orchestration 顺序性高，拆分反而难读
+//nolint:gocyclo,gocognit // orchestration 顺序性高，拆分反而难读
 func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return

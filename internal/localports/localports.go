@@ -13,6 +13,7 @@ package localports
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"log/slog"
@@ -163,15 +164,19 @@ func classifyPort(port int, processName string, probe tlsProbe) string {
 // constants above for why that matters.
 func detectTLS(port int) bool {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	conn, err := net.DialTimeout("tcp", addr, DialTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), DialTimeout)
+	defer cancel()
+	d := net.Dialer{}
+	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = conn.Close() }()
 
 	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
-	_ = conn.SetDeadline(time.Now().Add(HandshakeTimeout))
-	err = tlsConn.Handshake()
+	hctx, hcancel := context.WithTimeout(context.Background(), HandshakeTimeout)
+	defer hcancel()
+	err = tlsConn.HandshakeContext(hctx)
 	return err == nil
 }
 
@@ -353,7 +358,7 @@ func resolveInodeToProcess() map[uint64]procInfo { //nolint:gocognit,gocyclo // 
 
 // parseLsof uses lsof on macOS to find LISTEN sockets and their process names.
 func parseLsof() []detectedPortInfo {
-	cmd := exec.Command("lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n")
+	cmd := exec.CommandContext(context.Background(), "lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n")
 	platform.HideWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {
@@ -403,7 +408,7 @@ func parseLsof() []detectedPortInfo {
 
 // parseNetstat uses netstat on Windows to find LISTEN sockets and their process names.
 func parseNetstat() []detectedPortInfo {
-	cmd := exec.Command("netstat", "-ano")
+	cmd := exec.CommandContext(context.Background(), "netstat", "-ano")
 	platform.HideWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {
@@ -468,7 +473,7 @@ func resolveWindowsPIDs(portPID map[int]int) map[int]string {
 	}
 
 	// Run tasklist to get process names
-	cmd := exec.Command("tasklist", "/FO", "CSV", "/NH")
+	cmd := exec.CommandContext(context.Background(), "tasklist", "/FO", "CSV", "/NH")
 	platform.HideWindow(cmd)
 	output, err := cmd.Output()
 	if err != nil {

@@ -86,7 +86,7 @@ func TestWorkflowRunSessionGuard_ForkRefused(t *testing.T) {
 
 	sid := createWorkflowRunSession(t, env.ProjectDir)
 	req := newRequest(t, http.MethodPost, "/api/ai/session/fork", map[string]any{
-		"sessionId": sid,
+		"sessionId":  sid,
 		"targetKind": service.ForkTargetChat,
 	})
 	req = withProjectCookie(req, env.ProjectDir)
