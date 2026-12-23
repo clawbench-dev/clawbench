@@ -41,13 +41,18 @@ import { resolveNativeLanguage, screenshotLabels, type ScreenshotLabels } from '
 import { getMainWindow, onMainWindowCreated } from './window'
 import {
   DEFAULT_SCREENSHOT_HOTKEY,
+  capturedDisplayPhysicalRect,
   decodePngDataUrl,
+  parseProbedElements,
+  parseProbedWindow,
   pickScreenSource,
   pinBoundsForSelection,
   screenshotFileName,
   toAccelerator,
   zoomedPinSize,
+  type ScreenRect,
 } from './screenshotPolicy'
+import { probeWindowAt, probeWindowElements, remoteControlSupported } from './remoteControl'
 
 const TAG = 'Screenshot'
 
@@ -55,6 +60,8 @@ interface OverlayState {
   win: BrowserWindow
   dataUrl: string
   display: Display
+  /** The captured display in physical pixels — the space the probes speak. */
+  displayRect: ScreenRect
   labels: ScreenshotLabels
   /** Cleared once the page reports `shown`, or when the window goes away. */
   showFallback?: NodeJS.Timeout
@@ -103,6 +110,24 @@ function preloadPath(name: 'screenshot' | 'pin'): string {
 function isMainSender(sender: WebContents): boolean {
   const main = getMainWindow()
   return !!main && !main.isDestroyed() && sender === main.webContents
+}
+
+/**
+ * The overlay's native window handle (an HWND on Windows), which the OS probe
+ * takes back to skip the picker itself.
+ *
+ * `getNativeWindowHandle` returns a platform-sized integer buffer (4 or 8
+ * bytes); reading it as a big-endian-over-zero value keeps both widths right.
+ */
+function overlayWindowHandle(win: BrowserWindow): number {
+  try {
+    const buf = win.getNativeWindowHandle()
+    if (!buf || buf.length === 0) return 0
+    if (buf.length >= 8) return Number(buf.readBigUInt64LE(0))
+    return buf.readUInt32LE(0)
+  } catch {
+    return 0
+  }
 }
 
 function isOverlaySender(sender: WebContents): boolean {
@@ -336,7 +361,8 @@ async function openOverlay(shot: { dataUrl: string; display: Display }): Promise
       record('W', TAG, `simple fullscreen failed: ${String(e)}`)
     }
   }
-  const state: OverlayState = { win, dataUrl: shot.dataUrl, display: shot.display, labels }
+  const displayRect = capturedDisplayPhysicalRect(shot.display.bounds, shot.display.scaleFactor || 1)
+  const state: OverlayState = { win, dataUrl: shot.dataUrl, display: shot.display, displayRect, labels }
   overlay = state
   // The page announces `screenshot:shown` once the picture is painted. If that
   // never arrives (a broken document, an image that fails to decode) the user
@@ -872,7 +898,15 @@ function registerScreenshotIpc(): void {
     // The page owns the copy from here on; do not keep a second full-screen
     // bitmap resident in the main process (a reload must not leak it either).
     overlay.dataUrl = ''
-    return { dataUrl, labels: overlay.labels }
+    return {
+      dataUrl,
+      labels: overlay.labels,
+      display: overlay.displayRect,
+      // Window picking needs the native helper; without it the overlay must
+      // behave exactly as before (drag a region) instead of arming a picker
+      // whose every probe fails.
+      pick: remoteControlSupported(),
+    }
   })
 
   ipcMain.on('screenshot:shown', (e) => {
@@ -892,6 +926,32 @@ function registerScreenshotIpc(): void {
     const ok = await copyImage(String(dataUrl))
     if (ok) closeOverlay()
     return { ok }
+  })
+
+  // Window picking: the overlay covers the whole display, so the window under
+  // the pointer can only be named by the OS. Both channels are overlay-only:
+  // they answer what is on the desktop, which the main window has no business
+  // asking. `x`/`y` are PHYSICAL screen pixels (the overlay converts its CSS
+  // pixels first). Only the overlay's own window is excluded — the app's main
+  // window is a window like any other and must stay pickable.
+  ipcMain.handle('screenshot:probe-window', async (e, point: unknown) => {
+    if (!isOverlaySender(e.sender) || !overlay) return { ok: false }
+    const p = (point ?? {}) as Record<string, unknown>
+    const x = typeof p.x === 'number' && Number.isFinite(p.x) ? p.x : 0
+    const y = typeof p.y === 'number' && Number.isFinite(p.y) ? p.y : 0
+    const reply = await probeWindowAt(x, y, overlayWindowHandle(overlay.win))
+    return { ok: reply.ok, window: parseProbedWindow(reply.result) }
+  })
+
+  // The controls inside a window (UI Automation). A window with no accessible
+  // controls answers ok with an empty list — the overlay then just keeps the
+  // whole window selected.
+  ipcMain.handle('screenshot:probe-elements', async (e, handle: unknown) => {
+    if (!isOverlaySender(e.sender) || !overlay) return { ok: false, elements: [] }
+    const h = typeof handle === 'number' && Number.isFinite(handle) ? handle : 0
+    if (h <= 0) return { ok: false, elements: [] }
+    const reply = await probeWindowElements(h)
+    return { ok: reply.ok, elements: parseProbedElements(reply.result) }
   })
 
   // The eyedropper's colour value. Unlike the picture copy this must NOT close

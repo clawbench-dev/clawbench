@@ -71,7 +71,7 @@ vi.mock('./clientLog', () => ({
   },
 }))
 
-import { applyRemoteControlEvent, stopRemoteControlHelper } from './remoteControl'
+import { applyRemoteControlEvent, probeWindowAt, probeWindowElements, stopRemoteControlHelper } from './remoteControl'
 
 /** Deliver one reply line from the helper, as its stdout would. */
 function reply(payload: string): void {
@@ -141,5 +141,74 @@ describe('applyRemoteControlEvent', () => {
 
     await vi.advanceTimersByTimeAsync(5000)
     expect(state.killed).toBe(0)
+  })
+})
+
+// Desktop probing shares the same helper and the same request-order queue as
+// remote control, so a reply that carries data must land on the right waiter
+// and a stuck probe must not wedge the pointer pipeline either.
+
+describe('desktop probes', () => {
+  it('hands the result payload back with the reply', async () => {
+    const done = probeWindowAt(150.4, 200.6, 4321)
+    expect(state.writes).toHaveLength(1)
+    expect(JSON.parse(state.writes[0])).toEqual({
+      kind: 'probe-window',
+      x: 150,
+      y: 201,
+      exclude_hwnd: 4321,
+    })
+    reply('{"ok":true,"result":{"window":{"handle":7,"title":"Notepad"}}}\n')
+    await expect(done).resolves.toEqual({
+      ok: true,
+      result: { window: { handle: 7, title: 'Notepad' } },
+    })
+  })
+
+  it('keeps request-order correlation across events and probes', async () => {
+    // Positional correlation is what makes one reply belong to one waiter:
+    // mixing a probe in must not shift the event replies.
+    const move = applyRemoteControlEvent({ kind: 'move', x: 0.1, y: 0.1 })
+    const probe = probeWindowElements(123)
+    reply('{"ok":true}\n')
+    reply('{"ok":true,"result":{"elements":[{"name":"OK","role":"button","rect":{"left":0,"top":0,"width":10,"height":10}}]}}\n')
+
+    await expect(move).resolves.toBe(true)
+    await expect(probe).resolves.toEqual({
+      ok: true,
+      result: { elements: [{ name: 'OK', role: 'button', rect: { left: 0, top: 0, width: 10, height: 10 } }] },
+    })
+  })
+
+  it('reports a failed probe as ok:false without a result', async () => {
+    const done = probeWindowAt(1, 2, 3)
+    reply('{"error":"window probing is not supported on this platform"}\n')
+    await expect(done).resolves.toEqual({ ok: false, result: undefined })
+  })
+
+  it('gives a probe its own longer deadline than a pointer event', async () => {
+    // Walking a window's control tree is one cross-process call per property
+    // and can legitimately take longer than moving the pointer.
+    vi.useFakeTimers()
+    const done = probeWindowElements(55)
+    await vi.advanceTimersByTimeAsync(2500)
+    // Still waiting past the 2s pointer deadline: the helper was not killed.
+    expect(state.killed).toBe(0)
+    await vi.advanceTimersByTimeAsync(2500)
+    await expect(done).resolves.toEqual({ ok: false, result: undefined })
+    expect(state.log.join()).toContain('did not answer')
+  })
+
+  it('drops a probe reply that arrives after its deadline fired', async () => {
+    // The waiter is already settled and the helper was restarted: a late line
+    // from the old process must not be routed to a new waiter.
+    vi.useFakeTimers()
+    const timedOut = probeWindowAt(1, 1, 1)
+    await vi.advanceTimersByTimeAsync(6000)
+    await expect(timedOut).resolves.toEqual({ ok: false, result: undefined })
+
+    const fresh = probeWindowAt(2, 2, 2)
+    reply('{"ok":true,"result":{"window":{"handle":2}}}\n')
+    await expect(fresh).resolves.toEqual({ ok: true, result: { window: { handle: 2 } } })
   })
 })

@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_SCREENSHOT_HOTKEY,
+  capturedDisplayPhysicalRect,
   decodePngDataUrl,
+  labelPosition,
+  pagePointToScreen,
+  parseProbedElements,
+  parseProbedWindow,
   pickScreenSource,
   pinBoundsForSelection,
+  screenRectToPage,
   screenshotFileName,
+  smallestElementAt,
   toAccelerator,
   zoomedPinSize,
 } from './screenshotPolicy'
@@ -223,5 +230,196 @@ describe('zoomedPinSize', () => {
     const size = zoomedPinSize(1800, 2, 2, 1920, 1080)
     expect(size.width).toBeLessThanOrEqual(1920)
     expect(size.height).toBeLessThanOrEqual(1080)
+  })
+})
+
+
+// ── window / control picking ───────────────────────────────────────────────
+
+describe('parseProbedWindow', () => {
+  const valid = {
+    handle: 1234,
+    title: 'Notepad',
+    class: 'Notepad',
+    pid: 99,
+    rect: { left: 100, top: 100, width: 800, height: 600 },
+  }
+
+  it('reads a well-formed window reply', () => {
+    expect(parseProbedWindow({ window: valid })).toEqual({
+      handle: 1234,
+      title: 'Notepad',
+      class: 'Notepad',
+      pid: 99,
+      rect: { left: 100, top: 100, width: 800, height: 600 },
+    })
+  })
+
+  it('returns null when there is no window (pointer over the desktop)', () => {
+    expect(parseProbedWindow({})).toBeNull()
+    expect(parseProbedWindow({ window: null })).toBeNull()
+    expect(parseProbedWindow(null)).toBeNull()
+    expect(parseProbedWindow(undefined)).toBeNull()
+  })
+
+  it('returns null when a field is missing or of the wrong type', () => {
+    expect(parseProbedWindow({ window: { ...valid, handle: 0 } })).toBeNull()
+    expect(parseProbedWindow({ window: { ...valid, handle: '1234' } })).toBeNull()
+    expect(parseProbedWindow({ window: { ...valid, rect: { left: 0, top: 0, width: 0, height: 10 } } })).toBeNull()
+    expect(parseProbedWindow({ window: { ...valid, rect: { left: 0, top: 0, width: '10', height: 10 } } })).toBeNull()
+    expect(parseProbedWindow({ window: { ...valid, rect: null } })).toBeNull()
+  })
+
+  it('keeps empty strings for missing title and class', () => {
+    const got = parseProbedWindow({ window: { handle: 5, rect: valid.rect } })
+    expect(got).toMatchObject({ handle: 5, title: '', class: '', pid: 0 })
+  })
+})
+
+describe('parseProbedElements', () => {
+  it('reads controls and drops malformed entries', () => {
+    const got = parseProbedElements({
+      elements: [
+        { name: 'OK', role: 'button', rect: { left: 10, top: 20, width: 60, height: 24 } },
+        { name: 'Broken', rect: { left: 0, top: 0, width: 0, height: 0 } },
+        'nonsense',
+        { role: 'edit', rect: { left: 10, top: 50, width: 120, height: 22 } },
+      ],
+    })
+    expect(got).toHaveLength(2)
+    expect(got[0]).toEqual({
+      name: 'OK',
+      role: 'button',
+      rect: { left: 10, top: 20, width: 60, height: 24 },
+    })
+    expect(got[1]).toMatchObject({ name: '', role: 'edit' })
+  })
+
+  it('returns an empty list when there are no elements', () => {
+    expect(parseProbedElements({})).toEqual([])
+    expect(parseProbedElements({ elements: 'nope' })).toEqual([])
+    expect(parseProbedElements(null)).toEqual([])
+  })
+})
+
+describe('capturedDisplayPhysicalRect', () => {
+  it('scales DIP bounds to physical pixels', () => {
+    expect(capturedDisplayPhysicalRect({ x: 0, y: 0, width: 1920, height: 1080 }, 1.5)).toEqual({
+      left: 0,
+      top: 0,
+      width: 2880,
+      height: 1620,
+    })
+  })
+
+  it('keeps a secondary monitor offset', () => {
+    expect(capturedDisplayPhysicalRect({ x: 1920, y: 0, width: 1280, height: 720 }, 2)).toEqual({
+      left: 3840,
+      top: 0,
+      width: 2560,
+      height: 1440,
+    })
+  })
+
+  it('falls back to scale 1 when the factor is unusable', () => {
+    expect(capturedDisplayPhysicalRect({ x: 0, y: 0, width: 800, height: 600 }, 0)).toEqual({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+    })
+  })
+})
+
+describe('screenRectToPage', () => {
+  const display = { left: 0, top: 0, width: 2880, height: 1620 }
+
+  it('converts a physical rect into CSS pixels of the page', () => {
+    // 2880 physical px mapped onto a 1440 CSS px page: half scale.
+    expect(
+      screenRectToPage({ left: 288, top: 162, width: 1440, height: 810 }, display, 1440, 810),
+    ).toEqual({ x: 144, y: 81, w: 720, h: 405 })
+  })
+
+  it('accounts for a display that does not start at the origin', () => {
+    const second = { left: 3840, top: 0, width: 2560, height: 1440 }
+    expect(screenRectToPage({ left: 3840, top: 0, width: 2560, height: 1440 }, second, 1280, 720)).toEqual({
+      x: 0,
+      y: 0,
+      w: 1280,
+      h: 720,
+    })
+  })
+
+  it('clamps a window that overhangs the captured display', () => {
+    const got = screenRectToPage({ left: 2400, top: -100, width: 1000, height: 400 }, display, 1440, 810)
+    expect(got).not.toBeNull()
+    expect(got!.x + got!.w).toBeLessThanOrEqual(1440)
+    expect(got!.y).toBe(0)
+  })
+
+  it('returns null for a window entirely outside the display', () => {
+    expect(screenRectToPage({ left: 10000, top: 0, width: 100, height: 100 }, display, 1440, 810)).toBeNull()
+  })
+
+  it('returns null for degenerate inputs', () => {
+    expect(screenRectToPage({ left: 0, top: 0, width: 10, height: 10 }, { left: 0, top: 0, width: 0, height: 0 }, 100, 100)).toBeNull()
+    expect(screenRectToPage({ left: 0, top: 0, width: 10, height: 10 }, display, 0, 100)).toBeNull()
+  })
+})
+
+describe('pagePointToScreen', () => {
+  const display = { left: 3840, top: 0, width: 2560, height: 1440 }
+
+  it('maps the page centre to the display centre in physical pixels', () => {
+    expect(pagePointToScreen(640, 360, display, 1280, 720)).toEqual({ x: 5120, y: 720 })
+  })
+
+  it('clamps points outside the page to the display edge', () => {
+    expect(pagePointToScreen(-50, 9999, display, 1280, 720)).toEqual({ x: 3840, y: 1440 })
+  })
+})
+
+describe('smallestElementAt', () => {
+  const elements = [
+    { name: 'row', role: 'listitem', rect: { left: 0, top: 0, width: 400, height: 40 } },
+    { name: 'button', role: 'button', rect: { left: 10, top: 5, width: 80, height: 30 } },
+    { name: 'label', role: 'text', rect: { left: 100, top: 10, width: 60, height: 20 } },
+  ]
+
+  it('picks the innermost control under the pointer', () => {
+    expect(smallestElementAt(elements, 50, 20)).toBe(1)
+    expect(smallestElementAt(elements, 120, 20)).toBe(2)
+    expect(smallestElementAt(elements, 350, 20)).toBe(0)
+  })
+
+  it('returns -1 when nothing is under the pointer', () => {
+    expect(smallestElementAt(elements, 500, 20)).toBe(-1)
+    expect(smallestElementAt([], 10, 10)).toBe(-1)
+  })
+
+  it('treats the right and bottom edges as outside', () => {
+    // The button ends at x=90; x=90 belongs to the row behind it.
+    expect(smallestElementAt(elements, 90, 20)).toBe(0)
+  })
+})
+
+describe('labelPosition', () => {
+  it('sits above the box when there is room', () => {
+    expect(labelPosition({ x: 100, y: 100, w: 300, h: 200 }, 120, 21, 1440, 810)).toEqual({
+      left: 100,
+      top: 73,
+    })
+  })
+
+  it('drops below the box when there is no room above', () => {
+    const got = labelPosition({ x: 100, y: 10, w: 300, h: 200 }, 120, 21, 1440, 810)
+    expect(got.top).toBeGreaterThan(10 + 200)
+  })
+
+  it('clamps to the page horizontally and vertically', () => {
+    const got = labelPosition({ x: 1400, y: 800, w: 300, h: 200 }, 120, 21, 1440, 810)
+    expect(got.left + 120).toBeLessThanOrEqual(1440)
+    expect(got.top + 21).toBeLessThanOrEqual(810)
   })
 })

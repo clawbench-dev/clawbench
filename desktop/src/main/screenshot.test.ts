@@ -37,6 +37,7 @@ interface FakeWin {
   isVisible: () => boolean
   isFullScreen: () => boolean
   fire: (ev: string) => void
+  getNativeWindowHandle: () => Buffer
 }
 
 const state = vi.hoisted(() => ({
@@ -78,6 +79,11 @@ const state = vi.hoisted(() => ({
   dialog: {
     showSaveDialog: async (): Promise<{ canceled: boolean; filePath: string }> => state.saveDialog,
   },
+  probeWindowReply: { ok: true, result: undefined as unknown },
+  probeElementsReply: { ok: true, result: undefined as unknown },
+  probeWindowCalls: [] as Array<{ x: number; y: number; excludeHwnd: number }>,
+  probeElementCalls: [] as number[],
+  helperSupported: false,
 }))
 
 vi.mock('electron', () => {
@@ -117,6 +123,11 @@ vi.mock('electron', () => {
     })
     setAlwaysOnTop = vi.fn()
     setVisibleOnAllWorkspaces = vi.fn()
+    getNativeWindowHandle = vi.fn(() => {
+      const b = Buffer.alloc(8)
+      b.writeBigUInt64LE(BigInt(0x5eed))
+      return b
+    })
     setFullScreen = vi.fn((flag: boolean) => {
       this.fullScreen = flag
     })
@@ -232,6 +243,18 @@ vi.mock('./clientLog', () => ({
     state.logs.push({ level, tag, msg })
   },
   recordError: () => undefined,
+}))
+
+vi.mock('./remoteControl', () => ({
+  remoteControlSupported: () => state.helperSupported,
+  probeWindowAt: async (x: number, y: number, excludeHwnd: number) => {
+    state.probeWindowCalls.push({ x, y, excludeHwnd })
+    return state.probeWindowReply
+  },
+  probeWindowElements: async (handle: number) => {
+    state.probeElementCalls.push(handle)
+    return state.probeElementsReply
+  },
 }))
 
 vi.mock('./store', () => ({
@@ -358,6 +381,11 @@ beforeEach(() => {
   state.saveDialog = { canceled: false, filePath: '/tmp/clawbench-shot.png' }
   state.dialog.showSaveDialog = async () => state.saveDialog
   state.mainWindow = { webContents: state.mainWebContents, on: vi.fn() } as unknown as FakeWin
+  state.probeWindowReply = { ok: true, result: undefined }
+  state.probeElementsReply = { ok: true, result: undefined }
+  state.probeWindowCalls = []
+  state.probeElementCalls = []
+  state.helperSupported = false
 })
 
 describe('screenshot picker', () => {
@@ -898,5 +926,165 @@ describe('lifecycle', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('window and control probing', () => {
+  const WIN = {
+    handle: 77,
+    title: 'Notepad',
+    class: 'Notepad',
+    pid: 1234,
+    rect: { left: 100, top: 100, width: 800, height: 600 },
+  }
+
+  it('arms window picking only when the native helper is available', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    const init = state.handlers['screenshot:init']!({ sender: win.webContents }) as { pick?: boolean }
+    expect(init.pick).toBe(false)
+  })
+
+  it('arms window picking when the helper is available', async () => {
+    state.helperSupported = true
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    const init = state.handlers['screenshot:init']!({ sender: win.webContents }) as { pick?: boolean }
+    expect(init.pick).toBe(true)
+  })
+
+  it('tells the overlay the captured display in physical pixels at init', async () => {
+    // The overlay converts the OS's physical-pixel probe answers into its CSS
+    // pixels with this rectangle; without it every outline lands off target.
+    state.displays[0].scaleFactor = 1.5
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    const init = state.handlers['screenshot:init']!({ sender: win.webContents }) as {
+      display?: { left: number; top: number; width: number; height: number }
+    }
+    expect(init.display).toEqual({ left: 0, top: 0, width: 2880, height: 1620 })
+  })
+
+  it('probes the window under a point and excludes this app process', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    state.probeWindowReply = { ok: true, result: { window: WIN } }
+
+    const res = await state.handlers['screenshot:probe-window']!(
+      { sender: win.webContents },
+      { x: 250, y: 300 },
+    )
+    expect(res).toEqual({ ok: true, window: WIN })
+    expect(state.probeWindowCalls).toEqual([{ x: 250, y: 300, excludeHwnd: 0x5eed }])
+  })
+
+  it('excludes only the overlay window, not the whole app process', async () => {
+    // Handing the PID instead made the main window (also ours) unpickable: the
+    // window BEHIND it got selected whenever the pointer was over the app.
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    state.probeWindowReply = { ok: true, result: {} }
+
+    await state.handlers['screenshot:probe-window']!(
+      { sender: win.webContents },
+      { x: 10, y: 10 },
+    )
+    expect(state.probeWindowCalls[0].excludeHwnd).toBe(0x5eed)
+  })
+
+  it('reads a 32-bit native window handle from a 4-byte buffer', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    // 32-bit Windows returns a 4-byte handle buffer.
+    win.getNativeWindowHandle = (): Buffer => {
+      const b = Buffer.alloc(4)
+      b.writeUInt32LE(0xbeef)
+      return b
+    }
+    state.probeWindowReply = { ok: true, result: {} }
+    await state.handlers['screenshot:probe-window']!( { sender: win.webContents }, { x: 10, y: 10 })
+    expect(state.probeWindowCalls[0].excludeHwnd).toBe(0xbeef)
+  })
+
+  it('answers no window when the pointer is over the desktop', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    state.probeWindowReply = { ok: true, result: {} }
+
+    await expect(
+      state.handlers['screenshot:probe-window']!({ sender: win.webContents }, { x: 1, y: 1 }),
+    ).resolves.toEqual({ ok: true, window: null })
+  })
+
+  it('rejects a malformed probe reply instead of forwarding junk', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    state.probeWindowReply = { ok: true, result: { window: { handle: 'x' } } }
+
+    await expect(
+      state.handlers['screenshot:probe-window']!({ sender: win.webContents }, { x: 1, y: 1 }),
+    ).resolves.toEqual({ ok: true, window: null })
+  })
+
+  it('refuses to probe for any page other than the picker overlay', async () => {
+    // Both channels answer what is on the desktop: the main window (or a share
+    // window with the same preload) must not be able to enumerate it.
+    const api = await load()
+    api.registerScreenshot()
+    await take(api)
+
+    await expect(
+      state.handlers['screenshot:probe-window']!(mainSender(), { x: 10, y: 10 }),
+    ).resolves.toEqual({ ok: false })
+    await expect(
+      state.handlers['screenshot:probe-elements']!(mainSender(), 77),
+    ).resolves.toEqual({ ok: false, elements: [] })
+    expect(state.probeWindowCalls).toEqual([])
+    expect(state.probeElementCalls).toEqual([])
+  })
+
+  it('returns the controls of a window the overlay asks for', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+    state.probeElementsReply = {
+      ok: true,
+      result: { elements: [{ name: 'OK', role: 'button', rect: { left: 110, top: 120, width: 80, height: 30 } }] },
+    }
+
+    const res = await state.handlers['screenshot:probe-elements']!({ sender: win.webContents }, 77)
+    expect(res).toEqual({
+      ok: true,
+      elements: [{ name: 'OK', role: 'button', rect: { left: 110, top: 120, width: 80, height: 30 } }],
+    })
+    expect(state.probeElementCalls).toEqual([77])
+  })
+
+  it('answers an empty list for a junk window handle or an inaccessible window', async () => {
+    const api = await load()
+    api.registerScreenshot()
+    const win = await take(api)
+
+    await expect(
+      state.handlers['screenshot:probe-elements']!({ sender: win.webContents }, 0),
+    ).resolves.toEqual({ ok: false, elements: [] })
+    await expect(
+      state.handlers['screenshot:probe-elements']!({ sender: win.webContents }, 'nope'),
+    ).resolves.toEqual({ ok: false, elements: [] })
+    expect(state.probeElementCalls).toEqual([])
+
+    // A window with no accessible controls (elevated, canvas, game): ok, empty.
+    state.probeElementsReply = { ok: true, result: {} }
+    await expect(
+      state.handlers['screenshot:probe-elements']!({ sender: win.webContents }, 77),
+    ).resolves.toEqual({ ok: true, elements: [] })
   })
 })

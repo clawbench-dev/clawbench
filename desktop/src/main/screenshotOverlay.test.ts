@@ -157,6 +157,11 @@ describe('screenshot picker document', () => {
     // Shift switches the format, C copies the value.
     expect(html).toContain("e.key === 'Shift' && picked")
     expect(html).toContain("e.key === 'c' || e.key === 'C'")
+    // The magnifier is compact: it tags along beside the pointer and must not
+    // hide the surface being sampled.
+    expect(html).toContain('const PICK_SIZE = 108')
+    expect(html).toMatch(/#pikCanvas \{[^}]*width: 108px/)
+    expect(html).toMatch(/#pikCanvas \{[^}]*height: 108px/)
     // The eyedropper belongs to the pointer tool and to the region only.
     expect(html).toContain("tool !== 'select' || !inside(p)")
     expect(html).toContain("if (next !== 'select') hidePicker()")
@@ -500,6 +505,59 @@ describe('screenshot picker document', () => {
     expect(html).toMatch(/data-tool="select"[\s\S]*?M4\.037 4\.688/)
     expect(html).toMatch(/data-action="pin"[\s\S]*?M12 17v5/)
     expect(html).toContain('class="checker"')
+  })
+
+  it('offers window and control picking', () => {
+    // The overlay covers the whole display, so the target can only come from
+    // the OS through the preload bridge; every step of that chain is pinned:
+    // host call -> hover outline -> label -> toolbar button.
+    expect(html).toContain('host.probeWindow(')
+    expect(html).toContain('host.probeElements(')
+    expect(html).toContain('id="pickBox"')
+    expect(html).toContain('id="pickLabel"')
+    expect(html).toContain('data-action="pick"')
+    expect(html).toContain('function screenRectToPage(')
+    expect(html).toContain('function pagePointToScreen(')
+    expect(html).toContain('function probeWindowAtPoint(')
+    expect(html).toContain('function loadHoverElements(')
+    expect(html).toContain('function elementAtPoint(')
+    expect(html).toContain('function commitHoverClick(')
+    // Hover outlines at once (Snipaste), and a plain click selects — there is
+    // no "arm the picker" step left.
+    expect(html).toContain('function updateHoverAt(')
+    expect(html).not.toContain('pickMode')
+    expect(html).not.toContain('startPicking(')
+    // The probe is gated on the machine having the helper; without it the
+    // picker is the original drag-a-region tool.
+    expect(html).toContain('canPick = data.pick === true')
+    expect(html).toContain('if (canPick)')
+    // A late probe reply must not overwrite a newer hover.
+    expect(html).toContain('hoverWindowSeq')
+    expect(html).toContain('hoverElementSeq')
+    // One probe in flight at a time: a fast move would queue dozens.
+    expect(html).toContain('hoverProbing')
+    expect(html).toContain('hoverPendingPoint')
+    // Tab flips window <-> control; Esc still cancels the screenshot.
+    expect(html).toContain("e.key === 'Tab' && canPick")
+    expect(html).toContain('setPickLevel(')
+    // A click with no drag commits the hovered candidate; a real drag stays
+    // the manual region selection.
+    expect(html).toContain('void commitHoverClick(p).then(')
+    // At window level hover is suppressed inside the current region (its
+    // handles take over); at control level it keeps working there.
+    expect(html).toContain("else if (sel && inside(p) && pickLevel !== 'element')")
+    // Hover highlight is a lit hole in the dim mask, not an outline: the
+    // pickBox carries no border, and the dim mask reads the hover target as
+    // its hole when nothing is selected yet (Snipaste-style).
+    expect(html).toMatch(/#pickBox \{[^}]*pointer-events: none/)
+    expect(html).not.toMatch(/#pickBox \{[^}]*border:\s*1px dashed/)
+    expect(html).toContain('function activeHole()')
+    expect(html).toContain('if (hoverTarget) return hoverTarget.rect')
+    // With no window under the pointer the whole screen is the candidate, so
+    // a click selects fullscreen instead of reporting "nothing here".
+    expect(html).toContain('function screenTarget()')
+    expect(html).toContain('hoverTarget = screenTarget()')
+    expect(html).toMatch(/#pickLabel \{[^}]*pointer-events: none/)
   })
 
   it('uses icon-only action buttons', () => {
