@@ -4,7 +4,7 @@
          图标和文字必须同处一条 flex 基线，否则 svg 会坐在文字基线上，看起来偏下。 -->
     <div class="wf-list-header">
       <div class="wf-list-title-line">
-        <Network :size="14" class="panel-header-icon" />
+        <span class="panel-header-icon" aria-hidden="true"><Network :size="16" /></span>
         <span class="workflow-list-title">{{ t('nav.workflow') }}</span>
         <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
       </div>

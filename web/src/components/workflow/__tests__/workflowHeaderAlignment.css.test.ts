@@ -88,7 +88,7 @@ describe('workflow headers read as the same bar as other panels', () => {
   it('keeps the header glyph on the same flex line as the title', () => {
     // 图标和标题要包在一条 inline/flex 行里（gap 由这条行给），别让 svg 直接
     // 和文字排在一行里按基线对齐。
-    expect(listSfc).toMatch(/class="wf-list-title-line"[\s\S]*?panel-header-icon[\s\S]*?workflow-list-title/)
+    expect(listSfc).toMatch(/class="wf-list-title-line"[\s\S]*?<span class="panel-header-icon"[^>]*>\s*<Network\b[\s\S]*?workflow-list-title/)
     const line = baseRule(listSfc, 'wf-list-title-line')
     expect(line, '.wf-list-title-line rule must exist').not.toBeNull()
     expect(line).toMatch(/display:\s*flex/)
