@@ -311,7 +311,12 @@
         margin: 0 1px;
         background: var(--bar-border);
       }
-      .swatch {
+      /* `#bar button` (id + element) outranks a bare `.swatch`, so its
+         `border: none` silently removed the swatch border AND the selected
+         colour's border-colour cue — the selected swatch looked identical to
+         the others. Scope it under #bar and add an accent ring so the current
+         colour is obvious on every swatch, white included. */
+      #bar button.swatch {
         width: 14px;
         height: 14px;
         min-width: 14px;
@@ -320,8 +325,11 @@
         border: 2px solid transparent;
         box-sizing: border-box;
       }
-      .swatch.on {
+      #bar button.swatch.on {
         border-color: #fff;
+        box-shadow:
+          0 0 0 1px rgba(0, 0, 0, 0.6),
+          0 0 0 2px var(--accent);
       }
       .width-control {
         display: flex;
@@ -521,6 +529,11 @@
       <button data-tool="text" title="文字">
         <svg viewBox="0 0 24 24"><path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/></svg>
       </button>
+      <!-- Numbered badge: one click drops the next number (1, 2, 3…) in a
+           filled circle — for telling the reader the step order. -->
+      <button data-tool="number" title="编号">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 10l2.5-2.5v10"/><path d="M9.5 17.5h5"/></svg>
+      </button>
       <!-- The mosaic tool has no equivalent in the icon set: a checkerboard of
            filled and empty cells is the one shape everyone reads as
            "pixelated", and the library's grid icons are outlines only. -->
@@ -622,9 +635,13 @@
         let selectedIndex = -1
         /** Index of the annotation under the pointer (shows the hover cue). */
         let hoverIndex = -1
+        /** Next badge number: one click adds a badge with this value.
+            `syncNextNumber` recomputes it after an undo, so Ctrl+Z gives the
+            number back instead of leaving a gap. */
+        let nextNumber = 1
         /** Only these can be resized by their handles; pen and mosaic strokes
             are freehand and have no box to stretch. */
-        const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text'])
+        const RESIZABLE = new Set(['rect', 'ellipse', 'arrow', 'text', 'number'])
         /** Where the text tool's input sits, while it is open. */
         let textAnchor = null
         /** Content width available to the text box before it wraps. */
@@ -803,7 +820,7 @@
          * a drawing tool is active. `select` and `text` keep their own cursors.
          */
         function updateBrushCursor(p, overBar, overAnno) {
-          const drawing = tool !== 'select' && tool !== 'text'
+          const drawing = tool !== 'select' && tool !== 'text' && tool !== 'number'
           if (!drawing || overBar || overAnno || document.activeElement === textInput) {
             brushCursor.hidden = true
             return
@@ -942,6 +959,41 @@
               ctx.strokeText(lines[i], a.x, y)
               ctx.fillText(lines[i], a.x, y)
             }
+          } else if (a.type === 'number') {
+            // A filled circle with the number centred in it. The circle's
+            // radius comes from the bounding box, so dragging the resize
+            // handles scales both the disc and the digit with it.
+            const cx = (a.x1 + a.x2) / 2
+            const cy = (a.y1 + a.y2) / 2
+            const r = Math.max(6, Math.min(Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1)) / 2)
+            ctx.beginPath()
+            ctx.arc(cx, cy, r, 0, Math.PI * 2)
+            ctx.fillStyle = a.color
+            ctx.fill()
+            // A thin dark rim keeps a light badge readable on a light picture.
+            ctx.lineWidth = Math.max(1, r / 12)
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)'
+            ctx.stroke()
+            const text = String(a.number)
+            let fontSize = Math.max(10, Math.round((r * 2 * 0.62) / Math.max(1, text.length)))
+            ctx.font = textFont(fontSize)
+            // Fit the digit(s) inside the disc even for two-digit numbers.
+            const measured = ctx.measureText(text)
+            const maxW = r * 1.35
+            if (measured.width > maxW) {
+              fontSize = Math.max(8, Math.floor(fontSize * (maxW / measured.width)))
+              ctx.font = textFont(fontSize)
+            }
+            // Centre the INK, not the em box: textBaseline 'middle' leaves
+            // digits like 7 visibly high. actualBoundingBox* gives the real
+            // glyph extent above/below the baseline.
+            const m = ctx.measureText(text)
+            const asc = m.actualBoundingBoxAscent ?? fontSize * 0.72
+            const desc = m.actualBoundingBoxDescent ?? fontSize * 0.02
+            ctx.textAlign = 'center'
+            ctx.textBaseline = 'alphabetic'
+            ctx.fillStyle = '#fff'
+            ctx.fillText(text, cx, cy + (asc - desc) / 2)
           } else if (a.type === 'mosaic') {
             drawMosaicStroke(ctx, a)
           }
@@ -1626,6 +1678,12 @@
           if (a.type === 'arrow') {
             return distToSegment(p, { x: a.x1, y: a.y1 }, { x: a.x2, y: a.y2 }) <= Math.max(8, a.width + pad)
           }
+          if (a.type === 'number') {
+            const cx = (a.x1 + a.x2) / 2
+            const cy = (a.y1 + a.y2) / 2
+            const r = Math.max(6, Math.min(Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1)) / 2) + pad
+            return Math.hypot(p.x - cx, p.y - cy) <= r
+          }
           if (a.type === 'pen' || a.type === 'mosaic') {
             const tol = Math.max(6, a.width / 2 + pad)
             // A cheap bounding-box reject first: a long stroke has hundreds of
@@ -1921,6 +1979,19 @@
             the change was applied — a text block that cannot grow any bigger
             inside the region keeps its size instead of losing its last line. */
         function adjustAnnotationWeight(a, delta) {
+          if (a.type === 'number') {
+            // The wheel scales the badge itself (the digit grows with the
+            // circle), the same way Snipaste resizes a stamped number.
+            const cx = (a.x1 + a.x2) / 2
+            const cy = (a.y1 + a.y2) / 2
+            const r = Math.max(6, Math.min(Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1)) / 2)
+            const nr = clamp(r + delta, 6, 200)
+            a.x1 = cx - nr
+            a.y1 = cy - nr
+            a.x2 = cx + nr
+            a.y2 = cy + nr
+            return true
+          }
           if (a.type !== 'text') {
             a.width = clamp(a.width + delta, 1, 30)
             return true
@@ -1974,6 +2045,26 @@
           if (tool === 'text') {
             commitText()
             openTextInput(insideSel(p))
+            return
+          }
+          if (tool === 'number') {
+            // One click = one badge, no drag. Snipaste behaviour: the text
+            // area of the badge is dropped at the pointer and the counter
+            // goes up, so repeated clicks number 1, 2, 3…
+            const q = insideSel(p)
+            const half = Math.max(9, Math.round(lineWidth * 2.5))
+            annotations.push({
+              type: 'number',
+              x1: q.x - half,
+              y1: q.y - half,
+              x2: q.x + half,
+              y2: q.y + half,
+              color,
+              width: lineWidth,
+              number: nextNumber++,
+            })
+            drawInk()
+            scheduleFrame(updateElBox)
             return
           }
           const q = insideSel(p)
@@ -2247,7 +2338,10 @@
             // Pressing an element that is already placed picks it and drags
             // it, whatever tool is active; pressing anywhere else draws, or
             // moves the region with the pointer tool.
-            const hit = annotationAt(p)
+            // The number tool always drops a new badge, even on top of an
+            // existing annotation: the click IS the action. Move a badge with
+            // the select tool.
+            const hit = tool === 'number' ? null : annotationAt(p)
             if (hit) {
               if (tool === 'text') commitText()
               selectAnnotation(hit.index)
@@ -2294,13 +2388,14 @@
               updateHoverAt(p)
             }
           }
-          const drawing = tool !== 'select' && tool !== 'text'
+          const drawing = tool !== 'select' && tool !== 'text' && tool !== 'number'
           updatePicker(e, p)
           if (!drag) {
             // Drawing tools hide the OS crosshair in favour of the brush
             // circle; select/text keep their own cursor. Any tool shows
             // "move" over a placed element, which is where a drag grabs it.
-            const hit = !overBar && sel && inside(p) ? annotationAt(p) : null
+            const hit =
+              !overBar && sel && inside(p) && tool !== 'number' ? annotationAt(p) : null
             hoverIndex = hit ? hit.index : -1
             updateHoverBox()
             const overAnno = !!hit
@@ -2487,7 +2582,8 @@
           for (const btn of bar.querySelectorAll('[data-tool]')) {
             btn.classList.toggle('on', btn.dataset.tool === next)
           }
-          stage.style.cursor = next === 'select' ? 'default' : next === 'text' ? 'crosshair' : 'none'
+          stage.style.cursor =
+            next === 'select' ? 'default' : next === 'text' || next === 'number' ? 'crosshair' : 'none'
           // The eyedropper is the pointer tool's, so leaving it drops the
           // magnifier at once instead of waiting for the next mouse move.
           if (next !== 'select') hidePicker()
@@ -2550,11 +2646,21 @@
 
         setLineWidth(lineWidth)
 
+        /** Next badge number = highest remaining badge + 1 (undo reuses it). */
+        function syncNextNumber() {
+          let max = 0
+          for (const a of annotations) if (a.type === 'number' && a.number > max) max = a.number
+          nextNumber = max + 1
+        }
+
         function undo() {
           // Undo while a gesture is in flight would re-point drag.index at a
           // different element and then drag THAT one: refuse until it ends.
           if (drag || annotations.length === 0) return
           annotations.pop()
+          // Undoing a numbered badge gives its number back to the next click:
+          // the user expects Ctrl+Z to be a true undo, number included.
+          syncNextNumber()
           if (selectedIndex >= annotations.length) selectedIndex = -1
           if (hoverIndex >= annotations.length) hoverIndex = -1
           updateElBox()
@@ -2677,7 +2783,7 @@
 
         // ── keyboard ─────────────────────────────────────────────────────────
 
-        const TOOL_KEYS = { v: 'select', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', t: 'text', m: 'mosaic' }
+        const TOOL_KEYS = { v: 'select', r: 'rect', o: 'ellipse', a: 'arrow', p: 'pen', t: 'text', m: 'mosaic', n: 'number' }
 
         document.addEventListener('keydown', (e) => {
           if (document.activeElement === textInput) return
