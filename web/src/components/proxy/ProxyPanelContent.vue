@@ -311,6 +311,17 @@
 
       <!-- Add bridge: pairing code modal -->
       <ProxyPairModal :open="showPairModal" @close="showPairModal = false" @paired="handlePaired" />
+
+      <!-- Pick which interface to scan (before any probe is sent) -->
+      <ProxyInterfacePickerModal
+        :open="ifacePicker.open"
+        :title="ifacePicker.title"
+        :interfaces="ifacePicker.interfaces"
+        :loading="ifacePicker.loading"
+        :error="ifacePicker.error"
+        @close="closeIfacePicker"
+        @pick="pickInterface"
+      />
     </div>
   </div>
 </template>
@@ -325,6 +336,7 @@ import ProxyBridgeCard from './ProxyBridgeCard.vue'
 import ProxyScanDrawer from './ProxyScanDrawer.vue'
 import ProxyMapFormModal from './ProxyMapFormModal.vue'
 import ProxyPairModal from './ProxyPairModal.vue'
+import ProxyInterfacePickerModal from './ProxyInterfacePickerModal.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import PanelTabBar from '@/components/common/PanelTabBar.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -476,11 +488,15 @@ async function loadBridges() {
 /** Per-bridge LAN scan state: { status: 'busy'|'done'|'error', error?, result? }. */
 const bridgeScans = reactive({})
 
-async function scanBridge(id) {
+async function scanBridge(id, cidr) {
+  if (cidr === undefined) {
+    void openBridgeLanPicker(id)
+    return
+  }
   const prev = bridgeScans[id]
   bridgeScans[id] = { status: 'busy', result: prev?.result }
   try {
-    const res = await apiPost('/api/connections/scan', { device_id: id })
+    const res = await apiPost('/api/connections/scan', { device_id: id, cidr })
     if (!res?.ok) {
       bridgeScans[id] = { status: 'error', error: res?.error || '' }
       toast.show(t('proxy.bridgeScanFailed'), { type: 'error', icon: 'error' })
@@ -580,13 +596,17 @@ async function scanServerPorts() {
   }
 }
 
-async function scanServerLan() {
+async function scanServerLan(cidr) {
   if (serverLanScan.status === 'busy') return
+  // No cidr = the card button was pressed: ask which interface first.
+  if (cidr === undefined) {
+    void openServerLanPicker()
+    return
+  }
   serverLanScan.status = 'busy'
   serverLanScan.error = ''
   try {
-    // Empty cidr: the server picks its default interface by itself.
-    const res = await apiPost('/api/proxy/lan-scan', { where: 'server' }, { timeoutMs: 60_000 })
+    const res = await apiPost('/api/proxy/lan-scan', { where: 'server', cidr }, { timeoutMs: 60_000 })
     serverLanScan.result = res || { devices: [] }
     serverLanScan.status = 'done'
   } catch (e) {
@@ -623,13 +643,108 @@ function openBridgeResult(id) {
   scanDrawer.open()
 }
 
+// ── Interface picker: every scan first asks WHICH NIC to probe ───────────
+// A LAN scan is a read of someone's internal network; pointing it at the
+// whole machine by accident (docker0, VPN, a foreign subnet) is both slow and
+// looks like a scanner. So the button only opens this picker; the actual scan
+// request leaves when the user picks a row (or 「all interfaces」).
+/**
+ * { open, target: 'server' | 'bridge', bridgeId, title, interfaces, loading, error }
+ */
+const ifacePicker = reactive({
+  open: false,
+  target: 'server',
+  bridgeId: '',
+  title: '',
+  interfaces: [],
+  loading: false,
+  error: '',
+})
+
+/** Last pick per target, so the drawer's 重新扫描 repeats it instead of re-asking. */
+const lastScanCidr = reactive({ server: null, bridge: {} })
+
+function closeIfacePicker() {
+  ifacePicker.open = false
+  ifacePicker.loading = false
+  ifacePicker.error = ''
+}
+
+async function openServerLanPicker() {
+  ifacePicker.target = 'server'
+  ifacePicker.bridgeId = ''
+  ifacePicker.title = t('proxy.ifacePickTitleServer')
+  ifacePicker.interfaces = []
+  ifacePicker.error = ''
+  ifacePicker.loading = true
+  ifacePicker.open = true
+  try {
+    const res = await apiGet('/api/proxy/lan-interfaces')
+    ifacePicker.interfaces = Array.isArray(res?.interfaces) ? res.interfaces : []
+  } catch (e) {
+    ifacePicker.error = e instanceof Error ? e.message : String(e)
+  } finally {
+    ifacePicker.loading = false
+  }
+}
+
+async function openBridgeLanPicker(id) {
+  const bridge = bridgeOf(id)
+  ifacePicker.target = 'bridge'
+  ifacePicker.bridgeId = id
+  ifacePicker.title = t('proxy.ifacePickTitleBridge', { name: bridge?.name || bridge?.id || id })
+  ifacePicker.interfaces = []
+  ifacePicker.error = ''
+  ifacePicker.loading = true
+  ifacePicker.open = true
+  try {
+    const res = await apiPost('/api/connections/devices/interfaces', { device_id: id })
+    if (res?.ok === false) {
+      ifacePicker.error = res?.error || t('proxy.ifacePickFailed')
+    } else {
+      ifacePicker.interfaces = Array.isArray(res?.interfaces) ? res.interfaces : []
+    }
+  } catch (e) {
+    ifacePicker.error = e instanceof Error ? e.message : String(e)
+  } finally {
+    ifacePicker.loading = false
+  }
+}
+
+function pickInterface(cidr) {
+  const target = ifacePicker.target
+  const bridgeId = ifacePicker.bridgeId
+  closeIfacePicker()
+  if (target === 'bridge') {
+    lastScanCidr.bridge[bridgeId] = cidr
+    void scanBridge(bridgeId, cidr)
+    return
+  }
+  lastScanCidr.server = cidr
+  void scanServerLan(cidr)
+}
+
 function handleRescan() {
   if (scanMode.value === 'bridge') {
-    if (scanBridgeId.value) void scanBridge(scanBridgeId.value)
+    // Repeat the last chosen subnet for this bridge; nobody to ask again.
+    const id = scanBridgeId.value
+    if (!id) return
+    const again = lastScanCidr.bridge[id]
+    if (again === undefined) {
+      void scanBridge(id)
+      return
+    }
+    void scanBridge(id, again)
     return
   }
   if (scanMode.value === 'lan') {
-    void scanServerLan()
+    // Same subnet as last time (drawer 重新扫描 never re-asks); if there was no
+    // last pick, ask now instead of silently scanning everything.
+    if (lastScanCidr.server === null) {
+      void openServerLanPicker()
+      return
+    }
+    void scanServerLan(lastScanCidr.server)
     return
   }
   void scanServerPorts()

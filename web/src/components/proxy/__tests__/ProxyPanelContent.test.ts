@@ -147,7 +147,7 @@ vi.mock('lucide-vue-next', () => {
     'XCircle', 'AlertTriangle', 'Info', 'Plus', 'Search', 'Lock', 'Smartphone', 'ChevronDown',
     'Cable', 'Server', 'CircleAlert', 'Settings', 'Trash2', 'Pencil', 'Copy', 'Check',
     'Link2', 'Link', 'Network', 'RefreshCw', 'RotateCw', 'RotateCcw', 'Box', 'ExternalLink',
-    'Router', 'Monitor',
+    'Router', 'Monitor', 'Layers',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))
 })
@@ -165,6 +165,11 @@ const i18n = createI18n({
 const bridges = [
   { id: 'br-conn', name: '办公室开发机', kind: 'connector', platform: 'linux', capabilities: ['tcp_probe', 'lan_scan', 'tcp_stream', 'serial'], online: true, revoked: false, generation: 1 },
   { id: 'dev-native', name: '我的手机', kind: 'native', platform: 'android', capabilities: ['tcp_probe', 'lan_scan', 'serial'], online: false, revoked: false, generation: 1, localId: 'l-1' },
+]
+
+const SERVER_IFACES = [
+  { name: 'eth0', ip: '192.168.1.5', cidr: '192.168.1.0/24', default: true },
+  { name: 'docker0', ip: '172.17.0.1', cidr: '172.17.0.0/16', default: false },
 ]
 
 const forwardMapping = { localPort: 5173, port: 5173, host: '', name: 'Vite', protocol: 'http', direction: 'forward', targetKind: 'local', active: true, enabled: true }
@@ -221,6 +226,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     localStorage.removeItem('clawbench-proxy-bridges-collapsed')
     apiGet.mockImplementation(async (url: string) => {
       if (url === '/api/connections/devices') return { devices: bridges }
+      if (url === '/api/proxy/lan-interfaces') return { interfaces: SERVER_IFACES }
       return {}
     })
     mockDetectPorts.mockImplementation(async () => {
@@ -228,7 +234,10 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
       state.detectedPorts.value = data?.ports || []
       state.scanError.value = ''
     })
-    apiPost.mockResolvedValue({ ok: true, reachable: true, result: { devices: [] } })
+    apiPost.mockImplementation(async (url: string) => {
+      if (url === '/api/connections/devices/interfaces') return { ok: true, interfaces: SERVER_IFACES }
+      return { ok: true, reachable: true, result: { devices: [] } }
+    })
     apiDelete.mockResolvedValue({ ok: true })
     mockConfirm.mockResolvedValue(true)
   })
@@ -308,7 +317,17 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     await w.find('[data-action="server-scan-lan"]').trigger('click')
     await flushPromises()
-    expect(apiPost).toHaveBeenCalledWith('/api/proxy/lan-scan', { where: 'server' }, expect.anything())
+    // Nothing is probed until the user picks an interface.
+    expect(apiPost).not.toHaveBeenCalledWith('/api/proxy/lan-scan', expect.anything(), expect.anything())
+    expect(apiGet).toHaveBeenCalledWith('/api/proxy/lan-interfaces')
+    const rows = w.findAll('[data-action="iface-pick"]')
+    expect(rows.length).toBe(2)
+    expect(rows[0].text()).toContain('eth0')
+    expect(rows[0].text()).toContain('192.168.1.0/24')
+    expect(rows[0].text()).toContain('默认')
+    await rows[0].trigger('click')
+    await flushPromises()
+    expect(apiPost).toHaveBeenCalledWith('/api/proxy/lan-scan', { where: 'server', cidr: '192.168.1.0/24' }, expect.anything())
     expect(w.find('.srv-summary').text()).toContain('1 台设备')
     await w.find('[data-action="server-view-lan"]').trigger('click')
     await flushPromises()
@@ -320,6 +339,39 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect((w.find('[data-role="direction"]').element as HTMLSelectElement).value).toBe('reverse')
     expect((w.find('[data-role="host"]').element as HTMLInputElement).value).toBe('192.168.1.20')
     expect((w.find('[data-role="port"]').element as HTMLInputElement).value).toBe('80')
+  })
+
+  it('offers an "all interfaces" row in the picker that scans with an empty cidr', async () => {
+    apiPost.mockImplementation(async (url: string, body: any) => {
+      if (url === '/api/proxy/lan-scan') {
+        return { subnet: '192.168.1.0/24', subnets: ['192.168.1.0/24', '172.17.0.0/16'], devices: [] }
+      }
+      return { ok: true }
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="server-scan-lan"]').trigger('click')
+    await flushPromises()
+    const all = w.find('[data-action="iface-pick-all"]')
+    expect(all.exists()).toBe(true)
+    await all.trigger('click')
+    await flushPromises()
+    expect(apiPost).toHaveBeenCalledWith('/api/proxy/lan-scan', { where: 'server', cidr: '' }, expect.anything())
+  })
+
+  it('re-asks for the interface when the server has no scannable NIC (shows the empty hint)', async () => {
+    apiGet.mockImplementation(async (url: string) => {
+      if (url === '/api/connections/devices') return { devices: bridges }
+      if (url === '/api/proxy/lan-interfaces') return { interfaces: [] }
+      return {}
+    })
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="server-scan-lan"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-role="iface-empty"]').exists()).toBe(true)
+    // No interface was picked, so nothing was probed.
+    expect(apiPost).not.toHaveBeenCalledWith('/api/proxy/lan-scan', expect.anything(), expect.anything())
   })
 
   it('lists only forward mappings in the server card "used mappings" row', async () => {
@@ -524,6 +576,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
 
   it('runs a bridge scan via POST /api/connections/scan and shows the summary', async () => {
     apiPost.mockImplementation(async (url: string) => {
+      if (url === '/api/connections/devices/interfaces') return { ok: true, interfaces: SERVER_IFACES }
       if (url === '/api/connections/scan') {
         return { ok: true, result: { devices: [{ ip: '192.168.1.50', ports: [{ port: 22, protocol: 'ssh' }] }] } }
       }
@@ -534,7 +587,12 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await openBridgesTab(w)
     await w.find('[data-action="bridge-scan"]').trigger('click')
     await flushPromises()
-    expect(apiPost).toHaveBeenCalledWith('/api/connections/scan', { device_id: 'br-conn' })
+    // The device is asked which NICs it has; the scan waits for the pick.
+    expect(apiPost).toHaveBeenCalledWith('/api/connections/devices/interfaces', { device_id: 'br-conn' })
+    expect(apiPost).not.toHaveBeenCalledWith('/api/connections/scan', expect.anything())
+    await w.findAll('[data-action="iface-pick"]')[0].trigger('click')
+    await flushPromises()
+    expect(apiPost).toHaveBeenCalledWith('/api/connections/scan', { device_id: 'br-conn', cidr: '192.168.1.0/24' })
     expect(w.find('.bridge-summary').text()).toContain('1')
     expect(w.find('[data-action="bridge-view-result"]').exists()).toBe(true)
   })
@@ -838,6 +896,7 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
 
   it('marks already-mapped scan chips disabled and groups by device', async () => {
     apiPost.mockImplementation(async (url: string) => {
+      if (url === '/api/connections/devices/interfaces') return { ok: true, interfaces: SERVER_IFACES }
       if (url === '/api/connections/scan') {
         return {
           ok: true,
@@ -856,6 +915,8 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     await openBridgesTab(w)
     await w.find('[data-action="bridge-scan"]').trigger('click')
+    await flushPromises()
+    await w.findAll('[data-action="iface-pick"]')[0].trigger('click')
     await flushPromises()
     await w.find('[data-action="bridge-view-result"]').trigger('click')
     await flushPromises()
