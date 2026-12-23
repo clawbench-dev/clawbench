@@ -244,31 +244,63 @@ export function ancestorsOf(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, nodeI
 }
 
 /**
- * 只拿边列表判回边：反向从源出发能走到目标 / 源就是目标。
- * 画布连线组件里没有完整图，只要一份边列表就能用它。
+ * 这条边在图上算不算「回边」（与服务端 `graphIndex.isBackEdge` 一致）：目标能沿
+ * 有向边走回源，或自环。
+ *
+ * 这个判据比较松：一个环里的每条边、二元互指的两条边都满足。画布要挑出真正
+ * 往回画的那一条，见 `isBackEdgeToDraw`。
  */
-export function isBackEdgeFromEdges(
+export function isLoopEdge(
   edges: Array<{ from: string; to: string }>,
   from: string,
   to: string,
 ): boolean {
   if (from === to) return true
-  const parents = new Map<string, string[]>()
+  const children = new Map<string, string[]>()
   for (const e of edges) {
-    const list = parents.get(e.to) ?? []
-    list.push(e.from)
-    parents.set(e.to, list)
+    const list = children.get(e.from) ?? []
+    list.push(e.to)
+    children.set(e.from, list)
   }
   const seen = new Set<string>()
-  const stack = [...(parents.get(from) ?? [])]
+  const stack = [...(children.get(to) ?? [])]
   while (stack.length) {
     const cur = stack.pop()!
+    if (cur === from) return true
     if (seen.has(cur)) continue
     seen.add(cur)
-    if (cur === to) return true
-    for (const p of parents.get(cur) ?? []) stack.push(p)
+    for (const nxt of children.get(cur) ?? []) stack.push(nxt)
   }
   return false
+}
+
+/**
+ * 画布上要不要把这条边画成「绕下面回去」的回边：图上算回边，且目标确实在源的
+ * 上游一侧（自环除外）。
+ *
+ * 只按图上判据的话，二元互指（动手实现 ⇄ 代码评审）两条边都会绕行、都画虚线，
+ * 往下的那条普通连线就被误标成回边。这里按位置挑：目标在源左边（或同列时在
+ * 上方）才算往回；否则按普通连线画。
+ */
+export function isBackEdgeToDraw(
+  edges: Array<{ from: string; to: string }>,
+  edge: { from: string; to: string },
+  pos: { fromX?: number; fromY?: number; toX?: number; toY?: number },
+): boolean {
+  if (!isLoopEdge(edges, edge.from, edge.to)) return false
+  if (edge.from === edge.to) return true
+  const { fromX, fromY, toX, toY } = pos
+  if (fromX === undefined || toX === undefined) return true
+  if (toX < fromX) return true
+  if (toX > fromX) return false
+  if (fromY === undefined || toY === undefined) return true
+  return toY < fromY
+}
+
+/** 目标在上游 = 这条边是回边（spec 8.4 「目标能走回源」的近似：源是目标的祖先）。 */
+export function isBackEdge(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
+  if (edge.from === edge.to) return true
+  return ancestorsOf(graph, edge.from).has(edge.to)
 }
 
 /**
@@ -287,12 +319,6 @@ export function duplicateDirectedEdges(
     else first.set(key, e.id)
   }
   return out
-}
-
-/** 目标在上游 = 这条边是回边（spec 8.4 「目标能走回源」的近似：源是目标的祖先）。 */
-export function isBackEdge(graph: Pick<WorkflowGraph, 'nodes' | 'edges'>, edge: Pick<WorkflowEdge, 'from' | 'to'>): boolean {
-  if (edge.from === edge.to) return true
-  return ancestorsOf(graph, edge.from).has(edge.to)
 }
 
 /** 自环边（from === to）在 Vue Flow 里需要显式的 handle 才能画出弧线。 */

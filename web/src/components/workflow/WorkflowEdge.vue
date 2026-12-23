@@ -9,7 +9,7 @@
   <EdgeLabelRenderer v-if="showLabel">
     <div
       class="wf-edge-label"
-      :class="{ 'is-traversed': traversed, 'is-error': hasError, 'is-selected': selected, 'is-loop': isBackEdge }"
+      :class="{ 'is-traversed': traversed, 'is-error': hasError, 'is-selected': selected }"
       :style="{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }"
     >
       {{ data.label || fallbackLabel }}
@@ -34,7 +34,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, useVueFlow, type EdgeProps } from '@vue-flow/core'
 import type { WorkflowEdge } from './api'
-import { edgeDisplayLabel, isBackEdgeFromEdges } from './graphAdapter'
+import { edgeDisplayLabel, isBackEdgeToDraw, isLoopEdge } from './graphAdapter'
 import { arrowPoints, loopPath, type EdgeEndDirection } from './edgePath'
 
 const props = defineProps<EdgeProps<WorkflowEdge & { traversed?: boolean; errorText?: string }>>()
@@ -42,21 +42,33 @@ const props = defineProps<EdgeProps<WorkflowEdge & { traversed?: boolean; errorT
 const { t } = useI18n()
 const { getEdges } = useVueFlow()
 
-/** 这条边是不是回边：从源反向能走回目标，或自环。 */
+const allEdgePairs = computed(() =>
+  (getEdges.value ?? []).map((e) => ({ from: e.source, to: e.target })),
+)
+
+/**
+ * 这条边要不要画成「绕下面回去」的回边：图上算回边 + 目标确实在源上游一侧。
+ * 只看图上判据的话，二元互指的两条边都会被绕行、画虚线（往下的普通边也中招）。
+ */
 const isBackEdge = computed(() => {
-  const all = getEdges.value ?? []
-  return isBackEdgeFromEdges(
-    all.map((e) => ({ from: e.source, to: e.target })),
-    props.source,
-    props.target,
+  const s = props.sourceNode
+  const tn = props.targetNode
+  return isBackEdgeToDraw(
+    allEdgePairs.value,
+    { from: props.source, to: props.target },
+    {
+      fromX: s?.computedPosition?.x,
+      fromY: s?.computedPosition?.y,
+      toX: tn?.computedPosition?.x,
+      toY: tn?.computedPosition?.y,
+    },
   )
 })
 
 /** 这条回边在全部回边里的序号（按边 id 排序定死），用来给多条回边分道。 */
 const laneIndex = computed(() => {
-  const all = getEdges.value ?? []
-  const back = all
-    .filter((e) => isBackEdgeFromEdges(all.map((x) => ({ from: x.source, to: x.target })), e.source, e.target))
+  const back = (getEdges.value ?? [])
+    .filter((e) => isLoopEdge(allEdgePairs.value, e.source, e.target))
     .map((e) => e.id)
     .sort()
   const i = back.indexOf(props.id)
@@ -116,15 +128,14 @@ const edgeStroke = computed(() =>
     ? 'var(--color-danger, #d33)'
     : selected.value || traversed.value
       ? 'var(--accent-color)'
-      : isBackEdge.value
-        ? 'var(--color-orange, #d97706)'
-        : 'var(--border-strong, #999)',
+      : 'var(--border-strong, #999)',
 )
 
 const edgeStyle = computed(() => ({
   stroke: edgeStroke.value,
   strokeWidth: selected.value ? 2.6 : traversed.value ? 2.2 : 1.4,
-  strokeDasharray: props.data?.when === 'failure' ? '5 4' : undefined,
+  // 失败分支与回边都用虚线：回边靠绕行形状 + 虚线辨认，不再另配色。
+  strokeDasharray: props.data?.when === 'failure' || isBackEdge.value ? '5 4' : undefined,
 }))
 
 /** 箭头方向 = 连线进入节点时走的方向，由目标句柄的位置决定。 */
@@ -167,10 +178,5 @@ const labelY = computed(() => pathInfo.value.labelY)
 .wf-edge-label.is-selected {
   border-color: var(--accent-color);
   color: var(--accent-color);
-}
-
-.wf-edge-label.is-loop {
-  border-color: var(--color-orange, #d97706);
-  color: var(--color-orange, #d97706);
 }
 </style>
