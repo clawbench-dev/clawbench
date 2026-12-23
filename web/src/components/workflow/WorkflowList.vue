@@ -5,7 +5,7 @@
     <div class="wf-list-header">
       <div class="wf-list-title-line">
         <span class="panel-header-icon" aria-hidden="true"><Network :size="16" /></span>
-        <span class="workflow-list-title">{{ t('workflow.list.title') }}</span>
+        <span class="workflow-list-title">{{ t('nav.workflow') }}</span>
         <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
       </div>
       <span class="wf-list-spacer" />
