@@ -61,13 +61,13 @@ describe('desktop device channel auto registration', () => {
 
   it('builds the WS URL with local_id and declared capabilities', async () => {
     const { buildDeviceWsUrl } = await load()
-    const url = new URL(buildDeviceWsUrl('https://box.example:20000/', 'lid-1', 'my host', 'linux-x64', 'tcp_probe,lan_scan,tcp_stream'))
+    const url = new URL(buildDeviceWsUrl('https://box.example:20000/', 'lid-1', 'my host', 'linux-x64', 'tcp_probe,lan_scan,tcp_stream,port_scan'))
     expect(url.protocol).toBe('wss:')
     expect(url.pathname).toBe('/api/connections/device/ws')
     expect(url.searchParams.get('local_id')).toBe('lid-1')
     expect(url.searchParams.get('name')).toBe('my host')
     expect(url.searchParams.get('platform')).toBe('linux-x64')
-    expect(url.searchParams.get('capabilities')).toBe('tcp_probe,lan_scan,tcp_stream')
+    expect(url.searchParams.get('capabilities')).toBe('tcp_probe,lan_scan,tcp_stream,port_scan')
   })
 
   it('authenticates with the login session Cookie header, never Bearer', async () => {
@@ -95,7 +95,7 @@ describe('desktop device channel auto registration', () => {
     expect(h.sockets).toHaveLength(1)
     const url = new URL(h.sockets[0].url)
     expect(url.searchParams.get('local_id')).toBe(mod.readLocalId())
-    expect(url.searchParams.get('capabilities')).toBe('tcp_probe,lan_scan,tcp_stream')
+    expect(url.searchParams.get('capabilities')).toBe('tcp_probe,lan_scan,tcp_stream,port_scan')
     expect(h.sockets[0].opts.headers).toEqual({ Cookie: 'clawbench_session=sess' })
     const status = mod.deviceStatus()
     expect(status?.deviceId).toBe(mod.readLocalId())

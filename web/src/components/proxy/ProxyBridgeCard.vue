@@ -24,25 +24,55 @@
         <span v-if="!(bridge.capabilities || []).length" class="bridge-hint">{{ t('proxy.bridgeNoCapabilities') }}</span>
       </div>
 
-      <!-- 2. LAN scan of this bridge's own segment -->
+      <!-- 2. Two scans: this bridge's own listening ports, and the LAN it sits on -->
       <div class="bridge-scanbox">
         <div class="bridge-scanbox-text">
           <div class="bridge-scanbox-title">{{ t('proxy.bridgeScanTitle') }}</div>
           <div class="bridge-hint">{{ scanHint }}</div>
         </div>
-        <button
-          type="button"
-          class="fbtn"
-          data-action="bridge-scan"
-          :disabled="!canScan || scanning"
-          @click="$emit('scan', bridge.id)"
-        >
-          <span v-if="scanning" class="bridge-spin" aria-hidden="true" />
-          <span>{{ scanning ? t('proxy.bridgeScanBusy') : (scanResult ? t('proxy.bridgeScanAgain') : t('proxy.bridgeScanButton')) }}</span>
-        </button>
+        <div class="bridge-scan-actions">
+          <button
+            type="button"
+            class="fbtn"
+            data-action="bridge-scan-ports"
+            :disabled="!canPortScan || portsScanning || scanning"
+            :title="canPortScan ? '' : portScanHint"
+            @click="$emit('scanPorts', bridge.id)"
+          >
+            <span v-if="portsScanning" class="bridge-spin" aria-hidden="true" />
+            <span>{{ portsScanning ? t('proxy.bridgeScanBusy') : t('proxy.bridgePortsScanButton') }}</span>
+          </button>
+          <button
+            type="button"
+            class="fbtn"
+            data-action="bridge-scan"
+            :disabled="!canScan || scanning || portsScanning"
+            @click="$emit('scan', bridge.id)"
+          >
+            <span v-if="scanning" class="bridge-spin" aria-hidden="true" />
+            <span>{{ scanning ? t('proxy.bridgeScanBusy') : (scanResult ? t('proxy.bridgeScanAgain') : t('proxy.bridgeScanButton')) }}</span>
+          </button>
+        </div>
       </div>
 
-      <!-- 3. Scan summary (the port list lives in the drawer, never inline) -->
+      <!-- Why the own-ports button is off (mobile clients cannot read the OS socket table) -->
+      <div v-if="!hasPortScanCap" class="bridge-hint" data-role="bridge-ports-nocap">{{ portScanHint }}</div>
+
+      <!-- 3a. Own listening-port scan summary -->
+      <div v-if="portsScan && portsScan.status === 'error'" class="bridge-error">
+        {{ t('proxy.bridgeScanFailed') }}{{ portsScan.error ? ' — ' + portsScan.error : '' }}
+      </div>
+      <template v-else-if="portsResult">
+        <div v-if="portsResult.length > 0" class="bridge-summary">
+          <span>{{ portsSummaryText }}</span>
+          <button type="button" class="fbtn" data-action="bridge-view-ports" @click="$emit('viewPortsResult', bridge.id)">
+            {{ t('proxy.viewResult') }}
+          </button>
+        </div>
+        <div v-else class="bridge-hint">{{ t('proxy.bridgePortsScanNoPorts') }}</div>
+      </template>
+
+      <!-- 3b. Scan summary (the port list lives in the drawer, never inline) -->
       <div v-if="scan && scan.status === 'error'" class="bridge-error">
         {{ t('proxy.bridgeScanFailed') }}{{ scan.error ? ' — ' + scan.error : '' }}
       </div>
@@ -103,17 +133,20 @@ const props = defineProps({
   expanded: { type: Boolean, default: false },
   /** { status: 'busy' | 'done' | 'error', error?, result?: { devices: [{ip, ports:[{port,protocol}]}] } } */
   scan: { type: Object, default: null },
+  /** Own-listening-port scan of this bridge: { status, error?, ports?: [{port, protocol, processName}] } */
+  portsScan: { type: Object, default: null },
   /** Every mapping, used to filter the ones that point at this bridge. */
   mappings: { type: Array, default: () => [] },
 })
 
-defineEmits(['toggle', 'scan', 'viewResult', 'reconnect', 'revoke'])
+defineEmits(['toggle', 'scan', 'scanPorts', 'viewResult', 'viewPortsResult', 'reconnect', 'revoke'])
 
 /** Capability bits shown to the user in their own language; unknown bits pass through. */
 function capabilityLabel(c) {
   switch (c) {
     case 'tcp_probe': return t('proxy.bridgeCapTcpProbe')
     case 'lan_scan': return t('proxy.bridgeCapLanScan')
+    case 'port_scan': return t('proxy.bridgeCapPortScan')
     case 'tcp_stream': return t('proxy.bridgeCapTcpStream')
     case 'serial': return t('proxy.bridgeCapSerial')
     default: return String(c)
@@ -144,6 +177,17 @@ const kindClass = computed(() => {
 const scanning = computed(() => props.scan?.status === 'busy')
 const scanResult = computed(() => (props.scan?.status === 'done' ? props.scan.result : null))
 
+const hasPortScanCap = computed(() => (props.bridge.capabilities || []).includes('port_scan'))
+const portsScanning = computed(() => props.portsScan?.status === 'busy')
+const portsResult = computed(() => (props.portsScan?.status === 'done' ? (props.portsScan.ports || []) : null))
+const canPortScan = computed(() => !!props.bridge.online && hasPortScanCap.value)
+
+const portScanHint = computed(() => {
+  if (!hasPortScanCap.value) return t('proxy.bridgePortsScanNoCap')
+  if (!props.bridge.online) return t('proxy.bridgeScanOffline')
+  return t('proxy.bridgePortsScanDesc')
+})
+
 const canScan = computed(() => !!props.bridge.online && (props.bridge.capabilities || []).includes('lan_scan'))
 
 const scanHint = computed(() => {
@@ -151,6 +195,18 @@ const scanHint = computed(() => {
   if (!props.bridge.online) return t('proxy.bridgeScanOffline')
   return t('proxy.bridgeScanDesc')
 })
+
+/** Own ports already covered by a bridge mapping for this bridge (127.0.0.1:port). */
+const portsMappedCount = computed(() => {
+  const ports = props.portsScan?.ports || []
+  return ports.filter(p => props.mappings.some(m => m.targetKind === 'bridge' && m.deviceId === props.bridge.id
+    && (m.host || '127.0.0.1') === '127.0.0.1' && m.port === p.port)).length
+})
+
+const portsSummaryText = computed(() => t('proxy.serverScanPortsSummary', {
+  ports: t('proxy.unitPorts', props.portsScan?.ports?.length || 0, { named: { count: props.portsScan?.ports?.length || 0 } }),
+  mapped: portsMappedCount.value,
+}))
 
 /** Mappings whose peer is this exact bridge. */
 const usedMappings = computed(() =>
@@ -335,6 +391,15 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   border-radius: var(--radius-sm);
   background: var(--bg-primary, #fff);
   border: 1px solid var(--border-color, #e5e5e5);
+  flex-wrap: wrap;
+}
+
+.bridge-scan-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .bridge-scanbox-text {

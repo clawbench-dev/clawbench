@@ -163,7 +163,7 @@ const i18n = createI18n({
 })
 
 const bridges = [
-  { id: 'br-conn', name: '办公室开发机', kind: 'connector', platform: 'linux', capabilities: ['tcp_probe', 'lan_scan', 'tcp_stream', 'serial'], online: true, revoked: false, generation: 1 },
+  { id: 'br-conn', name: '办公室开发机', kind: 'connector', platform: 'linux', capabilities: ['tcp_probe', 'lan_scan', 'port_scan', 'tcp_stream', 'serial'], online: true, revoked: false, generation: 1 },
   { id: 'dev-native', name: '我的手机', kind: 'native', platform: 'android', capabilities: ['tcp_probe', 'lan_scan', 'serial'], online: false, revoked: false, generation: 1, localId: 'l-1' },
 ]
 
@@ -475,10 +475,12 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     const body = w.find('.bridge-body').text()
     expect(body).toContain('端口探测')
     expect(body).toContain('局域网扫描')
+    expect(body).toContain('扫描本机端口')
     expect(body).toContain('端口转发')
     expect(body).toContain('串口')
     expect(body).not.toContain('tcp_probe')
     expect(body).not.toContain('lan_scan')
+    expect(body).not.toContain('port_scan')
     expect(body).not.toContain('tcp_stream')
     // The raw identifier stays in the title tooltip.
     const pill = w.find('.bridge-body .bridge-pill.mono')
@@ -629,6 +631,52 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(apiPost).toHaveBeenCalledWith('/api/connections/scan', { device_id: 'br-conn', cidr: '192.168.1.0/24' })
     expect(w.find('.bridge-summary').text()).toContain('1')
     expect(w.find('[data-action="bridge-view-result"]').exists()).toBe(true)
+  })
+
+  it('offers the bridge own-ports scan only when the device declares port_scan', async () => {
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+    // First card is the online connector declaring port_scan: enabled.
+    const connBody = w.findAll('.bridge-body')[0]
+    expect(connBody.find('[data-action="bridge-scan-ports"]').exists()).toBe(true)
+    expect(connBody.find('[data-action="bridge-scan-ports"]').attributes('disabled')).toBeUndefined()
+    // Second card is the native client without port_scan: disabled + reason spelled out.
+    const phoneBody = w.findAll('.bridge-body')[1]
+    expect(phoneBody.find('[data-action="bridge-scan-ports"]').attributes('disabled')).toBeDefined()
+    expect(phoneBody.find('[data-role="bridge-ports-nocap"]').text()).toContain('不支持读取本机监听端口')
+  })
+
+  it('runs a bridge own-ports scan via POST /api/connections/devices/listen-ports', async () => {
+    apiPost.mockImplementation(async (url: string) => {
+      if (url === '/api/connections/devices/listen-ports') {
+        return { ok: true, ports: [
+          { port: 5173, protocol: 'http', processName: 'node' },
+          { port: 22, protocol: 'other', processName: 'sshd' },
+        ] }
+      }
+      return { ok: true }
+    })
+    state.ports.value = [bridgeMapping]
+    const w = mountPanel()
+    await flushPromises()
+    await openBridgesTab(w)
+    await w.find('[data-action="bridge-scan-ports"]').trigger('click')
+    await flushPromises()
+    expect(apiPost).toHaveBeenCalledWith('/api/connections/devices/listen-ports', { device_id: 'br-conn' }, expect.anything())
+    expect(w.find('.bridge-body .bridge-summary').exists()).toBe(true)
+    await w.find('[data-action="bridge-view-ports"]').trigger('click')
+    await flushPromises()
+    // Drawer: one group (the bridge), chips with process names.
+    expect(w.findAll('.scan-group')).toHaveLength(1)
+    expect(w.find('.scan-group').text()).toContain('办公室开发机')
+    expect(w.find('.scan-chip').text()).toContain('5173')
+    expect(w.find('.scan-chip').attributes('title')).toContain('node')
+    await w.find('[data-action="scan-chip"]').trigger('click')
+    await flushPromises()
+    // Picking a chip prefills reverse + bridge + 127.0.0.1.
+    expect(w.find('[data-role="host"]').element.value).toBe('127.0.0.1')
+    expect(w.find('[data-role="port"]').element.value).toBe('5173')
   })
 
   it('lets standalone bridges be revoked after confirmation, and never native ones', async () => {

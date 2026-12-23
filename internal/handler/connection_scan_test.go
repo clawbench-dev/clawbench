@@ -432,3 +432,120 @@ func TestConnectionDeviceInterfacesRoundTrip(t *testing.T) {
 	assert.Contains(t, res.Body.String(), "eth0")
 	waitDeviceGone(t, withCap.ID, conn)
 }
+
+// TestConnectionDeviceListenPortsRoundTrip: the own-listening-ports command is
+// dispatched to that exact device, its reported ports come back as {ports:[...]},
+// and a device without port_scan (or offline) is refused.
+func TestConnectionDeviceListenPortsRoundTrip(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	withCap, credential, err := deviceaccess.RegisterDeviceCredential("", "Desktop", "native", "linux-x64", []string{"port_scan"})
+	require.NoError(t, err)
+	noCap, _, err := deviceaccess.RegisterDeviceCredential("", "Phone", "native", "android-arm64", []string{"tcp_probe", "lan_scan"})
+	require.NoError(t, err)
+
+	// Offline: refused with the disconnected conflict, no substitution.
+	offline := callHandler(ServeConnectionDeviceListenPorts, newRequest(t, http.MethodPost, "/api/connections/devices/listen-ports", map[string]any{"device_id": withCap.ID}))
+	assert.Equal(t, http.StatusConflict, offline.Code)
+
+	// Capability gate: a phone (no port_scan) is refused.
+	capReq := callHandler(ServeConnectionDeviceListenPorts, newRequest(t, http.MethodPost, "/api/connections/devices/listen-ports", map[string]any{"device_id": noCap.ID}))
+	assert.Equal(t, http.StatusBadRequest, capReq.Code)
+	assert.Contains(t, capReq.Body.String(), "ConnectionDeviceLacksCapability")
+
+	conn := dialDeviceWS(t, credential)
+	deadline := timeNowPlusSeconds(2)
+	for !deviceaccess.DefaultBroker().IsOnline(withCap.ID) {
+		if timeNowAfter(deadline) {
+			t.Fatal("device session did not attach")
+		}
+		sleepMillis(5)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, data, rErr := conn.Read(ctx)
+		if rErr != nil {
+			return
+		}
+		var cmd struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		}
+		if json.Unmarshal(data, &cmd) != nil || cmd.ID == "" {
+			return
+		}
+		if cmd.Type != "listen_ports" {
+			t.Errorf("expected listen_ports command, got %q", cmd.Type)
+			return
+		}
+		reply, _ := json.Marshal(map[string]any{
+			"id": cmd.ID, "ok": true,
+			"result": []map[string]any{
+				{"port": 5173, "protocol": "http", "processName": "node"},
+				{"port": 22, "protocol": "other", "processName": "sshd"},
+			},
+		})
+		_ = conn.Write(ctx, websocket.MessageText, reply)
+	}()
+
+	res := callHandler(ServeConnectionDeviceListenPorts, newRequest(t, http.MethodPost, "/api/connections/devices/listen-ports", map[string]any{"device_id": withCap.ID}))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"ok":true`)
+	assert.Contains(t, res.Body.String(), "5173")
+	assert.Contains(t, res.Body.String(), "node")
+	waitDeviceGone(t, withCap.ID, conn)
+}
+
+// TestConnectionPairGrantsPortScanToConnectorAndDeclaringNative: a standalone
+// bridge (running on a real OS) gets port_scan by default; a native client only
+// gets it when it declares it (the desktop does; Android/HarmonyOS cannot).
+func TestConnectionPairGrantsPortScanToConnectorAndDeclaringNative(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	resetPairLimiterForTest()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+
+	// Connectors are granted port_scan by default.
+	connCode, _, err := deviceaccess.CreatePairing()
+	require.NoError(t, err)
+	connResp := callHandler(ServeConnectionPair, newRequest(t, http.MethodPost, "/api/connections/pair", map[string]any{
+		"code": connCode, "name": "office-gateway",
+	}))
+	require.Equal(t, http.StatusCreated, connResp.Code, connResp.Body.String())
+	var connOut struct {
+		Device deviceaccess.Device `json:"device"`
+	}
+	require.NoError(t, json.Unmarshal(connResp.Body.Bytes(), &connOut))
+	assert.True(t, connOut.Device.HasCapability("port_scan"))
+
+	// A native client without the declaration does not get it.
+	noneCode, _, err := deviceaccess.CreatePairing()
+	require.NoError(t, err)
+	noneResp := callHandler(ServeConnectionPair, newRequest(t, http.MethodPost, "/api/connections/pair", map[string]any{
+		"code": noneCode, "name": "phone", "kind": "native",
+	}))
+	require.Equal(t, http.StatusCreated, noneResp.Code, noneResp.Body.String())
+	var noneOut struct {
+		Device deviceaccess.Device `json:"device"`
+	}
+	require.NoError(t, json.Unmarshal(noneResp.Body.Bytes(), &noneOut))
+	assert.False(t, noneOut.Device.HasCapability("port_scan"))
+
+	// A native client that declares it (desktop) gets it.
+	declCode, _, err := deviceaccess.CreatePairing()
+	require.NoError(t, err)
+	declResp := callHandler(ServeConnectionPair, newRequest(t, http.MethodPost, "/api/connections/pair", map[string]any{
+		"code": declCode, "name": "desktop", "kind": "native", "capabilities": []string{"port_scan", "bogus"},
+	}))
+	require.Equal(t, http.StatusCreated, declResp.Code, declResp.Body.String())
+	var declOut struct {
+		Device deviceaccess.Device `json:"device"`
+	}
+	require.NoError(t, json.Unmarshal(declResp.Body.Bytes(), &declOut))
+	assert.True(t, declOut.Device.HasCapability("port_scan"))
+	assert.False(t, declOut.Device.HasCapability("bogus"))
+}

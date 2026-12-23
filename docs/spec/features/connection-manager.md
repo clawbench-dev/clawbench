@@ -13,7 +13,7 @@
 | `id` | 稳定设备 id（服务端随机生成，**不是** WS `client_id`） |
 | `name` / `platform` | 显示名 / 平台标识 |
 | `kind` | `native`（服务器本机 + 原生客户端，随登录会话自动登记，**不可撤销**）/ `connector`（独立桥接器，配对码登记，可撤销） |
-| `capabilities` | 能力位闭合集合：`tcp_probe`（端口探测）/ `lan_scan`（局域网扫描）/ `tcp_stream`（端口转发）/ `serial`（串口）；界面与报错里显示中文名 |
+| `capabilities` | 能力位闭合集合：`tcp_probe`（端口探测）/ `lan_scan`（局域网扫描）/ `port_scan`（扫描本机端口）/ `tcp_stream`（端口转发）/ `serial`（串口）；界面与报错里显示中文名。`port_scan` 只有能读本机套接字表的设备才声明：独立桥接器（配对时默认授予）与桌面客户端（自报）；安卓/鸿蒙客户端与 `kind=native` 不声明它的配对一律拿不到（系统限制） |
 | `credential_hash` | 独立桥接器一次性凭据的 SHA-256（明文只在颁发时返回一次；native 行为空串） |
 | `local_id` | 原生客户端自带的稳定本机 ID（唯一部分索引 `WHERE local_id != ''`；独立桥接器为空串） |
 | `generation` / `revoked` | 撤销时 generation 加一并立即失效；native 不可撤销 |
@@ -34,7 +34,7 @@
 
 - 认证：`Authorization: Bearer <设备凭据>`（独立桥接器）或 登录会话 Cookie + `local_id`（原生客户端）。失败 401；native 的 `local_id` 不合法 400。
 - 以稳定设备 ID 为键保存当前活动连接（`Broker`）：**新连接取代旧连接**，旧连接待答命令直接失败；只向该设备自己的连接发命令，绝不广播给「任意在线客户端」。
-- 命令：`probe`（3 秒 TCP connect，映射的 `host`/`port`）、`scan`（可选 `cidr`，由设备自己校验网段；空串 = 所有网卡逐个扫并合并）、`list_interfaces`（只读，设备自己枚举网卡，供界面先选网卡）、`stream_open`（协议 `ssh` 对 TCP 端点拨号 / `serial` 打开串口，带 `params`）/ `stream_ready` / `stream_data` / `stream_close` / `stream_credit`。设备侧实现者：桥接器（TCP 与串口）、安卓（串口）、桌面与鸿蒙（TCP 流）。
+- 命令：`probe`（3 秒 TCP connect，映射的 `host`/`port`）、`scan`（可选 `cidr`，由设备自己校验网段；空串 = 所有网卡逐个扫并合并）、`list_interfaces`（只读，设备自己枚举网卡，供界面先选网卡）、`listen_ports`（只读，设备自己读本机套接字表，列出监听中的 TCP 端口 + 进程名 + 协议分类，需 `port_scan`；服务端与独立桥接器共用 `internal/localports`，桌面端在 `desktop/src/main/localPorts.ts` 有一份等价实现）、`stream_open`（协议 `ssh` 对 TCP 端点拨号 / `serial` 打开串口，带 `params`）/ `stream_ready` / `stream_data` / `stream_close` / `stream_credit`。设备侧实现者：桥接器（TCP 与串口）、安卓（串口）、桌面与鸿蒙（TCP 流）。
 - 设备不支持的协议/能力位未声明时拒绝，不会静默假装成功。
 
 ## 面向桥接器的 HTTP 接口
@@ -45,6 +45,7 @@
 | `DELETE /api/connections/devices?device_id=` | 撤销独立桥接器；`kind=native` 返回 400；不存在 404。撤销立即断开通道 |
 | `POST /api/connections/devices/reconnect` | `{device_id}`：断开该桥接器当前命令通道令其重拨（不撤销、不作废凭据）；桥接器卡片「重连」按钮调用。缺失 400、不存在/已撤销 404 |
 | `POST /api/connections/devices/interfaces` | `{device_id}`：经设备通道 `list_interfaces` 让该设备上报自己的网卡（`{name, ip, cidr, default}`）；只读、不扫描。缺 `lan_scan` 400、不存在/已撤销 404、离线 409 |
+| `POST /api/connections/devices/listen-ports` | `{device_id}`：经设备通道 `listen_ports` 让该设备列出自己本机监听中的 TCP 端口（`{port, protocol, processName}`）；只读、只读它自己的套接字表，不弹选网卡、不需要扫描闸门。缺 `port_scan` 400、不存在/已撤销 404、离线 409 |
 | `POST /api/connections/scan` | `{device_id, cidr?}`：只派发给指定桥接器 `scan`（`cidr` 空串 = 该设备所有网卡所在网段，结果合并）；缺 `lan_scan` 400、不存在/已撤销 404、离线 409、已有扫描 409（`ScanGate` 全局/每设备各 1 轮）。结果只是候选、不落库，用户点选后建映射 |
 | `POST /api/connections/test` | `{local_port}`：按映射目标测 TCP 连通性。桥接器 TCP 映射经设备 `probe`（响应 `via: "device"`）；本机正向映射由服务端自己拨（`via: "server"`）；本机反向映射 / 串口映射返回 400 |
 | `POST /api/connections/pairing-codes` / `POST /api/connections/pair` | 见「认证与登记」 |
