@@ -223,6 +223,16 @@ func TestConnectorDownloadPageIsPlainHTML(t *testing.T) {
 	assert.Contains(t, body, "/api/connections/bridge/release")
 	assert.Contains(t, body, "/api/connections/bridge/download")
 	assert.NotContains(t, body, "/api/connections/connector/")
+	// Dark landing-page look (the old light page used #f3f6fa) with the same
+	// design tokens; the two command blocks carry copy buttons and the ids for
+	// the three download groups.
+	assert.Contains(t, body, "--bg:#0a0806")
+	assert.Contains(t, body, "--accent:#fe8019")
+	assert.NotContains(t, body, "#f3f6fa")
+	assert.Contains(t, body, `data-copy-btn`)
+	assert.Contains(t, body, "i-win")
+	assert.Contains(t, body, "i-mac")
+	assert.Contains(t, body, "i-linux")
 
 	// The same page in English: the locale must switch the copy, not just the
 	// Chinese strings leak through to an English reader.
@@ -351,4 +361,70 @@ func TestConnectorReleaseFallsBackToGitHubMirrorWhenNoLocalFile(t *testing.T) {
 		assert.Contains(t, u, "github.com/clawbench-dev/clawbench/releases/download/v9.9.9/clawbench-bridge-windows-amd64-v9.9.9.exe")
 	}
 	assert.Equal(t, win.URLs[0], win.URL)
+}
+
+// TestConnectionDeviceInterfacesRoundTrip: the interface-list command is
+// dispatched to that exact device, its reported NICs come back as
+// {interfaces:[...]}, and a device without lan_scan (or offline) is refused
+// the same way a scan is (read-only, no scan gate involved).
+func TestConnectionDeviceInterfacesRoundTrip(t *testing.T) {
+	cleanup := setupAgentTestEnv(t)
+	defer cleanup()
+	_, err := store.WriteExec(dbschema.DeviceNetworkDDL)
+	require.NoError(t, err)
+	withCap, credential, err := deviceaccess.RegisterDeviceCredential("", "Connector", "connector", "linux-amd64", []string{"lan_scan"})
+	require.NoError(t, err)
+	noCap, _, err := deviceaccess.RegisterDeviceCredential("", "Laptop", "native", "linux", []string{"tcp_probe"})
+	require.NoError(t, err)
+
+	// Offline: refused with the disconnected conflict, no substitution.
+	offline := callHandler(ServeConnectionDeviceInterfaces, newRequest(t, http.MethodPost, "/api/connections/devices/interfaces", map[string]any{"device_id": withCap.ID}))
+	assert.Equal(t, http.StatusConflict, offline.Code)
+
+	// Capability gate.
+	capReq := callHandler(ServeConnectionDeviceInterfaces, newRequest(t, http.MethodPost, "/api/connections/devices/interfaces", map[string]any{"device_id": noCap.ID}))
+	assert.Equal(t, http.StatusBadRequest, capReq.Code)
+
+	conn := dialDeviceWS(t, credential)
+	deadline := timeNowPlusSeconds(2)
+	for !deviceaccess.DefaultBroker().IsOnline(withCap.ID) {
+		if timeNowAfter(deadline) {
+			t.Fatal("device session did not attach")
+		}
+		sleepMillis(5)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, data, rErr := conn.Read(ctx)
+		if rErr != nil {
+			return
+		}
+		var cmd struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		}
+		if json.Unmarshal(data, &cmd) != nil || cmd.ID == "" {
+			return
+		}
+		if cmd.Type != "list_interfaces" {
+			t.Errorf("expected list_interfaces command, got %q", cmd.Type)
+			return
+		}
+		reply, _ := json.Marshal(map[string]any{
+			"id": cmd.ID, "ok": true,
+			"result": []map[string]any{
+				{"name": "eth0", "ip": "192.168.1.5", "cidr": "192.168.1.0/24", "default": true},
+				{"name": "wg0", "ip": "10.8.0.2", "cidr": "10.8.0.0/24", "default": false},
+			},
+		})
+		_ = conn.Write(ctx, websocket.MessageText, reply)
+	}()
+
+	res := callHandler(ServeConnectionDeviceInterfaces, newRequest(t, http.MethodPost, "/api/connections/devices/interfaces", map[string]any{"device_id": withCap.ID}))
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"ok":true`)
+	assert.Contains(t, res.Body.String(), "192.168.1.0/24")
+	assert.Contains(t, res.Body.String(), "eth0")
+	waitDeviceGone(t, withCap.ID, conn)
 }

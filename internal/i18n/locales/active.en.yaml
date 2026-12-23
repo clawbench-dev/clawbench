@@ -810,6 +810,9 @@ CardAskFallback: Waiting for your answer
 CardConfirmFallback: Needs your confirmation
 ConnectionConnectorPageTitle: "Bridge download · ClawBench"
 ConnectionConnectorPageHeading: "Bridge"
+ConnectionConnectorPageKicker: "ClawBench · Bridge"
+ConnectionConnectorPageCopy: "Copy"
+ConnectionConnectorPageCopied: "Copied"
 ConnectionConnectorPageIntro: "The bridge runs on an always-on machine inside the network you want to reach and dials this ClawBench server itself. No inbound port is opened in that network, and the server can sit on a private address."
 ConnectionConnectorPageDownloadHeading: "Download"
 ConnectionConnectorPageChecking: "Checking what this server can offer…"
