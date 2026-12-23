@@ -233,6 +233,8 @@ function Get-NodeVersion([string]$Exe) {
 function Download-Node([string]$Url, [string]$Destination) {
   Write-Info "下载地址：$Url"
   # 只在下载大文件时显示 PowerShell 的进度条，其余探活请求保持安静。
+  # TimeoutSec 主要限制连接和等待响应头，Windows PowerShell 5.1 下读响应体
+  # 并不严格受它约束，所以它只是兜底，不是下载总时长的硬上限。
   $ProgressPreference = 'Continue'
   Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -TimeoutSec 600
 }
@@ -313,9 +315,13 @@ if (-not $nodeExe) {
         Write-Warn "镜像下载失败：$($_.Exception.Message)，换官方源重试"
         $MirrorBase = $MirrorAlt
         $url = "$MirrorBase/$version/$file"
-        Download-Node $url $zip
+        try {
+          Download-Node $url $zip
+        } catch {
+          Fail "官方源下载也失败：$($_.Exception.Message)"
+        }
       } else {
-        throw
+        Fail "下载 Node.js 失败：$($_.Exception.Message)"
       }
     }
 

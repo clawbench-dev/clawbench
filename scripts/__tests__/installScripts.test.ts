@@ -158,10 +158,15 @@ describe('install.ps1', () => {
 
   it('Node.js 下载与换源重试都显示进度并设置超时', () => {
     const src = readFileSync(INSTALL_PS1, 'utf8')
-    expect(src).toMatch(/function Download-Node[^}]*\$ProgressPreference = 'Continue'[^}]*Invoke-WebRequest[^\n]*-OutFile \$Destination[^\n]*-TimeoutSec [1-9]\d*/)
+    const fn = src.match(/function Download-Node\([\s\S]*?\n\}/)?.[0]
+    expect(fn).toBeTruthy()
+    expect(fn).toContain("$ProgressPreference = 'Continue'")
+    expect(fn).toContain('Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -TimeoutSec 600')
     expect(src.match(/Download-Node \$url \$zip/g)).toHaveLength(2)
     expect(src).not.toContain('.DownloadFile(')
     expect(src).toMatch(/Write-Warn "镜像下载失败：\$\(\$_\.Exception\.Message\)/)
+    expect(src).toContain('官方源下载也失败')
+    expect(src).toContain('下载 Node.js 失败')
   })
 
   it('npm 安装显示网络日志并限制请求超时和重试次数', () => {
