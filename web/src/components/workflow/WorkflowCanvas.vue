@@ -693,9 +693,9 @@ function onDrop(e: DragEvent) {
 
 <template>
   <div class="wf-canvas-shell">
-    <!-- Header：名称区（动态占用，有最小值）+ 右侧工具块（ActionBar 图标行）。
-         工具块自带一层浅底 + 圆角 + 左边一条分隔线：即使名称被压到最短，两边
-         仍是「文字标题 | 有底的工具块」两块东西，不会糊成一条。 -->
+    <!-- Header：名称区（动态占用，有最小值）+ 右侧工具栏（ActionBar 图标行）。
+         工具栏只留左边一条竖线做分隔：名称被压到最短时，两边仍是
+         「文字标题 | 工具栏」两块，中间没有别的框和底色。 -->
     <div class="wf-canvas-header">
       <button class="wf-icon-btn" :title="t('common.back')" :aria-label="t('common.back')" data-action="workflow-back" @click="requestBack" v-tip>
         <ArrowLeft :size="16" />
@@ -801,7 +801,7 @@ function onDrop(e: DragEvent) {
         v-tip
         @click.stop="addMenuOpen = !addMenuOpen"
       >
-        <Plus :size="20" />
+        <Plus :size="16" />
       </button>
       <PopupMenu v-model:show="addMenuOpen" :target-element="addBtn" :menu-items-count="2" anchor="left">
         <button class="ab-menu-item" type="button" data-node-type="agent" :disabled="locked" @click="addNodeFromMenu('agent')">
@@ -1015,8 +1015,8 @@ function onDrop(e: DragEvent) {
   flex: none;
 }
 
-/* 右侧工具块：自带一层浅底 + 圆角 + 左边一条分隔线。名称被压到最短时，
-   左边是标题文字、右边是有底的工具块，两块视觉上分得开。 */
+/* 右侧工具栏：只有左边一条竖线做分隔，不再有外框 / 底色 / 圆角。
+   `align-self: stretch` 让这条线撑满整条 header 的高度。 */
 .wf-header-toolbar {
   display: flex;
   align-items: center;
@@ -1024,10 +1024,9 @@ function onDrop(e: DragEvent) {
   margin-left: auto;
   flex: 0 1 auto;
   min-width: 0;
-  padding: calc(2 * var(--dp)) calc(4 * var(--dp));
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
+  align-self: stretch;
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--border-color);
 }
 
 .wf-header-actions {
@@ -1129,12 +1128,15 @@ function onDrop(e: DragEvent) {
   position: absolute;
   top: var(--space-3);
   left: var(--space-3);
-  z-index: 5;
+  /* 只压住画布（.vue-flow 自成一层，z-index: 0），不能高过右侧配置面板：
+     窄屏时面板是覆盖层（.wf-inspector-slot.is-overlay，z-index: 6），
+     悬浮按钮要钻到它下面去，否则会盖在面板上。 */
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(40 * var(--dp));
-  height: calc(40 * var(--dp));
+  width: calc(32 * var(--dp));
+  height: calc(32 * var(--dp));
   padding: 0;
   border: none;
   border-radius: var(--radius-full);
