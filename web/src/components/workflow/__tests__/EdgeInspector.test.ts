@@ -48,4 +48,11 @@ describe('EdgeInspector', () => {
     expect(wrapper.find('textarea').exists()).toBe(false)
     expect(wrapper.emitted('change')?.length).toBeGreaterThan(0)
   })
+
+  it('renders the name field at the very top', () => {
+    const { wrapper } = mountEdge()
+    const firstField = wrapper.findAll('.wf-field')[0]
+    expect(firstField.find('.wf-label').text()).toBe('workflow.edge.label')
+    expect(firstField.find('input.wf-input').exists()).toBe(true)
+  })
 })

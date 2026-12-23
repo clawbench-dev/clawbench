@@ -11,6 +11,11 @@
     </div>
 
     <div class="wf-field">
+      <label class="wf-label">{{ t('workflow.edge.label') }}</label>
+      <input v-model="edge.label" class="wf-input" :disabled="readonly" :placeholder="t('workflow.edge.labelPlaceholder')" @input="emit('change')" />
+    </div>
+
+    <div class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.fromTo') }}</label>
       <div class="wf-readonly">{{ fromName }} → {{ toName }}</div>
     </div>
@@ -60,11 +65,6 @@
       <span class="wf-switch-label">{{ t('workflow.edge.isDefault') }}</span>
     </label>
     <p class="wf-hint">{{ t('workflow.edge.isDefaultHint') }}</p>
-
-    <div class="wf-field">
-      <label class="wf-label">{{ t('workflow.edge.label') }}</label>
-      <input v-model="edge.label" class="wf-input" :disabled="readonly" :placeholder="t('workflow.edge.labelPlaceholder')" @input="emit('change')" />
-    </div>
 
     <div v-if="isBackEdge" class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.maxLoops') }}</label>
