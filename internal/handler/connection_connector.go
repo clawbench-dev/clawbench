@@ -42,6 +42,18 @@ var connectorPlatforms = []struct {
 	{"darwin-arm64", "clawbench-bridge-darwin-arm64"},
 }
 
+// connectorDownloadFilename is the name the browser saves the downloaded
+// bridge under. It is identical on every platform (only Windows needs the
+// .exe suffix so the binary can be executed directly) — the one-click pairing
+// command tells the user to run ./clawbench-bridge, so a per-platform name
+// would force a rename first.
+func connectorDownloadFilename(platform string) string {
+	if strings.HasPrefix(platform, "windows-") {
+		return "clawbench-bridge.exe"
+	}
+	return "clawbench-bridge"
+}
+
 // connectorPlatforms exposed for tests (kept as a helper so the table stays the
 // single source of truth).
 func connectorPlatformFiles() map[string]string {
@@ -91,7 +103,7 @@ func connectorAssetFor(platform string) (connectorAsset, bool) {
 	}
 	return connectorAsset{
 		Platform: platform,
-		Filename: filepath.Base(path),
+		Filename: connectorDownloadFilename(platform),
 		Size:     fi.Size(),
 		SHA256:   sum,
 	}, true
@@ -155,7 +167,7 @@ func ServeConnectorDownload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	filename := filepath.Base(path)
+	filename := connectorDownloadFilename(platform)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	w.Header().Set("Cache-Control", "no-store")

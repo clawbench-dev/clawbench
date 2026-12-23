@@ -198,14 +198,14 @@ func TestConnectorReleaseAndDownloadReflectRealAssetOnly(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
 	require.Len(t, manifest.Assets, 1)
 	assert.Equal(t, "linux-amd64", manifest.Assets[0]["platform"])
-	assert.Equal(t, "clawbench-bridge-linux-amd64", manifest.Assets[0]["filename"])
+	assert.Equal(t, "clawbench-bridge", manifest.Assets[0]["filename"])
 	assert.Equal(t, float64(len("bridge-binary")), manifest.Assets[0]["size"])
 	assert.Len(t, manifest.Assets[0]["sha256"], 64)
 
 	dl := callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=linux-amd64", nil))
 	require.Equal(t, http.StatusOK, dl.Code)
 	assert.Equal(t, "bridge-binary", dl.Body.String())
-	assert.Contains(t, dl.Header().Get("Content-Disposition"), "clawbench-bridge-linux-amd64")
+	assert.Contains(t, dl.Header().Get("Content-Disposition"), `filename="clawbench-bridge"`)
 
 	other := callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=windows-amd64", nil))
 	assert.Equal(t, http.StatusNotFound, other.Code)
@@ -268,10 +268,20 @@ func TestConnectorReleaseListsEveryPlatformThatHasAFile(t *testing.T) {
 	darwin := callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=darwin-arm64", nil))
 	require.Equal(t, http.StatusOK, darwin.Code)
 	assert.Equal(t, "darwin-bin", darwin.Body.String())
-	assert.Contains(t, darwin.Header().Get("Content-Disposition"), "clawbench-bridge-darwin-arm64")
+	assert.Contains(t, darwin.Header().Get("Content-Disposition"), `filename="clawbench-bridge"`)
 
 	// A platform absent on disk is still 404 (no fake link), and an unknown
 	// platform name is 404 too.
 	assert.Equal(t, http.StatusNotFound, callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=windows-amd64", nil)).Code)
 	assert.Equal(t, http.StatusNotFound, callHandler(ServeConnectorDownload, newRequest(t, http.MethodGet, "/api/connections/bridge/download?platform=../../etc/passwd", nil)).Code)
+}
+
+// TestConnectorDownloadFilenameIsSameAcrossPlatforms: every platform downloads
+// under the same name the pairing command uses (./clawbench-bridge); only
+// Windows gets the .exe suffix so the file can be run directly.
+func TestConnectorDownloadFilenameIsSameAcrossPlatforms(t *testing.T) {
+	for _, p := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {
+		assert.Equal(t, "clawbench-bridge", connectorDownloadFilename(p), p)
+	}
+	assert.Equal(t, "clawbench-bridge.exe", connectorDownloadFilename("windows-amd64"))
 }
