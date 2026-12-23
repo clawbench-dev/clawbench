@@ -31,7 +31,7 @@ function agentNode(id: string, name: string, x: number, prompt: string) {
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+    confirm: { enabled: false },
   }
 }
 
@@ -61,7 +61,7 @@ function scriptNode(id: string, name: string, x: number, script: string) {
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 120,
-    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+    confirm: { enabled: false },
   }
 }
 
@@ -297,24 +297,24 @@ test.describe('Workflow P5 — mid-run question', () => {
  *
  * A node with `confirm.enabled` parks the run in waiting_approval and writes a
  * WorkflowConfirm card. Approving records the decision on the card and lets the
- * run continue; rejecting with a comment sends the flow back to the upstream
- * node, which reruns and asks for confirmation again.
+ * run continue; rejecting picks an upstream step right on the card and sends the
+ * flow back to it, which reruns and asks for confirmation again.
  */
 const CONFIRM_GRAPH: Graph = {
   version: 1,
   nodes: [
     agentNode('c1', '执行', 80, '做一步。\n\n{{input}}'),
-    { ...agentNode('c2', '收尾', 360, '收尾。\n\n{{prev}}'), confirm: { enabled: false, rejectTo: '', maxReworks: 2 } },
+    { ...agentNode('c2', '收尾', 360, '收尾。\n\n{{prev}}'), confirm: { enabled: false } },
   ],
   edges: [edge('e1', 'c1', 'c2')],
 }
-CONFIRM_GRAPH.nodes[0].confirm = { enabled: true, rejectTo: '', maxReworks: 2 }
+CONFIRM_GRAPH.nodes[0].confirm = { enabled: true }
 
 const REWORK_GRAPH: Graph = {
   version: 1,
   nodes: [
     agentNode('r0', '准备', 80, '准备材料。\n\n{{input}}'),
-    { ...agentNode('r1', '评审', 360, '评审材料。\n\n{{prev}}'), confirm: { enabled: true, rejectTo: 'r0', maxReworks: 2 } },
+    { ...agentNode('r1', '评审', 360, '评审材料。\n\n{{prev}}'), confirm: { enabled: true } },
     agentNode('r2', '收尾', 640, '收尾。\n\n{{prev}}'),
   ],
   edges: [edge('e1', 'r0', 'r1'), edge('e2', 'r1', 'r2')],
@@ -357,6 +357,8 @@ test.describe('Workflow P3 — confirm point', () => {
     await expect(card).toBeVisible({ timeout: 15000 })
 
     await card.locator('[data-action="workflow-confirm-reject"]').click()
+    // 打回目标由用户当场选：候选是上游专家步骤，默认选中第一个（这里只有「准备」）。
+    await expect(card.locator('.menu-select')).toContainText('准备')
     await card.locator('[data-role="workflow-confirm-comment"]').fill('请补充测试')
     await card.locator('[data-action="workflow-confirm-reject-submit"]').click()
 

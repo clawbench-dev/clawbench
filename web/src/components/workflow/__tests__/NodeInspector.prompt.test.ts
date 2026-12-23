@@ -79,10 +79,10 @@ function mountPromptInspector(prompt = '# 标题\n\n正文 **粗体**', readonly
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+    confirm: { enabled: false },
   }
   const wrapper = mount(NodeInspector, {
-    props: { node, upstreamAgents: [], prevNodes: [{ id: 'n0', name: '准备' }], readonly },
+    props: { node, prevNodes: [{ id: 'n0', name: '准备' }], readonly },
   })
   return { wrapper, node }
 }
@@ -139,6 +139,9 @@ describe('NodeInspector prompt field (markdown preview + drawer editor)', () => 
     expect(rows.map((r) => r.find('.wf-var-token').text())).toEqual(['{{input}}', '{{prev}}', '{{step:n0}}'])
     expect(rows[1].classes()).toContain('is-used')
     expect(rows[0].classes()).not.toContain('is-used')
+    // 每行的说明走项目自己的气泡（v-tip），不是浏览器原生 title。
+    expect(rows[0].attributes('data-tip')).toBe('workflow.node.varInputHint')
+    expect(rows[0].attributes('title')).toBeUndefined()
     // 插入走的是抽屉暴露的 insertText（光标处插入）
     const drawer = wrapper.findAllComponents({ name: 'CodeEditorModal' })
       .find((c) => c.props('language') === 'markdown')!

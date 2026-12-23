@@ -250,31 +250,9 @@ func validateGraphStructure(g Graph, add issueAdder) []Issue {
 
 	// 同源 route 标签不能重复；同源最多一条 default。
 	issues = append(issues, validateEdgeConditions(idx)...)
-	validateConfirmTargets(g, idx, add)
 	// 回边区间不交叉。
 	issues = append(issues, validateBackEdgeRanges(idx)...)
 	return issues
-}
-
-// validateConfirmTargets 校验 confirm.rejectTo 是祖先 agent 节点。
-func validateConfirmTargets(g Graph, idx *graphIndex, add issueAdder) {
-	for _, n := range g.Nodes {
-		if !n.Confirm.Enabled || n.Confirm.RejectTo == "" {
-			continue
-		}
-		target, ok := idx.byID[n.Confirm.RejectTo]
-		if !ok {
-			add(n.ID, "", "打回目标不存在：%s", n.Confirm.RejectTo)
-			continue
-		}
-		if !idx.isAncestor(target.ID, n.ID) {
-			add(n.ID, "", "打回目标必须是本节点的上游：%s", n.Confirm.RejectTo)
-			continue
-		}
-		if target.Type != NodeTypeAgent {
-			add(n.ID, "", "打回目标必须是专家节点：%s", n.Confirm.RejectTo)
-		}
-	}
 }
 
 // validateNode 校验单个节点的字段。
@@ -300,9 +278,6 @@ func validateNode(n Node) []Issue {
 	}
 	if n.TimeoutSec != 0 && (n.TimeoutSec < MinTimeoutSec || n.TimeoutSec > MaxTimeoutSec) {
 		add("超时必须在 %d–%d 秒之间", MinTimeoutSec, MaxTimeoutSec)
-	}
-	if n.Confirm.MaxReworks < 0 || n.Confirm.MaxReworks > MaxMaxReworks {
-		add("最多返工次数必须在 0–%d 之间", MaxMaxReworks)
 	}
 	return issues
 }

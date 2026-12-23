@@ -23,14 +23,7 @@ func (e *engine) enterConfirm(run *Run, state *runState, n Node, row *RunNode, o
 	enterWait(state, clockNow())
 	run.Status = RunWaitingApproval
 	e.persistProgress(run, state)
-	// 返工预算已经用完：这张卡不再是「通过 / 打回」，而是「放行还是中止」
-	// （规格 8.5.5）。以前这里恒写 "confirm"，预算用尽后仍出普通确认卡，
-	// 用户只能一直打回到硬上限才失败，永远见不到预算卡。
-	kind := "confirm"
-	if budgetExhausted(run, n.ID) {
-		kind = "budget"
-	}
-	e.writeConfirmCard(run, n, out.Output, kind, routeTargetName(run.Snapshot, n.ID))
+	e.writeConfirmCard(run, n, out.Output)
 	if err := writeExec1(
 		`UPDATE workflow_run_nodes SET status = 'waiting_approval' WHERE id = ? AND exec_seq = ?`,
 		row.ID, row.ExecSeq,
@@ -61,19 +54,16 @@ func (e *engine) enterAskCard(run *Run, state *runState, n Node, row *RunNode, o
 
 // writeConfirmCard 写一张 WorkflowConfirm 卡片消息。
 //
-// kind=budget 是「返工次数已用完」的第二张卡，语义变成人工放行一次。
-func (e *engine) writeConfirmCard(run *Run, n Node, output, kind, targetName string) {
+// 卡片上「打回」是当场选目标的：RejectTargets 列出这个节点的全部上游专家
+// 步骤（id + 名字），用户点打回时从里面挑一个。图里不再有打回目标配置项。
+func (e *engine) writeConfirmCard(run *Run, n Node, output string) {
 	title := fmt.Sprintf("「%s」完成，等你确认", n.Name)
-	if kind == "budget" {
-		title = fmt.Sprintf("「%s」的返工次数已用完，放行还是中止？", n.Name)
-	}
 	input := confirmCardInput{
-		RunID:    run.ID,
-		NodeID:   n.ID,
-		Title:    title,
-		Preview:  clipText(output, cardPreviewChars),
-		RejectTo: targetName,
-		Kind:     kind,
+		RunID:         run.ID,
+		NodeID:        n.ID,
+		Title:         title,
+		Preview:       clipText(output, cardPreviewChars),
+		RejectTargets: upstreamAgents(run.Snapshot, n.ID),
 	}
 	in, err := json.Marshal(input)
 	if err != nil {
@@ -157,7 +147,7 @@ func findCardInContent(content, nodeID string) (blockIdx int, ok bool) {
 }
 
 // writeConfirmResult 把确认结果写回那张卡片（output + done），落库。
-func writeConfirmResult(run *Run, nodeID, action, comment string) {
+func writeConfirmResult(run *Run, nodeID, action, comment, rejectTo string) {
 	msgID, idx, content, ok := findConfirmMessage(run.SessionID, nodeID)
 	if !ok {
 		slog.Warn("workflow: confirm card not found", "run", run.ID, "node", nodeID)
@@ -167,7 +157,7 @@ func writeConfirmResult(run *Run, nodeID, action, comment string) {
 	if !okb || idx >= len(blocks) {
 		return
 	}
-	payload, err := json.Marshal(map[string]string{"action": action, "comment": comment})
+	payload, err := json.Marshal(confirmResultPayload{Action: action, Comment: comment, RejectTo: rejectTo})
 	if err != nil {
 		return
 	}
@@ -184,16 +174,30 @@ func writeConfirmResult(run *Run, nodeID, action, comment string) {
 	}
 }
 
-// routeTargetName 返回确认卡的打回目标名（没有目标返回空）。
-func routeTargetName(g Graph, nodeID string) string {
-	n := nodeByID(g, nodeID)
-	if n == nil || n.Confirm.RejectTo == "" {
-		return ""
+// confirmResultPayload 是写回卡片 output 的形状：approve/abort 不带 rejectTo。
+type confirmResultPayload struct {
+	Action   string `json:"action"`
+	Comment  string `json:"comment"`
+	RejectTo string `json:"rejectTo,omitempty"`
+}
+
+// upstreamAgents 返回一个节点的全部上游专家步骤（打回可选的候选，按图里的
+// 节点顺序）。打回只能退回上游的专家节点重做——脚本站点没有需要重做的产出。
+func upstreamAgents(g Graph, nodeID string) []confirmTarget {
+	idx := newNodeIndex(g)
+	anc := idx.ancestors[nodeID]
+	var out []confirmTarget
+	for _, id := range idx.nodeID {
+		if id == nodeID || !anc[id] {
+			continue
+		}
+		n := idx.byID[id]
+		if n.Type != NodeTypeAgent {
+			continue
+		}
+		out = append(out, confirmTarget{ID: id, Name: nodeByName(g, id)})
 	}
-	if t := nodeByID(g, n.Confirm.RejectTo); t != nil {
-		return t.Name
-	}
-	return n.Confirm.RejectTo
+	return out
 }
 
 // writeExec1 是 store.WriteExec 的薄包装（cards.go 里只写一行）。

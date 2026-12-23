@@ -92,8 +92,6 @@ type RunNode struct {
 type RunState struct {
 	// EdgeCounts 是每条边被走了几次（回边上限用它）。
 	EdgeCounts map[string]int `json:"edgeCounts,omitempty"`
-	// Reworks 是每个打回目标的返工次数。
-	Reworks map[string]int `json:"reworks,omitempty"`
 	// Counted 是已计入进度分子的节点（只增不减，规格 10.1）。
 	Counted map[string]bool `json:"counted,omitempty"`
 	// Verdicts 是每条边最近一次的判定（走了/没走），就绪判定读它。
@@ -119,9 +117,6 @@ type RunState struct {
 func (s *RunState) ensure() {
 	if s.EdgeCounts == nil {
 		s.EdgeCounts = map[string]int{}
-	}
-	if s.Reworks == nil {
-		s.Reworks = map[string]int{}
 	}
 	if s.Counted == nil {
 		s.Counted = map[string]bool{}

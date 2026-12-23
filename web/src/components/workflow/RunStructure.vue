@@ -69,19 +69,19 @@
           >
             {{ t('workflow.run.openNode') }}
           </button>
-          <button
-            v-if="canRetry(row.status)"
-            class="wf-structure-btn wf-structure-btn-small"
-            :title="t('workflow.run.retryHint')"
-            @click.stop="retry(row.nodeId)"
-          >
-            {{ t('workflow.run.retry') }}
-          </button>
+          <span v-if="canRetry(row.status)" class="wf-structure-retry">
+            <button
+              class="wf-structure-btn wf-structure-btn-small"
+              data-action="workflow-retry-node"
+              @click.stop="retry(row.nodeId)"
+            >
+              {{ t('workflow.run.retry') }}
+            </button>
+            <FieldHelp :text="t('workflow.run.retryHint')" />
+          </span>
         </div>
       </div>
     </div>
-
-    <p v-if="showRetryHint" class="wf-structure-hint">{{ t('workflow.run.retryHint') }}</p>
   </div>
 </template>
 
@@ -98,6 +98,7 @@ import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
 import { formatDuration } from '@/utils/format'
 import RunGraph from './RunGraph.vue'
+import FieldHelp from './FieldHelp.vue'
 import {
   cancelRun,
   computeProgress,
@@ -143,7 +144,6 @@ const percent = computed(() => (progress.value.total ? Math.round((progress.valu
 
 const showCancel = computed(() => props.active || props.run.status === 'paused')
 const showResume = computed(() => props.run.status === 'interrupted' || props.run.status === 'paused')
-const showRetryHint = computed(() => rows.value.some((r) => canRetry(r.status)))
 
 const latestByNode = computed(() => {
   const latest = new Map<string, RunNode>()
@@ -507,9 +507,9 @@ async function retry(nodeId: string) {
   align-items: flex-start;
 }
 
-.wf-structure-hint {
-  margin: 0;
-  font-size: calc(10 * var(--dp));
-  color: var(--text-muted);
+.wf-structure-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 </style>

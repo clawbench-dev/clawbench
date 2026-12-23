@@ -8,7 +8,13 @@ import {
   readConfirmCard,
 } from '@/components/workflow/confirmCard'
 
-const input = { runId: 'run-1', nodeId: 'n1', title: '评审完成', preview: '三个问题', rejectTo: '执行' }
+const input = {
+  runId: 'run-1',
+  nodeId: 'n1',
+  title: '评审完成',
+  preview: '三个问题',
+  rejectTargets: [{ id: 't0', name: '执行' }],
+}
 
 describe('confirmCard', () => {
   it('matches the tool name case-insensitively and nothing else', () => {
@@ -35,7 +41,13 @@ describe('confirmCard', () => {
   it('normalises input into card state', () => {
     const st = readConfirmCard(input, '')
     expect(st).not.toBeNull()
-    expect(st!.input).toEqual({ runId: 'run-1', nodeId: 'n1', title: '评审完成', preview: '三个问题', rejectTo: '执行' })
+    expect(st!.input).toEqual({
+      runId: 'run-1',
+      nodeId: 'n1',
+      title: '评审完成',
+      preview: '三个问题',
+      rejectTargets: [{ id: 't0', name: '执行' }],
+    })
     expect(isConfirmHandled(st)).toBe(false)
   })
 
@@ -51,12 +63,24 @@ describe('confirmCard', () => {
     expect(st!.action).toBe('abort')
   })
 
-  it('requires a comment only for reject', () => {
+  it('requires a comment and a target for reject', () => {
     expect(canSubmitConfirm('approve', '')).toBe(true)
     expect(canSubmitConfirm('abort', '')).toBe(true)
     expect(canSubmitConfirm('reject', '')).toBe(false)
-    expect(canSubmitConfirm('reject', '   ')).toBe(false)
-    expect(canSubmitConfirm('reject', ' 补测试 ')).toBe(true)
+    expect(canSubmitConfirm('reject', '   ', 't0')).toBe(false)
+    expect(canSubmitConfirm('reject', ' 补测试 ')).toBe(false)
+    expect(canSubmitConfirm('reject', ' 补测试 ', '   ')).toBe(false)
+    expect(canSubmitConfirm('reject', ' 补测试 ', 't0')).toBe(true)
+  })
+
+  it('drops malformed reject targets and tolerates a card without any', () => {
+    const none = readConfirmCard({ runId: 'r', nodeId: 'n' }, '')
+    expect(none!.input.rejectTargets).toEqual([])
+    const mixed = readConfirmCard(
+      { runId: 'r', nodeId: 'n', rejectTargets: [{ id: 'a', name: 'A' }, { name: 'no id' }, 'junk', null] },
+      '',
+    )
+    expect(mixed!.input.rejectTargets).toEqual([{ id: 'a', name: 'A' }])
   })
 
   it('maps actions to their done labels', () => {

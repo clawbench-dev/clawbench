@@ -138,14 +138,12 @@ func TestStore_StateRoundTrip(t *testing.T) {
 		Status: RunRunning, Trigger: TriggerManual, TotalNodes: 2,
 	}
 	run.State.EdgeCounts = map[string]int{"e1": 2}
-	run.State.Reworks = map[string]int{"a": 1}
 	run.State.Counted = map[string]bool{"a": true}
 	require.NoError(t, insertRun(run))
 
 	got, err := getRun("r1")
 	require.NoError(t, err)
 	require.Equal(t, 2, got.State.EdgeCounts["e1"])
-	require.Equal(t, 1, got.State.Reworks["a"])
 	require.True(t, got.State.Counted["a"])
 	require.NotNil(t, got.State.Verdicts, "空账本读回时 map 已初始化")
 }

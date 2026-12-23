@@ -25,10 +25,11 @@ func init() {
 // ---------- 图输入（给模型的 schema）----------
 
 // workflowConfirmInput 对应 Node.confirm。
+//
+// 只有「要不要停」这一个开关：打回哪个步骤、能不能打回，都由用户在确认
+// 卡片上当场决定，不写进图里。定时触发的运行会自动跳过确认点。
 type workflowConfirmInput struct {
-	Enabled    bool   `json:"enabled,omitempty" jsonschema:"是否启用：跑完这个节点先停下等用户确认"`
-	RejectTo   string `json:"rejectTo,omitempty" jsonschema:"打回目标节点 id（必须是上游的 agent 节点）"`
-	MaxReworks int    `json:"maxReworks,omitempty" jsonschema:"最多被打回重做几次 0–5，默认 2"`
+	Enabled bool `json:"enabled,omitempty" jsonschema:"是否启用：跑完这个节点停下等用户确认（通过/打回/终止）；定时任务里自动失效"`
 }
 
 // workflowConditionInput 对应 Edge.condition。

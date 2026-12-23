@@ -172,13 +172,19 @@ const (
 
 // confirmCardInput 是 WorkflowConfirm 块的 input（前端契约）。
 type confirmCardInput struct {
-	RunID    string `json:"runId"`
-	NodeID   string `json:"nodeId"`
-	Title    string `json:"title"`
-	Preview  string `json:"preview"`
-	RejectTo string `json:"rejectTo,omitempty"`
-	// Kind 区分「首次确认」与「返工次数用完后的放行确认」。
-	Kind string `json:"kind,omitempty"`
+	RunID   string `json:"runId"`
+	NodeID  string `json:"nodeId"`
+	Title   string `json:"title"`
+	Preview string `json:"preview"`
+	// RejectTargets 是打回可选的步骤（这个节点的上游专家节点）。打回目标不再
+	// 在流程配置里定死，而是用户在卡片上当场选。
+	RejectTargets []confirmTarget `json:"rejectTargets,omitempty"`
+}
+
+// confirmTarget 是一个打回候选：节点 id + 显示名。
+type confirmTarget struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // writeCardMessage 往运行会话写一条只含一张卡片的 assistant 消息，并实时广播

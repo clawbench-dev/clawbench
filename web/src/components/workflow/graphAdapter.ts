@@ -57,7 +57,7 @@ export function createNode(type: NodeType, index = 1): FlowNodeData {
     maxRetries: 0,
     retryDelaySec: 2,
     timeoutSec: 1800,
-    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+    confirm: { enabled: false },
   }
   if (type === 'agent') {
     base.agentId = defaultAgentIdForNewNode()
@@ -177,11 +177,7 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
     maxRetries: data.maxRetries ?? 0,
     retryDelaySec: data.retryDelaySec ?? 2,
     timeoutSec: data.timeoutSec ?? (data.type === 'script' ? 900 : 1800),
-    confirm: {
-      enabled: data.confirm?.enabled ?? false,
-      rejectTo: data.confirm?.rejectTo ?? '',
-      maxReworks: data.confirm?.maxReworks ?? 2,
-    },
+    confirm: { enabled: data.confirm?.enabled ?? false },
   }
 }
 

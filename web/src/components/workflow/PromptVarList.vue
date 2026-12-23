@@ -7,7 +7,8 @@
         :key="v.token"
         class="wf-var-row"
         :class="{ 'is-used': v.used }"
-        :title="v.hint"
+        v-tip="v.hint"
+        :data-tip="v.hint"
       >
         <code class="wf-var-token">{{ v.token }}</code>
         <span class="wf-var-desc">{{ v.desc }}</span>

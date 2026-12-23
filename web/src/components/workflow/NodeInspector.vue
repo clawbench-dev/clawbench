@@ -127,8 +127,17 @@
             <span class="wf-switch-track"></span>
           </span>
           <span class="wf-switch-label">{{ t('workflow.node.allowQuestion') }}</span>
+          <FieldHelp :text="t('workflow.node.allowQuestionHint')" />
         </label>
-        <p class="wf-hint">{{ t('workflow.node.allowQuestionHint') }}</p>
+
+        <label class="wf-switch-row">
+          <span class="wf-switch">
+            <input v-model="node.confirm.enabled" type="checkbox" :disabled="readonly" />
+            <span class="wf-switch-track"></span>
+          </span>
+          <span class="wf-switch-label">{{ t('workflow.node.confirm') }}</span>
+          <FieldHelp :text="t('workflow.node.confirmHint')" />
+        </label>
       </template>
 
       <template v-else>
@@ -219,33 +228,6 @@
           <input v-model.number="node.retryDelaySec" type="number" class="wf-input" min="0" max="60" :disabled="readonly" />
         </div>
       </div>
-
-      <!-- 确认点（只对 agent 节点） -->
-      <template v-if="node.type === 'agent'">
-        <label class="wf-switch-row wf-switch-row-section">
-          <span class="wf-switch">
-            <input v-model="node.confirm.enabled" type="checkbox" :disabled="readonly" />
-            <span class="wf-switch-track"></span>
-          </span>
-          <span class="wf-switch-label">{{ t('workflow.node.confirm') }}</span>
-        </label>
-        <template v-if="node.confirm.enabled">
-          <div class="wf-field">
-            <label class="wf-label">{{ t('workflow.node.rejectTo') }}</label>
-            <MenuSelect
-              :model-value="node.confirm.rejectTo || ''"
-              :options="rejectTargetOptions"
-              :match-trigger-width="true"
-              :disabled="readonly"
-              :placeholder="t('workflow.node.rejectToPlaceholder')"
-              @update:model-value="(v: unknown) => (node.confirm.rejectTo = String(v))"
-            />          </div>
-          <div class="wf-field">
-            <label class="wf-label">{{ t('workflow.node.maxReworks') }}</label>
-            <input v-model.number="node.confirm.maxReworks" type="number" class="wf-input" min="0" max="5" :disabled="readonly" />
-          </div>
-        </template>
-      </template>
     </template>
 
     <AgentMCPDrawer :open="mcpDrawerOpen" :agent="agentRef as any" @close="mcpDrawerOpen = false" />
@@ -325,6 +307,7 @@ import AgentIcon from '@/components/common/AgentIcon.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import CodeEditorModal from '@/components/common/CodeEditorModal.vue'
 import PromptVarList from './PromptVarList.vue'
+import FieldHelp from './FieldHelp.vue'
 import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
 import '@/assets/modal-footer-btn.css'
 import AgentMCPDrawer from '@/components/settings/AgentMCPDrawer.vue'
@@ -343,8 +326,6 @@ import type { FlowNodeData } from './graphAdapter'
 
 const props = defineProps<{
   node: FlowNodeData
-  /** 上游 agent 节点（打回目标只能从这里选）。 */
-  upstreamAgents: Array<{ id: string; name: string }>
   /** `{{step:id}}` 变量可引用的前序节点。 */
   prevNodes: Array<{ id: string; name: string }>
   readonly: boolean
@@ -506,8 +487,6 @@ const modelOptions = computed(() => {
   const models = getAgentModels(props.node.agentId) as Array<{ id: string; name: string }>
   return models.map((m) => ({ value: m.id, label: m.name }))
 })
-
-const rejectTargetOptions = computed(() => props.upstreamAgents.map((n) => ({ value: n.id, label: n.name })))
 
 /**
  * 变量清单：本次输入 / 上一步产出 / 每个前序节点，同一种行。
@@ -846,12 +825,6 @@ function onAgentChange(v: unknown) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.wf-switch-row-section {
-  margin-top: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border-color);
 }
 
 .wf-switch {
