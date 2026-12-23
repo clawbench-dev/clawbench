@@ -202,14 +202,19 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 	if err := moveInTransaction(func(tx *sql.Tx) error {
 		// Checked here because the scheduler starts queued tasks on its own: a
 		// task it picked up before this transaction would run in the old project.
+		// The count catches a member whose first task started and ended since the
+		// members were listed: it would be left behind.
 		var pending bool
+		var memberCount int
 		if err := tx.QueryRowContext(
 			context.Background(),
-			"SELECT EXISTS(SELECT 1 FROM delegate_tasks WHERE lead_session_id = ? AND status IN ('queued','running'))", sessionID,
-		).Scan(&pending); err != nil {
+			`SELECT EXISTS(SELECT 1 FROM delegate_tasks WHERE lead_session_id = ? AND status IN ('queued','running')),
+				(SELECT COUNT(*) FROM chat_sessions WHERE group_id = ? AND session_type = ?)`,
+			sessionID, sessionID, store.SessionTypeDelegateMember,
+		).Scan(&pending, &memberCount); err != nil {
 			return fmt.Errorf("check delegated tasks: %w", err)
 		}
-		if pending {
+		if pending || memberCount != len(members) {
 			return ErrMoveDelegateBusy
 		}
 		for i, id := range sessionIDs {

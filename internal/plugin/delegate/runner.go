@@ -15,6 +15,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/cardtext"
 	"clawbench/internal/chatcontent"
+	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
 	"clawbench/internal/store"
@@ -245,7 +246,7 @@ func (e *engine) run(owner context.Context, r *runningTask, m member) {
 	status, result, failure = e.work(ctx, r, m)
 	if ok {
 		if after, got := fingerprint(ctx, r.project); got && before != after && !r.executeOverlap.Load() {
-			warning = "只读成员运行期间项目文件发生了变化，请检查"
+			warning = i18n.T(i18n.LocalizerForLocale(model.Language), "DelegateReadonlyFilesChanged")
 		}
 	}
 }

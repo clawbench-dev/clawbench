@@ -501,6 +501,9 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	if _, err := db.Exec(dbschema.AgentDDL); err != nil {
 		t.Fatalf("failed to create agent tables: %v", err)
 	}
+	if _, err := db.Exec(dbschema.DelegateDDL); err != nil {
+		t.Fatalf("failed to create delegate tables: %v", err)
+	}
 
 	// Create file share tables
 	if _, err := db.Exec(dbschema.FileSharesDDL); err != nil {
