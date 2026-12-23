@@ -3462,6 +3462,7 @@ export default {
     pairCopyCode: 'Copy',
     pairCopyCmd: 'Copy',
     pairRunHint: 'Run the command below on a machine inside that network; or start from the download page.',
+    pairFingerprintHint: 'The command carries the server certificate fingerprint; the bridge verifies it itself and refuses to connect on a mismatch.',
     pairOnceHint: 'The code is single-use and short-lived; the credential stays on the bridge only and the server stores just its hash.',
     pairClose: 'Close',
     pairGenerate: 'Generate pairing code',

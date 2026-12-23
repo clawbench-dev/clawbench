@@ -3475,6 +3475,7 @@ export default {
     pairCopyCode: '复制',
     pairCopyCmd: '复制',
     pairRunHint: '在那个网络里的机器上运行下面的命令；也可以从下载页开始。',
+    pairFingerprintHint: '命令里带了服务端的证书指纹，桥接器会自己核对；对不上就拒绝连接。',
     pairOnceHint: '配对码单次使用、短时有效；凭据只保存在桥接器本机，服务端只存摘要。',
     pairClose: '关闭',
     pairGenerate: '生成配对码',

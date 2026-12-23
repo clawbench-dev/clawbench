@@ -15484,8 +15484,13 @@ paths:
         已登录用户生成短时（10 分钟）单次使用的配对码，用于给独立部署的桥接器配对。
         请求体可省略（`{}`）；返回 `{code, expires_at}`（`code` 形如 `ABCD-EFGH-IJKL-MNOP`，
         `expires_at` 为 RFC3339）。配对码只存内存，重启即失效。
+
+        当本次请求走 HTTPS 且服务端证书是自签名时，额外返回 `fingerprint`（叶证书
+        SHA-256，冒号大写，与 `GET /api/config/tls` 一致）：前端把它写进一键复制的
+        `clawbench-bridge pair --fingerprint`，桥接器自己核对证书，不用人工比对。
+        纯 HTTP 或 CA 签发证书时不返回该字段。
       responses:
-        "200": { description: "`{code, expires_at}`" }
+        "200": { description: "`{code, expires_at, fingerprint?}`" }
         "405": { description: 方法不允许 }
 
   /api/connections/pair:

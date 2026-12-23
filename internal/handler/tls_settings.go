@@ -22,6 +22,31 @@ import (
 	"clawbench/internal/model"
 )
 
+// servingTLSCert is the leaf certificate THIS process was started with. The
+// files on disk can be replaced at any time (the settings panel generates a
+// new pair that only takes effect after a restart), so anything that pins
+// "the certificate this server presents" (the pairing command) must use what
+// the listener actually serves, not whatever is on disk right now.
+var servingTLSCert struct {
+	fingerprint string
+	selfSigned  bool
+}
+
+// SetServingTLSCert records the certificate file the HTTPS listener was
+// started with. Called once at startup; "" (plain HTTP) clears it.
+func SetServingTLSCert(certFile string) {
+	leaf := parseLeaf(certFile)
+	if leaf == nil {
+		servingTLSCert = struct {
+			fingerprint string
+			selfSigned  bool
+		}{}
+		return
+	}
+	servingTLSCert.fingerprint = certFingerprint(leaf)
+	servingTLSCert.selfSigned = isSelfSignedLeaf(leaf)
+}
+
 // tlsStatusResponse is what both endpoints return: enough for the panel to
 // render the current state without a second round trip.
 type tlsStatusResponse struct {
