@@ -90,3 +90,23 @@ describe('chat title bar session-sidebar re-open button', () => {
     expect(src).not.toContain('chat-title-edit-btn')
   })
 })
+
+describe('chat title bar narrow-screen session list button', () => {
+  // 窄屏没有常驻侧栏；工作流运行会话又把输入栏整块藏掉（会话列表的那个胶囊
+  // 按钮跟着没了），所以标题栏自己补一个同功能的入口：打开会话抽屉。
+  it('renders on narrow screens only and opens the shared session drawer', () => {
+    const src = readWebFile('src/App.vue')
+    const start = src.indexOf('data-action="open-session-list"')
+    expect(start).toBeGreaterThan(-1)
+    const btnStart = src.lastIndexOf('<button', start)
+    const btnEnd = src.indexOf('</button>', start)
+    const block = src.slice(btnStart, btnEnd)
+
+    expect(block).toContain('v-if="!isWideScreen"')
+    expect(block).toContain('@click.stop="sessionIdentity.openSessionTab()"')
+    expect(block).toContain(`:title="t('chat.actions.actionSession')"`)
+    expect(block).toContain(`:aria-label="t('chat.actions.actionSession')"`)
+    expect(block).toContain('<List')
+    expect(src).toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
+  })
+})

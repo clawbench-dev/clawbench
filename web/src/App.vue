@@ -486,6 +486,22 @@
                     >
                       <PanelLeftOpen :size="16" />
                     </button>
+                    <!-- Narrow screens get the session-list entry here so a
+                         workflow run overview (whose composer — and with it the
+                         composer's 会话列表 pill — is hidden) is never a dead
+                         end: sessionIdentity.openSessionTab() is the composer
+                         pill's own action (opens the session drawer), not the
+                         wide-screen sidebar expand above. -->
+                    <button
+                      v-if="!isWideScreen"
+                      class="chat-title-sidebar-btn"
+                      data-action="open-session-list"
+                      :title="t('chat.actions.actionSession')"
+                      :aria-label="t('chat.actions.actionSession')"
+                      @click.stop="sessionIdentity.openSessionTab()"
+                    >
+                      <List :size="16" />
+                    </button>
                   </div>
                   <!-- Chat Tab (title bar is now the shared one above) -->
                   <TabPanel class="chat-tab-panel" noHeader tabId="chat" :activeTab="chatActive" :overlay-scope="false">
@@ -860,7 +876,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { Boxes, MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, Pencil, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
+import { Boxes, MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, Pencil, Star, Clock, PanelLeftOpen, List } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'

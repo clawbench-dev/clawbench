@@ -39,12 +39,13 @@
         @click="openNode(row)"
       >
         <i v-if="row.status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
-        <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
-        <div class="wf-structure-row-main">
-          <div class="wf-structure-row-title">
-            <span class="wf-structure-row-name">{{ row.name }}</span>
-            <span v-if="row.iteration > 0" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
-            <span class="wf-structure-row-status">
+        <!-- 第一行：状态点 + 名字 + 状态 + 操作（操作不让出整列宽度）
+             正文在下面占满整张卡片的宽度。 -->
+        <div class="wf-structure-row-head">
+          <span class="wf-status-dot" :data-tone="runStatusTone(row.status)"></span>
+          <span class="wf-structure-row-name">{{ row.name }}</span>
+          <span v-if="row.iteration > 0" class="wf-structure-round">{{ t('workflow.run.round', { n: row.iteration + 1 }) }}</span>
+          <span class="wf-structure-row-status">
             <CheckCircle2
               v-if="row.status === 'succeeded'"
               class="wf-status-icon"
@@ -65,7 +66,28 @@
             />
             {{ t(`workflow.status.${runStatusKey(row.status)}`) }}
           </span>
+          <div class="wf-structure-row-actions">
+            <button
+              v-if="row.sessionId"
+              class="wf-structure-btn wf-structure-btn-small"
+              data-action="workflow-open-node"
+              @click.stop="openNode(row)"
+            >
+              {{ t('workflow.run.openNode') }}
+            </button>
+            <span v-if="canRetry(row.status)" class="wf-structure-retry">
+              <button
+                class="wf-structure-btn wf-structure-btn-small"
+                data-action="workflow-retry-node"
+                @click.stop="retry(row.nodeId)"
+              >
+                {{ t('workflow.run.retry') }}
+              </button>
+              <FieldHelp :text="t('workflow.run.retryHint')" />
+            </span>
           </div>
+        </div>
+        <div class="wf-structure-row-main">
           <div class="wf-structure-row-meta">
             <span v-if="row.agentId">{{ row.agentId }}</span>
             <span v-if="row.durationMs > 0">{{ formatDuration(row.durationMs) }}</span>
@@ -73,26 +95,6 @@
           </div>
           <div v-if="row.output" class="wf-structure-row-output">{{ truncate(row.output) }}</div>
           <div v-if="row.error" class="wf-structure-row-error">{{ truncate(row.error) }}</div>
-        </div>
-        <div class="wf-structure-row-actions">
-          <button
-            v-if="row.sessionId"
-            class="wf-structure-btn wf-structure-btn-small"
-            data-action="workflow-open-node"
-            @click.stop="openNode(row)"
-          >
-            {{ t('workflow.run.openNode') }}
-          </button>
-          <span v-if="canRetry(row.status)" class="wf-structure-retry">
-            <button
-              class="wf-structure-btn wf-structure-btn-small"
-              data-action="workflow-retry-node"
-              @click.stop="retry(row.nodeId)"
-            >
-              {{ t('workflow.run.retry') }}
-            </button>
-            <FieldHelp :text="t('workflow.run.retryHint')" />
-          </span>
         </div>
       </div>
     </div>
@@ -309,8 +311,13 @@ async function retry(nodeId: string) {
 }
 
 .wf-structure-btn-small {
-  font-size: calc(10 * var(--dp));
-  padding: 0 5px;
+  /* 节点卡片里的行内按钮（进入会话 / 重跑）：24dp 只是底部基准，但 11dp 字号
+     + 6dp 左右内边距看起来仍是碎块；放大到 28dp 高、12dp 字、10dp 左右内边距，
+     和卡片里正文的字号保持同一视觉重量的层级。 */
+  min-height: calc(28 * var(--dp));
+  font-size: var(--font-size-sm);
+  padding: 0 var(--space-5);
+  line-height: 1.2;
 }
 
 .wf-status-dot {
@@ -410,14 +417,15 @@ async function retry(nodeId: string) {
 .wf-structure-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  margin-top: var(--space-1);
+  gap: var(--space-5);
+  margin-top: var(--space-3);
 }
 
 .wf-structure-row {
   display: flex;
+  flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-2);
+  padding: var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
   background: var(--bg-secondary);
@@ -436,7 +444,9 @@ async function retry(nodeId: string) {
   min-width: 0;
 }
 
-.wf-structure-row-title {
+/* 标题行含操作按钮，只占一行高；下面的正文（输出 / 错误）不在它会让出的
+   窄列里排，直接占满卡片宽度。 */
+.wf-structure-row-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -488,8 +498,10 @@ async function retry(nodeId: string) {
 
 .wf-structure-row-actions {
   flex: none;
+  margin-left: auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .wf-structure-retry {
