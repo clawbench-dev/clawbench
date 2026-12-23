@@ -20,8 +20,12 @@ import { Controls } from '@vue-flow/controls'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
-import { ArrowLeft, ListChecks, Pencil, Play, RefreshCw, Save, X } from 'lucide-vue-next'
+import { ArrowLeft, Bot, ListChecks, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, ShieldOff, SlidersHorizontal, TerminalSquare, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import ActionBar from '@/components/common/ActionBar.vue'
+import PopupMenu from '@/components/common/PopupMenu.vue'
+import SplitDivider from '@/components/common/SplitDivider.vue'
+import { readPanelState, writePanelState } from '@/utils/panelState'
 import { appLog } from '@/utils/appLog'
 import { getWideScreenState, toggleChatPane } from '@/composables/useWideScreenLayout'
 import { useDialog } from '@/composables/useDialog'
@@ -30,7 +34,6 @@ import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
 import WorkflowNodeView from './WorkflowNode.vue'
 import WorkflowEdgeView from './WorkflowEdge.vue'
-import NodePalette from './NodePalette.vue'
 import { buildWorkflowRenamePromptOptions } from './renamePrompt'
 import NodeInspector from './NodeInspector.vue'
 import EdgeInspector from './EdgeInspector.vue'
@@ -98,6 +101,25 @@ function tryFit() {
 }
 onNodesInitialized(() => tryFit())
 const hostEl = ref<HTMLElement | null>(null)
+const bodyEl = ref<HTMLElement | null>(null)
+
+// ── 右侧属性面板宽度（拖拽分隔线，走公共 SplitDivider）──
+// 与 TocDock 一样直接以 CSS px 存盘；宽度夹在 [MIN, MAX] 之间。
+const WF_INSPECTOR_MIN_WIDTH = 200
+const WF_INSPECTOR_MAX_WIDTH = 560
+function clampInspectorWidth(w: number): number {
+  return Math.min(WF_INSPECTOR_MAX_WIDTH, Math.max(WF_INSPECTOR_MIN_WIDTH, Math.round(w)))
+}
+const inspectorWidth = ref(clampInspectorWidth(readPanelState<number>('workflowInspectorWidth')))
+function onInspectorDrag(clientX: number) {
+  const rect = bodyEl.value?.getBoundingClientRect()
+  if (!rect || rect.width <= 0) return
+  const width = clampInspectorWidth(rect.right - clientX)
+  inspectorWidth.value = width
+  if (!writePanelState('workflowInspectorWidth', width)) {
+    appLog.w(TAG, 'persist inspector width failed')
+  }
+}
 
 /** 画布中心（屏幕坐标），新节点落在视口中央（spec 12.3）。 */
 function hostWidth(): number {
@@ -129,6 +151,14 @@ let suppressDirty = false
 
 const selectedNodeId = ref<string | null>(null)
 const selectedEdgeId = ref<string | null>(null)
+/** 没选中任何东西时，用户点边缘把手手动拉出空面板。 */
+const inspectorPinned = ref(false)
+const hasSelection = computed(() => !!(selectedEdgeId.value || selectedNodeId.value))
+const showInspector = computed(() => hasSelection.value || inspectorPinned.value)
+function closeInspector() {
+  inspectorPinned.value = false
+  clearSelection()
+}
 // 连线 data 对象不在 Vue 的深度追踪里（Vue Flow 内部持有），靠这个计数让
 // currentGraph 重新取一次值、让未保存提示亮起来。
 const edgeEditTick = ref(0)
@@ -315,6 +345,22 @@ function markDirty() {
 }
 
 // ── Node / edge operations ──
+const addMenuOpen = ref(false)
+const addBtn = ref<HTMLElement | null>(null)
+
+/** ＋号里的两种节点：先选是哪一种，再落到画布中央。 */
+function addNodeFromMenu(type: NodeType) {
+  addMenuOpen.value = false
+  addNode(type)
+}
+
+function toggleAutoApprove() {
+  if (locked.value) return
+  autoApprove.value = !autoApprove.value
+  // 图标开关只剩图标一条线索，点完报一次新状态（设计规范：开关类按钮必须报 toast）。
+  toast.show(t(autoApprove.value ? 'workflow.canvas.autoApproveOn' : 'workflow.canvas.autoApproveOff'))
+}
+
 function addNode(type: NodeType) {
   if (locked.value) return
   const pos = screenToFlowCoordinate({ x: hostWidth() / 2, y: hostHeight() / 2 })
@@ -355,6 +401,8 @@ function onEdgeClick(payload: { edge: Edge }) {
 function clearSelection() {
   selectedNodeId.value = null
   selectedEdgeId.value = null
+  // 点空白处收起：手动拉出的空面板也一并收回去。
+  inspectorPinned.value = false
 }
 
 function onNodeMoved() {
@@ -641,9 +689,11 @@ function onDrop(e: DragEvent) {
 
 <template>
   <div class="wf-canvas-shell">
-    <!-- Header -->
+    <!-- Header：名称区（动态占用，有最小值）+ 右侧工具块（ActionBar 图标行）。
+         工具块自带一层浅底 + 圆角 + 左边一条分隔线：即使名称被压到最短，两边
+         仍是「文字标题 | 有底的工具块」两块东西，不会糊成一条。 -->
     <div class="wf-canvas-header">
-      <button class="wf-icon-btn" :title="t('common.back')" data-action="workflow-back" @click="requestBack">
+      <button class="wf-icon-btn" :title="t('common.back')" :aria-label="t('common.back')" data-action="workflow-back" @click="requestBack" v-tip>
         <ArrowLeft :size="16" />
       </button>
       <button
@@ -655,41 +705,75 @@ function onDrop(e: DragEvent) {
         <span class="wf-name-text">{{ name || t('workflow.list.namePlaceholder') }}</span>
         <Pencil v-if="!locked" :size="12" />
       </button>
-      <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')"></span>
+      <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')" v-tip></span>
 
-      <div class="wf-header-actions">
+      <div class="wf-header-toolbar">
         <span v-if="readonly" class="wf-run-banner">{{ t('workflow.canvas.runReadonly') }}</span>
         <span v-else-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
-        <button class="wf-btn" data-action="workflow-refresh" :title="t('workflow.canvas.refresh')" @click="refreshCanvas">
-          <RefreshCw :size="13" />
-          <span>{{ t('workflow.canvas.refresh') }}</span>
-        </button>
-        <label v-if="!appOwned" class="wf-auto-approve" :title="t('workflow.canvas.autoApproveHint')">
-          <input v-model="autoApprove" type="checkbox" :disabled="locked" data-role="workflow-auto-approve" />
-          <span>{{ t('workflow.canvas.autoApprove') }}</span>
-        </label>
-        <template v-if="!readonly">
-          <button ref="checkBtn" class="wf-btn" data-action="workflow-check" :disabled="saving" @click="toggleIssues">
-            <ListChecks :size="13" />
-            <span>{{ t('workflow.check.button') }}</span>
-            <span v-if="issueCount" class="wf-badge-count">{{ issueCount }}</span>
-          </button>
-          <button v-if="!appOwned" class="wf-btn" data-action="workflow-save" :disabled="saving || !dirty" @click="save">
-            <Save :size="13" />
-            <span>{{ saving ? t('workflow.canvas.saving') : t('common.save') }}</span>
+        <ActionBar class="wf-header-actions" mode="menu" align="end" size="header" v-tip>
+          <button
+            type="button"
+            class="header-btn"
+            data-action="workflow-refresh"
+            :title="t('workflow.canvas.refresh')"
+            :aria-label="t('workflow.canvas.refresh')"
+            @click="refreshCanvas"
+          >
+            <RefreshCw :size="14" />
           </button>
           <button
-            class="wf-btn wf-btn-primary"
-            data-action="workflow-run"
-            :disabled="saving"
-            :title="runBlockedHint"
-            @click="startRunFromCanvas"
+            v-if="!appOwned"
+            type="button"
+            class="header-btn"
+            :class="{ active: autoApprove }"
+            data-role="workflow-auto-approve"
+            :disabled="locked"
+            :aria-pressed="autoApprove"
+            :title="t('workflow.canvas.autoApproveHint')"
+            :aria-label="t('workflow.canvas.autoApprove')"
+            @click="toggleAutoApprove"
           >
-            <Play :size="13" />
-            <span>{{ t('workflow.canvas.run') }}</span>
-            <span v-if="!canRun" class="wf-badge-count">{{ issueCount }}</span>
+            <ShieldCheck v-if="autoApprove" :size="14" />
+            <ShieldOff v-else :size="14" />
           </button>
-        </template>
+          <template v-if="!readonly">
+            <button
+              ref="checkBtn"
+              type="button"
+              class="header-btn"
+              data-action="workflow-check"
+              :disabled="saving"
+              :title="issueCount ? `${t('workflow.check.button')} (${issueCount})` : t('workflow.check.button')"
+              :aria-label="t('workflow.check.button')"
+              @click="toggleIssues"
+            >
+              <ListChecks :size="14" />
+            </button>
+            <button
+              v-if="!appOwned"
+              type="button"
+              class="header-btn"
+              data-action="workflow-save"
+              :disabled="saving || !dirty"
+              :title="saving ? t('workflow.canvas.saving') : t('common.save')"
+              :aria-label="t('common.save')"
+              @click="save"
+            >
+              <Save :size="14" />
+            </button>
+            <button
+              type="button"
+              class="header-btn is-primary"
+              data-action="workflow-run"
+              :disabled="saving"
+              :title="runBlockedHint || t('workflow.canvas.run')"
+              :aria-label="t('workflow.canvas.run')"
+              @click="startRunFromCanvas"
+            >
+              <Play :size="14" />
+            </button>
+          </template>
+        </ActionBar>
       </div>
     </div>
 
@@ -699,8 +783,32 @@ function onDrop(e: DragEvent) {
       <button class="wf-btn" @click="load">{{ t('common.retry') }}</button>
     </div>
 
-    <div v-else class="wf-canvas-body">
-      <NodePalette :readonly="locked" @add="addNode" />
+    <div v-else class="wf-canvas-body" ref="bodyEl">
+      <!-- 创建节点：画布左上角的圆形加号悬浮按钮。两种节点，点开先选是哪一种。 -->
+      <button
+        v-if="!readonly"
+        ref="addBtn"
+        type="button"
+        class="wf-add-fab"
+        data-action="workflow-add-node"
+        :disabled="locked"
+        :title="t('workflow.node.add')"
+        :aria-label="t('workflow.node.add')"
+        v-tip
+        @click.stop="addMenuOpen = !addMenuOpen"
+      >
+        <Plus :size="20" />
+      </button>
+      <PopupMenu v-model:show="addMenuOpen" :target-element="addBtn" :menu-items-count="2" anchor="left">
+        <button class="ab-menu-item" type="button" data-node-type="agent" :disabled="locked" @click="addNodeFromMenu('agent')">
+          <Bot :size="14" />
+          <span>{{ t('workflow.node.typeAgent') }}</span>
+        </button>
+        <button class="ab-menu-item" type="button" data-node-type="script" :disabled="locked" @click="addNodeFromMenu('script')">
+          <TerminalSquare :size="14" />
+          <span>{{ t('workflow.node.typeScript') }}</span>
+        </button>
+      </PopupMenu>
 
       <div ref="hostEl" class="wf-vueflow-host" @drop="onDrop" @dragover.prevent>
         <VueFlow
@@ -727,12 +835,34 @@ function onDrop(e: DragEvent) {
         </VueFlow>
       </div>
 
-      <!-- 窄屏（手机）不给空属性面板留一列：它会把画布挤成 0 宽。选中节点后
-           面板以覆盖层出现，画布仍占满。 -->
+      <SplitDivider
+        v-if="wide.isWideScreen.value && showInspector"
+        orientation="horizontal"
+        :title="t('common.dragToResize')"
+        @dragmove="onInspectorDrag"
+      />
+
+      <!-- 未选中任何节点/连线时右侧面板收起来，画布占满。边缘留一个小把手，
+           想手工打开空面板看提示时可以拉出来。 -->
+      <button
+        v-if="wide.isWideScreen.value && !showInspector"
+        type="button"
+        class="wf-inspector-expand"
+        data-action="workflow-inspector-open"
+        :title="t('workflow.canvas.openInspector')"
+        :aria-label="t('workflow.canvas.openInspector')"
+        @click="inspectorPinned = true"
+      >
+        <SlidersHorizontal :size="14" />
+      </button>
+
+      <!-- 宽屏：选中或手动展开时才占一列；窄屏（手机）：只有选中才以覆盖层出现，
+           否则会把画布挤成 0 宽。 -->
       <div
-        v-if="wide.isWideScreen.value || selectedEdge || selectedNodeData"
+        v-if="wide.isWideScreen.value ? showInspector : hasSelection"
         class="wf-inspector-slot"
         :class="{ 'is-overlay': !wide.isWideScreen.value }"
+        :style="wide.isWideScreen.value ? { width: `${inspectorWidth}px` } : undefined"
       >
         <button
           v-if="!wide.isWideScreen.value"
@@ -760,7 +890,17 @@ function onDrop(e: DragEvent) {
           :readonly="locked"
           @delete="deleteSelected"
         />
-        <div v-else class="wf-inspector-empty">{{ t('workflow.canvas.selectHint') }}</div>
+        <div v-else class="wf-inspector-empty">
+          <p class="wf-inspector-empty-text">{{ t('workflow.canvas.selectHint') }}</p>
+          <button
+            v-if="wide.isWideScreen.value"
+            type="button"
+            class="wf-inspector-collapse"
+            @click="closeInspector"
+          >
+            {{ t('workflow.canvas.hideInspector') }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -807,8 +947,11 @@ function onDrop(e: DragEvent) {
 }
 
 .wf-name-btn {
-  flex: 0 1 calc(220 * var(--dp));
-  min-width: 0;
+  /* 宽度跟名称走：占多少内容就多宽，不再固定 220dp。空间不够时由
+     flex-shrink 压到 min-width 为止，再长就省略号。 */
+  flex: 0 1 auto;
+  min-width: calc(80 * var(--dp));
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -825,7 +968,7 @@ function onDrop(e: DragEvent) {
 .wf-name-btn:hover:not(:disabled),
 .wf-name-btn:focus-visible {
   border-color: var(--border-color);
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
   outline: none;
 }
 
@@ -848,16 +991,42 @@ function onDrop(e: DragEvent) {
   flex: none;
 }
 
-.wf-header-actions {
+/* 右侧工具块：自带一层浅底 + 圆角 + 左边一条分隔线。名称被压到最短时，
+   左边是标题文字、右边是有底的工具块，两块视觉上分得开。 */
+.wf-header-toolbar {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: calc(2 * var(--dp)) calc(4 * var(--dp));
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.wf-header-actions {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Only what the shared ActionBar row rules do NOT set (same as the other
+   panels' .header-btn). */
+.header-btn {
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .wf-run-banner {
   font-size: var(--font-size-xs);
   color: var(--color-warning, #e08a00);
+  white-space: nowrap;
+  flex: none;
 }
 
 .wf-btn {
@@ -874,7 +1043,7 @@ function onDrop(e: DragEvent) {
 }
 
 .wf-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
 }
 
 .wf-btn:disabled {
@@ -890,6 +1059,7 @@ function onDrop(e: DragEvent) {
 
 .wf-btn-primary:hover:not(:disabled) {
   background: var(--accent-hover, var(--accent-color));
+  border-color: var(--accent-hover, var(--accent-color));
 }
 
 .wf-badge-count {
@@ -930,15 +1100,45 @@ function onDrop(e: DragEvent) {
   background: var(--bg-primary);
 }
 
+/* 画布左上角的圆形加号悬浮按钮。 */
+.wf-add-fab {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(40 * var(--dp));
+  height: calc(40 * var(--dp));
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--accent-color);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
+.wf-add-fab:hover:not(:disabled) {
+  background: var(--accent-hover, var(--accent-color));
+}
+
+.wf-add-fab:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .wf-vueflow {
   width: 100%;
   height: 100%;
 }
 
 .wf-inspector-slot {
+  /* 宽度由内联样式给出（拖拽 SplitDivider 写入），默认与原来的 280dp 一致。
+     不再画 border-left：分隔线由拖拽条自己画，留着会是双线。 */
   width: calc(280 * var(--dp));
   flex: none;
-  border-left: 1px solid var(--border-color);
   background: var(--bg-secondary);
   min-height: 0;
   overflow: hidden;
@@ -952,6 +1152,34 @@ function onDrop(e: DragEvent) {
   width: min(calc(320 * var(--dp)), 86%);
   z-index: 6;
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.22);
+}
+
+/* 右边缘的小把手：没选中节点/连线、面板收起来时贴在画布右边缘，点一下拉出空面板。 */
+.wf-inspector-expand {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(22 * var(--dp));
+  height: calc(44 * var(--dp));
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-right: none;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.wf-inspector-expand:hover {
+  color: var(--text-primary);
+  /* 不要 --bg-hover：那个值是半透明的 rgba，盖上去反而让实底按钮变透明。
+     用「在面板底色上压 10% 文字色」的不透明叠色，36 个主题都有效。 */
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
 }
 
 .wf-inspector-overlay-close {
@@ -978,6 +1206,24 @@ function onDrop(e: DragEvent) {
   line-height: 1.6;
 }
 
+.wf-inspector-empty-text {
+  margin: 0 0 var(--space-3);
+}
+
+.wf-inspector-collapse {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  padding: calc(4 * var(--dp)) var(--space-3);
+  cursor: pointer;
+}
+
+.wf-inspector-collapse:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 10%, var(--bg-primary));
+}
 
 /* Vue Flow's dark surfaces come from CSS variables; keep node/edge chrome on
    the app's own tokens instead of the library's default greys. */

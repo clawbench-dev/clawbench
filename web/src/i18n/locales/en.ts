@@ -8162,6 +8162,10 @@ export default {
       palette: 'Nodes',
       paletteHint: 'Click to add a node at the centre; drag from the right dot to another node to connect.',
       selectHint: 'Select a node or an edge to configure it here.',
+      openInspector: 'Open the configuration panel',
+      hideInspector: 'Hide panel',
+      autoApproveOn: 'Auto-approve: on',
+      autoApproveOff: 'Auto-approve: off',
       unsaved: 'Unsaved changes',
       saving: 'Saving…',
       run: 'Run',
@@ -8191,6 +8195,7 @@ export default {
       missingScript: '"{name}" has an empty script',
     },
     node: {
+      add: 'Add a node',
       typeAgent: 'Agent step',
       typeScript: 'Script step',
       untitled: 'Untitled',

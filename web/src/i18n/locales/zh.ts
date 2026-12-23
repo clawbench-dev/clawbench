@@ -8174,6 +8174,10 @@ export default {
       palette: '节点',
       paletteHint: '点一下在画布中央加一个节点；从右侧圆点拖到另一个节点即可连线。',
       selectHint: '点一个节点或连线，在这里配置它。',
+      openInspector: '展开配置面板',
+      hideInspector: '收起面板',
+      autoApproveOn: '自动同意审批：已开启',
+      autoApproveOff: '自动同意审批：已关闭',
       unsaved: '有未保存的修改',
       saving: '保存中…',
       run: '运行',
@@ -8203,6 +8207,7 @@ export default {
       missingScript: '「{name}」的脚本是空的',
     },
     node: {
+      add: '添加节点',
       typeAgent: '专家步骤',
       typeScript: '脚本步骤',
       untitled: '未命名',

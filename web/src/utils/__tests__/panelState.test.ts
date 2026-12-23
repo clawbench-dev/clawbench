@@ -44,6 +44,7 @@ describe('panelState registry shape', () => {
       'fmPreviewOpen', 'mailSplitRatio', 'kbSplitRatio', 'gitSplitRatio', 'gitBranchCollapsed', 'gitWorktreeCollapsed',
       'gitManageTab', 'leftTab', 'dockHidden', 'dockOrder', 'dockPreset',
       'statsTab', 'statsRange', 'gitFileViewMode', 'fileTreeExpanded',
+      'workflowInspectorWidth',
     ]
     expect(new Set(declared)).toEqual(new Set(Object.keys(PANEL_ENTRIES)))
   })
