@@ -156,6 +156,14 @@ describe('install.ps1', () => {
     expect(src).toContain('registry.npmmirror.com')
   })
 
+  it('Node.js 下载与换源重试都显示进度并设置超时', () => {
+    const src = readFileSync(INSTALL_PS1, 'utf8')
+    expect(src).toMatch(/function Download-Node[^}]*\$ProgressPreference = 'Continue'[^}]*Invoke-WebRequest[^\n]*-OutFile \$Destination[^\n]*-TimeoutSec [1-9]\d*/)
+    expect(src.match(/Download-Node \$url \$zip/g)).toHaveLength(2)
+    expect(src).not.toContain('.DownloadFile(')
+    expect(src).toMatch(/Write-Warn "镜像下载失败：\$\(\$_\.Exception\.Message\)/)
+  })
+
   it('走用户级 PATH，不碰系统环境变量', () => {
     const src = readFileSync(INSTALL_PS1, 'utf8')
     expect(src).toContain("[Environment]::SetEnvironmentVariable('Path', (($parts + $Dir) -join ';'), 'User')")
