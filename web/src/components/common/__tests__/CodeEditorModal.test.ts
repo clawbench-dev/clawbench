@@ -8,6 +8,17 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
 })
 
+// BottomSheet teleports + animates; the dialog's contract is the slot wiring
+// and the width tier it asks for.
+vi.mock('@/components/common/BottomSheet.vue', () => ({
+  default: defineComponent({
+    name: 'BottomSheet',
+    props: { open: Boolean, size: String, auto: Boolean, maximized: Boolean },
+    emits: ['close'],
+    template: '<div class="bs-stub" :data-open="String(open)" :data-size="size"><slot /><slot name="footer" /></div>',
+  }),
+}))
+
 // 编辑器是真 CodeMirror，弹窗的契约只是「草稿 → 保存/取消」，所以把它桩掉。
 vi.mock('@/components/task/TaskScriptEditor.vue', () => ({
   default: defineComponent({
@@ -25,11 +36,20 @@ vi.mock('@/components/task/TaskScriptEditor.vue', () => ({
 function mountModal(props: Record<string, unknown> = {}) {
   return mount(CodeEditorModal, {
     props: { open: true, title: 'T', modelValue: 'echo hi', language: 'shell', ...props },
-    global: { stubs: { Teleport: true } },
   })
 }
 
 describe('CodeEditorModal', () => {
+  it('is a drawer (BottomSheet), wide tier so desktop still renders a modal card', async () => {
+    const wrapper = mountModal()
+    await flushPromises()
+    const sheet = wrapper.findComponent({ name: 'BottomSheet' })
+    expect(sheet.exists()).toBe(true)
+    expect(sheet.props('open')).toBe(true)
+    expect(sheet.props('size')).toBe('wide')
+    expect(wrapper.find('.tse-stub').exists()).toBe(true)
+  })
+
   it('shows the value in the shared code editor with the given language', async () => {
     const wrapper = mountModal({ language: 'python' })
     await flushPromises()
