@@ -165,6 +165,8 @@ func TestURLDocumentName_ExtensionDecidesTheExtractor(t *testing.T) {
 		{"https://example.com/docs/report.pdf", "report.pdf"},
 		{"https://example.com/docs/report.PDF", "report.PDF"},
 		{"https://example.com/docs/notes.md", "notes.md"},
+		{"https://example.com/docs/rules.mdc", "rules.mdc"},
+		{"https://example.com/docs/guide.mdx", "guide.mdx"},
 		{"https://example.com/", "example.com.html"},
 		{"https://example.com", "example.com.html"},
 		{"https://example.com/dir/", "dir.html"},
