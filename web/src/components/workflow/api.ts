@@ -389,10 +389,8 @@ export async function pauseRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/pause`, {})
 }
 
-export async function chatWithNode(runId: string, nodeId: string, message: string, iteration?: number): Promise<void> {
-  const body: { message: string; iteration?: number } = { message }
-  if (iteration !== undefined) body.iteration = iteration
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, body)
+export async function chatWithNode(runId: string, nodeId: string, message: string): Promise<void> {
+  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, { message })
 }
 
 export async function resumeRun(runId: string): Promise<void> {

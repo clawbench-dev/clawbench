@@ -1,32 +1,41 @@
 import { describe, expect, it } from 'vitest'
-import { filterMessagesForNode, nodeRounds } from '@/components/workflow/nodeChat'
+import { filterMessagesForNode, nodeSessions } from '@/components/workflow/nodeChat'
 import type { WorkflowRun } from '@/components/workflow/api'
 
 describe('workflow node chat helpers', () => {
-  it('lists node rounds sorted by iteration and picks the latest exec per round', () => {
+  it('lists the node\'s sessions in execution order, deduplicated', () => {
+    // 一个节点在一次运行里只有一条节点会话：循环第 1 / 2 轮写的是同一个 id。
     const run = {
       nodes: [
-        { nodeId: 'a', iteration: 1, execSeq: 0, sessionId: 's2-old', status: 'failed' },
+        { nodeId: 'a', iteration: 1, execSeq: 0, sessionId: 's1', status: 'succeeded' },
         { nodeId: 'a', iteration: 0, execSeq: 0, sessionId: 's1', status: 'succeeded' },
-        { nodeId: 'a', iteration: 1, execSeq: 2, sessionId: 's2', status: 'succeeded' },
         { nodeId: 'b', iteration: 0, execSeq: 0, sessionId: 'other', status: 'succeeded' },
       ],
     } as unknown as WorkflowRun
-    expect(nodeRounds(run, 'a')).toEqual([
-      { iteration: 0, sessionId: 's1', status: 'succeeded' },
-      { iteration: 1, sessionId: 's2', status: 'succeeded' },
-    ])
-    expect(nodeRounds(run, 'missing')).toEqual([])
-    expect(nodeRounds(null, 'a')).toEqual([])
+    expect(nodeSessions(run, 'a')).toEqual(['s1'])
+    expect(nodeSessions(run, 'missing')).toEqual([])
+    expect(nodeSessions(null, 'a')).toEqual([])
   })
 
-  it('filters messages to the selected node session speaker', () => {
+  it('keeps a second session created by an automatic retry', () => {
+    const run = {
+      nodes: [
+        { nodeId: 'a', iteration: 0, attempt: 0, execSeq: 0, sessionId: 's-main' },
+        { nodeId: 'a', iteration: 0, attempt: 1, execSeq: 1, sessionId: 's-retry' },
+        { nodeId: 'a', iteration: 1, attempt: 0, execSeq: 2, sessionId: 's-main' },
+      ],
+    } as unknown as WorkflowRun
+    expect(nodeSessions(run, 'a')).toEqual(['s-main', 's-retry'])
+  })
+
+  it('filters messages to the selected node sessions', () => {
     const messages = [
       { id: 1, agentId: 'node-a' },
       { id: 2, agentId: 'node-b' },
       { id: 3, agentId: 'node-a' },
     ]
-    expect(filterMessagesForNode(messages, 'node-a').map((m) => m.id)).toEqual([1, 3])
+    expect(filterMessagesForNode(messages, ['node-a']).map((m) => m.id)).toEqual([1, 3])
+    expect(filterMessagesForNode(messages, []).map((m) => m.id)).toEqual([])
   })
 
   it('keeps the run\'s confirm-card message in the node view', () => {
@@ -39,6 +48,6 @@ describe('workflow node chat helpers', () => {
       { id: 3, agentId: 'node-b' },
       { id: 4, agentId: '', blocks: [{ name: 'AskUserQuestion' }] },
     ]
-    expect(filterMessagesForNode(messages, 'node-a').map((m) => m.id)).toEqual([1, 2])
+    expect(filterMessagesForNode(messages, ['node-a']).map((m) => m.id)).toEqual([1, 2])
   })
 })

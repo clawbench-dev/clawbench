@@ -457,7 +457,9 @@ func cancelRunsForWorkflow(workflowID string) {
 //
 // 如果运行正在跑，先暂停整个运行（并行分支一起停），再发消息；消息和回复
 // 都落在运行会话里，并带该节点的 speaker 归属，节点视图据此过滤。
-func ChatWithNode(runID, nodeID, message string, iteration *int) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+// 一个节点在一次运行里只有一条节点会话（2026-12-23 方案），直接取最新一条
+// 带会话的记录。
+func ChatWithNode(runID, nodeID, message string) error { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	message = strings.TrimSpace(message)
 	if message == "" {
 		return &GraphError{Status: 400, Msg: "message is empty"}
@@ -480,7 +482,7 @@ func ChatWithNode(runID, nodeID, message string, iteration *int) error { //nolin
 			return errNotFound
 		}
 	}
-	row, err := nodeRowWithSession(runID, nodeID, iteration)
+	row, err := latestNodeWithSession(runID, nodeID)
 	if err != nil {
 		return err
 	}

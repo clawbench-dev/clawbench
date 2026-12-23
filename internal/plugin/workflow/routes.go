@@ -572,13 +572,12 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub strin
 		// nodes/{nodeId}/chat
 		if nodeID, ok := nodeChatID(sub); ok {
 			var in struct {
-				Message   string `json:"message"`
-				Iteration *int   `json:"iteration"`
+				Message string `json:"message"`
 			}
 			if !httpx.DecodeJSON(w, r, &in) {
 				return
 			}
-			if err := ChatWithNode(run.ID, nodeID, in.Message, in.Iteration); err != nil {
+			if err := ChatWithNode(run.ID, nodeID, in.Message); err != nil {
 				writeWorkflowError(w, r, err)
 				return
 			}

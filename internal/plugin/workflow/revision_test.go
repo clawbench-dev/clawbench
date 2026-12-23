@@ -123,24 +123,54 @@ func TestGraphJSON_RoundTripAutoApprove(t *testing.T) {
 	require.True(t, got.AutoApprove)
 }
 
-// 循环多轮：每个轮次有独立会话，指定轮次时能取到对应那一轮的会话。
-func TestNodeRowWithSession_SelectsIteration(t *testing.T) {
+// 一个节点在一次运行里只建一条节点会话（2026-12-23 方案）：循环多轮、
+// 回答提问续跑、手动重跑都复用同一条；只有自动失败重试（attempt > 0）新开。
+func TestNodeSessionForRun_ReusesOneSessionPerNode(t *testing.T) {
 	useFixtureDB(t)
 	g := lineGraph("a").normalized()
 	run := &Run{ID: "r_iter", WorkflowID: "wf", WorkflowName: "循环", Snapshot: g, Status: RunSucceeded, TotalNodes: 1}
 	require.NoError(t, insertRun(run))
+
+	// 还没跑过：没有可复用的会话。
+	sid, err := nodeSessionForRun(run.ID, "a")
+	require.NoError(t, err)
+	require.Empty(t, sid)
+
+	// 第 1 轮与第 2 轮写的是同一条会话（引擎复用），取到它。
 	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 0, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-r1"}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 1, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-r2"}))
-	iter0, iter1 := 0, 1
-	got0, err := nodeRowWithSession(run.ID, "a", &iter0)
+	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 1, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-r1"}))
+	sid, err = nodeSessionForRun(run.ID, "a")
 	require.NoError(t, err)
-	require.Equal(t, "sess-r1", got0.SessionID)
-	got1, err := nodeRowWithSession(run.ID, "a", &iter1)
+	require.Equal(t, "sess-r1", sid)
+
+	// 自动失败重试（attempt>0）的行不参与复用：即使它更新，也仍取 attempt=0 那条。
+	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 2, Attempt: 1, ExecSeq: 0, Status: NodeSucceeded, SessionID: "sess-retry"}))
+	sid, err = nodeSessionForRun(run.ID, "a")
 	require.NoError(t, err)
-	require.Equal(t, "sess-r2", got1.SessionID)
-	latest, err := nodeRowWithSession(run.ID, "a", nil)
+	require.Equal(t, "sess-r1", sid)
+
+	// 别的节点互不影响。
+	sid, err = nodeSessionForRun(run.ID, "missing")
 	require.NoError(t, err)
-	require.Equal(t, "sess-r2", latest.SessionID)
+	require.Empty(t, sid)
+}
+
+// reusableNodeSession：自动失败重试不复用；会话行被清掉也不复用。
+func TestReusableNodeSession_AttemptAndMissingSession(t *testing.T) {
+	useFixtureDB(t)
+	run := &Run{ID: "r_reuse", WorkflowID: "wf", WorkflowName: "复用", Snapshot: lineGraph("a").normalized(), Status: RunRunning, TotalNodes: 1}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{RunID: run.ID, NodeID: "a", Iteration: 0, ExecSeq: 0, Status: NodeFailed, SessionID: "sess-1"}))
+
+	old := nodeSessionAlive
+	nodeSessionAlive = func(sid string) bool { return sid == "sess-1" }
+	t.Cleanup(func() { nodeSessionAlive = old })
+
+	require.Equal(t, "sess-1", reusableNodeSession(run.ID, "a", 0), "正常轮次复用同一条会话")
+	require.Empty(t, reusableNodeSession(run.ID, "a", 1), "自动失败重试必须新开")
+
+	nodeSessionAlive = func(string) bool { return false }
+	require.Empty(t, reusableNodeSession(run.ID, "a", 0), "会话行没了就重建")
 }
 
 // 从等待态暂停后继续：应回到原来的等待态，不能把等待节点当跳过。

@@ -15768,6 +15768,17 @@ paths:
       tags: [Workflows]
       summary: 在节点会话里追问该步骤的智能体
       operationId: workflowRunsChatNode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  description: 追问内容
       responses:
         "200":
           description: 已发送
