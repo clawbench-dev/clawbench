@@ -1,6 +1,11 @@
 <template>
   <div class="chat-input-wrapper" ref="rootRef">
-    <div class="chat-composer-actions">
+    <!-- 工作流运行会话只留输入框：上面这一整条（会话列表 / 新建两个胶囊 +
+         Action Bar 的所有图标按钮）对运行会话都没有意义——运行本身有底部
+         状态条和自己的会话列表胶囊，其余入口（归档/删除/模型模式/定时/附件/
+         总结/分享/ACP 同步/旁路提问）要么会被服务端拒绝，要么会弄坏运行。
+         整块隐藏，不再一个个按钮里写条件。 -->
+    <div v-if="!isWorkflowSession" class="chat-composer-actions">
     <!-- Primary session actions: the two most-used buttons, lifted out of the
          icon row into labelled pills so they read at a glance (which one creates
          a session, which one lists them). On a coarse pointer the labels drop
@@ -56,7 +61,7 @@
            did that paragraph mean?"). Hidden on a workflow run session — its
            timeline is an aggregation of node sessions, so a side question has
            nowhere to belong (the API refuses it too). -->
-      <button v-if="!isWorkflowSession" class="chat-action-btn btw-entry-btn"
+      <button class="chat-action-btn btw-entry-btn"
         data-action="btw"
         :disabled="!currentSessionId"
         @click="askByTheWay"
@@ -68,7 +73,7 @@
            separated from the navigation buttons that precede it. Hidden on a
            workflow run session: archiving it ends the run behind the canvas's
            back (server refuses it too). -->
-      <button v-if="!isWorkflowSession" class="chat-action-btn chat-action-btn-archive" :class="{ disabled: !currentSessionId }"
+      <button class="chat-action-btn chat-action-btn-archive" :class="{ disabled: !currentSessionId }"
         @click="handleArchive"
         :title="currentSessionId ? t('chat.actions.archiveCurrentSession') : t('chat.actions.noSessionToArchive')">
         <Archive :size="14" />
@@ -87,7 +92,7 @@
            reads as "microphone is off", which is the opposite of what pressing
            this button does. Hidden on a workflow run session: it sends through
            the ordinary chat path, which a run session does not take. -->
-      <button v-if="!isWorkflowSession" class="chat-action-btn free-dialog-btn" :class="['active-flag-' + freeDialogPhase, { active: freeDialogPhase !== 'idle' }]"
+      <button class="chat-action-btn free-dialog-btn" :class="['active-flag-' + freeDialogPhase, { active: freeDialogPhase !== 'idle' }]"
         data-action="free-dialog"
         :disabled="!currentSessionId"
         @click="$emit('toggle-free-dialog')"
@@ -110,7 +115,7 @@
 
            It does NOT page through this project's archived sessions — that is
            「现在处理一遍」 in the self-improvement panel, a different question. -->
-      <button v-if="showSummarizeBtn && !isWorkflowSession" class="chat-action-btn summarize-btn"
+      <button v-if="showSummarizeBtn" class="chat-action-btn summarize-btn"
         data-action="summarize-session"
         :disabled="!currentSessionId || summarizing"
         @click="summarizeCurrentSession"
@@ -123,13 +128,13 @@
       <!-- Share and ACP sync are the two least-used actions here, so they sit at
            the tail: in menu mode these are the first to drop into the overflow
            menu when the row runs out of width. -->
-      <button v-if="shareAllowed && !isWorkflowSession" data-action="share-session" class="chat-action-btn" :class="{ disabled: !currentSessionId }"
+      <button v-if="shareAllowed" data-action="share-session" class="chat-action-btn" :class="{ disabled: !currentSessionId }"
         @click="handleShare"
         :title="currentSessionId ? t('chat.actions.shareSession') : t('chat.actions.noSessionToShare')">
         <MessageSquareShare :size="14" />
       </button>
       <button
-        v-if="isACP && !isGroupSession && !isWorkflowSession"
+        v-if="isACP && !isGroupSession"
         class="chat-action-btn acp-sync-btn"
         :class="{ disabled: acpSyncDisabled }"
         :disabled="acpSyncDisabled"
@@ -146,7 +151,7 @@
            is a session to remove — unlike archive, a disabled trash can has no
            meaning. `is-danger` paints it with `--color-red` from the shared
            recipe in css/components.css, so it cannot drift to another red. -->
-      <button v-if="currentSessionId && !isWorkflowSession" class="chat-action-btn is-danger"
+      <button v-if="currentSessionId" class="chat-action-btn is-danger"
         @click="handleDestroy"
         :title="t('chat.actions.destroyCurrentSession')"
         :aria-label="t('chat.actions.destroyCurrentSession')">
