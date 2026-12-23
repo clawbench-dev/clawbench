@@ -31,6 +31,7 @@ import { readPanelState, writePanelState } from '@/utils/panelState'
 import { appLog } from '@/utils/appLog'
 import { getWideScreenState, toggleChatPane } from '@/composables/useWideScreenLayout'
 import { useDialog } from '@/composables/useDialog'
+import { useTabPanelScope } from '@/composables/tabPanelScope'
 import { useToast } from '@/composables/useToast'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
@@ -75,6 +76,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const TAG = 'WorkflowCanvas'
 const dialog = useDialog()
+// 页签常驻挂载（v-show），快捷键要按「本页签是否可见」门控。
+const { active: panelActive } = useTabPanelScope()
 const toast = useToast()
 const { serverConfig } = useSettingsConfig()
 
@@ -456,6 +459,16 @@ function applyDeleteSelected() {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  // 页签用 v-show 常驻挂载：切到别的页签时画布还在，不能让后台上画布的快捷键继续生效。
+  if (!panelActive.value) return
+  // Ctrl/Cmd+S 保存：与头部保存按钮同一条路径，只在这个页签可见时接管，
+  // 免得在别的页面按 Ctrl+S 弹出浏览器的「网页另存为」。
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+    if (dialog.state.value.visible) return
+    e.preventDefault()
+    if (!locked.value && dirty.value) void save()
+    return
+  }
   if (locked.value) return
   const tag = (e.target as HTMLElement)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
