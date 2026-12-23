@@ -233,6 +233,10 @@ func TestConnectorDownloadPageIsPlainHTML(t *testing.T) {
 	assert.Contains(t, body, "i-win")
 	assert.Contains(t, body, "i-mac")
 	assert.Contains(t, body, "i-linux")
+	// The platform icons are filled with the accent color; without an explicit
+	// fill they default to black and vanish against the dark card background.
+	assert.Contains(t, body, `.dl-icon{flex:none;width:18px;height:18px;color:var(--accent);fill:currentColor}`)
+	assert.Contains(t, body, "svg.setAttribute('fill', 'currentColor')")
 
 	// The same page in English: the locale must switch the copy, not just the
 	// Chinese strings leak through to an English reader.

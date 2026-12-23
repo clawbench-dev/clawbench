@@ -47,7 +47,7 @@ code{font-family:var(--mono);font-size:.92em}
 .dl-card{display:flex;flex-direction:column;gap:10px;padding:16px 16px 12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg-card);transition:border-color .25s,background .25s}
 .dl-card:hover{border-color:rgba(254,128,25,.22);background:var(--bg-card-hover)}
 .dl-card-head{display:flex;align-items:center;gap:10px}
-.dl-icon{flex:none;width:18px;height:18px;color:var(--accent)}
+.dl-icon{flex:none;width:18px;height:18px;color:var(--accent);fill:currentColor}
 .dl-name{font-weight:600;font-size:14px;letter-spacing:-.01em}
 .dl-links{display:flex;flex-direction:column;gap:6px}
 .dl-row{display:flex;align-items:center;gap:10px;height:38px;padding:0 11px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);color:var(--fg-dim);transition:border-color .25s,background .25s,color .25s}
@@ -211,6 +211,7 @@ var CONNECTOR_PAGE_TEXT = {{.JSStrings}};
       var svgNS = 'http://www.w3.org/2000/svg';
       var svg = document.createElementNS(svgNS, 'svg');
       svg.setAttribute('class', 'dl-icon');
+      svg.setAttribute('fill', 'currentColor');
       svg.setAttribute('aria-hidden', 'true');
       var use = document.createElementNS(svgNS, 'use');
       use.setAttribute('href', '#' + g.icon);
