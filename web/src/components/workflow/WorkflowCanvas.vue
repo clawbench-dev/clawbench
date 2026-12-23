@@ -8,9 +8,11 @@
  *  - `dirty` flips on any structural change (add/connect/delete/drag end) and on
  *    inspector edits (deep watch); saving writes the whole graph.
  *
- * Read-only: while the workflow has an active run the canvas refuses edits
- * (spec 12.3「运行中画布只读」). Run colours are not painted in the editor — a
- * run is read in its session panel; the editor only shows the saved graph.
+ * Read-only: a flow provided by a hosted app refuses edits (duplicate it to
+ * edit). A run never locks the canvas — each run works on the graph snapshot
+ * frozen at start (`workflow_runs.snapshot_json`), so editing only affects the
+ * next run. Run colours are not painted in the editor either: a run is read in
+ * its session panel, the editor shows the saved graph.
  */
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -47,7 +49,6 @@ import {
   generateWorkflowName,
   getWorkflow,
   issuesFromError,
-  listRuns,
   saveWorkflow,
   startRun,
   type CheckIssue,
@@ -145,13 +146,12 @@ const loading = ref(true)
 const loadError = ref(false)
 const saving = ref(false)
 const dirty = ref(false)
-const readonly = ref(false)
 /** 工作流级「自动同意审批」开关。 */
 const autoApprove = ref(false)
 /** 来自应用的工作流只读：能看、能检查、能运行，不能改（要改就复制一份）。 */
 const appOwned = ref(false)
-/** 编辑相关的锁定：运行中只读 或 来自应用。 */
-const locked = computed(() => readonly.value || appOwned.value)
+/** 编辑相关的锁定：仅来自应用的工作流。 */
+const locked = computed(() => appOwned.value)
 /** True while the in-place edits are programmatic (load / discard), so the
  *  deep watcher does not mark a freshly loaded graph as unsaved. */
 let suppressDirty = false
@@ -270,7 +270,6 @@ async function load() {
     nodeErrors.value = {}
     edgeErrors.value = {}
     await refreshIssues()
-    await checkActiveRun()
     savedGraphSnapshot = saveableSnapshot()
     dirty.value = false
     pendingFit = true
@@ -286,25 +285,12 @@ async function load() {
   }
 }
 
-/** 运行中只读：该流程有未结束的运行。 */
-async function checkActiveRun() {
-  try {
-    const runs = await listRuns({ workflowId: props.workflowId })
-    readonly.value = runs.some((r) =>
-      ['pending', 'running', 'waiting_input', 'waiting_approval', 'interrupted', 'paused'].includes(r.status),
-    )
-  } catch {
-    readonly.value = false
-  }
-}
-
 // 画布是「三栏编辑器」（节点面板 / 画布 / 属性面板），挤在默认宽度的左栏里
 // 只剩三百来像素，fitView 会把整张图缩到看不清。进入画布时如果太窄就自动把
 // 面板最大化（等同用户点标题栏的 □），返回列表时恢复。
 const wide = getWideScreenState()
 let autoMaximized = false
 let fitTimer = 0
-let runPollTimer = 0
 let ro: ResizeObserver | null = null
 onMounted(() => {
   void load()
@@ -320,11 +306,6 @@ onMounted(() => {
     })
     ro.observe(hostEl.value)
   }
-  // 运行停止/结束后画布要恢复可编辑：没有刷新按钮时用户只能退出重进。
-  // 只读期间每 5 秒悄悄核对一次运行状态。
-  runPollTimer = window.setInterval(() => {
-    if (readonly.value) void checkActiveRun()
-  }, 5000)
 })
 
 // ── Dirty tracking ──
@@ -509,7 +490,6 @@ onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   clearTimeout(fitTimer)
-  clearInterval(runPollTimer)
   ro?.disconnect()
   if (autoMaximized && wide.chatCollapsed.value) toggleChatPane()
 })
@@ -768,8 +748,7 @@ function onDrop(e: DragEvent) {
       <span v-if="dirty" class="wf-dirty-dot" :title="t('workflow.canvas.unsaved')" v-tip></span>
 
       <div class="wf-header-toolbar">
-        <span v-if="readonly" class="wf-run-banner">{{ t('workflow.canvas.runReadonly') }}</span>
-        <span v-else-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
+        <span v-if="appOwned" class="wf-run-banner" :title="t('workflow.canvas.appReadonlyHint')">{{ t('workflow.canvas.appReadonly') }}</span>
         <ActionBar class="wf-header-actions" mode="menu" align="end" size="header" v-tip>
           <button
             type="button"
@@ -796,7 +775,7 @@ function onDrop(e: DragEvent) {
             <ShieldCheck v-if="autoApprove" :size="14" />
             <ShieldOff v-else :size="14" />
           </button>
-          <template v-if="!readonly">
+          <template v-if="!appOwned">
             <button
               ref="checkBtn"
               type="button"
@@ -846,7 +825,6 @@ function onDrop(e: DragEvent) {
     <div v-else class="wf-canvas-body" ref="bodyEl">
       <!-- 创建节点：画布左上角的圆形加号悬浮按钮。两种节点，点开先选是哪一种。 -->
       <button
-        v-if="!readonly"
         ref="addBtn"
         type="button"
         class="wf-add-fab"

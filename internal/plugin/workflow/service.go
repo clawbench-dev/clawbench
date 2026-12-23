@@ -453,6 +453,27 @@ func cancelRunsForWorkflow(workflowID string) {
 	}
 }
 
+// cancelRunsForSession 取消某条运行会话对应的未结束运行（会话归档/删除时调用）。
+//
+// 会话看不到之后，它对应的运行再也收不到回答，也点不到取消；不结束它就会
+// 永远停在 waiting_input 之类的非终态，画布「有未结束运行就只读」的判断
+// 永远成立，那个流程从此编不了。
+func cancelRunsForSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	ids, err := activeRunIDsForSession(sessionID)
+	if err != nil {
+		slog.Warn("workflow: list active runs for session failed", "session", sessionID, "err", err)
+		return
+	}
+	for _, id := range ids {
+		if err := CancelRun(id); err != nil {
+			slog.Warn("workflow: cancel run for hidden session failed", "run", id, "err", err)
+		}
+	}
+}
+
 // ChatWithNode 在节点自己的会话里发一条消息（像单聊一样追问该步骤的智能体）。
 //
 // 如果运行正在跑，先暂停整个运行（并行分支一起停），再发消息；消息和回复
