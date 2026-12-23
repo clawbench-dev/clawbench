@@ -213,6 +213,12 @@ async function handleDelegatePicked(groupId) {
   startingDelegate.value = true
   try {
     const created = await createDelegateSession(groupId)
+    // Closed or switched while waiting: the user moved on, so list the new
+    // session without pulling them into it.
+    if (!creatingDelegate.value) {
+      listRef.value?.loadSessions()
+      return
+    }
     creatingDelegate.value = false
     agentSelectorDrawer.close()
     bottomSheetRef.value?.close()

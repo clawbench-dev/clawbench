@@ -186,7 +186,7 @@ func writeSessionMoveError(w http.ResponseWriter, r *http.Request, err error) {
 			})
 	case errors.Is(err, errMoveGroupRunning):
 		writeLocalizedErrorf(w, r, http.StatusConflict, "GroupRunning")
-	case errors.Is(err, errMoveSessionRunning), errors.Is(err, errMoveTruncatedStream):
+	case errors.Is(err, errMoveSessionRunning), errors.Is(err, errMoveTruncatedStream), errors.Is(err, service.ErrMoveDelegateBusy):
 		// A single conversation: its own turn, or a reply still being written.
 		writeLocalizedErrorf(w, r, http.StatusConflict, "SessionRunning")
 	case errors.As(err, &agentUnavailable):

@@ -145,7 +145,8 @@ type sessionState struct {
 
 func readState(lead string, g group) (sessionState, error) {
 	s := sessionState{Delegate: true, GroupName: g.Name, LeadApproves: g.LeadApproves, Members: []memberState{}}
-	tasks, err := queryTasks("WHERE lead_session_id=? ORDER BY rowid DESC LIMIT 50", lead)
+	tasks, err := queryTasks(`WHERE lead_session_id=? AND (status IN ('queued','running')
+		OR rowid IN (SELECT rowid FROM delegate_tasks WHERE lead_session_id=? ORDER BY rowid DESC LIMIT 50)) ORDER BY rowid DESC`, lead, lead)
 	if err != nil {
 		return s, err
 	}

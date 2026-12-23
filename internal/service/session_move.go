@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -116,6 +117,30 @@ func MoveSessionToProject(sessionID, targetProjectPath string, targetProjectID i
 	return moveChatToProject(sessionID, targetProjectID, sortOrder)
 }
 
+// ErrMoveDelegateBusy refuses to move a delegation with unfinished tasks.
+var ErrMoveDelegateBusy = errors.New("delegation has unfinished tasks")
+
+// delegateAgentUnavailable is chatAgentUnavailable for the members of a
+// delegation. It reads the snapshot: a member without a task has no session row.
+func delegateAgentUnavailable(leadID string, targetProjectID int64) (string, error) {
+	rows, err := store.ReadDB().Query(`SELECT DISTINCT json_extract(m.value, '$.agentId')
+		FROM delegate_sessions d, json_each(d.snapshot_json, '$.members') m WHERE d.session_id = ?`, leadID)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var agentID string
+		if err := rows.Scan(&agentID); err != nil {
+			return "", err
+		}
+		if name := agentUnavailable(agentID, targetProjectID); name != "" {
+			return name, nil
+		}
+	}
+	return "", rows.Err()
+}
+
 // chatAgentUnavailable reports the agent a single conversation uses when that
 // agent cannot be used in the target project (empty otherwise), following the
 // same rule as unavailableMembers: a global agent is usable everywhere, a
@@ -128,14 +153,18 @@ func chatAgentUnavailable(sessionID string, targetProjectID int64) (string, erro
 	).Scan(&agentID); err != nil {
 		return "", fmt.Errorf("load session agent for move: %w", err)
 	}
+	return agentUnavailable(agentID, targetProjectID), nil
+}
+
+func agentUnavailable(agentID string, targetProjectID int64) string {
 	agent := model.GetAgent(agentID)
 	if agent == nil || agent.ProjectID == nil || *agent.ProjectID == targetProjectID {
-		return "", nil
+		return ""
 	}
 	if agent.Name != "" {
-		return agent.Name, nil
+		return agent.Name
 	}
-	return agent.ID, nil
+	return agent.ID
 }
 
 // moveChatToProject moves one single-agent conversation.
@@ -156,12 +185,10 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 	if err != nil {
 		return false, err
 	}
-	for _, id := range members {
-		if name, err := chatAgentUnavailable(id, targetProjectID); err != nil {
-			return false, err
-		} else if name != "" {
-			return false, &MoveAgentUnavailableError{Name: name}
-		}
+	if name, err := delegateAgentUnavailable(sessionID, targetProjectID); err != nil {
+		return false, err
+	} else if name != "" {
+		return false, &MoveAgentUnavailableError{Name: name}
 	}
 	sessionIDs := append([]string{sessionID}, members...)
 
@@ -173,6 +200,18 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 	}
 
 	if err := moveInTransaction(func(tx *sql.Tx) error {
+		// Checked here because the scheduler starts queued tasks on its own: a
+		// task it picked up before this transaction would run in the old project.
+		var pending bool
+		if err := tx.QueryRowContext(
+			context.Background(),
+			"SELECT EXISTS(SELECT 1 FROM delegate_tasks WHERE lead_session_id = ? AND status IN ('queued','running'))", sessionID,
+		).Scan(&pending); err != nil {
+			return fmt.Errorf("check delegated tasks: %w", err)
+		}
+		if pending {
+			return ErrMoveDelegateBusy
+		}
 		for i, id := range sessionIDs {
 			if err := moveChatRowTx(tx, id, forkContexts[i], targetProjectID, sortOrder); err != nil {
 				return err

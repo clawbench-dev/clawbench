@@ -410,6 +410,20 @@ describe('SessionDrawer', () => {
       expect(wrapper.emitted('create-delegate')).toEqual([[created]])
       wrapper.unmount()
     })
+    it('does not pull the user into a delegate session once the picker was closed', async () => {
+      let finish: (v: unknown) => void = () => {}
+      mockCreateDelegateSession.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      const wrapper = mountDrawer()
+      const selector = wrapper.findComponent(AgentSelectorDrawerStub)
+      selector.vm.$emit('switch-mode', 'delegate')
+      await nextTick()
+      selector.vm.$emit('pick-delegate', 'group-1')
+      selector.vm.$emit('update:open', false)
+      finish({ sessionId: 'lead-1' })
+      await flushPromises()
+      expect(wrapper.emitted('create-delegate')).toBeUndefined()
+      wrapper.unmount()
+    })
     it('opens the selector when multiple agents exist', async () => {
       const wrapper = mountDrawer()
       await flushPromises()

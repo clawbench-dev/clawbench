@@ -9,6 +9,7 @@ import (
 
 	"clawbench/internal/httpx"
 	"clawbench/internal/middleware"
+	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 	"clawbench/internal/store"
 )
@@ -62,7 +63,20 @@ func projectID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, err == nil
 }
 
+// requireUser keeps agents away from the group setup: a lead that could edit it
+// could make a read-only member an executing one.
+func requireUser(w http.ResponseWriter, r *http.Request) bool {
+	if middleware.ClassifyMCPToken(r) == middleware.MCPAuthNone {
+		return true
+	}
+	httpx.WriteLocalizedErrorf(w, r, 403, "DelegateUserOnly")
+	return false
+}
+
 func groupsRoute(w http.ResponseWriter, r *http.Request) {
+	if !requireUser(w, r) {
+		return
+	}
 	pid, ok := projectID(w, r)
 	if !ok {
 		return
@@ -168,7 +182,7 @@ func writeTask(w http.ResponseWriter, r *http.Request, lead, id string) {
 }
 
 func createSessionRoute(w http.ResponseWriter, r *http.Request) {
-	if !httpx.RequireMethod(w, r, http.MethodPost) {
+	if !requireUser(w, r) || !httpx.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
 	pid, ok := projectID(w, r)
@@ -189,6 +203,12 @@ func createSessionRoute(w http.ResponseWriter, r *http.Request) {
 	if issues := groupIssues(r, g, pid); len(issues) != 0 {
 		httpx.WriteLocalizedErrorf(w, r, 400, "DelegateGroupUnavailable", map[string]any{"Issues": strings.Join(issues, " / ")})
 		return
+	}
+	if limit := model.SessionMaxCount; limit > 0 {
+		if n, countErr := runtime.SessionCount(middleware.GetProjectFromCookie(r)); countErr == nil && n >= limit {
+			httpx.WriteLocalizedErrorf(w, r, 409, "SessionLimitReached", map[string]any{"MaxCount": limit})
+			return
+		}
 	}
 	out, err := createLead(pid, g)
 	if err != nil {
@@ -341,7 +361,6 @@ func approvalRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Decision string `json:"decision"`
-		Note     string `json:"note"`
 	}
 	if !httpx.DecodeJSON(w, r, &in) {
 		return

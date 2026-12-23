@@ -779,13 +779,11 @@ func firstAllowOptionID(options []acp.PermissionOption) acp.PermissionOptionId {
 	return ""
 }
 
-// optionByKind returns the first option of the earliest listed kind on offer.
-func optionByKind(options []acp.PermissionOption, kinds ...acp.PermissionOptionKind) acp.PermissionOptionId {
-	for _, kind := range kinds {
-		for _, opt := range options {
-			if opt.Kind == kind {
-				return opt.OptionId
-			}
+// optionByKind returns the first option of the given kind.
+func optionByKind(options []acp.PermissionOption, kind acp.PermissionOptionKind) acp.PermissionOptionId {
+	for _, opt := range options {
+		if opt.Kind == kind {
+			return opt.OptionId
 		}
 	}
 	return ""
@@ -836,7 +834,7 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 	}
 	if ctx.Err() != nil || decision == PermissionDeny {
 		if ctx.Err() == nil {
-			if id := optionByKind(p.Options, acp.PermissionOptionKindRejectOnce, acp.PermissionOptionKindRejectAlways); id != "" {
+			if id := optionByKind(p.Options, acp.PermissionOptionKindRejectOnce); id != "" {
 				return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(id)}, nil
 			}
 		}
@@ -848,8 +846,8 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 		allowOptionID := firstAllowOptionID(p.Options)
 		if decision == PermissionAllow {
 			// The hook decided on this request only. "Always" would silence the
-			// ones it has yet to see.
-			allowOptionID = optionByKind(p.Options, acp.PermissionOptionKindAllowOnce, acp.PermissionOptionKindAllowAlways)
+			// ones it has yet to see, so without a one-time option the user decides.
+			allowOptionID = optionByKind(p.Options, acp.PermissionOptionKindAllowOnce)
 		}
 		if allowOptionID != "" {
 			slog.Info(
@@ -863,12 +861,9 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 				Outcome: acp.NewRequestPermissionOutcomeSelected(allowOptionID),
 			}, nil
 		}
-		if decision == PermissionAllow {
-			return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}, nil
-		}
-		// No allow option found — fall through to the interactive card flow
+		// No usable allow option — fall through to the interactive card flow
 		slog.Warn(
-			"acp: auto-approve mode but no allow option found, falling back to interactive",
+			"acp: auto-approve mode but no usable allow option, falling back to interactive",
 			"session_id", sessionID,
 			"tool_call_id", toolCallID,
 		)

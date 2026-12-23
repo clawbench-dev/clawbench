@@ -817,7 +817,7 @@ BridgeMappingDisabled: 映射已停用
 BridgeStreamOverflow: 并发流过多
 BridgeInternal: 内部错误
 DelegateGroupRequired: "分组名称不能为空，且至少需要一个成员。"
-DelegateAgentMissing: "智能体 {{.Agent}} 已不存在或不属于当前项目。"
+DelegateAgentMissing: "智能体 {{.Agent}} 已不存在、已停用或不属于当前项目。"
 DelegateMemberName: "成员名必须为 1–32 个字符，不能含换行。"
 DelegateMemberDuplicate: "成员「{{.Member}}」重复。"
 DelegateMemberUses: "成员「{{.Member}}」的区或用途不合法。"
@@ -825,6 +825,7 @@ DelegateGroupDuplicate: "当前项目已有同名分组。"
 DelegateLeadMCP: "主智能体必须支持按会话的 MCP，并勾选 ClawBench 内置 MCP 服务。"
 DelegateNotFound: "委派分组、会话或任务不存在。"
 DelegateGroupUnavailable: "该分组目前不能使用：{{.Issues}}"
+DelegateUserOnly: "委派分组只能由用户管理。"
 DelegateLeadOnly: "只有主会话可以执行此委派操作。"
 DelegateUnavailable: "委派调度器暂不可用。"
 DelegateTasksRequired: "请提供至少一个非空任务。"

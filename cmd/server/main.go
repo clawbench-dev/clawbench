@@ -1395,6 +1395,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			return finished
 		},
 		PersistThinking: service.PersistThinkingEffortPick,
+		SessionCount:    service.GetSessionCount,
 		Run: func(ctx context.Context, sid, project, backend, agent, modelID, effort, mode, prompt string) delegate.TurnResult {
 			fileDir := service.ResolveFileDir(project)
 			req := service.BuildChatRequest(prompt, sid, project, backend, agent, modelID, effort, mode, fileDir, false)
@@ -1408,7 +1409,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			})
 			ws.EmitToSession(sid, ai.StreamEvent{Type: "stream_finalize", StreamFinish: &ai.StreamFinishData{MessageID: res.MsgID}})
 			return delegate.TurnResult{
-				MsgID: res.MsgID, CancelReason: res.CancelReason, Err: res.Err,
+				MsgID: res.MsgID, CancelReason: res.CancelReason, StopReason: res.StopReason, Err: res.Err,
 				AbnormalReason: res.AbnormalReason, Asked: res.Asked, ReceivedTerminal: res.ReceivedTerminal, Empty: res.Empty,
 			}
 		},
@@ -1998,6 +1999,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 并行群聊里成员的卡不会被兄弟成员收走，回合结束后才到的权限请求（后台
 	// 任务）没有归属、留给用户答（见 internal/cardreq 与 service.cancelTurnCards）。
 	cardreq.SetOwnerLookup(service.CurrentTurnOwner)
+	cardreq.SetTimelineResolver(service.ResolveTimelineSessionID)
 	confirm.SetRunningSessionsLookup(service.RunningSessionsForConfirm)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)

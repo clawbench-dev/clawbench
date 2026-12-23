@@ -351,3 +351,21 @@ func TestCloseThenRegistryClose(t *testing.T) {
 	require.ErrorIs(t, res.err, ErrCancelled)
 	assert.Zero(t, cardreq.Default().Count())
 }
+
+// 隐藏成员会话要凭证：卡片弹在用户在看的主会话里，也在那里作答。
+func TestRequestFromHiddenSessionUsesTimeline(t *testing.T) {
+	setup(t)
+	b := newTestBroker(true)
+	cardreq.SetTimelineResolver(func(id string) string { return map[string]string{"member": "s1"}[id] })
+	t.Cleanup(func() { cardreq.SetTimelineResolver(nil) })
+	ch := make(chan result, 1)
+	go func() {
+		out, err := b.Request(context.Background(), "member", "API_KEY", "d", "r")
+		ch <- result{outcome: out, err: err}
+	}()
+	card := openPending(t)
+	require.NoError(t, b.Respond(card.CardID, false, ""))
+	res := <-ch
+	require.NoError(t, res.err)
+	require.Equal(t, OutcomeDeclined, res.outcome)
+}

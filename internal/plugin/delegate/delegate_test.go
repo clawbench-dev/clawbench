@@ -42,6 +42,7 @@ func setup(t *testing.T) (string, int64, group) {
 	Wire(Runtime{
 		Claim: service.TryClaimSessionRun, Finish: service.FinishClaimedSessionRun, Cancel: service.CancelSession,
 		ShuttingDown: func() bool { return false }, PersistThinking: service.PersistThinkingEffortPick,
+		SessionCount: service.GetSessionCount,
 		Enqueue: func(lead, project, backend, agent, qid, text string) error {
 			_, err := service.AddQueuedMessage(project, backend, lead, text, nil, qid, "", "delegate")
 			return err
@@ -308,7 +309,7 @@ func TestReadonlyRetryAfterDeniedEdit(t *testing.T) {
 		prompts = append(prompts, prompt)
 		if len(prompts) == 1 {
 			require.Equal(t, ai.PermissionDeny, e.permission(ctx, session, "edit", "tool", "input"))
-			return TurnResult{CancelReason: "permission_denied"}
+			return TurnResult{StopReason: "cancelled", ReceivedTerminal: true}
 		}
 		msg, err := service.AddChatMessage(project, backend, session, "assistant", "review done", nil, false, "")
 		require.NoError(t, err)
@@ -356,24 +357,6 @@ func TestSessionStateJSON(t *testing.T) {
 	require.Contains(t, string(raw), `"status":"idle"`)
 }
 
-// A deleted agent's conversations go to a replacement. The snapshot still names
-// the old agent, so the member must follow its session row.
-func TestSnapshotFollowsTakeover(t *testing.T) {
-	project, pid, g := setup(t)
-	g.Members[0].Model, g.Members[0].ThinkingEffort = "old-model", "high"
-	sid := lead(t, pid, g)
-	memberID, err := memberSession(sid, project, g.Members[0])
-	require.NoError(t, err)
-	_, err = store.WriteExec("UPDATE chat_sessions SET agent_id='replacement' WHERE id=?", memberID)
-	require.NoError(t, err)
-
-	snap, err := snapshot(sid)
-	require.NoError(t, err)
-	require.Equal(t, agentConfig{AgentID: "replacement"}, snap.Members[0].agentConfig)
-	require.Equal(t, "Writer", snap.Members[0].Name)
-	require.Equal(t, g.Members[1], snap.Members[1])
-}
-
 // Stopping a member must not notify the user as if one of their own
 // conversations had been cancelled.
 func TestMemberCancelIsNotNotified(t *testing.T) {
@@ -389,4 +372,152 @@ func TestMemberCancelIsNotNotified(t *testing.T) {
 	var subjects string
 	require.NoError(t, store.ReadDB().QueryRow("SELECT COALESCE(GROUP_CONCAT(subject_id),'') FROM notifications").Scan(&subjects))
 	require.Equal(t, sid, subjects)
+}
+
+func mcpRequest(t *testing.T, method, path, project, caller string, body any) *http.Request {
+	t.Helper()
+	middleware.SetMCPToken("delegate-test-token")
+	t.Cleanup(func() { middleware.SetMCPToken("") })
+	r := handlertest.WithProjectCookie(handlertest.NewRequest(t, method, prefix+path, body), project)
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Set("X-ClawBench-MCP-Token", "delegate-test-token")
+	r.Header.Set(middleware.SessionIDHeader, caller)
+	return r
+}
+
+// An agent that could edit groups could give a read-only member write access.
+func TestGroupsAreForTheUserOnly(t *testing.T) {
+	project, pid, g := setup(t)
+	sid := lead(t, pid, g)
+	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
+		require.Equal(t, 403, handlertest.Call(groupsRoute, mcpRequest(t, method, "groups/"+g.ID, project, sid, g)).Code, method)
+	}
+	body := map[string]string{"groupId": g.ID}
+	require.Equal(t, 403, handlertest.Call(sessionsRoute, mcpRequest(t, "POST", "sessions", project, sid, body)).Code)
+
+	create := func() int {
+		return handlertest.Call(sessionsRoute, handlertest.WithProjectCookie(handlertest.NewRequest(t, "POST", prefix+"sessions", body), project)).Code
+	}
+	agent := model.GetAgent("test-delegate")
+	require.Equal(t, 200, create())
+	limit := model.SessionMaxCount
+	t.Cleanup(func() { model.SessionMaxCount = limit })
+	model.SessionMaxCount = 2
+	require.Equal(t, 409, create())
+	model.SessionMaxCount = 0
+	agent.Disabled = true
+	require.Equal(t, 400, create())
+}
+
+func TestReadonlyModeOfBuiltinAgent(t *testing.T) {
+	_, _, g := setup(t)
+	registry := ai.GetAgentCapabilityRegistry()
+	t.Cleanup(func() { registry.ResetForTest("test-delegate") })
+	registry.UpdateModes("test-delegate", []ai.ModeDef{{ID: model.ModeFull}, {ID: model.ModeWrite}, {ID: model.ModeRead}})
+	require.Equal(t, model.ModeRead, readonlyMode(g.Members[1]))
+	require.Empty(t, readonlyMode(g.Members[0]))
+}
+
+// The permission request arrives on the agent connection, which survives a
+// stop, so the pending approval has to end with the task.
+func TestStopEndsPendingApproval(t *testing.T) {
+	_, pid, g := setup(t)
+	g.LeadApproves = true
+	sid := lead(t, pid, g)
+	e := newEngine()
+	notices := make(chan string, 1)
+	e.enqueue = func(_, _, _, _, qid, _ string) error {
+		select {
+		case notices <- qid:
+		default:
+		}
+		return nil
+	}
+	decided := make(chan ai.PermissionDecision, 1)
+	e.runTurn = func(_ context.Context, session, _, _, _, _, _, _, _ string) TurnResult {
+		decided <- e.permission(context.Background(), session, "execute", "tool", "input")
+		return TurnResult{CancelReason: "user"}
+	}
+	ready := make(chan struct{})
+	close(ready)
+	go e.loop(ready)
+	t.Cleanup(func() { e.cancel(); <-e.finished })
+	_, tasks, err := submit(sid, []taskInput{{Member: "Writer", Kind: "execute", Task: "x"}})
+	require.NoError(t, err)
+	id := strings.TrimPrefix(await(t, notices), "delegate-approval-")
+	require.NoError(t, e.requestStop(context.Background(), tasks[0].ID))
+	require.Equal(t, ai.PermissionDeny, await(t, decided))
+	require.False(t, e.decide(sid, id, "approve"))
+}
+
+// Not knowing who asks must not fall back to the session's automatic approval.
+func TestPermissionLookupFailureDenies(t *testing.T) {
+	_, pid, g := setup(t)
+	sid := lead(t, pid, g)
+	e := newEngine()
+	defer e.cancel()
+	require.Equal(t, ai.PermissionDefault, e.permission(context.Background(), sid, "edit", "tool", "input"))
+	_, err := store.WriteExec("DROP TABLE delegate_members")
+	require.NoError(t, err)
+	require.Equal(t, ai.PermissionDeny, e.permission(context.Background(), sid, "edit", "tool", "input"))
+}
+
+func TestResultsWaitForArchivedLead(t *testing.T) {
+	_, pid, g := setup(t)
+	sid := lead(t, pid, g)
+	e := newEngine()
+	defer e.cancel()
+	_, tasks, err := submit(sid, []taskInput{{Member: "Writer", Kind: "execute", Task: "x"}})
+	require.NoError(t, err)
+	e.finish(tasks[0].ID, "done", "one", "", "")
+	deliver := func(archived int) (queued int) {
+		_, err := store.WriteExec("UPDATE chat_sessions SET archived=? WHERE id=?", archived, sid)
+		require.NoError(t, err)
+		e.deliverReady()
+		require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM queued_messages WHERE session_id=?", sid).Scan(&queued))
+		return queued
+	}
+	require.Zero(t, deliver(1))
+	require.Equal(t, 1, deliver(0))
+}
+
+// A result may quote another batch's header; that is not a delivery.
+func TestQuotedHeaderIsNotDelivery(t *testing.T) {
+	project, pid, g := setup(t)
+	sid := lead(t, pid, g)
+	e := newEngine()
+	defer e.cancel()
+	batch, tasks, err := submit(sid, []taskInput{{Member: "Writer", Kind: "execute", Task: "x"}})
+	require.NoError(t, err)
+	_, err = store.WriteExec("INSERT INTO chat_history (project_id,backend,session_id,role,content,source) VALUES(?,'custom-acp',?,'user',?,'delegate')",
+		pid, sid, batchHeader("other")+"\n\n"+batchHeader(batch))
+	require.NoError(t, err)
+	e.finish(tasks[0].ID, "done", "one", "", "")
+	e.deliverReady()
+	var queued int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM queued_messages WHERE session_id=?", sid).Scan(&queued))
+	require.Equal(t, 1, queued)
+	require.Equal(t, project, store.GetSessionProjectPath(sid))
+}
+
+func TestStateKeepsEveryActiveTask(t *testing.T) {
+	_, pid, g := setup(t)
+	sid := lead(t, pid, g)
+	inputs := make([]taskInput, 60)
+	for i := range inputs {
+		inputs[i] = taskInput{Member: "Writer", Kind: "execute", Task: "x"}
+	}
+	_, tasks, err := submit(sid, inputs)
+	require.NoError(t, err)
+	_, err = store.WriteExec("UPDATE delegate_tasks SET status='running' WHERE id=?", tasks[0].ID)
+	require.NoError(t, err)
+	state, err := readState(sid, g)
+	require.NoError(t, err)
+	require.Len(t, state.Tasks, 60)
+	require.Equal(t, tasks[0].ID, state.Tasks[59].ID)
+	_, err = store.WriteExec("UPDATE delegate_tasks SET status='done'")
+	require.NoError(t, err)
+	state, err = readState(sid, g)
+	require.NoError(t, err)
+	require.Len(t, state.Tasks, 50)
 }

@@ -477,6 +477,7 @@ type UnindexedMessage struct {
 
 // GetUnindexedMessages fetches chat messages that have not been indexed by RAG.
 // Returns up to limit messages ordered by creation time DESC (newest first).
+// Delegation members are left out: their conversations are hidden from search.
 //
 //nolint:errcheck,noctx // legacy query moved from service; rationale documented at the call site
 func GetUnindexedMessages(limit int) ([]UnindexedMessage, error) {
@@ -485,9 +486,9 @@ func GetUnindexedMessages(limit int) ([]UnindexedMessage, error) {
 		   FROM chat_history h
 		   LEFT JOIN projects p ON p.id = h.project_id
 		   LEFT JOIN chat_sessions s ON s.id = h.session_id
-		  WHERE h.indexed = 0 AND h.streaming = 0
+		  WHERE h.indexed = 0 AND h.streaming = 0 AND COALESCE(s.session_type, '') != ?
 		  ORDER BY h.created_at DESC LIMIT ?`,
-		limit,
+		SessionTypeDelegateMember, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -538,12 +539,14 @@ func ResetAllIndexed() (int64, error) {
 	return result.RowsAffected()
 }
 
+const notDelegateMember = " AND session_id NOT IN (SELECT id FROM chat_sessions WHERE session_type = ?)"
+
 // UnindexedCount returns the number of messages waiting to be indexed by RAG.
 //
 //nolint:noctx // legacy query moved from service; rationale documented at the call site
 func UnindexedCount() (int, error) {
 	var count int
-	err := dbRead.QueryRow("SELECT COUNT(*) FROM chat_history WHERE indexed = 0 AND streaming = 0").Scan(&count)
+	err := dbRead.QueryRow("SELECT COUNT(*) FROM chat_history WHERE indexed = 0 AND streaming = 0"+notDelegateMember, SessionTypeDelegateMember).Scan(&count)
 	return count, err
 }
 
@@ -552,7 +555,7 @@ func UnindexedCount() (int, error) {
 //nolint:noctx // legacy query moved from service; rationale documented at the call site
 func TotalMessageCount() (int, error) {
 	var count int
-	err := dbRead.QueryRow("SELECT COUNT(*) FROM chat_history WHERE streaming = 0").Scan(&count)
+	err := dbRead.QueryRow("SELECT COUNT(*) FROM chat_history WHERE streaming = 0"+notDelegateMember, SessionTypeDelegateMember).Scan(&count)
 	return count, err
 }
 

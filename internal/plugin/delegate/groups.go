@@ -108,7 +108,7 @@ func validation(key string, pairs ...string) error {
 
 func agentAvailable(id string, projectID int64) bool {
 	a := model.GetAgent(id)
-	return a != nil && (a.ProjectID == nil || *a.ProjectID == projectID)
+	return a != nil && !a.Disabled && (a.ProjectID == nil || *a.ProjectID == projectID)
 }
 
 func normalizeGroup(g *group, projectID int64) error {
@@ -232,33 +232,7 @@ func snapshot(sessionID string) (group, error) {
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &g.groupConfig)
 	}
-	if err == nil {
-		err = applyTakeovers(sessionID, g.Members)
-	}
 	return g, err
-}
-
-// applyTakeovers points members at the agent that took their conversation over
-// when the original one was deleted. The model and effort picked for the old
-// agent mean nothing to the new one.
-func applyTakeovers(leadID string, members []member) error {
-	rows, err := store.ReadDB().Query(`SELECT m.member_id,s.agent_id FROM delegate_members m JOIN chat_sessions s ON s.id=m.session_id
-		WHERE m.lead_session_id=?`, leadID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var memberID, agentID string
-		if err := rows.Scan(&memberID, &agentID); err != nil {
-			return err
-		}
-		i := slices.IndexFunc(members, func(m member) bool { return m.ID == memberID })
-		if i >= 0 && members[i].AgentID != agentID {
-			members[i].agentConfig = agentConfig{AgentID: agentID}
-		}
-	}
-	return rows.Err()
 }
 
 func agentName(id string) string {

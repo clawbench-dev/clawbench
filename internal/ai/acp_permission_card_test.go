@@ -402,3 +402,31 @@ func TestPermissionCardIDCarriesMemberAndToolCallID(t *testing.T) {
 	assert.Equal(t, "call_write_perm_1", permissionCardToolCallID(a), "underscores inside the tool call id survive")
 	assert.Equal(t, "", permissionCardToolCallID("not-a-perm-card"))
 }
+
+// Without a one-time option the hook's decision is not turned into a standing
+// one: an approval goes to the user, a refusal cancels the request.
+func TestRequestPermission_HookNeverPicksAlways(t *testing.T) {
+	old := PermissionHook
+	t.Cleanup(func() { PermissionHook = old })
+	c, _ := newPermissionTestClient("delegate-member")
+	defer cardreq.Default().ResetForTest()
+	always := []acp.PermissionOption{
+		{Name: "Always", Kind: acp.PermissionOptionKindAllowAlways, OptionId: "always"},
+		{Name: "Never", Kind: acp.PermissionOptionKindRejectAlways, OptionId: "never"},
+	}
+	PermissionHook = func(context.Context, string, string, string, string) PermissionDecision { return PermissionDeny }
+	resp, err := c.RequestPermission(context.Background(), permissionRequest(always...))
+	require.NoError(t, err)
+	require.NotNil(t, resp.Outcome.Cancelled)
+
+	PermissionHook = func(context.Context, string, string, string, string) PermissionDecision { return PermissionAllow }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = c.RequestPermission(ctx, permissionRequest(always...))
+	}()
+	waitPermissionCard(t, "delegate-member")
+	cancel()
+	<-done
+}

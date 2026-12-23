@@ -891,3 +891,22 @@ func TestGetExpiredDeletedSessions_UsesCanonicalGroupMemberType(t *testing.T) {
 	assert.Contains(t, ids, "old-chat")
 	assert.NotContains(t, ids, "old-mem", "group_member rows must never be retention-expired")
 }
+
+// A delegation member's conversation is hidden from search, so it is neither
+// handed to the indexer nor counted as waiting for it.
+func TestUnindexedSkipsDelegateMembers(t *testing.T) {
+	setupStoreTestDB(t)
+	_, err := WriteExec("INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES ('dm', 1, 'claude', 't', 'delegate_member')")
+	require.NoError(t, err)
+	insertHistory(t, "dm", "private", false, false)
+	visible := insertHistory(t, "s1", "public", false, false)
+	messages, err := GetUnindexedMessages(10)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, visible, messages[0].ID)
+	for _, count := range []func() (int, error){UnindexedCount, TotalMessageCount} {
+		n, err := count()
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+	}
+}

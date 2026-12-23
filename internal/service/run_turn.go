@@ -123,6 +123,8 @@ type TurnSpec struct {
 // user-facing message (localized when LocalizeError was provided).
 type TurnResult struct {
 	CancelReason string
+	// StopReason is what the agent itself reported ("" when it reports none).
+	StopReason string
 	Err          string
 	Empty        bool
 	// Asked is true when the turn emitted a question card and is therefore
@@ -471,6 +473,9 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 		ReceivedTerminal: runResult.ReceivedTerminal,
 		Asked:            runResult.Asked,
 		MsgID:            at.msgID,
+	}
+	if runResult.Metadata != nil {
+		result.StopReason = runResult.Metadata.StopReason
 	}
 	// A reason the executor recorded on purpose passes through verbatim; only a
 	// bare context cancel degrades to the generic "cancel".

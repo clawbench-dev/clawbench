@@ -28,14 +28,15 @@ type Runtime struct {
 	Cancel          func(string) bool
 	ShuttingDown    func() bool
 	PersistThinking func(string, string, string)
+	SessionCount    func(project string) (int, error)
 	Run             func(context.Context, string, string, string, string, string, string, string, string) TurnResult
 	Enqueue         func(lead, project, backend, agent, queueID, message string) error
 }
 
 type TurnResult struct {
-	MsgID                             int64
-	CancelReason, Err, AbnormalReason string
-	Asked, ReceivedTerminal, Empty    bool
+	MsgID                                         int64
+	CancelReason, StopReason, Err, AbnormalReason string
+	Asked, ReceivedTerminal, Empty                bool
 }
 
 var runtime Runtime
@@ -80,6 +81,8 @@ type engine struct {
 	approvalMu      sync.Mutex
 	approvals       map[string]*approval
 	denied          sync.Map
+	turns           sync.Map          // member session -> context of its running task
+	undelivered     map[string]string // batch -> last delivery error; scheduler goroutine only
 	runTurn         func(context.Context, string, string, string, string, string, string, string, string) TurnResult
 	enqueue         func(lead, project, backend, agent, queueID, message string) error
 	approvalTimeout time.Duration
@@ -90,7 +93,7 @@ func newEngine() *engine {
 	return &engine{
 		ctx: ctx, cancel: cancel, finished: make(chan struct{}),
 		stops: make(chan stopRequest), completed: make(chan string), wake: make(chan struct{}, 1),
-		active: map[string]*runningTask{}, approvals: map[string]*approval{},
+		active: map[string]*runningTask{}, approvals: map[string]*approval{}, undelivered: map[string]string{},
 		runTurn: runtime.Run, enqueue: runtime.Enqueue,
 		approvalTimeout: 10 * time.Minute,
 	}

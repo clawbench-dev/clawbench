@@ -19,7 +19,7 @@ import (
 func setupTakeoverDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db := setupDB(t)
-	_, err := db.Exec(dbschema.AgentDDL)
+	_, err := db.Exec(dbschema.AgentDDL + dbschema.DelegateDDL)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO projects (id, path) VALUES (1, '/tmp/takeover')`)
 	require.NoError(t, err)
@@ -949,6 +949,10 @@ func TestDeleteAgentWithTakeover_DelegateMember(t *testing.T) {
 		VALUES ('lead', 1, 'codebuddy', 'lead', '', 'codebuddy', 'chat', ''),
 		       ('dm', 1, 'claude', 'Writer', 'Writer', 'claude', 'delegate_member', 'lead')`)
 	require.NoError(t, err)
+	// Reviewer has had no task yet, so only the snapshot names its agent.
+	_, err = db.Exec(`INSERT INTO delegate_sessions (session_id, group_id, group_name, snapshot_json) VALUES ('lead', 'g', 'G',
+		'{"leadApproves":true,"members":[{"name":"Writer","agentId":"claude","model":"m","thinkingEffort":"high"},{"name":"Reviewer","agentId":"claude","model":"m","thinkingEffort":""},{"name":"Other","agentId":"codex","model":"keep","thinkingEffort":"low"}]}')`)
+	require.NoError(t, err)
 
 	res, err := service.DeleteAgentWithTakeover(takeoverSource(), takeoverReplacement())
 	require.NoError(t, err)
@@ -958,4 +962,7 @@ func TestDeleteAgentWithTakeover_DelegateMember(t *testing.T) {
 	assert.Equal(t, "codebuddy", agentID)
 	require.NoError(t, db.QueryRow("SELECT content FROM chat_history WHERE session_id = 'lead'").Scan(&notice))
 	assert.Contains(t, notice, "Writer")
+	var snapshot string
+	require.NoError(t, db.QueryRow("SELECT snapshot_json FROM delegate_sessions").Scan(&snapshot))
+	assert.JSONEq(t, `{"leadApproves":true,"members":[{"name":"Writer","agentId":"codebuddy","model":"","thinkingEffort":""},{"name":"Reviewer","agentId":"codebuddy","model":"","thinkingEffort":""},{"name":"Other","agentId":"codex","model":"keep","thinkingEffort":"low"}]}`, snapshot)
 }

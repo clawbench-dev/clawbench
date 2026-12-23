@@ -1932,7 +1932,7 @@ async function onStreamEnd(reason, opts) {
     // 流式朗读：这一轮结束了，把分段器里还没读完的尾巴交出去（通常是一句还没等到
     // 句末标点的话）。重放的 done 不 flush：那些增量本来就没进分段器。
     if (!replayed) finishStreamSpeech()
-    if (!replayed) playNotificationSound()
+    if (!replayed && !isDelegateMember.value) playNotificationSound()
     // 用户手动点了「输出完毕后朗读」的回复：现在读出去，跳过下面的自动朗读分支。
     const spokePending = replayed ? false : speakPendingAfter()
     if (spokePending) {

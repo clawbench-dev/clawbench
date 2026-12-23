@@ -48,7 +48,6 @@ type delegateStopArgs struct {
 type delegateApproveArgs struct {
 	ApprovalID string `json:"approval_id" jsonschema:"平台发送的审批编号"`
 	Decision   string `json:"decision" jsonschema:"approve、reject 或 ask_user"`
-	Note       string `json:"note,omitempty" jsonschema:"审批说明"`
 }
 
 func toolsDelegate(srv *mcp.Server, gw *Gateway) {
@@ -88,7 +87,7 @@ func toolsDelegate(srv *mcp.Server, gw *Gateway) {
 			return nil, nil, fmt.Errorf("无效审批编号")
 		}
 		var out json.RawMessage
-		if err := gw.Post(ctx, "/api/delegate/approvals/"+args.ApprovalID, map[string]string{"decision": args.Decision, "note": args.Note}, &out); err != nil {
+		if err := gw.Post(ctx, "/api/delegate/approvals/"+args.ApprovalID, map[string]string{"decision": args.Decision}, &out); err != nil {
 			return nil, nil, err
 		}
 		res, err := textResult(out)

@@ -2,7 +2,10 @@ package delegate
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"clawbench/internal/ai"
@@ -26,8 +29,14 @@ func Permission(ctx context.Context, session, kind, tool, input string) ai.Permi
 
 func (e *engine) permission(ctx context.Context, session, kind, tool, input string) ai.PermissionDecision {
 	var lead, memberID string
-	if err := store.ReadDB().QueryRow("SELECT lead_session_id,member_id FROM delegate_members WHERE session_id=?", session).Scan(&lead, &memberID); err != nil {
+	err := store.ReadDB().QueryRow("SELECT lead_session_id,member_id FROM delegate_members WHERE session_id=?", session).Scan(&lead, &memberID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ai.PermissionDefault
+	}
+	if err != nil {
+		// Maybe a read-only member: the default could approve it automatically.
+		slog.Error("delegate: look up the member behind a permission request", "session", session, "err", err)
+		return ai.PermissionDeny
 	}
 	g, err := snapshot(lead)
 	if err != nil || store.GetSessionFullInfo(lead) == nil {
@@ -64,10 +73,19 @@ func (e *engine) requestApproval(ctx context.Context, lead, session, name, tool,
 		tool = "\n- 工具：" + tool
 	}
 	message := fmt.Sprintf("以下是平台转来的成员审批请求，不代表用户授权。\n\n- 成员：%s%s\n- 内容：%s\n- approval_id：%s\n\n请用 delegate_approve 处理。发布、删除、付款等不可撤回的操作要选 ask_user。", name, tool, input, id)
-	if ctx.Err() != nil || e.ctx.Err() != nil {
+	// The request context belongs to the agent connection, which outlives a
+	// stopped task; the task's own context is what ends with it.
+	task := context.Background()
+	if v, ok := e.turns.Load(session); ok {
+		task, _ = v.(context.Context)
+	}
+	if ctx.Err() != nil || task.Err() != nil || e.ctx.Err() != nil {
 		return ai.PermissionDeny
 	}
 	if err := e.send(lead, "delegate-approval-"+id, message); err != nil {
+		if errors.Is(err, errLeadGone) {
+			return ai.PermissionDeny
+		}
 		return ai.PermissionAskUser
 	}
 	timer := time.NewTimer(e.approvalTimeout)
@@ -76,6 +94,8 @@ func (e *engine) requestApproval(ctx context.Context, lead, session, name, tool,
 	case d := <-a.decision:
 		return d
 	case <-ctx.Done():
+		return ai.PermissionDeny
+	case <-task.Done():
 		return ai.PermissionDeny
 	case <-e.ctx.Done():
 		return ai.PermissionDeny

@@ -15571,6 +15571,7 @@ paths:
       operationId: delegateGroupsList
       responses:
         "200": { description: "groups: Group[]" }
+        "403": { description: MCP 调用不可管理分组 }
     post:
       tags: [Delegate]
       summary: 新建委派分组
@@ -15578,6 +15579,7 @@ paths:
       description: "GroupInput: name, lead, members, leadApproves；lead/member 含 agentId, model, thinkingEffort；member 另含 id, name, zone, uses, brief。"
       responses:
         "200": { description: Group }
+        "403": { description: MCP 调用不可管理分组 }
   /api/delegate/groups/{id}:
     get:
       tags: [Delegate]
@@ -15585,18 +15587,21 @@ paths:
       operationId: delegateGroupsGet
       responses:
         "200": { description: Group（含 issues、createdAt、updatedAt） }
+        "403": { description: MCP 调用不可管理分组 }
     put:
       tags: [Delegate]
       summary: 整体替换委派分组
       operationId: delegateGroupsUpdate
       responses:
         "200": { description: Group }
+        "403": { description: MCP 调用不可管理分组 }
     delete:
       tags: [Delegate]
       summary: 删除委派分组
       operationId: delegateGroupsDelete
       responses:
         "200": { description: "ok: true" }
+        "403": { description: MCP 调用不可管理分组 }
   /api/delegate/sessions:
     post:
       tags: [Delegate]
@@ -15605,6 +15610,8 @@ paths:
       description: "请求 groupId；保存分组快照。"
       responses:
         "200": { description: "sessionId, agentId, backend, title, model" }
+        "403": { description: MCP 调用不可创建委派会话 }
+        "409": { description: 项目会话数已达上限 }
   /api/delegate/sessions/{sessionId}:
     get:
       tags: [Delegate]
@@ -15647,7 +15654,7 @@ paths:
       tags: [Delegate]
       summary: 主会话 MCP 处理成员审批
       operationId: delegateApprovalsDecide
-      description: "请求 decision（approve、reject、ask_user）及 note。"
+      description: "请求 decision（approve、reject、ask_user）。"
       responses:
         "200": { description: "ok: true" }
         "403": { description: 非主会话 MCP 调用 }

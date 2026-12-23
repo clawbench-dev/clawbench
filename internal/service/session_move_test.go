@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
@@ -103,7 +104,7 @@ func setupMoveTest(t *testing.T) (srcPath, dstPath string, srcID, dstID int64) {
 			session_id TEXT NOT NULL,
 			tag_id INTEGER NOT NULL,
 			PRIMARY KEY (session_id, tag_id)
-		)`)
+		);` + dbschema.DelegateDDL)
 	require.NoError(t, err)
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(cleanup)
@@ -649,6 +650,10 @@ func TestMoveSessionToProject_MovesDelegateMembers(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	_, err = store.WriteExec(`INSERT INTO delegate_sessions (session_id, group_id, group_name, snapshot_json)
+		VALUES ('lead', 'g', 'G', '{"members":[{"agentId":"scoped"}]}')`)
+	require.NoError(t, err)
+
 	// A member whose agent cannot follow blocks the whole move.
 	_, err = MoveSessionToProject("lead", dstPath, dstID)
 	var unavailable *MoveAgentUnavailableError
@@ -656,6 +661,8 @@ func TestMoveSessionToProject_MovesDelegateMembers(t *testing.T) {
 	assert.Equal(t, srcID, chatProjectID(t, "lead"))
 
 	_, err = store.WriteExec("UPDATE chat_sessions SET agent_id = 'global' WHERE id = 'dm'")
+	require.NoError(t, err)
+	_, err = store.WriteExec(`UPDATE delegate_sessions SET snapshot_json = '{"members":[{"agentId":"global"}]}'`)
 	require.NoError(t, err)
 	moved, err := MoveSessionToProject("lead", dstPath, dstID)
 	require.NoError(t, err)
@@ -671,4 +678,39 @@ func TestMoveSessionToProject_MovesDelegateMembers(t *testing.T) {
 	assert.Empty(t, external)
 	assert.Contains(t, state, "task text")
 	assert.Equal(t, dstID, historyProject)
+}
+
+// The snapshot names members that have no session row yet, and the scheduler can
+// start a queued task on its own; both must stop the move.
+func TestMoveSessionToProject_RefusesUnstartedScopedMemberAndQueuedTask(t *testing.T) {
+	_, dstPath, srcID, dstID := setupMoveTest(t)
+	setMoveTestAgents(t, map[string]*model.Agent{
+		"global": {ID: "global", Name: "Global"},
+		"scoped": {ID: "scoped", Name: "Scoped", ProjectID: &srcID},
+	})
+	exec := func(q string, args ...any) {
+		t.Helper()
+		_, err := store.WriteExec(q, args...)
+		require.NoError(t, err)
+	}
+	exec("INSERT INTO chat_sessions (id, project_id, title, agent_id, session_type) VALUES ('lead', ?, 'lead', 'global', 'chat')", srcID)
+	exec(`INSERT INTO delegate_sessions (session_id, group_id, group_name, snapshot_json)
+		VALUES ('lead', 'g', 'G', '{"members":[{"agentId":"global"},{"agentId":"scoped"}]}')`)
+	_, err := MoveSessionToProject("lead", dstPath, dstID)
+	var unavailable *MoveAgentUnavailableError
+	require.ErrorAs(t, err, &unavailable)
+	assert.Equal(t, "Scoped", unavailable.Name)
+
+	exec(`UPDATE delegate_sessions SET snapshot_json = '{"members":[{"agentId":"global"}]}'`)
+	exec("INSERT INTO delegate_batches (id, lead_session_id, queue_id) VALUES ('b', 'lead', 'q')")
+	exec("INSERT INTO delegate_tasks (id, batch_id, lead_session_id, member_id, member_name, kind, task) VALUES ('t', 'b', 'lead', 'm', 'M', 'execute', 'x')")
+	_, err = MoveSessionToProject("lead", dstPath, dstID)
+	require.ErrorIs(t, err, ErrMoveDelegateBusy)
+	assert.Equal(t, srcID, chatProjectID(t, "lead"))
+
+	exec("UPDATE delegate_tasks SET status = 'done'")
+	moved, err := MoveSessionToProject("lead", dstPath, dstID)
+	require.NoError(t, err)
+	assert.True(t, moved)
+	assert.Equal(t, dstID, chatProjectID(t, "lead"))
 }

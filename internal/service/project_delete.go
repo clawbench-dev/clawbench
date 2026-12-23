@@ -56,6 +56,9 @@ var projectScopedDeleteTables = []string{
 	"live_notes_files",
 	"live_notes_screen",
 	"live_notes_shots",
+	// Saved delegation groups. A delegation's sessions, batches and tasks go with
+	// its chat row through their foreign keys.
+	"delegate_groups",
 }
 
 // projectTokenScopedDeleteTables are meeting tables keyed by the share token

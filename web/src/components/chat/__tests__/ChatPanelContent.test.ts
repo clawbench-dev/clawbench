@@ -10,6 +10,7 @@ describe('delegate member session wiring', () => {
     expect(src).toMatch(/async function sendMessageNow\([^)]*\) \{[\s\S]*?if \(effectiveInputDisabled\.value\) return false/)
     expect(src).toMatch(/async function handleToolSendMessage\(text\) \{\s*if \(!text \|\| isDelegateMember\.value\) return/)
     expect(src).toContain("t('delegate.memberSessionHint')")
+    expect(src, 'a member finishing is not a reply to the user').toContain('if (!replayed && !isDelegateMember.value) playNotificationSound()')
   })
 })
 // ── parseMessages ──

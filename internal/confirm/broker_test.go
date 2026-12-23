@@ -128,3 +128,20 @@ func TestCloseUnblocksWaiter(t *testing.T) {
 	require.ErrorIs(t, <-errCh, ErrCancelled)
 	require.ErrorIs(t, b.Request(context.Background(), "s1", "/api/tasks/1", "删除任务", "x"), ErrCancelled)
 }
+
+// A hidden member's confirmation shows up in the conversation the user reads,
+// and goes away there when the call is abandoned.
+func TestRequestFromHiddenSessionUsesTimeline(t *testing.T) {
+	b := newTestBroker(true)
+	cardreq.SetTimelineResolver(func(id string) string { return map[string]string{"member": "lead"}[id] })
+	t.Cleanup(func() { cardreq.SetTimelineResolver(nil) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- b.Request(ctx, "member", "/api/tasks/1", "删除任务", "x") }()
+	openPending(t, "lead")
+	require.Empty(t, cardreq.Default().PendingBySession("member"))
+	cancel()
+	require.ErrorIs(t, <-errCh, ErrCancelled)
+	require.Zero(t, cardreq.Default().Count())
+}

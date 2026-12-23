@@ -30,6 +30,8 @@ type runningTask struct {
 const (
 	statusFailed    = "failed"
 	statusCancelled = "cancelled"
+	// stopReasonCancelled is the ACP stop reason of a turn the agent gave up.
+	stopReasonCancelled = "cancelled"
 )
 
 type stopRequest struct {
@@ -204,7 +206,7 @@ func readonlyMode(m member) string {
 		return ""
 	}
 	if state := ai.GetAgentCapabilityRegistry().GetModeState(m.AgentID, ""); state != nil {
-		for _, preferred := range []string{"read-only", "plan"} {
+		for _, preferred := range []string{"read-only", "plan", model.ModeRead} {
 			for _, mode := range state.AvailableModes {
 				if mode.ID == preferred {
 					return mode.ID
@@ -220,6 +222,8 @@ func (e *engine) run(owner context.Context, r *runningTask, m member) {
 	defer cancel()
 	stop := context.AfterFunc(e.ctx, cancel)
 	defer stop()
+	e.turns.Store(r.session, ctx)
+	defer e.turns.Delete(r.session)
 	var status, result, failure, warning string
 	defer func() {
 		if e.ctx.Err() != nil || runtime.ShuttingDown() {
@@ -255,7 +259,7 @@ func (e *engine) work(ctx context.Context, r *runningTask, m member) (status, re
 		return statusCancelled, "", ""
 	}
 	res, denied := e.turn(ctx, r, m, a.Backend, taskMessage(m, r.taskState))
-	if denied && res.CancelReason != "" && ctx.Err() == nil && !runtime.ShuttingDown() {
+	if denied && (res.CancelReason != "" || res.StopReason == stopReasonCancelled) && ctx.Err() == nil && !runtime.ShuttingDown() {
 		res, _ = e.turn(ctx, r, m, a.Backend, "你是只读成员，编辑已被拒绝；请不要改文件，直接给出文字结论")
 	}
 	return outcome(r.session, res)
@@ -294,6 +298,9 @@ func outcome(session string, res TurnResult) (status, result, failure string) {
 	}
 	if res.Err != "" {
 		return statusFailed, "", res.Err
+	}
+	if res.StopReason == stopReasonCancelled {
+		return statusFailed, "", "智能体中止了回合"
 	}
 	if !res.ReceivedTerminal {
 		return statusFailed, "", "专家进程异常结束（没有收到终止事件）"
