@@ -161,6 +161,30 @@ describe('MenuSelect', () => {
     expect(popup.props('maxWidth')).toBe(400)
   })
 
+  // 表单字段的下拉：浮层宽度要跟收起时的触发器一模一样，不能比它宽。
+  it('pins the popup to the trigger width when matchTriggerWidth is set', async () => {
+    const wrapper = mountWithPopupStub({ matchTriggerWidth: true })
+    const trigger = wrapper.find('.menu-select')
+    Object.defineProperty(trigger.element, 'offsetWidth', { value: 180, configurable: true })
+    await trigger.trigger('click')
+
+    const popup = wrapper.findComponent(PopupMenuStub)
+    expect(popup.props('minWidth')).toBe(180)
+    expect(popup.props('maxWidth')).toBe(180)
+  })
+
+  // 不设 matchTriggerWidth 时保持原样（上限是 menuWidth，浮层可被内容撑宽）。
+  it('keeps the menuWidth ceiling by default', async () => {
+    const wrapper = mountWithPopupStub()
+    const trigger = wrapper.find('.menu-select')
+    Object.defineProperty(trigger.element, 'offsetWidth', { value: 180, configurable: true })
+    await trigger.trigger('click')
+
+    const popup = wrapper.findComponent(PopupMenuStub)
+    expect(popup.props('minWidth')).toBe(180)
+    expect(popup.props('maxWidth')).toBe(260)
+  })
+
   // --- searchable ---
 
   it('hides the search box unless the caller opts in', async () => {

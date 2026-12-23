@@ -25,7 +25,7 @@
   <PopupMenu
     :show="show"
     :target-element="anchorRef"
-    :max-width="menuWidth"
+    :max-width="popupMaxWidth"
     :min-width="appSurface ? 0 : menuMinWidth"
     :max-height="maxHeight"
     :menu-items-count="options.length"
@@ -95,6 +95,9 @@ const props = withDefaults(defineProps<{
   block?: boolean
   maxHeight?: number
   menuWidth?: number
+  /** 浮层宽度与收起时的触发器严格相同（表单字段用）：否则浮层会被内容撑宽，
+     跟窄窄的下拉框并排看着脱节。设了就同时钉住 minWidth 和 maxWidth。 */
+  matchTriggerWidth?: boolean
   /** Style the popup like the app-header dropdown (primary surface, pinned
    *  header + scrollable middle). Use with an `.app-menu-column` body. */
   appSurface?: boolean
@@ -130,6 +133,7 @@ const props = withDefaults(defineProps<{
   block: false,
   maxHeight: 320,
   menuWidth: 260,
+  matchTriggerWidth: false,
   appSurface: false,
   menuTitle: '',
   multiple: false,
@@ -148,6 +152,11 @@ const emit = defineEmits<{
 const anchorRef = ref<HTMLElement | null>(null)
 const show = ref(false)
 const menuMinWidth = ref(0)
+
+/** matchTriggerWidth 时把上限也钉在实测的触发器宽度上（没测到时退回 menuWidth）。 */
+const popupMaxWidth = computed(() =>
+  props.matchTriggerWidth && menuMinWidth.value > 0 ? menuMinWidth.value : props.menuWidth,
+)
 
 /** Search text inside the popup (only used when `searchable`). */
 const query = ref('')
