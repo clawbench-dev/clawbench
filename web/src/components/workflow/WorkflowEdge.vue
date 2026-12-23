@@ -9,7 +9,7 @@
   <EdgeLabelRenderer v-if="showLabel">
     <div
       class="wf-edge-label"
-      :class="{ 'is-traversed': traversed, 'is-error': hasError }"
+      :class="{ 'is-traversed': traversed, 'is-error': hasError, 'is-selected': selected }"
       :style="{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }"
     >
       {{ data.label || fallbackLabel }}
@@ -52,10 +52,17 @@ const path = computed(() => {
 
 const traversed = computed(() => !!props.data?.traversed)
 const hasError = computed(() => !!props.data?.errorText)
+const selected = computed(() => !!props.selected)
 
+// 选中必须看得出来:Vue Flow 默认的 .selected 只描一条 #555,还会被这里的行内
+// stroke 盖掉,所以选中态由自己画——主题色 + 加粗。
 const edgeStyle = computed(() => ({
-  stroke: hasError.value ? 'var(--color-danger, #d33)' : traversed.value ? 'var(--accent-color)' : 'var(--border-strong, #999)',
-  strokeWidth: traversed.value ? 2.2 : 1.4,
+  stroke: hasError.value
+    ? 'var(--color-danger, #d33)'
+    : selected.value || traversed.value
+      ? 'var(--accent-color)'
+      : 'var(--border-strong, #999)',
+  strokeWidth: selected.value ? 2.6 : traversed.value ? 2.2 : 1.4,
   strokeDasharray: props.data?.when === 'failure' ? '5 4' : undefined,
 }))
 
@@ -89,5 +96,10 @@ const labelY = computed(() => props.sourceY + (props.targetY - props.sourceY) / 
 .wf-edge-label.is-error {
   border-color: var(--color-danger, #d33);
   color: var(--color-danger, #d33);
+}
+
+.wf-edge-label.is-selected {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
 }
 </style>
