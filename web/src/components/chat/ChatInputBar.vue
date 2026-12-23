@@ -53,8 +53,10 @@
            snapshot, without sending it to the agent or touching the transcript.
            It sits on the everyday action row (rather than only during a reply)
            because the question is just as useful after a finished answer ("what
-           did that paragraph mean?"). -->
-      <button class="chat-action-btn btw-entry-btn"
+           did that paragraph mean?"). Hidden on a workflow run session — its
+           timeline is an aggregation of node sessions, so a side question has
+           nowhere to belong (the API refuses it too). -->
+      <button v-if="!isWorkflowSession" class="chat-action-btn btw-entry-btn"
         data-action="btw"
         :disabled="!currentSessionId"
         @click="askByTheWay"
@@ -63,8 +65,10 @@
         <MessageCircleQuestion :size="14" />
       </button>
       <!-- Archive is the destructive/terminal action on the session, so it is
-           separated from the navigation buttons that precede it. -->
-      <button class="chat-action-btn chat-action-btn-archive" :class="{ disabled: !currentSessionId }"
+           separated from the navigation buttons that precede it. Hidden on a
+           workflow run session: archiving it ends the run behind the canvas's
+           back (server refuses it too). -->
+      <button v-if="!isWorkflowSession" class="chat-action-btn chat-action-btn-archive" :class="{ disabled: !currentSessionId }"
         @click="handleArchive"
         :title="currentSessionId ? t('chat.actions.archiveCurrentSession') : t('chat.actions.noSessionToArchive')">
         <Archive :size="14" />
@@ -81,8 +85,9 @@
 
            Idle icon is a conversation bubble, not a muted microphone: MicOff
            reads as "microphone is off", which is the opposite of what pressing
-           this button does. -->
-      <button class="chat-action-btn free-dialog-btn" :class="['active-flag-' + freeDialogPhase, { active: freeDialogPhase !== 'idle' }]"
+           this button does. Hidden on a workflow run session: it sends through
+           the ordinary chat path, which a run session does not take. -->
+      <button v-if="!isWorkflowSession" class="chat-action-btn free-dialog-btn" :class="['active-flag-' + freeDialogPhase, { active: freeDialogPhase !== 'idle' }]"
         data-action="free-dialog"
         :disabled="!currentSessionId"
         @click="$emit('toggle-free-dialog')"
@@ -105,7 +110,7 @@
 
            It does NOT page through this project's archived sessions — that is
            「现在处理一遍」 in the self-improvement panel, a different question. -->
-      <button v-if="showSummarizeBtn" class="chat-action-btn summarize-btn"
+      <button v-if="showSummarizeBtn && !isWorkflowSession" class="chat-action-btn summarize-btn"
         data-action="summarize-session"
         :disabled="!currentSessionId || summarizing"
         @click="summarizeCurrentSession"
@@ -118,13 +123,13 @@
       <!-- Share and ACP sync are the two least-used actions here, so they sit at
            the tail: in menu mode these are the first to drop into the overflow
            menu when the row runs out of width. -->
-      <button v-if="shareAllowed" data-action="share-session" class="chat-action-btn" :class="{ disabled: !currentSessionId }"
+      <button v-if="shareAllowed && !isWorkflowSession" data-action="share-session" class="chat-action-btn" :class="{ disabled: !currentSessionId }"
         @click="handleShare"
         :title="currentSessionId ? t('chat.actions.shareSession') : t('chat.actions.noSessionToShare')">
         <MessageSquareShare :size="14" />
       </button>
       <button
-        v-if="isACP && !isGroupSession"
+        v-if="isACP && !isGroupSession && !isWorkflowSession"
         class="chat-action-btn acp-sync-btn"
         :class="{ disabled: acpSyncDisabled }"
         :disabled="acpSyncDisabled"
@@ -141,7 +146,7 @@
            is a session to remove — unlike archive, a disabled trash can has no
            meaning. `is-danger` paints it with `--color-red` from the shared
            recipe in css/components.css, so it cannot drift to another red. -->
-      <button v-if="currentSessionId" class="chat-action-btn is-danger"
+      <button v-if="currentSessionId && !isWorkflowSession" class="chat-action-btn is-danger"
         @click="handleDestroy"
         :title="t('chat.actions.destroyCurrentSession')"
         :aria-label="t('chat.actions.destroyCurrentSession')">
@@ -174,9 +179,11 @@
     <!-- Conversation recommendation banner (推荐回复) — sits above the input box so it never steals input space.
          Two elements, two motions: the outer slot owns the height collapse (so retiring the banner doesn't
          jolt the message area) while the inner chip owns the accept flight into the input box. Putting both
-         on one element would make the collapse pull up while the flight pushes down. -->
+         on one element would make the collapse pull up while the flight pushes down.
+         Hidden on a workflow run session: it is generated for ordinary chat replies and would fill the box
+         with a suggested message that the run's answer channel has no use for. -->
     <Transition name="recommend-slide">
-      <div v-if="showRecommendationBanner" class="recommendation-slot">
+      <div v-if="showRecommendationBanner && !isWorkflowSession" class="recommendation-slot">
         <div class="recommendation-chip" :class="{ accepted: recommendationAccepting }">
           <Sparkles :size="13" :stroke-width="1.5" class="recommendation-icon" />
           <span class="recommendation-text" :class="{ expanded: recommendationExpanded }" @click="toggleRecommendationExpand" :title="recommendationExpanded ? t('tool.askUser.recommendationCollapse') : t('tool.askUser.recommendationExpand')">{{ displayedRecommendation }}</span>
@@ -231,15 +238,20 @@
         <div class="attach-menu-wrapper" ref="attachMenuRef">
           <!-- Always the paperclip. Voice status now lives in the global pill
                above the composer; swapping this button for a waveform made the
-               attach action vanish exactly when the user was mid-dictation. -->
-          <button class="chat-attach-btn" @click.stop="toggleAttachMenu" :disabled="inputDisabled" :title="t('chat.actions.attachment')">
+               attach action vanish exactly when the user was mid-dictation.
+               Hidden on a workflow run session: node chat only carries plain
+               text, so an attachment would be dropped silently. -->
+          <button v-if="!isWorkflowSession" class="chat-attach-btn" @click.stop="toggleAttachMenu" :disabled="inputDisabled" :title="t('chat.actions.attachment')">
             <Paperclip :size="15" />
           </button>
         </div>
         <!-- Schedule send: next to the paperclip, where DingTalk puts it. It
              needs content to schedule, so it stays disabled while the box is
-             empty instead of opening a picker that cannot do anything. -->
+             empty instead of opening a picker that cannot do anything.
+             Hidden on a workflow run session: the run row has no agent, so a
+             timed message delivered later would just fail (server refuses too). -->
         <button
+          v-if="!isWorkflowSession"
           class="chat-schedule-btn"
           ref="scheduleBtnRef"
           type="button"
@@ -276,7 +288,7 @@
           <!-- Normal mode: paper plane (send) -->
           <Send v-else :size="15" />
         </button>
-        <button v-if="loading" ref="stopBtnRef" class="chat-stop-btn" :class="{ primed: stopPrimed, cancelling: cancelling }" @click="handleStopClick" :title="stopTitle" :disabled="cancelling">
+        <button v-if="loading && !isWorkflowSession" ref="stopBtnRef" class="chat-stop-btn" :class="{ primed: stopPrimed, cancelling: cancelling }" @click="handleStopClick" :title="stopTitle" :disabled="cancelling">
           <LoadingIndicator v-if="cancelling" class="stop-spinner" size="sm" inline />
           <Square v-else :size="15" fill="currentColor" />
         </button>
@@ -402,7 +414,7 @@
          settings sheet (which is unchanged); cruise and concurrency are driven
          by the group roster props, and auto-approve by the shared session
          identity (all server-authoritative). -->
-    <div class="chat-session-info">
+    <div v-if="!isWorkflowSession" class="chat-session-info">
       <template v-if="!isGroupSession">
         <!-- Empty currentModelName is a real state, not a loading gap: an ACP
              agent that has not reported its models yet has no model to name, and
@@ -894,6 +906,19 @@ const props = defineProps({
   inputDisabled: Boolean,
   /** 固定占位文案（工作流运行会话用它说明「这里是在回答澄清」）。空 = 用轮换提示。 */
   placeholderOverride: { type: String, default: '' },
+  /**
+   * 工作流运行会话（`session_type = workflow`）。
+   *
+   * 运行会话里大多数会话级控件都没有意义，留着反而会弄坏运行：
+   *  - 归档 / 删除 / 重置会把运行结束掉（画布随即因「有未结束运行」变只读）；
+   *  - 模型 / 模式 / 思考强度 / 自动批准 / 巡航写的是运行会话这一行，节点
+   *    跑的是各自的节点会话，切了不生效；
+   *  - 定时发送、语音输入、/btw、总结经验、分享、ACP 同步都走「往运行会话
+   *    发消息 / 改运行会话历史」的路子，后端同步拒绝。
+   * 这里把这些入口整块裁掉，只留导航与阅读类动作。输入框本身要留（节点
+   * 会话里追问、澄清要靠它），但只发纯文本。
+   */
+  isWorkflowSession: { type: Boolean, default: false },
   loading: Boolean,
   currentFile: Object,
   currentDir: String,
@@ -1228,6 +1253,8 @@ let voiceLongPressActive = false
 let voiceJustRecorded = false
 
 function onSendPointerDown() {
+  // 工作流运行会话不做语音长按听写（语音发送走的是普通会话通道）。
+  if (props.isWorkflowSession) return
   voicePointerDown = true
   voiceLongPressActive = false
   voiceJustRecorded = false
@@ -1442,6 +1469,9 @@ function focusTextareaAfterSelect() {
 }
 
 const commandMenuItems = computed(() => {
+  // 工作流运行会话不支持 / 命令补全：这里发出去的文字是节点追问或澄清回答，
+  // 不是给烘焙进普通会话的命令。
+  if (props.isWorkflowSession) return []
   // Establish the reactive dependency on the caret position.
   void caretVersion.value
   const trigger = parseSlashQuery(inputText.value, currentCaret())
@@ -1485,6 +1515,9 @@ const commandMenu = useCompletionMenu({
 // server-side and works for CLI backends too. It is also NOT gated on the
 // skills master switch, which only governs AUTOMATIC injection.
 const skillMenuItems = computed(() => {
+  // 工作流运行会话不补全 # 技能：发送通道只传纯文本，技能注入是在普通会话的
+  // 服务端提示词上做的。
+  if (props.isWorkflowSession) return []
   // Establish the reactive dependency on the caret position.
   void caretVersion.value
   const trigger = parseHashQuery(inputText.value, currentCaret())
@@ -1577,6 +1610,8 @@ const atQueryText = computed(() => {
 })
 
 const fileMenuItems = computed(() => {
+  // 工作流运行会话不补全 @ 文件：附件与引用都会被节点追问接口丢掉。
+  if (props.isWorkflowSession) return []
   const query = atQueryText.value
 
   // Group members come FIRST: in a group chat an @ is usually about naming a
@@ -2066,6 +2101,12 @@ function onTextareaKeydown(e) {
  * one submitted with Enter).
  */
 function dispatchSend(text) {
+  // 工作流运行会话：只发纯文本。超量转附件与 /btw 旁路提问在这里都用不了
+  // （附件不会随节点追问送出，/btw 被服务端拒绝），所以直接交给发送。
+  if (props.isWorkflowSession) {
+    emit('send', text)
+    return
+  }
   // 超量正文统一在这里拦：发送按钮、Enter、快捷菜单都汇到这一个函数，分散在
   // 各入口判断迟早会漏一条（Enter 就差点漏了）。
   // 快捷命令（/btw …）本来就走文本协议、不是消息正文，不拦。
@@ -2403,6 +2444,9 @@ watch(pendingChatInputRef, () => {
 }, { immediate: true })
 
 function onPaste(e) {
+  // 工作流运行会话：粘贴只走浏览器原生的纯文本粘贴。附件、图片、超量正文转
+  // 附件在这条会话里都会被节点追问接口丢掉，所以整段粘贴特判直接跳过。
+  if (props.isWorkflowSession) return
   const now = Date.now()
   if (now - lastPasteTimestamp < 300) {
     if (e.cancelable) e.preventDefault()
@@ -2716,7 +2760,9 @@ function handleSendClick() {
     dispatchSend(inputText.value.trim())
   } else if (props.attachedFiles.length > 0 || quoteItems.value.length > 0) {
     emit('send', '')
-  } else {
+  } else if (!props.isWorkflowSession) {
+    // 工作流运行会话没有快捷指令可用（那些命令都是给普通会话的发送通道的），
+    // 空输入点发送就什么都不做，别弹一个点了没用的菜单。
     toggleQuickMenu()
   }
 }

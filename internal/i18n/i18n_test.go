@@ -140,6 +140,11 @@ func TestT_AllKeysPresentInBothLanguages(t *testing.T) {
 		"InvalidRewindPoint",
 		"NothingToRewind",
 		"GroupNotRewindable",
+		// A workflow RUN session is a projection of its run — the two refusals
+		// are returned from request handlers, so a one-sided add would ship a
+		// raw message id in the other language.
+		"WorkflowRunSessionReadOnly",
+		"WorkflowRunNotAllowed",
 		"ForkContextInjectedChat",
 		"ForkContextInjectedGroup",
 		"NoAgentsAvailable",

@@ -684,6 +684,41 @@ describe('ChatInputBar', () => {
     expect(wrapper.find('.chat-textarea').exists()).toBe(true)
   })
 
+  it('hides the session-level controls a workflow run session cannot use', () => {
+    // 工作流运行会话：归档/删除/语音/定时/分享/旁路提问/ACP 同步/模型信息条
+    // 与附件入口全部裁掉，只留导航与阅读。普通会话里这些都在。
+    const run = mountBar({
+      currentSessionId: 'wfr-1',
+      currentAgentId: 'claude',
+      isWorkflowSession: true,
+    })
+    for (const sel of [
+      '.chat-action-btn-archive',
+      '[data-action="btw"]',
+      '[data-action="free-dialog"]',
+      '[data-action="share-session"]',
+      '.acp-sync-btn',
+      '.chat-action-btn.is-danger',
+      '.chat-session-info',
+      '.chat-attach-btn',
+      '.chat-schedule-btn',
+    ]) {
+      expect(run.find(sel).exists(), `${sel} must be hidden on a run session`).toBe(false)
+    }
+    // 输入框本身留着（节点追问 / 澄清回答要靠它），发送按钮也在。
+    expect(run.find('.chat-textarea').exists()).toBe(true)
+    expect(run.find('.chat-send-btn').exists()).toBe(true)
+    // 搜索与消息跳转这类导航动作保留。
+    expect(run.find('[data-action="session-search"]').exists()).toBe(true)
+    expect(run.find('[data-action="jump-to-message"]').exists()).toBe(true)
+
+    // 对照：同一条会话不是运行会话时，这些控件都在。
+    const chat = mountBar({ currentSessionId: 's1', currentAgentId: 'claude' })
+    expect(chat.find('.chat-action-btn-archive').exists()).toBe(true)
+    expect(chat.find('.chat-action-btn.is-danger').exists()).toBe(true)
+    expect(chat.find('.chat-attach-btn').exists()).toBe(true)
+  })
+
   it('drops the share-session button when 分享 is off', () => {
     const on = mountBar({ currentSessionId: 's1' })
     expect(on.find('[data-action="share-session"]').exists()).toBe(true)

@@ -243,6 +243,12 @@ func ServeACPSyncSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 工作流运行会话没有自己的 agent 连接可同步（节点各有自己的连接），
+	// ACP 同步会重写历史记录，对着聚合时间线做会破坏节点记录。
+	if rejectWorkflowRunSession(w, r, req.SessionID, "WorkflowRunNotAllowed") {
+		return
+	}
+
 	configMutex.RLock()
 	agent := model.GetAgent(req.AgentID)
 	configMutex.RUnlock()

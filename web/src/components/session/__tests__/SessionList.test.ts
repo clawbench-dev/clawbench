@@ -756,6 +756,23 @@ describe('SessionList', () => {
       expect(chip.findAll('.avatar-disc').length).toBe(2)
       wrapper.unmount()
     })
+
+    it('has no row menu on a workflow run row — its actions are the run\'s, not the user\'s', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [workflowSession, sessionsFixture().s1], hasMore: false }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      // 运行会话行没有 ⋮ 菜单：置顶/重命名/标签/分享/归档/删除对一条运行会话
+      // 都没有意义（服务端也会拒绝），整行由运行本身管理。
+      expect(wrapper.find('[data-session-id="w1"] .session-more-btn').exists()).toBe(false)
+      // Plain row keeps it.
+      expect(wrapper.find('[data-session-id="s1"] .session-more-btn').exists()).toBe(true)
+      wrapper.unmount()
+    })
   })
 
   describe('group rows', () => {

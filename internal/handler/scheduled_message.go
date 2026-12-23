@@ -51,6 +51,13 @@ func handleScheduledCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A workflow run session is driven by its run: a timed message delivered
+	// hours later would hit the run row, which has no agent of its own. Refused
+	// (the UI hides the schedule button on run sessions too).
+	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
+		return
+	}
+
 	var req struct {
 		Message   string            `json:"message"`
 		FilePaths []string          `json:"filePaths"`

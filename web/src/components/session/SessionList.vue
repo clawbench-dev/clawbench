@@ -225,7 +225,10 @@
                   <ShieldAlert v-if="row.status === 'pending'" :size="14" />
                 </span>
               </div>
-              <button class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
+              <!-- 工作流运行会话行不给 ⋮ 菜单：里面的置顶 / 重命名 / 标签 / 分享 /
+                   归档 / 删除对一条运行会话都没有意义（后端也会拒绝），
+                   整行由运行本身管理。 -->
+              <button v-if="row.session.sessionType !== 'workflow'" class="session-more-btn" :title="t('common.moreActions')" @click.stop="showMenuFromButton($event, row.session)">
                 <MoreVertical :size="15" />
               </button>
             </div>

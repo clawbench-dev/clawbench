@@ -137,6 +137,7 @@
         :sessionSpeaker="sessionSpeaker"
         :hostMemberId="hostMemberId"
         :isGroupSession="isGroupSession"
+        :hideSessionActions="hideSessionActions"
         :userNickname="userNickname"
         @toggle-tool="$emit('toggle-tool', $event)"
         @show-tool-detail="$emit('show-tool-detail', $event)"
@@ -333,6 +334,11 @@ const props = defineProps({
   /** Group-chat session: the single-agent welcome card and the per-message
    *  fork/rewind actions are suppressed (see ChatMessageItem). */
   isGroupSession: { type: Boolean, default: false },
+  /** Workflow run session: hides the per-message fork/rewind/quote actions and
+   *  the warning cards' reset / continue buttons. A run session is an
+   *  aggregation of node sessions — branching or truncating it would break the
+   *  run's node bookkeeping. */
+  hideSessionActions: { type: Boolean, default: false },
   /** Group-chat roster (active members, host flagged). Drives the empty-state
    *  avatar stack; empty for non-group sessions. */
   groupMembers: { type: Array, default: () => [] },

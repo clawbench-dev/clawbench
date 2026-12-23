@@ -1817,6 +1817,14 @@ func IsGroupMemberSession(sessionID string) bool {
 	return GetSessionType(sessionID) == groupMemberSessionType
 }
 
+// IsWorkflowRunSession reports whether sessionID is a workflow RUN session
+// (`session_type = workflow`, one run's visible timeline). Such a row is owned
+// by its run — model/mode/rename/archive/fork/rewind/scheduling have no meaning
+// on it and would break the run's node bookkeeping, so handlers refuse them.
+func IsWorkflowRunSession(sessionID string) bool {
+	return GetSessionType(sessionID) == store.SessionTypeWorkflow
+}
+
 // ResolveGroupTimelineID maps a hidden member row to the group timeline it
 // belongs to, returning the input unchanged for anything that is not a member
 // row (a group timeline, an ordinary chat, or an unknown id).

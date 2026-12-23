@@ -1089,6 +1089,12 @@ var (
 	// guard (decision #52/#74); the frontend hides the button but the API must
 	// enforce it too.
 	ErrGroupNotRewindable = errors.New("group sessions are not rewindable")
+	// ErrWorkflowRunNotRewindable reports that the target is a workflow RUN
+	// session. Its timeline aggregates the node sessions' messages; truncating
+	// rows here would leave the run's node records pointing at history that no
+	// longer exists. The frontend hides rewind on run sessions; the API refuses
+	// it too.
+	ErrWorkflowRunNotRewindable = errors.New("workflow run sessions are not rewindable")
 )
 
 // ValidateRewindAnchor is a read-only check that the anchor message is a valid
@@ -1108,6 +1114,9 @@ func ValidateRewindAnchor(sessionID string, anchorID int64) error {
 	// error instead of a confusing "anchor not found".
 	if GetSessionType(sessionID) == groupSessionType {
 		return fmt.Errorf("%w: session %s", ErrGroupNotRewindable, sessionID)
+	}
+	if IsWorkflowRunSession(sessionID) {
+		return fmt.Errorf("%w: session %s", ErrWorkflowRunNotRewindable, sessionID)
 	}
 	var role string
 	var streaming int

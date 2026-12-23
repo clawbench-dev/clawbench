@@ -523,6 +523,14 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A workflow run session is owned by its run: archiving it ends the run
+	// behind the canvas's back (the WorkflowRunCancelHook) and leaves the flow
+	// locked to "unfinished run, read-only". Refused — the UI hides the archive
+	// entry on run rows too.
+	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
+		return
+	}
+
 	backend := r.URL.Query().Get("backend")
 	if backend == "" {
 		backend = "codebuddy"
@@ -659,6 +667,14 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 
 	sessionID, ok := requireSessionID(w, r)
 	if !ok {
+		return
+	}
+
+	// A workflow run session cannot be destroyed: it IS the run's visible
+	// timeline, and deleting it cancels the run and orphans the records that
+	// point at this session id. Refused — the UI hides the trash button on run
+	// sessions too.
+	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunNotAllowed") {
 		return
 	}
 
@@ -914,6 +930,14 @@ func ServeAISessionUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID, ok := resolveUpdateTargetSession(w, r, req.SessionID)
 	if !ok {
+		return
+	}
+	// A workflow run session is owned by its run: model / mode / effort /
+	// auto-approve / cruise / title / pinned / tags are the run's, not the
+	// user's, and writing them would only make the session disagree with the
+	// nodes that actually execute. Refused outright (the UI hides these
+	// controls too — this is the server-side half).
+	if rejectWorkflowRunSession(w, r, sessionID, "WorkflowRunSessionReadOnly") {
 		return
 	}
 	// Re-bind first (issue #685). The remaining fields below resolve the
@@ -1840,6 +1864,14 @@ func ServeForkSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if sourceID == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SessionIdRequired")
+		return
+	}
+
+	// A workflow run session is a projection of its run: its timeline aggregates
+	// every node session, so forking it would copy an interleaved log into a
+	// session the run never writes to again. Refused (the UI hides the fork
+	// button on run sessions too).
+	if rejectWorkflowRunSession(w, r, sourceID, "WorkflowRunNotAllowed") {
 		return
 	}
 

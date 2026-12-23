@@ -13,6 +13,8 @@ GroupMemberLimitReached: 一个群最多 {{.MaxCount}} 个成员
 ForkContextInjectedChat: 「{{.Title}}」的历史消息已作为背景注入当前会话
 ForkContextInjectedGroup: 「{{.Title}}」的历史消息已作为背景注入本群，每位成员首次发言时都会收到
 GroupNotRewindable: 群聊不支持回溯
+WorkflowRunSessionReadOnly: 工作流运行会话由运行本身管理，不能在这里修改
+WorkflowRunNotAllowed: 工作流运行会话不支持这个操作
 GroupRunning: 群聊正在执行本轮讨论，请等结束后再试
 SessionRunning: 该会话正在生成回复，请等结束后再试
 MoveTargetInvalid: 目标工作区不存在或不可用，请刷新列表后重试
