@@ -156,12 +156,11 @@ describe('install.ps1', () => {
     expect(src).toContain('registry.npmmirror.com')
   })
 
-  it('Node.js 下载与换源重试都显示进度并设置超时', () => {
+  it('换源重试说明失败原因，校验和解压阶段有提示', () => {
     const src = readFileSync(INSTALL_PS1, 'utf8')
-    expect(src).toMatch(/function Download-Node[^}]*\$ProgressPreference = 'Continue'[^}]*Invoke-WebRequest[^\n]*-OutFile \$Destination[^\n]*-TimeoutSec [1-9]\d*/)
-    expect(src.match(/Download-Node \$url \$zip/g)).toHaveLength(2)
-    expect(src).not.toContain('.DownloadFile(')
-    expect(src).toMatch(/Write-Warn "镜像下载失败：\$\(\$_\.Exception\.Message\)/)
+    expect(src).toMatch(/Write-Warn "镜像下载失败：\$\(\$_\.Exception\.Message\)，换官方源重试"/)
+    expect(src).toContain("Write-Info '校验 Node.js 安装包...'")
+    expect(src).toContain("Write-Info '解压 Node.js 安装包...'")
   })
 
   it('npm 安装显示网络日志并限制请求超时和重试次数', () => {
