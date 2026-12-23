@@ -20,6 +20,7 @@
       @refresh-history="onWorkflowRunStatusChanged"
       @waiting-change="workflowWaiting = $event"
       @open-node="openWorkflowNode"
+      @open-session-list="identity.openSessionTab()"
       @close-node="closeWorkflowNode"
       @run-change="workflowRun = $event"
     >
