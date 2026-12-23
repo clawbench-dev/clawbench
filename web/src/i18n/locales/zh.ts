@@ -1926,6 +1926,7 @@ export default {
       success: '会话已重命名',
       failed: '重命名失败',
       tooltip: '点击重命名会话',
+      untitled: '未命名会话',
       generate: '自动生成',
       generateFailed: '生成标题失败，请检查通用辅助模型配置',
     },
