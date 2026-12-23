@@ -693,4 +693,22 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     await flushPromises()
     expect(w.find('.tunnel-transport').exists()).toBe(false)
   })
+
+  it('renders the current transport as a tag inside the header, not in the scroll body', async () => {
+    state.sshInfo.value = { enabled: true }
+    state.sshInfoResolved.value = true
+    state.transportAllowsH2.value = true
+    state.activeTransport.value = 'h2'
+    const w = mountPanel()
+    await flushPromises()
+    const tag = w.find('.proxy-header .proxy-header-leading .proxy-transport-tag')
+    expect(tag.exists()).toBe(true)
+    expect(tag.text()).toBe('HTTP/2')
+    // Sits after the title, and no longer occupies its own body row.
+    const leading = w.find('.proxy-header-leading')
+    const children = Array.from(leading.element.children).map(el => el.className)
+    expect(children.findIndex(c => c.includes('proxy-header-title')))
+      .toBeLessThan(children.findIndex(c => c.includes('proxy-transport-tag')))
+    expect(w.find('.proxy-scroll .tunnel-transport').exists()).toBe(false)
+  })
 })

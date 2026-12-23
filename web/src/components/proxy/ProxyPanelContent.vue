@@ -8,6 +8,11 @@
       <div class="proxy-header-leading">
         <span class="panel-header-icon" aria-hidden="true"><PortForwardIcon :size="16" /></span>
         <span class="proxy-header-title">{{ t('nav.portForward') }}</span>
+        <!-- Current transport. Server-configured (`port_forward.transport`).
+             Tunnel-dependent, so it hides when neither wire can carry forwards.
+             A small pill after the title so it reads as a status tag, not part
+             of the title. -->
+        <span v-if="transportLabel && !tunnelUnavailable" class="proxy-transport-tag tunnel-transport" :title="t('proxy.transportLabel')">{{ transportLabel }}</span>
       </div>
       <RefreshButton
         class="header-btn"
@@ -30,13 +35,6 @@
 
     <div class="proxy-panel">
       <div class="proxy-scroll">
-        <!-- Current transport. Server-configured (`port_forward.transport`).
-             Tunnel-dependent, so it hides when neither wire can carry forwards. -->
-        <div v-if="transportLabel && !tunnelUnavailable" class="tunnel-transport">
-          <span class="tunnel-transport-key">{{ t('proxy.transportLabel') }}</span>
-          <span class="tunnel-transport-value">{{ transportLabel }}</span>
-        </div>
-
         <!-- App mode: tunnel status banners -->
         <template v-if="isNativeApp && !tunnelUnavailable">
           <div v-if="tunnelStatus === 'disconnected' && hasEnabledPorts" class="tunnel-banner error">
@@ -885,10 +883,29 @@ onMounted(() => {
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary, #1a1a1a);
-  flex: 1;
+  flex: 0 1 auto;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Current-transport pill beside the header title: lighter than the title so
+   the two read as status vs. heading, not one run of text. */
+.proxy-transport-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0 var(--space-2);
+  height: calc(18 * var(--dp, 1px));
+  border: 1px solid var(--border-color, #e5e5e5);
+  border-radius: var(--radius-full, 999px);
+  background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
+  color: var(--text-secondary, #666);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .create-btn,
@@ -907,24 +924,6 @@ onMounted(() => {
 .header-btn:disabled {
   opacity: var(--opacity-muted);
   cursor: not-allowed;
-}
-
-/* Current-transport row */
-.tunnel-transport {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  font-size: var(--font-size-xs);
-}
-
-.tunnel-transport-key {
-  color: var(--text-muted, #999);
-}
-
-.tunnel-transport-value {
-  color: var(--text-secondary, #666);
-  font-weight: var(--font-weight-semibold);
 }
 
 /* Tunnel status banner */
