@@ -2,7 +2,13 @@ import { app } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { installRoot } from './install'
-import { migrateLegacyProfile } from './profileMigration'
+import {
+  findLegacyProfiles,
+  isMigrationDecided,
+  markMigrationDecided,
+  migrateLegacyProfile,
+  shouldAttemptMigration,
+} from './profileMigration'
 import { record } from './clientLog'
 import {
   parseInstanceFlag,
@@ -32,6 +38,8 @@ import {
  *
  * A profile from before the portable layout is copied into the new folder on
  * first launch, so an existing install keeps its layout, servers and login.
+ * The one-time decision is recorded BESIDE the profile (`profile.migrated`),
+ * so deleting the profile still means "start fresh" instead of re-copying.
  */
 
 const PRIMARY_FILE = 'primary-install.json'
@@ -94,7 +102,11 @@ function profileLabel(profile: InstanceProfile): string {
  * medium, a protected Program Files directory) degrades to the shared appData
  * profile rather than refusing to start.
  */
-function useProfile(profile: InstanceProfile, defaultUserData: string): InstanceProfile {
+function useProfile(
+  profile: InstanceProfile,
+  defaultUserData: string,
+  appDataDir: string,
+): InstanceProfile {
   if (!profile.portable) return profile
   try {
     fs.mkdirSync(profile.userData, { recursive: true })
@@ -110,8 +122,31 @@ function useProfile(profile: InstanceProfile, defaultUserData: string): Instance
       legacyUserData: '',
     }
   }
-  if (migrateLegacyProfile(profile.userData, profile.legacyUserData)) {
-    record('I', 'Instance', `migrated the old profile ${profile.legacyUserData} into ${profile.userData}`)
+  if (shouldAttemptMigration(profile.userData)) {
+    // Newest old appData profile whose name mentions clawbench first (the old
+    // folder name varied by packaging scope and by copy/hash, so scan instead
+    // of guessing), then this directory's own pre-portable folder and the
+    // shared default one.
+    const candidates: string[] = []
+    for (const dir of [
+      ...findLegacyProfiles(appDataDir, profile.userData),
+      profile.legacyUserData,
+      defaultUserData,
+    ]) {
+      if (!dir) continue
+      const resolved = path.resolve(dir)
+      if (resolved === path.resolve(profile.userData)) continue
+      if (!candidates.includes(resolved)) candidates.push(resolved)
+    }
+    let migratedFrom = ''
+    for (const legacy of candidates) {
+      if (migrateLegacyProfile(profile.userData, legacy, { overwritePristine: true })) {
+        migratedFrom = legacy
+        record('I', 'Instance', `migrated the old profile ${legacy} into ${profile.userData}`)
+        break
+      }
+    }
+    markMigrationDecided(profile.userData, migratedFrom)
   }
   app.setPath('userData', profile.userData)
   app.setPath('sessionData', profile.userData)
@@ -133,7 +168,7 @@ export function applyInstanceProfile(): InstanceProfile {
     primaryRoot,
     primaryRootExists: !!primaryRoot && fs.existsSync(primaryRoot),
   })
-  const profile = useProfile(resolved, defaultUserData)
+  const profile = useProfile(resolved, defaultUserData, app.getPath('appData'))
 
   if (profile.claimPrimaryRoot) writePrimaryRoot(profile.claimPrimaryRoot)
   setActiveRoot(profile.portable ? profile.root : '')
