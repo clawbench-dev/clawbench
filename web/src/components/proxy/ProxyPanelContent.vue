@@ -171,9 +171,14 @@
             <button type="button" class="fbtn fbtn-primary" data-action="bridge-add" @click="openPairModal">
               {{ t('proxy.addBridge') }}
             </button>
-            <a class="fbtn" href="/bridge/" target="_blank" rel="noopener" data-action="bridge-download">
+            <button
+              type="button"
+              class="fbtn"
+              data-action="bridge-download"
+              @click="openBridgeDownloadPage"
+            >
               {{ t('proxy.bridgeDownloadPage') }}
-            </a>
+            </button>
           </div>
           <!-- Hints only when there is a list to explain: the empty state below
                already carries the explanation, and three stacked paragraphs on
@@ -353,6 +358,7 @@ import '@/assets/modal-footer-btn.css'
 import { portForwardUnavailable, sshInstallHint } from '@/utils/portForwardUtils.ts'
 import { getNative } from '@/utils/clawbenchNative'
 import { apiDelete, apiGet, apiPost } from '@/utils/api'
+import { openExternalUrl } from '@/utils/externalLink'
 import { appLog } from '@/utils/appLog'
 
 const TAG = 'ProxyPanel'
@@ -518,6 +524,15 @@ async function handleRevokeBridge(bridge) {
   } catch (e) {
     toast.show(e instanceof Error ? e.message : String(e), { type: 'error', icon: 'error' })
   }
+}
+
+// ── Bridge download page ──────────────────────────────────────────────────
+// Opened through the native bridge, not a `target="_blank"` anchor: the
+// Electron window denies popups and the Android WebView never enables
+// multiple windows, so a same-origin link in a new tab silently did nothing
+// in the clients. Absolute URL — both native handlers reject relative ones.
+function openBridgeDownloadPage() {
+  openExternalUrl(`${window.location.origin}/bridge/`)
 }
 
 // ── Add bridge (pairing code) ─────────────────────────────────────────────

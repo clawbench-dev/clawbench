@@ -89,6 +89,11 @@ vi.mock('@/utils/api', () => ({
   apiPut: vi.fn(),
 }))
 
+const openExternalUrl = vi.fn()
+vi.mock('@/utils/externalLink', () => ({
+  openExternalUrl: (...args: unknown[]) => openExternalUrl(...args),
+}))
+
 // ── UI services ───────────────────────────────────────────────────────────
 const mockConfirm = vi.fn()
 vi.mock('@/composables/useDialog', () => ({
@@ -250,10 +255,20 @@ describe('ProxyPanelContent — merged bridges/mappings page', () => {
     expect(cards[1].text()).toContain('离线')
   })
 
-  it('offers a download link to /bridge/', async () => {
+  it('opens the bridge download page through the external-link helper', async () => {
+    // A `target="_blank"` anchor is dropped by the Electron window and the
+    // Android WebView, so the button must route through openExternalUrl.
+    const opened: string[] = []
+    vi.mocked(openExternalUrl).mockImplementation((url: string) => { opened.push(url) })
     const w = mountPanel()
     await flushPromises()
-    expect(w.find('a[href="/bridge/"]').exists()).toBe(true)
+    const btn = w.find('[data-action="bridge-download"]')
+    expect(btn.exists()).toBe(true)
+    await btn.trigger('click')
+    expect(opened).toHaveLength(1)
+    expect(opened[0]).toMatch(/^https?:\/\/[^/]+\/bridge\/$/)
+    expect(opened[0].endsWith('/bridge/')).toBe(true)
+    expect(w.find('a[href="/bridge/"]').exists()).toBe(false)
   })
 
   it('shows the empty state without a hint wall when there are no bridges', async () => {
