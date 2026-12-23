@@ -34,7 +34,7 @@
 
 - 认证：`Authorization: Bearer <设备凭据>`（独立桥接器）或 登录会话 Cookie + `local_id`（原生客户端）。失败 401；native 的 `local_id` 不合法 400。
 - 以稳定设备 ID 为键保存当前活动连接（`Broker`）：**新连接取代旧连接**，旧连接待答命令直接失败；只向该设备自己的连接发命令，绝不广播给「任意在线客户端」。
-- 命令：`probe`（3 秒 TCP connect，映射的 `host`/`port`）、`scan`（可选 `cidr`，由设备自己校验网段）、`stream_open`（协议 `ssh` 对 TCP 端点拨号 / `serial` 打开串口，带 `params`）/ `stream_ready` / `stream_data` / `stream_close` / `stream_credit`。设备侧实现者：桥接器（TCP 与串口）、安卓（串口）、桌面与鸿蒙（TCP 流）。
+- 命令：`probe`（3 秒 TCP connect，映射的 `host`/`port`）、`scan`（可选 `cidr`，由设备自己校验网段；空串 = 所有网卡逐个扫并合并）、`list_interfaces`（只读，设备自己枚举网卡，供界面先选网卡）、`stream_open`（协议 `ssh` 对 TCP 端点拨号 / `serial` 打开串口，带 `params`）/ `stream_ready` / `stream_data` / `stream_close` / `stream_credit`。设备侧实现者：桥接器（TCP 与串口）、安卓（串口）、桌面与鸿蒙（TCP 流）。
 - 设备不支持的协议/能力位未声明时拒绝，不会静默假装成功。
 
 ## 面向桥接器的 HTTP 接口
@@ -44,6 +44,7 @@
 | `GET /api/connections/devices` | 列出全部桥接器（含 `local_id`、能力位、在线、撤销状态） |
 | `DELETE /api/connections/devices?device_id=` | 撤销独立桥接器；`kind=native` 返回 400；不存在 404。撤销立即断开通道 |
 | `POST /api/connections/devices/reconnect` | `{device_id}`：断开该桥接器当前命令通道令其重拨（不撤销、不作废凭据）；桥接器卡片「重连」按钮调用。缺失 400、不存在/已撤销 404 |
+| `POST /api/connections/devices/interfaces` | `{device_id}`：经设备通道 `list_interfaces` 让该设备上报自己的网卡（`{name, ip, cidr, default}`）；只读、不扫描。缺 `lan_scan` 400、不存在/已撤销 404、离线 409 |
 | `POST /api/connections/scan` | `{device_id, cidr?}`：只派发给指定桥接器 `scan`（`cidr` 空串 = 该设备所有网卡所在网段，结果合并）；缺 `lan_scan` 400、不存在/已撤销 404、离线 409、已有扫描 409（`ScanGate` 全局/每设备各 1 轮）。结果只是候选、不落库，用户点选后建映射 |
 | `POST /api/connections/test` | `{local_port}`：按映射目标测 TCP 连通性。桥接器 TCP 映射经设备 `probe`（响应 `via: "device"`）；本机正向映射由服务端自己拨（`via: "server"`）；本机反向映射 / 串口映射返回 400 |
 | `POST /api/connections/pairing-codes` / `POST /api/connections/pair` | 见「认证与登记」 |
