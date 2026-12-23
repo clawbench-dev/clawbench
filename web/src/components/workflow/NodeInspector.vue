@@ -119,42 +119,6 @@
             <!-- eslint-disable-next-line vue/no-v-html -->
             <div v-else class="markdown-body wf-prompt-md" v-html="promptHtml"></div>
           </div>
-          <div v-if="promptVars.length" class="wf-prompt-vars">
-            <span
-              v-for="v in promptVars"
-              :key="v.token"
-              class="wf-var-chip"
-              :title="v.hint"
-            >{{ v.token }}</span>
-          </div>
-          <div class="wf-var-bar">
-            <span class="wf-var-hint">{{ t('workflow.node.vars') }}</span>
-            <button
-              type="button"
-              class="wf-var-btn"
-              :disabled="readonly"
-              :title="t('workflow.node.varInputHint')"
-              @click="insertVar('{{input}}')"
-            >{{ INPUT_VAR_LABEL }}</button>
-            <button
-              type="button"
-              class="wf-var-btn"
-              :disabled="readonly"
-              :title="t('workflow.node.varPrevHint')"
-              @click="insertVar('{{prev}}')"
-            >{{ PREV_VAR_LABEL }}</button>
-            <MenuSelect
-              v-if="prevNodeOptions.length"
-              :model-value="''"
-              :options="prevNodeOptions"
-              :match-trigger-width="true"
-              :disabled="readonly"
-              :placeholder="t('workflow.node.insertStepVar')"
-              :trigger-title="t('workflow.node.varStepHint')"
-              @update:model-value="(v: unknown) => insertStepVar(String(v))"
-            />
-            <span class="wf-var-tip" :title="t('workflow.node.varStepHint')">?</span>
-          </div>
         </div>
 
         <label class="wf-switch-row">
@@ -330,21 +294,15 @@
       @close="promptEditorOpen = false"
       @save="(v: string) => (node.prompt = v)"
     >
-      <!-- 抽屉开着时面板被盖住，变量按钮得跟着进抽屉：往编辑区光标处插。 -->
-      <template #toolbar>
-        <div class="wf-var-bar wf-var-bar-in-drawer">
-          <span class="wf-var-hint">{{ t('workflow.node.vars') }}</span>
-          <button type="button" class="wf-var-btn" :title="t('workflow.node.varInputHint')" @click="promptEditorRef?.insertText(INPUT_VAR_LABEL)">{{ INPUT_VAR_LABEL }}</button>
-          <button type="button" class="wf-var-btn" :title="t('workflow.node.varPrevHint')" @click="promptEditorRef?.insertText(PREV_VAR_LABEL)">{{ PREV_VAR_LABEL }}</button>
-          <button
-            v-for="n in prevNodes"
-            :key="n.id"
-            type="button"
-            class="wf-var-btn"
-            :title="t('workflow.node.varStepHint')"
-            @click="promptEditorRef?.insertText(`{{step:${n.id}}}`)"
-          >step: {{ n.name }}</button>
-        </div>
+      <!-- 抽屉开着时面板被盖住，变量清单跟着进抽屉：贴在编辑区下方，往光标处插。 -->
+      <template #below>
+        <PromptVarList
+          class="wf-var-card-in-drawer"
+          :label="t('workflow.node.vars')"
+          :rows="promptVars"
+          :disabled="readonly"
+          @insert="(token: string) => promptEditorRef?.insertText(token)"
+        />
       </template>
     </CodeEditorModal>
   </aside>
@@ -366,6 +324,7 @@ import DefaultableSelect from './DefaultableSelect.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import CodeEditorModal from '@/components/common/CodeEditorModal.vue'
+import PromptVarList from './PromptVarList.vue'
 import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
 import '@/assets/modal-footer-btn.css'
 import AgentMCPDrawer from '@/components/settings/AgentMCPDrawer.vue'
@@ -528,17 +487,6 @@ function openPromptEditor() {
   promptEditorOpen.value = true
 }
 
-/**
- * 变量按钮：有抽屉开着就往抽屉的编辑区光标处插，没开就追加到提示词末尾。
- */
-function insertText(text: string) {
-  if (promptEditorOpen.value) {
-    promptEditorRef.value?.insertText(text)
-    return
-  }
-  props.node.prompt = (props.node.prompt ?? '') + text
-}
-
 // 预览用的语言名要和定时任务脚本编辑器同一口径（shell / python 都走 CodeMirror 扩展）。
 const scriptEditorLanguage = computed(() => (props.node.scriptLanguage === 'python' ? 'python' : 'shell'))
 
@@ -560,25 +508,37 @@ const modelOptions = computed(() => {
 })
 
 const rejectTargetOptions = computed(() => props.upstreamAgents.map((n) => ({ value: n.id, label: n.name })))
-const prevNodeOptions = computed(() => props.prevNodes.map((n) => ({ value: n.id, label: n.name })))
 
+/**
+ * 变量清单：本次输入 / 上一步产出 / 每个前序节点，同一种行。
+ * 「已用到」直接从提示词里比对，用到的行打勾。
+ */
 const promptVars = computed(() => {
   const text = props.node.prompt || ''
-  const out: Array<{ token: string; hint: string }> = []
-  const seen = new Set<string>()
-  const push = (token: string, hint: string) => {
-    if (seen.has(token)) return
-    seen.add(token)
-    out.push({ token, hint })
+  const rows = [
+    {
+      token: INPUT_VAR_LABEL,
+      desc: t('workflow.node.varInputDesc'),
+      hint: t('workflow.node.varInputHint'),
+      used: text.includes(INPUT_VAR_LABEL),
+    },
+    {
+      token: PREV_VAR_LABEL,
+      desc: t('workflow.node.varPrevDesc'),
+      hint: t('workflow.node.varPrevHint'),
+      used: text.includes(PREV_VAR_LABEL),
+    },
+  ]
+  for (const n of props.prevNodes) {
+    const token = `{{step:${n.id}}}`
+    rows.push({
+      token,
+      desc: t('workflow.node.varStepDesc', { name: n.name }),
+      hint: t('workflow.node.varStepTitle', { hint: t('workflow.node.varStepHint'), name: n.name }),
+      used: text.includes(token),
+    })
   }
-  if (text.includes(INPUT_VAR_LABEL)) push(INPUT_VAR_LABEL, t('workflow.node.varInputHint'))
-  if (text.includes(PREV_VAR_LABEL)) push(PREV_VAR_LABEL, t('workflow.node.varPrevHint'))
-  for (const m of text.matchAll(/\{\{step:([^}]+)\}\}/g)) {
-    const id = m[1].trim()
-    const name = props.prevNodes.find((n) => n.id === id)?.name || id
-    push(m[0], t('workflow.node.varStepTitle', { hint: t('workflow.node.varStepHint'), name }))
-  }
-  return out
+  return rows
 })
 
 function onAgentPick(v: string) {
@@ -594,14 +554,6 @@ function onAgentChange(v: unknown) {
   props.node.model = ''
   props.node.thinkingEffort = ''
   props.node.modeId = ''
-}
-
-function insertVar(token: string) {
-  insertText(token)
-}
-
-function insertStepVar(nodeId: string) {
-  insertText(`{{step:${nodeId}}}`)
 }
 
 </script>
@@ -710,20 +662,6 @@ function insertStepVar(nodeId: string) {
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-.wf-var-tip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 1px solid var(--border-color);
-  color: var(--text-muted);
-  font-size: var(--font-size-2xs);
-  cursor: help;
-  flex: none;
 }
 
 .wf-inspector-delete {
@@ -870,7 +808,7 @@ function insertStepVar(nodeId: string) {
 /* ── 提示词预览：默认渲染成 Markdown，点开抽屉编辑 ── */
 .wf-prompt-preview {
   padding: var(--space-3) var(--space-4);
-  min-height: calc(70 * var(--dp));
+  min-height: calc(180 * var(--dp));
   /* 预览里可以滚，但不要把点击事件吞掉（点任意处都是打开抽屉） */
   cursor: pointer;
 }
@@ -895,57 +833,13 @@ function insertStepVar(nodeId: string) {
   margin-bottom: 0;
 }
 
+.wf-var-card-in-drawer {
+  margin-top: var(--space-3);
+}
+
 .wf-prompt-empty {
   color: var(--text-muted);
   font-size: var(--font-size-sm);
-}
-
-/* 抽屉里的变量条：贴在编辑区上方一行 */
-.wf-var-bar-in-drawer {
-  margin: 0 0 var(--space-3);
-}
-
-.wf-prompt-vars {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 3px;
-}
-
-.wf-var-chip {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  border-radius: var(--radius-xs);
-  font-size: calc(10 * var(--dp));
-  font-family: var(--font-mono, monospace);
-  padding: 1px 5px;
-  cursor: help;
-}
-
-.wf-var-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-top: 3px;
-}
-
-.wf-var-hint {
-  font-size: calc(10 * var(--dp));
-  color: var(--text-muted);
-}
-
-.wf-var-btn {
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  border-radius: var(--radius-xs);
-  font-size: calc(10 * var(--dp));
-  padding: 1px 5px;
-  cursor: pointer;
 }
 
 .wf-switch-row {

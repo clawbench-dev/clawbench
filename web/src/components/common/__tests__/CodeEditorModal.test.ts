@@ -77,6 +77,20 @@ describe('CodeEditorModal', () => {
     expect(wrapper.emitted('close')).toBeTruthy()
   })
 
+  it('renders the below slot after the editor (variable list sits at the bottom)', async () => {
+    const wrapper = mount(CodeEditorModal, {
+      props: { open: true, title: 'T', modelValue: 'x', language: 'markdown' },
+      slots: { below: '<div class="below-stub">vars</div>' },
+    })
+    await flushPromises()
+    const body = wrapper.find('.cem-body')
+    const kids = Array.from(body.element.children)
+    const editorIdx = kids.findIndex((el) => el.classList.contains('tse-stub'))
+    const belowIdx = kids.findIndex((el) => el.classList.contains('below-stub'))
+    expect(editorIdx).toBeGreaterThanOrEqual(0)
+    expect(belowIdx).toBeGreaterThan(editorIdx)
+  })
+
   it('restarts from the external value on every open (a cancelled draft does not leak)', async () => {
     const wrapper = mountModal({ open: false })
     await wrapper.setProps({ open: true })
