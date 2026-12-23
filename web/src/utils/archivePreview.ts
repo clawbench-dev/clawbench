@@ -1,5 +1,5 @@
 import { getFileType } from './fileType'
-import { normalizeSlashes, uncShareRoot } from './path'
+import { normalizeSlashes, uncShareRoot, baseName } from './path'
 
 /** One file inside an archive (mirrors filex.ArchiveEntry). */
 export interface ArchiveEntry {
@@ -24,6 +24,22 @@ export interface ArchiveListingResponse {
 /** Build the listing URL for an archive path (relative or absolute). */
 export function buildArchiveListUrl(path: string): string {
   return `/api/file/archive/list?path=${encodeURIComponent(path)}`
+}
+
+/**
+ * Whether the path names an archive FILE itself (its last segment is an
+ * archive), as opposed to an entry inside one.
+ *
+ * An archive file is a regular file on disk: opening it shows the archive's
+ * own details and browsing inside is an explicit action. The directory probe
+ * (`/api/dir`) cannot tell the two apart — the backend lists the archive root
+ * as a directory — so callers use this to skip that probe.
+ */
+export function isArchiveFilePath(path: string): boolean {
+  if (!path) return false
+  // A trailing separator means "look inside" — that is a directory target.
+  if (/[\\/]$/.test(path)) return false
+  return Boolean(getFileType(baseName(path)).isArchive)
 }
 
 /** Whether a path points inside an archive (including the archive itself). */

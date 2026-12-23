@@ -17,6 +17,7 @@ import { clearBranchCache, branchOpenButtonHtml } from '@/composables/useBranchA
 import { EXTERNAL_LINK_CLASS } from '@/utils/externalLinkNode.ts'
 import { isAnnotationSkipped } from '@/utils/annotationScope.ts'
 import type { NavigationSurface } from '@/composables/useNavigationContext'
+import { isArchiveFilePath } from '@/utils/archivePreview'
 // NOTE: do NOT import clearWorktreeCache from useWorktreeAnnotation here —
 // that creates a circular dependency (useFilePathAnnotation ↔ useWorktreeAnnotation).
 // Instead, we use a lazy indirection registered at init time.
@@ -1523,7 +1524,7 @@ export async function openFilePath(resolvedPath: string, lineStart?: number, lin
 
     const isExternal = isAbsolutePath(targetPath)
 
-    if (!isExternal) {
+    if (!isExternal && !isArchiveFilePath(targetPath)) {
         try {
             const resp = await fetch(`/api/dir?path=${encodeURIComponent(targetPath)}`)
             if (resp.ok) {
