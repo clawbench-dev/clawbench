@@ -132,13 +132,15 @@ const { t } = useI18n()
 
 const props = defineProps({
   open: { type: Boolean, default: false },
-  /** 'server' (ports on the server host) | 'lan' (the server's own subnet) | 'bridge' (a bridge's scan result). */
+  /** 'server' (ports on the server host) | 'lan' (the server's own subnet) | 'bridge' (a bridge's scan result) | 'bridgePorts' (a bridge's own listening ports). */
   mode: { type: String, default: 'server' },
   mappings: { type: Array, default: () => [] },
   bridgeId: { type: String, default: '' },
   bridgeName: { type: String, default: '' },
   /** { status: 'busy'|'done'|'error', error?, result?: { devices, truncated } } */
   bridgeScan: { type: Object, default: null },
+  /** { status: 'busy'|'done'|'error', error?, ports?: [{port, protocol, processName}] } */
+  bridgePortsScan: { type: Object, default: null },
   detectedPorts: { type: Array, default: () => [] },
   scanning: { type: Boolean, default: false },
   scanError: { type: String, default: '' },
@@ -156,31 +158,36 @@ const showAllPorts = ref(new Set())
 const devShown = ref(DEV_CHUNK)
 
 const isBridgeMode = computed(() => props.mode === 'bridge')
+const isBridgePortsMode = computed(() => props.mode === 'bridgePorts')
 
 const busy = computed(() => {
   if (isBridgeMode.value) return props.bridgeScan?.status === 'busy'
+  if (isBridgePortsMode.value) return props.bridgePortsScan?.status === 'busy'
   return props.mode === 'lan' ? props.lanScanning : props.scanning
 })
 
 const rescanning = computed(() => busy.value)
 
 const busyLabel = computed(() => {
-  if (isBridgeMode.value) return t('proxy.bridgeScanBusy')
+  if (isBridgeMode.value || isBridgePortsMode.value) return t('proxy.bridgeScanBusy')
   return props.mode === 'lan' ? t('proxy.lanScanScanning') : t('proxy.scanInProgress')
 })
 
 const drawerTitle = computed(() => {
-  if (isBridgeMode.value) return t('proxy.scanBridgeResultTitle', { name: props.bridgeName || props.bridgeId })
+  if (isBridgeMode.value || isBridgePortsMode.value) {
+    return t('proxy.scanBridgeResultTitle', { name: props.bridgeName || props.bridgeId })
+  }
   return t('proxy.scanTitle')
 })
 
 const rescanTitleKey = computed(() => {
   if (props.mode === 'lan') return 'proxy.serverScanLanButton'
-  if (isBridgeMode.value) return 'proxy.bridgeScanAgain'
+  if (isBridgeMode.value || isBridgePortsMode.value) return 'proxy.bridgeScanAgain'
   return 'proxy.rescan'
 })
 
 const modeHint = computed(() => {
+  if (isBridgePortsMode.value) return t('proxy.scanHintBridgePorts')
   if (props.mode === 'bridge') return t('proxy.scanHintBridge')
   if (props.mode === 'lan') return t('proxy.scanHintLan')
   return t('proxy.scanHintServer')
@@ -191,6 +198,10 @@ const errorText = computed(() => {
     const err = props.bridgeScan?.error
     return err ? `${t('proxy.bridgeScanFailed')} — ${err}` : t('proxy.bridgeScanFailed')
   }
+  if (isBridgePortsMode.value) {
+    const err = props.bridgePortsScan?.error
+    return err ? `${t('proxy.bridgeScanFailed')} — ${err}` : t('proxy.bridgeScanFailed')
+  }
   if (props.mode === 'lan') return props.lanScanError || t('proxy.lanScanFailed')
   return t('proxy.scanFailed')
 })
@@ -198,6 +209,9 @@ const errorText = computed(() => {
 /** Error state: a failed scan with nothing to show. */
 const scanFailed = computed(() => {
   if (isBridgeMode.value) return props.bridgeScan?.status === 'error'
+  if (isBridgePortsMode.value) {
+    return props.bridgePortsScan?.status === 'error' && !(props.bridgePortsScan?.ports || []).length
+  }
   if (props.mode === 'lan') return !!props.lanScanError && props.lanDevices.length === 0
   return !!props.scanError && props.detectedPorts.length === 0
 })
@@ -208,8 +222,19 @@ const truncated = computed(() => {
   return false
 })
 
-/** The uniform device-group shape for all three modes. */
+/** The uniform device-group shape for all modes. */
 const groups = computed(() => {
+  if (isBridgePortsMode.value) {
+    const ports = props.bridgePortsScan?.ports || []
+    if (ports.length === 0) return []
+    return [{
+      key: `bridgePorts::${props.bridgeId}`,
+      label: props.bridgeName || props.bridgeId,
+      ip: props.bridgeId,
+      ports: ports.map(p => ({ port: p.port, protocol: p.protocol, proc: p.processName })),
+      mappedCount: ports.filter(p => isMappedPort(props.bridgeId, p.port)).length,
+    }]
+  }
   if (props.mode === 'server') {
     if (props.detectedPorts.length === 0) return []
     return [{
@@ -238,6 +263,12 @@ const totalPorts = computed(() => groups.value.reduce((n, g) => n + g.ports.leng
 function isMappedPort(ip, port) {
   if (props.mode === 'server') {
     return props.mappings.some(m => (m.direction || 'forward') !== 'reverse' && m.port === port)
+  }
+  if (props.mode === 'bridgePorts') {
+    // A bridge's own listening port: a bridge mapping for this bridge aimed at
+    // its loopback (an empty host means 127.0.0.1).
+    return props.mappings.some(m => m.targetKind === 'bridge' && m.deviceId === props.bridgeId
+      && (m.host || '127.0.0.1') === '127.0.0.1' && m.port === port)
   }
   if (props.mode === 'lan') {
     return props.mappings.some(m => (m.direction || 'forward') === 'reverse'
@@ -320,7 +351,7 @@ function pick(group, p) {
   if (isMapped(group, p.port)) return
   emit('pick', {
     kind: props.mode,
-    ip: group.ip === SERVER_GROUP ? '' : group.ip,
+    ip: (group.ip === SERVER_GROUP || isBridgePortsMode.value) ? '' : group.ip,
     port: p.port,
     protocol: p.protocol,
     bridgeId: props.bridgeId,
@@ -356,6 +387,7 @@ watch(() => groups.value[0]?.key || '', (firstKey, oldKey) => {
 })
 
 const emptyText = computed(() => {
+  if (isBridgePortsMode.value) return t('proxy.bridgePortsScanNoPorts')
   if (isBridgeMode.value) return t('proxy.bridgeScanNoDevices')
   if (props.mode === 'lan') return t('proxy.lanScanNoDevices')
   return t('proxy.scanNoResults')

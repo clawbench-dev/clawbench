@@ -15,6 +15,7 @@
  */
 import { getStore } from './store'
 import { scanLan, listLanInterfaces } from './lanScan'
+import { listLocalPorts } from './localPorts'
 import { record } from './clientLog'
 import { getCookieHeaderForUrl } from './clientLog'
 import { trustedFingerprintFor } from './certificateTrust'
@@ -25,8 +26,8 @@ import { fingerprintMatches } from './httpGet'
 
 const TAG = 'DeviceChannel'
 
-/** Capabilities this desktop actually implements (probe, LAN scan, TCP stream; no serial). */
-export const DEVICE_CAPABILITIES = 'tcp_probe,lan_scan,tcp_stream'
+/** Capabilities this desktop actually implements (probe, LAN scan, TCP stream, own listening ports; no serial). */
+export const DEVICE_CAPABILITIES = 'tcp_probe,lan_scan,tcp_stream,port_scan'
 
 /** Platform label reported to the server (same shape the old pairing request sent). */
 export function devicePlatform(): string {
@@ -43,7 +44,7 @@ export function deviceName(): string {
 }
 
 type Command = {
-  type: 'probe' | 'scan' | 'list_interfaces'
+  type: 'probe' | 'scan' | 'list_interfaces' | 'listen_ports'
   id: string
   service_id?: string
   host?: string
@@ -291,6 +292,15 @@ async function handle(cmd: Command): Promise<Reply> {
     // the user pick a subnet before any probing starts.
     try {
       return { id: cmd.id, ok: true, result: listLanInterfaces() }
+    } catch (e) {
+      return { id: cmd.id, ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+  if (cmd.type === 'listen_ports') {
+    // Read-only: the server asks which TCP ports this machine is listening on
+    // (the desktop half of "scan this bridge's own ports", like /api/proxy/detect).
+    try {
+      return { id: cmd.id, ok: true, result: await listLocalPorts() }
     } catch (e) {
       return { id: cmd.id, ok: false, error: e instanceof Error ? e.message : String(e) }
     }

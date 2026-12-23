@@ -15355,8 +15355,8 @@ paths:
         - 原生客户端（桌面 / 安卓 / 鸿蒙）：登录会话 Cookie + 查询参数 `local_id`
           （客户端自带的稳定本机 ID）；服务端据此自动登记/更新 `kind=native` 桥接器，无需配对码，
           `name` / `platform` / `capabilities`（逗号分隔，闭合集合 `tcp_probe` / `lan_scan` /
-          `tcp_stream` / `serial`）同样经查询参数上报。
-        通道只接收服务端发往该设备身份的授权命令（probe / scan / list_interfaces / stream_*），重连会取代旧连接；
+          `port_scan` / `tcp_stream` / `serial`）同样经查询参数上报。
+        通道只接收服务端发往该设备身份的授权命令（probe / scan / list_interfaces / listen_ports / stream_*），重连会取代旧连接；
         撤销独立桥接器后通道立即断开。
       security:
         - DeviceBearer: []
@@ -15467,6 +15467,31 @@ paths:
       responses:
         "200": { description: "`{device_id, ok, interfaces?, error?}`（设备上报的网卡列表或失败原因）" }
         "400": { description: device_id 缺失，或设备不具备 lan_scan 能力（ConnectionDeviceLacksCapability） }
+        "404": { description: 设备不存在或已撤销 }
+        "409": { description: 设备当前不在线（ConnectionDeviceDisconnected） }
+
+  /api/connections/devices/listen-ports:
+    post:
+      tags: [Connections]
+      summary: 让指定桥接器列出自己本机正在监听的端口
+      description: |
+        请求体 `{device_id}`。只读、只读该设备自己的系统套接字表：经该设备的命令通道派发
+        `listen_ports`，由设备自己枚举本机监听中的 TCP 端口（带进程名与协议分类），返回
+        `{device_id, ok, ports?: [{port, protocol, processName}], error?}`。
+        需要设备在线且声明 `port_scan` 能力位（桌面客户端与独立桥接器声明；安卓 / 鸿蒙客户端受系统
+        限制读不到本机套接字表，不声明）。不需要扫描闸门。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id]
+              properties:
+                device_id: { type: string, description: 桥接器稳定设备 id }
+      responses:
+        "200": { description: "`{device_id, ok, ports?, error?}`（设备上报的本机监听端口或失败原因）" }
+        "400": { description: device_id 缺失，或设备不具备 port_scan 能力（ConnectionDeviceLacksCapability） }
         "404": { description: 设备不存在或已撤销 }
         "409": { description: 设备当前不在线（ConnectionDeviceDisconnected） }
 

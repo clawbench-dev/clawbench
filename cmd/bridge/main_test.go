@@ -275,3 +275,26 @@ func TestListInterfacesCommandReturnsThisMachinesNICs(t *testing.T) {
 		}
 	}
 }
+
+// listen_ports is a read-only command: the server asks this bridge which TCP
+// ports are listening on ITS OWN machine (the same list /api/proxy/detect
+// returns for the server host). The result is always a JSON array — empty on
+// an OS whose socket table this build cannot read, never an error.
+func TestListenPortsCommandReturnsOwnListeningPorts(t *testing.T) {
+	reply := handleCommand(context.Background(), wsCommand{ID: "lp", Type: "listen_ports"})
+	if !reply.OK {
+		t.Fatalf("listen_ports must succeed: %+v", reply)
+	}
+	var ports []map[string]any
+	if err := json.Unmarshal(reply.Result, &ports); err != nil {
+		t.Fatalf("result must be a JSON array of ports: %v (%s)", err, string(reply.Result))
+	}
+	for _, p := range ports {
+		if _, ok := p["port"].(float64); !ok {
+			t.Fatalf("port entry without port number: %v", p)
+		}
+		if _, ok := p["protocol"].(string); !ok {
+			t.Fatalf("port entry without protocol: %v", p)
+		}
+	}
+}

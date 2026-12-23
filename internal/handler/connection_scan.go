@@ -176,6 +176,74 @@ func ServeConnectionDeviceInterfaces(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ServeConnectionDeviceListenPorts asks one bridge device to enumerate the TCP
+// ports currently listening on THAT device's own machine (with the process
+// name and protocol). Read-only: it never scans other hosts and needs no scan
+// gate. Requires the `port_scan` capability (the desktop client and standalone
+// bridge declare it; Android / HarmonyOS cannot read their OS socket table and
+// do not). The device reads its own socket table; nothing is trusted from here.
+func ServeConnectionDeviceListenPorts(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req connectionInterfacesRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.DeviceID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
+		return
+	}
+	devices, err := deviceaccess.ListDevices()
+	if err != nil {
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	var target *deviceaccess.Device
+	for i := range devices {
+		if devices[i].ID == req.DeviceID {
+			target = &devices[i]
+			break
+		}
+	}
+	if target == nil || target.Revoked {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFoundShort")
+		return
+	}
+	if !target.HasCapability("port_scan") {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "ConnectionDeviceLacksCapability", map[string]any{"Capability": capabilityLabel(r, "port_scan")})
+		return
+	}
+	if !deviceaccess.DefaultBroker().IsOnline(req.DeviceID) {
+		writeLocalizedErrorf(w, r, http.StatusConflict, "ConnectionDeviceDisconnected")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	res, err := deviceaccess.DefaultBroker().Dispatch(ctx, req.DeviceID, deviceaccess.DeviceCommand{
+		Type: "listen_ports",
+	}, 15*time.Second)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"device_id": req.DeviceID, "ok": false, "error": dispatchErrorMessage(r, err),
+		})
+		return
+	}
+	if !res.OK {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"device_id": req.DeviceID, "ok": false, "error": res.Error,
+		})
+		return
+	}
+	ports := res.Result
+	if len(ports) == 0 {
+		ports = json.RawMessage(`[]`)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"device_id": req.DeviceID, "ok": true, "ports": ports,
+	})
+}
+
 // capabilityLabel 把能力位（闭合集合的标识符）翻成当前语言的显示名，
 // 用在「这台设备不具备某能力」这类报错里——模型/用户看到的应该是中文，不是 `tcp_probe`。
 // 未知值原样返回（新客户端声明了服务端还不认识的能力位时不至于显示空）。
@@ -185,6 +253,8 @@ func capabilityLabel(r *http.Request, cap string) string {
 		return T(r, "CapabilityTcpProbe")
 	case "lan_scan":
 		return T(r, "CapabilityLanScan")
+	case "port_scan":
+		return T(r, "CapabilityPortScan")
 	case "tcp_stream":
 		return T(r, "CapabilityTcpStream")
 	case "serial":
@@ -296,17 +366,22 @@ func ServeConnectionPair(w http.ResponseWriter, r *http.Request) { //nolint:gocy
 	// every stream into a dial timeout).
 	caps := []string{"tcp_probe", "lan_scan"}
 	if kind == "connector" {
-		caps = append(caps, "tcp_stream", "serial")
+		// A standalone bridge is the clawbench-bridge binary on a machine whose
+		// OS socket table it can read, so it can also enumerate its own
+		// listening ports (listen_ports).
+		caps = append(caps, "tcp_stream", "serial", "port_scan")
 	}
 	// A native client may declare the capabilities it really implements:
-	// `serial` (Android's USB-serial reader) and `tcp_stream` (the desktop
-	// device channel, which now carries stream frames). Only these two are
-	// grantable this way — a capability the device cannot serve would turn
-	// every stream into a dial timeout.
+	// `serial` (Android's USB-serial reader), `tcp_stream` (the desktop
+	// device channel, which now carries stream frames) and `port_scan` (the
+	// desktop shell reads this machine's socket table; Android / HarmonyOS
+	// cannot and never declare it). Only these three are grantable this way — a
+	// capability the device cannot serve would turn every request into a
+	// timeout.
 	if kind == "native" {
 		for _, c := range req.Capabilities {
 			switch c {
-			case "serial", "tcp_stream":
+			case "serial", "tcp_stream", "port_scan":
 				caps = append(caps, c)
 			}
 		}

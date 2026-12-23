@@ -172,10 +172,13 @@
               :bridge="b"
               :expanded="!collapsedBridges.has(b.id)"
               :scan="bridgeScans[b.id] || null"
+              :ports-scan="bridgePortScans[b.id] || null"
               :mappings="ports"
               @toggle="toggleBridge"
               @scan="scanBridge"
+              @scan-ports="scanBridgePorts"
               @view-result="openBridgeResult"
+              @view-ports-result="openBridgePortsResult"
               @reconnect="handleReconnectBridge"
               @revoke="handleRevokeBridge"
             />
@@ -282,6 +285,7 @@
         :bridge-id="scanBridgeId"
         :bridge-name="bridgeName(scanBridgeId)"
         :bridge-scan="scanBridgeId ? (bridgeScans[scanBridgeId] || null) : null"
+        :bridge-ports-scan="scanBridgeId ? (bridgePortScans[scanBridgeId] || null) : null"
         :detected-ports="detectedPorts"
         :scanning="scanning"
         :scan-error="scanError"
@@ -486,6 +490,26 @@ async function loadBridges() {
 
 /** Per-bridge LAN scan state: { status: 'busy'|'done'|'error', error?, result? }. */
 const bridgeScans = reactive({})
+/** Per-bridge own-listening-port scan state: { status: 'busy'|'done'|'error', error?, ports? }. */
+const bridgePortScans = reactive({})
+
+async function scanBridgePorts(id) {
+  const prev = bridgePortScans[id]
+  bridgePortScans[id] = { status: 'busy', ports: prev?.ports || [] }
+  try {
+    const res = await apiPost('/api/connections/devices/listen-ports', { device_id: id }, { timeoutMs: 30_000 })
+    if (!res?.ok) {
+      bridgePortScans[id] = { status: 'error', error: res?.error || '' }
+      toast.show(t('proxy.bridgeScanFailed'), { type: 'error', icon: 'error' })
+      return
+    }
+    bridgePortScans[id] = { status: 'done', ports: Array.isArray(res.ports) ? res.ports : [] }
+  } catch (e) {
+    appLog.w(TAG, 'bridge listen-ports failed', e)
+    bridgePortScans[id] = { status: 'error', error: e instanceof Error ? e.message : String(e) }
+    toast.show(t('proxy.bridgeScanFailed'), { type: 'error', icon: 'error' })
+  }
+}
 
 async function scanBridge(id, cidr) {
   if (cidr === undefined) {
@@ -642,6 +666,12 @@ function openBridgeResult(id) {
   scanDrawer.open()
 }
 
+function openBridgePortsResult(id) {
+  scanMode.value = 'bridgePorts'
+  scanBridgeId.value = id
+  scanDrawer.open()
+}
+
 // ── Interface picker: every scan first asks WHICH NIC to probe ───────────
 // A LAN scan is a read of someone's internal network; pointing it at the
 // whole machine by accident (docker0, VPN, a foreign subnet) is both slow and
@@ -724,6 +754,12 @@ function pickInterface(cidr) {
 }
 
 function handleRescan() {
+  if (scanMode.value === 'bridgePorts') {
+    const id = scanBridgeId.value
+    if (!id) return
+    void scanBridgePorts(id)
+    return
+  }
   if (scanMode.value === 'bridge') {
     // Repeat the last chosen subnet for this bridge; nobody to ask again.
     const id = scanBridgeId.value
@@ -758,6 +794,17 @@ function handleScanPick(candidate) {
     prefill = { direction: 'forward', targetKind: 'local', protocol, host: '', port: candidate.port }
   } else if (candidate.kind === 'lan') {
     prefill = { direction: 'reverse', targetKind: 'local', protocol, host: candidate.ip, port: candidate.port }
+  } else if (candidate.kind === 'bridgePorts') {
+    // The bridge's own listening port: a reverse bridge mapping aimed at the
+    // bridge's loopback (the device itself dials 127.0.0.1:<port>).
+    prefill = {
+      direction: 'reverse',
+      targetKind: 'bridge',
+      deviceId: candidate.bridgeId,
+      protocol,
+      host: '127.0.0.1',
+      port: candidate.port,
+    }
   } else {
     prefill = {
       direction: 'reverse',

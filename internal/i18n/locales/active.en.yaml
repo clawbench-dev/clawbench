@@ -571,6 +571,7 @@ ConnectionDeviceLacksCapability: "This device does not support that operation ({
 ConnectionScanBusy: "A scan is already running on this device; try again when it finishes"
 CapabilityTcpProbe: Port probe
 CapabilityLanScan: LAN scan
+CapabilityPortScan: Scan own ports
 CapabilityTcpStream: Port forward
 CapabilitySerial: Serial
 PdfTransNeedVisionModel: This page is an image — a model that can see images is needed.
