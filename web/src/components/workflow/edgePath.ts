@@ -82,6 +82,45 @@ export function roundedPolyline(points: Point[], radius = CORNER_RADIUS): string
   return d
 }
 
+/** 箭头（三角形）的尺寸：长 9、半宽 4.5（flow 坐标）。 */
+const ARROW_LENGTH = 9
+const ARROW_HALF_WIDTH = 4.5
+
+/** 目标端花括号：连线的终点从哪个方向进入节点。 */
+export type EdgeEndDirection = 'left' | 'right' | 'top' | 'bottom'
+
+/**
+ * 在连线终点画一个实心三角形箭头，返回 SVG polygon 的 points 字符串。
+ *
+ * 方向取「进入节点的方向」：目标句柄在左侧时线是向右进节点的，箭头就朝右；
+ * 其余同理。箭头贴在终点上，盖住线尾，让「哪条线指向哪」一眼能看出来。
+ */
+export function arrowPoints(tipX: number, tipY: number, direction: EdgeEndDirection): string {
+  let dx = 0
+  let dy = 0
+  switch (direction) {
+    case 'left':
+      dx = 1
+      break
+    case 'right':
+      dx = -1
+      break
+    case 'top':
+      dy = 1
+      break
+    case 'bottom':
+      dy = -1
+      break
+  }
+  // 底边中点（沿反方向退 ARROW_LENGTH）与两侧翼点。
+  const bx = tipX - dx * ARROW_LENGTH
+  const by = tipY - dy * ARROW_LENGTH
+  const px = -dy * ARROW_HALF_WIDTH
+  const py = dx * ARROW_HALF_WIDTH
+  const r = (v: number) => Math.round(v * 100) / 100
+  return `${r(tipX)},${r(tipY)} ${r(bx + px)},${r(by + py)} ${r(bx - px)},${r(by - py)}`
+}
+
 /** 回边绕行：源 →（向下）→ 通道 →（横向）→ 目标左侧 →（向右进入左侧句柄）。 */
 export function loopPath(g: LoopGeometry): LoopPath {
   // 通道一定落在所有相关点下方，保证竖段方向朝下、横向段不会穿过节点。

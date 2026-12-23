@@ -3,9 +3,9 @@
     :id="id"
     :path="path"
     :style="edgeStyle"
-    :marker-end="markerEnd"
     :interaction-width="18"
   />
+  <polygon class="wf-edge-arrow" :points="arrowPointsAttr" :fill="edgeStroke" />
   <EdgeLabelRenderer v-if="showLabel">
     <div
       class="wf-edge-label"
@@ -35,7 +35,7 @@ import { useI18n } from 'vue-i18n'
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, useVueFlow, type EdgeProps } from '@vue-flow/core'
 import type { WorkflowEdge } from './api'
 import { edgeDisplayLabel, isBackEdgeFromEdges } from './graphAdapter'
-import { loopPath } from './edgePath'
+import { arrowPoints, loopPath, type EdgeEndDirection } from './edgePath'
 
 const props = defineProps<EdgeProps<WorkflowEdge & { traversed?: boolean; errorText?: string }>>()
 
@@ -111,17 +111,26 @@ const selected = computed(() => !!props.selected)
 
 // 选中必须看得出来:Vue Flow 默认的 .selected 只描一条 #555,还会被这里的行内
 // stroke 盖掉,所以选中态由自己画——主题色 + 加粗。
-const edgeStyle = computed(() => ({
-  stroke: hasError.value
+const edgeStroke = computed(() =>
+  hasError.value
     ? 'var(--color-danger, #d33)'
     : selected.value || traversed.value
       ? 'var(--accent-color)'
       : isBackEdge.value
         ? 'var(--color-orange, #d97706)'
         : 'var(--border-strong, #999)',
+)
+
+const edgeStyle = computed(() => ({
+  stroke: edgeStroke.value,
   strokeWidth: selected.value ? 2.6 : traversed.value ? 2.2 : 1.4,
   strokeDasharray: props.data?.when === 'failure' ? '5 4' : undefined,
 }))
+
+/** 箭头方向 = 连线进入节点时走的方向，由目标句柄的位置决定。 */
+const arrowPointsAttr = computed(() =>
+  arrowPoints(props.targetX, props.targetY, props.targetPosition as EdgeEndDirection),
+)
 
 const fallbackLabel = computed(() => (props.data ? edgeDisplayLabel(props.data, t) : ''))
 const showLabel = computed(() => !!fallbackLabel.value || props.selected)
