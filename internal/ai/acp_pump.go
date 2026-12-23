@@ -27,9 +27,14 @@ type eventPump struct {
 	closed   bool
 	draining bool
 	// out 是执行器读的那条通道（由 RegisterSession 传入）。
-	out chan<- StreamEvent
+	out     chan<- StreamEvent
+	stopped <-chan struct{} // adopted turns can lose their consumer before draining
 	// dropped counts events discarded because the queue hit its hard cap.
 	dropped int
+	// frames counts the frames that looked up this route and are still being
+	// mapped; last is the terminal event held back for them.
+	frames int
+	last   *StreamEvent
 }
 
 // eventPumpHardCap bounds the queue so a consumer that never drains cannot grow
@@ -42,6 +47,42 @@ func newEventPump(out chan<- StreamEvent) *eventPump {
 	return &eventPump{out: out}
 }
 
+// beginFrame and endFrame bracket the mapping of one frame, so finish can put
+// the terminal event behind it: the consumer stops reading at that event.
+func (p *eventPump) beginFrame() {
+	p.mu.Lock()
+	p.frames++
+	p.mu.Unlock()
+}
+
+func (p *eventPump) endFrame(deb *toolCallDebouncer) {
+	p.mu.Lock()
+	p.frames--
+	var last *StreamEvent
+	if p.frames == 0 {
+		last, p.last = p.last, nil
+	}
+	p.mu.Unlock()
+	if last != nil {
+		if deb != nil {
+			deb.flushAll()
+		}
+		p.push(*last)
+	}
+}
+
+// finish pushes the turn's terminal event once no frame is on its way.
+func (p *eventPump) finish(terminal StreamEvent) {
+	p.mu.Lock()
+	if p.frames > 0 {
+		p.last = &terminal
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Unlock()
+	p.push(terminal)
+}
+
 // push delivers one event. It never blocks: a free slot in the channel is used
 // directly, otherwise the event is queued and a drainer is started.
 func (p *eventPump) push(ev StreamEvent) {
@@ -50,7 +91,7 @@ func (p *eventPump) push(ev StreamEvent) {
 		p.mu.Unlock()
 		return
 	}
-	if len(p.queue) == 0 {
+	if !p.draining {
 		select {
 		case p.out <- ev:
 			p.mu.Unlock()
@@ -58,9 +99,10 @@ func (p *eventPump) push(ev StreamEvent) {
 		default:
 		}
 	}
-	if len(p.queue) >= eventPumpHardCap {
+	if len(p.queue) >= eventPumpHardCap && ev.Type != "done" && ev.Type != "error" {
 		// The consumer is not slow, it is gone. Dropping here is the only
-		// alternative to unbounded memory; the count makes it visible.
+		// alternative to unbounded memory; the count makes it visible. The
+		// terminal event is kept, since the consumer waits for it.
 		p.dropped++
 		p.mu.Unlock()
 		slog.Error("acp: event pump queue at hard cap, dropping event",
@@ -81,6 +123,11 @@ func (p *eventPump) push(ev StreamEvent) {
 func (p *eventPump) drain() {
 	for {
 		p.mu.Lock()
+		select {
+		case <-p.stopped:
+			p.queue = nil
+		default:
+		}
 		if len(p.queue) == 0 {
 			// Empty: stop the drainer. `closed` does NOT stop it early — whatever
 			// was accepted before the turn ended still has to be delivered.
@@ -100,7 +147,10 @@ func (p *eventPump) drain() {
 					slog.Debug("acp: event pump send on closed channel, stopping", "type", ev.Type)
 				}
 			}()
-			p.out <- ev
+			select {
+			case p.out <- ev:
+			case <-p.stopped:
+			}
 		}()
 	}
 }
@@ -108,9 +158,10 @@ func (p *eventPump) drain() {
 // sessionPump is one session's pump plus the relay channel that low-frequency
 // events (compaction signals, plugin hooks, config selects) are written to.
 type sessionPump struct {
-	pump  *eventPump
-	relay chan StreamEvent
-	done  chan struct{}
+	pump    *eventPump
+	relay   chan StreamEvent
+	done    chan struct{}
+	abandon func()
 }
 
 // close stops accepting events and waits (briefly) for the queue to drain.

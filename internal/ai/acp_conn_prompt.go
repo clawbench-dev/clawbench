@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -17,6 +18,10 @@ import (
 // ---------------------------------------------------------------------------
 // ACPConn Prompt — send prompts and apply config options
 // ---------------------------------------------------------------------------
+
+// ErrUserStoppedTurn marks an explicit stop, including "interrupt and send".
+// Ordinary context cancellation also occurs during shutdown and internal cleanup.
+var ErrUserStoppedTurn = errors.New("user stopped turn")
 
 // configOptionSpec describes a config option to set before a prompt.
 type configOptionSpec struct {
@@ -49,6 +54,34 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 		return err
 	}
 
+	c.mu.Lock()
+	client := c.client
+	conn := c.conn
+	acpSID := c.acpSID
+	c.lastUsed = time.Now()
+	c.mu.Unlock()
+	if conn == nil || acpSID == "" {
+		return fmt.Errorf("acp: connection not initialized")
+	}
+
+	var background *promptBackgroundWork
+	routeRegistered := client != nil
+	if client != nil {
+		slog.Info("acp conn: RegisterSession starting", "clawbench_sid", c.clawbenchSID, "acp_sid", acpSID)
+		var release func()
+		var err error
+		background, release, err = client.registerPrompt(ctx, acpSID, streamCh)
+		if err != nil {
+			return err
+		}
+		defer release()
+		defer func() {
+			if routeRegistered {
+				client.UnregisterSession(acpSID)
+			}
+		}()
+	}
+
 	// Clear stale plan state from the previous turn
 	c.SetCachedPlanState(nil)
 
@@ -60,13 +93,6 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 	// completes (see ACPConn.turnRequestIDs).
 	c.resetTurnRequestIDs()
 	c.resetThinkingCloseState()
-
-	c.mu.Lock()
-	client := c.client
-	conn := c.conn
-	acpSID := c.acpSID
-	c.lastUsed = time.Now()
-	c.mu.Unlock()
 
 	// Reset the stall baseline and in-flight tool state for this turn so the
 	// watchdog counts progress from now, and a leftover in-flight tool from a
@@ -85,18 +111,6 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 	// Clears the pending usage-drop retry too: it describes the PREVIOUS turn's
 	// compaction, which has already had its turn to be delivered.
 	c.ClearCompactionState()
-
-	if conn == nil || acpSID == "" {
-		return fmt.Errorf("acp: connection not initialized")
-	}
-
-	var background *promptBackgroundWork
-	// Register the stream channel so SessionUpdate callbacks are forwarded
-	if client != nil {
-		slog.Info("acp conn: RegisterSession starting", "clawbench_sid", c.clawbenchSID, "acp_sid", acpSID)
-		background = client.RegisterSession(acpSID, streamCh)
-		defer client.UnregisterSession(acpSID)
-	}
 
 	// Apply config options: model, thinkingEffort, mode
 	// Each is skipped if unchanged or unsupported; if a config kills the connection,
@@ -199,29 +213,110 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 	}
 
 	if resp.StopReason == acp.StopReasonEndTurn && background != nil {
-		err = c.awaitBackgroundReply(ctx, promptCtx, conn, background, &resp)
+		await := client.detachBackground && (req.AwaitBackground || getSessionCruise(c.clawbenchSID))
+		detach := client.detachBackground && !await && background.commands == nil
+		if detach {
+			for {
+				cleanup, detached := client.tryDetachPrompt(acpSID, background, func(emit func(StreamEvent)) {
+					c.emitPromptTailMetadataTo(resp, emit)
+				})
+				if detached {
+					routeRegistered = false
+					stopWatchdog()
+					cleanup()
+					return nil
+				}
+				if err = background.waitFor(promptCtx, conn.Done(), true, false); err != nil {
+					break
+				}
+			}
+		} else {
+			err = background.waitFor(promptCtx, conn.Done(), false, await)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				stopWatchdog()
+				resp.StopReason = acp.StopReasonCancelled
+				c.cancelBackgroundReply(ctx, client, conn, acpSID, background, detach)
+			}
+			// An accepted prompt must never be retried on a follow-up disconnect.
+			err = fmt.Errorf("%w: %w", errBackgroundFollowup, err)
+		}
 	}
 	c.emitPromptTailMetadata(resp, streamCh)
 	return err
 }
 
-// An accepted prompt must never be retried on a follow-up disconnect.
-func (c *ACPConn) awaitBackgroundReply(ctx, promptCtx context.Context, conn *acp.ClientSideConnection, background *promptBackgroundWork, resp *acp.PromptResponse) error {
-	err := background.wait(promptCtx, conn.Done())
-	if err == nil {
-		return nil
-	}
-	if ctx.Err() != nil {
-		resp.StopReason = acp.StopReasonCancelled
-		// The prompt RPC has already returned. session/cancel alone may leave
-		// its detached shell and a later autonomous turn running on this session.
+// registerPrompt reserves the route while checking both possible sources of
+// session/cancel. The SDK can still be writing a foreground cancel after the
+// service releases its runner, and an adopted turn can reserve its own write.
+func (c *ClawBenchACPClient) registerPrompt(ctx context.Context, sid string, ch chan<- StreamEvent) (*promptBackgroundWork, func(), error) {
+	for {
 		c.mu.Lock()
-		if c.conn == conn {
-			c.killAndMarkDeadLocked()
+		if err := ctx.Err(); err != nil {
+			c.mu.Unlock()
+			return nil, nil, err
+		}
+		if c.lifetime.Err() != nil {
+			c.mu.Unlock()
+			return nil, nil, errors.New("acp: peer disconnected before prompt")
+		}
+		pending := c.promptDone
+		if pending == nil {
+			pending = c.backgroundCancelDone
+		}
+		if pending == nil {
+			done := make(chan struct{})
+			c.promptDone = done
+			work := c.registerSessionLocked(sid, ch)
+			c.mu.Unlock()
+			return work, func() {
+				c.mu.Lock()
+				c.promptDone = nil
+				close(done)
+				c.mu.Unlock()
+			}, nil
 		}
 		c.mu.Unlock()
+		select {
+		case <-pending:
+		case <-ctx.Done():
+		case <-c.lifetime.Done():
+		}
 	}
-	return fmt.Errorf("%w: %w", errBackgroundFollowup, err)
+}
+
+func (c *ACPConn) cancelBackgroundReply(ctx context.Context, client *ClawBenchACPClient, conn *acp.ClientSideConnection, sid string, work *promptBackgroundWork, detach bool) {
+	if errors.Is(context.Cause(ctx), ErrUserStoppedTurn) {
+		client.mu.Lock()
+		work.mu.Lock()
+		owned := client.backgroundWork[sid] == work
+		active, sawTurn := work.hasTurn(), work.sawTurn
+		work.mu.Unlock()
+		client.mu.Unlock()
+		if !owned {
+			return
+		}
+		if active {
+			// The RPC returned successfully, so the SDK will not send a cancel.
+			// Prompt still holds its slot through this write and route cleanup.
+			sendBackgroundTurnCancel(client.lifetime, conn, sid)
+		}
+		// Its terminal frame can win the race with the stop. There is then
+		// nothing to cancel on the wire, and no reason to kill the process.
+		if sawTurn {
+			return
+		}
+	}
+	if detach || client.hasEarlierBackgroundWork(work) {
+		return
+	}
+	// A prompt still waiting on finite background work retains the legacy stop.
+	c.mu.Lock()
+	if c.conn == conn {
+		c.killAndMarkDeadLocked()
+	}
+	c.mu.Unlock()
 }
 
 // emitCancelledTurnUsage emits the turn-final metadata event for a prompt that
@@ -363,8 +458,12 @@ func (c *ACPConn) emitRefusalWarningIfRefused(resp acp.PromptResponse, streamCh 
 // _meta from session/update notifications (or the bare stopReason) is still
 // persisted so the message record reflects why the turn ended.
 func (c *ACPConn) emitPromptTailMetadata(resp acp.PromptResponse, streamCh chan<- StreamEvent) {
+	c.emitPromptTailMetadataTo(resp, func(ev StreamEvent) { forwardACPEvent(streamCh, ev) })
+}
+
+func (c *ACPConn) emitPromptTailMetadataTo(resp acp.PromptResponse, emit func(StreamEvent)) {
 	if resp.Usage != nil || len(resp.Meta) > 0 {
-		c.emitPromptResponseUsage(resp.Usage, MetaAny(resp.Meta), resp.StopReason, streamCh)
+		c.emitPromptResponseUsageTo(resp.Usage, MetaAny(resp.Meta), resp.StopReason, emit)
 		return
 	}
 	if acc := c.getAndClearMetaAccum(); acc != nil {
@@ -379,13 +478,13 @@ func (c *ACPConn) emitPromptTailMetadata(resp acp.PromptResponse, streamCh chan<
 		// Record this turn's requestId as the completed-turn baseline for the
 		// replayed-chunk filter in mapACPSessionUpdate (see lastCompletedRequestID).
 		c.setLastCompletedRequestID(meta.RequestID)
-		forwardACPEvent(streamCh, StreamEvent{Type: "metadata", Meta: meta})
+		emit(StreamEvent{Type: "metadata", Meta: meta})
 		return
 	}
 	if resp.StopReason != "" {
 		// No usage/meta at all (rare), but still persist the stop reason so the
 		// message record is complete.
-		forwardACPEvent(streamCh, StreamEvent{Type: "metadata", Meta: &Metadata{
+		emit(StreamEvent{Type: "metadata", Meta: &Metadata{
 			StopReason: string(resp.StopReason),
 		}})
 	}
@@ -514,6 +613,10 @@ func applyPromptResponseUsageToMetadata(meta *Metadata, usage *acp.Usage) {
 // stopReason is the ACP-standard PromptResponse.stopReason (Claude/Codex
 // report it here, e.g. "end_turn"); it is persisted on the metadata record.
 func (c *ACPConn) emitPromptResponseUsage(usage *acp.Usage, respMeta map[string]any, stopReason acp.StopReason, streamCh chan<- StreamEvent) {
+	c.emitPromptResponseUsageTo(usage, respMeta, stopReason, func(ev StreamEvent) { forwardACPEvent(streamCh, ev) })
+}
+
+func (c *ACPConn) emitPromptResponseUsageTo(usage *acp.Usage, respMeta map[string]any, stopReason acp.StopReason, emit func(StreamEvent)) {
 	backendID := c.BackendID()
 
 	// Start from PromptResponse.Usage. usage may be nil when only _meta
@@ -592,7 +695,7 @@ func (c *ACPConn) emitPromptResponseUsage(usage *acp.Usage, respMeta map[string]
 		"meta_thought_tokens", meta.ThoughtTokens)
 
 	// Emit metadata event for persistence (SessionExecutor captures these)
-	forwardACPEvent(streamCh, StreamEvent{Type: "metadata", Meta: meta})
+	emit(StreamEvent{Type: "metadata", Meta: meta})
 
 	// Also update UsageState so the context chip shows input/output tokens.
 	// cachedUsageState may be nil on the first prompt that returns a Usage
@@ -657,7 +760,7 @@ func (c *ACPConn) emitPromptResponseUsage(usage *acp.Usage, respMeta map[string]
 			usageState.Used = int(sum)
 		}
 	}
-	forwardACPEvent(streamCh, StreamEvent{Type: "usage_update", Usage: usageState})
+	emit(StreamEvent{Type: "usage_update", Usage: usageState})
 	// Merge, don't overwrite (same rationale as mapACPSessionUpdate): a turn
 	// whose cached window was regressed to 0 must not wipe a previously-known
 	// non-zero window still held by the connection.

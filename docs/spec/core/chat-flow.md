@@ -59,6 +59,8 @@ sequenceDiagram
 
 智能体运行框架产出的事件经 WebSocket StreamHub 推送给已订阅该 session 的客户端（多客户端扇出）；同时触发 SessionExecutor 的增量持久化和 RAG 索引。会话完成后可选择生成推荐回复（`chat.recommend_enabled`），通过 WebSocket `chat_recommendation` 事件推送到前端。
 
+普通单聊收到 ACP `end_turn` 后即可释放会话，用户可以发送下一条消息。独立运行的后台任务继续执行，适配器发起的后续汇报会成为新的助手消息。若自动回合已经在流中输出，则等该轮结束。巡航在后台工作完成后才开始确认轮，群聊和自动化执行仍以工作完成推进流程。详见 [ACP 后台任务与自动续答](ai-backend.md#acp-后台任务与自动续答)。
+
 ### ACP 权限审批流程
 
 ```mermaid

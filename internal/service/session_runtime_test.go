@@ -40,7 +40,7 @@ func TestRegisterSessionCancel(t *testing.T) {
 
 	// The cancel func must be reachable through the registry, which is also what
 	// makes the session report as running — the two facts are one entry now.
-	r, ok := takeRunner("session-cancel-1")
+	r, ok := takeRunner("session-cancel-1", false)
 	assert.True(t, ok, "the session must be registered")
 	assert.NotNil(t, r.cancel)
 }
@@ -523,6 +523,7 @@ func TestSetSessionRunning_FalseRemovesKey(t *testing.T) {
 func cleanupCancels() {
 	registryMu.Lock()
 	registry = make(map[string]*sessionRunner)
+	clear(retiring)
 	registryMu.Unlock()
 }
 
@@ -539,6 +540,7 @@ func cleanupCancelReasons() {
 func cleanupActiveSessions() {
 	registryMu.Lock()
 	registry = make(map[string]*sessionRunner)
+	clear(retiring)
 	registryMu.Unlock()
 }
 

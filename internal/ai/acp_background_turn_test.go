@@ -125,7 +125,7 @@ func TestSessionUpdate_UnsolicitedTurn_AdoptsTurnAndRoutesContent(t *testing.T) 
 	adopted := make(chan adoption, 1)
 	release := make(chan struct{})
 	finished := make(chan struct{})
-	SetBackgroundTurnCallback(func(sid string, events <-chan StreamEvent, end func()) {
+	SetBackgroundTurnCallback(func(_ context.Context, sid string, events <-chan StreamEvent, end func()) {
 		adopted <- adoption{sid: sid, events: events}
 		<-release
 		end() // release the route, then report that the consumer is done
@@ -186,7 +186,7 @@ func TestSessionUpdate_UnsolicitedTurn_AdoptsTurnAndRoutesContent(t *testing.T) 
 // adopting would steal the frames of the live turn.
 func TestSessionUpdate_UnsolicitedTurn_KeepsLiveTurnOwnership(t *testing.T) {
 	adopted := make(chan struct{}, 1)
-	SetBackgroundTurnCallback(func(string, <-chan StreamEvent, func()) { adopted <- struct{}{} })
+	SetBackgroundTurnCallback(func(context.Context, string, <-chan StreamEvent, func()) { adopted <- struct{}{} })
 	t.Cleanup(func() { SetBackgroundTurnCallback(nil) })
 
 	client := NewClawBenchACPClient()

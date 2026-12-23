@@ -285,11 +285,15 @@ func (s TurnSpec) failTurn(err error, key string) TurnResult {
 // return it directly (no executor was created).
 func runTurnStart(spec TurnSpec) *activeTurn {
 	runStart := time.Now()
+	spec.ChatReq.AwaitBackground = spec.ChatReq.AwaitBackground || spec.ExecutionID > 0
 
 	// Per-turn context: lets "interrupt and send" stop just THIS turn while the
 	// caller's context stays alive for the next queued message.
-	turnCtx, turnCancel := context.WithCancel(spec.Ctx)
-	turnID := RegisterSessionTurnCancel(spec.SessionID, turnCancel)
+	turnCtx, cancelTurn := context.WithCancelCause(spec.Ctx)
+	turnCancel := func() { cancelTurn(nil) }
+	turnID := registerSessionTurnCancel(spec.SessionID, turnCancel, func() {
+		cancelTurn(ai.ErrUserStoppedTurn)
+	})
 
 	// NOTE: turnCancel is deliberately NOT deferred here. The outcome
 	// classification reads turnCtx.Err() to tell a user cancel from a normal

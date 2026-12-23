@@ -33,11 +33,22 @@ type ClawBenchACPClient struct {
 	// pumps holds each live route's event pump (see acp_pump.go). It is what
 	// keeps a burst of ACP frames from overflowing the stream channel: the
 	// notification goroutine enqueues, one goroutine drains in order.
-	pumps               map[string]*sessionPump
-	backgroundWork      map[string]*promptBackgroundWork
-	expectTaskFollowup  bool
-	trackFiniteCommands bool                   // enabled by the native Antigravity handshake
-	commands            []acp.AvailableCommand // cached from available_commands_update
+	pumps                map[string]*sessionPump
+	backgroundWork       map[string]*promptBackgroundWork
+	backgroundTasks      map[string]struct{} // live AIR tasks, across prompts
+	finishedTasks        map[string]struct{} // their ids once over, so a repeated start cannot revive one
+	backgroundTurnTail   chan struct{}       // consumed of the newest adopted turn not fully consumed yet
+	detachedSubagents    map[string]struct{} // detached subagent roots and their known child tools
+	subagentToolParents  map[string]string   // toolCallId to parentToolUseId, including before detach
+	promptDone           chan struct{}       // a foreground Prompt still owns its per-turn state
+	backgroundCancelDone chan struct{}       // an adopted turn's session/cancel is being written
+	detachBackground     bool                // fixed before Initialize
+	lifetime             context.Context
+	endLifetime          context.CancelFunc
+	historySyncReserved  bool
+	expectTaskFollowup   bool
+	trackFiniteCommands  bool                   // enabled by the native Antigravity handshake
+	commands             []acp.AvailableCommand // cached from available_commands_update
 	// pendingElicitations tracks blocking `elicitation/create` requests (see
 	// acp_elicitation.go). Keyed by the ask card id ("elic_…"), which is the
 	// card's id in cardreq — the registry owns the wait and the answer comes in
@@ -118,8 +129,12 @@ type ClawBenchACPClient struct {
 
 // NewClawBenchACPClient creates a new ACP client with session routing support.
 func NewClawBenchACPClient() *ClawBenchACPClient {
+	lifetime, cancel := context.WithCancel(context.Background())
 	return &ClawBenchACPClient{
 		backgroundWork:      make(map[string]*promptBackgroundWork),
+		backgroundTasks:     make(map[string]struct{}),
+		lifetime:            lifetime,
+		endLifetime:         cancel,
 		sessionRoutes:       make(map[string]chan<- StreamEvent),
 		pumps:               make(map[string]*sessionPump),
 		pendingElicitations: make(map[string]*pendingElicitation),
@@ -148,19 +163,19 @@ func newConnClient(conn *ACPConn) *ClawBenchACPClient {
 func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- StreamEvent) *promptBackgroundWork {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// A user turn is taking the session over. Close out any agent-initiated turn
-	// still being adopted: its route is about to be replaced, so it would never
-	// see another frame and would hang until its backstop timeout.
+	return c.registerSessionLocked(acpSessionID, ch)
+}
+
+func (c *ClawBenchACPClient) registerSessionLocked(acpSessionID string, ch chan<- StreamEvent) *promptBackgroundWork {
+	// A user turn is taking the session over. End any agent-initiated turn still
+	// being adopted: from here on its frames go to the user's reply, and what it
+	// has said so far stays a reply of its own.
 	if box, adopted := c.backgroundTurns[acpSessionID]; adopted {
-		delete(c.backgroundTurns, acpSessionID)
 		turn := box.Turn()
-		if c.connRef != nil {
-			c.connRef.clearAdoptedTurnRequestID(turn.requestID)
-		}
 		// It is being ended here, not stalling; letting the watchdog run on
 		// would fire against a route this function is about to replace.
 		turn.stopWatchdog()
-		deliverBackgroundTurnEnd(turn, "")
+		c.endBackgroundTurnLocked(acpSessionID, turn, StreamEvent{Type: "done"})
 	}
 	c.sessionRoutes[acpSessionID] = ch
 	// The event pump sits between the ACP notification goroutine and the turn's
@@ -168,7 +183,34 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 	// drops), one goroutine drains in order. Without it a burst of content
 	// deltas overflows the 512-slot channel and the tail of the reply is lost —
 	// from the screen AND from the DB, which is written by the same consumer.
+	pump := c.installPumpLocked(acpSessionID, ch, nil, nil)
+	work := newPromptBackgroundWork()
+	work.expectFollowup = c.expectTaskFollowup
+	if c.connRef != nil {
+		c.connRef.promptBackground.Store(work)
+	}
+	if c.trackFiniteCommands {
+		work.commands = &asyncCommandReply{commands: make(map[acp.ToolCallId]bool)}
+	}
+	c.backgroundWork[acpSessionID] = work
+	c.activeSessionID = acpSessionID
+	// A new turn begins for this session: drop the previous turn's per-session
+	// merge state before installing the new debouncer (do not flush the old
+	// debouncer: its route may already be gone; UnregisterSession owns that).
+	if prev := c.debouncers[acpSessionID]; prev != nil && prev.mergeOutput.StartTurn != nil {
+		prev.mergeOutput.StartTurn(acpSessionID)
+	}
+	c.debouncers[acpSessionID] = newToolCallDebouncerWithSinkForSession(acpSessionID, ch, pump.push, c.connRef)
+	// Reset the tool-input cache for this session at the start of each turn: a
+	// tool_call always precedes its permission request within the same turn, so
+	// stale entries from earlier turns are dead weight on a long-lived connection.
+	c.resetToolInputsLocked(acpSessionID)
+	return work
+}
+
+func (c *ClawBenchACPClient) installPumpLocked(sid string, ch chan<- StreamEvent, stopped <-chan struct{}, abandon func()) *eventPump {
 	pump := newEventPump(ch)
+	pump.stopped = stopped
 	// Low-frequency events (compaction signals, plugin hooks, config selects)
 	// still write a channel; this relay feeds them into the same pump so they
 	// cannot overtake queued content.
@@ -181,35 +223,13 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 				pump.push(ev)
 			case <-done:
 				return
+			case <-stopped:
+				return
 			}
 		}
 	}()
-	c.pumps[acpSessionID] = &sessionPump{pump: pump, relay: relay, done: done}
-	work := newPromptBackgroundWork()
-	work.expectFollowup = c.expectTaskFollowup
-	if c.trackFiniteCommands {
-		work.commands = &asyncCommandReply{commands: make(map[acp.ToolCallId]bool)}
-	}
-	c.backgroundWork[acpSessionID] = work
-	c.activeSessionID = acpSessionID
-	// A new turn begins for this session: drop the previous turn's per-session
-	// merge state before installing the new route (do not flush the old
-	// debouncer — its route may already be gone; UnregisterSession owns that).
-	if prev, ok := c.debouncers[acpSessionID]; ok && prev.mergeOutput.StartTurn != nil {
-		prev.mergeOutput.StartTurn(acpSessionID)
-	}
-	c.debouncers[acpSessionID] = newToolCallDebouncerWithSinkForSession(acpSessionID, ch, pump.push, c.connRef)
-	// Reset the tool-input cache for this session at the start of each turn: a
-	// tool_call always precedes its permission request within the same turn, so
-	// stale entries from earlier turns are dead weight on a long-lived
-	// connection.
-	prefix := acpSessionID + ":"
-	for k := range c.toolInputs {
-		if strings.HasPrefix(k, prefix) {
-			delete(c.toolInputs, k)
-		}
-	}
-	return work
+	c.pumps[sid] = &sessionPump{pump: pump, relay: relay, done: done, abandon: abandon}
+	return pump
 }
 
 // UnregisterSession removes the StreamEvent channel for an ACP session.
@@ -231,46 +251,36 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 // being answered, expiring, or the ctx cancellation in RequestPermission when
 // the connection goes away.
 func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
-	// The pump is drained OUTSIDE the client lock: draining can wait for the
-	// consumer, and holding c.mu through that would block every other session's
-	// SessionUpdate on the same connection.
-	var sp *sessionPump
 	c.mu.Lock()
-	// An adopted turn (agent-initiated, see acp_background_turn.go) never went
-	// through Prompt, so the Prompt that owns this call must not take its route
-	// away. The consumer releases it when the turn ends.
-	if _, adopted := c.backgroundTurns[acpSessionID]; adopted {
+	// An adopted turn never went through Prompt, so the Prompt that owns this
+	// call must not take its route away. Its consumer releases it instead.
+	if sp := c.pumps[acpSessionID]; sp != nil && sp.abandon != nil {
 		c.mu.Unlock()
 		return
 	}
-	delete(c.sessionRoutes, acpSessionID)
-	delete(c.backgroundWork, acpSessionID)
-	if p, ok := c.pumps[acpSessionID]; ok {
-		sp = p
-		delete(c.pumps, acpSessionID)
+	// Every way out of a prompt (cancel, error, a cruise reply that saw only the
+	// first report) can leave subagents running, not just the detaching one.
+	if work := c.backgroundWork[acpSessionID]; work != nil {
+		work.mu.Lock()
+		c.detachSubagentsLocked(work.subagents)
+		work.mu.Unlock()
 	}
+	cleanup := c.removePromptRouteLocked(acpSessionID)
 	c.mu.Unlock()
+	cleanup()
+}
 
-	if sp != nil {
-		// Drain what is queued, then stop. This waits for the turn's consumer:
-		// the channel is closed right after this returns, and a frame still in
-		// the queue would hit that closed channel and be lost — the very
-		// tail-of-reply loss the pump exists to prevent.
-		sp.pump.close()
-		// relay is NOT closed: a frame already past the route lookup may still
-		// write it. Its goroutine exits on done, and the buffer is far larger
-		// than the handful of low-frequency events a turn produces.
-		close(sp.done)
-	}
-	c.mu.Lock()
+func (c *ClawBenchACPClient) removePromptRouteLocked(acpSessionID string) func() {
+	delete(c.sessionRoutes, acpSessionID)
 	if c.connRef != nil {
-		c.connRef.backgroundTasksRunning.Store(false)
+		c.connRef.promptBackground.CompareAndSwap(c.backgroundWork[acpSessionID], nil)
 	}
-
-	// A question still waiting on the user belongs to the turn that just
-	// ended. Leaving it blocked would keep the handler alive and
-	// pendingElicitations > 0 — which disables the stall watchdog for the rest
-	// of the connection's life.
+	delete(c.backgroundWork, acpSessionID)
+	sp := c.pumps[acpSessionID]
+	delete(c.pumps, acpSessionID)
+	// A question still waiting on the user belongs to the turn that just ended.
+	// Leaving it blocked would keep pendingElicitations > 0 and disable the
+	// stall watchdog for the rest of the connection's life.
 	closedCards := c.cancelElicitationsLocked(acpSessionID)
 
 	// Flush and remove debouncer. The turn is over, so drop any per-session
@@ -283,12 +293,15 @@ func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
 		}
 		delete(c.debouncers, acpSessionID)
 	}
-	c.mu.Unlock()
-
-	// Close the ask cards outside the lock: cancelling writes a settlement row
-	// and broadcasts a WS event, neither of which belongs under c.mu.
-	for _, ref := range closedCards {
-		cardreq.Default().Cancel(ref.sessionID, ref.cardID)
+	return func() {
+		// The pump drain and card settlement can block on the consumer or DB.
+		if sp != nil {
+			sp.pump.close()
+			close(sp.done)
+		}
+		for _, ref := range closedCards {
+			cardreq.Default().Cancel(ref.sessionID, ref.cardID)
+		}
 	}
 }
 
@@ -480,12 +493,11 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 		c.mergeAndSyncCommands(n.Update.AvailableCommandsUpdate.AvailableCommands)
 	}
 
-	touchConnActivity(c.connRef, n.Update, !c.IsLoadSessionActive())
-
 	// During LoadSession replay, collect messages in buffer instead of
 	// routing to WS stream channels. The load handler reads them after
 	// the LoadSession RPC returns.
 	if c.bufferReplayUpdate(n) {
+		touchConnActivity(c.connRef, n.Update, false)
 		return nil
 	}
 
@@ -500,10 +512,35 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 	}
 
 	c.mu.Lock()
-	ch, ok := c.sessionRoutes[string(n.SessionId)]
-	deb := c.debouncers[string(n.SessionId)]
-	work := c.backgroundWork[string(n.SessionId)]
+	sid := string(n.SessionId)
+	ch, ok := c.sessionRoutes[sid]
+	deb := c.debouncers[sid]
+	work := c.backgroundWork[sid]
+	sp := c.pumps[sid]
+	if c.detachBackground && sid == c.activeSessionID && c.lifetime.Err() == nil && c.isDetachedSubagentUpdate(n.Update) {
+		c.mu.Unlock()
+		// Its frames stay out of the reply, but it can still ask for permission,
+		// and that card needs the command or file the tool call named.
+		c.cacheToolInput(n.SessionId, n.Update)
+		if c.connRef != nil {
+			c.connRef.TouchSessionUpdate()
+		}
+		return nil
+	}
+	if c.detachBackground && c.lifetime.Err() == nil && isBackgroundSubagentLaunch(n.Update) &&
+		c.noteSubagentLaunchLocked(sid, string(n.Update.ToolCallUpdate.ToolCallId)) {
+		if c.connRef != nil {
+			c.connRef.backgroundSubagentStarted.Store(true)
+		}
+	}
+	if sp != nil {
+		// A new prompt can end the turn that owns this route before the frame
+		// below reaches the pump. The terminal event then waits for the frame.
+		sp.pump.beginFrame()
+		defer sp.pump.endFrame(deb)
+	}
 	c.mu.Unlock()
+	touchConnActivity(c.connRef, n.Update, true)
 
 	if !ok {
 		// No active stream for this session — drop the update.
@@ -530,7 +567,7 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 
 	var relay chan<- StreamEvent
 	var emit func(StreamEvent)
-	if sp, ok := c.pumps[string(n.SessionId)]; ok {
+	if sp != nil {
 		relay, emit = sp.relay, sp.pump.push
 	}
 	if emit == nil {
@@ -899,6 +936,9 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 		Data:           data,
 		Channel:        cardkit.ChannelWaiter,
 		OwnerSessionID: c.connRef.clawbenchSID,
+		// The turn on screen did not ask, and its end must not refuse the tool.
+		// A request the agent withdraws still closes the card through ctx.
+		NoOwner: c.outlivesCurrentRun(sessionID, p),
 	})
 	if openErr != nil {
 		slog.Warn(
